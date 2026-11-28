@@ -40,7 +40,8 @@ export const ciPoolRoutes: Route[] = [
         // Each scheme's parked old runners while its move is on trial (P6): how many, kept or not, and what GitHub last refused.
         parked: app.store.listProjects().flatMap((p) => {
           const s = sees(p.id) ? app.park?.state(p.id) : null;
-          return s ? [{ scheme: p.id, runners: s.runners.filter((r) => r.done).length, waiting: s.runners.filter((r) => !r.done).length, kept: !!s.kept, error: s.error ?? null }] : [];
+          const waiting = s?.runners.filter((r) => !r.done).length ?? 0;
+          return s ? [{ scheme: p.id, runners: s.runners.length - waiting, waiting, kept: !!s.kept, ready: !!s.passed && !waiting, error: s.error ?? null }] : [];
         }),
       });
     },
@@ -60,7 +61,7 @@ export const ciPoolRoutes: Route[] = [
       const id = project!.id;
       if (keep) {
         if (!on || !poolOn(app.store, id)) throw new HttpError(409, `${project!.name} isn't on the runner pool, so there is no move to keep`);
-        if (!app.park?.keep(id)) throw new HttpError(409, `${project!.name} has no parked runners to remove`);
+        if (!app.park?.keep(id)) throw new HttpError(409, `${project!.name}'s old runners aren't all parked yet, so there is nothing to remove for good; try again in a minute`);
         console.log(`Runner pool: ${project!.name} keeps the pool; its parked runners come off`);
       } else if (on) {
         // A switch that was off parks the old runners (a trial); one already on changes nothing.

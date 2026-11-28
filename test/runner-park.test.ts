@@ -14,7 +14,7 @@ function world() {
     { id: 2, name: 'DESK-heavy', status: 'offline', busy: false, labels: ['self-hosted', 'Windows', 'X64', 'peek-auras-heavy', 'extra'] },
     { id: 3, name: 'pool-m2-w1-j9', status: 'online', busy: true, labels: ['self-hosted', 'peek-auras-ci'] },
   ];
-  const w = { store, p, runners, pooled: true, down: false, puts: [] as string[] };
+  const w = { store, p, runners, pooled: true, down: false, puts: [] as string[], afterPut: () => {} };
   const boot = () =>
     new RunnerPark({
       store,
@@ -27,6 +27,7 @@ function world() {
           w.puts.push(`${id}:${labels.join(',')}`);
           const r = runners.find((x) => x.id === id)!;
           r.labels = [...r.labels.filter((l) => ['self-hosted', 'Windows', 'X64'].includes(l)), ...labels];
+          w.afterPut();
         },
       },
     });
@@ -42,7 +43,12 @@ test('switched on, the old runners keep only the park label and their labels are
   park.begin(w.p.id);
   assert.equal(park.trial(w.p.id), true);
   assert.deepEqual([...park.parked(w.p.id)], [], 'nothing counts as parked before GitHub has it');
+  assert.deepEqual(park.unparked(w.p.id), ['its old runners, being parked'], 'the pool waits for a whole pass, even after a restart with GitHub unread');
   await park.tick();
+  assert.deepEqual(park.unparked(w.p.id), []);
+  assert.equal(park.owes(1, 'peek-auras-ci'), true, 'remove-runner may take a parked runner off, though its label is gone');
+  assert.equal(park.owes(2, 'peek-auras'), true, 'a role label counts as its base label');
+  assert.equal(park.owes(1, 'delve-ci'), false);
   assert.deepEqual(w.custom(1), [PARK_LABEL]);
   assert.deepEqual(w.custom(2), [PARK_LABEL], 'an offline runner is parked too');
   assert.deepEqual(w.custom(3), ['peek-auras-ci'], "the pool's own one-job runner is left alone");
@@ -55,6 +61,13 @@ test('switched on, the old runners keep only the park label and their labels are
   await park.tick();
   assert.deepEqual(w.custom(1), ['peek-auras-ci']);
   assert.deepEqual(w.custom(2), ['peek-auras-heavy', 'extra']);
+  assert.deepEqual([...park.parked(w.p.id)], [], 'put back, none counts as parked');
+  // A park the server before a handover sent lands late: the next pass undoes it, from what was written down.
+  w.runners[0].labels = ['self-hosted', 'Windows', 'X64', PARK_LABEL];
+  await park.tick();
+  assert.deepEqual(w.custom(1), ['peek-auras-ci']);
+  assert.equal(park.holds(w.p.id), true, 'kept until a pass finds nothing to put back');
+  await park.tick();
   assert.equal(w.store.getSetting(parkKey(w.p.id)), null);
   assert.equal(park.holds(w.p.id), false);
 });
@@ -98,6 +111,38 @@ test('a label something else puts back on a parked runner is taken off again and
   w.pooled = false;
   await park.tick();
   assert.deepEqual(w.custom(1), ['peek-auras-ci', 'peek-auras-ci-side']);
+});
+
+test('switched on again while its labels go back, the trial stays and the pool waits for the runners to be parked again', async () => {
+  const w = world();
+  const park = w.boot();
+  park.begin(w.p.id);
+  await park.tick();
+  w.pooled = false;
+  // The switch goes back on while GitHub is putting the labels back.
+  w.afterPut = () => {
+    w.pooled = true;
+  };
+  await park.tick();
+  assert.equal(park.trial(w.p.id), true, 'the trial is not lost, so remove() still leaves the runners installed');
+  assert.ok(park.unparked(w.p.id).length > 0, 'the pool waits: a runner may take a job now');
+  assert.equal(park.keep(w.p.id), false, "can't be kept before they are parked again");
+  w.afterPut = () => {};
+  await park.tick();
+  assert.deepEqual(w.custom(1), [PARK_LABEL]);
+  assert.deepEqual(w.custom(2), [PARK_LABEL]);
+  assert.deepEqual(park.unparked(w.p.id), []);
+  assert.equal(park.keep(w.p.id), true);
+});
+
+test('a scheme with no standing runners has nothing to undo, so no trial is held', async () => {
+  const w = world();
+  w.runners.splice(0, 2);
+  const park = w.boot();
+  park.begin(w.p.id);
+  assert.equal(park.keep(w.p.id), false, 'not before a whole pass');
+  await park.tick();
+  assert.equal(park.holds(w.p.id), false);
 });
 
 test('kept, the trial ends but the runners stay parked until GitHub lists none of them, then nothing is held', async () => {

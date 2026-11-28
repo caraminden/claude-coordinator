@@ -31,6 +31,10 @@ export interface ParkState {
   runners: Parked[];
   /** The move passed: the runners stay parked until remove() has them off, then this is forgotten. */
   kept?: boolean;
+  /** A whole pass parked every runner GitHub listed: until then the pool holds the scheme's jobs, and it can't be kept. */
+  passed?: boolean;
+  /** Switched off: a pass put labels back, so the next pass that finds nothing to put back ends it (a handover's late park is caught). */
+  back?: boolean;
   /** The last thing GitHub refused, for the CI page; cleared by a pass that went through. */
   error?: string | null;
 }
@@ -73,10 +77,10 @@ export class RunnerPark {
     if (!this.state(scheme)) this.d.store.setSetting(parkKey(scheme), { runners: [] } satisfies ParkState);
   }
 
-  /** The move passed: remove() takes the parked runners off from now on. False with nothing parked. */
+  /** The move passed: remove() takes the parked runners off from now on. False with nothing parked, or before a whole pass parked them all. */
   keep(scheme: number): boolean {
     const s = this.state(scheme);
-    if (!s) return false;
+    if (!s?.passed || s.runners.some((r) => !r.done)) return false;
     this.d.store.setSetting(parkKey(scheme), { ...s, kept: true });
     return true;
   }
@@ -97,15 +101,29 @@ export class RunnerPark {
     return new Set((this.state(scheme)?.runners ?? []).filter((r) => r.done).map((r) => r.name));
   }
 
+  /** What the pool still waits on before it starts the scheme's jobs: runners not parked yet, or no whole pass since the switch. */
+  unparked(scheme: number): string[] {
+    const s = this.state(scheme);
+    if (!s) return [];
+    return [...s.runners.filter((r) => !r.done).map((r) => `${r.name} on GitHub, not parked yet`), ...(s.passed ? [] : ['its old runners, being parked'])];
+  }
+
+  /** Whether that runner is one this holds parked, with `label` (or one of its role labels) among those it took off: remove-runner may take it off (src/ci-runner.ts unregister). */
+  owes(id: number, label: string): boolean {
+    return this.d.store.listProjects().some((p) => this.state(p.id)?.runners.some((r) => r.id === id && r.labels.some((l) => l === label || l.startsWith(`${label}-`))));
+  }
+
   async tick(): Promise<void> {
     if (this.busy) return;
     this.busy = true;
     try {
       for (const p of this.d.store.listProjects()) {
         if (!this.state(p.id)) continue;
+        // Read once: a switch flipped mid-pass is the next pass's to act on.
+        const on = this.d.pooled(p.id);
         try {
-          await (this.d.pooled(p.id) ? this.park(p) : this.putBack(p));
-          this.save(p.id, { error: null });
+          await (on ? this.park(p) : this.putBack(p));
+          this.save(p.id, on ? { error: null, passed: true, back: false } : { error: null });
         } catch (err) {
           const error = thrown(err).message;
           this.save(p.id, { error });
@@ -154,25 +172,37 @@ export class RunnerPark {
       }
     }
     if (failed) throw new Error(failed);
+    // Nothing was standing: nothing to put back on an undo, so there is no trial to hold.
+    if (!this.state(p.id)?.runners.length) this.d.store.deleteSetting(parkKey(p.id));
   }
 
+  /**
+   * Put the written-down labels back on each runner still carrying the park label. The record stays until a later pass finds
+   * nothing to put back: a park another server sent before a handover may land after this one, and is undone then.
+   */
   private async putBack(p: Project) {
     const listed = await this.d.tokens.listed(p);
+    // From here on they may take jobs again: the pool waits on a whole pass if it is switched back on.
+    this.save(p.id, { passed: false });
     let failed: string | undefined;
+    let changed = false;
     for (const r of this.state(p.id)?.runners ?? []) {
       const at = listed.find((x) => x.id === r.id);
+      if (!at || !custom(at).includes(PARK_LABEL)) continue;
       try {
-        if (at) {
-          const now = custom(at).filter((l) => l !== PARK_LABEL);
-          await this.d.tokens.setLabels(p, r.id, [...new Set([...r.labels, ...now])]);
-        }
-        const s = this.state(p.id);
-        if (s) this.save(p.id, { runners: s.runners.filter((x) => x.id !== r.id) });
+        // Not parked from the moment GitHub may take this: the pool doesn't count it as gone.
+        this.put(p.id, { ...r, done: false });
+        const now = custom(at).filter((l) => l !== PARK_LABEL);
+        await this.d.tokens.setLabels(p, r.id, [...new Set([...r.labels, ...now])]);
+        changed = true;
       } catch (err) {
         failed = `couldn't put ${r.name}'s labels back: ${thrown(err).message}`;
       }
     }
     if (failed) throw new Error(failed);
+    // Switched on again meanwhile: the record stays, and the next pass parks them again.
+    if (this.d.pooled(p.id)) return;
+    if (changed || !this.state(p.id)?.back) return this.save(p.id, { back: true });
     this.d.store.deleteSetting(parkKey(p.id));
     (this.d.log ?? console.log)(`Runner park: ${p.name}'s old runners have their labels back`);
   }

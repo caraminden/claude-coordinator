@@ -520,6 +520,8 @@ export interface CiPoolParked {
   waiting: number;
   /** The move passed: they come off for good. */
   kept: boolean;
+  /** Every old runner is parked, so they may be removed for good. */
+  ready: boolean;
   /** What GitHub last refused, while Citadel tries again. */
   error: string | null;
 }

@@ -552,7 +552,9 @@ const parkRow = (s, park, on, redraw) => {
       ? `Putting the labels back on ${runners}, so they take this scheme's jobs again.`
       : kept
         ? `${Runners} come off this scheme's computers within half an hour.`
-        : `${Runners} stay installed but take no jobs: switching the pool off puts them back at once. Once the pool has proved itself, remove them for good.`;
+        : !park.ready
+          ? `Parking ${park.waiting ? `${park.waiting} of ` : ''}${runners}: the pool starts this scheme's jobs once none of them can take one.`
+          : `${Runners} stay installed but take no jobs: switching the pool off puts them back at once. Once the pool has proved itself, remove them for good.`;
   const keep = h(
     'button',
     {
@@ -583,9 +585,9 @@ const parkRow = (s, park, on, redraw) => {
     },
     'Remove them for good',
   );
-  const row = hueRow({ hue: park.error ? 'waiting' : 'held', lead: park.error ? (on ? 'Not parked' : 'Not back') : kept && on ? 'Coming off' : `${n} parked` }, text);
+  const row = hueRow({ hue: park.error ? 'waiting' : 'held', lead: park.error ? (on ? 'Not parked' : 'Not back') : kept && on ? 'Coming off' : !on ? 'Putting back' : park.ready ? `${n} parked` : 'Parking' }, text);
   // The button under the row, not beside it: the row's words need the width on a phone.
-  return h('div', { class: 'hue-rows' }, row, on && !kept && !park.error ? h('div', { class: 'ci-park-keep' }, keep) : null);
+  return h('div', { class: 'hue-rows' }, row, on && !kept && park.ready && !park.error ? h('div', { class: 'ci-park-keep' }, keep) : null);
 };
 
 /**
@@ -615,7 +617,7 @@ function poolBlock(s, pool, redraw) {
       title: 'The runner pool',
       summary: [
         on ? toneChip('ok', 'On the pool') : toneChip('neutral', 'Standing runners'),
-        park && !park.kept ? (park.error ? toneChip('warn', on ? 'Not parked' : 'Not back') : toneChip('violet', `${park.runners + park.waiting} parked`)) : null,
+        park && !park.kept ? (park.error ? toneChip('warn', on ? 'Not parked' : 'Not back') : toneChip('violet', !on ? 'Putting back' : park.ready ? `${park.runners + park.waiting} parked` : 'Parking')) : null,
         mine.length ? `${mine.length} in line · ${pool.total} in all` : `nothing in line · ${pool.total} in all`,
       ],
     },

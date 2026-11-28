@@ -545,19 +545,21 @@ const parkRow = (s, park, on, redraw) => {
   const n = park.runners + park.waiting;
   const runners = `${n} old runner${n === 1 ? '' : 's'}`;
   const kept = park.kept || keepAsked.has(s.id);
+  const Runners = `${runners[0].toUpperCase()}${runners.slice(1)}`;
   const text = park.error
-    ? `Citadel couldn't change ${runners}' labels on GitHub: ${park.error}. It tries again every minute.`
+    ? `${park.error[0].toUpperCase()}${park.error.slice(1)}. Citadel tries again every minute.`
     : !on
       ? `Putting the labels back on ${runners}, so they take this scheme's jobs again.`
       : kept
-        ? `${runners[0].toUpperCase()}${runners.slice(1)} come off this scheme's computers within half an hour.`
-        : `${runners[0].toUpperCase()}${runners.slice(1)} stay installed but take no jobs. Switching the pool off puts them back at once.`;
+        ? `${Runners} come off this scheme's computers within half an hour.`
+        : `${Runners} stay installed but take no jobs: switching the pool off puts them back at once. Once the pool has proved itself, remove them for good.`;
   const keep = h(
     'button',
     {
       type: 'button',
-      class: 'secondary small',
+      class: 'cui-btn cui-small cui-danger',
       onclick: () =>
+        confirm(`Remove ${s.name}'s ${runners} for good? Switching the pool off after this starts new ones from scratch.`) &&
         optimistic({
           label: `remove ${s.name}'s parked runners`,
           key: `ci-park:${s.id}`,
@@ -581,7 +583,7 @@ const parkRow = (s, park, on, redraw) => {
     },
     'Remove them for good',
   );
-  const row = hueRow({ hue: park.error ? 'waiting' : 'held', lead: park.error ? 'GitHub refused' : kept && on ? 'Coming off' : `${n} parked` }, text);
+  const row = hueRow({ hue: park.error ? 'waiting' : 'held', lead: park.error ? (on ? 'Not parked' : 'Not back') : kept && on ? 'Coming off' : `${n} parked` }, text);
   // The button under the row, not beside it: the row's words need the width on a phone.
   return h('div', { class: 'hue-rows' }, row, on && !kept && !park.error ? h('div', { class: 'ci-park-keep' }, keep) : null);
 };
@@ -603,7 +605,7 @@ function poolBlock(s, pool, redraw) {
   const prose = pool.watching
     ? 'Watching only here: the pool shows where it would start each job and why the rest wait, and starts none.'
     : on
-      ? `The pool starts a one-job runner for each of this scheme's jobs on a machine with room, and the runner is gone once its job ends. ${park && !park.kept ? 'Its standing runners are parked.' : 'Its standing runners are off.'}`
+      ? `The pool starts a one-job runner for each of this scheme's jobs on a machine with room, and the runner is gone once its job ends. ${park ? '' : 'Its standing runners are off.'}`.trim()
       : "This scheme's standing runners take its jobs. On the pool, Citadel starts a one-job runner for each job on a machine with room instead, and parks the standing runners until you remove them for good.";
   const [row] = settingsRow(
     {
@@ -611,7 +613,11 @@ function poolBlock(s, pool, redraw) {
       icon: 'rows',
       hue,
       title: 'The runner pool',
-      summary: [on ? toneChip('ok', 'On the pool') : toneChip('neutral', 'Standing runners'), park && !park.kept ? toneChip(park.error ? 'warn' : 'violet', `${park.runners + park.waiting} parked`) : null, mine.length ? `${mine.length} in line · ${pool.total} in all` : `nothing in line · ${pool.total} in all`],
+      summary: [
+        on ? toneChip('ok', 'On the pool') : toneChip('neutral', 'Standing runners'),
+        park && !park.kept ? (park.error ? toneChip('warn', on ? 'Not parked' : 'Not back') : toneChip('violet', `${park.runners + park.waiting} parked`)) : null,
+        mine.length ? `${mine.length} in line · ${pool.total} in all` : `nothing in line · ${pool.total} in all`,
+      ],
     },
     poolSwitch(s, pool, redraw),
     park ? parkRow(s, park, on, redraw) : null,

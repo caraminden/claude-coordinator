@@ -489,6 +489,18 @@ test("a green note that isn't the full lane's, or went past known reds, still ge
   }
 });
 
+test("a land_main_red answer naming ids in the last day (a CI red let through as main's own) keeps the full-gate head's run", async () => {
+  const w = world();
+  const c1 = w.commit('one');
+  gated(w.repo, c1);
+  mkdirSync(join(w.repo, '.git', 'land-main-red'), { recursive: true });
+  writeFileSync(join(w.repo, '.git', 'land-main-red', 'empty'), '');
+  writeFileSync(join(w.repo, '.git', 'land-main-red', 'k'), 'test/x.test.ts\n');
+  await w.tick();
+  assert.equal(w.runs.length, 1);
+  assert.equal(w.runs[0].sha, c1);
+});
+
 test('with a known red in the ledger, a full-gate head still gets its run, which is what clears the ledger', async () => {
   const w = world();
   w.commit('one');

@@ -13,7 +13,7 @@
 // main's before it (the Taskmaster's), and a file that passes alone everywhere blames nobody. The file holds nothing while
 // the gap train is off, so nothing runs and nothing is written.
 import { execFile } from 'node:child_process';
-import { access, mkdir, readdir, readFile } from 'node:fs/promises';
+import { access, mkdir, readdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { moveAside, type HostJobs } from './host-job.ts';
@@ -290,13 +290,21 @@ export class FastMode {
   }
 
   /** Whether the kit land.sh's green_note says `sha` passed the full lane's CI as it landed, past no known red, with the
-   * ledger empty: <state>/land-green/<sha> holds "<lane> <range start>" and then the known reds it went past. */
+   * ledger empty and no CI red let through as main's: <state>/land-green/<sha> holds "<lane> <range start>" and then the known reds it went past. */
   private async gated(repo: string, s: FastState, sha: string) {
     if (s.reds.length) return false; // a run on it is what clears the ledger's ids
     const state = await this.git(repo, 'rev-parse', '--path-format=absolute', '--git-common-dir').catch(() => '');
     const note = state ? await readFile(join(state, 'land-green', sha), 'utf8').catch(() => '') : '';
     const [head = '', ...known] = note.split('\n');
-    return head.split(' ')[0] === 'full' && !known.join('').trim();
+    if (head.split(' ')[0] !== 'full' || known.join('').trim()) return false;
+    // land.local.sh's land_main_red lets a CI red through as main's own (<state>/land-main-red, a day's kept) with no
+    // mark in the note: any such answer in the last day and the run goes on, so that red reaches the ledger.
+    const dir = join(state, 'land-main-red');
+    for (const f of await readdir(dir).catch(() => [] as string[])) {
+      const st = await stat(join(dir, f)).catch(() => null);
+      if (st && st.size > 0 && st.mtimeMs > this.now() - 24 * 3600_000) return false;
+    }
+    return true;
   }
 
   private async start(projectId: number, repo: string, s: FastState, sha: string, quick?: QuickRun, recheck?: { ticket: number; ids: string[] }) {

@@ -151,10 +151,26 @@ async function closeNotepad(ctx, since) {
 // ---------- GPU: the card, podman, NVIDIA's toolkit and its device list, then nvidia-smi in a container ----------
 
 export const GPU_IMAGE = 'docker.io/library/ubuntu:24.04';
+/** Where a Windows PC's GPU jobs live: in the citadel-workers distro (it sees no Windows drive), which the agent reaches over WSL's share. */
+export const GPU_JOBS_LINUX = '/home/citadel-worker/citadel-gpu-jobs';
+export const GPU_JOBS_UNC = `\\\\wsl.localhost\\citadel-workers${GPU_JOBS_LINUX.replace(/\//g, '\\')}`;
+/** NVIDIA's own install of its container toolkit on Ubuntu (docs.nvidia.com, container-toolkit install guide), run as root in the distro. */
+const CTK_INSTALL = [
+  'set -e',
+  'export DEBIAN_FRONTEND=noninteractive',
+  'apt-get update -q',
+  'apt-get install -y -q --no-install-recommends ca-certificates curl gnupg',
+  'curl -fsSL https://nvidia.github.io/libnvidia-container/gpgkey | gpg --dearmor --yes -o /usr/share/keyrings/nvidia-container-toolkit-keyring.gpg',
+  "curl -fsSL https://nvidia.github.io/libnvidia-container/stable/deb/nvidia-container-toolkit.list | sed 's#deb https://#deb [signed-by=/usr/share/keyrings/nvidia-container-toolkit-keyring.gpg] https://#g' > /etc/apt/sources.list.d/nvidia-container-toolkit.list",
+  'apt-get update -q',
+  'apt-get install -y -q nvidia-container-toolkit',
+].join('\n');
 
 async function gpu(ctx, say, end) {
-  if (ctx.platform === 'win32' || ctx.platform === 'darwin') return end(false, { why: `GPU jobs run from an agent in Linux or WSL, and this one runs on ${ctx.platform === 'win32' ? 'Windows' : 'macOS'}: run Connect a computer's Linux command inside WSL to lend its GPU.` });
+  if (ctx.platform === 'darwin') return end(false, { why: 'GPU jobs need Linux, or Windows with WSL, and an NVIDIA card.' });
+  const win = ctx.platform === 'win32';
   let n = 0;
+  // On Windows this is the driver's own nvidia-smi.exe: WSL's distros reach the same card through it.
   const smi = await ctx.exec('nvidia-smi', ['-L'], { timeout: 30_000 });
   if (smi.code !== 0) {
     const why = 'No NVIDIA GPU answered (nvidia-smi): GPU jobs need an NVIDIA card with its driver installed.';
@@ -162,40 +178,86 @@ async function gpu(ctx, say, end) {
   }
   const card = first(smi.out).replace(/\s*\(UUID:.*\)$/, '');
   await say(n++, `The GPU: ${card}`, 'ok');
-  const needs = [];
-  const podman = await ctx.exec('podman', ['--version']);
-  await say(n++, podman.code === 0 ? first(podman.out) : 'podman is not installed', podman.code === 0 ? 'ok' : 'fail');
-  if (podman.code !== 0) needs.push('podman');
-  const ctk = await ctx.exec('nvidia-ctk', ['--version']);
-  await say(n++, ctk.code === 0 ? `NVIDIA's container toolkit: ${first(ctk.out)}` : "NVIDIA's container toolkit is not installed", ctk.code === 0 ? 'ok' : 'fail');
-  if (ctk.code !== 0) needs.push('nvidia-toolkit');
-  const cdi = ctk.code === 0 ? await ctx.exec('nvidia-ctk', ['cdi', 'list']) : { code: 1, out: '' };
-  const listed = cdi.code === 0 && /nvidia\.com\/gpu=all/.test(cdi.out);
-  await say(n++, listed ? 'Containers can find the GPU (nvidia.com/gpu=all)' : "Containers can't find the GPU yet: its device list (CDI) isn't written", listed ? 'ok' : 'fail');
-  if (!listed) needs.push('cdi');
-  if (needs.length) return askPackages(ctx, say, n, needs, end);
+  if (win) {
+    n = await gpuDistro(ctx, say, end, n);
+    if (n === null) return;
+  } else {
+    const needs = [];
+    const podman = await ctx.exec('podman', ['--version']);
+    await say(n++, podman.code === 0 ? first(podman.out) : 'podman is not installed', podman.code === 0 ? 'ok' : 'fail');
+    if (podman.code !== 0) needs.push('podman');
+    const ctk = await ctx.exec('nvidia-ctk', ['--version']);
+    await say(n++, ctk.code === 0 ? `NVIDIA's container toolkit: ${first(ctk.out)}` : "NVIDIA's container toolkit is not installed", ctk.code === 0 ? 'ok' : 'fail');
+    if (ctk.code !== 0) needs.push('nvidia-toolkit');
+    const cdi = ctk.code === 0 ? await ctx.exec('nvidia-ctk', ['cdi', 'list']) : { code: 1, out: '' };
+    const listed = cdi.code === 0 && /nvidia\.com\/gpu=all/.test(cdi.out);
+    await say(n++, listed ? 'Containers can find the GPU (nvidia.com/gpu=all)' : "Containers can't find the GPU yet: its device list (CDI) isn't written", listed ? 'ok' : 'fail');
+    if (!listed) needs.push('cdi');
+    if (needs.length) return askPackages(ctx, say, n, needs, end);
+  }
   if (ctx.ask.kind === 'setup') {
     const { raw, why } = readConfig(ctx.configFile);
     if (!raw) return say(n, why, 'fail').then(() => end(false, { why }));
     const jobs = raw.jobs && typeof raw.jobs === 'object' ? raw.jobs : null;
-    if (jobs?.gpu === true) await say(n++, 'GPU jobs were already on in machine-agent.json', 'ok');
+    // On Windows the jobs folder is the distro's: a block from before (a Windows folder, no distro) moves there.
+    const place = win ? { dir: GPU_JOBS_UNC, distro: BUILDS_DISTRO } : null;
+    if (jobs?.gpu === true && (!win || (jobs.dir === place.dir && jobs.distro === place.distro))) await say(n++, 'GPU jobs were already on in machine-agent.json', 'ok');
     else {
-      const dir = join(dirname(ctx.configFile), 'gpu-jobs');
-      if (!jobs) mkdirSync(dir, { recursive: true });
-      // A jobs block of the owner's own keeps its folders and caps: only gpu turns on.
-      writeFileSync(ctx.configFile, `${JSON.stringify({ ...raw, jobs: jobs ? { ...jobs, gpu: true } : { dir, folders: {}, max_disk_gb: 50, gpu: true } }, null, 2)}\n`);
-      await say(n++, jobs ? 'Turned the GPU on for jobs in machine-agent.json' : `Turned GPU jobs on in machine-agent.json (jobs folder ${dir}, at most 50 GB)`, 'ok');
+      const dir = place?.dir ?? join(dirname(ctx.configFile), 'gpu-jobs');
+      if (win) {
+        const made = await distroAs(ctx, BUILDS_USER, ['mkdir', '-p', GPU_JOBS_LINUX]);
+        if (made.code !== 0) {
+          const why = `Could not make the GPU jobs folder ${GPU_JOBS_LINUX} in ${BUILDS_DISTRO}: ${tail(made.out) || 'it failed'}`;
+          return say(n, why, 'fail').then(() => end(false, { why }));
+        }
+      } else if (!jobs) mkdirSync(dir, { recursive: true });
+      // A jobs block of the owner's own keeps its folders and caps: only gpu turns on (and, on Windows, its folder moves).
+      writeFileSync(ctx.configFile, `${JSON.stringify({ ...raw, jobs: jobs ? { ...jobs, ...place, gpu: true } : { dir, ...(place && { distro: place.distro }), folders: {}, max_disk_gb: 50, gpu: true } }, null, 2)}\n`);
+      await say(n++, jobs ? 'Turned the GPU on for jobs in machine-agent.json' : `Turned GPU jobs on in machine-agent.json (jobs folder ${win ? `${GPU_JOBS_LINUX} in ${BUILDS_DISTRO}` : dir}, at most 50 GB)`, 'ok');
     }
   }
   await say(n, `nvidia-smi in a container (${GPU_IMAGE}; the first pull takes a few minutes)`, 'running');
-  const run = await ctx.exec('podman', ['run', '--rm', '--device', 'nvidia.com/gpu=all', '--security-opt', 'label=disable', GPU_IMAGE, 'nvidia-smi', '-L'], { timeout: 10 * 60_000 });
+  const args = ['run', '--rm', '--device', 'nvidia.com/gpu=all', '--security-opt', 'label=disable', GPU_IMAGE, 'nvidia-smi', '-L'];
+  const run = await (win ? distroPodman(ctx, args, { timeout: 10 * 60_000 }) : ctx.exec('podman', args, { timeout: 10 * 60_000 }));
   if (run.code !== 0) {
     const why = `nvidia-smi didn't run in a container: ${run.out.split(/\r?\n/).slice(-3).join(' ').slice(0, 300)}`;
     return say(n, why, 'fail').then(() => end(false, { why }));
   }
   const inside = first(run.out).replace(/\s*\(UUID:.*\)$/, '');
-  await say(n, `nvidia-smi in a container: ${inside}`, 'ok');
-  return end(true, { report: `${inside} in a container` });
+  await say(n, `nvidia-smi in a container: ${inside}${win ? ` (${BUILDS_DISTRO})` : ''}`, 'ok');
+  return end(true, { report: `${inside} in a container${win ? ` in ${BUILDS_DISTRO}` : ''}` });
+}
+
+/**
+ * Windows: the distro, then NVIDIA's container toolkit and the GPU's device list (CDI) in it, each installed or written
+ * when missing. All as root in the distro, so no administrator: WSL hands distros the GPU through the Windows driver,
+ * so no Linux driver goes in. The next step's number, or null once it has ended the run.
+ */
+async function gpuDistro(ctx, say, end, n) {
+  const fail = (step, why) =>
+    say(step, why, 'fail')
+      .then(() => end(false, { why }))
+      .then(() => null);
+  const setup = ctx.ask.kind === 'setup';
+  n = await workersDistro(ctx, say, end, n);
+  if (n === null) return null;
+  let ctk = await distroAs(ctx, 'root', ['nvidia-ctk', '--version']);
+  if (ctk.code !== 0) {
+    if (!setup) return fail(n, `NVIDIA's container toolkit isn't in ${BUILDS_DISTRO}: press Set up.`);
+    await say(n, `Installing NVIDIA's container toolkit in ${BUILDS_DISTRO}`, 'running');
+    const r = await watched((o) => distroAs(ctx, 'root', ['/bin/sh', '-c', CTK_INSTALL], o), say, n, "Installing NVIDIA's container toolkit", 20 * 60_000);
+    ctk = await distroAs(ctx, 'root', ['nvidia-ctk', '--version']);
+    if (ctk.code !== 0) return fail(n, `NVIDIA's container toolkit didn't install in ${BUILDS_DISTRO}: ${tail(r.out) || 'it stopped'}`);
+  }
+  await say(n++, `NVIDIA's container toolkit in ${BUILDS_DISTRO}: ${first(ctk.out)}`, 'ok');
+  // Written again at each Set up: a driver update changes the files it lists (the GPU spike's note, #856).
+  const gen = setup ? await distroAs(ctx, 'root', ['/bin/sh', '-c', 'mkdir -p /etc/cdi && nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml'], { timeout: 120_000 }) : null;
+  const cdi = await distroAs(ctx, 'root', ['nvidia-ctk', 'cdi', 'list']);
+  if (cdi.code !== 0 || !/nvidia\.com\/gpu=all/.test(cdi.out)) {
+    return fail(n, gen ? `The GPU's device list (CDI) couldn't be written in ${BUILDS_DISTRO}: ${tail(gen.out) || 'nvidia-ctk found no GPU'}. Update WSL (wsl --update) and the NVIDIA driver, then press Set up again.` : `The GPU's device list (CDI) isn't written in ${BUILDS_DISTRO}: press Set up.`);
+  }
+  await say(n++, `Containers in ${BUILDS_DISTRO} can find the GPU (nvidia.com/gpu=all)`, 'ok');
+  return n;
 }
 
 // ---------- Builds: podman, Citadel's build images by digest, their cache volumes, then a hello-world APK ----------
@@ -243,35 +305,19 @@ async function builds(ctx, say, end) {
   const volumes = (Array.isArray(given.volumes) ? given.volumes : []).filter((v) => typeof v === 'string' && /^citadel-[a-z]+$/.test(v));
   if (!images.some(([k]) => k === 'android')) return end(false, { why: "Citadel sent no Android build image to pull: it isn't published yet." });
   const win = ctx.platform === 'win32';
-  // On Windows, podman in the distro as its worker user, in that user's session (lingering), as its worker runs it.
-  const podman = (args, opts) => (win ? ctx.exec('wsl.exe', ['-d', BUILDS_DISTRO, '-u', BUILDS_USER, '--exec', '/bin/sh', '-c', 'XDG_RUNTIME_DIR=/run/user/$(id -u) exec podman "$@"', 'podman', ...args], opts) : ctx.exec('podman', args, opts));
+  const podman = (args, opts) => (win ? distroPodman(ctx, args, opts) : ctx.exec('podman', args, opts));
   let n = 0;
   if (win) {
-    // As the worker's installer asks: WSL 2 answers --version; the old inbox stub doesn't.
-    if ((await ctx.exec('wsl.exe', ['--version'], { timeout: 30_000 })).code !== 0) {
-      await say(n, "WSL 2 isn't installed on this PC", 'fail');
-      if (!(await elevate(ctx, say, n + 1, ['wsl']))) return;
-      return end(false, { why: 'Run the administrator command on the card, restart the PC, then press Set up again.' });
+    n = await workersDistro(ctx, say, end, n);
+    if (n === null) return;
+  } else {
+    const version = await podman(['--version'], { timeout: 60_000 });
+    if (version.code !== 0) {
+      await say(n, 'podman is not installed', 'fail');
+      return askPackages(ctx, say, n, ['podman'], end);
     }
-    const wsl = await ctx.exec('wsl.exe', ['-l', '-q'], { timeout: 30_000 });
-    // wsl.exe prints UTF-16.
-    const distros = wsl.out
-      .replace(/\0/g, '')
-      .split(/\r?\n/)
-      .map((l) => l.trim());
-    if (!distros.includes(BUILDS_DISTRO)) {
-      const why = `Builds run in the ${BUILDS_DISTRO} WSL distro, which isn't on this PC yet: press Set up on Minion turns, which makes it with podman, then press this Set up again.`;
-      return say(n, `No ${BUILDS_DISTRO} WSL distro here`, 'fail').then(() => end(false, { why }));
-    }
-    await say(n++, `The ${BUILDS_DISTRO} WSL distro is here`, 'ok');
+    await say(n++, first(version.out), 'ok');
   }
-  const version = await podman(['--version'], { timeout: 60_000 });
-  if (version.code !== 0) {
-    await say(n, win ? `podman doesn't answer in ${BUILDS_DISTRO}: ${tail(version.out) || 'no output'}` : 'podman is not installed', 'fail');
-    if (win) return end(false, { why: `podman in ${BUILDS_DISTRO} is missing or broken: press Set up on Minion turns to put it back, then press this Set up again.` });
-    return askPackages(ctx, say, n, ['podman'], end);
-  }
-  await say(n++, `${first(version.out)}${win ? ` in ${BUILDS_DISTRO}` : ''}`, 'ok');
   const sizes = [];
   for (const [kind, image] of images) {
     const name = `citadel-build-${kind}`;
@@ -327,17 +373,27 @@ async function turns(ctx, say, end) {
   if (ctx.platform === 'darwin') return end(false, { why: 'Minion turns need Linux, or Windows with WSL.' });
   // Linux: the worker's installer runs as root, so it goes in the elevate script; Citadel then waits for the worker.
   if (ctx.platform !== 'win32') return (await elevate(ctx, say, 0, ['worker'])) && end(true);
-  await say(0, 'Downloading the worker installer', 'running');
+  return (await installWorker(ctx, say, end, 0)) !== null && end(true);
+}
+
+/**
+ * Windows: the worker's installer (tools/worker/install-worker.ps1), which makes the citadel-workers distro with podman
+ * and the task that holds it up. Two steps from `n`; the next step's number, or null once it has ended the run.
+ */
+async function installWorker(ctx, say, end, n) {
+  await say(n, 'Downloading the worker installer', 'running');
   const res = await fetch(new URL('/worker-setup/install-worker.ps1', ctx.appUrl)).catch((err) => ({ ok: false, status: err.message }));
   if (!res.ok) {
     const why = `Could not download the worker installer (${res.status}).`;
-    return say(0, why, 'fail').then(() => end(false, { why }));
+    return say(n, why, 'fail')
+      .then(() => end(false, { why }))
+      .then(() => null);
   }
   const file = join(ctx.tmp, 'citadel-install-worker.ps1');
   writeFileSync(file, await res.text());
-  await say(0, 'Downloaded the worker installer', 'ok');
-  await say(1, 'Installing the worker (the citadel-workers distro, podman, the worker)', 'running');
-  const caps = ctx.ask.caps && typeof ctx.ask.caps === 'object' ? ctx.ask.caps : {};
+  await say(n++, 'Downloaded the worker installer', 'ok');
+  await say(n, 'Installing the worker (the citadel-workers distro, podman, the worker)', 'running');
+  const caps = workerCaps(ctx.ask);
   const flags = { workers: '-Workers', threads: '-Threads', memory_gb: '-MemoryGB', disk_gb: '-DiskGB' };
   const args = Object.entries(flags).flatMap(([k, f]) => (Number.isInteger(caps[k]) && caps[k] > 0 ? [f, String(caps[k])] : []));
   // Its newest line shows on the card, at most one a second.
@@ -348,20 +404,71 @@ async function turns(ctx, say, end) {
     onLine: (line) => {
       if (Date.now() - last < 1000) return;
       last = Date.now();
-      say(1, `Installing the worker: ${line}`, 'running');
+      say(n, `Installing the worker: ${line}`, 'running');
     },
   });
   if (/WSL 2 isn't installed/.test(r.out)) {
-    await say(1, "WSL 2 isn't installed on this PC", 'fail');
-    if (!(await elevate(ctx, say, 2, ['wsl']))) return;
-    return end(false, { why: 'Run the administrator command on the card, restart the PC, then press Set up again.' });
+    await say(n, "WSL 2 isn't installed on this PC", 'fail');
+    if (await elevate(ctx, say, n + 1, ['wsl'])) await end(false, { why: 'Run the administrator command on the card, restart the PC, then press Set up again.' });
+    return null;
   }
   if (r.code !== 0) {
     const why = (r.out.match(/install-worker: (.*)/)?.[1] ?? r.out.split(/\r?\n/).at(-1) ?? 'it stopped').slice(0, 400);
-    return say(1, `The worker's installer stopped: ${why}`, 'fail').then(() => end(false, { why }));
+    return say(n, `The worker's installer stopped: ${why}`, 'fail')
+      .then(() => end(false, { why }))
+      .then(() => null);
   }
-  await say(1, 'Installed the worker', 'ok');
-  return end(true);
+  await say(n++, 'Installed the worker', 'ok');
+  return n;
+}
+
+/** Windows: a command in the citadel-workers distro as `user` (root needs no administrator there). */
+const distroAs = (ctx, user, cmd, opts) => ctx.exec('wsl.exe', ['-d', BUILDS_DISTRO, '-u', user, '--exec', ...cmd], opts);
+/** Windows: podman in the distro as its worker user, in that user's session (lingering), as its worker runs it (machine-agent.mjs wslPodman: keep the two the same). */
+const distroPodman = (ctx, args, opts) => distroAs(ctx, BUILDS_USER, ['/bin/sh', '-c', 'XDG_RUNTIME_DIR=/run/user/$(id -u) exec podman "$@"', 'podman', ...args], opts);
+
+/**
+ * Windows: WSL 2, the citadel-workers distro and podman answering in it. Set up makes or mends the distro itself with the
+ * worker's installer, so a role that needs it never waits on Minion turns' Set up (Cara, 2026-11-28, "Make it
+ * automatic"); a Test only checks. The next step's number, or null once it has ended the run.
+ */
+async function workersDistro(ctx, say, end, n) {
+  const fail = (why) =>
+    say(n, why, 'fail')
+      .then(() => end(false, { why }))
+      .then(() => null);
+  const setup = ctx.ask.kind === 'setup';
+  // As the worker's installer asks: WSL 2 answers --version; the old inbox stub doesn't.
+  if ((await ctx.exec('wsl.exe', ['--version'], { timeout: 30_000 })).code !== 0) {
+    await say(n, "WSL 2 isn't installed on this PC", 'fail');
+    if (await elevate(ctx, say, n + 1, ['wsl'])) await end(false, { why: 'Run the administrator command on the card, restart the PC, then press Set up again.' });
+    return null;
+  }
+  // wsl.exe prints UTF-16.
+  const wsl = await ctx.exec('wsl.exe', ['-l', '-q'], { timeout: 30_000 });
+  const here = wsl.out
+    .replace(/\0/g, '')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .includes(BUILDS_DISTRO);
+  let installed = false;
+  if (!here) {
+    if (!setup) return fail(`The ${BUILDS_DISTRO} WSL distro isn't on this PC: press Set up.`);
+    await say(n++, `No ${BUILDS_DISTRO} WSL distro here yet: making it with the worker's installer`, 'ok');
+    n = await installWorker(ctx, say, end, n);
+    if (n === null) return null;
+    installed = true;
+  } else await say(n++, `The ${BUILDS_DISTRO} WSL distro is here`, 'ok');
+  let version = await distroPodman(ctx, ['--version'], { timeout: 60_000 });
+  if (version.code !== 0 && setup && !installed) {
+    await say(n++, `podman doesn't answer in ${BUILDS_DISTRO} (${tail(version.out) || 'no output'}): putting it back with the worker's installer`, 'ok');
+    n = await installWorker(ctx, say, end, n);
+    if (n === null) return null;
+    version = await distroPodman(ctx, ['--version'], { timeout: 60_000 });
+  }
+  if (version.code !== 0) return fail(`podman doesn't answer in ${BUILDS_DISTRO}: ${tail(version.out) || 'no output'}${setup ? '' : '. Press Set up.'}`);
+  await say(n++, `${first(version.out)} in ${BUILDS_DISTRO}`, 'ok');
+  return n;
 }
 
 // ---------- CI runners: the runner agent, installed by the elevate script (One kind of machine H2) ----------
@@ -414,7 +521,7 @@ export async function scriptNeeds(ctx, own) {
   const needs = new Set(own);
   if (ctx.platform === 'win32') {
     if (also.includes('ci')) needs.add('runner');
-    if (!needs.has('wsl') && (also.includes('turns') || also.includes('builds')) && (await ctx.exec('wsl.exe', ['--version'], { timeout: 30_000 })).code !== 0) needs.add('wsl');
+    if (!needs.has('wsl') && ['turns', 'builds', 'gpu'].some((r) => also.includes(r)) && (await ctx.exec('wsl.exe', ['--version'], { timeout: 30_000 })).code !== 0) needs.add('wsl');
     // Its VMs are its capabilities (Build 10 H4): a paste it needs anyway also lets the agent list them.
     if (needs.size && (await hypervLocked(ctx))) needs.add('hyperv');
   } else {

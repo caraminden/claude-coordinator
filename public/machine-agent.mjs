@@ -251,6 +251,8 @@ export function startProgram(programs, ask, own, run = spawn) {
  * The owner's `jobs` block (#858): { dir, distro?, folders: { <name>: <path> }, max_limit_h?, max_disk_gb, gpu? }.
  * The outer wall for GPU jobs: whatever the app sends, a job reads only these folders, runs at most max_limit_h
  * and the jobs folder holds at most max_disk_gb. A broken dir or cap turns jobs off (null) with a problem.
+ * `distro` (Windows): the jobs run in that WSL distro's podman (only citadel-workers, whose worker user runs them),
+ * and `dir` is a folder in it as WSL shares it (\\wsl.localhost\citadel-workers\...): GPU Set up writes both.
  */
 function loadJobs(raw, problems, env) {
   const bad = (why) => (problems.push(`jobs: ${why}, so jobs are off`), null);
@@ -271,9 +273,13 @@ function loadJobs(raw, problems, env) {
   if (typeof hours !== 'number' || !(hours > 0) || hours > 48) return bad('"max_limit_h" must be a number of hours, at most 48');
   if (typeof raw.max_disk_gb !== 'number' || !(raw.max_disk_gb > 0)) return bad('"max_disk_gb" must be a number of GB');
   if (raw.gpu !== undefined && typeof raw.gpu !== 'boolean') return bad('"gpu" must be true or false');
+  if (raw.distro !== undefined && raw.distro !== WORKERS_DISTRO) return bad(`"distro" can only be ${WORKERS_DISTRO}, the distro Minion turns' Set up makes`);
+  if (raw.distro && distroPath(dir, raw.distro) === null) return bad(`dir must be a folder in ${raw.distro} (\\\\wsl.localhost\\${raw.distro}\\...), not ${dir}`);
   const folders = new Map();
   for (const [name, p] of Object.entries(raw.folders ?? {})) {
-    if (!NAME.test(name)) problems.push(`jobs, folder "${name}": names use letters, digits, - and _`);
+    // shortcut: the distro sees no Windows drive, so a job can't read the owner's folders there; mount them read-only into it if a kind ever needs one.
+    if (raw.distro) problems.push(`jobs, folder ${name}: jobs in ${raw.distro} can't read Windows folders yet, so it's left out`);
+    else if (!NAME.test(name)) problems.push(`jobs, folder "${name}": names use letters, digits, - and _`);
     else {
       try {
         folders.set(name, real(p));
@@ -282,7 +288,13 @@ function loadJobs(raw, problems, env) {
       }
     }
   }
-  return { dir, folders, max_limit_h: hours, max_disk_gb: raw.max_disk_gb, gpu: raw.gpu === true };
+  return { dir, ...(raw.distro && { distro: raw.distro }), folders, max_limit_h: hours, max_disk_gb: raw.max_disk_gb, gpu: raw.gpu === true };
+}
+
+/** A path under \\wsl.localhost\<distro>\ (or \\wsl$\<distro>\) as that distro's own Linux path, or null when it isn't one. */
+export function distroPath(p, distro) {
+  const m = String(p).match(/^[\\/]{2}wsl(?:\.localhost|\$)[\\/]([^\\/]+)([\\/].*)?$/i);
+  return m && m[1].toLowerCase() === distro.toLowerCase() ? (m[2] ?? '/').replace(/\\/g, '/') : null;
 }
 
 const claudeConfigFile = (env) => join(env.CLAUDE_CONFIG_DIR ?? homedir(), '.claude.json');
@@ -1267,6 +1279,13 @@ export async function workspaceReply(host, message, who, upload) {
 // its log ever leave. Each job's state lives in its folder, so a job outlives the agent and is picked up again.
 
 const JOB_LIMIT_H = 12;
+/** The WSL distro Minion turns' install makes (tools/worker/install-worker.ps1) and its user, whose rootless podman Windows' builds and GPU jobs use. */
+const WORKERS_DISTRO = 'citadel-workers';
+const WORKERS_USER = 'citadel-worker';
+/** podman in a distro as its worker user, in that user's session (lingering), as its worker runs it: role-setup-agent.mjs's distroPodman (keep the two the same). */
+export function wslPodman(distro) {
+  return ['wsl.exe', '-d', distro, '-u', WORKERS_USER, '--exec', '/bin/sh', '-c', 'XDG_RUNTIME_DIR=/run/user/$(id -u) exec podman "$@"', 'podman'];
+}
 // The app's job ids are positive integers; one becomes a folder and a container name.
 const JOB_ID = /^[1-9][0-9]{0,15}$/;
 const JOB_IMAGE = /^[a-z0-9][a-z0-9._/:-]{0,250}@sha256:[a-f0-9]{64}$/;
@@ -1379,7 +1398,9 @@ export function outFiles(out) {
 /** The podman arguments that run a job: the whole wall in one list. */
 export function podmanRunArgs(job, block, resume) {
   const dir = join(block.dir, job.id);
-  const mount = (src, dst, ro) => ['--mount', `type=bind,src=${src},dst=${dst}${ro ? ',ro' : ''}`];
+  // In a distro podman takes its own Linux paths, not the share's this agent writes through.
+  const at = block.distro ? (p) => distroPath(p, block.distro) : (p) => p;
+  const mount = (src, dst, ro) => ['--mount', `type=bind,src=${at(src)},dst=${dst}${ro ? ',ro' : ''}`];
   return [
     'run',
     '-d',
@@ -1407,7 +1428,7 @@ export function podmanRunArgs(job, block, resume) {
     '--log-driver',
     'k8s-file',
     '--log-opt',
-    `path=${join(dir, 'job.log')}`,
+    `path=${at(join(dir, 'job.log'))}`,
     ...mount(join(dir, 'in'), '/in', true),
     ...mount(join(dir, 'out'), '/out'),
     ...mount(join(dir, 'state'), '/state'),
@@ -1453,8 +1474,9 @@ export function refuseStart(msg, block) {
  * null; `podman` and `nvidiaSmi` are commands as lists (tests hand it fakes). Reports go to the app as they happen.
  */
 export class JobRunner {
-  constructor({ block, appUrl, token, log = () => {}, podman = ['podman'], nvidiaSmi = ['nvidia-smi'], tickMs = 10_000, graceS = 60, smiTimeoutMs = 30_000 }) {
-    Object.assign(this, { appUrl, token, log, podman, nvidiaSmi, tickMs, graceS, smiTimeoutMs });
+  constructor({ block, appUrl, token, log = () => {}, podman = null, nvidiaSmi = ['nvidia-smi'], tickMs = 10_000, graceS = 60, smiTimeoutMs = 30_000 }) {
+    Object.assign(this, { appUrl, token, log, nvidiaSmi, tickMs, graceS, smiTimeoutMs });
+    this.ownPodman = podman;
     this.jobs = new Map();
     this.children = new Set();
     this.ticks = 0;
@@ -1474,6 +1496,11 @@ export class JobRunner {
     // Until it has looked in its jobs folder (a block broken since the start) it can't say what it holds: nothing is lost on that (2MA5).
     this.restored = false;
     this.ready = this.setBlock(block).catch((err) => this.log(`Jobs: could not read the jobs folder: ${err.message}`));
+  }
+
+  /** podman as a list: the one given, else the jobs block's distro's (Windows), else this computer's own. */
+  get podman() {
+    return this.ownPodman ?? (this.block?.distro ? wslPodman(this.block.distro) : ['podman']);
   }
 
   /** The owner changed the jobs block. With none, new jobs are refused; jobs already here keep their limits. */
@@ -1672,6 +1699,12 @@ export class JobRunner {
     for (const d of ['in', 'out', 'state']) mkdirSync(this.dir(job, d), { recursive: true });
     mkdirSync(join(block.dir, 'cache', cacheName(name)), { recursive: true });
     this.save(job);
+    if (block.distro) {
+      // Made through WSL's share they are root's (the distro's default user): the worker user's container writes in them.
+      const own = [this.dir(job), ...['in', 'out', 'state'].map((d) => this.dir(job, d)), join(block.dir, 'cache', cacheName(name))].map((p) => distroPath(p, block.distro));
+      const r = await this.exec(['wsl.exe', '-d', block.distro, '-u', 'root', '--exec', 'chown', `${WORKERS_USER}:${WORKERS_USER}`, ...own], [], 60_000);
+      if (r.code !== 0) return this.finish(job, 'failed', `its folders in ${block.distro} couldn't be given to ${WORKERS_USER}: ${r.out.slice(-300)}`);
+    }
     this.log(`Job ${job.id}: ${name}, ${image}, up to ${Math.round(job.limit_s / 60)} min`);
     await this.report(job);
     for (const other of holders) {
@@ -2132,10 +2165,9 @@ const BUILD_VOLUMES = new Map([
   ['citadel-cargo', '/cache/cargo'],
   ['citadel-npm', '/cache/npm'],
 ]);
-/** podman as the Builds role runs it: on Windows in the citadel-workers distro as its worker user, as role-setup-agent.mjs's builds() does (keep the two the same). */
 /** The start of a build's error when podman never ran its command (tools/heavy-builds.ts reads it). */
 const BUILD_NEVER_RAN = "podman couldn't start the build";
-export const BUILDS_PODMAN = process.platform === 'win32' ? ['wsl.exe', '-d', 'citadel-workers', '-u', 'citadel-worker', '--exec', '/bin/sh', '-c', 'XDG_RUNTIME_DIR=/run/user/$(id -u) exec podman "$@"', 'podman'] : ['podman'];
+export const BUILDS_PODMAN = process.platform === 'win32' ? wslPodman(WORKERS_DISTRO) : ['podman'];
 
 /** Why a build job.start must be refused, or null: one of Citadel's build images, its one snapshot in, nothing of the owner's read. */
 export function refuseBuild(msg) {

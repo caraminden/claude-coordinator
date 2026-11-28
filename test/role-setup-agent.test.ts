@@ -99,15 +99,103 @@ test('GPU with pieces missing names them as fixed words and the package manager,
   assert.deepEqual(p.config(), {}, 'nothing written before the pieces are there');
 });
 
-test('GPU with no NVIDIA card, or on Windows, ends with why and asks for nothing', async () => {
-  const none = pc({ role: 'gpu', answers: {} });
-  await none.run();
-  assert.match(none.done().why!, /No NVIDIA GPU/);
-  assert.ok(!none.said.some((s) => s.admin));
-  const win = pc({ role: 'gpu', platform: 'win32' });
-  await win.run();
-  assert.match(win.done().why!, /inside WSL/);
-  assert.deepEqual(win.ran, []);
+test('GPU with no NVIDIA card, on Linux or Windows, ends with why and asks for nothing', async () => {
+  for (const platform of ['linux', 'win32']) {
+    const none = pc({ role: 'gpu', platform, answers: {} });
+    await none.run();
+    assert.match(none.done().why!, /No NVIDIA GPU/);
+    assert.ok(!none.said.some((s) => s.admin));
+    assert.deepEqual(none.ran, ['nvidia-smi -L'], 'nothing is installed for a PC with no card');
+  }
+});
+
+// ---------- Windows: GPU and Builds in the citadel-workers distro, made by Set up when it isn't there (#2336) ----------
+
+const utf16 = (s: string) => s.split('').join('\0');
+const WSL = { 'wsl.exe --version': ok('WSL version: 2.3.26.0'), 'wsl.exe -l -q': ok(utf16('Ubuntu\r\ncitadel-workers\r\n')) };
+const VIA = 'wsl.exe -d citadel-workers -u citadel-worker --exec /bin/sh -c XDG_RUNTIME_DIR=/run/user/$(id -u) exec podman "$@" podman';
+const ROOT = 'wsl.exe -d citadel-workers -u root --exec';
+const GPU_WIN = {
+  'nvidia-smi -L': ok('GPU 0: NVIDIA GeForce RTX 5080 (UUID: GPU-5080)'),
+  ...WSL,
+  [`${VIA} --version`]: ok('podman version 4.9.3'),
+  [`${ROOT} nvidia-ctk --version`]: ok('NVIDIA Container Toolkit CLI version 1.20.2'),
+  [`${ROOT} /bin/sh -c mkdir -p /etc/cdi && nvidia-ctk cdi generate`]: ok('INFO Found 1 CDI devices'),
+  [`${ROOT} nvidia-ctk cdi list`]: ok('nvidia.com/gpu=all'),
+  'wsl.exe -d citadel-workers -u citadel-worker --exec mkdir -p /home/citadel-worker/citadel-gpu-jobs': ok(''),
+  [`${VIA} run`]: ok('GPU 0: NVIDIA GeForce RTX 5080 (UUID: GPU-5080)'),
+};
+const UNC = '\\\\wsl.localhost\\citadel-workers\\home\\citadel-worker\\citadel-gpu-jobs';
+
+/** The worker installer's download, as the app serves it; restored after. */
+async function withInstaller<T>(fn: () => Promise<T>): Promise<T> {
+  const real = globalThis.fetch;
+  globalThis.fetch = (async () => new Response('# install-worker.ps1')) as typeof fetch;
+  try {
+    return await fn();
+  } finally {
+    globalThis.fetch = real;
+  }
+}
+
+test('GPU Set up on Windows runs in citadel-workers: the card, the toolkit, a fresh device list, jobs in the distro, then nvidia-smi in its podman', async () => {
+  const p = pc({ platform: 'win32', role: 'gpu', answers: GPU_WIN, config: { jobs: { dir: 'C:\\Users\\Cara\\jobs', folders: {}, max_disk_gb: 80 } } });
+  await p.run();
+  assert.deepEqual(p.done(), { ok: true, report: 'GPU 0: NVIDIA GeForce RTX 5080 in a container in citadel-workers' }, p.steps().join('\n'));
+  assert.ok(!p.said.some((s) => s.admin), 'no administrator and no paste');
+  assert.ok(
+    p.ran.some((r) => r.startsWith(`${ROOT} /bin/sh -c mkdir -p /etc/cdi && nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml`)),
+    'Set up writes the device list again',
+  );
+  assert.ok(p.ran.includes(`${VIA} run --rm --device nvidia.com/gpu=all --security-opt label=disable docker.io/library/ubuntu:24.04 nvidia-smi -L`));
+  assert.ok(!p.ran.some((r) => r.startsWith('podman ') || r.startsWith('nvidia-ctk')), "nothing runs on Windows' own side but nvidia-smi and wsl.exe");
+  // The owner's caps stay; the folder moves into the distro, since it sees no Windows drive.
+  assert.deepEqual(p.config().jobs, { dir: UNC, distro: 'citadel-workers', folders: {}, max_disk_gb: 80, gpu: true });
+  // Pressed again: already on, nothing rewritten.
+  const again = pc({ platform: 'win32', role: 'gpu', answers: GPU_WIN, config: p.config() });
+  await again.run();
+  assert.match(again.steps().join('\n'), /GPU jobs were already on/);
+});
+
+test("GPU Set up on Windows installs NVIDIA's toolkit in the distro itself; Test only checks and says to press Set up", async () => {
+  let installed = false;
+  const p = pc({ platform: 'win32', role: 'gpu', answers: GPU_WIN, config: {} });
+  const exec = p.ctx.exec;
+  p.ctx.exec = async (cmd: string, args: string[]) => {
+    const line = [cmd, ...args].join(' ');
+    if (line === `${ROOT} nvidia-ctk --version` && !installed) return (p.ran.push(line), { code: 127, out: 'nvidia-ctk: not found' });
+    if (line.startsWith(`${ROOT} /bin/sh -c set -e`)) return (p.ran.push(line), (installed = true), ok('Setting up nvidia-container-toolkit (1.20.2-1)'));
+    return exec(cmd, args);
+  };
+  await p.run();
+  assert.equal(p.done().ok, true, p.steps().join('\n'));
+  const install = p.ran.find((r) => r.startsWith(`${ROOT} /bin/sh -c set -e`))!;
+  assert.match(install, /nvidia\.github\.io\/libnvidia-container.*apt-get install -y -q nvidia-container-toolkit/s);
+  assert.match(p.steps().join('\n'), /ok NVIDIA's container toolkit in citadel-workers: NVIDIA Container Toolkit CLI version 1\.20\.2/);
+  const t = pc({ platform: 'win32', role: 'gpu', kind: 'test', answers: { ...GPU_WIN, [`${ROOT} nvidia-ctk --version`]: { code: 127, out: '' } } });
+  await t.run();
+  assert.match(t.done().why!, /NVIDIA's container toolkit isn't in citadel-workers: press Set up/);
+  assert.ok(!t.ran.some((r) => r.includes('set -e')), 'a Test installs nothing');
+});
+
+test("GPU Set up on Windows with no citadel-workers distro makes it with the worker's installer, then carries on; a failed install says why in one line", async () => {
+  let made = false;
+  const p = pc({ platform: 'win32', role: 'gpu', answers: GPU_WIN, config: {}, ask: { turns_caps: { workers: 2 } } });
+  const exec = p.ctx.exec;
+  p.ctx.exec = async (cmd: string, args: string[]) => {
+    const line = [cmd, ...args].join(' ');
+    if (line === 'wsl.exe -l -q' && !made) return (p.ran.push(line), ok(utf16('Ubuntu\r\n')));
+    if (cmd === 'powershell.exe' && args.includes('-File')) return (p.ran.push(line), (made = true), ok('The task keeps it running'));
+    return exec(cmd, args);
+  };
+  await withInstaller(() => p.run());
+  assert.equal(p.done().ok, true, p.steps().join('\n'));
+  assert.match(p.ran.find((r) => r.startsWith('powershell.exe'))!, /-File .*citadel-install-worker\.ps1 -Url http:\/\/citadel\.test -Workers 2$/);
+  assert.match(p.steps().join('\n'), /No citadel-workers WSL distro here yet: making it with the worker's installer[\s\S]*ok Installed the worker[\s\S]*podman version 4\.9\.3 in citadel-workers/);
+  const broke = pc({ platform: 'win32', role: 'gpu', answers: { ...GPU_WIN, 'wsl.exe -l -q': ok(''), 'powershell.exe': { code: 1, out: 'install-worker: The distro did not install: the lines above say why.' } }, config: {} });
+  await withInstaller(() => broke.run());
+  assert.deepEqual(broke.done(), { ok: false, why: 'The distro did not install: the lines above say why.' });
+  assert.ok(!broke.ran.some((r) => r.includes('nvidia-ctk')));
 });
 
 test('Windows screen Set up: screenshots on with a lock beside the config, a whole-screen shot, Notepad seen and closed', async () => {
@@ -182,23 +270,34 @@ test("a hello APK that doesn't build fails on its own step with the build's last
   assert.match(p.steps().at(-1)!, /fail Building the hello-world APK$/, 'the step names it; the output is in the why, once');
 });
 
-test('Builds on Windows runs podman in citadel-workers as its worker user, and says to set up Minion turns when the distro is missing', async () => {
-  const utf16 = (s: string) => s.split('').join('\0');
-  const win = { 'wsl.exe --version': ok('WSL version: 2.3.26.0'), 'wsl.exe -l -q': ok(utf16('Ubuntu\r\ncitadel-workers\r\n')) };
-  const via = 'wsl.exe -d citadel-workers -u citadel-worker --exec /bin/sh -c XDG_RUNTIME_DIR=/run/user/$(id -u) exec podman "$@" podman';
-  const answers = Object.fromEntries([...Object.entries(win), ...Object.entries(BUILDS_OK).map(([k, v]) => [`${via} ${k.slice('podman '.length)}`, v])]);
+test('Builds on Windows runs podman in citadel-workers as its worker user, and makes the distro itself when it is missing', async () => {
+  const answers = Object.fromEntries([...Object.entries(WSL), ...Object.entries(BUILDS_OK).map(([k, v]) => [`${VIA} ${k.slice('podman '.length)}`, v])]);
   const p = pc({ platform: 'win32', role: 'builds', ask: BUILDS, answers });
   await p.run();
   assert.equal(p.done().ok, true, JSON.stringify(p.said));
-  assert.ok(p.ran.includes(`${via} pull ${ANDROID}`));
-  const missing = pc({ platform: 'win32', role: 'builds', ask: BUILDS, answers: { ...win, 'wsl.exe -l -q': ok(utf16('Ubuntu\r\n')) } });
-  await missing.run();
-  assert.match(missing.done().why!, /citadel-workers WSL distro.*press Set up on Minion turns/);
-  assert.ok(!missing.ran.some((r) => r.includes('pull')));
+  assert.ok(p.ran.includes(`${VIA} pull ${ANDROID}`));
+  assert.ok(!p.ran.some((r) => r.startsWith('powershell.exe')), 'a distro that is there is not installed again');
+  const missing = pc({ platform: 'win32', role: 'builds', ask: BUILDS, answers: { ...answers, 'wsl.exe -l -q': ok(utf16('Ubuntu\r\n')), 'powershell.exe': ok('done') } });
+  await withInstaller(() => missing.run());
+  assert.equal(missing.done().ok, true, missing.steps().join('\n'));
+  assert.ok(
+    missing.ran.some((r) => r.startsWith('powershell.exe -NoProfile -ExecutionPolicy Bypass -File')),
+    "the worker's installer made it",
+  );
+  assert.doesNotMatch(JSON.stringify(missing.said), /press Set up on Minion turns/);
+  // A Test never installs: it says to press Set up.
+  const tested = pc({ platform: 'win32', role: 'builds', kind: 'test', ask: BUILDS, answers: { ...answers, 'wsl.exe -l -q': ok(utf16('Ubuntu\r\n')) } });
+  await tested.run();
+  assert.match(tested.done().why!, /citadel-workers WSL distro isn't on this PC: press Set up/);
+  assert.ok(!tested.ran.some((r) => r.startsWith('powershell.exe') || r.includes('pull')));
   const noWsl = pc({ platform: 'win32', role: 'builds', ask: BUILDS, answers: {} });
   await noWsl.run();
   assert.deepEqual(noWsl.said.find((s) => s.admin)?.admin, { needs: ['wsl'], pm: null, script: true, at: join(noWsl.ctx.home, 'coordinator-agent', 'elevate.ps1') }, 'WSL goes in the one elevate script');
   assert.match(readFileSync(join(noWsl.ctx.home, 'coordinator-agent', 'elevate.ps1'), 'utf8'), /wsl\.exe --install --no-distribution/);
+  const gpuNoWsl = pc({ platform: 'win32', role: 'gpu', answers: { 'nvidia-smi -L': GPU_WIN['nvidia-smi -L'] } });
+  await gpuNoWsl.run();
+  assert.deepEqual(gpuNoWsl.said.find((s) => s.admin)?.admin?.needs, ['wsl'], "GPU's Set up asks for WSL the same way");
+  assert.match(gpuNoWsl.done().why!, /restart the PC, then press Set up again/);
 });
 
 test('Builds with no podman on Linux asks for it as fixed words; Test pulls nothing and says to press Set up', async () => {

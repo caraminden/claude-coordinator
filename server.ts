@@ -102,7 +102,7 @@ import { backfillRuns, importAllRubrics } from './src/review-set.ts';
 import { serverWorkWatch } from './src/server-work.ts';
 import { every, stopAll, type Job } from './src/every.ts';
 import { HeavyPlacer } from './src/heavy-place.ts';
-import { type PoolPc, RunnerPool } from './src/runner-pool.ts';
+import { type PcUse, type PoolPc, RunnerPool } from './src/runner-pool.ts';
 import { poolOn } from './src/runner-pool.ts';
 import { POOL as RUNNER_POOL } from './src/runner-pool.ts';
 import { BUSY, OwnerBusy, offWords } from './src/owner-busy.ts';
@@ -2395,12 +2395,21 @@ if (!BOOT_CHECK) every('heavy job leases', 15_000, () => heavyPlacer.expire());
 // Each CI machine's pause and its owner's busy spells (Build 11 P4, src/owner-busy.ts): the pool starts nothing new on one
 // that is paused or whose owner is in a game or working it hard, and says why in the job's reason.
 /** A machine's whole-PC say on a build (#2333): its owner's pause or busy spell, its CPU, and the builds just started there. */
+/** Threads of the builds started on a machine too lately for a load reading to show them (#2333). */
+function buildsUnseen(id: number, now: number): number {
+  const lately = store.machineJobs({ machine: id, states: ['starting', 'running'] }, 50).filter((j) => j.go === 'builds' && now - (j.started_at ?? now) < RUNNER_POOL.unseenMs);
+  return lately.reduce((a, j) => a + buildThreads(j), 0);
+}
+/** A PC's reading with the builds just started there, which it can't show yet, added to its use. */
+function withBuilds(id: number, pc: PcUse | null): PcUse | null {
+  return pc && { ...pc, used: pc.used + buildsUnseen(id, Date.now()) };
+}
 function buildPc(id: number): BuildPc {
   const now = Date.now();
-  const lately = store.machineJobs({ machine: id, states: ['starting', 'running'] }, 50).filter((j) => j.go === 'builds' && now - (j.started_at ?? now) < RUNNER_POOL.unseenMs);
   // Only a runner agent sends the PC's readings: a Builds-only machine without one keeps the balancer's room.
   const windows = !!machines.runnerHost(id, 'windows');
-  return { off: offWords(ownerBusy.use(id)), ...(windows || machines.runnerHost(id, 'linux') ? { use: ciLoad.pcThreads(id, now, RUNNER_POOL.pcWindowMs, windows) } : {}), unseen: lately.reduce((a, j) => a + buildThreads(j), 0) };
+  // The pool's just-started jobs count too, as builds count in the pool's room: each lane's new starts are unseen by the other's reading.
+  return { off: offWords(ownerBusy.use(id)), ...(windows || machines.runnerHost(id, 'linux') ? { use: ciLoad.pcThreads(id, now, RUNNER_POOL.pcWindowMs, windows) } : {}), unseen: buildsUnseen(id, now) + runnerPool.unseenOn(id, now) };
 }
 const ownerBusy = new OwnerBusy({
   store,
@@ -2535,7 +2544,7 @@ const runnerPool = new RunnerPool({
           // What its runners really use (#2333): the pool counts it where it is more than the books.
           cpu: ciLoad.runnerThreads(m.id),
           // The whole PC's (#2333): new jobs start only while it is under POOL.pcShare; none before its first fresh sample.
-          pc: os.length ? ciLoad.pcThreads(m.id, Date.now(), RUNNER_POOL.pcWindowMs, os.includes('windows')) : undefined,
+          pc: os.length ? withBuilds(m.id, ciLoad.pcThreads(m.id, Date.now(), RUNNER_POOL.pcWindowMs, os.includes('windows'))) : undefined,
         },
       ];
     });

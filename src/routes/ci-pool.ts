@@ -31,7 +31,7 @@ export const ciPoolRoutes: Route[] = [
             // A Pause or "Run CI anyway" since the pool's last pass shows at once, not after the next one (P4).
             const use = m.use && app.ownerBusy ? app.ownerBusy.use(m.id) : m.use;
             const off = use && m.off !== 'is offline' ? offWords(use) : m.off;
-            return { ...m, use, off, running: m.running.map((r) => (sees(r.scheme) ? r : { ...r, repo: '', scheme: 0, name: "another scheme's job" })) };
+            return { ...m, use, off, running: m.running.map((r) => (sees(r.scheme) ? r : { ...r, repo: '', scheme: 0, name: "another scheme's job", measured: null })) };
           }),
         pooled: app.store
           .listProjects()

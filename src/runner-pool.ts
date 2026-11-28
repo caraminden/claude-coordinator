@@ -529,6 +529,16 @@ export class RunnerPool {
     return this.current;
   }
 
+  /** Threads of the pool's jobs on a machine too new for a load reading to show (POOL.unseenMs): the Builds lane counts them too (#2333). */
+  unseenOn(machine: number, now: number): number {
+    const open = [...(this.open?.values() ?? [])];
+    const onJob = new Set(open.flatMap((o) => (o.runner ? [o.runner.toLowerCase()] : [])));
+    let n = 0;
+    for (const o of open) if (o.runner && o.ranOn === machine && now - (o.startedAt ?? 0) < POOL.unseenMs) n += o.size;
+    for (const r of this.started.values()) if (r.machine === machine && !onJob.has(r.name.toLowerCase())) n += r.size;
+    return n;
+  }
+
   /**
    * The machines that could take the scheme's jobs now: lending it CI and not off; none when one of its queued jobs fits no
    * such machine (its OS, or a signed-in session for a desktop job). For CI health's "fine" (a pool scheme has no standing runner to be online).

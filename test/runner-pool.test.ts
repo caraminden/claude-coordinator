@@ -679,7 +679,7 @@ import { Readable } from 'node:stream';
 
 test("/api/ci/pool shows a person only the jobs of the schemes they can see, with the whole line's count; another scheme's running job by its size only", async () => {
   const lineJob = (id: number, scheme: number) => ({ repo: `r/${scheme}`, scheme, id, run: id, name: `job ${id}`, labels: [], ship: false, since: NOW, size: 4, place: id, step: 2, machine: null, why: 'room', pool: false, starting: false });
-  const running = (scheme: number) => ({ repo: `r/${scheme}`, scheme, name: `tests ${scheme}`, size: 4, since: NOW, pool: true, starting: false });
+  const running = (scheme: number) => ({ repo: `r/${scheme}`, scheme, name: `tests ${scheme}`, size: 4, measured: { threads: 3.2, runs: 5 }, since: NOW, pool: true, starting: false });
   const view = { at: NOW, watching: false, line: [lineJob(1, PEEK), lineJob(2, MANDATE), lineJob(3, PEEK)], machines: [{ id: 1, name: 'cara-desktop', limit: 16, used: 8, free: 8, off: null, running: [running(PEEK), running(MANDATE)] }] };
   const settings = new Map<string, unknown>([[poolKey(PEEK), true]]);
   const read = async (pool: { view(): typeof view } | undefined, who: 'cara' | 'josh' = 'cara') => {
@@ -705,10 +705,10 @@ test("/api/ci/pool shows a person only the jobs of the schemes they can see, wit
   );
   assert.equal(got.total, 3);
   assert.deepEqual(
-    got.machines[0].running.map((r: { name: string; scheme: number; size: number }) => [r.name, r.scheme, r.size]),
+    got.machines[0].running.map((r: { name: string; scheme: number; size: number; measured: unknown }) => [r.name, r.scheme, r.size, r.measured]),
     [
-      [`tests ${PEEK}`, PEEK, 4],
-      ["another scheme's job", 0, 4],
+      [`tests ${PEEK}`, PEEK, 4, { threads: 3.2, runs: 5 }],
+      ["another scheme's job", 0, 4, null],
     ],
   );
   assert.deepEqual(got.pooled, [PEEK]);
@@ -1092,4 +1092,17 @@ test("a job bigger than the PC's share waits for all of the share, not for room 
     [1],
     'a quiet PC starts it',
   );
+});
+
+test("the pool's jobs too new for a load reading count in the Builds lane's room, until a reading can show them (#2333 verifier)", () => {
+  const w = poolWorld();
+  w.pool.pass(w.sight([w.j(w.toc, 11), w.j(w.toc, 12)]));
+  assert.equal(w.pool.unseenOn(1, w.now()), 8, 'two runners starting, 4 threads each');
+  assert.equal(w.pool.unseenOn(2, w.now()), 0, 'another machine has none');
+  w.tick(POOL.pollMs);
+  w.pool.pass(w.sight([w.j(w.toc, 11, { status: 'in_progress', runner: 'pool-m1-l1-j11' }), w.j(w.toc, 12, { status: 'in_progress', runner: 'pool-m1-l2-j12' })]));
+  assert.equal(w.pool.unseenOn(1, w.now()), 8, 'just running: no reading shows them yet');
+  w.tick(POOL.unseenMs);
+  w.pool.pass(w.sight([w.j(w.toc, 11, { status: 'in_progress', runner: 'pool-m1-l1-j11' }), w.j(w.toc, 12, { status: 'in_progress', runner: 'pool-m1-l2-j12' })]));
+  assert.equal(w.pool.unseenOn(1, w.now()), 0, "past POOL.unseenMs the PC's reading has them");
 });

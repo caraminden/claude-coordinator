@@ -150,6 +150,8 @@ async function closeNotepad(ctx, since) {
 
 // ---------- GPU: the card, podman, NVIDIA's toolkit and its device list, then nvidia-smi in a container ----------
 
+/** The first machine agent (machine-agent.mjs AGENT_VERSION) that runs GPU jobs in the citadel-workers distro. */
+const WSL_JOBS_AGENT = 7;
 export const GPU_IMAGE = 'docker.io/library/ubuntu:24.04';
 /** Where a Windows PC's GPU jobs live: in the citadel-workers distro (it sees no Windows drive), which the agent reaches over WSL's share. */
 export const GPU_JOBS_LINUX = '/home/citadel-worker/citadel-gpu-jobs';
@@ -179,6 +181,11 @@ async function gpu(ctx, say, end) {
   const card = first(smi.out).replace(/\s*\(UUID:.*\)$/, '');
   await say(n++, `The GPU: ${card}`, 'ok');
   if (win) {
+    // Version 7 runs a distro jobs block's jobs in the distro; one from before would run them with Windows' own podman.
+    if (!(ctx.agent >= WSL_JOBS_AGENT)) {
+      const why = "This PC's machine agent is from before GPU jobs ran in WSL: press Update on its card, then press Set up again.";
+      return say(n, why, 'fail').then(() => end(false, { why }));
+    }
     n = await gpuDistro(ctx, say, end, n);
     if (n === null) return;
   } else {

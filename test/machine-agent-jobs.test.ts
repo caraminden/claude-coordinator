@@ -937,7 +937,7 @@ test('a Windows jobs block names citadel-workers and a folder in it; Windows fol
   assert.match(local.problems.join('\n'), /dir must be a folder in citadel-workers/);
 });
 
-test('in the citadel-workers distro: podman goes through wsl.exe, mounts and the log take its Linux paths, and the job folders go to its worker user', async () => {
+test('in the citadel-workers distro: podman goes through wsl.exe (a stop too, once the block is gone), mounts and the log take its Linux paths, and the job folders go to its worker user', async () => {
   // A share path as Windows names it; on Linux it is one oddly named folder under the test's own root.
   const unc = '\\\\wsl.localhost\\citadel-workers\\home\\citadel-worker\\jobs';
   const was = process.cwd();
@@ -945,7 +945,9 @@ test('in the citadel-workers distro: podman goes through wsl.exe, mounts and the
   // A wsl.exe that writes down what it was asked and says yes: the chown's stand-in.
   const bin = join(root, 'bin');
   mkdirSync(bin, { recursive: true });
-  writeFileSync(join(bin, 'wsl.exe'), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${join(root, 'wsl.log')}'\n`, { mode: 0o755 });
+  // podman as the worker user goes on to the fake podman, so the runner's own wsl.exe command is what runs the job.
+  const worker = `if [ "$4" = citadel-worker ]; then shift 9; exec '${node}' '${fakePodman}' '${fakes}' "$@"; fi\n`;
+  writeFileSync(join(bin, 'wsl.exe'), `#!/bin/sh\n${worker}printf '%s\\n' "$*" >> '${join(root, 'wsl.log')}'\n`, { mode: 0o755 });
   process.chdir(root);
   process.env.PATH = `${bin}:${path}`;
   try {
@@ -956,7 +958,7 @@ test('in the citadel-workers distro: podman goes through wsl.exe, mounts and the
     runners.push(own);
     assert.deepEqual(own.podman, wslPodman('citadel-workers'));
     assert.deepEqual(wslPodman('citadel-workers').slice(0, 5), ['wsl.exe', '-d', 'citadel-workers', '-u', 'citadel-worker']);
-    const r = runner(b);
+    const r = runner(b, () => {}, { podman: null });
     const msg = start({}, { reads: [] });
     await r.handle(msg);
     await until('running', () => lastState(msg.id)?.state === 'running', undefined, statesTail);
@@ -966,10 +968,18 @@ test('in the citadel-workers distro: podman goes through wsl.exe, mounts and the
     for (const want of [`path=${linux}/job.log`, `type=bind,src=${linux}/in,dst=/in,ro`, `type=bind,src=${linux}/out,dst=/out`, `type=bind,src=${linux}/state,dst=/state`, 'type=bind,src=/home/citadel-worker/jobs/cache/whisperx,dst=/cache']) assert.ok(run.includes(want), `${want} in ${run.join(' ')}`);
     assert.ok(!run.some((a: string) => a.includes('wsl.localhost')), 'no share path reaches podman');
     assert.equal(readFileSync(join(unc, String(msg.id), 'in', 'clip.wav'), 'utf8'), `audio for ${msg.id}`, 'the agent writes through the share');
-    exitContainer(msg.id, 0);
-    await until('done', () => lastState(msg.id)?.state === 'done', undefined, statesTail);
+    // The owner takes the jobs block away mid-job: the stop still goes to the distro's podman, which ends it.
+    await r.setBlock(null);
+    assert.deepEqual(r.podman, wslPodman('citadel-workers'));
+    await r.handle({ type: 'job.stop', id: msg.id });
+    await until('stopped', () => lastState(msg.id)?.state === 'stopped', undefined, statesTail);
+    assert.ok(
+      podmanCalls().some(([cmd, ...a]) => cmd === 'rm' && a.includes(`citadel-job-${msg.id}`)),
+      'removed by the distro podman',
+    );
+    await r.setBlock(b);
     // A chown that fails ends the job with why, before any input or container.
-    writeFileSync(join(bin, 'wsl.exe'), "#!/bin/sh\necho 'chown: invalid user' >&2\nexit 1\n", { mode: 0o755 });
+    writeFileSync(join(bin, 'wsl.exe'), `#!/bin/sh\n${worker}echo 'chown: invalid user' >&2\nexit 1\n`, { mode: 0o755 });
     const bad = start({}, { reads: [] });
     await r.handle(bad);
     await until('failed', () => lastState(bad.id)?.state === 'failed', undefined, statesTail);

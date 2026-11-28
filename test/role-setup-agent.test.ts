@@ -17,7 +17,7 @@ type Out = { code: number; out: string };
 const TOKEN = `ccm_1_${'a'.repeat(43)}`;
 
 /** A fake PC: `answers` says what each program prints (by "program arg"), anything missing isn't installed. */
-function pc(o: { platform?: string; role: string; kind?: string; ask?: Record<string, unknown>; answers?: Record<string, Out>; config?: unknown; capture?: (file: string, window: string) => Promise<string>; busy?: boolean; root?: boolean }) {
+function pc(o: { platform?: string; role: string; kind?: string; ask?: Record<string, unknown>; answers?: Record<string, Out>; config?: unknown; capture?: (file: string, window: string) => Promise<string>; busy?: boolean; root?: boolean; agent?: number }) {
   const home = join(dir, `pc-${n++}`);
   const configFile = join(home, 'machine-agent.json');
   rmSync(home, { recursive: true, force: true });
@@ -34,6 +34,7 @@ function pc(o: { platform?: string; role: string; kind?: string; ask?: Record<st
     token: TOKEN,
     home,
     root: !!o.root,
+    agent: o.agent ?? 7,
     exec: async (cmd: string, args: string[]) => {
       const line = [cmd, ...args].join(' ');
       ran.push(line);
@@ -151,6 +152,12 @@ test('GPU Set up on Windows runs in citadel-workers: the card, the toolkit, a fr
   assert.ok(!p.ran.some((r) => r.startsWith('podman ') || r.startsWith('nvidia-ctk')), "nothing runs on Windows' own side but nvidia-smi and wsl.exe");
   // The owner's caps stay; the folder moves into the distro, since it sees no Windows drive.
   assert.deepEqual(p.config().jobs, { dir: UNC, distro: 'citadel-workers', folders: {}, max_disk_gb: 80, gpu: true });
+  // An agent from before runs a distro block's jobs with Windows' own podman: it is sent to Update, and nothing changes.
+  const old = pc({ platform: 'win32', role: 'gpu', answers: GPU_WIN, config: {}, agent: 6 });
+  await old.run();
+  assert.match(old.done().why!, /press Update on its card, then press Set up again/);
+  assert.deepEqual(old.ran, ['nvidia-smi -L']);
+  assert.deepEqual(old.config(), {});
   // Pressed again: already on, nothing rewritten.
   const again = pc({ platform: 'win32', role: 'gpu', answers: GPU_WIN, config: p.config() });
   await again.run();

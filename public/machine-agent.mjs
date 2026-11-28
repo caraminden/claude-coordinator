@@ -1500,13 +1500,15 @@ export class JobRunner {
 
   /** podman as a list: the one given, else the jobs block's distro's (Windows), else this computer's own. */
   get podman() {
-    return this.ownPodman ?? (this.block?.distro ? wslPodman(this.block.distro) : ['podman']);
+    return this.ownPodman ?? (this.distro ? wslPodman(this.distro) : ['podman']);
   }
 
   /** The owner changed the jobs block. With none, new jobs are refused; jobs already here keep their limits. */
   async setBlock(block) {
     const fresh = block && block.dir !== this.block?.dir;
     this.block = block;
+    // Kept when the block goes: a job still running in the distro is stopped and cleaned up there.
+    if (block) this.distro = block.distro ?? null;
     if (!fresh) return;
     await this.restore();
     this.restored = true;
@@ -2522,7 +2524,7 @@ async function installService(name, argv) {
 // ---------- connect with a join code (Build 7 M2) ----------
 
 /** This agent's version, in its report. A row whose agent reports nothing is from before and offers Update. */
-export const AGENT_VERSION = 6;
+export const AGENT_VERSION = 7;
 
 /** A program's output, or null when it isn't there, fails or takes too long. Windows' wsl.exe writes UTF-16. */
 function probe(command, args, timeout = 8000) {
@@ -2958,6 +2960,7 @@ async function main() {
     await runSetup({
       ask,
       platform: process.platform,
+      agent: AGENT_VERSION,
       configFile,
       appUrl,
       token,

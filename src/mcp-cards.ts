@@ -46,7 +46,7 @@ export const ASK_QUESTION = () => ({
                   recommended: { type: 'boolean', description: 'true on the option you recommend, listed first; the card labels it "(Recommended)". Leave the words out of the label.' },
                   start: {
                     type: 'object',
-                    description: 'A pick starts: {handoff, title, type, model?, effort?, start_after?, build?, after?, when?}.',
+                    description: 'Starts: {handoff, title, type, model?, effort?, start_after?, build?, after?, when?}.',
                   },
                 },
                 required: ['label'],

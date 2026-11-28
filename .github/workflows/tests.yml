@@ -32,7 +32,7 @@ on:
         # auto, a run started by hand or by Citadel (a red main's re-run): GitHub's 20 shards on a public repo, where they are free,
         # and the desktop on a private one, where they spend Actions minutes (#2331, Cara, 2026-11-28: "Hand-started and main").
         # land.sh's fallback names desktop; the nightly has no inputs and stays on the desktop for its store points (ADR 0043).
-        description: "auto (GitHub's runners on a public repo, else the desktop), desktop (Cara's desktop, as a ship's fallback or a run by hand) or github (20 shards on GitHub's runners)"
+        description: "auto (GitHub's runners on a public repo, else the desktop), desktop (Cara's desktop, as a ship's fallback or a run by hand) or github (19 shards on GitHub's runners)"
         type: choice
         options: [auto, desktop, github]
         default: auto
@@ -337,7 +337,7 @@ jobs:
           name: split-times
           path: ${{ runner.temp }}/times-in
       - name: main as the times job saw it
-        run: git branch -f main "${{ needs.times.outputs.main }}"
+        run: git checkout -q --detach && git branch -f main "${{ needs.times.outputs.main }}" # on main itself, git won't move the checked-out branch
       # Ubuntu's AppArmor blocks the user namespaces Chrome's sandbox needs, and its runner user has no systemd manager
       # until it lingers (#2198's probe). These machines are GitHub's and thrown away after the job: root is fine here.
       - name: Chrome's sandbox and a systemd manager for the runner user
@@ -401,7 +401,7 @@ jobs:
         with:
           node-version: 26
       - name: main as the times job saw it
-        run: git branch -f main "${{ needs.times.outputs.main }}"
+        run: git checkout -q --detach && git branch -f main "${{ needs.times.outputs.main }}" # on main itself, git won't move the checked-out branch
       - name: Chrome's sandbox and a systemd manager for the runner user
         run: |
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0

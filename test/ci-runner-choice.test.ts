@@ -201,7 +201,8 @@ test("a ship's push runs 19 shards and a burn-in job on GitHub's runners, and ev
   assert.match(shard, /^ {4}needs: times\n {4}runs-on: ubuntu-latest\n/m);
   assert.match(times, /git ls-remote "\$GITHUB_SERVER_URL\/\$GITHUB_REPOSITORY" refs\/heads\/main/);
   assert.match(shard, /name: split-times\n/);
-  assert.match(shard, /git branch -f main "\$\{\{ needs\.times\.outputs\.main \}\}"/);
+  // A run on main itself (a dispatch, #2331) has main checked out, and git won't move the branch it stands on: detach first.
+  assert.match(shard, /git checkout -q --detach && git branch -f main "\$\{\{ needs\.times\.outputs\.main \}\}"/);
   assert.doesNotMatch(shard, /actions\/cache/, 'no shard reads the times cache itself');
   assert.ok(yml.includes(`(${onGh}) && format('citadel-github-{0}', github.run_id)`), "a group per run: shards never cancel a land's desktop run");
   assert.match(shard, /fail-fast: false/);
@@ -219,7 +220,8 @@ test("a ship's push runs 19 shards and a burn-in job on GitHub's runners, and ev
   // fallback still names the desktop, and the nightly has no inputs, so both stay there.
   assert.match(yml, /where:\n(.*\n)*? +options: \[auto, desktop, github\]\n +default: auto/, 'a dispatch with no where is auto');
   assert.match(landText(), /'inputs\[where\]=desktop'/);
-  assert.doesNotMatch(onGh, /schedule|refs\/heads\/(check|early|main)\//, 'the nightly, a check and an early run stay on the desktop');
+  // main gets no push run, so "main" is its dispatches: a push trigger there would put 20 jobs on every deploy.
+  assert.match(yml, /\n {2}push:\n {4}branches: \['land\/\*\*', 'check\/\*\*', 'early\/\*\*', 'pre\/\*\*'\]\n/);
 });
 
 // #2210 (Cara, 2026-11-27: "Run any minion that is waiting for a "Ship it" through the full suite on github"): a pre-ship

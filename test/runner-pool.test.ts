@@ -718,6 +718,44 @@ test('the switch: a scheme is on the pool only once a member turns it on, and of
   await assert.rejects(patch({ on: 'yes' }), /on must be true/);
 });
 
+test('the switch parks the old runners only when it was off; keep ends the trial, and only on the pool (P6)', async () => {
+  const store = new Store(':memory:');
+  const p = store.getProject(store.createProject('Peek Auras', null).id)!;
+  const calls: string[] = [];
+  const park = {
+    begin: (id: number) => void calls.push(`begin ${id}`),
+    keep: (id: number) => (calls.push(`keep ${id}`), true),
+    state: () => null,
+    tick: async () => {},
+  };
+  const patch = async (body: unknown) => {
+    const req = Object.assign(Readable.from([Buffer.from(JSON.stringify(body))]), { headers: { 'content-type': 'application/json' } });
+    const res = {
+      status: 0,
+      body: '',
+      headersSent: false,
+      setHeader() {},
+      writeHead(s: number) {
+        this.status = s;
+        return this;
+      },
+      end(b?: string) {
+        this.body = b ?? '';
+      },
+    };
+    await ciPoolRoutes[1].handler({ req, res, app: { store, park }, project: p } as never);
+    return res;
+  };
+  await assert.rejects(patch({ on: true, keep: true }), /isn't on the runner pool/);
+  await patch({ on: true });
+  await patch({ on: true });
+  assert.deepEqual(calls, [`begin ${p.id}`], 'a switch already on parks nothing again');
+  await assert.rejects(patch({ on: true, keep: 'yes' }), /keep must be true/);
+  await patch({ on: true, keep: true });
+  assert.deepEqual(calls, [`begin ${p.id}`, `keep ${p.id}`]);
+  assert.equal(poolOn(store, p.id), true);
+});
+
 test("a pool scheme's desktop jobs start in the signed-in session, one at a time per machine, beside its plain jobs (P6)", () => {
   const w = poolWorld({ pooled: new Set([PEEK]), limit: 16 });
   const desk = (id: number) => w.j(w.peek, id, { labels: ['self-hosted', 'peek-auras-desktop'] });

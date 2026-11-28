@@ -508,4 +508,18 @@ export interface CiPool {
   watching: boolean;
   /** The schemes the viewer sees that are on the pool. */
   pooled: number[];
+  /** Each scheme's old runners parked while its move to the pool is on trial (src/runner-park.ts, P6). */
+  parked?: CiPoolParked[];
+}
+
+export interface CiPoolParked {
+  scheme: number;
+  /** Runners GitHub has parked. */
+  runners: number;
+  /** Runners still being parked or put back. */
+  waiting: number;
+  /** The move passed: they come off for good. */
+  kept: boolean;
+  /** What GitHub last refused, while Citadel tries again. */
+  error: string | null;
 }

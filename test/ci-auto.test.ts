@@ -26,6 +26,7 @@ function world() {
   const queued = new Map<string, Set<string>>();
   const room = new Map<number, number>();
   const pooled = new Set<number>();
+  const parked = new Set<number>();
   let workflows: Record<number, string[]> = {};
   let now = 1_000_000;
   const started: string[] = [];
@@ -49,6 +50,7 @@ function world() {
       store.setEventData(e.id, { ...JSON.parse(e.data), settled: { at: now, by: 'Citadel' } });
     },
     pooled: (p) => pooled.has(p.id),
+    parked: (p) => parked.has(p.id),
     workflows: async (p) => workflows[p.id] ?? [],
     now: () => now,
     log: () => {},
@@ -65,6 +67,7 @@ function world() {
     queued,
     room,
     pooled,
+    parked,
     started,
     cards,
     settled,
@@ -263,6 +266,22 @@ test('a scheme on the runner pool gets no standing runners and has those it had 
   w.pooled.delete(w.delve.id);
   await w.auto.pass();
   assert.deepEqual(w.started, ['remove Delve linux cara-desktop', 'add Delve linux cara-desktop']);
+});
+
+test('a scheme whose move to the pool is on trial keeps its parked old runners installed; kept, they come off (P6)', async () => {
+  const w = world();
+  const desk = w.pc('cara-desktop', w.cara.id, [w.delve.id], { runner_agent: true });
+  w.up(desk);
+  w.setWorkflows({ [w.delve.id]: [LINUX_CI] });
+  w.samples.set(`${desk.id}:linux`, new Set(['caraminden/delve']));
+  w.pooled.add(w.delve.id);
+  w.parked.add(w.delve.id);
+  await w.auto.pass();
+  assert.deepEqual(w.started, [], 'parked, not removed: undo is only putting the labels back');
+  w.parked.delete(w.delve.id);
+  w.tick(RETRY_MS + 1);
+  await w.auto.pass();
+  assert.deepEqual(w.started, ['remove Delve linux cara-desktop']);
 });
 
 test("a scheme someone joins or makes later is lent their PCs' CI; one they unticked stays unticked", () => {

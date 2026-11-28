@@ -78,6 +78,8 @@ export interface CiAutoDeps {
   settle(card: { ticket: number; question: string }, line: string): void;
   /** The scheme is on the runner pool (src/runner-pool.ts poolOn, Build 11 P3): it gets no standing runners, and those it has come off. */
   pooled?: (project: Project) => boolean;
+  /** Its move to the pool is on trial (src/runner-park.ts, P6): its old runners are parked by label, and stay installed until it is kept. */
+  parked?: (project: Project) => boolean;
   workflows?: (project: Project) => Promise<string[]>;
   now?: () => number;
   log?: (line: string) => void;
@@ -175,6 +177,7 @@ export class CiAuto {
         for (const repo of (this.d.standingOn ?? this.d.reposOn)(m.id, os)) {
           const project = projects.find((p) => repoSlug(p.repo_url)?.toLowerCase() === repo);
           if (!project || (lendsCi(this.d.store, m, project) && !this.d.pooled?.(project))) continue;
+          if (this.d.pooled?.(project) && this.d.parked?.(project)) continue;
           const key = `remove:${project.id}:${os}:${m.id}`;
           if ((this.next.get(key) ?? 0) > this.now()) continue;
           this.next.set(key, this.now() + RETRY_MS);

@@ -531,6 +531,59 @@ const poolSwitch = (s, pool, redraw) => {
   );
 };
 
+/** Schemes whose "Remove them for good" was clicked, until the save settles. @type {Set<number>} */
+const keepAsked = new Set();
+
+/**
+ * The scheme's old runners, parked while its move to the pool is on trial (P6): how many, and the button that keeps the move.
+ * @param {CiScheme} s
+ * @param {import('./types/ci.js').CiPoolParked} park
+ * @param {boolean} on
+ * @param {() => void} redraw
+ */
+const parkRow = (s, park, on, redraw) => {
+  const n = park.runners + park.waiting;
+  const runners = `${n} old runner${n === 1 ? '' : 's'}`;
+  const kept = park.kept || keepAsked.has(s.id);
+  const text = park.error
+    ? `Citadel couldn't change ${runners}' labels on GitHub: ${park.error}. It tries again every minute.`
+    : !on
+      ? `Putting the labels back on ${runners}, so they take this scheme's jobs again.`
+      : kept
+        ? `${runners[0].toUpperCase()}${runners.slice(1)} come off this scheme's computers within half an hour.`
+        : `${runners[0].toUpperCase()}${runners.slice(1)} stay installed but take no jobs. Switching the pool off puts them back at once.`;
+  const keep = h(
+    'button',
+    {
+      type: 'button',
+      class: 'secondary small',
+      onclick: () =>
+        optimistic({
+          label: `remove ${s.name}'s parked runners`,
+          key: `ci-park:${s.id}`,
+          apply: () => {
+            keepAsked.add(s.id);
+            redraw();
+          },
+          send: () => api(`api/projects/${s.id}/ci-pool`, { method: 'PATCH', body: { on: true, keep: true } }),
+          undo: () => {
+            keepAsked.delete(s.id);
+            redraw();
+          },
+        }).then(
+          () => {
+            park.kept = true;
+            keepAsked.delete(s.id);
+            redraw();
+          },
+          () => {},
+        ),
+    },
+    'Remove them for good',
+  );
+  return hueRow({ hue: park.error ? 'waiting' : 'held', lead: park.error ? 'GitHub refused' : kept && on ? 'Coming off' : `${n} parked`, meta: on && !kept && !park.error ? keep : null }, text);
+};
+
 /**
  * The scheme's switch between the pool and its standing runners, and its jobs in the pool's one line across every scheme,
  * each with its place and where it starts or why it waits.
@@ -544,11 +597,12 @@ function poolBlock(s, pool, redraw) {
   const on = poolAsked.get(s.id) ?? pool.pooled.includes(s.id);
   const waiting = mine.filter((j) => !j.starting && !j.machine).length;
   const hue = waiting ? 'waiting' : on ? 'done' : 'muted';
+  const park = pool.parked?.find((x) => x.scheme === s.id);
   const prose = pool.watching
     ? 'Watching only here: the pool shows where it would start each job and why the rest wait, and starts none.'
     : on
-      ? "The pool starts a one-job runner for each of this scheme's jobs on a machine with room, and the runner is gone once its job ends. Its standing runners are off."
-      : "This scheme's standing runners take its jobs. On the pool, Citadel starts a one-job runner for each job on a machine with room instead, and takes the standing runners off.";
+      ? `The pool starts a one-job runner for each of this scheme's jobs on a machine with room, and the runner is gone once its job ends. ${park && !park.kept ? 'Its standing runners are parked.' : 'Its standing runners are off.'}`
+      : "This scheme's standing runners take its jobs. On the pool, Citadel starts a one-job runner for each job on a machine with room instead, and parks the standing runners until you remove them for good.";
   const [row] = settingsRow(
     {
       key: `ci-pool-${s.id}`,
@@ -558,6 +612,7 @@ function poolBlock(s, pool, redraw) {
       summary: [on ? toneChip('ok', 'On the pool') : toneChip('neutral', 'Standing runners'), mine.length ? `${mine.length} in line · ${pool.total} in all` : `nothing in line · ${pool.total} in all`],
     },
     poolSwitch(s, pool, redraw),
+    park ? h('div', { class: 'hue-rows' }, parkRow(s, park, on, redraw)) : null,
     h('p', { class: 'look-prose' }, prose),
     mine.length
       ? showFirst({ key: `ci-pool-${s.id}`, items: mine.map(poolItem), n: 6, noun: 'jobs', wrap: (rows) => h('div', { class: 'hue-rows' }, ...rows) })

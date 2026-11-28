@@ -37,22 +37,39 @@ export const ciPoolRoutes: Route[] = [
           .listProjects()
           .filter((p) => sees(p.id) && poolOn(app.store, p.id))
           .map((p) => p.id),
+        // Each scheme's parked old runners while its move is on trial (P6): how many, kept or not, and what GitHub last refused.
+        parked: app.store.listProjects().flatMap((p) => {
+          const s = sees(p.id) ? app.park?.state(p.id) : null;
+          return s ? [{ scheme: p.id, runners: s.runners.filter((r) => r.done).length, waiting: s.runners.filter((r) => !r.done).length, kept: !!s.kept, error: s.error ?? null }] : [];
+        }),
       });
     },
   },
   {
-    // Any member flips it, as any scheme setting (#621). On: the pool starts the scheme's jobs and its standing runners come
-    // off (src/ci-auto.ts, within its next pass); off: they come back the old way. A runner already on a job finishes it.
+    // Any member flips it, as any scheme setting (#621). On: the pool starts the scheme's jobs and its standing runners are
+    // parked by label, still installed (src/runner-park.ts, P6); off: their labels go back and they take its jobs again at
+    // once. With keep, the parked runners come off for good (src/ci-auto.ts, within its next pass). A runner already on a job finishes it.
     method: 'PATCH',
     path: '/api/projects/:project/ci-pool',
     who: ['person', 'taskmaster'],
     async handler({ req, res, app, project }) {
-      const { on } = await readJson(req, 1_000);
+      // keep: the move passed, and its parked old runners come off for good (src/runner-park.ts, P6).
+      const { on, keep } = await readJson(req, 1_000);
       if (typeof on !== 'boolean') throw new HttpError(400, 'on must be true (the runner pool) or false (standing runners)');
-      if (on) app.store.setSetting(poolKey(project!.id), true);
-      else app.store.deleteSetting(poolKey(project!.id));
-      console.log(`Runner pool: ${project!.name} is now on ${on ? 'the runner pool' : 'its standing runners'}`);
-      json(res, 200, { on });
+      if (keep !== undefined && keep !== true) throw new HttpError(400, 'keep must be true, or left out');
+      const id = project!.id;
+      if (keep) {
+        if (!on || !poolOn(app.store, id)) throw new HttpError(409, `${project!.name} isn't on the runner pool, so there is no move to keep`);
+        if (!app.park?.keep(id)) throw new HttpError(409, `${project!.name} has no parked runners to remove`);
+        console.log(`Runner pool: ${project!.name} keeps the pool; its parked runners come off`);
+      } else if (on) {
+        // A switch that was off parks the old runners (a trial); one already on changes nothing.
+        if (!poolOn(app.store, id)) app.park?.begin(id);
+        app.store.setSetting(poolKey(id), true);
+      } else app.store.deleteSetting(poolKey(id));
+      if (!keep) console.log(`Runner pool: ${project!.name} is now on ${on ? 'the runner pool' : 'its standing runners'}`);
+      void app.park?.tick();
+      json(res, 200, { on, park: app.park?.state(id) ?? null });
     },
   },
 ];

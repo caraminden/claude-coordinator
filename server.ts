@@ -148,6 +148,7 @@ import { loadDecisions, memoryLogins } from './src/decisions-load.ts';
 import { GithubLink, schemeGithub } from './src/github-link.ts';
 import { RepoAccess } from './src/repo-access.ts';
 import { RunnerCap, runnersBeside } from './src/runner-cap.ts';
+import { RunnerPark } from './src/runner-park.ts';
 import { lendsCi, RunnerJobs, RunnerTokens, runnerLabel, runnerManifests } from './src/ci-runner.ts';
 import { RunnerSlots } from './src/runner-slots.ts';
 import { POOL } from './src/turn-line.ts';
@@ -2320,6 +2321,8 @@ if (!BOOT_CHECK) ciLoad.start();
 // CI runners join schemes by themselves (#2064): a scheme whose workflows or queued jobs ask for its runner gets one on the
 // best PC lending it CI; an unticked scheme's come off; no PC lending while jobs wait is one card in its Taskmaster's chat.
 let ciQueuedLabels = new Map<string, Set<string>>();
+// A scheme's move to the pool parks its old runners by label until the move passes; switching off puts them back (P6, src/runner-park.ts).
+const runnerPark = new RunnerPark({ store, tokens: runnerTokens, pooled: (id) => poolOn(store, id) });
 const ciAuto = new CiAuto({
   store,
   runnerMachines: (os) => machines.runnerMachines(os),
@@ -2336,6 +2339,7 @@ const ciAuto = new CiAuto({
   settle: (card, line) => settleCard(card, APP_NAME, line),
   // A scheme on the runner pool (Build 11 P3) gets no standing runners, and those it had come off.
   pooled: (project) => poolOn(store, project.id),
+  parked: (project) => runnerPark.trial(project.id),
 });
 if (!BOOT_CHECK && !PREVIEW) every('ci runners by themselves', CI_AUTO_PASS_MS, () => ciAuto.pass(), CI_AUTO_PASS_MS);
 // Ships go first on the CI desktop (#1268): every 15 s, the runners on a ship run's job in any repo with runners on an
@@ -2529,7 +2533,14 @@ const runnerPool = new RunnerPool({
   now: Date.now,
   // P3: a scheme switched to the pool has its jobs started here, one one-job runner each, once its standing runners are off every PC.
   pooled: (id) => poolOn(store, id),
-  standing: (repo, scheme) => [...(['windows', 'linux'] as const).flatMap((os) => machines.runnerMachines(os).flatMap((m) => (ciLoad.standingOn(m.id, os).has(repo.toLowerCase()) ? [`on ${m.name}`] : []))), ...ciHealth.standingRegistered(scheme).map((n) => `${n} on GitHub`)],
+  // Parked on trial (P6): its old runners stay on the PC on purpose, and only one GitHub hasn't parked yet holds its jobs.
+  standing: (repo, scheme) =>
+    runnerPark.holds(scheme)
+      ? ciHealth
+          .standingRegistered(scheme)
+          .filter((n) => !runnerPark.parked(scheme).has(n))
+          .map((n) => `${n} on GitHub`)
+      : [...(['windows', 'linux'] as const).flatMap((os) => machines.runnerMachines(os).flatMap((m) => (ciLoad.standingOn(m.id, os).has(repo.toLowerCase()) ? [`on ${m.name}`] : []))), ...ciHealth.standingRegistered(scheme).map((n) => `${n} on GitHub`)],
   // A preview runs on a copy of the data: it watches, and never starts a runner on a person's PC.
   ...(PREVIEW || BOOT_CHECK
     ? {}
@@ -2638,7 +2649,11 @@ if (!BOOT_CHECK && !PREVIEW) void longJobs.refresh().then(() => ciHold.start());
 // One Peek build while Citadel ships (#1902; Josh, 2026-11-25, "Yes, use labels"). His pick is for Peek alone.
 const CAPPED_REPO = 'caraminden/peek-auras';
 const runnerCap = new RunnerCap({
-  project: () => schemeOf(CAPPED_REPO) ?? null,
+  // A scheme whose old runners are parked (P6) is left alone: putting its label back would un-park one.
+  project: () => {
+    const p = schemeOf(CAPPED_REPO);
+    return p && !runnerPark.holds(p.id) ? p : null;
+  },
   label: (p) => runnerLabel(p.name),
   why: () => ciHold.shipNow(),
   here: () => runnersBeside(ciLoad.runnersByPc(), liveSlug, CAPPED_REPO),
@@ -2649,7 +2664,10 @@ const runnerCap = new RunnerCap({
 // Main's run past its 4 hours has Citadel's runners to itself (Josh, 2026-11-25, "After 4 h, ships wait"): the label ships ask for
 // stays only on a runner main's run can take (the side label), so the next ship waits in GitHub's queue, as land.sh allows for 15 minutes.
 const mainCap = new RunnerCap({
-  project: ownScheme,
+  project: () => {
+    const p = ownScheme();
+    return p && !runnerPark.holds(p.id) ? p : null;
+  },
   label: (p) => runnerLabel(p.name),
   why: () => ciHold.mainAlone(),
   here: () => (liveSlug ? runnersBeside(ciLoad.runnersByPc(), liveSlug, liveSlug) : null),
@@ -2668,6 +2686,7 @@ runnerTokens.owed = (id, label) => runnerCap.owes(id, label) || mainCap.owes(id,
 if (!BOOT_CHECK && !PREVIEW) {
   runnerCap.start();
   mainCap.start();
+  runnerPark.start();
 }
 // A job that ran in the server because systemd-run failed (#519): the first of each cause each day is a Mandate
 // alert for every admin, from the job's scheme, linking its minion, cleared once a job gets its own unit again (#532).
@@ -2996,6 +3015,7 @@ const app: App = {
   runnerCap,
   heavy: heavyPlacer,
   pool: runnerPool,
+  park: runnerPark,
   ownerBusy,
   buildPlacer,
   heavyNow: (canSee, owns) =>

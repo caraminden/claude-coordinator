@@ -447,6 +447,9 @@ export interface CiRead {
   pool?: CiPool | null;
 }
 
+/** A job kind's measured runs (src/runner-pool.ts Measured): their percentile in threads, over how many. */
+export type CiPoolMeasured = { threads: number; runs: number } | null;
+
 /** One job in the runner pool's line (src/runner-pool.ts PoolLineJob). */
 export interface CiPoolJob {
   repo: string;
@@ -458,6 +461,8 @@ export interface CiPoolJob {
   ship: boolean;
   since: number;
   size: number;
+  /** What its kind's runs measured (#2333); null before any, when it counts the spec's number. */
+  measured: CiPoolMeasured;
   place: number;
   step: number;
   machine: string | null;
@@ -474,6 +479,7 @@ export interface CiPoolRunning {
   scheme: number;
   name: string;
   size: number;
+  measured: CiPoolMeasured;
   since: number;
   pool: boolean;
   starting: boolean;
@@ -484,7 +490,11 @@ export interface CiPoolMachine {
   id: number;
   name: string;
   limit: number;
+  /** The larger of booked and measured. */
   used: number;
+  booked: number;
+  /** What its runners used at their newest samples (#2333); null: no sample. */
+  measured: number | null;
   free: number;
   off: string | null;
   /** Its pause and its owner's busy spell (src/owner-busy.ts OwnerUse, Build 11 P4). */

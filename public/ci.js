@@ -12,6 +12,7 @@ import { ago, api, h, icon, keepView, view, pacificClockBare, pacificStamp, poll
 import { hostLoadBlock } from './ci-host.js';
 import { emptyCard, hueRow, meter, showFirst, statTiles, toneChip } from './look.js';
 import { settingsRow } from './settings.js';
+import { measuredWords } from './machine-card.js';
 import { pcCard, pcWord, runsOnWord, trouble, troubleLine } from './ci-desktop.js';
 import { readHealth, testHealth } from './ci-health.js';
 import { numbersTab, readNumbers } from './ci-numbers.js';
@@ -472,8 +473,9 @@ function waitingBlock(s, now, ui) {
 const poolItem = (j) =>
   hueRow(
     { hue: j.starting ? 'running' : j.machine ? 'accent' : 'waiting', lead: j.starting ? 'now' : `${j.place}`, meta: ago(j.since) },
-    h('span', { title: `${j.name}: ${j.size} threads, on ${j.labels.filter((l) => l !== 'self-hosted').join(', ')}${j.ship ? ', a ship' : ''}` }, ext(`https://github.com/${j.repo}/actions/runs/${j.run}`, j.name)),
+    h('span', { title: `${j.name}: on ${j.labels.filter((l) => l !== 'self-hosted').join(', ')}${j.ship ? ', a ship' : ''}` }, ext(`https://github.com/${j.repo}/actions/runs/${j.run}`, j.name)),
     j.ship ? h('span', { class: 'muted' }, ' · ship') : '',
+    h('span', { class: 'muted' }, ` · counts ${j.size} threads, ${measuredWords(j.measured)}`),
     ' · ',
     j.starting ? `its runner is starting on ${j.machine}` : j.machine ? (j.pool ? `starts on ${j.machine}` : `would start on ${j.machine}; a standing runner takes it`) : h('span', { class: 'muted' }, j.why ?? 'waiting'),
   );

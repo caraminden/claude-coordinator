@@ -400,6 +400,12 @@ function ciUsePart(c, redraw) {
   );
 }
 
+/**
+ * What a CI job kind's runs measured, which its size comes from once there is one (#2333): "measured 13.2 over 5 runs".
+ * @param {import('./types/ci.js').CiPoolMeasured} m
+ */
+export const measuredWords = (m) => (m ? `measured ${m.threads} over ${m.runs} run${m.runs === 1 ? '' : 's'}` : 'not measured yet');
+
 /** The CI chip: what the line says, in a word. @param {CiPoolMachine} c */
 const ciChip = (c) => (c.off === 'is offline' || !c.off ? null : c.use?.pause ? toneChip('neutral', 'Paused') : c.use?.busy ? toneChip('warn', 'Stepping back') : toneChip('neutral', c.off));
 
@@ -416,13 +422,15 @@ function ciPart(c, redraw) {
     'div',
     { class: 'mcard-ci' },
     h('div', { class: 'mcard-ci-head' }, h('b', {}, 'CI jobs here'), c.off ? (ciChip(c) ?? toneChip('neutral', c.off)) : toneChip(c.running.length ? 'info' : 'ok', c.running.length ? `${c.running.length} running` : 'Idle'), meter(c.limit ? c.used / c.limit : 0, room)),
+    // Used is the larger of what the jobs count as and what the runners really use (#2333): both show, so a gap explains itself.
+    c.measured === null ? null : h('div', { class: 'muted small' }, `Jobs count as ${c.booked} threads; its runners use ${c.measured} now. Room counts the larger.`),
     ciUsePart(c, redraw),
     ...c.running.map((r) => {
       const scheme = names.get(r.scheme);
       return hueRow(
         { hue: r.starting ? 'waiting' : 'running', lead: r.starting ? 'starting' : forSpan(r.since), meta: `${r.size} threads` },
         ...(scheme ? [schemeTag(scheme), ' ', r.name] : [h('span', { class: 'muted' }, "another scheme's job")]),
-        h('span', { class: 'muted' }, r.pool ? ' · one-job runner' : ' · standing runner'),
+        h('span', { class: 'muted' }, r.pool ? ' · one-job runner' : ' · standing runner', ` · ${measuredWords(r.measured)}`),
       );
     }),
   );

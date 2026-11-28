@@ -547,13 +547,13 @@ const parkRow = (s, park, on, redraw) => {
   const kept = park.kept || keepAsked.has(s.id);
   const Runners = `${runners[0].toUpperCase()}${runners.slice(1)}`;
   const text = park.error
-    ? `${park.error[0].toUpperCase()}${park.error.slice(1)}. Citadel tries again every minute.`
+    ? `${park.error[0].toUpperCase()}${park.error.slice(1)}${/[.)]$/.test(park.error) ? '' : '.'} Citadel tries again every minute.`
     : !on
       ? `Putting the labels back on ${runners}, so they take this scheme's jobs again.`
       : kept
         ? `${Runners} come off this scheme's computers within half an hour.`
         : !park.ready
-          ? `Parking ${park.waiting ? `${park.waiting} of ` : ''}${runners}: the pool starts this scheme's jobs once none of them can take one.`
+          ? `${park.runners} of ${runners} parked so far: the pool starts this scheme's jobs once none of them can take one.`
           : `${Runners} stay installed but take no jobs: switching the pool off puts them back at once. Once the pool has proved itself, remove them for good.`;
   const keep = h(
     'button',
@@ -585,7 +585,9 @@ const parkRow = (s, park, on, redraw) => {
     },
     'Remove them for good',
   );
-  const row = hueRow({ hue: park.error ? 'waiting' : 'held', lead: park.error ? (on ? 'Not parked' : 'Not back') : kept && on ? 'Coming off' : !on ? 'Putting back' : park.ready ? `${n} parked` : 'Parking' }, text);
+  const lead = park.error ? (on ? 'Not parked' : 'Not back') : kept && on ? 'Coming off' : !on ? 'Putting back' : park.ready ? `${n} parked` : 'Parking';
+  // The lead starts the sentence, not a column of its own: the sentence needs the width.
+  const row = hueRow({ hue: park.error ? 'waiting' : 'held' }, h('b', {}, lead), ' · ', text);
   // The button under the row, not beside it: the row's words need the width on a phone.
   return h('div', { class: 'hue-rows' }, row, on && !kept && park.ready && !park.error ? h('div', { class: 'ci-park-keep' }, keep) : null);
 };

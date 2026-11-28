@@ -25,6 +25,7 @@ import { mountTips } from './ui/tip.js';
 import { optimistic } from './ui/optimistic.js';
 import { chainsHref } from './chains.js';
 import { urgentMark } from './worker-line.js';
+import { waitsChip } from './waits-on.js';
 
 // ---------- projects ----------
 
@@ -687,6 +688,7 @@ export function threadRow(t, href = threadHref(t)) {
     .join('\n');
   const shipStage = /** @type {{ fam: string, badge: string } | undefined} */ (!coord && t.status !== 'closed' && SHIP[/** @type {keyof typeof SHIP} */ (t.ship?.stage)]);
   const wait = !coord && t.status !== 'closed' && t.wait;
+  const prep = !coord && t.status !== 'closed' ? t.ship_prep : null;
   // Landed and on its way (#1019): the row says where its release is ("Windows: desktop waiting for a CI runner · 22m"), not the minion's last note.
   const rel = !coord && !wait && (t.status === 'closed' || t.state === 'pending-deploy') && t.release;
   // A wait says more than the ship badge ("restart · 2 turns" over "deploying"), so the row shows one.
@@ -718,13 +720,16 @@ export function threadRow(t, href = threadHref(t)) {
     ownerChip(t, coord),
     waitChip(t, coord),
     // A held CI run (#1984) is the note, over a wait's or a release's line.
-    wait && !t.held_line
-      ? h('span', { class: `note${quiet && !unread ? ' t' : ''}` }, st.server ? 'Server: ' : '', waitLine(wait), ' · ', waitClock(wait))
-      : rel && !t.held_line
-        ? h('span', { class: `note${quiet && !unread ? ' t' : ''}` }, `${rel.target}: ${rel.text || rel.stage}`, rel.since ? [' · ', waitClock({ since: rel.since })] : '')
-        : note || ship || gone
-          ? h('span', { class: `note${quiet && !unread ? ' t' : ''}` }, ship, gone ? h('span', { class: 'closed-at', title: gone.full }, `Dismissed ${gone.short}`) : '', gone && note ? ' · ' : '', note)
-          : '',
+    // A go that reached it (#2339): the fact leads, and a note written before the go shows struck through as older.
+    prep && !wait && !t.held_line
+      ? h('span', { class: 'note' }, waitsChip(prep.wait), t.note && t.note === prep.note ? [' ', h('span', { class: 'wo-stale' }, t.note), h('span', { class: 'wo-stale-tag' }, 'older note')] : t.note ? [' ', t.note] : '')
+      : wait && !t.held_line
+        ? h('span', { class: `note${quiet && !unread ? ' t' : ''}` }, st.server ? 'Server: ' : '', waitLine(wait), ' · ', waitClock(wait))
+        : rel && !t.held_line
+          ? h('span', { class: `note${quiet && !unread ? ' t' : ''}` }, `${rel.target}: ${rel.text || rel.stage}`, rel.since ? [' · ', waitClock({ since: rel.since })] : '')
+          : note || ship || gone
+            ? h('span', { class: `note${quiet && !unread ? ' t' : ''}` }, ship, gone ? h('span', { class: 'closed-at', title: gone.full }, `Dismissed ${gone.short}`) : '', gone && note ? ' · ' : '', note)
+            : '',
     t.cost && !(share && share.startsWith('<')) ? h('span', { class: 'cost' }, share ? `${share} wk` : costText(t.cost)) : '',
     pnote ? h('span', { class: 'pnote' }, `✎ ${pnote.text}`) : '',
     bar,

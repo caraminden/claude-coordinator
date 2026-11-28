@@ -34,8 +34,12 @@ export interface SettledCard extends CardLink {
 
 /** The chat address that opens `ticket`'s card posted as chat event `eventId` (public/base.js jumpHref). */
 export function cardHref(ticket: { project_id: number; kind: string; number: number | null; id: number }, eventId: number): string {
-  const chat = ticket.kind === 'coordinator' ? `#/p/${ticket.project_id}` : ticket.number == null ? `#/t/${ticket.id}` : `#/p/${ticket.project_id}/t/${ticket.number}`;
-  return `${chat}?e=${eventId}`;
+  return `${chatHref(ticket)}?e=${eventId}`;
+}
+
+/** The in-app address of `ticket`'s chat. */
+export function chatHref(ticket: { project_id: number; kind: string; number: number | null; id: number }): string {
+  return ticket.kind === 'coordinator' ? `#/p/${ticket.project_id}` : ticket.number == null ? `#/t/${ticket.id}` : `#/p/${ticket.project_id}/t/${ticket.number}`;
 }
 
 const clip = (s: unknown, n = 80) => {

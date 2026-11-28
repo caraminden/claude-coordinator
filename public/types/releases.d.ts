@@ -49,12 +49,27 @@ export interface LastTry {
   at: number;
 }
 
+/** Who or what a release or change waits on (src/waits-on.ts WaitsOn, #2339): drawn by public/waits-on.js. */
+export interface WaitsOn {
+  on: 'person' | 'minion' | 'runner' | 'machine' | 'self' | 'rest' | 'blocked';
+  who: string | null;
+  since: number;
+  chip: string;
+  why: string;
+  next: string;
+  card?: string;
+  page?: { label: string; href: string };
+  detail?: string;
+  blocks?: string;
+}
+
 /** Where a change or release is (src/releases.ts Progress). */
 export interface ReleaseProgress {
   stage: string;
   since: number;
   usual: number | null;
   waitingOn: string | null;
+  waitsOn?: WaitsOn;
   text: string;
   brief?: string;
   label?: string;

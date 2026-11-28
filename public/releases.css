@@ -221,3 +221,8 @@ b.waits { color: var(--held); }
 .rel-change.quick:not(.front) { background: color-mix(in srgb, var(--qk) 6%, var(--panel)); box-shadow: inset 3px 0 var(--qk); }
 .rel-change.quick.front { box-shadow: inset 3px 0 var(--qk); }
 .rel-change.quick.front .rel-pos { background: var(--qk); }
+/* The waits-on chip in a release row's estimate column (#2339), its next step on a line of its own under the track. */
+.rel-row > .wo { grid-column: 2; justify-self: end; align-self: center; }
+.rel-row > .wo-next { grid-column: 1 / -1; margin: 0 0 0.15rem; }
+.rel-now .wo-next { margin-top: 0.2rem; }
+.rel-now > p { margin: 0; }

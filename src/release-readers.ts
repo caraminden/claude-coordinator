@@ -17,6 +17,8 @@ import { repoSlug } from './prlinks.ts';
 import { frozenChip, frozenWords, type Frozen } from './frozen-ships.ts';
 import { behindOld, median, ordinal, readQueue, readQueueA, type HeavyJobs, type LandTicket } from './waits.ts';
 import { ciState, ciVerdict } from './ci-verdict.ts';
+import { chatHref } from './card-links.ts';
+import { blocked, ciHold, ciPage, goWait, itself, preparing, shipPrepKey, waiting, type ShipPrep, type WaitsOn } from './waits-on.ts';
 
 const RECENT = 5;
 /** How many earlier releases a card lists under Previous releases (Cara, 2026-11-12: "Previous releases could have links to old builds"). */
@@ -214,12 +216,14 @@ export class ContraptionReader implements Reader {
         // The drain waits for the app's running agent turns (up to 3 min): outside the pipeline, so no estimate.
         const queued = stage === 'build' && this.d.heavy ? buildWait(this.d.heavy(), `${row.name} deploy`) : null;
         const waits = stage === 'drain' ? 'its running agent turns to end' : queued;
-        lead = { stage, since, usual: waits ? null : usual(stage), waitingOn: waits, text: waits ?? run.said.at(-1) ?? 'deploying' };
+        const w = !waits ? null : stage === 'drain' ? itself(waits, since, "Waits for its app's turns", 'it deploys once its running agent turns end, within 3 minutes') : itself(waits, since, 'Waits for a build slot', 'it builds by itself when perigee has room');
+        lead = { stage, since, usual: waits ? null : usual(stage), ...(w ? waiting(w) : { waitingOn: null }), text: waits ?? run.said.at(-1) ?? 'deploying' };
       } else if (s?.ahead) {
         // Say what sends it out (#629's Deploy button and auto-deploy) rather than "a deploy call" (Cara, 2026-11-12: "What does 'waiting for a deploy call' mean?").
         const what = s.ahead === 1 ? "1 change on main isn't" : `${s.ahead} changes on main aren't`;
         const text = `${what} live yet: they go out with the next deploy, from the Deploy button or by auto-deploy, at once unless more ships are coming`;
-        lead = { stage: 'call', since: s.oldest ?? (this.d.now ?? Date.now)(), usual: null, waitingOn: text, text };
+        const since = s.oldest ?? (this.d.now ?? Date.now)();
+        lead = { stage: 'call', since, usual: null, ...waiting(itself(text, since, 'Goes out with the next deploy', 'auto-deploy sends it, or press Deploy on its release')), text };
       }
       const changes: Change[] = lead ? (s?.changes ?? []).map((c) => ({ ...c, ...lead })) : [];
       const number = Math.max(total, current?.number ?? 0) + 1;
@@ -367,7 +371,7 @@ function jobsProgress(r: RunJobs, skip?: string): { done: number; total: number;
 }
 
 /** A run in flight as the lead of a next release: waiting for a runner, in CI, or packaging. */
-function runProgress(r: RunJobs, usual: (stage: string) => number | null, now: number, all: RunJobs[] = []): Progress {
+function runProgress(r: RunJobs, usual: (stage: string) => number | null, now: number, all: RunJobs[], projectId: number): Progress {
   const s = span(r);
   const j = r.jobs[0];
   const jp = jobsProgress(r, j?.status === 'in_progress' ? j.name : undefined);
@@ -376,7 +380,9 @@ function runProgress(r: RunJobs, usual: (stage: string) => number | null, now: n
   const held = holdText(r.run, behindOf(r.run, all));
   const queued = held != null;
   const text = held ?? `${r.run.name} running${jp ? `: ${jp.words}` : ''}`;
-  return { stage: 'ci', since: s.start ?? now, usual: queued ? null : usual('ci'), waitingOn: queued ? text : null, text, ...(queued ? {} : count) };
+  const since = s.start ?? now;
+  const jobs = r.jobs.filter((x) => x.status === 'queued').map((x) => x.name);
+  return { stage: 'ci', since, usual: queued ? null : usual('ci'), ...(held ? waiting(ciHold(held, r.run.status, since, projectId, jobs.length ? jobs.join(', ') : undefined)) : { waitingOn: null }), text, ...(queued ? {} : count) };
 }
 
 export interface ActionsDeps {
@@ -492,17 +498,17 @@ class RunsCache {
     const w = t.needs!.find((x) => !(need?.get(x) ?? []).some((d) => d.run.head_sha === r.run.head_sha && allGreen(d))) ?? t.needs![0];
     const name = needName(w);
     const d = (need?.get(w) ?? []).find((x) => x.run.head_sha === r.run.head_sha);
-    const wait = (text: string, since: number): Progress => ({ stage: name, since, usual: null, waitingOn: text, text });
-    if (!d) return wait(`${name} not started yet`, span(r).end ?? now);
+    const wait = (w: WaitsOn): Progress => ({ stage: name, since: w.since, usual: null, ...waiting(w), text: w.why });
+    if (!d) return wait(itself(`${name} not started yet`, span(r).end ?? now, `Waits for ${name}`, `${name} starts by itself on this build`, ciPage(t.projectId)));
     const st = d.run.status;
     const held = holdText(d.run, behindOf(d.run, need?.get(w) ?? []));
-    if (held) return wait(`${name} ${held}`, ms(d.run.created_at) ?? now);
+    if (held) return wait(ciHold(`${name} ${held}`, d.run.status, ms(d.run.created_at) ?? now, t.projectId, name));
     if (st !== 'completed') {
       const done = d.jobs.filter((j) => j.status === 'completed').length;
       return { stage: name, since: ms(d.run.run_started_at ?? d.run.created_at) ?? now, usual: null, waitingOn: null, text: `${name} running`, ...(d.jobs.length ? { done, total: d.jobs.length } : {}) };
     }
     const why = d.run.conclusion === 'cancelled' ? 'was cancelled' : d.run.conclusion === 'success' ? "didn't run every job" : 'failed';
-    return wait(`${name} ${why}: it waits on a fix`, ms(d.run.updated_at) ?? now);
+    return wait(blocked(`${name} ${why}: it waits on a fix`, ms(d.run.updated_at) ?? now, `${name} ${why}`, 'A fix on main lets it go out', ciPage(t.projectId)));
   }
 
   /** Read a target's runs again on the next refresh, moving or not (a run was just started for it). */
@@ -789,7 +795,7 @@ export class CiPackageReader implements Reader {
         // The feed doesn't name the roll back's build: on its way, refused, or a by-hand build went out over it.
         const since = this.d.lastGreen!.pinned(t.projectId, t.id)!.at;
         const text = why(pinned.run) === null ? null : refusal(pinned.run, "the roll back's build");
-        const lead = text ? { stage: 'publish', since, usual: null, waitingOn: text, text } : publishing(since, "the roll back's build ");
+        const lead = text ? { stage: 'publish', since, usual: null, ...waiting(blocked(text, since, 'Roll back blocked', 'A fix to its build or the feed lets it go out', ciPage(t.projectId), 'the roll back')), text } : publishing(since, "the roll back's build ");
         return { target: targetOf(t), current, next: this.cache.followed(t) === pinned.run ? null : nextOf(track, usual, lead, [], null), line: [], recent };
       }
       // The newest run in flight leads, or one that shipped and waits on a workflow it needs; a run older than the current release can't be its next.
@@ -799,20 +805,23 @@ export class CiPackageReader implements Reader {
       const top = runs.find((r) => this.cache.released(t, r));
       const toPublish = gated && top && top !== cur && this.cache.followed(t) !== top.run.id ? top : null;
       const moving = runs.slice(0, top ? runs.indexOf(top) + 1 : undefined).find((r) => newer(r) && (r.run.status !== 'completed' || (r === top ? r === toPublish && !publishFailed(r) : !!t.needs?.length && shipped(r))));
-      const running = !moving ? null : moving.run.status !== 'completed' ? runProgress(moving, usual, now, runs) : moving === toPublish ? publishing(span(moving).end ?? now, '') : this.cache.needProgress(t, moving, now);
+      const running = !moving ? null : moving.run.status !== 'completed' ? runProgress(moving, usual, now, runs, t.projectId) : moving === toPublish ? publishing(span(moving).end ?? now, '') : this.cache.needProgress(t, moving, now);
       // On main past the current release and not in a run in flight (#764): waiting for CI to build it, or for a fix
       // when the newest run after the current release failed.
       const ahead = this.pending.get(tkey(t));
       const failed = runs.find((r) => r.run.status === 'completed' && newer(r));
       const text = failed && failedShip(failed) ? 'CI failed on main: it waits on a fix' : failed && publishFailed(failed) ? refusal(failed.run.id, 'its build') : 'on main: it goes out with the next build CI ships';
-      const waiting: Progress | null = ahead?.commits.size ? { stage: 'ci', since: Math.min(...ahead.commits.values()), usual: null, waitingOn: text, text } : null;
+      const at = ahead?.commits.size ? Math.min(...ahead.commits.values()) : now;
+      const hold =
+        failed && (failedShip(failed) || publishFailed(failed)) ? blocked(text, at, failedShip(failed) ? 'CI failed on main' : 'Its build was refused', 'A fix on main lets it go out', ciPage(t.projectId)) : itself(text, at, 'Goes out with the next build', 'the next CI build on main takes it', ciPage(t.projectId));
+      const onMain: Progress | null = ahead?.commits.size ? { stage: 'ci', since: at, usual: null, ...waiting(hold), text } : null;
       const inRun = new Set(moving ? ch(moving).map((c) => c.ticketId) : []);
       const changes: Change[] = [
         ...(running ? ch(moving!).map((c) => ({ ...c, ...running })) : []),
         // Past the run in flight: not in its build, so not under its number.
-        ...(waiting ? (ahead?.tickets ?? []).filter((x) => !inRun.has(x.id)).map((x) => ({ ...asChange(x), ...waiting, ...(moving ? { later: true } : {}) })) : []),
+        ...(onMain ? (ahead?.tickets ?? []).filter((x) => !inRun.has(x.id)).map((x) => ({ ...asChange(x), ...onMain, ...(moving ? { later: true } : {}) })) : []),
       ];
-      const lead = running ?? waiting;
+      const lead = running ?? onMain;
       // A target numbered by run knows its number once its run exists.
       const number = t.numbering?.number === 'run' ? (moving?.run.run_number ?? null) : num.total + 1;
       return { target: targetOf(t), current, next: lead ? nextOf(track, usual, lead, changes, number) : null, line: [], recent };
@@ -994,7 +1003,7 @@ export class ApkReader implements Reader {
       const moving = runs.find((r) => r.run.status !== 'completed');
       /** The run in flight, signing; waiting while no runner has it. */
       const signing = (r: RunJobs): Progress => {
-        const p = runProgress(r, usual, now, runs);
+        const p = runProgress(r, usual, now, runs, t.projectId);
         return { ...p, stage: 'sign', usual: p.waitingOn ? null : usual('sign'), text: p.waitingOn ? p.text : 'signing on CI' };
       };
       if (!feed) {
@@ -1029,7 +1038,14 @@ export class ApkReader implements Reader {
         if (r && r.run.status !== 'completed') lead = signing(r);
         else {
           const text = r && shipped(r) ? `Last green is signed as build ${pin.code}: Citadel publishes it within a minute` : `Last green's release run on ${ROLLBACK_BRANCH} hasn't started yet`;
-          lead = { stage: r && shipped(r) ? 'publish' : 'sign', since: (r && span(r).end) ?? pin.at, usual: null, waitingOn: text, text };
+          const since = (r && span(r).end) ?? pin.at;
+          lead = {
+            stage: r && shipped(r) ? 'publish' : 'sign',
+            since,
+            usual: null,
+            ...waiting(itself(text, since, r && shipped(r) ? 'Publishes by itself' : 'Waits for its release run', r && shipped(r) ? 'Citadel publishes it within a minute' : 'the roll back starts its release run by itself', ciPage(t.projectId))),
+            text,
+          };
           if (r && shipped(r)) tryIt = file(r);
         }
         return { target: targetOf(t), current, next: nextOf(APK_TRACK, usual, lead, [], pin.code, tryIt), line: [], recent };
@@ -1040,17 +1056,19 @@ export class ApkReader implements Reader {
         if (moving) lead = signing(moving);
         else if (signed) {
           const text = `${name} is signed: it goes out with the Deploy button, or by auto-deploy, at once unless more ships are coming`;
-          lead = { stage: 'publish', since: span(signed).end ?? now, usual: null, waitingOn: text, text };
+          const since = span(signed).end ?? now;
+          lead = { stage: 'publish', since, usual: null, ...waiting(itself(text, since, 'Goes out with the next deploy', 'auto-deploy sends it, or press Deploy on its release')), text };
           tryIt = file(signed);
         } else {
           const text = `${name} is on main, but its release run hasn't started: the Deploy button starts it, or auto-deploy, at once unless more ships are coming`;
-          lead = { stage: 'sign', since: feed.at, usual: null, waitingOn: text, text };
+          lead = { stage: 'sign', since: feed.at, usual: null, ...waiting(itself(text, feed.at, 'Goes out with the next deploy', 'auto-deploy starts its release run, or press Deploy on its release')), text };
         }
       } else if (ahead?.commits.size) {
         // Changes to the app on main with the version unchanged: no release run builds them until it is bumped (#764).
         const what = ahead.commits.size === 1 ? '1 change to the app on main waits' : `${ahead.commits.size} changes to the app on main wait`;
         const text = `${what} on a version bump: a release needs a higher versionCode`;
-        lead = { stage: 'sign', since: Math.min(...ahead.commits.values()), usual: null, waitingOn: text, text };
+        const since = Math.min(...ahead.commits.values());
+        lead = { stage: 'sign', since, usual: null, ...waiting({ on: 'person', who: null, since, chip: 'Waits on a version bump', why: text, next: 'A minion or member raises its versionCode on main' }), text };
       }
       const changes: Change[] = lead ? (ahead?.tickets ?? []).map((x) => ({ ...asChange(x), ...lead, ...(!bumped ? { idle: true } : {}) })) : [];
       return { target: targetOf(t), current, next: lead ? nextOf(APK_TRACK, usual, lead, changes, bumped ? main!.code : null, tryIt) : null, line: [], recent };
@@ -1099,20 +1117,28 @@ export class PrsInFlight {
   }
 
   /** Where one open PR is: its checks running or failed, or waiting for a go to land. */
-  private progress(id: number, pr: PrSnapshot, now: number): Progress {
+  private progress(x: Ticket, pr: PrSnapshot, now: number): Progress {
+    const id = x.id;
     const v = verdict(pr.checks);
     if (v === 'pending') {
       const ci = this.d.ci?.(id);
       const queued = pr.checks.some((c) => c.status === 'pending' && c.queued);
       const text = queued ? 'its checks wait for a CI runner' : (ci?.text ?? 'checks running');
-      return { stage: 'checks', since: ci?.since ?? this.since(id, 'checks', now), usual: queued ? null : (ci?.usual ?? null), waitingOn: queued ? text : null, text };
+      const since = ci?.since ?? this.since(id, 'checks', now);
+      return { stage: 'checks', since, usual: queued ? null : (ci?.usual ?? null), ...(queued ? waiting(ciHold(text, 'queued', since, x.project_id, 'its checks')) : { waitingOn: null }), text };
     }
+    const minion = x.number != null ? `#${x.number}` : 'Its minion';
     if (v === 'failed') {
       const text = 'its checks failed: the minion fixes them';
-      return { stage: 'checks', since: this.since(id, 'failed', now), usual: null, waitingOn: text, text };
+      const since = this.since(id, 'failed', now);
+      return { stage: 'checks', since, usual: null, ...waiting({ on: 'minion', who: minion, since, chip: `${minion} is fixing its checks`, why: text, next: `Nothing to do: ${minion} fixes them and pushes again`, page: ciPage(x.project_id) }), text };
     }
     const text = `PR #${pr.number} waits for a go to ship`;
-    return { stage: 'merge', since: this.since(id, 'merge', now), usual: null, waitingOn: text, text };
+    const since = this.since(id, 'merge', now);
+    // A go that reached the minion (#2339): it prepares the ship, which the readout says in place of the go it no longer waits on.
+    const prep = this.d.store.getSetting<ShipPrep>(shipPrepKey(id));
+    if (prep) return { stage: 'merge', since: prep.at, usual: null, ...waiting(preparing(minion, prep, chatHref(x))), text: `${minion} is preparing the ship` };
+    return { stage: 'merge', since, usual: null, ...waiting(goWait(this.d.store, x, `PR #${pr.number}`, text, since)), text };
   }
 
   /** A scheme's open PRs (not drafts) of minions still open, the furthest along first. */
@@ -1125,7 +1151,7 @@ export class PrsInFlight {
         for (const s of ['checks', 'failed', 'merge']) this.seen.delete(`${x.id}:${s}`);
         continue;
       }
-      changes.push({ ticketId: x.id, number: x.number, title: x.title, ...this.progress(x.id, pr, now) });
+      changes.push({ ticketId: x.id, number: x.number, title: x.title, ...this.progress(x, pr, now) });
     }
     return changes.sort((a, b) => MAIN_TRACK.indexOf(b.stage) - MAIN_TRACK.indexOf(a.stage) || a.since - b.since);
   }
@@ -1179,13 +1205,13 @@ export function landProgress(output: string, since: number): Progress {
   const place = [...output.matchAll(/^queue: (?:(next|\d+(?:st|nd|rd|th)) in line for the land lock|got the land lock)/gm)].at(-1)?.[1];
   if (place) {
     const text = `in line to ship (${place})`;
-    return { stage: 'land', since, usual: null, waitingOn: text, text, brief: place };
+    return { stage: 'land', since, usual: null, ...waiting(itself(text, since, `In the ship line · ${place}`, 'it ships in its turn')), text, brief: place };
   }
   return { stage: 'land', since, usual: null, waitingOn: null, text: 'shipping: tests, then onto main' };
 }
 
 /** A frozen ship's progress says so in place of waiting or shipping (#1881), what it was doing after. */
-const frozenLead = (lead: Progress, f: Frozen): Partial<Progress> => ({ waitingOn: frozenChip(f), text: `${frozenWords(f)}. It was: ${lead.text}`, brief: frozenChip(f) });
+const frozenLead = (lead: Progress, f: Frozen): Partial<Progress> => ({ ...waiting(blocked(frozenChip(f), f.since, 'Frozen', `Thaw it with: ${f.thaw}`, undefined, 'the ships behind it')), text: `${frozenWords(f)}. It was: ${lead.text}`, brief: frozenChip(f) });
 
 /** A scheme's land line: the kit's land template's tickets, in its main checkout's git folder (#1007). */
 export const landQueue = (repo: string) => join(repo, '.git', 'land-queue');
@@ -1308,7 +1334,8 @@ export class LandsInFlight {
       if (!this.seen.has(id)) this.seen.set(id, now);
       let lead = landProgress(run!.output, this.seen.get(id)!);
       // A repo's one ship holds its land lock, so a ship job of the repo waiting for a machine is this one's CI.
-      if (!lead.waitingOn && this.d.machineWait?.(repoSlug(p.repo_url) ?? '')) lead = { ...lead, waitingOn: 'waiting for a machine', text: 'shipping: its CI is waiting for a machine', brief: 'no machine' };
+      if (!lead.waitingOn && this.d.machineWait?.(repoSlug(p.repo_url) ?? ''))
+        lead = { ...lead, ...waiting({ on: 'machine', who: null, since: lead.since, chip: 'Waits for a machine', why: 'waiting for a machine', next: 'Its CI starts once a machine lent for it is on and has room', page: ciPage(t.project_id) }), text: 'shipping: its CI is waiting for a machine', brief: 'no machine' };
       const change: Change = { ...asChange(t), ...lead, ...(q && at >= 0 && q.line[at]?.frozen && frozenLead(lead, q.line[at].frozen!)) };
       const l = q && at >= 0 ? q.line[at] : null;
       const waits = l?.got === 0;

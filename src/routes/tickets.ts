@@ -29,7 +29,8 @@ import { hostCheck } from '../host-check.ts';
 import { shipRisk, shipRiskText } from '../ship-risk.ts';
 import { GLOBAL_OWNER } from '../properties.ts';
 import { landArgs } from '../land.ts';
-import { checkHandoff, prepareHandoff, shipOnClick, startHandoff } from '../ship-handoff.ts';
+import { checkHandoff, isShipOption, prepareHandoff, shipOnClick, startHandoff } from '../ship-handoff.ts';
+import { shipPrepKey, type ShipPrep } from '../waits-on.ts';
 import { laneHandoff, triggerHandoff } from '../armed-handoff.ts';
 import { cleanStart, leftForPeople, resolveAfters, startPicked, type CardStart } from '../card-starts.ts';
 import { reviewRefusal } from '../review-gate.ts';
@@ -1237,7 +1238,12 @@ export const ticketRoutes: Route[] = [
                   record: (held) => runner.recordAnswer(id, session.name, mine, answer, { by: APP_NAME, text: held }),
                 },
               );
-          if (why !== null) deliverAnswer(app, id, session.name, `${mine}${why ? `\n\n(${APP_NAME} didn't ship it by itself: ${why}.)` : ''}`, answer, images, files);
+          if (why !== null) {
+            // A go the server left to the minion (#2339): the readouts say it is preparing the ship until it hands off, ships, or its turn ends without.
+            const picked = answers.flatMap((a) => a.selected);
+            if (data.kind === 'merge' && picked.length === 1 && isShipOption(picked[0])) store.setSetting(shipPrepKey(id), { by: session.name, at: Date.now(), note: store.getTicket(id)?.note ?? null } satisfies ShipPrep);
+            deliverAnswer(app, id, session.name, `${mine}${why ? `\n\n(${APP_NAME} didn't ship it by itself: ${why}.)` : ''}`, answer, images, files);
+          }
         }
       } finally {
         deciding.delete(card.id);

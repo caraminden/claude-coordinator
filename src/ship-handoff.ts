@@ -24,6 +24,7 @@ import { offSkills } from './skills.ts';
 import { thrown } from './thrown.ts';
 import { inBuild } from './workspace.ts';
 import { armForLane, takeFreeLane } from './armed-handoff.ts';
+import { shipPrepKey } from './waits-on.ts';
 
 /** A hand-off that passed every check, ready for startHandoff. */
 interface Ready {
@@ -180,6 +181,7 @@ export async function startHandoff(app: App, ticket: Ticket, { cwd, env, args, h
   if (!(await app.landings.handOff(ticket.id, cwd, env, args, h, again))) return false;
   app.store.claims.handedOff(ticket.id);
   app.store.deleteSetting(armedKey(ticket.id)); // a ship that started outdates one armed before it (#2046)
+  app.store.deleteSetting(shipPrepKey(ticket.id)); // the go's "preparing the ship" ends with its hand-off (#2339)
   app.runner.places.refused(ticket.id, false);
   app.store.updateTicket(ticket.id, { state: 'outside', note: landPhase('') }, by);
   app.runner.broadcastTicket(ticket.id);
@@ -273,7 +275,7 @@ export interface Prepared {
 
 /** What a prepared hand-off takes: hand_off_land's arguments for a plain ship to main, less the go, which is the click. */
 const PREPARED_KEYS = ['summary', 'learned', 'risk', 'risk_reason', 'probe', 'fix', 'deploy', 'stay_open', 'waiting_on'];
-const isShipOption = (label: unknown) => /^ship it$/i.test(String(label ?? '').trim());
+export const isShipOption = (label: unknown) => /^ship it$/i.test(String(label ?? '').trim());
 /** Whether a ship card here is one the server could ship: a minion on a tools/land.sh ship path, outside a build (a build's cards go to its minions). A pull-request scheme's card stays the minion's. */
 const serverShips = async (app: App, ticket: Ticket) => ticket.kind === 'ticket' && !!ticket.cwd && (app.store.getProject(ticket.project_id)?.ship_path ?? 'citadel') === 'citadel' && (await hasLand(ticket.cwd)) && !inBuild(app.store, ticket);
 

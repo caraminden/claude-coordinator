@@ -25,6 +25,7 @@ import { diskUsage, low, size } from './src/build-output.ts';
 import { CodexLink } from './src/codex-link.ts';
 import { LandHandoffs, Landings } from './src/land.ts';
 import { requeueShip } from './src/ship-handoff.ts';
+import { shipPrepKey } from './src/waits-on.ts';
 import { everyLine, ShipTrail } from './src/ship-trail.ts';
 import { LiveProbes, probeLog, runProbe } from './src/live-probe.ts';
 import { watchLoopLag } from './src/loop-lag.ts';
@@ -2830,6 +2831,7 @@ runner.onTurnEnd = (ticketId) => {
 };
 // A merged PR catches its scheme's main up, and chains and commit waiters look again.
 github.onMerged = (repoDir, ticket, base) => {
+  store.deleteSetting(shipPrepKey(ticket.id)); // its go's "preparing the ship" is over (#2339)
   // Into a build branch isn't shipped yet.
   if (!base?.startsWith('build/')) {
     runner.urgent.done(ticket.id);

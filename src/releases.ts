@@ -18,6 +18,7 @@ import { gitOut } from './git.ts';
 import { buildPreviewPath, previewKey, previewPath } from './previews.ts';
 import { behindOld, landPhase, ordinal, ridingOf, TRACK, type EarlyTest, type LandTicket, type Wait } from './waits.ts';
 import type { QuickInfo } from './quick-view.ts';
+import { blocked, ciHold, itself, waiting, type WaitsOn } from './waits-on.ts';
 
 export interface Target {
   /** Unique within its scheme: "citadel-server". */
@@ -62,8 +63,10 @@ export interface Progress {
   since: number;
   /** The stage's usual length, s; null when not known or while it waits. */
   usual: number | null;
-  /** What it waits on outside the pipeline ("2nd in line, behind #620"): no estimate then. */
+  /** What it waits on outside the pipeline ("2nd in line, behind #620"): no estimate then. Always waitsOn's why (waits-on.ts waiting). */
   waitingOn: string | null;
+  /** Who or what it waits on, for the chip (#2339): set with waitingOn, never alone. */
+  waitsOn?: WaitsOn;
   text: string;
   /** The short words for a list that already shows the order (Josh, 2026-11-13: "the line should be apparent from the list
    *  you are looking at"): a line place ("2nd"), or a landing's short detail ("CI: the full suite", waits.ts, #630). */
@@ -427,11 +430,13 @@ export class CitadelServer implements Reader {
   }
 
   /** Where one change is: from its landing's wait while it's in the land line, else from its ship stage. */
-  private progress(id: number, ship: Ship | null, loneDeploy: LandTicket | undefined): Progress | null {
+  private progress(id: number, ship: Ship | null, loneDeploy: LandTicket | undefined, projectId: number): Progress | null {
     const w = this.d.wait(id);
     if (w?.kind === 'land') {
-      const waits = w.stage === 'line' || (w.stage === 'test' && !!this.d.ciQueued?.(id));
-      const p: Progress = { stage: w.stage, since: w.since, usual: waits ? null : w.usual, waitingOn: waits ? w.text : null, text: w.text, ...(w.brief && { brief: w.brief }), ...(w.label && { label: w.label }), ...(w.train && { train: w.train }), ...(w.early && { early: w.early }) };
+      const ci = w.stage === 'test' && !!this.d.ciQueued?.(id);
+      const waits = w.stage === 'line' || ci;
+      const on = !waits ? null : ci ? ciHold(w.text, 'queued', w.since, projectId, 'its tests') : itself(w.text, w.since, w.brief ? `In the ship line · ${w.brief}` : 'In the ship line', 'it ships in its turn');
+      const p: Progress = { stage: w.stage, since: w.since, usual: waits ? null : w.usual, ...(on ? waiting(on) : { waitingOn: null }), text: w.text, ...(w.brief && { brief: w.brief }), ...(w.label && { label: w.label }), ...(w.train && { train: w.train }), ...(w.early && { early: w.early }) };
       if (w.total) Object.assign(p, { done: w.done, total: w.total });
       return p;
     }
@@ -441,9 +446,13 @@ export class CitadelServer implements Reader {
     if (ship.stage === 'deploying') {
       const n = this.d.interruptible();
       const text = n ? `the restart waits for ${n} running turn${n === 1 ? '' : 's'} to end` : 'restarting';
-      return { stage: 'restart', since: since('restart'), usual: n ? null : this.stageUsual('restart'), waitingOn: n ? text : null, text };
+      const at = since('restart');
+      return { stage: 'restart', since: at, usual: n ? null : this.stageUsual('restart'), ...(n ? waiting(itself(text, at, `Restart waits for ${n} turn${n === 1 ? '' : 's'}`, 'it restarts once they end')) : { waitingOn: null }), text };
     }
-    if (ship.stage === 'failed') return { stage: 'deploy', since: since('deploy'), usual: null, waitingOn: ship.text, text: ship.text };
+    if (ship.stage === 'failed') {
+      const at = since('deploy');
+      return { stage: 'deploy', since: at, usual: null, ...waiting(blocked(ship.text, at, 'Deploy failed', 'A fix or a deploy by the Taskmaster takes it live')), text: ship.text };
+    }
     if (ship.stage !== 'main') return null;
     // On main and not live: a deploy run alone (tools/deploy.sh) may be carrying it; else nothing is yet.
     if (loneDeploy) {
@@ -451,7 +460,8 @@ export class CitadelServer implements Reader {
       return { stage: ph.stage, since: loneDeploy.mtime, usual: this.stageUsual(ph.stage), waitingOn: null, text: ph.text, label: ph.label };
     }
     const text = 'on main, not deployed yet: the next change to ship takes it live, or the Taskmaster can run a deploy';
-    return { stage: 'deploy', since: since('deploy'), usual: null, waitingOn: text, text: ship.text, brief: 'on main, waits for the next ship' };
+    const at = since('deploy');
+    return { stage: 'deploy', since: at, usual: null, ...waiting(itself(text, at, 'Goes out with the next ship', 'the next change to ship takes it live')), text: ship.text, brief: 'on main, waits for the next ship' };
   }
 
   /** Note when each change first reached each stage, for the release's stage times; a change that went back starts afresh. */
@@ -520,7 +530,7 @@ export class CitadelServer implements Reader {
       if (t.kind !== 'ticket' || !t.branch || (t.status === 'closed' && !inLine.has(t.id))) continue;
       const ship = this.d.ship(t.id);
       if (!inLine.has(t.id) && !ship) continue;
-      const pr = this.progress(t.id, ship, loneDeploy);
+      const pr = this.progress(t.id, ship, loneDeploy, p.id);
       const at = line.find((e) => e.ticketId === t.id);
       if (pr?.stage === 'line' && at && !pr.train) pr.brief = at.place;
       if (pr) changes.push({ ticketId: t.id, number: t.number, title: t.title, ...pr, ...(t.status !== 'closed' && t.cwd ? { canPreview: true } : {}) });

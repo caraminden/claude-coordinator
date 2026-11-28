@@ -125,6 +125,8 @@ export interface Ticket {
   // Runner.live()
   turn_live: boolean;
   worker_wait: WorkerWait | null;
+  /** A Ship It handed to it (src/waits-on.ts ShipPrep, #2339): who gave the go and when, while it prepares the ship. */
+  ship_prep?: { wait: import('./types/releases.js').WaitsOn; note: string | null } | null;
   urgent: { kind: 'person' | 'taskmaster' | 'server'; by: string; reason?: string; at: number } | null;
   start_now: { by: string; user: number; since: number; until: number } | null;
   step_ratio: number;

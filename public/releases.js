@@ -15,6 +15,7 @@ import { progressWhy } from './threadstate.js';
 import { mountTips } from './ui/tip.js';
 import { dragReorder, inOrder, moved } from './reorder.js';
 import { loadingLine } from './ui/state.js';
+import { waitsChip, waitsNext, yoursToGive } from './waits-on.js';
 /** @import { Release, ReleaseChange, ReleaseNext, ReleaseProgress, SchemeReleases, TargetView, TestCopy, LineEntry, Placed, EarlyTest, Pin, LastTry, QuickInfo } from './types/releases.js' */
 /** @import { Ticket, View } from './types.js' */
 /** @typedef {{ scope: string | number, hl: number | null, target: string | null, shown?: boolean }} PageWant */
@@ -200,8 +201,10 @@ function versionLink(r, cls = 'rel-ver', short = false) {
 /** @type {ReturnType<typeof mountTips> | null} */
 let relTips = null;
 /** A row's estimate, whose tap or hover says why (#906): what it waits on, since when, against usual. */
-/** @param {ReleaseNext} next */
-function estimate(next) {
+/** @param {ReleaseNext} next @param {number} projectId */
+function estimate(next, projectId) {
+  // What it waits on, as the chip (#2339): who has to act and since when, in place of a bare "waiting"; its hover is the why.
+  if (next.waitsOn) return waitsChip(next.waitsOn, { you: yoursToGive(next.waitsOn, member.has(projectId)) });
   relTips ??= mountTips(document.body, { selector: '.rel-row .rel-est[data-tip]', tapOpens: true });
   const tip = { tabindex: 0, 'data-tip': progressWhy(next, stageName(next.stage)) };
   if (next.waitingOn) return h('span', { class: 'rel-est waits', ...tip }, 'waiting');
@@ -244,10 +247,12 @@ export function releaseRows(projectId) {
             }, // a tap on the estimate opens its why
           },
           h('a', { class: 'rel-name', href, onclick: opening }, tv.target.name),
-          estimate(next),
+          estimate(next, projectId),
           // The release being made (Cara, 2026-11-17): its number, linked to its preview or download when it has one, plain when not; never the current release.
           versionLink(next.number != null ? next : { ...next, link: null }, 'rel-ver', true),
           stageTrack(next.stages, next),
+          // The one next step under it (#2339): the card to answer, or that nothing is needed and why.
+          next.waitsOn ? waitsNext(next.waitsOn, { you: yoursToGive(next.waitsOn, member.has(projectId)) }) : '',
         );
       }),
   );
@@ -317,6 +322,14 @@ function changeNow(next, c) {
 const CI_WAIT = /\bCI\b|waiting for the run|checks? wait|for a runner/i;
 /** A link to the scheme's CI page (#2330) beside a release's "now" words when it is waiting on CI: the runners, the queue and the held runs are there. @param {number} projectId @param {ReleaseProgress} p */
 const ciLink = (projectId, p) => (CI_WAIT.test(`${p.waitingOn ?? ''} ${p.text ?? ''} ${p.label ?? ''}`) ? [' · ', h('a', { class: 'rel-ci-link', href: `#/p/${projectId}/ci`, title: 'What each CI runner is running and what waits for one' }, 'CI page')] : '');
+
+/** A release card's "now" line: its stage, then the waits-on chip and its next step in the Schemes list's words (#2339), or its time left or text. @param {number} projectId @param {ReleaseNext} n */
+function nowLine(projectId, n) {
+  const stage = h('b', {}, n.label ?? stageName(n.stage));
+  if (!n.waitsOn) return h('p', { class: 'rel-now' }, stage, ' · ', h('span', { class: n.waitingOn ? 'waits' : '' }, nowWords(n, n.eta, true)), ciLink(projectId, n));
+  const you = yoursToGive(n.waitsOn, member.has(projectId));
+  return h('div', { class: 'rel-now' }, h('p', {}, stage, ' ', waitsChip(n.waitsOn, { you })), waitsNext(n.waitsOn, { you }));
+}
 
 // ---------- the page ----------
 
@@ -434,7 +447,7 @@ function targetCard(projectId, tv, alone) {
     rollbackBar(projectId, tv),
     keyBar(projectId, tv),
     h('h4', {}, n?.number != null ? ['Next: ', n.link ? h('a', { class: 'rel-ver', href: n.link, target: '_blank', rel: 'noopener' }, releaseName(n), ' (try it)') : releaseName(n)] : (n?.name ?? 'Next release')),
-    n ? [stageTrack(n.stages, n, { labels: true }), h('p', { class: 'rel-now' }, h('b', {}, n.label ?? stageName(n.stage)), ' · ', h('span', { class: n.waitingOn ? 'waits' : '' }, nowWords(n, n.eta, true)), ciLink(projectId, n)), newsList(n)] : h('p', { class: 'muted' }, 'Nothing on its way.'),
+    n ? [stageTrack(n.stages, n, { labels: true }), nowLine(projectId, n), newsList(n)] : h('p', { class: 'muted' }, 'Nothing on its way.'),
     changeList(projectId, tv),
     // Under the line, so a verdict coming or going moves none of the controls above (design rule 13).
     quickBlock(projectId, tv),

@@ -8,7 +8,7 @@
 //  - A label something else puts back on a parked runner (src/runner-cap.ts) is written down too and taken off again.
 //  - Only runners this parked count as gone for the pool: one it couldn't park yet still holds the scheme's jobs.
 // It asks with the scheme owner's login, as Citadel's other runner work does (src/ci-runner.ts).
-import { ONE_JOB_RUNNER, type Listed, type RunnerTokens } from './ci-runner.ts';
+import { ONE_JOB_RUNNER, roleLabels, type Listed, type RunnerTokens } from './ci-runner.ts';
 import type { Project, Store } from './db.ts';
 import { every, type Job } from './every.ts';
 import { thrown } from './thrown.ts';
@@ -33,8 +33,8 @@ export interface ParkState {
   kept?: boolean;
   /** A whole pass parked every runner GitHub listed: until then the pool holds the scheme's jobs, and it can't be kept. */
   passed?: boolean;
-  /** Switched off: a pass put labels back, so the next pass that finds nothing to put back ends it (a handover's late park is caught). */
-  back?: boolean;
+  /** Switched off: when a pass last put labels back. A pass a poll later that finds nothing to put back ends it (a handover's late park is caught). */
+  back?: number | false;
   /** The last thing GitHub refused, for the CI page; cleared by a pass that went through. */
   error?: string | null;
 }
@@ -48,15 +48,18 @@ export interface ParkDeps {
   /** The scheme is on the runner pool now (src/runner-pool.ts poolOn). */
   pooled: (scheme: number) => boolean;
   log?: (line: string) => void;
+  now?: () => number;
 }
 
 export class RunnerPark {
   private d: ParkDeps;
   private busy = false;
   private job: Job | null = null;
+  private now: () => number;
 
   constructor(d: ParkDeps) {
     this.d = d;
+    this.now = d.now ?? Date.now;
   }
 
   start() {
@@ -110,7 +113,9 @@ export class RunnerPark {
 
   /** Whether that runner is one this holds parked, with `label` (or one of its role labels) among those it took off: remove-runner may take it off (src/ci-runner.ts unregister). */
   owes(id: number, label: string): boolean {
-    return this.d.store.listProjects().some((p) => this.state(p.id)?.runners.some((r) => r.id === id && r.labels.some((l) => l === label || l.startsWith(`${label}-`))));
+    // The same rule as unregister's own label check: the label, or its check runner's.
+    const ok = [label, roleLabels('check', label)[0]];
+    return this.d.store.listProjects().some((p) => this.state(p.id)?.runners.some((r) => r.id === id && r.labels.some((l) => ok.includes(l))));
   }
 
   async tick(): Promise<void> {
@@ -146,13 +151,13 @@ export class RunnerPark {
   }
 
   private async park(p: Project) {
+    // shortcut: listed() reads GitHub's first page (100 runners); page it when a scheme nears that many.
     const listed = (await this.d.tokens.listed(p)).filter((x) => !ONE_JOB_RUNNER.test(x.name));
-    // Kept: one GitHub no longer lists is off for good; once none is left there is nothing to hold.
-    if (this.state(p.id)?.kept) {
-      const left = this.state(p.id)!.runners.filter((r) => listed.some((x) => x.id === r.id));
-      if (!left.length && !listed.length) return this.d.store.deleteSetting(parkKey(p.id));
-      this.save(p.id, { runners: left });
-    }
+    // One GitHub no longer lists is gone (removed, or deleted while being parked): nothing to put back, nothing to wait on.
+    const left = (this.state(p.id)?.runners ?? []).filter((r) => listed.some((x) => x.id === r.id));
+    // Kept: once none is left there is nothing to hold.
+    if (this.state(p.id)?.kept && !left.length && !listed.length) return this.d.store.deleteSetting(parkKey(p.id));
+    this.save(p.id, { runners: left });
     let failed: string | undefined;
     for (const x of listed) {
       const had = custom(x);
@@ -202,7 +207,10 @@ export class RunnerPark {
     if (failed) throw new Error(failed);
     // Switched on again meanwhile: the record stays, and the next pass parks them again.
     if (this.d.pooled(p.id)) return;
-    if (changed || !this.state(p.id)?.back) return this.save(p.id, { back: true });
+    // A pass that put labels back starts the wait again: a park another server sent may land within it.
+    const back = this.state(p.id)?.back;
+    if (changed || typeof back !== 'number') return this.save(p.id, { back: this.now() });
+    if (this.now() - back < RUNNER_PARK_POLL_MS) return;
     this.d.store.deleteSetting(parkKey(p.id));
     (this.d.log ?? console.log)(`Runner park: ${p.name}'s old runners have their labels back`);
   }

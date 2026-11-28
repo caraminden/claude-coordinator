@@ -14,12 +14,13 @@ function world() {
     { id: 2, name: 'DESK-heavy', status: 'offline', busy: false, labels: ['self-hosted', 'Windows', 'X64', 'peek-auras-heavy', 'extra'] },
     { id: 3, name: 'pool-m2-w1-j9', status: 'online', busy: true, labels: ['self-hosted', 'peek-auras-ci'] },
   ];
-  const w = { store, p, runners, pooled: true, down: false, puts: [] as string[], afterPut: () => {} };
+  const w = { store, p, runners, pooled: true, down: false, puts: [] as string[], afterPut: () => {}, clock: 0 };
   const boot = () =>
     new RunnerPark({
       store,
       pooled: () => w.pooled,
       log: () => {},
+      now: () => w.clock,
       tokens: {
         listed: async () => runners.map((r) => ({ ...r, labels: [...r.labels] })),
         setLabels: async (_p, id, labels) => {
@@ -47,7 +48,8 @@ test('switched on, the old runners keep only the park label and their labels are
   await park.tick();
   assert.deepEqual(park.unparked(w.p.id), []);
   assert.equal(park.owes(1, 'peek-auras-ci'), true, 'remove-runner may take a parked runner off, though its label is gone');
-  assert.equal(park.owes(2, 'peek-auras'), true, 'a role label counts as its base label');
+  assert.equal(park.owes(2, 'peek-auras-heavy'), true);
+  assert.equal(park.owes(1, 'peek-auras'), false, "unregister's own rule: the label or its check label, no wider");
   assert.equal(park.owes(1, 'delve-ci'), false);
   assert.deepEqual(w.custom(1), [PARK_LABEL]);
   assert.deepEqual(w.custom(2), [PARK_LABEL], 'an offline runner is parked too');
@@ -67,6 +69,9 @@ test('switched on, the old runners keep only the park label and their labels are
   await park.tick();
   assert.deepEqual(w.custom(1), ['peek-auras-ci']);
   assert.equal(park.holds(w.p.id), true, 'kept until a pass finds nothing to put back');
+  await park.tick();
+  assert.equal(park.holds(w.p.id), true, 'nor straight away: a late park may still land within a poll');
+  w.clock += 60_000;
   await park.tick();
   assert.equal(w.store.getSetting(parkKey(w.p.id)), null);
   assert.equal(park.holds(w.p.id), false);
@@ -132,6 +137,23 @@ test('switched on again while its labels go back, the trial stays and the pool w
   assert.deepEqual(w.custom(1), [PARK_LABEL]);
   assert.deepEqual(w.custom(2), [PARK_LABEL]);
   assert.deepEqual(park.unparked(w.p.id), []);
+  assert.equal(park.keep(w.p.id), true);
+});
+
+test('a runner deleted while it was being parked holds nothing once GitHub no longer lists it', async () => {
+  const w = world();
+  const park = w.boot();
+  park.begin(w.p.id);
+  w.down = true;
+  await park.tick();
+  w.down = false;
+  w.runners.splice(0, 1);
+  await park.tick();
+  assert.deepEqual(park.unparked(w.p.id), []);
+  assert.deepEqual(
+    park.state(w.p.id)!.runners.map((r) => r.name),
+    ['DESK-heavy'],
+  );
   assert.equal(park.keep(w.p.id), true);
 });
 

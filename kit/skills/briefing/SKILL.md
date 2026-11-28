@@ -99,7 +99,8 @@ A handoff is a brief kept in a file so a fresh minion can begin from it.
   `wake_when_live`). Neither chore is a reason for `stay_open`, or goes in a brief as an after-ship step.
 - An idea or research minion ends in one handoff per piece of work it proposes, then the card that
   asks which to start (past four handoffs, a choices page: the Citadel-wide card rule (Asking and picking)).
-  Give each handoff's option its `start` (ask_question): a plain pick then starts that minion with no turn.
+  Give each handoff's option its `start` (ask_question): a plain pick then starts that minion with no turn. A handoff that needs a sibling's work first names it:
+  `after` (the sibling option's label) and `when` (live, or merged), so the server starts the leader and chains the follower; a start carries no build unless it says so.
 - A set written together (a chain, an idea minion's pieces): each handoff lists every tool, flag or route it calls, with
   the `rg -n` line that finds it on main or the earlier piece, by number, that adds it. The piece that turns the feature
   on has a Done when line that starts it as a person or Taskmaster would, with no hand-set rows.

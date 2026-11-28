@@ -577,7 +577,7 @@ function slotWorld() {
     if (op === 'state') return { code: 0, output: f.states.map((x) => JSON.stringify(x)).join('\n') };
     if (op === 'start') {
       if (f.hold) await f.hold;
-      return { code: 0, output: `started peek slot 1\nslot: C:\\citadel-pool\\peek\\slot-${args[args.indexOf('-Slot') + 1]}` };
+      return { code: 0, output: `started peek slot 1\nslot: C:\\citadel-pool\\peek\\${args.includes('-Session') ? 'desktop' : 'slot'}-${args[args.indexOf('-Slot') + 1]}` };
     }
     if (op === 'update' && f.failUpdate) return { code: 1, output: 'GitHub is away' };
     return { code: 0, output: 'ok' };
@@ -648,6 +648,21 @@ test('a machine no pooled scheme lends to does nothing: no state, no update, no 
     // A start can only come from a pooled scheme: it counts as the word, ahead of the flag.
     await jobs.handle(start(1, NAME));
     assert.equal(watch.pooled, true);
+  } finally {
+    rmSync(f.dir, { recursive: true, force: true }); // timing-ok: own temp dir
+  }
+});
+
+test("a desktop job's runner, in the slot's own desktop folder, is stopped by its repo too", async () => {
+  const { f, jobs, watch } = slotWorld();
+  try {
+    await watch.tick();
+    await jobs.handle({ ...start(3), session: true });
+    assert.ok(f.args.at(-1)!.includes('-Session'));
+    f.states = [{ repo: 'peek', slot: 3, running: true }];
+    f.now += SLOT_IDLE_MS + 1;
+    await watch.tick();
+    assert.deepEqual(f.args.at(-1), ['-Op', 'Stop', '-Repo', 'peek', '-Slot', '3']);
   } finally {
     rmSync(f.dir, { recursive: true, force: true }); // timing-ok: own temp dir
   }

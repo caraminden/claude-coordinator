@@ -63,6 +63,37 @@ test('only a machine lending CI to the scheme gets a one-job config, minted as t
   assert.equal(w.calls.length, 1);
 });
 
+test("a one-job runner's name GitHub already has, offline and idle, is a dead start's: taken off and asked again once; one online is left", async () => {
+  const w = world();
+  const desk = w.pc('desk', w.cara.id, true, [w.scheme.id]);
+  const runners = [
+    { id: 36, name: 'pool-m7-w1-j5', status: 'offline', busy: false, labels: [] },
+    { id: 37, name: 'pool-m7-w2-j6', status: 'online', busy: false, labels: [] },
+  ];
+  const calls: string[] = [];
+  w.tokens = new RunnerTokens(w.store, new GithubLink(w.store, new Credentials(w.store, 'secret'), 'client', 'shh'), true, (async (url: string, init?: RequestInit) => {
+    const path = url.replace('https://api.github.com/repos/caraminden/peek-auras/actions/runners', '');
+    calls.push(`${init?.method} ${path}`);
+    if (init?.method === 'GET') return Response.json({ runners });
+    if (init?.method === 'DELETE') {
+      runners.splice(
+        runners.findIndex((x) => `/${x.id}` === path),
+        1,
+      );
+      return new Response(null, { status: 204 });
+    }
+    const { name } = JSON.parse(String(init?.body));
+    if (runners.some((x) => x.name === name)) return Response.json({ message: 'Already exists - A runner with the name *** already exists.' }, { status: 409 });
+    return Response.json({ runner: { id: 9 }, encoded_jit_config: CONFIG }, { status: 201 });
+  }) as typeof globalThis.fetch);
+  assert.ok(await w.tokens.jit(desk, w.scheme, 'pool-m7-w1-j5', ['peek-auras-ci']));
+  assert.deepEqual(calls, ['POST /generate-jitconfig', 'GET ?per_page=100', 'DELETE /36', 'POST /generate-jitconfig']);
+  calls.length = 0;
+  // Online: a runner of that name is up (it may take the job), so it is left and the refusal stands.
+  await assert.rejects(w.tokens.jit(desk, w.scheme, 'pool-m7-w2-j6', ['peek-auras-ci']), { status: 502, message: /Already exists/ });
+  assert.deepEqual(calls, ['POST /generate-jitconfig', 'GET ?per_page=100']);
+});
+
 test('noSelfUpdate passes a config of another shape through unchanged', () => {
   for (const odd of ['not base64 json', b64({ other: 1 }), b64({ '.runner': b64([1, 2]) }), b64({ '.runner': 'bm90IGpzb24=' })]) assert.equal(noSelfUpdate(odd), odd);
 });

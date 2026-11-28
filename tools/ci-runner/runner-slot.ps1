@@ -20,8 +20,9 @@
   Start -Session (runner pool P6, #2305) is for a `<scheme>-desktop` job, which opens windows, draws and reads the
   screen: the slot's task runs as the person signed in at the console instead (Interactive, their own desktop, as
   add-runner.ps1 -Session -Visible did), under conhost --headless so no console shows. Measured in P0 (#2266): an
-  on-demand Interactive task for the signed-in person starts in their session. The slot folder is the scheme's same
-  warm slot, which that person may then modify too.
+  on-demand Interactive task for the signed-in person starts in their session. Its folder is the slot's own desktop
+  folder, C:\citadel-pool\<repo>\desktop-<n>, never the service slot-<n>: git refuses a checkout in a folder another
+  account made ("dubious ownership"; Peek's desktop.yml, 2026-11-28), so the two kinds of job keep apart warm builds.
 
   SYSTEM never writes inside a slot folder, which a job can write: the launcher, running as NETWORK SERVICE (or the
   signed-in person), links the slot to the runner copy and wipes the last runner's files itself. Stop's deletes remove
@@ -69,6 +70,11 @@ function Lock-Pool {
   if ($LASTEXITCODE -ne 0) { Stop-With "icacls couldn't lock $Pool (exit $LASTEXITCODE)." }
 }
 
+# A slot's folder: desktop-<n> for a task that runs in the signed-in person's session, slot-<n> for NETWORK SERVICE's.
+function Get-SlotFolder($Task, [int]$N) {
+  if ($Task -and $Task.Principal.LogonType -eq 'Interactive') { "desktop-$N" } else { "slot-$N" }
+}
+
 function Get-SlotTask {
   @(Get-ScheduledTask -TaskPath $TaskPath -ErrorAction SilentlyContinue)
 }
@@ -86,7 +92,7 @@ if ($Op -eq 'State') {
   foreach ($t in Get-SlotTask) {
     if ($t.TaskName -notmatch '^(.+) slot (\d+)$') { continue }
     $s = [ordered]@{ repo = $Matches[1]; slot = [int]$Matches[2]; running = ($t.State -eq 'Running') }
-    $dir = Join-Path $Pool "$($s.repo)\slot-$($s.slot)"
+    $dir = Join-Path $Pool "$($s.repo)\$(Get-SlotFolder $t $s.slot)"
     # The job this run's runner took, and the launcher's exit: both logs start afresh at each start.
     $job = Find-SlotLine $dir 'runner-console.log' 'Running job: (.+)$'
     if ($job) { $s.job = $job.Trim() }
@@ -159,9 +165,10 @@ if ($Op -eq 'Stop') {
   $repo = ([string]$names.repo -split '/')[-1]
   if (-not (Test-RepoName $repo)) { Stop-With "Citadel named a repo this script won't make a folder for: $($names.repo)" }
 }
-$dir = Join-Path (Join-Path $Pool $repo) "slot-$Slot"
 $name = "$repo slot $Slot"
 $task = Get-ScheduledTask -TaskPath $TaskPath -TaskName $name -ErrorAction SilentlyContinue
+# Start: the kind asked for. Stop: the kind the slot's task last ran as.
+$dir = Join-Path (Join-Path $Pool $repo) $(if ($Op -eq 'Start') { if ($Session) { "desktop-$Slot" } else { "slot-$Slot" } } else { Get-SlotFolder $task $Slot })
 
 # Every NETWORK SERVICE process of this slot: the launcher's tree (its command line, which only this script sets, names
 # the slot) and anything running from the slot folder. Never another account's: SYSTEM ends only what the slot's own did.
@@ -227,7 +234,7 @@ if (-not (Test-Path -LiteralPath $dir)) {
 }
 if ($person) {
   # Explicit grants, which Lock-Pool's /grant:r of other accounts leaves be: read on the pool (the copy, the launcher),
-  # modify on this slot, inherited by what is in it, so its warm build serves both kinds of job.
+  # modify on its desktop folder, inherited by what is in it.
   & icacls.exe $Pool /grant "${person}:(OI)(CI)RX" | Out-Null
   if ($LASTEXITCODE -ne 0) { Stop-With "icacls couldn't let $person read $Pool (exit $LASTEXITCODE)." }
   & icacls.exe $dir /grant "${person}:(OI)(CI)M" | Out-Null

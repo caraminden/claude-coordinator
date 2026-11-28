@@ -230,7 +230,14 @@ export class RunnerTokens {
   async jit(machine: Machine, project: Project, name: string, labels: string[]): Promise<string> {
     if (!lendsCi(this.store, machine, project)) throw new HttpError(404, `No scheme "${project.name}" that machine ${machine.name} runs CI for`);
     const { slug, owner, ownerToken, hint } = this.repoOf(project);
-    const r = await this.github(ownerToken, 'POST', `/repos/${slug}/actions/runners/generate-jitconfig`, { name, runner_group_id: 1, labels, work_folder: '_work' });
+    const ask = () => this.github(ownerToken, 'POST', `/repos/${slug}/actions/runners/generate-jitconfig`, { name, runner_group_id: 1, labels, work_folder: '_work' });
+    let r = await ask();
+    // "Already exists": a start for this job whose runner never came up, as across a server handover (Peek, 2026-11-28). A
+    // one-job runner's name is its job's, so one offline and idle is that dead start's: taken off, and asked again once.
+    if (r.status === 409 && ONE_JOB_RUNNER.test(name)) {
+      const stale = (await this.listed(project)).find((x) => x.name === name && x.status === 'offline' && !x.busy);
+      if (stale && (await this.removeById(project, stale.id))) r = await ask();
+    }
     if (r.status !== 201) throw new HttpError(502, await refused(r, owner.name, slug, hint));
     const body = (await r.json().catch(() => ({}))) as { encoded_jit_config?: unknown };
     if (typeof body.encoded_jit_config !== 'string' || !/^[A-Za-z0-9+/=]{100,}$/.test(body.encoded_jit_config)) throw new HttpError(502, `GitHub answered ${r.status} without a runner config`);

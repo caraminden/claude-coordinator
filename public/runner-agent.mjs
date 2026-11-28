@@ -296,7 +296,7 @@ export class SlotWatch {
 
   /** A start went through: its script printed the slot's folder, whose parent is named for the repo. */
   started(job, output) {
-    const repo = /^slot: .*[\\/]([^\\/]+)[\\/]slot-\d+\s*$/m.exec(output)?.[1];
+    const repo = /^slot: .*[\\/]([^\\/]+)[\\/](?:slot|desktop)-\d+\s*$/m.exec(output)?.[1];
     const e = { scheme: job.scheme, slot: job.slot, runner: job.name, repo, at: this.now() };
     if (!repo || !REPO_NAME.test(repo)) {
       // Not watchable, so not left to idle: Citadel takes its runner off.

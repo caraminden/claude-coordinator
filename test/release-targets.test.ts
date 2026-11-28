@@ -2448,3 +2448,26 @@ test("a PR and a minion's ship at once are one Ship step, whichever reader adds 
     ['checks', 'land', 'call', 'build', 'live'],
   );
 });
+
+test("a run before its ship job starts shows the jobs done of the workflow's, and a held run shows none (#2332)", async () => {
+  const store = new Store(join(root, `c-${++n}.db`));
+  const p = store.createProject('Peek Auras', 'https://github.com/o/r');
+  const t: Found = { id: 'ci:windows:release', projectId: p.id, name: 'Windows', kind: 'ci', link: null, branch: 'main', workflow: '.github/workflows/windows.yml', job: 'release' };
+  const now = Date.now(),
+    m = 60_000;
+  const runs = [run(5, 'in_progress', null, now - 9 * m)];
+  const jobs = { 5: [job(5, 'run', 'completed', 'success', now - 9 * m, now - 8 * m), job(5, 'build', 'in_progress', null, now - 8 * m, null), job(5, 'compliance', 'in_progress', null, now - 8 * m, null), job(5, 'release', 'queued', null, null, null)] };
+  const { actions } = fakeActions(runs, jobs);
+  const reader = new CiPackageReader({ store, finder: finderOf([t]), actions, now: () => now });
+  await reader.refresh();
+  let [v] = reader.read();
+  assert.deepEqual([v.next?.stage, v.next?.done, v.next?.total], ['ci', 1, 4], 'the release job has not started: still CI, 1 of its 4 jobs done');
+  assert.match(v.next?.text ?? '', /windows running: 1 of 4 jobs done, running: build, compliance, release waiting for a runner/);
+  // GitHub holds the run behind another (status pending): its wait wording stays, with no count.
+  runs[0] = run(5, 'pending', null, now - 9 * m);
+  const again = new CiPackageReader({ store, finder: finderOf([t]), actions, now: () => now });
+  await again.refresh();
+  [v] = again.read();
+  assert.equal(v.next?.done, undefined);
+  assert.match(v.next?.text ?? '', /waiting for the run before it to finish/);
+});

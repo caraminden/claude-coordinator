@@ -542,7 +542,7 @@ class RunsCache {
       const job = jobs.find((j) => j.name === want || j.name.startsWith(`${want} (`)) ?? jobs.find((j) => j.name.toLowerCase().startsWith(want.toLowerCase()) || j.name === t.job);
       // A run whose job is missing or skipped (a light lane, a gate that didn't pass) shipped nothing.
       if (job && job.conclusion !== 'skipped') out.push({ run, jobs: [job], all: jobs });
-      else if (run.status !== 'completed') out.push({ run, jobs: [] });
+      else if (run.status !== 'completed') out.push({ run, jobs: [], all: jobs });
     }
     if (t.needs?.length) {
       const need = new Map<string, RunJobs[]>();

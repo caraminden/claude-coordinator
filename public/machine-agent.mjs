@@ -2724,6 +2724,8 @@ export async function joinWithCode({ appUrl, code, file, report, post = fetch })
 export const UPDATED = 75;
 export const UPDATE_DRAIN_MS = 15 * 60_000;
 export const UPDATE_RETRY_MS = 5 * 60_000;
+/** How long a new version has to connect before the supervisor stops it and goes back (#2337). */
+export const UPDATE_CONNECT_MS = 5 * 60_000;
 /** The update under way, beside the agent, until the new version connects; and a version rolled back, not taken again. */
 const updateFile = (file) => `${file.replace(/\.mjs$/, '')}.update.json`;
 const failedFile = (file) => `${file.replace(/\.mjs$/, '')}.update-failed.json`;
@@ -2918,7 +2920,7 @@ export function rollBack(file, code, mark = true) {
  * has that update rolled back and is started again on the old file; otherwise this ends as the child did, and the task's
  * or service's own restart takes over. Kept small: it runs the code it started with.
  */
-export async function supervise(args, { file, log, start = (a) => spawn(process.execPath, a, { stdio: ['ignore', 'inherit', 'inherit', 'ipc'], windowsHide: true }) }) {
+export async function supervise(args, { file, log, connectMs = UPDATE_CONNECT_MS, start = (a) => spawn(process.execPath, a, { stdio: ['ignore', 'inherit', 'inherit', 'ipc'], windowsHide: true }) }) {
   let stopping = false;
   let child = null;
   for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP'])
@@ -2932,6 +2934,14 @@ export async function supervise(args, { file, log, start = (a) => spawn(process.
   for (;;) {
     // Before any "--", where the agent reads its own options.
     child = start([file, '--supervised', ...args]);
+    // A new version that runs on but never connects (connected() clears the marker) is stopped, and rolled back below.
+    const hung = readJsonFile(updateFile(file))?.swapped
+      ? setTimeout(() => {
+          if (!existsSync(updateFile(file))) return;
+          log(`The new agent hasn't connected in ${connectMs / 60_000} minutes: stopping it.`);
+          child.kill();
+        }, connectMs)
+      : null;
     const code = await new Promise((resolve) => {
       child.on('error', (err) => {
         log(`Couldn't start the agent: ${err.message}`);
@@ -2939,6 +2949,7 @@ export async function supervise(args, { file, log, start = (a) => spawn(process.
       });
       child.on('exit', (c) => resolve(c ?? 1));
     });
+    clearTimeout(hung);
     if (stopping) return code;
     if (code === UPDATED) continue;
     if (rollBack(file, code)) {

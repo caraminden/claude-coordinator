@@ -259,6 +259,29 @@ test('the supervisor starts it again on UPDATED, rolls back a version that ends 
   }
 });
 
+test('a new version that runs on but never connects is stopped after connectMs and rolled back', async () => {
+  const s = setup();
+  try {
+    await s.updater.want(s.want);
+    const started: string[] = [];
+    const lines: string[] = [];
+    const start = () => {
+      started.push(readFileSync(s.file, 'utf8'));
+      const child = new EventEmitter() as ChildProcess;
+      // The new one hangs until killed; the old one, back, ends at once.
+      child.kill = () => (setImmediate(() => child.emit('exit', null)), true);
+      if (started.length > 1) setImmediate(() => child.emit('exit', 0));
+      return child;
+    };
+    assert.equal(await supervise([], { file: s.file, log: (l: string) => lines.push(l), start, connectMs: 20 }), 0);
+    assert.deepEqual(started, ['new agent', 'old agent']);
+    assert.match(lines.join('\n'), /hasn't connected in .* minutes: stopping it[\s\S]*stopped before it connected \(exit 1\)/);
+    assert.ok(existsSync(join(s.dir, 'machine-agent.update-failed.json')), 'that version is not taken again');
+  } finally {
+    s.done();
+  }
+});
+
 test('a swap cut off part way (the PC went down) goes back to the old file as the supervisor starts', async () => {
   const s = setup();
   try {

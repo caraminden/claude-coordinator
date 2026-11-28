@@ -511,16 +511,17 @@ export class CiLoad {
    * One machine's whole CPU in threads (#2333): the most its agent's samples read over the `windowMs` up to its newest one of
    * the last STALE_MS, so one quiet reading in a busy stretch doesn't open room. Windows's, whose host counters with its
    * Hyper-V total take in WSL and the VMs, else a plain Linux PC's; null when it has none. Read from the books on first use,
-   * so the first look after a restart sees the minutes before it.
+   * so the first look after a restart sees the minutes before it. `windows`: its Windows agent is connected, so only a
+   * Windows reading counts: WSL's own, all that's left once that agent goes quiet, misses the host's load.
    */
-  pcThreads(machineId: number, now = Date.now(), windowMs = 60_000): PcUse | null {
+  pcThreads(machineId: number, now = Date.now(), windowMs = 60_000, windows = false): PcUse | null {
     if (!this.pcSeen) {
       this.flush();
       this.pcSeen = new Map();
       for (const r of this.store.runnerLoadSince(now - STALE_MS)) this.notePc(r.machine_id, JSON.parse(r.data) as Sample, r.at);
     }
     const seen = (this.pcSeen.get(machineId) ?? []).filter((r) => now - r.at <= STALE_MS);
-    const os = seen.some((r) => r.os === 'windows') ? 'windows' : 'linux';
+    const os = windows || seen.some((r) => r.os === 'windows') ? 'windows' : 'linux';
     const mine = seen.filter((r) => r.os === os);
     const newest = mine.at(-1);
     if (!newest) return null;

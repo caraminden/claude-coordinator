@@ -2399,8 +2399,8 @@ function buildPc(id: number): BuildPc {
   const now = Date.now();
   const lately = store.machineJobs({ machine: id, states: ['starting', 'running'] }, 50).filter((j) => j.go === 'builds' && now - (j.started_at ?? now) < RUNNER_POOL.unseenMs);
   // Only a runner agent sends the PC's readings: a Builds-only machine without one keeps the balancer's room.
-  const measured = machines.runnerHost(id, 'windows') || machines.runnerHost(id, 'linux');
-  return { off: offWords(ownerBusy.use(id)), ...(measured ? { use: ciLoad.pcThreads(id, now, RUNNER_POOL.pcWindowMs) } : {}), unseen: lately.reduce((a, j) => a + buildThreads(j), 0) };
+  const windows = !!machines.runnerHost(id, 'windows');
+  return { off: offWords(ownerBusy.use(id)), ...(windows || machines.runnerHost(id, 'linux') ? { use: ciLoad.pcThreads(id, now, RUNNER_POOL.pcWindowMs, windows) } : {}), unseen: lately.reduce((a, j) => a + buildThreads(j), 0) };
 }
 const ownerBusy = new OwnerBusy({
   store,
@@ -2535,7 +2535,7 @@ const runnerPool = new RunnerPool({
           // What its runners really use (#2333): the pool counts it where it is more than the books.
           cpu: ciLoad.runnerThreads(m.id),
           // The whole PC's (#2333): new jobs start only while it is under POOL.pcShare; none before its first fresh sample.
-          pc: os.length ? ciLoad.pcThreads(m.id, Date.now(), RUNNER_POOL.pcWindowMs) : undefined,
+          pc: os.length ? ciLoad.pcThreads(m.id, Date.now(), RUNNER_POOL.pcWindowMs, os.includes('windows')) : undefined,
         },
       ];
     });

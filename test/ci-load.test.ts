@@ -439,6 +439,7 @@ test("a machine's whole CPU: Windows's with its VMs over WSL's, the most of the 
   assert.equal(load.pcThreads(desk.id, NOW), null, 'no sample yet');
   load.add(desk.id, sample(0, { os: 'linux', host: `${PC}-linux`, cores: 24, cpu: 50 }), NOW - 90_000);
   assert.deepEqual(load.pcThreads(desk.id, NOW), { threads: 24, used: 12 }, 'a plain Linux reading while Windows has none');
+  assert.equal(load.pcThreads(desk.id, NOW, 60_000, true), null, "its Windows agent is connected and has sent nothing: WSL's own reading misses the host");
   load.add(desk.id, sample(0, { cpu: 90, hv: { total: 40, vms: {} } }), NOW - 50_000);
   load.add(desk.id, sample(0, { cpu: 20, hv: { total: 50, vms: {} } }), NOW - 20_000);
   assert.deepEqual(load.pcThreads(desk.id, NOW), { threads: 32, used: 28.8 }, "Windows's, the most of its last minute: 90% of 32, though the newest reads 50%");
@@ -448,6 +449,10 @@ test("a machine's whole CPU: Windows's with its VMs over WSL's, the most of the 
   load = new CiLoad(store, quiet);
   assert.deepEqual(load.pcThreads(desk.id, NOW), { threads: 32, used: 28.8 });
   assert.equal(load.pcThreads(desk.id, NOW + 4 * MIN), null, 'over 3 minutes old says nothing');
+  // Windows's agent goes quiet while WSL's still sends: the WSL reading stands in only once that agent is gone.
+  load.add(desk.id, sample(0, { os: 'linux', host: `${PC}-linux`, cores: 24, cpu: 25 }), NOW + 4 * MIN);
+  assert.equal(load.pcThreads(desk.id, NOW + 4 * MIN, 60_000, true), null);
+  assert.deepEqual(load.pcThreads(desk.id, NOW + 4 * MIN), { threads: 24, used: 6 });
   load.stop();
   store.db.close();
 });

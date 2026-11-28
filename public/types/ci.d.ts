@@ -496,6 +496,8 @@ export interface CiPoolMachine {
   /** What its runners used at their newest samples (#2333); null: no sample. */
   measured: number | null;
   free: number;
+  /** The whole PC's threads, how many are in use, and the most new jobs may take it to (#2333); null: not measured. */
+  pc: { threads: number; used: number; most: number } | null;
   off: string | null;
   /** Its pause and its owner's busy spell (src/owner-busy.ts OwnerUse, Build 11 P4). */
   use?: {

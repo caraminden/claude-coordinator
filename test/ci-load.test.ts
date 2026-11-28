@@ -430,3 +430,24 @@ test("a machine's runners' CPU in threads, Windows and WSL each by its own cores
   );
   store.db.close();
 });
+
+test("a machine's whole CPU: Windows's with its VMs over WSL's, the most of the last minute, read from the books after a restart, none once stale (#2333)", () => {
+  const store = new Store(join(root, 'pc.db'));
+  const quiet = { jobs: () => [], hosts: () => [], mandate: async () => true };
+  let load = new CiLoad(store, quiet);
+  const desk = store.createMachine('desk', '', 'Cara', owner(store));
+  assert.equal(load.pcThreads(desk.id, NOW), null, 'no sample yet');
+  load.add(desk.id, sample(0, { os: 'linux', host: `${PC}-linux`, cores: 24, cpu: 50 }), NOW - 90_000);
+  assert.deepEqual(load.pcThreads(desk.id, NOW), { threads: 24, used: 12 }, 'a plain Linux reading while Windows has none');
+  load.add(desk.id, sample(0, { cpu: 90, hv: { total: 40, vms: {} } }), NOW - 50_000);
+  load.add(desk.id, sample(0, { cpu: 20, hv: { total: 50, vms: {} } }), NOW - 20_000);
+  assert.deepEqual(load.pcThreads(desk.id, NOW), { threads: 32, used: 28.8 }, "Windows's, the most of its last minute: 90% of 32, though the newest reads 50%");
+  assert.deepEqual(load.pcThreads(desk.id, NOW, 10_000), { threads: 32, used: 16 }, 'the hypervisor total when it is the larger');
+  // A restart: the readings come back from the books.
+  load.stop();
+  load = new CiLoad(store, quiet);
+  assert.deepEqual(load.pcThreads(desk.id, NOW), { threads: 32, used: 28.8 });
+  assert.equal(load.pcThreads(desk.id, NOW + 4 * MIN), null, 'over 3 minutes old says nothing');
+  load.stop();
+  store.db.close();
+});

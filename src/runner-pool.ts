@@ -57,6 +57,14 @@ export const POOL = {
   measure: { runs: 10, pct: 0.9 },
   /** A running job no runner sample has shown yet counts by its books on top of the measure this long: 3 of the agent's 30 s samples. */
   unseenMs: 90_000,
+  /**
+   * A new job starts on a machine only while the whole PC's measured CPU (its own programs, its VMs and CI) stays under this
+   * share of its threads (#2333): on 2026-11-25 Peek's suites ran clean with its Windows CPU at 53-71% and slow at 82-97%
+   * (src/ci-numbers.ts BUSY_PC), and on 2026-11-28 13:40-14:30 PST ToC's jobs started into a PC at 100%.
+   */
+  pcShare: 0.8,
+  /** ...by the most it read over this long (the agent samples every 30 s), so one quiet sample in a busy stretch opens no room. */
+  pcWindowMs: 60_000,
 } as const;
 
 /** One CI runner's CPU at its agent's newest sample (src/ci-load.ts runnerThreads), standing or the pool's. */
@@ -350,6 +358,14 @@ export interface PoolPc extends Omit<PoolMachine, 'free'> {
   standing?: readonly number[];
   /** Its CI runners' CPU at their agents' newest samples, standing runners' and the pool's (#2333); left out, none is measured. */
   cpu?: readonly RunnerCpu[];
+  /** The whole PC's threads and how many its newest fresh sample used, everything on it counted (#2333); null: no fresh sample, so nothing starts there; left out: not measured. */
+  pc?: PcUse | null;
+}
+
+/** A whole PC's CPU at its agent's newest sample: Windows's host counters with its VMs, or a plain Linux PC's (src/ci-load.ts pcThreads). */
+export interface PcUse {
+  threads: number;
+  used: number;
 }
 
 /** What a job kind's runs measured: its percentile in threads, over how many runs; null before any. */
@@ -405,6 +421,8 @@ export interface PoolMachineView {
   /** Threads its CI runners used at their newest samples, plus the books of jobs no sample has seen yet; null: no sample. */
   measured: number | null;
   free: number;
+  /** The whole PC's threads in use and the most new jobs may take it to (POOL.pcShare); null: not measured. */
+  pc: (PcUse & { most: number }) | null;
   off: string | null;
   /** Its pause and its owner's busy spell (P4), for Pause and "Run CI anyway" on its card. */
   use: OwnerUse | null;
@@ -673,13 +691,19 @@ export class RunnerPool {
       return new Map(
         pcs.map((m) => {
           const b = booked.get(m.id) ?? 0;
-          const measured = m.cpu?.length ? Math.round(m.cpu.reduce((a, r) => a + r.threads, 0)) + (unseen.get(m.id) ?? 0) : null;
-          return [m.id, { booked: b, measured, used: Math.max(b, measured ?? 0) }];
+          const u = unseen.get(m.id) ?? 0;
+          const measured = m.cpu?.length ? Math.round(m.cpu.reduce((a, r) => a + r.threads, 0)) + u : null;
+          const used = Math.max(b, measured ?? 0);
+          // The whole PC too: Windows can't see a runner's child processes (its runners read about 0 while Peek's builds
+          // filled the PC), and the owner's own programs and VMs take room CI's books know nothing of.
+          const pc = m.pc ? { ...m.pc, used: Math.round(m.pc.used) + u, most: Math.floor(m.pc.threads * POOL.pcShare) } : null;
+          return [m.id, { booked: b, measured, used, pc, free: Math.max(0, Math.min(m.limit - used, pc ? pc.most - pc.used : Infinity)) }];
         }),
       );
     };
     const used = usedNow();
-    const machines = pcs.map(({ hosts: _, cpu: __, ...m }) => ({ ...m, free: Math.max(0, m.limit - (used.get(m.id)?.used ?? 0)) }));
+    // A machine whose agent has sent no fresh sample (Citadel just restarted, or the agent stopped) starts nothing until one comes: it can't tell a quiet PC from a full one.
+    const machines = pcs.map(({ hosts: _, cpu: __, pc, ...m }) => ({ ...m, off: m.off ?? (pc === null ? 'has sent no fresh load reading (its runner agent sends one every 30 seconds)' : null), free: used.get(m.id)?.free ?? m.limit }));
     const placed = place({ jobs: waiting.filter((j) => !covered.has(`${j.repo}#${j.id}`)), machines, now, lastStart: this.lastStart, warm: this.warm });
     const nameOf = (id: number | null) => (id === null ? null : (machines.find((m) => m.id === id)?.name ?? `machine ${id}`));
     const labelsOf = (repo: string, id: number) => sight.jobs.find((j) => j.repo === repo && j.id === id)?.labels ?? [];
@@ -755,7 +779,6 @@ export class RunnerPool {
         name: m.name,
         limit: m.limit,
         ...after.get(m.id)!,
-        free: Math.max(0, m.limit - after.get(m.id)!.used),
         off: m.off,
         use: m.use ?? null,
         standing: m.standing ?? [],

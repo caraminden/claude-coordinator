@@ -10,7 +10,7 @@ import { clock, type Job as CiJob } from './ci-health.ts';
 import type { Project, Store, User } from './db.ts';
 import { HttpError } from './http.ts';
 import type { Pcs } from './ci-ships.ts';
-import type { RunnerCpu } from './runner-pool.ts';
+import type { PcUse, RunnerCpu } from './runner-pool.ts';
 import { repoSlug } from './prlinks.ts';
 import { every, type Job } from './every.ts';
 import { thrown } from './thrown.ts';
@@ -418,6 +418,8 @@ export class CiLoad {
   // The last day's samples, oldest first: read once, then kept as they come in (add), so views never reads runner_load
   // again (a day is ~4.6 MB, scattered through the database: 0.5 s held cold on live, #613).
   private recent: { machine: number; at: number; s: Sample }[] | null = null;
+  /** Each machine's whole-PC readings of the last STALE_MS, for pcThreads; null until its first call. */
+  private pcSeen: Map<number, { at: number; os: 'windows' | 'linux'; threads: number; used: number }[]> | null = null;
   // Samples not yet in runner_load: written together every FLUSH_MS, not one commit per agent's request (#791).
   private pending: { machine: number; at: number; data: string }[] = [];
   private timer: Job | null = null;
@@ -463,6 +465,7 @@ export class CiLoad {
     const sample = JSON.parse(data) as Sample;
     this.latest.set(`${machineId}:${sample.os}`, sample);
     this.pending.push({ machine: machineId, at: now, data });
+    if (this.pcSeen) this.notePc(machineId, sample, now);
     if (this.recent) {
       this.recent.push({ machine: machineId, at: now, s: JSON.parse(data) });
       if (this.recent.length > 1 && this.recent.at(-2)!.at > now) this.recent.sort((a, b) => a.at - b.at);
@@ -502,6 +505,32 @@ export class CiLoad {
       if (!s || now - s.at > STALE_MS) return [];
       return s.runners.map((r) => ({ os, repo: r.repo.toLowerCase(), name: r.name, dir: r.dir, threads: (r.cpu / 100) * s.cores, at: s.at }));
     });
+  }
+
+  /**
+   * One machine's whole CPU in threads (#2333): the most its agent's samples read over the `windowMs` up to its newest one of
+   * the last STALE_MS, so one quiet reading in a busy stretch doesn't open room. Windows's, whose host counters with its
+   * Hyper-V total take in WSL and the VMs, else a plain Linux PC's; null when it has none. Read from the books on first use,
+   * so the first look after a restart sees the minutes before it.
+   */
+  pcThreads(machineId: number, now = Date.now(), windowMs = 60_000): PcUse | null {
+    if (!this.pcSeen) {
+      this.flush();
+      this.pcSeen = new Map();
+      for (const r of this.store.runnerLoadSince(now - STALE_MS)) this.notePc(r.machine_id, JSON.parse(r.data) as Sample, r.at);
+    }
+    const seen = (this.pcSeen.get(machineId) ?? []).filter((r) => now - r.at <= STALE_MS);
+    const os = seen.some((r) => r.os === 'windows') ? 'windows' : 'linux';
+    const mine = seen.filter((r) => r.os === os);
+    const newest = mine.at(-1);
+    if (!newest) return null;
+    return { threads: newest.threads, used: Math.max(...mine.filter((r) => newest.at - r.at <= windowMs).map((r) => r.used)) };
+  }
+
+  private notePc(machineId: number, s: Sample, at: number) {
+    const list = (this.pcSeen!.get(machineId) ?? []).filter((r) => at - r.at <= STALE_MS);
+    list.push({ at, os: s.os, threads: s.cores, used: (trueCpu(s) / 100) * s.cores });
+    this.pcSeen!.set(machineId, list);
   }
 
   /** The repos (owner/name, lowercase) one machine's runner agent for `os` lists runners for, by its newest sample in the last 10 minutes (#2064). */
@@ -551,7 +580,7 @@ export class CiLoad {
     for (const k of this.latest.keys()) if (k.startsWith(`${machineId}:`)) this.latest.delete(k);
     this.recent = this.recent?.filter((r) => r.machine !== machineId) ?? null;
     this.pending = this.pending.filter((r) => r.machine !== machineId);
-    this.kept = null;
+    this.kept = this.pcSeen = null;
   }
 
   /** Two rows that were one PC merged (Build 7 M2b): the samples of the one that goes are the kept one's now, as in runner_load. */
@@ -562,7 +591,7 @@ export class CiLoad {
       if (!this.latest.has(`${into}:${v.os}`)) this.latest.set(`${into}:${v.os}`, v);
     }
     for (const r of [...(this.recent ?? []), ...this.pending]) if (r.machine === from) r.machine = into;
-    this.kept = null;
+    this.kept = this.pcSeen = null;
   }
 
   /** Every PC with a runner agent, online now or heard from in the last day. Worked out at most every 20 seconds. */

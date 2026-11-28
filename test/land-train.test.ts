@@ -108,8 +108,16 @@ test("a ship stopped during its train's bisect cancels the step's run, whose id 
 // so they are a guess: they wait off the train, and once it is green without them they go back in line to ship alone, so
 // their own run is the proof (#2098; before, the green alone refused them). Nobody from the line takes their seats (#1918).
 test('a red train whose real failure maps to one ship: only it is pulled, nobody from the line takes its seat, the rest ship on one more CI run, and its own run alone refuses it', async () => {
-  const l = await line([{}, {}, {}, { change: ['test/real.test.ts', '// red\n'] }, {}, {}, {}], { FAKE_RED_PATH: 'test/real.test.ts', LAND_TRAIN_MAX: '3' });
-  const done = await l.go();
+  // #4's own run stays in progress until the early run beside it is pushed (#2329): on a loaded box its red came back
+  // first, the early push never went, and the count below was 6.
+  const four: Ship = { change: ['test/real.test.ts', '// red\n'] };
+  const l = await line([{}, {}, {}, four, {}, {}, {}], { FAKE_RED_PATH: 'test/real.test.ts', LAND_TRAIN_MAX: '3' }, (r) => {
+    four.env = { FAKE_CI_GATE: join(r.dir, 'four-red') };
+  });
+  const all = l.go();
+  await until("the early push beside #4's own run", () => /ticket\/6-x is stacked on this train's top and its CI starts now/.test(l.out[3]));
+  writeFileSync(join(l.r.dir, 'four-red'), '');
+  const done = await all;
   assert.equal(done[3].status, 1, done[3].stderr);
   assert.match(
     done[3].stderr,

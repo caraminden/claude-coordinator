@@ -154,6 +154,8 @@ export class WorkerAgent {
     this.builtAt = 0;
     /** @type {boolean | null} */
     this.github = null;
+    /** Why a sign-in could not be read (#2338), or null when both could. @type {string | null} */
+    this.signInWhy = null;
     /** @type {number | null} */
     this.disk = null;
     this.at = { disk: 0, signIn: 0, worker: 0 };
@@ -263,7 +265,23 @@ export class WorkerAgent {
     const mounted = mountedFolders();
     this.worker.cfg.host = hostMounts(this.cfg.folders, mounted);
     const folders = this.cfg.folders.map((f) => ({ ...f, ready: mounted.has(f.name) }));
-    const body = { boot: this.boot, installed: this.installed, host: hostname(), wsl: this.wsl, caps: this.cfg.caps, held: this.held(), pc: this.here, image: this.image, github: this.github, disk_gb: this.disk, full: this.full(), test: this.test, folders, folder_problems: this.cfg.problems };
+    const body = {
+      boot: this.boot,
+      installed: this.installed,
+      host: hostname(),
+      wsl: this.wsl,
+      caps: this.cfg.caps,
+      held: this.held(),
+      pc: this.here,
+      image: this.image,
+      github: this.github,
+      signin_why: this.signInWhy ?? this.worker.signedIn.why ?? null,
+      disk_gb: this.disk,
+      full: this.full(),
+      test: this.test,
+      folders,
+      folder_problems: this.cfg.problems,
+    };
     const reply = await this.json('/api/machines/worker', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     this.said = null;
     if (!this.code && !reply.replaced) this.log(`Connected to ${this.appUrl} as ${hostname()}`);
@@ -314,10 +332,14 @@ export class WorkerAgent {
       const vol = await this.exec(this.cfg.podman, ['volume', 'inspect', '--format', '{{.Mountpoint}}', 'citadel-worker-home']);
       const has = (/** @type {string} */ file) => (vol.code ? (/no such volume/i.test(vol.err) ? false : null) : thereIn(vol.out.trim(), file));
       this.github = has('.config/gh/hosts.yml');
+      // A read that gave null says why (#2338), so the page never shows "checking" for a check that already failed.
+      const whyNot = vol.code && !/no such volume/i.test(vol.err) ? `podman didn't answer: ${lastLine(vol.err) || `exit ${vol.code}`}` : this.github === null ? `the volume's folder can't be read from here (${vol.out.trim() || 'no path'})` : null;
+      this.signInWhy = whyNot;
       // The worker looks for itself every few minutes; a sign-in just made there shows at once.
       // Each account's folder (machine-worker.mjs accountDir): a sign-in made or gone in any of them is read again.
       const slots = this.accountDirs.map((dir) => has(`${dir}/.credentials.json`));
       const known = this.worker.signedIn.slots?.map((s) => s.n) ?? null;
+      if (slots.includes(null)) this.signInWhy ??= `the volume's folder can't be read from here (${vol.out.trim() || 'no path'})`;
       if (!slots.includes(null) && String(slots.flatMap((is, i) => (is ? [i + 1] : []))) !== String(known)) await this.worker.checkSignIn();
     }
   }

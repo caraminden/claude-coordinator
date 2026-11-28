@@ -196,6 +196,38 @@ test('the config is checked', () => {
   assert.throws(() => agentConfig({ root: '/w', ...CAPS, disk_gb: undefined }), /disk_gb must be/);
 });
 
+test('a sign-in that cannot be read says why, on the agent and on the row (#2338)', async () => {
+  const { join, machine, say } = joined();
+  await say({ github: null, signin_why: 'podman did not answer: timed out' });
+  assert.equal(join.view(machine).github, null);
+  assert.equal(join.view(machine).signin_why, 'podman did not answer: timed out');
+  await say({ github: true });
+  assert.equal(join.view(machine).signin_why, null, 'a read that worked has nothing to say');
+  await say({ github: null, signin_why: { a: 'x'.repeat(5) } });
+  assert.equal(join.view(machine).signin_why, null, 'only text is taken');
+});
+
+test('an agent whose podman fails on the home volume says so, (#2338)', async () => {
+  const work = join(root, 'why');
+  mkdirSync(work);
+  const pod = fakePodman(work);
+  mkdirSync(join(pod.home, '.config', 'gh'), { recursive: true });
+  writeFileSync(join(pod.home, '.config', 'gh', 'hosts.yml'), 'x');
+  let mode: 'ok' | 'fail' = 'fail';
+  const run = (cmd: string, args: string[]) => (mode === 'fail' && args[0] === 'volume' && args[1] === 'inspect' ? Promise.resolve({ code: 125, out: '', err: 'Error: podman did not answer in time\n' }) : pod.run(cmd, args));
+  const agent = new WorkerAgent({ config: { root: work, ...CAPS }, appUrl: 'http://127.0.0.1:9', token: 't', Worker, run });
+  agent.at.disk = Date.now();
+  agent.at.signIn = 0;
+  await agent.keepFacts();
+  assert.equal(agent.github, null);
+  assert.match(agent.signInWhy ?? '', /podman didn't answer.*did not answer in time/);
+  mode = 'ok';
+  agent.at.signIn = 0;
+  await agent.keepFacts();
+  assert.equal(agent.github, true);
+  assert.equal(agent.signInWhy, null);
+});
+
 /** A stand-in podman, and what it was asked: images it "built", a home volume in a folder, exec run here. */
 function fakePodman(workRoot: string) {
   const asked: string[] = [];

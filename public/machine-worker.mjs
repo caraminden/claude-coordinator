@@ -207,7 +207,7 @@ export class Worker {
     this.claude = null;
     this.load = { at: 0, now: hostLoad() };
     /** Signed in to Claude here at all, and which accounts (signedSlots); null when it couldn't tell. @type {{ at: number, now: boolean | null, slots: { n: number, org: string | null }[] | null }} */
-    this.signedIn = { at: 0, now: null, slots: null };
+    this.signedIn = { at: 0, now: null, slots: null, why: null };
     this.busy = false;
     this.again = false;
     this.port = 0;
@@ -804,6 +804,8 @@ export class Worker {
     const slots = vol.code ? (/no such volume/i.test(vol.err) ? [] : null) : existsSync(vol.out.trim()) ? signedSlots(vol.out.trim()) : null;
     this.signedIn.slots = slots;
     this.signedIn.now = slots && slots.length > 0;
+    // Why it couldn't tell (#2338), for the page to say instead of "checking".
+    this.signedIn.why = slots ? null : vol.code ? `podman didn't answer: ${vol.err.trim().split('\n').pop()?.slice(0, 200) || `exit ${vol.code}`}` : "the volume's folder can't be read from here";
   }
 
   /** `claude --version` there, by `podman <how…>`. @param {string[]} how */

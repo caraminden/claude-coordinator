@@ -49,6 +49,7 @@ export function workerState(m) {
   if (w.claude_wanted) return { tone: 'warn', word: 'Wrong Claude version', why: `Its Claude is ${w.claude} and this server's is ${w.claude_wanted}. ${w.image.state === 'own' ? "Its image is its owner's own: update it there." : 'It updates itself.'}` };
   if (w.signed_in === false || (w.accounts?.length && !w.accounts.some((a) => a.there === 'in'))) return { tone: 'warn', word: 'Needs a Claude sign-in', why: 'No turn starts there until its owner signs in with one of their linked Claude accounts.' };
   if (w.test && w.test.done && !w.test.ok) return { tone: 'danger', word: 'Self-test failed', why: `No turn starts there until it passes. ${w.test.why ?? 'The checks below say what is wrong.'}` };
+  if (w.signed_in === null && w.signin_why) return { tone: 'warn', word: "Can't read its sign-ins", why: `${w.signin_why}. It tries again in a few minutes.` };
   if (w.signed_in === null) return { tone: 'info', word: 'Connecting', why: 'It is checking its sign-ins.' };
   if (!(m.roles?.find((r) => r.role === 'turns')?.projects ?? m.projects).length) return { tone: 'warn', word: 'Lent to no scheme', why: 'Pick the schemes whose minions may run there on its Minion turns card.' };
   if (!w.passed) return { tone: 'info', word: 'Not tested yet', why: mine(m) ? 'No turn starts there until its self-test passes: run it below.' : 'No turn starts there until its owner runs its self-test.' };
@@ -227,7 +228,7 @@ function signIns(m, k) {
   const win = w.wsl;
   const tag = win ? 'powershell' : 'bash';
   /** @param {string} name @param {boolean | null} is @param {string} [word] */
-  const chip = (name, is, word) => toneChip(is ? 'ok' : is === false ? 'warn' : 'neutral', `${name}: ${word ?? (is ? 'signed in' : is === false ? 'not signed in' : 'checking')}`);
+  const chip = (name, is, word) => toneChip(is ? 'ok' : is === false ? 'warn' : 'neutral', `${name}: ${word ?? (is ? 'signed in' : is === false ? 'not signed in' : w.signin_why ? "couldn't check" : 'checking')}`);
   const claudeNote = 'Claude Code opens its own sign-in. Type /exit once it says you are in.';
   // Linked accounts (#2061): each signs in there into its own folder, and a turn runs only on one signed in there. One account
   // keeps the single Claude step, unless it is signed in there to another organization: that says which and why.
@@ -256,6 +257,7 @@ function signIns(m, k) {
     'section',
     { class: 'worker-part' },
     h('div', { class: 'worker-part-head' }, h('h4', {}, 'Sign-ins there'), ...steps.map(([name, is, , , word]) => chip(name, is, word))),
+    steps.some(([, is]) => is === null) && w.signin_why ? h('p', { class: 'muted small' }, `Couldn't check: ${w.signin_why}. It tries again in a few minutes.`) : null,
     w.image?.state === 'building' && todo.length ? h('p', { class: 'muted small' }, 'These work once its image is built.') : null,
     todo.length ? h('p', { class: 'small' }, `In ${win ? 'PowerShell' : 'a terminal'} on that PC:`, several && todo.some(([name]) => name !== 'GitHub') ? ` ${claudeNote}` : '') : null,
     ...todo.map(how),

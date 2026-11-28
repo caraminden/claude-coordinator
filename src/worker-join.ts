@@ -48,7 +48,7 @@ export type WorkerCaps = { workers: number; threads: number; memory_gb: number; 
 type ImageState = { state: 'ready' | 'building' | 'failed' | 'own'; text: string };
 /** What the worker's PC has (#2250): its threads and whole GB of memory, as that Linux (a WSL distro: its VM) sees them. */
 export type PcSize = { threads: number; memory_gb: number };
-type Facts = { boot: string; at: number; since: number; host: string; wsl: boolean; caps: WorkerCaps | null; held: WorkerCaps | null; pc: PcSize | null; image: ImageState | null; github: boolean | null; disk_gb: number | null; full: boolean; folders: HostFolder[]; folder_problems: string[] };
+type Facts = { boot: string; at: number; since: number; host: string; wsl: boolean; caps: WorkerCaps | null; held: WorkerCaps | null; pc: PcSize | null; image: ImageState | null; github: boolean | null; signin_why: string | null; disk_gb: number | null; full: boolean; folders: HostFolder[]; folder_problems: string[] };
 /** Kept over a restart: how the worker was last set up (its newest install, by when that ran) and what its tests said. */
 type Kept = { installed?: number; host: string; wsl: boolean; caps: WorkerCaps | null; seen: number; test: SelfTest | null; passed: number | null };
 /** A machine's worker as its row shows it. */
@@ -72,6 +72,8 @@ export type WorkerView = {
   /** Each of its owner's linked Claude accounts there (#2061): signed in, not, or signed in to another organization than that account here; null while away or not known. */
   accounts: { n: number; there: 'in' | 'out' | 'other' }[] | null;
   github: boolean | null;
+  /** Why a sign-in could not be read there (#2338): the page says it in place of "checking"; null when both could be. */
+  signin_why: string | null;
   disk_gb: number | null;
   full: boolean;
   /** The owner's folders for marked minions (Build 7 T8, src/host-reach.ts), from the worker's own config; null while away. */
@@ -227,6 +229,7 @@ export class WorkerJoin {
       signed_in: here ? (info?.signedIn ?? null) : null,
       accounts: here && info && typeof info.signedIn === 'boolean' && machine.owner_id !== null ? this.accountsOf(machine.owner_id, info) : null,
       github: facts?.github ?? null,
+      signin_why: here ? (facts?.signin_why ?? null) : null,
       disk_gb: facts?.disk_gb ?? null,
       full: facts?.full ?? false,
       folders: facts?.folders ?? null,
@@ -277,6 +280,7 @@ export class WorkerJoin {
       pc: cleanPc(body.pc),
       image: cleanImage(body.image),
       github: yes(body.github),
+      signin_why: text(body.signin_why, 300) || null,
       disk_gb: count(body.disk_gb, 100_000),
       full: body.full === true,
       folders: cleanFolders(body.folders),

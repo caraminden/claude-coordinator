@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -448,5 +448,43 @@ test('a failure that repeats is said once, and said again when it changes or aft
     assert.equal(said.filter((m) => /failed/.test(m)).length, 2, 'a new failure after a recovery is said');
   } finally {
     [console.error, console.log] = was;
+  }
+});
+
+// #2334: a ship that took the full gate already passed CI's full lane on main's new head (the kit land.sh's green_note,
+// <state>/land-green/<tip>: "<lane> <range start>" then the known reds it went past), so a --verify run on it would only
+// run CI again (Peek's, Nov 28: 3 to 4 Windows runners for 10 minutes). It counts as verified; commits past it still run.
+const gated = (repo: string, sha: string, note = 'full -\n') => {
+  mkdirSync(join(repo, '.git', 'land-green'), { recursive: true });
+  writeFileSync(join(repo, '.git', 'land-green', sha), note);
+};
+
+test("a full-gate ship green in CI on main's head is verified with no run of its own; a commit past it still runs", async () => {
+  const w = world();
+  w.commit('one');
+  await w.tick();
+  await w.finish(GREEN);
+  const c2 = w.commit('two, a high-risk ship');
+  gated(w.repo, c2);
+  w.fm.landed(PEEK, 7, c2);
+  await w.tick();
+  assert.equal(w.runs.length, 1, 'no --verify run on a commit the full gate passed');
+  assert.equal(w.fm.view(PEEK).verified, c2);
+  assert.equal(w.greens.at(-1), c2, 'it feeds last green as a green run would');
+  const c3 = w.commit('three, a fast ship');
+  w.fm.landed(PEEK, 8, c3);
+  await w.tick();
+  assert.equal(w.runs.length, 2);
+  assert.equal(w.runs[1].sha, c3, 'a head past the full-gate tip gets its run');
+});
+
+test("a green note that isn't the full lane's, or went past known reds, still gets its run", async () => {
+  for (const note of ['light -\n', 'fast -\n', 'full -\ntest/x.test.ts\t#70 is fixing it']) {
+    const w = world();
+    const c1 = w.commit('one');
+    gated(w.repo, c1, note);
+    await w.tick();
+    assert.equal(w.runs.length, 1, note);
+    assert.equal(w.runs[0].sha, c1);
   }
 });

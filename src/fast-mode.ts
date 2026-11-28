@@ -281,8 +281,22 @@ export class FastMode {
       return save();
     }
     const next = s.pin ? s.pin.shas[s.pin.next] : await this.git(repo, 'rev-parse', `refs/heads/${BRANCH}`);
-    if (next && (s.pin || (next !== s.verified && next !== s.stuck))) await this.start(projectId, repo, s, next);
+    if (next && !s.pin && next !== s.verified && (await this.gated(repo, s, next))) {
+      // A ship that took the full gate: CI's full lane already passed this very commit, so a run would only repeat it (#2334).
+      s.verified = next;
+      this.d.green(projectId, next);
+    } else if (next && (s.pin || (next !== s.verified && next !== s.stuck))) await this.start(projectId, repo, s, next);
     save();
+  }
+
+  /** Whether the kit land.sh's green_note says `sha` passed the full lane's CI as it landed, past no known red, with the
+   * ledger empty: <state>/land-green/<sha> holds "<lane> <range start>" and then the known reds it went past. */
+  private async gated(repo: string, s: FastState, sha: string) {
+    if (s.reds.length) return false; // a run on it is what clears the ledger's ids
+    const state = await this.git(repo, 'rev-parse', '--path-format=absolute', '--git-common-dir').catch(() => '');
+    const note = state ? await readFile(join(state, 'land-green', sha), 'utf8').catch(() => '') : '';
+    const [head = '', ...known] = note.split('\n');
+    return head.split(' ')[0] === 'full' && !known.join('').trim();
   }
 
   private async start(projectId: number, repo: string, s: FastState, sha: string, quick?: QuickRun, recheck?: { ticket: number; ids: string[] }) {

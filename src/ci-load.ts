@@ -10,6 +10,7 @@ import { clock, type Job as CiJob } from './ci-health.ts';
 import type { Project, Store, User } from './db.ts';
 import { HttpError } from './http.ts';
 import type { Pcs } from './ci-ships.ts';
+import type { RunnerCpu } from './runner-pool.ts';
 import { repoSlug } from './prlinks.ts';
 import { every, type Job } from './every.ts';
 import { thrown } from './thrown.ts';
@@ -489,6 +490,18 @@ export class CiLoad {
   /** One machine's runner agent for `os`'s newest sample, or null (none since the server started). */
   newest(machineId: number, os: 'windows' | 'linux'): Sample | null {
     return this.latest.get(`${machineId}:${os}`) ?? null;
+  }
+
+  /**
+   * One machine's CI runners' CPU in threads, by its agents' newest samples of the last STALE_MS, Windows and Linux (WSL's
+   * by its own cores): what the runner pool counts as really used there (#2333).
+   */
+  runnerThreads(machineId: number, now = Date.now()): RunnerCpu[] {
+    return (['windows', 'linux'] as const).flatMap((os) => {
+      const s = this.latest.get(`${machineId}:${os}`);
+      if (!s || now - s.at > STALE_MS) return [];
+      return s.runners.map((r) => ({ os, repo: r.repo.toLowerCase(), name: r.name, dir: r.dir, threads: (r.cpu / 100) * s.cores, at: s.at }));
+    });
   }
 
   /** The repos (owner/name, lowercase) one machine's runner agent for `os` lists runners for, by its newest sample in the last 10 minutes (#2064). */

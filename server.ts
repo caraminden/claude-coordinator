@@ -2524,6 +2524,8 @@ const runnerPool = new RunnerPool({
           hosts: os.map((o) => machines.runnerHost(m.id, o) ?? ''),
           use,
           standing,
+          // What its runners really use (#2333): the pool counts it where it is more than the books.
+          cpu: ciLoad.runnerThreads(m.id),
         },
       ];
     });

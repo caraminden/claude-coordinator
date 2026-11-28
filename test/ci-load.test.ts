@@ -410,3 +410,23 @@ test("a PC's standing runners: running and asleep ones, never the runner pool's 
   assert.ok(load.reposOn(desk.id, 'windows', NOW).has('caraminden/theory-of-crafting'), 'reposOn still lists every running runner');
   assert.deepEqual([...load.standingOn(desk.id, 'windows', NOW + 10 * MIN)], [], 'a sample over 10 minutes old says nothing');
 });
+
+test("a machine's runners' CPU in threads, Windows and WSL each by its own cores, only from samples of the last 3 minutes: what the runner pool counts as used (#2333)", () => {
+  const store = new Store(join(root, 'threads.db'));
+  const load = new CiLoad(store, { jobs: () => [], hosts: () => [], mandate: async () => true });
+  const desk = store.createMachine('desk', '', 'Cara', owner(store));
+  const win = sample(0, { runners: [{ name: PC, repo: 'CaraMinden/Peek-Auras', dir: 'C:\\actions-runner-peek-auras', cpu: 25, mem: 1 }] });
+  const wsl = sample(0, { os: 'linux', host: `${PC}-linux`, cores: 24, runners: [{ name: '', repo: '', dir: '/opt/citadel-pool/theory-of-crafting/slot-1', cpu: 50, mem: 1 }] });
+  load.add(desk.id, win, NOW - 4 * MIN);
+  load.add(desk.id, wsl, NOW - MIN);
+  assert.deepEqual(load.runnerThreads(desk.id, NOW), [{ os: 'linux', repo: '', name: '', dir: '/opt/citadel-pool/theory-of-crafting/slot-1', threads: 12, at: NOW - MIN }], 'the Windows sample is 4 minutes old');
+  load.add(desk.id, win, NOW);
+  assert.deepEqual(
+    load.runnerThreads(desk.id, NOW).map((r) => [r.os, r.repo, r.threads]),
+    [
+      ['windows', 'caraminden/peek-auras', 8],
+      ['linux', '', 12],
+    ],
+  );
+  store.db.close();
+});

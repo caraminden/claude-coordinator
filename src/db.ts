@@ -229,6 +229,8 @@ const MIGRATIONS: [table: string, column: string, ddl: string][] = [
   ['cabal_rows', 'next_at', 'ALTER TABLE cabal_rows ADD COLUMN next_at INTEGER'],
   ['cabal_rows', 'project_id', 'ALTER TABLE cabal_rows ADD COLUMN project_id INTEGER'],
   ['cabal_rows', 'asked_at', 'ALTER TABLE cabal_rows ADD COLUMN asked_at INTEGER'],
+  // What a job's runner measured while it ran, in threads: its kind's learned size comes from these (#2333).
+  ['pool_jobs', 'cores', 'ALTER TABLE pool_jobs ADD COLUMN cores REAL'],
 ];
 
 /**
@@ -366,6 +368,7 @@ export const SCHEMA_HISTORY = [
   [128, 'machines.vm_of: the computer a VM runs on, linked when its agent finds the VM in Hyper-V (Build 10 H4, #2188)'],
   [129, "a CI runner host's row becomes one PC's: last_check's runners flag goes, its CI role's runner_host becomes runner_agent (Build 10 H6, #2202)"],
   [130, 'pool_jobs: every CI job the runner pool has seen (Build 11 P1, #2268)'],
+  [131, "pool_jobs.cores: what each job's runner measured, for its kind's learned size (#2333)"],
 ] as const;
 export const SCHEMA_VERSION = SCHEMA_HISTORY.at(-1)![0];
 

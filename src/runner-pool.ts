@@ -50,7 +50,58 @@ export const POOL = {
   keepMs: 7 * 86_400_000,
   /** Threads a job counts as: a plain CI job, and a heavy kind by its `citadel-heavy-<kind>` label (an unknown kind as a build). */
   sizes: { ci: COST.ci, heavy: HEAVY_SIZES as Readonly<Record<string, number>>, heavyUnknown: HEAVY_SIZES.apk },
+  /**
+   * A job kind's (repo and job name) learned size (#2333): this percentile of what its last `runs` runs used, each run's
+   * own figure the same percentile of its runner's samples. Never under `sizes`: Windows reads short-lived processes low.
+   */
+  measure: { runs: 10, pct: 0.9 },
+  /** A running job no runner sample has shown yet counts by its books on top of the measure this long: 3 of the agent's 30 s samples. */
+  unseenMs: 90_000,
 } as const;
+
+/** One CI runner's CPU at its agent's newest sample (src/ci-load.ts runnerThreads), standing or the pool's. */
+export interface RunnerCpu {
+  os: Os;
+  /** owner/name, lowercase; '' when its agent couldn't read it. */
+  repo: string;
+  name: string;
+  /** Its folder: a pool slot's ends `<repo name>/slot-<n>`. */
+  dir: string;
+  /** Threads it used, on average since the sample before. */
+  threads: number;
+  /** When the sample was taken (ms). */
+  at: number;
+}
+
+/**
+ * The sample of the runner a job ran on: a pool runner's by its slot's folder (the agent reads a folder's runner name
+ * once, and a slot's next runner has another), a standing runner's by name and repo (one PC's runners of two repos can
+ * share a name).
+ */
+export function runnerCpuOf(runner: string, repo: string, cpu: readonly RunnerCpu[]): RunnerCpu | null {
+  const slot = /^pool-m\d+-([wl])(\d+)-/i.exec(runner);
+  const r = repo.toLowerCase();
+  if (slot) {
+    const os: Os = slot[1].toLowerCase() === 'l' ? 'linux' : 'windows';
+    const tail = `${r.split('/').at(-1)}/slot-${slot[2]}`;
+    return cpu.find((c) => c.os === os && c.dir.replaceAll('\\', '/').toLowerCase().endsWith(`/${tail}`)) ?? null;
+  }
+  return cpu.find((c) => c.name.toLowerCase() === runner.toLowerCase() && c.repo === r) ?? null;
+}
+
+/** The nearest-rank percentile `p` (0 to 1) of `xs`; null for none. */
+export function percentile(xs: readonly number[], p: number): number | null {
+  if (!xs.length) return null;
+  const sorted = [...xs].sort((a, b) => a - b);
+  return sorted[Math.min(sorted.length, Math.max(1, Math.ceil(p * sorted.length))) - 1];
+}
+
+/** A job kind's size from its runs' figures (threads): the spec's number until one is measured, never under it. */
+export function learnedSize(spec: number, runs: readonly number[]): number {
+  const p = percentile(runs, POOL.measure.pct);
+  // A tenth over a whole thread is noise, not one more thread.
+  return p === null ? spec : Math.max(spec, Math.ceil(p - 0.1));
+}
 
 export type Os = 'windows' | 'linux';
 
@@ -110,7 +161,7 @@ export interface PoolMachine {
   schemes: readonly number[];
   /** Threads CI may use there at most: the owner's CI limit, less the minion turns running there. */
   limit: number;
-  /** Threads free for CI now: `limit` less the CI jobs running there. */
+  /** Threads free for CI now: `limit` less what CI uses there, booked or measured, whichever is more. */
   free: number;
   /** P5: the owner's CI limit before minion turns take their share; a job within it waits for room there, never falls back. Left out: `limit`. */
   cap?: number;
@@ -291,7 +342,12 @@ export interface PoolPc extends Omit<PoolMachine, 'free'> {
   use?: OwnerUse | null;
   /** The schemes it lends CI that are still on their standing runners, which Pause and stepping back don't hold. */
   standing?: readonly number[];
+  /** Its CI runners' CPU at their agents' newest samples, standing runners' and the pool's (#2333); left out, none is measured. */
+  cpu?: readonly RunnerCpu[];
 }
+
+/** What a job kind's runs measured: its percentile in threads, over how many runs; null before any. */
+export type Measured = { threads: number; runs: number } | null;
 
 /** One job in the line, as the CI page shows it. */
 export interface PoolLineJob {
@@ -304,6 +360,8 @@ export interface PoolLineJob {
   ship: boolean;
   since: number;
   size: number;
+  /** What its kind's runs measured, which its size comes from once there is one (#2333). */
+  measured: Measured;
   place: number;
   step: number;
   /** Where it starts (a pool scheme's) or would start (a standing scheme's); null: it waits, `why` says why. */
@@ -321,6 +379,7 @@ export interface PoolRunning {
   scheme: number;
   name: string;
   size: number;
+  measured: Measured;
   /** When it started running, or its runner was started (ms). */
   since: number;
   /** A one-job runner of the pool's; false: a standing runner's job. */
@@ -333,7 +392,12 @@ export interface PoolMachineView {
   id: number;
   name: string;
   limit: number;
+  /** The larger of `booked` and `measured`, which `free` is the limit less. */
   used: number;
+  /** Threads the jobs there count as. */
+  booked: number;
+  /** Threads its CI runners used at their newest samples, plus the books of jobs no sample has seen yet; null: no sample. */
+  measured: number | null;
   free: number;
   off: string | null;
   /** Its pause and its owner's busy spell (P4), for Pause and "Run CI anyway" on its card. */
@@ -373,7 +437,13 @@ export interface PoolDeps {
   /** owner/name of the repo whose ships go first (Citadel's own), lowercase; null when unknown. */
   first(): string | null;
   machines(): PoolPc[];
-  store: { poolLook(look: PoolLook): void; poolOpen(): PoolRow[]; poolLastStarts(): { project_id: number; at: number; machine: number | null }[] };
+  store: {
+    poolLook(look: PoolLook): void;
+    poolOpen(): PoolRow[];
+    poolLastStarts(): { project_id: number; at: number; machine: number | null }[];
+    /** Each job kind's last `runs` measured runs, newest first (#2333); left out, none. */
+    poolMeasured?(runs: number): { repo: string; name: string; cores: number }[];
+  };
   log(line: string): void;
   now(): number;
   /** The scheme's switch is on (poolOn); left out, none is. */
@@ -388,6 +458,9 @@ export interface PoolDeps {
   /** P5: each look's pool jobs, whether any machine could take each, and the repos whose jobs were read (src/runner-fallback.ts); left out, none falls back. */
   fallback?: { look(jobs: FallbackLook[], read: ReadonlySet<string>): void };
 }
+
+/** A job kind: its repo and job name. */
+const kindOf = (repo: string, name: string) => `${repo.toLowerCase()}\0${name}`;
 
 /** The lowest slot not in `busy`, so the warmest folder is reused; null when all MAX_SLOTS are. */
 export function freeSlot(busy: ReadonlySet<number>): number | null {
@@ -414,6 +487,10 @@ export class RunnerPool {
   private refused = new Map<number, { n: number; why: string }>();
   /** Each scheme's queued jobs' needs at the last look, for able(). */
   private queued = new Map<number, Needs[]>();
+  /** Each job kind's measured runs (threads), newest first, at most POOL.measure.runs (#2333). */
+  private runs = new Map<string, number[]>();
+  /** A running job's runner samples so far (threads), and the newest one's time. */
+  private taking = new Map<string, { at: number; threads: number[] }>();
   private current: PoolView = { at: 0, line: [], machines: [], watching: true };
 
   constructor(d: PoolDeps) {
@@ -459,6 +536,13 @@ export class RunnerPool {
     else if (r.event === 'ended' || r.event === 'stopped') this.started.delete(r.runner);
   }
 
+  /** What a job kind's runs measured. */
+  private measuredOf(repo: string, name: string): Measured {
+    const runs = this.runs.get(kindOf(repo, name)) ?? [];
+    const p = percentile(runs, POOL.measure.pct);
+    return p === null ? null : { threads: Math.round(p * 10) / 10, runs: runs.length };
+  }
+
   pass(sight: PoolSight): PoolView {
     const now = this.d.now();
     if (!this.open) {
@@ -466,6 +550,10 @@ export class RunnerPool {
       for (const r of this.d.store.poolLastStarts()) {
         this.lastStart.set(r.project_id, r.at);
         if (r.machine !== null) this.warm.set(r.project_id, r.machine);
+      }
+      for (const r of this.d.store.poolMeasured?.(POOL.measure.runs) ?? []) {
+        const k = kindOf(r.repo, r.name);
+        this.runs.set(k, [...(this.runs.get(k) ?? []), r.cores]);
       }
     }
     const open = this.open;
@@ -483,6 +571,7 @@ export class RunnerPool {
       const key = `${j.repo}#${j.id}`;
       listed.add(key);
       const needs = needsOf(j.labels, s.name);
+      needs.size = learnedSize(needs.size, this.runs.get(kindOf(j.repo, j.name)) ?? []);
       const ship = j.ship;
       let o = this.open.get(key);
       if (!o) {
@@ -499,6 +588,8 @@ export class RunnerPool {
         if (o.ranOn !== null) this.warm.set(s.id, o.ranOn);
       }
       if (j.status !== 'queued') continue;
+      // A waiting job books its kind's newest size when it starts.
+      o.size = needs.size;
       const pooled = !!this.d.start && (this.d.pooled?.(s.id) ?? false);
       const left = pooled ? (this.d.standing?.(j.repo, s.id) ?? []) : [];
       if (left.length) held.set(key, `its standing runners are still there (${left.join(', ')}); the pool starts its jobs once they're gone`);
@@ -511,8 +602,27 @@ export class RunnerPool {
       if (listed.has(key) || !sight.repos.has(o.repo)) continue;
       const run = `${o.repo}#${o.run}`;
       if (sight.runs.has(run) && !sight.known.has(run)) continue;
-      look.ended.push({ repo: o.repo, job_id: o.id });
+      // Its runner's samples give its kind's next run figure.
+      const t = this.taking.get(key);
+      this.taking.delete(key);
+      const p = t ? percentile(t.threads, POOL.measure.pct) : null;
+      const cores = p === null ? null : Math.round(p * 10) / 10;
+      if (cores !== null) {
+        const k = kindOf(o.repo, o.name);
+        this.runs.set(k, [cores, ...(this.runs.get(k) ?? [])].slice(0, POOL.measure.runs));
+      }
+      look.ended.push({ repo: o.repo, job_id: o.id, cores });
       this.open.delete(key);
+    }
+    // Each running job's runner sample, once per sample, taken after the job was seen starting (#2333).
+    const sampled = new Set<string>();
+    for (const [key, o] of open) {
+      if (!o.runner || o.ranOn === null) continue;
+      const hit = runnerCpuOf(o.runner, o.repo, pcs.find((m) => m.id === o.ranOn)?.cpu ?? []);
+      if (!hit || hit.at <= (o.startedAt ?? Infinity)) continue;
+      sampled.add(key);
+      const t = this.taking.get(key) ?? { at: 0, threads: [] };
+      if (hit.at > t.at) this.taking.set(key, { at: hit.at, threads: [...t.threads, hit.threads] });
     }
     // The pool's own runners: which job each holds now (a same-repo swap included, settle()), and which are done with.
     const took: Took[] = [...this.open.values()].flatMap((o) => (o.runner ? [{ repo: o.repo, id: o.id, runner: o.runner }] : []));
@@ -533,16 +643,34 @@ export class RunnerPool {
         if (job != null) covered.set(`${r.repo}#${job}`, r);
       }
     }
-    // CI's room in use on each machine: the jobs running there now by their size (standing runners' too), and the pool's runners not on one yet.
+    // CI's room in use on each machine (#2333): booked, the jobs running there by their size (standing runners' too) and the
+    // pool's runners not on one yet; measured, what its runners used at their newest samples plus the books of the jobs no
+    // sample has seen yet (just started, or starting); the larger of the two.
     const usedNow = () => {
-      const used = new Map<number, number>();
-      const add = (m: number, n: number) => used.set(m, (used.get(m) ?? 0) + n);
-      for (const o of open.values()) if (o.runner && o.ranOn !== null) add(o.ranOn, o.size);
-      for (const r of this.started.values()) if (!onJob.has(r.name)) add(r.machine, r.size);
-      return used;
+      const booked = new Map<number, number>();
+      const unseen = new Map<number, number>();
+      const add = (to: Map<number, number>, m: number, n: number) => to.set(m, (to.get(m) ?? 0) + n);
+      for (const [key, o] of open)
+        if (o.runner && o.ranOn !== null) {
+          add(booked, o.ranOn, o.size);
+          // Only while a sample could still be on its way: one never matched (a folder read another way) is in the measure already.
+          if (!sampled.has(key) && now - (o.startedAt ?? 0) < POOL.unseenMs) add(unseen, o.ranOn, o.size);
+        }
+      for (const r of this.started.values())
+        if (!onJob.has(r.name)) {
+          add(booked, r.machine, r.size);
+          add(unseen, r.machine, r.size);
+        }
+      return new Map(
+        pcs.map((m) => {
+          const b = booked.get(m.id) ?? 0;
+          const measured = m.cpu?.length ? Math.round(m.cpu.reduce((a, r) => a + r.threads, 0)) + (unseen.get(m.id) ?? 0) : null;
+          return [m.id, { booked: b, measured, used: Math.max(b, measured ?? 0) }];
+        }),
+      );
     };
     const used = usedNow();
-    const machines = pcs.map(({ hosts: _, ...m }) => ({ ...m, free: Math.max(0, m.limit - (used.get(m.id) ?? 0)) }));
+    const machines = pcs.map(({ hosts: _, cpu: __, ...m }) => ({ ...m, free: Math.max(0, m.limit - (used.get(m.id)?.used ?? 0)) }));
     const placed = place({ jobs: waiting.filter((j) => !covered.has(`${j.repo}#${j.id}`)), machines, now, lastStart: this.lastStart, warm: this.warm });
     const nameOf = (id: number | null) => (id === null ? null : (machines.find((m) => m.id === id)?.name ?? `machine ${id}`));
     const labelsOf = (repo: string, id: number) => sight.jobs.find((j) => j.repo === repo && j.id === id)?.labels ?? [];
@@ -599,6 +727,7 @@ export class RunnerPool {
       ship: j.ship,
       since: j.since,
       size: j.needs.size,
+      measured: this.measuredOf(j.repo, j.name),
       pool: !j.standing || held.has(`${j.repo}#${j.id}`),
       ...o,
     });
@@ -616,14 +745,14 @@ export class RunnerPool {
         id: m.id,
         name: m.name,
         limit: m.limit,
-        used: after.get(m.id) ?? 0,
-        free: Math.max(0, m.limit - (after.get(m.id) ?? 0)),
+        ...after.get(m.id)!,
+        free: Math.max(0, m.limit - after.get(m.id)!.used),
         off: m.off,
         use: m.use ?? null,
         standing: m.standing ?? [],
         running: [
-          ...[...open.values()].filter((o) => o.runner && o.ranOn === m.id).map((o) => ({ repo: o.repo, scheme: o.scheme, name: o.name, size: o.size, since: o.startedAt ?? now, pool: o.runner!.toLowerCase().startsWith('pool-'), starting: false })),
-          ...[...this.started.values()].filter((r) => r.machine === m.id && !onJob.has(r.name)).map((r) => ({ repo: r.repo, scheme: r.scheme, name: r.jobName, size: r.size, since: r.at, pool: true, starting: true })),
+          ...[...open.values()].filter((o) => o.runner && o.ranOn === m.id).map((o) => ({ repo: o.repo, scheme: o.scheme, name: o.name, size: o.size, measured: this.measuredOf(o.repo, o.name), since: o.startedAt ?? now, pool: o.runner!.toLowerCase().startsWith('pool-'), starting: false })),
+          ...[...this.started.values()].filter((r) => r.machine === m.id && !onJob.has(r.name)).map((r) => ({ repo: r.repo, scheme: r.scheme, name: r.jobName, size: r.size, measured: this.measuredOf(r.repo, r.jobName), since: r.at, pool: true, starting: true })),
         ],
       })),
     };

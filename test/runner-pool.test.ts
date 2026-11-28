@@ -174,7 +174,7 @@ test('the books follow the job each runner really took: a same-repo swap books n
 
 import { ShipWatch, type PoolSight, type SeenJob } from '../src/ci-ships.ts';
 import type { PoolLook, PoolRow } from '../src/db/runner-pool.ts';
-import { RunnerPool, machineOfRunner, type PoolPc } from '../src/runner-pool.ts';
+import { RunnerPool, learnedSize, machineOfRunner, percentile, runnerCpuOf, type PoolPc, type RunnerCpu } from '../src/runner-pool.ts';
 import { Store } from '../src/db.ts';
 
 /** A fake GitHub that answers 304 to a path asked again with the ETag it gave, and counts the calls GitHub would count. */
@@ -319,14 +319,19 @@ function books(rows: PoolRow[] = []) {
       for (const r of l.seen) {
         const had = rows.find((x) => x.repo === r.repo && x.job_id === r.job_id);
         if (had) had.ended_at = null;
-        else rows.push({ ...r, placed_machine: null, placed_at: null, runner: null, ran_on: null, started_at: null, ended_at: null });
+        else rows.push({ ...r, placed_machine: null, placed_at: null, runner: null, ran_on: null, started_at: null, ended_at: null, cores: null });
       }
       for (const r of l.placed) Object.assign(rows.find((x) => x.repo === r.repo && x.job_id === r.job_id)!, { placed_machine: r.machine, placed_at: l.at });
       for (const r of l.ran) Object.assign(rows.find((x) => x.repo === r.repo && x.job_id === r.job_id)!, { runner: r.runner, ran_on: r.ran_on, started_at: r.started_at });
-      for (const r of l.ended) Object.assign(rows.find((x) => x.repo === r.repo && x.job_id === r.job_id)!, { ended_at: l.at });
+      for (const r of l.ended) Object.assign(rows.find((x) => x.repo === r.repo && x.job_id === r.job_id)!, { ended_at: l.at, ...(r.cores == null ? {} : { cores: r.cores }) });
     },
     poolOpen: () => rows.filter((r) => r.ended_at === null),
     poolLastStarts: () => [],
+    poolMeasured: (runs: number) => {
+      const out: { repo: string; name: string; cores: number }[] = [];
+      for (const r of rows.filter((x) => x.cores !== null && x.ended_at !== null).sort((a, b) => b.ended_at! - a.ended_at!)) if (out.filter((o) => o.repo === r.repo && o.name === r.name).length < runs) out.push({ repo: r.repo, name: r.name, cores: r.cores! });
+      return out;
+    },
   };
 }
 
@@ -402,14 +407,14 @@ test('ended pool_jobs rows go after POOL.keepMs; open rows and recent ended ones
 
 // P3 (#2275): the pool starts one-job runners for a scheme switched to it; the rest it only watches.
 const TOC = 9;
-function poolWorld(o: { pooled?: Set<number>; standing?: Set<string>; limit?: number } = {}) {
+function poolWorld(o: { pooled?: Set<number>; standing?: Set<string>; limit?: number; store?: ReturnType<typeof books> } = {}) {
   const toc = 'caraminden/theory-of-crafting';
   const peek = 'caraminden/peek-auras';
   let now = NOW;
   const logs: string[] = [];
   const starts: { repo: string; slot: number; labels: string[]; job: number; machine: number; os: string }[] = [];
   const answers: ((r: { ok: boolean; output: string } | Error) => void)[] = [];
-  const store = books();
+  const store = o.store ?? books();
   const desk: PoolPc = { id: 1, name: 'cara-desktop', priority: null, os: ['windows', 'linux'], session: true, schemes: [TOC, PEEK], limit: o.limit ?? 8, off: null, hosts: ['DESK'] };
   const pool = new RunnerPool({
     scheme: (r) => (r === toc ? { id: TOC, name: 'Theory of Crafting' } : r === peek ? { id: PEEK, name: 'Peek Auras' } : null),
@@ -430,7 +435,7 @@ function poolWorld(o: { pooled?: Set<number>; standing?: Set<string>; limit?: nu
     const runs = new Set(jobs.map((x) => `${x.repo}#${x.run}`));
     return { jobs, runs, known: new Set(runs), repos: new Set([toc, peek]) };
   };
-  return { toc, peek, pool, starts, answers, logs, j, sight, tick: (ms: number) => (now += ms), desk };
+  return { toc, peek, pool, starts, answers, logs, j, sight, tick: (ms: number) => (now += ms), now: () => now, desk, store };
 }
 
 test("a pool scheme's placed job gets a one-job runner in the lowest free slot, with its exact labels, booked so the next look starts no second (Build 11 P3)", async () => {
@@ -619,7 +624,7 @@ test("the pool's books in the real table: seen, placed, ran, ended, seen again, 
     at: NOW + 3,
   });
   const row = (id: number) => store.poolOpen().find((r) => r.job_id === id);
-  assert.deepEqual({ ...row(1)!, labels: JSON.parse(row(1)!.labels) }, { ...seen(1, PEEK), labels: ['self-hosted'], placed_machine: 4, placed_at: NOW, runner: 'DESK-1', ran_on: 4, started_at: NOW + 1, ended_at: null });
+  assert.deepEqual({ ...row(1)!, labels: JSON.parse(row(1)!.labels) }, { ...seen(1, PEEK), labels: ['self-hosted'], placed_machine: 4, placed_at: NOW, runner: 'DESK-1', ran_on: 4, started_at: NOW + 1, ended_at: null, cores: null });
   assert.equal(row(3), undefined, 'ended');
   // A second start doesn't move started_at; a job seen again after it ended opens again, the rest of its row kept.
   store.poolLook({ seen: [seen(3, MANDATE)], ran: [{ repo: 'o/peek', job_id: 1, runner: 'DESK-9', ran_on: 4, started_at: NOW + 50 }], placed: [], ended: [], at: NOW + 4 });
@@ -784,4 +789,135 @@ test("a pool scheme's run is held while one of its jobs waits in the pool for a 
   w.tick(POOL.pollMs);
   w.pool.pass(w.sight([w.j(w.peek, 31, { status: 'in_progress', runner: 'pool-m1-w1-j31' })]));
   assert.equal(w.pool.holds(w.peek, 31), false, 'on its runner: nothing waits');
+});
+
+// #2333 (Cara, 2026-11-28, #2275's card: "Shouldnt the idea with a single pool be that we can better manage resources on the
+// machine as to not overrun ourselves and mange load better?"): room counts what CI really uses, and each job kind its own size.
+const slotCpu = (at: number, threads: number, slot = 1): RunnerCpu => ({ os: 'linux', repo: '', name: '', dir: `/opt/citadel-pool/theory-of-crafting/slot-${slot}`, threads, at });
+const standingCpu = (at: number, threads: number): RunnerCpu => ({ os: 'linux', repo: 'caraminden/claude-coordinator', name: 'DESKTOP-G248IJ8-linux-2', dir: '/opt/actions-runner-claude-coordinator-2', threads, at });
+
+test("a machine's free room is its limit less what its runners really use when that is more than the books: a standing runner's suite using 14 threads leaves a 4-thread job waiting (#2333)", () => {
+  const w = poolWorld({ limit: 16 });
+  w.desk.cpu = [standingCpu(w.now(), 14)];
+  let v = w.pool.pass(w.sight([w.j(w.toc, 11)]));
+  assert.equal(w.starts.length, 0, 'the books say 16 free; the PC has 2');
+  assert.match(v.line[0].why!, /^room on cara-desktop: needs 4 threads, 2 free/);
+  assert.deepEqual([v.machines[0].booked, v.machines[0].measured, v.machines[0].used, v.machines[0].free], [0, 14, 14, 2]);
+  // Its suite winds down: the job starts, and its starting runner counts by its books on top of the measure.
+  w.tick(POOL.pollMs);
+  w.desk.cpu = [standingCpu(w.now(), 3)];
+  v = w.pool.pass(w.sight([w.j(w.toc, 11), w.j(w.toc, 12), w.j(w.toc, 13)]));
+  assert.deepEqual(
+    w.starts.map((s) => s.job),
+    [11, 12, 13],
+    '3 measured, 12 free: three 4-thread jobs',
+  );
+  assert.deepEqual([v.machines[0].booked, v.machines[0].measured, v.machines[0].used], [12, 15, 15]);
+  // Less measured than booked: the books count.
+  w.tick(POOL.pollMs);
+  w.desk.cpu = [standingCpu(w.now(), 0.4)];
+  v = w.pool.pass(w.sight([w.j(w.toc, 11), w.j(w.toc, 12), w.j(w.toc, 13), w.j(w.toc, 14)]));
+  assert.equal(w.starts.at(-1)!.job, 14, '12 booked, 4 free');
+  assert.deepEqual([v.machines[0].booked, v.machines[0].used, v.machines[0].free], [16, 16, 0]);
+});
+
+test("a job kind's size is learned from its runners' samples while it ran, kept in the books, and read back after a restart (#2333)", () => {
+  const w = poolWorld({ limit: 16 });
+  const suite = (id: number, o = {}) => w.j(w.toc, id, { name: 'test', ...o });
+  let v = w.pool.pass(w.sight([suite(11)]));
+  assert.equal(v.line[0].size, 4, "the spec's number until a run is measured");
+  assert.equal(v.line[0].measured, null);
+  w.tick(POOL.pollMs);
+  w.pool.pass(w.sight([suite(11, { status: 'in_progress', runner: 'pool-m1-l1-j11' })]));
+  // Samples: one taken before it was seen running is left out; each sample counts once however many looks see it.
+  for (const threads of [9, 14, 13]) {
+    w.tick(POOL.pollMs);
+    w.desk.cpu = [slotCpu(w.now() - 1, threads), slotCpu(w.now() - 1, 20, 2)];
+    v = w.pool.pass(w.sight([suite(11, { status: 'in_progress', runner: 'pool-m1-l1-j11' })]));
+    w.pool.pass(w.sight([suite(11, { status: 'in_progress', runner: 'pool-m1-l1-j11' })]));
+  }
+  assert.equal(v.machines[0].running[0].measured, null, 'no run of its kind has ended yet');
+  w.tick(POOL.pollMs);
+  w.desk.cpu = [];
+  w.pool.pass(w.sight([]));
+  assert.equal(w.store.rows.find((r) => r.job_id === 11)!.cores, 14, "the run's 90th percentile of 9, 14, 13");
+  w.tick(POOL.pollMs);
+  v = w.pool.pass(w.sight([suite(12)]));
+  assert.equal(w.store.rows.find((r) => r.job_id === 12)!.size, 14);
+  assert.deepEqual([v.line[0].size, v.line[0].measured], [14, { threads: 14, runs: 1 }]);
+  assert.equal(w.starts.at(-1)!.job, 12, '14 of 16 free');
+  // Another kind of the same repo keeps the spec's number; after a restart the books give the learned size again.
+  const again = poolWorld({ limit: 16, store: w.store });
+  v = again.pool.pass(again.sight([again.j(again.toc, 13, { name: 'test' }), again.j(again.toc, 14, { name: 'lint' })]));
+  assert.deepEqual(
+    v.line.map((x) => [x.name, x.size]),
+    [
+      ['test', 14],
+      ['lint', 4],
+    ],
+  );
+});
+
+test("a runner's sample: a pool slot's by its folder, on Windows too; a standing runner's by name and repo, since one PC's runners of two repos share a name (#2333)", () => {
+  const at = NOW;
+  const cpu: RunnerCpu[] = [
+    { os: 'windows', repo: 'caraminden/mandate', name: 'DESKTOP-G248IJ8', dir: 'C:\\actions-runner-mandate', threads: 1, at },
+    { os: 'windows', repo: 'caraminden/peek-auras', name: 'DESKTOP-G248IJ8', dir: 'C:\\actions-runner-peek-auras', threads: 2, at },
+    { os: 'windows', repo: '', name: 'pool-m1-w1-j5', dir: 'C:\\citadel-pool\\peek-auras\\slot-1', threads: 3, at },
+    { os: 'linux', repo: '', name: '', dir: '/opt/citadel-pool/peek-auras/slot-1', threads: 4, at },
+    { os: 'linux', repo: '', name: '', dir: '/opt/citadel-pool/peek-auras/slot-12', threads: 5, at },
+  ];
+  assert.equal(runnerCpuOf('DESKTOP-G248IJ8', 'CaraMinden/Peek-Auras', cpu)?.threads, 2);
+  assert.equal(runnerCpuOf('pool-m1-w1-j99', 'caraminden/peek-auras', cpu)?.threads, 3, "a slot's name in the sample is its first runner's");
+  assert.equal(runnerCpuOf('pool-m1-l1-j99', 'caraminden/peek-auras', cpu)?.threads, 4);
+  assert.equal(runnerCpuOf('pool-m1-l2-j99', 'caraminden/peek-auras', cpu), null, 'slot-12 is not slot-2');
+  assert.equal(runnerCpuOf('pool-m1-l1-j99', 'caraminden/mandate', cpu), null);
+  assert.equal(runnerCpuOf('DESKTOP-G248IJ8-2', 'caraminden/peek-auras', cpu), null);
+});
+
+test("a learned size is the 90th percentile of its runs, rounded up to a whole thread, never under the spec's number (#2333)", () => {
+  assert.equal(percentile([], 0.9), null);
+  assert.equal(percentile([3, 1, 2], 0.9), 3);
+  assert.equal(percentile([1, 2, 3, 4, 5, 6, 7, 8, 9, 30], 0.9), 9, 'one outlier in ten runs is left out');
+  assert.equal(learnedSize(4, []), 4);
+  assert.equal(learnedSize(4, [13.2, 8]), 14);
+  assert.equal(learnedSize(4, [14.05]), 14, 'a tenth over is noise');
+  assert.equal(learnedSize(4, [1.5]), 4);
+  assert.equal(learnedSize(8, [20]), 20, 'a heavy kind grows too');
+});
+
+test("the books' measured runs: each kind's newest first, at most the number asked for, only those measured (#2333)", () => {
+  const store = new Store(':memory:');
+  const seen = (job_id: number, name: string) => ({ repo: 'o/toc', job_id, run_id: job_id, project_id: TOC, name, labels: '[]', size: 4, ship: 0, first_seen: NOW });
+  store.poolLook({ seen: [1, 2, 3, 4].map((n) => seen(n, 'test')).concat([seen(5, 'lint')]), ran: [], placed: [], ended: [], at: NOW });
+  store.poolLook({
+    seen: [],
+    ran: [],
+    placed: [],
+    ended: [
+      { repo: 'o/toc', job_id: 1, cores: 10 },
+      { repo: 'o/toc', job_id: 5, cores: 1.5 },
+    ],
+    at: NOW + 1,
+  });
+  store.poolLook({
+    seen: [],
+    ran: [],
+    placed: [],
+    ended: [
+      { repo: 'o/toc', job_id: 2, cores: 12 },
+      { repo: 'o/toc', job_id: 3 },
+    ],
+    at: NOW + 2,
+  });
+  store.poolLook({ seen: [], ran: [], placed: [], ended: [{ repo: 'o/toc', job_id: 4, cores: 14 }], at: NOW + 3 });
+  assert.deepEqual(
+    store.poolMeasured(2).map((r) => [r.name, r.cores]),
+    [
+      ['lint', 1.5],
+      ['test', 14],
+      ['test', 12],
+    ],
+  );
+  store.db.close();
 });

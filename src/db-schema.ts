@@ -955,6 +955,7 @@ CREATE TABLE IF NOT EXISTS pool_jobs (
   ran_on INTEGER,
   started_at INTEGER,
   ended_at INTEGER,
+  cores REAL,
   PRIMARY KEY (repo, job_id)
 );
 CREATE INDEX IF NOT EXISTS pool_jobs_open ON pool_jobs(ended_at);

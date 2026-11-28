@@ -104,6 +104,7 @@ const KEPT: Record<string, Record<string, number>> = {
     'test/light-check-run.test.ts': 4,
     'test/light-check-stop.test.ts': 2,
     'test/light-effort.test.ts': 1,
+    'test/machine-agent-jobs.test.ts': 1, // a wsl.exe that hands the worker's podman calls on to the file's fake podman: no shared helper plays wsl.exe
     'test/machine-jobs.test.ts': 2,
     'test/machine-setup.test.js': 4,
     'test/machine-sync.test.ts': 5,

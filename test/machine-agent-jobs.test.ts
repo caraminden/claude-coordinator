@@ -947,7 +947,8 @@ test('in the citadel-workers distro: podman goes through wsl.exe (a stop too, on
   mkdirSync(bin, { recursive: true });
   // podman as the worker user goes on to the fake podman, so the runner's own wsl.exe command is what runs the job.
   const worker = `if [ "$4" = citadel-worker ]; then shift 9; exec '${node}' '${fakePodman}' '${fakes}' "$@"; fi\n`;
-  writeFileSync(join(bin, 'wsl.exe'), `#!/bin/sh\n${worker}printf '%s\\n' "$*" >> '${join(root, 'wsl.log')}'\n`, { mode: 0o755 });
+  const wsl = (rest: string) => writeFileSync(join(bin, 'wsl.exe'), `#!/bin/sh\n${worker}${rest}`, { mode: 0o755 });
+  wsl(`printf '%s\\n' "$*" >> '${join(root, 'wsl.log')}'\n`);
   process.chdir(root);
   process.env.PATH = `${bin}:${path}`;
   try {
@@ -979,7 +980,7 @@ test('in the citadel-workers distro: podman goes through wsl.exe (a stop too, on
     );
     await r.setBlock(b);
     // A chown that fails ends the job with why, before any input or container.
-    writeFileSync(join(bin, 'wsl.exe'), `#!/bin/sh\n${worker}echo 'chown: invalid user' >&2\nexit 1\n`, { mode: 0o755 });
+    wsl("echo 'chown: invalid user' >&2\nexit 1\n");
     const bad = start({}, { reads: [] });
     await r.handle(bad);
     await until('failed', () => lastState(bad.id)?.state === 'failed', undefined, statesTail);

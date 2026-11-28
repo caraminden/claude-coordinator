@@ -812,6 +812,8 @@ export class WorkspaceHost {
   }
 
   take(w, what, who) {
+    // Set while the agent's update waits for its tasks to end (#2337): it starts again in a few seconds.
+    if (this.updating) throw new ToolError("This computer's agent is updating itself: try again in a minute.");
     const b = this.busy.get(w.name);
     if (b) throw new ToolError(`Workspace ${w.name} is busy: ${b.what} for ${b.who}, started ${secondsSince(b.since)} s ago${b.job ? ` (job ${b.job.id})` : ''}. Try again once it finishes.`);
     const lock = { what, who, since: Date.now() };
@@ -2713,8 +2715,10 @@ export async function joinWithCode({ appUrl, code, file, report, post = fetch })
 // The CI runner agent's updater (#2310, public/runner-agent.mjs SelfUpdate) for this agent's one file, kept in this file
 // as that one is in its own, so an install stays one download. Citadel sends machine-agent.mjs's SHA-256 as it serves
 // it, on connect and after each deploy; one that differs is fetched from the address this agent dials, checked against
-// it, and swapped in only while no workspace task, minion turn or lent MCP session runs (jobs run on: they are kept on
-// disk). The old file stays as machine-agent.mjs.old, and this process ends with UPDATED: its supervisor (--supervise,
+// it, and swapped in only while no workspace task, build, minion turn or lent MCP session runs (jobs run on: they are
+// kept on disk). Waiting past UPDATE_DRAIN_MS, it takes no new workspace task and stops waiting for MCP sessions, which
+// reconnect. shortcut: minion turns are waited for however long, as the worker has no pause; add one if a busy worker
+// never updates. The old file stays as machine-agent.mjs.old, and this process ends with UPDATED: its supervisor (--supervise,
 // which every install runs) starts it again on the new file, and puts the old one back if the new one stops before it
 // connects, or if a reboot cut the swap off. It changes nothing about what may run here: that is the config file's.
 export const UPDATED = 75;
@@ -2723,6 +2727,9 @@ export const UPDATE_RETRY_MS = 5 * 60_000;
 /** The update under way, beside the agent, until the new version connects; and a version rolled back, not taken again. */
 const updateFile = (file) => `${file.replace(/\.mjs$/, '')}.update.json`;
 const failedFile = (file) => `${file.replace(/\.mjs$/, '')}.update-failed.json`;
+
+/** A task that started while the new file downloaded: the swap waits, as if it had been there before. */
+class StillBusy extends Error {}
 
 export const sha256 = (buf) => createHash('sha256').update(buf).digest('hex');
 /** The files' version, as src/ci-runner.ts filesVersion makes it. */
@@ -2757,12 +2764,18 @@ const readJsonFile = (file) => {
 
 export class SelfUpdate {
   /**
-   * `file` is this agent's own; `busy()` says what a swap now would cut into; `report(body)` tells Citadel where it stands.
-   * @param {{ file: string, appUrl: string, busy: () => string | null, report: (body: { version: string, state: string, why: string }) => Promise<unknown>,
+   * `file` is this agent's own; `busy(draining)` says what a swap now would cut into (`draining`: it has waited past
+   * UPDATE_DRAIN_MS); `drain(on)` stops new work starting meanwhile; `report(body)` tells Citadel where it stands.
+   * @param {{ file: string, appUrl: string, busy: (draining: boolean) => string | null, drain?: (on: boolean) => void, report: (body: { version: string, state: string, why: string }) => Promise<unknown>,
    *   supervised: boolean, exit?: (code: number) => void, get?: (url: URL, init?: RequestInit) => Promise<Response>, now?: () => number, log?: (line: string) => void }} opts
    */
-  constructor({ file, appUrl, busy, report, supervised, exit = (code) => process.exit(code), get = globalThis.fetch, now = Date.now, log = () => {} }) {
-    Object.assign(this, { file, appUrl, busy, report, supervised, exit, get, now, log, target: null, running: false, said: '', waitingSince: 0, retryAt: 0 });
+  constructor({ file, appUrl, busy, drain = () => {}, report, supervised, exit = (code) => process.exit(code), get = globalThis.fetch, now = Date.now, log = () => {} }) {
+    Object.assign(this, { file, appUrl, busy, drain, report, supervised, exit, get, now, log, target: null, running: false, said: '', waitingSince: 0, retryAt: 0 });
+  }
+
+  /** Waited past UPDATE_DRAIN_MS: new tasks wait, and MCP sessions no longer hold it. */
+  draining() {
+    return !!this.waitingSince && this.now() - this.waitingSince > UPDATE_DRAIN_MS;
   }
 
   /** The SHA-256 of the file here now; '' when it can't be read. */
@@ -2814,13 +2827,15 @@ export class SelfUpdate {
     if (!this.target || this.running) return;
     if (this.local() === this.target.files['machine-agent.mjs']) {
       this.waitingSince = 0;
+      this.drain(false);
       return this.say('current');
     }
     const failed = readJsonFile(failedFile(this.file));
     if (failed?.version === this.target.version) return this.say('failed', `version ${failed.version} stopped before it connected (exit ${failed.code}), so it went back to ${failed.from}; it waits for a newer one`);
     if (!this.supervised) return this.say('failed', 'it was started without --supervise, so it cannot start itself again: paste its Update line once more');
     if (this.now() < this.retryAt) return;
-    const busy = this.busy();
+    if (this.draining()) this.drain(true);
+    const busy = this.busy(this.draining());
     if (busy) {
       this.waitingSince ||= this.now();
       return this.say('waiting', `waits for ${busy}`);
@@ -2831,8 +2846,13 @@ export class SelfUpdate {
       this.log(`Swapped in version ${this.target.version}: starting again on it.`);
       this.exit(UPDATED);
     } catch (err) {
+      if (err instanceof StillBusy) {
+        this.waitingSince ||= this.now();
+        return this.say('waiting', `waits for ${err.message}`);
+      }
       this.retryAt = this.now() + UPDATE_RETRY_MS;
       this.say('failed', `${err.message}; the old agent runs on, and it tries again in ${UPDATE_RETRY_MS / 60_000} minutes or at the next deploy`);
+      this.drain(false);
     } finally {
       this.running = false;
     }
@@ -2857,18 +2877,25 @@ export class SelfUpdate {
       const got = sha256(body);
       if (got !== files['machine-agent.mjs']) throw new Error(`machine-agent.mjs as downloaded doesn't match its SHA-256 (got ${got.slice(0, 12)}…, want ${files['machine-agent.mjs'].slice(0, 12)}…)`);
       writeFileSync(part, body, { mode: 0o600 });
+      // From here to the exit nothing awaits, so nothing can start between this look and the swap.
+      const late = this.busy(this.draining());
+      if (late) throw new StillBusy(late);
       copyFileSync(this.file, `${this.file}.old`);
       const update = { from, to: version, at: this.now(), swapped: false };
       writeFileSync(updateFile(this.file), JSON.stringify(update));
+      let moved = false;
       try {
         renameSync(part, this.file);
+        moved = true;
+        // In whole: a supervisor that starts after this (a reboot) runs the new version.
+        writeFileSync(updateFile(this.file), JSON.stringify({ ...update, swapped: true }));
       } catch (err) {
+        // Not marked swapped, the new file would be taken for current while the old code runs: the old one goes back.
+        if (moved) renameSync(`${this.file}.old`, this.file);
         rmSync(`${this.file}.old`, { force: true });
         rmSync(updateFile(this.file), { force: true });
         throw new Error(`couldn't swap in the new agent: ${err.message}`);
       }
-      // In whole: a supervisor that starts after this (a reboot) runs the new version.
-      writeFileSync(updateFile(this.file), JSON.stringify({ ...update, swapped: true }));
     } finally {
       rmSync(part, { force: true });
     }
@@ -3334,18 +3361,24 @@ async function main() {
     }
   }
 
-  // What a swap now would cut into: a workspace task, a minion turn, or a session of a lent MCP server (workspace
-  // sessions hold nothing between calls; jobs are kept on disk and taken up again).
+  // What a swap now would cut into: a workspace task, a build (a restart fails it), a minion turn, or a session of a lent
+  // MCP server (workspace sessions hold nothing between calls; jobs are kept on disk and taken up again).
+  const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
   const updater = new SelfUpdate({
     file: realpathSync(process.argv[1]),
     appUrl,
     supervised,
     log,
-    busy: () => {
-      if (host?.busy.size) return `${host.busy.size} workspace task${host.busy.size === 1 ? '' : 's'}`;
-      if (worker?.turns.size) return `${worker.turns.size} minion turn${worker.turns.size === 1 ? '' : 's'}`;
-      const mcp = [...sessions.values()].filter((s) => s.proc).length;
-      return mcp ? `${mcp} MCP session${mcp === 1 ? '' : 's'}` : null;
+    busy: (draining) => {
+      if (host?.busy.size) return plural(host.busy.size, 'workspace task');
+      const building = [...builds.jobs.values()].filter((j) => !JOB_ENDED.includes(j.state)).length;
+      if (building) return plural(building, 'build');
+      if (worker?.turns.size) return plural(worker.turns.size, 'minion turn');
+      const mcp = draining ? 0 : [...sessions.values()].filter((s) => s.proc).length;
+      return mcp ? plural(mcp, 'MCP session') : null;
+    },
+    drain: (on) => {
+      if (host) host.updating = on;
     },
     report: (body) =>
       fetch(new URL('/api/machines/agent-update', appUrl), { method: 'POST', headers: { ...auth, 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(15_000) })

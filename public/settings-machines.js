@@ -485,7 +485,7 @@ function machineHead(m) {
   const gone = removing(m);
   const fix = !gone && fixButton(m, open);
   // An agent from before reports nothing (Build 7 M2): Update gives the command that puts the new one in its place.
-  const update = m.update && !gone && managesHere(m) && h('button', { type: 'button', class: 'secondary small', title: 'Its agent is from before: the new one says what this PC can do. Opens the command that replaces it', onclick: () => connectComputer(m) }, 'Update');
+  const update = m.update && !gone && managesHere(m) && h('button', { type: 'button', class: 'secondary small', title: 'Its agent is from before. Opens the command that replaces it, the last time: the new one updates itself', onclick: () => connectComputer(m) }, 'Update');
   // A CI runner agent from before the balancer (Build 7 M6b): the button opens its details at the update line.
   const ciUpdate = m.runner_update && !gone && managesHere(m) && h('button', { type: 'button', class: 'secondary small', title: "Its CI runner agent is from before: it can't update itself. Opens the line that updates it once, after which it does", onclick: open }, 'Update CI agent');
   const word = gone ? toneChip('info', 'Removing…') : null;
@@ -535,7 +535,7 @@ function machineBody(m) {
 function machineVm(vm, host) {
   const word = { ready: 'Ready', fix: 'Needs a fix', down: 'Down', asleep: 'Asleep', checking: 'Checking' }[vm.status];
   // Its agent's Update says to paste it inside the VM: run on the host, the host's agent would take the VM's row.
-  const update = vm.update && managesHere(vm) && h('button', { type: 'button', class: 'secondary small', title: `Its agent is from before. Opens the command to paste inside ${vm.name}, not on ${host.name}`, onclick: () => connectComputer(vm, host.name) }, 'Update');
+  const update = vm.update && managesHere(vm) && h('button', { type: 'button', class: 'secondary small', title: `Its agent is from before. Opens the command to paste inside ${vm.name}, not on ${host.name}, the last time: the new one updates itself`, onclick: () => connectComputer(vm, host.name) }, 'Update');
   return h('section', { class: 'machine-vm', 'aria-label': `VM: ${vm.name}` }, h('div', { class: 'row machine-vm-head' }, h('strong', {}, `VM: ${vm.name}`), h('span', { class: 'small muted' }, `${word} · ${machineStatusText(vm)}`), update || ''), machineBody(vm));
 }
 

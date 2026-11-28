@@ -35,14 +35,27 @@ function setup() {
   const get = async (url: URL, init?: RequestInit) => {
     fetched.push(url.pathname);
     inits.push(init);
+    state.onGet();
     const body = served[url.pathname];
     return body === undefined ? new Response('no', { status: 404 }) : new Response(body);
   };
-  const state = { busy: null as string | null };
+  // What's running: a word, or one that depends on whether it has waited past the drain; and each drain on or off.
+  const state = { busy: null as string | null | ((draining: boolean) => string | null), drains: [] as boolean[], onGet: () => {} };
   const reports: { state: string; version: string; why: string }[] = [];
   const exits: number[] = [];
   let clock = 1_000_000;
-  const make = (supervised = true, exit = (c: number) => void exits.push(c)) => new SelfUpdate({ file, appUrl: 'http://citadel.test:8574', busy: () => state.busy, supervised, report: async (b: { state: string; version: string; why: string }) => void reports.push(b), exit, get, now: () => clock });
+  const make = (supervised = true, exit = (c: number) => void exits.push(c)) =>
+    new SelfUpdate({
+      file,
+      appUrl: 'http://citadel.test:8574',
+      busy: (d: boolean) => (typeof state.busy === 'function' ? state.busy(d) : state.busy),
+      drain: (on: boolean) => void state.drains.push(on),
+      supervised,
+      report: async (b: { state: string; version: string; why: string }) => void reports.push(b),
+      exit,
+      get,
+      now: () => clock,
+    });
   return { dir, file, served, want, fetched, inits, state, reports, exits, make, updater: make(), tick: (ms: number) => (clock += ms), done: () => rmSync(dir, { recursive: true, force: true }) }; // timing-ok: own temp dir
 }
 
@@ -137,10 +150,66 @@ test('it waits while a task, a turn or an MCP session runs, and swaps once nothi
     await s.updater.want(s.want);
     assert.deepEqual(s.fetched, []);
     assert.deepEqual(s.reports.at(-1), { version: filesVersion({ [AGENT]: sha256('old agent') }), state: 'waiting', why: 'waits for a workspace task' });
-    s.tick(UPDATE_DRAIN_MS);
+    assert.deepEqual(s.state.drains, [], 'new tasks still start while the wait is short');
     s.state.busy = null;
     await s.updater.check();
     assert.deepEqual(s.exits, [UPDATED]);
+  } finally {
+    s.done();
+  }
+});
+
+test('a task that starts while the new file downloads holds the swap: nothing is swapped and it waits', async () => {
+  const s = setup();
+  try {
+    s.state.onGet = () => void (s.state.busy = '1 minion turn');
+    await s.updater.want(s.want);
+    assert.deepEqual(s.fetched, ['/machine-agent.mjs']);
+    assert.deepEqual(s.exits, [], 'no restart under the turn');
+    assert.equal(readFileSync(s.file, 'utf8'), 'old agent');
+    assert.deepEqual(readdirSync(s.dir), [AGENT], 'no half swap left');
+    assert.deepEqual(s.reports.at(-1)?.state, 'waiting');
+    assert.match(s.reports.at(-1)!.why, /1 minion turn/);
+    // Not a failure: once the turn ends the next look swaps, with no retry wait.
+    s.state.onGet = () => {};
+    s.state.busy = null;
+    await s.updater.check();
+    assert.deepEqual(s.exits, [UPDATED]);
+  } finally {
+    s.done();
+  }
+});
+
+test('waiting past the drain, it takes no new task and stops waiting for MCP sessions, which reconnect; a build always holds it', async () => {
+  const s = setup();
+  try {
+    // An MCP session that never closes, as on a box a minion keeps using.
+    s.state.busy = (draining) => (draining ? null : '1 MCP session');
+    await s.updater.want(s.want);
+    assert.equal(s.reports.at(-1)?.state, 'waiting');
+    s.tick(UPDATE_DRAIN_MS - 1);
+    await s.updater.check();
+    assert.deepEqual([s.exits, s.state.drains], [[], []], 'not yet');
+    s.tick(2);
+    await s.updater.check();
+    assert.deepEqual(s.state.drains[0], true, 'new workspace tasks wait');
+    assert.deepEqual(s.exits, [UPDATED]);
+
+    // A build is failed by a restart: it holds the swap past the drain too.
+    const b = setup();
+    try {
+      b.state.busy = '1 build';
+      await b.updater.want(b.want);
+      b.tick(UPDATE_DRAIN_MS + 1);
+      await b.updater.check();
+      assert.deepEqual(b.exits, []);
+      assert.equal(b.state.drains.at(-1), true);
+      b.state.busy = null;
+      await b.updater.check();
+      assert.deepEqual(b.exits, [UPDATED]);
+    } finally {
+      b.done();
+    }
   } finally {
     s.done();
   }

@@ -296,7 +296,7 @@ function runningBlock(s, now, ui) {
   const running = (v.running ?? []).filter((j) => !ships.has(j.run));
   const own = v.runners ?? [];
   const names = new Set(own.map((r) => r.name));
-  const jobCell = (/** @type {CiRunningJob} */ j) => [ext(`https://github.com/${v.slug}/actions/runs/${j.run}`, j.name), ' · ', whoText(j), j.workflow ? h('span', { class: 'muted', title: `Run of ${j.workflow}${j.sha ? ` on commit ${j.sha}` : ''}` }, ` · ${j.workflow}${j.sha ? ` ${j.sha}` : ''}`) : ''];
+  const jobCell = (/** @type {CiRunningJob} */ j) => [ext(`https://github.com/${v.slug}/actions/runs/${j.run}`, j.name), ' · ', whoText(j), j.workflow ? h('span', { class: 'muted', title: `Run of ${j.workflow}` }, ` · ${j.workflow}`) : '', j.sha ? [' ', ext(`https://github.com/${v.slug}/commit/${j.sha}`, j.sha)] : ''];
   const since = (/** @type {CiRunningJob | undefined} */ j) => (j ? shortSpan(now - Date.parse(j.since)) : null);
   const rows = own.map((r) => {
     const j = running.find((x) => x.runner === r.name);
@@ -382,7 +382,7 @@ const waitItem = (j, slug) => hueRow({ hue: 'waiting', lead: 'queued', meta: age
  */
 const pendingItem = (slug) => (/** @type {CiPendingRun} */ r) =>
   hueRow(
-    { hue: 'waiting', lead: 'held', meta: age(r.since) },
+    { hue: 'held', lead: 'held', meta: age(r.since) },
     h('span', { title: `${r.name} on ${r.sha}, held by its workflow's concurrency group since ${when(r.since)}` }, ext(`https://github.com/${slug}/actions/runs/${r.run}`, `${r.name} ${r.sha}`)),
     ' · ',
     whoText(r),
@@ -453,7 +453,7 @@ function waitingBlock(s, now, ui) {
       key: `ci-waiting-${s.id}`,
       icon: 'rows',
       hue: n || held.length ? 'waiting' : 'done',
-      title: 'Waiting for a runner',
+      title: 'Waiting to run',
       summary: [...(n ? [toneChip('warn', `${n} waiting`), `oldest ${shortSpan(now - oldest)}`] : [toneChip('ok', 'Nobody'), 'no job is waiting']), ...(held.length ? [' ', toneChip('neutral', `${held.length} held`)] : [])],
     },
     n ? statTiles([String(n), 'jobs queued', 'waiting'], [shortSpan(now - oldest), 'oldest wait', 'waiting']) : null,

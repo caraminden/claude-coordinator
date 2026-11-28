@@ -434,7 +434,7 @@ function targetCard(projectId, tv, alone) {
     rollbackBar(projectId, tv),
     keyBar(projectId, tv),
     h('h4', {}, n?.number != null ? ['Next: ', n.link ? h('a', { class: 'rel-ver', href: n.link, target: '_blank', rel: 'noopener' }, releaseName(n), ' (try it)') : releaseName(n)] : (n?.name ?? 'Next release')),
-    n ? [stageTrack(n.stages, n, { labels: true }), h('p', { class: 'rel-now' }, h('b', {}, n.label ?? stageName(n.stage)), ' · ', h('span', { class: n.waitingOn ? 'waits' : '' }, nowWords(n, n.eta, true))), newsList(n)] : h('p', { class: 'muted' }, 'Nothing on its way.'),
+    n ? [stageTrack(n.stages, n, { labels: true }), h('p', { class: 'rel-now' }, h('b', {}, n.label ?? stageName(n.stage)), ' · ', h('span', { class: n.waitingOn ? 'waits' : '' }, nowWords(n, n.eta, true)), ciLink(projectId, n)), newsList(n)] : h('p', { class: 'muted' }, 'Nothing on its way.'),
     changeList(projectId, tv),
     // Under the line, so a verdict coming or going moves none of the controls above (design rule 13).
     quickBlock(projectId, tv),

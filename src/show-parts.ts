@@ -43,7 +43,7 @@ export const PARTS: Part[] = [
   { name: 'ci-alerts', label: 'CI alerts', page: RULES, where: 'Orders → Minion rules → CI', words: 'ci alerts red tests' },
   // The CI page (#2330)
   { name: 'ci-runners', label: 'CI runners and what they run', page: '/ci', where: 'the CI chip beside Releases, then Overview → Runners and what they run', words: 'ci runners busy idle jobs running now working pool machine desktop' },
-  { name: 'ci-queue', label: 'CI jobs waiting and held runs', page: '/ci', where: 'the CI chip beside Releases, then Overview → Waiting for a runner', words: 'ci queue queued pending held waiting jobs runs concurrency behind' },
+  { name: 'ci-queue', label: 'CI jobs waiting and held runs', page: '/ci', where: 'the CI chip beside Releases, then Overview → Waiting to run', words: 'ci queue queued pending held waiting jobs runs concurrency behind' },
   // Instructions
   { name: 'scheme-instructions', label: 'Scheme instructions', page: '/instructions', where: 'Orders → Instructions', words: 'instructions scheme rules prompt' },
   { name: 'my-instructions', label: 'My instructions', page: '/my-instructions', where: 'Settings → My instructions', words: 'my own personal instructions' },

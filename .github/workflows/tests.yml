@@ -15,6 +15,9 @@
 # squashed onto main to pre/<branch> (main beside it as pre-base/<branch>, for the burn-in). It is the 20 shards of a ship's
 # run on GitHub's runners, whatever CI_RUNNER says, and never the desktop's; a newer push cancels the older run. A ship's
 # run goes first: Citadel cancels pre-ship runs as land.sh pushes a ship's run (its pre-yield mark), and reruns them after.
+# A run started by hand or by Citadel (workflow_dispatch, where=auto, the default) runs the same 19 shards on GitHub's
+# runners when the repo is public, and the desktop job when it is private (#2331, Cara, 2026-11-28: "Hand-started and
+# main"; main gets no push runs here, so on main that is its dispatches); where=desktop or github picks one outright.
 # A land that touches no pipeline file leaves out the pipeline's own test files (#581, tools/pipeline-files.txt), so the
 # whole suite also runs on main every night, pipeline tests included.
 name: tests
@@ -26,10 +29,13 @@ on:
   workflow_dispatch:
     inputs:
       where:
-        description: "desktop (Cara's desktop, as a ship's fallback or a run by hand) or github (20 shards on GitHub's runners)"
+        # auto, a run started by hand or by Citadel (a red main's re-run): GitHub's 20 shards on a public repo, where they are free,
+        # and the desktop on a private one, where they spend Actions minutes (#2331, Cara, 2026-11-28: "Hand-started and main").
+        # land.sh's fallback names desktop; the nightly has no inputs and stays on the desktop for its store points (ADR 0043).
+        description: "auto (GitHub's runners on a public repo, else the desktop), desktop (Cara's desktop, as a ship's fallback or a run by hand) or github (20 shards on GitHub's runners)"
         type: choice
-        options: [desktop, github]
-        default: desktop
+        options: [auto, desktop, github]
+        default: auto
 
 # One suite at a time on the desktop, however many runners there are: two at once (2026-11-11, load 30-35 on its 32
 # threads) failed in a different file every run. Landings come one at a time anyway. Any other run (the nightly, or one
@@ -43,7 +49,7 @@ on:
 # on a ship runner").
 concurrency:
   # A run on GitHub's runners is a group of its own: the shards take the account's slots, not the desktop (#2209).
-  group: ${{ startsWith(github.ref, 'refs/heads/pre/') && format('citadel-pre-{0}', github.ref_name) || (inputs.where == 'github' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/land/') && vars.CI_RUNNER != 'desktop') || startsWith(github.ref, 'refs/heads/pre/')) && format('citadel-github-{0}', github.run_id) || startsWith(github.ref, 'refs/heads/land/') && 'citadel-tests' || (startsWith(github.ref, 'refs/heads/check/') && 'citadel-check' || (startsWith(github.ref, 'refs/heads/early/') && format('citadel-early-{0}', github.ref_name) || 'citadel-off-land')) }}
+  group: ${{ startsWith(github.ref, 'refs/heads/pre/') && format('citadel-pre-{0}', github.ref_name) || (inputs.where == 'github' || (inputs.where == 'auto' && !github.event.repository.private) || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/land/') && vars.CI_RUNNER != 'desktop') || startsWith(github.ref, 'refs/heads/pre/')) && format('citadel-github-{0}', github.run_id) || startsWith(github.ref, 'refs/heads/land/') && 'citadel-tests' || (startsWith(github.ref, 'refs/heads/check/') && 'citadel-check' || (startsWith(github.ref, 'refs/heads/early/') && format('citadel-early-{0}', github.ref_name) || 'citadel-off-land')) }}
   # A pre-ship run's branch is a newer commit's once Citadel pushes again: the older run is no use (#2210).
   cancel-in-progress: ${{ startsWith(github.ref, 'refs/heads/pre/') }}
 
@@ -53,8 +59,8 @@ permissions:
 
 jobs:
   test:
-    # On the desktop: everything but a ship's push and a run started with where=github, which the shards below take.
-    if: ${{ !(inputs.where == 'github' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/land/') && vars.CI_RUNNER != 'desktop') || startsWith(github.ref, 'refs/heads/pre/')) }}
+    # On the desktop: everything but a ship's push, a pre-ship push and a run started with where=github or auto on a public repo, which the shards below take.
+    if: ${{ !(inputs.where == 'github' || (inputs.where == 'auto' && !github.event.repository.private) || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/land/') && vars.CI_RUNNER != 'desktop') || startsWith(github.ref, 'refs/heads/pre/')) }}
     # A land's run takes either Linux runner; any other (the nightly, one started by hand) only the one with the side
     # label, as flake-proof.yml's proofs do, so the other is always free for a land (#1240). A ship's own
     # check takes only the runner with the check label, never GitHub's own nor a land's. An
@@ -284,7 +290,7 @@ jobs:
   # One times file and one main for every shard, so all 19 work out the same split: each restoring the cache itself, one
   # starting after ci-cache.yml saved new times (or seeing a newer main, which changes the tier) would leave files unrun.
   times:
-    if: ${{ inputs.where == 'github' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/land/') && vars.CI_RUNNER != 'desktop') || startsWith(github.ref, 'refs/heads/pre/') }}
+    if: ${{ inputs.where == 'github' || (inputs.where == 'auto' && !github.event.repository.private) || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/land/') && vars.CI_RUNNER != 'desktop') || startsWith(github.ref, 'refs/heads/pre/') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:

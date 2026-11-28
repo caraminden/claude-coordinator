@@ -192,7 +192,7 @@ test('a flake proof does not make the desktop busy for an own check or the early
 // the nightly and land.sh's fallback (where=desktop) run on the desktop as before, and CI_RUNNER=desktop sends ships back.
 test("a ship's push runs 19 shards and a burn-in job on GitHub's runners, and everything else the desktop job", () => {
   const yml = read('.github/workflows/tests.yml');
-  const onGh = "inputs.where == 'github' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/land/') && vars.CI_RUNNER != 'desktop') || startsWith(github.ref, 'refs/heads/pre/')";
+  const onGh = "inputs.where == 'github' || (inputs.where == 'auto' && !github.event.repository.private) || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/land/') && vars.CI_RUNNER != 'desktop') || startsWith(github.ref, 'refs/heads/pre/')";
   const times = yml.slice(yml.indexOf('\n  times:\n'), yml.indexOf('\n  shard:\n'));
   const shard = yml.slice(yml.indexOf('\n  shard:\n'), yml.indexOf('\n  burn-in:\n'));
   assert.ok(times.includes(`    if: \${{ ${onGh} }}\n    runs-on: ubuntu-latest\n`), "only a ship's push, or a run asked for there");
@@ -214,8 +214,12 @@ test("a ship's push runs 19 shards and a burn-in job on GitHub's runners, and ev
   );
   assert.match(shard, /CITADEL_TEST_SHARD: \$\{\{ strategy\.job-index \}\}\/\$\{\{ strategy\.job-total \}\}/);
   for (const step of ['- name: the full suite', '- *rerun', '- *systemd', '- *devdeps']) assert.ok(shard.includes(step), step);
-  assert.match(yml, /where:\n(.*\n)*? +options: \[desktop, github\]\n +default: desktop/, "a dispatch with no where (land.sh's fallback, a person's) runs on the desktop");
+  // #2331 (Cara, 2026-11-28, picked "Hand-started and main"): a dispatch with no where (a person's, Citadel's re-run of a red
+  // main) is auto, GitHub's shards on a public repo (free) and the desktop on a private one (Actions minutes); land.sh's
+  // fallback still names the desktop, and the nightly has no inputs, so both stay there.
+  assert.match(yml, /where:\n(.*\n)*? +options: \[auto, desktop, github\]\n +default: auto/, 'a dispatch with no where is auto');
   assert.match(landText(), /'inputs\[where\]=desktop'/);
+  assert.doesNotMatch(onGh, /schedule|refs\/heads\/(check|early|main)\//, 'the nightly, a check and an early run stay on the desktop');
 });
 
 // #2210 (Cara, 2026-11-27: "Run any minion that is waiting for a "Ship it" through the full suite on github"): a pre-ship

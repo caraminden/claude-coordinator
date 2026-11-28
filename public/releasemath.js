@@ -1,10 +1,10 @@
 // The release monitor's sums (public/releases.js), kept free of the DOM so test/releasemath.test.ts can load them.
 
-/** The stages a bar shows: Live is where it ends, not a segment. */
 /** A stage's key as the track knows it: a PR's go and a minion's ship are one Ship step (#2332), kept under `merge`. */
 /** @param {string} name */
 export const stageKey = (name) => (name === 'land' ? 'merge' : name);
 
+/** The stages a bar shows: Live is where it ends, not a segment. */
 export const segments = (stages) => stages.filter((s) => s.name !== 'live');
 
 /** "45s", "3m", "1h 5m". */

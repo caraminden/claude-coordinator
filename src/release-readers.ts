@@ -354,14 +354,15 @@ const behindOf = (r: Run, list: RunJobs[]): RunJobs | undefined => list.filter((
  * How far a run's jobs are (#2332): jobs done of those that will run (a skipped one never does), and the ones now running
  * or waiting for a runner, by name. Read from the jobs the reader already has: no call of its own.
  */
-function jobsProgress(r: RunJobs, ownRunning = false): { done: number; total: number; words: string } | null {
+function jobsProgress(r: RunJobs, skip?: string): { done: number; total: number; words: string } | null {
   const list = (r.all ?? []).filter((j) => j.conclusion !== 'skipped');
   if (!list.length) return null;
   const done = list.filter((j) => j.status === 'completed').length;
   const named = (status: string) => list.filter((j) => j.status === status).map((j) => j.name);
-  const running = named('in_progress');
-  const queued = [...named('queued'), ...named('waiting'), ...named('pending')];
-  const parts = [`${done} of ${list.length} jobs done`, ...(running.length && !ownRunning ? [`running: ${running.join(', ')}`] : []), ...(queued.length ? [`${queued.join(', ')} waiting for a runner`] : [])];
+  const running = named('in_progress').filter((n) => n !== skip);
+  const queued = named('queued');
+  const held = [...named('waiting'), ...named('pending')];
+  const parts = [`${done} of ${list.length} jobs done`, ...(running.length ? [`running: ${running.join(', ')}`] : []), ...(queued.length ? [`${queued.join(', ')} waiting for a runner`] : []), ...(held.length ? [`${held.join(', ')} held`] : [])];
   return { done, total: list.length, words: parts.join(', ') };
 }
 
@@ -369,7 +370,7 @@ function jobsProgress(r: RunJobs, ownRunning = false): { done: number; total: nu
 function runProgress(r: RunJobs, usual: (stage: string) => number | null, now: number, all: RunJobs[] = []): Progress {
   const s = span(r);
   const j = r.jobs[0];
-  const jp = jobsProgress(r, j?.status === 'in_progress');
+  const jp = jobsProgress(r, j?.status === 'in_progress' ? j.name : undefined);
   const count = jp ? { done: jp.done, total: jp.total } : {};
   if (j?.status === 'in_progress') return { stage: 'package', since: s.started ?? now, usual: usual('package'), waitingOn: null, text: `${j.name} running${jp ? `, ${jp.words}` : ''}`, ...count };
   const held = holdText(r.run, behindOf(r.run, all));

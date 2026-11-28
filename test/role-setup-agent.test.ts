@@ -203,6 +203,7 @@ test("GPU Set up on Windows with no citadel-workers distro makes it with the wor
   await withInstaller(() => broke.run());
   assert.deepEqual(broke.done(), { ok: false, why: 'The distro did not install: the lines above say why.' });
   assert.ok(!broke.ran.some((r) => r.includes('nvidia-ctk')));
+  assert.ok(broke.steps().includes("1 fail The citadel-workers WSL distro wasn't made"), broke.steps().join('\n'));
 });
 
 test('Windows screen Set up: screenshots on with a lock beside the config, a whole-screen shot, Notepad seen and closed', async () => {

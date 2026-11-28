@@ -214,7 +214,7 @@ async function gpu(ctx, say, end) {
       if (win) {
         const made = await distroAs(ctx, BUILDS_USER, ['mkdir', '-p', GPU_JOBS_LINUX]);
         if (made.code !== 0) {
-          const why = `Could not make the GPU jobs folder in ${BUILDS_DISTRO}: press Set up again; if it stops again, the last line was: ${tail(made.out) || 'none'}`;
+          const why = `Could not make the GPU jobs folder in ${BUILDS_DISTRO}: press Set up again${lastLine(made.out)}`;
           return say(n, why, 'fail').then(() => end(false, { why }));
         }
       } else if (!jobs) mkdirSync(dir, { recursive: true });
@@ -254,7 +254,7 @@ async function gpuDistro(ctx, say, end, n) {
     await say(n, `Installing NVIDIA's container toolkit in ${BUILDS_DISTRO}`, 'running');
     const r = await watched((o) => distroAs(ctx, 'root', ['/bin/sh', '-c', CTK_INSTALL], o), say, n, "Installing NVIDIA's container toolkit", 20 * 60_000);
     ctk = await distroAs(ctx, 'root', ['nvidia-ctk', '--version']);
-    if (ctk.code !== 0) return fail(n, `NVIDIA's container toolkit didn't install in ${BUILDS_DISTRO}: press Set up again; if it stops again, the last line was: ${tail(r.out) || 'none'}`);
+    if (ctk.code !== 0) return fail(n, `NVIDIA's container toolkit didn't install in ${BUILDS_DISTRO}: press Set up again${lastLine(r.out)}`);
   }
   await say(n++, `NVIDIA's container toolkit in ${BUILDS_DISTRO}: ${first(ctk.out)}`, 'ok');
   // Written again at each Set up: a driver update changes the files it lists (the GPU spike's note, #856).
@@ -303,6 +303,8 @@ const tail = (out) =>
     .slice(-3)
     .join(' ')
     .slice(0, 300);
+/** A failed step's own output, for the end of its line, when it said anything. */
+const lastLine = (out) => (tail(out) ? `; if it stops again, the last line was: ${tail(out)}` : '');
 const gb = (mb) => (mb >= 1000 ? `${(mb / 1000).toFixed(1)} GB` : `${mb} MB`);
 
 async function builds(ctx, say, end) {
@@ -463,7 +465,8 @@ async function workersDistro(ctx, say, end, n) {
     if (!setup) return fail(`The ${BUILDS_DISTRO} WSL distro isn't on this PC: press Set up.`);
     const at = n;
     await say(at, `Making the ${BUILDS_DISTRO} WSL distro with the worker's installer`, 'running');
-    n = await installWorker(ctx, say, end, n + 1);
+    // Its step closes before the run's end, so the card shows no spinner above the installer's fail line.
+    n = await installWorker(ctx, say, (ok, extra) => say(at, `The ${BUILDS_DISTRO} WSL distro wasn't made`, 'fail').then(() => end(ok, extra)), n + 1);
     if (n === null) return null;
     await say(at, `Made the ${BUILDS_DISTRO} WSL distro`, 'ok');
     installed = true;
@@ -472,12 +475,12 @@ async function workersDistro(ctx, say, end, n) {
   if (version.code !== 0 && setup && !installed) {
     const at = n;
     await say(at, `podman doesn't answer in ${BUILDS_DISTRO}: putting it back with the worker's installer`, 'running');
-    n = await installWorker(ctx, say, end, n + 1);
+    n = await installWorker(ctx, say, (ok, extra) => say(at, `podman wasn't put back in ${BUILDS_DISTRO}`, 'fail').then(() => end(ok, extra)), n + 1);
     if (n === null) return null;
     await say(at, `Put podman back in ${BUILDS_DISTRO}`, 'ok');
     version = await distroPodman(ctx, ['--version'], { timeout: 60_000 });
   }
-  if (version.code !== 0) return fail(`podman doesn't answer in ${BUILDS_DISTRO}: press Set up${setup ? ' again' : ''}; the last line was: ${tail(version.out) || 'none'}`);
+  if (version.code !== 0) return fail(`podman doesn't answer in ${BUILDS_DISTRO}: press Set up${setup ? ' again' : ''}${tail(version.out) ? `; the last line was: ${tail(version.out)}` : ''}`);
   await say(n++, `${first(version.out)} in ${BUILDS_DISTRO}`, 'ok');
   return n;
 }

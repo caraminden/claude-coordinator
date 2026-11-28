@@ -35,6 +35,7 @@ function pc(o: { platform?: string; role: string; kind?: string; ask?: Record<st
     home,
     root: !!o.root,
     agent: o.agent ?? 7,
+    fetch: async () => new Response('# install-worker.ps1'), // the worker installer's download, as the app serves it
     exec: async (cmd: string, args: string[]) => {
       const line = [cmd, ...args].join(' ');
       ran.push(line);
@@ -128,17 +129,6 @@ const GPU_WIN = {
 };
 const UNC = '\\\\wsl.localhost\\citadel-workers\\home\\citadel-worker\\citadel-gpu-jobs';
 
-/** The worker installer's download, as the app serves it; restored after. */
-async function withInstaller<T>(fn: () => Promise<T>): Promise<T> {
-  const real = globalThis.fetch;
-  globalThis.fetch = (async () => new Response('# install-worker.ps1')) as typeof fetch;
-  try {
-    return await fn();
-  } finally {
-    globalThis.fetch = real;
-  }
-}
-
 test('GPU Set up on Windows runs in citadel-workers: the card, the toolkit, a fresh device list, jobs in the distro, then nvidia-smi in its podman', async () => {
   const p = pc({ platform: 'win32', role: 'gpu', answers: GPU_WIN, config: { jobs: { dir: 'C:\\Users\\Cara\\jobs', folders: {}, max_disk_gb: 80 } } });
   await p.run();
@@ -195,12 +185,12 @@ test("GPU Set up on Windows with no citadel-workers distro makes it with the wor
     if (cmd === 'powershell.exe' && args.includes('-File')) return (p.ran.push(line), (made = true), ok('The task keeps it running'));
     return exec(cmd, args);
   };
-  await withInstaller(() => p.run());
+  await p.run();
   assert.equal(p.done().ok, true, p.steps().join('\n'));
   assert.match(p.ran.find((r) => r.startsWith('powershell.exe'))!, /-File .*citadel-install-worker\.ps1 -Url http:\/\/citadel\.test -Workers 2$/);
   assert.match(p.steps().join('\n'), /running Making the citadel-workers WSL distro with the worker's installer[\s\S]*ok Installed the worker[\s\S]*ok Made the citadel-workers WSL distro[\s\S]*podman version 4\.9\.3 in citadel-workers/);
   const broke = pc({ platform: 'win32', role: 'gpu', answers: { ...GPU_WIN, 'wsl.exe -l -q': ok(''), 'powershell.exe': { code: 1, out: 'install-worker: The distro did not install: the lines above say why.' } }, config: {} });
-  await withInstaller(() => broke.run());
+  await broke.run();
   assert.deepEqual(broke.done(), { ok: false, why: 'The distro did not install: the lines above say why.' });
   assert.ok(!broke.ran.some((r) => r.includes('nvidia-ctk')));
   assert.ok(broke.steps().includes("1 fail The citadel-workers WSL distro wasn't made"), broke.steps().join('\n'));
@@ -286,7 +276,7 @@ test('Builds on Windows runs podman in citadel-workers as its worker user, and m
   assert.ok(p.ran.includes(`${VIA} pull ${ANDROID}`));
   assert.ok(!p.ran.some((r) => r.startsWith('powershell.exe')), 'a distro that is there is not installed again');
   const missing = pc({ platform: 'win32', role: 'builds', ask: BUILDS, answers: { ...answers, 'wsl.exe -l -q': ok(utf16('Ubuntu\r\n')), 'powershell.exe': ok('done') } });
-  await withInstaller(() => missing.run());
+  await missing.run();
   assert.equal(missing.done().ok, true, missing.steps().join('\n'));
   assert.ok(
     missing.ran.some((r) => r.startsWith('powershell.exe -NoProfile -ExecutionPolicy Bypass -File')),

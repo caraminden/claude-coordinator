@@ -60,7 +60,7 @@ function readConfig(file) {
 
 /**
  * Runs one ask and reports it through ctx: { ask, platform, configFile, appUrl, token, post(body), upload(bytes),
- * exec, capture(file, window), start(command), screenBusy(), tmp, sleep(ms) }. Resolves once its end is posted.
+ * exec, capture(file, window), start(command), screenBusy(), tmp, sleep(ms), fetch? (tests) }. Resolves once its end is posted.
  */
 export async function runSetup(ctx) {
   const { ask } = ctx;
@@ -391,7 +391,7 @@ async function turns(ctx, say, end) {
  */
 async function installWorker(ctx, say, end, n) {
   await say(n, 'Downloading the worker installer', 'running');
-  const res = await fetch(new URL('/worker-setup/install-worker.ps1', ctx.appUrl)).catch((err) => ({ ok: false, status: err.message }));
+  const res = await (ctx.fetch ?? fetch)(new URL('/worker-setup/install-worker.ps1', ctx.appUrl)).catch((err) => ({ ok: false, status: err.message }));
   if (!res.ok) {
     const why = `Could not download the worker installer (${res.status}).`;
     return say(n, why, 'fail')

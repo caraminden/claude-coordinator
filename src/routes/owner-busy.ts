@@ -46,7 +46,7 @@ export const ownerBusyRoutes: Route[] = [
     },
   },
   {
-    // "Run CI anyway": jobs start there again for this busy spell; the next one steps back again.
+    // "Run CI anyway": this busy spell gets the usual room (or, short of memory, starts jobs again); the next one holds back again.
     method: 'POST',
     path: '/api/machines/:machine/ci-anyway',
     who: ['person'],
@@ -54,7 +54,7 @@ export const ownerBusyRoutes: Route[] = [
     handler({ res, app, machine, session }) {
       if (!managesMachine(session, machine)) throw new HttpError(404, 'No such machine');
       const busy = ownerBusy(app);
-      if (!busy.anyway(machine.id)) throw new HttpError(409, `${machine.name} isn't stepping back now`);
+      if (!busy.anyway(machine.id)) throw new HttpError(409, `${machine.name} isn't busy now`);
       console.log(`Runner pool: ${session.name} runs CI on ${machine.name} anyway while it's busy`);
       json(res, 200, busy.use(machine.id));
     },

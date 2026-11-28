@@ -1051,7 +1051,7 @@
  },
  "POST /api/machines/:m/ci-anyway": {
   "anon": "401 Not logged in",
-  "person": "409 mx isn't stepping back now",
+  "person": "409 mx isn't busy now",
   "member": "404 No such machine",
   "outsider": "404 No such machine",
   "tmA": "403 Only people manage machines",

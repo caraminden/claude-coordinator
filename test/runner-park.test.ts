@@ -45,8 +45,11 @@ test('switched on, the old runners keep only the park label and their labels are
   assert.equal(park.trial(w.p.id), true);
   assert.deepEqual([...park.parked(w.p.id)], [], 'nothing counts as parked before GitHub has it');
   assert.deepEqual(park.unparked(w.p.id), ['its old runners, being parked'], 'the pool waits for a whole pass, even after a restart with GitHub unread');
+  assert.deepEqual(park.waitsOn(w.p.id, ['DESK', 'DESK-heavy']), ['its old runners, being parked', 'DESK on GitHub', 'DESK-heavy on GitHub'], 'the pool holds the jobs while they may still take one');
   await park.tick();
   assert.deepEqual(park.unparked(w.p.id), []);
+  assert.deepEqual(park.waitsOn(w.p.id, ['DESK', 'DESK-heavy']), [], 'parked, they count as gone: the pool starts the jobs');
+  assert.deepEqual(park.waitsOn(w.p.id, ['DESK', 'NEW-PC']), ['NEW-PC on GitHub'], 'one registered since, and not parked yet, still holds them');
   assert.equal(park.owes(1, 'peek-auras-ci'), true, 'remove-runner may take a parked runner off, though its label is gone');
   assert.equal(park.owes(2, 'peek-auras-heavy'), true);
   assert.equal(park.owes(1, 'peek-auras'), false, "unregister's own rule: the label or its check label, no wider");

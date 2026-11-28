@@ -111,6 +111,12 @@ export class RunnerPark {
     return [...s.runners.filter((r) => !r.done).map((r) => `${r.name} on GitHub, not parked yet`), ...(s.passed ? [] : ['its old runners, being parked'])];
   }
 
+  /** What holds a parked scheme's jobs off the pool (src/runner-pool.ts standing): the runners not parked yet, and any GitHub lists that this didn't park. */
+  waitsOn(scheme: number, registered: Iterable<string>): string[] {
+    const parked = this.parked(scheme);
+    return [...this.unparked(scheme), ...[...registered].filter((n) => !parked.has(n)).map((n) => `${n} on GitHub`)];
+  }
+
   /** Whether that runner is one this holds parked, with `label` (or one of its role labels) among those it took off: remove-runner may take it off (src/ci-runner.ts unregister). */
   owes(id: number, label: string): boolean {
     // The same rule as unregister's own label check: the label, or its check runner's.

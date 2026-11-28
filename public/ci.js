@@ -561,7 +561,7 @@ const parkRow = (s, park, on, redraw) => {
       type: 'button',
       class: 'cui-btn cui-small cui-danger',
       onclick: () =>
-        confirm(`Remove ${s.name}'s ${runners} for good? Switching the pool off after this starts new ones from scratch.`) &&
+        confirm(`Remove ${s.name}'s ${runners} for good? Do it once the move has passed its checks: switching the pool off after this means setting runners up from scratch.`) &&
         optimistic({
           label: `remove ${s.name}'s parked runners`,
           key: `ci-park:${s.id}`,

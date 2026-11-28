@@ -2536,13 +2536,7 @@ const runnerPool = new RunnerPool({
   // Parked on trial (P6): its old runners stay on the PC on purpose, and only one GitHub hasn't parked yet holds its jobs.
   standing: (repo, scheme) =>
     runnerPark.holds(scheme)
-      ? [
-          ...runnerPark.unparked(scheme),
-          ...ciHealth
-            .standingRegistered(scheme)
-            .filter((n) => !runnerPark.parked(scheme).has(n))
-            .map((n) => `${n} on GitHub`),
-        ]
+      ? runnerPark.waitsOn(scheme, ciHealth.standingRegistered(scheme))
       : [...(['windows', 'linux'] as const).flatMap((os) => machines.runnerMachines(os).flatMap((m) => (ciLoad.standingOn(m.id, os).has(repo.toLowerCase()) ? [`on ${m.name}`] : []))), ...ciHealth.standingRegistered(scheme).map((n) => `${n} on GitHub`)],
   // A preview runs on a copy of the data: it watches, and never starts a runner on a person's PC.
   ...(PREVIEW || BOOT_CHECK

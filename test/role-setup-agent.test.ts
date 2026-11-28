@@ -198,7 +198,7 @@ test("GPU Set up on Windows with no citadel-workers distro makes it with the wor
   await withInstaller(() => p.run());
   assert.equal(p.done().ok, true, p.steps().join('\n'));
   assert.match(p.ran.find((r) => r.startsWith('powershell.exe'))!, /-File .*citadel-install-worker\.ps1 -Url http:\/\/citadel\.test -Workers 2$/);
-  assert.match(p.steps().join('\n'), /No citadel-workers WSL distro here yet: making it with the worker's installer[\s\S]*ok Installed the worker[\s\S]*podman version 4\.9\.3 in citadel-workers/);
+  assert.match(p.steps().join('\n'), /running Making the citadel-workers WSL distro with the worker's installer[\s\S]*ok Installed the worker[\s\S]*ok Made the citadel-workers WSL distro[\s\S]*podman version 4\.9\.3 in citadel-workers/);
   const broke = pc({ platform: 'win32', role: 'gpu', answers: { ...GPU_WIN, 'wsl.exe -l -q': ok(''), 'powershell.exe': { code: 1, out: 'install-worker: The distro did not install: the lines above say why.' } }, config: {} });
   await withInstaller(() => broke.run());
   assert.deepEqual(broke.done(), { ok: false, why: 'The distro did not install: the lines above say why.' });

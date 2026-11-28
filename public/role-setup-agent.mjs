@@ -183,7 +183,7 @@ async function gpu(ctx, say, end) {
   if (win) {
     // Version 7 runs a distro jobs block's jobs in the distro; one from before would run them with Windows' own podman.
     if (!(ctx.agent >= WSL_JOBS_AGENT)) {
-      const why = "This PC's machine agent is from before GPU jobs ran in WSL: press Update on its card, then press Set up again.";
+      const why = "This PC's machine agent is too old for GPU jobs on Windows: press Update on its card, then press Set up again.";
       return say(n, why, 'fail').then(() => end(false, { why }));
     }
     n = await gpuDistro(ctx, say, end, n);
@@ -214,7 +214,7 @@ async function gpu(ctx, say, end) {
       if (win) {
         const made = await distroAs(ctx, BUILDS_USER, ['mkdir', '-p', GPU_JOBS_LINUX]);
         if (made.code !== 0) {
-          const why = `Could not make the GPU jobs folder ${GPU_JOBS_LINUX} in ${BUILDS_DISTRO}: ${tail(made.out) || 'it failed'}`;
+          const why = `Could not make the GPU jobs folder in ${BUILDS_DISTRO}: press Set up again; if it stops again, the last line was: ${tail(made.out) || 'none'}`;
           return say(n, why, 'fail').then(() => end(false, { why }));
         }
       } else if (!jobs) mkdirSync(dir, { recursive: true });
@@ -254,14 +254,14 @@ async function gpuDistro(ctx, say, end, n) {
     await say(n, `Installing NVIDIA's container toolkit in ${BUILDS_DISTRO}`, 'running');
     const r = await watched((o) => distroAs(ctx, 'root', ['/bin/sh', '-c', CTK_INSTALL], o), say, n, "Installing NVIDIA's container toolkit", 20 * 60_000);
     ctk = await distroAs(ctx, 'root', ['nvidia-ctk', '--version']);
-    if (ctk.code !== 0) return fail(n, `NVIDIA's container toolkit didn't install in ${BUILDS_DISTRO}: ${tail(r.out) || 'it stopped'}`);
+    if (ctk.code !== 0) return fail(n, `NVIDIA's container toolkit didn't install in ${BUILDS_DISTRO}: press Set up again; if it stops again, the last line was: ${tail(r.out) || 'none'}`);
   }
   await say(n++, `NVIDIA's container toolkit in ${BUILDS_DISTRO}: ${first(ctk.out)}`, 'ok');
   // Written again at each Set up: a driver update changes the files it lists (the GPU spike's note, #856).
   const gen = setup ? await distroAs(ctx, 'root', ['/bin/sh', '-c', 'mkdir -p /etc/cdi && nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml'], { timeout: 120_000 }) : null;
   const cdi = await distroAs(ctx, 'root', ['nvidia-ctk', 'cdi', 'list']);
   if (cdi.code !== 0 || !/nvidia\.com\/gpu=all/.test(cdi.out)) {
-    return fail(n, gen ? `The GPU's device list (CDI) couldn't be written in ${BUILDS_DISTRO}: ${tail(gen.out) || 'nvidia-ctk found no GPU'}. Update WSL (wsl --update) and the NVIDIA driver, then press Set up again.` : `The GPU's device list (CDI) isn't written in ${BUILDS_DISTRO}: press Set up.`);
+    return fail(n, gen ? `Containers in ${BUILDS_DISTRO} can't find the GPU: update WSL and the NVIDIA driver, then press Set up again${tail(gen.out) ? ` (nvidia-ctk said: ${tail(gen.out)})` : ''}.` : `Containers in ${BUILDS_DISTRO} can't find the GPU yet: press Set up.`);
   }
   await say(n++, `Containers in ${BUILDS_DISTRO} can find the GPU (nvidia.com/gpu=all)`, 'ok');
   return n;
@@ -461,19 +461,23 @@ async function workersDistro(ctx, say, end, n) {
   let installed = false;
   if (!here) {
     if (!setup) return fail(`The ${BUILDS_DISTRO} WSL distro isn't on this PC: press Set up.`);
-    await say(n++, `No ${BUILDS_DISTRO} WSL distro here yet: making it with the worker's installer`, 'ok');
-    n = await installWorker(ctx, say, end, n);
+    const at = n;
+    await say(at, `Making the ${BUILDS_DISTRO} WSL distro with the worker's installer`, 'running');
+    n = await installWorker(ctx, say, end, n + 1);
     if (n === null) return null;
+    await say(at, `Made the ${BUILDS_DISTRO} WSL distro`, 'ok');
     installed = true;
   } else await say(n++, `The ${BUILDS_DISTRO} WSL distro is here`, 'ok');
   let version = await distroPodman(ctx, ['--version'], { timeout: 60_000 });
   if (version.code !== 0 && setup && !installed) {
-    await say(n++, `podman doesn't answer in ${BUILDS_DISTRO} (${tail(version.out) || 'no output'}): putting it back with the worker's installer`, 'ok');
-    n = await installWorker(ctx, say, end, n);
+    const at = n;
+    await say(at, `podman doesn't answer in ${BUILDS_DISTRO}: putting it back with the worker's installer`, 'running');
+    n = await installWorker(ctx, say, end, n + 1);
     if (n === null) return null;
+    await say(at, `Put podman back in ${BUILDS_DISTRO}`, 'ok');
     version = await distroPodman(ctx, ['--version'], { timeout: 60_000 });
   }
-  if (version.code !== 0) return fail(`podman doesn't answer in ${BUILDS_DISTRO}: ${tail(version.out) || 'no output'}${setup ? '' : '. Press Set up.'}`);
+  if (version.code !== 0) return fail(`podman doesn't answer in ${BUILDS_DISTRO}: press Set up${setup ? ' again' : ''}; the last line was: ${tail(version.out) || 'none'}`);
   await say(n++, `${first(version.out)} in ${BUILDS_DISTRO}`, 'ok');
   return n;
 }

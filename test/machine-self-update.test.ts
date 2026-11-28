@@ -326,6 +326,7 @@ test('Citadel sends a self-updating machine agent its manifest on connect and af
     const row = (id: number) => relay.list().find((m) => m.id === id)!;
     assert.equal(row(desk.id).update, false, 'it updates itself: no Update');
     assert.equal(row(old.id).update, true, 'from before: Update, the last time');
+    assert.deepEqual([row(desk.id).agent_self_update, row(old.id).agent_self_update], [true, false], 'the Agent line shows from connect on, Checking until its first report');
 
     assert.ok(relay.agentUpdated(desk.id, runnerUpdate({ version: 'abcdef012345', state: 'failed', why: 'a\nb' }, 5)));
     assert.deepEqual(row(desk.id).agent_update, { version: 'abcdef012345', state: 'failed', why: 'a b', at: 5 });

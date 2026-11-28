@@ -609,6 +609,7 @@ export class MachineRelay {
       update: !!agent && !agent.selfUpdate && agent.report !== undefined && agentIsOld(agent.report),
       /** Where a self-updating agent's update stands (#2337), as it last said; null for one from before or offline. */
       agent_update: agent?.update ?? null,
+      agent_self_update: !!agent?.selfUpdate,
       /** Its roles for the row's cards (Build 7 M3): each switched on or off, with its schemes and caps (the Tools ticks are lend's). */
       roles: this.store.machineRoles(machine.id).map(({ caps: { ticks: _, ...caps }, ...r }) => ({ ...r, name: ROLE_NAMES[r.role], caps })),
       /** The roles Pause all switched off, to come back on one click; null when it isn't paused. */

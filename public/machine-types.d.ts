@@ -185,6 +185,8 @@ export interface MachineRow {
   /** Its agent is from before and reports nothing: Update replaces it. */
   update?: boolean;
   /** Where its self-updating agent's update stands (#2337), as it last said; null for one from before, or offline. */
+  /** Its agent updates itself (#2337): the row shows the Agent line from its connect on, Checking until its first report. */
+  agent_self_update?: boolean;
   agent_update?: { version: string; state: 'current' | 'waiting' | 'updating' | 'failed'; why: string; at: number } | null;
 }
 

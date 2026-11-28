@@ -517,7 +517,7 @@ function machineBody(m) {
         h('label', { class: 'row small always-on', title: 'On: offline over 5 minutes shows as Down. Off: a laptop that comes and goes shows as Asleep.' }, alwaysOn, h('span', {}, 'Always on')),
       ),
       m.screen ? kv('Screen', machineScreen(m.screen)) : [],
-      m.agent_update ? kv('Agent', agentVersion(m.agent_update)) : [],
+      m.agent_update || m.agent_self_update ? kv('Agent', agentVersion(m.agent_update ?? null)) : [],
       m.runner_agents?.length || (m.runner_update && managesHere(m)) ? kv('CI agent', ...(m.runner_agents ?? []).map(ciAgentVersion), m.runner_update && managesHere(m) ? ciAgentUpdate(m) : '') : [],
       managesHere(m) ? kv('Name', machineRename(m)) : [],
       kv('Notes', machineNotes(m)),
@@ -556,10 +556,13 @@ const CI_AGENT_UPDATE = {
 };
 
 /** The machine agent's version and where its own update stands (#2337), as the CI agent's line shows it.
- * @param {NonNullable<import('./types.js').MachineRow['agent_update']>} u */
+ * @param {NonNullable<import('./types.js').MachineRow['agent_update']> | null} u null: connected, no report yet */
 function agentVersion(u) {
+  // Every state has its line, so a change of state moves nothing below it (design system: a status change moves nothing).
+  const why = (/** @type {string} */ t) => h('p', { class: 'look-prose ci-agent-why' }, t);
+  if (!u) return h('div', { class: 'ci-agent small' }, h('div', {}, toneChip('neutral', 'Checking')), why('It hasn’t said its version yet.'));
   const chip = { current: toneChip('ok', 'Up to date'), waiting: toneChip('info', 'Update waiting'), updating: toneChip('info', 'Updating'), failed: toneChip('danger', 'Update failed') }[u.state];
-  return h('div', { class: 'ci-agent small' }, h('div', {}, chip, ' ', h('span', { class: 'ci-agent-ver' }, h('code', {}, u.version))), u.why ? h('p', { class: 'look-prose ci-agent-why' }, `${u.why}.`) : '');
+  return h('div', { class: 'ci-agent small' }, h('div', {}, chip, ' ', h('span', { class: 'ci-agent-ver' }, h('code', {}, u.version))), why(u.why ? `${u.why}.` : 'It updates itself after every deploy.'));
 }
 
 /** Each CI runner agent's version and where its own update stands (#2310), as a toned chip and its why.

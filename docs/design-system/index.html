@@ -459,6 +459,7 @@ window.COLOURS = [
         <tr><td><code>meter(frac, words)</code>, <code>pips(on, of)</code></td><td>A value compared across rows; slots or steps in use.</td></tr>
         <tr><td><code>showFirst({ key, items, n, noun, wrap })</code></td><td>A list over about six: the first five and "Show all".</td></tr>
         <tr><td><code>emptyCard(title, line, { mark, hue })</code></td><td>An empty state: what it is and what would fill it, green when empty is good.</td></tr>
+        <tr><td><code>waitsChip(w, { you })</code>, <code>waitsNext(w, { you })</code> (<code>public/waits-on.js</code>)</td><td>A wait, from the server's <code>WaitsOn</code> (<code>src/waits-on.ts</code>), in place of a bare "waiting": a chip saying who or what has to act and since when, and a next line with the one step and its card or page link (#2339). Amber when someone must act, accent when it's you ("Needs your go"), blue when it moves by itself, grey when it's on purpose, red only when something queued is blocked; the icon says who.</td></tr>
       </tbody>
     </table></div>
     <p class="doc-why">The rules: <code>.claude/rules/citadel-look.md</code> (loads with any file in <code>public/</code>). The styles: <code>settings.css</code>, "Citadel's look". The page to copy: <code>public/ci-host.js</code>. A review checks it with the rubric's First look lines, the UI screenshots critic.</p>

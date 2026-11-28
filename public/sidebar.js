@@ -722,7 +722,7 @@ export function threadRow(t, href = threadHref(t)) {
     // A held CI run (#1984) is the note, over a wait's or a release's line.
     // A go that reached it (#2339): the fact leads, and a note written before the go shows struck through as older.
     prep && !wait && !t.held_line
-      ? h('span', { class: 'note' }, waitsChip(prep.wait), t.note && t.note === prep.note ? [' ', h('span', { class: 'wo-stale' }, t.note), h('span', { class: 'wo-stale-tag' }, 'older note')] : t.note ? [' ', t.note] : '')
+      ? [h('span', { class: 'note wo-line' }, waitsChip(prep.wait)), t.note ? h('span', { class: 'note t' }, ...(t.note === prep.note ? [h('span', { class: 'wo-stale-tag' }, 'older note: '), h('span', { class: 'wo-stale' }, t.note)] : [t.note])) : '']
       : wait && !t.held_line
         ? h('span', { class: `note${quiet && !unread ? ' t' : ''}` }, st.server ? 'Server: ' : '', waitLine(wait), ' · ', waitClock(wait))
         : rel && !t.held_line

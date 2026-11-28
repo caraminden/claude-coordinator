@@ -620,7 +620,8 @@ function poolBlock(s, pool, redraw) {
       summary: [
         on ? toneChip('ok', 'On the pool') : toneChip('neutral', 'Standing runners'),
         park && !park.kept ? (park.error ? toneChip('warn', on ? 'Not parked' : 'Not back') : toneChip('violet', !on ? 'Putting back' : park.ready ? `${park.runners + park.waiting} parked` : 'Parking')) : null,
-        mine.length ? `${mine.length} in line · ${pool.total} in all` : `nothing in line · ${pool.total} in all`,
+        // A title: beside a park chip it cuts off at phone width.
+        ((t) => h('span', { title: t }, t))(`${mine.length || 'nothing'} in line · ${pool.total} in all`),
       ],
     },
     poolSwitch(s, pool, redraw),

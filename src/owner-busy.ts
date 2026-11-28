@@ -7,7 +7,10 @@
 //     its owner's signed-in session, asks Windows: public/machine-agent.mjs frontNow; the runner agent runs as SYSTEM in
 //     session 0, which can't see the person's screen), or its owner's own programs (the PC's CPU less its CI runners') used
 //     over half the CPU for 2 minutes, or its free memory is under what the next job there needs. It clears after 5 quiet
-//     minutes, so it doesn't flicker. "Run CI anyway" sets that spell aside until it clears.
+//     minutes, so it doesn't flicker. A busy spell doesn't stop CI (Cara, 2026-11-28, #2275: "cant we just load balance
+//     and run a few at a time while I am playing a game and continue to make progress?"): new jobs start only while the
+//     whole PC stays under BUSY.ciShare instead of the pool's usual share, so her own use, measured in the PC's reading,
+//     takes room and the rest still runs. Only short memory steps back. "Run CI anyway" sets that spell aside until it clears.
 // Every number here is #2264's starting value, not Cara's: tune them here and nowhere else.
 import { pacificClock, pacificDay, pacificDayStart, pacificStamp } from './pacific.ts';
 import type { Sample } from './ci-load.ts';
@@ -27,6 +30,8 @@ export const BUSY = {
   frontStaleMs: 2 * MIN,
   /** A runner agent's load sample older than this says nothing about now (it sends one every 30 seconds). */
   sampleStaleMs: 3 * MIN,
+  /** While busy, new CI jobs start only while the whole PC stays under this share of its threads: the rest is her headroom (the pool's usual share is 80%). */
+  ciShare: 0.7,
   /** "Until tomorrow" ends at this hour, Pacific, the next morning. */
   tomorrowHour: 8,
 } as const;
@@ -51,17 +56,20 @@ export interface BusyState {
   since: number;
   /** Its owner pressed "Run CI anyway" in this spell: jobs start there as if it weren't busy. */
   anyway: boolean;
+  /** The latest thing that made it busy was short memory: the one busy reason that starts nothing, since no share of the CPU helps it. */
+  memory: boolean;
 }
 
 const gb = (bytes: number) => Math.round((bytes / 1024 ** 3) * 10) / 10;
 
 /** Why a look makes the machine busy right now (before the 2-minute CPU rule and the quiet minutes), or null. */
-function trigger(look: BusyLook, owner: string, cpuHighSince: number | null): string | null {
-  if (look.front === 'game') return `${owner} is in a game`;
-  if (look.front === 'presenting') return `${owner} is presenting`;
-  if (look.front === 'fullscreen') return 'a full-screen app is running';
-  if (cpuHighSince !== null && look.now - cpuHighSince >= BUSY.cpuForMs) return `${owner}'s own programs are using ${Math.round(look.ownerCpu ?? 0)}% of the CPU`;
-  if (look.memFree !== null && look.memFree < look.memNeed) return `only ${gb(look.memFree)} GB of memory free, and the next job needs ${gb(look.memNeed)} GB`;
+function trigger(look: BusyLook, owner: string, cpuHighSince: number | null): { why: string; memory: boolean } | null {
+  const was = (why: string, memory = false) => ({ why, memory });
+  if (look.front === 'game') return was(`${owner} is in a game`);
+  if (look.front === 'presenting') return was(`${owner} is presenting`);
+  if (look.front === 'fullscreen') return was('a full-screen app is running');
+  if (cpuHighSince !== null && look.now - cpuHighSince >= BUSY.cpuForMs) return was(`${owner}'s own programs are using ${Math.round(look.ownerCpu ?? 0)}% of the CPU`);
+  if (look.memFree !== null && look.memFree < look.memNeed) return was(`only ${gb(look.memFree)} GB of memory free, and the next job needs ${gb(look.memNeed)} GB`, true);
   return null;
 }
 
@@ -74,10 +82,10 @@ export class BusyWatch {
   see(look: BusyLook, owner: string): BusyState | null {
     const high = look.ownerCpu !== null && look.ownerCpu > BUSY.ownerCpu;
     this.cpuHighSince = high ? (this.cpuHighSince ?? look.now) : null;
-    const why = trigger(look, owner, this.cpuHighSince);
-    if (why) {
+    const t = trigger(look, owner, this.cpuHighSince);
+    if (t) {
       this.quietSince = null;
-      this.spell = this.spell ? { ...this.spell, why } : { why, since: look.now, anyway: false };
+      this.spell = this.spell ? { ...this.spell, ...t } : { ...t, since: look.now, anyway: false };
     } else if (this.spell) {
       this.quietSince ??= look.now;
       if (look.now - this.quietSince >= BUSY.quietMs) this.spell = this.quietSince = null;
@@ -145,11 +153,16 @@ export interface OwnerUse {
   busy: BusyState | null;
 }
 
-/** Why the pool starts nothing new on a machine now, after `${name} `, or null: paused first, then stepping back unless "Run CI anyway". */
+/** Why the pool starts nothing new on a machine now, after `${name} `, or null: paused first, then stepping back for short memory unless "Run CI anyway". Any other busy spell only narrows the room: busyShare. */
 export function offWords(use: OwnerUse): string | null {
   if (use.pause) return `is paused ${use.pause.words}`;
-  if (use.busy && !use.busy.anyway) return `is stepping back: ${use.busy.why}`;
+  if (use.busy?.memory && !use.busy.anyway) return `is stepping back: ${use.busy.why}`;
   return null;
+}
+
+/** The share of the whole PC new CI jobs stay under while its owner is busy (BUSY.ciShare), or undefined: the pool's usual one. */
+export function busyShare(use: OwnerUse | null): number | undefined {
+  return use?.busy && !use.busy.anyway && !use.busy.memory ? BUSY.ciShare : undefined;
 }
 
 interface Settings {

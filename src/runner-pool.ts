@@ -358,12 +358,14 @@ export interface PoolPc extends Omit<PoolMachine, 'free'> {
   hosts: readonly string[];
   /** Its pause and its owner's busy spell (src/owner-busy.ts, P4), for its card; `off` already says what they mean for starts. */
   use?: OwnerUse | null;
-  /** The schemes it lends CI that are still on their standing runners, which Pause and stepping back don't hold. */
+  /** The schemes it lends CI that are still on their standing runners, which Pause and a busy spell don't hold. */
   standing?: readonly number[];
   /** Its CI runners' CPU at their agents' newest samples, standing runners' and the pool's (#2333); left out, none is measured. */
   cpu?: readonly RunnerCpu[];
   /** The whole PC's threads and how many its newest fresh sample used, everything on it counted (#2333); null: no fresh sample, so nothing starts there; left out: not measured. */
   pc?: PcUse | null;
+  /** The share of the PC new jobs stay under while its owner is busy (src/owner-busy.ts busyShare); left out: POOL.pcShare. */
+  share?: number;
 }
 
 /** A whole PC's CPU at its agent's newest sample: Windows's host counters with its VMs, or a plain Linux PC's (src/ci-load.ts pcThreads). */
@@ -710,14 +712,14 @@ export class RunnerPool {
           const used = Math.max(b, measured ?? 0);
           // The whole PC too: Windows can't see a runner's child processes (its runners read about 0 while Peek's builds
           // filled the PC), and the owner's own programs and VMs take room CI's books know nothing of.
-          const pc = m.pc ? { ...m.pc, used: Math.round(m.pc.used) + u, most: Math.floor(m.pc.threads * POOL.pcShare) } : null;
+          const pc = m.pc ? { ...m.pc, used: Math.round(m.pc.used) + u, most: Math.floor(m.pc.threads * (m.share ?? POOL.pcShare)) } : null;
           return [m.id, { booked: b, measured, used, pc, free: Math.max(0, Math.min(m.limit - used, pc ? pc.most - pc.used : Infinity)) }];
         }),
       );
     };
     const used = usedNow();
     // A machine whose agent has sent no fresh sample (Citadel just restarted, or the agent stopped) starts nothing until one comes: it can't tell a quiet PC from a full one.
-    const machines = pcs.map(({ hosts: _, cpu: __, pc, ...m }) => ({ ...m, off: m.off ?? (pc === null ? 'has sent no fresh load reading (its runner agent sends one every 30 seconds)' : null), free: used.get(m.id)?.free ?? m.limit, ...(used.get(m.id)?.pc ? { most: used.get(m.id)!.pc!.most } : {}) }));
+    const machines = pcs.map(({ hosts: _, cpu: __, share: ___, pc, ...m }) => ({ ...m, off: m.off ?? (pc === null ? 'has sent no fresh load reading (its runner agent sends one every 30 seconds)' : null), free: used.get(m.id)?.free ?? m.limit, ...(used.get(m.id)?.pc ? { most: used.get(m.id)!.pc!.most } : {}) }));
     const placed = place({ jobs: waiting.filter((j) => !covered.has(`${j.repo}#${j.id}`)), machines, now, lastStart: this.lastStart, warm: this.warm });
     const nameOf = (id: number | null) => (id === null ? null : (machines.find((m) => m.id === id)?.name ?? `machine ${id}`));
     const labelsOf = (repo: string, id: number) => sight.jobs.find((j) => j.repo === repo && j.id === id)?.labels ?? [];

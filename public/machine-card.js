@@ -336,7 +336,7 @@ function changeUse(c, redraw, path, body, next, label) {
     apply: () => {
       c.use = next(c.use ?? { pause: null, busy: null });
       // The chip and the line say it at once; the server's own words come with its answer.
-      c.off = c.off === 'is offline' ? c.off : c.use.pause ? `is paused ${c.use.pause.words}` : c.use.busy && !c.use.busy.anyway ? `is stepping back: ${c.use.busy.why}` : null;
+      c.off = c.off === 'is offline' ? c.off : c.use.pause ? `is paused ${c.use.pause.words}` : c.use.busy?.memory && !c.use.busy.anyway ? `is stepping back: ${c.use.busy.why}` : null;
       redraw();
     },
     send: () =>
@@ -360,7 +360,8 @@ const PAUSES = /** @type {const} */ ([
 
 /**
  * Pause, Resume and stepping back (Build 11 P4, spec section 6): paused, no new CI job starts here and running ones finish;
- * while its owner is in a game or works it hard, the pool steps back and says why, with "Run CI anyway" for that spell.
+ * while its owner is in a game or works it hard, the pool leaves them room (fewer new jobs, #2333) and says why, steps back
+ * only on short memory, and "Run CI anyway" gives back the usual room for that spell.
  * @param {CiPoolMachine} c @param {Redraw} redraw
  */
 function ciUsePart(c, redraw) {
@@ -394,7 +395,13 @@ function ciUsePart(c, redraw) {
     pause
       ? [h('span', {}, h('b', {}, `Paused ${pause.words}`), h('span', { class: 'muted' }, ` by ${pause.by}: no new CI job starts here; running ones finish.`)), btn('Resume', resume)]
       : busy && !busy.anyway
-        ? [h('span', {}, h('b', {}, `Stepping back: ${busy.why}.`), h('span', { class: 'muted' }, " No new CI job starts here until it's quiet again; running ones finish.")), h('span', { class: 'mcard-ci-acts' }, btn('Run CI anyway', anyway, 'Start CI jobs here again until this clears'), btn('Pause', pick))]
+        ? busy.memory
+          ? [h('span', {}, h('b', {}, `Stepping back: ${busy.why}.`), h('span', { class: 'muted' }, " No new CI job starts here until it's quiet again; running ones finish.")), h('span', { class: 'mcard-ci-acts' }, btn('Run CI anyway', anyway, 'Start CI jobs here again until this clears'), btn('Pause', pick))]
+          : // A busy spell narrows CI's room rather than stopping it (Cara, 2026-11-28, #2275: "run a few at a time while I am playing a game").
+            [
+              h('span', {}, h('b', {}, `Leaving you room: ${busy.why}.`), h('span', { class: 'muted' }, c.pc ? ` New CI jobs start only while the whole PC stays under ${c.pc.most} of its ${c.pc.threads} threads; running ones finish.` : ' Fewer new CI jobs start here; running ones finish.')),
+              h('span', { class: 'mcard-ci-acts' }, btn('Run CI anyway', anyway, 'Use the usual room until this clears'), btn('Pause', pick)),
+            ]
         : [busy ? h('span', { class: 'muted' }, `Running CI anyway while ${busy.why}.`) : null, h('span', { class: 'spacer' }), btn('Pause', pick, 'Start no new CI jobs here for a while')],
     held,
   );

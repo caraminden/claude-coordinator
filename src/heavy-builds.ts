@@ -143,6 +143,8 @@ export interface BuildPc {
   off: string | null;
   /** The whole PC's CPU (src/ci-load.ts pcThreads); null: no fresh reading, so nothing starts; left out: no runner agent there to measure it, so the balancer's room stands. */
   use?: PcUse | null;
+  /** The share of the PC new jobs stay under: busyShare's while its owner is busy; left out, POOL.pcShare. */
+  share?: number;
   /** Threads of the builds started there too lately for a reading to show them (POOL.unseenMs). */
   unseen: number;
 }
@@ -157,7 +159,7 @@ export interface BuildPc {
 export function buildRoom(balancer: Pick<MachineBalancer, 'ask' | 'holding'>, machineId: number, job: { key: string; label: string; size: number; first?: boolean }, cap: number | null, pc?: BuildPc): 'start' | 'late' | 'wait' {
   if (pc) {
     if (pc.off !== null || pc.use === null) return 'wait';
-    const most = pc.use ? Math.floor(pc.use.threads * POOL.pcShare) : null;
+    const most = pc.use ? Math.floor(pc.use.threads * (pc.share ?? POOL.pcShare)) : null;
     if (pc.use && most !== null && Math.round(pc.use.used) + pc.unseen + Math.min(job.size, most) > most) return 'wait';
   }
   const held = cap === null || !job.key.startsWith('build:') ? 0 : balancer.holding(machineId, 'build:');

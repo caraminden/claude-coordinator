@@ -398,7 +398,11 @@ test("a build waits for the whole PC's room as the runner pool's jobs do: its ow
   assert.equal(buildRoom(balancer, 1, job(4, 4), null, pc(20, { unseen: 4 })), 'wait', 'a build just started counts until a reading shows it');
   assert.equal(buildRoom(balancer, 1, job(5, 14), null, pc(0, { use: { threads: 16, used: 0 } })), 'start', 'bigger than 80% of a 16-thread PC: it counts as 12, so a quiet PC takes it');
   balancer.done('build:5');
-  assert.equal(buildRoom(balancer, 1, job(6), null, pc(0, { off: 'is stepping back: Cara is in a game' })), 'wait');
+  assert.equal(buildRoom(balancer, 1, job(6), null, pc(0, { off: 'is paused until resumed' })), 'wait');
+  // Busy (a game): the busy share, 70% of 32 is 22, so 15 in use leaves room for a 4-thread build and not an 8-thread one (the usual 25 would take both).
+  assert.equal(buildRoom(balancer, 1, job(10, 8), null, pc(15, { share: 0.7 })), 'wait');
+  assert.equal(buildRoom(balancer, 1, job(11, 4), null, pc(15, { share: 0.7 })), 'start');
+  balancer.done('build:11');
   assert.equal(buildRoom(balancer, 1, job(7), null, pc(0, { use: null })), 'wait', 'no fresh reading: it cannot tell quiet from full');
   // A Builds-only machine with no runner agent sends no readings: the balancer's room stands, and only a pause holds it.
   assert.equal(buildRoom(balancer, 1, job(8), null, { off: null, unseen: 0 }), 'start', 'no runner agent: not measured, not held');

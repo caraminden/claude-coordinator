@@ -178,6 +178,7 @@ import { RunnerPool, learnedSize, machineOfRunner, percentile, runnerCpuOf, type
 import { Store } from '../src/db.ts';
 import { CiLoad } from '../src/ci-load.ts';
 import { readFileSync } from 'node:fs';
+import { BusyWatch, busyShare, offWords } from '../src/owner-busy.ts';
 
 /** A fake GitHub that answers 304 to a path asked again with the ETag it gave, and counts the calls GitHub would count. */
 function github(pages: Record<string, unknown>) {
@@ -1106,4 +1107,43 @@ test("the pool's jobs too new for a load reading count in the Builds lane's room
   w.tick(POOL.unseenMs);
   w.pool.pass(w.sight([w.j(w.toc, 11, { status: 'in_progress', runner: 'pool-m1-l1-j11' }), w.j(w.toc, 12, { status: 'in_progress', runner: 'pool-m1-l2-j12' })]));
   assert.equal(w.pool.unseenOn(1, w.now()), 0, "past POOL.unseenMs the PC's reading has them");
+});
+
+test('Done line (#2275, Cara: "run a few at a time while I am playing a game"): while a windowed game keeps her busy, the pool runs fewer CI jobs, not zero and not all', () => {
+  const { db, desk, fresh } = replayWorld();
+  const load = fresh();
+  const lint = (n: number): PoolRow => ({ repo: 'caraminden/theory-of-crafting', job_id: 910 + n, run_id: 910 + n, project_id: TOC, name: 'lint', labels: '[]', size: 4, ship: 0, first_seen: 0, placed_machine: null, placed_at: null, runner: null, ran_on: null, started_at: null, ended_at: n, cores: 1.6 });
+  const w = poolWorld({ limit: 32, store: books([1, 2, 3].map(lint)) });
+  // Rebuilt: a windowed game (no full-screen signal) at 55% of 32 threads, over owner-busy's half-the-CPU line; each
+  // running lint adds its 1.6 threads (5%). The pool's passes feed the owner's busy watch, as server.ts does.
+  const watch = new BusyWatch();
+  const jobs = () =>
+    [1, 2, 3, 4, 5].map((id) => {
+      const x = w.j(w.toc, id, { name: 'lint' });
+      const s = w.starts.find((y) => y.job === id);
+      return s ? { ...x, status: 'in_progress' as const, runner: `pool-m1-l${s.slot}-j${id}` } : x;
+    });
+  let busy = null;
+  // She has been playing for 2 minutes before ToC's lints queue: the busy spell has begun.
+  for (let n = 0; n < 13; n++) {
+    const pct = 55 + 5 * w.starts.length;
+    load.add(desk, { host: 'DESKTOP-G248IJ8', os: 'windows', cores: 32, cpu: pct, mem_total: 192 * 1024 * MiB, mem_free: 100 * 1024 * MiB, hv: { total: pct, vms: {} }, runners: [] }, w.now());
+    busy = watch.see({ now: w.now(), front: null, ownerCpu: pct, memFree: 100 * 1024 ** 3, memNeed: 4 * 1024 ** 3 }, 'Cara');
+    w.desk.pc = load.pcThreads(desk, w.now(), POOL.pcWindowMs, true);
+    // As server.ts's machines(): her use gives the machine its off words and its share.
+    w.desk.off = offWords({ pause: null, busy });
+    w.desk.share = busyShare({ pause: null, busy });
+    if (n >= 5) w.pool.pass(w.sight(jobs()));
+    w.tick(30_000);
+  }
+  assert.match(busy?.why ?? '', /^Cara's own programs are using \d+% of the CPU$/, 'the windowed game made her busy by its CPU alone');
+  assert.equal(w.desk.share, 0.7);
+  // 70% of 32 is 22: the game's 18 leaves room for two 2-thread lints, and their own load then fills it.
+  assert.deepEqual(
+    w.starts.map((s) => s.job),
+    [1, 2],
+    'two of the five lints: not zero, not all',
+  );
+  load.stop();
+  db.db.close();
 });

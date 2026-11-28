@@ -105,7 +105,7 @@ import { HeavyPlacer } from './src/heavy-place.ts';
 import { type PcUse, type PoolPc, RunnerPool } from './src/runner-pool.ts';
 import { poolOn } from './src/runner-pool.ts';
 import { POOL as RUNNER_POOL } from './src/runner-pool.ts';
-import { BUSY, OwnerBusy, offWords } from './src/owner-busy.ts';
+import { BUSY, busyShare, OwnerBusy, offWords } from './src/owner-busy.ts';
 import { actionsMinutes, FALLBACK, Fallbacks, type Gh, PERIGEE_HEAVY, perigeeRunner, restartOnGithub } from './src/runner-fallback.ts';
 import { readPressure } from './src/host-load.ts';
 import { ghSend } from './src/gh-api.ts';
@@ -2411,7 +2411,8 @@ function buildPc(id: number, size: number): BuildPc {
   // Only a runner agent sends the PC's readings: a Builds-only machine without one keeps the balancer's room.
   const windows = !!machines.runnerHost(id, 'windows');
   // The pool's just-started jobs count too, as builds count in the pool's room: each lane's new starts are unseen by the other's reading.
-  return { off: offWords(ciOn ? ownerBusy.use(id) : ownerBusy.look(id, size * BUSY.memPerThreadGb)), ...(windows || machines.runnerHost(id, 'linux') ? { use: ciLoad.pcThreads(id, now, RUNNER_POOL.pcWindowMs, windows) } : {}), unseen: buildsUnseen(id, now) + runnerPool.unseenOn(id, now) };
+  const use = ciOn ? ownerBusy.use(id) : ownerBusy.look(id, size * BUSY.memPerThreadGb);
+  return { off: offWords(use), ...(busyShare(use) ? { share: busyShare(use) } : {}), ...(windows || machines.runnerHost(id, 'linux') ? { use: ciLoad.pcThreads(id, now, RUNNER_POOL.pcWindowMs, windows) } : {}), unseen: buildsUnseen(id, now) + runnerPool.unseenOn(id, now) };
 }
 const ownerBusy = new OwnerBusy({
   store,
@@ -2539,7 +2540,7 @@ const runnerPool = new RunnerPool({
           cap: Math.min(ci.caps.threads ?? threads, threads),
           off: os.length ? null : 'is offline',
           // Paused or stepping back (P4): the pool's reason for starting nothing here.
-          ...(os.length && use ? { off: offWords(use) } : {}),
+          ...(os.length && use ? { off: offWords(use), ...(busyShare(use) ? { share: busyShare(use) } : {}) } : {}),
           hosts: os.map((o) => machines.runnerHost(m.id, o) ?? ''),
           use,
           standing,

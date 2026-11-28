@@ -1,7 +1,7 @@
-// Build 11 P4: a machine's owner pauses CI on it, and the pool starts nothing new there while they're busy (src/owner-busy.ts).
+// Build 11 P4: a machine's owner pauses CI on it, and the pool leaves them room while they're busy (src/owner-busy.ts).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { BUSY, BusyWatch, OwnerBusy, offWords, ownerCpu, pauseEnd, pauseWords, type BusyLook } from '../src/owner-busy.ts';
+import { BUSY, BusyWatch, busyShare, OwnerBusy, offWords, ownerCpu, pauseEnd, pauseWords, type BusyLook } from '../src/owner-busy.ts';
 import type { Sample } from '../src/ci-load.ts';
 import { place } from '../src/runner-pool.ts';
 
@@ -87,13 +87,25 @@ test('a pause ends in an hour, at 8 AM Pacific the next morning (across a DST ch
   assert.equal(pauseWords({ until: null }, T0), 'until resumed');
 });
 
+test('a busy spell narrows CI\'s room rather than stopping it; only short memory, or a pause, starts nothing (#2333: Cara, "run a few at a time while I am playing a game")', () => {
+  const game = { pause: null, busy: new BusyWatch().see(quiet(T0, { front: 'game' }), 'Cara') };
+  assert.equal(offWords(game), null, 'a game is no reason to start nothing');
+  assert.equal(busyShare(game), BUSY.ciShare, 'new jobs keep the whole PC under the busy share instead');
+  const cpu = { pause: null, busy: run(new BusyWatch(), T0, T0 + BUSY.cpuForMs, { ownerCpu: 80 }) };
+  assert.equal(offWords(cpu), null);
+  assert.equal(busyShare(cpu), BUSY.ciShare, 'her own programs: the same');
+  assert.equal(busyShare({ pause: null, busy: game.busy && { ...game.busy, anyway: true } }), undefined, '"Run CI anyway": the usual room');
+  assert.equal(busyShare({ pause: null, busy: null }), undefined);
+});
+
 test("a waiting job's reason names the machine and why it holds back, and nothing starts there", () => {
-  const off = offWords({ pause: null, busy: new BusyWatch().see(quiet(T0, { front: 'game' }), 'Cara') });
+  const off = offWords({ pause: null, busy: new BusyWatch().see(quiet(T0, { memFree: 3 * GB, memNeed: 8 * GB }), 'Cara') });
   const job = { repo: 'r/5', id: 1, run: 1, name: 'tests', ship: false, first: false, since: T0, needs: { os: 'windows' as const, session: false, size: 4 } };
   const pc = { id: 1, name: 'cara-desktop', priority: null, os: ['windows' as const], session: true, schemes: [5], limit: 16, free: 16, off };
   const [p] = place({ jobs: [{ ...job, scheme: 5 }], machines: [pc], now: T0, lastStart: new Map(), warm: new Map() });
   assert.equal(p.machine, null);
-  assert.equal(p.why, 'cara-desktop is stepping back: Cara is in a game');
+  assert.equal(p.why, 'cara-desktop is stepping back: only 3 GB of memory free, and the next job needs 8 GB');
+  assert.equal(busyShare({ pause: null, busy: new BusyWatch().see(quiet(T0, { memFree: 3 * GB, memNeed: 8 * GB }), 'Cara') }), undefined, 'short memory starts nothing, so no share');
 });
 
 /** An OwnerBusy on a fake clock and settings, with one machine's newest sample. */
@@ -127,7 +139,8 @@ test('a pause holds new jobs back until it ends, and names when', () => {
 test("a look reads the machine agent's front and the runner agent's sample, and forgets stale ones", () => {
   const w = world();
   w.busy.front(7, 'game');
-  assert.equal(offWords(w.busy.look(7, 4)), 'is stepping back: Cara is in a game');
+  assert.equal(w.busy.look(7, 4).busy?.why, 'Cara is in a game');
+  assert.equal(offWords(w.busy.use(7)), null, 'busy, so it leaves her room, but not stepping back');
   // The machine agent went quiet: its word is stale after BUSY.frontStaleMs, then 5 quiet minutes clear it.
   w.tick(BUSY.frontStaleMs);
   w.busy.look(7, 4);

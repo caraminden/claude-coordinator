@@ -73,7 +73,7 @@ test("Citadel's manifest and the agent's: one version for the same file, and eve
   }
   // --install writes that service with --supervise in it.
   assert.match(readFileSync(join(repo, 'public', AGENT), 'utf8'), /installService\(installName \|\| joinedName, \[process\.execPath, agent, '--supervise', \.\.\.args\]\)/);
-  assert.ok(AGENT_VERSION >= 7, 'the first version that updates itself');
+  assert.ok(AGENT_VERSION >= 8, 'the first version that updates itself (#2336 took 7, which does not)');
 });
 
 test('the agent refuses a manifest naming any file but its own, or with a hash or version that is wrong', () => {

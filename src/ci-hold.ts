@@ -23,7 +23,7 @@
 // while a ship's red tests run again alone (one already running goes on).
 // Only what shares the desktop with ships (#2256, ADR 0044): since #2209 ships test on GitHub's runners, so the ship line holds
 // nothing while they do (the repo variable CI_RUNNER isn't `desktop`); a ship's run that fell back to the desktop holds as
-// before. A tests.yml run on GitHub's runners (a ship's, or one dispatched with where=github) is left alone and counts for
+// before. A tests.yml run on GitHub's runners (a ship's, or one dispatched with where=github, or auto on a public repo: #2331) is left alone and counts for
 // nothing here, told from its jobs as land.sh does: a `test` job not skipped is the desktop's, a `times` or shard job GitHub's.
 // Left out: desktop.yml (a release build), other schemes' push-started builds, which the runner agents squeeze (src/ci-ships.ts).
 // A job asks before it starts (POST /api/ci-hold; citadel-heavy reads hold.json). Fails open: a job that can't ask, or a

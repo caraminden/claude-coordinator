@@ -1474,7 +1474,7 @@ export function refuseStart(msg, block) {
  * null; `podman` and `nvidiaSmi` are commands as lists (tests hand it fakes). Reports go to the app as they happen.
  */
 export class JobRunner {
-  constructor({ block, appUrl, token, log = () => {}, podman = null, nvidiaSmi = ['nvidia-smi'], tickMs = 10_000, graceS = 60, smiTimeoutMs = 30_000 }) {
+  constructor({ block, appUrl, token, log = () => {}, podman = /** @type {string[] | null} */ (null), nvidiaSmi = ['nvidia-smi'], tickMs = 10_000, graceS = 60, smiTimeoutMs = 30_000 }) {
     Object.assign(this, { appUrl, token, log, nvidiaSmi, tickMs, graceS, smiTimeoutMs });
     this.ownPodman = podman;
     this.jobs = new Map();

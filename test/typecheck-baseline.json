@@ -129,7 +129,7 @@
   "test/live-facts.test.ts": [0, 1],
   "test/loop-guard.test.ts": [0, 3],
   "test/machine-accounts.test.ts": [0, 2],
-  "test/machine-agent-jobs.test.ts": [5, 14],
+  "test/machine-agent-jobs.test.ts": [2, 14],
   "test/machine-balancer.test.ts": [0, 1],
   "test/machine-mcp.test.ts": [0, 1],
   "test/machine-relay.test.ts": [0, 1],

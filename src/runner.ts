@@ -19,7 +19,7 @@ import { Approvals, lines, type Go } from './approvals.ts';
 import type { TurnGithub } from './github-link.ts';
 import type { Ship } from './branch.ts';
 import type { Wait } from './waits.ts';
-import { preparing, shipPrepKey, type ShipPrep } from './waits-on.ts';
+import { shipPrepKey, shipPrepRow } from './waits-on.ts';
 import { releaseEmulatorLease } from './emulator-lease.ts';
 import { track } from './settled.ts';
 import { claudeConfigDir, lastEffortLater, mergeTaskmasterMemory, projectSlug, restoreAhead, restoreSession, saveSession, storedPaths, transcriptPath, validSessionId } from './sessions.ts';
@@ -1183,7 +1183,7 @@ export class Runner {
       const ids = tickets.map((t) => t.id);
       const properties = this.store.props.forTargets('minion', ids);
       const open = tickets.filter((t) => t.status !== 'closed');
-      this.store.warmSettings(tickets.flatMap((t) => [queueKey(t.id), previewKey(t.id), contextKey(t.id), windowKey(t.id), freshKey(t.id), sleepKey(t.id), budgetKey(t.id), startHoldKey(t.id)]));
+      this.store.warmSettings(tickets.flatMap((t) => [queueKey(t.id), previewKey(t.id), contextKey(t.id), windowKey(t.id), freshKey(t.id), sleepKey(t.id), budgetKey(t.id), startHoldKey(t.id), shipPrepKey(t.id)]));
       this.store.warmTurnTotals(ids);
       this.store.warmTouches(open);
       this.store.warmEvents(open.flatMap((t) => this.queue.heldMail(t.id).flatMap((m) => m.id ?? [])));
@@ -1254,8 +1254,7 @@ export class Runner {
       outbox_waits: closed ? [] : this.outboxWaits(ticket),
       ship: this.ship(ticket.id),
       wait: closed ? null : this.wait(ticket.id),
-      // A Ship It handed to it (#2339): the wait its row shows while it prepares the ship, and its note as it stood at the go.
-      ship_prep: closed ? null : this.shipPrep(ticket),
+      ship_prep: closed ? null : shipPrepRow(this.store, ticket), // a Ship It handed to it (#2339)
       // The server working for it while its own turn has ended (#727): the list and chat show it as working.
       server_work: closed ? null : this.serverWork(ticket.id),
       // Its own CI run is held off the desktop (#1984): the list shows this in place of its note.
@@ -1266,12 +1265,6 @@ export class Runner {
       // The running turn's compactions so far, beside the meter (#1920).
       compactions: this.turns.has(ticket.id) ? this.compactWatch.of(ticket.id) : null,
     };
-  }
-
-  /** A Ship It handed to it (#2339), as its row's wait, with the note it had then; null with none. */
-  private shipPrep(ticket: Ticket) {
-    const prep = this.store.getSetting<ShipPrep>(shipPrepKey(ticket.id));
-    return prep ? { wait: preparing(ticket.number != null ? `#${ticket.number}` : 'It', prep), note: prep.note ?? null } : null;
   }
 
   /** Each view's live() on the main thread, for the readers' copy (src/reader-live.ts). */
@@ -3798,8 +3791,6 @@ export class Runner {
     const endedTicket = this.store.getTicket(ticketId);
     const lease = endedTicket ? releaseEmulatorLease(join(this.dataDir, 'projects', '.heavy'), this.heavyEnv(endedTicket, endedTicket.person_id).CITADEL_HEAVY_WHO!) : null;
     this.compactWatch.ended(ticketId);
-    // A Ship It's "preparing the ship" (#2339) ends with a turn that didn't hand off, unless a message waits for the next one (the go itself, sent mid-turn).
-    if (!asks) this.store.deleteSetting(shipPrepKey(ticketId));
     this.onTurnEnd(ticketId);
     // Re-read the ticket: the turn may have given it its first (or a new) session id.
     const after = this.store.getTicket(ticketId);

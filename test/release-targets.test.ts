@@ -12,7 +12,8 @@ import type { Want } from '../src/ci-mirror.ts';
 import { NO_FILE, type DesktopIndex } from '../src/desktop-feed.ts';
 import { LastGreen, type Pin } from '../src/last-green.ts';
 import { Rollback } from '../src/rollback.ts';
-import { ApkReader, buildWait, shipsOnTarget, ROLLBACK_BRANCH, CiPackageReader, ContraptionReader, FileReader, gradleVersion, landProgress, landQueue, LandsInFlight, schemeLine, placeRank, lengths, MainReader, PrsInFlight, TestCopyReader, type Actions, type Artifact } from '../src/release-readers.ts';
+import { PrsInFlight } from '../src/release-prs.ts';
+import { ApkReader, buildWait, shipsOnTarget, ROLLBACK_BRANCH, CiPackageReader, ContraptionReader, FileReader, gradleVersion, landProgress, landQueue, LandsInFlight, schemeLine, placeRank, lengths, MainReader, TestCopyReader, type Actions, type Artifact } from '../src/release-readers.ts';
 import { BEHIND_OLD, CITADEL_TARGET, landedIn, named, OLD_LAND, Releases, type TargetView } from '../src/releases.ts';
 import { buildOf, copySources, detect, jobName, pushPaths, shipsOn, shipsTo, TargetFinder, workdirOf, zipNames, type BuildFile, type Found, type SchemeFacts } from '../src/release-targets.ts';
 import { git, gitAt } from './git.ts';
@@ -907,12 +908,14 @@ test('the CI package reader: a run waiting for a runner waits, with no estimate'
   const p = store.createProject('Peek Auras', 'https://github.com/o/r');
   const t: Found = { id: 'ci:windows:release', projectId: p.id, name: 'Windows', kind: 'ci', link: null, branch: 'main', workflow: '.github/workflows/windows.yml', job: 'release' };
   const now = Date.now();
-  const { actions } = fakeActions([run(2, 'queued', null, now - 60_000)], { 2: [] });
+  const { actions } = fakeActions([run(2, 'queued', null, now - 60_000)], { 2: [job(2, 'release', 'queued', null, null, null)] });
   const reader = new CiPackageReader({ store, finder: finderOf([t]), actions, now: () => now });
   await reader.refresh();
   const [v] = reader.read();
   assert.equal(v.current, null);
   assert.deepEqual([v.next?.stage, v.next?.waitingOn, v.next?.eta], ['ci', 'waiting for a CI runner', null]);
+  // The chip's wait (#2339): a runner's, which nobody needs to act on, with the job by name and the CI page.
+  assert.deepEqual(v.next?.waitsOn, { on: 'runner', who: null, since: now - 60_000, chip: 'Waits for a runner', why: 'waiting for a CI runner', next: 'Nothing to do: release starts by itself when one frees', page: { label: 'CI page', href: `#/p/${p.id}/ci` } });
 });
 
 test('the CI package reader: pending (held behind the run before it), waiting (a gate) and queued (no runner) read differently (#2328)', async () => {
@@ -1777,7 +1780,9 @@ test("a CI job's runs are read again early only when main's new head is in its p
 
 test('landProgress: in line for the lock with its place, then landing', () => {
   const line = landProgress('…\nqueue: 2nd in line for the land lock, about 9 min (ahead: ticket/441-x, checked 10:02)\n', 5);
-  assert.deepEqual(line, { stage: 'land', since: 5, usual: null, waitingOn: 'in line to ship (2nd)', text: 'in line to ship (2nd)', brief: '2nd' });
+  // A wait that moves by itself (#2339): blue, nothing to do.
+  const waitsOn = { on: 'self', who: null, since: 5, chip: 'In the ship line · 2nd', why: 'in line to ship (2nd)', next: 'Nothing to do: it ships in its turn' };
+  assert.deepEqual(line, { stage: 'land', since: 5, usual: null, waitingOn: 'in line to ship (2nd)', waitsOn, text: 'in line to ship (2nd)', brief: '2nd' });
   const told = landProgress('queue: 2nd in line for the land lock, about 9 min\nqueue: the wait has no time limit: run this in the background\n', 5);
   assert.equal(told.brief, '2nd', 'a line about the wait is no place: still in line');
   const got = landProgress('queue: 2nd in line for the land lock, about 9 min\nqueue: got the land lock\n', 5);

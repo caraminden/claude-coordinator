@@ -8,6 +8,8 @@ import { keptCards } from '../src/card-wait.ts';
 import { armedKey } from '../src/db-keys.ts';
 import { buildOwnerKey, Store } from '../src/db.ts';
 import { queueKey } from '../src/minion-queue.ts';
+import { PrsInFlight } from '../src/release-prs.ts';
+import { shipPrepKey, type ShipPrep } from '../src/waits-on.ts';
 import { git, makeRepo } from './git.ts';
 import { addReview, agentToken, bootServer, PASSWORD, releaseFake, SECRET, type Booted, stopProcs, tempRoot, until } from './helpers.ts';
 
@@ -158,6 +160,26 @@ test('two answers at once, one with a picture: one counts, the other is refused'
   const both = await Promise.all([m.press(card, {}, { images: [{ mediaType: 'image/png', data: PNG }] }), m.press(card)]);
   assert.deepEqual(both.map((x) => x.status).sort(), [202, 409], JSON.stringify(both.map((x) => x.data)));
   assert.equal(m.texts().filter((x) => x.startsWith('My answers to your question card')).length, 1);
+});
+
+test('a Ship It left to the minion shows it preparing the ship, on its row and its release, until it hands off (#2339)', async () => {
+  const m = await minion({ handOff: null });
+  store.updateTicket(m.id, { note: 'waiting for a fresh go from Alex' });
+  await fellBack(m, await m.card(), /the card had no hand-off prepared/);
+  const prep = store.getSetting<ShipPrep>(shipPrepKey(m.id));
+  assert.deepEqual([prep?.by, prep?.note], ['Cara', 'waiting for a fresh go from Alex'], 'who gave the go, and the note it had then');
+  const n = m.state().number;
+  type Row = { id: number; ship_prep: { wait: { on: string; chip: string; next: string }; note: string | null } | null };
+  const row = ((await srv.call(`/api/projects/${projectId}`)).data.tickets as Row[]).find((x) => x.id === m.id)!;
+  assert.deepEqual([row.ship_prep?.wait.on, row.ship_prep?.wait.chip, row.ship_prep?.wait.next, row.ship_prep?.note], ['minion', `#${n} is preparing the ship`, 'Go received from Cara · rebasing and re-testing, then it ships by itself', 'waiting for a fresh go from Alex']);
+  // Its release: the open PR that waited on the go now says the minion prepares the ship, from the fact and not its note.
+  const pr = { number: 265, url: '', state: 'OPEN' as const, headSha: 'x', closedAt: null, closedBy: null, checks: [{ name: 'test', status: 'passed' as const, url: null }], remarks: [] };
+  const change = () => new PrsInFlight({ store, pr: (id) => (id === m.id ? pr : null) }).changes(projectId).find((c) => c.ticketId === m.id);
+  assert.deepEqual([change()?.stage, change()?.waitsOn?.on, change()?.waitsOn?.chip, change()?.waitsOn?.page?.href], ['merge', 'minion', `#${n} is preparing the ship`, `#/p/${projectId}/t/${n}`]);
+  // A hand-off ends it: from there the ship line says where it is.
+  const handed = await srv.as({ token: agentToken(srv.data, m.id) })(`/api/tickets/${m.id}/land/handoff`, { ...HAND_OFF, go: 'Cara, 3:05 PM PST' });
+  assert.ok(handed.status < 300, JSON.stringify(handed.data));
+  await until('the fact cleared', () => !store.getSetting(shipPrepKey(m.id)));
 });
 
 test('what rules the server out sends the answer to the minion with why', async () => {

@@ -206,7 +206,8 @@ import { StallWatch, refusalKind } from './src/stall-signals.ts';
 import { apkDeployer, publisher } from './src/apk-deploy.ts';
 import { ApkBuilds } from './src/apk-build.ts';
 import { ApkMachine } from './src/apk-machine.ts';
-import { ApkReader, CiPackageReader, ContraptionReader, FileReader, LandsInFlight, landQueue, MainReader, PrsInFlight, TestCopyReader } from './src/release-readers.ts';
+import { ApkReader, CiPackageReader, ContraptionReader, FileReader, LandsInFlight, landQueue, MainReader, TestCopyReader } from './src/release-readers.ts';
+import { PrsInFlight } from './src/release-prs.ts';
 import type { PrSnapshot } from './src/github.ts';
 import { TargetFinder } from './src/release-targets.ts';
 import { CiRuns } from './src/ci-wait.ts';
@@ -2826,6 +2827,8 @@ if (!BOOT_CHECK && !PREVIEW && !services.opts.off) appShots.start();
 // Members already in schemes get their invites, and leavers' are withdrawn (#310); it settles, so later boots only retry what failed.
 if (!BOOT_CHECK) void safely('repo access sweep', () => repoAccess.sweep());
 runner.onTurnEnd = (ticketId) => {
+  // A Ship It's "preparing the ship" (#2339) ends with a turn that didn't hand off, unless a message waits for the next one (the go itself, sent mid-turn).
+  if (!runner.queue.msgs(ticketId).some((m) => !m.fyi)) store.deleteSetting(shipPrepKey(ticketId));
   github.poke(ticketId);
   fillFor(app, ticketId); // a member's turn may have sealed it or shipped it (#2091)
 };

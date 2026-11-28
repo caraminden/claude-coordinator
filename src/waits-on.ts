@@ -94,6 +94,12 @@ export interface ShipPrep {
 /** Where the fact is kept: a setting per minion, cleared when it hands off, ships, or its turn ends without a hand-off. */
 export const shipPrepKey = (ticketId: number) => `ship-prep:${ticketId}`;
 
+/** A minion row's ship_prep (#2339): the wait it shows while it prepares the ship, and its note as it stood at the go; null with none. */
+export function shipPrepRow(store: Store, ticket: Ticket): { wait: WaitsOn; note: string | null } | null {
+  const prep = store.getSetting<ShipPrep>(shipPrepKey(ticket.id));
+  return prep ? { wait: preparing(ticket.number != null ? `#${ticket.number}` : 'It', prep), note: prep.note ?? null } : null;
+}
+
 /** "#928 is preparing the ship" as a wait: a minion's, moving by itself. `href` opens its chat. */
 export function preparing(minion: string, prep: ShipPrep, href?: string): WaitsOn {
   return {

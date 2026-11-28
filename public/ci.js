@@ -306,7 +306,7 @@ function runningBlock(s, now, ui) {
       word,
       el: hueRow(
         { hue: { offline: 'danger', asleep: 'muted', busy: 'running', idle: 'done' }[word], lead: word, meta: since(j) },
-        h('strong', { title: `${r.name}: ${r.labels.join(', ')}` }, r.name),
+        h('strong', { title: `${r.name}: ${r.labels.join(', ')}` }, j?.machine ? `${j.machine} (pool)` : r.name),
         ' ',
         j
           ? jobCell(j)
@@ -326,7 +326,7 @@ function runningBlock(s, now, ui) {
   const where = v.runners === null ? 'Runners' : "GitHub's runners";
   /** @type {Child[]} */
   const items = rows.map((r) => r.el);
-  items.push(...poolJobs.map((j) => hueRow({ hue: 'running', lead: 'busy', meta: since(j) }, h('strong', { title: `${j.runner}: a one-job runner of Citadel's runner pool` }, j.machine), ' ', jobCell(j))));
+  items.push(...poolJobs.map((j) => hueRow({ hue: 'running', lead: 'busy', meta: since(j) }, h('strong', { title: `${j.runner}: a one-job runner of Citadel's runner pool` }, `${j.machine} (pool)`), ' ', jobCell(j))));
   items.push([
     hueRow(
       { hue: theirs.length ? 'running' : 'done', lead: theirs.length ? `${theirs.length} running` : 'none', meta: theirs.length ? h('button', { type: 'button', class: 'secondary small ci-now-more', 'aria-expanded': String(ui.hostedOpen), onclick: ui.toggleHosted }, ui.hostedOpen ? 'Hide jobs' : 'Show jobs') : null },
@@ -454,7 +454,7 @@ function waitingBlock(s, now, ui) {
       icon: 'rows',
       hue: n || held.length ? 'waiting' : 'done',
       title: 'Waiting for a runner',
-      summary: [...(n ? [toneChip('warn', `${n} waiting`), `oldest ${shortSpan(now - oldest)}`] : [toneChip('ok', 'Nobody'), 'no job is waiting']), ...(held.length ? [toneChip('neutral', `${held.length} held`)] : [])],
+      summary: [...(n ? [toneChip('warn', `${n} waiting`), `oldest ${shortSpan(now - oldest)}`] : [toneChip('ok', 'Nobody'), 'no job is waiting']), ...(held.length ? [' ', toneChip('neutral', `${held.length} held`)] : [])],
     },
     n ? statTiles([String(n), 'jobs queued', 'waiting'], [shortSpan(now - oldest), 'oldest wait', 'waiting']) : null,
     n ? showFirst({ key: `ci-waiting-${s.id}`, items: groups.map((g) => queueRows(g, v.slug, ui)), n: 5, noun: 'groups', wrap: (rows) => h('div', { class: 'hue-rows' }, ...rows.flat()) }) : emptyCard('No job is waiting', 'Jobs queue here when every runner is busy.'),

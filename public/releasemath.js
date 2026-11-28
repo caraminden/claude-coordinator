@@ -1,6 +1,9 @@
 // The release monitor's sums (public/releases.js), kept free of the DOM so test/releasemath.test.ts can load them.
 
 /** The stages a bar shows: Live is where it ends, not a segment. */
+/** A stage's key as the track knows it: a PR's go and a minion's ship are one Ship step (#2332), kept under `merge`. */
+export const stageKey = (name) => (name === 'land' ? 'merge' : name);
+
 export const segments = (stages) => stages.filter((s) => s.name !== 'live');
 
 /** "45s", "3m", "1h 5m". */
@@ -17,7 +20,7 @@ export function shortSpan(ms) {
  */
 export function changeEta(next, c) {
   if (next.eta == null || c.waitingOn || c.usual == null) return null;
-  const after = next.stages.slice(next.stages.findIndex((s) => s.name === c.stage) + 1);
+  const after = next.stages.slice(next.stages.findIndex((s) => stageKey(s.name) === stageKey(c.stage)) + 1);
   if (after.some((s) => s.usual == null)) return null;
   return Math.max(next.eta, c.since + (c.usual + after.reduce((sum, s) => sum + s.usual, 0)) * 1000);
 }
@@ -31,7 +34,7 @@ export const COLUMNS = ['Waiting', 'Checks', 'Shipping', 'Last release'];
 export function columnOf(stages, c) {
   if (c.waitingOn || c.stage === 'line' || c.stage === 'call') return 0;
   const list = segments(stages);
-  const at = list.findIndex((s) => s.name === c.stage);
+  const at = list.findIndex((s) => stageKey(s.name) === stageKey(c.stage));
   return at < 0 ? 0 : at <= Math.floor((list.length - 1) / 2) ? 1 : 2;
 }
 

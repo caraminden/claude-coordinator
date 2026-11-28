@@ -8,7 +8,7 @@
 import { ago, api, fileUrl, h, heldWhilePressed, pacificClock, pacificStamp, schemeIcon, view } from './base.js';
 import { iconSrc } from './schemes.js';
 import { optimistic } from './ui/optimistic.js';
-import { changeEta, COLUMNS, columnOf, pinElsewhere, releaseName, segments, shortSpan, stuckFor } from './releasemath.js';
+import { changeEta, COLUMNS, columnOf, pinElsewhere, releaseName, segments, shortSpan, stageKey, stuckFor } from './releasemath.js';
 import { claimsBlock, loadClaims, loadWatch, onHolderTicket, watchBlock } from './release-extras.js';
 import { segTrack, TRACK } from './wait.js';
 import { progressWhy } from './threadstate.js';
@@ -264,7 +264,7 @@ export function releaseRows(projectId) {
 function stageTrack(stages, p, { mini = false, labels = false } = {}) {
   /** @type {{ name: string, usual: number | null }[]} */
   const list = segments(stages);
-  const at = list.findIndex((s) => s.name === p.stage);
+  const at = list.findIndex((s) => stageKey(s.name) === stageKey(p.stage));
   return segTrack(
     list.map((s, i) => ({
       size: s.usual,

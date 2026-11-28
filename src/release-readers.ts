@@ -273,6 +273,8 @@ interface RunJobs {
   run: Run;
   /** The job that ships (a ci target's), or every job (an apk's). */
   jobs: Job[];
+  /** Every job of the run (a ci target reads them all to find its own, #2332): its progress readout. */
+  all?: Job[];
 }
 
 /** When a run's shipping part started and ended: its job's, or the run's own for a whole-workflow target. */
@@ -348,15 +350,32 @@ function holdText(run: Run, behind?: RunJobs): string | null {
 /** The unfinished run of the same workflow that a pending run waits behind: the newest older one. */
 const behindOf = (r: Run, list: RunJobs[]): RunJobs | undefined => list.filter((x) => x.run.id !== r.id && x.run.status !== 'completed' && x.run.head_branch === r.head_branch && (ms(x.run.created_at) ?? 0) <= (ms(r.created_at) ?? 0)).sort((a, b) => (ms(b.run.created_at) ?? 0) - (ms(a.run.created_at) ?? 0))[0];
 
+/**
+ * How far a run's jobs are (#2332): jobs done of those that will run (a skipped one never does), and the ones now running
+ * or waiting for a runner, by name. Read from the jobs the reader already has: no call of its own.
+ */
+function jobsProgress(r: RunJobs, ownRunning = false): { done: number; total: number; words: string } | null {
+  const list = (r.all ?? []).filter((j) => j.conclusion !== 'skipped');
+  if (!list.length) return null;
+  const done = list.filter((j) => j.status === 'completed').length;
+  const named = (status: string) => list.filter((j) => j.status === status).map((j) => j.name);
+  const running = named('in_progress');
+  const queued = [...named('queued'), ...named('waiting'), ...named('pending')];
+  const parts = [`${done} of ${list.length} jobs done`, ...(running.length && !ownRunning ? [`running: ${running.join(', ')}`] : []), ...(queued.length ? [`${queued.join(', ')} waiting for a runner`] : [])];
+  return { done, total: list.length, words: parts.join(', ') };
+}
+
 /** A run in flight as the lead of a next release: waiting for a runner, in CI, or packaging. */
 function runProgress(r: RunJobs, usual: (stage: string) => number | null, now: number, all: RunJobs[] = []): Progress {
   const s = span(r);
   const j = r.jobs[0];
-  if (j?.status === 'in_progress') return { stage: 'package', since: s.started ?? now, usual: usual('package'), waitingOn: null, text: `${j.name} running` };
+  const jp = jobsProgress(r, j?.status === 'in_progress');
+  const count = jp ? { done: jp.done, total: jp.total } : {};
+  if (j?.status === 'in_progress') return { stage: 'package', since: s.started ?? now, usual: usual('package'), waitingOn: null, text: `${j.name} running${jp ? `, ${jp.words}` : ''}`, ...count };
   const held = holdText(r.run, behindOf(r.run, all));
   const queued = held != null;
-  const text = held ?? `${r.run.name} running`;
-  return { stage: 'ci', since: s.start ?? now, usual: queued ? null : usual('ci'), waitingOn: queued ? text : null, text };
+  const text = held ?? `${r.run.name} running${jp ? `: ${jp.words}` : ''}`;
+  return { stage: 'ci', since: s.start ?? now, usual: queued ? null : usual('ci'), waitingOn: queued ? text : null, text, ...(queued ? {} : count) };
 }
 
 export interface ActionsDeps {
@@ -521,7 +540,7 @@ class RunsCache {
       const want = (t.jobName ?? t.job).split('${{')[0].trim() || t.job;
       const job = jobs.find((j) => j.name === want || j.name.startsWith(`${want} (`)) ?? jobs.find((j) => j.name.toLowerCase().startsWith(want.toLowerCase()) || j.name === t.job);
       // A run whose job is missing or skipped (a light lane, a gate that didn't pass) shipped nothing.
-      if (job && job.conclusion !== 'skipped') out.push({ run, jobs: [job] });
+      if (job && job.conclusion !== 'skipped') out.push({ run, jobs: [job], all: jobs });
       else if (run.status !== 'completed') out.push({ run, jobs: [] });
     }
     if (t.needs?.length) {
@@ -1127,7 +1146,9 @@ export class PrsInFlight {
       const checks = { name: 'checks', usual: prs.find((c) => c.stage === 'checks')?.usual ?? null };
       if (tv.next) {
         // Its own release leads: it is further along than anything not yet on main.
-        tv.next = { ...tv.next, stages: [checks, { name: 'merge', usual: null }, ...tv.next.stages], changes: [...tv.next.changes, ...prs] };
+        // A ship already on its stages is the same step as a PR's go: one Ship (#2332).
+        const ship = tv.next.stages.some((s) => s.name === 'land') ? [] : [{ name: 'merge', usual: null }];
+        tv.next = { ...tv.next, stages: [checks, ...ship, ...tv.next.stages], changes: [...tv.next.changes, ...prs] };
         continue;
       }
       const { ticketId: _i, number: _n, title: _t, ...lead } = prs[0];
@@ -1309,7 +1330,7 @@ export class LandsInFlight {
         if (listed) continue;
         if (tv.next) {
           // Its own release leads: what is on main is further along than a land. A release already building can't take it.
-          const stages = tv.next.stages.some((s) => s.name === 'land') ? tv.next.stages : [{ name: 'land', usual: null }, ...tv.next.stages];
+          const stages = tv.next.stages.some((s) => s.name === 'land' || s.name === 'merge') ? tv.next.stages : [{ name: 'land', usual: null }, ...tv.next.stages];
           // A land in the line is one at a time: the one landing (or any build's change not waiting) leads, so the rest go out after it.
           const later = tv.next.changes.some((c) => !c.later && (!c.waitingOn || c.stage === 'land'));
           tv.next = { ...tv.next, stages, changes: [...tv.next.changes, later ? { ...change, later } : change] };

@@ -2381,3 +2381,70 @@ test("a CI package's last green build is the newest released run last green hold
   await reader.refresh();
   assert.equal(reader.greenBuild(p.id, t.id), null, 'run 1 is gone from the store: nothing to hand out');
 });
+
+test('a desktop CI run in flight shows how many of its jobs are done, and which one runs (#2332)', async () => {
+  const store = new Store(join(root, `c-${++n}.db`));
+  const p = store.createProject('Peek Auras', 'https://github.com/o/r');
+  const t: Found = { id: 'ci:windows:release', projectId: p.id, name: 'Windows', kind: 'ci', link: null, branch: 'main', workflow: '.github/workflows/desktop.yml', job: 'windows' };
+  const now = Date.now(),
+    m = 60_000;
+  const runs = [run(5, 'in_progress', null, now - 9 * m), run(4, 'completed', 'success', now - 60 * m, now - 40 * m)];
+  const jobs = {
+    5: [
+      job(5, 'plan', 'completed', 'success', now - 9 * m, now - 8 * m),
+      job(5, 'build-a', 'completed', 'success', now - 8 * m, now - 5 * m),
+      job(5, 'screen', 'completed', 'skipped', null, null),
+      job(5, 'capture', 'completed', 'success', now - 5 * m, now - 3 * m),
+      job(5, 'windows', 'in_progress', null, now - 3 * m, null),
+      job(5, 'e2e', 'queued', null, null, null),
+    ],
+    4: [job(4, 'windows', 'completed', 'success', now - 55 * m, now - 40 * m)],
+  };
+  const { actions } = fakeActions(runs, jobs);
+  const reader = new CiPackageReader({ store, finder: finderOf([t]), actions, now: () => now });
+  await reader.refresh();
+  const [v] = reader.read();
+  assert.deepEqual([v.next?.stage, v.next?.done, v.next?.total], ['package', 3, 5], 'a skipped job is not one of the jobs: 3 of the other 5 are done');
+  assert.match(v.next?.text ?? '', /windows running/);
+  assert.match(v.next?.text ?? '', /3 of 5 jobs done/);
+  assert.match(v.next?.text ?? '', /e2e waiting for a runner/, 'and the queued one is named');
+});
+
+test("a PR and a minion's ship at once are one Ship step, whichever reader adds its step second (#2332)", async () => {
+  const store = new Store(join(root, `c-${++n}.db`));
+  const repo = join(root, `land-repo-${n}`);
+  mkdirSync(repo);
+  git(repo, 'init', '-q', '-b', 'main');
+  landOne(repo, Date.now(), 'README.md');
+  const p = store.createProject('Peek Auras', 'https://github.com/o/peek');
+  store.setProjectRepoDir(p.id, repo);
+  const x = store.createTicket({ project_id: p.id, title: 'Overlay fix', permission_mode: 'default', created_by: 'Cara' });
+  store.setTicketDir(x.id, root, 'ticket/1-overlay');
+  const y = store.createTicket({ project_id: p.id, title: 'Sound tab', permission_mode: 'default', created_by: 'Cara' });
+  store.setTicketDir(y.id, root, 'ticket/2-sound');
+  const app: Found = { id: 'app:peek', projectId: p.id, name: 'Companion', kind: 'contraption', link: null, branch: 'main' };
+  const view = (stages: string[], ticketId: number): Omit<TargetView, 'testCopies'> => ({
+    target: { id: app.id, projectId: p.id, name: 'Companion', kind: 'contraption', link: null },
+    current: null,
+    next: { number: 2, stage: stages[0], since: 1, usual: null, waitingOn: null, text: '', eta: null, stages: stages.map((name) => ({ name, usual: null })), changes: [{ ticketId, number: 9, title: 'Other', stage: stages[0], since: 1, usual: null, waitingOn: null, text: '' }] },
+    line: [],
+    recent: [],
+  });
+  const ships = (v: Omit<TargetView, 'testCopies'>) => v.next!.stages.map((s) => s.name).filter((s) => s === 'merge' || s === 'land');
+  // A PR's stages are there, then a ship arrives.
+  const lands = new LandsInFlight({ store, finder: finderOf([app]), landings: { handoffs: () => [x.id], look: async () => ({ output: 'queue: next in line\n', code: null }), lastLook: () => ({ output: 'queue: next in line\n', code: null }) }, now: () => 1000 });
+  const a = view(['checks', 'merge', 'call', 'build', 'live'], 999);
+  lands.attach([a] as never);
+  assert.equal(a.next!.changes.length, 2, 'the ship is listed');
+  assert.deepEqual(ships(a), ['merge']);
+  // A ship's stage is there, then a PR arrives.
+  const prs = new Map<number, PrSnapshot>([[y.id, { number: 7, url: '', state: 'OPEN', draft: false, headSha: 'x', closedAt: null, closedBy: null, checks: [{ name: 'test', status: 'passed', url: null }], remarks: [] }]]);
+  const b = view(['land', 'call', 'build', 'live'], 999);
+  new PrsInFlight({ store, pr: (id) => prs.get(id) ?? null, now: () => 1000 }).attach([b] as never);
+  assert.equal(b.next!.changes.length, 2, 'the PR is listed');
+  assert.deepEqual(ships(b), ['land']);
+  assert.deepEqual(
+    b.next!.stages.map((s) => s.name),
+    ['checks', 'land', 'call', 'build', 'live'],
+  );
+});

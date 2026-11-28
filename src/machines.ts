@@ -269,6 +269,12 @@ interface Agent {
   screen?: ScreenState | null;
   /** What it says the PC can do (Build 7 M2), from its info; null: it posted info with none, an agent from before that needs an update. Unset before its first info. */
   report?: MachineReport | null;
+  /** It updates itself (#2337): it said update=1 as it connected, so its row never shows Update. */
+  selfUpdate?: boolean;
+  /** The manifest version last sent to it, so a reload that changed nothing sends nothing. */
+  sent?: string;
+  /** Where its update stands, as it last said. */
+  update?: RunnerUpdate;
 }
 
 export type ScreenUser = { what: string; who: string; since: number | null };
@@ -600,7 +606,9 @@ export class MachineRelay {
       /** Its agent now has said so since it connected: what turns Connect a computer's panel to Connected. */
       reported: !!agent?.report,
       /** An agent from before reports nothing (Build 7 M2), or an older version (Build 10 FX3): its row offers Update, with the command. */
-      update: !!agent && agent.report !== undefined && agentIsOld(agent.report),
+      update: !!agent && !agent.selfUpdate && agent.report !== undefined && agentIsOld(agent.report),
+      /** Where a self-updating agent's update stands (#2337), as it last said; null for one from before or offline. */
+      agent_update: agent?.update ?? null,
       /** Its roles for the row's cards (Build 7 M3): each switched on or off, with its schemes and caps (the Tools ticks are lend's). */
       roles: this.store.machineRoles(machine.id).map(({ caps: { ticks: _, ...caps }, ...r }) => ({ ...r, name: ROLE_NAMES[r.role], caps })),
       /** The roles Pause all switched off, to come back on one click; null when it isn't paused. */
@@ -711,8 +719,9 @@ export class MachineRelay {
     res.write(`data: ${JSON.stringify({ hello: machine.name })}\n\n`);
     const mcp = machine.mcp_kind === null && mcpFromAgent(info.command);
     if (mcp) this.store.updateMachine(machine.id, mcp);
-    const agent: Agent = { res, host: info.host, command: info.command, since: Date.now(), sessions: new Set(), servers: info.managed ? [] : ['mcp'], managed: !!info.managed, found: [], workspaces: [], problems: [], timers: [] };
+    const agent: Agent = { res, host: info.host, command: info.command, since: Date.now(), sessions: new Set(), servers: info.managed ? [] : ['mcp'], managed: !!info.managed, found: [], workspaces: [], problems: [], timers: [], selfUpdate: info.selfUpdate === true };
     this.agents.set(machine.id, agent);
+    this.sendAgentFiles(agent);
     this.store.updateMachine(machine.id, { last_seen_at: agent.since });
     this.onChange();
     agent.timers.push(
@@ -805,6 +814,31 @@ export class MachineRelay {
   /** After a deploy reloaded the files: each runner agent gets the new list, and one that updates itself fetches what changed. */
   pushRunnerFiles() {
     for (const r of this.runnerAgents.values()) this.sendRunnerFiles(r);
+  }
+
+  /** This server's machine-agent.mjs (#2337), as it serves it now: set by server.ts, which reads it with the front end. */
+  agentFiles: () => RunnerManifest | null = () => null;
+
+  private sendAgentFiles(a: Agent) {
+    const files = a.selfUpdate ? this.agentFiles() : null;
+    if (!files || files.version === a.sent) return;
+    a.sent = files.version;
+    a.res.write(`data: ${JSON.stringify({ files })}\n\n`);
+  }
+
+  /** After a deploy reloaded the front end: each self-updating machine agent gets the new manifest. */
+  pushAgentFiles() {
+    for (const a of this.agents.values()) this.sendAgentFiles(a);
+  }
+
+  /** A machine agent's word on its update (#2337); false when its agent isn't connected. */
+  agentUpdated(machineId: number, update: RunnerUpdate): boolean {
+    const a = this.agents.get(machineId);
+    if (!a) return false;
+    const was = a.update;
+    a.update = update;
+    if (was?.state !== update.state || was.version !== update.version || was.why !== update.why) this.onChange();
+    return true;
   }
 
   /** A runner agent's word on its update (#2310); false when no agent for that OS is connected on this machine. */

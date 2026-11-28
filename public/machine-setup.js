@@ -97,9 +97,10 @@ function windowsScript(url, name, token, say, join) {
     'if ($LASTEXITCODE) { throw "Could not download machine-agent.mjs (curl exit $LASTEXITCODE)." }',
     ...join,
     `$log = "$dir\\machine-agent-${name}.log"`,
+    // --supervise (#2337): it runs the agent as its child and starts it again on the new file when it updates itself.
     // conhost --headless gives node a console nobody sees, so there is no window to close (a plain
     // node.exe gets one, in Windows Terminal on Windows 11 too); --log keeps what it prints.
-    `$action = New-ScheduledTaskAction -Execute "$env:SystemRoot\\System32\\conhost.exe" -WorkingDirectory $dir -Argument "--headless \`"$node\`" \`"$dir\\machine-agent.mjs\`" ${url} ${token} --config \`"$dir\\machine-agent.json\`" --log \`"$log\`""`,
+    `$action = New-ScheduledTaskAction -Execute "$env:SystemRoot\\System32\\conhost.exe" -WorkingDirectory $dir -Argument "--headless \`"$node\`" \`"$dir\\machine-agent.mjs\`" --supervise ${url} ${token} --config \`"$dir\\machine-agent.json\`" --log \`"$log\`""`,
     '$settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit 0 -MultipleInstances IgnoreNew -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries',
     // Restart-on-failure doesn't cover an agent that exits or is killed, so a second trigger tries every
     // 5 minutes, which IgnoreNew skips while it runs. An explicit duration: some Windows 10 builds refuse none.

@@ -150,7 +150,7 @@ export function openConnectPanel(el, { machine = null, inside = null, onDone = (
         ),
       ),
     ),
-    machine ? h('p', { class: 'small' }, `This replaces the agent on ${machine.name}: it keeps its name and what it lends.`) : '',
+    machine ? h('p', { class: 'small' }, `This replaces the agent on ${machine.name}: it keeps its name and what it lends. It's the last time: the new agent updates itself after every deploy.`) : '',
     machine && inside ? h('div', { class: 'cui-notice', 'data-tone': 'warn' }, `${machine.name} is a VM on ${inside}: paste this inside the VM, not on ${inside}, or ${inside}'s agent takes the VM's place.`) : '',
     h('p', { class: 'small' }, way.where),
     command ? markdownElement(`\`\`\`${way.tag}\n${command}\n\`\`\``) : h('pre', { class: 'muted' }, st.state === 'failed' ? 'No code yet.' : 'Making a code…'),

@@ -517,6 +517,7 @@ function machineBody(m) {
         h('label', { class: 'row small always-on', title: 'On: offline over 5 minutes shows as Down. Off: a laptop that comes and goes shows as Asleep.' }, alwaysOn, h('span', {}, 'Always on')),
       ),
       m.screen ? kv('Screen', machineScreen(m.screen)) : [],
+      m.agent_update ? kv('Agent', agentVersion(m.agent_update)) : [],
       m.runner_agents?.length || (m.runner_update && managesHere(m)) ? kv('CI agent', ...(m.runner_agents ?? []).map(ciAgentVersion), m.runner_update && managesHere(m) ? ciAgentUpdate(m) : '') : [],
       managesHere(m) ? kv('Name', machineRename(m)) : [],
       kv('Notes', machineNotes(m)),
@@ -553,6 +554,13 @@ const CI_AGENT_UPDATE = {
     line: (u) => `u='${u}'; f=$(mktemp) && curl -fsSL "$u/ci-runner/install-runner-agent.sh" -o "$f" && CC_MACHINE_TOKEN=$(cat /opt/citadel-runner-agent/machine-token) bash "$f" "$u"`,
   },
 };
+
+/** The machine agent's version and where its own update stands (#2337), as the CI agent's line shows it.
+ * @param {NonNullable<import('./types.js').MachineRow['agent_update']>} u */
+function agentVersion(u) {
+  const chip = { current: toneChip('ok', 'Up to date'), waiting: toneChip('info', 'Update waiting'), updating: toneChip('info', 'Updating'), failed: toneChip('danger', 'Update failed') }[u.state];
+  return h('div', { class: 'ci-agent small' }, h('div', {}, chip, ' ', h('span', { class: 'ci-agent-ver' }, h('code', {}, u.version))), u.why ? h('p', { class: 'look-prose ci-agent-why' }, `${u.why}.`) : '');
+}
 
 /** Each CI runner agent's version and where its own update stands (#2310), as a toned chip and its why.
  * @param {NonNullable<import('./types.js').MachineRow['runner_agents']>[number]} r */

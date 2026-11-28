@@ -64,7 +64,7 @@ import { queuedOn, shipsOn, ShipWatch } from './src/ci-ships.ts';
 import { CiAuto, noMachineCard, PASS_MS as CI_AUTO_PASS_MS } from './src/ci-auto.ts';
 import { COST, MachineBalancer } from './src/machine-balancer.ts';
 import { runnerOrder, runnerShares, runnersFor } from './src/machine-balancer.ts';
-import { storedReport } from './src/machine-join.ts';
+import { agentManifest, storedReport } from './src/machine-join.ts';
 import { DEFAULT_SETTINGS, MachineJobs, buildThreads, storedSettings } from './src/machine-jobs.ts';
 import { LongJobs } from './src/long-jobs.ts';
 import { gruntAtWork } from './src/live-state.ts';
@@ -301,6 +301,8 @@ const RUNNER_FILES = new Set([
 // sent their hashes (with runner-agent.mjs's) and updates itself to them, so what it fetches must be what was hashed.
 let RUNNER_BODIES = new Map<string, Buffer>();
 let RUNNER_MANIFESTS: ReturnType<typeof runnerManifests> = { windows: null, linux: null };
+// machine-agent.mjs's hash as served (#2337): each self-updating machine agent is sent it and updates itself to it.
+let AGENT_MANIFEST: ReturnType<typeof agentManifest> | null = null;
 let runnerFilesChanged: (() => void) | null = null;
 // Set once the front thread owns the port (below); declared here because loadAssets posts to it.
 let throughFront: ReturnType<typeof listenThroughFront> | null = null;
@@ -338,6 +340,8 @@ async function loadAssets() {
   STATICS = statics;
   RUNNER_BODIES = runnerBodies;
   RUNNER_MANIFESTS = runnerManifests((name) => (name === 'runner-agent.mjs' ? assets.get(name) : runnerBodies.get(name)));
+  const agentBody = assets.get('machine-agent.mjs');
+  AGENT_MANIFEST = agentBody ? agentManifest(agentBody) : null;
   throughFront?.statics(STATICS);
   runnerFilesChanged?.();
 }
@@ -855,7 +859,8 @@ if (!BOOT_CHECK) {
 }
 machines.agentUrl = MACHINES_URL?.origin ?? null;
 machines.runnerFiles = (os) => RUNNER_MANIFESTS[os];
-runnerFilesChanged = () => machines.pushRunnerFiles();
+machines.agentFiles = () => AGENT_MANIFEST;
+runnerFilesChanged = () => (machines.pushRunnerFiles(), machines.pushAgentFiles());
 // Where citadel-heavy sends a job whose files come back, or in a scheme with no CI (H2, src/heavy-builds.ts): a machine's Builds role, else perigee's line.
 const buildsRole = (id: number) => store.machineRoles(id).find((r) => r.role === 'builds');
 const buildPlacer = new BuildPlacer({

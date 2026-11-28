@@ -367,6 +367,11 @@ export const agentRoutes: Route[] = [
     if (!app.machines.runnerUpdated(machine.id, os, runnerUpdate(body))) throw new HttpError(409, 'Connect first');
     return json(res, 202, {});
   }),
+  // A machine agent's update (#2337), in the runner agent's shape.
+  agent('POST', '/api/machines/agent-update', async ({ req, res, app }, machine) => {
+    if (!app.machines.agentUpdated(machine.id, runnerUpdate(await readJson(req, 10_000)))) throw new HttpError(409, 'Connect first');
+    return json(res, 202, {});
+  }),
   agent('POST', '/api/machines/send', async ({ req, res, app }, machine) => {
     // Room for screenshots, which MCP servers send as base64 images.
     const body = await readJson(req, 50_000_000);

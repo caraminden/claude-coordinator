@@ -4,13 +4,22 @@
 // keeps, and says what the PC can do; the row is named from its hostname. An Update code reconnects a row that exists
 // (an agent from before reports nothing): the same swap, for that row, under its own name.
 import { createHash, randomBytes } from 'node:crypto';
+import { filesVersion, type RunnerManifest } from './ci-runner.ts';
 import type { Machine, Store } from './db.ts';
 import type { MachineJoin } from './db/machines.ts';
 import { HttpError } from './http.ts';
 import { RESERVED_NAMES, WS_SUFFIX } from './machines.ts';
 
-/** The newest agent version (public/machine-agent.mjs AGENT_VERSION, which test/machine-join.test.ts pins this to): a row whose agent reports less, or nothing, offers Update. */
-export const LATEST_AGENT = 7;
+/**
+ * The newest agent version (public/machine-agent.mjs AGENT_VERSION, which test/machine-join.test.ts pins this to): a row whose agent reports less, or nothing,
+ * offers Update, unless it updates itself (8 on, #2337), which then needs no version bump to reach it.
+ */
+export const LATEST_AGENT = 8;
+/** What a self-updating machine agent is sent (#2337): machine-agent.mjs's SHA-256 as served, in the runner agent's manifest shape. */
+export function agentManifest(body: Buffer): RunnerManifest {
+  const files = { 'machine-agent.mjs': createHash('sha256').update(body).digest('hex') };
+  return { version: filesVersion(files), files };
+}
 /** Whether a connected agent's report says it is from before: none, or an older version. */
 export const agentIsOld = (report: Pick<MachineReport, 'agent'> | null | undefined): boolean => !report || report.agent < LATEST_AGENT;
 /** How long a code works (the spec: 15 minutes, one use). */

@@ -86,7 +86,7 @@ test('the macOS/Linux line installs a systemd user unit that keeps running, with
   // The node the line's own shell finds first, not this test's: two CI runners keep their own copy of the same node (#1073).
   // Asked for its own execPath, as the agent writes it, so a wrapper first on PATH (a turn's heavy-job shim) reads as the node it runs.
   const node = realpathSync(spawnSync('node', ['-p', 'process.execPath'], { env: { PATH: `${join(home, 'bin')}:${process.env.PATH}` }, encoding: 'utf8' }).stdout.trim());
-  assert.match(text, new RegExp(`^ExecStart="${node}" "${dir}/machine-agent\\.mjs" "https://app\\.example" "ccm_1_x" "--config" "${dir}/machine-agent\\.json" "--log" "${dir}/machine-agent-pc\\.log"$`, 'm'));
+  assert.match(text, new RegExp(`^ExecStart="${node}" "${dir}/machine-agent\\.mjs" "--supervise" "https://app\\.example" "ccm_1_x" "--config" "${dir}/machine-agent\\.json" "--log" "${dir}/machine-agent-pc\\.log"$`, 'm'));
   assert.match(text, /^Restart=always$/m);
   assert.match(text, /^WantedBy=default\.target$/m);
   assert.ok(text.includes(`Environment="PATH=${home}/bin:`), 'the service finds what the shell that set it up found');
@@ -150,7 +150,7 @@ test('--log copies what the agent prints to a file, a refusal included', async (
 
 test('the Windows task runs hidden, logs, replaces a running copy and shows what it logged', () => {
   const win = machineSetupWindows('https://a', 'pc', 'ccm_1_x');
-  assert.match(win, /-Execute "\$env:SystemRoot\\System32\\conhost\.exe" -WorkingDirectory \$dir -Argument "--headless `"\$node`" `"\$dir\\machine-agent\.mjs`" https:\/\/a ccm_1_x --config `"\$dir\\machine-agent\.json`" --log `"\$log`""/);
+  assert.match(win, /-Execute "\$env:SystemRoot\\System32\\conhost\.exe" -WorkingDirectory \$dir -Argument "--headless `"\$node`" `"\$dir\\machine-agent\.mjs`" --supervise https:\/\/a ccm_1_x --config `"\$dir\\machine-agent\.json`" --log `"\$log`""/);
   assert.match(win, /\$log = "\$dir\\machine-agent-pc\.log"/);
   const at = (s) => win.indexOf(s);
   assert.ok(at('Stop-ScheduledTask -TaskName "Coordinator agent (pc)" -ErrorAction SilentlyContinue') < at('Register-ScheduledTask'));

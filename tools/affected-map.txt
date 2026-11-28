@@ -262,3 +262,8 @@ tools/deploy.sh: test/pressure.test.ts
 tools/ci-runner/install-runner-agent.ps1: test/runner-self-update.test.ts
 tools/ci-runner/install-runner-agent.sh: test/runner-self-update.test.ts
 server.ts: test/runner-self-update.test.ts
+public/machine-agent.mjs: test/machine-self-update.test.ts
+public/machine-setup.js: test/machine-self-update.test.ts
+src/machine-join.ts: test/machine-self-update.test.ts
+src/machines.ts: test/machine-self-update.test.ts
+server.ts: test/machine-self-update.test.ts

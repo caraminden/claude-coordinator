@@ -26,10 +26,11 @@
 // unit, logging next to this file), starting at login and again if it stops.
 // The token can come from CC_MACHINE_TOKEN instead, or from a join code: --join <code> (Connect a computer, Build 7 M2)
 // swaps it for the token once, keeps that in machine-agent.join.json beside the config, and with --install names the
-// service after the machine. Needs Node 18 or newer; no other installs.
+// service after the machine. --supervise (which every install puts in its task or service, #2337) runs the agent as
+// its child and starts it again when it has updated itself ("it updates itself" below). Needs Node 18 or newer; no other installs.
 import { execFile, spawn, spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { appendFileSync, chmodSync, closeSync, createReadStream, createWriteStream, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, utimesSync, watchFile, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, closeSync, copyFileSync, createReadStream, createWriteStream, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, utimesSync, watchFile, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
 import { homedir, hostname, release, totalmem } from 'node:os';
@@ -2524,7 +2525,7 @@ async function installService(name, argv) {
 // ---------- connect with a join code (Build 7 M2) ----------
 
 /** This agent's version, in its report. A row whose agent reports nothing is from before and offers Update. */
-export const AGENT_VERSION = 7;
+export const AGENT_VERSION = 8;
 
 /** A program's output, or null when it isn't there, fails or takes too long. Windows' wsl.exe writes UTF-16. */
 function probe(command, args, timeout = 8000) {
@@ -2708,10 +2709,238 @@ export async function joinWithCode({ appUrl, code, file, report, post = fetch })
   return { name: body.name, token: body.token };
 }
 
+// ---------- it updates itself (#2337; Cara, 2026-11-28: "What about the auto update idea, I am still seeing an update button for the machine") ----------
+// The CI runner agent's updater (#2310, public/runner-agent.mjs SelfUpdate) for this agent's one file, kept in this file
+// as that one is in its own, so an install stays one download. Citadel sends machine-agent.mjs's SHA-256 as it serves
+// it, on connect and after each deploy; one that differs is fetched from the address this agent dials, checked against
+// it, and swapped in only while no workspace task, minion turn or lent MCP session runs (jobs run on: they are kept on
+// disk). The old file stays as machine-agent.mjs.old, and this process ends with UPDATED: its supervisor (--supervise,
+// which every install runs) starts it again on the new file, and puts the old one back if the new one stops before it
+// connects, or if a reboot cut the swap off. It changes nothing about what may run here: that is the config file's.
+export const UPDATED = 75;
+export const UPDATE_DRAIN_MS = 15 * 60_000;
+export const UPDATE_RETRY_MS = 5 * 60_000;
+/** The update under way, beside the agent, until the new version connects; and a version rolled back, not taken again. */
+const updateFile = (file) => `${file.replace(/\.mjs$/, '')}.update.json`;
+const failedFile = (file) => `${file.replace(/\.mjs$/, '')}.update-failed.json`;
+
+export const sha256 = (buf) => createHash('sha256').update(buf).digest('hex');
+/** The files' version, as src/ci-runner.ts filesVersion makes it. */
+export const filesVersion = (files) =>
+  sha256(
+    Object.keys(files)
+      .sort()
+      .map((n) => `${n} ${files[n]}\n`)
+      .join(''),
+  ).slice(0, 12);
+
+/** Citadel's manifest (src/machine-join.ts agentManifest), checked: this agent's file alone, a 64-digit hash, its version. */
+export function checkFiles(raw) {
+  const files = raw?.files;
+  if (!files || typeof files !== 'object' || Array.isArray(files)) throw new Error('the manifest has no files');
+  const names = Object.keys(files);
+  if (names.length !== 1 || names[0] !== 'machine-agent.mjs') throw new Error('the manifest must name only machine-agent.mjs');
+  const hash = files['machine-agent.mjs'];
+  if (typeof hash !== 'string' || !/^[0-9a-f]{64}$/.test(hash)) throw new Error("the manifest's hash is not a SHA-256");
+  const clean = { 'machine-agent.mjs': hash };
+  if (raw.version !== filesVersion(clean)) throw new Error("the manifest's version doesn't match its file");
+  return { version: raw.version, files: clean };
+}
+
+const readJsonFile = (file) => {
+  try {
+    return JSON.parse(readFileSync(file, 'utf8'));
+  } catch {
+    return null;
+  }
+};
+
+export class SelfUpdate {
+  /**
+   * `file` is this agent's own; `busy()` says what a swap now would cut into; `report(body)` tells Citadel where it stands.
+   * @param {{ file: string, appUrl: string, busy: () => string | null, report: (body: { version: string, state: string, why: string }) => Promise<unknown>,
+   *   supervised: boolean, exit?: (code: number) => void, get?: (url: URL, init?: RequestInit) => Promise<Response>, now?: () => number, log?: (line: string) => void }} opts
+   */
+  constructor({ file, appUrl, busy, report, supervised, exit = (code) => process.exit(code), get = globalThis.fetch, now = Date.now, log = () => {} }) {
+    Object.assign(this, { file, appUrl, busy, report, supervised, exit, get, now, log, target: null, running: false, said: '', waitingSince: 0, retryAt: 0 });
+  }
+
+  /** The SHA-256 of the file here now; '' when it can't be read. */
+  local() {
+    try {
+      return sha256(readFileSync(this.file));
+    } catch {
+      return '';
+    }
+  }
+
+  /** Tells Citadel, once per change, the version here and where its update stands. */
+  say(state, why = '') {
+    const version = filesVersion({ 'machine-agent.mjs': this.local() });
+    const key = `${version} ${state} ${why}`;
+    if (key === this.said) return;
+    this.said = key;
+    if (state !== 'current') this.log(`Update: ${state}${why ? `: ${why}` : ''}`);
+    // One Citadel didn't take is said again at the next look.
+    void Promise.resolve(this.report({ version, state, why })).then((took) => {
+      if (took === false && this.said === key) this.said = '';
+    });
+  }
+
+  /** Connected (again): the new version is up, so the old copy goes, and Citadel, which forgot, hears the state again. */
+  connected() {
+    this.said = '';
+    const u = readJsonFile(updateFile(this.file));
+    if (!u) return;
+    rmSync(`${this.file}.old`, { force: true });
+    rmSync(updateFile(this.file), { force: true });
+    this.log(`Updated this agent from ${u.from} to ${u.to}.`);
+  }
+
+  /** Citadel's manifest, as it connects and after a deploy. */
+  want(raw) {
+    try {
+      const next = checkFiles(raw);
+      if (next.version !== this.target?.version) this.retryAt = 0;
+      this.target = next;
+    } catch (err) {
+      return Promise.resolve(this.log(`Citadel sent a manifest this agent won't take: ${err.message}`));
+    }
+    return this.check();
+  }
+
+  /** One look: up to date, or waiting on a task, or fetch, check and swap. */
+  async check() {
+    if (!this.target || this.running) return;
+    if (this.local() === this.target.files['machine-agent.mjs']) {
+      this.waitingSince = 0;
+      return this.say('current');
+    }
+    const failed = readJsonFile(failedFile(this.file));
+    if (failed?.version === this.target.version) return this.say('failed', `version ${failed.version} stopped before it connected (exit ${failed.code}), so it went back to ${failed.from}; it waits for a newer one`);
+    if (!this.supervised) return this.say('failed', 'it was started without --supervise, so it cannot start itself again: paste its Update line once more');
+    if (this.now() < this.retryAt) return;
+    const busy = this.busy();
+    if (busy) {
+      this.waitingSince ||= this.now();
+      return this.say('waiting', `waits for ${busy}`);
+    }
+    this.running = true;
+    try {
+      await this.swap();
+      this.log(`Swapped in version ${this.target.version}: starting again on it.`);
+      this.exit(UPDATED);
+    } catch (err) {
+      this.retryAt = this.now() + UPDATE_RETRY_MS;
+      this.say('failed', `${err.message}; the old agent runs on, and it tries again in ${UPDATE_RETRY_MS / 60_000} minutes or at the next deploy`);
+    } finally {
+      this.running = false;
+    }
+  }
+
+  /** Fetched and checked first, then swapped in with the old one kept; a failure leaves the old one in place. */
+  async swap() {
+    const { version, files } = this.target;
+    const from = filesVersion({ 'machine-agent.mjs': this.local() });
+    this.say('updating', 'swapping in the new agent');
+    const part = `${this.file}.new`;
+    try {
+      let res;
+      try {
+        // Only from the address it already trusts: a redirect elsewhere is refused, not followed.
+        res = await this.get(new URL('/machine-agent.mjs', this.appUrl), { signal: AbortSignal.timeout(60_000), redirect: 'error' });
+      } catch (err) {
+        throw new Error(`couldn't download machine-agent.mjs: ${err.message}`);
+      }
+      if (!res.ok) throw new Error(`couldn't download machine-agent.mjs: Citadel answered ${res.status}`);
+      const body = Buffer.from(await res.arrayBuffer());
+      const got = sha256(body);
+      if (got !== files['machine-agent.mjs']) throw new Error(`machine-agent.mjs as downloaded doesn't match its SHA-256 (got ${got.slice(0, 12)}…, want ${files['machine-agent.mjs'].slice(0, 12)}…)`);
+      writeFileSync(part, body, { mode: 0o600 });
+      copyFileSync(this.file, `${this.file}.old`);
+      const update = { from, to: version, at: this.now(), swapped: false };
+      writeFileSync(updateFile(this.file), JSON.stringify(update));
+      try {
+        renameSync(part, this.file);
+      } catch (err) {
+        rmSync(`${this.file}.old`, { force: true });
+        rmSync(updateFile(this.file), { force: true });
+        throw new Error(`couldn't swap in the new agent: ${err.message}`);
+      }
+      // In whole: a supervisor that starts after this (a reboot) runs the new version.
+      writeFileSync(updateFile(this.file), JSON.stringify({ ...update, swapped: true }));
+    } finally {
+      rmSync(part, { force: true });
+    }
+  }
+}
+
+/** The update under way undone: the old file back, and (with mark) that version marked so it isn't taken again. False when none was. */
+export function rollBack(file, code, mark = true) {
+  const u = readJsonFile(updateFile(file));
+  if (!u) return false;
+  if (existsSync(`${file}.old`)) renameSync(`${file}.old`, file);
+  if (mark) writeFileSync(failedFile(file), JSON.stringify({ version: u.to, from: u.from, code }));
+  rmSync(updateFile(file), { force: true });
+  return true;
+}
+
+/**
+ * What the task or service runs, with --supervise: the agent as its child, from the file on disk each time, started
+ * again when it ends with UPDATED. A child that ends any other way while an update is under way (it never connected)
+ * has that update rolled back and is started again on the old file; otherwise this ends as the child did, and the task's
+ * or service's own restart takes over. Kept small: it runs the code it started with.
+ */
+export async function supervise(args, { file, log, start = (a) => spawn(process.execPath, a, { stdio: ['ignore', 'inherit', 'inherit', 'ipc'], windowsHide: true }) }) {
+  let stopping = false;
+  let child = null;
+  for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP'])
+    process.on(sig, () => {
+      stopping = true;
+      child?.kill(sig);
+      setTimeout(() => process.exit(0), 10_000).unref();
+    });
+  const left = readJsonFile(updateFile(file));
+  if (left && !left.swapped && rollBack(file, null, false)) log(`An update to ${left.to} was cut off part way: back to the agent it had, to try again.`);
+  for (;;) {
+    // Before any "--", where the agent reads its own options.
+    child = start([file, '--supervised', ...args]);
+    const code = await new Promise((resolve) => {
+      child.on('error', (err) => {
+        log(`Couldn't start the agent: ${err.message}`);
+        resolve(1);
+      });
+      child.on('exit', (c) => resolve(c ?? 1));
+    });
+    if (stopping) return code;
+    if (code === UPDATED) continue;
+    if (rollBack(file, code)) {
+      log(`The new agent stopped before it connected (exit ${code}): back to the one it had, and that version is not taken again.`);
+      continue;
+    }
+    return code;
+  }
+}
+
 // ---------- the agent ----------
 
 async function main() {
   const argv = process.argv.slice(2);
+  const own = (name) => {
+    const i = argv.indexOf(name);
+    return i >= 0 && (argv.indexOf('--') < 0 || i < argv.indexOf('--'));
+  };
+  // The task or service runs this supervisor (#2337), which runs the agent as its child and starts it again on a new file.
+  if (own('--supervise') && !own('--install')) {
+    const args = [...argv];
+    args.splice(argv.indexOf('--supervise'), 1);
+    const logAt = own('--log') ? argv[argv.indexOf('--log') + 1] : null;
+    if (logAt) logTo(resolve(logAt));
+    const say = (line) => console.log(new Date().toLocaleTimeString(), line);
+    return process.exit(await supervise(args, { file: realpathSync(process.argv[1]), log: say }));
+  }
+  const supervised = own('--supervised');
+  if (supervised) argv.splice(argv.indexOf('--supervised'), 1);
   const dash = argv.indexOf('--');
   const command = dash < 0 ? [] : argv.slice(dash + 1);
   const opts = dash < 0 ? argv : argv.slice(0, dash);
@@ -2818,12 +3047,14 @@ async function main() {
   if (installName !== null) {
     const agent = realpathSync(process.argv[1]);
     const args = [appUrl, token, ...(configArg ? ['--config', resolve(configArg)] : []), ...(claudeMcp ? ['--claude-mcp', claudeMcp] : []), ...(command.length ? ['--', ...command] : [])];
-    return installService(installName || joinedName, [process.execPath, agent, ...args]).catch((err) => {
+    return installService(installName || joinedName, [process.execPath, agent, '--supervise', ...args]).catch((err) => {
       console.error(err.message);
       process.exit(1);
     });
   }
   if (logFile) logTo(resolve(logFile));
+  // Its supervisor's pipe closes when that process is gone (the task ended, killed): this one goes too, or two would run.
+  if (supervised) process.once('disconnect', () => process.exit(0));
   const auth = { Authorization: `Bearer ${token}` };
   const log = (...a) => console.log(new Date().toLocaleTimeString(), ...a);
 
@@ -3103,6 +3334,25 @@ async function main() {
     }
   }
 
+  // What a swap now would cut into: a workspace task, a minion turn, or a session of a lent MCP server (workspace
+  // sessions hold nothing between calls; jobs are kept on disk and taken up again).
+  const updater = new SelfUpdate({
+    file: realpathSync(process.argv[1]),
+    appUrl,
+    supervised,
+    log,
+    busy: () => {
+      if (host?.busy.size) return `${host.busy.size} workspace task${host.busy.size === 1 ? '' : 's'}`;
+      if (worker?.turns.size) return `${worker.turns.size} minion turn${worker.turns.size === 1 ? '' : 's'}`;
+      const mcp = [...sessions.values()].filter((s) => s.proc).length;
+      return mcp ? `${mcp} MCP session${mcp === 1 ? '' : 's'}` : null;
+    },
+    report: (body) =>
+      fetch(new URL('/api/machines/agent-update', appUrl), { method: 'POST', headers: { ...auth, 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(15_000) })
+        .then((r) => r.ok)
+        .catch(() => false),
+  });
+  setInterval(() => updater.check().catch((err) => log(`Update failed: ${err.message}`)), 15_000).unref();
   let retry = 0;
   async function connect() {
     const url = new URL('/api/machines/connect', appUrl);
@@ -3110,6 +3360,8 @@ async function main() {
     url.searchParams.set('command', describe);
     // It lends nothing until it has said what it found and heard what is ticked.
     if (managed) url.searchParams.set('v', '2');
+    // It updates itself (#2337), which only a supervised one can: a Citadel that sees no update=1 shows the row's Update.
+    if (supervised) url.searchParams.set('update', '1');
     // The app pings every 25 s. Silence for a minute (after a sleep, say) means the connection is dead though
     // nothing said so: drop it and connect again. A beat every 20 s tells the app this computer is awake, and on a test box who has its screen (#1422).
     const quiet = new AbortController();
@@ -3143,6 +3395,9 @@ async function main() {
         retry = 0;
         // After the info that lists what this agent holds: then whatever ended while it was away is reported.
         sendInfo().then(() => (runner.connected(), builds.connected()));
+        updater.connected();
+      } else if (msg.files) {
+        updater.want(msg.files).catch((err) => log(`Update failed: ${err.message}`));
       } else if (msg.replaced) {
         throw Object.assign(new Error(`another agent connected with this machine's token, from ${msg.by || 'another computer'}; run only one`), { replaced: true });
       } else if (msg.lend) {

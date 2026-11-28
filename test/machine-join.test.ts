@@ -201,7 +201,7 @@ test('the commands carry the address and code, and the Windows one registers the
   const at = (s: string) => win.indexOf(s);
   assert.ok(at('--join cj_AAAAAAAAAAAA') > at('curl.exe') && at('--join') < at('Register-ScheduledTask'), 'joined after the download, before any task');
   assert.match(win, /if \(\$LASTEXITCODE\) \{ throw "The app did not take the join code/);
-  assert.match(win, /-Argument "--headless `"\$node`" `"\$dir\\machine-agent\.mjs`" https:\/\/m \$token --config /);
+  assert.match(win, /-Argument "--headless `"\$node`" `"\$dir\\machine-agent\.mjs`" --supervise https:\/\/m \$token --config /);
   assert.match(win, /Register-ScheduledTask -Force -TaskName "Coordinator agent \(\$name\)"/);
   // The lines it prints expand $name only; everything else stays as typed.
   assert.match(win, /"Stop it: [^\n]*-TaskName `"Coordinator agent \(\$name\)`"[^\n]*Stop-Process -Id `\$_\.ProcessId -Force }"\n/);

@@ -1074,3 +1074,22 @@ test("a game on a quiet PC, rebuilt: one or two small jobs run, and ToC's big jo
   load.stop();
   db.db.close();
 });
+
+test("a job bigger than the PC's share waits for all of the share, not for room it never leaves, and doesn't hold the machine for ever (#2333 review)", () => {
+  // ToC's check measured 8 threads on an 8-thread PC: 80% of it is 6, so it could never find 8 free.
+  const rows: PoolRow[] = [1, 2, 3].map((n) => ({ repo: 'caraminden/theory-of-crafting', job_id: 900 + n, run_id: 900 + n, project_id: TOC, name: 'check', labels: '[]', size: 4, ship: 0, first_seen: 0, placed_machine: null, placed_at: null, runner: null, ran_on: null, started_at: null, ended_at: n, cores: 8 }));
+  const w = poolWorld({ store: books(rows) });
+  w.desk.pc = { threads: 8, used: 2 };
+  let v = w.pool.pass(w.sight([w.j(w.toc, 1, { name: 'check' })]));
+  assert.equal(w.starts.length, 0);
+  assert.equal(v.line[0].size, 8);
+  assert.match(v.line[0].why!, /^room on cara-desktop: needs 6 threads, 4 free/, "the PC's whole share is what it waits for");
+  w.tick(POOL.pollMs);
+  w.desk.pc = { threads: 8, used: 0 };
+  v = w.pool.pass(w.sight([w.j(w.toc, 1, { name: 'check' })]));
+  assert.deepEqual(
+    w.starts.map((s) => s.job),
+    [1],
+    'a quiet PC starts it',
+  );
+});

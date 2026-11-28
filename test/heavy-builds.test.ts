@@ -400,4 +400,8 @@ test("a build waits for the whole PC's room as the runner pool's jobs do: its ow
   balancer.done('build:5');
   assert.equal(buildRoom(balancer, 1, job(6), null, pc(0, { off: 'is stepping back: Cara is in a game' })), 'wait');
   assert.equal(buildRoom(balancer, 1, job(7), null, pc(0, { use: null })), 'wait', 'no fresh reading: it cannot tell quiet from full');
+  // A Builds-only machine with no runner agent sends no readings: the balancer's room stands, and only a pause holds it.
+  assert.equal(buildRoom(balancer, 1, job(8), null, { off: null, unseen: 0 }), 'start', 'no runner agent: not measured, not held');
+  balancer.done('build:8');
+  assert.equal(buildRoom(balancer, 1, job(9), null, { off: 'is paused', unseen: 0 }), 'wait');
 });

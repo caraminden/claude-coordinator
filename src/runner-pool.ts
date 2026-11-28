@@ -179,6 +179,8 @@ export interface PoolMachine {
   free: number;
   /** P5: the owner's CI limit before minion turns take their share; a job within it waits for room there, never falls back. Left out: `limit`. */
   cap?: number;
+  /** The whole PC's share new jobs stay under (POOL.pcShare of its threads); a job bigger than it needs only this much free, as a build does. Left out: not measured. */
+  most?: number;
   /** Why it takes no new job now ("is offline", "is paused", P4's "Cara is in a game"); null: it may. */
   off: string | null;
 }
@@ -266,13 +268,15 @@ export function place(i: PlaceIn): Placed[] {
     // The held job isn't named: it may be another scheme's, which this job's people can't see.
     if (!open.length) return out(null, `held for a bigger job ahead of it on ${on.map((m) => m.name).join(', ')}`);
     const warm = i.warm.get(job.scheme) ?? null;
+    // A job above the PC's share waits for all of it, not for room the share never leaves (it would hold the machine for ever).
+    const need = (m: PoolMachine) => Math.min(n.size, m.most ?? Infinity);
     const [fit] = rank(
-      open.filter((m) => free.get(m.id)! >= n.size).map((m) => ({ ...m, free: free.get(m.id)! })),
+      open.filter((m) => free.get(m.id)! >= need(m)).map((m) => ({ ...m, free: free.get(m.id)! })),
       { warm },
     );
     if (fit) {
-      seen.set(fit.id, seen.get(fit.id)! - n.size);
-      if (!job.standing) real.set(fit.id, real.get(fit.id)! - n.size);
+      seen.set(fit.id, seen.get(fit.id)! - need(fit));
+      if (!job.standing) real.set(fit.id, real.get(fit.id)! - need(fit));
       return out(fit.id, null);
     }
     // Only a machine whose whole limit fits it is waited for (held): holding one it can never fit would starve it.
@@ -283,7 +287,7 @@ export function place(i: PlaceIn): Placed[] {
       big.map((m) => ({ ...m, free: free.get(m.id)! + 1 })),
       { warm },
     );
-    const room = `room on ${name(best.id)}: needs ${plural(n.size, 'thread')}, ${free.get(best.id)!} free`;
+    const room = `room on ${name(best.id)}: needs ${plural(need(best), 'thread')}, ${free.get(best.id)!} free`;
     if (i.now - job.since < POOL.bigHoldMs || job.standing) return out(null, room);
     held.set(best.id, job);
     return out(null, `${room}; nothing smaller starts there meanwhile`);
@@ -703,7 +707,7 @@ export class RunnerPool {
     };
     const used = usedNow();
     // A machine whose agent has sent no fresh sample (Citadel just restarted, or the agent stopped) starts nothing until one comes: it can't tell a quiet PC from a full one.
-    const machines = pcs.map(({ hosts: _, cpu: __, pc, ...m }) => ({ ...m, off: m.off ?? (pc === null ? 'has sent no fresh load reading (its runner agent sends one every 30 seconds)' : null), free: used.get(m.id)?.free ?? m.limit }));
+    const machines = pcs.map(({ hosts: _, cpu: __, pc, ...m }) => ({ ...m, off: m.off ?? (pc === null ? 'has sent no fresh load reading (its runner agent sends one every 30 seconds)' : null), free: used.get(m.id)?.free ?? m.limit, ...(used.get(m.id)?.pc ? { most: used.get(m.id)!.pc!.most } : {}) }));
     const placed = place({ jobs: waiting.filter((j) => !covered.has(`${j.repo}#${j.id}`)), machines, now, lastStart: this.lastStart, warm: this.warm });
     const nameOf = (id: number | null) => (id === null ? null : (machines.find((m) => m.id === id)?.name ?? `machine ${id}`));
     const labelsOf = (repo: string, id: number) => sight.jobs.find((j) => j.repo === repo && j.id === id)?.labels ?? [];

@@ -488,3 +488,19 @@ test("a green note that isn't the full lane's, or went past known reds, still ge
     assert.equal(w.runs[0].sha, c1);
   }
 });
+
+test('with a known red in the ledger, a full-gate head still gets its run, which is what clears the ledger', async () => {
+  const w = world();
+  w.commit('one');
+  await w.tick();
+  await w.finish(red('test/x.test.ts'));
+  assert.equal(w.fm.view(PEEK).reds.length, 1);
+  const c2 = w.commit('two, a full-gate ship');
+  gated(w.repo, c2);
+  w.fm.landed(PEEK, 7, c2);
+  await w.tick();
+  assert.equal(w.runs.length, 2);
+  assert.equal(w.runs[1].sha, c2);
+  await w.finish(GREEN);
+  assert.equal(w.fm.view(PEEK).reds.length, 0);
+});

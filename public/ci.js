@@ -581,7 +581,9 @@ const parkRow = (s, park, on, redraw) => {
     },
     'Remove them for good',
   );
-  return hueRow({ hue: park.error ? 'waiting' : 'held', lead: park.error ? 'GitHub refused' : kept && on ? 'Coming off' : `${n} parked`, meta: on && !kept && !park.error ? keep : null }, text);
+  const row = hueRow({ hue: park.error ? 'waiting' : 'held', lead: park.error ? 'GitHub refused' : kept && on ? 'Coming off' : `${n} parked` }, text);
+  // The button under the row, not beside it: the row's words need the width on a phone.
+  return h('div', { class: 'hue-rows' }, row, on && !kept && !park.error ? h('div', { class: 'ci-park-keep' }, keep) : null);
 };
 
 /**
@@ -609,10 +611,10 @@ function poolBlock(s, pool, redraw) {
       icon: 'rows',
       hue,
       title: 'The runner pool',
-      summary: [on ? toneChip('ok', 'On the pool') : toneChip('neutral', 'Standing runners'), mine.length ? `${mine.length} in line · ${pool.total} in all` : `nothing in line · ${pool.total} in all`],
+      summary: [on ? toneChip('ok', 'On the pool') : toneChip('neutral', 'Standing runners'), park && !park.kept ? toneChip(park.error ? 'warn' : 'violet', `${park.runners + park.waiting} parked`) : null, mine.length ? `${mine.length} in line · ${pool.total} in all` : `nothing in line · ${pool.total} in all`],
     },
     poolSwitch(s, pool, redraw),
-    park ? h('div', { class: 'hue-rows' }, parkRow(s, park, on, redraw)) : null,
+    park ? parkRow(s, park, on, redraw) : null,
     h('p', { class: 'look-prose' }, prose),
     mine.length
       ? showFirst({ key: `ci-pool-${s.id}`, items: mine.map(poolItem), n: 6, noun: 'jobs', wrap: (rows) => h('div', { class: 'hue-rows' }, ...rows) })

@@ -258,3 +258,4 @@
   .ci-pool-switch { min-height: var(--control-h); }
   .ci-pool-switch .rules-switch { width: 3.75rem; min-width: 3.75rem; height: 2.5rem; min-height: 2.5rem; border: 0.5rem solid transparent; background-clip: padding-box; }
 }
+.ci-park-keep { display: flex; justify-content: flex-end; }

@@ -876,7 +876,7 @@ const buildPlacer = new BuildPlacer({
 const jobs = new MachineJobs({
   store,
   broadcast,
-  room: (id, job) => (job.key.startsWith('build:') ? buildRoom(balancer, id, job, buildsRole(id)?.caps.threads ?? null, buildPc(id)) : buildRoom(balancer, id, job, null)),
+  room: (id, job) => (job.key.startsWith('build:') ? buildRoom(balancer, id, job, buildsRole(id)?.caps.threads ?? null, buildPc(id, job.size)) : buildRoom(balancer, id, job, null)),
   heavyDone: (key) => balancer.done(key),
   heavyHeld: (id, job) => balancer.hold(id, job),
   buildsMay: (job) => buildPlacer.buildsMay(job.machine_id, job.project_id),
@@ -2404,12 +2404,14 @@ function buildsUnseen(id: number, now: number): number {
 function withBuilds(id: number, pc: PcUse | null): PcUse | null {
   return pc && { ...pc, used: pc.used + buildsUnseen(id, Date.now()) };
 }
-function buildPc(id: number): BuildPc {
+function buildPc(id: number, size: number): BuildPc {
   const now = Date.now();
+  // The pool's pass feeds the owner-busy watch only where CI is on: a Builds-only PC's game or busy spell is read here.
+  const ciOn = store.machineRoles(id).some((r) => r.role === 'ci' && r.on);
   // Only a runner agent sends the PC's readings: a Builds-only machine without one keeps the balancer's room.
   const windows = !!machines.runnerHost(id, 'windows');
   // The pool's just-started jobs count too, as builds count in the pool's room: each lane's new starts are unseen by the other's reading.
-  return { off: offWords(ownerBusy.use(id)), ...(windows || machines.runnerHost(id, 'linux') ? { use: ciLoad.pcThreads(id, now, RUNNER_POOL.pcWindowMs, windows) } : {}), unseen: buildsUnseen(id, now) + runnerPool.unseenOn(id, now) };
+  return { off: offWords(ciOn ? ownerBusy.use(id) : ownerBusy.look(id, size * BUSY.memPerThreadGb)), ...(windows || machines.runnerHost(id, 'linux') ? { use: ciLoad.pcThreads(id, now, RUNNER_POOL.pcWindowMs, windows) } : {}), unseen: buildsUnseen(id, now) + runnerPool.unseenOn(id, now) };
 }
 const ownerBusy = new OwnerBusy({
   store,

@@ -1033,7 +1033,8 @@ test("a game on a quiet PC, rebuilt: one or two small jobs run, and ToC's big jo
     { repo: 'caraminden/theory-of-crafting', job_id: 910 + n, run_id: 910 + n, project_id: TOC, name: 'lint', labels: '[]', size: 4, ship: 0, first_seen: 0, placed_machine: null, placed_at: null, runner: null, ran_on: null, started_at: null, ended_at: n, cores: 1.6 },
   ]);
   const w = poolWorld({ limit: 32, store: books(rows) });
-  // Rebuilt, not read: no stored sample is known to be her game alone. Windows at 40% of 32 threads, under owner-busy's
+  // Rebuilt, not read: no stored sample is known to be her game alone. Windowed (a full-screen game steps the PC back
+  // whole, owner-busy's own rule), Windows at 40% of 32 threads, under owner-busy's
   // half-the-CPU line, WSL idle; the agent samples every 30 seconds.
   const game = (at: number, pct: number) => {
     load.add(desk, { host: 'DESKTOP-G248IJ8', os: 'windows', cores: 32, cpu: pct, mem_total: 192 * 1024 * MiB, mem_free: 100 * 1024 * MiB, hv: { total: pct, vms: {} }, runners: [] }, at);

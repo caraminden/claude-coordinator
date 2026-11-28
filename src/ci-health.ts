@@ -138,7 +138,7 @@ export {
   CI_SENDER,
   itemKey,
 } from './ci-problems.ts';
-import { branchTips, type CiView, fallbackStreak, fallbacksOf, type GhBody, type GhNote, type Job, movedRuns, type Run, type Runner, runKind, runMinion, runningNow, type ShipTime, shipTimes, viewRun } from './ci-view.ts';
+import { branchTips, type CiView, fallbackStreak, fallbacksOf, type GhBody, type GhNote, type Job, movedRuns, pendingRuns, poolMachineName, type Run, type Runner, runKind, runMinion, runningNow, type ShipTime, shipTimes, viewRun } from './ci-view.ts';
 import type { RetroLine } from './land-reds.ts';
 export { type CiView, type Job, type Run, type Runner, runKind, runMinion, runningNow, type ViewRun } from './ci-view.ts';
 import { type LandSeen, type LandState, newLandState, landStep, landProblems, ownFallbackProblems } from './ci-land-gate.ts';
@@ -711,6 +711,7 @@ export class CiHealth {
           return { name: j.name, labels: j.labels, since: j.created_at, run: j.run_id, ...(r && { branch: r.head_branch, event: r.event, minion: minion(r) }) };
         }),
       ...runningNow(all, runs, runners, minion),
+      pending: pendingRuns(runs, all, minion),
       workflows: shown,
       runs: runs.slice(0, 30).map((r) => ({ ...viewRun(slug, r, minion, all), ...(moved.has(r.id) && { moved: moved.get(r.id)?.why }) })),
       fallbacks,
@@ -749,7 +750,9 @@ export class CiHealth {
         ...view,
         runners: view.runners && view.runners.map((r) => (asleep.has(r.name) ? { ...r, asleep: true as const } : r)),
         waiting: view.waiting.map((j) => ({ ...j, who: who(j) })),
-        running: (view.running ?? []).map((j) => ({ ...j, who: who(j) })),
+        // A runner-pool runner (#2330) says which machine it is on.
+        running: (view.running ?? []).map((j) => ({ ...j, who: who(j), machine: poolMachineName(j.runner, (m) => this.store.getMachine(m)?.name) })),
+        pending: (view.pending ?? []).map((r) => ({ ...r, who: who({ minion: r.minion, branch: r.branch, event: r.event }) })),
         workflows: view.workflows.map((w) => ({ ...w, quiet: quiet.has(w.file) && !watch.has(w.file), verdict: w.verdict && { ...w.verdict, who: who(w.verdict) } })),
         runs: view.runs.map((r) => ({ ...r, who: who(r) })),
       };

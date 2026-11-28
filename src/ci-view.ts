@@ -112,9 +112,11 @@ export interface CiView {
   runners: { name: string; status: string; busy: boolean; labels: string[]; job: string | null; offlineSince: number | null; asleep?: true }[] | null;
   waiting: { name: string; labels: string[]; since: string; run: number; branch?: string; event?: string; minion?: number | null }[];
   /** Jobs running now, on which runner, since when and for which minion (Cara, 2026-11-18: "show what is running on the CI"); absent in older views. */
-  running?: { name: string; runner: string; since: string; run: number; branch?: string; event?: string; minion?: number | null }[];
+  running?: { name: string; runner: string; since: string; run: number; branch?: string; event?: string; minion?: number | null; workflow?: string; sha?: string }[];
   /** The queue per set of runner labels, with how many online runners serve it (null when they can't be listed). */
   queues?: { labels: string[]; jobs: number; runners: number | null }[];
+  /** Runs GitHub holds back (status `pending`, a concurrency group), oldest first, each with the run ahead of it (#2330); absent in older views. */
+  pending?: PendingRun[];
   /** `quiet`: in the scheme's ci_quiet and not its ci_watch, so its red rings no one (TWIReader #990); set by snapshot from the settings now. */
   workflows: { name: string; file: string; verdict: ViewRun | null; skipped: string[]; quiet?: boolean }[];
   runs: ViewRun[];
@@ -240,7 +242,7 @@ export function runMinion(branch: string, sha: string, tickets: Pick<Ticket, 'nu
 export function runningNow(all: Job[], runs: Run[], runners: Runner[] | null, minion: (r: Run) => number | null): Pick<CiView, 'running' | 'queues'> {
   const ofRun = (j: Job) => {
     const r = runs.find((x) => x.id === j.run_id);
-    return r ? { branch: r.head_branch, event: r.event, minion: minion(r) } : {};
+    return r ? { branch: r.head_branch, event: r.event, minion: minion(r), workflow: r.name, sha: r.head_sha.slice(0, 7) } : {};
   };
   const running = all.filter((j) => j.status === 'in_progress' && j.runner_name).map((j) => ({ name: j.name, runner: j.runner_name!, since: j.started_at ?? j.created_at, run: j.run_id, ...ofRun(j) }));
   const groups = new Map<string, Job[]>();
@@ -256,6 +258,43 @@ export function runningNow(all: Job[], runs: Run[], runners: Runner[] | null, mi
     }))
     .sort((a, b) => b.jobs - a.jobs);
   return { running, queues };
+}
+
+/** A run held by a concurrency group: it has no jobs yet, and `behind` is the earlier unfinished run of its workflow it waits for. */
+export interface PendingRun {
+  run: number;
+  name: string;
+  sha: string;
+  branch: string;
+  event?: string;
+  since: string;
+  minion: number | null;
+  behind: { run: number; name: string; sha: string; status: string; runner: string | null } | null;
+}
+
+/**
+ * The runs GitHub holds (#2330, status `pending`: its concurrency group has another run going), oldest first. GitHub names no group,
+ * so the run it waits behind is the nearest earlier unfinished run of the same workflow, and `runner` is where that one's job runs.
+ */
+export function pendingRuns(runs: Run[], jobs: Job[], minion: (r: Run) => number | null): PendingRun[] {
+  const at = (r: Run) => Date.parse(r.created_at);
+  return runs
+    .filter((r) => r.status === 'pending')
+    .sort((a, b) => at(a) - at(b))
+    .map((r) => {
+      const ahead = runs.filter((x) => x.id !== r.id && x.workflow_id === r.workflow_id && x.status !== 'completed' && at(x) <= at(r) && (at(x) < at(r) || x.id < r.id)).sort((a, b) => at(b) - at(a))[0];
+      const runner = ahead ? (jobs.find((j) => j.run_id === ahead.id && j.status === 'in_progress' && j.runner_name)?.runner_name ?? null) : null;
+      return { run: r.id, name: r.name, sha: r.head_sha.slice(0, 7), branch: r.head_branch, event: r.event, since: r.created_at, minion: minion(r), behind: ahead ? { run: ahead.id, name: ahead.name, sha: ahead.head_sha.slice(0, 7), status: ahead.status, runner } : null };
+    });
+}
+
+/** The machine a runner-pool runner (`pool-m7-l1-…`, src/runner-slots.ts poolName) runs on, by its id; null for any other runner. */
+export const poolMachine = (runner: string): number | null => Number(/^pool-m(\d{1,9})-/.exec(runner)?.[1]) || null;
+
+/** The name of the machine a runner-pool runner is on (`nameOf` looks it up), "machine 7" when unknown; undefined for any other runner. */
+export function poolMachineName(runner: string, nameOf: (id: number) => string | undefined): string | undefined {
+  const id = poolMachine(runner);
+  return id ? (nameOf(id) ?? `machine ${id}`) : undefined;
 }
 
 /** What a run with no minion is, for the CI page: a schedule, a run by hand, the default branch itself, or its branch. */

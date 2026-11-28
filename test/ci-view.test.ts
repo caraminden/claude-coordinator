@@ -2,7 +2,7 @@
 // verdict, and the ship script's fallbacks off GitHub, a streak of which rings.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { fallbackStreak, fallbacksOf, type Job, movedRuns, type Run, runShape, shipTimes } from '../src/ci-view.ts';
+import { fallbackStreak, fallbacksOf, type Job, movedRuns, pendingRuns, poolMachine, type Run, runShape, shipTimes } from '../src/ci-view.ts';
 import { ownFallbackProblems } from '../src/ci-land-gate.ts';
 import { parseRetro } from '../src/land-reds.ts';
 
@@ -118,4 +118,49 @@ test('two ships in a row moved off GitHub ring; a ship with its own verdict on G
   assert.equal(fallbackStreak(going, [...jobs, ...ghRun(3, T('10:20'), T('10:21'), [['in_progress', null]])], fb).length, 2);
   const red = [run(3, 'land/ticket/3-c', T('10:20'), T('10:23'), 'failure'), ...runs];
   assert.deepEqual(fallbackStreak(red, [...jobs, ...ghRun(3, T('10:20'), T('10:23'))], fb), []);
+});
+
+// #2330: a run held by a concurrency group has no jobs yet; the page says which run it waits behind.
+test('pendingRuns: a pending run names the run of its workflow going ahead of it, and where that one runs', () => {
+  const ahead = run(10, 'main', T('10:00'), T('10:05'), null);
+  const other = run(11, 'main', T('10:01'), T('10:05'), null, { workflow_id: 2, name: 'e2e' });
+  const held = run(12, 'main', T('10:02'), T('10:02'), null, { status: 'pending' });
+  const jobs = [job(10, 'e2e', ['self-hosted', 'peek-auras-ci'], 'in_progress', null)];
+  jobs[0].runner_name = 'peek-auras-desktop';
+  const got = pendingRuns([held, other, ahead], jobs, () => 7);
+  assert.equal(got.length, 1);
+  assert.equal(got[0].run, 12);
+  assert.equal(got[0].minion, 7);
+  assert.deepEqual(got[0].behind, { run: 10, name: 'tests', sha: 'sha10', status: 'in_progress', runner: 'peek-auras-desktop' });
+});
+
+test('pendingRuns: nothing ahead of it reads as no run named; settled runs and other statuses are not listed', () => {
+  const held = run(12, 'main', T('10:02'), T('10:02'), null, { status: 'pending' });
+  const done = run(9, 'main', T('09:00'), T('09:05'));
+  const queued = run(13, 'main', T('10:03'), T('10:03'), null, { status: 'queued' });
+  const got = pendingRuns([held, done, queued], [], () => null);
+  assert.deepEqual(
+    got.map((p) => [p.run, p.behind]),
+    [[12, null]],
+  );
+});
+
+test('pendingRuns: of several runs ahead, a pending run waits behind the one nearest before it, oldest pending first', () => {
+  const a = run(1, 'main', T('10:00'), T('10:05'), null);
+  const b = run(2, 'main', T('10:01'), T('10:05'), null, { status: 'queued' });
+  const p1 = run(3, 'main', T('10:02'), T('10:02'), null, { status: 'pending' });
+  const p2 = run(4, 'main', T('10:03'), T('10:03'), null, { status: 'pending' });
+  const got = pendingRuns([p2, p1, b, a], [], () => null);
+  assert.deepEqual(
+    got.map((p) => [p.run, p.behind?.run]),
+    [
+      [3, 2],
+      [4, 3],
+    ],
+  );
+});
+
+test('poolMachine: reads the machine id off a runner pool name', () => {
+  assert.equal(poolMachine('pool-m7-l1-j42'), 7);
+  assert.equal(poolMachine('peek-auras-desktop'), null);
 });

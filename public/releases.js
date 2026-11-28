@@ -313,6 +313,11 @@ function changeNow(next, c) {
   return [h('b', { class: c.waitingOn ? 'waits' : 'work' }, c.label ?? stageName(c.stage)), ' ', h('span', { class: 'muted' }, nowWords(c, changeEta(next, c)))];
 }
 
+/** What a release waits on in CI (a runner, the run before it, its checks): src/release-readers.ts holdText and waits.ts words. */
+const CI_WAIT = /\bCI\b|waiting for the run|checks? wait|for a runner/i;
+/** A link to the scheme's CI page (#2330) beside a release's "now" words when it is waiting on CI: the runners, the queue and the held runs are there. @param {number} projectId @param {ReleaseProgress} p */
+const ciLink = (projectId, p) => (CI_WAIT.test(`${p.waitingOn ?? ''} ${p.text ?? ''} ${p.label ?? ''}`) ? [' · ', h('a', { class: 'rel-ci-link', href: `#/p/${projectId}/ci`, title: 'What each CI runner is running and what waits for one' }, 'CI page')] : '');
+
 // ---------- the page ----------
 
 /** @type {HTMLElement | null} */

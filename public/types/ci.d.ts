@@ -348,12 +348,29 @@ export interface CiWaitingJob {
 export interface CiRunningJob {
   name: string;
   runner: string;
+  /** The run's workflow and its commit (#2330), and for a runner-pool runner the machine it is on. */
+  workflow?: string;
+  sha?: string;
+  machine?: string;
   since: string;
   run: number;
   branch?: string;
   event?: string;
   minion?: number | null;
   who?: CiWho;
+}
+
+/** A run GitHub holds behind another of its workflow (#2330): no jobs yet, and the run ahead of it. */
+export interface CiPendingRun {
+  run: number;
+  name: string;
+  sha: string;
+  branch: string;
+  event?: string;
+  since: string;
+  minion: number | null;
+  who?: CiWho;
+  behind: { run: number; name: string; sha: string; status: string; runner: string | null } | null;
 }
 
 export interface CiQueue {
@@ -378,6 +395,7 @@ export interface CiViewData {
   waiting: CiWaitingJob[];
   running?: CiRunningJob[];
   queues?: CiQueue[];
+  pending?: CiPendingRun[];
   workflows: CiWorkflow[];
   runs: CiRun[];
   fallbacks?: CiFallback[];

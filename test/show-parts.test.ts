@@ -85,3 +85,9 @@ test('the router reads ?show= off any page address, and only a part name', () =>
   assert.equal(showParts('#/p/2?e=12'), null);
   assert.equal(showParts('#/p/2?show="><img>'), null);
 });
+
+test('the CI page is findable by what people ask (#2330)', () => {
+  assert.equal(findParts('what is the CI running').at(0)?.name, 'ci-runners');
+  assert.equal(findParts('pending ci runs queue')[0]?.name, 'ci-queue');
+  assert.equal(partLink(PARTS.find((p) => p.name === 'ci-runners')!, 4), '#/p/4/ci?show=ci-runners');
+});

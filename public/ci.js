@@ -3,7 +3,7 @@
 // scheme with CI. Overview: its open problems with what, why and the fix, each workflow's verdict on main, its runners and
 // what they run, the queue, and the CI desktop's load (collapsed); History: recent runs (#1019). It reads /api/ci
 // (src/ci-health.ts snapshot) and changes nothing. The CI chip beside Releases (and the top bar's) opens it, its dot the worst it shows.
-/** @import { CiPool, CiPoolJob, CiRead, CiScheme, CiProblem, CiRun, CiFallback, CiViewData, CiWho, CiWaitingJob, CiRunningJob, CiQueue, CiWorkflow, PcView, HostLoad, ReadFailed, TestHealth, CiNumbersView } from './types/ci.js' */
+/** @import { CiPool, CiPoolJob, CiRead, CiScheme, CiProblem, CiRun, CiFallback, CiViewData, CiWho, CiWaitingJob, CiRunningJob, CiPendingRun, CiQueue, CiWorkflow, PcView, HostLoad, ReadFailed, TestHealth, CiNumbersView } from './types/ci.js' */
 /** @import { ListedTicket } from './types/list.js' */
 /** @import { View, Scheme } from './types.js' */
 /** @import { StatusData } from './types/status.js' */
@@ -296,7 +296,7 @@ function runningBlock(s, now, ui) {
   const running = (v.running ?? []).filter((j) => !ships.has(j.run));
   const own = v.runners ?? [];
   const names = new Set(own.map((r) => r.name));
-  const jobCell = (/** @type {CiRunningJob} */ j) => [ext(`https://github.com/${v.slug}/actions/runs/${j.run}`, j.name), ' · ', whoText(j)];
+  const jobCell = (/** @type {CiRunningJob} */ j) => [ext(`https://github.com/${v.slug}/actions/runs/${j.run}`, j.name), ' · ', whoText(j), j.workflow ? h('span', { class: 'muted', title: `Run of ${j.workflow}${j.sha ? ` on commit ${j.sha}` : ''}` }, ` · ${j.workflow}${j.sha ? ` ${j.sha}` : ''}`) : ''];
   const since = (/** @type {CiRunningJob | undefined} */ j) => (j ? shortSpan(now - Date.parse(j.since)) : null);
   const rows = own.map((r) => {
     const j = running.find((x) => x.runner === r.name);
@@ -320,10 +320,13 @@ function runningBlock(s, now, ui) {
   });
   const count = (/** @type {string} */ w) => rows.filter((r) => r.word === w).length;
   // GitHub's own runners (and every runner, when the repo's can't be listed): one row, opened by a click to a row per job.
-  const theirs = running.filter((j) => !names.has(j.runner));
+  // The runner pool's one-job runners (#2330) are Citadel's own, on a machine: a row per job, not GitHub's.
+  const poolJobs = running.filter((j) => !names.has(j.runner) && j.machine);
+  const theirs = running.filter((j) => !names.has(j.runner) && !j.machine);
   const where = v.runners === null ? 'Runners' : "GitHub's runners";
   /** @type {Child[]} */
   const items = rows.map((r) => r.el);
+  items.push(...poolJobs.map((j) => hueRow({ hue: 'running', lead: 'busy', meta: since(j) }, h('strong', { title: `${j.runner}: a one-job runner of Citadel's runner pool` }, j.machine), ' ', jobCell(j))));
   items.push([
     hueRow(
       { hue: theirs.length ? 'running' : 'done', lead: theirs.length ? `${theirs.length} running` : 'none', meta: theirs.length ? h('button', { type: 'button', class: 'secondary small ci-now-more', 'aria-expanded': String(ui.hostedOpen), onclick: ui.toggleHosted }, ui.hostedOpen ? 'Hide jobs' : 'Show jobs') : null },
@@ -338,7 +341,7 @@ function runningBlock(s, now, ui) {
   const head = queues.length ? queues.map(queueWords).join(' · ') : 'nothing queued';
   // The Runners tab's notes (#1019: runners moved onto Overview), for a repo whose runners can't be listed or that has none.
   const note = v.runners === null ? "CI health can't list this repo's runners: it needs a repo admin's linked GitHub." : !own.length ? "No self-hosted runners; jobs run on GitHub's." : v.runs.some(githubShip) ? "Ships don't run here unless GitHub can't take them (see Fallbacks)." : '';
-  const busy = count('busy') + theirs.length,
+  const busy = count('busy') + theirs.length + poolJobs.length,
     off = count('offline'),
     asleep = count('asleep');
   const [tone, word] = off ? ['warn', `${off} offline`] : busy ? ['info', `${busy} busy`] : asleep ? ['ok', `${asleep} asleep`] : ['ok', 'Idle'];
@@ -348,7 +351,9 @@ function runningBlock(s, now, ui) {
     showFirst({ key: `ci-running-${s.id}`, items, n: 6, noun: 'runners' }),
     note ? h('p', { class: 'look-prose' }, note) : null,
   );
-  return block(null, 'running', 'ci-running', row);
+  const sec = block(null, 'running', 'ci-running', row);
+  sec.setAttribute('data-part', 'ci-runners');
+  return sec;
 }
 
 /** A scheme's one line about the desktops its runners are on, linking to each one's row in the list (Josh, 2026-11-19: the load lives at the list's bottom, not in each scheme). */
@@ -370,6 +375,25 @@ function runsOn(s, pcs, ui) {
  * @param {string} slug
  */
 const waitItem = (j, slug) => hueRow({ hue: 'waiting', lead: 'queued', meta: age(j.since) }, h('span', { title: `${j.name}, for a runner with ${j.labels.join(', ')}, queued ${when(j.since)}` }, ext(`https://github.com/${slug}/actions/runs/${j.run}`, j.name)), ' · ', whoText(j));
+
+/**
+ * A run GitHub holds (#2330, status `pending`: its workflow's concurrency group has a run going), with the run ahead of it.
+ * @param {string} slug
+ */
+const pendingItem = (slug) => (/** @type {CiPendingRun} */ r) =>
+  hueRow(
+    { hue: 'waiting', lead: 'held', meta: age(r.since) },
+    h('span', { title: `${r.name} on ${r.sha}, held by its workflow's concurrency group since ${when(r.since)}` }, ext(`https://github.com/${slug}/actions/runs/${r.run}`, `${r.name} ${r.sha}`)),
+    ' · ',
+    whoText(r),
+    h(
+      'span',
+      { class: 'ci-detail-line muted' },
+      r.behind
+        ? ['behind the run on ', ext(`https://github.com/${slug}/actions/runs/${r.behind.run}`, r.behind.sha), `: ${r.behind.name}, ${r.behind.status === 'in_progress' ? `running${r.behind.runner ? ` on ${r.behind.runner}` : ''}` : r.behind.status === 'queued' ? 'waiting for a runner' : r.behind.status}`]
+        : 'waits for the run before it',
+    ),
+  );
 
 /** The queue in its order, adjacent jobs for one minion (or, with none, one kind of run) as one group (#1019, Cara: "sequential queued jobs for the same minion could be grouped"). */
 /** @param {CiWaitingJob[]} waiting */
@@ -418,18 +442,28 @@ function queueRows(g, slug, ui) {
  */
 function waitingBlock(s, now, ui) {
   const v = s.view;
+  const held = v.pending ?? [];
   const ships = shipRunIds(v);
   const waiting = v.waiting.filter((j) => !ships.has(j.run)),
     n = waiting.length;
   const oldest = n ? Math.min(...waiting.map((j) => Date.parse(j.since))) : 0;
   const groups = queueGroups(waiting);
   const [row] = settingsRow(
-    { key: `ci-waiting-${s.id}`, icon: 'rows', hue: n ? 'waiting' : 'done', title: 'Waiting for a runner', summary: n ? [toneChip('warn', `${n} waiting`), `oldest ${shortSpan(now - oldest)}`] : [toneChip('ok', 'Nobody'), 'no job is waiting'] },
+    {
+      key: `ci-waiting-${s.id}`,
+      icon: 'rows',
+      hue: n || held.length ? 'waiting' : 'done',
+      title: 'Waiting for a runner',
+      summary: [...(n ? [toneChip('warn', `${n} waiting`), `oldest ${shortSpan(now - oldest)}`] : [toneChip('ok', 'Nobody'), 'no job is waiting']), ...(held.length ? [toneChip('neutral', `${held.length} held`)] : [])],
+    },
     n ? statTiles([String(n), 'jobs queued', 'waiting'], [shortSpan(now - oldest), 'oldest wait', 'waiting']) : null,
     n ? showFirst({ key: `ci-waiting-${s.id}`, items: groups.map((g) => queueRows(g, v.slug, ui)), n: 5, noun: 'groups', wrap: (rows) => h('div', { class: 'hue-rows' }, ...rows.flat()) }) : emptyCard('No job is waiting', 'Jobs queue here when every runner is busy.'),
+    held.length ? h('div', { class: 'hue-rows ci-held' }, ...held.map(pendingItem(v.slug))) : null,
     v.runs.some(githubShip) ? h('p', { class: 'look-prose' }, "Shards waiting for GitHub's slots show with their ship, not here.") : null,
   );
-  return block(null, n ? 'waiting' : 'done', 'ci-waiting', row);
+  const sec = block(null, n || held.length ? 'waiting' : 'done', 'ci-waiting', row);
+  sec.setAttribute('data-part', 'ci-queue');
+  return sec;
 }
 
 // ---------- the runner pool (Build 11, specs/one-runner-pool.md section 7; P3: the per-scheme switch) ----------

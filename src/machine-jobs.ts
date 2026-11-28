@@ -1022,7 +1022,7 @@ export class MachineJobs {
 
 /** An output's path as the agent sends it, relative to /out: segments of safe names, no `..`, no absolute paths. */
 /** The threads a build job (H2) was sized at. */
-const buildThreads = (j: MachineJob) => Number((JSON.parse(j.kind) as { threads?: number }).threads) || HEAVY.gpu;
+export const buildThreads = (j: MachineJob) => Number((JSON.parse(j.kind) as { threads?: number }).threads) || HEAVY.gpu;
 
 export function safeRelPath(p: string): string {
   const parts = p

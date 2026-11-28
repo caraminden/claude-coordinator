@@ -65,7 +65,7 @@ import { CiAuto, noMachineCard, PASS_MS as CI_AUTO_PASS_MS } from './src/ci-auto
 import { COST, MachineBalancer } from './src/machine-balancer.ts';
 import { runnerOrder, runnerShares, runnersFor } from './src/machine-balancer.ts';
 import { storedReport } from './src/machine-join.ts';
-import { DEFAULT_SETTINGS, MachineJobs, storedSettings } from './src/machine-jobs.ts';
+import { DEFAULT_SETTINGS, MachineJobs, buildThreads, storedSettings } from './src/machine-jobs.ts';
 import { LongJobs } from './src/long-jobs.ts';
 import { gruntAtWork } from './src/live-state.ts';
 import { MinionJobs } from './src/minion-jobs.ts';
@@ -109,7 +109,7 @@ import { BUSY, OwnerBusy, offWords } from './src/owner-busy.ts';
 import { actionsMinutes, FALLBACK, Fallbacks, type Gh, PERIGEE_HEAVY, perigeeRunner, restartOnGithub } from './src/runner-fallback.ts';
 import { readPressure } from './src/host-load.ts';
 import { ghSend } from './src/gh-api.ts';
-import { BuildPlacer, buildRoom, buildsReady } from './src/heavy-builds.ts';
+import { BuildPlacer, type BuildPc, buildRoom, buildsReady } from './src/heavy-builds.ts';
 import { heavyNow } from './src/heavy-now.ts';
 import { appOwners } from './src/host-load.ts';
 import type { GhJob } from './src/gh-bodies.ts';
@@ -876,7 +876,7 @@ const buildPlacer = new BuildPlacer({
 const jobs = new MachineJobs({
   store,
   broadcast,
-  room: (id, job) => buildRoom(balancer, id, job, job.key.startsWith('build:') ? (buildsRole(id)?.caps.threads ?? null) : null),
+  room: (id, job) => (job.key.startsWith('build:') ? buildRoom(balancer, id, job, buildsRole(id)?.caps.threads ?? null, buildPc(id)) : buildRoom(balancer, id, job, null)),
   heavyDone: (key) => balancer.done(key),
   heavyHeld: (id, job) => balancer.hold(id, job),
   buildsMay: (job) => buildPlacer.buildsMay(job.machine_id, job.project_id),
@@ -2394,6 +2394,12 @@ const heavyPlacer = new HeavyPlacer({
 if (!BOOT_CHECK) every('heavy job leases', 15_000, () => heavyPlacer.expire());
 // Each CI machine's pause and its owner's busy spells (Build 11 P4, src/owner-busy.ts): the pool starts nothing new on one
 // that is paused or whose owner is in a game or working it hard, and says why in the job's reason.
+/** A machine's whole-PC say on a build (#2333): its owner's pause or busy spell, its CPU, and the builds just started there. */
+function buildPc(id: number): BuildPc {
+  const now = Date.now();
+  const lately = store.machineJobs({ machine: id, states: ['starting', 'running'] }, 50).filter((j) => j.go === 'builds' && now - (j.started_at ?? now) < RUNNER_POOL.unseenMs);
+  return { off: offWords(ownerBusy.use(id)), use: ciLoad.pcThreads(id, now, RUNNER_POOL.pcWindowMs), unseen: lately.reduce((a, j) => a + buildThreads(j), 0) };
+}
 const ownerBusy = new OwnerBusy({
   store,
   now: Date.now,

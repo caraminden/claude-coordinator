@@ -13,6 +13,7 @@
 import { HEAVY_SIZES } from './heavy-place.ts';
 import { type MachineBalancer, rank } from './machine-balancer.ts';
 import type { BuildKind } from './machine-jobs.ts';
+import { POOL, type PcUse } from './runner-pool.ts';
 
 export const HEAVY_KINDS = ['apk', 'cargo', 'suite', 'other'] as const;
 export type HeavyKind = (typeof HEAVY_KINDS)[number];
@@ -134,11 +135,31 @@ export function buildsReady(setup: Record<string, unknown> | null, shipped: Reco
 }
 
 /**
+ * The whole PC's say on a build there (#2333; Cara, 2026-11-28, "Hold builds for the fix"): the balancer's room counts
+ * no one's own use of the PC, so a build also waits as the runner pool's jobs do.
+ */
+export interface BuildPc {
+  /** Its owner's pause or busy spell, in offWords' words; null: neither. */
+  off: string | null;
+  /** The whole PC's CPU (src/ci-load.ts pcThreads); null: no fresh reading, so nothing starts. */
+  use: PcUse | null;
+  /** Threads of the builds started there too lately for a reading to show them (POOL.unseenMs). */
+  unseen: number;
+}
+
+/**
  * May a heavy job start on a machine now (the balancer's ask()), a build also kept under its Builds role's threads
  * `cap`: place() only read the room, and two jobs placed at once must not both start past it. A build bigger than the
- * cap starts when no other build runs there, so it never waits for ever.
+ * cap starts when no other build runs there, so it never waits for ever. A build waits too while its owner paused the
+ * PC or is busy, and while the whole PC, with it added, would pass POOL.pcShare of its threads (one bigger than that
+ * share counts as the share, so it still starts on a quiet PC).
  */
-export function buildRoom(balancer: Pick<MachineBalancer, 'ask' | 'holding'>, machineId: number, job: { key: string; label: string; size: number; first?: boolean }, cap: number | null): 'start' | 'late' | 'wait' {
+export function buildRoom(balancer: Pick<MachineBalancer, 'ask' | 'holding'>, machineId: number, job: { key: string; label: string; size: number; first?: boolean }, cap: number | null, pc?: BuildPc): 'start' | 'late' | 'wait' {
+  if (pc) {
+    if (pc.off !== null || pc.use === null) return 'wait';
+    const most = Math.floor(pc.use.threads * POOL.pcShare);
+    if (Math.round(pc.use.used) + pc.unseen + Math.min(job.size, most) > most) return 'wait';
+  }
   const held = cap === null || !job.key.startsWith('build:') ? 0 : balancer.holding(machineId, 'build:');
   if (cap !== null && held > 0 && held + job.size > cap) return 'wait';
   return balancer.ask(machineId, job);

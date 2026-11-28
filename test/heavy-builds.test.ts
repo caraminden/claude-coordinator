@@ -5,7 +5,7 @@ import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { Store } from '../src/db.ts';
-import { BuildPlacer, buildRoom, buildsReady, KIND_SIZE, place, SCRIPT } from '../src/heavy-builds.ts';
+import { BuildPlacer, type BuildPc, buildRoom, buildsReady, KIND_SIZE, place, SCRIPT } from '../src/heavy-builds.ts';
 import { balance, MachineBalancer } from '../src/machine-balancer.ts';
 import { type AgentJobMessage, type BuildKind, DEFAULT_SETTINGS, type JobKind, MachineJobs } from '../src/machine-jobs.ts';
 import { kindOf } from '../tools/heavy-builds.ts';
@@ -383,4 +383,21 @@ test('a release build is next for the room even when an older build already hold
   const job = (key: string, since: number, first?: boolean) => ({ key, label: key, size: 8, since, first });
   const plan = balance({ threads: 8, caps: { workers: null, runners: null, turnThreads: null, ciThreads: null }, ship: false, ciWaiting: 0, running: 0, heavy: [job('build:1', 1), job('build:2', 2, true)], now: 3 });
   assert.deepEqual(plan.start, ['build:2']);
+});
+
+test("a build waits for the whole PC's room as the runner pool's jobs do: its owner's own use counts, and a pause or busy spell holds it (#2333)", () => {
+  const { balancer } = two({ cara: 0, josh: 0 });
+  const job = (id: number, size = 8) => ({ key: `build:${id}`, label: `cargo build ${id}`, size });
+  const pc = (used: number, o: Partial<BuildPc> = {}): BuildPc => ({ off: null, use: { threads: 32, used }, unseen: 0, ...o });
+  // Cara's own programs use 20 of 32 threads and no CI runs: the balancer has its room, the PC hasn't (25 is 80% of 32).
+  assert.equal(buildRoom(balancer, 1, job(1), null), 'start', 'the balancer alone counts none of her use');
+  balancer.done('build:1');
+  assert.equal(buildRoom(balancer, 1, job(2), null, pc(20)), 'wait', '20 + 8 is past 25');
+  assert.equal(buildRoom(balancer, 1, job(3, 4), null, pc(20)), 'start', '20 + 4 fits');
+  balancer.done('build:3');
+  assert.equal(buildRoom(balancer, 1, job(4, 4), null, pc(20, { unseen: 4 })), 'wait', 'a build just started counts until a reading shows it');
+  assert.equal(buildRoom(balancer, 1, job(5, 14), null, pc(0, { use: { threads: 16, used: 0 } })), 'start', 'bigger than 80% of a 16-thread PC: it counts as 12, so a quiet PC takes it');
+  balancer.done('build:5');
+  assert.equal(buildRoom(balancer, 1, job(6), null, pc(0, { off: 'is stepping back: Cara is in a game' })), 'wait');
+  assert.equal(buildRoom(balancer, 1, job(7), null, pc(0, { use: null })), 'wait', 'no fresh reading: it cannot tell quiet from full');
 });

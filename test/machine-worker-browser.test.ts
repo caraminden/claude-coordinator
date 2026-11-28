@@ -61,7 +61,7 @@ async function open(name: string) {
   );
 }
 /** What the worker's program posts, over and over until it says something else. */
-const says = { image: { state: 'ready', text: 'claude 2' }, github: false as boolean, signedIn: false as boolean, test: null as null | { id: string; done: boolean; lines: { key: string; state: string; text: string }[] } };
+const says = { image: { state: 'ready', text: 'claude 2' }, github: false as boolean | null, signedIn: false as boolean | null, why: null as string | null, test: null as null | { id: string; done: boolean; lines: { key: string; state: string; text: string }[] } };
 let asked: string | null = null;
 async function post(path: string, body: object) {
   const res = await fetch(srv.base + path, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', 'X-Citadel-Worker': 'b' }, body: JSON.stringify(body) });
@@ -69,7 +69,7 @@ async function post(path: string, body: object) {
 }
 async function word() {
   await post('/api/machines/turns', { worker: { claude: '2.0.0', max: 3, signedIn: says.signedIn }, turns: [] });
-  asked = (await post('/api/machines/worker', { boot: 'b', installed: 1, host: 'MY-PC', wsl: true, caps: { workers: 3, threads: 4, memory_gb: 10, disk_gb: 80 }, image: says.image, github: says.github, disk_gb: 12, full: false, test: says.test })).test;
+  asked = (await post('/api/machines/worker', { boot: 'b', installed: 1, host: 'MY-PC', wsl: true, caps: { workers: 3, threads: 4, memory_gb: 10, disk_gb: 80 }, image: says.image, github: says.github, signin_why: says.why, disk_gb: 12, full: false, test: says.test })).test;
 }
 
 test('switched on, the card shows the command at once, and it follows the caps as they are typed', { skip }, async () => {
@@ -116,6 +116,30 @@ test('connected, it asks for the sign-ins that are missing and shows the ones th
   // Take B drops the per-scheme chips on Minion turns (they are only its owner's: spec section 2), and with them "Lent to no scheme".
   assert.match(await cardText(), /No turn starts there until its self-test passes/);
   assert.match(await page.eval<string>(`${row('my-pc')}.querySelector('.mcard-tile.me .mcard-big').textContent`), /Not tested yet/);
+});
+
+test("a sign-in it couldn't read says why, in the row and the chips, in place of checking (#2338)", { skip }, async () => {
+  says.signedIn = says.github = null;
+  says.why = "podman didn't answer: timed out.";
+  await wait('the reason', `/Couldn't check: podman didn't answer: timed out\\. It tries again/.test(${worker()}.textContent)`);
+  const text = await textOf();
+  assert.match(text, /Claude: couldn't check/);
+  assert.match(text, /GitHub: couldn't check/);
+  assert.doesNotMatch(text, /checking/);
+  assert.doesNotMatch(text, /\.\./);
+  assert.match(await cardText(), /Can't read its sign-ins/);
+  const dir = process.env.SHOTS_DIR;
+  if (dir) {
+    const { writeFileSync } = await import('node:fs');
+    for (const w of [1200, 390]) {
+      await page.send('Emulation.setDeviceMetricsOverride', { width: w, height: 900, deviceScaleFactor: 1, mobile: w < 600 });
+      await page.eval(`${worker()}.scrollIntoView()`);
+      const shot = (await page.send('Page.captureScreenshot', {})) as { data: string };
+      writeFileSync(`${dir}/signin-why-${w}.png`, Buffer.from(shot.data, 'base64'));
+    }
+  }
+  says.signedIn = says.github = true;
+  says.why = null;
 });
 
 test('the self-test runs from the row, line by line, and the row ends Ready; the caps then change by a command on that PC', { skip }, async () => {

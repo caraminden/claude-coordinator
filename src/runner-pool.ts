@@ -52,7 +52,7 @@ export const POOL = {
   sizes: { ci: COST.ci, heavy: HEAVY_SIZES as Readonly<Record<string, number>>, heavyUnknown: HEAVY_SIZES.apk },
   /**
    * A job kind's (repo and job name) learned size (#2333): this percentile of what its last `runs` runs used, each run's
-   * own figure the same percentile of its runner's samples. Never under `sizes`: Windows reads short-lived processes low.
+   * own figure the same percentile of its runner's samples (learnedSize). The books keep each kind's last `runs` past keepMs.
    */
   measure: { runs: 10, pct: 0.9 },
   /** A running job no runner sample has shown yet counts by its books on top of the measure this long: 3 of the agent's 30 s samples. */
@@ -96,11 +96,17 @@ export function percentile(xs: readonly number[], p: number): number | null {
   return sorted[Math.min(sorted.length, Math.max(1, Math.ceil(p * sorted.length))) - 1];
 }
 
-/** A job kind's size from its runs' figures (threads): the spec's number until one is measured, never under it. */
-export function learnedSize(spec: number, runs: readonly number[]): number {
+/**
+ * A job kind's size from its runs' figures (threads): the spec's number until one is measured. A Windows job never counts
+ * under it (Windows misses short-lived processes, so a build reads low); none counts over the most CI may use on a machine
+ * lending its scheme (`most`), since a size no machine fits would wait for ever and never be measured again.
+ */
+export function learnedSize(spec: number, runs: readonly number[], os: Os | null, most = Infinity): number {
   const p = percentile(runs, POOL.measure.pct);
+  if (p === null) return spec;
   // A tenth over a whole thread is noise, not one more thread.
-  return p === null ? spec : Math.max(spec, Math.ceil(p - 0.1));
+  const size = Math.max(os === 'windows' ? spec : 1, Math.ceil(p - 0.1));
+  return Math.min(size, Math.max(spec, most));
 }
 
 export type Os = 'windows' | 'linux';
@@ -565,36 +571,18 @@ export class RunnerPool {
     /** A pool scheme's job that won't start for a reason of its own (the reason shown instead of a place). */
     const held = new Map<string, string>();
     const queued = new Map<number, Needs[]>();
-    for (const j of sight.jobs) {
-      const s = this.d.scheme(j.repo);
-      if (!s) continue;
-      const key = `${j.repo}#${j.id}`;
-      listed.add(key);
-      const needs = needsOf(j.labels, s.name);
-      needs.size = learnedSize(needs.size, this.runs.get(kindOf(j.repo, j.name)) ?? []);
-      const ship = j.ship;
-      let o = this.open.get(key);
-      if (!o) {
-        o = { repo: j.repo, id: j.id, run: j.run, scheme: s.id, name: j.name, size: needs.size, runner: null, ranOn: null, startedAt: null };
-        this.open.set(key, o);
-        look.seen.push({ repo: j.repo, job_id: j.id, run_id: j.run, project_id: s.id, name: j.name, labels: JSON.stringify(j.labels), size: needs.size, ship: ship ? 1 : 0, first_seen: now });
-      }
-      if (j.status === 'in_progress' && j.runner && j.runner !== o.runner) {
-        o.runner = j.runner;
-        o.ranOn = machineOfRunner(j.runner, pcs);
-        o.startedAt = now;
-        look.ran.push({ repo: j.repo, job_id: j.id, runner: j.runner, ran_on: o.ranOn, started_at: now });
-        this.lastStart.set(s.id, now);
-        if (o.ranOn !== null) this.warm.set(s.id, o.ranOn);
-      }
-      if (j.status !== 'queued') continue;
-      // A waiting job books its kind's newest size when it starts.
-      o.size = needs.size;
-      const pooled = !!this.d.start && (this.d.pooled?.(s.id) ?? false);
-      const left = pooled ? (this.d.standing?.(j.repo, s.id) ?? []) : [];
-      if (left.length) held.set(key, `its standing runners are still there (${left.join(', ')}); the pool starts its jobs once they're gone`);
-      queued.set(s.id, [...(queued.get(s.id) ?? []), needs]);
-      waiting.push({ repo: j.repo, id: j.id, run: j.run, name: j.name, scheme: s.id, ship, first: ship && j.repo === first, since: Number.isFinite(j.created) ? j.created : now, needs, standing: !pooled || held.has(key) });
+    const schemes = new Map(sight.jobs.map((j) => [j.repo, this.d.scheme(j.repo)]));
+    for (const j of sight.jobs) if (schemes.get(j.repo)) listed.add(`${j.repo}#${j.id}`);
+    // Each running job's runner sample, once per sample, taken after the job was seen starting (#2333): read before a job
+    // that just ended is closed, so the sample this look brings counts for it.
+    const sampled = new Set<string>();
+    for (const [key, o] of this.open) {
+      if (!o.runner || o.ranOn === null) continue;
+      const hit = runnerCpuOf(o.runner, o.repo, pcs.find((m) => m.id === o.ranOn)?.cpu ?? []);
+      if (!hit || hit.at <= (o.startedAt ?? Infinity)) continue;
+      sampled.add(key);
+      const t = this.taking.get(key) ?? { at: 0, threads: [] };
+      if (hit.at > t.at) this.taking.set(key, { at: hit.at, threads: [...t.threads, hit.threads] });
     }
     // A job no longer listed ended: its run is gone from the queued and running lists, or its run's jobs were read without
     // it. One whose run is listed but whose jobs weren't read (past the first queued runs) stays open.
@@ -602,7 +590,7 @@ export class RunnerPool {
       if (listed.has(key) || !sight.repos.has(o.repo)) continue;
       const run = `${o.repo}#${o.run}`;
       if (sight.runs.has(run) && !sight.known.has(run)) continue;
-      // Its runner's samples give its kind's next run figure.
+      // Its runner's samples give its kind's next run figure, which the jobs of this look are sized by.
       const t = this.taking.get(key);
       this.taking.delete(key);
       const p = t ? percentile(t.threads, POOL.measure.pct) : null;
@@ -614,15 +602,36 @@ export class RunnerPool {
       look.ended.push({ repo: o.repo, job_id: o.id, cores });
       this.open.delete(key);
     }
-    // Each running job's runner sample, once per sample, taken after the job was seen starting (#2333).
-    const sampled = new Set<string>();
-    for (const [key, o] of open) {
-      if (!o.runner || o.ranOn === null) continue;
-      const hit = runnerCpuOf(o.runner, o.repo, pcs.find((m) => m.id === o.ranOn)?.cpu ?? []);
-      if (!hit || hit.at <= (o.startedAt ?? Infinity)) continue;
-      sampled.add(key);
-      const t = this.taking.get(key) ?? { at: 0, threads: [] };
-      if (hit.at > t.at) this.taking.set(key, { at: hit.at, threads: [...t.threads, hit.threads] });
+    for (const j of sight.jobs) {
+      const s = schemes.get(j.repo);
+      if (!s) continue;
+      const key = `${j.repo}#${j.id}`;
+      const needs = needsOf(j.labels, s.name);
+      const most = Math.max(0, ...pcs.filter((m) => m.schemes.includes(s.id)).map((m) => m.cap ?? m.limit));
+      needs.size = learnedSize(needs.size, this.runs.get(kindOf(j.repo, j.name)) ?? [], needs.os, most);
+      const ship = j.ship;
+      let o = this.open.get(key);
+      if (!o) {
+        o = { repo: j.repo, id: j.id, run: j.run, scheme: s.id, name: j.name, size: needs.size, runner: null, ranOn: null, startedAt: null };
+        this.open.set(key, o);
+        look.seen.push({ repo: j.repo, job_id: j.id, run_id: j.run, project_id: s.id, name: j.name, labels: JSON.stringify(j.labels), size: needs.size, ship: ship ? 1 : 0, first_seen: now });
+      }
+      if (j.status === 'in_progress' && j.runner && j.runner !== o.runner) {
+        o.runner = j.runner;
+        o.ranOn = machineOfRunner(j.runner, pcs);
+        o.startedAt = now;
+        look.ran.push({ repo: j.repo, job_id: j.id, runner: j.runner, ran_on: o.ranOn, started_at: now, size: o.size });
+        this.lastStart.set(s.id, now);
+        if (o.ranOn !== null) this.warm.set(s.id, o.ranOn);
+      }
+      if (j.status !== 'queued') continue;
+      // A waiting job books its kind's newest size when it starts.
+      o.size = needs.size;
+      const pooled = !!this.d.start && (this.d.pooled?.(s.id) ?? false);
+      const left = pooled ? (this.d.standing?.(j.repo, s.id) ?? []) : [];
+      if (left.length) held.set(key, `its standing runners are still there (${left.join(', ')}); the pool starts its jobs once they're gone`);
+      queued.set(s.id, [...(queued.get(s.id) ?? []), needs]);
+      waiting.push({ repo: j.repo, id: j.id, run: j.run, name: j.name, scheme: s.id, ship, first: ship && j.repo === first, since: Number.isFinite(j.created) ? j.created : now, needs, standing: !pooled || held.has(key) });
     }
     // The pool's own runners: which job each holds now (a same-repo swap included, settle()), and which are done with.
     const took: Took[] = [...this.open.values()].flatMap((o) => (o.runner ? [{ repo: o.repo, id: o.id, runner: o.runner }] : []));

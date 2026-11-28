@@ -322,7 +322,7 @@ function books(rows: PoolRow[] = []) {
         else rows.push({ ...r, placed_machine: null, placed_at: null, runner: null, ran_on: null, started_at: null, ended_at: null, cores: null });
       }
       for (const r of l.placed) Object.assign(rows.find((x) => x.repo === r.repo && x.job_id === r.job_id)!, { placed_machine: r.machine, placed_at: l.at });
-      for (const r of l.ran) Object.assign(rows.find((x) => x.repo === r.repo && x.job_id === r.job_id)!, { runner: r.runner, ran_on: r.ran_on, started_at: r.started_at });
+      for (const r of l.ran) Object.assign(rows.find((x) => x.repo === r.repo && x.job_id === r.job_id)!, { runner: r.runner, ran_on: r.ran_on, started_at: r.started_at, ...(r.size === undefined ? {} : { size: r.size }) });
       for (const r of l.ended) Object.assign(rows.find((x) => x.repo === r.repo && x.job_id === r.job_id)!, { ended_at: l.at, ...(r.cores == null ? {} : { cores: r.cores }) });
     },
     poolOpen: () => rows.filter((r) => r.ended_at === null),
@@ -403,6 +403,27 @@ test('ended pool_jobs rows go after POOL.keepMs; open rows and recent ended ones
   store.poolPrune(NOW + 1);
   const left = () => (store.db.prepare('SELECT job_id FROM pool_jobs ORDER BY job_id').all() as { job_id: number }[]).map((r) => r.job_id);
   assert.deepEqual(left(), [2, 3], 'job 1 ended a keepMs ago; 2 just now; 3 is open');
+});
+
+test("the prune keeps each kind's newest measured runs, however old: a weekly job's size outlives keepMs (#2333)", () => {
+  const store = new Store(':memory:');
+  const job = (job_id: number, name: string) => ({ repo: 'o/peek', job_id, run_id: job_id, project_id: PEEK, name, labels: '[]', size: 4, ship: 0, first_seen: NOW });
+  store.poolLook({ seen: [job(1, 'weekly'), job(2, 'weekly'), job(3, 'weekly'), job(4, 'lint')], ran: [], placed: [], ended: [], at: NOW });
+  store.poolLook({ seen: [], ran: [{ repo: 'o/peek', job_id: 4, runner: 'r', ran_on: 1, started_at: NOW, size: 6 }], placed: [], ended: [], at: NOW });
+  store.poolLook({ seen: [], ran: [], placed: [], ended: [{ repo: 'o/peek', job_id: 1, cores: 5 }], at: NOW + 1 });
+  store.poolLook({ seen: [], ran: [], placed: [], ended: [{ repo: 'o/peek', job_id: 2, cores: 6 }], at: NOW + 2 });
+  store.poolLook({ seen: [], ran: [], placed: [], ended: [{ repo: 'o/peek', job_id: 3 }], at: NOW + 3 });
+  store.poolPrune(NOW + POOL.keepMs, 1);
+  const left = () => (store.db.prepare('SELECT job_id, size FROM pool_jobs ORDER BY job_id').all() as { job_id: number; size: number }[]).map((r) => [r.job_id, r.size]);
+  assert.deepEqual(
+    left(),
+    [
+      [2, 4],
+      [4, 6],
+    ],
+    "2 is weekly's newest measured run; 1 is older, 3 unmeasured; 4 is open and booked at the size it started at",
+  );
+  store.db.close();
 });
 
 // P3 (#2275): the pool starts one-job runners for a scheme switched to it; the rest it only watches.
@@ -829,30 +850,36 @@ test("a job kind's size is learned from its runners' samples while it ran, kept 
   assert.equal(v.line[0].measured, null);
   w.tick(POOL.pollMs);
   w.pool.pass(w.sight([suite(11, { status: 'in_progress', runner: 'pool-m1-l1-j11' })]));
-  // Samples: one taken before it was seen running is left out; each sample counts once however many looks see it.
-  for (const threads of [9, 14, 13]) {
+  // Samples: one taken before it was seen running is left out; each sample counts once however many looks see it. Job 12
+  // waits behind them (slot 2's 20 threads fill the PC), booked at the spec's number.
+  for (const threads of [9, 14]) {
     w.tick(POOL.pollMs);
     w.desk.cpu = [slotCpu(w.now() - 1, threads), slotCpu(w.now() - 1, 20, 2)];
-    v = w.pool.pass(w.sight([suite(11, { status: 'in_progress', runner: 'pool-m1-l1-j11' })]));
-    w.pool.pass(w.sight([suite(11, { status: 'in_progress', runner: 'pool-m1-l1-j11' })]));
+    v = w.pool.pass(w.sight([suite(11, { status: 'in_progress', runner: 'pool-m1-l1-j11' }), suite(12)]));
+    w.pool.pass(w.sight([suite(11, { status: 'in_progress', runner: 'pool-m1-l1-j11' }), suite(12)]));
   }
   assert.equal(v.machines[0].running[0].measured, null, 'no run of its kind has ended yet');
+  assert.equal(w.store.rows.find((r) => r.job_id === 12)!.size, 4);
+  // The look that finds it ended brings its last sample, which counts; job 12 is sized by the run in that same look.
+  w.tick(POOL.pollMs);
+  w.desk.cpu = [slotCpu(w.now() - 1, 15)];
+  v = w.pool.pass(w.sight([suite(12)]));
+  assert.equal(w.store.rows.find((r) => r.job_id === 11)!.cores, 15, "the run's 90th percentile of 9, 14, 15");
+  assert.deepEqual([v.line[0].size, v.line[0].measured], [15, { threads: 15, runs: 1 }]);
   w.tick(POOL.pollMs);
   w.desk.cpu = [];
-  w.pool.pass(w.sight([]));
-  assert.equal(w.store.rows.find((r) => r.job_id === 11)!.cores, 14, "the run's 90th percentile of 9, 14, 13");
-  w.tick(POOL.pollMs);
   v = w.pool.pass(w.sight([suite(12)]));
-  assert.equal(w.store.rows.find((r) => r.job_id === 12)!.size, 14);
-  assert.deepEqual([v.line[0].size, v.line[0].measured], [14, { threads: 14, runs: 1 }]);
-  assert.equal(w.starts.at(-1)!.job, 12, '14 of 16 free');
+  assert.equal(w.starts.at(-1)!.job, 12, '15 of 16 free');
+  w.tick(POOL.pollMs);
+  w.pool.pass(w.sight([suite(12, { status: 'in_progress', runner: 'pool-m1-l1-j12' })]));
+  assert.equal(w.store.rows.find((r) => r.job_id === 12)!.size, 15, 'the size it started at is kept for a restart');
   // Another kind of the same repo keeps the spec's number; after a restart the books give the learned size again.
   const again = poolWorld({ limit: 16, store: w.store });
   v = again.pool.pass(again.sight([again.j(again.toc, 13, { name: 'test' }), again.j(again.toc, 14, { name: 'lint' })]));
   assert.deepEqual(
     v.line.map((x) => [x.name, x.size]),
     [
-      ['test', 14],
+      ['test', 15],
       ['lint', 4],
     ],
   );
@@ -875,15 +902,19 @@ test("a runner's sample: a pool slot's by its folder, on Windows too; a standing
   assert.equal(runnerCpuOf('DESKTOP-G248IJ8-2', 'caraminden/peek-auras', cpu), null);
 });
 
-test("a learned size is the 90th percentile of its runs, rounded up to a whole thread, never under the spec's number (#2333)", () => {
+test("a learned size is the 90th percentile of its runs, rounded up to a whole thread; a Windows job's never under the spec's number, none over the most a machine lends (#2333)", () => {
   assert.equal(percentile([], 0.9), null);
   assert.equal(percentile([3, 1, 2], 0.9), 3);
   assert.equal(percentile([1, 2, 3, 4, 5, 6, 7, 8, 9, 30], 0.9), 9, 'one outlier in ten runs is left out');
-  assert.equal(learnedSize(4, []), 4);
-  assert.equal(learnedSize(4, [13.2, 8]), 14);
-  assert.equal(learnedSize(4, [14.05]), 14, 'a tenth over is noise');
-  assert.equal(learnedSize(4, [1.5]), 4);
-  assert.equal(learnedSize(8, [20]), 20, 'a heavy kind grows too');
+  assert.equal(learnedSize(4, [], 'linux'), 4);
+  assert.equal(learnedSize(4, [13.2, 8], 'linux'), 14);
+  assert.equal(learnedSize(4, [14.05], 'linux'), 14, 'a tenth over is noise');
+  assert.equal(learnedSize(4, [1.5], 'linux'), 2, 'a light Linux kind shrinks');
+  assert.equal(learnedSize(4, [0.05], null), 1, 'never under one thread');
+  assert.equal(learnedSize(4, [1.5], 'windows'), 4, 'Windows misses short-lived processes: never under the spec');
+  assert.equal(learnedSize(8, [20], 'linux'), 20, 'a heavy kind grows too');
+  assert.equal(learnedSize(4, [30], 'linux', 16), 16, 'no more than any machine lending its scheme lets CI use');
+  assert.equal(learnedSize(4, [30], 'linux', 2), 4, "a cap under the spec's number leaves the spec's number");
 });
 
 test("the books' measured runs: each kind's newest first, at most the number asked for, only those measured (#2333)", () => {

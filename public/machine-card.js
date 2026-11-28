@@ -423,7 +423,7 @@ function ciPart(c, redraw) {
     { class: 'mcard-ci' },
     h('div', { class: 'mcard-ci-head' }, h('b', {}, 'CI jobs here'), c.off ? (ciChip(c) ?? toneChip('neutral', c.off)) : toneChip(c.running.length ? 'info' : 'ok', c.running.length ? `${c.running.length} running` : 'Idle'), meter(c.limit ? c.used / c.limit : 0, room)),
     // Used is the larger of what the jobs count as and what the runners really use (#2333): both show, so a gap explains itself.
-    c.measured === null ? null : h('div', { class: 'muted small' }, `Jobs count as ${c.booked} threads; its runners use ${c.measured} now. Room counts the larger.`),
+    c.measured === null ? null : h('div', { class: 'muted small' }, `Booked ${c.booked} threads; measured ${c.measured}, with jobs just starting at their books. Room counts the larger.`),
     ciUsePart(c, redraw),
     ...c.running.map((r) => {
       const scheme = names.get(r.scheme);

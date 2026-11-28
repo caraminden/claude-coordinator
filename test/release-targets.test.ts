@@ -2426,7 +2426,7 @@ test("a PR and a minion's ship at once are one Ship step, whichever reader adds 
   const view = (stages: string[], ticketId: number): Omit<TargetView, 'testCopies'> => ({
     target: { id: app.id, projectId: p.id, name: 'Companion', kind: 'contraption', link: null },
     current: null,
-    next: { number: 2, stage: stages[0], since: 1, usual: null, waitingOn: null, text: '', eta: null, stages: stages.map((name) => ({ name, usual: null })), changes: [{ ticketId, number: 9, title: 'Other', stage: stages[0], since: 1, usual: null, waitingOn: null, text: '' }] },
+    next: { number: 2, link: null, stage: stages[0], since: 1, usual: null, waitingOn: null, text: '', eta: null, stages: stages.map((name) => ({ name, usual: null })), changes: [{ ticketId, number: 9, title: 'Other', stage: stages[0], since: 1, usual: null, waitingOn: null, text: '' }] },
     line: [],
     recent: [],
   });

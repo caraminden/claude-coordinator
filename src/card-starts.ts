@@ -28,6 +28,10 @@ export interface CardStart {
   effort?: string;
   start_after?: number;
   build?: number;
+  /** A sibling option on the same card this one waits for: its label when written, its handoff once the card is posted. */
+  after?: string;
+  /** With `after`: wait until the sibling is live (default) or merged. */
+  when?: 'live' | 'merged';
 }
 
 /** The handoff's path inside the scheme's shared folder (the folder's own spelling, not a link's target), or why not. */
@@ -70,7 +74,30 @@ export async function cleanStart(app: App, projectId: number, raw: unknown, wher
   }
   if (s.start_after != null && !(Number.isInteger(s.start_after) && (s.start_after as number) > 0)) throw new HttpError(400, `${where} start.start_after must be a minion number`);
   const build = s.build == null ? null : buildNumber(s.build);
-  return { handoff, title, type, ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(s.start_after != null ? { start_after: s.start_after as number } : {}), ...(build ? { build } : {}) };
+  const after = s.after == null ? null : str(s.after, `${where} start.after`, 1000);
+  const when = oneOf(s.when ?? null, ['live', 'merged'], `${where} start.when`) as 'live' | 'merged' | null;
+  if (when && !after) throw new HttpError(400, `${where} start.when needs start.after`);
+  if (after && s.start_after != null) throw new HttpError(400, `${where} start: give start_after (a minion that exists) or after (a sibling option), not both`);
+  return { handoff, title, type, ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(s.start_after != null ? { start_after: s.start_after as number } : {}), ...(build ? { build } : {}), ...(after ? { after } : {}), ...(when ? { when } : {}) };
+}
+
+/** Once every option is cleaned: turn each `after` (a sibling's label or handoff) into that sibling's handoff, refusing an unknown sibling, itself, or a loop. */
+export function resolveAfters(questions: { options: { label: string; start?: CardStart }[] }[]): void {
+  const opts = questions.flatMap((q) => q.options.filter((o) => o.start));
+  for (const o of opts) {
+    const a = o.start!.after;
+    if (!a) continue;
+    const leader = opts.find((x) => x !== o && (x.label === a || x.start!.handoff === a || x.start!.handoff.endsWith(`/${a}`)));
+    if (!leader) throw new HttpError(400, `Option "${o.label}" start.after "${a}" must be the label or handoff of another option on this card that has a start`);
+    o.start!.after = leader.start!.handoff;
+  }
+  for (const o of opts) {
+    const seen = new Set([o.start!.handoff]);
+    for (let a = o.start!.after; a; a = opts.find((x) => x.start!.handoff === a)?.start!.after) {
+      if (seen.has(a)) throw new HttpError(400, `Option "${o.label}" start.after loops back to itself: a chain of options needs a first one that waits for nothing`);
+      seen.add(a);
+    }
+  }
 }
 
 /** The first line of the brief a pick starts: the handoff is the whole brief (citadel:briefing). Named "the handoff" so the duplicate check finds it wherever it sits. */
@@ -95,8 +122,18 @@ interface Question {
 export async function startPicked(app: App, owner: Ticket, questions: Question[], answers: Answer[], session: Session, added: boolean): Promise<{ held: boolean; text: string; started: string[] } | null> {
   const { store } = app;
   const picks = questions.flatMap((q, i) => (answers[i]?.selected ?? []).map((label) => q.options.find((o) => o.label === label)));
-  const starts = [...new Map(picks.flatMap((o) => (o?.start ? [[o.start.handoff, o.start] as const] : []))).values()];
-  if (!starts.length) return null;
+  const picked = [...new Map(picks.flatMap((o) => (o?.start ? [[o.start.handoff, o.start] as const] : []))).values()];
+  if (!picked.length) return null;
+  // Leaders first: a follower's `after` option is started before it, and the follower chains on its new number.
+  const starts: CardStart[] = [];
+  const place = (s: CardStart) => {
+    if (starts.includes(s)) return;
+    const lead = s.after && picked.find((x) => x.handoff === s.after);
+    if (lead) place(lead);
+    starts.push(s);
+  };
+  for (const s of picked) place(s);
+  const number = new Map<string, number>(); // handoff -> the minion it started
   if (added) return { held: false, started: [], text: `(Citadel started nothing by itself: words or a picture came with the pick, and they may change a brief. Act on them, and have your Taskmaster start what they picked, as before.)` };
   const project = store.getProject(owner.project_id)!;
   const started: string[] = [];
@@ -106,29 +143,39 @@ export async function startPicked(app: App, owner: Ticket, questions: Question[]
       refused.push(`${s.title}: another pick is starting ${s.handoff} right now`);
       continue;
     }
+    const lead = s.after ? picked.find((x) => x.handoff === s.after) : undefined;
+    if (lead && !number.has(lead.handoff)) {
+      refused.push(`${s.title}: it waits for ${lead.title}, which didn't start`);
+      continue;
+    }
     starting.add(s.handoff);
     try {
       // Again at the pick: a handoff moved or deleted since the card was posted would start a minion with no brief.
       const shared = projectSharedDir(app.dataDir, owner.project_id);
       const text = await readFile(await handoffPath(shared, s.handoff), 'utf8');
+      const leader = lead ? number.get(lead.handoff) : undefined;
+      // A leader that wasn't picked: this one starts on its own, and its brief says so.
+      const alone = s.after && !lead ? `\n\nNote: this handoff was written to start after "${s.after}", which was not picked with it. Check that its work is on main before you rely on it.` : '';
+      const after = leader ?? s.start_after;
       const t = await createMinion(
         app,
         project,
         {
           title: s.title,
-          message: handoffBrief(startBrief(s.handoff), text, s.type, shared), // #2153
+          message: handoffBrief(startBrief(s.handoff), text, s.type, shared) + alone, // #2153
           properties: { type: s.type },
           model: s.model ?? null,
           effort: s.effort ?? null,
           parent: owner.number,
-          ...(s.start_after != null ? { start_after: s.start_after } : {}),
-          ...(s.build != null ? { build: s.build } : {}),
+          ...(after != null ? { start_after: after, ...(leader != null && s.when ? { start_when: s.when } : {}) } : {}),
+          build: s.build ?? null, // a pick joins no build or chain unless its start says so, never the card owner's
         },
         session,
         owner,
         true,
       );
-      const waits = store.getSetting(startHoldKey(t.id)) ? `, waiting for its start card (its brief expects over ${money(START_CARD_USD)})` : t.state === 'parked' ? `, sealed until #${s.start_after}'s work is in` : '';
+      if (t.number != null) number.set(s.handoff, t.number);
+      const waits = store.getSetting(startHoldKey(t.id)) ? `, waiting for its start card (its brief expects over ${money(START_CARD_USD)})` : t.state === 'parked' ? `, sealed until #${after}'s work is in` : '';
       started.push(`#${t.number} ${t.title} (${t.model ?? ''} ${t.effort ?? ''}, from ${s.handoff}${waits})`.replace(/\( +/, '('));
     } catch (err) {
       refused.push(`${s.title}: ${thrown(err).message}`);

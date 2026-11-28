@@ -125,6 +125,87 @@ test("a plain pick of a start option starts that minion as the picker's; a typed
   }
 });
 
+test("a card's options chain on each other: A first, B after A merged, C after A live; a start with no build joins none; a leader not picked starts the follower alone", async () => {
+  const s = await bootServer();
+  try {
+    const { data: p } = await s.call('/api/projects', { name: 'Delve' });
+    // The card's owner is in build 7: its picks must not inherit that.
+    const { data: owner } = await s.call(`/api/projects/${p.id}/tickets`, { title: 'Ideas', message: 'Find ideas.', model: 'claude-sonnet-5-5', effort: 'medium', build: 7 });
+    await mintedAgentToken(s.data, owner.id);
+    await until(`#${owner.number} idle`, async () => (await s.call(`/api/tickets/${owner.id}`)).data.ticket.status !== 'running');
+    const handoffs = join(s.data, 'projects', String(p.id), 'shared', 'project', 'handoffs');
+    mkdirSync(handoffs, { recursive: true });
+    for (const n of ['a', 'b', 'c']) writeFileSync(join(handoffs, `${n}.md`), `# Handoff ${n}\n\n## Goal\nDo ${n}.\n`);
+    const start = (n: string, extra: object = {}) => ({ handoff: join(handoffs, `${n}.md`), title: `Do ${n}`, type: 'feature', ...extra });
+    const post = async (options: object[]) => {
+      const r = await fetch(`${s.base}/api/tickets/${owner.id}/questions`, { method: 'POST', headers: { Authorization: `Bearer ${agentToken(s.data, owner.id)}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ questions: [{ question: 'Which?', multiSelect: true, options }], not_duplicate: true }) });
+      return { status: r.status, data: await json<{ id: string; error?: string }>(r) };
+    };
+    // Refused when posted: an unknown sibling, a loop, when with no after.
+    assert.equal((await post([{ label: 'A', start: start('a', { after: 'Nope' }) }, { label: 'None' }])).status, 400);
+    assert.equal(
+      (
+        await post([
+          { label: 'A', start: start('a', { after: 'B' }) },
+          { label: 'B', start: start('b', { after: 'A' }) },
+        ])
+      ).status,
+      400,
+    );
+    assert.equal((await post([{ label: 'A', start: start('a', { when: 'merged' }) }, { label: 'None' }])).status, 400);
+
+    const card = await post([
+      { label: 'A', recommended: true, start: start('a') },
+      { label: 'B', start: start('b', { after: 'A', when: 'merged' }) },
+      { label: 'C', start: start('c', { after: 'A' }) }, // listed after, picked in any order
+    ]);
+    assert.equal(card.status, 201, JSON.stringify(card.data));
+    assert.equal((await s.call(`/api/tickets/${owner.id}/answer`, { questionId: card.data.id, answers: [{ selected: ['C', 'B', 'A'] }] })).status, 202);
+    const db = new DatabaseSync(join(s.data, 'coordinator.db'), { readOnly: true, timeout: 30_000 });
+    try {
+      const row = (title: string) => db.prepare('SELECT id, number, state, build FROM tickets WHERE title = ? AND project_id = ?').get(title, p.id) as { id: number; number: number; state: string | null; build: number | null };
+      const [a, b, c] = ['Do a', 'Do b', 'Do c'].map(row);
+      assert.ok(a && b && c, 'all three started');
+      assert.notEqual(a.state, 'parked', 'the leader starts at once');
+      assert.deepEqual([a.build, b.build, c.build], [null, null, null], "no build: not the card owner's build 7");
+      const chain = (id: number) => db.prepare("SELECT when_kind, when_arg FROM deliveries WHERE kind = 'chain' AND to_id = ?").get(id) as { when_kind: string; when_arg: string } | undefined;
+      for (const [m, when] of [
+        [b, 'merged'],
+        [c, 'live'],
+      ] as const) {
+        assert.equal(m.state, 'parked', 'a follower is sealed on its leader');
+        const d = chain(m.id)!;
+        assert.equal(d.when_kind, when);
+        assert.equal(JSON.parse(d.when_arg).after, a.id, 'chained on the leader, not the card owner');
+      }
+      assert.equal(chain(a.id), undefined, 'the leader waits for nothing');
+    } finally {
+      db.close();
+    }
+
+    // A leader that wasn't picked: the follower starts alone, and its brief says so.
+    writeFileSync(join(handoffs, 'd.md'), '# Handoff d\n\n## Goal\nDo d.\n');
+    const solo = await post([
+      { label: 'A2', recommended: true, start: start('a', { title: 'Do a2', handoff: join(handoffs, 'a.md') }) },
+      { label: 'D', start: start('d', { after: 'A2' }) },
+    ]);
+    assert.equal(solo.status, 201, JSON.stringify(solo.data));
+    assert.equal((await s.call(`/api/tickets/${owner.id}/answer`, { questionId: solo.data.id, answers: [{ selected: ['D'] }] })).status, 202);
+    const d = new DatabaseSync(join(s.data, 'coordinator.db'), { readOnly: true, timeout: 30_000 });
+    try {
+      const t = d.prepare('SELECT id, state FROM tickets WHERE title = ? AND project_id = ?').get('Do d', p.id) as { id: number; state: string | null };
+      assert.ok(t, 'started alone');
+      assert.notEqual(t.state, 'parked');
+      const brief = JSON.parse(((await s.call(`/api/tickets/${t.id}/events?after=0`)).data as Ev[]).find((e) => e.kind === 'user_message')!.data);
+      assert.match(brief.text, /which was not picked with it/);
+    } finally {
+      d.close();
+    }
+  } finally {
+    await s.stop();
+  }
+});
+
 test('an all-started pick dismisses its owner when nothing is left for people, and not while another card waits (#2175)', async () => {
   const s = await bootServer();
   try {

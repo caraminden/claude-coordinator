@@ -44,7 +44,10 @@ export const ASK_QUESTION = () => ({
                     description: 'Optional picture: a path in your working directory or shared folder to a png, jpg, gif, webp, avif, svg, mp4, webm or mov, shown as a thumbnail; pictured options show as a gallery.',
                   },
                   recommended: { type: 'boolean', description: 'true on the option you recommend, listed first; the card labels it "(Recommended)". Leave the words out of the label.' },
-                  start: { type: 'object', description: 'A pick starts a minion: {handoff, title, type, model?, effort?, start_after?, build?}' },
+                  start: {
+                    type: 'object',
+                    description: 'A pick starts: {handoff, title, type, model?, effort?, start_after?, build?, after?, when?}.',
+                  },
                 },
                 required: ['label'],
               },
@@ -329,7 +332,7 @@ export async function runCardsTool(name: string, args: Record<string, unknown>):
       if (armed) return `${armed} End your turn now with a short reply that says the card comes once CI passes, and set state outside.`;
       // A card whose options carry starts (#2050) says once what a pick does, here rather than in the always-loaded schema.
       const starts = (args.questions as { options?: { start?: unknown }[] }[]).some((q) => q.options?.some((o) => o.start))
-        ? ' A pick of options with start (no typed words) starts those minions by itself: when that was the whole answer and all started, you and your Taskmaster get it as held mail; else you are woken with what started and what refused. A pick with typed words starts nothing and wakes you as usual.'
+        ? " A pick of options with start (no typed words) starts those minions by itself: when that was the whole answer and all started, you and your Taskmaster get it as held mail; else you are woken with what started and what refused. A pick with typed words starts nothing and wakes you as usual. A start joins no build or chain unless it says so (build, start_after: a minion that already exists). Siblings picked on this card chain with after (the leader option's label) and when (live, default, or merged): the leader starts first and the follower is sealed on its new number; a leader not picked leaves the follower starting alone, its brief saying so."
         : '';
       if (merged)
         return `Your earlier question card of this turn was still unanswered, so these questions joined it (up to 8 questions in all): people see one card with one Send and answer all of them in one message. Its link is ${href} (the same one; link it, e.g. [the card below](${href}), "below" this turn, "above" later). End your turn now with a short reply; the answers will come as the next message.${starts}`;

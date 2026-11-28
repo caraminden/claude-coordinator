@@ -31,7 +31,7 @@ import { GLOBAL_OWNER } from '../properties.ts';
 import { landArgs } from '../land.ts';
 import { checkHandoff, prepareHandoff, shipOnClick, startHandoff } from '../ship-handoff.ts';
 import { laneHandoff, triggerHandoff } from '../armed-handoff.ts';
-import { cleanStart, leftForPeople, startPicked, type CardStart } from '../card-starts.ts';
+import { cleanStart, leftForPeople, resolveAfters, startPicked, type CardStart } from '../card-starts.ts';
 import { reviewRefusal } from '../review-gate.ts';
 import { criticRefusal } from '../critic-gate.ts';
 import { parseLearned, queueLesson, touchedFiles } from '../ship-lessons.ts';
@@ -301,6 +301,7 @@ async function cleanQuestions(app: App, ticket: Ticket | TicketView, raw: unknow
       if (problem) throw new HttpError(400, `Question ${i + 1} option ${j + 1} image ${problem}`);
     }
   }
+  resolveAfters(questions);
   return questions;
 }
 

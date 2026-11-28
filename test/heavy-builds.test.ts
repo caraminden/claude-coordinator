@@ -408,4 +408,5 @@ test("a build waits for the whole PC's room as the runner pool's jobs do: its ow
   assert.equal(buildRoom(balancer, 1, job(8), null, { off: null, unseen: 0 }), 'start', 'no runner agent: not measured, not held');
   balancer.done('build:8');
   assert.equal(buildRoom(balancer, 1, job(9), null, { off: 'is paused', unseen: 0 }), 'wait');
+  assert.equal(buildRoom(balancer, 1, job(12), null, { off: null, share: 0.7, unseen: 0 }), 'wait', 'busy there, with no reading to leave her room by: it waits');
 });

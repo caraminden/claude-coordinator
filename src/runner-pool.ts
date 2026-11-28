@@ -181,6 +181,8 @@ export interface PoolMachine {
   cap?: number;
   /** The whole PC's share new jobs stay under (POOL.pcShare of its threads); a job bigger than it needs only this much free, as a build does. Left out: not measured. */
   most?: number;
+  /** What `most` leaves once every CI job there ends (the owner's own use taken off it); a job needing more isn't held for, so a game can't freeze the small jobs behind it. Left out: not measured. */
+  left?: number;
   /** Why it takes no new job now ("is offline", "is paused", P4's "Cara is in a game"); null: it may. */
   off: string | null;
 }
@@ -289,6 +291,8 @@ export function place(i: PlaceIn): Placed[] {
     );
     const room = `room on ${name(best.id)}: needs ${plural(need(best), 'thread')}, ${free.get(best.id)!} free`;
     if (i.now - job.since < POOL.bigHoldMs || job.standing) return out(null, room);
+    // Its owner's own use (a game, say) leaves less than it needs even once CI there ends: holding would only stop the jobs that fit.
+    if ((best.left ?? Infinity) < need(best)) return out(null, `${room}; the PC's own use leaves too little to hold it for`);
     held.set(best.id, job);
     return out(null, `${room}; nothing smaller starts there meanwhile`);
   });
@@ -427,7 +431,7 @@ export interface PoolMachineView {
   /** Threads its CI runners used at their newest samples, plus the books of jobs no sample has seen yet; null: no sample. */
   measured: number | null;
   free: number;
-  /** The whole PC's threads in use and the most new jobs may take it to (POOL.pcShare); null: not measured. */
+  /** The whole PC's threads in use and the most new jobs may take it to (POOL.pcShare, or BUSY.ciShare while its owner is busy); null: not measured. */
   pc: (PcUse & { most: number }) | null;
   off: string | null;
   /** Its pause and its owner's busy spell (P4), for Pause and "Run CI anyway" on its card. */
@@ -719,7 +723,12 @@ export class RunnerPool {
     };
     const used = usedNow();
     // A machine whose agent has sent no fresh sample (Citadel just restarted, or the agent stopped) starts nothing until one comes: it can't tell a quiet PC from a full one.
-    const machines = pcs.map(({ hosts: _, cpu: __, share: ___, pc, ...m }) => ({ ...m, off: m.off ?? (pc === null ? 'has sent no fresh load reading (its runner agent sends one every 30 seconds)' : null), free: used.get(m.id)?.free ?? m.limit, ...(used.get(m.id)?.pc ? { most: used.get(m.id)!.pc!.most } : {}) }));
+    const machines = pcs.map(({ hosts: _, cpu: __, share: ___, pc, ...m }) => ({
+      ...m,
+      off: m.off ?? (pc === null ? 'has sent no fresh load reading (its runner agent sends one every 30 seconds)' : null),
+      free: used.get(m.id)?.free ?? m.limit,
+      ...(used.get(m.id)?.pc ? { most: used.get(m.id)!.pc!.most, left: used.get(m.id)!.pc!.most - Math.max(0, used.get(m.id)!.pc!.used - used.get(m.id)!.used) } : {}),
+    }));
     const placed = place({ jobs: waiting.filter((j) => !covered.has(`${j.repo}#${j.id}`)), machines, now, lastStart: this.lastStart, warm: this.warm });
     const nameOf = (id: number | null) => (id === null ? null : (machines.find((m) => m.id === id)?.name ?? `machine ${id}`));
     const labelsOf = (repo: string, id: number) => sight.jobs.find((j) => j.repo === repo && j.id === id)?.labels ?? [];

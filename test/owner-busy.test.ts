@@ -98,6 +98,19 @@ test('a busy spell narrows CI\'s room rather than stopping it; only short memory
   assert.equal(busyShare({ pause: null, busy: null }), undefined);
 });
 
+test('a game with too little memory free still steps back: memory is checked before the game, so it never only narrows', () => {
+  const w = new BusyWatch();
+  const both = { pause: null, busy: w.see(quiet(T0, { front: 'game', memFree: 1 * GB, memNeed: 4 * GB }), 'Cara') };
+  assert.equal(both.busy?.memory, true);
+  assert.equal(offWords(both), 'is stepping back: only 1 GB of memory free, and the next job needs 4 GB');
+  assert.equal(busyShare(both), undefined);
+  // Memory back, game still on: the same spell narrows again.
+  const game = { pause: null, busy: w.see(quiet(T0 + MIN, { front: 'game' }), 'Cara') };
+  assert.equal(game.busy?.since, both.busy?.since);
+  assert.equal(offWords(game), null);
+  assert.equal(busyShare(game), BUSY.ciShare);
+});
+
 test("a waiting job's reason names the machine and why it holds back, and nothing starts there", () => {
   const off = offWords({ pause: null, busy: new BusyWatch().see(quiet(T0, { memFree: 3 * GB, memNeed: 8 * GB }), 'Cara') });
   const job = { repo: 'r/5', id: 1, run: 1, name: 'tests', ship: false, first: false, since: T0, needs: { os: 'windows' as const, session: false, size: 4 } };

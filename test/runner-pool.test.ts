@@ -90,6 +90,24 @@ test('a big job gets its room: after 2 minutes, nothing smaller starts on the ma
   );
 });
 
+test("a big job isn't held for while its owner's own use leaves it too little, so a game never freezes the small jobs (#2333 review)", () => {
+  const big = job({ id: 1, scheme: MANDATE, since: NOW - POOL.bigHoldMs, needs: { os: 'linux', session: false, size: 6 } });
+  const small = job({ id: 2, scheme: PEEK, since: NOW, needs: { os: 'linux', session: false, size: 2 } });
+  // 32 threads at the busy 70%: most 22, 18 in use, 4 free. A game's 18: even once CI there ends, 6 never fit.
+  const game = place({ jobs: [big, small], machines: [pc({ id: 1, limit: 16, free: 4, most: 22, left: 4 })], now: NOW, lastStart: new Map(), warm: new Map() });
+  assert.deepEqual(
+    game.map((p) => p.machine),
+    [null, 1],
+  );
+  assert.equal(game[0].why, "room on pc1: needs 6 threads, 4 free; the PC's own use leaves too little to hold it for");
+  // CI's own 14 of the 18: once those end there is room, so it holds as ever.
+  const ci = place({ jobs: [big, small], machines: [pc({ id: 1, limit: 16, free: 4, most: 22, left: 18 })], now: NOW, lastStart: new Map(), warm: new Map() });
+  assert.deepEqual(
+    ci.map((p) => p.machine),
+    [null, null],
+  );
+});
+
 test("a big job never holds a machine it can't ever fit: it waits for one that can, or says it's too big", () => {
   const big = job({ id: 1, scheme: MANDATE, since: NOW - POOL.bigHoldMs, needs: { os: 'linux', session: false, size: 8 } });
   const small = job({ id: 2, scheme: PEEK, since: NOW });

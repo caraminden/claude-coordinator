@@ -153,12 +153,13 @@ export interface BuildPc {
  * May a heavy job start on a machine now (the balancer's ask()), a build also kept under its Builds role's threads
  * `cap`: place() only read the room, and two jobs placed at once must not both start past it. A build bigger than the
  * cap starts when no other build runs there, so it never waits for ever. A build waits too while its owner paused the
- * PC or is busy, and while the whole PC, with it added, would pass POOL.pcShare of its threads (one bigger than that
- * share counts as the share, so it still starts on a quiet PC).
+ * PC or is short of memory, and while the whole PC, with it added, would pass POOL.pcShare of its threads (BUSY.ciShare
+ * while its owner is otherwise busy; one bigger than that share counts as the share, so it still starts on a quiet PC).
  */
 export function buildRoom(balancer: Pick<MachineBalancer, 'ask' | 'holding'>, machineId: number, job: { key: string; label: string; size: number; first?: boolean }, cap: number | null, pc?: BuildPc): 'start' | 'late' | 'wait' {
   if (pc) {
-    if (pc.off !== null || pc.use === null) return 'wait';
+    // Busy with no reading to narrow the room by (no runner agent there): it steps back, as every busy spell once did.
+    if (pc.off !== null || pc.use === null || (pc.share !== undefined && !pc.use)) return 'wait';
     const most = pc.use ? Math.floor(pc.use.threads * (pc.share ?? POOL.pcShare)) : null;
     if (pc.use && most !== null && Math.round(pc.use.used) + pc.unseen + Math.min(job.size, most) > most) return 'wait';
   }

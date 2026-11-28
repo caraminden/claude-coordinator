@@ -65,11 +65,12 @@ const gb = (bytes: number) => Math.round((bytes / 1024 ** 3) * 10) / 10;
 /** Why a look makes the machine busy right now (before the 2-minute CPU rule and the quiet minutes), or null. */
 function trigger(look: BusyLook, owner: string, cpuHighSince: number | null): { why: string; memory: boolean } | null {
   const was = (why: string, memory = false) => ({ why, memory });
+  // Memory first: a game with too little memory free still steps back, not just narrows (the next job may not fit at all).
+  if (look.memFree !== null && look.memFree < look.memNeed) return was(`only ${gb(look.memFree)} GB of memory free, and the next job needs ${gb(look.memNeed)} GB`, true);
   if (look.front === 'game') return was(`${owner} is in a game`);
   if (look.front === 'presenting') return was(`${owner} is presenting`);
   if (look.front === 'fullscreen') return was('a full-screen app is running');
   if (cpuHighSince !== null && look.now - cpuHighSince >= BUSY.cpuForMs) return was(`${owner}'s own programs are using ${Math.round(look.ownerCpu ?? 0)}% of the CPU`);
-  if (look.memFree !== null && look.memFree < look.memNeed) return was(`only ${gb(look.memFree)} GB of memory free, and the next job needs ${gb(look.memNeed)} GB`, true);
   return null;
 }
 

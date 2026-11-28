@@ -2546,7 +2546,7 @@ const runnerPool = new RunnerPool({
           standing,
           // What its runners really use (#2333): the pool counts it where it is more than the books.
           cpu: ciLoad.runnerThreads(m.id),
-          // The whole PC's (#2333): new jobs start only while it is under POOL.pcShare; none before its first fresh sample.
+          // The whole PC's (#2333): new jobs start only while it is under POOL.pcShare (BUSY.ciShare while its owner is busy); none before its first fresh sample.
           pc: os.length ? withBuilds(m.id, ciLoad.pcThreads(m.id, Date.now(), RUNNER_POOL.pcWindowMs, os.includes('windows'))) : undefined,
         },
       ];

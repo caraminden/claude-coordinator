@@ -6,6 +6,20 @@ export type MachineJoin = { id: number; code_hash: string; asker_id: number | nu
 import { type Caps, type LegacyLend, legacyFromRoles, parseLegacyLend, ROLE_NAMES, ROLES, type Role, type RoleRow, rolesFromLegacy, runnerHost, setupFailed, type Ticks } from '../machine-roles.ts';
 
 export const machineQueries = {
+  /**
+   * #2426's test runs of test/heavy-ci.test.ts leaked 66 real jobs onto cara-desktop's Jobs page (Cara, 2026-11-29, "Remove them").
+   * Once, before 135, and only rows that are exactly those: asked by #2426, kind 'other', failed with exit 5, running
+   * `sh -c 'echo ran here; exit 5'`. They never uploaded anything, so there are no result files, and no table points at a job.
+   */
+  dropLeakedTestJobs(this: Store) {
+    if ((this.getSetting<number>('schema_version') ?? 0) >= 135) return;
+    this.db
+      .prepare(`DELETE FROM machine_jobs WHERE asked_by = '#2426 Retire the old runner rules (P7)'
+      AND kind_name = 'other' AND state = 'failed' AND exit_code = 5 AND upload_bytes = 0
+      AND (instr(reason, 'ran here; exit 5') > 0 OR instr(inputs, 'ran here; exit 5') > 0)`)
+      .run();
+  },
+
   listMachines(this: Store): Machine[] {
     return this.db.prepare('SELECT * FROM machines ORDER BY name').all() as unknown as Machine[];
   },

@@ -23,6 +23,7 @@ const STAYS_ON_THREAD: Record<string, string> = {
       'groupByType',
       'closedAtFromNotes',
       'dropEarlyPeekAurasBuilds',
+      'dropLeakedTestJobs',
       'shippingFromRules',
       'lendingLists',
       'machineRoleTables',

@@ -571,3 +571,26 @@ test('Releases: a change that shipped as a fix without a go carries its line', a
   w.store.addEvent(fix.id, 'note', { text: 'Shipped and live, so the server dismissed this minion.' });
   assert.deepEqual(Object.fromEntries(next().map((c) => [c.ticketId, c.fix])), { [fix.id]: line, [plain.id]: undefined });
 });
+
+test("opening the database before 135 deletes only #2426's leaked 'ran here; exit 5' jobs (#2450)", async () => {
+  const path = join(root, 'leaked-jobs.db');
+  const store = new Store(path);
+  const p = store.createProject('Jobs fix', null);
+  const m = store.db.prepare("INSERT INTO machines (name, token_hash, created_by, created_at) VALUES ('desk', 'x', 't', 1)").run().lastInsertRowid;
+  const add = (askedBy: string, reason: string, state = 'failed') =>
+    Number(
+      store.db
+        .prepare(`INSERT INTO machine_jobs (machine_id, project_id, asked_by, kind_name, kind, kind_hash, limit_s, reason, state, exit_code, created_at)
+          VALUES (?, ?, ?, 'other', '{}', 'h', 60, ?, ?, 5, 1)`)
+        .run(m, p.id, askedBy, reason, state).lastInsertRowid,
+    );
+  const ASKER = '#2426 Retire the old runner rules (P7)';
+  const gone = [add(ASKER, "sh -c 'echo ran here; exit 5'"), add(ASKER, "sh -c 'echo ran here; exit 5'")];
+  const keep = [add('#9 someone else', "sh -c 'echo ran here; exit 5'"), add(ASKER, 'a real job'), add(ASKER, "sh -c 'echo ran here; exit 5'", 'done')];
+  store.setSetting('schema_version', 134);
+  store.db.close();
+  const ids = () => (new Store(path).db.prepare('SELECT id FROM machine_jobs ORDER BY id').all() as { id: number }[]).map((r) => r.id);
+  assert.deepEqual(ids(), keep, 'the two leaked rows go, the lookalikes stay');
+  assert.equal(gone.length, 2);
+  assert.deepEqual(ids(), keep, 'a second opening changes nothing');
+});

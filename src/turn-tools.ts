@@ -3,7 +3,8 @@
  * them"). A minion keeps a list of names (tickets.machines, one per line): a machine's name, a server tool's name (perigee-godot), or
  * `windows` for the pooled Windows tools. Everything else lent to the scheme stays off, and the prompt names it so the minion can ask.
  */
-import { POOLED_WINDOWS, WS_SUFFIX } from './machine-pick.ts';
+import { POOLED_WINDOWS } from './machine-pick.ts';
+import type { Store } from './db.ts';
 import type { TurnMachine } from './prompts.ts';
 import { SERVER_TOOLS, serverToolsFor, type ServerTool } from './server-tools.ts';
 
@@ -31,14 +32,15 @@ export function offeredNames(machines: readonly TurnMachine[], serverTools: read
 }
 
 /**
- * The offered machines and server tools cut to the names a minion lists. A named machine keeps everything it lends (its servers and its
- * screen); `windows` keeps every screen-lending machine for the pool alone. `notOn` is what was offered but not named, for the prompt.
+ * The offered machines and server tools cut to the names a minion lists. A named machine keeps its servers, and its screen only when
+ * `windows` is named too; `windows` keeps every screen-lending machine for the pool. `notOn` is what was offered but not named, for the prompt.
  */
 export function handedTools(names: readonly string[], machines: readonly TurnMachine[], serverTools: readonly ServerTool[]): { machines: TurnMachine[]; serverTools: ServerTool[]; notOn: string[] } {
   const named = new Set(names);
   const pool = named.has(WINDOWS_POOL);
+  // A named machine's screen feeds the pooled windows server, which is a name of its own: without it, the machine comes without its screen.
   const kept = machines.flatMap((m): TurnMachine[] => {
-    if (named.has(m.name)) return [m];
+    if (named.has(m.name)) return [pool || !m.screen ? m : (({ screen: _, ...rest }) => rest)(m)];
     return pool && m.screen ? [{ ...m, servers: [] }] : [];
   });
   return {
@@ -68,19 +70,43 @@ export function cleanMachineNames(v: unknown, known: readonly string[]): string 
   return names.join('\n');
 }
 
-/** What a minion of a scheme may name: Citadel's machines (bar an old row named like a server tool), the scheme's server tools and `windows`. */
-export function machineNamesFor(machines: readonly { name: string }[], projectId: number): string[] {
+/**
+ * What a minion of a scheme may name: the scheme's server tools, any machine in Citadel (bar an old row named like a server tool) and
+ * `windows`. Lending still decides at the turn whether a named machine comes (Machines page), so one can be named before it is lent.
+ */
+export function machineNamesFor(store: Pick<Store, 'listMachines'>, projectId: number): string[] {
   const tools = serverToolsFor(projectId, 'ticket').map((t) => t.name);
-  return [...new Set([...tools, ...machines.map((m) => m.name).filter((n) => !SERVER_TOOLS.some((t) => t.name === n)), WINDOWS_POOL])];
+  return [
+    ...new Set([
+      ...tools,
+      ...store
+        .listMachines()
+        .map((m) => m.name)
+        .filter((n) => !SERVER_TOOLS.some((t) => t.name === n)),
+      WINDOWS_POOL,
+    ]),
+  ];
 }
 
 /**
- * The runtime guard (#2351; Cara, 2026-11-28, "Check: both"): of the MCP servers a turn started with (Claude's init event), the ones that are
- * Citadel machines, their -ws servers, server tools or the Windows pool and that the minion didn't name. Any other server (its own thread
- * server, a plugin's) isn't a machine and isn't judged here. Empty when the turn got only what it names.
+ * What the composer's Tools menu offers a minion: the scheme's server tools, each machine whose tools are lent to the scheme (who asks
+ * decides the rest at the turn), and `windows` when a machine lends it a screen. A machine lent only elsewhere would hand nothing here.
  */
-export function unnamedServers(started: readonly string[], named: readonly string[], machineNames: readonly string[]): string[] {
-  const ours = new Set([WINDOWS_POOL, ...SERVER_TOOLS.map((t) => t.name), ...machineNames.flatMap((n) => [n, `${n}${WS_SUFFIX}`])]);
-  const allowed = new Set(named.flatMap((n) => [n, `${n}${WS_SUFFIX}`]));
-  return started.filter((n) => ours.has(n) && !allowed.has(n));
+export function offeredMachineNames(store: Pick<Store, 'listMachines' | 'roleGrants'>, projectId: number): string[] {
+  const machines = store.listMachines();
+  const lent = (id: number, role: 'tools' | 'screen') => store.roleGrants(id, role, projectId);
+  const tools = serverToolsFor(projectId, 'ticket').map((t) => t.name);
+  const named = machines.filter((m) => lent(m.id, 'tools') && !SERVER_TOOLS.some((t) => t.name === m.name)).map((m) => m.name);
+  return [...new Set([...tools, ...named, ...(machines.some((m) => lent(m.id, 'screen')) ? [WINDOWS_POOL] : [])])];
+}
+
+/**
+ * The runtime guard (#2351; Cara, 2026-11-28, "Check: both"): of the MCP servers a turn started with (Claude's init event), the ones its
+ * launch didn't build (`built`, the keys of the turn's mcp.json): a machine it didn't name, a server from a person's own Claude settings
+ * or a claude.ai connector. A plugin's servers (`plugin:<plugin>:<server>`) come with the plugin folders the minion picked, so they pass.
+ * Empty when the turn got only what it was built with.
+ */
+export function unbuiltServers(started: readonly string[], built: readonly string[]): string[] {
+  const ok = new Set(built);
+  return started.filter((n) => !ok.has(n) && !n.startsWith('plugin:'));
 }

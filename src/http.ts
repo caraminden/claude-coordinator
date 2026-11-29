@@ -73,7 +73,7 @@ import type { Outbox } from './outbox.ts';
 import type { Chain, LiveWaiters, TimedWakes } from './wake.ts';
 import type { ClientErrors, DeployWatch } from './deploy-watch.ts';
 import type { StatusPage } from './status-page.ts';
-import { cleanMachineNames, machineNamesFor } from './turn-tools.ts';
+import { cleanMachineNames, machineNamesFor, namedTools } from './turn-tools.ts';
 
 /** An answer with a status: what any route or module throws to refuse a request. */
 export class HttpError extends Error {
@@ -316,11 +316,14 @@ export function workflowSwitch(v: unknown, ticket?: { kind: string }): number {
   return 1;
 }
 
-/** The machines a minion names (#2351), checked against what its scheme can name (src/turn-tools.ts machineNamesFor). */
-export function machinePicks(store: Store, ticket: { kind: string; project_id: number }, v: unknown): string {
+/**
+ * The machines a minion names (#2351), checked against what its scheme can name (src/turn-tools.ts machineNamesFor). A name already on
+ * the minion's list stays allowed, so a machine since removed or no longer lent can be kept while another is taken off.
+ */
+export function machinePicks(store: Store, ticket: { kind: string; project_id: number; machines?: string }, v: unknown): string {
   if (ticket.kind === 'coordinator') throw new HttpError(400, 'Only minions name machines');
   try {
-    return cleanMachineNames(v, machineNamesFor(store.listMachines(), ticket.project_id));
+    return cleanMachineNames(v, [...new Set([...machineNamesFor(store, ticket.project_id), ...namedTools(ticket.machines)])]);
   } catch (err) {
     throw new HttpError(400, err instanceof Error ? err.message : String(err));
   }

@@ -561,22 +561,35 @@ test("a turn whose init lists plugin or MCP server load errors says so in the ch
   assert.deepEqual((await turn('ticket', 'connected')).events, [], 'no errors, no note');
 });
 
-// The runtime guard (#2351; Cara, 2026-11-28, "Check: both"): a turn that starts with a machine it didn't name says so, as a load error does.
-test("a minion turn that starts with a machine it didn't name says so in the chat and on its note", async () => {
-  const owner = store.listUsers()[0]?.id ?? store.createUser({ name: 'Owner', login: 'owner' }).id;
-  const box = store.createMachine('guardbox', 'h-guardbox', 'Cara', owner);
+// The runtime guard (#2351; Cara, 2026-11-28, "Check: both"): a turn that starts with an MCP server its launch didn't build says so, as a
+// load error does: a machine it wasn't given, a person's own config, a claude.ai connector. A Taskmaster's turn too.
+test("a turn that starts with an MCP server Citadel didn't give it says so in the chat and on its note", async () => {
   const file = join(root, 'init-errors');
-  const started = (names: string[]) => writeFileSync(file, JSON.stringify({ mcp_servers: [{ name: 'thread', status: 'connected' }, ...names.map((name) => ({ name, status: 'connected' }))] }));
+  const started = (role: string, names: string[]) => writeFileSync(file, JSON.stringify({ mcp_servers: [role, ...names].map((name) => ({ name, status: 'connected' })) }));
+  // The check reads the turn's mcp.json off the server's thread, so its error can land just after the turn ends.
+  const flagged = async (id: number) => {
+    for (let i = 0; i < 50 && !errors.length; i++) await wait(20);
+    return store
+      .listEvents(id)
+      .filter((e) => e.kind === 'error')
+      .map((e) => JSON.parse(e.data).text as string);
+  };
   try {
-    started(['guardbox', 'guardbox-ws', 'windows', 'plugin:devtools:chrome-devtools']);
+    started('thread', ['guardbox', 'windows', 'claude.ai Gmail', 'plugin:devtools:chrome-devtools']);
     const t = await turn('ticket', 'connected');
-    assert.equal(t.events.length, 1, JSON.stringify(t.events));
-    assert.match(t.events[0], /doesn't name: guardbox, guardbox-ws, windows\./, 'a plugin server is not a machine');
+    const [text, ...more] = await flagged(t.id);
+    assert.deepEqual(more, [], 'one error a turn');
+    for (const name of ['guardbox', 'windows', 'claude.ai Gmail']) assert.ok(text?.includes(name), `${name} is flagged: ${text}`);
+    assert.ok(!text.includes('devtools'), 'a plugin server comes with its picked plugin folder');
     assert.equal(errors.length, 1, 'it reaches onTurnError, which pings like a load error');
-    started(['guardbox', 'guardbox-ws']);
-    assert.deepEqual((await turn('ticket', 'connected', {}, undefined, undefined, {}, (id) => store.updateTicket(id, { machines: 'guardbox' }))).events, [], 'a named machine is no error');
+    started('coordinator', ['claude.ai Gmail']);
+    const lead = await turn('coordinator', 'connected');
+    assert.ok((await flagged(lead.id))[0]?.includes('claude.ai Gmail'), "a Taskmaster's turn is checked too");
+    started('thread', []);
+    const clean = await turn('ticket', 'connected');
+    await wait(100);
+    assert.deepEqual(await flagged(clean.id), [], 'only what it was built with is no error');
   } finally {
     rmSync(file, { force: true });
-    store.deleteMachine(box.id);
   }
 });

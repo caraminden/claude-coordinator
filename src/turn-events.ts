@@ -20,7 +20,9 @@ import { applyEvent, createProgress, progressLine } from '../public/progress.js'
 import { describeActivity, DROPPED_TYPES, pushKind, slimEvent } from './stream-events.ts';
 import type { LoadedCommands } from './turn-messages.ts';
 import { contextKey, windowKey, turnKey, commandsKey, schemeCommandsKey } from './turn-keys.ts';
-import { namedTools, unnamedServers } from './turn-tools.ts';
+import { unbuiltServers } from './turn-tools.ts';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import type { Broadcast, LiveTurn, TurnState } from './runner.ts';
 
 /** What handling a turn's events needs from the Runner. The maps stay the Runner's: it clears them with the turn. */
@@ -191,7 +193,7 @@ export class TurnEvents {
       this.d.broadcastTicket(ticketId);
     }
     if (ev.type === 'system' && ev.subtype === 'init' && Array.isArray(ev.mcp_servers)) this.checkMcp(ticketId, ev.mcp_servers);
-    if (ev.type === 'system' && ev.subtype === 'init' && Array.isArray(ev.mcp_servers)) this.checkNamed(ticketId, ev.mcp_servers);
+    if (ev.type === 'system' && ev.subtype === 'init' && Array.isArray(ev.mcp_servers)) this.checkBuilt(ticketId, ev.mcp_servers).catch((err) => console.error(`Ticket ${ticketId}: checking its MCP servers failed:`, err));
     if (ev.type === 'system' && ev.subtype === 'init') this.checkLoadErrors(ticketId, ev);
     if (ev.type === 'system' && ev.subtype === 'init' && Array.isArray(ev.slash_commands)) this.saveCommands(ticketId, ev);
     if (ev.type === 'system' && ev.subtype === 'init' && typeof ev.claude_code_version === 'string') {
@@ -380,24 +382,26 @@ export class TurnEvents {
   }
 
   /**
-   * The runtime guard (#2351): a minion's turn that started with a machine, server tool or the Windows pool it didn't name says so in the
-   * chat and on its note, the way a load error does. The launch (src/turn-tools.ts handedTools) should never let one through; this
-   * catches what the builder test can't see, such as a server from a person's own Claude settings named like a machine.
+   * The runtime guard (#2351; Cara, 2026-11-28, "Check: both"): a turn that started with an MCP server its launch didn't build (the
+   * keys of its mcp.json: a machine it didn't name, a server from a person's own Claude settings, a claude.ai connector) says so in the
+   * chat and on its note, the way a load error does. Read off the server's thread, and from the turn's own launch, so a list changed
+   * since it started doesn't count against it. A turn with no mcp.json (a Codex turn) isn't judged.
    */
-  private checkNamed(ticketId: number, servers: NonNullable<ClaudeEvent['mcp_servers']>) {
-    const ticket = this.d.store.getTicket(ticketId);
-    if (!ticket || ticket.kind === 'coordinator') return;
-    const started = servers.map((s) => s?.name).filter((n): n is string => typeof n === 'string');
-    const extra = unnamedServers(
-      started,
-      namedTools(ticket.machines),
-      this.d.store.listMachines().map((m) => m.name),
+  private async checkBuilt(ticketId: number, servers: NonNullable<ClaudeEvent['mcp_servers']>) {
+    const dir = this.d.turns.get(ticketId)?.dir;
+    if (!dir) return;
+    const config = await readFile(join(dir, 'mcp.json'), 'utf8').then(
+      (text) => JSON.parse(text) as { mcpServers?: Record<string, unknown> },
+      () => null,
     );
+    if (!config?.mcpServers) return;
+    const started = servers.map((s) => s?.name).filter((n): n is string => typeof n === 'string');
+    const extra = unbuiltServers(started, Object.keys(config.mcpServers));
     if (!extra.length) return;
-    const text = `This turn started with tools this minion doesn't name: ${extra.join(', ')}. It should get only the machines on its list; this is a Citadel bug, so tell the Citadel Taskmaster.`;
+    const text = `This turn started with MCP servers Citadel didn't give it: ${extra.join(', ')}. A turn should get only the machines and tools on its list; tell the Citadel Taskmaster.`;
     console.error(`Ticket ${ticketId}: ${text}`);
     const event = this.d.emit(ticketId, 'error', { text });
-    this.d.setFailNote(ticketId, { note: `Unnamed tools: ${extra.join(', ')}`.slice(0, 60) });
+    this.d.setFailNote(ticketId, { note: `Unlisted tools: ${extra.join(', ')}`.slice(0, 60) });
     this.d.onTurnError(ticketId, text, event.id);
   }
 

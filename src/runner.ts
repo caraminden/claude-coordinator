@@ -16,7 +16,7 @@ import { APP_NAME } from './appname.ts';
 import { CompactWatch } from './compactions.ts';
 import type { Claim } from './claims.ts';
 import { Approvals, lines, type Go } from './approvals.ts';
-import { machineNamesFor } from './turn-tools.ts';
+import { offeredMachineNames } from './turn-tools.ts';
 import type { TurnGithub } from './github-link.ts';
 import type { Ship } from './branch.ts';
 import type { Wait } from './waits.ts';
@@ -1345,7 +1345,7 @@ export class Runner {
       default_effort: turnSettings({ ...ticket, effort: null }, project ?? { default_effort: '' }).effort,
       // What the composer's Tools menu offers a minion: the scheme's optional plugin folders (#361), and the machines, server tools and Windows pool it may name (#2351).
       optional_plugin_dirs: ticket.kind === 'coordinator' ? [] : lines(project?.optional_plugin_dirs),
-      offered_machines: ticket.kind === 'coordinator' ? [] : once(`offered:${ticket.project_id}`, () => machineNamesFor(this.store.listMachines(), ticket.project_id)),
+      offered_machines: ticket.kind === 'coordinator' ? [] : once(`offered:${ticket.project_id}`, () => offeredMachineNames(this.store, ticket.project_id)),
     };
   }
 

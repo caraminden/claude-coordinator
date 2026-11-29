@@ -226,6 +226,11 @@ function toLatestAfter(card) {
   });
 }
 
+/** A failed answer brings its card, open again, back into view. @param {Element} card */
+function backTo(card) {
+  if (card.closest('#log')) card.scrollIntoView({ block: 'center' });
+}
+
 /**
  * Dismiss (#1593): a small secondary button for a card that is no longer relevant. `shut` shows it dismissed at once, `reopen`
  * undoes that if the server refuses. A ship go, a job's go and a kit sync keep their own buttons; a notice has Got it.
@@ -455,6 +460,7 @@ export function planCard(ticketId, card, opts = {}) {
         why.hidden = !hint;
         status.textContent = '';
         if (verdict === 'revise') editing(true);
+        backTo(el);
       },
       label: ins
         ? verdict === 'approve'
@@ -768,6 +774,7 @@ export function questionCard(ticketId, card, opts = {}) {
         lock(false);
         status.textContent = '';
         refresh();
+        backTo(el);
       },
       label: 'send your answer',
     }).then(

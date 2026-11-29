@@ -19,7 +19,7 @@
 // An app's page (/apps/<name>/) is refused: its contraption's key opens only on the live server.
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, openSync, closeSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, openSync, closeSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -168,8 +168,11 @@ const MEASURE = `(() => {
   return { w: innerWidth, h: innerHeight, rects: els.map((el) => { const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; }) };
 })()`;
 
+// What a Ctrl-C or a turn's timeout still undoes: the copy, and the browser with its profile folder.
+const onSignal: (() => unknown)[] = [];
+
 /** A copy of the live data at `code`'s server.ts, signed in as the person; stop() ends it and deletes the copy. */
-async function boot(o: Opts): Promise<{ url: string; cookie: string; who: string; stop: () => void }> {
+async function boot(o: Opts): Promise<{ url: string; cookie: string; who: string; home: string; stop: () => void }> {
   const live = process.env.CITADEL_LIVE_DATA_DIR || join(homedir(), '.local/share/claude-coordinator');
   const liveDb = join(live, 'coordinator.db');
   if (!existsSync(liveDb)) throw new Error(`no live database at ${liveDb} (a turn in a container can't see it): no shot. Say so in your step, as the rule asks`);
@@ -179,14 +182,14 @@ async function boot(o: Opts): Promise<{ url: string; cookie: string; who: string
   let child: ReturnType<typeof spawn> | undefined;
   const stop = () => {
     if (child?.pid && child.exitCode === null) child.kill('SIGKILL');
+    // The browser, when a signal came before its page was ours to close: its --user-data-dir is in this run's folder.
+    for (const pid of readdirSync('/proc').filter((d) => /^\d+$/.test(d)))
+      try {
+        if (readFileSync(`/proc/${pid}/cmdline`, 'utf8').includes(`--user-data-dir=${home}/`)) process.kill(Number(pid), 'SIGKILL');
+      } catch {}
     rmSync(home, { recursive: true, force: true });
   };
-  // A Ctrl-C or a turn's timeout still deletes the copy.
-  for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const)
-    process.once(sig, () => {
-      stop();
-      process.exit(130);
-    });
+  onSignal.push(stop);
   try {
     const data = join(home, 'data');
     mkdirSync(data, { recursive: true, mode: 0o700 });
@@ -224,7 +227,7 @@ async function boot(o: Opts): Promise<{ url: string; cookie: string; who: string
       if (ok) break;
     }
     const cookie = new Auth(password, secret).issueCookie({ id: user.id, name: user.name }, false).split(';')[0];
-    return { url, cookie, who: user.login, stop };
+    return { url, cookie, who: user.login, home, stop };
   } catch (e) {
     stop();
     throw e;
@@ -235,16 +238,31 @@ async function main() {
   const argv = process.argv.slice(2);
   if (argv[0] === '-h' || argv[0] === '--help') return console.log(USAGE);
   const o = parseArgs(argv);
+  for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const)
+    process.once(sig, async () => {
+      // Last in, first out: the browser has exited before its folder (inside the copy's) goes.
+      const undo = async () => {
+        for (const f of onSignal.reverse()) await Promise.resolve(f()).catch(() => {});
+      };
+      await Promise.race([undo(), sleep(5000)]);
+      process.exit(130);
+    });
   const t0 = Date.now();
   const copy = await boot(o);
   try {
     // ui-shot's page, pointed at the copy; the cookie stays in this process.
     process.env.DEV_URL = copy.url;
     process.env.DEV_COOKIE = copy.cookie;
+    // The browser's profile folder (ui-measure's launch) goes in the copy's, so whatever ends the run deletes it with the copy.
+    process.env.TMPDIR = copy.home;
     const { open } = await import('./ui-shot.ts');
     mkdirSync(o.out, { recursive: true });
     const page = await open(o.route, { width: o.width, args: ['--themes', 'light', '--out', o.out] });
+    onSignal.push(page.close);
     try {
+      // A route Citadel has no page for opens the start page in its place (openStartScheme): a plausible, wrong picture.
+      const landed = (await page.evaluate('location.hash')) as string;
+      if (landed !== o.route && /^#\/(home|p\/\d+)$/.test(landed)) throw new Error(`Citadel has no page at ${o.route}: it opened ${landed} instead. Find the route in the page's own links (an href in its nav)`);
       for (const s of o.steps) await page.do(s);
       const counts = (await page.evaluate(`(${FIND})(${JSON.stringify(o.targets)})`)) as number[];
       const missing = o.targets.filter((_, i) => !counts[i]);

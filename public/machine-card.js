@@ -276,7 +276,15 @@ function chooseRows(m, redraw, tools) {
         { class: 'mcard-choose-row', 'data-role': r.role, 'data-on': String(r.on), 'aria-disabled': String(!!why && !r.on), title: why ?? undefined },
         h('label', { class: 'mcard-tick' }, tick, h('b', {}, r.name)),
         h('span', { class: 'mcard-choose-state' }, why && !r.on ? h('span', { class: 'muted small' }, why) : toneChip(st.tone, st.text)),
-        roleNote(m, r) ? h('span', { class: 'muted small mcard-role-note' }, roleNote(m, r)) : null,
+        roleNote(m, r)
+          ? h(
+              'span',
+              { class: 'muted small mcard-role-note' },
+              roleNote(m, r),
+              // The grey and amber states keep their way forward on the row: Set up lives in the opened body.
+              isOpen || !r.on || r.role === 'tools' ? null : [' ', h('button', { type: 'button', class: 'link small', onclick: () => ((o.role = r.role), redraw()) }, 'Set up')],
+            )
+          : null,
         r.on ? opener(`${n} scheme${n === 1 ? '' : 's'}`, isOpen, () => ((o.role = isOpen ? null : r.role), redraw())) : null,
         // #2184: its owner lent it to every turn in those schemes; without it only their own turns use it.
         r.on && r.caps?.everyone ? h('span', { title: `Every turn in its schemes can use it, not only its owner's` }, toneChip('info', "Everyone's turns")) : null,

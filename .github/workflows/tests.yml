@@ -392,75 +392,6 @@ jobs:
           if-no-files-found: ignore
       - *still-running
 
-  # A shard still in its suite well after the rest (#2359; Cara, 2026-11-28: "just try again in parallel?"): on run
-  # 46217852081 one runner was 6 times slower than the rest and ran shard 2 into run-tests.sh's 600 s cap, refusing a ship.
-  # This job sets up on a runner of its own and waits (tools/ci-hedge.ts pick); once every other shard is done and one is
-  # still in its suite 3 min after the last finished, and past twice the slowest one's time, it runs a copy of that
-  # shard's files. The first to pass decides the shard and stops the other (ci-hedge.ts original and copy). A shard that
-  # ended its suite red gets no copy: it reruns its failed files alone, as before. The copy never turns the run red, so
-  # both failing refuses the ship on the shard's own log, its "still running:" lines named. One copy a run at most. It
-  # needs the burn-in so it takes the burn-in's slot, not a shard's, of the account's 20. The repo variable CI_COPY=off
-  # turns it off (a shard then waits for its own run, as before #2359); a copy running then finishes, nobody waits on it.
-  copy:
-    name: copy of a lingering shard
-    needs: [times, burn-in]
-    if: ${{ !cancelled() && needs.times.result == 'success' && needs.burn-in.result != 'failure' && vars.CI_COPY != 'off' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 16
-    continue-on-error: true # land.sh reads a run's verdict from the shards and the burn-in: this job never makes it red
-    env:
-      GITHUB_TOKEN: ${{ github.token }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0 # as a shard's: tests read the history
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 26
-      - name: the split's file times
-        uses: actions/download-artifact@v4
-        with:
-          name: split-times
-          path: ${{ runner.temp }}/times-in
-      - name: main as the times job saw it
-        run: git checkout -q --detach && git branch -f main "${{ needs.times.outputs.main }}"
-      - name: Chrome's sandbox and a systemd manager for the runner user
-        run: |
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          sudo loginctl enable-linger "$(id -un)"
-          for _ in $(seq 50); do [ -S "/run/user/$(id -u)/bus" ] && break; sleep 0.2; done
-      - *devdeps
-      - name: the tools the tests need
-        uses: ./.github/actions/ci-tools
-        with:
-          cache: restore
-      - *systemd
-      - name: wait for a lingering shard
-        id: pick
-        run: node tools/ci-hedge.ts pick
-      - name: the lingering shard's copy
-        id: copy
-        if: ${{ steps.pick.outputs.shard != '' }}
-        env:
-          CITADEL_TEST_SHARD: ${{ steps.pick.outputs.shard }}/${{ steps.pick.outputs.total }}
-          NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
-        run: |
-          rc=0
-          export CITADEL_TEST_TIMES=$RUNNER_TEMP/shard-times.tsv
-          cp "$RUNNER_TEMP/times-in/times-in.tsv" "$CITADEL_TEST_TIMES"
-          : >"$RUNNER_TEMP/tests.log"
-          tail -n +1 -f "$RUNNER_TEMP/tests.log" & tailer=$!
-          # A red copy stops at the full run (DEPLOY_RERUN_LATER): only a pass decides anything here.
-          DEPLOY_TEST_CPU_WEIGHT= DEPLOY_RERUN_LATER="$RUNNER_TEMP/reruns" node tools/ci-hedge.ts copy "${CITADEL_TEST_SHARD%/*}" -- tools/run-tests.sh "$RUNNER_TEMP/tests.log" || rc=$?
-          sleep 1; kill "$tailer"
-          # As a shard's: a skipped test is no pass (#1914).
-          skips=$(sed -n 's/^ℹ skipped //p' "$RUNNER_TEMP/tests.log" | tail -n 1)
-          [ "$rc" != 0 ] || [ "$skips" = 0 ] || { echo "tests were skipped on this runner, so the copy is no pass"; rc=1; }
-          if [ "$rc" = 0 ]; then echo passed=true >>"$GITHUB_OUTPUT"; else echo "the copy didn't pass (exit $rc): shard ${CITADEL_TEST_SHARD%/*}'s own run decides"; fi
-      - name: the copy passed
-        if: steps.copy.outputs.passed == 'true'
-        run: echo "the copy of shard ${{ steps.pick.outputs.shard }} passed, so that shard counts as green"
-
   # The burn-in of new and changed tests (#1443), once, in a job of its own (#2281): on shard 0 it ran before the suite and made
   # that shard the slowest by 1 to 2.5 min. A red here turns the run red as a shard does; land.sh finds it by the step's name.
   burn-in:
@@ -498,4 +429,50 @@ jobs:
             base=$(git merge-base HEAD origin/main)
           fi
           tools/burn-in.sh --ship "$base"
+      # A shard still in its suite well after the rest (#2359; Cara, 2026-11-28: "just try again in parallel?"): on run
+      # 46217852081 one runner was 6 times slower than the rest and ran shard 2 into run-tests.sh's 600 s cap, refusing a
+      # ship. Once its burn-in is green, this job's runner, already set up, waits (tools/ci-hedge.ts pick): when every other
+      # shard is done and one is still in its suite 3 min after the last finished, and past twice the slowest one's time,
+      # it runs a copy of that shard's files. The first to pass decides the shard and stops the other (ci-hedge.ts
+      # original and copy). A shard that ended its suite red gets no copy: it reruns its failed files alone, as before.
+      # The copy never turns the run red, so both failing refuses the ship on the shard's own log, its unfinished files
+      # named. One copy a run at most, and no slot of the account's 20 or setup of its own. The repo variable CI_COPY=off
+      # turns it off (a shard then waits for its own run, as before #2359); a copy already running finishes, unheeded.
+      - name: wait for a lingering shard
+        id: pick
+        if: ${{ vars.CI_COPY != 'off' }}
+        continue-on-error: true # never the burn-in's red: land.sh reads this job's verdict by its burn-in step
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node tools/ci-hedge.ts pick
+      - name: the split's file times
+        if: ${{ steps.pick.outputs.shard != '' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: split-times
+          path: ${{ runner.temp }}/times-in
+      - name: the lingering shard's copy
+        id: copy
+        if: ${{ steps.pick.outputs.shard != '' }}
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          CITADEL_TEST_SHARD: ${{ steps.pick.outputs.shard }}/${{ steps.pick.outputs.total }}
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
+        run: |
+          rc=0
+          export CITADEL_TEST_TIMES=$RUNNER_TEMP/shard-times.tsv
+          cp "$RUNNER_TEMP/times-in/times-in.tsv" "$CITADEL_TEST_TIMES"
+          : >"$RUNNER_TEMP/tests.log"
+          tail -n +1 -f "$RUNNER_TEMP/tests.log" & tailer=$!
+          # A red copy stops at the full run (DEPLOY_RERUN_LATER): only a pass decides anything here.
+          DEPLOY_TEST_CPU_WEIGHT= DEPLOY_RERUN_LATER="$RUNNER_TEMP/reruns" node tools/ci-hedge.ts copy "${CITADEL_TEST_SHARD%/*}" -- tools/run-tests.sh "$RUNNER_TEMP/tests.log" || rc=$?
+          sleep 1; kill "$tailer"
+          # As a shard's: a skipped test is no pass (#1914).
+          skips=$(sed -n 's/^ℹ skipped //p' "$RUNNER_TEMP/tests.log" | tail -n 1)
+          [ "$rc" != 0 ] || [ "$skips" = 0 ] || { echo "tests were skipped on this runner, so the copy is no pass"; rc=1; }
+          if [ "$rc" = 0 ]; then echo passed=true >>"$GITHUB_OUTPUT"; else echo "the copy didn't pass (exit $rc): shard ${CITADEL_TEST_SHARD%/*}'s own run decides"; fi
+      - name: the copy passed
+        if: steps.copy.outputs.passed == 'true'
+        run: echo "the copy of shard ${{ steps.pick.outputs.shard }} passed, so that shard counts as green"
       - *still-running

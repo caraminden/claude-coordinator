@@ -95,7 +95,9 @@ test('the copy reads the shard it copies: passed, ended, or running', () => {
 
 // The wrappers against a stand-in for GitHub's jobs API.
 let jobs: Job[] = [];
+let asks = 0;
 const api = createServer((req, res) => {
+  asks++;
   res.setHeader('content-type', 'application/json');
   res.end(JSON.stringify({ total_count: jobs.length, jobs, url: req.url }));
 });
@@ -114,6 +116,7 @@ const env = () => ({
   GITHUB_TOKEN: 't',
   CI_HEDGE_POLL: '0.05',
   CI_HEDGE_GRACE: '1',
+  CI_HEDGE_WATCH: '0',
 });
 const hedge = (args: string[], mark?: string) => {
   const p = spawn(process.execPath, ['tools/ci-hedge.ts', ...args], { env: { ...env(), CI_HEDGE_MARK: mark ?? '' }, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -151,6 +154,14 @@ test('a lingering shard that fails waits for its running copy: the copy passing 
   assert.equal(await h2.done, 124, h2.out());
 });
 
+test('a shard asks GitHub nothing before CI_HEDGE_WATCH: no copy can have started, and the run token has 1,000 calls an hour', async () => {
+  jobs = run([copyJob('completed', 'completed', 'success')]);
+  asks = 0;
+  const h = spawn(process.execPath, ['tools/ci-hedge.ts', 'original', '--', 'sh', '-c', 'sleep 0.5; exit 1'], { env: { ...env(), CI_HEDGE_WATCH: '60' }, stdio: 'ignore' });
+  assert.equal(await new Promise((r) => h.on('exit', r)), 1);
+  assert.equal(asks, 0);
+});
+
 test('a shard red with no copy running ends red at once, and a green one green', async () => {
   jobs = run();
   assert.equal(await hedge(['original', '--', 'sh', '-c', 'exit 1']).done, 1);
@@ -186,17 +197,15 @@ const block = (name: string) => {
   return end < 0 ? yml.slice(start) : yml.slice(start, start + 1 + end);
 };
 
-test('tests.yml: the copy job can never turn a run red or count as a shard, and has an off switch', () => {
-  const copy = block('copy');
-  assert.match(copy, new RegExp(`name: ${COPY_JOB}\\n`));
+test('tests.yml: the copy runs in the burn-in job, which it can never turn red, and has an off switch', () => {
+  const burn = block('burn-in');
   assert.doesNotMatch(COPY_JOB, /^shard \(/); // land.sh counts jobs named "shard (" as the run's shards
-  assert.match(copy, /needs: \[times, burn-in\]/); // after the burn-in, in its slot: the 21st job never holds up a shard
-  assert.match(copy, /continue-on-error: true/);
-  assert.match(copy, /vars\.CI_COPY != 'off'/);
-  assert.match(copy, new RegExp(`name: ${PICK_STEP}\\n[^]*node tools/ci-hedge\\.ts pick`));
-  assert.match(copy, new RegExp(`name: ${COPY_STEP}\\n[^]*tools/ci-hedge\\.ts copy [^\\n]*-- tools/run-tests\\.sh`));
-  assert.match(copy, new RegExp(`name: ${PASSED_STEP}\\n\\s*if: steps\\.copy\\.outputs\\.passed == 'true'`));
-  assert.doesNotMatch(copy, new RegExp(`name: ${SUITE}\\n`)); // land.sh reads that step's name as a shard's suite
+  // After the burn-in step, on its runner: no 21st job for the account's 20 slots, and no setup of its own.
+  assert.match(burn, new RegExp(`name: burn in new and changed tests\\n[^]*name: ${PICK_STEP}\\n`));
+  assert.match(burn, new RegExp(`name: ${PICK_STEP}\\n\\s*id: pick\\n\\s*if: \\$\\{\\{ vars\\.CI_COPY != 'off' \\}\\}\\n\\s*continue-on-error: true[^\\n]*\\n[^]*?node tools/ci-hedge\\.ts pick\\n`));
+  assert.match(burn, new RegExp(`name: ${COPY_STEP}\\n\\s*id: copy\\n\\s*if: [^\\n]*\\n\\s*continue-on-error: true\\n[^]*?tools/ci-hedge\\.ts copy [^\\n]*-- tools/run-tests\\.sh`));
+  assert.match(burn, new RegExp(`name: ${PASSED_STEP}\\n\\s*if: steps\\.copy\\.outputs\\.passed == 'true'`));
+  assert.doesNotMatch(burn, new RegExp(`name: ${SUITE}\\n`)); // land.sh reads that step's name as a shard's suite
   assert.match(yml, /\npermissions:\n(?: .*\n)*  actions: read/);
   const shardJob = block('shard');
   assert.match(shardJob, /tools\/ci-hedge\.ts original -- tools\/run-tests\.sh/);

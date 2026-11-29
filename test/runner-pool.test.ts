@@ -157,60 +157,48 @@ test("a desktop job goes to a VM whose screen its scheme isn't using, one a VM i
   assert.deepEqual(at([job({ id: 4, scheme: PEEK })], [vm(1, { desktop: [PEEK] })]), [[4, 1, null]], 'a plain job still runs beside it');
 });
 
-test('a build leaves a test-box VM to the desktop job waiting for it while another machine could run it, for 3 minutes at most, and takes it when nothing else can (#2363)', () => {
-  // Run 46225170699, 2026-11-28 23:28 PST: build-e2e took the VM for 5.8 min while `screen` waited, cara-desktop's slots free soon after.
+test('a plain job never goes to a test-box VM while a PC lending its scheme CI runs its OS: it waits there for room; a VM is the fallback only with no such PC (#2363 follow-up)', () => {
+  // Peek run 46243771681, 2026-11-29: `bench` (peek-auras-ci) ran on citadel-test-vm-2, which has no MSVC, and failed to link.
   const build = (id: number, since = NOW) => job({ id, scheme: PEEK, since, needs: { os: 'windows', session: false, size: 4 } });
-  const desk = (id: number) => job({ id, scheme: PEEK, needs: { os: 'windows', session: true, size: 4 } });
-  const vm = (id: number, o: Partial<PoolMachine> = {}) => pc({ id, name: `citadel-test-vm-${id}`, limit: 4, free: 4, ...o });
+  const vm = (id: number, o: Partial<PoolMachine> = {}) => pc({ id, name: `citadel-test-vm-${id}`, limit: 8, free: 8, ...o });
   const cara = (o: Partial<PoolMachine> = {}) => pc({ id: 7, name: 'cara-desktop', session: false, limit: 8, free: 8, ...o });
-  const at = (jobs: PoolJob[], machines: PoolMachine[], now = NOW) => place({ jobs, machines, now, lastStart: new Map(), warm: new Map() }).map((p) => [p.job.id, p.machine, p.why]);
+  const at = (jobs: PoolJob[], machines: PoolMachine[]) => place({ jobs, machines, now: NOW, lastStart: new Map(), warm: new Map() }).map((p) => [p.job.id, p.machine, p.why]);
+  const away = 'test-box VMs take only desktop and perf jobs while cara-desktop can run it';
+  assert.deepEqual(at([build(1)], [vm(12), vm(13), cara({ free: 0 })]), [[1, null, `room on cara-desktop: needs 4 threads, 0 free (${away})`]], 'cara-desktop full, both VMs free: it waits');
+  assert.deepEqual(at([build(1, NOW - 60 * MIN)], [vm(12), cara({ free: 0 })]), [[1, null, `room on cara-desktop: needs 4 threads, 0 free; nothing smaller starts there meanwhile (${away})`]], 'however long it has waited');
+  assert.deepEqual(at([build(1)], [vm(12), cara({ off: 'is paused' })]), [[1, null, `cara-desktop is paused (${away})`]], 'a paused PC is waited for too: its VMs share its CPU');
+  assert.deepEqual(at([build(1)], [vm(12), cara({ os: ['linux'] })]), [[1, 12, null]], 'no PC of its OS: the VM is the fallback');
+  assert.deepEqual(at([build(1)], [vm(12), cara({ limit: 2, free: 2 })]), [[1, 12, null]], 'nor one it can never fit');
+  assert.deepEqual(at([build(1)], [vm(12), cara()]), [[1, 7, null]]);
+});
+
+test("a desktop job gets the VM while Peek's builds wait for cara-desktop, two VMs too (#2363)", () => {
+  // Run 46225170699, 2026-11-28 23:28 PST: build-e2e took the VM for 5.8 min while `screen` waited, cara-desktop's slots free soon after.
+  const build = (id: number) => job({ id, scheme: PEEK, needs: { os: 'windows', session: false, size: 4 } });
+  const desk = (id: number, scheme = PEEK) => job({ id, scheme, needs: { os: 'windows', session: true, size: 4 } });
+  const vm = (id: number) => pc({ id, name: `citadel-test-vm-${id}`, limit: 4, free: 4 });
+  const cara = (o: Partial<PoolMachine> = {}) => pc({ id: 7, name: 'cara-desktop', session: false, limit: 8, free: 8, ...o });
+  const at = (jobs: PoolJob[], machines: PoolMachine[]) => place({ jobs, machines, now: NOW, lastStart: new Map(), warm: new Map() }).map((p) => [p.job.id, p.machine, p.why]);
+  const waits = 'room on cara-desktop: needs 4 threads, 0 free (test-box VMs take only desktop and perf jobs while cara-desktop can run it)';
   assert.deepEqual(
     at([build(1), build(2), build(3), desk(4)], [vm(12), cara()]),
     [
       [1, 7, null],
       [2, 7, null],
-      [3, null, 'room on cara-desktop: needs 4 threads, 0 free (the test-box VM is left to a desktop job waiting for it)'],
+      [3, null, waits],
       [4, 12, null],
     ],
     'the third build waits for cara-desktop, and `screen` gets the VM',
   );
   assert.deepEqual(
-    at([build(3, NOW - 3 * MIN), desk(4)], [vm(12), cara({ free: 0 })]),
-    [
-      [3, 12, null],
-      [4, null, 'room on citadel-test-vm-12: needs 4 threads, 0 free'],
-    ],
-    'after 3 minutes the build takes the VM: never starved',
-  );
-  assert.deepEqual(
-    at([build(3), desk(4)], [vm(12, { limit: 8, free: 8 }), cara({ off: 'is offline' })]),
-    [
-      [3, 12, null],
-      [4, 12, null],
-    ],
-    'no other machine to wait for: the VM takes it',
-  );
-  assert.deepEqual(
-    at([build(3), desk(4)], [vm(12, { limit: 8, free: 8 }), cara({ limit: 2, free: 2 })]),
-    [
-      [3, 12, null],
-      [4, 12, null],
-    ],
-    'nor one it can never fit',
-  );
-  assert.deepEqual(at([build(3)], [vm(12), cara({ free: 0 })]), [[3, 12, null]], "with no desktop job waiting, the VM is any job's");
-  assert.deepEqual(
-    at(
-      [build(1), build(2), desk(4), desk(5)].map((j) => (j.id === 5 ? { ...j, scheme: MANDATE } : j)),
-      [vm(12), vm(13), cara({ limit: 4, free: 4 })],
-    ),
+    at([build(1), build(2), desk(4), desk(5, MANDATE)], [vm(12), vm(13), cara({ limit: 4, free: 4 })]),
     [
       [1, 7, null],
       [5, 12, null],
-      [2, null, 'room on cara-desktop: needs 4 threads, 0 free (the test-box VM is left to a desktop job waiting for it)'],
+      [2, null, waits],
       [4, 13, null],
     ],
-    "two VMs: both are left to desktop jobs (Mandate's takes its turn in line)",
+    "two VMs: both go to desktop jobs (Mandate's takes its turn in line)",
   );
 });
 

@@ -34,11 +34,6 @@ export const POOL = {
   moveUpMs: 10 * 60_000,
   /** A job too big for the room that opens up holds its machine after this long. */
   bigHoldMs: 2 * 60_000,
-  /**
-   * A plain job waits this long at most for another machine while a desktop job waits for the test-box VM it would take
-   * (#2363: Peek's 5.8 min build there held its `screen` job), then takes the VM, so it never starves.
-   */
-  deskHoldMs: 3 * 60_000,
   /** A runner the pool started that took no job in this long is stopped and removed (P3 acts on it). */
   reapMs: 2 * 60_000,
   /** A pool runner neither said to have taken a job nor seen on one in this long is forgotten: the agent's reaper stopped it at reapMs. */
@@ -276,8 +271,6 @@ export function place(i: PlaceIn): Placed[] {
   // `<machine>:<scheme>`: a screen a scheme's desktop job is on, so a second goes to another VM, this look's too.
   const screens = new Set(i.machines.flatMap((m) => (m.desktop ?? []).map((s) => `${m.id}:${s}`)));
   const name = (id: number) => i.machines.find((m) => m.id === id)?.name ?? `machine ${id}`;
-  // The test-box VMs a waiting desktop job could take: a plain job leaves them be while another machine could run it (#2363).
-  const desks = new Set(i.machines.filter((m) => m.session && m.os.includes('windows') && i.jobs.some((j) => j.needs.session && m.schemes.includes(j.scheme))).map((m) => m.id));
   return line(i.jobs, i.now, i.lastStart).map(({ job, step }, k): Placed => {
     const out = (machine: number | null, why: string | null): Placed => ({ job, place: k + 1, step, machine, why });
     const n = job.needs;
@@ -285,13 +278,16 @@ export function place(i: PlaceIn): Placed[] {
     const lent = i.machines.filter((m) => m.schemes.includes(job.scheme));
     if (!lent.length) return out(null, 'no machine lends CI to its scheme');
     if (!n.os) return out(null, 'its labels name no Windows or Linux runner (a `<scheme>-ci` or `<scheme>-ci-linux` label)');
-    const can = lent.filter((m) => m.os.includes(n.os!) && (!n.session || m.session));
+    const fits = lent.filter((m) => m.os.includes(n.os!) && (!n.session || m.session));
+    // A test-box VM takes only desktop and perf jobs while a PC of the job's OS lending its scheme CI could fit it: a VM has
+    // no build tools (Peek's `bench` failed to link on one, 2026-11-29, no MSVC) and shares its host's CPU anyway (#2363).
+    const pcs = n.session ? [] : fits.filter((m) => !m.session && m.limit >= Math.min(n.size, m.most ?? Infinity));
+    const can = pcs.length ? pcs : fits;
+    const away = pcs.length < fits.length && pcs.length ? ` (test-box VMs take only desktop and perf jobs while ${pcs.map((m) => m.name).join(', ')} can run it)` : '';
     if (!can.length) return out(null, n.session ? "no test-box VM lending its scheme CI is signed in on Windows (a desktop job never runs on a person's own screen)" : `no machine lending its scheme CI runs ${OS_WORD[n.os]}`);
     const on = can.filter((m) => !m.off);
-    if (!on.length) return out(null, can.map((m) => `${m.name} ${m.off}`).join('; '));
-    const other = on.filter((m) => !desks.has(m.id));
-    const awayFromDesks = !n.session && i.now - job.since < POOL.deskHoldMs && other.some((m) => m.limit >= Math.min(n.size, m.most ?? Infinity));
-    const screen = n.session ? on.filter((m) => !screens.has(`${m.id}:${job.scheme}`)) : awayFromDesks ? other : on;
+    if (!on.length) return out(null, can.map((m) => `${m.name} ${m.off}`).join('; ') + away);
+    const screen = n.session ? on.filter((m) => !screens.has(`${m.id}:${job.scheme}`)) : on;
     if (!screen.length) return out(null, `its scheme already runs a desktop job on ${on.map((m) => m.name).join(', ')}`);
     const open = screen.filter((m) => !held.has(m.id));
     // The held job isn't named: it may be another scheme's, which this job's people can't see.
@@ -317,12 +313,12 @@ export function place(i: PlaceIn): Placed[] {
       big.map((m) => ({ ...m, free: free.get(m.id)! + 1 })),
       { warm },
     );
-    const room = `room on ${name(best.id)}: needs ${plural(need(best), 'thread')}, ${free.get(best.id)!} free${awayFromDesks && on.length > other.length ? ' (the test-box VM is left to a desktop job waiting for it)' : ''}`;
-    if (i.now - job.since < POOL.bigHoldMs || job.standing) return out(null, room);
+    const room = `room on ${name(best.id)}: needs ${plural(need(best), 'thread')}, ${free.get(best.id)!} free`;
+    if (i.now - job.since < POOL.bigHoldMs || job.standing) return out(null, room + away);
     // Its owner's own use (a game, say) leaves less than it needs even once CI there ends: holding would only stop the jobs that fit.
-    if ((best.left ?? Infinity) < need(best)) return out(null, `${room}; the PC's own use leaves too little to hold it for`);
+    if ((best.left ?? Infinity) < need(best)) return out(null, `${room}; the PC's own use leaves too little to hold it for${away}`);
     held.set(best.id, job);
-    return out(null, `${room}; nothing smaller starts there meanwhile`);
+    return out(null, `${room}; nothing smaller starts there meanwhile${away}`);
   });
 }
 

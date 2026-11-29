@@ -514,8 +514,6 @@ export interface CiPoolMachine {
     pause: { until: number | null; by: string; at: number; words: string } | null;
     busy: { why: string; since: number; anyway: boolean; memory?: boolean } | null;
   } | null;
-  /** The schemes it lends CI still on their standing runners, which Pause doesn't hold. */
-  standing?: number[];
   running: CiPoolRunning[];
 }
 
@@ -528,24 +526,6 @@ export interface CiPool {
   machines: CiPoolMachine[];
   /** Nothing can be started: the line only says what would be. */
   watching: boolean;
-  /** The schemes the viewer sees that are on the pool. */
-  pooled: number[];
-  /** Each scheme's old runners parked while its move to the pool is on trial (src/runner-park.ts, P6). */
-  parked?: CiPoolParked[];
-}
-
-export interface CiPoolParked {
-  scheme: number;
-  /** Runners GitHub has parked. */
-  runners: number;
-  /** Runners still being parked or put back. */
-  waiting: number;
-  /** The move passed: they come off for good. */
-  kept: boolean;
-  /** Every old runner is parked, so they may be removed for good. */
-  ready: boolean;
-  /** What GitHub last refused, while Citadel tries again. */
-  error: string | null;
 }
 
 /** A scheme's one dot (src/attention.ts Verdict, #2352): every list row and pill reads it. */

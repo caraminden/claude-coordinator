@@ -519,154 +519,24 @@ const poolItem = (j) =>
     j.starting ? `its runner is starting on ${j.machine}` : j.machine ? (j.pool ? `starts on ${j.machine}` : `would start on ${j.machine}; a standing runner takes it`) : h('span', { class: 'muted' }, j.why ?? 'waiting'),
   );
 
-/** id → the switch a click asked for, shown until the save settles (a failed one rolls back with a toast and Retry). */
-/** @type {Map<number, boolean>} */
-const poolAsked = new Map();
-/** id → the newest click's number: only its answer clears what's shown, so a quick off, on, off doesn't flicker back. */
-/** @type {Map<number, number>} */
-const poolClicks = new Map();
-
 /**
- * @param {CiScheme} s
- * @param {CiPool} pool
- * @param {() => void} redraw
- */
-const poolSwitch = (s, pool, redraw) => {
-  const on = poolAsked.get(s.id) ?? pool.pooled.includes(s.id);
-  return h(
-    'label',
-    { class: 'ci-pool-switch' },
-    h('button', {
-      type: 'button',
-      class: 'rules-switch',
-      role: 'switch',
-      'aria-checked': String(on),
-      'aria-label': `Run ${s.name}'s CI jobs on the runner pool`,
-      onclick: () => {
-        const click = (poolClicks.get(s.id) ?? 0) + 1;
-        poolClicks.set(s.id, click);
-        optimistic({
-          label: `put ${s.name} on ${on ? 'its standing runners' : 'the runner pool'}`,
-          key: `ci-pool:${s.id}`,
-          sets: `ci-pool:${s.id}`,
-          apply: () => {
-            poolAsked.set(s.id, !on);
-            redraw();
-          },
-          send: () => api(`api/projects/${s.id}/ci-pool`, { method: 'PATCH', body: { on: !on } }),
-          undo: () => {
-            poolAsked.delete(s.id);
-            redraw();
-          },
-        }).then(
-          () => {
-            pool.pooled = !on ? [...pool.pooled, s.id] : pool.pooled.filter((x) => x !== s.id);
-            if (poolClicks.get(s.id) === click) poolAsked.delete(s.id);
-            redraw();
-          },
-          () => {},
-        );
-      },
-    }),
-    h('span', {}, 'Run its jobs on the runner pool'),
-  );
-};
-
-/** Schemes whose "Remove them for good" was clicked, until the save settles. @type {Set<number>} */
-const keepAsked = new Set();
-
-/**
- * The scheme's old runners, parked while its move to the pool is on trial (P6): how many, and the button that keeps the move.
- * @param {CiScheme} s
- * @param {import('./types/ci.js').CiPoolParked} park
- * @param {boolean} on
- * @param {() => void} redraw
- */
-const parkRow = (s, park, on, redraw) => {
-  const n = park.runners + park.waiting;
-  const runners = `${n} old runner${n === 1 ? '' : 's'}`;
-  const kept = park.kept || keepAsked.has(s.id);
-  const Runners = `${runners[0].toUpperCase()}${runners.slice(1)}`;
-  const text = park.error
-    ? `${park.error[0].toUpperCase()}${park.error.slice(1)}${/[.)]$/.test(park.error) ? '' : '.'} Citadel tries again every minute.`
-    : !on
-      ? `Putting the labels back on ${runners}, so they take this scheme's jobs again.`
-      : kept
-        ? `${Runners} come off this scheme's computers within half an hour.`
-        : !park.ready
-          ? `${park.runners} of ${runners} parked so far: the pool starts this scheme's jobs once none of them can take one.`
-          : `${Runners} stay installed but take no jobs: switching the pool off puts them back at once. Once the pool has proved itself, remove them for good.`;
-  const keep = h(
-    'button',
-    {
-      type: 'button',
-      class: 'cui-btn cui-small cui-danger',
-      onclick: () =>
-        confirm(`Remove ${s.name}'s ${runners} for good? Do it once the move has passed its checks: switching the pool off after this means setting runners up from scratch.`) &&
-        optimistic({
-          label: `remove ${s.name}'s parked runners`,
-          key: `ci-park:${s.id}`,
-          apply: () => {
-            keepAsked.add(s.id);
-            redraw();
-          },
-          send: () => api(`api/projects/${s.id}/ci-pool`, { method: 'PATCH', body: { on: true, keep: true } }),
-          undo: () => {
-            keepAsked.delete(s.id);
-            redraw();
-          },
-        }).then(
-          () => {
-            park.kept = true;
-            keepAsked.delete(s.id);
-            redraw();
-          },
-          () => {},
-        ),
-    },
-    'Remove them for good',
-  );
-  const lead = park.error ? (on ? 'Not parked' : 'Not back') : kept && on ? 'Coming off' : !on ? 'Putting back' : park.ready ? `${n} parked` : 'Parking';
-  // The lead starts the sentence, not a column of its own: the sentence needs the width.
-  const row = hueRow({ hue: park.error ? 'waiting' : 'held' }, h('b', {}, lead), ' · ', text);
-  // The button under the row, not beside it: the row's words need the width on a phone.
-  return h('div', { class: 'hue-rows' }, row, on && !kept && park.ready && !park.error ? h('div', { class: 'ci-park-keep' }, keep) : null);
-};
-
-/**
- * The scheme's switch between the pool and its standing runners, and its jobs in the pool's one line across every scheme,
- * each with its place and where it starts or why it waits.
+ * The scheme's jobs in the pool's one line across every scheme, each with its place and where it starts or why it waits.
  * @param {CiScheme} s
  * @param {CiPool | null} pool
- * @param {() => void} redraw
  */
-function poolBlock(s, pool, redraw) {
+function poolBlock(s, pool) {
   if (!pool) return '';
   const mine = pool.line.filter((j) => j.scheme === s.id);
-  const on = poolAsked.get(s.id) ?? pool.pooled.includes(s.id);
-  const waiting = mine.filter((j) => !j.starting && !j.machine).length;
-  const hue = waiting ? 'waiting' : on ? 'done' : 'muted';
-  const park = pool.parked?.find((x) => x.scheme === s.id);
-  const prose = pool.watching
-    ? 'Watching only here: the pool shows where it would start each job and why the rest wait, and starts none.'
-    : on
-      ? `The pool starts a one-job runner for each of this scheme's jobs on a machine with room, and the runner is gone once its job ends. ${park ? '' : 'Its standing runners are off.'}`.trim()
-      : "This scheme's standing runners take its jobs. On the pool, Citadel starts a one-job runner for each job on a machine with room instead, and parks the standing runners until you remove them for good.";
+  const hue = mine.some((j) => !j.starting && !j.machine) ? 'waiting' : 'done';
+  const prose = pool.watching ? 'Watching only here: the pool shows where it would start each job and why the rest wait, and starts none.' : "The pool starts a one-job runner for each of this scheme's jobs on a machine with room, and the runner is gone once its job ends.";
   const [row] = settingsRow(
     {
       key: `ci-pool-${s.id}`,
       icon: 'rows',
       hue,
       title: 'The runner pool',
-      summary: [
-        on ? toneChip('ok', 'On the pool') : toneChip('neutral', 'Standing runners'),
-        park && !park.kept ? (park.error ? toneChip('warn', on ? 'Not parked' : 'Not back') : toneChip('violet', !on ? 'Putting back' : park.ready ? `${park.runners + park.waiting} parked` : 'Parking')) : null,
-        // A title: beside a park chip it cuts off at phone width.
-        ((t) => h('span', { title: t }, t))(`${mine.length || 'nothing'} in line · ${pool.total} in all`),
-      ],
+      summary: [`${mine.length || 'nothing'} in line · ${pool.total} in all`],
     },
-    poolSwitch(s, pool, redraw),
-    park ? parkRow(s, park, on, redraw) : null,
     h('p', { class: 'look-prose' }, prose),
     mine.length
       ? showFirst({ key: `ci-pool-${s.id}`, items: mine.map(poolItem), n: 6, noun: 'jobs', wrap: (rows) => h('div', { class: 'hue-rows' }, ...rows) })
@@ -912,7 +782,7 @@ function historyTab(s) {
 function overview(s, pcs, now, ui) {
   // What needs a person is in the strip above; each part here is one closed line (#2354, Citadel's look). Ship CI keeps its own
   // row (Cara, 2026-11-27, "Its own block").
-  return [ciMainBlock(s), shipBlock(s, now), runningBlock(s, now, ui, pcs), healthBlock(ui.health, ui, s.id), fallbacksBlock(s), waitingBlock(s, now, ui), poolBlock(s, ui.pool, ui.redraw), referenceBlock(s, ui), pcs.length ? '' : hostLoadBlock(ui.host)];
+  return [ciMainBlock(s), shipBlock(s, now), runningBlock(s, now, ui, pcs), healthBlock(ui.health, ui, s.id), fallbacksBlock(s), waitingBlock(s, now, ui), poolBlock(s, ui.pool), referenceBlock(s, ui), pcs.length ? '' : hostLoadBlock(ui.host)];
 }
 
 // ---------- the Releases page (#1423) ----------

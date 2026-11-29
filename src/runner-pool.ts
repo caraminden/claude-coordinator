@@ -1,8 +1,8 @@
 // One runner pool (Build 11, specs/one-runner-pool.md): Citadel sees every scheme's waiting CI jobs and places each on a
 // machine that lends that scheme CI, can run it and has its room now. Piece P1 only watches: it keeps the books of every
 // job it sees (the pool_jobs table), puts the waiting ones in line and says where it would start each ("would start X on
-// Y"); nothing on any PC changes. P3 starts runners from the same placing, for the schemes switched to the pool (poolOn): a
-// scheme is on the pool or on its standing runners, never both, and the standing runners' running jobs count as used room.
+// Y"); nothing on any PC changes. P3 starts runners from the same placing; since P7 (#2426) every scheme's CI jobs are the
+// pool's, with no standing runners and no per-scheme switch.
 //   - The line (Cara, 2026-11-27, #2264's card, Q2: "Citadel's ships first", "But dont make other schemes or even
 //     non-ships wait too long, let them take turns, just prio ships and citadel"): Citadel's ships, then other schemes'
 //     ships oldest first, then everything else, the scheme that has waited longest since its last start next. Every
@@ -14,7 +14,6 @@
 //     the books by the job each runner really took.
 // Pure but for RunnerPool, which reads ShipWatch's look (src/ci-ships.ts) and the store.
 import type { OwnerUse } from './owner-busy.ts';
-import { osOfLabel } from './ci-auto.ts';
 import { runnerLabel } from './ci-runner.ts';
 import { HEAVY_SIZES, heavyKind } from './heavy-place.ts';
 import { COST, rank } from './machine-balancer.ts';
@@ -24,7 +23,6 @@ import { type FallbackLook, links, machineReasons, noMachine } from './runner-fa
 import { poolName, slotPrefix, MAX_SLOTS, type SlotReport } from './runner-slots.ts';
 
 /** The per-scheme switch, kept in src/ci-runner.ts (out of an import loop); its callers import it from here too. */
-export { poolKey, poolOn } from './ci-runner.ts';
 
 /** The pool's numbers, in one place: starting values (#2264), changed only here. */
 export const POOL = {
@@ -77,7 +75,7 @@ export const POOL = {
   pcWindowMs: 60_000,
 } as const;
 
-/** One CI runner's CPU at its agent's newest sample (src/ci-load.ts runnerThreads), standing or the pool's. */
+/** One CI runner's CPU at its agent's newest sample (src/ci-load.ts runnerThreads), the pool's or any other. */
 export interface RunnerCpu {
   os: Os;
   /** owner/name, lowercase; '' when its agent couldn't read it. */
@@ -93,7 +91,7 @@ export interface RunnerCpu {
 
 /**
  * The sample of the runner a job ran on: a pool runner's by its slot's folder (the agent reads a folder's runner name
- * once, and a slot's next runner has another), a standing runner's by name and repo (one PC's runners of two repos can
+ * once, and a slot's next runner has another), any other runner's by name and repo (one PC's runners of two repos can
  * share a name).
  */
 export function runnerCpuOf(runner: string, repo: string, cpu: readonly RunnerCpu[]): RunnerCpu | null {
@@ -138,6 +136,14 @@ export function learnedSize(spec: number, runs: readonly number[], os: Os | null
 }
 
 export type Os = 'windows' | 'linux';
+
+/** Which runner a label of the scheme asks for: `<slug>-ci-linux` a Linux one, `<slug>-ci` a Windows one (either with an old role suffix too); null for anything else. */
+export function osOfLabel(schemeName: string, label: string): Os | null {
+  const ci = runnerLabel(schemeName);
+  if (!ci) return null;
+  const m = new RegExp(`^${ci}(-linux)?(?:-(?:land|side|long|check))?$`).exec(label.toLowerCase());
+  return m ? (m[1] ? 'linux' : 'windows') : null;
+}
 
 /** What a job needs of a machine, read from its labels (spec section 3, step 2): labels only describe the job now. */
 export interface Needs {
@@ -196,8 +202,8 @@ export interface PoolJob {
   /** When it was queued (ms). */
   since: number;
   needs: Needs;
-  /** Its scheme's standing runners take it: placed to show where it would start, it takes no room and holds no machine. */
-  standing?: boolean;
+  /** The pool only watches (no `start`): placed to show where it would start, it takes no room and holds no machine. */
+  watched?: boolean;
 }
 
 /** A machine that lends CI, as the placer sees it. */
@@ -299,8 +305,8 @@ const PENDING_WHY = "GitHub still has its run pending (its workflow's concurrenc
  */
 export function place(i: PlaceIn): Placed[] {
   const real = new Map(i.machines.map((m) => [m.id, m.free]));
-  // A standing scheme's job is placed against the room as a watcher sees it, every job ahead of it taking some; only the
-  // pool's own jobs take real room, so a standing scheme's never keeps a pool job from starting.
+  // A watched job is placed against the room as a watcher sees it, every job ahead of it taking some; only the pool's
+  // own jobs take real room, so a watched one never keeps a pool job from starting.
   const seen = new Map(real);
   const held = new Map<number, PoolJob>();
   // `<machine>:<scheme>`: a screen a scheme's desktop job is on, so a second goes to another VM, this look's too.
@@ -309,7 +315,7 @@ export function place(i: PlaceIn): Placed[] {
   return line(i.jobs, i.now, i.lastStart).map(({ job, step }, k): Placed => {
     const out = (machine: number | null, why: string | null): Placed => ({ job, place: k + 1, step, machine, why });
     const n = job.needs;
-    const free = job.standing ? seen : real;
+    const free = job.watched ? seen : real;
     // A proof job runs on the machine it names and nowhere else, whatever room it has: it lasts seconds (F9).
     if (n.only !== undefined) {
       const m = i.machines.find((x) => x.id === n.only);
@@ -345,7 +351,7 @@ export function place(i: PlaceIn): Placed[] {
     );
     if (fit) {
       seen.set(fit.id, seen.get(fit.id)! - need(fit));
-      if (!job.standing) real.set(fit.id, real.get(fit.id)! - need(fit));
+      if (!job.watched) real.set(fit.id, real.get(fit.id)! - need(fit));
       if (n.session) screens.add(`${fit.id}:${job.scheme}`);
       return out(fit.id, null);
     }
@@ -358,7 +364,7 @@ export function place(i: PlaceIn): Placed[] {
       { warm },
     );
     const room = `room on ${name(best.id)}: needs ${plural(need(best), 'thread')}, ${free.get(best.id)!} free`;
-    if (i.now - job.since < POOL.bigHoldMs || job.standing) return out(null, room + away);
+    if (i.now - job.since < POOL.bigHoldMs || job.watched) return out(null, room + away);
     // Its owner's own use (a game, say) leaves less than it needs even once CI there ends: holding would only stop the jobs that fit.
     if ((best.left ?? Infinity) < need(best)) return out(null, `${room}; the PC's own use leaves too little to hold it for${away}`);
     held.set(best.id, job);
@@ -430,9 +436,7 @@ export interface PoolPc extends Omit<PoolMachine, 'free'> {
   hosts: readonly string[];
   /** Its pause and its owner's busy spell (src/owner-busy.ts, P4), for its card; `off` already says what they mean for starts. */
   use?: OwnerUse | null;
-  /** The schemes it lends CI that are still on their standing runners, which Pause and a busy spell don't hold. */
-  standing?: readonly number[];
-  /** Its CI runners' CPU at their agents' newest samples, standing runners' and the pool's (#2333); left out, none is measured. */
+  /** Its CI runners' CPU at their agents' newest samples, the pool's (#2333); left out, none is measured. */
   cpu?: readonly RunnerCpu[];
   /** The whole PC's threads and how many its newest fresh sample used, everything on it counted (#2333); null: no fresh sample, so nothing starts there; left out: not measured. */
   pc?: PcUse | null;
@@ -464,10 +468,10 @@ export interface PoolLineJob {
   measured: Measured;
   place: number;
   step: number;
-  /** Where it starts (a pool scheme's) or would start (a standing scheme's); null: it waits, `why` says why. */
+  /** Where it starts, or would start while the pool only watches; null: it waits, `why` says why. */
   machine: string | null;
   why: string | null;
-  /** Its scheme is on the pool, which starts it; false: its standing runners take it, and `machine` is only where the pool would. */
+  /** The pool starts it; false: the pool only watches, and `machine` is only where it would. */
   pool: boolean;
   /** A runner was started for it and hasn't taken it yet (place 0: out of the line). */
   starting: boolean;
@@ -482,7 +486,7 @@ export interface PoolRunning {
   measured: Measured;
   /** When it started running, or its runner was started (ms). */
   since: number;
-  /** A one-job runner of the pool's; false: a standing runner's job. */
+  /** A one-job runner of the pool's; false: another runner's job. */
   pool: boolean;
   starting: boolean;
 }
@@ -504,8 +508,6 @@ export interface PoolMachineView {
   off: string | null;
   /** Its pause and its owner's busy spell (P4), for Pause and "Run CI anyway" on its card. */
   use: OwnerUse | null;
-  /** The schemes it lends CI that are still on their standing runners (P4's card names them). */
-  standing: readonly number[];
   running: PoolRunning[];
 }
 
@@ -552,13 +554,6 @@ export interface PoolDeps {
   };
   log(line: string): void;
   now(): number;
-  /** The scheme's switch is on (poolOn); left out, none is. */
-  pooled?(scheme: number): boolean;
-  /**
-   * Where the repo still has standing runners: on a PC, or registered on GitHub (src/ci-auto.ts is taking them off). None of
-   * its jobs start until this is empty, so a scheme is never on both.
-   */
-  standing?(repo: string, scheme: number): string[];
   /** Start one one-job runner (src/runner-slots.ts RunnerSlots.start); rejects, or answers ok false, when it didn't start. Left out, the pool only watches. */
   start?(ask: { repo: string; scheme: number; machine: number; os: Os; slot: number; labels: string[]; job: number; again: number }): Promise<{ name: string; ok: boolean; output: string }>;
   /** P5: each look's pool jobs, whether any machine could take each, and the repos whose jobs were read (src/runner-fallback.ts); left out, none falls back. */
@@ -581,9 +576,8 @@ export function agentBusy(why: string): boolean {
 
 /**
  * The pool. Each ShipWatch look (`pass`) keeps the books of the jobs seen, puts the waiting ones in line and places them.
- * A pool scheme's placed job gets a one-job runner started on its machine, in the lowest free slot of that scheme there; a
- * standing scheme's is only logged as "would start X on Y" (P1's watching), and takes no room: its standing runners run it,
- * and the room it uses then is counted from the job running there, as every running job's is.
+ * A placed job gets a one-job runner started on its machine, in the lowest free slot of that scheme there; with no `start`
+ * the pool only watches, logging "would start X on Y" (P1's watching), and the job takes no room.
  */
 export class RunnerPool {
   private d: PoolDeps;
@@ -639,7 +633,7 @@ export class RunnerPool {
   /**
    * Threads CI's jobs on one OS of a machine are booked for, as the pool's room books them (its jobs there by size and its
    * runners not on one yet): what its owner's own use is reckoned without (src/owner-busy.ts ownerCpu, #2382). A pool
-   * runner's OS is in its name; a standing runner's is the sample that lists it (`cpu`), and one no sample lists isn't counted.
+   * runner's OS is in its name; any other runner's is the sample that lists it (`cpu`), and one no sample lists isn't counted.
    */
   bookedOn(machine: number, os: Os, cpu: readonly RunnerCpu[]): number {
     const open = [...(this.open?.values() ?? [])];
@@ -670,13 +664,13 @@ export class RunnerPool {
 
   /**
    * For the ship scripts, which count a label's runners on GitHub (tools/land/common.sh pool_room, through /api/ci/pool/room): null
-   * when the repo's jobs aren't the pool's (no scheme, its switch off, or standing runners still there), so GitHub's count
+   * when the repo is no scheme's, so GitHub's count
    * stands; else how many machines could take a job with that label now (lending CI, its OS and signed-in session) and
    * how many of them run no pool job.
    */
   room(repo: string, label: string): { able: number; free: number } | null {
     const s = this.d.scheme(repo.toLowerCase());
-    if (!s || !this.d.pooled?.(s.id) || this.d.standing?.(repo.toLowerCase(), s.id).length) return null;
+    if (!s) return null;
     const n = needsOf([label], s.name, s.rust);
     // As able(): lending it CI, not off or refusing starts (#2320); a plain job counts a test-box VM only when no PC of its OS lends it CI (#2363).
     const lent = this.d.machines().filter((m) => m.schemes.includes(s.id));
@@ -687,7 +681,7 @@ export class RunnerPool {
 
   /**
    * The machines that could take the scheme's jobs now: lending it CI and not off; none when one of its queued jobs fits no
-   * such machine (its OS, or a signed-in session for a desktop job). For CI health's "fine" (a pool scheme has no standing runner to be online).
+   * such machine (its OS, or a signed-in session for a desktop job). For CI health's "fine" (no standing runner is there to be online).
    */
   able(scheme: number): string[] {
     const lent = this.d.machines().filter((m) => m.schemes.includes(scheme));
@@ -770,7 +764,6 @@ export class RunnerPool {
     const pending: PoolJob[] = [];
     const listed = new Set<string>();
     /** A pool scheme's job that won't start for a reason of its own (the reason shown instead of a place). */
-    const held = new Map<string, string>();
     const queued = new Map<number, Needs[]>();
     const schemes = new Map(sight.jobs.map((j) => [j.repo, this.d.scheme(j.repo)]));
     for (const j of sight.jobs) if (schemes.get(j.repo) && j.status !== 'completed') listed.add(`${j.repo}#${j.id}`);
@@ -838,12 +831,7 @@ export class RunnerPool {
       if (j.status !== 'queued') continue;
       // A waiting job books its kind's newest size when it starts.
       o.size = needs.size;
-      // A proof job is the pool's whatever its scheme runs on: standing runners lack its machine label.
-      const proof = needs.only !== undefined;
-      const pooled = !!this.d.start && (proof || (this.d.pooled?.(s.id) ?? false));
-      const left = pooled && !proof ? (this.d.standing?.(j.repo, s.id) ?? []) : [];
-      if (left.length) held.set(key, `its standing runners are still there (${left.join(', ')}); the pool starts its jobs once they're gone`);
-      const job: PoolJob = { repo: j.repo, id: j.id, run: j.run, name: j.name, scheme: s.id, ship, first: ship && j.repo === first, since: Number.isFinite(j.created) ? j.created : now, needs, standing: !pooled || held.has(key) };
+      const job: PoolJob = { repo: j.repo, id: j.id, run: j.run, name: j.name, scheme: s.id, ship, first: ship && j.repo === first, since: Number.isFinite(j.created) ? j.created : now, needs, watched: !this.d.start };
       // GitHub hands a pending run's job to no runner, so it stays out of the line's places, taking no room or screen
       // from a job that can run; it is shown and logged with why (#2364).
       if (j.pending) pending.push(job);
@@ -873,7 +861,7 @@ export class RunnerPool {
         if (job != null) covered.set(`${r.repo}#${job}`, r);
       }
     }
-    // CI's room in use on each machine (#2333): booked, the jobs running there by their size (standing runners' too) and the
+    // CI's room in use on each machine (#2333): booked, the jobs running there by their size and the
     // pool's runners not on one yet; measured, what its runners used at their newest samples plus the books of the jobs no
     // sample has seen yet (just started, or starting); the larger of the two.
     const usedNow = () => {
@@ -924,13 +912,8 @@ export class RunnerPool {
     const said = new Map<string, number>();
     for (const p of placed) {
       const key = `${p.job.repo}#${p.job.id}`;
-      if (held.has(key)) {
-        p.machine = null;
-        p.why = held.get(key)!;
-        continue;
-      }
       if (p.machine === null) continue;
-      if (!p.job.standing) {
+      if (!p.job.watched) {
         const f = this.failed.get(key);
         if (f) {
           p.machine = null;
@@ -956,7 +939,7 @@ export class RunnerPool {
     const waits = new Map<string, string>();
     for (const p of placed) {
       const key = `${p.job.repo}#${p.job.id}`;
-      if (p.machine !== null || !p.why || covered.has(key) || (p.job.standing && !held.has(key))) continue;
+      if (p.machine !== null || !p.why || covered.has(key) || p.job.watched) continue;
       const kind = p.why.replace(/(?<![\w.-])\d+(\.\d+)?(?![\w-])/g, '#');
       waits.set(key, kind);
       if (this.waits.get(key) !== kind) this.d.log(`Runner pool: ${p.job.repo} "${p.job.name}" (job ${p.job.id}) waits: ${p.why}`);
@@ -970,7 +953,7 @@ export class RunnerPool {
     // P5: a pool job no machine could take (not one waiting for room there) moves on after FALLBACK.afterMs. Citadel's own
     // ships keep their own fallback (tools/land/ci.sh). A heavy job waits for a machine, as it did for the label handout
     // (src/heavy-place.ts), never sent to GitHub's minutes or perigee.
-    const fallen = placed.filter((p) => p.machine === null && !p.job.standing && p.job.needs.only === undefined && !(p.job.ship && p.job.first) && !heavyKind(labelsOf(p.job.repo, p.job.id).map((l) => l.toLowerCase())));
+    const fallen = placed.filter((p) => p.machine === null && !p.job.watched && p.job.needs.only === undefined && !(p.job.ship && p.job.first) && !heavyKind(labelsOf(p.job.repo, p.job.id).map((l) => l.toLowerCase())));
     this.d.fallback?.look(
       fallen.map((p) => {
         const none = !covered.has(`${p.job.repo}#${p.job.id}`) && noMachine(p.job, machines);
@@ -990,14 +973,14 @@ export class RunnerPool {
       since: j.since,
       size: j.needs.size,
       measured: this.measuredOf(j.repo, j.name),
-      pool: !j.standing || held.has(`${j.repo}#${j.id}`),
+      pool: !j.watched,
       ...o,
     });
     const after = usedNow();
     const startingJobs = waiting.filter((j) => covered.has(`${j.repo}#${j.id}`));
     this.queued = queued;
     const stranded = new Map<number, { job: string; labels: string[] }[]>();
-    for (const j of waiting) if (j.needs.os === null && !j.standing) stranded.set(j.scheme, [...(stranded.get(j.scheme) ?? []), { job: j.name, labels: labelsOf(j.repo, j.id) }]);
+    for (const j of waiting) if (j.needs.os === null && !j.watched) stranded.set(j.scheme, [...(stranded.get(j.scheme) ?? []), { job: j.name, labels: labelsOf(j.repo, j.id) }]);
     this.strandedJobs = stranded;
     const inLine = placed.filter((p) => !covered.has(`${p.job.repo}#${p.job.id}`));
     this.current = {
@@ -1016,7 +999,6 @@ export class RunnerPool {
         ...after.get(m.id)!,
         off: m.off,
         use: m.use ?? null,
-        standing: m.standing ?? [],
         running: [
           ...[...open.values()].filter((o) => o.runner && o.ranOn === m.id).map((o) => ({ repo: o.repo, scheme: o.scheme, name: o.name, size: o.size, measured: this.measuredOf(o.repo, o.name), since: o.startedAt ?? now, pool: o.runner!.toLowerCase().startsWith('pool-'), starting: false })),
           ...[...this.started.values()].filter((r) => r.machine === m.id && !onJob.has(r.name)).map((r) => ({ repo: r.repo, scheme: r.scheme, name: r.jobName, size: r.size, measured: this.measuredOf(r.repo, r.jobName), since: r.at, pool: true, starting: true })),

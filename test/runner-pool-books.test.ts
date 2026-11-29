@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { Store } from '../src/db.ts';
 import { ciPoolRoutes } from '../src/routes/ci-pool.ts';
-import { agentBusy, line, machineOfRunner, place, POOL, type PoolPc, poolKey, poolOn, RunnerPool, settle } from '../src/runner-pool.ts';
+import { agentBusy, line, machineOfRunner, osOfLabel, place, POOL, type PoolPc, RunnerPool, settle } from '../src/runner-pool.ts';
 import { POOL_NAME } from '../src/runner-slots.ts';
 import { books, CITADEL, deskPc, job, MANDATE, NOW, PEEK, poolWorld, TOC } from './pool-fixtures.ts';
 
@@ -642,4 +642,13 @@ test('#2385: a queued job whose labels name no runner is listed as stranded; one
   const w = poolWorld({ pooled: new Set([PEEK]), limit: 16 });
   w.pool.pass(w.sight([w.j(w.peek, 41, { name: 'heavy', labels: ['self-hosted', 'peek-auras-heavy'] }), w.j(w.peek, 42, { labels: ['self-hosted', 'peek-auras-ci', 'citadel-heavy-suite'] })]));
   assert.deepEqual(w.pool.stranded(PEEK), [{ job: 'heavy', labels: ['self-hosted', 'peek-auras-heavy'] }]);
+});
+
+test("osOfLabel: a scheme's labels say which runner OS it asks for; another scheme's or a session runner's don't count", () => {
+  assert.equal(osOfLabel('Delve', 'delve-ci-linux'), 'linux');
+  assert.equal(osOfLabel('Delve', 'Delve-CI'), 'windows');
+  assert.equal(osOfLabel('Delve', 'delve-ci-side'), 'windows');
+  assert.equal(osOfLabel('Delve', 'delve-ci-linux-long'), 'linux');
+  assert.equal(osOfLabel('Delve', 'delve-desktop'), null);
+  assert.equal(osOfLabel('Delve', 'delve-ci-other'), null);
 });

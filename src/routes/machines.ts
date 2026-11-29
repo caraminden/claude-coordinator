@@ -445,14 +445,12 @@ export const agentRoutes: Route[] = [
     return json(res, 202, {});
   }),
   agent('POST', '/api/machines/job-upload', async ({ req, res, url, app }, machine) => json(res, 201, await app.jobs.upload(machine, req, url))),
-  // A CI runner registration token for a scheme's repo (#320): tools/ci-runner/add-runner.ps1 calls it. With kind 'delete', a
-  // runner's name and its label it hands out no token: Citadel takes that runner off GitHub itself (#476, remove-runner.ps1).
+  // A scheme's repo and runner label for a runner slot (runner-slot.ps1, .sh). Registration and removal tokens retired with
+  // standing runners (Build 11 P7, #2426): one-job runners get just-in-time configs.
   agent('POST', '/api/machines/runner-token', async ({ req, res, app }, machine) => {
     const body = await readJson(req);
-    if (body.kind === 'delete') return json(res, 200, await app.runnerTokens.unregister(machine, body.scheme, body.name, body.label));
-    if (body.mint !== undefined && typeof body.mint !== 'boolean') throw new HttpError(400, 'mint must be true or false');
-    if (body.kind !== undefined && body.kind !== 'register' && body.kind !== 'remove') throw new HttpError(400, 'kind must be register, remove or delete');
-    return json(res, body.mint === false ? 200 : 201, await app.runnerTokens.issue(machine, body.scheme, body.mint !== false, body.kind ?? 'register'));
+    if (body.mint !== false || body.kind !== undefined) throw new HttpError(410, 'Runner tokens are retired (Build 11, the runner pool): Citadel starts a one-job runner for each CI job. Ask with mint false for the names only.');
+    return json(res, 200, app.runnerTokens.names(machine, body.scheme));
   }),
   // A one-job runner's config (runner pool P2, #2269), for the launcher that runs as the slot's low-rights account: it holds no
   // machine token, so the one-time id Citadel sent its agent a moment ago is the whole check. Handed out once, as plain text.

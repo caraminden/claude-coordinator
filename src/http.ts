@@ -2,7 +2,6 @@
 import type { HeavyPlacer } from './heavy-place.ts';
 import type { RunnerPool } from './runner-pool.ts';
 import type { PcMeter } from './pc-meter.ts';
-import type { RunnerPark } from './runner-park.ts';
 import type { OwnerBusy } from './owner-busy.ts';
 import type { BuildPlacer } from './heavy-builds.ts';
 import type { HeavyNow } from './heavy-now.ts';
@@ -444,8 +443,6 @@ export interface App {
   pool?: Pick<RunnerPool, 'view' | 'holds' | 'room'>;
   /** What each lent PC adds, for its card (friends' PCs F6, src/pc-meter.ts); absent in a test that builds none. */
   meter?: Pick<PcMeter, 'views'>;
-  /** A scheme's old runners parked while its move to the pool is on trial (src/runner-park.ts, P6); absent in tests that don't need it. */
-  park?: Pick<RunnerPark, 'begin' | 'keep' | 'state' | 'tick'>;
   /** Each CI machine's pause and its owner's busy spells (src/owner-busy.ts, Build 11 P4); absent in tests that don't need it. */
   ownerBusy?: Pick<OwnerBusy, 'front' | 'pause' | 'resume' | 'anyway' | 'use'>;
   /** The heavy jobs each place holds or has waiting (src/heavy-now.ts, #2109); absent in tests that don't need it. */

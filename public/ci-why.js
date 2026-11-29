@@ -22,7 +22,9 @@ export function freesIn(v, running, now) {
 }
 
 /**
- * The section's counts: "4 after-ship checks · 1 duplicate". */
+ * The section's counts of the jobs it lists: "4 after-ship checks · 1 duplicate".
+ * @param {{ kind: string }[]} whys
+ */
 export function whyCounts(whys) {
   /** @type {Record<string, [string, string]>} */
   const words = {
@@ -34,7 +36,7 @@ export function whyCounts(whys) {
     branch: ['branch check', 'branch checks'],
   };
   return Object.keys(words)
-    .map((k) => /** @type {const} */ ([k, whys.filter((w) => w.kind === k).length]))
+    .map((k) => /** @type {const} */ ([k, whys.filter((/** @type {{ kind: string }} */ w) => w.kind === k).length]))
     .filter(([, n]) => n)
     .map(([k, n]) => `${n} ${words[k][n === 1 ? 0 : 1]}`)
     .join(' · ');

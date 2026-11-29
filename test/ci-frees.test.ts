@@ -7,10 +7,11 @@ test('frees by itself, with the usual time of the same workflow less how long it
   const now = Date.parse('2026-11-28T12:30:00Z');
   const v = {
     runs: [
-      { name: 'tests', secs: 600 },
-      { name: 'tests', secs: 900 },
-      { name: 'tests', secs: 300 },
-      { name: 'other', secs: 5000 },
+      { name: 'tests', secs: 600, conclusion: 'success' },
+      { name: 'tests', secs: 900, conclusion: 'success' },
+      { name: 'tests', secs: 300, conclusion: 'success' },
+      { name: 'tests', secs: 5, conclusion: 'cancelled' },
+      { name: 'other', secs: 5000, conclusion: 'success' },
     ],
   };
   const w = freesIn(v as never, [{ workflow: 'tests', since: '2026-11-28T12:26:00Z' }] as never, now);

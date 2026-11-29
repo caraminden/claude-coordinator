@@ -1041,10 +1041,11 @@ export function releasesShell() {
   );
 
   const nameOf = (/** @type {Scope} */ id) => ciRead?.schemes.find((x) => x.id === id)?.name ?? view?.projects?.find((p) => p.id === id)?.name ?? `Scheme ${id}`;
-  /** Every scheme the list shows: CI's in its order, then any that ships or has an app without CI, and the one opened. */
+  /** Every scheme the list shows: CI's in its order, then any that ships, has an app without CI or something that counts toward its dot, and the one opened. */
   const ids = () => {
     const out = (ciRead?.schemes ?? []).map((x) => x.id);
-    for (const id of [...allSchemes(), ...(statusData?.apps ?? []).map((a) => a.scheme), projectId]) if (typeof id === 'number' && !out.includes(id)) out.push(id);
+    const counted = (attnRead?.items ?? []).filter((i) => i.group !== 'quiet').map((i) => i.scheme);
+    for (const id of [...allSchemes(), ...counted, ...(statusData?.apps ?? []).map((a) => a.scheme), projectId]) if (typeof id === 'number' && !out.includes(id)) out.push(id);
     return out;
   };
   /** A row's dot and line: its scheme's one verdict, the same on every tab (#2352). */

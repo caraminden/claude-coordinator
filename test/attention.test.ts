@@ -67,6 +67,8 @@ test("a release's desktop CI queued behind a paused PC is stuck, with Resume tha
   assert.equal(it.alt, 'also lets Theory of Crafting back on');
   // Theory of Crafting gets its own item for the same pause, naming Citadel.
   assert.equal(items.find((i) => i.scheme === TOC)?.alt, 'also lets Citadel back on');
+  // A viewer who can't see Theory of Crafting isn't told it exists.
+  assert.equal(attentionItems({ ...f, schemes: [{ id: CITADEL, name: 'Citadel' }] })[0].alt, undefined);
   assert.deepEqual(attention(f).verdicts[CITADEL], { tone: 'stuck', word: '1 stuck' });
 });
 

@@ -86,7 +86,7 @@ export function attentionItems(f: Facts): Item[] {
     for (const s of holds.filter((s) => shown.has(s))) {
       const jobs = f.waiting.filter((j) => j.scheme === s && j.heldBy.includes(p.machine));
       const since = Math.min(...jobs.map((j) => j.since));
-      const others = holds.filter((o) => o !== s).map(name);
+      const others = holds.filter((o) => o !== s && shown.has(o)).map(name); // a scheme the viewer can't see stays unnamed
       const resume = p.kind === 'ci' ? { post: `api/machines/${p.machine}/ci-pause`, body: { for: null } } : { post: `api/machines/${p.machine}/pause`, body: { pause: false } };
       const item: Item = {
         id: `pause:${p.machine}:${s}`,

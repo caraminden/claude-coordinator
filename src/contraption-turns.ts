@@ -3,7 +3,8 @@
 // the host for the server login's owner, as their minion turns do), and hands back its events.
 //
 // A turn can reach only the contraption's own MCP servers (on its 127.0.0.1 port; containers share the
-// host's network), the MCP servers of its person's own machines that are online (#306), and, if the
+// host's network), the MCP servers of its person's own machines that are online if it sends `machines: true`
+// (#306, #2351; never on a blind turn), and, if the
 // contraption allows, Agent with a cap on how many run at once, and WebSearch and WebFetch if it asks
 // (#332). It runs in an empty scratch folder per (contraption, person), with no user or project
 // settings, CLAUDE.md, memory, skills, plugins or other MCP servers: see args() and settings().

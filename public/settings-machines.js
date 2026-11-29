@@ -532,14 +532,16 @@ function machineBody(m) {
   );
 }
 
-/** A VM on this computer (Build 10 H4: "really just a capability of a machine"): what it lends and its screen, inside its host's card.
+/** A VM on this computer (Build 10 H4: "really just a capability of a machine"): its agent's Update, inside its host's Details.
  * @param {import('./types.js').MachineRow} vm
  * @param {import('./types.js').MachineRow} host */
 function machineVm(vm, host) {
   const word = { ready: 'Ready', fix: 'Needs a fix', down: 'Down', asleep: 'Asleep', checking: 'Checking' }[vm.status];
   // Its agent's Update says to paste it inside the VM: run on the host, the host's agent would take the VM's row.
   const update = vm.update && managesHere(vm) && h('button', { type: 'button', class: 'secondary small', title: `Its agent is from before. Opens the command to paste inside ${vm.name}, not on ${host.name}, the last time: the new one updates itself`, onclick: () => connectComputer(vm, host.name) }, 'Update');
-  return h('section', { class: 'machine-vm', 'aria-label': `VM: ${vm.name}` }, h('div', { class: 'row machine-vm-head' }, h('strong', {}, `VM: ${vm.name}`), h('span', { class: 'small muted' }, `${word} · ${machineStatusText(vm)}`), update || ''), machineBody(vm));
+  // Its roles and Details are on its own card now (#2305); here only the Update that must be pasted inside it.
+  if (!update) return '';
+  return h('section', { class: 'machine-vm', 'aria-label': `VM: ${vm.name}` }, h('div', { class: 'row machine-vm-head' }, h('strong', {}, `VM: ${vm.name}`), h('span', { class: 'small muted' }, `${word} · ${machineStatusText(vm)}`), update));
 }
 
 /** An old CI runner agent's update line, per OS: its install again, with the token already on that PC, so nothing else is cut off.

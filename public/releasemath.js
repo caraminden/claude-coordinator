@@ -73,6 +73,6 @@ export const reachedLine = (r) => !(sentBack(r) && r.failure?.kind === 'smoke ch
 /** @param {{ outcome: string, failure?: { kind: string }, changes: { ticketId: number | null | undefined }[] }[]} recent */
 export const previousCounts = (recent) => {
   const tries = recent.filter((r) => sentBack(r) && reachedLine(r));
-  const ids = new Set(tries.flatMap((r) => r.changes.map((c) => c.ticketId)));
+  const ids = new Set(tries.flatMap((r) => r.changes.map((c) => c.ticketId).filter((x) => x != null)));
   return { releases: recent.filter((r) => !sentBack(r)).length, sentBack: tries.length, minions: ids.size, broke: recent.filter((r) => r.outcome !== 'live' && r.outcome !== 'signed' && !sentBack(r)).length };
 };

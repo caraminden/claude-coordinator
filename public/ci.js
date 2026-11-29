@@ -359,7 +359,8 @@ function runningBlock(s, now, ui) {
     asleep = count('asleep');
   const [tone, word] = off ? ['warn', `${off} offline`] : busy ? ['info', `${busy} busy`] : asleep ? ['ok', `${asleep} asleep`] : ['ok', 'Idle'];
   const [row] = settingsRow(
-    { key: `ci-running-${s.id}`, icon: 'box', hue: busy ? 'running' : 'done', title: 'Runners and what they run', summary: [toneChip(tone, word), v.whySummary || '', v.whySummary ? ' · ' : '', head, frees ? [' ', waitsChip(frees, { since: false })] : ''] },
+    { key: `ci-running-${s.id}`, icon: 'box', hue: busy ? 'running' : 'done', title: 'Runners and what they run', summary: [toneChip(tone, word), v.whySummary || '', v.whySummary ? ' · ' : '', head] },
+    frees ? h('p', { class: 'look-prose' }, 'Nothing waits for a runner: ', waitsChip(frees, { since: false })) : null,
     statTiles([String(busy), 'busy', 'running'], [String(count('idle')), 'idle', 'done'], asleep && [String(asleep), 'asleep', 'muted'], off && [String(off), 'offline', 'danger']),
     showFirst({ key: `ci-running-${s.id}`, items, n: 6, noun: 'runners' }),
     note ? h('p', { class: 'look-prose' }, note) : null,

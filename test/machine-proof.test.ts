@@ -93,3 +93,15 @@ test("a proof run from before this press doesn't count; no run in time says so",
   assert.equal(p.ok, false);
   assert.match(p.why!, /no proof run/);
 });
+
+test("the pool starts a proof job on its machine even for a scheme on standing runners, and never hands it to GitHub's fallback", async () => {
+  const { poolWorld } = await import('./pool-fixtures.ts');
+  const w = poolWorld({ pooled: new Set(), standing: new Set(['caraminden/peek-auras']), limit: 8 });
+  const v = w.pool.pass(w.sight([w.j(w.peek, 21, { labels: ['self-hosted', 'peek-auras-ci', 'proof-pc-1'] }), w.j(w.peek, 22)]));
+  assert.deepEqual(
+    w.starts.map((s) => [s.job, s.machine]),
+    [[21, 1]],
+    'the proof starts on machine 1; the ordinary standing job does not',
+  );
+  assert.equal(v.line.find((l) => l.id === 22)!.pool, false);
+});

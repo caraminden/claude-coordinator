@@ -19,7 +19,8 @@ const STUB = pageStub(
   const next = (number, list) => ({ number, stage: 'test', since: now - 600000, eta: now - 1000, stages, changes: list });
   const target = (id, name, n) => ({ target: { id, name }, testCopies: [], line: [], recent: [], next: n });
   window.relA = { projectId: 1, testCopies: [], targets: [target('server', 'Server', next(688, changes(500, 'Server'))), target('apk:app', 'Desktop app', next(6, [])), target('apk:more', 'Android', next(3, changes(600, 'Android')))] };
-  window.relB = { projectId: 2, testCopies: [], targets: [target('server', 'Server', next(9, changes(700, 'Beta'))), target('file:windows', 'Windows', next(2, changes(900, 'Win')))] };
+  const waitsOn = { on: 'runner', who: null, since: now - 240000, chip: 'Waits for a runner', why: 'no CI runner is free', next: 'Nothing to do: it starts by itself when one frees' };
+  window.relB = { projectId: 2, testCopies: [], targets: [target('server', 'Server', next(9, changes(700, 'Beta'))), target('file:windows', 'Windows', { ...next(2, changes(900, 'Win')), waitingOn: 'a runner', waitsOn })] };
   window.bump = () => { relA.targets[0].next.eta += 1000; relA.targets[1].next.changes = changes(800, 'New'); es.onmessage({ data: JSON.stringify({ type: 'releases', projectId: 1, releases: relA }) }); };
   const proj = (id, name) => ({ project: { id, name, instructions: '' }, coordinator: { id: 100 + id, project_id: id, kind: 'coordinator', number: 0, title: 'Taskmaster', status: 'idle', updated_at: now, created_at: now }, tickets: [], dismissed: 0, seen: {}, person_notes: {}, pins: [] });
   function route(path) {
@@ -103,4 +104,16 @@ test('a plain Releases link, and an unknown target, open at the top', { skip }, 
     await waitFor(page, 'the cards', `document.querySelectorAll('.rel-card').length >= 3`);
     await holds(`${hash} stays at the top`, async () => (await page.eval<number>('scrollY')) === 0, { after: () => page.eval(`!!document.querySelector('.rel-card h3')`) });
   }
+});
+
+// The scheme list's release rows keep the target, its number and the stage bar; the waits-on chip (#2339) and its next step are the
+// Releases page's (#2345; Cara, 2026-11-28: "the \"Waits for a runner thing\"").
+test('the scheme list shows no waits-on chip or next step, and the Releases page still does', { skip }, async () => {
+  const page = await open('#/p/1');
+  assert.equal(await page.eval<number>(`document.querySelectorAll('.rel-row .rel-track').length`), 5);
+  assert.equal(await page.eval<number>(`document.querySelectorAll('.rel-row .wo, .rel-row .wo-next').length`), 0);
+  await click(page, row(2, 'file%3Awindows'));
+  await waitFor(page, 'the chip on its card', `!!document.querySelector('[data-target="2/file:windows"] .rel-now .wo')`);
+  assert.match(await page.eval<string>(`document.querySelector('[data-target="2/file:windows"] .rel-now .wo').textContent`), /Waits for a runner/);
+  assert.match(await page.eval<string>(`document.querySelector('[data-target="2/file:windows"] .rel-now .wo-next').textContent`), /Nothing to do/);
 });

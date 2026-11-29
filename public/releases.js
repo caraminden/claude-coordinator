@@ -200,18 +200,10 @@ function versionLink(r, cls = 'rel-ver', short = false) {
 /** The whole release's estimate: "~3m", "waiting" while a stage waits, else the stage it's at. */
 /** @type {ReturnType<typeof mountTips> | null} */
 let relTips = null;
-/** A row's estimate, whose tap or hover says why (#906): what it waits on, since when, against usual. */
-/** @param {ReleaseNext} next @param {number} projectId */
-function estimate(next, projectId) {
-  relTips ??= mountTips(document.body, { selector: '.rel-row :is(.rel-est, .wo)[data-tip]', tapOpens: true });
-  // What it waits on, as the chip (#2339): who has to act and for how long, in place of a bare "waiting"; a tap or hover says why and since when.
-  if (next.waitsOn) {
-    const chip = waitsChip(next.waitsOn, { you: yoursToGive(next.waitsOn, member.has(projectId)) });
-    chip.removeAttribute('title'); // the popover says it, on a phone too
-    chip.setAttribute('data-tip', waitsWhy(next.waitsOn));
-    chip.tabIndex = 0;
-    return chip;
-  }
+/** A row's estimate, whose tap or hover says why (#906): what it waits on, since when, against usual. The waits-on chip and its next step are the Releases page's, not the list's (#2345). */
+/** @param {ReleaseNext} next */
+function estimate(next) {
+  relTips ??= mountTips(document.body, { selector: '.rel-row .rel-est[data-tip]', tapOpens: true });
   const tip = { tabindex: 0, 'data-tip': progressWhy(next, stageName(next.stage)) };
   if (next.waitingOn) return h('span', { class: 'rel-est waits', ...tip }, 'waiting');
   const el = h('span', { class: 'rel-est', ...tip }, next.eta ? etaText(next.eta, { since: next.since, full: false }) : stageName(next.stage));
@@ -253,12 +245,10 @@ export function releaseRows(projectId) {
             }, // a tap on the estimate opens its why
           },
           h('a', { class: 'rel-name', href, onclick: opening }, tv.target.name),
-          estimate(next, projectId),
+          estimate(next),
           // The release being made (Cara, 2026-11-17): its number, linked to its preview or download when it has one, plain when not; never the current release.
           versionLink(next.number != null ? next : { ...next, link: null }, 'rel-ver', true),
           stageTrack(next.stages, next),
-          // The one next step under it (#2339): the card to answer, or that nothing is needed and why.
-          next.waitsOn ? waitsNext(next.waitsOn, { you: yoursToGive(next.waitsOn, member.has(projectId)) }) : '',
         );
       }),
   );

@@ -221,10 +221,6 @@ b.waits { color: var(--held); }
 .rel-change.quick:not(.front) { background: color-mix(in srgb, var(--qk) 6%, var(--panel)); box-shadow: inset 3px 0 var(--qk); }
 .rel-change.quick.front { box-shadow: inset 3px 0 var(--qk); }
 .rel-change.quick.front .rel-pos { background: var(--qk); }
-/* The waits-on chip (#2339): the sidebar is too narrow for name, chip and number on one line, so it takes its own line under them, and its next step one under the track. */
-.rel-row:has(> .wo) > :is(.rel-name, .rel-ver) { grid-row: 1; }
-.rel-row > .wo { grid-row: 2; grid-column: 1 / -1; justify-self: start; max-width: 100%; margin-top: 0.15rem; }
-.rel-row > .wo-next { grid-column: 1 / -1; margin: 0 0 0.15rem; }
 .rel-now .wo-next { margin-top: 0.2rem; }
 .rel-now > p { margin: 0; }
 /* A change row's chip shrinks with the card on a phone, its words before the stage name. */

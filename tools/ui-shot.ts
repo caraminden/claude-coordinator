@@ -111,11 +111,16 @@ export function stubScript(stubs: { path: string; json: string }[]): string {
   const stubs = ${JSON.stringify(stubs)};
   const real = window.fetch.bind(window);
   const base = location.pathname.slice(0, location.pathname.lastIndexOf('/')); // '/c' when the page is at /c/
-  window.__uiShotStubHits = [];
+  let kept = [];
+  try { kept = JSON.parse(sessionStorage.getItem('__uiShotStubHits') || '[]'); } catch {} // survives a reload
+  window.__uiShotStubHits = kept;
   window.fetch = (input, init) => {
     const u = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, location.href);
     const hit = stubs.find((s) => [u.pathname, u.pathname + u.search].some((p) => p === s.path || (base && p === base + s.path)));
-    if (hit) (window.__uiShotStubHits ||= []).includes(stubs.indexOf(hit)) || window.__uiShotStubHits.push(stubs.indexOf(hit));
+    if (hit && !window.__uiShotStubHits.includes(stubs.indexOf(hit))) {
+      window.__uiShotStubHits.push(stubs.indexOf(hit));
+      try { sessionStorage.setItem('__uiShotStubHits', JSON.stringify(window.__uiShotStubHits)); } catch {}
+    }
     return hit ? Promise.resolve(new Response(hit.json, { status: 200, headers: { 'content-type': 'application/json' } })) : real(input, init);
   };
 })();`;
@@ -431,12 +436,10 @@ export async function open(route = '/', { width = 1440, args = [] as string[] } 
   }
 }
 
-/** One line naming each stub no fetch matched, so a miss is never silent. */
-async function warnUnmatchedStubs(page: Page, stubs: Opts['stubs'], label: string) {
-  if (!stubs.length) return;
+/** Add the stubs this page's fetches matched to `matched`, for the one warning at the end of the run. */
+async function collectStubHits(page: Page, matched: Set<number>) {
   const hit = (await within(page.evaluate('window.__uiShotStubHits || []'), 5000).catch(() => null)) as number[] | null;
-  if (!hit) return;
-  for (const [i, s] of stubs.entries()) if (!hit.includes(i)) console.log(`  ${label}: warning: --stub ${s.path} matched no fetch (the page's fetches go to its base, like /c/api/..., and the path is checked with or without it)`);
+  for (const i of hit ?? []) matched.add(i);
 }
 
 async function main() {
@@ -447,6 +450,7 @@ async function main() {
   const browser = browserFor();
   console.log(note);
   let failed = 0;
+  const matched = new Set<number>();
   try {
     for (const route of o.routes) {
       for (const theme of o.themes) {
@@ -470,13 +474,13 @@ async function main() {
               );
             }
             if (!o.steps.some((s) => s.verb === 'shot')) await shoot();
-            await warnUnmatchedStubs(page, o.stubs, label);
           } catch (e) {
             failed++;
             console.log(`FAILED ${label}, at ${at}: ${(e as Error).message.split('\n')[0].replace(/^Error: /, '')}`);
             // The page as it was when the step failed: what was there instead of the selector.
             if (page) await within(shoot('failed'), 5000).catch((err) => console.log(`  (no screenshot of the failure: ${err.message})`));
           } finally {
+            if (page && o.stubs.length) await collectStubHits(page, matched);
             await page?.close().catch(() => {});
           }
         }
@@ -485,6 +489,7 @@ async function main() {
   } finally {
     await browser.close();
   }
+  for (const [i, st] of o.stubs.entries()) if (!matched.has(i)) console.log(`warning: --stub ${st.path} matched no fetch on any shot (the page's fetches go to its base, like /c/api/..., and the path is checked with or without it)`);
   console.log(`${failed ? `${failed} failed; ` : ''}done in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
   if (failed) process.exitCode = 1;
 }

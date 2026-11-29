@@ -121,6 +121,12 @@ test("--stub answers the page's first read, with or without a leading slash", { 
   assert.match(plain.text, /eval: "<!doctype/); // no stub: the real answer
 });
 
+test('--stub that no fetch matched warns once for the run, naming it', { skip }, async () => {
+  const r = await uiShot('--widths', '390,1440', '--stub', '/api/nope={"n":1}');
+  assert.equal(r.code, 0, r.text);
+  assert.equal(r.text.match(/warning: --stub \/api\/nope matched no fetch/g)?.length, 1, r.text);
+});
+
 test('open-drawer shoots a different page than the chat, and does nothing at desktop width', { skip }, async () => {
   const r = await uiShot('--widths', '390,1440', '--step', 'shot chat', '--step', 'open-drawer', '--step', 'shot drawer');
   assert.equal(r.code, 0, r.text);

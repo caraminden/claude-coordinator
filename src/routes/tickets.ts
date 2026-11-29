@@ -1158,11 +1158,25 @@ export const ticketRoutes: Route[] = [
       const answers = cleanAnswers(questions, body.answers, (Array.isArray(body.images) && body.images.length > 0) || (Array.isArray(body.files) && body.files.length > 0));
       // A machine job's go card (#857): only the machine's owner or an admin answers it, and their pick is the job's go.
       // The minion that asked hears it held, with no turn: it is woken when the job ends or is refused.
+      // Typed words (or a picture) with no option picked, on a card the server acts on itself: a message, not a decision. The card
+      // stays open and its chat hears the words, naming the card.
+      const picked0 = answers[0]?.selected[0] ?? '';
+      const hasFiles = (Array.isArray(body.images) && body.images.length > 0) || (Array.isArray(body.files) && body.files.length > 0);
+      const noPick = data.job ? !MachineJobs.choiceOf(picked0) : data.kitSync ? ![KIT_SHIP, KIT_TRY_AGAIN, KIT_NOT_NOW].includes(picked0) : data.startCost ? picked0 !== START && picked0 !== SPLIT : false;
+      if (noPick && (answers[0]?.other || hasFiles)) {
+        const about = String(questions[0]?.question ?? 'its')
+          .split('\n')[0]
+          .slice(0, 120);
+        const text = `${session.name} wrote about your card "${about}" (it is still open; this is not a pick):${answers[0]?.other ? `\n\n${answers[0].other}` : ''}`;
+        deliverAnswer(app, id, session.name, text, {}, await saveImages(app, ticket, body.images), await messageFiles(app, ticket, body.files));
+        return json(res, 202, ticketView(app, id));
+      }
+      const addedNote = answers[0]?.other ? ` They added: ${answers[0].other}` : '';
       if (data.job) {
         const choice = MachineJobs.choiceOf(answers[0]?.selected[0] ?? '');
         if (!choice) throw new HttpError(400, "Pick one of the card's options");
         app.jobs.decide(data.job, choice, { uid: session.uid ?? -1, name: session.name, admin: !!session.admin }, true);
-        runner.send(id, session.name, `My answer to job #${data.job}'s go card: ${answers[0].selected[0]}`, [], { answer: { questionId: body.questionId, answers }, hold: true });
+        runner.send(id, session.name, `My answer to job #${data.job}'s go card: ${answers[0].selected[0]}.${addedNote}`, [], { answer: { questionId: body.questionId, answers }, hold: true });
         runner.broadcastTicket(id);
         return json(res, 202, ticketView(app, id));
       }
@@ -1177,7 +1191,7 @@ export const ticketRoutes: Route[] = [
         } catch (err) {
           throw new HttpError(409, thrown(err).message!);
         }
-        runner.send(id, session.name, `My answer to the kit sync card: ${choice}`, [], { answer: { questionId: body.questionId, answers }, hold: true });
+        runner.send(id, session.name, `My answer to the kit sync card: ${choice}.${addedNote}`, [], { answer: { questionId: body.questionId, answers }, hold: true });
         runner.emit(id, 'note', { text: line });
         runner.broadcastTicket(id);
         return json(res, 202, ticketView(app, id));

@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 
+import { eventsPath } from '../src/events-db.ts';
 import { ASK, askText, type Budget, expectedCost, markOf, splitCeiling, START_CARD_USD, turnLine, WAKE, withEstimate } from '../src/minion-budget.ts';
 import { agentToken, bootServer, mintedAgentToken } from './helpers.ts';
 import { json, type Refused } from './typed.ts';
@@ -101,6 +102,16 @@ test("a Taskmaster brief over $50 waits for a person's start card; under it, or 
     assert.match(unseal.data.error, /start card/);
     assert.equal((await asTaskmaster(`/api/tickets/${id}/answer`, { questionId: held.d.id, answers: [{ selected: ['Start'] }] })).status, 403);
 
+    // Typed words with no option picked are a message, not a decision: the card stays open and the brief stays held.
+    const typed = await s.call(`/api/tickets/${id}/answer`, { questionId: held.d.id, answers: [{ selected: [], other: 'Why so much?' }] });
+    assert.equal(typed.status, 202, JSON.stringify(typed.data));
+    assert.ok(
+      (await events(id)).some((e) => e.kind === 'user_message' && /Why so much\?/.test(JSON.parse(e.data).text) && !JSON.parse(e.data).answer),
+      'its words are delivered as a message',
+    );
+    assert.equal((await s.call(`/api/tickets/${id}`)).data.ticket.start_hold !== null, true, 'still held');
+    assert.ok(await card(id), 'the card is still open');
+
     // A person's Start: the hold ends and its turn starts with the brief.
     const start = await s.call(`/api/tickets/${id}/answer`, { questionId: held.d.id, answers: [{ selected: ['Start'] }] });
     assert.equal(start.status, 202, JSON.stringify(start.data));
@@ -191,5 +202,28 @@ test('a minion sealed on its start card before #1757 moves out of the seal at bo
   } finally {
     await s.stop();
     rmSync(root, { recursive: true, force: true }); // timing-ok: own temp dir
+  }
+});
+
+test('a kit sync card takes typed words with no pick: a message, and the card stays open', async () => {
+  const s = await bootServer();
+  try {
+    const { data: p } = await s.call('/api/projects', { name: 'Delve' });
+    const t = await s.call(`/api/projects/${p.id}/tickets`, { title: 'Sync', message: 'Hi', model: 'claude-opus-5-5', effort: 'high', properties: { type: 'chore' } });
+    const id = t.data.id;
+    const db = new DatabaseSync(eventsPath(join(s.data, 'coordinator.db'))!, { timeout: 30_000 });
+    const data = { id: 'qkit', kind: 'merge', kitSync: 'k1', questions: [{ question: 'Kit sync failed', multiSelect: false, options: [{ label: 'Try again' }, { label: 'Not now' }] }] };
+    db.prepare("INSERT INTO events (id, ticket_id, kind, data, created_at) VALUES ((SELECT COALESCE(MAX(id), 0) + 1 FROM events), ?, 'question', ?, ?)").run(id, JSON.stringify(data), Date.now());
+    db.close();
+    const typed = await s.call(`/api/tickets/${id}/answer`, { questionId: 'qkit', answers: [{ selected: [], other: 'Find out why it fails' }] });
+    assert.equal(typed.status, 202, JSON.stringify(typed.data));
+    const evs = (await s.call(`/api/tickets/${id}/events?after=0`)).data as { kind: string; data: string }[];
+    assert.ok(
+      evs.some((e) => e.kind === 'user_message' && /Find out why it fails/.test(JSON.parse(e.data).text) && !JSON.parse(e.data).answer),
+      'delivered as a message',
+    );
+    assert.ok(!evs.some((e) => e.kind === 'user_message' && JSON.parse(e.data).answer), 'no answer recorded: the card is still open');
+  } finally {
+    await s.stop();
   }
 });

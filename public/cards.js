@@ -760,6 +760,8 @@ export function questionCard(ticketId, card, opts = {}) {
     const images = atts.items.filter((i) => i.data).map(({ mediaType, data }) => ({ mediaType, data }));
     const files = atts.items.filter((i) => i.upload?.name).map(({ upload }) => upload);
     let unanswer = () => {}; // #1409: the lists drop it at the click
+    // A card the server acts on itself, sent words and no pick: the server delivers them as a message and the card stays open.
+    const wordsOnly = !!(card.job || card.kitSync || card.startCost) && picks.every((p) => !p.selected.size);
     optimistic({
       key: `card:${card.id}`,
       apply: () => {
@@ -780,7 +782,19 @@ export function questionCard(ticketId, card, opts = {}) {
       },
       label: 'send your answer',
     }).then(
-      (ticket) => adoptTicket(ticketId, ticket),
+      (ticket) => {
+        adoptTicket(ticketId, ticket);
+        if (!wordsOnly || confirmed) return;
+        unanswer();
+        lock(false);
+        for (const [i, p] of picks.entries()) {
+          p.other = '';
+          for (const input of /** @type {NodeListOf<HTMLInputElement>} */ (el.querySelectorAll(`[data-q="${i}"] .other`))) input.value = '';
+        }
+        atts.items.length = 0;
+        status.textContent = 'Sent as a message. This card is still open: pick an option to answer it.';
+        refresh();
+      },
       () => {},
     ); // a failure already said so in its toast
   };

@@ -142,6 +142,14 @@ if ! id "$user" > /dev/null 2>&1; then
 fi
 install -d -m 0755 -o root -g root "$pool" "$pool/$repo_name"
 [[ -L $dir ]] && die "$dir is a link, not a folder; nothing changed."
+# A folder another uid owns is one the launcher can't even enter, so it says nothing: the scheme's user was deleted with its
+# last standing runner and made again above with a new uid (#2439). Made afresh; rm never follows a link a job left inside.
+if [[ -d $dir && $(stat -c %u "$dir") != "$(id -u "$user")" ]]; then
+  old=$(stat -c %u "$dir")
+  rm -rf --one-file-system -- "$dir"
+  rm -f -- "$pool/$repo_name/.slot-$slot.version"
+  echo "made $dir afresh: uid $old owned it, not $user"
+fi
 [[ -d $dir ]] || install -d -m 0700 -o "$user" -g "$user" "$dir"
 # The program links, made again whenever the copy changed: cut in a root-only folder beside the slot, then renamed in.
 # rename(2) replaces a link a job put there instead of following it, and refuses a folder a job filled.

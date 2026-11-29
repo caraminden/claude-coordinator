@@ -41,11 +41,11 @@ test('failed checks wait on the minion fixing them, and queued checks on a runne
   const failed = change({ ...pr, checks: [{ name: 'test', status: 'failed', url: null }] }).waitsOn!;
   assert.deepEqual([failed.on, failed.who, failed.chip, failed.next], ['minion', `#${t.number}`, `#${t.number} is fixing its checks`, `Nothing to do: #${t.number} fixes them and pushes again`]);
   const queued = change({ ...pr, checks: [{ name: 'test', status: 'pending', queued: true, url: null }] }).waitsOn!;
-  assert.deepEqual([queued.on, queued.chip, queued.next, queued.page?.href], ['runner', 'Waits for a runner', 'Nothing to do: its checks starts by itself when one frees', `#/p/${p.id}/ci`]);
+  assert.deepEqual([queued.on, queued.chip, queued.next, queued.page?.href], ['runner', 'Waits for a runner', 'Nothing to do: its checks start by themselves when one frees', `#/p/${p.id}/ci`]);
 });
 
 test("a go handed to the minion makes the PR's wait and the minion's row say it prepares the ship, over the card", () => {
-  const { store, t, change } = scheme();
+  const { store, t, pr, change } = scheme();
   store.addEvent(t.id, 'question', { id: 'q1', kind: 'merge', questions: [{ question: 'Ship it?', options: [{ label: 'Ship It' }] }] });
   store.setSetting(shipPrepKey(t.id), { by: 'Cara', at: 500, note: 'needs a go' });
   const w = change().waitsOn!;
@@ -53,6 +53,9 @@ test("a go handed to the minion makes the PR's wait and the minion's row say it 
   const { page, ...same } = w;
   assert.deepEqual(page, { label: `watch #${t.number}`, href: `#/p/${t.project_id}/t/${t.number}` });
   assert.deepEqual(shipPrepRow(store, t), { wait: same, note: 'needs a go' }, 'the row and the release say the same; the row needs no link to itself');
+  const rebased = change({ ...pr, checks: [{ name: 'test', status: 'pending', queued: true, url: null }] });
+  assert.deepEqual([rebased.stage, rebased.waitsOn?.chip], ['checks', `#${t.number} is preparing the ship`], 'its re-run checks after a rebase still read as preparing');
+  assert.equal(change({ ...pr, checks: [{ name: 'test', status: 'failed', url: null }] }).waitsOn?.chip, `#${t.number} is fixing its checks`, 'failed checks say so over the go');
   store.deleteSetting(shipPrepKey(t.id));
   assert.equal(shipPrepRow(store, t), null);
   assert.equal(change().waitsOn?.on, 'person', 'cleared, the go is what it waits on again');

@@ -381,7 +381,7 @@ function runProgress(r: RunJobs, usual: (stage: string) => number | null, now: n
   const text = held ?? `${r.run.name} running${jp ? `: ${jp.words}` : ''}`;
   const since = s.start ?? now;
   const jobs = r.jobs.filter((x) => x.status === 'queued').map((x) => x.name);
-  return { stage: 'ci', since, usual: queued ? null : usual('ci'), ...(held ? waiting(ciHold(held, r.run.status, since, projectId, jobs.length ? jobs.join(', ') : undefined)) : { waitingOn: null }), text, ...(queued ? {} : count) };
+  return { stage: 'ci', since, usual: queued ? null : usual('ci'), ...(held ? waiting(ciHold(held, r.run.status, since, projectId, jobs.length ? jobs.join(', ') : undefined, jobs.length > 1)) : { waitingOn: null }), text, ...(queued ? {} : count) };
 }
 
 export interface ActionsDeps {

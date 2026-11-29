@@ -435,7 +435,7 @@ export class CitadelServer implements Reader {
     if (w?.kind === 'land') {
       const ci = w.stage === 'test' && !!this.d.ciQueued?.(id);
       const waits = w.stage === 'line' || ci;
-      const on = !waits ? null : ci ? ciHold(w.text, 'queued', w.since, projectId, 'its tests') : itself(w.text, w.since, w.brief ? `In the ship line · ${w.brief}` : 'In the ship line', 'it ships in its turn');
+      const on = !waits ? null : ci ? ciHold(w.text, 'queued', w.since, projectId, 'its tests', true) : itself(w.text, w.since, w.brief ? `In the ship line · ${w.brief}` : 'In the ship line', 'it ships in its turn');
       const p: Progress = { stage: w.stage, since: w.since, usual: waits ? null : w.usual, ...(on ? waiting(on) : { waitingOn: null }), text: w.text, ...(w.brief && { brief: w.brief }), ...(w.label && { label: w.label }), ...(w.train && { train: w.train }), ...(w.early && { early: w.early }) };
       if (w.total) Object.assign(p, { done: w.done, total: w.total });
       return p;

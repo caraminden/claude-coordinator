@@ -15,7 +15,7 @@ import { progressWhy } from './threadstate.js';
 import { mountTips } from './ui/tip.js';
 import { dragReorder, inOrder, moved } from './reorder.js';
 import { loadingLine } from './ui/state.js';
-import { waitsChip, waitsNext, yoursToGive } from './waits-on.js';
+import { waitsChip, waitsNext, waitsWhy, yoursToGive } from './waits-on.js';
 /** @import { Release, ReleaseChange, ReleaseNext, ReleaseProgress, SchemeReleases, TargetView, TestCopy, LineEntry, Placed, EarlyTest, Pin, LastTry, QuickInfo } from './types/releases.js' */
 /** @import { Ticket, View } from './types.js' */
 /** @typedef {{ scope: string | number, hl: number | null, target: string | null, shown?: boolean }} PageWant */
@@ -203,9 +203,15 @@ let relTips = null;
 /** A row's estimate, whose tap or hover says why (#906): what it waits on, since when, against usual. */
 /** @param {ReleaseNext} next @param {number} projectId */
 function estimate(next, projectId) {
-  // What it waits on, as the chip (#2339): who has to act and since when, in place of a bare "waiting"; its hover is the why.
-  if (next.waitsOn) return waitsChip(next.waitsOn, { you: yoursToGive(next.waitsOn, member.has(projectId)) });
-  relTips ??= mountTips(document.body, { selector: '.rel-row .rel-est[data-tip]', tapOpens: true });
+  relTips ??= mountTips(document.body, { selector: '.rel-row :is(.rel-est, .wo)[data-tip]', tapOpens: true });
+  // What it waits on, as the chip (#2339): who has to act and for how long, in place of a bare "waiting"; a tap or hover says why and since when.
+  if (next.waitsOn) {
+    const chip = waitsChip(next.waitsOn, { you: yoursToGive(next.waitsOn, member.has(projectId)) });
+    chip.removeAttribute('title'); // the popover says it, on a phone too
+    chip.setAttribute('data-tip', waitsWhy(next.waitsOn));
+    chip.tabIndex = 0;
+    return chip;
+  }
   const tip = { tabindex: 0, 'data-tip': progressWhy(next, stageName(next.stage)) };
   if (next.waitingOn) return h('span', { class: 'rel-est waits', ...tip }, 'waiting');
   const el = h('span', { class: 'rel-est', ...tip }, next.eta ? etaText(next.eta, { since: next.since, full: false }) : stageName(next.stage));

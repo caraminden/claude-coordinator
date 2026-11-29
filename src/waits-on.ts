@@ -52,9 +52,9 @@ export function itself(why: string, since: number, chip: string, next: string, p
  * Why a CI run that hasn't started isn't running (#2328), as a wait: queued or requested is a runner's (it starts by
  * itself when one frees), pending is held behind the run before it (itself), and waiting is an approval gate (a person's).
  */
-export function ciHold(why: string, status: string, since: number, projectId: number, jobs?: string): WaitsOn {
+export function ciHold(why: string, status: string, since: number, projectId: number, jobs?: string, many = false): WaitsOn {
   const page = ciPage(projectId);
-  if (status === 'queued' || status === 'requested') return { on: 'runner', who: null, since, chip: 'Waits for a runner', why, next: `Nothing to do: ${jobs ?? 'it'} starts by itself when one frees`, page };
+  if (status === 'queued' || status === 'requested') return { on: 'runner', who: null, since, chip: 'Waits for a runner', why, next: `Nothing to do: ${jobs ?? 'it'} ${many ? 'start by themselves' : 'starts by itself'} when one frees`, page };
   if (status === 'waiting') return { on: 'person', who: null, since, chip: 'Waits for an approval', why, next: 'Approve its run on GitHub', page };
   return itself(why, since, 'Waits for the run before it', 'it starts by itself when that one ends', page);
 }

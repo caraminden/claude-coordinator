@@ -1241,8 +1241,14 @@ export const ticketRoutes: Route[] = [
           if (why !== null) {
             // A go the server left to the minion (#2339): the readouts say it is preparing the ship until it hands off, ships, or its turn ends without.
             const picked = answers.flatMap((a) => a.selected);
-            if (data.kind === 'merge' && picked.length === 1 && isShipOption(picked[0])) store.setSetting(shipPrepKey(id), { by: session.name, at: Date.now(), note: store.getTicket(id)?.note ?? null } satisfies ShipPrep);
+            const go = data.kind === 'merge' && picked.length === 1 && isShipOption(picked[0]);
+            if (go) store.setSetting(shipPrepKey(id), { by: session.name, at: Date.now(), note: store.getTicket(id)?.note ?? null } satisfies ShipPrep);
             deliverAnswer(app, id, session.name, `${mine}${why ? `\n\n(${APP_NAME} didn't ship it by itself: ${why}.)` : ''}`, answer, images, files);
+            // A go that never reached it (a refused send: its payer's sign-in lapsed) has nobody preparing the ship.
+            if (go && !runner.busy(id)) {
+              store.deleteSetting(shipPrepKey(id));
+              runner.broadcastTicket(id);
+            }
           }
         }
       } finally {

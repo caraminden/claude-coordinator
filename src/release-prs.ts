@@ -44,14 +44,18 @@ export class PrsInFlight {
   private progress(x: Ticket, pr: PrSnapshot, now: number): Progress {
     const id = x.id;
     const v = verdict(pr.checks);
+    const minion = x.number != null ? `#${x.number}` : 'Its minion';
+    // A go that reached the minion (#2339): it prepares the ship, re-running the checks a rebase sets off too, which the
+    // readout says in place of the go it no longer waits on. Failed checks still say it is fixing them.
+    const prep = this.d.store.getSetting<ShipPrep>(shipPrepKey(id));
+    if (prep && v !== 'failed') return { stage: v === 'pending' ? 'checks' : 'merge', since: prep.at, usual: null, ...waiting(preparing(minion, prep, chatHref(x))), text: `${minion} is preparing the ship` };
     if (v === 'pending') {
       const ci = this.d.ci?.(id);
       const queued = pr.checks.some((c) => c.status === 'pending' && c.queued);
       const text = queued ? 'its checks wait for a CI runner' : (ci?.text ?? 'checks running');
       const since = ci?.since ?? this.since(id, 'checks', now);
-      return { stage: 'checks', since, usual: queued ? null : (ci?.usual ?? null), ...(queued ? waiting(ciHold(text, 'queued', since, x.project_id, 'its checks')) : { waitingOn: null }), text };
+      return { stage: 'checks', since, usual: queued ? null : (ci?.usual ?? null), ...(queued ? waiting(ciHold(text, 'queued', since, x.project_id, 'its checks', true)) : { waitingOn: null }), text };
     }
-    const minion = x.number != null ? `#${x.number}` : 'Its minion';
     if (v === 'failed') {
       const text = 'its checks failed: the minion fixes them';
       const since = this.since(id, 'failed', now);
@@ -59,9 +63,6 @@ export class PrsInFlight {
     }
     const text = `PR #${pr.number} waits for a go to ship`;
     const since = this.since(id, 'merge', now);
-    // A go that reached the minion (#2339): it prepares the ship, which the readout says in place of the go it no longer waits on.
-    const prep = this.d.store.getSetting<ShipPrep>(shipPrepKey(id));
-    if (prep) return { stage: 'merge', since: prep.at, usual: null, ...waiting(preparing(minion, prep, chatHref(x))), text: `${minion} is preparing the ship` };
     return { stage: 'merge', since, usual: null, ...waiting(goWait(this.d.store, x, `PR #${pr.number}`, text, since)), text };
   }
 

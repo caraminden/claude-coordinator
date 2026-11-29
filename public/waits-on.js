@@ -28,15 +28,18 @@ export const yoursToGive = (w, member) => member && w.on === 'person' && !!w.car
 /** The chip's tone: whether a person must act, and whether it's you. @param {WaitsOn} w @param {boolean} [you] */
 export const waitsTone = (w, you = false) => (you ? 'you' : w.on === 'person' || w.on === 'machine' ? 'act' : w.on === 'rest' ? 'rest' : w.on === 'blocked' ? 'bad' : 'auto');
 
-/** Since when, short: a minion at work says the clock it started ("since 3:05 PM PST"), a wait how long it has gone on ("34m"). @param {WaitsOn} w @param {number} [now] */
-export const waitsSince = (w, now = Date.now()) => (w.on === 'minion' ? `since ${pacificClock(w.since)}` : shortSpan(now - w.since));
+/** How long it has waited, short ("34m"), so the chip fits a narrow row; the clock it began at is in its hover. @param {WaitsOn} w @param {number} [now] */
+export const waitsSince = (w, now = Date.now()) => shortSpan(now - w.since);
+
+/** The chip's hover and tap tip: the why and the clock it began at. @param {WaitsOn} w */
+export const waitsWhy = (w) => `${w.why} · since ${pacificClock(w.since)}`;
 
 /**
- * The chip: its icon, its words ("Waits on Alex's go", or "Needs your go" when `you` can give it) and since when; its
- * hover says the why. @param {WaitsOn} w @param {{ you?: boolean, now?: number }} [o]
+ * The chip: its icon, its words ("Waits on Alex's go", or "Needs your go" when `you` can give it) and how long; its
+ * hover says the why and the clock it began at. @param {WaitsOn} w @param {{ you?: boolean, now?: number }} [o]
  */
 export function waitsChip(w, { you = false, now = Date.now() } = {}) {
-  return h('span', { class: `wo t-${waitsTone(w, you)}`, title: w.why, 'data-on': w.on }, waitsIcon(w.on), h('b', {}, you ? 'Needs your go' : w.chip), h('span', { class: 'since' }, ` · ${waitsSince(w, now)}`));
+  return h('span', { class: `wo t-${waitsTone(w, you)}`, title: waitsWhy(w), 'data-on': w.on }, waitsIcon(w.on), h('b', {}, you ? 'Needs your go' : w.chip), h('span', { class: 'since' }, ` · ${waitsSince(w, now)}`));
 }
 
 /**

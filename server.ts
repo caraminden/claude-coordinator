@@ -2827,8 +2827,12 @@ if (!BOOT_CHECK && !PREVIEW && !services.opts.off) appShots.start();
 // Members already in schemes get their invites, and leavers' are withdrawn (#310); it settles, so later boots only retry what failed.
 if (!BOOT_CHECK) void safely('repo access sweep', () => repoAccess.sweep());
 runner.onTurnEnd = (ticketId) => {
-  // A Ship It's "preparing the ship" (#2339) ends with a turn that didn't hand off, unless a message waits for the next one (the go itself, sent mid-turn).
-  if (!runner.queue.msgs(ticketId).some((m) => !m.fyi)) store.deleteSetting(shipPrepKey(ticketId));
+  // A Ship It's "preparing the ship" (#2339) ends with a turn that didn't hand off, unless something wakes it again: the go
+  // itself queued mid-turn, or the job or wait it ended its turn on (citadel-wait's exit 75).
+  if (store.getSetting(shipPrepKey(ticketId)) && !runner.busy(ticketId) && !minionJobs.running(ticketId).length && !waits.wait(ticketId)) {
+    store.deleteSetting(shipPrepKey(ticketId));
+    runner.broadcastTicket(ticketId);
+  }
   github.poke(ticketId);
   fillFor(app, ticketId); // a member's turn may have sealed it or shipped it (#2091)
 };

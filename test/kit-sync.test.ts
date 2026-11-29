@@ -173,6 +173,9 @@ test('merge3 and lineDistance on their own', async () => {
 });
 
 // A whole round on fixture repos (#1100's done-when): one green scheme, one red, one green the go's login can't push to.
+// A fake land.sh that records what it was asked to ship, as whom.
+const RECORDING_LAND = '#!/usr/bin/env bash\n# v1\necho "$(git rev-parse HEAD) $KIT_TEST_WHO" >>"$KIT_TEST_LOG"\n';
+
 test('a round: one Citadel card, a failure note in the red scheme, a ship as the clicker, and a card of its own where it cannot push', async () => {
   const { HostJobs } = await import('../src/host-job.ts');
   const { KitSync, SHIP } = await import('../src/kit-sync.ts');
@@ -180,8 +183,7 @@ test('a round: one Citadel card, a failure note in the red scheme, a ship as the
   const jobs = new HostJobs(() => false);
   try {
     const kit = repo(root, 'kit');
-    // The fake land.sh records what it was asked to ship, as whom.
-    const land1 = '#!/usr/bin/env bash\n# v1\necho "$(git rev-parse HEAD) $KIT_TEST_WHO" >>"$KIT_TEST_LOG"\n';
+    const land1 = RECORDING_LAND;
     commit(kit, { [LAND.template]: land1 }, 'v1');
     const projectsDir = join(root, 'projects');
     for (const [n, smoke] of [
@@ -537,7 +539,7 @@ test("a scheme's check runs in a citadel-heavy slot, so a round with several sch
 function failingRound(root: string) {
   const kit = repo(root, 'kit');
   // land.sh fails while <log>.fail exists, as a ship refused on a GitHub outage; it records each run.
-  const land1 = '#!/usr/bin/env bash\n# v1\necho "$(git rev-parse HEAD) $KIT_TEST_WHO" >>"$KIT_TEST_LOG"\n[ ! -e "$KIT_TEST_LOG.fail" ] || { echo "CI is red"; exit 1; }\n';
+  const land1 = `${RECORDING_LAND}[ ! -e "$KIT_TEST_LOG.fail" ] || { echo "CI is red"; exit 1; }\n`;
   commit(kit, { [LAND.template]: land1 }, 'v1');
   const projectsDir = join(root, 'projects');
   const s = repo(projectsDir, '6/repo');

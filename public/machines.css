@@ -243,7 +243,7 @@ button.link.mcard-open, .mcard button.link { align-self: flex-start; display: in
 .mcard-choose-row > button.link { justify-self: start; }
 .mcard-choose-row > .role-caps { font-size: 0.88em; }
 .mcard-choose-row > .mcard-choose-state { justify-self: end; text-align: right; }
-.mcard-choose-row > .role-caps, .mcard-choose-row > .role-caps-edit, .mcard-choose-more { grid-column: 1 / -1; }
+.mcard-choose-row > .role-caps, .mcard-choose-row > .role-caps-edit, .mcard-choose-more, .mcard-choose-row > .mcard-role-note { grid-column: 1 / -1; }
 .mcard-choose-row .role-caps { margin: 0; }
 .mcard-choose-more { display: grid; gap: 0.45rem; }
 .mcard-choose-more .chip[aria-pressed] { cursor: pointer; }

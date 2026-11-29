@@ -13,7 +13,8 @@ test('no public/*.js gives a style attribute through h() or setAttribute', () =>
     readFileSync(new URL(f, dir), 'utf8')
       .split('\n')
       .forEach((line, i) => {
-        if (/[{,]\s*['"]?style['"]?\s*:/.test(line) || /setAttribute\(\s*['"]style['"]/.test(line)) found.push(`public/${f}:${i + 1}`);
+        if (/^\s*(\*|\/\/|\/\*)/.test(line)) return; // a comment
+        if (/(^|[\s{,])['"]?style['"]?\s*[:,}]/.test(line) || /setAttribute\(\s*['"]style['"]/.test(line)) found.push(`public/${f}:${i + 1}`);
       });
   }
   assert.deepEqual(found, [], 'use el.style.setProperty(..) or a class');

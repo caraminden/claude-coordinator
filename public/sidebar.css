@@ -56,7 +56,7 @@
 .closed-foot { min-height: 1px; padding: 0.25rem 0.4rem; }
 .closed-foot:empty { padding: 0; }
 .g-build { --gc: hsl(205 65% 45%); }
-.g-cabal { --gc: hsl(var(--plot-h, 120) 75% 24%); } /* the hue is the Plot's own, set inline from its number (public/plot-colour.js); lightness keeps 4.5:1 on the panel in light and dark */
+.g-cabal { --gc: hsl(var(--plot-h, 120) 75% 24%); } /* the hue is the Plot's own, set on the section from its number through the CSSOM (public/plot-colour.js); lightness keeps 4.5:1 on the panel in light and dark */
 @media (prefers-color-scheme: dark) { .g-cabal { --gc: hsl(var(--plot-h, 120) 70% 74%); } }
 .g-cabal > h3 { color: var(--gc); }
 /* A cabal's card (#2092, public/cabal-card.js): a summary whose name opens the Overseer's chat and whose arrow opens the box, its members' rows under it. */

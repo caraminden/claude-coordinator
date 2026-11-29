@@ -21,7 +21,7 @@
 // agent write its elevate script, which runs tools/ci-runner/install-runner-agent.ps1 (or .sh) as administrator; tools/ci-runner/README.md says more.
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { appendFileSync, closeSync, copyFileSync, existsSync, fstatSync, openSync, readFileSync, readSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, statfsSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, copyFileSync, existsSync, fstatSync, openSync, readFileSync, readSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, statfsSync, writeFileSync } from 'node:fs';
 import { cpus, freemem, hostname, totalmem } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -35,7 +35,8 @@ const SCRIPTS = { add: 'add-runner.ps1', list: 'list-runners.ps1', remove: 'remo
 const LINUX_SCRIPTS = { add: 'add-runner.sh', list: 'list-runners.sh', remove: 'remove-runner.sh' };
 // One-job runners in slot folders (runner pool P2, #2269): Citadel sends start; stop, state and update are SlotWatch's own.
 const SLOT_SCRIPT = { windows: 'runner-slot.ps1', linux: 'runner-slot.sh' };
-const SLOT_OPS = new Set(['start', 'stop', 'state', 'update']);
+// delete is the agent's own disk budget's (DiskBudget, friends' PCs F3), never Citadel's: checkJob takes no such op.
+const SLOT_OPS = new Set(['start', 'stop', 'state', 'update', 'delete']);
 export const MAX_SLOTS = 16;
 /** A one-job runner's name, as src/runner-slots.ts's poolName makes it. */
 const POOL_NAME = /^pool-m\d{1,9}-[wl](?:[1-9]|1[0-6])-[0-9a-z]{1,20}$/;
@@ -91,18 +92,20 @@ export function jobCommand(job, dir, appUrl, systemRoot = process.env.SystemRoot
  * Citadel's address; stop takes only the slot folder's repo name and slot, so it needs nothing from Citadel.
  */
 function slotCommand(job, dir, appUrl, systemRoot, os) {
-  if (job.op === 'stop' && !REPO_NAME.test(job.repo ?? '')) throw new Error("stop needs the slot folder's repo name");
+  if ((job.op === 'stop' || job.op === 'delete') && !REPO_NAME.test(job.repo ?? '')) throw new Error(`${job.op} needs the slot folder's repo name`);
+  if (job.op === 'delete' && (!Number.isInteger(job.slot) || job.slot < 1 || job.slot > MAX_SLOTS)) throw new Error(`slot must be 1 to ${MAX_SLOTS}`);
   if (os === 'linux') {
     if (job.session) throw new Error("a desktop job's runner needs a Windows session");
     const args = [join(dir, SLOT_SCRIPT.linux), job.op];
     if (job.op === 'start') args.push(String(job.scheme), String(job.slot), job.once, appUrl);
-    if (job.op === 'stop') args.push(job.repo, String(job.slot));
+    if (job.op === 'stop' || job.op === 'delete') args.push(job.repo, String(job.slot));
     return { command: '/bin/bash', args };
   }
   const args = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', join(dir, SLOT_SCRIPT.windows), '-Op', job.op[0].toUpperCase() + job.op.slice(1)];
   if (job.op === 'start') args.push('-Scheme', String(job.scheme), '-Slot', String(job.slot), '-Once', job.once, '-CitadelUrl', appUrl);
   if (job.op === 'start' && job.session) args.push('-Session');
-  if (job.op === 'stop') args.push('-Repo', job.repo, '-Slot', String(job.slot));
+  if (job.op === 'stop' || job.op === 'delete') args.push('-Repo', job.repo, '-Slot', String(job.slot));
+  if (job.op === 'delete' && job.desktop) args.push('-Desktop');
   return { command: join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'), args };
 }
 
@@ -243,6 +246,8 @@ export class SlotWatch {
     } catch {}
     this.slots = saved.slots && typeof saved.slots === 'object' ? saved.slots : {};
     this.outbox = Array.isArray(saved.outbox) ? saved.outbox : [];
+    /** When a job last used each slot folder, `<repo>/<slot-n or desktop-n>`: its start and its end (DiskBudget's coldest first). */
+    this.used = saved.used && typeof saved.used === 'object' ? saved.used : {};
     /** The last good update of the runner copy, and the last try. */
     this.copied = Number(saved.copied) || 0;
     this.tried = Number(saved.tried) || 0;
@@ -274,11 +279,21 @@ export class SlotWatch {
 
   save() {
     try {
-      writeFileSync(`${this.file}.part`, JSON.stringify({ slots: this.slots, outbox: this.outbox, copied: this.copied, tried: this.tried }));
+      writeFileSync(`${this.file}.part`, JSON.stringify({ slots: this.slots, outbox: this.outbox, copied: this.copied, tried: this.tried, used: this.used }));
       renameSync(`${this.file}.part`, this.file);
     } catch (err) {
       this.log(`Couldn't save ${SLOTS_FILE}: ${err.message}`);
     }
+  }
+
+  /** A job used this slot's folder now (one from before folders were kept is its slot-<n>). */
+  touch(e) {
+    if (e.repo) this.used[`${e.repo}/${e.folder ?? `slot-${e.slot}`}`] = this.now();
+  }
+
+  /** Whether a slot may be in use: watched here, or a start under way (whose folder isn't known until it ends). */
+  inUse(repo, slot) {
+    return Object.values(this.slots).some((e) => e.pending || (e.repo === repo && e.slot === slot));
   }
 
   report(e, event, extra = {}) {
@@ -296,8 +311,8 @@ export class SlotWatch {
 
   /** A start went through: its script printed the slot's folder, whose parent is named for the repo. */
   started(job, output) {
-    const repo = /^slot: .*[\\/]([^\\/]+)[\\/](?:slot|desktop)-\d+\s*$/m.exec(output)?.[1];
-    const e = { scheme: job.scheme, slot: job.slot, runner: job.name, repo, at: this.now() };
+    const [, repo, folder] = /^slot: .*[\\/]([^\\/]+)[\\/]((?:slot|desktop)-\d+)\s*$/m.exec(output) ?? [];
+    const e = { scheme: job.scheme, slot: job.slot, runner: job.name, repo, folder, at: this.now() };
     if (!repo || !REPO_NAME.test(repo)) {
       // Not watchable, so not left to idle: Citadel takes its runner off.
       this.log(`Slot ${job.slot} of scheme ${job.scheme} started, but its script named no folder: reported ended.`);
@@ -309,6 +324,7 @@ export class SlotWatch {
     const last = this.slots[`${repo}/${job.slot}`];
     if (last) this.report(last, 'ended');
     this.slots[`${repo}/${job.slot}`] = e;
+    this.touch(e);
     this.report(e, 'started');
     this.save();
     void this.flush();
@@ -340,6 +356,7 @@ export class SlotWatch {
         }
         if (!s?.running) {
           delete this.slots[key];
+          this.touch(e);
           this.report(e, 'ended', s?.exit === undefined ? {} : { code: s.exit });
           continue;
         }
@@ -404,6 +421,177 @@ export class SlotWatch {
       }
     } finally {
       this.flushing = false;
+    }
+  }
+}
+
+// ---- Disk budget (friends' PCs F3; Cara, 2026-11-29, picked "Good-guest limits": "Disk and cache caps and cleanup on lent PCs") ----
+// Every DISK_EVERY_MS the agent measures its pool folder (each slot's checkout, build output and tool homes, and the runner
+// copy) and puts the total in its next load sample. Citadel sends it a budget (src/runner-pool.ts diskBudget): the owner's
+// disk_gb cap on CI (or the lesser of 60 GB and 15% of the drive), what the rest of Citadel's holds on this PC, and the
+// unused age. A slot folder no job used for that age is deleted; while everything is over the cap the coldest goes next.
+// Never a slot in use: the sweep holds the job lock (no start runs), skips every slot SlotWatch watches or is starting, and
+// the slot script's Delete op refuses a slot whose task or unit runs. Only folders under the pool folder, by the script.
+export const DISK_EVERY_MS = 30 * 60_000;
+const GB = 1e9;
+const SWEEPING = 'cleaning the pool folder';
+/** A slot folder under the pool: `<pool>/<repo>/<slot-n or desktop-n>`. */
+const SLOT_FOLDER = /^(slot|desktop)-([1-9]|1[0-6])$/;
+
+/** The pool folder each OS's slot script keeps (runner-slot.ps1's -Pool, runner-slot.sh's CITADEL_POOL). */
+export const poolDir = (os, env = process.env) => (os === 'windows' ? 'C:\\citadel-pool' : env.CITADEL_POOL || '/opt/citadel-pool');
+
+/** Bytes under `dir`, never following a link or junction (lstat), a file with several hard links counted once (`seen`). */
+export async function folderBytes(dir, seen = new Set()) {
+  const { lstat, readdir } = await import('node:fs/promises');
+  let total = 0;
+  const walk = async (d) => {
+    let names;
+    try {
+      names = await readdir(d);
+    } catch {
+      return;
+    }
+    for (const n of names) {
+      const p = join(d, n);
+      let st;
+      try {
+        st = await lstat(p);
+      } catch {
+        continue;
+      }
+      if (st.isSymbolicLink()) continue;
+      if (st.isDirectory()) await walk(p);
+      else if (st.nlink > 1) {
+        const id = `${st.dev}:${st.ino}`;
+        if (seen.has(id)) continue;
+        seen.add(id);
+        total += st.size;
+      } else total += st.size;
+    }
+  };
+  await walk(dir);
+  return total;
+}
+
+/**
+ * Which slot folders to delete, in order: every one unused `unusedMs` (oldest first), then, while `overBytes` is still
+ * over, the coldest of the rest. A folder `inUse` says may run a job is never one. `folders`: { repo, folder, slot, bytes, used }.
+ */
+export function pickDeletes({ folders, inUse, now, unusedMs, overBytes }) {
+  const free = folders.filter((f) => !inUse(f)).sort((a, b) => a.used - b.used);
+  const out = [];
+  let over = overBytes;
+  for (const f of free) {
+    const old = now - f.used >= unusedMs;
+    if (!old && over <= 0) break;
+    out.push({ ...f, why: old ? `unused ${Math.floor((now - f.used) / 86_400_000)} days` : 'the coldest while Citadel is over its disk cap' });
+    over -= f.bytes;
+  }
+  return out;
+}
+
+export class DiskBudget {
+  /** `run(op, extra)` runs a slot script op (SlotWatch.run); `slots` is the SlotWatch. */
+  constructor({ jobs, slots, os, pool = poolDir(os), now = Date.now, log = () => {}, measure = folderBytes, mtime = (p) => statSync(p).mtimeMs }) {
+    Object.assign(this, { jobs, slots, os, pool, now, log, measure, mtime });
+    /** Citadel's budget: { cap_gb, other_gb, unused_days }; null until it sends one, and nothing is deleted before. */
+    this.budget = null;
+    /** Bytes the pool folder held at the last measure; null before the first. */
+    this.bytes = null;
+    this.at = 0;
+    this.sweeping = false;
+    /** The last measure's picks, waiting for the job lock (a job or the copy's update had it). */
+    this.waiting = [];
+  }
+
+  /** Citadel's budget, checked: a bad one is ignored. */
+  set(raw) {
+    const cap = raw?.cap_gb;
+    if ((cap !== null && !(Number.isFinite(cap) && cap >= 0)) || !(Number.isFinite(raw?.other_gb) && raw.other_gb >= 0) || !(Number.isInteger(raw?.unused_days) && raw.unused_days >= 1)) return this.log(`Citadel sent a disk budget this agent won't take: ${JSON.stringify(raw).slice(0, 200)}`);
+    this.budget = { cap_gb: cap, other_gb: raw.other_gb, unused_days: raw.unused_days };
+  }
+
+  /** The slot folders under the pool, each with its size and when a job last used it. */
+  async folders() {
+    const out = [];
+    const seen = new Set();
+    let repos = [];
+    try {
+      repos = readdirSync(this.pool, { withFileTypes: true }).filter((d) => d.isDirectory() && d.name !== 'runner' && REPO_NAME.test(d.name));
+    } catch {
+      return { out, total: 0 };
+    }
+    // The runner copy first: a Linux slot's hard links into it count there once, not again in each slot.
+    let total = await this.measure(join(this.pool, 'runner'), seen);
+    for (const r of repos) {
+      let subs = [];
+      try {
+        subs = readdirSync(join(this.pool, r.name), { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      for (const d of subs) {
+        const m = SLOT_FOLDER.exec(d.name);
+        if (!m || !d.isDirectory()) continue;
+        const dir = join(this.pool, r.name, d.name);
+        const bytes = await this.measure(dir, seen);
+        total += bytes;
+        // The newest of: what SlotWatch saw, the launcher's log of the last start, the folder itself.
+        let used = this.slots.used[`${r.name}/${d.name}`] ?? 0;
+        for (const p of [join(dir, 'slot.log'), dir]) {
+          try {
+            used = Math.max(used, this.mtime(p));
+          } catch {}
+        }
+        out.push({ repo: r.name, folder: d.name, kind: m[1], slot: Number(m[2]), bytes, used });
+      }
+    }
+    return { out, total };
+  }
+
+  /** One sweep when DISK_EVERY_MS has passed: measure, then delete what the budget says, under the job lock; picks the lock kept waiting go at a later tick. */
+  async tick() {
+    if (this.sweeping) return;
+    if (!this.waiting.length && this.now() - this.at < DISK_EVERY_MS) return;
+    this.sweeping = true;
+    try {
+      if (!this.waiting.length) {
+        this.at = this.now();
+        const { out, total } = await this.folders();
+        this.bytes = total;
+        const b = this.budget;
+        if (!b || !out.length) return;
+        const over = b.cap_gb === null ? 0 : total + b.other_gb * GB - b.cap_gb * GB;
+        this.waiting = pickDeletes({ folders: out, inUse: (f) => this.slots.inUse(f.repo, f.slot), now: this.now(), unusedMs: b.unused_days * 86_400_000, overBytes: over });
+        if (over > 0 && !this.waiting.length) this.log(`Citadel's files here are ${Math.round((total / GB + b.other_gb) * 10) / 10} GB, over the ${b.cap_gb} GB cap, and every slot folder is in use.`);
+      }
+      // Under the job lock, so no start runs into a folder being deleted; another job or the copy's update goes first.
+      if (!this.waiting.length || this.jobs.busy) return;
+      const picks = this.waiting;
+      this.waiting = [];
+      this.jobs.busy = SWEEPING;
+      try {
+        for (const f of picks) {
+          // Checked again under the lock: a start may have come in while it measured.
+          if (this.slots.inUse(f.repo, f.slot)) continue;
+          const r = await this.slots.run('delete', { repo: f.repo, slot: f.slot, ...(f.kind === 'desktop' ? { desktop: true } : {}) });
+          if (r.code !== 0) {
+            this.log(`Couldn't delete ${f.repo}/${f.folder} (${f.why}): ${redact(r.output).slice(-300)}`);
+            continue;
+          }
+          this.bytes -= f.bytes;
+          delete this.slots.used[`${f.repo}/${f.folder}`];
+          this.log(`Deleted ${f.repo}/${f.folder}, ${Math.round(f.bytes / 1e8) / 10} GB: ${f.why}.`);
+        }
+        this.slots.save();
+      } finally {
+        this.jobs.busy = null;
+      }
+    } catch (err) {
+      this.log(`The disk sweep failed: ${err.message}`);
+    } finally {
+      this.sweeping = false;
     }
   }
 }
@@ -1449,6 +1637,9 @@ async function main() {
     },
   });
   setInterval(() => slots.tick().catch((err) => log(`Slot watch failed: ${err.message}`)), SLOT_TICK_MS);
+  // Its pool folder measured every 30 minutes and held to Citadel's disk budget (friends' PCs F3).
+  const disk = new DiskBudget({ jobs, slots, os, log });
+  setInterval(() => void disk.tick(), SLOT_TICK_MS);
   const updater = new SelfUpdate({
     jobs,
     slots,
@@ -1476,6 +1667,8 @@ async function main() {
       if (body) {
         // Every runner it may wake, asleep ones included, so Citadel gives it no more than it can keep up.
         if (wake.wakeable) body.wakeable = wake.wakeable;
+        // What its pool folder held at the last measure (friends' PCs F3): Citadel's disk total on the CI card counts it.
+        if (disk.bytes !== null) body.pool_bytes = disk.bytes;
         const res = await fetch(new URL('/api/machines/runner-load', appUrl), { method: 'POST', headers: { ...auth, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
         if (!res.ok) throw new Error(`Citadel answered ${res.status}`);
       }
@@ -1583,6 +1776,8 @@ async function main() {
           ships(msg.ships);
         } else if (msg.plan) {
           plan(msg.plan);
+        } else if (msg.disk) {
+          disk.set(msg.disk);
         } else if (typeof msg.pool === 'boolean') {
           slots.pool(msg.pool);
         }

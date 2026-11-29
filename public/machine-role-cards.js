@@ -23,7 +23,11 @@ const CAPS = {
     ['memory_gb', 'Memory', 'GB'],
     ['disk_gb', 'Disk', 'GB'],
   ],
-  ci: [['runners', 'Runners awake', '']],
+  // Disk: everything Citadel keeps on the PC (friends' PCs F3); left empty, the lesser of 60 GB and 15% of the drive.
+  ci: [
+    ['runners', 'Runners awake', ''],
+    ['disk_gb', 'Disk', 'GB'],
+  ],
   // The most CPU threads a build there may take (H2 sizes each build job to fit under it).
   builds: [['threads', 'CPU threads', '']],
 };

@@ -437,7 +437,22 @@ function ciUsePart(c, redraw) {
 export const measuredWords = (m) => (m ? `measured ${m.threads} over ${m.runs} run${m.runs === 1 ? '' : 's'}` : 'not measured yet');
 
 /** The CI chip: what the line says, in a word. @param {CiPoolMachine} c */
-const ciChip = (c) => (c.off === 'is offline' || !c.off ? null : c.use?.pause ? toneChip('neutral', 'Paused') : c.use?.busy ? toneChip('warn', 'Stepping back') : toneChip('neutral', c.off));
+const ciChip = (c) => (c.off === 'is offline' || !c.off ? null : c.use?.pause ? toneChip('neutral', 'Paused') : c.use?.busy ? toneChip('warn', 'Stepping back') : c.off.startsWith('has only ') ? toneChip('warn', 'Low on disk') : toneChip('neutral', c.off));
+
+/**
+ * Citadel's disk on the PC (friends' PCs F3): "Citadel keeps 41 of 60 GB here · 210 GB free on the drive", and the low-disk
+ * reason when the pool starts nothing for it. Null until its runner agent has measured.
+ * @param {CiPoolMachine} c
+ */
+export function diskLine(c) {
+  const d = c.disk;
+  if (!d || (d.used_gb === null && d.free === null)) return null;
+  const parts = [];
+  if (d.used_gb !== null) parts.push(d.cap_gb === null ? `Citadel keeps ${Math.round(d.used_gb)} GB here` : `Citadel keeps ${Math.round(d.used_gb)} of ${d.cap_gb} GB here`);
+  if (d.free !== null) parts.push(`${Math.floor(d.free / 1e9)} GB free on the drive`);
+  const low = c.off?.startsWith('has only ') ? ` New CI jobs wait: it ${c.off}.` : '';
+  return h('div', { class: 'muted small' }, `${parts.join(' · ')}.${low}`);
+}
 
 /**
  * The CI jobs running on a machine lending CI, and its room in threads, from the runner pool (Build 11 P3, spec section 7):
@@ -455,6 +470,7 @@ function ciPart(c, redraw) {
     // Used is the larger of what the jobs count as and what the runners really use (#2333): both show, so a gap explains itself.
     c.measured === null ? null : h('div', { class: 'muted small' }, `Booked ${c.booked} · measured ${c.measured}: room counts the larger.`),
     c.pc ? h('div', { class: 'muted small' }, `Whole PC, busiest this last minute: ${c.pc.used} of ${c.pc.threads} threads; new jobs start only under ${c.pc.most}.`) : null,
+    diskLine(c),
     ciUsePart(c, redraw),
     ...c.running.map((r) => {
       const scheme = names.get(r.scheme);

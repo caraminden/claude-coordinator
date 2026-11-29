@@ -15,6 +15,8 @@ import { fileURLToPath } from 'node:url';
 
 const REPORT_MS = 2_000;
 const DISK_MS = 5 * 60_000;
+/** Unused images are pruned at most this often (friends' PCs F3). */
+const PRUNE_MS = 30 * 60_000;
 const SIGN_IN_MS = 10_000;
 /** A failed image build is tried again after this long. */
 const BUILD_AGAIN_MS = 10 * 60_000;
@@ -157,7 +159,7 @@ export class WorkerAgent {
     this.signInWhy = null;
     /** @type {number | null} */
     this.disk = null;
-    this.at = { disk: 0, signIn: 0, worker: 0 };
+    this.at = { disk: 0, signIn: 0, worker: 0, prune: 0 };
     /** The agent code's hash as the app first gave it. @type {string | null} */
     this.code = null;
     /** @type {{ id: string, done: boolean, lines: { key: string, state: string, text: string }[] } | null} */
@@ -319,6 +321,13 @@ export class WorkerAgent {
     const now = Date.now();
     if (now - this.at.disk >= DISK_MS) {
       this.at.disk = now;
+      // Unused build images go first (friends' PCs F3): an old turn image a rebuild left untagged, a GPU job's image no
+      // container uses. Never while an image builds (its layers are untagged until it ends) or a self-test runs.
+      if (!this.building && !this.testing && this.image?.state !== 'building' && now - this.at.prune >= PRUNE_MS) {
+        this.at.prune = now;
+        const pruned = await this.exec('nice', ['-n', '19', this.cfg.podman, 'image', 'prune', '--force'], 10 * 60_000);
+        if (pruned.code !== 0) this.log(`Couldn't prune unused images: ${(pruned.err || pruned.out).trim().slice(-200)}`);
+      }
       // Inside podman's user namespace: an image's files belong to ids only that can read.
       const du = await this.exec('nice', ['-n', '19', this.cfg.podman, 'unshare', 'du', '-skxc', this.cfg.root, join(homedir(), '.local/share/containers')], 10 * 60_000);
       const kb = Number(du.out.trim().split('\n').pop()?.split('\t')[0]);

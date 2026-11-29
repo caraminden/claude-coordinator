@@ -346,3 +346,17 @@ test("an agent's ended report cleans up its runner; one for a scheme that's gone
   const laptop = w.store.createMachine('laptop', 'x', 'Cara', w.store.getProject(w.project.id)!.owner_id!);
   assert.throws(() => w.rs.report(laptop, { scheme: w.project.id, slot: 3, os: 'windows', event: 'ended', runner: poolName(laptop.id, 'windows', 3) }), { status: 404 });
 });
+
+test('a retry runner that takes the job takes off the offline runner it replaced, and leaves an online one (#2398)', async () => {
+  const w = slots();
+  const first = await w.rs.start(w.project, w.machine, { os: 'linux', slot: 1, labels: ['x'], job: 555 });
+  const retry = await w.rs.start(w.project, w.machine, { os: 'linux', slot: 1, labels: ['x'], job: 555, again: 1 });
+  const other = await w.rs.start(w.project, w.machine, { os: 'linux', slot: 2, labels: ['x'], job: 556 });
+  w.listed.find((x) => x.name === retry.name)!.status = 'online';
+  w.rs.report(w.machine, { scheme: w.project.id, slot: 1, os: 'linux', event: 'took', runner: retry.name, job: 'bench' });
+  await until('the first runner is gone', () => !w.listed.some((x) => x.name === first.name));
+  assert.deepEqual(
+    w.listed.map((x) => x.name),
+    [retry.name, other.name],
+  );
+});

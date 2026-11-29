@@ -178,7 +178,29 @@ export class RunnerSlots {
     this.log(`${machine.name} ${r.os} slot ${r.slot} of ${project.name}: ${r.event}${r.job ? ` (${r.job})` : ''}${r.code !== undefined ? `, exit ${r.code}` : ''}`);
     this.onReport(r);
     if (r.event === 'ended' || r.event === 'stopped') void this.cleanUp(project, r.runner);
+    // A retry runner (`…r<n>`) that took the job or ended it means the starts before it for that job are done with.
+    if (r.event === 'took' || r.event === 'ended' || r.event === 'stopped') void this.cleanUpEarlier(project, r.runner);
     return r;
+  }
+
+  /**
+   * A retry runner's name is its job's with `r<n>`: the starts before it (the bare name, `r1`…) are taken off GitHub when
+   * they are offline and idle, as a one-job runner whose job went to its retry never ran and was never removed (#2398). One
+   * online or busy is left: it may be running another job, and its own end removes it. Never throws.
+   */
+  async cleanUpEarlier(project: Project, name: string): Promise<void> {
+    const m = /^(.*-j\d+)r(\d+)$/.exec(name);
+    if (!m) return;
+    const earlier = new Set(Array.from({ length: Number(m[2]) }, (_, i) => (i === 0 ? m[1] : `${m[1]}r${i}`).toLowerCase()));
+    try {
+      for (const x of await this.tokens.listed(project)) {
+        if (!earlier.has(x.name.toLowerCase()) || x.status !== 'offline' || x.busy) continue;
+        await this.tokens.removeById(project, x.id);
+        this.log(`took ${x.name} off ${project.name}: its job went to ${name}`);
+      }
+    } catch (err) {
+      this.log(`couldn't take the runners before ${name} off ${project.name}: ${thrown(err).message}`);
+    }
   }
 
   /**

@@ -13,7 +13,7 @@ function owned({ app, machine, session }: Ctx): Machine {
   if (!managesMachine(session, machine)) throw new HttpError(404, 'No such machine');
   if (machine.owner_id !== session.uid) throw new HttpError(403, `Only ${machine.name}'s owner adds or takes out its folders: they're on their computer`);
   if (!app.machines.isOnline(machine.id)) throw new HttpError(409, `${machine.name} is offline`);
-  if (!app.machines.foldersHere(machine.id)) throw new HttpError(409, `${machine.name}'s agent is from before folders could be added here: update it, or add the folder in machine-agent.json on that computer`);
+  if (!app.machines.view(machine).folders_here) throw new HttpError(409, `${machine.name}'s agent is from before folders could be added here: update it, or add the folder in machine-agent.json on that computer`);
   return machine;
 }
 

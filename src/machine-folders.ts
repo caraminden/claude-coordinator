@@ -12,6 +12,9 @@ export const EDIT_MS = 20_000;
 /** How long a clone may take before Citadel stops waiting (the agent's own git is stopped at 20 minutes). */
 export const CLONE_MS = 21 * 60_000;
 
+/** Its agent adds and takes out its own folders when the page asks (the row's folders_here): connected, managed, run with a config file, new enough. */
+export const foldersHere = (agent?: { managed?: boolean | null; configFile?: string | null; report?: { agent?: number } | null }) => !!agent?.managed && !!agent.configFile && (agent.report?.agent ?? 0) >= FOLDER_AGENT;
+
 export type FolderOp = 'add' | 'remove' | 'suggest' | 'clone';
 export type FolderAsk = { id: string; op: FolderOp; path?: string; name?: string; url?: string };
 export type FolderAnswer = { ok: true; name?: string; path?: string; paths?: string[]; had?: boolean; adopted?: boolean } | { ok: false; error: string };

@@ -1545,7 +1545,7 @@ const listChanged = (msg: { type: 'builds'; projectId: number; builds: BuildSumm
 // Each build branch's header in the minions list (src/builds.ts): feeders folded in and open, commits behind main.
 const builds = new Builds({ store, broadcast: listChanged });
 // Each open cabal's card in the minions list (src/cabal-cards.ts), polled with the build headers.
-const cabals = new CabalCards({ store, broadcast: listChanged, parked: (t) => runner.parked(t) });
+const cabals = new CabalCards({ store, broadcast: listChanged, parked: (t) => runner.parked(t), shipping: (id) => landings.hasHandoff(id) });
 runner.ship = ships.ship;
 
 // What each minion waits on (#544): the land line in this checkout's git dir (tools/deploy-queue.sh), the heavy slots.

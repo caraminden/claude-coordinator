@@ -209,7 +209,8 @@ export function findRow(app: App, leadId: number, row: unknown): CabalMemberRow 
 }
 
 /** Members at work, as the board reads them (building, open or blocked): what the width counts. One sealed on its chain, merged or dismissed holds no place. */
-const atWork = async (app: App, leadId: number, self: number) => ((await readBoard(app.store, leadId, { parked: (t) => app.runner.parked(t) }))?.counts.working ?? 0) + app.store.cabalRows(leadId).filter((r) => r.asked_at != null && r.ticket_id == null && r.id !== self).length; // a row asked of another scheme's Taskmaster holds its place
+const atWork = async (app: App, leadId: number, self: number) =>
+  ((await readBoard(app.store, leadId, { parked: (t) => app.runner.parked(t), shipping: (id) => app.landings.hasHandoff(id) }))?.counts.working ?? 0) + app.store.cabalRows(leadId).filter((r) => r.asked_at != null && r.ticket_id == null && r.id !== self).length; // a row asked of another scheme's Taskmaster holds its place
 
 /** What a row's `after` chains on: a #N, or another row's label whose minion is started; "H1, H2" (also "and", "&", "+") is a list, and the parts already shipped or merged drop out. */
 export function chainOf(app: Pick<App, 'store'>, lead: Ticket, r: CabalMemberRow): number | null {

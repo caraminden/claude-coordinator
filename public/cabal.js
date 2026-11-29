@@ -8,7 +8,7 @@ import { emptyCard, schemeTag, toneChip } from './look.js';
 import { loadingLine } from './ui/state.js';
 
 /**
- * @typedef {'roster' | 'sealed' | 'running' | 'idle' | 'blocked' | 'merged' | 'shipped' | 'closed'} MemberState
+ * @typedef {'roster' | 'sealed' | 'running' | 'idle' | 'shipping' | 'blocked' | 'merged' | 'shipped' | 'closed'} MemberState
  * @typedef {{ row: number, label: string, title: string, number: number | null, project_id: number | null, scheme: string | null, open: boolean, lane: string, role: string, state: MemberState, word: string, after: string | null, note: string, note_at: number | null, spend: number, risk: string | null, claims: string[], files: string[], doubled: string[] }} BoardMember
  * @typedef {{ id: number, from: string, number: number | null, scheme: string | null, text: string, blocking: boolean, opened_at: number, answer: string | null, answered_at: number | null }} BoardAsk
  * @typedef {{ lead: { id: number, number: number | null, title: string, spend: number, project_id: number, open: boolean }, name: string, kind: 'build' | 'goal', build: number | null, members: BoardMember[], asks: BoardAsk[], log: { at: number, by: string, text: string }[], red: { text: string, at: number } | null, counts: { members: number, started: number, merged: number, open: number, running: number, spend: number } }} Board
@@ -17,7 +17,7 @@ import { loadingLine } from './ui/state.js';
  */
 
 /** @type {Record<MemberState, string>} the chip's tone (public/ui/base.css) */
-const TONE = { roster: 'neutral', sealed: 'neutral', running: 'info', idle: 'warn', blocked: 'danger', merged: 'ok', shipped: 'ok', closed: 'neutral' };
+const TONE = { roster: 'neutral', sealed: 'neutral', running: 'info', idle: 'warn', shipping: 'ok', blocked: 'danger', merged: 'ok', shipped: 'ok', closed: 'neutral' };
 const DONE = new Set(['merged', 'shipped', 'closed']);
 export const money = (/** @type {number} */ n) => `$${n < 100 ? n.toFixed(2) : n.toFixed(0)}`;
 const clock = (/** @type {number} */ ms) => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
@@ -28,8 +28,8 @@ export const cabalHref = (projectId, number) => `#/p/${projectId}/cabal/${number
 /** "Build 7 cabal" and "Build 7's Overseer #1935": the names people read (code says lead). */
 const overseer = (/** @type {Board} */ b) => `${b.name}${/s$/i.test(b.name) ? "'" : "'s"} Overseer${b.lead.number ? ` #${b.lead.number}` : ''}`;
 
-/** Where a segment sits in a meter: 0 finished, 1 at work, 2 not started. Both meters (the Plot card's and the chat strip's) sort by it. */
-export const stage = (/** @type {string} */ state) => (state === 'merged' || state === 'shipped' ? 0 : ['running', 'blocked', 'idle'].includes(state) ? 1 : 2);
+/** Where a segment sits in a meter: 0 finished, 0.5 shipping (nearly done, #2444), 1 at work, 2 not started. Both meters (the Plot card's and the chat strip's) sort by it. */
+export const stage = (/** @type {string} */ state) => (state === 'merged' || state === 'shipped' ? 0 : state === 'shipping' ? 0.5 : ['running', 'blocked', 'idle'].includes(state) ? 1 : 2);
 
 /** Items in the meter's fill order, finished then at work then not started, roster order within each (Cara, 2026-11-28: "both should have the green on the left"). @template T @param {T[]} items @param {(item: T) => string} state */
 export const inMeterOrder = (items, state) => [...items].sort((a, b) => stage(state(a)) - stage(state(b)));

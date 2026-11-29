@@ -245,3 +245,20 @@ test("a Plot whose branch has shipped and is gone reads a member's own Merged no
   assert.deepEqual(Object.fromEntries(b.members.map((m) => [m.title, m.state])), { 'Merged then dismissed': 'shipped', 'Dismissed without merging': 'closed', 'Merged but running': 'running' });
   assert.equal(b.counts.merged, 1);
 });
+
+test('a member whose ship is handed off (queued, in CI, deploying) is shipping, not idle (#2444)', async () => {
+  const lead = minion('Plot 8 lead', null, null, 0);
+  const waiting = minion('Ships soon', null, null, 0);
+  const plain = minion('Just open', null, null, 0);
+  for (const t of [waiting, plain]) store.joinCabal(t.id, lead.id, p.id, t.title);
+  const handed = new Set([waiting.id]);
+  const board = (await readBoard(store, lead.id, { ...deps, shipping: (id: number) => handed.has(id) }))!;
+  const by = (id: number) => board.members.find((m) => m.number === store.getTicket(id)!.number)!;
+  assert.equal(by(waiting.id).state, 'shipping');
+  assert.equal(by(waiting.id).word, 'shipping: waiting on its ship');
+  assert.equal(by(plain.id).state, 'idle');
+  // A turn running again (a fix after a refused ship) is building, not shipping.
+  store.updateTicket(waiting.id, { status: 'running' });
+  const again = (await readBoard(store, lead.id, { ...deps, shipping: (id: number) => handed.has(id) }))!;
+  assert.equal(again.members.find((m) => m.number === store.getTicket(waiting.id)!.number)!.state, 'running');
+});

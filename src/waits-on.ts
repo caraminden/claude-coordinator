@@ -2,7 +2,6 @@
 // who or what has to act, since when, the one next step, and the card or page that does it. The readers build these in
 // place of a free-text "waiting" sentence, so the chip, its hover and the row's next line can't disagree. The CI and
 // Machines readouts reuse it (#2340, #2341); the name follows RunnerPark.waitsOn (#2305). Drawn by public/waits-on.js.
-import { cardHref, cardWhat, chatHref, type CardLink } from './card-links.ts';
 import type { Store, Ticket } from './db.ts';
 
 /**
@@ -62,23 +61,6 @@ export function ciHold(why: string, status: string, since: number, projectId: nu
 /** A run or ship that failed and needs a fix before anything after it goes out: red, and says what it holds up. */
 export function blocked(why: string, since: number, chip: string, next: string, page?: WaitsOn['page'], blocks = 'the next release'): WaitsOn {
   return { on: 'blocked', who: null, since, chip, why, next, blocks, ...(page && { page }) };
-}
-
-/**
- * A change waiting for a person's go to ship: its minion's newest open Ship It card, and the one person it asks when it
- * is addressed to one. Any member can answer it, which the page shows as "Needs your go" (Cara, 2026-11-28, Q1 "Yes").
- */
-export function goWait(store: Store, ticket: Ticket, detail: string, why: string, since: number): WaitsOn {
-  const minion = ticket.number != null ? `#${ticket.number}` : 'its minion';
-  const card = store
-    .openCardsOf(ticket.id)
-    .map((e) => ({ e, data: JSON.parse(e.data) as { to?: string } }))
-    .filter(({ e, data }) => ['ship', 'merge'].includes(cardWhat(e.kind as CardLink['kind'], data)))
-    .at(-1);
-  const to = card?.data.to ? (store.props.personName(card.data.to) ?? card.data.to) : null;
-  const base = { on: 'person' as const, who: to, since, chip: to ? `Waits on ${to}'s go` : 'Waits for a go', why, detail };
-  if (card) return { ...base, next: 'open the Ship It card', card: cardHref(ticket, card.e.id) };
-  return { ...base, next: `No Ship It card yet: ask ${minion} for one`, page: { label: `open ${minion}`, href: chatHref(ticket) } };
 }
 
 /** The fact a Ship It left (#2339): the go reached the minion, which rebases and re-tests, then ships by itself. */

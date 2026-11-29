@@ -22,18 +22,21 @@ function scheme() {
   return { store, p, t: store.getTicket(t.id)!, pr, change };
 }
 
-test("an open PR whose minion asked one person for the go waits on that person's go, with the card's link (#2339)", () => {
-  const { store, p, t, change } = scheme();
-  const e = store.addEvent(t.id, 'question', { id: 'q1', to: 'alex', kind: 'merge', questions: [{ question: 'Ship it?', options: [{ label: 'Ship It' }, { label: 'Hold' }] }] });
-  const w = change().waitsOn!;
-  assert.deepEqual({ on: w.on, who: w.who, chip: w.chip, next: w.next, card: w.card, detail: w.detail }, { on: 'person', who: 'alex', chip: "Waits on alex's go", next: 'open the Ship It card', card: `#/p/${p.id}/t/${t.number}?e=${e.id}`, detail: 'PR #265' });
-  assert.equal(change().waitingOn, 'PR #265 waits for a go to ship', 'the old sentence is its why');
-});
-
-test('a PR at its go with no Ship It card yet says to ask its minion for one, and links its chat', () => {
-  const { p, t, change } = scheme();
-  const w = change().waitsOn!;
-  assert.deepEqual([w.on, w.chip, w.next, w.card, w.page], ['person', 'Waits for a go', `No Ship It card yet: ask #${t.number} for one`, undefined, { label: `open #${t.number}`, href: `#/p/${p.id}/t/${t.number}` }]);
+test("a PR that only waits for a person's go is no release change, with a Ship It card or none, and leaves its target as it was", () => {
+  // Cara, 2026-11-28: "I think things waiting for "ship it" shouldnt show up in releases". Its go is asked on the card.
+  const { store, p, t, pr } = scheme();
+  const inFlight = new PrsInFlight({ store, pr: () => pr, now: () => 1000 });
+  assert.deepEqual(inFlight.changes(p.id), [], 'no Ship It card yet');
+  store.addEvent(t.id, 'question', { id: 'q1', to: 'alex', kind: 'merge', questions: [{ question: 'Ship it?', options: [{ label: 'Ship It' }, { label: 'Hold' }] }] });
+  assert.deepEqual(inFlight.changes(p.id), [], 'with a Ship It card to one person');
+  const target = { id: 'ci:windows:release', projectId: p.id, name: 'Windows', kind: 'ci', link: null };
+  const idle = { target, current: null, next: null, line: [], recent: [] };
+  const next = { number: 2, link: null, stage: 'build', since: 1, usual: null, waitingOn: null, text: 'building', eta: null, stages: [{ name: 'build', usual: null }], changes: [] };
+  const building = { target, current: null, next, line: [], recent: [] };
+  inFlight.attach([idle]);
+  assert.equal(idle.next, null, 'a target with nothing else in flight shows no next release');
+  inFlight.attach([building]);
+  assert.equal(building.next, next, 'one with its own release in flight keeps it as it was: no Ship stage, no change');
 });
 
 test('failed checks wait on the minion fixing them, and queued checks on a runner, with nothing to do', () => {
@@ -58,7 +61,7 @@ test("a go handed to the minion makes the PR's wait and the minion's row say it 
   assert.equal(change({ ...pr, checks: [{ name: 'test', status: 'failed', url: null }] }).waitsOn?.chip, `#${t.number} is fixing its checks`, 'failed checks say so over the go');
   store.deleteSetting(shipPrepKey(t.id));
   assert.equal(shipPrepRow(store, t), null);
-  assert.equal(change().waitsOn?.on, 'person', 'cleared, the go is what it waits on again');
+  assert.equal(change(), undefined, 'cleared, it only waits for its go again: no release change');
 });
 
 test('the release readers send a structured wait with every sentence: no bare waitingOn left (#2339)', () => {

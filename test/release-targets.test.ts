@@ -13,6 +13,7 @@ import { NO_FILE, type DesktopIndex } from '../src/desktop-feed.ts';
 import { LastGreen, type Pin } from '../src/last-green.ts';
 import { Rollback } from '../src/rollback.ts';
 import { PrsInFlight } from '../src/release-prs.ts';
+import { shipPrepKey } from '../src/waits-on.ts';
 import { ApkReader, buildWait, shipsOnTarget, ROLLBACK_BRANCH, CiPackageReader, ContraptionReader, FileReader, gradleVersion, landProgress, landQueue, LandsInFlight, schemeLine, placeRank, lengths, MainReader, TestCopyReader, type Actions, type Artifact } from '../src/release-readers.ts';
 import { BEHIND_OLD, CITADEL_TARGET, landedIn, named, OLD_LAND, Releases, type TargetView } from '../src/releases.ts';
 import { buildOf, copySources, detect, jobName, pushPaths, shipsOn, shipsTo, TargetFinder, workdirOf, zipNames, type BuildFile, type Found, type SchemeFacts } from '../src/release-targets.ts';
@@ -1121,29 +1122,29 @@ test('the Main reader: each head of main is a release with the minions it took i
   await reader.refresh();
   assert.equal(store.listReleases(p.id, 'main', 10).length, 1, 'the same head writes no second row');
 
-  // Two minions with open PRs: one's checks run, the other's passed and waits for a go.
+  // Two minions with open PRs: one's checks run, the other's passed and only waits for a go, which is no release row
+  // (Cara, 2026-11-28: "I think things waiting for "ship it" shouldnt show up in releases").
   const a = store.createTicket({ project_id: p.id, title: 'Fog of war', permission_mode: 'default', created_by: 'Josh' });
   const b = store.createTicket({ project_id: p.id, title: 'Torches', permission_mode: 'default', created_by: 'Josh' });
   store.setTicketDir(a.id, root, 'ticket/1-fog');
   store.setTicketDir(b.id, root, 'ticket/2-torches');
   const pr = (number: number, status: 'pending' | 'passed'): PrSnapshot => ({ number, url: '', state: 'OPEN', headSha: 'x', closedAt: null, closedBy: null, checks: [{ name: 'test', status, url: null }], remarks: [] });
-  prs.set(a.id, pr(11, 'pending'));
   prs.set(b.id, pr(12, 'passed'));
+  [v] = reader.read();
+  assert.equal(v.next, null, 'a PR only waiting for its go leaves main as it was');
+  prs.set(a.id, pr(11, 'pending'));
   ci.set(a.id, { since: now - 60_000, usual: 300, text: 'test step 3 of 8' });
   [v] = reader.read();
   assert.deepEqual(
     v.next?.changes.map((c) => [c.title, c.stage]),
-    [
-      ['Torches', 'merge'],
-      ['Fog of war', 'checks'],
-    ],
-    'the one furthest along leads',
+    [['Fog of war', 'checks']],
+    'the one at its go is left out',
   );
-  assert.deepEqual([v.next?.stage, v.next?.waitingOn, v.next?.eta, v.next?.number], ['merge', 'PR #12 waits for a go to ship', null, 2]);
+  assert.deepEqual([v.next?.stage, v.next?.text, v.next?.number], ['checks', 'test step 3 of 8', 2]);
   assert.deepEqual(
     v.next?.stages.map((s) => [s.name, s.usual]),
     [
-      ['checks', null],
+      ['checks', 300],
       ['merge', null],
       ['live', 0],
     ],
@@ -1186,6 +1187,8 @@ test('a scheme with a contraption and an APK shows its open PRs on its contrapti
   };
   const stale = minion(mandate.id, 'Stale Today page', pr(85, 'pending'));
   const widget = minion(mandate.id, 'Widget alert', pr(84, 'passed'));
+  store.setSetting(shipPrepKey(widget), { by: 'Cara', at: now - 5000, note: null });
+  minion(mandate.id, 'Only at its go', pr(86, 'passed'));
   minion(mandate.id, 'A draft', pr(83, 'pending', true));
   minion(delve.id, 'Torches', pr(12, 'pending'));
   minion(citadel.id, 'Citadel fix', pr(9, 'pending'));
@@ -1212,9 +1215,9 @@ test('a scheme with a contraption and an APK shows its open PRs on its contrapti
       ['Widget alert', 'merge'],
       ['Stale Today page', 'checks'],
     ],
-    'its open PRs, the furthest along first, no draft',
+    'its open PRs, the furthest along first; no draft, and none only waiting for its go',
   );
-  assert.deepEqual([app.next?.stage, app.next?.waitingOn, app.next?.number, app.next?.eta], ['merge', 'PR #84 waits for a go to ship', 4, null]);
+  assert.deepEqual([app.next?.stage, app.next?.text, app.next?.number, app.next?.eta], ['merge', '#2 is preparing the ship', 4, null]);
   assert.deepEqual(
     app.next?.stages.map((s) => s.name),
     ['checks', 'merge', 'call', 'build', 'drain', 'restart', 'live'],
@@ -2444,6 +2447,7 @@ test("a PR and a minion's ship at once are one Ship step, whichever reader adds 
   assert.deepEqual(ships(a), ['merge']);
   // A ship's stage is there, then a PR arrives.
   const prs = new Map<number, PrSnapshot>([[y.id, { number: 7, url: '', state: 'OPEN', draft: false, headSha: 'x', closedAt: null, closedBy: null, checks: [{ name: 'test', status: 'passed', url: null }], remarks: [] }]]);
+  store.setSetting(shipPrepKey(y.id), { by: 'Cara', at: 900, note: null }); // its go given: a PR only waiting for one isn't listed
   const b = view(['land', 'call', 'build', 'live'], 999);
   new PrsInFlight({ store, pr: (id) => prs.get(id) ?? null, now: () => 1000 }).attach([b] as never);
   assert.equal(b.next!.changes.length, 2, 'the PR is listed');

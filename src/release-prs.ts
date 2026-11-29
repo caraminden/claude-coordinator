@@ -1,13 +1,13 @@
-// A scheme's open PRs on their way to main (#655), as release changes: their checks, then the go to ship. Split from
+// A scheme's open PRs on their way to main (#655), as release changes: their checks, then a go given (one only waiting for its go is left out). Split from
 // src/release-readers.ts (#2339), which reads every other kind of target.
 import { chatHref } from './card-links.ts';
 import type { Store, Ticket } from './db.ts';
 import { verdict, type PrSnapshot } from './github.ts';
 import { MAIN_TRACK, nextOf, TRACKS } from './release-readers.ts';
 import { CITADEL_TARGET, type Change, type Progress, type TargetView } from './releases.ts';
-import { ciHold, ciPage, goWait, preparing, shipPrepKey, waiting, type ShipPrep } from './waits-on.ts';
+import { ciHold, ciPage, preparing, shipPrepKey, waiting, type ShipPrep } from './waits-on.ts';
 
-/** The stages a change goes through before it is on main: an open PR's checks, then a person's go to land (the stage key stays merge; the page says Land). */
+/** The stages a change goes through before it is on main: an open PR's checks, then its ship once a person's go is given (the stage key stays merge; the page says Ship). */
 const PR_STAGES = ['checks', 'merge'];
 
 export interface PrDeps {
@@ -35,13 +35,21 @@ export class PrsInFlight {
   private since(id: number, stage: string, now: number): number {
     const key = `${id}:${stage}`;
     // A PR back at its checks (a new push) starts them again.
-    for (const s of ['checks', 'failed', 'merge']) if (s !== stage) this.seen.delete(`${id}:${s}`);
+    for (const s of ['checks', 'failed']) if (s !== stage) this.seen.delete(`${id}:${s}`);
     if (!this.seen.has(key)) this.seen.set(key, now);
     return this.seen.get(key)!;
   }
 
-  /** Where one open PR is: its checks running or failed, or waiting for a go to land. */
-  private progress(x: Ticket, pr: PrSnapshot, now: number): Progress {
+  private forget(id: number) {
+    for (const s of ['checks', 'failed']) this.seen.delete(`${id}:${s}`);
+  }
+
+  /**
+   * Where one open PR is: its checks running or failed, or its go given. One that only waits for a person's go is no
+   * release row (Cara, 2026-11-28: "I think things waiting for "ship it" shouldnt show up in releases"): null, and its go
+   * is asked on its Ship It card and in Needs you.
+   */
+  private progress(x: Ticket, pr: PrSnapshot, now: number): Progress | null {
     const id = x.id;
     const v = verdict(pr.checks);
     const minion = x.number != null ? `#${x.number}` : 'Its minion';
@@ -61,9 +69,8 @@ export class PrsInFlight {
       const since = this.since(id, 'failed', now);
       return { stage: 'checks', since, usual: null, ...waiting({ on: 'minion', who: minion, since, chip: `${minion} is fixing its checks`, why: text, next: `Nothing to do: ${minion} fixes them and pushes again`, page: ciPage(x.project_id) }), text };
     }
-    const text = `PR #${pr.number} waits for a go to ship`;
-    const since = this.since(id, 'merge', now);
-    return { stage: 'merge', since, usual: null, ...waiting(goWait(this.d.store, x, `PR #${pr.number}`, text, since)), text };
+    this.forget(id);
+    return null;
   }
 
   /** A scheme's open PRs (not drafts) of minions still open, the furthest along first. */
@@ -73,10 +80,11 @@ export class PrsInFlight {
     for (const x of this.d.store.listTickets(projectId)) {
       const pr = x.kind === 'ticket' && x.status !== 'closed' && x.branch ? this.d.pr(x.id) : null;
       if (pr?.state !== 'OPEN' || pr.draft) {
-        for (const s of ['checks', 'failed', 'merge']) this.seen.delete(`${x.id}:${s}`);
+        this.forget(x.id);
         continue;
       }
-      changes.push({ ticketId: x.id, number: x.number, title: x.title, ...this.progress(x, pr, now) });
+      const at = this.progress(x, pr, now);
+      if (at) changes.push({ ticketId: x.id, number: x.number, title: x.title, ...at });
     }
     return changes.sort((a, b) => MAIN_TRACK.indexOf(b.stage) - MAIN_TRACK.indexOf(a.stage) || a.since - b.since);
   }

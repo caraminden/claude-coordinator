@@ -4,6 +4,9 @@
 // second run of the same job on the same commit is a duplicate (the Windows duplicate itself is #2334's). Citadel's words
 // only: GitHub says nothing of why.
 
+import { type CiView, poolMachineName } from './ci-view.ts';
+import { asleepWait } from './waits-on.ts';
+
 export type WhyKind = 'after-ship' | 'pr' | 'duplicate' | 'scheduled' | 'by-hand' | 'branch';
 
 export interface CiWhy {
@@ -67,11 +70,18 @@ export function whyCounts(whys: readonly { kind: WhyKind }[]): string {
     .join(' · ');
 }
 
-/** The running jobs with their why; the page's counts line is `whyCounts` of the same list. */
-export function runningWithWhy<J extends WhyJob>(jobs: readonly J[], main: string, state: MinionState): (J & { why: CiWhy })[] {
-  const whys = whyOfRunning(jobs, main, state);
-  return jobs.map((j, i) => ({ ...j, why: whys[i] }));
+/**
+ * A view's running jobs with who they are for, the machine of a runner-pool one and why they run, and the counts line for
+ * the section's summary: "4 after-ship checks · 1 duplicate".
+ */
+export function runningWhy<W>(view: Pick<CiView, 'branch' | 'running'>, who: (j: NonNullable<CiView['running']>[number]) => W, store: Parameters<typeof minionState>[0] & { getMachine(id: number): { name: string } | undefined }, projectId: number) {
+  const jobs = (view.running ?? []).map((j) => ({ ...j, who: who(j), machine: poolMachineName(j.runner, (m) => store.getMachine(m)?.name) }));
+  const whys = whyOfRunning(jobs, view.branch, minionState(store, projectId));
+  return { running: jobs.map((j, i) => ({ ...j, why: whys[i] })), whySummary: whyCounts(whys) };
 }
+
+/** The runners with the asleep ones marked, each with its on-purpose wait (#2340), since it went offline. */
+export const sleepers = <R extends { name: string; offlineSince: number | null }>(runners: R[], asleep: Set<string>, at: number) => runners.map((r) => (asleep.has(r.name) ? { ...r, asleep: true as const, waitsOn: asleepWait(r.offlineSince ?? at) } : r));
 
 /** A scheme's minions' state for the page: whether the minion a commit is for has closed (read now, so it is never stale). */
 export const minionState =

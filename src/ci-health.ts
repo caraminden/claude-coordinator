@@ -138,8 +138,7 @@ export {
   CI_SENDER,
   itemKey,
 } from './ci-problems.ts';
-import { asleepWait } from './waits-on.ts';
-import { minionState, runningWithWhy, whyCounts } from './ci-why.ts';
+import { runningWhy, sleepers } from './ci-why.ts';
 import { branchTips, type CiView, fallbackStreak, fallbacksOf, type GhBody, type GhNote, type Job, movedRuns, pendingRuns, poolMachineName, type Run, type Runner, runKind, runMinion, runningNow, type ShipTime, shipTimes, viewRun } from './ci-view.ts';
 import type { RetroLine } from './land-reds.ts';
 export { type CiView, type Job, type Run, type Runner, runKind, runMinion, runningNow, type ViewRun } from './ci-view.ts';
@@ -748,19 +747,14 @@ export class CiHealth {
             slept.filter((x) => x.repo === view.slug.toLowerCase()),
           )
         : new Set<string>();
-      const running = runningWithWhy(
-        (view.running ?? []).map((j) => ({ ...j, who: who(j), machine: poolMachineName(j.runner, (m) => this.store.getMachine(m)?.name) })),
-        view.branch,
-        minionState(this.store, p.id),
-      );
+      const { running, whySummary } = runningWhy(view, who, this.store, p.id);
       const shown = {
         ...view,
-        runners: view.runners && view.runners.map((r) => (asleep.has(r.name) ? { ...r, asleep: true as const, waitsOn: asleepWait(r.offlineSince ?? view.at) } : r)),
+        runners: view.runners && sleepers(view.runners, asleep, view.at),
         waiting: view.waiting.map((j) => ({ ...j, who: who(j) })),
         // A runner-pool runner (#2330) says which machine it is on.
         running,
-        // The counts of why the jobs run, for the section's summary: "4 after-ship checks · 1 duplicate".
-        whySummary: whyCounts(running.map((j) => j.why)),
+        whySummary,
         pending: (view.pending ?? []).map((r) => ({ ...r, who: who({ minion: r.minion, branch: r.branch, event: r.event }) })),
         workflows: view.workflows.map((w) => ({ ...w, quiet: quiet.has(w.file) && !watch.has(w.file), verdict: w.verdict && { ...w.verdict, who: who(w.verdict) } })),
         runs: view.runs.map((r) => ({ ...r, who: who(r) })),

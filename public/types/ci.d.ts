@@ -149,7 +149,6 @@ export interface HostHold {
   busy: string | null;
   running: { kind: HoldKind | 'ship'; what: string; url: string | null; ticket: number | null }[];
   held: HostHeldRun[];
-  cap: string | null;
 }
 
 /** src/reaper.ts byMinion (MinionProcs). */

@@ -44,7 +44,6 @@ import type { Secrets } from './secrets.ts';
 import type { RepoAccess } from './repo-access.ts';
 import type { CiLoad } from './ci-load.ts';
 import type { CiHealth } from './ci-health.ts';
-import type { RunnerCap } from './runner-cap.ts';
 import type { RunnerJobs, RunnerTokens } from './ci-runner.ts';
 import type { RunnerSlots } from './runner-slots.ts';
 import type { ChunkedUploads } from './chunked-uploads.ts';
@@ -439,7 +438,6 @@ export interface App {
   ciTests?: (repo: string, runId: number, c: TestCounts) => void;
   /** Optional work kept off the CI desktop while ships go first (src/ci-hold.ts, #1902); absent in tests that don't need it. */
   ciHold?: Pick<CiHold, 'ask' | 'state'>;
-  runnerCap?: Pick<RunnerCap, 'text'>;
   /** Heavy jobs off the server waiting for room on a PC (src/heavy-place.ts, #2120); absent in tests that don't need it. */
   heavy?: Pick<HeavyPlacer, 'doneRun' | 'agentAsk' | 'agentDone' | 'holds' | 'room'>;
   /** The runner pool's line (src/runner-pool.ts, Build 11 P1: watching only); absent in tests that don't need it. */

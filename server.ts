@@ -150,7 +150,6 @@ import { sweepAppCopies } from './src/app-copy.ts';
 import { loadDecisions, memoryLogins } from './src/decisions-load.ts';
 import { GithubLink, schemeGithub } from './src/github-link.ts';
 import { RepoAccess } from './src/repo-access.ts';
-import { RunnerCap, runnersBeside } from './src/runner-cap.ts';
 import { RunnerPark } from './src/runner-park.ts';
 import { lendsCi, RunnerJobs, RunnerTokens, runnerLabel, runnerManifests } from './src/ci-runner.ts';
 import { RunnerSlots } from './src/runner-slots.ts';
@@ -2763,47 +2762,10 @@ if (!BOOT_CHECK && !PREVIEW) {
 }
 // After the first read of the long jobs: before it, a held one would look free to start again in the day.
 if (!BOOT_CHECK && !PREVIEW) void longJobs.refresh().then(() => ciHold.start());
-// One Peek build while Citadel ships (#1902; Josh, 2026-11-25, "Yes, use labels"). His pick is for Peek alone.
-const CAPPED_REPO = 'caraminden/peek-auras';
-const runnerCap = new RunnerCap({
-  // A scheme whose old runners are parked (P6) is left alone: putting its label back would un-park one.
-  project: () => {
-    const p = schemeOf(CAPPED_REPO);
-    return p && !runnerPark.holds(p.id) ? p : null;
-  },
-  label: (p) => runnerLabel(p.name),
-  why: () => ciHold.shipNow(),
-  here: () => runnersBeside(ciLoad.runnersByPc(), liveSlug, CAPPED_REPO),
-  tokens: runnerTokens,
-  store,
-  report: (p, text) => tellHeld(repoSlug(p.repo_url)!, text),
-});
-// Main's run past its 4 hours has Citadel's runners to itself (Josh, 2026-11-25, "After 4 h, ships wait"): the label ships ask for
-// stays only on a runner main's run can take (the side label), so the next ship waits in GitHub's queue, as land.sh allows for 15 minutes.
-const mainCap = new RunnerCap({
-  project: () => {
-    const p = ownScheme();
-    return p && !runnerPark.holds(p.id) ? p : null;
-  },
-  label: (p) => runnerLabel(p.name),
-  why: () => ciHold.mainAlone(),
-  here: () => (liveSlug ? runnersBeside(ciLoad.runnersByPc(), liveSlug, liveSlug) : null),
-  keepOn: (x) => {
-    const p = ownScheme();
-    return !!p && x.labels.includes(`${runnerLabel(p.name)}-side`);
-  },
-  key: 'runner-cap-main',
-  capMs: 3600_000, // tests.yml stops main's run at 45 minutes
-  tokens: runnerTokens,
-  store,
-  report: (p, text) => tellHeld(repoSlug(p.repo_url)!, text),
-});
 runnerTokens.hostsOf = (m) => (['windows', 'linux'] as const).flatMap((os) => machines.runnerHost(m.id, os) ?? []);
 // A parked runner (P6) lost its scheme's label, and remove-runner may still take it off once its move is kept.
-runnerTokens.owed = (id, label) => runnerCap.owes(id, label) || mainCap.owes(id, label) || runnerPark.owes(id, label);
+runnerTokens.owed = (id, label) => runnerPark.owes(id, label);
 if (!BOOT_CHECK && !PREVIEW) {
-  runnerCap.start();
-  mainCap.start();
   runnerPark.start();
 }
 // A job that ran in the server because systemd-run failed (#519): the first of each cause each day is a Mandate
@@ -3137,7 +3099,6 @@ const app: App = {
   workFlow,
   ciTests: (repo, run, c) => ciRuns.testCounts(repo, run, c),
   ciHold,
-  runnerCap,
   heavy: heavyPlacer,
   pool: runnerPool,
   meter: pcMeter,

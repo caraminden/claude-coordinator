@@ -172,7 +172,7 @@ const RUNS = { ship: 'ship', main: 'main', check: 'own check', early: 'early tes
 /** @param {HostLoad} l */
 function holdRow(l) {
   if (!l.hold) return '';
-  const { off, why, busy, running = [], cap } = l.hold;
+  const { off, why, busy, running = [] } = l.hold;
   const handed = (l.long ?? []).filter(handedOver).map((j) => ({ ...j, why: why ?? busy ?? (j.quiet ? 'starts within a minute' : 'starts at 2am') }));
   /** @type {HoldItem[]} */
   const runs = [...l.hold.held, ...handed].sort((a, b) => a.since - b.since);
@@ -181,7 +181,7 @@ function holdRow(l) {
   const note = off ? 'nothing is held: jobs run side by side' : runs.length ? `longest ${held(runs[0], l.now)}` : (why ?? busy ?? 'optional jobs start at once');
   const [row] = settingsRow(
     { key: 'host-hold', icon: 'lock', hue: runs.length || off ? 'waiting' : 'done', title: 'One job at a time', summary: [chip, note] },
-    runs.length || running.length || cap
+    runs.length || running.length
       ? h(
           'div',
           { class: 'hue-rows' },
@@ -196,7 +196,6 @@ function holdRow(l) {
               r.url ? [' · ', h('a', { href: r.url, target: '_blank', rel: 'noopener' }, 'CI run')] : h('span', { class: 'muted' }, ' · no CI run yet'),
             ),
           ),
-          cap ? hueRow({ hue: 'waiting', meta: 'ships first' }, cap) : '',
         )
       : emptyCard('Nothing runs or waits', 'Citadel runs one heavy job at a time here: ships first, then the full run on main, then checks, then heavy jobs and test runs started by hand. One flake proof at a time may run beside ships.'),
     h(

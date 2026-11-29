@@ -18,6 +18,8 @@
 set -euo pipefail
 
 pool=${CITADEL_POOL:-/opt/citadel-pool}
+# Where add-runner.sh put the standing runners (its CITADEL_RUNNER_ROOT).
+standing_root=${CITADEL_RUNNER_ROOT:-/opt}
 copies=$pool/runner
 here=$(dirname "$(readlink -f "$0")")
 
@@ -157,6 +159,35 @@ if [[ $(cat "$marker" 2>/dev/null || true) != "$version" ]]; then
   echo "$version" > "$marker"
 fi
 install -m 0755 -o root -g root "$here/launch-slot.sh" "$pool/launch-slot.sh"
+
+# The scheme's own .env lines for its one-job runners (#2360), $pool/<repo>.env, which launch-slot.sh adds to each slot's:
+# made once, when it has none, from its standing runners' .env (the folders $user owns: add-runner.sh's, for this repo),
+# less the lines every runner's .env has. What is left was put there by hand: an engine's or an SDK's path. Read as $user,
+# never as root (a job can write there); kept root's, so a job can't change it. The first folder by name wins a key.
+scheme_env=$pool/$repo_name.env
+if [[ ! -e $scheme_env ]]; then
+  declare -A seen=()
+  seeded=()
+  for d in "$standing_root"/actions-runner-*/; do
+    d=${d%/}
+    [[ -d $d && ! -L $d && $(stat -c %U "$d") == "$user" ]] || continue
+    while IFS= read -r line; do
+      line=${line%$'\r'}
+      [[ $line =~ ^[[:space:]]*([A-Za-z_][A-Za-z0-9_]*)=(.*)$ ]] || continue
+      key=${BASH_REMATCH[1]}
+      case $key in DOTNET_CLI_TELEMETRY_OPTOUT | DOTNET_NOLOGO | HOME | PATH) continue ;; esac
+      [[ -v seen[$key] ]] && continue
+      seen[$key]=1
+      seeded+=("$line")
+    done < <(runuser -u "$user" -- cat "$d/.env" 2> /dev/null || true)
+  done
+  if ((${#seeded[@]})); then
+    { echo "# $repo_name's own lines for its one-job runners' .env (#2360), from its standing runners' on $(date +%F). A name here replaces the slot's own."; printf '%s\n' "${seeded[@]}"; } > "$scheme_env.part"
+    chmod 0644 "$scheme_env.part"
+    mv -T "$scheme_env.part" "$scheme_env"
+    echo "made $scheme_env from $repo_name's standing runners' .env: ${!seen[*]}"
+  fi
+fi
 
 systemctl reset-failed "$unit" 2>/dev/null || true
 systemd-run --quiet --collect --unit "$unit" --uid "$user" --gid "$user" --working-directory "$dir" \

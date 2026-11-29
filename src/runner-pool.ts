@@ -502,6 +502,11 @@ export function freeSlot(busy: ReadonlySet<number>): number | null {
   return null;
 }
 
+/** A runner agent's answer that it is busy (another job, or draining its slots to update): public/runner-agent.mjs JobRunner.handle's words. */
+export function agentBusy(why: string): boolean {
+  return /^runner agent: .*; try again when it ends$/.test(why.trim());
+}
+
 /**
  * The pool. Each ShipWatch look (`pass`) keeps the books of the jobs seen, puts the waiting ones in line and places them.
  * A pool scheme's placed job gets a one-job runner started on its machine, in the lowest free slot of that scheme there; a
@@ -838,8 +843,9 @@ export class RunnerPool {
     const key = `${job.repo}#${job.id}`;
     const fail = (why: string, refusal = true) => {
       this.started.delete(name);
-      // An agent that couldn't be reached is offline's business, not a refusal to start.
-      if (refusal) this.refused.set(machine, { n: (this.refused.get(machine)?.n ?? 0) + 1, why: why.slice(0, 200) });
+      // An agent that couldn't be reached is offline's business, not a refusal to start. Nor is one busy with another job
+      // or draining its slots for an update (its answer ends "try again when it ends"): it starts the next one after.
+      if (refusal && !agentBusy(why)) this.refused.set(machine, { n: (this.refused.get(machine)?.n ?? 0) + 1, why: why.slice(0, 200) });
       this.failed.set(key, { until: this.d.now() + POOL.startAgainMs, why: `its runner didn't start (${why.slice(0, 200)}); trying again shortly` });
       this.d.log(`Runner pool: couldn't start ${name} for ${job.repo} "${job.name}" (job ${job.id}): ${why}`);
     };

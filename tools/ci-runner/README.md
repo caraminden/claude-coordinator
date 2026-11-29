@@ -208,7 +208,8 @@ Delve's runner.
 
 **Scheme-specific tools** (an engine binary, an SDK) go in the runner's `.env` by hand, as a path
 NETWORK SERVICE can read (Delve copies its Godot console exe for this). Then restart only that
-runner's service.
+runner's service. On the runner pool they live in the machine's `<pool>\<repo>.env` instead
+([one-job runners](#one-job-runners-in-slot-folders-runner-pool-p2-2269), "A scheme's own tools").
 
 **What has been tested.** Every script here passes the Windows CI kit's `.ps1` lint
 (`kit/skills/scheme-setup/templates/windows-ci/lint-ps1.ps1`: parse, type names and static
@@ -636,6 +637,18 @@ left as they are.
   2 minutes is stopped and its `.runner`, `.credentials` and `.credentials_rsaparams` wiped. A stop goes by the slot
   folder's repo name (`-Op Stop -Repo <name> -Slot <n>`, `stop <name> <n>`), so it asks Citadel nothing and still
   works after the scheme stopped borrowing the machine. The launcher wipes the files again before every start.
+- **A scheme's own tools** (#2360): an engine's or an SDK's path (Delve's `GODOT`) goes in `C:\citadel-pool\<repo>.env`
+  (Linux: `/opt/citadel-pool/<repo>.env`), one `NAME=value` a line, `#` for a comment. It stays on the machine; Citadel
+  never sees it. The launcher writes the slot's own `.env` lines, then this file's, a name it repeats replacing the
+  slot's own (on Windows, as Windows reads names, case aside). A start makes the file once, when it has none, from the
+  scheme's standing runners' `.env` on that machine (`C:\actions-runner-*` whose `.runner` names the repo; on Linux
+  the folders the scheme's user owns), less the lines every runner's `.env` has, and prints the names it took. It never
+  writes over it: edit it by hand, as an administrator (root), and the next start uses it. Only SYSTEM, Administrators
+  (root) can change it, and every account the scheme's runners run as can read it: keep secrets out.
+- **One start at a time per agent** (#2360). An agent runs one job at a time and refuses a second ("busy with start for
+  scheme 3, slot 5; try again when it ends"), so Citadel sends an agent's next start once the last one answered
+  (`src/runner-slots.ts`). A busy or draining answer still reaching the pool is not counted as a refusal: only other
+  refusals, 3 in a row, raise "can't start runners".
 - **Leftovers.** GitHub keeps a one-job runner that never ran a job. Every report names its runner
   (`pool-m<machine>-<w|l><slot>-<j<job>|tag>`, checked against the reporting machine and slot). After an end or a stop,
   or a start the agent refused, Citadel removes that one runner, never the slot's next one. It tries up to 3 times, a

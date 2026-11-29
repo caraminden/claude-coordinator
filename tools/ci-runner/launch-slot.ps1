@@ -2,7 +2,7 @@
 # that runs this as NETWORK SERVICE, from C:\citadel-pool\launch-slot.ps1, which that account can read but not change:
 #   powershell.exe -File launch-slot.ps1 -Slot <slot folder> -Once <one-time id> -CitadelUrl <machines url>
 # It readies the slot (wipes the last runner's registration files, links bin and externals to the machine's one runner
-# copy, copies the copy's own root files, writes .env with the slot's tool homes), then swaps the one-time id for the
+# copy, copies the copy's own root files, writes .env with the slot's tool homes and its scheme's own lines), then swaps the one-time id for the
 # runner's just-in-time config at Citadel and starts the runner with it in ACTIONS_RUNNER_INPUT_JITCONFIG, never on a
 # command line or in a file (the runner reads the variable and clears it from its own environment). The runner writes
 # its own .runner and .credentials into the slot for the job's length (spec section 3.4) and ends after one job.
@@ -19,6 +19,19 @@ Set-StrictMode -Version 3
 $ProgressPreference = 'SilentlyContinue'
 $log = Join-Path $Slot 'slot.log'
 function Log([string]$Text) { Add-Content -LiteralPath $log -Value "$(Get-Date -Format o) $Text" }
+# The slot's .env: its own lines, then its scheme's (#2360) from <pool>\<repo>.env, which this machine keeps (an engine's or
+# an SDK's path; runner-slot.ps1 seeds it from the scheme's standing runners). A key there replaces the slot's own of that
+# name, as Windows reads names (case aside); a line that isn't KEY=VALUE (a # comment) is skipped.
+function Merge-SlotEnv([string[]]$Own, [string]$File) {
+  $vars = [ordered]@{}
+  foreach ($l in $Own) { $i = $l.IndexOf('='); $vars[$l.Substring(0, $i)] = $l.Substring($i + 1) }
+  if ($File -and (Test-Path -LiteralPath $File -PathType Leaf)) {
+    foreach ($l in @(Get-Content -LiteralPath $File)) {
+      if ($l -match '^\s*([A-Za-z_][A-Za-z0-9_]*)=(.*)$') { $vars[$Matches[1]] = $Matches[2] }
+    }
+  }
+  foreach ($k in $vars.Keys) { "$k=$($vars[$k])" }
+}
 if (Test-Path -LiteralPath $log) { Move-Item -LiteralPath $log -Destination (Join-Path $Slot 'slot.prev.log') -Force }
 Log "launcher once $($Once.Substring(0, [Math]::Min(8, $Once.Length))): $env:USERDOMAIN\$env:USERNAME, pid $PID"
 try {
@@ -46,7 +59,7 @@ try {
   # Telemetry off, Git's bash first, and tool homes of the slot's own (add-runner.ps1's, #370), so jobs at once in two
   # slots never share a mise or a cargo.
   $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
-  @(
+  $own = @(
     'DOTNET_CLI_TELEMETRY_OPTOUT=1'
     'POWERSHELL_TELEMETRY_OPTOUT=1'
     'DOTNET_NOLOGO=1'
@@ -56,7 +69,11 @@ try {
     "MISE_STATE_DIR=$Slot\tools\mise\state"
     "RUSTUP_HOME=$Slot\tools\rustup"
     "CARGO_HOME=$Slot\tools\cargo"
-  ) | Set-Content -LiteralPath (Join-Path $Slot '.env') -Encoding ASCII
+  )
+  $schemeEnv = Join-Path $pool "$(Split-Path -Leaf (Split-Path -Parent $Slot)).env"
+  $lines = @(Merge-SlotEnv $own $schemeEnv)
+  $lines | Set-Content -LiteralPath (Join-Path $Slot '.env') -Encoding ASCII
+  if (Test-Path -LiteralPath $schemeEnv -PathType Leaf) { Log "the slot's .env takes $schemeEnv's lines" }
 
   # The config, once: Citadel hands it to whoever holds the id first, then forgets it.
   $uri = $CitadelUrl.TrimEnd('/') + '/api/machines/runner-jit'

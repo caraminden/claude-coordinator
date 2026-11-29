@@ -160,13 +160,38 @@ function slots() {
     },
   };
   const relay = {
-    runnerJob: async (_id: number, job: RunnerJob) => {
+    runnerJob: async (id: number, job: RunnerJob, os?: string) => {
       sent.push(job);
+      const key = `${id}:${os}`;
+      w.busy.set(key, (w.busy.get(key) ?? 0) + 1);
+      w.most = Math.max(w.most, w.busy.get(key)!);
+      try {
+        await w.gate(job);
+      } finally {
+        w.busy.set(key, w.busy.get(key)! - 1);
+      }
       return { ok: w.agentOk, output: w.agentOk ? 'started' : 'refused' };
     },
   };
   const rs = new RunnerSlots(store, tokens, relay, 0);
-  const w = { store, project, machine, listed, removed, sent, rs, lists: 0, listFails: 0, agentOk: true, afterList: () => {} };
+  const w = {
+    store,
+    project,
+    machine,
+    listed,
+    removed,
+    sent,
+    rs,
+    lists: 0,
+    listFails: 0,
+    agentOk: true,
+    afterList: () => {},
+    /** Each agent's (machine and OS) jobs at once, and the most any agent had. */
+    busy: new Map<string, number>(),
+    most: 0,
+    /** Holds an agent's answer until it resolves. */
+    gate: async (_job: RunnerJob): Promise<void> => {},
+  };
   return w;
 }
 
@@ -211,6 +236,37 @@ test("a desktop job never starts in a person's own session: on a PC that isn't a
   await assert.rejects(w.rs.start(w.project, w.machine, { os: 'windows', slot: 1, labels: ['self-hosted', 'peek-auras-desktop'], job: 7 }), { status: 409, message: /test-box VM/ });
   assert.deepEqual(w.listed, [], 'GitHub minted nothing');
   assert.deepEqual(w.sent, []);
+});
+
+test("starts on one agent go one at a time, each after the one before it answered, a failed one too; another agent's don't wait (#2360)", async () => {
+  const w = slots();
+  const open: (() => void)[] = [];
+  w.gate = (job) => (job.op === 'start' && job.slot === 9 ? Promise.resolve() : new Promise<void>((r) => open.push(r)));
+  const start = (os: 'windows' | 'linux', slot: number) => w.rs.start(w.project, w.machine, { os, slot, labels: ['x'] });
+  // The agent turned three starts at once into two "busy with start" refusals (Peek Auras, 2026-11-28).
+  const a = start('windows', 1);
+  const b = start('windows', 2);
+  const c = start('windows', 3);
+  // Linux is the WSL agent: an agent of its own.
+  const other = start('linux', 9);
+  assert.equal((await other).ok, true, "the Linux agent's start didn't wait on Windows'");
+  await until('the first start reaches the agent', () => open.length === 1);
+  assert.deepEqual(w.sent.map((j) => j.op === 'start' && j.slot).sort(), [1, 9], 'slots 2 and 3 wait for 1');
+  w.agentOk = false;
+  open[0]();
+  assert.equal((await a).ok, false);
+  await until('the second goes once the first answered', () => open.length === 2);
+  w.agentOk = true;
+  open[1]();
+  assert.equal((await b).ok, true);
+  await until('then the third', () => open.length === 3);
+  open[2]();
+  assert.equal((await c).ok, true);
+  assert.equal(w.most, 1, 'never two jobs on one agent at once');
+  assert.deepEqual(
+    w.sent.slice(2).map((j) => j.op === 'start' && j.slot),
+    [2, 3],
+  );
 });
 
 test('a start the agent refuses drops its id and takes off the runner it minted, and only that one', async () => {

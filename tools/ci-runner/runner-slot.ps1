@@ -24,6 +24,9 @@
   folder, C:\citadel-pool\<repo>\desktop-<n>, never the service slot-<n>: git refuses a checkout in a folder another
   account made ("dubious ownership"; Peek's desktop.yml, 2026-11-28), so the two kinds of job keep apart warm builds.
 
+  A scheme's own .env lines (an engine's or an SDK's path, #2360) live in C:\citadel-pool\<repo>.env, kept on this PC:
+  Start makes it once, from the scheme's standing runners' .env, when it has none; the launcher adds it to each slot's.
+
   SYSTEM never writes inside a slot folder, which a job can write: the launcher, running as NETWORK SERVICE (or the
   signed-in person), links the slot to the runner copy and wipes the last runner's files itself. Stop's deletes remove
   links, never what they name. It never touches the standing runners (C:\actions-runner-*), never restarts the PC.
@@ -45,8 +48,9 @@ param(
   # Start only: run the slot's runner in the signed-in person's session (a `<scheme>-desktop` job).
   [switch]$Session,
   [string]$MachineToken = $env:CC_MACHINE_TOKEN,
-  # Tests and the P2 proof only; the agent never passes it.
-  [string]$Pool = 'C:\citadel-pool'
+  # Tests and the P2 proof only; the agent never passes them.
+  [string]$Pool = 'C:\citadel-pool',
+  [string]$StandingRoot = 'C:\'
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 3
@@ -76,6 +80,38 @@ function Get-SlotFolder($Task, [int]$N) {
   $wd = if ($Task -and @($Task.Actions).Count) { [string]@($Task.Actions)[0].WorkingDirectory } else { '' }
   if ($wd -match '[\\/]((?:slot|desktop)-\d+)$') { return $Matches[1] }
   if ($Task -and $Task.Principal.LogonType -eq 'Interactive') { "desktop-$N" } else { "slot-$N" }
+}
+
+# A scheme's own .env lines for its one-job runners (#2360), <pool>\<repo>.env, which launch-slot.ps1 adds to each slot's:
+# its standing runners' .env lines (C:\actions-runner-*, whose .runner names the repo), less those every runner's .env
+# has, which the launcher writes for the slot itself. What is left was put there by hand: an engine's or an SDK's path
+# (README, "Scheme-specific tools"). The first folder by name wins a key two of them set.
+function Get-StandingEnv([string]$RepoName, [string]$Root) {
+  $own = 'DOTNET_CLI_TELEMETRY_OPTOUT', 'POWERSHELL_TELEMETRY_OPTOUT', 'DOTNET_NOLOGO', 'PATH', 'MISE_DATA_DIR', 'MISE_CACHE_DIR', 'MISE_STATE_DIR', 'RUSTUP_HOME', 'CARGO_HOME'
+  $vars = [ordered]@{}
+  foreach ($d in @(Get-ChildItem -LiteralPath $Root -Directory -Filter 'actions-runner-*' -ErrorAction SilentlyContinue | Sort-Object Name)) {
+    $envFile = Join-Path $d.FullName '.env'
+    $runnerFile = Join-Path $d.FullName '.runner'
+    if (-not (Test-Path -LiteralPath $envFile -PathType Leaf) -or -not (Test-Path -LiteralPath $runnerFile -PathType Leaf)) { continue }
+    try { $url = [string](Get-Content -LiteralPath $runnerFile -Raw | ConvertFrom-Json).gitHubUrl } catch { continue }
+    if (($url.TrimEnd('/') -split '/')[-1] -ne $RepoName) { continue }
+    foreach ($l in @(Get-Content -LiteralPath $envFile)) {
+      if ($l -match '^\s*([A-Za-z_][A-Za-z0-9_]*)=(.*)$' -and $own -notcontains $Matches[1] -and -not $vars.Contains($Matches[1])) { $vars[$Matches[1]] = $Matches[2] }
+    }
+  }
+  foreach ($k in $vars.Keys) { "$k=$($vars[$k])" }
+}
+
+# The scheme's file, made once when it has none and its standing runners set something of their own: the pool's root is
+# SYSTEM's and Administrators', so a job can't change it, and NETWORK SERVICE (and a desktop slot's person) may read it.
+# An administrator edits it by hand after; this never writes over it. It prints the names it took, never their values.
+function Initialize-SchemeEnv([string]$RepoName) {
+  $file = Join-Path $Pool "$RepoName.env"
+  if (Test-Path -LiteralPath $file) { return }
+  $lines = @(Get-StandingEnv $RepoName $StandingRoot)
+  if (-not $lines.Count) { return }
+  @("# $RepoName's own lines for its one-job runners' .env (#2360), from its standing runners' on $(Get-Date -Format yyyy-MM-dd). A name here replaces the slot's own.") + $lines | Set-Content -LiteralPath $file -Encoding ASCII
+  Write-Host "made $file from $RepoName's standing runners' .env: $(@($lines | ForEach-Object { $_.Split('=')[0] }) -join ', ')"
 }
 
 function Get-SlotTask {
@@ -227,6 +263,7 @@ if ($Session) {
 }
 
 Lock-Pool
+Initialize-SchemeEnv $repo
 $repoDir = Split-Path -Parent $dir
 if (-not (Test-Path -LiteralPath $repoDir)) { New-Item -ItemType Directory -Path $repoDir | Out-Null }
 if (-not (Test-Path -LiteralPath $dir)) {

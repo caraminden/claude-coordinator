@@ -108,6 +108,11 @@ export class RunnerSlots {
   private tokens: Pick<RunnerTokens, 'jit' | 'listed' | 'removeById'>;
   private relay: Relay;
   private againMs: number;
+  /**
+   * Each runner agent's (machine and OS) last start (#2360): an agent runs one job at a time and turns a second away ("busy
+   * with start for scheme 3, slot 5"), so a start waits for the one before it on the same agent, then goes.
+   */
+  private lastOn = new Map<string, Promise<unknown>>();
 
   constructor(store: Store, tokens: Pick<RunnerTokens, 'jit' | 'listed' | 'removeById'>, relay: Relay, againMs = CLEAN_AGAIN_MS) {
     this.store = store;
@@ -133,6 +138,21 @@ export class RunnerSlots {
     // Only a test-box VM's session: on a person's own PC it would draw on the screen they are using (Cara, 2026-11-28).
     if (session && !isVm(machine)) throw new HttpError(409, `a desktop job runs only in a test-box VM's session, never on ${machine.name}'s own screen`);
     const name = poolName(machine.id, os, slot, job);
+    // shortcut: a start that waits here keeps the pool's `at` from when it was placed, so a line of starts on one agent
+    // longer than POOL.forgetMs (3 min, about a dozen) could have the pool forget one and start its job again; it stops idle.
+    const key = `${machine.id}:${os}`;
+    const go = () => this.send(project, machine, os, slot, labels, name, session);
+    const mine = (this.lastOn.get(key) ?? Promise.resolve()).then(go, go);
+    const settled = mine.catch(() => {});
+    this.lastOn.set(key, settled);
+    void settled.then(() => {
+      if (this.lastOn.get(key) === settled) this.lastOn.delete(key);
+    });
+    return mine;
+  }
+
+  /** The start itself: a config from GitHub, its one-time id to the agent, and the agent's answer. */
+  private async send(project: Project, machine: Machine, os: RunnerOs, slot: number, labels: string[], name: string, session: boolean): Promise<{ name: string; ok: boolean; output: string }> {
     const config = await this.tokens.jit(machine, project, name, labels);
     const once = this.once.put(config);
     const r = await this.relay.runnerJob(machine.id, { op: 'start', scheme: project.id, slot, once, name, ...(session ? { session: true } : {}) }, os, START_MS);

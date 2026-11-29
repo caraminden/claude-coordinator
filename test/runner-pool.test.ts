@@ -192,7 +192,7 @@ test('the books follow the job each runner really took: a same-repo swap books n
 
 import { ShipWatch, type PoolSight, type SeenJob } from '../src/ci-ships.ts';
 import type { PoolLook, PoolRow } from '../src/db/runner-pool.ts';
-import { RunnerPool, learnedSize, machineOfRunner, percentile, runnerCpuOf, type PoolPc, type RunnerCpu } from '../src/runner-pool.ts';
+import { agentBusy, RunnerPool, learnedSize, machineOfRunner, percentile, runnerCpuOf, type PoolPc, type RunnerCpu } from '../src/runner-pool.ts';
 import { Store } from '../src/db.ts';
 import { CiLoad } from '../src/ci-load.ts';
 import { readFileSync } from 'node:fs';
@@ -574,6 +574,20 @@ test('a machine that refuses its last 3 starts in a row stops counting as able, 
   await new Promise((r) => setImmediate(r)); // timing-ok: lets the start's answer settle
   assert.deepEqual(w.pool.able(TOC), ['cara-desktop']);
   assert.deepEqual(w.pool.refusals(TOC), []);
+});
+
+test("an agent busy with another start, or draining to update, isn't refusing: it never makes the machine unable (#2360)", async () => {
+  const w = poolWorld();
+  for (const busy of ['runner agent: busy with start for scheme 3, slot 5; try again when it ends', 'runner agent: draining slots to update the runner copy; try again when it ends', 'runner agent: busy with start for scheme 1, slot 2; try again when it ends']) {
+    w.pool.pass(w.sight([w.j(w.toc, 11)]));
+    w.answers.at(-1)!({ ok: false, output: `${busy}\n` });
+    await new Promise((r) => setImmediate(r)); // timing-ok: lets the start's answer settle
+    w.tick(POOL.startAgainMs);
+  }
+  assert.equal(w.starts.length, 3, 'each was tried again');
+  assert.deepEqual(w.pool.able(TOC), ['cara-desktop']);
+  assert.deepEqual(w.pool.refusals(TOC), []);
+  assert.equal(agentBusy('refused: this agent only adds, lists and removes runners (got op "start")'), false);
 });
 
 test("a standing scheme's jobs are only watched and take none of the pool's room; standing runners' running jobs do (Build 11 P3)", () => {

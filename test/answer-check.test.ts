@@ -427,6 +427,8 @@ test('exempt shapes: KEEP, a bare full stop, a hand_off_land or close_self last 
   }
   assert.deepEqual(answerCheck(t([...FIVE, 'mcp__coordinator__fresh_session'], 'Handed off to a fresh session.')), []);
   // Real misses.
+  assert.equal(answerCheck(t(FIVE, '')).length, 1, 'an empty final is still thin');
+  assert.equal(answerCheck(t(FIVE, ':')).length, 1);
   assert.equal(answerCheck(t(FIVE, 'Now the tests.')).length, 1);
   assert.equal(statusLineCheck(t(['Bash', 'Edit'], 'Shipped it.')).length, 1);
   assert.equal(statusLineCheck(t(['mcp__thread__hand_off_land', 'Bash'], 'Shipped it.')).length, 1, 'only the last call counts');

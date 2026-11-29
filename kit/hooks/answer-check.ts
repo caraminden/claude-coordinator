@@ -130,7 +130,7 @@ export function proposalLine(text: string): string | null {
 }
 
 /** A final text that is only KEEP or a full stop: a side turn's whole answer, with nothing to add a status line to. */
-const isBareReply = (text: string) => /^\W*(?:KEEP\W*)?$/i.test(text.trim());
+const isBareReply = (text: string) => /^(?:KEEP|\.)[.!\s]*$/i.test(text.trim());
 
 /** The checks a turn fails, as retro-log details (`thin last message · …`); empty when it passes. */
 export function answerCheck(turn: Turn): string[] {

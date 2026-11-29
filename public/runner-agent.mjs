@@ -688,17 +688,29 @@ export async function msvcHere(run = runCommand, env = process.env, exists = exi
   if (!exists(vswhere)) return false;
   const { code, output } = await run({ command: vswhere, args: ['-nologo', '-latest', '-products', '*', '-requires', 'Microsoft.VisualStudio.Component.VC.Tools.x86.x64', '-property', 'installationPath'] }, env, SAMPLE_LIMIT_MS);
   if (code !== 0) return null;
-  return output.trim() !== '' && sdkHere(join(programs, 'Windows Kits', '10', 'Lib'), exists, list);
+  if (output.trim() === '') return false;
+  // The SDK can live off its default folder (another drive, a standalone install): its installer records where.
+  const reg = await run({ command: 'reg', args: ['query', 'HKLM\\SOFTWARE\\Microsoft\\Windows Kits\\Installed Roots', '/v', 'KitsRoot10', '/reg:32'] }, env, SAMPLE_LIMIT_MS);
+  const root =
+    (reg.code === 0 &&
+      /KitsRoot10\s+REG_\w+\s+(.+)/
+        .exec(reg.output)?.[1]
+        .trim()
+        .replace(/[\\/]+$/, '')) ||
+    join(programs, 'Windows Kits', '10');
+  return sdkHere(join(root, 'Lib'), exists, list);
 }
 
-/** Whether a Windows 10/11 SDK under `lib` (Windows Kits\10\Lib) has the x64 libs a Rust link needs (#2390). */
+/** Whether (null: can't tell) a Windows 10/11 SDK under `lib` (Windows Kits\10\Lib) has the x64 libs a Rust link needs (#2390). */
 function sdkHere(lib, exists, list) {
   let versions;
   try {
     versions = list(lib);
-  } catch {
-    return false;
+  } catch (e) {
+    // No Kits folder means no SDK; any other error (a locked folder) gives no word, as a vswhere failure does.
+    return /** @type {{ code?: string }} */ (e).code === 'ENOENT' ? false : null;
   }
+  // x64 libs: Rust's x86_64-pc-windows-msvc target. An arm64-only PC would read as no MSVC, costing only where jobs go.
   return versions.some((v) => ['kernel32.lib', 'dbghelp.lib'].every((f) => exists(join(lib, v, 'um', 'x64', f))));
 }
 

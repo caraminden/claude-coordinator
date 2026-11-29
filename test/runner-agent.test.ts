@@ -407,13 +407,15 @@ test('a Windows agent says whether MSVC is there in its samples, looking again e
   assert.equal(await msvcHere(answer(0, 'C:\\BuildTools\r\n'), env, kits(sdk), versions), true);
   assert.equal(await msvcHere(answer(0, 'C:\\BuildTools\r\n'), env, kits([]), versions), false, 'link.exe but no Windows SDK: LNK1181 on dbghelp.lib');
   assert.equal(await msvcHere(answer(0, 'C:\\BuildTools\r\n'), env, kits([sdk[0]]), versions), false, 'an SDK half installed, without dbghelp.lib');
-  assert.equal(
-    await msvcHere(answer(0, 'C:\\BuildTools\r\n'), env, kits(sdk), () => {
-      throw new Error('ENOENT');
-    }),
-    false,
-    'no Windows Kits folder',
-  );
+  const fail = (code: string) => () => {
+    throw Object.assign(new Error(code), { code });
+  };
+  assert.equal(await msvcHere(answer(0, 'C:\\BuildTools\r\n'), env, kits(sdk), fail('ENOENT')), false, 'no Windows Kits folder');
+  assert.equal(await msvcHere(answer(0, 'C:\\BuildTools\r\n'), env, kits(sdk), fail('EACCES')), null, "a folder it can't read: no word");
+  const moved = async ({ command }: { command: string; args: string[] }) => (command === 'reg' ? { code: 0, output: '\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows Kits\\Installed Roots\r\n    KitsRoot10    REG_SZ    D:\\Kits\\10\\\r\n' } : { code: 0, output: 'C:\\BuildTools' });
+  const movedLib = (dir: string) => (dir.replaceAll('/', '\\') === 'D:\\Kits\\10\\Lib' ? ['10.0.26100.0'] : []);
+  const movedSdk = ['kernel32.lib', 'dbghelp.lib'].map((f) => `D:\\Kits\\10\\Lib\\10.0.26100.0\\um\\x64\\${f}`);
+  assert.equal(await msvcHere(moved, env, kits(movedSdk), movedLib), true, 'an SDK on another drive, found through its KitsRoot10');
   assert.ok(asked[0].includes('Microsoft.VisualStudio.Component.VC.Tools.x86.x64') && asked[0].includes('*'), "asks for the C++ tools in any product, Build Tools' too");
   assert.equal(await msvcHere(answer(0, '\r\n'), env, () => true), false, 'Visual Studio without its C++ tools');
   assert.equal(await msvcHere(answer(-1, 'could not start'), env, () => true), null, "vswhere didn't run: no word");

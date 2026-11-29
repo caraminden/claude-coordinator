@@ -322,6 +322,7 @@ a.button.attn-act.secondary { background: transparent; color: var(--ink); border
 .attn-move { --h: var(--running); display: grid; gap: 0.35rem; padding: 0.5rem 0.75rem; }
 .attn-move .attn-top { align-items: baseline; flex-wrap: nowrap; }
 .attn-move .attn-what { flex: 1; }
+.attn-move a.attn-what { color: inherit; text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); }
 .attn-time { margin-left: auto; font-size: 0.85em; font-weight: 650; color: var(--running); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .attn-bar { display: block; height: 0.3rem; border-radius: 99px; background: color-mix(in srgb, var(--running) 12%, var(--panel)); overflow: hidden; }
 .attn-bar > i { display: block; width: var(--pct, 2%); height: 100%; border-radius: inherit; background: var(--running); transition: width 600ms linear; }

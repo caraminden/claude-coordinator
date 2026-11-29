@@ -234,7 +234,13 @@ export function attentionStrip({ items, page, scope = 'all', name, member = () =
 
   /** @param {AttentionItem} i */
   const movingRow = (i) => {
-    const row = h('div', { class: 'attn-move', title: waitsWhy(i.waitsOn), 'data-fresh': '1' }, h('div', { class: 'attn-top' }, tag(i.scheme), h('span', { class: 'attn-what' }, i.what), h('span', { class: 'attn-time' })), h('span', { class: 'attn-bar', 'aria-hidden': 'true' }, h('i')));
+    // Its why as a tooltip, with any web address left out of it: the page link, when there is one, is the title itself.
+    const why = waitsWhy(i.waitsOn)
+      .replace(/\s*\(?https?:\/\/\S+\)?/g, '')
+      .trim();
+    const href = i.waitsOn.page?.href;
+    const what = href ? h('a', { class: 'attn-what', href }, i.what) : h('span', { class: 'attn-what' }, i.what);
+    const row = h('div', { class: 'attn-move', title: why, 'data-fresh': '1' }, h('div', { class: 'attn-top' }, tag(i.scheme), what, h('span', { class: 'attn-time' })), h('span', { class: 'attn-bar', 'aria-hidden': 'true' }, h('i')));
     tickMoving(row, i, now);
     keepTicking(row, i);
     return row;

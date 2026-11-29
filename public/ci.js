@@ -247,8 +247,9 @@ function ciMainBlock(s) {
     { key: `ci-main-${s.id}`, part: 'ci-main', icon: 'check', hue, title: `CI on ${v.branch}`, summary: [toneChip(tone, word), `${ok} of ${ws.length} workflows green${quiet ? ` · ${quiet} quiet` : ''}`] },
     statTiles([String(ok), 'green', 'done'], bad && [String(bad), 'failing', 'danger'], going && [String(going), 'running', 'running'], s.problems.length && [String(ring), 'problems ring', ring ? 'danger' : 'done'], quiet && [String(quiet), 'being handled', 'held']),
     s.problems.length ? h('div', { class: 'hue-rows ci-problems' }, ...s.problems.map(problem)) : null,
-    ws.length ? showFirst({ key: `ci-verdicts-${v.slug}`, items: ws.map(item), n: 6, noun: 'workflows' }) : emptyCard('No workflows', 'This repo has none that report here.', { mark: '·', hue: 'muted' }),
-    h('p', { class: 'look-prose' }, s.problems.length ? 'A problem that rings is on top too, with its Investigate.' : 'No open problems: a red run or a stuck runner shows here and on top, with why and the fix.'),
+    // Failing ones first, so the closed line's count matches the first lines (Array sort is stable: the rest keep their order).
+    ws.length ? showFirst({ key: `ci-verdicts-${v.slug}`, items: [...ws].sort((x, y) => (state(y) === 'bad' && !y.quiet ? 1 : 0) - (state(x) === 'bad' && !x.quiet ? 1 : 0)).map(item), n: 6, noun: 'workflows' }) : emptyCard('No workflows', 'This repo has none that report here.', { mark: '·', hue: 'muted' }),
+    h('p', { class: 'look-prose' }, s.problems.length ? 'A problem that rings is on top too, with its Investigate.' : bad ? 'A failing workflow nobody is on shows on top too, with its Investigate.' : 'No open problems: a red run or a stuck runner shows here and on top, with why and the fix.'),
   );
   return block(null, hue, 'ci-main', row);
 }

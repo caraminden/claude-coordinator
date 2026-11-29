@@ -417,7 +417,8 @@ export function openConnectWizard({ redraw = () => {} } = {}) {
         const cmd = adminFor(m, r);
         const admin = !cmd || !pasted.has(cmd);
         if (cmd) pasted.add(cmd);
-        return h('section', { class: 'machine-wizard-role', 'data-role': r.role }, h('div', { class: 'row' }, h('b', {}, r.name), h('span', { class: 'spacer' }), toneChip(s.tone, s.text)), setupPart(m, r, draw, { admin }));
+        // Once it has a run, its Set up part's own chip says where it stands: a second one here would only disagree.
+        return h('section', { class: 'machine-wizard-role', 'data-role': r.role }, h('div', { class: 'row' }, h('b', {}, r.name), h('span', { class: 'spacer' }), lastRun(r) ? '' : toneChip(s.tone, s.text)), setupPart(m, r, draw, { admin }));
       }),
     ];
   };

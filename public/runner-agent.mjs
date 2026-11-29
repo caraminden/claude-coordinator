@@ -677,13 +677,29 @@ const MSVC_EVERY = 20;
 /**
  * Whether MSVC's C++ tools are on this Windows PC (#2390): Rust's Windows builds link with its link.exe, and without it Git's
  * GNU `link` answers instead ("link: extra operand"). vswhere comes with every Visual Studio and Build Tools install since 2017.
+ * link.exe alone isn't enough: it also needs the Windows SDK's libs, or the link fails with LNK1181 on dbghelp.lib (caras-laptop, a
+ * Build Tools install half done), so a Windows 10/11 SDK with kernel32.lib and dbghelp.lib for x64 is looked for too.
  * Null when vswhere couldn't be run, so Citadel keeps the last word it had.
+ * @param {(dir: string) => string[]} [list] the SDK's version folders, for tests
  */
-export async function msvcHere(run = runCommand, env = process.env, exists = existsSync) {
-  const vswhere = join(env['ProgramFiles(x86)'] ?? 'C:\\Program Files (x86)', 'Microsoft Visual Studio', 'Installer', 'vswhere.exe');
+export async function msvcHere(run = runCommand, env = process.env, exists = existsSync, list = (dir) => readdirSync(dir)) {
+  const programs = env['ProgramFiles(x86)'] ?? 'C:\\Program Files (x86)';
+  const vswhere = join(programs, 'Microsoft Visual Studio', 'Installer', 'vswhere.exe');
   if (!exists(vswhere)) return false;
   const { code, output } = await run({ command: vswhere, args: ['-nologo', '-latest', '-products', '*', '-requires', 'Microsoft.VisualStudio.Component.VC.Tools.x86.x64', '-property', 'installationPath'] }, env, SAMPLE_LIMIT_MS);
-  return code === 0 ? output.trim() !== '' : null;
+  if (code !== 0) return null;
+  return output.trim() !== '' && sdkHere(join(programs, 'Windows Kits', '10', 'Lib'), exists, list);
+}
+
+/** Whether a Windows 10/11 SDK under `lib` (Windows Kits\10\Lib) has the x64 libs a Rust link needs (#2390). */
+function sdkHere(lib, exists, list) {
+  let versions;
+  try {
+    versions = list(lib);
+  } catch {
+    return false;
+  }
+  return versions.some((v) => ['kernel32.lib', 'dbghelp.lib'].every((f) => exists(join(lib, v, 'um', 'x64', f))));
 }
 
 /** Idle and total CPU time over every core, in ms: two of these give the CPU % between them. */

@@ -136,7 +136,7 @@ export function standing(m, r) {
 /** Why a role's chip is grey or amber, and its one next step; null when there is nothing to say. @param {MachineRow} m @param {MachineRole} r */
 export function roleNote(m, r) {
   if (!r.on || standing(m, r).tone === 'ok') return null;
-  if (r.role === 'ci' && noMsvc(m)) return 'No MSVC here, so Rust schemes\' Windows builds run on other PCs. To take them too, install Visual Studio Build Tools with its "Desktop development with C++" workload; Citadel sees it within 10 minutes.';
+  if (r.role === 'ci' && noMsvc(m)) return 'No MSVC here, so Rust schemes\' Windows builds run on other PCs. To take them too, install Visual Studio Build Tools with its "Desktop development with C++" workload, which brings the Windows SDK too; Citadel sees it within 10 minutes.';
   const run = lastRun(r);
   const n = r.projects.length;
   if (run?.done && !run.ok && !blocking(m, r)) return r.role === 'gpu' ? 'Setup failed; nothing is waiting for it. Fix: run the Linux connect command in WSL.' : 'Setup failed; nothing is waiting for it. Fix: press Set up again.';

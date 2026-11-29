@@ -400,7 +400,20 @@ test('a Windows agent says whether MSVC is there in its samples, looking again e
     async ({ command, args }: { command: string; args: string[] }) => (asked.push([command, ...args]), { code, output });
   assert.equal(await msvcHere(answer(0, ''), env, () => false), false, 'no Visual Studio installer at all');
   assert.equal(asked.length, 0);
-  assert.equal(await msvcHere(answer(0, 'C:\\BuildTools\r\n'), env, (f: PathLike) => String(f).replaceAll('/', '\\') === vswhere), true);
+  const lib = 'C:\\VS\\Windows Kits\\10\\Lib';
+  const kits = (files: string[]) => (f: PathLike) => [vswhere, ...files].includes(String(f).replaceAll('/', '\\'));
+  const versions = (dir: string) => (dir.replaceAll('/', '\\') === lib ? ['10.0.19041.0', '10.0.22621.0'] : []);
+  const sdk = [`${lib}\\10.0.22621.0\\um\\x64\\kernel32.lib`, `${lib}\\10.0.22621.0\\um\\x64\\dbghelp.lib`];
+  assert.equal(await msvcHere(answer(0, 'C:\\BuildTools\r\n'), env, kits(sdk), versions), true);
+  assert.equal(await msvcHere(answer(0, 'C:\\BuildTools\r\n'), env, kits([]), versions), false, 'link.exe but no Windows SDK: LNK1181 on dbghelp.lib');
+  assert.equal(await msvcHere(answer(0, 'C:\\BuildTools\r\n'), env, kits([sdk[0]]), versions), false, 'an SDK half installed, without dbghelp.lib');
+  assert.equal(
+    await msvcHere(answer(0, 'C:\\BuildTools\r\n'), env, kits(sdk), () => {
+      throw new Error('ENOENT');
+    }),
+    false,
+    'no Windows Kits folder',
+  );
   assert.ok(asked[0].includes('Microsoft.VisualStudio.Component.VC.Tools.x86.x64') && asked[0].includes('*'), "asks for the C++ tools in any product, Build Tools' too");
   assert.equal(await msvcHere(answer(0, '\r\n'), env, () => true), false, 'Visual Studio without its C++ tools');
   assert.equal(await msvcHere(answer(-1, 'could not start'), env, () => true), null, "vswhere didn't run: no word");

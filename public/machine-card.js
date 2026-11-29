@@ -527,7 +527,7 @@ function mannersPart(m, c, redraw) {
       ),
       check('battery', 'Wait while it runs on battery'),
       check('metered', 'Wait on a metered connection'),
-      h('label', { class: 'row small' }, 'CI uploads to Citadel at most', upload, 'Mbit/s'),
+      h('label', { class: 'row small' }, 'CI uploads at most', upload, 'Mbit/s'),
       h('p', { class: 'muted small' }, 'These hold new CI jobs, builds and GPU jobs, and keep your Tools and Windows screen from turns you didn\'t ask for; running ones finish, and the PC stays awake only while one runs. A GPU job waits for its job hours and these hours both; your own "Run now" passes both.'),
     ),
   );

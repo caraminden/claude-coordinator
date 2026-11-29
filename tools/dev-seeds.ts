@@ -30,6 +30,7 @@ import { heldPlan, settingsOverlaps } from '../src/instructions-save.ts';
 import { lendAfter, lendLines, type LendChange } from '../src/machine-lend.ts';
 import { flowSeed } from './dev-seeds-flow.ts';
 import { cabalSeeds } from './dev-seeds-cabal.ts';
+import { testBoxSeed } from './dev-seeds-testbox.ts';
 
 export interface SeedCtx {
   store: Store;
@@ -39,7 +40,7 @@ export interface SeedCtx {
 }
 
 /** The person seeded machines belong to (every machine has an owner, Build 10 H1): the signed-in one, else the first admin. */
-const seedOwner = (c: SeedCtx): number => {
+export const seedOwner = (c: SeedCtx): number => {
   const users = c.store.listUsers();
   const u = users.find((x) => x.name === c.who) ?? users.find((x) => x.admin) ?? users[0];
   if (!u) throw new Error('No person to own a seeded machine: sign in to the copy first');
@@ -2074,6 +2075,7 @@ mock.boards('#takes', { boards: [
       return `#/p/${c.project.id}/machines`;
     },
   },
+  'test-box': testBoxSeed,
   'ci-numbers': {
     about: "the CI page's Numbers tab (#1369): the ci seed, plus three series of numbers over 40 runs, frame-p95 with a step up that held from run 1030 and one noisy run before it",
     seed(c) {

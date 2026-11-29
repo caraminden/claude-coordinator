@@ -1,0 +1,235 @@
+// The Windows test box Citadel makes on a lent PC (friends' PCs F10, #2423): its owner ticks it (refused on Home or a VM),
+// Citadel makes the box's row as the PC's VM, the PC's agent asks each minute what the box should be (run, save while its
+// owner is busy or paused, off once unticked) and gets a join code while the box joins; once the PC says it's gone, its row
+// goes too. The agent's side writes what Citadel wants and starts the PC's SYSTEM task only when there is something to do.
+import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, test } from 'node:test';
+import { editionFrom } from '../public/machine-agent.mjs';
+import { readStatus, settled, wantFile, watchTestBox } from '../public/machine-testbox-agent.mjs';
+import { Store, type Machine } from '../src/db.ts';
+import { hashJoinCode } from '../src/machine-join.ts';
+import type { OwnerUse } from '../src/owner-busy.ts';
+import { lendScript } from '../src/routes/machine-lend.ts';
+import { boxAsk, boxTick, type BoxApp } from '../src/routes/test-box.ts';
+import { boxCannot, boxKey, boxName, boxView, cleanStatus, forgetBox, holds, wantOf, type BoxSetting } from '../src/test-box.ts';
+
+const dir = mkdtempSync(join(tmpdir(), 'test-box-'));
+// timing-ok: own temp dir
+after(() => rmSync(dir, { recursive: true, force: true }));
+
+const report = (os_name: string, os = 'windows') => JSON.stringify({ os, os_name, host: 'X' });
+
+function setup(osName = 'Windows 11 Pro') {
+  const store = new Store(':memory:');
+  const sam = store.createUser({ name: 'Sam', login: 'sam' });
+  const peek = store.createProject('Peek Auras', null, sam.id);
+  const pc = store.createMachine('sams-pc', 'x', 'Sam', sam.id);
+  store.updateMachine(pc.id, { report: report(osName) });
+  store.setMachineRole(pc.id, 'ci', { on: true, projects: [peek.id] });
+  const free: OwnerUse = { pause: null, busy: null, held: null };
+  let use = free;
+  const sent: string[] = [];
+  const app: BoxApp = {
+    store,
+    ownerBusy: { use: () => use },
+    machines: { list: () => [] },
+    broadcast: (e) => void sent.push((e as { type: string }).type),
+  };
+  const ask = (body: Record<string, unknown>, now = Date.now()) => boxAsk(app, host(), body, now, async (m) => store.deleteMachine(m.id));
+  const host = () => store.getMachine(pc.id)!;
+  const status = (state: string, text = '') => ({ status: { state, text } });
+  return { store, app, ask, sam, peek, host, status, sent, hold: (u: OwnerUse | null) => (use = u ?? free) };
+}
+
+test('ticking makes the box as the PC’s own VM, owned by its owner, lending the screen and CI to the PC’s CI schemes', () => {
+  const { store, app, peek, host } = setup();
+  boxTick(app, host(), true, 'Sam');
+  const s = store.getSetting<BoxSetting>(boxKey(host().id))!;
+  assert.equal(s.on, true);
+  const box = store.getMachine(s.box!)!;
+  assert.equal(box.name, 'sams-pc-box');
+  assert.equal(box.vm_of, host().id);
+  assert.equal(box.owner_id, host().owner_id);
+  assert.equal(box.token_hash, '', 'no token until the box joins with its code');
+  const lent = (role: string) => store.machineRoles(box.id).find((r) => r.role === role && r.on)?.projects;
+  assert.deepEqual([lent('screen'), lent('ci')], [[peek.id], [peek.id]]);
+  // Ticked again (a second tab): the same box, not a second one.
+  boxTick(app, host(), true, 'Sam');
+  assert.equal(store.getSetting<BoxSetting>(boxKey(host().id))!.box, box.id);
+  assert.equal(store.listMachines().length, 2);
+});
+
+test('a PC lent to every scheme lends its box to every scheme too, and a PC removed takes its box and its setting with it', () => {
+  const { store, app, peek, host } = setup();
+  store.setMachineRole(host().id, 'ci', { projects: [peek.id], everyScheme: [peek.id] });
+  boxTick(app, host(), true, 'Sam');
+  const box = store.getMachine(store.getSetting<BoxSetting>(boxKey(host().id))!.box!)!;
+  for (const role of ['screen', 'ci']) assert.equal(store.machineRoles(box.id).find((r) => r.role === role)?.caps.every_scheme, true, role);
+  assert.equal(forgetBox(store, box), undefined, 'the box itself has no box');
+  assert.equal(forgetBox(store, host())?.id, box.id);
+  assert.equal(store.getSetting(boxKey(host().id)), null);
+  assert.equal(forgetBox(store, host()), undefined, 'nothing left the second time');
+});
+
+test('Home, a VM, a Mac and a PC whose agent can’t yet tell its edition are refused with the reason the card shows', () => {
+  for (const [name, want] of [
+    ['Windows 11 Home', /Windows 11 Home has no Hyper-V/],
+    ['Windows 10', /Update this PC/],
+  ] as const) {
+    const { app, host } = setup(name);
+    assert.throws(() => boxTick(app, host(), true, 'Sam'), want);
+  }
+  const { store, app, host } = setup();
+  const vm = store.createMachine('a-vm', '', 'Sam', host().owner_id!);
+  store.linkMachineVm(vm.id, host().id);
+  assert.throws(() => boxTick(app, store.getMachine(vm.id)!, true, 'Sam'), /not inside another VM/);
+  assert.equal(boxView(store, store.getMachine(vm.id)!), null, 'a VM shows no option');
+  store.updateMachine(host().id, { report: report('macOS 15', 'macos') });
+  assert.equal(boxView(store, host()), null, 'nor does a Mac');
+  assert.equal(boxCannot({ vm_of: null, report: report('Windows 11 Enterprise') }, { state: 'cannot', text: 'Hyper-V is off in the firmware', at: 0 }), 'Hyper-V is off in the firmware');
+  for (const ok of ['Windows 11 Pro', 'Windows 11 Enterprise', 'Windows 10 Education']) assert.equal(boxCannot({ vm_of: null, report: report(ok) }, null), null, ok);
+});
+
+test('the PC’s agent is told run, then save while its owner is busy, paused or outside its hours, and run again after', async () => {
+  const { app, ask, host, status, hold } = setup();
+  assert.equal((await ask(status('none'))).want, 'off', 'nothing until ticked');
+  boxTick(app, host(), true, 'Sam');
+  assert.deepEqual(await ask(status('none')), { want: 'run', name: 'sams-pc-box', code: null });
+  hold({ pause: null, busy: { why: 'Sam is in a game', since: 0, anyway: false } as OwnerUse['busy'], held: null });
+  assert.equal((await ask(status('running'))).want, 'save');
+  hold({ pause: null, busy: { why: 'Sam is in a game', since: 0, anyway: true } as OwnerUse['busy'], held: null });
+  assert.equal((await ask(status('saved'))).want, 'run', '"Run CI anyway" runs the box too');
+  hold({ pause: null, busy: null, held: 'on battery' });
+  assert.equal((await ask(status('running'))).want, 'save');
+  hold(null);
+  assert.equal((await ask(status('saved'))).want, 'run');
+  assert.equal(holds({ pause: { words: 'for an hour' } as OwnerUse['pause'], busy: null }), 'paused for an hour');
+  assert.equal(wantOf({ on: true, box: null, by: 'Sam', at: 0 }, null), 'off', 'no row, no box');
+});
+
+test('a join code comes only while the box joins, kept across asks, for the box’s own row', async () => {
+  const { store, app, ask, host, status } = setup();
+  boxTick(app, host(), true, 'Sam');
+  const t0 = 1_000_000;
+  const a = await ask(status('joining'), t0);
+  assert.match(a.code!, /^cj_[2-9A-HJ-NP-Z]{12}$/);
+  assert.equal((await ask(status('joining'), t0 + 60_000)).code, a.code, 'the same code a minute later');
+  assert.notEqual((await ask(status('joining'), t0 + 11 * 60_000)).code, a.code, 'a fresh one before the 15 minutes run out');
+  assert.equal((await ask(status('running'), t0 + 12 * 60_000)).code, null);
+  const box = store.getSetting<BoxSetting>(boxKey(host().id))!.box;
+  assert.equal(store.takeMachineJoin(hashJoinCode(a.code!), t0 + 61_000)?.machine_id, box, 'the code joins as the box’s row, not a new one');
+});
+
+test('unticking says off; once the PC says the box is gone its row leaves the page and nothing is kept', async () => {
+  const { store, app, ask, host, status, sent } = setup();
+  boxTick(app, host(), true, 'Sam');
+  const box = store.getSetting<BoxSetting>(boxKey(host().id))!.box!;
+  boxTick(app, host(), false, 'Sam');
+  assert.equal((await ask(status('removing'))).want, 'off');
+  assert.ok(store.getMachine(box), 'kept while the PC is still removing it');
+  sent.length = 0;
+  assert.deepEqual(await ask(status('none')), { want: 'off', name: null, code: null });
+  assert.equal(store.getMachine(box), undefined);
+  assert.equal(store.getSetting(boxKey(host().id)), null);
+  assert.ok(sent.includes('machines'), 'the page hears');
+  // Its row removed on the Machines page instead: the box is taken away too.
+  boxTick(app, host(), true, 'Sam');
+  store.deleteMachine(store.getSetting<BoxSetting>(boxKey(host().id))!.box!);
+  assert.equal((await ask(status('running'))).want, 'off');
+});
+
+test('statuses from the PC are checked at the door, and the box’s name fits the page’s 30 characters', () => {
+  assert.throws(() => cleanStatus({ state: 'rm -rf' }), /state/);
+  assert.throws(() => cleanStatus('x'), /status/);
+  assert.deepEqual(cleanStatus({ state: 'failed', text: `bad\u0007 ${'x'.repeat(400)}` }, 5), { state: 'failed', text: `bad  ${'x'.repeat(295)}`, at: 5 });
+  assert.equal(
+    boxName('sams-pc', () => false),
+    'sams-pc-box',
+  );
+  const long = 'a-very-long-machine-name-here-x';
+  assert.equal(
+    boxName(long, () => false),
+    'a-very-long-machine-name-h-box',
+  );
+  const taken = new Set(['sams-pc-box', 'sams-pc-box-2']);
+  assert.equal(
+    boxName('sams-pc', (n) => taken.has(n)),
+    'sams-pc-box-3',
+  );
+  for (const n of [boxName(long, () => false), boxName(long, (n) => !n.endsWith('-9'))]) assert.ok(n.length <= 30, n);
+});
+
+test('the agent reads its edition from the registry, so Home shows as Home', () => {
+  const reg = (id: string) => `\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\r\n    EditionID    REG_SZ    ${id}\r\n`;
+  assert.equal(editionFrom(reg('Core')), ' Home');
+  assert.equal(editionFrom(reg('CoreSingleLanguage')), ' Home');
+  assert.equal(editionFrom(reg('Professional')), ' Pro');
+  assert.equal(editionFrom(reg('EnterpriseS')), ' Enterprise');
+  assert.equal(editionFrom(reg('Education')), ' Education');
+  assert.equal(editionFrom(null), '');
+});
+
+test('the lend paste inside the box says so, and runs no WSL setup or second admin prompt there', async () => {
+  const box = await lendScript({ url: 'http://citadel.zip', code: 'cj_ABCDEFGHJKLM', box: true, node: 'v24.11.1' });
+  assert.match(box, /^\$Box = \$true\r$/m);
+  assert.match(await lendScript({ url: 'http://citadel.zip', code: 'cj_ABCDEFGHJKLM', node: 'v24.11.1' }), /^\$Box = \$false\r$/m);
+  const admin = readFileSync(join(import.meta.dirname, '..', 'tools', 'lend', 'lend-admin.ps1'), 'utf8');
+  assert.match(admin, /if \(-not \$Box\)/);
+});
+
+test('the agent side: what the task last said, what Citadel wants written down, and the task started only when there is work', async () => {
+  const agent = join(dir, 'agent');
+  mkdirSync(agent);
+  assert.deepEqual(readStatus(agent), { state: 'no-task', text: '' });
+  writeFileSync(join(agent, 'test-box-status.json'), '﻿{"state":"running","text":"ok"}');
+  assert.deepEqual(readStatus(agent), { state: 'running', text: 'ok' });
+  assert.equal(readStatus(agent, () => '{').state, 'failed');
+  assert.equal(settled('run', 'running'), true);
+  assert.equal(settled('run', 'saved'), false);
+  assert.equal(settled('save', 'needs-iso'), true);
+  assert.equal(settled('off', 'none'), true);
+  assert.equal(wantFile({ want: 'run', name: 'Bad Name', code: null }, 'x'), null);
+  assert.equal(wantFile({ want: 'nuke', name: 'a' }, 'x'), null);
+  assert.equal(JSON.parse(wantFile({ want: 'run', name: 'sams-pc-box', code: '$(evil)' }, 'http://c/')!).code, null);
+
+  let answer: Record<string, unknown> = { want: 'run', name: 'sams-pc-box', code: null };
+  const posts: string[] = [];
+  const runs: string[][] = [];
+  const w = watchTestBox({
+    appUrl: 'http://c',
+    auth: {},
+    dir: agent,
+    statusDir: agent,
+    log: () => {},
+    every: 3_600_000,
+    post: async (body) => (posts.push(body), { ok: true, json: async () => answer }),
+    run: ((_f: string, args: string[]) => void runs.push(args)) as never,
+  });
+  try {
+    await w.tick();
+    assert.equal(runs.length, 1, 'a want written for the first time starts the task once');
+    await w.tick();
+    assert.equal(runs.length, 1, 'running and wanted running: nothing to do');
+    assert.deepEqual(JSON.parse(readFileSync(join(agent, 'test-box-want.json'), 'utf8')), { want: 'run', name: 'sams-pc-box', code: null, url: 'http://c' });
+    assert.deepEqual(JSON.parse(posts.at(-1)!), { status: { state: 'running', text: 'ok' } });
+    answer = { want: 'save', name: 'sams-pc-box', code: null };
+    await w.tick();
+    assert.deepEqual(runs.at(-1), ['/run', '/tn', 'Citadel test box'], 'a change starts the task');
+    const n = runs.length;
+    writeFileSync(join(agent, 'test-box-status.json'), '{"state":"failed","text":"Stopped: no room"}');
+    answer = { want: 'run', name: 'sams-pc-box', code: null };
+    await w.tick();
+    assert.equal(runs.length, n + 1, 'a change of want tries at once');
+    await w.tick();
+    assert.equal(runs.length, n + 1, 'a fresh failure waits half an hour before trying again');
+    answer = { want: 'run', name: 'sams-pc-box', code: 'cj_ABCDEFGHJKLM' };
+    await w.tick();
+    assert.equal(runs.length, n + 1, 'a new join code alone is no new word: a failed join still waits');
+    assert.equal(JSON.parse(readFileSync(join(agent, 'test-box-want.json'), 'utf8')).code, 'cj_ABCDEFGHJKLM', 'but the file has the code for the next try');
+  } finally {
+    w.stop();
+  }
+});

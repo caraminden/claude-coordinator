@@ -2575,7 +2575,12 @@ export async function machineReport({ platform = process.platform, env = process
   } catch {}
   const [osName, wsl, gpu, screen, admin, hyperv] = await Promise.all([
     // Windows 11 is still 10.0 to the kernel; its builds start at 22000.
-    os === 'windows' ? `Windows ${Number(release().split('.')[2]) >= 22000 ? '11' : '10'}` : os === 'macos' ? run('sw_vers', ['-productVersion']).then((v) => `macOS ${v ?? release()}`) : (/PRETTY_NAME="?([^"\n]+)/.exec(tryRead('/etc/os-release'))?.[1] ?? `Linux ${release()}`),
+    // Its edition after (F10: a test box needs Hyper-V, which Home lacks): "Windows 11 Pro".
+    os === 'windows'
+      ? run('reg.exe', ['query', 'HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion', '/v', 'EditionID']).then((v) => `Windows ${Number(release().split('.')[2]) >= 22000 ? '11' : '10'}${editionFrom(v)}`)
+      : os === 'macos'
+        ? run('sw_vers', ['-productVersion']).then((v) => `macOS ${v ?? release()}`)
+        : (/PRETTY_NAME="?([^"\n]+)/.exec(tryRead('/etc/os-release'))?.[1] ?? `Linux ${release()}`),
     os === 'windows'
       ? run('wsl.exe', ['--version']).then(async (v) => {
           const version = /WSL[^:\n]*:\s*([\d.]+)/.exec(v ?? '')?.[1] ?? null;
@@ -2627,6 +2632,9 @@ export async function machineReport({ platform = process.platform, env = process
     agent: AGENT_VERSION,
   };
 }
+
+/** " Home", " Pro", " Enterprise" or " Education" from reg.exe's EditionID line (Core is Home, CoreSingleLanguage too), or "". */
+export const editionFrom = (out) => ({ Core: ' Home', Professional: ' Pro', Enterprise: ' Enterprise', IoTEnterprise: ' Enterprise', Education: ' Education' })[/EditionID\s+REG_SZ\s+(Core|Professional|IoTEnterprise|Enterprise|Education)/i.exec(out ?? '')?.[1] ?? ''] ?? '';
 
 /**
  * Whether Hyper-V runs here and its VMs' names. Get-VM needs Hyper-V Administrators (or admin), so without it the VMs are
@@ -3474,6 +3482,13 @@ async function main() {
           .catch(() => {}),
     });
   }
+
+  // F10: the Windows test box Citadel makes on this PC once its owner ticks it (machine-testbox-agent.mjs, taken at start).
+  if (process.platform === 'win32')
+    takeModule('machine-testbox-agent.mjs').then(
+      (m) => m.watchTestBox({ appUrl, auth, dir: dirname(fileURLToPath(import.meta.url)), log }),
+      (err) => log(`Test box: ${err.message}`),
+    );
 
   /** A module of the app's taken at each use, so its newest steps run here: role-setup-agent.mjs, machine-folders-agent.mjs. */
   async function takeModule(name) {

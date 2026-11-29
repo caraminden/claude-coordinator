@@ -21,18 +21,26 @@
 
 .PARAMETER MachineToken
   This PC's machine token, for the runner agent.
+
+.PARAMETER PersonSid
+  The SID of whoever pasted it, who may start the test box's task (an administrator's login can answer the UAC prompt).
+
+.PARAMETER Box
+  Run inside a Windows test box Citadel made (F10), by its host's task: no WSL, and no test box of its own.
 #>
 [CmdletBinding()]
 param(
   [Parameter(Mandatory)][string]$CitadelUrl,
   [Parameter(Mandatory)][string]$Node,
   [Parameter(Mandatory)][string]$AgentDir,
-  [Parameter(Mandatory)][string]$MachineToken
+  [Parameter(Mandatory)][string]$MachineToken,
+  [string]$PersonSid,
+  [switch]$Box
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
-$result = [ordered]@{ git = 'here'; runner = 'failed'; wsl = 'here'; boot = 'failed'; restart = $false; why = [ordered]@{} }
+$result = [ordered]@{ git = 'here'; runner = 'failed'; wsl = 'here'; boot = 'failed'; testbox = 'none'; restart = $false; why = [ordered]@{} }
 $out = Join-Path $AgentDir 'lend-admin.json'
 function Save { $result | ConvertTo-Json -Depth 3 | Set-Content -Encoding UTF8 $out }
 
@@ -73,7 +81,7 @@ try {
 
 # 3. WSL 2, only when it is missing: it is the one install that needs a restart.
 & wsl.exe --version *> $null
-if ($LASTEXITCODE -ne 0) {
+if ($LASTEXITCODE -ne 0 -and -not $Box) {
   Write-Host 'Installing WSL 2...'
   & wsl.exe --install --no-distribution
   if ($LASTEXITCODE) {
@@ -95,6 +103,47 @@ try {
   $result.boot = if ("$said" -match 'already there') { 'same' } elseif ("$said" -match '^Added') { 'added' } else { 'none' }
 } catch {
   $result.why.boot = "$_"
+}
+
+# 5. The Windows test box's task (F10), on Pro, Enterprise or Education: it does nothing until its owner ticks the box on
+# Citadel, so ticking it later needs no second admin prompt. It runs tools/win-test-box/box-host.ps1 as SYSTEM, from a
+# folder only administrators may change, and its person may start it (the agent does when Citadel's word changes).
+if (-not $Box) {
+  try {
+    $caption = (Get-CimInstance Win32_OperatingSystem).Caption
+    if ($caption -notmatch 'Pro|Enterprise|Education') { $result.testbox = 'home' }
+    else {
+      # Program Files, where only administrators may make folders (anyone may in ProgramData, ahead of this step).
+      $kit = Join-Path $env:ProgramFiles 'Citadel\test-box'
+      $sid = if ($PersonSid -match '^S-1-5-21-[\d-]+$') { $PersonSid } else { [Security.Principal.WindowsIdentity]::GetCurrent().User.Value }
+      New-Item -ItemType Directory -Force (Join-Path $kit 'status') | Out-Null
+      & icacls.exe $kit /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
+      if ($LASTEXITCODE) { throw "icacls ended with $LASTEXITCODE" }
+      # Its status file, which the agent reads as its person: read only, and only that folder (the box's password is in the kit).
+      & icacls.exe $kit /grant "*${sid}:RX" | Out-Null
+      & icacls.exe (Join-Path $kit 'status') /grant "*${sid}:(OI)(CI)RX" | Out-Null
+      if ($LASTEXITCODE) { throw "icacls ended with $LASTEXITCODE" }
+      foreach ($f in 'box-host.ps1', 'new-test-box.ps1', 'remove-test-box.ps1', 'guest-setup.ps1', 'stay-signed-in.ps1', 'add-scheme.ps1', 'screen-lock.ps1') {
+        Invoke-WebRequest "$url/lend/test-box/$f" -UseBasicParsing -OutFile (Join-Path $kit $f)
+      }
+      $task = 'Citadel test box'
+      $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$kit\box-host.ps1`" -AgentDir `"$AgentDir`""
+      $principal = New-ScheduledTaskPrincipal -UserId 'S-1-5-18' -LogonType ServiceAccount -RunLevel Highest
+      $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Hours 3) -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
+      Register-ScheduledTask -Force -TaskName $task -Action $action -Principal $principal -Settings $settings -Trigger (New-ScheduledTaskTrigger -AtStartup) | Out-Null
+      # Read and run for its person, on top of what Windows gives administrators and SYSTEM: they can start it, not change it.
+      $svc = New-Object -ComObject Schedule.Service
+      $svc.Connect()
+      $t = $svc.GetFolder('\').GetTask($task)
+      $sd = $t.GetSecurityDescriptor(4)
+      if ($sd -notmatch [regex]::Escape(";;;$sid)")) { $t.SetSecurityDescriptor("$sd(A;;GRGX;;;$sid)", 0) }
+      & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$kit\box-host.ps1" -AgentDir $AgentDir -Init | Out-Null
+      $result.testbox = 'ready'
+    }
+  } catch {
+    $result.testbox = 'failed'
+    $result.why.testbox = "$_"
+  }
 }
 
 Save

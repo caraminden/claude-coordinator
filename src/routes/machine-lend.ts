@@ -10,6 +10,7 @@ import type { Machine } from '../db.ts';
 import { HttpError, json, publicOrigin, readJson, type Ctx, type Route } from '../http.ts';
 import { JOIN_CODE } from '../machine-join.ts';
 import { machineRelinkWindows } from '../../public/machine-setup.js';
+import { testBoxAgentRoutes, testBoxRoutes } from './test-box.ts';
 
 const LEND = join(import.meta.dirname, '..', '..', 'tools', 'lend');
 const NAME = /^[a-z0-9][a-z0-9-]{0,29}$/;
@@ -59,14 +60,14 @@ const psq = (s: string) => `'${s.replace(/'/g, "''")}'`;
  * joined), with `resume` for its run at sign-in after a restart: the
  * header, then lend.ps1 with the agent's task lines in (`task`: a test's stand-in). Plain ASCII, for Windows PowerShell 5.1.
  */
-export async function lendScript(o: { url: string; code?: string | null; machine?: string | null; machineId?: number | null; resume?: boolean; node?: string; task?: string }): Promise<string> {
+export async function lendScript(o: { url: string; code?: string | null; machine?: string | null; machineId?: number | null; resume?: boolean; box?: boolean; node?: string; task?: string }): Promise<string> {
   const node = o.node ?? process.version;
   if (!/^v\d+\.\d+\.\d+$/.test(node)) throw new Error(`no Node version to fetch: ${node}`);
   if (!/^https?:\/\/[A-Za-z0-9.:-]+$/.test(o.url)) throw new Error(`the address ${o.url} isn't one the script can hold`);
   const body = await readFile(join(LEND, 'lend.ps1'), 'utf8');
   if (!body.includes(AGENT_TASK)) throw new Error(`lend.ps1 has no ${AGENT_TASK} line`);
   const task = o.task ?? machineRelinkWindows(o.url);
-  const head = [`$CitadelUrl = ${psq(o.url)}`, `$JoinCode = ${psq(o.code ?? '')}`, `$Machine = ${psq(o.machine ?? '')}`, `$MachineId = ${Number.isSafeInteger(o.machineId) ? o.machineId : 0}`, `$NodeVersion = ${psq(node)}`, `$Resume = $${o.resume ? 'true' : 'false'}`];
+  const head = [`$CitadelUrl = ${psq(o.url)}`, `$JoinCode = ${psq(o.code ?? '')}`, `$Machine = ${psq(o.machine ?? '')}`, `$MachineId = ${Number.isSafeInteger(o.machineId) ? o.machineId : 0}`, `$NodeVersion = ${psq(node)}`, `$Resume = $${o.resume ? 'true' : 'false'}`, `$Box = $${o.box ? 'true' : 'false'}`];
   // A function replacement, so a `$&` or `$'` in the task lines stays as written.
   return `${head.join('\r\n')}\r\n${body.replace(AGENT_TASK, () => task)}`.replace(/\r?\n/g, '\r\n');
 }
@@ -130,7 +131,8 @@ export const lendAgentRoutes: Route[] = [
     async handler(ctx) {
       const code = ctx.params.code ?? '';
       if (!JOIN_CODE.test(code)) return sendScript(ctx.res, refusal("That isn't a join code: copy the whole line from Connect a computer again."));
-      return sendScript(ctx.res, await lendScript({ url: machinesOrigin(ctx), code }));
+      // ?box: run inside a test box by its host's SYSTEM task (F10, tools/win-test-box/box-host.ps1), already as administrator.
+      return sendScript(ctx.res, await lendScript({ url: machinesOrigin(ctx), code, box: ctx.url.searchParams.has('box') }));
     },
   },
   agent('POST', '/api/machines/lend', async ({ req, res, app }, machine) => {
@@ -139,6 +141,7 @@ export const lendAgentRoutes: Route[] = [
     const resumed = resumes(p) ? (app.machines.roleSetups?.resume(machine, { all: !p.resume }) ?? []) : [];
     return json(res, 202, { resumed });
   }),
+  ...testBoxAgentRoutes,
 ];
 
 const people = { who: ['person'], refuse: 'Only people manage machines' } as const;
@@ -155,4 +158,5 @@ export const lendRoutes: Route[] = [
       return json(res, 200, { agent_url: machinesOrigin(ctx), name: machine.name, progress: lendProgress(machine.id) });
     },
   },
+  ...testBoxRoutes,
 ];

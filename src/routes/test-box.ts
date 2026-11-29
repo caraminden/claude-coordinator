@@ -1,0 +1,129 @@
+// The Windows test box Citadel makes on a lent PC (friends' PCs F10, src/test-box.ts): its owner's tick, and its agent's
+// ask each minute for what the box should be. In routes/machine-lend.ts's lists, beside the lend paste it builds on.
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { managesMachine } from '../access.ts';
+import type { Machine } from '../db.ts';
+import { HttpError, json, ownWrites, readJson, type App, type Ctx, type Route } from '../http.ts';
+import { makeJoin } from '../machine-join.ts';
+import { boxCannot, boxKey, boxName, boxStatus, cleanStatus, holds, setBoxStatus, wantOf, type BoxSetting } from '../test-box.ts';
+
+/** A join code for the box's own row, made when the PC says the box is ready to join and kept a while: codes last 15 minutes. */
+const codes = new Map<number, { code: string; at: number }>();
+const CODE_KEEP_MS = 10 * 60_000;
+
+/** What the box's routes use of the app: its tests hand in only this. */
+export type BoxApp = Pick<App, 'store' | 'broadcast'> & { machines: Pick<App['machines'], 'list'>; ownerBusy?: Pick<NonNullable<App['ownerBusy']>, 'use'> };
+
+const broadcast = async (app: BoxApp) => {
+  await ownWrites();
+  app.broadcast({ type: 'machines', machines: app.machines.list() });
+};
+
+/** The PC's agent: what its SYSTEM task last said about the box in, what the box should be out. */
+export async function boxAsk(app: BoxApp, host: Machine, body: Record<string, unknown>, now = Date.now(), drop: (m: Machine) => Promise<void>) {
+  const status = cleanStatus(body.status, now);
+  const was = boxStatus(host.id);
+  setBoxStatus(host.id, status);
+  const key = boxKey(host.id);
+  let s = app.store.getSetting<BoxSetting>(key);
+  let box = s?.box != null ? app.store.getMachine(s.box) : undefined;
+  let moved = was?.state !== status.state;
+  // Its row removed on the Machines page while wanted: that takes the box away too.
+  if (s?.on && s.box !== null && !box) app.store.setSetting(key, (s = { ...s, on: false }));
+  // Taken away: once the PC says no box is there, its row goes and nothing is kept.
+  if (s && !s.on && ['none', 'no-task', 'cannot'].includes(status.state)) {
+    if (box?.vm_of === host.id) await drop(box);
+    app.store.deleteSetting(key);
+    codes.delete(host.id);
+    [s, box, moved] = [null, undefined, true];
+  }
+  const want = wantOf(s, holds(app.ownerBusy?.use(host.id) ?? null));
+  let code: string | null = null;
+  if (want !== 'off' && box && status.state === 'joining') {
+    const kept = codes.get(host.id);
+    if (kept && now - kept.at < CODE_KEEP_MS) code = kept.code;
+    else {
+      code = makeJoin(app.store, { uid: host.owner_id, name: `${host.name}'s test box` }, host.owner_id, box, now).code;
+      codes.set(host.id, { code, at: now });
+    }
+  } else codes.delete(host.id);
+  if (moved) await broadcast(app);
+  return { want, name: box?.name ?? null, code };
+}
+
+/** Its owner ticks or unticks the box: ticking makes its row (a VM of the PC, lending the screen and CI as the PC lends CI). */
+export function boxTick(app: BoxApp, host: Machine, on: boolean, by: string, now = Date.now()) {
+  const key = boxKey(host.id);
+  const s = app.store.getSetting<BoxSetting>(key);
+  if (!on) {
+    if (s) app.store.setSetting(key, { ...s, on: false, by, at: now } satisfies BoxSetting);
+    return;
+  }
+  const cannot = boxCannot(host, boxStatus(host.id));
+  if (cannot) throw new HttpError(409, cannot);
+  if (host.owner_id === null) throw new HttpError(409, `${host.name} has no owner to own its test box`);
+  let box = s?.box != null ? app.store.getMachine(s.box) : undefined;
+  if (!box) {
+    const names = new Set(app.store.listMachines().map((m) => m.name));
+    box = app.store.createMachine(
+      boxName(host.name, (n) => names.has(n)),
+      '',
+      by,
+      host.owner_id,
+    );
+    app.store.linkMachineVm(box.id, host.id);
+    const ci = app.store.machineRoles(host.id).find((r) => r.role === 'ci');
+    // Lent to every scheme as the PC's CI is (caps.every_scheme): then it follows new schemes too.
+    for (const role of ['screen', 'ci'] as const) app.store.setMachineRole(box.id, role, { on: true, projects: ci?.projects ?? [], everyScheme: ci?.caps.every_scheme ? ci.projects : undefined });
+  }
+  app.store.setSetting(key, { on: true, box: box.id, by, at: now } satisfies BoxSetting);
+}
+
+/** The kit's files the admin step copies to the PC for its SYSTEM task (tools/lend/lend-admin.ps1). */
+export const KIT_FILES = ['box-host.ps1', 'new-test-box.ps1', 'remove-test-box.ps1', 'guest-setup.ps1', 'stay-signed-in.ps1', 'add-scheme.ps1', 'screen-lock.ps1'];
+const KIT = join(import.meta.dirname, '..', '..', 'tools', 'win-test-box');
+
+/** On the machines' address: the kit for anyone (nothing in it is secret), the box's ask with the PC's own token. */
+export const testBoxAgentRoutes: Route[] = [
+  {
+    method: 'GET',
+    path: '/lend/test-box/:file',
+    who: 'anyone',
+    async handler({ res, params }) {
+      const file = params.file ?? '';
+      if (!KIT_FILES.includes(file)) throw new HttpError(404, 'No such file in the test box kit');
+      const body = Buffer.from((await readFile(join(KIT, file), 'utf8')).replace(/\r?\n/g, '\r\n'), 'utf8');
+      res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Length': body.length });
+      res.end(body);
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/machines/test-box',
+    who: 'machine',
+    async handler({ req, res, app }) {
+      const host = app.machines.authenticate(req);
+      if (!host) throw new HttpError(401, 'Unknown machine token; make a new one in the Machines panel');
+      return json(res, 200, await boxAsk(app, host, await readJson(req, 2_000), Date.now(), async (m) => (await import('./machines.ts')).dropMachine(app, m)));
+    },
+  },
+];
+
+export const testBoxRoutes: Route[] = [
+  {
+    method: 'PUT',
+    path: '/api/machines/:machine/test-box',
+    who: ['person'],
+    refuse: 'Only people manage machines',
+    async handler(ctx: Ctx) {
+      const { req, res, app, machine, session } = ctx;
+      if (!managesMachine(session, machine)) throw new HttpError(404, 'No such machine');
+      const { on } = await readJson(req, 1_000);
+      if (typeof on !== 'boolean') throw new HttpError(400, 'on must be true or false');
+      boxTick(app, machine, on, session.name);
+      await broadcast(app);
+      return json(res, 200, { machine: app.machines.view(app.store.getMachine(machine.id)!) });
+    },
+  },
+];

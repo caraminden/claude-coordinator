@@ -3759,6 +3759,8 @@ if (MACHINES_URL) {
       try {
         const url = requestUrl(req);
         if (agentApi.knows(url.pathname)) await agentApi(app, req, res, url, null);
+        // The test box's module (friends' PCs F10), taken by machine-agent.mjs as role-setup-agent.mjs is.
+        else if (url.pathname === '/machine-testbox-agent.mjs' && req.method === 'GET') await serveStatic(req, res, url.pathname);
         else if (
           (url.pathname === '/machine-agent.mjs' || url.pathname === '/machine-worker.mjs' || url.pathname === '/worker-agent.mjs' || url.pathname === '/runner-agent.mjs' || url.pathname === '/role-setup-agent.mjs' || url.pathname === '/machine-folders-agent.mjs' || url.pathname === '/machine-boot-task.mjs') &&
           req.method === 'GET'

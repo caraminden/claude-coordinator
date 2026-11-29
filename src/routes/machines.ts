@@ -33,6 +33,7 @@ import { UNINSTALL } from '../machine-away.ts';
 import { BLOB_BYTES } from '../worker-join.ts';
 import { joinState, makeJoin, redeemJoin, storedReport } from '../machine-join.ts';
 import { roleSetupAgentRoutes } from './role-setup.ts';
+import { forgetBox } from '../test-box.ts';
 import { machineFolderAgentRoutes } from './machine-folders.ts';
 import { heavyRoutes } from './heavy.ts';
 
@@ -261,6 +262,9 @@ function workersOf(app: Ctx['app']) {
 
 /** A machine's row and all it lends go. A worker's turns still there end as away (they carry on at perigee). */
 export async function dropMachine(app: App, machine: Machine) {
+  // A PC's Windows test box goes with it (F10): its agent, which looked after the box, is gone.
+  const box = forgetBox(app.store, machine);
+  if (box) await dropMachine(app, box);
   for (const dir of await liveOn(machine.id)) await endAway(dir, Date.now(), true);
   // Before its rows go: the agent is told to stop, and each job's minion hears (2MA9).
   app.jobs.drop(machine.id, `${machine.name} was removed from Citadel`, () => true);

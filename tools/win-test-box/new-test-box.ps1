@@ -32,7 +32,9 @@ param(
   [string]$Edition = 'Windows 11 Home',
   [string]$Switch = 'Default Switch',
   # Only the checks: says what it would do and changes nothing.
-  [switch]$CheckOnly
+  [switch]$CheckOnly,
+  # Only this PC's bcdboot, never the image's: box-host.ps1 builds as SYSTEM from an ISO its person chose (F10).
+  [switch]$HostBoot
 )
 $ErrorActionPreference = 'Stop'
 function Say([string]$Text) { Write-Host "`n== $Text" -ForegroundColor Cyan }
@@ -117,10 +119,13 @@ if (-not $existing) {
       # bcdboot writes warnings to stderr (e.g. "BFSVC Warning: FveOpenVolumeByHandle" on a BitLocker
       # host); under 'Stop' PowerShell 5.1 turns those into a terminating error, so judge by exit code only.
       $ErrorActionPreference = 'Continue'
-      $bcdOut = & "$w\Windows\System32\bcdboot.exe" "$w\Windows" /s $s /f UEFI /v 2>&1 | ForEach-Object { "$_" }
-      $bcdCode = $LASTEXITCODE
+      $bcdCode = 1
+      if (-not $HostBoot) {
+        $bcdOut = & "$w\Windows\System32\bcdboot.exe" "$w\Windows" /s $s /f UEFI /v 2>&1 | ForEach-Object { "$_" }
+        $bcdCode = $LASTEXITCODE
+      }
       if ($bcdCode) {
-        Write-Host ("  the image's bcdboot failed (0x{0:X8}); trying this PC's" -f $bcdCode)
+        if (-not $HostBoot) { Write-Host ("  the image's bcdboot failed (0x{0:X8}); trying this PC's" -f $bcdCode) }
         $bcdOut = & "$env:SystemRoot\System32\bcdboot.exe" "$w\Windows" /s $s /f UEFI /v 2>&1 | ForEach-Object { "$_" }
         $bcdCode = $LASTEXITCODE
       }

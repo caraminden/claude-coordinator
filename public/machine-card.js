@@ -13,6 +13,7 @@ import { setupPart } from './role-setup-card.js';
 import { copiesPart, signInLine } from './machine-agent-copies.js';
 import { lastRun } from './role-setup.js';
 import { toast } from './ui/status.js';
+import { testBoxPart } from './test-box-part.js';
 
 /** @import { MachineRole, MachineRoleKey, MachineRow, WorkerMachine } from './types.js' */
 /** @typedef {() => void} Redraw */
@@ -639,6 +640,7 @@ export function machineCard(m, { live, redraw, tools, head = null, details }) {
     splitBar(m, pc),
     ciPart(live?.ci?.find((x) => x.id === m.id) ?? null, redraw),
     mannersPart(m, live?.ci?.find((x) => x.id === m.id) ?? null, redraw),
+    testBoxPart(m, redraw, { mine: isMine(m) }),
     meterPart(m.meter),
     details ? more : null,
   );

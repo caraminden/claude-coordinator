@@ -11,6 +11,17 @@ A Hyper-V VM on Cara's gaming PC (DESKTOP-G248IJ8) for native-app schemes (#369)
 
   Whoever comes second waits in **one line**, `C:\citadel-box\screen-line` (#1422): **CI jobs go first** (#1669): a waiting CI job is served before any waiting minion task, whatever order they arrived in. CI jobs keep arrival order among themselves, and so do minion tasks (CI jobs arriving back to back can keep a task waiting). Nothing running is pre-empted: CI only goes first among those waiting. A CI job waits up to 40 minutes. While it waits, its log says "Waiting for the Windows test box: N ahead, <who> has it" at the start and again every minute. The hook runs inside the runner's "Set up job" step, so that is where the lines show; a job hook can't open a step of its own. A minion's `run_task` gets its place in line and a job id, and starts once its turn comes. Both see who has the screen and how many wait, as does the box's entry on the Machines page. **One box serves every native-app scheme** (Cara's pick, 2026-11-07).
 
+## A test box Citadel makes on a friend's PC (F10)
+
+A friend who lends a Windows Pro, Enterprise or Education PC can tick **Also lend a Windows test box** at the end of the Connect wizard or on the PC's card (greyed on Home, with the reason). Citadel then makes the box with this kit, and nobody runs these scripts by hand:
+
+- **The one admin step** of the lend paste (`tools/lend/lend-admin.ps1`, the paste's one UAC prompt) copies this kit to `C:\Program Files\Citadel\test-box` (SYSTEM and Administrators only; its `status` folder readable by the friend, where the task says how the box is going) and registers the SYSTEM task **Citadel test box**, which the friend's own account may start. It does nothing until ticked.
+- **Ticking** makes the box's row on the Machines page, `<pc>-box`, as the PC's VM, owned by the friend and lending the screen and CI to the schemes the PC lends CI to (`src/routes/test-box.ts`).
+- **Each minute** the PC's agent (`public/machine-testbox-agent.mjs`) tells Citadel what the task last said and writes back what Citadel wants: run, save (while its owner is busy, on battery, outside lending hours or paused) or off. It starts the task when that changed. `box-host.ps1` then makes it (`new-test-box.ps1`), joins it over PowerShell Direct with the lend paste (`?box=1`: no WSL, no second prompt), saves it (`Save-VM`) or removes it and its disk (`remove-test-box.ps1 -Force`).
+- **What it never does:** Windows doesn't start the box at boot (`AutomaticStartAction Nothing`), and a want written before the PC last started is skipped until the agent writes a fresh one, so a busy owner's box stays off after a restart. A renamed row keeps the VM it was made under. A build that stops partway has its disk removed, so the next try starts clean. The ISO's own `bcdboot` never runs (`new-test-box.ps1 -HostBoot`): the image is the friend's file, and the task runs as SYSTEM. Removing the PC from the Machines page removes the box's row too, but its VM stays on the PC (nothing is left there to remove it): untick first.
+- **Two steps it can't do for them**, which its card says when they're due: download the Windows 11 ISO from Microsoft into Downloads, and restart once if Hyper-V was off.
+- Its costs are the table below's, per box.
+
 ## What it costs her PC
 
 | | |

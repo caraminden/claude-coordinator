@@ -19,7 +19,7 @@
   # Every step so far, to Citadel (once there is a token to send them with). Best effort: the window says it all too.
   function Send-Step([bool]$Done) {
     if (-not $token) { return }
-    $body = @{ steps = @($steps.Values); done = $Done; resume = $Resume; update = (-not $JoinCode) } | ConvertTo-Json -Depth 4 -Compress
+    $body = @{ steps = @($steps.Values); done = $Done; resume = $Resume; update = (-not $JoinCode -or $Box) } | ConvertTo-Json -Depth 4 -Compress
     try { Invoke-RestMethod -Method Post -Uri "$url/api/machines/lend" -Headers @{ Authorization = "Bearer $token" } -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($body)) -TimeoutSec 15 | Out-Null } catch { Write-Verbose "progress not sent: $_" }
   }
   function Write-Step([string]$Key, [string]$State, [string]$Text) {
@@ -157,7 +157,7 @@
     $ask = $true
     if ($Resume -and (Test-Path $result)) {
       $was = Get-Content $result -Raw | ConvertFrom-Json
-      $ask = $was.git -eq 'failed' -or $was.runner -ne 'installed' -or $was.wsl -eq 'failed' -or $was.boot -eq 'failed'
+      $ask = $was.git -eq 'failed' -or $was.runner -ne 'installed' -or $was.wsl -eq 'failed' -or $was.boot -eq 'failed' -or $was.testbox -eq 'failed'
     }
     $r = $null
     if ($ask) {
@@ -165,8 +165,16 @@
       $admin = Join-Path $dir 'lend-admin.ps1'
       Get-File "$url/lend/admin.ps1" $admin
       Remove-Item -Force $result -ErrorAction SilentlyContinue
-      try { Start-Process -FilePath powershell.exe -Verb RunAs -Wait -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$admin`"", '-CitadelUrl', $url, '-Node', "`"$node`"", '-AgentDir', "`"$dir`"", '-MachineToken', $token) }
-      catch { throw 'Windows asked for admin and got No, so nothing that needs it was installed. Paste this again and press Yes.' }
+      # Inside a test box (F10) this runs as administrator already, over PowerShell Direct, where no UAC prompt can show.
+      if ($Box) { & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $admin -CitadelUrl $url -Node $node -AgentDir $dir -MachineToken $token -Box }
+      else {
+        # Whose task it is to start: this person's, not the admin's if Yes was another account's (the admin step falls back to its own).
+        $sid = try { [Security.Principal.WindowsIdentity]::GetCurrent().User.Value } catch { '' }
+        $adminArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$admin`"", '-CitadelUrl', $url, '-Node', "`"$node`"", '-AgentDir', "`"$dir`"", '-MachineToken', $token)
+        if ($sid) { $adminArgs += @('-PersonSid', $sid) }
+        try { Start-Process -FilePath powershell.exe -Verb RunAs -Wait -ArgumentList $adminArgs }
+        catch { throw 'Windows asked for admin and got No, so nothing that needs it was installed. Paste this again and press Yes.' }
+      }
       if (-not (Test-Path $result)) { throw "The admin step ended without saying what it did: its log is $dir\lend-admin.log." }
       $r = Get-Content $result -Raw | ConvertFrom-Json
       Write-Step 'admin' 'ok' 'Admin step done'
@@ -175,6 +183,7 @@
       if ($r.runner -eq 'installed') { Write-Step 'runner' 'ok' 'The CI runner agent is installed and connected' } else { Write-Step 'runner' 'fail' "The CI runner agent did not install$(& $why 'runner')" }
       switch ($r.wsl) { 'here' { Write-Step 'wsl' 'ok' 'WSL 2 is here' } 'installed' { Write-Step 'wsl' 'warn' 'Installed WSL 2: it works after a restart' } default { Write-Step 'wsl' 'fail' "WSL 2 did not install$(& $why 'wsl')" } }
       if ($r.boot -eq 'added' -or $r.boot -eq 'same') { Write-Step 'boot' 'ok' 'It starts with the PC, before anyone signs in' } else { Write-Step 'boot' 'fail' "The task that starts it with the PC was not added$(& $why 'boot')" }
+      switch ($r.testbox) { 'ready' { Write-Step 'testbox' 'ok' 'It can make a Windows test box too, if you tick it on Citadel' } 'failed' { Write-Step 'testbox' 'warn' "It can't make a Windows test box$(& $why 'testbox')" } }
     }
 
     # 7. WSL just installed: this runs again by itself at the next sign-in, and Citadel then sets up what waited on it.

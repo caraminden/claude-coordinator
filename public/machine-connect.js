@@ -11,6 +11,7 @@ import { cannot, changeRole, standing } from './machine-role-cards.js';
 import { lendLine, machineJoinPosix } from './machine-setup.js';
 import { adminFor, press, setupPart } from './role-setup-card.js';
 import { lastRun, SETUP_ROLES } from './role-setup.js';
+import { testBoxPart } from './test-box-part.js';
 import { openDialog } from './ui/dialog.js';
 import { markdownElement } from './ui/markdown.js';
 import { toast } from './ui/status.js';
@@ -420,6 +421,8 @@ export function openConnectWizard({ redraw = () => {} } = {}) {
         // Once it has a run, its Set up part's own chip says where it stands: a second one here would only disagree.
         return h('section', { class: 'machine-wizard-role', 'data-role': r.role }, h('div', { class: 'row' }, h('b', {}, r.name), h('span', { class: 'spacer' }), lastRun(r) ? '' : toneChip(s.tone, s.text)), setupPart(m, r, draw, { admin }));
       }),
+      // F10: a test box too, if they like, once the paste is done (its admin step installs what makes one).
+      ...(st.lend?.done ? [testBoxPart(m, draw, { open: true, mine: true }) ?? ''] : []),
     ];
   };
   let conn = /** @type {{ close: (o?: { quiet?: boolean }) => void } | null} */ (null);

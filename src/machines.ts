@@ -36,6 +36,7 @@ import { legacyFromRoles, ROLE_NAMES, rolesCannot, type Role } from './machine-r
 import { POOLED_WINDOWS, WindowsPool, WS_SUFFIX } from './machine-pick.ts';
 import type { RunnerManifest, RunnerUpdate } from './ci-runner.ts';
 import { mannersOf } from './owner-busy.ts';
+import { boxView } from './test-box.ts';
 import type { MachineNotices } from './machine-notices.ts';
 
 /** A VM on a computer (Build 10 H4): it shows only on its host's card, and its owner is its host's. */
@@ -534,7 +535,7 @@ export class MachineRelay {
 
   /** A machine as the page shows it, with its VMs inside (Build 10 H4: "a capability of a machine"), each as its own view: what it lends, its workspaces and screen. */
   view(machine: Machine) {
-    return { ...this.viewOf(machine), vms: this.store.machineVms(machine.id).map((vm) => this.viewOf(vm)) };
+    return { ...this.viewOf(machine), vms: this.store.machineVms(machine.id).map((vm) => this.viewOf(vm)), test_box: boxView(this.store, machine) };
   }
 
   private viewOf(machine: Machine) {

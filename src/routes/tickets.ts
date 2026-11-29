@@ -46,7 +46,7 @@ import { cleanPaths, defaultBranch, diffSize, LIMITS, overLimit, type BatchRow, 
 import { sendIdOf, sendOnce } from '../send-ids.ts';
 import { SIDE_MAX_CHARS } from '../side-ask.ts';
 import { chatCommands } from '../slash-commands.ts';
-import { afterAllWrites, buildNumber, HttpError, isRecord, json, type JsonBody, oneOf, ownWrites, publicOrigin, readJson, replyList, slowJson, str, ticketView, workflowSwitch, type App, type Ctx, type Route, type TicketView } from '../http.ts';
+import { afterAllWrites, buildNumber, HttpError, isRecord, json, type JsonBody, oneOf, ownWrites, publicOrigin, readJson, replyList, slowJson, str, ticketView, workflowSwitch, machinePicks, mediaSwitch, type App, type Ctx, type Route, type TicketView } from '../http.ts';
 import { SECRET_ENV_PREFIX, secretName, secretValue, type SecretScope } from '../secrets.ts';
 import { fileUploadsDir, messageFiles, resolveTicketFile, saveImages, ticketRoots } from './files.ts';
 import { deciding, postPlan } from '../plan-cards.ts';
@@ -73,10 +73,16 @@ export function setLabels(app: App, ticket: Ticket | TicketView, body: Record<st
   const { id } = ticket;
   const { store, runner } = app;
   // Any of title, state, note, replies, build, model, effort, workflow and plugin_dirs; null (or "") clears all but the title.
-  const fields: Partial<Pick<Ticket, 'title' | 'state' | 'note' | 'replies' | 'build' | 'model' | 'effort' | 'workflow' | 'plugin_dirs' | 'picked_because'>> = {};
+  const fields: Partial<Pick<Ticket, 'title' | 'state' | 'note' | 'replies' | 'build' | 'model' | 'effort' | 'workflow' | 'plugin_dirs' | 'machines' | 'media' | 'picked_because'>> = {};
   if (body.model !== undefined) fields.model = oneOf(body.model, MODELS, 'Model');
   if (body.workflow !== undefined) fields.workflow = workflowSwitch(body.workflow, ticket);
   if (body.plugin_dirs !== undefined) fields.plugin_dirs = pluginPicks(store, ticket, body.plugin_dirs);
+  if (body.machines !== undefined || body.media !== undefined) {
+    if (ticket.kind === 'coordinator') throw new HttpError(400, 'Only minions name machines and media tools');
+    if (caller === id) throw new HttpError(400, "A minion can't hand itself machines or media tools: ask the Taskmaster");
+  }
+  if (body.machines !== undefined) fields.machines = machinePicks(store, ticket, body.machines);
+  if (body.media !== undefined) fields.media = mediaSwitch(body.media);
   if (body.effort !== undefined) fields.effort = oneOf(body.effort, EFFORTS, 'Effort');
   if (body.title !== undefined) fields.title = str(body.title, 'Title', 120);
   if (body.state !== undefined) fields.state = oneOf(body.state === 'sealed' ? 'parked' : body.state, TICKET_STATES, 'State') as TicketState | null;
@@ -127,6 +133,11 @@ export function setLabels(app: App, ticket: Ticket | TicketView, body: Record<st
       const text = fields.plugin_dirs ? `set this minion's extra plugin folders to ${lines(fields.plugin_dirs).join(', ')}` : "took this minion's extra plugin folders off";
       runner.emit(id, 'note', { text: `${who} ${text} ${next}.` });
     }
+    if ('machines' in fields) {
+      const text = fields.machines ? `set this minion's machines to ${lines(fields.machines).join(', ')}` : "took this minion's machines off";
+      runner.emit(id, 'note', { text: `${who} ${text} ${next}.` });
+    }
+    if ('media' in fields) runner.emit(id, 'note', { text: `${who} turned the media tools ${fields.media ? 'on' : 'off'} for this minion ${next}.` });
     runner.broadcastTicket(id);
     // A result or a blocker is worth a ping; whoever set it by hand already knows. The state and note are the ones
     // just written, never read back: a read that gives up on the write queue (src/db-writer.ts) answers from the row

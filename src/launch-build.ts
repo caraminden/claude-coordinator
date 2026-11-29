@@ -4,6 +4,7 @@
 // Starting the turn, and what it means for the minion, stays in runner.ts (launchTurn).
 // Moved out of runner.ts (#2045): it takes what it needs from the Runner as `TurnLaunchesDeps`.
 import { jobMachinesFor } from './machine-jobs.ts';
+import { handedTools, namedTools } from './turn-tools.ts';
 import { access, mkdir, rm, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { buildOwnerKey, onboardingOpen, type EventRow, type Project, type Store, type Ticket, type TicketFields } from './db.ts';
@@ -133,8 +134,10 @@ export class TurnLaunches {
       reach?: string | null;
     },
   ) {
-    const { place, person, asker, machines, model, effort, codex } = f;
-    const serverTools = this.d.serverTools?.(project.id, ticket.kind) ?? [];
+    const { place, person, asker, model, effort, codex } = f;
+    // Only what the minion names (#2351; Cara, 2026-11-28, "Off unless the minion names them"): the rest is named in its prompt, for it to ask.
+    const handed = handedTools(namedTools(ticket.machines), f.machines, this.d.serverTools?.(project.id, ticket.kind) ?? []);
+    const { machines, serverTools } = handed;
     const { files: filesDir, shared: sharedDir, memory: memoryDir } = f.folders;
     // The turn's folder, with its own copy of the pinned files: a restart sweeps the server's copy, and
     // the tripwire hook must still be there for a turn that outlives it.
@@ -210,6 +213,8 @@ export class TurnLaunches {
         ticket.kind === 'coordinator' && fableMeter(this.d.store).over,
         cabal ?? null,
         serverTools,
+        handed.notOn,
+        ticket.kind !== 'coordinator' && ticket.media !== 1,
       );
       // A warm session keeps the prompt it last ran with (#1276): a changed byte would re-write its whole cached conversation.
       // Codex has no such cache to keep.
@@ -312,6 +317,7 @@ export class TurnLaunches {
         env: { server: process.env, coordinator, heavy, github: github?.env ?? null, secrets: secretEnv(f.secrets) },
         memory: this.d.memoryScheme(project.id),
         media: !!this.d.mediaFor(person),
+        mediaTools: ticket.kind !== 'coordinator' && ticket.media === 1,
         // A Codex turn has image_gen itself; a host turn reaches Codex only through the person's Codex container.
         codexImages: !codex && ticket.kind !== 'coordinator' && !this.d.codexWhy(person) && (!place.host || !!reviewAt),
         // A minion on a cabal board or leading one (#2090) is offered cabal_board; no other turn pays for its text.

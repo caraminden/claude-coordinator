@@ -760,8 +760,10 @@ export interface TurnFacts {
   deploys: boolean;
   /** Its scheme has semantic memory. */
   memory: boolean;
-  /** The person it runs for has OpenRouter connected: a minion is offered the media tools (#717). */
+  /** The person it runs for has OpenRouter connected: a minion's media tools work (#717). */
   media?: boolean;
+  /** The minion asked for its media tools (#2351, tickets.media): only then are they listed. */
+  mediaTools?: boolean;
   /** The person it runs for has a Codex login this turn can reach: a minion is offered generate_image_codex (#733). */
   codexImages?: boolean;
   /** It leads a cabal or is on one's board (#2090): offered cabal_board; a lead (#2091) cabal_start and cabal_member too. */
@@ -1037,6 +1039,7 @@ export async function launchPlan(facts: TurnFacts): Promise<LaunchPlan> {
   if (facts.memory) env.COORDINATOR_MEMORY = '1';
   if (facts.cabal) env.COORDINATOR_CABAL = facts.cabal === 'lead' ? 'lead' : '1';
   if (facts.media && ticket.kind !== 'coordinator') env.COORDINATOR_MEDIA = '1';
+  if (facts.mediaTools && ticket.kind !== 'coordinator') env.COORDINATOR_MEDIA_TOOLS = '1';
   if (facts.codexImages && ticket.kind !== 'coordinator') env.COORDINATOR_CODEX_IMAGES = '1';
   // The person's own GitHub token (or none, so it can't push).
   if (facts.env.github) env = { ...env, ...facts.env.github };

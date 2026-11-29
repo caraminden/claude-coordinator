@@ -177,7 +177,7 @@ async function runTool(name: string, args: Record<string, unknown>): Promise<str
     case 'edit_image':
     case 'generate_audio':
     case 'generate_speech': {
-      // Offered to every minion so the tool list doesn't follow the sender (#878); refused here when this turn's person has no key.
+      // Listed for a minion that asks for media (#2351), whoever sends, so the list doesn't follow the sender (#878); refused here when this turn's person has no key.
       if (!C().MEDIA) throw new Error("Not on this turn: the person it runs for hasn't connected OpenRouter on their account page. Make it with code instead, or ask them to connect it.");
       const r = await call<{ model: string; paths: string[]; cost_usd: unknown; month_usd: unknown; cap_usd: unknown; left_usd: unknown; warnings?: string[]; over_cap?: boolean }>('POST', `/api/tickets/${C().TICKET}/openrouter`, { tool: name, args });
       if (r.model === 'azure-speech')
@@ -249,8 +249,7 @@ function toolListAll() {
     CONTRAPTION_READ,
     ...audit,
     ...memory,
-    ...MEDIA_TOOL_LIST,
-    CODEX_IMAGE_TOOL,
+    ...(C().MEDIA_TOOLS ? [...MEDIA_TOOL_LIST, CODEX_IMAGE_TOOL] : []),
     ...host,
     ...(C().APPROVALS ? [APPROVE] : []),
   ];

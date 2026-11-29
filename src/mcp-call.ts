@@ -44,8 +44,10 @@ function config(env: NodeJS.ProcessEnv) {
     CABAL_LEAD: env.COORDINATOR_CABAL === 'lead',
     SHARED_DIR: env.COORDINATOR_SHARED_DIR?.replace(/\/+$/, ''),
     APP_TURNS_RUN: env.COORDINATOR_APP_TURNS_RUN === '1',
-    /** Images and sound through the person's own OpenRouter key (#717): listed for every minion, refused on a turn whose person hasn't connected one (#878). */
+    /** Images and sound through the person's own OpenRouter key (#717): listed for a minion that asks for them (MEDIA_TOOLS), refused on a turn whose person hasn't connected one (#878). */
     MEDIA: env.COORDINATOR_MEDIA === '1',
+    /** The minion asked for the image and sound tools (#2351, Cara 2026-11-28 "Only when asked"): they and generate_image_codex are listed only then. */
+    MEDIA_TOOLS: env.COORDINATOR_MEDIA_TOOLS === '1',
     /** generate_image_codex (#733): refused on a turn whose person has no Codex login it can reach (#878). */
     CODEX_IMAGES: env.COORDINATOR_CODEX_IMAGES === '1',
   };

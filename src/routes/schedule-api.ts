@@ -2,7 +2,7 @@
 // standard audit's part of one, and the view a page or tool reads.
 import { APP_NAME } from '../appname.ts';
 import { EFFORTS, MODELS, type Project } from '../db.ts';
-import { HttpError, oneOf, str, type App } from '../http.ts';
+import { HttpError, machinePicks, mediaSwitch, oneOf, str, type App } from '../http.ts';
 import { describeCron, describeTrigger, loadTemplates, renderTemplate, templateFields, templateVars, type Schedule, type TriggerKind } from '../schedules.ts';
 import { pickFor } from '../../public/model-table.js';
 
@@ -25,6 +25,8 @@ export function scheduleFields(app: App, projectId: number, body: Record<string,
     trigger_kind?: TriggerKind | null;
     trigger_count?: number | null;
     trigger_gap_hours?: number | null;
+    machines?: string;
+    media?: number;
   } = {};
   if (all || body.name !== undefined) out.name = str(body.name, 'Name', 80);
   if (all || body.cron !== undefined) out.cron = str(body.cron, 'cron', 100);
@@ -59,6 +61,9 @@ export function scheduleFields(app: App, projectId: number, body: Record<string,
   }
   const count = out.trigger_count !== undefined ? out.trigger_count : (row?.trigger_count ?? null);
   if (count != null && !(out.trigger_kind !== undefined ? out.trigger_kind : row?.trigger_kind)) throw new HttpError(400, 'A trigger needs trigger_kind: ships (to main) or minions (made)');
+  // The machines and media tools each run's minion names (#2351), checked as create_ticket checks them.
+  if (body.machines !== undefined) out.machines = machinePicks(app.store, { kind: 'ticket', project_id: projectId }, body.machines);
+  if (body.media !== undefined) out.media = mediaSwitch(body.media);
   // Its group on the Schedules page (#1083); '' is Other, and left out of a create it is guessed from the name.
   if (body.category !== undefined && body.category !== null) {
     if (typeof body.category !== 'string') throw new HttpError(400, 'category must be text');

@@ -19,6 +19,7 @@ import { advisedModel, tableText } from '../public/model-table.js';
 import { DONE_LINES } from './done-lines.ts';
 import type { QueuedMessage } from './runner.ts';
 import type { ServerTool } from './server-tools.ts';
+import { notOnLine } from './turn-tools.ts';
 
 /** The live checkout: the code this server runs, which Citadel's own Taskmaster may read. */
 export const CHECKOUT = join(import.meta.dirname, '..');
@@ -352,6 +353,8 @@ export function promptParts(
   fableOver = false,
   cabal: CabalRole | null = null,
   serverTools: ServerTool[] = [],
+  notOn: string[] = [],
+  mediaOff = false,
 ): { system: PromptSections; turn: PromptSections } {
   const layers = { app: appInstructions(appText), rules: minionRulesLines(project), scheme: projectInstructions(project, !!appText.trim()) };
   if (ticket.kind === 'coordinator') {
@@ -433,7 +436,7 @@ export function promptParts(
           : 'When you open a GitHub pull request or dispatch a workflow on your branch, the app messages you as "[GitHub]: ..." on its CI, reviews and merge: don\'t wait on CI in a turn or a background loop; set state outside and end the turn.',
       ],
       files: filesDir ? [filesLine(filesDir)] : [],
-      machines: [...serverToolLines(serverTools), ...machineTools(machines)],
+      machines: [...serverToolLines(serverTools), ...machineTools(machines), ...notOnLine(notOn, mediaOff)],
       jobs: jobMachines.length ? [jobsLine(jobMachines)] : [],
     },
   };

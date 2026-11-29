@@ -23,6 +23,8 @@ const SCHEDULE_GATE = {
   trigger_count: { type: ['integer', 'null'], minimum: 1, description: 'Activity trigger: also run early once this many ships to main (or minions made, by trigger_kind) since the last real run, counted in gate_scope and checked hourly; the cron slot stays as the fallback. null clears it' },
   trigger_kind: { type: 'string', enum: ['ships', 'minions'], description: 'What trigger_count counts: ships to main (merges into a build branch not counted) or minions made (counted as min_minions counts them)' },
   trigger_gap_hours: { type: ['integer', 'null'], minimum: 1, maximum: 720, description: "A trigger's floor: never runs early within this many hours of the last real run, nor over a run still working; null is a day" },
+  machines: { type: ['array', 'null'], items: { type: 'string' }, description: "The machines each run's minion gets (#2351): a machine's name, a server tool's (perigee-godot) or windows. None of those lent to the scheme come unless named; [] or null clears" },
+  media: { type: ['boolean', 'null'], description: "true gives each run's minion the image and sound tools (generate_image and the rest); off by default" },
   category: { type: 'string', description: 'The group it shows under on the Schedules page, at most 40 characters: reuse one list_schedules shows (e.g. Code, Tests, Process, Skills and docs, Models and usage, Apps, Read-backs). Left out of schedule_minion, it is guessed from the name' },
 };
 
@@ -611,6 +613,8 @@ export async function runSchemeTool(name: string, args: Record<string, unknown>)
         trigger_count: args.trigger_count,
         trigger_kind: args.trigger_kind,
         trigger_gap_hours: args.trigger_gap_hours,
+        machines: args.machines,
+        media: args.media,
       });
       return `Scheduled. ${scheduleLine(s)}`;
     }
@@ -620,7 +624,7 @@ export async function runSchemeTool(name: string, args: Record<string, unknown>)
     }
     case 'update_schedule': {
       const { schedule_id, ...patch } = args;
-      needOne(patch, ['name', 'cron', 'brief', 'type', 'model', 'effort', 'min_minions', 'gate_scope', 'once', 'paused', 'template', 'notes', 'category', 'trigger_count', 'trigger_kind', 'trigger_gap_hours'], 'update_schedule');
+      needOne(patch, ['name', 'cron', 'brief', 'type', 'model', 'effort', 'min_minions', 'gate_scope', 'once', 'paused', 'template', 'notes', 'category', 'trigger_count', 'trigger_kind', 'trigger_gap_hours', 'machines', 'media'], 'update_schedule');
       return `Updated. ${scheduleLine(await call<ScheduleInfo>('PATCH', `/api/schedules/${Number(schedule_id)}`, patch))}`;
     }
     case 'delete_schedule':

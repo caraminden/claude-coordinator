@@ -64,6 +64,18 @@ const PLUGIN_FOLDERS = {
   description: 'Extra optional plugin folders from get_project_settings (e.g. DevTools for UI work); each costs tokens every turn. Set at creation: changing it later breaks the prompt cache once. [] or null clears.',
 };
 
+const MACHINES = {
+  type: ['array', 'null'],
+  items: { type: 'string' },
+  description:
+    "The machines it gets (#2351): a machine's name, a server tool's (perigee-godot) or windows for the pooled Windows test machines. A minion gets none of those lent to the scheme unless they are named here, and its prompt lists the rest so it can ask. Name only what the work needs: each costs tokens every call. [] or null clears; a change is on from its next turn.",
+};
+
+const MEDIA = {
+  type: ['boolean', 'null'],
+  description: 'true lists the image and sound tools (generate_image, edit_image, generate_audio, generate_speech) for art and audio work; off by default (#2351).',
+};
+
 export const LIST_TICKETS = {
   name: 'list_tickets',
   description: "List the minions in this scheme with their status and latest activity, and the link to each card waiting on people (link a card wherever you mention it). When the scheme's contraptions had errors yesterday, a first line counts them and names the digest file.",
@@ -145,6 +157,8 @@ export const CREATE_TICKET = {
       },
       workflow: WORKFLOW,
       plugin_folders: PLUGIN_FOLDERS,
+      machines: MACHINES,
+      media: MEDIA,
       expected_cost: {
         type: 'number',
         description:
@@ -228,6 +242,8 @@ export const UPDATE_TICKET = {
       reason: PICK_REASON,
       workflow: WORKFLOW,
       plugin_folders: PLUGIN_FOLDERS,
+      machines: MACHINES,
+      media: MEDIA,
       cabal: { type: ['integer', 'string', 'null'], description: 'The #N of the lead whose Plot board it goes on ("<scheme>#N" for a lead in another scheme); null takes it off its board.' },
       start_after: { type: 'null', description: 'Only null: takes a sealed minion off its start_after chain but keeps it sealed. Its brief stays held as mail, it no longer starts when its leader ships, and it starts only when someone unseals it or you message it with unpark.' },
     },
@@ -316,6 +332,8 @@ function ticketLine(t: TicketView): string {
     t.effort ? `effort: ${t.effort}` : '',
     t.workflow ? 'workflow: on' : '',
     t.plugin_dirs ? `plugins: ${t.plugin_dirs.split('\n').join(', ')}` : '',
+    t.machines ? `machines: ${t.machines.split('\n').join(', ')}` : '',
+    t.media ? 'media: on' : '',
     `status: ${t.worker_wait ? workerWaitText(t.worker_wait) : t.status}${t.server_work?.kind === 'job' ? ` (${t.server_work.text}; its end wakes it)` : ''}${t.state ? `, ${stateWord(t.state)}` : ''}${t.asleep ? `, asleep (${t.asleep.by} put it to sleep; any message wakes it)` : ''}${t.queued ? ` (${t.queued} queued)` : ''}${t.closing ? ' (closes after this turn)' : ''}`,
     t.note ? `note: ${t.note}` : '',
     t.branch ? `branch: ${t.branch}` : '',
@@ -607,6 +625,8 @@ export async function runMinionsTool(name: string, args: Record<string, unknown>
         pick_reason: args.reason,
         workflow: args.workflow ?? null,
         plugin_dirs: args.plugin_folders,
+        machines: args.machines ?? undefined,
+        media: args.media ?? undefined,
         expected_cost: args.expected_cost ?? null,
         not_duplicate: args.not_duplicate === true || undefined,
       });
@@ -644,8 +664,8 @@ export async function runMinionsTool(name: string, args: Record<string, unknown>
       return `${how}${copied}${r.left <= 2 ? ` ${r.left} more between you before the loop guard holds them. ${ask}` : ''}`;
     }
     case 'update_ticket':
-      needOne(args, ['title', 'state', 'note', 'replies', 'build', 'model', 'effort', 'workflow', 'plugin_folders', 'start_after', 'cabal'], 'update_ticket');
-      return `Updated. ${ticketLine(await call<TicketView>('PATCH', `/api/tickets/${await id(args)}`, { ...labelFields(args), cabal: args.cabal, model: args.model, effort: args.effort, pick_reason: args.reason, workflow: args.workflow, plugin_dirs: args.plugin_folders }))}`;
+      needOne(args, ['title', 'state', 'note', 'replies', 'build', 'model', 'effort', 'workflow', 'plugin_folders', 'machines', 'media', 'start_after', 'cabal'], 'update_ticket');
+      return `Updated. ${ticketLine(await call<TicketView>('PATCH', `/api/tickets/${await id(args)}`, { ...labelFields(args), cabal: args.cabal, model: args.model, effort: args.effort, pick_reason: args.reason, workflow: args.workflow, plugin_dirs: args.plugin_folders, machines: args.machines, media: args.media }))}`;
     case 'set_thread_status':
       needOne(args, ['title', 'state', 'note', 'replies', 'build'], 'set_thread_status');
       {

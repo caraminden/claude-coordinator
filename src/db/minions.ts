@@ -352,7 +352,7 @@ export const minionQueries = {
   updateTicket(
     this: Store,
     id: number,
-    fields: Partial<Pick<Ticket, 'status' | 'session_id' | 'last_activity' | 'title' | 'state' | 'note' | 'replies' | 'build' | 'parent' | 'model' | 'effort' | 'workflow' | 'plugin_dirs' | 'last_model' | 'last_effort' | 'person_id' | 'picked_because'>>,
+    fields: Partial<Pick<Ticket, 'status' | 'session_id' | 'last_activity' | 'title' | 'state' | 'note' | 'replies' | 'build' | 'parent' | 'model' | 'effort' | 'workflow' | 'plugin_dirs' | 'machines' | 'media' | 'last_model' | 'last_effort' | 'person_id' | 'picked_because'>>,
     by: ChangeBy = { kind: 'server' },
   ) {
     const keys = Object.keys(fields) as (keyof typeof fields)[];

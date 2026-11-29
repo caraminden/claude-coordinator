@@ -15,6 +15,8 @@ export interface TicketView {
   effort?: string | null;
   workflow?: unknown;
   plugin_dirs?: string;
+  machines?: string;
+  media?: number;
   status: string;
   state?: string;
   asleep?: { by: string } | null;

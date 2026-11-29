@@ -348,6 +348,10 @@ export interface Ticket {
   workflow: number;
   /** Its picks from the scheme's optional plugin folders (#361), one per line; '' for none. */
   plugin_dirs: string;
+  /** The machines, server tools and `windows` pool it names (#2351, src/turn-tools.ts), one per line; '' for none of those lent to its scheme. */
+  machines: string;
+  /** 1: its turns list the image and sound tools (#2351). */
+  media: number;
   last_activity: string | null;
   /** When it was dismissed (ms), set on dismiss and cleared on reopen (#1072); null while open, and for one dismissed before this was kept whose close note can't be found. */
   closed_at: number | null;

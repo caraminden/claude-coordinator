@@ -143,6 +143,10 @@ const MIGRATIONS: [table: string, column: string, ddl: string][] = [
   ['tickets', 'last_effort', 'ALTER TABLE tickets ADD COLUMN last_effort TEXT'],
   ['tickets', 'workflow', 'ALTER TABLE tickets ADD COLUMN workflow INTEGER NOT NULL DEFAULT 0'],
   ['tickets', 'plugin_dirs', "ALTER TABLE tickets ADD COLUMN plugin_dirs TEXT NOT NULL DEFAULT ''"],
+  // The machines and server tools a minion names (#2351, src/turn-tools.ts), one per line; '' gets none of those lent to its scheme.
+  ['tickets', 'machines', "ALTER TABLE tickets ADD COLUMN machines TEXT NOT NULL DEFAULT ''"],
+  // 1: its turns list the image and sound tools (#2351, Cara 2026-11-28 "Only when asked").
+  ['tickets', 'media', 'ALTER TABLE tickets ADD COLUMN media INTEGER NOT NULL DEFAULT 0'],
   // What a machine's agent says its owner allows jobs to use (#857, src/machine-jobs.ts JobsOffer), kept while it is offline; null: no jobs block.
   ['machines', 'jobs', 'ALTER TABLE machines ADD COLUMN jobs TEXT'],
   // Its owner's job hours, one-off window and Pause (#857, src/machine-jobs.ts JobSettings); null: the defaults.
@@ -369,6 +373,7 @@ export const SCHEMA_HISTORY = [
   [129, "a CI runner host's row becomes one PC's: last_check's runners flag goes, its CI role's runner_host becomes runner_agent (Build 10 H6, #2202)"],
   [130, 'pool_jobs: every CI job the runner pool has seen (Build 11 P1, #2268)'],
   [131, "pool_jobs.cores: what each job's runner measured, for its kind's learned size (#2333)"],
+  [132, 'tickets.machines, tickets.media: the machines and media tools a minion names (#2351)'],
 ] as const;
 export const SCHEMA_VERSION = SCHEMA_HISTORY.at(-1)![0];
 

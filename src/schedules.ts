@@ -58,6 +58,10 @@ export interface Schedule {
   /** The activity trigger (#1798): run early once this many ships to main or new minions (counted as the gate counts, in gate_scope) since the last real run; null has none. */
   trigger_kind: TriggerKind | null;
   trigger_count: number | null;
+  /** The machines and server tools each run's minion names (#2351, src/turn-tools.ts), one per line; '' for none. */
+  machines: string;
+  /** 1: each run's minion gets the media tools (#2351). */
+  media: number;
   /** A trigger's floor: never runs within this many hours of the last real run; null is a day. */
   trigger_gap_hours: number | null;
   created_by: string;
@@ -427,6 +431,8 @@ export class Schedules {
       trigger_kind: 'TEXT',
       trigger_count: 'INTEGER',
       trigger_gap_hours: 'INTEGER',
+      machines: "TEXT NOT NULL DEFAULT ''",
+      media: 'INTEGER NOT NULL DEFAULT 0',
     };
     for (const [c, ddl] of Object.entries(added)) if (!cols.includes(c)) db.exec(`ALTER TABLE schedules ADD COLUMN ${c} ${ddl}`);
     // A database from before triggers (schema 115, #1798): its standard audits take their template's, this once.
@@ -464,9 +470,14 @@ export class Schedules {
     return next;
   }
 
-  create(s: Pick<Schedule, 'project_id' | 'name' | 'cron' | 'brief' | 'type' | 'created_by'> & Partial<Pick<Schedule, 'model' | 'effort' | 'min_minions' | 'gate_scope' | 'template' | 'notes' | 'category' | 'trigger_kind' | 'trigger_count' | 'trigger_gap_hours'>> & { once?: boolean }, now = Date.now()): Schedule {
+  create(
+    s: Pick<Schedule, 'project_id' | 'name' | 'cron' | 'brief' | 'type' | 'created_by'> & Partial<Pick<Schedule, 'model' | 'effort' | 'min_minions' | 'gate_scope' | 'template' | 'notes' | 'category' | 'trigger_kind' | 'trigger_count' | 'trigger_gap_hours' | 'machines' | 'media'>> & { once?: boolean },
+    now = Date.now(),
+  ): Schedule {
     const r = this.db
-      .prepare('INSERT INTO schedules (project_id, name, cron, brief, type, model, effort, min_minions, gate_scope, once, template, notes, category, trigger_kind, trigger_count, trigger_gap_hours, next_run_at, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .prepare(
+        'INSERT INTO schedules (project_id, name, cron, brief, type, model, effort, min_minions, gate_scope, once, template, notes, category, trigger_kind, trigger_count, trigger_gap_hours, machines, media, next_run_at, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      )
       .run(
         s.project_id,
         s.name,
@@ -484,6 +495,8 @@ export class Schedules {
         s.trigger_count == null ? null : (s.trigger_kind ?? null),
         s.trigger_count ?? null,
         s.trigger_count == null ? null : (s.trigger_gap_hours ?? null),
+        s.machines ?? '',
+        s.media ?? 0,
         this.next(s.cron, now),
         s.created_by,
         now,
@@ -496,7 +509,11 @@ export class Schedules {
    * templated row, without notes, detaches it into a custom copy (#799); notes come with their rendered brief, and a
    * template with its fields attaches one.
    */
-  update(id: number, patch: Partial<Pick<Schedule, 'name' | 'cron' | 'brief' | 'type' | 'model' | 'effort' | 'min_minions' | 'gate_scope' | 'template' | 'notes' | 'category' | 'trigger_kind' | 'trigger_count' | 'trigger_gap_hours'>> & { paused?: boolean; once?: boolean }, now = Date.now()): Schedule {
+  update(
+    id: number,
+    patch: Partial<Pick<Schedule, 'name' | 'cron' | 'brief' | 'type' | 'model' | 'effort' | 'min_minions' | 'gate_scope' | 'template' | 'notes' | 'category' | 'trigger_kind' | 'trigger_count' | 'trigger_gap_hours' | 'machines' | 'media'>> & { paused?: boolean; once?: boolean },
+    now = Date.now(),
+  ): Schedule {
     const old = this.get(id);
     if (!old) throw new ScheduleError('No such schedule');
     const detach = old.template && patch.brief !== undefined && patch.notes === undefined;
@@ -505,8 +522,8 @@ export class Schedules {
     if (patch.cron !== undefined) this.next(s.cron, now);
     const next = s.paused ? null : patch.cron !== undefined || (old.paused && !s.paused) ? this.next(s.cron, now) : old.next_run_at;
     this.db
-      .prepare('UPDATE schedules SET name = ?, cron = ?, brief = ?, type = ?, model = ?, effort = ?, min_minions = ?, gate_scope = ?, once = ?, template = ?, notes = ?, category = ?, trigger_kind = ?, trigger_count = ?, trigger_gap_hours = ?, paused = ?, next_run_at = ? WHERE id = ?')
-      .run(s.name, s.cron, s.brief, s.type, s.model, s.effort, s.min_minions, s.gate_scope, s.once, s.template, s.notes, s.category, s.trigger_count == null ? null : s.trigger_kind, s.trigger_count, s.trigger_count == null ? null : s.trigger_gap_hours, s.paused, next, id);
+      .prepare('UPDATE schedules SET name = ?, cron = ?, brief = ?, type = ?, model = ?, effort = ?, min_minions = ?, gate_scope = ?, once = ?, template = ?, notes = ?, category = ?, trigger_kind = ?, trigger_count = ?, trigger_gap_hours = ?, machines = ?, media = ?, paused = ?, next_run_at = ? WHERE id = ?')
+      .run(s.name, s.cron, s.brief, s.type, s.model, s.effort, s.min_minions, s.gate_scope, s.once, s.template, s.notes, s.category, s.trigger_count == null ? null : s.trigger_kind, s.trigger_count, s.trigger_count == null ? null : s.trigger_gap_hours, s.machines, s.media, s.paused, next, id);
     return this.get(id)!;
   }
 
@@ -815,6 +832,8 @@ export class ScheduledRuns {
       // Its turns run for whoever made the schedule (their GitHub), or the scheme's owner once they're gone; it's theirs.
       const maker = store.findUser('name', s.created_by);
       const made = await this.d.newMinion(project, runMinion(s, maker), by);
+      // The machines and media tools it names (#2351): its minion starts with them, as a Taskmaster's create_ticket would.
+      if (s.machines || s.media) store.updateTicket(made.id, { ...(s.machines ? { machines: s.machines } : {}), ...(s.media ? { media: 1 } : {}) });
       await this.begin(s, project, made, last, minions, now, triggered);
     } catch (err) {
       console.error(`Schedule ${s.id} "${s.name}" didn't start:`, err);

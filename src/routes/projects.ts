@@ -61,7 +61,7 @@ import { iconHeaders, iconVersion, readIcon } from '../scheme-icon.ts';
 import { addArchitectureCheck, addMemoryCurator } from '../standard-audits.ts';
 import { spokenText, TWIN_SCORE, type MemoryHit } from '../memory.ts';
 import { cabalLead, putOnCabal } from './cabals.ts';
-import { afterAllWrites, buildNumber, HttpError, isRecord, json, oneOf, ownWrites, readJson, send, str, ticketView, workflowSwitch, writes, type App, type Ctx, type Route, type TicketView } from '../http.ts';
+import { afterAllWrites, buildNumber, HttpError, isRecord, json, oneOf, ownWrites, readJson, send, str, ticketView, workflowSwitch, machinePicks, mediaSwitch, writes, type App, type Ctx, type Route, type TicketView } from '../http.ts';
 import { poolKey } from '../ci-runner.ts';
 
 // The coordinator only reads and calls its MCP tools; the work happens in the tickets it creates.
@@ -284,6 +284,9 @@ export async function createMinion(app: App, project: Project, body: Awaited<Ret
   } catch (err) {
     throw new HttpError(400, thrown(err).message!);
   }
+  // The machines and media tools it is handed (#2351): checked here too, before it exists.
+  const named = body.machines == null ? '' : machinePicks(store, { kind: 'ticket', project_id: project.id }, body.machines);
+  const media = body.media == null ? 0 : mediaSwitch(body.media);
   // Properties are checked before the minion exists, so a bad one doesn't leave half a minion.
   const props = body.properties == null ? {} : body.properties;
   if (!isRecord(props)) throw new HttpError(400, 'properties must be an object of key: value');
@@ -378,7 +381,7 @@ export async function createMinion(app: App, project: Project, body: Awaited<Ret
   if (cloudOff && asked) notes.push(`Cloud sessions are off for every scheme right now (an admin switch), so it runs at perigee${typeof asked === 'string' ? `; its cloud mark wasn't kept (${asked})` : ''}.`);
   // Its first turn runs for whoever asked: the person, or the person of the Taskmaster's turn that made it.
   store.addPick(id, model, effort, pickBy, because);
-  store.updateTicket(id, { picked_because: because, person_id: caller && !picked ? caller.person_id : (session.uid ?? null), parent: parent?.number ?? null, ...(workflow ? { workflow } : {}), ...(plugins ? { plugin_dirs: plugins } : {}) });
+  store.updateTicket(id, { picked_because: because, person_id: caller && !picked ? caller.person_id : (session.uid ?? null), parent: parent?.number ?? null, ...(workflow ? { workflow } : {}), ...(plugins ? { plugin_dirs: plugins } : {}), ...(named ? { machines: named } : {}), ...(media ? { media } : {}) });
   await ownWrites(); // its build owner and the reply read the row back (#1244)
   if (body.cabal != null) putOnCabal(app, { id, project_id: project.id, title }, body.cabal, session.name, cabal?.row);
   else if (leads) store.ensureCabal(id, project.id);
@@ -648,7 +651,7 @@ function visibleSchemes(store: App['store'], who: { uid?: number; admin?: boolea
 }
 
 // What one line of list_tickets shows (ticketLine in src/mcp.ts), and all a minion gets of another.
-export const LINE_FIELDS = ['number', 'title', 'properties', 'build', 'model', 'effort', 'workflow', 'plugin_dirs', 'status', 'state', 'queued', 'closing', 'note', 'branch', 'created_by', 'parent', 'last_activity', 'open_cards'] as const;
+export const LINE_FIELDS = ['number', 'title', 'properties', 'build', 'model', 'effort', 'workflow', 'plugin_dirs', 'machines', 'media', 'status', 'state', 'queued', 'closing', 'note', 'branch', 'created_by', 'parent', 'last_activity', 'open_cards'] as const;
 
 /** The message ids a Taskmaster session's queue and held mail hold: Mine and Everyone mark other sessions' waiting messages with them (#1853). */
 function queueMarks(app: App, t: Parameters<App['runner']['view']>[0]) {

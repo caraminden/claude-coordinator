@@ -73,6 +73,7 @@ import type { Outbox } from './outbox.ts';
 import type { Chain, LiveWaiters, TimedWakes } from './wake.ts';
 import type { ClientErrors, DeployWatch } from './deploy-watch.ts';
 import type { StatusPage } from './status-page.ts';
+import { cleanMachineNames, machineNamesFor } from './turn-tools.ts';
 
 /** An answer with a status: what any route or module throws to refuse a request. */
 export class HttpError extends Error {
@@ -312,6 +313,23 @@ export function workflowSwitch(v: unknown, ticket?: { kind: string }): number {
   if (v === null || v === '' || v === false) return 0;
   if (v !== true) throw new HttpError(400, 'Workflow must be true or false');
   if (ticket?.kind === 'coordinator') throw new HttpError(400, 'Only minions can use the Workflow tool');
+  return 1;
+}
+
+/** The machines a minion names (#2351), checked against what its scheme can name (src/turn-tools.ts machineNamesFor). */
+export function machinePicks(store: Store, ticket: { kind: string; project_id: number }, v: unknown): string {
+  if (ticket.kind === 'coordinator') throw new HttpError(400, 'Only minions name machines');
+  try {
+    return cleanMachineNames(v, machineNamesFor(store.listMachines(), ticket.project_id));
+  } catch (err) {
+    throw new HttpError(400, err instanceof Error ? err.message : String(err));
+  }
+}
+
+/** The media switch (#2351): true lists a minion's image and sound tools; false or null takes them off. */
+export function mediaSwitch(v: unknown): number {
+  if (v === null || v === '' || v === false) return 0;
+  if (v !== true) throw new HttpError(400, 'media must be true or false');
   return 1;
 }
 

@@ -101,7 +101,7 @@ test('a workspace turn works end to end with the agent on the machines URL: its 
   const project = await call('/api/projects', { method: 'POST', body: { name: 'Vault' } });
   await call(`/api/machines/${machine.id}`, { method: 'PATCH', body: { projects: [project.id] } }); // a new machine is lent to no scheme (#438)
   const before = turns().length;
-  const ticket = await call(`/api/projects/${project.id}/tickets`, { method: 'POST', body: { message: 'vault' } });
+  const ticket = await call(`/api/projects/${project.id}/tickets`, { method: 'POST', body: { message: 'vault', machines: ['studio'] } }); // a minion gets only the machines it names (#2351)
   const turn = (await until('a turn', () => turns().length > before && turns())).at(-1);
   assert.equal(turn.error, undefined);
   assert.ok(turn.allow.includes('mcp__studio-ws'));

@@ -605,8 +605,11 @@ export class RunnerPool {
    * such machine (its OS, or a signed-in session for a desktop job). For CI health's "fine" (a pool scheme has no standing runner to be online).
    */
   able(scheme: number): string[] {
-    const can = this.d.machines().filter((m) => m.schemes.includes(scheme) && !m.off && (this.refused.get(m.id)?.n ?? 0) < POOL.refusedAfter);
-    const fits = (n: Needs) => n.os !== null && can.some((m) => m.os.includes(n.os!) && (!n.session || m.session));
+    const lent = this.d.machines().filter((m) => m.schemes.includes(scheme));
+    const can = lent.filter((m) => !m.off && (this.refused.get(m.id)?.n ?? 0) < POOL.refusedAfter);
+    // As place(): a plain job counts a test-box VM only when no PC of its OS lends the scheme CI (#2363).
+    const pcFor = (n: Needs) => !n.session && lent.some((m) => !m.session && m.os.includes(n.os!) && m.limit >= n.size);
+    const fits = (n: Needs) => n.os !== null && can.some((m) => m.os.includes(n.os!) && (n.session ? m.session : !m.session || !pcFor(n)));
     return (this.queued.get(scheme) ?? []).every(fits) ? can.map((m) => m.name) : [];
   }
 

@@ -607,7 +607,7 @@ test("the prune keeps each kind's newest measured runs, however old: a weekly jo
 
 // P3 (#2275): the pool starts one-job runners for a scheme switched to it; the rest it only watches.
 const TOC = 9;
-function poolWorld(o: { pooled?: Set<number>; standing?: Set<string>; limit?: number; store?: ReturnType<typeof books>; at?: number } = {}) {
+function poolWorld(o: { pooled?: Set<number>; standing?: Set<string>; limit?: number; store?: ReturnType<typeof books>; at?: number; more?: PoolPc[] } = {}) {
   const toc = 'caraminden/theory-of-crafting';
   const peek = 'caraminden/peek-auras';
   let now = o.at ?? NOW;
@@ -620,7 +620,7 @@ function poolWorld(o: { pooled?: Set<number>; standing?: Set<string>; limit?: nu
   const pool = new RunnerPool({
     scheme: (r) => (r === toc ? { id: TOC, name: 'Theory of Crafting' } : r === peek ? { id: PEEK, name: 'Peek Auras' } : null),
     first: () => 'caraminden/claude-coordinator',
-    machines: () => [desk],
+    machines: () => [desk, ...(o.more ?? [])],
     store,
     log: (l) => logs.push(l),
     now: () => now,
@@ -842,6 +842,20 @@ test("which machines could take a pool scheme's jobs: lending it CI, not off, an
   w.pool.pass(w.sight([]));
   w.desk.off = 'is offline';
   assert.deepEqual(w.pool.able(TOC), []);
+});
+
+test("a paused PC's plain jobs aren't fine because a test-box VM is on: the VM takes only desktop and perf jobs while the PC can run them (#2363 follow-up)", () => {
+  const vm: PoolPc = { id: 12, name: 'citadel-test-vm', priority: null, os: ['windows'], session: true, schemes: [PEEK], limit: 6, off: null, hosts: ['VM'] };
+  const w = poolWorld({ pooled: new Set([PEEK]), more: [vm] });
+  w.desk.session = false;
+  w.desk.off = 'is paused';
+  w.pool.pass(w.sight([w.j(w.peek, 31)]));
+  assert.deepEqual(w.pool.able(PEEK), [], 'its build waits for cara-desktop');
+  w.pool.pass(w.sight([w.j(w.peek, 32, { labels: ['self-hosted', 'peek-auras-desktop'] })]));
+  assert.deepEqual(w.pool.able(PEEK), ['citadel-test-vm'], "a desktop job is the VM's");
+  w.desk.off = null;
+  w.pool.pass(w.sight([w.j(w.peek, 31)]));
+  assert.deepEqual(w.pool.able(PEEK), ['cara-desktop', 'citadel-test-vm']);
 });
 
 test('a runner that took its job but is never seen running on it (too short to read, or its end report lost) gives its room back after a while (Build 11 P3)', () => {

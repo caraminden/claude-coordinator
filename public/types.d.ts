@@ -115,6 +115,10 @@ export interface Ticket {
   picked_because: string | null;
   workflow: number;
   plugin_dirs: string;
+  /** The machines it names (#2351), one per line. */
+  machines: string;
+  /** 1: its media tools are on (#2351). */
+  media: number;
   last_activity: string | null;
   closed_at: number | null;
   person_id: number | null;
@@ -176,6 +180,8 @@ export interface Ticket {
   fresh_pending: boolean;
   default_effort: string | null;
   optional_plugin_dirs: string[];
+  /** What its Machines picker offers (#2351). */
+  offered_machines: string[];
 }
 
 /** A scheme's row (src/db-rows.ts Project). */

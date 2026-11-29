@@ -97,8 +97,8 @@ button.reply-chip.sent { background: var(--accent); color: var(--on-accent); opa
   /* 16px so iOS doesn't zoom into a select on tap. */
   .composer .picker-row select.picker { flex: 1; min-width: 0; font-size: 16px; }
   /* Plugins: its checkboxes right in the row, no button and menu of their own. */
-  #plugin-row { align-items: flex-start; }
-  #plugin-row .picker-label { padding-top: 0.8rem; }
+  #tools-row { align-items: flex-start; }
+  #tools-row .picker-label { padding-top: 0.8rem; }
   .composer .picker-row .plugin-picker { position: static; flex: 1; min-width: 0; }
   .composer .picker-row .plugin-button { display: none; }
   .composer .picker-row .plugin-menu, .composer .picker-row .plugin-menu[hidden] { position: static; display: flex; width: auto; max-width: none; padding: 0; background: none; border: 0; box-shadow: none; }

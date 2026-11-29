@@ -1243,7 +1243,7 @@ function modelPicker(chatId) {
   const because = h('span', { class: 'picker-because', id: 'picker-because' });
   /** @param {string} name @param {HTMLElement} control @param {string} [id] */
   const row = (name, control, id) => h('span', { class: 'picker-row', id }, h('span', { class: 'picker-label', 'aria-hidden': 'true' }, name), control);
-  const pickers = h('span', { class: 'pickers', id: 'pickers' }, row('Model', model), row('Effort', effort), row('Workflow', workflow, 'workflow-row'), row('Plugins', pluginPicker(chatId), 'plugin-row'), because);
+  const pickers = h('span', { class: 'pickers', id: 'pickers' }, row('Model', model), row('Effort', effort), row('Workflow', workflow, 'workflow-row'), row('Tools', toolsPicker(chatId), 'tools-row'), because);
   return settingsMenu(pickers);
 }
 
@@ -1293,14 +1293,14 @@ function settingsMenu(pickers) {
 const pluginName = (dir) => /** @type {string} */ (dir.replace(/\/+$/, '').split('/').pop());
 
 /**
- * Plugins (#361): which of the scheme's optional plugin folders this minion loads, as a checkbox per
- * folder in a menu over the button. Shown only on a minion in a scheme that has optional folders.
+ * Tools (#361, #2351): what this minion's turns get beyond the defaults, as checkboxes in a menu over the button: the
+ * media tools, the lent machines and server tools it names, and the scheme's optional plugin folders. Minions only.
  */
 /** @param {number} chatId */
-function pluginPicker(chatId) {
-  const button = h('button', { type: 'button', class: 'picker plugin-button', id: 'plugin-picker', 'aria-haspopup': 'true', 'aria-expanded': 'false', hidden: true });
-  const menu = h('div', { class: 'plugin-menu', id: 'plugin-menu', hidden: true });
-  const wrap = h('span', { class: 'plugin-picker', id: 'plugin-picker-wrap', hidden: true }, button, menu);
+function toolsPicker(chatId) {
+  const button = h('button', { type: 'button', class: 'picker plugin-button', id: 'tools-picker', 'aria-haspopup': 'true', 'aria-expanded': 'false', hidden: true });
+  const menu = h('div', { class: 'plugin-menu', id: 'tools-menu', hidden: true });
+  const wrap = h('span', { class: 'plugin-picker', id: 'tools-picker-wrap', hidden: true }, button, menu);
   const close = () => {
     menu.hidden = true;
     button.setAttribute('aria-expanded', 'false');
@@ -1318,9 +1318,13 @@ function pluginPicker(chatId) {
       button.focus();
     }
   });
-  menu.addEventListener('change', () => {
-    const picks = [...menu.querySelectorAll('input')].filter((b) => b.checked).map((b) => b.value);
-    setTicketField(chatId, 'plugin_dirs', picks, picks.length ? picks.map(pluginName).join(', ') : 'no plugins');
+  menu.addEventListener('change', (e) => {
+    const field = /** @type {HTMLInputElement} */ (e.target).dataset.field;
+    /** @param {string} f */
+    const picks = (f) => [...menu.querySelectorAll(`input[data-field="${f}"]`)].filter((b) => /** @type {HTMLInputElement} */ (b).checked).map((b) => /** @type {HTMLInputElement} */ (b).value);
+    if (field === 'media') setTicketField(chatId, 'media', /** @type {HTMLInputElement} */ (e.target).checked, /** @type {HTMLInputElement} */ (e.target).checked ? 'on' : 'off');
+    if (field === 'machines') setTicketField(chatId, 'machines', picks('machines'), picks('machines').join(', ') || 'no machines');
+    if (field === 'plugin_dirs') setTicketField(chatId, 'plugin_dirs', picks('plugin_dirs'), picks('plugin_dirs').map(pluginName).join(', ') || 'no plugins');
   });
   return wrap;
 }
@@ -1404,37 +1408,52 @@ export function renderModelPicker() {
   workflow.classList.toggle('is-default', !t.workflow);
   workflow.title = `${t.workflow ? 'This minion can use the Workflow tool' : 'Workflow tool off for this minion'}: turning it on adds ~2k tokens to every call, and a change breaks the prompt cache once${later}`;
   workflow.setAttribute('aria-label', workflow.title);
-  const picked = renderPluginPicker(t, later);
-  renderSettingsButton(t, picked, later);
+  const picked = renderToolsPicker(t, later);
+  renderSettingsButton(t, picked.plugins, later, picked.machines);
 }
 
 /** The phone settings button: a dot when anything is off its default, and the settings in its label. */
-/** @param {Ticket} t @param {string[]} picked @param {string} later */
-function renderSettingsButton(t, picked, later) {
+/** @param {Ticket} t @param {string[]} picked @param {string} later @param {string[]} [machines] */
+function renderSettingsButton(t, picked, later, machines = []) {
   const button = document.getElementById('settings-picker');
   if (!button) return;
-  const off = [t.model && modelName(t.model), t.effort && `${t.effort} effort`, t.workflow && t.kind !== 'coordinator' && 'Workflow on', picked.length && `plugins: ${picked.map(pluginName).join(', ')}`].filter(Boolean);
+  const off = [t.model && modelName(t.model), t.effort && `${t.effort} effort`, t.workflow && t.kind !== 'coordinator' && 'Workflow on', t.media && t.kind !== 'coordinator' && 'Media on', machines.length && `machines: ${machines.join(', ')}`, picked.length && `plugins: ${picked.map(pluginName).join(', ')}`].filter(
+    Boolean,
+  );
   button.classList.toggle('is-default', !off.length);
   button.title = `Settings for this minion: ${off.length ? off.join(', ') : 'all on their defaults'}${later}`;
   button.setAttribute('aria-label', button.title);
 }
 
-/** @param {Ticket} t @param {string} later */
-function renderPluginPicker(t, later) {
-  const wrap = document.getElementById('plugin-picker-wrap');
-  const button = document.getElementById('plugin-picker');
-  const menu = document.getElementById('plugin-menu');
-  if (!wrap || !button || !menu) return [];
-  const offered = t.optional_plugin_dirs ?? [];
-  // A pick an admin has since taken off the list no longer loads, so it isn't shown as on.
-  const picked = (t.plugin_dirs ? t.plugin_dirs.split('\n') : []).filter((d) => offered.includes(d));
-  wrap.hidden = button.hidden = /** @type {HTMLElement} */ (document.getElementById('plugin-row')).hidden = t.kind === 'coordinator' || !offered.length;
-  button.textContent = !picked.length ? 'No plugins' : picked.length === 1 ? pluginName(picked[0]) : `${picked.length} plugins`;
-  button.classList.toggle('is-default', !picked.length);
-  button.title = `${picked.length ? `Extra plugins for this minion: ${picked.map(pluginName).join(', ')}` : 'No extra plugins for this minion'}: each costs tokens and memory on every turn, and a change breaks the prompt cache once${later}`;
+/** @param {Ticket} t @param {string} later @returns {{ plugins: string[], machines: string[] }} */
+function renderToolsPicker(t, later) {
+  const none = { plugins: [], machines: [] };
+  const wrap = document.getElementById('tools-picker-wrap');
+  const button = document.getElementById('tools-picker');
+  const menu = document.getElementById('tools-menu');
+  if (!wrap || !button || !menu) return none;
+  wrap.hidden = button.hidden = /** @type {HTMLElement} */ (document.getElementById('tools-row')).hidden = t.kind === 'coordinator';
+  if (t.kind === 'coordinator') return none;
+  const offeredPlugins = t.optional_plugin_dirs ?? [];
+  // A plugin an admin has since taken off the list no longer loads, so it isn't shown as on.
+  const plugins = (t.plugin_dirs ? t.plugin_dirs.split('\n') : []).filter((d) => offeredPlugins.includes(d));
+  const machines = t.machines ? t.machines.split('\n').filter(Boolean) : [];
+  // A machine since gone from the list still shows, ticked, so it can be taken off.
+  const offeredMachines = [...(t.offered_machines ?? []), ...machines.filter((n) => !(t.offered_machines ?? []).includes(n))];
+  const on = [...(t.media ? ['media'] : []), ...machines, ...plugins.map(pluginName)];
+  button.textContent = !on.length ? 'No extra tools' : on.length === 1 ? on[0] : `${on.length} tools`;
+  button.classList.toggle('is-default', !on.length);
+  button.title = `${on.length ? `Extra tools for this minion: ${on.join(', ')}` : 'No extra tools for this minion'}: each costs tokens on every call, and a change breaks the prompt cache once${later}`;
   button.setAttribute('aria-label', button.title);
-  const focused = menu.contains(document.activeElement) ? /** @type {HTMLInputElement} */ (document.activeElement).value : null;
-  menu.replaceChildren(h('p', { class: 'muted small' }, 'Extra plugins for this minion'), ...offered.map((d) => h('label', { title: d }, h('input', { type: 'checkbox', value: d, checked: picked.includes(d) }), ` ${pluginName(d)}`)));
-  if (focused) /** @type {HTMLElement | null} */ (menu.querySelector(`input[value="${CSS.escape(focused)}"]`))?.focus();
-  return t.kind === 'coordinator' ? [] : picked;
+  const focused = menu.contains(document.activeElement) ? /** @type {HTMLInputElement} */ (document.activeElement) : null;
+  /** @param {string} field @param {string} value @param {boolean} checked @param {string} text @param {string} title */
+  const box = (field, value, checked, text, title) => h('label', { title }, h('input', { type: 'checkbox', value, checked, 'data-field': field }), ` ${text}`);
+  menu.replaceChildren(
+    h('p', { class: 'muted small' }, 'Extra tools for this minion'),
+    box('media', 'media', !!t.media, 'Media (images, sound)', "generate_image, edit_image, generate_audio and generate_speech, on its person's OpenRouter key"),
+    ...(offeredMachines.length ? [h('p', { class: 'muted small' }, 'Machines'), ...offeredMachines.map((n) => box('machines', n, machines.includes(n), n, n === 'windows' ? 'The pooled Windows test machines' : n))] : []),
+    ...(offeredPlugins.length ? [h('p', { class: 'muted small' }, 'Plugins'), ...offeredPlugins.map((d) => box('plugin_dirs', d, plugins.includes(d), pluginName(d), d))] : []),
+  );
+  if (focused) /** @type {HTMLElement | null} */ (menu.querySelector(`input[data-field="${CSS.escape(focused.dataset.field ?? '')}"][value="${CSS.escape(focused.value)}"]`))?.focus();
+  return { plugins, machines };
 }

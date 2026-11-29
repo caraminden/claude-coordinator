@@ -938,7 +938,7 @@ if (serverTools) runner.serverTools = (projectId, kind) => serverToolsFor(projec
 // A machine named like a tool the server runs (src/server-tools.ts) is left out: perigee-godot's old row (#2179).
 runner.machines = (project, askers) =>
   machines.online().flatMap((m) => {
-    if (SERVER_TOOLS.some((t) => t.name === m.name)) return [];
+    if (SERVER_TOOLS.some((t) => t.name === m.name) || !ownerBusy.lendsNow(m, askers)) return [];
     const tools = lendsRole(store, m, 'tools', project, askers);
     const screen = m.servers.includes('ws') && lendsRole(store, m, 'screen', project, askers);
     return tools || screen ? [{ ...m, servers: tools ? m.servers : [], ...(screen ? { screen: true as const } : {}) }] : [];

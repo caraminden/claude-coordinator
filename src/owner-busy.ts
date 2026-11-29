@@ -12,8 +12,8 @@
 //     whole PC stays under BUSY.ciShare instead of the pool's usual share, so her own use, measured in the PC's reading,
 //     takes room and the rest still runs. Only short memory steps back. "Run CI anyway" sets that spell aside until it clears.
 //   - Manners (friends' PCs F4, specs/friends-pcs.md section 2; Cara, 2026-11-29, "Good-guest limits"): its owner's lending
-//     hours, and on battery or on a connection Windows marks metered, for every role it lends others (CI, builds, GPU jobs):
-//     nothing new starts. A running job is never stopped or slowed by them, and the agent holds the PC awake only while one
+//     hours, and on battery or on a connection Windows marks metered, for every role it lends others (CI, builds, GPU jobs, and
+//     Tools and the Windows screen to a turn its owner didn't ask for): nothing new starts. A running job is never stopped or slowed by them, and the agent holds the PC awake only while one
 //     runs (front's answer). The upload cap rides to each CI slot's .env for tools/ci-upload.sh.
 // Every number here is #2264's starting value, not Cara's: tune them here and nowhere else.
 import { pacificClock, pacificDay, pacificDayStart, pacificStamp } from './pacific.ts';
@@ -321,6 +321,11 @@ export class OwnerBusy {
   held(machine: number, skipHours = false): string | null {
     const now = this.d.now();
     return heldWords(mannersOf(this.d.store, machine), this.pcOf(machine, now), now, skipHours);
+  }
+
+  /** Whether a turn starting now gets the machine's Tools or Windows screen: its owner's own always, anyone else's only while no manner holds it. */
+  lendsNow(machine: { id: number; owner_id: number | null }, askers: readonly number[]): boolean {
+    return askers.includes(machine.owner_id ?? -1) || this.held(machine.id) === null;
   }
 
   private watch(machine: number): BusyWatch {

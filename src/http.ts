@@ -446,7 +446,7 @@ export interface App {
   /** A scheme's old runners parked while its move to the pool is on trial (src/runner-park.ts, P6); absent in tests that don't need it. */
   park?: Pick<RunnerPark, 'begin' | 'keep' | 'state' | 'tick'>;
   /** Each CI machine's pause and its owner's busy spells (src/owner-busy.ts, Build 11 P4); absent in tests that don't need it. */
-  ownerBusy?: Pick<OwnerBusy, 'front' | 'pause' | 'resume' | 'anyway' | 'use' | 'held'>;
+  ownerBusy?: Pick<OwnerBusy, 'front' | 'pause' | 'resume' | 'anyway' | 'use' | 'held' | 'lendsNow'>;
   /** The heavy jobs each place holds or has waiting (src/heavy-now.ts, #2109); absent in tests that don't need it. */
   heavyNow?: (canSee: (projectId: number) => boolean, owns: (machineId: number) => boolean) => HeavyNow;
   /** Where citadel-heavy's heavy jobs go, and the Builds role's container jobs (src/heavy-builds.ts, H2); absent in tests that don't need it. */

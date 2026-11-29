@@ -449,7 +449,7 @@ const heldLabel = (held) => {
  */
 function mannersPart(m, c, redraw) {
   const has = m.manners;
-  if (!has || !isMine(m) || !['ci', 'builds', 'gpu'].some((k) => roleOf(m, /** @type {MachineRoleKey} */ (k))?.on)) return null;
+  if (!has || !isMine(m) || !SHARED_ROLES.some((k) => roleOf(m, /** @type {MachineRoleKey} */ (k))?.on)) return null;
   const cur = has;
   // The pool's newer word on what holds it, where CI is lent; the machine row's otherwise.
   const held = c?.use ? (c.use.held ?? null) : cur.held;
@@ -527,8 +527,8 @@ function mannersPart(m, c, redraw) {
       ),
       check('battery', 'Wait while it runs on battery'),
       check('metered', 'Wait on a metered connection'),
-      h('label', { class: 'row small' }, 'Upload to Citadel at most', upload, 'Mbit/s'),
-      h('p', { class: 'muted small' }, 'These hold only new CI jobs, builds and GPU jobs; running ones finish, and the PC stays awake only while one runs. A GPU job waits for its job hours and these hours both; your own "Run now" passes both.'),
+      h('label', { class: 'row small' }, 'CI uploads to Citadel at most', upload, 'Mbit/s'),
+      h('p', { class: 'muted small' }, 'These hold new CI jobs, builds and GPU jobs, and keep your Tools and Windows screen from turns you didn\'t ask for; running ones finish, and the PC stays awake only while one runs. A GPU job waits for its job hours and these hours both; your own "Run now" passes both.'),
     ),
   );
   box.addEventListener('toggle', () => {

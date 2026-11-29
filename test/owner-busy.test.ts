@@ -318,6 +318,17 @@ test("a held machine's reason names it, nothing starts there, and a pause still 
   assert.equal(offWords({ pause: { until: null, by: 'Pip', at: T0, words: 'until resumed' }, busy: null, held: 'on battery' }), 'is paused until resumed');
 });
 
+test("a turn its owner didn't ask for gets the PC's Tools and Windows screen only while no manner holds it; its owner's own always (F4)", () => {
+  const w = world();
+  const pc = { id: 7, owner_id: 3 };
+  assert.equal(w.busy.lendsNow(pc, [9]), true, 'nothing holds it');
+  w.busy.front(7, null, { power: 'battery', metered: false });
+  assert.equal(w.busy.lendsNow(pc, [9]), false, "someone else's turn, on battery");
+  assert.equal(w.busy.lendsNow(pc, []), false, 'a turn nobody asked for');
+  assert.equal(w.busy.lendsNow(pc, [9, 3]), true, 'its owner asked: their own PC is theirs to use');
+  assert.equal(w.busy.lendsNow({ id: 7, owner_id: null }, [9]), false, 'no owner, no exemption');
+});
+
 test("a look reads the agent's power and network with its front, its owner's manners from settings, and forgets a stale word", () => {
   const w = world();
   w.busy.front(7, null, { power: 'battery', metered: false });

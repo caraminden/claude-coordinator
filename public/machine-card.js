@@ -450,7 +450,9 @@ export function diskLine(c) {
   const parts = [];
   if (d.used_gb !== null) parts.push(d.cap_gb === null ? `Citadel keeps ${Math.round(d.used_gb)} GB here` : `Citadel keeps ${Math.round(d.used_gb)} of ${d.cap_gb} GB here`);
   if (d.free !== null) parts.push(`${Math.floor(d.free / 1e9)} GB free on the drive`);
-  const low = c.off?.startsWith('has only ') ? ` New CI jobs wait: it ${c.off}.` : '';
+  // The floor comes from the server's reason (src/runner-pool.ts lowDisk), so its figure lives in one place.
+  const floor = c.off?.startsWith('has only ') ? c.off.match(/under (\d+) GB/)?.[1] : null;
+  const low = floor ? ` New CI jobs wait until ${floor} GB is free.` : '';
   return h('div', { class: 'muted small' }, `${parts.join(' · ')}.${low}`);
 }
 

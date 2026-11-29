@@ -207,15 +207,17 @@ export async function triggerHandoff(app: App, ticket: Ticket, body: Record<stri
   }
   const { store, waiters } = app;
   let on: NonNullable<Armed['live']>;
-  const n = /^#?(\d+)$/.exec(String(live).trim());
-  if (n) {
-    const leader = store.getTicketByNumber(ticket.project_id, Number(n[1]));
-    if (!leader || leader.kind === 'coordinator') throw new HttpError(404, `Not handed off: there is no minion #${n[1]} in this scheme`);
+  // `#N`, or a bare number too short for a commit prefix: an all-digit sha like 6445170933 is a commit, not a minion.
+  const asked = /^(?:#(\d+)|(\d{1,6}))$/.exec(String(live).trim());
+  const num = asked && (asked[1] ?? asked[2]);
+  if (num) {
+    const leader = store.getTicketByNumber(ticket.project_id, Number(num));
+    if (!leader || leader.kind === 'coordinator') throw new HttpError(404, `Not handed off: there is no minion #${num} in this scheme`);
     if (leader.id === ticket.id) throw new HttpError(400, 'Not handed off: a hand-off waits on another minion, not your own');
     const f = await waiters.follow(leader.id, 'live');
     if (f.state === 'unshipped') throw new HttpError(409, `Not handed off: #${leader.number} was dismissed without shipping, so its work will never be live`);
     if (f.state === 'go') return null;
-    on = { after: leader.id, number: leader.number ?? Number(n[1]), base: f.base, since: f.since };
+    on = { after: leader.id, number: leader.number ?? Number(num), base: f.base, since: f.since };
   } else {
     const elsewhere = await waiters.elsewhere(ticket.id);
     const commit = await waiters.resolve(String(live).trim(), store.getProject(ticket.project_id)?.repo_dir ?? null, !!elsewhere);

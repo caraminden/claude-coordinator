@@ -318,6 +318,8 @@ test("when: {live} on what's live already ships at once; an unknown minion or co
   const m = await minion('src/a.ts');
   assert.equal((await m.handOff({ when: { live: '#99999' } })).status, 404);
   assert.equal((await m.handOff({ when: { live: 'abcdef1234' } })).status, 400);
+  const digits = await m.handOff({ when: { live: '1234567890' } }); // an all-digit prefix is read as a commit (none here), not minion #1234567890
+  assert.match(String(digits.data.error), /no commit 1234567890/);
   assert.equal((await m.handOff({ when: { live: `#${m.number}` } })).status, 400, 'not its own');
   assert.equal((await m.handOff({ when: 'soon' })).status, 400);
   const r = await m.handOff({ when: { live: `#${gone.number}` } });

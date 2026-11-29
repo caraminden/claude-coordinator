@@ -8,6 +8,9 @@
 //
 // --stub '<path>=<json>' (repeatable) answers that fetch path ('/api/x' or 'api/x', with or without its query) with the
 // JSON, from before the page's first script runs; --before runs only after the page's first read, so it is too late for that.
+// The path matches with or without the base the page is served under (the dev copy's /c/), so '/api/x' answers a
+// fetch to '/c/api/x'. A stub no fetch matched by the shot prints one warning naming it. Seeded machine ids and
+// names change per seed: a stub naming one is built from the /api/... answer at run time, not typed in.
 //
 // A route is the hash after the URL ('#/p/2/t/639', '#/p/2/settings'); none, or '/', is the front door. Each
 // route is shot at each width and theme, as <out>/<route>-<width>[-dark].png (out: $TMPDIR/ui-shot).
@@ -107,9 +110,12 @@ export function stubScript(stubs: { path: string; json: string }[]): string {
   return `(() => {
   const stubs = ${JSON.stringify(stubs)};
   const real = window.fetch.bind(window);
+  const base = location.pathname.slice(0, location.pathname.lastIndexOf('/')); // '/c' when the page is at /c/
+  window.__uiShotStubHits = [];
   window.fetch = (input, init) => {
     const u = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, location.href);
-    const hit = stubs.find((s) => s.path === u.pathname || s.path === u.pathname + u.search);
+    const hit = stubs.find((s) => [u.pathname, u.pathname + u.search].some((p) => p === s.path || (base && p === base + s.path)));
+    if (hit) (window.__uiShotStubHits ||= []).includes(stubs.indexOf(hit)) || window.__uiShotStubHits.push(stubs.indexOf(hit));
     return hit ? Promise.resolve(new Response(hit.json, { status: 200, headers: { 'content-type': 'application/json' } })) : real(input, init);
   };
 })();`;
@@ -425,6 +431,14 @@ export async function open(route = '/', { width = 1440, args = [] as string[] } 
   }
 }
 
+/** One line naming each stub no fetch matched, so a miss is never silent. */
+async function warnUnmatchedStubs(page: Page, stubs: Opts['stubs'], label: string) {
+  if (!stubs.length) return;
+  const hit = (await within(page.evaluate('window.__uiShotStubHits || []'), 5000).catch(() => null)) as number[] | null;
+  if (!hit) return;
+  for (const [i, s] of stubs.entries()) if (!hit.includes(i)) console.log(`  ${label}: warning: --stub ${s.path} matched no fetch (the page's fetches go to its base, like /c/api/..., and the path is checked with or without it)`);
+}
+
 async function main() {
   const o = parseArgs(process.argv.slice(2));
   const t0 = Date.now();
@@ -456,6 +470,7 @@ async function main() {
               );
             }
             if (!o.steps.some((s) => s.verb === 'shot')) await shoot();
+            await warnUnmatchedStubs(page, o.stubs, label);
           } catch (e) {
             failed++;
             console.log(`FAILED ${label}, at ${at}: ${(e as Error).message.split('\n')[0].replace(/^Error: /, '')}`);

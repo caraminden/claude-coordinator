@@ -147,6 +147,7 @@ const KEPT: Record<string, Record<string, number>> = {
     'test/runner-agent.test.ts': 2,
     'test/runner-linux-scripts.test.ts': 1,
     'test/runner-slot-start.test.ts': 1, // root's id, install -o, runuser and systemd-run, so runner-slot.sh start runs whole as a plain user: no shared helper plays them
+    'test/runner-slot-logs.test.ts': 1, // the same root-tool stand-ins for runner-slot.sh logs (id -u, stat, runuser), run as a plain user (#2443): no shared helper plays them
     'test/running-turn.test.ts': 1,
     'test/scheme-setup-land-build.test.ts': 2,
     'test/scheme-setup-land-ci.test.ts': 5,

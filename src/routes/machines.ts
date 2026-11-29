@@ -574,7 +574,7 @@ const runnerAskers = { who: ['person', 'minion', 'taskmaster'], refuse: "Only a 
 const askerOf = ({ session, caller, app }: Ctx) => (caller ? app.store.turnAsker(caller.id) : (session.uid ?? null));
 
 /**
- * The machine a minion's pooled Windows tools open (Build 7 M5): one whose Windows screen role is lent to its scheme for
+ * The machine a minion's pooled Windows tools open (Build 7 M5): one whose Windows screen and Tools roles are lent to its scheme for
  * this turn's asker, online with its workspace tools up and, if it is a person's own, one the turn got at its start
  * (runner.machines adds those); the one it last used while it can, else the shortest screen line.
  */
@@ -583,9 +583,11 @@ function pickWindows(app: App, caller: Ticket, project: Project | undefined, ser
   if (!project || caller.kind === 'coordinator') throw new HttpError(403, "That machine isn't lent to this scheme");
   const asker = app.store.turnAsker(caller.id);
   const owned = app.runner.ownedMachines(caller.id);
+  const askers = asker === null ? [] : [asker];
+  // Its Tools role too (the folders and tasks the pooled tools run): the same lend list_machines reads as "minions get it".
   const eligible = app.machines
     .online()
-    .filter((m) => m.servers.includes('ws') && lendsRole(app.store, m, 'screen', project, asker === null ? [] : [asker]) && (lendsToEveryone(app.store, m, 'screen') || owned.includes(m.id)))
+    .filter((m) => m.servers.includes('ws') && lendsRole(app.store, m, 'screen', project, askers) && lendsRole(app.store, m, 'tools', project, askers) && (lendsToEveryone(app.store, m, 'screen') || owned.includes(m.id)))
     .map((m) => ({ id: m.id, name: m.name, busy: app.machines.screenBusy(m.id, caller.id), priority: m.priority ?? null }));
   const got = app.machines.windows.pick(caller.id, eligible);
   if (!got) throw new HttpError(503, `No Windows machine lent to ${project.name} is online with its workspace tools on`, true);

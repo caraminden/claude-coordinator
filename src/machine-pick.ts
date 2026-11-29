@@ -9,7 +9,7 @@ export const POOLED_WINDOWS = 'windows';
 /** A machine's workspace tools are the MCP server <name>-ws, so no machine may be named that way. Here, not in src/machines.ts, so light modules (src/turn-tools.ts) can read it. */
 export const WS_SUFFIX = '-ws';
 
-/** A machine the pooled Windows tools may use now: its Windows screen role lent to the scheme, online, its workspace tools up. */
+/** A machine the pooled Windows tools may use now: its Windows screen and Tools roles lent to the scheme, online, its workspace tools up. */
 export type ScreenMachine = {
   id: number;
   name: string;

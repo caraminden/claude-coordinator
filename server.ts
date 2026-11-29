@@ -934,14 +934,15 @@ const codeCounts = new CodeCounts(store, { dir: join(DATA_DIR, 'code-counts'), c
 // One scheme's git a tick, each once a day, after the boot's rush (#1988).
 if (!BOOT_CHECK && !PREVIEW) every('code counts', 5 * 60_000, () => codeCounts.tick(), 10 * 60_000);
 if (serverTools) runner.serverTools = (projectId, kind) => serverToolsFor(projectId, kind);
-// A machine whose Windows screen role is lent comes too, for the pooled mcp__windows__ tools (Build 7 M5): its named tools only with its Tools role.
+// A machine whose Windows screen role is lent comes too, for the pooled mcp__windows__ tools (Build 7 M5), but only with its Tools role lent as well:
+// the pooled tools run its folders and tasks, and list_machines reads the same Tools lend (#2427).
 // A machine named like a tool the server runs (src/server-tools.ts) is left out: perigee-godot's old row (#2179).
 runner.machines = (project, askers) =>
   machines.online().flatMap((m) => {
     if (SERVER_TOOLS.some((t) => t.name === m.name)) return [];
     const tools = lendsRole(store, m, 'tools', project, askers);
-    const screen = m.servers.includes('ws') && lendsRole(store, m, 'screen', project, askers);
-    return tools || screen ? [{ ...m, servers: tools ? m.servers : [], ...(screen ? { screen: true as const } : {}) }] : [];
+    const screen = tools && m.servers.includes('ws') && lendsRole(store, m, 'screen', project, askers);
+    return tools ? [{ ...m, servers: m.servers, ...(screen ? { screen: true as const } : {}) }] : [];
   });
 // Turns on connected machines (Build 7, src/machine-turn.ts) and the machines as places for them (src/machine-pools.ts).
 const serverClaude = () => new Promise<string | null>((done) => execFile(config.claudeBin, ['--version'], { timeout: 30_000 }, (err, out) => done(err ? null : out.trim().split('\n')[0])));

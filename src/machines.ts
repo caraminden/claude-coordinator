@@ -584,7 +584,7 @@ export class MachineRelay {
       /** Only its CI runner agents are connected now, no machine agent (Build 10 H6: no row is a "runner host" any more). */
       runners: runnersOnly,
       /** Its CI runner agents connected now, beside its agent (Build 7 M2b). */
-      runner_agents: runnersHere.map(({ os, host, since, selfUpdate, update }) => ({ os, host, since, self_update: selfUpdate, update: update ?? null, latest: this.runnerFiles(os)?.version ?? null })),
+      runner_agents: runnersHere.map(({ os, host, since, selfUpdate, update }) => ({ os, host, since, self_update: selfUpdate, update: update ?? null, latest: this.runnerFiles(os)?.version ?? null, ...(os === 'windows' ? { msvc: this.runnerMsvc.get(machine.id) ?? null } : {}) })),
       /**
        * Its CI runner agents that need their install run once more: from before the balancer (M6b; `plans`), which keep every
        * runner up and the 30% ship squeeze, or from before they updated themselves (#2310). The row offers their update line.
@@ -843,6 +843,16 @@ export class MachineRelay {
 
   /** Whether each CI runner agent, by `<machine id>:<os>`, applies the balancer's plan (Build 7 M6b): set as it connects. */
   readonly runnerPlans = new Map<string, boolean>();
+  /**
+   * Whether each Windows CI runner agent, by machine id, found MSVC (Visual Studio Build Tools' C++ tools) there: set by its
+   * load samples (#2390), so an install is seen without a reconnect; a Rust scheme's Windows builds stay off one that says false.
+   */
+  readonly runnerMsvc = new Map<number, boolean>();
+  noteMsvc(machineId: number, msvc: boolean) {
+    if (this.runnerMsvc.get(machineId) === msvc) return;
+    this.runnerMsvc.set(machineId, msvc);
+    this.onChange();
+  }
   /** The address agents dial (MACHINES_URL), for an old CI runner agent's update line; null: the page's own. */
   agentUrl: string | null = null;
 

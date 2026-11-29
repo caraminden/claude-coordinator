@@ -2528,10 +2528,31 @@ poolWaiting = (slug, run) => poolFallback.waiting(slug, run);
 poolShipWaiting = (slug) => poolFallback.shipWaiting(slug);
 // The runner pool, watching only (Build 11 P1, src/runner-pool.ts): each look's self-hosted jobs go in its books
 // (pool_jobs) and its line, and it logs where it would start each. Nothing on any PC changes until P3 turns it on.
+// Whether a scheme builds Rust, which on Windows links with MSVC (#2390): a Cargo.toml at its repo's root, looked at off the
+// server's thread at most every 10 minutes. Not known yet (its first look): taken as Rust, so no build is sent where it can't link.
+// shortcut: Rust only; a C++ scheme (CMake, MSBuild) needs MSVC too, so add its marker here when one is on the pool.
+const rustSeen = new Map<number, { rust: boolean; at: number }>();
+const rustLooking = new Set<number>();
+const buildsRust = (p: Project): boolean => {
+  const seen = rustSeen.get(p.id);
+  if ((!seen || Date.now() - seen.at > 10 * 60_000) && !rustLooking.has(p.id)) {
+    rustLooking.add(p.id);
+    void stat(join(p.repo_dir!, 'Cargo.toml'))
+      .then(
+        () => true,
+        () => false,
+      )
+      .then((rust) => {
+        rustSeen.set(p.id, { rust, at: Date.now() });
+        rustLooking.delete(p.id);
+      });
+  }
+  return seen?.rust ?? true;
+};
 const runnerPool = new RunnerPool({
   scheme: (repo) => {
     const p = schemeOf(repo);
-    return p ? { id: p.id, name: p.name } : null;
+    return p ? { id: p.id, name: p.name, rust: buildsRust(p) } : null;
   },
   first: () => liveSlug,
   machines: (): PoolPc[] => {
@@ -2562,6 +2583,8 @@ const runnerPool = new RunnerPool({
           // Nor one whose Windows screen failed its Set up: a desktop job draws on it (machine-roles.ts setupFailed).
           session: isVm(m) && os.includes('windows') && machines.isOnline(m.id) && !setupFailed(roles.find((r) => r.role === 'screen')!, 0, () => new Map()),
           schemes: projects.filter((p) => lendsCi(store, m, p)).map((p) => p.id),
+          // What its Windows runner agent's MSVC probe last said (#2390): a Rust scheme's Windows builds skip a false.
+          msvc: machines.runnerMsvc.get(m.id) ?? null,
           limit: Math.max(0, Math.min(ci.caps.threads ?? threads, threads - runner.turnLine.used(m.id) * COST.turn)),
           cap: Math.min(ci.caps.threads ?? threads, threads),
           off: os.length ? null : 'is offline',

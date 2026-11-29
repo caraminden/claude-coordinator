@@ -671,6 +671,20 @@ export const SAMPLE_MS = 30_000;
 const SAMPLE_LIMIT_MS = 20_000;
 // Asked again this often: the event is written early in a boot, but the agent may start earlier still.
 const RESTARTS_EVERY = 60;
+// MSVC is looked for again every this many samples (10 minutes), so Build Tools installed later are seen without a restart (#2390).
+const MSVC_EVERY = 20;
+
+/**
+ * Whether MSVC's C++ tools are on this Windows PC (#2390): Rust's Windows builds link with its link.exe, and without it Git's
+ * GNU `link` answers instead ("link: extra operand"). vswhere comes with every Visual Studio and Build Tools install since 2017.
+ * Null when vswhere couldn't be run, so Citadel keeps the last word it had.
+ */
+export async function msvcHere(run = runCommand, env = process.env, exists = existsSync) {
+  const vswhere = join(env['ProgramFiles(x86)'] ?? 'C:\\Program Files (x86)', 'Microsoft Visual Studio', 'Installer', 'vswhere.exe');
+  if (!exists(vswhere)) return false;
+  const { code, output } = await run({ command: vswhere, args: ['-nologo', '-latest', '-products', '*', '-requires', 'Microsoft.VisualStudio.Component.VC.Tools.x86.x64', '-property', 'installationPath'] }, env, SAMPLE_LIMIT_MS);
+  return code === 0 ? output.trim() !== '' : null;
+}
 
 /** Idle and total CPU time over every core, in ms: two of these give the CPU % between them. */
 export function cpuTimes(list = cpus()) {
@@ -784,8 +798,8 @@ function runnerIdentity(dir, read = readFileSync) {
 
 /** Takes samples: it remembers the last look, so each sample's percentages cover the time since the one before. */
 export class Sampler {
-  constructor({ os = defaultOs(), dir, run = runCommand, identity = runnerIdentity, now = Date.now, times = cpuTimes, procs = linuxProcs } = {}) {
-    Object.assign(this, { os, dir, run, identity, now, times, procs, last: null, count: 0, names: new Map() });
+  constructor({ os = defaultOs(), dir, run = runCommand, identity = runnerIdentity, now = Date.now, times = cpuTimes, procs = linuxProcs, msvc = () => msvcHere(run) } = {}) {
+    Object.assign(this, { os, dir, run, identity, now, times, procs, msvcLook: msvc, msvc: null, last: null, count: 0, names: new Map() });
   }
 
   /** What only the platform can say: the process list, and on Windows the rest of sample-load.ps1's line. */
@@ -803,7 +817,9 @@ export class Sampler {
     const { code, output } = await this.run({ command: join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'), args }, process.env, SAMPLE_LIMIT_MS);
     if (code !== 0) throw new Error(`sample-load.ps1 ended with exit ${code}: ${output.split('\n').at(-1)}`);
     const raw = JSON.parse(output.split('\n').at(-1));
+    if (this.count % MSVC_EVERY === 1) this.msvc = (await this.msvcLook()) ?? this.msvc;
     return {
+      ...(this.msvc === null ? {} : { msvc: this.msvc }),
       procs: (raw.procs ?? []).map(([pid, ppid, path, cpu, mem]) => ({ pid, ppid, path, cpu, mem })),
       queue: raw.queue ?? null,
       idle_sec: personIdle(raw.quser),

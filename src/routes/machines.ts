@@ -479,7 +479,11 @@ export const agentRoutes: Route[] = [
   // A CI runner agent's load sample, every 30 seconds (#534, src/ci-load.ts).
   agent('POST', '/api/machines/runner-load', async ({ req, res, app }, machine) => {
     if (!app.machines.runnersOn(machine.id).length) throw new HttpError(403, 'Only a CI runner agent sends load samples');
-    app.ciLoad.add(machine.id, await readJson(req, 500_000));
+    const body = await readJson(req, 500_000);
+    app.ciLoad.add(machine.id, body);
+    // A Windows agent's MSVC probe (#2390); an agent from before it sends none, and its machine stays unknown.
+    const msvc = (body as { os?: unknown; msvc?: unknown }).msvc;
+    if ((body as { os?: unknown }).os === 'windows' && typeof msvc === 'boolean') app.machines.noteMsvc(machine.id, msvc);
     return json(res, 202, {});
   }),
   // Not an agent's: a CI job's upload and reads, which check the job's own GitHub run token (#658, #1266).

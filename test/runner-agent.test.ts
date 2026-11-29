@@ -8,7 +8,32 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
-import { linuxProcs, checkJob, keeperCommand, ownerCaps, SLICE, sliceCap, cleanShips, JobRunner, jobCommand, LinuxSqueeze, personIdle, redact, runCommand, runnerUse, Sampler, SHIP_HOLD_MS, SLOT_IDLE_MS, COPY_EVERY_MS, COPY_MAX_MS, COPY_RETRY_MS, SlotWatch, slotStates, writeShips } from '../public/runner-agent.mjs';
+import {
+  linuxProcs,
+  checkJob,
+  keeperCommand,
+  ownerCaps,
+  SLICE,
+  sliceCap,
+  cleanShips,
+  JobRunner,
+  jobCommand,
+  LinuxSqueeze,
+  personIdle,
+  redact,
+  runCommand,
+  runnerUse,
+  msvcHere,
+  Sampler,
+  SHIP_HOLD_MS,
+  SLOT_IDLE_MS,
+  COPY_EVERY_MS,
+  COPY_MAX_MS,
+  COPY_RETRY_MS,
+  SlotWatch,
+  slotStates,
+  writeShips,
+} from '../public/runner-agent.mjs';
 import { bootServer, stopProcs, tempRoot, until } from './helpers.ts';
 
 const ID = 'a'.repeat(24);
@@ -167,6 +192,9 @@ test("end to end: the agent connects as a runner agent, a member's list runs its
     assert.deepEqual(pc.restarts, [], 'a restart from before the last day is history');
     // The CPU is this machine's own, so a busy test host may be judged overloaded: only that it was judged is this test's.
     assert.notEqual(pc.verdict.kind, 'none', pc.verdict.text);
+    // Its MSVC probe (#2390) rides the samples to its row, where the pool and the Machines page read it: no Visual Studio here.
+    type Row = { id: number; runner_agents?: { os: string; msvc?: boolean | null }[] };
+    await until('its MSVC word on its row', async () => ((await mira('/api/machines')).data as Row[]).find((m) => m.id === made.data.machine.id)?.runner_agents?.find((r) => r.os === 'windows')?.msvc === false);
     // Only a runner host's token sends them, and only a sample that checks out.
     const post = (token: string, body: unknown) => fetch(`${srv.base}/api/machines/runner-load`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     assert.equal((await post(made.data.token, { os: 'windows', host: 'x', cores: 1, cpu: 500, mem_total: 1, mem_free: 1, runners: [] })).status, 400);
@@ -361,6 +389,33 @@ test('a Windows agent asks for the hard restarts on its second look, the first t
   t += 30_000;
   assert.equal((await sampler.take()).restarts, undefined);
   assert.deepEqual(asked, [false, true, false]);
+});
+
+test('a Windows agent says whether MSVC is there in its samples, looking again every 10 minutes (#2390)', async () => {
+  const vswhere = 'C:\\VS\\Microsoft Visual Studio\\Installer\\vswhere.exe';
+  const env = { 'ProgramFiles(x86)': 'C:\\VS' };
+  const asked: string[][] = [];
+  const answer =
+    (code: number, output: string) =>
+    async ({ command, args }: { command: string; args: string[] }) => (asked.push([command, ...args]), { code, output });
+  assert.equal(await msvcHere(answer(0, ''), env, () => false), false, 'no Visual Studio installer at all');
+  assert.equal(asked.length, 0);
+  assert.equal(await msvcHere(answer(0, 'C:\\BuildTools\r\n'), env, (f: string) => f.replaceAll('/', '\\') === vswhere), true);
+  assert.ok(asked[0].includes('Microsoft.VisualStudio.Component.VC.Tools.x86.x64') && asked[0].includes('*'), "asks for the C++ tools in any product, Build Tools' too");
+  assert.equal(await msvcHere(answer(0, '\r\n'), env, () => true), false, 'Visual Studio without its C++ tools');
+  assert.equal(await msvcHere(answer(-1, 'could not start'), env, () => true), null, "vswhere didn't run: no word");
+  let t = 1_000_000;
+  const looks: (boolean | null)[] = [true, null, false];
+  const run = async () => ({ code: 0, output: JSON.stringify({ procs: [], queue: 1, quser: null, hv: null, temp: null }) });
+  const sampler = new Sampler({ os: 'windows', dir: '/', run, now: () => t, times: () => ({ idle: t / 2, total: t }), msvc: async () => looks.shift() ?? null });
+  assert.equal(await sampler.take(), null);
+  const said: unknown[] = [];
+  for (let i = 0; i < 41; i++) {
+    t += 30_000;
+    said.push((await sampler.take()).msvc);
+  }
+  assert.deepEqual([said[0], said[19], said[20], said[39], said[40]], [true, true, true, true, false], 'kept between looks; a look that got no word keeps the last');
+  assert.equal(looks.length, 0, 'three looks in 41 samples');
 });
 
 test('a line that arrives in pieces comes back whole: the sampler reads one long line of JSON', async () => {

@@ -530,7 +530,7 @@ test('CI gate: the built-in reader takes the newest run of each workflow, the wo
     assert.deepEqual(c.landed(), []);
     // The newest run of slow.yml failed with no failed step (its runner went away); an older green one doesn't count.
     writeFileSync(join(c.ci, 'failed-steps'), '1 0\n'); // one job, no failed step
-    c.runsOnce([run('ci.yml', 2, 'completed', 'success'), run('slow.yml', 5, 'completed', 'failure'), run('slow.yml', 1, 'completed', 'success')].join(''));
+    await c.runsOnce([run('ci.yml', 2, 'completed', 'success'), run('slow.yml', 5, 'completed', 'failure'), run('slow.yml', 1, 'completed', 'success')].join(''));
     await c.tip(a, 2);
     assert.match(a.stderr(), /slow\.yml: completed failure https:\/\/ci\.test\/5/);
     assert.match(a.stderr(), /running it again, once/);
@@ -584,8 +584,8 @@ test('CI gate: a run that failed before any job started, then passes on its fres
     const a = c.land(1);
     await c.tip(a);
     writeFileSync(join(c.ci, 'failed-steps'), '0 0\n');
-    // The one-time answer goes first, and whole (runsOnce): land.sh polls with no nap, and a look that found only the green rows landed on one run (#2389).
-    c.runsOnce('.github/workflows/ci.yml\t2\tcompleted\tfailure\thttps://ci.test/2\n.github/workflows/slow.yml\t3\tcompleted\tsuccess\thttps://ci.test/3\n');
+    // The green rows go in only once a poll has taken the one-time answer (runsOnce): a poll that read them first landed on one run (#2389).
+    await c.runsOnce('.github/workflows/ci.yml\t2\tcompleted\tfailure\thttps://ci.test/2\n.github/workflows/slow.yml\t3\tcompleted\tsuccess\thttps://ci.test/3\n');
     writeFileSync(join(c.ci, 'runs.tsv'), '.github/workflows/ci.yml\t4\tcompleted\tsuccess\thttps://ci.test/4\n.github/workflows/slow.yml\t3\tcompleted\tsuccess\thttps://ci.test/3\n');
     await c.tip(a, 2);
     assert.equal(await a.exit, 0, a.stderr());

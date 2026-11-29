@@ -163,10 +163,16 @@ export function ciSetup(branches: number, { stack = '', batch = '', check = 'tru
     await until(`CI run ${nth}`, () => sent(l).length >= nth, undefined, l.stderr); // its stderr as it is at the timeout, not at the call
     return sent(l)[nth - 1];
   };
-  /** The built-in reader's one-time answer, put in place whole: the fake gh deletes runs.once.tsv as it reads it, so one it met between a plain write's create and its fill was an answer thrown away (#2389). */
-  const runsOnce = (rows: string) => {
+  /**
+   * The built-in reader's one-time answer, and a wait until a poll has taken it: only then may the test write runs.tsv.
+   * The fake gh looks for runs.once.tsv, then cats it or runs.tsv, so a poll that looked just before the test wrote both
+   * read runs.tsv's rows and the one-time answer was never seen; and it deletes the file as it reads it, so one it met
+   * between a plain write's create and its fill was thrown away: hence the rename (#2389).
+   */
+  const runsOnce = async (rows: string) => {
     writeFileSync(join(ci, 'runs.once.new'), rows);
     renameSync(join(ci, 'runs.once.new'), join(ci, 'runs.once.tsv'));
+    await until('a poll to take the one-time answer', () => !existsSync(join(ci, 'runs.once.tsv')));
   };
   const verdict = (sha: string, code: number, once = false) => writeFileSync(join(ci, sha), `${code}${once ? ' once' : ''}\n`);
   const parent = (sha: string) => git(q.main, 'rev-parse', `${sha}^`).slice(0, 12);

@@ -295,8 +295,10 @@ a.settings-page-link .settings-row-title { display: inline-flex; align-items: ce
 .look-table .parts-toggle[aria-expanded="true"]::before { transform: rotate(90deg); }
 .look-table .no-parts { padding-left: 1.1rem; }
 .look-prose { margin: 0; font-size: 0.88em; color: var(--muted); }
-/* The attention strip (attentionStrip, #2353): the calm card, then a box with its header, the you and stuck items with
-   their fix (amber bar: a person must answer; red: stuck), a fix's green done line, and moving rows with a live bar. */
+/* Minion rules' Auto-deploy (#2377): one switch per deployable target. */
+.auto-deploy-list { display: grid; gap: 0.45rem; }
+/* The attention strip (attentionStrip, #2353): only when something needs a person (#2377), a box with its header, the
+   you and stuck items with their fix (amber bar: a person must answer; red: stuck) and a fix's green done line. */
 .attn-strip { display: grid; gap: 0.6rem; margin-bottom: 1rem; }
 .attn-strip:empty { display: none; }
 .attn-box { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); overflow: hidden; container-type: inline-size; }
@@ -304,8 +306,8 @@ a.settings-page-link .settings-row-title { display: inline-flex; align-items: ce
 .attn-also { margin-left: auto; font-size: 0.85em; color: var(--muted); }
 .attn-also a { color: var(--accent); }
 /* The accent is a bar inset from the box's edge, so it never doubles the box's own border (ui-measure's double-border). */
-.attn-item, .attn-move, .attn-done { position: relative; border-bottom: 1px solid color-mix(in srgb, var(--line) 70%, transparent); }
-.attn-item::before, .attn-move::before, .attn-done::before { content: ''; position: absolute; left: 0.35rem; top: 0.5rem; bottom: 0.5rem; width: 3px; border-radius: 2px; background: var(--h); }
+.attn-item, .attn-done { position: relative; border-bottom: 1px solid color-mix(in srgb, var(--line) 70%, transparent); }
+.attn-item::before, .attn-done::before { content: ''; position: absolute; left: 0.35rem; top: 0.5rem; bottom: 0.5rem; width: 3px; border-radius: 2px; background: var(--h); }
 .attn-box > :last-child { border-bottom: 0; }
 .attn-item { --h: var(--waiting); display: flex; align-items: center; gap: 0.75rem; padding: 0.6rem 0.75rem 0.6rem 1rem; }
 .attn-item[data-group="stuck"] { --h: var(--error); }
@@ -321,16 +323,6 @@ a.button.attn-act.secondary { background: transparent; color: var(--ink); border
 .attn-done { --h: var(--done); display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem 0.5rem; padding: 0.55rem 0.75rem 0.55rem 1rem; background: color-mix(in srgb, var(--done) 9%, var(--panel)); color: var(--done); }
 .attn-done-mark { font-weight: 700; }
 .attn-done-what { font-size: 0.85em; color: var(--muted); min-width: 0; overflow-wrap: anywhere; }
-.attn-move { --h: var(--running); display: grid; gap: 0.35rem; padding: 0.5rem 0.75rem 0.5rem 1rem; }
-.attn-move .attn-top { align-items: baseline; flex-wrap: nowrap; }
-.attn-move .attn-what { flex: 1; }
-.attn-move a.attn-what { color: inherit; text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); }
-.attn-time { margin-left: auto; font-size: 0.85em; font-weight: 650; color: var(--running); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.attn-bar { display: block; height: 0.3rem; border-radius: 99px; background: color-mix(in srgb, var(--running) 12%, var(--panel)); overflow: hidden; }
-.attn-bar > i { display: block; width: var(--pct, 2%); height: 100%; border-radius: inherit; background: var(--running); transition: width 600ms linear; }
-.attn-bar.loose > i { width: 30%; animation: attn-loose 2.4s ease-in-out infinite alternate; }
-@keyframes attn-loose { from { transform: translateX(-10%); } to { transform: translateX(245%); } }
-@media (prefers-reduced-motion: reduce) { .attn-bar.loose > i { animation: none; width: 100%; opacity: 0.35; } .attn-bar > i { transition: none; } }
 /* A narrow box (a phone, or the page's detail pane beside two lists): the fix goes under its item. */
 @container (max-width: 560px) {
   .attn-item { flex-direction: column; align-items: stretch; gap: 0.5rem; }

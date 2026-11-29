@@ -186,13 +186,6 @@ function checkRows(d, c) {
   return [hueRow({ hue: bad ? 'danger' : 'done', lead: offset, meta: toneChip(bad ? 'danger' : 'ok', bad ? `${bad} worse` : 'Fine') }, `${c.readings.length} readings`), ...c.readings.map((r) => hueRow({ hue: r.worse ? 'danger' : 'done', meta: `${r.before} → ${r.after} · ${verdict(r)}` }, `${r.name}`))];
 }
 
-/** When the post-deploy watch next compares a deploy's readings (its +20 min, +1 h or +24 h check), or null with none due. @param {number} [now] */
-export function nextWatchCheck(now = Date.now()) {
-  const due = (watch ?? []).filter((d) => !d.alerted).flatMap((d) => d.checks.filter((c) => c.len === null).map((c) => d.at + c.offset));
-  const t = Math.min(...due.filter((x) => x > now));
-  return Number.isFinite(t) ? t : null;
-}
-
 export function watchBlock() {
   if (!watch?.length) return '';
   const rows = watch.map((d) => {

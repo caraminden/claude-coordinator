@@ -5,20 +5,21 @@
 // chip beside a minion's PR info (take F).
 // Bars follow the spec's rule: by stage, sized by usual time, the current one stopping at 90% (waitBar's cap) and
 // amber past LATE, a wait hatched with its reason, and no estimate while anything ahead waits.
-import { ago, api, fileUrl, h, heldWhilePressed, pacificClock, pacificStamp, schemeIcon, view } from './base.js';
+import { ago, api, fileUrl, h, heldWhilePressed, pacificClock, pacificClockBare, pacificDate, pacificIso, pacificStamp, pacificZone, schemeIcon, view } from './base.js';
 import { iconSrc } from './schemes.js';
 import { optimistic } from './ui/optimistic.js';
 import { changeEta, COLUMNS, columnOf, pinElsewhere, releaseName, segments, shortSpan, stageKey, stuckFor } from './releasemath.js';
-import { claimsBlock, loadClaims, loadWatch, nextWatchCheck, onHolderTicket, watchBlock } from './release-extras.js';
+import { claimsBlock, loadClaims, loadWatch, onHolderTicket, watchBlock } from './release-extras.js';
 import { segTrack, TRACK } from './wait.js';
 import { progressWhy } from './threadstate.js';
 import { mountTips } from './ui/tip.js';
 import { dragReorder, inOrder, moved } from './reorder.js';
 import { loadingLine } from './ui/state.js';
 import { waitsChip, waitsNext, waitsWhy, yoursToGive } from './waits-on.js';
-import { toneChip } from './look.js';
+import { showFirst, toneChip } from './look.js';
+import { QUICK_TIP, quickBlock, quickTag, quickTip } from './release-quick.js';
 import { settingsRow } from './settings.js';
-/** @import { Release, ReleaseChange, ReleaseNext, ReleaseProgress, SchemeReleases, TargetView, TestCopy, LineEntry, Placed, EarlyTest, Pin, LastTry, QuickInfo } from './types/releases.js' */
+/** @import { Release, ReleaseChange, ReleaseNext, ReleaseProgress, SchemeReleases, TargetView, TestCopy, LineEntry, Placed, EarlyTest, Pin, LastTry } from './types/releases.js' */
 /** @import { Ticket, View } from './types.js' */
 /** @typedef {{ scope: string | number, hl: number | null, target: string | null, shown?: boolean }} PageWant */
 /** @typedef {{ c?: ReleaseChange, e?: LineEntry, i: number, key: number, wait?: LineEntry | null, why?: string | null, placed?: Placed | null }} ChangeRow */
@@ -394,19 +395,13 @@ function bringIntoView(want, frames = 120) {
 /** Whether the viewer is a member of scheme `id`: a go they can give themselves (yoursToGive). @param {number} id */
 export const isMember = (id) => member.has(id);
 
-/** When the newest release of `scope` (a scheme's id, or 'all' for every member scheme) went live, or null: the calm card's "last ship live". @param {number | 'all'} scope */
-export function lastLive(scope) {
+/** When the newest release of `scope` (a scheme's id, or 'all' for every member scheme) went live, or null. @param {number | 'all'} scope */
+function lastLive(scope) {
   const ids = scope === 'all' ? allSchemes() : [scope];
   // A target's current release can come without its live time; its kept releases carry theirs.
   const times = ids.flatMap((id) => (schemes.get(id)?.targets ?? []).flatMap((tv) => [tv.current?.live ?? 0, ...tv.recent.map((r) => r.live ?? 0)]));
   const t = Math.max(0, ...times);
   return t || null;
-}
-
-/** The post-deploy watch's next check, for a scope that shows Citadel's server (only its card carries the watch). @param {number | 'all'} scope */
-export function nextCheck(scope) {
-  const ids = scope === 'all' ? allSchemes() : [scope];
-  return ids.some((id) => schemes.get(id)?.targets.some((tv) => tv.target.id === CITADEL_TARGET_ID)) ? nextWatchCheck() : null;
 }
 
 /** True once the first read is in, for a dot that would otherwise say "all clear" before it knows. */
@@ -440,110 +435,38 @@ function schemeCards(projectId, alone) {
   ];
 }
 
+/** Targets whose live pill is open here ("projectId/target"): it shows what that release carried. */
+const liveOpen = new Set();
+/** Targets whose Roll back was pressed once and now asks inline before it runs ("projectId/target"). */
+const confirming = new Set();
+/** Targets whose "Coming after" ships are shown ("projectId/target"). */
+const afterOpen = new Set();
+
 /**
- * A target's parts as rows that open (#2353, Citadel's look: .claude/rules/citadel-look.md): what's live, Deploy, Roll back,
- * the release key, the next release and its line, quick trains, previous releases and test copies, each closed to one line
- * with a toned chip, so the strip above carries what needs someone (Cara, 2026-11-28: "keep the rest minimized with
- * summaries"). A row opened stays open across the page's redraws; the line opens by itself when a link highlights one of its changes.
+ * A target's card (#2377, take A; Cara, 2026-11-29: "Next Release should be the main focus of the page ... that and what
+ * was last live, but the current "Live now" is kinda dumb"): its name with what's live as a pill beside it (opening to what
+ * that release carried) and a quiet Roll back, then the next release, always open, with its ships and the trains coming
+ * after it, then the rest (release key, quick trains, previous releases, test copies) as rows that open with a summary.
+ * Auto-deploy is set in the scheme's Minion rules (Cara: "Auto-Deploy should be a scheme setting, not on this page").
  */
 /** @param {number} projectId @param {TargetView} tv @param {boolean} alone */
 function targetCard(projectId, tv, alone) {
   const n = tv.next,
-    cur = tv.current,
     hl = page?.hl;
   const key = `${projectId}/${tv.target.id}`;
   const lit = hl != null && !!n?.changes.some((c) => c.ticketId === hl);
-  // A link to this target (a rail row, #1647) opens its line too: it was followed to see what's on its way.
-  const named = page?.target === tv.target.id && page?.scope === projectId;
-  const curTook = cur && tookText(cur);
-  /** @param {{ part: string, icon: string, hue: string, title: string, summary: import('./base.js').Child, open?: boolean, fresh?: boolean }} o @param {...import('./base.js').Child} body */
-  const row = ({ fresh, ...o }, ...body) => {
-    const [el] = settingsRow({ ...o, key: `rel:${key}:${o.part}`, part: `releases-${o.part}` }, ...body);
-    if (fresh && el instanceof HTMLDetailsElement) el.open = true;
-    return el;
-  };
+  /** @param {{ part: string, icon: string, hue: string, title: string, summary: import('./base.js').Child }} o @param {...import('./base.js').Child} body */
+  const row = (o, ...body) => settingsRow({ ...o, key: `rel:${key}:${o.part}`, part: `releases-${o.part}` }, ...body)[0];
   /** @param {string} tone @param {string} word @param {...(string | number | false | null | undefined)} words */
   const sum = (tone, word, ...words) => [toneChip(tone, word), h('span', {}, words.filter(Boolean).join(' · '))];
   // Rolled back only while the roll back's build is the one live: a desktop feed naming another build keeps the current release (2RE2).
   const pin = !!tv.rollback?.pin && !pinElsewhere(tv);
-
-  const current = row(
-    {
-      part: 'current',
-      icon: 'check',
-      hue: !cur ? 'muted' : pin ? 'waiting' : 'done',
-      title: 'Live now',
-      summary: sum(!cur ? 'neutral' : pin ? 'warn' : 'ok', !cur ? 'None yet' : pin ? 'Rolled back' : 'Live', cur && (cur.number != null ? releaseName(cur) : releaseDetail(cur)), cur?.live && `live ${ago(cur.live)}`, curTook && `took ${curTook}`),
-    },
-    h('p', { class: 'rel-current' }, 'Current: ', cur ? versionLink(cur) : 'none yet', cur?.live ? ` · live ${ago(cur.live)}` : '', curTook ? ` · took ${curTook}` : '', cur && releaseDetail(cur) ? h('span', { class: 'muted rel-detail' }, ` · ${releaseDetail(cur)}`) : ''),
-  );
-
-  const d = tv.deploy;
-  const busyDeploy = d && deploying.has(key) && d.can;
-  const deploy = deployBar(projectId, tv);
-  const deployRow =
-    d && deploy
-      ? row(
-          {
-            part: 'deploy',
-            icon: 'spark',
-            hue: busyDeploy ? 'running' : d.can ? 'accent' : 'done',
-            title: 'Deploy',
-            summary: sum(busyDeploy ? 'info' : d.can ? 'warn' : 'ok', busyDeploy ? 'Deploying' : d.can ? 'Ready to deploy' : 'Up to date', `auto-deploy ${d.auto ? 'on' : 'off'}`, d.due && !busyDeploy && `deploys by itself ${d.more ? 'at the latest ' : ''}${pacificClock(d.due)}`),
-          },
-          deploy,
-        )
-      : '';
-
-  const rb = tv.rollback;
-  const rollback = rollbackBar(projectId, tv);
-  const rollingNow = rb && (rb.running || (rollingBack.has(key) && rb.can));
-  const rollbackRow =
-    rb && rollback
-      ? row(
-          {
-            part: 'rollback',
-            icon: 'back',
-            hue: rollingNow ? 'running' : rb.pin ? 'waiting' : rb.failed ? 'danger' : 'muted',
-            title: 'Roll back',
-            summary: rollingNow
-              ? sum('info', 'Rolling back', `to ${rb.sha.slice(0, 7)}`)
-              : rb.pin
-                ? sum('warn', pin ? 'Rolled back' : 'Set back, not live', `to ${rb.pin.sha.slice(0, 7)} by ${rb.pin.by} ${ago(rb.pin.at)}`)
-                : rb.failed
-                  ? sum('danger', "Didn't go live", `${ago(rb.failed.at)}`)
-                  : sum('neutral', 'Ready', `to last green ${rb.sha.slice(0, 7)}`),
-          },
-          rollback,
-        )
-      : '';
+  const rb = rollbackBar(projectId, tv);
 
   const keyEl = keyBar(projectId, tv);
   const keyRow = keyEl ? row({ part: 'key', icon: 'key', hue: 'waiting', title: 'Release key', summary: sum('warn', 'No key yet', 'a member makes it here') }, keyEl) : '';
 
-  const lineRows = changeRows(tv).length;
-  const you = n?.waitsOn ? yoursToGive(n.waitsOn, member.has(projectId)) : false;
-  const nextTitle = n?.number != null ? `Next: ${releaseName(n)}` : (n?.name ?? 'Next release');
-  const lineRow = row(
-    {
-      part: 'line',
-      icon: 'rows',
-      hue: !n ? 'muted' : n.waitingOn ? 'waiting' : 'running',
-      title: nextTitle,
-      open: lit || named,
-      // A fresh link opens it even when a person closed it earlier: settingsRow keeps a closed row closed otherwise.
-      fresh: (lit || named) && !page?.shown,
-      summary: n
-        ? [n.waitsOn ? waitsChip(n.waitsOn, { you }) : toneChip('info', stageName(n.stage)), h('span', {}, [`${lineRows} in line`, n.eta && !n.waitingOn ? (n.eta > Date.now() ? `~${shortSpan(n.eta - Date.now())} left` : 'any moment') : ''].filter(Boolean).join(' · '))]
-        : sum('neutral', 'Nothing on its way', lineRows ? `${lineRows} in line` : ''),
-    },
-    n?.link ? h('p', {}, h('a', { class: 'rel-ver', href: n.link, target: '_blank', rel: 'noopener' }, releaseName(n), ' (try it)')) : '',
-    n ? [stageTrack(n.stages, n, { labels: true }), nowLine(projectId, n), newsList(n)] : h('p', { class: 'muted' }, 'Nothing on its way.'),
-    changeList(projectId, tv),
-  );
-
   const q = tv.quick;
-  const quick = quickBlock(projectId, tv);
   const quickRow = q
     ? row(
         {
@@ -560,85 +483,117 @@ function targetCard(projectId, tv, alone) {
                   ? sum('ok', 'On', tv.next?.changes.some((c) => c.train?.quick) ? 'one in line' : 'none in line')
                   : sum('neutral', 'Off', 'until the one-week recount, on or after Dec 4'),
         },
-        quick,
+        quickBlock(projectId, tv.quick, !!tv.next?.changes.some((c) => c.train?.quick)),
       )
     : '';
 
-  const failed = tv.recent.filter((r) => r.outcome !== 'live' && r.outcome !== 'signed').length;
-  const last = tv.recent[0];
+  const failed = tv.recent.filter(failedTry).length;
   const previousRow = tv.recent.length
     ? row(
         {
           part: 'previous',
           icon: 'doc',
           hue: failed ? 'waiting' : 'muted',
-          title: 'Previous releases',
-          summary: sum(failed ? 'warn' : 'neutral', failed ? `${failed} failed` : `${tv.recent.length}`, failed ? `${tv.recent.length} kept` : 'kept', last?.live ? `last live ${ago(last.live)}` : last?.started ? `last tried ${ago(last.started)}` : ''),
+          title: 'Previous',
+          summary: [releaseDots(tv.recent), h('span', {}, [`${tv.recent.length} release${tv.recent.length === 1 ? '' : 's'}`, failed && `${failed} failed ${failed === 1 ? 'try' : 'tries'}`].filter(Boolean).join(' · '))],
         },
         previousList(projectId, tv),
       )
     : '';
 
   const copiesRow = tv.testCopies.length ? row({ part: 'copies', icon: 'box', hue: 'teal', title: 'Test copies', summary: sum('info', `${tv.testCopies.length} up`, tv.testCopies.length === 1 ? 'one copy to try' : 'copies to try') }, copyList(tv.testCopies)) : '';
+  const rest = [keyRow, quickRow, previousRow, copiesRow].filter(Boolean);
 
   return h(
     'article',
-    { class: `rel-card rel-rows${lit ? ' hl' : ''}`, 'data-target': key },
-    h('h3', { class: 'settings-section' }, iconOf(projectId), alone ? tv.target.name : `${schemeName(projectId)} ${tv.target.name}`),
-    h('div', { class: 'settings-rows' }, current, deployRow, rollbackRow, keyRow, lineRow, quickRow, previousRow, copiesRow),
+    { class: `rel-card rel-target${lit ? ' hl' : ''}`, 'data-target': key },
+    h('header', { class: 'rel-target-head' }, h('h3', {}, iconOf(projectId), h('span', { class: 'rel-target-name' }, alone ? tv.target.name : `${schemeName(projectId)} ${tv.target.name}`)), livePill(tv, key, pin), rb.button),
+    liveOpen.has(key) ? liveBody(projectId, tv) : '',
+    rb.confirm,
+    rb.line,
+    nextBlock(projectId, tv, key),
+    rest.length ? h('div', { class: 'settings-rows rel-target-rest' }, ...rest) : '',
+  );
+}
+
+/** A release that didn't go live: a failed try, or one rolled back. @param {Release} r */
+const failedTry = (r) => r.outcome !== 'live' && r.outcome !== 'signed';
+
+/** The releases kept, oldest to newest, as a strip of marks: green live, red a failed try. @param {Release[]} recent */
+const releaseDots = (recent) =>
+  h(
+    'span',
+    { class: 'rel-dots', 'aria-hidden': 'true' },
+    [...recent].reverse().map((r) => h('i', { class: failedTry(r) ? 'f' : '' })),
+  );
+
+/** What's live as a pill in the card's head (take A): its name, how long ago and how long it took; pressed, it opens to what it carried. Amber while rolled back. @param {TargetView} tv @param {string} key @param {boolean} pin */
+function livePill(tv, key, pin) {
+  const cur = tv.current;
+  if (!cur) return h('span', { class: 'rel-live none' }, 'Nothing live yet');
+  const took = tookText(cur);
+  const open = liveOpen.has(key);
+  const toggle = () => {
+    if (open) liveOpen.delete(key);
+    else liveOpen.add(key);
+    redraw();
+  };
+  return h(
+    'button',
+    { type: 'button', class: `rel-live rel-current${pin ? ' pinned' : ''}`, 'aria-expanded': String(open), title: open ? 'Hide what it carried' : 'What this release carried', onclick: toggle },
+    h('span', { class: 'rel-live-dot', 'aria-hidden': 'true' }),
+    h('b', {}, pin ? 'Rolled back' : 'Live'),
+    h('span', { 'data-version': releaseName(cur) }, cur.number != null ? releaseName(cur) : releaseDetail(cur) || 'release'),
+    h('span', { class: 'muted' }, [cur.live && ago(cur.live), took && `took ${took}`].filter(Boolean).join(' · ')),
+  );
+}
+
+/** The live pill opened: the release (a link while one exists), when it went live and the ships it carried. @param {number} projectId @param {TargetView} tv */
+function liveBody(projectId, tv) {
+  const cur = /** @type {Release} */ (tv.current);
+  return h(
+    'div',
+    { class: 'rel-live-body' },
+    h('p', { class: 'rel-current' }, versionLink(cur), cur.live ? ` · live ${pacificStamp(cur.live)}` : '', releaseDetail(cur) && cur.number != null ? h('span', { class: 'muted' }, ` · ${releaseDetail(cur)}`) : ''),
+    cur.changes.length
+      ? h(
+          'ul',
+          { class: 'rel-carried' },
+          cur.changes.map((c) => h('li', {}, h('a', { href: minionHref(projectId, c) }, `#${c.number ?? c.ticketId}`), ' ', c.title, fixTag(c))),
+        )
+      : h('p', { class: 'muted' }, 'No minion change named in it.'),
   );
 }
 
 /**
- * Quick trains (#2245, take A "In the line", Cara picked 2026-11-27; ADR 0035): off says so and why; a quick train shipped
- * says it is live with the full tests running behind until they pass; a red names its files, the ship it was pinned on
- * and that ship's minion. The quick train waiting sits in the line below (changeList).
+ * The next release, always open (take A): its name and time left, the stage track, the now line, the ship's news, its
+ * ships and, behind a toggle, the ships and trains coming after it (Cara: "There should be a way to see upcoming
+ * releases/ship trains"), then Deploy while one waits.
  */
-const QUICK_TIP = 'A quick train ships low-risk changes that touch nothing sensitive on a quick check (the always tests and their own affected tests), right after the full train ahead. The full tests then run on main behind it.';
-const QUICK_OFF_TIP = "Off until a person turns quick trains on after the one-week recount of ships, on or after Dec 4, with #1896's failing test looked up (ADR 0035 says how). Until then every ship takes the full train.";
-/** @type {ReturnType<typeof mountTips> | null} */
-let quickTips = null;
-/** @param {string} tip @param {...(string | Node)} kids */
-const quickTip = (tip, ...kids) => {
-  quickTips ??= mountTips(document.body, { selector: '.rel-qtip[data-tip]', tapOpens: true });
-  return h('span', { class: 'rel-qtip', tabindex: 0, 'data-tip': tip }, ...kids);
-};
-/** The "⚡ quick" tag on a quick train's rows. */
-const quickTag = () => quickTip(QUICK_TIP, h('span', { class: 'rel-qtag' }, '⚡ quick'));
-/** @param {number} projectId @param {number[]} ns */
-const shipLinks = (projectId, ns) => ns.flatMap((n, i) => [i ? ', ' : '', h('a', { href: `#/p/${projectId}/t/${n}` }, `#${n}`)]);
-/** @param {number} projectId @param {TargetView} tv */
-function quickBlock(projectId, tv) {
-  const q = /** @type {QuickInfo | undefined} */ (tv.quick);
-  if (!q) return '';
-  const boxes = [
-    ...q.reds.map((r) =>
-      h(
-        'div',
-        { class: 'rel-quick red' },
-        h('b', {}, '⚡ Quick train · full tests red'),
-        h('div', {}, ...r.ids.flatMap((id, i) => [i ? ', ' : '', h('code', {}, id)]), r.n != null ? [' fail', r.ids.length === 1 ? 's' : '', ' on ', ...shipLinks(projectId, [r.n]), "'s ship alone."] : " failed on main and couldn't be put on one ship."),
-        h('div', { class: 'muted' }, r.n == null ? 'The Taskmaster has it.' : r.escalated ? `#${r.n} was told and goes first; the Taskmaster has it too.` : `#${r.n} was told at ${pacificClock(r.at)} and goes first; the Taskmaster hears at ${pacificClock(r.escalateAt)} if it isn't fixed.`),
-      ),
+/** @param {number} projectId @param {TargetView} tv @param {string} key */
+function nextBlock(projectId, tv, key) {
+  const n = tv.next;
+  const list = changeList(projectId, tv, key);
+  const deploy = deployNote(projectId, tv);
+  if (!n) return h('section', { class: 'rel-next idle', 'aria-label': 'Next release' }, h('div', { class: 'rel-next-top' }, h('span', { class: 'rel-kick' }, 'Next'), h('span', { class: 'muted' }, 'Nothing on its way')), list, deploy);
+  const name = n.number != null ? releaseName(n) : (n.name ?? 'Next release');
+  const left = n.eta && !n.waitingOn ? (n.eta > Date.now() ? `~${shortSpan(n.eta - Date.now())} left` : 'any moment') : '';
+  return h(
+    'section',
+    { class: 'rel-next', 'aria-label': 'Next release' },
+    h(
+      'div',
+      { class: 'rel-next-top' },
+      h('span', { class: 'rel-kick' }, 'Next'),
+      n.link ? h('a', { class: 'rel-next-name', href: n.link, target: '_blank', rel: 'noopener' }, name, h('span', { class: 'muted' }, ' (try it)')) : h('b', { class: 'rel-next-name' }, name),
+      left ? h('span', { class: 'rel-next-eta' }, left) : '',
     ),
-    q.pinning && h('div', { class: 'rel-quick red' }, h('b', {}, '⚡ Quick train · full tests red: finding whose ship'), h('div', {}, ...q.pinning.ids.flatMap((id, i) => [i ? ', ' : '', h('code', {}, id)]), ' run alone on ', ...shipLinks(projectId, q.pinning.ships), ', oldest first.')),
-    ...q.behind.map((b) =>
-      h(
-        'div',
-        { class: 'rel-quick' },
-        quickTip(QUICK_TIP, h('b', {}, `⚡ Quick train · ${Math.max(b.ships.length, 1)} ship${b.ships.length > 1 ? 's' : ''} · live`)),
-        ' · full tests running behind',
-        h('div', { class: 'muted' }, ...shipLinks(projectId, b.ships), b.ships.length ? ' · ' : '', `live ${ago(b.at)} · `, b.running ? 'the full run is going now' : "waiting for the next full train's run, which counts"),
-      ),
-    ),
-  ].filter(Boolean);
-  const inLine = tv.next?.changes.some((c) => c.train?.quick);
-  const pill = !q.on
-    ? h('p', { class: 'rel-qline' }, quickTip(QUICK_OFF_TIP, h('span', { class: 'rel-qtag off' }, '⚡ Quick trains: off')), h('span', { class: 'muted' }, "waiting on the one-week recount, on or after Dec 4, and #1896's failing test"))
-    : !inLine && !boxes.length
-      ? h('p', { class: 'rel-qline' }, quickTip(QUICK_TIP, h('span', { class: 'rel-qtag' }, '⚡ Quick trains: on')), h('span', { class: 'muted' }, 'none in line'))
-      : '';
-  return [...boxes, pill];
+    stageTrack(n.stages, n, { labels: true }),
+    nowLine(projectId, n),
+    newsList(n),
+    list,
+    deploy,
+  );
 }
 
 /** What happened so far in the ship under way (#1368): its land.sh lines, oldest first, each #N a link to its minion. */
@@ -654,47 +609,71 @@ function newsList(n) {
   );
 }
 
+/** Releases whose ships are all shown in Previous, by "projectId/target/version". */
+const shipsOpen = new Set();
+
 /**
- * A target's earlier releases, collapsed until clicked (Cara, 2026-11-12: "maybe we have a "Previous Releases" tab ...
- * Previous releases could have links to old builds and how long the build took to deploy"): each one's number (linked
- * to its file or site while one still exists), when it went live, how long it took and the minions it carried.
+ * A target's earlier releases (Cara, 2026-11-12: "Previous releases could have links to old builds and how long the build
+ * took to deploy"; 2026-11-29: "Previous releases list needs a LOT of readability work"): grouped by Pacific day, newest
+ * first, each one a row of its name (linked while its file or site exists), the ships it carried (the first two, then
+ * +N), its clock and how long it took. A failed try is red and says what failed and what happened since; one that took
+ * over twice the usual is amber. The first six, then Show all.
  */
 /** @param {number} projectId @param {TargetView} tv */
 function previousList(projectId, tv) {
   if (!tv.recent.length) return '';
   /** @param {Release} r */
-  const label = (r) => (r.number != null ? releaseName(r) : r.outcome === 'signed' ? 'Signed build' : r.outcome === 'live' ? 'Earlier release' : 'Failed try');
-  return h(
-    'div',
-    { class: 'rel-prev' },
-    h(
-      'ul',
-      { class: 'rel-prev-list' },
-      tv.recent.map((r) => {
-        const failed = r.outcome !== 'live' && r.outcome !== 'signed';
-        const took = tookText(r) ?? (r.stages?.sign != null ? shortSpan(r.stages.sign * 1000) : null); // a signed APK never goes live: its signing is the whole run
-        const when = r.live ? `live ${ago(r.live)}` : r.started ? `${failed ? 'tried' : 'built'} ${ago(r.started)}` : '';
-        return h(
-          'li',
-          {},
-          r.link ? h('a', { class: 'rel-ver', href: r.link, target: '_blank', rel: 'noopener' }, label(r)) : h('span', { class: 'rel-prev-name' }, label(r)),
-          failed ? h('span', { class: 'rel-failed' }, r.failure ? failText(r.failure) : r.outcome) : '',
-          h('span', { class: 'muted' }, [when, took ? `took ${took}` : '', releaseDetail(r)].filter(Boolean).join(' · ')),
-          r.changes.length > 1 ? h('span', { class: 'rel-together muted' }, `${r.changes.length} ships went out together`) : '',
-          r.changes.length
-            ? h(
-                'span',
-                { class: 'rel-prev-changes' },
-                r.changes.length > 1
-                  ? r.changes.map((c) => h('span', { class: 'rel-prev-ship' }, h('a', { href: minionHref(projectId, c) }, `#${c.number ?? c.ticketId}`), ' ', c.title, fixTag(c)))
-                  : r.changes.flatMap((c) => [h('a', { href: minionHref(projectId, c) }, `#${c.number ?? c.ticketId}`), ' ', c.title, fixTag(c)]),
-              )
-            : '',
-          r.failure ? failureLines(projectId, r) : '',
-        );
-      }),
-    ),
-  );
+  const label = (r) => (r.number != null ? releaseName(r) : r.outcome === 'signed' ? 'Signed build' : failedTry(r) ? 'Failed try' : 'Release');
+  /** @param {Release} r */
+  const tookMs = (r) => (r.started && r.live ? r.live - r.started - (Number(r.stages?.line) * 1000 >= 60000 ? Number(r.stages.line) * 1000 : 0) : null);
+  const times = tv.recent
+    .map(tookMs)
+    .filter((x) => x != null && x > 0)
+    .sort((a, b) => /** @type {number} */ (a) - /** @type {number} */ (b));
+  const usual = times.length >= 3 ? /** @type {number} */ (times[Math.floor(times.length / 2)]) : null;
+  const today = pacificIso(Date.now()),
+    yesterday = pacificIso(Date.now() - 86_400_000);
+  /** @param {number | null} at */
+  const dayOf = (at) => (at == null ? 'Earlier' : pacificIso(at) === today ? 'Today' : pacificIso(at) === yesterday ? 'Yesterday' : pacificDate(at));
+  /** @param {Release} r */
+  const ships = (r) => {
+    const k = `${projectId}/${tv.target.id}/${r.version}`;
+    const all = shipsOpen.has(k) || r.changes.length <= 3;
+    const shown = all ? r.changes : r.changes.slice(0, 2);
+    const more = () => {
+      shipsOpen.add(k);
+      redraw();
+    };
+    return [...shown.map((c) => h('span', { class: 'rel-hist-ship' }, h('a', { href: minionHref(projectId, c) }, `#${c.number ?? c.ticketId}`), ' ', c.title, fixTag(c))), all ? '' : h('button', { type: 'button', class: 'rel-hist-more', onclick: more }, `+${r.changes.length - 2} more`)];
+  };
+  /** @param {Release} r */
+  const rowOf = (r) => {
+    const failed = failedTry(r);
+    const ms = tookMs(r);
+    const took = tookText(r) ?? (r.stages?.sign != null ? shortSpan(r.stages.sign * 1000) : null); // a signed APK never goes live: its signing is the whole run
+    const slow = !failed && usual != null && ms != null && ms > 2 * usual && ms > 60_000;
+    const at = r.live ?? r.started;
+    return h(
+      'li',
+      { class: `rel-hist${failed ? ' fail' : ''}${slow ? ' slow' : ''}` },
+      h('span', { class: 'rel-hist-name' }, failed ? h('span', { 'aria-hidden': 'true' }, '✕ ') : '', r.link ? h('a', { class: 'rel-ver', href: r.link, target: '_blank', rel: 'noopener' }, label(r)) : label(r)),
+      h('span', { class: 'rel-hist-what' }, failed ? h('span', { class: 'rel-failed' }, r.failure ? failText(r.failure) : r.outcome) : '', ...(r.changes.length ? ships(r) : [h('span', { class: 'muted' }, releaseDetail(r) || 'no minion change named')]), r.failure ? failureLines(projectId, r) : ''),
+      h('span', { class: 'rel-hist-at', title: at ? pacificStamp(at) : '' }, at ? pacificClockBare(at) : ''),
+      h('span', { class: 'rel-hist-took', title: slow ? `Over twice the usual ${shortSpan(/** @type {number} */ (usual))}` : '' }, took ?? ''),
+    );
+  };
+  /** @type {HTMLElement[]} */
+  const items = [];
+  let day = '';
+  for (const r of tv.recent) {
+    const d = dayOf(r.live ?? r.started);
+    const el = rowOf(r);
+    // Each day's first row carries its heading, so Show all counts releases and a day never shows without its name.
+    if (d !== day) el.dataset.day = d;
+    day = d;
+    items.push(el);
+  }
+  return h('div', { class: 'rel-prev' }, h('p', { class: 'rel-hist-zone muted' }, `Times ${pacificZone()}`), showFirst({ key: `rel-prev:${projectId}/${tv.target.id}`, items, n: 6, noun: 'releases', wrap: (xs) => h('ol', { class: 'rel-hist-list' }, ...xs) }));
 }
 
 /** A failed try's kind in a few words (#1375): "3 tests failed", "merge conflict in 2 files", "smoke check". */
@@ -758,7 +737,10 @@ const deploying = new Set();
 function settleDeploys(s) {
   for (const tv of s.targets) {
     if (!tv.deploy?.can) deploying.delete(`${s.projectId}/${tv.target.id}`);
-    if (!tv.rollback?.can) rollingBack.delete(`${s.projectId}/${tv.target.id}`);
+    if (!tv.rollback?.can) {
+      rollingBack.delete(`${s.projectId}/${tv.target.id}`);
+      confirming.delete(`${s.projectId}/${tv.target.id}`);
+    }
   }
 }
 
@@ -767,16 +749,17 @@ function settleDeploys(s) {
 const deployOf = (projectId, id) => schemes.get(projectId)?.targets.find((t) => t.target.id === id)?.deploy;
 
 /**
- * A deployable target's Deploy button and auto-deploy switch (Cara, 2026-11-12: "Yes, on any target that can deploy").
- * The button shows while a next release waits and no deploy runs; pressing it shows "Deploying…" at once and sends
- * behind it, and a refusal puts the button back with a toast and Retry. Busy shows on this card alone.
+ * A deployable target's Deploy, under its next release (Cara, 2026-11-12: "Yes, on any target that can deploy"): shown
+ * while a release waits to deploy, with whether auto-deploy takes it by itself and when. The switch itself is the
+ * scheme's, in Minion rules (#2377: "Auto-Deploy should be a scheme setting, not on this page"). Pressing Deploy shows
+ * "Deploying…" at once and sends behind it; a refusal puts the button back with a toast and Retry. Busy shows on this card alone.
  */
 /** @param {number} projectId @param {TargetView} tv */
-function deployBar(projectId, tv) {
+function deployNote(projectId, tv) {
   const d = tv.deploy;
-  if (!d) return '';
+  if (!d?.can) return '';
   const key = `${projectId}/${tv.target.id}`;
-  const body = { projectId, target: tv.target.id };
+  if (deploying.has(key)) return h('div', { class: 'rel-deploy' }, h('span', { class: 'rel-deploying', role: 'status' }, h('span', { class: 'rel-spin', 'aria-hidden': 'true' }), 'Deploying…'));
   const press = () =>
     optimistic({
       key: `deploy:${key}`,
@@ -784,35 +767,20 @@ function deployBar(projectId, tv) {
         deploying.add(key);
         redraw();
       },
-      send: () => api('api/releases/deploy', { method: 'POST', body }),
+      send: () => api('api/releases/deploy', { method: 'POST', body: { projectId, target: tv.target.id } }),
       undo: () => {
         deploying.delete(key);
         redraw();
       },
       label: `deploy ${schemeName(projectId)} ${tv.target.name}`,
     });
-  /** @param {boolean} on */
-  const show = (on) => {
-    const cur = deployOf(projectId, tv.target.id);
-    if (cur) cur.auto = on;
-    redraw();
-  };
-  /** @param {boolean} on */
-  const flip = (on) =>
-    optimistic({
-      sets: `auto-deploy:${key}`,
-      apply: () => show(on),
-      send: () => api('api/releases/auto-deploy', { method: 'PUT', body: { ...body, on } }),
-      undo: () => show(!on),
-      label: `turn ${on ? 'on' : 'off'} auto-deploy for ${schemeName(projectId)} ${tv.target.name}`,
-    });
-  const busy = deploying.has(key) && d.can;
   return h(
     'div',
     { class: 'rel-deploy' },
-    busy ? h('span', { class: 'rel-deploying', role: 'status' }, 'Deploying…') : d.can ? h('button', { type: 'button', class: 'secondary', onclick: press, title: 'Deploy the next release now' }, 'Deploy') : '',
-    h('label', { class: 'rel-auto', title: 'Deploys by itself right after main moves, or once the ships still coming have gone (10 minutes at most)' }, h('input', { type: 'checkbox', checked: d.auto, onchange: (/** @type {Event} */ e) => flip(/** @type {HTMLInputElement} */ (e.target).checked) }), 'Auto-deploy'),
-    d.due && !busy ? h('span', { class: 'muted' }, d.more ? 'ships in line: deploys by itself, at the latest ' : 'deploys by itself ', etaText(d.due)) : '',
+    d.auto ? toneChip('info', 'Auto-deploy on') : toneChip('warn', 'Auto-deploy off'),
+    h('span', { class: 'muted' }, d.due ? [d.more ? 'ships in line: deploys by itself, at the latest ' : 'deploys by itself ', etaText(d.due)] : d.auto ? 'deploys by itself once main moves' : 'waits for Deploy'),
+    h('button', { type: 'button', class: 'secondary', onclick: press, title: 'Deploy the next release now' }, 'Deploy now'),
+    h('a', { class: 'rel-set-link', href: `#/p/${projectId}/approvals`, title: "Auto-deploy is the scheme's setting: Orders › Minion rules › Shipping" }, 'Change in Minion rules'),
   );
 }
 
@@ -821,20 +789,22 @@ const rollingBack = new Set();
 
 /**
  * Roll back to last green (#1016, docs/adr/0010-roll-back-to-last-green.md): offered while what runs is newer than the
- * scheme's last green (Cara, 2026-11-18: "Last green only"). Pressing it shows "Rolling back…" at once and deploys last
- * green behind it; a refusal puts the button back with a toast and Retry. Once there, the target stays pinned until main
- * has a newer green commit ("Hold until the fix"), and the line says so; a roll back that didn't go live says why.
+ * scheme's last green (Cara, 2026-11-18: "Last green only"). A quiet button beside what's live (take A, #2377) asks once
+ * inline; going ahead shows "Rolling back…" at once and deploys last green behind it, and a refusal puts the button back
+ * with a toast and Retry. Once there, the target stays pinned until main has a newer green commit ("Hold until the
+ * fix"), and the line under the head says so; a roll back that didn't go live says why.
  */
-/** @param {number} projectId @param {TargetView} tv */
+/** @param {number} projectId @param {TargetView} tv @returns {{ button: import('./base.js').Child, confirm: import('./base.js').Child, line: import('./base.js').Child }} */
 function rollbackBar(projectId, tv) {
   const rb = tv.rollback;
-  if (!rb) return '';
+  if (!rb) return { button: '', confirm: '', line: '' };
   const key = `${projectId}/${tv.target.id}`;
   const to = rb.sha.slice(0, 7);
   const press = () =>
     optimistic({
       key: `rollback:${key}`,
       apply: () => {
+        confirming.delete(key);
         rollingBack.add(key);
         redraw();
       },
@@ -852,16 +822,16 @@ function rollbackBar(projectId, tv) {
   const elsewhere =
     pinElsewhere(tv) &&
     (tv.next?.stage === 'publish' && !tv.next.waitingOn
-      ? h('span', { class: 'muted' }, `Rolling back to ${held.sha.slice(0, 7)} by ${held.by} ${ago(held.at)}: PCs get the current release above until the desktop feed names its build.`)
-      : h('span', { class: 'waits' }, `Set back to ${held.sha.slice(0, 7)} by ${held.by} ${ago(held.at)}, but the desktop feed names another build: PCs get the current release above.`));
-  const line = busy
-    ? h('span', { class: 'rel-deploying', role: 'status' }, `Rolling back to ${to}…`)
+      ? h('span', { class: 'muted' }, `Rolling back to ${held.sha.slice(0, 7)} by ${held.by} ${ago(held.at)}: PCs get the current release until the desktop feed names its build.`)
+      : h('span', { class: 'waits' }, `Set back to ${held.sha.slice(0, 7)} by ${held.by} ${ago(held.at)}, but the desktop feed names another build: PCs get the current release.`));
+  const said = busy
+    ? h('span', { class: 'rel-deploying', role: 'status' }, h('span', { class: 'rel-spin', 'aria-hidden': 'true' }), `Rolling back to ${to}…`)
     : elsewhere
       ? elsewhere
       : pin
         ? h(
             'span',
-            { class: 'muted' },
+            {},
             `Rolled back to ${pin.sha.slice(0, 7)} from ${pin.from.slice(0, 7)} by ${pin.by} ${ago(pin.at)}: `,
             // Citadel's server has no Deploy: the fix's own land deploys it, and land.sh holds every other land until then.
             tv.deploy
@@ -873,9 +843,25 @@ function rollbackBar(projectId, tv) {
         : rb.failed
           ? h('span', { class: 'waits' }, `Roll back to ${rb.failed.sha.slice(0, 7)} didn't go live ${ago(rb.failed.at)}: ${rb.failed.why}`)
           : '';
-  const button = !busy && rb.can ? h('button', { type: 'button', class: 'secondary', onclick: press, title: rollbackTitle(tv.target.kind, to) }, `Roll back to last green ${to}`) : '';
-  if (!line && !button) return '';
-  return h('div', { class: 'rel-deploy rel-rollback' }, button, line);
+  const asking = !busy && rb.can && confirming.has(key);
+  /** @param {boolean} on */
+  const ask = (on) => {
+    if (on) confirming.add(key);
+    else confirming.delete(key);
+    redraw();
+  };
+  return {
+    button: !busy && rb.can ? h('button', { type: 'button', class: 'rel-rb-open', 'aria-expanded': String(asking), title: rollbackTitle(tv.target.kind, to), onclick: () => ask(!asking) }, '↶ Roll back') : '',
+    confirm: asking
+      ? h(
+          'div',
+          { class: 'rel-rb-ask', role: 'group', 'aria-label': 'Roll back' },
+          h('span', {}, `${rollbackTitle(tv.target.kind, to)}?`),
+          h('span', { class: 'rel-rb-buttons' }, h('button', { type: 'button', onclick: press }, `Roll back to ${to}`), h('button', { type: 'button', class: 'secondary', onclick: () => ask(false) }, 'Cancel')),
+        )
+      : '',
+    line: said ? h('div', { class: `rel-rb-line${pin && !busy ? ' pinned' : rb.failed && !busy && !pin ? ' failed' : ''}` }, said) : '',
+  };
 }
 
 /** What the roll back button does on each kind of card (ADR 0012): an APK goes out as the next version, a CI package hands out an existing build. */
@@ -958,6 +944,23 @@ export function releaseOrder() {
 }
 
 /**
+ * The line that folds the ships after the release under way (take A): how many, and the next train's size when one
+ * waits, so the page says what's coming without its rows ("There should be a way to see upcoming releases/ship trains").
+ */
+/** @param {ChangeRow[]} rows @param {string} key @param {boolean} folded */
+function afterToggle(rows, key, folded) {
+  const ships = rows.filter((r) => r.c || r.e?.ticketId != null).length;
+  const t = rows.find((r) => r.c?.train && r.c.train.role !== 'rider')?.c?.train;
+  const train = t ? (t.quick ? ` · next: ⚡ quick train${(t.size ?? 1) > 1 ? ` of ${t.size}` : ''}` : (t.size ?? 1) > 1 ? ` · next: a train of ${t.size}` : '') : '';
+  const flip = () => {
+    if (folded) afterOpen.add(key);
+    else afterOpen.delete(key);
+    redraw();
+  };
+  return h('li', { class: 'rel-after-toggle' }, h('button', { type: 'button', 'aria-expanded': String(!folded), onclick: flip }, h('span', { class: 'rel-caret', 'aria-hidden': 'true' }, '›'), `Coming after: ${ships || rows.length} ship${(ships || rows.length) === 1 ? '' : 's'}${train}`));
+}
+
+/**
  * The changes on their way and the land line as one list (Josh, 2026-11-13: "this feels like we wrote the same UI twice?
  * can we consolidate into one list?"): those past the line first, then the line in its order, the lock's holder at its
  * head. A line entry that isn't one of the changes (a deploy run alone, another branch) gets a row of its own.
@@ -965,8 +968,8 @@ export function releaseOrder() {
  * coloured, the rest shaded in turn; a place in the line then just says "waiting", and each change offers what it can
  * be tried on (tryIt).
  */
-/** @param {number} projectId @param {TargetView} tv */
-function changeList(projectId, tv) {
+/** @param {number} projectId @param {TargetView} tv @param {string} [key] the card's "projectId/target": its ships coming after fold behind a toggle */
+function changeList(projectId, tv, key) {
   const n = tv.next,
     hl = page?.hl;
   const line = lineInOrder(projectId, tv.line);
@@ -988,15 +991,23 @@ function changeList(projectId, tv) {
   const quickHead = firstQuick > 0 ? h('li', { class: 'rel-after rel-qhead' }, quickTip(QUICK_TIP, `⚡ Quick train next · ${qSize} ship${qSize === 1 ? '' : 's'}`), h('span', { class: 'muted' }, ' · right after the train ahead, on a quick check')) : null;
   const afterQuick = firstQuick > 0 ? rows.findIndex((r, i) => i > firstQuick && !(r.c?.train?.quick && r.c.train.role === 'waiting')) : -1;
   const waiters = rows.filter((r) => r.wait);
+  // What comes after the release under way folds behind one line (#2377, take A: "the rest of the stuff taking up a lot
+  // less space until expanded"), opened by a press or by a link to one of its changes. Nothing under way: the line is the list.
+  const fold = key ? rows.findIndex((r) => !r.c || r.c.later) : -1;
+  const folded = fold > 0 && !afterOpen.has(key ?? '') && !rows.slice(fold).some((r) => r.c && r.c.ticketId === hl);
+  const comingAfter = fold > 0 ? afterToggle(rows.slice(fold), /** @type {string} */ (key), folded) : null;
+  /** @param {HTMLElement} li @param {number} i */
+  const later = (li, i) => (fold > 0 && i >= fold && li.classList.add('rel-later'), li);
   const list = h(
     'ol',
-    { class: 'rel-changes' },
+    { class: `rel-changes${folded ? ' folded' : ''}` },
     rows.flatMap((r, i) => [
       ...(i === 0 && now ? [h('li', { class: 'rel-after muted' }, now)] : []),
-      ...(i === firstLater && after && i !== firstQuick ? [h('li', { class: 'rel-after muted' }, after)] : []),
-      ...(i === firstQuick && quickHead ? [quickHead] : []),
-      ...(i === afterQuick ? [h('li', { class: 'rel-after muted' }, 'After them: the next full train')] : []),
-      row(r, i),
+      ...(i === fold && comingAfter ? [comingAfter] : []),
+      ...(i === firstLater && after && i !== firstQuick ? [later(h('li', { class: 'rel-after muted' }, after), i)] : []),
+      ...(i === firstQuick && quickHead ? [later(quickHead, i)] : []),
+      ...(i === afterQuick ? [later(h('li', { class: 'rel-after muted' }, 'After them: the next full train'), i)] : []),
+      later(row(r, i), i),
     ]),
   );
   // The landings waiting in line move (#1002): dragged, or sent to the front of the waiters with Land next. The holder

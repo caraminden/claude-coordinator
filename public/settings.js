@@ -2,6 +2,7 @@
 /** @import { Child } from './base.js' */
 /** @import { PluginDir, Workflow } from './minion-rules.js' */
 /** @import { View, Scheme } from './types.js' */
+/** @import { SchemeReleases } from './types/releases.js' */
 import { account, ago, api, h, icon, me, schemeIcon, view } from './base.js';
 import { onSkillsChanged } from './skills.js';
 import { openHash } from './core.js';
@@ -625,6 +626,53 @@ export function tuneUpButton() {
 }
 
 /**
+ * Auto-deploy (#629: "A scheme can turn it off"; moved here from Releases in #2377, Cara, 2026-11-29: "Auto-Deploy should
+ * be a scheme setting, not on this page"): a switch per target of this scheme that Citadel can deploy, each stored per
+ * target as before. A scheme with no such target has no row; its line appears once its targets are read.
+ */
+/** @param {Scheme} p */
+function autoDeployRow(p) {
+  const box = h('div', { class: 'auto-deploy-list' });
+  const [row, sum] = settingsRow({ part: 'auto-deploy', icon: 'spark', hue: 'accent', title: 'Auto-deploy', summary: '' }, box, settingsHelp('On, a target deploys by itself right after main moves, or once the ships still coming have gone (10 minutes at most). Off, its next release waits for Deploy on Releases.'));
+  row.style.setProperty('display', 'none');
+  const load = () =>
+    api('api/releases')
+      .then((/** @type {{ schemes: SchemeReleases[] }} */ got) => {
+        const targets = (got.schemes.find((s) => s.projectId === p.id)?.targets ?? []).flatMap((tv) => (tv.deploy ? [{ id: tv.target.id, name: tv.target.name, d: tv.deploy }] : []));
+        if (!targets.length) return row.style.setProperty('display', 'none');
+        row.style.removeProperty('display');
+        const count = () => {
+          const n = targets.filter((t) => t.d.auto).length;
+          sum.textContent = n === targets.length ? 'On' : n ? `On for ${n} of ${targets.length}` : 'Off';
+        };
+        box.replaceChildren(
+          ...targets.map((t) => {
+            const on = h('input', { type: 'checkbox', checked: t.d.auto });
+            /** @param {boolean} v */
+            const show = (v) => {
+              t.d.auto = v;
+              on.checked = v;
+              count();
+            };
+            on.addEventListener('change', () => {
+              const want = on.checked;
+              optimistic({ sets: `auto-deploy:${p.id}/${t.id}`, apply: () => show(want), send: () => api('api/releases/auto-deploy', { method: 'PUT', body: { projectId: p.id, target: t.id, on: want } }), undo: () => show(!want), label: `turn ${want ? 'on' : 'off'} auto-deploy for ${t.name}` });
+            });
+            return h('label', { class: 'toggle' }, on, t.name);
+          }),
+        );
+        count();
+      })
+      .catch(() => {
+        row.style.removeProperty('display');
+        sum.textContent = "Couldn't read";
+        box.replaceChildren(h('p', { class: 'muted small' }, "Couldn't read this scheme's release targets. ", h('button', { type: 'button', class: 'secondary', onclick: load }, 'Retry')));
+      });
+  load();
+  return row;
+}
+
+/**
  * Fast mode (#1017): Off or Fast. A low or medium land goes live on the smoke check alone and the full suite runs on
  * main behind it; the server refuses it while the scheme's land.sh is older than the kit's, and the toast says so.
  */
@@ -912,7 +960,7 @@ export function approvalsEditor() {
       rulesReviewBanner(),
     ),
     settingsSection('Approvals', rules.approvals()),
-    settingsSection('Shipping', rules.ship(), rules.go(), fastModeRow(p), rules.tryFirst(), rules.builds(), rules.ghRunners()),
+    settingsSection('Shipping', rules.ship(), rules.go(), fastModeRow(p), autoDeployRow(p), rules.tryFirst(), rules.builds(), rules.ghRunners()),
     // Plugins load code from any folder on the server, so only an admin changes them.
     settingsSection('Minions', rules.listGroups(), rules.effort(), rules.fable(), rules.grill()),
     settingsSection('Messages', ...rules.messages()),

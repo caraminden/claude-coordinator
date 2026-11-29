@@ -31,7 +31,7 @@ import { progressTrack, waitBar } from './wait.js';
 import { loadingLine, tabs as uiTabs } from './ui/state.js';
 import { optimistic } from './ui/optimistic.js';
 import { canBack, canForward, goBack, goForward } from './navstack.js';
-import { allSchemes, closeReleases, isMember, lastLive, nextCheck, opening, onReleasesRedraw, releasesPage, setReleasesPage } from './releases.js';
+import { allSchemes, closeReleases, isMember, opening, onReleasesRedraw, releasesPage, setReleasesPage } from './releases.js';
 import { statusPane } from './status.js';
 
 /**
@@ -1220,7 +1220,7 @@ export function releasesShell() {
     if (!attnRead) return void stripEl.replaceChildren();
     // On Status, a reading's Investigate sends the tile's own numbers when the tile is drawn (statusPane's payload).
     const items = page === 'status' ? scoped().map((i) => statusEl.richer(i)) : scoped();
-    stripEl.replaceChildren(attentionStrip({ items, page, scope, name: nameOf, member: isMember, also: alsoHref, lastLive: page === 'releases' ? lastLive(scope) : null, nextCheck: page === 'releases' ? nextCheck(scope) : null, redraw: draw }));
+    stripEl.replaceChildren(attentionStrip({ items, page, scope, name: nameOf, member: isMember, also: alsoHref, redraw: draw }));
   };
   // All has no one CI: its tabs are Releases' board and every app's Status. A scheme without CI keeps the CI tabs, each saying so.
   const drawTabs = () => {

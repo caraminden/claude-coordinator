@@ -40,7 +40,6 @@ b.waits { color: var(--held); }
 /* A target as a section of rows that open (#2353): no card around it, its heading the section's. */
 .rel-card.rel-rows { background: none; border: 0; padding: 0; display: grid; gap: 0.4rem; }
 .rel-card.rel-rows.hl { box-shadow: none; }
-.rel-card.rel-rows.hl .settings-row[data-part="releases-line"] { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 8px; }
 .rel-card.rel-rows > h3.settings-section { margin: 0.4rem 0 0; font-size: 0.78rem; }
 .rel-prev { margin-top: 0; }
 .rel-card > header { display: flex; align-items: center; gap: 0.5rem; }
@@ -58,8 +57,6 @@ b.waits { color: var(--held); }
 .rel-deploy { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.75rem; margin: 0.5rem 0 0; font-size: 0.92em; }
 .rel-deploy button { padding: 0.25rem 0.75rem; font-size: inherit; }
 .rel-deploying { padding: 0.25rem 0; color: var(--muted); }
-.rel-auto { display: flex; align-items: center; gap: 0.35rem; margin: 0; cursor: pointer; }
-.rel-auto input { width: auto; margin: 0; accent-color: var(--accent); }
 .rel-changes, .rel-list { list-style: none; margin: 0.2rem 0 0; padding: 0; display: flex; flex-direction: column; gap: 2px; font-size: 0.92em; }
 .rel-change { display: grid; grid-template-columns: auto 1fr; align-items: start; column-gap: 0.6rem; padding: 0.35rem 0.5rem; border-radius: 6px; }
 .rel-change > .body { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.75rem; min-width: 0; }
@@ -139,16 +136,6 @@ b.waits { color: var(--held); }
 .rel-chip-open > .rel-track.mini { flex: 0 1 auto; min-width: 1.6rem; }
 .rel-chip:has(.rel-chip-open:hover) { border-color: var(--control-line); }
 .turn-end .branch-status .rel-chip-slot { display: flex; min-width: 0; }
-/* Previous releases (Cara, 2026-11-12): collapsed under the card's next release and land line. */
-.rel-prev-list { list-style: none; margin: 0.2rem 0 0; padding: 0; display: flex; flex-direction: column; gap: 2px; font-size: 0.92em; }
-.rel-prev-list li { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 0.6rem; row-gap: 0.15rem; padding: 0.3rem 0.4rem; }
-.rel-prev-list li + li { border-top: 1px solid var(--line); }
-.rel-prev-name { font-variant-numeric: tabular-nums; }
-.rel-failed { color: var(--error); }
-.rel-prev-changes { flex-basis: 100%; min-width: 0; overflow-wrap: anywhere; }
-.rel-prev-ship { display: block; padding-left: 0.6rem; border-left: 2px solid var(--line); }
-.rel-prev-changes a { color: var(--accent); text-decoration: none; }
-.rel-prev-changes a:hover { text-decoration: underline; }
 .rel-prev-why, .rel-prev-next { flex-basis: 100%; min-width: 0; overflow-wrap: anywhere; }
 .rel-prev-why a, .rel-prev-next a, .rel-last-try a { color: var(--accent); }
 .rel-change .rel-last-try { flex-basis: 100%; font-size: 0.92em; }
@@ -229,3 +216,84 @@ b.waits { color: var(--held); }
 /* A change row's chip shrinks with the card on a phone, its words before the stage name. */
 .rel-change .where:has(> .wo) { min-width: 0; max-width: 100%; }
 .rel-change .where > .wo { min-width: 0; }
+
+/* A target's card (#2377, take A; Cara, 2026-11-29: "redesign this whole page from a live and next release focused
+   perspective"): its name with what's live as a pill and a quiet Roll back, the next release open under it, the rest as rows. */
+.rel-card.rel-target { padding: 0; overflow: hidden; container-type: inline-size; }
+.rel-target-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; padding: 0.65rem 0.9rem; border-bottom: 1px solid var(--line); }
+.rel-target-head h3 { flex: 0 1 auto; min-width: 0; }
+.rel-target-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rel-live { display: inline-flex; align-items: center; gap: 0.4rem; min-height: 1.9rem; margin: 0 auto 0 0; padding: 0.15rem 0.7rem 0.15rem 0.55rem; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--done) 30%, transparent); background: color-mix(in srgb, var(--done) 10%, var(--panel)); color: var(--ink); font: inherit; font-size: 0.88em; font-variant-numeric: tabular-nums; cursor: pointer; }
+.rel-live:hover, .rel-live[aria-expanded="true"] { border-color: var(--done); }
+.rel-live-dot { width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--done); box-shadow: 0 0 0 3px color-mix(in srgb, var(--done) 22%, transparent); flex: none; }
+.rel-live.pinned { border-color: color-mix(in srgb, var(--waiting) 45%, transparent); background: color-mix(in srgb, var(--waiting-tint) 14%, var(--panel)); }
+.rel-live.pinned .rel-live-dot { background: var(--waiting-tint); box-shadow: 0 0 0 3px color-mix(in srgb, var(--waiting-tint) 30%, transparent); }
+.rel-live.none { cursor: default; border-color: var(--line); background: none; color: var(--muted); }
+.rel-rb-open { margin-left: auto; padding: 0.25rem 0.6rem; background: none; border: 1px solid transparent; color: var(--muted); font-size: 0.88em; font-weight: 500; }
+.rel-rb-open:hover, .rel-rb-open[aria-expanded="true"] { color: var(--error); border-color: color-mix(in srgb, var(--error) 35%, transparent); background: color-mix(in srgb, var(--error) 6%, transparent); }
+.rel-live-body { padding: 0.5rem 0.9rem 0.6rem; border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--done) 5%, var(--panel)); font-size: 0.92em; }
+.rel-live-body .rel-current { margin: 0; }
+.rel-carried { list-style: none; margin: 0.3rem 0 0; padding: 0; display: grid; gap: 0.15rem; }
+.rel-carried a { color: var(--accent); text-decoration: none; font-weight: 600; }
+.rel-rb-ask, .rel-rb-line { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.75rem; padding: 0.5rem 0.9rem; border-bottom: 1px solid var(--line); font-size: 0.92em; }
+.rel-rb-ask { background: color-mix(in srgb, var(--error) 6%, var(--panel)); }
+.rel-rb-ask > span:first-child { flex: 1 1 18rem; }
+.rel-rb-buttons { display: flex; gap: 0.5rem; }
+.rel-rb-buttons button { padding: 0.25rem 0.75rem; font-size: inherit; }
+.rel-rb-line.pinned { background: color-mix(in srgb, var(--waiting-tint) 12%, var(--panel)); }
+.rel-rb-line.failed { background: color-mix(in srgb, var(--error) 6%, var(--panel)); }
+/* The next release: the card's main part. */
+.rel-next { padding: 0.75rem 0.9rem 0.85rem; }
+.rel-next-top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.3rem 0.6rem; }
+.rel-kick { font-size: 0.72rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--running); }
+.rel-next.idle .rel-kick { color: var(--muted); }
+.rel-next-name { font-size: 1.1em; font-weight: 700; font-variant-numeric: tabular-nums; }
+a.rel-next-name { color: var(--ink); text-decoration: none; }
+a.rel-next-name:hover { text-decoration: underline; }
+.rel-next-eta { margin-left: auto; font-weight: 600; color: var(--running); font-variant-numeric: tabular-nums; }
+.rel-next .rel-changes { margin-top: 0.5rem; }
+.rel-next .rel-deploy { margin-top: 0.6rem; }
+.rel-set-link { color: var(--muted); font-size: 0.92em; }
+.rel-spin { display: inline-block; width: 0.8rem; height: 0.8rem; margin-right: 0.35rem; vertical-align: -0.1em; border-radius: 50%; border: 2px solid color-mix(in srgb, var(--running) 25%, transparent); border-top-color: var(--running); animation: rel-spin 0.8s linear infinite; }
+@keyframes rel-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .rel-spin { animation-duration: 3s; } }
+/* What comes after the release under way, folded behind one line until opened. */
+.rel-changes.folded > li.rel-later { display: none; }
+.rel-after-toggle > button { display: flex; align-items: center; gap: 0.45rem; width: 100%; min-height: 2rem; padding: 0.3rem 0.5rem; background: none; border: 1px dashed var(--line); border-radius: 6px; color: var(--muted); font: inherit; text-align: left; }
+.rel-after-toggle > button:hover { color: var(--ink); border-color: var(--control-line); }
+.rel-caret { display: inline-block; transition: transform var(--citadel-motion, 120ms); }
+.rel-after-toggle > button[aria-expanded="true"] .rel-caret { transform: rotate(90deg); }
+.rel-target-rest { margin: 0 0.9rem 0.85rem; }
+.rel-dots { display: inline-flex; align-items: center; gap: 2px; }
+.rel-dots i { width: 5px; height: 0.75rem; border-radius: 2px; background: color-mix(in srgb, var(--done) 55%, transparent); }
+.rel-dots i.f { height: 0.45rem; background: var(--error); }
+/* Previous releases (Cara, 2026-11-29: "needs a LOT of readability work"): by day, one row each, name | ships | clock | took. */
+.rel-hist-zone { margin: 0 0 0.2rem; font-size: 0.82em; text-align: right; }
+.rel-hist-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 1px; font-size: 0.92em; }
+.rel-hist { display: grid; grid-template-columns: 6.5rem minmax(0, 1fr) 4.5rem 6rem; column-gap: 0.75rem; align-items: baseline; padding: 0.35rem 0.5rem; border-radius: 6px; }
+.rel-hist:hover { background: color-mix(in srgb, var(--ink) 4%, var(--panel)); }
+.rel-hist[data-day]::before { content: attr(data-day); grid-column: 1 / -1; padding: 0.55rem 0 0.25rem; font-size: 0.75rem; font-weight: 700; letter-spacing: 0.07em; text-transform: uppercase; color: var(--muted); }
+.rel-hist-name { font-weight: 650; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rel-hist-what { display: flex; flex-direction: column; gap: 0.1rem; min-width: 0; }
+.rel-hist-ship { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rel-hist-ship a { color: var(--accent); text-decoration: none; font-weight: 600; }
+.rel-hist-ship a:hover { text-decoration: underline; }
+.rel-hist-more { align-self: flex-start; padding: 0; background: none; border: 0; color: var(--accent); font: inherit; font-size: 0.92em; }
+.rel-hist-at, .rel-hist-took { text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rel-hist.fail .rel-hist-name, .rel-hist.fail .rel-failed { color: var(--error); }
+.rel-hist.slow .rel-hist-took { color: var(--waiting); font-weight: 600; }
+@container (max-width: 34rem) {
+  .rel-target-head { padding: 0.6rem 0.7rem; }
+  .rel-target-head h3 { flex: 1 1 0; }
+  .rel-live { order: 3; }
+  .rel-rb-open { min-height: 2.5rem; }
+  .rel-next { padding: 0.65rem 0.7rem 0.75rem; }
+  .rel-target-rest { margin: 0 0.7rem 0.7rem; }
+  .rel-hist { grid-template-columns: minmax(0, 1fr) auto; row-gap: 0.1rem; }
+  .rel-hist-at { grid-column: 2; grid-row: 2; }
+  .rel-hist-name { grid-column: 1; grid-row: 2; }
+  .rel-hist:not([data-day]) .rel-hist-at { grid-row: 1; }
+  .rel-hist:not([data-day]) .rel-hist-name { grid-row: 1; }
+  .rel-hist-what { grid-column: 1 / -1; }
+  .rel-hist-took { grid-column: 1 / -1; text-align: left; font-size: 0.88em; }
+}

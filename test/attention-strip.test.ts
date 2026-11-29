@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { movingFrac, movingTime, noteFix, stripCount, stripModel } from '../public/look.js';
+import { noteFix, stripCount, stripModel } from '../public/look.js';
 import type { AttentionItem } from '../public/types/ci.d.ts';
 
 // The attention strip on top of Releases (#2353; Cara, 2026-11-28, #2344's board B: "A strip on top of every page"):
-// what a page's strip shows from /api/attention's items, its tab's count and its moving rows' bars.
+// what a page's strip shows from /api/attention's items and its tab's count. Since #2377 (Cara, 2026-11-29: "dont need a
+// "nothing needs you" if something needs me, put it there, otherwise nothing") it shows only what needs a person.
 
 const item = (id: string, group: AttentionItem['group'], pages: AttentionItem['pages'], extra: Partial<AttentionItem> = {}): AttentionItem => ({
   id,
@@ -16,7 +17,7 @@ const item = (id: string, group: AttentionItem['group'], pages: AttentionItem['p
   ...extra,
 });
 
-test("a page's strip: its you and stuck items, its moving ones, the other pages' loud items not shown here, never quiet ones", () => {
+test("a page's strip: its you and stuck items and the other pages' loud items not shown here, never moving or quiet ones", () => {
   const items = [item('go', 'you', ['releases']), item('red', 'stuck', ['ci', 'releases']), item('ci-only', 'stuck', ['ci']), item('box', 'stuck', ['status']), item('watch', 'moving', ['releases']), item('ci-run', 'moving', ['ci']), item('gpu', 'quiet', ['machines'])];
   const m = stripModel(items, 'releases', 2_000);
   assert.deepEqual(
@@ -24,10 +25,7 @@ test("a page's strip: its you and stuck items, its moving ones, the other pages'
     ['go', 'red'],
   );
   assert.equal(m.open, 2);
-  assert.deepEqual(
-    m.moving.map((i) => i.id),
-    ['watch'],
-  );
+  assert.ok(!('moving' in m), 'no moving rows: their work shows where it lives');
   // red shows here, so CI's "Also" counts only the one Releases doesn't show.
   // Each link gets the items it counts, so on All it opens the scheme one of them is in.
   assert.deepEqual(
@@ -37,7 +35,7 @@ test("a page's strip: its you and stuck items, its moving ones, the other pages'
       ['status', 1, ['box']],
     ],
   );
-  assert.equal(m.calm, false);
+  assert.equal(m.shown, true);
 });
 
 test("a tab's count is its page's you and stuck items, a moving or quiet one never counts", () => {
@@ -47,24 +45,11 @@ test("a tab's count is its page's you and stuck items, a moving or quiet one nev
   assert.equal(stripCount(items, 'status'), 0);
 });
 
-test('calm only when nothing anywhere in the scope needs a person: moving and quiet items leave it calm', () => {
-  assert.equal(stripModel([item('watch', 'moving', ['releases']), item('gpu', 'quiet', ['machines'])], 'releases').calm, true);
-  assert.equal(stripModel([item('box', 'stuck', ['status'])], 'releases').calm, false, 'a stuck item on another page is not calm here');
-  assert.equal(stripModel([], 'releases').calm, true);
-});
-
-test("a moving row's bar runs from its since to its eta, held under 95%, and has none without an eta", () => {
-  const mv = item('ship', 'moving', ['releases'], { eta: 11_000 });
-  assert.equal(movingFrac(mv, 6_000), 0.5);
-  assert.equal(movingFrac(mv, 50_000), 0.95, 'past its eta it never reads done');
-  assert.equal(movingFrac(item('watch', 'moving', ['releases']), 6_000), null);
-  assert.equal(movingFrac(item('odd', 'moving', ['releases'], { eta: 500 }), 6_000), null, 'an eta before it began is no bar');
-});
-
-test("a moving row's time: what's left, any moment past its eta, or how long so far with none", () => {
-  assert.equal(movingTime(item('ship', 'moving', ['releases'], { eta: 1_000 + 8 * 60_000 }), 1_000), '~8m');
-  assert.equal(movingTime(item('ship', 'moving', ['releases'], { eta: 2_000 }), 3_000), 'any moment');
-  assert.match(movingTime(item('watch', 'moving', ['releases']), 1_000 + 3 * 60_000), /^3m so far$/);
+test('the strip shows nothing at all unless something needs a person: moving and quiet items, or none, draw no strip', () => {
+  assert.equal(stripModel([item('watch', 'moving', ['releases']), item('gpu', 'quiet', ['machines'])], 'releases').shown, false);
+  assert.equal(stripModel([], 'releases').shown, false);
+  assert.equal(stripModel([item('box', 'stuck', ['status'])], 'releases').shown, true, 'a stuck item on another page shows as an Also link');
+  assert.equal(stripModel([item('box', 'stuck', ['status'])], 'status', 1_000, 'all').shown, true);
 });
 
 test("a fix's done line stays on its own scheme and page: another scheme's Releases or another page never shows it", () => {

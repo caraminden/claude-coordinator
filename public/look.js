@@ -1,10 +1,9 @@
 // Citadel's look for its own pages (#1068, Josh picked "Rows that open" with the card take's colour): the parts a page
 // builds its first look from, beside settingsRow in settings.js. The rules for using them: .claude/rules/citadel-look.md;
 // their styles: settings.css, "Citadel's look".
-import { ago, api, h, pacificClock } from './base.js';
-import { shortSpan } from './releasemath.js';
+import { api, h } from './base.js';
 import { optimistic } from './ui/optimistic.js';
-import { waitsChip, waitsNext, waitsWhy, yoursToGive } from './waits-on.js';
+import { waitsChip, waitsNext, yoursToGive } from './waits-on.js';
 /** @import { Child } from './base.js' */
 /** @import { AttentionItem } from './types/ci.js' */
 
@@ -102,8 +101,10 @@ export function showFirst({ key, items, n = 5, noun = 'rows', wrap = (xs) => h('
 }
 
 // ---------- the attention strip (#2353; Cara, 2026-11-28, #2344's board B: "A strip on top of every page") ----------
-// What on this page needs a person or is stuck, with its fix, then what is moving with a live bar, and the calm card
-// when nothing needs them anywhere. Its items are /api/attention's (src/attention.ts); quiet ones stay in the page's rows.
+// What on this page needs a person or is stuck, with its fix, and nothing else (Cara, 2026-11-29, #2377: "dont need a
+// "nothing needs you" if something needs me, put it there, otherwise nothing"): no calm card, and no moving rows, whose
+// work shows where it lives (Releases' next release, CI's runners, Machines' jobs). Its items are /api/attention's
+// (src/attention.ts); quiet and moving ones stay in the page's rows.
 
 /** @typedef {'releases' | 'ci' | 'status' | 'machines'} StripPage */
 const STRIP_PAGES = /** @type {StripPage[]} */ (['releases', 'ci', 'status', 'machines']);
@@ -124,9 +125,9 @@ export const stripCount = (items, page) => items.filter((i) => loud(i) && i.page
 
 /**
  * What a page's strip shows, from every item in its scope: its you and stuck items (a fixed one stays, drawn as its
- * done line), its moving ones, the other pages' you and stuck items not shown here, and whether nothing needs a person
- * anywhere in the scope (the calm card). Fixes no read lists any more, or that a read still lists after 5 minutes, drop.
- * A done line stays on the page and scheme its fix was pressed for (`scope`: the scheme shown, or 'all').
+ * done line) and the other pages' you and stuck items not shown here. `shown` is false when that is nothing: then the
+ * strip draws nothing at all. Fixes no read lists any more, or that a read still lists after 5 minutes, drop. A done
+ * line stays on the page and scheme its fix was pressed for (`scope`: the scheme shown, or 'all').
  * @param {AttentionItem[]} items @param {StripPage} page @param {number} [now] @param {number | 'all'} [scope]
  */
 export function stripModel(items, page, now = Date.now(), scope = /** @type {number | 'all'} */ ('all')) {
@@ -143,54 +144,20 @@ export function stripModel(items, page, now = Date.now(), scope = /** @type {num
     })
     .filter((x) => x.n);
   const done = [...fixes].filter(([id, f]) => !here.some((i) => i.id === id) && f.pages.includes(page) && (scope === 'all' || f.scheme === scope)).map(([id, f]) => ({ id, ...f }));
-  return { here, open: open.length, moving: items.filter((i) => i.group === 'moving' && i.pages.includes(page)), also, done, calm: !items.some((i) => loud(i) && !fixes.has(i.id)) };
-}
-
-/** A moving item's bar: how far from `since` to its eta (held under 95% till it's gone), or null with no eta. @param {AttentionItem} i @param {number} now */
-export const movingFrac = (i, now) => (i.eta != null && i.eta > i.waitsOn.since ? Math.min(0.95, Math.max(0, (now - i.waitsOn.since) / (i.eta - i.waitsOn.since))) : null);
-
-/** A moving item's time on its right: what's left ("~8m"), "any moment" past it, or how long so far with no eta. @param {AttentionItem} i @param {number} now */
-export const movingTime = (i, now) => (i.eta == null ? `${shortSpan(now - i.waitsOn.since)} so far` : i.eta > now ? `~${shortSpan(i.eta - now)}` : 'any moment');
-
-/** @param {HTMLElement} row @param {AttentionItem} i @param {number} now */
-function tickMoving(row, i, now) {
-  const frac = movingFrac(i, now);
-  /** @type {HTMLElement} */ (row.querySelector('.attn-time')).textContent = movingTime(i, now);
-  const bar = /** @type {HTMLElement} */ (row.querySelector('.attn-bar'));
-  bar.classList.toggle('loose', frac == null);
-  if (frac != null) /** @type {HTMLElement} */ (bar.firstChild).style.setProperty('--pct', `${(Math.max(frac, 0.02) * 100).toFixed(1)}%`);
-}
-
-/** The moving rows on screen, ticked every 5 s while any shows: their bars and times are live between reads. @type {Map<HTMLElement, AttentionItem>} */
-const ticking = new Map();
-/** @type {ReturnType<typeof setInterval> | null} */
-let ticker = null;
-/** @param {HTMLElement} row @param {AttentionItem} i */
-function keepTicking(row, i) {
-  ticking.set(row, i);
-  ticker ??= setInterval(() => {
-    const now = Date.now();
-    for (const [el, x] of ticking) if (el.isConnected) tickMoving(el, x, now);
-    // A row drawn but not yet placed stays a moment; one gone from the page for good leaves.
-    for (const [el] of ticking) if (!el.isConnected && !el.dataset.fresh) ticking.delete(el);
-    for (const [el] of ticking) delete el.dataset.fresh;
-    if (!ticking.size && ticker) {
-      clearInterval(ticker);
-      ticker = null;
-    }
-  }, 5_000);
+  return { here, open: open.length, also, done, shown: here.length + also.length + done.length > 0 };
 }
 
 /**
- * The strip: the calm card when nothing needs the viewer in this scope, then a box with its header (how many here are for
- * you, how many move, links to the other pages' items), its you and stuck items each with the waits-on chip, its next
- * step and its fix, and its moving items as rows with a live bar. A fix that posts turns into its green done line at
- * once while the request runs; a failure brings the item back with a toast and Retry (optimistic). A fix that opens a
- * card or a page is a link.
- * @param {{ items: AttentionItem[], page: StripPage, name: (scheme: number) => string, member?: (scheme: number) => boolean, also?: (page: StripPage, items: AttentionItem[]) => string | null, lastLive?: number | null, nextCheck?: number | null, scope?: number | 'all', redraw: () => void, now?: number }} o
+ * The strip: nothing at all unless something needs the viewer. Then a box with its header (how many here are for you,
+ * links to the other pages' items) and its you and stuck items, each with the waits-on chip, its next step and its fix.
+ * A fix that posts turns into its green done line at once while the request runs; a failure brings the item back with
+ * a toast and Retry (optimistic). A fix that opens a card or a page is a link.
+ * @param {{ items: AttentionItem[], page: StripPage, name: (scheme: number) => string, member?: (scheme: number) => boolean, also?: (page: StripPage, items: AttentionItem[]) => string | null, scope?: number | 'all', redraw: () => void, now?: number }} o
  */
-export function attentionStrip({ items, page, scope = 'all', name, member = () => false, also = () => null, lastLive = null, nextCheck = null, redraw, now = Date.now() }) {
+export function attentionStrip({ items, page, scope = 'all', name, member = () => false, also = () => null, redraw, now = Date.now() }) {
   const m = stripModel(items, page, now, scope);
+  const section = h('section', { class: 'attn-strip', 'aria-label': 'What needs you here' });
+  if (!m.shown) return section;
   const tag = (/** @type {number} */ id) => schemeTag(name(id));
   /** @param {{ label: string, what: string, scheme: number }} f */
   const doneLine = (f) => h('div', { class: 'attn-done', role: 'status' }, h('span', { class: 'attn-done-mark', 'aria-hidden': 'true' }, '✓'), tag(f.scheme), h('b', {}, `${f.label}: done`), h('span', { class: 'attn-done-what' }, f.what));
@@ -232,40 +199,13 @@ export function attentionStrip({ items, page, scope = 'all', name, member = () =
     );
   };
 
-  /** @param {AttentionItem} i */
-  const movingRow = (i) => {
-    // Its why as a tooltip, with any web address left out of it: the page link, when there is one, is the title itself.
-    const why = waitsWhy(i.waitsOn)
-      .replace(/\s*\(?https?:\/\/\S+\)?/g, '')
-      .trim();
-    const href = i.waitsOn.page?.href;
-    const what = href ? h('a', { class: 'attn-what', href }, i.what) : h('span', { class: 'attn-what' }, i.what);
-    const row = h('div', { class: 'attn-move', title: why, 'data-fresh': '1' }, h('div', { class: 'attn-top' }, tag(i.scheme), what, h('span', { class: 'attn-time' })), h('span', { class: 'attn-bar', 'aria-hidden': 'true' }, h('i')));
-    tickMoving(row, i, now);
-    keepTicking(row, i);
-    return row;
-  };
-
   // `also` gets the items the link counts, so on All it can open the scheme one of them is in.
   const links = m.also.flatMap(({ page: p, n, items: of }, k) => {
     const href = also(p, of);
     const words = `${n} on ${STRIP_WORDS[p]}`;
     return [k ? ', ' : '', href ? h('a', { href }, words) : words];
   });
-  const head = h(
-    'div',
-    { class: 'attn-head' },
-    m.open ? toneChip(m.here.some((i) => i.group === 'stuck' && !fixes.has(i.id)) ? 'danger' : 'warn', `${m.open} for you here`) : m.calm ? '' : toneChip('ok', 'Nothing here needs you'),
-    m.moving.length ? toneChip('info', `${m.moving.length} moving`) : '',
-    links.length ? h('span', { class: 'attn-also' }, 'Also: ', ...links) : '',
-  );
-  const calm = m.calm
-    ? emptyCard(
-        'Nothing needs you',
-        [m.moving.length ? `${m.moving.length} moving by ${m.moving.length === 1 ? 'itself' : 'themselves'}` : 'nothing moving', lastLive ? `last ship live ${ago(lastLive)}` : '', nextCheck && nextCheck > now ? `the next check at ${pacificClock(nextCheck)}` : ''].filter(Boolean).join(' · '),
-      )
-    : '';
-  const rows = [...m.here.map(itemRow), ...m.done.map(doneLine), ...m.moving.map(movingRow)];
-  const box = rows.length || (!m.calm && links.length) ? h('div', { class: 'attn-box' }, head, ...rows) : '';
-  return h('section', { class: 'attn-strip', 'aria-label': 'What needs you here' }, calm, box);
+  const head = h('div', { class: 'attn-head' }, m.open ? toneChip(m.here.some((i) => i.group === 'stuck' && !fixes.has(i.id)) ? 'danger' : 'warn', `${m.open} for you here`) : '', links.length ? h('span', { class: 'attn-also' }, m.open ? 'Also: ' : 'Needs you: ', ...links) : '');
+  section.append(h('div', { class: 'attn-box' }, head, ...m.here.map(itemRow), ...m.done.map(doneLine)));
+  return section;
 }

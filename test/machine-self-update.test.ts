@@ -17,6 +17,7 @@ import { AGENT_VERSION, backgroundService, checkFiles, filesVersion, rollBack, S
 import { machineJoinWindows, machineSetupWindows } from '../public/machine-setup.js';
 import { Store } from '../src/db.ts';
 import { stopProcs } from './helpers.ts';
+import { updateHarness } from './self-update-harness.ts';
 import { until } from './wait.ts';
 
 const repo = join(import.meta.dirname, '..');
@@ -25,38 +26,24 @@ const manifest = (body: string) => ({ version: filesVersion({ [AGENT]: sha256(bo
 
 /** An agent's folder with its file, and Citadel's newer copy. */
 function setup() {
-  const dir = mkdtempSync(join(tmpdir(), 'machine-update-'));
-  const file = join(dir, AGENT);
-  writeFileSync(file, 'old agent');
-  const served: Record<string, string> = { '/machine-agent.mjs': 'new agent' };
+  const h = updateHarness('machine-update-', { [AGENT]: 'old agent' }, { '/machine-agent.mjs': 'new agent' });
+  const file = join(h.dir, AGENT);
   const want = manifest('new agent');
-  const fetched: string[] = [];
-  const inits: (RequestInit | undefined)[] = [];
-  const get = async (url: URL, init?: RequestInit) => {
-    fetched.push(url.pathname);
-    inits.push(init);
-    state.onGet();
-    const body = served[url.pathname];
-    return body === undefined ? new Response('no', { status: 404 }) : new Response(body);
-  };
   // What's running: a word, or one that depends on whether it has waited past the drain; and each drain on or off.
-  const state = { busy: null as string | null | ((draining: boolean) => string | null), drains: [] as boolean[], onGet: () => {} };
-  const reports: { state: string; version: string; why: string }[] = [];
-  const exits: number[] = [];
-  let clock = 1_000_000;
-  const make = (supervised = true, exit = (c: number) => void exits.push(c)) =>
+  const state = { busy: null as string | null | ((draining: boolean) => string | null), drains: [] as boolean[] };
+  const make = (supervised = true, exit: (c: number) => void = h.exit) =>
     new SelfUpdate({
       file,
       appUrl: 'http://citadel.test:8574',
       busy: (d: boolean) => (typeof state.busy === 'function' ? state.busy(d) : state.busy),
       drain: (on: boolean) => void state.drains.push(on),
       supervised,
-      report: async (b: { state: string; version: string; why: string }) => void reports.push(b),
+      report: h.report,
       exit,
-      get,
-      now: () => clock,
+      get: h.get,
+      now: h.now,
     });
-  return { dir, file, served, want, fetched, inits, state, reports, exits, make, updater: make(), tick: (ms: number) => (clock += ms), done: () => rmSync(dir, { recursive: true, force: true }) }; // timing-ok: own temp dir
+  return { ...h, file, want, state, make, updater: make() };
 }
 
 test("Citadel's manifest and the agent's: one version for the same file, and every install runs the agent supervised", () => {
@@ -162,7 +149,7 @@ test('it waits while a task, a turn or an MCP session runs, and swaps once nothi
 test('a task that starts while the new file downloads holds the swap: nothing is swapped and it waits', async () => {
   const s = setup();
   try {
-    s.state.onGet = () => void (s.state.busy = '1 minion turn');
+    s.hooks.onGet = () => void (s.state.busy = '1 minion turn');
     await s.updater.want(s.want);
     assert.deepEqual(s.fetched, ['/machine-agent.mjs']);
     assert.deepEqual(s.exits, [], 'no restart under the turn');
@@ -171,7 +158,7 @@ test('a task that starts while the new file downloads holds the swap: nothing is
     assert.deepEqual(s.reports.at(-1)?.state, 'waiting');
     assert.match(s.reports.at(-1)!.why, /1 minion turn/);
     // Not a failure: once the turn ends the next look swaps, with no retry wait.
-    s.state.onGet = () => {};
+    s.hooks.onGet = () => {};
     s.state.busy = null;
     await s.updater.check();
     assert.deepEqual(s.exits, [UPDATED]);

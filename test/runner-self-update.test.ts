@@ -14,6 +14,7 @@ import { MachineRelay } from '../src/machines.ts';
 import { checkFiles, filesVersion, rollBack, SelfUpdate, sha256, supervise, UPDATE_DRAIN_MS, UPDATE_RETRY_MS, UPDATED } from '../public/runner-agent.mjs';
 import { Store } from '../src/db.ts';
 import { fakeClaude, stopProcs } from './helpers.ts';
+import { updateHarness } from './self-update-harness.ts';
 import { until } from './wait.ts';
 
 const repo = join(import.meta.dirname, '..');
@@ -22,26 +23,13 @@ const manifest = (files: Record<string, string>) => ({ version: filesVersion(fil
 
 /** An agent's folder with two files, and Citadel's newer copies of them plus one file it adds. */
 function setup() {
-  const dir = mkdtempSync(join(tmpdir(), 'self-update-'));
-  writeFileSync(join(dir, 'runner-agent.mjs'), 'old agent');
-  writeFileSync(join(dir, 'add-runner.ps1'), 'old add');
   const served: Record<string, string> = { '/runner-agent.mjs': 'new agent', '/ci-runner/add-runner.ps1': 'old add', '/ci-runner/runner-slot.ps1': 'new slot' };
+  const h = updateHarness('self-update-', { 'runner-agent.mjs': 'old agent', 'add-runner.ps1': 'old add' }, served);
   const want = manifest({ 'runner-agent.mjs': sha256('new agent'), 'add-runner.ps1': sha256('old add'), 'runner-slot.ps1': sha256('new slot') });
-  const fetched: string[] = [];
-  const inits: (RequestInit | undefined)[] = [];
-  const get = async (url: URL, init?: RequestInit) => {
-    fetched.push(url.pathname);
-    inits.push(init);
-    const body = served[url.pathname];
-    return body === undefined ? new Response('no', { status: 404 }) : new Response(body);
-  };
-  const jobs = { dir, os: 'windows', appUrl: 'http://citadel.test:8574', busy: null as string | null, draining: null as string | null };
+  const jobs = { dir: h.dir, os: 'windows', appUrl: 'http://citadel.test:8574', busy: null as string | null, draining: null as string | null };
   const slots = { slots: {} as Record<string, unknown>, ticking: false };
-  const reports: { state: string; version: string; why: string }[] = [];
-  const exits: number[] = [];
-  let clock = 1_000_000;
-  const updater = new SelfUpdate({ jobs, slots, supervised: true, report: async (b: { state: string; version: string; why: string }) => void reports.push(b), exit: (c: number) => void exits.push(c), get, now: () => clock });
-  return { dir, served, want, fetched, inits, jobs, slots, reports, exits, updater, tick: (ms: number) => (clock += ms), done: () => rmSync(dir, { recursive: true, force: true }) }; // timing-ok: own temp dir
+  const updater = new SelfUpdate({ jobs, slots, supervised: true, report: h.report, exit: h.exit, get: h.get, now: h.now });
+  return { ...h, want, jobs, slots, updater };
 }
 
 test("Citadel's list and the agent's: both installers' download lists, one version for the same files, and every file served", () => {

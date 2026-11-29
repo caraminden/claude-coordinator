@@ -82,7 +82,7 @@ test('unticking one scheme makes the list fixed: a later scheme is not added to 
   assert.equal(w.role(m.id, 'ci').caps.every_scheme, undefined);
 });
 
-test('lends saved before #2387: a CI role covering every scheme its owner sees follows new ones; any other list stays as it was', () => {
+test('lends saved before #2387: every CI role on gets every scheme and follows new ones; any other list stays as it was', () => {
   const path = join(root, 'old.db');
   const first = new Store(path);
   const cara = first.createUser({ name: 'Cara', login: 'cara', admin: true });
@@ -108,7 +108,7 @@ test('lends saved before #2387: a CI role covering every scheme its owner sees f
   const caps = (m: number, role: Role) => s.machineRoles(m).find((r) => r.role === role)!.caps;
   assert.equal(caps(full.id, 'ci').every_scheme, true, "today's CI joins new schemes: one lent to all of them keeps doing so");
   assert.equal(caps(full.id, 'screen').every_scheme, undefined, 'other roles never followed: left as their owner left them');
-  assert.equal(caps(part.id, 'ci').every_scheme, undefined, 'a CI list missing a scheme stays fixed');
+  assert.equal(caps(part.id, 'ci').every_scheme, true, 'Cara, on the card: any CI role on gets every scheme and follows');
   assert.equal(caps(mikes.id, 'screen').every_scheme, undefined);
   const c = s.createProject('C', null, mike.id);
   assert.ok(
@@ -117,7 +117,12 @@ test('lends saved before #2387: a CI role covering every scheme its owner sees f
       .find((r) => r.role === 'ci')!
       .projects.includes(c.id),
   );
-  assert.deepEqual(s.machineRoles(part.id).find((r) => r.role === 'ci')!.projects, [a.id], 'never widened');
+  assert.ok(
+    s
+      .machineRoles(part.id)
+      .find((r) => r.role === 'ci')!
+      .projects.includes(c.id),
+  );
   assert.deepEqual(s.machineRoles(mikes.id).find((r) => r.role === 'screen')!.projects, [a.id]);
   s.db.close();
 });

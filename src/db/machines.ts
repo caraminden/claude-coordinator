@@ -305,9 +305,9 @@ export const machineQueries = {
 
   /**
    * Every boot, after the role tables (#2387). Once, at the boot that brings in caps.every_scheme: before it, a PC's CI
-   * role, when on, was added to every scheme its owner joined or made (#2064), and no other role was. A CI role on and
-   * lent to every scheme its owner sees keeps following new ones (marked every_scheme); a CI list missing one, and every
-   * other role's list, stays a fixed list as its owner left it: nothing is widened. Then on every boot: a marked role
+   * role, when on, was added to every scheme its owner joined or made (#2064), and no other role was. Every CI role that's
+   * on is lent to every scheme its owner sees and follows new ones (Cara, 2026-11-29, on #2387's card: "Every scheme,
+   * follow new"; then only her cara-desktop lacked any); every other role's list stays as its owner left it. Then on every boot: a marked role
    * missing a scheme its owner sees was narrowed by an older release (a rollback keeps caps but not this rule), so it
    * becomes a fixed list rather than being widened back. Says what it did, for the deploy's notes.
    */
@@ -322,15 +322,15 @@ export const machineQueries = {
       const covers = (r: RoleRow) => all.length > 0 && all.every((id) => r.projects.includes(id));
       const roles = this.machineRoles(m.id);
       const narrowed = roles.filter((r) => r.caps.every_scheme && !covers(r)).map((r) => r.role);
-      const mark = first ? roles.filter((r) => r.role === 'ci' && r.on && !r.caps.every_scheme && covers(r)).map((r) => r.role) : [];
+      const mark = first ? roles.filter((r) => r.role === 'ci' && r.on && !r.caps.every_scheme && all.length > 0).map((r) => r.role) : [];
       if (!narrowed.length && !mark.length) continue;
       this.writeMachineRoles(m.id, (rs) =>
         rs.map((r) => {
           const { every_scheme: _, ...caps } = r.caps;
-          return narrowed.includes(r.role) ? { ...r, caps } : mark.includes(r.role) ? { ...r, caps: { ...caps, every_scheme: true as const } } : r;
+          return narrowed.includes(r.role) ? { ...r, caps } : mark.includes(r.role) ? { ...r, caps: { ...caps, every_scheme: true as const }, projects: [...new Set([...r.projects, ...all])] } : r;
         }),
       );
-      for (const r of mark) console.log(`Machine lends (#2387): ${m.name}'s ${ROLE_NAMES[r]} role is lent to every scheme its owner sees, so it is marked to follow new ones, as it did.`);
+      for (const r of mark) console.log(`Machine lends (#2387): ${m.name}'s ${ROLE_NAMES[r]} role is now lent to every scheme its owner sees and follows new ones (CI followed them before).`);
       for (const r of narrowed) console.log(`Machine lends (#2387): ${m.name}'s ${ROLE_NAMES[r]} role was lent to every scheme but is missing one its owner sees (an older release changed it): it is a fixed list now.`);
     }
   },

@@ -103,6 +103,8 @@ test('the migrations grant every turn, tool and runner token exactly as before, 
     was.map((g) => {
       if (/^perigee-godot .* (tools|runner token)/.test(g)) return g.replace(/: true$/, ': false');
       if (/^(caras-laptop|citadel-test-box) .* runner token: /.test(g)) return g.replace(/: false$/, ': true');
+      // #2387 (Cara, on its card: "Every scheme, follow new"): a CI role that's on is lent to every scheme its owner (an admin) sees.
+      if (/^(cara-desktop-ci-runners|cara-desktop-linux) .* runner token: /.test(g)) return g.replace(/: false$/, ': true');
       return g;
     }),
   );

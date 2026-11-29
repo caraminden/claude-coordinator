@@ -410,6 +410,69 @@ test("a queued run's running and finished jobs are in the pool's sight with thei
   );
 });
 
+test("a run that drops off GitHub's lists is read on its own until its jobs end, so a job starting as its run leaves the queued list is booked where it ran", async () => {
+  // Nov 29: every miss after the first fix was a run's first job, ended by the books 6-11 s after GitHub started it: for a
+  // look its run was in no list, so its jobs looked gone, and they finished before the next look.
+  const repo = 'caraminden/peek-auras';
+  const queuedRuns = `repos/${repo}/actions/runs?status=queued&per_page=20`;
+  const runningRuns = `repos/${repo}/actions/runs?status=in_progress&per_page=50`;
+  const jobsOf = `repos/${repo}/actions/runs/1/jobs?filter=latest&per_page=100`;
+  const lane = (o: Record<string, unknown>) => ({ jobs: [{ id: 11, name: 'lane', labels: ['self-hosted', 'peek-auras-ci'], created_at: '2026-11-29T11:39:26Z', ...o }] });
+  const gh = github({ [queuedRuns]: { workflow_runs: [{ id: 1, head_branch: 'main' }] }, [runningRuns]: { workflow_runs: [] }, [jobsOf]: lane({ status: 'queued' }) });
+  let now = NOW;
+  const store = books();
+  const m7: PoolPc = { id: 7, name: 'cara-desktop', priority: null, os: ['windows'], session: true, schemes: [PEEK], limit: 8, off: null, hosts: ['DESK'] };
+  const pool = new RunnerPool({ scheme: (r) => (r === repo ? { id: PEEK, name: 'Peek Auras' } : null), first: () => null, machines: () => [m7], store, log: () => {}, now: () => now });
+  const w = new ShipWatch({ repos: () => [repo], as: () => ({}), send: () => {}, get: gh.get, log: () => {}, queued: () => {}, pool: (s) => void pool.pass(s) });
+  const row = () => store.rows.find((r) => r.job_id === 11)!;
+  await w.tick(now);
+  assert.equal(row().ended_at, null);
+  // It starts on a runner made for another job; its run is in neither list for this look.
+  now += POOL.pollMs;
+  gh.pages[queuedRuns] = { workflow_runs: [] };
+  gh.pages[jobsOf] = lane({ status: 'in_progress', runner_name: 'pool-m7-w1-j12' });
+  await w.tick(now);
+  assert.deepEqual([row().runner, row().ran_on, row().ended_at], ['pool-m7-w1-j12', 7, null]);
+  // It finished, and the run with it, before the run was ever listed as in progress.
+  now += POOL.pollMs;
+  gh.pages[jobsOf] = lane({ status: 'completed', runner_name: 'pool-m7-w1-j12' });
+  await w.tick(now);
+  assert.equal(row().ended_at, now);
+  // All its jobs ended: it isn't read again.
+  gh.asked.length = 0;
+  now += POOL.pollMs;
+  await w.tick(now);
+  assert.ok(!gh.asked.includes(jobsOf));
+});
+
+test('a run that drops off the lists having finished in between is read once, and its short job is booked where it ran', async () => {
+  const repo = 'caraminden/peek-auras';
+  const queuedRuns = `repos/${repo}/actions/runs?status=queued&per_page=20`;
+  const jobsOf = `repos/${repo}/actions/runs/1/jobs?filter=latest&per_page=100`;
+  const gh = github({
+    [queuedRuns]: { workflow_runs: [{ id: 1, head_branch: 'land/9-x' }] },
+    [`repos/${repo}/actions/runs?status=in_progress&per_page=50`]: { workflow_runs: [] },
+    [jobsOf]: { jobs: [{ id: 11, name: 'plan', status: 'queued', labels: ['self-hosted', 'peek-auras-ci'] }] },
+  });
+  let now = NOW;
+  const store = books();
+  const m7: PoolPc = { id: 7, name: 'cara-desktop', priority: null, os: ['windows'], session: true, schemes: [PEEK], limit: 8, off: null, hosts: ['DESK'] };
+  const pool = new RunnerPool({ scheme: (r) => (r === repo ? { id: PEEK, name: 'Peek Auras' } : null), first: () => null, machines: () => [m7], store, log: () => {}, now: () => now });
+  const sights: PoolSight[] = [];
+  const w = new ShipWatch({ repos: () => [repo], as: () => ({}), send: () => {}, get: gh.get, log: () => {}, queued: () => {}, pool: (s) => void (sights.push(s), pool.pass(s)) });
+  await w.tick(now);
+  now += POOL.pollMs;
+  gh.pages[queuedRuns] = { workflow_runs: [] };
+  gh.pages[jobsOf] = { jobs: [{ id: 11, name: 'plan', status: 'completed', labels: ['self-hosted', 'peek-auras-ci'], runner_name: 'pool-m7-w2-j11' }] };
+  await w.tick(now);
+  const r = store.rows.find((x) => x.job_id === 11)!;
+  assert.deepEqual([r.runner, r.ran_on, r.ended_at], ['pool-m7-w2-j11', 7, now]);
+  assert.equal(sights.at(-1)!.jobs[0].ship, true, "a ship's run read on its own is still a ship's");
+  gh.asked.length = 0;
+  await w.tick(now + POOL.pollMs);
+  assert.ok(!gh.asked.includes(jobsOf));
+});
+
 test("the books record where a job ran when its runner was made for another job, or it was first seen finished, and a finished job's row isn't opened again", () => {
   const repo = 'caraminden/peek-auras';
   let now = NOW;

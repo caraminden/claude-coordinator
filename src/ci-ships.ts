@@ -117,6 +117,8 @@ export class ShipWatch {
   private runRead = new Map<string, { updated: string; at: number }>();
   // Each repo's ships at its last good read: a read that fails keeps them, so a GitHub hiccup doesn't lift a squeeze.
   private last = new Map<string, { ships: Ship[]; at: number }>();
+  // Each pool repo's runs to follow: those its lists named last look, and those read since with a job not yet ended (#2386).
+  private follow = new Map<string, Map<number, string | null>>();
   private pausedUntil = 0;
   private busy = false;
   private timer: Job | null = null;
@@ -175,6 +177,7 @@ export class ShipWatch {
             if (this.poolsRepo(repo)) {
               await this.running(repo, as, used, sight, now);
               await this.pending(repo, as, used, sight);
+              await this.dropped(repo, as, used, sight);
             }
             // A repo off the pool is read as having no jobs: any the pool still had open for it end, never stay open for good.
             if (this.deps.pool) sight.repos.add(repo);
@@ -320,6 +323,41 @@ export class ShipWatch {
     }
   }
 
+  /**
+   * The pool's runs no list names this look, read on their own until their jobs have ended (#2386): a run moving from
+   * queued to in progress is in neither list for a look, as its first job starts, and a short run can end between looks.
+   * Read as gone, its jobs would end in the books with no runner. A run that can't be read is let go: its jobs end.
+   */
+  private async dropped(repo: string, as: GithubEnv, used: Set<string>, sight: PoolSight) {
+    // The lists this look read (each in the cache), for each listed run's branch: a ship's run stays a ship's once dropped.
+    const lists = ['queued&per_page=20', 'in_progress&per_page=50', 'pending&per_page=20'].flatMap((q) => (this.cache.get(`repos/${repo}/actions/runs?status=${q}`)?.body as GhRunsBody | null)?.workflow_runs ?? []);
+    const branch = new Map(lists.filter((r) => Number.isInteger(r?.id)).map((r) => [Number(r.id), r.head_branch ?? null]));
+    const listed = [...sight.runs].filter((k) => k.startsWith(`${repo}#`)).map((k) => Number(k.slice(repo.length + 1)));
+    const next = new Map(listed.map((id) => [id, branch.get(id) ?? null]));
+    for (const [id, head] of this.follow.get(repo) ?? []) {
+      if (next.has(id)) continue;
+      let jobs: GhJob[];
+      try {
+        jobs = ((await this.read(`repos/${repo}/actions/runs/${id}/jobs?filter=latest&per_page=100`, as, used)) as GhJobsBody | null)?.jobs ?? [];
+      } catch (err) {
+        if (err instanceof RateLimited) throw err;
+        continue;
+      }
+      sight.runs.add(`${repo}#${id}`);
+      sight.known.add(`${repo}#${id}`);
+      let open = false;
+      for (const j of jobs) {
+        if (!Array.isArray(j?.labels) || !j.labels.includes('self-hosted')) continue;
+        if (j.status !== 'completed') open = true;
+        if (j.status !== 'queued' && j.status !== 'in_progress' && j.status !== 'completed') continue;
+        const seen = seenJob(repo, { id, head_branch: head }, j);
+        if (seen) sight.jobs.push(seen);
+      }
+      if (open) next.set(id, head);
+    }
+    this.follow.set(repo, next);
+  }
+
   private poolsRepo(repo: string): boolean {
     return !!this.deps.pool && (this.deps.pooled?.(repo) ?? true);
   }
@@ -352,7 +390,7 @@ export class ShipWatch {
 }
 
 /** A job GitHub listed, as the pool reads it; null for one without an id. */
-function seenJob(repo: string, r: GhRun, j: GhJob): SeenJob | null {
+function seenJob(repo: string, r: Pick<GhRun, 'id' | 'head_branch'>, j: GhJob): SeenJob | null {
   if (!Number.isSafeInteger(j.id)) return null;
   return {
     repo,

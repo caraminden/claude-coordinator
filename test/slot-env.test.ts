@@ -33,7 +33,7 @@ ${body}`,
 }
 
 /** launch-slot.sh in <pool>/gamedevtest/slot-1, against a fake Citadel that hands out CONFIG, with a run.sh that only says what it got. */
-async function launchSh(schemeEnv: string | null) {
+async function launchSh(schemeEnv: string | null, upload?: string) {
   const dir = mkdtempSync(join(tmpdir(), 'slot-env-'));
   const server = createServer((_req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/plain' });
@@ -47,7 +47,7 @@ async function launchSh(schemeEnv: string | null) {
     if (schemeEnv !== null) writeFileSync(join(dir, 'pool', 'gamedevtest.env'), schemeEnv);
     await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
     const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-    const code = await new Promise<number | null>((resolve) => spawn('bash', [join(tools, 'launch-slot.sh'), slot, 'f'.repeat(48), url], { stdio: 'ignore' }).on('close', resolve));
+    const code = await new Promise<number | null>((resolve) => spawn('bash', [join(tools, 'launch-slot.sh'), slot, 'f'.repeat(48), url, ...(upload === undefined ? [] : [upload])], { stdio: 'ignore' }).on('close', resolve));
     const read = (f: string) => readFileSync(join(slot, f), 'utf8');
     return { code, env: read('.env'), log: read('slot.log'), console: read('runner-console.log'), slot };
   } finally {
@@ -69,6 +69,15 @@ test("launch-slot.sh: with no scheme file the slot's .env is its own four lines 
   assert.equal(r.code, 0, r.log);
   assert.deepEqual(r.env.trimEnd().split('\n'), ['DOTNET_CLI_TELEMETRY_OPTOUT=1', 'DOTNET_NOLOGO=1', `HOME=${r.slot}/home`, 'SCCACHE_CACHE_SIZE=4G']);
   assert.doesNotMatch(r.log, /scheme|takes/);
+});
+
+test("launch-slot.sh: its owner's upload cap goes into the slot's .env for ci-upload.sh, and one that isn't a whole number is left out (runner-slot.sh refuses it first) (F4)", async () => {
+  const r = await launchSh(null, '20');
+  assert.equal(r.code, 0, r.log);
+  assert.deepEqual(r.env.trimEnd().split('\n'), ['DOTNET_CLI_TELEMETRY_OPTOUT=1', 'DOTNET_NOLOGO=1', `HOME=${r.slot}/home`, 'CITADEL_UPLOAD_MBPS=20']);
+  const bad = await launchSh(null, '20; rm -rf ~');
+  assert.equal(bad.code, 0, bad.log);
+  assert.doesNotMatch(bad.env, /CITADEL_UPLOAD_MBPS/);
 });
 
 test("launch-slot.ps1's Merge-SlotEnv: the scheme's lines after the slot's own, a name it repeats (as Windows reads names) replacing the slot's", { skip: noPwsh }, () => {
@@ -131,13 +140,13 @@ test("runner-slot.ps1's Start hands the launcher its slot's port: Start's own ta
     // Start's own $taskArgs line, evaluated with one start's values (the rest of Start needs Windows' task scheduler).
     const body = [
       "$a = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$taskArgs' }, $true))",
-      "$launcher = 'C:\\pool\\launch-slot.ps1'; $dir = 'C:\\pool\\peek-auras\\slot-2'; $Once = 'abc'; $CitadelUrl = 'http://perigee:8574'; $Scheme = '3'; $Slot = 2",
+      "$launcher = 'C:\\pool\\launch-slot.ps1'; $dir = 'C:\\pool\\peek-auras\\slot-2'; $Once = 'abc'; $CitadelUrl = 'http://perigee:8574'; $Scheme = '3'; $Slot = 2; $UploadMbps = 20",
       '$line = & ([scriptblock]::Create($a[0].Right.Extent.Text))',
       '@{ n = $a.Count; line = $line } | ConvertTo-Json -Compress',
     ].join('\n');
     const { last } = pwsh('runner-slot.ps1', body, dir);
     assert.equal(last.n, 1, 'one $taskArgs line in Start');
-    assert.ok(last.line.endsWith('-Slot "C:\\pool\\peek-auras\\slot-2" -Once abc -CitadelUrl http://perigee:8574 -SccachePort 20049'), last.line);
+    assert.ok(last.line.endsWith('-Slot "C:\\pool\\peek-auras\\slot-2" -Once abc -CitadelUrl http://perigee:8574 -SccachePort 20049 -UploadMbps 20'), last.line);
   } finally {
     rmSync(dir, { recursive: true, force: true }); // timing-ok: own temp dir
   }

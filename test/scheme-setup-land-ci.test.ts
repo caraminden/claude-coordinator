@@ -584,8 +584,9 @@ test('CI gate: a run that failed before any job started, then passes on its fres
     const a = c.land(1);
     await c.tip(a);
     writeFileSync(join(c.ci, 'failed-steps'), '0 0\n');
-    writeFileSync(join(c.ci, 'runs.tsv'), '.github/workflows/ci.yml\t4\tcompleted\tsuccess\thttps://ci.test/4\n.github/workflows/slow.yml\t3\tcompleted\tsuccess\thttps://ci.test/3\n');
+    // The one-time answer goes first: land.sh polls with no nap, and a look between the two writes that found only the green rows landed on one run (#2389).
     writeFileSync(join(c.ci, 'runs.once.tsv'), '.github/workflows/ci.yml\t2\tcompleted\tfailure\thttps://ci.test/2\n.github/workflows/slow.yml\t3\tcompleted\tsuccess\thttps://ci.test/3\n');
+    writeFileSync(join(c.ci, 'runs.tsv'), '.github/workflows/ci.yml\t4\tcompleted\tsuccess\thttps://ci.test/4\n.github/workflows/slow.yml\t3\tcompleted\tsuccess\thttps://ci.test/3\n');
     await c.tip(a, 2);
     assert.equal(await a.exit, 0, a.stderr());
     assert.match(a.stderr(), /failed before any job started.*one fresh run/);

@@ -93,6 +93,8 @@ CREATE TABLE IF NOT EXISTS schedules (
   trigger_kind TEXT,
   trigger_count INTEGER,
   trigger_gap_hours INTEGER,
+  machines TEXT NOT NULL DEFAULT '',
+  media INTEGER NOT NULL DEFAULT 0,
   created_by TEXT NOT NULL,
   created_at INTEGER NOT NULL
 );

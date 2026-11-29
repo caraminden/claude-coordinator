@@ -32,7 +32,7 @@ import { HostStarts, cleanPrograms, type HostProgram } from './host-reach.ts';
 import { cleanReport, agentIsOld, type MachineReport, storedReport } from './machine-join.ts';
 import { pausedRoles, setPaused } from './machine-pause.ts';
 import { legacyFromRoles, ROLE_NAMES, rolesCannot, type Role } from './machine-roles.ts';
-import { POOLED_WINDOWS, WindowsPool } from './machine-pick.ts';
+import { POOLED_WINDOWS, WindowsPool, WS_SUFFIX } from './machine-pick.ts';
 import type { RunnerManifest, RunnerUpdate } from './ci-runner.ts';
 
 /** A VM on a computer (Build 10 H4): it shows only on its host's card, and its owner is its host's. */
@@ -63,8 +63,8 @@ export function vmsFound(store: Pick<Store, 'listMachines' | 'linkMachineVm'>, h
 export const MACHINE_NAME = /^[a-z0-9][a-z0-9-]{0,29}$/;
 /** Names the app's own MCP servers already use, the tools the server runs (src/server-tools.ts) among them. */
 export const RESERVED_NAMES = new Set(['thread', 'coordinator', POOLED_WINDOWS, ...SERVER_TOOLS.map((t) => t.name)]);
-/** A machine's workspace tools are the MCP server <name>-ws, so no machine may be named that way. */
-export const WS_SUFFIX = '-ws';
+// A machine's workspace tools are the MCP server <name>-ws (src/machine-pick.ts), so no machine may be named that way.
+export { WS_SUFFIX };
 
 /**
  * What an agent says it runs (machine-agent.mjs `describe`), as a machine's mcp_kind and mcp_command (#308): for one

@@ -3,11 +3,12 @@
  * them"). A minion keeps a list of names (tickets.machines, one per line): a machine's name, a server tool's name (perigee-godot), or
  * `windows` for the pooled Windows tools. Everything else lent to the scheme stays off, and the prompt names it so the minion can ask.
  */
+import { POOLED_WINDOWS, WS_SUFFIX } from './machine-pick.ts';
 import type { TurnMachine } from './prompts.ts';
 import { SERVER_TOOLS, serverToolsFor, type ServerTool } from './server-tools.ts';
 
-/** The name a minion lists for the pooled mcp__windows__ tools (Build 7 M5), which come from any machine lending its screen. */
-export const WINDOWS_POOL = 'windows';
+/** The name a minion lists for the pooled mcp__windows__ tools (Build 7 M5), which come from any machine lending its screen: the pooled server's own. */
+export const WINDOWS_POOL = POOLED_WINDOWS;
 
 /** Whether a machine lends this turn MCP servers of its own: no `servers` means its one MCP server (machineServers). */
 const lendsServers = (m: TurnMachine) => (m.servers ?? ['mcp']).length > 0;
@@ -71,4 +72,15 @@ export function cleanMachineNames(v: unknown, known: readonly string[]): string 
 export function machineNamesFor(machines: readonly { name: string }[], projectId: number): string[] {
   const tools = serverToolsFor(projectId, 'ticket').map((t) => t.name);
   return [...new Set([...tools, ...machines.map((m) => m.name).filter((n) => !SERVER_TOOLS.some((t) => t.name === n)), WINDOWS_POOL])];
+}
+
+/**
+ * The runtime guard (#2351; Cara, 2026-11-28, "Check: both"): of the MCP servers a turn started with (Claude's init event), the ones that are
+ * Citadel machines, their -ws servers, server tools or the Windows pool and that the minion didn't name. Any other server (its own thread
+ * server, a plugin's) isn't a machine and isn't judged here. Empty when the turn got only what it names.
+ */
+export function unnamedServers(started: readonly string[], named: readonly string[], machineNames: readonly string[]): string[] {
+  const ours = new Set([WINDOWS_POOL, ...SERVER_TOOLS.map((t) => t.name), ...machineNames.flatMap((n) => [n, `${n}${WS_SUFFIX}`])]);
+  const allowed = new Set(named.flatMap((n) => [n, `${n}${WS_SUFFIX}`]));
+  return started.filter((n) => ours.has(n) && !allowed.has(n));
 }

@@ -289,11 +289,11 @@ test("minion and Taskmaster turns both keep the Read tool out of the logins and 
   }
 });
 
-test('a minion gets the servers and notes of the machines lent to its scheme, whatever the retired scheme switch says (#438); a Taskmaster gets none', async () => {
+test('a minion gets the servers and notes of the lent machines it names (#438, #2351), whatever the retired scheme switch says; a Taskmaster gets none', async () => {
   runner.machines = () => [{ id: 1, name: 'perigee-godot', token_hash: '', created_by: 'Cara', created_at: 0, last_seen_at: 0, notes: 'Never restart it.', workspace_tools: 0, scoped: 0 }];
   try {
     const servers = (t: any) => Object.keys(t.mcp.mcpServers);
-    const on = await turn('ticket', 'connected');
+    const on = await turn('ticket', 'connected', {}, undefined, undefined, {}, (id) => store.updateTicket(id, { machines: 'perigee-godot' }));
     assert.deepEqual(servers(on), ['thread', 'perigee-godot']);
     assert.ok(on.settings.permissions.allow.includes('mcp__perigee-godot'), "the machine's tools are allowed");
     // In claude's argv, the machine's name would let a turn's `pkill -f godot` hit claude itself.
@@ -302,7 +302,7 @@ test('a minion gets the servers and notes of the machines lent to its scheme, wh
     // projects.machine_tools is still in the table, unread: off there changes nothing.
     const old = store.createProject('Switch off', null);
     store.db.prepare('UPDATE projects SET machine_tools = 0 WHERE id = ?').run(old.id);
-    assert.deepEqual(servers(await turn('ticket', 'connected', {}, undefined, old.id)), ['thread', 'perigee-godot']);
+    assert.deepEqual(servers(await turn('ticket', 'connected', {}, undefined, old.id, {}, (id) => store.updateTicket(id, { machines: 'perigee-godot' }))), ['thread', 'perigee-godot']);
     const taskmaster = await turn('coordinator', 'connected');
     assert.ok(!servers(taskmaster).includes('perigee-godot'));
     assert.doesNotMatch(taskmaster.system + taskmaster.message, /perigee-godot|Never restart it/);
@@ -559,4 +559,24 @@ test("a turn whose init lists plugin or MCP server load errors says so in the ch
     rmSync(file, { force: true });
   }
   assert.deepEqual((await turn('ticket', 'connected')).events, [], 'no errors, no note');
+});
+
+// The runtime guard (#2351; Cara, 2026-11-28, "Check: both"): a turn that starts with a machine it didn't name says so, as a load error does.
+test("a minion turn that starts with a machine it didn't name says so in the chat and on its note", async () => {
+  const owner = store.listUsers()[0]?.id ?? store.createUser({ name: 'Owner', login: 'owner' }).id;
+  const box = store.createMachine('guardbox', 'h-guardbox', 'Cara', owner);
+  const file = join(root, 'init-errors');
+  const started = (names: string[]) => writeFileSync(file, JSON.stringify({ mcp_servers: [{ name: 'thread', status: 'connected' }, ...names.map((name) => ({ name, status: 'connected' }))] }));
+  try {
+    started(['guardbox', 'guardbox-ws', 'windows', 'plugin:devtools:chrome-devtools']);
+    const t = await turn('ticket', 'connected');
+    assert.equal(t.events.length, 1, JSON.stringify(t.events));
+    assert.match(t.events[0], /doesn't name: guardbox, guardbox-ws, windows\./, 'a plugin server is not a machine');
+    assert.equal(errors.length, 1, 'it reaches onTurnError, which pings like a load error');
+    started(['guardbox', 'guardbox-ws']);
+    assert.deepEqual((await turn('ticket', 'connected', {}, undefined, undefined, {}, (id) => store.updateTicket(id, { machines: 'guardbox' }))).events, [], 'a named machine is no error');
+  } finally {
+    rmSync(file, { force: true });
+    store.deleteMachine(box.id);
+  }
 });

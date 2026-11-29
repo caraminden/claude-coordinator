@@ -167,7 +167,8 @@ const cases: Record<string, Case | (() => Promise<unknown>)> = {
   'a minion on the host, as a plain child': {},
   'a minion on the host in a unit, with files and shared folders, lent machines, approval rules, a model, an effort, Workflow, GitHub, deploys and memory': {
     units: true,
-    set: { model: 'claude-sonnet-5-5', effort: 'low', workflow: 1 },
+    // It names both (#2351): a lent machine it doesn't name stays off (the test after the snapshot).
+    set: { model: 'claude-sonnet-5-5', effort: 'low', workflow: 1, machines: 'perigee-godot\ncaras-laptop' },
     before: (ticket, project) => {
       store.setProjectSettings(project, { approval_rules: 'Bash(git push:*)\nmcp__github__create_issue', plugin_dirs: join(root, 'plugins', 'a'), default_effort: 'medium' });
       runner.filesDir = (t) => (t.id === ticket ? join(root, 'projects', String(project), 'shared', String(ticket)) : null);
@@ -210,7 +211,7 @@ const cases: Record<string, Case | (() => Promise<unknown>)> = {
   'a minion on Codex, a new thread': { author: 'Josh', before: () => store.setSetting(codexSwitchKey(josh.id), true) },
   'a minion on Codex, resuming its thread, with approval rules and a lent machine': {
     author: 'Josh',
-    set: { model: 'gpt-5.5-codex' },
+    set: { model: 'gpt-5.5-codex', machines: 'perigee-godot' },
     before: (ticket, project) => {
       store.setProjectSettings(project, { approval_rules: 'Bash(git push:*)' });
       runner.machines = (p) => (p.id === project ? [machine(7, 'perigee-godot', null)] : []);
@@ -418,5 +419,27 @@ test('a pooled turn in a unit hands its wrapper the pool too, to start in a unit
     assert.match(got.mcp.mcpServers.thread.url, /\$\{CITADEL_POOL_PORT\}/);
   } finally {
     runner.pool = false;
+  }
+});
+
+// Every turn gets the tools it names, nothing else (#2351; Cara, 2026-11-28, "Off unless the minion names them", "Only when asked"):
+// on the code before it, a minion got every machine lent to its scheme and listed the media tools whether it asked or not.
+test('a minion gets only the machines it names, and the media tools only when it asks (#2351)', async () => {
+  const before = runner.machines;
+  try {
+    const lent = (project: number) => (p: { id: number }) => (p.id === project ? [machine(8, 'caras-laptop', cara.id, ['mcp', 'ws']), { ...machine(9, 'dragonbox', josh.id, []), screen: true as const }] : []);
+    const none = await launch({ before: (_t, project) => (runner.machines = lent(project)) });
+    assert.deepEqual(Object.keys(none.mcp.mcpServers), ['thread'], 'naming nothing gets none of the lent machines, nor the Windows pool');
+    const env = (got: Launched) => (got as unknown as { spec: { env: Record<string, string> } }).spec.env;
+    assert.equal(env(none).COORDINATOR_MACHINES, undefined);
+    assert.equal(env(none).COORDINATOR_MEDIA_TOOLS, undefined, 'no media tools unasked');
+    const named = await launch({ set: { machines: 'caras-laptop', media: 1 }, before: (_t, project) => (runner.machines = lent(project)) });
+    assert.deepEqual(Object.keys(named.mcp.mcpServers).sort(), ['caras-laptop', 'caras-laptop-ws', 'thread'], 'the named machine, and not the other');
+    assert.equal(env(named).COORDINATOR_MACHINES, 'caras-laptop');
+    assert.equal(env(named).COORDINATOR_MEDIA_TOOLS, '1', 'media on when asked');
+    const pool = await launch({ set: { machines: 'windows' }, before: (_t, project) => (runner.machines = lent(project)) });
+    assert.deepEqual(Object.keys(pool.mcp.mcpServers).sort(), ['thread', 'windows'], "windows names the pool alone, not the screen machines' own servers");
+  } finally {
+    runner.machines = before;
   }
 });

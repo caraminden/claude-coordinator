@@ -444,6 +444,8 @@ test("a machine's whole CPU: Windows's with its VMs over WSL's, the most of the 
   load.add(desk.id, sample(0, { cpu: 20, hv: { total: 50, vms: {} } }), NOW - 20_000);
   assert.deepEqual(load.pcThreads(desk.id, NOW), { threads: 32, used: 28.8 }, "Windows's, the most of its last minute: 90% of 32, though the newest reads 50%");
   assert.deepEqual(load.pcThreads(desk.id, NOW, 10_000), { threads: 32, used: 16 }, 'the hypervisor total when it is the larger');
+  assert.deepEqual(load.pcThreads(desk.id, NOW, 60_000, false, NOW - 30_000), { threads: 32, used: 16 }, "readings before `since` don't count: a test VM's ended job's own (#2363)");
+  assert.deepEqual(load.pcThreads(desk.id, NOW, 60_000, false, NOW), { threads: 32, used: 16 }, 'the newest always does, though it is older');
   // A restart: the readings come back from the books.
   load.stop();
   load = new CiLoad(store, quiet);

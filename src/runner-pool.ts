@@ -34,6 +34,11 @@ export const POOL = {
   moveUpMs: 10 * 60_000,
   /** A job too big for the room that opens up holds its machine after this long. */
   bigHoldMs: 2 * 60_000,
+  /**
+   * A plain job waits this long at most for another machine while a desktop job waits for the test-box VM it would take
+   * (#2363: Peek's 5.8 min build there held its `screen` job), then takes the VM, so it never starves.
+   */
+  deskHoldMs: 3 * 60_000,
   /** A runner the pool started that took no job in this long is stopped and removed (P3 acts on it). */
   reapMs: 2 * 60_000,
   /** A pool runner neither said to have taken a job nor seen on one in this long is forgotten: the agent's reaper stopped it at reapMs. */
@@ -271,6 +276,8 @@ export function place(i: PlaceIn): Placed[] {
   // `<machine>:<scheme>`: a screen a scheme's desktop job is on, so a second goes to another VM, this look's too.
   const screens = new Set(i.machines.flatMap((m) => (m.desktop ?? []).map((s) => `${m.id}:${s}`)));
   const name = (id: number) => i.machines.find((m) => m.id === id)?.name ?? `machine ${id}`;
+  // The test-box VMs a waiting desktop job could take: a plain job leaves them be while another machine could run it (#2363).
+  const desks = new Set(i.machines.filter((m) => m.session && m.os.includes('windows') && i.jobs.some((j) => j.needs.session && m.schemes.includes(j.scheme))).map((m) => m.id));
   return line(i.jobs, i.now, i.lastStart).map(({ job, step }, k): Placed => {
     const out = (machine: number | null, why: string | null): Placed => ({ job, place: k + 1, step, machine, why });
     const n = job.needs;
@@ -282,7 +289,9 @@ export function place(i: PlaceIn): Placed[] {
     if (!can.length) return out(null, n.session ? "no test-box VM lending its scheme CI is signed in on Windows (a desktop job never runs on a person's own screen)" : `no machine lending its scheme CI runs ${OS_WORD[n.os]}`);
     const on = can.filter((m) => !m.off);
     if (!on.length) return out(null, can.map((m) => `${m.name} ${m.off}`).join('; '));
-    const screen = n.session ? on.filter((m) => !screens.has(`${m.id}:${job.scheme}`)) : on;
+    const other = on.filter((m) => !desks.has(m.id));
+    const awayFromDesks = !n.session && i.now - job.since < POOL.deskHoldMs && other.some((m) => m.limit >= Math.min(n.size, m.most ?? Infinity));
+    const screen = n.session ? on.filter((m) => !screens.has(`${m.id}:${job.scheme}`)) : awayFromDesks ? other : on;
     if (!screen.length) return out(null, `its scheme already runs a desktop job on ${on.map((m) => m.name).join(', ')}`);
     const open = screen.filter((m) => !held.has(m.id));
     // The held job isn't named: it may be another scheme's, which this job's people can't see.
@@ -308,7 +317,7 @@ export function place(i: PlaceIn): Placed[] {
       big.map((m) => ({ ...m, free: free.get(m.id)! + 1 })),
       { warm },
     );
-    const room = `room on ${name(best.id)}: needs ${plural(need(best), 'thread')}, ${free.get(best.id)!} free`;
+    const room = `room on ${name(best.id)}: needs ${plural(need(best), 'thread')}, ${free.get(best.id)!} free${awayFromDesks && on.length > other.length ? ' (the test-box VM is left to a desktop job waiting for it)' : ''}`;
     if (i.now - job.since < POOL.bigHoldMs || job.standing) return out(null, room);
     // Its owner's own use (a game, say) leaves less than it needs even once CI there ends: holding would only stop the jobs that fit.
     if ((best.left ?? Infinity) < need(best)) return out(null, `${room}; the PC's own use leaves too little to hold it for`);
@@ -561,6 +570,10 @@ export class RunnerPool {
   /** A running job's runner samples so far (threads), and the newest one's time. */
   private taking = new Map<string, { at: number; threads: number[] }>();
   private current: PoolView = { at: 0, line: [], machines: [], watching: true };
+  /** Each machine's last end of a CI job there (ms), by its agent's word or the job leaving GitHub's lists (#2363). */
+  private endedAt = new Map<number, number>();
+  /** Pool runners (lowercase) their agent said ended or stopped, while their job may still read as running. */
+  private gone = new Set<string>();
 
   constructor(d: PoolDeps) {
     this.d = d;
@@ -578,6 +591,17 @@ export class RunnerPool {
     for (const o of open) if (o.runner && o.ranOn === machine && now - (o.startedAt ?? 0) < POOL.unseenMs) n += o.size;
     for (const r of this.started.values()) if (r.machine === machine && !onJob.has(r.name.toLowerCase())) n += r.size;
     return n;
+  }
+
+  /**
+   * When CI on the machine went quiet: its last job's end, while no CI job runs or starts there; 0 while one does, or none
+   * ended. The PC's readings before it are that job's own, so the next job needn't wait a whole window for them to age
+   * out (#2363: each of Peek's desktop jobs waited 67-82 s on the test VM for exactly that).
+   */
+  quietSince(machine: number): number {
+    const at = this.endedAt.get(machine) ?? 0;
+    const busy = [...(this.open?.values() ?? [])].some((o) => o.runner && o.ranOn === machine && !this.gone.has(o.runner.toLowerCase())) || [...this.started.values()].some((r) => r.machine === machine);
+    return busy ? 0 : at;
   }
 
   /**
@@ -612,7 +636,11 @@ export class RunnerPool {
     const rec = this.started.get(r.runner);
     if (!rec) return;
     if (r.event === 'took') rec.took = true;
-    else if (r.event === 'ended' || r.event === 'stopped') this.started.delete(r.runner);
+    else if (r.event === 'ended' || r.event === 'stopped') {
+      this.started.delete(r.runner);
+      this.gone.add(r.runner.toLowerCase());
+      this.endedAt.set(rec.machine, this.d.now());
+    }
   }
 
   /** What a job kind's runs measured. */
@@ -679,6 +707,8 @@ export class RunnerPool {
       }
       look.ended.push({ repo: o.repo, job_id: o.id, cores });
       this.open.delete(key);
+      // Its agent's word, when it came first, is the nearer end.
+      if (o.runner && !this.gone.delete(o.runner.toLowerCase()) && o.ranOn !== null) this.endedAt.set(o.ranOn, now);
     }
     for (const j of sight.jobs) {
       const s = schemes.get(j.repo);
@@ -718,6 +748,8 @@ export class RunnerPool {
       }
     }
     // The pool's own runners: which job each holds now (a same-repo swap included, settle()), and which are done with.
+    const onOpen = new Set([...this.open.values()].flatMap((o) => (o.runner ? [o.runner.toLowerCase()] : [])));
+    for (const g of [...this.gone]) if (!onOpen.has(g)) this.gone.delete(g);
     const took: Took[] = [...this.open.values()].flatMap((o) => (o.runner ? [{ repo: o.repo, id: o.id, runner: o.runner }] : []));
     const onJob = new Set(took.map((t) => t.runner.toLowerCase()));
     const { holds } = settle([...this.started.values()], took, now);
@@ -744,7 +776,7 @@ export class RunnerPool {
       const unseen = new Map<number, number>();
       const add = (to: Map<number, number>, m: number, n: number) => to.set(m, (to.get(m) ?? 0) + n);
       for (const [key, o] of open)
-        if (o.runner && o.ranOn !== null) {
+        if (o.runner && o.ranOn !== null && !this.gone.has(o.runner.toLowerCase())) {
           add(booked, o.ranOn, o.size);
           // Only while a sample could still be on its way: one never matched (a folder read another way) is in the measure already.
           if (!sampled.has(key) && now - (o.startedAt ?? 0) < POOL.unseenMs) add(unseen, o.ranOn, o.size);
@@ -900,7 +932,8 @@ export class RunnerPool {
     // shortcut: a desktop runner started before a server restart isn't in `started`, so one more can start beside it; track open jobs' labels if that bites.
     if (job.needs.session && [...this.started.values()].some((r) => r.scheme === job.scheme && r.machine === machine && r.session)) return 'its scheme already runs a desktop job';
     for (const o of this.open!.values()) {
-      if (o.scheme !== job.scheme || !o.runner) continue;
+      // A runner its agent said ended frees its slot (its warm folder) though GitHub may not show the job ended yet.
+      if (o.scheme !== job.scheme || !o.runner || this.gone.has(o.runner.toLowerCase())) continue;
       for (let n = 1; n <= MAX_SLOTS; n++) if (o.runner.toLowerCase().startsWith(prefix(n))) busy.add(n);
     }
     const slot = freeSlot(busy);

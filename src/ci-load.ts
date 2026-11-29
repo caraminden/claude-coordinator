@@ -513,8 +513,9 @@ export class CiLoad {
    * Hyper-V total take in WSL and the VMs, else a plain Linux PC's; null when it has none. Read from the books on first use,
    * so the first look after a restart sees the minutes before it. `windows`: its Windows agent is connected, so only a
    * Windows reading counts: WSL's own, all that's left once that agent goes quiet, misses the host's load.
+   * `since`: readings before it don't count (the newest always does), as on a test-box VM whose CI just went quiet (#2363).
    */
-  pcThreads(machineId: number, now = Date.now(), windowMs = 60_000, windows = false): PcUse | null {
+  pcThreads(machineId: number, now = Date.now(), windowMs = 60_000, windows = false, since = 0): PcUse | null {
     if (!this.pcSeen) {
       this.flush();
       this.pcSeen = new Map();
@@ -525,7 +526,8 @@ export class CiLoad {
     const mine = seen.filter((r) => r.os === os);
     const newest = mine.at(-1);
     if (!newest) return null;
-    return { threads: newest.threads, used: Math.max(...mine.filter((r) => newest.at - r.at <= windowMs).map((r) => r.used)) };
+    const window = mine.filter((r) => newest.at - r.at <= windowMs && r.at >= since);
+    return { threads: newest.threads, used: Math.max(...(window.length ? window : [newest]).map((r) => r.used)) };
   }
 
   private notePc(machineId: number, s: Sample, at: number) {

@@ -157,6 +157,63 @@ test("a desktop job goes to a VM whose screen its scheme isn't using, one a VM i
   assert.deepEqual(at([job({ id: 4, scheme: PEEK })], [vm(1, { desktop: [PEEK] })]), [[4, 1, null]], 'a plain job still runs beside it');
 });
 
+test('a build leaves a test-box VM to the desktop job waiting for it while another machine could run it, for 3 minutes at most, and takes it when nothing else can (#2363)', () => {
+  // Run 46225170699, 2026-11-28 23:28 PST: build-e2e took the VM for 5.8 min while `screen` waited, cara-desktop's slots free soon after.
+  const build = (id: number, since = NOW) => job({ id, scheme: PEEK, since, needs: { os: 'windows', session: false, size: 4 } });
+  const desk = (id: number) => job({ id, scheme: PEEK, needs: { os: 'windows', session: true, size: 4 } });
+  const vm = (id: number, o: Partial<PoolMachine> = {}) => pc({ id, name: `citadel-test-vm-${id}`, limit: 4, free: 4, ...o });
+  const cara = (o: Partial<PoolMachine> = {}) => pc({ id: 7, name: 'cara-desktop', session: false, limit: 8, free: 8, ...o });
+  const at = (jobs: PoolJob[], machines: PoolMachine[], now = NOW) => place({ jobs, machines, now, lastStart: new Map(), warm: new Map() }).map((p) => [p.job.id, p.machine, p.why]);
+  assert.deepEqual(
+    at([build(1), build(2), build(3), desk(4)], [vm(12), cara()]),
+    [
+      [1, 7, null],
+      [2, 7, null],
+      [3, null, 'room on cara-desktop: needs 4 threads, 0 free (the test-box VM is left to a desktop job waiting for it)'],
+      [4, 12, null],
+    ],
+    'the third build waits for cara-desktop, and `screen` gets the VM',
+  );
+  assert.deepEqual(
+    at([build(3, NOW - 3 * MIN), desk(4)], [vm(12), cara({ free: 0 })]),
+    [
+      [3, 12, null],
+      [4, null, 'room on citadel-test-vm-12: needs 4 threads, 0 free'],
+    ],
+    'after 3 minutes the build takes the VM: never starved',
+  );
+  assert.deepEqual(
+    at([build(3), desk(4)], [vm(12, { limit: 8, free: 8 }), cara({ off: 'is offline' })]),
+    [
+      [3, 12, null],
+      [4, 12, null],
+    ],
+    'no other machine to wait for: the VM takes it',
+  );
+  assert.deepEqual(
+    at([build(3), desk(4)], [vm(12, { limit: 8, free: 8 }), cara({ limit: 2, free: 2 })]),
+    [
+      [3, 12, null],
+      [4, 12, null],
+    ],
+    'nor one it can never fit',
+  );
+  assert.deepEqual(at([build(3)], [vm(12), cara({ free: 0 })]), [[3, 12, null]], "with no desktop job waiting, the VM is any job's");
+  assert.deepEqual(
+    at(
+      [build(1), build(2), desk(4), desk(5)].map((j) => (j.id === 5 ? { ...j, scheme: MANDATE } : j)),
+      [vm(12), vm(13), cara({ limit: 4, free: 4 })],
+    ),
+    [
+      [1, 7, null],
+      [5, 12, null],
+      [2, null, 'room on cara-desktop: needs 4 threads, 0 free (the test-box VM is left to a desktop job waiting for it)'],
+      [4, 13, null],
+    ],
+    "two VMs: both are left to desktop jobs (Mandate's takes its turn in line)",
+  );
+});
+
 test('why a job waits when no machine can take it', () => {
   const why = (j: PoolJob, machines: PoolMachine[]) => place({ jobs: [j], machines, now: NOW, lastStart: new Map(), warm: new Map() })[0].why;
   assert.equal(why(job({ scheme: 99 }), [pc({ id: 1 })]), 'no machine lends CI to its scheme');
@@ -1304,6 +1361,66 @@ test("today's overload replayed: ToC's job waits for room on cara-desktop while 
     waits.every((why) => /^room on cara-desktop: needs 4 threads, [0-3] free/.test(why)),
     [...new Set(waits)].join('\n'),
   );
+});
+
+test("a desktop job starts on the test VM's first quiet reading after the last one ended, not once a minute of its readings aged out (#2363)", () => {
+  // citadel-test-vm (6 cores) on 2026-11-28, run 46225170699: `screen` ran on slot 1 until 23:36:28; e2e waited; the VM's
+  // readings (whole-PC CPU %), every ~30.6 s, from the books. Its `starting` came at 23:37:37, on the second quiet one.
+  const readings: [string, number][] = [
+    ['23:35:24', 1.3],
+    ['23:35:54', 1.1],
+    ['23:36:25', 13.7],
+    ['23:36:56', 2.0],
+    ['23:37:26', 1.0],
+    ['23:37:57', 1.2],
+  ];
+  const run = (cut: boolean) => {
+    const { db, desk, fresh } = replayWorld();
+    const load = fresh();
+    const w = poolWorld({ pooled: new Set([PEEK]), limit: 6, at: pst('23:36:00') });
+    w.desk.os = ['windows'];
+    const desktop = (id: number, o: Partial<SeenJob> = {}) => w.j(w.peek, id, { labels: ['self-hosted', 'peek-auras-desktop'], ...o });
+    let fed = 0;
+    const look = (jobs: SeenJob[]) => {
+      const t = w.now();
+      while (fed < readings.length && pst(readings[fed][0]) <= t) load.add(desk, { host: 'VM', os: 'windows', cores: 6, cpu: readings[fed][1], mem_total: 8 * 2 ** 30, mem_free: 6 * 2 ** 30, hv: null, runners: [] }, pst(readings[fed++][0]));
+      w.desk.pc = load.pcThreads(desk, t, POOL.pcWindowMs, true, cut ? w.pool.quietSince(w.desk.id) : 0);
+      return w.pool.pass(w.sight(jobs));
+    };
+    look([desktop(1)]);
+    assert.deepEqual(
+      w.starts.map((x) => x.job),
+      [1],
+      '`screen` starts on a quiet VM',
+    );
+    w.answers[0]({ ok: true, output: '' });
+    w.tick(15_000);
+    look([desktop(1, { status: 'in_progress', runner: w.names[0] }), desktop(2)]);
+    assert.equal(w.pool.quietSince(w.desk.id), 0, 'nothing is cut while a job runs there');
+    // `screen` ends at 23:36:28: its agent says so, and GitHub's lists drop it.
+    w.tick(pst('23:36:28') - w.now());
+    w.pool.onSlot({ runner: w.names[0], event: 'ended' });
+    let started: number | null = null;
+    for (w.tick(2_000); w.now() <= pst('23:38:30') && started === null; w.tick(POOL.pollMs)) {
+      look([desktop(2)]);
+      if (w.starts.length > 1) started = w.now();
+    }
+    load.stop();
+    db.db.close();
+    assert.deepEqual(
+      w.starts.map((x) => [x.job, x.slot]),
+      [
+        [1, 1],
+        [2, 1],
+      ],
+      'e2e goes to the same warm slot',
+    );
+    return started!;
+  };
+  const before = run(false);
+  const after = run(true);
+  assert.ok(before >= pst('23:37:26'), `without the cut it waits for the 23:36:25 reading to age out: ${new Date(before).toISOString()}`);
+  assert.ok(after >= pst('23:36:56') && after < pst('23:37:15'), `it starts on the first reading after the end, 23:36:56: ${new Date(after).toISOString()}`);
 });
 
 test("a game on a quiet PC, rebuilt: one or two small jobs run, and ToC's big job waits until the game lets it fit (#2333)", () => {

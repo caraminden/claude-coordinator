@@ -2440,6 +2440,8 @@ const ownerBusy = new OwnerBusy({
     const m = store.getMachine(id);
     return !!m && isVm(m);
   },
+  // CI's books there aren't its owner's own programs: Windows reads its runners at about 0 (#2382).
+  ci: (id, os) => runnerPool.bookedOn(id, os, ciLoad.runnerThreads(id)),
 });
 // Build 11 P5 (src/runner-fallback.ts): a pool job no machine could take for 10 minutes moves on: a public repo's to
 // GitHub's runners, a private repo's Windows job too while under 80% of the included minutes, a private repo's Linux job

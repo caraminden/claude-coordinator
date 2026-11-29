@@ -37,6 +37,19 @@ test("the owner's own programs over half the CPU are busy only once it has laste
   assert.equal(run(new BusyWatch(), T0, T0 + 5 * MIN, { ownerCpu: null }), null);
 });
 
+test("a busy CPU's figure is the newest reading while it lasts, and said as past with its time once it's quiet, not as now", () => {
+  // #2382: the card read "Cara's own programs are using 51%" minutes after the spell began, with the PC at 16%.
+  const w = new BusyWatch();
+  run(w, T0, T0 + BUSY.cpuForMs, { ownerCpu: 51 });
+  assert.equal(w.see(quiet(T0 + BUSY.cpuForMs + 30_000, { ownerCpu: 70 }), 'Cara')?.why, "Cara's own programs are using 70% of the CPU", 'the newest reading while still over half');
+  assert.equal(w.see(quiet(T0 + 3 * MIN, { ownerCpu: 16 }), 'Cara')?.why, "Cara's own programs used 70% of the CPU until 12:03 PM PST");
+  assert.equal(run(w, T0 + 3.5 * MIN, T0 + 6 * MIN, { ownerCpu: 16 })?.why, "Cara's own programs used 70% of the CPU until 12:03 PM PST", 'the time it went quiet, not each look');
+  // Short memory, the one reason that steps back, the same.
+  const m = new BusyWatch();
+  m.see(quiet(T0, { memFree: 3 * GB, memNeed: 8 * GB }), 'Cara');
+  assert.equal(m.see(quiet(T0 + MIN), 'Cara')?.why, 'only 3 GB of memory was free (the next job needs 8 GB) until 12:01 PM PST');
+});
+
 test("free memory under the next job's need is busy at once; unknown memory is not", () => {
   assert.equal(new BusyWatch().see(quiet(T0, { memFree: 3 * GB, memNeed: 8 * GB }), 'Cara')?.why, 'only 3 GB of memory free, and the next job needs 8 GB');
   assert.equal(new BusyWatch().see(quiet(T0, { memFree: 8 * GB, memNeed: 8 * GB }), 'Cara'), null, 'exactly enough is enough');
@@ -47,8 +60,8 @@ test('it clears only after 5 quiet minutes, and anything busy in them starts the
   const w = new BusyWatch();
   const since = w.see(quiet(T0, { front: 'game' }), 'Cara')!.since;
   assert.equal(since, T0);
-  // Out of the game at T0 + 1 min: still stepping back, with the same reason, until 5 minutes have passed.
-  assert.equal(run(w, T0 + MIN, T0 + MIN + BUSY.quietMs - 30_000, {})?.why, 'Cara is in a game');
+  // Out of the game at T0 + 1 min: still stepping back until 5 minutes have passed, its reason said as past (#2382).
+  assert.equal(run(w, T0 + MIN, T0 + MIN + BUSY.quietMs - 30_000, {})?.why, 'Cara was in a game until 12:01 PM PST');
   // Back in for one look: the spell goes on (same since) and the 5 minutes start again.
   assert.equal(w.see(quiet(T0 + 7 * MIN, { front: 'game' }), 'Cara')?.since, since);
   assert.ok(run(w, T0 + 7.5 * MIN, T0 + 7.5 * MIN + BUSY.quietMs - 30_000, {}), 'still busy just short of 5 quiet minutes');
@@ -71,6 +84,11 @@ test("the owner's CPU is the PC's less its CI runners'", () => {
   const runner = (cpu: number) => ({ name: 'r', repo: 'a/b', dir: 'C:\\r', cpu, mem: 0 });
   assert.equal(ownerCpu({ cpu: 90, runners: [runner(30), runner(10)] }), 50);
   assert.equal(ownerCpu({ cpu: 20, runners: [runner(30)] }), 0);
+  // CI's books stand in where its runners read less than them (Windows misses their children): the larger of the two, as the pool's room does.
+  const pc = { cpu: 60, cores: 16, runners: [runner(0)] };
+  assert.equal(ownerCpu(pc, 12), 0, '12 of 16 threads booked is 75% of the PC');
+  assert.equal(ownerCpu(pc, 4), 35, '4 of 16 booked is 25%');
+  assert.equal(ownerCpu({ cpu: 90, cores: 16, runners: [runner(50)] }, 4), 40, 'measured over the books counts as measured');
 });
 
 test('a pause ends in an hour, at 8 AM Pacific the next morning (across a DST change too), or when resumed', () => {
@@ -126,16 +144,37 @@ function world(vms: readonly number[] = []) {
   let now = T0;
   const settings = new Map<string, unknown>();
   let sample: Sample | null = null;
+  let booked = 0;
   const busy = new OwnerBusy({
     store: { getSetting: <T>(k: string) => (settings.get(k) as T) ?? null, setSetting: (k, v) => settings.set(k, v), deleteSetting: (k) => settings.delete(k) },
     now: () => now,
     sample: () => sample,
     owner: () => 'Cara',
     vm: (id) => vms.includes(id),
+    ci: (_id, os) => (os === 'windows' ? booked : 0),
   });
   const at = (cpu: number, memFreeGb: number): Sample => ({ at: now, host: 'cara-desktop', os: 'windows', cores: 16, cpu, mem_total: 32 * GB, mem_free: memFreeGb * GB, disk_total: null, disk_free: null, queue: null, pressure: null, idle_sec: 0, temp: null, hv: null, runners: [], restarts: [] });
-  return { busy, settings, tick: (ms: number) => (now += ms), setSample: (cpu: number, mem: number) => (sample = at(cpu, mem)) };
+  return { busy, settings, tick: (ms: number) => (now += ms), setSample: (cpu: number, mem: number) => (sample = at(cpu, mem)), book: (threads: number) => (booked = threads) };
 }
+
+test("CI's booked jobs aren't the owner's own use when Windows reads its runners at about 0", () => {
+  // cara-desktop, Nov 29: Peek's builds kept the PC at 60% while its runners read 0 (Windows can't see their short-lived children).
+  const w = world();
+  w.book(12);
+  for (let t = 0; t <= 3 * MIN; t += 30_000) {
+    w.setSample(60, 16);
+    assert.equal(w.busy.look(1, 4).busy, null, `12 of 16 threads booked for CI leave her 0%, not 60% (${t / 1000} s)`);
+    w.tick(30_000);
+  }
+  // Her own programs on top of CI's books are still hers: 95% with 12 of 16 booked is her 20%, not busy; 100% with 4 booked is her 75%.
+  w.book(4);
+  for (let t = 0; t <= 3 * MIN; t += 30_000) {
+    w.setSample(100, 16);
+    w.busy.look(1, 4);
+    w.tick(30_000);
+  }
+  assert.equal(w.busy.use(1).busy?.why, "Cara's own programs are using 75% of the CPU");
+});
 
 test('a pause holds new jobs back until it ends, and names when', () => {
   const w = world();

@@ -592,6 +592,24 @@ export class RunnerPool {
   }
 
   /**
+   * Threads CI's jobs on one OS of a machine are booked for, as the pool's room books them (its jobs there by size and its
+   * runners not on one yet): what its owner's own use is reckoned without (src/owner-busy.ts ownerCpu, #2382). A pool
+   * runner's OS is in its name; a standing runner's is the sample that lists it (`cpu`), and one no sample lists isn't counted.
+   */
+  bookedOn(machine: number, os: Os, cpu: readonly RunnerCpu[]): number {
+    const open = [...(this.open?.values() ?? [])];
+    const onJob = new Set(open.flatMap((o) => (o.runner ? [o.runner.toLowerCase()] : [])));
+    const osOf = (runner: string, repo: string): Os | null => {
+      const slot = /^pool-m\d+-([wl])\d+-/i.exec(runner);
+      return slot ? (slot[1].toLowerCase() === 'l' ? 'linux' : 'windows') : (runnerCpuOf(runner, repo, cpu)?.os ?? null);
+    };
+    let n = 0;
+    for (const o of open) if (o.runner && o.ranOn === machine && !this.gone.has(o.runner.toLowerCase()) && osOf(o.runner, o.repo) === os) n += o.size;
+    for (const r of this.started.values()) if (r.machine === machine && r.os === os && !onJob.has(r.name.toLowerCase())) n += r.size;
+    return n;
+  }
+
+  /**
    * When CI on the machine went quiet: its last job's end, while no CI job runs or starts there; 0 while one does, or none
    * ended. The PC's readings before it are that job's own, so the next job needn't wait a whole window for them to age
    * out (#2363: each of Peek's desktop jobs waited 67-82 s on the test VM for exactly that).

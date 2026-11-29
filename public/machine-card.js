@@ -425,7 +425,7 @@ function ciUsePart(c, redraw) {
               h('span', {}, h('b', {}, `Leaving you room: ${busy.why}.`), h('span', { class: 'muted' }, " Fewer new CI jobs start here, keeping more of the PC free for you until it's quiet again; running ones finish.")),
               h('span', { class: 'mcard-ci-acts' }, btn('Run CI anyway', anyway, 'Use the usual room until this clears'), btn('Pause', pick)),
             ]
-        : [busy ? h('span', { class: 'muted' }, `Running CI anyway while ${busy.why}.`) : null, h('span', { class: 'spacer' }), btn('Pause', pick, 'Start no new CI jobs here for a while')],
+        : [busy ? h('span', { class: 'muted' }, `Running CI anyway: ${busy.why}.`) : null, h('span', { class: 'spacer' }), btn('Pause', pick, 'Start no new CI jobs here for a while')],
     held,
   );
 }

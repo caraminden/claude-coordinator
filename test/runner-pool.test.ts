@@ -1596,6 +1596,23 @@ test("the pool's jobs too new for a load reading count in the Builds lane's room
   assert.equal(w.pool.unseenOn(1, w.now()), 0, "past POOL.unseenMs the PC's reading has them");
 });
 
+test("a machine's booked CI threads on one OS: what its owner's own use is reckoned without, standing runners' by their sample (#2382)", () => {
+  const w = poolWorld();
+  w.pool.pass(w.sight([w.j(w.toc, 11), w.j(w.peek, 1)]));
+  const os = w.starts[0].os as 'windows' | 'linux';
+  const other = os === 'windows' ? 'linux' : 'windows';
+  assert.equal(w.pool.bookedOn(1, os, []), 4, 'a runner starting, not on its job yet, is booked on its own OS');
+  assert.equal(w.pool.bookedOn(1, other, []), 0);
+  assert.equal(w.pool.bookedOn(2, os, []), 0, 'another machine has none');
+  w.tick(POOL.pollMs);
+  const name = `pool-m1-${os[0]}${w.starts[0].slot}-j11`;
+  w.pool.pass(w.sight([w.j(w.toc, 11, { status: 'in_progress', runner: name }), w.j(w.peek, 1, { status: 'in_progress', runner: 'DESK-2' })]));
+  const desk2 = (o: 'windows' | 'linux'): RunnerCpu => ({ os: o, repo: w.peek.toLowerCase(), name: 'DESK-2', dir: 'C:\\r2', threads: 0, at: w.now() });
+  assert.equal(w.pool.bookedOn(1, os, []), 4, "the pool's runner on its job, by its name's OS; the standing one no sample lists isn't counted");
+  assert.equal(w.pool.bookedOn(1, 'windows', [desk2('windows')]), (os === 'windows' ? 4 : 0) + 4, "a standing runner's job, on the OS its sample lists it under, though it reads 0");
+  assert.equal(w.pool.bookedOn(1, 'linux', [desk2('windows')]), os === 'linux' ? 4 : 0);
+});
+
 test('Done line (#2275, Cara: "run a few at a time while I am playing a game"): while a windowed game keeps her busy, the pool runs fewer CI jobs, not zero and not all', () => {
   const { db, desk, fresh } = replayWorld();
   const load = fresh();

@@ -5,7 +5,7 @@
 //     setting, so a restart keeps it.
 //   - Stepping back: the machine is busy while a full-screen game or app is in front (the PC's machine agent, which runs in
 //     its owner's signed-in session, asks Windows: public/machine-agent.mjs frontNow; the runner agent runs as SYSTEM in
-//     session 0, which can't see the person's screen), or its owner's own programs (the PC's CPU less its CI runners') used
+//     session 0, which can't see the person's screen), or its owner's own programs (the PC's CPU less CI's: ownerCpu) used
 //     over half the CPU for 2 minutes, or its free memory is under what the next job there needs. It clears after 5 quiet
 //     minutes, so it doesn't flicker. A busy spell doesn't stop CI (Cara, 2026-11-28, #2275: "cant we just load balance
 //     and run a few at a time while I am playing a game and continue to make progress?"): new jobs start only while the
@@ -50,7 +50,7 @@ export interface BusyLook {
 }
 
 export interface BusyState {
-  /** Why, in plain words ("Cara is in a game"): the latest thing that made it busy, kept through the quiet minutes. */
+  /** Why, in plain words: the latest thing that made it busy, "Cara is in a game" while it does, "Cara was in a game until 3:12 PM PST" through the quiet minutes. */
   why: string;
   /** When this busy spell began (ms). */
   since: number;
@@ -62,15 +62,16 @@ export interface BusyState {
 
 const gb = (bytes: number) => Math.round((bytes / 1024 ** 3) * 10) / 10;
 
-/** Why a look makes the machine busy right now (before the 2-minute CPU rule and the quiet minutes), or null. */
-function trigger(look: BusyLook, owner: string, cpuHighSince: number | null): { why: string; memory: boolean } | null {
-  const was = (why: string, memory = false) => ({ why, memory });
+/** Why a look makes the machine busy right now (before the 2-minute CPU rule and the quiet minutes), or null; `past`: the same in the past tense, for the quiet minutes, before " until <time>". */
+function trigger(look: BusyLook, owner: string, cpuHighSince: number | null): { why: string; past: string; memory: boolean } | null {
+  const was = (why: string, past: string, memory = false) => ({ why, past, memory });
   // Memory first: a game with too little memory free still steps back, not just narrows (the next job may not fit at all).
-  if (look.memFree !== null && look.memFree < look.memNeed) return was(`only ${gb(look.memFree)} GB of memory free, and the next job needs ${gb(look.memNeed)} GB`, true);
-  if (look.front === 'game') return was(`${owner} is in a game`);
-  if (look.front === 'presenting') return was(`${owner} is presenting`);
-  if (look.front === 'fullscreen') return was('a full-screen app is running');
-  if (cpuHighSince !== null && look.now - cpuHighSince >= BUSY.cpuForMs) return was(`${owner}'s own programs are using ${Math.round(look.ownerCpu ?? 0)}% of the CPU`);
+  if (look.memFree !== null && look.memFree < look.memNeed) return was(`only ${gb(look.memFree)} GB of memory free, and the next job needs ${gb(look.memNeed)} GB`, `only ${gb(look.memFree)} GB of memory was free (the next job needs ${gb(look.memNeed)} GB)`, true);
+  if (look.front === 'game') return was(`${owner} is in a game`, `${owner} was in a game`);
+  if (look.front === 'presenting') return was(`${owner} is presenting`, `${owner} was presenting`);
+  if (look.front === 'fullscreen') return was('a full-screen app is running', 'a full-screen app was running');
+  const cpu = Math.round(look.ownerCpu ?? 0);
+  if (cpuHighSince !== null && look.now - cpuHighSince >= BUSY.cpuForMs) return was(`${owner}'s own programs are using ${cpu}% of the CPU`, `${owner}'s own programs used ${cpu}% of the CPU`);
   return null;
 }
 
@@ -79,6 +80,7 @@ export class BusyWatch {
   private cpuHighSince: number | null = null;
   private quietSince: number | null = null;
   private spell: BusyState | null = null;
+  private past = '';
 
   see(look: BusyLook, owner: string): BusyState | null {
     const high = look.ownerCpu !== null && look.ownerCpu > BUSY.ownerCpu;
@@ -86,8 +88,11 @@ export class BusyWatch {
     const t = trigger(look, owner, this.cpuHighSince);
     if (t) {
       this.quietSince = null;
-      this.spell = this.spell ? { ...this.spell, ...t } : { ...t, since: look.now, anyway: false };
+      this.past = t.past;
+      this.spell = { ...(this.spell ?? { since: look.now, anyway: false }), why: t.why, memory: t.memory };
     } else if (this.spell) {
+      // Its reason no longer holds: said as past, so the card doesn't show a figure from minutes ago as now.
+      if (this.quietSince === null) this.spell.why = `${this.past} until ${pacificClock(look.now)}`;
       this.quietSince ??= look.now;
       if (look.now - this.quietSince >= BUSY.quietMs) this.spell = this.quietSince = null;
     }
@@ -106,9 +111,15 @@ export class BusyWatch {
   }
 }
 
-/** The owner's own programs' share of the CPU in one sample: the PC's (the host's counters, which leave Hyper-V guests out) less its CI runners'. */
-export function ownerCpu(s: Pick<Sample, 'cpu' | 'runners'>): number {
-  return Math.max(0, s.cpu - s.runners.reduce((a, r) => a + r.cpu, 0));
+/**
+ * The owner's own programs' share of the CPU in one sample: the PC's (the host's counters, which leave Hyper-V guests out)
+ * less CI's there, the larger of what its runners measure and `ciBooked`, the threads its jobs on this side of the PC are
+ * booked for, as the pool's room counts CI (#2333). Windows can't see a runner's short-lived children, so its runners read
+ * about 0 while builds fill the PC (#2382: Peek's builds read as Cara's own 51%).
+ */
+export function ownerCpu(s: Pick<Sample, 'cpu' | 'runners'> & Partial<Pick<Sample, 'cores'>>, ciBooked = 0): number {
+  const measured = s.runners.reduce((a, r) => a + r.cpu, 0);
+  return Math.max(0, s.cpu - Math.max(measured, s.cores ? (ciBooked / s.cores) * 100 : 0));
 }
 
 export interface Pause {
@@ -181,6 +192,8 @@ export interface OwnerBusyDeps {
   owner(machine: number): string;
   /** A test-box VM: nobody sits at it, so what it shows (a full-screen window, short memory) is its CI jobs' own and never steps it back; a pause still holds it (#2362). Left out, none is. */
   vm?(machine: number): boolean;
+  /** The threads CI's jobs on that OS of the machine are booked for (src/runner-pool.ts bookedOn), which aren't its owner's. Left out, none. */
+  ci?(machine: number, os: Sample['os']): number;
 }
 
 /** Every machine's pause and busy spell. The pool calls look() at each pass; the routes call front(), pause() and anyway(). */
@@ -214,7 +227,7 @@ export class OwnerBusy {
     const f = this.fronts.get(machine);
     const s = this.d.sample(machine);
     const fresh = s && now - s.at < BUSY.sampleStaleMs ? s : null;
-    const busy = this.watch(machine).see({ now, front: f && now - f.at < BUSY.frontStaleMs ? f.front : null, ownerCpu: fresh ? ownerCpu(fresh) : null, memFree: fresh ? fresh.mem_free : null, memNeed: memNeedGb * 1024 ** 3 }, this.d.owner(machine));
+    const busy = this.watch(machine).see({ now, front: f && now - f.at < BUSY.frontStaleMs ? f.front : null, ownerCpu: fresh ? ownerCpu(fresh, this.d.ci?.(machine, fresh.os) ?? 0) : null, memFree: fresh ? fresh.mem_free : null, memNeed: memNeedGb * 1024 ** 3 }, this.d.owner(machine));
     return { pause: this.pauseOf(machine, now), busy };
   }
 

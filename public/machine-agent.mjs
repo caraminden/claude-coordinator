@@ -3462,8 +3462,7 @@ async function main() {
   if (process.platform === 'win32') setInterval(async () => hypervMoved(await hypervNow(), sentHyperv) && sendInfo(), HYPERV_EVERY_MS).unref();
   // Build 11 P4: what is in front of this PC's person, so CI starts nothing new here while they're in a game (src/owner-busy.ts).
   // F4: with its power and network, and the answer says whether a job of Citadel's runs here, which keeps the PC awake.
-  // Not from the boot copy: it runs where no screen is (session 0), and its session copy takes over at their sign-in.
-  if (process.platform === 'win32' && !boot) {
+  if (process.platform === 'win32') {
     const awake = awakeHold({ log });
     setInterval(awake.tick, 60_000).unref();
     watchFront({

@@ -8,3 +8,4 @@ shared: public/machine-agent.mjs public/machine-setup.js public/worker-agent.mjs
 #2420: src/attention.ts src/needs.ts src/push.ts
 #2421: public/machine-connect.js public/role-setup-agent.mjs public/role-setup.js src/machine-join.ts
 #2423: tools/win-test-box/
+#2430: test/runner-agent.test.ts

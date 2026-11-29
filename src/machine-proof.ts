@@ -36,7 +36,6 @@ interface RunRow {
   display_title?: string;
   status?: string;
   conclusion?: string | null;
-  created_at?: string;
 }
 interface JobRow {
   name: string;
@@ -61,6 +60,12 @@ export async function proveMachine(d: ProofDeps, machine: number, os: 'windows' 
   const fail = (why: string): Proof => ({ ok: false, seconds: secs(), why });
   const title = `machine-proof pc ${machine} ${os}`;
   const limit = d.limitMs ?? 5 * 60_000;
+  const runsPath = `repos/${PROOF_REPO}/actions/workflows/${PROOF_WORKFLOW}/runs?event=workflow_dispatch&per_page=20`;
+  // Only a run newer than every one listed now is this press's: ids, not clocks, tell a cancelled older press from it.
+  const before = await d.gh(runsPath).then(
+    (r) => Math.max(0, ...((r as { workflow_runs?: RunRow[] }).workflow_runs ?? []).map((x) => x.id)),
+    () => 0,
+  );
   try {
     await d.gh(`repos/${PROOF_REPO}/actions/workflows/${PROOF_WORKFLOW}/dispatches`, { method: 'POST', fields: { ref: 'main', 'inputs[machine]': String(machine), 'inputs[os]': os } });
   } catch (err) {
@@ -74,16 +79,17 @@ export async function proveMachine(d: ProofDeps, machine: number, os: 'windows' 
   while (d.now() - began < limit) {
     await d.sleep(d.pollMs ?? 3000);
     try {
-      const r = (await d.gh(`repos/${PROOF_REPO}/actions/workflows/${PROOF_WORKFLOW}/runs?event=workflow_dispatch&per_page=20`)) as { workflow_runs?: RunRow[] };
-      // Newest first; one made before this press (a stale proof of the same PC) doesn't count.
-      found = r.workflow_runs?.find((x) => x.display_title === title && Date.parse(x.created_at ?? '') >= began - 15_000);
+      const r = (await d.gh(runsPath)) as { workflow_runs?: RunRow[] };
+      // Newest first. One older than this press doesn't count, nor does one cancelled by a second press (its concurrency group
+      // replaces the first) while the new one isn't listed yet.
+      found = r.workflow_runs?.find((x) => x.display_title === title && x.id > before && x.conclusion !== 'cancelled');
     } catch {
       continue;
     }
     if (found?.status === 'completed') break;
   }
   if (!found) return fail(`GitHub showed no proof run within ${Math.round(limit / 60_000)} minutes`);
-  if (found.status !== 'completed') return fail(`The proof job didn't finish in ${Math.round(limit / 60_000)} minutes: no runner on this PC took it (see the CI page's line for why it waits)`);
+  if (found.status !== 'completed') return fail(`The proof job didn't finish in ${Math.round(limit / 60_000)} minutes: no runner on this PC took it (the CI page's line says why it waits: the PC may be paused, busy with its own work, or have every runner slot taken)`);
   if (found.conclusion === 'success') return { ok: true, seconds: secs(), why: null };
   let why = `the proof run ${found.conclusion ?? 'ended badly'}`;
   try {

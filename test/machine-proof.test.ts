@@ -47,7 +47,7 @@ test('a proof job goes ahead of older ships and starts on a full machine, taking
 });
 
 // ---- the GitHub side ----
-function fake(conclusion: string, o: { jobs?: unknown; stale?: boolean } = {}) {
+function fake(conclusion: string, o: { jobs?: unknown; stale?: boolean; cancelled?: boolean } = {}) {
   const t0 = Date.parse('2026-11-29T20:00:00Z');
   let t = t0;
   const calls: string[] = [];
@@ -55,7 +55,11 @@ function fake(conclusion: string, o: { jobs?: unknown; stale?: boolean } = {}) {
     calls.push(`${opts?.method ?? 'GET'} ${path} ${JSON.stringify(opts?.fields ?? {})}`);
     if (path.includes('/dispatches')) return {};
     if (path.includes('/jobs')) return o.jobs ?? { jobs: [] };
-    return { workflow_runs: [{ id: 77, display_title: 'machine-proof pc 3 windows', status: 'completed', conclusion, created_at: new Date(o.stale ? t0 - 600_000 : t0 + 1000).toISOString() }] };
+    // Runs 70 and 71 are older presses (71 cancelled by this press's own group); this press's is 77, listed once dispatched.
+    const dispatched = calls.some((c) => c.includes('/dispatches'));
+    const title = 'machine-proof pc 3 windows';
+    const older = [{ id: 70, display_title: title, status: 'completed', conclusion: 'success' }, ...(o.cancelled ? [{ id: 71, display_title: title, status: 'completed', conclusion: 'cancelled' }] : [])];
+    return { workflow_runs: [...(dispatched && !o.stale ? [{ id: 77, display_title: title, status: 'completed', conclusion }] : []), ...older] };
   };
   return { calls, deps: { gh, now: () => t, sleep: async (ms: number) => void (t += o.stale ? ms * 40 : ms), limitMs: 60_000, pollMs: 20_000 } };
 }
@@ -64,7 +68,7 @@ test('the proof dispatches the workflow with the machine and OS and reports the 
   const f = fake('success');
   const p = await proveMachine(f.deps, 3, 'windows');
   assert.deepEqual(p, { ok: true, seconds: 20, why: null });
-  assert.match(f.calls[0], new RegExp(`^POST repos/${PROOF_REPO}/actions/workflows/machine-proof.yml/dispatches .*"inputs\\[machine\\]":"3".*"inputs\\[os\\]":"windows"`));
+  assert.match(f.calls.find((c) => c.startsWith('POST'))!, new RegExp(`^POST repos/${PROOF_REPO}/actions/workflows/machine-proof.yml/dispatches .*"inputs\\[machine\\]":"3".*"inputs\\[os\\]":"windows"`));
 });
 
 test('a failed proof names the failing step', async () => {
@@ -85,6 +89,11 @@ test('a failed proof names the failing step', async () => {
   const p = await proveMachine(f.deps, 3, 'windows');
   assert.equal(p.ok, false);
   assert.equal(p.why, 'step "Run a job on this Windows PC" failure');
+});
+
+test("a run cancelled by a second press, or one from an older press, is not this press's result", async () => {
+  const f = fake('success', { cancelled: true });
+  assert.equal((await proveMachine(f.deps, 3, 'windows')).ok, true);
 });
 
 test("a proof run from before this press doesn't count; no run in time says so", async () => {

@@ -97,12 +97,15 @@ button.reply-chip.sent { background: var(--accent); color: var(--on-accent); opa
   /* 16px so iOS doesn't zoom into a select on tap. */
   .composer .picker-row select.picker { flex: 1; min-width: 0; font-size: 16px; }
   /* Plugins: its checkboxes right in the row, no button and menu of their own. */
-  #tools-row { align-items: flex-start; }
+  /* flex: none so a long Tools list makes the sheet scroll rather than squeezing its row under the next. */
+  #tools-row { align-items: flex-start; flex: none; }
   #tools-row .picker-label { padding-top: 0.8rem; }
   .composer .picker-row .plugin-picker { position: static; flex: 1; min-width: 0; }
   .composer .picker-row .plugin-button { display: none; }
   .composer .picker-row .plugin-menu, .composer .picker-row .plugin-menu[hidden] { position: static; display: flex; width: auto; max-width: none; padding: 0; background: none; border: 0; box-shadow: none; }
-  .composer .picker-row .plugin-menu p { display: none; }
+  /* The menu's own heading repeats the row's "Tools" label; its group headings (Machines, Plugins) stay, so a plugin doesn't read as a machine. */
+  .composer .picker-row .plugin-menu p:first-child { display: none; }
+  .composer .picker-row .plugin-menu p { margin: 0.5rem 0 0; }
   .composer .picker-row .plugin-menu label { min-height: 2.75rem; padding: 0.5rem 0.25rem; font-size: 1rem; }
   .composer textarea { min-height: 3rem; }
 }

@@ -41,6 +41,7 @@ const KEPT: Record<string, Record<string, number>> = {
     'test/ci-failures.test.ts': 1,
     'test/ci-health.test.ts': 1,
     'test/ci-leftovers.test.ts': 1,
+    'test/ci-store.test.ts': 1, // a curl that records its arguments and runs the real one: ci-upload.sh's upload cap (F4)
     'test/citadel-android-mic.test.ts': 1,
     'test/citadel-android.test.ts': 2,
     'test/citadel-callgrind.test.ts': 2,

@@ -480,13 +480,10 @@ export function revealActiveRow() {
   const box = /** @type {HTMLDetailsElement | null | undefined} */ (document.getElementById('threads')?.closest('.sidebar'));
   if (!box?.open) return;
   let row = box.querySelector('#threads .thread-row.active');
-  // Nor is a cabal member's while its card is shut: open the card.
+  // Nor is the Overseer's (it's the card's header) or a sealed member's while the card is shut. A card opens only by its arrow
+  // (Cara, 2026-11-29: "Never open by itself"): scroll to the card instead.
   const holds = !row && cabalSplit([...openView().tickets.values()], openView().cabals ?? []).cards.find((c) => c.rows.some((t) => t.id === openView().id));
-  if (holds && !openCabals.has(holds.cabal.lead)) {
-    openCabals.add(holds.cabal.lead);
-    renderSidebar();
-    row = box.querySelector('#threads .thread-row.active');
-  }
+  if (holds) row = box.querySelector(`#threads .cabal-card[data-lead="${holds.cabal.lead}"]`);
   // A dismissed minion's row isn't built while its list is shut (renderSidebar): open the list for the one you're on.
   if (!row && !openView().showClosed && openView().tickets?.get(/** @type {number} */ (openView().id))?.status === 'closed') {
     openView().showClosed = true;

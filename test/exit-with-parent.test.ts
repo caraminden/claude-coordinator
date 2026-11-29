@@ -120,7 +120,7 @@ import { rmSync, writeFileSync } from 'node:fs';
 const t = tempRoot('late-inner-');
 rmSync(t.dir, { recursive: true }); // timing-ok: empty, and this process is about to be killed
 const env = { PATH: process.env.PATH, HOME: process.env.HOME, TMPDIR: process.env.TMPDIR, PORT: '0', DATA_DIR: ${JSON.stringify(join(root, 'data'))}, CLAUDE_BIN: '/bin/false', CLAUDE_CONFIG_DIR: ${JSON.stringify(join(root, 'claude'))}, COORDINATOR_PASSWORD: PASSWORD, SESSION_SECRET: SECRET };
-const p = t.spawn('sh', ['-c', 'while kill -0 ' + process.pid + ' 2>/dev/null; do sleep 0.05; done; exec "$0" "$@" >"$OUT" 2>&1', process.execPath, ${JSON.stringify(join(REPO, 'server.ts'))}], { stdio: 'ignore', detached: true, env: { ...env, OUT: ${JSON.stringify(tmp.path('late.out'))}, CITADEL_HOST_SIGNALS: 'fixed', CITADEL_ZONE: ${JSON.stringify(TEST_ZONE)} } });
+const p = t.spawn('sh', ['-c', 'while kill -0 ' + process.pid + ' 2>/dev/null; do sleep 0.05; done; "$0" "$@" >"$OUT" 2>&1; echo $? >"$OUT.code"', process.execPath, ${JSON.stringify(join(REPO, 'server.ts'))}], { stdio: 'ignore', detached: true, env: { ...env, OUT: ${JSON.stringify(tmp.path('late.out'))}, CITADEL_HOST_SIGNALS: 'fixed', CITADEL_ZONE: ${JSON.stringify(TEST_ZONE)} } });
 writeFileSync(${JSON.stringify(tmp.path('late.pid'))}, String(p.pid));
 process.kill(process.pid, 'SIGKILL');
 `,
@@ -128,11 +128,12 @@ process.kill(process.pid, 'SIGKILL');
   spawnSync(process.execPath, [file], { timeout: 30_000, stdio: 'ignore' });
   const pid = await pidFrom(tmp.path('late.pid'));
   try {
-    await until('the server to start', async () => existsSync(tmp.path('late.out'))); // the shell execs it once its test is dead
+    await until('the server to start', async () => existsSync(tmp.path('late.out'))); // the shell starts it once its test is dead
     await until('the server to notice its test is gone', async () => !alive(pid));
-    assert.doesNotMatch(readFileSync(tmp.path('late.out'), 'utf8'), /Error/, 'it exited by itself');
+    // Its exit code, not its output: a busy box's stall report names Node frames such as checkError (#2356).
+    assert.equal(readFileSync(tmp.path('late.out.code'), 'utf8').trim(), '0', `it exited by itself:\n${readFileSync(tmp.path('late.out'), 'utf8')}`);
   } finally {
-    if (alive(pid)) process.kill(pid, 'SIGKILL');
+    if (alive(pid)) process.kill(-pid, 'SIGKILL'); // the shell's group: the server is in it
   }
 });
 

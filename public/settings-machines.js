@@ -8,6 +8,7 @@ import { isMine, lentLine, machineCard, ownerName } from './machine-card.js';
 import { removing, renderRemovals, sendRemoval } from './machine-remove.js';
 import { pauseButton } from './machine-role-cards.js';
 import { forgetWorkerLink, workerReason } from './machine-worker-row.js';
+import { isMember } from './releases.js';
 import { attentionStrip, emptyCard, toneChip } from './look.js';
 import { settingsHelp, settingsTabs, settingsTitle } from './settings.js';
 import { copyText, markdownElement } from './ui/markdown.js';
@@ -128,12 +129,18 @@ function watchLive() {
 
 /** @type {import('./types/ci.js').AttentionItem[]} */
 let attn = [];
+/** Where the strip's "Also" link goes: the first item it counts, on the page that holds its fix (CI is the Releases page's Overview tab). @param {string} p @param {import('./types/ci.js').AttentionItem[]} items */
+function alsoHref(p, items) {
+  const id = items[0]?.scheme;
+  if (id == null || !view) return null;
+  return `#/p/${view.projectId}/releases/${id}${p === 'releases' ? '' : `/${p === 'ci' ? 'overview' : p}`}`;
+}
 /** The strip on top (#2355): only the items whose fix is on this page, from /api/attention, over every scheme the viewer is in. */
 function drawStrip() {
   const el = document.getElementById('machine-strip');
   if (!el) return;
   const nameOf = (/** @type {number} */ id) => view?.projects?.find((p) => p.id === id)?.name ?? `Scheme ${id}`;
-  el.replaceChildren(attentionStrip({ items: attn, page: 'machines', name: nameOf, member: () => true, redraw: drawStrip }));
+  el.replaceChildren(attentionStrip({ items: attn, page: 'machines', name: nameOf, member: isMember, also: alsoHref, redraw: drawStrip }));
 }
 /** Read the items now, and again on each live read, so a pause that ends or a role that comes up leaves the strip. */
 function readStrip() {

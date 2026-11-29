@@ -173,6 +173,7 @@ test('a test that hangs is stopped at the time limit, says so, and lets go of th
   const res = r.run({ DEPLOY_TEST_TIMEOUT: '2', LAND_PIN_LIMIT: '3' });
   assert.equal(res.status, 1);
   assert.match(res.stderr, /the tests ran past 2s and were stopped: a test hung/);
+  assert.match(res.stderr, /run-tests: unfinished when stopped: test\/ok\.test\.mjs\n/); // its "still running:" line, in one (#2359)
   assert.match(res.stderr, /tests failed on the rebased branch/);
   assert.equal(git(r.source, 'rev-parse', 'main'), main);
   const lock = join(git(r.live, 'rev-parse', '--absolute-git-dir'), 'cc-deploy', 'lock');

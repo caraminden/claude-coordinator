@@ -178,7 +178,7 @@ export const issued = (state: string) => (existsSync(join(state, 'queue', '.seq'
 // FAKE_BURN_ALONE=failed|passed|unrun: every copy failed instead, and the file run once alone failed or passed, or had no time to run (#2141);
 // FAKE_CUT="<skip> <count>": of the finished runs GitHub lists, each commit and run id counted once in order, the <count>
 // after the first <skip> are red with a log cut off before any test failed (#1377); FAKE_LOG=hung: a red whose log is a
-// hang run-tests.sh stopped (the same interrupt, but a verdict); FAKE_CUT_KIND: how those runs were cut off, lost (no step failed and no log: the runner went away, #1864), interrupt
+// hang run-tests.sh stopped (the same interrupt, but a verdict), FAKE_LOG=stuck the same with its "still running:" lines (#2359); FAKE_CUT_KIND: how those runs were cut off, lost (no step failed and no log: the runner went away, #1864), interrupt
 // (default), killed (#1393: run-tests.sh's line for an outside SIGKILL, exit 137) or bare (the whole step killed, only
 // GitHub's exit 137 line); FAKE_LOG=killed-red: killed from outside, but after a test had failed (a verdict);
 // FAKE_LOG=killed-rerun: as after-real, but test/busy.test.ts's rerun alone was killed from outside (no label, #1393);
@@ -338,6 +338,10 @@ case "$*" in
     fi
     if [ "\${FAKE_LOG:-}" = hung ]; then # run-tests.sh's timeout stopped a hung test: Node prints the same interrupt
       printf '%b Interrupted while running:\\n%b ⚠ test/a.test.ts (test/a.test.ts:1:1)\\n%b run-tests: the tests ran past 300s and were stopped: a test hung (the hung file is the one with no results above).\\n' "$p" "$p" "$p"
+      exit 0
+    fi
+    if [ "\${FAKE_LOG:-}" = stuck ]; then # as hung, with the suite runner's lines naming the files still running (#2359)
+      printf '%b still running: test/slow.test.ts (580s) in test: boots\\n%b still running: test/a.test.ts (12s)\\n%b run-tests: the tests ran past 600s and were stopped: a test hung (the files still running are named on the "still running:" lines above).\\n%b run-tests: unfinished when stopped: test/a.test.ts, test/slow.test.ts\\n' "$p" "$p" "$p" "$p"
       exit 0
     fi
     [ "$3" = 7 ] || [ -z "\${FAKE_LOG_RERUN:-}" ] || FAKE_LOG=\$FAKE_LOG_RERUN

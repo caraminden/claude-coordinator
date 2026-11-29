@@ -340,6 +340,16 @@ test('a hang run-tests.sh stopped prints the same interrupt but is a real red: r
   assert.equal(git(r.source, 'rev-parse', 'main'), main);
 });
 
+test('a run stopped at its time limit, its copy no pass either, is refused naming the files still running (#2359)', () => {
+  const r = setup();
+  const c = ci(r);
+  r.commit(r.wt, 'b.txt', 'mine\n');
+  const res = c.run({ FAKE_CI: 'red', FAKE_LOG: 'stuck' });
+  assert.equal(res.status, 1);
+  assert.match(res.stderr, /\nland: tests failed on the rebased branch in CI \(https:\/\/ci\/7\): unfinished when stopped: test\/a\.test\.ts, test\/slow\.test\.ts, so main is untouched\n$/);
+  assert.doesNotMatch(res.stderr, /once more|CI FALLBACK/);
+});
+
 test("a question about a red run that GitHub misses is asked again: the run's own step still decides", () => {
   const r = setup();
   const c = ci(r);

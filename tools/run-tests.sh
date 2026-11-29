@@ -289,6 +289,9 @@ load=$(cut -d' ' -f1 /proc/loadavg 2>/dev/null) || load='?'
 ran=$((SECONDS - started))
 if [ "$rc" -eq 124 ] || { [ "$rc" -eq 137 ] && [ "$ran" -ge "$limit" ]; }; then
   echo "run-tests: the tests ran past ${limit}s and were stopped: a test hung (the files still running are named on the \"still running:\" lines above)." | tee -a "$log" >&2
+  # One line naming them, for land.sh's refusal (#2359: a lingering shard whose copy didn't pass either).
+  stuck=$(sed -nE 's/^still running: ([^ ]+) \(.*/\1/p' "$log" | sort -u | paste -sd, - | sed 's/,/, /g')
+  [ -z "$stuck" ] || echo "run-tests: unfinished when stopped: $stuck" | tee -a "$log" >&2
   [ -z "$red_files" ] || say "had a failed test when it was stopped: ${red_files//$'\t'/ }"
 elif [ "$rc" -gt 128 ]; then
   echo "run-tests: the tests were killed (exit $rc) after ${ran}s, before the ${limit}s limit: stopped from outside (the out-of-memory killer?), not a hang, so this run says nothing about the change" | tee -a "$log" >&2

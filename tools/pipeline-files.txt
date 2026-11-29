@@ -44,6 +44,7 @@ tools/failed-files-reporter.ts
 tools/progress-reporter.ts
 tools/suite-runner.ts
 tools/ci-progress.ts
+tools/ci-hedge.ts
 tools/citadel-node
 tools/citadel-node.cjs
 tools/ci-runner/win-ports.sh

@@ -359,6 +359,7 @@ jobs:
           NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
           GITHUB_TOKEN: ${{ github.token }}
           CI_HEDGE_MARK: ${{ runner.temp }}/copy-passed
+          CI_HEDGE_LOG: ${{ runner.temp }}/tests.log
         run: |
           rc=0
           # The split's times in; this shard's own times out, for ci-cache.yml to merge.

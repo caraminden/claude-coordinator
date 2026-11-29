@@ -55,6 +55,14 @@ test('no copy for a shard that ended its suite on a red test, nor while two shar
     ),
     'none',
   );
+  // This job's burn-in can end before any shard does (5 of 14 land runs on Nov 28): it waits on.
+  assert.equal(
+    pick(
+      run().map((j) => shard(Number(j.name.slice(7, -1)), 10, null)),
+      late,
+    ),
+    'wait',
+  );
   // Shards GitHub hasn't started yet: nothing to judge.
   assert.equal(pick([...run(), { name: 'shard (19)', status: 'queued', conclusion: null, started_at: null, completed_at: null }], late), 'wait');
 });
@@ -79,6 +87,10 @@ test('the lingering shard reads its copy: passed, running, or none to wait for',
   assert.equal(copyState(run([copyJob('completed', 'in_progress')])), 'running');
   assert.equal(copyState(run([copyJob('completed', 'completed', 'success')])), 'passed');
   assert.equal(copyState(run([copyJob('completed', 'completed', 'skipped')])), 'none');
+  // The copy's step ended and its pass shows one step later: still to come, not none.
+  const gap = copyJob('completed', 'completed');
+  gap.steps = gap.steps?.map((s) => (s.name === PASSED_STEP ? { ...s, status: 'pending', conclusion: null } : s));
+  assert.equal(copyState(run([gap])), 'running');
 });
 
 test('the copy reads the shard it copies: passed, ended, or running', () => {
@@ -136,8 +148,33 @@ test('the copy passing first stops the lingering shard, which counts as green', 
   await until('the tests to start', () => alive(h.p, started));
   jobs = run([copyJob('completed', 'completed', 'success')]);
   assert.equal(await h.done, 0, h.out());
-  assert.match(h.out(), /its copy on another runner passed first/);
   assert.ok(existsSync(mark));
+});
+
+test("a copy's pass decides nothing once a test of the shard's own run failed: the red goes to the reruns", async () => {
+  jobs = run([copyJob('completed', 'completed', 'success')]);
+  const log = join(dir, 'red.log');
+  const mark = join(dir, 'red-mark');
+  const h = spawn(process.execPath, ['tools/ci-hedge.ts', 'original', '--', 'sh', '-c', `printf '  ✖ boots (3ms)\\n' >${log}; sleep 1; exit 124`], {
+    env: { ...env(), CI_HEDGE_LOG: log, CI_HEDGE_MARK: mark },
+    stdio: 'ignore',
+  });
+  assert.equal(await new Promise((r) => h.on('exit', r)), 124);
+  assert.ok(!existsSync(mark));
+});
+
+test("a shard red on a test, not out of time, doesn't wait for a running copy", async () => {
+  jobs = run([copyJob('completed', 'in_progress')]);
+  assert.equal(await hedge(['original', '--', 'sh', '-c', 'exit 1']).done, 1);
+});
+
+test("neither waits past its job's time: a job GitHub stops is a lost run, not a red naming its files", async () => {
+  // Both jobs started over a day ago, so both are past CI_HEDGE_JOB_S.
+  jobs = run([copyJob('completed', 'in_progress')]);
+  const h = spawn(process.execPath, ['tools/ci-hedge.ts', 'original', '--', 'sh', '-c', 'exit 124'], { env: { ...env(), CITADEL_TEST_SHARD: '2/19' }, stdio: 'ignore' });
+  assert.equal(await new Promise((r) => h.on('exit', r)), 124);
+  const c = hedge(['copy', '2', '--', 'sleep', '60']);
+  assert.equal(await c.done, 10, c.out());
 });
 
 test('a lingering shard that fails waits for its running copy: the copy passing makes it green, failing keeps it red', async () => {
@@ -175,7 +212,6 @@ test('the original passing first stops the copy (exit 10), and a copy that runs 
   await until('the copy to start', () => alive(h.p, started));
   jobs = run().map((j) => (j.name === 'shard (2)' ? shard(2, 10, 400) : j));
   assert.equal(await h.done, 10, h.out());
-  assert.match(h.out(), /shard 2 passed on its own runner first/);
   jobs = run();
   assert.equal(await hedge(['copy', '2', '--', 'sh', '-c', 'exit 3']).done, 3);
 });

@@ -4,14 +4,16 @@
 // up and done with its burn-in, waits; when every other shard is done and one is still in its suite well past them (3 min
 // after the last other one finished, and twice the slowest one's time), it runs that shard's files. The first of the two to pass
 // decides the shard and stops the other. A shard that ended its suite red (it reruns its failed files alone, as
-// before) gets no copy. The copy never turns a run red: when it fails, the shard's own run decides, so both failing
-// refuses the ship on the shard's own log.
+// before) gets no copy, and a copy's pass counts for nothing once a test of the shard's own run failed (CI_HEDGE_LOG,
+// its log): a red goes to the reruns and the flake rules alone. The copy never turns a run red: when it fails, the
+// shard's own run decides, so both failing refuses the ship on the shard's own log.
 //   node tools/ci-hedge.ts pick                  the burn-in job: waits for a lingering shard; GITHUB_OUTPUT gets shard= and total=
 //   node tools/ci-hedge.ts copy <k> -- <cmd…>    the copy: <cmd>'s exit, or 10 once shard <k> passed (or ended) first
 //   node tools/ci-hedge.ts original -- <cmd…>    a shard: <cmd>'s exit, or 0 once its copy passed first (CI_HEDGE_MARK is
-//                                                then written); a red <cmd> waits for a copy still running
+//                                                then written); <cmd> out of time (124) waits for a copy still running
 // It reads the run's jobs with the job's own token (GITHUB_TOKEN, actions: read). CI_HEDGE_POLL: seconds between asks
-// (10); CI_HEDGE_AFTER: seconds after the last other shard (180); CI_HEDGE_GRACE: seconds from TERM to KILL (10).
+// (10); CI_HEDGE_AFTER: seconds after the last other shard (180); CI_HEDGE_GRACE: seconds from TERM to KILL (10);
+// CI_HEDGE_JOB_S: seconds into its job a shard waits, or the copy runs, at most (900).
 // A shard asks only once it has run CI_HEDGE_WATCH (170) s, as no copy can start sooner: the run's token has 1,000
 // calls an hour for the whole repo, and a shard that ends in 2 min makes none.
 import { spawn } from 'node:child_process';
@@ -48,7 +50,8 @@ export function pick(jobs: Job[], now: number, afterS = 180): number | 'wait' | 
   if (!shards.length || shards.some((j) => !j.started_at || (j.status !== 'in_progress' && j.status !== 'completed'))) return 'wait';
   const open = shards.filter((j) => j.status !== 'completed');
   const done = shards.filter((j) => j.status === 'completed');
-  if (!open.length || !done.length) return 'none';
+  if (!open.length) return 'none';
+  if (!done.length) return 'wait'; // this job's burn-in can end before any shard does
   if (done.some((j) => j.conclusion !== 'success')) return 'none'; // a red elsewhere decides the run, whatever a copy says
   if (open.length > 1) return 'wait';
   const suite = step(open[0], SUITE);
@@ -64,7 +67,9 @@ export function copyState(jobs: Job[]): 'passed' | 'running' | 'none' {
   const copy = jobs.find((j) => j.name === COPY_JOB);
   if (step(copy, PASSED_STEP)?.conclusion === 'success') return 'passed';
   if (!copy || copy.status === 'completed' || step(copy, PICK_STEP)?.status !== 'completed') return 'none';
-  return step(copy, COPY_STEP)?.status === 'completed' ? 'none' : 'running';
+  if (step(copy, COPY_STEP)?.status !== 'completed') return 'running';
+  // The copy ended: its pass shows a step later, so it is still to come until that step is done (skipped: no pass).
+  return step(copy, PASSED_STEP)?.status === 'completed' ? 'none' : 'running';
 }
 
 /** For the copy: the shard it copies passed its suite, ended some other way, or is still going. */
@@ -78,6 +83,10 @@ const env = process.env;
 const poll = (Number(env.CI_HEDGE_POLL) || 10) * 1000;
 const watch = Number(env.CI_HEDGE_WATCH ?? 170) * 1000;
 const say = (s: string) => console.log(`ci-hedge: ${s}`);
+// How long into its job a shard or the copy may go on, leaving the steps after it time before the job's 16 min limit
+// (tests.yml timeout-minutes): a job GitHub stops is a lost run to land.sh, not a red one naming its files.
+const jobS = Number(env.CI_HEDGE_JOB_S) || 900;
+const pastJob = (jobs: Job[], name: string) => Date.now() > ms(jobs.find((j) => j.name === name)?.started_at ?? null) + jobS * 1000;
 
 /** This run attempt's jobs, or null when GitHub doesn't answer. */
 async function runJobs(): Promise<Job[] | null> {
@@ -151,22 +160,31 @@ async function run(cmd: string[], stopWhen: (jobs: Job[]) => number | null, from
   return stopped === null ? { code, stopped: false } : { code: stopped, stopped: true };
 }
 
+/** A test of this shard's own run failed already (the spec reporter's ✖): then a copy's pass decides nothing, as a red
+ * goes to the reruns and the flake rules alone. */
+function redSoFar(): boolean {
+  try {
+    return /^\s*✖ /m.test(readFileSync(env.CI_HEDGE_LOG ?? '', 'utf8'));
+  } catch {
+    return false;
+  }
+}
+
 async function original(cmd: string[]): Promise<number> {
-  const started = Date.now();
-  const r = await run(cmd, (jobs) => (copyState(jobs) === 'passed' ? 0 : null), watch);
+  const me = `shard (${(env.CITADEL_TEST_SHARD ?? '').split('/')[0]})`;
+  const r = await run(cmd, (jobs) => (copyState(jobs) === 'passed' && !redSoFar() ? 0 : null), watch);
   const passed = () => {
     say(`its copy on another runner passed first, so this shard counts as green (the copy's tests: the job "${COPY_JOB}", its step "${COPY_STEP}")`);
     if (env.CI_HEDGE_MARK) writeFileSync(env.CI_HEDGE_MARK, 'copy passed\n');
     return 0;
   };
   if (r.stopped) return passed();
-  if (r.code === 0) return 0;
-  // Red or out of time: a copy already running may still pass, and the first to pass decides. None can before CI_HEDGE_WATCH.
-  if (Date.now() - started < watch) return r.code;
+  // Only out of time (run-tests.sh's 124) with no test red waits: a copy already running may still pass first.
+  if (r.code !== 124 || redSoFar()) return r.code;
   let told = false;
   for (let misses = 0; misses < 3; ) {
     const jobs = await runJobs();
-    const s = jobs && copyState(jobs);
+    const s = jobs && (pastJob(jobs, me) ? 'none' : copyState(jobs));
     if (s === 'passed') return passed();
     if (s === 'none') break;
     if (s === null) misses++;
@@ -176,13 +194,13 @@ async function original(cmd: string[]): Promise<number> {
     }
     await sleep(poll);
   }
-  if (told) say("its copy didn't pass either, so this shard's own exit decides");
+  if (told) say("its copy didn't pass in time, so this shard's own exit decides");
   return r.code;
 }
 
 async function copy(k: number, cmd: string[]): Promise<number> {
-  const r = await run(cmd, (jobs) => (originalState(jobs, k) === 'running' ? null : 10));
-  if (r.stopped) say(`shard ${k} passed on its own runner first (or ended), so its copy stopped: the shard's own run decides`);
+  const r = await run(cmd, (jobs) => (originalState(jobs, k) === 'running' && !pastJob(jobs, COPY_JOB) ? null : 10));
+  if (r.stopped) say(`shard ${k} passed on its own runner first (or ended, or this job ran out of time), so its copy stopped: the shard's own run decides`);
   return r.code;
 }
 

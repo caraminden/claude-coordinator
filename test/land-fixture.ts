@@ -340,8 +340,8 @@ case "$*" in
       printf '%b Interrupted while running:\\n%b ⚠ test/a.test.ts (test/a.test.ts:1:1)\\n%b run-tests: the tests ran past 300s and were stopped: a test hung (the hung file is the one with no results above).\\n' "$p" "$p" "$p"
       exit 0
     fi
-    if [ "\${FAKE_LOG:-}" = stuck ]; then # as hung, with the suite runner's lines naming the files still running (#2359)
-      printf '%b still running: test/slow.test.ts (580s) in test: boots\\n%b still running: test/a.test.ts (12s)\\n%b run-tests: the tests ran past 600s and were stopped: a test hung (the files still running are named on the "still running:" lines above).\\n%b run-tests: unfinished when stopped: test/a.test.ts, test/slow.test.ts\\n' "$p" "$p" "$p" "$p"
+    if [ "\${FAKE_LOG:-}" = stuck ]; then # as hung, with the suite runner's lines naming the files still running, run-tests.sh's twice as in a real log (the tailer and its tee) (#2359)
+      printf '%b still running: test/slow.test.ts (580s) in test: boots\\n%b still running: test/a.test.ts (12s)\\n%b run-tests: the tests ran past 600s and were stopped: a test hung (the files still running are named on the "still running:" lines above).\\n%b run-tests: unfinished when stopped: test/a.test.ts, test/slow.test.ts\\n%b run-tests: unfinished when stopped: test/a.test.ts, test/slow.test.ts\\n' "$p" "$p" "$p" "$p" "$p"
       exit 0
     fi
     [ "$3" = 7 ] || [ -z "\${FAKE_LOG_RERUN:-}" ] || FAKE_LOG=\$FAKE_LOG_RERUN

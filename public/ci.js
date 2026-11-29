@@ -1242,7 +1242,7 @@ export function releasesShell() {
     }
     drawTabs();
     if (tab === 'releases') {
-      if (body.firstChild !== stripEl) body.replaceChildren(stripEl, relEl);
+      if (body.firstChild !== stripEl || body.lastChild !== relEl) body.replaceChildren(stripEl, relEl);
       drawStrip();
       return;
     }

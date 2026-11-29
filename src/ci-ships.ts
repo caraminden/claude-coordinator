@@ -72,6 +72,11 @@ export interface SeenJob {
   created: number;
   status: 'queued' | 'in_progress';
   runner: string | null;
+  /**
+   * GitHub lists its run as pending (a concurrency group holds it) though it made the job: no runner gets it until the run
+   * starts (#2364: Peek's run sat so 9.5 min on Nov 28, read by neither list, with no row and no line to say why).
+   */
+  pending?: boolean;
 }
 
 /** One look for the pool: the jobs seen, every run listed queued or in progress (`repo#run`), and the runs whose jobs are known. */
@@ -166,7 +171,10 @@ export class ShipWatch {
             if (w.labels.size) labels.set(repo, w.labels);
             if (w.jobs.length) jobs.set(repo, w.jobs);
             heavy.push(...w.heavy);
-            if (this.poolsRepo(repo)) await this.running(repo, as, used, sight, now);
+            if (this.poolsRepo(repo)) {
+              await this.running(repo, as, used, sight, now);
+              await this.pending(repo, as, used, sight);
+            }
             // A repo off the pool is read as having no jobs: any the pool still had open for it end, never stay open for good.
             if (this.deps.pool) sight.repos.add(repo);
           } catch (err) {
@@ -280,6 +288,26 @@ export class ShipWatch {
         if ((j?.status !== 'queued' && j?.status !== 'in_progress') || !Array.isArray(j.labels) || !j.labels.includes('self-hosted')) continue;
         const seen = seenJob(repo, r, j);
         if (seen) sight.jobs.push(seen);
+      }
+    }
+  }
+
+  /**
+   * The repo's pending runs' queued self-hosted jobs, for the pool to show as held (#2364). A run its concurrency group
+   * holds is pending, and has no jobs; one GitHub made a job for but kept pending is listed by neither list above.
+   */
+  private async pending(repo: string, as: GithubEnv, used: Set<string>, sight: PoolSight) {
+    const runs = ((await this.read(`repos/${repo}/actions/runs?status=pending&per_page=20`, as, used)) as GhRunsBody | null)?.workflow_runs ?? [];
+    for (const r of runs.filter((r) => Number.isInteger(r?.id))) {
+      sight.runs.add(`${repo}#${r.id}`);
+      // Read as queued or running a moment ago (it moved between the lists): its jobs are in sight once already.
+      if (sight.known.has(`${repo}#${r.id}`)) continue;
+      const jobs = ((await this.read(`repos/${repo}/actions/runs/${r.id}/jobs?filter=latest&per_page=100`, as, used)) as GhJobsBody | null)?.jobs ?? [];
+      sight.known.add(`${repo}#${r.id}`);
+      for (const j of jobs) {
+        if (j?.status !== 'queued' || !Array.isArray(j.labels) || !j.labels.includes('self-hosted')) continue;
+        const seen = seenJob(repo, r, j);
+        if (seen) sight.jobs.push({ ...seen, pending: true });
       }
     }
   }

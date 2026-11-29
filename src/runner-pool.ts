@@ -19,7 +19,7 @@ import { runnerLabel } from './ci-runner.ts';
 import { HEAVY_SIZES, heavyKind } from './heavy-place.ts';
 import { COST, rank } from './machine-balancer.ts';
 import type { PoolSight } from './ci-ships.ts';
-import type { PoolLook, PoolRow } from './db/runner-pool.ts';
+import type { PoolLook, PoolRow, PoolTries } from './db/runner-pool.ts';
 import { type FallbackLook, machineReasons, noMachine } from './runner-fallback.ts';
 import { poolName, slotPrefix, MAX_SLOTS, type SlotReport } from './runner-slots.ts';
 
@@ -40,6 +40,11 @@ export const POOL = {
   forgetMs: 3 * 60_000,
   /** A runner that took a job but was never seen on it (its job too short to be read running, or its `ended` lost) is forgotten after this. */
   tookMs: 10 * 60_000,
+  /**
+   * A job's runner names are kept this long after its newest start once the job has ended (#2364): longer than any runner
+   * that took another job could still be running it, so its name and its cleanup are both done with.
+   */
+  namesMs: 24 * 3_600_000,
   /** A job whose runner didn't start is tried again after this long. */
   startAgainMs: 60_000,
   /** A machine that refused this many starts in a row no longer counts as able for CI health (#2320). */
@@ -486,6 +491,9 @@ export interface PoolDeps {
     poolLastStarts(): { project_id: number; at: number; machine: number | null }[];
     /** Each job kind's last `runs` measured runs, newest first (#2333); left out, none. */
     poolMeasured?(runs: number): { repo: string; name: string; cores: number }[];
+    /** Each job's runner starts so far and the newest one's time, as poolSaveTries last kept them (#2364); left out, none are kept. */
+    poolTries?(): Record<string, PoolTries>;
+    poolSaveTries?(tries: Record<string, PoolTries>): void;
   };
   log(line: string): void;
   now(): number;
@@ -533,9 +541,12 @@ export class RunnerPool {
   private started = new Map<string, Started>();
   /** A job whose runner didn't start: not tried again before `until`, and `why` says what went wrong. */
   private failed = new Map<string, { until: number; why: string }>();
-  /** Runners started so far per job (`repo#job`), so a later one for the same job gets a name of its own (poolName's `again`).
-   * shortcut: kept in memory, so a restart can name one again as before; the cleanup that would stop it runs a few minutes, so only a start in those minutes after a restart could. */
-  private tries = new Map<string, number>();
+  /**
+   * Runners started so far per job (`repo#job`) and the newest one's time, so a later one for the same job gets a name of its
+   * own (poolName's `again`). Kept in the books across restarts (#2364): on Nov 28 a job's runner took another job, Citadel
+   * restarted, and the job's next runner got the first one's name back, which the first one's cleanup then took off GitHub.
+   */
+  private tries = new Map<string, { n: number; at: number }>();
   /** Each machine's starts refused in a row, and the last refusal's words; one start that works clears it. */
   private refused = new Map<number, { n: number; why: string }>();
   /** Each scheme's queued jobs' needs at the last look, for able(). */
@@ -614,6 +625,7 @@ export class RunnerPool {
         this.lastStart.set(r.project_id, r.at);
         if (r.machine !== null) this.warm.set(r.project_id, r.machine);
       }
+      for (const [k, t] of Object.entries(this.d.store.poolTries?.() ?? {})) if (Number.isSafeInteger(t?.n) && Number.isFinite(t?.at)) this.tries.set(k, { n: t.n, at: t.at });
       for (const r of this.d.store.poolMeasured?.(POOL.measure.runs) ?? []) {
         const k = kindOf(r.repo, r.name);
         this.runs.set(k, [...(this.runs.get(k) ?? []), r.cores]);
@@ -687,6 +699,8 @@ export class RunnerPool {
       const pooled = !!this.d.start && (this.d.pooled?.(s.id) ?? false);
       const left = pooled ? (this.d.standing?.(j.repo, s.id) ?? []) : [];
       if (left.length) held.set(key, `its standing runners are still there (${left.join(', ')}); the pool starts its jobs once they're gone`);
+      // GitHub hands a pending run's job to no runner, so one started now would only sit idle (#2364).
+      else if (j.pending) held.set(key, "GitHub still has its run pending (its workflow's concurrency group holds it), so no runner can take it; it starts once GitHub starts the run");
       queued.set(s.id, [...(queued.get(s.id) ?? []), needs]);
       waiting.push({ repo: j.repo, id: j.id, run: j.run, name: j.name, scheme: s.id, ship, first: ship && j.repo === first, since: Number.isFinite(j.created) ? j.created : now, needs, standing: !pooled || held.has(key) });
     }
@@ -753,7 +767,10 @@ export class RunnerPool {
     const nameOf = (id: number | null) => (id === null ? null : (machines.find((m) => m.id === id)?.name ?? `machine ${id}`));
     const labelsOf = (repo: string, id: number) => sight.jobs.find((j) => j.repo === repo && j.id === id)?.labels ?? [];
     for (const [k, f] of [...this.failed]) if (f.until <= now || !listed.has(k)) this.failed.delete(k);
-    for (const k of [...this.tries.keys()]) if (!listed.has(k)) this.tries.delete(k);
+    // Forgotten only once no runner could still hold one of its names: its job ended, and its newest start is past POOL.namesMs.
+    let pruned = false;
+    for (const [k, t] of [...this.tries]) if (!open.has(k) && now - t.at >= POOL.namesMs) pruned = this.tries.delete(k);
+    if (pruned) this.saveTries();
     const said = new Map<string, number>();
     for (const p of placed) {
       const key = `${p.job.repo}#${p.job.id}`;
@@ -848,6 +865,10 @@ export class RunnerPool {
     return this.current;
   }
 
+  private saveTries() {
+    this.d.store.poolSaveTries?.(Object.fromEntries(this.tries));
+  }
+
   /** Start the job's runner in its scheme's lowest free slot, booked at once so the next look doesn't start a second, or say why none (the machine's name follows). */
   private begin(job: PoolJob, machine: number, labels: string[], now: number): Started | string {
     const os = job.needs.os!;
@@ -864,8 +885,9 @@ export class RunnerPool {
     const slot = freeSlot(busy);
     if (slot === null) return 'every slot of its scheme is busy';
     const key = `${job.repo}#${job.id}`;
-    const again = this.tries.get(key) ?? 0;
-    this.tries.set(key, again + 1);
+    const again = this.tries.get(key)?.n ?? 0;
+    this.tries.set(key, { n: again + 1, at: now });
+    this.saveTries();
     const name = poolName(machine, os, slot, job.id, again);
     const rec: Started = { name, repo: job.repo, machine, job: job.id, labels, at: now, scheme: job.scheme, os, slot, size: job.needs.size, jobName: job.name, took: false, ran: false, session: job.needs.session };
     this.started.set(name, rec);

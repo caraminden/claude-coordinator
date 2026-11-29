@@ -22,6 +22,9 @@ export type PoolRow = {
   cores: number | null;
 };
 
+/** A job's runner starts so far and the newest one's time (src/runner-pool.ts, #2364). */
+export type PoolTries = { n: number; at: number };
+
 /** One look's changes, written together. */
 export type PoolLook = {
   /** Jobs seen for the first time, or again after the pool thought they ended (their row opens again, the rest as it was). */
@@ -87,6 +90,13 @@ export const poolQueries = {
       .all(runs) as { repo: string; name: string; cores: number }[];
   },
   /** The jobs not ended yet: what the pool picks up again after a restart. */
+  /** Each job's (`repo#job`) runner starts so far, as the pool last kept them: a restart names its next runner after them (#2364). */
+  poolTries(this: Store): Record<string, PoolTries> {
+    return this.getSetting<Record<string, PoolTries>>('runner_pool_tries') ?? {};
+  },
+  poolSaveTries(this: Store, tries: Record<string, PoolTries>) {
+    this.setSetting('runner_pool_tries', tries);
+  },
   poolOpen(this: Store): PoolRow[] {
     return this.db.prepare('SELECT * FROM pool_jobs WHERE ended_at IS NULL').all() as PoolRow[];
   },

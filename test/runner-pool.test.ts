@@ -214,7 +214,7 @@ test('the books follow the job each runner really took: a same-repo swap books n
 // ---------- the watcher (P1: watching only) and the poll that feeds it ----------
 
 import { ShipWatch, type PoolSight, type SeenJob } from '../src/ci-ships.ts';
-import type { PoolLook, PoolRow } from '../src/db/runner-pool.ts';
+import type { PoolLook, PoolRow, PoolTries } from '../src/db/runner-pool.ts';
 import { agentBusy, RunnerPool, learnedSize, machineOfRunner, percentile, runnerCpuOf, type PoolPc, type RunnerCpu } from '../src/runner-pool.ts';
 import { Store } from '../src/db.ts';
 import { CiLoad } from '../src/ci-load.ts';
@@ -222,13 +222,16 @@ import { readFileSync } from 'node:fs';
 import { BusyWatch, busyShare, offWords } from '../src/owner-busy.ts';
 import { POOL_NAME, poolName } from '../src/runner-slots.ts';
 
-/** A fake GitHub that answers 304 to a path asked again with the ETag it gave, and counts the calls GitHub would count. */
+/**
+ * A fake GitHub that answers 304 to a path asked again with the ETag it gave, and counts the calls GitHub would count. A
+ * repo's pending runs list is empty unless a test gives one, as it mostly is on GitHub.
+ */
 function github(pages: Record<string, unknown>) {
   const counted: string[] = [];
   const asked: string[] = [];
   const get = async (path: string, etag: string | null) => {
     asked.push(path);
-    const body = pages[path];
+    const body = pages[path] ?? (/^repos\/[^/]+\/[^/]+\/actions\/runs\?status=pending&per_page=20$/.test(path) ? { workflow_runs: [] } : undefined);
     if (body === undefined) return { status: 404, etag: null, body: { message: 'Not Found' } };
     const tag = `"${JSON.stringify(body)}"`;
     if (etag === tag) return { status: 304, etag: tag, body: null };
@@ -258,7 +261,7 @@ test('the job poll asks with ETags: an unchanged answer makes no counted call, a
   const sights: PoolSight[] = [];
   const w = new ShipWatch({ repos: () => [repo], as: () => ({}), send: () => {}, get: gh.get, log: () => {}, queued: () => {}, pool: (s) => void sights.push(s) });
   await w.tick(0);
-  assert.equal(gh.counted.length, 4, 'the first look reads each path once: the in-progress list serves the ships and the pool');
+  assert.equal(gh.counted.length, 5, 'the first look reads each path once (the pending list too, #2364): the in-progress list serves the ships and the pool');
   assert.deepEqual(
     sights[0].jobs.map((j: SeenJob) => [j.id, j.status, j.runner, j.ship]),
     [
@@ -340,6 +343,63 @@ test("a repo whose scheme isn't on the pool costs GitHub what it did without the
   assert.ok([...sights[0].runs].every((r) => r.startsWith(`${on}#`)));
 });
 
+test("a job GitHub made in a run it still lists as pending is in the pool's sight, marked pending, read once (#2364)", async () => {
+  // Nov 28 23:50 PST: Peek's desktop run 46238141901 had its plan job made (GitHub showed it started) while the run stayed
+  // pending in its concurrency group; neither the queued nor the in-progress list named it, so the pool never saw the job.
+  const repo = 'caraminden/peek-auras';
+  const pendingRuns = `repos/${repo}/actions/runs?status=pending&per_page=20`;
+  const jobsOf = (id: number) => `repos/${repo}/actions/runs/${id}/jobs?filter=latest&per_page=100`;
+  const gh = github({
+    [`repos/${repo}/actions/runs?status=queued&per_page=20`]: { workflow_runs: [] },
+    [`repos/${repo}/actions/runs?status=in_progress&per_page=50`]: { workflow_runs: [] },
+    [pendingRuns]: {
+      workflow_runs: [
+        { id: 5, head_branch: 'main' },
+        { id: 6, head_branch: 'main' },
+      ],
+    },
+    [jobsOf(5)]: { jobs: [{ id: 51, name: 'plan', status: 'queued', labels: ['self-hosted', 'peek-auras-ci'], created_at: '2026-11-29T07:50:10Z' }] },
+    [jobsOf(6)]: { jobs: [] },
+  });
+  const sights: PoolSight[] = [];
+  const w = new ShipWatch({ repos: () => [repo], as: () => ({}), send: () => {}, get: gh.get, log: () => {}, queued: () => {}, pool: (s) => void sights.push(s) });
+  await w.tick(0);
+  assert.deepEqual(
+    sights[0].jobs.map((j) => [j.id, j.name, j.status, !!j.pending]),
+    [[51, 'plan', 'queued', true]],
+  );
+  assert.ok(sights[0].repos.has(repo));
+  assert.deepEqual([...sights[0].known].sort(), [`${repo}#5`, `${repo}#6`], 'both pending runs are read, so a job gone from one ends');
+  // Unchanged: answered 304, nothing counted.
+  gh.counted.length = 0;
+  await w.tick(POOL.pollMs);
+  assert.deepEqual(gh.counted, []);
+  assert.equal(sights[1].jobs.length, 1);
+});
+
+test("a pending run's job is held with GitHub's reason, logged, and in the books, and starts once its run does (#2364)", async () => {
+  const w = poolWorld({ pooled: new Set([PEEK]), limit: 16 });
+  const plan = (o: Partial<SeenJob> = {}) => w.j(w.peek, 51, { name: 'plan', ...o });
+  const v = w.pool.pass(w.sight([plan({ pending: true })]));
+  assert.equal(w.starts.length, 0, 'no runner for a job GitHub hands out to none');
+  assert.match(v.line[0].why!, /^GitHub still has its run pending/);
+  assert.ok(
+    w.logs.some((l) => /"plan" \(job 51\) waits: GitHub still has its run pending/.test(l)),
+    'the journal says why, so the next one can be read',
+  );
+  assert.ok(
+    w.store.rows.some((r) => r.job_id === 51),
+    'it has a row in the books',
+  );
+  // GitHub starts the run: the job starts as any other.
+  w.tick(POOL.pollMs);
+  w.pool.pass(w.sight([plan()]));
+  assert.deepEqual(
+    w.starts.map((s) => s.job),
+    [51],
+  );
+});
+
 test("a failed read isn't passed off as new: the repo isn't counted as read, so no job is ended on it", async () => {
   const repo = 'caraminden/peek-auras';
   const runningRuns = `repos/${repo}/actions/runs?status=in_progress&per_page=50`;
@@ -369,6 +429,13 @@ function books(rows: PoolRow[] = []) {
       for (const r of l.placed) Object.assign(rows.find((x) => x.repo === r.repo && x.job_id === r.job_id)!, { placed_machine: r.machine, placed_at: l.at });
       for (const r of l.ran) Object.assign(rows.find((x) => x.repo === r.repo && x.job_id === r.job_id)!, { runner: r.runner, ran_on: r.ran_on, started_at: r.started_at, ...(r.size === undefined ? {} : { size: r.size }) });
       for (const r of l.ended) Object.assign(rows.find((x) => x.repo === r.repo && x.job_id === r.job_id)!, { ended_at: l.at, ...(r.cores == null ? {} : { cores: r.cores }) });
+    },
+    tries: {} as Record<string, PoolTries>,
+    poolTries() {
+      return structuredClone(this.tries);
+    },
+    poolSaveTries(t: Record<string, PoolTries>) {
+      this.tries = structuredClone(t);
     },
     poolOpen: () => rows.filter((r) => r.ended_at === null),
     poolLastStarts: () => [],
@@ -917,6 +984,52 @@ test("a job's second runner gets a name of its own: the first one's cleanup take
   assert.notEqual(w.names[1], w.names[0], "a second runner for job 41 never reuses the first one's name");
   assert.match(w.names[1]!, POOL_NAME, 'still a pool name every agent takes');
   assert.ok(w.names[1]!.startsWith('pool-m1-w1-j41'), 'it still says its machine, slot and job');
+});
+
+test("a job's runner after a restart gets a name no runner from before the restart had, so their cleanups can't cross (#2364)", () => {
+  // 2026-11-28: pool-m12-w1-j141233986962 (23:07:46 PST) took "capture"; Citadel restarted at 23:11; the job's next runner
+  // (23:13:43) was named pool-m12-w1-j141233986962 again, and the first one's cleanup kept finding that name on GitHub.
+  const store = books();
+  let w = poolWorld({ pooled: new Set([PEEK]), limit: 16, store });
+  const desk = (id: number, o: Partial<SeenJob> = {}) => w.j(w.peek, id, { labels: ['self-hosted', 'peek-auras-desktop'], ...o });
+  w.pool.pass(w.sight([desk(41), desk(42)]));
+  w.answers[0]({ ok: true, output: '' });
+  w.pool.onSlot({ runner: 'pool-m1-w1-j41', event: 'took' });
+  w.pool.onSlot({ runner: 'pool-m1-w1-j41', event: 'ended' });
+  const before = w.names[0];
+  assert.equal(before, 'pool-m1-w1-j41');
+  // Citadel restarts: a new pool on the same books. Job 41 still waits.
+  w = poolWorld({ pooled: new Set([PEEK]), limit: 16, store, at: w.now() + POOL.pollMs });
+  w.pool.pass(w.sight([desk(41)]));
+  assert.deepEqual(
+    w.starts.map((s) => s.job),
+    [41],
+  );
+  assert.notEqual(w.names[0], before, "the first start after the restart doesn't take back the name from before it");
+  assert.match(w.names[0]!, POOL_NAME);
+  // And again after a second restart: each one carries on from the last.
+  const second = w.names[0];
+  w.answers[0]({ ok: true, output: '' });
+  w.pool.onSlot({ runner: second!, event: 'took' });
+  w.pool.onSlot({ runner: second!, event: 'ended' });
+  w = poolWorld({ pooled: new Set([PEEK]), limit: 16, store, at: w.now() + POOL.pollMs });
+  w.pool.pass(w.sight([desk(41)]));
+  assert.ok(![before, second].includes(w.names[0]), `a third name: ${w.names[0]}`);
+});
+
+test("a job's kept names go once it has ended and its newest start is a day old, not before (#2364)", () => {
+  const store = books();
+  const w = poolWorld({ pooled: new Set([PEEK]), limit: 16, store });
+  const desk = (id: number) => w.j(w.peek, id, { labels: ['self-hosted', 'peek-auras-desktop'] });
+  w.pool.pass(w.sight([desk(41)]));
+  assert.deepEqual(Object.keys(store.tries), [`${w.peek}#41`], 'kept as it starts');
+  w.answers[0]({ ok: true, output: '' });
+  w.tick(POOL.pollMs);
+  w.pool.pass(w.sight([]));
+  assert.deepEqual(Object.keys(store.tries), [`${w.peek}#41`], 'ended, but its runner could still be running another job');
+  w.tick(POOL.namesMs);
+  w.pool.pass(w.sight([]));
+  assert.deepEqual(store.tries, {}, 'a day after its last start: gone');
 });
 
 test("a pool scheme's run is held while one of its jobs waits in the pool for a machine that can take it, so heavy-ci keeps waiting (P6)", () => {

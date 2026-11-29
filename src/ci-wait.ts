@@ -101,22 +101,25 @@ export function ciNow(jobs: Job[], over = true): CiNow | null {
     return { stage: 'queued', short: 'queued', text: `queued for a runner${labels.length ? ` (${labels.join(', ')})` : ''}`, since };
   }
   // A matrix (shard (1) … shard (19)) reads as one clause with a count, not a clause per job.
-  const base = (j: Job) => j.name.replace(/ \(.*\)$/, '');
+  const base = (j: Job) => j.name.replace(/ \(\d+\)$/, '');
   const groups = new Map<string, Job[]>();
   for (const j of running) groups.set(base(j), [...(groups.get(base(j)) ?? []), j]);
   const where = [...groups].map(([name, js]) => {
-    if (js.length === 1) {
+    if (js.length === 1 && jobs.filter((j) => base(j) === name).length === 1) {
       const j = js[0];
       const s = stepOf(j);
       return `${j.name} step ${s.n} of ${s.of}${s.name ? `: ${s.name}` : ''}${j.runner_name ? ` (${j.runner_name})` : ''}`;
     }
     const all = jobs.filter((j) => base(j) === name);
-    const at = new Map<string, number>();
-    for (const j of js) at.set(stepOf(j).name, (at.get(stepOf(j).name) ?? 0) + 1);
-    const [top] = [...at].sort((a, b) => b[1] - a[1]);
+    const byStep = new Map<string, number>();
+    for (const j of js) if (stepOf(j).name) byStep.set(stepOf(j).name, (byStep.get(stepOf(j).name) ?? 0) + 1);
+    const [top] = [...byStep].sort((a, b) => b[1] - a[1]);
     return `${name}: ${all.filter((j) => j.status === 'completed').length} of ${all.length} done, ${js.length} running${top?.[0] ? `, mostly at ${top[0]}` : ''}`;
   });
-  const red = done.filter((j) => !passed(j) && j.conclusion !== 'cancelled').map((j) => `${j.name} failed`);
+  const bad = done.filter((j) => !passed(j) && j.conclusion !== 'cancelled');
+  const badBy = new Map<string, number>();
+  for (const j of bad) badBy.set(base(j), (badBy.get(base(j)) ?? 0) + 1);
+  const red = [...badBy].map(([n, c]) => (c === 1 ? `${bad.find((j) => base(j) === n)!.name} failed` : `${c} ${n}s failed`));
   const text = [...red, ...where].join(', ') || `${done.length} of ${jobs.length} jobs done, the next not started yet`;
   // One job says more by its steps; several, by how many are done.
   if (jobs.length === 1) {

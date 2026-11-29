@@ -57,6 +57,9 @@ test('ciNow: 19 shards and a burn-in read as one short line', () => {
   assert.doesNotMatch(r.text, /GitHub Actions/);
   assert.match(r.text, /shard: 3 of 19 done, 16 running/);
   assert.match(r.text, /burn-in step 9 of 16/);
+  const bad = ciNow([...shards.slice(0, 5).map((j) => ({ ...j, status: 'completed', conclusion: 'failure' })), ...shards.slice(5)])!;
+  assert.match(bad.text, /^5 shards failed, shard: 5 of 19 done/);
+  assert.ok(bad.text.length <= 120, bad.text);
 });
 
 test("pendingRuns: the Actions runs of a PR's pending checks", async () => {

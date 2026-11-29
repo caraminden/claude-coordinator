@@ -74,7 +74,6 @@
   "test/chat-anchor-browser.test.ts": [0, 3],
   "test/chunked-uploads.test.ts": [1, 0],
   "test/ci-armed.test.ts": [0, 1],
-  "test/ci-auto.test.ts": [0, 2],
   "test/ci-health.test.ts": [0, 11],
   "test/ci-hold.test.ts": [0, 2],
   "test/ci-store.test.ts": [0, 1],

@@ -160,13 +160,9 @@ test("a pool scheme's placed job gets a one-job runner in the lowest free slot, 
 test("each waiting pool job's reason is logged when it changes, not every look, so a stall can be read afterwards (#2362)", () => {
   const w = poolWorld({ limit: 4 });
   const waits = () => w.logs.filter((l) => l.includes(' waits: '));
-  const jobs = () => w.sight([w.j(w.toc, 11), w.j(w.toc, 12), w.j(w.toc, 13), w.j(w.peek, 21)]);
+  const jobs = () => w.sight([w.j(w.toc, 11), w.j(w.toc, 12), w.j(w.toc, 13)]);
   w.pool.pass(jobs());
-  assert.deepEqual(
-    waits(),
-    ['Runner pool: caraminden/theory-of-crafting "job 12" (job 12) waits: room on cara-desktop: needs 4 threads, 0 free', 'Runner pool: caraminden/theory-of-crafting "job 13" (job 13) waits: room on cara-desktop: needs 4 threads, 0 free'],
-    "job 11 started; Peek's job is its standing runners', which take it, so it isn't the pool's to explain",
-  );
+  assert.deepEqual(waits(), ['Runner pool: caraminden/theory-of-crafting "job 12" (job 12) waits: room on cara-desktop: needs 4 threads, 0 free', 'Runner pool: caraminden/theory-of-crafting "job 13" (job 13) waits: room on cara-desktop: needs 4 threads, 0 free'], 'job 11 started; the other two wait for its room');
   w.tick(POOL.pollMs);
   w.pool.pass(jobs());
   assert.equal(waits().length, 2, 'the same reasons again: nothing new');
@@ -245,46 +241,6 @@ test("an agent busy with another start, or draining to update, isn't refusing: i
   assert.equal(agentBusy('refused: this agent only adds, lists and removes runners (got op "start")'), false);
 });
 
-test("a standing scheme's jobs are only watched and take none of the pool's room; standing runners' running jobs do (Build 11 P3)", () => {
-  const w = poolWorld();
-  // Peek's two waiting jobs are older but on standing runners: Theory of Crafting's job still starts. Taking turns, ToC's job
-  // comes between Peek's two, so to the watcher Peek's second has no room left.
-  const v = w.pool.pass(w.sight([w.j(w.peek, 1, { created: NOW - 5 * 60_000 }), w.j(w.peek, 2, { created: NOW - 4 * 60_000 }), w.j(w.toc, 11)]));
-  assert.deepEqual(
-    w.starts.map((s) => s.job),
-    [11],
-  );
-  assert.deepEqual(
-    v.line.filter((x) => !x.pool).map((x) => [x.id, x.machine]),
-    [
-      [1, 'cara-desktop'],
-      [2, null],
-    ],
-    'Peek still shows where the pool would start it',
-  );
-  assert.ok(w.logs.some((l) => /^Runner pool \(watching\): would start caraminden\/peek-auras "job 1"/.test(l)));
-  // Peek's standing runner on DESK runs job 1: 4 of the 8 threads, so with ToC's starting one the machine is full.
-  w.tick(POOL.pollMs);
-  const v2 = w.pool.pass(w.sight([w.j(w.peek, 1, { status: 'in_progress', runner: 'DESK-2' }), w.j(w.toc, 11), w.j(w.toc, 12)]));
-  assert.equal(w.starts.length, 1, "no room for ToC's second job");
-  assert.match(v2.line.find((x) => x.id === 12)!.why!, /0 free/);
-  assert.deepEqual(
-    v2.machines[0].running.map((r) => [r.repo, r.pool]),
-    [
-      [w.peek, false],
-      [w.toc, true],
-    ],
-  );
-});
-
-test('a pool scheme whose standing runners are still on a PC starts nothing yet, and says so (Build 11 P3)', () => {
-  const w = poolWorld({ standing: new Set(['caraminden/theory-of-crafting']) });
-  const v = w.pool.pass(w.sight([w.j(w.toc, 11)]));
-  assert.equal(w.starts.length, 0);
-  assert.match(v.line[0].why!, /standing runners are still there \(on cara-desktop\); the pool starts its jobs once they're gone/);
-  assert.equal(v.line[0].pool, true);
-});
-
 test("which machines could take a pool scheme's jobs: lending it CI, not off, and able to run each job it has waiting", () => {
   const w = poolWorld();
   assert.deepEqual(w.pool.able(TOC), ['cara-desktop']);
@@ -308,7 +264,7 @@ test("which machines could take a pool scheme's jobs: lending it CI, not off, an
 
 test("a paused PC's plain jobs aren't fine because a test-box VM is on: the VM takes only desktop and perf jobs while the PC can run them (#2363 follow-up)", () => {
   const vm: PoolPc = { id: 12, name: 'citadel-test-vm', priority: null, os: ['windows'], session: true, schemes: [PEEK], limit: 6, off: null, hosts: ['VM'] };
-  const w = poolWorld({ pooled: new Set([PEEK]), more: [vm] });
+  const w = poolWorld({ more: [vm] });
   w.desk.session = false;
   w.desk.off = 'is paused';
   w.pool.pass(w.sight([w.j(w.peek, 31)]));
@@ -320,14 +276,12 @@ test("a paused PC's plain jobs aren't fine because a test-box VM is on: the VM t
   assert.deepEqual(w.pool.able(PEEK), ['cara-desktop', 'citadel-test-vm']);
 });
 
-test("the ship scripts' room for a label: a pool scheme's machines that could take it, and those running no pool job; null when GitHub's runners count (#2305)", () => {
-  const w = poolWorld({ standing: new Set(['caraminden/peek-auras']) });
+test("the ship scripts' room for a label: a pool scheme's machines that could take it, and those running no pool job; null when no scheme has the repo (#2305)", () => {
+  const w = poolWorld();
   const linux = 'theory-of-crafting-ci-linux';
   assert.deepEqual(w.pool.room('CaraMinden/Theory-of-Crafting', linux), { able: 1, free: 1 }, 'any case, as GitHub has it');
   assert.deepEqual(w.pool.room(w.toc, `${linux}-check`), { able: 1, free: 1 }, 'the check and side labels are Linux jobs too');
-  assert.equal(w.pool.room(w.peek, 'peek-auras-ci'), null, "not on the pool: GitHub's count");
   assert.equal(w.pool.room('someone/else', linux), null, 'no scheme has the repo');
-  assert.equal(poolWorld({ pooled: new Set([TOC, PEEK]), standing: new Set(['caraminden/peek-auras']) }).pool.room(w.peek, 'peek-auras-ci'), null, 'standing runners still there take its jobs');
   w.pool.pass(w.sight([w.j(w.toc, 11)]));
   assert.equal(w.starts.length, 1);
   assert.deepEqual(w.pool.room(w.toc, linux), { able: 1, free: 0 }, 'a job starting there leaves it able but not free');
@@ -420,7 +374,6 @@ test("/api/ci/pool shows a person only the jobs of the schemes they can see, wit
   const lineJob = (id: number, scheme: number) => ({ repo: `r/${scheme}`, scheme, id, run: id, name: `job ${id}`, labels: [], ship: false, since: NOW, size: 4, place: id, step: 2, machine: null, why: 'room', pool: false, starting: false });
   const running = (scheme: number) => ({ repo: `r/${scheme}`, scheme, name: `tests ${scheme}`, size: 4, measured: { threads: 3.2, runs: 5 }, since: NOW, pool: true, starting: false });
   const view = { at: NOW, watching: false, line: [lineJob(1, PEEK), lineJob(2, MANDATE), lineJob(3, PEEK)], machines: [{ id: 1, name: 'cara-desktop', limit: 16, used: 8, free: 8, off: null, running: [running(PEEK), running(MANDATE)] }] };
-  const settings = new Map<string, unknown>([[poolKey(PEEK), true]]);
   const read = async (pool: { view(): typeof view } | undefined, who: 'cara' | 'josh' = 'cara') => {
     const res = {
       body: '',
@@ -433,7 +386,7 @@ test("/api/ci/pool shows a person only the jobs of the schemes they can see, wit
         this.body = b ?? '';
       },
     };
-    const app = { pool, store: { canSee: (_: unknown, scheme: number) => scheme === PEEK, listProjects: () => [{ id: PEEK }, { id: MANDATE }, { id: CITADEL }], getSetting: (k: string) => settings.get(k) ?? null, getMachine: (id: number) => ({ id, owner_id: 1 }) } };
+    const app = { pool, store: { canSee: (_: unknown, scheme: number) => scheme === PEEK, getMachine: (id: number) => ({ id, owner_id: 1 }) } };
     await ciPoolRoutes[0].handler({ res, app, session: { name: who === 'cara' ? 'Cara' : 'Josh', uid: who === 'cara' ? 1 : 2, admin: false } } as never);
     return JSON.parse(res.body);
   };
@@ -450,81 +403,12 @@ test("/api/ci/pool shows a person only the jobs of the schemes they can see, wit
       ["another scheme's job", 0, 4, null],
     ],
   );
-  assert.deepEqual(got.pooled, [PEEK]);
   assert.deepEqual((await read({ view: () => view }, 'josh')).machines, [], 'a machine shows only to whom its Machines page does: its owner, and admins');
   assert.equal(await read(undefined), null);
 });
 
-test('the switch: a scheme is on the pool only once a member turns it on, and off again takes the setting away (Build 11 P3)', async () => {
-  const store = new Store(':memory:');
-  const p = store.getProject(store.createProject('Theory of Crafting', null).id)!;
-  assert.equal(poolOn(store, p.id), false, 'every scheme starts on its standing runners');
-  const patch = async (body: unknown) => {
-    const req = Object.assign(Readable.from([Buffer.from(JSON.stringify(body))]), { headers: { 'content-type': 'application/json' } });
-    const res = {
-      status: 0,
-      body: '',
-      headersSent: false,
-      setHeader() {},
-      writeHead(s: number) {
-        this.status = s;
-        return this;
-      },
-      end(b?: string) {
-        this.body = b ?? '';
-      },
-    };
-    await ciPoolRoutes[1].handler({ req, res, app: { store }, project: p } as never);
-    return res;
-  };
-  await patch({ on: true });
-  assert.equal(poolOn(store, p.id), true);
-  await patch({ on: false });
-  assert.equal(poolOn(store, p.id), false);
-  assert.equal(store.getSetting(poolKey(p.id)), null);
-  await assert.rejects(patch({ on: 'yes' }), /on must be true/);
-});
-
-test('the switch parks the old runners only when it was off; keep ends the trial, and only on the pool (P6)', async () => {
-  const store = new Store(':memory:');
-  const p = store.getProject(store.createProject('Peek Auras', null).id)!;
-  const calls: string[] = [];
-  const park = {
-    begin: (id: number) => void calls.push(`begin ${id}`),
-    keep: (id: number) => (calls.push(`keep ${id}`), true),
-    state: () => null,
-    tick: async () => {},
-  };
-  const patch = async (body: unknown) => {
-    const req = Object.assign(Readable.from([Buffer.from(JSON.stringify(body))]), { headers: { 'content-type': 'application/json' } });
-    const res = {
-      status: 0,
-      body: '',
-      headersSent: false,
-      setHeader() {},
-      writeHead(s: number) {
-        this.status = s;
-        return this;
-      },
-      end(b?: string) {
-        this.body = b ?? '';
-      },
-    };
-    await ciPoolRoutes[1].handler({ req, res, app: { store, park }, project: p } as never);
-    return res;
-  };
-  await assert.rejects(patch({ on: true, keep: true }), /isn't on the runner pool/);
-  await patch({ on: true });
-  await patch({ on: true });
-  assert.deepEqual(calls, [`begin ${p.id}`], 'a switch already on parks nothing again');
-  await assert.rejects(patch({ on: true, keep: 'yes' }), /keep must be true/);
-  await patch({ on: true, keep: true });
-  assert.deepEqual(calls, [`begin ${p.id}`, `keep ${p.id}`]);
-  assert.equal(poolOn(store, p.id), true);
-});
-
 test("a pool scheme's desktop jobs start in the signed-in session, one at a time per machine, beside its plain jobs (P6)", () => {
-  const w = poolWorld({ pooled: new Set([PEEK]), limit: 16 });
+  const w = poolWorld({ limit: 16 });
   const desk = (id: number) => w.j(w.peek, id, { labels: ['self-hosted', 'peek-auras-desktop'] });
   const v = w.pool.pass(w.sight([desk(21), desk(22), w.j(w.peek, 23)]));
   assert.deepEqual(
@@ -546,7 +430,7 @@ test("a pool scheme's desktop jobs start in the signed-in session, one at a time
 test("a job's second runner gets a name of its own: the first one's cleanup takes its name off GitHub, which would stop the second mid-job (#2305)", () => {
   // 2026-11-28 23:14 PST: pool-m12-w1-j141233986962, started for Peek's "windows", took "capture" (any job its labels fit).
   // The one started for "windows" next had the same name, and the first one's cleanup took it off GitHub as it took the job.
-  const w = poolWorld({ pooled: new Set([PEEK]), limit: 16 });
+  const w = poolWorld({ limit: 16 });
   const desk = (id: number, o: Partial<SeenJob> = {}) => w.j(w.peek, id, { labels: ['self-hosted', 'peek-auras-desktop'], ...o });
   w.pool.pass(w.sight([desk(41), desk(42)]));
   assert.deepEqual(w.names, ['pool-m1-w1-j41'], 'the first start keeps the plain name');
@@ -570,7 +454,7 @@ test("a job's runner after a restart gets a name no runner from before the resta
   // 2026-11-28: pool-m12-w1-j141233986962 (23:07:46 PST) took "capture"; Citadel restarted at 23:11; the job's next runner
   // (23:13:43) was named pool-m12-w1-j141233986962 again, and the first one's cleanup kept finding that name on GitHub.
   const store = books();
-  let w = poolWorld({ pooled: new Set([PEEK]), limit: 16, store });
+  let w = poolWorld({ limit: 16, store });
   const desk = (id: number, o: Partial<SeenJob> = {}) => w.j(w.peek, id, { labels: ['self-hosted', 'peek-auras-desktop'], ...o });
   w.pool.pass(w.sight([desk(41), desk(42)]));
   w.answers[0]({ ok: true, output: '' });
@@ -579,7 +463,7 @@ test("a job's runner after a restart gets a name no runner from before the resta
   const before = w.names[0];
   assert.equal(before, 'pool-m1-w1-j41');
   // Citadel restarts: a new pool on the same books. Job 41 still waits.
-  w = poolWorld({ pooled: new Set([PEEK]), limit: 16, store, at: w.now() + POOL.pollMs });
+  w = poolWorld({ limit: 16, store, at: w.now() + POOL.pollMs });
   w.pool.pass(w.sight([desk(41)]));
   assert.deepEqual(
     w.starts.map((s) => s.job),
@@ -592,14 +476,14 @@ test("a job's runner after a restart gets a name no runner from before the resta
   w.answers[0]({ ok: true, output: '' });
   w.pool.onSlot({ runner: second!, event: 'took' });
   w.pool.onSlot({ runner: second!, event: 'ended' });
-  w = poolWorld({ pooled: new Set([PEEK]), limit: 16, store, at: w.now() + POOL.pollMs });
+  w = poolWorld({ limit: 16, store, at: w.now() + POOL.pollMs });
   w.pool.pass(w.sight([desk(41)]));
   assert.ok(![before, second].includes(w.names[0]), `a third name: ${w.names[0]}`);
 });
 
 test('a job started before its starts were kept gets a name past any count, on the first restart with #2364 (Codex review)', () => {
   const store = books();
-  let w = poolWorld({ pooled: new Set([PEEK]), limit: 16, store });
+  let w = poolWorld({ limit: 16, store });
   const desk = (id: number) => w.j(w.peek, id, { labels: ['self-hosted', 'peek-auras-desktop'] });
   w.pool.pass(w.sight([desk(41)]));
   w.answers[0]({ ok: true, output: '' });
@@ -607,7 +491,7 @@ test('a job started before its starts were kept gets a name past any count, on t
   w.pool.onSlot({ runner: 'pool-m1-w1-j41', event: 'ended' });
   // The books from a server before #2364: the job's row says it was placed, but no count was kept.
   store.tries = {};
-  w = poolWorld({ pooled: new Set([PEEK]), limit: 16, store, at: w.now() + POOL.pollMs });
+  w = poolWorld({ limit: 16, store, at: w.now() + POOL.pollMs });
   w.pool.pass(w.sight([desk(41)]));
   assert.deepEqual(w.names, [`pool-m1-w1-j41r${POOL.unkeptTries}`]);
   assert.match(w.names[0]!, POOL_NAME);
@@ -615,7 +499,7 @@ test('a job started before its starts were kept gets a name past any count, on t
 
 test("a job's kept names go once it has ended and its newest start is a day old, not before (#2364)", () => {
   const store = books();
-  const w = poolWorld({ pooled: new Set([PEEK]), limit: 16, store });
+  const w = poolWorld({ limit: 16, store });
   const desk = (id: number) => w.j(w.peek, id, { labels: ['self-hosted', 'peek-auras-desktop'] });
   w.pool.pass(w.sight([desk(41)]));
   assert.deepEqual(Object.keys(store.tries), [`${w.peek}#41`], 'kept as it starts');
@@ -629,7 +513,7 @@ test("a job's kept names go once it has ended and its newest start is a day old,
 });
 
 test("a pool scheme's run is held while one of its jobs waits in the pool for a machine that can take it, so heavy-ci keeps waiting (P6)", () => {
-  const w = poolWorld({ pooled: new Set([PEEK]), limit: 16 });
+  const w = poolWorld({ limit: 16 });
   w.pool.pass(w.sight([w.j(w.peek, 31, { labels: ['self-hosted', 'peek-auras-ci', 'citadel-heavy-suite'] })]));
   assert.equal(w.pool.holds(w.peek.toUpperCase(), 31), true, 'booked but not yet on its runner: still the pool’s');
   assert.equal(w.pool.holds(w.peek, 32), false, 'another run');
@@ -639,7 +523,7 @@ test("a pool scheme's run is held while one of its jobs waits in the pool for a 
 });
 
 test('#2385: a queued job whose labels name no runner is listed as stranded; one on the scheme label is not', () => {
-  const w = poolWorld({ pooled: new Set([PEEK]), limit: 16 });
+  const w = poolWorld({ limit: 16 });
   w.pool.pass(w.sight([w.j(w.peek, 41, { name: 'heavy', labels: ['self-hosted', 'peek-auras-heavy'] }), w.j(w.peek, 42, { labels: ['self-hosted', 'peek-auras-ci', 'citadel-heavy-suite'] })]));
   assert.deepEqual(w.pool.stranded(PEEK), [{ job: 'heavy', labels: ['self-hosted', 'peek-auras-heavy'] }]);
 });

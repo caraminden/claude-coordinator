@@ -317,7 +317,7 @@ test("a job GitHub made in a run it still lists as pending is in the pool's sigh
 });
 
 test("a pending run's job is held with GitHub's reason, logged, and in the books, and starts once its run does (#2364)", async () => {
-  const w = poolWorld({ pooled: new Set([PEEK]), limit: 16 });
+  const w = poolWorld({ limit: 16 });
   const plan = (o: Partial<SeenJob> = {}) => w.j(w.peek, 51, { name: 'plan', ...o });
   const v = w.pool.pass(w.sight([plan({ pending: true })]));
   assert.equal(w.starts.length, 0, 'no runner for a job GitHub hands out to none');
@@ -341,7 +341,7 @@ test("a pending run's job is held with GitHub's reason, logged, and in the books
 });
 
 test("a pending run's desktop job takes no room or screen from one that can run (#2364, Codex review)", () => {
-  const w = poolWorld({ pooled: new Set([PEEK]), limit: 8 });
+  const w = poolWorld({ limit: 8 });
   const desk = (id: number, o: Partial<SeenJob> = {}) => w.j(w.peek, id, { labels: ['self-hosted', 'peek-auras-desktop'], ...o });
   // The pending one is older, so it would be first in line.
   const v = w.pool.pass(w.sight([desk(51, { pending: true, created: NOW - 600_000, labels: ['self-hosted', 'peek-auras-desktop', 'citadel-heavy-suite'] }), desk(52)]));

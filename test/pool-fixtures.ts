@@ -87,8 +87,8 @@ export function books(rows: PoolRow[] = []) {
   };
 }
 
-// P3 (#2275): the pool starts one-job runners for a scheme switched to it; the rest it only watches.
-export function poolWorld(o: { pooled?: Set<number>; standing?: Set<string>; limit?: number; store?: ReturnType<typeof books>; at?: number; more?: PoolPc[] } = {}) {
+// P3 (#2275): the pool starts one-job runners for every scheme's jobs (no switch since P7, #2426).
+export function poolWorld(o: { limit?: number; store?: ReturnType<typeof books>; at?: number; more?: PoolPc[] } = {}) {
   const toc = 'caraminden/theory-of-crafting';
   const peek = 'caraminden/peek-auras';
   let now = o.at ?? NOW;
@@ -105,8 +105,6 @@ export function poolWorld(o: { pooled?: Set<number>; standing?: Set<string>; lim
     store,
     log: (l) => logs.push(l),
     now: () => now,
-    pooled: (id) => (o.pooled ?? new Set([TOC])).has(id),
-    standing: (r) => (o.standing?.has(r) ? ['on cara-desktop'] : []),
     start: (ask) => {
       starts.push({ repo: ask.repo, slot: ask.slot, labels: ask.labels, job: ask.job, machine: ask.machine, os: ask.os });
       names.push(poolName(ask.machine, ask.os, ask.slot, ask.job, ask.again));

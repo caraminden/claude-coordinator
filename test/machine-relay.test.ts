@@ -561,3 +561,46 @@ test("gpuFound (One kind of machine H2): a workspace's run-gpu task counts as a 
   relay.setInfo(box, { v: 2, workspaces: [{ name: 'w', tasks: [{ name: 'run-gpu', run: ['gpu.ps1'] }] }] });
   assert.equal(relay.gpuFound(box), true);
 });
+
+test('a row whose runner agent is from before self-update offers its update line, for that OS only', () => {
+  const store = new Store(':memory:');
+  const relay = new MachineRelay(store, () => {});
+  relay.agentUrl = 'http://perigee:8574';
+  const josh = store.createUser({ name: 'Josh', login: 'josh' });
+  const pc = store.createMachine('desk', 'x', 'Josh', josh.id);
+  const stream = () => {
+    const r = new EventEmitter() as EventEmitter & ServerResponse;
+    Object.assign(r, { writeHead() {}, write: () => true, end: () => r.emit('close') });
+    return r;
+  };
+  const win = stream();
+  const wsl = stream();
+  relay.connectAgent(pc, win, { host: 'DESK', command: 'citadel runner agent', runners: true, os: 'windows', selfUpdate: true });
+  relay.connectAgent(pc, wsl, { host: 'DESK', command: 'citadel runner agent', runners: true, os: 'linux' });
+  try {
+    assert.deepEqual(relay.view(store.getMachine(pc.id)!).runner_update, { os: ['linux'], url: 'http://perigee:8574' });
+  } finally {
+    win.end();
+    wsl.end();
+  }
+});
+
+test('a runner agent hears whether a scheme uses its machine for CI, as it connects and at each look', () => {
+  const store = new Store(':memory:');
+  const relay = new MachineRelay(store, () => {});
+  const pc = store.createMachine('desk', 'x', 'Josh', store.createUser({ name: 'Josh', login: 'josh' }).id);
+  const sent: string[] = [];
+  const r = new EventEmitter() as EventEmitter & ServerResponse;
+  Object.assign(r, { writeHead() {}, write: (d: string) => (sent.push(d), true), end: () => r.emit('close') });
+  try {
+    relay.connectAgent(pc, r, { host: 'DESK', command: 'citadel runner agent', runners: true, os: 'windows' });
+    const pools = () => sent.filter((d) => d.includes('"pool"')).map((d) => JSON.parse(d.slice(6)).pool);
+    assert.deepEqual(pools(), [false], 'none until Citadel looks');
+    relay.sendPool((id) => id === pc.id);
+    assert.deepEqual(pools(), [false, true]);
+    relay.sendPool(() => false);
+    assert.deepEqual(pools(), [false, true, false]);
+  } finally {
+    r.end();
+  }
+});

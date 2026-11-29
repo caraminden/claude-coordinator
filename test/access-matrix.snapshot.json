@@ -189,16 +189,6 @@
   "m1": "403 A minion may only update itself",
   "m2": "403 A minion may only update itself"
  },
- "POST /api/ci-hold": {
-  "anon": "401 Send the job's GitHub run token as Authorization: Bearer",
-  "person": "401 Send the job's GitHub run token as Authorization: Bearer",
-  "member": "401 Send the job's GitHub run token as Authorization: Bearer",
-  "outsider": "401 Send the job's GitHub run token as Authorization: Bearer",
-  "tmA": "401 Not a GitHub run token for this store (not a JWT). The job needs `permissions: id-token: write` and a token asked for with audience citadel-ci-store",
-  "tmB": "401 Not a GitHub run token for this store (not a JWT). The job needs `permissions: id-token: write` and a token asked for with audience citadel-ci-store",
-  "m1": "401 Not a GitHub run token for this store (not a JWT). The job needs `permissions: id-token: write` and a token asked for with audience citadel-ci-store",
-  "m2": "401 Not a GitHub run token for this store (not a JWT). The job needs `permissions: id-token: write` and a token asked for with audience citadel-ci-store"
- },
  "POST /api/ci-numbers": {
   "anon": "401 Send the job's GitHub run token as Authorization: Bearer",
   "person": "401 Send the job's GitHub run token as Authorization: Bearer",
@@ -838,16 +828,6 @@
   "tmB": "200",
   "m1": "200",
   "m2": "200"
- },
- "POST /api/heavy/done": {
-  "anon": "401 Send the job's GitHub run token as Authorization: Bearer",
-  "person": "401 Send the job's GitHub run token as Authorization: Bearer",
-  "member": "401 Send the job's GitHub run token as Authorization: Bearer",
-  "outsider": "401 Send the job's GitHub run token as Authorization: Bearer",
-  "tmA": "401 Not a GitHub run token for this store (not a JWT). The job needs `permissions: id-token: write` and a token asked for with audience citadel-ci-store",
-  "tmB": "401 Not a GitHub run token for this store (not a JWT). The job needs `permissions: id-token: write` and a token asked for with audience citadel-ci-store",
-  "m1": "401 Not a GitHub run token for this store (not a JWT). The job needs `permissions: id-token: write` and a token asked for with audience citadel-ci-store",
-  "m2": "401 Not a GitHub run token for this store (not a JWT). The job needs `permissions: id-token: write` and a token asked for with audience citadel-ci-store"
  },
  "GET /api/heavy/held": {
   "anon": "400 Send ?repo=owner/name&run=<run id>",
@@ -2193,16 +2173,6 @@
   "m1": "200",
   "m2": "200"
  },
- "PATCH /api/projects/:p/ci-pool": {
-  "anon": "401 Not logged in",
-  "person": "400 on must be true (the runner pool) or false (standing runners)",
-  "member": "400 on must be true (the runner pool) or false (standing runners)",
-  "outsider": "404 No such scheme",
-  "tmA": "400 on must be true (the runner pool) or false (standing runners)",
-  "tmB": "403 Outside this Taskmaster's scheme",
-  "m1": "403 A minion may only update itself",
-  "m2": "403 A minion may only update itself"
- },
  "GET /api/projects/:p/ci-runners": {
   "anon": "401 Not logged in",
   "person": "200",
@@ -2215,13 +2185,13 @@
  },
  "POST /api/projects/:p/ci-runners": {
   "anon": "401 Not logged in",
-  "person": "400 op must be add, list, logs or remove",
-  "member": "400 op must be add, list, logs or remove",
+  "person": "400 op must be list or logs",
+  "member": "400 op must be list or logs",
   "outsider": "404 No such scheme",
-  "tmA": "400 op must be add, list, logs or remove",
+  "tmA": "400 op must be list or logs",
   "tmB": "403 Outside this Taskmaster's scheme",
-  "m1": "400 op must be add, list, logs or remove",
-  "m2": "400 op must be add, list, logs or remove"
+  "m1": "400 op must be list or logs",
+  "m2": "400 op must be list or logs"
  },
  "POST /api/projects/:p/ci/investigate": {
   "anon": "401 Not logged in",

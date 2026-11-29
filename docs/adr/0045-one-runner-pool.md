@@ -51,7 +51,9 @@ Each was a rule around standing runners; each is deleted with its code, settings
 ## ADR 0044
 
 ADR 0044's desktop half (the CI hold cancelling optional Citadel runs on the desktop while ships wait, and re-running
-them later) is replaced: a job on a machine waits in the pool's line instead of being cancelled. HOLD_LINE
+them later) is to be replaced: a job on a machine waits in the pool's line instead of being cancelled. Its code
+(`src/ci-hold.ts`) stays as it is until a person picks, on #2426's card, whether the whole hold goes or waits; the
+spec keeps its half for GitHub's own runners either way, and the hold doesn't split cleanly in two.
 
 ## Left alone
 

@@ -187,15 +187,9 @@ test('queued jobs for self-hosted runners are counted per repo, and shared among
     },
   });
   const counts: Map<string, number>[] = [];
-  const labels: Map<string, Set<string>>[] = [];
-  const w = new ShipWatch({ repos: () => [repo], as: () => ({}), onShips: () => {}, get: gh.get, log: () => {}, queued: (m, l) => void (counts.push(m), labels.push(l)) });
+  const w = new ShipWatch({ repos: () => [repo], as: () => ({}), onShips: () => {}, get: gh.get, log: () => {}, queued: (m) => void counts.push(m) });
   await w.tick(0);
   assert.deepEqual([...counts[0]], [[repo, 2]]);
-  // #2064: the labels a queued self-hosted job asks for, so a label no runner has gets one; a hosted job's aren't.
-  assert.deepEqual(
-    [...labels[0]].map(([r, l]) => [r, [...l]]),
-    [[repo, ['citadel']]],
-  );
   const pcs = new Map([
     ['desk', new Set([`${repo}/desk`])],
     ['laptop', new Set([`${repo}/laptop`, 'caraminden/peek-auras/laptop'])],
@@ -208,7 +202,7 @@ test('queued jobs for self-hosted runners are counted per repo, and shared among
   assert.equal(queuedOn('desk', new Map([[repo, 3]]), pcs), 2, 'rounded up: an odd one shrinks both');
 });
 
-test('a queued heavy job (#2120) is neither waiting CI nor a label to make runners for', async () => {
+test('a queued heavy job (#2120) is not waiting CI', async () => {
   const repo = 'caraminden/peek';
   const gh = github({
     [runs(repo)]: { workflow_runs: [] },
@@ -220,12 +214,10 @@ test('a queued heavy job (#2120) is neither waiting CI nor a label to make runne
       ],
     },
   });
-  const got: [Map<string, number>, Map<string, Set<string>>][] = [];
-  const w = new ShipWatch({ repos: () => [repo], as: () => ({}), onShips: () => {}, get: gh.get, log: () => {}, queued: (m, l) => void got.push([m, l]) });
+  const got: Map<string, number>[] = [];
+  const w = new ShipWatch({ repos: () => [repo], as: () => ({}), onShips: () => {}, get: gh.get, log: () => {}, queued: (m) => void got.push(m) });
   await w.tick(0);
-  const [counts, labels] = got[0];
-  assert.deepEqual([...counts], [[repo, 1]]);
-  assert.deepEqual([...labels.get(repo)!], ['peek-ci-linux']);
+  assert.deepEqual([...got[0]], [[repo, 1]]);
 });
 
 test("a pool scheme's heavy job goes to the pool, sized by its kind (P6)", async () => {

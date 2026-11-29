@@ -96,8 +96,8 @@ export interface ShipWatchDeps {
   onShips: (ships: Ship[]) => void;
   /** owner/name, lowercase, of the repo whose ships go first (Citadel's own); null when unknown. */
   first?: () => string | null;
-  /** Each repo's CI jobs queued for self-hosted runners (Build 7 M6: waiting CI shrinks the workers), and the labels those jobs ask for (#2064: a label no runner has gets one); left out, they aren't read. */
-  queued?: (byRepo: Map<string, number>, labels: Map<string, Set<string>>, jobs?: Map<string, string[][]>) => void;
+  /** Each repo's CI jobs queued for self-hosted runners (Build 7 M6: waiting CI shrinks the workers); left out, they aren't read. */
+  queued?: (byRepo: Map<string, number>) => void;
   /** Every queued and running self-hosted job, for the runner pool (Build 11 P1); read only with `queued`. */
   pool?: (sight: PoolSight) => void;
   /** The runs the pool's books hold open jobs in, followed from the first look after a restart (#2386). */
@@ -158,17 +158,12 @@ export class ShipWatch {
       }
       if (this.deps.queued) {
         const queued = new Map<string, number>();
-        const labels = new Map<string, Set<string>>();
-        const jobs = new Map<string, string[][]>();
         const sight: PoolSight = { jobs: [], runs: new Set(), known: new Set(), repos: new Set() };
         for (const repo of repos) {
           const as = this.deps.as(repo);
           if (as === null) continue;
           try {
-            const w = await this.waiting(repo, as, used, sight);
-            queued.set(repo, w.n);
-            if (w.labels.size) labels.set(repo, w.labels);
-            if (w.jobs.length) jobs.set(repo, w.jobs);
+            queued.set(repo, await this.waiting(repo, as, used, sight));
             if (this.deps.pool) {
               await this.running(repo, as, used, sight, now);
               await this.pending(repo, as, used, sight);
@@ -181,7 +176,7 @@ export class ShipWatch {
             this.say(`Ship watch: ${repo}'s queued jobs: ${thrown(err).message ?? err}`);
           }
         }
-        this.deps.queued(queued, labels, jobs);
+        this.deps.queued(queued);
         this.deps.pool?.(sight);
       }
       for (const path of this.runRead.keys()) if (!used.has(path)) this.runRead.delete(path);
@@ -198,7 +193,7 @@ export class ShipWatch {
       // An empty list now, so no PC keeps making room for a ship that may have ended.
       this.last.clear();
       this.deps.onShips([]);
-      this.deps.queued?.(new Map(), new Map());
+      this.deps.queued?.(new Map());
       this.say('Ship watch: GitHub says to slow down; looking again in 5 minutes.');
       return null;
     } finally {
@@ -224,11 +219,9 @@ export class ShipWatch {
 
   /** Jobs waiting for a self-hosted runner in the repo's queued runs. shortcut: a queued job inside a run already going isn't counted; read in_progress runs' jobs too if workers grow over waiting CI. */
   // Heavy jobs (#2120) aren't counted as waiting CI: the pool places them by their size.
-  private async waiting(repo: string, as: GithubEnv, used: Set<string>, sight: PoolSight): Promise<{ n: number; labels: Set<string>; jobs: string[][] }> {
+  private async waiting(repo: string, as: GithubEnv, used: Set<string>, sight: PoolSight): Promise<number> {
     const runs = ((await this.read(`repos/${repo}/actions/runs?status=queued&per_page=20`, as, used)) as GhRunsBody | null)?.workflow_runs ?? [];
     let n = 0;
-    const labels = new Set<string>();
-    const jobLabels: string[][] = [];
     const pooled = !!this.deps.pool;
     if (pooled) for (const r of runs) if (Number.isInteger(r?.id)) sight.runs.add(`${repo}#${r.id}`);
     // The pool reads every listed run's jobs, the oldest first in its line (a 304 costs nothing); the counts keep the newest QUEUED_RUNS.
@@ -249,16 +242,10 @@ export class ShipWatch {
         const seen = pooled ? seenJob(repo, r, j) : null;
         if (seen) sight.jobs.push(seen);
         if (k >= QUEUED_RUNS) continue;
-        const kind = heavyKind(asks);
-        // Its other labels still ask for runners (#2064).
-        for (const l of asks) if (l !== 'self-hosted' && l.toLowerCase() !== kind?.label) labels.add(l.toLowerCase());
-        if (kind) continue;
-        n++;
-        // What this job asks of a runner, by label, so a runner that has them can be woken for it.
-        jobLabels.push(asks.map((l) => l.toLowerCase()).filter((l) => l !== 'self-hosted'));
+        if (!heavyKind(asks)) n++;
       }
     }
-    return { n, labels, jobs: jobLabels };
+    return n;
   }
 
   /**

@@ -22,8 +22,6 @@ import type { PoolLook, PoolRow, PoolTries } from './db/runner-pool.ts';
 import { type FallbackLook, links, machineReasons, noMachine } from './runner-fallback.ts';
 import { poolName, slotPrefix, MAX_SLOTS, type SlotReport } from './runner-slots.ts';
 
-/** The per-scheme switch, kept in src/ci-runner.ts (out of an import loop); its callers import it from here too. */
-
 /** The pool's numbers, in one place: starting values (#2264), changed only here. */
 export const POOL = {
   /** How often ShipWatch looks at every repo's runs (src/ci-ships.ts SHIP_POLL_MS). */
@@ -763,7 +761,6 @@ export class RunnerPool {
     const waiting: PoolJob[] = [];
     const pending: PoolJob[] = [];
     const listed = new Set<string>();
-    /** A pool scheme's job that won't start for a reason of its own (the reason shown instead of a place). */
     const queued = new Map<number, Needs[]>();
     const schemes = new Map(sight.jobs.map((j) => [j.repo, this.d.scheme(j.repo)]));
     for (const j of sight.jobs) if (schemes.get(j.repo) && j.status !== 'completed') listed.add(`${j.repo}#${j.id}`);

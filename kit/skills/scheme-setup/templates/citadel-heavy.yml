@@ -12,16 +12,14 @@
 # we just ship less").
 #
 # To adopt it:
-#   1. Runners: the scheme's own, which a computer lending it CI registers by itself once a workflow asks for the
-#      label. Swap <runner-label> below for theirs (<scheme-slug>-ci-linux, or <scheme-slug>-ci on Windows). Only one
-#      heavy job per repo runs at a time; a second runner, so one always stays free for ship tests, is the odd case
-#      `ci_runners` add (count 2) is for.
+#   1. Runners: the runner pool starts a one-job runner for it on a computer lending the scheme CI. Swap <runner-label>
+#      below for the scheme's (<scheme-slug>-ci-linux, or <scheme-slug>-ci on Windows).
 #   2. Toolchain: add the setup steps the scheme's own CI uses (setup-node, a Rust toolchain, setup-uv, mise-action...)
 #      where it says so below. Jobs that need perigee itself (data only it has, its Android emulator) stay there
 #      with `citadel-heavy --here`, and jobs that run Claude never come here, so leave those out.
 #   3. Ship it: GitHub starts a dispatch only from the default branch's copy.
-# GitHub's own runners only by the input route=github, which Citadel's runner pool sends when no machine could take the
-# job (src/runner-fallback.ts). Keep the name, run-name, inputs and markers: heavy-ci.ts finds the run and the output by them.
+# A heavy job waits for a machine with room: Citadel's runner pool never sends one to GitHub's runners. Keep the name,
+# run-name, inputs and markers: heavy-ci.ts finds the run and the output by them.
 name: citadel-heavy
 run-name: heavy ${{ inputs.id }}
 
@@ -41,10 +39,6 @@ on:
         description: the time limit; Citadel sends a longer one for long jobs (citadel-heavy --long, #1363)
         required: false
         default: '60'
-      route:
-        description: "github: run on GitHub's runners (Citadel's runner pool sets it when no machine can take the job)"
-        required: false
-        default: ''
 
 permissions:
   contents: read
@@ -53,7 +47,7 @@ jobs:
   heavy:
     # citadel-heavy-suite (Citadel #2120): its size. The runner pool starts a one-job runner for it on a PC lending the
     # scheme CI once that PC has room for a full suite, in its owner's order.
-    runs-on: ${{ inputs.route == 'github' && 'ubuntu-latest' || fromJSON('["self-hosted", "<runner-label>", "citadel-heavy-suite"]') }}
+    runs-on: [self-hosted, <runner-label>, citadel-heavy-suite]
     timeout-minutes: ${{ fromJSON(inputs.minutes || '60') }}
     steps:
       - uses: actions/checkout@v4

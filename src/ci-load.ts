@@ -71,8 +71,6 @@ export interface Sample {
   /** With Hyper-V on: the PC's true CPU %, and each guest's virtual processors' percentages added up. */
   hv: { total: number; vms: Record<string, number> } | null;
   runners: RunnerUse[];
-  /** Build 7 M6b: the repo of each runner its agent may keep up, asleep ones included (one a runner); absent from older agents. */
-  wakeable?: string[];
   /** When the PC came back from a restart with no clean shutdown, as ms. */
   restarts: number[];
   /** Windows: whether its agent found MSVC there (#2390); absent from older agents, or when it couldn't tell. */
@@ -87,12 +85,6 @@ const maybe = (v: unknown, what: string, max: number, min = 0) => (v === null ||
 const text = (v: unknown, max: number) => (typeof v === 'string' ? v.replace(/[\x00-\x1f\x7f]/g, '').slice(0, max) : '');
 
 /** An agent's sample, field by field: anything that isn't a number in range is refused. The time is the server's: a PC's clock can be off. */
-/** An agent's wakeable runners' repos (M6b): a list of at most 64 repo names, lowercased. */
-function wakeable(v: unknown): string[] {
-  if (!Array.isArray(v) || v.length > 64 || !v.every((r) => typeof r === 'string' && r && r.length <= 200)) throw new HttpError(400, 'wakeable must be a list of at most 64 repo names');
-  return v.map((r: string) => text(r, 200).toLowerCase());
-}
-
 export function cleanSample(raw: unknown, now: number): Sample {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new HttpError(400, 'A sample is an object');
   const body = raw as Record<string, unknown>;
@@ -128,7 +120,6 @@ export function cleanSample(raw: unknown, now: number): Sample {
     hv,
     runners: body.runners.map((r: Record<string, unknown>) => ({ name: text(r?.name, 100), repo: text(r?.repo, 200).toLowerCase(), dir: text(r?.dir, 300), cpu: num(r?.cpu, "a runner's cpu", 100), mem: num(r?.mem, "a runner's mem", 1e15) })),
     restarts,
-    ...(body.wakeable === undefined ? {} : { wakeable: wakeable(body.wakeable) }),
     ...(body.os === 'windows' && typeof body.msvc === 'boolean' ? { msvc: body.msvc } : {}),
   };
 }
@@ -520,24 +511,6 @@ export class CiLoad {
     this.pcSeen!.set(machineId, list);
   }
 
-  /** The repos (owner/name, lowercase) one machine's runner agent for `os` lists runners for, by its newest sample in the last 10 minutes (#2064). */
-  reposOn(machineId: number, os: 'windows' | 'linux', now = Date.now()): Set<string> {
-    const s = this.latest.get(`${machineId}:${os}`);
-    return new Set(s && now - s.at < 10 * MIN ? s.runners.map((r) => r.repo.toLowerCase()).filter(Boolean) : []);
-  }
-
-  /**
-   * The repos one machine's agent for `os` has standing runners for by its newest sample in the last 10 minutes: running
-   * ones, and those it keeps asleep (`wakeable`), less the runner pool's one-job runners (`pool-…` in a citadel-pool slot,
-   * Build 11 P3), which come and go with their jobs.
-   */
-  standingOn(machineId: number, os: 'windows' | 'linux', now = Date.now()): Set<string> {
-    const s = this.latest.get(`${machineId}:${os}`);
-    if (!s || now - s.at >= 10 * MIN) return new Set();
-    const slot = (r: RunnerUse) => /^pool-/i.test(r.name) || /[\\/]citadel-pool[\\/]/i.test(r.dir);
-    return new Set([...s.runners.filter((r) => !slot(r)).map((r) => r.repo), ...(s.wakeable ?? [])].map((r) => r.toLowerCase()).filter(Boolean));
-  }
-
   /** Each PC connected or heard from in the last 10 minutes, with the runners its agents' newest samples list (#1934). */
   runnersByPc(now = Date.now()): Pcs {
     const pcs: Pcs = new Map(this.deps.hosts().map((h) => [h.toLowerCase(), new Set()]));
@@ -549,17 +522,6 @@ export class CiLoad {
       for (const r of s.runners) if (r.repo) runners.add(`${r.repo}/${r.name.toLowerCase()}`);
     }
     return pcs;
-  }
-
-  /** The repos (owner/name, lowercase) a machine's runner agent for `os` has runners up for, by its newest sample (Build 7 M6b). */
-  reposOf(machineId: number, os: 'windows' | 'linux'): string[] {
-    const s = this.latest.get(`${machineId}:${os}`);
-    return [...new Set([...(s?.runners ?? []).map((r) => r.repo), ...(s?.wakeable ?? [])].filter(Boolean))];
-  }
-
-  /** How many runners that agent may keep up (M6b), asleep ones included; null when its agent doesn't say. */
-  wakeableOf(machineId: number, os: 'windows' | 'linux'): number | null {
-    return this.latest.get(`${machineId}:${os}`)?.wakeable?.length ?? null;
   }
 
   /** A deleted machine's samples go with it (its rows cascade). */

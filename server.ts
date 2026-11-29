@@ -115,7 +115,6 @@ import { ghSend } from './src/gh-api.ts';
 import { BuildPlacer, type BuildPc, buildRoom, buildsReady } from './src/heavy-builds.ts';
 import { heavyNow } from './src/heavy-now.ts';
 import { appOwners } from './src/host-load.ts';
-import type { GhJob } from './src/gh-bodies.ts';
 import { handOver, standby } from './src/handover.ts';
 import { guardPipes, keepServing, safely } from './src/safely.ts';
 import { acceptsGzip, connection, framedWithApps, front, HttpError, isSecure, json, ownPath, ownWrites, readJson, requestUrl, router, SECURITY_HEADERS, send, writes, type App } from './src/http.ts';
@@ -2381,33 +2380,13 @@ const asScheme = (repo: string) => {
   const p = schemeOf(repo);
   return p ? githubOf(p.repo_dir!) : null;
 };
-// Heavy CI jobs Citadel places on a PC with room (Build 7 M6c, #2120, src/heavy-place.ts): ShipWatch's look hands it the
-// queued ones; it asks the balancer on the PCs lending the scheme CI, and labels a runner on the one that has room.
-const heavyScheme = (repo: string) => {
-  const p = schemeOf(repo);
-  if (!p) throw new HttpError(404, `No scheme has the repo ${repo}`);
-  return p;
-};
+// Windows test runs' room on a PC, and whether a PC lending a repo CI has a suite's room (src/heavy-place.ts, #2120).
 const heavyPlacer = new HeavyPlacer({
   balancer,
   machines: (repo) => {
     const p = schemeOf(repo);
     const ids = new Set([...machines.runnerMachines('windows'), ...machines.runnerMachines('linux')].map((m) => m.id));
-    return p
-      ? store
-          .listMachines()
-          .filter((m) => ids.has(m.id) && balancer.current(m.id) && lendsCi(store, m, p))
-          .map((m) => ({ id: m.id, name: m.name, priority: m.priority ?? null, hosts: (['windows', 'linux'] as const).flatMap((os) => machines.runnerHost(m.id, os) ?? []) }))
-      : [];
-  },
-  runners: (repo) => runnerTokens.listed(heavyScheme(repo)),
-  addLabel: (repo, id, label) => runnerTokens.addLabel(heavyScheme(repo), id, label),
-  dropLabel: (repo, id, label) => runnerTokens.dropLabel(heavyScheme(repo), id, label),
-  job: async (repo, id) => {
-    const as = asScheme(repo);
-    const r = as ? await ghGet(`repos/${repo}/actions/jobs/${id}`, null, as).catch(() => null) : null;
-    const j = r?.status === 200 ? (r.body as GhJob | null) : null;
-    return j && typeof j.status === 'string' ? { status: j.status, runner: j.runner_name ?? null } : null;
+    return p ? store.listMachines().filter((m) => ids.has(m.id) && balancer.current(m.id) && lendsCi(store, m, p)) : [];
   },
   now: Date.now,
   log: (line) => console.log(line),
@@ -2675,11 +2654,6 @@ const shipWatch = new ShipWatch({
   as: asScheme,
   send: (ships) => machines.sendShips((host) => shipsOn(host, ships, ciLoad.runnersByPc())),
   first: () => liveSlug,
-  heavy: (jobs, read) => {
-    ciHeavy = new Map();
-    for (const j of jobs) ciHeavy.set(j.repo, (ciHeavy.get(j.repo) ?? 0) + 1);
-    void heavyPlacer.pass(jobs, read);
-  },
   pooled: (repo) => {
     const p = schemeOf(repo);
     return !!p && poolOn(store, p.id);

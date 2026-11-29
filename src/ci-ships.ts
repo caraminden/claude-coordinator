@@ -9,7 +9,7 @@ import type { GithubEnv } from './scheme-repo.ts';
 import { every, type Job } from './every.ts';
 import { thrown } from './thrown.ts';
 import type { GhJob, GhJobsBody, GhRun, GhRunsBody } from './gh-bodies.ts';
-import { heavyKind, type QueuedHeavy } from './heavy-place.ts';
+import { heavyKind } from './heavy-place.ts';
 import { POOL } from './runner-pool.ts';
 
 export const SHIP_POLL_MS = POOL.pollMs;
@@ -99,8 +99,6 @@ export interface ShipWatchDeps {
   first?: () => string | null;
   /** Each repo's CI jobs queued for self-hosted runners (Build 7 M6: waiting CI shrinks the workers), and the labels those jobs ask for (#2064: a label no runner has gets one); left out, they aren't read. */
   queued?: (byRepo: Map<string, number>, labels: Map<string, Set<string>>, jobs?: Map<string, string[][]>) => void;
-  /** The queued jobs asking for a heavy label (src/heavy-place.ts, #2120), and the repos whose queued runs were read; read only with `queued`. */
-  heavy?: (jobs: QueuedHeavy[], read: Set<string>) => void;
   /** Every queued and running self-hosted job, for the runner pool (Build 11 P1); read only with `queued`. */
   pool?: (sight: PoolSight) => void;
   /** Whether the repo's scheme is switched to the pool; left out, every repo is. Only those get the pool's extra job reads and a place in its sight, so with none pooled GitHub is asked what it was before the pool. */
@@ -165,7 +163,6 @@ export class ShipWatch {
         const queued = new Map<string, number>();
         const labels = new Map<string, Set<string>>();
         const jobs = new Map<string, string[][]>();
-        const heavy: QueuedHeavy[] = [];
         const sight: PoolSight = { jobs: [], runs: new Set(), known: new Set(), repos: new Set() };
         for (const repo of repos) {
           const as = this.deps.as(repo);
@@ -175,7 +172,6 @@ export class ShipWatch {
             queued.set(repo, w.n);
             if (w.labels.size) labels.set(repo, w.labels);
             if (w.jobs.length) jobs.set(repo, w.jobs);
-            heavy.push(...w.heavy);
             if (this.poolsRepo(repo)) {
               await this.running(repo, as, used, sight, now);
               await this.pending(repo, as, used, sight);
@@ -189,7 +185,6 @@ export class ShipWatch {
           }
         }
         this.deps.queued(queued, labels, jobs);
-        this.deps.heavy?.(heavy, new Set(queued.keys()));
         this.deps.pool?.(sight);
       }
       for (const path of this.runRead.keys()) if (!used.has(path)) this.runRead.delete(path);
@@ -231,13 +226,12 @@ export class ShipWatch {
   }
 
   /** Jobs waiting for a self-hosted runner in the repo's queued runs. shortcut: a queued job inside a run already going isn't counted; read in_progress runs' jobs too if workers grow over waiting CI. */
-  // Heavy jobs (src/heavy-place.ts, #2120) come back on their own: they wait for Citadel to place them, so they count as heavy, not as waiting CI.
-  private async waiting(repo: string, as: GithubEnv, used: Set<string>, sight: PoolSight): Promise<{ n: number; labels: Set<string>; jobs: string[][]; heavy: QueuedHeavy[] }> {
+  // Heavy jobs (#2120) aren't counted as waiting CI: the pool places them by their size.
+  private async waiting(repo: string, as: GithubEnv, used: Set<string>, sight: PoolSight): Promise<{ n: number; labels: Set<string>; jobs: string[][] }> {
     const runs = ((await this.read(`repos/${repo}/actions/runs?status=queued&per_page=20`, as, used)) as GhRunsBody | null)?.workflow_runs ?? [];
     let n = 0;
     const labels = new Set<string>();
     const jobLabels: string[][] = [];
-    const heavy: QueuedHeavy[] = [];
     const pooled = this.poolsRepo(repo);
     if (pooled) for (const r of runs) if (Number.isInteger(r?.id)) sight.runs.add(`${repo}#${r.id}`);
     // The pool reads every listed run's jobs, the oldest first in its line (a 304 costs nothing); the counts keep the newest QUEUED_RUNS.
@@ -259,19 +253,15 @@ export class ShipWatch {
         if (seen) sight.jobs.push(seen);
         if (k >= QUEUED_RUNS) continue;
         const kind = heavyKind(asks);
-        // Its other labels still ask for runners (#2064); the heavy one is Citadel's to hand out.
+        // Its other labels still ask for runners (#2064).
         for (const l of asks) if (l !== 'self-hosted' && l.toLowerCase() !== kind?.label) labels.add(l.toLowerCase());
-        if (kind) {
-          // A pool scheme's heavy job is the pool's to place by its size (P6, #2305): the label handout never sees it.
-          if (!pooled && Number.isSafeInteger(j.id)) heavy.push({ repo, id: Number(j.id), run: Number(r.id), name: String(j.name ?? ''), labels: asks });
-          continue;
-        }
+        if (kind) continue;
         n++;
         // What this job asks of a runner, by label, so a runner that has them can be woken for it.
         jobLabels.push(asks.map((l) => l.toLowerCase()).filter((l) => l !== 'self-hosted'));
       }
     }
-    return { n, labels, jobs: jobLabels, heavy };
+    return { n, labels, jobs: jobLabels };
   }
 
   /**

@@ -438,8 +438,8 @@ export interface App {
   ciTests?: (repo: string, runId: number, c: TestCounts) => void;
   /** Optional work kept off the CI desktop while ships go first (src/ci-hold.ts, #1902); absent in tests that don't need it. */
   ciHold?: Pick<CiHold, 'ask' | 'state'>;
-  /** Heavy jobs off the server waiting for room on a PC (src/heavy-place.ts, #2120); absent in tests that don't need it. */
-  heavy?: Pick<HeavyPlacer, 'doneRun' | 'agentAsk' | 'agentDone' | 'holds' | 'room'>;
+  /** Windows test runs' room on a PC, and a suite's room for citadel-cloud (src/heavy-place.ts, #2120); absent in tests that don't need it. */
+  heavy?: Pick<HeavyPlacer, 'agentAsk' | 'agentDone' | 'room'>;
   /** The runner pool's line (src/runner-pool.ts, Build 11 P1: watching only); absent in tests that don't need it. */
   pool?: Pick<RunnerPool, 'view' | 'holds' | 'room'>;
   /** What each lent PC adds, for its card (friends' PCs F6, src/pc-meter.ts); absent in a test that builds none. */

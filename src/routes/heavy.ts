@@ -1,24 +1,11 @@
-// Heavy jobs off the server tell Citadel about their room (Build 7 M6c, #2120, src/heavy-place.ts):
-//  - a heavy CI job's last step (the "tell Citadel its room is free" step in the workflows), with its own GitHub run token (Josh's pick, "GitHub's run token"):
-//    its room on the PC is free at once, rather than at Citadel's next look at GitHub;
-//  - a PC's agent, with the PC's token, before and while it runs a Windows test run (public/machine-agent.mjs).
+// Heavy jobs off the server and their room (Build 7 M6c, #2120, src/heavy-place.ts): a PC's agent, with the PC's token,
+// asks before and while it runs a Windows test run (public/machine-agent.mjs); tools/heavy-ci.ts asks whether the pool
+// holds a heavy job for room.
 import { HttpError, json, readJson, type Route } from '../http.ts';
 
-const RUNNER = /^[\w.-]{1,100}$/;
 const KEY = /^[\w-]{1,40}$/;
 
 export const heavyRoutes: Route[] = [
-  {
-    method: 'POST',
-    path: '/api/heavy/done',
-    who: 'machine',
-    async handler({ req, res, app }) {
-      const { claims } = await app.ciStore.caller(req);
-      const body = (await readJson(req, 2_000)) ?? {};
-      if (typeof body.runner !== 'string' || !RUNNER.test(body.runner)) throw new HttpError(400, "Send {runner}: the job's RUNNER_NAME");
-      return json(res, 200, { freed: (await app.heavy?.doneRun(claims.repository, claims.runId, body.runner)) ?? false });
-    },
-  },
   {
     method: 'POST',
     path: '/api/machines/heavy',
@@ -40,7 +27,7 @@ export const heavyRoutes: Route[] = [
     },
   },
   // tools/heavy-ci.ts, from a turn or its job (which has no Citadel token): a heavy job Citadel holds for room keeps waiting,
-  // rather than going back to perigee after CITADEL_HEAVY_CI_QUEUE as one no runner is up for does; a pool scheme's, the pool's (P6). Only a yes or no.
+  // rather than going back to perigee after CITADEL_HEAVY_CI_QUEUE as one no runner is up for does. Only a yes or no.
   {
     method: 'GET',
     path: '/api/heavy/held',
@@ -49,7 +36,7 @@ export const heavyRoutes: Route[] = [
       const repo = url.searchParams.get('repo') ?? '';
       const run = Number(url.searchParams.get('run'));
       if (!/^[\w.-]+\/[\w.-]+$/.test(repo) || !Number.isSafeInteger(run)) throw new HttpError(400, 'Send ?repo=owner/name&run=<run id>');
-      return json(res, 200, { held: (app.heavy?.holds(repo, run) ?? false) || (app.pool?.holds(repo, run) ?? false) });
+      return json(res, 200, { held: app.pool?.holds(repo, run) ?? false });
     },
   },
 ];

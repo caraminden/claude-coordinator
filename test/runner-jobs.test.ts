@@ -120,6 +120,10 @@ test('asks are checked: an op, and a count of 1 to 4 for add only', () => {
     { op: 'add', role: 'ship' },
     { op: 'remove', role: 'side' },
     { op: 'list', role: 'land' },
+    { op: 'logs', slot: 0 },
+    { op: 'logs', slot: 17 },
+    { op: 'logs', slot: '1' },
+    { op: 'list', slot: 1 },
   ]) {
     assert.throws(() => runnerAsk(bad), { status: 400 }, JSON.stringify(bad));
   }
@@ -223,6 +227,18 @@ test('a scheme with no repo or no owner GitHub link fails before the PC is asked
   w.store.setMachineProjects(w.pc.id, [bare.id]);
   await assert.rejects(w.jobs.start(bare, w.cara.id, { op: 'add', count: 1, os: 'windows' }), { status: 409, message: /no GitHub repo/ });
   assert.equal(w.agent.sent.filter((m) => m.runners).length, 0);
+});
+
+test('logs (#2443): the agent log alone, or a slot of the scheme named by its repo; neither notes', async () => {
+  const w = world();
+  assert.deepEqual(runnerAsk({ op: 'logs', slot: 3, os: 'linux' }), { op: 'logs', count: null, os: 'linux', slot: 3 });
+  await w.jobs.start(w.scheme, w.josh.id, { op: 'logs', count: null, os: 'windows' });
+  assert.deepEqual(w.answer(true, 'agent line'), { id: w.agent.sent.at(-1)!.runners.id, op: 'logs' });
+  assert.equal((await w.jobs.wait(w.scheme.id, 1000))!.text, 'agent line');
+  await w.jobs.start(w.scheme, w.josh.id, { op: 'logs', count: null, os: 'windows', slot: 3 });
+  assert.deepEqual(w.answer(true, 'slot line'), { id: w.agent.sent.at(-1)!.runners.id, op: 'logs', repo: 'peek-auras', slot: 3 });
+  await w.jobs.wait(w.scheme.id, 1000);
+  assert.deepEqual(w.notes, [], 'a read changes nothing');
 });
 
 test('a list notes nothing; a remove notes once, failed or not; a token its scripts fetch goes under its note', async () => {

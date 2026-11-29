@@ -870,3 +870,28 @@ test('a copy 25 days past its last good update drains the slots: no start meanwh
     rmSync(f.dir, { recursive: true, force: true }); // timing-ok: own temp dir
   }
 });
+
+test('logs (#2443): the agent log alone, or one slot of a repo; any other field is refused', () => {
+  assert.deepEqual(checkJob({ id: ID, op: 'logs' }), { id: ID, op: 'logs' });
+  assert.deepEqual(checkJob({ id: ID, op: 'logs', repo: 'cantrips', slot: 16 }), { id: ID, op: 'logs', repo: 'cantrips', slot: 16 });
+  for (const bad of [
+    { id: ID, op: 'logs', path: '/etc/passwd' },
+    { id: ID, op: 'logs', repo: 'cantrips' },
+    { id: ID, op: 'logs', slot: 1 },
+    { id: ID, op: 'logs', repo: 'cantrips', slot: 1, file: 'slot.log' },
+    { id: ID, op: 'logs', repo: '../etc', slot: 1 },
+    { id: ID, op: 'logs', repo: '..', slot: 1 },
+    { id: ID, op: 'logs', repo: 'a/b', slot: 1 },
+    { id: ID, op: 'logs', repo: 'cantrips', slot: 17 },
+    { id: ID, op: 'logs', repo: 'cantrips', slot: '1' },
+  ])
+    assert.throws(() => checkJob(bad), /refused/, JSON.stringify(bad));
+});
+
+test('logs (#2443): the slot script is run with the op and the checked repo and slot, on both OSes', () => {
+  const job = { id: ID, op: 'logs', repo: 'cantrips', slot: 2 };
+  assert.deepEqual(jobCommand(job, '/agent', 'http://x', undefined, 'linux').args, ['/agent/runner-slot.sh', 'logs', 'cantrips', '2']);
+  assert.deepEqual(jobCommand({ id: ID, op: 'logs' }, '/agent', 'http://x', undefined, 'linux').args, ['/agent/runner-slot.sh', 'logs']);
+  const win = jobCommand(job, 'C:\\agent', 'http://x', 'C:\\Windows', 'windows').args;
+  assert.deepEqual(win.slice(-6), ['-Op', 'Logs', '-Repo', 'cantrips', '-Slot', '2']);
+});

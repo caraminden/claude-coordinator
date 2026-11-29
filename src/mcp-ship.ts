@@ -97,11 +97,12 @@ export const HOST_CHECK = {
 export const CI_RUNNERS = {
   name: 'ci_runners',
   description:
-    "List the self-hosted GitHub Actions runner services on the PCs that host CI (more than one can; `host` names one, by its machine name from list_machines or its hostname, left out every PC), through the CI runner agent on each (tools/ci-runner/README.md): which are Citadel's, and with os linux the Linux runners in WSL. add and remove are retired (Build 11, the runner pool): the pool starts a one-job runner for each CI job on a machine that lends the scheme CI, so no scheme needs runners added or taken off by hand. Waits up to 10 minutes; posts no note.",
+    "List the self-hosted GitHub Actions runner services on the PCs that host CI (more than one can; `host` names one, by its machine name from list_machines or its hostname, left out every PC), through the CI runner agent on each (tools/ci-runner/README.md): which are Citadel's, and with os linux the Linux runners in WSL. add and remove are retired (Build 11, the runner pool): the pool starts a one-job runner for each CI job on a machine that lends the scheme CI, so no scheme needs runners added or taken off by hand. op logs (read-only) returns a PC's runner-pool logs in one call: the agent's own log, and with `slot` that slot's slot.log, slot.prev.log and runner-console.log, last 100 lines each. Waits up to 10 minutes; posts no note.",
   inputSchema: {
     type: 'object',
     properties: {
-      op: { type: 'string', enum: ['add', 'list', 'remove'], description: 'list; add and remove are retired and only say so' },
+      op: { type: 'string', enum: ['add', 'list', 'logs', 'remove'], description: "list; logs (read-only): the PC's runner agent's log (last 100 lines) and, with slot, that slot's slot.log, slot.prev.log and runner-console.log, secrets blanked; add and remove are retired and only say so" },
+      slot: { type: 'number', description: 'With logs: the pool slot (1 to 16) of this scheme whose logs to read' },
       host: { type: 'string', description: 'Which PC: its machine name or hostname. Left out: every PC' },
       os: { type: 'string', enum: ['windows', 'linux'], description: 'Which runners: windows (the default) or linux, which the Linux runner agent there (in WSL on a Windows PC, or on plain Linux) lists' },
     },
@@ -348,6 +349,7 @@ export async function runShipTool(name: string, args: Record<string, unknown>): 
         op: args.op,
         ...(args.os !== undefined ? { os: args.os } : {}),
         ...(args.host !== undefined ? { host: args.host } : {}),
+        ...(args.slot !== undefined ? { slot: args.slot } : {}),
       });
       let job = started;
       for (const end = Date.now() + 10 * 60_000; job.ok === null && Date.now() < end; ) {
@@ -356,7 +358,7 @@ export async function runShipTool(name: string, args: Record<string, unknown>): 
         job = now.job;
       }
       const head = `${job.op}${job.count ? ` ${job.count}` : ''}${job.os === 'linux' ? ' Linux' : ''} on ${job.machine}, asked by ${job.by}`;
-      if (job.ok === null) return `${head}: still running after 10 minutes. ${job.op === 'list' ? 'A list notes nothing; ask again later.' : "The outcome will be noted in the Taskmaster's chat; ci_runners list afterwards shows the runners."}`;
+      if (job.ok === null) return `${head}: still running after 10 minutes. ${job.op === 'list' || job.op === 'logs' ? 'A list notes nothing; ask again later.' : "The outcome will be noted in the Taskmaster's chat; ci_runners list afterwards shows the runners."}`;
       return `${head}: ${job.ok ? 'done' : 'FAILED'}.\n${job.text}`;
     }
     case 'start_preview': {

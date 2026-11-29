@@ -7,6 +7,8 @@
 #   runner-slot.sh stop <repo name> <slot>                stop it, and wipe what a runner stopped before its job leaves
 #                                                        (by the slot folder's name: nothing from Citadel)
 #   runner-slot.sh state                                  one JSON line per slot: repo, slot, running, job, exit
+#   runner-slot.sh logs [<repo name> <slot>]              read-only (#2443): the agent's log's last 100 lines and, for a slot,
+#                                                        its slot.log, slot.prev.log and runner-console.log, read as its user
 #
 # A slot is /opt/citadel-pool/<repo>/slot-<n>, owned by the scheme's user (add-runner.sh's ci-<repo>-<hash>, so one scheme's
 # jobs can't touch another's). Its bin, externals and root files are hard links into the one copy of the runner program
@@ -47,6 +49,25 @@ state)
   done
   exit 0
   ;;
+logs)
+  agent_log=${CITADEL_AGENT_LOG:-/var/log/citadel-runner-agent.log}
+  echo "== agent log ($agent_log, last 100 lines) =="
+  tail -n 100 "$agent_log" 2>&1 || true
+  [[ $# -ge 2 ]] || exit 0
+  repo_name=${2:-} n=${3:-}
+  [[ $repo_name =~ ^[A-Za-z0-9_.-]{1,100}$ && ! $repo_name =~ ^\.+$ ]] || die "repo must be the slot folder's repo name"
+  [[ $n =~ ^([1-9]|1[0-6])$ ]] || die 'slot must be 1 to 16'
+  dir=$pool/$repo_name/slot-$n
+  [[ -d $dir && ! -L $dir ]] || die "no slot folder $dir"
+  owner=$(stat -c %U "$dir")
+  [[ $owner == ci-* ]] || die "$dir is not a scheme user's folder"
+  for f in slot.log slot.prev.log runner-console.log; do
+    echo "== $repo_name slot $n: $f (last 100 lines) =="
+    # As the scheme's user, never root: a job writes here, and a link in it can only lead where that user can read.
+    runuser -u "$owner" -- tail -n 100 "$dir/$f" 2>&1 || true
+  done
+  exit 0
+  ;;
 update)
   if slot_units | awk '$2 == "active" || $2 == "activating"' | grep -q .; then die 'a slot is running; the copy updates only between jobs.'; fi
   release=$(curl -fsSL -H 'User-Agent: Citadel' https://api.github.com/repos/actions/runner/releases/latest)
@@ -81,7 +102,7 @@ update)
   exit 0
   ;;
 start | stop) ;;
-*) die 'usage: runner-slot.sh update | state | start <scheme> <slot> <once> <url> | stop <repo name> <slot>' ;;
+*) die 'usage: runner-slot.sh update | state | logs [<repo name> <slot>] | start <scheme> <slot> <once> <url> | stop <repo name> <slot>' ;;
 esac
 
 slot=${3:-}

@@ -36,6 +36,7 @@ test('lets the reads through: files, searches and the read-only Citadel tools', 
   assert.match(sideGuard({ tool_name: 'mcp__thread__artifact_data', tool_input: { path: 'a.html', entries: { k: 1 } } }) ?? '', /read-only/);
   // ci_runners lists freely, but add and remove change the scheme's runners.
   assert.equal(sideGuard({ tool_name: 'mcp__thread__ci_runners', tool_input: { op: 'list' } }), null);
+  assert.equal(sideGuard({ tool_name: 'mcp__thread__ci_runners', tool_input: { op: 'logs', slot: 1 } }), null);
   for (const op of ['add', 'remove']) assert.match(sideGuard({ tool_name: 'mcp__thread__ci_runners', tool_input: { op } }) ?? '', /read-only/);
 });
 

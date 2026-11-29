@@ -35,12 +35,13 @@
   .\runner-slot.ps1 -Op Start -Scheme 2 -Slot 1 -Once 0123... -CitadelUrl 'http://perigee.tail59477f.ts.net:8574'
 .EXAMPLE
   .\runner-slot.ps1 -Op Stop -Repo claude-coordinator -Slot 1
+  .\runner-slot.ps1 -Op Logs [-Repo claude-coordinator -Slot 1]   (read-only, #2443: the agent's log, and a slot's logs)
 #>
 [CmdletBinding()]
 param(
-  [Parameter(Mandatory)][ValidateSet('Update', 'Start', 'Stop', 'State')][string]$Op,
+  [Parameter(Mandatory)][ValidateSet('Update', 'Start', 'Stop', 'State', 'Logs')][string]$Op,
   [string]$Scheme,
-  # Stop only: the slot folder's repo name, as Start printed it.
+  # Stop and Logs: the slot folder's repo name, as Start printed it.
   [string]$Repo,
   [int]$Slot,
   [string]$Once,
@@ -190,6 +191,27 @@ if ($Slot -lt 1 -or $Slot -gt 16) { Stop-With 'Slot must be 1 to 16.' }
 $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $admin) { Stop-With 'Run this elevated (the agent runs as SYSTEM): it registers a task for NETWORK SERVICE.' }
 function Test-RepoName([string]$Name) { $Name -match '^[A-Za-z0-9_.-]{1,100}$' -and $Name -notmatch '^\.+$' }
+
+# Logs (#2443), read-only: the last 100 lines of the agent's log (beside these scripts), and with -Repo and -Slot that slot's
+# slot.log, slot.prev.log and runner-console.log. A slot folder or file that is a link or junction is not followed.
+if ($Op -eq 'Logs') {
+  function Write-Tail([string]$Title, [string]$Path) {
+    Write-Host "== $Title (last 100 lines) =="
+    $item = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+    if (-not $item -or $item.PSIsContainer -or $item.Attributes -band [IO.FileAttributes]::ReparsePoint) { Write-Host '(none)'; return }
+    Get-Content -LiteralPath $Path -Tail 100 | ForEach-Object { Write-Host $_ }
+  }
+  Write-Tail 'agent log' (Join-Path $PSScriptRoot 'runner-agent.log')
+  if (-not $Repo) { exit 0 }
+  if (-not (Test-RepoName $Repo)) { Stop-With 'Repo must be the slot folder''s repo name.' }
+  if ($Slot -lt 1 -or $Slot -gt 16) { Stop-With 'Slot must be 1 to 16.' }
+  $logTask = Get-ScheduledTask -TaskPath $TaskPath -TaskName "$Repo slot $Slot" -ErrorAction SilentlyContinue
+  $logDir = Join-Path (Join-Path $Pool $Repo) (Get-SlotFolder $logTask $Slot)
+  $dirItem = Get-Item -LiteralPath $logDir -Force -ErrorAction SilentlyContinue
+  if (-not $dirItem -or -not $dirItem.PSIsContainer -or $dirItem.Attributes -band [IO.FileAttributes]::ReparsePoint) { Stop-With "no slot folder $logDir" }
+  foreach ($f in 'slot.log', 'slot.prev.log', 'runner-console.log') { Write-Tail "$Repo slot ${Slot}: $f" (Join-Path $logDir $f) }
+  exit 0
+}
 
 if ($Op -eq 'Stop') {
   # By the slot's own folder name, which the agent kept from its start: a stop needs nothing from Citadel, so it works

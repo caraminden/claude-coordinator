@@ -663,6 +663,11 @@ left as they are.
 - **Proven** on Windows 11 (as SYSTEM, the runner as NETWORK SERVICE) and on Fedora with systemd (as root, the runner as
   the scheme's user). Two jobs ran in a row in one slot, and the second found the first's build folder.
 
+Reading a slot's logs (#2443): `ci_runners` with `op: logs` (and `os`, `host`) returns the agent's log's last 100 lines; with `slot` (1 to 16)
+also that slot's `slot.log`, `slot.prev.log` and `runner-console.log`. It is read-only: `runner-slot.sh logs <repo> <slot>` (or `runner-slot.ps1 -Op Logs`)
+reads the files as the slot's own user (Linux) and never follows a link, and the agent redacts the output as it does for every job. The agent's log is
+`/var/log/citadel-runner-agent.log` on Linux and `runner-agent.log` beside the scripts on Windows (the Windows script is untested until it runs on a PC).
+
 ## Point the workflows at it
 
 Each job's `runs-on`, with the scheme's label:

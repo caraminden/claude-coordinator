@@ -2215,13 +2215,13 @@
  },
  "POST /api/projects/:p/ci-runners": {
   "anon": "401 Not logged in",
-  "person": "400 op must be add, list or remove",
-  "member": "400 op must be add, list or remove",
+  "person": "400 op must be add, list, logs or remove",
+  "member": "400 op must be add, list, logs or remove",
   "outsider": "404 No such scheme",
-  "tmA": "400 op must be add, list or remove",
+  "tmA": "400 op must be add, list, logs or remove",
   "tmB": "403 Outside this Taskmaster's scheme",
-  "m1": "400 op must be add, list or remove",
-  "m2": "400 op must be add, list or remove"
+  "m1": "400 op must be add, list, logs or remove",
+  "m2": "400 op must be add, list, logs or remove"
  },
  "POST /api/projects/:p/ci/investigate": {
   "anon": "401 Not logged in",

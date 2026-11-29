@@ -29,13 +29,14 @@ import { fileURLToPath } from 'node:url';
 
 export const MAX_RUNNERS = 4;
 const JOB_LIMIT_MS = 15 * 60_000;
-const TAIL_LINES = 200;
+// A logs job (#2443) prints up to 4 logs of 100 lines.
+const TAIL_LINES = 450;
 const SCRIPTS = { add: 'add-runner.ps1', list: 'list-runners.ps1', remove: 'remove-runner.ps1' };
 // The Linux agent (#510) runs as root inside a WSL distro on the same PC, with bash scripts of the same names.
 const LINUX_SCRIPTS = { add: 'add-runner.sh', list: 'list-runners.sh', remove: 'remove-runner.sh' };
 // One-job runners in slot folders (runner pool P2, #2269): Citadel sends start; stop, state and update are SlotWatch's own.
 const SLOT_SCRIPT = { windows: 'runner-slot.ps1', linux: 'runner-slot.sh' };
-const SLOT_OPS = new Set(['start', 'stop', 'state', 'update']);
+const SLOT_OPS = new Set(['start', 'stop', 'state', 'update', 'logs']);
 export const MAX_SLOTS = 16;
 /** A one-job runner's name, as src/runner-slots.ts's poolName makes it. */
 const POOL_NAME = /^pool-m\d{1,9}-[wl](?:[1-9]|1[0-6])-[0-9a-z]{1,20}$/;
@@ -58,6 +59,11 @@ export function checkJob(job) {
     if (!Number.isInteger(job.count) || job.count < 1 || job.count > MAX_RUNNERS) throw new Error(`count must be 1 to ${MAX_RUNNERS}`);
     return { id: job.id, op: 'add', scheme: scheme(job.scheme), count: job.count };
   }
+  // logs (#2443), read-only: the agent's log, or with a slot folder's repo name and slot, that slot's logs too.
+  if (job.op === 'logs' && keys === 'id,op') return { id: job.id, op: 'logs' };
+  if (job.op === 'logs' && keys === 'id,op,repo,slot' && typeof job.repo === 'string' && REPO_NAME.test(job.repo) && Number.isInteger(job.slot) && job.slot >= 1 && job.slot <= MAX_SLOTS) {
+    return { id: job.id, op: 'logs', repo: job.repo, slot: job.slot };
+  }
   // session (P6, #2305): a `<scheme>-desktop` job's runner, in the signed-in person's session; only ever true.
   if (job.op === 'start' && (keys === 'id,name,once,op,scheme,slot' || (keys === 'id,name,once,op,scheme,session,slot' && job.session === true))) {
     if (!Number.isInteger(job.slot) || job.slot < 1 || job.slot > MAX_SLOTS) throw new Error(`slot must be 1 to ${MAX_SLOTS}`);
@@ -65,7 +71,7 @@ export function checkJob(job) {
     if (typeof job.name !== 'string' || !POOL_NAME.test(job.name)) throw new Error("name must be the runner's pool name");
     return { id: job.id, op: 'start', scheme: scheme(job.scheme), slot: job.slot, once: job.once, name: job.name, ...(job.session ? { session: true } : {}) };
   }
-  throw new Error(`refused: this agent only adds, lists and removes runners and starts one-job runners (got op ${JSON.stringify(job?.op)} with ${keys || 'nothing'})`);
+  throw new Error(`refused: this agent only adds, lists and removes runners, starts one-job runners and reads their logs (got op ${JSON.stringify(job?.op)} with ${keys || 'nothing'})`);
 }
 
 /** Which runners this agent adds: Linux ones where it runs on Linux (in WSL), Windows services everywhere else. */
@@ -96,13 +102,13 @@ function slotCommand(job, dir, appUrl, systemRoot, os) {
     if (job.session) throw new Error("a desktop job's runner needs a Windows session");
     const args = [join(dir, SLOT_SCRIPT.linux), job.op];
     if (job.op === 'start') args.push(String(job.scheme), String(job.slot), job.once, appUrl);
-    if (job.op === 'stop') args.push(job.repo, String(job.slot));
+    if (job.op === 'stop' || (job.op === 'logs' && job.repo)) args.push(job.repo, String(job.slot));
     return { command: '/bin/bash', args };
   }
   const args = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', join(dir, SLOT_SCRIPT.windows), '-Op', job.op[0].toUpperCase() + job.op.slice(1)];
   if (job.op === 'start') args.push('-Scheme', String(job.scheme), '-Slot', String(job.slot), '-Once', job.once, '-CitadelUrl', appUrl);
   if (job.op === 'start' && job.session) args.push('-Session');
-  if (job.op === 'stop') args.push('-Repo', job.repo, '-Slot', String(job.slot));
+  if (job.op === 'stop' || (job.op === 'logs' && job.repo)) args.push('-Repo', job.repo, '-Slot', String(job.slot));
   return { command: join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'), args };
 }
 

@@ -350,7 +350,7 @@ async function refused(r: Response, ownerName: string, slug: string, hint = ''):
 // collapsed under it; a list notes nothing (Josh, 2026-11-05: "this seems too spammy, can we consolidate these
 // messages?"): it changes nothing, and the caller already has its output.
 
-export type RunnerOp = 'add' | 'list' | 'remove';
+export type RunnerOp = 'add' | 'list' | 'logs' | 'remove';
 /** Which agent a job goes to (#510): the Windows one, or a Linux one (in WSL on a Windows PC, or plain Linux), whose runners take the label <scheme-slug>-ci-linux. */
 export type RunnerOs = 'windows' | 'linux';
 /** GitHub runs one job per runner, and Josh picked four of them for Peek Auras' builds. */
@@ -466,11 +466,17 @@ function why(text: string): string {
 }
 
 /** `host` names one PC (its machine name or its hostname); left out, add takes any idle one and list and remove reach every PC. */
-export type RunnerAsk = { op: RunnerOp; count: number | null; os: RunnerOs; host?: string; role?: RunnerRole };
+export type RunnerAsk = { op: RunnerOp; count: number | null; os: RunnerOs; host?: string; role?: RunnerRole; slot?: number };
 
 /** The ask from a route body: an op, for add a count of 1 to MAX_RUNNERS (default 1) and maybe a role, and an os (default windows). Throws a 400 otherwise. */
-export function runnerAsk(body: { op?: unknown; count?: unknown; os?: unknown; host?: unknown; role?: unknown }): RunnerAsk {
+export function runnerAsk(body: { op?: unknown; count?: unknown; os?: unknown; host?: unknown; role?: unknown; slot?: unknown }): RunnerAsk {
   const ask: RunnerAsk = runnerAskBase(body);
+  // logs (#2443): with a slot (1 to 16), that slot's logs as well as the agent's.
+  if (body.slot !== undefined && body.slot !== null) {
+    if (ask.op !== 'logs') throw new HttpError(400, 'slot goes with logs only');
+    if (!Number.isInteger(body.slot) || (body.slot as number) < 1 || (body.slot as number) > 16) throw new HttpError(400, 'slot must be a whole number from 1 to 16');
+    ask.slot = body.slot as number;
+  }
   if (body.role !== undefined && body.role !== null) {
     const role = ROLES.find((r) => r === body.role);
     if (!role) throw new HttpError(400, `role must be one of ${ROLES.join(', ')}`);
@@ -483,7 +489,7 @@ export function runnerAsk(body: { op?: unknown; count?: unknown; os?: unknown; h
 }
 
 function runnerAskBase(body: { op?: unknown; count?: unknown; os?: unknown }): RunnerAsk {
-  if (body.op !== 'add' && body.op !== 'list' && body.op !== 'remove') throw new HttpError(400, 'op must be add, list or remove');
+  if (body.op !== 'add' && body.op !== 'list' && body.op !== 'logs' && body.op !== 'remove') throw new HttpError(400, 'op must be add, list, logs or remove');
   const os = body.os ?? 'windows';
   if (os !== 'windows' && os !== 'linux') throw new HttpError(400, 'os must be windows or linux');
   if (body.op !== 'add') {
@@ -562,7 +568,7 @@ export class RunnerJobs {
     if (!targets.length) throw new RunnerBusy(`The runner agent on ${(free.length ? machines.filter((m) => this.busy.has(`${m.id}:${ask.os}`)) : machines).map((m) => m.name).join(', ')} is busy with another scheme's job; try again in a few minutes.`);
     const machine = targets[0];
     // The same checks the PC's scripts meet (a repo, the owner's GitHub link, a label), so a missing one fails here.
-    const names = ask.op === 'list' ? null : await this.tokens.issue(machine, project.id, false, ask.op === 'remove' ? 'remove' : 'register');
+    const names = ask.op === 'list' || (ask.op === 'logs' && ask.slot === undefined) ? null : await this.tokens.issue(machine, project.id, false, ask.op === 'remove' ? 'remove' : 'register');
     const view: RunnerJobView = { op: ask.op, count: ask.count, os: ask.os, scheme: project.name, machine: targets.map((m) => m.name).join(', '), by, started_at: Date.now(), finished_at: null, ok: null, text: '' };
     for (const m of targets) this.busy.add(`${m.id}:${ask.os}`);
     this.tokenNotes.set(project.id, { machineIds: new Set(targets.map((m) => m.id)), lines: [] });
@@ -581,7 +587,9 @@ export class RunnerJobs {
   }
 
   private async run(project: Project, machines: Machine[], ask: RunnerAsk, label: string, view: RunnerJobView, before: Listed[]) {
-    const job = ask.op === 'add' ? { op: 'add' as const, scheme: project.id, count: ask.count! } : ask.op === 'remove' ? { op: 'remove' as const, scheme: project.id } : { op: 'list' as const };
+    // A logs job names the slot folder by its repo, which only Citadel knows from the scheme.
+    const repo = ask.op === 'logs' && ask.slot !== undefined ? (await this.tokens.issue(machines[0], project.id, false, 'register')).repo.split('/').pop() : undefined;
+    const job = ask.op === 'add' ? { op: 'add' as const, scheme: project.id, count: ask.count! } : ask.op === 'remove' ? { op: 'remove' as const, scheme: project.id } : ask.op === 'logs' ? { op: 'logs' as const, ...(repo ? { repo, slot: ask.slot } : {}) } : { op: 'list' as const };
     let ok = true;
     const parts: string[] = [];
     let given: { ok: boolean; text: string; none?: true } | null = null;
@@ -624,7 +632,7 @@ export class RunnerJobs {
   /** An add's or remove's one note, when it ends however it ends: who, what, where, how it went; the output goes under it. */
   private note(project: Project, view: RunnerJobView, auto: boolean) {
     // Citadel's own add or remove that went through is plumbing (#2064: "feels like just one connection"): only a failure is told.
-    if (view.op === 'list' || (auto && view.ok)) return;
+    if (view.op === 'list' || view.op === 'logs' || (auto && view.ok)) return;
     const linux = view.os === 'linux' ? 'Linux ' : '';
     const what = view.op === 'add' ? `${view.count} ${linux}CI runner${view.count === 1 ? '' : 's'} for ${project.name}` : `${project.name}'s ${linux}CI runners`;
     const words = view.ok ? `✓ ${view.by} ${view.op === 'add' ? 'added' : 'removed'} ${what} on ${view.machine}` : `✗ ${view.by} tried to ${view.op} ${what} on ${view.machine}, and it failed: ${why(view.text)}`;

@@ -112,6 +112,14 @@ export function marksFor(rects: Rect[], view: { w: number; h: number; scale: num
   return marks;
 }
 
+/** The targets (by index) whose middle is off the picture: a pin for one would point at nothing there. */
+export function offScreen(rects: Rect[], view: { w: number; h: number }): number[] {
+  return rects.flatMap((r, i) => {
+    const [x, y] = [r.x + r.w / 2, r.y + r.h / 2];
+    return x < 0 || y < 0 || x > view.w || y > view.h ? [i] : [];
+  });
+}
+
 /** The markdown to paste: the picture with its marks, then the page's link (a hash the chat opens). */
 export function markdownLine(s: { file: string; alt: string; w: number; h: number; marks: Mark[]; route: string }): string {
   const alt = s.alt.replace(/"/g, "'").replace(/\[/g, '(').replace(/\]/g, ')');
@@ -129,7 +137,7 @@ export function pngSize(buf: Buffer): { w: number; h: number } {
 // how many matched.
 const FIND = `(targets) => {
   const vis = (el) => el.getClientRects().length > 0 && (!el.checkVisibility || el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }));
-  const norm = (s) => (s || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+  const norm = (s) => String(s ?? '').replace(/\\s+/g, ' ').trim().toLowerCase();
   const said = (el) => [el.innerText, el.getAttribute('aria-label'), el.getAttribute('title'), el.value].map(norm);
   const area = (el) => { const r = el.getBoundingClientRect(); return r.width * r.height; };
   const lift = (el) => el.closest('button, a, [role=button], [role=tab], [role=menuitem], [role=option], label, summary, select') || el;
@@ -173,6 +181,12 @@ async function boot(o: Opts): Promise<{ url: string; cookie: string; who: string
     if (child?.pid && child.exitCode === null) child.kill('SIGKILL');
     rmSync(home, { recursive: true, force: true });
   };
+  // A Ctrl-C or a turn's timeout still deletes the copy.
+  for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const)
+    process.once(sig, () => {
+      stop();
+      process.exit(130);
+    });
   try {
     const data = join(home, 'data');
     mkdirSync(data, { recursive: true, mode: 0o700 });
@@ -244,7 +258,11 @@ async function main() {
       // Measured after the shot settled, so the boxes are where the picture has them.
       const { w, h, rects } = (await page.evaluate(MEASURE)) as { w: number; h: number; rects: Rect[] };
       const size = pngSize(readFileSync(file));
-      for (const [i, r] of rects.entries()) if (r.y + r.h < 0 || r.y > h || r.x + r.w < 0 || r.x > w) console.log(`note: ${JSON.stringify(o.targets[i])} is off the screen; shoot it on its own`);
+      const off = offScreen(rects, { w, h });
+      if (off.length) {
+        rmSync(file, { force: true });
+        throw new Error(`${off.map((i) => JSON.stringify(o.targets[i])).join(', ')} ${off.length > 1 ? 'are' : 'is'} off the screen with the first target in view: shoot ${off.length > 1 ? 'them' : 'it'} on ${off.length > 1 ? 'their' : 'its'} own`);
+      }
       const marks = marksFor(rects, { w, h, scale: size.w / w });
       console.log(`Shot ${o.route} at ${o.width} px as ${copy.who}, on a copy of the live data at ${o.code}'s code, in ${((Date.now() - t0) / 1000).toFixed(1)} s. Paste:\n`);
       console.log(markdownLine({ file, alt: o.alt ?? `Click ${o.targets.map((t) => t.replace(/^text=/, '')).join(', then ')}`, w: size.w, h: size.h, marks, route: o.route }));

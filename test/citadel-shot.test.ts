@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { parseMarks } from '../public/ui/marks.js';
-import { markdownLine, marksFor, parseArgs, pngSize } from '../tools/citadel-shot.ts';
+import { markdownLine, marksFor, offScreen, parseArgs, pngSize } from '../tools/citadel-shot.ts';
 
 // tools/citadel-shot.ts (#2449): a marked screenshot of a Citadel page for a step a person is asked to do. These pin
 // the arguments, the element-to-marks math (CSS px of the page to the picture's pixels) and the printed markdown,
@@ -106,4 +106,15 @@ test("a PNG's own size, read from its header", () => {
   head.writeUInt32BE(1688, 20);
   assert.deepEqual(pngSize(head), { w: 780, h: 1688 });
   assert.throws(() => pngSize(Buffer.from('not a png')), /PNG/);
+});
+
+test('a target whose middle is off the picture is named, so no pin points at nothing; a clipped wide one is fine', () => {
+  const rects = [
+    { x: 10, y: 10, w: 50, h: 20 },
+    { x: 10, y: 1200, w: 50, h: 20 },
+    { x: 1430, y: 10, w: 50, h: 20 },
+    { x: 1390, y: 870, w: 50, h: 30 },
+    { x: -20, y: 300, w: 1500, h: 40 },
+  ];
+  assert.deepEqual(offScreen(rects, { w: 1440, h: 900 }), [1, 2]);
 });

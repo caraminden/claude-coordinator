@@ -37,7 +37,7 @@
   "- `![caption](path)` shows an inline preview: use it for ima": 82,
   "- `[title](path)` shows a card: use it for documents, web pa": 153,
   "- To point at part of a picture (where to click, what change": 119,
-  "- A step asking someone to click in Citadel: `citadel-shot <": 144,
+  "- A step asking someone to click in Citadel: `citadel-shot <": 180,
   "Linking a file is the only way people see it; they cannot br": 251,
   "/shared/project is a folder every minion in the scheme and t": 631,
   "Shipping in this scheme (its settings; they win over any shi": 549,

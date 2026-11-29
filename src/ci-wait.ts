@@ -100,9 +100,21 @@ export function ciNow(jobs: Job[], over = true): CiNow | null {
     const labels = [...new Set(jobs.flatMap((j) => j.labels ?? []).filter((l) => l !== 'self-hosted'))];
     return { stage: 'queued', short: 'queued', text: `queued for a runner${labels.length ? ` (${labels.join(', ')})` : ''}`, since };
   }
-  const where = running.map((j) => {
-    const s = stepOf(j);
-    return `${j.name} step ${s.n} of ${s.of}${s.name ? `: ${s.name}` : ''}${j.runner_name ? ` (${j.runner_name})` : ''}`;
+  // A matrix (shard (1) … shard (19)) reads as one clause with a count, not a clause per job.
+  const base = (j: Job) => j.name.replace(/ \(.*\)$/, '');
+  const groups = new Map<string, Job[]>();
+  for (const j of running) groups.set(base(j), [...(groups.get(base(j)) ?? []), j]);
+  const where = [...groups].map(([name, js]) => {
+    if (js.length === 1) {
+      const j = js[0];
+      const s = stepOf(j);
+      return `${j.name} step ${s.n} of ${s.of}${s.name ? `: ${s.name}` : ''}${j.runner_name ? ` (${j.runner_name})` : ''}`;
+    }
+    const all = jobs.filter((j) => base(j) === name);
+    const at = new Map<string, number>();
+    for (const j of js) at.set(stepOf(j).name, (at.get(stepOf(j).name) ?? 0) + 1);
+    const [top] = [...at].sort((a, b) => b[1] - a[1]);
+    return `${name}: ${all.filter((j) => j.status === 'completed').length} of ${all.length} done, ${js.length} running${top?.[0] ? `, mostly at ${top[0]}` : ''}`;
   });
   const red = done.filter((j) => !passed(j) && j.conclusion !== 'cancelled').map((j) => `${j.name} failed`);
   const text = [...red, ...where].join(', ') || `${done.length} of ${jobs.length} jobs done, the next not started yet`;

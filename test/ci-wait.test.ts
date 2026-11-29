@@ -50,6 +50,15 @@ test('ciNow: queued, then a job by its steps or several by how many are done, th
   assert.equal(ciNow([ok({}), ok({ name: 'b', conclusion: 'skipped' })])!.stage, 'passed');
 });
 
+test('ciNow: 19 shards and a burn-in read as one short line', () => {
+  const shards = Array.from({ length: 19 }, (_, i) => job(`shard (${i + 1})`, { id: i + 10, status: i < 3 ? 'completed' : 'in_progress', conclusion: i < 3 ? 'success' : null, runner_name: `GitHub Actions ${1000004571 + i}`, steps: steps(9, 15) }));
+  const r = ciNow([...shards, job('burn-in', { status: 'in_progress', steps: steps(8, 16) })])!;
+  assert.ok(r.text.length <= 120, `${r.text.length}: ${r.text}`);
+  assert.doesNotMatch(r.text, /GitHub Actions/);
+  assert.match(r.text, /shard: 3 of 19 done, 16 running/);
+  assert.match(r.text, /burn-in step 9 of 16/);
+});
+
 test("pendingRuns: the Actions runs of a PR's pending checks", async () => {
   const pr = {
     checks: [

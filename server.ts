@@ -2547,6 +2547,7 @@ poolShipWaiting = (slug) => poolFallback.shipWaiting(slug);
 const rustSeen = new Map<number, { rust: boolean; at: number }>();
 const rustLooking = new Set<number>();
 const buildsRust = (p: Project): boolean => {
+  if (!p.repo_dir) return false;
   const seen = rustSeen.get(p.id);
   if ((!seen || Date.now() - seen.at > 10 * 60_000) && !rustLooking.has(p.id)) {
     rustLooking.add(p.id);

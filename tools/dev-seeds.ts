@@ -2069,7 +2069,7 @@ mock.boards('#takes', { boards: [
           check: { day: f.day, jobs: f.jobs * 3, real_wait_hours: 2, replay_wait_hours: k === 3 ? 2.9 : 2.2, at: now },
         });
       c.store.meterSaveReplay({ spells: [{ machine_id: fresh.id, start: now - 3 * 3_600_000, end: now }], rows: [], check: { day: pacificDay(now - 86_400_000), jobs: jobs[5] * 3, real_wait_hours: 2, replay_wait_hours: 2.2, at: now } });
-      return '#/settings/machines';
+      return `#/p/${c.project.id}/machines`;
     },
   },
   'ci-numbers': {

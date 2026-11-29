@@ -107,8 +107,9 @@ test('a supervisor that starts after the first look finds nothing is stopped too
   await gone(data, 'the late supervisor to go');
 });
 
-// A cancelled job's test file is killed while its server is still booting: by the time the server looks, its parent is
-// already init, so it never saw the parent change (a mutation job's server, left for hours, #1900).
+// A cancelled job's test file is killed while its server is still booting: by the time the server looks, its test is
+// already dead, so it never sees its parent change (a mutation job's server, left for hours, #1900). Here the parent it
+// never sees change is the shell that waits for its exit code, where #1900's was init: only the test's pid says it is alone.
 test('a server that comes up after its test is dead exits', async () => {
   const root = tmp.path('late');
   mkdirSync(root, { recursive: true });

@@ -25,7 +25,7 @@ export function onMachinesUpdate(machines) {
 
 /** A machine's status line as the server words it (#437): "Asleep · seen 3h ago". */
 function machineStatusText(m) {
-  const reason = `${workerReason(m)}${m.lend?.gpu_off ? ' · GPU jobs off' : ''}${m.screen ? ` · screen ${m.screen.holder ? 'busy' : 'free'}${m.screen.line.length ? `, ${m.screen.line.length} waiting` : ''}` : ''}`;
+  const reason = `${workerReason(m)}${m.signed_out ? ' · Needs you to sign in' : ''}${m.lend?.gpu_off ? ' · GPU jobs off' : ''}${m.screen ? ` · screen ${m.screen.holder ? 'busy' : 'free'}${m.screen.line.length ? `, ${m.screen.line.length} waiting` : ''}` : ''}`;
   if (!m.when) return reason;
   return `${reason} · ${m.when.label} ${m.when.label === 'added' ? new Date(m.when.at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : ago(m.when.at)}`;
 }

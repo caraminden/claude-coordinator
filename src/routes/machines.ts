@@ -359,7 +359,17 @@ export const agentRoutes: Route[] = [
     const info = (k: string) => (url.searchParams.get(k) ?? '').replace(/[\x00-\x1f\x7f]/g, '').slice(0, 200);
     // Whether a CI runner agent applies the balancer's plan (Build 7 M6b): one from before shows its row's update line.
     if (url.searchParams.get('kind') === 'runners') app.machines.runnerPlans.set(`${machine.id}:${url.searchParams.get('os') === 'linux' ? 'linux' : 'windows'}`, url.searchParams.get('plans') === '1');
-    return app.machines.connectAgent(machine, res, { host: info('host'), command: info('command'), runners: url.searchParams.get('kind') === 'runners', managed: url.searchParams.get('v') === '2', os: url.searchParams.get('os') === 'linux' ? 'linux' : 'windows', selfUpdate: url.searchParams.get('update') === '1' });
+    return app.machines.connectAgent(machine, res, {
+      host: info('host'),
+      command: info('command'),
+      runners: url.searchParams.get('kind') === 'runners',
+      managed: url.searchParams.get('v') === '2',
+      os: url.searchParams.get('os') === 'linux' ? 'linux' : 'windows',
+      selfUpdate: url.searchParams.get('update') === '1',
+      instance: info('instance'),
+      path: info('path'),
+      boot: url.searchParams.get('boot') === '1',
+    });
   }),
   // A CI runner agent's update (#2310): the files version it runs and whether it is updating, waiting on a job, or failed and why.
   agent('POST', '/api/machines/runner-update', async ({ req, res, app }, machine) => {
@@ -587,7 +597,10 @@ function pickWindows(app: App, caller: Ticket, project: Project | undefined, ser
     .online()
     .filter((m) => m.servers.includes('ws') && lendsRole(app.store, m, 'screen', project, asker === null ? [] : [asker]) && (lendsToEveryone(app.store, m, 'screen') || owned.includes(m.id)) && (app.ownerBusy?.lendsNow(m, asker === null ? [] : [asker]) ?? true))
     .map((m) => ({ id: m.id, name: m.name, busy: app.machines.screenBusy(m.id, caller.id), priority: m.priority ?? null }));
-  const got = app.machines.windows.pick(caller.id, eligible);
+  // One at the sign-in screen (started at boot, #2416) has no desktop to drive: its desktop jobs wait for someone to sign in.
+  const signedIn = eligible.filter((m) => !app.machines.signedOut(m.id));
+  const got = app.machines.windows.pick(caller.id, signedIn);
+  if (!got && eligible.length) throw new HttpError(503, `${eligible.map((m) => m.name).join(', ')} ${eligible.length === 1 ? 'is' : 'are'} at the Windows sign-in screen: desktop jobs wait until someone signs in`, true);
   if (!got) throw new HttpError(503, `No Windows machine lent to ${project.name} is online with its workspace tools on`, true);
   return { machine: app.store.getMachine(got.machine.id)!, movedFrom: got.movedFrom === null ? null : (app.store.getMachine(got.movedFrom)?.name ?? 'a machine that was removed') };
 }
@@ -969,6 +982,20 @@ export const machineRoutes: Route[] = [
     path: '/api/machines/:machine/pause',
     ...people,
     handler: managed(async ({ req, res, app, machine, session }) => json(res, 200, await pauseMachine(app, session, machine, await readJson(req)))),
+  },
+  {
+    // Two copies on its token (#2416): its owner keeps one, { host, instance } as the card shows it; the other stays off.
+    method: 'POST',
+    path: '/api/machines/:machine/keep-copy',
+    ...people,
+    handler: managed(async ({ req, res, app, machine }) => {
+      const body = await readJson(req, 10_000);
+      const host = typeof body.host === 'string' ? body.host.slice(0, 200) : null;
+      const instance = typeof body.instance === 'string' ? body.instance.slice(0, 200) : '';
+      if (host === null) throw new HttpError(400, 'host must be a string');
+      if (!app.machines.keepCopy(machine, { host, instance })) throw new HttpError(409, `That copy isn't on ${machine.name}'s card any more: reload`);
+      return json(res, 200, { machine: app.machines.view(app.store.getMachine(machine.id)!) });
+    }),
   },
   {
     // Its worker's self-test (Build 7 T5); its lines come over the machines broadcast.

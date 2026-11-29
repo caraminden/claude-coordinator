@@ -33,6 +33,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { appendFileSync, chmodSync, closeSync, copyFileSync, createReadStream, createWriteStream, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, utimesSync, watchFile, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
+import { createConnection, createServer as netServer } from 'node:net';
 import { homedir, hostname, release, totalmem } from 'node:os';
 // availableParallelism and statfsSync came in Node 18.14 and 18.15: a named import of either would stop an older Node 18 loading the agent at all.
 import * as nodeFs from 'node:fs';
@@ -63,8 +64,14 @@ const KEEP_LOGS = 100;
 const FOUND_EVERY_MS = 30_000;
 const BEAT_MS = 20_000;
 const SILENT_MS = 60_000;
-// How long an agent another agent took over from waits before it connects again.
+// How long an agent another agent took over from waits before it connects again: an older Citadel's word, which says
+// nothing more. A copy Citadel keeps off (#2416: another copy has this token) tries again every minute, quietly.
 const REPLACED_WAIT_S = 600;
+const STANDBY_WAIT_S = 60;
+// Up to this much more on every wait before connecting again (#2416), so a fleet doesn't dial at the same instant.
+const JITTER_S = 10;
+// After Citadel said it is restarting: dial again at once, then every 1-3 s for this long, with no backoff.
+const RESTART_FAST_MS = 2 * 60_000;
 
 /** %NAME% from the environment, as Windows writes it; an unset one is an error, not an empty string. */
 export function expand(text, env = process.env) {
@@ -3007,6 +3014,153 @@ export async function supervise(args, { file, log, connectMs = UPDATE_CONNECT_MS
   }
 }
 
+// ---------- one copy per PC, and the copy Windows starts at boot (#2416, friends' PCs F1) ----------
+// On Windows two tasks run the agent: the logon one, in its person's session, which sees their screen (busy detection,
+// desktop jobs), and its twin "at boot" (--boot), which Windows runs as them before anyone signs in (S4U: no password is
+// kept; the agent only dials out), so the PC lends CI and builds after an update's restart too. Only one copy per token
+// runs on a PC: the first holds a localhost port made from its token, and a second asks it who it is. A session copy asks
+// a boot copy to hand over, which it does once nothing it runs would be cut (builds, workspace tasks, minion turns; GPU
+// jobs run on in their containers and are taken up again); a boot copy that finds a session copy waits behind it, quietly,
+// and takes over if it goes (a sign-out); any other second copy says where the first lives and exits.
+// The boot task itself is machine-boot-task.mjs's, run from an admin PowerShell.
+
+/** Where a token's copy holds its lock: one of LOCK_SPAN ports from its hash, the next ones when Windows reserves it. */
+export const LOCK_BASE = 47300;
+const LOCK_SPAN = 600;
+const LOCK_TRIES = 5;
+const LOCK_HELLO = 'citadel-machine-agent';
+export const lockPort = (token) => LOCK_BASE + (createHash('sha256').update(String(token)).digest().readUInt32BE(0) % LOCK_SPAN);
+/** A sleep that keeps the process up: before it connects, nothing else may. */
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** This install's id (#2416), kept beside the agent: Citadel tells two copies on one token apart by it and the PC. */
+export function instanceId(dir) {
+  const file = join(dir, 'machine-agent.id');
+  try {
+    const id = readFileSync(file, 'utf8').trim();
+    if (/^[0-9a-f]{16}$/.test(id)) return id;
+  } catch {}
+  const id = randomBytes(8).toString('hex');
+  try {
+    writeFileSync(file, `${id}\n`);
+  } catch {}
+  return id;
+}
+
+/** Hold the port, or say who does: { held: server, port } | { other, sock, port } | { other: null, why }. */
+function lockAt(port, me, onHandover, tries = LOCK_TRIES, refused = 0) {
+  return new Promise((done) => {
+    const server = netServer((sock) => {
+      sock.setEncoding('utf8');
+      let buf = '';
+      sock.on('data', (d) => {
+        buf += d;
+        if (!buf.includes('\n') || buf.length > 4096) return;
+        let asker = null;
+        try {
+          const msg = JSON.parse(buf.slice(0, buf.indexOf('\n')));
+          if (msg?.hello === LOCK_HELLO) asker = msg.me ?? {};
+        } catch {}
+        buf = '';
+        if (!asker) return sock.destroy();
+        const handover = me.boot && asker.boot === false && asker.key === me.key;
+        sock.write(`${JSON.stringify({ hello: LOCK_HELLO, me, handover })}\n`);
+        if (handover) onHandover(asker);
+      });
+      sock.on('error', () => {});
+    });
+    server.once('listening', () => done({ held: server, port: /** @type {import('node:net').AddressInfo} */ (server.address()).port }));
+    server.once('error', (err) => {
+      // A port Windows keeps for Hyper-V or WSL refuses everyone alike: every copy moves on to the same next one.
+      if (err.code === 'EACCES' && tries > 1) return lockAt(port + 1, me, onHandover, tries - 1, refused).then(done);
+      if (err.code !== 'EADDRINUSE') return done({ other: null, why: `port ${port}: ${err.message}` });
+      const sock = createConnection({ port, host: '127.0.0.1' });
+      sock.setEncoding('utf8');
+      let buf = '';
+      const fail = (why) => {
+        sock.destroy();
+        done({ other: null, why: `port ${port} ${why}` });
+      };
+      const timer = setTimeout(() => fail('is held by something that is not this agent'), 3000);
+      sock.on('connect', () => sock.write(`${JSON.stringify({ hello: LOCK_HELLO, me })}\n`));
+      sock.on('data', (d) => {
+        buf += d;
+        if (!buf.includes('\n')) return;
+        clearTimeout(timer);
+        try {
+          const msg = JSON.parse(buf.slice(0, buf.indexOf('\n')));
+          if (msg?.hello === LOCK_HELLO && msg.me) return done({ other: msg.me, sock, port });
+        } catch {}
+        fail('is held by something that is not this agent');
+      });
+      sock.on('error', (e) => {
+        clearTimeout(timer);
+        // Gone between the two (a copy that just exited): try the port again, a few times (an outgoing socket can hold it too).
+        if (e.code === 'ECONNREFUSED' && refused < 3) return wait(200).then(() => lockAt(port, me, onHandover, tries, refused + 1).then(done));
+        fail(`could not be asked: ${e.message}`);
+      });
+    });
+    server.listen({ port, host: '127.0.0.1', exclusive: true });
+  });
+}
+
+/**
+ * Become this PC's one copy for this token, or step aside: resolves { held } once this copy holds it (held: null when no
+ * lock could be had, and Citadel keeps any second copy off), or { exit: line } when another copy runs here and this one
+ * should end. me: { pid, file, boot, started }. onHandover(asker) runs in the holder when a session copy asks a boot copy.
+ * @param {{ token: string, me: { pid: number, file: string, boot: boolean, started: number }, onHandover: (asker: object) => void, log?: (line: string) => void, port?: number, retryMs?: number }} o
+ */
+export async function oneCopy({ token, me: who, onHandover, log = () => {}, port = lockPort(token), retryMs = 2000 }) {
+  // Which token, without the token: another token's copy whose hash lands on the same port is not this one's.
+  const me = { ...who, key: createHash('sha256').update(`lock:${token}`).digest('hex').slice(0, 12) };
+  let said = false;
+  let past = 0;
+  for (;;) {
+    const r = await lockAt(port, me, onHandover);
+    if (r.held) return { held: r.held, port: r.port };
+    if (r.other && r.other.key !== me.key && past < LOCK_TRIES) {
+      r.sock.destroy();
+      port = r.port + 1;
+      past++;
+      continue;
+    }
+    if (!r.other || r.other.key !== me.key) {
+      log(`Couldn't make sure this is the only copy here (${r.why ?? 'its ports are held by other tokens'}): running anyway; Citadel keeps a second copy with this token off.`);
+      return { held: null };
+    }
+    const o = r.other;
+    const since = Number.isFinite(o.started) ? `since ${new Date(o.started).toLocaleTimeString()}` : '';
+    if (!me.boot && o.boot) {
+      if (!said) log(`The copy Windows started at boot runs here (process ${o.pid}): it hands over to this one once nothing it runs would be cut.`);
+      said = true;
+      r.sock.destroy();
+      await wait(retryMs);
+      continue;
+    }
+    if (me.boot && !o.boot) {
+      if (!said) log(`A copy runs in the signed-in session here (process ${o.pid}): this one waits behind it, and takes over if it ends.`);
+      said = true;
+      await new Promise((resolve) => r.sock.once('close', resolve));
+      await wait(250 + Math.floor(Math.random() * 500));
+      continue;
+    }
+    r.sock.destroy();
+    return { exit: `Another copy of this agent already runs on this PC with this token: process ${o.pid}${o.boot ? ', started at boot' : ', in a signed-in session'}, from ${o.file}${since ? `, ${since}` : ''}. This one exits: run only one.` };
+  }
+}
+
+/**
+ * Seconds to wait before connecting again (#2416): kept off or replaced, backing off, or fast while Citadel restarts; plus jitter.
+ * @param {{ err?: { standby?: boolean, replaced?: boolean } | null, retry: number, fastUntil?: number, now?: number, random?: () => number }} o
+ */
+export function reconnectWait({ err, retry, fastUntil = 0, now = Date.now(), random = Math.random }) {
+  const jitter = (s) => s + random() * s;
+  if (err?.standby) return STANDBY_WAIT_S + random() * JITTER_S;
+  if (err?.replaced) return REPLACED_WAIT_S + random() * JITTER_S;
+  if (now < fastUntil) return retry === 0 ? random() : jitter(1) + random();
+  return Math.min(30, 2 ** retry) + random() * JITTER_S;
+}
+
 // ---------- the agent ----------
 
 async function main() {
@@ -3041,6 +3195,8 @@ async function main() {
   // back for the Windows command, which registers the task itself.
   const joinCode = option('--join');
   const printJson = opts.includes('--json') && !!opts.splice(opts.indexOf('--json'), 1);
+  // The copy its boot task runs (#2416): before anyone signs in, so it sees no screen, and hands over to the session's.
+  const boot = opts.includes('--boot') && !!opts.splice(opts.indexOf('--boot'), 1);
   const [appUrl, argToken] = opts;
   let token = argToken ?? process.env.CC_MACHINE_TOKEN;
   let joinedName = null;
@@ -3142,6 +3298,31 @@ async function main() {
   if (supervised) process.once('disconnect', () => process.exit(0));
   const auth = { Authorization: `Bearer ${token}` };
   const log = (...a) => console.log(new Date().toLocaleTimeString(), ...a);
+  // One copy per token on this PC (#2416): a second exits saying where the first lives, and the boot copy hands over to the
+  // session's. Before anything else starts, so a copy that steps aside has touched nothing.
+  const agentFile = realpathSync(process.argv[1]);
+  let handingOver = null;
+  let handoverAt = 0;
+  // Installed copies only (every task and service runs --supervise): one run by hand, or a test's, isn't held to it.
+  const copy = !(supervised || boot)
+    ? { held: null }
+    : await oneCopy({
+        token,
+        me: { pid: process.pid, file: agentFile, boot, started: Date.now() },
+        log,
+        onHandover: (asker) => {
+          if (handingOver) return;
+          handingOver = asker;
+          handoverAt = Date.now();
+          log(`The copy in the signed-in session (process ${asker.pid}) asked to take over: handing over once nothing here would be cut.`);
+        },
+      });
+  if (copy.exit) {
+    log(copy.exit);
+    process.exit(0);
+  }
+  // Only an installed copy keeps an id: a copy run by hand (or a test) leaves no file beside it.
+  const instance = supervised || boot ? instanceId(dirname(agentFile)) : '';
 
   const configFile = configArg && resolve(configArg);
   // A Windows test run asks for its size on this PC (#2120); a non-200 answer (an older server) throws, and the run goes ahead.
@@ -3281,7 +3462,8 @@ async function main() {
   if (process.platform === 'win32') setInterval(async () => hypervMoved(await hypervNow(), sentHyperv) && sendInfo(), HYPERV_EVERY_MS).unref();
   // Build 11 P4: what is in front of this PC's person, so CI starts nothing new here while they're in a game (src/owner-busy.ts).
   // F4: with its power and network, and the answer says whether a job of Citadel's runs here, which keeps the PC awake.
-  if (process.platform === 'win32') {
+  // Not from the boot copy: it runs where no screen is (session 0), and its session copy takes over at their sign-in.
+  if (process.platform === 'win32' && !boot) {
     const awake = awakeHold({ log });
     setInterval(awake.tick, 60_000).unref();
     watchFront({
@@ -3480,7 +3662,23 @@ async function main() {
         .catch(() => false),
   });
   setInterval(() => updater.check().catch((err) => log(`Update failed: ${err.message}`)), 15_000).unref();
+  // A session copy asked this boot copy to hand over (#2416): no new workspace task, and it ends once nothing it runs would
+  // be cut, as an update waits (GPU jobs run on in their containers, and the session copy takes them up): lent MCP sessions
+  // for up to UPDATE_DRAIN_MS, then they reconnect to the session copy. shortcut: as for an update, new builds and minion
+  // turns still come (refusing one fails it), so a PC kept busy hands over in its first gap; have Citadel hold new work for
+  // a handing-over copy if busy PCs go long without busy detection.
+  setInterval(() => {
+    if (!handingOver) return;
+    if (host) host.updating = true;
+    const busy = updater.busy(Date.now() - handoverAt > UPDATE_DRAIN_MS);
+    if (busy) return;
+    log(`Handed over to the copy in the signed-in session (process ${handingOver.pid}).`);
+    copy.held?.close();
+    process.exit(0);
+  }, 5_000).unref();
   let retry = 0;
+  let fastUntil = 0;
+  let keptOff = '';
   async function connect() {
     const url = new URL('/api/machines/connect', appUrl);
     url.searchParams.set('host', hostname());
@@ -3489,6 +3687,10 @@ async function main() {
     if (managed) url.searchParams.set('v', '2');
     // It updates itself (#2337), which only a supervised one can: a Citadel that sees no update=1 shows the row's Update.
     if (supervised) url.searchParams.set('update', '1');
+    // Which install this is, and whether it's the copy Windows started at boot (#2416): two copies on one token are told apart.
+    url.searchParams.set('instance', instance);
+    url.searchParams.set('path', agentFile);
+    if (boot) url.searchParams.set('boot', '1');
     // The app pings every 25 s. Silence for a minute (after a sleep, say) means the connection is dead though
     // nothing said so: drop it and connect again. A beat every 20 s tells the app this computer is awake, and on a test box who has its screen (#1422).
     const quiet = new AbortController();
@@ -3520,11 +3722,17 @@ async function main() {
       if (msg.hello) {
         log(`Connected to ${new URL(appUrl).host} as "${msg.hello}". Minions can use ${describe}${!managed && host?.workspaces.size ? ` and workspaces ${[...host.workspaces.keys()].join(', ')}` : ''} while this runs.`);
         retry = 0;
+        keptOff = '';
         // After the info that lists what this agent holds: then whatever ended while it was away is reported.
         sendInfo().then(() => (runner.connected(), builds.connected()));
         updater.connected();
       } else if (msg.files) {
         updater.want(msg.files).catch((err) => log(`Update failed: ${err.message}`));
+      } else if (msg.restarting) {
+        // Citadel is restarting (#2416): the connection drops in a moment, and the next server is up within seconds.
+        fastUntil = Date.now() + RESTART_FAST_MS;
+      } else if (msg.standby) {
+        throw Object.assign(new Error(`this machine's token is in use on ${msg.by || 'another PC'}, so Citadel keeps this copy off. Its owner keeps one on the machine's card; until then this one tries again every minute`), { standby: true, by: String(msg.by ?? '') });
       } else if (msg.replaced) {
         throw Object.assign(new Error(`another agent connected with this machine's token, from ${msg.by || 'another computer'}; run only one`), { replaced: true });
       } else if (msg.lend) {
@@ -3576,9 +3784,12 @@ async function main() {
     } catch (err) {
       // The app ends every session when this connection drops; stop their servers too.
       for (const id of [...sessions.keys()]) stopServer(id);
-      const wait = err.replaced ? REPLACED_WAIT_S : Math.min(30, 2 ** retry++);
-      log(`Disconnected: ${err.message}. Retrying in ${wait}s.`);
-      await new Promise((r) => setTimeout(r, wait * 1000));
+      const s = reconnectWait({ err, retry, fastUntil });
+      if (!err.standby && !err.replaced) retry++;
+      // Kept off: said once, not every minute.
+      if (!err.standby || keptOff !== err.by) log(`Disconnected: ${err.message}. Retrying in ${Math.round(s)}s.`);
+      keptOff = err.standby ? err.by : '';
+      await new Promise((r) => setTimeout(r, s * 1000));
     }
   }
 }

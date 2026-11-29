@@ -3,10 +3,10 @@
 // the real server, two real agents (public/machine-agent.mjs) with workspace tools, and a stand-in claude.
 import assert from 'node:assert/strict';
 import type { ChildProcess } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
-import { bootServer, ok, stopProcs, tempRoot, until, type Booted } from './helpers.ts';
+import { bootServer, ok, REPO, stopProcs, tempRoot, until, type Booted } from './helpers.ts';
 import { machineFakes } from './machine-fakes.ts';
 import { pickJobMachine, WindowsPool, type JobMachine } from '../src/machine-pick.ts';
 
@@ -71,12 +71,16 @@ before(async () => {
 });
 
 /** A machine whose agent offers workspace `w`, ticked, with its Windows screen role lent to these schemes, to every turn there (a person's own machine opens only to the turns that got it at their start: the old minion's token, after its turn ended, still has to reach the next PC). */
-async function windowsMachine(name: string, schemes: number[]) {
+/** boot: its agent is the copy Windows started at boot (#2416), so nobody is signed in; a copy of the agent, which keeps its install id beside it. */
+async function windowsMachine(name: string, schemes: number[], boot = false) {
   const dir = join(root, name);
   mkdirSync(join(dir, 'w'), { recursive: true });
   writeFileSync(join(dir, 'machine-agent.json'), JSON.stringify({ workspaces: { w: { path: join(dir, 'w'), tasks: { hi: { run: [process.execPath, '-e', 'console.log(1)'] } } } } }));
   const { machine, token } = await call('/api/machines', { name }, 'POST');
-  const started = startMachineAgent({ base: srv.base, token, os: { os: 'windows', name: 'Windows 11' }, run: ['--config', join(dir, 'machine-agent.json'), '--', process.execPath, mcpServer] });
+  const file = join(dir, 'machine-agent.mjs');
+  copyFileSync(join(REPO, 'public/machine-agent.mjs'), file);
+  const run = [...(boot ? ['--boot'] : []), '--config', join(dir, 'machine-agent.json'), '--', process.execPath, mcpServer];
+  const started = startMachineAgent({ base: srv.base, token, os: { os: 'windows', name: 'Windows 11' }, run, file });
   await until(`${name} to report its workspace`, async () => (await call('/api/machines')).find((m: { name: string; workspaces: unknown[] }) => m.name === name && m.workspaces.length));
   await call(`/api/machines/${machine.id}`, { workspace_tools: true, lend: { server: null, workspaces: ['w'] } }, 'PATCH');
   await call(`/api/machines/${machine.id}/roles`, { role: 'screen', on: true, projects: schemes, everyone: true }, 'PATCH');
@@ -144,6 +148,21 @@ test('two Windows machines: a minion sticks to one and moves when it goes away; 
   const refused = await pooled(turn.token);
   assert.equal(refused.status, 503);
   assert.match(refused.text, /No Windows machine lent to Other/);
+});
+
+test('a Windows machine at the sign-in screen (its agent started at boot, #2416) takes no desktop job: it waits for someone to sign in', async () => {
+  const scheme = await call('/api/projects', { name: 'Unattended' }, 'POST');
+  const box = await windowsMachine('win-boot', [scheme.id], true);
+  await until('it reads as signed out', async () => (await call('/api/machines')).find((m: { name: string; signed_out?: boolean }) => m.name === 'win-boot')?.signed_out);
+  const before = turns().length;
+  await call(`/api/projects/${scheme.id}/tickets`, { message: 'windows while nobody is signed in', machines: ['windows'] }, 'POST');
+  const turn = (await until('a turn', () => turns().length > before && turns())).at(-1);
+  // Its pooled tools can't open (as when no machine is online), and asked by hand they say why.
+  assert.ok(turn.error, 'the Windows tools did not open');
+  const refused = await pooled(turn.token);
+  assert.equal(refused.status, 503, refused.text);
+  assert.match(refused.text, /win-boot is at the Windows sign-in screen: desktop jobs wait until someone signs in/);
+  box.agent.kill();
 });
 
 test('a GPU job with no machine named goes to a machine whose GPU jobs role is lent to the scheme; another scheme is refused', async () => {

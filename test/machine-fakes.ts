@@ -78,7 +78,7 @@ process.stdin.resume();
   report({ args, system, message, allow, results, token: process.env.COORDINATOR_TOKEN });
   console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'done' }));
   process.exit(0);
-})().catch((err) => { report({ args, error: String(err) }); process.exit(1); });
+})().catch((err) => { report({ args, error: String(err), token: process.env.COORDINATOR_TOKEN }); process.exit(1); });
 `,
   );
   chmodSync(fakeClaude, 0o755);
@@ -99,10 +99,10 @@ globalThis.fetch = (url, init) => {
 `,
   );
 
-  /** `run` is the agent's command line after the token (default: the stand-in MCP server); `env` is added to the process environment; `os` makes it report that OS and its name (a PC it isn't), for a role only that PC can do. */
-  function startMachineAgent({ base, token, run = ['--', process.execPath, mcpServer], env = {}, os }: { base: string; token: string; run?: string[]; env?: NodeJS.ProcessEnv; os?: { os: 'windows' | 'linux' | 'macos'; name: string } }) {
+  /** `run` is the agent's command line after the token (default: the stand-in MCP server); `env` is added to the process environment; `os` makes it report that OS and its name (a PC it isn't), for a role only that PC can do; `file`, a copy of the agent to run (one that keeps an install id beside it). */
+  function startMachineAgent({ base, token, run = ['--', process.execPath, mcpServer], env = {}, os, file = join(REPO, 'public/machine-agent.mjs') }: { base: string; token: string; run?: string[]; env?: NodeJS.ProcessEnv; os?: { os: 'windows' | 'linux' | 'macos'; name: string }; file?: string }) {
     const fake = os ? { CC_FAKE_OS: os.os, CC_FAKE_OS_NAME: os.name, NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ''} --import ${pathToFileURL(claimOs)}` } : {};
-    const agent = spawn(process.execPath, [join(REPO, 'public/machine-agent.mjs'), base, token, ...run], { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, MACHINES_URL: undefined, ...fake, ...env } });
+    const agent = spawn(process.execPath, [file, base, token, ...run], { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, MACHINES_URL: undefined, ...fake, ...env } });
     procs.push(agent);
     let out = '';
     agent.stdout!.on('data', (d) => (out += d));

@@ -79,13 +79,15 @@ export function machineJoinWindows(url, code) {
  */
 function windowsScript(url, name, token, say, join) {
   const task = taskName(name);
-  // Disabled as well as stopped, or the 5-minute trigger starts it again; its node goes too, in case
+  // Both tasks: the logon one and its twin at boot, which machine-boot-task.mjs adds from an admin PowerShell (#2416, "<task> at boot").
+  const both = `Get-ScheduledTask -TaskName "${task}", "${task} at boot" -ErrorAction SilentlyContinue`;
+  // Disabled as well as stopped, or the repeating triggers start it again; its node goes too, in case
   // stopping its hidden console leaves it running.
   const help = {
     watch: `Get-Content -Wait -Encoding UTF8 "$env:USERPROFILE\\coordinator-agent\\machine-agent-${name}.log"`,
-    stop: `Disable-ScheduledTask -TaskName "${task}" | Out-Null; Stop-ScheduledTask -TaskName "${task}"; ${killAgent(name)}`,
-    start: `Enable-ScheduledTask -TaskName "${task}" | Out-Null; Start-ScheduledTask -TaskName "${task}"`,
-    remove: `Unregister-ScheduledTask -TaskName "${task}" -Confirm:$false; ${killAgent(name)}`,
+    stop: `${both} | Disable-ScheduledTask | Out-Null; ${both} | Stop-ScheduledTask; ${killAgent(name)}`,
+    start: `${both} | Enable-ScheduledTask | Out-Null; Start-ScheduledTask -TaskName "${task}"`,
+    remove: `${both} | Unregister-ScheduledTask -Confirm:$false; ${killAgent(name)}`,
   };
   return [
     '& {',
@@ -106,14 +108,17 @@ function windowsScript(url, name, token, say, join) {
     // 5 minutes, which IgnoreNew skips while it runs. An explicit duration: some Windows 10 builds refuse none.
     '$triggers = (New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME), (New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 5) -RepetitionDuration (New-TimeSpan -Days 3650))',
     // A running copy keeps its old arguments through Register -Force, and Start leaves it be.
-    `Stop-ScheduledTask -TaskName "${task}" -ErrorAction SilentlyContinue; ${killAgent(name)}`,
+    `${both} | Stop-ScheduledTask -ErrorAction SilentlyContinue; ${killAgent(name)}`,
     `Register-ScheduledTask -Force -TaskName "${task}" -Action $action -Trigger $triggers -Settings $settings | Out-Null`,
     '$skip = @(Get-Content $log -Encoding UTF8 -ErrorAction SilentlyContinue).Count',
     `Start-ScheduledTask -TaskName "${task}"`,
     '"Started. Waiting for it to connect..."',
     'foreach ($i in 1..40) { Start-Sleep -Milliseconds 500; $all = @(Get-Content $log -Encoding UTF8 -ErrorAction SilentlyContinue); if ($all.Count -lt $skip) { $skip = 0 }; $said = @($all | Select-Object -Skip $skip); if ($said -match "Connected to |rejected|refused") { break } }',
     '$said',
-    'if ($said -match "Connected to ") { "It runs in the background now, also after you close this window, and starts again at every logon." } else { "It has not connected yet: the lines above say why (nothing above means it did not start)." }',
+    // Its twin at boot (#2416) needs admin: Windows refuses an S4U task to anyone else, so only an elevated paste adds it.
+    '$admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)',
+    `$boot = if ($admin) { curl.exe -fsSLo "$dir\\machine-boot-task.mjs" ${url}/machine-boot-task.mjs; & $node "$dir\\machine-boot-task.mjs" "$dir\\machine-agent.mjs" } else { "" }`,
+    'if ($said -match "Connected to ") { if ("$boot" -match "^Added|already there") { "It runs in the background now, also after you close this window, and starts again when the PC starts (before anyone signs in) and at every logon." } else { "It runs in the background now, also after you close this window, and starts again at every logon. To have it start with the PC, before anyone signs in (after a Windows Update restart, say), paste this again in PowerShell run as administrator." } } else { "It has not connected yet: the lines above say why (nothing above means it did not start)." }',
     say(`Its output: ${help.watch}`),
     say(`Stop it: ${help.stop}`),
     say(`Start it again: ${help.start}`),

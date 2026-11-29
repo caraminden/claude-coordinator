@@ -10,6 +10,7 @@ import { blocking, cannot, capsLine, changeRole, managesRoles, noMsvc, orderLine
 import { heldCaps, signInPart, workerSection, workerState } from './machine-worker-row.js';
 import { meterPart } from './machine-meter.js';
 import { setupPart } from './role-setup-card.js';
+import { copiesPart, signInLine } from './machine-agent-copies.js';
 import { lastRun } from './role-setup.js';
 import { toast } from './ui/status.js';
 
@@ -628,6 +629,8 @@ export function machineCard(m, { live, redraw, tools, head = null, details }) {
     { class: `mcard${gone ? ' away' : ''}`, 'data-name': m.name, 'data-id': String(m.id) },
     h('div', { class: 'mcard-head' }, h('span', { class: `dot ${gone ? 'asleep' : m.status}` }), h('h4', {}, m.name), h('span', { class: 'muted small' }, statusLine(m, pc)), h('span', { class: 'spacer' }), chips(m, pc), head),
     blockLine(m),
+    signInLine(m),
+    copiesPart(m, redraw, isMine(m) || !!account?.admin),
     h('div', { class: 'mcard-tiles' }, meTile(m, live, redraw), usTile(m, redraw)),
     // Its worker once it's here, and Minion turns' Set up steps (an administrator paste among them) until they pass.
     o.me && turns?.on ? h('div', { class: 'mcard-me-more' }, m.worker ? workerSection(m, redraw, { bare: true }) : null, !m.worker?.here || lastRun(turns)?.ok !== true ? setupPart(m, turns, redraw) : null, m.worker ? capsLine(m, turns, redraw) : null, m.worker ? orderLine(m, redraw) : null) : null,

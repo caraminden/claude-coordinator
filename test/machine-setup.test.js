@@ -153,17 +153,25 @@ test('the Windows task runs hidden, logs, replaces a running copy and shows what
   assert.match(win, /-Execute "\$env:SystemRoot\\System32\\conhost\.exe" -WorkingDirectory \$dir -Argument "--headless `"\$node`" `"\$dir\\machine-agent\.mjs`" --supervise https:\/\/a ccm_1_x --config `"\$dir\\machine-agent\.json`" --log `"\$log`""/);
   assert.match(win, /\$log = "\$dir\\machine-agent-pc\.log"/);
   const at = (s) => win.indexOf(s);
-  assert.ok(at('Stop-ScheduledTask -TaskName "Coordinator agent (pc)" -ErrorAction SilentlyContinue') < at('Register-ScheduledTask'));
+  // Both tasks: the logon one and the twin machine-boot-task.mjs adds from an admin PowerShell to start it at boot (#2416).
+  const both = 'Get-ScheduledTask -TaskName "Coordinator agent (pc)", "Coordinator agent (pc) at boot" -ErrorAction SilentlyContinue';
+  assert.ok(at(`${both} | Stop-ScheduledTask -ErrorAction SilentlyContinue`) < at('Register-ScheduledTask'));
   // Restart-on-failure misses an agent that is killed: a 5-minute trigger starts it again, skipped while it runs.
   assert.match(win, /-MultipleInstances IgnoreNew/);
   assert.match(win, /\$triggers = \(New-ScheduledTaskTrigger -AtLogOn -User \$env:USERNAME\), \(New-ScheduledTaskTrigger -Once -At \(Get-Date\) -RepetitionInterval \(New-TimeSpan -Minutes 5\) -RepetitionDuration \(New-TimeSpan -Days 3650\)\)/);
   assert.match(win, /Register-ScheduledTask -Force -TaskName "Coordinator agent \(pc\)" -Action \$action -Trigger \$triggers /);
   // So stopping it disables the task too, and quotes inside the printed lines are doubled for PowerShell.
-  assert.match(win, /'Stop it: Disable-ScheduledTask -TaskName "Coordinator agent \(pc\)" \| Out-Null; Stop-ScheduledTask [^\n]*-Filter "Name=''node\.exe''" [^\n]*machine-agent-pc\.log[^\n]*'\n/);
+  assert.ok(win.includes(`'Stop it: ${both} | Disable-ScheduledTask | Out-Null; ${both} | Stop-ScheduledTask;`));
+  assert.match(win, /'Stop it: [^\n]*-Filter "Name=''node\.exe''" [^\n]*machine-agent-pc\.log[^\n]*'\n/);
   assert.ok(at('$skip = @(Get-Content $log') < at('Start-ScheduledTask -TaskName "Coordinator agent (pc)"'));
   assert.ok(at('Start-ScheduledTask -TaskName "Coordinator agent (pc)"') < at('foreach ($i in 1..40)'));
+  // The twin at boot needs admin (#2416): only an elevated paste runs machine-boot-task.mjs, after the logon task it copies is
+  // registered; any other says to paste it again as administrator rather than claiming it starts with the PC.
+  assert.ok(at('Register-ScheduledTask') < at('machine-boot-task.mjs"'));
+  assert.match(win, /\$boot = if \(\$admin\) \{ curl\.exe -fsSLo "\$dir\\machine-boot-task\.mjs" https:\/\/[^ ]+\/machine-boot-task\.mjs; & \$node "\$dir\\machine-boot-task\.mjs" "\$dir\\machine-agent\.mjs" \} else \{ "" \}/);
+  assert.match(win, /if \("\$boot" -match "\^Added\|already there"\) \{ "[^"]*starts again when the PC starts[^"]*" \} else \{ "[^"]*starts again at every logon\. To have it start with the PC[^"]*paste this again in PowerShell run as administrator\." \}/);
   assert.match(win, /'Its output: Get-Content -Wait -Encoding UTF8 "\$env:USERPROFILE\\coordinator-agent\\machine-agent-pc\.log"'/);
-  assert.match(win, /'Remove it: Unregister-ScheduledTask -TaskName "Coordinator agent \(pc\)" -Confirm:\$false; Get-CimInstance /);
+  assert.ok(win.includes(`'Remove it: ${both} | Unregister-ScheduledTask -Confirm:$false; Get-CimInstance `));
   assert.match(win, /\n}$/);
 });
 

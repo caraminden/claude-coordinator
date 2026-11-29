@@ -31,8 +31,9 @@ function stream() {
       for (const line of String(chunk).split('\n')) if (line.startsWith('data: ')) res.sent.push(JSON.parse(line.slice(6)));
       return true;
     },
-    end() {
+    end(chunk?: string) {
       if (res.ended) return;
+      if (chunk) res.write(chunk);
       res.ended = true;
       res.emit('close');
     },
@@ -143,14 +144,105 @@ test('an agent that beats and then goes quiet (a laptop asleep) is dropped withi
   }
 });
 
-test('a second agent with the same token takes over, and the first is told so before its stream ends', () => {
+test('a second PC on the same token stays off while the first is live (#2416), and takes over once the first goes quiet, telling it so', () => {
+  mock.timers.enable({ apis: ['Date'] });
+  try {
+    const { relay, box } = world();
+    const first = stream();
+    relay.connectAgent(box, first, { host: 'laptop', command: 'fake-mcp' });
+    const second = stream();
+    relay.connectAgent(box, second, { host: 'desktop', command: 'fake-mcp' });
+    assert.equal(first.ended, false, 'the live copy keeps the row');
+    assert.equal(second.ended, true);
+    assert.deepEqual(second.sent.at(-1), { replaced: true, standby: true, by: 'laptop' });
+    mock.timers.tick(46_000); // past BEAT_LATE_MS with no beat
+    relay.connectAgent(box, stream(), { host: 'desktop', command: 'fake-mcp' });
+    assert.equal(first.ended, true);
+    assert.deepEqual(first.sent.at(-1), { replaced: true, by: 'desktop' });
+    assert.equal(relay.isOnline(box.id), true);
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test('two copies on one token (#2416): the card shows both, Keep this one turns the other away for good, either way round', () => {
+  mock.timers.enable({ apis: ['Date'] });
+  try {
+    const { relay, box, store } = world();
+    const laptop = stream();
+    relay.connectAgent(box, laptop, { host: 'laptop', command: 'fake-mcp', instance: 'aaaa', path: 'C:\\a' });
+    relay.connectAgent(box, stream(), { host: 'desktop', command: 'fake-mcp', instance: 'bbbb', path: 'C:\\b', boot: true });
+    const row = () => relay.view(store.getMachine(box.id)!);
+    assert.deepEqual(row().copies, { here: { host: 'laptop', instance: 'aaaa', path: 'C:\\a', boot: false }, other: { host: 'desktop', instance: 'bbbb', path: 'C:\\b', boot: true, seen: Date.now() }, picked: false, kept: null });
+    assert.equal(row().signed_out, false);
+    assert.equal(relay.keepCopy(box, { host: 'nowhere', instance: '' }), false, 'a copy that is not on the card');
+    // Keep that one: the connected copy is told it is kept off and dropped, and the kept one takes the row on its next try.
+    assert.equal(relay.keepCopy(box, { host: 'desktop', instance: 'bbbb' }), true);
+    assert.equal(laptop.ended, true);
+    assert.deepEqual(laptop.sent.at(-1), { replaced: true, standby: true, by: 'desktop' });
+    const desktop = stream();
+    relay.connectAgent(box, desktop, { host: 'desktop', command: 'fake-mcp', instance: 'bbbb', boot: true });
+    assert.equal(desktop.ended, false);
+    assert.equal(row().signed_out, true, 'the boot copy holds it: Needs you to sign in');
+    assert.deepEqual(row().copies?.picked, true);
+    // The laptop stays off even once the desktop goes quiet: its owner turned it away.
+    mock.timers.tick(60_000);
+    const again = stream();
+    relay.connectAgent(box, again, { host: 'laptop', command: 'fake-mcp', instance: 'aaaa' });
+    assert.equal(again.ended, true);
+    assert.deepEqual(again.sent.at(-1), { replaced: true, standby: true, by: 'desktop' });
+    // Keep this one, back the other way: the pick is kept in the store and the desktop is the one turned away now.
+    assert.equal(relay.keepCopy(box, { host: 'laptop', instance: 'aaaa' }), true);
+    assert.deepEqual(store.getSetting(`machine-kept:${box.id}`), { keep: { host: 'laptop', instance: 'aaaa' }, off: [{ host: 'desktop', instance: 'bbbb' }] });
+    assert.equal(desktop.ended, true);
+    relay.connectAgent(box, stream(), { host: 'laptop', command: 'fake-mcp', instance: 'aaaa' });
+    assert.equal(relay.isOnline(box.id), true);
+    // A contender not seen for 5 minutes leaves the card.
+    mock.timers.tick(5 * 60_000 + 1);
+    assert.equal(row().copies, null);
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test('the same install reconnecting takes its own row back at once (#2416), and an agent from before (no install id) on the same PC too', () => {
   const { relay, box } = world();
   const first = stream();
-  relay.connectAgent(box, first, { host: 'laptop', command: 'fake-mcp' });
-  relay.connectAgent(box, stream(), { host: 'desktop', command: 'fake-mcp' });
+  relay.connectAgent(box, first, { host: 'pc', command: 'fake-mcp', instance: 'aaaa' });
+  const again = stream();
+  relay.connectAgent(box, again, { host: 'PC', command: 'fake-mcp', instance: 'aaaa' });
   assert.equal(first.ended, true);
-  assert.deepEqual(first.sent.at(-1), { replaced: true, by: 'desktop' });
-  assert.equal(relay.isOnline(box.id), true);
+  assert.equal(again.ended, false);
+  const old = stream();
+  relay.connectAgent(box, old, { host: 'pc', command: 'fake-mcp' });
+  assert.equal(again.ended, true);
+  assert.equal(old.ended, false);
+});
+
+test('at shutdown every agent and runner agent is told Citadel is restarting (#2416), so they redial at once', () => {
+  const { relay, box } = world();
+  const agent = stream();
+  relay.connectAgent(box, agent, { host: 'pc', command: 'fake-mcp' });
+  const runner = stream();
+  relay.connectAgent(box, runner, { host: 'pc', command: '', runners: true, os: 'windows' });
+  relay.restarting();
+  assert.deepEqual(agent.sent.at(-1), { restarting: true });
+  assert.deepEqual(runner.sent.at(-1), { restarting: true });
+  assert.ok(agent.ended && runner.ended, 'the streams end with it, so it is flushed and they redial now, not at the exit');
+});
+
+test("an agent from before (#2372) on another PC is kept off and shown on the card as the second copy (#2416); one on the same PC isn't", () => {
+  const { relay, box, store } = world();
+  relay.connectAgent(box, stream(), { host: 'laptop', command: 'fake-mcp', instance: 'aaaa', selfUpdate: true });
+  const old = stream();
+  relay.connectAgent(box, old, { host: 'laptop', command: 'fake-mcp' });
+  assert.equal(old.ended, true);
+  assert.equal(relay.view(store.getMachine(box.id)!).copies, null, 'an old copy on the same PC is just a stray');
+  const elsewhere = stream();
+  relay.connectAgent(box, elsewhere, { host: 'desktop', command: 'fake-mcp' });
+  assert.equal(elsewhere.ended, true);
+  assert.deepEqual(elsewhere.sent.at(-1), { replaced: true, by: 'laptop' });
+  assert.equal(relay.view(store.getMachine(box.id)!).copies?.other.host, 'desktop');
 });
 
 test('the GPU jobs switch (#1175): off, run-gpu is refused before it reaches the machine and a running one is stopped', async () => {

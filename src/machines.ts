@@ -275,6 +275,11 @@ interface Agent {
   report?: MachineReport | null;
   /** It updates itself (#2337): it said update=1 as it connected, so its row never shows Update. */
   selfUpdate?: boolean;
+  /** Its install (#2416): the id kept beside its file and that file's path; empty from an agent from before. */
+  instance?: string;
+  path?: string;
+  /** The copy Windows started at boot, before anyone signed in (#2416): desktop jobs wait for its owner's sign-in. */
+  boot?: boolean;
   /** The manifest version last sent to it, so a reload that changed nothing sends nothing. */
   sent?: string;
   /** Where its update stands, as it last said. */
@@ -436,11 +441,29 @@ export type RunnerAgent = {
   update?: RunnerUpdate;
 };
 
+/** One copy of a machine's agent, as two on one token are told apart (#2416): its PC, its install's id and file, and whether Windows started it at boot. */
+export type AgentCopy = { host: string; instance: string; path: string; boot: boolean };
+/** A copy as the owner's pick names it: its PC and its install. */
+export type CopyId = { host: string; instance: string };
+/** Which copy its owner kept, and the ones they turned away, which stay off until picked (#2416). */
+export type KeptCopy = { keep: CopyId; off: CopyId[] };
+/** How long a copy kept off still shows on the card after its last try: it tries every minute or so. */
+const CONTENDER_SHOWN_MS = 5 * 60_000;
+const keptKey = (machineId: number) => `machine-kept:${machineId}`;
+
+/** Whether two copies are one (#2416): the same PC, and the same install where both say (an agent from before says none). */
+export function sameCopy(a: CopyId, b: CopyId): boolean {
+  return a.host.toLowerCase() === b.host.toLowerCase() && (!a.instance || !b.instance || a.instance === b.instance);
+}
+const copyOf = (a: Agent): AgentCopy => ({ host: a.host, instance: a.instance ?? '', path: a.path ?? '', boot: !!a.boot });
+
 export class MachineRelay {
   /** Each machine's agent (public/machine-agent.mjs). */
   private agents = new Map<number, Agent>();
   /** When each machine's stray agent was last logged as kept off (#2372): once an hour, not at every retry. */
   private strayLogged = new Map<number, number>();
+  /** Each machine's copy kept off its row (#2416), as it last tried: the card shows it beside the one connected. */
+  private contenders = new Map<number, AgentCopy & { seen: number }>();
   /**
    * Each machine's CI runner agents, beside its agent on the same row and token (Build 7 M2b: one row per PC), by
    * `<machine id>:<os>`: a Windows one and a Linux one in WSL can both be on one PC.
@@ -620,6 +643,10 @@ export class MachineRelay {
       /** Where a self-updating agent's update stands (#2337), as it last said; null for one from before or offline. */
       agent_update: agent?.update ?? null,
       agent_self_update: !!agent?.selfUpdate,
+      /** Its agent is the copy Windows started at boot (#2416): nobody is signed in, so desktop jobs wait for its owner. */
+      signed_out: !!agent?.boot,
+      /** A second copy on its token, kept off (#2416): the card shows both, with Keep this one on each. Null: none. */
+      copies: this.copies(machine.id, agent),
       /** Its roles for the row's cards (Build 7 M3): each switched on or off, with its schemes and caps (the Tools ticks are lend's). */
       roles: this.store.machineRoles(machine.id).map(({ caps: { ticks: _, ...caps }, ...r }) => ({ ...r, name: ROLE_NAMES[r.role], caps })),
       /** The roles Pause all switched off, to come back on one click; null when it isn't paused. */
@@ -742,34 +769,98 @@ export class MachineRelay {
     this.agents.get(machineId)?.res.write(`data: ${JSON.stringify({ worker: 'poke' })}\n\n`);
   }
 
+  /** The owner's pick between two copies (#2416), or null before any. */
+  keptCopy(machineId: number): KeptCopy | null {
+    return this.store.getSetting<KeptCopy>(keptKey(machineId)) ?? null;
+  }
+
+  /**
+   * Its owner keeps one of the two copies the card shows (#2416): the other is turned away and stays off until picked.
+   * Keeping the one kept off tells the connected one to stand by, and the kept one takes the row at its next try, within
+   * about a minute. False when neither copy is that one.
+   */
+  keepCopy(machine: Machine, keep: CopyId): boolean {
+    const agent = this.agents.get(machine.id);
+    const here = agent ? copyOf(agent) : null;
+    const other = this.contenders.get(machine.id) ?? null;
+    const both = [here, other].filter((c): c is AgentCopy => !!c);
+    if (!both.some((c) => sameCopy(c, keep))) return false;
+    const id = (c: CopyId): CopyId => ({ host: c.host, instance: c.instance });
+    this.store.setSetting(keptKey(machine.id), { keep: id(keep), off: both.filter((c) => !sameCopy(c, keep)).map(id) } satisfies KeptCopy);
+    if (agent && here && !sameCopy(here, keep)) {
+      agent.res.write(`data: ${JSON.stringify({ replaced: true, standby: true, by: keep.host })}\n\n`);
+      this.dropAgent(machine.id, agent);
+      this.contenders.set(machine.id, { ...here, seen: Date.now() });
+    } else this.onChange();
+    return true;
+  }
+
+  /** Two copies on its token (#2416) as its card shows them: the one connected, the one kept off, and whether its owner picked. */
+  private copies(machineId: number, agent: Agent | undefined) {
+    const other = this.contenders.get(machineId);
+    if (!other || Date.now() - other.seen > CONTENDER_SHOWN_MS) return null;
+    const pick = this.keptCopy(machineId);
+    return { here: agent ? copyOf(agent) : null, other: { ...other }, picked: !!pick?.off.some((c) => sameCopy(c, other)), kept: pick?.keep ?? null };
+  }
+
+  /** Its agent is the copy Windows started at boot, so nobody is signed in (#2416): desktop (screen) jobs wait. */
+  signedOut(machineId: number): boolean {
+    return !!this.agents.get(machineId)?.boot;
+  }
+
+  /** The server is going down for a restart (#2416): every agent hears so and dials the next one at once, with no backoff. */
+  restarting() {
+    const msg = `data: ${JSON.stringify({ restarting: true })}\n\n`;
+    // end, not write: the stream flushes the notice and closes now, on either listener, rather than at the exit's cut.
+    for (const a of this.agents.values()) a.res.end(msg);
+    for (const r of this.runnerAgents.values()) r.res.end(msg);
+  }
+
   /** A machine's agent connected: hold the stream open and send it its sessions' messages. */
-  connectAgent(machine: Machine, res: ServerResponse, info: { host: string; command: string; runners?: boolean; managed?: boolean; os?: 'windows' | 'linux'; selfUpdate?: boolean }) {
+  connectAgent(machine: Machine, res: ServerResponse, info: { host: string; command: string; runners?: boolean; managed?: boolean; os?: 'windows' | 'linux'; selfUpdate?: boolean; instance?: string; path?: string; boot?: boolean }) {
     if (info.runners) return this.connectRunner(machine, res, info.host, info.os ?? 'windows', info.selfUpdate === true);
-    // A newer connection wins: the old one is a laptop that dropped off without the server noticing.
-    // Told so, the old one waits a while before it tries again: two agents with one token would otherwise drop each other at once, forever.
+    // Two copies on one token (#2416): the one connected keeps the row while it beats, and a copy from another PC (or
+    // another install on this one) is kept off, told whose it is, and shown on the card beside it, where the owner keeps
+    // one. Before, the newer won and the two swapped every 10 minutes. The same copy dialling again (a laptop that
+    // dropped off unseen, the session copy taking over from the boot copy) still wins, as does any copy once the
+    // connected one's beats stop. A copy the owner turned away stays off until they pick it.
+    const me: AgentCopy = { host: info.host, instance: info.instance ?? '', path: info.path ?? '', boot: info.boot === true };
     const old = this.agents.get(machine.id);
-    // Except that one which can't update itself never takes a live self-updating agent's row (#2372): a stray old copy with
-    // this token would swap in every 10 minutes and show Update. Told the same, it waits, and with no hello it reports
-    // nothing. One whose beats stopped may be gone unseen, so the newcomer wins then, as before.
-    if (old?.selfUpdate && info.selfUpdate !== true && Date.now() - (old.beat ?? old.since) < BEAT_LATE_MS) {
+    const live = !!old && Date.now() - (old.beat ?? old.since) < BEAT_LATE_MS;
+    const pick = this.keptCopy(machine.id);
+    const turnedAway = !!pick?.off.some((c) => sameCopy(c, me));
+    // And one that can't update itself never takes a live self-updating agent's row (#2372), even from the same PC: a stray
+    // old copy with this token would swap in every 10 minutes and show Update.
+    const stray = !!old && live && !!old.selfUpdate && info.selfUpdate !== true;
+    if (turnedAway || stray || (!!old && live && !sameCopy(copyOf(old), me))) {
+      const by = old?.host ?? pick?.keep.host ?? '';
+      const seen = this.contenders.get(machine.id);
+      // A stray from another PC is still a second PC on this token: the card shows it (one on this PC is just an old copy).
+      const shown = !stray || (!!old && !sameCopy(copyOf(old), me));
+      if (shown) this.contenders.set(machine.id, { ...me, seen: Date.now() });
       if (Date.now() - (this.strayLogged.get(machine.id) ?? 0) > 3600_000) {
         this.strayLogged.set(machine.id, Date.now());
-        console.log(`Machines: ${machine.name}: an agent on ${info.host || 'an unnamed PC'} that can't update itself tried to take the row from its self-updating agent on ${old.host}; kept off. Remove that second install there.`);
+        const what = stray ? "that can't update itself" : turnedAway ? 'its owner turned away' : 'besides the one connected';
+        console.log(`Machines: ${machine.name}: an agent on ${info.host || 'an unnamed PC'}${me.path ? ` (${me.path})` : ''} ${what} tried to take the row from the one on ${by || 'another PC'}; kept off.`);
       }
       res.writeHead(200, SSE_HEADERS);
-      res.write(`data: ${JSON.stringify({ replaced: true, by: old.host })}\n\n`);
+      // replaced too: an agent from before reads only that, and waits 10 minutes before it tries again.
+      res.write(`data: ${JSON.stringify({ replaced: true, ...(stray ? {} : { standby: true }), by })}\n\n`);
       res.end();
+      if (shown && (!seen || !sameCopy(seen, me))) this.onChange();
       return;
     }
     if (old) {
       old.res.write(`data: ${JSON.stringify({ replaced: true, by: info.host })}\n\n`);
       this.dropAgent(machine.id, old);
     }
+    const waiting = this.contenders.get(machine.id);
+    if (waiting && sameCopy(waiting, me)) this.contenders.delete(machine.id);
     res.writeHead(200, SSE_HEADERS);
     res.write(`data: ${JSON.stringify({ hello: machine.name })}\n\n`);
     const mcp = machine.mcp_kind === null && mcpFromAgent(info.command);
     if (mcp) this.store.updateMachine(machine.id, mcp);
-    const agent: Agent = { res, host: info.host, command: info.command, since: Date.now(), sessions: new Set(), servers: info.managed ? [] : ['mcp'], managed: !!info.managed, found: [], workspaces: [], problems: [], timers: [], selfUpdate: info.selfUpdate === true };
+    const agent: Agent = { res, host: info.host, command: info.command, since: Date.now(), sessions: new Set(), servers: info.managed ? [] : ['mcp'], managed: !!info.managed, found: [], workspaces: [], problems: [], timers: [], selfUpdate: info.selfUpdate === true, instance: me.instance, path: me.path, boot: me.boot };
     this.agents.set(machine.id, agent);
     this.sendAgentFiles(agent);
     this.store.updateMachine(machine.id, { last_seen_at: agent.since });

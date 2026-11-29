@@ -3606,6 +3606,7 @@ function closeDown(why: string) {
   // A handover's new server is already listening: pages come back after 0.2 s, not EventSource's 3 s, and hold the chip.
   const last = why === 'Handover' ? `retry: 200\ndata: ${JSON.stringify({ type: 'handover' })}\n\n` : undefined;
   for (const c of clients.keys()) c.end(last);
+  machines.restarting(); // before their streams are cut below: agents dial the next server at once (#2416)
   agentListener?.close();
   for (const s of upgraded) s.destroy();
   // Every other event stream too (an app's through /apps/, a machine session, a contraption route): none ends by itself, so
@@ -3735,7 +3736,10 @@ if (MACHINES_URL) {
       try {
         const url = requestUrl(req);
         if (agentApi.knows(url.pathname)) await agentApi(app, req, res, url, null);
-        else if ((url.pathname === '/machine-agent.mjs' || url.pathname === '/machine-worker.mjs' || url.pathname === '/worker-agent.mjs' || url.pathname === '/runner-agent.mjs' || url.pathname === '/role-setup-agent.mjs' || url.pathname === '/machine-folders-agent.mjs') && req.method === 'GET')
+        else if (
+          (url.pathname === '/machine-agent.mjs' || url.pathname === '/machine-worker.mjs' || url.pathname === '/worker-agent.mjs' || url.pathname === '/runner-agent.mjs' || url.pathname === '/role-setup-agent.mjs' || url.pathname === '/machine-folders-agent.mjs' || url.pathname === '/machine-boot-task.mjs') &&
+          req.method === 'GET'
+        )
           await serveStatic(req, res, url.pathname);
         else if (SETUP_PATH.test(url.pathname) && req.method === 'GET') await serveRunnerFile(res, url.pathname);
         else throw new HttpError(404, 'Not found');

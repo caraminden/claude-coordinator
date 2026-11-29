@@ -210,6 +210,25 @@ export interface MachineRow {
   /** Its agent updates itself (#2337): the row shows the Agent line from its connect on, Checking until its first report. */
   agent_self_update?: boolean;
   agent_update?: { version: string; state: 'current' | 'waiting' | 'updating' | 'failed'; why: string; at: number } | null;
+  /** Its agent is the copy Windows started at boot (#2416): nobody is signed in, so desktop jobs wait. */
+  signed_out?: boolean;
+  /** A second copy on its token, kept off (#2416); null: none. */
+  copies?: MachineCopies | null;
+}
+
+/** One copy of a machine's agent (#2416): its PC, its install, and whether Windows started it at boot. */
+export interface MachineAgentCopy {
+  host: string;
+  instance: string;
+  path: string;
+  boot: boolean;
+}
+/** Two copies on one token (#2416): the one connected (null: none now), the one kept off, and the owner's pick. */
+export interface MachineCopies {
+  here: MachineAgentCopy | null;
+  other: MachineAgentCopy & { seen: number };
+  picked: boolean;
+  kept: { host: string; instance: string } | null;
 }
 
 // The connect, merge, remove, set up and runs-on pages.

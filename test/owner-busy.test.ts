@@ -1,7 +1,7 @@
 // Build 11 P4: a machine's owner pauses CI on it, and the pool leaves them room while they're busy (src/owner-busy.ts).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { BUSY, BusyWatch, busyShare, OwnerBusy, offWords, ownerCpu, pauseEnd, pauseWords, type BusyLook } from '../src/owner-busy.ts';
+import { BUSY, BusyWatch, busyShare, cleanManners, DEFAULT_MANNERS, heldWords, lendingOpen, mannersKey, OwnerBusy, offWords, ownerCpu, pauseEnd, pauseWords, type BusyLook, type Manners } from '../src/owner-busy.ts';
 import type { Sample } from '../src/ci-load.ts';
 import { place } from '../src/runner-pool.ts';
 
@@ -140,7 +140,7 @@ test("a waiting job's reason names the machine and why it holds back, and nothin
 });
 
 /** An OwnerBusy on a fake clock and settings, with one machine's newest sample. */
-function world(vms: readonly number[] = []) {
+function world(vms: readonly number[] = [], running = () => false) {
   let now = T0;
   const settings = new Map<string, unknown>();
   let sample: Sample | null = null;
@@ -152,6 +152,7 @@ function world(vms: readonly number[] = []) {
     owner: () => 'Cara',
     vm: (id) => vms.includes(id),
     ci: (_id, os) => (os === 'windows' ? booked : 0),
+    running,
   });
   const at = (cpu: number, memFreeGb: number): Sample => ({ at: now, host: 'cara-desktop', os: 'windows', cores: 16, cpu, mem_total: 32 * GB, mem_free: memFreeGb * GB, disk_total: null, disk_free: null, queue: null, pressure: null, idle_sec: 0, temp: null, hv: null, runners: [], restarts: [] });
   return { busy, settings, tick: (ms: number) => (now += ms), setSample: (cpu: number, mem: number) => (sample = at(cpu, mem)), book: (threads: number) => (booked = threads) };
@@ -278,4 +279,152 @@ test("the machine agent reads Windows' notification state as what is in front, a
   const { until } = await import('./wait.ts');
   await until('the watcher started again', () => children.length === 2);
   stop();
+});
+
+// ---- Friends' PCs F4: lending hours, battery, metered, awake while a job runs, the upload cap ----
+const manners = (over: Partial<Manners> = {}): Manners => ({ ...DEFAULT_MANNERS, ...over });
+const EST = { zone: 'America/New_York' };
+
+test("lending hours are the owner's own time zone's, may wrap midnight, and say when lending opens again", () => {
+  // T0 is 12:00 PM PST, 3:00 PM EST.
+  assert.equal(lendingOpen(null, T0), true, 'none set: any time');
+  assert.equal(lendingOpen({ from: '09:00', to: '09:00', ...EST }, T0), true, 'equal ends: any time');
+  assert.equal(lendingOpen({ from: '14:00', to: '16:00', ...EST }, T0), true, '3 PM in New York is inside 14:00-16:00 there');
+  assert.equal(lendingOpen({ from: '14:00', to: '16:00', zone: 'America/Los_Angeles' }, T0), false, "it's noon in Los Angeles");
+  assert.equal(lendingOpen({ from: '22:00', to: '08:00', ...EST }, T0), false);
+  assert.equal(lendingOpen({ from: '22:00', to: '08:00', ...EST }, T0 + 9 * 60 * MIN), true, 'midnight in New York, inside a span that wraps it');
+  assert.equal(lendingOpen({ from: '22:00', to: '08:00', ...EST }, T0 + 17 * 60 * MIN), false, '8:00 AM there, its end, is closed');
+  assert.equal(heldWords(manners({ hours: { from: '22:00', to: '08:00', ...EST } }), { power: null, metered: null }, T0), 'outside its lending hours (lending again at 22:00 EST)');
+});
+
+test('on battery or on a metered connection nothing new starts, both on by default; unknown holds nothing; hours come first', () => {
+  const none = { power: null, metered: null } as const;
+  assert.equal(heldWords(manners(), none, T0), null);
+  assert.equal(heldWords(manners(), { power: 'battery', metered: null }, T0), 'on battery');
+  assert.equal(heldWords(manners(), { power: 'ac', metered: true }, T0), 'on a metered connection');
+  assert.equal(heldWords(manners({ battery: false, metered: false }), { power: 'battery', metered: true }, T0), null, 'its owner switched both off');
+  const closed = manners({ hours: { from: '22:00', to: '08:00', ...EST } });
+  assert.match(heldWords(closed, { power: 'battery', metered: true }, T0) ?? '', /^outside its lending hours/);
+  assert.equal(heldWords(closed, { power: 'battery', metered: null }, T0, true), 'on battery', '"Run now" passes the hours, not the battery');
+});
+
+test("a held machine's reason names it, nothing starts there, and a pause still comes first", () => {
+  const job = { repo: 'r/5', id: 1, run: 1, name: 'tests', ship: false, first: false, since: T0, needs: { os: 'windows' as const, session: false, size: 4 } };
+  const off = offWords({ pause: null, busy: null, held: 'on battery' });
+  const pc = { id: 1, name: 'pip-laptop', priority: null, os: ['windows' as const], session: true, schemes: [5], limit: 16, free: 16, off };
+  const [p] = place({ jobs: [{ ...job, scheme: 5 }], machines: [pc], now: T0, lastStart: new Map(), warm: new Map() });
+  assert.equal(p.machine, null);
+  assert.equal(p.why, 'pip-laptop is on battery');
+  assert.equal(offWords({ pause: { until: null, by: 'Pip', at: T0, words: 'until resumed' }, busy: null, held: 'on battery' }), 'is paused until resumed');
+});
+
+test("a look reads the agent's power and network with its front, its owner's manners from settings, and forgets a stale word", () => {
+  const w = world();
+  w.busy.front(7, null, { power: 'battery', metered: false });
+  assert.equal(offWords(w.busy.look(7, 4)), 'is on battery');
+  assert.equal(w.busy.use(7).held, 'on battery', 'the card reads it without a pool pass');
+  w.settings.set(mannersKey(7), { battery: false });
+  assert.equal(w.busy.held(7), null, 'its owner lends on battery');
+  w.busy.front(7, null, { power: 'ac', metered: true });
+  assert.equal(w.busy.held(7), 'on a metered connection');
+  w.tick(BUSY.frontStaleMs);
+  assert.equal(w.busy.held(7), null, "a stale word says nothing: an agent that went quiet doesn't hold a PC forever");
+  w.busy.front(7, null);
+  assert.equal(w.busy.held(7), null, 'an agent from before F4 says neither');
+  w.settings.set(mannersKey(7), { hours: { from: '22:00', to: '08:00', ...EST } });
+  assert.equal(offWords(w.busy.look(7, 4)), 'is outside its lending hours (lending again at 22:00 EST)');
+  // A test-box VM still keeps its owner's manners: only stepping back is for a person at the PC.
+  const v = world([9]);
+  v.busy.front(9, null, { power: 'battery', metered: null });
+  assert.equal(v.busy.look(9, 4).held, 'on battery');
+});
+
+test('the agent is told to keep the PC awake only while a job of Citadel runs there', () => {
+  let runs = false;
+  const w = world([], () => runs);
+  assert.deepEqual(w.busy.front(7, null), { awake: false });
+  runs = true;
+  assert.deepEqual(w.busy.front(7, 'game', { power: 'battery', metered: true }), { awake: true }, 'on battery too: holding new work back never stops a running one');
+});
+
+test("the card's manners change only the fields sent, and a bad one is refused in plain words", () => {
+  assert.deepEqual(cleanManners(DEFAULT_MANNERS, { upload_mbps: 10 }), { ...DEFAULT_MANNERS, upload_mbps: 10 });
+  assert.deepEqual(cleanManners(manners({ upload_mbps: 10 }), { battery: false, hours: { from: '22:00', to: '07:30', zone: 'Europe/Berlin' } }), { hours: { from: '22:00', to: '07:30', zone: 'Europe/Berlin' }, battery: false, metered: true, upload_mbps: 10 });
+  assert.deepEqual(cleanManners(manners({ upload_mbps: 10 }), { upload_mbps: null }).valueOf(), DEFAULT_MANNERS);
+  for (const bad of [{ upload_mbps: 0 }, { upload_mbps: 2.5 }, { upload_mbps: '5' }, { battery: 'yes' }, { hours: { from: '25:00', to: '08:00', zone: 'UTC' } }, { hours: { from: '22:00', to: '08:00', zone: 'Mars/Olympus' } }, { hours: '22-08' }])
+    assert.equal(typeof cleanManners(DEFAULT_MANNERS, bad), 'string', JSON.stringify(bad));
+});
+
+test("the routes: the agent's report takes power and network and answers awake; the owner's manners save and say what holds", async () => {
+  const { ownerBusyRoutes } = await import('../src/routes/owner-busy.ts');
+  const { Readable } = await import('node:stream');
+  const w = world([], () => true);
+  const route = (path: string) => ownerBusyRoutes.find((r) => r.path === path)!;
+  const call = async (path: string, body: unknown, extra: Record<string, unknown>) => {
+    let status = 0,
+      out = '';
+    const res = { headersSent: false, setHeader() {}, writeHead: (s: number) => ((status = s), res), end: (b?: string) => (out = b ?? '') };
+    const req = Object.assign(Readable.from([Buffer.from(JSON.stringify(body))]), { headers: { 'content-type': 'application/json' } });
+    try {
+      await route(path).handler({ req, res, ...extra } as never);
+    } catch (err) {
+      return { status: (err as { status?: number }).status ?? 500, body: (err as Error).message };
+    }
+    return { status, body: JSON.parse(out) };
+  };
+  const machine = { id: 7, name: 'pip-laptop', owner_id: 1 };
+  const agentApp = { ownerBusy: w.busy, machines: { authenticate: () => machine } };
+  assert.deepEqual(await call('/api/machines/front', { front: null, power: 'battery', metered: false }, { app: agentApp }), { status: 202, body: { awake: true } });
+  assert.equal(w.busy.held(7), 'on battery');
+  assert.equal((await call('/api/machines/front', { front: null, power: 'solar' }, { app: agentApp })).status, 400);
+  assert.equal((await call('/api/machines/front', { front: 'game' }, { app: agentApp })).status, 202, 'an agent from before F4');
+  const store = { getSetting: <T>(k: string) => (w.settings.get(k) as T) ?? null, setSetting: (k: string, v: unknown) => w.settings.set(k, v) };
+  const owner = { app: { ownerBusy: w.busy, store }, machine, session: { uid: 1, name: 'Pip', admin: false } };
+  const saved = await call('/api/machines/:machine/manners', { battery: false, upload_mbps: 20 }, owner);
+  assert.deepEqual(saved, { status: 200, body: { ...DEFAULT_MANNERS, battery: false, upload_mbps: 20, held: null } });
+  assert.deepEqual(w.settings.get(mannersKey(7)), { ...DEFAULT_MANNERS, battery: false, upload_mbps: 20 });
+  assert.equal((await call('/api/machines/:machine/manners', { upload_mbps: -1 }, owner)).status, 400);
+  assert.equal((await call('/api/machines/:machine/manners', { battery: true }, { ...owner, session: { uid: 2, name: 'Someone', admin: false } })).status, 404, "only the PC's owner");
+});
+
+test('the machine agent reads power and network beside what is in front, and holds the PC awake only while told, letting go when Citadel goes quiet', async () => {
+  const { frontOf, pcOf, awakeHold, AWAKE_PS, AWAKE_STALE_MS, FRONT_PS } = await import('../public/machine-agent.mjs');
+  assert.deepEqual(['3 1 0', '5 0 1', '1 255 ?', '? 0 1'].map(frontOf), ['game', null, null, undefined]);
+  assert.deepEqual(['3 1 0', '5 0 1', '1 255 ?', '3'].map(pcOf), [
+    { power: 'ac', metered: false },
+    { power: 'battery', metered: true },
+    { power: null, metered: null },
+    { power: null, metered: null },
+  ]);
+  assert.match(FRONT_PS, /GetSystemPowerStatus/);
+  assert.match(FRONT_PS, /GetConnectionCost/);
+  assert.match(AWAKE_PS(1234), /SetThreadExecutionState\(0x80000001\)/);
+  assert.match(AWAKE_PS(1234), /Get-Process -Id 1234 /, 'it ends with the agent');
+  assert.doesNotMatch(AWAKE_PS(1234) + FRONT_PS, /WakeTimer|WakeToRun|SetWaitableTimer/, 'nothing wakes a sleeping PC');
+  const { EventEmitter } = await import('node:events');
+  let now = T0;
+  const kids: { killed: boolean }[] = [];
+  const hold = awakeHold({
+    log: () => {},
+    now: () => now,
+    start: () => {
+      const c = Object.assign(new EventEmitter(), { killed: false, kill: () => (c.killed = true) });
+      kids.push(c);
+      return c;
+    },
+  });
+  hold.set(false);
+  assert.equal(kids.length, 0, 'no job: nothing held');
+  hold.set(true);
+  hold.set(true);
+  assert.equal(kids.length, 1, 'one hold however often Citadel says so');
+  hold.set(false);
+  assert.equal(kids[0].killed, true);
+  hold.set(true);
+  now += AWAKE_STALE_MS - 1;
+  hold.tick();
+  assert.equal(hold.held(), true);
+  now += 1;
+  hold.tick();
+  assert.deepEqual([hold.held(), kids[1].killed], [false, true], 'no word from Citadel for 5 minutes lets go');
 });

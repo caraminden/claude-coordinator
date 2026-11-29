@@ -571,6 +571,38 @@ test("a GPU job waits while its machine's GPU role has failed its Set up, and st
   store.db.close();
 });
 
+test("its owner's lending hours, battery and metered connection hold a new GPU job, never a running one; their own Run now passes the hours (F4)", () => {
+  const dir = join(root, 'manners');
+  mkdirSync(dir);
+  const store = new Store(join(dir, 'coordinator.db'));
+  const owner = store.createUser({ name: 'Owner', login: 'owner' });
+  const who = { uid: owner.id, name: 'Owner', admin: false };
+  const p = store.createProject('U', null, owner.id);
+  const id0 = store.createMachine('gpu-box', 'x', 'Owner', owner.id).id;
+  store.updateMachine(id0, { jobs: JSON.stringify({ folders: [], max_limit_h: 12, max_disk_gb: null, gpu: true }), job_settings: JSON.stringify({ ...DEFAULT_SETTINGS, start: '00:00', end: '00:00' }) });
+  const sent: { type: string; id?: number }[] = [];
+  let held: (runNow: boolean) => string | null = () => 'on battery';
+  const jobs = new MachineJobs({ store, send: (_m, msg) => (sent.push(msg), true), online: () => true, broadcast() {}, postCard: () => null, settleCard() {}, wake() {}, note() {}, resultsDir: (j) => join(dir, 'jobs', String(j.id)), held: (_id, runNow) => held(runNow) });
+  const m = () => store.getMachine(id0)!;
+  const kind: JobKind = { name: 'k', image: `docker.io/x/y@sha256:${'a'.repeat(64)}`, command: ['run'], reads: [], gpu: true, network: false, resumable: true, max_limit_s: 3600 };
+  const j = jobs.queue({ machine: m(), projectId: p.id, ticketId: null, contraptionId: null, askedBy: 'test', kind, inputs: [], limitS: 600, when: 'hours', reason: '' });
+  jobs.decide(j.id, 'hours', who);
+  assert.equal(sent.length, 0, 'on battery: it waits');
+  assert.equal(jobs.view(store.getMachineJob(j.id)!).waits, 'machine on battery');
+  // Only the hours are closed: the owner's Run now passes them, as it passes job hours.
+  held = (runNow) => (runNow ? null : 'outside its lending hours (lending again at 22:00 PST)');
+  jobs.tickAll();
+  assert.equal(jobs.view(store.getMachineJob(j.id)!).waits, 'machine outside its lending hours (lending again at 22:00 PST)');
+  jobs.runNow(j.id, who);
+  assert.equal(sent.at(-1)?.type, 'job.start');
+  jobs.report(m(), { id: j.id, state: 'running', run_s: 0 });
+  // Held again while it runs: nothing pauses or stops it.
+  held = () => 'on a metered connection';
+  jobs.tickAll();
+  assert.equal(sent.at(-1)?.type, 'job.start');
+  assert.equal(store.getMachineJob(j.id)!.state, 'running');
+});
+
 test('on the clock: hours pause and resume a job, a late "running" keeps the pause, the limit stops it, old results are swept', async () => {
   const dir = join(root, 'clock');
   mkdirSync(dir);

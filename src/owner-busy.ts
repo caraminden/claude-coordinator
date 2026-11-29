@@ -225,7 +225,7 @@ export function cleanManners(was: Manners, body: Record<string, unknown>): Manne
     const h = body.hours as Record<string, unknown> | null;
     if (h === null) next.hours = null;
     else if (typeof h !== 'object' || typeof h.from !== 'string' || typeof h.to !== 'string' || !HHMM.test(h.from) || !HHMM.test(h.to)) return 'hours must be null (any time) or { from, to, zone } with times as HH:MM';
-    else if (typeof h.zone !== 'string' || h.zone.length > 64 || !isZone(h.zone)) return 'hours.zone must be a time zone such as America/Los_Angeles';
+    else if (typeof h.zone !== 'string' || h.zone.length > 64 || !isZone(h.zone)) return 'hours.zone must be a time zone such as Europe/Berlin';
     else next.hours = { from: h.from, to: h.to, zone: h.zone };
   }
   for (const k of ['battery', 'metered'] as const) {

@@ -408,6 +408,25 @@ test("over HTTP: a job uploads at the machines address only, and the scheme's me
     assert.equal(readFileSync(fromScript.find((f: CiFile) => f.kind === 'release').path, 'utf8'), 'apk from the script');
     assert.match(spawnSync('tar', ['-tzf', fromScript.find((f: CiFile) => f.kind === 'report').path], { encoding: 'utf8' }).stdout, /^reports\/sub\/index\.html$/m);
     assert.deepEqual(readdirSync(work).sort(), ['app.apk', 'reports'], "nothing left in the runner's temp folder");
+    // A lent PC's owner's upload cap (friends' PCs F4) in the slot's .env: curl keeps under it (10 Mbit/s is 1250000 bytes a second), its time limit stretched.
+    const bin = join(root, 'fake-curl');
+    mkdirSync(bin);
+    const real = spawnSync('bash', ['-c', 'command -v curl'], { encoding: 'utf8' }).stdout.trim();
+    writeFileSync(join(bin, 'curl'), `#!/bin/bash\nprintf '%s\\n' "$*" >> ${JSON.stringify(join(bin, 'args'))}\nexec ${real} "$@"\n`, { mode: 0o755 });
+    // A stand-in store of its own takes them, so the scheme's listings below stay as they were.
+    const takes = createServer((req, res) => req.resume().on('end', () => res.writeHead(201).end('{}'))).listen(0, '127.0.0.1');
+    await new Promise((r) => takes.once('listening', r));
+    const aside = { PATH: `${bin}:${process.env.PATH}`, CITADEL_STORE_URL: `http://127.0.0.1:${(takes.address() as AddressInfo).port}` };
+    const capped = await job(['--kind', 'build', '--name', 'capped.apk', 'app.apk'], { ...aside, CITADEL_UPLOAD_MBPS: '10' });
+    assert.equal(capped.status, 0, capped.stdout + capped.stderr);
+    const upload = readFileSync(join(bin, 'args'), 'utf8')
+      .split('\n')
+      .find((l) => l.includes(' -T '));
+    assert.match(upload ?? '', /--limit-rate 1250000 --max-time 1800 /);
+    writeFileSync(join(bin, 'args'), '');
+    assert.equal((await job(['--kind', 'build', '--name', 'plain.apk', 'app.apk'], { ...aside, CITADEL_UPLOAD_MBPS: 'lots' })).status, 0);
+    assert.doesNotMatch(readFileSync(join(bin, 'args'), 'utf8'), /--limit-rate/, 'no cap unless it is a whole number');
+    takes.close();
     // A store that can't be reached, or no run token: a report warns and passes, a build fails the step.
     const down = { CITADEL_STORE_URL: 'http://127.0.0.1:1', CI_UPLOAD_WAIT: '0' };
     assert.equal((await job(['--kind', 'report', 'reports'], down)).status, 0);

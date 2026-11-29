@@ -613,6 +613,12 @@ test("a start names a scheme, a slot of 1 to 16, a one-time id and the runner's 
   assert.deepEqual(jobCommand(desk, 'C:\\agent', 'u', 'C:\\Windows', 'windows').args.slice(-1), ['-Session']);
   assert.throws(() => jobCommand(desk, '/a', 'u', undefined, 'linux'), /Windows session/);
   for (const session of [false, 'true', 1]) assert.throws(() => checkJob({ ...start(2), session }), /refused/, String(session));
+  // Its owner's upload cap (friends' PCs F4): only a whole number of Mbit/s, passed to runner-slot for the slot's .env.
+  const capped = checkJob({ ...start(2), upload_mbps: 20 });
+  assert.deepEqual(jobCommand(capped, 'C:\\agent', 'u', 'C:\\Windows', 'windows').args.slice(-2), ['-UploadMbps', '20']);
+  assert.deepEqual(jobCommand(capped, '/a', 'u', undefined, 'linux').args, ['/a/runner-slot.sh', 'start', '3', '2', ONCE, 'u', '20']);
+  assert.deepEqual(jobCommand(checkJob({ ...start(2), session: true, upload_mbps: 5 }), 'C:\\agent', 'u', 'C:\\Windows', 'windows').args.slice(-3), ['-Session', '-UploadMbps', '5']);
+  for (const upload_mbps of [0, 2.5, '20', '20; calc', 10_001]) assert.throws(() => checkJob({ ...start(2), upload_mbps }), Error, String(upload_mbps));
   // A stop goes by the slot folder's repo name only: it asks Citadel nothing, so it works once the loan has ended.
   assert.deepEqual(jobCommand({ op: 'stop', repo: 'peek', slot: 2 }, '/a', 'u', undefined, 'linux').args, ['/a/runner-slot.sh', 'stop', 'peek', '2']);
   assert.deepEqual(jobCommand({ op: 'stop', repo: 'peek', slot: 2 }, 'C:\\agent', 'u', 'C:\\Windows', 'windows').args.slice(6), ['-Op', 'Stop', '-Repo', 'peek', '-Slot', '2']);

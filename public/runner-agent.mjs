@@ -1537,7 +1537,6 @@ export function windowsRoots(root = `${process.env.SystemDrive ?? 'C:'}\\`) {
   }
 }
 
-/** Server-sent events from a fetch body, one parsed JSON message per event. */
 // Up to this much more on every wait before connecting again (#2430, as machine-agent.mjs), so a fleet doesn't dial at once.
 const JITTER_S = 10;
 // After Citadel said it is restarting: dial again at once, then every 1-3 s for this long, with no backoff.
@@ -1553,6 +1552,7 @@ export function reconnectWait({ err = null, retry, fastUntil = 0, now = Date.now
   return Math.min(60, 2 ** retry) + random() * JITTER_S;
 }
 
+/** Server-sent events from a fetch body, one parsed JSON message per event. */
 async function* events(body) {
   const decoder = new TextDecoder();
   let buf = '';
@@ -1804,7 +1804,7 @@ async function main() {
       }
       throw new Error('the connection closed');
     } catch (err) {
-      const wait = reconnectWait({ err, retry: retry++, fastUntil });
+      const wait = reconnectWait({ err, retry: err.replaced ? retry : retry++, fastUntil });
       log(`Disconnected: ${err.message}. Retrying in ${Math.round(wait)}s.`);
       await new Promise((r) => setTimeout(r, wait * 1000));
     }

@@ -237,7 +237,7 @@ ci_gate() {
         else
           why="CI didn't finish within ${limit}s of starting${rerun_wait:+, its reruns alone included}"
         fi
-      elif [ "$ran" -ge "$CI_STARVE" ] && ci_starved; then
+      elif [ "$CI_STARVE" -gt 0 ] && [ "$ran" -ge "$CI_STARVE" ] && ci_starved; then
         why="runners starved: CI's job \"$starved\" has run no step in ${CI_STARVE}s on a runner that took it ($ci_url)" down=1
       fi
     elif [ -z "$ci_gh" ] && [ "$waited" -ge "$CI_START" ]; then

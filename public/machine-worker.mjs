@@ -14,7 +14,7 @@
 // Also a program: `node machine-worker.mjs --self-test <machine-agent.json>` prints the worker's self-test.
 import { execFile, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { appendFileSync, closeSync, existsSync, openSync, readSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, copyFileSync, chmodSync } from 'node:fs';
+import { appendFileSync, closeSync, existsSync, openSync, readdirSync, readSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, copyFileSync, chmodSync } from 'node:fs';
 import { createServer, request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { isAbsolute, join, normalize, resolve } from 'node:path';
@@ -840,9 +840,13 @@ export class Worker {
     const inside = await this.exec(this.cfg.podman, ['unshare', 'sh', '-c', SIGNIN_SH, 'sh', dir]);
     const seen = parseSignIns(inside.out);
     if (seen) return { ...seen, why: null };
-    // Here, only a sign-in actually seen counts: a folder that exists but can't be read looks empty, and that isn't "signed out".
-    const direct = existsSync(dir) ? { slots: signedSlots(dir), github: size(join(dir, '.config/gh/hosts.yml')) > 0 } : null;
-    if (direct && (direct.slots.length || direct.github)) return { ...direct, why: null };
+    // Here, a folder that can't even be listed is unknown, not "signed out" (it exists, but looks empty from outside).
+    let listed = false;
+    try {
+      readdirSync(dir);
+      listed = true;
+    } catch {}
+    if (listed) return { slots: signedSlots(dir), github: size(join(dir, '.config/gh/hosts.yml')) > 0, why: null };
     return { slots: null, github: null, why: `the volume's folder can't be read from here (${dir || 'no path'}${inside.code ? `; podman unshare: ${inside.err.trim().split('\n').pop()?.slice(0, 120) || `exit ${inside.code}`}` : ''})` };
   }
 

@@ -166,9 +166,9 @@ test('a folder neither the agent nor podman can read says why, and a failed unsh
     run: async (_c: string, args: string[]) => (args[0] === 'volume' ? { code: 0, out: `${there}\n`, err: '' } : { code: 1, out: '', err: 'no unshare' }),
   });
   assert.deepEqual((await w.readSignIns()).slots, [{ n: 1, org: null }], 'unshare failing, the plain read still works');
-  there = join(tmp.dir, `empty-${++n}`);
-  mkdirSync(there);
-  assert.equal((await w.readSignIns()).slots, null, 'a folder that looks empty with unshare failing is not "signed out"');
+  there = join(tmp.dir, `file-${++n}`);
+  writeFileSync(there, 'x');
+  assert.equal((await w.readSignIns()).slots, null, 'a path that exists but can\'t be listed, with unshare failing, is not "signed out"');
   there = join(tmp.dir, 'nowhere');
   const got = await w.readSignIns();
   assert.equal(got.slots, null);

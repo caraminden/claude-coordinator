@@ -202,6 +202,25 @@ test("a desktop job gets the VM while Peek's builds wait for cara-desktop, two V
   );
 });
 
+test("a Rust scheme's Windows build never goes to a PC whose runner agent reports no MSVC: it waits for one that has it (#2390)", () => {
+  // Peek runs 46248687951 and 46249544185, 2026-11-29: build and bench (peek-auras-ci) went to caras-laptop, which has no
+  // Visual Studio Build Tools, and Git's GNU `link` failed them ("link: extra operand").
+  const build = (id: number) => job({ id, scheme: PEEK, needs: needsOf(['self-hosted', 'peek-auras-ci'], 'Peek Auras', true) });
+  const laptop = (o: Partial<PoolMachine> = {}) => pc({ id: 2, name: 'caras-laptop', session: false, limit: 16, free: 16, msvc: false, ...o });
+  const cara = (o: Partial<PoolMachine> = {}) => pc({ id: 7, name: 'cara-desktop', session: false, limit: 8, free: 8, msvc: true, ...o });
+  const vm = (o: Partial<PoolMachine> = {}) => pc({ id: 13, name: 'citadel-test-vm-2', limit: 8, free: 8, msvc: false, ...o });
+  const at = (jobs: PoolJob[], machines: PoolMachine[]) => place({ jobs, machines, now: NOW, lastStart: new Map(), warm: new Map() }).map((p) => [p.job.id, p.machine, p.why]);
+  assert.deepEqual(at([build(1)], [laptop(), cara()]), [[1, 7, null]], 'the laptop has more room, but cara-desktop links');
+  assert.deepEqual(at([build(1)], [laptop(), cara({ free: 0 })]), [[1, null, 'room on cara-desktop: needs 4 threads, 0 free']], 'it waits for cara-desktop, not the free laptop');
+  assert.deepEqual(at([build(1)], [laptop(), vm()]), [[1, null, 'it builds Rust, which links with MSVC (Visual Studio Build Tools), and no machine lending its scheme CI has it: caras-laptop, citadel-test-vm-2']], 'no machine with MSVC: it waits, saying what to install');
+  assert.deepEqual(at([build(1)], [laptop({ msvc: null })]), [[1, 2, null]], 'an agent from before the probe is not refused');
+  const plain = job({ id: 2, scheme: PEEK, needs: needsOf(['self-hosted', 'peek-auras-ci'], 'Peek Auras') });
+  assert.deepEqual(at([plain], [laptop(), cara()]), [[2, 2, null]], "a scheme that doesn't build Rust still goes where the room is");
+  const desk = job({ id: 3, scheme: PEEK, needs: needsOf(['self-hosted', 'peek-auras-desktop'], 'Peek Auras', true) });
+  assert.deepEqual(at([desk], [vm(), cara()]), [[3, 13, null]], "a desktop job keeps the VM rule (#2363): it isn't held to MSVC");
+  assert.deepEqual(needsOf(['self-hosted', 'citadel-ci-linux'], 'Citadel', true).msvc, undefined, 'a Linux job never needs MSVC');
+});
+
 test('why a job waits when no machine can take it', () => {
   const why = (j: PoolJob, machines: PoolMachine[]) => place({ jobs: [j], machines, now: NOW, lastStart: new Map(), warm: new Map() })[0].why;
   assert.equal(why(job({ scheme: 99 }), [pc({ id: 1 })]), 'no machine lends CI to its scheme');

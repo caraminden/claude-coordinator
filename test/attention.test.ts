@@ -23,6 +23,7 @@ const empty = (): Facts => ({
   waiting: [],
   failedTries: [],
   machines: [],
+  signIns: [],
   now: NOW,
 });
 
@@ -114,6 +115,34 @@ test("GPU set up failed with no GPU job queued is quiet and leaves the dot all c
   assert.equal(stuck.items[0].group, 'stuck');
   assert.equal(stuck.items[0].waitsOn.on, 'machine');
   assert.deepEqual(stuck.verdicts[TOC], { tone: 'stuck', word: '1 stuck' });
+});
+
+test("a blocking role its viewer manages carries Set up again (Set up before any run), posting the role card's own setup; one they don't links to the card", () => {
+  const gpu = { machine: 4, name: 'dragonbox', role: 'gpu' as const, roleName: 'GPU jobs', schemes: [TOC], blocks: true, failed: true, manages: true };
+  const item = (m: Facts['machines'][number]) => attention({ ...empty(), machines: [m] }).items[0];
+  assert.deepEqual(item(gpu).action, { label: 'Set up again', post: 'api/machines/4/roles/gpu/setup', body: { kind: 'setup' } });
+  assert.equal(item(gpu).waitsOn.next, 'Press Set up again');
+  assert.equal(item({ ...gpu, failed: false }).action?.label, 'Set up');
+  assert.deepEqual(item({ ...gpu, manages: false }).action, { label: 'Machines', href: `#/p/${TOC}/machines/dragonbox` });
+  // Pressed: the new run is going, so the same item moves with nothing to press, and the dot isn't red.
+  const going = attention({ ...empty(), machines: [{ ...gpu, failed: false, setting: true }] });
+  assert.equal(going.items[0].id, item(gpu).id);
+  assert.equal(going.items[0].group, 'moving');
+  assert.ok(going.items[0].action && 'href' in going.items[0].action);
+  assert.deepEqual(going.verdicts[TOC], { tone: 'moving', word: '1 moving' });
+});
+
+test("a signed-out worker of the viewer's needs them: Sign in opens that PC's card, in each scheme it runs turns for", () => {
+  const { items, verdicts } = attention({ ...empty(), signIns: [{ machine: 7, name: 'cara-desktop', schemes: [CITADEL, PEEK, 99] }] });
+  assert.deepEqual(
+    items.map((i) => [i.scheme, i.group, i.action]),
+    [
+      [CITADEL, 'you', { label: 'Sign in', href: `#/p/${CITADEL}/machines/cara-desktop` }],
+      [PEEK, 'you', { label: 'Sign in', href: `#/p/${PEEK}/machines/cara-desktop` }],
+    ],
+  );
+  assert.ok(items.every((i) => i.pages.includes('machines')));
+  assert.deepEqual(verdicts[PEEK], { tone: 'you', word: 'needs you' });
 });
 
 test("CI problems: a red nobody's on is stuck and shows on Releases too, one a fixer runs is moving, an informational one quiet", () => {

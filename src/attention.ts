@@ -60,8 +60,13 @@ export interface Facts {
   waiting: { scheme: number; since: number; ship: boolean; heldBy: number[] }[];
   /** Failed ship tries of the last 12 hours not shipped, tried again or closed (the Releases dot's, #1423): its minion fixing it, or idle. */
   failedTries: { scheme: number; target: string; minion: number | null; title: string; kind: string; at: number; fixing: boolean }[];
-  /** Each machine's roles that are on but can't do their work, per scheme they serve: `blocks` from demand(), `failed` a set up that failed. */
-  machines: { machine: number; name: string; role: Role; roleName: string; schemes: number[]; blocks: boolean; failed: boolean }[];
+  /**
+   * Each machine's roles that are on but can't do their work, per scheme they serve: `blocks` from demand(), `failed` a set
+   * up that failed, `setting` a Set up running now, `manages` whether the viewer may press Set up.
+   */
+  machines: { machine: number; name: string; role: Role; roleName: string; schemes: number[]; blocks: boolean; failed: boolean; setting?: boolean; manages?: boolean }[];
+  /** The viewer's own workers that are on and here but signed out of Claude, so none of their turns start there (public/machine-worker-row.js workerState). */
+  signIns: { machine: number; name: string; schemes: number[] }[];
   now: number;
 }
 
@@ -196,21 +201,44 @@ export function attentionItems(f: Facts): Item[] {
   }
 
   // A role that can't do the work waiting for it is stuck; one whose set up failed with nothing asked of it is quiet (#2341).
+  // Its fix is the role card's own Set up (#2400); while one runs, it moves.
   for (const m of f.machines) {
     if (!m.blocks && !m.failed) continue;
     for (const s of m.schemes.filter((x) => shown.has(x))) {
-      const page = { label: 'Machines', href: `#/p/${s}/machines` };
+      const page = { label: 'Machines', href: `#/p/${s}/machines/${m.name}` };
       const why = m.failed ? `${m.roleName} set up failed on ${m.name}` : `${m.name} can't do ${m.roleName} yet`;
+      const id = `machine:${m.machine}:${m.role}:${s}`;
+      if (m.setting) {
+        items.push({ id, scheme: s, group: 'moving', what: `${m.roleName} is setting up on ${m.name}`, waitsOn: { on: 'self', who: m.name, since: f.now, chip: 'Setting up', why: `${m.roleName} is setting up on ${m.name}`, next: 'Nothing to do: it says here if it fails', page }, pages: ['machines'], action: page });
+        continue;
+      }
+      const setUp = m.failed ? 'Set up again' : 'Set up';
       items.push({
-        id: `machine:${m.machine}:${m.role}:${s}`,
+        id,
         scheme: s,
         group: m.blocks ? 'stuck' : 'quiet',
         what: m.blocks ? `${m.roleName} jobs wait: ${why}` : why,
         waitsOn: m.blocks
-          ? { ...blocked(why, f.now, `Waits on ${m.name}`, `Set up ${m.roleName} on ${m.name}`, page, `${m.roleName} jobs`), on: 'machine', who: m.name }
+          ? { ...blocked(why, f.now, `Waits on ${m.name}`, m.manages ? `Press ${setUp}` : `Its owner sets up ${m.roleName} on ${m.name}`, page, `${m.roleName} jobs`), on: 'machine', who: m.name }
           : { on: 'rest', who: null, since: f.now, chip: 'Blocks nothing', why: `${why}, and no ${m.roleName} job waits for it`, next: 'Nothing to do until a job needs it', page },
         pages: ['machines'],
-        action: page,
+        action: m.manages ? { label: setUp, post: `api/machines/${m.machine}/roles/${m.role}/setup`, body: { kind: 'setup' } } : page,
+      });
+    }
+  }
+
+  // A worker of the viewer's own that is signed out of Claude runs none of their turns: only they can sign in, on that PC.
+  for (const w of f.signIns) {
+    for (const s of w.schemes.filter((x) => shown.has(x))) {
+      const href = `#/p/${s}/machines/${w.name}`;
+      items.push({
+        id: `signin:${w.machine}:${s}`,
+        scheme: s,
+        group: 'you',
+        what: `${w.name} needs a Claude sign-in: no minion turn of yours starts there`,
+        waitsOn: { on: 'person', who: null, since: f.now, chip: 'Needs your sign-in', why: `${w.name}'s worker is signed out of Claude, so your turns run elsewhere`, next: `Sign in to Claude on ${w.name} itself`, page: { label: 'Machines', href } },
+        pages: ['machines'],
+        action: { label: 'Sign in', href },
       });
     }
   }

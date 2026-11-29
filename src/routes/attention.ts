@@ -51,6 +51,7 @@ async function facts({ app, session }: Pick<Ctx, 'app' | 'session'>, only: numbe
   const pool = app.pool?.view();
   const pauses: Facts['pauses'] = [];
   const machines: Facts['machines'] = [];
+  const signIns: Facts['signIns'] = [];
   for (const m of store.listMachines()) {
     const roles = store.machineRoles(m.id);
     const lent = roles.find((r) => r.role === 'ci')?.projects ?? [];
@@ -60,9 +61,15 @@ async function facts({ app, session }: Pick<Ctx, 'app' | 'session'>, only: numbe
     else if (pausedRoles(store, m.id)?.includes('ci')) pauses.push({ machine: m.id, name: m.name, by: null, words: 'with Pause all', kind: 'all', schemes: lent, manages });
     const { blocks } = app.machines.demand(m);
     for (const r of roles) {
-      const failed = r.on && (r.setup?.run as { ok?: boolean } | undefined)?.ok === false;
-      if (failed || blocks.includes(r.role)) machines.push({ machine: m.id, name: m.name, role: r.role, roleName: ROLE_NAMES[r.role], schemes: r.projects, blocks: blocks.includes(r.role), failed });
+      const run = r.setup?.run as { ok?: boolean | null; done?: number | null } | undefined;
+      const failed = r.on && run?.ok === false;
+      // A Set up running now replaced the failed run: the item stays, moving, until it ends.
+      const setting = r.on && !!run && !run.done;
+      if (failed || blocks.includes(r.role)) machines.push({ machine: m.id, name: m.name, role: r.role, roleName: ROLE_NAMES[r.role], schemes: r.projects, blocks: blocks.includes(r.role), failed, setting, manages });
     }
+    // The viewer's own worker, on and here, signed out of every linked account: as its row's workerState reads it.
+    const w = m.owner_id !== null && m.owner_id === session.uid ? app.machines.workers?.view(m) : null;
+    if (w?.on && w.here && (w.signed_in === false || (w.accounts?.length && !w.accounts.some((a) => a.there === 'in')))) signIns.push({ machine: m.id, name: m.name, schemes: roles.find((r) => r.role === 'turns')?.projects ?? [] });
   }
   // A job is a pause's only when no machine lending its scheme CI is free of one (a busy or full one frees by itself).
   const lenders = (scheme: number) => store.listMachines().filter((m) => store.machineRoles(m.id).some((r) => r.role === 'ci' && r.projects.includes(scheme)));
@@ -87,7 +94,7 @@ async function facts({ app, session }: Pick<Ctx, 'app' | 'session'>, only: numbe
     ),
   );
 
-  return { schemes, releases, ci, status, pauses, waiting, failedTries, machines, now };
+  return { schemes, releases, ci, status, pauses, waiting, failedTries, machines, signIns, now };
 }
 
 export const attentionRoutes: Route[] = [

@@ -124,7 +124,6 @@ export class WorkerAgent {
     this.token = o.token;
     this.Worker = o.Worker;
     /** The account folders to watch for a sign-in: machine-worker.mjs's own (ACCOUNTS, accountDir), so a raised count follows; without them (an older copy of it) the first only. */
-    this.accountDirs = o.accounts ? Array.from({ length: o.accounts.ACCOUNTS }, (_, i) => o.accounts.accountDir(i + 1)) : ['.claude'];
     this.log = o.log ?? (() => {});
     this.exec = o.run ?? run;
     /** @type {typeof run} */
@@ -329,18 +328,15 @@ export class WorkerAgent {
     }
     if (now - this.at.signIn >= SIGN_IN_MS) {
       this.at.signIn = now;
-      const vol = await this.exec(this.cfg.podman, ['volume', 'inspect', '--format', '{{.Mountpoint}}', 'citadel-worker-home']);
-      const has = (/** @type {string} */ file) => (vol.code ? (/no such volume/i.test(vol.err) ? false : null) : thereIn(vol.out.trim(), file));
-      this.github = has('.config/gh/hosts.yml');
+      // Read inside podman's user namespace (#2392): the volume's folder isn't readable from here on every PC.
+      const got = await this.worker.readSignIns();
+      this.github = got.github;
       // A read that gave null says why (#2338), so the page never shows "checking" for a check that already failed.
-      const whyNot = vol.code && !/no such volume/i.test(vol.err) ? `podman didn't answer: ${lastLine(vol.err) || `exit ${vol.code}`}` : this.github === null ? `the volume's folder can't be read from here (${vol.out.trim() || 'no path'})` : null;
-      this.signInWhy = whyNot;
+      this.signInWhy = got.why;
       // The worker looks for itself every few minutes; a sign-in just made there shows at once.
       // Each account's folder (machine-worker.mjs accountDir): a sign-in made or gone in any of them is read again.
-      const slots = this.accountDirs.map((dir) => has(`${dir}/.credentials.json`));
       const known = this.worker.signedIn.slots?.map((s) => s.n) ?? null;
-      if (slots.includes(null)) this.signInWhy ??= `the volume's folder can't be read from here (${vol.out.trim() || 'no path'})`;
-      if (!slots.includes(null) && String(slots.flatMap((is, i) => (is ? [i + 1] : []))) !== String(known)) await this.worker.checkSignIn();
+      if (got.slots && String(got.slots.map((s) => s.n)) !== String(known)) await this.worker.checkSignIn(got);
     }
   }
 
@@ -592,15 +588,6 @@ function safeRead(file) {
     return readFileSync(file, 'utf8');
   } catch {
     return '';
-  }
-}
-
-/** Whether a folder holds a file with something in it; null when that can't be told. Never what is in it. @param {string} dir @param {string} file */
-function thereIn(dir, file) {
-  try {
-    return statSync(join(dir, file)).size > 0;
-  } catch (err) {
-    return err.code === 'ENOENT' ? (existsSync(dir) ? false : null) : null;
   }
 }
 

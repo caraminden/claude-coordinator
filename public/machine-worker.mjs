@@ -103,6 +103,33 @@ export function signedSlots(home) {
   return slots;
 }
 
+/** Run by `podman unshare sh -c … sh <volume folder>`: prints `ok` once the folder is readable, `gh` for a GitHub sign-in, `cred N` per signed-in account and `org N <id>`. Never a token. */
+export const SIGNIN_SH = `[ -d "$1" ] && [ -r "$1" ] || exit 0
+echo ok
+[ -s "$1/.config/gh/hosts.yml" ] && echo gh
+n=0
+for d in ${Array.from({ length: ACCOUNTS }, (_, i) => accountDir(i + 1)).join(' ')}; do
+  n=$((n+1))
+  [ -s "$1/$d/.credentials.json" ] || continue
+  echo "cred $n"
+  f="$1/$d/.claude.json"
+  [ -r "$f" ] || { [ $n = 1 ] && f="$1/.claude.json"; }
+  [ -r "$f" ] && grep -o '"organizationUuid"[[:space:]]*:[[:space:]]*"[A-Za-z0-9_-]*"' "$f" 2>/dev/null | head -1 | sed -e 's/.*:[[:space:]]*"//' -e 's/"$//' -e "s/^/org $n /"
+done
+exit 0`;
+
+/** SIGNIN_SH's output as the worker's facts; null when the folder wasn't readable there. @param {string} out @returns {{ slots: { n: number, org: string | null }[], github: boolean } | null} */
+export function parseSignIns(out) {
+  const lines = out.split('\n').map((l) => l.trim());
+  if (!lines.includes('ok')) return null;
+  const slots = [];
+  for (const l of lines) {
+    const n = Number(l.match(/^cred (\d+)$/)?.[1]);
+    if (n >= 1 && n <= ACCOUNTS) slots.push({ n, org: lines.map((o) => o.match(new RegExp(`^org ${n} ([\\w-]{1,80})$`))?.[1]).find(Boolean) ?? null });
+  }
+  return { slots, github: lines.includes('gh') };
+}
+
 /** Host folders as binds, each at /host/<name>; anything else is dropped. @param {unknown} raw @returns {{ src: string, dst: string, ro: boolean }[]} */
 export function hostBinds(raw) {
   return (Array.isArray(raw) ? raw : []).filter((m) => m && typeof m.src === 'string' && isAbsolute(m.src) && !m.src.includes(',') && typeof m.dst === 'string' && /^\/host\/[a-z0-9][a-z0-9_-]{0,39}$/.test(m.dst)).map((m) => ({ src: m.src, dst: m.dst, ro: m.ro !== false }));
@@ -206,7 +233,7 @@ export class Worker {
     this.turns = new Map();
     this.claude = null;
     this.load = { at: 0, now: hostLoad() };
-    /** Signed in to Claude here at all, and which accounts (signedSlots); null when it couldn't tell. @type {{ at: number, now: boolean | null, slots: { n: number, org: string | null }[] | null }} */
+    /** Signed in to Claude here at all, and which accounts (signedSlots); null when it couldn't tell. @type {{ at: number, now: boolean | null, slots: { n: number, org: string | null }[] | null, why: string | null }} */
     this.signedIn = { at: 0, now: null, slots: null, why: null };
     this.busy = false;
     this.again = false;
@@ -797,15 +824,31 @@ export class Worker {
     return { load: this.load.now, signedIn: this.signedIn.now, accounts: this.signedIn.slots };
   }
 
-  /** Which Claude accounts the worker's home volume holds a sign-in for (signedSlots), read in the volume's folder here. */
-  async checkSignIn() {
+  /**
+   * What the worker's home volume holds, read from inside podman's user namespace (`podman unshare`): rootless podman's
+   * storage is the container user's, and a folder it maps through the namespace is unreadable from plain host
+   * processes (#2392). Falls back to reading the folder here. Only whether a sign-in is there and its org id, never a token.
+   * @returns {Promise<{ slots: { n: number, org: string | null }[] | null, github: boolean | null, why: string | null }>}
+   */
+  async readSignIns() {
     const vol = await this.exec(this.cfg.podman, ['volume', 'inspect', '--format', '{{.Mountpoint}}', `${this.cfg.container}-home`]);
     // No volume yet is no sign-in; a podman that failed or timed out says nothing about it.
-    const slots = vol.code ? (/no such volume/i.test(vol.err) ? [] : null) : existsSync(vol.out.trim()) ? signedSlots(vol.out.trim()) : null;
+    if (vol.code) return /no such volume/i.test(vol.err) ? { slots: [], github: false, why: null } : { slots: null, github: null, why: `podman didn't answer: ${vol.err.trim().split('\n').pop()?.slice(0, 200) || `exit ${vol.code}`}` };
+    const dir = vol.out.trim();
+    const inside = await this.exec(this.cfg.podman, ['unshare', 'sh', '-c', SIGNIN_SH, 'sh', dir]);
+    const seen = parseSignIns(inside.out);
+    if (seen) return { ...seen, why: null };
+    if (existsSync(dir)) return { slots: signedSlots(dir), github: size(join(dir, '.config/gh/hosts.yml')) > 0, why: null };
+    return { slots: null, github: null, why: `the volume's folder can't be read from here (${dir || 'no path'}${inside.code ? `; podman unshare: ${inside.err.trim().split('\n').pop()?.slice(0, 120) || `exit ${inside.code}`}` : ''})` };
+  }
+
+  /** Which Claude accounts the worker's home volume holds a sign-in for (signedSlots). @param {Awaited<ReturnType<Worker['readSignIns']>>} [got] */
+  async checkSignIn(got) {
+    const { slots, why } = got ?? (await this.readSignIns());
     this.signedIn.slots = slots;
     this.signedIn.now = slots && slots.length > 0;
     // Why it couldn't tell (#2338), for the page to say instead of "checking".
-    this.signedIn.why = slots ? null : vol.code ? `podman didn't answer: ${vol.err.trim().split('\n').pop()?.slice(0, 200) || `exit ${vol.code}`}` : "the volume's folder can't be read from here";
+    this.signedIn.why = why;
   }
 
   /** `claude --version` there, by `podman <how…>`. @param {string[]} how */

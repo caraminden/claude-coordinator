@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { syncTurns, workerInfo } from '../src/machine-turn.ts';
 import { accountDir as serverDir } from '../src/claude-link.ts';
-import { accountDir, signedSlots, Worker } from '../public/machine-worker.mjs';
+import { accountDir, parseSignIns, signedSlots, Worker } from '../public/machine-worker.mjs';
 import { Store } from '../src/db.ts';
 import type { MachinePools } from '../src/machine-pools.ts';
 import { Runner } from '../src/runner.ts';
@@ -124,8 +124,76 @@ test('the worker agent watches every account folder machine-worker.mjs names, so
   }
   const run = async () => ({ code: 0, out: `${vol}\n`, err: '' });
   const agent = new WorkerAgent({ config: { root: '/w', workers: 6, threads: 8, memory_gb: 24, disk_gb: 60 }, appUrl: 'http://x', token: 't', Worker: FakeWorker as never, accounts: { ACCOUNTS, accountDir }, run, exit: () => {} });
-  Object.assign(agent.worker, { signedIn: { slots: [] }, checkSignIn: async () => void checked++ });
+  Object.assign(agent.worker, { signedIn: { slots: [] }, readSignIns: async () => ({ slots: [{ n: ACCOUNTS, org: null }], github: true, why: null }), checkSignIn: async () => void checked++ });
   agent.at.signIn = 0;
   await agent.keepFacts();
   assert.equal(checked, 1, `a sign-in in ${last} (account ${ACCOUNTS}) is seen`);
+});
+
+// #2392: rootless podman's volume folder is unreadable from the agent's own user on some PCs (Windows WSL), though the
+// sign-in is there: it is read from inside podman's user namespace instead.
+test('a volume folder the agent cannot read from outside still shows its sign-ins, read inside podman', async () => {
+  const gone = join(tmp.dir, `unreadable-${++n}`);
+  const calls: string[][] = [];
+  const w = new Worker({
+    config: { root: join(tmp.dir, `w-${n}`), image: 'img' },
+    appUrl: 'http://127.0.0.1:9',
+    token: 't',
+    run: async (_c: string, args: string[]) => {
+      calls.push(args);
+      if (args[0] === 'volume') return { code: 0, out: `${gone}\n`, err: '' };
+      if (args[0] === 'unshare') return { code: 0, out: 'ok\ngh\ncred 2\norg 2 org-abc\n', err: '' };
+      return { code: 1, out: '', err: '' };
+    },
+  });
+  const got = await w.readSignIns();
+  assert.deepEqual(got, { slots: [{ n: 2, org: 'org-abc' }], github: true, why: null });
+  await w.checkSignIn();
+  assert.equal(w.signedIn.now, true);
+  assert.equal(w.signedIn.why, null);
+  assert.ok(calls.some((a) => a[0] === 'unshare'));
+});
+
+test('a folder neither the agent nor podman can read says why, and a failed unshare falls back to reading it here', async () => {
+  const dir = join(tmp.dir, `readable-${++n}`);
+  mkdirSync(join(dir, accountDir(1)), { recursive: true });
+  writeFileSync(join(dir, accountDir(1), '.credentials.json'), '{}');
+  let there = dir;
+  const w = new Worker({
+    config: { root: join(tmp.dir, `w-${n}`), image: 'img' },
+    appUrl: 'http://127.0.0.1:9',
+    token: 't',
+    run: async (_c: string, args: string[]) => (args[0] === 'volume' ? { code: 0, out: `${there}\n`, err: '' } : { code: 1, out: '', err: 'no unshare' }),
+  });
+  assert.deepEqual((await w.readSignIns()).slots, [{ n: 1, org: null }], 'unshare failing, the plain read still works');
+  there = join(tmp.dir, 'nowhere');
+  const got = await w.readSignIns();
+  assert.equal(got.slots, null);
+  assert.match(got.why ?? '', /can't be read from here/);
+});
+
+test('what the in-namespace read prints is parsed to slots, and a folder it could not enter to null', () => {
+  assert.equal(parseSignIns(''), null);
+  assert.deepEqual(parseSignIns('ok\n'), { slots: [], github: false });
+  assert.deepEqual(parseSignIns('ok\ncred 1\ncred 3\norg 3 x_y-1\n'), {
+    slots: [
+      { n: 1, org: null },
+      { n: 3, org: 'x_y-1' },
+    ],
+    github: false,
+  });
+});
+
+test('the in-namespace script, run for real, reports sign-ins and org ids and never a token', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const { SIGNIN_SH } = await import('../public/machine-worker.mjs');
+  const home = join(tmp.dir, `sh-${++n}`);
+  mkdirSync(join(home, '.claude-2'), { recursive: true });
+  mkdirSync(join(home, '.config/gh'), { recursive: true });
+  writeFileSync(join(home, '.config/gh/hosts.yml'), 'x');
+  writeFileSync(join(home, '.claude-2', '.credentials.json'), 'SECRET-TOKEN');
+  writeFileSync(join(home, '.claude-2', '.claude.json'), '{"oauthAccount":{"organizationUuid": "org-9"}}');
+  const out = execFileSync('sh', ['-c', SIGNIN_SH, 'sh', home], { encoding: 'utf8' });
+  assert.doesNotMatch(out, /SECRET/);
+  assert.deepEqual(parseSignIns(out), { slots: [{ n: 2, org: 'org-9' }], github: true });
 });

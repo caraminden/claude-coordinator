@@ -534,8 +534,8 @@ function folderAdder(m) {
     h('div', { class: 'row' }, path, add),
     h('datalist', { id: list }, ...hints.paths.map((p) => h('option', { value: p }))),
     h('div', { class: 'row' }, pick),
-    cloning ? h('p', { class: 'small', role: 'status' }, `Cloning ${clone.repo} for ${clone.scheme}… it shows above to tick once it's there.`) : '',
-    clone?.state === 'failed' && !clonesSeen.has(clone.since) ? h('p', { class: 'error small' }, `Couldn't clone ${clone.repo}: ${clone.error} `, h('button', { type: 'button', class: 'link', onclick: () => (clonesSeen.add(clone.since), renderMachineList()) }, 'Dismiss')) : '',
+    cloning ? h('p', { class: 'cui-notice small', 'data-tone': 'info', role: 'status' }, h('span', { class: 'cui-spin', 'aria-hidden': 'true' }), ` Cloning ${clone.repo} for ${clone.scheme}… it shows above to tick once it's there.`) : '',
+    clone?.state === 'failed' && !clonesSeen.has(clone.since) ? h('p', { class: 'cui-notice small', 'data-tone': 'danger', role: 'alert' }, `Couldn't clone ${clone.repo}: ${clone.error} `, h('button', { type: 'button', class: 'link', onclick: () => (clonesSeen.add(clone.since), renderMachineList()) }, 'Dismiss')) : '',
     h('p', { class: 'muted small' }, `A clone goes in ${m.report?.os === 'windows' ? 'C:\\work' : '~/work'}, using the GitHub login already on that computer; Citadel sends none. Its tasks and read folders are still added in machine-agent.json.`),
   );
 }

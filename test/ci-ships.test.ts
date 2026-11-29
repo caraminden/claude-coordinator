@@ -208,7 +208,7 @@ test('queued jobs for self-hosted runners are counted per repo, and shared among
   assert.equal(queuedOn('desk', new Map([[repo, 3]]), pcs), 2, 'rounded up: an odd one shrinks both');
 });
 
-test('a queued heavy job (#2120) comes back as one to place, not as waiting CI nor a label to make runners for', async () => {
+test('a queued heavy job (#2120) is neither waiting CI nor a label to make runners for', async () => {
   const repo = 'caraminden/peek';
   const gh = github({
     [runs(repo)]: { workflow_runs: [] },
@@ -221,29 +221,23 @@ test('a queued heavy job (#2120) comes back as one to place, not as waiting CI n
     },
   });
   const got: [Map<string, number>, Map<string, Set<string>>][] = [];
-  const heavy: unknown[] = [];
-  const read: string[][] = [];
-  const w = new ShipWatch({ repos: () => [repo], as: () => ({}), send: () => {}, get: gh.get, log: () => {}, queued: (m, l) => void got.push([m, l]), heavy: (h, r) => void (heavy.push(...h), read.push([...r])) });
+  const w = new ShipWatch({ repos: () => [repo], as: () => ({}), send: () => {}, get: gh.get, log: () => {}, queued: (m, l) => void got.push([m, l]) });
   await w.tick(0);
   const [counts, labels] = got[0];
-  assert.deepEqual(read, [[repo]]);
   assert.deepEqual([...counts], [[repo, 1]]);
   assert.deepEqual([...labels.get(repo)!], ['peek-ci-linux']);
-  assert.deepEqual(heavy, [{ repo, id: 51, run: 5, name: 'apk', labels: ['self-hosted', 'peek-ci-linux', 'citadel-heavy-apk'] }]);
 });
 
-test("a pool scheme's heavy job goes to the pool, sized by its kind, never to the label handout (P6)", async () => {
+test("a pool scheme's heavy job goes to the pool, sized by its kind (P6)", async () => {
   const repo = 'caraminden/peek';
   const gh = github({
     [runs(repo)]: { workflow_runs: [] },
     [queuedRuns(repo)]: { workflow_runs: [{ id: 5 }] },
     [jobs(repo, 5)]: { jobs: [{ id: 51, name: 'apk', status: 'queued', labels: ['self-hosted', 'peek-ci-linux', 'citadel-heavy-apk'] }] },
   });
-  const heavy: unknown[] = [];
   const sights: PoolSight[] = [];
-  const w = new ShipWatch({ repos: () => [repo], as: () => ({}), send: () => {}, get: gh.get, log: () => {}, queued: () => {}, heavy: (h) => void heavy.push(...h), pooled: () => true, pool: (s) => void sights.push(s) });
+  const w = new ShipWatch({ repos: () => [repo], as: () => ({}), send: () => {}, get: gh.get, log: () => {}, queued: () => {}, pooled: () => true, pool: (s) => void sights.push(s) });
   await w.tick(0);
-  assert.deepEqual(heavy, []);
   assert.deepEqual(
     sights[0].jobs.map((j) => [j.id, j.labels]),
     [[51, ['self-hosted', 'peek-ci-linux', 'citadel-heavy-apk']]],

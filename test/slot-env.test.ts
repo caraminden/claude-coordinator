@@ -74,7 +74,7 @@ test("launch-slot.sh: with no scheme file the slot's .env is its own four lines 
 test("launch-slot.sh: its owner's upload cap goes into the slot's .env for ci-upload.sh, and one that isn't a whole number is left out (runner-slot.sh refuses it first) (F4)", async () => {
   const r = await launchSh(null, '20');
   assert.equal(r.code, 0, r.log);
-  assert.deepEqual(r.env.trimEnd().split('\n'), ['DOTNET_CLI_TELEMETRY_OPTOUT=1', 'DOTNET_NOLOGO=1', `HOME=${r.slot}/home`, 'CITADEL_UPLOAD_MBPS=20']);
+  assert.deepEqual(r.env.trimEnd().split('\n'), ['DOTNET_CLI_TELEMETRY_OPTOUT=1', 'DOTNET_NOLOGO=1', `HOME=${r.slot}/home`, 'SCCACHE_CACHE_SIZE=4G', 'CITADEL_UPLOAD_MBPS=20']);
   const bad = await launchSh(null, '20; rm -rf ~');
   assert.equal(bad.code, 0, bad.log);
   assert.doesNotMatch(bad.env, /CITADEL_UPLOAD_MBPS/);

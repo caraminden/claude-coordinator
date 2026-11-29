@@ -288,7 +288,6 @@ test('Citadel sends each runner agent the files list on connect and after a relo
     streams.push(old);
     relay.connectAgent(machine, old as never, { host: 'desk', command: 'citadel runner agent', runners: true, os: 'linux' });
     assert.deepEqual(row().runner_update?.os, ['linux']);
-    assert.equal(row().runner_update?.plans, false);
   } finally {
     for (const r of streams) r.emit('close');
   }

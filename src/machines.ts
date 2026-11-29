@@ -18,7 +18,6 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { lendsRole } from './access.ts';
 import type { Ship } from './ci-ships.ts';
-import type { RunnerShare } from './machine-balancer.ts';
 import { seal, unseal } from './credentials.ts';
 import type { Machine, Store } from './db.ts';
 import { type AgentJobMessage, cleanOffer, storedOffer, storedSettings } from './machine-jobs.ts';
@@ -516,7 +515,7 @@ export class MachineRelay {
     const agent = this.agents.get(machine.id);
     const check = storedCheck(machine);
     const runnersHere = this.runnersOn(machine.id);
-    const oldRunners = runnersHere.filter((r) => !r.selfUpdate || this.runnerPlans.get(`${machine.id}:${r.os}`) === false);
+    const oldRunners = runnersHere.filter((r) => !r.selfUpdate);
     // Only its CI runner agents are connected, and its machine agent was never installed: it reads as CI alone. One that
     // reported before is offline as any PC is, whatever its SYSTEM runner agents do while its person is signed out.
     const runnersOnly = !agent && runnersHere.length > 0 && !storedReport(machine);
@@ -586,10 +585,10 @@ export class MachineRelay {
       /** Its CI runner agents connected now, beside its agent (Build 7 M2b). */
       runner_agents: runnersHere.map(({ os, host, since, selfUpdate, update }) => ({ os, host, since, self_update: selfUpdate, update: update ?? null, latest: this.runnerFiles(os)?.version ?? null, ...(os === 'windows' ? { msvc: this.runnerMsvc.get(machine.id) ?? null } : {}) })),
       /**
-       * Its CI runner agents that need their install run once more: from before the balancer (M6b; `plans`), which keep every
-       * runner up and the 30% ship squeeze, or from before they updated themselves (#2310). The row offers their update line.
+       * Its CI runner agents that need their install run once more: from before they updated themselves (#2310). The row
+       * offers their update line.
        */
-      runner_update: oldRunners.length ? { os: oldRunners.map((r) => r.os), url: this.agentUrl, plans: oldRunners.some((r) => this.runnerPlans.get(`${machine.id}:${r.os}`) === false) } : null,
+      runner_update: oldRunners.length ? { os: oldRunners.map((r) => r.os), url: this.agentUrl } : null,
       workspaces: agent?.workspaces ?? [],
       problems: agent?.problems ?? [],
       /** What marked minions may start there (T8), from its owner's config file on that PC; null while offline. */
@@ -841,8 +840,6 @@ export class MachineRelay {
     this.onChange();
   }
 
-  /** Whether each CI runner agent, by `<machine id>:<os>`, applies the balancer's plan (Build 7 M6b): set as it connects. */
-  readonly runnerPlans = new Map<string, boolean>();
   /**
    * Whether each Windows CI runner agent, by machine id, found MSVC (Visual Studio Build Tools' C++ tools) there: set by its
    * load samples (#2390), so an install is seen without a reconnect; a Rust scheme's Windows builds stay off one that says false.
@@ -904,11 +901,6 @@ export class MachineRelay {
     r.update = update;
     if (was?.state !== update.state || was.version !== update.version || was.why !== update.why) this.onChange();
     return true;
-  }
-
-  /** Its part of the balancer's plan, to a machine's CI runner agent for `os` (Build 7 M6b); one from before ignores it. */
-  sendRunnerPlan(machineId: number, os: 'windows' | 'linux', plan: RunnerShare) {
-    this.runnerAgents.get(`${machineId}:${os}`)?.res.write(`data: ${JSON.stringify({ plan })}\n\n`);
   }
 
   /** The hostname its machine agent reports, while it is connected. */

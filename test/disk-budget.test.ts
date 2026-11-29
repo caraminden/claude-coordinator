@@ -188,3 +188,44 @@ test("a delete the script refuses is logged and left for the next sweep; a slot'
     rmSync(w.root, { recursive: true, force: true }); // timing-ok: own temp dir
   }
 });
+
+test("runner-slot.sh's delete: takes the slot's folder and its version mark, refuses one whose unit runs, a link and the runner copy", { skip: process.platform === 'win32' }, async () => {
+  const { chmodSync, existsSync, symlinkSync, writeFileSync } = await import('node:fs');
+  const { spawnSync } = await import('node:child_process');
+  const root = mkdtempSync(join(tmpdir(), 'slot-delete-'));
+  try {
+    // A stand-in id (root) and systemctl (the unit named in ACTIVE runs), so the root half runs as a person.
+    const bin = join(root, 'bin');
+    mkdirSync(bin);
+    writeFileSync(join(bin, 'id'), '#!/bin/sh\necho 0\n');
+    writeFileSync(join(bin, 'systemctl'), '#!/bin/sh\n[ "$1" = is-active ] && [ "$3" = "$ACTIVE" ] && exit 0\nexit 3\n');
+    for (const f of ['id', 'systemctl']) chmodSync(join(bin, f), 0o755);
+    const pool = join(root, 'pool');
+    for (const s of ['slot-3', 'slot-4']) {
+      mkdirSync(join(pool, 'peek', s, 'tools'), { recursive: true });
+      writeFileSync(join(pool, 'peek', s, 'tools', 'cache'), 'x');
+    }
+    writeFileSync(join(pool, 'peek', '.slot-3.version'), '2.330.0');
+    mkdirSync(join(root, 'owners'));
+    symlinkSync(join(root, 'owners'), join(pool, 'peek', 'slot-5'));
+    const run = (args: string[], active = '') => spawnSync('bash', ['tools/ci-runner/runner-slot.sh', ...args], { encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, CITADEL_POOL: pool, ACTIVE: active } });
+
+    const busy = run(['delete', 'peek', '3'], 'citadel-slot-peek-3.service');
+    assert.equal(busy.status, 1);
+    assert.match(busy.stderr, /is running; a slot in use is never deleted/);
+    assert.ok(existsSync(join(pool, 'peek', 'slot-3')), 'a running slot stays');
+
+    const ok = run(['delete', 'peek', '3']);
+    assert.equal(ok.status, 0, ok.stderr);
+    assert.ok(!existsSync(join(pool, 'peek', 'slot-3')), 'its folder is gone');
+    assert.ok(!existsSync(join(pool, 'peek', '.slot-3.version')), 'and its version mark');
+    assert.ok(existsSync(join(pool, 'peek', 'slot-4', 'tools', 'cache')), 'the next slot is untouched');
+
+    assert.match(run(['delete', 'peek', '5']).stderr, /is a link, not a slot folder/);
+    assert.ok(existsSync(join(root, 'owners')), 'what a link names stays');
+    assert.match(run(['delete', 'runner', '1']).stderr, /repo must be/);
+    assert.match(run(['delete', '..', '1']).stderr, /repo must be/);
+  } finally {
+    rmSync(root, { recursive: true, force: true }); // timing-ok: own temp dir
+  }
+});

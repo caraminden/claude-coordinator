@@ -475,3 +475,14 @@ test("a machine's whole CPU: Windows's with its VMs over WSL's, the most of the 
   load.stop();
   store.db.close();
 });
+
+test("fresh: a stopped agent's last sample stops speaking for its PC after STALE_MS, newest keeps it (friends' PCs F3's disk gate)", () => {
+  const store = new Store(join(root, 'fresh.db'));
+  const load = new CiLoad(store, { jobs: () => [], hosts: () => [], mandate: async () => true });
+  const desk = store.createMachine('fresh-desk', '', 'Cara', owner(store));
+  load.add(desk.id, sample(0, { disk_free: 14e9 }), NOW);
+  assert.equal(load.fresh(desk.id, 'windows', NOW + MIN)?.disk_free, 14e9);
+  assert.equal(load.fresh(desk.id, 'windows', NOW + 4 * MIN), null);
+  assert.equal(load.fresh(desk.id, 'linux', NOW), null);
+  assert.equal(load.newest(desk.id, 'windows')?.disk_free, 14e9);
+});

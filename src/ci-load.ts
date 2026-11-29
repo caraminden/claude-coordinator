@@ -511,6 +511,12 @@ export class CiLoad {
     return this.latest.get(`${machineId}:${os}`) ?? null;
   }
 
+  /** newest, only while it is under STALE_MS old: a stopped agent's last word doesn't speak for its PC (friends' PCs F3's disk gate). */
+  fresh(machineId: number, os: 'windows' | 'linux', now = Date.now()): Sample | null {
+    const s = this.newest(machineId, os);
+    return s && now - s.at <= STALE_MS ? s : null;
+  }
+
   /**
    * One machine's CI runners' CPU in threads, by its agents' newest samples of the last STALE_MS, Windows and Linux (WSL's
    * by its own cores): what the runner pool counts as really used there (#2333).

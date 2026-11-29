@@ -2553,7 +2553,7 @@ const buildsRust = (p: Project): boolean => {
   return seen?.rust ?? true;
 };
 // Each runner agent's disk budget (friends' PCs F3): the CI role's disk_gb cap (or DISK's default) and what the rest of Citadel's holds there. Defined here, after ciLoad and workers.
-const diskSaid = (id: number): DiskSaid => ({ windows: ciLoad.newest(id, 'windows'), linux: ciLoad.newest(id, 'linux'), worker_gb: workers.diskGb(id) });
+const diskSaid = (id: number): DiskSaid => ({ windows: ciLoad.fresh(id, 'windows'), linux: ciLoad.fresh(id, 'linux'), worker_gb: workers.diskGb(id) });
 const sendDisk = () =>
   machines.sendDisk((id, os) => {
     const ci = store.machineRoles(id).find((r) => r.role === 'ci');

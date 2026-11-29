@@ -84,8 +84,8 @@ update)
   echo "runner v$version installed (was ${have:+v}${have:-none})"
   exit 0
   ;;
-start | stop) ;;
-*) die 'usage: runner-slot.sh update | state | start <scheme> <slot> <once> <url> | stop <repo name> <slot>' ;;
+start | stop | delete) ;;
+*) die 'usage: runner-slot.sh update | state | start <scheme> <slot> <once> <url> | stop <repo name> <slot> | delete <repo name> <slot>' ;;
 esac
 
 slot=${3:-}

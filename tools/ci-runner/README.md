@@ -339,6 +339,14 @@ there and tell the minion**: a minion never restarts the PC for this. (The one a
    ```
 
    (`networkingMode=mirrored`, step 3's fallback, also has no relay; `localhostForwarding` only applies to NAT.)
+
+   On WSL 3.0.2 or later (`wsl --version`), make the distro's disk sparse while it is stopped, so the slot folders the
+   runner agent's disk budget deletes give their space back to the Windows drive (friends' PCs F3). Older WSL refuses
+   it without `--allow-unsafe`, which risks the disk; skip it there:
+
+   ```powershell
+   wsl --terminate citadel-ci; wsl --manage citadel-ci --set-sparse true
+   ```
 2. **Its host on Citadel.** On a PC's own row, CI's **Set up** shows step 3's line with the row's token (no host to add).
    On a CI runner host (before Build 7): on Citadel's Machines page, press **Add a CI runner host** and name it
    (Cara's is `cara-desktop-linux`). Leave the install line open on the **Linux in WSL** tab and press **Copy**. Give the host

@@ -321,8 +321,8 @@ export class WorkerAgent {
     const now = Date.now();
     if (now - this.at.disk >= DISK_MS) {
       this.at.disk = now;
-      // Unused build images go first (friends' PCs F3): an old turn image a rebuild left untagged, a GPU job's image no
-      // container uses. Never while an image builds (its layers are untagged until it ends) or a self-test runs.
+      // Unused build images go first (friends' PCs F3): the untagged ones a rebuild left behind; tagged images stay, so the
+      // next job needn't build again. Never while an image builds (its layers are untagged until it ends) or a self-test runs.
       if (!this.building && !this.testing && this.image?.state !== 'building' && now - this.at.prune >= PRUNE_MS) {
         this.at.prune = now;
         const pruned = await this.exec('nice', ['-n', '19', this.cfg.podman, 'image', 'prune', '--force'], 10 * 60_000);

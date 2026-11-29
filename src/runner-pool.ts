@@ -80,7 +80,7 @@ export const POOL = {
 /**
  * Citadel's disk on a lent PC (friends' PCs F3; Cara, 2026-11-29, picked "Good-guest limits"): starting values, changed only
  * here. The runner agent measures its pool folder (every slot, its tool homes, the runner copy) every 30 minutes and deletes
- * slots to these numbers, which Citadel sends it (src/machines.ts poolFor): a slot unused `unusedDays` goes, and over the cap
+ * slots to these numbers, which Citadel sends it (src/machines.ts sendDisk): a slot unused `unusedDays` goes, and over the cap
  * the coldest go first, never one in use (public/runner-agent.mjs DiskBudget).
  */
 export const DISK = {

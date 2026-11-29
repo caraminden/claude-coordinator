@@ -345,8 +345,8 @@ function owedRetries(o: OwedResume): Retries {
   return { ...retriesOf({ resumes: o.resumes, limitTries: o.limitTries, killTries: o.killTries }), ...(o.switchTries ? { switch: o.switchTries } : {}) };
 }
 
-/** How a turn's MCP server reaches the API; without `token` it mints the ticket's next turn token, which retires the one before. */
-export type CoordinatorEnv = (ticket: TicketFields, token?: string) => Record<string, string>;
+/** How a turn's MCP server reaches the API; without `token` it mints the ticket's next turn token, which retires the one before (a side fork, `side`, reuses the running turn's). */
+export type CoordinatorEnv = (ticket: TicketFields, token?: string, side?: boolean) => Record<string, string>;
 
 export class Runner {
   private turns = new Map<number, LiveTurn>();
@@ -966,7 +966,7 @@ export class Runner {
       pool: () => this.pool,
       jobs: () => this.jobs,
       liveHead: () => this.liveHead(),
-      coordinatorEnv: (t, token) => this.coordinatorEnv(t, token),
+      coordinatorEnv: (t, token, side) => this.coordinatorEnv(t, token, side),
       heavyEnv: (t, person) => this.heavyEnv(t, person),
       everySchemeFor: (p, t, asker) => this.everySchemeFor(p, t, asker),
       ticketsDir: (p) => this.ticketsDir(p),

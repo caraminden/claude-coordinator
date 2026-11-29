@@ -24,6 +24,23 @@ test('a session cookie naming a site address no longer signs in', () => {
   assert.equal(auth.session(cookie('https//cara.apps.webplatformisbestplatf')), null);
 });
 
+test('a side question reuses the running turn token, a later turn still retires it', () => {
+  const kept = new Map<number, Nonces>();
+  const auth = new Auth('a-password-long-enough', 'x'.repeat(32), {
+    get: (id) => ({ ...(kept.get(id) ?? { current: null, previous: null }), closed: false }),
+    set: (id, nonces) => void kept.set(id, nonces),
+  });
+  const as = (token: string) => auth.session(fake<IncomingMessage>({ method: 'GET', url: '/api/tickets/7', headers: { authorization: `Bearer ${token}` } }))?.agent;
+  const turn = auth.turnToken(7);
+  const side = auth.sideToken(7);
+  assert.equal(side, turn);
+  assert.equal(as(turn), 7, 'the turn it asks about stays logged in');
+  const next = auth.turnToken(7);
+  assert.equal(as(turn), undefined);
+  assert.equal(as(next), 7);
+  assert.equal(as(auth.sideToken(7)), 7);
+});
+
 test('an agent token lives for its turn: the next turn or closing the minion kills it', () => {
   const kept = new Map<number, Nonces>();
   const closed = new Set<number>();

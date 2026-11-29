@@ -497,9 +497,9 @@ function broadcast(msg: object) {
 const runner = new Runner(
   store,
   broadcast,
-  (ticket, token) => ({
+  (ticket, token, side) => ({
     COORDINATOR_API: `http://${LOCAL_HOST.includes(':') ? `[${LOCAL_HOST}]` : LOCAL_HOST}:${boundPort}`,
-    COORDINATOR_TOKEN: token ?? auth.turnToken(ticket.id),
+    COORDINATOR_TOKEN: token ?? (side ? auth.sideToken(ticket.id) : auth.turnToken(ticket.id)),
     COORDINATOR_PROJECT: String(ticket.project_id),
   }),
   config.claudeBin,

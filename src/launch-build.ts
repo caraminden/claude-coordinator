@@ -263,7 +263,7 @@ export class TurnLaunches {
       const codexAt = place.host && person !== null ? (this.d.codexPlaceFor(person) ?? null) : null;
       const reviewAt = codexAt && !codexAt.host ? codexAt : null;
       // CITADEL_, not COORDINATOR_: a warm turn's flag must not move the keepalive fingerprint (src/keepalive.ts).
-      const coordinator = { ...this.d.coordinatorEnv(ticket), ...(hold?.warm ? { CITADEL_TOOL_HOLD: '1' } : {}) };
+      const coordinator = { ...this.d.coordinatorEnv(ticket, undefined, f.side), ...(hold?.warm ? { CITADEL_TOOL_HOLD: '1' } : {}) };
       const heavy = this.d.heavyEnv(ticket, person);
       // The person's own GitHub token (or none, so it can't push), and a line saying whose it is. Its empty gh folder made here, off the thread (#1808).
       const githubPerson = f.github === undefined ? person : f.github;

@@ -75,10 +75,12 @@ const project = store.createProject('Test', null);
 const cara = store.createUser({ name: 'Cara', login: 'cara', server_login: true });
 const josh = store.createUser({ name: 'Josh', login: 'josh' });
 const sent: unknown[] = [];
+// Whether each launch's coordinator env was asked for as a side fork: a side fork must not mint a new turn token (it would log the minion's turn out).
+const envCalls: boolean[] = [];
 const runner = new Runner(
   store,
   (m) => sent.push(m),
-  () => ({}),
+  (_t, _token, side) => (envCalls.push(!!side), {}),
   fake,
 );
 runner.resumeGapMs = 10;
@@ -139,6 +141,18 @@ test("a side question leaves the minion's session, history and next turn untouch
   assert.equal(next.fork, false);
   assert.doesNotMatch(next.prompt, /what is going on|side question|answer to/);
   assert.doesNotMatch(readFileSync(main, 'utf8'), /what is going on/);
+});
+
+test("a side question's launch asks for the running turn's token, not a new one", async () => {
+  const m = await minion();
+  envCalls.length = 0;
+  await sides.ask(m.id, josh.id, 'Josh', 'still logged in?');
+  await until('it', () => answers(m.id).length >= 1);
+  assert.deepEqual(envCalls, [true]);
+  envCalls.length = 0;
+  runner.send(m.id, 'Cara', 'again');
+  await until('it', () => store.getTicket(m.id)!.status === 'idle' && envCalls.length > 0);
+  assert.deepEqual(envCalls, [false]);
 });
 
 test('a follow-up resumes the fork, only its asker may send one, and an ended thread deletes the fork', async () => {

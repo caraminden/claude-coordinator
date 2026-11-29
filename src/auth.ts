@@ -205,6 +205,15 @@ export class Auth {
   }
 
   /**
+   * The token of the thread's running turn, for a side question's fork (#932): it must not retire the turn it
+   * asks about. Mints one (like turnToken) only when the thread has no current nonce.
+   */
+  sideToken(ticketId: number): string {
+    const current = this.nonces.get(ticketId)?.current;
+    return current ? this.agentToken(ticketId, current) : this.turnToken(ticketId);
+  }
+
+  /**
    * A token for an HTML page's sibling files, which its sandboxed frame loads without cookies: it
    * reads the servable files of one folder (`scope`, see routes/files.ts) until it expires.
    */

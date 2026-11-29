@@ -3,7 +3,7 @@ import type { Machine, MachineJob, Store } from '../db.ts';
 
 /** A row of machine_joins (src/db-schema.ts). */
 export type MachineJoin = { id: number; code_hash: string; asker_id: number | null; created_by: string; owner_id: number | null; machine_id: number | null; created_at: number; expires_at: number; used_at: number | null; joined_id: number | null };
-import { type Caps, type LegacyLend, legacyFromRoles, parseLegacyLend, ROLES, type Role, type RoleRow, rolesFromLegacy, runnerHost, setupFailed, type Ticks } from '../machine-roles.ts';
+import { type Caps, type LegacyLend, legacyFromRoles, parseLegacyLend, ROLE_NAMES, ROLES, type Role, type RoleRow, rolesFromLegacy, runnerHost, setupFailed, type Ticks } from '../machine-roles.ts';
 
 export const machineQueries = {
   listMachines(this: Store): Machine[] {
@@ -304,27 +304,34 @@ export const machineQueries = {
   },
 
   /**
-   * Once, at the boot that brings in caps.every_scheme (#2387): before it, a PC's CI role, when on, was added to every
-   * scheme its owner joined or made (#2064), and no other role was. A CI role on and lent to every scheme its owner sees
-   * keeps following new ones (marked every_scheme); a CI list missing one, and every other role's list, stays a fixed
-   * list as its owner left it: nothing is widened. Says what it did, for the deploy's notes.
+   * Every boot, after the role tables (#2387). Once, at the boot that brings in caps.every_scheme: before it, a PC's CI
+   * role, when on, was added to every scheme its owner joined or made (#2064), and no other role was. A CI role on and
+   * lent to every scheme its owner sees keeps following new ones (marked every_scheme); a CI list missing one, and every
+   * other role's list, stays a fixed list as its owner left it: nothing is widened. Then on every boot: a marked role
+   * missing a scheme its owner sees was narrowed by an older release (a rollback keeps caps but not this rule), so it
+   * becomes a fixed list rather than being widened back. Says what it did, for the deploy's notes.
    */
   everySchemeLends(this: Store) {
-    if ((this.getSetting<number>('schema_version') ?? 0) >= 133) return;
-    const sees = (uid: number) => {
-      const u = this.getUser(uid);
-      return u
-        ? this.listProjects()
-            .filter((p) => this.canSee({ uid, admin: !!u.admin }, p.id))
-            .map((p) => p.id)
-        : null;
-    };
+    const first = (this.getSetting<number>('schema_version') ?? 0) < 133;
     for (const m of this.listMachines()) {
-      const ci = this.machineRoles(m.id).find((r) => r.role === 'ci')!;
-      const all = m.owner_id === null ? null : sees(m.owner_id);
-      if (!ci.on || ci.caps.every_scheme || !all?.length || !all.every((id) => ci.projects.includes(id))) continue;
-      this.writeMachineRoles(m.id, (roles) => roles.map((r) => (r.role === 'ci' ? { ...r, caps: { ...r.caps, every_scheme: true } } : r)));
-      console.log(`Machine lends (#2387): ${m.name}'s CI role is lent to every scheme its owner sees, so it is marked to follow new ones, as it did.`);
+      const u = this.getUser(m.owner_id ?? -1);
+      if (!u) continue;
+      const all = this.listProjects()
+        .filter((p) => this.canSee({ uid: u.id, admin: !!u.admin }, p.id))
+        .map((p) => p.id);
+      const covers = (r: RoleRow) => all.length > 0 && all.every((id) => r.projects.includes(id));
+      const roles = this.machineRoles(m.id);
+      const narrowed = roles.filter((r) => r.caps.every_scheme && !covers(r)).map((r) => r.role);
+      const mark = first ? roles.filter((r) => r.role === 'ci' && r.on && !r.caps.every_scheme && covers(r)).map((r) => r.role) : [];
+      if (!narrowed.length && !mark.length) continue;
+      this.writeMachineRoles(m.id, (rs) =>
+        rs.map((r) => {
+          const { every_scheme: _, ...caps } = r.caps;
+          return narrowed.includes(r.role) ? { ...r, caps } : mark.includes(r.role) ? { ...r, caps: { ...caps, every_scheme: true as const } } : r;
+        }),
+      );
+      for (const r of mark) console.log(`Machine lends (#2387): ${m.name}'s ${ROLE_NAMES[r]} role is lent to every scheme its owner sees, so it is marked to follow new ones, as it did.`);
+      for (const r of narrowed) console.log(`Machine lends (#2387): ${m.name}'s ${ROLE_NAMES[r]} role was lent to every scheme but is missing one its owner sees (an older release changed it): it is a fixed list now.`);
     }
   },
 

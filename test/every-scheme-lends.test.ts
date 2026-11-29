@@ -121,3 +121,19 @@ test('lends saved before #2387: a CI role covering every scheme its owner sees f
   assert.deepEqual(s.machineRoles(mikes.id).find((r) => r.role === 'screen')!.projects, [a.id]);
   s.db.close();
 });
+
+test('a lend an older release narrowed keeps its mark through a rollback, and the next boot makes it a fixed list instead of widening it', () => {
+  const w = world();
+  const m = w.store.createMachine('josh-desktop', 'h', 'Josh', w.josh.id);
+  w.store.setMachineRole(m.id, 'builds', { on: true, everyScheme: w.sees(w.josh.id) });
+  // An older release takes Peek off: its write keeps caps as they were and knows nothing of the mark.
+  w.store.writeMachineRoles(m.id, (roles) => roles.map((r) => (r.role === 'builds' ? { ...r, projects: [w.delve.id] } : r)));
+  const path = w.store.db.location()!;
+  w.store.db.close();
+  const s = new Store(path);
+  const builds = () => s.machineRoles(m.id).find((r) => r.role === 'builds')!;
+  assert.equal(builds().caps.every_scheme, undefined);
+  s.createProject('Josh Own', null, w.josh.id);
+  assert.deepEqual(builds().projects, [w.delve.id], 'never widened back');
+  s.db.close();
+});

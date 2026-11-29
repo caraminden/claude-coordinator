@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { movingFrac, movingTime, stripCount, stripModel } from '../public/look.js';
+import { movingFrac, movingTime, noteFix, stripCount, stripModel } from '../public/look.js';
 import type { AttentionItem } from '../public/types/ci.d.ts';
 
 // The attention strip on top of Releases (#2353; Cara, 2026-11-28, #2344's board B: "A strip on top of every page"):
@@ -29,10 +29,14 @@ test("a page's strip: its you and stuck items, its moving ones, the other pages'
     ['watch'],
   );
   // red shows here, so CI's "Also" counts only the one Releases doesn't show.
-  assert.deepEqual(m.also, [
-    { page: 'ci', n: 1 },
-    { page: 'status', n: 1 },
-  ]);
+  // Each link gets the items it counts, so on All it opens the scheme one of them is in.
+  assert.deepEqual(
+    m.also.map((a) => [a.page, a.n, a.items.map((i) => i.id)]),
+    [
+      ['ci', 1, ['ci-only']],
+      ['status', 1, ['box']],
+    ],
+  );
   assert.equal(m.calm, false);
 });
 
@@ -61,4 +65,16 @@ test("a moving row's time: what's left, any moment past its eta, or how long so 
   assert.equal(movingTime(item('ship', 'moving', ['releases'], { eta: 1_000 + 8 * 60_000 }), 1_000), '~8m');
   assert.equal(movingTime(item('ship', 'moving', ['releases'], { eta: 2_000 }), 3_000), 'any moment');
   assert.match(movingTime(item('watch', 'moving', ['releases']), 1_000 + 3 * 60_000), /^3m so far$/);
+});
+
+test("a fix's done line stays on its own scheme and page: another scheme's Releases or another page never shows it", () => {
+  const resume = item('box-paused', 'stuck', ['machines', 'releases'], { scheme: 7 });
+  noteFix(resume, 'Resume dragonbox', 1_000);
+  const done = (page: Parameters<typeof stripModel>[1], scope: number | 'all') => stripModel([], page, 2_000, scope).done.map((d) => d.id);
+  assert.deepEqual(done('releases', 7), ['box-paused']);
+  assert.deepEqual(done('releases', 'all'), ['box-paused']);
+  assert.deepEqual(done('releases', 3), [], "scheme 3's Releases doesn't show scheme 7's fix");
+  assert.deepEqual(done('status', 7), [], "a page the item isn't on doesn't show it");
+  stripModel([], 'releases', 1_000 + 61_000, 7);
+  assert.deepEqual(done('releases', 7), [], 'gone from the read for over a minute, the line drops');
 });

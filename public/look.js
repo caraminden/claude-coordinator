@@ -110,8 +110,10 @@ const STRIP_PAGES = /** @type {StripPage[]} */ (['releases', 'ci', 'status', 'ma
 /** Each page's name in the strip's "Also" links. */
 export const STRIP_WORDS = { releases: 'Releases', ci: 'CI', status: 'Status', machines: 'Machines' };
 
-/** A fix pressed here, by item id: its line shows green at once and until the item leaves the read (or 5 min pass). @type {Map<string, { label: string, what: string, scheme: number, at: number }>} */
+/** A fix pressed here, by item id: its line shows green at once and until the item leaves the read (or 5 min pass). @type {Map<string, { label: string, what: string, scheme: number, pages: StripPage[], at: number }>} */
 const fixes = new Map();
+/** Notes a fix pressed for item `i`, under `label` ("Resume dragonbox"): its done line shows on the pages and scheme `i` is on. @param {AttentionItem} i @param {string} label @param {number} [at] */
+export const noteFix = (i, label, at = Date.now()) => void fixes.set(i.id, { label, what: i.what, scheme: i.scheme, pages: i.pages, at });
 const FIX_HOLDS_MS = 5 * 60_000;
 
 /** @param {AttentionItem} i */
@@ -124,9 +126,10 @@ export const stripCount = (items, page) => items.filter((i) => loud(i) && i.page
  * What a page's strip shows, from every item in its scope: its you and stuck items (a fixed one stays, drawn as its
  * done line), its moving ones, the other pages' you and stuck items not shown here, and whether nothing needs a person
  * anywhere in the scope (the calm card). Fixes no read lists any more, or that a read still lists after 5 minutes, drop.
- * @param {AttentionItem[]} items @param {StripPage} page @param {number} [now]
+ * A done line stays on the page and scheme its fix was pressed for (`scope`: the scheme shown, or 'all').
+ * @param {AttentionItem[]} items @param {StripPage} page @param {number} [now] @param {number | 'all'} [scope]
  */
-export function stripModel(items, page, now = Date.now()) {
+export function stripModel(items, page, now = Date.now(), scope = /** @type {number | 'all'} */ ('all')) {
   for (const [id, f] of fixes) {
     const listed = items.some((i) => i.id === id);
     if ((!listed && now - f.at > 60_000) || (listed && now - f.at > FIX_HOLDS_MS)) fixes.delete(id);
@@ -134,9 +137,12 @@ export function stripModel(items, page, now = Date.now()) {
   const here = items.filter((i) => loud(i) && i.pages.includes(page));
   const open = here.filter((i) => !fixes.has(i.id));
   const also = STRIP_PAGES.filter((p) => p !== page)
-    .map((p) => ({ page: p, n: items.filter((i) => loud(i) && !fixes.has(i.id) && i.pages.includes(p) && !i.pages.includes(page)).length }))
+    .map((p) => {
+      const of = items.filter((i) => loud(i) && !fixes.has(i.id) && i.pages.includes(p) && !i.pages.includes(page));
+      return { page: p, n: of.length, items: of };
+    })
     .filter((x) => x.n);
-  const done = [...fixes].filter(([id]) => !here.some((i) => i.id === id)).map(([id, f]) => ({ id, ...f }));
+  const done = [...fixes].filter(([id, f]) => !here.some((i) => i.id === id) && f.pages.includes(page) && (scope === 'all' || f.scheme === scope)).map(([id, f]) => ({ id, ...f }));
   return { here, open: open.length, moving: items.filter((i) => i.group === 'moving' && i.pages.includes(page)), also, done, calm: !items.some((i) => loud(i) && !fixes.has(i.id)) };
 }
 
@@ -181,10 +187,10 @@ function keepTicking(row, i) {
  * step and its fix, and its moving items as rows with a live bar. A fix that posts turns into its green done line at
  * once while the request runs; a failure brings the item back with a toast and Retry (optimistic). A fix that opens a
  * card or a page is a link.
- * @param {{ items: AttentionItem[], page: StripPage, name: (scheme: number) => string, member?: (scheme: number) => boolean, also?: (page: StripPage, items: AttentionItem[]) => string | null, lastLive?: number | null, redraw: () => void, now?: number }} o
+ * @param {{ items: AttentionItem[], page: StripPage, name: (scheme: number) => string, member?: (scheme: number) => boolean, also?: (page: StripPage, items: AttentionItem[]) => string | null, lastLive?: number | null, nextCheck?: number | null, scope?: number | 'all', redraw: () => void, now?: number }} o
  */
-export function attentionStrip({ items, page, name, member = () => false, also = () => null, lastLive = null, redraw, now = Date.now() }) {
-  const m = stripModel(items, page, now);
+export function attentionStrip({ items, page, scope = 'all', name, member = () => false, also = () => null, lastLive = null, nextCheck = null, redraw, now = Date.now() }) {
+  const m = stripModel(items, page, now, scope);
   const tag = (/** @type {number} */ id) => schemeTag(name(id));
   /** @param {{ label: string, what: string, scheme: number }} f */
   const doneLine = (f) => h('div', { class: 'attn-done', role: 'status' }, h('span', { class: 'attn-done-mark', 'aria-hidden': 'true' }, '✓'), tag(f.scheme), h('b', {}, `${f.label}: done`), h('span', { class: 'attn-done-what' }, f.what));
@@ -201,7 +207,7 @@ export function attentionStrip({ items, page, name, member = () => false, also =
         key: `attn:${i.id}`,
         label: `${a.label.toLowerCase()}${who}`,
         apply: () => {
-          fixes.set(i.id, { label: `${a.label}${who}`, what: i.what, scheme: i.scheme, at: Date.now() });
+          noteFix(i, `${a.label}${who}`);
           redraw();
         },
         send: () => api(a.post, { method: 'POST', body: a.body }),
@@ -234,8 +240,9 @@ export function attentionStrip({ items, page, name, member = () => false, also =
     return row;
   };
 
-  const links = m.also.flatMap(({ page: p, n }, k) => {
-    const href = also(p, items);
+  // `also` gets the items the link counts, so on All it can open the scheme one of them is in.
+  const links = m.also.flatMap(({ page: p, n, items: of }, k) => {
+    const href = also(p, of);
     const words = `${n} on ${STRIP_WORDS[p]}`;
     return [k ? ', ' : '', href ? h('a', { href }, words) : words];
   });
@@ -246,9 +253,11 @@ export function attentionStrip({ items, page, name, member = () => false, also =
     m.moving.length ? toneChip('info', `${m.moving.length} moving`) : '',
     links.length ? h('span', { class: 'attn-also' }, 'Also: ', ...links) : '',
   );
-  const soonest = Math.min(...m.moving.map((i) => i.eta ?? Infinity).filter((t) => t > now));
   const calm = m.calm
-    ? emptyCard('Nothing needs you', [m.moving.length ? `${m.moving.length} moving by ${m.moving.length === 1 ? 'itself' : 'themselves'}` : 'nothing moving', lastLive ? `last ship live ${ago(lastLive)}` : '', Number.isFinite(soonest) ? `the next one done ~${pacificClock(soonest)}` : ''].filter(Boolean).join(' · '))
+    ? emptyCard(
+        'Nothing needs you',
+        [m.moving.length ? `${m.moving.length} moving by ${m.moving.length === 1 ? 'itself' : 'themselves'}` : 'nothing moving', lastLive ? `last ship live ${ago(lastLive)}` : '', nextCheck && nextCheck > now ? `the next check at ${pacificClock(nextCheck)}` : ''].filter(Boolean).join(' · '),
+      )
     : '';
   const rows = [...m.here.map(itemRow), ...m.done.map(doneLine), ...m.moving.map(movingRow)];
   const box = rows.length || (!m.calm && links.length) ? h('div', { class: 'attn-box' }, head, ...rows) : '';

@@ -7,6 +7,9 @@ import { hueRow, showFirst, statTiles, toneChip } from './look.js';
 import { settingsRow } from './settings.js';
 
 const claims = new Map(); // projectId → [claim view]
+/** @typedef {{ name: string, before: string, after: string, worse: boolean }} WatchReading */
+/** @typedef {{ commit: string, at: number, alerted: boolean, checks: { offset: number, len: number | null, readings: WatchReading[] }[] }} WatchDeploy DeployWatch.report()'s (src/deploy-watch.ts) */
+/** @type {WatchDeploy[] | null} */
 let watch = null; // deploy-watch deploys, or null
 
 /** Reads one scheme's claims (a `claims` event, or the first look). Quiet on failure: the card just has no claims line. */
@@ -181,6 +184,13 @@ function checkRows(d, c) {
   if (!c.readings.length) return [hueRow({ hue: 'muted', lead: offset }, note('window too short to compare (the next deploy cut it)'))];
   const bad = c.readings.filter((r) => r.worse).length;
   return [hueRow({ hue: bad ? 'danger' : 'done', lead: offset, meta: toneChip(bad ? 'danger' : 'ok', bad ? `${bad} worse` : 'Fine') }, `${c.readings.length} readings`), ...c.readings.map((r) => hueRow({ hue: r.worse ? 'danger' : 'done', meta: `${r.before} → ${r.after} · ${verdict(r)}` }, `${r.name}`))];
+}
+
+/** When the post-deploy watch next compares a deploy's readings (its +20 min, +1 h or +24 h check), or null with none due. @param {number} [now] */
+export function nextWatchCheck(now = Date.now()) {
+  const due = (watch ?? []).filter((d) => !d.alerted).flatMap((d) => d.checks.filter((c) => c.len === null).map((c) => d.at + c.offset));
+  const t = Math.min(...due.filter((x) => x > now));
+  return Number.isFinite(t) ? t : null;
 }
 
 export function watchBlock() {

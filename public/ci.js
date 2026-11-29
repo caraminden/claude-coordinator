@@ -31,7 +31,7 @@ import { progressTrack, waitBar } from './wait.js';
 import { loadingLine, tabs as uiTabs } from './ui/state.js';
 import { optimistic } from './ui/optimistic.js';
 import { canBack, canForward, goBack, goForward } from './navstack.js';
-import { allSchemes, closeReleases, isMember, lastLive, opening, onReleasesRedraw, releasesPage, setReleasesPage } from './releases.js';
+import { allSchemes, closeReleases, isMember, lastLive, nextCheck, opening, onReleasesRedraw, releasesPage, setReleasesPage } from './releases.js';
 import { statusPane } from './status.js';
 
 /**
@@ -1160,12 +1160,11 @@ export function releasesShell() {
     );
   };
 
-  /** Releases' own holds above its cards: CI's reds and a still ship line, and changes stuck or failed, so its dot's why is on its tab. */
   /** The scope's items: what /api/attention read for the scheme picked, or for every scheme on All. */
   const scoped = () => (attnRead?.items ?? []).filter((i) => scope === 'all' || i.scheme === scope);
-  /** Where a strip's "Also" link goes: that page for the scope, or on All for a CI tab or Machines, the first item's scheme. @param {StripPage} p @param {AttentionItem[]} items */
+  /** Where a strip's "Also" link goes: that page for the scope, or on All for a CI tab or Machines, the scheme of the first item it counts. @param {StripPage} p @param {AttentionItem[]} items */
   const alsoHref = (p, items) => {
-    const first = items.find((i) => (i.group === 'you' || i.group === 'stuck') && i.pages.includes(p))?.scheme;
+    const first = items[0]?.scheme;
     const id = typeof scope === 'number' ? scope : first;
     if (p === 'machines') return id != null ? `#/p/${id}/machines` : null;
     if (p === 'ci') return id != null ? releasesHash(projectId, id, 'overview') : null;
@@ -1175,7 +1174,7 @@ export function releasesShell() {
   const drawStrip = () => {
     if (tab !== 'releases') return;
     if (!attnRead) return void stripEl.replaceChildren();
-    stripEl.replaceChildren(attentionStrip({ items: scoped(), page: 'releases', name: nameOf, member: isMember, also: alsoHref, lastLive: lastLive(scope), redraw: draw }));
+    stripEl.replaceChildren(attentionStrip({ items: scoped(), page: 'releases', scope, name: nameOf, member: isMember, also: alsoHref, lastLive: lastLive(scope), nextCheck: nextCheck(scope), redraw: draw }));
   };
   // All has no one CI: its tabs are Releases' board and every app's Status. A scheme without CI keeps the CI tabs, each saying so.
   const drawTabs = () => {
@@ -1269,8 +1268,9 @@ export function releasesShell() {
     drawList: () => {
       drawList();
       if (pc) return;
-      drawTabs();
-      drawStrip();
+      // keepView: a background read keeps the focused tab or strip button focused (and scroll) across the redraw.
+      keepView(tabsEl, drawTabs);
+      keepView(stripEl, drawStrip);
     },
     go: (to) => {
       const moved = to.scope !== scope || to.tab !== tab;

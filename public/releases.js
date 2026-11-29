@@ -9,7 +9,7 @@ import { ago, api, fileUrl, h, heldWhilePressed, pacificClock, pacificStamp, sch
 import { iconSrc } from './schemes.js';
 import { optimistic } from './ui/optimistic.js';
 import { changeEta, COLUMNS, columnOf, pinElsewhere, releaseName, segments, shortSpan, stageKey, stuckFor } from './releasemath.js';
-import { claimsBlock, loadClaims, loadWatch, onHolderTicket, watchBlock } from './release-extras.js';
+import { claimsBlock, loadClaims, loadWatch, nextWatchCheck, onHolderTicket, watchBlock } from './release-extras.js';
 import { segTrack, TRACK } from './wait.js';
 import { progressWhy } from './threadstate.js';
 import { mountTips } from './ui/tip.js';
@@ -402,6 +402,12 @@ export function lastLive(scope) {
   return t || null;
 }
 
+/** The post-deploy watch's next check, for a scope that shows Citadel's server (only its card carries the watch). @param {number | 'all'} scope */
+export function nextCheck(scope) {
+  const ids = scope === 'all' ? allSchemes() : [scope];
+  return ids.some((id) => schemes.get(id)?.targets.some((tv) => tv.target.id === CITADEL_TARGET_ID)) ? nextWatchCheck() : null;
+}
+
 /** True once the first read is in, for a dot that would otherwise say "all clear" before it knows. */
 export const releasesLoaded = () => loaded;
 
@@ -449,11 +455,16 @@ function targetCard(projectId, tv, alone) {
   // A link to this target (a rail row, #1647) opens its line too: it was followed to see what's on its way.
   const named = page?.target === tv.target.id && page?.scope === projectId;
   const curTook = cur && tookText(cur);
-  /** @param {{ part: string, icon: string, hue: string, title: string, summary: import('./base.js').Child, open?: boolean }} o @param {...import('./base.js').Child} body */
-  const row = (o, ...body) => settingsRow({ ...o, key: `rel:${key}:${o.part}`, part: `releases-${o.part}` }, ...body)[0];
+  /** @param {{ part: string, icon: string, hue: string, title: string, summary: import('./base.js').Child, open?: boolean, fresh?: boolean }} o @param {...import('./base.js').Child} body */
+  const row = ({ fresh, ...o }, ...body) => {
+    const [el] = settingsRow({ ...o, key: `rel:${key}:${o.part}`, part: `releases-${o.part}` }, ...body);
+    if (fresh && el instanceof HTMLDetailsElement) el.open = true;
+    return el;
+  };
   /** @param {string} tone @param {string} word @param {...(string | number | false | null | undefined)} words */
   const sum = (tone, word, ...words) => [toneChip(tone, word), h('span', {}, words.filter(Boolean).join(' · '))];
-  const pin = tv.rollback?.pin;
+  // Rolled back only while the roll back's build is the one live: a desktop feed naming another build keeps the current release (2RE2).
+  const pin = !!tv.rollback?.pin && !pinElsewhere(tv);
 
   const current = row(
     {
@@ -497,7 +508,7 @@ function targetCard(projectId, tv, alone) {
             summary: rollingNow
               ? sum('info', 'Rolling back', `to ${rb.sha.slice(0, 7)}`)
               : rb.pin
-                ? sum('warn', 'Rolled back', `to ${rb.pin.sha.slice(0, 7)} by ${rb.pin.by} ${ago(rb.pin.at)}`)
+                ? sum('warn', pin ? 'Rolled back' : 'Set back, not live', `to ${rb.pin.sha.slice(0, 7)} by ${rb.pin.by} ${ago(rb.pin.at)}`)
                 : rb.failed
                   ? sum('danger', "Didn't go live", `${ago(rb.failed.at)}`)
                   : sum('neutral', 'Ready', `to last green ${rb.sha.slice(0, 7)}`),
@@ -519,6 +530,8 @@ function targetCard(projectId, tv, alone) {
       hue: !n ? 'muted' : n.waitingOn ? 'waiting' : 'running',
       title: nextTitle,
       open: lit || named,
+      // A fresh link opens it even when a person closed it earlier: settingsRow keeps a closed row closed otherwise.
+      fresh: (lit || named) && !page?.shown,
       summary: n
         ? [n.waitsOn ? waitsChip(n.waitsOn, { you }) : toneChip('info', stageName(n.stage)), h('span', {}, [`${lineRows} in line`, n.eta && !n.waitingOn ? `~${shortSpan(Math.max(0, n.eta - Date.now()))} left` : ''].filter(Boolean).join(' · '))]
         : sum('neutral', 'Nothing on its way', lineRows ? `${lineRows} in line` : ''),
@@ -543,7 +556,7 @@ function targetCard(projectId, tv, alone) {
               : q.behind.length
                 ? sum('info', `${q.behind.length} live`, 'full tests running behind')
                 : q.on
-                  ? sum('ok', 'On', 'none in line')
+                  ? sum('ok', 'On', tv.next?.changes.some((c) => c.train?.quick) ? 'one in line' : 'none in line')
                   : sum('neutral', 'Off', 'until the one-week recount, on or after Dec 4'),
         },
         quick,

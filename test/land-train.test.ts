@@ -108,13 +108,18 @@ test("a ship stopped during its train's bisect cancels the step's run, whose id 
 // so they are a guess: they wait off the train, and once it is green without them they go back in line to ship alone, so
 // their own run is the proof (#2098; before, the green alone refused them). Nobody from the line takes their seats (#1918).
 test('a red train whose real failure maps to one ship: only it is pulled, nobody from the line takes its seat, the rest ship on one more CI run, and its own run alone refuses it', async () => {
-  // #4's own run stays in progress until the early run beside it is pushed (#2329): on a loaded box its red came back
-  // first, the early push never went, and the count below was 6.
+  // A red gate stops the early push beside it (early_next, in the background), so whether that push went was a race, and
+  // the count below with it. Each red run here stays in progress until its early push is seen: #4's own (#2329: its red
+  // came back first on a loaded box, 6), and the red train's (#2383: its push beat the red on a loaded one, 8).
+  const two: Ship = {};
   const four: Ship = { change: ['test/real.test.ts', '// red\n'] };
-  const l = await line([{}, {}, {}, four, {}, {}, {}], { FAKE_RED_PATH: 'test/real.test.ts', LAND_TRAIN_MAX: '3' }, (r) => {
+  const l = await line([{}, two, {}, four, {}, {}, {}], { FAKE_RED_PATH: 'test/real.test.ts', LAND_TRAIN_MAX: '3' }, (r) => {
+    two.env = { FAKE_CI_GATE: join(r.dir, 'train-red') };
     four.env = { FAKE_CI_GATE: join(r.dir, 'four-red') };
   });
   const all = l.go();
+  await until("the early push beside the red train's run", () => /ticket\/6-x \(with ticket\/7-x riding\) is stacked on this train's top and its CI starts now/.test(l.out[1]));
+  writeFileSync(join(l.r.dir, 'train-red'), '');
   await until("the early push beside #4's own run", () => /ticket\/6-x is stacked on this train's top and its CI starts now/.test(l.out[3]));
   writeFileSync(join(l.r.dir, 'four-red'), '');
   const done = await all;
@@ -138,7 +143,8 @@ test('a red train whose real failure maps to one ship: only it is pulled, nobody
   for (const i of [3, 5]) shipped(l, done[i - 1], i, 2, 3);
   shipped(l, done[6], 7, 6, 2);
   assert.deepEqual(l.subjects(), ['base', 'f1.txt: 1', 'f2.txt: 2', 'f3.txt: 3', 'f5.txt: 5', 'f6.txt: 6', 'f7.txt: 7']);
-  assert.equal(l.runs(), 7, "ship 1's, the red train's, what is left of it, #4's own, the next train's, and the two early runs of it #4's red dropped");
+  assert.match(done[1].stderr, /early next train: dropped the early CI run on ticket\/6-x's train \(the train ahead went red\)/);
+  assert.equal(l.runs(), 8, "ship 1's, the red train's, what is left of it, #4's own, the next train's, and its three early runs that were dropped: by the train's red, by #4 going in front, by #4's red");
   assert.equal(l.deployed().length, 3);
   l.done();
 });

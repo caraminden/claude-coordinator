@@ -506,7 +506,7 @@ function mannersPart(m, c, redraw) {
   const box = h(
     'details',
     { class: 'mcard-manners', open: !!view?.mannersOpen?.has(m.id) },
-    h('summary', { class: 'small' }, h('b', {}, 'Lending hours and manners'), ' ', h('span', { class: 'muted' }, sum), held ? [' ', toneChip('neutral', heldLabel(held))] : null),
+    h('summary', { class: 'small' }, h('b', {}, 'Lending hours and manners'), ' ', h('span', { class: 'muted' }, sum), held ? [' ', toneChip('warn', heldLabel(held))] : null),
     h(
       'div',
       { class: 'mcard-manners-body' },
@@ -528,7 +528,7 @@ function mannersPart(m, c, redraw) {
       check('battery', 'Wait while it runs on battery'),
       check('metered', 'Wait on a metered connection'),
       h('label', { class: 'row small' }, 'CI uploads at most', upload, 'Mbit/s'),
-      h('p', { class: 'muted small' }, 'These hold new CI jobs, builds and GPU jobs, and keep your Tools and Windows screen from turns you didn\'t ask for; running ones finish, and the PC stays awake only while one runs. A GPU job waits for its job hours and these hours both; your own "Run now" passes both.'),
+      h('p', { class: 'muted small' }, 'Only new work waits; running jobs finish, and the PC stays awake only while one runs. A GPU job also keeps its own job hours; "Run now" skips both.'),
     ),
   );
   box.addEventListener('toggle', () => {

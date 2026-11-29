@@ -96,6 +96,13 @@ export const poolQueries = {
   poolSaveTries(this: Store, tries: Record<string, PoolTries>) {
     this.setSetting('runner_pool_tries', tries);
   },
+  /** Each stuck run's last tell (`repo#run` → time and reason kind), so a restart doesn't tell it again (#2375). */
+  poolFallbackTold(this: Store): Record<string, { at: number; kind: string }> {
+    return this.getSetting<Record<string, { at: number; kind: string }>>('runner_fallback_told') ?? {};
+  },
+  poolFallbackSaveTold(this: Store, all: Record<string, { at: number; kind: string }>) {
+    this.setSetting('runner_fallback_told', all);
+  },
   /** The jobs not ended yet: what the pool picks up again after a restart. */
   poolOpen(this: Store): PoolRow[] {
     return this.db.prepare('SELECT * FROM pool_jobs WHERE ended_at IS NULL').all() as PoolRow[];

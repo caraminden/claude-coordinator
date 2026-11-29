@@ -2518,6 +2518,7 @@ const poolFallback = new Fallbacks({
   },
   tell: (repo, text) => tellHeld(repo, text),
   log: (line) => console.log(line),
+  told: { load: () => store.poolFallbackTold(), save: (all) => store.poolFallbackSaveTold(all) },
 });
 poolWaiting = (slug, run) => poolFallback.waiting(slug, run);
 poolShipWaiting = (slug) => poolFallback.shipWaiting(slug);

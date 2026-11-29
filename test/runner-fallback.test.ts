@@ -56,8 +56,8 @@ test('the route: public to GitHub, private Linux to perigee, private Windows to 
   assert.equal(routeOf(linux, null, null).route, 'wait', 'unknown visibility waits');
 });
 
-function world(o: { pub?: boolean; minutes?: { used: number; included: number }; perigee?: boolean; quiet?: boolean } = {}) {
-  let now = NOW;
+function world(o: { pub?: boolean; minutes?: { used: number; included: number }; perigee?: boolean; quiet?: boolean; kept?: Record<string, { at: number; kind: string }>; at?: number; reasons?: string[] } = {}) {
+  let now = o.at ?? NOW;
   const told: { repo: string; text: string }[] = [];
   const restarts: { repo: string; run: number }[] = [];
   const perigeeStarts: number[] = [];
@@ -70,6 +70,7 @@ function world(o: { pub?: boolean; minutes?: { used: number; included: number };
     github: async (repo, run) => (restarts.push({ repo, run }), { ok: true, why: 'started again on GitHub as run 77' }),
     tell: (repo, text) => told.push({ repo, text }),
     log: () => {},
+    ...(o.kept ? { told: { load: () => structuredClone(o.kept!), save: (all: Record<string, { at: number; kind: string }>) => Object.assign(o.kept!, all) } } : {}),
     ...(o.perigee
       ? {
           perigee: {
@@ -84,7 +85,7 @@ function world(o: { pub?: boolean; minutes?: { used: number; included: number };
   };
   const fb = new Fallbacks(d);
   const settle = () => new Promise((r) => setImmediate(r));
-  return { fb, told, restarts, perigeeStarts, ends, tick: (ms: number) => (now += ms), settle, setQuiet: (q: boolean) => (quiet = q) };
+  return { fb, told, restarts, perigeeStarts, ends, now: () => now, tick: (ms: number) => (now += ms), settle, setQuiet: (q: boolean) => (quiet = q) };
 }
 const look = (j: PoolJob, none: boolean): FallbackLook => ({ job: j, labels: ['self-hosted', 'peek-auras-ci-linux'], none, reasons: none ? ['cara-desktop is offline'] : [] });
 
@@ -411,8 +412,8 @@ test("a job in perigee's line that a machine could take leaves the line and star
   w.tick(FALLBACK.afterMs);
   w.fb.look([look(a, true)]);
   await w.settle();
-  assert.deepEqual(w.perigeeStarts, [1], 'ten more minutes with no machine: back in the line, and told again');
-  assert.equal(w.told.length, 2);
+  assert.deepEqual(w.perigeeStarts, [1], 'ten more minutes with no machine: back in the line; its run was told with these reasons already (#2375)');
+  assert.equal(w.told.length, 1);
 });
 
 test("perigee's start that fails tells the Taskmaster, and the job waits for a machine", async () => {
@@ -509,7 +510,7 @@ test("a job whose perigee runner ended while it still waits goes back to the fro
   assert.deepEqual([done.perigeeStarts, done.told.length], [[1], 1], 'its job ended with it: nothing more');
 });
 
-test('a job told to wait starts over once a machine could take it: no stale "waiting for a machine", and told again after 10 more minutes', async () => {
+test('a job told to wait starts over once a machine could take it: no stale "waiting for a machine", and not told again for the same reasons (#2375)', async () => {
   const w = world({ pub: false, minutes: { used: 2400, included: 3000 } });
   w.fb.look([look(job(), true)]);
   w.tick(FALLBACK.afterMs);
@@ -522,5 +523,32 @@ test('a job told to wait starts over once a machine could take it: no stale "wai
   w.tick(FALLBACK.afterMs);
   w.fb.look([look(job(), true)]);
   await w.settle();
-  assert.equal(w.told.length, 2);
+  assert.equal(w.told.length, 1);
+});
+
+test('a stuck run is told once across restarts; again only for a new kind of reason or after 2 hours (#2375)', async () => {
+  const kept: Record<string, { at: number; kind: string }> = {};
+  const lk = (...reasons: string[]) => ({ ...look(job(), true), reasons });
+  const stuck = async (w: ReturnType<typeof world>, ...reasons: string[]) => {
+    w.fb.look([lk(...reasons)]);
+    w.tick(FALLBACK.afterMs);
+    w.fb.look([lk(...reasons)]);
+    await w.settle();
+  };
+  const a = world({ pub: false, kept });
+  await stuck(a, 'the test VM has 3.6 GB free, it needs 4 GB');
+  assert.equal(a.told.length, 1);
+  // A restart: a new Fallbacks on the same store, the same reasons for 10 more minutes.
+  const b = world({ pub: false, kept, at: a.now() });
+  await stuck(b, 'the test VM has 3.6 GB free, it needs 4 GB');
+  assert.equal(b.told.length, 0, 'same reasons: not told again');
+  await stuck(b, 'the test VM has 3.8 GB free, it needs 4 GB');
+  assert.equal(b.told.length, 0, 'only numbers changed: not told');
+  b.fb.look([lk('cara-desktop has nobody signed in')]);
+  await b.settle();
+  assert.equal(b.told.length, 1, 'a new kind of reason, told');
+  b.tick(2 * 60 * 60_000);
+  b.fb.look([lk('cara-desktop has nobody signed in')]);
+  await b.settle();
+  assert.equal(b.told.length, 2, 'two hours on, told');
 });

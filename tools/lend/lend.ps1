@@ -116,8 +116,9 @@
       if ($v) { $wslVer = [version]"$($v.Matches[0].Groups[1]).$($v.Matches[0].Groups[2]).$($v.Matches[0].Groups[3])" }
     }
     $distros = @()
-    if ($wslVer) { $distros = @(Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss' -ErrorAction SilentlyContinue | ForEach-Object { Get-ItemProperty $_.PSPath } | Where-Object { $_.DistributionName -and $_.BasePath }) }
-    if ($wslVer -and $wslVer -lt [version]'3.0.2' -and $distros.Count) { Write-Step 'sparse' 'warn' "WSL $wslVer is older than 3.0.2, so its disks stay as they are and only grow. Run wsl --update, then paste this again." }
+    if (Get-Command wsl.exe -ErrorAction SilentlyContinue) { $distros = @(Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss' -ErrorAction SilentlyContinue | ForEach-Object { Get-ItemProperty $_.PSPath } | Where-Object { $_.DistributionName -and $_.BasePath }) }
+    # The old WSL that came with Windows says no version at all.
+    if ($distros.Count -and (-not $wslVer -or $wslVer -lt [version]'3.0.2')) { Write-Step 'sparse' 'warn' "WSL $(if ($wslVer) { $wslVer } else { 'here' }) is older than 3.0.2, so its disks stay as they are and only grow. Run wsl --update, then paste this again." }
     elseif ($distros.Count) {
       $made = @()
       $failed = @()
@@ -190,8 +191,9 @@
     elseif ($JoinCode) { Write-Step 'done' 'ok' "$name is connected. Finish on the Connect page: pick what it lends." }
     else { Write-Step 'done' 'ok' "$name is up to date." }
     Send-Step $true
-    # Nodes of other versions, once nothing runs them (a busy one stays until the next paste).
-    Get-ChildItem $dir -Directory -Filter 'node-v*' | Where-Object { $_.FullName -ne $nodeDir } | ForEach-Object { Remove-Item -Recurse -Force $_.FullName -ErrorAction SilentlyContinue }
+    # Nodes of other versions, once nothing runs them (a busy one stays until the next paste). Not after a failed step: a
+    # boot task or runner agent that didn't move to this Node still runs the old one.
+    if (-not $bad.Count) { Get-ChildItem $dir -Directory -Filter 'node-v*' | Where-Object { $_.FullName -ne $nodeDir } | ForEach-Object { Remove-Item -Recurse -Force $_.FullName -ErrorAction SilentlyContinue } }
   } catch {
     Write-Step 'stopped' 'fail' "$($_.Exception.Message)"
     Send-Step $true

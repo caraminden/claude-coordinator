@@ -490,5 +490,14 @@ test('after the restart a WSL install needed, the lend paste sets up again each 
   assert.equal(t.run('gpu'), null, 'a role that is off stays off');
   assert.equal(t.run('ci')!.ok, true, 'a passed role is not run again');
   t.tick();
-  assert.equal(t.sent.length, first === 'tools' ? 1 : 1, 'nothing more queued');
+  assert.equal(t.sent.length, 1, 'nothing more queued');
+});
+
+test('an Update this PC paste sets up again every role that is on, passed ones too, and none that is off (F8)', () => {
+  const t = world({ check: async () => [{ server: 'mcp', ok: true, tools: ['a'], error: null, ms: 1 }] });
+  const id = t.machine().id;
+  t.store.setMachineRole(id, 'tools', { on: true, setup: { run: { role: 'tools', ok: true, done: 1 } } });
+  t.store.setMachineRole(id, 'ci', { on: true, setup: { run: { role: 'ci', ok: true, done: 1 } } });
+  t.store.setMachineRole(id, 'gpu', { on: false });
+  assert.deepEqual(t.setups.resume(t.machine(), { all: true }).sort(), ['ci', 'tools']);
 });

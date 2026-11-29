@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { lendLine, machineRelinkWindows } from '../public/machine-setup.js';
 import { HttpError } from '../src/http.ts';
-import { AGENT_TASK, cleanLend, lendScript } from '../src/routes/machine-lend.ts';
+import { AGENT_TASK, cleanLend, lendScript, resumes } from '../src/routes/machine-lend.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'machine-lend-'));
 // timing-ok: own temp dir
@@ -50,6 +50,30 @@ test("the one line, on a PC that can't reach Citadel, says to install Tailscale 
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /This PC isn't on Citadel's network yet: install Tailscale from https:\/\/tailscale\.com\/download\/windows/);
   assert.equal(r.stderr.trim(), '');
+});
+
+test('the one line, when Citadel answers with an error, says to try again rather than to install Tailscale', { skip, timeout: 60_000 }, async () => {
+  const server = createServer((_req, res) => {
+    res.writeHead(503);
+    res.end('busy');
+  });
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  try {
+    const port = (server.address() as { port: number }).port;
+    const r = await new Promise<{ status: number | null; out: string; err: string }>((done) => {
+      const p = spawn('pwsh', ['-NoProfile', '-Command', lendLine(`http://127.0.0.1:${port}`, '/lend/cj_ABCDEFGHJKLM')]);
+      let out = '';
+      let err = '';
+      p.stdout.on('data', (d) => (out += d));
+      p.stderr.on('data', (d) => (err += d));
+      p.on('close', (status) => done({ status, out, err }));
+    });
+    assert.equal(r.status, 0, r.err);
+    assert.match(r.out, /Citadel answered 503: try again in a minute\./);
+    assert.doesNotMatch(r.out, /Tailscale/);
+  } finally {
+    server.close();
+  }
 });
 
 test('the one line runs what Citadel serves', { skip, timeout: 60_000 }, async () => {
@@ -217,4 +241,15 @@ test("a paste's word on its steps keeps known states and short plain text only",
   assert.equal(p.done, true);
   assert.equal(p.resume, false);
   assert.throws(() => cleanLend({ steps: 'x' }), HttpError);
+});
+
+test("a paste's last word sets roles up again only after a sign-in run or an update that ended with no failed step", () => {
+  const ok = { key: 'done', state: 'ok', text: 'Done' };
+  const said = (o: Record<string, unknown>) => resumes(cleanLend({ steps: [ok], done: true, ...o }));
+  assert.equal(said({ resume: true }), true, 'the run at sign-in after the restart');
+  assert.equal(said({ update: true }), true, 'Update this PC');
+  assert.equal(said({}), false, "a new PC's roles are the wizard's");
+  assert.equal(said({ update: true, done: false }), false, 'not while it runs');
+  assert.equal(said({ resume: true, steps: [{ key: 'git', state: 'fail', text: 'No admin' }, ok] }), false, 'a failed step would stop each Set up too');
+  assert.equal(said({ update: true, steps: [{ key: 'restart', state: 'warn', text: 'Restart' }] }), false, 'a restart still waits');
 });

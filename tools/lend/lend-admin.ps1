@@ -87,7 +87,10 @@ if ($LASTEXITCODE -ne 0) {
 
 # 4. The machine agent's twin task at boot (F1): Windows lets only an administrator add one that runs before sign-in.
 try {
-  $said = & $Node (Join-Path $AgentDir 'machine-boot-task.mjs') (Join-Path $AgentDir 'machine-agent.mjs') 2>&1
+  # Continue, so a line node writes to stderr is kept as text, not thrown (Windows PowerShell 5.1 with 2>&1).
+  $ErrorActionPreference = 'Continue'
+  $said = & $Node (Join-Path $AgentDir 'machine-boot-task.mjs') (Join-Path $AgentDir 'machine-agent.mjs') 2>&1 | ForEach-Object { "$_" }
+  $ErrorActionPreference = 'Stop'
   if ($LASTEXITCODE) { throw "$said" }
   $result.boot = if ("$said" -match 'already there') { 'same' } elseif ("$said" -match '^Added') { 'added' } else { 'none' }
 } catch {

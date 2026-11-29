@@ -233,10 +233,11 @@ export function openConnectPanel(el, { machine = null, inside = null, onDone = (
     const notice = (tone, ...kids) => h('div', { class: 'cui-notice machine-connect-status', 'data-tone': tone, role: 'status' }, ...kids);
     if (st.state === 'failed') return notice('danger', h('span', {}, `Couldn't make a code: ${st.failed} `), again('Try again'));
     if (st.state === 'making') return '';
-    if (st.state === 'expired') return notice('warn', h('span', {}, 'This code ran out before a computer used it. '), again('New code'));
     const lent = st.lend?.done ? st.lend.steps.at(-1) : null;
     if (lent) return notice(lent.state === 'ok' ? 'ok' : lent.state === 'fail' ? 'danger' : 'warn', h('strong', {}, lent.text));
+    // An update's paste needs no code, so a code running out unused doesn't hide what it says.
     if (machine && st.os === 'windows') return notice('info', h('strong', {}, st.lend ? `Running on ${machine.name}…` : `Waiting for the paste on ${machine.name}…`));
+    if (st.state === 'expired') return notice('warn', h('span', {}, 'This code ran out before a computer used it. '), again('New code'));
     if (st.state === 'joined') return notice('info', h('strong', {}, `It took the code${st.got ? ` as ${st.got.name}` : ''}`), ': waiting for its agent to connect…');
     return [
       notice('info', h('strong', {}, 'Waiting for the computer…')),

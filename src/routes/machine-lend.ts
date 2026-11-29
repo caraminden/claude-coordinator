@@ -44,6 +44,13 @@ export function cleanLend(body: Record<string, unknown>, now = Date.now()): Lend
   return { steps, done: body.done === true, resume: body.resume === true, update: body.update === true, at: now };
 }
 
+/**
+ * Whether a paste's last word sets roles up again, one at a time: its run at sign-in after the WSL restart (what waited
+ * on WSL), and an Update this PC (every role on, which updates its helper). Not a new PC's, whose roles the Connect
+ * wizard sets up, nor one waiting on a restart, nor a run with a failed step: what stopped it would stop each Set up too.
+ */
+export const resumes = (p: LendProgress): boolean => p.done && (p.resume || p.update) && p.steps.at(-1)?.key !== 'restart' && !p.steps.some((s) => s.state === 'fail');
+
 /** A value for the script's header, in single quotes: each is checked to plain characters first. */
 const psq = (s: string) => `'${s.replace(/'/g, "''")}'`;
 
@@ -129,8 +136,7 @@ export const lendAgentRoutes: Route[] = [
   agent('POST', '/api/machines/lend', async ({ req, res, app }, machine) => {
     const p = cleanLend(await readJson(req, 50_000));
     progress.set(machine.id, p);
-    // Its run at sign-in after the WSL restart: what waited on WSL sets up again, one role at a time.
-    const resumed = p.done && p.resume ? (app.machines.roleSetups?.resume(machine) ?? []) : [];
+    const resumed = resumes(p) ? (app.machines.roleSetups?.resume(machine, { all: !p.resume }) ?? []) : [];
     return json(res, 202, { resumed });
   }),
 ];

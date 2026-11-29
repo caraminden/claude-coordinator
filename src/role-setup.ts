@@ -244,12 +244,13 @@ export class RoleSetups {
 
   /**
    * The lend paste ran again at sign-in after the restart WSL's install needed (friends' PCs F8): each role that is on
-   * there and whose Set up hasn't passed runs it again, as its owner, one at a time on the tick. Returns them.
+   * there and whose Set up hasn't passed runs it again, as its owner, one at a time on the tick. Returns them. `all`: an
+   * Update this PC paste, after which every role that is on runs Set up again, which updates its helper (the worker, say).
    */
-  resume(machine: Machine): SetupRole[] {
+  resume(machine: Machine, { all = false } = {}): SetupRole[] {
     const roles = this.d.store
       .machineRoles(machine.id)
-      .filter((r) => r.on && isSetupRole(r.role) && !storedRun(this.d.store, machine.id, r.role)?.ok)
+      .filter((r) => r.on && isSetupRole(r.role) && (all || !storedRun(this.d.store, machine.id, r.role)?.ok))
       .map((r) => r.role as SetupRole);
     if (roles.length) this.resumes.set(machine.id, roles);
     else this.resumes.delete(machine.id);

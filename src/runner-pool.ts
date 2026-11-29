@@ -62,6 +62,8 @@ export const POOL = {
    * own figure the same percentile of its runner's samples (learnedSize). The books keep each kind's last `runs` past keepMs.
    */
   measure: { runs: 10, pct: 0.9 },
+  /** A run no GitHub list has named this long is no longer read on its own (src/ci-ships.ts dropped(), #2386): the lists' gap lasts a look. */
+  droppedMs: 10 * 60_000,
   /** A running job no runner sample has shown yet counts by its books on top of the measure this long: 3 of the agent's 30 s samples. */
   unseenMs: 90_000,
   /**

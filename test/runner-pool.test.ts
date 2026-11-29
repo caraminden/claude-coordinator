@@ -471,6 +471,23 @@ test('a run that drops off the lists having finished in between is read once, an
   gh.asked.length = 0;
   await w.tick(now + POOL.pollMs);
   assert.ok(!gh.asked.includes(jobsOf));
+  // A run no list names again, with a job that never ends, is read on its own only for POOL.droppedMs, then let go.
+  const stuck = `repos/${repo}/actions/runs/2/jobs?filter=latest&per_page=100`;
+  gh.pages[queuedRuns] = { workflow_runs: [{ id: 2 }] };
+  gh.pages[stuck] = { jobs: [{ id: 21, name: 'stuck', status: 'queued', labels: ['self-hosted', 'peek-auras-ci'] }] };
+  now += 2 * POOL.pollMs;
+  await w.tick(now);
+  const listedAt = now;
+  gh.pages[queuedRuns] = { workflow_runs: [] };
+  gh.pages[stuck] = { jobs: [{ id: 21, name: 'stuck', status: 'in_progress', labels: ['self-hosted', 'peek-auras-ci'], runner_name: 'pool-m7-w3-j21' }] };
+  now = listedAt + POOL.droppedMs - 1;
+  await w.tick(now);
+  assert.equal(store.rows.find((x) => x.job_id === 21)!.ended_at, null);
+  gh.asked.length = 0;
+  now = listedAt + POOL.droppedMs;
+  await w.tick(now);
+  assert.ok(!gh.asked.includes(stuck));
+  assert.equal(store.rows.find((x) => x.job_id === 21)!.ended_at, now);
 });
 
 test("the books record where a job ran when its runner was made for another job, or it was first seen finished, and a finished job's row isn't opened again", () => {

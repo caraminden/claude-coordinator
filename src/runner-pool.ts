@@ -119,7 +119,15 @@ export function percentile(xs: readonly number[], p: number): number | null {
  * lending its scheme (`most`), since a size no machine fits would wait for ever and never be measured again.
  */
 export function learnedSize(spec: number, runs: readonly number[], os: Os | null, most = Infinity): number {
-  const p = percentile(runs, POOL.measure.pct);
+  // Runs come newest first. Older runs stop counting at the first one over twice what every newer run measured: the kind
+  // takes fewer workers now, and a size from a quiet PC's whole room would wait ~9 more runs to fall (#2406, ToC's check).
+  let cut = runs.length;
+  for (let i = 1, newer = runs[0]; i < runs.length; newer = Math.max(newer, runs[i++]))
+    if (runs[i] > 2 * newer) {
+      cut = i;
+      break;
+    }
+  const p = percentile(runs.slice(0, cut), POOL.measure.pct);
   if (p === null) return spec;
   // A tenth over a whole thread is noise, not one more thread.
   const size = Math.max(os === 'windows' ? spec : 1, Math.ceil(p - 0.1));

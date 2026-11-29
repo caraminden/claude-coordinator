@@ -115,6 +115,19 @@ test("a learned size is the 90th percentile of its runs, rounded up to a whole t
   assert.equal(learnedSize(4, [30], 'linux', 2), 4, "a cap under the spec's number leaves the spec's number");
 });
 
+test('a kind whose newest runs measure under half an older run counts only those newer runs, so a job that takes fewer workers fits at once (#2406)', () => {
+  // ToC's check, 2026-11-29: five runs on a quiet cara-desktop read 19.0 to 20.3 threads, so it counted 21 and by day,
+  // with 19 or 20 of the PC's 25 free, never started. Cara picked "ToC uses fewer workers": its next runs read about 8.
+  const quiet = [20.3, 20.0, 20.1, 20.0, 19.0];
+  assert.equal(learnedSize(4, quiet, 'linux'), 21);
+  assert.equal(learnedSize(4, [8, ...quiet], 'linux'), 8, 'one run at half is enough: it need not wait out 9 more');
+  assert.equal(learnedSize(4, [8.5, 8, ...quiet], 'linux'), 9);
+  assert.equal(learnedSize(4, [2, ...quiet], 'windows'), 4, "a Windows kind's floor still holds");
+  // A run a little under the rest is noise, and a step up counts at once, as before.
+  assert.equal(learnedSize(4, [9, 13.2, 12, 14], 'linux'), 14);
+  assert.equal(learnedSize(4, [20, 8, 8], 'linux'), 20);
+});
+
 test("the books' measured runs: each kind's newest first, at most the number asked for, only those measured (#2333)", () => {
   const store = new Store(':memory:');
   const seen = (job_id: number, name: string) => ({ repo: 'o/toc', job_id, run_id: job_id, project_id: TOC, name, labels: '[]', size: 4, ship: 0, first_seen: NOW });

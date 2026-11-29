@@ -552,8 +552,9 @@ test('CI gate: the built-in reader takes the newest run of each workflow, the wo
 });
 
 // KT6 (#1519): a run GitHub failed before any job started (a workflow file it can't read: "failure" with no jobs, or
-// "startup_failure") is red with its cause named, never run again and parked "for the runners".
-test('CI gate: a run that failed before any job started is red, not a lost runner', async () => {
+// "startup_failure") is red with its cause named, never parked "for the runners". #2378: a GitHub outage fails a run the
+// same way (Theory of Crafting's kit sync, 2026-11-29), so it gets one fresh run first; failing twice is red.
+test('CI gate: a run that failed before any job started runs once more, and is red when it fails that way again', async () => {
   for (const [result, steps] of [
     ['failure', '0 0'],
     ['startup_failure', ''],
@@ -564,13 +565,34 @@ test('CI gate: a run that failed before any job started is red, not a lost runne
       writeFileSync(join(c.ci, 'runs.tsv'), `.github/workflows/ci.yml\t2\tcompleted\t${result}\thttps://ci.test/2\n.github/workflows/slow.yml\t3\tcompleted\tsuccess\thttps://ci.test/3\n`);
       const a = c.land(1);
       assert.equal(await a.exit, 1, a.stderr());
+      assert.equal(c.sent(a).length, 2, `one fresh run: ${a.stderr()}`);
+      assert.match(a.stderr(), /failed before any job started.*one fresh run/, result);
       assert.match(a.stderr(), /CI is red on/, result);
-      assert.match(a.stderr(), /failed (before any job started|to start).*not a lost runner/, result);
-      assert.doesNotMatch(a.stderr(), /running it again|runners/, result);
+      assert.match(a.stderr(), /failed before any job started a second time.*not a GitHub outage/, result);
+      assert.doesNotMatch(a.stderr(), /runners need|park/i, result);
       assert.deepEqual(c.landed(), []);
     } finally {
       c.stop();
     }
+  }
+});
+
+// #2378: the fresh run of one GitHub failed before any job started passes, so the ship lands.
+test('CI gate: a run that failed before any job started, then passes on its fresh run, lands', async () => {
+  const c = ciSetup(1, { builtin: true });
+  try {
+    const a = c.land(1);
+    await c.tip(a);
+    writeFileSync(join(c.ci, 'failed-steps'), '0 0\n');
+    writeFileSync(join(c.ci, 'runs.tsv'), '.github/workflows/ci.yml\t4\tcompleted\tsuccess\thttps://ci.test/4\n.github/workflows/slow.yml\t3\tcompleted\tsuccess\thttps://ci.test/3\n');
+    writeFileSync(join(c.ci, 'runs.once.tsv'), '.github/workflows/ci.yml\t2\tcompleted\tfailure\thttps://ci.test/2\n.github/workflows/slow.yml\t3\tcompleted\tsuccess\thttps://ci.test/3\n');
+    await c.tip(a, 2);
+    assert.equal(await a.exit, 0, a.stderr());
+    assert.match(a.stderr(), /failed before any job started.*one fresh run/);
+    assert.equal(c.sent(a).length, 2, a.stderr());
+    assert.deepEqual(c.landed(), ['f1.txt: 1']);
+  } finally {
+    c.stop();
   }
 });
 

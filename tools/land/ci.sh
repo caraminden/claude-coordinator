@@ -22,10 +22,10 @@ quiet() {
   [ -z "$busy" ]
 }
 
-# A refusal by the pipeline, not the ship's own change (#1360): CI and perigee busy, the heavy slot taken, or a perigee red of
-# flakes only. Once per hand-off a plain land keeps its ticket: it yields the lock (deploy-queue.sh, QUEUE_YIELD), the next ship
-# takes it on its train as first rider, and this one starts over from its rebase. Only a green run ships it (ADR 0006).
-# <why>: returns when it can't (a second time, or not a plain land); the caller refuses. <why> flake: flake_keep's, not counted.
+# A refusal by the pipeline, not the ship's change (#1360): CI and perigee busy, the heavy slot taken, a perigee red of flakes
+# only. Once per hand-off a plain land keeps its ticket: it yields the lock (QUEUE_YIELD), the next ship takes it as first rider,
+# and it starts over from its rebase; only green ships it (ADR 0006). <why>: returns when it can't (a second time, not a plain
+# land), and the caller refuses. <why> flake: flake_keep's, not counted.
 retry_in_place() {
   [ -n "${2:-}" ] || [ -z "$retried" ] || { say "refused by the pipeline again ($1), after its one retry in place ($retried), so it is refused this time"; return 0; }
   [ "$mode" = land ] && [ -n "${DEPLOY_QUEUE_TICKET:-}" ] && [ -e "$DEPLOY_QUEUE_TICKET" ] || return 0
@@ -97,8 +97,7 @@ ci_done() {
   ci_id='' ci_pushed='' ci_pushed_at='' ci_stale=''
 }
 
-# 0 when the run's full suite step failed and it has a rerun step (#1374), in any state (an ended run is read next look).
-# A first pass still going, no rerun step, or GitHub not answering is no.
+# 0 when the run's full suite step failed and it has a rerun step (#1374), in any state; a first pass going, or no answer, is no.
 ci_rerunning() {
   local steps
   steps=$(hub gh api "repos/$ci_slug/actions/runs/$ci_id/jobs" --jq "[.jobs[].steps[] | select(.name == \"$CI_STEP\" or .name == \"$CI_RERUN_STEP\") | [.name, .status, .conclusion // \"-\"] | @tsv] | .[]" 2>/dev/null) || return 1
@@ -106,8 +105,7 @@ ci_rerunning() {
   grep -q "^$CI_RERUN_STEP"$'\t' <<<"$steps"
 }
 
-# 0, with its seconds in $burned (CI_BURN at most), when the run has a burn-in step that took time (#1443). Skipped, absent or
-# no answer is no.
+# 0, with its seconds in $burned (CI_BURN at most), when the run's burn-in step took time (#1443); skipped, or no answer, is no.
 ci_burned() {
   local st a b
   read -r st a b < <(hub gh api "repos/$ci_slug/actions/runs/$ci_id/jobs" --jq "[.jobs[].steps[] | select(.name == \"$CI_BURN_STEP\" and .conclusion != \"skipped\") | [.status, .started_at // \"-\", .completed_at // \"-\"] | @tsv][0] // empty" 2>/dev/null) || : # no answer leaves st empty
@@ -128,7 +126,7 @@ ci_starved() {
     now - (.started_at | fromdateiso8601) >= $CI_STARVE) | .name][0] // empty" 2>/dev/null) && [ -n "$starved" ]
 }
 
-# Only when no runner is online, GitHub errors (#1361), a runner's clock is off (#900) or starved (#2350): a slow run says nothing about the next ship.
+# Only for no runner online, GitHub errors (#1361), a runner's clock off (#900) or starved (#2350): not for a slow run.
 ci_down() { printf '%s %s\n' "$(date +%s)" "$why" >"$state/ci-down" 2>/dev/null || true; }
 
 # "<online> <registered>" runners with the label (#2299: Citadel's plan keeps idle ones asleep, offline, until a job wakes one).
@@ -276,10 +274,11 @@ ci_gate() {
   # A run on GitHub that ended with no verdict on the tests (a setup step failed, cancelled) goes to the desktop too.
   if [ -n "$ci_gh" ] && [ "$ci_result" != success ] && [ "$ci_result" != timed_out ]; then
     # Every shard's failed steps: one that isn't a test step left its files unrun, whatever the others say.
-    ci_step=$(ci_fact api "repos/$ci_slug/actions/runs/$ci_id/jobs?per_page=100" \
-      --jq '[.jobs[].steps[]? | select(.conclusion == "failure") | .name] | unique | if length == 0 then "-" else join("\t") end') || ci_step=-
+    ci_step=$(ci_fact api "repos/$ci_slug/actions/runs/$ci_id/jobs?per_page=100" --jq 'if .jobs == [] then "no jobs" else
+      [.jobs[].steps[]? | select(.conclusion == "failure") | .name] | unique | if length == 0 then "-" else join("\t") end end') || ci_step=-
     while IFS= read -r ci_step; do
       case $ci_step in "$CI_STEP" | "$CI_BURN_STEP" | "$CI_RERUN_STEP") ;; -) gh_why="GitHub's run ended as $ci_result, with no failed step" ;;
+        'no jobs') gh_why="GitHub's run failed before any job started ($ci_url)" ci_nojobs=$ci_url ;;
         *) gh_why="GitHub's run failed in its step \"$ci_step\", before its tests ran ($ci_url)" && break ;; esac
     done < <(tr '\t' '\n' <<<"$ci_step")
     [ -z "$gh_why" ] || continue
@@ -316,7 +315,7 @@ ci_failed() {
   local f load
   failed=''
   [ -z "$ci_lost" ] || return 0
-  [ "$ci_step" != 'no jobs' ] || { failed="the CI run failed before any job started (a workflow file or account problem): $ci_url"; tail -n 40 <<<"$failed" >&2; return 0; }
+  [ "$ci_step" != 'no jobs' ] || { failed="the CI run failed before any job started${ci_nojobs:+ a second time ($ci_nojobs, then $ci_url), so not a GitHub outage: a workflow file GitHub cannot run, or an account problem}"; tail -n 40 <<<"$failed" >&2; return 0; }
   if ! failed=$(ci_fact run view "$ci_id" --repo "$ci_slug" --log-failed); then
     failed=''
     [ -z "$burn_red" ] || return 0 # the burn-in step ran and failed: red whatever its log says
@@ -338,9 +337,8 @@ ci_failed() {
 # The burn-in's verdict in $failed (#1443): "<file>: failed in <n> of <N> copies at once" for each red file; nothing otherwise.
 burn_lines() { sed -n 's/.*burn-in: \([^ ]*: failed in [0-9]* of [0-9]* copies at once\).*/\1/p' <<<"$failed" | sort -u; }
 
-# The failed files, comma-separated, when $failed says every one passed alone (#769); fails otherwise. Counts on run-tests.sh's
-# "<n> test file(s) failed; rerunning each alone…" line and the labels after it only (a test can quote one); none: no flake.
-# Nor is a run that skipped a test (#1914).
+# The failed files, comma-separated, when $failed says every one passed alone (#769); fails otherwise, and on a skipped test
+# (#1914). Only run-tests.sh's "<n> test file(s) failed; rerunning each alone…" line and its labels count (a test can quote one).
 flake_only() {
   local files
   ! skipped_tests >/dev/null || return 1
@@ -349,8 +347,7 @@ flake_only() {
 }
 
 # Whether $failed is a run cut off from outside before any test failed (#1377): Node's "Interrupted while running:" with no
-# hang stop by run-tests.sh. #1393: so is a kill from outside (exit 137, out-of-memory): run-tests.sh's "were killed" line, or
-# GitHub's exit 137 line alone. With no Node summary, "no test failed" means no ✖ in the log; an earlier failure stays red.
+# hang stop by run-tests.sh, or a kill (#1393, exit 137): run-tests.sh's "were killed" line or GitHub's exit 137 line, with no ✖.
 cut_off() {
   ! grep -qF 'run-tests: the tests ran past' <<<"$failed" || return 1
   if grep -qE '(^|[[:space:]])Interrupted while running:' <<<"$failed" && ! grep -qF '✖ failing tests:' <<<"$failed"; then return 0; fi
@@ -367,11 +364,11 @@ gate() {
   # A counted early run is the first gate's, on its own scratch branches, which are this landing's to delete however it ends.
   [ "$1" != "$early_top" ] || CI_REF=early/$branch CI_BASE_REF=early-base/$branch ci_pushed=$1
   early_top=''
-  tip=$1 short=$(git rev-parse --short "$1") failed='' reran='' burn_red=''
+  tip=$1 short=$(git rev-parse --short "$1") failed='' reran='' burn_red='' ci_nojobs=''
   ci_gate || rc=$?
-  # One fresh run for a red of flakes only (#769). The scratch branch goes first (pushing an existing commit starts no run); ci_gate
-  # then passes the red one as stale. A no-answer falls back to the run here, which must be green too. If the branch won't go,
-  # it stays red, not a wait read as CI down. A cut-off run (#1377) gets the same one rerun; a red of known flakes only (#1419) is green.
+  # One fresh run for a red of flakes only (#769), a cut-off run (#1377) or one with no jobs (#2378; GitHub's has the desktop's);
+  # known flakes only (#1419) are green. The branch goes first (a pushed commit starts no run); ci_gate passes the red one as
+  # stale. A no-answer falls back to the run here, green too. If the branch won't go, it stays red, not CI down.
   local cut='' ended='' early_ref='' how='was cut off before any test failed'
   [[ $CI_REF != early/* ]] || early_ref=1
   if [ "$rc" = 1 ] && ! ci_failed; then rc=2; fi
@@ -380,6 +377,8 @@ gate() {
       retro_log "burn-in red · $branch${train_br[*]:+ · with ${train_br[*]}} · $(burn_lines | paste -sd';' -) · $ci_url"
     elif [ -n "$ci_lost" ]; then
       cut=$ci_url how='lost its runner before any step failed'
+    elif [ "$ci_step" = 'no jobs' ] && [ -z "$ci_nojobs" ]; then
+      cut=$ci_url ci_nojobs=$ci_url how='failed before any job started, as a GitHub outage does too'
     elif cut_off; then
       cut=$ci_url
     elif ! reran=$(flake_only); then
@@ -445,9 +444,9 @@ ci_late() {
   done
 }
 
-# The tests CI's suite skipped (#1914): the count, then up to 5 names, a line each; fails when it skipped none. Only
-# CI's own lines count ("<job>\t<step>\t<time> ℹ skipped 1": node's summary, each job's last one): a test's quoted output is
-# indented, and perigee's suite always skips the Biome tests it has no Biome for, so its log (no prefix) never matches.
+# The tests CI's suite skipped (#1914): the count, then up to 5 names, a line each; fails when it skipped none. Only CI's own
+# "<job>\t<step>\t<time> ℹ skipped 1" lines count (each job's last): a test's quoted output is indented, and perigee's log
+# (it always skips the Biome tests, having no Biome) has no prefix.
 skipped_tests() {
   local pre=$'^[^\t]+\t[^\t]+\t[^ \t]+' n
   # Each job's last summary, added up: a run on GitHub has one a shard (#2209).

@@ -117,3 +117,38 @@ test('shards slow to start with no desktop runner online: the ship keeps waiting
   assert.doesNotMatch(c.calls(), /dispatches|cancel/);
   assert.equal(c.localRuns(), 0);
 });
+
+// #2378: a run that failed before any job started (Theory of Crafting's kit sync, 2026-11-29: a GitHub outage) says nothing
+// about the commit, so it gets one fresh run; a workflow file GitHub can't run fails the same way twice, and that is red.
+test('a run that failed before any job started gets one fresh run: green ships, the same failure again is red', () => {
+  for (const [rerun, status] of [
+    ['green', 0],
+    ['red', 1],
+  ] as const) {
+    const r = setup();
+    const c = ci(r);
+    r.commit(r.wt, 'b.txt', 'mine\n');
+    const res = c.run({ FAKE_CI: 'red', FAKE_STEP: 'no jobs', FAKE_CI_RERUN: rerun });
+    assert.equal(res.status, status, res.stderr);
+    assert.match(res.stderr, /the CI run on \w+ failed before any job started, as a GitHub outage does too \(https:\/\/ci\/7\), so it says nothing about this commit: running CI once more/, rerun);
+    assert.doesNotMatch(res.stderr, /ci\/9/, `one fresh run only: ${rerun}`);
+    if (rerun === 'green') assert.match(res.stderr, /CI passed on \w+ in \d+s \(https:\/\/ci\/8\)/);
+    else assert.match(res.stderr, /failed before any job started a second time \(https:\/\/ci\/7, then https:\/\/ci\/8\), so not a GitHub outage: a workflow file GitHub cannot run, or an account problem/);
+    assert.equal(c.localRuns(), 0);
+  }
+});
+
+// #2378: on GitHub's runners the desktop's run is that fresh run (#2209), so failing there the same way is red, with no third.
+test('a run on GitHub that failed before any job started goes to the desktop, and failing there the same way is red', () => {
+  const r = setup();
+  const c = ci(r);
+  onGitHub(r);
+  r.commit(r.wt, 'b.txt', 'mine\n');
+  const res = c.run({ FAKE_CI: 'red', FAKE_STEP: 'no jobs', FAKE_CI_RERUN: 'red', LAND_CI_GH_START: '0' });
+  assert.equal(res.status, 1, res.stderr);
+  assert.match(res.stderr, /GitHub's run failed before any job started \(https:\/\/ci\/7\), so the run goes to Cara's desktop/);
+  assert.match(res.stderr, /failed before any job started a second time \(https:\/\/ci\/7, then https:\/\/ci\/8\), so not a GitHub outage/);
+  assert.doesNotMatch(res.stderr, /ci\/9|running CI once more/);
+  assert.equal(c.calls().match(/dispatches/g)?.length, 1);
+  assert.equal(c.localRuns(), 0);
+});

@@ -1582,7 +1582,7 @@ blocked='' # why it can't land on $base (a conflict, a clash, a red check, red C
            # shortcut: it waits for the ones ahead to land, not just to turn green; read their verdicts
            # from their tickets if a red landing holding up the ones behind it ever costs real time.
 keep=''    # the rebased commit the branch moves to on the way out, if it sits on main by then
-green='' pushed='' pushed_at='' late_sha='' late_at=0 late_seen='' retried='' flaked=0 ci_clock=0 ci_begun='' ci_last=-1 landed='' ci_skipped=''
+green='' pushed='' pushed_at='' late_sha='' late_at=0 late_seen='' retried='' flaked=0 ci_clock=0 ci_begun='' ci_last=-1 landed='' ci_skipped='' ci_nojobs='' nojobs_again=''
 ci_fail_n=0 ci_fail_at='' # how many polls in a row CI gave no answer to, and since when
 ci_more=0 ci_more_keys='' # land_ci_more: the seconds it added to CI_LIMIT for this run, and the keys it gave them under
 main_pushed='' # step 7 runs land_after only once this is set
@@ -1685,7 +1685,7 @@ main_red() {
 ci_runs() {
   local sha=${1:-$tip} ln=${2:-$ci_lane} rc=0
   : >"$cilog"
-  ci_skipped='' ci_open=0
+  ci_skipped='' ci_nojobs='' ci_open=0
   lane_ci "$ln" || return 0
   if [ -n "$CI_STATUS" ]; then
     timeout 120 bash -c "$CI_STATUS \"\$@\"" _ "$sha" ${LANES:+"$ln"} >"$cilog" 2>&1 9>&- 6>&- || rc=$?
@@ -1724,15 +1724,15 @@ ci_read() {
           if [ "$skipped" = 0 ]; then one=0; else one=4; [ "$skipped" -gt 0 ] 2>/dev/null && ci_skipped="$skipped of the jobs in $w's run"; fi ;;
         completed:failure)
           # Red when a step failed. A runner that went away mid-run fails its job with the step it was in never finished:
-          # no verdict. A run with no jobs at all failed before any runner was asked (a workflow file GitHub can't read),
-          # so it is red, never parked for the runners (KT6, #1519).
+          # no verdict. A run with no jobs at all failed before any runner was asked (a workflow file GitHub can't read,
+          # or a GitHub outage: ci_ask runs it once more, #2378), so it is red, never parked for the runners (KT6, #1519).
           j=$(hub gh api "repos/$slug/actions/runs/$id/jobs?per_page=100" --jq '"\(.jobs | length) \([.jobs[].steps[]? | select(.conclusion == "failure")] | length)"' 2>>"$cilog") || return 5
           read -r j failed <<<"$j"
           if [ "$failed" -gt 0 ] 2>/dev/null; then one=1
-          elif [ "$j" = 0 ]; then one=1; echo "$w: its run failed before any job started (a workflow file or account problem, not a lost runner)" >>"$cilog"
+          elif [ "$j" = 0 ]; then one=1 ci_nojobs+=" $w"; echo "$w: its run failed before any job started (a workflow file or account problem, not a lost runner)" >>"$cilog"
           else one=4; fi ;;
         # GitHub's own word for a run that failed to start (a reusable workflow it can't find, a spending limit): red.
-        completed:startup_failure) one=1; echo "$w: its run failed to start (startup_failure: a workflow file or account problem, not a lost runner)" >>"$cilog" ;;
+        completed:startup_failure) one=1 ci_nojobs+=" $w"; echo "$w: its run failed to start (startup_failure: a workflow file or account problem, not a lost runner)" >>"$cilog" ;;
         completed:timed_out) one=1 ;;
         completed:*) one=4 ;;
         in_progress:*) one=2 ;;
@@ -1930,6 +1930,13 @@ ci_ask() {
       return 0 ;;
     1)
       cat "$cilog" >&2
+      # Failed before any job started: a workflow file GitHub can't run fails so every time, a GitHub outage once (#2378).
+      if [ -n "$ci_nojobs" ] && [ -z "$nojobs_again" ] && nojobs_again=1; then
+        say "CI's run of${ci_nojobs} on ${tip:0:12} failed before any job started, which a GitHub outage does too: one fresh run, keeping its place in line, and a workflow file GitHub can't run fails the same way again"
+        ci_push && queue_phase "waiting for CI on ${tip:0:12} again since $(date +%H:%M)"
+        return 0
+      fi
+      [ -z "$ci_nojobs" ] || say "CI's run of${ci_nojobs} on ${tip:0:12} failed before any job started a second time, on a fresh run too, so it is not a GitHub outage: a workflow file GitHub can't run, or an account problem (a spending limit, Actions turned off)"
       if [ "$flaked" -lt "$FLAKE_RUNS" ] && v=$(flaky <"$cilog"); then
         flaked=$((flaked + 1))
         if [ "$FLAKE_RUNS" = 1 ]; then
@@ -2165,7 +2172,7 @@ titles() {
 build() {
   local want=$1 on phase rc=0 clashes fork log chk v reuse=''
   [ -z "$pushed" ] || ci_cancel # its run is on a commit that will never land now
-  base=$want tip='' blocked='' keep='' bare='' green='' retried='' flaked=0 pushed_at='' verdict=-
+  base=$want tip='' blocked='' keep='' bare='' green='' retried='' nojobs_again='' flaked=0 pushed_at='' verdict=-
   T_build=$SECONDS T_built='' T_ci='' T_cirun='' T_gate='' at=rebase
   queue_set 4 -
   queue_set 5 "$UNRUN"
@@ -2403,7 +2410,7 @@ batch_regreen() {
   ! git merge-base --is-ancestor "$ci_from" "$from" 2>/dev/null || return 0
   l=$(lane_of "$from" "$tip" "refs/heads/$BRANCH") || return 0
   [ "${l%% *}" != "$ci_lane" ] || return 0
-  green='' verdict=- at=line retried='' flaked=0
+  green='' verdict=- at=line retried='' nojobs_again='' flaked=0
   queue_set 5 "$UNRUN"
   queue_phase "checked ${tip:0:12}: CI runs on its batch's top"
   say "${tip:0:12} is green in lane $ci_lane, but its batch now starts at ${from:0:12} and takes lane ${l%% *}, so its CI runs again when it is due"

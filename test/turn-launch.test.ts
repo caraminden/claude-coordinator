@@ -100,7 +100,7 @@ function scrub<T>(value: T): T {
 type Launched = {
   launched: boolean;
   notes: string[];
-  spec: { args: string[]; pool: { script: string; systemdRun: string[] } };
+  spec: { args: string[]; env: Record<string, string>; pool: { script: string; systemdRun: string[] } };
   mcp: { mcpServers: { thread: { url: string } } };
 };
 interface Case {
@@ -430,7 +430,7 @@ test('a minion gets only the machines it names, and the media tools only when it
     const lent = (project: number) => (p: { id: number }) => (p.id === project ? [machine(8, 'caras-laptop', cara.id, ['mcp', 'ws']), { ...machine(9, 'dragonbox', josh.id, []), screen: true as const }] : []);
     const none = await launch({ before: (_t, project) => (runner.machines = lent(project)) });
     assert.deepEqual(Object.keys(none.mcp.mcpServers), ['thread'], 'naming nothing gets none of the lent machines, nor the Windows pool');
-    const env = (got: Launched) => (got as unknown as { spec: { env: Record<string, string> } }).spec.env;
+    const env = (got: Launched) => got.spec.env;
     assert.equal(env(none).COORDINATOR_MACHINES, undefined);
     assert.equal(env(none).COORDINATOR_MEDIA_TOOLS, undefined, 'no media tools unasked');
     const named = await launch({ set: { machines: 'caras-laptop', media: 1 }, before: (_t, project) => (runner.machines = lent(project)) });

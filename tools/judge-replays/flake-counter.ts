@@ -84,6 +84,8 @@ export async function replay(ctx: ReplayCtx): Promise<ReplayResult> {
         picked_because: null,
         workflow: 0,
         plugin_dirs: '',
+        machines: '',
+        media: 0,
         last_activity: null,
         closed_at: null,
         person_id: null,

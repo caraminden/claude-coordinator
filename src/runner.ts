@@ -1343,10 +1343,9 @@ export class Runner {
       fresh_pending: !!this.store.getSetting<FreshState>(freshKey(ticket.id)),
       // What "Default" means in the composer: the effort a turn gets when the ticket has none of its own.
       default_effort: turnSettings({ ...ticket, effort: null }, project ?? { default_effort: '' }).effort,
-      // What the composer's Plugins picker offers (#361): the scheme's optional plugin folders, for a minion.
+      // What the composer's Tools menu offers a minion: the scheme's optional plugin folders (#361), and the machines, server tools and Windows pool it may name (#2351).
       optional_plugin_dirs: ticket.kind === 'coordinator' ? [] : lines(project?.optional_plugin_dirs),
-      // What its Machines picker offers (#2351): every machine, the scheme's server tools and the Windows pool; the minion's prompt says which are lent.
-      offered_machines: ticket.kind === 'coordinator' ? [] : machineNamesFor(this.store.listMachines(), ticket.project_id),
+      offered_machines: ticket.kind === 'coordinator' ? [] : once(`offered:${ticket.project_id}`, () => machineNamesFor(this.store.listMachines(), ticket.project_id)),
     };
   }
 

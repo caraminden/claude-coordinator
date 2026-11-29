@@ -1046,14 +1046,14 @@ export function statusPane(onData = () => {}) {
     const app = mine.find((a) => `app:${a.name}` === picked);
     if (!app) picked = 'citadel';
     pills.replaceChildren(pill('citadel', 'Citadel', citadel.verdict), ...mine.map((a) => pill(`app:${a.name}`, a.title, a.verdict)), mine.length ? '' : h('span', { class: 'muted small st-none' }, 'No app in this scheme.'));
-    // The row's closed line: how many readings ring (they're on top too), else how many are worth a look, else quiet. CI's reading is the CI page's.
+    // The row's closed line: how many readings ring and the first (on top too, on the scheme that runs it: a second scheme's strip leaves Citadel's out), else how many are worth a look, else quiet. CI's reading is the CI page's.
     const shown = [{ title: 'Citadel', verdict: citadel.verdict }, ...mine];
     const loud = (/** @type {StatusTone} */ t) => shown.flatMap((x) => x.verdict.reasons.filter((_, i) => (x.verdict.tones?.[i] ?? x.verdict.tone) === t).map((r) => `${x.title}: ${r}`));
     const bad = loud('bad'),
       warn = loud('warn');
     const n = shown.length - 1;
     box.dataset.hue = bad.length ? 'danger' : warn.length ? 'waiting' : 'done';
-    boxSum.replaceChildren(...(bad.length ? [toneChip('danger', `${bad.length} ringing`), 'on top, with Investigate'] : warn.length ? [toneChip('warn', `${warn.length} worth a look`), warn[0]] : [toneChip('ok', 'Quiet'), `Citadel${n ? ` and ${n} app${n === 1 ? '' : 's'}` : ''}, nothing ringing`]));
+    boxSum.replaceChildren(...(bad.length ? [toneChip('danger', `${bad.length} ringing`), bad[0]] : warn.length ? [toneChip('warn', `${warn.length} worth a look`), warn[0]] : [toneChip('ok', 'Quiet'), `Citadel${n ? ` and ${n} app${n === 1 ? '' : 's'}` : ''}, nothing ringing`]));
     const v = app ? app.verdict : citadel.verdict;
     ix = { target: app ? `app:${app.name}` : 'citadel', looks: (app ?? citadel).looks ?? {}, verdict: v, ask: !!app || citadel.canInvestigate !== false };
     // Each reason names the minion on its tile (#1273), the way the CI page names a red's fix minion.

@@ -168,12 +168,15 @@ function minionsRow(l) {
 const LONG = { queued: 'waits for 2am', dispatched: 'sent to CI, waiting for a runner', running: 'running on CI', done: 'passed' };
 /** @type {Record<string, string>} */
 const LONG_HUE = { queued: 'waiting', dispatched: 'running', running: 'running', done: 'done', failed: 'danger', lost: 'danger' };
+/** What a job's time on its row counts from; an ended one's is "ago". @type {Record<string, string>} */
+const LONG_SINCE = { queued: 'queued', dispatched: 'for', running: 'for' };
 /** @param {HostLoad} l */
 function longRow(l) {
   const jobs = l.long ?? [];
   const running = jobs.filter((j) => j.state === 'running' || j.state === 'dispatched').length,
-    queued = jobs.filter((j) => j.state === 'queued').length;
-  const summary = running || queued ? [running && toneChip('info', `${running} running`), queued && toneChip('warn', `${queued} queued`)].filter(Boolean) : [toneChip('ok', 'None queued'), jobs.length ? `${jobs.length} ended today` : 'run at night, from 2am'];
+    queued = jobs.filter((j) => j.state === 'queued').length,
+    failed = jobs.filter((j) => j.state === 'failed' || j.state === 'lost').length;
+  const summary = running || queued || failed ? [running && toneChip('info', `${running} running`), queued && toneChip('warn', `${queued} queued`), failed && toneChip('danger', `${failed} failed`)].filter(Boolean) : [toneChip('ok', 'None queued'), jobs.length ? `${jobs.length} ended today` : 'run at night, from 2am'];
   const [row] = settingsRow(
     { key: 'host-long', icon: 'rows', hue: running ? 'running' : queued ? 'waiting' : 'done', title: 'Long jobs', summary },
     jobs.length
@@ -182,7 +185,7 @@ function longRow(l) {
           { class: 'hue-rows' },
           ...jobs.map((j) =>
             hueRow(
-              { hue: LONG_HUE[j.state], meta: held(j, l.now) },
+              { hue: LONG_HUE[j.state], meta: LONG_SINCE[j.state] ? `${LONG_SINCE[j.state]} ${held(j, l.now)}` : `${held(j, l.now)} ago` },
               schemeTag(j.scheme, j.who),
               `${j.what} · `,
               h('span', { class: 'muted' }, LONG[j.state] ?? (j.state === 'failed' ? `failed, exit ${j.code}` : `lost: ${j.why ?? 'no result'}`)),

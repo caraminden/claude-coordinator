@@ -2488,3 +2488,64 @@ test("a run before its ship job starts shows the jobs done of the workflow's, an
   assert.equal(v.next?.done, undefined);
   assert.match(v.next?.text ?? '', /waiting for the run before it to finish/);
 });
+
+test('a CI package with release.needs: live and took count to the last needed workflow, as the stored row does (#2349)', async () => {
+  const store = new Store(join(root, `c-${++n}.db`));
+  const p = store.createProject('Peek Auras', 'https://github.com/o/peek');
+  const t: Found = { id: 'ci:windows:release', projectId: p.id, name: 'Windows', kind: 'ci', link: null, branch: 'main', workflow: '.github/workflows/windows.yml', job: 'release', needs: ['desktop.yml'] };
+  const now = Date.now(),
+    m = 60_000;
+  // The package job ended 27 s after it started, but desktop.yml went green 11 minutes after the run began.
+  const win: Run[] = [{ ...run(1967, 'completed', 'success', now - 20 * m, now - 9 * m), head_sha: 'a'.repeat(40) }];
+  const desk: Run[] = [{ ...run(900, 'completed', 'success', now - 20 * m, now - 9 * m), name: 'desktop', head_sha: 'a'.repeat(40) }];
+  const jobs: Record<number, Job[]> = {
+    1967: [job(1967, 'release', 'completed', 'success', now - 10 * m, now - 10 * m + 27_000)],
+    900: [job(900, 'capture', 'completed', 'success', now - 20 * m, now - 15 * m), job(900, 'e2e', 'completed', 'success', now - 15 * m, now - 9 * m)],
+  };
+  const actions: Actions = {
+    async workflowRuns(_p, workflow) {
+      return workflow === 'desktop.yml' ? desk : workflow === 'windows.yml' ? win : [];
+    },
+    async runJobs(_p, r) {
+      return jobs[r.id] ?? [];
+    },
+  };
+  const reader = new CiPackageReader({ store, finder: finderOf([t]), actions, now: () => now });
+  await reader.refresh();
+  const [v] = reader.read();
+  assert.equal(v.current?.live, now - 9 * m, 'live when the needed workflow went green, not when the package job ended');
+  const row = store.listReleases(p.id, t.id, -1)[0];
+  assert.equal(v.current?.live, row.live_at, 'the readout and the stored row agree');
+});
+
+test('a queued job behind a running job of its own run waits its turn on the one runner, naming the running job (#2349)', async () => {
+  const store = new Store(join(root, `c-${++n}.db`));
+  const p = store.createProject('Peek Auras', 'https://github.com/o/r');
+  const t: Found = { id: 'ci:windows:release', projectId: p.id, name: 'Windows', kind: 'ci', link: null, branch: 'main', workflow: '.github/workflows/windows.yml', job: 'windows' };
+  const now = Date.now(),
+    m = 60_000;
+  const lab = ['self-hosted', 'desktop'];
+  const jobs = {
+    5: [
+      { ...job(5, 'capture', 'in_progress', null, now - 4 * m, null), labels: lab, runner_name: 'BOX-desktop' },
+      { ...job(5, 'windows', 'queued', null, null, null), labels: lab },
+      { ...job(5, 'e2e', 'queued', null, null, null), labels: lab },
+    ],
+  };
+  const { actions } = fakeActions([run(5, 'in_progress', null, now - 6 * m)], jobs);
+  const reader = new CiPackageReader({ store, finder: finderOf([t]), actions, now: () => now });
+  await reader.refresh();
+  let [v] = reader.read();
+  assert.match(v.next?.text ?? '', /capture 1\/3 · running 4m, then windows, e2e/);
+  assert.doesNotMatch(v.next?.waitsOn?.chip ?? '', /Waits for a runner/);
+  assert.match(v.next?.waitsOn?.chip ?? '', /turn/);
+  assert.match(v.next?.waitsOn?.why ?? '', /capture 1\/3 · running 4m/);
+  assert.equal(v.next?.waitsOn?.on, 'self');
+  // Someone else holds the runner: no job of this run runs, so it still waits for a runner.
+  jobs[5] = [{ ...job(5, 'windows', 'queued', null, null, null), labels: lab }];
+  const { actions: queuedActions } = fakeActions([run(5, 'queued', null, now - 6 * m)], jobs);
+  const again = new CiPackageReader({ store, finder: finderOf([t]), actions: queuedActions, now: () => now });
+  await again.refresh();
+  [v] = again.read();
+  assert.equal(v.next?.waitsOn?.chip, 'Waits for a runner');
+});

@@ -308,14 +308,15 @@ const needName = (w: string) => w.replace(/^.*\//, '').replace(/\.ya?ml$/, '');
 const failedShip = (r: RunJobs) => r.run.status === 'completed' && (r.jobs.length ? r.jobs[0].conclusion === 'failure' : r.run.conclusion === 'failure');
 
 /** A run as a release: linked to the file it shipped when that is in Citadel's CI store (never GitHub, which members may have no access to, #673), with its CI and package times. */
-function runRelease(r: RunJobs, outcome: string, changes: Release['changes'] = [], file: string | null = null, number: number | null = null): Release {
+function runRelease(r: RunJobs, outcome: string, changes: Release['changes'] = [], file: string | null = null, number: number | null = null, liveAt?: number | null): Release {
   const s = span(r);
+  const end = liveAt === undefined ? s.end : liveAt;
   const stages: Record<string, number> = {};
   const ci = secs(s.start, s.started),
     pkg = secs(s.started, s.end);
   if (ci != null) stages.ci = ci;
   if (pkg != null) stages.package = pkg;
-  return { version: r.run.head_sha, number, link: file, changes, started: s.start, live: outcome === 'live' ? s.end : null, outcome, stages };
+  return { version: r.run.head_sha, number, link: file, changes, started: s.start, live: outcome === 'live' ? end : null, outcome, stages };
 }
 
 /** The build a desktop feed names when it is none of the target's listed runs: a by-hand one as itself, a CI one by its commit. */
@@ -369,6 +370,29 @@ function jobsProgress(r: RunJobs, skip?: string): { done: number; total: number;
   return { done, total: list.length, words: parts.join(', ') };
 }
 
+/**
+ * A run whose own job holds the runner its next job needs (#2349): the running job, its place among the run's jobs and for
+ * how long, and the queued jobs that share a runner label with it. Null when no job of the run runs, or the jobs carry
+ * no label to tell (then the wait stays the runner's: it may be someone else's job that holds it).
+ */
+function ownTurn(r: RunJobs, now: number): { running: string; queued: string[]; runner: string | null; text: string } | null {
+  const list = (r.all ?? r.jobs).filter((j) => j.conclusion !== 'skipped');
+  const run = list.find((j) => j.status === 'in_progress');
+  if (!run) return null;
+  const queued = list.filter((j) => j.status === 'queued' && j.labels.some((l) => run.labels.includes(l)));
+  if (!queued.length) return null;
+  const mins = Math.floor((now - (ms(run.started_at) ?? now)) / 60_000);
+  const text = `${run.name} ${list.indexOf(run) + 1}/${list.length} · running ${mins < 1 ? 'under 1m' : `${mins}m`}`;
+  return { running: run.name, queued: queued.map((j) => j.name), runner: run.runner_name, text };
+}
+
+/** The wait for a job whose own run's earlier job holds the one runner: it moves on by itself, and isn't a hold-up from elsewhere. */
+function ownTurnWait(o: NonNullable<ReturnType<typeof ownTurn>>, since: number, projectId: number): WaitsOn {
+  const next = o.queued.join(', ');
+  const why = `${o.text}; ${next} ${o.queued.length > 1 ? 'wait' : 'waits'} for ${o.queued.length > 1 ? 'their' : 'its'} turn on the one runner${o.runner ? ` (${o.runner})` : ''}`;
+  return itself(why, since, 'Waits for its turn', `${next} ${o.queued.length > 1 ? 'start' : 'starts'} by itself when ${o.running} ends`, ciPage(projectId));
+}
+
 /** A run in flight as the lead of a next release: waiting for a runner, in CI, or packaging. */
 function runProgress(r: RunJobs, usual: (stage: string) => number | null, now: number, all: RunJobs[], projectId: number): Progress {
   const s = span(r);
@@ -376,10 +400,12 @@ function runProgress(r: RunJobs, usual: (stage: string) => number | null, now: n
   const jp = jobsProgress(r, j?.status === 'in_progress' ? j.name : undefined);
   const count = jp ? { done: jp.done, total: jp.total } : {};
   if (j?.status === 'in_progress') return { stage: 'package', since: s.started ?? now, usual: usual('package'), waitingOn: null, text: `${j.name} running${jp ? `, ${jp.words}` : ''}`, ...count };
-  const held = holdText(r.run, behindOf(r.run, all));
+  const turn = ownTurn(r, now);
+  const held = turn ? null : holdText(r.run, behindOf(r.run, all));
   const queued = held != null;
-  const text = held ?? `${r.run.name} running${jp ? `: ${jp.words}` : ''}`;
+  const text = held ?? (turn ? `${r.run.name} running: ${turn.text}, then ${turn.queued.join(', ')} (${jp ? `${jp.done} of ${jp.total} jobs done` : 'no job done'})` : `${r.run.name} running${jp ? `: ${jp.words}` : ''}`);
   const since = s.start ?? now;
+  if (turn) return { stage: 'ci', since, usual: usual('ci'), ...waiting(ownTurnWait(turn, since, projectId)), text, ...count };
   const jobs = r.jobs.filter((x) => x.status === 'queued').map((x) => x.name);
   return { stage: 'ci', since, usual: queued ? null : usual('ci'), ...(held ? waiting(ciHold(held, r.run.status, since, projectId, jobs.length ? jobs.join(', ') : undefined, jobs.length > 1)) : { waitingOn: null }), text, ...(queued ? {} : count) };
 }
@@ -500,6 +526,8 @@ class RunsCache {
     const wait = (w: WaitsOn): Progress => ({ stage: name, since: w.since, usual: null, ...waiting(w), text: w.why });
     if (!d) return wait(itself(`${name} not started yet`, span(r).end ?? now, `Waits for ${name}`, `${name} starts by itself on this build`, ciPage(t.projectId)));
     const st = d.run.status;
+    const turn = ownTurn(d, now);
+    if (turn) return { ...wait(ownTurnWait(turn, ms(d.run.run_started_at ?? d.run.created_at) ?? now, t.projectId)), text: `${name} running: ${turn.text}, then ${turn.queued.join(', ')}` };
     const held = holdText(d.run, behindOf(d.run, need?.get(w) ?? []));
     if (held) return wait(ciHold(`${name} ${held}`, d.run.status, ms(d.run.created_at) ?? now, t.projectId, name));
     if (st !== 'completed') {
@@ -616,12 +644,15 @@ class RunsCache {
     // Every shipped run in view is counted, those from before counting began too (Cara, 2026-11-12: "This should say
     // the build number, not "earlier release""); they're numbered by run, so a late one slots into its place.
     for (const r of (this.runs.get(tkey(t)) ?? []).filter((r) => this.out(t, r) && !seen.has(runKey(r))).reverse()) {
-      const s = span(r);
-      // Live once the last workflow it needs finished, when that was after its own job.
-      const gated = [...(this.needRuns.get(tkey(t))?.values() ?? [])].flatMap((l) => l.filter((d) => d.run.head_sha === r.run.head_sha && allGreen(d)).map((d) => ms(d.run.updated_at) ?? 0));
-      const live = Math.max(s.end ?? 0, ...gated) || s.end;
-      this.d.store.addRelease({ project_id: t.projectId, target: t.id, version: `run:${runKey(r)}`, changes: '[]', started_at: s.start, live_at: live, outcome: 'live', stages: '{}' });
+      this.d.store.addRelease({ project_id: t.projectId, target: t.id, version: `run:${runKey(r)}`, changes: '[]', started_at: span(r).start, live_at: this.liveAt(t, r), outcome: 'live', stages: '{}' });
     }
+  }
+
+  /** When a shipped run went live: once the last workflow it needs finished, when that was after its own job. The stored row and the readout both read it, so they can't drift (#2349). */
+  liveAt(t: Found, r: RunJobs): number | null {
+    const end = span(r).end;
+    const gated = [...(this.needRuns.get(tkey(t))?.values() ?? [])].flatMap((l) => l.filter((d) => d.run.head_sha === r.run.head_sha && allGreen(d)).map((d) => ms(d.run.updated_at) ?? 0));
+    return Math.max(end ?? 0, ...gated) || end;
   }
 
   /** The runs counted as releases, newest first: by run, since the ones from before counting began were added after. */
@@ -762,7 +793,7 @@ export class CiPackageReader implements Reader {
       const publishFailed = (r: RunJobs) => this.cache.released(t, r) && why(r.run.id) !== null;
       const refusal = (run: number, what: string) => `${why(run) === NO_FILE ? `${what} isn't in the CI store` : `the desktop feed couldn't take ${what}`}: it waits on a fix`;
       const tried = (r: RunJobs) => out(r) || failedShip(r) || publishFailed(r);
-      const was = (r: RunJobs) => runRelease(r, out(r) ? 'live' : 'failed', ch(r), out(r) || !t.desktop ? file(r) : null, num.of(r));
+      const was = (r: RunJobs) => runRelease(r, out(r) ? 'live' : 'failed', ch(r), out(r) || !t.desktop ? file(r) : null, num.of(r), this.cache.liveAt(t, r));
       // Held at last green's build by a roll back (ADR 0012): that build is what people get until the pin goes, and its
       // card's roll back line says what waits. A desktop app's pinned build is that only once its feed has it.
       const pinned = this.d.lastGreen?.pinned(t.projectId, t.id)?.build;
@@ -775,11 +806,11 @@ export class CiPackageReader implements Reader {
           .slice(0, PREVIOUS)
           .map(was);
         // Newer runs can push the held one out of the page GitHub lists: it is still what people get, so show it from the pin.
-        const current = heldRun ? runRelease(heldRun, 'live', ch(heldRun), installs(heldRun), num.of(heldRun)) : { version: held.sha, number: null, link: null, changes: [], started: null, live: null, outcome: 'live', stages: {} };
+        const current = heldRun ? runRelease(heldRun, 'live', ch(heldRun), installs(heldRun), num.of(heldRun), this.cache.liveAt(t, heldRun)) : { version: held.sha, number: null, link: null, changes: [], started: null, live: null, outcome: 'live', stages: {} };
         return { target: targetOf(t), current, next: null, line: [], recent };
       }
       const cur = this.cache.current(t);
-      const current = cur ? runRelease(cur, 'live', ch(cur), installs(cur), num.of(cur)) : named ? feedRelease(named, desktopPaths(t.projectId, t.desktop!.app).install) : null;
+      const current = cur ? runRelease(cur, 'live', ch(cur), installs(cur), num.of(cur), this.cache.liveAt(t, cur)) : named ? feedRelease(named, desktopPaths(t.projectId, t.desktop!.app).install) : null;
       // A build that shipped but never went out (its needed workflow didn't pass) reached no one: not a release, nor a failed one.
       const recent = runs
         .filter((r) => r !== cur && tried(r))

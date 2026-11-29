@@ -462,9 +462,13 @@ function chatFindBox() {
 }
 
 // Phones put ‹ › × on the line under the title, so turning a tablet across the breakpoint redraws the bar.
-narrow.addEventListener('change', () => {
-  if (view?.ticket) renderTicketHead();
-});
+// After the module graph loads: entered through progress-ui.js (a page that imports status.js), the import cycle
+// through core.js runs this file before progress-ui.js has set `narrow`.
+queueMicrotask(() =>
+  narrow.addEventListener('change', () => {
+    if (view?.ticket) renderTicketHead();
+  }),
+);
 
 // Mine and Everyone (#920): each other Taskmaster session's drawing state, swapped into `view` while one of
 // its events is drawn, so its turns fold, hold cards and count actions on their own. Yours stays in `view`.

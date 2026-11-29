@@ -1226,11 +1226,16 @@ function segmentReason(seg: Segment, st: State, cfg: TripwireConfig): Verdict | 
   };
   // `do f=…` and `then f=…`: an assignment right after a keyword sets its variable too, as one at the line's start does.
   while (i < words.length - 1 && KEYWORDS.has(words[i].text)) i++;
+  // A branch or loop body may not run, or another branch may set the variable too: its values add to the old ones, as after && does.
+  const inBranch = words.slice(0, i).some((w) => ['then', 'else', 'elif', 'do'].includes(w.text));
   takeAssignments();
   const ghSet = () => [...assigned.keys()].find((v) => GH_VARS.test(v));
   if (ghSet()) return hard(`Setting ${ghSet()} is blocked. ${GH_ENV_WHY}`);
   if (i === words.length) {
+    const was = st.maybe;
+    if (inBranch) st.maybe = true;
     for (const [name, value] of assigned) setVar(st, name, value);
+    st.maybe = was;
     return null;
   }
   // Step over keywords and wrappers (env VAR=x, timeout 5m, nice -n 5, …) to the real command.

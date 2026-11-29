@@ -46,8 +46,10 @@ function git(dir: string, ...args: string[]): { status: number; out: string } | 
 
 /** git again once when it timed out: a busy disk (a btrfs stall) answers the second time, and a save can't be judged without it. */
 function gitRetry(dir: string, ...args: string[]): { status: number; out: string } | null {
-  return git(dir, ...args) ?? git(dir, ...args);
+  return git(dir, ...args) ?? (Date.now() < retryUntil ? git(dir, ...args) : null);
 }
+/** Retries stop 4 s into a save check, so its calls stay inside the hook's 10 s. */
+let retryUntil = 0;
 
 /** A minion's worktree: <data>/projects/<id>/tickets/<n>, in any scheme. */
 function inWorktree(dir: string, cfg: TripwireConfig): boolean {
@@ -272,6 +274,7 @@ function inTheWay(dir: string, source: string | null, paths: string[]): { lost: 
  * (no TMPDIR, no saves list, a folder that isn't a repo) is refused.
  */
 function savePaths(cmd: string, paths: Word[], source: Word | undefined, index: boolean, overlay: boolean, dir: string | null, cfg: TripwireConfig, saves?: Save[]): Verdict | null {
+  retryUntil = Date.now() + 4000;
   // Each refusal says which reason applied: a pattern or unknown path, a source it can't read, or git itself not answering.
   const refuse = (why: string) => hard(`\`${cmd}\` is blocked: ${why} ${NEVER_PATH}`);
   const gitDown = (what: string) => refuse(`git failed or did not answer (${what}) in ${dir}, so the tripwire can't tell whether the file holds uncommitted work. This is usually a busy disk: run the same command again.`);

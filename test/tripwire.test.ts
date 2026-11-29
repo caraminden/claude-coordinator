@@ -35,6 +35,9 @@ const BLOCKED: [string, string?][] = [
   // After a keyword the assignment is followed too: a live path in it is still caught.
   ['for i in 1; do f=~/.local/share/claude-coordinator/state.db; rm $f; done'],
   ['for i in 1; do f=$X/n$i.md; rm $f; done'],
+  // Branches: the live value in either one counts, whatever the order.
+  ['if c; then f=~/.local/share/claude-coordinator/state.db; else f=$TMPDIR/x; fi; rm $f'],
+  ['if c; then f=$TMPDIR/x; else f=~/.local/share/claude-coordinator/state.db; fi; rm "$f"'],
   ['cp /tmp/old.db ~/.local/share/claude-coordinator/state.db-wal'],
   ['rm ~/.local/share/claude-coordinator/events.db'],
   ['mv ~/.local/share/claude-coordinator/events.db-wal /tmp/'],

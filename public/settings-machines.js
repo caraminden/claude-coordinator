@@ -637,7 +637,7 @@ function machineLends(m) {
       : h('p', { class: 'muted small' }, m.last_seen_at ? 'Offline: what it finds there shows once it connects.' : 'Once it connects, what it finds on that computer shows here to tick.'),
     servers.length || folders.length ? h('p', { class: 'cui-notice small' }, 'Minions run these tools on this computer, so only tick what you trust them with.') : '',
     editable ? folderAdder(m) : '',
-    online && isMine(m) && !m.folders_here && (m.report?.agent ?? 0) < 9 ? h('p', { class: 'muted small' }, m.agent_self_update ? 'Its agent adds folders from here once it updates itself, after the next deploy.' : 'Update its agent (the Update button above) to add folders from here.') : '',
+    online && isMine(m) && !m.folders_here && (m.report?.agent ?? 0) < 9 ? h('p', { class: 'cui-notice small', 'data-tone': 'info' }, m.agent_self_update ? 'Its agent adds folders from here once it updates itself, after the next deploy.' : 'Update its agent (the Update button above) to add folders from here.') : '',
     online ? machineConfigHelp(!editable && !servers.length && !folders.length, editable) : '',
     ...problems,
     m.checked?.results.length ? checked : '',

@@ -1731,6 +1731,7 @@ const prs = new Map<number, PrSnapshot>();
 const prDeps = {
   store,
   pr: (id: number) => prs.get(id) ?? null,
+  shipping: (id: number) => landings.handoffs().includes(id),
   ci: (id: number) => {
     const v = ciRuns.view(id);
     return v && !v.ended ? { since: v.since, usual: v.usual, text: v.text } : null;

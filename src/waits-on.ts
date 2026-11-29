@@ -20,7 +20,7 @@ export interface WaitsOn {
   since: number;
   /** The chip's words for everyone: "Waits on Alex's go", "Waits for a runner". */
   chip: string;
-  /** The longer why, for the hover and the readouts that print a sentence: "PR #265 waits for a go to ship". */
+  /** The longer why, for the hover and the readouts that print a sentence: "its checks wait for a CI runner". */
   why: string;
   /** The one next step, as the row's second line says it: "open the Ship It card", "Nothing to do: e2e starts by itself when one frees". */
   next: string;

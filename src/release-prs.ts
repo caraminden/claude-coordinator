@@ -16,12 +16,14 @@ export interface PrDeps {
   pr: (ticketId: number) => PrSnapshot | null;
   /** Its PR's CI in flight (src/ci-wait.ts CiRuns.view): since when, and the usual length. */
   ci?: (ticketId: number) => { since: number; usual: number | null; text: string } | null;
+  /** Whether a minion's ship (its hand-off, land.sh) is running: its go was given, so its PR still shows. */
+  shipping?: (ticketId: number) => boolean;
   now?: () => number;
 }
 
 /**
- * A scheme's changes on their way to main: its minions' open PRs, their checks running or failed, then waiting for a
- * go to merge. Main shows them as its next release; any other scheme's first target takes them in ahead of its own
+ * A scheme's changes on their way to main: its minions' open PRs, their checks running or failed, then their ship once
+ * a person's go is given (one only waiting for its go is left out). Main shows them as its next release; any other scheme's first target takes them in ahead of its own
  * stages (attach), since what merges is what it ships next (#655).
  */
 export class PrsInFlight {
@@ -35,13 +37,13 @@ export class PrsInFlight {
   private since(id: number, stage: string, now: number): number {
     const key = `${id}:${stage}`;
     // A PR back at its checks (a new push) starts them again.
-    for (const s of ['checks', 'failed']) if (s !== stage) this.seen.delete(`${id}:${s}`);
+    for (const s of ['checks', 'failed', 'merge']) if (s !== stage) this.seen.delete(`${id}:${s}`);
     if (!this.seen.has(key)) this.seen.set(key, now);
     return this.seen.get(key)!;
   }
 
   private forget(id: number) {
-    for (const s of ['checks', 'failed']) this.seen.delete(`${id}:${s}`);
+    for (const s of ['checks', 'failed', 'merge']) this.seen.delete(`${id}:${s}`);
   }
 
   /**
@@ -57,6 +59,12 @@ export class PrsInFlight {
     // readout says in place of the go it no longer waits on. Failed checks still say it is fixing them.
     const prep = this.d.store.getSetting<ShipPrep>(shipPrepKey(id));
     if (prep && v !== 'failed') return { stage: v === 'pending' ? 'checks' : 'merge', since: prep.at, usual: null, ...waiting(preparing(minion, prep, chatHref(x))), text: `${minion} is preparing the ship` };
+    // Its hand-off clears that fact; the ship running still means its go was given.
+    if (this.d.shipping?.(id) && v !== 'failed') {
+      const since = this.since(id, 'merge', now);
+      const why = `its go was given and ${minion}'s ship is running`;
+      return { stage: v === 'pending' ? 'checks' : 'merge', since, usual: null, ...waiting({ on: 'self', who: minion, since, chip: `${minion} is shipping`, why, next: 'Nothing to do: it ships by itself', page: { label: `watch ${minion}`, href: chatHref(x) } }), text: `${minion} is shipping` };
+    }
     if (v === 'pending') {
       const ci = this.d.ci?.(id);
       const queued = pr.checks.some((c) => c.status === 'pending' && c.queued);

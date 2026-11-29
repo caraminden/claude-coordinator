@@ -1100,7 +1100,7 @@ test('the APK reader with no latest.json: the newest signed run is the release',
   );
 });
 
-test('the Main reader: each head of main is a release with the minions it took in; open PRs are the next, by checks then a go to merge', async () => {
+test('the Main reader: each head of main is a release with the minions it took in; open PRs are the next, by checks then a go given', async () => {
   const store = new Store(join(root, `c-${++n}.db`));
   const repo = join(root, `main-repo-${n}`);
   mkdirSync(repo);
@@ -1113,7 +1113,8 @@ test('the Main reader: each head of main is a release with the minions it took i
   const now = Date.now();
   const prs = new Map<number, PrSnapshot>();
   const ci = new Map<number, { since: number; usual: number | null; text: string }>();
-  const reader = new MainReader({ store, finder: finderOf([t]), pr: (id) => prs.get(id) ?? null, ci: (id) => ci.get(id) ?? null, now: () => now });
+  const shipping = new Set<number>();
+  const reader = new MainReader({ store, finder: finderOf([t]), pr: (id) => prs.get(id) ?? null, ci: (id) => ci.get(id) ?? null, shipping: (id) => shipping.has(id), now: () => now });
   await reader.refresh();
   let [v] = reader.read();
   assert.equal(v.current?.version, base);
@@ -1132,6 +1133,13 @@ test('the Main reader: each head of main is a release with the minions it took i
   prs.set(b.id, pr(12, 'passed'));
   [v] = reader.read();
   assert.equal(v.next, null, 'a PR only waiting for its go leaves main as it was');
+  shipping.add(b.id); // its go given, its hand-off cleared the "preparing" fact: its ship still shows
+  [v] = reader.read();
+  assert.deepEqual(
+    v.next?.changes.map((c) => [c.title, c.stage, c.waitsOn?.chip]),
+    [['Torches', 'merge', `#${b.number} is shipping`]],
+  );
+  shipping.delete(b.id);
   prs.set(a.id, pr(11, 'pending'));
   ci.set(a.id, { since: now - 60_000, usual: 300, text: 'test step 3 of 8' });
   [v] = reader.read();

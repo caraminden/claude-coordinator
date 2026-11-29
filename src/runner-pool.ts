@@ -704,7 +704,7 @@ export class RunnerPool {
     const held = new Map<string, string>();
     const queued = new Map<number, Needs[]>();
     const schemes = new Map(sight.jobs.map((j) => [j.repo, this.d.scheme(j.repo)]));
-    for (const j of sight.jobs) if (schemes.get(j.repo)) listed.add(`${j.repo}#${j.id}`);
+    for (const j of sight.jobs) if (schemes.get(j.repo) && j.status !== 'completed') listed.add(`${j.repo}#${j.id}`);
     // Each running job's runner sample, once per sample, taken after the job was seen starting (#2333): read before a job
     // that just ended is closed, so the sample this look brings counts for it.
     const sampled = new Set<string>();
@@ -715,6 +715,21 @@ export class RunnerPool {
       sampled.add(key);
       const t = this.taking.get(key) ?? { at: 0, threads: [] };
       if (hit.at > t.at) this.taking.set(key, { at: hit.at, threads: [...t.threads, hit.threads] });
+    }
+    /** A job seen on a runner (a new one: GitHub's swaps included) is booked where that runner is. */
+    const ran = (o: Open, runner: string) => {
+      o.runner = runner;
+      o.ranOn = machineOfRunner(runner, pcs);
+      o.startedAt = now;
+      look.ran.push({ repo: o.repo, job_id: o.id, runner, ran_on: o.ranOn, started_at: now, size: o.size });
+      this.lastStart.set(o.scheme, now);
+      if (o.ranOn !== null) this.warm.set(o.scheme, o.ranOn);
+    };
+    // A job that finished between two looks is booked where it ran before it ends below (#2386); one never seen open
+    // gets no row, and one already ended stays so.
+    for (const j of sight.jobs) {
+      const o = this.open.get(`${j.repo}#${j.id}`);
+      if (j.status === 'completed' && o && j.runner && j.runner !== o.runner) ran(o, j.runner);
     }
     // A job no longer listed ended: its run is gone from the queued and running lists, or its run's jobs were read without
     // it. One whose run is listed but whose jobs weren't read (past the first queued runs) stays open.
@@ -738,7 +753,7 @@ export class RunnerPool {
     }
     for (const j of sight.jobs) {
       const s = schemes.get(j.repo);
-      if (!s) continue;
+      if (!s || j.status === 'completed') continue;
       const key = `${j.repo}#${j.id}`;
       const needs = needsOf(j.labels, s.name);
       const most = Math.max(0, ...pcs.filter((m) => m.schemes.includes(s.id)).map((m) => m.cap ?? m.limit));
@@ -750,14 +765,7 @@ export class RunnerPool {
         this.open.set(key, o);
         look.seen.push({ repo: j.repo, job_id: j.id, run_id: j.run, project_id: s.id, name: j.name, labels: JSON.stringify(j.labels), size: needs.size, ship: ship ? 1 : 0, first_seen: now });
       }
-      if (j.status === 'in_progress' && j.runner && j.runner !== o.runner) {
-        o.runner = j.runner;
-        o.ranOn = machineOfRunner(j.runner, pcs);
-        o.startedAt = now;
-        look.ran.push({ repo: j.repo, job_id: j.id, runner: j.runner, ran_on: o.ranOn, started_at: now, size: o.size });
-        this.lastStart.set(s.id, now);
-        if (o.ranOn !== null) this.warm.set(s.id, o.ranOn);
-      }
+      if (j.status === 'in_progress' && j.runner && j.runner !== o.runner) ran(o, j.runner);
       if (j.status !== 'queued') continue;
       // A waiting job books its kind's newest size when it starts.
       o.size = needs.size;

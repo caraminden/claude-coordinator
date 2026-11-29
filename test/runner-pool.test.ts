@@ -349,6 +349,62 @@ test('the job poll asks with ETags: an unchanged answer makes no counted call, a
   assert.deepEqual(sights.at(-1)!.jobs.filter((j) => j.id === 11).length, 1);
 });
 
+test("a queued run's running and finished jobs are in the pool's sight with their runners, so the books see where they ran", async () => {
+  // GitHub still lists a run as queued while a job of it runs (Peek's capture, Nov 29: it ran 4 min, the books ended it 9 s in).
+  const repo = 'caraminden/peek-auras';
+  const gh = github({
+    [`repos/${repo}/actions/runs?status=queued&per_page=20`]: { workflow_runs: [{ id: 1, head_branch: 'main' }] },
+    [`repos/${repo}/actions/runs/1/jobs?filter=latest&per_page=100`]: {
+      jobs: [
+        { id: 11, name: 'lane', status: 'completed', labels: ['self-hosted', 'peek-auras-ci'], runner_name: 'pool-m12-w1-j11' },
+        { id: 12, name: 'capture', status: 'in_progress', labels: ['self-hosted', 'peek-auras-ci'], runner_name: 'pool-m12-w1-j13' },
+        { id: 13, name: 'screen', status: 'queued', labels: ['self-hosted', 'peek-auras-ci'] },
+        { id: 14, name: 'hosted', status: 'completed', labels: ['ubuntu-latest'], runner_name: 'GitHub Actions 1' },
+      ],
+    },
+    [`repos/${repo}/actions/runs?status=in_progress&per_page=50`]: { workflow_runs: [{ id: 1, head_branch: 'main' }] },
+  });
+  const sights: PoolSight[] = [];
+  const w = new ShipWatch({ repos: () => [repo], as: () => ({}), send: () => {}, get: gh.get, log: () => {}, queued: (m) => assert.deepEqual([...m], [[repo, 1]], 'the queued count is still only the queued job'), pool: (s) => void sights.push(s) });
+  await w.tick(0);
+  assert.deepEqual(
+    sights[0].jobs.map((j) => [j.id, j.status, j.runner]),
+    [
+      [11, 'completed', 'pool-m12-w1-j11'],
+      [12, 'in_progress', 'pool-m12-w1-j13'],
+      [13, 'queued', null],
+    ],
+  );
+});
+
+test("the books record where a job ran when its runner was made for another job, or it was first seen finished, and a finished job's row isn't opened again", () => {
+  const repo = 'caraminden/peek-auras';
+  let now = NOW;
+  const store = books();
+  const vm: PoolPc = { id: 12, name: 'VM-2', priority: null, os: ['windows'], session: true, schemes: [PEEK], limit: 8, off: null, hosts: ['VM-2'] };
+  const pool = new RunnerPool({ scheme: (r) => (r === repo ? { id: PEEK, name: 'Peek Auras' } : null), first: () => null, machines: () => [vm], store, log: () => {}, now: () => now });
+  const j = (id: number, o: Partial<SeenJob> = {}): SeenJob => ({ repo, id, run: 1, name: `job ${id}`, labels: ['self-hosted', 'peek-auras-ci'], ship: false, created: NOW - MIN, status: 'queued', runner: null, ...o });
+  const sight = (jobs: SeenJob[]): PoolSight => ({ jobs, runs: new Set([`${repo}#1`]), known: new Set([`${repo}#1`]), repos: new Set([repo]) });
+  const row = (id: number) => store.rows.find((r) => r.job_id === id)!;
+  pool.pass(sight([j(1), j(2), j(3)]));
+  // Job 2 runs on the runner made for job 3 (a swap); job 1 ran and finished between two looks.
+  now += POOL.pollMs;
+  pool.pass(sight([j(1, { status: 'completed', runner: 'pool-m12-w1-j1' }), j(2, { status: 'in_progress', runner: 'pool-m12-w1-j3' }), j(3)]));
+  assert.deepEqual([row(1).runner, row(1).ran_on, row(1).started_at, row(1).ended_at], ['pool-m12-w1-j1', 12, now, now]);
+  assert.deepEqual([row(2).runner, row(2).ran_on, row(2).ended_at], ['pool-m12-w1-j3', 12, null]);
+  // Both finished: GitHub keeps listing them in the run, and neither row opens again; a finished job never seen gets no row.
+  now += POOL.pollMs;
+  pool.pass(sight([j(1, { status: 'completed', runner: 'pool-m12-w1-j1' }), j(2, { status: 'completed', runner: 'pool-m12-w1-j3' }), j(3), j(4, { status: 'completed', runner: 'pool-m12-w1-j4' })]));
+  now += POOL.pollMs;
+  pool.pass(sight([j(1, { status: 'completed', runner: 'pool-m12-w1-j1' }), j(2, { status: 'completed', runner: 'pool-m12-w1-j3' }), j(3)]));
+  assert.deepEqual([row(1).ended_at, row(2).ended_at, row(2).ran_on], [NOW + POOL.pollMs, NOW + 2 * POOL.pollMs, 12]);
+  assert.equal(row(3).ended_at, null);
+  assert.equal(
+    store.rows.find((r) => r.job_id === 4),
+    undefined,
+  );
+});
+
 test("the pool reads every queued run's jobs, past the five the queued counts read", async () => {
   const repo = 'caraminden/peek-auras';
   const runs = Array.from({ length: 7 }, (_, k) => ({ id: k + 1, head_branch: 'main' }));

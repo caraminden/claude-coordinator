@@ -70,7 +70,8 @@ export interface SeenJob {
   ship: boolean;
   /** When GitHub queued it (ms); NaN when it doesn't say. */
   created: number;
-  status: 'queued' | 'in_progress';
+  /** completed: a job GitHub still lists in its run, read for where it ran (#2386). */
+  status: 'queued' | 'in_progress' | 'completed';
   runner: string | null;
   /**
    * GitHub lists its run as pending (a concurrency group holds it) though it made the job: no runner gets it until the run
@@ -240,7 +241,14 @@ export class ShipWatch {
       const jobs = ((await this.read(`repos/${repo}/actions/runs/${r.id}/jobs?filter=latest&per_page=100`, as, used)) as GhJobsBody | null)?.jobs ?? [];
       if (pooled) sight.known.add(`${repo}#${r.id}`);
       for (const j of jobs) {
-        if (j?.status !== 'queued' || !Array.isArray(j.labels) || !j.labels.includes('self-hosted')) continue;
+        if (!Array.isArray(j?.labels) || !j.labels.includes('self-hosted')) continue;
+        // A running or finished job of a run GitHub still lists as queued: the pool's books need its runner (#2386), and
+        // running() skips this run as read.
+        if (j.status !== 'queued') {
+          const seen = pooled && (j.status === 'in_progress' || j.status === 'completed') ? seenJob(repo, r, j) : null;
+          if (seen) sight.jobs.push(seen);
+          continue;
+        }
         const asks = j.labels.filter((l) => typeof l === 'string');
         const seen = pooled ? seenJob(repo, r, j) : null;
         if (seen) sight.jobs.push(seen);
@@ -285,7 +293,7 @@ export class ShipWatch {
       }
       sight.known.add(`${repo}#${r.id}`);
       for (const j of (body as GhJobsBody | null)?.jobs ?? []) {
-        if ((j?.status !== 'queued' && j?.status !== 'in_progress') || !Array.isArray(j.labels) || !j.labels.includes('self-hosted')) continue;
+        if ((j?.status !== 'queued' && j?.status !== 'in_progress' && j?.status !== 'completed') || !Array.isArray(j.labels) || !j.labels.includes('self-hosted')) continue;
         const seen = seenJob(repo, r, j);
         if (seen) sight.jobs.push(seen);
       }
@@ -354,7 +362,7 @@ function seenJob(repo: string, r: GhRun, j: GhJob): SeenJob | null {
     labels: (j.labels ?? []).filter((l) => typeof l === 'string'),
     ship: SHIP_BRANCH.test(String(r.head_branch ?? '')),
     created: Date.parse(String(j.created_at ?? '')),
-    status: j.status === 'in_progress' ? 'in_progress' : 'queued',
+    status: j.status === 'in_progress' || j.status === 'completed' ? j.status : 'queued',
     runner: typeof j.runner_name === 'string' && j.runner_name ? j.runner_name : null,
   };
 }

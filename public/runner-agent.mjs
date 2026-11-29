@@ -29,8 +29,7 @@ import { fileURLToPath } from 'node:url';
 
 export const MAX_RUNNERS = 4;
 const JOB_LIMIT_MS = 15 * 60_000;
-// A logs job (#2443) prints up to 4 logs of 100 lines.
-const TAIL_LINES = 450;
+const TAIL_LINES = 450; // a logs job (#2443) prints up to 4 logs of 100 lines
 const SCRIPTS = { add: 'add-runner.ps1', list: 'list-runners.ps1', remove: 'remove-runner.ps1' };
 // The Linux agent (#510) runs as root inside a WSL distro on the same PC, with bash scripts of the same names.
 const LINUX_SCRIPTS = { add: 'add-runner.sh', list: 'list-runners.sh', remove: 'remove-runner.sh' };
@@ -59,11 +58,7 @@ export function checkJob(job) {
     if (!Number.isInteger(job.count) || job.count < 1 || job.count > MAX_RUNNERS) throw new Error(`count must be 1 to ${MAX_RUNNERS}`);
     return { id: job.id, op: 'add', scheme: scheme(job.scheme), count: job.count };
   }
-  // logs (#2443), read-only: the agent's log, or with a slot folder's repo name and slot, that slot's logs too.
-  if (job.op === 'logs' && keys === 'id,op') return { id: job.id, op: 'logs' };
-  if (job.op === 'logs' && keys === 'id,op,repo,slot' && typeof job.repo === 'string' && REPO_NAME.test(job.repo) && Number.isInteger(job.slot) && job.slot >= 1 && job.slot <= MAX_SLOTS) {
-    return { id: job.id, op: 'logs', repo: job.repo, slot: job.slot };
-  }
+  if (job.op === 'logs' && (keys === 'id,op' || (keys === 'id,op,repo,slot' && typeof job.repo === 'string' && REPO_NAME.test(job.repo) && Number.isInteger(job.slot) && job.slot >= 1 && job.slot <= MAX_SLOTS))) return { id: job.id, op: 'logs', ...(job.repo ? { repo: job.repo, slot: job.slot } : {}) }; // read-only (#2443)
   // session (P6, #2305): a `<scheme>-desktop` job's runner, in the signed-in person's session; only ever true.
   if (job.op === 'start' && (keys === 'id,name,once,op,scheme,slot' || (keys === 'id,name,once,op,scheme,session,slot' && job.session === true))) {
     if (!Number.isInteger(job.slot) || job.slot < 1 || job.slot > MAX_SLOTS) throw new Error(`slot must be 1 to ${MAX_SLOTS}`);

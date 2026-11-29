@@ -1,8 +1,9 @@
 // A machine's owner's own use, for CI (Build 11 P4, src/owner-busy.ts): the machine agent's word on what is in front of its
-// person, and the card's Pause, Resume and "Run CI anyway". None of them touches a running job.
+// person, and the card's Pause, Resume and "Run CI anyway"; its owner's manners (friends' PCs F4: lending hours, battery,
+// metered, the upload cap). None of them touches a running job.
 import { managesMachine } from '../access.ts';
 import { HttpError, json, readJson, type Route } from '../http.ts';
-import { FRONTS, PAUSE_FOR, type Front, type PauseFor } from '../owner-busy.ts';
+import { cleanManners, FRONTS, mannersKey, mannersOf, PAUSE_FOR, type Front, type PauseFor, type Power } from '../owner-busy.ts';
 
 /** The pool's owner-busy, or 503 in a server without one. */
 const ownerBusy = (app: Parameters<Route['handler']>[0]['app']) => {
@@ -12,17 +13,19 @@ const ownerBusy = (app: Parameters<Route['handler']>[0]['app']) => {
 
 export const ownerBusyRoutes: Route[] = [
   {
-    // A Windows machine agent says what is in front of its person, every 30 seconds (public/machine-agent.mjs watchFront).
+    // A Windows machine agent says what is in front of its person, and its power and network (F4), every 30 seconds
+    // (public/machine-agent.mjs watchFront); the answer says whether to keep the PC awake. An agent from before F4 sends front alone.
     method: 'POST',
     path: '/api/machines/front',
     who: 'machine',
     async handler({ req, res, app }) {
       const machine = app.machines.authenticate(req);
       if (!machine) throw new HttpError(401, 'Unknown machine token; make a new one in the Machines panel');
-      const { front } = await readJson(req, 1_000);
+      const { front, power = null, metered = null } = await readJson(req, 1_000);
       if (!FRONTS.includes(front as Front)) throw new HttpError(400, 'front must be "game", "fullscreen", "presenting" or null');
-      app.ownerBusy?.front(machine.id, front as Front);
-      json(res, 202, {});
+      if (!['battery', 'ac', null].includes(power as string | null)) throw new HttpError(400, 'power must be "battery", "ac" or null');
+      if (metered !== null && typeof metered !== 'boolean') throw new HttpError(400, 'metered must be true, false or null');
+      json(res, 202, app.ownerBusy?.front(machine.id, front as Front, { power: power as Power, metered: metered as boolean | null }) ?? { awake: false });
     },
   },
   {
@@ -43,6 +46,23 @@ export const ownerBusyRoutes: Route[] = [
       const use = busy.pause(machine.id, body.for as PauseFor, session.name);
       console.log(`Runner pool: ${session.name} paused CI on ${machine.name} ${use.pause?.words}`);
       json(res, 200, use);
+    },
+  },
+  {
+    // Its owner's manners (F4): { hours?, battery?, metered?, upload_mbps? }, only the fields given change. New work only.
+    method: 'POST',
+    path: '/api/machines/:machine/manners',
+    who: ['person'],
+    refuse: 'Only people manage machines',
+    async handler({ req, res, app, machine, session }) {
+      if (!managesMachine(session, machine)) throw new HttpError(404, 'No such machine');
+      const body = await readJson(req, 2_000);
+      if (!body || typeof body !== 'object' || Array.isArray(body)) throw new HttpError(400, 'Send the manners to change as an object');
+      const next = cleanManners(mannersOf(app.store, machine.id), body as Record<string, unknown>);
+      if (typeof next === 'string') throw new HttpError(400, next);
+      app.store.setSetting(mannersKey(machine.id), next);
+      console.log(`Machines: ${session.name} set ${machine.name}'s manners: ${JSON.stringify(next)}`);
+      json(res, 200, { ...next, held: app.ownerBusy?.held(machine.id) ?? null });
     },
   },
   {

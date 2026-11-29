@@ -2648,20 +2648,31 @@ const HYPERV_EVERY_MS = 5 * 60_000;
 // (SHQueryUserNotificationState), which is why this agent asks and the runner agent can't: it runs as SYSTEM in
 // session 0. One PowerShell stays up and prints the state every FRONT_EVERY_MS, so its C# is compiled once, not each look.
 export const FRONT_EVERY_MS = 30_000;
-export const FRONT_PS = `Add-Type -TypeDefinition 'using System.Runtime.InteropServices; public static class CitadelFront { [DllImport("shell32.dll")] public static extern int SHQueryUserNotificationState(out int state); }'
-while ($true) { $s = 0; if ([CitadelFront]::SHQueryUserNotificationState([ref]$s) -eq 0) { [Console]::Out.WriteLine($s) } else { [Console]::Out.WriteLine('?') }; Start-Sleep -Milliseconds ${FRONT_EVERY_MS} }`;
+// Each line also says its power and network (friends' PCs F4): "<state> <ac> <metered>", ac 0 on battery, 1 on mains (255
+// unknown, GetSystemPowerStatus), metered 1 when Windows marks the connection's cost Fixed or Variable, roaming or over its
+// limit, 0 when unrestricted, ? when it can't tell (WinRT's NetworkInformation, which Windows PowerShell 5.1 can load).
+export const FRONT_PS = `Add-Type -TypeDefinition 'using System.Runtime.InteropServices; public static class CitadelFront { [DllImport("shell32.dll")] public static extern int SHQueryUserNotificationState(out int state); [StructLayout(LayoutKind.Sequential)] public struct Power { public byte Ac; public byte Flag; public byte Life; public byte Saver; public int Left; public int Full; } [DllImport("kernel32.dll")] static extern bool GetSystemPowerStatus(out Power p); public static int Ac() { Power p; return GetSystemPowerStatus(out p) ? p.Ac : 255; } }'
+try { $null = [Windows.Networking.Connectivity.NetworkInformation, Windows.Networking.Connectivity, ContentType = WindowsRuntime] } catch {}
+function Metered { try { $c = [Windows.Networking.Connectivity.NetworkInformation]::GetInternetConnectionProfile().GetConnectionCost(); if ("$($c.NetworkCostType)" -eq 'Unknown') { '?' } elseif ("$($c.NetworkCostType)" -ne 'Unrestricted' -or $c.Roaming -or $c.OverDataLimit) { 1 } else { 0 } } catch { '?' } }
+while ($true) { $s = 0; $f = if ([CitadelFront]::SHQueryUserNotificationState([ref]$s) -eq 0) { $s } else { '?' }; [Console]::Out.WriteLine("$f $([CitadelFront]::Ac()) $(Metered)"); Start-Sleep -Milliseconds ${FRONT_EVERY_MS} }`;
 
 /** One printed state as the server reads it: QUNS 3 is a Direct3D full-screen game, 2 and 7 another full-screen app, 4 presenting; undefined when it didn't read. */
 export function frontOf(line) {
-  const n = Number(String(line).trim());
+  const n = Number(String(line).trim().split(/\s+/)[0]);
   if (!Number.isInteger(n) || n < 1) return undefined;
   return n === 3 ? 'game' : n === 2 || n === 7 ? 'fullscreen' : n === 4 ? 'presenting' : null;
+}
+
+/** The power and network words after the state (F4): on battery or mains, metered or not; null where it couldn't tell. */
+export function pcOf(line) {
+  const [, ac, metered] = String(line).trim().split(/\s+/);
+  return { power: ac === '0' ? 'battery' : ac === '1' ? 'ac' : null, metered: metered === '1' ? true : metered === '0' ? false : null };
 }
 
 /**
  * Keeps the PowerShell above up and sends each state it prints; started again a minute after it ends. Returns a stop.
  * @typedef {{ stdout: { on(event: 'data', fn: (chunk: unknown) => void): unknown }, on(event: string, fn: (err: Error) => void): unknown, kill(): unknown }} FrontChild
- * @param {{ send: (front: string | null) => void, log: (line: string) => void, start?: () => FrontChild, again?: number }} o
+ * @param {{ send: (front: string | null, pc: { power: string | null, metered: boolean | null }) => void, log: (line: string) => void, start?: () => FrontChild, again?: number }} o
  */
 export function watchFront({ send, log, start = () => spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', FRONT_PS], { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }), again = 60_000 }) {
   let child = null;
@@ -2675,7 +2686,7 @@ export function watchFront({ send, log, start = () => spawn('powershell.exe', ['
       rest = lines.pop() ?? '';
       for (const l of lines) {
         const front = frontOf(l);
-        if (front !== undefined) send(front);
+        if (front !== undefined) send(front, pcOf(l));
       }
     });
     child.on('error', (err) => log(`Couldn't watch for full-screen apps: ${err.message}`));
@@ -2689,6 +2700,42 @@ export function watchFront({ send, log, start = () => spawn('powershell.exe', ['
     stopped = true;
     child?.kill();
   };
+}
+
+// ---- Awake while a job runs (friends' PCs F4, specs/friends-pcs.md section 2) ----
+// A PC that sleeps mid-job fails the job, so while Citadel says one of its jobs runs here (front's answer), a PowerShell
+// holds Windows' "system required" (SetThreadExecutionState ES_CONTINUOUS | ES_SYSTEM_REQUIRED, held while its thread
+// lives), and is stopped when none runs. It only keeps an awake PC from idling into sleep: nothing here sets a wake timer
+// or wakes a sleeping PC, and the lid or the power button still sleep it. It ends with this agent (it watches its pid).
+// The flags are a C# literal: PowerShell reads 0x80000001 as a negative int, which a uint parameter refuses.
+export const AWAKE_PS = (parent) => `Add-Type -TypeDefinition 'using System.Runtime.InteropServices; public static class CitadelAwake { [DllImport("kernel32.dll")] static extern uint SetThreadExecutionState(uint f); public static uint Hold() { return SetThreadExecutionState(0x80000001); } }'
+[void][CitadelAwake]::Hold()
+while (Get-Process -Id ${Number(parent)} -ErrorAction SilentlyContinue) { Start-Sleep -Seconds 30 }`;
+/** Without a word from Citadel for this long, the hold lets go: Citadel's own answer is what keeps it. */
+export const AWAKE_STALE_MS = 5 * 60_000;
+
+/**
+ * The hold above: `set(true)` starts it (once), `set(false)` stops it, and `tick()` lets go once Citadel has said nothing
+ * for AWAKE_STALE_MS. @param {{ log: (line: string) => void, start?: () => { on(event: string, fn: (...a: unknown[]) => void): unknown, kill(): unknown }, now?: () => number }} o
+ */
+export function awakeHold({ log, start = () => spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', AWAKE_PS(process.pid)], { windowsHide: true, stdio: 'ignore' }), now = Date.now }) {
+  /** @type {{ on(event: string, fn: (...a: unknown[]) => void): unknown, kill(): unknown } | null} */
+  let child = null;
+  let said = now();
+  const set = (/** @type {boolean} */ on) => {
+    said = now();
+    if (on && !child) {
+      const c = (child = start());
+      c.on('error', (/** @type {unknown} */ err) => log(`Couldn't keep this PC awake: ${err instanceof Error ? err.message : String(err)}`));
+      c.on('close', () => child === c && (child = null));
+      log("Keeping this PC from sleeping while Citadel's job runs.");
+    } else if (!on && child) {
+      child.kill();
+      child = null;
+      log('No job of Citadel runs here now: this PC may sleep again.');
+    }
+  };
+  return { set, tick: () => child && now() - said >= AWAKE_STALE_MS && set(false), held: () => !!child };
 }
 
 /**
@@ -3233,14 +3280,19 @@ async function main() {
   if (managed) setInterval(() => JSON.stringify(found()) !== JSON.stringify(reported) && sendInfo(), FOUND_EVERY_MS).unref();
   if (process.platform === 'win32') setInterval(async () => hypervMoved(await hypervNow(), sentHyperv) && sendInfo(), HYPERV_EVERY_MS).unref();
   // Build 11 P4: what is in front of this PC's person, so CI starts nothing new here while they're in a game (src/owner-busy.ts).
-  if (process.platform === 'win32')
+  // F4: with its power and network, and the answer says whether a job of Citadel's runs here, which keeps the PC awake.
+  if (process.platform === 'win32') {
+    const awake = awakeHold({ log });
+    setInterval(awake.tick, 60_000).unref();
     watchFront({
       log,
-      send: (front) =>
-        fetch(new URL('/api/machines/front', appUrl), { method: 'POST', headers: { ...auth, 'Content-Type': 'application/json' }, body: JSON.stringify({ front }) })
-          .then((res) => res.body?.cancel())
+      send: (front, pc) =>
+        fetch(new URL('/api/machines/front', appUrl), { method: 'POST', headers: { ...auth, 'Content-Type': 'application/json' }, body: JSON.stringify({ front, ...pc }) })
+          .then((res) => (res.ok ? res.json() : null))
+          .then((/** @type {{ awake?: unknown } | null} */ a) => a && awake.set(a.awake === true))
           .catch(() => {}),
     });
+  }
 
   /** A module of the app's taken at each use, so its newest steps run here: role-setup-agent.mjs, machine-folders-agent.mjs. */
   async function takeModule(name) {

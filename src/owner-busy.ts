@@ -11,6 +11,10 @@
 //     and run a few at a time while I am playing a game and continue to make progress?"): new jobs start only while the
 //     whole PC stays under BUSY.ciShare instead of the pool's usual share, so her own use, measured in the PC's reading,
 //     takes room and the rest still runs. Only short memory steps back. "Run CI anyway" sets that spell aside until it clears.
+//   - Manners (friends' PCs F4, specs/friends-pcs.md section 2; Cara, 2026-11-29, "Good-guest limits"): its owner's lending
+//     hours, and on battery or on a connection Windows marks metered, for every role it lends others (CI, builds, GPU jobs):
+//     nothing new starts. A running job is never stopped or slowed by them, and the agent holds the PC awake only while one
+//     runs (front's answer). The upload cap rides to each CI slot's .env for tools/ci-upload.sh.
 // Every number here is #2264's starting value, not Cara's: tune them here and nowhere else.
 import { pacificClock, pacificDay, pacificDayStart, pacificStamp } from './pacific.ts';
 import type { Sample } from './ci-load.ts';
@@ -39,6 +43,14 @@ export const BUSY = {
 /** What a machine agent says is in front of its person: a game (Direct3D full screen), another full-screen app, a presentation, or nothing. */
 export type Front = 'game' | 'fullscreen' | 'presenting' | null;
 export const FRONTS: readonly Front[] = ['game', 'fullscreen', 'presenting', null];
+
+/** What a Windows machine agent reads beside what is in front (public/machine-agent.mjs pcOf): on battery or mains, and whether Windows marks its connection metered; null: it couldn't tell (an agent from before F4 says neither). */
+export type Power = 'battery' | 'ac' | null;
+export interface PcState {
+  power: Power;
+  metered: boolean | null;
+}
+const NO_PC: PcState = { power: null, metered: null };
 
 /** One look at a machine: what is in front, its owner's own CPU % (null: no fresh sample), its free memory in bytes and the next job's need. */
 export interface BusyLook {
@@ -164,11 +176,14 @@ export function pauseWords(p: Pick<Pause, 'until'>, now: number): string {
 export interface OwnerUse {
   pause: (Pause & { words: string }) | null;
   busy: BusyState | null;
+  /** Its owner's manners holding new starts, after `${name} is `: "outside its lending hours (lending again at 22:00 PST)", "on battery", "on a metered connection"; null or left out: none. */
+  held?: string | null;
 }
 
-/** Why the pool starts nothing new on a machine now, after `${name} `, or null: paused first, then stepping back for short memory unless "Run CI anyway". Any other busy spell only narrows the room: busyShare. */
+/** Why the pool starts nothing new on a machine now, after `${name} `, or null: paused first, then its owner's manners, then stepping back for short memory unless "Run CI anyway". Any other busy spell only narrows the room: busyShare. */
 export function offWords(use: OwnerUse): string | null {
   if (use.pause) return `is paused ${use.pause.words}`;
+  if (use.held) return `is ${use.held}`;
   if (use.busy?.memory && !use.busy.anyway) return `is stepping back: ${use.busy.why}`;
   return null;
 }
@@ -176,6 +191,88 @@ export function offWords(use: OwnerUse): string | null {
 /** The share of the whole PC new CI jobs stay under while its owner is busy (BUSY.ciShare), or undefined: the pool's usual one. */
 export function busyShare(use: OwnerUse | null): number | undefined {
   return use?.busy && !use.busy.anyway && !use.busy.memory ? BUSY.ciShare : undefined;
+}
+
+/** A machine owner's manners: when and how it lends (the card's "Lending hours and manners"). Kept as a setting by machine id. */
+export interface Manners {
+  /** New work starts only from `from` to `to` ("HH:MM", which may wrap midnight; equal: any time) in `zone`, the owner's IANA time zone; null: any time. */
+  hours: { from: string; to: string; zone: string } | null;
+  /** Start nothing new while the PC runs on battery. */
+  battery: boolean;
+  /** Start nothing new on a connection Windows marks metered. */
+  metered: boolean;
+  /** Its CI jobs' uploads to Citadel stay under this many Mbit/s (tools/ci-upload.sh --limit-rate); null: no cap. */
+  upload_mbps: number | null;
+}
+export const DEFAULT_MANNERS: Manners = { hours: null, battery: true, metered: true, upload_mbps: null };
+export const mannersKey = (machine: number) => `machine_manners:${machine}`;
+export const mannersOf = (store: Pick<Settings, 'getSetting'>, machine: number): Manners => ({ ...DEFAULT_MANNERS, ...store.getSetting<Partial<Manners>>(mannersKey(machine)) });
+
+const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
+const isZone = (zone: string) => {
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: zone });
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/** A change from the card laid over what is kept, or a plain-words refusal: only the fields given change. */
+export function cleanManners(was: Manners, body: Record<string, unknown>): Manners | string {
+  const next = { ...was };
+  if ('hours' in body) {
+    const h = body.hours as Record<string, unknown> | null;
+    if (h === null) next.hours = null;
+    else if (typeof h !== 'object' || typeof h.from !== 'string' || typeof h.to !== 'string' || !HHMM.test(h.from) || !HHMM.test(h.to)) return 'hours must be null (any time) or { from, to, zone } with times as HH:MM';
+    else if (typeof h.zone !== 'string' || h.zone.length > 64 || !isZone(h.zone)) return 'hours.zone must be a time zone such as America/Los_Angeles';
+    else next.hours = { from: h.from, to: h.to, zone: h.zone };
+  }
+  for (const k of ['battery', 'metered'] as const) {
+    if (!(k in body)) continue;
+    if (typeof body[k] !== 'boolean') return `${k} must be true or false`;
+    next[k] = body[k];
+  }
+  if ('upload_mbps' in body) {
+    const n = body.upload_mbps;
+    if (n !== null && (!Number.isInteger(n) || (n as number) < 1 || (n as number) > 10_000)) return 'upload_mbps must be a whole number of Mbit/s from 1 to 10000, or null (no cap)';
+    next.upload_mbps = n as number | null;
+  }
+  return next;
+}
+
+/** The clock in a time zone: minutes since its midnight, and its short name ("PST", "EST", "GMT+1"). */
+function clockIn(ms: number, zone: string): { minutes: number; name: string } {
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone: zone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZoneName: 'short' }).formatToParts(ms);
+  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? '';
+  return { minutes: Number(get('hour')) * 60 + Number(get('minute')), name: get('timeZoneName') };
+}
+const minutesOf = (hhmm: string) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3));
+
+/** Whether its lending hours are open at `now`: none set, equal ends, or inside them (which may wrap midnight). */
+export function lendingOpen(hours: Manners['hours'], now: number): boolean {
+  if (!hours || hours.from === hours.to) return true;
+  const m = clockIn(now, hours.zone).minutes;
+  const [a, b] = [minutesOf(hours.from), minutesOf(hours.to)];
+  return a < b ? m >= a && m < b : m >= a || m < b;
+}
+
+/** "Lending again at 22:00 PST" while its lending hours are closed, in its owner's own zone; null while open. */
+export function hoursWords(hours: Manners['hours'], now: number): string | null {
+  return lendingOpen(hours, now) ? null : `lending again at ${hours!.from} ${clockIn(now, hours!.zone).name}`;
+}
+
+/**
+ * Which of its owner's manners holds new work back now, after `is `, or null. Lending hours first (said with when they
+ * open), then battery, then a metered connection; `pc` is the agent's latest word, unknown holding nothing.
+ * `skipHours`: the owner's own "Run now" on a GPU job, which passes hours (job hours and lending hours alike).
+ */
+export function heldWords(m: Manners, pc: PcState, now: number, skipHours = false): string | null {
+  const closed = skipHours ? null : hoursWords(m.hours, now);
+  if (closed) return `outside its lending hours (${closed})`;
+  if (m.battery && pc.power === 'battery') return 'on battery';
+  if (m.metered && pc.metered === true) return 'on a metered connection';
+  return null;
 }
 
 interface Settings {
@@ -195,20 +292,35 @@ export interface OwnerBusyDeps {
   vm?(machine: number): boolean;
   /** The threads CI's jobs on that OS of the machine are booked for (src/runner-pool.ts bookedOn), which aren't its owner's. Left out, none. */
   ci?(machine: number, os: Sample['os']): number;
+  /** Whether any job, build or turn of Citadel's runs on the machine now, which its agent keeps the PC awake for (F4). Left out, none. */
+  running?(machine: number): boolean;
 }
 
 /** Every machine's pause and busy spell. The pool calls look() at each pass; the routes call front(), pause() and anyway(). */
 export class OwnerBusy {
   private watches = new Map<number, BusyWatch>();
-  private fronts = new Map<number, { front: Front; at: number }>();
+  private fronts = new Map<number, { front: Front; pc: PcState; at: number }>();
   private d: OwnerBusyDeps;
   constructor(d: OwnerBusyDeps) {
     this.d = d;
   }
 
-  /** A machine agent's word on what is in front of its person (every 30 seconds, on Windows). */
-  front(machine: number, front: Front): void {
-    this.fronts.set(machine, { front, at: this.d.now() });
+  /** A machine agent's word on what is in front of its person, and its power and network (every 30 seconds, on Windows). Answers whether to keep the PC awake: only while a job of Citadel's runs there, so it never holds an idle PC up. */
+  front(machine: number, front: Front, pc: PcState = NO_PC): { awake: boolean } {
+    this.fronts.set(machine, { front, pc, at: this.d.now() });
+    return { awake: this.d.running?.(machine) ?? false };
+  }
+
+  /** The agent's latest power and network word, or unknown once it is stale. */
+  private pcOf(machine: number, now: number): PcState {
+    const f = this.fronts.get(machine);
+    return f && now - f.at < BUSY.frontStaleMs ? f.pc : NO_PC;
+  }
+
+  /** Which of its owner's manners hold new work on the machine now (heldWords), for CI, builds and GPU jobs alike. */
+  held(machine: number, skipHours = false): string | null {
+    const now = this.d.now();
+    return heldWords(mannersOf(this.d.store, machine), this.pcOf(machine, now), now, skipHours);
   }
 
   private watch(machine: number): BusyWatch {
@@ -223,18 +335,18 @@ export class OwnerBusy {
     if (this.d.vm?.(machine)) {
       // A spell from before it was linked as a VM would still show on its card (use()).
       this.watches.delete(machine);
-      return { pause: this.pauseOf(machine, now), busy: null };
+      return { pause: this.pauseOf(machine, now), busy: null, held: this.held(machine) };
     }
     const f = this.fronts.get(machine);
     const s = this.d.sample(machine);
     const fresh = s && now - s.at < BUSY.sampleStaleMs ? s : null;
     const busy = this.watch(machine).see({ now, front: f && now - f.at < BUSY.frontStaleMs ? f.front : null, ownerCpu: fresh ? ownerCpu(fresh, this.d.ci?.(machine, fresh.os) ?? 0) : null, memFree: fresh ? fresh.mem_free : null, memNeed: memNeedGb * 1024 ** 3 }, this.d.owner(machine));
-    return { pause: this.pauseOf(machine, now), busy };
+    return { pause: this.pauseOf(machine, now), busy, held: this.held(machine) };
   }
 
   /** Its pause and busy spell as the last look left them, without feeding the watch. */
   use(machine: number): OwnerUse {
-    return { pause: this.pauseOf(machine, this.d.now()), busy: this.watches.get(machine)?.state() ?? null };
+    return { pause: this.pauseOf(machine, this.d.now()), busy: this.watches.get(machine)?.state() ?? null, held: this.held(machine) };
   }
 
   private pauseOf(machine: number, now: number): OwnerUse['pause'] {

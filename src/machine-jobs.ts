@@ -313,6 +313,8 @@ export interface JobDeps {
   heavyHeld?(machineId: number, job: { key: string; label: string; size: number }): void;
   /** A build job may still start on its machine: its Builds role is on, lent to its scheme and set up green (the role's switch is its go). */
   buildsMay?(job: MachineJob): boolean;
+  /** Which of its owner's manners hold a new GPU job back (src/owner-busy.ts heldWords: lending hours, battery, metered), or null; `runNow`: its owner's "Run now", which passes hours. Left out, none. A running job is never held by them. */
+  held?(machineId: number, runNow: boolean): string | null;
   now?: () => number;
 }
 
@@ -390,6 +392,9 @@ export class MachineJobs {
     const active = this.slotJob(m.id);
     if (active) return `behind job #${active.id}`;
     if (job.go !== 'now' && !hoursOpen(s, this.now())) return `outside job hours (opens ${s.start} ${pacificClock(this.now()).zone})`;
+    // Both hours hold a job in job hours: it starts once job hours and its owner's lending hours are both open (F4).
+    const held = this.d.held?.(m.id, job.go === 'now');
+    if (held) return `machine ${held}`;
     const ahead = this.store.machineJobs({ machine: m.id, states: ['queued'] }, 1000).filter((q) => q.id < job.id && q.go !== 'builds' && (q.go === 'now' || hoursOpen(s, this.now())));
     if (ahead.length) return `behind job #${ahead.at(-1)!.id}`;
     return null;
@@ -714,7 +719,7 @@ export class MachineJobs {
         : this.store
             .machineJobs({ machine: machineId, states: ['queued'] }, 1000)
             .reverse()
-            .find((j) => j.go !== null && j.go !== 'builds' && (j.go === 'now' || open));
+            .find((j) => j.go !== null && j.go !== 'builds' && (j.go === 'now' || open) && !this.d.held?.(machineId, j.go === 'now'));
     const key = next && `gpu:${next.id}`;
     this.d.freed?.(machineId, key ?? null);
     if (!next) return;

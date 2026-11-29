@@ -891,6 +891,8 @@ const jobs = new MachineJobs({
   heavyDone: (key) => balancer.done(key),
   heavyHeld: (id, job) => balancer.hold(id, job),
   buildsMay: (job) => buildPlacer.buildsMay(job.machine_id, job.project_id),
+  // Its owner's lending hours, battery and metered connection (F4) hold new GPU jobs; their own "Run now" passes the hours.
+  held: (id, runNow) => ownerBusy.held(id, runNow),
   freed: (id, keep) => balancer.release(id, 'gpu:', keep),
   send: (id, msg) => machines.sendJob(id, msg),
   online: (id) => machines.isOnline(id),
@@ -2445,6 +2447,8 @@ const ownerBusy = new OwnerBusy({
   },
   // CI's books there aren't its owner's own programs: Windows reads its runners at about 0 (#2382).
   ci: (id, os) => runnerPool.bookedOn(id, os, ciLoad.runnerThreads(id)),
+  // F4: its agent keeps the PC awake while a CI job, a build, a GPU job or a minion turn of Citadel's runs there.
+  running: (id) => runnerPool.bookedOn(id, 'windows', ciLoad.runnerThreads(id)) + runnerPool.bookedOn(id, 'linux', ciLoad.runnerThreads(id)) > 0 || store.machineJobs({ machine: id, states: ['starting', 'running'] }, 1).length > 0 || runner.turnLine.used(id) > 0,
 });
 // Build 11 P5 (src/runner-fallback.ts): a pool job no machine could take for 10 minutes moves on: a public repo's to
 // GitHub's runners, a private repo's Windows job too while under 80% of the included minutes, a private repo's Linux job

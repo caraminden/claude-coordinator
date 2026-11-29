@@ -103,7 +103,6 @@ import {
   CI_SENDER,
   BUNDLE_ITEM,
   itemKey,
-  asleepRunners,
 } from './ci-problems.ts';
 import type { Slept } from './ci-load.ts';
 export {
@@ -740,17 +739,16 @@ export class CiHealth {
       const who = (r: { minion?: number | null; branch?: string; event?: string }) => (r.minion ? { href: `#/p/${p.id}/t/${r.minion}`, label: `#${r.minion} ${this.store.getTicketByNumber(p.id, r.minion)?.title ?? ''}`.trim() } : { label: runKind(r, view.branch) });
       const quiet = new Set(lines(p.ci_quiet)),
         watch = new Set(lines(p.ci_watch ?? ''));
-      // #2239: the runners a PC's agent keeps asleep on Citadel's plan read as asleep, not offline.
-      const asleep = view.runners
-        ? asleepRunners(
-            view.runners,
-            slept.filter((x) => x.repo === view.slug.toLowerCase()),
-          )
-        : new Set<string>();
       const { running, whySummary } = runningWhy(view, who, this.store, p.id);
       const shown = {
         ...view,
-        runners: view.runners && sleepers(view.runners, asleep, view.at),
+        runners:
+          view.runners &&
+          sleepers(
+            view.runners,
+            slept.filter((x) => x.repo === view.slug.toLowerCase()),
+            view.at,
+          ),
         waiting: view.waiting.map((j) => ({ ...j, who: who(j) })),
         // A runner-pool runner (#2330) says which machine it is on.
         running,

@@ -148,7 +148,7 @@ export async function tellTaskmaster(app: App, ticket: TicketFields, text: strin
   const live = asked?.coordinator_of == null || store.hearsScheme(asked.coordinator_of, ticket.project_id);
   const coordinator = asked?.kind === 'coordinator' && asked.project_id === ticket.project_id && live ? asked : owner;
   const author = `#${ticket.number} ${ticket.title}`;
-  const held = runner.relay(ticket.id, coordinator.id, author, text, urgent, wake, need);
+  const held = runner.relay(ticket.id, coordinator.id, author, text, urgent, wake, need, undefined, notice);
   if (held !== true) {
     for (const tm of new Map([owner, ...store.touchedBy(ticket).map((uid) => store.coordinatorFor(ticket.project_id, uid))].map((t) => [t?.id, t])).values()) {
       if (tm && (tm.coordinator_of != null || tm.id === owner.id) && tm.id !== coordinator.id) runner.leaveMail(tm.id, author, text);

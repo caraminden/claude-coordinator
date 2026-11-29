@@ -2263,8 +2263,8 @@ export class Runner {
     return true;
   }
 
-  relay(minionId: number, to: number, author: string, text: string, urgent = false, wake = true, need?: string, sender?: number) {
-    return this.relays.relay(minionId, to, author, text, urgent, wake, need, sender);
+  relay(minionId: number, to: number, author: string, text: string, urgent = false, wake = true, need?: string, sender?: number, notice = false) {
+    return this.relays.relay(minionId, to, author, text, urgent, wake, need, sender, notice);
   }
 
   relayMinion(from: number, to: number, author: string, text: string, urgent = false, wake = true, unparked = false) {

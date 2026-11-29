@@ -14,6 +14,8 @@ export interface MsgSettings {
   holdH: number;
 }
 export const MSG_DEFAULTS: MsgSettings = { loopLimit: 6, loopMin: 10, coldMin: 55, holdH: 3 };
+/** What a Plot's Overseer and its own members may exchange per window (#2438): a scheme that set more keeps it. */
+export const PLOT_LOOP_LIMIT = 20;
 /** Inclusive bounds. Cold stays at or under 55: past an hour the prompt cache has lapsed, so holding saves nothing. */
 export const MSG_BOUNDS: Record<keyof MsgSettings, [number, number]> = { loopLimit: [3, 20], loopMin: [5, 60], coldMin: [10, 55], holdH: [1, 12] };
 type MsgColumn = 'msg_loop_limit' | 'msg_loop_min' | 'msg_cold_min' | 'msg_hold_h';

@@ -339,3 +339,38 @@ test("message_taskmaster: a Taskmaster reaches another scheme's Taskmaster, and 
   await assert.rejects(call(`agent:${tmTheirs.id}`, `/api/projects/${mine.id}`), /403/);
   await assert.rejects(call(tm, `/api/tickets/${tmTheirs.id}/messages`, { method: 'POST', body: { text: 'hi' } }), /403/);
 });
+
+// A Plot's Overseer and its own members get 20 per window between them (#2438); other pairs keep the scheme's count.
+test('an Overseer and its member exchange 20 in the window, the 21st is held; two unrelated minions are held at 7', () => {
+  const store = new Store(join(root, 'plot.db'));
+  const project = store.createProject('P', null);
+  const mk = (title: string) => {
+    const t = store.createTicket({ project_id: project.id, title, permission_mode: 'default', created_by: 'Cara' });
+    store.setTicketDir(t.id, root, null);
+    return t;
+  };
+  const [lead, member, a, b] = ['Lead', 'Member', 'A', 'B'].map(mk);
+  store.joinCabal(member.id, lead.id, project.id, member.title);
+  const runner = inProcess(store);
+  runner.now = () => 1_000_000;
+  for (let i = 0; i < 20; i++) {
+    const [from, to] = i % 2 ? [lead, member] : [member, lead];
+    assert.equal(runner.relayMinion(from.id, to.id, `#${from.number}`, `p${i}`), false, `message ${i + 1} goes through`);
+  }
+  assert.equal(runner.relayMinion(member.id, lead.id, '#2', 'twenty-first'), true);
+  for (let i = 0; i < LOOP_LIMIT; i++) assert.equal(runner.relayMinion(a.id, b.id, '#A', `u${i}`), false);
+  assert.equal(runner.relayMinion(a.id, b.id, '#A', 'seventh'), true);
+});
+
+test("the server's own notices to a Taskmaster are never held and don't use up the count", () => {
+  const store = new Store(join(root, 'notice.db'));
+  const project = store.createProject('P', null);
+  const coordinator = store.createTicket({ project_id: project.id, kind: 'coordinator', title: 'Coordinator', permission_mode: 'default', created_by: 'Taskmaster' });
+  const lead = store.createTicket({ project_id: project.id, title: 'Lead', permission_mode: 'default', created_by: 'Cara' });
+  for (const t of [coordinator, lead]) store.setTicketDir(t.id, root, null);
+  const runner = inProcess(store);
+  runner.now = () => 1_000_000;
+  for (let i = 0; i < 8; i++) assert.notEqual(runner.relay(lead.id, coordinator.id, '#L', `started #${i}`, false, false, 'fyi', undefined, true), true, `notice ${i + 1} is not held`);
+  for (let i = 0; i < LOOP_LIMIT; i++) assert.equal(runner.relay(lead.id, coordinator.id, '#L', `real ${i}`), false, `real message ${i + 1} still goes`);
+  assert.equal(runner.relay(lead.id, coordinator.id, '#L', 'seventh real'), true);
+});

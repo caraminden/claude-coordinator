@@ -105,6 +105,8 @@ import { serverWorkWatch } from './src/server-work.ts';
 import { every, stopAll, type Job } from './src/every.ts';
 import { HeavyPlacer } from './src/heavy-place.ts';
 import { type DiskSaid, diskBudget, diskUse, type PcUse, type PoolPc, RunnerPool } from './src/runner-pool.ts';
+import { lowDisk } from './src/runner-pool.ts';
+import { MachineNotices } from './src/machine-notices.ts';
 import { poolOn } from './src/runner-pool.ts';
 import { POOL as RUNNER_POOL } from './src/runner-pool.ts';
 import { PcMeter, type ReplayResult } from './src/pc-meter.ts';
@@ -2579,6 +2581,25 @@ if (!BOOT_CHECK) {
   sendDisk();
   every('runner disk budget', 5 * 60_000, sendDisk);
 }
+// Friends' PCs F2 (src/machine-notices.ts): each machine's owner hears by push and a Home line when their PC needs them,
+// and each switched-on role's self-test runs once a day at an idle moment. Never through a scheme or its Taskmaster.
+const noticesStarted = Date.now();
+machines.notices = new MachineNotices({
+  store,
+  startedAt: noticesStarted,
+  here: (id) => machines.isOnline(id) || !!machines.runnerHost(id, 'windows') || !!machines.runnerHost(id, 'linux') || workers.here(id),
+  held: (id) => ownerBusy.held(id),
+  signedOut: (id) => machines.signedOut(id),
+  diskLow: (id) => (store.machineRoles(id).some((r) => r.role === 'ci' && r.on) ? lowDisk(diskUse(diskSaid(id), undefined).free) : null),
+  reconnects: (id, since) => machines.reconnects(id, since),
+  copy: (id) => machines.strayCopy(id),
+  // As F4's awake hold reads it (ownerBusy's running), and its owner neither busy nor holding it.
+  idle: (id) => runnerPool.bookedOn(id, 'windows', ciLoad.runnerThreads(id)) + runnerPool.bookedOn(id, 'linux', ciLoad.runnerThreads(id)) === 0 && !store.machineJobs({ machine: id, states: ['starting', 'running'] }, 1).length && runner.turnLine.used(id) === 0 && !ownerBusy.use(id).busy && !ownerBusy.held(id),
+  test: (m, role, person) => machines.roleSetups?.start(m, role, 'test', person),
+  push: (name, msg) => pusher.tell(name, msg),
+  now: Date.now,
+});
+if (!BOOT_CHECK && !PREVIEW) every('machine notices', 60_000, () => machines.notices?.sweep(), 120_000);
 // The machines lending CI, as the pool places on them (the meter replays with them too, src/pc-meter.ts).
 function poolPcs(): PoolPc[] {
   const projects = store.listProjects();

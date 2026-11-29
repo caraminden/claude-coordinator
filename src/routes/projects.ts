@@ -725,7 +725,7 @@ export const projectRoutes: Route[] = [
     method: 'GET',
     path: '/api/home',
     who: ['person'],
-    handler: async ({ res, app: { store, runner, ciHealth }, session }) => {
+    handler: async ({ res, app: { store, runner, ciHealth, machines }, session }) => {
       await homeBuckets.ready(store);
       const busy = (t: Ticket) => isWorking({ status: runner.shownStatus(t), approvals: runner.approvals.waiting(t.id), server_work: runner.serverWork(t.id) });
       const home = homeView(store, runner.approvals, session, busy, homeSince(store, session.name, Date.now()), Date.now(), homeBuckets);
@@ -735,7 +735,8 @@ export const projectRoutes: Route[] = [
       for (const s of home.schemes) for (const [id, at] of Object.entries(store.seenTimes(session.name, s.id))) if (ids.includes(Number(id))) seen[Number(id)] = at;
       // #1662: what's broken now in the schemes they can see, for the strip at the top (CI problems, then failed timer jobs).
       const see = (id: number) => store.canSee(session, id);
-      const broken = [...(ciHealth?.broken(see) ?? []), ...timerBroken(store, see)];
+      // Friends' PCs F2: their own machines' notices first, as they're theirs to fix.
+      const broken = [...(machines.notices?.lines(session) ?? []), ...(ciHealth?.broken(see) ?? []), ...timerBroken(store, see)];
       json(res, 200, { ...home, tickets: runner.views(ids.map((id) => store.getTicket(id)).filter((t): t is Ticket => !!t)), seen, broken });
     },
   },

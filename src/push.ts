@@ -225,6 +225,12 @@ export class Pusher {
     await Promise.all(subs.map((s) => this.send(s, msg).catch((err) => console.error(`Push to ${s.name} failed:`, err.message))));
   }
 
+  /** Tell one person on every device they subscribed (friends' PCs F2): a machine's notice is its owner's, about no scheme or minion. */
+  async tell(name: string, msg: PushMessage): Promise<void> {
+    const subs = this.store.listPushSubscriptions().filter((s) => s.name.toLowerCase() === name.toLowerCase());
+    await Promise.all(subs.map((s) => this.send(s, msg).catch((err) => console.error(`Push to ${s.name} failed:`, err.message))));
+  }
+
   /** A minion's owner's name, lowercased (Store.minionPerson: the scheme's owner once its assignee is gone, #1449); null for none, so everyone hears. */
   private owner(ticket: Ticket): string | null {
     const id = this.store.minionPerson(ticket);

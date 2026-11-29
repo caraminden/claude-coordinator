@@ -36,6 +36,7 @@ import { legacyFromRoles, ROLE_NAMES, rolesCannot, type Role } from './machine-r
 import { POOLED_WINDOWS, WindowsPool, WS_SUFFIX } from './machine-pick.ts';
 import type { RunnerManifest, RunnerUpdate } from './ci-runner.ts';
 import { mannersOf } from './owner-busy.ts';
+import type { MachineNotices } from './machine-notices.ts';
 
 /** A VM on a computer (Build 10 H4): it shows only on its host's card, and its owner is its host's. */
 export const isVm = (m: Pick<Machine, 'vm_of'>): boolean => m.vm_of != null;
@@ -717,6 +718,10 @@ export class MachineRelay {
   held: ((machineId: number) => string | null) | null = null;
   /** Roles' Set up and self-tests (Build 7 M4, src/role-setup.ts); absent in a test that builds none. */
   roleSetups: RoleSetups | null = null;
+  /** What tells each machine's owner it needs them (friends' PCs F2, src/machine-notices.ts); absent in a test that builds none. */
+  notices: MachineNotices | null = null;
+  /** When each machine's agent connected again since this server started (F2's restarts case): its first connect isn't one. */
+  private redials = new Map<number, number[]>();
 
   /** Which Windows machine each minion's pooled tools use (Build 7 M5), so it stays on one while it can. */
   readonly windows = new WindowsPool();
@@ -803,6 +808,11 @@ export class MachineRelay {
     return { here: agent ? copyOf(agent) : null, other: { ...other }, picked: !!pick?.off.some((c) => sameCopy(c, other)), kept: pick?.keep ?? null };
   }
 
+  /** Its agent's connects since `since`, its first since this server started not counted (F2). */
+  reconnects = (machineId: number, since: number) => (this.redials.get(machineId) ?? []).filter((t) => t >= since).length;
+  /** A second copy on its token, kept off, that its owner hasn't picked between (#2416), for F2's notice; null: none. */
+  strayCopy = (machineId: number) => ((c) => (c && !c.picked ? { host: c.other.host } : null))(this.copies(machineId, this.agents.get(machineId)));
+
   /** Its agent is the copy Windows started at boot, so nobody is signed in (#2416): desktop (screen) jobs wait. */
   signedOut(machineId: number): boolean {
     return !!this.agents.get(machineId)?.boot;
@@ -862,6 +872,9 @@ export class MachineRelay {
     if (mcp) this.store.updateMachine(machine.id, mcp);
     const agent: Agent = { res, host: info.host, command: info.command, since: Date.now(), sessions: new Set(), servers: info.managed ? [] : ['mcp'], managed: !!info.managed, found: [], workspaces: [], problems: [], timers: [], selfUpdate: info.selfUpdate === true, instance: me.instance, path: me.path, boot: me.boot };
     this.agents.set(machine.id, agent);
+    const dials = this.redials.get(machine.id);
+    if (dials) dials.push(agent.since), dials.splice(0, Math.max(0, dials.length - 50));
+    else this.redials.set(machine.id, []);
     this.sendAgentFiles(agent);
     this.store.updateMachine(machine.id, { last_seen_at: agent.since });
     this.onChange();

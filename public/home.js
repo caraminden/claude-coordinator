@@ -19,7 +19,7 @@ import { byUrgency, mentions } from './threadstate.js';
 /** @import { InboxItem } from './types/list.js' */
 /** @import { Ticket, View } from './types.js' */
 /** One scheme's line on Home: its counts and its last days' ships (src/routes/projects.ts /api/home). @typedef {{ id: number, name: string, waiting: number, working: number, shipped: number, daily: number[] }} HomeScheme */
-/** What's broken now (src/ci-health.ts BrokenRow). @typedef {{ scheme: string, schemeId: number, key: string, what: string, next?: string, since: number | null, ringing: boolean, ringsAt?: number, who: { kind: 'minion' | 'taskmaster' | 'person', label: string, href: string } }} BrokenRow */
+/** What's broken now (src/ci-health.ts BrokenRow). @typedef {{ scheme: string, schemeId: number, key: string, what: string, next?: string, since: number | null, ringing: boolean, ringsAt?: number, who: { kind: 'minion' | 'taskmaster' | 'person', label: string, href: string }, machine?: string }} BrokenRow */
 /** The /api/home answer, plus whose it is. @typedef {{ items: InboxItem[], tickets: Ticket[], seen: Record<number, number>, schemes: HomeScheme[], since?: number, days: string[], broken: BrokenRow[], me: string | null }} HomeData */
 
 const CACHE = 'cc-home'; // the last /api/home answer, for the next first paint
@@ -304,8 +304,9 @@ function brokenRow(r) {
   const tone = { person: 'danger', taskmaster: 'warn', minion: 'info' }[r.who.kind];
   return h(
     'div',
-    { class: 'home-broken-row', 'data-cat': schemeHue(r.scheme) },
-    h('div', { class: 'home-broken-what' }, schemeTag(r.scheme), h('span', {}, r.what)),
+    { class: 'home-broken-row', 'data-cat': schemeHue(r.machine ?? r.scheme) },
+    // A machine's notice to its owner (friends' PCs F2) names the PC, not a scheme: it's about no scheme.
+    h('div', { class: 'home-broken-what' }, r.machine ? schemeTag(r.machine, 'Your PC') : schemeTag(r.scheme), h('span', {}, r.what)),
     r.next ? h('div', { class: 'home-broken-next muted' }, r.next) : '',
     h('div', { class: 'home-broken-meta' }, h('a', { href: homeHash(r.who.href) }, toneChip(tone, r.who.label)), meta ? h('span', { class: 'muted' }, meta) : ''),
   );

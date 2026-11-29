@@ -1,0 +1,240 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, test } from 'node:test';
+import { Store } from '../src/db.ts';
+import { type Case, CHECK_BY, casesOf, MachineNotices, NOTICE, type NoticeDeps, type NoticeFacts, quietAt, quietEnds, savePersonTz, personTz, step } from '../src/machine-notices.ts';
+import type { PushMessage } from '../src/push.ts';
+import type { Run } from '../src/role-setup.ts';
+
+const MIN = 60_000;
+const HOUR = 60 * MIN;
+const LA = 'America/Los_Angeles';
+// 2026-11-30 at 14:00, 23:00 and the next day 07:30 and 08:30, Pacific (PST, UTC-8).
+const AFTERNOON = Date.parse('2026-11-30T22:00:00Z');
+const NIGHT = Date.parse('2026-12-01T07:00:00Z');
+const DAWN = Date.parse('2026-12-01T15:30:00Z');
+const MORNING = Date.parse('2026-12-01T16:30:00Z');
+
+const facts = (o: Partial<NoticeFacts> = {}): NoticeFacts => ({
+  name: 'amy-pc',
+  here: true,
+  lastSeenAt: AFTERNOON,
+  startedAt: 0,
+  rolesOn: ['ci'],
+  held: null,
+  signedOut: false,
+  diskLow: null,
+  failed: [],
+  reconnects: 0,
+  copy: null,
+  now: AFTERNOON,
+  ...o,
+});
+const kinds = (cs: Case[]) => cs.map((c) => c.kind);
+const away: Case = { kind: 'away', title: 'amy-pc is away', body: 'b' };
+
+test('away: only after 2 hours offline with a role on, counted from the server start, and not while its owner holds it', () => {
+  const gone = (o: Partial<NoticeFacts>) => kinds(casesOf(facts({ here: false, lastSeenAt: AFTERNOON - 2 * HOUR, ...o }), LA));
+  assert.deepEqual(gone({}), ['away']);
+  assert.deepEqual(gone({ lastSeenAt: AFTERNOON - 2 * HOUR + MIN }), []);
+  assert.deepEqual(gone({ startedAt: AFTERNOON - HOUR }), [], 'a restart of the server is not the PC being away');
+  assert.deepEqual(gone({ rolesOn: [] }), []);
+  assert.deepEqual(gone({ held: 'paused until resumed' }), []);
+  assert.match(casesOf(facts({ here: false, lastSeenAt: AFTERNOON - 2 * HOUR }), LA)[0]!.body, /offline since 12:00 PM PST, with CI runners switched on/);
+});
+
+test('the other cases each come from their own fact', () => {
+  assert.deepEqual(kinds(casesOf(facts({ signedOut: true }), LA)), [], 'signed out with no desktop role needs nobody');
+  assert.deepEqual(kinds(casesOf(facts({ signedOut: true, rolesOn: ['screen'] }), LA)), ['signin']);
+  assert.deepEqual(kinds(casesOf(facts({ diskLow: 'has only 9 GB free on disk (CI starts nothing under 20 GB)' }), LA)), ['disk']);
+  assert.deepEqual(kinds(casesOf(facts({ failed: [{ role: 'gpu', why: 'no GPU found' }] }), LA)), ['check']);
+  assert.match(casesOf(facts({ failed: [{ role: 'gpu', why: 'no GPU found' }] }), LA)[0]!.body, /GPU jobs didn't pass: no GPU found/);
+  assert.deepEqual(kinds(casesOf(facts({ reconnects: NOTICE.reconnects - 1 }), LA)), []);
+  assert.deepEqual(kinds(casesOf(facts({ reconnects: NOTICE.reconnects }), LA)), ['restarts']);
+  assert.deepEqual(kinds(casesOf(facts({ copy: { host: 'AMY-LAPTOP' } }), LA)), ['copies']);
+});
+
+test('one notice per spell: a case that stays open sends once', () => {
+  let r = step({}, [away], AFTERNOON, false);
+  assert.deepEqual(kinds(r.send), ['away']);
+  for (let t = AFTERNOON + MIN; t < AFTERNOON + 3 * HOUR; t += 10 * MIN) {
+    r = step(r.spells, [away], t, false);
+    assert.deepEqual(r.send, []);
+  }
+  assert.equal(r.spells.away?.sent, AFTERNOON);
+});
+
+test("a case's grace: a sign-in screen fixed within 15 minutes says nothing", () => {
+  const signin: Case = { kind: 'signin', title: 't', body: 'b' };
+  let r = step({}, [signin], AFTERNOON, false);
+  r = step(r.spells, [signin], AFTERNOON + 14 * MIN, false);
+  assert.deepEqual(r.send, []);
+  r = step(r.spells, [], AFTERNOON + 15 * MIN, false);
+  assert.deepEqual(r, { spells: {}, send: [] });
+  r = step({}, [signin], AFTERNOON, false);
+  assert.deepEqual(kinds(step(r.spells, [signin], AFTERNOON + 15 * MIN, false).send), ['signin']);
+});
+
+test('the night hold: 22:00 to 08:00 in the owner’s time zone', () => {
+  assert.equal(quietAt(LA, AFTERNOON), false);
+  assert.equal(quietAt(LA, NIGHT), true);
+  assert.equal(quietAt(LA, DAWN), true);
+  assert.equal(quietAt(LA, MORNING), false);
+  // 07:00 UTC is 07:00 in London, 23:00 in Los Angeles; 22:00 UTC is quiet in London but 14:00 in Los Angeles.
+  assert.equal(quietAt('Europe/London', NIGHT), true);
+  assert.equal(quietAt('Europe/London', Date.parse('2026-12-01T08:00:00Z')), false);
+  assert.equal(quietAt('Europe/London', AFTERNOON), true);
+  assert.equal(quietAt('Not/AZone', NIGHT), true, 'an unknown zone falls back to Pacific');
+  assert.equal(quietEnds(LA, NIGHT), Date.parse('2026-12-01T16:00:00Z'));
+  assert.equal(quietEnds(LA, AFTERNOON), AFTERNOON);
+});
+
+test('a case that opens at night waits for 08:00 and then sends once', () => {
+  let r = step({}, [away], NIGHT, quietAt(LA, NIGHT));
+  r = step(r.spells, [away], DAWN, quietAt(LA, DAWN));
+  assert.deepEqual(r.send, []);
+  assert.equal(r.spells.away?.sent, null);
+  r = step(r.spells, [away], MORNING, quietAt(LA, MORNING));
+  assert.deepEqual(kinds(r.send), ['away']);
+  assert.deepEqual(step(r.spells, [away], MORNING + MIN, false).send, []);
+});
+
+test('a case fixed while held sends nothing, then or after', () => {
+  let r = step({}, [away], NIGHT, true);
+  r = step(r.spells, [], DAWN, true);
+  assert.deepEqual(r, { spells: {}, send: [] });
+  assert.deepEqual(step(r.spells, [], MORNING, false).send, []);
+});
+
+test('the clear: a fixed case ends its spell; back soon is the same spell, back later is a new one', () => {
+  let r = step({}, [away], AFTERNOON, false);
+  r = step(r.spells, [], AFTERNOON + HOUR, false);
+  assert.equal(r.spells.away?.cleared, AFTERNOON + HOUR);
+  // Back within NOTICE.reopenMs: one spell, no second ping.
+  r = step(r.spells, [away], AFTERNOON + HOUR + 10 * MIN, false);
+  assert.deepEqual(r.send, []);
+  assert.equal(r.spells.away?.cleared, undefined);
+  r = step(r.spells, [], AFTERNOON + 2 * HOUR, false);
+  r = step(r.spells, [], AFTERNOON + 2 * HOUR + NOTICE.reopenMs, false);
+  assert.deepEqual(r.spells, {}, 'gone once the reopen window passes');
+  assert.deepEqual(kinds(step(r.spells, [away], AFTERNOON + 3 * HOUR, false).send), ['away']);
+});
+
+test('the time zone kept is one the browser names and the clock knows', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'machine-notices-tz-'));
+  after(() => rmSync(dir, { recursive: true, force: true })); // timing-ok: own temp dir
+  const store = new Store(join(dir, 'db.sqlite'));
+  after(() => store.db.close());
+  assert.equal(personTz(store, 'Amy'), LA);
+  assert.equal(savePersonTz(store, 'Amy', 'Europe/London'), true);
+  assert.equal(personTz(store, 'amy'), 'Europe/London');
+  assert.equal(savePersonTz(store, 'Amy', 'Not/AZone'), false);
+  assert.equal(savePersonTz(store, 'Amy', 42), false);
+  assert.equal(personTz(store, 'Amy'), 'Europe/London');
+});
+
+function world() {
+  const dir = mkdtempSync(join(tmpdir(), 'machine-notices-'));
+  after(() => rmSync(dir, { recursive: true, force: true })); // timing-ok: own temp dir
+  const store = new Store(join(dir, 'db.sqlite'));
+  after(() => store.db.close());
+  const amy = store.createUser({ name: 'Amy', login: 'amy' });
+  const scheme = store.createProject('Things', null, amy.id);
+  store.addMember(scheme.id, amy.id);
+  const m = store.createMachine('amy-pc', 'hash', 'Amy', amy.id);
+  store.updateMachine(m.id, { last_seen_at: AFTERNOON - 3 * HOUR });
+  const pushes: { name: string; msg: PushMessage }[] = [];
+  const tests: { role: string; by: string }[] = [];
+  const s = { now: AFTERNOON, here: false, idle: true };
+  const deps: NoticeDeps = {
+    store,
+    startedAt: 0,
+    here: () => s.here,
+    held: () => null,
+    signedOut: () => false,
+    diskLow: () => null,
+    reconnects: () => 0,
+    copy: () => null,
+    idle: () => s.idle,
+    test: (_m, role, person) => tests.push({ role, by: person.name }),
+    push: async (name, msg) => void pushes.push({ name, msg }),
+    now: () => s.now,
+  };
+  return { store, amy, scheme, m, pushes, tests, s, notices: new MachineNotices(deps) };
+}
+
+const run = (o: Partial<Run>): Run => ({ id: 'r', role: 'gpu', kind: 'test', at: 0, by: 'Amy', done: 0, ok: true, why: null, admin: null, worker_install: false, steps: [], report: null, shot: null, ...o });
+
+test("a sweep pushes to the machine's owner once, shows a Home line that opens its card, and clears it when it's back", async () => {
+  const w = world();
+  w.store.setMachineRole(w.m.id, 'gpu', { on: true });
+  await w.notices.sweep();
+  assert.equal(w.pushes.length, 1);
+  assert.equal(w.pushes[0]!.name, 'Amy');
+  assert.equal(w.pushes[0]!.msg.title, 'amy-pc is away');
+  assert.equal(w.pushes[0]!.msg.url, `/c/#/p/${w.scheme.id}/machines/amy-pc`);
+  const lines = w.notices.lines({ name: 'Amy', uid: w.amy.id });
+  assert.deepEqual(
+    lines.map((l) => [l.machine, l.what, l.who.kind, l.who.href, l.ringing]),
+    [['amy-pc', 'amy-pc is away', 'person', `#/p/${w.scheme.id}/machines/amy-pc`, true]],
+  );
+  assert.deepEqual(w.notices.lines({ name: 'Bob', uid: w.amy.id + 1 }), [], 'another person sees none of it');
+  w.s.now += 5 * MIN;
+  await w.notices.sweep();
+  assert.equal(w.pushes.length, 1, 'once per spell');
+  w.s.here = true;
+  w.store.updateMachine(w.m.id, { last_seen_at: w.s.now });
+  await w.notices.sweep();
+  assert.deepEqual(w.notices.lines({ name: 'Amy', uid: w.amy.id }), []);
+});
+
+test('at night the Home line shows at once with when it rings, and the push waits', async () => {
+  const w = world();
+  w.store.setMachineRole(w.m.id, 'gpu', { on: true });
+  w.s.now = NIGHT;
+  w.store.updateMachine(w.m.id, { last_seen_at: NIGHT - 3 * HOUR });
+  await w.notices.sweep();
+  assert.equal(w.pushes.length, 0);
+  const [line] = w.notices.lines({ name: 'Amy', uid: w.amy.id });
+  assert.equal(line?.ringing, false);
+  assert.equal(line?.ringsAt, Date.parse('2026-12-01T16:00:00Z'));
+  w.s.now = MORNING;
+  await w.notices.sweep();
+  assert.equal(w.pushes.length, 1);
+});
+
+test('the daily check: a switched-on role set up well is tested once a day at an idle moment, and a failed check notifies', async () => {
+  const w = world();
+  w.s.here = true;
+  w.store.setMachineRole(w.m.id, 'gpu', { on: true, setup: { run: run({ kind: 'setup', done: AFTERNOON - 23 * HOUR }) } });
+  await w.notices.sweep();
+  assert.deepEqual(w.tests, [], 'not yet a day');
+  w.s.now = AFTERNOON + HOUR;
+  w.s.idle = false;
+  await w.notices.sweep();
+  assert.deepEqual(w.tests, [], 'not while something runs there or its owner is busy');
+  w.s.idle = true;
+  await w.notices.sweep();
+  assert.deepEqual(w.tests, [{ role: 'gpu', by: CHECK_BY }]);
+  // Its check failed: the owner hears, and it's tried again a day later.
+  w.store.setMachineRole(w.m.id, 'gpu', { setup: { run: run({ by: CHECK_BY, done: w.s.now, ok: false, why: 'no GPU found' }) } });
+  await w.notices.sweep();
+  assert.deepEqual(
+    w.pushes.map((p) => p.msg.title),
+    ['amy-pc failed its daily check'],
+  );
+  w.s.now += 24 * HOUR;
+  await w.notices.sweep();
+  assert.equal(w.tests.length, 2);
+});
+
+test("a role whose Set up failed, or one never set up, isn't checked", async () => {
+  const w = world();
+  w.s.here = true;
+  w.store.setMachineRole(w.m.id, 'gpu', { on: true, setup: { run: run({ kind: 'setup', ok: false, done: 0 }) } });
+  w.store.setMachineRole(w.m.id, 'screen', { on: true });
+  await w.notices.sweep();
+  assert.deepEqual(w.tests, []);
+});

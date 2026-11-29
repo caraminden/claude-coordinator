@@ -273,6 +273,7 @@ export interface BrokenRow {
   ringing: boolean;
   ringsAt?: number;
   who: { kind: 'minion' | 'taskmaster' | 'person'; label: string; href: string };
+  machine?: string; // a machine's notice to its owner (friends' PCs F2, src/machine-notices.ts): its PC, shown in place of the scheme
 }
 /** The one alert (#1662): its key's generation, the problems it holds (`<scheme>:<key>`), the ones ringing at the last send, and each admin's item. */
 interface AlertState {

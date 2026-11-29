@@ -1,0 +1,309 @@
+// What tells a machine's owner that their PC needs them (friends' PCs F2, specs/friends-pcs.md section 1, gaps 3 and 4;
+// Cara, 2026-11-29, picked "Machines fix themselves": "a friend's PC nobody watches recovers on its own and tells its owner
+// when it can't"). A friend never opens the Machines page, so its dot never reaches them: this does, by push to the
+// owner's own devices and a line in Home's "Broken now" strip, never through a scheme, its CI alerts or a Taskmaster.
+//   - Six cases, each from facts the server already has: away while a role was on, at the sign-in screen with the
+//     Windows screen on (F1), free disk under the pool's floor (F3), a role's daily check failed, its agent connecting
+//     again and again, and a second copy on its token (F1).
+//   - One notice per spell: a case opens a spell, the spell sends once (after its grace, so a blip says nothing), and it
+//     clears when the case is fixed. A case back within NOTICE.reopenMs of its clear is the same spell and sends nothing.
+//   - Held from 22:00 to 08:00 in the owner's time zone (their browser's, saved when it subscribes to push): the push
+//     waits for 08:00, and a case fixed before then sends nothing. Home's line shows at once, with when it rings.
+//   - The daily check: each switched-on role's own Test (src/role-setup.ts) runs once a day at an idle moment (nothing of
+//     Citadel's running there, its owner not busy and no manner of theirs holding it), and its card shows "Tested by the
+//     daily check" with when and how it went.
+// Every number here is a starting value (the brief's "2 h and 5-in-30-min are starting values in one place"): tune them here.
+import type { BrokenRow } from './ci-health.ts';
+import type { Machine, Store } from './db.ts';
+import { ROLE_NAMES, type Role } from './machine-roles.ts';
+import { ZONE } from './pacific.ts';
+import type { PushMessage } from './push.ts';
+import { isSetupRole, type Run, type SetupRole, storedRun } from './role-setup.ts';
+
+const MIN = 60_000;
+const HOUR = 60 * MIN;
+
+export const NOTICE = {
+  /** Offline this long, counted from this server's start at the earliest, while a role is on. */
+  awayMs: 2 * HOUR,
+  /** Its agent connecting again this many times in restartWindowMs. */
+  reconnects: 5,
+  reconnectWindowMs: 30 * MIN,
+  /** How long a case holds before it sends: a sign-in a minute after a restart, or a copy kept off once, says nothing. */
+  graceMs: { away: 0, signin: 15 * MIN, disk: 10 * MIN, check: 0, restarts: 0, copies: 10 * MIN } as Record<NoticeKind, number>,
+  /** A case back this soon after its clear is the same spell. */
+  reopenMs: 30 * MIN,
+  /** Pushes wait from `from` to `to` o'clock in the owner's time zone. */
+  quiet: { from: 22, to: 8 },
+  /** The owner's time zone before their browser has said one: Citadel's Pacific (Josh, 2026-11-12). */
+  defaultTz: ZONE,
+  /** How often each role's daily check runs, and how long a check that couldn't start waits before it is tried again. */
+  checkEveryMs: 24 * HOUR,
+  checkRetryMs: HOUR,
+} as const;
+
+/** Who a daily check's run names: its card reads "Tested by the daily check 3 hours ago." */
+export const CHECK_BY = 'the daily check';
+
+export type NoticeKind = 'away' | 'signin' | 'disk' | 'check' | 'restarts' | 'copies';
+export const NOTICE_KINDS: readonly NoticeKind[] = ['away', 'signin', 'disk', 'check', 'restarts', 'copies'];
+/** One case open now, in the words the owner reads. */
+export interface Case {
+  kind: NoticeKind;
+  title: string;
+  body: string;
+}
+
+/** What the server knows about one machine now, for casesOf. */
+export interface NoticeFacts {
+  name: string;
+  /** Any of its agents (machine, runner or worker) is connected. */
+  here: boolean;
+  lastSeenAt: number | null;
+  /** When this server started: a restart isn't the machine's absence. */
+  startedAt: number;
+  rolesOn: Role[];
+  /** A manner of its owner's (pause, lending hours) holds it, so its absence is theirs to choose. */
+  held: string | null;
+  /** Its agent is the copy Windows started at boot (F1): nobody is signed in. */
+  signedOut: boolean;
+  /** runner-pool.ts lowDisk's words, after the name, or null. */
+  diskLow: string | null;
+  /** The roles whose last run is a daily check that failed. */
+  failed: { role: Role; why: string | null }[];
+  /** Its agent's connects in the last NOTICE.reconnectWindowMs, not counting its first since this server started. */
+  reconnects: number;
+  /** A second copy on its token, kept off, that its owner hasn't picked between (F1). */
+  copy: { host: string } | null;
+  now: number;
+}
+
+const listOf = (names: string[]) => (names.length < 3 ? names.join(' and ') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);
+
+/** A clock time in `tz`, "3:05 PM PST". */
+export function clockIn(tz: string, at: number): string {
+  return new Intl.DateTimeFormat('en-US', { timeZone: safeTz(tz), hour: 'numeric', minute: '2-digit', timeZoneName: 'short' }).format(at);
+}
+
+/** Every case open on one machine now. Pure. */
+export function casesOf(f: NoticeFacts, tz: string): Case[] {
+  const out: Case[] = [];
+  const roles = listOf(f.rolesOn.map((r) => ROLE_NAMES[r]));
+  if (!f.here && f.rolesOn.length && f.lastSeenAt !== null && !f.held && f.now - Math.max(f.lastSeenAt, f.startedAt) >= NOTICE.awayMs) {
+    out.push({ kind: 'away', title: `${f.name} is away`, body: `It has been offline since ${clockIn(tz, f.lastSeenAt)}, with ${roles} switched on. Turn it on, or check its network.` });
+  }
+  if (f.here && f.signedOut && f.rolesOn.includes('screen')) {
+    out.push({ kind: 'signin', title: `${f.name} needs you to sign in`, body: 'Windows restarted it and nobody has signed in since, so its Windows screen jobs wait. CI and builds still run. Sign in on that PC.' });
+  }
+  if (f.diskLow && f.rolesOn.length) out.push({ kind: 'disk', title: `${f.name} is low on disk`, body: `It ${f.diskLow}. Free some space on that PC, or lower Citadel's disk cap on its card.` });
+  if (f.failed.length) {
+    const why = f.failed.length === 1 && f.failed[0]!.why ? `: ${f.failed[0]!.why}` : '';
+    out.push({ kind: 'check', title: `${f.name} failed its daily check`, body: `${listOf(f.failed.map((r) => ROLE_NAMES[r.role]))} didn't pass${why}. Its card shows each step; press Test there once it's fixed.` });
+  }
+  if (f.reconnects >= NOTICE.reconnects) {
+    out.push({ kind: 'restarts', title: `${f.name}'s agent keeps restarting`, body: `It connected again ${f.reconnects} times in the last ${NOTICE.reconnectWindowMs / MIN} minutes. Check that PC's network, or restart it.` });
+  }
+  if (f.copy) out.push({ kind: 'copies', title: `${f.name} has two copies of its agent`, body: `A second copy on ${f.copy.host || 'another PC'} uses the same token and is kept off. Keep one of them on its card.` });
+  return out;
+}
+
+/** One case's spell: when it opened, when its notice went (null: not yet), and when it cleared after sending. */
+export interface Spell {
+  since: number;
+  sent: number | null;
+  cleared?: number;
+  title: string;
+  body: string;
+}
+export type Spells = Partial<Record<NoticeKind, Spell>>;
+
+/**
+ * The spells after one look: a new case opens one, an open one sends once past its grace unless `quiet`, a fixed one
+ * clears (dropped at once when it never sent, kept NOTICE.reopenMs when it did, so a flap is still one spell). Pure.
+ */
+export function step(was: Spells, cases: Case[], now: number, quiet: boolean): { spells: Spells; send: Case[] } {
+  const spells: Spells = {};
+  const send: Case[] = [];
+  for (const kind of NOTICE_KINDS) {
+    const s = was[kind];
+    const c = cases.find((x) => x.kind === kind);
+    if (!c) {
+      if (s?.cleared !== undefined && now - s.cleared < NOTICE.reopenMs) spells[kind] = s;
+      else if (s && s.cleared === undefined && s.sent !== null) spells[kind] = { ...s, cleared: now };
+      continue;
+    }
+    const open: Spell = s ? { since: s.since, sent: s.sent, title: c.title, body: c.body } : { since: now, sent: null, title: c.title, body: c.body };
+    if (open.sent === null && now - open.since >= NOTICE.graceMs[kind] && !quiet) {
+      open.sent = now;
+      send.push(c);
+    }
+    spells[kind] = open;
+  }
+  return { spells, send };
+}
+
+/** Whether an open spell shows on Home: sent, or past its grace and waiting out the night. */
+export const shown = (kind: NoticeKind, s: Spell, now: number) => s.cleared === undefined && (s.sent !== null || now - s.since >= NOTICE.graceMs[kind]);
+
+function safeTz(tz: string): string {
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: tz });
+    return tz;
+  } catch {
+    return NOTICE.defaultTz;
+  }
+}
+
+/** Whether pushes wait at `now` in `tz`: from NOTICE.quiet.from to NOTICE.quiet.to o'clock. */
+export function quietAt(tz: string, now: number): boolean {
+  const hour = Number(new Intl.DateTimeFormat('en-US', { timeZone: safeTz(tz), hour: 'numeric', hourCycle: 'h23' }).format(now));
+  return hour >= NOTICE.quiet.from || hour < NOTICE.quiet.to;
+}
+
+/** When the quiet hours around `now` end, to the minute; `now` when they don't hold. */
+export function quietEnds(tz: string, now: number): number {
+  let t = now;
+  // Up to the night's length in minutes: whole hours in every zone this matters for.
+  for (let i = 0; i < 24 * 60 && quietAt(tz, t); i++) t = (Math.floor(t / MIN) + 1) * MIN;
+  return t;
+}
+
+const tzKey = (name: string) => `person-tz:${name.toLowerCase()}`;
+/** A person's time zone, as their browser last said it; Citadel's before any. */
+export const personTz = (store: Store, name: string): string => store.getSetting<string>(tzKey(name)) ?? NOTICE.defaultTz;
+/** Keep the time zone a person's browser says (an IANA name it knows); false for one it doesn't. */
+export function savePersonTz(store: Store, name: string, tz: unknown): boolean {
+  if (typeof tz !== 'string' || !tz || tz.length > 64 || safeTz(tz) !== tz) return false;
+  if (personTz(store, name) !== tz || store.getSetting(tzKey(name)) === null) store.setSetting(tzKey(name), tz);
+  return true;
+}
+
+const spellsKey = (machineId: number) => `machine-notices:${machineId}`;
+
+/** Whether a role's last run is a daily check that failed (not one cut off by a restart). */
+const checkFailed = (run: Run | null) => !!run && run.by === CHECK_BY && run.done !== null && run.ok === false && !run.interrupted;
+
+export interface NoticeDeps {
+  store: Store;
+  startedAt: number;
+  here(machineId: number): boolean;
+  held(machineId: number): string | null;
+  signedOut(machineId: number): boolean;
+  diskLow(machineId: number): string | null;
+  /** Its agent's connects since `since`, not counting its first since this server started. */
+  reconnects(machineId: number, since: number): number;
+  copy(machineId: number): { host: string } | null;
+  /** Nothing of Citadel's runs there, its owner isn't busy and no manner holds it: a moment for its daily check. */
+  idle(machineId: number): boolean;
+  /** Start a role's Test as its owner pressed it (RoleSetups.start), throwing when it can't start. */
+  test(machine: Machine, role: SetupRole, person: { id: number; name: string; admin: boolean }): unknown;
+  /** Push to every device of one person. */
+  push(name: string, msg: PushMessage): Promise<void>;
+  now(): number;
+}
+
+export class MachineNotices {
+  private d: NoticeDeps;
+  /** When each machine's role last had a daily check refused at its start (`<machine>:<role>`), so it waits NOTICE.checkRetryMs. */
+  private refused = new Map<string, number>();
+
+  constructor(d: NoticeDeps) {
+    this.d = d;
+  }
+
+  /** The facts casesOf reads for one machine. */
+  facts(m: Machine, now: number): NoticeFacts {
+    const roles = this.d.store.machineRoles(m.id);
+    const on = roles.filter((r) => r.on).map((r) => r.role);
+    const failed = on.filter(isSetupRole).flatMap((role) => {
+      const run = storedRun(this.d.store, m.id, role);
+      return checkFailed(run) ? [{ role, why: run!.why }] : [];
+    });
+    return {
+      name: m.name,
+      here: this.d.here(m.id),
+      lastSeenAt: m.last_seen_at ?? null,
+      startedAt: this.d.startedAt,
+      rolesOn: on,
+      held: this.d.held(m.id),
+      signedOut: this.d.signedOut(m.id),
+      diskLow: this.d.diskLow(m.id),
+      failed,
+      reconnects: this.d.reconnects(m.id, now - NOTICE.reconnectWindowMs),
+      copy: this.d.copy(m.id),
+      now,
+    };
+  }
+
+  /** One look at every owned machine: open, send and clear its spells, then start a daily check that's due. */
+  async sweep(): Promise<void> {
+    const now = this.d.now();
+    const sends: Promise<void>[] = [];
+    for (const m of this.d.store.listMachines()) {
+      const owner = m.owner_id == null ? undefined : this.d.store.getUser(m.owner_id);
+      if (!owner || owner.disabled_at) continue;
+      const tz = personTz(this.d.store, owner.name);
+      const was = this.d.store.getSetting<Spells>(spellsKey(m.id)) ?? {};
+      const { spells, send } = step(was, casesOf(this.facts(m, now), tz), now, quietAt(tz, now));
+      if (JSON.stringify(spells) !== JSON.stringify(was)) {
+        if (Object.keys(spells).length) this.d.store.setSetting(spellsKey(m.id), spells);
+        else this.d.store.deleteSetting(spellsKey(m.id));
+      }
+      const href = this.cardHref(m, owner.id);
+      for (const c of send) {
+        const msg: PushMessage = { title: c.title, body: c.body, tag: `machine:${m.id}:${c.kind}`, url: `/c/${href}` };
+        sends.push(this.d.push(owner.name, msg).catch((err) => console.error(`Machine notice for ${m.name} failed:`, (err as Error).message)));
+      }
+      if (this.d.here(m.id)) this.checkIfDue(m, owner, now);
+    }
+    await Promise.all(sends);
+  }
+
+  /** Start one of the machine's daily checks that is due, at an idle moment. */
+  private checkIfDue(m: Machine, owner: { id: number }, now: number) {
+    if (!this.d.idle(m.id)) return;
+    for (const r of this.d.store.machineRoles(m.id)) {
+      if (!r.on || !isSetupRole(r.role)) continue;
+      const run = storedRun(this.d.store, m.id, r.role);
+      // Never set up, still running, or a Set up that failed: that's its owner's to press, not a check's to repeat.
+      if (!run || run.done === null || !(run.ok || run.by === CHECK_BY || run.interrupted)) continue;
+      if (now - run.done < NOTICE.checkEveryMs || now - (this.refused.get(`${m.id}:${r.role}`) ?? 0) < NOTICE.checkRetryMs) continue;
+      try {
+        this.d.test(m, r.role, { id: owner.id, name: CHECK_BY, admin: false });
+        this.refused.delete(`${m.id}:${r.role}`);
+      } catch (err) {
+        this.refused.set(`${m.id}:${r.role}`, now);
+        console.log(`Machines: ${m.name}: its daily ${ROLE_NAMES[r.role]} check didn't start: ${(err as Error).message}`);
+      }
+      return; // one run at a time on a machine (RoleSetups)
+    }
+  }
+
+  /** Where a notice opens: the machine's card on the Machines page of the first scheme its owner is in. */
+  private cardHref(m: Machine, ownerId: number): string {
+    const hidden = this.d.store.hiddenProjects(ownerId);
+    const scheme = [...this.d.store.memberSchemes(ownerId)].find((id) => !hidden.has(id));
+    return scheme === undefined ? '#/' : `#/p/${scheme}/machines/${m.name}`;
+  }
+
+  /** The person's open notices as Home's "Broken now" rows: each names its PC, says what to do and opens its card. */
+  lines(person: { name: string; uid?: number }, now = this.d.now()): BrokenRow[] {
+    if (person.uid === undefined) return [];
+    const tz = personTz(this.d.store, person.name);
+    return this.d.store
+      .listMachines()
+      .filter((m) => m.owner_id === person.uid)
+      .flatMap((m) => {
+        const spells = this.d.store.getSetting<Spells>(spellsKey(m.id)) ?? {};
+        const href = this.cardHref(m, person.uid!);
+        const scheme = Number(href.match(/^#\/p\/(\d+)\//)?.[1] ?? 0);
+        return NOTICE_KINDS.flatMap((kind) => {
+          const s = spells[kind];
+          if (!s || !shown(kind, s, now)) return [];
+          const row: BrokenRow = { scheme: this.d.store.getProject(scheme)?.name ?? '', schemeId: scheme, key: `machine:${m.id}:${kind}`, what: s.title, next: s.body, since: s.since, ringing: s.sent !== null, who: { kind: 'person', label: 'Open its card', href }, machine: m.name };
+          if (s.sent === null) row.ringsAt = quietEnds(tz, now);
+          return [row];
+        });
+      });
+  }
+}

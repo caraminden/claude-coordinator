@@ -53,7 +53,7 @@ async function pushOn() {
   if ((await Notification.requestPermission()) !== 'granted') throw new Error('Notifications are blocked for this site in the browser settings');
   if (desktop) {
     const id = localStorage.getItem(DESKTOP_PUSH) ?? crypto.randomUUID();
-    const state = await api('api/push/subscription', { method: 'PUT', body: { desktop: id } });
+    const state = await api('api/push/subscription', { method: 'PUT', body: { desktop: id, tz: Intl.DateTimeFormat().resolvedOptions().timeZone } });
     localStorage.setItem(DESKTOP_PUSH, id);
     return state;
   }
@@ -74,7 +74,7 @@ async function pushOn() {
     sub = null;
   }
   sub ??= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(publicKey) });
-  return api('api/push/subscription', { method: 'PUT', body: { subscription: sub.toJSON() } });
+  return api('api/push/subscription', { method: 'PUT', body: { subscription: sub.toJSON(), tz: Intl.DateTimeFormat().resolvedOptions().timeZone } });
 }
 
 /** Unsubscribe this device: what it had set, for pushBackOn (null: it couldn't be read), or false if it wasn't subscribed. */

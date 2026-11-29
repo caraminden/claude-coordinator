@@ -113,8 +113,9 @@ export class BusyWatch {
 
 /**
  * The owner's own programs' share of the CPU in one sample: the PC's (the host's counters, which leave Hyper-V guests out)
- * less CI's there, the larger of what its runners measure and `ciBooked`, the threads its jobs on this side of the PC are
- * booked for, as the pool's room counts CI (#2333). Windows can't see a runner's short-lived children, so its runners read
+ * less CI's there, the larger of what its runners measure and `ciBooked`, the threads its jobs on the sample's own OS are
+ * booked for, as the pool's room counts CI (#2333). A Windows PC's WSL jobs stay out of both sides: its host counters
+ * leave guests out (tools/ci-runner/sample-load.ps1). Windows can't see a runner's short-lived children, so its runners read
  * about 0 while builds fill the PC (#2382: Peek's builds read as Cara's own 51%).
  */
 export function ownerCpu(s: Pick<Sample, 'cpu' | 'runners'> & Partial<Pick<Sample, 'cores'>>, ciBooked = 0): number {

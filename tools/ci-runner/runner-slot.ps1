@@ -187,13 +187,13 @@ if ($Op -eq 'Update') {
 }
 
 # Start and Stop: one slot of one scheme.
-if ($Slot -lt 1 -or $Slot -gt 16) { Stop-With 'Slot must be 1 to 16.' }
+if ($Op -ne 'Logs' -and ($Slot -lt 1 -or $Slot -gt 16)) { Stop-With 'Slot must be 1 to 16.' }
 $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $admin) { Stop-With 'Run this elevated (the agent runs as SYSTEM): it registers a task for NETWORK SERVICE.' }
 function Test-RepoName([string]$Name) { $Name -match '^[A-Za-z0-9_.-]{1,100}$' -and $Name -notmatch '^\.+$' }
 
 # Logs (#2443), read-only: the last 100 lines of the agent's log (beside these scripts), and with -Repo and -Slot that slot's
-# slot.log, slot.prev.log and runner-console.log. A slot folder or file that is a link or junction is not followed.
+# slot.log, slot.prev.log and runner-console.log. A slot folder or file that is itself a link or junction is not read.
 if ($Op -eq 'Logs') {
   function Write-Tail([string]$Title, [string]$Path) {
     Write-Host "== $Title (last 100 lines) =="

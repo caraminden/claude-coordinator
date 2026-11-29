@@ -97,7 +97,7 @@ export const HOST_CHECK = {
 export const CI_RUNNERS = {
   name: 'ci_runners',
   description:
-    "List the self-hosted GitHub Actions runner services on the PCs that host CI (more than one can; `host` names one, by its machine name from list_machines or its hostname, left out every PC), through the CI runner agent on each (tools/ci-runner/README.md): which are Citadel's, and with os linux the Linux runners in WSL. add and remove are retired (Build 11, the runner pool): the pool starts a one-job runner for each CI job on a machine that lends the scheme CI, so no scheme needs runners added or taken off by hand. op logs (read-only) returns a PC's runner-pool logs in one call: the agent's own log, and with `slot` that slot's slot.log, slot.prev.log and runner-console.log, last 100 lines each. Waits up to 10 minutes; posts no note.",
+    "List the self-hosted GitHub Actions runner services on the PCs that host CI (more than one can; `host` names one, by its machine name from list_machines or its hostname, left out every PC), through the CI runner agent on each (tools/ci-runner/README.md): which are Citadel's, and with os linux the Linux runners in WSL. add and remove are retired (Build 11, the runner pool): the pool starts a one-job runner for each CI job on a machine that lends the scheme CI, so no scheme needs runners added or taken off by hand. op logs (read-only) returns a PC's runner-pool logs in one call: the agent's own log (host-wide: it names every scheme's slots on that PC), and with `slot` that slot's slot.log, slot.prev.log and runner-console.log, last 100 lines each. Waits up to 10 minutes; posts no note.",
   inputSchema: {
     type: 'object',
     properties: {

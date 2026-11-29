@@ -64,7 +64,7 @@ logs)
   for f in slot.log slot.prev.log runner-console.log; do
     echo "== $repo_name slot $n: $f (last 100 lines) =="
     # As the scheme's user, never root: a job writes here, and a link in it can only lead where that user can read.
-    runuser -u "$owner" -- tail -n 100 "$dir/$f" 2>&1 || true
+    runuser -u "$owner" -- timeout 10 tail -n 100 "$dir/$f" 2>&1 || true
   done
   exit 0
   ;;

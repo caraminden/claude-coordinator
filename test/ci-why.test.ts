@@ -34,7 +34,7 @@ test('the later run of the same job on the same commit is the duplicate; the fir
 
 test('the counts line names each kind once, in a fixed order', () => {
   const whys = whyOfRunning([job({ run: 1, name: 'a' }), job({ run: 1, name: 'b' }), job({ run: 1, name: 'c' }), job({ run: 1, name: 'd' }), job({ run: 2, name: 'a' })], 'main', closed);
-  assert.equal(whyCounts(whys), '4 after-ship checks · 1 duplicate');
+  assert.equal(whyCounts(whys), '4 after-ship · 1 duplicate');
   assert.equal(whyCounts([]), '');
 });
 

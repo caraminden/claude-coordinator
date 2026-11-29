@@ -28,7 +28,7 @@ export function freesIn(v, running, now) {
 export function whyCounts(whys) {
   /** @type {Record<string, [string, string]>} */
   const words = {
-    'after-ship': ['after-ship check', 'after-ship checks'],
+    'after-ship': ['after-ship', 'after-ship'],
     pr: ['PR check', 'PR checks'],
     duplicate: ['duplicate', 'duplicates'],
     scheduled: ['scheduled check', 'scheduled checks'],

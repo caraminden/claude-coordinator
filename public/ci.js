@@ -303,7 +303,7 @@ function runningBlock(s, now, ui) {
   const jobCell = (/** @type {CiRunningJob} */ j) => [
     ext(`https://github.com/${v.slug}/actions/runs/${j.run}`, j.name),
     ' · ',
-    j.why ? h(j.who?.href ? 'a' : 'span', { ...(j.who?.href ? { href: j.who.href } : {}), title: j.who?.label ?? '' }, j.why.text) : whoText(j),
+    j.why ? h('span', { class: 'muted', title: j.who?.label ?? '' }, j.why.text) : whoText(j),
     j.workflow ? h('span', { class: 'muted', title: `Run of ${j.workflow}` }, ` · ${j.workflow}`) : '',
     j.sha ? [' ', ext(`https://github.com/${v.slug}/commit/${j.sha}`, j.sha)] : '',
   ];

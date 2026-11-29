@@ -2051,6 +2051,17 @@ mock.boards('#takes', { boards: [
       return `#/p/${c.project.id}`;
     },
   },
+  'lend-pc': {
+    about: "a friend's lent Windows PC that reported in, for its card's Update this PC and the lend paste's steps (friends' PCs F8; stub GET api/machines/<id>/lend for the steps)",
+    seed(c) {
+      const m = c.store.createMachine(`sams-pc-${hex().slice(0, 4)}`, hex(), c.who, seedOwner(c));
+      const report = { host: 'SAMS-PC', os: 'windows', os_name: 'Windows 11 Home', wsl: { present: true, version: '2.6.1' }, in_wsl: false, threads: 16, memory_gb: 32, disk_free_gb: 412, gpu: 'NVIDIA GeForce RTX 3070', screen: true, admin: false, hyperv: null, agent: 9 };
+      c.store.updateMachine(m.id, { report: JSON.stringify(report), last_seen_at: Date.now() - 60_000 });
+      c.store.setMachineRole(m.id, 'ci', { on: true, projects: [c.project.id] });
+      c.store.setMachineRole(m.id, 'tools', { on: true, projects: [c.project.id] });
+      return `#/p/${c.project.id}/machines`;
+    },
+  },
   'pc-meter': {
     about: "each PC's meter on the Machines page (friends' PCs F6): a desk with a week of books and the replay's estimates, one day rough, and a PC that just joined with no jobs yet",
     seed(c) {

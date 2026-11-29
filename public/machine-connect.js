@@ -111,11 +111,11 @@ function watchLend(id, on, alive) {
  * @param {HTMLElement} el
  * inside: the computer a VM runs on (Build 10 H4), so its Update says to paste it in the VM, not on that computer.
  * onLend: what the lend paste says on that PC (F8), as it changes.
- * @param {{ machine?: Pick<MachineRow, 'id' | 'name'> | null, inside?: string | null, onDone?: () => void, wizard?: boolean, onState?: (state: string, got: MachineRow | null) => void, onLend?: (p: LendProgress | null) => void }} [opts]
+ * @param {{ machine?: (Pick<MachineRow, 'id' | 'name'> & { report?: MachineReport | null }) | null, inside?: string | null, onDone?: () => void, wizard?: boolean, onState?: (state: string, got: MachineRow | null) => void, onLend?: (p: LendProgress | null) => void }} [opts]
  */
 export function openConnectPanel(el, { machine = null, inside = null, onDone = () => {}, wizard = false, onState = () => {}, onLend = () => {} } = {}) {
   /** @type {{ os: string, join: MachineJoin | null, state: string, got: MachineRow | null, timer: ReturnType<typeof setInterval> | 0, failed: string, closed?: boolean, lend: LendProgress | null, watching: number | null }} */
-  const st = { os: guessJoinOs(), join: null, state: 'making', got: null, timer: 0, failed: '', lend: null, watching: null };
+  const st = { os: machine?.report?.os ?? guessJoinOs(), join: null, state: 'making', got: null, timer: 0, failed: '', lend: null, watching: null };
   /** Watch the lend paste's steps on machine `id`, once. @param {number} id */
   const watch = (id) => {
     if (st.watching === id) return;
@@ -222,7 +222,7 @@ export function openConnectPanel(el, { machine = null, inside = null, onDone = (
     h('p', { class: 'small' }, way.where),
     command ? markdownElement(`\`\`\`${way.tag}\n${command}\n\`\`\``) : h('pre', { class: 'muted' }, st.state === 'failed' ? 'No code yet.' : 'Making a code…'),
     way.note ? h('p', { class: 'small muted' }, way.note) : '',
-    st.os === 'windows' ? lendSteps(st.lend) : '',
+    lendSteps(st.lend),
     status(),
   ];
   // Where the code stands, as a toned notice (Citadel's look: a status is never a bare grey sentence).
@@ -234,9 +234,9 @@ export function openConnectPanel(el, { machine = null, inside = null, onDone = (
     if (st.state === 'failed') return notice('danger', h('span', {}, `Couldn't make a code: ${st.failed} `), again('Try again'));
     if (st.state === 'making') return '';
     if (st.state === 'expired') return notice('warn', h('span', {}, 'This code ran out before a computer used it. '), again('New code'));
-    const lent = st.os === 'windows' && st.lend?.done ? st.lend.steps.at(-1) : null;
+    const lent = st.lend?.done ? st.lend.steps.at(-1) : null;
     if (lent) return notice(lent.state === 'ok' ? 'ok' : lent.state === 'fail' ? 'danger' : 'warn', h('strong', {}, lent.text));
-    if (machine && st.os === 'windows') return notice('info', h('strong', {}, `Waiting for the paste on ${machine.name}…`));
+    if (machine && st.os === 'windows') return notice('info', h('strong', {}, st.lend ? `Running on ${machine.name}…` : `Waiting for the paste on ${machine.name}…`));
     if (st.state === 'joined') return notice('info', h('strong', {}, `It took the code${st.got ? ` as ${st.got.name}` : ''}`), ': waiting for its agent to connect…');
     return [
       notice('info', h('strong', {}, 'Waiting for the computer…')),
@@ -264,7 +264,7 @@ export function openConnectPanel(el, { machine = null, inside = null, onDone = (
       h('p', { class: 'cui-notice', 'data-tone': 'ok', role: 'status' }, h('strong', {}, `Connected: ${m.name}`), m.report ? `, ${reportLine(m.report)}` : ''),
       h('div', { class: 'row machine-connect-name' }, h('label', { class: 'small' }, 'Name ', name), save),
       wizard ? null : h('p', { class: 'small muted' }, 'Its line below shows what it found there. Switch on what it should lend from there.'),
-      st.os === 'windows' ? lendSteps(st.lend) : '',
+      lendSteps(st.lend),
     ];
   };
   make();

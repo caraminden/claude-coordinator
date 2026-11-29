@@ -208,8 +208,10 @@ export function attentionItems(f: Facts): Item[] {
       const page = { label: 'Machines', href: `#/p/${s}/machines/${m.name}` };
       const why = m.failed ? `${m.roleName} set up failed on ${m.name}` : `${m.name} can't do ${m.roleName} yet`;
       const id = `machine:${m.machine}:${m.role}:${s}`;
+      // What waits, in words: GPU jobs and builds are the only work a role is asked for (Machines.demand).
+      const work = m.role === 'gpu' ? 'GPU jobs' : m.role === 'builds' ? 'Builds' : `${m.roleName} jobs`;
       if (m.setting) {
-        items.push({ id, scheme: s, group: 'moving', what: `${m.roleName} is setting up on ${m.name}`, waitsOn: { on: 'self', who: m.name, since: f.now, chip: 'Setting up', why: `${m.roleName} is setting up on ${m.name}`, next: 'Nothing to do: it says here if it fails', page }, pages: ['machines'], action: page });
+        items.push({ id, scheme: s, group: 'moving', what: `Setting up ${m.roleName} on ${m.name}`, waitsOn: { on: 'self', who: m.name, since: f.now, chip: 'Setting up', why: `Setting up ${m.roleName} on ${m.name}`, next: 'Nothing to do: it says here if it fails', page }, pages: ['machines'], action: page });
         continue;
       }
       const setUp = m.failed ? 'Set up again' : 'Set up';
@@ -217,10 +219,10 @@ export function attentionItems(f: Facts): Item[] {
         id,
         scheme: s,
         group: m.blocks ? 'stuck' : 'quiet',
-        what: m.blocks ? `${m.roleName} jobs wait: ${why}` : why,
+        what: m.blocks ? `${work} wait: ${why}` : why,
         waitsOn: m.blocks
-          ? { ...blocked(why, f.now, `Waits on ${m.name}`, m.manages ? `Press ${setUp}` : `Its owner sets up ${m.roleName} on ${m.name}`, page, `${m.roleName} jobs`), on: 'machine', who: m.name }
-          : { on: 'rest', who: null, since: f.now, chip: 'Blocks nothing', why: `${why}, and no ${m.roleName} job waits for it`, next: 'Nothing to do until a job needs it', page },
+          ? { ...blocked(why, f.now, `Waits on ${m.name}`, m.manages ? `Press ${setUp}` : `Its owner sets up ${m.roleName} on ${m.name}`, page, work), on: 'machine', who: m.name }
+          : { on: 'rest', who: null, since: f.now, chip: 'Blocks nothing', why: `${why}, and nothing waits for it`, next: 'Nothing to do until a job needs it', page },
         pages: ['machines'],
         action: m.manages ? { label: setUp, post: `api/machines/${m.machine}/roles/${m.role}/setup`, body: { kind: 'setup' } } : page,
       });
@@ -236,7 +238,7 @@ export function attentionItems(f: Facts): Item[] {
         scheme: s,
         group: 'you',
         what: `${w.name} needs a Claude sign-in: no minion turn of yours starts there`,
-        waitsOn: { on: 'person', who: null, since: f.now, chip: 'Needs your sign-in', why: `${w.name}'s worker is signed out of Claude, so your turns run elsewhere`, next: `Sign in to Claude on ${w.name} itself`, page: { label: 'Machines', href } },
+        waitsOn: { on: 'person', who: null, since: f.now, chip: 'Needs your sign-in', why: `${w.name}'s worker is signed out of Claude, so your turns run elsewhere`, next: `Sign in to Claude on ${w.name} itself` },
         pages: ['machines'],
         action: { label: 'Sign in', href },
       });

@@ -1261,6 +1261,35 @@ mock.boards('#takes', { boards: [
       return route(c, t, e.id);
     },
   },
+  'role-blocks': {
+    about: "a seeded desktop whose GPU jobs Set up failed while a GPU job waits for it: the Machines strip's stuck item with Set up again (#2400)",
+    seed(c) {
+      const m = c.store.createMachine(`seeded-gpu-${hex().slice(0, 4)}`, hex(), c.who, seedOwner(c));
+      const now = Date.now();
+      const steps = [{ text: 'Looking for an NVIDIA GPU in WSL', state: 'fail' }];
+      const run = { id: hex(), role: 'gpu', kind: 'setup', at: now - 20 * 60e3, by: c.who, done: now - 19 * 60e3, ok: false, why: 'nvidia-smi found no GPU in WSL', admin: null, worker_install: false, steps, report: null, shot: null };
+      c.store.setMachineRole(m.id, 'gpu', { on: true, projects: [c.project.id], setup: { run } });
+      const t = minion(c, 'Transcribe the audiobook', { note: 'waits for a GPU' });
+      const kind: JobKind = { name: 'whisperx', image: 'ghcr.io/m-bain/whisperx:3.3', command: ['whisperx', '/in/chapter.wav'], reads: [], gpu: true, network: false, resumable: true, max_limit_s: 3600 };
+      c.store.addMachineJob({
+        machine_id: m.id,
+        project_id: c.project.id,
+        ticket_id: t.id,
+        contraption_id: null,
+        asked_by: `#${t.number} ${t.title}`,
+        kind_name: kind.name,
+        kind: JSON.stringify(kind),
+        kind_hash: kindHash(kind),
+        inputs: '[]',
+        limit_s: 3600,
+        run_when: 'now',
+        reason: '',
+        state: 'queued',
+        created_at: now - 15 * 60e3,
+      });
+      return `#/p/${c.project.id}/machines`;
+    },
+  },
   'gpu-jobs': {
     about: "a minion's GPU jobs on a seeded desktop in every state (needs go, queued outside hours, running, paused resumable and frozen, done, failed), and that desktop on the Machines page (#859)",
     seed(c) {

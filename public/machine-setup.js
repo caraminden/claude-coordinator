@@ -88,7 +88,7 @@ export function machineRelinkWindows(url) {
  */
 export function lendLine(url, path) {
   const u = `${url.replace(/\/$/, '')}${path}`;
-  return `& { try { $s = irm '${u}' -TimeoutSec 30 } catch { if ($_.Exception.Response) { Write-Host "Citadel answered $([int]$_.Exception.Response.StatusCode): try again in a minute." -ForegroundColor Yellow } else { Write-Host "This PC isn't on Citadel's network yet: install Tailscale from https://tailscale.com/download/windows and accept the invite you were sent, then paste this again." -ForegroundColor Yellow }; return }; iex $s }`;
+  return `& { try { $s = irm '${u}' -TimeoutSec 30 } catch { $r = $_.Exception.Response; Write-Host $(if ($r) { "Citadel answered $([int]$r.StatusCode): try again in a minute." } else { "This PC isn't on Citadel's network yet: install Tailscale from https://tailscale.com/download/windows and accept the invite you were sent, then paste this again." }) -ForegroundColor Yellow; return }; iex $s }`;
 }
 
 /** The Windows script: `name` and `token` are literal, or $name and $token that `join` sets as it runs; `say` quotes the lines it prints. * @param {string} url

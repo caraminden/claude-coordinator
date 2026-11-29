@@ -2,7 +2,7 @@
 // Citadel's own copies in tools/ are run through the same tests (#2408: they still gave up on the first "didn't answer").
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -54,8 +54,11 @@ const COPIES = [
   { where: 'tools', dir: join(REPO, 'tools') },
 ];
 
-test('Citadel keeps its own copy of at least one ci-store script in tools/ (else the tools/ runs below test nothing)', () => {
-  assert.ok(SCRIPTS.some(([script]) => existsSync(join(REPO, 'tools', script))));
+// Kit sync skips the repo holding the templates, so Citadel's own copies take a kit fix only by hand: they stay the kit's, byte for byte.
+// ci-upload.sh and ci-numbers.sh are the two Citadel's workflows run (desktop.yml, tests.yml); a deleted one would skip its runs below.
+test("Citadel's own ci-store copies in tools/ are the kit's, byte for byte", () => {
+  for (const name of ['ci-upload.sh', 'ci-numbers.sh']) assert.ok(existsSync(join(REPO, 'tools', name)), `tools/${name}`);
+  for (const [name] of SCRIPTS) if (existsSync(join(REPO, 'tools', name))) assert.equal(readFileSync(join(REPO, 'tools', name), 'utf8'), readFileSync(join(DIR, name), 'utf8'), `tools/${name} differs from the kit's`);
 });
 
 for (const { where, dir } of COPIES)
@@ -85,8 +88,9 @@ for (const { where, dir } of COPIES)
         }
       }
       const { s, seen } = store(0, ok);
-      setTimeout(() => void listen(s, port), 1500);
+      const opens = setTimeout(() => void listen(s, port), 1500);
       const r = await run(name, args, `http://127.0.0.1:${port}`, dir);
+      clearTimeout(opens);
       s.close();
       assert.equal(r.status, 0, r.stdout);
       assert.doesNotMatch(r.stdout, /::(error|warning)::/);

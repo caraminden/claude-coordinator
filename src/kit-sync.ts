@@ -27,7 +27,7 @@ export const KIT_FILES: readonly { template: string; path: string }[] = [
   { template: 'kit/skills/scheme-setup/templates/pre-push', path: '.githooks/pre-push' },
   { template: 'kit/skills/scheme-setup/templates/ponytail.md', path: '.claude/rules/ponytail.md' },
   // The CI store's scripts (#2408), for schemes that copied them (citadel:ci-store): a scheme without a copy is 'missing',
-  // so a sync never adds one. Their fixes (#1867's restart retry) only reached schemes this way.
+  // so a sync never adds one. Before this, their fixes (#1867's restart retry) never reached a scheme's copy.
   { template: 'kit/skills/ci-store/ci-upload.sh', path: 'tools/ci-upload.sh' },
   { template: 'kit/skills/ci-store/ci-download.sh', path: 'tools/ci-download.sh' },
   { template: 'kit/skills/ci-store/ci-numbers.sh', path: 'tools/ci-numbers.sh' },
@@ -51,7 +51,7 @@ export async function blobAt(dir: string, rev: string, path: string): Promise<st
   return (await tryGit(dir, ['rev-parse', '--verify', '--quiet', `${rev}:${path}`]))?.trim() || null;
 }
 
-/** The kit's four template blobs at `rev` (null for one it has none of), keyed by template path. */
+/** The kit's template blobs at `rev` (one per KIT_FILES entry) (null for one it has none of), keyed by template path. */
 export async function templateBlobs(kitDir: string, rev: string): Promise<Record<string, string | null>> {
   return Object.fromEntries(await Promise.all(KIT_FILES.map(async (f) => [f.template, await blobAt(kitDir, rev, f.template)] as const)));
 }

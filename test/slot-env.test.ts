@@ -60,14 +60,14 @@ test("launch-slot.sh: the scheme's file adds its lines to the slot's .env, a nam
   const r = await launchSh("# Delve's, by hand\r\nGODOT=/opt/godot/Godot_v4.7.2-stable_mono_linux.x86_64\r\nDOTNET_NOLOGO=0\r\n\r\nnot a line\r\n  SPACED=a=b c");
   assert.equal(r.code, 0, r.log);
   assert.equal(r.console.trim(), `config ${CONFIG.length}`, 'the runner still got its config');
-  assert.deepEqual(r.env.trimEnd().split('\n'), ['DOTNET_CLI_TELEMETRY_OPTOUT=1', 'DOTNET_NOLOGO=0', `HOME=${r.slot}/home`, 'GODOT=/opt/godot/Godot_v4.7.2-stable_mono_linux.x86_64', 'SPACED=a=b c']);
+  assert.deepEqual(r.env.trimEnd().split('\n'), ['DOTNET_CLI_TELEMETRY_OPTOUT=1', 'DOTNET_NOLOGO=0', `HOME=${r.slot}/home`, 'SCCACHE_CACHE_SIZE=4G', 'GODOT=/opt/godot/Godot_v4.7.2-stable_mono_linux.x86_64', 'SPACED=a=b c']);
   assert.match(r.log, /the slot's \.env takes .*gamedevtest\.env's lines/);
 });
 
-test("launch-slot.sh: with no scheme file the slot's .env is its own three lines, as before", async () => {
+test("launch-slot.sh: with no scheme file the slot's .env is its own four lines (sccache's 4 GB cap since friends' PCs F3)", async () => {
   const r = await launchSh(null);
   assert.equal(r.code, 0, r.log);
-  assert.deepEqual(r.env.trimEnd().split('\n'), ['DOTNET_CLI_TELEMETRY_OPTOUT=1', 'DOTNET_NOLOGO=1', `HOME=${r.slot}/home`]);
+  assert.deepEqual(r.env.trimEnd().split('\n'), ['DOTNET_CLI_TELEMETRY_OPTOUT=1', 'DOTNET_NOLOGO=1', `HOME=${r.slot}/home`, 'SCCACHE_CACHE_SIZE=4G']);
   assert.doesNotMatch(r.log, /scheme|takes/);
 });
 

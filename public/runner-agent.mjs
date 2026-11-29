@@ -493,7 +493,7 @@ export function pickDeletes({ folders, inUse, now, unusedMs, overBytes }) {
 
 export class DiskBudget {
   /** `run(op, extra)` runs a slot script op (SlotWatch.run); `slots` is the SlotWatch. */
-  constructor({ jobs, slots, os, pool = poolDir(os), now = Date.now, log = () => {}, measure = folderBytes, mtime = (p) => statSync(p).mtimeMs }) {
+  constructor({ jobs, slots, os, pool = poolDir(os), now = Date.now, log = /** @type {(line: string) => void} */ (() => {}), measure = folderBytes, mtime = (p) => statSync(p).mtimeMs }) {
     Object.assign(this, { jobs, slots, os, pool, now, log, measure, mtime });
     /** Citadel's budget: { cap_gb, other_gb, unused_days }; null until it sends one, and nothing is deleted before. */
     this.budget = null;

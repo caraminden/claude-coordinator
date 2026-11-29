@@ -88,5 +88,5 @@ it before CI, and it is in one retro only.
 [^r2355]: A Sonnet Grunt's reading of #2355 with `read_minion`, quoting its final reply and ship note, 2026-11-29.
 [^r2354]: A Sonnet Grunt's reading of #2354 with `read_minion`, quoting its words verbatim, 2026-11-29.
 [^r2353]: A Sonnet Grunt's reading of #2353 with `read_minion`, 2026-11-29.
-[^left]: `grep -l -iE 'resume .*only|Set up again' shared/project/handoffs/*.md` found no handoff for these pieces (two hits on other subjects), run 2026-11-29.
+[^left]: `grep -l -iE 'resume .*only|Set up again' shared/project/handoffs/*.md` found no handoff for these pieces before this retro wrote `handoff-machines-strip-leftovers.md` (the other two hits are on other subjects), run 2026-11-29.
 [^refresh]: `rg -n REFRESH_MS public/status.js public/ci.js`, run 2026-11-29.

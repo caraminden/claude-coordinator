@@ -1685,7 +1685,7 @@ main_red() {
 ci_runs() {
   local sha=${1:-$tip} ln=${2:-$ci_lane} rc=0
   : >"$cilog"
-  ci_skipped='' ci_nojobs='' ci_open=0
+  ci_skipped='' ci_nojobs='' ci_hard='' ci_open=0
   lane_ci "$ln" || return 0
   if [ -n "$CI_STATUS" ]; then
     timeout 120 bash -c "$CI_STATUS \"\$@\"" _ "$sha" ${LANES:+"$ln"} >"$cilog" 2>&1 9>&- 6>&- || rc=$?
@@ -1728,12 +1728,12 @@ ci_read() {
           # or a GitHub outage: ci_ask runs it once more, #2378), so it is red, never parked for the runners (KT6, #1519).
           j=$(hub gh api "repos/$slug/actions/runs/$id/jobs?per_page=100" --jq '"\(.jobs | length) \([.jobs[].steps[]? | select(.conclusion == "failure")] | length)"' 2>>"$cilog") || return 5
           read -r j failed <<<"$j"
-          if [ "$failed" -gt 0 ] 2>/dev/null; then one=1
+          if [ "$failed" -gt 0 ] 2>/dev/null; then one=1 ci_hard=1
           elif [ "$j" = 0 ]; then one=1 ci_nojobs+=" $w"; echo "$w: its run failed before any job started (a workflow file or account problem, not a lost runner)" >>"$cilog"
           else one=4; fi ;;
         # GitHub's own word for a run that failed to start (a reusable workflow it can't find, a spending limit): red.
         completed:startup_failure) one=1 ci_nojobs+=" $w"; echo "$w: its run failed to start (startup_failure: a workflow file or account problem, not a lost runner)" >>"$cilog" ;;
-        completed:timed_out) one=1 ;;
+        completed:timed_out) one=1 ci_hard=1 ;;
         completed:*) one=4 ;;
         in_progress:*) one=2 ;;
       esac
@@ -1931,7 +1931,7 @@ ci_ask() {
     1)
       cat "$cilog" >&2
       # Failed before any job started: a workflow file GitHub can't run fails so every time, a GitHub outage once (#2378).
-      if [ -n "$ci_nojobs" ] && [ -z "$nojobs_again" ] && nojobs_again=1; then
+      if [ -n "$ci_nojobs" ] && [ -z "$ci_hard$nojobs_again" ] && nojobs_again=1; then # a real red beside it decides
         say "CI's run of${ci_nojobs} on ${tip:0:12} failed before any job started, which a GitHub outage does too: one fresh run, keeping its place in line, and a workflow file GitHub can't run fails the same way again"
         ci_push && queue_phase "waiting for CI on ${tip:0:12} again since $(date +%H:%M)"
         return 0

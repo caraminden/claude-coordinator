@@ -596,6 +596,23 @@ test('CI gate: a run that failed before any job started, then passes on its fres
   }
 });
 
+// #2378: beside a workflow red in a step, one that started no job decides nothing: red at once, with no fresh run.
+test('CI gate: a run with no jobs beside a real red is red with no fresh run', async () => {
+  const c = ciSetup(1, { builtin: true });
+  try {
+    writeFileSync(join(c.ci, 'failed-steps.2'), '0 0\n'); // failed-steps.<run id>: that run's jobs
+    writeFileSync(join(c.ci, 'failed-steps.3'), '1 1\n');
+    writeFileSync(join(c.ci, 'runs.tsv'), '.github/workflows/ci.yml\t2\tcompleted\tfailure\thttps://ci.test/2\n.github/workflows/slow.yml\t3\tcompleted\tfailure\thttps://ci.test/3\n');
+    const a = c.land(1);
+    assert.equal(await a.exit, 1, a.stderr());
+    assert.equal(c.sent(a).length, 1, a.stderr());
+    assert.match(a.stderr(), /CI is red on/);
+    assert.doesNotMatch(a.stderr(), /one fresh run/);
+  } finally {
+    c.stop();
+  }
+});
+
 // A workflow whose jobs were skipped (an `if:` that came out false) concludes success with nothing run (ultra review B3).
 test("CI gate: the built-in reader doesn't take a successful run with a skipped job for green", async () => {
   const c = ciSetup(1, { builtin: true });

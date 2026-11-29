@@ -16,6 +16,7 @@ import { APP_NAME } from './appname.ts';
 import { CompactWatch } from './compactions.ts';
 import type { Claim } from './claims.ts';
 import { Approvals, lines, type Go } from './approvals.ts';
+import { machineNamesFor } from './turn-tools.ts';
 import type { TurnGithub } from './github-link.ts';
 import type { Ship } from './branch.ts';
 import type { Wait } from './waits.ts';
@@ -1344,6 +1345,8 @@ export class Runner {
       default_effort: turnSettings({ ...ticket, effort: null }, project ?? { default_effort: '' }).effort,
       // What the composer's Plugins picker offers (#361): the scheme's optional plugin folders, for a minion.
       optional_plugin_dirs: ticket.kind === 'coordinator' ? [] : lines(project?.optional_plugin_dirs),
+      // What its Machines picker offers (#2351): every machine, the scheme's server tools and the Windows pool; the minion's prompt says which are lent.
+      offered_machines: ticket.kind === 'coordinator' ? [] : machineNamesFor(this.store.listMachines(), ticket.project_id),
     };
   }
 

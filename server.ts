@@ -2581,11 +2581,11 @@ const runnerPool = new RunnerPool({
   ...(PREVIEW || BOOT_CHECK
     ? {}
     : {
-        start: async (ask: { scheme: number; machine: number; os: 'windows' | 'linux'; slot: number; labels: string[]; job: number }) => {
+        start: async (ask: { scheme: number; machine: number; os: 'windows' | 'linux'; slot: number; labels: string[]; job: number; again: number }) => {
           const project = store.getProject(ask.scheme);
           const machine = store.getMachine(ask.machine);
           if (!project || !machine) throw new Error('its scheme or machine is gone');
-          return runnerSlots.start(project, machine, { os: ask.os, slot: ask.slot, labels: ask.labels, job: ask.job });
+          return runnerSlots.start(project, machine, { os: ask.os, slot: ask.slot, labels: ask.labels, job: ask.job, again: ask.again });
         },
       }),
   ...(PREVIEW || BOOT_CHECK ? {} : { fallback: poolFallback }),

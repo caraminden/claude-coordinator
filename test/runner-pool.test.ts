@@ -200,6 +200,7 @@ import { Store } from '../src/db.ts';
 import { CiLoad } from '../src/ci-load.ts';
 import { readFileSync } from 'node:fs';
 import { BusyWatch, busyShare, offWords } from '../src/owner-busy.ts';
+import { POOL_NAME, poolName } from '../src/runner-slots.ts';
 
 /** A fake GitHub that answers 304 to a path asked again with the ETag it gave, and counts the calls GitHub would count. */
 function github(pages: Record<string, unknown>) {
@@ -458,6 +459,7 @@ function poolWorld(o: { pooled?: Set<number>; standing?: Set<string>; limit?: nu
   let now = o.at ?? NOW;
   const logs: string[] = [];
   const starts: { repo: string; slot: number; labels: string[]; job: number; machine: number; os: string }[] = [];
+  const names: string[] = [];
   const answers: ((r: { ok: boolean; output: string } | Error) => void)[] = [];
   const store = o.store ?? books();
   const desk: PoolPc = { id: 1, name: 'cara-desktop', priority: null, os: ['windows', 'linux'], session: true, schemes: [TOC, PEEK], limit: o.limit ?? 8, off: null, hosts: ['DESK'] };
@@ -472,6 +474,7 @@ function poolWorld(o: { pooled?: Set<number>; standing?: Set<string>; limit?: nu
     standing: (r) => (o.standing?.has(r) ? ['on cara-desktop'] : []),
     start: (ask) => {
       starts.push({ repo: ask.repo, slot: ask.slot, labels: ask.labels, job: ask.job, machine: ask.machine, os: ask.os });
+      names.push(poolName(ask.machine, ask.os, ask.slot, ask.job, ask.again));
       return new Promise((resolve, reject) => answers.push((r) => (r instanceof Error ? reject(r) : resolve({ name: '', ...r }))));
     },
   });
@@ -480,7 +483,7 @@ function poolWorld(o: { pooled?: Set<number>; standing?: Set<string>; limit?: nu
     const runs = new Set(jobs.map((x) => `${x.repo}#${x.run}`));
     return { jobs, runs, known: new Set(runs), repos: new Set([toc, peek]) };
   };
-  return { toc, peek, pool, starts, answers, logs, j, sight, tick: (ms: number) => (now += ms), now: () => now, desk, store };
+  return { toc, peek, pool, starts, names, answers, logs, j, sight, tick: (ms: number) => (now += ms), now: () => now, desk, store };
 }
 
 test("a pool scheme's placed job gets a one-job runner in the lowest free slot, with its exact labels, booked so the next look starts no second (Build 11 P3)", async () => {
@@ -838,6 +841,29 @@ test("a pool scheme's desktop jobs start in the signed-in session, one at a time
   w.tick(POOL.pollMs);
   w.pool.pass(w.sight([desk(22), w.j(w.peek, 23, { status: 'in_progress', runner: 'pool-m1-w2-j23' })]));
   assert.deepEqual(w.starts.at(-1), { repo: w.peek, slot: 1, labels: ['self-hosted', 'peek-auras-desktop'], job: 22, machine: 1, os: 'windows' });
+});
+
+test("a job's second runner gets a name of its own: the first one's cleanup takes its name off GitHub, which would stop the second mid-job (#2305)", () => {
+  // 2026-11-28 23:14 PST: pool-m12-w1-j141233986962, started for Peek's "windows", took "capture" (any job its labels fit).
+  // The one started for "windows" next had the same name, and the first one's cleanup took it off GitHub as it took the job.
+  const w = poolWorld({ pooled: new Set([PEEK]), limit: 16 });
+  const desk = (id: number, o: Partial<SeenJob> = {}) => w.j(w.peek, id, { labels: ['self-hosted', 'peek-auras-desktop'], ...o });
+  w.pool.pass(w.sight([desk(41), desk(42)]));
+  assert.deepEqual(w.names, ['pool-m1-w1-j41'], 'the first start keeps the plain name');
+  w.answers[0]({ ok: true, output: '' });
+  // Its runner took job 42 instead, ran it and ended; job 41 is still queued.
+  w.pool.onSlot({ runner: 'pool-m1-w1-j41', event: 'took' });
+  w.pool.onSlot({ runner: 'pool-m1-w1-j41', event: 'ended' });
+  w.tick(POOL.pollMs);
+  w.pool.pass(w.sight([desk(41)]));
+  assert.deepEqual(
+    w.starts.map((s) => s.job),
+    [41, 41],
+  );
+  assert.equal(w.names.length, 2);
+  assert.notEqual(w.names[1], w.names[0], "a second runner for job 41 never reuses the first one's name");
+  assert.match(w.names[1]!, POOL_NAME, 'still a pool name every agent takes');
+  assert.ok(w.names[1]!.startsWith('pool-m1-w1-j41'), 'it still says its machine, slot and job');
 });
 
 test("a pool scheme's run is held while one of its jobs waits in the pool for a machine that can take it, so heavy-ci keeps waiting (P6)", () => {

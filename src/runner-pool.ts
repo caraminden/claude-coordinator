@@ -490,7 +490,7 @@ export interface PoolDeps {
    */
   standing?(repo: string, scheme: number): string[];
   /** Start one one-job runner (src/runner-slots.ts RunnerSlots.start); rejects, or answers ok false, when it didn't start. Left out, the pool only watches. */
-  start?(ask: { repo: string; scheme: number; machine: number; os: Os; slot: number; labels: string[]; job: number }): Promise<{ name: string; ok: boolean; output: string }>;
+  start?(ask: { repo: string; scheme: number; machine: number; os: Os; slot: number; labels: string[]; job: number; again: number }): Promise<{ name: string; ok: boolean; output: string }>;
   /** P5: each look's pool jobs, whether any machine could take each, and the repos whose jobs were read (src/runner-fallback.ts); left out, none falls back. */
   fallback?: { look(jobs: FallbackLook[], read: ReadonlySet<string>): void };
 }
@@ -524,6 +524,9 @@ export class RunnerPool {
   private started = new Map<string, Started>();
   /** A job whose runner didn't start: not tried again before `until`, and `why` says what went wrong. */
   private failed = new Map<string, { until: number; why: string }>();
+  /** Runners started so far per job (`repo#job`), so a later one for the same job gets a name of its own (poolName's `again`).
+   * shortcut: kept in memory, so a restart can name one again as before; the cleanup that would stop it runs a few minutes, so only a start in those minutes after a restart could. */
+  private tries = new Map<string, number>();
   /** Each machine's starts refused in a row, and the last refusal's words; one start that works clears it. */
   private refused = new Map<number, { n: number; why: string }>();
   /** Each scheme's queued jobs' needs at the last look, for able(). */
@@ -740,6 +743,7 @@ export class RunnerPool {
     const nameOf = (id: number | null) => (id === null ? null : (machines.find((m) => m.id === id)?.name ?? `machine ${id}`));
     const labelsOf = (repo: string, id: number) => sight.jobs.find((j) => j.repo === repo && j.id === id)?.labels ?? [];
     for (const [k, f] of [...this.failed]) if (f.until <= now || !listed.has(k)) this.failed.delete(k);
+    for (const k of [...this.tries.keys()]) if (!listed.has(k)) this.tries.delete(k);
     const said = new Map<string, number>();
     for (const p of placed) {
       const key = `${p.job.repo}#${p.job.id}`;
@@ -838,11 +842,13 @@ export class RunnerPool {
     }
     const slot = freeSlot(busy);
     if (slot === null) return 'every slot of its scheme is busy';
-    const name = poolName(machine, os, slot, job.id);
+    const key = `${job.repo}#${job.id}`;
+    const again = this.tries.get(key) ?? 0;
+    this.tries.set(key, again + 1);
+    const name = poolName(machine, os, slot, job.id, again);
     const rec: Started = { name, repo: job.repo, machine, job: job.id, labels, at: now, scheme: job.scheme, os, slot, size: job.needs.size, jobName: job.name, took: false, ran: false, session: job.needs.session };
     this.started.set(name, rec);
     this.lastStart.set(job.scheme, now);
-    const key = `${job.repo}#${job.id}`;
     const fail = (why: string, refusal = true) => {
       this.started.delete(name);
       // An agent that couldn't be reached is offline's business, not a refusal to start. Nor is one busy with another job
@@ -852,7 +858,7 @@ export class RunnerPool {
       this.d.log(`Runner pool: couldn't start ${name} for ${job.repo} "${job.name}" (job ${job.id}): ${why}`);
     };
     this.d.log(`Runner pool: starting ${name} for ${job.repo} "${job.name}" (job ${job.id}${job.ship ? ', a ship' : ''})`);
-    this.d.start!({ repo: job.repo, scheme: job.scheme, machine, os, slot, labels, job: job.id }).then(
+    this.d.start!({ repo: job.repo, scheme: job.scheme, machine, os, slot, labels, job: job.id, again }).then(
       (r) => {
         if (r.ok) this.refused.delete(machine);
         else fail(r.output.trim().split('\n').at(-1) || 'the agent refused');

@@ -25,9 +25,12 @@ const START_MS = 90_000;
 const CLEAN_TRIES = 3;
 const CLEAN_AGAIN_MS = 60_000;
 
-/** A one-job runner's name: the machine, the OS and slot, then the job (or a random tag). Citadel removes only names of this shape, for their own machine. */
-export function poolName(machineId: number, os: RunnerOs, slot: number, job?: number): string {
-  return `${slotPrefix(machineId, os, slot)}${job ? `j${job}` : randomBytes(3).toString('hex')}`;
+/** A one-job runner's name: the machine, the OS and slot, then the job (or a random tag); `again`, a later start for the same
+ * job, adds `r<n>`: a runner takes any job its labels fit, so the one started first may have run another, and its cleanup
+ * takes its name off GitHub, which would stop a second runner of that name mid-job (#2305). Citadel removes only names of
+ * this shape, for their own machine. */
+export function poolName(machineId: number, os: RunnerOs, slot: number, job?: number, again = 0): string {
+  return `${slotPrefix(machineId, os, slot)}${job ? `j${job}${again ? `r${again}` : ''}` : randomBytes(3).toString('hex')}`;
 }
 export const slotPrefix = (machineId: number, os: RunnerOs, slot: number) => `pool-m${machineId}-${os === 'linux' ? 'l' : 'w'}${slot}-`;
 /** A one-job runner's name as poolName makes it (the agent checks the same shape). */
@@ -126,7 +129,7 @@ export class RunnerSlots {
    * runs-on labels) and a name for `job` when the pool knows it. Throws an HttpError when the machine doesn't run CI for
    * the scheme or GitHub won't mint; otherwise the agent's answer.
    */
-  async start(project: Project, machine: Machine, ask: { os: RunnerOs; slot: number; labels: string[]; job?: number }): Promise<{ name: string; ok: boolean; output: string }> {
+  async start(project: Project, machine: Machine, ask: { os: RunnerOs; slot: number; labels: string[]; job?: number; again?: number }): Promise<{ name: string; ok: boolean; output: string }> {
     const { os, slot, labels, job } = ask;
     if (!Number.isInteger(slot) || slot < 1 || slot > MAX_SLOTS) throw new HttpError(400, `slot must be 1 to ${MAX_SLOTS}`);
     if (!Array.isArray(labels) || !labels.length || labels.length > 10 || !labels.every((l) => typeof l === 'string' && /^[\w.-]{1,100}$/.test(l))) throw new HttpError(400, 'labels must be 1 to 10 runner labels');
@@ -137,7 +140,9 @@ export class RunnerSlots {
     if (session && os !== 'windows') throw new HttpError(400, "a desktop job's runner needs a Windows session");
     // Only a test-box VM's session: on a person's own PC it would draw on the screen they are using (Cara, 2026-11-28).
     if (session && !isVm(machine)) throw new HttpError(409, `a desktop job runs only in a test-box VM's session, never on ${machine.name}'s own screen`);
-    const name = poolName(machine.id, os, slot, job);
+    const again = ask.again ?? 0;
+    if (!Number.isSafeInteger(again) || again < 0 || again > 999) throw new HttpError(400, 'again must be a whole number from 0 to 999');
+    const name = poolName(machine.id, os, slot, job, again);
     // shortcut: a start that waits here keeps the pool's `at` from when it was placed, so a line of starts on one agent
     // longer than POOL.forgetMs (3 min, about a dozen) could have the pool forget one and start its job again; it stops idle.
     const key = `${machine.id}:${os}`;

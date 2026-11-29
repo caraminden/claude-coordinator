@@ -104,8 +104,9 @@ function Get-StandingEnv([string]$RepoName, [string]$Root) {
 
 # Each slot's own sccache server port (#2305): a job's processes end with the job, sccache's server too, so slots on one
 # port lost each other's compiles mid-build. A slot number is unique per scheme on a machine (the pool's begin), so scheme
-# and slot make it unique there: from 20000, apart from the standing runners' 4226 on and under Windows' ephemeral 49152.
-function Get-SlotPort([long]$SchemeId, [int]$SlotNo) { 20000 + (($SchemeId * 16 + $SlotNo - 1) % 20000) }
+# and slot make it unique there: from 20000, apart from the standing runners' 4226 on.
+# shortcut: under Windows' ephemeral ports (49152) only for scheme ids below 1808; hand ports out per machine past that.
+function Get-SlotPort([long]$SchemeId, [int]$SlotNo) { 20000 + $SchemeId * 16 + $SlotNo - 1 }
 
 # The scheme's file, made once when it has none and its standing runners set something of their own: the pool's root is
 # SYSTEM's and Administrators', so a job can't change it, and NETWORK SERVICE (and a desktop slot's person) may read it.

@@ -125,6 +125,24 @@ test("runner-slot.ps1's Get-SlotPort: every scheme and slot on a machine gets it
   }
 });
 
+test("runner-slot.ps1's Start hands the launcher its slot's port: Start's own task-arguments line carries -SccachePort (#2305)", { skip: noPwsh }, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'slot-env-'));
+  try {
+    // Start's own $taskArgs line, evaluated with one start's values (the rest of Start needs Windows' task scheduler).
+    const body = [
+      "$a = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$taskArgs' }, $true))",
+      "$launcher = 'C:\\pool\\launch-slot.ps1'; $dir = 'C:\\pool\\peek-auras\\slot-2'; $Once = 'abc'; $CitadelUrl = 'http://perigee:8574'; $Scheme = '3'; $Slot = 2",
+      '$line = & ([scriptblock]::Create($a[0].Right.Extent.Text))',
+      '@{ n = $a.Count; line = $line } | ConvertTo-Json -Compress',
+    ].join('\n');
+    const { last } = pwsh('runner-slot.ps1', body, dir);
+    assert.equal(last.n, 1, 'one $taskArgs line in Start');
+    assert.ok(last.line.endsWith('-Slot "C:\\pool\\peek-auras\\slot-2" -Once abc -CitadelUrl http://perigee:8574 -SccachePort 20049'), last.line);
+  } finally {
+    rmSync(dir, { recursive: true, force: true }); // timing-ok: own temp dir
+  }
+});
+
 test("runner-slot.ps1 makes the scheme's file once, from its own standing runners' .env less every runner's lines, and never writes over it", { skip: noPwsh }, () => {
   const dir = mkdtempSync(join(tmpdir(), 'slot-env-'));
   try {

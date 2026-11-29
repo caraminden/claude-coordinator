@@ -15,7 +15,7 @@ import { progressWhy } from './threadstate.js';
 import { mountTips } from './ui/tip.js';
 import { dragReorder, inOrder, moved } from './reorder.js';
 import { loadingLine } from './ui/state.js';
-import { waitsChip, waitsNext, waitsWhy, yoursToGive } from './waits-on.js';
+import { waitsChip, waitsNext, yoursToGive } from './waits-on.js';
 import { showFirst, toneChip } from './look.js';
 import { QUICK_TIP, quickBlock, quickTag, quickTip } from './release-quick.js';
 import { settingsRow } from './settings.js';
@@ -406,11 +406,6 @@ function lastLive(scope) {
 
 /** True once the first read is in, for a dot that would otherwise say "all clear" before it knows. */
 export const releasesLoaded = () => loaded;
-
-/** The scheme that ships Citadel's own server (its target is citadel-server), whose row carries the server's Status; null before the read. */
-export const serverScheme = () => [...schemes].find(([, s]) => s.targets.some((tv) => tv.target.id === CITADEL_TARGET_ID))?.[0] ?? null;
-
-/** A scheme's target names, for its line in the page's list when it has no CI. */
 
 /** The server's own deploy: the post-deploy watch is this server's, so only Citadel's card shows it. */
 const CITADEL_TARGET_ID = 'citadel-server';

@@ -15,7 +15,7 @@ import { hostLoadBlock } from './ci-host.js';
 import { attentionStrip, emptyCard, hueRow, meter, showFirst, statTiles, stripCount, toneChip } from './look.js';
 import { settingsRow } from './settings.js';
 import { measuredWords } from './machine-card.js';
-import { pcCard, pcWord, runsOnWord, trouble, troubleLine } from './ci-desktop.js';
+import { pcCard, runsOnWord, trouble, troubleLine } from './ci-desktop.js';
 import { readHealth, testHealth } from './ci-health.js';
 import { numbersTab, readNumbers } from './ci-numbers.js';
 import { codeTab, readCode } from './code-map.js';
@@ -916,15 +916,6 @@ function overview(s, pcs, now, ui) {
 }
 
 // ---------- the Releases page (#1423) ----------
-
-/**
- * Which problems hold up deploys (the Releases button's dot) and which are CI's own (the CI button's), Cara 2026-11-21: "the
- * releases status indicator would show if there is an issue with test failures or other things stopping deployments, CI
- * indicates issues with runners being down or overworked". A red on the branch and a still ship line hold up deploys; stuck,
- * hung or unstarted jobs and a ship gate fallen back to perigee are CI's, as is any kind not named here (docs/adr/0023).
- */
-/** @param {CiProblem} x */
-export const holdsDeploys = (x) => x.key.startsWith('red:') || x.key === 'land:slow';
 
 /** @type {[string, string][]} */
 const TABS = [

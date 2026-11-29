@@ -3,7 +3,7 @@
 // tiles, each with its last 8 days. It reads /api/status (src/status-page.ts) every 30 s and changes
 // nothing. Every tile keeps its size whatever its numbers say, so a re-read moves nothing. The Status chip beside
 // CI's opens that tab, its dot the worst verdict it shows.
-import { ago, api, h, keepView, view, poller, pacificStamp, pacificIso, pacificClockBare, pacificClock, svg } from './base.js';
+import { ago, api, h, keepView, poller, pacificStamp, pacificIso, pacificClockBare, pacificClock, svg } from './base.js';
 import { toast } from './ui/status.js';
 import { emptyCard, hueRow, schemeTag, showFirst, toneChip } from './look.js';
 import { optimistic } from './ui/optimistic.js';

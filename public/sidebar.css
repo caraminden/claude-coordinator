@@ -210,7 +210,7 @@
 .thread-row .wait-chip a.wait-chip-link { color: inherit; text-decoration: none; cursor: pointer; }
 .thread-row .wait-chip a.wait-chip-link:hover, .thread-row .wait-chip a.wait-chip-link:focus-visible { text-decoration: underline; }
 .thread-row .wait-chip.empty { visibility: hidden; }
-.thread-row .wait-chip.gone, .wait-line.gone { opacity: 0.5; }
+.wait-line.gone { opacity: 0.5; }
 /* The waits popover (#1512): a headline per wait that wraps, the waiter's first sentence under it, and a click opens the summary in place. */
 .wait-lines { display: grid; gap: 0.15rem; margin: -0.2rem -0.35rem; }
 .wait-lines .wait-line { margin: 0; border-radius: 8px; transition: background-color 0.15s; }

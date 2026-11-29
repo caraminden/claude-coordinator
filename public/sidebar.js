@@ -770,7 +770,7 @@ const waitTips = { tips: null };
 function waitChip(t, coord) {
   const rows = /** @type {WaitRow[]} */ (coord ? [] : (t.outbox_waits ?? []));
   const live = rows.filter((w) => w.state !== 'dropped' && w.state !== 'failed');
-  const shown = live[0] ?? rows[0];
+  const shown = live[0]; // a cancelled, dropped or failed wait draws no chip (Cara, 2026-11-29); the popover of a minion with a live wait still lists them
   if (!shown) drawnWaits.delete(t.id);
   if (!shown) return h('span', { class: 'wait-chip empty', 'aria-hidden': 'true' });
   // Redraw an open popover only when its waits changed: a redraw for nothing (the list's 30 s tick, another minion's
@@ -782,7 +782,7 @@ function waitChip(t, coord) {
   const more = live.length > 1 ? ` +${live.length - 1}` : '';
   return h(
     'span',
-    { class: `wait-chip${live.length ? '' : ' gone'}`, 'data-wait-id': t.id, 'data-tip-wait': t.id, tabindex: 0, title: '', 'aria-label': `Waits: ${rows.map((w) => w.headline ?? w.what).join('; ')}` },
+    { class: 'wait-chip', 'data-wait-id': t.id, 'data-tip-wait': t.id, tabindex: 0, title: '', 'aria-label': `Waits: ${rows.map((w) => w.headline ?? w.what).join('; ')}` },
     // The minion it names opens from the chip itself (Cara, 2026-11-22: "this should link to the minion it is waiting on"); the click stays off the row and the popover.
     shown.link ? h('a', { class: 'wait-chip-link', href: `#/p/${shown.link.project}/t/${shown.link.number}`, title: `Waits on #${shown.link.number}`, 'aria-label': `Waits on #${shown.link.number}`, onclick: (/** @type {Event} */ e) => e.stopPropagation() }, shown.chip) : shown.chip,
     more,

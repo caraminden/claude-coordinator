@@ -359,6 +359,56 @@ test('Citadel sends a self-updating machine agent its manifest on connect and af
   }
 });
 
+test("an agent that can't update itself doesn't take a self-updating agent's row: it is told to wait, and the row keeps no Update", () => {
+  const store = new Store(':memory:');
+  const streams: (EventEmitter & { written: string[]; ended: boolean })[] = [];
+  const stream = () => {
+    const res = Object.assign(new EventEmitter(), {
+      written: [] as string[],
+      ended: false,
+      writeHead() {},
+      write(w: string) {
+        this.written.push(w);
+        return true;
+      },
+      end() {
+        this.ended = true;
+      },
+    });
+    streams.push(res);
+    return res;
+  };
+  try {
+    const relay = new MachineRelay(store, () => {});
+    relay.agentFiles = () => manifest('a');
+    const user = store.createUser({ name: 'Cara', login: 'cara', admin: true }).id;
+    const desk = store.createMachine('desk', 'x', 'Cara', user);
+    const live = stream();
+    relay.connectAgent(desk, live as never, { host: 'DESK', command: 'what is ticked on the Machines page', managed: true, selfUpdate: true });
+    relay.setInfo(desk, { v: 2, found: [], report: { os: 'windows', agent: AGENT_VERSION } });
+    // A stray older copy on the same PC with the same token (#2372: a second task, unsupervised, holding agent 5).
+    const stray = stream();
+    relay.connectAgent(desk, stray as never, { host: 'DESK', command: 'what is ticked on the Machines page', managed: true });
+    const said = (s: { written: string[] }) => s.written.filter((w) => w.startsWith('data: ')).map((w) => JSON.parse(w.slice(6)));
+    assert.ok(!said(live).some((m) => m.replaced), 'the self-updating agent keeps its row');
+    assert.deepEqual(said(stray), [{ replaced: true, by: 'DESK' }], 'the stray is told another agent has it, so it waits, with no hello to report after');
+    assert.ok(stray.ended, "the stray's stream is closed");
+    const row = relay.list().find((m) => m.id === desk.id)!;
+    assert.deepEqual([row.update, row.agent_self_update], [false, true], 'the row stays on the self-updating agent: no Update');
+
+    // A newer connection still wins otherwise: a self-updating agent takes the row from one that dropped off unseen.
+    const again = stream();
+    relay.connectAgent(desk, again as never, { host: 'DESK', command: 'what is ticked on the Machines page', managed: true, selfUpdate: true });
+    assert.ok(
+      said(live).some((m) => m.replaced),
+      'a self-updating newcomer replaces as before',
+    );
+    assert.ok(said(again).some((m) => m.hello));
+  } finally {
+    for (const r of streams) r.emit('close');
+  }
+});
+
 test('end to end: a supervised machine agent takes a new machine-agent.mjs from Citadel, starts again on it and says it is current', async () => {
   const root = mkdtempSync(join(tmpdir(), 'machine-update-e2e-'));
   const installed = join(root, 'agent');

@@ -435,6 +435,8 @@ export type RunnerAgent = {
 export class MachineRelay {
   /** Each machine's agent (public/machine-agent.mjs). */
   private agents = new Map<number, Agent>();
+  /** When each machine's stray agent was last logged as kept off (#2372): once an hour, not at every retry. */
+  private strayLogged = new Map<number, number>();
   /**
    * Each machine's CI runner agents, beside its agent on the same row and token (Build 7 M2b: one row per PC), by
    * `<machine id>:<os>`: a Windows one and a Linux one in WSL can both be on one PC.
@@ -730,6 +732,18 @@ export class MachineRelay {
     // A newer connection wins: the old one is a laptop that dropped off without the server noticing.
     // Told so, the old one waits a while before it tries again: two agents with one token would otherwise drop each other at once, forever.
     const old = this.agents.get(machine.id);
+    // Except that one which can't update itself never takes a self-updating agent's row (#2372): a stray old copy with this
+    // token would swap in every 10 minutes and show Update. Told the same, it waits, and with no hello it reports nothing.
+    if (old?.selfUpdate && info.selfUpdate !== true) {
+      if (Date.now() - (this.strayLogged.get(machine.id) ?? 0) > 3600_000) {
+        this.strayLogged.set(machine.id, Date.now());
+        console.log(`Machines: ${machine.name}: an agent on ${info.host || 'an unnamed PC'} that can't update itself tried to take the row from its self-updating agent on ${old.host}; kept off. Remove that second install there.`);
+      }
+      res.writeHead(200, SSE_HEADERS);
+      res.write(`data: ${JSON.stringify({ replaced: true, by: old.host })}\n\n`);
+      res.end();
+      return;
+    }
     if (old) {
       old.res.write(`data: ${JSON.stringify({ replaced: true, by: info.host })}\n\n`);
       this.dropAgent(machine.id, old);

@@ -150,6 +150,9 @@ test("a job's needs come from its labels", () => {
   assert.deepEqual(needsOf(['self-hosted', 'citadel-ci-linux', 'citadel-ci-linux-side'], 'Citadel'), { os: 'linux', session: false, size: 4 });
   assert.deepEqual(needsOf(['self-hosted', 'citadel-ci-linux-check'], 'Citadel'), { os: 'linux', session: false, size: 4 });
   assert.deepEqual(needsOf(['self-hosted', 'Peek-Auras-Desktop'], 'Peek Auras'), { os: 'windows', session: true, size: 4 });
+  // #2360: Delve's perf and screenshot jobs draw a window, so they go to a VM's session too; another scheme's perf label doesn't.
+  assert.deepEqual(needsOf(['self-hosted', 'delve-perf'], 'Delve'), { os: 'windows', session: true, size: 4 });
+  assert.deepEqual(needsOf(['self-hosted', 'delve-perf'], 'Peek Auras'), { os: null, session: false, size: 4 });
   assert.deepEqual(needsOf(['self-hosted', 'citadel-ci-linux', 'citadel-ci-linux-long', 'citadel-heavy-suite'], 'Citadel'), { os: 'linux', session: false, size: 6 });
   assert.deepEqual(needsOf(['self-hosted', 'citadel-ci-linux', 'citadel-heavy-desktop'], 'Citadel'), { os: 'linux', session: false, size: 8 });
   assert.deepEqual(needsOf(['self-hosted', 'mandate-ci-linux', 'citadel-heavy-what'], 'Mandate'), { os: 'linux', session: false, size: POOL.sizes.heavyUnknown });

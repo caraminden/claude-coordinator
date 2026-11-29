@@ -615,7 +615,8 @@ left as they are.
 - **Start.** Citadel mints the runner's config with the scheme owner's GitHub login. It does so only for a machine whose
   CI role is on and lent to that scheme (`lendsCi`, `src/ci-runner.ts`). It holds the config under a one-time id for
   2 minutes (`src/runner-slots.ts`) and sends the agent `{op: 'start', scheme, slot, once, name}`, `name` being the
-  runner's pool name. A job whose labels end in `-desktop` (it opens windows or reads the screen) gets `session: true`
+  runner's pool name. A job labelled `<scheme-slug>-desktop` or `<scheme-slug>-perf` (it opens windows or reads the screen; `-perf` is Delve's
+  perf and screenshot jobs, #2360) gets `session: true`
   too, Windows only (P6, #2305): `runner-slot.ps1 -Session` registers that slot's task for the person signed in at
   the console (Interactive, on their own desktop, under `conhost --headless`), grants them read on the pool and modify
   on the slot, and refuses when nobody is signed in. The pool starts one desktop job of a scheme at a time per machine,

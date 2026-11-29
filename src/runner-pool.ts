@@ -123,7 +123,7 @@ export type Os = 'windows' | 'linux';
 export interface Needs {
   /** null: its labels name no Windows or Linux runner, so no machine is known to run it. */
   os: Os | null;
-  /** A `<slug>-desktop` job runs inside the owner's logon session. */
+  /** A `<slug>-desktop` or `<slug>-perf` job runs inside a signed-in logon session (a test-box VM's). */
   session: boolean;
   size: number;
 }
@@ -134,8 +134,10 @@ export function needsOf(labels: readonly string[], schemeName: string): Needs {
   const kind = heavyKind(ls);
   const size = kind ? (POOL.sizes.heavy[kind.kind] ?? POOL.sizes.heavyUnknown) : POOL.sizes.ci;
   const ci = runnerLabel(schemeName);
-  const desktop = ci ? `${ci.replace(/-ci$/, '')}-desktop` : null;
-  const session = !!desktop && ls.includes(desktop);
+  const slug = ci ? ci.replace(/-ci$/, '') : null;
+  // A perf job draws the game in a window too (Delve's `delve-perf`, #2360: Cara, 2026-11-28, "if [it draws on my screen]
+  // then we should suck it up and run on the VM"), so it runs in a test-box VM's session as a desktop job does.
+  const session = !!slug && (ls.includes(`${slug}-desktop`) || ls.includes(`${slug}-perf`));
   let os: Os | null = session ? 'windows' : null;
   for (const l of ls) if (!os && l !== kind?.label) os = osOfLabel(schemeName, l);
   os ??= ls.includes('windows') ? 'windows' : ls.includes('linux') ? 'linux' : null;

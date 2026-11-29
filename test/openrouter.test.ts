@@ -320,7 +320,12 @@ test('through the server: a person connects on their account page and their mini
 
   const srv = await bootServer({ root: boot, env: { OPENROUTER_BASE_URL: `http://127.0.0.1:${orPort}/api/v1` } });
   const mcp = (media: boolean, method: string, params: object = {}) =>
-    mcpOnce({ COORDINATOR_API: srv.base, COORDINATOR_TOKEN: agentToken(data, minion.id), COORDINATOR_PROJECT: String(scheme.id), COORDINATOR_TICKET: String(minion.id), COORDINATOR_ROLE: 'thread', COORDINATOR_MEDIA: media ? '1' : '', COORDINATOR_CODEX_IMAGES: '', COORDINATOR_MEMORY: '' }, method, params, tmp.track);
+    mcpOnce(
+      { COORDINATOR_API: srv.base, COORDINATOR_TOKEN: agentToken(data, minion.id), COORDINATOR_PROJECT: String(scheme.id), COORDINATOR_TICKET: String(minion.id), COORDINATOR_ROLE: 'thread', COORDINATOR_MEDIA: media ? '1' : '', COORDINATOR_MEDIA_TOOLS: '1', COORDINATOR_CODEX_IMAGES: '', COORDINATOR_MEMORY: '' },
+      method,
+      params,
+      tmp.track,
+    );
   try {
     assert.equal((await srv.call('/api/me/openrouter')).data.connected, false);
     assert.equal((await srv.call('/api/me/openrouter', { key: 'sk-or-v1-wrong', cap: 5 })).status, 400);
@@ -335,7 +340,7 @@ test('through the server: a person connects on their account page and their mini
       (await names(true)).filter((n: string) => /^(generate_image|edit_image|generate_audio|generate_speech)$/.test(n)),
       ['generate_image', 'edit_image', 'generate_audio', 'generate_speech'],
     );
-    // Listed whatever the turn's person has, so one scheme's minions share a tool list (#878); the call refuses instead.
+    // On a minion that asked for them (#2351), listed whatever the turn's person has (#878); the call refuses instead.
     assert.deepEqual(await names(false), await names(true));
     const unlinked = await mcp(false, 'tools/call', { name: 'generate_image', arguments: { prompt: 'a cat', out: 'art/cat.png' } });
     assert.ok(unlinked.isError);

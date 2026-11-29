@@ -285,15 +285,40 @@ export const machineQueries = {
   },
 
   /**
-   * A person joined or made a scheme, or one was made that they see (an admin): each PC of theirs with CI on serves it too, as a role switched on goes to every scheme
-   * they are in (Josh, "Every scheme you're in"; #2064: so a scheme made later gets runners with no one asking). A scheme
-   * they untick later stays unticked: this runs only as they join.
+   * A person joined or made a scheme, or one was made that they see (an admin): each role of their PCs lent to every scheme
+   * (caps.every_scheme, #2387; Cara, 2026-11-29: "things should scale more when more are connected") serves it too. A
+   * hand-picked list is never widened: unticking a scheme makes the list fixed (setMachineRole).
    */
-  lendCiToJoined(this: Store, projectId: number, userId: number) {
+  lendToJoined(this: Store, projectId: number, userId: number) {
     for (const m of this.listMachines()) {
       if (m.owner_id !== userId) continue;
-      const ci = this.machineRoles(m.id).find((r) => r.role === 'ci');
-      if (ci?.on && !ci.projects.includes(projectId)) this.writeMachineRoles(m.id, (roles) => roles.map((r) => (r.role === 'ci' ? { ...r, projects: [...r.projects, projectId] } : r)));
+      const roles = this.machineRoles(m.id);
+      if (roles.some((r) => r.caps.every_scheme && !r.projects.includes(projectId))) this.writeMachineRoles(m.id, (rs) => rs.map((r) => (r.caps.every_scheme && !r.projects.includes(projectId) ? { ...r, projects: [...r.projects, projectId] } : r)));
+    }
+  },
+
+  /**
+   * Once, at the boot that brings in caps.every_scheme (#2387): before it, a PC's CI role, when on, was added to every
+   * scheme its owner joined or made (#2064), and no other role was. A CI role on and lent to every scheme its owner sees
+   * keeps following new ones (marked every_scheme); a CI list missing one, and every other role's list, stays a fixed
+   * list as its owner left it: nothing is widened. Says what it did, for the deploy's notes.
+   */
+  everySchemeLends(this: Store) {
+    if ((this.getSetting<number>('schema_version') ?? 0) >= 133) return;
+    const sees = (uid: number) => {
+      const u = this.getUser(uid);
+      return u
+        ? this.listProjects()
+            .filter((p) => this.canSee({ uid, admin: !!u.admin }, p.id))
+            .map((p) => p.id)
+        : null;
+    };
+    for (const m of this.listMachines()) {
+      const ci = this.machineRoles(m.id).find((r) => r.role === 'ci')!;
+      const all = m.owner_id === null ? null : sees(m.owner_id);
+      if (!ci.on || ci.caps.every_scheme || !all?.length || !all.every((id) => ci.projects.includes(id))) continue;
+      this.writeMachineRoles(m.id, (roles) => roles.map((r) => (r.role === 'ci' ? { ...r, caps: { ...r.caps, every_scheme: true } } : r)));
+      console.log(`Machine lends (#2387): ${m.name}'s CI role is lent to every scheme its owner sees, so it is marked to follow new ones, as it did.`);
     }
   },
 
@@ -332,7 +357,17 @@ export const machineQueries = {
     const was = new Set(this.machineProjects(machineId));
     const want = new Set(projectIds);
     const added = [...want].filter((id) => !was.has(id));
-    this.writeMachineRoles(machineId, (roles) => roles.map((r) => ({ ...r, projects: [...new Set([...r.projects.filter((id) => want.has(id) || !was.has(id)), ...(r.on ? added : [])])] })), true);
+    this.writeMachineRoles(
+      machineId,
+      (roles) =>
+        roles.map((r) => {
+          const projects = r.projects.filter((id) => want.has(id) || !was.has(id));
+          // A scheme taken off makes an every-scheme role a fixed list (#2387).
+          const { every_scheme: _, ...fixed } = r.caps;
+          return { ...r, caps: projects.length < r.projects.length ? fixed : r.caps, projects: [...new Set([...projects, ...(r.on ? added : [])])] };
+        }),
+      true,
+    );
   },
 
   /**
@@ -352,7 +387,12 @@ export const machineQueries = {
             if (v === null && k !== 'ticks') delete (caps as Record<string, unknown>)[k];
             else (caps as Record<string, unknown>)[k] = v;
           }
-          const projects = change.projects ?? (on && !r.on && !r.projects.length ? (change.everyScheme ?? []) : r.projects);
+          const fresh = change.projects === undefined && on && !r.on && !r.projects.length;
+          const projects = change.projects ?? (fresh ? (change.everyScheme ?? []) : r.projects);
+          // Every scheme its owner sees, ticked or switched on with none: it follows new ones. Anything less is a fixed list.
+          const every = change.projects !== undefined ? !!change.everyScheme?.length && change.everyScheme.every((id) => projects.includes(id)) : fresh ? !!change.everyScheme : !!caps.every_scheme;
+          if (every) caps.every_scheme = true;
+          else delete caps.every_scheme;
           return { ...r, on, caps, projects: [...new Set(projects)], ...(change.setup !== undefined ? { setup: change.setup } : {}) };
         }),
       change.projects !== undefined,

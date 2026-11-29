@@ -1,0 +1,112 @@
+// A machine role lent to every scheme stays lent to every scheme (#2387; Cara, 2026-11-29: "things should scale more when
+// more are connected"): it is saved as "every scheme", a scheme made or joined later is added to it, and unticking one
+// makes it a fixed list, which never widens by itself.
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, test } from 'node:test';
+import { Store } from '../src/db.ts';
+import type { Role } from '../src/machine-roles.ts';
+
+const root = mkdtempSync(join(tmpdir(), 'every-scheme-lends-'));
+after(() => rmSync(root, { recursive: true, force: true })); // timing-ok: own temp dir
+
+let n = 0;
+function world() {
+  const store = new Store(join(root, `${++n}.db`));
+  const cara = store.createUser({ name: 'Cara', login: 'cara', admin: true });
+  const josh = store.createUser({ name: 'Josh', login: 'josh' });
+  // Scheme 2 is Citadel's (GLOBAL_OWNER), whose members see every scheme; Delve and Peek are others (every-scheme skill, section 3).
+  store.createProject('Mandate', null, cara.id);
+  store.createProject('Citadel', null, cara.id);
+  const delve = store.createProject('Delve', null, josh.id);
+  const peek = store.createProject('Peek', null, josh.id);
+  const role = (m: number, r: Role) => store.machineRoles(m).find((x) => x.role === r)!;
+  const sees = (uid: number) =>
+    store
+      .listProjects()
+      .filter((p) => store.canSee({ uid, admin: !!store.getUser(uid)?.admin }, p.id))
+      .map((p) => p.id);
+  return { store, cara, josh, delve, peek, role, sees };
+}
+
+test('switching a role on with nothing ticked saves it as every scheme, not a fixed list', () => {
+  const w = world();
+  const m = w.store.createMachine('josh-desktop', 'h', 'Josh', w.josh.id);
+  w.store.setMachineRole(m.id, 'builds', { on: true, everyScheme: w.sees(w.josh.id) });
+  assert.equal(w.role(m.id, 'builds').caps.every_scheme, true);
+  assert.deepEqual(w.role(m.id, 'builds').projects, [w.delve.id, w.peek.id]);
+});
+
+test('a scheme made later, or one its owner joins, is added to every role lent to every scheme, whatever the role', () => {
+  const w = world();
+  const m = w.store.createMachine('josh-desktop', 'h', 'Josh', w.josh.id);
+  for (const r of ['turns', 'builds', 'ci'] as const) w.store.setMachineRole(m.id, r, { on: true, everyScheme: w.sees(w.josh.id) });
+  const own = w.store.createProject('Josh Own', null, w.josh.id);
+  const later = w.store.createProject('Later', null, w.cara.id);
+  assert.ok(!w.role(m.id, 'turns').projects.includes(later.id), "a scheme Josh isn't in isn't his to lend to");
+  w.store.addMember(later.id, w.josh.id);
+  for (const r of ['turns', 'builds', 'ci'] as const) assert.deepEqual(w.role(m.id, r).projects, [w.delve.id, w.peek.id, own.id, later.id], r);
+  // An admin sees every scheme, so their every-scheme role gets one someone else makes too.
+  const desk = w.store.createMachine('cara-desktop', 'h', 'Cara', w.cara.id);
+  w.store.setMachineRole(desk.id, 'turns', { on: true, everyScheme: w.sees(w.cara.id) });
+  const another = w.store.createProject('Another', null, w.josh.id);
+  assert.ok(w.role(desk.id, 'turns').projects.includes(another.id));
+});
+
+test('unticking one scheme makes the list fixed: a later scheme is not added to it', () => {
+  const w = world();
+  const m = w.store.createMachine('josh-desktop', 'h', 'Josh', w.josh.id);
+  w.store.setMachineRole(m.id, 'ci', { on: true, everyScheme: w.sees(w.josh.id) });
+  w.store.setMachineRole(m.id, 'ci', { projects: [w.delve.id], everyScheme: w.sees(w.josh.id) });
+  assert.equal(w.role(m.id, 'ci').caps.every_scheme, undefined);
+  w.store.createProject('Josh Own', null, w.josh.id);
+  assert.deepEqual(w.role(m.id, 'ci').projects, [w.delve.id], 'a hand-picked CI list is never widened');
+  // Ticking every scheme it can see again makes it every scheme again.
+  w.store.setMachineRole(m.id, 'ci', { projects: w.sees(w.josh.id), everyScheme: w.sees(w.josh.id) });
+  assert.equal(w.role(m.id, 'ci').caps.every_scheme, true);
+  // The one list (an old lend card) dropping a scheme fixes it too.
+  w.store.setMachineProjects(m.id, [w.delve.id]);
+  assert.equal(w.role(m.id, 'ci').caps.every_scheme, undefined);
+});
+
+test('lends saved before #2387: a CI role covering every scheme its owner sees follows new ones; any other list stays as it was', () => {
+  const path = join(root, 'old.db');
+  const first = new Store(path);
+  const cara = first.createUser({ name: 'Cara', login: 'cara', admin: true });
+  const mike = first.createUser({ name: 'Mike', login: 'mike' });
+  first.createProject('Mandate', null, cara.id);
+  first.createProject('Citadel', null, cara.id);
+  const a = first.createProject('A', null, mike.id);
+  const b = first.createProject('B', null, cara.id);
+  const full = first.createMachine('caras-laptop', 'h', 'Cara', cara.id);
+  const part = first.createMachine('cara-desktop', 'h', 'Cara', cara.id);
+  const mikes = first.createMachine('dragonbox', 'h', 'Mike', mike.id);
+  const fixed = (m: number, role: Role, projects: number[]) => first.setMachineRole(m, role, { on: true, projects });
+  const all = first.listProjects().map((p) => p.id);
+  fixed(full.id, 'ci', all);
+  fixed(full.id, 'screen', all);
+  fixed(part.id, 'ci', [a.id]);
+  fixed(mikes.id, 'screen', [a.id]);
+  // As an older release left them: no mark, and the schema version from before.
+  first.db.prepare('UPDATE machine_roles SET caps = ?').run('{}');
+  first.setSetting('schema_version', 132);
+  first.db.close();
+  const s = new Store(path);
+  const caps = (m: number, role: Role) => s.machineRoles(m).find((r) => r.role === role)!.caps;
+  assert.equal(caps(full.id, 'ci').every_scheme, true, "today's CI joins new schemes: one lent to all of them keeps doing so");
+  assert.equal(caps(full.id, 'screen').every_scheme, undefined, 'other roles never followed: left as their owner left them');
+  assert.equal(caps(part.id, 'ci').every_scheme, undefined, 'a CI list missing a scheme stays fixed');
+  assert.equal(caps(mikes.id, 'screen').every_scheme, undefined);
+  const c = s.createProject('C', null, mike.id);
+  assert.ok(
+    s
+      .machineRoles(full.id)
+      .find((r) => r.role === 'ci')!
+      .projects.includes(c.id),
+  );
+  assert.deepEqual(s.machineRoles(part.id).find((r) => r.role === 'ci')!.projects, [a.id], 'never widened');
+  assert.deepEqual(s.machineRoles(mikes.id).find((r) => r.role === 'screen')!.projects, [a.id]);
+  s.db.close();
+});

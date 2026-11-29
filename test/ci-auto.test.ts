@@ -294,23 +294,25 @@ test('a scheme whose move to the pool is on trial keeps its parked old runners i
   assert.deepEqual(w.started, ['remove Delve linux cara-desktop']);
 });
 
-test("a scheme someone joins or makes later is lent their PCs' CI; one they unticked stays unticked", () => {
+test("a scheme someone joins or makes later is lent their PCs' CI lent to every scheme; a hand-picked list stays as it is", () => {
   const w = world();
+  const every = (m: { id: number }) => w.store.writeMachineRoles(m.id, (roles) => roles.map((r) => (r.role === 'ci' ? { ...r, caps: { ...r.caps, every_scheme: true } } : r)));
   const m = w.pc('josh-desktop', w.josh.id, [w.delve.id]);
+  every(m);
+  const picked = w.pc('josh-laptop2', w.josh.id, [w.delve.id]);
   const off = w.store.createMachine('josh-laptop', 'h', 'Josh', w.josh.id);
   const later = w.store.createProject('Later', null, w.cara.id);
   w.store.addMember(later.id, w.josh.id);
   const own = w.store.createProject('Josh Own', null, w.josh.id);
   const ci = (id: number) => w.store.machineRoles(id).find((r) => r.role === 'ci')!;
   assert.deepEqual(ci(m.id).projects, [w.delve.id, later.id, own.id]);
+  assert.deepEqual(ci(picked.id).projects, [w.delve.id], 'a hand-picked list is never widened (#2387)');
   // An admin sees every scheme, so their CI PC, lent to all they saw when it connected, gets a scheme someone else makes too.
   const admins = w.pc('cara-desktop', w.cara.id, [w.delve.id, later.id, own.id]);
+  every(admins);
   const another = w.store.createProject('Another', null, w.josh.id);
   assert.deepEqual(ci(admins.id).projects, [w.delve.id, later.id, own.id, another.id]);
   assert.deepEqual(ci(off.id).projects, [], 'a PC with CI off is left alone');
-  w.store.writeMachineRoles(m.id, (roles) => roles.map((r) => (r.role === 'ci' ? { ...r, projects: [w.delve.id] } : r)));
-  w.store.addMember(later.id, w.josh.id);
-  assert.deepEqual(ci(m.id).projects, [w.delve.id], 'joining again (already in) adds nothing back');
 });
 
 test('the no-machine card names the PCs members could ask, by whose they are, and what picking does', async () => {

@@ -270,13 +270,13 @@ test('PATCH roles: owner and admins only; on with no list is every scheme its ow
   const builds = await patchRoles(app, as(josh), m, { role: 'builds', on: true, caps: { threads: 6 } });
   assert.deepEqual(
     builds.roles.find((r) => r.role === 'builds'),
-    { role: 'builds', on: true, caps: { threads: 6 }, setup: null, projects: [mine.id, shared.id], name: 'Builds' },
+    { role: 'builds', on: true, caps: { threads: 6, every_scheme: true }, setup: null, projects: [mine.id, shared.id], name: 'Builds' },
   );
   s.db.close();
   const again = new Store(join(dir, 'patch.db'));
   assert.deepEqual(
     again.machineRoles(m.id).find((r) => r.role === 'builds'),
-    { role: 'builds', on: true, caps: { threads: 6 }, setup: null, projects: [mine.id, shared.id] },
+    { role: 'builds', on: true, caps: { threads: 6, every_scheme: true }, setup: null, projects: [mine.id, shared.id] },
   );
   again.db.close();
 });

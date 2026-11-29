@@ -374,6 +374,7 @@ export const SCHEMA_HISTORY = [
   [130, 'pool_jobs: every CI job the runner pool has seen (Build 11 P1, #2268)'],
   [131, "pool_jobs.cores: what each job's runner measured, for its kind's learned size (#2333)"],
   [132, 'tickets.machines, tickets.media: the machines and media tools a minion names (#2351)'],
+  [133, 'machine_roles caps.every_scheme: a CI role lent to every scheme its owner sees is marked to follow new ones (#2387)'],
 ] as const;
 export const SCHEMA_VERSION = SCHEMA_HISTORY.at(-1)![0];
 
@@ -474,6 +475,7 @@ export class Store {
     this.machineRoleTables();
     this.machineOwners();
     this.runnerHostRows();
+    this.everySchemeLends();
     this.noteSchemaVersion();
   }
 
@@ -655,7 +657,16 @@ export class Store {
     try {
       for (const m of stale) {
         // The old columns don't hold a role lent to everyone (Build 10 H1, caps.everyone): it stays as it was.
-        const roles = this.writeMachineRoles(m.id, (was) => rolesFromLegacy(m, list(m.id)).map((r) => (was.find((w) => w.role === r.role)?.caps.everyone ? { ...r, caps: { ...r.caps, everyone: true as const } } : r)));
+        // Nor one lent to every scheme (#2387, caps.every_scheme): kept as well.
+        const roles = this.writeMachineRoles(m.id, (was) =>
+          rolesFromLegacy(m, list(m.id)).map((r) => {
+            const before = was.find((w) => w.role === r.role);
+            const everyone = before?.caps.everyone;
+            // Not if the older release took a scheme off it: that made it a fixed list.
+            const every_scheme = before?.caps.every_scheme && before.projects.every((id) => r.projects.includes(id)) ? before.caps.every_scheme : undefined;
+            return { ...r, caps: { ...r.caps, ...(everyone ? { everyone } : {}), ...(every_scheme ? { every_scheme } : {}) } };
+          }),
+        );
         const on = roles.filter((r) => r.on).map((r) => `${ROLE_NAMES[r.role]} (${r.projects.join(', ') || 'no scheme'})`);
         console.log(`Machine roles (M1): ${m.name}${has.has(m.id) ? ', changed by an older release,' : ''} now lends ${on.join('; ') || 'nothing'}.`);
       }

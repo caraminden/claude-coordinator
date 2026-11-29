@@ -739,7 +739,7 @@ export class CiHealth {
       const who = (r: { minion?: number | null; branch?: string; event?: string }) => (r.minion ? { href: `#/p/${p.id}/t/${r.minion}`, label: `#${r.minion} ${this.store.getTicketByNumber(p.id, r.minion)?.title ?? ''}`.trim() } : { label: runKind(r, view.branch) });
       const quiet = new Set(lines(p.ci_quiet)),
         watch = new Set(lines(p.ci_watch ?? ''));
-      const { running, whySummary } = runningWhy(view, who, this.store, p.id);
+      const { running } = runningWhy(view, who, this.store, p.id);
       const shown = {
         ...view,
         runners:
@@ -752,7 +752,6 @@ export class CiHealth {
         waiting: view.waiting.map((j) => ({ ...j, who: who(j) })),
         // A runner-pool runner (#2330) says which machine it is on.
         running,
-        whySummary,
         pending: (view.pending ?? []).map((r) => ({ ...r, who: who({ minion: r.minion, branch: r.branch, event: r.event }) })),
         workflows: view.workflows.map((w) => ({ ...w, quiet: quiet.has(w.file) && !watch.has(w.file), verdict: w.verdict && { ...w.verdict, who: who(w.verdict) } })),
         runs: view.runs.map((r) => ({ ...r, who: who(r) })),

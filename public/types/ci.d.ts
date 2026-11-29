@@ -405,8 +405,6 @@ export interface CiViewData {
   runners: CiRunner[] | null;
   waiting: CiWaitingJob[];
   running?: CiRunningJob[];
-  /** The counts of why the jobs run (#2340): "4 after-ship checks · 1 duplicate". */
-  whySummary?: string;
   queues?: CiQueue[];
   pending?: CiPendingRun[];
   workflows: CiWorkflow[];

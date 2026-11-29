@@ -22,3 +22,8 @@ test('no finished run to go by: it still frees by itself, with no minutes', () =
   const w = freesIn({ runs: [] } as never, [{ workflow: 'tests', since: '2026-11-28T12:26:00Z' }] as never, Date.now());
   assert.equal(w.chip, 'Frees by itself');
 });
+
+test('a job already past its usual time leaves the minutes off, not an eternal "~1m"', () => {
+  const w = freesIn({ runs: [{ name: 'tests', secs: 60, conclusion: 'success' }] } as never, [{ workflow: 'tests', since: '2026-11-28T12:00:00Z' }] as never, Date.parse('2026-11-28T12:30:00Z'));
+  assert.equal(w.chip, 'Frees by itself');
+});

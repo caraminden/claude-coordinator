@@ -21,7 +21,7 @@ import { codeTab, readCode } from './code-map.js';
 import { flowTab, readFlow } from './work-flow.js';
 import { shortSpan } from './releasemath.js';
 import { waitsChip } from './waits-on.js';
-import { freesIn } from './ci-why.js';
+import { freesIn, whyCounts } from './ci-why.js';
 import { LAST_SCHEME } from './sidebar.js';
 import { scopedPageHash } from './page-scope.js';
 import { usage } from './core.js';
@@ -351,7 +351,8 @@ function runningBlock(s, now, ui) {
   const nothingWaits = !queues.length && !(v.pending ?? []).length;
   const head = queues.length ? queues.map(queueWords).join(' · ') : 'nothing waits';
   // Nothing waits for a runner (#2340): the section says so, and that the busy ones free by themselves, about when.
-  const frees = nothingWaits && running.length ? freesIn(v, running, now) : null;
+  const whySummary = whyCounts(running.flatMap((j) => (j.why ? [j.why] : [])));
+  const frees = nothingWaits && running.some((j) => names.has(j.runner) || j.machine) ? freesIn(v, running, now) : null;
   // The Runners tab's notes (#1019: runners moved onto Overview), for a repo whose runners can't be listed or that has none.
   const note = v.runners === null ? "CI health can't list this repo's runners: it needs a repo admin's linked GitHub." : !own.length ? "No self-hosted runners; jobs run on GitHub's." : v.runs.some(githubShip) ? "Ships don't run here unless GitHub can't take them (see Fallbacks)." : '';
   const busy = count('busy') + theirs.length + poolJobs.length,
@@ -359,7 +360,7 @@ function runningBlock(s, now, ui) {
     asleep = count('asleep');
   const [tone, word] = off ? ['warn', `${off} offline`] : busy ? ['info', `${busy} busy`] : asleep ? ['ok', `${asleep} asleep`] : ['ok', 'Idle'];
   const [row] = settingsRow(
-    { key: `ci-running-${s.id}`, icon: 'box', hue: busy ? 'running' : 'done', title: 'Runners and what they run', summary: [toneChip(tone, word), v.whySummary || '', v.whySummary ? ' · ' : '', head] },
+    { key: `ci-running-${s.id}`, icon: 'box', hue: busy ? 'running' : 'done', title: 'Runners and what they run', summary: [toneChip(tone, word), whySummary, whySummary ? ' · ' : '', head] },
     frees ? h('p', { class: 'look-prose' }, 'Nothing waits for a runner: ', waitsChip(frees, { since: false })) : null,
     statTiles([String(busy), 'busy', 'running'], [String(count('idle')), 'idle', 'done'], asleep && [String(asleep), 'asleep', 'muted'], off && [String(off), 'offline', 'danger']),
     showFirst({ key: `ci-running-${s.id}`, items, n: 6, noun: 'runners' }),

@@ -2,7 +2,8 @@
 // and a runner asleep on Citadel's plan carries its on-purpose wait.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { whyCounts, whyOfRunning } from '../src/ci-why.ts';
+import { whyCounts } from '../public/ci-why.js';
+import { sleepers, whyOfRunning } from '../src/ci-why.ts';
 import { asleepWait } from '../src/waits-on.ts';
 
 const job = (o: object) => ({ name: 'test', run: 1, workflow: 'tests', sha: 'a1', branch: 'main', event: 'push', minion: 1000, ...o });
@@ -43,4 +44,17 @@ test('a runner asleep on the plan is a grey, on-purpose wait that wakes with a j
   assert.equal(w.chip, 'On purpose');
   assert.match(w.why, /GitHub calls it offline/);
   assert.match(w.next, /wakes when a job comes/);
+});
+
+test('sleepers marks the offline runners a PC keeps asleep with the wait, and leaves the rest alone', () => {
+  const runners = [
+    { name: 'PC', status: 'online', offlineSince: null },
+    { name: 'PC-2', status: 'offline', offlineSince: 500 },
+    { name: 'PC-3', status: 'offline', offlineSince: 400 },
+  ];
+  const out = sleepers(runners, [{ host: 'PC', os: 'windows', n: 1 }], 9);
+  assert.equal((out[0] as { asleep?: true }).asleep, undefined);
+  assert.equal((out[1] as { asleep?: true }).asleep, true);
+  assert.equal((out[1] as { waitsOn?: { since: number } }).waitsOn?.since, 500);
+  assert.equal((out[2] as { asleep?: true }).asleep, undefined, 'offline for real: no sleep, no wait');
 });

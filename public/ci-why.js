@@ -11,11 +11,31 @@
 export function freesIn(v, running, now) {
   const left = running.flatMap((j) => {
     const secs = v.runs
-      .filter((r) => r.name === j.workflow && typeof r.secs === 'number' && r.secs > 0)
+      .filter((r) => r.name === j.workflow && r.conclusion === 'success' && typeof r.secs === 'number' && r.secs > 0)
       .map((r) => /** @type {number} */ (r.secs))
       .sort((a, b) => a - b);
-    return secs.length ? [Math.max(60_000, secs[Math.floor(secs.length / 2)] * 1000 - (now - Date.parse(j.since)))] : [];
+    const rest = secs.length ? secs[Math.floor(secs.length / 2)] * 1000 - (now - Date.parse(j.since)) : 0;
+    return rest > 0 ? [rest] : [];
   });
   const m = left.length ? Math.max(...left) : 0;
   return { on: 'self', who: null, since: now, chip: m ? `Frees by itself · ~${Math.max(1, Math.round(m / 60_000))}m` : 'Frees by itself', why: 'Nothing waits for a runner: the busy ones free as their jobs end', next: 'Nothing to do' };
+}
+
+/**
+ * The section's counts: "4 after-ship checks · 1 duplicate". */
+export function whyCounts(whys) {
+  /** @type {Record<string, [string, string]>} */
+  const words = {
+    'after-ship': ['after-ship check', 'after-ship checks'],
+    pr: ['PR check', 'PR checks'],
+    duplicate: ['duplicate', 'duplicates'],
+    scheduled: ['scheduled check', 'scheduled checks'],
+    'by-hand': ['run by hand', 'runs by hand'],
+    branch: ['branch check', 'branch checks'],
+  };
+  return Object.keys(words)
+    .map((k) => /** @type {const} */ ([k, whys.filter((w) => w.kind === k).length]))
+    .filter(([, n]) => n)
+    .map(([k, n]) => `${n} ${words[k][n === 1 ? 0 : 1]}`)
+    .join(' · ');
 }

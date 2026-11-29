@@ -54,31 +54,13 @@ export function whyOfRunning(jobs: readonly WhyJob[], main: string, state: Minio
   });
 }
 
-/** The section's counts: "4 after-ship checks · 1 duplicate". */
-export function whyCounts(whys: readonly { kind: WhyKind }[]): string {
-  const words: Record<WhyKind, [string, string]> = {
-    'after-ship': ['after-ship check', 'after-ship checks'],
-    pr: ['PR check', 'PR checks'],
-    duplicate: ['duplicate', 'duplicates'],
-    scheduled: ['scheduled check', 'scheduled checks'],
-    'by-hand': ['run by hand', 'runs by hand'],
-    branch: ['branch check', 'branch checks'],
-  };
-  return (Object.keys(words) as WhyKind[])
-    .map((k) => [k, whys.filter((w) => w.kind === k).length] as const)
-    .filter(([, n]) => n)
-    .map(([k, n]) => `${n} ${words[k][n === 1 ? 0 : 1]}`)
-    .join(' · ');
-}
-
 /**
- * A view's running jobs with who they are for, the machine of a runner-pool one and why they run, and the counts line for
- * the section's summary: "4 after-ship checks · 1 duplicate".
+ * A view's running jobs with who they are for, the machine of a runner-pool one and why they run,
  */
 export function runningWhy<W>(view: Pick<CiView, 'branch' | 'running'>, who: (j: NonNullable<CiView['running']>[number]) => W, store: Parameters<typeof minionState>[0] & { getMachine(id: number): { name: string } | undefined }, projectId: number) {
   const jobs = (view.running ?? []).map((j) => ({ ...j, who: who(j), machine: poolMachineName(j.runner, (m) => store.getMachine(m)?.name) }));
   const whys = whyOfRunning(jobs, view.branch, minionState(store, projectId));
-  return { running: jobs.map((j, i) => ({ ...j, why: whys[i] })), whySummary: whyCounts(whys) };
+  return { running: jobs.map((j, i) => ({ ...j, why: whys[i] })) };
 }
 
 /** The runners with the asleep ones marked (#2239: a PC's agent keeps them asleep on Citadel's plan), each with its on-purpose wait (#2340) since it went offline. */

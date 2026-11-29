@@ -248,3 +248,12 @@ test('the interview asks about CI and the plan records it, and setup checks the 
   assert.match(skill, /Toolchain check/);
   assert.match(skill, /clang/);
 });
+
+test("list_machines shows a Windows runner agent's MSVC probe (#2405)", async () => {
+  const { machineText } = await import('../src/mcp-text.ts');
+  const base = { name: 'pc', project_names: [], owner_name: 'Cara', workspaces: [], found: [], servers: [], problems: [], notes: '', online: false, managed: false, runners: false, minions_get_it: true, status: 'idle', reason: '', when: null, host: '', sessions: 0 } as never;
+  const row = (msvc: boolean | null) => machineText({ ...(base as object), runner_agents: [{ os: 'windows', msvc }] } as never);
+  assert.match(row(true), /MSVC found/);
+  assert.match(row(false), /no MSVC/);
+  assert.match(row(null), /MSVC not reported/);
+});

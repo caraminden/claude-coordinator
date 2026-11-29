@@ -344,6 +344,8 @@ export interface MachineInfo {
   page?: string;
   /** The computer it is a VM on (Build 10 H4), or null. */
   vm_on?: string | null;
+  /** Its connected CI runner agents; a Windows one says whether it found MSVC (#2390), null when it didn't say. */
+  runner_agents?: { os: string; msvc?: boolean | null }[];
 }
 /** A machine as list_machines shows it (#307), its status first as the Machines tab says it (#437). */
 export function machineText(m: MachineInfo): string {
@@ -366,6 +368,7 @@ export function machineText(m: MachineInfo): string {
         ]),
     `  ${lent}; ${m.minions_get_it ? "this scheme's minions get it" : "this scheme's minions don't get it"}`,
     m.checked?.results.length ? [`  last check ${ago(m.checked.at)}:`, ...checkLines(m.checked.results).map((l) => `  ${l}`)].join('\n') : m.online && !m.runners ? '  tools: not checked yet (Citadel checks it shortly after it connects; check_machine checks now)' : '',
+    ...(m.runner_agents ?? []).filter((r) => r.os === 'windows').map((r) => `  CI runner (Windows): ${r.msvc === true ? 'MSVC found' : r.msvc === false ? 'no MSVC' : 'MSVC not reported'}`),
     m.problems.length ? `  agent reports problems: ${m.problems.join('; ')}` : '',
     m.notes ? `  notes: ${m.notes.replace(/\n+/g, ' ')}` : '',
     // #1638: a change goes through propose_machine_lend, and its page entry is a link.

@@ -12,7 +12,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { hostsCi, type Listed, type RunnerOs, type RunnerTokens } from './ci-runner.ts';
 import type { Machine, Project, Store } from './db.ts';
 import { HttpError } from './http.ts';
-import type { MachineRelay } from './machines.ts';
+import { isVm, type MachineRelay } from './machines.ts';
 import { needsOf } from './runner-pool.ts';
 import { thrown } from './thrown.ts';
 
@@ -126,10 +126,12 @@ export class RunnerSlots {
     if (!Number.isInteger(slot) || slot < 1 || slot > MAX_SLOTS) throw new HttpError(400, `slot must be 1 to ${MAX_SLOTS}`);
     if (!Array.isArray(labels) || !labels.length || labels.length > 10 || !labels.every((l) => typeof l === 'string' && /^[\w.-]{1,100}$/.test(l))) throw new HttpError(400, 'labels must be 1 to 10 runner labels');
     if (job !== undefined && (!Number.isSafeInteger(job) || job < 1)) throw new HttpError(400, 'job must be a GitHub job id');
-    // A desktop job opens windows and reads the screen: its runner runs in the signed-in person's session (P6, #2305;
+    // A desktop job opens windows and reads the screen: its runner runs in the signed-in session (P6, #2305;
     // runner-slot.ps1 -Session), which only Windows has. The pool's own reading, so `citadel-heavy-desktop` (a size) isn't one.
     const session = needsOf(labels, project.name).session;
     if (session && os !== 'windows') throw new HttpError(400, "a desktop job's runner needs a Windows session");
+    // Only a test-box VM's session: on a person's own PC it would draw on the screen they are using (Cara, 2026-11-28).
+    if (session && !isVm(machine)) throw new HttpError(409, `a desktop job runs only in a test-box VM's session, never on ${machine.name}'s own screen`);
     const name = poolName(machine.id, os, slot, job);
     const config = await this.tokens.jit(machine, project, name, labels);
     const once = this.once.put(config);

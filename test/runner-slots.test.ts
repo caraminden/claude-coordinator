@@ -188,9 +188,11 @@ test('a start mints for the slot, sends the agent only the one-time id, and the 
   }
 });
 
-test("a desktop job's start asks the Windows agent for the signed-in session, and a plain one never does (P6)", async () => {
+test("a desktop job's start asks a test-box VM's Windows agent for its signed-in session, and a plain one never does (P6)", async () => {
   const w = slots();
-  await w.rs.start(w.project, w.machine, { os: 'windows', slot: 1, labels: ['self-hosted', 'Peek-Auras-desktop'], job: 7 });
+  const vm = w.store.createMachine('test-vm', 'x', 'Cara', Number(w.machine.owner_id));
+  assert.ok(w.store.linkMachineVm(vm.id, w.machine.id));
+  await w.rs.start(w.project, w.store.getMachine(vm.id)!, { os: 'windows', slot: 1, labels: ['self-hosted', 'Peek-Auras-desktop'], job: 7 });
   await w.rs.start(w.project, w.machine, { os: 'windows', slot: 2, labels: ['self-hosted', 'peek-auras-ci'], job: 8 });
   // Citadel's heavy desktop build is a size on a Linux runner, not a session (its desktop.yml).
   await w.rs.start(w.project, w.machine, { os: 'linux', slot: 1, labels: ['self-hosted', 'citadel-ci-linux', 'citadel-heavy-desktop'], job: 9 });
@@ -202,6 +204,13 @@ test("a desktop job's start asks the Windows agent for the signed-in session, an
       [1, undefined],
     ],
   );
+});
+
+test("a desktop job never starts in a person's own session: on a PC that isn't a test-box VM it is refused before GitHub mints (#2305)", async () => {
+  const w = slots();
+  await assert.rejects(w.rs.start(w.project, w.machine, { os: 'windows', slot: 1, labels: ['self-hosted', 'peek-auras-desktop'], job: 7 }), { status: 409, message: /test-box VM/ });
+  assert.deepEqual(w.listed, [], 'GitHub minted nothing');
+  assert.deepEqual(w.sent, []);
 });
 
 test('a start the agent refuses drops its id and takes off the runner it minted, and only that one', async () => {

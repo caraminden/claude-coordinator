@@ -169,7 +169,7 @@ export interface PoolMachine {
   /** Its owner's order (null: none, after every one with an order). */
   priority: number | null;
   os: readonly Os[];
-  /** A person is signed in there, for `-desktop` jobs. */
+  /** A test-box VM signed in on Windows, for `-desktop` jobs: never a person's own PC (#2305). */
   session: boolean;
   /** The schemes its CI switch lends to. */
   schemes: readonly number[];
@@ -263,7 +263,7 @@ export function place(i: PlaceIn): Placed[] {
     if (!lent.length) return out(null, 'no machine lends CI to its scheme');
     if (!n.os) return out(null, 'its labels name no Windows or Linux runner (a `<scheme>-ci` or `<scheme>-ci-linux` label)');
     const can = lent.filter((m) => m.os.includes(n.os!) && (!n.session || m.session));
-    if (!can.length) return out(null, n.session ? 'no machine lending its scheme CI has a person signed in on Windows' : `no machine lending its scheme CI runs ${OS_WORD[n.os]}`);
+    if (!can.length) return out(null, n.session ? "no test-box VM lending its scheme CI is signed in on Windows (a desktop job never runs on a person's own screen)" : `no machine lending its scheme CI runs ${OS_WORD[n.os]}`);
     const on = can.filter((m) => !m.off);
     if (!on.length) return out(null, can.map((m) => `${m.name} ${m.off}`).join('; '));
     const open = on.filter((m) => !held.has(m.id));

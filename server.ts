@@ -52,7 +52,7 @@ import { ciFinished, postCard, registerCiArmed, tellTaskmaster } from './src/ci-
 import { claudeConfigDir, lastEffortLater } from './src/sessions.ts';
 import { buildOwnerKey, SCHEMA_VERSION, Store, type Artifact, type CiNumberStep, type Project, type User } from './src/db.ts';
 import { moveEventsOffThread } from './src/events-db.ts';
-import { MachineRelay } from './src/machines.ts';
+import { isVm, MachineRelay } from './src/machines.ts';
 import { SERVER_TOOLS, ServerToolSessions, serverToolsFor } from './src/server-tools.ts';
 import { MachinePools } from './src/machine-pools.ts';
 import { MachineCopies, wireCopies } from './src/machine-away.ts';
@@ -2547,8 +2547,9 @@ const runnerPool = new RunnerPool({
           priority: m.priority ?? null,
           // With no runner agent connected its OS isn't known: it is offline, which is the reason people read.
           os: os.length ? os : ['windows', 'linux'],
-          // shortcut: a session is taken as there while the PC's own agent (which runs as the person) is connected; P2 proves the session start.
-          session: os.includes('windows') && machines.isOnline(m.id),
+          // Only a test-box VM's session takes desktop jobs: on a person's own PC they draw on the screen in use (#2305).
+          // shortcut: a session is taken as there while its agent is connected; the start's own refusal is the proof.
+          session: isVm(m) && os.includes('windows') && machines.isOnline(m.id),
           schemes: projects.filter((p) => lendsCi(store, m, p)).map((p) => p.id),
           limit: Math.max(0, Math.min(ci.caps.threads ?? threads, threads - runner.turnLine.used(m.id) * COST.turn)),
           cap: Math.min(ci.caps.threads ?? threads, threads),

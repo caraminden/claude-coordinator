@@ -77,6 +77,11 @@ export const io = {
   handMs: HAND_MINUTES * 60_000,
   /** A minute, for --minutes at home (turned down by tests). */
   minuteMs: 60_000,
+  /** Starts --minutes' clock at home; the call it returns clears it. A test starts it once the command is running. */
+  limit: (ms: number, end: () => void): (() => void) => {
+    const t = setTimeout(end, ms);
+    return () => clearTimeout(t);
+  },
   canHand: () => !!process.env.CLAUDE_PID && !!process.env.COORDINATOR_TOKEN,
   heavyDir: () => process.env.CITADEL_HEAVY_DIR || join(homedir(), '.local/share/claude-coordinator/projects/.heavy'),
 };
@@ -409,13 +414,13 @@ async function heavy(place: Exclude<Place, 'cloud'>, job: Job, on: (state: strin
   stopping = kill;
   // --minutes holds here too, as in the cloud: past it the step stops with 124 (timeout's code).
   let late = false;
-  const limit = setTimeout(() => ((late = true), kill()), job.minutes * io.minuteMs);
+  const unlimit = io.limit(job.minutes * io.minuteMs, () => ((late = true), kill()));
   const code = await new Promise<number>((r) => {
     child.once('error', () => r(127));
     child.once('close', (c, sig) => r(late ? 124 : (c ?? (sig === 'SIGTERM' ? 143 : 1))));
   });
   clearInterval(timer);
-  clearTimeout(limit);
+  unlimit();
   stopping = null;
   // --files come to --out as they do from the cloud, so the minion reads them in one place wherever it ran.
   if (place === 'home' && job.files.length) {

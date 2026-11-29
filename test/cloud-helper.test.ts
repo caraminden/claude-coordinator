@@ -335,9 +335,23 @@ test('at home a stop or the limit ends the command citadel-heavy runs too, not o
   io.minuteMs = 300;
   process.env.FAKE_HEAVY_MS = '30000';
   process.env.FAKE_HEAVY_CHILD = '1';
+  // The clock starts once the command is running: under load the limit passed before the fake citadel-heavy and its
+  // command had both booted, so there was no command to check (#2295).
+  const pidFile = join(root, 'grandchild.pid');
+  io.limit = (ms, end) => {
+    let t: NodeJS.Timeout | undefined;
+    let cleared = false;
+    void until('the command running', () => existsSync(pidFile)).then(
+      () => {
+        if (!cleared) t = setTimeout(end, ms);
+      },
+      () => cleared || end(),
+    );
+    return () => ((cleared = true), clearTimeout(t));
+  };
   try {
     assert.equal(await helper(job('npm test', { minutes: 1 })), 124);
-    const pid = Number(readFileSync(join(root, 'grandchild.pid'), 'utf8'));
+    const pid = Number(readFileSync(pidFile, 'utf8'));
     const alive = () => {
       try {
         return (process.kill(pid, 0), true);

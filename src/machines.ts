@@ -729,7 +729,7 @@ export class MachineRelay {
   /** Its agent is connected and adds and takes out its own folders (#2373): a managed one, new enough. */
   foldersHere(machineId: number): boolean {
     const agent = this.agents.get(machineId);
-    return !!agent?.managed && (agent.report?.agent ?? 0) >= FOLDER_AGENT;
+    return !!agent?.managed && !!agent.configFile && (agent.report?.agent ?? 0) >= FOLDER_AGENT;
   }
 
   /** Send a role's Set up or Test to a machine's own agent (Build 7 M4); false when it isn't connected. */

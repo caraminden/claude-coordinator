@@ -4,7 +4,7 @@
 // writes machine-agent.json itself: only the one entry under "workspaces" changes, the rest of the text stays as its
 // owner wrote it. Tasks, read folders and git_sync stay hand edits in the file. The agent downloads this file from the
 // app at each use (machine-agent.mjs takeModule), as it does role-setup-agent.mjs, and it imports the agent beside it.
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { expand, hostPath, NAME, realDir, run } from './machine-agent.mjs';
@@ -63,8 +63,8 @@ function indentAt(text, i) {
 
 /**
  * machine-agent.json's text with folder `name` added as `value`, or taken out (value null). Only that entry's text
- * changes; when the splice can't be proved right (it parses to anything but the one change) the file is written out
- * whole, two-space indented, which keeps every field and value though not its spacing.
+ * changes; null when the splice can't be proved right (it parses to anything but the one change), so nothing written by
+ * hand is ever rewritten.
  * @param {string} text @param {string} name @param {Record<string, unknown> | null} value
  */
 export function spliceFolder(text, name, value) {
@@ -112,7 +112,14 @@ export function spliceFolder(text, name, value) {
   } catch {
     out = null;
   }
-  return out ?? `${JSON.stringify(want, null, 2)}${nl}`;
+  return out;
+}
+
+/** The splice, or why the file is left as it is. */
+function spliced(file, text, name, value) {
+  const out = spliceFolder(text, name, value);
+  if (out === null) throw new Error(`${file} is laid out in a way this can't change without touching what was written by hand (a key twice?): ${value ? 'add' : 'take out'} folder ${name} there by hand`);
+  return out;
 }
 
 /** A folder name from a folder's own name: letters, digits, - and _. */
@@ -151,10 +158,12 @@ function readForEdit(file) {
 /** Writes the config through a temporary file, keeping the old text beside it as machine-agent.json.bak. */
 function writeConfig(file, text) {
   mkdirSync(dirname(file), { recursive: true });
-  if (existsSync(file)) copyFileSync(file, `${file}.bak`);
-  const tmp = `${file}.${process.pid}.tmp`;
+  // A config kept elsewhere through a link stays a link: its target is the file written.
+  const at = existsSync(file) ? realpathSync(file) : file;
+  if (existsSync(at)) copyFileSync(at, `${at}.bak`);
+  const tmp = `${at}.${process.pid}.tmp`;
   writeFileSync(tmp, text);
-  renameSync(tmp, file);
+  renameSync(tmp, at);
 }
 
 /**
@@ -168,7 +177,10 @@ export function editFolders(file, ask, env = process.env) {
   if (ask.op === 'remove') {
     const name = String(ask.name ?? '');
     if (!Object.hasOwn(have, name)) throw new Error(`There is no folder "${name}" in ${file}`);
-    writeConfig(file, spliceFolder(text, name, null));
+    // Only an entry as the page writes it ({ path }): one with tasks or settings of its owner's stays theirs to edit.
+    const w = have[name];
+    if (!w || typeof w !== 'object' || Object.keys(w).some((k) => k !== 'path')) throw new Error(`Folder ${name} has tasks or settings written by hand in ${file}: take it out there`);
+    writeConfig(file, spliced(file, text, name, null));
     return { name };
   }
   const typed = String(ask.path ?? '').trim();
@@ -189,7 +201,7 @@ export function editFolders(file, ask, env = process.env) {
     name = base;
     for (let n = 2; Object.hasOwn(have, name); n++) name = `${base.slice(0, 36)}-${n}`;
   }
-  writeConfig(file, spliceFolder(text, name, { path: typed }));
+  writeConfig(file, spliced(file, text, name, { path: typed }));
   return { name, path: typed };
 }
 
@@ -223,7 +235,7 @@ export function suggestFolders({ home = homedir(), platform = process.platform, 
 /** "owner/name" (lowercase) of a GitHub repo URL, as the app's src/repo-slug.ts reads it. */
 export function githubSlug(url) {
   const m = /^(?:https:\/\/github\.com\/|git@github\.com:)([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/i.exec(String(url ?? '').trim());
-  return m ? `${m[1]}/${m[2]}`.toLowerCase() : null;
+  return m && !/^\.+$/.test(m[1]) && !/^\.+$/.test(m[2]) ? `${m[1]}/${m[2]}`.toLowerCase() : null;
 }
 
 /** Where a scheme's repo is cloned to: C:\work on Windows (where the test boxes keep theirs), ~/work elsewhere. */
@@ -247,14 +259,14 @@ export async function cloneFolder(file, ask, { env = process.env, platform = pro
   const slug = githubSlug(ask.url);
   if (!slug || !/^https:\/\//.test(String(ask.url))) throw new Error("That isn't a GitHub repo's https address");
   const target = join(parent, slug.split('/')[1]);
-  const { have } = readForEdit(file);
-  const real = realOrNull(target, env);
-  const listed = real && Object.entries(have).find(([, w]) => realOrNull(w?.path, env) === real);
-  if (listed) return { name: listed[0], path: target, had: true };
   let adopted = false;
   if (existsSync(target)) {
     const r = await run(git, ['-C', target, 'remote', 'get-url', 'origin'], { env });
     if (r.code !== 0 || githubSlug(r.stdout) !== slug) throw new Error(`${target} is already there and isn't a clone of ${slug}: move it, or add it by its path`);
+    const { have } = readForEdit(file);
+    const real = realOrNull(target, env);
+    const listed = real && Object.entries(have).find(([, w]) => realOrNull(w?.path, env) === real);
+    if (listed) return { name: listed[0], path: target, had: true };
     adopted = true;
   } else {
     mkdirSync(parent, { recursive: true });

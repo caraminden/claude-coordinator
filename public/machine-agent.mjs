@@ -3205,8 +3205,7 @@ async function main() {
   }
   if (host) watchFile(configFile, { interval: 3000 }, () => void configChanged());
 
-  // Folders added or taken out from the Machines page (#2373), one at a time so two never write the file at once.
-  let folderEdits = Promise.resolve();
+  // Folders added or taken out from the Machines page (#2373).
   function onFolder(ask) {
     const answer = (body) =>
       fetch(new URL('/api/machines/folder-done', appUrl), { method: 'POST', headers: { ...auth, 'Content-Type': 'application/json' }, body: JSON.stringify({ id: ask.id, ...body }) })
@@ -3223,14 +3222,11 @@ async function main() {
       await configChanged();
       return done;
     };
-    const go = () =>
-      work().then(
-        (done) => answer({ ok: true, ...done }),
-        (err) => (log(`Folder ${ask.op}: ${err.message}`), answer({ ok: false, error: err.message })),
-      );
-    // A suggestion only reads, so it needn't wait behind a clone.
-    if (ask.op === 'suggest') go();
-    else folderEdits = folderEdits.then(go);
+    // Each edit reads and writes the file in one synchronous step, so edits run as they come: an add never waits behind a clone.
+    work().then(
+      (done) => answer({ ok: true, ...done }),
+      (err) => (log(`Folder ${ask.op}: ${err.message}`), answer({ ok: false, error: err.message })),
+    );
   }
   // Claude Code rewrites its config all the time, so look now and then and say so only when the names changed.
   let reported = [];

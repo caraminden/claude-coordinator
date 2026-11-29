@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import type { ChildProcess } from 'node:child_process';
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { loadConfig } from '../public/machine-agent.mjs';
@@ -71,13 +71,33 @@ test('a file with no workspaces, none at all, an empty one, CRLF or one line sti
   const crlf = spliceFolder('{\r\n  "workspaces": {\r\n    "a": { "path": "/a" }\r\n  }\r\n}\r\n', 'w', { path: '/w' });
   assert.equal(crlf, '{\r\n  "workspaces": {\r\n    "a": { "path": "/a" },\r\n    "w": { "path": "/w" }\r\n  }\r\n}\r\n');
   const one = spliceFolder('{"workspaces":{"a":{"path":"/a"}}}', 'w', { path: '/w' });
-  assert.deepEqual(JSON.parse(one), { workspaces: { a: { path: '/a' }, w: { path: '/w' } } });
+  assert.deepEqual(JSON.parse(String(one)), { workspaces: { a: { path: '/a' }, w: { path: '/w' } } });
 });
 
-test("a splice that can't be proved right writes the whole file out, losing no field", () => {
+test("a splice that can't be proved right is refused, and the file stays as it was written", () => {
   // Two entries of one name: JSON keeps the last, so cutting one text span wouldn't remove it.
-  const twice = '{ "workspaces": { "a": { "path": "/1" }, "a": { "path": "/2" } }, "jobs": { "dir": "/j" } }';
-  assert.equal(spliceFolder(twice, 'a', null), '{\n  "workspaces": {},\n  "jobs": {\n    "dir": "/j"\n  }\n}\n');
+  const twice = '{ "workspaces": { "a": { "path": "/1" }, "a": { "path": "/2" } }, "jobs": { "big": 9007199254740993 } }';
+  assert.equal(spliceFolder(twice, 'a', null), null);
+  const config = join(dir(), 'machine-agent.json');
+  writeFileSync(config, twice);
+  assert.throws(() => editFolders(config, { op: 'remove', name: 'a' }), /can't change without touching what was written by hand.*take out folder a there by hand/);
+  assert.equal(readFileSync(config, 'utf8'), twice);
+});
+
+test("a folder with tasks or settings written by hand isn't taken out, and a linked config stays a link", () => {
+  const d = dir('repo');
+  const real = join(d, 'dotfiles', 'machine-agent.json');
+  mkdirSync(join(d, 'dotfiles'));
+  const kept = `{\n  "workspaces": {\n    "game": { "path": ${JSON.stringify(join(d, 'repo'))}, "tasks": { "build": { "run": ["make"] } } }\n  }\n}\n`;
+  writeFileSync(real, kept);
+  const config = join(d, 'machine-agent.json');
+  symlinkSync(real, config);
+  assert.throws(() => editFolders(config, { op: 'remove', name: 'game' }), /has tasks or settings written by hand/);
+  assert.equal(readFileSync(real, 'utf8'), kept);
+  mkdirSync(join(d, 'notes'));
+  editFolders(config, { op: 'add', path: join(d, 'notes') });
+  assert.ok(lstatSync(config).isSymbolicLink(), 'still a link');
+  assert.deepEqual(Object.keys(JSON.parse(readFileSync(real, 'utf8')).workspaces), ['game', 'notes'], 'written to the file it points at');
 });
 
 test("the agent adds a folder that is there, named from it, and refuses one that isn't, a repeat, or a bad file", () => {
@@ -123,7 +143,10 @@ test("a scheme's repo is cloned into ~/work, one already cloned is adopted, and 
   const config = join(home, 'agent', 'machine-agent.json');
   // A stand-in git: its clone makes the folder, as the real one would; with FAKE_GIT_FAIL set it fails as git does with no login.
   const fake = join(home, 'git');
-  writeFileSync(fake, `#!/bin/sh\nif [ -n "$FAKE_GIT_FAIL" ]; then echo "fatal: could not read Username for 'https://github.com': terminal prompts disabled" >&2; exit 128; fi\n[ "$GIT_TERMINAL_PROMPT" = 0 ] || exit 3\nmkdir -p "$4"\n`);
+  writeFileSync(
+    fake,
+    `#!/bin/sh\nif [ -n "$FAKE_GIT_FAIL" ]; then echo "fatal: could not read Username for 'https://github.com': terminal prompts disabled" >&2; exit 128; fi\nif [ "$3" = remote ]; then echo https://github.com/caraminden/peek-auras.git; exit 0; fi\n[ "$GIT_TERMINAL_PROMPT" = 0 ] || exit 3\nmkdir -p "$4"\n`,
+  );
   chmodSync(fake, 0o755);
   const url = 'https://github.com/caraminden/peek-auras.git';
   const got = await cloneFolder(config, { url }, { home, platform: 'linux', git: fake });
@@ -140,11 +163,14 @@ test("a scheme's repo is cloned into ~/work, one already cloned is adopted, and 
   // Something else by that name: refused, and left alone.
   mkdirSync(join(home, 'work', 'cantrips'), { recursive: true });
   await assert.rejects(cloneFolder(config, { url: 'https://github.com/caraminden/cantrips' }, { home, platform: 'linux' }), /already there and isn't a clone of caraminden\/cantrips/);
+  // Listed already, but a clone of someone else's repo of that name: refused too, not passed off as this one.
+  await assert.rejects(cloneFolder(config, { url: 'https://github.com/someone/mandate.git' }, { home, platform: 'linux' }), /isn't a clone of someone\/mandate/);
   await assert.rejects(cloneFolder(config, { url: 'https://github.com/caraminden/twireader' }, { home, platform: 'linux', git: fake, env: { ...process.env, FAKE_GIT_FAIL: '1' } }), /no GitHub login that can read caraminden\/twireader/);
   await assert.rejects(cloneFolder(config, { url: 'file:///etc' }, { home, platform: 'linux', git: fake }), /isn't a GitHub repo's https address/);
   assert.equal(existsSync(join(home, 'work', 'twireader')), false);
   assert.match(cloneProblem('spawn git ENOENT', 'a/b'), /git isn't installed/);
   assert.equal(githubSlug('https://github.com/A/B.git'), 'a/b');
+  assert.equal(githubSlug('https://github.com/a/..'), null, "a name of dots isn't a repo");
 });
 
 test("an ask waits for its own machine's answer, and fails when the agent isn't there, goes, or says nothing", async () => {
@@ -187,7 +213,14 @@ test('its owner adds, clones and takes out folders from the page; the agent writ
   const kept = '{\n    "screenshots": true,\n    "programs": { "godot": { "path": "/opt/godot/godot" } }\n}\n';
   writeFileSync(config, kept);
   const { machine, token } = await call('/api/machines', { name: 'folders-pc' }, 'POST');
-  startMachineAgent({ base, token, run: ['--config', config], env: { HOME: home, USERPROFILE: home } });
+  // git on its PATH is the real one, but a clone waits for the test's word, so an add can be asked while one runs.
+  const bin = join(home, 'bin');
+  const go = join(home, 'clone-go');
+  mkdirSync(bin);
+  const realGit = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+  writeFileSync(join(bin, 'git'), `#!/bin/sh\nif [ "$1" = clone ]; then while [ ! -e ${JSON.stringify(go)} ]; do sleep 0.1; done; mkdir -p "$4"; exit 0; fi\nexec ${JSON.stringify(realGit)} "$@"\n`);
+  chmodSync(join(bin, 'git'), 0o755);
+  startMachineAgent({ base, token, run: ['--config', config], env: { HOME: home, USERPROFILE: home, PATH: `${bin}:${process.env.PATH}` } });
   const row = async () => ((await call('/api/machines')) as Row[]).find((m) => m.id === machine.id)!;
   await until('the agent to report', async () => (await row()).folders_here);
 
@@ -231,6 +264,15 @@ test('its owner adds, clones and takes out folders from the page; the agent writ
     return r.workspaces.some((w) => w.name === 'peek-auras') && !r.folder_clone && r;
   });
   assert.equal(cloned.workspaces.find((w) => w.name === 'peek-auras')!.path, there);
+  // A clone still running holds up nothing: an add is answered meanwhile, then the clone lands.
+  const mandate = store.createProject('Mandate', null, machine.owner_id);
+  store.setProjectUpstream(mandate.id, 'https://github.com/caraminden/mandate', null);
+  await call(`/api/machines/${machine.id}/folders/clone`, { scheme: mandate.id }, 'POST');
+  const during = await call(`/api/machines/${machine.id}/folders`, { path: join(home, 'repo-b') }, 'POST');
+  assert.equal(during.name, 'repo-b');
+  assert.equal((await row()).folder_clone?.state, 'cloning', 'the clone is still running');
+  writeFileSync(go, '');
+  await until('the slow clone to show as a folder', async () => (await row()).workspaces.some((w) => w.name === 'mandate'));
   const bad = await s.call(`/api/machines/${machine.id}/folders/clone`, { scheme: 999 }, 'POST');
   assert.equal(bad.status, 400);
   await call(`/api/machines/${machine.id}`, undefined, 'DELETE');

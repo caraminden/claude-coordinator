@@ -416,8 +416,8 @@ function machineConfigHelp(open, foldersHere = false) {
 
 /** @typedef {import('./types.js').MachineRow} Row */
 /** @typedef {Row['workspaces'][number]} FolderRow */
-/** @typedef {{ id: number, name: string, repo: string }} CloneScheme */
-/** @typedef {{ paths: string[], schemes: CloneScheme[], loading?: boolean, failed?: boolean }} FolderHints */
+/** @typedef {{ id: number, name: string, repo: string, lent?: boolean }} CloneScheme */
+/** @typedef {{ paths: string[], schemes: CloneScheme[], loading?: boolean, failed?: boolean, at?: number }} FolderHints */
 
 /** What the agent found to suggest and the schemes to clone, fetched once per machine while the page is open (#2373). */
 /** @type {Map<number, FolderHints>} */
@@ -429,11 +429,13 @@ const folderDrafts = new Map();
 const clonesSeen = new Set();
 /** @param {Row} m @returns {FolderHints} */
 function hintsFor(m) {
-  if (!folderHints.has(m.id)) {
+  const had = folderHints.get(m.id);
+  // A failed ask is asked again on a draw 15 s later, so a blip doesn't stick until the page reloads.
+  if (!had || (had.failed && Date.now() - (had.at ?? 0) > 15_000)) {
     folderHints.set(m.id, { paths: [], schemes: [], loading: true });
     api(`api/machines/${m.id}/folders/suggest`)
       .then((r) => folderHints.set(m.id, { paths: r.paths ?? [], schemes: r.schemes ?? [] }))
-      .catch(() => folderHints.set(m.id, { paths: [], schemes: [], failed: true }))
+      .catch(() => folderHints.set(m.id, { paths: [], schemes: [], failed: true, at: Date.now() }))
       .finally(renderMachineList);
   }
   return /** @type {FolderHints} */ (folderHints.get(m.id));
@@ -518,8 +520,8 @@ function folderAdder(m) {
   const pick = h(
     'select',
     { 'aria-label': `A scheme's repo to clone on ${m.name}`, disabled: cloning || !hints.schemes.length },
-    h('option', { value: '' }, hints.loading ? 'Loading schemes…' : hints.schemes.length ? "Clone a scheme's repo…" : 'No scheme of yours has a GitHub repo'),
-    ...hints.schemes.map((s) => h('option', { value: String(s.id) }, `${s.name} (${s.repo})`)),
+    h('option', { value: '' }, hints.loading ? 'Loading schemes…' : hints.failed ? "Couldn't ask its agent: try again shortly" : hints.schemes.length ? "Clone a scheme's repo…" : 'No scheme of yours has a GitHub repo'),
+    ...hints.schemes.map((s) => h('option', { value: String(s.id) }, `${s.name} (${s.repo})${s.lent ? ' · lent here' : ''}`)),
   );
   pick.onchange = () => {
     const s = hints.schemes.find((x) => String(x.id) === pick.value);
@@ -621,7 +623,7 @@ function machineLends(m) {
                     'div',
                     { class: 'row machine-folder-line' },
                     tick(lend.workspaces.includes(w.name), (on) => save({ ...lend, workspaces: on ? [...lend.workspaces, w.name] : lend.workspaces.filter((n) => n !== w.name) }), h('strong', {}, w.name), w.gone ? h('span', { class: 'muted' }, ` · ${gone}`) : ''),
-                    editable && !w.gone ? h('button', { type: 'button', class: 'link small', title: 'Take it out of machine-agent.json there; the folder itself stays', onclick: () => removeFolder(m, w) }, 'Remove') : '',
+                    editable && !w.gone && !w.tasks?.length && !w.read?.length && w.git_sync !== false ? h('button', { type: 'button', class: 'link small', title: 'Take it out of machine-agent.json there; the folder itself stays', onclick: () => removeFolder(m, w) }, 'Remove') : '',
                   ),
               w.gone ? '' : workspaceDetail(w),
             ),
@@ -635,7 +637,7 @@ function machineLends(m) {
       : h('p', { class: 'muted small' }, m.last_seen_at ? 'Offline: what it finds there shows once it connects.' : 'Once it connects, what it finds on that computer shows here to tick.'),
     servers.length || folders.length ? h('p', { class: 'cui-notice small' }, 'Minions run these tools on this computer, so only tick what you trust them with.') : '',
     editable ? folderAdder(m) : '',
-    online && isMine(m) && !m.folders_here ? h('p', { class: 'muted small' }, m.agent_self_update ? 'Its agent adds folders from here once it updates itself, after the next deploy.' : 'Update its agent (the Update button above) to add folders from here.') : '',
+    online && isMine(m) && !m.folders_here && (m.report?.agent ?? 0) < 9 ? h('p', { class: 'muted small' }, m.agent_self_update ? 'Its agent adds folders from here once it updates itself, after the next deploy.' : 'Update its agent (the Update button above) to add folders from here.') : '',
     online ? machineConfigHelp(!editable && !servers.length && !folders.length, editable) : '',
     ...problems,
     m.checked?.results.length ? checked : '',

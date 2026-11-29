@@ -397,7 +397,8 @@ export const isMember = (id) => member.has(id);
 /** When the newest release of `scope` (a scheme's id, or 'all' for every member scheme) went live, or null: the calm card's "last ship live". @param {number | 'all'} scope */
 export function lastLive(scope) {
   const ids = scope === 'all' ? allSchemes() : [scope];
-  const times = ids.flatMap((id) => (schemes.get(id)?.targets ?? []).map((tv) => tv.current?.live ?? 0));
+  // A target's current release can come without its live time; its kept releases carry theirs.
+  const times = ids.flatMap((id) => (schemes.get(id)?.targets ?? []).flatMap((tv) => [tv.current?.live ?? 0, ...tv.recent.map((r) => r.live ?? 0)]));
   const t = Math.max(0, ...times);
   return t || null;
 }
@@ -533,7 +534,7 @@ function targetCard(projectId, tv, alone) {
       // A fresh link opens it even when a person closed it earlier: settingsRow keeps a closed row closed otherwise.
       fresh: (lit || named) && !page?.shown,
       summary: n
-        ? [n.waitsOn ? waitsChip(n.waitsOn, { you }) : toneChip('info', stageName(n.stage)), h('span', {}, [`${lineRows} in line`, n.eta && !n.waitingOn ? `~${shortSpan(Math.max(0, n.eta - Date.now()))} left` : ''].filter(Boolean).join(' · '))]
+        ? [n.waitsOn ? waitsChip(n.waitsOn, { you }) : toneChip('info', stageName(n.stage)), h('span', {}, [`${lineRows} in line`, n.eta && !n.waitingOn ? (n.eta > Date.now() ? `~${shortSpan(n.eta - Date.now())} left` : 'any moment') : ''].filter(Boolean).join(' · '))]
         : sum('neutral', 'Nothing on its way', lineRows ? `${lineRows} in line` : ''),
     },
     n?.link ? h('p', {}, h('a', { class: 'rel-ver', href: n.link, target: '_blank', rel: 'noopener' }, releaseName(n), ' (try it)')) : '',

@@ -212,9 +212,9 @@ function buildHeading(s) {
  */
 function cabalSection({ cabal, rows, mine }, current) {
   const view = openView();
-  return h(
+  const section = h(
     'section',
-    { class: 'thread-group g-cabal', style: `--plot-h: ${plotHue(cabal.build)}` },
+    { class: 'thread-group g-cabal' },
     // "Plot 11: One runner pool" (Cara, 2026-11-28); a Plot with no number is its title. The title shortens, "current" never does.
     h('h3', {}, h('span', { class: 'cabal-h', title: cabal.title }, cabal.build != null ? `${cabal.name}: ${plainTitle(cabal.title)}` : plainTitle(cabal.title)), current ? h('span', { class: 'muted' }, ' current') : ''),
     cabalCard(cabal, {
@@ -228,6 +228,9 @@ function cabalSection({ cabal, rows, mine }, current) {
       redraw: renderSidebar,
     }),
   );
+  // Through the CSSOM: the page's CSP blocks a style attribute (it failed the boot check once a Plot was open, #2424).
+  section.style.setProperty('--plot-h', String(plotHue(cabal.build)));
+  return section;
 }
 
 /** The resting sections' headings (threadgroups.js threadSections). */

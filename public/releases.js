@@ -575,7 +575,9 @@ function nextBlock(projectId, tv, key) {
   const n = tv.next;
   const list = changeList(projectId, tv, key);
   const deploy = deployNote(projectId, tv);
-  if (!n) return h('section', { class: 'rel-next idle', 'aria-label': 'Next release' }, h('div', { class: 'rel-next-top' }, h('span', { class: 'rel-kick' }, 'Next'), h('span', { class: 'muted' }, 'Nothing on its way')), list, deploy);
+  // No release under way: one built and waiting for Deploy (an APK's bumped version), or ships in line, is still what comes next.
+  const idle = tv.deploy?.can ? 'A new version is ready' : tv.line.length ? `${tv.line.length} in line` : '';
+  if (!n) return h('section', { class: `rel-next${idle ? '' : ' idle'}`, 'aria-label': 'Next release' }, h('div', { class: 'rel-next-top' }, h('span', { class: 'rel-kick' }, 'Next'), h('span', { class: idle ? 'rel-next-name' : 'muted' }, idle || 'Nothing on its way')), list, deploy);
   const name = n.number != null ? releaseName(n) : (n.name ?? 'Next release');
   const left = n.eta && !n.waitingOn ? (n.eta > Date.now() ? `~${shortSpan(n.eta - Date.now())} left` : 'any moment') : '';
   return h(

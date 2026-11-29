@@ -90,6 +90,41 @@ $b = @(Merge-SlotEnv @('DOTNET_NOLOGO=1') '${join(dir, 'none.env')}')
   }
 });
 
+test("launch-slot.ps1's Merge-SlotEnv: the slot's own sccache port replaces the one a scheme file seeded from a standing runner, so slots never share a server (#2305)", { skip: noPwsh }, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'slot-env-'));
+  try {
+    const file = join(dir, 'peek-auras.env');
+    writeFileSync(file, '# seeded before #2305\r\nRUSTC_WRAPPER=C:\\actions-runner-peek-auras-shared\\sccache.exe\r\nSCCACHE_SERVER_PORT=4227\r\n');
+    const { last } = pwsh(
+      'launch-slot.ps1',
+      `$a = @(Merge-SlotEnv @('DOTNET_NOLOGO=1') '${file}' @('SCCACHE_SERVER_PORT=20049'))
+$b = @(Merge-SlotEnv @('DOTNET_NOLOGO=1') '${file}')
+@{ a = $a; b = $b } | ConvertTo-Json -Compress`,
+      dir,
+    );
+    assert.deepEqual(last.a, ['DOTNET_NOLOGO=1', 'RUSTC_WRAPPER=C:\\actions-runner-peek-auras-shared\\sccache.exe', 'SCCACHE_SERVER_PORT=20049']);
+    assert.deepEqual(last.b, ['DOTNET_NOLOGO=1', 'RUSTC_WRAPPER=C:\\actions-runner-peek-auras-shared\\sccache.exe', 'SCCACHE_SERVER_PORT=4227'], 'no port given: the file stands');
+  } finally {
+    rmSync(dir, { recursive: true, force: true }); // timing-ok: own temp dir
+  }
+});
+
+test("runner-slot.ps1's Get-SlotPort: every scheme and slot on a machine gets its own port, above the standing runners' and under Windows' ephemeral range (#2305)", { skip: noPwsh }, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'slot-env-'));
+  try {
+    const { last } = pwsh('runner-slot.ps1', `@(foreach ($s in 1..60) { foreach ($n in 1..16) { Get-SlotPort $s $n } }) | ConvertTo-Json -Compress`, dir);
+    const ports = last as number[];
+    assert.equal(ports.length, 960);
+    assert.equal(new Set(ports).size, 960, 'no two scheme-and-slot pairs share a port');
+    assert.ok(
+      ports.every((p) => p >= 20000 && p < 49152),
+      'outside 4226 on and under 49152',
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true }); // timing-ok: own temp dir
+  }
+});
+
 test("runner-slot.ps1 makes the scheme's file once, from its own standing runners' .env less every runner's lines, and never writes over it", { skip: noPwsh }, () => {
   const dir = mkdtempSync(join(tmpdir(), 'slot-env-'));
   try {
@@ -104,7 +139,8 @@ test("runner-slot.ps1 makes the scheme's file once, from its own standing runner
     };
     const own = 'DOTNET_CLI_TELEMETRY_OPTOUT=1\r\nPOWERSHELL_TELEMETRY_OPTOUT=1\r\nDOTNET_NOLOGO=1\r\nPATH=C:\\Program Files\\Git\\bin;C:\\Windows\r\nMISE_DATA_DIR=C:\\r\\tools\\mise\r\nMISE_CACHE_DIR=x\r\nMISE_STATE_DIR=x\r\nRUSTUP_HOME=x\r\nCARGO_HOME=x\r\n';
     standing('actions-runner-gamedevtest', 'gamedevtest', `${own}GODOT=C:\\actions-runner-gamedevtest\\godot\\Godot_console.exe\r\n`);
-    standing('actions-runner-gamedevtest-2', 'gamedevtest', `${own}GODOT=C:\\elsewhere.exe\r\nDELVE_PERF=1\r\n`);
+    // A standing runner's own sccache port is its alone (#2305): never seeded, each slot gets its own.
+    standing('actions-runner-gamedevtest-2', 'gamedevtest', `${own}GODOT=C:\\elsewhere.exe\r\nDELVE_PERF=1\r\nSCCACHE_SERVER_PORT=4227\r\n`);
     // Another repo whose name starts the same, and a folder with no registration: neither is gamedevtest's.
     standing('actions-runner-gamedevtest-tools', 'gamedevtest-tools', `${own}TOOLS_ONLY=1\r\n`);
     standing('actions-runner-gamedevtest-3', null, `${own}UNREGISTERED=1\r\n`);

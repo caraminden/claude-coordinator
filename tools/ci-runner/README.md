@@ -646,6 +646,9 @@ left as they are.
   the folders the scheme's user owns), less the lines every runner's `.env` has, and prints the names it took. It never
   writes over it: edit it by hand, as an administrator (root), and the next start uses it. Only SYSTEM, Administrators
   (root) can change it, and every account the scheme's runners run as can read it: keep secrets out.
+  One name is the slot's alone (#2305): on Windows each slot gets its own `SCCACHE_SERVER_PORT` (20000 and up, from the
+  scheme and slot), which wins over this file's and is never seeded. A job's processes end with it, sccache's server
+  too, so slots sharing one port broke each other's builds mid-compile.
 - **One start at a time per agent** (#2360). An agent runs one job at a time and refuses a second ("busy with start for
   scheme 3, slot 5; try again when it ends"), so Citadel sends an agent's next start once the last one answered
   (`src/runner-slots.ts`). A busy or draining answer still reaching the pool is not counted as a refusal: only other

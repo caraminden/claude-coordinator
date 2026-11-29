@@ -12,6 +12,8 @@ param(
   [Parameter(Mandatory)][string]$Slot,
   [Parameter(Mandatory)][string]$Once,
   [Parameter(Mandatory)][string]$CitadelUrl,
+  # The slot's own sccache server port (runner-slot.ps1's Get-SlotPort); 0: none set.
+  [int]$SccachePort = 0,
   [string]$GitBin = 'C:\Program Files\Git\bin'
 )
 $ErrorActionPreference = 'Stop'
@@ -21,8 +23,9 @@ $log = Join-Path $Slot 'slot.log'
 function Log([string]$Text) { Add-Content -LiteralPath $log -Value "$(Get-Date -Format o) $Text" }
 # The slot's .env: its own lines, then its scheme's (#2360) from <pool>\<repo>.env, which this machine keeps (an engine's or
 # an SDK's path; runner-slot.ps1 seeds it from the scheme's standing runners). A key there replaces the slot's own of that
-# name, as Windows reads names (case aside); a line that isn't KEY=VALUE (a # comment) is skipped.
-function Merge-SlotEnv([string[]]$Own, [string]$File) {
+# name, as Windows reads names (case aside); a line that isn't KEY=VALUE (a # comment) is skipped. `$Last` lines replace both:
+# the slot's own sccache port, which a scheme file seeded before #2305 still holds from one standing runner.
+function Merge-SlotEnv([string[]]$Own, [string]$File, [string[]]$Last = @()) {
   $vars = [ordered]@{}
   foreach ($l in $Own) { $i = $l.IndexOf('='); $vars[$l.Substring(0, $i)] = $l.Substring($i + 1) }
   if ($File -and (Test-Path -LiteralPath $File -PathType Leaf)) {
@@ -30,6 +33,7 @@ function Merge-SlotEnv([string[]]$Own, [string]$File) {
       if ($l -match '^\s*([A-Za-z_][A-Za-z0-9_]*)=(.*)$') { $vars[$Matches[1]] = $Matches[2] }
     }
   }
+  foreach ($l in $Last) { $i = $l.IndexOf('='); $vars[$l.Substring(0, $i)] = $l.Substring($i + 1) }
   foreach ($k in $vars.Keys) { "$k=$($vars[$k])" }
 }
 if (Test-Path -LiteralPath $log) { Move-Item -LiteralPath $log -Destination (Join-Path $Slot 'slot.prev.log') -Force }
@@ -71,7 +75,10 @@ try {
     "CARGO_HOME=$Slot\tools\cargo"
   )
   $schemeEnv = Join-Path $pool "$(Split-Path -Leaf (Split-Path -Parent $Slot)).env"
-  $lines = @(Merge-SlotEnv $own $schemeEnv)
+  # Its own sccache server (#2305): a job's processes end with it, sccache's server too, so slots sharing a port broke
+  # each other's builds mid-compile (os error 10054).
+  $last = if ($SccachePort -gt 0) { @("SCCACHE_SERVER_PORT=$SccachePort") } else { @() }
+  $lines = @(Merge-SlotEnv $own $schemeEnv $last)
   $lines | Set-Content -LiteralPath (Join-Path $Slot '.env') -Encoding ASCII
   if (Test-Path -LiteralPath $schemeEnv -PathType Leaf) { Log "the slot's .env takes $schemeEnv's lines" }
 

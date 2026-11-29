@@ -87,7 +87,7 @@ function Get-SlotFolder($Task, [int]$N) {
 # has, which the launcher writes for the slot itself. What is left was put there by hand: an engine's or an SDK's path
 # (README, "Scheme-specific tools"). The first folder by name wins a key two of them set.
 function Get-StandingEnv([string]$RepoName, [string]$Root) {
-  $own = 'DOTNET_CLI_TELEMETRY_OPTOUT', 'POWERSHELL_TELEMETRY_OPTOUT', 'DOTNET_NOLOGO', 'PATH', 'MISE_DATA_DIR', 'MISE_CACHE_DIR', 'MISE_STATE_DIR', 'RUSTUP_HOME', 'CARGO_HOME'
+  $own = 'DOTNET_CLI_TELEMETRY_OPTOUT', 'POWERSHELL_TELEMETRY_OPTOUT', 'DOTNET_NOLOGO', 'PATH', 'MISE_DATA_DIR', 'MISE_CACHE_DIR', 'MISE_STATE_DIR', 'RUSTUP_HOME', 'CARGO_HOME', 'SCCACHE_SERVER_PORT'
   $vars = [ordered]@{}
   foreach ($d in @(Get-ChildItem -LiteralPath $Root -Directory -Filter 'actions-runner-*' -ErrorAction SilentlyContinue | Sort-Object Name)) {
     $envFile = Join-Path $d.FullName '.env'
@@ -101,6 +101,11 @@ function Get-StandingEnv([string]$RepoName, [string]$Root) {
   }
   foreach ($k in $vars.Keys) { "$k=$($vars[$k])" }
 }
+
+# Each slot's own sccache server port (#2305): a job's processes end with the job, sccache's server too, so slots on one
+# port lost each other's compiles mid-build. A slot number is unique per scheme on a machine (the pool's begin), so scheme
+# and slot make it unique there: from 20000, apart from the standing runners' 4226 on and under Windows' ephemeral 49152.
+function Get-SlotPort([long]$SchemeId, [int]$SlotNo) { 20000 + (($SchemeId * 16 + $SlotNo - 1) % 20000) }
 
 # The scheme's file, made once when it has none and its standing runners set something of their own: the pool's root is
 # SYSTEM's and Administrators', so a job can't change it, and NETWORK SERVICE (and a desktop slot's person) may read it.
@@ -285,7 +290,7 @@ $launcher = Join-Path $Pool 'launch-slot.ps1'
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'launch-slot.ps1') -Destination $launcher -Force
 
 $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-$taskArgs = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$launcher`" -Slot `"$dir`" -Once $Once -CitadelUrl $CitadelUrl"
+$taskArgs = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$launcher`" -Slot `"$dir`" -Once $Once -CitadelUrl $CitadelUrl -SccachePort $(Get-SlotPort $Scheme $Slot)"
 if ($person) {
   # On the person's own desktop, where a desktop job's windows must show (add-runner.ps1 -Visible); no console of its own.
   $action = New-ScheduledTaskAction -Execute (Join-Path $env:SystemRoot 'System32\conhost.exe') -Argument "--headless `"$ps`" $taskArgs" -WorkingDirectory $dir

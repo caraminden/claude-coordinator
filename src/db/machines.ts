@@ -286,14 +286,20 @@ export const machineQueries = {
 
   /**
    * A person joined or made a scheme, or one was made that they see (an admin): each role of their PCs lent to every scheme
-   * (caps.every_scheme, #2387; Cara, 2026-11-29: "things should scale more when more are connected") serves it too. A
+   * gets every scheme they see now (caps.every_scheme, #2387; Cara, 2026-11-29: "things should scale more when more are connected") serves it too. A
    * hand-picked list is never widened: unticking a scheme makes the list fixed (setMachineRole).
    */
-  lendToJoined(this: Store, projectId: number, userId: number) {
+  lendToJoined(this: Store, userId: number) {
+    const u = this.getUser(userId);
+    if (!u) return;
+    // Every scheme they see now, not only the one joined: joining Citadel's scheme shows them all.
+    const sees = this.listProjects()
+      .filter((p) => this.canSee({ uid: userId, admin: !!u.admin }, p.id))
+      .map((p) => p.id);
     for (const m of this.listMachines()) {
       if (m.owner_id !== userId) continue;
-      const roles = this.machineRoles(m.id);
-      if (roles.some((r) => r.caps.every_scheme && !r.projects.includes(projectId))) this.writeMachineRoles(m.id, (rs) => rs.map((r) => (r.caps.every_scheme && !r.projects.includes(projectId) ? { ...r, projects: [...r.projects, projectId] } : r)));
+      const add = (r: RoleRow) => (r.caps.every_scheme ? sees.filter((id) => !r.projects.includes(id)) : []);
+      if (this.machineRoles(m.id).some((r) => add(r).length)) this.writeMachineRoles(m.id, (rs) => rs.map((r) => ({ ...r, projects: [...r.projects, ...add(r)] })));
     }
   },
 

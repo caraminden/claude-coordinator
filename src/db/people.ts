@@ -79,7 +79,7 @@ export const peopleQueries = {
   },
 
   addMember(this: Store, projectId: number, userId: number) {
-    if (this.db.prepare('INSERT OR IGNORE INTO project_members (project_id, user_id, added_at) VALUES (?, ?, ?)').run(projectId, userId, Date.now()).changes) this.lendToJoined(projectId, userId);
+    if (this.db.prepare('INSERT OR IGNORE INTO project_members (project_id, user_id, added_at) VALUES (?, ?, ?)').run(projectId, userId, Date.now()).changes) this.lendToJoined(userId);
   },
 
   removeMember(this: Store, projectId: number, userId: number) {

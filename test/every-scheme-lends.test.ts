@@ -53,6 +53,17 @@ test('a scheme made later, or one its owner joins, is added to every role lent t
   w.store.setMachineRole(desk.id, 'turns', { on: true, everyScheme: w.sees(w.cara.id) });
   const another = w.store.createProject('Another', null, w.josh.id);
   assert.ok(w.role(desk.id, 'turns').projects.includes(another.id));
+  // Joining Citadel's scheme shows every scheme, so every one of them is added, not only Citadel's.
+  const box = w.store.createMachine('josh-laptop', 'h', 'Josh', w.josh.id);
+  w.store.setMachineRole(box.id, 'builds', { on: true, everyScheme: w.sees(w.josh.id) });
+  w.store.addMember(2, w.josh.id);
+  assert.deepEqual(
+    w.role(box.id, 'builds').projects,
+    w.store
+      .listProjects()
+      .map((p) => p.id)
+      .sort((a, b) => a - b),
+  );
 });
 
 test('unticking one scheme makes the list fixed: a later scheme is not added to it', () => {

@@ -171,7 +171,7 @@ export function schemeChips(m, r, redraw) {
   const list = h('div', { class: 'chips role-schemes', role: 'group', 'aria-label': `Schemes that get ${r.name} on ${m.name}` }, chips.length ? chips : h('span', { class: 'muted small' }, 'No schemes to lend it to.'));
   if (!r.on) return list;
   // #2387: every scheme its owner is in follows new ones; anything less stays as picked.
-  const follows = r.caps.every_scheme ? 'Every scheme its owner is in: new ones are added by themselves.' : 'Only these: a new scheme is not added. Tick every scheme to have new ones added.';
+  const follows = r.caps.every_scheme ? 'Every scheme its owner sees: new ones are added by themselves.' : 'Only these: a new scheme is not added. Tick every scheme to have new ones added.';
   return h('div', {}, list, h('p', { class: 'muted small role-follows' }, follows));
 }
 

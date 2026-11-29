@@ -41,7 +41,7 @@ export interface MachineRoleCaps {
   disk_gb?: number;
   /** Its owner lent the role to every turn in its schemes, not only theirs (Build 10 H1, src/access.ts lendsToEveryone). */
   everyone?: true;
-  /** Lent to every scheme its owner is in, so a new one is added (#2387); none: a fixed list. */
+  /** Lent to every scheme its owner sees, so a new one is added (#2387); none: a fixed list. */
   every_scheme?: true;
 }
 

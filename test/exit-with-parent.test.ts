@@ -90,7 +90,8 @@ test('leaving stops what names the data folder when the test is gone, and nothin
   const dead = spawnSync('true').pid;
   const first = supervisor();
   await exitWithParent(data, () => {}, process.ppid, { CITADEL_EXIT_WITH_PARENT: String(process.pid) }, exits)();
-  assert.equal(procsUnder([data]).size, 1, 'left for the next server');
+  // Itself, not a count of 1: sh's fork for `sleep` carries sh's arguments until it execs (#2356).
+  assert.ok(procsUnder([data]).has(first.pid!), 'left for the next server');
   await exitWithParent(data, () => {}, process.ppid, { CITADEL_EXIT_WITH_PARENT: String(dead) }, exits)();
   await gone(data, 'the supervisor of a dead test to go');
   assert.equal(first.exitCode ?? first.signalCode, 'SIGKILL');

@@ -242,14 +242,19 @@ test("end to end: the agent connects as a runner agent, a member's list runs its
   }
 });
 
-test('no ship squeezes a runner (Cara, 2026-11-27: "if a machine doesnt have room, we can wait and load balance, not run the job starved"): with no plan held, a ship still leaves ships.json empty', async () => {
-  // #2262: a Citadel ship on the PC's WSL runners held every Windows runner to 10% of the PC together, and a Worker
-  // squeezed that hard missed the listener's 30 s handshake. A ship goes first through the plan's sleep only.
-  const root = mkdtempSync(join(scratch.dir, 'no-squeeze-'));
+// A PowerShell under a fake SystemRoot that does nothing, so every Windows call the agent makes succeeds.
+function quietPowershell(root: string): void {
   const ps = join(root, 'win', 'System32', 'WindowsPowerShell', 'v1.0');
   mkdirSync(ps, { recursive: true });
   writeFileSync(join(ps, 'powershell.exe'), '#!/bin/sh\nexit 0\n');
   chmodSync(join(ps, 'powershell.exe'), 0o755);
+}
+
+test('no ship squeezes a runner (Cara, 2026-11-27: "if a machine doesnt have room, we can wait and load balance, not run the job starved"): with no plan held, a ship still leaves ships.json empty', async () => {
+  // #2262: a Citadel ship on the PC's WSL runners held every Windows runner to 10% of the PC together, and a Worker
+  // squeezed that hard missed the listener's 30 s handshake. A ship goes first through the plan's sleep only.
+  const root = mkdtempSync(join(scratch.dir, 'no-squeeze-'));
+  quietPowershell(root);
   const installed = join(root, 'agent');
   mkdirSync(installed);
   copyFileSync(join(import.meta.dirname, '..', 'public', 'runner-agent.mjs'), join(installed, 'runner-agent.mjs'));
@@ -899,10 +904,7 @@ test('reconnect waits (#2430, as machine-agent.mjs since #2416): backoff to 60 s
 test("Citadel's restarting notice (#2430): the runner agent redials at once and every few seconds, not on its 1-2-4-8 s backoff", async () => {
   // Four drops after the notice: on the fast path they take under 1+3+3+3 = 10 s; on the backoff at least 1+2+4+8 = 15 s.
   const root = mkdtempSync(join(scratch.dir, 'restarting-'));
-  const ps = join(root, 'win', 'System32', 'WindowsPowerShell', 'v1.0');
-  mkdirSync(ps, { recursive: true });
-  writeFileSync(join(ps, 'powershell.exe'), '#!/bin/sh\nexit 0\n');
-  chmodSync(join(ps, 'powershell.exe'), 0o755);
+  quietPowershell(root);
   const installed = join(root, 'agent');
   mkdirSync(installed);
   copyFileSync(join(import.meta.dirname, '..', 'public', 'runner-agent.mjs'), join(installed, 'runner-agent.mjs'));

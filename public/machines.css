@@ -305,8 +305,8 @@ button.link.mcard-open, .mcard button.link { align-self: flex-start; display: in
 /* The lend paste's steps on that PC (friends' PCs F8), each with its mark in its tone. */
 .machine-lend-steps { list-style: none; margin: 0; padding: 0.4rem 0.6rem; display: grid; gap: 0.2rem; border: 1px solid var(--line); border-radius: 9px; font-size: 0.85rem; }
 .machine-lend-steps li { display: flex; gap: 0.45rem; align-items: baseline; }
-.machine-lend-fold > summary { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; min-height: var(--citadel-control-h); cursor: pointer; font-size: 0.9rem; }
-.machine-lend-fold[open] > summary { margin-bottom: 0.3rem; }
+.machine-lend-collapsed > summary { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; min-height: var(--citadel-control-h); cursor: pointer; font-size: 0.9rem; }
+.machine-lend-collapsed[open] > summary { margin-bottom: 0.3rem; }
 .machine-lend-mark { flex: none; width: 1rem; text-align: center; font-weight: 600; }
 .machine-lend-steps [data-state='ok'] .machine-lend-mark { color: var(--citadel-ok); }
 .machine-lend-steps [data-state='warn'] .machine-lend-mark { color: var(--citadel-warn); }

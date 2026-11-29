@@ -79,11 +79,11 @@ export function lendSteps(p) {
     p.steps.map((s) => h('li', { 'data-state': s.state }, h('span', { class: 'machine-lend-mark', 'aria-hidden': 'true' }, mark[s.state]), h('span', {}, s.text))),
   );
   if (!p.done) return list;
-  // Once it's done the list folds to its count, so what comes next (a pick, the roles) stays in view; a failed one stays open.
+  // Once it's done the list collapses to its count, so what comes next (a pick, the roles) stays in view; a failed one stays open.
   /** @param {LendStep['state']} s */
   const n = (s) => p.steps.filter((x) => x.state === s).length;
   const [tone, word] = n('fail') ? ['danger', `${n('fail')} failed`] : n('warn') ? ['warn', `${n('warn')} to finish after a restart`] : ['ok', 'All done'];
-  return h('details', { class: 'machine-lend-fold', open: !!n('fail') }, h('summary', {}, 'What the paste did on that PC ', toneChip(tone, word)), list);
+  return h('details', { class: 'machine-lend-collapsed', open: !!n('fail') }, h('summary', {}, 'What the paste did on that PC ', toneChip(tone, word)), list);
 }
 
 /**

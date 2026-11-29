@@ -1,0 +1,421 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import type { SeenJob } from '../src/ci-ships.ts';
+import type { PoolRow } from '../src/db/runner-pool.ts';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { CiLoad } from '../src/ci-load.ts';
+import { Store } from '../src/db.ts';
+import { BusyWatch, busyShare, offWords } from '../src/owner-busy.ts';
+import { learnedSize, percentile, POOL, runnerCpuOf, type RunnerCpu } from '../src/runner-pool.ts';
+import { books, job, NOW, PEEK, poolWorld, TOC } from './pool-fixtures.ts';
+
+// #2333 (Cara, 2026-11-28, #2275's card: "Shouldnt the idea with a single pool be that we can better manage resources on the
+// machine as to not overrun ourselves and mange load better?"): room counts what CI really uses, and each job kind its own size.
+const slotCpu = (at: number, threads: number, slot = 1): RunnerCpu => ({ os: 'linux', repo: '', name: '', dir: `/opt/citadel-pool/theory-of-crafting/slot-${slot}`, threads, at });
+const standingCpu = (at: number, threads: number): RunnerCpu => ({ os: 'linux', repo: 'caraminden/claude-coordinator', name: 'DESKTOP-G248IJ8-linux-2', dir: '/opt/actions-runner-claude-coordinator-2', threads, at });
+
+test("a machine's free room is its limit less what its runners really use when that is more than the books: a standing runner's suite using 14 threads leaves a 4-thread job waiting (#2333)", () => {
+  const w = poolWorld({ limit: 16 });
+  w.desk.cpu = [standingCpu(w.now(), 14)];
+  let v = w.pool.pass(w.sight([w.j(w.toc, 11)]));
+  assert.equal(w.starts.length, 0, 'the books say 16 free; the PC has 2');
+  assert.match(v.line[0].why!, /^room on cara-desktop: needs 4 threads, 2 free/);
+  assert.deepEqual([v.machines[0].booked, v.machines[0].measured, v.machines[0].used, v.machines[0].free], [0, 14, 14, 2]);
+  // Its suite winds down: the job starts, and its starting runner counts by its books on top of the measure.
+  w.tick(POOL.pollMs);
+  w.desk.cpu = [standingCpu(w.now(), 3)];
+  v = w.pool.pass(w.sight([w.j(w.toc, 11), w.j(w.toc, 12), w.j(w.toc, 13)]));
+  assert.deepEqual(
+    w.starts.map((s) => s.job),
+    [11, 12, 13],
+    '3 measured, 12 free: three 4-thread jobs',
+  );
+  assert.deepEqual([v.machines[0].booked, v.machines[0].measured, v.machines[0].used], [12, 15, 15]);
+  // Less measured than booked: the books count.
+  w.tick(POOL.pollMs);
+  w.desk.cpu = [standingCpu(w.now(), 0.4)];
+  v = w.pool.pass(w.sight([w.j(w.toc, 11), w.j(w.toc, 12), w.j(w.toc, 13), w.j(w.toc, 14)]));
+  assert.equal(w.starts.at(-1)!.job, 14, '12 booked, 4 free');
+  assert.deepEqual([v.machines[0].booked, v.machines[0].used, v.machines[0].free], [16, 16, 0]);
+});
+
+test("a job kind's size is learned from its runners' samples while it ran, kept in the books, and read back after a restart (#2333)", () => {
+  const w = poolWorld({ limit: 16 });
+  const suite = (id: number, o = {}) => w.j(w.toc, id, { name: 'test', ...o });
+  let v = w.pool.pass(w.sight([suite(11)]));
+  assert.equal(v.line[0].size, 4, "the spec's number until a run is measured");
+  assert.equal(v.line[0].measured, null);
+  w.tick(POOL.pollMs);
+  w.pool.pass(w.sight([suite(11, { status: 'in_progress', runner: 'pool-m1-l1-j11' })]));
+  // Samples: one taken before it was seen running is left out; each sample counts once however many looks see it. Job 12
+  // waits behind them (slot 2's 20 threads fill the PC), booked at the spec's number.
+  for (const threads of [9, 14]) {
+    w.tick(POOL.pollMs);
+    w.desk.cpu = [slotCpu(w.now() - 1, threads), slotCpu(w.now() - 1, 20, 2)];
+    v = w.pool.pass(w.sight([suite(11, { status: 'in_progress', runner: 'pool-m1-l1-j11' }), suite(12)]));
+    w.pool.pass(w.sight([suite(11, { status: 'in_progress', runner: 'pool-m1-l1-j11' }), suite(12)]));
+  }
+  assert.equal(v.machines[0].running[0].measured, null, 'no run of its kind has ended yet');
+  assert.equal(w.store.rows.find((r) => r.job_id === 12)!.size, 4);
+  // The look that finds it ended brings its last sample, which counts; job 12 is sized by the run in that same look.
+  w.tick(POOL.pollMs);
+  w.desk.cpu = [slotCpu(w.now() - 1, 15)];
+  v = w.pool.pass(w.sight([suite(12)]));
+  assert.equal(w.store.rows.find((r) => r.job_id === 11)!.cores, 15, "the run's 90th percentile of 9, 14, 15");
+  assert.deepEqual([v.line[0].size, v.line[0].measured], [15, { threads: 15, runs: 1 }]);
+  w.tick(POOL.pollMs);
+  w.desk.cpu = [];
+  v = w.pool.pass(w.sight([suite(12)]));
+  assert.equal(w.starts.at(-1)!.job, 12, '15 of 16 free');
+  w.tick(POOL.pollMs);
+  w.pool.pass(w.sight([suite(12, { status: 'in_progress', runner: 'pool-m1-l1-j12' })]));
+  assert.equal(w.store.rows.find((r) => r.job_id === 12)!.size, 15, 'the size it started at is kept for a restart');
+  // Another kind of the same repo keeps the spec's number; after a restart the books give the learned size again.
+  const again = poolWorld({ limit: 16, store: w.store });
+  v = again.pool.pass(again.sight([again.j(again.toc, 13, { name: 'test' }), again.j(again.toc, 14, { name: 'lint' })]));
+  assert.deepEqual(
+    v.line.map((x) => [x.name, x.size]),
+    [
+      ['test', 15],
+      ['lint', 4],
+    ],
+  );
+});
+
+test("a runner's sample: a pool slot's by its folder, on Windows too; a standing runner's by name and repo, since one PC's runners of two repos share a name (#2333)", () => {
+  const at = NOW;
+  const cpu: RunnerCpu[] = [
+    { os: 'windows', repo: 'caraminden/mandate', name: 'DESKTOP-G248IJ8', dir: 'C:\\actions-runner-mandate', threads: 1, at },
+    { os: 'windows', repo: 'caraminden/peek-auras', name: 'DESKTOP-G248IJ8', dir: 'C:\\actions-runner-peek-auras', threads: 2, at },
+    { os: 'windows', repo: '', name: 'pool-m1-w1-j5', dir: 'C:\\citadel-pool\\peek-auras\\slot-1', threads: 3, at },
+    { os: 'linux', repo: '', name: '', dir: '/opt/citadel-pool/peek-auras/slot-1', threads: 4, at },
+    { os: 'linux', repo: '', name: '', dir: '/opt/citadel-pool/peek-auras/slot-12', threads: 5, at },
+  ];
+  assert.equal(runnerCpuOf('DESKTOP-G248IJ8', 'CaraMinden/Peek-Auras', cpu)?.threads, 2);
+  assert.equal(runnerCpuOf('pool-m1-w1-j99', 'caraminden/peek-auras', cpu)?.threads, 3, "a slot's name in the sample is its first runner's");
+  assert.equal(runnerCpuOf('pool-m1-l1-j99', 'caraminden/peek-auras', cpu)?.threads, 4);
+  assert.equal(runnerCpuOf('pool-m1-l2-j99', 'caraminden/peek-auras', cpu), null, 'slot-12 is not slot-2');
+  assert.equal(runnerCpuOf('pool-m1-l1-j99', 'caraminden/mandate', cpu), null);
+  assert.equal(runnerCpuOf('DESKTOP-G248IJ8-2', 'caraminden/peek-auras', cpu), null);
+});
+
+test("a learned size is the 90th percentile of its runs, rounded up to a whole thread; a Windows job's never under the spec's number, none over the most a machine lends (#2333)", () => {
+  assert.equal(percentile([], 0.9), null);
+  assert.equal(percentile([3, 1, 2], 0.9), 3);
+  assert.equal(percentile([1, 2, 3, 4, 5, 6, 7, 8, 9, 30], 0.9), 9, 'one outlier in ten runs is left out');
+  assert.equal(learnedSize(4, [], 'linux'), 4);
+  assert.equal(learnedSize(4, [13.2, 8], 'linux'), 14);
+  assert.equal(learnedSize(4, [14.05], 'linux'), 14, 'a tenth over is noise');
+  assert.equal(learnedSize(4, [1.5], 'linux'), 2, 'a light Linux kind shrinks');
+  assert.equal(learnedSize(4, [0.05], null), 1, 'never under one thread');
+  assert.equal(learnedSize(4, [1.5], 'windows'), 4, 'Windows misses short-lived processes: never under the spec');
+  assert.equal(learnedSize(8, [20], 'linux'), 20, 'a heavy kind grows too');
+  assert.equal(learnedSize(4, [30], 'linux', 16), 16, 'no more than any machine lending its scheme lets CI use');
+  assert.equal(learnedSize(4, [30], 'linux', 2), 4, "a cap under the spec's number leaves the spec's number");
+});
+
+test("the books' measured runs: each kind's newest first, at most the number asked for, only those measured (#2333)", () => {
+  const store = new Store(':memory:');
+  const seen = (job_id: number, name: string) => ({ repo: 'o/toc', job_id, run_id: job_id, project_id: TOC, name, labels: '[]', size: 4, ship: 0, first_seen: NOW });
+  store.poolLook({ seen: [1, 2, 3, 4].map((n) => seen(n, 'test')).concat([seen(5, 'lint')]), ran: [], placed: [], ended: [], at: NOW });
+  store.poolLook({
+    seen: [],
+    ran: [],
+    placed: [],
+    ended: [
+      { repo: 'o/toc', job_id: 1, cores: 10 },
+      { repo: 'o/toc', job_id: 5, cores: 1.5 },
+    ],
+    at: NOW + 1,
+  });
+  store.poolLook({
+    seen: [],
+    ran: [],
+    placed: [],
+    ended: [
+      { repo: 'o/toc', job_id: 2, cores: 12 },
+      { repo: 'o/toc', job_id: 3 },
+    ],
+    at: NOW + 2,
+  });
+  store.poolLook({ seen: [], ran: [], placed: [], ended: [{ repo: 'o/toc', job_id: 4, cores: 14 }], at: NOW + 3 });
+  assert.deepEqual(
+    store.poolMeasured(2).map((r) => [r.name, r.cores]),
+    [
+      ['lint', 1.5],
+      ['test', 14],
+      ['test', 12],
+    ],
+  );
+  store.db.close();
+});
+
+// Replays (#2333; Cara's plan of 2026-11-28 14:50 PST: "replay today's overload first"). The samples are cara-desktop's
+// runner agents' own, read from runner_load for 13:30-14:40 PST: each line is [at ms, os w|l, cores, cpu %, hv.total %,
+// mem_free MiB, mem_total MiB, runners [dir, name, repo, cpu %]], keeping the runners that read 0.5% or more and the pool's
+// slots. Peek's four Windows runners ran builds the whole hour and read under 0.5%: the agent can't see their child
+// processes, so only the whole PC's CPU shows them. Citadel's tests.yml is the claude-coordinator runner in WSL; ToC's
+// pool jobs are the theory-of-crafting slots; Cara's game is in Windows's own CPU.
+const REPLAY = readFileSync(new URL('./fixtures/pool-replay/desktop-2026-11-28.jsonl', import.meta.url), 'utf8') // raw-read-ok: a checked-in fixture, written by no process
+  .trim()
+  .split('\n')
+  .map((l) => JSON.parse(l) as [number, 'w' | 'l', number, number, number | null, number, number, [string, string, string, number][]]);
+const MiB = 2 ** 20;
+const agentSample = ([, os, cores, cpu, hv, free, total, runners]: (typeof REPLAY)[number]) => ({
+  host: 'DESKTOP-G248IJ8',
+  os: os === 'w' ? 'windows' : 'linux',
+  cores,
+  cpu,
+  mem_total: total * MiB,
+  mem_free: free * MiB,
+  hv: hv === null ? null : { total: hv, vms: {} },
+  runners: runners.map(([dir, name, repo, c]) => ({ dir, name, repo, cpu: c, mem: 0 })),
+});
+const pst = (hms: string) => Date.parse(`2026-11-28T${hms}-08:00`);
+/** Citadel's restarts that hour (deploys), from its journal: each started the pool and the load readings afresh. */
+const BOOTS = ['13:35:07', '13:38:16', '13:53:33', '14:05:18', '14:13:11', '14:26:12'].map(pst);
+
+function replayWorld() {
+  const db = new Store(':memory:');
+  const desk = db.createMachine('cara-desktop', '', 'Cara', db.createUser({ name: 'Cara', login: 'cara', admin: true }).id);
+  const fresh = () => new CiLoad(db, { jobs: () => [], hosts: () => [], mandate: async () => true });
+  return { db, desk: desk.id, fresh };
+}
+
+test("today's overload replayed: ToC's job waits for room on cara-desktop while the PC is full, after each restart too, and starts once the PC has room (#2333)", () => {
+  const { db, desk, fresh } = replayWorld();
+  const books_ = books();
+  let load = fresh();
+  let w = poolWorld({ limit: 32, store: books_, at: pst('13:34:00') });
+  let fed = 0;
+  let boot = 0;
+  const waits: string[] = [];
+  let started: { at: number; pc: number } | null = null;
+  for (let t = pst('13:34:00'); t <= pst('14:36:30') && !started; t += POOL.pollMs) {
+    if (boot < BOOTS.length && t >= BOOTS[boot]) {
+      // A restart: whatever the old server held is written (its exit flush), and a new pool and load start from the books.
+      load.stop();
+      load = fresh();
+      w = poolWorld({ limit: 32, store: books_, at: t });
+      boot++;
+    }
+    while (fed < REPLAY.length && REPLAY[fed][0] <= t) load.add(desk, agentSample(REPLAY[fed]), REPLAY[fed++][0]);
+    w.tick(t - w.now());
+    w.desk.cpu = load.runnerThreads(desk, t);
+    w.desk.pc = load.pcThreads(desk, t, POOL.pcWindowMs);
+    const v = w.pool.pass(w.sight([w.j(w.toc, 1, { name: 'check' })]));
+    if (w.starts.length) started = { at: t, pc: v.machines[0].pc?.used ?? Number.NaN };
+    else waits.push(v.line[0].why ?? `${v.machines[0].off}`);
+  }
+  load.stop();
+  db.db.close();
+  assert.ok(started, 'it starts once the PC has room');
+  assert.ok(started.at > pst('14:28:00'), `it waited out the overload: started at ${new Date(started.at).toISOString()}`);
+  assert.ok(started.pc <= 25, `its 4 threads, counted until a sample shows them, keep the PC within 80% of its 32: ${started.pc}`);
+  assert.ok(waits.length > 200);
+  assert.ok(
+    waits.every((why) => /^room on cara-desktop: needs 4 threads, [0-3] free/.test(why)),
+    [...new Set(waits)].join('\n'),
+  );
+});
+
+test("a desktop job starts on the test VM's first quiet reading after the last one ended, not once a minute of its readings aged out (#2363)", () => {
+  // citadel-test-vm (6 cores) on 2026-11-28, run 46225170699: `screen` ran on slot 1 until 23:36:28; e2e waited; the VM's
+  // readings (whole-PC CPU %), every ~30.6 s, from the books. Its `starting` came at 23:37:37, on the second quiet one.
+  const readings: [string, number][] = [
+    ['23:35:24', 1.3],
+    ['23:35:54', 1.1],
+    ['23:36:25', 13.7],
+    ['23:36:56', 2.0],
+    ['23:37:26', 1.0],
+    ['23:37:57', 1.2],
+  ];
+  const run = (cut: boolean) => {
+    const { db, desk, fresh } = replayWorld();
+    const load = fresh();
+    const w = poolWorld({ pooled: new Set([PEEK]), limit: 6, at: pst('23:36:00') });
+    w.desk.os = ['windows'];
+    const desktop = (id: number, o: Partial<SeenJob> = {}) => w.j(w.peek, id, { labels: ['self-hosted', 'peek-auras-desktop'], ...o });
+    let fed = 0;
+    const look = (jobs: SeenJob[]) => {
+      const t = w.now();
+      while (fed < readings.length && pst(readings[fed][0]) <= t) load.add(desk, { host: 'VM', os: 'windows', cores: 6, cpu: readings[fed][1], mem_total: 8 * 2 ** 30, mem_free: 6 * 2 ** 30, hv: null, runners: [] }, pst(readings[fed++][0]));
+      w.desk.pc = load.pcThreads(desk, t, POOL.pcWindowMs, true, cut ? w.pool.quietSince(w.desk.id) : 0);
+      return w.pool.pass(w.sight(jobs));
+    };
+    look([desktop(1)]);
+    assert.deepEqual(
+      w.starts.map((x) => x.job),
+      [1],
+      '`screen` starts on a quiet VM',
+    );
+    w.answers[0]({ ok: true, output: '' });
+    w.tick(15_000);
+    look([desktop(1, { status: 'in_progress', runner: w.names[0] }), desktop(2)]);
+    assert.equal(w.pool.quietSince(w.desk.id), 0, 'nothing is cut while a job runs there');
+    // `screen` ends at 23:36:28: its agent says so, and GitHub's lists drop it.
+    w.tick(pst('23:36:28') - w.now());
+    w.pool.onSlot({ runner: w.names[0], event: 'ended' });
+    let started: number | null = null;
+    for (w.tick(2_000); w.now() <= pst('23:38:30') && started === null; w.tick(POOL.pollMs)) {
+      look([desktop(2)]);
+      if (w.starts.length > 1) started = w.now();
+    }
+    load.stop();
+    db.db.close();
+    assert.deepEqual(
+      w.starts.map((x) => [x.job, x.slot]),
+      [
+        [1, 1],
+        [2, 1],
+      ],
+      'e2e goes to the same warm slot',
+    );
+    return started!;
+  };
+  const before = run(false);
+  const after = run(true);
+  assert.ok(before >= pst('23:37:26'), `without the cut it waits for the 23:36:25 reading to age out: ${new Date(before).toISOString()}`);
+  assert.ok(after >= pst('23:36:56') && after < pst('23:37:15'), `it starts on the first reading after the end, 23:36:56: ${new Date(after).toISOString()}`);
+});
+
+test("a game on a quiet PC, rebuilt: one or two small jobs run, and ToC's big job waits until the game lets it fit (#2333)", () => {
+  const { db, desk, fresh } = replayWorld();
+  const load = fresh();
+  // ToC's check measured 13 threads over its runs (today's slots read 12.6 to 14.7 under it), its lint 1.6.
+  const rows: PoolRow[] = [1, 2, 3].flatMap((n) => [
+    { repo: 'caraminden/theory-of-crafting', job_id: 900 + n, run_id: 900 + n, project_id: TOC, name: 'check', labels: '[]', size: 4, ship: 0, first_seen: 0, placed_machine: null, placed_at: null, runner: null, ran_on: null, started_at: null, ended_at: n, cores: 13 },
+    { repo: 'caraminden/theory-of-crafting', job_id: 910 + n, run_id: 910 + n, project_id: TOC, name: 'lint', labels: '[]', size: 4, ship: 0, first_seen: 0, placed_machine: null, placed_at: null, runner: null, ran_on: null, started_at: null, ended_at: n, cores: 1.6 },
+  ]);
+  const w = poolWorld({ limit: 32, store: books(rows) });
+  // Rebuilt, not read: no stored sample is known to be her game alone. Windowed (a full-screen game steps the PC back
+  // whole, owner-busy's own rule), Windows at 40% of 32 threads, under owner-busy's
+  // half-the-CPU line, WSL idle; the agent samples every 30 seconds.
+  const game = (at: number, pct: number) => {
+    load.add(desk, { host: 'DESKTOP-G248IJ8', os: 'windows', cores: 32, cpu: pct, mem_total: 192 * 1024 * MiB, mem_free: 100 * 1024 * MiB, hv: { total: pct, vms: {} }, runners: [] }, at);
+    load.add(desk, { host: 'DESKTOP-G248IJ8', os: 'linux', cores: 24, cpu: 1, mem_total: 96 * 1024 * MiB, mem_free: 90 * 1024 * MiB, runners: [] }, at);
+  };
+  // A started job runs on its runner from the next look on, as GitHub then lists it.
+  const jobs = () =>
+    [w.j(w.toc, 1, { name: 'check', ship: true }), w.j(w.toc, 2, { name: 'lint' }), w.j(w.toc, 3, { name: 'lint' })].map((x) => {
+      const s = w.starts.find((y) => y.job === x.id);
+      return s ? { ...x, status: 'in_progress' as const, runner: `pool-m1-l${s.slot}-j${x.id}` } : x;
+    });
+  const look = (gamePct: number) => {
+    // Each running lint adds its 1.6 threads (5% of the PC) to the PC's reading.
+    const lints = w.starts.filter((s) => s.job !== 1).length;
+    game(w.now(), gamePct + 5 * lints);
+    w.desk.pc = load.pcThreads(desk, w.now(), POOL.pcWindowMs);
+    w.desk.cpu = load.runnerThreads(desk, w.now());
+    const out = w.pool.pass(w.sight(jobs()));
+    w.tick(30_000);
+    return out;
+  };
+  // Before its agent's first sample (a new PC, or an agent that stopped), it can't tell quiet from full: nothing starts.
+  w.desk.pc = load.pcThreads(desk, w.now(), POOL.pcWindowMs);
+  let v = w.pool.pass(w.sight(jobs()));
+  assert.equal(w.starts.length, 0);
+  assert.equal(v.machines[0].off, 'has sent no fresh load reading (its runner agent sends one every 30 seconds)');
+  for (let n = 0; n < 8; n++) v = look(40);
+  assert.deepEqual(
+    w.starts.map((s) => s.job),
+    [2, 3],
+    'the two lint jobs, 2 threads each',
+  );
+  assert.equal(v.line.find((x) => x.id === 1)!.size, 13);
+  assert.match(v.line.find((x) => x.id === 1)!.why!, /^room on cara-desktop: needs 13 threads, 9 free/, "25 of 32 less the game's 13 and the lints' 3");
+  // She stops playing: the check fits.
+  for (let n = 0; n < 3; n++) v = look(8);
+  assert.equal(w.starts.at(-1)!.job, 1);
+  load.stop();
+  db.db.close();
+});
+
+test("a job bigger than the PC's share waits for all of the share, not for room it never leaves, and doesn't hold the machine for ever (#2333 review)", () => {
+  // ToC's check measured 8 threads on an 8-thread PC: 80% of it is 6, so it could never find 8 free.
+  const rows: PoolRow[] = [1, 2, 3].map((n) => ({ repo: 'caraminden/theory-of-crafting', job_id: 900 + n, run_id: 900 + n, project_id: TOC, name: 'check', labels: '[]', size: 4, ship: 0, first_seen: 0, placed_machine: null, placed_at: null, runner: null, ran_on: null, started_at: null, ended_at: n, cores: 8 }));
+  const w = poolWorld({ store: books(rows) });
+  w.desk.pc = { threads: 8, used: 2 };
+  let v = w.pool.pass(w.sight([w.j(w.toc, 1, { name: 'check' })]));
+  assert.equal(w.starts.length, 0);
+  assert.equal(v.line[0].size, 8);
+  assert.match(v.line[0].why!, /^room on cara-desktop: needs 6 threads, 4 free/, "the PC's whole share is what it waits for");
+  w.tick(POOL.pollMs);
+  w.desk.pc = { threads: 8, used: 0 };
+  v = w.pool.pass(w.sight([w.j(w.toc, 1, { name: 'check' })]));
+  assert.deepEqual(
+    w.starts.map((s) => s.job),
+    [1],
+    'a quiet PC starts it',
+  );
+});
+
+test("the pool's jobs too new for a load reading count in the Builds lane's room, until a reading can show them (#2333 verifier)", () => {
+  const w = poolWorld();
+  w.pool.pass(w.sight([w.j(w.toc, 11), w.j(w.toc, 12)]));
+  assert.equal(w.pool.unseenOn(1, w.now()), 8, 'two runners starting, 4 threads each');
+  assert.equal(w.pool.unseenOn(2, w.now()), 0, 'another machine has none');
+  w.tick(POOL.pollMs);
+  w.pool.pass(w.sight([w.j(w.toc, 11, { status: 'in_progress', runner: 'pool-m1-l1-j11' }), w.j(w.toc, 12, { status: 'in_progress', runner: 'pool-m1-l2-j12' })]));
+  assert.equal(w.pool.unseenOn(1, w.now()), 8, 'just running: no reading shows them yet');
+  w.tick(POOL.unseenMs);
+  w.pool.pass(w.sight([w.j(w.toc, 11, { status: 'in_progress', runner: 'pool-m1-l1-j11' }), w.j(w.toc, 12, { status: 'in_progress', runner: 'pool-m1-l2-j12' })]));
+  assert.equal(w.pool.unseenOn(1, w.now()), 0, "past POOL.unseenMs the PC's reading has them");
+});
+
+test("a machine's booked CI threads on one OS: what its owner's own use is reckoned without, standing runners' by their sample (#2382)", () => {
+  const w = poolWorld();
+  w.pool.pass(w.sight([w.j(w.toc, 11), w.j(w.peek, 1)]));
+  const os = w.starts[0].os as 'windows' | 'linux';
+  const other = os === 'windows' ? 'linux' : 'windows';
+  assert.equal(w.pool.bookedOn(1, os, []), 4, 'a runner starting, not on its job yet, is booked on its own OS');
+  assert.equal(w.pool.bookedOn(1, other, []), 0);
+  assert.equal(w.pool.bookedOn(2, os, []), 0, 'another machine has none');
+  w.tick(POOL.pollMs);
+  const name = `pool-m1-${os[0]}${w.starts[0].slot}-j11`;
+  w.pool.pass(w.sight([w.j(w.toc, 11, { status: 'in_progress', runner: name }), w.j(w.peek, 1, { status: 'in_progress', runner: 'DESK-2' })]));
+  const desk2 = (o: 'windows' | 'linux'): RunnerCpu => ({ os: o, repo: w.peek.toLowerCase(), name: 'DESK-2', dir: 'C:\\r2', threads: 0, at: w.now() });
+  assert.equal(w.pool.bookedOn(1, os, []), 4, "the pool's runner on its job, by its name's OS; the standing one no sample lists isn't counted");
+  assert.equal(w.pool.bookedOn(1, 'windows', [desk2('windows')]), (os === 'windows' ? 4 : 0) + 4, "a standing runner's job, on the OS its sample lists it under, though it reads 0");
+  assert.equal(w.pool.bookedOn(1, 'linux', [desk2('windows')]), os === 'linux' ? 4 : 0);
+});
+
+test('Done line (#2275, Cara: "run a few at a time while I am playing a game"): while a windowed game keeps her busy, the pool runs fewer CI jobs, not zero and not all', () => {
+  const { db, desk, fresh } = replayWorld();
+  const load = fresh();
+  const lint = (n: number): PoolRow => ({ repo: 'caraminden/theory-of-crafting', job_id: 910 + n, run_id: 910 + n, project_id: TOC, name: 'lint', labels: '[]', size: 4, ship: 0, first_seen: 0, placed_machine: null, placed_at: null, runner: null, ran_on: null, started_at: null, ended_at: n, cores: 1.6 });
+  const w = poolWorld({ limit: 32, store: books([1, 2, 3].map(lint)) });
+  // Rebuilt: a windowed game (no full-screen signal) at 55% of 32 threads, over owner-busy's half-the-CPU line; each
+  // running lint adds its 1.6 threads (5%). The pool's passes feed the owner's busy watch, as server.ts does.
+  const watch = new BusyWatch();
+  const jobs = () =>
+    [1, 2, 3, 4, 5].map((id) => {
+      const x = w.j(w.toc, id, { name: 'lint' });
+      const s = w.starts.find((y) => y.job === id);
+      return s ? { ...x, status: 'in_progress' as const, runner: `pool-m1-l${s.slot}-j${id}` } : x;
+    });
+  let busy = null;
+  // She has been playing for 2 minutes before ToC's lints queue: the busy spell has begun.
+  for (let n = 0; n < 13; n++) {
+    const pct = 55 + 5 * w.starts.length;
+    load.add(desk, { host: 'DESKTOP-G248IJ8', os: 'windows', cores: 32, cpu: pct, mem_total: 192 * 1024 * MiB, mem_free: 100 * 1024 * MiB, hv: { total: pct, vms: {} }, runners: [] }, w.now());
+    busy = watch.see({ now: w.now(), front: null, ownerCpu: pct, memFree: 100 * 1024 ** 3, memNeed: 4 * 1024 ** 3 }, 'Cara');
+    w.desk.pc = load.pcThreads(desk, w.now(), POOL.pcWindowMs, true);
+    // As server.ts's machines(): her use gives the machine its off words and its share.
+    w.desk.off = offWords({ pause: null, busy });
+    w.desk.share = busyShare({ pause: null, busy });
+    if (n >= 5) w.pool.pass(w.sight(jobs()));
+    w.tick(30_000);
+  }
+  assert.match(busy?.why ?? '', /^Cara's own programs are using \d+% of the CPU$/, 'the windowed game made her busy by its CPU alone');
+  assert.equal(w.desk.share, 0.7);
+  // 70% of 32 is 22: the game's 18 leaves room for two 2-thread lints, and their own load then fills it.
+  assert.deepEqual(
+    w.starts.map((s) => s.job),
+    [1, 2],
+    'two of the five lints: not zero, not all',
+  );
+  load.stop();
+  db.db.close();
+});

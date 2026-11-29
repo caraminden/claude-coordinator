@@ -1,21 +1,8 @@
 // The ship watcher (#1268): which runners are on a ship run's job now, from GitHub, sent to the runner agents.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { github } from './pool-fixtures.ts';
 import { queuedOn, ShipWatch, shipsOn, type PoolSight, type Ship } from '../src/ci-ships.ts';
-
-/** A fake GitHub: paths to bodies, a 304 for a path asked again with the etag it gave, and every path asked. */
-function github(pages: Record<string, unknown>) {
-  const asked: string[] = [];
-  const get = async (path: string, etag: string | null) => {
-    asked.push(path);
-    const body = pages[path];
-    if (body === undefined) return { status: 404, etag: null, body: { message: 'Not Found' } };
-    if (typeof body === 'number') return { status: body, etag: null, body: { message: body === 403 ? 'API rate limit exceeded' : '' } };
-    const tag = `"${JSON.stringify(body).length}"`;
-    return etag === tag ? { status: 304, etag: tag, body: null } : { status: 200, etag: tag, body };
-  };
-  return { get, asked, pages };
-}
 
 const runs = (repo: string) => `repos/${repo}/actions/runs?status=in_progress&per_page=50`;
 const jobs = (repo: string, id: number) => `repos/${repo}/actions/runs/${id}/jobs?filter=latest&per_page=100`;

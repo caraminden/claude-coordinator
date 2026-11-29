@@ -1,0 +1,277 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { line, needsOf, place, POOL, type PoolJob, type PoolMachine, settle, stepOf } from '../src/runner-pool.ts';
+import { CITADEL, job, MANDATE, MIN, NOW, PEEK, pc } from './pool-fixtures.ts';
+
+// The pool's line and placing rule (Build 11 P1, specs/one-runner-pool.md sections 3 and 4). Cara, 2026-11-27, #2264's
+// card Q2: "Citadel's ships first", "But dont make other schemes or even non-ships wait too long, let them take turns,
+// just prio ships and citadel"; and "if a machine doesnt have room, we can wait and load balance, not run the job starved".
+const ids = (xs: { job: PoolJob }[]) => xs.map((x) => x.job.id);
+
+test("the line: Citadel's ships, other ships oldest first, then the rest", () => {
+  const check = job({ id: 1, scheme: CITADEL, since: NOW - 3 * MIN });
+  const peekShipNew = job({ id: 2, scheme: PEEK, ship: true, since: NOW - 1 * MIN });
+  const peekShipOld = job({ id: 3, scheme: MANDATE, ship: true, since: NOW - 4 * MIN });
+  const citadelShip = job({ id: 4, scheme: CITADEL, ship: true, first: true, since: NOW });
+  assert.deepEqual(ids(line([check, peekShipNew, peekShipOld, citadelShip], NOW, new Map())), [4, 3, 2, 1]);
+});
+
+test('waiting 10 minutes moves a job up one step, each 10 minutes again', () => {
+  assert.equal(stepOf({ ship: false, first: false, since: NOW - (POOL.moveUpMs - 1) }, NOW), 2);
+  assert.equal(stepOf({ ship: false, first: false, since: NOW - POOL.moveUpMs }, NOW), 1);
+  assert.equal(stepOf({ ship: false, first: false, since: NOW - 2 * POOL.moveUpMs }, NOW), 0);
+  assert.equal(stepOf({ ship: true, first: true, since: NOW - 5 * POOL.moveUpMs }, NOW), 0);
+  // A check held 10 minutes by a stream of ships goes before the newer ones.
+  const check = job({ id: 1, scheme: PEEK, since: NOW - 10 * MIN });
+  const ships = [2, 3].map((id) => job({ id, scheme: MANDATE, ship: true, since: NOW - MIN }));
+  assert.deepEqual(ids(line([...ships, check], NOW, new Map())), [1, 2, 3]);
+  // Another scheme's ship stuck 10 minutes behind Citadel's moves level with it: oldest first.
+  const citadel = job({ id: 4, scheme: CITADEL, ship: true, first: true, since: NOW - MIN });
+  const peek = job({ id: 5, scheme: PEEK, ship: true, since: NOW - 11 * MIN });
+  assert.deepEqual(ids(line([citadel, peek], NOW, new Map())), [5, 4]);
+});
+
+test('the rest take turns: the scheme that has waited longest since its last start goes next', () => {
+  const peek = [1, 2, 3].map((id) => job({ id, scheme: PEEK, since: NOW - (5 - id) * MIN }));
+  const mandate = [4, 5].map((id) => job({ id, scheme: MANDATE, since: NOW - MIN }));
+  // Mandate never started, Peek did a minute ago: Mandate first, then they alternate, Peek's last ones at the end.
+  assert.deepEqual(ids(line([...peek, ...mandate], NOW, new Map([[PEEK, NOW - MIN]]))), [4, 1, 5, 2, 3]);
+  // Neither started: Peek's oldest job is older, so Peek goes first.
+  assert.deepEqual(ids(line([...peek, ...mandate], NOW, new Map())), [1, 4, 2, 5, 3]);
+});
+
+test('a job starts only where its size is free, and room is taken as jobs are placed', () => {
+  const jobs = [1, 2, 3].map((id) => job({ id, scheme: PEEK, since: NOW - id }));
+  const out = place({ jobs, machines: [pc({ id: 1, free: 9 })], now: NOW, lastStart: new Map(), warm: new Map() });
+  assert.deepEqual(
+    out.map((p) => p.machine),
+    [1, 1, null],
+  );
+  assert.equal(out[2].why, 'room on pc1: needs 4 threads, 1 free');
+  const short = place({ jobs: [job({ scheme: PEEK, needs: { os: 'linux', session: false, size: 8 } })], machines: [pc({ id: 1, free: 7 })], now: NOW, lastStart: new Map(), warm: new Map() });
+  assert.equal(short[0].machine, null);
+});
+
+test('a big job gets its room: after 2 minutes, nothing smaller starts on the machine it waits for', () => {
+  const big = (since: number) => job({ id: 1, scheme: MANDATE, since, needs: { os: 'linux', session: false, size: 8 } });
+  const small = job({ id: 2, scheme: PEEK, since: NOW });
+  const machines = [pc({ id: 1, free: 6 })];
+  const early = place({ jobs: [big(NOW - POOL.bigHoldMs + 1), small], machines, now: NOW, lastStart: new Map(), warm: new Map() });
+  assert.deepEqual(
+    early.map((p) => p.machine),
+    [null, 1],
+    'before 2 minutes the smaller job behind it still starts',
+  );
+  const late = place({ jobs: [big(NOW - POOL.bigHoldMs), small], machines, now: NOW, lastStart: new Map(), warm: new Map() });
+  assert.deepEqual(
+    late.map((p) => p.machine),
+    [null, null],
+  );
+  assert.match(late[0].why!, /nothing smaller starts there meanwhile/);
+  assert.equal(late[1].why, 'held for a bigger job ahead of it on pc1', "the held job isn't named: it may be another scheme's");
+  // Another machine with room still takes the small one.
+  const two = place({ jobs: [big(NOW - POOL.bigHoldMs), small], machines: [pc({ id: 1, free: 6, priority: 1 }), pc({ id: 2, free: 4, priority: 2 })], now: NOW, lastStart: new Map(), warm: new Map() });
+  assert.deepEqual(
+    two.map((p) => p.machine),
+    [null, 2],
+  );
+});
+
+test("a big job isn't held for while its owner's own use leaves it too little, so a game never freezes the small jobs (#2333 review)", () => {
+  const big = job({ id: 1, scheme: MANDATE, since: NOW - POOL.bigHoldMs, needs: { os: 'linux', session: false, size: 6 } });
+  const small = job({ id: 2, scheme: PEEK, since: NOW, needs: { os: 'linux', session: false, size: 2 } });
+  // 32 threads at the busy 70%: most 22, 18 in use, 4 free. A game's 18: even once CI there ends, 6 never fit.
+  const game = place({ jobs: [big, small], machines: [pc({ id: 1, limit: 16, free: 4, most: 22, left: 4 })], now: NOW, lastStart: new Map(), warm: new Map() });
+  assert.deepEqual(
+    game.map((p) => p.machine),
+    [null, 1],
+  );
+  assert.equal(game[0].why, "room on pc1: needs 6 threads, 4 free; the PC's own use leaves too little to hold it for");
+  // CI's own 14 of the 18: once those end there is room, so it holds as ever.
+  const ci = place({ jobs: [big, small], machines: [pc({ id: 1, limit: 16, free: 4, most: 22, left: 18 })], now: NOW, lastStart: new Map(), warm: new Map() });
+  assert.deepEqual(
+    ci.map((p) => p.machine),
+    [null, null],
+  );
+});
+
+test("a big job never holds a machine it can't ever fit: it waits for one that can, or says it's too big", () => {
+  const big = job({ id: 1, scheme: MANDATE, since: NOW - POOL.bigHoldMs, needs: { os: 'linux', session: false, size: 8 } });
+  const small = job({ id: 2, scheme: PEEK, since: NOW });
+  // pc1 comes first by its owner's order but can only ever lend 4; pc2 can lend 8 and is full: pc2 is the one held.
+  const out = place({ jobs: [big, small], machines: [pc({ id: 1, priority: 1, limit: 4, free: 4 }), pc({ id: 2, priority: 2, limit: 8, free: 0 })], now: NOW, lastStart: new Map(), warm: new Map() });
+  assert.deepEqual(
+    out.map((p) => p.machine),
+    [null, 1],
+  );
+  assert.equal(out[0].why, 'room on pc2: needs 8 threads, 0 free; nothing smaller starts there meanwhile');
+  const none = place({ jobs: [big, small], machines: [pc({ id: 1, limit: 4, free: 4 })], now: NOW, lastStart: new Map(), warm: new Map() });
+  assert.deepEqual(
+    none.map((p) => p.machine),
+    [null, 1],
+  );
+  assert.equal(none[0].why, 'too big for now: needs 8 threads, and the most CI may use on any machine for it is 4');
+});
+
+test("the owner's order first, then the warm machine, then the most room", () => {
+  const j = () => job({ scheme: PEEK });
+  const at = (machines: PoolMachine[], warm?: number) => place({ jobs: [j()], machines, now: NOW, lastStart: new Map(), warm: new Map(warm ? [[PEEK, warm]] : []) })[0].machine;
+  assert.equal(at([pc({ id: 1, priority: 2, free: 20 }), pc({ id: 2, priority: 1, free: 4 })]), 2);
+  assert.equal(at([pc({ id: 1, free: 20 }), pc({ id: 2, free: 4 })], 2), 2);
+  assert.equal(at([pc({ id: 1, free: 8 }), pc({ id: 2, free: 12 })]), 2);
+});
+
+// #2362: with two test-box VMs, the one with more room but its scheme's desktop job already on its screen was picked,
+// refused at the start, and the job waited beside the other VM, idle.
+test("a desktop job goes to a VM whose screen its scheme isn't using, one a VM in a look (two VMs)", () => {
+  const desk = (id: number) => job({ id, scheme: PEEK, needs: { os: 'windows', session: true, size: 4 } });
+  const vm = (id: number, o: Partial<PoolMachine> = {}) => pc({ id, name: `citadel-test-vm-${id}`, free: 12, ...o });
+  const at = (jobs: PoolJob[], machines: PoolMachine[]) => place({ jobs, machines, now: NOW, lastStart: new Map(), warm: new Map() }).map((p) => [p.job.id, p.machine, p.why]);
+  assert.deepEqual(at([desk(1)], [vm(1, { free: 16, desktop: [PEEK] }), vm(2)]), [[1, 2, null]], 'vm 1 has more room, but Peek is already on its screen');
+  assert.deepEqual(at([desk(1)], [vm(1, { desktop: [MANDATE] }), vm(2, { free: 8 })]), [[1, 1, null]], "another scheme's desktop job is its own business");
+  assert.deepEqual(
+    at([desk(1), desk(2), desk(3)], [vm(1), vm(2)]),
+    [
+      [1, 1, null],
+      [2, 2, null],
+      [3, null, 'its scheme already runs a desktop job on citadel-test-vm-1, citadel-test-vm-2'],
+    ],
+    'one each, and the third says why',
+  );
+  assert.deepEqual(at([job({ id: 4, scheme: PEEK })], [vm(1, { desktop: [PEEK] })]), [[4, 1, null]], 'a plain job still runs beside it');
+});
+
+test('a plain job never goes to a test-box VM while a PC lending its scheme CI runs its OS: it waits there for room; a VM is the fallback only with no such PC (#2363 follow-up)', () => {
+  // Peek run 46243771681, 2026-11-29: `bench` (peek-auras-ci) ran on citadel-test-vm-2, which has no MSVC, and failed to link.
+  const build = (id: number, since = NOW) => job({ id, scheme: PEEK, since, needs: { os: 'windows', session: false, size: 4 } });
+  const vm = (id: number, o: Partial<PoolMachine> = {}) => pc({ id, name: `citadel-test-vm-${id}`, limit: 8, free: 8, ...o });
+  const cara = (o: Partial<PoolMachine> = {}) => pc({ id: 7, name: 'cara-desktop', session: false, limit: 8, free: 8, ...o });
+  const at = (jobs: PoolJob[], machines: PoolMachine[]) => place({ jobs, machines, now: NOW, lastStart: new Map(), warm: new Map() }).map((p) => [p.job.id, p.machine, p.why]);
+  const away = 'test-box VMs take only desktop and perf jobs while cara-desktop can run it';
+  assert.deepEqual(at([build(1)], [vm(12), vm(13), cara({ free: 0 })]), [[1, null, `room on cara-desktop: needs 4 threads, 0 free (${away})`]], 'cara-desktop full, both VMs free: it waits');
+  assert.deepEqual(at([build(1, NOW - 60 * MIN)], [vm(12), cara({ free: 0 })]), [[1, null, `room on cara-desktop: needs 4 threads, 0 free; nothing smaller starts there meanwhile (${away})`]], 'however long it has waited');
+  assert.deepEqual(at([build(1)], [vm(12), cara({ off: 'is paused' })]), [[1, null, `cara-desktop is paused (${away})`]], 'a paused PC is waited for too: its VMs share its CPU');
+  assert.deepEqual(at([build(1)], [vm(12), cara({ os: ['linux'] })]), [[1, 12, null]], 'no PC of its OS: the VM is the fallback');
+  assert.deepEqual(at([build(1)], [vm(12), cara({ limit: 2, free: 2 })]), [[1, 12, null]], 'nor one it can never fit');
+  assert.deepEqual(at([build(1)], [vm(12), cara()]), [[1, 7, null]]);
+  // Run 46252154759, 2026-11-29 02:24 PST: `build` went to citadel-test-vm-2 after this rule was live, and failed to link.
+  assert.deepEqual(at([build(1)], [vm(13, { session: false, vm: true }), cara({ free: 0 })]), [[1, null, `room on cara-desktop: needs 4 threads, 0 free (${away})`]], "a VM whose screen isn't ready is still a VM, not a PC");
+  assert.deepEqual(at([build(1)], [vm(12), cara({ limit: 2, free: 0, cap: 8 })]), [[1, null, `too big for now: needs 4 threads, and the most CI may use on any machine for it is 2 (${away})`]], "minion turns there for now don't make the PC one it can never fit");
+});
+
+test("a desktop job gets the VM while Peek's builds wait for cara-desktop, two VMs too (#2363)", () => {
+  // Run 46225170699, 2026-11-28 23:28 PST: build-e2e took the VM for 5.8 min while `screen` waited, cara-desktop's slots free soon after.
+  const build = (id: number) => job({ id, scheme: PEEK, needs: { os: 'windows', session: false, size: 4 } });
+  const desk = (id: number, scheme = PEEK) => job({ id, scheme, needs: { os: 'windows', session: true, size: 4 } });
+  const vm = (id: number) => pc({ id, name: `citadel-test-vm-${id}`, limit: 4, free: 4 });
+  const cara = (o: Partial<PoolMachine> = {}) => pc({ id: 7, name: 'cara-desktop', session: false, limit: 8, free: 8, ...o });
+  const at = (jobs: PoolJob[], machines: PoolMachine[]) => place({ jobs, machines, now: NOW, lastStart: new Map(), warm: new Map() }).map((p) => [p.job.id, p.machine, p.why]);
+  const waits = 'room on cara-desktop: needs 4 threads, 0 free (test-box VMs take only desktop and perf jobs while cara-desktop can run it)';
+  assert.deepEqual(
+    at([build(1), build(2), build(3), desk(4)], [vm(12), cara()]),
+    [
+      [1, 7, null],
+      [2, 7, null],
+      [3, null, waits],
+      [4, 12, null],
+    ],
+    'the third build waits for cara-desktop, and `screen` gets the VM',
+  );
+  assert.deepEqual(
+    at([build(1), build(2), desk(4), desk(5, MANDATE)], [vm(12), vm(13), cara({ limit: 4, free: 4 })]),
+    [
+      [1, 7, null],
+      [5, 12, null],
+      [2, null, waits],
+      [4, 13, null],
+    ],
+    "two VMs: both go to desktop jobs (Mandate's takes its turn in line)",
+  );
+});
+
+test("a Rust scheme's Windows build never goes to a PC whose runner agent reports no MSVC: it waits for one that has it (#2390)", () => {
+  // Peek runs 46248687951 and 46249544185, 2026-11-29: build and bench (peek-auras-ci) went to caras-laptop, which has no
+  // Visual Studio Build Tools, and Git's GNU `link` failed them ("link: extra operand").
+  const build = (id: number) => job({ id, scheme: PEEK, needs: needsOf(['self-hosted', 'peek-auras-ci'], 'Peek Auras', true) });
+  const laptop = (o: Partial<PoolMachine> = {}) => pc({ id: 2, name: 'caras-laptop', session: false, limit: 16, free: 16, msvc: false, ...o });
+  const cara = (o: Partial<PoolMachine> = {}) => pc({ id: 7, name: 'cara-desktop', session: false, limit: 8, free: 8, msvc: true, ...o });
+  const vm = (o: Partial<PoolMachine> = {}) => pc({ id: 13, name: 'citadel-test-vm-2', limit: 8, free: 8, msvc: false, ...o });
+  const at = (jobs: PoolJob[], machines: PoolMachine[]) => place({ jobs, machines, now: NOW, lastStart: new Map(), warm: new Map() }).map((p) => [p.job.id, p.machine, p.why]);
+  assert.deepEqual(at([build(1)], [laptop(), cara()]), [[1, 7, null]], 'the laptop has more room, but cara-desktop links');
+  assert.deepEqual(at([build(1)], [laptop(), cara({ free: 0 })]), [[1, null, 'room on cara-desktop: needs 4 threads, 0 free']], 'it waits for cara-desktop, not the free laptop');
+  assert.deepEqual(at([build(1)], [laptop(), vm()]), [[1, null, 'it builds Rust, which links with MSVC (Visual Studio Build Tools), and no machine lending its scheme CI has it: caras-laptop, citadel-test-vm-2']], 'no machine with MSVC: it waits, saying what to install');
+  assert.deepEqual(at([build(1)], [laptop({ msvc: null })]), [[1, 2, null]], 'an agent from before the probe is not refused');
+  assert.deepEqual(
+    at([build(1)], [laptop(), vm({ msvc: null })]),
+    [[1, null, 'it builds Rust, which links with MSVC (Visual Studio Build Tools), and no machine lending its scheme CI has it: caras-laptop, citadel-test-vm-2']],
+    'a test-box VM has no build tools (#2363): it takes one only once its agent reported MSVC there',
+  );
+  assert.deepEqual(at([build(1)], [laptop(), vm({ msvc: true })]), [[1, 13, null]]);
+  assert.deepEqual(
+    at([build(1)], [laptop(), vm({ msvc: null, session: false, vm: true })]).map(([id, m]) => [id, m]),
+    [[1, null]],
+    "nor while its screen isn't signed in: it's still a VM",
+  );
+  const plain = job({ id: 2, scheme: PEEK, needs: needsOf(['self-hosted', 'peek-auras-ci'], 'Peek Auras') });
+  assert.deepEqual(at([plain], [laptop(), cara()]), [[2, 2, null]], "a scheme that doesn't build Rust still goes where the room is");
+  const desk = job({ id: 3, scheme: PEEK, needs: needsOf(['self-hosted', 'peek-auras-desktop'], 'Peek Auras', true) });
+  assert.deepEqual(at([desk], [vm(), cara()]), [[3, 13, null]], "a desktop job keeps the VM rule (#2363): it isn't held to MSVC");
+  assert.deepEqual(needsOf(['self-hosted', 'citadel-ci-linux'], 'Citadel', true).msvc, undefined, 'a Linux job never needs MSVC');
+});
+
+test('why a job waits when no machine can take it', () => {
+  const why = (j: PoolJob, machines: PoolMachine[]) => place({ jobs: [j], machines, now: NOW, lastStart: new Map(), warm: new Map() })[0].why;
+  assert.equal(why(job({ scheme: 99 }), [pc({ id: 1 })]), 'no machine lends CI to its scheme');
+  assert.equal(why(job({ scheme: PEEK, needs: { os: 'windows', session: false, size: 4 } }), [pc({ id: 1, os: ['linux'] })]), 'no machine lending its scheme CI runs Windows');
+  assert.equal(why(job({ scheme: PEEK, needs: { os: 'windows', session: true, size: 4 } }), [pc({ id: 1, session: false })]), "no test-box VM lending its scheme CI is signed in on Windows (a desktop job never runs on a person's own screen)");
+  assert.equal(why(job({ scheme: PEEK }), [pc({ id: 1, name: 'cara-desktop', off: 'is offline' })]), 'cara-desktop is offline');
+  assert.match(why(job({ scheme: PEEK, needs: { os: null, session: false, size: 4 } }), [pc({ id: 1 })])!, /name no Windows or Linux runner/);
+  // A machine that is off never takes it, even with room.
+  assert.equal(place({ jobs: [job({ scheme: PEEK })], machines: [pc({ id: 1, off: 'is paused' })], now: NOW, lastStart: new Map(), warm: new Map() })[0].machine, null);
+});
+
+test("a job's needs come from its labels", () => {
+  assert.deepEqual(needsOf(['self-hosted', 'peek-auras-ci'], 'Peek Auras'), { os: 'windows', session: false, size: POOL.sizes.ci });
+  assert.deepEqual(needsOf(['self-hosted', 'citadel-ci-linux', 'citadel-ci-linux-side'], 'Citadel'), { os: 'linux', session: false, size: 4 });
+  assert.deepEqual(needsOf(['self-hosted', 'citadel-ci-linux-check'], 'Citadel'), { os: 'linux', session: false, size: 4 });
+  assert.deepEqual(needsOf(['self-hosted', 'Peek-Auras-Desktop'], 'Peek Auras'), { os: 'windows', session: true, size: 4 });
+  // #2360: Delve's perf and screenshot jobs draw a window, so they go to a VM's session too; another scheme's perf label doesn't.
+  assert.deepEqual(needsOf(['self-hosted', 'delve-perf'], 'Delve'), { os: 'windows', session: true, size: 4 });
+  assert.deepEqual(needsOf(['self-hosted', 'delve-perf'], 'Peek Auras'), { os: null, session: false, size: 4 });
+  assert.deepEqual(needsOf(['self-hosted', 'citadel-ci-linux', 'citadel-ci-linux-long', 'citadel-heavy-suite'], 'Citadel'), { os: 'linux', session: false, size: 6 });
+  assert.deepEqual(needsOf(['self-hosted', 'citadel-ci-linux', 'citadel-heavy-desktop'], 'Citadel'), { os: 'linux', session: false, size: 8 });
+  assert.deepEqual(needsOf(['self-hosted', 'mandate-ci-linux', 'citadel-heavy-what'], 'Mandate'), { os: 'linux', session: false, size: POOL.sizes.heavyUnknown });
+  assert.deepEqual(needsOf(['self-hosted', 'linux', 'x64'], 'Mandate'), { os: 'linux', session: false, size: 4 });
+  assert.deepEqual(needsOf(['self-hosted'], 'Mandate'), { os: null, session: false, size: 4 });
+});
+
+test('the books follow the job each runner really took: a same-repo swap books neither job twice', () => {
+  const r = (name: string, job: number, at = NOW, labels = ['self-hosted', 'peek-auras-ci']) => ({ name, repo: 'o/peek', machine: 1, job, labels, at });
+  // s2 was made for job 20 but took job 10 (s1's); s1 hasn't taken one yet: s1 now stands for job 20.
+  const a = settle([r('s1', 10), r('s2', 20)], [{ repo: 'O/Peek', id: 10, runner: 's2' }], NOW);
+  assert.deepEqual(Object.fromEntries(a.holds), { s1: { machine: 1, job: 20 }, s2: { machine: 1, job: 10 } });
+  assert.deepEqual(a.free, []);
+  assert.deepEqual(a.reap, []);
+  // Both swapped: each holds the other's.
+  const b = settle(
+    [r('s1', 10), r('s2', 20)],
+    [
+      { repo: 'o/peek', id: 20, runner: 's1' },
+      { repo: 'o/peek', id: 10, runner: 's2' },
+    ],
+    NOW,
+  );
+  assert.deepEqual(Object.fromEntries(b.holds), { s1: { machine: 1, job: 20 }, s2: { machine: 1, job: 10 } });
+  // s2 took s1's job and s1 is past the 2 minutes: s1 is reaped, and job 20 waits again.
+  const c = settle([r('s1', 10, NOW - POOL.reapMs), r('s2', 20)], [{ repo: 'o/peek', id: 10, runner: 's2' }], NOW);
+  assert.deepEqual(c.reap, ['s1']);
+  assert.deepEqual(c.free, [20]);
+  assert.deepEqual(Object.fromEntries(c.holds), { s2: { machine: 1, job: 10 } });
+  // Another repo's runner of the same name takes nothing of this one's.
+  const d = settle([r('s1', 10)], [{ repo: 'o/mandate', id: 10, runner: 's1' }], NOW);
+  assert.deepEqual(Object.fromEntries(d.holds), { s1: { machine: 1, job: 10 } });
+  // s2 (a -side runner) took s1's job; s1 (-long) can't take s2's -side job, so it holds none and job 20 waits again.
+  const e = settle([r('s1', 10, NOW, ['self-hosted', 'peek-auras-ci-long']), r('s2', 20, NOW, ['self-hosted', 'peek-auras-ci-side'])], [{ repo: 'o/peek', id: 10, runner: 's2' }], NOW);
+  assert.deepEqual(Object.fromEntries(e.holds), { s1: { machine: 1, job: null }, s2: { machine: 1, job: 10 } });
+  assert.deepEqual(e.free, [20]);
+});

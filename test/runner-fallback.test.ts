@@ -4,6 +4,7 @@ import type { PoolSight, SeenJob } from '../src/ci-ships.ts';
 import { actionsMinutes, FALLBACK, type FallbackDeps, type FallbackLook, Fallbacks, type Gh, machineReasons, noMachine, PERIGEE_HEAVY, perigeeNext, perigeeRunner, restartOnGithub, routeOf } from '../src/runner-fallback.ts';
 import type { PoolJob, PoolMachine, PoolPc } from '../src/runner-pool.ts';
 import { RunnerPool } from '../src/runner-pool.ts';
+import { makeJob, makePc } from './pool-fixtures.ts';
 
 // Where a pool job goes when no machine can take it (Build 11 P5, specs/one-runner-pool.md section 5). Cara, 2026-11-27,
 // #2264's card Q3: "Public repos go to GitHub", "perigee can be a fallback for private repos, just need to load balance
@@ -12,12 +13,8 @@ const NOW = Date.UTC(2026, 10, 28, 8, 0);
 const MIN = 60_000;
 const PEEK = 5;
 
-function job(o: Partial<PoolJob> = {}): PoolJob {
-  return { repo: 'caraminden/peek-auras', id: 1, run: 1, name: 'build', scheme: PEEK, ship: true, first: false, since: NOW, needs: { os: 'windows', session: false, size: 4 }, ...o };
-}
-function pc(o: Partial<PoolMachine> = {}): PoolMachine {
-  return { id: 1, name: 'cara-desktop', priority: null, os: ['windows', 'linux'], session: true, schemes: [PEEK], limit: 16, free: 16, off: null, ...o };
-}
+const job = (o: Partial<PoolJob> = {}): PoolJob => makeJob({ repo: 'caraminden/peek-auras', id: 1, run: 1, name: 'build', scheme: PEEK, ship: true, first: false, since: NOW, needs: { os: 'windows', session: false, size: 4 } }, o);
+const pc = (o: Partial<PoolMachine> = {}): PoolMachine => makePc({ id: 1, name: 'cara-desktop', priority: null, os: ['windows', 'linux'], session: true, schemes: [PEEK], limit: 16, free: 16, off: null }, o);
 test('"no room" is not "no machine": only no machine can lead to a fallback', () => {
   const none = (j: PoolJob, ms: PoolMachine[]) => noMachine(j, ms);
   assert.equal(none(job(), [pc({ free: 0 })]), false, 'machines on but full, or held for a big job: no room');

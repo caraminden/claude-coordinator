@@ -508,7 +508,7 @@ function folderAdder(m) {
   const add = h('button', { type: 'button', class: 'secondary small' }, 'Add folder');
   const go = () => {
     const p = path.value.trim();
-    if (!p) return path.focus();
+    if (!p) return (toast(`Type the full path of a folder on ${m.name} first`), path.focus());
     folderDrafts.delete(m.id);
     path.value = '';
     addFolder(m, p);

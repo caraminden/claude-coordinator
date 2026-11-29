@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { attention, attentionItems, verdictOf, type Facts } from '../src/attention.ts';
 import { ciHold, itself } from '../src/waits-on.ts';
+import { join } from 'node:path';
+import { Store } from '../src/db.ts';
 import { bootServer, ok } from './helpers.ts';
 
 const NOW = Date.parse('2026-11-28T20:00:00Z');
@@ -125,8 +127,10 @@ test("a blocking role its viewer manages carries Set up again (Set up before any
   assert.equal(item({ ...gpu, failed: false }).action?.label, 'Set up');
   assert.deepEqual(item({ ...gpu, manages: false }).action, { label: 'Machines', href: `#/p/${TOC}/machines/dragonbox` });
   // Pressed: the new run is going, so the same item moves with nothing to press, and the dot isn't red.
-  const going = attention({ ...empty(), machines: [{ ...gpu, failed: false, setting: true }] });
-  assert.equal(going.items[0].id, item(gpu).id);
+  const going = attention({ ...empty(), machines: [{ ...gpu, run: 'r2', failed: false, setting: true }] });
+  // Its own run's id: if that run fails, it is a new item the strip shows, not the one it holds as done.
+  assert.notEqual(going.items[0].id, item({ ...gpu, run: 'r1' }).id);
+  assert.notEqual(item({ ...gpu, run: 'r2' }).id, item({ ...gpu, run: 'r1' }).id);
   assert.equal(going.items[0].group, 'moving');
   assert.ok(going.items[0].action && 'href' in going.items[0].action);
   assert.deepEqual(going.verdicts[TOC], { tone: 'moving', word: '1 moving' });
@@ -256,6 +260,32 @@ test("the verdict: stuck is red; quiet never counts; another scheme's items stay
     items.map((i) => i.group),
     ['stuck', 'quiet'],
   );
+});
+
+test("GET /api/attention: Set up again only on the viewer's own machine, since only its owner may press it (admins too); another's links to its card", async () => {
+  const srv = await bootServer();
+  try {
+    const p = ok(await srv.call('/api/projects', { name: 'Peek Auras' }));
+    const store = new Store(join(srv.data, 'coordinator.db'));
+    const cara = store.findUser('name', 'Cara')!;
+    const dana = store.createUser({ name: 'Dana', login: 'dana' });
+    const run = { id: 'r1', role: 'gpu', kind: 'setup', at: 1, by: 'Cara', done: 2, ok: false, steps: [] };
+    for (const [name, owner] of [
+      ['caras-box', cara.id],
+      ['danas-box', dana.id],
+    ] as const) {
+      const m = store.createMachine(name, '', 'Cara', owner);
+      store.setMachineRole(m.id, 'gpu', { on: true, projects: [p.id], setup: { run } });
+    }
+    const items: { id: string; what: string; action?: { label: string; post?: string; href?: string } }[] = ok(await srv.call(`/api/attention?scheme=${p.id}`)).items;
+    const of = (name: string) => items.find((i) => i.what.includes(name))!;
+    assert.equal(of('caras-box').action?.label, 'Set up again');
+    assert.match(of('caras-box').id, /:r1$/);
+    assert.deepEqual(of('danas-box').action, { label: 'Machines', href: `#/p/${p.id}/machines/danas-box` });
+    await srv.settled();
+  } finally {
+    await srv.stop();
+  }
 });
 
 test('GET /api/attention answers every scheme the person sees with a verdict, and 404s a scheme they cannot', async () => {

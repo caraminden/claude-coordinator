@@ -62,9 +62,10 @@ export interface Facts {
   failedTries: { scheme: number; target: string; minion: number | null; title: string; kind: string; at: number; fixing: boolean }[];
   /**
    * Each machine's roles that are on but can't do their work, per scheme they serve: `blocks` from demand(), `failed` a set
-   * up that failed, `setting` a Set up running now, `manages` whether the viewer may press Set up.
+   * up that failed, `setting` a Set up running now, `manages` whether the viewer may press Set up (its owner),
+   * `run` the id of the role's last run.
    */
-  machines: { machine: number; name: string; role: Role; roleName: string; schemes: number[]; blocks: boolean; failed: boolean; setting?: boolean; manages?: boolean }[];
+  machines: { machine: number; name: string; role: Role; roleName: string; schemes: number[]; blocks: boolean; failed: boolean; setting?: boolean; manages?: boolean; run?: string | null }[];
   /** The viewer's own workers that are on and here but signed out of Claude, so none of their turns start there (public/machine-worker-row.js workerState). */
   signIns: { machine: number; name: string; schemes: number[] }[];
   now: number;
@@ -207,7 +208,8 @@ export function attentionItems(f: Facts): Item[] {
     for (const s of m.schemes.filter((x) => shown.has(x))) {
       const page = { label: 'Machines', href: `#/p/${s}/machines/${m.name}` };
       const why = m.failed ? `${m.roleName} set up failed on ${m.name}` : `${m.name} can't do ${m.roleName} yet`;
-      const id = `machine:${m.machine}:${m.role}:${s}`;
+      // Its last run is in the id, so a Set up pressed here that then fails is a new item, not one the strip holds as done.
+      const id = `machine:${m.machine}:${m.role}:${s}${m.run ? `:${m.run}` : ''}`;
       // What waits, in words: GPU jobs and builds are the only work a role is asked for (Machines.demand).
       const work = m.role === 'gpu' ? 'GPU jobs' : m.role === 'builds' ? 'Builds' : `${m.roleName} jobs`;
       if (m.setting) {

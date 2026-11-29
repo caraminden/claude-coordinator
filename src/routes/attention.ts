@@ -61,15 +61,18 @@ async function facts({ app, session }: Pick<Ctx, 'app' | 'session'>, only: numbe
     else if (pausedRoles(store, m.id)?.includes('ci')) pauses.push({ machine: m.id, name: m.name, by: null, words: 'with Pause all', kind: 'all', schemes: lent, manages });
     const { blocks } = app.machines.demand(m);
     for (const r of roles) {
-      const run = r.setup?.run as { ok?: boolean | null; done?: number | null; kind?: string } | undefined;
+      const run = r.setup?.run as { id?: string; ok?: boolean | null; done?: number | null; kind?: string } | undefined;
       const failed = r.on && run?.ok === false;
       // A Set up running now replaced the failed run: the item stays, moving, until it ends.
       const setting = r.on && run?.kind === 'setup' && !run.done;
-      if (failed || blocks.includes(r.role)) machines.push({ machine: m.id, name: m.name, role: r.role, roleName: ROLE_NAMES[r.role], schemes: r.projects, blocks: blocks.includes(r.role), failed, setting, manages });
+      // Set up runs installers on that PC, so only its owner may press it (src/role-setup.ts start), admins included.
+      const setsUp = m.owner_id !== null && m.owner_id === session.uid;
+      if (failed || blocks.includes(r.role)) machines.push({ machine: m.id, name: m.name, role: r.role, roleName: ROLE_NAMES[r.role], schemes: r.projects, blocks: blocks.includes(r.role), failed, setting, manages: setsUp, run: run?.id || null });
     }
-    // The viewer's own worker, on and here, signed out of every linked account: as its row's workerState reads it.
+    // The viewer's own worker whose row reads "Needs a Claude sign-in": what public/machine-worker-row.js workerState checks first stays its own.
     const w = m.owner_id !== null && m.owner_id === session.uid ? app.machines.workers?.view(m) : null;
-    if (w?.on && w.here && (w.signed_in === false || (w.accounts?.length && !w.accounts.some((a) => a.there === 'in')))) signIns.push({ machine: m.id, name: m.name, schemes: roles.find((r) => r.role === 'turns')?.projects ?? [] });
+    const before = !w?.on || !w.here || w.twice || !w.image || w.image.state === 'failed' || w.image.state === 'building' || w.full || !!w.claude_wanted;
+    if (w && !before && (w.signed_in === false || (w.accounts?.length && !w.accounts.some((a) => a.there === 'in')))) signIns.push({ machine: m.id, name: m.name, schemes: roles.find((r) => r.role === 'turns')?.projects ?? [] });
   }
   // A job is a pause's only when no machine lending its scheme CI is free of one (a busy or full one frees by itself).
   const lenders = (scheme: number) => store.listMachines().filter((m) => store.machineRoles(m.id).some((r) => r.role === 'ci' && r.projects.includes(scheme)));

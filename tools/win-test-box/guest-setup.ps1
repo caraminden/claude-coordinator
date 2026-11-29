@@ -5,7 +5,7 @@
 #     blank the screen;
 #   - 125% display scaling, and Windows 11's rounded corners forced on (the Hyper-V display adapter
 #     draws square ones otherwise);
-#   - no notifications over tests, and Windows Update never restarts it while signed in;
+#   - no notifications over tests, and a startup task that signs it in again after an update's restart;
 #   - keeps local crash dumps in C:\CrashDumps, readable by `citadel` (#549);
 #   - Git, Node (for Citadel's machine agent), mise and Tailscale;
 #   - then restarts the box once, so the scaling takes.

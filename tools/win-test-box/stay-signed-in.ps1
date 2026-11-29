@@ -94,8 +94,8 @@ if ($Mode -eq 'Guard') {
     $on = (Get-ItemProperty $winlogon -ErrorAction SilentlyContinue).AutoAdminLogon
     $secret = [CitadelLsa]::Get('DefaultPassword')
     $state = "AutoAdminLogon '$on', stored password $(if ($secret) { 'present' } elseif ($null -eq $secret) { 'MISSING' } else { 'BLANK' })"
-    if ($on -eq '1' -and $secret) { Note "start: $state. Fine."; return }
     $keep = [CitadelLsa]::Get($kept)
+    if ($on -eq '1' -and $secret) { Note "start: $state, kept password $(if ($keep) { 'present' } else { 'MISSING' }). Fine."; return }
     if (-not $keep) { Note "start: $state. No kept password to put back: run fix-autologon.ps1 on the host."; return }
     Set-Autologon $keep
     Note "start: $state. Put the autologon back."
@@ -108,6 +108,7 @@ if ($Mode -eq 'Guard') {
     Set-Content -Path $mark -Value (Get-Date).ToUniversalTime().ToString('u')
     Note 'nobody signed in: restarting to sign in.'
     shutdown.exe /r /t 5 /c 'Citadel: signing citadel back in' | Out-Null
+    if ($LASTEXITCODE) { Remove-Item $mark -ErrorAction SilentlyContinue; Note "shutdown.exe refused the restart (exit $LASTEXITCODE)." }
   } catch { Note "failed: $($_.Exception.Message)"; throw }
   return
 }
@@ -220,7 +221,7 @@ $lines = if (Test-Path $guardLog) { @(Get-Content $guardLog).Count } else { 0 }
 Start-ScheduledTask -TaskName $guardTask
 $line = $null
 foreach ($i in 1..30) { Start-Sleep -Seconds 1; if ((Test-Path $guardLog) -and @(Get-Content $guardLog).Count -gt $lines) { $line = @(Get-Content $guardLog)[-1]; break } }
-if ($keep -and $line -and $line -notlike '*Fine.') { throw "the task '$guardTask' ran and did not find a working autologon: $line" }
+if ($keep -and $line -notlike '*kept password present. Fine.') { throw "the task '$guardTask' did not report a working autologon and its kept password within 30 s (its line: $line). If the box started under 3 minutes ago the task may be mid-repair: run this again then." }
 if ($keep) { "Signs in as citadel at every start$(if (-not $Password) { ' (stored password left as it was)' }); password never expires; Windows' sign-in after updates off" }
 else { 'WARNING: no password is stored and none was given, so the box will not sign itself in: run fix-autologon.ps1 on the host' }
-"The task '$guardTask' puts the sign-in back after an update's restart. Its check just now: $(if ($line) { $line } else { 'WARNING: no line within 30 s (it may be mid-check; see ' + $guardLog + ')' })"
+"The task '$guardTask' puts the sign-in back after an update's restart. Its check just now: $line"

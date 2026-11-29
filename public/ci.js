@@ -274,7 +274,8 @@ function healthBlock(t, ui, id) {
   const [row] = settingsRow(
     { key: `ci-health-${id}`, part: 'ci-health', icon: 'shield', hue, title: 'Test health', summary: [toneChip(tone, word), lr ? `${lr.red} of ${lr.runs} land runs red in a day` : 'no land runs in a day'] },
     statTiles([String(flakes), 'flaky files', flakes ? 'waiting' : 'done'], [String(unfixed), 'with nobody on them', unfixed ? 'waiting' : 'done'], lr && [`${lr.red}/${lr.runs}`, 'land runs red', lr.red ? 'waiting' : 'done'], t.fast && [t.fast.state, 'fast mode', stuck ? 'danger' : 'running']),
-    h('p', { class: 'look-prose' }, 'Each flaky file, why land runs went red and fast mode are in the Test health tab, with Start fix minion. ', open),
+    h('p', { class: 'look-prose' }, 'Each flaky file, why land runs went red and fast mode are in the Test health tab, with Start fix minion.'),
+    h('div', { class: 'settings-row-actions' }, open),
   );
   return block(null, hue, 'ci-health-row', row);
 }

@@ -87,6 +87,7 @@ import {
   trackOffline,
   stuckProblems,
   refusedProblems,
+  strandedProblems,
   hungProblems,
   starvedProblems,
   ranSince,
@@ -324,6 +325,8 @@ export interface CiHealthDeps {
   pool?: (p: Project) => string[] | null;
   /** #2320: the pool machines lending a scheme CI that refused their last starts in a row (src/runner-pool.ts refusals): the scheme's runners are down, whatever else is online. */
   poolRefusals?: (p: Project) => { machine: string; why: string }[];
+  /** #2385: a pool scheme's queued jobs whose labels no runner serves (src/runner-pool.ts stranded). */
+  poolStranded?: (p: Project) => { job: string; labels: string[] }[];
   /** #2231: a scheme's retro-log lines from `since` (its ship script's fallbacks); none, and no fallbacks show or ring. */
   retro?: (project: Project, since: number, now: number) => Promise<RetroLine[]>;
   /** #2231: each poll's ship runs' push-to-verdict, for the Numbers tab (CiNumbers.own); none, and they aren't kept. */
@@ -658,6 +661,7 @@ export class CiHealth {
     // A pool scheme a machine can take jobs for has no runner whose being offline strands them: the pool's line says why each waits.
     if (!this.deps.pool?.(p)?.length) out.push(...(runners ? stuckProblems(runners, all, saved.offline, now) : (saved.problems ?? []).filter((x) => x.key.startsWith('stuck:'))));
     if (!this.deps.pool?.(p)?.length) out.push(...refusedProblems(p, this.deps.poolRefusals?.(p) ?? []));
+    out.push(...strandedProblems(p, this.deps.poolStranded?.(p) ?? []));
     out.push(...hungProblems(all, now, this.deps.longs?.() ?? []));
 
     const branch = (await this.read(`repos/${slug}`, as))?.default_branch ?? 'main';

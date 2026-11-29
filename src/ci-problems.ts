@@ -3,6 +3,7 @@ import { lines } from './approvals.ts';
 import type { Project } from './db.ts';
 import { ciState } from './ci-verdict.ts';
 import { pacific } from './pacific.ts';
+import { runnerLabel } from './ci-runner.ts';
 import { quietUntil } from './alert-wakes.ts';
 import type { Job, Run, Runner } from './ci-health.ts';
 import { LONG_MINUTES, type LongJob } from './long-jobs.ts';
@@ -203,6 +204,29 @@ export function refusedProblems(p: { id: number; name: string }, refused: { mach
       plain: { what: `${p.name}'s CI can't start: ${names} refuses to start runners`, next: `Update the runner agent on ${names}; jobs then start by themselves` },
     },
   ];
+}
+
+/**
+ * #2385: a queued pool job whose labels name no runner the pool serves (a dead standing-runner label such as Peek's `peek-auras-heavy`)
+ * waits forever, and no machine's reason says so. One problem per job name (a workflow's job), so its Taskmaster hears once.
+ */
+export function strandedProblems(p: { id: number; name: string }, jobs: { job: string; labels: string[] }[]): Problem[] {
+  const ci = runnerLabel(p.name);
+  const seen = new Set<string>();
+  const out: Problem[] = [];
+  for (const { job, labels } of jobs) {
+    if (seen.has(job)) continue;
+    seen.add(job);
+    const asked = labels.filter((l) => l.toLowerCase() !== 'self-hosted' && !/^citadel-heavy-/.test(l.toLowerCase())).join(', ') || labels.join(', ');
+    out.push({
+      key: `pool-stranded:${p.id}:${job}`,
+      title: `CI: ${job} asks for ${asked}, which no runner serves`,
+      why: `${p.name} is on the runner pool, which serves only \`${ci}\` and \`${ci}-linux\` (plus \`citadel-heavy-<kind>\` for a size); a job with any other label waits forever`,
+      fix: `change the workflow's runs-on for ${job} to ["self-hosted", "${ci}"] (add "citadel-heavy-<kind>" for a heavy job)`,
+      plain: { what: `${p.name}'s ${job} job is stuck: it asks for ${asked}, which no runner serves`, next: `Its workflow's runs-on needs the pool's label (${ci}); the job runs once it's changed` },
+    });
+  }
+  return out;
 }
 
 /** The minutes a long job may run: its command's DEADLINE_MIN=<n> when it sets one, else LONG_MINUTES (the run's own time limit, 6 h). */

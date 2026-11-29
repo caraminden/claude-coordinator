@@ -561,6 +561,8 @@ export class RunnerPool {
   private refused = new Map<number, { n: number; why: string }>();
   /** Each scheme's queued jobs' needs at the last look, for able(). */
   private queued = new Map<number, Needs[]>();
+  /** Each scheme's queued jobs whose labels name no runner the pool serves, at the last look (#2385). */
+  private strandedJobs = new Map<number, { job: string; labels: string[] }[]>();
   /** Each job kind's measured runs (threads), newest first, at most POOL.measure.runs (#2333). */
   private runs = new Map<string, number[]>();
   /** A running job's runner samples so far (threads), and the newest one's time. */
@@ -631,6 +633,11 @@ export class RunnerPool {
     const pcFor = (n: Needs) => !n.session && lent.some((m) => !m.session && m.os.includes(n.os!) && m.limit >= n.size);
     const fits = (n: Needs) => n.os !== null && can.some((m) => m.os.includes(n.os!) && (n.session ? m.session : !m.session || !pcFor(n)));
     return (this.queued.get(scheme) ?? []).every(fits) ? can.map((m) => m.name) : [];
+  }
+
+  /** The scheme's queued jobs whose labels name no Windows or Linux runner: no machine could ever take them (#2385). */
+  stranded(scheme: number): { job: string; labels: string[] }[] {
+    return this.strandedJobs.get(scheme) ?? [];
   }
 
   /** The machines lending the scheme CI that refused their last POOL.refusedAfter starts in a row, with the last refusal (#2320). */
@@ -910,6 +917,9 @@ export class RunnerPool {
     const after = usedNow();
     const startingJobs = waiting.filter((j) => covered.has(`${j.repo}#${j.id}`));
     this.queued = queued;
+    const stranded = new Map<number, { job: string; labels: string[] }[]>();
+    for (const j of waiting) if (j.needs.os === null && !j.standing) stranded.set(j.scheme, [...(stranded.get(j.scheme) ?? []), { job: j.name, labels: labelsOf(j.repo, j.id) }]);
+    this.strandedJobs = stranded;
     const inLine = placed.filter((p) => !covered.has(`${p.job.repo}#${p.job.id}`));
     this.current = {
       at: now,

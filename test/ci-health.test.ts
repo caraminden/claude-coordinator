@@ -360,6 +360,7 @@ function world({ delve = false } = {}) {
     },
     pool: undefined as ((p: { id: number }) => string[] | null) | undefined,
     poolRefusals: undefined as ((p: { id: number }) => { machine: string; why: string }[]) | undefined,
+    poolStranded: undefined as ((p: { id: number }) => { job: string; labels: string[] }[]) | undefined,
   };
   return { store, peek, gh, puts, parts, from, quiet, links, mandateUp, deps, health: new CiHealth(store, deps) as CiHealth };
 }
@@ -450,6 +451,25 @@ test('#2320: a pool scheme whose machines refuse every start gets a runners-down
   assert.ok(item, 'a problem names it');
   assert.match(item!.why!, /cara-desktop.*this agent only adds, lists and removes runners/);
   assert.match(item!.fix!, /update the runner agent on cara-desktop/);
+});
+
+test('#2385: a queued pool job whose labels no runner serves is a problem naming the job and its label, one per job name', async () => {
+  const w = world();
+  w.deps.pool = (p) => (p.id === w.peek.id ? ['cara-desktop'] : null);
+  w.deps.poolStranded = (p) =>
+    p.id === w.peek.id
+      ? [
+          { job: 'heavy', labels: ['self-hosted', 'peek-auras-heavy'] },
+          { job: 'heavy', labels: ['self-hosted', 'peek-auras-heavy'] },
+        ]
+      : [];
+  w.gh.runners = [desk('online')];
+  await w.health.tick(NOW);
+  const [peek] = w.health.snapshot(() => true);
+  const items = peek.problems.filter((x) => x.key.startsWith('pool-stranded:'));
+  assert.equal(items.length, 1, 'one per job name');
+  assert.match(items[0].title, /heavy asks for peek-auras-heavy, which no runner serves/);
+  assert.match(items[0].fix!, /peek-auras-ci/);
 });
 
 test("#2239: runners a PC's agent keeps asleep read asleep on the CI page; the rest of the offline ones stay offline", async () => {

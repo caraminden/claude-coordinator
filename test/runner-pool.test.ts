@@ -1180,6 +1180,12 @@ test("a pool scheme's run is held while one of its jobs waits in the pool for a 
   assert.equal(w.pool.holds(w.peek, 31), false, 'on its runner: nothing waits');
 });
 
+test('#2385: a queued job whose labels name no runner is listed as stranded; one on the scheme label is not', () => {
+  const w = poolWorld({ pooled: new Set([PEEK]), limit: 16 });
+  w.pool.pass(w.sight([w.j(w.peek, 41, { name: 'heavy', labels: ['self-hosted', 'peek-auras-heavy'] }), w.j(w.peek, 42, { labels: ['self-hosted', 'peek-auras-ci', 'citadel-heavy-suite'] })]));
+  assert.deepEqual(w.pool.stranded(PEEK), [{ job: 'heavy', labels: ['self-hosted', 'peek-auras-heavy'] }]);
+});
+
 // #2333 (Cara, 2026-11-28, #2275's card: "Shouldnt the idea with a single pool be that we can better manage resources on the
 // machine as to not overrun ourselves and mange load better?"): room counts what CI really uses, and each job kind its own size.
 const slotCpu = (at: number, threads: number, slot = 1): RunnerCpu => ({ os: 'linux', repo: '', name: '', dir: `/opt/citadel-pool/theory-of-crafting/slot-${slot}`, threads, at });

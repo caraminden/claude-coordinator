@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Store } from '../src/db.ts';
-import type { Project } from '../src/db-rows.ts';
+import type { EventRow, Project } from '../src/db-rows.ts';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describeCron, guessCategory, nextRun, parseCron, pinForOwner, runBrief, runMinion, ScheduledRuns, Schedules, SCHEDULES_SCHEMA } from '../src/schedules.ts';
+import { describeCron, guessCategory, nextRun, parseCron, pinForOwner, runBrief, runMinion, ScheduledRuns, Schedules, SCHEDULES_SCHEMA, type ScheduledRunDeps } from '../src/schedules.ts';
+import { fake } from './typed.ts';
 
 // Local wall-clock times, since schedules run in the server's time zone.
 const at = (y: number, mo: number, d: number, h = 0, mi = 0) => new Date(y, mo - 1, d, h, mi).getTime();
@@ -331,4 +332,32 @@ test('a slot whose minion was made before a kill finishes with that minion, not 
   const twin = store.schedules.create({ project_id: p.id, name: 'Nightly', cron: '* * * * *', brief: 'Other.', type: 'chore', created_by: 'Cara' }, Date.now() - 120_000);
   store.createTicket({ project_id: p.id, title: 'Nightly', permission_mode: 'bypassPermissions', created_by: 'Citadel' });
   assert.equal(store.schedules.cutOff(store.schedules.get(twin.id)!, 'Citadel'), null, 'same-named schedules never adopt');
+});
+
+// #2351: a schedule names the machines and media tools its runs' minions get; a run picked up after a kill (C3) gets them too.
+test("a run's minion starts with the schedule's machines and media tools, a run finished after a kill too (#2351)", async () => {
+  const store = new Store(':memory:');
+  const p = store.createProject('One', null);
+  const deps = {
+    store,
+    newMinion: async (project: Project, m: ReturnType<typeof runMinion>, by: string) => {
+      const t = store.createTicket({ project_id: project.id, title: m.title, permission_mode: 'bypassPermissions', created_by: by });
+      return { id: t.id, number: t.number! };
+    },
+    runner: fake<ScheduledRunDeps['runner']>({ emit: () => fake<EventRow>({}), send: () => fake<ReturnType<ScheduledRunDeps['runner']['send']>>({}), limitWait: () => null, netWait: () => null, killWait: () => null, failWait: () => null }),
+    broadcast: () => {},
+    by: 'Citadel',
+    dataDir: '/data',
+  };
+  const now = Date.now();
+  const s = store.schedules.create({ project_id: p.id, name: 'Art', cron: '* * * * *', brief: 'Draw.', type: 'art', created_by: 'Cara', machines: 'perigee-godot', media: 1 }, now - 120_000);
+  await new ScheduledRuns(deps).run(store.schedules.get(s.id)!, now);
+  const first = store.getTicket(store.schedules.get(s.id)!.last_ticket_id!)!;
+  assert.deepEqual([first.machines, first.media], ['perigee-godot', 1]);
+  const orphan = store.createTicket({ project_id: p.id, title: 'Art', permission_mode: 'bypassPermissions', created_by: 'Citadel' });
+  const due = store.schedules.get(s.id)!.next_run_at!;
+  store.db.prepare('UPDATE tickets SET created_at = ? WHERE id = ?').run(due + 1, orphan.id);
+  await new ScheduledRuns(deps).run(store.schedules.get(s.id)!, due + 2);
+  assert.equal(store.schedules.get(s.id)!.last_ticket_id, orphan.id);
+  assert.deepEqual([store.getTicket(orphan.id)!.machines, store.getTicket(orphan.id)!.media], ['perigee-godot', 1]);
 });

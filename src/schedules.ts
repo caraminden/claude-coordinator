@@ -834,8 +834,6 @@ export class ScheduledRuns {
       // Its turns run for whoever made the schedule (their GitHub), or the scheme's owner once they're gone; it's theirs.
       const maker = store.findUser('name', s.created_by);
       const made = await this.d.newMinion(project, runMinion(s, maker), by);
-      // The machines and media tools it names (#2351): its minion starts with them, as a Taskmaster's create_ticket would.
-      if (s.machines || s.media) store.updateTicket(made.id, { ...(s.machines ? { machines: s.machines } : {}), ...(s.media ? { media: 1 } : {}) });
       await this.begin(s, project, made, last, minions, now, triggered);
     } catch (err) {
       console.error(`Schedule ${s.id} "${s.name}" didn't start:`, err);
@@ -849,7 +847,8 @@ export class ScheduledRuns {
     let marked = false;
     try {
       const maker = store.findUser('name', s.created_by);
-      store.updateTicket(id, { person_id: maker && !maker.disabled_at ? maker.id : null });
+      // With the machines and media tools the schedule names (#2351), here so a run picked up after a restart starts with them too.
+      store.updateTicket(id, { person_id: maker && !maker.disabled_at ? maker.id : null, ...(s.machines ? { machines: s.machines } : {}), ...(s.media ? { media: 1 } : {}) });
       const pinnedFor = pinForOwner(store, id);
       if (pinnedFor) this.d.broadcast({ type: 'ticket_pin', name: pinnedFor, projectId: project.id, ticketId: id, pinned: true });
       await faultPoint('schedule-started'); // a drill's kill between the minion's start and the slot's ran mark (C3)

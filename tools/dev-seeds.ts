@@ -2051,6 +2051,27 @@ mock.boards('#takes', { boards: [
       return `#/p/${c.project.id}`;
     },
   },
+  'pc-meter': {
+    about: "each PC's meter on the Machines page (friends' PCs F6): a desk with a week of books and the replay's estimates, one day rough, and a PC that just joined with no jobs yet",
+    seed(c) {
+      const now = Date.now();
+      const owner = seedOwner(c);
+      const desk = c.store.createMachine(`seeded-desk-${hex().slice(0, 4)}`, hex(), c.who, owner);
+      const fresh = c.store.createMachine(`sams-pc-${hex().slice(0, 4)}`, hex(), c.who, owner);
+      for (const m of [desk, fresh]) c.store.setMachineRole(m.id, 'ci', { on: true, projects: [c.project.id] });
+      const jobs = [31, 24, 40, 18, 35, 29];
+      const facts = jobs.map((n, k) => ({ machine_id: desk.id, day: pacificDay(now - (6 - k) * 86_400_000), project_id: c.project.id, jobs: n, job_hours: n * 0.05, thread_hours: n * 0.2 }));
+      c.store.meterBookFacts(facts);
+      for (const [k, f] of facts.entries())
+        c.store.meterSaveReplay({
+          spells: [{ machine_id: desk.id, start: now - (6 - k) * 86_400_000, end: now - (6 - k) * 86_400_000 + 20 * 3_600_000 }],
+          rows: [{ machine_id: desk.id, day: f.day, project_id: c.project.id, online_hours: 20, lent_hours: 20, wait_saved_hours: f.jobs * 0.03, paid_minutes_saved: k === 2 ? 14 : 0, perigee_hours_saved: 0.1 }],
+          check: { day: f.day, jobs: f.jobs * 3, real_wait_hours: 2, replay_wait_hours: k === 3 ? 2.9 : 2.2, at: now },
+        });
+      c.store.meterSaveReplay({ spells: [{ machine_id: fresh.id, start: now - 3 * 3_600_000, end: now }], rows: [], check: { day: pacificDay(now - 86_400_000), jobs: jobs[5] * 3, real_wait_hours: 2, replay_wait_hours: 2.2, at: now } });
+      return '#/settings/machines';
+    },
+  },
   'ci-numbers': {
     about: "the CI page's Numbers tab (#1369): the ci seed, plus three series of numbers over 40 runs, frame-p95 with a step up that held from run 1030 and one noisy run before it",
     seed(c) {

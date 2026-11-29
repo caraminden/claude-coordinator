@@ -1,7 +1,8 @@
 // The runner agent (public/runner-agent.mjs) and the machine agent (public/machine-agent.mjs) each carry their own copy
 // of the self-update code: sha256, filesVersion, checkFiles, SelfUpdate, rollBack (#2310, #2337; why they stay two
 // copies: the runner agent is one file by choice, test/size-budget.test.ts). This runs the same cases against both, so
-// a fix that reaches only one copy fails here (#2403).
+// a fix that reaches only one copy fails here (#2403). Not run here: `supervise` (only that both export it; each agent's
+// own test drives it) and the drain (UPDATE_DRAIN_MS, busy by `draining`; only the constants are compared).
 //
 // Differences kept on purpose, each pinned in its own agent's test and not tested here:
 // - the runner agent swaps a list of files (up to 40) and the machine agent one file, so checkFiles accepts more names
@@ -161,7 +162,7 @@ for (const a of agents) {
     }
   });
 
-  test(`${a.name}: once connected the old copy and the marker go and Citadel hears current; rollBack puts the old file back and marks the version failed`, async () => {
+  test(`${a.name}: rollBack puts the old file back and marks the version failed`, async () => {
     const h = harness(a);
     try {
       await a.build(h).want(manifestOf(a, 'new agent'));
@@ -173,6 +174,12 @@ for (const a of agents) {
       assert.equal(failed.version, manifestOf(a, 'new agent').version);
       assert.equal(failed.code, 3);
       assert.equal(a.roll(h.dir, 3), false, 'no update left to undo');
+      // That version is not taken again: a fresh look at the same manifest fetches nothing and swaps nothing.
+      h.fetched.length = 0;
+      h.exits.length = 0;
+      await a.build(h).want(manifestOf(a, 'new agent'));
+      assert.deepEqual(h.fetched, []);
+      assert.deepEqual(h.exits, []);
       // The cut-off case (mark false): the file goes back and no failure is recorded.
       rmFailed(h.dir, a);
       await a.build(h).want(manifestOf(a, 'new agent'));
@@ -180,6 +187,23 @@ for (const a of agents) {
       assert.equal(a.roll(h.dir, null, false), true);
       assert.equal(readFileSync(join(h.dir, a.file), 'utf8'), 'old agent');
       assert.ok(!existsSync(join(h.dir, a.failed)));
+    } finally {
+      h.done();
+    }
+  });
+}
+
+for (const a of agents) {
+  test(`${a.name}: once the new version connects, the old copy and the marker go and Citadel hears current`, async () => {
+    const h = harness(a);
+    try {
+      await a.build(h).want(manifestOf(a, 'new agent'));
+      const again = a.build(h) as unknown as { connected(): void; want(m: unknown): Promise<void> };
+      again.connected();
+      assert.deepEqual(readdirSync(h.dir), [a.file], 'only the agent is left');
+      await again.want(manifestOf(a, 'new agent'));
+      const { version, state, why } = h.reports.at(-1) ?? { version: '', state: '', why: 'none' }; // the runner agent's report also names its os
+      assert.deepEqual({ version, state, why }, { version: manifestOf(a, 'new agent').version, state: 'current', why: '' });
     } finally {
       h.done();
     }

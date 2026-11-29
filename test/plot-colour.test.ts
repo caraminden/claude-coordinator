@@ -23,6 +23,7 @@ test('no hue is purple, near a type colour or near a state colour', () => {
     for (const t of [...typeHues, ...stateHues]) assert.ok(dist(hue, t) >= 15, `${hue} is within 15 of ${t}`);
   }
   assert.equal(new Set(PLOT_HUES).size, PLOT_HUES.length);
+  PLOT_HUES.forEach((hue, i) => assert.ok(dist(hue, PLOT_HUES[(i + 1) % PLOT_HUES.length]) >= 30, `${hue} and the next Plot's hue look alike`));
 });
 
 const lum = (h: number, s: number, l: number) => {

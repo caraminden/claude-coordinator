@@ -61,10 +61,10 @@ async function facts({ app, session }: Pick<Ctx, 'app' | 'session'>, only: numbe
     else if (pausedRoles(store, m.id)?.includes('ci')) pauses.push({ machine: m.id, name: m.name, by: null, words: 'with Pause all', kind: 'all', schemes: lent, manages });
     const { blocks } = app.machines.demand(m);
     for (const r of roles) {
-      const run = r.setup?.run as { ok?: boolean | null; done?: number | null } | undefined;
+      const run = r.setup?.run as { ok?: boolean | null; done?: number | null; kind?: string } | undefined;
       const failed = r.on && run?.ok === false;
       // A Set up running now replaced the failed run: the item stays, moving, until it ends.
-      const setting = r.on && !!run && !run.done;
+      const setting = r.on && run?.kind === 'setup' && !run.done;
       if (failed || blocks.includes(r.role)) machines.push({ machine: m.id, name: m.name, role: r.role, roleName: ROLE_NAMES[r.role], schemes: r.projects, blocks: blocks.includes(r.role), failed, setting, manages });
     }
     // The viewer's own worker, on and here, signed out of every linked account: as its row's workerState reads it.

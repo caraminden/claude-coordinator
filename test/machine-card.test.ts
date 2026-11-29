@@ -63,13 +63,13 @@ test('the split bar: no thread count or no CPU sample, no bar; parts never add u
   assert.deepEqual(threadParts({ total: 8, busy: 12, me: 0, us: 0, meOn: true, usOn: true }), [{ part: 'other', n: 8 }]);
 });
 
-test('Connect, what it is for: Both, Just me and My schemes pick their roles, less any this PC cannot do', () => {
+test('Connect, what it is for: Both, Just me and My schemes pick their roles, less any this PC cannot do and the screen, off until its friend switches it on (F8)', () => {
   const all = ['tools', 'screen', 'ci', 'turns', 'gpu', 'builds'].map((role) => ({ role, on: false }));
   const why = (r: { role: string }) => (r.role === 'gpu' ? 'That PC reported no GPU.' : null);
   const names = (use: 'both' | 'me' | 'us') => pickRoles({ roles: all }, use, why).map((r) => r.role);
-  assert.deepEqual(names('both'), ['turns', 'ci', 'builds', 'screen', 'tools']);
+  assert.deepEqual(names('both'), ['turns', 'ci', 'builds', 'tools']);
   assert.deepEqual(names('me'), ['turns']);
-  assert.deepEqual(names('us'), ['ci', 'builds', 'screen', 'tools']);
+  assert.deepEqual(names('us'), ['ci', 'builds', 'tools']);
 });
 
 test("a shared role its owner switches lends it to every turn in its schemes, and off takes that back; an admin's switch and Minion turns never do (Build 10, ask 1)", async () => {

@@ -669,6 +669,8 @@ function machineBody(m) {
   const remove = h('button', { type: 'button', class: 'secondary small', disabled: removing(m), onclick: () => removeMachine(m) }, removing(m) ? 'Removing…' : 'Remove');
   const alwaysOn = h('input', { type: 'checkbox', checked: m.always_on });
   alwaysOn.onchange = () => patchMachine(m, { always_on: alwaysOn.checked }, `mark ${m.name} as ${alwaysOn.checked ? '' : 'not '}always on`, renderMachineList);
+  // The lend paste with no code (F8): it updates a Windows PC in place, keeping its token, roles and schemes.
+  const pcUpdate = m.report?.os === 'windows' && !m.update && !removing(m) && managesHere(m) ? h('button', { type: 'button', class: 'secondary small', title: 'Opens the one line that updates its agent, Node and what its roles run, in place', onclick: () => connectComputer(m) }, 'Update this PC') : '';
   const kv = (label, ...value) => [h('span', { class: 'muted' }, label), h('div', {}, ...value)];
   return h(
     'div',
@@ -693,7 +695,7 @@ function machineBody(m) {
       tokenIsMine(m) ? kv('Token', machineTokenShow(m)) : [],
     ),
     m.jobs ? machineJobsSection(m) : '',
-    h('div', { class: 'row machine-buttons' }, m.runners ? '' : check, newToken, removing(m) ? null : pauseButton(m, renderMachineList), remove),
+    h('div', { class: 'row machine-buttons' }, m.runners ? '' : check, pcUpdate, newToken, removing(m) ? null : pauseButton(m, renderMachineList), remove),
     ...(m.vms ?? []).map((/** @type {import('./types.js').MachineRow} */ vm) => machineVm(vm, m)),
   );
 }

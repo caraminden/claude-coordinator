@@ -82,6 +82,7 @@ const FILL: Record<string, string> = {
   token: 'not-a-token',
   view: '0',
   name: 'nope',
+  code: 'cj_AAAAAAAAAAAA',
   session: '0123456789abcdef01234567',
   turn: '1',
   event: '1',

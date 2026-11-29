@@ -68,7 +68,7 @@ test('Connect a computer is one 3-step modal with one line to paste, and there i
   await page.eval('document.querySelector(".machine-connect-toggle, .machine-connect-first").click()');
   await wait('the modal', '!!document.querySelector("dialog.machine-wizard[open]")');
   assert.deepEqual(await page.eval<string[]>('[...document.querySelectorAll(".machine-wizard-steps li")].map((l) => l.dataset.state + " " + l.textContent.replace(/^\\d/, ""))'), ['now Paste one line', "todo What it's for", 'todo Set up']);
-  await wait('its line', '[...document.querySelectorAll(".machine-wizard pre")].some((p) => /--join \\w+/.test(p.textContent))');
+  await wait('its line', '[...document.querySelectorAll(".machine-wizard pre")].some((p) => /--join \\w+|\\/lend\\/cj_\\w+/.test(p.textContent))');
   assert.equal(await page.eval<number>('[...document.querySelectorAll(".machine-wizard pre")].filter((p) => p.offsetParent).length'), 1, 'one line to paste');
   await page.eval('document.querySelector(".machine-wizard-close").click()');
   await wait('the modal to close', '!document.querySelector("dialog.machine-wizard[open]")');

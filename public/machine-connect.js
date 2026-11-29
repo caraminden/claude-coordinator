@@ -8,7 +8,7 @@ import { account, api, h, view } from './base.js';
 import { toneChip } from './look.js';
 import { roleFields, SHARED_ROLES } from './machine-card.js';
 import { cannot, changeRole, standing } from './machine-role-cards.js';
-import { machineJoinPosix, machineJoinWindows } from './machine-setup.js';
+import { lendLine, machineJoinPosix } from './machine-setup.js';
 import { adminFor, press, setupPart } from './role-setup-card.js';
 import { lastRun, SETUP_ROLES } from './role-setup.js';
 import { openDialog } from './ui/dialog.js';
@@ -16,7 +16,8 @@ import { markdownElement } from './ui/markdown.js';
 import { toast } from './ui/status.js';
 
 const OSES = [
-  { os: 'windows', tab: 'Windows', tag: 'powershell', where: 'Open PowerShell on that PC (not as administrator) and paste this. It needs Node 18 or newer.' },
+  // The lend paste (friends' PCs F8): nothing to install first, and one admin prompt of its own.
+  { os: 'windows', tab: 'Windows', tag: 'powershell', where: 'Open PowerShell on that PC (Start, type PowerShell; not as administrator) and paste this one line. It gets what it needs itself and asks Windows for admin once: press Yes.' },
   { os: 'linux', tab: 'Linux', tag: 'bash', where: 'Open a terminal on that PC (no sudo) and paste this. It needs Node 18 or newer.' },
   { os: 'macos', tab: 'macOS', tag: 'bash', where: 'Open Terminal on the Mac (no sudo) and paste this. It needs Node 18 or newer.', note: 'A Mac lends tools and folders only: CI runners, Minion turns and the Windows screen need Windows or Linux.' },
 ];
@@ -58,17 +59,77 @@ export function reportLine(r) {
 /** @param {number} at */
 const when = (at) => new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 
+/** @typedef {{ key: string, state: 'running' | 'ok' | 'warn' | 'fail', text: string }} LendStep */
+/** @typedef {{ steps: LendStep[], done: boolean, resume: boolean, update: boolean, at: number }} LendProgress */
+/** The roles that need WSL running on a Windows PC: after a WSL install they wait for the restart, and the paste's run at sign-in sets them up (F8). */
+export const AFTER_RESTART = ['builds', 'gpu', 'turns'];
+/** The paste ended on WSL's restart: what needs WSL sets up after it, by itself. @param {LendProgress | null | undefined} p */
+export const waitsOnRestart = (p) => !!p?.done && p.steps.at(-1)?.key === 'restart';
+
+/**
+ * What the lend paste said on the PC, step by step, as it runs (F8): a list with each step's mark in its tone.
+ * @param {LendProgress | null | undefined} p
+ */
+export function lendSteps(p) {
+  if (!p?.steps.length) return '';
+  const mark = { ok: '✓', warn: '↻', fail: '✕', running: '…' };
+  return h(
+    'ul',
+    { class: 'machine-lend-steps', 'aria-label': 'What the paste did on that PC', 'aria-live': 'polite' },
+    p.steps.map((s) => h('li', { 'data-state': s.state }, h('span', { class: 'machine-lend-mark', 'aria-hidden': 'true' }, mark[s.state]), h('span', {}, s.text))),
+  );
+}
+
+/**
+ * Watch a machine's lend paste: GET api/machines/:id/lend each 2 s while `alive()`, calling `on` when it changes.
+ * @param {number} id
+ * @param {(r: { agent_url: string, name: string, progress: LendProgress | null }) => void} on
+ * @param {() => boolean} alive
+ */
+function watchLend(id, on, alive) {
+  let seen = '';
+  const look = () => {
+    if (!alive()) return clearInterval(timer);
+    api(`api/machines/${id}/lend`)
+      .then((/** @type {{ agent_url: string, name: string, progress: LendProgress | null }} */ r) => {
+        const now = JSON.stringify(r);
+        if (now === seen || !alive()) return;
+        seen = now;
+        on(r);
+      })
+      .catch(() => {}); // the next look tries again
+  };
+  const timer = setInterval(look, 2000);
+  look();
+  return () => clearInterval(timer);
+}
+
 /**
  * The panel, drawn into `el`. machine: an Update of that row (an agent from before); none: a new computer.
  * onDone runs when it is closed. wizard: step 1 of the Connect wizard, which has its own title and close, and hears
  * each change of state through onState.
  * @param {HTMLElement} el
  * inside: the computer a VM runs on (Build 10 H4), so its Update says to paste it in the VM, not on that computer.
- * @param {{ machine?: Pick<MachineRow, 'id' | 'name'> | null, inside?: string | null, onDone?: () => void, wizard?: boolean, onState?: (state: string, got: MachineRow | null) => void }} [opts]
+ * onLend: what the lend paste says on that PC (F8), as it changes.
+ * @param {{ machine?: Pick<MachineRow, 'id' | 'name'> | null, inside?: string | null, onDone?: () => void, wizard?: boolean, onState?: (state: string, got: MachineRow | null) => void, onLend?: (p: LendProgress | null) => void }} [opts]
  */
-export function openConnectPanel(el, { machine = null, inside = null, onDone = () => {}, wizard = false, onState = () => {} } = {}) {
-  /** @type {{ os: string, join: MachineJoin | null, state: string, got: MachineRow | null, timer: ReturnType<typeof setInterval> | 0, failed: string, closed?: boolean }} */
-  const st = { os: guessJoinOs(), join: null, state: 'making', got: null, timer: 0, failed: '' };
+export function openConnectPanel(el, { machine = null, inside = null, onDone = () => {}, wizard = false, onState = () => {}, onLend = () => {} } = {}) {
+  /** @type {{ os: string, join: MachineJoin | null, state: string, got: MachineRow | null, timer: ReturnType<typeof setInterval> | 0, failed: string, closed?: boolean, lend: LendProgress | null, watching: number | null }} */
+  const st = { os: guessJoinOs(), join: null, state: 'making', got: null, timer: 0, failed: '', lend: null, watching: null };
+  /** Watch the lend paste's steps on machine `id`, once. @param {number} id */
+  const watch = (id) => {
+    if (st.watching === id) return;
+    st.watching = id;
+    watchLend(
+      id,
+      (r) => {
+        st.lend = r.progress;
+        onLend(st.lend);
+        draw();
+      },
+      () => !st.closed && el.isConnected,
+    );
+  };
   /** @param {{ quiet?: boolean }} [opts] */
   const close = ({ quiet = false } = {}) => {
     clearInterval(st.timer || undefined);
@@ -106,6 +167,7 @@ export function openConnectPanel(el, { machine = null, inside = null, onDone = (
         if (r.state === st.state && JSON.stringify(r.machine?.report) === JSON.stringify(st.got?.report)) return;
         st.state = r.state;
         st.got = r.machine;
+        if (st.got) watch(st.got.id);
         if (r.state === 'connected' || r.state === 'expired') clearInterval(st.timer || undefined);
         draw();
       })
@@ -113,7 +175,8 @@ export function openConnectPanel(el, { machine = null, inside = null, onDone = (
   };
   const draw = () => {
     const way = /** @type {(typeof OSES)[number]} */ (OSES.find((w) => w.os === st.os)); // st.os is always one of them
-    const command = st.join && (st.os === 'windows' ? machineJoinWindows : machineJoinPosix)(st.join.agent_url, st.join.code);
+    // Windows gets the lend paste (F8): a new PC's carries its code, an update's only its name, as its token stays on the PC.
+    const command = st.join && (st.os !== 'windows' ? machineJoinPosix(st.join.agent_url, st.join.code) : lendLine(st.join.agent_url, machine ? `/lend/pc/${machine.name}` : `/lend/${st.join.code}`));
     const done = st.state === 'connected';
     el.replaceChildren(
       h(
@@ -150,11 +213,16 @@ export function openConnectPanel(el, { machine = null, inside = null, onDone = (
         ),
       ),
     ),
-    machine ? h('p', { class: 'small' }, `This replaces the agent on ${machine.name}: it keeps its name and what it lends. It's the last time: the new agent updates itself after every deploy.`) : '',
+    machine && st.os === 'windows'
+      ? h('p', { class: 'small' }, `This updates ${machine.name} in place: its agent, its start at boot, its Node and what each of its roles runs. It keeps its token, roles, schemes and caps.`)
+      : machine
+        ? h('p', { class: 'small' }, `This replaces the agent on ${machine.name}: it keeps its name and what it lends. It's the last time: the new agent updates itself after every deploy.`)
+        : '',
     machine && inside ? h('div', { class: 'cui-notice', 'data-tone': 'warn' }, `${machine.name} is a VM on ${inside}: paste this inside the VM, not on ${inside}, or ${inside}'s agent takes the VM's place.`) : '',
     h('p', { class: 'small' }, way.where),
     command ? markdownElement(`\`\`\`${way.tag}\n${command}\n\`\`\``) : h('pre', { class: 'muted' }, st.state === 'failed' ? 'No code yet.' : 'Making a code…'),
     way.note ? h('p', { class: 'small muted' }, way.note) : '',
+    st.os === 'windows' ? lendSteps(st.lend) : '',
     status(),
   ];
   // Where the code stands, as a toned notice (Citadel's look: a status is never a bare grey sentence).
@@ -166,8 +234,14 @@ export function openConnectPanel(el, { machine = null, inside = null, onDone = (
     if (st.state === 'failed') return notice('danger', h('span', {}, `Couldn't make a code: ${st.failed} `), again('Try again'));
     if (st.state === 'making') return '';
     if (st.state === 'expired') return notice('warn', h('span', {}, 'This code ran out before a computer used it. '), again('New code'));
+    const lent = st.os === 'windows' && st.lend?.done ? st.lend.steps.at(-1) : null;
+    if (lent) return notice(lent.state === 'ok' ? 'ok' : lent.state === 'fail' ? 'danger' : 'warn', h('strong', {}, lent.text));
+    if (machine && st.os === 'windows') return notice('info', h('strong', {}, `Waiting for the paste on ${machine.name}…`));
     if (st.state === 'joined') return notice('info', h('strong', {}, `It took the code${st.got ? ` as ${st.got.name}` : ''}`), ': waiting for its agent to connect…');
-    return [notice('info', h('strong', {}, 'Waiting for the computer…')), h('p', { class: 'small muted' }, `The code works once, until ${when(/** @type {MachineJoin} */ (st.join).expires_at)}. It installs the agent as a service of your own and needs no admin.`)];
+    return [
+      notice('info', h('strong', {}, 'Waiting for the computer…')),
+      h('p', { class: 'small muted' }, `The code works once, until ${when(/** @type {MachineJoin} */ (st.join).expires_at)}. ${st.os === 'windows' ? 'Windows asks for admin once, for Git, WSL and the CI runner: press Yes.' : 'It installs the agent as a service of your own and needs no admin.'}`),
+    ];
   };
   const connected = () => {
     const m = /** @type {MachineRow} */ (st.got);
@@ -190,9 +264,11 @@ export function openConnectPanel(el, { machine = null, inside = null, onDone = (
       h('p', { class: 'cui-notice', 'data-tone': 'ok', role: 'status' }, h('strong', {}, `Connected: ${m.name}`), m.report ? `, ${reportLine(m.report)}` : ''),
       h('div', { class: 'row machine-connect-name' }, h('label', { class: 'small' }, 'Name ', name), save),
       wizard ? null : h('p', { class: 'small muted' }, 'Its line below shows what it found there. Switch on what it should lend from there.'),
+      st.os === 'windows' ? lendSteps(st.lend) : '',
     ];
   };
   make();
+  if (machine) watch(machine.id);
   return { close };
 }
 
@@ -210,7 +286,7 @@ const USES = [
 
 /**
  * The roles Citadel picks for a new computer from what it found and what it's for: Minion turns for me, every shared role it
- * can do for my schemes.
+ * can do for my schemes but the screen, which a friend switches on themselves (F8: a lent PC's screen is off by default).
  * @template {{ role: string }} R
  * @param {{ roles?: R[] }} m
  * @param {'both' | 'me' | 'us'} use
@@ -218,7 +294,7 @@ const USES = [
  * @returns {R[]}
  */
 export function pickRoles(m, use, why) {
-  const keys = [...(use === 'us' ? [] : ['turns']), ...(use === 'me' ? [] : SHARED_ROLES)];
+  const keys = [...(use === 'us' ? [] : ['turns']), ...(use === 'me' ? [] : SHARED_ROLES.filter((k) => k !== 'screen'))];
   return keys.flatMap((k) => {
     const r = m.roles?.find((x) => x.role === k);
     return r && !why(r) ? [r] : [];
@@ -232,8 +308,10 @@ export function pickRoles(m, use, why) {
  * @param {{ redraw?: () => void }} [opts] the page's redraw, once roles are switched on
  */
 export function openConnectWizard({ redraw = () => {} } = {}) {
-  /** @type {{ state: string, got: MachineRow | null, use: 'both' | 'me' | 'us', setting: MachineRole[] | null, queue: MachineRole[] }} */
-  const st = { state: 'making', got: null, use: 'both', setting: null, queue: [] };
+  /** @type {{ state: string, got: MachineRow | null, use: 'both' | 'me' | 'us', setting: MachineRole[] | null, queue: MachineRole[], lend: LendProgress | null }} */
+  const st = { state: 'making', got: null, use: 'both', setting: null, queue: [], lend: null };
+  /** A role the paste's run after the WSL restart sets up, not this Set up (F8). @param {MachineRole} r */
+  const afterRestart = (r) => waitsOnRestart(st.lend) && AFTER_RESTART.includes(r.role);
   const panel = h('div', { class: 'machine-wizard-panel' });
   const rest = h('div', { class: 'machine-wizard-rest' });
   const bar = h('ol', { class: 'machine-wizard-steps', 'aria-label': 'Steps' });
@@ -252,7 +330,9 @@ export function openConnectWizard({ redraw = () => {} } = {}) {
   const next = () => {
     const m = now();
     // A role already setting up (pressed on its card first) is under way: it leaves the queue.
-    st.queue = st.queue.filter((q) => lastRun(m?.roles?.find((x) => x.role === q.role))?.done !== null);
+    st.queue = st.queue.filter((q) => lastRun(m?.roles?.find((x) => x.role === q.role))?.done !== null && !afterRestart(q));
+    // The lend paste's admin step installs what the roles' own would (F8): Set up waits for it, so they don't ask twice.
+    if (st.lend && !st.lend.done) return;
     if (!m || !st.queue.length || m.roles?.some((x) => lastRun(x)?.done === null)) return;
     press(m, /** @type {MachineRole} */ (st.queue.shift()), 'setup', draw);
   };
@@ -292,11 +372,24 @@ export function openConnectWizard({ redraw = () => {} } = {}) {
     const m = /** @type {MachineRow} */ (now());
     // The agent's one elevate script holds every role's administrator step (H2): its paste shows once, on the first role.
     const pasted = new Set();
+    const roles = (st.setting ?? []).map((was) => m.roles?.find((x) => x.role === was.role) ?? was);
+    // Lent: every role it set up passed, the CI runner's real first job (F9) included.
+    const lent = roles.length > 0 && roles.every((r) => !SETUP_ROLES.includes(r.role) || lastRun(r)?.ok === true);
     return [
-      h('p', { class: 'small' }, `Setting up ${m.name}. Each role's steps show here as its PC does them; you can close this and follow them on its card.`),
-      ...(st.setting ?? []).map((was) => {
-        const r = m.roles?.find((x) => x.role === was.role) ?? was;
+      lent
+        ? h('p', { class: 'cui-notice machine-wizard-lent', 'data-tone': 'ok', role: 'status' }, h('strong', {}, 'Lent!'), ` ${m.name} is in the pool: its schemes' jobs can run there now.`)
+        : h('p', { class: 'small' }, `Setting up ${m.name}. Each role's steps show here as its PC does them; you can close this and follow them on its card.`),
+      st.lend && !st.lend.done ? h('p', { class: 'cui-notice', 'data-tone': 'info' }, h('strong', {}, 'Waiting for the paste'), ': Set up starts once its admin step is done on that PC.') : '',
+      lendSteps(st.lend),
+      ...roles.map((r) => {
         const s = standing(m, r);
+        if (afterRestart(r) && lastRun(r)?.ok !== true)
+          return h(
+            'section',
+            { class: 'machine-wizard-role', 'data-role': r.role },
+            h('div', { class: 'row' }, h('b', {}, r.name), h('span', { class: 'spacer' }), toneChip('info', 'After the restart')),
+            h('p', { class: 'muted small' }, `It needs WSL, which needs ${m.name} to restart first. Restart it and sign in: the paste carries on by itself and sets this up.`),
+          );
         // Queued behind another role's Set up: it says so, with no button to start a second one at once.
         if (st.queue.some((q) => q.role === r.role) && lastRun(r)?.done !== null)
           return h(
@@ -326,6 +419,10 @@ export function openConnectWizard({ redraw = () => {} } = {}) {
   wizardDraw = draw;
   conn = openConnectPanel(panel, {
     wizard: true,
+    onLend: (p) => {
+      st.lend = p;
+      draw();
+    },
     onState: (state, got) => {
       const was = st.state;
       st.state = state;

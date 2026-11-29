@@ -29,13 +29,13 @@ function parseErrors(text: string): string[] {
 
 test('the served script fills its header, holds the agent task lines in place of its marker, and is plain ASCII', async () => {
   const s = await lendScript({ url: URL_, code: 'cj_ABCDEFGHJKLM', node: 'v24.11.1' });
-  assert.match(s, /^\$CitadelUrl = 'http:\/\/perigee\.example\.ts\.net:8574'\r\n\$JoinCode = 'cj_ABCDEFGHJKLM'\r\n\$Machine = ''\r\n\$NodeVersion = 'v24\.11\.1'\r\n\$Resume = \$false\r\n/);
+  assert.match(s, /^\$CitadelUrl = 'http:\/\/perigee\.example\.ts\.net:8574'\r\n\$JoinCode = 'cj_ABCDEFGHJKLM'\r\n\$Machine = ''\r\n\$MachineId = 0\r\n\$NodeVersion = 'v24\.11\.1'\r\n\$Resume = \$false\r\n/);
   assert.ok(!s.includes(AGENT_TASK));
   assert.ok(s.includes(machineRelinkWindows(URL_).replace(/\r?\n/g, '\r\n')));
   // Windows PowerShell 5.1 reads it in the system code page: a curly quote or an ellipsis would break it.
   assert.ok(/^[\x09\x0a\x0d\x20-\x7e]*$/.test(s), 'plain ASCII');
   const u = await lendScript({ url: URL_, machine: 'sams-pc', resume: true, node: 'v24.11.1' });
-  assert.match(u, /\$JoinCode = ''\r\n\$Machine = 'sams-pc'\r\n.*\r\n\$Resume = \$true\r\n/);
+  assert.match(u, /\$JoinCode = ''\r\n\$Machine = 'sams-pc'\r\n\$MachineId = 0\r\n.*\r\n\$Resume = \$true\r\n/);
   await assert.rejects(lendScript({ url: "http://x'; rm -r /", code: null }), /isn't one the script can hold/);
 });
 
@@ -75,7 +75,7 @@ test('the one line runs what Citadel serves', { skip, timeout: 60_000 }, async (
  * with an agent's task holding TOKEN, Start-Process (the UAC prompt) writes the admin step's result, and
  * Invoke-RestMethod keeps what it would post. Returns each post's body and the admin step's arguments.
  */
-async function runPaste(o: { code?: string; machine?: string; admin?: Record<string, unknown> | 'no'; agentSays?: string }) {
+async function runPaste(o: { code?: string; machine?: string; machineId?: number; admin?: Record<string, unknown> | 'no'; agentSays?: string }) {
   const home = mkdtempSync(join(dir, 'home-'));
   const node = join(home, 'coordinator-agent', 'node-v24.11.1');
   mkdirSync(node, { recursive: true });
@@ -88,7 +88,7 @@ async function runPaste(o: { code?: string; machine?: string; admin?: Record<str
     `$env:USERPROFILE = '${home}'`,
     "$env:PROCESSOR_ARCHITECTURE = 'AMD64'",
     "function curl.exe { $i = [array]::IndexOf($args, '-fsSLo'); if ($i -ge 0) { Set-Content -Path $args[$i + 1] -Value 'stub' }; $global:LASTEXITCODE = 0 }",
-    `function Get-ScheduledTask { param($TaskName) if ($TaskName -eq 'Coordinator agent (sams-pc)') { [pscustomobject]@{ Actions = @([pscustomobject]@{ Arguments = '--headless "C:\\node.exe" "C:\\a\\machine-agent.mjs" --supervise ${URL_} ${TOKEN} --config "C:\\a\\machine-agent.json"' }) } } }`,
+    `function Get-ScheduledTask { param($TaskName) if ($TaskName -eq 'Coordinator agent (sams-pc)' -or $TaskName -eq 'Coordinator agent (*)') { [pscustomobject]@{ TaskName = 'Coordinator agent (sams-pc)'; Actions = @([pscustomobject]@{ Arguments = '--headless "C:\\node.exe" "C:\\a\\machine-agent.mjs" --supervise ${URL_} ${TOKEN} --config "C:\\a\\machine-agent.json"' }) } } }`,
     `function Invoke-RestMethod { param($Method, $Uri, $Headers, $ContentType, $Body, $TimeoutSec) Add-Content -Path '${log}' -Value (@{ uri = $Uri; auth = $Headers.Authorization; body = ([Text.Encoding]::UTF8.GetString($Body) | ConvertFrom-Json) } | ConvertTo-Json -Depth 6 -Compress) }`,
     // RunOnce, for its run at the next sign-in.
     `function Set-ItemProperty { param($Path, $Name, $Value) Set-Content -Path (Join-Path '${home}' 'runonce.txt') -Value "$Path|$Name|$Value" }`,
@@ -96,7 +96,14 @@ async function runPaste(o: { code?: string; machine?: string; admin?: Record<str
       ? `function Start-Process { param($FilePath, $Verb, [switch]$Wait, $ArgumentList) Set-Content -Path (Join-Path '${home}' 'admin-args.txt') -Value "$Verb $ArgumentList"; Set-Content -Path (Join-Path '${home}' 'coordinator-agent/lend-admin.json') -Value '${JSON.stringify(admin)}' }`
       : "function Start-Process { throw 'The operation was canceled by the user.' }",
   ];
-  const script = await lendScript({ url: URL_, code: o.code ?? null, machine: o.machine ?? null, node: 'v24.11.1', task: `'${o.agentSays ?? 'It runs in the background now, also after you close this window. To have it start with the PC, paste this again in PowerShell run as administrator.'}'` });
+  const script = await lendScript({
+    url: URL_,
+    code: o.code ?? null,
+    machine: o.machine ?? null,
+    machineId: o.machineId ?? null,
+    node: 'v24.11.1',
+    task: `'${o.agentSays ?? 'It runs in the background now, also after you close this window. To have it start with the PC, paste this again in PowerShell run as administrator.'}'`,
+  });
   const file = join(home, 'paste.ps1');
   writeFileSync(file, `${stubs.join('\n')}\n${script}`);
   const r = spawnSync('pwsh', ['-NoProfile', '-File', file], { encoding: 'utf8', timeout: 50_000 });
@@ -158,6 +165,11 @@ test('an update finds its token in the task it replaces and registers nothing ne
   const other = await runPaste({ machine: 'not-here' });
   assert.match(other.r.stdout, /This PC has no agent for not-here/);
   assert.equal(other.posts.length, 0);
+  // Renamed in Citadel since it joined: it finds its task by the id its token starts with, and keeps that task's name.
+  const renamed = await runPaste({ machine: 'sams-laptop', machineId: 7 });
+  assert.equal(renamed.r.status, 0, renamed.r.stderr);
+  assert.equal(renamed.posts.at(-1)!.body.steps.at(-1)!.text, 'sams-pc is up to date.');
+  assert.equal((await runPaste({ machine: 'sams-laptop', machineId: 8 })).posts.length, 0, "another machine's id finds no task");
 });
 
 test('No on the UAC prompt stops it with what to do; a failed install is a red step, and WSL just installed waits on a restart', { skip, timeout: 120_000 }, async () => {

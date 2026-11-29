@@ -1199,6 +1199,16 @@
   "m1": "403 A minion may only update itself",
   "m2": "403 A minion may only update itself"
  },
+ "GET /api/machines/:m/lend": {
+  "anon": "401 Not logged in",
+  "person": "200",
+  "member": "404 No such machine",
+  "outsider": "404 No such machine",
+  "tmA": "403 Only people manage machines",
+  "tmB": "403 Only people manage machines",
+  "m1": "403 A minion may only update itself",
+  "m2": "403 A minion may only update itself"
+ },
  "POST /api/machines/:m/manners": {
   "anon": "401 Not logged in",
   "person": "200",
@@ -1438,6 +1448,16 @@
   "tmB": "403 Only people manage machines",
   "m1": "403 A minion may only update itself",
   "m2": "403 A minion may only update itself"
+ },
+ "POST /api/machines/lend": {
+  "anon": "401 Unknown machine token; make a new one in the Machines panel",
+  "person": "401 Unknown machine token; make a new one in the Machines panel",
+  "member": "401 Unknown machine token; make a new one in the Machines panel",
+  "outsider": "401 Unknown machine token; make a new one in the Machines panel",
+  "tmA": "401 Unknown machine token; make a new one in the Machines panel",
+  "tmB": "401 Unknown machine token; make a new one in the Machines panel",
+  "m1": "401 Unknown machine token; make a new one in the Machines panel",
+  "m2": "401 Unknown machine token; make a new one in the Machines panel"
  },
  "POST /api/machines/role-setup": {
   "anon": "401 Unknown machine token; make a new one in the Machines panel",
@@ -5661,5 +5681,55 @@
   "tmB": "404",
   "m1": "404",
   "m2": "404"
+ },
+ "GET /lend/admin.ps1": {
+  "anon": "404 Not found",
+  "person": "404 Not found",
+  "member": "404 Not found",
+  "outsider": "404 Not found",
+  "tmA": "404 Not found",
+  "tmB": "404 Not found",
+  "m1": "404 Not found",
+  "m2": "404 Not found"
+ },
+ "GET /lend/cj_AAAAAAAAAAAA": {
+  "anon": "404 Not found",
+  "person": "404 Not found",
+  "member": "404 Not found",
+  "outsider": "404 Not found",
+  "tmA": "404 Not found",
+  "tmB": "404 Not found",
+  "m1": "404 Not found",
+  "m2": "404 Not found"
+ },
+ "GET /lend/pc/nope": {
+  "anon": "404 Not found",
+  "person": "404 Not found",
+  "member": "404 Not found",
+  "outsider": "404 Not found",
+  "tmA": "404 Not found",
+  "tmB": "404 Not found",
+  "m1": "404 Not found",
+  "m2": "404 Not found"
+ },
+ "GET /lend/pc/nope/resume": {
+  "anon": "404 Not found",
+  "person": "404 Not found",
+  "member": "404 Not found",
+  "outsider": "404 Not found",
+  "tmA": "404 Not found",
+  "tmB": "404 Not found",
+  "m1": "404 Not found",
+  "m2": "404 Not found"
+ },
+ "GET /lend/ping": {
+  "anon": "404 Not found",
+  "person": "404 Not found",
+  "member": "404 Not found",
+  "outsider": "404 Not found",
+  "tmA": "404 Not found",
+  "tmB": "404 Not found",
+  "m1": "404 Not found",
+  "m2": "404 Not found"
  }
 }

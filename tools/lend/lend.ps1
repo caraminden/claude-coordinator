@@ -1,6 +1,6 @@
 # The lend paste (friends' PCs F8; Cara, 2026-11-29, take B "One paste, nothing to install first"): set up or update a
 # lent Windows PC from one line in normal PowerShell. src/routes/machine-lend.ts serves it with its header, which sets
-# $CitadelUrl, $JoinCode (a new PC) or $Machine (an update of that PC, which keeps its token), $NodeVersion and $Resume,
+# $CitadelUrl, $JoinCode (a new PC) or $Machine and $MachineId (an update of that PC, which keeps its token), $NodeVersion and $Resume,
 # and puts the agent's task lines (public/machine-setup.js machineRelinkWindows) where AGENT-TASK is below.
 # It gets a portable Node, joins (or finds its token), starts the agent, makes the WSL disks sparse, asks Windows for
 # admin once (tools/lend/lend-admin.ps1), and after a WSL install runs again by itself at the next sign-in. Each step
@@ -87,6 +87,11 @@
       Write-Step 'join' 'ok' "Joined as $name"
     } else {
       $task = Get-ScheduledTask -TaskName "Coordinator agent ($name)" -ErrorAction SilentlyContinue | Select-Object -First 1
+      if (-not $task -and $MachineId) {
+        # Renamed in Citadel since it joined: its task keeps the name it had then, and its token starts with its id.
+        $task = Get-ScheduledTask -TaskName 'Coordinator agent (*)' -ErrorAction SilentlyContinue | Where-Object { "$(@($_.Actions)[0].Arguments)" -match "ccm_$($MachineId)_" } | Select-Object -First 1
+        if ($task) { $name = [regex]::Match($task.TaskName, '^Coordinator agent \((.+)\)$').Groups[1].Value }
+      }
       $found = if ($task) { [regex]::Match("$(@($task.Actions)[0].Arguments)", 'ccm_\d+_[\w-]{43}') } else { $null }
       if (-not $found -or -not $found.Success) { throw "This PC has no agent for $name. Paste this on the PC that is $name, or use Connect a computer for a new one." }
       $token = $found.Value

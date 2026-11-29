@@ -48,17 +48,18 @@ export function cleanLend(body: Record<string, unknown>, now = Date.now()): Lend
 const psq = (s: string) => `'${s.replace(/'/g, "''")}'`;
 
 /**
- * The paste for a new PC (`code`) or an update of `machine`, with `resume` for its run at sign-in after a restart: the
+ * The paste for a new PC (`code`) or an update of `machine` (`machineId`: its id, which starts its token, for a PC renamed since it
+ * joined), with `resume` for its run at sign-in after a restart: the
  * header, then lend.ps1 with the agent's task lines in (`task`: a test's stand-in). Plain ASCII, for Windows PowerShell 5.1.
  */
-export async function lendScript(o: { url: string; code?: string | null; machine?: string | null; resume?: boolean; node?: string; task?: string }): Promise<string> {
+export async function lendScript(o: { url: string; code?: string | null; machine?: string | null; machineId?: number | null; resume?: boolean; node?: string; task?: string }): Promise<string> {
   const node = o.node ?? process.version;
   if (!/^v\d+\.\d+\.\d+$/.test(node)) throw new Error(`no Node version to fetch: ${node}`);
   if (!/^https?:\/\/[A-Za-z0-9.:-]+$/.test(o.url)) throw new Error(`the address ${o.url} isn't one the script can hold`);
   const body = await readFile(join(LEND, 'lend.ps1'), 'utf8');
   if (!body.includes(AGENT_TASK)) throw new Error(`lend.ps1 has no ${AGENT_TASK} line`);
   const task = o.task ?? machineRelinkWindows(o.url);
-  const head = [`$CitadelUrl = ${psq(o.url)}`, `$JoinCode = ${psq(o.code ?? '')}`, `$Machine = ${psq(o.machine ?? '')}`, `$NodeVersion = ${psq(node)}`, `$Resume = $${o.resume ? 'true' : 'false'}`];
+  const head = [`$CitadelUrl = ${psq(o.url)}`, `$JoinCode = ${psq(o.code ?? '')}`, `$Machine = ${psq(o.machine ?? '')}`, `$MachineId = ${Number.isSafeInteger(o.machineId) ? o.machineId : 0}`, `$NodeVersion = ${psq(node)}`, `$Resume = $${o.resume ? 'true' : 'false'}`];
   // A function replacement, so a `$&` or `$'` in the task lines stays as written.
   return `${head.join('\r\n')}\r\n${body.replace(AGENT_TASK, () => task)}`.replace(/\r?\n/g, '\r\n');
 }
@@ -108,7 +109,9 @@ export const lendAgentRoutes: Route[] = [
       async handler(ctx) {
         const name = ctx.params.name ?? '';
         if (!NAME.test(name)) return sendScript(ctx.res, refusal("That isn't a machine's update line: copy it again from Update this PC on its card."));
-        return sendScript(ctx.res, await lendScript({ url: machinesOrigin(ctx), machine: name, resume: path.endsWith('/resume') }));
+        // Its id isn't secret (the token's secret part is the rest); a name no machine has gets 0 and finds its task by name only.
+        const id = ctx.app.store.listMachines().find((m) => m.name === name)?.id ?? null;
+        return sendScript(ctx.res, await lendScript({ url: machinesOrigin(ctx), machine: name, machineId: id, resume: path.endsWith('/resume') }));
       },
     }),
   ),

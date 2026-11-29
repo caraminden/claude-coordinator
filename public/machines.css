@@ -302,6 +302,14 @@ button.link.mcard-open, .mcard button.link { align-self: flex-start; display: in
 .machine-wizard-use button[aria-pressed='true'] { border-color: var(--running); background: color-mix(in srgb, var(--running) 7%, var(--panel)); }
 .machine-wizard-role { display: grid; gap: 0.35rem; padding: 0.5rem 0.65rem; border: 1px solid var(--line); border-radius: 9px; }
 .machine-wizard-role .worker-part { margin: 0; }
+/* The lend paste's steps on that PC (friends' PCs F8), each with its mark in its tone. */
+.machine-lend-steps { list-style: none; margin: 0; padding: 0.4rem 0.6rem; display: grid; gap: 0.2rem; border: 1px solid var(--line); border-radius: 9px; font-size: 0.85rem; }
+.machine-lend-steps li { display: flex; gap: 0.45rem; align-items: baseline; }
+.machine-lend-mark { flex: none; width: 1rem; text-align: center; font-weight: 600; }
+.machine-lend-steps [data-state='ok'] .machine-lend-mark { color: var(--citadel-ok); }
+.machine-lend-steps [data-state='warn'] .machine-lend-mark { color: var(--citadel-warn); }
+.machine-lend-steps [data-state='fail'] .machine-lend-mark { color: var(--citadel-danger); }
+.machine-lend-steps [data-state='running'] .machine-lend-mark { color: var(--muted); }
 .machine-wizard-foot { margin-top: 0.7rem; }
 
 @media (max-width: 640px) {

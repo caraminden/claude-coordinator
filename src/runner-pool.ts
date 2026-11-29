@@ -171,7 +171,7 @@ export interface PoolMachine {
   /** Its owner's order (null: none, after every one with an order). */
   priority: number | null;
   os: readonly Os[];
-  /** A test-box VM signed in on Windows, for `-desktop` jobs: never a person's own PC (#2305). */
+  /** A test-box VM signed in on Windows, for `-desktop` and `-perf` jobs: never a person's own PC (#2305). */
   session: boolean;
   /** The schemes its CI switch lends to. */
   schemes: readonly number[];

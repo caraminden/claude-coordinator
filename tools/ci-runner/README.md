@@ -622,7 +622,7 @@ left as they are.
   on the slot, and refuses when nobody is signed in. The pool starts one desktop job of a scheme at a time per machine,
   as its one session runner did. The agent runs
   `runner-slot.ps1 -Op Start` (or `runner-slot.sh start`) as SYSTEM or root. That makes the slot folder
-  `C:\citadel-pool\<repo>\slot-<n>` (Linux: `/opt/citadel-pool/<repo>/slot-<n>`) and starts the slot's task or unit
+  `C:\citadel-pool\<repo>\slot-<n>` (a session job's: `desktop-<n>`; Linux: `/opt/citadel-pool/<repo>/slot-<n>`) and starts the slot's task or unit
   as the low-rights account: NETWORK SERVICE on Windows, the scheme's `ci-<repo>-<hash>` user on Linux. The launcher
   (`launch-slot.ps1` or `.sh`) running as that account swaps the id for the config at `POST /api/machines/runner-jit`.
   It passes the config to the runner only in `ACTIONS_RUNNER_INPUT_JITCONFIG`, never in a file, a log or a command line.

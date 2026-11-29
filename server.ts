@@ -4,7 +4,7 @@ import './src/host-signals.ts'; // first: a test server's fixed zone (TZ) is set
 import { flagUnbacked, FLAG_KEY } from './src/backup-flag.ts';
 import { execFile, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readFile, readdir, mkdir, writeFile, stat } from 'node:fs/promises';
+import { readFile, readdir, mkdir, mkdtemp, rm, writeFile, stat } from 'node:fs/promises';
 import { existsSync, mkdirSync, readFileSync, rmSync, watch, writeFileSync } from 'node:fs';
 import { createServer, request as httpRequest, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { thrown } from './src/thrown.ts';
@@ -12,7 +12,7 @@ import { fireArmed, fireLive, fireProof } from './src/armed-handoff.ts';
 import { createConnection, Server as NetServer, type AddressInfo } from 'node:net';
 import type { Duplex } from 'node:stream';
 import { basename, extname, join } from 'node:path';
-import { homedir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { isArtifact } from './src/artifacts.ts';
 import { APP_NAME } from './src/appname.ts';
@@ -107,6 +107,7 @@ import { HeavyPlacer } from './src/heavy-place.ts';
 import { type PcUse, type PoolPc, RunnerPool } from './src/runner-pool.ts';
 import { poolOn } from './src/runner-pool.ts';
 import { POOL as RUNNER_POOL } from './src/runner-pool.ts';
+import { PcMeter, type ReplayResult } from './src/pc-meter.ts';
 import { BUSY, busyShare, OwnerBusy, type OwnerUse, offWords } from './src/owner-busy.ts';
 import { actionsMinutes, FALLBACK, Fallbacks, type Gh, PERIGEE_HEAVY, perigeeRunner, restartOnGithub } from './src/runner-fallback.ts';
 import { readPressure } from './src/host-load.ts';
@@ -2468,14 +2469,16 @@ const poolGh =
   };
 // Each ended dispatched run's minutes, counted once (src/runner-fallback.ts actionsMinutes).
 const poolCounted = new Map<string, number>();
+// Whether a repo is public, read with its scheme's login; null when GitHub couldn't say.
+const repoPublic = async (repo: string): Promise<boolean | null> => {
+  const as = asScheme(repo);
+  const r = as === null ? null : await ghGet(`repos/${repo}`, null, as).catch(() => null);
+  const pr = r?.status === 200 ? (r.body as { private?: unknown } | null)?.private : undefined;
+  return typeof pr === 'boolean' ? !pr : null;
+};
 const poolFallback = new Fallbacks({
   now: Date.now,
-  isPublic: async (repo) => {
-    const as = asScheme(repo);
-    const r = as === null ? null : await ghGet(`repos/${repo}`, null, as).catch(() => null);
-    const pr = r?.status === 200 ? (r.body as { private?: unknown } | null)?.private : undefined;
-    return typeof pr === 'boolean' ? !pr : null;
-  },
+  isPublic: repoPublic,
   // The owner's minutes over every repo of theirs a scheme has, each read with its own scheme's login.
   minutes: (repo) => {
     const owner = repo.split('/')[0].toLowerCase();
@@ -2559,61 +2562,63 @@ const buildsRust = (p: Project): boolean => {
   }
   return seen?.rust ?? true;
 };
+// The machines lending CI, as the pool places on them (the meter replays with them too, src/pc-meter.ts).
+function poolPcs(): PoolPc[] {
+  const projects = store.listProjects();
+  return store.listMachines().flatMap((m) => {
+    const roles = store.machineRoles(m.id);
+    const ci = roles.find((r) => r.role === 'ci');
+    if (!ci?.on || m.owner_id === null) return [];
+    const os = (['windows', 'linux'] as const).filter((o) => machines.runnerHost(m.id, o));
+    const threads = storedReport(m)?.threads ?? 0;
+    // Paused, or its owner busy (P4): the next job's memory need is that of the first waiting job of a scheme it lends to, at the last look.
+    const lends = projects.filter((p) => lendsCi(store, m, p)).map((p) => p.id);
+    const next = runnerPool.view().line.find((j) => !j.starting && lends.includes(j.scheme));
+    // shortcut: a job new since the last pass is checked against a plain CI job's need for that one pass; a per-job memory fit in place() is the upgrade.
+    const look = ownerBusy.look(m.id, (next?.size ?? COST.ci) * BUSY.memPerThreadGb);
+    // Pause and stepping back hold only the pool's starts: a scheme still on standing runners takes jobs here regardless.
+    const standing = lends.filter((id) => !poolOn(store, id));
+    const use = standing.length < lends.length ? look : null;
+    return [
+      {
+        id: m.id,
+        name: m.name,
+        priority: m.priority ?? null,
+        // With no runner agent connected its OS isn't known: it is offline, which is the reason people read.
+        os: os.length ? os : ['windows', 'linux'],
+        // Only a test-box VM's session takes desktop jobs: on a person's own PC they draw on the screen in use (#2305).
+        // shortcut: a session is taken as there while its agent is connected; the start's own refusal is the proof.
+        // Nor one whose Windows screen failed its Set up: a desktop job draws on it (machine-roles.ts setupFailed).
+        session: isVm(m) && os.includes('windows') && machines.isOnline(m.id) && !setupFailed(roles.find((r) => r.role === 'screen')!, 0, () => new Map()),
+        // Run 46252154759 (2026-11-29): a VM whose session read false counted as a PC and took a build it couldn't link.
+        vm: isVm(m),
+        schemes: projects.filter((p) => lendsCi(store, m, p)).map((p) => p.id),
+        // What its Windows runner agent's MSVC probe last said (#2390): a Rust scheme's Windows builds skip a false.
+        msvc: machines.runnerMsvc.get(m.id) ?? null,
+        limit: Math.max(0, Math.min(ci.caps.threads ?? threads, threads - runner.turnLine.used(m.id) * COST.turn)),
+        cap: Math.min(ci.caps.threads ?? threads, threads),
+        off: os.length ? null : 'is offline',
+        // Paused or stepping back (P4): the pool's reason for starting nothing here.
+        ...(os.length && use ? { off: offWords(use), ...shareOf(use) } : {}),
+        hosts: os.map((o) => machines.runnerHost(m.id, o) ?? ''),
+        use,
+        standing,
+        // What its runners really use (#2333): the pool counts it where it is more than the books.
+        cpu: ciLoad.runnerThreads(m.id),
+        // The whole PC's (#2333): new jobs start only while it is under POOL.pcShare (BUSY.ciShare while its owner is busy); none before its first fresh sample.
+        // On a test-box VM nobody sits at, running no turn or build of Citadel's, readings from before its CI went quiet are the ended job's own (#2363).
+        pc: os.length ? withBuilds(m.id, ciLoad.pcThreads(m.id, Date.now(), RUNNER_POOL.pcWindowMs, os.includes('windows'), isVm(m) && !store.machineJobs({ machine: m.id, states: ['starting', 'running'] }, 1).length ? runnerPool.quietSince(m.id) : 0)) : undefined,
+      },
+    ];
+  });
+}
 const runnerPool = new RunnerPool({
   scheme: (repo) => {
     const p = schemeOf(repo);
     return p ? { id: p.id, name: p.name, rust: buildsRust(p) } : null;
   },
   first: () => liveSlug,
-  machines: (): PoolPc[] => {
-    const projects = store.listProjects();
-    return store.listMachines().flatMap((m) => {
-      const roles = store.machineRoles(m.id);
-      const ci = roles.find((r) => r.role === 'ci');
-      if (!ci?.on || m.owner_id === null) return [];
-      const os = (['windows', 'linux'] as const).filter((o) => machines.runnerHost(m.id, o));
-      const threads = storedReport(m)?.threads ?? 0;
-      // Paused, or its owner busy (P4): the next job's memory need is that of the first waiting job of a scheme it lends to, at the last look.
-      const lends = projects.filter((p) => lendsCi(store, m, p)).map((p) => p.id);
-      const next = runnerPool.view().line.find((j) => !j.starting && lends.includes(j.scheme));
-      // shortcut: a job new since the last pass is checked against a plain CI job's need for that one pass; a per-job memory fit in place() is the upgrade.
-      const look = ownerBusy.look(m.id, (next?.size ?? COST.ci) * BUSY.memPerThreadGb);
-      // Pause and stepping back hold only the pool's starts: a scheme still on standing runners takes jobs here regardless.
-      const standing = lends.filter((id) => !poolOn(store, id));
-      const use = standing.length < lends.length ? look : null;
-      return [
-        {
-          id: m.id,
-          name: m.name,
-          priority: m.priority ?? null,
-          // With no runner agent connected its OS isn't known: it is offline, which is the reason people read.
-          os: os.length ? os : ['windows', 'linux'],
-          // Only a test-box VM's session takes desktop jobs: on a person's own PC they draw on the screen in use (#2305).
-          // shortcut: a session is taken as there while its agent is connected; the start's own refusal is the proof.
-          // Nor one whose Windows screen failed its Set up: a desktop job draws on it (machine-roles.ts setupFailed).
-          session: isVm(m) && os.includes('windows') && machines.isOnline(m.id) && !setupFailed(roles.find((r) => r.role === 'screen')!, 0, () => new Map()),
-          // Run 46252154759 (2026-11-29): a VM whose session read false counted as a PC and took a build it couldn't link.
-          vm: isVm(m),
-          schemes: projects.filter((p) => lendsCi(store, m, p)).map((p) => p.id),
-          // What its Windows runner agent's MSVC probe last said (#2390): a Rust scheme's Windows builds skip a false.
-          msvc: machines.runnerMsvc.get(m.id) ?? null,
-          limit: Math.max(0, Math.min(ci.caps.threads ?? threads, threads - runner.turnLine.used(m.id) * COST.turn)),
-          cap: Math.min(ci.caps.threads ?? threads, threads),
-          off: os.length ? null : 'is offline',
-          // Paused or stepping back (P4): the pool's reason for starting nothing here.
-          ...(os.length && use ? { off: offWords(use), ...shareOf(use) } : {}),
-          hosts: os.map((o) => machines.runnerHost(m.id, o) ?? ''),
-          use,
-          standing,
-          // What its runners really use (#2333): the pool counts it where it is more than the books.
-          cpu: ciLoad.runnerThreads(m.id),
-          // The whole PC's (#2333): new jobs start only while it is under POOL.pcShare (BUSY.ciShare while its owner is busy); none before its first fresh sample.
-          // On a test-box VM nobody sits at, running no turn or build of Citadel's, readings from before its CI went quiet are the ended job's own (#2363).
-          pc: os.length ? withBuilds(m.id, ciLoad.pcThreads(m.id, Date.now(), RUNNER_POOL.pcWindowMs, os.includes('windows'), isVm(m) && !store.machineJobs({ machine: m.id, states: ['starting', 'running'] }, 1).length ? runnerPool.quietSince(m.id) : 0)) : undefined,
-        },
-      ];
-    });
-  },
+  machines: poolPcs,
   store,
   log: (line) => console.log(line),
   now: Date.now,
@@ -2637,6 +2642,32 @@ const runnerPool = new RunnerPool({
       }),
   ...(PREVIEW || BOOT_CHECK ? {} : { fallback: poolFallback }),
 });
+// What each lent PC adds (friends' PCs F6): the nightly day books and the replay, on perigee's heavy slot.
+const pcMeter = new PcMeter({
+  store,
+  schemes: () => store.listProjects().map((p) => ({ id: p.id, name: p.name, rust: buildsRust(p), repo: repoSlug(p.repo_url)?.toLowerCase() ?? null })),
+  machines: () => poolPcs().map((m) => ({ id: m.id, name: m.name, priority: m.priority, vm: !!(m.vm ?? m.session), schemes: [...m.schemes], cap: m.cap ?? m.limit, msvc: m.msvc ?? null })),
+  first: () => liveSlug,
+  isPublic: repoPublic,
+  db: join(DATA_DIR, 'coordinator.db'),
+  run: async (ask) => {
+    const dir = await mkdtemp(join(tmpdir(), 'pc-meter-'));
+    try {
+      const file = join(dir, 'ask.json');
+      await writeFile(file, JSON.stringify(ask));
+      const env = { ...turnEnv(process.env), CITADEL_HEAVY_DIR: join(DATA_DIR, 'projects', '.heavy'), CITADEL_HEAVY_WHO: 'Citadel', CITADEL_HEAVY_WHAT: `PC meter: replay ${ask.day}`, CITADEL_HEAVY_HERE: '1', CITADEL_HEAVY_JUDGE: '0' };
+      const out = await new Promise<string>((ok, fail) =>
+        execFile(join(import.meta.dirname, 'tools', 'citadel-heavy'), [process.execPath, join(import.meta.dirname, 'tools', 'pool-replay.ts'), file], { env, maxBuffer: 1 << 26 }, (e, stdout, stderr) => (e ? fail(new Error(`pool-replay: ${String(stderr).trim().slice(-500) || e.message}`)) : ok(String(stdout)))),
+      );
+      return JSON.parse(out) as ReplayResult;
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  },
+  now: Date.now,
+  log: (line) => console.log(line),
+});
+if (!BOOT_CHECK && !PREVIEW) every('pc meter', 3600_000, () => pcMeter.tick(), 20 * 60_000);
 runnerSlots.onReport = (r) => runnerPool.onSlot(r);
 const shipWatch = new ShipWatch({
   repos: runnerRepos,
@@ -3107,6 +3138,7 @@ const app: App = {
   runnerCap,
   heavy: heavyPlacer,
   pool: runnerPool,
+  meter: pcMeter,
   park: runnerPark,
   ownerBusy,
   buildPlacer,

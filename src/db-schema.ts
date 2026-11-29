@@ -959,4 +959,37 @@ CREATE TABLE IF NOT EXISTS pool_jobs (
   PRIMARY KEY (repo, job_id)
 );
 CREATE INDEX IF NOT EXISTS pool_jobs_open ON pool_jobs(ended_at);
+-- What each lent PC adds (friends' PCs F6, src/pc-meter.ts), kept for good: per machine, Pacific day and scheme, the jobs
+-- that started there and their hours (from pool_jobs, before its prune), its hours online and lent, and what the nightly
+-- replay estimates it saved over every job of the scheme (null until the replay ran).
+CREATE TABLE IF NOT EXISTS machine_days (
+  machine_id INTEGER NOT NULL REFERENCES machines(id) ON DELETE CASCADE,
+  day TEXT NOT NULL,
+  project_id INTEGER NOT NULL,
+  jobs INTEGER NOT NULL DEFAULT 0,
+  job_hours REAL NOT NULL DEFAULT 0,
+  thread_hours REAL NOT NULL DEFAULT 0,
+  online_hours REAL,
+  lent_hours REAL,
+  wait_saved_hours REAL,
+  paid_minutes_saved REAL,
+  perigee_hours_saved REAL,
+  PRIMARY KEY (machine_id, day, project_id)
+);
+CREATE INDEX IF NOT EXISTS machine_days_day ON machine_days(day);
+-- When each machine's agents were sending load samples (src/pc-meter.ts spellsOf), kept for good.
+CREATE TABLE IF NOT EXISTS machine_spells (
+  machine_id INTEGER NOT NULL REFERENCES machines(id) ON DELETE CASCADE,
+  start INTEGER NOT NULL,
+  end INTEGER NOT NULL,
+  PRIMARY KEY (machine_id, start)
+);
+-- Each replayed day: how many jobs, what they really waited and what the all-machines replay says they waited (hours).
+CREATE TABLE IF NOT EXISTS pool_replay_days (
+  day TEXT PRIMARY KEY,
+  jobs INTEGER NOT NULL,
+  real_wait_hours REAL NOT NULL,
+  replay_wait_hours REAL NOT NULL,
+  at INTEGER NOT NULL
+);
 `;

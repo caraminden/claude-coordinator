@@ -3,8 +3,10 @@
 // back at once (settings.js's saveProject: optimistic, a toast with Retry on a refusal); typed entry stays as "Add by hand".
 /** @import { Child } from './base.js' */
 /** @import { Scheme, View } from './types.js' */
+/** @import { SchemeReleases } from './types/releases.js' */
 import { toast } from './ui/status.js';
-import { account, h, icon, listGroupsOf, view } from './base.js';
+import { account, api, h, icon, listGroupsOf, view } from './base.js';
+import { optimistic } from './ui/optimistic.js';
 import { kindLabel, NEVER_HOLD_KINDS } from './heldmsg.js';
 import { GO_FROM, label, MERGE_RULES, shippingGate, SHIP_PATHS, TRY_FIRST } from './shipping.js';
 
@@ -757,7 +759,53 @@ export function pickers({ settingsRow, settingsHelp, saveProject, typedDraft }) 
       },
     );
 
-  return { approvals, plugins, listGroups, ci, effort, fable, builds, grill, ghRunners, messages, shots, ship, go, tryFirst, data, refreshAll };
+  /**
+   * Auto-deploy (#629: "A scheme can turn it off"; moved here from Releases in #2377, Cara, 2026-11-29: "Auto-Deploy should
+   * be a scheme setting, not on this page"): a switch per target of this scheme that Citadel can deploy, each stored per
+   * target as before. A scheme with no such target has no row; its line appears once its targets are read.
+   */
+  const autoDeploy = () => {
+    const box = h('div', { class: 'auto-deploy-list' });
+    const [row, sum] = settingsRow({ part: 'auto-deploy', icon: 'spark', hue: 'accent', title: 'Auto-deploy', summary: '' }, box, settingsHelp('On, a target deploys by itself right after main moves, or once the ships still coming have gone (10 minutes at most). Off, its next release waits for Deploy on Releases.'));
+    row.style.setProperty('display', 'none');
+    const load = () =>
+      api('api/releases')
+        .then((/** @type {{ schemes: SchemeReleases[] }} */ got) => {
+          const targets = (got.schemes.find((s) => s.projectId === p.id)?.targets ?? []).flatMap((tv) => (tv.deploy ? [{ id: tv.target.id, name: tv.target.name, d: tv.deploy }] : []));
+          if (!targets.length) return row.style.setProperty('display', 'none');
+          row.style.removeProperty('display');
+          const count = () => {
+            const n = targets.filter((t) => t.d.auto).length;
+            sum.textContent = n === targets.length ? 'On' : n ? `On for ${n} of ${targets.length}` : 'Off';
+          };
+          box.replaceChildren(
+            ...targets.map((t) => {
+              const on = h('input', { type: 'checkbox', checked: t.d.auto });
+              /** @param {boolean} v */
+              const show = (v) => {
+                t.d.auto = v;
+                on.checked = v;
+                count();
+              };
+              on.addEventListener('change', () => {
+                const want = on.checked;
+                optimistic({ sets: `auto-deploy:${p.id}/${t.id}`, apply: () => show(want), send: () => api('api/releases/auto-deploy', { method: 'PUT', body: { projectId: p.id, target: t.id, on: want } }), undo: () => show(!want), label: `turn ${want ? 'on' : 'off'} auto-deploy for ${t.name}` });
+              });
+              return h('label', { class: 'toggle' }, on, t.name);
+            }),
+          );
+          count();
+        })
+        .catch(() => {
+          row.style.removeProperty('display');
+          sum.textContent = "Couldn't read";
+          box.replaceChildren(h('p', { class: 'muted small' }, "Couldn't read this scheme's release targets. ", h('button', { type: 'button', class: 'secondary', onclick: load }, 'Retry')));
+        });
+    load();
+    return row;
+  };
+
+  return { approvals, plugins, listGroups, ci, effort, fable, builds, grill, ghRunners, messages, shots, ship, go, tryFirst, autoDeploy, data, refreshAll };
 }
 
 /** Link rows to pages that live elsewhere (N9). */

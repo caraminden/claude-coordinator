@@ -90,7 +90,6 @@ import {
   hungProblems,
   starvedProblems,
   ranSince,
-  STARVED_WAIT_MS,
   deadGroups,
   deadProblem,
   orphanRuns,
@@ -645,11 +644,11 @@ export class CiHealth {
     for (const r of runs) all.push(...(await this.jobs(slug, r, as)));
     await this.sweepOrphans(p, slug, runs, as, now);
     this.recent.set(p.id, all);
-    this.wakeParked(p, runners, all, now); // after the jobs: a seal on starved runners waits for one to finish (#2350)
     const prevStarved = saved.problems?.find((x) => x.key === 'starved');
     const seals = deliveriesOf(this.store, 'runners_back', { states: ['waiting'] }).flatMap((r) => (r.project_id === p.id && r.met_at == null && r.payload.starved_at ? [{ ticket: r.to_id, since: r.payload.starved_at }] : []));
     out.push(...starvedProblems(seals, prevStarved, saved.starvedTold, pacificDay(now), now));
     if (seals.length && !prevStarved) saved.starvedTold = pacificDay(now);
+    this.wakeParked(p, runners, all); // after the jobs (a seal on starved runners waits for one to finish) and the seals, so a quick one still alerts (#2350)
     this.store.setSetting(
       `ci-health:recent:${p.id}`,
       all.map(({ steps, ...j }) => j),
@@ -1482,7 +1481,7 @@ ${text}`,
   }
 
   /** The outbox's rows waiting on this scheme's runners: met once one is online, or when the list can't be read (they are told to ask). The outbox sends, retries and holds them for a dismissed minion. */
-  private meetRunners(p: Project, runners: Runner[] | null, jobs: Job[], now: number) {
+  private meetRunners(p: Project, runners: Runner[] | null, jobs: Job[]) {
     const outbox = this.deps.outbox;
     if (!outbox) return;
     const up = this.upFor(p, runners);
@@ -1491,15 +1490,12 @@ ${text}`,
     for (const r of deliveriesOf(this.store, 'runners_back', { states: ['waiting'] })) {
       if (r.project_id !== p.id || r.met_at != null) continue;
       const reason = String(r.payload.reason).replace(/[.\s]+$/, '');
-      // #2350: starved runners show online, so a seal on them waits for a job to finish there, STARVED_WAIT_MS at most.
+      // #2350: starved runners show online, so a seal on them waits for a job to finish there; its problem tells people.
       const s = r.payload.starved_at;
-      const late = !!up && !!s && !ranSince(jobs, schemeLabels(p.name), s);
-      if (late && now - s! < STARVED_WAIT_MS) continue;
+      if (up && s && !ranSince(jobs, schemeLabels(p.name), s)) continue;
       const text = !up
         ? `${APP_NAME} can't read ${p.name}'s CI runners with the scheme's GitHub login, so it can't tell when they are back: ask a person whether they are, then ${reason}.`
-        : late
-          ? `No job has finished on ${p.name}'s CI runners in the ${STARVED_WAIT_MS / 3600_000} h since they starved your ship's CI, so they may still be starved: ${reason}, and if it seals as runners starved again, ask a person to look at the runners' machine instead of sealing again.`
-          : `${p.name}'s CI runners are back (${names} online): ${reason}. If land seals again on no runner while they're online, the workflow's runs-on may not match them: ask a person instead of sealing again.`;
+        : `${p.name}'s CI runners are back (${names} online): ${reason}. If land seals again on no runner while they're online, the workflow's runs-on may not match them: ask a person instead of sealing again.`;
       outbox.meet(r.id, { text });
     }
   }
@@ -1508,8 +1504,8 @@ ${text}`,
    * Message (once) and drop the scheme's minions sealed on its runners, once one of them is online; dismissed ones are dropped.
    * `runners` null: the list can't be read, so nothing would ever say they're back, and the minions hear that instead.
    */
-  wakeParked(p: Project, runners: Runner[] | null, jobs: Job[] = [], now = Date.now()) {
-    this.meetRunners(p, runners, jobs, now);
+  wakeParked(p: Project, runners: Runner[] | null, jobs: Job[] = []) {
+    this.meetRunners(p, runners, jobs);
     const all = runnerWaiters(this.store);
     const mine = (w: RunnerWaiter) => this.store.getTicket(w.ticket)?.project_id === p.id;
     const gone = (w: RunnerWaiter) => {

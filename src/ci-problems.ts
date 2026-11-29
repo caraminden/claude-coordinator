@@ -525,12 +525,6 @@ export const BUNDLE_ITEM = 'ci.open';
 /** A Mandate item key for a problem (Mandate allows A-Z a-z 0-9 . _ : - and 128 characters). */
 export const itemKey = (key: string) => `ci.${key.replace(/[^A-Za-z0-9._:-]+/g, '_')}`.slice(0, 128);
 
-/**
- * #2350: a ship sealed because its runners took the jobs but ran no step (the kit's land.sh "runners starved") waits for a
- * job to finish on them, not for them to show online, which starved runners do; past this it wakes all the same, as no
- * job finishing may mean only that nothing ran there.
- */
-export const STARVED_WAIT_MS = 4 * 3600_000;
 /** A job on the scheme's own runners (its labels, so not GitHub's hosted ones) that ran and finished after `since`. */
 export const ranSince = (jobs: Job[], labels: string[], since: number) => jobs.some((j) => j.status === 'completed' && RAN.has(j.conclusion ?? '') && !!j.runner_name && !!j.completed_at && at(j.completed_at) > since && j.labels.some((l) => labels.includes(l)));
 
@@ -547,8 +541,8 @@ export function starvedProblems(seals: { ticket: number; since: number }[], prev
     key: 'starved',
     title: `CI: ${ships} sealed since ${clock(since)} on runners that took the jobs but ran no step (${seals.map((s) => `#${s.ticket}`).join(', ')})`,
     why: 'the runners are online but starved: something else on their machine has them busy, or it is out of CPU or memory',
-    fix: "look at the runners' machine (what else runs there, its runner agent); the sealed ships wake by themselves once a job finishes on those runners",
-    plain: { what: `${ships} can't get CI: the runners take the jobs but run nothing (since ${clock(since)})`, next: "Look at the runners' machine, which something is starving; the ships wake by themselves once a job finishes there" },
+    fix: "look at the runners' machine (what else runs there, its runner agent); the sealed ships wake by themselves once a job finishes on those runners, so if none runs there, unseal them once it is fixed",
+    plain: { what: `${ships} can't get CI: the runners take the jobs but run nothing (since ${clock(since)})`, next: "Look at the runners' machine, which something is starving; the ships wake by themselves once a job finishes there, or unseal them once it is fixed" },
   };
   const quiet = prev ? !!prev.quiet && prev.held == null : told === today;
   return [quiet ? { ...x, quiet: true } : held(x, since, now)];

@@ -1905,7 +1905,7 @@ export const ticketRoutes: Route[] = [
       const label = runnerLabel(project!.name);
       if (!label) throw new HttpError(409, `${project!.name}'s name has no letters a-z or digits to make a runner label from, so no runner can match`);
       const body = await readJson(req);
-      addRunnerWaiter(app.store, ticket.id, str(body.reason, 'Reason', 1000), app.outbox);
+      addRunnerWaiter(app.store, ticket.id, str(body.reason, 'Reason', 1000), app.outbox, body.starved === true ? Date.now() : undefined); // #2350: waits for a finished job
       app.runner.broadcastTicket(ticket.id); // a sealed row moves to Waiting (#718)
       return json(res, 201, { label, labels: schemeLabels(project!.name) });
     },

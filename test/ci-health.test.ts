@@ -2726,12 +2726,17 @@ test('ships sealed on starved runners make one problem: their Taskmaster hears i
     assert.equal(starved().length, 1, 'one a day');
     finish();
     t += 5 * MIN;
+    await w.health.tick(t); // meets the seal; the problem goes the check after, as the seals are counted first
+    t += 5 * MIN;
     await w.health.tick(t);
-    // The next day it is news again.
+    // The next day it is news again, even when a job finishes there before the check that meets the seal.
     t += 24 * HOUR;
     seal();
+    t += MIN;
+    finish();
     await w.health.tick(t);
     assert.equal(starved().length, 2, 'the next day it wakes again');
+    assert.equal(deliveriesOf(w.store, 'runners_back', { states: ['waiting'] }).filter((r) => r.met_at == null).length, 0, 'and the seal is met');
   } finally {
     outbox.stop();
   }

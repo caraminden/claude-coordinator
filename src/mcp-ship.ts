@@ -210,8 +210,15 @@ export const MINION_WAKE_WHEN_LIVE = {
 
 export const WAKE_WHEN_RUNNERS_BACK = {
   name: 'wake_when_runners_back',
-  description: `Seal until this scheme's CI runners are back: after land.sh exits 75 (CI gave no verdict, nearly always because the machine the runners run on is off), call this, set state sealed and end your turn. ${APP_NAME} checks the scheme's GitHub runners every 5 minutes and messages you once one labelled <scheme-slug>-ci, <scheme-slug>-ci-linux or <scheme-slug>-desktop is online, so you can run land again. If it can't read the runners with the scheme's GitHub login, it says so at its next check instead. Woken once, then forgotten; a second call replaces the first.`,
-  inputSchema: { type: 'object', properties: { reason: { type: 'string', maxLength: 1000, description: 'What to do once they are back (at most 1,000 characters); it comes back in the wake message, e.g. "run tools/land.sh again"' } }, required: ['reason'] },
+  description: `Seal until this scheme's CI runners are back: after land.sh exits 75 (CI gave no verdict, nearly always because the machine the runners run on is off), call this, set state sealed and end your turn. ${APP_NAME} checks the scheme's GitHub runners every 5 minutes and messages you once one labelled <scheme-slug>-ci, <scheme-slug>-ci-linux or <scheme-slug>-desktop is online, so you can run land again. If it can't read the runners with the scheme's GitHub login, it says so at its next check instead. Woken once, then forgotten; a second call replaces the first. When land.sh said "runners starved" (online, but its jobs ran no step), pass starved: true: you are woken once a job has finished on them instead, since starved runners show online.`,
+  inputSchema: {
+    type: 'object',
+    properties: {
+      reason: { type: 'string', maxLength: 1000, description: 'What to do once they are back (at most 1,000 characters); it comes back in the wake message, e.g. "run tools/land.sh again"' },
+      starved: { type: 'boolean', description: 'true when land.sh exited 75 saying "runners starved"' },
+    },
+    required: ['reason'],
+  },
 };
 
 export const REPORT_SPEND = {
@@ -417,7 +424,7 @@ export async function runShipTool(name: string, args: Record<string, unknown>): 
       return lines.length ? `Pending wakes:\n${lines.join('\n')}` : 'No wakes pending.';
     }
     case 'wake_when_runners_back': {
-      const r = await call<{ labels?: string[]; label: string }>('POST', `/api/tickets/${C().TICKET}/wake-runners`, { reason: args.reason });
+      const r = await call<{ labels?: string[]; label: string }>('POST', `/api/tickets/${C().TICKET}/wake-runners`, { reason: args.reason, starved: args.starved === true });
       return `Waiting for a runner labelled ${(r.labels ?? [r.label]).join(', ').replace(/, ([^,]*)$/, ' or $1')} to be online: ${APP_NAME} looks every 5 minutes and sends you a message then. Set state sealed and end your turn.`;
     }
     default:

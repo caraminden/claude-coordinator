@@ -1245,7 +1245,7 @@ test('CI gate: a job a runner took that runs no step for CI_STARVE parks as runn
   const c = ciSetup(1, { stack: '1' });
   const ago = (s: number) => new Date(Date.now() - s * 1000).toISOString().replace(/\.\d+Z$/, 'Z');
   try {
-    writeFileSync(join(c.ci, 'going'), '77\n');
+    writeFileSync(join(c.ci, 'going'), '77 .github/workflows/ci.yml\n');
     writeFileSync(join(c.ci, 'starved-jobs'), `build\t${ago(700)}\tpeek-ci-1\t0\n`);
     const a = c.land(1, { LAND_CI_STARVE: '1' });
     c.verdict(await c.tip(a), 2);
@@ -1261,6 +1261,24 @@ test('CI gate: a job a runner took that runs no step for CI_STARVE parks as runn
     assert.equal(await b.exit, 75, b.stderr());
     assert.match(b.stderr(), /hasn't finished within 1 min/);
     assert.doesNotMatch(b.stderr(), /runners starved/);
+  } finally {
+    c.stop();
+  }
+});
+
+test("CI gate: the built-in reader's starve check looks only at the workflows it waits for (#2350)", async () => {
+  const c = ciSetup(1, { builtin: true });
+  const ago = (s: number) => new Date(Date.now() - s * 1000).toISOString().replace(/\.\d+Z$/, 'Z');
+  try {
+    writeFileSync(join(c.ci, 'runs.tsv'), '.github/workflows/ci.yml\t2\tin_progress\t-\thttps://ci.test/2\n.github/workflows/slow.yml\t3\tin_progress\t-\thttps://ci.test/3\n');
+    writeFileSync(join(c.ci, 'going'), '78 .github/workflows/other.yml\n77 .github/workflows/ci.yml\n');
+    writeFileSync(join(c.ci, 'starved-jobs'), `build\t${ago(700)}\tpeek-ci-1\t0\n`);
+    const a = c.land(1, { LAND_CI_STARVE: '1' });
+    assert.equal(await a.exit, 75, a.stderr());
+    assert.match(a.stderr(), /runners starved: CI on [0-9a-f]{12} started, but its job "build"/);
+    const log = readFileSync(join(c.ci, 'gh.log'), 'utf8');
+    assert.match(log, /runs\/77\/jobs\?filter=latest/);
+    assert.doesNotMatch(log, /runs\/78\/jobs/, 'not a workflow it waits for');
   } finally {
     c.stop();
   }

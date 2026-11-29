@@ -1881,17 +1881,17 @@ park_retry() {
   queue_phase "waiting for CI on ${tip:0:12} again since $(date +%H:%M) ($park_retried of $PARK_RETRIES)"
 }
 
-# ci_starved: 0, with what to say in $starved, when a job of a run going on $tip was taken by a runner CI_STARVE s ago
-# or more and has run no step past "Set up job" (#2350: runners online but starved, busy with something else or out of
-# CPU). Asked at most once a minute, whatever CI_STATUS is; GitHub not answering is no.
+# ci_starved: 0, with what to say in $starved, when a job of a run going on $tip (of LW's workflows when set) was taken
+# by a runner CI_STARVE s ago or more and has run no step past "Set up job" (#2350: runners online but starved, busy
+# with something else or out of CPU). Asked at most once a minute, whatever CI_STATUS is; GitHub not answering is no.
 starve_last=-60
 ci_starved() {
-  local id name started runner ran t age
+  local id path name started runner ran t age
   starved=''
   [ "$CI_STARVE" -gt 0 ] && [ $((SECONDS - starve_last)) -ge 60 ] || return 1
   starve_last=$SECONDS
-  for id in $(hub gh api "repos/$slug/actions/runs?status=in_progress&head_sha=$tip&per_page=20" --jq '.workflow_runs[].id' 2>/dev/null); do
-    [[ $id =~ ^[0-9]+$ ]] || continue
+  while read -r id path; do
+    [[ $id =~ ^[0-9]+$ ]] && { [ -z "$LW" ] || [[ " $LW " == *" ${path##*/} "* ]]; } || continue
     while IFS=$'\t' read -r name started runner ran; do
       [ "$ran" = 0 ] && t=$(date -d "$started" +%s 2>/dev/null) || continue
       age=$(($(date +%s) - t))
@@ -1899,7 +1899,7 @@ ci_starved() {
       starved="its job \"$name\" on runner $runner has run no step for $((age / 60)) min"
       return 0
     done < <(hub gh api "repos/$slug/actions/runs/$id/jobs?filter=latest&per_page=100" --jq '.jobs[] | select(.status == "in_progress" and .started_at != null) | [.name, .started_at, (.runner_name // "-"), ([.steps[]? | select(.name != "Set up job" and (.status == "in_progress" or .status == "completed"))] | length)] | @tsv' 2>/dev/null)
-  done
+  done < <(hub gh api "repos/$slug/actions/runs?status=in_progress&head_sha=$tip&per_page=20" --jq '.workflow_runs[] | "\(.id) \(.path)"' 2>/dev/null)
   return 1
 }
 

@@ -31,7 +31,7 @@ import type { RoleSetups } from './role-setup.ts';
 import { HostStarts, cleanPrograms, type HostProgram } from './host-reach.ts';
 import { cleanReport, agentIsOld, type MachineReport, storedReport } from './machine-join.ts';
 import { pausedRoles, setPaused } from './machine-pause.ts';
-import { legacyFromRoles, ROLE_NAMES, rolesCannot } from './machine-roles.ts';
+import { legacyFromRoles, ROLE_NAMES, rolesCannot, type Role } from './machine-roles.ts';
 import { POOLED_WINDOWS, WindowsPool } from './machine-pick.ts';
 import type { RunnerManifest, RunnerUpdate } from './ci-runner.ts';
 
@@ -616,9 +616,27 @@ export class MachineRelay {
       paused: pausedRoles(this.store, machine.id),
       /** Each role its PC can't do, with why (One kind of machine H2): the page greys it and PATCH roles won't switch it on. */
       cannot: rolesCannot(storedReport(machine), this.gpuFound(machine)),
+      ...this.demand(machine),
       /** The computer it is a VM on (Build 10 H4), or null: a VM shows only inside its host's view. */
       vm_of: machine.vm_of ?? null,
     };
+  }
+
+  /**
+   * Which roles have work waiting on this PC (`asked`) and which of those a switched-on role can't do yet (`blocks`): the
+   * card's red, and what the strip reads to keep a failure that blocks nothing off the top (#2341, #2344). Only GPU jobs
+   * and builds have a source, machine_jobs; the other roles are never asked for, so they never block.
+   */
+  demand(machine: Machine): { asked: Role[]; blocks: Role[] } {
+    const queued = this.store.machineJobs({ machine: machine.id, states: ['queued'] }, 200);
+    const asked = [...new Set(queued.map((j): Role => (j.go === 'builds' ? 'builds' : 'gpu')))];
+    const roles = this.store.machineRoles(machine.id);
+    const blocks = asked.filter((role) => {
+      const r = roles.find((x) => x.role === role);
+      if (!r?.on) return false;
+      return role === 'gpu' ? !this.gpuFound(machine) : (r.setup?.run as { ok?: boolean } | undefined)?.ok !== true;
+    });
+    return { asked, blocks };
   }
 
   /** Proof of a GPU beside the agent's report, as the card takes it (public/machine-role-cards.js hasGpu): its jobs block lends one, or a workspace has a run-gpu task. */

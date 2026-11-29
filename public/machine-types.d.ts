@@ -168,6 +168,9 @@ export interface MachineRow {
   report: MachineReport | null;
   /** Each role its PC can't do, with why (src/machine-roles.ts rolesCannot); absent from a server before it. */
   cannot?: Partial<Record<MachineRoleKey, string>>;
+  /** Roles with work queued for them, and those of them that can't run it yet (src/machines.ts demand): red only for these. */
+  asked?: MachineRoleKey[];
+  blocks?: MachineRoleKey[];
   lend: { server: string | null; workspaces: string[] } | null;
   /** What its agent's jobs block lets jobs use, or null: no jobs there. */
   jobs: { gpu?: unknown } | null;

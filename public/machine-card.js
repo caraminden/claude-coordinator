@@ -6,7 +6,7 @@ import { account, api, h, view } from './base.js';
 import { openMenu } from './ui/menu.js';
 import { optimistic } from './ui/optimistic.js';
 import { hueRow, meter, schemeTag, toneChip } from './look.js';
-import { cannot, capsLine, changeRole, managesRoles, orderLine, roleOf, schemeChips, sizeOfferPart, standing } from './machine-role-cards.js';
+import { blocking, cannot, capsLine, changeRole, managesRoles, orderLine, roleNote, roleOf, schemeChips, sizeOfferPart, standing } from './machine-role-cards.js';
 import { heldCaps, signInPart, workerSection, workerState } from './machine-worker-row.js';
 import { setupPart } from './role-setup-card.js';
 import { lastRun } from './role-setup.js';
@@ -276,6 +276,7 @@ function chooseRows(m, redraw, tools) {
         { class: 'mcard-choose-row', 'data-role': r.role, 'data-on': String(r.on), 'aria-disabled': String(!!why && !r.on), title: why ?? undefined },
         h('label', { class: 'mcard-tick' }, tick, h('b', {}, r.name)),
         h('span', { class: 'mcard-choose-state' }, why && !r.on ? h('span', { class: 'muted small' }, why) : toneChip(st.tone, st.text)),
+        roleNote(m, r) ? h('span', { class: 'muted small mcard-role-note' }, roleNote(m, r)) : null,
         r.on ? opener(`${n} scheme${n === 1 ? '' : 's'}`, isOpen, () => ((o.role = isOpen ? null : r.role), redraw())) : null,
         // #2184: its owner lent it to every turn in those schemes; without it only their own turns use it.
         r.on && r.caps?.everyone ? h('span', { title: `Every turn in its schemes can use it, not only its owner's` }, toneChip('info', "Everyone's turns")) : null,
@@ -387,13 +388,21 @@ function ciUsePart(c, redraw) {
   };
   const anyway = () => changeUse(c, redraw, 'ci-anyway', {}, (u) => ({ ...u, busy: u.busy && { ...u.busy, anyway: true } }), `run CI anyway on ${c.name}`);
   const names = new Map((view?.projects ?? []).map((p) => [p.id, p.name]));
-  const standing = (c.standing ?? []).map((id) => names.get(id) ?? 'another scheme');
-  const held = standing.length ? h('div', { class: 'muted' }, `${[...new Set(standing)].join(', ')} still ${standing.length === 1 ? 'runs' : 'run'} on standing runners here, which Pause doesn't hold.`) : null;
+  const nameOf = (/** @type {number} */ id) => names.get(id) ?? 'another scheme';
+  const stands = [...new Set((c.standing ?? []).map(nameOf))];
+  // The pool's schemes hold when Pause does; a scheme with its own standing runner there doesn't (#2341).
+  const pooled = [...new Set((roleOf(/** @type {MachineRow} */ ({ id: c.id }), 'ci')?.projects ?? []).filter((id) => !(c.standing ?? []).includes(id)).map(nameOf))];
+  const holds = pooled.length ? pooled.join(', ') : 'the runner pool';
+  const held = pause
+    ? h('div', { class: 'muted' }, h('div', {}, `Holds: ${holds} (runner pool)`), stands.length ? h('div', {}, `Doesn't hold: ${stands.join(', ')} (their own standing runners)`) : null, h('div', {}, `Resume lets ${holds} start here again.${stands.length ? ` It gives ${stands.join(', ')} no extra room.` : ''}`))
+    : stands.length
+      ? h('div', { class: 'muted' }, `${stands.join(', ')} still ${stands.length === 1 ? 'runs' : 'run'} on standing runners here, which Pause doesn't hold.`)
+      : null;
   return h(
     'div',
     { class: 'mcard-ci-use' },
     pause
-      ? [h('span', {}, h('b', {}, `Paused ${pause.words}`), h('span', { class: 'muted' }, ` by ${pause.by}: no new CI job starts here; running ones finish.`)), btn('Resume', resume)]
+      ? [h('span', {}, h('b', {}, `Paused ${pause.words}`), h('span', { class: 'muted' }, ` by ${pause.by}: no new CI job starts here; running ones finish.`)), btn(`Resume ${holds}`, resume)]
       : busy && !busy.anyway
         ? busy.memory
           ? [h('span', {}, h('b', {}, `Stepping back: ${busy.why}.`), h('span', { class: 'muted' }, " No new CI job starts here until it's quiet again; running ones finish.")), h('span', { class: 'mcard-ci-acts' }, btn('Run CI anyway', anyway, 'Start CI jobs here again until this clears'), btn('Pause', pick))]
@@ -444,6 +453,12 @@ function ciPart(c, redraw) {
   );
 }
 
+/** The card's first word: whether anything on this PC is blocking work, and what (the server's `blocks`). @param {MachineRow} m */
+function blockLine(m) {
+  const stuck = SHARED_ROLES.flatMap((k) => roleOf(m, k) ?? []).filter((r) => blocking(m, r));
+  return stuck.length ? h('div', { class: 'mcard-blocks small' }, toneChip('danger', 'Blocking work'), ` ${stuck.map((r) => r.name).join(', ')}: work is queued and this PC can't run it yet.`) : h('div', { class: 'mcard-blocks muted small' }, 'Nothing here is blocking work.');
+}
+
 /**
  * One computer's card.
  * @param {MachineRow} m
@@ -469,6 +484,7 @@ export function machineCard(m, { live, redraw, tools, head = null, details }) {
     'div',
     { class: `mcard${gone ? ' away' : ''}`, 'data-name': m.name, 'data-id': String(m.id) },
     h('div', { class: 'mcard-head' }, h('span', { class: `dot ${gone ? 'asleep' : m.status}` }), h('h4', {}, m.name), h('span', { class: 'muted small' }, statusLine(m, pc)), h('span', { class: 'spacer' }), chips(m, pc), head),
+    blockLine(m),
     h('div', { class: 'mcard-tiles' }, meTile(m, live, redraw), usTile(m, redraw)),
     // Its worker once it's here, and Minion turns' Set up steps (an administrator paste among them) until they pass.
     o.me && turns?.on ? h('div', { class: 'mcard-me-more' }, m.worker ? workerSection(m, redraw, { bare: true }) : null, !m.worker?.here || lastRun(turns)?.ok !== true ? setupPart(m, turns, redraw) : null, m.worker ? capsLine(m, turns, redraw) : null, m.worker ? orderLine(m, redraw) : null) : null,

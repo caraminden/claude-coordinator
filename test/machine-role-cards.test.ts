@@ -189,3 +189,27 @@ test("a worker's sync reply carries the Minion turns caps its owner set on the p
   await patchRoles(app, as(josh), m, { role: 'ci', caps: { runners: 3 } });
   assert.deepEqual(join.pageCaps(m.id), { workers: 2, disk_gb: 40 });
 });
+
+// #2341: a role nothing has asked for is grey, a failure that blocks nothing is amber, and red needs queued work.
+test('standing: a role never asked for reads grey Not needed yet; its failed setup blocks nothing; red only with work queued', async () => {
+  const { standing } = await import('../public/machine-role-cards.js');
+  const role = (r: string, run: unknown) => ({ role: r, on: true, name: r, caps: {}, projects: [1], setup: run ? { run } : null });
+  const m = (blocks: string[]) => ({ id: 1, online: true, blocks }) as never;
+  assert.deepEqual(standing(m([]), role('gpu', null) as never), { text: 'not needed yet', tone: 'neutral' });
+  assert.deepEqual(standing(m([]), role('gpu', { done: 1, ok: false }) as never), { text: 'set up failed · blocks nothing', tone: 'warn' });
+  assert.deepEqual(standing(m(['gpu']), role('gpu', { done: 1, ok: false }) as never), { text: 'set up failed', tone: 'danger' });
+  assert.deepEqual(standing(m(['gpu']), role('gpu', null) as never), { text: 'not set up yet', tone: 'danger' });
+  assert.deepEqual(standing(m([]), { ...role('tools', null), role: 'tools' } as never), { text: 'nothing lent yet', tone: 'neutral' });
+});
+
+test('demand: a queued GPU job or build asks for its role; it blocks only while that role is on and not ready', async () => {
+  const { MachineRelay } = await import('../src/machines.ts');
+  const jobs = [{ go: 'now' }, { go: 'builds' }];
+  const roles = [
+    { role: 'gpu', on: true, setup: null },
+    { role: 'builds', on: true, setup: { run: { ok: true } } },
+  ];
+  const fake = (gpu: boolean) => ({ store: { machineJobs: () => jobs, machineRoles: () => roles }, gpuFound: () => gpu });
+  assert.deepEqual(MachineRelay.prototype.demand.call(fake(false) as never, { id: 1 } as never), { asked: ['gpu', 'builds'], blocks: ['gpu'] });
+  assert.deepEqual(MachineRelay.prototype.demand.call(fake(true) as never, { id: 1 } as never), { asked: ['gpu', 'builds'], blocks: [] });
+});

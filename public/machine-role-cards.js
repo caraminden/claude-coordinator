@@ -91,11 +91,20 @@ export function cannot(m, r) {
   return null;
 }
 
+/** Whether this role's state is stopping queued work (the server's `blocks`): only then does a failure read red. @param {MachineRow} m @param {MachineRole} r */
+export const blocking = (m, r) => !!current(m).blocks?.includes(/** @type {MachineRoleKey} */ (r.role));
+/** A role switched on that nothing has asked for, or whose setup failed with nothing queued: grey, or amber saying it blocks nothing. @param {MachineRow} m @param {MachineRole} r */
+const unset = (m, r) => {
+  const run = lastRun(r);
+  if (run?.done && !run.ok) return blocking(m, r) ? { text: 'set up failed', tone: 'danger' } : { text: 'set up failed · blocks nothing', tone: 'warn' };
+  return blocking(m, r) ? { text: 'not set up yet', tone: 'danger' } : { text: 'not needed yet', tone: 'neutral' };
+};
+
 /** How a role stands, in a few words, and the tone of its chip. @param {MachineRow} m @param {MachineRole} r */
 export function standing(m, r) {
   if (!r.on) return { text: m.paused?.includes(r.role) ? 'paused' : 'off', tone: 'neutral' };
   if (r.role === 'turns') {
-    if (!m.worker) return { text: 'not set up yet', tone: 'info' };
+    if (!m.worker) return unset(m, r);
     const st = workerState(m);
     return { text: st.word, tone: st.tone };
   }
@@ -103,21 +112,31 @@ export function standing(m, r) {
   if (r.role === 'tools') {
     const lend = m.lend;
     const parts = [lend?.server, lend?.workspaces?.length ? `${lend.workspaces.length} folder${lend.workspaces.length === 1 ? '' : 's'}` : ''].filter(Boolean);
-    return parts.length ? { text: `✓ ${parts.join(', ')}`, tone: 'ok' } : { text: 'nothing ticked yet', tone: 'warn' };
+    return parts.length ? { text: `✓ ${parts.join(', ')}`, tone: 'ok' } : { text: 'nothing lent yet', tone: 'neutral' };
   }
-  if (r.role === 'screen') return m.screen ? { text: `✓ screen ${m.screen.holder ? 'busy' : 'free'}`, tone: 'ok' } : { text: 'not set up yet', tone: 'info' };
+  if (r.role === 'screen') return m.screen ? { text: `✓ screen ${m.screen.holder ? 'busy' : 'free'}`, tone: 'ok' } : unset(m, r);
   if (r.role === 'ci') {
     if (m.runners) return m.online ? { text: '✓ runner host connected', tone: 'ok' } : { text: 'offline', tone: 'neutral' };
     // One PC's row (Build 7 M2b): its runner agent joins it, so CI stands by that agent, whatever the PC's own agent does.
     const n = m.runner_agents?.length ?? 0;
     if (n) return { text: `✓ runner agent${n > 1 ? 's' : ''} connected`, tone: 'ok' };
-    return lastRun(r)?.done && !lastRun(r)?.ok ? { text: 'set up failed', tone: 'danger' } : { text: 'not set up yet', tone: 'info' };
+    return unset(m, r);
   }
   if (r.role === 'gpu' && hasGpu(m)) return { text: '✓ GPU jobs ready', tone: 'ok' };
   if (r.role === 'builds' && lastRun(r)?.ok) return { text: '✓ builds ready', tone: 'ok' };
   // After a Set up that failed, the header says so too, not "not set up yet" over the section's red chip.
+  return unset(m, r);
+}
+
+/** Why a role's chip is grey or amber, and its one next step; null when there is nothing to say. @param {MachineRow} m @param {MachineRole} r */
+export function roleNote(m, r) {
+  if (!r.on || standing(m, r).tone === 'ok') return null;
   const run = lastRun(r);
-  return run?.done && !run.ok ? { text: 'set up failed', tone: 'danger' } : { text: 'not set up yet', tone: 'info' };
+  const n = r.projects.length;
+  if (run?.done && !run.ok && !blocking(m, r)) return r.role === 'gpu' ? 'Setup failed; nothing is waiting for it. Fix: run the Linux connect command in WSL.' : 'Setup failed; nothing is waiting for it. Fix: press Set up again.';
+  if (r.role === 'tools' && !blocking(m, r) && !(m.lend?.server || m.lend?.workspaces?.length)) return 'Tick a server or folder to lend.';
+  if (!run?.done && !blocking(m, r) && r.role !== 'tools') return `On for ${n} scheme${n === 1 ? '' : 's'}. Nothing has asked yet; Set up when you want it.`;
+  return null;
 }
 
 /** The schemes a role is lent to, as chips that switch: every scheme the viewer sees, and any already on its list. @param {MachineRow} m @param {MachineRole} r @param {Redraw} redraw */

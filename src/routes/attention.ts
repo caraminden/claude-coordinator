@@ -80,7 +80,7 @@ export const attentionRoutes: Route[] = [
     handler: async ({ res, url, app, session }) => {
       const raw = url.searchParams.get('scheme');
       const only = raw === null ? null : Number(raw);
-      if (only !== null && (!Number.isSafeInteger(only) || !app.store.canSee(session, only))) throw new HttpError(404, 'No such scheme');
+      if (only !== null && (!Number.isSafeInteger(only) || !app.store.getProject(only) || !app.store.canSee(session, only))) throw new HttpError(404, 'No such scheme');
       json(res, 200, { ...attention(await facts({ app, session }, only)), now: Date.now() });
     },
   },

@@ -11,8 +11,7 @@ import { openNewScheme } from './sidebar.js';
 import { optimistic } from './ui/optimistic.js';
 import { dragReorder, inOrder, moved } from './reorder.js';
 import { releaseRows } from './releases.js';
-import { ciChip, releasesChip } from './ci.js';
-import { statusChip } from './status.js';
+import { ciChip, releasesChip, statusChip } from './ci.js';
 
 /** @import { Scheme, SchemeListed, View } from './types.js' */
 /** A scheme to hide or unhide: the open one, or a row of the shelf. @typedef {Pick<Scheme, 'id' | 'name'> & { hidden?: boolean }} HideTarget */

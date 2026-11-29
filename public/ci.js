@@ -4,7 +4,7 @@
 // what they run, the queue, and the CI desktop's load (collapsed); History: recent runs (#1019). It reads /api/ci
 // (src/ci-health.ts snapshot) and changes nothing. The CI chip beside Releases (and the top bar's) opens it, its dot the worst it shows.
 /** @import { WaitsOn } from './types/releases.js' */
-/** @import { CiPool, CiPoolJob, CiRead, CiScheme, CiProblem, CiRun, CiFallback, CiViewData, CiWho, CiWaitingJob, CiRunningJob, CiPendingRun, CiQueue, CiWorkflow, PcView, HostLoad, ReadFailed, TestHealth, CiNumbersView } from './types/ci.js' */
+/** @import { CiPool, CiPoolJob, CiRead, CiScheme, CiProblem, CiRun, CiFallback, CiViewData, CiWho, CiWaitingJob, CiRunningJob, CiPendingRun, CiQueue, CiWorkflow, PcView, HostLoad, ReadFailed, TestHealth, CiNumbersView, AttentionRead } from './types/ci.js' */
 /** @import { ListedTicket } from './types/list.js' */
 /** @import { View, Scheme } from './types.js' */
 /** @import { StatusData } from './types/status.js' */
@@ -30,8 +30,8 @@ import { progressTrack, waitBar } from './wait.js';
 import { loadingLine, tabs as uiTabs } from './ui/state.js';
 import { optimistic } from './ui/optimistic.js';
 import { canBack, canForward, goBack, goForward } from './navstack.js';
-import { allSchemes, closeReleases, opening, serverScheme, onReleasesRedraw, releasesLoaded, releasesPage, releaseTrouble, setReleasesPage } from './releases.js';
-import { DOT as STATUS_DOT, RANK as STATUS_RANK, statusPane, WORD as STATUS_WORD } from './status.js';
+import { allSchemes, closeReleases, opening, onReleasesRedraw, releasesPage, releaseTrouble, setReleasesPage } from './releases.js';
+import { statusPane } from './status.js';
 
 /**
  * What the Overview's blocks need of the open page: its Host load read, and the opened queue groups and runners row.
@@ -49,24 +49,12 @@ const when = pacificStamp;
  */
 const ext = (href, text) => h('a', { href, target: '_blank', rel: 'noopener' }, text);
 
-/** A scheme's state: down (something rings), fix (quiet items), ready (all clear), asleep (no read for 20 min). */
-/**
- * @param {Pick<CiScheme, 'problems' | 'view'>} s
- * @param {number} now
- */
-function stateOf(s, now) {
-  if (s.problems.some((x) => !x.quiet)) return 'down';
-  if (s.problems.length) return 'fix';
-  return now - s.view.at > 20 * 60_000 ? 'asleep' : 'ready';
-}
 /** @type {Record<string, string>} */
 const STATE_HUE = { running: 'running', ok: 'done', bad: 'danger' };
 /** @type {Record<string, string>} */
 const DOT_OF = { ok: 'ready', warn: 'fix', danger: 'down', neutral: 'asleep' };
-/** @type {Record<string, string>} */
-const STATE_WORDS = { down: 'needs a person', fix: 'being handled', ready: 'all clear', asleep: 'not read lately' };
 /** @type {Record<string, number>} */
-const RANK = { down: 3, fix: 2, asleep: 1, ready: 0 };
+const RANK = { down: 4, fix: 3, moving: 2, asleep: 1, ready: 0 };
 
 /**
  * The fix minion, the first thing a red's card shows (#1078; Josh, 2026-11-19: "CI errors should very obviously show the minion
@@ -898,8 +886,6 @@ function overview(s, pcs, now, ui) {
  */
 /** @param {CiProblem} x */
 export const holdsDeploys = (x) => x.key.startsWith('red:') || x.key === 'land:slow';
-/** @param {CiScheme} s */
-const ciSide = (s) => ({ ...s, problems: s.problems.filter((x) => !holdsDeploys(x)) });
 
 /** @type {[string, string][]} */
 const TABS = [
@@ -932,6 +918,17 @@ const readCi = async () => {
   if (!Array.isArray(r?.schemes)) throw new Error('no CI in the answer');
   return { ...r, pool };
 };
+/** What needs a person, is stuck or is moving, and each scheme's one dot (#2352, src/attention.ts): every list row and pill reads it. */
+/** @type {AttentionRead | null} */
+let attnRead = null;
+/** @returns {Promise<AttentionRead>} */
+const readAttention = async () => {
+  const r = await api('api/attention');
+  if (!Array.isArray(r?.items)) throw new Error('no items in the answer');
+  return r;
+};
+/** A verdict's tone as a dot: amber is a person's to answer, red is stuck, blue is moving. */
+const TONE_DOT = { you: 'fix', stuck: 'down', moving: 'moving', clear: 'ready' };
 /** @type {CiRead | null} */
 let ciRead = null; // the last /api/ci read, the page's or the chips', so a page opened again draws at once
 /** @type {HostLoad | null} */
@@ -1050,35 +1047,18 @@ export function releasesShell() {
     for (const id of [...allSchemes(), ...(statusData?.apps ?? []).map((a) => a.scheme), projectId]) if (typeof id === 'number' && !out.includes(id)) out.push(id);
     return out;
   };
-  /** A row's dot and line on the open tab: Releases' holds, CI's own problems, or the worst of its Status pane. */
+  /** A row's dot and line: its scheme's one verdict, the same on every tab (#2352). */
   /** @param {number} id */
   const rowOf = (id) => {
-    const s = ciRead?.schemes.find((x) => x.id === id);
-    const words = (/** @type {string} */ st, /** @type {number} */ n, noun = 'problem') => (n ? `${n} ${noun}${n === 1 ? '' : 's'}, ${STATE_WORDS[st]}` : STATE_WORDS[st]);
-    if (tab === 'status') {
-      if (!statusData) return { st: 'none', line: 'reading…' }; // a line now, so the read arriving moves nothing
-      // A scheme's dot is its apps'; the server's verdict sits only on the row of the scheme that ships it.
-      const apps = statusData.apps.filter((a) => a.scheme === id);
-      const verdicts = [...(id === serverScheme() ? [statusData.citadel.verdict] : []), ...apps.map((a) => a.verdict)];
-      if (!verdicts.length) return { st: 'none', line: 'no app' };
-      const v = verdicts.reduce((w, x) => (STATUS_RANK[x.tone] > STATUS_RANK[w.tone] ? x : w));
-      return { st: STATUS_DOT[v.tone], line: `${apps.length ? `${apps.length} app${apps.length === 1 ? '' : 's'}` : 'server'} · ${STATUS_WORD[v.tone]}` };
-    }
-    if (CI_TABS.has(tab)) {
-      if (!s) return { st: 'none', line: 'no CI' };
-      const c = ciSide(s),
-        st = stateOf(c, /** @type {CiRead} */ (ciRead).now);
-      return { st, line: words(st, c.problems.length) };
-    }
-    const held = s ? s.problems.filter(holdsDeploys) : [];
-    const more = releaseTrouble(id);
-    const st = held.some((x) => !x.quiet) ? 'down' : held.length || more.length ? 'fix' : 'ready';
-    return { st, line: held.length + more.length ? words(st, held.length + more.length, 'hold') : 'all clear' };
+    if (!attnRead) return { st: 'none', line: 'reading…' }; // a line now, so the read arriving moves nothing
+    const v = attnRead.verdicts[id];
+    return v ? { st: TONE_DOT[v.tone], line: v.word } : { st: 'none', line: 'not yours to see' };
   };
   const worst = (/** @type {string[]} */ sts) => sts.reduce((w, x) => (RANK[x] > (RANK[w] ?? -1) ? x : w), 'ready');
 
   const drawList = () => {
     const shown = ids().map((id) => ({ id, ...rowOf(id) }));
+    const allDot = () => (attnRead ? TONE_DOT[attnRead.all.tone] : worst(shown.map((x) => x.st)));
     const pick = (/** @type {Scope} */ to) => () => {
       pc = null;
       if (to === scope) draw();
@@ -1095,8 +1075,8 @@ export function releasesShell() {
     // All (Home's view, #1282): one row at the top, its dot the worst below it.
     const allRow = h(
       'button',
-      { type: 'button', class: `ci-li ci-all${scope === 'all' && !pc ? ' on' : ''}`, 'data-state': worst(shown.map((x) => x.st)), 'aria-current': scope === 'all' && !pc ? 'true' : null, onclick: pick('all') },
-      h('span', { class: `dot ${worst(shown.map((x) => x.st))}` }),
+      { type: 'button', class: `ci-li ci-all${scope === 'all' && !pc ? ' on' : ''}`, 'data-state': allDot(), 'aria-current': scope === 'all' && !pc ? 'true' : null, onclick: pick('all') },
+      h('span', { class: `dot ${allDot()}` }),
       h('span', { class: 'ci-li-name' }, 'All schemes'),
       h('span', { class: 'ci-li-state muted' }, `${shown.length} schemes`),
     );
@@ -1277,7 +1257,7 @@ export function releasesShell() {
     if (tried && !el.isConnected) return false;
     tried = true;
     try {
-      ciRead = await readCi();
+      [ciRead, attnRead] = await Promise.all([readCi(), readAttention().catch(() => attnRead)]);
       hostRead = await api('api/host-load').catch(() => hostRead);
       paintChips();
       draw();
@@ -1293,34 +1273,15 @@ export function releasesShell() {
 
 // The chips (the shelf's and the top bar's): Releases and CI share one /api/ci read a minute, each dot its own side of it.
 const chips = new Set();
-/**
- * @param {number} n
- * @param {string} one
- * @param {string} [many]
- */
-const plainCount = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-/** Each chip's dot and words from the last read: CI's runners and desktops, or what holds up deploys (holdsDeploys and the releases' own). */
+/** Each chip's dot and words: its page's verdict across every scheme they see (#2352); CI's chip hides until a scheme has CI. */
 /** @param {string | undefined} kind */
 function chipLook(kind) {
-  const r = ciRead;
-  if (kind === 'ci') {
-    if (!r) return null;
-    const { schemes, pcs, now } = r;
-    const own = schemes.map(ciSide);
-    const worst = own.reduce((w, s) => (RANK[stateOf(s, now)] > RANK[w] ? stateOf(s, now) : w), pcs.some(trouble) ? 'fix' : 'ready');
-    const ringing = own.reduce((n, s) => n + s.problems.filter((x) => !x.quiet).length, 0);
-    const quiet = own.reduce((n, s) => n + s.problems.filter((x) => x.quiet).length, 0);
-    const title = schemes.length ? `CI: ${ringing ? `${ringing} need${ringing === 1 ? 's' : ''} a person` : 'nothing needs a person'}${quiet ? `, ${quiet} being handled` : ''}${pcs.some(trouble) ? `; ${pcs.filter(trouble).map(troubleLine).join('; ')}` : ''}` : '';
-    return { hidden: !schemes.length, title, worst };
-  }
-  if (!r && !releasesLoaded()) return null;
-  const held = (r?.schemes ?? []).flatMap((s) => s.problems.filter(holdsDeploys));
-  const more = allSchemes().flatMap((id) => releaseTrouble(id));
-  const ringing = held.filter((x) => !x.quiet).length;
-  const worst = ringing ? 'down' : held.length || more.length ? 'fix' : 'ready';
-  const n = held.length + more.length;
-  return { hidden: false, worst, title: n ? `Releases: ${plainCount(n, 'thing holds', 'things hold')} up deploys${ringing ? `, ${ringing} need${ringing === 1 ? 's' : ''} a person` : ''}` : 'Releases: nothing holds up deploys' };
+  const page = kind === 'ci' || kind === 'status' ? kind : 'releases';
+  const v = attnRead?.pages[page];
+  if (!v) return null;
+  const title = `${page === 'ci' ? 'CI' : page === 'status' ? 'Status' : 'Releases'}: ${v.word}`;
+  return { hidden: kind === 'ci' && !ciRead?.schemes.length, title, worst: TONE_DOT[v.tone] };
 }
 /** @param {HTMLElement} c */
 const paintChip = (c) => {
@@ -1340,21 +1301,26 @@ function paintChips() {
     else paintChip(c);
   }
 }
-// Releases arriving move the Releases dot and the page's list at once, between reads.
+// Releases arriving move the dots soon after, between the minute's reads: the verdict is the server's, read again once they settle.
+/** @type {ReturnType<typeof setTimeout> | null} */
+let attnSoon = null;
 onReleasesRedraw(() => {
-  paintChips();
   if (shell?.el.isConnected) shell.drawList();
+  if (attnSoon) return;
+  attnSoon = setTimeout(async () => {
+    attnSoon = null;
+    attnRead = await readAttention().catch(() => attnRead);
+    paintChips();
+    if (shell?.el.isConnected) shell.drawList();
+  }, 2_000);
 });
 
 const chipPoll = poller(async () => {
   paintChips();
   if (!chips.size) return false;
-  try {
-    ciRead = await readCi();
-    paintChips();
-  } catch {
-    // The last colour stays: the next minute asks again.
-  }
+  // Each read on its own: a failed one keeps its last colour, and the next minute asks again.
+  [ciRead, attnRead] = await Promise.all([readCi().catch(() => ciRead), readAttention().catch(() => attnRead)]);
+  paintChips();
 }, 60_000);
 
 /**
@@ -1391,3 +1357,6 @@ export const ciChip = (projectId = null) => chip('ci', 'CI', 'ci', projectId);
 
 /** The Releases chip (#1423): a dot and "Releases", opening the Releases page on its Releases tab; its dot is what holds up deploys. */
 export const releasesChip = (projectId = null) => chip('releases', 'Releases', 'releases', projectId);
+
+/** The Status chip (#1123): a dot and "Status", opening the Status page; its dot is the Status page's verdict, from the same items as the others (#2352). */
+export const statusChip = (projectId = null) => chip('status', 'Status', 'status', projectId);

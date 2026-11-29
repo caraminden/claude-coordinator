@@ -209,8 +209,18 @@ export function verdictOf(items: Item[]): Verdict {
   return { tone: 'clear', word: 'all clear' };
 }
 
-/** GET /api/attention's answer: the items, and each scheme's verdict by id. */
-export function attention(f: Facts): { items: Item[]; verdicts: Record<number, Verdict> } {
+const PAGES: Page[] = ['releases', 'ci', 'status', 'machines'];
+
+/**
+ * GET /api/attention's answer: the items, each scheme's verdict by id, the verdict of all of them (the All schemes row),
+ * and each page's across every scheme (the sidebar's Releases, CI and Status pills).
+ */
+export function attention(f: Facts): { items: Item[]; verdicts: Record<number, Verdict>; all: Verdict; pages: Record<Page, Verdict> } {
   const items = attentionItems(f);
-  return { items, verdicts: Object.fromEntries(f.schemes.map((s) => [s.id, verdictOf(items.filter((i) => i.scheme === s.id))])) };
+  return {
+    items,
+    verdicts: Object.fromEntries(f.schemes.map((s) => [s.id, verdictOf(items.filter((i) => i.scheme === s.id))])),
+    all: verdictOf(items),
+    pages: Object.fromEntries(PAGES.map((p) => [p, verdictOf(items.filter((i) => i.pages.includes(p)))])) as Record<Page, Verdict>,
+  };
 }

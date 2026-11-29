@@ -548,3 +548,31 @@ export interface CiPoolParked {
   /** What GitHub last refused, while Citadel tries again. */
   error: string | null;
 }
+
+/** A scheme's one dot (src/attention.ts Verdict, #2352): every list row and pill reads it. */
+export interface AttentionVerdict {
+  tone: 'you' | 'stuck' | 'moving' | 'clear';
+  word: string;
+}
+export type AttentionPage = 'releases' | 'ci' | 'status' | 'machines';
+/** One thing that needs a person, is stuck, is moving, or is quiet (src/attention.ts Item). */
+export interface AttentionItem {
+  id: string;
+  scheme: number;
+  group: 'you' | 'stuck' | 'moving' | 'quiet';
+  what: string;
+  waitsOn: WaitsOn;
+  pages: AttentionPage[];
+  action?: { label: string; href: string } | { label: string; post: string; body: Record<string, unknown> };
+  alt?: string;
+  eta?: number | null;
+  go?: true;
+}
+/** GET /api/attention. */
+export interface AttentionRead {
+  items: AttentionItem[];
+  verdicts: Record<string, AttentionVerdict>;
+  all: AttentionVerdict;
+  pages: Record<AttentionPage, AttentionVerdict>;
+  now: number;
+}

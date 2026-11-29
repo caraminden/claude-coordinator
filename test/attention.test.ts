@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { attention, attentionItems, verdictOf, type Facts } from '../src/attention.ts';
 import { ciHold, itself } from '../src/waits-on.ts';
+import { bootServer, ok } from './helpers.ts';
 
 const NOW = Date.parse('2026-11-28T20:00:00Z');
 const PEEK = 5,
@@ -35,6 +36,9 @@ test("a Ship It go holding a release is the scheme's you item, and its verdict s
   assert.deepEqual(items[0].pages, ['releases']);
   assert.deepEqual(verdicts[PEEK], { tone: 'you', word: 'needs your go' });
   assert.deepEqual(verdicts[CITADEL], { tone: 'clear', word: 'all clear' });
+  // The pills: Releases shows the go, CI and Status don't; All is the go too.
+  const { pages, all } = attention(f);
+  assert.deepEqual([pages.releases.tone, pages.ci.tone, pages.status.tone, all.word], ['you', 'clear', 'clear', 'needs your go']);
 });
 
 test("a release's desktop CI queued behind a paused PC is stuck, with Resume that also lets the other scheme back on", () => {
@@ -163,4 +167,25 @@ test("the verdict: stuck is red and names a waiting go too; quiet never counts; 
     items.map((i) => i.group),
     ['you', 'stuck', 'quiet'],
   );
+});
+
+test('GET /api/attention answers every scheme the person sees with a verdict, and 404s a scheme they cannot', async () => {
+  const srv = await bootServer();
+  try {
+    // Not Citadel's: a scheme of its own (every-scheme §3).
+    const p = ok(await srv.call('/api/projects', { name: 'Peek Auras' }));
+    const all = ok(await srv.call('/api/attention'));
+    assert.deepEqual(all.verdicts[p.id], { tone: 'clear', word: 'all clear' });
+    assert.ok(Array.isArray(all.items));
+    const ids = Object.keys(all.verdicts);
+    assert.ok(ids.length > 0, 'a fresh server has its first scheme');
+    for (const id of ids) assert.ok(['you', 'stuck', 'moving', 'clear'].includes(all.verdicts[id].tone));
+    assert.deepEqual(Object.keys(all.pages).sort(), ['ci', 'machines', 'releases', 'status']);
+    const one = ok(await srv.call(`/api/attention?scheme=${ids[0]}`));
+    assert.deepEqual(Object.keys(one.verdicts), [ids[0]]);
+    assert.equal((await srv.call('/api/attention?scheme=99999')).status, 404);
+    await srv.settled();
+  } finally {
+    await srv.stop();
+  }
 });

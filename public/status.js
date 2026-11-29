@@ -8,9 +8,6 @@ import { toast } from './ui/status.js';
 import { emptyCard, hueRow, schemeTag, showFirst, toneChip } from './look.js';
 import { optimistic } from './ui/optimistic.js';
 import { pcWord } from './ci-desktop.js';
-import { LAST_SCHEME } from './sidebar.js';
-import { scopedPageHash } from './page-scope.js';
-import { opening } from './releases.js';
 import { workersPanel } from './workers.js';
 import { capacityPanel } from './box-capacity.js';
 import { dayStripsPanel } from './day-strips.js';
@@ -28,8 +25,6 @@ export const DOT = { ok: 'ready', warn: 'fix', bad: 'down' };
 const CHIP = { ok: 'ok', warn: 'warn', bad: 'danger' };
 /** @type {Record<string, string>} */
 export const WORD = { ok: 'OK', warn: 'Worth a look', bad: 'Needs a person' };
-/** @type {Record<string, number>} */
-export const RANK = { ok: 0, warn: 1, bad: 2 };
 
 /** @param {number[]} xs */
 const sum = (xs) => xs.reduce((a, b) => a + b, 0);
@@ -1100,70 +1095,4 @@ export function statusPane(onData = () => {}) {
     strips.show(to);
   };
   return el;
-}
-
-/** The worst verdict on the page: Citadel's or any of your apps'. */
-/** @param {StatusData} data */
-export function worstOf(data) {
-  return [data.citadel.verdict, ...data.apps.map((a) => a.verdict)].reduce((w, v) => (RANK[v.tone] > RANK[w.tone] ? v : w), /** @type {Pick<StatusVerdict, 'tone'>} */ ({ tone: 'ok' }));
-}
-
-// The chips (the shelf's and the top bar's) share one read a minute, like CI's.
-/** @type {Set<WeakRef<HTMLAnchorElement>>} */
-const chips = new Set();
-/** @type {{ tone: string, title: string } | null} */
-let chipRead = null;
-/** @param {HTMLAnchorElement} c @param {{ title: string, tone: string }} read */
-const paintChip = (c, { title, tone }) => {
-  c.title = title;
-  c.setAttribute('aria-label', title);
-  /** @type {Element} */ (c.querySelector('.dot')).className = `dot ${DOT[tone]}`;
-};
-// Held weakly: a chip in a page left behind would otherwise keep that whole page until the next minute's read (#1747).
-/** @param {(c: HTMLAnchorElement) => void} f */
-const eachChip = (f) => {
-  for (const r of chips) {
-    const c = r.deref();
-    if (!c || (!c.isConnected && c.dataset.placed)) chips.delete(r);
-    else f(c);
-  }
-};
-const chipPoll = poller(async () => {
-  eachChip(() => {});
-  if (!chips.size) return false;
-  try {
-    /** @type {StatusData | null} */
-    const data = await api('api/status');
-    if (data) {
-      const bad = /** @type {[string, StatusVerdict][]} */ ([['Citadel', data.citadel.verdict], ...data.apps.map((a) => [a.title, a.verdict])]).filter(([, v]) => v.tone !== 'ok');
-      chipRead = { tone: worstOf(data).tone, title: bad.length ? `Status: ${bad.map(([n, v]) => `${n} ${WORD[v.tone].toLowerCase()}`).join('; ')}` : 'Status: Citadel and your apps are OK' };
-      eachChip((c) => paintChip(c, /** @type {{ tone: string, title: string }} */ (chipRead)));
-    }
-  } catch {
-    // The last colour stays: the next minute asks again.
-  }
-}, 60_000);
-
-/** The Status chip: a dot and "Status", opening the page for the scheme on screen (or `projectId`). */
-/** @param {number | null} [projectId] */
-export function statusChip(projectId = null) {
-  /** @type {HTMLAnchorElement} */
-  const c = h(
-    'a',
-    {
-      class: 'ci-chip status-chip',
-      href: projectId ? `#/p/${projectId}/status` : '#/',
-      onclick: () => {
-        opening();
-        c.href = scopedPageHash('status', projectId ?? view?.projectId, localStorage.getItem(LAST_SCHEME) ?? 2);
-      },
-    },
-    h('span', { class: 'dot asleep' }),
-    h('span', { class: 'label' }, 'Status'),
-  );
-  c.dataset.placed = '1';
-  chips.add(new WeakRef(c));
-  if (chipRead) paintChip(c, chipRead);
-  chipPoll.now();
-  return c;
 }

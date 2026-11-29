@@ -366,10 +366,10 @@ gate() {
   early_top=''
   tip=$1 short=$(git rev-parse --short "$1") failed='' reran='' burn_red='' ci_nojobs=''
   ci_gate || rc=$?
-  # One fresh run for a red of flakes only (#769), a cut-off run (#1377) or one with no jobs (#2378; GitHub's has the desktop's);
+  # One fresh run for a red of flakes only (#769), a cut-off run (#1377) or one with no jobs (#2378);
   # known flakes only (#1419) are green. The branch goes first (a pushed commit starts no run); ci_gate passes the red one as
   # stale. A no-answer falls back to the run here, green too. If the branch won't go, it stays red, not CI down.
-  local cut='' ended='' early_ref='' how='was cut off before any test failed'
+  local cut='' ended='' early_ref='' how='was cut off before any test failed' lk=cut-off
   [[ $CI_REF != early/* ]] || early_ref=1
   if [ "$rc" = 1 ] && ! ci_failed; then rc=2; fi
   if [ "$rc" = 1 ]; then
@@ -378,7 +378,7 @@ gate() {
     elif [ -n "$ci_lost" ]; then
       cut=$ci_url how='lost its runner before any step failed'
     elif [ "$ci_step" = 'no jobs' ] && [ -z "$ci_nojobs" ]; then
-      cut=$ci_url ci_nojobs=$ci_url how='failed before any job started, as a GitHub outage does too'
+      cut=$ci_url ci_nojobs=$ci_url lk=no-jobs how='failed before any job started, as a GitHub outage does too'
     elif cut_off; then
       cut=$ci_url
     elif ! reran=$(flake_only); then
@@ -393,7 +393,7 @@ gate() {
     elif ! hub git push -q "$REMOTE" ":refs/heads/$CI_REF" ${early_ref:+":refs/heads/$CI_BASE_REF"} 2>"$state/ci.err"; then
       if [ -n "$cut" ]; then
         why="the CI run $how ($cut), and deleting $CI_REF on GitHub to start a fresh run failed$(ci_said)"
-        retro_log "cut-off rerun · $branch · $cut · not started"
+        retro_log "$lk rerun · $branch · $cut · not started"
         rc=2
       else
         say "failed in the full run but passed alone ($reran), but deleting $CI_REF on GitHub to start a fresh run failed$(ci_said), so this stays red"
@@ -417,7 +417,7 @@ gate() {
         fi
       fi
       case $rc in 0) result=green ;; 1) result=red ;; *) result='no answer' ;; esac
-      if [ -n "$cut" ]; then retro_log "cut-off rerun · $branch · $cut · $result"; else retro_log "flake rerun · $branch · $reran · $result"; fi
+      if [ -n "$cut" ]; then retro_log "$lk rerun · $branch · $cut · $result"; else retro_log "flake rerun · $branch · $reran · $result"; fi
     fi
   fi
   [ "$rc" != 0 ] || greens="$greens$1 "

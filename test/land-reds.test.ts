@@ -117,3 +117,13 @@ test("a run the ship script moved off GitHub isn't a ship of its own: the deskto
   const out = landReds(runs, day('- 01:01:05Z · ci to desktop · ticket/50-a · not every shard started within 60 s of the push'), SINCE);
   assert.deepEqual({ runs: out.runs, green: out.green, other: out.other }, { runs: 2, green: 1, other: 1 }, 'the cancel by hand still counts as other; the moved one is gone');
 });
+
+// #2378: a run that started no job gets one fresh run. Its line names the first run: red again is the ship's (a workflow file
+// GitHub can't run), never "cut off" or flaky; a fresh run that passed makes the first one GitHub's.
+test("a run that started no job is the ship's change when its fresh run started none either, and flaky when that one passed", () => {
+  const runs = [run(80, 'ticket/80-e', '04:00', '04:01'), run(81, 'ticket/80-e', '04:02', '04:03'), run(90, 'ticket/90-f', '05:00', '05:01')];
+  const lines = day([`- 04:03:30Z · no-jobs rerun · ticket/80-e · ${U}80 · red`, `- 05:10:00Z · no-jobs rerun · ticket/90-f · ${U}90 · green`].join('\n'));
+  const reds = Object.fromEntries(landReds(runs, lines, SINCE).reds.map((r) => [r.id, [r.cause, r.why]]));
+  assert.deepEqual(reds[80], ['change', "started no job twice: a workflow file GitHub can't run"]);
+  assert.deepEqual(reds[90], ['flaky', 'GitHub started no job (an outage); its fresh run: green']);
+});

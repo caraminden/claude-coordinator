@@ -128,10 +128,12 @@ test('a run that failed before any job started gets one fresh run: green ships, 
     const r = setup();
     const c = ci(r);
     r.commit(r.wt, 'b.txt', 'mine\n');
-    const res = c.run({ FAKE_CI: 'red', FAKE_STEP: 'no jobs', FAKE_CI_RERUN: rerun });
+    const shared = join(r.dir, 'shared');
+    const res = c.run({ FAKE_CI: 'red', FAKE_STEP: 'no jobs', FAKE_CI_RERUN: rerun, COORDINATOR_SHARED_DIR: shared });
     assert.equal(res.status, status, res.stderr);
     assert.match(res.stderr, /the CI run on \w+ failed before any job started, as a GitHub outage does too \(https:\/\/ci\/7\), so it says nothing about this commit: running CI once more/, rerun);
     assert.doesNotMatch(res.stderr, /ci\/9/, `one fresh run only: ${rerun}`);
+    assert.match(landLog(shared), new RegExp(`· no-jobs rerun · ticket/1-x · https://ci/7 · ${rerun}$`, 'm'), 'its own retro line, not a cut-off');
     if (rerun === 'green') assert.match(res.stderr, /CI passed on \w+ in \d+s \(https:\/\/ci\/8\)/);
     else assert.match(res.stderr, /failed before any job started a second time \(https:\/\/ci\/7, then https:\/\/ci\/8\), so not a GitHub outage: a workflow file GitHub cannot run, or an account problem/);
     assert.equal(c.localRuns(), 0);

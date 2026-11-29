@@ -119,6 +119,10 @@ export function causeOf(lead: string, own: RetroLine[], after: RetroLine[]): { c
     const named = (sus.parts[1] ?? '').split(/, (?=#|ticket\/)/).map((s) => s.replace(/ \(.*$/, ''));
     if (named.length === 1 && named[0]) return { cause: 'change', rider: !sameShip(named[0], lead), why: `suspect ${named[0]} (not confirmed alone)` };
   }
+  // A run that started no job gets one fresh run (#2378), its line linking the first: none again is the ship's workflow file.
+  const nojobs = own.find((l) => l.kind === 'no-jobs rerun');
+  if (nojobs?.parts.at(-1) === 'red') return { cause: 'change', rider: false, why: "started no job twice: a workflow file GitHub can't run" };
+  if (nojobs) return { cause: 'flaky', rider: false, why: `GitHub started no job (an outage); its fresh run: ${nojobs.parts.at(-1)}` };
   // A cut-off rerun line links the run that was cut off.
   if (own.some((l) => l.kind === 'cut-off rerun')) return { cause: 'flaky', rider: false, why: 'cut off before any test failed' };
   // The lead's own lines: a refusal at CI, the flakes its run saw. A `flake rerun` line comes once the fresh run ends, so it is

@@ -16,6 +16,8 @@ import { mountTips } from './ui/tip.js';
 import { dragReorder, inOrder, moved } from './reorder.js';
 import { loadingLine } from './ui/state.js';
 import { waitsChip, waitsNext, waitsWhy, yoursToGive } from './waits-on.js';
+import { toneChip } from './look.js';
+import { settingsRow } from './settings.js';
 /** @import { Release, ReleaseChange, ReleaseNext, ReleaseProgress, SchemeReleases, TargetView, TestCopy, LineEntry, Placed, EarlyTest, Pin, LastTry, QuickInfo } from './types/releases.js' */
 /** @import { Ticket, View } from './types.js' */
 /** @typedef {{ scope: string | number, hl: number | null, target: string | null, shown?: boolean }} PageWant */
@@ -420,31 +422,154 @@ function schemeCards(projectId, alone) {
     claimsBlock(projectId, redraw),
     ...s.targets.flatMap((tv) => [targetCard(projectId, tv, alone), tv.target.id === CITADEL_TARGET_ID ? watchBlock() : '']),
     // On its own page the scheme's name is in the heading; among every scheme's cards, it leads each card's title.
-    s.testCopies.length ? h('article', { class: 'rel-card' }, h('header', {}, h('h3', {}, iconOf(projectId), alone ? 'Test copies' : `${schemeName(projectId)} test copies`)), copyList(s.testCopies)) : '',
+    s.testCopies.length
+      ? h(
+          'article',
+          { class: 'rel-card rel-rows' },
+          h('h3', { class: 'settings-section' }, iconOf(projectId), alone ? 'Test copies' : `${schemeName(projectId)} test copies`),
+          h('div', { class: 'settings-rows' }, settingsRow({ key: `rel:${projectId}:copies`, part: 'releases-copies', icon: 'box', hue: 'teal', title: 'Test copies', summary: [toneChip('info', `${s.testCopies.length} up`), h('span', {}, 'of no release target')] }, copyList(s.testCopies))[0]),
+        )
+      : '',
   ];
 }
 
+/**
+ * A target's parts as rows that open (#2353, Citadel's look: .claude/rules/citadel-look.md): what's live, Deploy, Roll back,
+ * the release key, the next release and its line, quick trains, previous releases and test copies, each closed to one line
+ * with a toned chip, so the strip above carries what needs someone (Cara, 2026-11-28: "keep the rest minimized with
+ * summaries"). A row opened stays open across the page's redraws; the line opens by itself when a link highlights one of its changes.
+ */
 /** @param {number} projectId @param {TargetView} tv @param {boolean} alone */
 function targetCard(projectId, tv, alone) {
   const n = tv.next,
     cur = tv.current,
     hl = page?.hl;
+  const key = `${projectId}/${tv.target.id}`;
+  const lit = hl != null && !!n?.changes.some((c) => c.ticketId === hl);
   const curTook = cur && tookText(cur);
-  return h(
-    'article',
-    { class: `rel-card${hl && n?.changes.some((c) => c.ticketId === hl) ? ' hl' : ''}`, 'data-target': `${projectId}/${tv.target.id}` },
-    h('header', {}, h('h3', {}, iconOf(projectId), alone ? tv.target.name : `${schemeName(projectId)} ${tv.target.name}`)),
+  /** @param {{ part: string, icon: string, hue: string, title: string, summary: import('./base.js').Child, open?: boolean }} o @param {...import('./base.js').Child} body */
+  const row = (o, ...body) => settingsRow({ ...o, key: `rel:${key}:${o.part}`, part: `releases-${o.part}` }, ...body)[0];
+  /** @param {string} tone @param {string} word @param {...(string | number | false | null | undefined)} words */
+  const sum = (tone, word, ...words) => [toneChip(tone, word), h('span', {}, words.filter(Boolean).join(' · '))];
+  const pin = tv.rollback?.pin;
+
+  const current = row(
+    {
+      part: 'current',
+      icon: 'check',
+      hue: !cur ? 'muted' : pin ? 'waiting' : 'done',
+      title: 'Live now',
+      summary: sum(!cur ? 'neutral' : pin ? 'warn' : 'ok', !cur ? 'None yet' : pin ? 'Rolled back' : 'Live', cur && (cur.number != null ? releaseName(cur) : releaseDetail(cur)), cur?.live && `live ${ago(cur.live)}`, curTook && `took ${curTook}`),
+    },
     h('p', { class: 'rel-current' }, 'Current: ', cur ? versionLink(cur) : 'none yet', cur?.live ? ` · live ${ago(cur.live)}` : '', curTook ? ` · took ${curTook}` : '', cur && releaseDetail(cur) ? h('span', { class: 'muted rel-detail' }, ` · ${releaseDetail(cur)}`) : ''),
-    deployBar(projectId, tv),
-    rollbackBar(projectId, tv),
-    keyBar(projectId, tv),
-    h('h4', {}, n?.number != null ? ['Next: ', n.link ? h('a', { class: 'rel-ver', href: n.link, target: '_blank', rel: 'noopener' }, releaseName(n), ' (try it)') : releaseName(n)] : (n?.name ?? 'Next release')),
+  );
+
+  const d = tv.deploy;
+  const busyDeploy = d && deploying.has(key) && d.can;
+  const deploy = deployBar(projectId, tv);
+  const deployRow =
+    d && deploy
+      ? row(
+          {
+            part: 'deploy',
+            icon: 'spark',
+            hue: busyDeploy ? 'running' : d.can ? 'accent' : 'done',
+            title: 'Deploy',
+            summary: sum(busyDeploy ? 'info' : d.can ? 'warn' : 'ok', busyDeploy ? 'Deploying' : d.can ? 'Ready to deploy' : 'Up to date', `auto-deploy ${d.auto ? 'on' : 'off'}`, d.due && !busyDeploy && `deploys by itself ${d.more ? 'at the latest ' : ''}${pacificClock(d.due)}`),
+          },
+          deploy,
+        )
+      : '';
+
+  const rb = tv.rollback;
+  const rollback = rollbackBar(projectId, tv);
+  const rollingNow = rb && (rb.running || (rollingBack.has(key) && rb.can));
+  const rollbackRow =
+    rb && rollback
+      ? row(
+          {
+            part: 'rollback',
+            icon: 'back',
+            hue: rollingNow ? 'running' : rb.pin ? 'waiting' : rb.failed ? 'danger' : 'muted',
+            title: 'Roll back',
+            summary: rollingNow
+              ? sum('info', 'Rolling back', `to ${rb.sha.slice(0, 7)}`)
+              : rb.pin
+                ? sum('warn', 'Rolled back', `to ${rb.pin.sha.slice(0, 7)} by ${rb.pin.by} ${ago(rb.pin.at)}`)
+                : rb.failed
+                  ? sum('danger', "Didn't go live", `${ago(rb.failed.at)}`)
+                  : sum('neutral', 'Ready', `to last green ${rb.sha.slice(0, 7)}`),
+          },
+          rollback,
+        )
+      : '';
+
+  const keyEl = keyBar(projectId, tv);
+  const keyRow = keyEl ? row({ part: 'key', icon: 'key', hue: 'waiting', title: 'Release key', summary: sum('warn', 'No key yet', 'a member makes it here') }, keyEl) : '';
+
+  const lineRows = changeRows(tv).length;
+  const you = n?.waitsOn ? yoursToGive(n.waitsOn, member.has(projectId)) : false;
+  const nextTitle = n?.number != null ? `Next: ${releaseName(n)}` : (n?.name ?? 'Next release');
+  const lineRow = row(
+    {
+      part: 'line',
+      icon: 'rows',
+      hue: !n ? 'muted' : n.waitingOn ? 'waiting' : 'running',
+      title: nextTitle,
+      open: lit,
+      summary: n
+        ? [n.waitsOn ? waitsChip(n.waitsOn, { you }) : toneChip('info', stageName(n.stage)), h('span', {}, [`${lineRows} in the line`, n.eta && !n.waitingOn ? `~${shortSpan(Math.max(0, n.eta - Date.now()))} left` : ''].filter(Boolean).join(' · '))]
+        : sum('neutral', 'Nothing on its way', lineRows ? `${lineRows} in the line` : ''),
+    },
+    n?.link ? h('p', {}, h('a', { class: 'rel-ver', href: n.link, target: '_blank', rel: 'noopener' }, releaseName(n), ' (try it)')) : '',
     n ? [stageTrack(n.stages, n, { labels: true }), nowLine(projectId, n), newsList(n)] : h('p', { class: 'muted' }, 'Nothing on its way.'),
     changeList(projectId, tv),
-    // Under the line, so a verdict coming or going moves none of the controls above (design rule 13).
-    quickBlock(projectId, tv),
-    previousList(projectId, tv),
-    tv.testCopies.length ? [h('h4', {}, 'Test copies'), copyList(tv.testCopies)] : '',
+  );
+
+  const q = tv.quick;
+  const quick = quickBlock(projectId, tv);
+  const quickRow = q
+    ? row(
+        {
+          part: 'quick',
+          icon: 'spark',
+          hue: q.reds.length || q.pinning ? 'danger' : q.behind.length ? 'running' : q.on ? 'done' : 'muted',
+          title: 'Quick trains',
+          summary:
+            q.reds.length || q.pinning
+              ? sum('danger', 'Full tests red', q.pinning ? 'finding whose ship' : `${q.reds.length} to fix`)
+              : q.behind.length
+                ? sum('info', `${q.behind.length} live`, 'full tests running behind')
+                : q.on
+                  ? sum('ok', 'On', 'none in line')
+                  : sum('neutral', 'Off', 'until the one-week recount, on or after Dec 4'),
+        },
+        quick,
+      )
+    : '';
+
+  const failed = tv.recent.filter((r) => r.outcome !== 'live' && r.outcome !== 'signed').length;
+  const last = tv.recent[0];
+  const previousRow = tv.recent.length
+    ? row(
+        {
+          part: 'previous',
+          icon: 'doc',
+          hue: failed ? 'waiting' : 'muted',
+          title: 'Previous releases',
+          summary: sum(failed ? 'warn' : 'neutral', failed ? `${failed} failed` : `${tv.recent.length}`, failed ? `${tv.recent.length} kept` : 'kept', last?.live ? `last live ${ago(last.live)}` : last?.started ? `last tried ${ago(last.started)}` : ''),
+        },
+        previousList(projectId, tv),
+      )
+    : '';
+
+  const copiesRow = tv.testCopies.length ? row({ part: 'copies', icon: 'box', hue: 'teal', title: 'Test copies', summary: sum('info', `${tv.testCopies.length} up`, tv.testCopies.length === 1 ? 'one copy to try' : 'copies to try') }, copyList(tv.testCopies)) : '';
+
+  return h(
+    'article',
+    { class: `rel-card rel-rows${lit ? ' hl' : ''}`, 'data-target': key },
+    h('h3', { class: 'settings-section' }, iconOf(projectId), alone ? tv.target.name : `${schemeName(projectId)} ${tv.target.name}`),
+    h('div', { class: 'settings-rows' }, current, deployRow, rollbackRow, keyRow, lineRow, quickRow, previousRow, copiesRow),
   );
 }
 
@@ -513,9 +638,6 @@ function newsList(n) {
   );
 }
 
-/** The cards whose Previous releases are open ("projectId/target"): every event redraws the cards, so it's kept here. */
-const openPrevious = new Set();
-
 /**
  * A target's earlier releases, collapsed until clicked (Cara, 2026-11-12: "maybe we have a "Previous Releases" tab ...
  * Previous releases could have links to old builds and how long the build took to deploy"): each one's number (linked
@@ -524,13 +646,11 @@ const openPrevious = new Set();
 /** @param {number} projectId @param {TargetView} tv */
 function previousList(projectId, tv) {
   if (!tv.recent.length) return '';
-  const key = `${projectId}/${tv.target.id}`;
   /** @param {Release} r */
   const label = (r) => (r.number != null ? releaseName(r) : r.outcome === 'signed' ? 'Signed build' : r.outcome === 'live' ? 'Earlier release' : 'Failed try');
   return h(
-    'details',
-    { class: 'rel-prev', open: openPrevious.has(key), ontoggle: (/** @type {Event} */ e) => (/** @type {HTMLDetailsElement} */ (e.target).open ? openPrevious.add(key) : openPrevious.delete(key)) },
-    h('summary', {}, `Previous releases (${tv.recent.length})`),
+    'div',
+    { class: 'rel-prev' },
     h(
       'ul',
       { class: 'rel-prev-list' },
@@ -1172,22 +1292,43 @@ function allView(ids) {
     const s = /** @type {SchemeReleases} */ (schemes.get(id));
     return [...s.targets.flatMap((tv) => tv.testCopies), ...s.testCopies].map((c) => ({ id, c }));
   });
+  const going = rows.reduce((k, { tv }) => k + (tv.next?.changes.length ?? 0), 0);
+  const newest = lastLive('all');
+  const newestOf = newest ? rows.find(({ tv }) => tv.current?.live === newest) : null;
   return [
-    // Desktop: the board, then every test copy. A phone: every member scheme's cards (Josh: "The all grid view doesnt really work on mobile").
+    // Desktop: the board, then every test copy, each a row that opens (#2353). A phone: every member scheme's cards (Josh: "The all grid view doesnt really work on mobile").
     h(
       'div',
       { class: 'rel-all-wide' },
-      grid,
-      copies.length
-        ? [
-            h('h4', {}, 'Test copies'),
-            h(
-              'ul',
-              { class: 'rel-list' },
-              copies.map(({ id, c }) => h('li', {}, /** @type {Node} */ (copyList([c]).firstChild).firstChild, h('span', { class: 'muted' }, schemeName(id)))),
-            ),
-          ]
-        : '',
+      h('h3', { class: 'settings-section' }, 'The rest of Releases'),
+      h(
+        'div',
+        { class: 'settings-rows' },
+        settingsRow(
+          {
+            key: 'rel:all:board',
+            part: 'releases-board',
+            icon: 'rows',
+            hue: going ? 'running' : 'done',
+            title: "Every scheme's line",
+            summary: [
+              toneChip(going ? 'info' : 'ok', going ? `${going} on ${going === 1 ? 'its' : 'their'} way` : 'Nothing on its way'),
+              h('span', {}, [`${rows.length} release target${rows.length === 1 ? '' : 's'}`, newestOf ? `${schemeName(newestOf.id)} ${newestOf.tv.target.name} live ${ago(/** @type {number} */ (newest))}` : ''].filter(Boolean).join(' · ')),
+            ],
+          },
+          grid,
+        )[0],
+        copies.length
+          ? settingsRow(
+              { key: 'rel:all:copies', part: 'releases-copies', icon: 'box', hue: 'teal', title: 'Test copies', summary: [toneChip('info', `${copies.length} up`), h('span', {}, "every scheme's copies to try")] },
+              h(
+                'ul',
+                { class: 'rel-list' },
+                copies.map(({ id, c }) => h('li', {}, /** @type {Node} */ (copyList([c]).firstChild).firstChild, h('span', { class: 'muted' }, schemeName(id)))),
+              ),
+            )[0]
+          : '',
+      ),
     ),
     h(
       'div',

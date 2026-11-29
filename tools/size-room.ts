@@ -138,11 +138,14 @@ export function main(argv: string[]) {
   const step = (s: Ship) => {
     const changed = growth(s.from, s.to);
     const raised = new Map<string, number>();
+    // An entry the ship takes off the list (its file shrank under the limit): the file is unlisted after it, not listed at number 0.
+    const dropped = new Set<string>();
     if (changed.has(LIST)) {
       const [was, now] = [sizesAt(s.from).allowed, sizesAt(s.to).allowed];
       for (const p of new Set([...was.keys(), ...now.keys()])) if ((now.get(p) ?? 0) !== (was.get(p) ?? 0)) raised.set(p, (now.get(p) ?? 0) - (was.get(p) ?? 0));
+      for (const p of was.keys()) if (!now.has(p)) dropped.add(p);
     }
-    return { s, lines: new Map([...changed].filter(([p]) => counted(p))), raised };
+    return { s, lines: new Map([...changed].filter(([p]) => counted(p))), raised, dropped };
   };
   const before = all.map(step);
   const it = step(mine);
@@ -151,7 +154,7 @@ export function main(argv: string[]) {
   for (const [path, grew] of [...it.lines].sort()) {
     if (grew <= 0) continue;
     const lines = (show(mainRef, path) ?? '').split('\n').length - 1;
-    const listed = at.allowed.has(path) || before.some((b) => b.raised.has(path)) || it.raised.has(path);
+    const listed = !before.some((b) => b.dropped.has(path)) && (at.allowed.has(path) || before.some((b) => b.raised.has(path)) || it.raised.has(path));
     const number = (at.allowed.get(path) ?? 0) + sum('raised', path) + (it.raised.get(path) ?? 0);
     const cap = listed ? number + at.slack : at.limit;
     const theirs = sum('lines', path);

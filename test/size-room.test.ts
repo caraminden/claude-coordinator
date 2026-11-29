@@ -148,3 +148,19 @@ test('a bad ref or a folder outside the repo is a usage error, never a quiet fit
     r.done();
   }
 });
+
+test("a ship ahead that retires a file's entry (it shrank under the limit) leaves it unlisted, not at ALLOWED number 0 (#2443)", () => {
+  const r = repo();
+  try {
+    r.git('checkout', '-q', '-b', 'ticket/1-a', 'main');
+    r.commit({ 'src/big.ts': lines(1000, 'a'), 'test/size-budget.test.ts': list(1600).replace(/ {2}'src\/big\.ts': \[[^\]]*\],\n/, '') }, 'retire the entry');
+    r.git('checkout', '-q', 'main');
+    r.branch('ticket/2-b', 6);
+    // The branch's own copy of big.ts is main's 1600 lines plus 6; only the ship ahead's -600 matters to the total.
+    const out = r.room('--self', 'ticket/2-b', '--ahead', 'ticket/1-a');
+    assert.equal(out.status, 0, out.out);
+    assert.doesNotMatch(out.out, /would be/);
+  } finally {
+    r.done();
+  }
+});

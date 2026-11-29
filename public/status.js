@@ -7,11 +7,12 @@ import { ago, api, h, keepView, view, poller, pacificStamp, pacificIso, pacificC
 import { toast } from './ui/status.js';
 import { emptyCard, hueRow, schemeTag, showFirst, toneChip } from './look.js';
 import { optimistic } from './ui/optimistic.js';
-import { pcWord } from './ci-desktop.js';
+import { settingsRow } from './settings.js';
 import { workersPanel } from './workers.js';
 import { capacityPanel } from './box-capacity.js';
 import { dayStripsPanel } from './day-strips.js';
 /** @import { Child } from './base.js' */
+/** @import { AttentionItem } from './types/ci.js' */
 /** @import { StatusApp, StatusChecks, StatusCitadel, StatusCpuRow, StatusData, StatusEaseNow, StatusEaseWaiting, StatusEaseHeld, StatusJob, StatusLook, StatusShipLine, StatusShipTarget, StatusSlowMoment, StatusStorm, StatusTone, StatusVerdict, StatusAnswer } from './types/status.js' */
 /** @typedef {{ target: string, looks: Record<string, StatusLook>, verdict: StatusVerdict, ask: boolean }} Investigating */
 
@@ -287,6 +288,8 @@ const lookLine = (look, ask) => {
   const sent = Math.max(look?.sentAt ?? 0, ask?.at ?? 0);
   return h('span', { class: 'st-look muted' }, sent ? `Sent ${pacificClock(sent)}` : 'Nobody on it');
 };
+/** What each tile drawn last would send, by tag: the strip's Investigate on its reading sends the same (#2354). @type {Map<string, Record<string, unknown>>} */
+const payloads = new Map();
 /** The newest foot drawn per tag: a reply that lands after a re-read paints the button on screen, not the one it replaced. */
 /** @type {Map<string, (busy: boolean) => void>} */
 const feet = new Map();
@@ -297,6 +300,7 @@ function foot(raw) {
   // Clipped to what the server takes, so a long backups list still sends.
   const payload = { ...raw, title: clip(raw.title, 60), value: clip(String(raw.value), 200), sub: clip(String(raw.sub ?? ''), 400), chart: clip(raw.chart ?? '', 2000), reasons: raw.reasons.slice(0, 10).map((r) => clip(r, 300)) };
   const tag = `${payload.target}/${payload.tile}`;
+  payloads.set(tag, payload);
   const look = /** @type {Investigating} */ (ix).looks[payload.tile];
   const btn = h('button', { type: 'button', class: 'secondary st-ask' }, 'Investigate');
   const el = h('div', { class: 'st-foot' }, lookLine(look, asks.get(tag)), btn);
@@ -503,8 +507,8 @@ const easeTone = (n) => (n ? (n.level === 'tight' ? 'bad' : 'warn') : null);
 /** @param {StatusEaseNow} n */
 const churn = (n) => `${n.reclaim != null ? `reclaiming ${n.reclaim.toLocaleString('en-US')} pages/s` : 'under its memory line'}${n.swapOut ? `, swapping out ${Math.round(n.swapOut / 1e6)} MB/s` : ''}`;
 
-/** @param {StatusCitadel} c @param {string[]} days @param {number} now @param {StatusShipTarget[]} ships @param {() => void} redraw */
-function citadelTiles(c, days, now, ships, redraw) {
+/** @param {StatusCitadel} c @param {string[]} days @param {number} now */
+function citadelTiles(c, days, now) {
   const n = c.easing?.now ?? null;
   const today = days.length - 1;
   const lastStall = c.stalls.last;
@@ -512,8 +516,7 @@ function citadelTiles(c, days, now, ships, redraw) {
   const mem = host ? Math.round((1 - host.mem_avail / host.mem_total) * 100) : null;
   const disk = host ? Math.round((1 - host.disk_free / host.disk_total) * 100) : null;
   const from = now - days.length * 24 * 3_600_000;
-  const ci = c.ci;
-  const red = ci?.workflows.filter((w) => w.conclusion && w.conclusion !== 'success') ?? [];
+  // Ships, CI on main and the CI desktop are the CI and Releases pages' (#2354): Status keeps the box's own readings.
   return [
     tile(
       'Memory',
@@ -576,40 +579,11 @@ function citadelTiles(c, days, now, ships, redraw) {
       chart: `% used, hourly worst: ${perHour(c.host.series, 2)}`,
     }),
     tile(
-      'Ships',
-      plural(c.ships.counts[today], 'ship') + ' today',
-      c.ships.last ? `Median today ${secs(c.ships.median[today])} · last ${ago(c.ships.last.at)}${c.ships.last.changes[0] ? `: ${c.ships.last.changes[0]}` : ''}` : 'None this week',
-      dayBars(days, c.ships.counts, { tip: (i) => `${plural(c.ships.counts[i], 'ship')}${c.ships.median[i] !== null ? `, median ${secs(c.ships.median[i])} to live` : ''}`, label: 'ships a day' }),
-      { key: 'ships', chart: `ships a day: ${perDay(days, c.ships.counts)}` },
-    ),
-    ...ships.filter((t) => t.key.startsWith('release:')).map((t) => shipChart(t, days, redraw)),
-    tile(
-      'CI on main',
-      !c.ciVisible ? 'Not yours to see' : !ci ? 'No reading yet' : ci.tone === 'ok' ? 'Green' : ci.runs >= 5 ? `${ci.runs - ci.green} of ${ci.runs} runs failed` : `Red: ${red.map((w) => w.name).join(', ')}`,
-      ci ? `${ci.green} of main's newest ${plural(ci.runs, 'run')} passed · read ${ago(ci.at)}` : c.ciVisible ? 'Read from GitHub every few minutes' : "Only Citadel's members see its CI",
-      ci ? h('ul', { class: 'st-list' }, ...ci.workflows.map((w) => h('li', {}, w.url ? h('a', { href: w.url, target: '_blank', rel: 'noopener' }, w.name) : w.name, toneChip(!w.conclusion ? 'neutral' : w.conclusion === 'success' ? 'ok' : 'danger', w.conclusion ?? w.status ?? 'no run')))) : null,
-      { tone: ci && ci.tone !== 'ok' ? ci.tone : null, key: 'ci', chart: ci ? ci.workflows.map((w) => `${w.name} ${w.conclusion ?? w.status ?? 'no run'}`).join(', ') : '' },
-    ),
-    tile(
       'Services',
       c.unitsFailed ? "Couldn't read them" : !c.units.length ? 'Not read here' : c.units.some((u) => u.active === 'failed') ? 'One has failed' : 'All running',
       c.unitsFailed ? 'Reading them failed; the next read tries again' : c.units.length ? `${c.units.filter((u) => u.load !== 'not-found').length} installed on this server` : "This server can't read its services",
       h('ul', { class: 'st-list' }, ...c.units.map((u) => h('li', {}, h('code', {}, u.unit), toneChip(u.load === 'not-found' ? 'neutral' : u.active === 'failed' ? 'danger' : u.active === 'active' ? 'ok' : 'neutral', u.load === 'not-found' ? 'not installed' : u.sub || u.active)))),
       { tone: c.unitsFailed ? 'warn' : c.units.some((u) => u.active === 'failed') ? 'bad' : null, key: 'services', chart: c.units.map((u) => `${u.unit} ${u.load === 'not-found' ? 'not installed' : u.sub || u.active}`).join(', ') },
-    ),
-    tile(
-      'CI desktop',
-      c.desktops.length ? c.desktops.map((pc) => pcWord(pc)[1]).join(', ') : 'None',
-      'Its load is on the CI page',
-      h(
-        'ul',
-        { class: 'st-list' },
-        ...c.desktops.map((pc) => {
-          const [tone, word] = pcWord(pc);
-          return h('li', {}, h('a', { href: `#/p/${view?.projectId ?? 2}/ci` }, pc.host), toneChip(tone, word));
-        }),
-      ),
-      { key: 'ci-desktop', chart: c.desktops.map((pc) => `${pc.host} ${pcWord(pc)[1]}`).join(', ') },
     ),
     backupTile(c.backup, now),
     ...c.slots.map(slot),
@@ -998,7 +972,12 @@ export function statusPane(onData = () => {}) {
   const pills = h('nav', { class: 'chips st-apps', 'aria-label': 'Citadel and the apps' });
   const detail = h('div', { class: 'st-detail' }, h('p', { class: 'muted' }, 'Reading status…'));
   const strips = /** @type {HTMLElement & { show: (to: number | 'all') => void }} */ (dayStripsPanel()); // the picked scheme's, whichever of Citadel or its apps is picked above
-  const el = /** @type {HTMLDivElement & { show: (to: number | 'all') => void }} */ (h('div', { class: 'st-page' }, pills, detail, strips));
+  // Box health (#2354, from #2344's board B; Cara, 2026-11-28: "keep the rest minimized with summaries"): every tile, Citadel's and
+  // its apps', in one row that opens; a reading that rings is also an item in the strip on top, with its Investigate. The day
+  // strips are for looking back: a reference row under it.
+  const [box, boxSum] = settingsRow({ key: 'st-box', part: 'status-box', icon: 'box', hue: 'muted', title: 'Box health', summary: [toneChip('neutral', 'Reading…')] }, pills, detail);
+  const [days] = settingsRow({ key: 'st-days', part: 'status-days', icon: 'rows', hue: 'accent', title: 'Day by day', summary: [toneChip('violet', 'Reference'), 'what each day held, a strip a day'] }, strips);
+  const el = /** @type {HTMLDivElement & { show: (to: number | 'all') => void, richer: (i: AttentionItem) => AttentionItem }} */ (h('div', { class: 'st-page' }, h('div', { class: 'settings-rows st-rows' }, box, days)));
   const lines = shipLinePanel(el);
   const workers = workersPanel(el);
   const fit = /** @type {HTMLElement & { dragging: () => boolean, resume: () => void }} */ (capacityPanel(el));
@@ -1054,18 +1033,27 @@ export function statusPane(onData = () => {}) {
     const app = mine.find((a) => `app:${a.name}` === picked);
     if (!app) picked = 'citadel';
     pills.replaceChildren(pill('citadel', 'Citadel', citadel.verdict), ...mine.map((a) => pill(`app:${a.name}`, a.title, a.verdict)), mine.length ? '' : h('span', { class: 'muted small st-none' }, 'No app in this scheme.'));
+    // The row's closed line: how many readings ring (they're on top too), else how many are worth a look, else quiet. CI's reading is the CI page's.
+    const shown = [{ title: 'Citadel', verdict: citadel.verdict }, ...mine];
+    const loud = (/** @type {StatusTone} */ t) => shown.flatMap((x) => x.verdict.reasons.filter((_, i) => x.verdict.tiles[i] !== 'ci' && (x.verdict.tones?.[i] ?? x.verdict.tone) === t).map((r) => `${x.title}: ${r}`));
+    const bad = loud('bad'),
+      warn = loud('warn');
+    const n = shown.length - 1;
+    box.dataset.hue = bad.length ? 'danger' : warn.length ? 'waiting' : 'done';
+    boxSum.replaceChildren(...(bad.length ? [toneChip('danger', `${bad.length} ringing`), 'on top, with Investigate'] : warn.length ? [toneChip('warn', `${warn.length} worth a look`), warn[0]] : [toneChip('ok', 'Quiet'), `Citadel${n ? ` and ${n} app${n === 1 ? '' : 's'}` : ''}, nothing ringing`]));
     const v = app ? app.verdict : citadel.verdict;
     ix = { target: app ? `app:${app.name}` : 'citadel', looks: (app ?? citadel).looks ?? {}, verdict: v, ask: !!app || citadel.canInvestigate !== false };
     // Each reason names the minion on its tile (#1273), the way the CI page names a red's fix minion.
-    const why = v.reasons.flatMap((r, i) => {
+    const own = v.reasons.flatMap((r, i) => (v.tiles?.[i] === 'ci' ? [] : [/** @type {[string, number]} */ ([r, i])]));
+    const why = own.flatMap(([r, i], k) => {
       const m = /** @type {Investigating} */ (ix).looks[v.tiles?.[i]]?.minion;
-      return [i ? ' · ' : '', r, ...(m ? [' (', h('a', { href: `#/p/${m.project}/t/${m.number}`, title: m.title }, `#${m.number}`), ')'] : [])];
+      return [k ? ' · ' : '', r, ...(m ? [' (', h('a', { href: `#/p/${m.project}/t/${m.number}`, title: m.title }, `#${m.number}`), ')'] : [])];
     });
     detail.replaceChildren(
       h('div', { class: 'ci-head' }, h('h3', {}, app ? app.title : 'Citadel'), toneChip(CHIP[v.tone], WORD[v.tone]), app ? h('a', { href: `/apps/${app.name}/`, target: '_blank', rel: 'noopener' }, 'Open it') : '', h('span', { class: 'muted small' }, `read ${ago(now)}`)),
-      h('p', { class: 'st-why' }, ...(v.reasons.length ? why : [app ? 'Running, deployed and quiet.' : 'Up, no failed service, no long stalls, memory, disk and CI fine.'])),
+      h('p', { class: 'st-why' }, ...(own.length ? why : [app ? 'Running, deployed and quiet.' : 'Up, no failed service, no long stalls, memory and disk fine.'])),
       app ? controls(app.name) : '',
-      h('div', { class: 'st-tiles' }, ...(app ? appTiles(app, days, shipTimes, draw) : [workers, fit, ...citadelTiles(citadel, days, now, shipTimes, draw), lines])),
+      h('div', { class: 'st-tiles' }, ...(app ? appTiles(app, days, shipTimes, draw) : [workers, fit, ...citadelTiles(citadel, days, now), lines])),
     );
   };
   let tried = false;
@@ -1082,6 +1070,13 @@ export function statusPane(onData = () => {}) {
       if (!data) detail.replaceChildren(h('p', { class: 'error' }, `Couldn't read status: ${/** @type {Error} */ (err).message}`));
     }
   }, REFRESH_MS);
+  /** A Status item in the strip with its tile's own numbers to send, when that tile is drawn; any other item as it is. */
+  el.richer = (i) => {
+    const a = i.action;
+    if (!a || !('post' in a) || a.post !== 'api/status/investigate') return i;
+    const p = payloads.get(`${a.body.target}/${a.body.tile}`);
+    return p ? { ...i, action: { ...a, body: p } } : i;
+  };
   /** Show it for `to` (a scheme's id or 'all'), once it's on the page: the first call reads, and the reads go on while it shows. */
   el.show = (to) => {
     if (to !== scope) {

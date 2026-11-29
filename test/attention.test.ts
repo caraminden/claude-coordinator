@@ -150,13 +150,13 @@ test("CI problems: a red nobody's on is stuck and shows on Releases too, one a f
 });
 
 test('Status: bad with nobody on it is stuck, bad with a minion on it moving, a warning quiet', () => {
-  const v = (tone: 'warn' | 'bad') => ({ tone, reasons: ['Memory is 94% used'], tiles: ['memory'] });
+  const v = (tone: 'warn' | 'bad') => ({ tone, reasons: ['Memory is 94% used'], tiles: ['memory'], tones: [tone] });
   const items = attentionItems({
     ...empty(),
     status: [
-      { scheme: CITADEL, name: 'Citadel', verdict: v('bad'), fixing: false },
-      { scheme: PEEK, name: 'Peek', verdict: v('bad'), fixing: true },
-      { scheme: TOC, name: 'Crafting', verdict: v('warn'), fixing: false },
+      { scheme: CITADEL, name: 'Citadel', target: 'citadel', verdict: v('bad'), fixing: [] },
+      { scheme: PEEK, name: 'Peek', target: 'app:peek', verdict: v('bad'), fixing: ['memory'] },
+      { scheme: TOC, name: 'Crafting', target: 'app:toc', verdict: v('warn'), fixing: [] },
     ],
   });
   assert.deepEqual(
@@ -167,6 +167,53 @@ test('Status: bad with nobody on it is stuck, bad with a minion on it moving, a 
       [TOC, 'quiet'],
     ],
   );
+});
+
+test('Status: each ringing reading is its own item with Investigate; a tile with two reasons is one; CI is left to the CI page', () => {
+  const verdict = {
+    tone: 'bad' as const,
+    reasons: ['citadel.service failed', 'tests.service failed', 'backups: no database backup', 'CI red on main: tests', 'a 9.0 s stall in the last day'],
+    tiles: ['services', 'services', 'backups', 'ci', 'stalls'],
+    tones: ['bad', 'bad', 'bad', 'warn', 'warn'] as ('bad' | 'warn')[],
+  };
+  const items = attentionItems({ ...empty(), status: [{ scheme: CITADEL, name: 'Citadel', target: 'citadel', verdict, fixing: ['backups'] }] });
+  assert.deepEqual(
+    items.map((i) => [i.id, i.group]),
+    [
+      [`status:${CITADEL}:citadel:services`, 'stuck'],
+      [`status:${CITADEL}:citadel:backups`, 'moving'],
+      [`status:${CITADEL}:citadel:stalls`, 'quiet'],
+    ],
+  );
+  const services = items[0];
+  assert.equal(services.waitsOn.why, 'citadel.service failed; tests.service failed');
+  assert.deepEqual(services.action, {
+    label: 'Investigate',
+    post: 'api/status/investigate',
+    body: { target: 'citadel', tile: 'services', title: 'Citadel services', value: 'citadel.service failed', reasons: ['citadel.service failed', 'tests.service failed'] },
+  });
+  assert.equal(items[1].action, undefined, 'a reading a minion is on has nothing to press');
+});
+
+test('CI: a red nobody is on gets Investigate, which starts its fix minion; one being fixed keeps its link', () => {
+  const items = attentionItems({
+    ...empty(),
+    ci: [
+      {
+        scheme: CITADEL,
+        asleep: [],
+        problems: [
+          { key: 'red:4417', title: 'CI: tests red on main', since: NOW },
+          { key: 'red:9', title: 'CI: lint red', since: NOW, fixMinion: { number: 2400, closed: false } },
+          { key: 'stuck:job', title: 'CI: a job stuck', since: NOW },
+        ],
+      },
+    ],
+  });
+  const by = (k: string) => items.find((i) => i.id === `ci:${CITADEL}:${k}`)!;
+  assert.deepEqual(by('red:4417').action, { label: 'Investigate', post: `api/projects/${CITADEL}/ci/investigate`, body: { workflow: 4417 } });
+  assert.ok(by('red:9').action && 'href' in by('red:9').action!);
+  assert.ok(by('stuck:job').action && 'href' in by('stuck:job').action!, 'only a red has a workflow to investigate');
 });
 
 test("the verdict: stuck is red and names a waiting go too; quiet never counts; another scheme's items stay out", () => {

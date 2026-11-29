@@ -36,7 +36,7 @@ import { statusPane } from './status.js';
 
 /**
  * What the Overview's blocks need of the open page: its Host load read, and the opened queue groups and runners row.
- * @typedef {{ host: HostLoad | null; queueOpen: Set<string>; toggleQueue: (id: string) => void; hostedOpen: boolean; toggleHosted: () => void; openPc: (host: string) => void; pool: CiPool | null; redraw: () => void }} CiUi
+ * @typedef {{ host: HostLoad | null; queueOpen: Set<string>; toggleQueue: (id: string) => void; hostedOpen: boolean; toggleHosted: () => void; openPc: (host: string) => void; pool: CiPool | null; redraw: () => void; health: TestHealth | ReadFailed | null; tabHref: (tab: string) => string }} CiUi
  */
 
 /** @typedef {number | 'all'} Scope */
@@ -202,45 +202,16 @@ function fixPart(s, x) {
   return el;
 }
 
-/** Open problems: what happened, why, the fix, and whether it rings. */
-/** @param {Pick<CiScheme, 'id' | 'problems'>} s */
-function problemsBlock(s) {
+/**
+ * CI on the branch (#2354, from #2344's board B; Cara, 2026-11-28: "keep the rest minimized with summaries"): its open problems,
+ * each with why, the fix and Investigate, then each workflow's verdict, in one row that opens. A problem that rings is also an item
+ * in the strip on top, so the row stays closed.
+ * @param {Pick<CiScheme, 'id' | 'problems' | 'view'>} s
+ */
+function ciMainBlock(s) {
+  const v = s.view;
   const ring = s.problems.filter((x) => !x.quiet).length,
     quiet = s.problems.length - ring;
-  const [row] = settingsRow(
-    {
-      key: `ci-problems-${s.id}`,
-      icon: 'shield',
-      hue: ring ? 'danger' : quiet ? 'held' : 'done',
-      title: 'Open problems',
-      open: ring > 0,
-      summary: s.problems.length ? tones(ring && toneChip('danger', `${ring} ring${ring === 1 ? 's' : ''}`), quiet && toneChip('warn', `${quiet} quiet`)) : [toneChip('ok', 'None'), 'nothing needs fixing'],
-    },
-    s.problems.length ? statTiles([String(ring), 'ring a person', ring ? 'danger' : 'done'], [String(quiet), 'being handled', quiet ? 'held' : 'done']) : null,
-    s.problems.length
-      ? h(
-          'div',
-          { class: 'hue-rows' },
-          ...s.problems.map((x) =>
-            hueRow(
-              { hue: x.quiet ? 'held' : 'danger', lead: x.quiet ? 'quiet' : 'rings' },
-              h('strong', {}, x.title.replace(/^CI(, [^:]+)?: /, '')),
-              fixPart(s, x),
-              x.why ? h('span', { class: 'ci-detail-line' }, h('span', { class: 'muted' }, 'Why: '), x.why) : '',
-              x.fix ? h('span', { class: 'ci-detail-line' }, h('span', { class: 'muted' }, 'Fix: '), x.fix) : '',
-              // The line is always there, so a link arriving moves nothing (#992).
-              x.fixTicket || x.noFix ? '' : h('span', { class: 'ci-detail-line ci-problem-link' }, x.link ? [h('span', { class: 'muted' }, x.link.kind === 'minion' ? 'Fix minion: ' : 'Heard by: '), h('a', { href: x.link.href }, x.link.label), x.link.closed ? h('span', { class: 'muted' }, ' (closed)') : ''] : ''),
-            ),
-          ),
-        )
-      : emptyCard('Nothing needs fixing', 'A red run or a stuck runner shows here with why and the fix.'),
-  );
-  return block(null, ring ? 'danger' : quiet ? 'held' : 'done', 'ci-problems', row);
-}
-
-/** Each workflow's verdict on the branch. */
-/** @param {CiViewData} v */
-function verdictsBlock(v) {
   const ws = v.workflows;
   const state = (/** @type {CiWorkflow} */ w) => (!w.verdict ? 'none' : w.verdict.status !== 'completed' ? 'running' : w.verdict.conclusion === 'success' ? 'ok' : w.verdict.conclusion === 'failure' ? 'bad' : 'other');
   const bad = ws.filter((w) => state(w) === 'bad' && !w.quiet).length,
@@ -260,13 +231,74 @@ function verdictsBlock(v) {
       w.skipped.length ? h('span', { class: 'ci-detail-line muted' }, `Green, but skipped ${w.skipped.join(', ')}, which ran in the verdict before it.`) : '',
     );
   };
-  const [tone, word] = bad ? ['danger', `${bad} failing`] : going ? ['info', `${going} running`] : ok ? ['ok', 'Green'] : ['neutral', 'No verdict'];
+  const problem = (/** @type {CiProblem} */ x) =>
+    hueRow(
+      { hue: x.quiet ? 'held' : 'danger', lead: x.quiet ? 'quiet' : 'rings' },
+      h('strong', {}, x.title.replace(/^CI(, [^:]+)?: /, '')),
+      fixPart(s, x),
+      x.why ? h('span', { class: 'ci-detail-line' }, h('span', { class: 'muted' }, 'Why: '), x.why) : '',
+      x.fix ? h('span', { class: 'ci-detail-line' }, h('span', { class: 'muted' }, 'Fix: '), x.fix) : '',
+      // The line is always there, so a link arriving moves nothing (#992).
+      x.fixTicket || x.noFix ? '' : h('span', { class: 'ci-detail-line ci-problem-link' }, x.link ? [h('span', { class: 'muted' }, x.link.kind === 'minion' ? 'Fix minion: ' : 'Heard by: '), h('a', { href: x.link.href }, x.link.label), x.link.closed ? h('span', { class: 'muted' }, ' (closed)') : ''] : ''),
+    );
+  const [tone, word] = ring ? ['danger', `${ring} to fix`] : bad ? ['danger', `${bad} failing`] : going ? ['info', `${going} running`] : ok ? ['ok', 'Green'] : ['neutral', 'No verdict'];
+  const hue = ring || bad ? 'danger' : going ? 'running' : quiet ? 'held' : 'done';
   const [row] = settingsRow(
-    { key: `ci-verdicts-${v.slug}`, icon: 'check', hue: bad ? 'danger' : going ? 'running' : 'done', title: `Verdicts on ${v.branch}`, summary: [toneChip(tone, word), `${ok} of ${ws.length} workflows green`] },
-    statTiles([String(ok), 'green', 'done'], bad && [String(bad), 'failing', 'danger'], going && [String(going), 'running', 'running']),
+    { key: `ci-main-${s.id}`, part: 'ci-main', icon: 'check', hue, title: `CI on ${v.branch}`, summary: [toneChip(tone, word), `${ok} of ${ws.length} workflows green${quiet ? ` · ${quiet} quiet` : ''}`] },
+    statTiles([String(ok), 'green', 'done'], bad && [String(bad), 'failing', 'danger'], going && [String(going), 'running', 'running'], s.problems.length && [String(ring), 'problems ring', ring ? 'danger' : 'done'], quiet && [String(quiet), 'being handled', 'held']),
+    s.problems.length ? h('div', { class: 'hue-rows ci-problems' }, ...s.problems.map(problem)) : null,
     ws.length ? showFirst({ key: `ci-verdicts-${v.slug}`, items: ws.map(item), n: 6, noun: 'workflows' }) : emptyCard('No workflows', 'This repo has none that report here.', { mark: '·', hue: 'muted' }),
+    h('p', { class: 'look-prose' }, s.problems.length ? 'A problem that rings is on top too, with its Investigate.' : 'No open problems: a red run or a stuck runner shows here and on top, with why and the fix.'),
   );
-  return block(null, bad ? 'danger' : 'done', 'ci-verdicts', row);
+  return block(null, hue, 'ci-main', row);
+}
+
+/**
+ * Test health in a line (#2354): the flaky files, the day's red land runs and fast mode, with the tab that holds them.
+ * @param {TestHealth | ReadFailed | null} t
+ * @param {CiUi} ui
+ * @param {number} id
+ */
+function healthBlock(t, ui, id) {
+  const open = h('a', { class: 'button secondary', href: ui.tabHref('health') }, 'Open Test health');
+  if (!t || t.error) {
+    const [row] = settingsRow({ key: `ci-health-${id}`, part: 'ci-health', icon: 'shield', hue: 'muted', title: 'Test health', summary: [toneChip('neutral', t ? "Couldn't read" : 'Reading…'), 'flaky files, land reds, fast mode'] }, open);
+    return block(null, 'muted', 'ci-health-row', row);
+  }
+  const flakes = t.flakes.length,
+    unfixed = t.flakes.filter((f) => !f.fix && f.minion == null).length;
+  const lr = t.landReds;
+  const stuck = t.fast?.state === 'stuck';
+  const [tone, word] = stuck ? ['danger', 'Fast mode stuck'] : flakes ? ['warn', `${flakes} flaky file${flakes === 1 ? '' : 's'}`] : lr?.red ? ['warn', `${lr.red} red`] : ['ok', 'Steady'];
+  const hue = stuck ? 'danger' : flakes || lr?.red ? 'waiting' : 'done';
+  const [row] = settingsRow(
+    { key: `ci-health-${id}`, part: 'ci-health', icon: 'shield', hue, title: 'Test health', summary: [toneChip(tone, word), lr ? `${lr.red} of ${lr.runs} land runs red in a day` : 'no land runs in a day'] },
+    statTiles([String(flakes), 'flaky files', flakes ? 'waiting' : 'done'], [String(unfixed), 'with nobody on them', unfixed ? 'danger' : 'done'], lr && [`${lr.red}/${lr.runs}`, 'land runs red', lr.red ? 'waiting' : 'done'], t.fast && [t.fast.state, 'fast mode', stuck ? 'danger' : 'running']),
+    h('p', { class: 'look-prose' }, 'Each flaky file, why land runs went red and fast mode are in the Test health tab, with Start fix minion. ', open),
+  );
+  return block(null, hue, 'ci-health-row', row);
+}
+
+/**
+ * The record, in a line (#2354): History, Numbers, Code and Flow are for looking back, so the overview only names them.
+ * @param {CiScheme} s
+ * @param {CiUi} ui
+ */
+function referenceBlock(s, ui) {
+  const runs = s.view.runs.length;
+  /** @type {[string, string, string][]} */
+  const tabs = [
+    ['history', 'History', 'every run in the last day, ship tries first'],
+    ['numbers', 'Numbers', 'how long CI takes, run by run'],
+    ['code', 'Code', 'files to split, by size and churn'],
+    ['flow', 'Flow', 'start to live, per minion'],
+  ];
+  const [row] = settingsRow(
+    { key: `ci-ref-${s.id}`, part: 'ci-reference', icon: 'rows', hue: 'accent', title: 'History, Numbers, Code, Flow', summary: [toneChip('violet', 'Reference'), `${runs} run${runs === 1 ? '' : 's'} in a day`] },
+    h('div', { class: 'hue-rows' }, ...tabs.map(([k, name, what]) => hueRow({ hue: 'accent' }, h('a', { href: ui.tabHref(k) }, name), ' ', h('span', { class: 'muted' }, what)))),
+    h('p', { class: 'look-prose' }, 'Nothing here needs a person: it is the record, for looking back.'),
+  );
+  return block(null, 'accent', 'ci-reference', row);
 }
 
 /** The queue per set of labels, for Running now's header: "peek-auras-ci: 1 runner, 9 queued". */
@@ -282,8 +314,9 @@ const queueWords = (q) => `${labelName(q.labels)}: ${q.runners ? `${plural(q.run
  * @param {CiScheme} s
  * @param {number} now
  * @param {CiUi} ui
+ * @param {PcView[]} pcs
  */
-function runningBlock(s, now, ui) {
+function runningBlock(s, now, ui, pcs) {
   const v = s.view;
   const ships = shipRunIds(v);
   const running = (v.running ?? []).filter((j) => !ships.has(j.run));
@@ -354,6 +387,7 @@ function runningBlock(s, now, ui) {
     statTiles([String(busy), 'busy', 'running'], [String(count('idle')), 'idle', 'done'], asleep && [String(asleep), 'asleep', 'muted'], off && [String(off), 'offline', 'danger']),
     showFirst({ key: `ci-running-${s.id}`, items, n: 6, noun: 'runners' }),
     note ? h('p', { class: 'look-prose' }, note) : null,
+    runsOn(s, pcs, ui),
   );
   const sec = block(null, 'running', 'ci-running', row);
   sec.setAttribute('data-part', 'ci-runners');
@@ -874,7 +908,9 @@ function historyTab(s) {
  * @param {CiUi} ui
  */
 function overview(s, pcs, now, ui) {
-  return [problemsBlock(s), verdictsBlock(s.view), shipBlock(s, now), runningBlock(s, now, ui), fallbacksBlock(s), waitingBlock(s, now, ui), poolBlock(s, ui.pool, ui.redraw), runsOn(s, pcs, ui), pcs.length ? '' : hostLoadBlock(ui.host)];
+  // What needs a person is in the strip above; each part here is one closed line (#2354, Citadel's look). Ship CI keeps its own
+  // row (Cara, 2026-11-27, "Its own block").
+  return [ciMainBlock(s), shipBlock(s, now), runningBlock(s, now, ui, pcs), healthBlock(ui.health, ui, s.id), fallbacksBlock(s), waitingBlock(s, now, ui), poolBlock(s, ui.pool, ui.redraw), referenceBlock(s, ui), pcs.length ? '' : hostLoadBlock(ui.host)];
 }
 
 // ---------- the Releases page (#1423) ----------
@@ -988,17 +1024,20 @@ export function releasesShell() {
   const flow = new Map(); // scheme id -> its Flow read (#1989)
   /** @type {Record<string, (id: number) => Promise<void>>} */
   const readers = { health: read(health, readHealth), numbers: read(numbers, readNumbers), code: read(code, readCode), flow: read(flow, readFlow) };
-  const readTab = () => typeof scope === 'number' && readers[tab]?.(scope);
+  // Overview's Test health row reads what the Test health tab does (#2354).
+  const readTab = () => typeof scope === 'number' && readers[tab === 'overview' ? 'health' : tab]?.(scope);
   let greensOpen = false; // phones: the all-clear schemes sit behind a toggle row
   let hostedOpen = false; // Running now's row for GitHub's runners opens to a row per job, on a click only
   const queueOpen = new Set(); // the queue's groups opened by a click
   /** @type {StatusData | null} */
   let statusData = null; // the Status tab's last read, for the list's dots on that tab
   const relEl = releasesPage(); // kept: Releases' own redraws fill it, and a drag in its land line survives the list's
-  const stripEl = h('div', { class: 'rel-strip' }); // the attention strip on top of Releases (#2353)
+  const stripEl = h('div', { class: 'rel-strip' }); // the attention strip on top of Releases (#2353), CI's Overview and Status (#2354)
   const statusEl = statusPane((d) => {
     statusData = d;
-    if (tab === 'status') drawList();
+    if (tab !== 'status') return;
+    drawList();
+    keepView(stripEl, drawStrip); // a tile drawn now gives its reading's Investigate the tile's numbers
   });
   const go = (/** @type {Scope} */ to, t = tab) => {
     location.hash = releasesHash(projectId, to, t);
@@ -1170,11 +1209,16 @@ export function releasesShell() {
     if (p === 'ci') return id != null ? releasesHash(projectId, id, 'overview') : null;
     return releasesHash(projectId, scope, p);
   };
-  // Releases' strip: drawn with the page, and again as soon as a fix is pressed or a new read is in.
+  /** The strip's page on each tab that has one (#2353 Releases, #2354 CI's Overview and Status). @type {Record<string, StripPage>} */
+  const STRIP_OF = { releases: 'releases', overview: 'ci', status: 'status' };
+  // The strip: drawn with the page, and again as soon as a fix is pressed or a new read is in.
   const drawStrip = () => {
-    if (tab !== 'releases') return;
+    const page = STRIP_OF[tab];
+    if (!page || pc) return;
     if (!attnRead) return void stripEl.replaceChildren();
-    stripEl.replaceChildren(attentionStrip({ items: scoped(), page: 'releases', scope, name: nameOf, member: isMember, also: alsoHref, lastLive: lastLive(scope), nextCheck: nextCheck(scope), redraw: draw }));
+    // On Status, a reading's Investigate sends the tile's own numbers when the tile is drawn (statusPane's payload).
+    const items = page === 'status' ? scoped().map((i) => statusEl.richer(i)) : scoped();
+    stripEl.replaceChildren(attentionStrip({ items, page, scope, name: nameOf, member: isMember, also: alsoHref, lastLive: page === 'releases' ? lastLive(scope) : null, nextCheck: page === 'releases' ? nextCheck(scope) : null, redraw: draw }));
   };
   // All has no one CI: its tabs are Releases' board and every app's Status. A scheme without CI keeps the CI tabs, each saying so.
   const drawTabs = () => {
@@ -1210,8 +1254,9 @@ export function releasesShell() {
       return;
     }
     if (tab === 'status') {
-      if (body.firstChild !== statusEl) body.replaceChildren(statusEl);
+      if (body.firstChild !== stripEl || body.lastChild !== statusEl) body.replaceChildren(stripEl, statusEl);
       statusEl.show(scope);
+      drawStrip();
       return;
     }
     // The files are the scheme's own, CI or not.
@@ -1230,10 +1275,13 @@ export function releasesShell() {
     if (!ciRead) return void body.replaceChildren(loadingLine('Reading CI…'));
     if (!s) return void body.replaceChildren(emptyCard(`${nameOf(scope)} has no CI here`, 'A scheme whose repo runs GitHub Actions shows its runs, runners and test health here.', { mark: '·', hue: 'muted' }));
     body.replaceChildren(
+      ...(tab === 'overview' ? [stripEl] : []),
       h('div', { class: 'ci-head' }, h('h3', {}, s.name), ext(`https://github.com/${s.view.slug}/actions`, `${s.view.slug} on GitHub`), h('span', { class: 'muted small' }, `read ${ago(s.view.at)}`)),
       ...(tab === 'overview'
         ? overview(s, ciRead.pcs, Date.now(), {
             host: hostRead,
+            health: health.get(s.id) ?? null,
+            tabHref: (k) => releasesHash(projectId, scope, k),
             pool: ciRead.pool ?? null,
             redraw: draw,
             queueOpen,
@@ -1259,6 +1307,7 @@ export function releasesShell() {
             ? numbersTab(s, numbers.get(s.id) ?? null, readTab, s.view.runs.some(githubShip))
             : historyTab(s)),
     );
+    drawStrip();
   };
 
   shell = {

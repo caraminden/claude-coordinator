@@ -52,7 +52,8 @@ export interface Facts {
   /** CI's open problems per scheme (src/ci-health.ts snapshot), and its standing runners asleep on purpose (#2340). */
   ci: { scheme: number; problems: Problem[]; asleep: { name: string; since: number }[] }[];
   /** Status verdicts with the scheme they belong to: each app's, and the server's on the scheme that ships it. */
-  status: { scheme: number; name: string; verdict: StatusVerdict; fixing: boolean }[];
+  /** `target` is what Investigate names (citadel, app:<name>); `fixing` the tiles an open minion is on. */
+  status: { scheme: number; name: string; target: string; verdict: StatusVerdict; fixing: string[] }[];
   /** Machines that hold CI: the pool's pause (P4) or Pause all with CI among the roles it switched off. */
   pauses: { machine: number; name: string; by: string | null; words: string; kind: 'ci' | 'all'; schemes: number[]; manages: boolean }[];
   /**
@@ -175,24 +176,41 @@ export function attentionItems(f: Facts): Item[] {
       else if (ringsAt != null) item = { group: 'moving', eta: ringsAt, waitsOn: { on: 'minion', who: 'Taskmaster', since, chip: 'The Taskmaster is on it', why: x.why ?? what, next: 'Nothing to do yet: it asks for a person if nobody is on it soon', page } };
       else if (x.quiet) item = { group: 'quiet', waitsOn: { on: 'rest', who: null, since, chip: 'Blocks nothing', why: x.why ?? what, next: x.plain?.next ?? 'Nothing to do', page } };
       else item = { group: 'stuck', waitsOn: blocked(x.why ?? what, since, 'Nobody on it', x.plain?.next ?? x.fix ?? 'Start a fix minion', page, pages.includes('releases') ? 'the next release' : 'CI') };
-      items.push({ id: `ci:${scheme}:${x.key}`, scheme, what, pages, ...item, ...(item.waitsOn.page && { action: item.waitsOn.page }) });
+      // A red nobody is on starts its fix minion from the strip, as its row's Investigate does (#1491).
+      const workflow = x.key.startsWith('red:') ? Number(x.key.slice(4)) : NaN;
+      const investigate = item.group === 'stuck' && Number.isInteger(workflow) ? { label: 'Investigate', post: `api/projects/${scheme}/ci/investigate`, body: { workflow } } : null;
+      items.push({ id: `ci:${scheme}:${x.key}`, scheme, what, pages, ...item, ...(investigate ? { action: investigate } : item.waitsOn.page && { action: item.waitsOn.page }) });
     }
     for (const r of asleep) items.push({ id: `asleep:${scheme}:${r.name}`, scheme, group: 'quiet', what: `${r.name} is asleep`, waitsOn: asleepWait(r.since), pages: ['ci'] });
   }
 
-  // A Status verdict rings as stuck until someone presses Investigate (a minion on it: moving); a warning blocks nothing.
+  // Each Status reading that rings is an item of its own (#2354; Cara, 2026-11-28: "keep the rest minimized with summaries"): bad with
+  // nobody on it is stuck, with Investigate to press; a minion on its tile moves it; a warning blocks nothing. CI's reading is the CI
+  // page's (its reds are items there), so Status leaves it out.
   for (const s of f.status) {
     if (!shown.has(s.scheme) || s.verdict.tone === 'ok') continue;
-    const why = s.verdict.reasons.join('; ') || 'a tile rings';
-    const page = { label: 'Status page', href: `#/p/${s.scheme}/status` };
-    const group: Group = s.verdict.tone === 'warn' ? 'quiet' : s.fixing ? 'moving' : 'stuck';
-    const waitsOn: WaitsOn =
-      group === 'stuck'
-        ? blocked(why, f.now, 'Nobody on it', 'Press Investigate on its tile', page, s.name)
-        : group === 'moving'
-          ? { on: 'minion', who: null, since: f.now, chip: 'A minion is on it', why, next: 'Nothing to do: a minion is looking', page }
-          : { on: 'rest', who: null, since: f.now, chip: 'Worth a look', why, next: 'Nothing to do now', page };
-    items.push({ id: `status:${s.scheme}:${s.name}`, scheme: s.scheme, group, what: `${s.name}: ${s.verdict.reasons[0] ?? 'needs a look'}`, waitsOn, pages: ['status'], action: page });
+    // Status readings show only on the Status page's own strip, so they link nowhere: Investigate is the one thing to press.
+    // One item per tile: two failed services are one Services reading.
+    const byTile = new Map<string, { tone: string; reasons: string[] }>();
+    s.verdict.reasons.forEach((r, k) => {
+      const tile = s.verdict.tiles[k] ?? 'status';
+      if (tile === 'ci') return;
+      const t = byTile.get(tile) ?? { tone: s.verdict.tones?.[k] ?? s.verdict.tone, reasons: [] };
+      t.reasons.push(r);
+      byTile.set(tile, t);
+    });
+    for (const [tile, { tone, reasons }] of byTile) {
+      const why = reasons.join('; ');
+      const group: Group = tone === 'warn' ? 'quiet' : s.fixing.includes(tile) ? 'moving' : 'stuck';
+      const waitsOn: WaitsOn =
+        group === 'stuck'
+          ? blocked(why, f.now, 'Nobody on it', 'Press Investigate: it sends the reading to your Taskmaster', undefined, s.name)
+          : group === 'moving'
+            ? { on: 'minion', who: null, since: f.now, chip: 'A minion is on it', why, next: 'Nothing to do: a minion is looking' }
+            : { on: 'rest', who: null, since: f.now, chip: 'Worth a look', why, next: 'Nothing to do now' };
+      const investigate = { label: 'Investigate', post: 'api/status/investigate', body: { target: s.target, tile, title: `${s.name} ${tile}`.slice(0, 60), value: reasons[0].slice(0, 200), reasons: reasons.slice(0, 10) } };
+      items.push({ id: `status:${s.scheme}:${s.target}:${tile}`, scheme: s.scheme, group, what: `${s.name}: ${reasons[0]}`, waitsOn, pages: ['status'], ...(group === 'stuck' && { action: investigate }) });
+    }
   }
 
   // A role that can't do the work waiting for it is stuck; one whose set up failed with nothing asked of it is quiet (#2341).

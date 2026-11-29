@@ -9,6 +9,8 @@ export interface StatusVerdict {
   tone: StatusTone;
   reasons: string[];
   tiles: string[];
+  /** How loud each reason is (#2354); an older server leaves it out. */
+  tones?: StatusTone[];
 }
 
 /** src/status-page.ts Look. */

@@ -67,11 +67,12 @@ export function rateTone(failed: number, total: number): Tone {
   const share = failed / total;
   return share >= RATE_BAD ? 'bad' : share >= RATE_WARN ? 'warn' : 'ok';
 }
-/** tiles[i] is the tile reasons[i] comes from (#1273), whose look (who is on it) the page shows beside it. */
+/** tiles[i] is the tile reasons[i] comes from (#1273), whose look (who is on it) the page shows beside it; tones[i] is how loud it is (#2354). */
 export interface Verdict {
   tone: Tone;
   reasons: string[];
   tiles: string[];
+  tones: Tone[];
 }
 type Reason = [Tone, string, string];
 
@@ -84,7 +85,7 @@ export function lastDays(now: number): string[] {
 
 const worst = (reasons: Reason[]): Verdict => {
   const shown = [...reasons.filter(([t]) => t === 'bad'), ...reasons.filter(([t]) => t === 'warn')];
-  return { tone: shown[0]?.[0] ?? 'ok', reasons: shown.map(([, r]) => r), tiles: shown.map(([, , k]) => k) };
+  return { tone: shown[0]?.[0] ?? 'ok', reasons: shown.map(([, r]) => r), tiles: shown.map(([, , k]) => k), tones: shown.map(([t]) => t) };
 };
 
 /** The tag an Investigate click on a tile carries (#1273): a minion whose title or messages quote it is the one on it. */

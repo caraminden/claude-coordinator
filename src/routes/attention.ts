@@ -47,9 +47,10 @@ async function facts({ app, session }: Pick<Ctx, 'app' | 'session'>, only: numbe
   try {
     // The viewer's whole scope, as /api/status reads it: Status caches its read by key, so a narrower one would leave schemes out of theirs.
     const st = await app.status?.read({ canSee: (id) => store.canSee(session, id), admin: !!session.admin, key: String(session.uid) });
-    const fixing = (v: { tiles: string[] }, looks: Record<string, { minion: { closed: boolean } | null }>) => v.tiles.some((k) => looks[k]?.minion && !looks[k].minion.closed);
-    if (st && server !== null && store.canSee(session, server)) full.push({ scheme: server, name: 'Citadel', verdict: st.citadel.verdict, fixing: fixing(st.citadel.verdict, st.citadel.looks) });
-    for (const a of st?.apps ?? []) if (a.scheme !== null) full.push({ scheme: a.scheme, name: a.title, verdict: a.verdict, fixing: fixing(a.verdict, a.looks) });
+    // The tiles an open minion is on (#1273's looks): their readings move by themselves.
+    const fixing = (v: { tiles: string[] }, looks: Record<string, { minion: { closed: boolean } | null }>) => v.tiles.filter((k) => looks[k]?.minion && !looks[k].minion.closed);
+    if (st && server !== null && store.canSee(session, server)) full.push({ scheme: server, name: 'Citadel', target: 'citadel', verdict: st.citadel.verdict, fixing: fixing(st.citadel.verdict, st.citadel.looks) });
+    for (const a of st?.apps ?? []) if (a.scheme !== null) full.push({ scheme: a.scheme, name: a.title, target: `app:${a.name}`, verdict: a.verdict, fixing: fixing(a.verdict, a.looks) });
     lastStatus.set(String(session.uid ?? session.name), full);
   } catch {
     // Status's read failing keeps this person's last one, as its pill kept its last colour, rather than reading all clear.

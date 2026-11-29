@@ -8,7 +8,7 @@ import { isMine, lentLine, machineCard, ownerName } from './machine-card.js';
 import { removing, renderRemovals, sendRemoval } from './machine-remove.js';
 import { pauseButton } from './machine-role-cards.js';
 import { forgetWorkerLink, workerReason } from './machine-worker-row.js';
-import { emptyCard, toneChip } from './look.js';
+import { attentionStrip, emptyCard, toneChip } from './look.js';
 import { settingsHelp, settingsTabs, settingsTitle } from './settings.js';
 import { copyText, markdownElement } from './ui/markdown.js';
 import { optimistic } from './ui/optimistic.js';
@@ -62,6 +62,7 @@ export function machinesPage(main = {}) {
     ),
     // One way in (Build 10 H3, take B): Connect a computer; Add machine and Add a CI runner host are gone.
     h('div', { class: 'row machines-bar' }, h('h3', {}, 'Machines'), h('span', { class: 'spacer' }), h('button', { type: 'button', class: 'machine-connect-toggle', onclick: () => connectComputer() }, 'Connect a computer')),
+    h('div', { id: 'machine-strip', class: 'rel-strip' }),
     h('div', { id: 'machine-connect' }),
     h('div', { id: 'machine-setup' }),
     h('div', { id: 'machine-removals' }),
@@ -86,6 +87,7 @@ export function machinesPage(main = {}) {
     ),
   );
   watchLive();
+  readStrip();
   // Who holds the shared emulator, for anyone checking before they use it (#1128).
   api('api/emulator-lease')
     .then((/** @type {unknown} */ got) => {
@@ -117,10 +119,30 @@ function watchLive() {
     Promise.all([api('api/ci-desktop').catch(() => null), api('api/workers').catch(() => null), api('api/ci/pool').catch(() => null)]).then(([d, w, c]) => {
       live = { pcs: d?.pcs ?? [], pool: w?.machines ?? [], ci: c?.machines ?? [] };
       renderMachineList();
+      readStrip();
     });
   // The page isn't in the document yet on this first read; a later tick finding it gone means it was left.
   liveTimer = setInterval(() => (document.getElementById('machine-list') ? read() : clearInterval(liveTimer)), 30_000);
   read();
+}
+
+/** @type {import('./types/ci.js').AttentionItem[]} */
+let attn = [];
+/** The strip on top (#2355): only the items whose fix is on this page, from /api/attention, over every scheme the viewer is in. */
+function drawStrip() {
+  const el = document.getElementById('machine-strip');
+  if (!el) return;
+  const nameOf = (/** @type {number} */ id) => view?.projects?.find((p) => p.id === id)?.name ?? `Scheme ${id}`;
+  el.replaceChildren(attentionStrip({ items: attn, page: 'machines', name: nameOf, member: () => true, redraw: drawStrip }));
+}
+/** Read the items now, and again on each live read, so a pause that ends or a role that comes up leaves the strip. */
+function readStrip() {
+  api('api/attention')
+    .then((/** @type {{ items?: import('./types/ci.js').AttentionItem[] }} */ r) => {
+      attn = Array.isArray(r?.items) ? r.items : [];
+      drawStrip();
+    })
+    .catch(() => {});
 }
 
 let connectPanel = null;

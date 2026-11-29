@@ -227,3 +227,6 @@ b.waits { color: var(--held); }
 .rel-row > .wo-next { grid-column: 1 / -1; margin: 0 0 0.15rem; }
 .rel-now .wo-next { margin-top: 0.2rem; }
 .rel-now > p { margin: 0; }
+/* A change row's chip shrinks with the card on a phone, its words before the stage name. */
+.rel-change .where:has(> .wo) { min-width: 0; max-width: 100%; }
+.rel-change .where > .wo { min-width: 0; }

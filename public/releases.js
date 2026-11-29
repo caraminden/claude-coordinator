@@ -321,7 +321,10 @@ function earlyNote(c) {
 /** A change's stage and its short words: "Deploy ~50s left", "Line 2nd". */
 /** @param {ReleaseNext} next @param {ReleaseChange} c */
 function changeNow(next, c) {
-  return [h('b', { class: c.waitingOn ? 'waits' : 'work' }, c.label ?? stageName(c.stage)), ' ', h('span', { class: 'muted' }, nowWords(c, changeEta(next, c)))];
+  const stage = h('b', { class: c.waitingOn ? 'waits' : 'work' }, c.label ?? stageName(c.stage));
+  // Each change's wait as the same chip the release's lead shows (#2339); a stuck one keeps its "stuck" words.
+  if (c.waitsOn && !stuckFor(c)) return [stage, ' ', waitsChip(c.waitsOn)];
+  return [stage, ' ', h('span', { class: 'muted' }, nowWords(c, changeEta(next, c)))];
 }
 
 /** What a release waits on in CI (a runner, the run before it, its checks): src/release-readers.ts holdText and waits.ts words. */

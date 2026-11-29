@@ -367,13 +367,15 @@ async function builds(ctx, say, end) {
   const threads = Number.isInteger(ctx.ask.caps?.threads) && ctx.ask.caps.threads > 0 ? ['--cpus', String(ctx.ask.caps.threads)] : [];
   const label = 'Building a hello-world APK in citadel-build-android (the first build fetches Gradle’s plugins into citadel-gradle)';
   await say(n, label, 'running');
+  const began = Date.now();
   const apk = await watched((o) => podman(['run', '--rm', '--security-opt', 'label=disable', ...threads, '-v', 'citadel-gradle:/cache/gradle', android, 'citadel-hello-apk'], o), say, n, 'Building the hello-world APK', 30 * 60_000);
   const bytes = Number(apk.out.match(/^apk (\d+)$/m)?.[1]);
   if (apk.code !== 0 || !bytes) {
     return say(n, 'Building the hello-world APK', 'fail').then(() => end(false, { why: `The hello-world APK didn't build: ${tail(apk.out) || 'it stopped'}` }));
   }
   await say(n, `Built a hello-world APK (${Math.max(1, Math.round(bytes / 1000))} KB) in citadel-build-android`, 'ok');
-  return end(true, { report: `Hello-world APK built${sizes.length ? `; images ${sizes.join(', ')}` : ''}` });
+  // The hello APK is this role's first real job: its time reads like the CI proof's (F9).
+  return end(true, { report: `First real job ran in ${Math.max(1, Math.round((Date.now() - began) / 1000))} s: hello-world APK built${sizes.length ? `; images ${sizes.join(', ')}` : ''}` });
 }
 
 // ---------- Minion turns on Windows: the worker's own installer, in the owner's normal PowerShell ----------

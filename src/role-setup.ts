@@ -80,6 +80,8 @@ export type RoleSetupDeps = {
     list(machineId: number, os: 'windows' | 'linux'): Promise<{ ok: boolean; output: string }>;
     lent(m: Machine): Project[];
     listed(project: Project): Promise<Listed[]>;
+    /** F9: a real job on that PC (src/machine-proof.ts); left out, no proof. */
+    proof?(machineId: number, os: 'windows' | 'linux'): Promise<{ ok: boolean; seconds: number; why: string | null }>;
   };
   shotDir: string;
   /** The build image list's text a Builds Set up reads (tests give their own); the shipped file's by default. */
@@ -330,7 +332,20 @@ export class RoleSetups {
       this.step(a, at, { text: mine.length ? `${p.name}: ${words}` : `${p.name}: no runner here yet; one registers by itself when its CI first asks`, state: off.length ? 'fail' : 'ok', scheme: p.id });
       ok &&= !off.length;
     }
-    a.run.report = ok ? `${runners} runner${runners === 1 ? '' : 's'} for ${schemes.length} scheme${schemes.length === 1 ? '' : 's'}` : null;
+    // F9: the proof. A real job on this PC, so "Lent" means one ran, not that a runner registered.
+    let seconds = 0;
+    if (ok && ci.proof) {
+      for (const g of agents) {
+        const at = a.run.steps.length;
+        this.step(a, at, { text: `A real job runs on this PC's ${kinds(g.os)} runner (a few seconds)`, state: 'running' });
+        const p = await ci.proof(machine.id, g.os).catch((err: Error) => ({ ok: false, seconds: 0, why: err.message }));
+        if (this.active.get(a.machineId) !== a) return;
+        this.step(a, at, { text: p.ok ? `First real job ran in ${p.seconds} s on the ${kinds(g.os)} runner` : `The ${kinds(g.os)} job failed: ${clean(p.why ?? 'it did not run', 240)}`, state: p.ok ? 'ok' : 'fail' });
+        ok &&= p.ok;
+        seconds = Math.max(seconds, p.seconds);
+      }
+    }
+    a.run.report = ok ? (ci.proof && agents.length ? `First real job ran in ${seconds} s` : `${runners} runner${runners === 1 ? '' : 's'} for ${schemes.length} scheme${schemes.length === 1 ? '' : 's'}`) : null;
     this.finish(a, ok, ok ? null : 'A check failed: its line says why.');
   }
 

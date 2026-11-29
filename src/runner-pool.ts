@@ -151,7 +151,15 @@ export interface Needs {
    * runner agent didn't report it missing (#2390). Left out: it needn't.
    */
   msvc?: true;
+  /**
+   * A `proof-pc-<machine id>` label (F9: .github/workflows/machine-proof.yml): a few-second proof that a PC just set up runs a
+   * job. It runs only on that machine, first in line, and takes no room (it lasts seconds). Left out: an ordinary job.
+   */
+  only?: number;
 }
+
+/** The label a proof job names its machine by. */
+export const proofLabel = (machine: number) => `proof-pc-${machine}`;
 
 /** A job's needs from its labels and its scheme's name (`self-hosted` and case ignored); `rust`: its scheme builds Rust (server.ts: a Cargo.toml at its repo's root). */
 export function needsOf(labels: readonly string[], schemeName: string, rust = false): Needs {
@@ -166,6 +174,8 @@ export function needsOf(labels: readonly string[], schemeName: string, rust = fa
   let os: Os | null = session ? 'windows' : null;
   for (const l of ls) if (!os && l !== kind?.label) os = osOfLabel(schemeName, l);
   os ??= ls.includes('windows') ? 'windows' : ls.includes('linux') ? 'linux' : null;
+  const proof = ls.map((l) => /^proof-pc-(\d+)$/.exec(l)).find(Boolean);
+  if (proof) return { os, session: false, size: 1, only: Number(proof[1]) };
   // A desktop or perf job runs on a test-box VM, which builds nothing (#2363), so only plain jobs are held to it.
   return { os, session, size, ...(rust && os === 'windows' && !session ? { msvc: true as const } : {}) };
 }
@@ -247,8 +257,10 @@ export function stepOf(job: Pick<PoolJob, 'ship' | 'first' | 'since'>, now: numb
 export function line(jobs: readonly PoolJob[], now: number, lastStart: ReadonlyMap<number, number>): { job: PoolJob; step: number }[] {
   const old = (a: PoolJob, b: PoolJob) => a.since - b.since || a.id - b.id;
   const by = [0, 1, 2].map(() => [] as PoolJob[]);
-  for (const j of jobs) by[stepOf(j, now)].push(j);
-  const out = [...by[0].sort(old).map((job) => ({ job, step: 0 })), ...by[1].sort(old).map((job) => ({ job, step: 1 }))];
+  // A proof job is a few seconds on the one PC it names: ahead of every ship, so it never waits on one (F9).
+  const proofs = jobs.filter((j) => j.needs.only !== undefined);
+  for (const j of jobs) if (j.needs.only === undefined) by[stepOf(j, now)].push(j);
+  const out = [...proofs.sort(old).map((job) => ({ job, step: 0 })), ...by[0].sort(old).map((job) => ({ job, step: 0 })), ...by[1].sort(old).map((job) => ({ job, step: 1 }))];
   const queues = new Map<number, PoolJob[]>();
   for (const j of by[2].sort(old)) (queues.get(j.scheme) ?? queues.set(j.scheme, []).get(j.scheme)!).push(j);
   // Each scheme's turn comes by its last start; its own oldest job breaks a tie (two never started).
@@ -298,6 +310,13 @@ export function place(i: PlaceIn): Placed[] {
     const out = (machine: number | null, why: string | null): Placed => ({ job, place: k + 1, step, machine, why });
     const n = job.needs;
     const free = job.standing ? seen : real;
+    // A proof job runs on the machine it names and nowhere else, whatever room it has: it lasts seconds (F9).
+    if (n.only !== undefined) {
+      const m = i.machines.find((x) => x.id === n.only);
+      if (!m) return out(null, `the machine it names (${n.only}) lends no CI`);
+      if (!n.os || !m.os.includes(n.os)) return out(null, `${m.name} runs no ${n.os ? OS_WORD[n.os] : 'Windows or Linux job'}`);
+      return m.off ? out(null, `${m.name} ${m.off}`) : out(m.id, null);
+    }
     const lent = i.machines.filter((m) => m.schemes.includes(job.scheme));
     if (!lent.length) return out(null, 'no machine lends CI to its scheme');
     if (!n.os) return out(null, 'its labels name no Windows or Linux runner (a `<scheme>-ci` or `<scheme>-ci-linux` label)');
@@ -807,7 +826,7 @@ export class RunnerPool {
       const key = `${j.repo}#${j.id}`;
       const needs = needsOf(j.labels, s.name, s.rust);
       const most = Math.max(0, ...pcs.filter((m) => m.schemes.includes(s.id)).map((m) => m.cap ?? m.limit));
-      needs.size = learnedSize(needs.size, this.runs.get(kindOf(j.repo, j.name)) ?? [], needs.os, most);
+      if (needs.only === undefined) needs.size = learnedSize(needs.size, this.runs.get(kindOf(j.repo, j.name)) ?? [], needs.os, most);
       const ship = j.ship;
       let o = this.open.get(key);
       if (!o) {
@@ -819,8 +838,10 @@ export class RunnerPool {
       if (j.status !== 'queued') continue;
       // A waiting job books its kind's newest size when it starts.
       o.size = needs.size;
-      const pooled = !!this.d.start && (this.d.pooled?.(s.id) ?? false);
-      const left = pooled ? (this.d.standing?.(j.repo, s.id) ?? []) : [];
+      // A proof job is the pool's whatever its scheme runs on: standing runners lack its machine label.
+      const proof = needs.only !== undefined;
+      const pooled = !!this.d.start && (proof || (this.d.pooled?.(s.id) ?? false));
+      const left = pooled && !proof ? (this.d.standing?.(j.repo, s.id) ?? []) : [];
       if (left.length) held.set(key, `its standing runners are still there (${left.join(', ')}); the pool starts its jobs once they're gone`);
       const job: PoolJob = { repo: j.repo, id: j.id, run: j.run, name: j.name, scheme: s.id, ship, first: ship && j.repo === first, since: Number.isFinite(j.created) ? j.created : now, needs, standing: !pooled || held.has(key) };
       // GitHub hands a pending run's job to no runner, so it stays out of the line's places, taking no room or screen
@@ -949,7 +970,7 @@ export class RunnerPool {
     // P5: a pool job no machine could take (not one waiting for room there) moves on after FALLBACK.afterMs. Citadel's own
     // ships keep their own fallback (tools/land/ci.sh). A heavy job waits for a machine, as it did for the label handout
     // (src/heavy-place.ts), never sent to GitHub's minutes or perigee.
-    const fallen = placed.filter((p) => p.machine === null && !p.job.standing && !(p.job.ship && p.job.first) && !heavyKind(labelsOf(p.job.repo, p.job.id).map((l) => l.toLowerCase())));
+    const fallen = placed.filter((p) => p.machine === null && !p.job.standing && p.job.needs.only === undefined && !(p.job.ship && p.job.first) && !heavyKind(labelsOf(p.job.repo, p.job.id).map((l) => l.toLowerCase())));
     this.d.fallback?.look(
       fallen.map((p) => {
         const none = !covered.has(`${p.job.repo}#${p.job.id}`) && noMachine(p.job, machines);

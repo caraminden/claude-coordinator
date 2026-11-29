@@ -205,6 +205,7 @@ import { shipDeploys } from './src/ship-deploys.ts';
 import { SHIP_LANE, ShipLane } from './src/ship-lane.ts';
 import { StallWatch, refusalKind } from './src/stall-signals.ts';
 import { apkDeployer, publisher } from './src/apk-deploy.ts';
+import { ghApi, PROOF_REPO, proveMachine } from './src/machine-proof.ts';
 import { ApkBuilds } from './src/apk-build.ts';
 import { ApkMachine } from './src/apk-machine.ts';
 import { ApkReader, CiPackageReader, ContraptionReader, FileReader, LandsInFlight, landQueue, MainReader, TestCopyReader } from './src/release-readers.ts';
@@ -974,6 +975,12 @@ machines.roleSetups = new RoleSetups({
     list: (id, os) => machines.runnerJob(id, { op: 'list' }, os),
     lent: (m) => store.listProjects().filter((p) => repoSlug(p.repo_url) && lendsCi(store, m, p)),
     listed: (project) => runnerTokens.listed(project),
+    // F9: the proof job runs from Citadel's own repo, so the login is that scheme's.
+    proof: (id, os) => {
+      const own = store.listProjects().find((p) => repoSlug(p.repo_url)?.toLowerCase() === PROOF_REPO && p.repo_dir);
+      if (!own) return Promise.resolve({ ok: false, seconds: 0, why: `No scheme has ${PROOF_REPO} as its repo here` });
+      return proveMachine({ gh: ghApi(githubOf(own.repo_dir!)), now: Date.now, sleep: (ms) => sleep(ms).then(() => {}) }, id, os);
+    },
   },
   shotDir: join(DATA_DIR, 'role-shots'),
   changed: () => broadcast({ type: 'machines', machines: machines.list() }),

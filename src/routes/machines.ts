@@ -10,7 +10,6 @@ import { basename, join } from 'node:path';
 import { lendsRole, lendsToEveryone, machinesFor, managesMachine, taskmasterSeesMachine } from '../access.ts';
 import { readLongJobsA } from '../long-jobs.ts';
 import { runnerAsk, runnerUpdate } from '../ci-runner.ts';
-import { heldRows } from '../ci-hold.ts';
 import { readHeavyA, testCounts } from '../waits.ts';
 import { ciJobReadRoutes, ciNumbersRoute, ciUploadRoute } from './ci-store.ts';
 import { MACHINE_NAME, RESERVED_NAMES, WS_SUFFIX, cleanLend } from '../machines.ts';
@@ -504,17 +503,6 @@ export const agentRoutes: Route[] = [
       return json(res, 202, {});
     },
   },
-  // An optional job asks before it starts (tools/ci-hold-ask.ts, #1902): told to wait, Citadel stops the run and starts it
-  // again later, so it never waits long holding a runner.
-  {
-    method: 'POST',
-    path: '/api/ci-hold',
-    who: 'machine',
-    async handler({ req, res, app }) {
-      const { claims } = await app.ciStore.caller(req);
-      return json(res, 200, (await app.ciHold?.ask(claims.repository, claims.runId)) ?? { go: true, why: null });
-    },
-  },
   ...roleSetupAgentRoutes,
   ...machineFolderAgentRoutes,
 ];
@@ -825,7 +813,7 @@ export const machineRoutes: Route[] = [
         const t = app.store.getTicket(j.ticket);
         return t && canSee(t.project_id) ? { ...j, number: t.number, schemeId: t.project_id } : j;
       });
-      json(res, 200, { ...load, long, minions, reaped, hold: app.ciHold ? heldRows(app.ciHold.state(), app.store, canSee) : null });
+      json(res, 200, { ...load, long, minions, reaped });
     },
   },
   // Who holds the shared Android emulator's lease (#1128), for the Machines page.

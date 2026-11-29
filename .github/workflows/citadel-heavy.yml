@@ -31,7 +31,6 @@ on:
 
 permissions:
   contents: read
-  id-token: write # the run's own token, no secret: the ask below
 
 jobs:
   heavy:
@@ -50,9 +49,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 26 # perigee's
-      # Deploys first (#1902): while a ship is in line this run is stopped here and Citadel starts it again (tools/ci-hold-ask.ts).
-      - name: ask Citadel whether ships go first
-        run: if [ -f tools/ci-hold-ask.ts ]; then node tools/ci-hold-ask.ts; fi # a snapshot from before #1902 has none
       # Ubuntu 24.04's AppArmor blocks the user namespaces Chrome's sandbox needs on GitHub's own runners (#2198).
       - name: Chrome's sandbox on GitHub's runners
         if: runner.environment == 'github-hosted'

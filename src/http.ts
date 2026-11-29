@@ -49,7 +49,6 @@ import type { ChunkedUploads } from './chunked-uploads.ts';
 import type { CiNumbers } from './ci-numbers.ts';
 import type { CodeCounts } from './code-counts.ts';
 import type { WorkFlow } from './work-flow.ts';
-import type { CiHold } from './ci-hold.ts';
 import type { CiStore } from './ci-store.ts';
 import type { Previews } from './previews.ts';
 import type { Reaper } from './reaper.ts';
@@ -435,8 +434,6 @@ export interface App {
   ciStore: CiStore;
   /** A CI job's test counts for its run's wait (CiRuns.testCounts, #1368); absent in tests that don't need it. */
   ciTests?: (repo: string, runId: number, c: TestCounts) => void;
-  /** Optional work kept off the CI desktop while ships go first (src/ci-hold.ts, #1902); absent in tests that don't need it. */
-  ciHold?: Pick<CiHold, 'ask' | 'state'>;
   /** Windows test runs' room on a PC, and a suite's room for citadel-cloud (src/heavy-place.ts, #2120); absent in tests that don't need it. */
   heavy?: Pick<HeavyPlacer, 'agentAsk' | 'agentDone' | 'room'>;
   /** The runner pool's line (src/runner-pool.ts, Build 11 P1: watching only); absent in tests that don't need it. */

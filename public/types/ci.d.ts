@@ -81,7 +81,7 @@ export interface ReadFailed {
   error: true;
 }
 
-// Round 4: ci-host.js (GET api/host-load: src/routes/machines.ts, src/host-load.ts HostLoad, src/ci-hold.ts heldRows, src/reaper.ts)
+// Round 4: ci-host.js (GET api/host-load: src/routes/machines.ts, src/host-load.ts HostLoad, src/reaper.ts)
 export type HostJobKind = 'turn' | 'deploy' | 'apk' | 'app';
 
 export interface HostWaits {
@@ -114,7 +114,6 @@ export interface HostLongJob {
   who: string;
   what: string;
   quiet: boolean;
-  held: boolean;
   slug: string;
   state: HostLongState;
   since: number;
@@ -125,30 +124,6 @@ export interface HostLongJob {
   scheme: string;
   number?: number;
   schemeId?: number;
-}
-
-export type HoldKind = 'proof' | 'heavy' | 'suite' | 'main' | 'check' | 'early';
-
-/** src/ci-hold.ts heldRows: a held run with its minion and scheme. */
-export interface HostHeldRun {
-  kind: HoldKind;
-  what: string;
-  url: string;
-  ticket: number | null;
-  since: number;
-  why: string;
-  phase: 'stopping' | 'held' | 'resumed';
-  number?: number;
-  schemeId?: number;
-  scheme?: string;
-}
-
-export interface HostHold {
-  off: boolean;
-  why: string | null;
-  busy: string | null;
-  running: { kind: HoldKind | 'ship'; what: string; url: string | null; ticket: number | null }[];
-  held: HostHeldRun[];
 }
 
 /** src/reaper.ts byMinion (MinionProcs). */
@@ -190,7 +165,6 @@ export interface HostLoad {
   now: number;
   minions?: HostMinion[];
   reaped?: HostReaped[];
-  hold?: HostHold | null;
 }
 
 // Round 4: ci-numbers.js (GET api/projects/:id/ci-numbers: src/ci-numbers.ts CiNumbers.view)

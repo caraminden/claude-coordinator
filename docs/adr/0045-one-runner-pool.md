@@ -50,10 +50,13 @@ Each was a rule around standing runners; each is deleted with its code, settings
 
 ## ADR 0044
 
-ADR 0044's desktop half (the CI hold cancelling optional Citadel runs on the desktop while ships wait, and re-running
-them later) is to be replaced: a job on a machine waits in the pool's line instead of being cancelled. Its code
-(`src/ci-hold.ts`) stays as it is until a person picks, on #2426's card, whether the whole hold goes or waits; the
-spec keeps its half for GitHub's own runners either way, and the hold doesn't split cleanly in two.
+ADR 0044 is replaced whole. Its working half, the CI hold cancelling optional Citadel runs on machines while ships
+wait and starting them again later, is gone: a job on a machine waits in the pool's line instead, and nothing running
+is stopped for a ship. Its other half only let runs on GitHub's own runners through, so it had nothing left to do. On
+#2426's card, Cara, 2026-11-29: "Delete the whole hold". That removed `src/ci-hold.ts`, `src/ci-hold-file.ts`,
+`tools/ci-hold-ask.ts` and the workflows' "ask Citadel" step, `POST /api/ci-hold`, the CI page's "One job at a time" row,
+heavy-ci's hand-over to Citadel's queue, the minion list's held-run line, and the ship scripts' `ci_busy` and `hold-off`
+gates. The early next train and a ship's own check go as they did with `hold-off` set.
 
 ## Left alone
 

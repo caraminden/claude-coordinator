@@ -16,7 +16,6 @@ export async function line(ships: Ship[], extra: Record<string, string> | ((dir:
   const c = ci(r);
   const state = join(git(r.live, 'rev-parse', '--absolute-git-dir'), 'cc-deploy');
   mkdirSync(state, { recursive: true });
-  writeFileSync(join(state, 'hold-off'), ''); // the early next train goes only with the CI desktop's hold off (#1902)
   before?.(r);
   const deploys = join(r.dir, 'deploys');
   const env = {

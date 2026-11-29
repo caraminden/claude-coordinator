@@ -60,8 +60,6 @@ import { MachineCopies, wireCopies } from './src/machine-away.ts';
 import { awayTick, machineLink, workerInfo } from './src/machine-turn.ts';
 import { imageFile, WorkerJoin } from './src/worker-join.ts';
 import { RoleSetups, shippedImages } from './src/role-setup.ts';
-import { CiHold, withoutHeld } from './src/ci-hold.ts';
-import { writeHold } from './src/ci-hold-file.ts';
 import { queuedOn, shipsOn, ShipWatch } from './src/ci-ships.ts';
 import { COST, MachineBalancer } from './src/machine-balancer.ts';
 import { agentManifest, storedReport } from './src/machine-join.ts';
@@ -1083,8 +1081,6 @@ const longJobs = new LongJobs({
     runner.emit(id, 'note', { text });
     runner.broadcastTicket(id);
   },
-  hold: (slug, since) => ciHold.why(slug, since),
-  heldRun: (run) => ciHold.isHeld(run),
 });
 // The pump's and CI's lookups read this, not the folder (#1980).
 if (!BOOT_CHECK) every('long jobs folder', 3_000, () => longJobs.refresh());
@@ -1972,7 +1968,7 @@ const ciHealth = new CiHealth(store, {
   pool: (p) => runnerPool.able(p.id),
   poolRefusals: (p) => runnerPool.refusals(p.id),
   poolStranded: (p) => runnerPool.stranded(p.id),
-  get: withoutHeld(ghGet, (run) => ciHold.isHeld(run)),
+  get: ghGet,
   as: (p) => (p.repo_dir ? githubOf(p.repo_dir) : undefined),
   // shortcut: compares against the clone's local branch, so a scheme whose clone lags GitHub's main gets its last green late; read origin's ref too if one does.
   green: (p, runs, branch) => {
@@ -2588,41 +2584,11 @@ const shipWatch = new ShipWatch({
   },
 });
 if (!BOOT_CHECK) shipWatch.start();
-// Deploys first (#1902, Josh 2026-11-24): while a ship holds the CI desktop, optional work stays off it (ships testing on GitHub don't: ADR 0044).
+// A runner pool notice for a repo's scheme: each of its Taskmasters.
 const tellHeld = (repo: string, text: string) => {
   const p = schemeOf(repo);
   for (const t of p ? taskmastersFor(store, p.id) : []) runner.send(t.id, APP_NAME, text, [], runner.isOverlord(t) ? { everyone: true } : {});
 };
-const ciHold = new CiHold({
-  own: () => liveSlug?.toLowerCase() ?? null,
-  repos: () => runnerRepos().map((r) => r.toLowerCase()),
-  as: asScheme,
-  line: () => waits.line.filter((l) => l.label !== 'tools/deploy.sh').length,
-  off: async () =>
-    !!deployState &&
-    (await stat(join(deployState, 'hold-off')).then(
-      () => true,
-      () => false,
-    )),
-  ticket: (repo, branch, heavyId) => {
-    if (heavyId) return longJobs.list().find((j) => j.id === heavyId)?.ticket ?? null;
-    const p = schemeOf(repo);
-    return (p && store.listTickets(p.id).find((t) => t.branch === branch)?.id) ?? null;
-  },
-  closed: (id) => store.getTicket(id)?.status === 'closed',
-  mayResume: (heavyId) => longJobs.mayResume(heavyId),
-  heldSince: (heavyId) => longJobs.heldSince(heavyId),
-  tell: (id, text) => runner.leaveMail(id, APP_NAME, text),
-  report: tellHeld,
-  number: (id) => store.getTicket(id)?.number ?? undefined,
-  changed: (id) => runner.broadcastTicket(id),
-  waiting: () => longJobs.list().flatMap((j) => (j.state === 'queued' && j.held_at && j.held_why ? [{ id: j.id, repo: j.slug.toLowerCase(), ticket: j.ticket, what: j.what, since: j.held_at, why: j.held_why, reported: !!j.reported }] : [])),
-  told: (heavyId) => void longJobs.told(heavyId).catch((e) => console.error(`CI hold: ${heavyId}: ${e?.message ?? e}`)),
-  heldTold: (heavyId) => longJobs.list().find((j) => j.id === heavyId)?.reported,
-  store,
-  publish: (state) => writeHold(join(DATA_DIR, 'projects', '.heavy'), state),
-});
-runner.heldLine = (id) => ciHold.noteFor(id);
 // The full suite on GitHub while a minion waits for its go to ship (#2210, src/pre-ship.ts): every scheme with a public repo.
 const preShip = new PreShip({
   store,
@@ -2649,8 +2615,6 @@ if (!BOOT_CHECK && !PREVIEW) {
       () => {},
     );
 }
-// After the first read of the long jobs: before it, a held one would look free to start again in the day.
-if (!BOOT_CHECK && !PREVIEW) void longJobs.refresh().then(() => ciHold.start());
 // A job that ran in the server because systemd-run failed (#519): the first of each cause each day is a Mandate
 // alert for every admin, from the job's scheme, linking its minion, cleared once a job gets its own unit again (#532).
 fallbacks.observe = (job, error) => deployWatch?.record('fallback', `${job}: ${error}`.replace(/\d+/g, '#'));
@@ -2968,7 +2932,6 @@ const app: App = {
   codeCounts,
   workFlow,
   ciTests: (repo, run, c) => ciRuns.testCounts(repo, run, c),
-  ciHold,
   heavy: heavyPlacer,
   pool: runnerPool,
   meter: pcMeter,

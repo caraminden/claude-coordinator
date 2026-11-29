@@ -77,11 +77,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 26 # perigee's
-      # Deploys first (#1902), one job at a time (#1906): a run that isn't a ship's in line waits off the runner: the nightly, one started by
-      # hand, a ship's own check, the early next train. While a ship or another Citadel job goes first it is stopped here and Citadel starts it again (tools/ci-hold-ask.ts).
-      - name: ask Citadel whether ships go first
-        if: ${{ !startsWith(github.ref, 'refs/heads/land/') }}
-        run: node tools/ci-hold-ask.ts
       # fast-check, the property tests' library (#1657, ADR 0029): Citadel's one devDependency, from the lockfile, no install scripts.
       - &devdeps
         name: devDependencies for the tests

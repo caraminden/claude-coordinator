@@ -454,14 +454,12 @@ test("the long-jobs pump, sweep and lookups make no synchronous file call on the
   });
   const seen = await syncCallsUnder(dir, async () => {
     await ok.refresh();
-    assert.equal(ok.heldSince('a-1-a'), undefined);
     assert.equal(ok.list().length, 3);
     await ok.pump();
-    assert.equal(ok.mayResume('a-1-a'), true);
     await jobs.pump();
   });
   assert.deepEqual(seen, []);
-  // A folder that can't be listed keeps the last answer: a held job must not look unknown, so free to start.
+  // A folder that can't be listed keeps the last answer: a running job must not look unknown, so another of its repo free to start.
   fs.renameSync(long, `${long}-away`);
   writeFileSync(long, '');
   await ok.refresh();

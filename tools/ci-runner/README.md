@@ -422,33 +422,10 @@ while it holds the deploy lock, and deletes the branch again. A land that touche
 pipeline's own test files (#581, `tools/pipeline-files.txt`), so the whole suite also runs on main every night at
 13:30 UTC. That run and any started by hand are in a concurrency group of their own (a run waiting in the lands' group
 would cancel the land waiting there), niced.
-**Deploys first** (#1902; Josh, 2026-11-24: "while a ship is in line, nothing optional runs on the CI desktop"):
-`src/ci-hold.ts` stops heavy jobs and suites started by hand on a branch while a ship is in line or
-testing, or main's full run waits or runs, and starts each again, from its beginning, once the line has been empty for
-5 minutes (1 at night, 23:00 to 06:00 Pacific; longer each time the same run is stopped again). Main's full run waits for
-a gap in the ships, 4 hours at most, then goes once the ship running ends, and the next ships wait for it: Citadel's label stays only on the side runner till main's run is over, an hour at most (Josh, 2026-11-25, picked "Wait for a gap, max 4 h", then "After 4 h, ships wait": beside a ship it hit its 10-minute limit and gave no verdict); while it waits, ships' own checks and early runs still go. A ship's `land/**` run is never touched, and another scheme's heavy jobs are
-held 4 hours at most. Citadel's own heavy jobs and hand-started suites are held 2 hours at most for ships (Josh, 2026-11-25, picked "2 hours"): past that they run beside them, one Citadel job at a time, and main's run stops one only once main itself can go (so while one runs, ships' own checks and early runs are skipped).
-**One flake proof beside ships** (Josh, 2026-11-25, picked "Let them run, one at a time" on #1902's card; it narrows both his earlier
-picks, for flake proofs only): one proof starts and runs on whatever the ship line does, and the next, the longest held first, starts when it ends.
-A ship, its own check and the early next train never wait for one; main's run stops one once it may start, as before; heavy jobs and suites never run beside one: each waits for the one that runs, and goes before the next if it may start.
-No proof starts while a ship's red tests run again alone (`rerun failed files alone`); one already running goes on.
-**One Citadel job at a time** (#1906; Josh, 2026-11-24: "Citadel never runs two heavy jobs at once"): the runs of Citadel's
-own repo go one by one, in the order ship, main's full run, a ship's own check (`check/**`, a light check) or the early next
-train (`early/**`), then heavy jobs and suites started by hand, then flake proofs. A job is let in when it asks; one told to wait is
-stopped and started again by itself. A ship's run stops whatever runs but a flake proof and a job past its 2 hours, main's included, until main's has
-waited 4 hours for ships: then it runs beside them (#1902's cap, two of them then run at once, as with a proof and the caps below). An own check or early run starts only
-on an idle desktop (`ci_busy` in `deploy-queue.sh` before the push, the ask after): its ship goes on without it, and the stopped run
-comes back only while its branch is there. A job that has run 4 hours keeps no other
-waiting, and none waits behind lower ones past 24 hours (a proof waits its turn; main's run waits for ships 4 hours). Other
-schemes' jobs neither take nor wait for the place. Compare ships before and after with `node tools/ship-runs.ts --at <when>`. A job asks before it starts (`tools/ci-hold-ask.ts`, the run's OIDC token, `POST /api/ci-hold`) and
-goes ahead when Citadel doesn't answer. Held jobs show on the CI page ("One job at a time"); one held 2 hours is told to
-its scheme's Taskmaster (one note an hour at most; main's run only once it is 2 hours past its own 4-hour limit), and its minion's list row says
-since when and why (#1984). Off switch: `touch` the deploy state folder's `hold-off`, which also lets Citadel's jobs run side by side again. Runs on GitHub's runners (a ship's push unless `CI_RUNNER=desktop`, a dispatch with `where=github`, or with no `where` on a public repo: #2331) are outside the hold, and the ship line holds the desktop only while `CI_RUNNER=desktop` (ADR 0044).
-**One Peek build while Citadel ships** (#1902; Josh, 2026-11-25, picked "Yes, use labels"): while a ship holds the desktop,
-`src/runner-cap.ts` takes `peek-auras-ci` off all but one of Peek's runners on that PC, with the Peek scheme owner's GitHub login, and puts
-it back when the line is clear, after 4 hours in one stretch, or at once with `hold-off`. Running jobs finish; queued ones wait at GitHub. It writes down
-what it takes off first, so a restart puts it back; with Citadel down, or rolled back to a version without this, the label stays off (`hold-off` first, or give it back in the repo's Settings → Actions → Runners). Peek's own ship can wait behind a
-Peek build already queued. Its screen jobs (`peek-auras-desktop`) and heavy runner are not part of it.
+**No CI hold** (Cara, 2026-11-29, "Delete the whole hold"; ADR 0045): nothing stops a running job for a ship, and nothing
+orders Citadel's own jobs one at a time. A heavy job, a suite started by hand, a flake proof, a ship's own check and the
+early next train each wait in the runner pool's line for a machine with room. The "Deploys first" hold (#1902), "One Citadel job at a time" (#1906) and the Peek runner cap
+went with it, and so did `tools/ci-hold-ask.ts`, `POST /api/ci-hold`, the CI page's "One job at a time" row and the deploy state folder's `hold-off` switch.
 The workflow runs `tools/run-tests.sh`, the same run `land.sh` makes on perigee, and fails when any test is
 skipped: perigee skips none, so a skip means the runner lacks something. What the suite needs goes in the runner's
 own home, with no root: Node, `pwsh` with PSScriptAnalyzer for the `.ps1` lint, Chrome's headless shell for the

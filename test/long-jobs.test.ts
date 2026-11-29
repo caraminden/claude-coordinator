@@ -229,20 +229,15 @@ test('a job that ended but whose wake never went out (a restart in between) wake
   assert.equal(s.wakes.length, 1, 'once woken, never again');
 });
 
-// Deploys first (#1902): a heavy job handed over while ships were in line (`quiet`), and long jobs, wait for the line.
+// A heavy job handed over to the queue (`quiet`, #1902) starts at the next pass, day or night.
 function quiet(s: ReturnType<typeof setup>, o: Record<string, unknown> = {}) {
   const f = join(s.dir, 'long', 'j1-1700000000-abc.json');
   writeFileSync(f, JSON.stringify({ ...JSON.parse(readFileSync(f, 'utf8')), quiet: true, ...o }));
 }
 
-test('a handed-over job starts in the day once the line is empty, on the side runner with the normal limit', async () => {
+test('a handed-over job starts in the day at the next pass, on the side runner with the normal limit', async () => {
   const s = setup([1], { now: NOON, workflow: 'on:\n  workflow_dispatch:\n    inputs:\n      minutes:\n      long:\n' });
   quiet(s);
-  let why: string | null = '2 ships are in line';
-  s.deps.hold = () => why;
-  await s.pump.pump();
-  assert.equal(s.dispatches().length, 0);
-  why = null;
   await s.pump.pump();
   assert.equal(s.dispatches().length, 1);
   assert.doesNotMatch(s.dispatches()[0].join(' '), /inputs\[(long|minutes)\]/);
@@ -250,46 +245,10 @@ test('a handed-over job starts in the day once the line is empty, on the side ru
   assert.equal(longView(readLongJobs(s.dir), NOON)[0].quiet, true);
 });
 
-test('ships hold a long job at night too, and it keeps since when and why for the hold to tell', async () => {
-  const s = setup([1], { now: NIGHT });
-  let why: string | null = 'a ship is in line';
-  s.deps.hold = () => why;
-  let now = NIGHT;
-  s.deps.now = () => now;
-  await s.pump.pump();
-  assert.equal(s.dispatches().length, 0);
-  const since = readLongJobs(s.dir)[0].held_at;
-  now += 3600_000;
-  why = '2 ships are in line';
-  await s.pump.pump();
-  await s.pump.refresh();
-  await s.pump.told(readLongJobs(s.dir)[0].id);
-  assert.deepEqual([readLongJobs(s.dir)[0].held_at, readLongJobs(s.dir)[0].held_why, readLongJobs(s.dir)[0].reported], [since, '2 ships are in line', true]);
-  why = null;
-  await s.pump.pump();
-  assert.equal(s.dispatches().length, 1);
-  assert.equal(readLongJobs(s.dir)[0].held_why, undefined, 'dispatched: no longer waiting');
-});
-
-test('a running job the hold stopped is not ended by its cancelled run, and wakes its minion when the run comes back and ends', async () => {
-  const s = setup([1], { now: NOON });
-  quiet(s, { state: 'running', run_id: 100, url: 'https://github.com/run/100', dispatched_at: NOON });
-  Object.assign(s.run, { status: 'completed', conclusion: 'cancelled' });
-  let held = true;
-  s.deps.heldRun = () => held;
-  await s.pump.pump();
-  assert.deepEqual([readLongJobs(s.dir)[0].state, s.wakes.length], ['dispatched', 0]);
-  held = false;
-  Object.assign(s.run, { conclusion: 'success', log: ['2026-11-20T09:00:01.0Z ' + BEGIN, '2026-11-20T09:00:02.0Z hi', `2026-11-20T09:00:03.0Z ${END}0 ===`].join('\n') });
-  await s.pump.pump();
-  assert.equal(readLongJobs(s.dir)[0].state, 'done');
-  assert.match(s.wakes[0][1], /^Heavy job/);
-});
-
 // #2059: nobody reads a dismissed minion's job. One not started yet is dropped; a run already on CI is left alone.
-test('a queued or held job whose minion closed is dropped, not started, and the minion is not woken', async () => {
+test('a queued job whose minion closed is dropped, not started, and the minion is not woken', async () => {
   const s = setup([1, 2, 3], { now: NIGHT, project: (t) => t });
-  quiet(s, { held_at: NIGHT, held_why: 'a ship is in line' });
+  quiet(s);
   s.deps.scheme = (t) => ({ projectId: t, slug: `own/repo${t}`, closed: t !== 3 });
   await new LongJobs(s.deps).pump();
   const byTicket = new Map(readLongJobs(s.dir).map((j) => [j.ticket, j]));
@@ -332,23 +291,4 @@ test('a minion closed while its job was starting gets no dispatch', async () => 
   assert.equal(s.dispatches().length, 0);
   await pump.pump();
   assert.equal(readLongJobs(s.dir)[0].state, 'lost');
-});
-
-// #2121: on Nov 25 Peek #964's heavy job, whose run the hold had stopped, kept Peek's quiet lane from 16:58 to 20:58, so
-// #942's job, queued 1 h 20 min before it, never asked the hold again: its own 4 h cap (OTHERS_CAP_MS) never applied, and it
-// went to CI after 5 h 32 min. A run the hold stopped runs nowhere: it doesn't keep another job of its repo waiting.
-test("a job whose run the hold stopped doesn't keep an older job of its repo from its own cap", async () => {
-  const s = setup([1, 2], { now: NOON, slug: 'own/repo1' });
-  const at = (t: number) => join(s.dir, 'long', `j${t}-1700000000-abc.json`);
-  const edit = (t: number, o: Record<string, unknown>) => writeFileSync(at(t), JSON.stringify({ ...JSON.parse(readFileSync(at(t), 'utf8')), quiet: true, ...o }));
-  const CAP = 4 * 3600_000;
-  edit(1, { held_at: NOON - CAP - 60_000, held_why: '9 ships are in line' });
-  edit(2, { state: 'dispatched', run_id: 100, url: 'https://github.com/run/100', dispatched_at: NOON - 3600_000 });
-  s.deps.heldRun = (run) => run === 100;
-  s.deps.hold = (_slug, since) => (since !== undefined && NOON - since >= CAP ? null : '9 ships are in line');
-  await s.pump.pump();
-  const byTicket = new Map(readLongJobs(s.dir).map((j) => [j.ticket, j]));
-  assert.equal(byTicket.get(1)!.state, 'dispatched', 'the older job, past its cap, goes');
-  assert.equal(s.dispatches().length, 1);
-  assert.equal(byTicket.get(2)!.state, 'dispatched', 'the held run is left to the hold');
 });

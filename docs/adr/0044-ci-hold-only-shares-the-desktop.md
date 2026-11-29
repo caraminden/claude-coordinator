@@ -3,6 +3,8 @@
 Date: 2026-11-27. Minion #2256, from the effort retro #2254 (#2209's ship lesson and risk reason). Narrows the
 hold (#1902) now that ADR 0043 moved ship CI to GitHub's runners.
 
+**Replaced** by ADR 0045 (2026-11-29): the whole CI hold is gone (Cara, "Delete the whole hold").
+
 ## Their words
 
 - Josh, 2026-11-24 (the hold's origin, `src/ci-hold.ts`): "Deploys first: while a ship is in line, nothing optional runs on the CI desktop".

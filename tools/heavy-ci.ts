@@ -18,7 +18,6 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSy
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import type { HoldFile } from '../src/ci-hold-file.ts';
 import type { GhJob, GhJobsBody, GhRun, GhRunsBody } from '../src/gh-bodies.ts';
 
 export const FALLBACK = 120;
@@ -27,8 +26,7 @@ export const END = '=== citadel-heavy: the command exited ';
 /** The end marker whole, at its line's end. */
 const ENDED = new RegExp(`${END}\\D*(\\d+) ===$`);
 const WORKFLOW = 'citadel-heavy.yml';
-/** A hold.json (src/ci-hold-file.ts) older than this holds nothing. Turns run this file alone (src/turn-launch.ts): it imports only types. */
-const HOLD_STALE_MS = 2 * 60_000;
+/** Turns run this file alone (src/turn-launch.ts): it imports only types. */
 const say = (text: string) => process.stderr.write(`citadel-heavy: ${text}\n`);
 
 /** owner/repo from a github.com remote URL (https or ssh), else null. */
@@ -185,40 +183,6 @@ async function waitForShips(slug: string, poll: number) {
   }
 }
 
-/** Deploys first (#1902): the server's word on why a job may not start on the CI desktop now, or null (its file stale or
- *  unread, so the job goes ahead). */
-function readHold(): HoldFile | null {
-  try {
-    const h = JSON.parse(readFileSync(join(longDir(), 'hold.json'), 'utf8'));
-    return Number.isFinite(h?.at) && Date.now() - h.at < HOLD_STALE_MS && Array.isArray(h.held) && Array.isArray(h.repos) ? h : null;
-  } catch {
-    return null;
-  }
-}
-function holdWhy(slug: string): string | null {
-  const h = readHold();
-  return h?.repos.includes(slug.toLowerCase()) ? (h.why ?? (h.own === slug.toLowerCase() ? (h.busy ?? null) : null)) : null;
-}
-const heldRun = (run: number) => readHold()?.held.some((h) => h.run === run) ?? false;
-/** The exit status of a job handed to Citadel's queue: nothing has run yet, or it was stopped and starts again. */
-export const HANDED_OVER = 75;
-
-/** Wait here while ships hold the CI desktop, up to CITADEL_HEAVY_HOLD_WAIT s (default 300); false when they still do. */
-async function waitForHold(slug: string, poll: number): Promise<boolean> {
-  const limit = (Number(process.env.CITADEL_HEAVY_HOLD_WAIT) || 300) * 1000;
-  const from = Date.now();
-  let told = 0;
-  for (let why = holdWhy(slug); why; why = holdWhy(slug)) {
-    if (Date.now() - from >= limit) return false;
-    if (Date.now() - told >= 300_000) {
-      say(`waiting: ${why} (${Math.round((Date.now() - from) / 60000)} min)`);
-      told = Date.now();
-    }
-    await sleep(poll * 1000);
-  }
-  return true;
-}
-
 /** Write a job for the server's queue (src/long-jobs.ts). */
 function writeJob(job: Record<string, unknown> & { id: string }) {
   const dir = longDir();
@@ -233,21 +197,6 @@ function writeJob(job: Record<string, unknown> & { id: string }) {
   }
   writeFileSync(join(dir, `.${job.id}.tmp`), JSON.stringify(job) + '\n', { mode: 0o666 });
   renameSync(join(dir, `.${job.id}.tmp`), join(dir, `${job.id}.json`));
-}
-
-/** Hand a job ships hold to Citadel, which starts it once the line is empty and wakes the minion with its result; false
- *  outside a minion's turn, or with a command too long for the queue (nobody to wake: the caller keeps waiting). */
-function handOver(job: { id: string; slug: string; sha: string; command: string; argv: string[] }, run?: { id: number; url: string }): boolean {
-  const ticket = Number(process.env.COORDINATOR_TICKET);
-  if (!Number.isInteger(ticket) || ticket <= 0 || job.command.length > 20_000) return false;
-  const { argv, ...rest } = job;
-  const what = (process.env.CITADEL_HEAVY_WHAT || argv.join(' ')).slice(0, 100);
-  const now = Date.now();
-  writeJob({ ...rest, ticket, what, who: (process.env.CITADEL_HEAVY_WHO || 'someone').slice(0, 200), queued_at: now, quiet: true, ...(run ? { state: 'running', dispatched_at: now, run_id: run.id, url: run.url } : { state: 'queued' }) });
-  say(
-    `${run ? 'another CI job goes first, so this job was stopped' : 'the CI desktop is still taken'}: Citadel ${run ? 'starts it again' : 'starts it'} by itself when it may go, and wakes you with its exit status and output (${join(longDir(), `${job.id}.log`)}). Nothing has passed or failed (exit ${HANDED_OVER}); end your turn, and don't run it again`,
-  );
-  return true;
 }
 
 /** The command line the workflow runs: in the same folder of the repo as here. */
@@ -343,9 +292,7 @@ async function main(argv: string[]): Promise<number> {
         .pop()})`,
     );
   }
-  let kept = false; // handed over: the queued job still needs its snapshot
   const unref = () => {
-    if (kept) return;
     try {
       git('push', '-q', '--no-verify', 'origin', `:${ref}`);
     } catch {
@@ -396,8 +343,7 @@ async function main(argv: string[]): Promise<number> {
   process.on('SIGTERM', () => stop(15));
   try {
     if (!ship && !github) {
-      while (!(await waitForHold(slug, poll))) if (handOver({ id, slug, sha, command, argv })) return ((kept = true), HANDED_OVER);
-      await waitForShips(slug, poll); // the repo's own ships, and what the hold says when it can't be read
+      await waitForShips(slug, poll); // the repo's own ships
     }
     try {
       const branch = gh<{ default_branch: string }>([`repos/${slug}`], 'reading the repo').default_branch;
@@ -427,15 +373,8 @@ async function main(argv: string[]): Promise<number> {
     let told = 0;
     for (;;) {
       if (run.status === 'completed') {
-        // Stopped for a ship (#1902): the same run starts again, so this is no result.
-        if (ship || !heldRun(run.id)) {
-          // a ship's light check is never waited for: no verdict, and its ship goes on
-          completed = true;
-          break;
-        }
-        if (handOver({ id, slug, sha, command, argv }, { id: run.id, url: run.html_url })) return ((kept = true), HANDED_OVER);
-        started = false;
-        queued = Date.now();
+        completed = true;
+        break;
       }
       if (!started && run.status !== 'completed' && run.status !== 'queued' && run.status !== 'waiting' && run.status !== 'pending' && run.status !== 'requested') {
         started = true;

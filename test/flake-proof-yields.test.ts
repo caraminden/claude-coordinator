@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
 import { cleanRuns } from '../src/flakes.ts';
 
-// A flake proof gives ships the CPU (#1359): its run asks Citadel first (#1902: test/ci-hold-ask.test.ts), and what it starts is nice 19.
+// A flake proof gives ships the CPU (#1359): what it starts is nice 19.
 const root = join(import.meta.dirname, '..');
 const script = readFileSync(join(root, 'tools/flake-proof.sh'), 'utf8');
 const yml = readFileSync(join(root, '.github/workflows/flake-proof.yml'), 'utf8');
@@ -50,11 +50,7 @@ test('off CI a batch above 4 copies is refused before any burner starts, not rep
   assert.doesNotMatch(r.stdout, /clean runs|starting the batch|not waiting/, 'nothing ran');
 });
 
-// Deploys first (#1902): the run asks Citadel before anything else, so a held proof gives its runner back.
-test('the workflow asks Citadel whether ships go first before it sets anything up, and no batch waits on the runner', () => {
-  const ask = yml.indexOf('run: node tools/ci-hold-ask.ts');
-  assert.ok(ask > yml.indexOf('actions/setup-node') && ask < yml.indexOf('- name: pwsh and PSScriptAnalyzer'), 'right after node');
-  assert.match(yml, /^permissions:\n  contents: read\n  id-token: write/m, "with the run's own token");
+test('no batch waits on the runner for ships', () => {
   assert.doesNotMatch(script, /wait_for_ships|GH_TOKEN/);
 });
 

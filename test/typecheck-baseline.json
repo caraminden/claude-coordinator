@@ -75,7 +75,6 @@
   "test/chunked-uploads.test.ts": [1, 0],
   "test/ci-armed.test.ts": [0, 1],
   "test/ci-health.test.ts": [0, 10],
-  "test/ci-hold.test.ts": [0, 2],
   "test/ci-store.test.ts": [0, 1],
   "test/ci-wait.test.ts": [0, 1],
   "test/citadel-test.test.ts": [2, 0],

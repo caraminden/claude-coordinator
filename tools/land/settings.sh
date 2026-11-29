@@ -72,8 +72,7 @@ land_settings() {
   # instead of rebasing again, and ci_gate takes the early run as its own.
   # <state>/early: "<top> <its branch> <when pushed> <this branch> <onto> <its riders' tickets, comma-separated, or ->";
   # that landing builds its train of those riders only (early_look), and at its gate counts the run or cancels it
-  # (early_gate). Off: LAND_EARLY=0, or <state>/early-off. With the hold on (no <state>/hold-off, #1902) it goes only at
-  # this train's deploy, on an idle desktop.
+  # (early_gate). Off: LAND_EARLY=0, or <state>/early-off.
   early_ahead='' early_top='' early_pid='' train_only='' train_left='' # train_left: train_only is what is left of a red train (#1918)
 
   # Suspects first (#1346): a red train's real failures (not the flakes) are pinned on ships. Each failing file first runs

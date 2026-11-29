@@ -149,7 +149,6 @@ export interface Ticket {
   ship: Ship | null;
   wait: Wait | null;
   server_work: { kind: string; text?: string; since?: number } | null;
-  held_line: string | null;
   context_live: number | null;
   running_cost: number;
   compactions: { n: number; ms: number } | null;

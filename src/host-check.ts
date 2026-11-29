@@ -22,7 +22,7 @@ export const MAX_OUTPUT = 60_000;
 /** A unit name or a glob of them (`citadel-*`); no shell runs, and it always comes after `--` or `-u`. */
 const UNIT = /^[\w@.:*-]{1,120}$/;
 const SINCE = /^[\w :+.-]{1,40}$/;
-/** A judge id as src/judges.ts names them (any-nudge, ci-hold). */
+/** A judge id as src/judges.ts names them (any-nudge, ci-red). */
 const JUDGE = /^[a-z0-9][a-z0-9-]{0,40}$/;
 /** The flake counter's 3 days take about 600 s (#2075). The answer beats past the MCP server's 5-minute fetch (slowJson). */
 export const REPLAY_TIMEOUT = 900_000;

@@ -19,7 +19,6 @@ concurrency:
 
 permissions:
   contents: read
-  id-token: write # the run's own token, no secret: the ask below
 
 # Only on the runner that carries the side label (#1240): a proof holds its runner up to 90 minutes, and on 2026-11-20
 # proofs on both runners sent every land for three hours to the suite on perigee. The other runner stays the lands'.
@@ -34,9 +33,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 26
-      # One proof at a time, beside ships (#1902; Josh, 2026-11-25): while another runs, this one is stopped here and Citadel starts it again (tools/ci-hold-ask.ts).
-      - name: ask Citadel whether ships go first
-        run: node tools/ci-hold-ask.ts
       # As in tests.yml (#1863): without them the type check and the property tests can't run.
       - name: devDependencies for the tests
         if: hashFiles('package-lock.json') != ''

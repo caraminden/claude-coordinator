@@ -1,6 +1,6 @@
 /**
  * Kit files sync themselves (#1100, option C of #601's spec on top of option A). Every scheme copies four of the kit's
- * scheme-setup templates: land.sh byte for byte, and guard.sh, pre-push and ponytail.md adapted to the scheme (its
+ * scheme-setup templates (and, where it uses the CI store, the ci-store skill's scripts): land.sh byte for byte, and guard.sh, pre-push and ponytail.md adapted to the scheme (its
  * protected branch names, ponytail's paths and "In this repo" section). When a deploy changes one, the server makes the
  * sync itself in each scheme whose copy is behind, runs that scheme's quick check on it, and posts one ship card in
  * Citadel's Taskmaster chat; its go ships every green one through that scheme's own tools/land.sh. No sync minions.
@@ -26,6 +26,11 @@ export const KIT_FILES: readonly { template: string; path: string }[] = [
   { template: 'kit/skills/scheme-setup/templates/guard.sh', path: 'tools/guard.sh' },
   { template: 'kit/skills/scheme-setup/templates/pre-push', path: '.githooks/pre-push' },
   { template: 'kit/skills/scheme-setup/templates/ponytail.md', path: '.claude/rules/ponytail.md' },
+  // The CI store's scripts (#2408), for schemes that copied them (citadel:ci-store): a scheme without a copy is 'missing',
+  // so a sync never adds one. Their fixes (#1867's restart retry) only reached schemes this way.
+  { template: 'kit/skills/ci-store/ci-upload.sh', path: 'tools/ci-upload.sh' },
+  { template: 'kit/skills/ci-store/ci-download.sh', path: 'tools/ci-download.sh' },
+  { template: 'kit/skills/ci-store/ci-numbers.sh', path: 'tools/ci-numbers.sh' },
 ];
 
 /** The trailer a sync commit carries: the kit commit its files were merged from, the next sync's exact base. */

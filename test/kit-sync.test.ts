@@ -65,6 +65,31 @@ function fixture() {
   return { root, kit, v1, v2, g1, c1, c2, done: () => rmSync(root, { recursive: true, force: true }) };
 }
 
+test("kit sync carries the CI store's scripts to a scheme that copied them, and adds none to one that didn't (#2408)", async () => {
+  const f = fixture();
+  try {
+    const store = ['tools/ci-upload.sh', 'tools/ci-download.sh', 'tools/ci-numbers.sh'];
+    const ci = store.map((path) => KIT_FILES.find((k) => k.path === path)!);
+    assert.deepEqual(
+      ci.map((k) => k.template),
+      store.map((p) => p.replace('tools/', 'kit/skills/ci-store/')),
+    );
+    const old = lines(20, ' store');
+    commit(f.kit, Object.fromEntries(ci.map((k) => [k.template, old])), 'store v1');
+    commit(f.kit, Object.fromEntries(ci.map((k) => [k.template, edit(old, 3, 'line 3 retry on a restart')])), 'store v2');
+    const histories = Object.fromEntries(await Promise.all(ci.map(async (k) => [k.template, await templateHistory(f.kit, 'HEAD', k.template)] as const)));
+    const s = repo(f.root, 'scheme');
+    commit(s, { 'tools/ci-upload.sh': edit(old, 15, 'line 15 this scheme only') }, 'setup');
+    const plan = await planScheme(f.kit, 'HEAD', histories, s);
+    const up = plan.find((p) => p.path === 'tools/ci-upload.sh')!;
+    assert.equal(up.status, 'merged');
+    assert.equal(up.text, edit(edit(old, 3, 'line 3 retry on a restart'), 15, 'line 15 this scheme only'));
+    for (const path of ['tools/ci-download.sh', 'tools/ci-numbers.sh']) assert.equal(plan.find((p) => p.path === path)!.status, 'missing');
+  } finally {
+    f.done();
+  }
+});
+
 test('a copy that is a past version byte for byte takes that version as its base', async () => {
   const f = fixture();
   try {
@@ -158,7 +183,7 @@ test('a file the scheme does not have is left alone, and the repo holding the te
     const plan = await planScheme(f.kit, 'HEAD', { [LAND.template]: await templateHistory(f.kit, 'HEAD', LAND.template) }, s);
     assert.deepEqual(
       plan.map((p) => p.status),
-      ['merged', 'missing', 'missing', 'missing'],
+      ['merged', ...Array(KIT_FILES.length - 1).fill('missing')],
     );
   } finally {
     f.done();

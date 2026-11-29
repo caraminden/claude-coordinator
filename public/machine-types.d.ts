@@ -159,7 +159,15 @@ export interface MachineRow {
   runners: boolean;
   /** Its CI runner agents connected now, beside its agent (Build 7 M2b). */
   /** Its CI runner agents connected now; `update` is where its own update stands (#2310), null until it says, and `latest` the version Citadel serves. */
-  runner_agents?: { os: 'windows' | 'linux'; host: string; since: number; self_update?: boolean; update?: { version: string; state: 'current' | 'waiting' | 'updating' | 'failed'; why: string; at: number } | null; latest?: string | null }[];
+  runner_agents?: {
+    os: 'windows' | 'linux';
+    host: string;
+    since: number;
+    self_update?: boolean /** Windows: whether MSVC is there (#2390); null: not said yet. */;
+    msvc?: boolean | null;
+    update?: { version: string; state: 'current' | 'waiting' | 'updating' | 'failed'; why: string; at: number } | null;
+    latest?: string | null;
+  }[];
   roles?: MachineRole[];
   /** The roles Pause all switched off; null when it isn't paused. */
   paused: MachineRoleKey[] | null;

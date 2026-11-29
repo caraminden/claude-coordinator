@@ -100,6 +100,9 @@ const unset = (m, r) => {
   return blocking(m, r) ? { text: 'not set up yet', tone: 'danger' } : { text: 'not needed yet', tone: 'neutral' };
 };
 
+/** Its Windows runner agent found no MSVC (Visual Studio Build Tools' C++ tools), so Rust schemes' Windows builds skip it (#2390). @param {MachineRow} m */
+export const noMsvc = (m) => !!m.runner_agents?.some((a) => a.os === 'windows' && a.msvc === false);
+
 /** How a role stands, in a few words, and the tone of its chip. @param {MachineRow} m @param {MachineRole} r */
 export function standing(m, r) {
   if (!r.on) return { text: m.paused?.includes(r.role) ? 'paused' : 'off', tone: 'neutral' };
@@ -116,6 +119,8 @@ export function standing(m, r) {
   }
   if (r.role === 'screen') return m.screen ? { text: `✓ screen ${m.screen.holder ? 'busy' : 'free'}`, tone: 'ok' } : unset(m, r);
   if (r.role === 'ci') {
+    // Only a connected runner agent says it (#2390).
+    if (noMsvc(m)) return { text: 'connected · no MSVC', tone: 'warn' };
     if (m.runners) return m.online ? { text: '✓ runner host connected', tone: 'ok' } : { text: 'offline', tone: 'neutral' };
     // One PC's row (Build 7 M2b): its runner agent joins it, so CI stands by that agent, whatever the PC's own agent does.
     const n = m.runner_agents?.length ?? 0;
@@ -131,6 +136,7 @@ export function standing(m, r) {
 /** Why a role's chip is grey or amber, and its one next step; null when there is nothing to say. @param {MachineRow} m @param {MachineRole} r */
 export function roleNote(m, r) {
   if (!r.on || standing(m, r).tone === 'ok') return null;
+  if (r.role === 'ci' && noMsvc(m)) return 'No MSVC here, so Rust schemes\' Windows builds run on other PCs. To take them too, install Visual Studio Build Tools with its "Desktop development with C++" workload; Citadel sees it within 10 minutes.';
   const run = lastRun(r);
   const n = r.projects.length;
   if (run?.done && !run.ok && !blocking(m, r)) return r.role === 'gpu' ? 'Setup failed; nothing is waiting for it. Fix: run the Linux connect command in WSL.' : 'Setup failed; nothing is waiting for it. Fix: press Set up again.';

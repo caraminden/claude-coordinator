@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { type PathLike, chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -400,19 +400,20 @@ test('a Windows agent says whether MSVC is there in its samples, looking again e
     async ({ command, args }: { command: string; args: string[] }) => (asked.push([command, ...args]), { code, output });
   assert.equal(await msvcHere(answer(0, ''), env, () => false), false, 'no Visual Studio installer at all');
   assert.equal(asked.length, 0);
-  assert.equal(await msvcHere(answer(0, 'C:\\BuildTools\r\n'), env, (f: string) => f.replaceAll('/', '\\') === vswhere), true);
+  assert.equal(await msvcHere(answer(0, 'C:\\BuildTools\r\n'), env, (f: PathLike) => String(f).replaceAll('/', '\\') === vswhere), true);
   assert.ok(asked[0].includes('Microsoft.VisualStudio.Component.VC.Tools.x86.x64') && asked[0].includes('*'), "asks for the C++ tools in any product, Build Tools' too");
   assert.equal(await msvcHere(answer(0, '\r\n'), env, () => true), false, 'Visual Studio without its C++ tools');
   assert.equal(await msvcHere(answer(-1, 'could not start'), env, () => true), null, "vswhere didn't run: no word");
   let t = 1_000_000;
   const looks: (boolean | null)[] = [true, null, false];
   const run = async () => ({ code: 0, output: JSON.stringify({ procs: [], queue: 1, quser: null, hv: null, temp: null }) });
-  const sampler = new Sampler({ os: 'windows', dir: '/', run, now: () => t, times: () => ({ idle: t / 2, total: t }), msvc: async () => looks.shift() ?? null });
+  const sampler = new Sampler({ os: 'windows', dir: '/', run, now: () => t, times: () => ({ idle: t / 2, total: t }), msvc: async () => looks.shift() ?? null } as ConstructorParameters<typeof Sampler>[0]);
   assert.equal(await sampler.take(), null);
   const said: unknown[] = [];
   for (let i = 0; i < 41; i++) {
     t += 30_000;
-    said.push((await sampler.take()).msvc);
+    const s = await sampler.take();
+    said.push(s && 'msvc' in s ? s.msvc : undefined);
   }
   assert.deepEqual([said[0], said[19], said[20], said[39], said[40]], [true, true, true, true, false], 'kept between looks; a look that got no word keeps the last');
   assert.equal(looks.length, 0, 'three looks in 41 samples');

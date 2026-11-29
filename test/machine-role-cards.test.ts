@@ -202,6 +202,18 @@ test('standing: a role never asked for reads grey Not needed yet; its failed set
   assert.deepEqual(standing(m([]), { ...role('tools', null), role: 'tools' } as never), { text: 'nothing lent yet', tone: 'neutral' });
 });
 
+test("CI's row says plainly when its Windows runner agent found no MSVC, and what to install (#2390)", async () => {
+  const { roleNote, standing } = await import('../public/machine-role-cards.js');
+  const ci = { role: 'ci', on: true, name: 'CI runners', caps: {}, projects: [1], setup: null } as never;
+  const m = (msvc: boolean | null) => ({ id: 2, online: true, blocks: [], runner_agents: [{ os: 'windows', host: 'LAPTOP', since: 1, msvc }] }) as never;
+  assert.deepEqual(standing(m(false), ci), { text: 'connected · no MSVC', tone: 'warn' });
+  assert.match(roleNote(m(false), ci) ?? '', /No MSVC here, so Rust schemes' Windows builds run on other PCs\. .*install Visual Studio Build Tools with its "Desktop development with C\+\+" workload/);
+  for (const msvc of [true, null]) {
+    assert.deepEqual(standing(m(msvc), ci), { text: '✓ runner agent connected', tone: 'ok' }, `msvc ${msvc}`);
+    assert.equal(roleNote(m(msvc), ci), null);
+  }
+});
+
 test('demand: a queued GPU job or build asks for its role; it blocks only while that role is on and not ready', async () => {
   const { MachineRelay } = await import('../src/machines.ts');
   const jobs = [{ go: 'now' }, { go: 'builds' }];

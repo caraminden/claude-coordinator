@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { line, needsOf, place, POOL, type PoolJob, type PoolMachine, settle, stepOf } from '../src/runner-pool.ts';
 
 // The pool's line and placing rule (Build 11 P1, specs/one-runner-pool.md sections 3 and 4). Cara, 2026-11-27, #2264's
@@ -789,6 +792,22 @@ test('a runner that took its job but is never seen running on it (too short to r
   const v = w.pool.pass(w.sight([]));
   assert.equal(v.machines[0].used, 0);
   assert.deepEqual(v.machines[0].running, []);
+});
+
+test("a job's runner starts are kept in the real store and read back by a new one, as after a restart (#2364)", () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pool-tries-'));
+  try {
+    const file = join(dir, 'c.db');
+    const a = new Store(file);
+    assert.deepEqual(a.poolTries(), {}, 'none kept yet');
+    a.poolSaveTries({ 'o/peek#41': { n: 2, at: NOW } });
+    a.db.close();
+    const b = new Store(file);
+    assert.deepEqual(b.poolTries(), { 'o/peek#41': { n: 2, at: NOW } });
+    b.db.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("the pool's books in the real table: seen, placed, ran, ended, seen again, and each scheme's last start", () => {

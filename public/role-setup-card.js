@@ -51,8 +51,14 @@ function runnerInstall(m, redraw) {
     linux
       ? null
       : [
-          h('p', { class: 'small' }, '2. Linux jobs too (optional): their runners run in a WSL distro of their own. In a normal PowerShell, make it once and open a root shell in it (the CI runner guide\'s "Linux runners in WSL" has more):'),
-          block('powershell', 'wsl --install Ubuntu-24.04 --name citadel-ci\nwsl -d citadel-ci -u root'),
+          h('p', { class: 'small' }, '2. Linux jobs too (optional): their runners run in a WSL distro of their own (the CI runner guide\'s "Linux runners in WSL" has more). In a normal PowerShell, make it once:'),
+          block('powershell', 'wsl --install Ubuntu-24.04 --name citadel-ci'),
+          h(
+            'p',
+            { class: 'small' },
+            'If it answers "Changes will not be effective until the system is rebooted", restart the PC and run that same line again: the first run only turns WSL on, and the second makes the distro. It opens Ubuntu\'s first-run prompt for a username (any will do), then type exit. Then open a root shell in the distro:',
+          ),
+          block('powershell', 'wsl -d citadel-ci -u root'),
         ],
     h('p', { class: 'small' }, linux ? 'On that PC, in a root shell (sudo -i), paste this.' : '3. In that root shell, paste this.'),
     block(linux ? 'bash' : 'wsl', machineSetupRunnerAgentLinux(url, token)),

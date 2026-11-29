@@ -46,6 +46,7 @@ skips what is done.
    wsl --install Ubuntu-24.04 --name citadel-android
    ```
 
+   If it answers "Changes will not be effective until the system is rebooted", restart the PC and run the same line again: the first run only turns WSL on, the second makes the distro.
    If it asks for a UNIX user name and password, give any; nothing uses them. Type `exit` when it opens a shell.
 
 2. **Setup, first run.** Open a root shell in the distro and paste the setup line, with the address Citadel's

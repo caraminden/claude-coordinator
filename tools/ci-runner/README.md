@@ -313,6 +313,7 @@ there and tell the minion**: the PC is never restarted for this.
    wsl --install Ubuntu-24.04 --name citadel-ci
    ```
 
+   If it answers "Changes will not be effective until the system is rebooted", restart the PC and run the same line again: the first run only turns WSL on, the second makes the distro.
    If it asks for a UNIX user name and password, give any (`cara` will do); nothing uses them. It opens a shell in
    the distro when it's done: type `exit`. ([Microsoft's install guide](https://learn.microsoft.com/en-us/windows/wsl/install)
    says more; if `--name` is refused, stop and tell the minion.)

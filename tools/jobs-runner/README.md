@@ -30,6 +30,7 @@ Nothing here needs Administrator or a reboot. Proven by hand in the desktop spik
    wsl --install Ubuntu-24.04 --name citadel-jobs
    ```
 
+   If it answers "Changes will not be effective until the system is rebooted", restart the PC and run the same line again: the first run only turns WSL on, the second makes the distro.
    Give the UNIX user `cara`. It opens a shell in the distro when it's done: type `exit`.
 
 2. **Cut it off from Windows and mount only the folders jobs may read.** Open a root shell in the distro from

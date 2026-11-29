@@ -167,10 +167,18 @@ check or its failure is in your done note.
 Read `references/push-guard.md` and do it as written: copy `guard.sh`, `pre-push` and `settings.json` from `templates/`, prove the
 guard, then point every workflow job at the scheme's shared runner (`<scheme-slug>-ci`). Nobody adds the runner: a computer
 lending the scheme CI registers it by itself once a workflow asks for the label. A repo with no workflows, when the plan
-gives it CI, gets `templates/starter-ci/` instead, on its Linux runner (`<scheme-slug>-ci-linux`).
+says `CI: starter`, gets `templates/starter-ci/` instead, on its Linux runner (`<scheme-slug>-ci-linux`); `CI: none` or `existing`
+adds none.
+
+**Toolchain check** (when CI is on, before calling it done): list what the build needs on the runner beyond Node and git (Rust or
+Tauri: `clang`, `llvm`; a Windows build: MSVC, which a Windows agent reports in its `list_machines` row since #2390, so read that
+probe rather than writing another). Ask each computer lending the scheme CI (`list_machines`; `ci_runners` list) whether it has the
+tool. A tool that is missing and that a workflow step can't install goes on one card to that computer's owner, naming the computer,
+with the exact install command in a tagged block (`bash` or `powershell-admin`), and the first CI run waits for their answer.
 
 *Done when* `git config core.hooksPath` prints `.githooks`, `tools/guard.sh --self-test` ends `0 failed`, a push to main through
-`.githooks/pre-push` exits 1, and no job's `runs-on` is a bare hosted runner.
+`.githooks/pre-push` exits 1, no job's `runs-on` is a bare hosted runner, and with CI on, every toolchain tool is on a lending
+computer or on a card to its owner.
 
 ### 5. Adapt each skill the plan pulls in
 

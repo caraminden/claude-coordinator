@@ -27,7 +27,7 @@ function Set-Reg([string]$Key, [string]$Name, $Value, [string]$Type = 'DWord') {
   New-ItemProperty -Path $Key -Name $Name -Value $Value -PropertyType $Type -Force | Out-Null
 }
 
-Log 'Signing in by itself at every start, and no update restarts while signed in'
+Log 'Signing in by itself at every start, and putting that back after an update restart'
 # Run again by hand, autologon.txt is gone, so the stored password stays as it was: if the box no
 # longer signs itself in, fix-autologon.ps1 on the host puts the password back.
 $password = if (Test-Path "$box\autologon.txt") { (Get-Content "$box\autologon.txt" -Raw).Trim() } else { '' }

@@ -10,11 +10,18 @@
   Restart-VM -Force or a plain Restart-VM: that is a hard reset, and it put the box into Automatic
   Repair on 2026-11-10.
 
+  -Drill proves the box recovers by itself (#2410): after putting the autologon back it breaks it
+  the way an update's restart does (AutoAdminLogon 0, no stored password), restarts the box, and
+  passes only if the box's own startup task puts the sign-in back and restarts it once more. About
+  6 minutes. Also the way to give a box built before #2410 that task.
+
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File .\fix-autologon.ps1
+.EXAMPLE
+  powershell -ExecutionPolicy Bypass -File .\fix-autologon.ps1 -Name citadel-test-vm-2 -Drill
 #>
 [CmdletBinding()]
-param([string]$Name = 'citadel-test-vm')
+param([string]$Name = 'citadel-test-vm', [switch]$Drill)
 $ErrorActionPreference = 'Stop'
 $report = Join-Path ([Environment]::GetFolderPath('Desktop')) 'citadel-box-autologon.txt'
 $cred = Get-Credential citadel
@@ -37,22 +44,30 @@ Invoke-Box Show | Tee-Object -FilePath $report -Append
 Invoke-Box Apply | ForEach-Object { "  $_" } | Tee-Object -FilePath $report -Append
 
 Write-Host "`nA restart ends whatever is on the box's screen (see 'Who has the screen' above)." -ForegroundColor Yellow
-if ((Read-Host 'Restart the box now, gracefully, to test the sign-in? (y/n)') -ne 'y') { Write-Host "Not restarted. The report is at $report"; exit 0 }
+$ask = if ($Drill) { 'Break the autologon as an update does and restart the box twice, gracefully, to test that it recovers by itself? (y/n)' } else { 'Restart the box now, gracefully, to test the sign-in? (y/n)' }
+if ((Read-Host $ask) -ne 'y') { Write-Host "Not restarted. The report is at $report"; exit 0 }
 $before = (Get-BoxState).Boot
+if ($Drill) { Invoke-Box Drill | ForEach-Object { "  $_" } | Tee-Object -FilePath $report -Append }
+# The drill's first start stays at the sign-in screen for 3 minutes before the box's task restarts it.
+$grace = if ($Drill) { 8 } else { 3 }
 Invoke-Command -VMName $Name -Credential $cred -ScriptBlock { shutdown.exe /r /t 5 /c 'Citadel: testing autologon' | Out-Null }
-Write-Host 'Restarting; waiting for it to come back and sign itself in (up to 10 minutes)...'
-$deadline = (Get-Date).AddMinutes(10)
+Write-Host "Restarting; waiting for it to come back and sign itself in (up to $($grace + 7) minutes)..."
+$deadline = (Get-Date).AddMinutes($grace + 7)
 $upSince = $null
-$verdict = 'FAIL: the box did not come back within 10 minutes. Connect to it in Hyper-V Manager and look.'
+$verdict = "FAIL: the box did not come back within $($grace + 7) minutes. Connect to it in Hyper-V Manager and look."
 while ((Get-Date) -lt $deadline) {
   Start-Sleep -Seconds 15
   try { $s = Get-BoxState } catch { continue }
   if ($s.Boot -le $before) { continue }
   if ($s.User -or $s.Shells) { $verdict = "PASS: the box restarted and signed itself in as $($s.User)."; break }
   if (-not $upSince) { $upSince = Get-Date }
-  if (((Get-Date) - $upSince).TotalMinutes -gt 3) { $verdict = 'FAIL: the box restarted but nobody is signed in after 3 minutes.'; break }
+  if (((Get-Date) - $upSince).TotalMinutes -gt $grace) { $verdict = "FAIL: the box restarted but nobody is signed in after $grace minutes."; break }
 }
 '', "== Result: $verdict" | Tee-Object -FilePath $report -Append
+if ($Drill) {
+  '', "== The box's own log of it (C:\citadel-box\stay-signed-in.log)" | Tee-Object -FilePath $report -Append
+  try { Invoke-Command -VMName $Name -Credential $cred -ErrorAction Stop -ScriptBlock { Get-Content C:\citadel-box\stay-signed-in.log -Tail 6 } | ForEach-Object { "  $_" } | Tee-Object -FilePath $report -Append } catch { "  (could not read it: $($_.Exception.Message))" | Tee-Object -FilePath $report -Append }
+}
 if ($verdict -like 'FAIL*' -and $upSince) {
   '', '== After the failed restart' | Tee-Object -FilePath $report -Append
   Invoke-Box Show | Tee-Object -FilePath $report -Append

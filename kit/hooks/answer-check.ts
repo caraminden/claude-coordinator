@@ -129,13 +129,18 @@ export function proposalLine(text: string): string | null {
   return null;
 }
 
+/** A final text that is only KEEP or a full stop: a side turn's whole answer, with nothing to add a status line to. */
+const isBareReply = (text: string) => /^\W*(?:KEEP\W*)?$/i.test(text.trim());
+
 /** The checks a turn fails, as retro-log details (`thin last message · …`); empty when it passes. */
 export function answerCheck(turn: Turn): string[] {
   if (turn.steered) return [];
   const text = turn.finalText.trim();
   const quote = `"${text.replace(/\s+/g, ' ').slice(0, 120)}"`;
   const hits: string[] = [];
-  if (turn.toolCalls.length >= MIN_TOOL_CALLS && (text.length < MIN_ANSWER_CHARS || text.endsWith(':'))) {
+  // A bare KEEP (the card-review side turn's answer) and a turn whose last call is fresh_session (the handoff is the answer) are not thin.
+  const thinExempt = isBareReply(text) || /(?:^|__)fresh_session$/.test(turn.toolCalls[turn.toolCalls.length - 1] ?? '');
+  if (!thinExempt && turn.toolCalls.length >= MIN_TOOL_CALLS && (text.length < MIN_ANSWER_CHARS || text.endsWith(':'))) {
     hits.push(`thin last message · ${turn.toolCalls.length} tool calls · ${quote}`);
   }
   // A link to a card (#/p/2/t/475?e=399793) means the proposal already has one, maybe from an earlier turn.
@@ -249,6 +254,8 @@ export function statusLineCheck(turn: Turn): string[] {
   const text = turn.finalText.trimEnd();
   // No closing text at all is the thin-message check's to count, not a missing line's.
   if (turn.steered || !text) return [];
+  // The turn after hand_off_land or close_self ends on a short reply the server follows up itself, and a bare KEEP has no state to give.
+  if (isBareReply(text) || /(?:^|__)(?:hand_off_land|close_self)$/.test(turn.toolCalls[turn.toolCalls.length - 1] ?? '')) return [];
   const m = STATUS_TRAILER.exec(text);
   if (!m) return [`no status line · "…${text.replace(/\s+/g, ' ').slice(-80)}"`];
   try {

@@ -406,12 +406,28 @@ test('the minion checks run for minions only, and only count', () => {
   const input = { hook_event_name: 'Stop', session_id: 'm1', prompt_id: 'p1', transcript_path: path };
   const env = { COORDINATOR_ROLE: 'thread', COORDINATOR_SHARED_DIR: shared, CITADEL_MINION_TITLE: 'Fix the sidebar so it shows the phases…' };
   const out = {} as { block?: string };
-  assert.deepEqual(answerHook(input, env, { stateDir: mkdtempSync(join(tmpdir(), 'answer-state-')), out }), ['no status line · "…Handed off."', 'title still the opening words · "Fix the sidebar so it shows the phases…"', 'ship with no self-review']);
+  assert.deepEqual(answerHook(input, env, { stateDir: mkdtempSync(join(tmpdir(), 'answer-state-')), out }), ['title still the opening words · "Fix the sidebar so it shows the phases…"', 'ship with no self-review']);
   assert.equal(out.block, undefined, 'none sends the stop back');
   const logged = readdirSync(join(shared, 'retro-log'), { recursive: true })
     .filter((f) => String(f).endsWith('.md'))
     .map((f) => readFileSync(join(shared, 'retro-log', String(f)), 'utf8'))
     .join('');
-  assert.equal(logged.split('\n').filter((l) => l.includes(' · would refuse · ')).length, 3);
+  assert.equal(logged.split('\n').filter((l) => l.includes(' · would refuse · ')).length, 2);
   assert.deepEqual(answerHook(input, { ...env, COORDINATOR_ROLE: 'coordinator' }), [], 'a Taskmaster has no status line, title or ship of its own');
+});
+
+test('exempt shapes: KEEP, a bare full stop, a hand_off_land or close_self last call and a fresh_session handoff log nothing; real misses still hit', () => {
+  const t = (names: string[], final: string) => readTurn(jsonl(prompt('go'), calls(names), say(final)), 'p1');
+  for (const final of ['KEEP', 'keep.', '.']) {
+    const turn = t(FIVE, final);
+    assert.deepEqual([...answerCheck(turn), ...statusLineCheck(turn)], [], final);
+  }
+  for (const last of ['mcp__thread__hand_off_land', 'mcp__thread__close_self']) {
+    assert.deepEqual(statusLineCheck(t(['Bash', last], 'Handed off. Needs from you: nothing.')), [], last);
+  }
+  assert.deepEqual(answerCheck(t([...FIVE, 'mcp__coordinator__fresh_session'], 'Handed off to a fresh session.')), []);
+  // Real misses.
+  assert.equal(answerCheck(t(FIVE, 'Now the tests.')).length, 1);
+  assert.equal(statusLineCheck(t(['Bash', 'Edit'], 'Shipped it.')).length, 1);
+  assert.equal(statusLineCheck(t(['mcp__thread__hand_off_land', 'Bash'], 'Shipped it.')).length, 1, 'only the last call counts');
 });

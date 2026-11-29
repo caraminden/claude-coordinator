@@ -54,7 +54,7 @@ export function handOffResult(args: Record<string, unknown>, contraptions: strin
   const deploy = contraptions.length && args.deploy !== false && !args.into ? `, then deploys ${contraptions.join(', ')}; the shipped line says if it went live, so never call deploy_contraption or ask for a redeploy` : '';
   const end = args.stay_open === true ? 'leaves this minion open (stay_open)' : `dismisses this minion${deploys ? ' (or sets pending-deploy for a restart)' : ''}`;
   return (
-    `Handed off: the server runs tools/land.sh now, behind any landings in line${deploy}. End your turn now with a short reply and set no state (the server shows you as shipping until it ends): the server posts the shipped line and ${end} on a clean land; it never seals you. ` +
+    `Handed off: the server runs tools/land.sh now, behind any landings in line${deploy}. End your turn now with a short reply and set no state (no status line either; the server shows you as shipping until it ends): the server posts the shipped line and ${end} on a clean land; it never seals you. ` +
     'If it fails (a conflict, even once main moves while it waits; a red test; a refusal; a failed deploy), you are woken with the end of its output: fix it and hand it off again.'
   );
 }

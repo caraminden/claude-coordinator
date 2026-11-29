@@ -295,6 +295,46 @@ a.settings-page-link .settings-row-title { display: inline-flex; align-items: ce
 .look-table .parts-toggle[aria-expanded="true"]::before { transform: rotate(90deg); }
 .look-table .no-parts { padding-left: 1.1rem; }
 .look-prose { margin: 0; font-size: 0.88em; color: var(--muted); }
+/* The attention strip (attentionStrip, #2353): the calm card, then a box with its header, the you and stuck items with
+   their fix (amber bar: a person must answer; red: stuck), a fix's green done line, and moving rows with a live bar. */
+.attn-strip { display: grid; gap: 0.6rem; margin-bottom: 1rem; }
+.attn-strip:empty { display: none; }
+.attn-box { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); overflow: hidden; }
+.attn-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.5rem; padding: 0.5rem 0.75rem; background: color-mix(in srgb, var(--muted) 7%, var(--panel)); border-bottom: 1px solid var(--line); }
+.attn-also { margin-left: auto; font-size: 0.85em; color: var(--muted); }
+.attn-also a { color: var(--accent); }
+.attn-item, .attn-move, .attn-done { border-left: 3px solid var(--h); border-bottom: 1px solid color-mix(in srgb, var(--line) 70%, transparent); }
+.attn-box > :last-child { border-bottom: 0; }
+.attn-item { --h: var(--waiting); display: flex; align-items: center; gap: 0.75rem; padding: 0.6rem 0.75rem; }
+.attn-item[data-group="stuck"] { --h: var(--error); }
+.attn-main { flex: 1; display: grid; gap: 0.3rem; min-width: 0; }
+.attn-top { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem 0.5rem; min-width: 0; }
+.attn-what { min-width: 0; overflow-wrap: anywhere; }
+.attn-alt { font-size: 12px; color: var(--muted); }
+.attn-fix { flex: none; }
+.attn-fix:empty { display: none; }
+.attn-act { white-space: nowrap; }
+a.button.attn-act { padding: 0.45rem 0.9rem; font-size: inherit; background: var(--accent); color: var(--on-accent); font-weight: 600; }
+a.button.attn-act.secondary { background: transparent; color: var(--ink); border: 1px solid var(--control-line); font-weight: 400; }
+.attn-done { --h: var(--done); display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem 0.5rem; padding: 0.55rem 0.75rem; background: color-mix(in srgb, var(--done) 9%, var(--panel)); color: var(--done); }
+.attn-done-mark { font-weight: 700; }
+.attn-done-what { font-size: 0.85em; color: var(--muted); min-width: 0; overflow-wrap: anywhere; }
+.attn-move { --h: var(--running); display: grid; gap: 0.35rem; padding: 0.5rem 0.75rem; }
+.attn-move .attn-what { flex: 1; }
+.attn-time { margin-left: auto; font-size: 0.85em; font-weight: 650; color: var(--running); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.attn-bar { display: block; height: 0.3rem; border-radius: 99px; background: color-mix(in srgb, var(--running) 12%, var(--panel)); overflow: hidden; }
+.attn-bar > i { display: block; width: var(--pct, 2%); height: 100%; border-radius: inherit; background: var(--running); transition: width 600ms linear; }
+.attn-bar.loose > i { width: 30%; animation: attn-loose 2.4s ease-in-out infinite alternate; }
+@keyframes attn-loose { from { transform: translateX(-10%); } to { transform: translateX(245%); } }
+@media (prefers-reduced-motion: reduce) { .attn-bar.loose > i { animation: none; width: 100%; opacity: 0.35; } .attn-bar > i { transition: none; } }
+@media (max-width: 640px) {
+  .attn-item { flex-direction: column; align-items: stretch; gap: 0.5rem; }
+  .attn-fix { align-self: flex-start; }
+  .attn-also { margin-left: 0; flex-basis: 100%; }
+}
+/* A tab's count of its page's you and stuck items. */
+.tab-n { display: inline-grid; place-items: center; min-width: 1.15rem; height: 1.15rem; box-sizing: border-box; margin-left: 0.35rem; padding: 0 0.3rem; border-radius: 99px; background: var(--accent); color: var(--on-accent); font-size: 0.72em; font-weight: 700; font-variant-numeric: tabular-nums; vertical-align: 1px; }
+.tab-n[data-tone="stuck"] { background: var(--error); }
 
 /* Plain-words help (#1131): the "How Citadel works" page. */
 .help-page { max-width: 46rem; }

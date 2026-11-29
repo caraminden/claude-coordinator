@@ -84,7 +84,7 @@ async function facts({ app, session }: Pick<Ctx, 'app' | 'session'>, only: numbe
       return { scheme: j.scheme, since: j.since, ship: j.ship, heldBy: free ? [] : by.filter((m) => paused.has(m.id)).map((m) => m.id) };
     });
 
-  // A failed ship try of the last 12 hours that hasn't shipped, been tried again or closed (as public/releases.js releaseTrouble read it).
+  // A failed ship try of the last 12 hours that hasn't shipped, been tried again or closed (as public/releases.js's releaseTrouble read it before #2353).
   const failedTries = views.flatMap((s) =>
     s.targets.flatMap((tv) =>
       tv.recent.flatMap((r) => {

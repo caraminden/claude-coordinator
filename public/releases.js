@@ -389,22 +389,15 @@ function bringIntoView(want, frames = 120) {
   el.scrollIntoView({ block: want.hl != null ? 'nearest' : 'start' });
 }
 
-/**
- * What holds up a scheme's deploys, as its releases show it (#1423, the Releases button's dot): a change stuck past 30 min
- * (a refused ship, a deploy that didn't go live) and a failed ship try of the last 12 hours that hasn't shipped, been tried
- * again or closed. One line each; CI's own reds and a still ship line come from /api/ci.
- */
-/** @param {number} id @param {number} [now] */
-export function releaseTrouble(id, now = Date.now()) {
-  /** @type {string[]} */
-  const out = [];
-  for (const tv of schemes.get(id)?.targets ?? []) {
-    const n = tv.next;
-    if (n && [n, ...n.changes].some((p) => stuckFor(p, now))) out.push(`${tv.target.name} is stuck: ${n.waitingOn ?? stageName(n.stage)}`);
-    const open = tv.recent.filter((r) => ['fixing', 'idle'].includes(/** @type {string} */ (r.failure?.next.kind)) && now - (r.started ?? 0) < 12 * 3_600_000).length;
-    if (open) out.push(`${tv.target.name}: ${open} failed ship tr${open === 1 ? 'y' : 'ies'} in 12 h, not shipped yet`);
-  }
-  return out;
+/** Whether the viewer is a member of scheme `id`: a go they can give themselves (yoursToGive). @param {number} id */
+export const isMember = (id) => member.has(id);
+
+/** When the newest release of `scope` (a scheme's id, or 'all' for every member scheme) went live, or null: the calm card's "last ship live". @param {number | 'all'} scope */
+export function lastLive(scope) {
+  const ids = scope === 'all' ? allSchemes() : [scope];
+  const times = ids.flatMap((id) => (schemes.get(id)?.targets ?? []).map((tv) => tv.current?.live ?? 0));
+  const t = Math.max(0, ...times);
+  return t || null;
 }
 
 /** True once the first read is in, for a dot that would otherwise say "all clear" before it knows. */

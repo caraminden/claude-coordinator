@@ -4,14 +4,15 @@
 // what they run, the queue, and the CI desktop's load (collapsed); History: recent runs (#1019). It reads /api/ci
 // (src/ci-health.ts snapshot) and changes nothing. The CI chip beside Releases (and the top bar's) opens it, its dot the worst it shows.
 /** @import { WaitsOn } from './types/releases.js' */
-/** @import { CiPool, CiPoolJob, CiRead, CiScheme, CiProblem, CiRun, CiFallback, CiViewData, CiWho, CiWaitingJob, CiRunningJob, CiPendingRun, CiQueue, CiWorkflow, PcView, HostLoad, ReadFailed, TestHealth, CiNumbersView, AttentionRead } from './types/ci.js' */
+/** @import { StripPage } from './look.js' */
+/** @import { CiPool, CiPoolJob, CiRead, CiScheme, CiProblem, CiRun, CiFallback, CiViewData, CiWho, CiWaitingJob, CiRunningJob, CiPendingRun, CiQueue, CiWorkflow, PcView, HostLoad, ReadFailed, TestHealth, CiNumbersView, AttentionRead, AttentionItem } from './types/ci.js' */
 /** @import { ListedTicket } from './types/list.js' */
 /** @import { View, Scheme } from './types.js' */
 /** @import { StatusData } from './types/status.js' */
 /** @import { Child } from './base.js' */
 import { ago, api, h, icon, keepView, view, pacificClockBare, pacificStamp, poller } from './base.js';
 import { hostLoadBlock } from './ci-host.js';
-import { emptyCard, hueRow, meter, showFirst, statTiles, toneChip } from './look.js';
+import { attentionStrip, emptyCard, hueRow, meter, showFirst, statTiles, stripCount, toneChip } from './look.js';
 import { settingsRow } from './settings.js';
 import { measuredWords } from './machine-card.js';
 import { pcCard, pcWord, runsOnWord, trouble, troubleLine } from './ci-desktop.js';
@@ -30,7 +31,7 @@ import { progressTrack, waitBar } from './wait.js';
 import { loadingLine, tabs as uiTabs } from './ui/state.js';
 import { optimistic } from './ui/optimistic.js';
 import { canBack, canForward, goBack, goForward } from './navstack.js';
-import { allSchemes, closeReleases, opening, onReleasesRedraw, releasesPage, releaseTrouble, setReleasesPage } from './releases.js';
+import { allSchemes, closeReleases, isMember, lastLive, opening, onReleasesRedraw, releasesPage, setReleasesPage } from './releases.js';
 import { statusPane } from './status.js';
 
 /**
@@ -994,7 +995,7 @@ export function releasesShell() {
   /** @type {StatusData | null} */
   let statusData = null; // the Status tab's last read, for the list's dots on that tab
   const relEl = releasesPage(); // kept: Releases' own redraws fill it, and a drag in its land line survives the list's
-  const holdsEl = h('div', { class: 'rel-holds' });
+  const stripEl = h('div', { class: 'rel-strip' }); // the attention strip on top of Releases (#2353)
   const statusEl = statusPane((d) => {
     statusData = d;
     if (tab === 'status') drawList();
@@ -1160,12 +1161,36 @@ export function releasesShell() {
   };
 
   /** Releases' own holds above its cards: CI's reds and a still ship line, and changes stuck or failed, so its dot's why is on its tab. */
-  const holds = () => {
-    const s = typeof scope === 'number' ? ciRead?.schemes.find((x) => x.id === scope) : null;
-    const held = s ? s.problems.filter(holdsDeploys) : [];
-    const more = typeof scope === 'number' ? releaseTrouble(scope) : [];
-    if (!held.length && !more.length) return [];
-    return [held.length ? problemsBlock({ .../** @type {CiScheme} */ (s), problems: held }) : '', more.length ? block('Held up', 'held', 'rel-held', h('div', { class: 'hue-rows' }, ...more.map((t) => hueRow({ hue: 'held', lead: 'held' }, t)))) : ''];
+  /** The scope's items: what /api/attention read for the scheme picked, or for every scheme on All. */
+  const scoped = () => (attnRead?.items ?? []).filter((i) => scope === 'all' || i.scheme === scope);
+  /** Where a strip's "Also" link goes: that page for the scope, or on All for a CI tab or Machines, the first item's scheme. @param {StripPage} p @param {AttentionItem[]} items */
+  const alsoHref = (p, items) => {
+    const first = items.find((i) => (i.group === 'you' || i.group === 'stuck') && i.pages.includes(p))?.scheme;
+    const id = typeof scope === 'number' ? scope : first;
+    if (p === 'machines') return id != null ? `#/p/${id}/machines` : null;
+    if (p === 'ci') return id != null ? releasesHash(projectId, id, 'overview') : null;
+    return releasesHash(projectId, scope, p);
+  };
+  // Releases' strip: drawn with the page, and again as soon as a fix is pressed or a new read is in.
+  const drawStrip = () => {
+    if (tab !== 'releases') return;
+    if (!attnRead) return void stripEl.replaceChildren();
+    stripEl.replaceChildren(attentionStrip({ items: scoped(), page: 'releases', name: nameOf, member: isMember, also: alsoHref, lastLive: lastLive(scope), redraw: draw }));
+  };
+  // All has no one CI: its tabs are Releases' board and every app's Status. A scheme without CI keeps the CI tabs, each saying so.
+  const drawTabs = () => {
+    const items = scope === 'all' ? TABS.filter(([k]) => !CI_TABS.has(k) && k !== 'code' && k !== 'flow') : TABS;
+    if (!items.some(([k]) => k === tab)) tab = 'releases';
+    tabsEl.replaceChildren(uiTabs({ items: items.map(([k, label]) => [k, tabLabel(k, label)]), current: tab, className: 'ci-tabs', onSelect: (k) => go(scope, k) }).element);
+  };
+  /** A tab's name with its count of its page's you and stuck items in the scope. @param {string} k @param {string} label */
+  const tabLabel = (k, label) => {
+    const page = k === 'releases' ? 'releases' : k === 'overview' ? 'ci' : k === 'status' ? 'status' : null;
+    const items = scoped();
+    const n = page ? stripCount(items, page) : 0;
+    if (!n) return label;
+    const stuck = items.some((i) => i.group === 'stuck' && i.pages.includes(/** @type {StripPage} */ (page)));
+    return h('span', {}, label, h('span', { class: 'tab-n', 'data-tone': stuck ? 'stuck' : 'you', title: `${n} for you here` }, String(n)));
   };
 
   const draw = () => keepView(el, drawNow);
@@ -1179,13 +1204,10 @@ export function releasesShell() {
       body.replaceChildren(h('div', { class: 'ci-head' }, h('h3', {}, pc), h('span', { class: 'muted small' }, 'CI PC load')), x ? h('div', { class: 'ci-block ci-desktops' }, pcCard(x)) : '', hostLoadBlock(hostRead));
       return;
     }
-    // All has no one CI: its tabs are Releases' board and every app's Status. A scheme without CI keeps the CI tabs, each saying so.
-    const items = scope === 'all' ? TABS.filter(([k]) => !CI_TABS.has(k) && k !== 'code' && k !== 'flow') : TABS;
-    if (!items.some(([k]) => k === tab)) tab = 'releases';
-    tabsEl.replaceChildren(uiTabs({ items, current: tab, className: 'ci-tabs', onSelect: (k) => go(scope, k) }).element);
+    drawTabs();
     if (tab === 'releases') {
-      if (body.firstChild !== holdsEl) body.replaceChildren(holdsEl, relEl);
-      holdsEl.replaceChildren(...holds());
+      if (body.firstChild !== stripEl) body.replaceChildren(stripEl, relEl);
+      drawStrip();
       return;
     }
     if (tab === 'status') {
@@ -1243,7 +1265,13 @@ export function releasesShell() {
   shell = {
     el,
     projectId,
-    drawList,
+    // A new attention read moves the list's dots, the tabs' counts and Releases' strip.
+    drawList: () => {
+      drawList();
+      if (pc) return;
+      drawTabs();
+      drawStrip();
+    },
     go: (to) => {
       const moved = to.scope !== scope || to.tab !== tab;
       scope = to.scope;

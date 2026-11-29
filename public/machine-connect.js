@@ -73,11 +73,17 @@ export const waitsOnRestart = (p) => !!p?.done && p.steps.at(-1)?.key === 'resta
 export function lendSteps(p) {
   if (!p?.steps.length) return '';
   const mark = { ok: '✓', warn: '↻', fail: '✕', running: '…' };
-  return h(
+  const list = h(
     'ul',
     { class: 'machine-lend-steps', 'aria-label': 'What the paste did on that PC', 'aria-live': 'polite' },
     p.steps.map((s) => h('li', { 'data-state': s.state }, h('span', { class: 'machine-lend-mark', 'aria-hidden': 'true' }, mark[s.state]), h('span', {}, s.text))),
   );
+  if (!p.done) return list;
+  // Once it's done the list folds to its count, so what comes next (a pick, the roles) stays in view; a failed one stays open.
+  /** @param {LendStep['state']} s */
+  const n = (s) => p.steps.filter((x) => x.state === s).length;
+  const [tone, word] = n('fail') ? ['danger', `${n('fail')} failed`] : n('warn') ? ['warn', `${n('warn')} to finish after a restart`] : ['ok', 'All done'];
+  return h('details', { class: 'machine-lend-fold', open: !!n('fail') }, h('summary', {}, 'What the paste did on that PC ', toneChip(tone, word)), list);
 }
 
 /**
@@ -309,8 +315,8 @@ export function pickRoles(m, use, why) {
  * @param {{ redraw?: () => void }} [opts] the page's redraw, once roles are switched on
  */
 export function openConnectWizard({ redraw = () => {} } = {}) {
-  /** @type {{ state: string, got: MachineRow | null, use: 'both' | 'me' | 'us', setting: MachineRole[] | null, queue: MachineRole[], lend: LendProgress | null }} */
-  const st = { state: 'making', got: null, use: 'both', setting: null, queue: [], lend: null };
+  /** @type {{ state: string, got: MachineRow | null, use: 'both' | 'me' | 'us', setting: MachineRole[] | null, queue: MachineRole[], lend: LendProgress | null, sending: object | null }} */
+  const st = { state: 'making', got: null, use: 'both', setting: null, queue: [], lend: null, sending: null };
   /** A role the paste's run after the WSL restart sets up, not this Set up (F8). @param {MachineRole} r */
   const afterRestart = (r) => waitsOnRestart(st.lend) && AFTER_RESTART.includes(r.role);
   const panel = h('div', { class: 'machine-wizard-panel' });
@@ -334,8 +340,17 @@ export function openConnectWizard({ redraw = () => {} } = {}) {
     st.queue = st.queue.filter((q) => lastRun(m?.roles?.find((x) => x.role === q.role))?.done !== null && !afterRestart(q));
     // The lend paste's admin step installs what the roles' own would (F8): Set up waits for it, so they don't ask twice.
     if (st.lend && !st.lend.done) return;
-    if (!m || !st.queue.length || m.roles?.some((x) => lastRun(x)?.done === null)) return;
-    press(m, /** @type {MachineRole} */ (st.queue.shift()), 'setup', draw);
+    // Until Citadel has the last press, a refresh sent before it shows that role idle: wait, or the next is refused as "still running".
+    if (!m || !st.queue.length || st.sending || m.roles?.some((x) => lastRun(x)?.done === null)) return;
+    const mine = {};
+    const free = () => {
+      if (st.sending !== mine) return;
+      st.sending = null;
+      draw();
+    };
+    st.sending = mine;
+    press(m, /** @type {MachineRole} */ (st.queue.shift()), 'setup', draw).then(free, free);
+    setTimeout(free, 15_000); // a refused press waits on its toast's Retry: the queue doesn't
   };
   const purpose = () => {
     const m = /** @type {MachineRow} */ (now());

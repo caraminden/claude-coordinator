@@ -71,7 +71,7 @@ const current = (m) => /** @type {MachineRow[] | undefined} */ (openView().machi
 /** @param {MachineRow} m @param {string} role */
 const runOf = (m, role) => lastRun(current(m).roles?.find((r) => r.role === role));
 
-/** @param {MachineRow} m @param {MachineRole} r @param {'setup' | 'test'} kind @param {() => void} redraw */
+/** The run shows at once; the promise settles once Citadel has the request (or a Retry of it). @param {MachineRow} m @param {MachineRole} r @param {'setup' | 'test'} kind @param {() => void} redraw @returns {Promise<unknown>} */
 export function press(m, r, kind, redraw) {
   const role = current(m).roles?.find((x) => x.role === r.role);
   const was = role?.setup ?? null;
@@ -81,7 +81,7 @@ export function press(m, r, kind, redraw) {
     if (now) now.setup = setup;
     redraw();
   };
-  optimistic({
+  return optimistic({
     key: `role-setup:${m.id}`,
     apply: () => set({ ...(was ?? {}), run: { id: '', role: /** @type {SetupRun['role']} */ (r.role), kind, at: Date.now(), by: account?.name ?? '', done: null, ok: null, why: null, admin: null, worker_install: false, steps: [{ text: 'Starting…', state: 'running' }], report: null, shot: null } }),
     send: () => api(`api/machines/${m.id}/roles/${r.role}/setup`, { method: 'POST', body: { kind } }),

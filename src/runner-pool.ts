@@ -45,6 +45,8 @@ export const POOL = {
    * that took another job could still be running it, so its name and its cleanup are both done with.
    */
   namesMs: 24 * 3_600_000,
+  /** Where an open job's runner count starts when none was kept for it: no job gets near this many starts (at most one a minute). */
+  unkeptTries: 500,
   /** A job whose runner didn't start is tried again after this long. */
   startAgainMs: 60_000,
   /** A machine that refused this many starts in a row no longer counts as able for CI health (#2320). */
@@ -250,6 +252,9 @@ export interface PlaceIn {
   /** Each scheme's machine where its last job ran: its warm folder. */
   warm: ReadonlyMap<number, number>;
 }
+
+/** Why a job in a run GitHub still lists as pending waits (#2364). */
+const PENDING_WHY = "GitHub still has its run pending (its workflow's concurrency group holds it), so no runner can take it; it starts once GitHub starts the run";
 
 /**
  * Where each job in line starts now, and why each other one waits. A job goes to a machine that lends its scheme CI, runs
@@ -626,6 +631,9 @@ export class RunnerPool {
         if (r.machine !== null) this.warm.set(r.project_id, r.machine);
       }
       for (const [k, t] of Object.entries(this.d.store.poolTries?.() ?? {})) if (Number.isSafeInteger(t?.n) && Number.isFinite(t?.at)) this.tries.set(k, { n: t.n, at: t.at });
+      // A job started before its starts were kept (the first restart with #2364, or a lost setting): a runner from then may
+      // hold any name up to its count, so its next one starts past any count a run reaches.
+      if (this.d.store.poolTries) for (const r of this.d.store.poolOpen()) if (r.placed_at !== null && !this.tries.has(`${r.repo}#${r.job_id}`)) this.tries.set(`${r.repo}#${r.job_id}`, { n: POOL.unkeptTries, at: r.placed_at });
       for (const r of this.d.store.poolMeasured?.(POOL.measure.runs) ?? []) {
         const k = kindOf(r.repo, r.name);
         this.runs.set(k, [...(this.runs.get(k) ?? []), r.cores]);
@@ -636,6 +644,7 @@ export class RunnerPool {
     const look: PoolLook = { seen: [], ran: [], placed: [], ended: [], at: now };
     const first = this.d.first()?.toLowerCase() ?? null;
     const waiting: PoolJob[] = [];
+    const pending: PoolJob[] = [];
     const listed = new Set<string>();
     /** A pool scheme's job that won't start for a reason of its own (the reason shown instead of a place). */
     const held = new Map<string, string>();
@@ -699,10 +708,14 @@ export class RunnerPool {
       const pooled = !!this.d.start && (this.d.pooled?.(s.id) ?? false);
       const left = pooled ? (this.d.standing?.(j.repo, s.id) ?? []) : [];
       if (left.length) held.set(key, `its standing runners are still there (${left.join(', ')}); the pool starts its jobs once they're gone`);
-      // GitHub hands a pending run's job to no runner, so one started now would only sit idle (#2364).
-      else if (j.pending) held.set(key, "GitHub still has its run pending (its workflow's concurrency group holds it), so no runner can take it; it starts once GitHub starts the run");
-      queued.set(s.id, [...(queued.get(s.id) ?? []), needs]);
-      waiting.push({ repo: j.repo, id: j.id, run: j.run, name: j.name, scheme: s.id, ship, first: ship && j.repo === first, since: Number.isFinite(j.created) ? j.created : now, needs, standing: !pooled || held.has(key) });
+      const job: PoolJob = { repo: j.repo, id: j.id, run: j.run, name: j.name, scheme: s.id, ship, first: ship && j.repo === first, since: Number.isFinite(j.created) ? j.created : now, needs, standing: !pooled || held.has(key) };
+      // GitHub hands a pending run's job to no runner, so it stays out of the line's places, taking no room or screen
+      // from a job that can run; it is shown and logged with why (#2364).
+      if (j.pending) pending.push(job);
+      else {
+        queued.set(s.id, [...(queued.get(s.id) ?? []), needs]);
+        waiting.push(job);
+      }
     }
     // The pool's own runners: which job each holds now (a same-repo swap included, settle()), and which are done with.
     const took: Took[] = [...this.open.values()].flatMap((o) => (o.runner ? [{ repo: o.repo, id: o.id, runner: o.runner }] : []));
@@ -811,6 +824,11 @@ export class RunnerPool {
       waits.set(key, kind);
       if (this.waits.get(key) !== kind) this.d.log(`Runner pool: ${p.job.repo} "${p.job.name}" (job ${p.job.id}) waits: ${p.why}`);
     }
+    for (const j of pending) {
+      const key = `${j.repo}#${j.id}`;
+      waits.set(key, PENDING_WHY);
+      if (this.waits.get(key) !== PENDING_WHY) this.d.log(`Runner pool: ${j.repo} "${j.name}" (job ${j.id}) waits: ${PENDING_WHY}`);
+    }
     this.waits = waits;
     // P5: a pool job no machine could take (not one waiting for room there) moves on after FALLBACK.afterMs. Citadel's own
     // ships keep their own fallback (tools/land/ci.sh). A heavy job waits for a machine, as it did for the label handout
@@ -841,12 +859,15 @@ export class RunnerPool {
     const after = usedNow();
     const startingJobs = waiting.filter((j) => covered.has(`${j.repo}#${j.id}`));
     this.queued = queued;
+    const inLine = placed.filter((p) => !covered.has(`${p.job.repo}#${p.job.id}`));
     this.current = {
       at: now,
       watching: !this.d.start,
       line: [
         ...startingJobs.map((j) => lineJob(j, { place: 0, step: stepOf(j, now), machine: nameOf(covered.get(`${j.repo}#${j.id}`)!.machine), why: null, starting: true })),
-        ...placed.filter((p) => !covered.has(`${p.job.repo}#${p.job.id}`)).map((p, k) => lineJob(p.job, { place: k + 1, step: p.step, machine: nameOf(p.machine), why: p.why, starting: false })),
+        ...inLine.map((p, k) => lineJob(p.job, { place: k + 1, step: p.step, machine: nameOf(p.machine), why: p.why, starting: false })),
+        // Last in line: GitHub hasn't started their runs.
+        ...pending.map((j, k) => lineJob(j, { place: inLine.length + k + 1, step: stepOf(j, now), machine: null, why: PENDING_WHY, starting: false })),
       ],
       machines: machines.map((m) => ({
         id: m.id,

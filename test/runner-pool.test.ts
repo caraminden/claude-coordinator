@@ -394,12 +394,31 @@ test("a pending run's job is held with GitHub's reason, logged, and in the books
     w.store.rows.some((r) => r.job_id === 51),
     'it has a row in the books',
   );
+  assert.equal(v.line[0].place, 1, 'last in line, numbered');
   // GitHub starts the run: the job starts as any other.
   w.tick(POOL.pollMs);
   w.pool.pass(w.sight([plan()]));
   assert.deepEqual(
     w.starts.map((s) => s.job),
     [51],
+  );
+});
+
+test("a pending run's desktop job takes no room or screen from one that can run (#2364, Codex review)", () => {
+  const w = poolWorld({ pooled: new Set([PEEK]), limit: 8 });
+  const desk = (id: number, o: Partial<SeenJob> = {}) => w.j(w.peek, id, { labels: ['self-hosted', 'peek-auras-desktop'], ...o });
+  // The pending one is older, so it would be first in line.
+  const v = w.pool.pass(w.sight([desk(51, { pending: true, created: NOW - 600_000, labels: ['self-hosted', 'peek-auras-desktop', 'citadel-heavy-suite'] }), desk(52)]));
+  assert.deepEqual(
+    w.starts.map((s) => s.job),
+    [52],
+  );
+  assert.deepEqual(
+    v.line.map((x) => [x.id, x.starting]),
+    [
+      [52, true],
+      [51, false],
+    ],
   );
 });
 
@@ -1034,6 +1053,22 @@ test("a job's runner after a restart gets a name no runner from before the resta
   w = poolWorld({ pooled: new Set([PEEK]), limit: 16, store, at: w.now() + POOL.pollMs });
   w.pool.pass(w.sight([desk(41)]));
   assert.ok(![before, second].includes(w.names[0]), `a third name: ${w.names[0]}`);
+});
+
+test('a job started before its starts were kept gets a name past any count, on the first restart with #2364 (Codex review)', () => {
+  const store = books();
+  let w = poolWorld({ pooled: new Set([PEEK]), limit: 16, store });
+  const desk = (id: number) => w.j(w.peek, id, { labels: ['self-hosted', 'peek-auras-desktop'] });
+  w.pool.pass(w.sight([desk(41)]));
+  w.answers[0]({ ok: true, output: '' });
+  w.pool.onSlot({ runner: 'pool-m1-w1-j41', event: 'took' });
+  w.pool.onSlot({ runner: 'pool-m1-w1-j41', event: 'ended' });
+  // The books from a server before #2364: the job's row says it was placed, but no count was kept.
+  store.tries = {};
+  w = poolWorld({ pooled: new Set([PEEK]), limit: 16, store, at: w.now() + POOL.pollMs });
+  w.pool.pass(w.sight([desk(41)]));
+  assert.deepEqual(w.names, [`pool-m1-w1-j41r${POOL.unkeptTries}`]);
+  assert.match(w.names[0]!, POOL_NAME);
 });
 
 test("a job's kept names go once it has ended and its newest start is a day old, not before (#2364)", () => {

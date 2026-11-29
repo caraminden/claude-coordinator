@@ -75,6 +75,8 @@ export interface Sample {
   wakeable?: string[];
   /** When the PC came back from a restart with no clean shutdown, as ms. */
   restarts: number[];
+  /** Windows: whether its agent found MSVC there (#2390); absent from older agents, or when it couldn't tell. */
+  msvc?: boolean;
 }
 
 /** How many of one repo's runners a PC's agent for `os` has asleep: Citadel's plan stopped their services (Build 7 M6b). */
@@ -151,7 +153,18 @@ export function cleanSample(raw: unknown, now: number): Sample {
     runners: body.runners.map((r: Record<string, unknown>) => ({ name: text(r?.name, 100), repo: text(r?.repo, 200).toLowerCase(), dir: text(r?.dir, 300), cpu: num(r?.cpu, "a runner's cpu", 100), mem: num(r?.mem, "a runner's mem", 1e15) })),
     restarts,
     ...(body.wakeable === undefined ? {} : { wakeable: wakeable(body.wakeable) }),
+    ...(body.os === 'windows' && typeof body.msvc === 'boolean' ? { msvc: body.msvc } : {}),
   };
+}
+
+/** Each machine's newest MSVC word among stored samples, oldest first (#2390): what Citadel knew before a restart. */
+export function msvcWords(rows: readonly { machine_id: number; data: string }[]): Map<number, boolean> {
+  const words = new Map<number, boolean>();
+  for (const r of rows) {
+    const s = JSON.parse(r.data) as { msvc?: unknown };
+    if (typeof s.msvc === 'boolean') words.set(r.machine_id, s.msvc);
+  }
+  return words;
 }
 
 /** The PC's true CPU %: Hyper-V's own count where there is one, since a host's counters leave its guests out. */

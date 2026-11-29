@@ -214,6 +214,12 @@ test("a Rust scheme's Windows build never goes to a PC whose runner agent report
   assert.deepEqual(at([build(1)], [laptop(), cara({ free: 0 })]), [[1, null, 'room on cara-desktop: needs 4 threads, 0 free']], 'it waits for cara-desktop, not the free laptop');
   assert.deepEqual(at([build(1)], [laptop(), vm()]), [[1, null, 'it builds Rust, which links with MSVC (Visual Studio Build Tools), and no machine lending its scheme CI has it: caras-laptop, citadel-test-vm-2']], 'no machine with MSVC: it waits, saying what to install');
   assert.deepEqual(at([build(1)], [laptop({ msvc: null })]), [[1, 2, null]], 'an agent from before the probe is not refused');
+  assert.deepEqual(
+    at([build(1)], [laptop(), vm({ msvc: null })]),
+    [[1, null, 'it builds Rust, which links with MSVC (Visual Studio Build Tools), and no machine lending its scheme CI has it: caras-laptop, citadel-test-vm-2']],
+    'a test-box VM has no build tools (#2363): it takes one only once its agent reported MSVC there',
+  );
+  assert.deepEqual(at([build(1)], [laptop(), vm({ msvc: true })]), [[1, 13, null]]);
   const plain = job({ id: 2, scheme: PEEK, needs: needsOf(['self-hosted', 'peek-auras-ci'], 'Peek Auras') });
   assert.deepEqual(at([plain], [laptop(), cara()]), [[2, 2, null]], "a scheme that doesn't build Rust still goes where the room is");
   const desk = job({ id: 3, scheme: PEEK, needs: needsOf(['self-hosted', 'peek-auras-desktop'], 'Peek Auras', true) });

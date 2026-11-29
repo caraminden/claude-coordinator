@@ -165,7 +165,7 @@ import { git as preGit, PreShip, TICK_MS as PRE_TICK_MS, yieldingIn } from './sr
 import { Incidents, readCiRuns, readDeploys, readJournal, writeReport } from './src/incidents.ts';
 import { ghGet, ghHelpers, ghPost, ghTally } from './src/gh-api.ts';
 import { ciEvidence } from './src/flake-evidence.ts';
-import { CiLoad } from './src/ci-load.ts';
+import { CiLoad, msvcWords } from './src/ci-load.ts';
 import { callMandate } from './src/mandate-items.ts';
 import { adminAlert, adminClear, fallbacks } from './src/fallbacks.ts';
 import { TimerAlerts } from './src/timer-alerts.ts';
@@ -758,6 +758,9 @@ function liveOn(head: string | null, booted = false) {
   })().catch((err) => console.error('Checking waiters after a deploy failed:', err));
 }
 const machines = new MachineRelay(store, () => broadcast({ type: 'machines', machines: machines.list() }));
+// Each Windows runner agent's last MSVC word from its stored samples (#2390): the pool's first looks after a restart read the
+// stored load too, so without this a Rust build could go to a PC without MSVC before its next sample. Oldest first, the newest wins.
+for (const [id, msvc] of msvcWords(store.runnerLoadSince(Date.now() - 15 * 60_000))) machines.runnerMsvc.set(id, msvc);
 // Never in a preview or a test server (CITADEL_SERVER_TOOLS=0): a call would start the real Godot editor.
 const serverTools = config.serverTools && !PREVIEW ? new ServerToolSessions() : undefined;
 machines.tokenKey = machineTokenKey;

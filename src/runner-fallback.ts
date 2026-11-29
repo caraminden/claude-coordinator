@@ -56,8 +56,12 @@ export function routeOf(n: Needs, pub: boolean | null, minutes: Minutes | null):
   return { route: 'github', why: `its repo is private, so it spends Actions minutes on GitHub's Windows runners (${left} of ${minutes.included} included minutes left this month, Windows minutes counting double)` };
 }
 
-/** Whether a job can link on the machine: one that needs MSVC goes nowhere its runner agent reported none (#2390); an agent from before the probe (null) isn't refused. Here, not in runner-pool.ts, which imports this file. */
-export const links = (m: Pick<PoolMachine, 'msvc'>, n: Pick<Needs, 'msvc'>) => !n.msvc || m.msvc !== false;
+/**
+ * Whether a job can link on the machine (#2390): one that needs MSVC goes to no PC whose runner agent reported none (an agent
+ * from before the probe, null, isn't refused), and to a test-box VM only once it reported MSVC there, since one has no build
+ * tools (#2363). Here, not in runner-pool.ts, which imports this file.
+ */
+export const links = (m: Pick<PoolMachine, 'msvc' | 'session'>, n: Pick<Needs, 'msvc'>) => !n.msvc || (m.session ? m.msvc === true : m.msvc !== false);
 
 /** Why each machine couldn't take the job, one line each ("cara-desktop is offline"). */
 type Lender = Pick<PoolMachine, 'name' | 'os' | 'session' | 'schemes' | 'limit' | 'cap' | 'off' | 'msvc'>;

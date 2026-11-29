@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import type { Job } from '../src/ci-health.ts';
-import { CiLoad, KEEP_MS, TELL_AFTER_MS, cleanSample, loadJob, pcView, pools, verdict, type LoadJob, type Sample } from '../src/ci-load.ts';
+import { CiLoad, KEEP_MS, TELL_AFTER_MS, cleanSample, loadJob, msvcWords, pcView, pools, verdict, type LoadJob, type Sample } from '../src/ci-load.ts';
 import { Contraptions } from '../src/contraptions.ts';
 import { Store } from '../src/db.ts';
 
@@ -191,6 +191,23 @@ test("a PC's view: now with WSL's and the VM's shares, 24 hours in 5-minute step
   assert.deepEqual(view.series[0].slice(1), [null, null, 0, 0], 'no samples that long ago');
   // The WSL agent alone (no Windows agent yet) is still a view.
   assert.equal(pcView(PC, [wsl], [], projects, NOW).now!.cpu, 50);
+});
+
+test("a Windows sample keeps its agent's MSVC word, and the stored samples give each machine's newest after a restart (#2390)", () => {
+  const win = { ...sample(0), os: 'windows' };
+  assert.equal(cleanSample({ ...win, msvc: false }, NOW).msvc, false);
+  assert.equal(cleanSample({ ...win, msvc: 'yes' }, NOW).msvc, undefined, 'only a true or false');
+  assert.equal(cleanSample({ ...win, os: 'linux', msvc: true }, NOW).msvc, undefined, "a Linux agent's isn't kept");
+  const row = (machine_id: number, s: object) => ({ machine_id, data: JSON.stringify(s) });
+  const words = msvcWords([row(1, { msvc: true }), row(2, { msvc: false }), row(1, { msvc: false }), row(3, {}), row(2, {})]);
+  assert.deepEqual(
+    [...words],
+    [
+      [1, false],
+      [2, false],
+    ],
+    'oldest first: the newest word wins, and a sample with none keeps the last',
+  );
 });
 
 test("a sample is checked field by field and stamped with the server's clock", () => {

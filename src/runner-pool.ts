@@ -20,7 +20,7 @@ import { HEAVY_SIZES, heavyKind } from './heavy-place.ts';
 import { COST, rank } from './machine-balancer.ts';
 import type { PoolSight } from './ci-ships.ts';
 import type { PoolLook, PoolRow, PoolTries } from './db/runner-pool.ts';
-import { type FallbackLook, machineReasons, noMachine } from './runner-fallback.ts';
+import { type FallbackLook, links, machineReasons, noMachine } from './runner-fallback.ts';
 import { poolName, slotPrefix, MAX_SLOTS, type SlotReport } from './runner-slots.ts';
 
 /** The per-scheme switch, kept in src/ci-runner.ts (out of an import loop); its callers import it from here too. */
@@ -133,10 +133,15 @@ export interface Needs {
   /** A `<slug>-desktop` or `<slug>-perf` job runs inside a signed-in logon session (a test-box VM's). */
   session: boolean;
   size: number;
+  /**
+   * A plain Windows job of a scheme that builds Rust links with MSVC (Visual Studio Build Tools): it goes only where the
+   * runner agent didn't report it missing (#2390). Left out: it needn't.
+   */
+  msvc?: true;
 }
 
-/** A job's needs from its labels and its scheme's name (`self-hosted` and case ignored). */
-export function needsOf(labels: readonly string[], schemeName: string): Needs {
+/** A job's needs from its labels and its scheme's name (`self-hosted` and case ignored); `rust`: its scheme builds Rust (server.ts: a Cargo.toml at its repo's root). */
+export function needsOf(labels: readonly string[], schemeName: string, rust = false): Needs {
   const ls = labels.map((l) => l.toLowerCase()).filter((l) => l !== 'self-hosted');
   const kind = heavyKind(ls);
   const size = kind ? (POOL.sizes.heavy[kind.kind] ?? POOL.sizes.heavyUnknown) : POOL.sizes.ci;
@@ -148,7 +153,8 @@ export function needsOf(labels: readonly string[], schemeName: string): Needs {
   let os: Os | null = session ? 'windows' : null;
   for (const l of ls) if (!os && l !== kind?.label) os = osOfLabel(schemeName, l);
   os ??= ls.includes('windows') ? 'windows' : ls.includes('linux') ? 'linux' : null;
-  return { os, session, size };
+  // A desktop or perf job runs on a test-box VM, which builds nothing (#2363), so only plain jobs are held to it.
+  return { os, session, size, ...(rust && os === 'windows' && !session ? { msvc: true as const } : {}) };
 }
 
 /** A job waiting for a runner, as the line sees it. */
@@ -196,6 +202,8 @@ export interface PoolMachine {
   off: string | null;
   /** The schemes with a desktop job on its screen: one each at a time (#2362). Left out, none. */
   desktop?: readonly number[];
+  /** Its Windows runner agent found MSVC (Visual Studio Build Tools' C++ tools) there; null or left out: it didn't say (#2390). */
+  msvc?: boolean | null;
 }
 
 export interface Placed {
@@ -278,7 +286,9 @@ export function place(i: PlaceIn): Placed[] {
     const lent = i.machines.filter((m) => m.schemes.includes(job.scheme));
     if (!lent.length) return out(null, 'no machine lends CI to its scheme');
     if (!n.os) return out(null, 'its labels name no Windows or Linux runner (a `<scheme>-ci` or `<scheme>-ci-linux` label)');
-    const fits = lent.filter((m) => m.os.includes(n.os!) && (!n.session || m.session));
+    const runs = lent.filter((m) => m.os.includes(n.os!) && (!n.session || m.session));
+    const fits = runs.filter((m) => links(m, n));
+    if (runs.length && !fits.length) return out(null, `it builds Rust, which links with MSVC (Visual Studio Build Tools), and no machine lending its scheme CI has it: ${runs.map((m) => m.name).join(', ')}`);
     // A test-box VM takes only desktop and perf jobs while a PC of the job's OS lending its scheme CI could fit it: a VM has
     // no build tools (Peek's `bench` failed to link on one, 2026-11-29, no MSVC) and shares its host's CPU anyway (#2363).
     const pcs = n.session ? [] : fits.filter((m) => !m.session && m.limit >= Math.min(n.size, m.most ?? Infinity));
@@ -491,7 +501,8 @@ export function machineOfRunner(runner: string, pcs: readonly Pick<PoolPc, 'id' 
 
 export interface PoolDeps {
   /** The scheme that has the repo (id and name, for its labels); null: none, so its jobs aren't the pool's. */
-  scheme(repo: string): { id: number; name: string } | null;
+  /** `rust`: it builds Rust, so its plain Windows jobs need MSVC (#2390). */
+  scheme(repo: string): { id: number; name: string; rust?: boolean } | null;
   /** owner/name of the repo whose ships go first (Citadel's own), lowercase; null when unknown. */
   first(): string | null;
   machines(): PoolPc[];
@@ -632,11 +643,11 @@ export class RunnerPool {
   room(repo: string, label: string): { able: number; free: number } | null {
     const s = this.d.scheme(repo.toLowerCase());
     if (!s || !this.d.pooled?.(s.id) || this.d.standing?.(repo.toLowerCase(), s.id).length) return null;
-    const n = needsOf([label], s.name);
+    const n = needsOf([label], s.name, s.rust);
     // As able(): lending it CI, not off or refusing starts (#2320); a plain job counts a test-box VM only when no PC of its OS lends it CI (#2363).
     const lent = this.d.machines().filter((m) => m.schemes.includes(s.id));
-    const pcFor = !n.session && lent.some((m) => !m.session && n.os !== null && m.os.includes(n.os) && m.limit >= n.size);
-    const able = lent.filter((m) => !m.off && (this.refused.get(m.id)?.n ?? 0) < POOL.refusedAfter).filter((m) => n.os !== null && m.os.includes(n.os) && (n.session ? m.session : !m.session || !pcFor));
+    const pcFor = !n.session && lent.some((m) => !m.session && n.os !== null && m.os.includes(n.os) && links(m, n) && m.limit >= n.size);
+    const able = lent.filter((m) => !m.off && (this.refused.get(m.id)?.n ?? 0) < POOL.refusedAfter).filter((m) => n.os !== null && m.os.includes(n.os) && links(m, n) && (n.session ? m.session : !m.session || !pcFor));
     return { able: able.length, free: able.filter((m) => !this.busyOn(m.id)).length };
   }
 
@@ -648,8 +659,8 @@ export class RunnerPool {
     const lent = this.d.machines().filter((m) => m.schemes.includes(scheme));
     const can = lent.filter((m) => !m.off && (this.refused.get(m.id)?.n ?? 0) < POOL.refusedAfter);
     // As place(): a plain job counts a test-box VM only when no PC of its OS lends the scheme CI (#2363).
-    const pcFor = (n: Needs) => !n.session && lent.some((m) => !m.session && m.os.includes(n.os!) && m.limit >= n.size);
-    const fits = (n: Needs) => n.os !== null && can.some((m) => m.os.includes(n.os!) && (n.session ? m.session : !m.session || !pcFor(n)));
+    const pcFor = (n: Needs) => !n.session && lent.some((m) => !m.session && m.os.includes(n.os!) && links(m, n) && m.limit >= n.size);
+    const fits = (n: Needs) => n.os !== null && can.some((m) => m.os.includes(n.os!) && links(m, n) && (n.session ? m.session : !m.session || !pcFor(n)));
     return (this.queued.get(scheme) ?? []).every(fits) ? can.map((m) => m.name) : [];
   }
 
@@ -773,7 +784,7 @@ export class RunnerPool {
       const s = schemes.get(j.repo);
       if (!s || j.status === 'completed') continue;
       const key = `${j.repo}#${j.id}`;
-      const needs = needsOf(j.labels, s.name);
+      const needs = needsOf(j.labels, s.name, s.rust);
       const most = Math.max(0, ...pcs.filter((m) => m.schemes.includes(s.id)).map((m) => m.cap ?? m.limit));
       needs.size = learnedSize(needs.size, this.runs.get(kindOf(j.repo, j.name)) ?? [], needs.os, most);
       const ship = j.ship;

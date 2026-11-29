@@ -56,8 +56,11 @@ export function routeOf(n: Needs, pub: boolean | null, minutes: Minutes | null):
   return { route: 'github', why: `its repo is private, so it spends Actions minutes on GitHub's Windows runners (${left} of ${minutes.included} included minutes left this month, Windows minutes counting double)` };
 }
 
+/** Whether a job can link on the machine: one that needs MSVC goes nowhere its runner agent reported none (#2390); an agent from before the probe (null) isn't refused. Here, not in runner-pool.ts, which imports this file. */
+export const links = (m: Pick<PoolMachine, 'msvc'>, n: Pick<Needs, 'msvc'>) => !n.msvc || m.msvc !== false;
+
 /** Why each machine couldn't take the job, one line each ("cara-desktop is offline"). */
-type Lender = Pick<PoolMachine, 'name' | 'os' | 'session' | 'schemes' | 'limit' | 'cap' | 'off'>;
+type Lender = Pick<PoolMachine, 'name' | 'os' | 'session' | 'schemes' | 'limit' | 'cap' | 'off' | 'msvc'>;
 
 /**
  * No machine could take the job at all, as against waiting for room on one that could (Cara: "if a machine doesnt have
@@ -66,7 +69,7 @@ type Lender = Pick<PoolMachine, 'name' | 'os' | 'session' | 'schemes' | 'limit' 
  */
 export function noMachine(job: Pick<PoolJob, 'scheme' | 'needs'>, machines: readonly Lender[]): boolean {
   const n = job.needs;
-  return !machines.some((m) => m.schemes.includes(job.scheme) && n.os !== null && m.os.includes(n.os) && (!n.session || m.session) && !m.off && (m.cap ?? m.limit) >= n.size);
+  return !machines.some((m) => m.schemes.includes(job.scheme) && n.os !== null && m.os.includes(n.os) && (!n.session || m.session) && links(m, n) && !m.off && (m.cap ?? m.limit) >= n.size);
 }
 
 export function machineReasons(job: Pick<PoolJob, 'scheme' | 'needs'>, machines: readonly Lender[]): string[] {
@@ -76,6 +79,7 @@ export function machineReasons(job: Pick<PoolJob, 'scheme' | 'needs'>, machines:
   return lent.map((m) => {
     if (n.os && !m.os.includes(n.os)) return `${m.name} doesn't run ${OS_WORD[n.os]}`;
     if (n.session && !m.session) return `${m.name} has nobody signed in`;
+    if (!links(m, n)) return `${m.name} has no MSVC (Visual Studio Build Tools) to link its Rust build`;
     if (m.off) return `${m.name} ${m.off}`;
     if ((m.cap ?? m.limit) < n.size) return `${m.name} lets CI use ${m.cap ?? m.limit} threads at most, and it needs ${n.size}`;
     return `${m.name} could take it`;

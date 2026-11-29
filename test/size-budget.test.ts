@@ -120,7 +120,8 @@ export const SHIP_LIMITS = {
   // +23,000 for #2243's gap train, tools/land/quick.sh and its hooks (Cara, 2026-11-27, on its ship card: "Ship it, raise the limit")
   // +10,000 for #2244's full run behind a quick train, tools/land/behind.sh and its hooks (Cara, 2026-11-27, on its ship card: "Ship It")
   // +1,000 for #2350's starve check on runners that took a job but ran no step (Cara, 2026-11-28, on its ship card: "Ship it, raise the limit")
-  total: 262_000,
+  // +1,000 for #2305's runner pool counts in the ship script's checks (Cara, 2026-11-29, on its ship card: "Ship it, raise the limit")
+  total: 263_000,
   longLines: 176,
 };
 

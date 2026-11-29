@@ -109,6 +109,11 @@ export function lendsCi(store: Store, machine: Machine, project: Project): boole
   return (store.machineRoles(machine.id).find((r) => r.role === 'ci')?.on ?? false) && lendsRole(store, machine, 'ci', project);
 }
 
+/** lendsCi by its box alone, its Set up aside: a failed self-test (a GitHub lookup that timed out, say) doesn't take a scheme's standing runners off (ci-auto remove). */
+export function ticksCi(store: Store, machine: Machine, project: Project): boolean {
+  return store.roleTicked(machine.id, 'ci', project.id) && ownerAsked(store, machine.owner_id, [machine.owner_id ?? -1], project.id);
+}
+
 /**
  * Whether this machine hosts CI (its role on, or a runner agent connected) and its owner is in the scheme: enough to report
  * a slot's end there, so a PC that just stopped lending to the scheme still gets its last runner cleaned up (#2269).

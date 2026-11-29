@@ -1234,7 +1234,7 @@ export class MachineRelay {
       this.unwatch(w, 'closed');
       return true;
     }
-    if (!this.store.roleGrants(w.machine, 'tools', t.project_id)) {
+    if (!this.store.roleTicked(w.machine, 'tools', t.project_id)) {
       this.unwatch(w, 'unlent');
       this.tell(w, `Citadel stopped following your job ${w.job} on ${this.machineName(w.machine)} (${w.what}): that computer is no longer lent to this scheme${w.started ? '' : ', so the job left the line'}.`);
       return true;
@@ -1448,7 +1448,7 @@ export class MachineRelay {
     if (s.server === 'ws' && call?.method === 'tools/call' && call.params?.name === 'run_task' && call.params?.arguments?.task === GPU_TASK) {
       const machine = this.store.getMachine(s.machineId);
       if (machine && (storedLend(this.store, machine)?.gpu_off || (s.projectId !== null && !this.store.roleGrants(machine.id, 'gpu', s.projectId)))) {
-        const text = `GPU jobs are switched off for ${machine.name}, or not lent to this scheme, on Citadel's Machines page. Nothing was run. Don't retry: use the run task (software drawing), or ask a person to switch GPU jobs back on.`;
+        const text = `GPU jobs are switched off for ${machine.name}, not lent to this scheme, or failed their Set up, on Citadel's Machines page. Nothing was run. Don't retry: use the run task (software drawing), or ask a person to switch GPU jobs back on.`;
         s.res.write(`data: ${JSON.stringify({ message: { jsonrpc: '2.0', id: call.id, result: { content: [{ type: 'text', text }], isError: true } } })}\n\n`);
         return true;
       }

@@ -546,6 +546,31 @@ test('the owner removes an always-allowed kind: the next one asks again; nobody 
   await wakes(() => call('Josh', `/api/jobs/${asks.id}/go`, { choice: 'no' }));
 });
 
+test("a GPU job waits while its machine's GPU role has failed its Set up, and starts once it is green (Cara, 2026-11-29)", () => {
+  const dir = join(root, 'failed-setup');
+  mkdirSync(dir);
+  const store = new Store(join(dir, 'coordinator.db'));
+  const owner = store.createUser({ name: 'Owner', login: 'owner' });
+  const p = store.createProject('U', null, owner.id);
+  const id0 = store.createMachine('gpu-box', 'x', 'Owner', owner.id).id;
+  store.updateMachine(id0, { jobs: JSON.stringify({ folders: [], max_limit_h: 12, max_disk_gb: null, gpu: true }) });
+  store.setMachineRole(id0, 'gpu', { on: true, projects: [p.id], setup: { run: { ok: false, steps: [{ text: 'No NVIDIA GPU answered', state: 'fail' }] } } });
+  const sent: { type: string }[] = [];
+  const jobs = new MachineJobs({ store, send: (_m, msg) => (sent.push(msg), true), online: () => true, broadcast() {}, postCard: () => null, settleCard() {}, wake() {}, note() {}, resultsDir: (j) => join(dir, 'jobs', String(j.id)) });
+  const kind: JobKind = { name: 'k', image: `docker.io/x/y@sha256:${'a'.repeat(64)}`, command: ['run'], reads: [], gpu: true, network: false, resumable: true, max_limit_s: 3600 };
+  const j = jobs.queue({ machine: store.getMachine(id0)!, projectId: p.id, ticketId: null, contraptionId: null, askedBy: 'test', kind, inputs: [], limitS: 600, when: 'now', reason: 'a test' });
+  jobs.decide(j.id, 'now', { uid: owner.id, name: 'Owner', admin: false });
+  assert.deepEqual(
+    sent.filter((m) => m.type === 'job.start'),
+    [],
+    'nothing starts on a failed Set up',
+  );
+  store.setMachineRole(id0, 'gpu', { setup: { run: { ok: true, steps: [] } } });
+  jobs.pump(id0);
+  assert.equal(sent.filter((m) => m.type === 'job.start').length, 1);
+  store.db.close();
+});
+
 test('on the clock: hours pause and resume a job, a late "running" keeps the pause, the limit stops it, old results are swept', async () => {
   const dir = join(root, 'clock');
   mkdirSync(dir);

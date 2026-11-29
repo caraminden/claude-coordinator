@@ -245,6 +245,16 @@ test("unticking a scheme on a PC's row takes its runners off there, a CI runner 
   assert.equal(w.started.length, 2, 'once each, not each pass');
 });
 
+test('a failed CI self-test takes no standing runner off: it only stops new work (Cara, 2026-11-29)', async () => {
+  const w = world();
+  const run = { ok: false, steps: [{ text: 'Delve: GitHub timed out', state: 'fail', scheme: w.delve.id }] };
+  const desk = w.pc('cara-desktop', w.cara.id, [w.delve.id], { runner_agent: true, run });
+  w.up(desk);
+  w.samples.set(`${desk.id}:linux`, new Set(['caraminden/delve']));
+  await w.auto.pass();
+  assert.deepEqual(w.started, []);
+});
+
 test('a scheme on the runner pool gets no standing runners and has those it had taken off; switched back, it gets them again (Build 11 P3)', async () => {
   const w = world();
   const desk = w.pc('cara-desktop', w.cara.id, [w.delve.id], { runner_agent: true });

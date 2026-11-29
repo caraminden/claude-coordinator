@@ -389,6 +389,7 @@ test('a role whose Set up failed gets no work with its box ticked; a CI line abo
   assert.equal(lendsCi(s, m(), peek), true, 'never set up: it may');
   s.setMachineRole(box.id, 'gpu', { setup: run(false, [{ text: 'No NVIDIA GPU answered (nvidia-smi)', state: 'fail' }]) });
   assert.equal(s.roleGrants(box.id, 'gpu', peek.id), false);
+  assert.equal(s.roleTicked(box.id, 'gpu', peek.id), true, 'its box still: what ends work already there reads that');
   s.setMachineRole(box.id, 'gpu', { setup: run(false, [], { interrupted: true }) });
   assert.equal(s.roleGrants(box.id, 'gpu', peek.id), true, 'a restart cut it short: not a failure');
   s.setMachineRole(box.id, 'gpu', { setup: run(true) });

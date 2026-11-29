@@ -11,7 +11,7 @@
 // (#2220). `ci_runners` stays for odd cases.
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { lendsCi, type RunnerAsk, RunnerBusy, runnerLabel } from './ci-runner.ts';
+import { lendsCi, type RunnerAsk, RunnerBusy, runnerLabel, ticksCi } from './ci-runner.ts';
 import type { Machine, Project, Store } from './db.ts';
 import type { CardQuestion } from './ci-armed.ts';
 import { rank } from './machine-balancer.ts';
@@ -176,7 +176,7 @@ export class CiAuto {
         if (!ci?.on || !ci.setup?.runner_agent) continue;
         for (const repo of (this.d.standingOn ?? this.d.reposOn)(m.id, os)) {
           const project = projects.find((p) => repoSlug(p.repo_url)?.toLowerCase() === repo);
-          if (!project || (lendsCi(this.d.store, m, project) && !this.d.pooled?.(project))) continue;
+          if (!project || (ticksCi(this.d.store, m, project) && !this.d.pooled?.(project))) continue;
           if (this.d.pooled?.(project) && this.d.parked?.(project)) continue;
           const key = `remove:${project.id}:${os}:${m.id}`;
           if ((this.next.get(key) ?? 0) > this.now()) continue;

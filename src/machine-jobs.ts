@@ -13,6 +13,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Machine, MachineJob, Store, User } from './db.ts';
 import { HttpError } from './http.ts';
 import { ZONE } from './pacific.ts';
+import { setupFailed } from './machine-roles.ts';
 import { every, type Job } from './every.ts';
 import type { CardQuestion } from './ci-armed.ts';
 
@@ -705,12 +706,15 @@ export class MachineJobs {
       }
       return;
     }
-    const next = s.paused
-      ? undefined
-      : this.store
-          .machineJobs({ machine: machineId, states: ['queued'] }, 1000)
-          .reverse()
-          .find((j) => j.go !== null && j.go !== 'builds' && (j.go === 'now' || open));
+    // Its GPU role failed its Set up since a job was queued: they wait for a green one (machine-roles.ts setupFailed; a GPU's isn't per scheme).
+    const gpu = this.store.machineRoles(machineId).find((r) => r.role === 'gpu');
+    const next =
+      s.paused || (gpu && setupFailed(gpu, 0, () => new Map()))
+        ? undefined
+        : this.store
+            .machineJobs({ machine: machineId, states: ['queued'] }, 1000)
+            .reverse()
+            .find((j) => j.go !== null && j.go !== 'builds' && (j.go === 'now' || open));
     const key = next && `gpu:${next.id}`;
     this.d.freed?.(machineId, key ?? null);
     if (!next) return;

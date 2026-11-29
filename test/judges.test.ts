@@ -63,7 +63,6 @@ const NOT_JUDGES: Record<string, { why: string; calls: number }> = {
   'src/turn-launch.ts': { why: 'signal 0: is a pid alive', calls: 1 },
   'src/fault-points.ts': { why: 'test-only fault injection kills its own process', calls: 1 },
   'tools/dev-copy.ts': { why: 'stops the dev copy it started', calls: 3 },
-  'tools/ui-shot.ts': { why: 'stops the dev copy it started', calls: 1 },
   'tools/ci-hedge.ts': { why: 'a CI step stops the test run it started once the other copy of its shard passed first (#2359), on a fixed rule read from GitHub, and asks whether those processes are gone; judges nothing', calls: 2 },
   'tools/review-escapes/run.ts': { why: 'stops processes a verifier case left running in its own folder (#1740)', calls: 1 },
   'kit/skills/run-on-windows/scripts/wco/rig.ts': { why: 'stops and pings the rig processes it started', calls: 3 },

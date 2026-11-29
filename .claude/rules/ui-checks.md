@@ -15,7 +15,12 @@ or preview (scheme instructions, "UI checks"): shoot and drive its pages with
 `node tools/ui-shot.ts <#route>...` (its header: widths, dark, steps, display-mode), under a second a shot
 on the dev copy it starts and keeps, then `citadel-dev-copy stop`. It is also the page driver: a check like
 "click this, did that appear" is one command, `--step 'fill .composer textarea | hi' --step 'click .send-group > button'
---step 'wait .msg.user | hi'`, and its `open()` gives a script a signed-in page. A scratch server takes its port from
+--step 'wait .msg.user | hi'`, and its `open()` gives a script a signed-in page.
+Three things to use rather than work around: `--stub '/api/x={"a":1}'` answers a fetch from before the page's first script
+(`--before` runs after the first read, too late for that); the step `open-drawer` pulls the minions list out at 390 px (a
+phone's shot is the chat otherwise; `open-drawer left` is the overview, and at desktop widths it does nothing); and `eval`
+exits 1 on `undefined` (a missing selector's `?.`), so return `null` when that is the answer. An IIFE works in `eval`.
+`ui-measure` re-reads a dev copy's `public/` itself, as ui-shot does. A scratch server takes its port from
 `freePort()` (`src/ports.ts`), and a page that isn't Citadel's gets `test/browser.ts` (headless Chromium over a pipe,
 no port, no dependency).
 

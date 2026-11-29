@@ -2,7 +2,7 @@
 // text and eval against a small static page, run as the one command a minion would type; a wrong selector names
 // its step and shoots the page; and open() for a script. Skipped without headless Chromium.
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join, resolve } from 'node:path';
 import { after, before, test } from 'node:test';
@@ -17,7 +17,10 @@ const tool = resolve(import.meta.dirname, '..', 'tools', 'ui-shot.ts');
 const PAGE = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <button id="send">Send</button> <span id="tip">-</span>
 <input id="name" value="old"> <div id="log"></div>
+<button class="citadel-drawer-handle right" id="h">Minions</button>
 <script>
+  window.firstRead = fetch('/api/x').then((r) => r.text());
+  document.getElementById('h').onclick = () => document.body.insertAdjacentHTML('beforeend', '<div class="citadel-drawer" style="position:fixed;inset:0;background:#369">drawer</div>');
   const $ = (id) => document.getElementById(id);
   $('send').onclick = () => setTimeout(() => $('log').insertAdjacentHTML('beforeend', '<p class="msg">' + $('name').value + '</p>'), 300);
   $('tip').onmouseenter = () => ($('tip').textContent = 'hovered');
@@ -106,4 +109,32 @@ test('open() hands a script a ready page with do(), evaluate() and shot()', { sk
   } finally {
     await page.close();
   }
+});
+
+test("--stub answers the page's first read, with or without a leading slash", { skip }, async () => {
+  for (const path of ['/api/x', 'api/x']) {
+    const r = await uiShot('--widths', '390', '--stub', `${path}={"n":1}`, '--step', 'eval await window.firstRead');
+    assert.equal(r.code, 0, r.text);
+    assert.match(r.text, /eval: "\{\\"n\\":1\}"/);
+  }
+  const plain = await uiShot('--widths', '390', '--step', 'eval await window.firstRead');
+  assert.match(plain.text, /eval: "<!doctype/); // no stub: the real answer
+});
+
+test('open-drawer shoots a different page than the chat, and does nothing at desktop width', { skip }, async () => {
+  const r = await uiShot('--widths', '390,1440', '--step', 'shot chat', '--step', 'open-drawer', '--step', 'shot drawer');
+  assert.equal(r.code, 0, r.text);
+  assert.match(r.text, /at 1440: open-drawer: not a phone width/);
+  assert.notDeepEqual(readFileSync(join(out, 'front-390-drawer.png')), readFileSync(join(out, 'front-390-chat.png')));
+});
+
+test('eval fails loudly on undefined, and runs an IIFE', { skip }, async () => {
+  const bad = await uiShot('--widths', '390', '--step', 'eval document.querySelector("#nope")?.innerText');
+  assert.equal(bad.code, 1, bad.text);
+  assert.match(bad.text, /eval returned undefined/);
+  const iife = await uiShot('--widths', '390', '--step', 'eval (() => { const n = 2; return n * 2; })()');
+  assert.equal(iife.code, 0, iife.text);
+  assert.match(iife.text, /eval: 4/);
+  const nul = await uiShot('--widths', '390', '--step', 'eval document.querySelector("#nope")');
+  assert.equal(nul.code, 0, nul.text);
 });

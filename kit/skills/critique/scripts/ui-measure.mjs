@@ -16,7 +16,7 @@
 // No installs: it drives Playwright's chrome-headless-shell (or --chrome) over the DevTools protocol on a
 // pipe, so it opens no port. Usage: node ui-measure.mjs --help
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -142,6 +142,33 @@ export function launch(bin, wrap = []) {
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Make a dev copy re-read public/ (it keeps what it read at boot) and wait until it says it has; the front end's version.
+ * `copy` is its pid and log, as `citadel-dev-copy` keeps them in $TMPDIR/dev-copy/state.json.
+ */
+export async function reloadPublic({ pid, log }) {
+  const from = statSync(log).size;
+  process.kill(pid, 'SIGHUP');
+  for (const end = Date.now() + 10_000; Date.now() < end; await sleep(50)) {
+    const tail = readFileSync(log).subarray(from).toString();
+    const done = /Reloaded public\/ on SIGHUP: front end \S+ → (\S+)/.exec(tail);
+    if (done) return done[1];
+    if (/Reloading public\/ on SIGHUP failed/.test(tail)) throw new Error(`the dev copy could not re-read public/:\n${tail.slice(-1500)}`);
+  }
+  throw new Error(`the dev copy did not re-read public/ within 10 s; see its log, ${log}`);
+}
+
+/** This turn's running dev copy, when `url` is on it ({ pid, log }), else null: measuring another server reloads nothing. */
+export function devCopyFor(url) {
+  try {
+    const home = join(process.env.TMPDIR || tmpdir(), 'dev-copy');
+    const s = JSON.parse(readFileSync(join(home, 'state.json'), 'utf8'));
+    return s.pid && new URL(s.url).origin === new URL(url).origin ? { pid: s.pid, log: join(home, 'server.log') } : null;
+  } catch {
+    return null;
+  }
+}
 
 export async function openPage(send, url, width, o) {
   const phone = width <= 800;
@@ -682,6 +709,9 @@ export async function measure(o) {
   // A wrong path stops here as a setup error (exit 2), not as an unhandled spawn error that reads like findings (exit 1).
   if (!existsSync(bin)) throw new Error(`no browser at ${bin}: fix --chrome or CHROME`);
   if (o.shots) mkdirSync(o.shots, { recursive: true });
+  // A dev copy keeps the public/ it read at boot: a measure of it re-reads first, as ui-shot does.
+  const copy = o.urls.length ? devCopyFor(o.urls[0]) : null;
+  if (copy) console.error(`ui-measure: dev copy re-read public/ (front end ${await reloadPublic(copy)})`);
   const browser = launch(bin);
   const pages = [];
   try {

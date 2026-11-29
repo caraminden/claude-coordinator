@@ -4,7 +4,10 @@
 //   node tools/ui-shot.ts [<route>...] [--widths 1440,390] [--themes light,dark]
 //                         (no --widths or --themes: the turn's scheme's, from $COORDINATOR_SHOT_WIDTHS and $COORDINATOR_SHOT_THEMES, else 1440,390 and light) [--steps <file>] [--step <line>]
 //                         [--media <name=value>] [--titlebar <l,r,h>] [--safe-area <top,bottom>] [--before <js>]
-//                         [--wait <selector>] [--timeout <s>] [--anon] [--url <url> --cookie <name=value>] [--out <dir>]
+//                         [--stub <path=json>] [--wait <selector>] [--timeout <s>] [--anon] [--url <url> --cookie <name=value>] [--out <dir>]
+//
+// --stub '<path>=<json>' (repeatable) answers that fetch path ('/api/x' or 'api/x', with or without its query) with the
+// JSON, from before the page's first script runs; --before runs only after the page's first read, so it is too late for that.
 //
 // A route is the hash after the URL ('#/p/2/t/639', '#/p/2/settings'); none, or '/', is the front door. Each
 // route is shot at each width and theme, as <out>/<route>-<width>[-dark].png (out: $TMPDIR/ui-shot).
@@ -29,8 +32,10 @@
 //   wait <selector>             until it exists (20 s, or --timeout's; click, fill and the rest wait so too)
 //   wait <selector> | <text>    until its text holds <text>
 //   text <selector>             print its text
+//   open-drawer [left|right]    phones: pull the minions list (right; left is the overview) out; nothing at desktop widths
 //   sleep <ms>
-//   eval <js>                   run it in the page (async; may await) and print what it returns as JSON
+//   eval <js>                   run it in the page (an expression, an IIFE or statements with return; async) and print what it
+//                               returns as JSON. It FAILS when that is undefined (a missing selector's ?.text): return null on purpose
 //   shot <name>                 save <route>-<width>[-dark]-<name>.png
 //
 //   node tools/ui-shot.ts '#/p/2/t/12' --step 'fill .composer textarea | hello' --step 'key Enter' \
@@ -49,11 +54,11 @@
 //                                                  with display-mode=window-controls-overlay; a Mac is 80,0,28)
 //   --safe-area 47,34                              env(safe-area-inset-top/bottom), as a notched phone
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { findChrome, launch, openPage, shot } from '../kit/skills/critique/scripts/ui-measure.mjs';
+import { findChrome, launch, openPage, reloadPublic, shot } from '../kit/skills/critique/scripts/ui-measure.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 
@@ -61,7 +66,8 @@ const root = resolve(import.meta.dirname, '..');
 type Page = Awaited<ReturnType<typeof openPage>>;
 type Browser = ReturnType<typeof launch>;
 const TIMEOUT_MS = 20_000;
-const VERBS = ['click', 'hover', 'type', 'fill', 'key', 'wait', 'text', 'sleep', 'eval', 'shot'];
+const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
+const VERBS = ['open-drawer', 'click', 'hover', 'type', 'fill', 'key', 'wait', 'text', 'sleep', 'eval', 'shot'];
 
 type Step = { verb: string; arg: string; text?: string };
 interface Opts {
@@ -73,12 +79,40 @@ interface Opts {
   titlebar?: [number, number, number];
   safeArea?: [number, number];
   before?: string;
+  stubs: { path: string; json: string }[];
   wait?: string;
   timeout: number;
   anon: boolean;
   url?: string;
   cookie?: string;
   out: string;
+}
+
+/** --stub's '<path>=<json>': the path with a leading slash; the JSON is checked now, not when the page runs. */
+export function parseStub(arg: string): { path: string; json: string } {
+  // The path may hold an = (a query), so the split is at the first = whose rest is JSON.
+  for (let i = arg.indexOf('='); i >= 0; i = arg.indexOf('=', i + 1)) {
+    try {
+      const json = arg.slice(i + 1);
+      JSON.parse(json);
+      const path = arg.slice(0, i).trim();
+      return { path: path.startsWith('/') ? path : `/${path}`, json };
+    } catch {}
+  }
+  throw new Error(`--stub takes path=json, like /api/me={"name":"x"}; got ${arg}`);
+}
+
+/** Run before the page's scripts: fetch answers each stubbed path (its pathname, or pathname and query) with the JSON. */
+export function stubScript(stubs: { path: string; json: string }[]): string {
+  return `(() => {
+  const stubs = ${JSON.stringify(stubs)};
+  const real = window.fetch.bind(window);
+  window.fetch = (input, init) => {
+    const u = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, location.href);
+    const hit = stubs.find((s) => s.path === u.pathname || s.path === u.pathname + u.search);
+    return hit ? Promise.resolve(new Response(hit.json, { status: 200, headers: { 'content-type': 'application/json' } })) : real(input, init);
+  };
+})();`;
 }
 
 /** One step a line; blank lines and # comments are skipped. */
@@ -90,11 +124,12 @@ export function parseSteps(src: string): Step[] {
     const verb = line.split(/\s/, 1)[0];
     const arg = line.slice(verb.length).trim();
     if (!VERBS.includes(verb)) throw new Error(`step "${line}": the verbs are ${VERBS.join(', ')}`);
-    if (!arg) throw new Error(`step "${line}" needs ${verb === 'shot' ? 'a name' : 'an argument'}`);
+    if (!arg && verb !== 'open-drawer') throw new Error(`step "${line}" needs ${verb === 'shot' ? 'a name' : 'an argument'}`);
     // The text after ' | ' is kept as written; a trailing ' |' (trimmed to ' |') is an empty fill.
     const bar = arg.includes(' | ') ? arg.indexOf(' | ') : arg.endsWith(' |') ? arg.length - 2 : -1;
     if ((verb === 'type' || verb === 'fill') && bar < 0) throw new Error(`step "${line}": ${verb} <selector> | <text>`);
     if ((verb === 'type' || verb === 'fill' || verb === 'wait') && bar >= 0) steps.push({ verb, arg: arg.slice(0, bar).trim(), text: arg.slice(bar + 3) });
+    else if (verb === 'open-drawer' && arg && arg !== 'left' && arg !== 'right') throw new Error(`step "${line}": open-drawer takes left or right (right, the minions list, when none)`);
     else if (verb === 'sleep' && !(Number(arg) >= 0)) throw new Error(`step "${line}": sleep takes ms`);
     else if (verb === 'shot' && !/^[\w-]+$/.test(arg)) throw new Error(`step "${line}": a shot's name is letters, digits, - and _`);
     else steps.push({ verb, arg });
@@ -108,6 +143,7 @@ export function parseArgs(argv: string[], env: NodeJS.ProcessEnv = process.env):
     widths: env.COORDINATOR_SHOT_WIDTHS?.match(/^\d+(,\d+)*$/) ? env.COORDINATOR_SHOT_WIDTHS.split(',').map(Number) : [1440, 390],
     themes: env.COORDINATOR_SHOT_THEMES?.match(/^(light|dark)(,(light|dark))*$/) ? env.COORDINATOR_SHOT_THEMES.split(',') : ['light'],
     steps: [],
+    stubs: [],
     media: [],
     timeout: TIMEOUT_MS,
     anon: false,
@@ -139,7 +175,8 @@ export function parseArgs(argv: string[], env: NodeJS.ProcessEnv = process.env):
       const [top, bottom] = val().split(',').map(Number);
       if (!(top >= 0 && bottom >= 0)) throw new Error('--safe-area takes top,bottom in px, like 47,34');
       o.safeArea = [top, bottom];
-    } else if (a === '--before') o.before = val();
+    } else if (a === '--stub') o.stubs.push(parseStub(val()));
+    else if (a === '--before') o.before = val();
     else if (a === '--wait') o.wait = val();
     else if (a === '--timeout') {
       o.timeout = Number(val()) * 1000;
@@ -223,17 +260,7 @@ function devCopy(): Server {
 }
 
 /** Make the server re-read public/ and wait until it says it has; the front end's version. */
-async function freshAssets(s: Server): Promise<string> {
-  const from = statSync(s.log!).size;
-  process.kill(s.pid!, 'SIGHUP');
-  for (const end = Date.now() + 10_000; Date.now() < end; await sleep(50)) {
-    const tail = readFileSync(s.log!).subarray(from).toString();
-    const done = /Reloaded public\/ on SIGHUP: front end \S+ → (\S+)/.exec(tail);
-    if (done) return done[1];
-    if (/Reloading public\/ on SIGHUP failed/.test(tail)) throw new Error(`the dev copy could not re-read public/:\n${tail.slice(-1500)}`);
-  }
-  throw new Error(`the dev copy did not re-read public/ within 10 s; see its log, ${s.log}`);
-}
+const freshAssets = (s: Server): Promise<string> => reloadPublic({ pid: s.pid!, log: s.log! });
 
 /** A load or step that never settles (a promise in the page that never resolves) fails instead of hanging the run. */
 async function within<T>(p: Promise<T>, ms: number): Promise<T> {
@@ -246,7 +273,7 @@ const KEYS: Record<string, [string, number, string?]> = { Enter: ['Enter', 13, '
 
 /** Run one step on an open page; a shot's file name comes back through `shoot`. */
 async function step(page: Page, st: Step, ms: number, shoot: (name: string) => Promise<void>, say: (s: string) => void) {
-  const q = JSON.stringify(st.arg);
+  let q = JSON.stringify(st.arg);
   const until = (cond: string, what: string) => page.evaluate(`(async () => { for (const end = Date.now() + ${ms}; !(${cond}); await new Promise((r) => setTimeout(r, 50))) if (Date.now() > end) throw new Error(${JSON.stringify(`${what} never came`)}); })()`);
   const there = () => until(`document.querySelector(${q})`, st.arg);
   const centre = async () => {
@@ -276,8 +303,27 @@ async function step(page: Page, st: Step, ms: number, shoot: (name: string) => P
     await there();
     say(`text ${st.arg}: ${JSON.stringify(await page.evaluate(`document.querySelector(${q}).innerText`))}`);
   } else if (st.verb === 'sleep') await sleep(Number(st.arg));
-  else if (st.verb === 'eval') say(`eval: ${JSON.stringify(await page.evaluate(`(async () => { ${/\breturn\b|;/.test(st.arg) ? st.arg : `return (${st.arg})`} })()`)) ?? 'undefined'}`);
-  else if (st.verb === 'shot') {
+  else if (st.verb === 'eval') {
+    // An expression (an IIFE too) is returned; anything that isn't one is statements, which must return.
+    const asExpr = (() => {
+      try {
+        new AsyncFunction(`return (${st.arg}\n)`);
+        return true;
+      } catch {
+        return false;
+      }
+    })();
+    const v = await page.evaluate(`(async () => { ${asExpr ? `return (${st.arg}\n)` : st.arg} })()`);
+    if (v === undefined) throw new Error('eval returned undefined: a missing selector (?. on null), or statements with no return. Return null on purpose if that is the answer');
+    say(`eval: ${JSON.stringify(v)}`);
+  } else if (st.verb === 'open-drawer') {
+    if (!page.phone) return say('open-drawer: not a phone width, nothing to open');
+    const side = st.arg || 'right';
+    q = JSON.stringify(`.citadel-drawer-handle.${side}`);
+    await mouse(['mouseMoved', 'mousePressed', 'mouseReleased'], await centre());
+    await until('document.querySelector(".citadel-drawer")', `the ${side} drawer`);
+    await sleep(500); // its slide
+  } else if (st.verb === 'shot') {
     await page.evaluate(`(async () => { ${FRAME} })()`);
     await shoot(st.arg);
   }
@@ -311,7 +357,7 @@ async function openRoute(browser: Pick<Browser, 'send'>, server: Server, o: Opts
   const mode = o.media.find((m) => m.name === 'display-mode')?.value;
   const emulate = !!(mode || o.titlebar);
   const opening = openPage(browser.send, server.url + route, width, {
-    init: emulate ? emulation(mode, o.titlebar) : undefined,
+    init: [o.stubs.length ? stubScript(o.stubs) : '', emulate ? emulation(mode, o.titlebar) : ''].filter(Boolean).join('\n') || undefined,
     cookies: o.anon || !server.cookie ? [] : [server.cookie],
     headers: [],
     dark: theme === 'dark',

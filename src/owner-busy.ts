@@ -206,7 +206,11 @@ export class OwnerBusy {
   /** Feed the machine's watch what it shows now, and say its pause and busy spell. `memNeedGb`: what the next job there needs. */
   look(machine: number, memNeedGb: number): OwnerUse {
     const now = this.d.now();
-    if (this.d.vm?.(machine)) return { pause: this.pauseOf(machine, now), busy: null };
+    if (this.d.vm?.(machine)) {
+      // A spell from before it was linked as a VM would still show on its card (use()).
+      this.watches.delete(machine);
+      return { pause: this.pauseOf(machine, now), busy: null };
+    }
     const f = this.fronts.get(machine);
     const s = this.d.sample(machine);
     const fresh = s && now - s.at < BUSY.sampleStaleMs ? s : null;

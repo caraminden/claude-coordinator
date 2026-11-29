@@ -187,6 +187,8 @@ export interface PoolMachine {
   left?: number;
   /** Why it takes no new job now ("is offline", "is paused", P4's "Cara is in a game"); null: it may. */
   off: string | null;
+  /** The schemes with a desktop job on its screen: one each at a time (#2362). Left out, none. */
+  desktop?: readonly number[];
 }
 
 export interface Placed {
@@ -256,6 +258,8 @@ export function place(i: PlaceIn): Placed[] {
   // pool's own jobs take real room, so a standing scheme's never keeps a pool job from starting.
   const seen = new Map(real);
   const held = new Map<number, PoolJob>();
+  // `<machine>:<scheme>`: a screen a scheme's desktop job is on, so a second goes to another VM, this look's too.
+  const screens = new Set(i.machines.flatMap((m) => (m.desktop ?? []).map((s) => `${m.id}:${s}`)));
   const name = (id: number) => i.machines.find((m) => m.id === id)?.name ?? `machine ${id}`;
   return line(i.jobs, i.now, i.lastStart).map(({ job, step }, k): Placed => {
     const out = (machine: number | null, why: string | null): Placed => ({ job, place: k + 1, step, machine, why });
@@ -268,9 +272,11 @@ export function place(i: PlaceIn): Placed[] {
     if (!can.length) return out(null, n.session ? "no test-box VM lending its scheme CI is signed in on Windows (a desktop job never runs on a person's own screen)" : `no machine lending its scheme CI runs ${OS_WORD[n.os]}`);
     const on = can.filter((m) => !m.off);
     if (!on.length) return out(null, can.map((m) => `${m.name} ${m.off}`).join('; '));
-    const open = on.filter((m) => !held.has(m.id));
+    const screen = n.session ? on.filter((m) => !screens.has(`${m.id}:${job.scheme}`)) : on;
+    if (!screen.length) return out(null, `its scheme already runs a desktop job on ${on.map((m) => m.name).join(', ')}`);
+    const open = screen.filter((m) => !held.has(m.id));
     // The held job isn't named: it may be another scheme's, which this job's people can't see.
-    if (!open.length) return out(null, `held for a bigger job ahead of it on ${on.map((m) => m.name).join(', ')}`);
+    if (!open.length) return out(null, `held for a bigger job ahead of it on ${screen.map((m) => m.name).join(', ')}`);
     const warm = i.warm.get(job.scheme) ?? null;
     // A job above the PC's share waits for all of it, not for room the share never leaves (it would hold the machine for ever).
     const need = (m: PoolMachine) => Math.min(n.size, m.most ?? Infinity);
@@ -281,6 +287,7 @@ export function place(i: PlaceIn): Placed[] {
     if (fit) {
       seen.set(fit.id, seen.get(fit.id)! - need(fit));
       if (!job.standing) real.set(fit.id, real.get(fit.id)! - need(fit));
+      if (n.session) screens.add(`${fit.id}:${job.scheme}`);
       return out(fit.id, null);
     }
     // Only a machine whose whole limit fits it is waited for (held): holding one it can never fit would starve it.
@@ -739,6 +746,7 @@ export class RunnerPool {
       ...m,
       off: m.off ?? (pc === null ? 'has sent no fresh load reading (its runner agent sends one every 30 seconds)' : null),
       free: used.get(m.id)?.free ?? m.limit,
+      desktop: [...new Set([...this.started.values()].filter((r) => r.session && r.machine === m.id).map((r) => r.scheme))],
       ...(used.get(m.id)?.pc ? { most: used.get(m.id)!.pc!.most, left: used.get(m.id)!.pc!.most - Math.max(0, used.get(m.id)!.pc!.used - used.get(m.id)!.used) } : {}),
     }));
     const placed = place({ jobs: waiting.filter((j) => !covered.has(`${j.repo}#${j.id}`)), machines, now, lastStart: this.lastStart, warm: this.warm });
@@ -782,7 +790,7 @@ export class RunnerPool {
     for (const p of placed) {
       const key = `${p.job.repo}#${p.job.id}`;
       if (p.machine !== null || !p.why || covered.has(key) || (p.job.standing && !held.has(key))) continue;
-      const kind = p.why.replace(/\d+(\.\d+)?/g, '#');
+      const kind = p.why.replace(/(?<![\w.-])\d+(\.\d+)?(?![\w-])/g, '#');
       waits.set(key, kind);
       if (this.waits.get(key) !== kind) this.d.log(`Runner pool: ${p.job.repo} "${p.job.name}" (job ${p.job.id}) waits: ${p.why}`);
     }

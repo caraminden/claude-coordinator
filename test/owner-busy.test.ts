@@ -153,7 +153,8 @@ test('a pause holds new jobs back until it ends, and names when', () => {
 // Nov 28, 19:31-23:02 PST (#2362): citadel-test-vm, an 8 GB test-box VM, had 3.4-3.9 GB free, short of a 4-thread
 // job's 4 GB, so it stepped back the whole time and Peek's desktop jobs waited up to 132 minutes beside it, idle.
 test('a test-box VM never steps back for its owner: nobody sits at it, so only a pause holds it (two VMs, one PC)', () => {
-  const w = world([12, 13]);
+  const vms = [12, 13];
+  const w = world(vms);
   w.setSample(2, 3.8);
   w.busy.front(12, 'fullscreen');
   for (const vm of [12, 13]) {
@@ -166,6 +167,12 @@ test('a test-box VM never steps back for its owner: nobody sits at it, so only a
   w.busy.pause(13, 'hour', 'Cara');
   assert.equal(offWords(w.busy.look(13, 4)), 'is paused until 1:00 PM PST', 'a pause holds a VM too');
   assert.equal(offWords(w.busy.look(12, 4)), null, "one VM's pause leaves the other");
+  // A PC stepping back, then linked as a VM: its card no longer shows the old spell.
+  w.busy.look(14, 4);
+  assert.equal(w.busy.use(14).busy?.memory, true);
+  vms.push(14);
+  w.busy.look(14, 4);
+  assert.equal(w.busy.use(14).busy, null);
 });
 
 test("a look reads the machine agent's front and the runner agent's sample, and forgets stale ones", () => {

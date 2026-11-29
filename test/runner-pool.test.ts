@@ -134,6 +134,26 @@ test("the owner's order first, then the warm machine, then the most room", () =>
   assert.equal(at([pc({ id: 1, free: 8 }), pc({ id: 2, free: 12 })]), 2);
 });
 
+// #2362: with two test-box VMs, the one with more room but its scheme's desktop job already on its screen was picked,
+// refused at the start, and the job waited beside the other VM, idle.
+test("a desktop job goes to a VM whose screen its scheme isn't using, one a VM in a look (two VMs)", () => {
+  const desk = (id: number) => job({ id, scheme: PEEK, needs: { os: 'windows', session: true, size: 4 } });
+  const vm = (id: number, o: Partial<PoolMachine> = {}) => pc({ id, name: `citadel-test-vm-${id}`, free: 12, ...o });
+  const at = (jobs: PoolJob[], machines: PoolMachine[]) => place({ jobs, machines, now: NOW, lastStart: new Map(), warm: new Map() }).map((p) => [p.job.id, p.machine, p.why]);
+  assert.deepEqual(at([desk(1)], [vm(1, { free: 16, desktop: [PEEK] }), vm(2)]), [[1, 2, null]], 'vm 1 has more room, but Peek is already on its screen');
+  assert.deepEqual(at([desk(1)], [vm(1, { desktop: [MANDATE] }), vm(2, { free: 8 })]), [[1, 1, null]], "another scheme's desktop job is its own business");
+  assert.deepEqual(
+    at([desk(1), desk(2), desk(3)], [vm(1), vm(2)]),
+    [
+      [1, 1, null],
+      [2, 2, null],
+      [3, null, 'its scheme already runs a desktop job on citadel-test-vm-1, citadel-test-vm-2'],
+    ],
+    'one each, and the third says why',
+  );
+  assert.deepEqual(at([job({ id: 4, scheme: PEEK })], [vm(1, { desktop: [PEEK] })]), [[4, 1, null]], 'a plain job still runs beside it');
+});
+
 test('why a job waits when no machine can take it', () => {
   const why = (j: PoolJob, machines: PoolMachine[]) => place({ jobs: [j], machines, now: NOW, lastStart: new Map(), warm: new Map() })[0].why;
   assert.equal(why(job({ scheme: 99 }), [pc({ id: 1 })]), 'no machine lends CI to its scheme');
@@ -565,6 +585,13 @@ test("each waiting pool job's reason is logged when it changes, not every look, 
   w.tick(POOL.pollMs);
   w.pool.pass(jobs());
   assert.equal(waits().length, 4, 'only a number moved: the same reason');
+  for (const name of ['citadel-test-vm-1', 'citadel-test-vm-2']) {
+    w.desk.name = name;
+    w.tick(POOL.pollMs);
+    w.pool.pass(jobs());
+  }
+  assert.equal(waits().length, 8, "a machine's name is no number: another machine is another reason");
+  assert.match(waits()[7], /waits: citadel-test-vm-2 is stepping back: only 3\.6 GB/);
 });
 
 test("a runner that doesn't start frees its room, says why on the job, and is tried again after a minute (Build 11 P3)", async () => {

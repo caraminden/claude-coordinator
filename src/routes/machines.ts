@@ -33,6 +33,7 @@ import { UNINSTALL } from '../machine-away.ts';
 import { BLOB_BYTES } from '../worker-join.ts';
 import { joinState, makeJoin, redeemJoin, storedReport } from '../machine-join.ts';
 import { roleSetupAgentRoutes } from './role-setup.ts';
+import { machineFolderAgentRoutes } from './machine-folders.ts';
 import { heavyRoutes } from './heavy.ts';
 
 /** The reds an Investigate press is starting a minion for (#1491), by `<scheme>:<workflow>`: a second press waits for the first. */
@@ -514,6 +515,7 @@ export const agentRoutes: Route[] = [
     },
   },
   ...roleSetupAgentRoutes,
+  ...machineFolderAgentRoutes,
 ];
 
 // Anyone signed in adds machines; each manages their own, and admins manage all (#306).

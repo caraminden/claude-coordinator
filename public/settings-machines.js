@@ -396,12 +396,12 @@ const WORKSPACE_EXAMPLE = `{
   }
 }`;
 
-/** How a new server or folder gets onto a machine: in the file on that computer, never from here. */
-function machineConfigHelp(open) {
+/** How a new server, or a folder's tasks, get onto a machine: in the file on that computer (a folder itself can be added from here, #2373). */
+function machineConfigHelp(open, foldersHere = false) {
   return h(
     'details',
     { class: 'small machine-config-help', open },
-    h('summary', {}, 'Add a server or a folder: in machine-agent.json on that computer'),
+    h('summary', {}, foldersHere ? "Add a server, or a folder's tasks: in machine-agent.json on that computer" : 'Add a server or a folder: in machine-agent.json on that computer'),
     h('p', { class: 'muted' }, "The file sits beside the agent, in the coordinator-agent folder of that computer's home folder. The agent picks up changes by itself, and what it finds shows here to tick. A server is a program and its arguments (no shell); a folder is a path:"),
     h('pre', {}, CONFIG_EXAMPLE),
     h(
@@ -411,6 +411,130 @@ function machineConfigHelp(open) {
       h('p', { class: 'muted' }, 'In a ticked folder minions can check out pushed branches and run only the tasks listed, with no shell. "git_sync": false keeps them from checking anything out in a folder you keep on a branch yourself (an Obsidian vault with Obsidian Git, say); give that one a pull task instead.'),
       h('pre', {}, WORKSPACE_EXAMPLE),
     ),
+  );
+}
+
+/** @typedef {import('./types.js').MachineRow} Row */
+/** @typedef {Row['workspaces'][number]} FolderRow */
+/** @typedef {{ id: number, name: string, repo: string }} CloneScheme */
+/** @typedef {{ paths: string[], schemes: CloneScheme[], loading?: boolean, failed?: boolean }} FolderHints */
+
+/** What the agent found to suggest and the schemes to clone, fetched once per machine while the page is open (#2373). */
+/** @type {Map<number, FolderHints>} */
+const folderHints = new Map();
+/** A half-typed path per machine, kept over redraws; and the failed clones dismissed, by when they started. */
+/** @type {Map<number, string>} */
+const folderDrafts = new Map();
+/** @type {Set<number>} */
+const clonesSeen = new Set();
+/** @param {Row} m @returns {FolderHints} */
+function hintsFor(m) {
+  if (!folderHints.has(m.id)) {
+    folderHints.set(m.id, { paths: [], schemes: [], loading: true });
+    api(`api/machines/${m.id}/folders/suggest`)
+      .then((r) => folderHints.set(m.id, { paths: r.paths ?? [], schemes: r.schemes ?? [] }))
+      .catch(() => folderHints.set(m.id, { paths: [], schemes: [], failed: true }))
+      .finally(renderMachineList);
+  }
+  return /** @type {FolderHints} */ (folderHints.get(m.id));
+}
+
+/** The row as the list now holds it, with a change made to it there; the list redraws. */
+/** @param {Row} m @param {(row: Row) => void} change */
+function updateRow(m, change) {
+  const rows = /** @type {Row[]} */ (view?.machines ?? []);
+  const now = rows.find((x) => x.id === m.id) ?? m;
+  change(now);
+  renderMachineList();
+}
+/** @param {Row | undefined} row */
+const putRow = (row) => row && view?.machines && onMachinesUpdate(/** @type {Row[]} */ (view.machines).map((x) => (x.id === row.id ? row : x)));
+
+/** Adds a folder by its path: it shows at once as adding, and goes again with a toast if the agent refuses it. */
+/** @param {Row} m @param {string} path */
+function addFolder(m, path) {
+  /** @type {FolderRow} */
+  const pending = { name: path.split(/[\\/]/).filter(Boolean).pop() || path, path, read: [], tasks: [], adding: true };
+  optimistic({
+    key: `machine:${m.id}:folders`,
+    apply: () => updateRow(m, (x) => (x.workspaces = [...(x.workspaces ?? []), pending])),
+    send: () =>
+      api(`api/machines/${m.id}/folders`, { method: 'POST', body: { path } }).then((r) => {
+        folderDrafts.delete(m.id);
+        folderHints.delete(m.id);
+        putRow(r.machine);
+      }),
+    undo: () => updateRow(m, (x) => (x.workspaces = (x.workspaces ?? []).filter((w) => w !== pending))),
+    label: `add ${path} to ${m.name}`,
+  });
+}
+
+/** Takes a folder out of machine-agent.json there (the folder itself stays), after a confirm that says what goes with it. */
+/** @param {Row} m @param {FolderRow} w */
+function removeFolder(m, w) {
+  const tasks = w.tasks?.length ?? 0;
+  const extra = [tasks ? `its ${tasks === 1 ? 'task' : `${tasks} tasks`}` : '', w.read?.length ? 'its read folders' : ''].filter(Boolean).join(' and ');
+  if (!confirm(`Take ${w.name} off ${m.name}? Minions lose it, and its entry in machine-agent.json goes${extra ? `, with ${extra}` : ''}. The folder itself stays on that computer.`)) return;
+  optimistic({
+    key: `machine:${m.id}:folders`,
+    apply: () => updateRow(m, (x) => (x.workspaces = (x.workspaces ?? []).map((y) => (y.name === w.name ? { ...y, removing: true } : y)))),
+    send: () => api(`api/machines/${m.id}/folders/${encodeURIComponent(w.name)}`, { method: 'DELETE' }).then((r) => putRow(r.machine)),
+    undo: () => updateRow(m, (x) => (x.workspaces = (x.workspaces ?? []).map((y) => (y.name === w.name ? { ...y, removing: false } : y)))),
+    label: `take ${w.name} off ${m.name}`,
+  });
+}
+
+/** Clones a scheme's repo there: the row says it is cloning (the server keeps that), then the folder shows or why not. */
+/** @param {Row} m @param {CloneScheme} scheme */
+function cloneFolder(m, scheme) {
+  optimistic({
+    key: `machine:${m.id}:clone`,
+    apply: () => updateRow(m, (x) => (x.folder_clone = { scheme: scheme.name, repo: scheme.repo, state: 'cloning', error: null, since: Date.now() })),
+    send: () => api(`api/machines/${m.id}/folders/clone`, { method: 'POST', body: { scheme: scheme.id } }).then((r) => putRow(r.machine)),
+    undo: () => updateRow(m, (x) => (x.folder_clone = null)),
+    label: `clone ${scheme.repo} on ${m.name}`,
+  });
+}
+
+/** Add a folder from the page (#2373): a path box with the git repos the agent found, and a scheme's repo to clone. */
+/** @param {Row} m */
+function folderAdder(m) {
+  const hints = hintsFor(m);
+  const list = `machine-${m.id}-folder-hints`;
+  const path = h('input', { id: `machine-${m.id}-folder-path`, list, value: folderDrafts.get(m.id) ?? '', placeholder: m.report?.os === 'windows' ? 'C:\\work\\my-repo' : '/home/you/my-repo', autocomplete: 'off', 'aria-label': `A folder on ${m.name}: its full path` });
+  path.oninput = () => folderDrafts.set(m.id, path.value);
+  const add = h('button', { type: 'button', class: 'secondary small' }, 'Add folder');
+  const go = () => {
+    const p = path.value.trim();
+    if (!p) return path.focus();
+    folderDrafts.delete(m.id);
+    path.value = '';
+    addFolder(m, p);
+  };
+  add.onclick = go;
+  path.onkeydown = (e) => e.key === 'Enter' && go();
+  const clone = m.folder_clone;
+  const cloning = clone?.state === 'cloning';
+  const pick = h(
+    'select',
+    { 'aria-label': `A scheme's repo to clone on ${m.name}`, disabled: cloning || !hints.schemes.length },
+    h('option', { value: '' }, hints.loading ? 'Loading schemes…' : hints.schemes.length ? "Clone a scheme's repo…" : 'No scheme of yours has a GitHub repo'),
+    ...hints.schemes.map((s) => h('option', { value: String(s.id) }, `${s.name} (${s.repo})`)),
+  );
+  pick.onchange = () => {
+    const s = hints.schemes.find((x) => String(x.id) === pick.value);
+    if (s) cloneFolder(m, s);
+  };
+  return h(
+    'div',
+    { class: 'machine-folder-add' },
+    h('div', { class: 'muted small' }, 'Add a folder'),
+    h('div', { class: 'row' }, path, add),
+    h('datalist', { id: list }, ...hints.paths.map((p) => h('option', { value: p }))),
+    h('div', { class: 'row' }, pick),
+    cloning ? h('p', { class: 'small', role: 'status' }, `Cloning ${clone.repo} for ${clone.scheme}… it shows above to tick once it's there.`) : '',
+    clone?.state === 'failed' && !clonesSeen.has(clone.since) ? h('p', { class: 'error small' }, `Couldn't clone ${clone.repo}: ${clone.error} `, h('button', { type: 'button', class: 'link', onclick: () => (clonesSeen.add(clone.since), renderMachineList()) }, 'Dismiss')) : '',
+    h('p', { class: 'muted small' }, `A clone goes in ${m.report?.os === 'windows' ? 'C:\\work' : '~/work'}, using the GitHub login already on that computer; Citadel sends none. Its tasks and read folders are still added in machine-agent.json.`),
   );
 }
 
@@ -469,6 +593,8 @@ function machineLends(m) {
   const servers = [...found, ...(lend.server && !found.some((f) => f.name === lend.server) ? [{ name: lend.server, gone: true }] : [])];
   const folders = [...workspaces, ...lend.workspaces.filter((n) => !workspaces.some((w) => w.name === n)).map((name) => ({ name, gone: true }))];
   const gone = online ? 'not found there now' : 'ticked';
+  // Its owner adds and takes out folders here when its agent can (#2373); everyone else, and an older agent, uses the file.
+  const editable = online && m.folders_here === true && isMine(m);
   return h(
     'div',
     { class: 'machine-lends' },
@@ -489,7 +615,14 @@ function machineLends(m) {
             h(
               'div',
               {},
-              tick(lend.workspaces.includes(w.name), (on) => save({ ...lend, workspaces: on ? [...lend.workspaces, w.name] : lend.workspaces.filter((n) => n !== w.name) }), h('strong', {}, w.name), w.gone ? h('span', { class: 'muted' }, ` · ${gone}`) : ''),
+              w.adding || w.removing
+                ? h('div', { class: 'row small machine-folder-busy' }, h('strong', {}, w.name), h('span', { class: 'muted' }, w.adding ? ' · adding…' : ' · taking off…'))
+                : h(
+                    'div',
+                    { class: 'row machine-folder-line' },
+                    tick(lend.workspaces.includes(w.name), (on) => save({ ...lend, workspaces: on ? [...lend.workspaces, w.name] : lend.workspaces.filter((n) => n !== w.name) }), h('strong', {}, w.name), w.gone ? h('span', { class: 'muted' }, ` · ${gone}`) : ''),
+                    editable && !w.gone ? h('button', { type: 'button', class: 'link small', title: 'Take it out of machine-agent.json there; the folder itself stays', onclick: () => removeFolder(m, w) }, 'Remove') : '',
+                  ),
               w.gone ? '' : workspaceDetail(w),
             ),
           ),
@@ -501,7 +634,9 @@ function machineLends(m) {
         : h('p', { class: 'muted small' }, "It found no MCP server in Claude Code's config there and no machine-agent.json entries.")
       : h('p', { class: 'muted small' }, m.last_seen_at ? 'Offline: what it finds there shows once it connects.' : 'Once it connects, what it finds on that computer shows here to tick.'),
     servers.length || folders.length ? h('p', { class: 'cui-notice small' }, 'Minions run these tools on this computer, so only tick what you trust them with.') : '',
-    online ? machineConfigHelp(!servers.length && !folders.length) : '',
+    editable ? folderAdder(m) : '',
+    online && isMine(m) && !m.folders_here ? h('p', { class: 'muted small' }, m.agent_self_update ? 'Its agent adds folders from here once it updates itself, after the next deploy.' : 'Update its agent (the Update button above) to add folders from here.') : '',
+    online ? machineConfigHelp(!editable && !servers.length && !folders.length, editable) : '',
     ...problems,
     m.checked?.results.length ? checked : '',
   );

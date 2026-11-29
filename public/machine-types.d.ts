@@ -174,10 +174,15 @@ export interface MachineRow {
   lend: { server: string | null; workspaces: string[] } | null;
   /** What its agent's jobs block lets jobs use, or null: no jobs there. */
   jobs: { gpu?: unknown } | null;
-  workspaces: { name: string; tasks?: { name: string }[] }[];
+  /** adding and removing: a change from the page on its way (#2373). */
+  workspaces: { name: string; path?: string; read?: string[]; tasks?: { name: string }[]; adding?: boolean; removing?: boolean }[];
   screen: { holder: { what: string; who: string; since: number | null } | null; line: unknown[] } | null;
   programs: MachineProgram[] | null;
   config_file: string | null;
+  /** Its agent adds and takes out folders when the page asks (#2373). */
+  folders_here?: boolean;
+  /** A scheme's repo being cloned there from the page, or the clone that failed. */
+  folder_clone?: { scheme: string; repo: string; state: 'cloning' | 'failed'; error: string | null; since: number } | null;
   removing?: unknown;
   /** For the connect and remove panels (src/machines.ts view). */
   created_at: number;

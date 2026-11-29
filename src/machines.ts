@@ -28,6 +28,7 @@ import { thrown } from './thrown.ts';
 import { asData } from './quote.ts';
 import type { WorkerJoin } from './worker-join.ts';
 import type { RoleSetups } from './role-setup.ts';
+import { FOLDER_AGENT, FolderEdits } from './machine-folders.ts';
 import { HostStarts, cleanPrograms, type HostProgram } from './host-reach.ts';
 import { cleanReport, agentIsOld, type MachineReport, storedReport } from './machine-join.ts';
 import { pausedRoles, setPaused } from './machine-pause.ts';
@@ -594,6 +595,10 @@ export class MachineRelay {
       /** What marked minions may start there (T8), from its owner's config file on that PC; null while offline. */
       programs: agent ? (agent.programs ?? []) : null,
       config_file: agent?.configFile ?? null,
+      /** Its agent adds and takes out folders when the page asks (#2373): a managed one, new enough. */
+      folders_here: this.foldersHere(machine.id),
+      /** A scheme's repo being cloned there from the page, or the clone that failed; null when none. */
+      folder_clone: this.folderEdits.clones.get(machine.id) ?? null,
       /** What its owner's machine-agent.json lets jobs use (#857), or null: no jobs there. */
       jobs: storedOffer(machine),
       job_settings: storedSettings(machine),
@@ -714,6 +719,18 @@ export class MachineRelay {
     agent.res.write(`data: ${JSON.stringify({ host_start: { ...msg, writable: this.workers?.writable(machineId) ?? null } })}\n\n`);
     return true;
   });
+
+  /** Folders its owner adds or takes out from the Machines page (#2373, src/machine-folders.ts): sent to its agent, which writes its own config. */
+  readonly folderEdits = new FolderEdits(
+    (machineId, msg) => this.sendSetup(machineId, { folder: msg }),
+    () => this.onChange(),
+  );
+
+  /** Its agent is connected and adds and takes out its own folders (#2373): a managed one, new enough. */
+  foldersHere(machineId: number): boolean {
+    const agent = this.agents.get(machineId);
+    return !!agent?.managed && (agent.report?.agent ?? 0) >= FOLDER_AGENT;
+  }
 
   /** Send a role's Set up or Test to a machine's own agent (Build 7 M4); false when it isn't connected. */
   sendSetup(machineId: number, msg: unknown): boolean {
@@ -905,6 +922,7 @@ export class MachineRelay {
   private dropAgent(machineId: number, agent: Agent) {
     this.agents.delete(machineId);
     this.hostStarts.dropped(machineId);
+    this.folderEdits.dropped(machineId);
     // Their MCP servers are gone with the agent; ending the proxies' streams tells claude so.
     for (const id of agent.sessions) this.endSession(id, false);
     agent.res.end();

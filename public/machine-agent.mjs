@@ -48,7 +48,7 @@ import { fileURLToPath } from 'node:url';
 /** A refusal or failure the minion should read as is. */
 class ToolError extends Error {}
 
-const NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/;
+export const NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/;
 // An MCP server's name as the app takes it (src/machines.ts SERVER_NAME).
 const SERVER_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,59}$/;
 // A branch name as git allows it, minus anything that could read as an option or a range.
@@ -75,7 +75,7 @@ export function expand(text, env = process.env) {
   });
 }
 
-function realDir(p) {
+export function realDir(p) {
   if (!isAbsolute(p)) throw new Error(`${p} must be a full path`);
   let real;
   try {
@@ -204,7 +204,7 @@ function loadPrograms(raw, into, problems, env) {
 }
 
 /** A path as this PC resolves it, links and short names followed (as it is when it doesn't exist). @param {string} p */
-function hostPath(p) {
+export function hostPath(p) {
   try {
     return realpathSync.native(p);
   } catch {
@@ -367,7 +367,7 @@ const TOOLS = [
   },
 ];
 
-function run(command, args, opts) {
+export function run(command, args, opts) {
   return new Promise((done) => {
     let out = '';
     let stdout = '';
@@ -2527,7 +2527,7 @@ async function installService(name, argv) {
 // ---------- connect with a join code (Build 7 M2) ----------
 
 /** This agent's version, in its report. A row whose agent reports nothing is from before and offers Update. */
-export const AGENT_VERSION = 8;
+export const AGENT_VERSION = 9;
 
 /** A program's output, or null when it isn't there, fails or takes too long. Windows' wsl.exe writes UTF-16. */
 function probe(command, args, timeout = 8000) {
@@ -3190,19 +3190,47 @@ async function main() {
       })
       .catch((err) => log(`Could not tell the app about workspaces: ${err.message}`));
   }
-  if (host) {
-    watchFile(configFile, { interval: 3000 }, () => {
-      const folders = JSON.stringify([...(host.jobsBlock?.folders ?? [])]);
-      host.reload();
-      log('The config changed.');
-      // sendInfo waits for it: a jobs folder found again is listed from what it holds (2MA5).
-      const before = runner.ready;
-      const block = host.jobsBlock;
-      runner.ready = before.then(() => runner.setBlock(block)).catch((err) => log(`Jobs: ${err.message}`));
-      if (JSON.stringify([...(host.jobsBlock?.folders ?? [])]) !== folders) log('The jobs folders changed: if they are Windows folders, add them to /etc/fstab and restart this distro (wsl --terminate).');
-      describeWorkspaces();
-      sendInfo().then(() => (runner.connected(), builds.connected()));
-    });
+  /** The config file changed (by hand, or a folder added from the Machines page): read it again and tell the app. */
+  function configChanged() {
+    const folders = JSON.stringify([...(host.jobsBlock?.folders ?? [])]);
+    host.reload();
+    log('The config changed.');
+    // sendInfo waits for it: a jobs folder found again is listed from what it holds (2MA5).
+    const before = runner.ready;
+    const block = host.jobsBlock;
+    runner.ready = before.then(() => runner.setBlock(block)).catch((err) => log(`Jobs: ${err.message}`));
+    if (JSON.stringify([...(host.jobsBlock?.folders ?? [])]) !== folders) log('The jobs folders changed: if they are Windows folders, add them to /etc/fstab and restart this distro (wsl --terminate).');
+    describeWorkspaces();
+    return sendInfo().then(() => (runner.connected(), builds.connected()));
+  }
+  if (host) watchFile(configFile, { interval: 3000 }, () => void configChanged());
+
+  // Folders added or taken out from the Machines page (#2373), one at a time so two never write the file at once.
+  let folderEdits = Promise.resolve();
+  function onFolder(ask) {
+    const answer = (body) =>
+      fetch(new URL('/api/machines/folder-done', appUrl), { method: 'POST', headers: { ...auth, 'Content-Type': 'application/json' }, body: JSON.stringify({ id: ask.id, ...body }) })
+        .then((res) => res.body?.cancel())
+        .catch((err) => log(`Could not tell the app about the folder: ${err.message}`));
+    const work = async () => {
+      if (!host) throw new Error('this agent runs with no --config, so it has no machine-agent.json to add folders to');
+      const { suggestFolders, githubSlug, cloneFolder, editFolders } = await takeModule('machine-folders-agent.mjs');
+      if (ask.op === 'suggest') return { paths: suggestFolders({ taken: [...host.all.values()].map((w) => w.path) }) };
+      if (ask.op === 'clone') log(`Cloning ${githubSlug(ask.url) ?? ask.url} for a folder, as this computer's owner asked on the Machines page.`);
+      const done = ask.op === 'clone' ? await cloneFolder(configFile, ask) : ask.op === 'add' || ask.op === 'remove' ? editFolders(configFile, ask) : null;
+      if (!done) throw new Error(`"${ask.op}" isn't something this agent does to folders`);
+      log(`${ask.op === 'remove' ? 'Took folder' : 'Added folder'} ${done.name} ${ask.op === 'remove' ? 'out of' : 'to'} ${configFile}, as this computer's owner asked on the Machines page.`);
+      await configChanged();
+      return done;
+    };
+    const go = () =>
+      work().then(
+        (done) => answer({ ok: true, ...done }),
+        (err) => (log(`Folder ${ask.op}: ${err.message}`), answer({ ok: false, error: err.message })),
+      );
+    // A suggestion only reads, so it needn't wait behind a clone.
+    if (ask.op === 'suggest') go();
+    else folderEdits = folderEdits.then(go);
   }
   // Claude Code rewrites its config all the time, so look now and then and say so only when the names changed.
   let reported = [];
@@ -3218,12 +3246,17 @@ async function main() {
           .catch(() => {}),
     });
 
+  /** A module of the app's taken at each use, so its newest steps run here: role-setup-agent.mjs, machine-folders-agent.mjs. */
+  async function takeModule(name) {
+    const res = await fetch(new URL(`/${name}`, appUrl));
+    if (!res.ok) throw new Error(`could not download ${name} (${res.status})`);
+    writeFileSync(join(dirname(fileURLToPath(import.meta.url)), name), await res.text());
+    return import(`./${name}?at=${Date.now()}`);
+  }
+
   /** A role's Set up or Test (Build 7 M4): its steps are role-setup-agent.mjs's, taken from the app at each press as the worker's are. */
   async function runRoleSetup(ask) {
-    const res = await fetch(new URL('/role-setup-agent.mjs', appUrl));
-    if (!res.ok) throw new Error(`could not download role-setup-agent.mjs (${res.status})`);
-    writeFileSync(join(dirname(fileURLToPath(import.meta.url)), 'role-setup-agent.mjs'), await res.text());
-    const { runSetup, exec } = await import(`./role-setup-agent.mjs?at=${Date.now()}`);
+    const { runSetup, exec } = await takeModule('role-setup-agent.mjs');
     const send = (path, body, type) => fetch(new URL(path, appUrl), { method: 'POST', headers: { ...auth, 'Content-Type': type }, body }).catch((err) => log(`Set up ${ask.role}: ${err.message}`));
     log(`${ask.kind === 'test' ? 'Testing' : 'Setting up'} the ${ask.role} role, as its owner asked on the Machines page.`);
     await runSetup({
@@ -3448,6 +3481,8 @@ async function main() {
         setLend(msg.lend);
       } else if (msg.worker) {
         worker?.poke();
+      } else if (msg.folder) {
+        onFolder(msg.folder);
       } else if (msg.setup) {
         const ask = msg.setup;
         runRoleSetup(ask).catch((err) => {

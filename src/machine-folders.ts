@@ -1,0 +1,100 @@
+// Folders added from the Machines page (#2373; Cara, 2026-11-29: "Can we make setting up workspace folders for a machine
+// a bit less manual?", then "allow you to add a git repo for the relevant scheme automatically"). Its owner types or picks
+// a path, or picks one of their schemes to clone, and Citadel sends that to the machine's agent, which checks it and
+// writes its own machine-agent.json (public/machine-agent.mjs editFolders, cloneFolder). Citadel never sends a login:
+// a clone uses whatever GitHub login that PC already has, and says so when it has none.
+import { randomBytes } from 'node:crypto';
+
+/** The first agent that edits its own folders (public/machine-agent.mjs AGENT_VERSION): an older one gets today's file help. */
+export const FOLDER_AGENT = 9;
+/** How long an add, a removal or a suggestion waits for the agent's word. */
+export const EDIT_MS = 20_000;
+/** How long a clone may take before Citadel stops waiting (the agent's own git is stopped at 20 minutes). */
+export const CLONE_MS = 21 * 60_000;
+
+export type FolderOp = 'add' | 'remove' | 'suggest' | 'clone';
+export type FolderAsk = { id: string; op: FolderOp; path?: string; name?: string; url?: string };
+export type FolderAnswer = { ok: true; name?: string; path?: string; paths?: string[]; had?: boolean; adopted?: boolean } | { ok: false; error: string };
+
+/** A clone that is running or failed, for the machine's row: it shows there until the folder arrives or the next try. */
+export interface FolderClone {
+  scheme: string;
+  repo: string;
+  state: 'cloning' | 'failed';
+  error: string | null;
+  since: number;
+}
+
+const text = (v: unknown, max: number) => (typeof v === 'string' ? v.slice(0, max) : undefined);
+
+/** The agent's answer as it sent it, checked. */
+export function cleanAnswer(body: Record<string, unknown>): FolderAnswer {
+  if (body.ok !== true) return { ok: false, error: text(body.error, 1000) || 'the agent refused it' };
+  const paths = Array.isArray(body.paths)
+    ? body.paths
+        .filter((p): p is string => typeof p === 'string')
+        .slice(0, 40)
+        .map((p) => p.slice(0, 500))
+    : undefined;
+  return { ok: true, name: text(body.name, 40), path: text(body.path, 500), ...(paths ? { paths } : {}), ...(body.had === true ? { had: true } : {}), ...(body.adopted === true ? { adopted: true } : {}) };
+}
+
+/** Asks sent to machines' agents and waiting for their word (POST /api/machines/folder-done), by id; and each machine's clone. */
+export class FolderEdits {
+  private waiting = new Map<string, { machineId: number; done: (a: FolderAnswer) => void; timer: NodeJS.Timeout }>();
+  readonly clones = new Map<number, FolderClone>();
+
+  private send: (machineId: number, msg: FolderAsk) => boolean;
+  /** The machines' rows changed: the page hears it. */
+  changed: () => void;
+
+  constructor(send: (machineId: number, msg: FolderAsk) => boolean, changed: () => void = () => {}) {
+    this.send = send;
+    this.changed = changed;
+  }
+
+  /** Clone a scheme's GitHub repo there and add it as a folder: its row shows it cloning, then the folder or why not. */
+  clone(machineId: number, scheme: string, slug: string) {
+    const at: FolderClone = { scheme, repo: slug, state: 'cloning', error: null, since: Date.now() };
+    this.clones.set(machineId, at);
+    this.changed();
+    void this.ask(machineId, { op: 'clone', url: `https://github.com/${slug}.git` }).then((a) => {
+      // A newer try took its place.
+      if (this.clones.get(machineId) !== at) return;
+      if (a.ok) this.clones.delete(machineId);
+      else this.clones.set(machineId, { ...at, state: 'failed', error: a.error });
+      this.changed();
+    });
+  }
+
+  ask(machineId: number, msg: Omit<FolderAsk, 'id'>, ms = msg.op === 'clone' ? CLONE_MS : EDIT_MS): Promise<FolderAnswer> {
+    const id = randomBytes(8).toString('hex');
+    return new Promise((done) => {
+      const timer = setTimeout(() => this.settle(id, { ok: false, error: `the machine's agent didn't answer within ${Math.round(ms / 1000)} seconds` }), ms);
+      timer.unref?.();
+      this.waiting.set(id, { machineId, done, timer });
+      if (!this.send(machineId, { id, ...msg })) this.settle(id, { ok: false, error: "the machine's agent isn't connected" });
+    });
+  }
+
+  /** The agent's word; false when it isn't an ask this machine was sent. */
+  answer(machineId: number, body: Record<string, unknown>): boolean {
+    const id = typeof body.id === 'string' ? body.id : '';
+    if (this.waiting.get(id)?.machineId !== machineId) return false;
+    this.settle(id, cleanAnswer(body));
+    return true;
+  }
+
+  /** Its agent went: what waits on it fails now (a clone may still finish there, and shows up when it connects again). */
+  dropped(machineId: number) {
+    for (const [id, w] of this.waiting) if (w.machineId === machineId) this.settle(id, { ok: false, error: "the machine's agent disconnected" });
+  }
+
+  private settle(id: string, a: FolderAnswer) {
+    const w = this.waiting.get(id);
+    if (!w) return;
+    this.waiting.delete(id);
+    clearTimeout(w.timer);
+    w.done(a);
+  }
+}

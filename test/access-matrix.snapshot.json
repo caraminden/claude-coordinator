@@ -1099,6 +1099,46 @@
   "m1": "401 Not a running contraption turn",
   "m2": "401 Not a running contraption turn"
  },
+ "POST /api/machines/:m/folders": {
+  "anon": "401 Not logged in",
+  "person": "403 Only mx's owner adds or takes out its folders: they're on their computer",
+  "member": "404 No such machine",
+  "outsider": "404 No such machine",
+  "tmA": "403 Only a machine's owner adds its folders",
+  "tmB": "403 Only a machine's owner adds its folders",
+  "m1": "403 A minion may only update itself",
+  "m2": "403 A minion may only update itself"
+ },
+ "POST /api/machines/:m/folders/clone": {
+  "anon": "401 Not logged in",
+  "person": "403 Only mx's owner adds or takes out its folders: they're on their computer",
+  "member": "404 No such machine",
+  "outsider": "404 No such machine",
+  "tmA": "403 Only a machine's owner adds its folders",
+  "tmB": "403 Only a machine's owner adds its folders",
+  "m1": "403 A minion may only update itself",
+  "m2": "403 A minion may only update itself"
+ },
+ "DELETE /api/machines/:m/folders/nope": {
+  "anon": "401 Not logged in",
+  "person": "403 Only mx's owner adds or takes out its folders: they're on their computer",
+  "member": "404 No such machine",
+  "outsider": "404 No such machine",
+  "tmA": "403 Only a machine's owner adds its folders",
+  "tmB": "403 Only a machine's owner adds its folders",
+  "m1": "403 A minion may only update itself",
+  "m2": "403 A minion may only update itself"
+ },
+ "GET /api/machines/:m/folders/suggest": {
+  "anon": "401 Not logged in",
+  "person": "403 Only mx's owner adds or takes out its folders: they're on their computer",
+  "member": "404 No such machine",
+  "outsider": "404 No such machine",
+  "tmA": "403 Only a machine's owner adds its folders",
+  "tmB": "403 Only a machine's owner adds its folders",
+  "m1": "403 A minion may only update itself",
+  "m2": "403 A minion may only update itself"
+ },
  "DELETE /api/machines/:m/job-kinds/nohash": {
   "anon": "401 Not logged in",
   "person": "403 Only mx's owner can change what it always allows",
@@ -1250,6 +1290,16 @@
   "m2": "401 Unknown machine token; make a new one in the Machines panel"
  },
  "GET /api/machines/connect": {
+  "anon": "401 Unknown machine token; make a new one in the Machines panel",
+  "person": "401 Unknown machine token; make a new one in the Machines panel",
+  "member": "401 Unknown machine token; make a new one in the Machines panel",
+  "outsider": "401 Unknown machine token; make a new one in the Machines panel",
+  "tmA": "401 Unknown machine token; make a new one in the Machines panel",
+  "tmB": "401 Unknown machine token; make a new one in the Machines panel",
+  "m1": "401 Unknown machine token; make a new one in the Machines panel",
+  "m2": "401 Unknown machine token; make a new one in the Machines panel"
+ },
+ "POST /api/machines/folder-done": {
   "anon": "401 Unknown machine token; make a new one in the Machines panel",
   "person": "401 Unknown machine token; make a new one in the Machines panel",
   "member": "401 Unknown machine token; make a new one in the Machines panel",

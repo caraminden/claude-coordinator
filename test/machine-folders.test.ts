@@ -1,0 +1,237 @@
+// Folders added from the Machines page (#2373): the agent's own write of machine-agent.json, which keeps its owner's
+// hand edits, the clone of a scheme's repo, and the owner-only routes end to end with the real agent.
+import assert from 'node:assert/strict';
+import type { ChildProcess } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { after, before, test } from 'node:test';
+import { loadConfig } from '../public/machine-agent.mjs';
+import { cloneFolder, cloneProblem, editFolders, folderName, githubSlug, spliceFolder, suggestFolders } from '../public/machine-folders-agent.mjs';
+import { FolderEdits } from '../src/machine-folders.ts';
+import { Store } from '../src/db.ts';
+import { agentToken, bootServer, ok, stopProcs, tempRoot, until, type Booted } from './helpers.ts';
+import { machineFakes } from './machine-fakes.ts';
+
+const tmp = tempRoot('machine-folders-');
+const root = tmp.dir;
+const procs: ChildProcess[] = [];
+let srv: Booted | undefined;
+after(async () => {
+  try {
+    await srv?.settled();
+  } finally {
+    await stopProcs(procs);
+    await tmp.teardown();
+  }
+});
+
+let n = 0;
+const dir = (...names: string[]) => {
+  const d = join(root, `case-${++n}`);
+  for (const name of names) mkdirSync(join(d, name), { recursive: true });
+  mkdirSync(d, { recursive: true });
+  return d;
+};
+
+// An owner's file as written by hand: compact tasks, an odd indent, another block after.
+const HAND = `{
+    "screenshots": true,
+    "workspaces": {
+        "delve": { "path": "C:\\\\work\\\\delve", "tasks": { "build": { "run": ["dotnet", "build"] } } },
+        "vault": {
+            "path": "%USERPROFILE%\\\\Vault",
+            "git_sync": false
+        }
+    },
+    "programs": { "godot": { "path": "C:\\\\Godot\\\\godot.exe" } }
+}
+`;
+
+test('an added folder is one new line: the rest of a hand-written file stays as it was, byte for byte', () => {
+  const out = spliceFolder(HAND, 'peek', { path: 'C:\\work\\peek-auras' });
+  assert.equal(out, HAND.replace('"git_sync": false\n        }\n', '"git_sync": false\n        },\n        "peek": { "path": "C:\\\\work\\\\peek-auras" }\n'));
+  assert.deepEqual(JSON.parse(out).workspaces.peek, { path: 'C:\\work\\peek-auras' });
+  // Taken out again, it is the file it was.
+  assert.equal(spliceFolder(out, 'peek', null), HAND);
+});
+
+test('a folder taken out leaves the others and their commas right, first, middle or only', () => {
+  const three = '{\n  "workspaces": {\n    "a": { "path": "/a" },\n    "b": { "path": "/b" },\n    "c": { "path": "/c" }\n  }\n}\n';
+  assert.equal(spliceFolder(three, 'a', null), '{\n  "workspaces": {\n    "b": { "path": "/b" },\n    "c": { "path": "/c" }\n  }\n}\n');
+  assert.equal(spliceFolder(three, 'b', null), '{\n  "workspaces": {\n    "a": { "path": "/a" },\n    "c": { "path": "/c" }\n  }\n}\n');
+  assert.equal(spliceFolder(three, 'c', null), '{\n  "workspaces": {\n    "a": { "path": "/a" },\n    "b": { "path": "/b" }\n  }\n}\n');
+  assert.equal(spliceFolder('{ "workspaces": { "a": { "path": "/a" } }, "x": 1 }', 'a', null), '{ "workspaces": {}, "x": 1 }');
+});
+
+test('a file with no workspaces, none at all, an empty one, CRLF or one line still gets a readable entry', () => {
+  assert.equal(spliceFolder('{\n  "screenshots": true\n}\n', 'w', { path: '/w' }), '{\n  "screenshots": true,\n  "workspaces": {\n    "w": { "path": "/w" }\n  }\n}\n');
+  assert.equal(spliceFolder('', 'w', { path: '/w' }), '{\n  "workspaces": {\n    "w": { "path": "/w" }\n  }\n}\n');
+  assert.equal(spliceFolder('{\n  "workspaces": {}\n}\n', 'w', { path: '/w' }), '{\n  "workspaces": {\n    "w": { "path": "/w" }\n  }\n}\n');
+  const crlf = spliceFolder('{\r\n  "workspaces": {\r\n    "a": { "path": "/a" }\r\n  }\r\n}\r\n', 'w', { path: '/w' });
+  assert.equal(crlf, '{\r\n  "workspaces": {\r\n    "a": { "path": "/a" },\r\n    "w": { "path": "/w" }\r\n  }\r\n}\r\n');
+  const one = spliceFolder('{"workspaces":{"a":{"path":"/a"}}}', 'w', { path: '/w' });
+  assert.deepEqual(JSON.parse(one), { workspaces: { a: { path: '/a' }, w: { path: '/w' } } });
+});
+
+test("a splice that can't be proved right writes the whole file out, losing no field", () => {
+  // Two entries of one name: JSON keeps the last, so cutting one text span wouldn't remove it.
+  const twice = '{ "workspaces": { "a": { "path": "/1" }, "a": { "path": "/2" } }, "jobs": { "dir": "/j" } }';
+  assert.equal(spliceFolder(twice, 'a', null), '{\n  "workspaces": {},\n  "jobs": {\n    "dir": "/j"\n  }\n}\n');
+});
+
+test("the agent adds a folder that is there, named from it, and refuses one that isn't, a repeat, or a bad file", () => {
+  const d = dir('Peek Auras', 'other');
+  const config = join(d, 'machine-agent.json');
+  writeFileSync(config, '{\n  "screenshots": true\n}\n');
+  assert.deepEqual(editFolders(config, { op: 'add', path: join(d, 'Peek Auras') }), { name: 'Peek-Auras', path: join(d, 'Peek Auras') });
+  assert.equal(readFileSync(`${config}.bak`, 'utf8'), '{\n  "screenshots": true\n}\n', 'the old text is kept beside it');
+  assert.deepEqual([...loadConfig(config).workspaces.keys()], ['Peek-Auras'], 'the agent reads what it wrote');
+  assert.throws(() => editFolders(config, { op: 'add', path: join(d, 'Peek Auras') }), /already there, as folder Peek-Auras/);
+  assert.throws(() => editFolders(config, { op: 'add', path: join(d, 'missing') }), /does not exist on this computer/);
+  assert.throws(() => editFolders(config, { op: 'add', path: 'relative/path' }), /must be a full path/);
+  assert.throws(() => editFolders(config, { op: 'add', path: join(d, 'other'), name: 'Peek-Auras' }), /already a folder called Peek-Auras/);
+  assert.throws(() => editFolders(config, { op: 'add', path: join(d, 'other'), name: 'no spaces' }), /can't be a folder's name/);
+  // Same folder name elsewhere: the next free one.
+  mkdirSync(join(d, 'x', 'Peek Auras'), { recursive: true });
+  assert.equal(editFolders(config, { op: 'add', path: join(d, 'x', 'Peek Auras') }).name, 'Peek-Auras-2');
+  assert.throws(() => editFolders(config, { op: 'remove', name: 'nope' }), /no folder "nope"/);
+  assert.deepEqual(editFolders(config, { op: 'remove', name: 'Peek-Auras' }), { name: 'Peek-Auras' });
+  assert.deepEqual(Object.keys(JSON.parse(readFileSync(config, 'utf8')).workspaces), ['Peek-Auras-2']);
+  // A file the owner broke is theirs to fix: nothing is written over it.
+  writeFileSync(config, '{ "workspaces": { oops');
+  assert.throws(() => editFolders(config, { op: 'add', path: join(d, 'other') }), /isn't valid JSON.*fix it by hand/);
+  assert.equal(readFileSync(config, 'utf8'), '{ "workspaces": { oops');
+  // No file yet: one is made.
+  const fresh = join(d, 'new', 'machine-agent.json');
+  editFolders(fresh, { op: 'add', path: join(d, 'other') });
+  assert.deepEqual(JSON.parse(readFileSync(fresh, 'utf8')), { workspaces: { other: { path: join(d, 'other') } } });
+  assert.equal(folderName('my repo (old)!'), 'my-repo-old');
+});
+
+const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, stdio: 'pipe' });
+
+test('suggestions are git repos in the usual places, leaving out the ones already there', () => {
+  const home = dir('work/a', 'work/b', 'work/notgit', 'Projects/c', '.hidden/d');
+  for (const r of ['work/a', 'work/b', 'Projects/c']) git(join(home, r), 'init', '-q');
+  const paths = suggestFolders({ home, platform: 'linux', taken: [join(home, 'work', 'b')] });
+  assert.deepEqual(paths.sort(), [join(home, 'Projects', 'c'), join(home, 'work', 'a')]);
+});
+
+test("a scheme's repo is cloned into ~/work, one already cloned is adopted, and a missing login says so", async () => {
+  const home = dir();
+  const config = join(home, 'agent', 'machine-agent.json');
+  // A stand-in git: its clone makes the folder, as the real one would; with FAKE_GIT_FAIL set it fails as git does with no login.
+  const fake = join(home, 'git');
+  writeFileSync(fake, `#!/bin/sh\nif [ -n "$FAKE_GIT_FAIL" ]; then echo "fatal: could not read Username for 'https://github.com': terminal prompts disabled" >&2; exit 128; fi\n[ "$GIT_TERMINAL_PROMPT" = 0 ] || exit 3\nmkdir -p "$4"\n`);
+  chmodSync(fake, 0o755);
+  const url = 'https://github.com/caraminden/peek-auras.git';
+  const got = await cloneFolder(config, { url }, { home, platform: 'linux', git: fake });
+  assert.deepEqual(got, { name: 'peek-auras', path: join(home, 'work', 'peek-auras') });
+  assert.deepEqual(JSON.parse(readFileSync(config, 'utf8')).workspaces, { 'peek-auras': { path: join(home, 'work', 'peek-auras') } });
+  // Asked again: it's already a folder here, so nothing changes.
+  assert.deepEqual(await cloneFolder(config, { url }, { home, platform: 'linux', git: fake }), { name: 'peek-auras', path: join(home, 'work', 'peek-auras'), had: true });
+  // A real clone of the repo already in ~/work, not listed: added as it is.
+  const there = join(home, 'work', 'mandate');
+  mkdirSync(there, { recursive: true });
+  git(there, 'init', '-q');
+  git(there, 'remote', 'add', 'origin', 'git@github.com:caraminden/Mandate.git');
+  assert.deepEqual(await cloneFolder(config, { url: 'https://github.com/caraminden/mandate.git' }, { home, platform: 'linux' }), { name: 'mandate', path: there, adopted: true });
+  // Something else by that name: refused, and left alone.
+  mkdirSync(join(home, 'work', 'cantrips'), { recursive: true });
+  await assert.rejects(cloneFolder(config, { url: 'https://github.com/caraminden/cantrips' }, { home, platform: 'linux' }), /already there and isn't a clone of caraminden\/cantrips/);
+  await assert.rejects(cloneFolder(config, { url: 'https://github.com/caraminden/twireader' }, { home, platform: 'linux', git: fake, env: { ...process.env, FAKE_GIT_FAIL: '1' } }), /no GitHub login that can read caraminden\/twireader/);
+  await assert.rejects(cloneFolder(config, { url: 'file:///etc' }, { home, platform: 'linux', git: fake }), /isn't a GitHub repo's https address/);
+  assert.equal(existsSync(join(home, 'work', 'twireader')), false);
+  assert.match(cloneProblem('spawn git ENOENT', 'a/b'), /git isn't installed/);
+  assert.equal(githubSlug('https://github.com/A/B.git'), 'a/b');
+});
+
+test("an ask waits for its own machine's answer, and fails when the agent isn't there, goes, or says nothing", async () => {
+  const sent: unknown[] = [];
+  let online = true;
+  const edits = new FolderEdits((machineId, msg) => (sent.push({ machineId, ...msg }), online));
+  const asked = edits.ask(1, { op: 'add', path: '/p' });
+  const { id } = sent[0] as { id: string };
+  assert.equal(edits.answer(2, { id, ok: true }), false, "another machine can't answer it");
+  assert.equal(edits.answer(1, { id, ok: true, name: 'p', path: '/p', paths: 'nope' }), true);
+  assert.deepEqual(await asked, { ok: true, name: 'p', path: '/p' });
+  const refused = edits.ask(1, { op: 'remove', name: 'x' });
+  edits.answer(1, { id: (sent[1] as { id: string }).id, ok: false, error: 'There is no folder "x"' });
+  assert.deepEqual(await refused, { ok: false, error: 'There is no folder "x"' });
+  const gone = edits.ask(1, { op: 'suggest' });
+  edits.dropped(1);
+  assert.deepEqual(await gone, { ok: false, error: "the machine's agent disconnected" });
+  assert.deepEqual(await edits.ask(1, { op: 'add', path: '/p' }, 20), { ok: false, error: "the machine's agent didn't answer within 0 seconds" });
+  online = false;
+  assert.deepEqual(await edits.ask(1, { op: 'add', path: '/p' }), { ok: false, error: "the machine's agent isn't connected" });
+});
+
+type Row = { id: number; name: string; workspaces: { name: string; path: string }[]; lend: { workspaces: string[] } | null; folders_here: boolean; folder_clone: { state: string; repo: string; error: string | null } | null; managed: boolean | null };
+
+let base = '';
+before(async () => {
+  srv = await bootServer({ root: join(root, 'srv'), env: {} });
+  base = srv.base;
+  procs.push(srv.proc);
+});
+
+test('its owner adds, clones and takes out folders from the page; the agent writes its file, and minions get no say', async () => {
+  const s = srv!;
+  const call = async (path: string, body?: unknown, method = 'GET') => ok(await s.call(path, body, method));
+  mkdirSync(join(root, 'fakes'), { recursive: true });
+  const { startMachineAgent } = machineFakes(join(root, 'fakes'), procs);
+  const home = dir('repo-a', 'repo-b/.git');
+  const config = join(home, 'agent', 'machine-agent.json');
+  mkdirSync(join(home, 'agent'), { recursive: true });
+  const kept = '{\n    "screenshots": true,\n    "programs": { "godot": { "path": "/opt/godot/godot" } }\n}\n';
+  writeFileSync(config, kept);
+  const { machine, token } = await call('/api/machines', { name: 'folders-pc' }, 'POST');
+  startMachineAgent({ base, token, run: ['--config', config], env: { HOME: home, USERPROFILE: home } });
+  const row = async () => ((await call('/api/machines')) as Row[]).find((m) => m.id === machine.id)!;
+  await until('the agent to report', async () => (await row()).folders_here);
+
+  const hints = await call(`/api/machines/${machine.id}/folders/suggest`);
+  assert.deepEqual(hints.paths, [join(home, 'repo-b')], 'the git repos it found');
+
+  const added = await call(`/api/machines/${machine.id}/folders`, { path: join(home, 'repo-a') }, 'POST');
+  assert.deepEqual([added.name, added.machine.workspaces.map((w: { name: string }) => w.name)], ['repo-a', ['repo-a']], 'the answer carries the row with the folder in it');
+  assert.equal(readFileSync(config, 'utf8'), `${kept.slice(0, -3)},\n    "workspaces": {\n      "repo-a": { "path": ${JSON.stringify(join(home, 'repo-a'))} }\n    }\n}\n`, 'only the new entry is written');
+  const refused = await s.call(`/api/machines/${machine.id}/folders`, { path: join(home, 'nowhere') }, 'POST');
+  assert.equal(refused.status, 422);
+  assert.match(String((refused.data as { error: string }).error), /does not exist on this computer/);
+  const store = new Store(join(s.data, 'coordinator.db'));
+  const scheme = store.createProject('Peek', null, machine.owner_id);
+  const ticket = store.createTicket({ project_id: scheme.id, kind: 'ticket', title: 'A minion', permission_mode: 'default', created_by: 'Cara' });
+  const minion = await s.as({ token: agentToken(s.data, ticket.id) })(`/api/machines/${machine.id}/folders`, { path: join(home, 'repo-b') }, 'POST');
+  assert.equal(minion.status, 403, "a minion can't add one");
+
+  // Ticked, then taken out: it is unticked too, and the folder itself stays.
+  await call(`/api/machines/${machine.id}`, { lend: { server: null, workspaces: ['repo-a'] } }, 'PATCH');
+  const removed = await call(`/api/machines/${machine.id}/folders/repo-a`, undefined, 'DELETE');
+  assert.deepEqual([removed.machine.workspaces, removed.machine.lend.workspaces], [[], []]);
+  assert.ok(existsSync(join(home, 'repo-a')));
+  assert.deepEqual(JSON.parse(readFileSync(config, 'utf8')).workspaces, {});
+
+  // A scheme's repo: one already cloned in ~/work is adopted with no network.
+  store.setProjectUpstream(scheme.id, 'https://github.com/caraminden/peek-auras', null);
+  const there = join(home, 'work', 'peek-auras');
+  mkdirSync(there, { recursive: true });
+  git(there, 'init', '-q');
+  git(there, 'remote', 'add', 'origin', 'https://github.com/caraminden/peek-auras.git');
+  const offered = await call(`/api/machines/${machine.id}/folders/suggest`);
+  assert.deepEqual(
+    offered.schemes.map((x: { repo: string }) => x.repo),
+    ['caraminden/peek-auras'],
+  );
+  const started = await call(`/api/machines/${machine.id}/folders/clone`, { scheme: scheme.id }, 'POST');
+  assert.ok(started.machine.folder_clone === null || started.machine.folder_clone.state === 'cloning');
+  const cloned = await until('the clone to show as a folder', async () => {
+    const r = await row();
+    return r.workspaces.some((w) => w.name === 'peek-auras') && !r.folder_clone && r;
+  });
+  assert.equal(cloned.workspaces.find((w) => w.name === 'peek-auras')!.path, there);
+  const bad = await s.call(`/api/machines/${machine.id}/folders/clone`, { scheme: 999 }, 'POST');
+  assert.equal(bad.status, 400);
+  await call(`/api/machines/${machine.id}`, undefined, 'DELETE');
+});

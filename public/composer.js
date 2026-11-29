@@ -1441,7 +1441,7 @@ function renderToolsPicker(t, later) {
   // A machine since gone from the list still shows, ticked, so it can be taken off.
   const offeredMachines = [...(t.offered_machines ?? []), ...machines.filter((n) => !(t.offered_machines ?? []).includes(n))];
   const on = [...(t.media ? ['media'] : []), ...machines, ...plugins.map(pluginName)];
-  button.textContent = !on.length ? 'No extra tools' : on.length === 1 ? on[0] : `${on.length} tools`;
+  button.textContent = !on.length ? 'No tools' : on.length === 1 ? on[0] : `${on.length} tools`;
   button.classList.toggle('is-default', !on.length);
   button.title = `${on.length ? `Extra tools for this minion: ${on.join(', ')}` : 'No extra tools for this minion'}: each costs tokens on every call, and a change breaks the prompt cache once${later}`;
   button.setAttribute('aria-label', button.title);

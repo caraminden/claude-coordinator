@@ -11,6 +11,9 @@ import { CITADEL_TARGET } from '../releases.ts';
 
 type Ctx = Parameters<Route['handler']>[0];
 
+/** Each person's last Status read, for when the next one fails. */
+const lastStatus = new Map<string, Facts['status']>();
+
 async function facts({ app, session }: Pick<Ctx, 'app' | 'session'>, only: number | null): Promise<Facts> {
   const { store } = app;
   const now = Date.now();
@@ -40,16 +43,19 @@ async function facts({ app, session }: Pick<Ctx, 'app' | 'session'>, only: numbe
     asleep: (s.view.runners ?? []).flatMap((r) => ('asleep' in r && r.asleep ? [{ name: r.name, since: r.waitsOn?.since ?? s.view.at }] : [])),
   }));
 
-  const status: Facts['status'] = [];
+  let full: Facts['status'] = [];
   try {
     // The viewer's whole scope, as /api/status reads it: Status caches its read by key, so a narrower one would leave schemes out of theirs.
     const st = await app.status?.read({ canSee: (id) => store.canSee(session, id), admin: !!session.admin, key: String(session.uid) });
     const fixing = (v: { tiles: string[] }, looks: Record<string, { minion: { closed: boolean } | null }>) => v.tiles.some((k) => looks[k]?.minion && !looks[k].minion.closed);
-    if (st && server !== null && canSee(server)) status.push({ scheme: server, name: 'Citadel', verdict: st.citadel.verdict, fixing: fixing(st.citadel.verdict, st.citadel.looks) });
-    for (const a of st?.apps ?? []) if (a.scheme !== null && canSee(a.scheme)) status.push({ scheme: a.scheme, name: a.title, verdict: a.verdict, fixing: fixing(a.verdict, a.looks) });
+    if (st && server !== null && store.canSee(session, server)) full.push({ scheme: server, name: 'Citadel', verdict: st.citadel.verdict, fixing: fixing(st.citadel.verdict, st.citadel.looks) });
+    for (const a of st?.apps ?? []) if (a.scheme !== null) full.push({ scheme: a.scheme, name: a.title, verdict: a.verdict, fixing: fixing(a.verdict, a.looks) });
+    lastStatus.set(String(session.uid ?? session.name), full);
   } catch {
-    // Status's read failing leaves its items out; the other pages' still count.
+    // Status's read failing keeps this person's last one, as its pill kept its last colour, rather than reading all clear.
+    full = lastStatus.get(String(session.uid ?? session.name)) ?? [];
   }
+  const status = full.filter((s) => canSee(s.scheme));
 
   const pool = app.pool?.view();
   const pauses: Facts['pauses'] = [];

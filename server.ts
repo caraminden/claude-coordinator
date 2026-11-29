@@ -2645,6 +2645,7 @@ const shipWatch = new ShipWatch({
     const p = schemeOf(repo);
     return !!p && poolOn(store, p.id);
   },
+  openRuns: (repo) => runnerPool.openRuns(repo),
   pool: (sight) => {
     try {
       runnerPool.pass(sight);

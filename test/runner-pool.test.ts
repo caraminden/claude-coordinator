@@ -490,6 +490,44 @@ test('a run that drops off the lists having finished in between is read once, an
   assert.equal(store.rows.find((x) => x.job_id === 21)!.ended_at, now);
 });
 
+test("a dropped run whose read fails keeps its jobs open and is read again; after a restart the pool's open runs are followed; a pending run's job stays held (Codex review)", async () => {
+  const repo = 'caraminden/peek-auras';
+  const queuedRuns = `repos/${repo}/actions/runs?status=queued&per_page=20`;
+  const pendingRuns = `repos/${repo}/actions/runs?status=pending&per_page=20`;
+  const jobsOf = (id: number) => `repos/${repo}/actions/runs/${id}/jobs?filter=latest&per_page=100`;
+  const job = (id: number, o: Record<string, unknown>) => ({ jobs: [{ id, name: `job ${id}`, labels: ['self-hosted', 'peek-auras-ci'], ...o }] });
+  const gh = github({ [queuedRuns]: { workflow_runs: [{ id: 1 }] }, [`repos/${repo}/actions/runs?status=in_progress&per_page=50`]: { workflow_runs: [] }, [pendingRuns]: { workflow_runs: [{ id: 3 }] }, [jobsOf(1)]: job(11, { status: 'queued' }), [jobsOf(3)]: job(31, { status: 'queued' }) });
+  let now = NOW;
+  const store = books();
+  const m7: PoolPc = { id: 7, name: 'cara-desktop', priority: null, os: ['windows'], session: true, schemes: [PEEK], limit: 8, off: null, hosts: ['DESK'] };
+  const deps = () => ({ scheme: (r: string) => (r === repo ? { id: PEEK, name: 'Peek Auras' } : null), first: () => null, machines: () => [m7], store, log: () => {}, now: () => now });
+  let pool = new RunnerPool(deps());
+  const sights: PoolSight[] = [];
+  const watch = () => new ShipWatch({ repos: () => [repo], as: () => ({}), send: () => {}, get: gh.get, log: () => {}, queued: () => {}, openRuns: (r) => pool.openRuns(r), pool: (s) => void (sights.push(s), pool.pass(s)) });
+  let w = watch();
+  const row = (id: number) => store.rows.find((r) => r.job_id === id)!;
+  await w.tick(now);
+  // Both runs drop off the lists; run 1's read fails (a 404 here, a 502 live): its job stays open. Run 3 was pending: its job stays held.
+  now += POOL.pollMs;
+  gh.pages[queuedRuns] = { workflow_runs: [] };
+  gh.pages[pendingRuns] = { workflow_runs: [] };
+  delete gh.pages[jobsOf(1)];
+  await w.tick(now);
+  assert.equal(row(11).ended_at, null);
+  assert.equal(sights.at(-1)!.jobs.find((j) => j.id === 31)?.pending, true);
+  now += POOL.pollMs;
+  gh.pages[jobsOf(1)] = job(11, { status: 'completed', runner_name: 'pool-m7-w1-j11' });
+  await w.tick(now);
+  assert.deepEqual([row(11).ran_on, row(11).ended_at], [7, now]);
+  // A restart: a new pool and watcher, with run 3's job open in the books and its run on no list. It finished meanwhile.
+  pool = new RunnerPool(deps());
+  w = watch();
+  gh.pages[jobsOf(3)] = job(31, { status: 'completed', runner_name: 'pool-m7-w2-j31' });
+  now += POOL.pollMs;
+  await w.tick(now);
+  assert.deepEqual([row(31).ran_on, row(31).ended_at], [7, now]);
+});
+
 test("the books record where a job ran when its runner was made for another job, or it was first seen finished, and a finished job's row isn't opened again", () => {
   const repo = 'caraminden/peek-auras';
   let now = NOW;

@@ -105,6 +105,8 @@ export interface ShipWatchDeps {
   pool?: (sight: PoolSight) => void;
   /** Whether the repo's scheme is switched to the pool; left out, every repo is. Only those get the pool's extra job reads and a place in its sight, so with none pooled GitHub is asked what it was before the pool. */
   pooled?: (repo: string) => boolean;
+  /** The runs the pool's books hold open jobs in, followed from the first look after a restart (#2386). */
+  openRuns?: (repo: string) => number[];
   get?: GhGet;
   log?: (line: string) => void;
 }
@@ -118,7 +120,7 @@ export class ShipWatch {
   // Each repo's ships at its last good read: a read that fails keeps them, so a GitHub hiccup doesn't lift a squeeze.
   private last = new Map<string, { ships: Ship[]; at: number }>();
   // Each pool repo's runs to follow: those its lists named last look, and those read since with a job not yet ended (#2386).
-  private follow = new Map<string, Map<number, { head: string | null; listed: number }>>();
+  private follow = new Map<string, Map<number, { head: string | null; listed: number; pending: boolean }>>();
   private pausedUntil = 0;
   private busy = false;
   private timer: Job | null = null;
@@ -326,22 +328,27 @@ export class ShipWatch {
   /**
    * The pool's runs no list names this look, read on their own until their jobs have ended (#2386): a run moving from
    * queued to in progress is in neither list for a look, as its first job starts, and a short run can end between looks.
-   * Read as gone, its jobs would end in the books with no runner. A run that can't be read, or no list has named for
-   * POOL.droppedMs, is let go: its jobs end.
+   * Read as gone, its jobs would end in the books with no runner. A read that fails is tried again next look, its jobs
+   * kept open meanwhile; a run no list has named for POOL.droppedMs is let go, and its jobs end.
    */
   private async dropped(repo: string, as: GithubEnv, used: Set<string>, sight: PoolSight, now: number) {
-    // The lists this look read (each in the cache), for each listed run's branch: a ship's run stays a ship's once dropped.
-    const lists = ['queued&per_page=20', 'in_progress&per_page=50', 'pending&per_page=20'].flatMap((q) => (this.cache.get(`repos/${repo}/actions/runs?status=${q}`)?.body as GhRunsBody | null)?.workflow_runs ?? []);
-    const branch = new Map(lists.filter((r) => Number.isInteger(r?.id)).map((r) => [Number(r.id), r.head_branch ?? null]));
+    // The lists this look read (each in the cache), for each listed run's branch and hold: a ship's run stays a ship's
+    // once dropped, and a pending one's jobs stay held.
+    const lists = ['queued&per_page=20', 'in_progress&per_page=50', 'pending&per_page=20'].flatMap((q) => ((this.cache.get(`repos/${repo}/actions/runs?status=${q}`)?.body as GhRunsBody | null)?.workflow_runs ?? []).map((r) => ({ r, pending: q.startsWith('pending') })));
+    const named = new Map(lists.filter(({ r }) => Number.isInteger(r?.id)).map(({ r, pending }) => [Number(r.id), { head: r.head_branch ?? null, pending }]));
     const listed = [...sight.runs].filter((k) => k.startsWith(`${repo}#`)).map((k) => Number(k.slice(repo.length + 1)));
-    const next = new Map(listed.map((id) => [id, { head: branch.get(id) ?? null, listed: now }]));
-    for (const [id, f] of this.follow.get(repo) ?? []) {
+    const next = new Map(listed.map((id) => [id, { head: named.get(id)?.head ?? null, listed: now, pending: named.get(id)?.pending ?? false }]));
+    const had = this.follow.get(repo) ?? new Map((this.deps.openRuns?.(repo) ?? []).map((id) => [id, { head: null, listed: now, pending: false }]));
+    for (const [id, f] of had) {
       if (next.has(id) || now - f.listed >= POOL.droppedMs) continue;
       let jobs: GhJob[];
       try {
         jobs = ((await this.read(`repos/${repo}/actions/runs/${id}/jobs?filter=latest&per_page=100`, as, used)) as GhJobsBody | null)?.jobs ?? [];
       } catch (err) {
         if (err instanceof RateLimited) throw err;
+        // Listed but unread: the pool keeps its jobs open.
+        sight.runs.add(`${repo}#${id}`);
+        next.set(id, f);
         continue;
       }
       sight.runs.add(`${repo}#${id}`);
@@ -352,7 +359,7 @@ export class ShipWatch {
         if (j.status !== 'completed') open = true;
         if (j.status !== 'queued' && j.status !== 'in_progress' && j.status !== 'completed') continue;
         const seen = seenJob(repo, { id, head_branch: f.head }, j);
-        if (seen) sight.jobs.push(seen);
+        if (seen) sight.jobs.push(f.pending && seen.status === 'queued' ? { ...seen, pending: true } : seen);
       }
       if (open) next.set(id, f);
     }

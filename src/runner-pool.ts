@@ -690,6 +690,12 @@ export class RunnerPool {
     return [...(this.open?.values() ?? [])].some((o) => o.run === run && o.repo.toLowerCase() === r && o.runner === null && this.able(o.scheme).length > 0);
   }
 
+  /** The runs whose jobs the books hold open, for ShipWatch to follow from its first look after a restart (#2386). */
+  openRuns(repo: string): number[] {
+    const runs = this.open ? [...this.open.values()].map((o) => [o.repo, o.run] as const) : this.d.store.poolOpen().map((r) => [r.repo, r.run_id] as const);
+    return [...new Set(runs.filter(([r]) => r === repo).map(([, run]) => run))];
+  }
+
   /** An agent's word on a slot (src/runner-slots.ts onReport): a runner that took its job keeps its room until it is seen running; one that ended or stopped is gone. */
   onSlot(r: Pick<SlotReport, 'runner' | 'event'>) {
     const rec = this.started.get(r.runner);

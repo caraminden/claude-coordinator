@@ -138,14 +138,15 @@ test("Who gets it is a list of scheme chips on each role's row under Choose what
   assert.deepEqual(await saved(), []);
   assert.equal(await page.eval(`!!${tools}.querySelector('input[type=radio]')`), false, 'no "every scheme an admin owns" radio');
   // Two picks in a row both count, before either answer is back.
-  await page.eval(`${chip('P')}.click(); ${chip('Other scheme')}.click()`);
-  assert.deepEqual(await chips(), ['Other scheme', 'P'], 'at once');
+  // At once: read in the clicks' own task (a machines update already on its way can redraw from the server's word in between two calls).
+  const both = await page.eval<string[]>(`(() => { ${chip('P')}.click(); ${chip('Other scheme')}.click(); return [...${tools}.querySelectorAll('.role-schemes .chip[aria-pressed=true]')].map((c) => c.textContent); })()`);
+  assert.deepEqual(both, ['Other scheme', 'P'], 'at once');
   await wait('both to be saved', savedIs(2));
   // The first answer's broadcast can show the list without the second pick for a moment; it comes back with its own.
   await wait('both chips', `${tools}.querySelectorAll('.role-schemes .chip[aria-pressed=true]').length === 2`);
   assert.deepEqual(await chips(), ['Other scheme', 'P']);
-  await page.eval(`${chip('P')}.click()`);
-  assert.deepEqual(await chips(), ['Other scheme']);
+  const left = await page.eval<string[]>(`(() => { ${chip('P')}.click(); return [...${tools}.querySelectorAll('.role-schemes .chip[aria-pressed=true]')].map((c) => c.textContent); })()`);
+  assert.deepEqual(left, ['Other scheme']);
   await wait('the removal to be saved', savedIs(1));
   assert.deepEqual(await saved(), [other.id]);
 });

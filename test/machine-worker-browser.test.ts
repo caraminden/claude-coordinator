@@ -75,10 +75,10 @@ async function word() {
 test('switched on, the card shows the command at once, and it follows the caps as they are typed', { skip }, async () => {
   // Not set up, the tile offers Set up in the switch's place: it switches turns on and opens the steps (spec section 4).
   assert.equal(await page.eval(`${tile()}.querySelector('.rules-switch')`), null);
-  await page.eval(`[...${tile()}.querySelectorAll('button')].find((b) => b.textContent === 'Set up').click()`);
-  // At once: before the server has answered.
-  assert.equal(await page.eval(`${turnsSwitch()}.getAttribute('aria-checked')`), 'true');
-  assert.equal(await page.eval(`${turnsSwitch()}.getAttribute('aria-label')`), 'Minion turns on my-pc');
+  // At once: read in the click's own task, before the server has answered (a machines update already on its way can
+  // redraw the card from the server's word in between two calls, until the switch's own answer lands).
+  const now = await page.eval<[string, string]>(`(() => { [...${tile()}.querySelectorAll('button')].find((b) => b.textContent === 'Set up').click(); const s = ${turnsSwitch()}; return [s?.getAttribute('aria-checked'), s?.getAttribute('aria-label')]; })()`);
+  assert.deepEqual(now, ['true', 'Minion turns on my-pc']);
   await wait('the command', `!!${worker('.worker-command pre')}`);
   const command = () => page.eval<string>(`${worker('.worker-command pre')}.textContent`);
   // Caps left on auto are left out: the install sizes them from that PC (#2250).

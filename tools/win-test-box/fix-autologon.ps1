@@ -49,16 +49,25 @@ if ((Read-Host $ask) -ne 'y') { Write-Host "Not restarted. The report is at $rep
 $before = (Get-BoxState).Boot
 if ($Drill) { Invoke-Box Drill | ForEach-Object { "  $_" } | Tee-Object -FilePath $report -Append }
 # The drill's first start stays at the sign-in screen for 3 minutes before the box's task restarts it.
-$grace = if ($Drill) { 8 } else { 3 }
+$grace = if ($Drill) { 10 } else { 3 }
 Invoke-Command -VMName $Name -Credential $cred -ScriptBlock { shutdown.exe /r /t 5 /c 'Citadel: testing autologon' | Out-Null }
 Write-Host "Restarting; waiting for it to come back and sign itself in (up to $($grace + 7) minutes)..."
 $deadline = (Get-Date).AddMinutes($grace + 7)
 $upSince = $null
+$firstBoot = $null
 $verdict = "FAIL: the box did not come back within $($grace + 7) minutes. Connect to it in Hyper-V Manager and look."
 while ((Get-Date) -lt $deadline) {
   Start-Sleep -Seconds 15
   try { $s = Get-BoxState } catch { continue }
   if ($s.Boot -le $before) { continue }
+  if (-not $firstBoot) { $firstBoot = $s.Boot }
+  # A drill's pass is the start after the box's own restart; signed in on the first one, the drill proved nothing.
+  if ($Drill -and $s.Boot -le $firstBoot) {
+    if ($s.User -or $s.Shells) { $verdict = 'FAIL: someone was signed in on the first restart (by hand, or the autologon was not broken), so the drill proved nothing.'; break }
+    if (-not $upSince) { $upSince = Get-Date }
+    if (((Get-Date) - $upSince).TotalMinutes -gt $grace) { $verdict = "FAIL: the box's own task did not restart it within $grace minutes of the drill's restart."; break }
+    continue
+  }
   if ($s.User -or $s.Shells) { $verdict = "PASS: the box restarted and signed itself in as $($s.User)."; break }
   if (-not $upSince) { $upSince = Get-Date }
   if (((Get-Date) - $upSince).TotalMinutes -gt $grace) { $verdict = "FAIL: the box restarted but nobody is signed in after $grace minutes."; break }

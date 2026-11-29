@@ -89,6 +89,17 @@ test('the night hold: 22:00 to 08:00 in the owner’s time zone', () => {
   assert.equal(quietAt('Not/AZone', NIGHT), true, 'an unknown zone falls back to Pacific');
   assert.equal(quietEnds(LA, NIGHT), Date.parse('2026-12-01T16:00:00Z'));
   assert.equal(quietEnds(LA, AFTERNOON), AFTERNOON);
+  assert.equal(quietEnds(LA, Date.parse('2026-12-01T15:59:30Z')), Date.parse('2026-12-01T16:00:00Z'));
+  assert.equal(quietEnds('Europe/London', NIGHT), Date.parse('2026-12-01T08:00:00Z'));
+  // The night clocks fall back (Nov 1, 2026 in Los Angeles): 08:00 is 16:00 UTC, not 15:00.
+  assert.equal(quietEnds(LA, Date.parse('2026-11-01T06:00:00Z')), Date.parse('2026-11-01T16:00:00Z'));
+  assert.equal(quietEnds(LA, Date.parse('2026-03-08T07:00:00Z')), Date.parse('2026-03-08T15:00:00Z'), 'and when they spring forward');
+});
+
+test('away names the day once it is 20 hours or more ago', () => {
+  const body = (lastSeenAt: number) => casesOf(facts({ here: false, lastSeenAt }), LA)[0]!.body;
+  assert.match(body(AFTERNOON - 3 * HOUR), /offline since 11:00 AM PST,/);
+  assert.match(body(AFTERNOON - 3 * 24 * HOUR), /offline since Nov 27, 2:00 PM PST,/);
 });
 
 test('a case that opens at night waits for 08:00 and then sends once', () => {
@@ -162,7 +173,7 @@ function world() {
     push: async (name, msg) => void pushes.push({ name, msg }),
     now: () => s.now,
   };
-  return { store, amy, scheme, m, pushes, tests, s, notices: new MachineNotices(deps) };
+  return { store, amy, scheme, m, pushes, tests, s, deps, notices: new MachineNotices(deps) };
 }
 
 const run = (o: Partial<Run>): Run => ({ id: 'r', role: 'gpu', kind: 'test', at: 0, by: 'Amy', done: 0, ok: true, why: null, admin: null, worker_install: false, steps: [], report: null, shot: null, ...o });
@@ -188,6 +199,20 @@ test("a sweep pushes to the machine's owner once, shows a Home line that opens i
   w.store.updateMachine(w.m.id, { last_seen_at: w.s.now });
   await w.notices.sweep();
   assert.deepEqual(w.notices.lines({ name: 'Amy', uid: w.amy.id }), []);
+});
+
+test('a server restart keeps an away spell it already sent: no Home gap, no second push', async () => {
+  const w = world();
+  w.store.setMachineRole(w.m.id, 'gpu', { on: true });
+  await w.notices.sweep();
+  assert.equal(w.pushes.length, 1);
+  const restarted = new MachineNotices({ ...w.deps, startedAt: w.s.now });
+  for (let i = 0; i < 4; i++) {
+    w.s.now += HOUR;
+    await restarted.sweep();
+    assert.equal(restarted.lines({ name: 'Amy', uid: w.amy.id }).length, 1, `still shown ${i + 1} h after the restart`);
+  }
+  assert.equal(w.pushes.length, 1, 'once per spell, across a restart');
 });
 
 test('at night the Home line shows at once with when it rings, and the push waits', async () => {

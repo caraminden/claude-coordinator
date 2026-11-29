@@ -68,6 +68,8 @@ export interface NoticeFacts {
   lastSeenAt: number | null;
   /** When this server started: a restart isn't the machine's absence. */
   startedAt: number;
+  /** Its away spell is open from before: a restart since doesn't close it. */
+  awayOpen?: boolean;
   rolesOn: Role[];
   /** A manner of its owner's (pause, lending hours) holds it, so its absence is theirs to choose. */
   held: string | null;
@@ -86,17 +88,18 @@ export interface NoticeFacts {
 
 const listOf = (names: string[]) => (names.length < 3 ? names.join(' and ') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);
 
-/** A clock time in `tz`, "3:05 PM PST". */
-export function clockIn(tz: string, at: number): string {
-  return new Intl.DateTimeFormat('en-US', { timeZone: safeTz(tz), hour: 'numeric', minute: '2-digit', timeZoneName: 'short' }).format(at);
+/** A clock time in `tz`, "3:05 PM PST", with its day ("Nov 27, 3:05 PM PST") when it's 20 h or more before `now`. */
+export function clockIn(tz: string, at: number, now = at): string {
+  const day = now - at >= 20 * HOUR ? ({ month: 'short', day: 'numeric' } as const) : {};
+  return new Intl.DateTimeFormat('en-US', { timeZone: safeTz(tz), ...day, hour: 'numeric', minute: '2-digit', timeZoneName: 'short' }).format(at);
 }
 
 /** Every case open on one machine now. Pure. */
 export function casesOf(f: NoticeFacts, tz: string): Case[] {
   const out: Case[] = [];
   const roles = listOf(f.rolesOn.map((r) => ROLE_NAMES[r]));
-  if (!f.here && f.rolesOn.length && f.lastSeenAt !== null && !f.held && f.now - Math.max(f.lastSeenAt, f.startedAt) >= NOTICE.awayMs) {
-    out.push({ kind: 'away', title: `${f.name} is away`, body: `It has been offline since ${clockIn(tz, f.lastSeenAt)}, with ${roles} switched on. Turn it on, or check its network.` });
+  if (!f.here && f.rolesOn.length && f.lastSeenAt !== null && !f.held && f.now - Math.max(f.lastSeenAt, f.awayOpen ? 0 : f.startedAt) >= NOTICE.awayMs) {
+    out.push({ kind: 'away', title: `${f.name} is away`, body: `It has been offline since ${clockIn(tz, f.lastSeenAt, f.now)}, with ${roles} switched on. Turn it on, or check its network.` });
   }
   if (f.here && f.signedOut && f.rolesOn.includes('screen')) {
     out.push({ kind: 'signin', title: `${f.name} needs you to sign in`, body: 'Windows restarted it and nobody has signed in since, so its Windows screen jobs wait. CI and builds still run. Sign in on that PC.' });
@@ -161,16 +164,30 @@ function safeTz(tz: string): string {
 }
 
 /** Whether pushes wait at `now` in `tz`: from NOTICE.quiet.from to NOTICE.quiet.to o'clock. */
+const clocks = new Map<string, Intl.DateTimeFormat>();
+/** The hour and minute at `now` in `tz`. */
+function hourMin(tz: string, now: number): [number, number] {
+  let f = clocks.get(tz);
+  if (!f) clocks.set(tz, (f = new Intl.DateTimeFormat('en-US', { timeZone: safeTz(tz), hour: 'numeric', minute: 'numeric', hourCycle: 'h23' })));
+  const parts = f.formatToParts(now);
+  const of = (type: string) => Number(parts.find((p) => p.type === type)?.value ?? 0);
+  return [of('hour'), of('minute')];
+}
+
+/** Whether pushes wait at `now` in `tz`: from NOTICE.quiet.from to NOTICE.quiet.to o'clock. */
 export function quietAt(tz: string, now: number): boolean {
-  const hour = Number(new Intl.DateTimeFormat('en-US', { timeZone: safeTz(tz), hour: 'numeric', hourCycle: 'h23' }).format(now));
+  const [hour] = hourMin(tz, now);
   return hour >= NOTICE.quiet.from || hour < NOTICE.quiet.to;
 }
 
 /** When the quiet hours around `now` end, to the minute; `now` when they don't hold. */
 export function quietEnds(tz: string, now: number): number {
-  let t = now;
-  // Up to the night's length in minutes: whole hours in every zone this matters for.
-  for (let i = 0; i < 24 * 60 && quietAt(tz, t); i++) t = (Math.floor(t / MIN) + 1) * MIN;
+  if (!quietAt(tz, now)) return now;
+  const [h, m] = hourMin(tz, now);
+  let t = Math.floor(now / MIN) * MIN + ((((NOTICE.quiet.to * 60 - h * 60 - m) % 1440) + 1440) % 1440) * MIN;
+  // A clock change overnight moves 08:00 by its size: walk on from there (at most a few steps).
+  while (quietAt(tz, t)) t += 15 * MIN;
+  while (!quietAt(tz, t - 15 * MIN) && t - 15 * MIN > now) t -= 15 * MIN;
   return t;
 }
 
@@ -220,7 +237,7 @@ export class MachineNotices {
   }
 
   /** The facts casesOf reads for one machine. */
-  facts(m: Machine, now: number): NoticeFacts {
+  facts(m: Machine, now: number, was?: Spells): NoticeFacts {
     const roles = this.d.store.machineRoles(m.id);
     const on = roles.filter((r) => r.on).map((r) => r.role);
     const failed = on.filter(isSetupRole).flatMap((role) => {
@@ -232,6 +249,7 @@ export class MachineNotices {
       here: this.d.here(m.id),
       lastSeenAt: this.d.lastSeen?.(m) ?? m.last_seen_at ?? null,
       startedAt: this.d.startedAt,
+      awayOpen: !!was?.away && was.away.cleared === undefined,
       rolesOn: on,
       held: this.d.held(m.id),
       signedOut: this.d.signedOut(m.id),
@@ -252,7 +270,7 @@ export class MachineNotices {
       if (!owner || owner.disabled_at) continue;
       const tz = personTz(this.d.store, owner.name);
       const was = this.d.store.getSetting<Spells>(spellsKey(m.id)) ?? {};
-      const { spells, send } = step(was, casesOf(this.facts(m, now), tz), now, quietAt(tz, now));
+      const { spells, send } = step(was, casesOf(this.facts(m, now, was), tz), now, quietAt(tz, now));
       if (JSON.stringify(spells) !== JSON.stringify(was)) {
         if (Object.keys(spells).length) this.d.store.setSetting(spellsKey(m.id), spells);
         else this.d.store.deleteSetting(spellsKey(m.id));

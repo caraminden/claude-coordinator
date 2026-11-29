@@ -52,7 +52,8 @@ merge_env() {
 }
 scheme_env=$(dirname "$(dirname "$dir")")/$(basename "$(dirname "$dir")").env
 # sccache keeps its cache in the slot's own home (~/.cache/sccache), held to 4 GB (friends' PCs F3): the agent's disk budget counts it with the slot.
-merge_env "$scheme_env" 'DOTNET_CLI_TELEMETRY_OPTOUT=1' 'DOTNET_NOLOGO=1' "HOME=$dir/home" 'SCCACHE_CACHE_SIZE=4G' ${upload:+"CITADEL_UPLOAD_MBPS=$upload"} > .env
+merge_env "$scheme_env" 'DOTNET_CLI_TELEMETRY_OPTOUT=1' 'DOTNET_NOLOGO=1' "HOME=$dir/home" 'SCCACHE_CACHE_SIZE=4G' > .env
+[[ -z $upload ]] || echo "CITADEL_UPLOAD_MBPS=$upload" >> .env
 [[ -f $scheme_env ]] && say "the slot's .env takes $scheme_env's lines"
 cfg=$(curl -fsS -X POST -H 'Content-Type: application/json' --data "{\"once\":\"$once\"}" "$url/api/machines/runner-jit" 2>&1) || fail "Citadel didn't hand over the runner's config: ${cfg:0:200}"
 [[ $cfg =~ ^[A-Za-z0-9+/=]{100,}$ ]] || fail "Citadel's answer isn't a runner config"

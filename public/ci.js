@@ -3,6 +3,7 @@
 // scheme with CI. Overview: its open problems with what, why and the fix, each workflow's verdict on main, its runners and
 // what they run, the queue, and the CI desktop's load (collapsed); History: recent runs (#1019). It reads /api/ci
 // (src/ci-health.ts snapshot) and changes nothing. The CI chip beside Releases (and the top bar's) opens it, its dot the worst it shows.
+/** @import { WaitsOn } from './types/releases.js' */
 /** @import { CiPool, CiPoolJob, CiRead, CiScheme, CiProblem, CiRun, CiFallback, CiViewData, CiWho, CiWaitingJob, CiRunningJob, CiPendingRun, CiQueue, CiWorkflow, PcView, HostLoad, ReadFailed, TestHealth, CiNumbersView } from './types/ci.js' */
 /** @import { ListedTicket } from './types/list.js' */
 /** @import { View, Scheme } from './types.js' */
@@ -19,6 +20,8 @@ import { numbersTab, readNumbers } from './ci-numbers.js';
 import { codeTab, readCode } from './code-map.js';
 import { flowTab, readFlow } from './work-flow.js';
 import { shortSpan } from './releasemath.js';
+import { waitsChip } from './waits-on.js';
+import { freesIn } from './ci-why.js';
 import { LAST_SCHEME } from './sidebar.js';
 import { scopedPageHash } from './page-scope.js';
 import { usage } from './core.js';
@@ -297,7 +300,13 @@ function runningBlock(s, now, ui) {
   const running = (v.running ?? []).filter((j) => !ships.has(j.run));
   const own = v.runners ?? [];
   const names = new Set(own.map((r) => r.name));
-  const jobCell = (/** @type {CiRunningJob} */ j) => [ext(`https://github.com/${v.slug}/actions/runs/${j.run}`, j.name), ' · ', whoText(j), j.workflow ? h('span', { class: 'muted', title: `Run of ${j.workflow}` }, ` · ${j.workflow}`) : '', j.sha ? [' ', ext(`https://github.com/${v.slug}/commit/${j.sha}`, j.sha)] : ''];
+  const jobCell = (/** @type {CiRunningJob} */ j) => [
+    ext(`https://github.com/${v.slug}/actions/runs/${j.run}`, j.name),
+    ' · ',
+    j.why ? h(j.who?.href ? 'a' : 'span', { ...(j.who?.href ? { href: j.who.href } : {}), title: j.who?.label ?? '' }, j.why.text) : whoText(j),
+    j.workflow ? h('span', { class: 'muted', title: `Run of ${j.workflow}` }, ` · ${j.workflow}`) : '',
+    j.sha ? [' ', ext(`https://github.com/${v.slug}/commit/${j.sha}`, j.sha)] : '',
+  ];
   const since = (/** @type {CiRunningJob | undefined} */ j) => (j ? shortSpan(now - Date.parse(j.since)) : null);
   const rows = own.map((r) => {
     const j = running.find((x) => x.runner === r.name);
@@ -313,8 +322,8 @@ function runningBlock(s, now, ui) {
           ? jobCell(j)
           : h(
               'span',
-              { class: 'muted', title: word === 'asleep' ? 'Its PC stopped it to make room for minion turns (Citadel balances the PC between them); it wakes when work comes' : null },
-              word === 'asleep' ? 'wakes when work comes' : word === 'offline' ? (r.offlineSince ? `since ${when(r.offlineSince)}` : 'offline') : (r.job ?? (word === 'busy' ? 'a job from an older run' : 'waiting for work')),
+              { class: 'muted', title: word === 'asleep' ? "Asleep on purpose: its PC stopped it to make room for minion turns (Citadel balances the PC between them); it wakes when a job comes. GitHub calls it offline: only Citadel's page says asleep" : null },
+              word === 'asleep' ? [r.waitsOn ? waitsChip(r.waitsOn, { since: false }) : '', ' wakes when a job comes'] : word === 'offline' ? (r.offlineSince ? `since ${when(r.offlineSince)}` : 'offline') : (r.job ?? (word === 'busy' ? 'a job from an older run' : 'waiting for work')),
             ),
       ),
     };
@@ -339,7 +348,10 @@ function runningBlock(s, now, ui) {
     ...(ui.hostedOpen ? theirs.map((j) => hueRow({ hue: 'running', lead: 'running', meta: since(j) }, h('strong', { title: j.runner }, j.runner), ' ', jobCell(j))) : []),
   ]);
   const queues = queuesBut(v, ships);
-  const head = queues.length ? queues.map(queueWords).join(' · ') : 'nothing queued';
+  const nothingWaits = !queues.length && !(v.pending ?? []).length;
+  const head = queues.length ? queues.map(queueWords).join(' · ') : 'nothing waits';
+  // Nothing waits for a runner (#2340): the section says so, and that the busy ones free by themselves, about when.
+  const frees = nothingWaits && running.length ? freesIn(v, running, now) : null;
   // The Runners tab's notes (#1019: runners moved onto Overview), for a repo whose runners can't be listed or that has none.
   const note = v.runners === null ? "CI health can't list this repo's runners: it needs a repo admin's linked GitHub." : !own.length ? "No self-hosted runners; jobs run on GitHub's." : v.runs.some(githubShip) ? "Ships don't run here unless GitHub can't take them (see Fallbacks)." : '';
   const busy = count('busy') + theirs.length + poolJobs.length,
@@ -347,7 +359,7 @@ function runningBlock(s, now, ui) {
     asleep = count('asleep');
   const [tone, word] = off ? ['warn', `${off} offline`] : busy ? ['info', `${busy} busy`] : asleep ? ['ok', `${asleep} asleep`] : ['ok', 'Idle'];
   const [row] = settingsRow(
-    { key: `ci-running-${s.id}`, icon: 'box', hue: busy ? 'running' : 'done', title: 'Runners and what they run', summary: [toneChip(tone, word), head] },
+    { key: `ci-running-${s.id}`, icon: 'box', hue: busy ? 'running' : 'done', title: 'Runners and what they run', summary: [toneChip(tone, word), v.whySummary || '', v.whySummary ? ' · ' : '', head, frees ? [' ', waitsChip(frees, { since: false })] : ''] },
     statTiles([String(busy), 'busy', 'running'], [String(count('idle')), 'idle', 'done'], asleep && [String(asleep), 'asleep', 'muted'], off && [String(off), 'offline', 'danger']),
     showFirst({ key: `ci-running-${s.id}`, items, n: 6, noun: 'runners' }),
     note ? h('p', { class: 'look-prose' }, note) : null,

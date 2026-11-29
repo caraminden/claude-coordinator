@@ -4,6 +4,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { runUrl, servers } from './ci-problems.ts';
 import type { Ticket } from './db.ts';
+import type { WaitsOn } from './waits-on.ts';
 const run = promisify(execFile);
 
 export interface Run {
@@ -109,7 +110,7 @@ export interface CiView {
   slug: string;
   branch: string;
   /** Null when its runners can't be listed (no repo admin's linked GitHub). */
-  runners: { name: string; status: string; busy: boolean; labels: string[]; job: string | null; offlineSince: number | null; asleep?: true }[] | null;
+  runners: { name: string; status: string; busy: boolean; labels: string[]; job: string | null; offlineSince: number | null; asleep?: true; waitsOn?: WaitsOn }[] | null;
   waiting: { name: string; labels: string[]; since: string; run: number; branch?: string; event?: string; minion?: number | null }[];
   /** Jobs running now, on which runner, since when and for which minion (Cara, 2026-11-18: "show what is running on the CI"); absent in older views. */
   running?: { name: string; runner: string; since: string; run: number; branch?: string; event?: string; minion?: number | null; workflow?: string; sha?: string }[];

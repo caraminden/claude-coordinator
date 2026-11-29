@@ -58,6 +58,11 @@ export function ciHold(why: string, status: string, since: number, projectId: nu
   return itself(why, since, 'Waits for the run before it', 'it starts by itself when that one ends', page);
 }
 
+/** A standing runner Citadel's plan has put to sleep (#2340): on purpose, GitHub calls it offline, and it wakes when a job comes. */
+export function asleepWait(since: number): WaitsOn {
+  return { on: 'rest', who: null, since, chip: 'On purpose', why: "Asleep on Citadel's plan: its PC stopped it to make room for minion turns. GitHub calls it offline", next: 'Nothing to do: it wakes when a job comes' };
+}
+
 /** A run or ship that failed and needs a fix before anything after it goes out: red, and says what it holds up. */
 export function blocked(why: string, since: number, chip: string, next: string, page?: WaitsOn['page'], blocks = 'the next release'): WaitsOn {
   return { on: 'blocked', who: null, since, chip, why, next, blocks, ...(page && { page }) };

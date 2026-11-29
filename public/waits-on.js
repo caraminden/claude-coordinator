@@ -36,10 +36,10 @@ export const waitsWhy = (w) => `${w.why} · since ${pacificClock(w.since)}`;
 
 /**
  * The chip: its icon, its words ("Waits on Alex's go", or "Needs your go" when `you` can give it) and how long; its
- * hover says the why and the clock it began at. @param {WaitsOn} w @param {{ you?: boolean, now?: number }} [o]
+ * hover says the why and the clock it began at. @param {WaitsOn} w @param {{ you?: boolean, now?: number, since?: boolean }} [o] (`since: false` leaves the time off, for a chip whose words carry their own)
  */
-export function waitsChip(w, { you = false, now = Date.now() } = {}) {
-  return h('span', { class: `wo t-${waitsTone(w, you)}`, title: waitsWhy(w), 'data-on': w.on }, waitsIcon(w.on), h('b', {}, you ? 'Needs your go' : w.chip), h('span', { class: 'since' }, ` · ${waitsSince(w, now)}`));
+export function waitsChip(w, { you = false, now = Date.now(), since = true } = {}) {
+  return h('span', { class: `wo t-${waitsTone(w, you)}`, title: waitsWhy(w), 'data-on': w.on }, waitsIcon(w.on), h('b', {}, you ? 'Needs your go' : w.chip), since ? h('span', { class: 'since' }, ` · ${waitsSince(w, now)}`) : '');
 }
 
 /**

@@ -2,6 +2,7 @@
 // Part of the page's shapes: the rules and the shared core are in ../types.d.ts.
 
 import type { TicketState } from '../types.js';
+import type { WaitsOn } from './releases.js';
 
 // Round 4: ci-health.js (GET api/projects/:id/test-health: src/routes/projects.ts, src/fast-mode.ts view, src/land-reds.ts)
 export interface FastModeView {
@@ -332,6 +333,8 @@ export interface CiRunner {
   offlineSince: number | null;
   /** Its PC's agent stopped it on Citadel's plan (#2239): asleep, not offline. */
   asleep?: true;
+  /** Why it sleeps, as a wait (#2340): on purpose, wakes when a job comes. */
+  waitsOn?: WaitsOn;
 }
 
 export interface CiWaitingJob {
@@ -345,7 +348,15 @@ export interface CiWaitingJob {
   who?: CiWho;
 }
 
+/** Why a running job runs (#2340, src/ci-why.ts). */
+export interface CiWhy {
+  kind: 'after-ship' | 'pr' | 'duplicate' | 'scheduled' | 'by-hand' | 'branch';
+  text: string;
+  minion?: number;
+}
+
 export interface CiRunningJob {
+  why?: CiWhy;
   name: string;
   runner: string;
   /** The run's workflow and its commit (#2330), and for a runner-pool runner the machine it is on. */
@@ -394,6 +405,8 @@ export interface CiViewData {
   runners: CiRunner[] | null;
   waiting: CiWaitingJob[];
   running?: CiRunningJob[];
+  /** The counts of why the jobs run (#2340): "4 after-ship checks · 1 duplicate". */
+  whySummary?: string;
   queues?: CiQueue[];
   pending?: CiPendingRun[];
   workflows: CiWorkflow[];

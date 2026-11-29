@@ -359,14 +359,18 @@ test('Citadel sends a self-updating machine agent its manifest on connect and af
   }
 });
 
-test("an agent that can't update itself doesn't take a self-updating agent's row: it is told to wait, and the row keeps no Update", () => {
+test("an agent that can't update itself doesn't take a live self-updating agent's row: it is told to wait, and the row keeps no Update", (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
   const store = new Store(':memory:');
-  const streams: (EventEmitter & { written: string[]; ended: boolean })[] = [];
+  const streams: (EventEmitter & { written: string[]; ended: boolean; status?: number })[] = [];
   const stream = () => {
     const res = Object.assign(new EventEmitter(), {
       written: [] as string[],
       ended: false,
-      writeHead() {},
+      status: undefined as number | undefined,
+      writeHead(code: number) {
+        this.status = code;
+      },
       write(w: string) {
         this.written.push(w);
         return true;
@@ -393,14 +397,32 @@ test("an agent that can't update itself doesn't take a self-updating agent's row
     assert.ok(!said(live).some((m) => m.replaced), 'the self-updating agent keeps its row');
     assert.deepEqual(said(stray), [{ replaced: true, by: 'DESK' }], 'the stray is told another agent has it, so it waits, with no hello to report after');
     assert.ok(stray.ended, "the stray's stream is closed");
+    assert.equal(stray.status, 200, 'an ok answer, so the old agent reads the message and waits instead of retrying at once');
     const row = relay.list().find((m) => m.id === desk.id)!;
     assert.deepEqual([row.update, row.agent_self_update], [false, true], 'the row stays on the self-updating agent: no Update');
 
-    // A newer connection still wins otherwise: a self-updating agent takes the row from one that dropped off unseen.
+    // While it beats, the stray stays off.
+    t.mock.timers.tick(30_000);
+    relay.beat(desk);
+    t.mock.timers.tick(30_000);
+    const stray2 = stream();
+    relay.connectAgent(desk, stray2 as never, { host: 'DESK', command: 'what is ticked on the Machines page', managed: true });
+    assert.deepEqual(said(stray2), [{ replaced: true, by: 'DESK' }], '30 s after a beat the self-updating agent is still live');
+    // Its beats stopped: it may be gone unseen, so the older agent may take the row rather than leave it offline.
+    t.mock.timers.tick(30_000);
+    const late = stream();
+    relay.connectAgent(desk, late as never, { host: 'DESK', command: 'what is ticked on the Machines page', managed: true });
+    assert.ok(
+      said(live).some((m) => m.replaced),
+      'with no beat for 60 s, a newer connection wins as before',
+    );
+    assert.ok(said(late).some((m) => m.hello));
+
+    // A self-updating newcomer replaces as before.
     const again = stream();
     relay.connectAgent(desk, again as never, { host: 'DESK', command: 'what is ticked on the Machines page', managed: true, selfUpdate: true });
     assert.ok(
-      said(live).some((m) => m.replaced),
+      said(late).some((m) => m.replaced),
       'a self-updating newcomer replaces as before',
     );
     assert.ok(said(again).some((m) => m.hello));

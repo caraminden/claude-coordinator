@@ -120,6 +120,8 @@ const PING_MS = 25_000;
 // An agent that beats (public/machine-agent.mjs posts one every 20 s) and has gone this long without one is
 // asleep or gone: a ping the app writes can't tell, since the kernel, or Caddy in front, takes it anyway.
 const BEAT_LOST_MS = 70_000;
+/** Beats this late (two missed) and a self-updating agent may be gone: an older agent may take its row again (#2372). */
+const BEAT_LATE_MS = 45_000;
 // How long a check (#307) waits on each server: a machine's MCP server may take a while to start.
 const CHECK_MS = 30_000;
 
@@ -732,9 +734,10 @@ export class MachineRelay {
     // A newer connection wins: the old one is a laptop that dropped off without the server noticing.
     // Told so, the old one waits a while before it tries again: two agents with one token would otherwise drop each other at once, forever.
     const old = this.agents.get(machine.id);
-    // Except that one which can't update itself never takes a self-updating agent's row (#2372): a stray old copy with this
-    // token would swap in every 10 minutes and show Update. Told the same, it waits, and with no hello it reports nothing.
-    if (old?.selfUpdate && info.selfUpdate !== true) {
+    // Except that one which can't update itself never takes a live self-updating agent's row (#2372): a stray old copy with
+    // this token would swap in every 10 minutes and show Update. Told the same, it waits, and with no hello it reports
+    // nothing. One whose beats stopped may be gone unseen, so the newcomer wins then, as before.
+    if (old?.selfUpdate && info.selfUpdate !== true && Date.now() - (old.beat ?? old.since) < BEAT_LATE_MS) {
       if (Date.now() - (this.strayLogged.get(machine.id) ?? 0) > 3600_000) {
         this.strayLogged.set(machine.id, Date.now());
         console.log(`Machines: ${machine.name}: an agent on ${info.host || 'an unnamed PC'} that can't update itself tried to take the row from its self-updating agent on ${old.host}; kept off. Remove that second install there.`);

@@ -155,6 +155,7 @@ export class Fresh {
   async opening(ticket: Ticket, handoff: string): Promise<string> {
     if (!leadsCabal(this.d.store, ticket)) return handoff;
     // The turn goes on without it: the lead can read the board itself.
+    // No shipping dep: a fresh start's opening board reads a member mid-ship as open; the counts are the same (#2444).
     const board = await readBoard(this.d.store, ticket.id, { parked: (t) => this.d.parked(t) }).catch((err) => void console.error(`Minion ${ticket.id}: its board could not be read:`, err));
     return `${handoff}\n\n${board ? `Your Plot's board now (cabal_board):\n${boardText(board, ticket)}` : "Your Plot's board could not be read: read it with cabal_board."}`;
   }

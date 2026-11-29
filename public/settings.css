@@ -303,9 +303,11 @@ a.settings-page-link .settings-row-title { display: inline-flex; align-items: ce
 .attn-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.5rem; padding: 0.5rem 0.75rem; background: color-mix(in srgb, var(--muted) 7%, var(--panel)); border-bottom: 1px solid var(--line); }
 .attn-also { margin-left: auto; font-size: 0.85em; color: var(--muted); }
 .attn-also a { color: var(--accent); }
-.attn-item, .attn-move, .attn-done { border-left: 3px solid var(--h); border-bottom: 1px solid color-mix(in srgb, var(--line) 70%, transparent); }
+/* The accent is a bar inset from the box's edge, so it never doubles the box's own border (ui-measure's double-border). */
+.attn-item, .attn-move, .attn-done { position: relative; border-bottom: 1px solid color-mix(in srgb, var(--line) 70%, transparent); }
+.attn-item::before, .attn-move::before, .attn-done::before { content: ''; position: absolute; left: 0.35rem; top: 0.5rem; bottom: 0.5rem; width: 3px; border-radius: 2px; background: var(--h); }
 .attn-box > :last-child { border-bottom: 0; }
-.attn-item { --h: var(--waiting); display: flex; align-items: center; gap: 0.75rem; padding: 0.6rem 0.75rem; }
+.attn-item { --h: var(--waiting); display: flex; align-items: center; gap: 0.75rem; padding: 0.6rem 0.75rem 0.6rem 1rem; }
 .attn-item[data-group="stuck"] { --h: var(--error); }
 .attn-main { flex: 1; display: grid; gap: 0.3rem; min-width: 0; }
 .attn-top { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem 0.5rem; min-width: 0; }
@@ -316,10 +318,10 @@ a.settings-page-link .settings-row-title { display: inline-flex; align-items: ce
 .attn-act { white-space: nowrap; }
 a.button.attn-act { padding: 0.45rem 0.9rem; font-size: inherit; background: var(--accent); color: var(--on-accent); font-weight: 600; }
 a.button.attn-act.secondary { background: transparent; color: var(--ink); border: 1px solid var(--control-line); font-weight: 400; }
-.attn-done { --h: var(--done); display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem 0.5rem; padding: 0.55rem 0.75rem; background: color-mix(in srgb, var(--done) 9%, var(--panel)); color: var(--done); }
+.attn-done { --h: var(--done); display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem 0.5rem; padding: 0.55rem 0.75rem 0.55rem 1rem; background: color-mix(in srgb, var(--done) 9%, var(--panel)); color: var(--done); }
 .attn-done-mark { font-weight: 700; }
 .attn-done-what { font-size: 0.85em; color: var(--muted); min-width: 0; overflow-wrap: anywhere; }
-.attn-move { --h: var(--running); display: grid; gap: 0.35rem; padding: 0.5rem 0.75rem; }
+.attn-move { --h: var(--running); display: grid; gap: 0.35rem; padding: 0.5rem 0.75rem 0.5rem 1rem; }
 .attn-move .attn-top { align-items: baseline; flex-wrap: nowrap; }
 .attn-move .attn-what { flex: 1; }
 .attn-move a.attn-what { color: inherit; text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); }

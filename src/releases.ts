@@ -18,7 +18,8 @@ import { gitOut } from './git.ts';
 import { buildPreviewPath, previewKey, previewPath } from './previews.ts';
 import { behindOld, landPhase, ordinal, ridingOf, TRACK, type EarlyTest, type LandTicket, type Wait } from './waits.ts';
 import type { QuickInfo } from './quick-view.ts';
-import { blocked, ciHold, itself, waiting, type WaitsOn } from './waits-on.ts';
+import { blocked, ciHold, itself, shipPrepRow, waiting, type WaitsOn } from './waits-on.ts';
+import { chatHref } from './card-links.ts';
 
 export interface Target {
   /** Unique within its scheme: "citadel-server". */
@@ -550,6 +551,11 @@ export class CitadelServer implements Reader {
       if (i > 0 && c.stage === 'line') c.later = true;
     });
     this.track(changes);
+    // A go handed to its minion (#2339): it prepares the ship before it joins the line, so the release says so after the line.
+    for (const t of tickets) {
+      const prep = t.status !== 'closed' && !changes.some((c) => c.ticketId === t.id) ? shipPrepRow(store, t)?.wait : null;
+      if (prep) changes.push({ ticketId: t.id, number: t.number, title: t.title, stage: 'line', since: prep.since, usual: null, ...waiting({ ...prep, page: { label: `watch ${prep.who}`, href: chatHref(t) } }), text: prep.chip, ...(changes.length > 0 && { later: true }) });
+    }
 
     let next: Next | null = null;
     if (changes.length) {

@@ -8,6 +8,7 @@ import type { Ship } from '../src/branch.ts';
 import { Store } from '../src/db.ts';
 import { CITADEL_TARGET, CitadelServer, previewCopies, Releases } from '../src/releases.ts';
 import { Waits } from '../src/waits.ts';
+import { shipPrepKey } from '../src/waits-on.ts';
 import { git, gitAt, makeRepo } from './git.ts';
 
 // src/releases.ts (#625): the release monitor's data, Citadel's own server read from the land line, ship stages and wait-usual.
@@ -132,6 +133,32 @@ test('the next release: the furthest-along change leads, with its stage, usual, 
     n.changes.map((c) => !!c.later),
     [false, true],
     'the one waiting for the lock goes out in the release after, so it has no number',
+  );
+});
+
+test("a go handed to its minion shows on Citadel's own server as preparing the ship, after the line, until the fact clears (#2339)", async () => {
+  const w = world();
+  const a = w.minion('Shipping'),
+    b = w.minion('Got the go');
+  w.store.setSetting(shipPrepKey(b.id), { by: 'Cara', at: now - 60_000, note: null });
+  await w.waits.poll();
+  const alone = w.server.read()[0].next!;
+  assert.deepEqual([alone.stage, alone.waitsOn?.chip, alone.waitsOn?.page?.href, alone.eta], ['line', `#${b.number} is preparing the ship`, `#/p/${w.citadel.id}/t/${b.number}`, null], 'alone, it is the next release');
+  w.land(1, a.branch, now / 1000 - 40, 'waiting for CI since 14:02', 30);
+  await w.waits.poll();
+  const both = w.server.read()[0].next!;
+  assert.deepEqual(
+    both.changes.map((c) => [c.number, c.later ?? false]),
+    [
+      [a.number, false],
+      [b.number, true],
+    ],
+    'behind the ship in the line, in the release after',
+  );
+  w.store.deleteSetting(shipPrepKey(b.id));
+  assert.deepEqual(
+    w.server.read()[0].next!.changes.map((c) => c.number),
+    [a.number],
   );
 });
 

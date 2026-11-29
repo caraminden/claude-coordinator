@@ -1018,7 +1018,9 @@ export const ticketRoutes: Route[] = [
       if (armed) return json(res, 202, { armed });
       const posted = mergeCard(app, ticket, ticket, card) ?? postCard(app, ticket, card);
       // A set of handoffs whose Done when names a thing nothing backs (#2401) warns the poster; the card is still posted.
-      const warning = await setWarning(questions);
+      // A merged card is checked whole: its earlier call's starts and this one's make the set.
+      const whole = 'merged' in posted ? JSON.parse(app.store.eventsOfKinds(ticket.id, ['question']).find((e) => JSON.parse(e.data).id === posted.id)?.data ?? '{}').questions : null;
+      const warning = await setWarning(whole ?? questions);
       return json(res, 201, warning ? { ...posted, warning } : posted);
     },
   },

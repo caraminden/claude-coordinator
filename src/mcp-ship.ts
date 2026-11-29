@@ -57,8 +57,10 @@ export const PREP_ULTRA_REVIEWS = {
  */
 export function notDoneProblem(args: Record<string, unknown>): string | null {
   const text = [args.summary, args.risk_reason].filter((v) => typeof v === 'string').join(' ');
-  if (!/\bnot[\s-]+done\b/i.test(text) || /[?&]e=\d+/.test(text)) return null;
-  return 'Not shipped: your summary or risk_reason says "Not done" with no card\'s link. Each Done when line not met gets a handoff and an ask_question card offering it (a start option), or a person\'s quoted OK to drop it (self-review 4, "Done when, line by line"). Post the card, put its link beside the Not done, and hand off again.';
+  // "Not done:" with its colon, the ship note's own label; the card link (an ask_question link, as src/link-check.ts reads one) after it.
+  const at = /\bnot[\s-]+done:/i.exec(text);
+  if (!at || /\(#\/p\/\d+\/t\/\d+\?e=\d+\)/.test(text.slice(at.index))) return null;
+  return 'Not shipped: your summary or risk_reason says "Not done:" with no card\'s link after it. Each Done when line not met gets a handoff and an ask_question card offering it (a start option), or a person\'s quoted OK to drop it (self-review 4, "Done when, line by line"). Post the card, put its link beside the Not done, and hand off again.';
 }
 
 export function handOffResult(args: Record<string, unknown>, contraptions: string[], deploys: boolean): string {

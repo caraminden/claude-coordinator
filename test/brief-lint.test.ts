@@ -112,5 +112,7 @@ test('a handoff set warns on a Done when naming a route or button that no rg -n 
   assert.equal(handoffSetWarning([at('m.md', backed), at('b.md', plain)]), null, 'an rg -n line anywhere backs it');
   assert.equal(handoffSetWarning([at('m.md', machines.replace('## Done when', '## Done when\n(new: built here)')), at('b.md', plain)]), null, 'so does the new-here mark');
   assert.equal(handoffSetWarning([at('m.md', machines)]), null, 'one handoff is not a set');
-  assert.match(handoffSetWarning([at('a.md', '## Done when\n- `tools/x --dry` prints it.'), at('c.md', 'Done when: the Retry button shows.')])!, /handoffs\/a\.md, handoffs\/c\.md name/);
+  const quiet = at('q.md', '## Done when\n- `public/look.js` draws it and `npm test` passes; the tool output reads fine.\n');
+  assert.equal(handoffSetWarning([quiet, at('b.md', plain)]), null, 'a file path, a plain command and the word tool name nothing to back');
+  assert.match(handoffSetWarning([at('a.md', '## Done when\n- `tools/x --dry` prints it.'), at('c.md', 'Done when: the Retry button shows.\n\n## Notes\n`public/x.js`'), at('d.md', 'Done when `hand_off_land` says so.')])!, /handoffs\/a\.md, handoffs\/c\.md, handoffs\/d\.md name/);
 });

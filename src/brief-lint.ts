@@ -38,17 +38,23 @@ export function briefWarning(text: string): string | null {
   return `Brief check (citadel:briefing): it has ${missing.join(' and ')}. The minion was still created: send the missing part with message_ticket now, or ignore this if there is none to give.`;
 }
 
-/** A handoff's "Done when" section: from its heading (or its first mention) to the next heading. */
+/** A handoff's "Done when" section: from its heading to the next heading, or else the paragraph that first mentions it. */
 function doneWhen(text: string): string {
-  const at = /^#+\s*done[\s-]*when\b.*$/im.exec(text) ?? DONE_WHEN.exec(text);
-  if (!at) return '';
-  const rest = text.slice(at.index + at[0].length);
+  const head = /^#+\s*done[\s-]*when\b.*$/im.exec(text);
+  if (!head) {
+    const at = DONE_WHEN.exec(text);
+    return at ? text.slice(at.index).split(/\n\s*\n/)[0] : '';
+  }
+  const rest = text.slice(head.index + head[0].length);
   const next = /^#+\s/m.exec(rest);
   return next ? rest.slice(0, next.index) : rest;
 }
 
-/** Something a Done when can name that must already exist or be built: a code span, a route, a flag, or the words button, route, tool or flag. */
-const NAMES_THING = /`[^`\n]+`|(?:^|[\s(])\/[a-z][\w-]*\/[\w:./-]*|(?:^|\s)--[a-z][\w-]+|\b(?:buttons?|routes?|tools?|flags?|endpoints?)\b/im;
+/**
+ * A thing a Done when names that must exist or be built: a route (`/api/x`), a flag (`--dry`), a tool (a snake_case code
+ * span such as `hand_off_land`), or a button or endpoint. A file path or a plain command in a code span is not one.
+ */
+const NAMES_THING = /(?:^|[\s(`])\/[a-z][\w-]*\/[\w:.-]*|(?:^|[\s`])--[a-z][\w-]+|`[a-z]+(?:_[a-z]+)+`|\b(?:buttons?|endpoints?)\b/im;
 /** What backs a named thing: the `rg -n` line that finds it, or a mark that this handoff builds it. */
 const BACKED = /\brg\s+-n\b|\bnew:\s*built\s+here\b/i;
 

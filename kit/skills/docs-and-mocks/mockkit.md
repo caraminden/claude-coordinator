@@ -52,6 +52,7 @@ ctl.set('*', { filter: 'all' });             // a shared control above the board
   state in place). A board whose state changed re-renders, keeping focus and the caret; give an
   input `data-key` if two share a handler and arg.
 - Hover looks are CSS (`:hover`); handlers are for state that changes the screen.
+- `ctl.set(...)` from a timer (a ticking clock, a live bar) is fine: a redraw keeps focus without scrolling to it, so the reader's place on the page holds.
 - The board ids are the pick ids: keep them stable once people have picked.
 
 ## `mock.picks(opts)`

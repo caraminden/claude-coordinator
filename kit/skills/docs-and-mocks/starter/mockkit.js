@@ -464,7 +464,8 @@
       if (!key) return;
       const back = [...entry.screen.querySelectorAll('[data-on]')].find((n) => (n.dataset.key ?? `${n.dataset.on}|${n.dataset.arg}`) === key);
       if (!back) return;
-      back.focus();
+      // preventScroll: a live page redraws every tick, and a plain focus() would scroll the page back to this control each time.
+      back.focus({ preventScroll: true });
       if (caret)
         try {
           back.setSelectionRange(...caret);

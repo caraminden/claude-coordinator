@@ -56,6 +56,11 @@ before(async () => {
       const boards = `<script>window.chosen = 0; mock.boards('#takes', { boards: [{ id: 'a', title: 'A' }], state: { n: 0 }, render: (b, s) => ${JSON.stringify(html)} + s.n, on: { choose: (s) => ({ n: (window.chosen += 1) }), peek: () => {} } });</script>`;
       return void res.writeHead(200, { 'content-type': 'text/html' }).end(PAGE.replace('</main>', '<div id="takes"></div></main>') + boards);
     }
+    if (path === '/tall') {
+      // A tall board with a button that keeps focus, and a live tick like a page's setInterval(() => takes.set('*', …)).
+      const boards = `<script>window.ctl = mock.boards('#takes', { boards: [{ id: 'a', title: 'A' }], state: { t: 0 }, render: (b, s) => '<button data-on="click:noop">Toggle</button><div style="height:2500px">tick ' + s.t + '</div>', on: { noop: () => {} } });</script>`;
+      return void res.writeHead(200, { 'content-type': 'text/html' }).end(PAGE.replace('</main>', '<div id="takes"></div></main>') + boards);
+    }
     if (path === '/') return void res.writeHead(200, { 'content-type': 'text/html' }).end(PAGE);
     if (path === '/mockkit.js' || path === '/mockkit.css') {
       return void res.writeHead(200, { 'content-type': path.endsWith('js') ? 'text/javascript' : 'text/css' }).end(readFileSync(join(starter, path)));
@@ -306,4 +311,24 @@ test("a picture in a board's click action runs the action only; a board with oth
   }
   await click(page, 'img[alt="Hovered shot"]');
   assert.equal(await open(), true, 'a hover handler takes no zoom away');
+});
+
+test('a live update of a board never scrolls the page back to the control that has focus', { skip }, async () => {
+  for (const [width, height] of [
+    [1000, 400],
+    [390, 700],
+  ]) {
+    const page = await browser.page(new URL('/tall', base).href, { width, height });
+    await waitFor(page, 'the board', 'window.ready && document.querySelector("#takes button")');
+    await click(page, '#takes button'); // focus stays on the button, as after any press
+    await page.eval('window.scrollTo(0, document.documentElement.scrollHeight)');
+    const y = await page.eval<number>('scrollY');
+    assert.ok(y > 1000, 'scrolled well away from the button');
+    for (let t = 1; t <= 4; t++) {
+      await page.eval(`window.ctl.set('*', { t: ${t} })`);
+      await wait(60);
+      assert.equal(await page.eval<number>('scrollY'), y, `still at the bottom after update ${t} (${width}px)`);
+    }
+    assert.equal(await page.eval<string>('document.activeElement.textContent'), 'Toggle', 'focus is kept');
+  }
 });

@@ -22,6 +22,7 @@ const empty = (): Facts => ({
   status: [],
   pauses: [],
   waiting: [],
+  failedTries: [],
   machines: [],
   now: NOW,
 });
@@ -48,8 +49,8 @@ test("a release's desktop CI queued behind a paused PC is stuck, with Resume tha
     releases: [{ target: { id: 'citadel-desktop', projectId: CITADEL, name: 'Windows app' }, next: { since, text: 'its CI waits for a runner', eta: null, waitsOn: ciHold('its CI waits for a runner', 'queued', since, CITADEL) } }],
     pauses: [{ machine: 3, name: 'cara-desktop', by: 'Cara', words: 'for an hour', kind: 'ci', schemes: [CITADEL, TOC], manages: true }],
     waiting: [
-      { scheme: CITADEL, since, ship: false },
-      { scheme: TOC, since: since + 60_000, ship: false },
+      { scheme: CITADEL, since, ship: false, heldBy: [3] },
+      { scheme: TOC, since: since + 60_000, ship: false, heldBy: [3] },
     ],
   };
   const items = attentionItems(f);
@@ -71,11 +72,30 @@ test("a release's desktop CI queued behind a paused PC is stuck, with Resume tha
 
 test("a pause the viewer doesn't manage offers no Resume, and one with nothing waiting makes no item", () => {
   const pause = { machine: 3, name: 'cara-desktop', by: 'Cara', words: 'until tomorrow', kind: 'ci' as const, schemes: [CITADEL], manages: false };
-  const held = attentionItems({ ...empty(), pauses: [pause], waiting: [{ scheme: CITADEL, since: NOW, ship: true }] });
+  const held = attentionItems({ ...empty(), pauses: [pause], waiting: [{ scheme: CITADEL, since: NOW, ship: true, heldBy: [3] }] });
   assert.equal(held[0].action, undefined);
   assert.equal(held[0].waitsOn.next, 'Cara resumes cara-desktop');
   assert.ok(held[0].pages.includes('releases'), "a ship's job waiting holds the next release");
   assert.deepEqual(attentionItems({ ...empty(), pauses: [pause] }), []);
+  // A job another, unpaused PC could take waits for room, not for the pause (the route leaves heldBy empty then).
+  assert.deepEqual(attentionItems({ ...empty(), pauses: [pause], waiting: [{ scheme: CITADEL, since: NOW, ship: true, heldBy: [] }] }), []);
+});
+
+test('a failed ship try its minion is fixing is moving; one with its minion idle is stuck, and both show on Releases', () => {
+  const tries = [
+    { scheme: PEEK, target: 'aura', minion: 930, title: 'Aura list', kind: 'tests', at: NOW - 3_600_000, fixing: true },
+    { scheme: TOC, target: 'site', minion: 12, title: 'Crafting page', kind: 'conflict', at: NOW - 7_200_000, fixing: false },
+  ];
+  const { items, verdicts } = attention({ ...empty(), failedTries: tries });
+  const peek = items.find((i) => i.scheme === PEEK)!;
+  const toc = items.find((i) => i.scheme === TOC)!;
+  assert.equal(peek.group, 'moving');
+  assert.equal(peek.waitsOn.who, '#930');
+  assert.equal(toc.group, 'stuck');
+  assert.equal(toc.waitsOn.on, 'blocked');
+  assert.deepEqual(toc.action, { label: 'Open #12', href: '#/p/7/t/12' });
+  assert.ok(items.every((i) => i.pages.includes('releases')));
+  assert.deepEqual([verdicts[PEEK].tone, verdicts[TOC].tone], ['moving', 'stuck']);
 });
 
 test('after-ship checks are moving, with their eta, and the verdict counts them', () => {

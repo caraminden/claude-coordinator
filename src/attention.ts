@@ -55,8 +55,14 @@ export interface Facts {
   status: { scheme: number; name: string; verdict: StatusVerdict; fixing: boolean }[];
   /** Machines that hold CI: the pool's pause (P4) or Pause all with CI among the roles it switched off. */
   pauses: { machine: number; name: string; by: string | null; words: string; kind: 'ci' | 'all'; schemes: number[]; manages: boolean }[];
-  /** The runner pool's jobs that wait with no machine to start on (a pool scheme's only: a pause doesn't hold standing runners). */
-  waiting: { scheme: number; since: number; ship: boolean }[];
+  /**
+   * The runner pool's jobs that wait with no machine to start on, each with the paused machines that hold it: set only when
+   * every machine lending its scheme CI is paused or off, so a job waiting for room on a busy one isn't blamed on a pause.
+   * shortcut: a pool scheme's only, since a pause doesn't hold standing runners yet; take theirs too once #2342 ships.
+   */
+  waiting: { scheme: number; since: number; ship: boolean; heldBy: number[] }[];
+  /** Failed ship tries of the last 12 hours not shipped, tried again or closed (the Releases dot's, #1423): its minion fixing it, or idle. */
+  failedTries: { scheme: number; target: string; minion: number | null; title: string; kind: string; at: number; fixing: boolean }[];
   /** Each machine's roles that are on but can't do their work, per scheme they serve: `blocks` from demand(), `failed` a set up that failed. */
   machines: { machine: number; name: string; role: Role; roleName: string; schemes: number[]; blocks: boolean; failed: boolean }[];
   now: number;
@@ -76,9 +82,9 @@ export function attentionItems(f: Facts): Item[] {
   // A pause that holds waiting CI jobs: one stuck item per scheme it holds, its Resume naming the others it lets back on.
   const held = new Map<number, Item>();
   for (const p of f.pauses) {
-    const holds = p.schemes.filter((s) => f.waiting.some((j) => j.scheme === s));
+    const holds = p.schemes.filter((s) => f.waiting.some((j) => j.scheme === s && j.heldBy.includes(p.machine)));
     for (const s of holds.filter((s) => shown.has(s))) {
-      const jobs = f.waiting.filter((j) => j.scheme === s);
+      const jobs = f.waiting.filter((j) => j.scheme === s && j.heldBy.includes(p.machine));
       const since = Math.min(...jobs.map((j) => j.since));
       const others = holds.filter((o) => o !== s).map(name);
       const resume = p.kind === 'ci' ? { post: `api/machines/${p.machine}/ci-pause`, body: { for: null } } : { post: `api/machines/${p.machine}/pause`, body: { pause: false } };
@@ -117,6 +123,24 @@ export function attentionItems(f: Facts): Item[] {
       continue;
     }
     items.push({ id: `release:${t.projectId}:${t.id}`, scheme: t.projectId, group: GROUP_OF[w.on], what: `${t.name}: ${next.text}`, waitsOn: w, pages: ['releases'], ...(actionOf(w) && { action: actionOf(w) }), ...(next.eta != null && { eta: next.eta }) });
+  }
+
+  // A failed ship try with its minion idle is stuck; one its minion is fixing moves.
+  for (const t of f.failedTries) {
+    if (!shown.has(t.scheme)) continue;
+    const who = t.minion != null ? `#${t.minion}` : 'Its minion';
+    const why = `${who}'s ship failed (${t.kind}) and it hasn't shipped since`;
+    items.push({
+      id: `try:${t.scheme}:${t.target}:${t.minion ?? t.at}`,
+      scheme: t.scheme,
+      group: t.fixing ? 'moving' : 'stuck',
+      what: `${who} ${t.title}: its ship failed (${t.kind})`,
+      waitsOn: t.fixing
+        ? { on: 'minion', who, since: t.at, chip: `${who} is fixing it`, why, next: `Nothing to do: ${who} fixes it and ships again` }
+        : blocked(why, t.at, 'Ship failed', `Nudge ${who} or close it`, t.minion != null ? { label: `open ${who}`, href: `#/p/${t.scheme}/t/${t.minion}` } : undefined, 'its change'),
+      pages: ['releases'],
+      ...(t.minion != null && { action: { label: `Open ${who}`, href: `#/p/${t.scheme}/t/${t.minion}` } }),
+    });
   }
 
   // A Ship It card holds its change out of the next release until a member gives the go (#2339 took it off the release rows).

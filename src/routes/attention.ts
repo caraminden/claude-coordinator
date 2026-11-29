@@ -42,10 +42,11 @@ async function facts({ app, session }: Pick<Ctx, 'app' | 'session'>, only: numbe
 
   const status: Facts['status'] = [];
   try {
-    const st = await app.status?.read({ canSee, admin: !!session.admin, key: String(session.uid) });
+    // The viewer's whole scope, as /api/status reads it: Status caches its read by key, so a narrower one would leave schemes out of theirs.
+    const st = await app.status?.read({ canSee: (id) => store.canSee(session, id), admin: !!session.admin, key: String(session.uid) });
     const fixing = (v: { tiles: string[] }, looks: Record<string, { minion: { closed: boolean } | null }>) => v.tiles.some((k) => looks[k]?.minion && !looks[k].minion.closed);
     if (st && server !== null && canSee(server)) status.push({ scheme: server, name: 'Citadel', verdict: st.citadel.verdict, fixing: fixing(st.citadel.verdict, st.citadel.looks) });
-    for (const a of st?.apps ?? []) if (a.scheme !== null) status.push({ scheme: a.scheme, name: a.title, verdict: a.verdict, fixing: fixing(a.verdict, a.looks) });
+    for (const a of st?.apps ?? []) if (a.scheme !== null && canSee(a.scheme)) status.push({ scheme: a.scheme, name: a.title, verdict: a.verdict, fixing: fixing(a.verdict, a.looks) });
   } catch {
     // Status's read failing leaves its items out; the other pages' still count.
   }
@@ -66,9 +67,30 @@ async function facts({ app, session }: Pick<Ctx, 'app' | 'session'>, only: numbe
       if (failed || blocks.includes(r.role)) machines.push({ machine: m.id, name: m.name, role: r.role, roleName: ROLE_NAMES[r.role], schemes: r.projects, blocks: blocks.includes(r.role), failed });
     }
   }
-  const waiting = (pool?.line ?? []).filter((j) => j.pool && j.machine === null && !j.starting).map((j) => ({ scheme: j.scheme, since: j.since, ship: j.ship }));
+  // A job is a pause's only when no machine lending its scheme CI is free of one (a busy or full one frees by itself).
+  const lenders = (scheme: number) => store.listMachines().filter((m) => store.machineRoles(m.id).some((r) => r.role === 'ci' && r.projects.includes(scheme)));
+  const paused = new Set(pauses.map((p) => p.machine));
+  const waiting = (pool?.line ?? [])
+    .filter((j) => j.pool && j.machine === null && !j.starting)
+    .map((j) => {
+      const by = lenders(j.scheme);
+      const free = by.some((m) => !paused.has(m.id) && !pool?.machines.find((x) => x.id === m.id)?.off);
+      return { scheme: j.scheme, since: j.since, ship: j.ship, heldBy: free ? [] : by.filter((m) => paused.has(m.id)).map((m) => m.id) };
+    });
 
-  return { schemes, releases, shipCards, ci, status, pauses, waiting, machines, now };
+  // A failed ship try of the last 12 hours that hasn't shipped, been tried again or closed (as public/releases.js releaseTrouble read it).
+  const failedTries = views.flatMap((s) =>
+    s.targets.flatMap((tv) =>
+      tv.recent.flatMap((r) => {
+        const next = r.failure?.next;
+        if (!r.failure || (next?.kind !== 'fixing' && next?.kind !== 'idle') || now - (r.started ?? 0) >= 12 * 3_600_000) return [];
+        const c = r.changes[0];
+        return [{ scheme: s.projectId, target: tv.target.id, minion: c?.number ?? null, title: c?.title ?? tv.target.name, kind: r.failure.kind, at: r.started ?? now, fixing: next.kind === 'fixing' }];
+      }),
+    ),
+  );
+
+  return { schemes, releases, shipCards, ci, status, pauses, waiting, failedTries, machines, now };
 }
 
 export const attentionRoutes: Route[] = [

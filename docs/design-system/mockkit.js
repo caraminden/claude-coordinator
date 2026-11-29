@@ -303,7 +303,7 @@
       if (!key) return;
       const back = [...entry.screen.querySelectorAll('[data-on]')].find((n) => (n.dataset.key ?? `${n.dataset.on}|${n.dataset.arg}`) === key);
       if (!back) return;
-      back.focus({ preventScroll: true });
+      back.focus();
       if (caret)
         try {
           back.setSelectionRange(...caret);

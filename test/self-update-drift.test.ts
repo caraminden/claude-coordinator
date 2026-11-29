@@ -25,7 +25,7 @@ type Agent = {
   file: string;
   mod: typeof machine | typeof runner;
   /** An updater on a folder holding only the agent, busy with `busy` (null: nothing), and the folder's marker names. */
-  build: (h: ReturnType<typeof updateHarness>, o?: { busy?: string | null; supervised?: boolean }) => { want(m: unknown): Promise<void>; check(): Promise<void> };
+  build: (h: ReturnType<typeof updateHarness>, o?: { busy?: string | null; supervised?: boolean }) => { want(m: unknown): Promise<void>; check(): Promise<void>; connected(): void };
   /** The folder's rollBack and where the update marker and the failed marker sit. */
   roll: (dir: string, code: number | null, mark?: boolean) => boolean;
   marker: string;
@@ -198,7 +198,7 @@ for (const a of agents) {
     const h = harness(a);
     try {
       await a.build(h).want(manifestOf(a, 'new agent'));
-      const again = a.build(h) as unknown as { connected(): void; want(m: unknown): Promise<void> };
+      const again = a.build(h);
       again.connected();
       assert.deepEqual(readdirSync(h.dir), [a.file], 'only the agent is left');
       await again.want(manifestOf(a, 'new agent'));

@@ -186,6 +186,8 @@ export interface PoolMachine {
   os: readonly Os[];
   /** A test-box VM signed in on Windows, for `-desktop` and `-perf` jobs: never a person's own PC (#2305). */
   session: boolean;
+  /** A test-box VM, signed in or not: a plain job keeps off it while a PC can run it (#2363). Left out: `session`. */
+  vm?: boolean;
   /** The schemes its CI switch lends to. */
   schemes: readonly number[];
   /** Threads CI may use there at most: the owner's CI limit, less the minion turns running there. */
@@ -291,7 +293,7 @@ export function place(i: PlaceIn): Placed[] {
     if (runs.length && !fits.length) return out(null, `it builds Rust, which links with MSVC (Visual Studio Build Tools), and no machine lending its scheme CI has it: ${runs.map((m) => m.name).join(', ')}`);
     // A test-box VM takes only desktop and perf jobs while a PC of the job's OS lending its scheme CI could fit it: a VM has
     // no build tools (Peek's `bench` failed to link on one, 2026-11-29, no MSVC) and shares its host's CPU anyway (#2363).
-    const pcs = n.session ? [] : fits.filter((m) => !m.session && m.limit >= Math.min(n.size, m.most ?? Infinity));
+    const pcs = n.session ? [] : fits.filter((m) => !(m.vm ?? m.session) && (m.cap ?? m.limit) >= Math.min(n.size, m.most ?? Infinity));
     const can = pcs.length ? pcs : fits;
     const away = pcs.length < fits.length && pcs.length ? ` (test-box VMs take only desktop and perf jobs while ${pcs.map((m) => m.name).join(', ')} can run it)` : '';
     if (!can.length) return out(null, n.session ? "no test-box VM lending its scheme CI is signed in on Windows (a desktop job never runs on a person's own screen)" : `no machine lending its scheme CI runs ${OS_WORD[n.os]}`);
@@ -317,7 +319,7 @@ export function place(i: PlaceIn): Placed[] {
     }
     // Only a machine whose whole limit fits it is waited for (held): holding one it can never fit would starve it.
     const big = open.filter((m) => m.limit >= n.size);
-    if (!big.length) return out(null, `too big for now: needs ${plural(n.size, 'thread')}, and the most CI may use on any machine for it is ${Math.max(...open.map((m) => m.limit))}`);
+    if (!big.length) return out(null, `too big for now: needs ${plural(n.size, 'thread')}, and the most CI may use on any machine for it is ${Math.max(...open.map((m) => m.limit))}${away}`);
     // rank() leaves out machines with nothing free: one more thread each keeps their order and lets a full one be waited for.
     const [best] = rank(
       big.map((m) => ({ ...m, free: free.get(m.id)! + 1 })),
@@ -646,8 +648,8 @@ export class RunnerPool {
     const n = needsOf([label], s.name, s.rust);
     // As able(): lending it CI, not off or refusing starts (#2320); a plain job counts a test-box VM only when no PC of its OS lends it CI (#2363).
     const lent = this.d.machines().filter((m) => m.schemes.includes(s.id));
-    const pcFor = !n.session && lent.some((m) => !m.session && n.os !== null && m.os.includes(n.os) && links(m, n) && m.limit >= n.size);
-    const able = lent.filter((m) => !m.off && (this.refused.get(m.id)?.n ?? 0) < POOL.refusedAfter).filter((m) => n.os !== null && m.os.includes(n.os) && links(m, n) && (n.session ? m.session : !m.session || !pcFor));
+    const pcFor = !n.session && lent.some((m) => !(m.vm ?? m.session) && n.os !== null && m.os.includes(n.os) && links(m, n) && (m.cap ?? m.limit) >= n.size);
+    const able = lent.filter((m) => !m.off && (this.refused.get(m.id)?.n ?? 0) < POOL.refusedAfter).filter((m) => n.os !== null && m.os.includes(n.os) && links(m, n) && (n.session ? m.session : !(m.vm ?? m.session) || !pcFor));
     return { able: able.length, free: able.filter((m) => !this.busyOn(m.id)).length };
   }
 
@@ -659,8 +661,8 @@ export class RunnerPool {
     const lent = this.d.machines().filter((m) => m.schemes.includes(scheme));
     const can = lent.filter((m) => !m.off && (this.refused.get(m.id)?.n ?? 0) < POOL.refusedAfter);
     // As place(): a plain job counts a test-box VM only when no PC of its OS lends the scheme CI (#2363).
-    const pcFor = (n: Needs) => !n.session && lent.some((m) => !m.session && m.os.includes(n.os!) && links(m, n) && m.limit >= n.size);
-    const fits = (n: Needs) => n.os !== null && can.some((m) => m.os.includes(n.os!) && links(m, n) && (n.session ? m.session : !m.session || !pcFor(n)));
+    const pcFor = (n: Needs) => !n.session && lent.some((m) => !(m.vm ?? m.session) && m.os.includes(n.os!) && links(m, n) && (m.cap ?? m.limit) >= n.size);
+    const fits = (n: Needs) => n.os !== null && can.some((m) => m.os.includes(n.os!) && links(m, n) && (n.session ? m.session : !(m.vm ?? m.session) || !pcFor(n)));
     return (this.queued.get(scheme) ?? []).every(fits) ? can.map((m) => m.name) : [];
   }
 

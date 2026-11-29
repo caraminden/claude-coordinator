@@ -2585,6 +2585,8 @@ const runnerPool = new RunnerPool({
           // shortcut: a session is taken as there while its agent is connected; the start's own refusal is the proof.
           // Nor one whose Windows screen failed its Set up: a desktop job draws on it (machine-roles.ts setupFailed).
           session: isVm(m) && os.includes('windows') && machines.isOnline(m.id) && !setupFailed(roles.find((r) => r.role === 'screen')!, 0, () => new Map()),
+          // Run 46252154759 (2026-11-29): a VM whose session read false counted as a PC and took a build it couldn't link.
+          vm: isVm(m),
           schemes: projects.filter((p) => lendsCi(store, m, p)).map((p) => p.id),
           // What its Windows runner agent's MSVC probe last said (#2390): a Rust scheme's Windows builds skip a false.
           msvc: machines.runnerMsvc.get(m.id) ?? null,

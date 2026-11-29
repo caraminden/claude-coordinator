@@ -170,6 +170,9 @@ test('a plain job never goes to a test-box VM while a PC lending its scheme CI r
   assert.deepEqual(at([build(1)], [vm(12), cara({ os: ['linux'] })]), [[1, 12, null]], 'no PC of its OS: the VM is the fallback');
   assert.deepEqual(at([build(1)], [vm(12), cara({ limit: 2, free: 2 })]), [[1, 12, null]], 'nor one it can never fit');
   assert.deepEqual(at([build(1)], [vm(12), cara()]), [[1, 7, null]]);
+  // Run 46252154759, 2026-11-29 02:24 PST: `build` went to citadel-test-vm-2 after this rule was live, and failed to link.
+  assert.deepEqual(at([build(1)], [vm(13, { session: false, vm: true }), cara({ free: 0 })]), [[1, null, `room on cara-desktop: needs 4 threads, 0 free (${away})`]], "a VM whose screen isn't ready is still a VM, not a PC");
+  assert.deepEqual(at([build(1)], [vm(12), cara({ limit: 2, free: 0, cap: 8 })]), [[1, null, `too big for now: needs 4 threads, and the most CI may use on any machine for it is 2 (${away})`]], "minion turns there for now don't make the PC one it can never fit");
 });
 
 test("a desktop job gets the VM while Peek's builds wait for cara-desktop, two VMs too (#2363)", () => {

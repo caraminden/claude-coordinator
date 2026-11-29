@@ -22,6 +22,8 @@ a.rel-ver:hover { text-decoration-thickness: 2px; }
 /* The stage track: style.css .seg-track, a little taller here. */
 .rel-track { margin: 0.4rem 0 0.2rem; }
 .rel-track .wait-bar { height: 6px; }
+/* A labelled segment is never narrower than its label, so a short stage (Restart) isn't cut to "Re…" on a phone (#2377). */
+.rel-track:not(.mini) > li:has(.lbl) { min-width: max-content; }
 .rel-track.mini { display: inline-flex; flex: none; width: 4.5rem; gap: 2px; margin: 0; vertical-align: middle; }
 .rel-track.mini .wait-bar { height: 4px; }
 b.work { color: var(--running); }
@@ -275,7 +277,7 @@ a.rel-next-name:hover { text-decoration: underline; }
 .rel-hist[data-day]::before { content: attr(data-day); grid-column: 1 / -1; padding: 0.55rem 0 0.25rem; font-size: 0.75rem; font-weight: 700; letter-spacing: 0.07em; text-transform: uppercase; color: var(--muted); }
 .rel-hist-name { font-weight: 650; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rel-hist-what { display: flex; flex-direction: column; gap: 0.1rem; min-width: 0; }
-.rel-hist-ship { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rel-hist-ship { overflow-wrap: anywhere; }
 .rel-hist-ship a { color: var(--accent); text-decoration: none; font-weight: 600; }
 .rel-hist-ship a:hover { text-decoration: underline; }
 .rel-hist-more { align-self: flex-start; padding: 0; background: none; border: 0; color: var(--accent); font: inherit; font-size: 0.92em; }

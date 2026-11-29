@@ -201,12 +201,13 @@ export const cardQueries = {
     this.cardRows.clear();
   },
 
-  openCardsWhere(this: Store, scope: string, id: number): EventRow[] {
+  /** `closedToo`: a dismissed minion's too (src/hot-reads.ts, for one a queued write opens again). */
+  openCardsWhere(this: Store, scope: string, id: number, closedToo = false): EventRow[] {
     // Index-only: events_ticket_kind holds (ticket_id, kind, id).
     const ids = (
       this.db
         .prepare(`SELECT e.id FROM events e INDEXED BY events_ticket_kind JOIN tickets t ON t.id = e.ticket_id
-      WHERE ${scope} AND t.status != 'closed' AND e.kind IN ('plan', 'question')`)
+      WHERE ${scope}${closedToo ? '' : " AND t.status != 'closed'"} AND e.kind IN ('plan', 'question')`)
         .all(id) as { id: number }[]
     )
       .map((r) => r.id)

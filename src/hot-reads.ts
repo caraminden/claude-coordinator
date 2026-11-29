@@ -1,8 +1,10 @@
 // The three hottest reads on the server's thread see writes still queued for the write worker, with no wait (#2404).
-import type { EventRow, Ticket } from './db-rows.ts';
+import { NOT_PEOPLE } from './auth.ts';
+import { type EventRow, onboardingOpen, type Project, type Ticket } from './db-rows.ts';
 import type { Store } from './db.ts';
 import { APP_INSTRUCTIONS, ticketSettingKeys } from './db-keys.ts';
 import { movedKey } from './properties.ts';
+import { inScope } from './read-scope.ts';
 
 /**
  * A minion by id, a setting by key and the open cards (#1656's recount, Nov 22-29: 229k, 154k and 93k reads past
@@ -13,15 +15,15 @@ import { movedKey } from './properties.ts';
  * to READ_WAIT_MS for the queue (src/db-writer.ts). Every other read keeps that wait (no general guarantee).
  */
 export const HOT_WRITES = {
-  tickets: ['setTicketDir', 'deleteTicket', 'updateTicketQuietly', 'updateTicket', 'setLastActivity'],
+  tickets: ['setTicketDir', 'deleteTicket', 'updateTicketQuietly', 'updateTicket', 'setLastActivity', 'deleteUser'],
   settings: ['setSetting', 'deleteSetting', 'setSettings', 'deleteTicket', 'updateTicket', 'deleteUser', 'setAppInstructions', 'setProjectSettings'],
   cards: ['insertEvent', 'setEventData', 'updateTicket', 'deleteTicket'],
 };
 
 type Patch = { seq: number; apply: (t: Ticket | undefined) => Ticket | undefined };
 type Queued = { seq: number; name: string; args: unknown[] };
-/** A setting's value once its queued write lands: its JSON (null: deleted), or unknown until the worker runs it. */
-type Setting = { seq: number; json: string | null } | { seq: number; unknown: true };
+/** A setting's value once its queued write lands: its JSON (null: deleted). */
+type Setting = { seq: number; json: string | null };
 
 const CARD_SCOPES: Record<string, (store: Store, ticketId: number, id: number) => boolean> = {
   'e.ticket_id = ?': (_, ticketId, id) => ticketId === id,
@@ -33,10 +35,18 @@ const parse = (json: string): Record<string, unknown> | null => {
 };
 /** cardQueries.openCardsWhere's test of a card's own data. */
 const openData = (kind: string, json: string) => (kind === 'plan' ? parse(json)?.status === 'pending' : parse(json)?.settled == null);
+const notPeople = new Set([...NOT_PEOPLE, 'Mandate'].map((n) => n.toLowerCase()));
+/** src/db/cards.ts PERSON_WROTE: a person typed message `d` in the chat, which settles a card from before #812. */
+const personWrote = (d: Record<string, unknown> | null) => {
+  const author = typeof d?.author === 'string' ? d.author : '';
+  return d?.from == null && d?.mail == null && d?.brief == null && !notPeople.has(author.toLowerCase()) && !author.startsWith('#');
+};
 
 /** Install the three reads on `store`; `fresh` runs a read without its wait for the queue. */
 export function hotReads(store: Store, { applied, live, fresh }: { applied: () => number; live: () => boolean; fresh: <T>(read: () => T) => T }) {
   const tickets = new Map<number, Patch[]>();
+  const everyTicket: Patch[] = []; // a person's delete clears person_id on their minions (ON DELETE SET NULL)
+  const onboarding = new Map<number, { seq: number; value: Project['onboarding'] }>(); // a scheme's setup stage, queued
   const settings = new Map<string, Setting>();
   const cards: Queued[] = [];
   const rawTicket = store.getTicket.bind(store);
@@ -65,17 +75,23 @@ export function hotReads(store: Store, { applied, live, fresh }: { applied: () =
         for (const [k, v] of Object.entries(args[0] as Record<string, unknown>)) set(k, seq, v);
         for (const k of (args[1] as string[] | undefined) ?? []) set(k, seq, undefined);
         return;
-      case 'setAppInstructions':
-        return void settings.set(APP_INSTRUCTIONS, { seq, unknown: true }); // stamped with the worker's clock
+      case 'setAppInstructions': {
+        const [text, by] = args as [string, string];
+        return void set(APP_INSTRUCTIONS, seq, { text, by, at: Date.now() }); // shortcut: `at` on this thread's clock until it lands
+      }
       case 'setProjectSettings': {
-        const [id, fields] = args as [number, { onboarding?: unknown }];
-        if (fields.onboarding) settings.set(`onboarding_opened:${id}`, { seq, unknown: true }); // a setup round opening, stamped by the worker
-        return;
+        // Its setup round opening (#180), as it decides: on the stage the scheme will have once the writes before it land.
+        const [id, fields] = args as [number, Partial<Pick<Project, 'onboarding'>>];
+        if (!fields.onboarding) return;
+        const queued = onboarding.get(id)?.value;
+        const was = queued === undefined ? fresh(() => store.getProject(id)) : { onboarding: queued };
+        if (onboardingOpen({ onboarding: fields.onboarding }) && (fields.onboarding === 'interview' || (was && !onboardingOpen(was)))) set(`onboarding_opened:${id}`, seq, Date.now());
+        return void onboarding.set(id, { seq, value: fields.onboarding });
       }
       case 'deleteUser': {
         const id = args[0] as number;
         if (id > (store.getSetting<number>('user_id_high') ?? 0)) set('user_id_high', seq, id);
-        return;
+        return void everyTicket.push({ seq, apply: (t) => (t?.person_id === id ? Object.assign(t, { person_id: null }) : t) });
       }
       case 'setTicketDir': {
         const [id, cwd, branch] = args as [number, string, string | null];
@@ -121,6 +137,8 @@ export function hotReads(store: Store, { applied, live, fresh }: { applied: () =
   const landed = () => {
     const done = applied();
     while (cards.length && cards[0].seq <= done) cards.shift();
+    while (everyTicket.length && everyTicket[0].seq <= done) everyTicket.shift();
+    for (const [id, o] of onboarding) if (o.seq <= done) onboarding.delete(id);
     for (const [id, list] of tickets) {
       const left = list.filter((p) => p.seq > done);
       if (left.length) tickets.set(id, left);
@@ -128,13 +146,17 @@ export function hotReads(store: Store, { applied, live, fresh }: { applied: () =
     }
     for (const [k, s] of settings) if (s.seq <= done) settings.delete(k);
   };
-  const clear = () => (tickets.clear(), settings.clear(), (cards.length = 0));
+  const clear = () => (tickets.clear(), settings.clear(), onboarding.clear(), (cards.length = 0), (everyTicket.length = 0));
+  // Inside a read scope a row is read once and kept (src/read-scope.ts), maybe before a write that lands during it: lay
+  // on everything not yet forgotten (landed() runs between tasks, never inside a scope). Outside one, only what is
+  // still queued, so a write here after the queue (a value write, raw SQL) isn't undone by one before it.
+  const after = () => (inScope(store.db) ? -1 : applied());
 
   store.getTicket = (id: number) => {
     if (!live()) return rawTicket(id);
     // Taken before the read: a write landing during it is in the file and laid over again, which sets the same columns.
-    const done = applied();
-    const mine = tickets.get(id)?.filter((p) => p.seq > done) ?? [];
+    const done = after();
+    const mine = [...(tickets.get(id) ?? []), ...everyTicket].filter((p) => p.seq > done).sort((a, b) => a.seq - b.seq);
     let t = fresh(() => rawTicket(id));
     for (const p of mine) t = p.apply(t);
     return t;
@@ -143,10 +165,7 @@ export function hotReads(store: Store, { applied, live, fresh }: { applied: () =
   store.getSetting = (<T>(key: string): T | null => {
     if (!live()) return rawSetting<T>(key);
     const s = settings.get(key);
-    if (s && applied() < s.seq) {
-      if ('unknown' in s) return rawSetting<T>(key);
-      return s.json === null ? null : JSON.parse(s.json);
-    }
+    if (s && after() < s.seq) return s.json === null ? null : JSON.parse(s.json);
     return fresh(() => rawSetting<T>(key));
   }) as typeof store.getSetting;
 
@@ -158,40 +177,51 @@ export function hotReads(store: Store, { applied, live, fresh }: { applied: () =
     const mine = CARD_SCOPES[scope];
     if (!mine) return rawCards(scope, id);
     const rows = new Map(fresh(() => rawCards(scope, id)).map((e) => [e.id, e]));
+    // A closed minion opened again: its cards were left out of the file's read, so read them without that test.
+    for (const { name, args } of queued) {
+      const [ticketId, fields] = args as [number, Partial<Ticket>];
+      if (name !== 'updateTicket' || fields.status === 'closed' || !mine(store, ticketId, id) || fresh(() => rawTicket(ticketId))?.status !== 'closed') continue;
+      for (const e of fresh(() => rawCards('e.ticket_id = ?', ticketId, true))) rows.set(e.id, e);
+    }
+    // Cards still queued, open or not (a queued edit can open one), and the ones a queued answer took off.
+    const posted = new Map<number, EventRow>();
+    const answered = new Set<number>();
     for (const { name, args } of queued) {
       if (name === 'insertEvent') {
         const [eid, ticketId, kind, json, now] = args as [number | null, number, string, string, number];
         if (!mine(store, ticketId, id)) continue;
         if (eid === null) return rawCards(scope, id);
         if (kind !== 'user_message') {
-          if (openData(kind, json)) rows.set(eid, { id: eid, ticket_id: ticketId, kind, data: json, created_at: now });
+          const e = { id: eid, ticket_id: ticketId, kind, data: json, created_at: now };
+          posted.set(eid, e);
+          if (openData(kind, json)) rows.set(eid, e);
           continue;
         }
-        // Only a card's own answer settles it; a typed message settles a card from before #812 (PERSON_WROTE): read those as before.
+        // Only a card's own answer settles it, and a person's typed message one from before #812 that names no one.
         const d = parse(json);
         const answers = ((d?.answer as { questionId?: unknown } | undefined)?.questionId ?? (d?.plan as { planId?: unknown } | undefined)?.planId) as unknown;
-        for (const e of rows.values()) {
+        for (const e of [...rows.values(), ...posted.values()]) {
           if (e.ticket_id !== ticketId || e.id >= eid) continue;
-          if (answers == null) {
-            if (e.id <= store.typedHandlesUpTo) return rawCards(scope, id);
-          } else if (answers === parse(e.data)?.id) rows.delete(e.id);
+          const card = parse(e.data);
+          if (answers == null ? e.id <= store.typedHandlesUpTo && personWrote(d) && card?.to == null : answers === card?.id) {
+            rows.delete(e.id);
+            answered.add(e.id);
+          }
         }
       } else if (name === 'setEventData') {
         const [eid, data] = args as [number, unknown];
         const json = JSON.stringify(data);
-        const e = rows.get(eid);
+        const e = rows.get(eid) ?? posted.get(eid);
         if (e) {
-          if (openData(e.kind, json)) rows.set(eid, { ...e, data: json });
+          if (posted.has(eid)) posted.set(eid, { ...e, data: json });
+          if (openData(e.kind, json) && !answered.has(eid)) rows.set(eid, { ...e, data: json });
           else rows.delete(eid);
           continue;
         }
-        // A card it would open again still needs the answers after it checked: read as before.
+        if (answered.has(eid)) continue;
+        // A card in the file it would open again still needs the file's answers after it: read as before.
         const was = fresh(() => store.getEvent(eid));
         if (was && (was.kind === 'plan' || was.kind === 'question') && openData(was.kind, json) && mine(store, was.ticket_id, id)) return rawCards(scope, id);
-      } else if (name === 'updateTicket') {
-        // A closed minion opened again: its cards were left out of the file's read.
-        const [ticketId, fields] = args as [number, Partial<Ticket>];
-        if (fields.status !== 'closed' && mine(store, ticketId, id) && fresh(() => rawTicket(ticketId))?.status === 'closed') return rawCards(scope, id);
       }
     }
     // Closes and deletes, queued or not: the minion as it will be once every queued write lands.

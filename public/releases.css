@@ -259,7 +259,7 @@ a.rel-next-name:hover { text-decoration: underline; }
 @media (prefers-reduced-motion: reduce) { .rel-spin { animation-duration: 3s; } }
 /* What comes after the release under way, folded behind one line until opened. */
 .rel-changes.folded > li.rel-later { display: none; }
-.rel-after-toggle > button { display: flex; align-items: center; gap: 0.45rem; width: 100%; min-height: 2rem; padding: 0.3rem 0.5rem; background: none; border: 1px dashed var(--line); border-radius: 6px; color: var(--muted); font: inherit; text-align: left; }
+.rel-after-toggle > button { display: flex; align-items: center; gap: 0.45rem; width: 100%; min-height: var(--citadel-control-h, 2rem); padding: 0.3rem 0.5rem; background: none; border: 1px dashed var(--line); border-radius: 6px; color: var(--muted); font: inherit; text-align: left; }
 .rel-after-toggle > button:hover { color: var(--ink); border-color: var(--control-line); }
 .rel-caret { display: inline-block; transition: transform var(--citadel-motion, 120ms); }
 .rel-after-toggle > button[aria-expanded="true"] .rel-caret { transform: rotate(90deg); }

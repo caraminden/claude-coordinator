@@ -4,6 +4,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from 'node:os';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
+import { offlineEnv } from './script-env.ts';
 import { after, test } from 'node:test';
 import { BEGIN, END, commandLine, commandOutput, slugOf } from '../tools/heavy-ci.ts';
 
@@ -61,7 +62,7 @@ test("both citadel-heavy workflows' command step keeps the end marker readable a
     const step = /- name: the command\n(?:.*\n)*?\s+run: \|\n((?:\s{10}.*\n|\n)+)/.exec(yml);
     assert.ok(step, f);
     const script = step[1].replace(/^ {10}/gm, '');
-    const res = spawnSync('bash', ['-c', script], { encoding: 'utf8', env: { ...process.env, COMMAND: 'printf "last words"; exit 4' } });
+    const res = spawnSync('bash', ['-c', script], { encoding: 'utf8', env: offlineEnv({ COMMAND: 'printf "last words"; exit 4' }) });
     assert.equal(res.status, 4, f);
     const log = res.stdout
       .split('\n')
@@ -155,23 +156,25 @@ const run = (r: ReturnType<typeof repo>, mode: string, extra: NodeJS.ProcessEnv 
     cwd,
     encoding: 'utf8',
     timeout: 30_000,
-    env: {
-      ...process.env,
-      PATH: `${bin}:${process.env.PATH}`,
-      FAKE_GH_DIR: r.gh,
-      FAKE_GH_MODE: mode,
-      CITADEL_HEAVY_DIR: join(r.gh, 'locks'),
-      CITADEL_HEAVY_HELD: undefined,
-      CITADEL_HEAVY_HERE: undefined,
-      CITADEL_HEAVY_PRIORITY: undefined,
-      CITADEL_HEAVY_CI_POLL: '0.05',
-      CITADEL_HEAVY_PRESSURE: join(root, 'no-psi'),
-      CITADEL_HEAVY_JUDGE: undefined,
-      CITADEL_HEAVY_GUESS: 'heavy',
-      CITADEL_HEAVY_WHO: 'Peek #9',
-      CITADEL_STORE_URL: 'http://127.0.0.1:9', // no Citadel: it holds nothing (#2120)
-      ...extra,
-    },
+    env: heavyEnv(r, mode, extra),
+  });
+/** A citadel-heavy run's env: offline (no server, no token: test/script-env.ts), the fake gh first on PATH. */
+const heavyEnv = (r: ReturnType<typeof repo>, mode: string, extra: NodeJS.ProcessEnv = {}) =>
+  offlineEnv({
+    PATH: `${bin}:${process.env.PATH}`,
+    FAKE_GH_DIR: r.gh,
+    FAKE_GH_MODE: mode,
+    CITADEL_HEAVY_DIR: join(r.gh, 'locks'),
+    CITADEL_HEAVY_HELD: undefined,
+    CITADEL_HEAVY_HERE: undefined,
+    CITADEL_HEAVY_PRIORITY: undefined,
+    CITADEL_HEAVY_CI_POLL: '0.05',
+    CITADEL_HEAVY_PRESSURE: join(root, 'no-psi'),
+    CITADEL_HEAVY_JUDGE: undefined,
+    CITADEL_HEAVY_GUESS: 'heavy',
+    CITADEL_HEAVY_WHO: 'Peek #9',
+    CITADEL_STORE_URL: 'http://127.0.0.1:9', // no Citadel: it holds nothing (#2120)
+    ...extra,
   });
 
 test('a job runs the working copy on CI, prints its output, exits with its status and leaves the branch alone', () => {
@@ -217,6 +220,40 @@ test('a job no runner takes is cancelled on CI and runs here instead', () => {
   assert.ok(existsSync(join(r.gh, 'cancelled')), 'the queued run is cancelled, so it never runs twice');
   assert.match(res.stderr, /no runner took the job/);
   assert.equal(git(r.bare, 'for-each-ref'), '');
+});
+
+// #2426: a turn's COORDINATOR_API, COORDINATOR_TOKEN and COORDINATOR_TICKET reached these runs by spreading the parent env,
+// so each job CI gave back went to tools/heavy-builds.ts and the live server placed it on a real desktop (66 jobs).
+test('a turn with a Citadel server in its env sends nothing to it: a job CI gives back still runs here', async () => {
+  const asked: string[] = [];
+  const citadel = createServer((req, res) => {
+    asked.push(`${req.method} ${req.url}`);
+    res.statusCode = 500;
+    res.end('{}');
+  });
+  await new Promise<void>((ok) => citadel.listen(0, '127.0.0.1', ok));
+  const names = ['COORDINATOR_API', 'COORDINATOR_TOKEN', 'COORDINATOR_TICKET', 'CITADEL_POOL_PORT', 'GH_TOKEN'] as const;
+  const was = names.map((n) => process.env[n]);
+  try {
+    const { port } = citadel.address() as { port: number };
+    Object.assign(process.env, { COORDINATOR_API: `http://127.0.0.1:${port}`, COORDINATOR_TOKEN: 'live-token', COORDINATOR_TICKET: '2426', CITADEL_POOL_PORT: String(port), GH_TOKEN: 'gho_live' });
+    const r = repo();
+    const env = heavyEnv(r, 'queued', { CITADEL_HEAVY_CI_QUEUE: '0.3' });
+    for (const n of names) assert.equal(env[n], undefined, `${n} reaches citadel-heavy`);
+    // Run without blocking this process, so the server above could answer if anything asked it.
+    const child = spawn(heavy, ['sh', '-c', 'echo ran here; exit 5'], { cwd: r.d, env });
+    let out = '';
+    let err = '';
+    child.stdout.on('data', (d) => (out += d));
+    child.stderr.on('data', (d) => (err += d));
+    const status = await new Promise<number | null>((done) => child.on('close', done));
+    assert.equal(status, 5, err);
+    assert.equal(out, 'ran here\n', "it ran in perigee's line, not on a machine the server picked");
+    assert.deepEqual(asked, [], 'nothing reached the server');
+  } finally {
+    names.forEach((n, i) => (was[i] === undefined ? delete process.env[n] : (process.env[n] = was[i])));
+    citadel.close();
+  }
 });
 
 test('without the workflow, or when GitHub refuses the dispatch, it runs here and says why', () => {
@@ -332,7 +369,7 @@ test('from a subfolder it runs there on CI, with every edit in the repo and no u
 // Long jobs (#1363): --long only queues; the server's pump (src/long-jobs.ts, test/long-jobs.test.ts) starts and watches them.
 test('--long pushes the snapshot, writes the job for the server and returns at once without dispatching', () => {
   const r = repo();
-  const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, FAKE_GH_DIR: r.gh, CITADEL_HEAVY_DIR: join(r.gh, 'locks'), CITADEL_HEAVY_HERE: undefined, CITADEL_HEAVY_JUDGE: undefined, CITADEL_HEAVY_GUESS: 'heavy', CITADEL_HEAVY_WHO: 'Peek #9 (cara)', COORDINATOR_TICKET: '42' };
+  const env = offlineEnv({ PATH: `${bin}:${process.env.PATH}`, FAKE_GH_DIR: r.gh, CITADEL_HEAVY_DIR: join(r.gh, 'locks'), CITADEL_HEAVY_HERE: undefined, CITADEL_HEAVY_JUDGE: undefined, CITADEL_HEAVY_GUESS: 'heavy', CITADEL_HEAVY_WHO: 'Peek #9 (cara)', COORDINATOR_TICKET: '42' });
   const res = spawnSync(heavy, ['--long', 'sh', '-c', 'echo ran here; exit 5'], { cwd: r.d, encoding: 'utf8', timeout: 30_000, env });
   assert.equal(res.status, 0, res.stderr);
   const id = res.stdout.trim();
@@ -406,23 +443,7 @@ test('a job Citadel holds for room on a PC (#2120) keeps waiting on CI past the 
     const { port } = citadel.address() as { port: number };
     const child = spawn(heavy, ['sh', '-c', 'echo ran here; exit 5'], {
       cwd: r.d,
-      env: {
-        ...process.env,
-        PATH: `${bin}:${process.env.PATH}`,
-        FAKE_GH_DIR: r.gh,
-        FAKE_GH_MODE: 'queued',
-        CITADEL_HEAVY_DIR: join(r.gh, 'locks'),
-        CITADEL_HEAVY_HELD: undefined,
-        CITADEL_HEAVY_HERE: undefined,
-        CITADEL_HEAVY_PRIORITY: undefined,
-        CITADEL_HEAVY_CI_POLL: '0.05',
-        CITADEL_HEAVY_PRESSURE: join(root, 'no-psi'),
-        CITADEL_HEAVY_JUDGE: undefined,
-        CITADEL_HEAVY_GUESS: 'heavy',
-        CITADEL_HEAVY_WHO: 'Peek #9',
-        CITADEL_HEAVY_CI_QUEUE: '0.2',
-        CITADEL_STORE_URL: `http://127.0.0.1:${port}`,
-      },
+      env: heavyEnv(r, 'queued', { CITADEL_HEAVY_CI_QUEUE: '0.2', CITADEL_STORE_URL: `http://127.0.0.1:${port}` }),
     });
     let out = '';
     let err = '';

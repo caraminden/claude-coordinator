@@ -165,7 +165,7 @@ export const issued = (state: string) => (existsSync(join(state, 'queue', '.seq'
 // a commit with that file is red until a red run's log is read, then green (a train's flake-only red, #1346), or FAKE_FLAKY_LOGS red runs' logs (#1864);
 // A ship's run on GitHub's runners (#2209), when main's tests.yml has the shard job: the desktop's run land.sh starts in
 // its place (a dispatch) is a new run, as a push is; FAKE_GH_JOBS: "<desktop jobs not skipped> <shards> <shards not started>", or down.
-// FAKE_STARVED: the run's running jobs as the starve check asks (#2350), "<name><tab><started_at><tab><runner><tab><steps run past Set up job>" lines;
+// FAKE_STARVED: the name of a job the starve check (#2350) finds taken but running no step past Set up job, or nothing;
 // FAKE_STEPS: the run's full suite and rerun steps as land.sh asks at its CI limit (#1374), "<name><tab><status><tab><conclusion>" lines;
 // FAKE_BURN: the burn-in step as land.sh asks at its CI limit (#1443), "<status><tab><started_at><tab><completed_at>";
 // FAKE_REAL: "<test file>=<path> ...": a run is red when its commit has any of the paths, and its log names each such test file

@@ -39,7 +39,8 @@ const ticket = (store: Store) => {
 test('a write on a stalled disk never holds the event loop; reads go on, stale, until it lands', async () => {
   const { store, w } = open(400);
   const t = ticket(store);
-  const title = () => store.getTicket(t.id)!.title;
+  // Not getTicket, which lays queued writes over the file (#2404): any other read, as this one.
+  const title = () => (store.db.prepare('SELECT title FROM tickets WHERE id = ?').get(t.id) as { title: string }).title;
   w.drain();
   let worst = 0,
     last = performance.now();
@@ -344,13 +345,15 @@ test('a read that gives up waiting for queued writes is in the health log, named
   const rows = (staleNoteMs?: number) => {
     const { store, w } = open(1000, undefined, 1, staleNoteMs);
     const t = ticket(store);
+    // Not getTicket, which reads queued writes without waiting (#2404).
+    const read = () => store.db.prepare('SELECT * FROM tickets WHERE id = ?').get(t.id) as { title: string };
     assert.ok(w.drain());
     store.updateTicket(t.id, { title: 'new' });
-    assert.equal(store.getTicket(t.id)!.title, 'a minion', 'the read went on without the write');
-    store.getTicket(t.id); // doesn't wait again: counted, no row of its own
+    assert.equal(read().title, 'a minion', 'the read went on without the write');
+    read(); // doesn't wait again: counted, no row of its own
     assert.ok(w.drain());
     store.updateTicket(t.id, { title: 'newer' });
-    store.getTicket(t.id); // gives up again
+    read(); // gives up again
     assert.ok(w.drain(), 'the records, queued behind the writes, land');
     return store.healthEventsSince(['db-read-stale'], 0).map((r) => r.detail);
   };

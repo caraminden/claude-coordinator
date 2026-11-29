@@ -10,6 +10,7 @@ import { existsSync, readlinkSync } from 'node:fs';
 import type { StatementSync } from 'node:sqlite';
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
 import { Store, WRITER_BUSY_MS } from './db.ts';
+import { hotReads } from './hot-reads.ts';
 import { writes } from './http.ts';
 import { busySource } from './settled.ts';
 import { thrown } from './thrown.ts';
@@ -275,9 +276,6 @@ export function writeOffThread(store: Store, { delayMs = 0, readyMs = 30_000, dr
   const pending = new Map<number, { name: string; args: unknown[]; resolve: (value?: unknown) => void; reject: (e: Error) => void }>();
   // Responses waiting for their request's writes (#1244): each until the write numbered `seq` has run.
   const waiters = new Set<{ seq: number; done: () => void }>();
-  // Settings sent and not yet written, by key (null: deleted). A read that gave up waiting still sees them, or a
-  // get-then-set (merge goes, turn nonces) would write back a list without the update before it.
-  const unwritten = new Map<string, { seq: number; json: string | null }>();
   const applied = () => Number(Atomics.load(shared, 0));
   // Marked gone before its 'exit' reaches this thread: a write sent to it now would be lost.
   const gone = () => !alive || Atomics.load(shared, 1) !== 1n;
@@ -317,7 +315,9 @@ export function writeOffThread(store: Store, { delayMs = 0, readyMs = 30_000, dr
   // wrong answers: a read is counted whether or not the writes it passed touch what it reads.
   let staleAt = 0,
     staleMore = 0;
+  let freshReads = 0; // inside one of src/hot-reads.ts's reads, which lay the queued writes over the file themselves
   const beforeRead = (sql?: string) => {
+    if (freshReads) return;
     const target = seq,
       behind = target - applied();
     if (!alive || behind <= 0) return;
@@ -412,13 +412,20 @@ export function writeOffThread(store: Store, { delayMs = 0, readyMs = 30_000, dr
   // handed out (a deleted newest event's id isn't reused while the server runs).
   store.eventIds = { next: 0, floor: () => ((maxEvent.get() as { id: number | null }).id ?? 0) + 1 };
 
-  const getSetting = store.getSetting.bind(store);
-  store.getSetting = (<T>(key: string): T | null => {
-    const u = unwritten.get(key);
-    if (u && !gone() && applied() < u.seq) return u.json === null ? null : JSON.parse(u.json);
-    if (u) unwritten.delete(key);
-    return getSetting<T>(key);
-  }) as typeof store.getSetting;
+  // A minion by id, a setting by key and the open cards see what is queued, with no wait (#2404). A get-then-set of a
+  // setting (merge goes, turn nonces) needs it too, or it would write back a list without the update before it.
+  const hot = hotReads(store, {
+    applied,
+    live: () => !gone(),
+    fresh: (read) => {
+      freshReads++;
+      try {
+        return read();
+      } finally {
+        freshReads--;
+      }
+    },
+  });
 
   for (const name of VALUE_WRITES) {
     const { obj, method } = owner(store, name);
@@ -448,6 +455,7 @@ export function writeOffThread(store: Store, { delayMs = 0, readyMs = 30_000, dr
         beforeWrite(name);
         return f.apply(this, args);
       }
+      hot.sent(n, name, args);
       return new Promise((resolve, reject) => pending.set(n, { name, args, resolve, reject }));
     };
   }
@@ -480,14 +488,9 @@ export function writeOffThread(store: Store, { delayMs = 0, readyMs = 30_000, dr
         beforeWrite(name);
         return f.apply(this, args);
       }
-      if (name === 'setSetting') unwritten.set(args[0] as string, { seq: n, json: JSON.stringify(args[1]) });
-      else if (name === 'deleteSetting') unwritten.set(args[0] as string, { seq: n, json: null });
-      else if (name === 'setSettings') {
-        for (const [k, v] of Object.entries(args[0] as Record<string, unknown>)) unwritten.set(k, { seq: n, json: JSON.stringify(v) });
-        for (const k of (args[1] as string[] | undefined) ?? []) unwritten.set(k, { seq: n, json: null });
-      }
+      hot.sent(n, name, args);
       // The server's connection must not checkpoint either while the checkpoint worker does (src/checkpoint.ts).
-      else if (name === 'autoCheckpoint') exec(`PRAGMA wal_autocheckpoint = ${args[0] ? 1000 : 0}`);
+      if (name === 'autoCheckpoint') exec(`PRAGMA wal_autocheckpoint = ${args[0] ? 1000 : 0}`);
       FORGETS[name]?.(store, args as number[]);
       const p = new Promise<unknown>((resolve, reject) => pending.set(n, { name, args, resolve, reject }));
       p.catch(() => {
@@ -504,13 +507,14 @@ export function writeOffThread(store: Store, { delayMs = 0, readyMs = 30_000, dr
     if (error) p?.reject(new Error(error));
     else p?.resolve(value);
     for (const w of waiters) if (applied() >= w.seq) w.done();
+    hot.landed();
   });
   worker.once('exit', (code) => {
     // Here too: terminate() and running out of memory kill the worker without running its own 'exit' handler (#2130).
     markGone(shared);
     alive = false;
     unlist();
-    unwritten.clear();
+    hot.clear();
     const lost = seq - applied();
     seq = applied();
     Atomics.store(shared, 2, BigInt(seq));

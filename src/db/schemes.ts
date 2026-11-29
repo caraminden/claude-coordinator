@@ -1,11 +1,10 @@
 // Schemes: their rows, settings and order, and the layers of instructions (app, scheme, personal) (#1313: src/db.ts by area).
 import { type AppInstructions, type PersonalLayer, type Project, type Ticket, onboardingOpen } from '../db-rows.ts';
+import { APP_INSTRUCTIONS } from '../db-keys.ts';
 import { scheduleFirstWeek } from '../first-week.ts';
 import { copyRow, scoped } from '../read-scope.ts';
 import { thrown } from '../thrown.ts';
 import type { Store } from '../db.ts';
-
-const APP_INSTRUCTIONS = 'app_instructions';
 
 export const schemeQueries = {
   listProjects(this: Store): Project[] {

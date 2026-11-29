@@ -9,11 +9,16 @@ export const ownMemoryKey = (ticketId: number) => `memory-own:${ticketId}`;
 export const planKey = (ticketId: number) => `plan:${ticketId}`;
 /** A minion's task-list state just before the furthest chat page start read, so a restart's first open replays only what came since (#613; src/history.ts planBefore). */
 export const pagePlanKey = (ticketId: number) => `plan:${ticketId}:page`;
+/** The settings a minion's delete takes with it (Store.deleteTicket; src/hot-reads.ts reads them as gone while it is queued). */
+export const ticketSettingKeys = (ticketId: number) => [askerKey(ticketId), planKey(ticketId), pagePlanKey(ticketId), ownMemoryKey(ticketId), `runs-on:${ticketId}`];
 
 /** A minion's armed hand-off (#2046, src/armed-handoff.ts): hand_off_land's arguments, kept for the pipeline lane. */
 export const armedKey = (ticketId: number) => `armed-handoff:${ticketId}`;
 /** A minion's newest finished flake-proof run (#2089): its commit and conclusion, so a hand-off armed after a green proof ships at once. */
 export const proofKey = (ticketId: number) => `proof-seen:${ticketId}`;
+
+/** Settings key: the app instructions (Store.appInstructions). */
+export const APP_INSTRUCTIONS = 'app_instructions';
 
 /** When the wait records began (#1992, src/db/wait-records.ts), ms. */
 export const WAITS_SINCE_KEY = 'wait_records_since';

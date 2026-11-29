@@ -60,6 +60,13 @@ if ((Get-Distro) -notcontains $distro) {
   Write-Host "Installing the distro $distro (about 1 GB)..."
   & $wsl --install Ubuntu-24.04 --name $distro --no-launch
   if ((Get-Distro) -notcontains $distro) { Stop-With "The distro did not install: the lines above say why. An older WSL can't name a distro:  wsl --update  then run this again." }
+  # A sparse disk gives back what it frees (friends' PCs F3), set now while it has never started. Only WSL 3.0.2 and later
+  # take it safely; older ones want --allow-unsafe (a corruption risk), so they keep a disk that only grows.
+  $ver = (& $wsl --version | ForEach-Object { $_ -replace "`0", '' } | Select-String '(\d+)\.(\d+)\.(\d+)' | Select-Object -First 1).Matches
+  if ($ver -and [version]"$($ver[0].Groups[1]).$($ver[0].Groups[2]).$($ver[0].Groups[3])" -ge [version]'3.0.2') {
+    & $wsl --manage $distro --set-sparse true
+    if ($LASTEXITCODE -ne 0) { Write-Host "Could not make $distro's disk sparse; it works the same, its disk just doesn't shrink." }
+  }
 }
 
 # 2. The clock, before anything else in there: masked as systemctl does it, which here works while systemd is still starting.

@@ -3,7 +3,7 @@ import type { Machine, MachineJob, Store } from '../db.ts';
 
 /** A row of machine_joins (src/db-schema.ts). */
 export type MachineJoin = { id: number; code_hash: string; asker_id: number | null; created_by: string; owner_id: number | null; machine_id: number | null; created_at: number; expires_at: number; used_at: number | null; joined_id: number | null };
-import { type Caps, type LegacyLend, legacyFromRoles, parseLegacyLend, ROLES, type Role, type RoleRow, rolesFromLegacy, runnerHost, type Ticks } from '../machine-roles.ts';
+import { type Caps, type LegacyLend, legacyFromRoles, parseLegacyLend, ROLES, type Role, type RoleRow, rolesFromLegacy, runnerHost, setupFailed, type Ticks } from '../machine-roles.ts';
 
 export const machineQueries = {
   listMachines(this: Store): Machine[] {
@@ -297,10 +297,10 @@ export const machineQueries = {
     }
   },
 
-  /** Whether this role of the machine is switched on and lent to the scheme (access.ts lendsRole adds who asked). */
+  /** Whether this role of the machine is switched on, lent to the scheme and not failed its Set up there (access.ts lendsRole adds who asked). */
   roleGrants(this: Store, machineId: number, role: Role, projectId: number): boolean {
     const r = this.machineRoles(machineId).find((x) => x.role === role)!;
-    return r.on && r.projects.includes(projectId);
+    return r.on && r.projects.includes(projectId) && !setupFailed(r, projectId, () => new Map(this.listProjects().map((p) => [p.id, p.name])));
   },
 
   /** What a machine lends, as machines.ts Lend has it (its Tools ticks and its GPU and Minion turns switches), from its roles. */

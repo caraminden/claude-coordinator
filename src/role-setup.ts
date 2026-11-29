@@ -34,7 +34,8 @@ export const MAX_SHOT = 20 * 1024 * 1024;
 
 export type SetupRole = 'tools' | 'screen' | 'turns' | 'gpu' | 'ci' | 'builds';
 export type StepState = 'waiting' | 'running' | 'ok' | 'fail';
-export type Step = { text: string; state: StepState };
+/** `scheme`: a CI line about one scheme's runners, so its failure keeps off only that scheme's jobs (machine-roles.ts setupFailed). */
+export type Step = { text: string; state: StepState; scheme?: number };
 export type Admin = { needs: string[]; pm: string | null; script?: true; at?: string };
 /** One Set up or Test, as the card shows it. */
 export type Run = {
@@ -57,6 +58,8 @@ export type Run = {
   shot: number | null;
   /** Builds: the images by digest it pulled, so a ship that changes them takes its green tick away. */
   images?: Record<string, string>;
+  /** A restart cut it short: red on the card, but not a failed Set up, so the role still gets work (setupFailed). */
+  interrupted?: true;
 };
 
 type Phase = 'server' | 'agent' | 'worker' | 'test' | 'runner';
@@ -157,7 +160,7 @@ export class RoleSetups {
     for (const m of d.store.listMachines()) {
       for (const r of d.store.machineRoles(m.id)) {
         const run = r.setup?.run as Run | undefined;
-        if (run && typeof run === 'object' && run.done === null) this.save(m.id, { ...run, done: d.now(), ok: false, why: 'Citadel restarted while it ran: press it again.' });
+        if (run && typeof run === 'object' && run.done === null) this.save(m.id, { ...run, done: d.now(), ok: false, interrupted: true, why: 'Citadel restarted while it ran: press it again.' });
         else if (run?.role === 'builds' && run.ok && JSON.stringify(run.images ?? {}) !== JSON.stringify(shippedImages(d.buildImages))) this.save(m.id, { ...run, ok: false, why: "Citadel's build images changed since this Set up: press Set up again to pull the new ones." });
       }
     }
@@ -307,7 +310,7 @@ export class RoleSetups {
     const schemes = ci.lent(machine);
     for (const p of schemes) {
       const at = a.run.steps.length;
-      this.step(a, at, { text: `${p.name}: asking GitHub for its runners here`, state: 'running' });
+      this.step(a, at, { text: `${p.name}: asking GitHub for its runners here`, state: 'running', scheme: p.id });
       let mine: Listed[];
       try {
         const labels = new Set(schemeLabels(p.name));
@@ -316,7 +319,7 @@ export class RoleSetups {
         mine = (await ci.listed(p)).filter((x) => agents.some((g) => onHost(x.name, g.host)) && x.labels.some(ofScheme));
       } catch (err) {
         if (this.active.get(a.machineId) !== a) return;
-        this.step(a, at, { text: `${p.name}: ${clean((err as Error).message, 240)}`, state: 'fail' });
+        this.step(a, at, { text: `${p.name}: ${clean((err as Error).message, 240)}`, state: 'fail', scheme: p.id });
         ok = false;
         continue;
       }
@@ -324,7 +327,7 @@ export class RoleSetups {
       runners += mine.length;
       const off = mine.filter((x) => x.status !== 'online');
       const words = mine.map((x) => `${clean(x.name, 60)} ${x.status !== 'online' ? x.status : x.busy ? 'busy' : 'idle'}`).join(', ');
-      this.step(a, at, { text: mine.length ? `${p.name}: ${words}` : `${p.name}: no runner here yet; one registers by itself when its CI first asks`, state: off.length ? 'fail' : 'ok' });
+      this.step(a, at, { text: mine.length ? `${p.name}: ${words}` : `${p.name}: no runner here yet; one registers by itself when its CI first asks`, state: off.length ? 'fail' : 'ok', scheme: p.id });
       ok &&= !off.length;
     }
     a.run.report = ok ? `${runners} runner${runners === 1 ? '' : 's'} for ${schemes.length} scheme${schemes.length === 1 ? '' : 's'}` : null;

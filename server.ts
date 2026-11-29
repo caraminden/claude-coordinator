@@ -54,6 +54,7 @@ import { buildOwnerKey, SCHEMA_VERSION, Store, type Artifact, type CiNumberStep,
 import { moveEventsOffThread } from './src/events-db.ts';
 import { isVm, MachineRelay } from './src/machines.ts';
 import { SERVER_TOOLS, ServerToolSessions, serverToolsFor } from './src/server-tools.ts';
+import { setupFailed } from './src/machine-roles.ts';
 import { MachinePools } from './src/machine-pools.ts';
 import { MachineCopies, wireCopies } from './src/machine-away.ts';
 import { awayTick, machineLink, workerInfo } from './src/machine-turn.ts';
@@ -2533,7 +2534,8 @@ const runnerPool = new RunnerPool({
   machines: (): PoolPc[] => {
     const projects = store.listProjects();
     return store.listMachines().flatMap((m) => {
-      const ci = store.machineRoles(m.id).find((r) => r.role === 'ci');
+      const roles = store.machineRoles(m.id);
+      const ci = roles.find((r) => r.role === 'ci');
       if (!ci?.on || m.owner_id === null) return [];
       const os = (['windows', 'linux'] as const).filter((o) => machines.runnerHost(m.id, o));
       const threads = storedReport(m)?.threads ?? 0;
@@ -2554,7 +2556,8 @@ const runnerPool = new RunnerPool({
           os: os.length ? os : ['windows', 'linux'],
           // Only a test-box VM's session takes desktop jobs: on a person's own PC they draw on the screen in use (#2305).
           // shortcut: a session is taken as there while its agent is connected; the start's own refusal is the proof.
-          session: isVm(m) && os.includes('windows') && machines.isOnline(m.id),
+          // Nor one whose Windows screen failed its Set up: a desktop job draws on it (machine-roles.ts setupFailed).
+          session: isVm(m) && os.includes('windows') && machines.isOnline(m.id) && !setupFailed(roles.find((r) => r.role === 'screen')!, 0, () => new Map()),
           schemes: projects.filter((p) => lendsCi(store, m, p)).map((p) => p.id),
           limit: Math.max(0, Math.min(ci.caps.threads ?? threads, threads - runner.turnLine.used(m.id) * COST.turn)),
           cap: Math.min(ci.caps.threads ?? threads, threads),

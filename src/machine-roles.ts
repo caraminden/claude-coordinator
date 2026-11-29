@@ -20,6 +20,24 @@ export const CAP_KEYS = ['workers', 'runners', 'threads', 'memory_gb', 'disk_gb'
 export type Caps = Partial<Record<(typeof CAP_KEYS)[number], number>> & { ticks?: Ticks; everyone?: true };
 
 export type RoleRow = { role: Role; on: boolean; caps: Caps; setup: Record<string, unknown> | null; projects: number[] };
+/**
+ * Whether a role's last Set up or self-test failed for this scheme, so none of its work goes to the PC with the box ticked
+ * (Cara, 2026-11-29: "We should not try to send jobs to a machine that has failed setup for the job, even if it has the box
+ * checked"). CI checks each scheme on a line of its own (src/role-setup.ts ciTest): a scheme's failed line keeps only that
+ * scheme's jobs off, any other failed line all of them. A run a restart cut short (`interrupted`) didn't fail. `names` is
+ * every scheme's, read only for a failed CI run.
+ */
+export function setupFailed(r: Pick<RoleRow, 'role' | 'setup'>, projectId: number, names: () => ReadonlyMap<number, string>): boolean {
+  const run = r.setup?.run as { ok?: unknown; interrupted?: unknown; steps?: { text: string; state: string; scheme?: number }[] } | undefined;
+  if (!run || run.ok !== false || run.interrupted) return false;
+  const fails = (run.steps ?? []).filter((s) => s.state === 'fail');
+  if (r.role !== 'ci' || !fails.length) return true;
+  const all = [...names()];
+  // shortcut: a run from before lines named their scheme is read by the name its line starts with; one renamed since counts for every scheme.
+  const of = (s: { text: string; scheme?: number }) => s.scheme ?? all.find(([, n]) => s.text.startsWith(`${n}: `))?.[0];
+  return fails.some((s) => [undefined, projectId].includes(of(s)));
+}
+
 /** machines.lend as the releases before roles wrote and read it (machines.ts Lend). */
 export type LegacyLend = { server: string | null; workspaces: string[]; gpu_off?: true; before_ticks?: true; worker?: true };
 

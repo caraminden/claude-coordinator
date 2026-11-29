@@ -167,6 +167,8 @@ test('a run cut off by a restart shows as failed', () => {
   assert.equal(t.run('gpu')!.done, null);
   new RoleSetups(t.deps);
   assert.match(t.run('gpu')!.why!, /restarted/);
+  // Red on the card, but not a failed Set up: the role still gets work (machine-roles.ts setupFailed).
+  assert.equal(t.run('gpu')!.interrupted, true);
 });
 
 test('Minion turns on Linux with an agent from before Set up: the card shows the install command, then T5 self-test runs once the worker is here', () => {
@@ -302,6 +304,11 @@ test("CI runners' Test fails on a runner GitHub shows offline, a GitHub refusal 
     ],
   );
   assert.equal(kept.ok, false);
+  // Each scheme's line names it, so its failure keeps off only that scheme's jobs (machine-roles.ts setupFailed).
+  assert.deepEqual(
+    kept.steps.map((x) => x.scheme),
+    [undefined, undefined, a.id, b.id, c.id],
+  );
 });
 
 const digest = (c: string) => `sha256:${c.repeat(64)}`;

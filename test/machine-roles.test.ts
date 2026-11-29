@@ -4,9 +4,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { adminOwned, lendsRole, ownerAsked } from '../src/access.ts';
-import { mayFetch } from '../src/ci-runner.ts';
+import { lendsCi, mayFetch } from '../src/ci-runner.ts';
 import { type Machine, type Project, Store } from '../src/db.ts';
-import { legacyFromRoles, parseLegacyLend, roleCannot, rolesCannot, rolesFromLegacy, sameLend } from '../src/machine-roles.ts';
+import { legacyFromRoles, parseLegacyLend, roleCannot, rolesCannot, rolesFromLegacy, sameLend, setupFailed } from '../src/machine-roles.ts';
 import { patchRoles } from '../src/routes/machines.ts';
 
 // A machine's roles (Build 7 M1, specs/machine-connections.md section 8): today's rows move over with nothing granted differently.
@@ -373,5 +373,50 @@ test("a PC's report rules out what it can't do, with why; no report rules out no
   await assert.rejects(patchRoles(app, as, s.getMachine(m.id)!, { role: 'ci', on: true }), /CI runners can't go on for josh-mac: CI runners need Windows or Linux/);
   const tools = await patchRoles(app, as, s.getMachine(m.id)!, { role: 'tools', on: true });
   assert.equal(tools.roles.find((r) => r.role === 'tools')?.on, true);
+  s.db.close();
+});
+
+// Cara, 2026-11-29: "We should not try to send jobs to a machine that has failed setup for the job, even if it has the box checked".
+test('a role whose Set up failed gets no work with its box ticked; a CI line about one scheme keeps off only that scheme', () => {
+  const s = new Store(join(dir, 'failed-setup.db'));
+  const cara = s.createUser({ name: 'Cara', login: 'cara', admin: true });
+  const peek = s.createProject('Peek Auras', null, cara.id);
+  const spam = s.createProject('FuckSpamTexts', null, cara.id);
+  const box = s.createMachine('citadel-test-vm-2', '', 'Cara', cara.id);
+  const run = (ok: boolean | null, steps: { text: string; state: string; scheme?: number }[] = [], more = {}) => ({ run: { ok, steps, ...more } });
+  for (const role of ['ci', 'gpu', 'screen'] as const) s.setMachineRole(box.id, role, { on: true, projects: [peek.id, spam.id] });
+  const m = () => s.getMachine(box.id)!;
+  assert.equal(lendsCi(s, m(), peek), true, 'never set up: it may');
+  s.setMachineRole(box.id, 'gpu', { setup: run(false, [{ text: 'No NVIDIA GPU answered (nvidia-smi)', state: 'fail' }]) });
+  assert.equal(s.roleGrants(box.id, 'gpu', peek.id), false);
+  s.setMachineRole(box.id, 'gpu', { setup: run(false, [], { interrupted: true }) });
+  assert.equal(s.roleGrants(box.id, 'gpu', peek.id), true, 'a restart cut it short: not a failure');
+  s.setMachineRole(box.id, 'gpu', { setup: run(true) });
+  assert.equal(s.roleGrants(box.id, 'gpu', peek.id), true);
+  // One scheme's repo can't take a runner: only its jobs stay off, by its id or, for a run before lines carried one, its name.
+  const peekOk = { text: 'Peek Auras: no runner here yet; one registers by itself when its CI first asks', state: 'ok', scheme: peek.id };
+  for (const spamLine of [
+    { text: "FuckSpamTexts: Josh's GitHub login isn't an admin", state: 'fail', scheme: spam.id },
+    { text: "FuckSpamTexts: Josh's GitHub login isn't an admin", state: 'fail' },
+  ]) {
+    s.setMachineRole(box.id, 'ci', { setup: run(false, [{ text: 'The Windows runner agent answers a job', state: 'ok' }, peekOk, spamLine]) });
+    assert.equal(lendsCi(s, m(), peek), true);
+    assert.equal(lendsCi(s, m(), spam), false);
+  }
+  // A failed line about the PC itself, or a failed run with no failed line (it went offline), keeps every scheme's off.
+  s.setMachineRole(box.id, 'ci', { setup: run(false, [{ text: 'The Windows runner agent answers a job: it failed', state: 'fail' }, peekOk]) });
+  assert.equal(lendsCi(s, m(), peek), false);
+  s.setMachineRole(box.id, 'ci', { setup: run(false, [peekOk]) });
+  assert.equal(lendsCi(s, m(), peek), false);
+  // The pool's desktop jobs read the screen's (server.ts session): no scheme of its own.
+  assert.equal(
+    setupFailed({ role: 'screen', setup: run(false, [{ text: 'Notepad opens', state: 'fail' }]) }, 0, () => new Map()),
+    true,
+  );
+  assert.equal(
+    setupFailed({ role: 'screen', setup: run(null) }, 0, () => new Map()),
+    false,
+    'still running',
+  );
   s.db.close();
 });

@@ -79,10 +79,12 @@ export const meterQueries = {
   meterDays(this: Store, from: string): MachineDay[] {
     return this.db.prepare('SELECT * FROM machine_days WHERE day >= ? ORDER BY day, machine_id, project_id').all(from) as MachineDay[];
   },
-  /** Whether a machine has ever run a job by the books, and its first online spell's start (null: none kept). */
+  /** Whether a machine has ever run a job by the books, and when it was first online (null: no spell or sample kept). */
   meterSince(this: Store, machineId: number): { ran: boolean; first: number | null } {
     const ran = !!this.db.prepare('SELECT 1 FROM machine_days WHERE machine_id = ? AND jobs > 0 LIMIT 1').get(machineId);
-    const first = (this.db.prepare('SELECT MIN(start) AS s FROM machine_spells WHERE machine_id = ?').get(machineId) as { s: number | null }).s;
+    const kept = (this.db.prepare('SELECT MIN(start) AS s FROM machine_spells WHERE machine_id = ?').get(machineId) as { s: number | null }).s;
+    // Spells are kept when a day is replayed, so on the day a PC joins its first load sample says when.
+    const first = kept ?? (this.db.prepare('SELECT MIN(at) AS s FROM runner_load WHERE machine_id = ?').get(machineId) as { s: number | null }).s;
     return { ran, first };
   },
 };

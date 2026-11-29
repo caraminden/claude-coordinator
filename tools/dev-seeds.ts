@@ -2068,7 +2068,7 @@ mock.boards('#takes', { boards: [
           rows: [{ machine_id: desk.id, day: f.day, project_id: c.project.id, online_hours: 20, lent_hours: 20, wait_saved_hours: f.jobs * 0.03, paid_minutes_saved: k === 2 ? 14 : 0, perigee_hours_saved: 0.1 }],
           check: { day: f.day, jobs: f.jobs * 3, real_wait_hours: 2, replay_wait_hours: k === 3 ? 2.9 : 2.2, at: now },
         });
-      c.store.meterSaveReplay({ spells: [{ machine_id: fresh.id, start: now - 3 * 3_600_000, end: now }], rows: [], check: { day: pacificDay(now - 86_400_000), jobs: jobs[5] * 3, real_wait_hours: 2, replay_wait_hours: 2.2, at: now } });
+      c.store.addRunnerLoad(fresh.id, now - 3 * 3_600_000, JSON.stringify({ os: 'windows', cores: 8, cpu: 5, hv: null, runners: [] }));
       return `#/p/${c.project.id}/machines`;
     },
   },

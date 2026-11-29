@@ -323,14 +323,16 @@ button.link.mcard-open, .mcard button.link { align-self: flex-start; display: in
 .dot.moving { background: var(--running); }
 /* What a lent PC adds (friends' PCs F6, machine-meter.js): tiles, a bar a day, and the replay's words. */
 .mmeter { display: grid; gap: var(--space-2); }
-.mmeter .stat-tiles { grid-template-columns: repeat(4, 1fr); }
-@media (max-width: 600px) { .mmeter .stat-tiles { grid-template-columns: repeat(2, 1fr); } }
-.mmeter-est { font-style: normal; font-size: 0.85em; padding: 0 0.3rem; border-radius: 4px; background: color-mix(in srgb, var(--muted) 14%, var(--panel)); }
+.mmeter .stat-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.mmeter .stat-tile { display: flex; flex-direction: column; justify-content: center; }
+.mmeter-est { font-style: normal; font-size: 0.75rem; font-weight: 600; vertical-align: middle; padding: 0.05rem 0.35rem; border-radius: 4px; color: var(--h); background: color-mix(in srgb, var(--h) 16%, var(--panel)); }
 .mmeter-bars { display: grid; grid-template-columns: repeat(7, 1fr); gap: var(--space-1); }
 .mmeter-day { display: grid; gap: 0.15rem; justify-items: center; min-width: 0; }
 .mmeter-col { display: flex; align-items: flex-end; width: 100%; height: 2.5rem; border-radius: 4px; background: color-mix(in srgb, var(--running) 8%, var(--panel)); overflow: hidden; }
 .mmeter-col i { display: block; width: 100%; height: var(--pct); background: var(--running); }
-.mmeter-col i.rough { background: var(--muted); }
+.mmeter-col i.rough { background: color-mix(in srgb, var(--muted) 40%, var(--panel)); }
+.mmeter-n { font-size: 0.75em; color: var(--muted); font-variant-numeric: tabular-nums; }
 .mmeter-label { font-size: 0.75em; color: var(--muted); }
 .mmeter-how summary { cursor: pointer; color: var(--accent); }
 .mmeter-how p { margin: var(--space-1) 0 0; }
+.mmeter-line { font-size: 0.8em; color: var(--muted); }

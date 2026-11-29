@@ -114,6 +114,9 @@ test('the nightly books and replay write machine_days for good, and the card rea
   assert.deepEqual([dv.jobs, dv.jobHours, dv.waitSavedHours, dv.share, dv.gap, dv.empty], [2, 1, 1, 0.5, 0, null]);
   assert.equal(dv.days.find((d) => d.day === '2026-11-22')!.waitSaved, null, 'today is not replayed yet');
   assert.deepEqual(v.get(c.id)!.empty, { since: START + 12 * 60 * MIN }, 'a PC that never ran a job shows when it joined');
+  const joined = store.createMachine('new-pc', 'h-new', 'cara', cara.id);
+  store.addRunnerLoad(joined.id, now - 30 * MIN, JSON.stringify({ os: 'windows', cores: 8, cpu: 5, hv: null, runners: [] }));
+  assert.deepEqual(store.meterSince(joined.id), { ran: false, first: now - 30 * MIN }, 'on the day it joins, before any replay keeps a spell, its first sample says when');
 
   // The books outlive pool_jobs' prune.
   store.poolPrune(now + 30 * 86_400_000);

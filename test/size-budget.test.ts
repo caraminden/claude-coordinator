@@ -100,7 +100,7 @@ export const SHIP_LIMITS = {
     'tools/land/prepare.sh': 30_000,
     'tools/land/guards.sh': 20_000,
     'tools/land/build.sh': 10_000,
-    'tools/land/ci.sh': 31_000, // #2209's GitHub runs and their fallback (Cara, 2026-11-27, above)
+    'tools/land/ci.sh': 32_000, // #2209's GitHub runs and their fallback (Cara, 2026-11-27, above); +1,000 for #2350's starve check (Cara, 2026-11-28, on its ship card: "Ship it, raise the limit")
     'tools/land/train.sh': 30_000,
     'tools/land/early.sh': 15_000,
     'tools/land/blame.sh': 30_000,
@@ -118,7 +118,8 @@ export const SHIP_LIMITS = {
   // the main CI? with my desktop as the fallback")
   // +23,000 for #2243's gap train, tools/land/quick.sh and its hooks (Cara, 2026-11-27, on its ship card: "Ship it, raise the limit")
   // +10,000 for #2244's full run behind a quick train, tools/land/behind.sh and its hooks (Cara, 2026-11-27, on its ship card: "Ship It")
-  total: 261_000,
+  // +1,000 for #2350's starve check on runners that took a job but ran no step (Cara, 2026-11-28, on its ship card: "Ship it, raise the limit")
+  total: 262_000,
   longLines: 176,
 };
 

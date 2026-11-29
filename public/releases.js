@@ -8,7 +8,7 @@
 import { ago, api, fileUrl, h, heldWhilePressed, pacificClock, pacificClockBare, pacificDate, pacificIso, pacificStamp, pacificZone, schemeIcon, view } from './base.js';
 import { iconSrc } from './schemes.js';
 import { optimistic } from './ui/optimistic.js';
-import { changeEta, COLUMNS, columnOf, pinElsewhere, releaseName, segments, shortSpan, stageKey, stuckFor } from './releasemath.js';
+import { changeEta, COLUMNS, columnOf, pinElsewhere, previousCounts, reachedLine, releaseName, sentBack, segments, shortSpan, stageKey, stuckFor } from './releasemath.js';
 import { claimsBlock, loadClaims, loadWatch, onHolderTicket, watchBlock } from './release-extras.js';
 import { segTrack, TRACK } from './wait.js';
 import { progressWhy } from './threadstate.js';
@@ -484,7 +484,8 @@ function targetCard(projectId, tv, alone) {
       )
     : '';
 
-  const failed = tv.recent.filter(failedTry).length;
+  const cnt = previousCounts(tv.recent);
+  const failed = cnt.broke;
   const previousRow = tv.recent.length
     ? row(
         {
@@ -492,7 +493,10 @@ function targetCard(projectId, tv, alone) {
           icon: 'doc',
           hue: failed ? 'waiting' : 'muted',
           title: 'Previous',
-          summary: [releaseDots(tv.recent), h('span', {}, [`${tv.recent.length} release${tv.recent.length === 1 ? '' : 's'}`, failed && `${failed} failed ${failed === 1 ? 'try' : 'tries'}`].filter(Boolean).join(' · '))],
+          summary: [
+            releaseDots(tv.recent),
+            h('span', {}, [`${cnt.releases} release${cnt.releases === 1 ? '' : 's'}`, cnt.sentBack && `${cnt.sentBack} ${cnt.sentBack === 1 ? 'try' : 'tries'} sent back (${cnt.minions} ${cnt.minions === 1 ? 'minion' : 'minions'})`, failed && `${failed} failed`].filter(Boolean).join(' · ')),
+          ],
         },
         previousList(projectId, tv),
       )
@@ -516,12 +520,15 @@ function targetCard(projectId, tv, alone) {
 /** A release that didn't go live: a failed try, or one rolled back. @param {Release} r */
 const failedTry = (r) => r.outcome !== 'live' && r.outcome !== 'signed';
 
-/** The releases kept, oldest to newest, as a strip of marks: green live, red a failed try. @param {Release[]} recent */
+/** The releases kept, oldest to newest, as a strip of marks: green live, a hollow grey tick a try sent back, red a release that went wrong. @param {Release[]} recent */
 const releaseDots = (recent) =>
   h(
     'span',
     { class: 'rel-dots', 'aria-hidden': 'true' },
-    [...recent].reverse().map((r) => h('i', { class: failedTry(r) ? 'f' : '' })),
+    [...recent]
+      .reverse()
+      .filter(reachedLine) // a smoke refusal never reached the line or CI: no tick
+      .map((r) => h('i', { class: sentBack(r) ? 'sb' : failedTry(r) ? 'f' : '' })),
   );
 
 /** What's live as a pill in the card's head (take A): its name, how long ago and how long it took; pressed, it opens to what it carried. Amber while rolled back. @param {TargetView} tv @param {string} key @param {boolean} pin */
@@ -615,14 +622,14 @@ const shipsOpen = new Set();
  * A target's earlier releases (Cara, 2026-11-12: "Previous releases could have links to old builds and how long the build
  * took to deploy"; 2026-11-29: "Previous releases list needs a LOT of readability work"): grouped by Pacific day, newest
  * first, each one a row of its name (linked while its file or site exists), the ships it carried (the first two, then
- * +N), its clock and how long it took. A failed try is red and says what failed and what happened since; one that took
+ * +N), its clock and how long it took. A try sent back is grey and says what failed and what happened since; one that took
  * over twice the usual is amber. The first six, then Show all.
  */
 /** @param {number} projectId @param {TargetView} tv */
 function previousList(projectId, tv) {
   if (!tv.recent.length) return '';
   /** @param {Release} r */
-  const label = (r) => (r.number != null ? releaseName(r) : r.outcome === 'signed' ? 'Signed build' : failedTry(r) ? 'Failed try' : 'Release');
+  const label = (r) => (r.number != null ? releaseName(r) : r.outcome === 'signed' ? 'Signed build' : sentBack(r) ? 'Sent back' : failedTry(r) ? 'Failed try' : 'Release');
   /** @param {Release} r */
   const tookMs = (r) => (r.started && r.live ? r.live - r.started - (Number(r.stages?.line) * 1000 >= 60000 ? Number(r.stages.line) * 1000 : 0) : null);
   const times = tv.recent
@@ -647,15 +654,16 @@ function previousList(projectId, tv) {
   };
   /** @param {Release} r */
   const rowOf = (r) => {
-    const failed = failedTry(r);
+    const failed = failedTry(r),
+      sb = sentBack(r);
     const ms = tookMs(r);
     const took = tookText(r) ?? (r.stages?.sign != null ? shortSpan(r.stages.sign * 1000) : null); // a signed APK never goes live: its signing is the whole run
     const slow = !failed && usual != null && ms != null && ms > 2 * usual && ms > 60_000;
     const at = r.live ?? r.started;
     return h(
       'li',
-      { class: `rel-hist${failed ? ' fail' : ''}${slow ? ' slow' : ''}` },
-      h('span', { class: 'rel-hist-name' }, failed ? h('span', { 'aria-hidden': 'true' }, '✕ ') : '', r.link ? h('a', { class: 'rel-ver', href: r.link, target: '_blank', rel: 'noopener' }, label(r)) : label(r)),
+      { class: `rel-hist${failed && !sb ? ' fail' : ''}${sb ? ' sent-back' : ''}${slow ? ' slow' : ''}` },
+      h('span', { class: 'rel-hist-name' }, failed && !sb ? h('span', { 'aria-hidden': 'true' }, '✕ ') : '', r.link ? h('a', { class: 'rel-ver', href: r.link, target: '_blank', rel: 'noopener' }, label(r)) : label(r)),
       h('span', { class: 'rel-hist-what' }, failed ? h('span', { class: 'rel-failed' }, r.failure ? failText(r.failure) : r.outcome) : '', ...(r.changes.length ? ships(r) : [h('span', { class: 'muted' }, releaseDetail(r) || 'no minion change named')]), r.failure ? failureLines(projectId, r) : ''),
       h('span', { class: 'rel-hist-at', title: at ? pacificStamp(at) : '' }, at ? pacificClockBare(at) : ''),
       h('span', { class: 'rel-hist-took', title: slow ? `Over twice the usual ${shortSpan(/** @type {number} */ (usual))}` : '' }, took ? `took ${took}` : ''),

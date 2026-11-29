@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { changeEta, columnOf, pinElsewhere, releaseName, shortSpan, STUCK_MS, stuckFor } from '../public/releasemath.js';
+import { previousCounts, changeEta, columnOf, pinElsewhere, releaseName, shortSpan, STUCK_MS, stuckFor } from '../public/releasemath.js';
 
 const citadel = [
   { name: 'line', usual: null },
@@ -99,4 +99,12 @@ test('stuckFor: a wait outside the pipeline past half an hour is stuck; work in 
   assert.equal(stuckFor({ ...runner, stage: 'line', waitingOn: '3rd in line' }, now), 0);
   assert.equal(stuckFor(null, now), 0);
   assert.equal(stuckFor({ ...runner, stage: 'deploy', brief: 'on main, waits for the next ship' }, now), 0);
+});
+
+test('previousCounts: smoke refusals stay off the count, minions are counted once, a rolled-back release stays a break', () => {
+  const live = (n: number) => ({ outcome: 'live', changes: [{ ticketId: n }] });
+  const sent = (id: number, kind: string) => ({ outcome: 'failed', failure: { kind }, changes: [{ ticketId: id }] });
+  const recent = [live(1), sent(10, 'tests failed'), sent(10, 'smoke check'), sent(10, 'smoke check'), sent(11, 'tests failed'), sent(11, 'smoke check'), live(2), { outcome: 'rolled back', changes: [] }];
+  assert.deepEqual(previousCounts(recent), { releases: 3, sentBack: 2, minions: 2, broke: 1 });
+  assert.deepEqual(previousCounts([live(1), sent(5, 'smoke check')]), { releases: 1, sentBack: 0, minions: 0, broke: 0 });
 });

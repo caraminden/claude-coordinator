@@ -8,6 +8,9 @@
 # refused it on one-pacific), each under 0.3 s: one-pacific, one-home, css-has-cost, help-words, unit-thp.
 # The last five (#1983) reddened ships only after their place in line, 8 for the size list alone on Nov 25: 0.1 to 1 CPU-s each, 20 of 20 green at load 10 to 15.
 # db-handle-timeouts (#2149) reads every test file, 0.4 s: a new raw handle with no timeout was first seen in a ship's CI run.
+# harness-copies (#2446) reads every test file for a faked program, 0.2 CPU-s: #2439, #2426 and #2443 each waited ~8 min for CI to refuse a new copy of the shared harness.
+# ci-runner-choice (#2446) reads the workflow files and land scripts for runner labels, 0.1 CPU-s; it was in 7 days of CI reds.
+# Weighed and left off (#2446): test/scheme-sources.test.ts, 5 CPU-s (6 s wall), over the rule; the rest of the week's reds (browser, machine, land-train, deploy, claims, code-counts) run a seeded repo, a server or a browser, not a scan of the tree.
 # Not one that takes over 5 CPU-seconds (#1544): a slow one goes on tools/affected-map.txt by the paths that can break it
 # (test/access-matrix.test.ts did, and was over half of every minion's test CPU). land.sh's quick check follows the map for it.
 test/prompt-budget.test.ts
@@ -39,3 +42,5 @@ test/db-writer-lists.test.ts
 test/pinned-tests.test.ts
 # settings-pages reads every public/*.js for page exports, 0.1 s; #2090 met it only in CI (effort retro "Overseer crews", Nov 26).
 test/settings-pages.test.js
+test/harness-copies.test.ts
+test/ci-runner-choice.test.ts

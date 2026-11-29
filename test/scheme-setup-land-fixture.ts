@@ -1,6 +1,6 @@
 // The throwaway repos and helpers scheme-setup-land.test.ts and scheme-setup-land-ci.test.ts share.
 import { spawn, spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after } from 'node:test';
@@ -160,8 +160,13 @@ export function ciSetup(branches: number, { stack = '', batch = '', check = 'tru
   const sent = (l: L) => [...l.stderr().matchAll(/waiting for CI on ([0-9a-f]{12}) \(origin/g)].map((m) => m[1]);
   /** Waits until the landing has sent its nth commit to CI, and returns it. */
   const tip = async (l: L, nth = 1) => {
-    await until(`CI run ${nth}: ${l.stderr()}`, () => sent(l).length >= nth);
+    await until(`CI run ${nth}`, () => sent(l).length >= nth, undefined, l.stderr); // its stderr as it is at the timeout, not at the call
     return sent(l)[nth - 1];
+  };
+  /** The built-in reader's one-time answer, put in place whole: the fake gh deletes runs.once.tsv as it reads it, so one it met between a plain write's create and its fill was an answer thrown away (#2389). */
+  const runsOnce = (rows: string) => {
+    writeFileSync(join(ci, 'runs.once.new'), rows);
+    renameSync(join(ci, 'runs.once.new'), join(ci, 'runs.once.tsv'));
   };
   const verdict = (sha: string, code: number, once = false) => writeFileSync(join(ci, sha), `${code}${once ? ' once' : ''}\n`);
   const parent = (sha: string) => git(q.main, 'rev-parse', `${sha}^`).slice(0, 12);
@@ -185,7 +190,7 @@ export function ciSetup(branches: number, { stack = '', batch = '', check = 'tru
     }
     return out;
   };
-  return { ...q, ci, land, lands, sent, tip, verdict, parent, mainAt, scratch, on, stop };
+  return { ...q, ci, land, lands, sent, tip, runsOnce, verdict, parent, mainAt, scratch, on, stop };
 }
 export const GREEN = 0,
   RED = 1,

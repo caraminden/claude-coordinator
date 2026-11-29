@@ -113,7 +113,8 @@ export function refreshHomeSoon() {
 
 export async function refreshHome() {
   if (!view?.home) return;
-  const got = await api('api/home').catch(() => null);
+  // Its time zone rides along, for the night hold on its person's machine notices (friends' PCs F2): kept only when it changes.
+  const got = await api(`api/home?tz=${encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone)}`).catch(() => null);
   if (!view?.home) return;
   failed = !got;
   if (!got) return void drawPanel();

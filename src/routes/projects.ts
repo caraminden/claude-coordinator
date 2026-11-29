@@ -15,6 +15,7 @@ import { AGENT_NAME, type Session } from '../auth.ts';
 import { askerKey, buildOwnerKey, EFFORTS, MAX_INSTRUCTIONS, MAX_PERSONAL_INSTRUCTIONS, MODELS, onboardingOpen, type Project, type Ticket, type TicketFields, type User } from '../db.ts';
 import { setClaimQueue } from '../armed-handoff.ts';
 import { adminAskRefusal, askedCitadelKey, CITADEL_REPLY_MS, taskmasterTargets } from '../access.ts';
+import { savePersonTz } from '../machine-notices.ts';
 import { homeBuckets, homeSince, homeView, inboxItems, inboxWaiting, minionCount } from '../inbox.ts';
 import { readScope } from '../read-scope.ts';
 import { isShipping, isWorking } from '../../public/schemecounts.js';
@@ -725,8 +726,10 @@ export const projectRoutes: Route[] = [
     method: 'GET',
     path: '/api/home',
     who: ['person'],
-    handler: async ({ res, app: { store, runner, ciHealth, machines }, session }) => {
+    handler: async ({ res, url, app: { store, runner, ciHealth, machines }, session }) => {
       await homeBuckets.ready(store);
+      // The browser's time zone, for the night hold on their machine notices (friends' PCs F2); one the clock doesn't know is left out.
+      savePersonTz(store, session.name, url.searchParams.get('tz'));
       const busy = (t: Ticket) => isWorking({ status: runner.shownStatus(t), approvals: runner.approvals.waiting(t.id), server_work: runner.serverWork(t.id) });
       const home = homeView(store, runner.approvals, session, busy, homeSince(store, session.name, Date.now()), Date.now(), homeBuckets);
       // The waiting minions as a scheme's list draws them (#1217: Josh, 2026-11-20, "the normal minion list render"), and when this person last opened each.

@@ -446,6 +446,8 @@ function targetCard(projectId, tv, alone) {
     hl = page?.hl;
   const key = `${projectId}/${tv.target.id}`;
   const lit = hl != null && !!n?.changes.some((c) => c.ticketId === hl);
+  // A link to this target (a rail row, #1647) opens its line too: it was followed to see what's on its way.
+  const named = page?.target === tv.target.id && page?.scope === projectId;
   const curTook = cur && tookText(cur);
   /** @param {{ part: string, icon: string, hue: string, title: string, summary: import('./base.js').Child, open?: boolean }} o @param {...import('./base.js').Child} body */
   const row = (o, ...body) => settingsRow({ ...o, key: `rel:${key}:${o.part}`, part: `releases-${o.part}` }, ...body)[0];
@@ -516,7 +518,7 @@ function targetCard(projectId, tv, alone) {
       icon: 'rows',
       hue: !n ? 'muted' : n.waitingOn ? 'waiting' : 'running',
       title: nextTitle,
-      open: lit,
+      open: lit || named,
       summary: n
         ? [n.waitsOn ? waitsChip(n.waitsOn, { you }) : toneChip('info', stageName(n.stage)), h('span', {}, [`${lineRows} in line`, n.eta && !n.waitingOn ? `~${shortSpan(Math.max(0, n.eta - Date.now()))} left` : ''].filter(Boolean).join(' · '))]
         : sum('neutral', 'Nothing on its way', lineRows ? `${lineRows} in line` : ''),

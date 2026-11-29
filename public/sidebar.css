@@ -56,10 +56,11 @@
 .closed-foot { min-height: 1px; padding: 0.25rem 0.4rem; }
 .closed-foot:empty { padding: 0; }
 .g-build { --gc: hsl(205 65% 45%); }
-.g-cabal { --gc: hsl(265 45% 52%); }
+.g-cabal { --gc: hsl(var(--plot-h, 120) 75% 24%); } /* the hue is the Plot's own, set inline from its number (public/plot-colour.js); lightness keeps 4.5:1 on the panel in light and dark */
+@media (prefers-color-scheme: dark) { .g-cabal { --gc: hsl(var(--plot-h, 120) 70% 74%); } }
 .g-cabal > h3 { color: var(--gc); }
 /* A cabal's card (#2092, public/cabal-card.js): a summary whose name opens the Overseer's chat and whose arrow opens the box, its members' rows under it. */
-.cabal-card { border: 1px solid var(--gc); border-radius: var(--radius-sm); margin: var(--space-1) 0; } /* always in the Plot's colour (Cara, 2026-11-27: "Always purple"): the card isn't a click target, and nothing on it may change or fade on hover, since every redraw makes a new card (#2280) */
+.cabal-card { border: 1px solid var(--gc); border-radius: var(--radius-sm); margin: var(--space-1) 0; } /* always in the Plot's colour (Cara, 2026-11-27: "Always purple", meaning it never changes on hover; 2026-11-29: "Each Plot its own colour", so the colour is the Plot's own hue, not one purple): the card isn't a click target, and nothing on it may change or fade on hover, since every redraw makes a new card (#2280) */
 .sidebar .cabal-sum { display: flex; flex-direction: column; align-items: stretch; gap: var(--space-1); padding: var(--space-2); }
 .cabal-top { display: flex; align-items: center; gap: var(--space-2); }
 .sidebar .cabal-name { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--space-1); color: inherit; text-decoration: none; }

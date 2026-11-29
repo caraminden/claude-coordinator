@@ -9,6 +9,7 @@ import { app, crumbs, openHash, stopChat, stoppingIds, usage } from './core.js';
 import { propFilter, renderPropFilter } from './properties.js';
 import { matchesPicks } from './propfilter.js';
 import { cabalSplit, threadMatches, threadSections } from './threadgroups.js';
+import { plotHue } from './plot-colour.js';
 import { cabalCard, openCabals, plainTitle } from './cabal-card.js';
 import { withoutCount } from './progress.js';
 import { startScheme } from './schemes.js';
@@ -213,7 +214,7 @@ function cabalSection({ cabal, rows, mine }, current) {
   const view = openView();
   return h(
     'section',
-    { class: 'thread-group g-cabal' },
+    { class: 'thread-group g-cabal', style: `--plot-h: ${plotHue(cabal.build)}` },
     // "Plot 11: One runner pool" (Cara, 2026-11-28); a Plot with no number is its title. The title shortens, "current" never does.
     h('h3', {}, h('span', { class: 'cabal-h', title: cabal.title }, cabal.build != null ? `${cabal.name}: ${plainTitle(cabal.title)}` : plainTitle(cabal.title)), current ? h('span', { class: 'muted' }, ' current') : ''),
     cabalCard(cabal, {

@@ -37,3 +37,29 @@ export function briefWarning(text: string): string | null {
   if (!missing.length) return null;
   return `Brief check (citadel:briefing): it has ${missing.join(' and ')}. The minion was still created: send the missing part with message_ticket now, or ignore this if there is none to give.`;
 }
+
+/** A handoff's "Done when" section: from its heading (or its first mention) to the next heading. */
+function doneWhen(text: string): string {
+  const at = /^#+\s*done[\s-]*when\b.*$/im.exec(text) ?? DONE_WHEN.exec(text);
+  if (!at) return '';
+  const rest = text.slice(at.index + at[0].length);
+  const next = /^#+\s/m.exec(rest);
+  return next ? rest.slice(0, next.index) : rest;
+}
+
+/** Something a Done when can name that must already exist or be built: a code span, a route, a flag, or the words button, route, tool or flag. */
+const NAMES_THING = /`[^`\n]+`|(?:^|[\s(])\/[a-z][\w-]*\/[\w:./-]*|(?:^|\s)--[a-z][\w-]+|\b(?:buttons?|routes?|tools?|flags?|endpoints?)\b/im;
+/** What backs a named thing: the `rg -n` line that finds it, or a mark that this handoff builds it. */
+const BACKED = /\brg\s+-n\b|\bnew:\s*built\s+here\b/i;
+
+/**
+ * A set of two or more handoffs on one card (#2401; docs/retros/effort-chain-from-2352-2026-11-28.md, fix 1): each whose
+ * Done when names a button, route, tool or flag with no `rg -n` line anywhere in it and no "new: built here" mark, as one
+ * warning line, or null. It warns, never refuses, like briefWarning. `files` are the handoffs' paths and texts.
+ */
+export function handoffSetWarning(files: { path: string; text: string }[]): string | null {
+  if (files.length < 2) return null;
+  const bare = files.filter((f) => NAMES_THING.test(doneWhen(f.text)) && !BACKED.test(f.text)).map((f) => f.path.split('/').slice(-2).join('/'));
+  if (!bare.length) return null;
+  return `Handoff check (citadel:briefing): ${bare.join(', ')} ${bare.length === 1 ? 'names' : 'name'} a button, route, tool or flag in Done when with no \`rg -n\` line that finds it and no "new: built here" mark. The card was still posted: add the line (or the mark) to each before you end the turn; a start reads its handoff when it is picked.`;
+}

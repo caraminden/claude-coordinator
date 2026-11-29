@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
-import { briefWarning, namedFiles } from '../src/brief-lint.ts';
+import { briefWarning, handoffSetWarning, namedFiles } from '../src/brief-lint.ts';
 import { agentToken, bootServer } from './helpers.ts';
 import { json } from './typed.ts';
 
@@ -97,4 +97,20 @@ test('create_ticket from the Taskmaster gets the warning in its notes; a person 
   } finally {
     await s.stop();
   }
+});
+
+// A set of handoffs on one card (#2401; docs/retros/effort-chain-from-2352-2026-11-28.md, fix 1): #2344's Machines handoff
+// named /api/attention and its buttons in Done when with no `rg -n` line, and nothing caught it.
+test('a handoff set warns on a Done when naming a route or button that no rg -n line backs', () => {
+  const machines = readFileSync(join(import.meta.dirname, 'fixtures', 'brief-lint', 'handoff-attention-strip-machines.md'), 'utf8');
+  const plain = '# Handoff b\n\n## Done when\n- The page reads calmer.\n\n## Leave alone\n- `public/look.js`.\n';
+  const at = (name: string, text: string) => ({ path: `/s/handoffs/${name}`, text });
+  const w = handoffSetWarning([at('handoff-attention-strip-machines.md', machines), at('b.md', plain)]);
+  assert.match(w!, /handoffs\/handoff-attention-strip-machines\.md names a button, route, tool or flag/);
+  assert.doesNotMatch(w!, /b\.md/, 'a Done when naming nothing is quiet, even with a code span elsewhere');
+  const backed = machines.replace('## Leave alone', '`rg -n "/api/attention" src/routes` finds the route.\n\n## Leave alone');
+  assert.equal(handoffSetWarning([at('m.md', backed), at('b.md', plain)]), null, 'an rg -n line anywhere backs it');
+  assert.equal(handoffSetWarning([at('m.md', machines.replace('## Done when', '## Done when\n(new: built here)')), at('b.md', plain)]), null, 'so does the new-here mark');
+  assert.equal(handoffSetWarning([at('m.md', machines)]), null, 'one handoff is not a set');
+  assert.match(handoffSetWarning([at('a.md', '## Done when\n- `tools/x --dry` prints it.'), at('c.md', 'Done when: the Retry button shows.')])!, /handoffs\/a\.md, handoffs\/c\.md name/);
 });

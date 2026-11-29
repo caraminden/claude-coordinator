@@ -6,6 +6,7 @@ import { CARD_STOP, money, SPLIT, splitCeiling, START, startHoldKey } from '../m
 import { parseSpend } from '../outside-spend.ts';
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
+import { handoffSetWarning } from '../brief-lint.ts';
 import { isAbsolute, join, sep } from 'node:path';
 import { cleanPluginPicks, lines } from '../approvals.ts';
 import { adminAskRefusal } from '../access.ts';
@@ -315,6 +316,14 @@ async function cleanQuestions(app: App, ticket: Ticket | TicketView, raw: unknow
   }
   resolveAfters(questions);
   return questions;
+}
+
+/** The handoff-set check (src/brief-lint.ts) on a card's start options: their handoffs read once cleanStart has placed them in the shared folder. */
+async function setWarning(questions: { options: { start?: CardStart }[] }[]): Promise<string | null> {
+  const paths = [...new Set(questions.flatMap((q) => q.options.flatMap((o) => (o.start ? [o.start.handoff] : []))))];
+  if (paths.length < 2) return null;
+  const files = await Promise.all(paths.map(async (path) => ({ path, text: await readFile(path, 'utf8').catch(() => '') })));
+  return handoffSetWarning(files);
 }
 
 /** The page a choices card opens (#804): a mock kit page with pick bars in the minion's folders, whose Send dock answers the card. */
@@ -1007,7 +1016,10 @@ export const ticketRoutes: Route[] = [
       }
       const armed = body.when_ci_passes === true ? await armForCi(app, ticket, { card }) : null;
       if (armed) return json(res, 202, { armed });
-      return json(res, 201, mergeCard(app, ticket, ticket, card) ?? postCard(app, ticket, card));
+      const posted = mergeCard(app, ticket, ticket, card) ?? postCard(app, ticket, card);
+      // A set of handoffs whose Done when names a thing nothing backs (#2401) warns the poster; the card is still posted.
+      const warning = await setWarning(questions);
+      return json(res, 201, warning ? { ...posted, warning } : posted);
     },
   },
   {

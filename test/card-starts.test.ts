@@ -63,6 +63,15 @@ test("a plain pick of a start option starts that minion as the picker's; a typed
     assert.equal((await card([opt('a', { handoff: '/etc/passwd' }, true), none])).status, 400, 'only a file in the shared folder');
     assert.equal((await card([opt('my e', {}, true), none])).status, 400, 'no spaces in the path');
 
+    // A set whose Done when names a route no rg -n line backs warns the poster, and still posts (#2401).
+    writeFileSync(join(handoffs, 'r1.md'), '# R1\n\n## Done when\n- `/api/attention` lists it.\n');
+    writeFileSync(join(handoffs, 'r2.md'), '# R2\n\n## Done when\n- The Resume button shows.\n\nrg -n "Resume" public/\n');
+    const warned = await card([opt('r1', {}, true), opt('r2', {}), none]);
+    assert.equal(warned.status, 201);
+    assert.match(String((warned.data as { warning?: string }).warning), /handoffs\/r1\.md names a button/);
+    assert.doesNotMatch(String((warned.data as { warning?: string }).warning), /r2\.md/);
+    assert.equal((await asOwner(`/api/tickets/${owner.id}/settle`, { questionId: warned.data.id })).status, 200);
+
     // A plain pick, by Josh: both picked options start; the owner and the Taskmaster hear it as held mail. Its state try
     // (a person trying something) keeps it open (#2175).
     assert.equal((await s.call(`/api/tickets/${owner.id}`, { state: 'try' }, 'PATCH')).status, 200);

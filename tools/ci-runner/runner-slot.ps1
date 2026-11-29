@@ -70,8 +70,11 @@ function Lock-Pool {
   if ($LASTEXITCODE -ne 0) { Stop-With "icacls couldn't lock $Pool (exit $LASTEXITCODE)." }
 }
 
-# A slot's folder: desktop-<n> for a task that runs in the signed-in person's session, slot-<n> for NETWORK SERVICE's.
+# A slot's folder: the one its task was registered to run in (a task from before desktop folders keeps slot-<n>), else
+# desktop-<n> for a task in the signed-in person's session and slot-<n> for NETWORK SERVICE's.
 function Get-SlotFolder($Task, [int]$N) {
+  $wd = if ($Task -and @($Task.Actions).Count) { [string]@($Task.Actions)[0].WorkingDirectory } else { '' }
+  if ($wd -match '[\\/]((?:slot|desktop)-\d+)$') { return $Matches[1] }
   if ($Task -and $Task.Principal.LogonType -eq 'Interactive') { "desktop-$N" } else { "slot-$N" }
 }
 

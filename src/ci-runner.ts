@@ -232,11 +232,16 @@ export class RunnerTokens {
     const { slug, owner, ownerToken, hint } = this.repoOf(project);
     const ask = () => this.github(ownerToken, 'POST', `/repos/${slug}/actions/runners/generate-jitconfig`, { name, runner_group_id: 1, labels, work_folder: '_work' });
     let r = await ask();
+    // shortcut: listed() reads GitHub's first page (100 runners), so a stale name past it keeps its 409; page it when a repo nears that many.
     // "Already exists": a start for this job whose runner never came up, as across a server handover (Peek, 2026-11-28). A
     // one-job runner's name is its job's, so one offline and idle is that dead start's: taken off, and asked again once.
     if (r.status === 409 && ONE_JOB_RUNNER.test(name)) {
       const stale = (await this.listed(project)).find((x) => x.name === name && x.status === 'offline' && !x.busy);
-      if (stale && (await this.removeById(project, stale.id))) r = await ask();
+      if (stale) {
+        // False: something else took it off meanwhile, which frees the name as well.
+        await this.removeById(project, stale.id);
+        r = await ask();
+      }
     }
     if (r.status !== 201) throw new HttpError(502, await refused(r, owner.name, slug, hint));
     const body = (await r.json().catch(() => ({}))) as { encoded_jit_config?: unknown };

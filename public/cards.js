@@ -20,7 +20,7 @@
  */
 import { asSpeaker } from './avatars.js';
 import { account, ago, api, fileHref, fileKind, fileUrl, h, noAutofill, isCoordinator, me, openView, taskmasterLabel, taskmasterName, view } from './base.js';
-import { catchUpEvents, markdown, threadRefs } from './core.js';
+import { catchUpEvents, followChat, markdown, scrollToBottom, threadRefs } from './core.js';
 import { optimistic } from './ui/optimistic.js';
 import { changesLine, collapseRuns, planChanges } from './plan-diff.js';
 import { adoptTicket } from './thread-head.js';
@@ -214,6 +214,16 @@ function mergeHead(m, desc, call) {
     toggle,
     shown,
   ];
+}
+
+/**
+ * Answering a card you scrolled or jumped up to takes the chat to its latest, where your answer and the reply to it
+ * land (#2347); the card jump brings you back to any other card still waiting. @param {Element} card
+ */
+function toLatestAfter(card) {
+  requestAnimationFrame(() => {
+    if (!followChat && card.closest('#log')) scrollToBottom();
+  });
 }
 
 /**
@@ -430,6 +440,7 @@ export function planCard(ticketId, card, opts = {}) {
         approve.hidden = revise.hidden = drop.hidden = dismiss.hidden = true;
         el.classList.add('answered');
         why.hidden = true;
+        toLatestAfter(el);
         status.textContent = verdict === 'approve' ? (k ? 'Making the key…' : t && t.source !== 'pacman' ? 'Installing…' : ins ? 'Saved' : mem ? 'Approved: the curator applies it next' : 'Approved') : verdict === 'reject' ? 'Cancelled' : fixed ? 'Rejected' : 'Revision sent';
       },
       send: () => api(`api/tickets/${ticketId}/verdict`, { method: 'POST', body: { planId: card.id, verdict, notes: text } }),
@@ -748,6 +759,7 @@ export function questionCard(ticketId, card, opts = {}) {
         unanswer = answerNow(ticketId, card.id);
         lock(true);
         status.textContent = `Answered by ${me}`;
+        toLatestAfter(el);
       },
       send: () => (confirmed ? Promise.reject(new Error('Someone already answered this card')) : api(`api/tickets/${ticketId}/answer`, { method: 'POST', body: { questionId: card.id, answers, ...(images.length ? { images } : {}), ...(files.length ? { files } : {}) } })),
       undo: () => {

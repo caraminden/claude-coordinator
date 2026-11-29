@@ -326,7 +326,7 @@ export class Fallbacks {
       }
       if (!t) this.track.set(key, (t = { repo: job.repo.toLowerCase(), run: job.run, ship: job.ship, since: now, told: false, route: null, why: null }));
       const run = `${t.repo}#${job.run}`;
-      if (t.told && t.route !== 'github') {
+      if (t.told && t.route !== null && t.route !== 'github') {
         const g = again.get(run) ?? { job, names: [], reasons: [], why: t.why ?? '' };
         g.names.push(job.name);
         for (const r of reasons) if (!g.reasons.includes(r)) g.reasons.push(r);

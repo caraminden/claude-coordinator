@@ -552,3 +552,14 @@ test('a stuck run is told once across restarts; again only for a new kind of rea
   await b.settle();
   assert.equal(b.told.length, 2, 'two hours on, told');
 });
+
+test('a look while the send is still reading GitHub does not tell a second, route-less message (#2375)', async () => {
+  const w = world({ pub: true });
+  w.fb.look([look(job(), true)]);
+  w.tick(FALLBACK.afterMs);
+  w.fb.look([look(job(), true)]);
+  w.fb.look([look(job(), true)]); // before settle: the send hasn't finished
+  await w.settle();
+  assert.equal(w.told.length, 1);
+  assert.match(w.told[0].text, /So its repo is public/);
+});

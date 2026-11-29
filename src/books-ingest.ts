@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { open, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Store } from './db.ts';
-import { BOOKS_KEEP_MS, type BookRow } from './books.ts';
+import type { BookRow } from './books.ts';
 import { schemeOfWho } from './host-load.ts';
 
 const FILES = ['history', 'cloud-history'] as const;
@@ -15,7 +15,6 @@ type File = (typeof FILES)[number];
 const SEEN = 'books-ingest';
 /** Rows to the writer at once, so a first read of a whole history doesn't post one huge message. */
 const CHUNK = 2000;
-const DAY_MS = 86_400_000;
 
 const keyOf = (line: string) => createHash('sha1').update(line).digest('hex').slice(0, 20);
 const secs = (v: string | undefined) => (v !== undefined && v !== '' && v !== '-' && Number.isFinite(Number(v)) ? Number(v) : null);
@@ -52,17 +51,16 @@ export function historyBook(line: string, file: File, projects: ReadonlyMap<stri
 /** How far each file was read: its size then and its first line's key, which a trim (it keeps the newest half) changes. */
 type Seen = Partial<Record<File, { at: number; head: string }>>;
 
-/** Read what is new in each file since the last read and book it; once a day, drop ended rows past BOOKS_KEEP_MS. */
+/** Read what is new in each file since the last read and book it. */
 export class BooksIngest {
-  private pruned = 0;
-  private store: Pick<Store, 'bookJobs' | 'booksPrune' | 'getSetting' | 'setSetting' | 'listProjects'>;
+  private store: Pick<Store, 'bookJobs' | 'getSetting' | 'setSetting' | 'listProjects'>;
   private dir: string;
   constructor(store: BooksIngest['store'], dir: string) {
     this.store = store;
     this.dir = dir;
   }
 
-  async run(now = Date.now()) {
+  async run() {
     const seen = this.store.getSetting<Seen>(SEEN) ?? {};
     const projects = new Map(this.store.listProjects().map((p) => [p.name.toLowerCase(), p.id]));
     for (const file of FILES) {
@@ -73,10 +71,6 @@ export class BooksIngest {
       seen[file] = got.seen;
     }
     this.store.setSetting(SEEN, seen);
-    if (now - this.pruned >= DAY_MS) {
-      this.pruned = now;
-      this.store.booksPrune(now - BOOKS_KEEP_MS);
-    }
   }
 
   /** The whole lines past where it was read to (all of it when trimmed or new), and where that leaves it; null: nothing new. */

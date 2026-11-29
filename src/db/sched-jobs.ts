@@ -14,12 +14,9 @@ export const schedJobQueries = {
   booksSweep(this: Store, kind: SchedKind, keep: string[], at: number) {
     this.db.prepare(`UPDATE sched_jobs SET ended_at = ?, outcome = COALESCE(outcome, 'lost') WHERE kind = ? AND ended_at IS NULL AND key NOT IN (SELECT value FROM json_each(?))`).run(at, kind, JSON.stringify(keep));
   },
-  booksPrune(this: Store, before: number) {
-    this.db.prepare('DELETE FROM sched_jobs WHERE ended_at IS NOT NULL AND ended_at < ?').run(before);
-  },
-  /** A minion's newest open row of a kind: the turn a restart re-attaches. */
+  /** A minion's newest open row of a kind that started: the turn a restart re-attaches (a turn of its that waits has a row too). */
   openJobKey(this: Store, kind: SchedKind, ticketId: number): string | null {
-    return (this.db.prepare('SELECT key FROM sched_jobs WHERE kind = ? AND ticket_id = ? AND ended_at IS NULL ORDER BY asked_at DESC LIMIT 1').get(kind, ticketId) as { key: string } | undefined)?.key ?? null;
+    return (this.db.prepare('SELECT key FROM sched_jobs WHERE kind = ? AND ticket_id = ? AND ended_at IS NULL AND started_at IS NOT NULL ORDER BY asked_at DESC LIMIT 1').get(kind, ticketId) as { key: string } | undefined)?.key ?? null;
   },
   schedJob(this: Store, kind: SchedKind, key: string): SchedJob | undefined {
     return this.db.prepare('SELECT * FROM sched_jobs WHERE kind = ? AND key = ?').get(kind, key) as SchedJob | undefined;

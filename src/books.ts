@@ -45,9 +45,11 @@ export type BookRow = {
   rank?: number | null;
   /** It takes no worker (a Taskmaster's turn): booked for the books' sake, never waits. */
   exempt?: boolean;
+  /** Seen again after it was booked ended (a CI job back in GitHub's list): its end and outcome are cleared first. */
+  reopen?: true;
 };
 
-export type SchedJob = Required<Omit<BookRow, 'exempt'>> & { id: number; exempt: number; asked_at: number };
+export type SchedJob = Required<Omit<BookRow, 'exempt' | 'reopen'>> & { id: number; exempt: number; asked_at: number };
 
 const COLS = ['project_id', 'ticket_id', 'person_id', 'asker', 'label', 'machine_id', 'started_at', 'ended_at', 'wait_why', 'over', 'size', 'cores', 'outcome', 'rank'] as const;
 
@@ -66,10 +68,12 @@ export function bookRows(db: DatabaseSync, rows: readonly BookRow[], now = Date.
        machine_id = CASE WHEN excluded.place IS NULL THEN COALESCE(excluded.machine_id, machine_id) ELSE excluded.machine_id END,
        asked_at = MIN(asked_at, excluded.asked_at), exempt = MAX(exempt, excluded.exempt)`,
   );
+  const reopen = db.prepare('UPDATE sched_jobs SET ended_at = NULL, outcome = NULL WHERE kind = ? AND key = ?');
   const nested = db.isTransaction;
   if (!nested && rows.length > 1) db.exec('BEGIN');
   try {
     for (const r of rows) {
+      if (r.reopen) reopen.run(r.kind, r.key);
       const asked = r.asked_at ?? r.started_at ?? r.ended_at ?? now;
       stmt.run(r.kind, r.key, r.place ?? null, asked, r.exempt ? 1 : 0, ...COLS.map((c) => r[c] ?? null));
     }
@@ -84,9 +88,6 @@ export function bookRows(db: DatabaseSync, rows: readonly BookRow[], now = Date.
     throw err;
   }
 }
-
-/** How long ended rows are kept: S1's numbers read a week, the Jobs page a day; a quarter leaves room to compare. */
-export const BOOKS_KEEP_MS = 90 * 86_400_000;
 
 const ENDED = ['done', 'failed', 'stopped', 'refused'];
 
@@ -132,7 +133,7 @@ export function runnerPlace(runner: string, ranOn: number | null): SchedPlace {
 export function poolBooks(look: PoolLook): BookRow[] {
   const key = (r: { repo: string; job_id: number }) => `${r.repo}#${r.job_id}`;
   return [
-    ...look.seen.map((r): BookRow => ({ kind: 'ci', key: key(r), project_id: r.project_id, label: r.name, asker: r.ship ? 'ship' : null, asked_at: r.first_seen, size: r.size })),
+    ...look.seen.map((r): BookRow => ({ kind: 'ci', key: key(r), project_id: r.project_id, label: r.name, asker: r.ship ? 'ship' : null, asked_at: r.first_seen, size: r.size, reopen: true })),
     ...look.placed.map((r): BookRow => ({ kind: 'ci', key: key(r), place: 'machine', machine_id: r.machine })),
     ...look.ran.map((r): BookRow => ({ kind: 'ci', key: key(r), place: runnerPlace(r.runner, r.ran_on), machine_id: r.ran_on, started_at: r.started_at, size: r.size ?? null })),
     ...look.ended.map((r): BookRow => ({ kind: 'ci', key: key(r), ended_at: look.at, cores: r.cores ?? null })),

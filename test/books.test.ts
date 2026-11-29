@@ -134,6 +134,26 @@ test("turns: a Taskmaster's takes no worker and is booked exempt; a restart ends
   assert.deepEqual([by(9).outcome, by(9).ended_at !== null], ['lost', true]);
 });
 
+test('turns: a restart re-attaches a running turn to its own row, not to the newer row of a turn of its that waits', (t) => {
+  const x = line(t, 2);
+  x.books.bookJobs([
+    { kind: 'turn', key: '4:1', ticket_id: 4, asked_at: 1, started_at: 1, place: 'perigee' },
+    { kind: 'turn', key: '4:2', ticket_id: 4, asked_at: 2 },
+  ]);
+  x.restart();
+  x.l.close();
+  void x.l.reattach(4, () => new Promise(() => {}));
+  x.l.open(0);
+  assert.equal(x.l.bookKey(4), '4:1');
+  assert.deepEqual(
+    x.turns().map((r) => [r.key, r.outcome]),
+    [
+      ['4:1', null],
+      ['4:2', 'lost'],
+    ],
+  );
+});
+
 test("turns: a turn's measured threads are its samples' 90th percentile, on its row", async (t) => {
   // A fake /proc: the wrapper (its command line names the folder) and one child, each with CPU ticks.
   const proc = join(root, 'proc');
@@ -193,6 +213,9 @@ test('CI jobs: the runner pool books a job as it is seen (waiting), placed and t
     ended: [],
     at: 2000,
   });
+  // Out of GitHub's list for a look (booked ended), then back: open again, as pool_jobs is.
+  store.poolLook({ seen: [], ran: [], placed: [], ended: [{ repo: 'o/r', job_id: 2, cores: null }], at: 3000 });
+  store.poolLook({ seen: [{ ...seen, job_id: 2, name: 'b' }], ran: [], placed: [], ended: [], at: 4000 });
   store.poolLook({ seen: [], ran: [], placed: [], ended: [{ repo: 'o/r', job_id: 1, cores: 3.2 }], at: 9000 });
   const [a, b, c] = ['o/r#1', 'o/r#2', 'o/r#3'].map((k) => row(store, 'ci', k));
   assert.deepEqual([a!.asker, a!.label, a!.asked_at, a!.started_at, a!.ended_at, a!.place, a!.machine_id, a!.cores, a!.size], ['ship', 'a', 1000, 2000, 9000, 'machine', 5, 3.2, 4]);

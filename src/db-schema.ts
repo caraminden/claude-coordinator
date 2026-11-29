@@ -993,7 +993,7 @@ CREATE TABLE IF NOT EXISTS pool_replay_days (
   at INTEGER NOT NULL
 );
 -- The books (Plot 13 S0, src/db/sched-jobs.ts): one row for every job of every kind, as its placer placed it: who asked,
--- where it ran, when it was asked, started and ended, why it waited and what it measured. Kept BOOKS_KEEP_MS once ended.
+-- where it ran, when it was asked, started and ended, why it waited and what it measured.
 CREATE TABLE IF NOT EXISTS sched_jobs (
   id INTEGER PRIMARY KEY,
   kind TEXT NOT NULL,

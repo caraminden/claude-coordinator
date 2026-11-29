@@ -288,7 +288,7 @@ Body up to 4,000,000 bytes:
   "mcp": [{ "name": "mandate", "path": "/apps/mandate/mcp", "headers": { "Authorization": "Bearer <a token you minted for this turn>" } }],
   "agents": { "max": 3, "model": "haiku" },
   "webSearch": false,
-  "machines": true,
+  "machines": false,
   "media": false,
   "timeoutSec": 180
 }
@@ -308,7 +308,7 @@ Body up to 4,000,000 bytes:
 | `mcp` | | Up to 10 servers: `name` (`^[A-Za-z0-9_-]{1,40}$`, unique), `path` (on your port, starting with `/`, at most 200 printable characters), `headers` (an object of header names matching `^[A-Za-z0-9-]{1,100}$` to values of at most 8,192 characters with no line breaks) |
 | `agents` | | `false` (default) or `{ max, model }`: lets the agent start Grunts (the Agent tool), at most `max` (1 to 10, default 1) at once, nested ones included; `model` defaults to the turn's |
 | `webSearch` | | `true` adds WebSearch and WebFetch for the agent and its Grunts; default `false`. WebFetch puts a web page in front of the model, so keep your write tools behind the person's explicit asks on such turns |
-| `machines` | | `false` leaves out the person's online machines and the system prompt's note on them; default `true`. For a turn that must see only its prompt, such as a blind grader |
+| `machines` | | `true` adds the person's online machines as MCP tools, with a note on them in the system prompt; default `false`. Only for an agent whose job is to work on the person's own computers |
 | `blind` | | `true` makes a turn whose context names no person or app: it runs in a random empty folder under `/tmp`, `system` is the whole system prompt (not an addition), and it is always fresh (no resume), without the person's machines, and on Claude only (a Codex model is refused, and "Enable Codex override" is ignored). **Not fully blind:** Claude Code still puts the person's Claude account email in the model's context (it fetches it from Anthropic with the person's token; no flag or setting turns it off, tested on 2.1.323), besides its own platform, OS and model lines. Your `mcp` server names and tool descriptions are yours: keep them neutral too. Default `false` |
 | `keep` | | `true` keeps this turn for replay tests (Citadel #836) if it is among its session's first 5: the prompt exactly as you sent it, the agent's tool calls with their results, its reply, a hash of `system`, and the turn's `model`, `effort`, `toolSearch` and other switches (a replay reruns with them), in your home scheme's shared folder under `.replay/<app>/`. That folder is hidden from the Files view and only the scheme's minions read it, through the `citadel:replay` skill, when someone changes your agent's prompt or tools. Files go after 30 days, when you delete the session, and when the person turns "App chats for replay tests" off in Settings → Your account, which also stops keeping theirs. Nothing is kept for an app with no home scheme, and `keep` with `blind` is refused (`400`). The person's switch is a floor, not consent: send `keep` only for players who agreed to their chats being used to improve your app. Default `false` |
 | `images` | | Up to 8 paths of image files inside your own `DATA_DIR` (absolute, or relative to it). Citadel shrinks each to at most 1568 px on the long side (never enlarges), re-encodes it as JPEG and puts it before the prompt in the turn's first message, on any turn including `blind: true`. Symlinks and `..` are resolved first: a path that lands outside `DATA_DIR` is refused with HTTP `400`. Caps, checked before the turn starts: more than 8 images, or more than 40 MB of files in total, is HTTP `413` and the message says whether it was the count or the total size; an unreadable or missing file is `400`. Claude turns only: with a Codex model, or the Codex override, the turn ends with `bad_request`. Nothing is kept beyond what a turn already keeps. Default none |
@@ -321,7 +321,7 @@ path on your port, so include your base path if your server routes under it. Che
 there: Citadel passes it through and never reads it.
 
 **What the agent can use** (tested): your MCP servers' tools (`mcp__<name>__<tool>`), the person's
-own machines that are online unless `machines` is `false` (their MCP servers, as `mcp__<machine>`;
+own machines that are online if `machines` is `true` (their MCP servers, as `mcp__<machine>`;
 a server of yours with the same name wins and the machine is left out), Agent if `agents` is set, WebSearch and WebFetch
 if `webSearch` is `true`, ToolSearch if `toolSearch` is `true` (on Claude; Codex has no tool search), and `mcp__citadel__generate_image`, `edit_image`, `generate_audio` and `generate_speech` if `media` is `true` (and `generate_image_codex` when the person has Codex). Nothing else: no shell, no files, no Citadel or scheme tools, no user
 settings, CLAUDE.md, memory, skills or plugins. Each (contraption, person) gets an empty scratch
@@ -1145,6 +1145,8 @@ red would hold a real release. So name what your updater gates on.
 
 Newest first.
 
+- **2026-11-28:** A turn no longer gets the person's online machines unless it sends `machines: true`
+  (it used to unless `machines: false`). Nothing else a turn gets changed: every extra is off unless asked.
 - **2026-11-20:** A turn cut off by a Citadel restart or a stray SIGTERM ends with `error` `interrupted`
   and `retry`, not `failed` ("Cut off: `interrupted`"); `ui/chat.js` shows a Retry chip for it and
   exports `RETRY_SAY`.

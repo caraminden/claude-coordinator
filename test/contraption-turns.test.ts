@@ -896,16 +896,16 @@ test("a Codex pick the person can't run falls back to the app's default, or Clau
   assert.equal(own.at(-1)!.data.model, 'claude-default-test', 'end names it in full, from claude');
 });
 
-test("a turn gets the person's online machines and a note on them, unless it asks for machines: false (#306, #409)", async () => {
+test("a turn gets the person's online machines and a note on them only when it asks for machines: true (#306, #2351)", async () => {
   turns.machines = () => [{ id: 7, name: 'perigee-godot', token_hash: '', created_by: 'Cara', created_at: 0, last_seen_at: 0, notes: 'Never restart it.', workspace_tools: 0, scoped: 0 }];
   try {
-    await turn(mandate, { session: 'with-machines', system: 'You grade.', mcp: [{ name: 'mandate', path: '/mcp' }] });
+    await turn(mandate, { session: 'with-machines', system: 'You grade.', mcp: [{ name: 'mandate', path: '/mcp' }], machines: true });
     let run = lastRun();
     assert.deepEqual(Object.keys(JSON.parse(run.mcp).mcpServers), ['mandate', 'perigee-godot']);
     assert.deepEqual(JSON.parse(run.settings).permissions.allow, ['mcp__mandate', 'mcp__perigee-godot']);
     assert.match(run.system, /^You grade\.\n\nYour tools' full names are mcp__mandate__<tool>, mcp__perigee-godot__<tool>\. [^\n]*\(mcp__mandate__x\)[^\n]*\n\nConnected machines: perigee-godot[\s\S]*Never restart it\./);
 
-    await turn(mandate, { session: 'blind', system: 'You grade.', mcp: [{ name: 'mandate', path: '/mcp' }], machines: false });
+    await turn(mandate, { session: 'unasked', system: 'You grade.', mcp: [{ name: 'mandate', path: '/mcp' }] });
     run = lastRun();
     assert.deepEqual(Object.keys(JSON.parse(run.mcp).mcpServers), ['mandate']);
     assert.deepEqual(JSON.parse(run.settings).permissions.allow, ['mcp__mandate']);
@@ -986,7 +986,8 @@ test('requests are checked before anything runs', () => {
   assert.equal(parseTurn({ person: 1, session: 's', prompt: 'p' }, mandate).effort, null, "Claude Code's default unless asked");
   assert.equal(parseTurn({ person: 1, session: 's', prompt: 'p', effort: 'medium' }, mandate).effort, 'medium');
   assert.equal(parseTurn({ person: 1, session: 's', prompt: 'p' }, mandate).toolSearch, false, 'off unless asked');
-  assert.equal(parseTurn({ person: 1, session: 's', prompt: 'p' }, mandate).machines, true, 'on unless turned off');
+  assert.equal(parseTurn({ person: 1, session: 's', prompt: 'p' }, mandate).machines, false, 'off unless asked (#2351)');
+  assert.equal(parseTurn({ person: 1, session: 's', prompt: 'p', machines: true }, mandate).machines, true);
   assert.equal(parseTurn({ person: 1, session: 's', prompt: 'p' }, mandate).media, false, 'off unless asked');
   assert.equal(parseTurn({ person: 1, session: 's', prompt: 'p', mcp: [{ name: 'citadel', path: '/mcp' }] }, mandate).mcp.length, 1, 'an app server may be called citadel without media');
   assert.deepEqual(parseTurn({ person: 1, session: 's', prompt: 'p', agents: { max: 3 } }, mandate).agents, { max: 3, model: null });

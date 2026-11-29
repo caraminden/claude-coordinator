@@ -114,7 +114,7 @@ export interface TurnRequest {
   agents: { max: number; model: string | null } | false;
   /** WebSearch and WebFetch, off unless the contraption asks (#332). */
   webSearch: boolean;
-  /** The person's online machines as MCP tools, with the system prompt's note on them (#306); `machines: false` drops both (#409). */
+  /** The person's online machines as MCP tools, with the system prompt's note on them (#306): only when the request says `machines: true` (#2351; Cara, 2026-11-28, "Off unless asked"). */
   machines: boolean;
   /** generate_image, edit_image, generate_audio and generate_speech from Citadel's `citadel` server, on the person's own OpenRouter key (#732). */
   media: boolean;
@@ -225,7 +225,7 @@ export function parseTurn(raw: unknown, c: Pick<ContraptionRow, 'default_model'>
     mcp,
     agents,
     webSearch: body.webSearch === true,
-    machines: body.machines !== false && body.blind !== true,
+    machines: body.machines === true && body.blind !== true,
     media: body.media === true,
     blind: body.blind === true,
     keep: body.keep === true,

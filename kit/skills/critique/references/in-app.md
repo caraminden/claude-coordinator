@@ -39,7 +39,7 @@ frontmatter) and saves it with every verdict.
 | `model` | `haiku` per item; a Codex model for a gate (section 6) | |
 | `mcp` | `[]` | Blind: the grader sees only the prompt. It can't read the app's data or fetch the source again. |
 | `agents`, `webSearch` | `false` | No Grunts, no web. |
-| `machines` | `false` | Leaves out the person's online machines, which every turn otherwise gets as MCP tools with a note in the system prompt. |
+| `machines` | `false` (the default) | No person's machines: a turn gets them only with `machines: true`. |
 | `timeoutSec` | `60` | |
 
 The prompt holds what the item's reader would see and the source, never how the agent made it: no

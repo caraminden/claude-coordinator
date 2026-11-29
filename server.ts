@@ -104,7 +104,7 @@ import { backfillRuns, importAllRubrics } from './src/review-set.ts';
 import { serverWorkWatch } from './src/server-work.ts';
 import { every, stopAll, type Job } from './src/every.ts';
 import { HeavyPlacer } from './src/heavy-place.ts';
-import { type PcUse, type PoolPc, RunnerPool } from './src/runner-pool.ts';
+import { type DiskSaid, diskBudget, diskUse, type PcUse, type PoolPc, RunnerPool } from './src/runner-pool.ts';
 import { poolOn } from './src/runner-pool.ts';
 import { POOL as RUNNER_POOL } from './src/runner-pool.ts';
 import { BUSY, busyShare, OwnerBusy, type OwnerUse, offWords } from './src/owner-busy.ts';
@@ -2552,6 +2552,17 @@ const buildsRust = (p: Project): boolean => {
   }
   return seen?.rust ?? true;
 };
+// Each runner agent's disk budget (friends' PCs F3): the CI role's disk_gb cap (or DISK's default) and what the rest of Citadel's holds there. Defined here, after ciLoad and workers.
+const diskSaid = (id: number): DiskSaid => ({ windows: ciLoad.newest(id, 'windows'), linux: ciLoad.newest(id, 'linux'), worker_gb: workers.diskGb(id) });
+const sendDisk = () =>
+  machines.sendDisk((id, os) => {
+    const ci = store.machineRoles(id).find((r) => r.role === 'ci');
+    return ci?.on ? diskBudget(diskSaid(id), ci.caps.disk_gb, os) : null;
+  });
+if (!BOOT_CHECK) {
+  sendDisk();
+  every('runner disk budget', 5 * 60_000, sendDisk);
+}
 const runnerPool = new RunnerPool({
   scheme: (repo) => {
     const p = schemeOf(repo);
@@ -2592,6 +2603,8 @@ const runnerPool = new RunnerPool({
           msvc: machines.runnerMsvc.get(m.id) ?? null,
           limit: Math.max(0, Math.min(ci.caps.threads ?? threads, threads - runner.turnLine.used(m.id) * COST.turn)),
           cap: Math.min(ci.caps.threads ?? threads, threads),
+          // Citadel's disk there (friends' PCs F3): under DISK.minFreeGb free, nothing starts; the card shows "41 of 60 GB".
+          disk: diskUse(diskSaid(m.id), ci.caps.disk_gb),
           off: os.length ? null : 'is offline',
           // Paused or stepping back (P4): the pool's reason for starting nothing here.
           ...(os.length && use ? { off: offWords(use), ...shareOf(use) } : {}),

@@ -2,7 +2,7 @@
 // page; PATCH /api/projects/:project/ci-pool, the per-scheme switch between the pool and standing runners (P3).
 import { HttpError, json, readJson, type Route } from '../http.ts';
 import { managesMachine } from '../access.ts';
-import { poolKey, poolOn } from '../runner-pool.ts';
+import { lowDisk, poolKey, poolOn } from '../runner-pool.ts';
 import { offWords } from '../owner-busy.ts';
 
 export const ciPoolRoutes: Route[] = [
@@ -30,7 +30,8 @@ export const ciPoolRoutes: Route[] = [
           .map((m) => {
             // A Pause or "Run CI anyway" since the pool's last pass shows at once, not after the next one (P4).
             const use = m.use && app.ownerBusy ? app.ownerBusy.use(m.id) : m.use;
-            const off = use && m.off !== 'is offline' ? offWords(use) : m.off;
+            // Its disk (friends' PCs F3) holds it too when neither does.
+            const off = use && m.off !== 'is offline' ? (offWords(use) ?? lowDisk(m.disk?.free)) : m.off;
             return { ...m, use, off, running: m.running.map((r) => (sees(r.scheme) ? r : { ...r, repo: '', scheme: 0, name: "another scheme's job", measured: null })) };
           }),
         pooled: app.store

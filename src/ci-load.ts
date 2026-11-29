@@ -61,6 +61,8 @@ export interface Sample {
   mem_free: number;
   disk_total: number | null;
   disk_free: number | null;
+  /** Bytes its pool folder holds (every slot, their tool homes, the runner copy), at the agent's last measure (friends' PCs F3); null: not measured yet. */
+  pool_bytes?: number | null;
   /** Threads waiting for a core (Windows). */
   queue: number | null;
   /** Linux's CPU pressure, the share of the last minute some task waited for a core. */
@@ -145,6 +147,7 @@ export function cleanSample(raw: unknown, now: number): Sample {
     mem_free: num(body.mem_free, 'mem_free', 1e15),
     disk_total: maybe(body.disk_total, 'disk_total', 1e18),
     disk_free: maybe(body.disk_free, 'disk_free', 1e18),
+    ...(body.pool_bytes === undefined ? {} : { pool_bytes: maybe(body.pool_bytes, 'pool_bytes', 1e18) }),
     queue: maybe(body.queue, 'queue', 1e6),
     pressure: maybe(body.pressure, 'pressure', 100),
     idle_sec: maybe(body.idle_sec, 'idle_sec', 1e9),

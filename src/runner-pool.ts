@@ -77,6 +77,69 @@ export const POOL = {
   pcWindowMs: 60_000,
 } as const;
 
+/**
+ * Citadel's disk on a lent PC (friends' PCs F3; Cara, 2026-11-29, picked "Good-guest limits"): starting values, changed only
+ * here. The runner agent measures its pool folder (every slot, its tool homes, the runner copy) every 30 minutes and deletes
+ * slots to these numbers, which Citadel sends it (src/machines.ts poolFor): a slot unused `unusedDays` goes, and over the cap
+ * the coldest go first, never one in use (public/runner-agent.mjs DiskBudget).
+ */
+export const DISK = {
+  /** The owner's `disk_gb` cap on the CI role when they set none: the lesser of this and `share` of the drive. */
+  capGb: 60,
+  share: 0.15,
+  /** The pool starts nothing on a PC with less free than this on the drive its runner agent sits on. */
+  minFreeGb: 20,
+  /** A slot folder no job used for this long is deleted. */
+  unusedDays: 14,
+} as const;
+
+const GB = 1e9;
+
+/** Citadel's disk on one PC, for the gate and the CI card: what its agents measured and the cap it is held to. */
+export interface DiskUse {
+  /** Bytes free on the drive the runner agent sits on (Windows' when it has both); null: not measured. */
+  free: number | null;
+  /** Everything Citadel keeps there, in GB: each OS's pool folder and the minion worker's disk; null: nothing measured yet. */
+  used_gb: number | null;
+  /** The owner's disk_gb cap, or diskCap's default; null: the drive's size isn't known yet. */
+  cap_gb: number | null;
+}
+
+/** The cap Citadel's files are held to: the owner's own, else the lesser of DISK.capGb and DISK.share of the drive (null: no drive size yet). */
+export function diskCap(owner: number | undefined, driveBytes: number | null): number | null {
+  if (owner !== undefined) return owner;
+  if (!driveBytes) return null;
+  return Math.min(DISK.capGb, Math.floor((driveBytes * DISK.share) / GB));
+}
+
+/** Why the pool starts nothing on a PC for its disk, after `${name} `, or null: free space measured under DISK.minFreeGb. */
+export function lowDisk(free: number | null | undefined): string | null {
+  if (free == null || free >= DISK.minFreeGb * GB) return null;
+  return `has only ${Math.floor(free / GB)} GB free on disk (CI starts nothing under ${DISK.minFreeGb} GB)`;
+}
+
+/** What one PC's agents last said about disk: each OS's runner agent's newest sample, and its minion worker's own measure. */
+export interface DiskSaid {
+  windows: { disk_free: number | null; disk_total: number | null; pool_bytes?: number | null } | null;
+  linux: { disk_free: number | null; disk_total: number | null; pool_bytes?: number | null } | null;
+  worker_gb: number | null;
+}
+
+/** One PC's DiskUse: the drive Windows' agent sits on when it has one (WSL's own disk reads as its virtual size), every pool folder and the worker. */
+export function diskUse(said: DiskSaid, ownerCap: number | undefined): DiskUse {
+  const drive = said.windows ?? said.linux;
+  const parts = [said.windows?.pool_bytes, said.linux?.pool_bytes].filter((b): b is number => typeof b === 'number').map((b) => b / GB);
+  if (said.worker_gb !== null) parts.push(said.worker_gb);
+  return { free: drive?.disk_free ?? null, used_gb: parts.length ? Math.round(parts.reduce((a, b) => a + b, 0) * 10) / 10 : null, cap_gb: diskCap(ownerCap, drive?.disk_total ?? null) };
+}
+
+/** What Citadel tells one OS's runner agent (public/runner-agent.mjs DiskBudget): the cap, the GB everything else of Citadel's there holds, and the unused age. */
+export function diskBudget(said: DiskSaid, ownerCap: number | undefined, os: Os): { cap_gb: number | null; other_gb: number; unused_days: number } {
+  const use = diskUse(said, ownerCap);
+  const own = (said[os]?.pool_bytes ?? 0) / GB;
+  return { cap_gb: use.cap_gb, other_gb: Math.max(0, Math.round(((use.used_gb ?? 0) - own) * 10) / 10), unused_days: DISK.unusedDays };
+}
+
 /** One CI runner's CPU at its agent's newest sample (src/ci-load.ts runnerThreads), standing or the pool's. */
 export interface RunnerCpu {
   os: Os;
@@ -219,6 +282,8 @@ export interface PoolMachine {
   desktop?: readonly number[];
   /** Its Windows runner agent found MSVC (Visual Studio Build Tools' C++ tools) there; null or left out: it didn't say (#2390). */
   msvc?: boolean | null;
+  /** Citadel's disk there (friends' PCs F3): free space under DISK.minFreeGb starts nothing; left out: not measured. */
+  disk?: DiskUse | null;
 }
 
 export interface Placed {
@@ -483,6 +548,8 @@ export interface PoolMachineView {
   /** The whole PC's threads in use and the most new jobs may take it to (POOL.pcShare, or BUSY.ciShare while its owner is busy); null: not measured. */
   pc: (PcUse & { most: number }) | null;
   off: string | null;
+  /** Citadel's disk there, for "41 of 60 GB" on its card (friends' PCs F3); null: not measured. */
+  disk: DiskUse | null;
   /** Its pause and its owner's busy spell (P4), for Pause and "Run CI anyway" on its card. */
   use: OwnerUse | null;
   /** The schemes it lends CI that are still on their standing runners (P4's card names them). */
@@ -887,7 +954,7 @@ export class RunnerPool {
     // A machine whose agent has sent no fresh sample (Citadel just restarted, or the agent stopped) starts nothing until one comes: it can't tell a quiet PC from a full one.
     const machines = pcs.map(({ hosts: _, cpu: __, share: ___, pc, ...m }) => ({
       ...m,
-      off: m.off ?? (pc === null ? 'has sent no fresh load reading (its runner agent sends one every 30 seconds)' : null),
+      off: m.off ?? (pc === null ? 'has sent no fresh load reading (its runner agent sends one every 30 seconds)' : lowDisk(m.disk?.free)),
       free: used.get(m.id)?.free ?? m.limit,
       desktop: [...new Set([...this.started.values()].filter((r) => r.session && r.machine === m.id).map((r) => r.scheme))],
       ...(used.get(m.id)?.pc ? { most: used.get(m.id)!.pc!.most, left: used.get(m.id)!.pc!.most - Math.max(0, used.get(m.id)!.pc!.used - used.get(m.id)!.used) } : {}),
@@ -994,6 +1061,7 @@ export class RunnerPool {
         limit: m.limit,
         ...after.get(m.id)!,
         off: m.off,
+        disk: m.disk ?? null,
         use: m.use ?? null,
         standing: m.standing ?? [],
         running: [

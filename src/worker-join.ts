@@ -193,6 +193,11 @@ export class WorkerJoin {
     return this.here(machineId) ? (this.facts.get(machineId)?.host ?? '') : '';
   }
 
+  /** The GB its worker's podman root and images use (its own measure), while it is here; null while away or not said: Citadel's disk total counts it (friends' PCs F3). */
+  diskGb(machineId: number): number | null {
+    return this.here(machineId) ? (this.facts.get(machineId)?.disk_gb ?? null) : null;
+  }
+
   /** Why its worker takes no turns now, or null. Green means it can: a worker whose self-test has not passed, or last failed, takes none. One set up by hand has none. */
   hold(machineId: number): string | null {
     const facts = this.facts.get(machineId);

@@ -16,6 +16,9 @@
              from the slot folder), then deletes the registration files a runner stopped before its job leaves behind.
     State    prints one JSON line per slot task: repo, slot, whether it is running, the job its runner took (job) and
              the launcher's exit code once it ended (exit).
+    Delete   (-Repo <repo name> -Slot <n> [-Desktop], nothing from Citadel) deletes that slot's folder, slot-<n> or
+             desktop-<n>: its checkout, build output and tool homes. Refused while the slot's task runs. The agent's disk
+             budget (friends' PCs F3) asks it for a slot unused 14 days, or the coldest while Citadel is over its cap.
 
   Start -Session (runner pool P6, #2305) is for a `<scheme>-desktop` job, which opens windows, draws and reads the
   screen: the slot's task runs as the person signed in at the console instead (Interactive, their own desktop, as
@@ -38,7 +41,7 @@
 #>
 [CmdletBinding()]
 param(
-  [Parameter(Mandatory)][ValidateSet('Update', 'Start', 'Stop', 'State')][string]$Op,
+  [Parameter(Mandatory)][ValidateSet('Update', 'Start', 'Stop', 'State', 'Delete')][string]$Op,
   [string]$Scheme,
   # Stop only: the slot folder's repo name, as Start printed it.
   [string]$Repo,
@@ -47,6 +50,8 @@ param(
   [string]$CitadelUrl,
   # Start only: run the slot's runner in the signed-in person's session (a `<scheme>-desktop` job).
   [switch]$Session,
+  # Delete only: the slot's desktop-<n> folder, not its slot-<n>.
+  [switch]$Desktop,
   [string]$MachineToken = $env:CC_MACHINE_TOKEN,
   # Tests and the P2 proof only; the agent never passes them.
   [string]$Pool = 'C:\citadel-pool',
@@ -87,7 +92,7 @@ function Get-SlotFolder($Task, [int]$N) {
 # has, which the launcher writes for the slot itself. What is left was put there by hand: an engine's or an SDK's path
 # (README, "Scheme-specific tools"). The first folder by name wins a key two of them set.
 function Get-StandingEnv([string]$RepoName, [string]$Root) {
-  $own = 'DOTNET_CLI_TELEMETRY_OPTOUT', 'POWERSHELL_TELEMETRY_OPTOUT', 'DOTNET_NOLOGO', 'PATH', 'MISE_DATA_DIR', 'MISE_CACHE_DIR', 'MISE_STATE_DIR', 'RUSTUP_HOME', 'CARGO_HOME', 'SCCACHE_SERVER_PORT'
+  $own = 'DOTNET_CLI_TELEMETRY_OPTOUT', 'POWERSHELL_TELEMETRY_OPTOUT', 'DOTNET_NOLOGO', 'PATH', 'MISE_DATA_DIR', 'MISE_CACHE_DIR', 'MISE_STATE_DIR', 'RUSTUP_HOME', 'CARGO_HOME', 'SCCACHE_SERVER_PORT', 'SCCACHE_DIR', 'SCCACHE_CACHE_SIZE'
   $vars = [ordered]@{}
   foreach ($d in @(Get-ChildItem -LiteralPath $Root -Directory -Filter 'actions-runner-*' -ErrorAction SilentlyContinue | Sort-Object Name)) {
     $envFile = Join-Path $d.FullName '.env'
@@ -190,6 +195,27 @@ if ($Slot -lt 1 -or $Slot -gt 16) { Stop-With 'Slot must be 1 to 16.' }
 $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $admin) { Stop-With 'Run this elevated (the agent runs as SYSTEM): it registers a task for NETWORK SERVICE.' }
 function Test-RepoName([string]$Name) { $Name -match '^[A-Za-z0-9_.-]{1,100}$' -and $Name -notmatch '^\.+$' }
+
+if ($Op -eq 'Delete') {
+  # Friends' PCs F3: one slot folder of the pool by its own name, never the runner copy, never while its task runs.
+  if (-not (Test-RepoName $Repo) -or $Repo -eq 'runner') { Stop-With 'Repo must be the slot folder''s repo name.' }
+  $name = "$Repo slot $Slot"
+  $task = Get-ScheduledTask -TaskPath $TaskPath -TaskName $name -ErrorAction SilentlyContinue
+  if ($task -and $task.State -eq 'Running') { Stop-With "$name is running; a slot in use is never deleted." }
+  $folder = if ($Desktop) { "desktop-$Slot" } else { "slot-$Slot" }
+  $dir = Join-Path (Join-Path $Pool $Repo) $folder
+  $item = Get-Item -LiteralPath $dir -Force -ErrorAction SilentlyContinue
+  if ($item -and $item.LinkType) { Stop-With "$dir is a link, not a slot folder." }
+  if ($item) {
+    # rmdir /s takes a junction or link a job left inside off without following it, as Update's and the launcher's do.
+    & cmd.exe /c rmdir /s /q "`"$dir`""
+    if (Test-Path -LiteralPath $dir) { Stop-With "couldn't delete all of $dir (a file in use?); the rest goes at the next sweep." }
+  }
+  # The task ran in this folder: off too, so State lists no slot that isn't there. Start registers it again.
+  if ($task -and (Get-SlotFolder $task $Slot) -eq $folder) { Unregister-ScheduledTask -TaskPath $TaskPath -TaskName $name -Confirm:$false }
+  Write-Host "deleted $dir"
+  exit 0
+}
 
 if ($Op -eq 'Stop') {
   # By the slot's own folder name, which the agent kept from its start: a stop needs nothing from Citadel, so it works

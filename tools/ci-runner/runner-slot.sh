@@ -7,6 +7,10 @@
 #   runner-slot.sh stop <repo name> <slot>                stop it, and wipe what a runner stopped before its job leaves
 #                                                        (by the slot folder's name: nothing from Citadel)
 #   runner-slot.sh state                                  one JSON line per slot: repo, slot, running, job, exit
+#   runner-slot.sh delete <repo name> <slot>              delete the slot's folder (its checkout, build output and tool
+#                                                        homes), refused while its unit runs: the agent's disk budget
+#                                                        (friends' PCs F3) asks it for a slot unused 14 days or the coldest
+#                                                        over the cap
 #
 # A slot is /opt/citadel-pool/<repo>/slot-<n>, owned by the scheme's user (add-runner.sh's ci-<repo>-<hash>, so one scheme's
 # jobs can't touch another's). Its bin, externals and root files are hard links into the one copy of the runner program
@@ -98,6 +102,23 @@ if [[ $op == stop ]]; then
   # rm takes a link off, never what it names.
   [[ -d $dir && ! -L $dir ]] && rm -f "$dir/.runner" "$dir/.credentials" "$dir/.credentials_rsaparams"
   echo "stopped $unit"
+  exit 0
+fi
+
+if [[ $op == delete ]]; then
+  # Friends' PCs F3: only a slot folder of the pool, by its own name, and never one whose unit runs.
+  repo_name=${2:-}
+  [[ $repo_name =~ ^[A-Za-z0-9_.-]{1,100}$ && ! $repo_name =~ ^\.+$ && $repo_name != runner ]] || die "repo must be the slot folder's repo name"
+  dir=$pool/$repo_name/slot-$slot
+  unit=citadel-slot-$repo_name-$slot.service
+  if systemctl is-active --quiet "$unit"; then die "$unit is running; a slot in use is never deleted."; fi
+  [[ -L $dir ]] && die "$dir is a link, not a slot folder."
+  if [[ -d $dir ]]; then
+    # rm never follows a link a job left inside, and --one-file-system never crosses a mount.
+    rm -rf --one-file-system -- "$dir"
+    rm -f -- "$pool/$repo_name/.slot-$slot.version"
+  fi
+  echo "deleted $dir"
   exit 0
 fi
 

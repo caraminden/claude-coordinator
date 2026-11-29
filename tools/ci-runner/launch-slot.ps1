@@ -73,6 +73,9 @@ try {
     "MISE_STATE_DIR=$Slot\tools\mise\state"
     "RUSTUP_HOME=$Slot\tools\rustup"
     "CARGO_HOME=$Slot\tools\cargo"
+    # sccache's cache in the slot too, held to 4 GB (friends' PCs F3), not NETWORK SERVICE's profile, which nothing measures or cleans.
+    "SCCACHE_DIR=$Slot\tools\sccache"
+    'SCCACHE_CACHE_SIZE=4G'
   )
   $schemeEnv = Join-Path $pool "$(Split-Path -Leaf (Split-Path -Parent $Slot)).env"
   # Its own sccache server (#2305): a job's processes end with it, sccache's server too, so slots sharing a port broke

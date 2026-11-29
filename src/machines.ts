@@ -804,6 +804,8 @@ export class MachineRelay {
     const ships = this.shipsFor(host);
     if (ships.length) res.write(`data: ${JSON.stringify({ ships })}\n\n`);
     res.write(`data: ${JSON.stringify({ pool: this.poolFor(machine.id) })}\n\n`);
+    const disk = this.diskFor(machine.id, os);
+    if (disk) res.write(`data: ${JSON.stringify({ disk })}\n\n`);
     this.store.updateMachine(machine.id, { last_seen_at: runner.since });
     // Its CI role goes on the first time a runner agent connects, lent where the machine is; switched off after that, it stays off
     // (`runner_agent` marks that first time, and nothing else). As a role its owner switches on, it goes to every scheme they are
@@ -1089,6 +1091,19 @@ export class MachineRelay {
   sendPool(poolFor: (machineId: number) => boolean) {
     this.poolFor = poolFor;
     for (const [key, r] of this.runnerAgents) r.res.write(`data: ${JSON.stringify({ pool: poolFor(Number(key.split(':')[0])) })}\n\n`);
+  }
+  /**
+   * Each runner agent's disk budget (friends' PCs F3, src/runner-pool.ts diskBudget): the cap its pool folder and the rest of
+   * Citadel's files there are held to. Sent as it connects and at each `sendDisk`; null (CI off) sends nothing, and an agent
+   * with no budget yet deletes nothing.
+   */
+  private diskFor: (machineId: number, os: 'windows' | 'linux') => object | null = () => null;
+  sendDisk(diskFor: (machineId: number, os: 'windows' | 'linux') => object | null) {
+    this.diskFor = diskFor;
+    for (const [key, r] of this.runnerAgents) {
+      const disk = diskFor(Number(key.split(':')[0]), r.os);
+      if (disk) r.res.write(`data: ${JSON.stringify({ disk })}\n\n`);
+    }
   }
 
   /** A ship's tests run on the computer a machine's agent is on: the agent's host is that PC's name, with a part of its own after it for a WSL distro. */

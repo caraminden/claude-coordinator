@@ -691,14 +691,19 @@ export async function msvcHere(run = runCommand, env = process.env, exists = exi
   if (output.trim() === '') return false;
   // The SDK can live off its default folder (another drive, a standalone install): its installer records where.
   const reg = await run({ command: 'reg', args: ['query', 'HKLM\\SOFTWARE\\Microsoft\\Windows Kits\\Installed Roots', '/v', 'KitsRoot10', '/reg:32'] }, env, SAMPLE_LIMIT_MS);
-  const root =
-    (reg.code === 0 &&
-      /KitsRoot10\s+REG_\w+\s+(.+)/
-        .exec(reg.output)?.[1]
-        .trim()
-        .replace(/[\\/]+$/, '')) ||
-    join(programs, 'Windows Kits', '10');
-  return sdkHere(join(root, 'Lib'), exists, list);
+  const recorded =
+    reg.code === 0
+      ? /KitsRoot10\s+REG_\w+\s+(.+)/
+          .exec(reg.output)?.[1]
+          .trim()
+          .replace(/[\\/]+$/, '')
+      : undefined;
+  // A key left by an SDK since moved or removed mustn't hide one in the default folder.
+  for (const root of new Set([recorded, join(programs, 'Windows Kits', '10')])) {
+    const found = root ? sdkHere(join(root, 'Lib'), exists, list) : false;
+    if (found !== false) return found;
+  }
+  return false;
 }
 
 /** Whether (null: can't tell) a Windows 10/11 SDK under `lib` (Windows Kits\10\Lib) has the x64 libs a Rust link needs (#2390). */

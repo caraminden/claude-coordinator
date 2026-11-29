@@ -416,6 +416,8 @@ test('a Windows agent says whether MSVC is there in its samples, looking again e
   const movedLib = (dir: string) => (dir.replaceAll('/', '\\') === 'D:\\Kits\\10\\Lib' ? ['10.0.26100.0'] : []);
   const movedSdk = ['kernel32.lib', 'dbghelp.lib'].map((f) => `D:\\Kits\\10\\Lib\\10.0.26100.0\\um\\x64\\${f}`);
   assert.equal(await msvcHere(moved, env, kits(movedSdk), movedLib), true, 'an SDK on another drive, found through its KitsRoot10');
+  const staleKey = (dir: string) => (dir.startsWith('D:') ? fail('ENOENT')() : versions(dir));
+  assert.equal(await msvcHere(moved, env, kits(sdk), staleKey), true, 'a stale KitsRoot10 still finds the SDK in its default folder');
   assert.ok(asked[0].includes('Microsoft.VisualStudio.Component.VC.Tools.x86.x64') && asked[0].includes('*'), "asks for the C++ tools in any product, Build Tools' too");
   assert.equal(await msvcHere(answer(0, '\r\n'), env, () => true), false, 'Visual Studio without its C++ tools');
   assert.equal(await msvcHere(answer(-1, 'could not start'), env, () => true), null, "vswhere didn't run: no word");

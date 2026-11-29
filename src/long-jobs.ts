@@ -3,8 +3,8 @@
 // <CITADEL_HEAVY_DIR>/long/<id>.json, then the minion ends its turn. This pump, once a minute, starts each queued job on
 // its scheme's CI at night: from 2am Pacific until the job hours of the PC running that repo's runners end (the GPU jobs'
 // hours, src/machine-jobs.ts; Cara, 2026-11-20, picked "Nights only", "Start them at 2am"), one long job per repo at a time,
-// so ships never test beside one in the day. A quiet job (#1902) is an ordinary heavy job handed over to this queue: it starts
-// at its next pass, day or night (the CI hold that used to hand them over is gone, ADR 0045). A workflow with a `long` input runs it on a runner of its own (#1592: on
+// so ships never test beside one in the day. (Quiet jobs, which the CI hold handed over by day, went with the hold: ADR
+// 0045.) A workflow with a `long` input runs it on a runner of its own (#1592: on
 // 2026-11-22 one held the side runner for 5 hours while five flake proofs queued behind it). It reads
 // the run from GitHub on every pass, so a restart loses nothing; when the run ends it writes the command's output to
 // <id>.log beside the job and wakes the minion that queued it, as a GPU job's end does. Every scheme with a
@@ -25,8 +25,6 @@ export interface LongJob {
   who: string;
   queued_at: number;
   state: LongState;
-  /** #1902: an ordinary heavy job handed to this queue. It starts at the next pass, by day too, under its usual limit. */
-  quiet?: boolean;
   dispatched_at?: number;
   started_at?: number;
   ended_at?: number;
@@ -190,8 +188,8 @@ export class LongJobs {
       const jobs = await readLongJobsA(this.d.dir);
       this.jobs = jobs;
       this.reads++;
-      // One long job per repo at a time, and one quiet one beside it: they run on different runners.
-      const lane = (j: LongJob) => `${j.quiet ? 'quiet ' : ''}${j.slug.toLowerCase()}`;
+      // One long job per repo at a time.
+      const lane = (j: LongJob) => j.slug.toLowerCase();
       const busy = new Set(jobs.filter((j) => ACTIVE.includes(j.state)).map(lane));
       for (const j of jobs) {
         const s = this.d.scheme(j.ticket);
@@ -206,7 +204,7 @@ export class LongJobs {
         // Nobody reads it (#2059). A run already on a runner is left alone; and no wake, which would reopen the minion.
         if (s.closed && j.state === 'queued') {
           await this.finish(j, 'lost', null, 'its minion closed', s.projectId, false);
-          this.d.note(j.ticket, `${j.quiet ? 'Heavy' : 'Long'} job ${j.id} (${j.what}) was dropped before it started: its minion closed.`);
+          this.d.note(j.ticket, `Long job ${j.id} (${j.what}) was dropped before it started: its minion closed.`);
           continue;
         }
         if (!same(s.slug, j.slug)) {
@@ -250,16 +248,16 @@ export class LongJobs {
     return !hours.paused && hoursOpen(hours, now) && hoursOpen({ ...hours, start: LONG_START, until: null }, now);
   }
 
-  /** Dispatch a queued job: a long one only in its hours, a quiet one at once; false when it waits. */
+  /** Dispatch a queued job in its hours; false when it waits. */
   private async start(j: LongJob, projectId: number): Promise<boolean> {
-    if (!j.quiet && !this.open(j)) return false;
+    if (!this.open(j)) return false;
     const branch = JSON.parse(await this.d.gh(projectId, [`repos/${j.slug}`])).default_branch;
     // GitHub checks inputs against the workflow on the branch it runs, so `minutes` goes only when that copy declares it.
     const wf = JSON.parse(await this.d.gh(projectId, [`repos/${j.slug}/contents/.github/workflows/${WORKFLOW}?ref=${encodeURIComponent(branch)}`]));
     const text = Buffer.from(wf.content ?? '', 'base64').toString('utf8');
-    const minutes = !j.quiet && /^\s+minutes:\s*$/m.test(text) ? ['-f', `inputs[minutes]=${LONG_MINUTES}`] : [];
+    const minutes = /^\s+minutes:\s*$/m.test(text) ? ['-f', `inputs[minutes]=${LONG_MINUTES}`] : [];
     // A `long` input sends it to the runner with the long label, so flake proofs and heavy runs never queue behind it on the side runner (#1592; that runner takes side work too between long jobs, #1646).
-    if (!j.quiet && /^\s+long:\s*$/m.test(text)) minutes.push('-f', 'inputs[long]=true');
+    if (/^\s+long:\s*$/m.test(text)) minutes.push('-f', 'inputs[long]=true');
     // Dismissed while GitHub answered: the next pass drops it.
     if (this.d.scheme(j.ticket)?.closed) return false;
     // Saved first and never put back on an error: a dispatch GitHub took but didn't answer is found by watch(), and one it
@@ -267,7 +265,7 @@ export class LongJobs {
     Object.assign(j, { state: 'dispatched', dispatched_at: this.now(), tries: (j.tries ?? 0) + 1 });
     await this.save(j);
     await this.d.gh(projectId, ['-X', 'POST', `repos/${j.slug}/actions/workflows/${WORKFLOW}/dispatches`, '-f', `ref=${branch}`, '-f', `inputs[sha]=${j.sha}`, '-f', `inputs[command]=${j.command}`, '-f', `inputs[id]=${j.id}`, ...minutes]);
-    this.d.note(j.ticket, j.quiet ? `Heavy job ${j.id} (${j.what}) went to ${j.slug}'s CI: nothing is ahead of it now.` : `Long job ${j.id} (${j.what}) went to ${j.slug}'s CI for the night.`);
+    this.d.note(j.ticket, `Long job ${j.id} (${j.what}) went to ${j.slug}'s CI for the night.`);
     return true;
   }
 
@@ -331,11 +329,10 @@ export class LongJobs {
       () => null,
     );
     const run = j.url ? ` CI run: ${j.url}` : '';
-    const name = j.quiet ? 'Heavy job' : 'Long job';
     const text =
       state === 'lost'
-        ? `${name} ${j.id} (${j.what}) was lost: ${why}.${log ? ` What it printed: ${log}.` : ''}${run} Nothing more runs; ${j.quiet ? 'run it again with citadel-heavy' : 'queue it again with citadel-heavy --long'} if it still needs to run.`
-        : `${name} ${j.id} (${j.what}) ${state === 'done' ? 'passed' : 'failed'} with exit ${code}${ran}. Output: ${log}.${run}`;
+        ? `Long job ${j.id} (${j.what}) was lost: ${why}.${log ? ` What it printed: ${log}.` : ''}${run} Nothing more runs; queue it again with citadel-heavy --long if it still needs to run.`
+        : `Long job ${j.id} (${j.what}) ${state === 'done' ? 'passed' : 'failed'} with exit ${code}${ran}. Output: ${log}.${run}`;
     this.d.wake(j.ticket, text, state === 'done');
     j.woke = true;
     await this.save(j);
@@ -364,7 +361,6 @@ export function longView(jobs: LongJob[], now = Date.now()) {
       ticket: j.ticket,
       who: j.who,
       what: j.what,
-      quiet: !!j.quiet,
       slug: j.slug,
       state: j.state,
       since: j.ended_at ?? j.started_at ?? j.dispatched_at ?? j.queued_at,

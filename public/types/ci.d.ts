@@ -113,7 +113,6 @@ export interface HostLongJob {
   ticket: number;
   who: string;
   what: string;
-  quiet: boolean;
   slug: string;
   state: HostLongState;
   since: number;

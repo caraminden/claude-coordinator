@@ -229,26 +229,15 @@ test('a job that ended but whose wake never went out (a restart in between) wake
   assert.equal(s.wakes.length, 1, 'once woken, never again');
 });
 
-// A heavy job handed over to the queue (`quiet`, #1902) starts at the next pass, day or night.
-function quiet(s: ReturnType<typeof setup>, o: Record<string, unknown> = {}) {
+// Changes the first job's file.
+function edit(s: ReturnType<typeof setup>, o: Record<string, unknown>) {
   const f = join(s.dir, 'long', 'j1-1700000000-abc.json');
-  writeFileSync(f, JSON.stringify({ ...JSON.parse(readFileSync(f, 'utf8')), quiet: true, ...o }));
+  writeFileSync(f, JSON.stringify({ ...JSON.parse(readFileSync(f, 'utf8')), ...o }));
 }
-
-test('a handed-over job starts in the day at the next pass, on the side runner with the normal limit', async () => {
-  const s = setup([1], { now: NOON, workflow: 'on:\n  workflow_dispatch:\n    inputs:\n      minutes:\n      long:\n' });
-  quiet(s);
-  await s.pump.pump();
-  assert.equal(s.dispatches().length, 1);
-  assert.doesNotMatch(s.dispatches()[0].join(' '), /inputs\[(long|minutes)\]/);
-  assert.match(s.notes.join('\n'), /Heavy job .* went to own\/repo1's CI/);
-  assert.equal(longView(readLongJobs(s.dir), NOON)[0].quiet, true);
-});
 
 // #2059: nobody reads a dismissed minion's job. One not started yet is dropped; a run already on CI is left alone.
 test('a queued job whose minion closed is dropped, not started, and the minion is not woken', async () => {
   const s = setup([1, 2, 3], { now: NIGHT, project: (t) => t });
-  quiet(s);
   s.deps.scheme = (t) => ({ projectId: t, slug: `own/repo${t}`, closed: t !== 3 });
   await new LongJobs(s.deps).pump();
   const byTicket = new Map(readLongJobs(s.dir).map((j) => [j.ticket, j]));
@@ -269,7 +258,7 @@ test('a queued job whose minion closed is dropped, not started, and the minion i
 
 test('a run already on CI when its minion closed is left to finish', async () => {
   const s = setup([1], { now: NIGHT });
-  quiet(s, { state: 'running', run_id: 100, url: 'https://github.com/run/100', dispatched_at: NIGHT });
+  edit(s, { state: 'running', run_id: 100, url: 'https://github.com/run/100', dispatched_at: NIGHT });
   s.deps.scheme = () => ({ projectId: 1, slug: 'own/repo1', closed: true });
   s.run.status = 'in_progress';
   await new LongJobs(s.deps).pump();

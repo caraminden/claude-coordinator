@@ -180,11 +180,11 @@ test("a boot drops the retired runner rules' settings rows and a CI role's runne
   // An older release's CI role: a runners cap beside the owner's threads limit (a variable, as such a row was never typed so).
   const old = { runners: 3, threads: 6 };
   w.store.writeMachineRoles(m.id, (roles) => roles.map((r) => (r.role === 'ci' ? { ...r, on: true, caps: { ...r.caps, ...old } } : r.role === 'turns' ? { ...r, caps: { workers: 2 } } : r)));
-  for (const key of ['runner-cap', 'runner-cap-main', `ci_pool:${w.delve.id}`, `ci_park:${w.delve.id}`, `ci_auto_card:${w.peek.id}`, 'ci-health:2', 'ci_pooling']) w.store.setSetting(key, { x: 1 });
+  for (const key of ['runner-cap', 'runner-cap-main', 'ci-hold', 'ci-hold-noted', `ci_pool:${w.delve.id}`, `ci_park:${w.delve.id}`, `ci_auto_card:${w.peek.id}`, 'ci-health:2', 'ci_pooling']) w.store.setSetting(key, { x: 1 });
   const path = w.store.db.location()!;
   w.store.db.close();
   const s = new Store(path);
-  for (const key of ['runner-cap', 'runner-cap-main', `ci_pool:${w.delve.id}`, `ci_park:${w.delve.id}`, `ci_auto_card:${w.peek.id}`]) assert.equal(s.getSetting(key), null, key);
+  for (const key of ['runner-cap', 'runner-cap-main', 'ci-hold', 'ci-hold-noted', `ci_pool:${w.delve.id}`, `ci_park:${w.delve.id}`, `ci_auto_card:${w.peek.id}`]) assert.equal(s.getSetting(key), null, key);
   assert.deepEqual([s.getSetting('ci-health:2'), s.getSetting('ci_pooling')], [{ x: 1 }, { x: 1 }], 'other rows stay, one whose name only starts alike too');
   const caps = (r: Role) => s.machineRoles(m.id).find((x) => x.role === r)!.caps;
   assert.equal('runners' in caps('ci'), false);

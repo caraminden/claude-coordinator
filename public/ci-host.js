@@ -185,7 +185,7 @@ function longRow(l) {
               { hue: LONG_HUE[j.state], meta: held(j, l.now) },
               schemeTag(j.scheme, j.who),
               `${j.what} · `,
-              h('span', { class: 'muted' }, j.quiet && j.state === 'queued' ? 'starts within a minute' : (LONG[j.state] ?? (j.state === 'failed' ? `failed, exit ${j.code}` : `lost: ${j.why ?? 'no result'}`))),
+              h('span', { class: 'muted' }, LONG[j.state] ?? (j.state === 'failed' ? `failed, exit ${j.code}` : `lost: ${j.why ?? 'no result'}`)),
               j.url ? [' · ', h('a', { href: j.url, target: '_blank', rel: 'noopener' }, 'CI run')] : '',
             ),
           ),

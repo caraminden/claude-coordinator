@@ -40,8 +40,7 @@ on:
 # One suite at a time on the desktop, however many runners there are: two at once (2026-11-11, load 30-35 on its 32
 # threads) failed in a different file every run. Landings come one at a time anyway. Any other run (the nightly, or one
 # started by hand) has a group of its own: a run waiting in a group cancels the one waiting before it, which would be a
-# landing's. It asks Citadel first and waits off the runner while a ship is in line or another Citadel job runs (below, #1902, #1906), and yields the CPU to
-# one that starts while it runs. A ship's own
+# landing's. It yields the CPU to one that starts while it runs. A ship's own
 # check (check/**) is one at a time in a group of its own: at most one of them beside a land's run (Cara, 2026-11-22,
 # "Gated, after C and B": one extra runner, used only when free). The early next train's run (early/**, #1568) has a group
 # per branch: it goes niced on a second ship runner while the train ahead's run goes, and once its train comes out the
@@ -280,7 +279,7 @@ jobs:
   # split from main's cached file times (tools/suite-runner.ts's CITADEL_TEST_SHARD: longest first onto the emptiest) and
   # runs its part as the desktop job runs the whole: the same run-tests.sh, skip check and reruns alone. The run is red when
   # any shard is; land.sh reads the run's one verdict as before, and the failed shards' logs per job. Left out, as
-  # desktop-only: asking Citadel to hold (a ship never asks), the clock check, the numbers (no tailnet from here: ADR
+  # desktop-only: the clock check, the numbers (no tailnet from here: ADR
   # 0042 says what that loses), and Windows' ports. The burn-in runs once, in a job of its own (#2281) beside the 19 shards,
   # so it is the 20th slot and no shard waits on it; its step keeps its name, which is all land.sh reads it by.
   # One times file and one main for every shard, so all 19 work out the same split: each restoring the cache itself, one

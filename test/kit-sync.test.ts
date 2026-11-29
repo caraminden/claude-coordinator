@@ -530,3 +530,121 @@ test("a scheme's check runs in a citadel-heavy slot, so a round with several sch
     await tidy(jobs, root);
   }
 });
+
+// #2378: Theory of Crafting's sync ship failed on a GitHub outage (2026-11-29) and had no way back but a by-hand land.sh.
+// A failed ship now gets a Try again card where its go was given, and a failed sync its scheme's main already holds (shipped
+// by hand) counts as shipped at the next look, its card settled and its branch gone.
+function failingRound(root: string) {
+  const kit = repo(root, 'kit');
+  // land.sh fails while <log>.fail exists, as a ship refused on a GitHub outage; it records each run.
+  const land1 = '#!/usr/bin/env bash\n# v1\necho "$(git rev-parse HEAD) $KIT_TEST_WHO" >>"$KIT_TEST_LOG"\n[ ! -e "$KIT_TEST_LOG.fail" ] || { echo "CI is red"; exit 1; }\n';
+  commit(kit, { [LAND.template]: land1 }, 'v1');
+  const projectsDir = join(root, 'projects');
+  const s = repo(projectsDir, '6/repo');
+  commit(s, { [LAND.path]: land1, 'tools/land.local.sh': "SMOKE_CMD='true'\n" }, 'setup');
+  git(s, ['update-index', '--chmod=+x', LAND.path]);
+  git(s, [...ID, 'commit', '-q', '-m', 'exec']);
+  const kitHead = commit(kit, { [LAND.template]: land1.replace('# v1', '# v2: a kit fix') }, 'v2');
+  const log = join(root, 'shipped.log');
+  writeFileSync(log, '');
+  writeFileSync(`${log}.fail`, '');
+  return { kit, projectsDir, scheme: s, kitHead, log };
+}
+
+async function failingSync(root: string, jobs: KitSyncDeps['jobs']) {
+  const { KitSync } = await import('../src/kit-sync.ts');
+  const f = failingRound(root);
+  const box = { saved: undefined as KitSyncState | undefined, cards: [] as { ticket: number; card: Parameters<KitSyncDeps['postCard']>[1] }[], settled: [] as [string, string][], mails: [] as [number, string][], notes: [] as [number, string][] };
+  const ks = new KitSync({
+    kitDir: f.kit,
+    projectsDir: f.projectsDir,
+    runDir: join(root, 'run'),
+    jobs,
+    load: () => box.saved && JSON.parse(JSON.stringify(box.saved)),
+    save: (s) => (box.saved = s),
+    projects: () => [
+      { id: 2, name: 'Citadel' },
+      { id: 6, name: 'Theory' },
+    ],
+    home: () => 2,
+    chat: async (p) => 100 + p,
+    env: (person) => ({ ...jobEnv(root), KIT_TEST_LOG: f.log, KIT_TEST_WHO: String(person) }),
+    canPush: async () => true,
+    postCard: (ticket, card) => (box.cards.push({ ticket, card }), `q${box.cards.length}`),
+    settle: (card, line) => box.settled.push([card.question, line]),
+    note: (t, text) => box.notes.push([t, text]),
+    mail: (t, text) => box.mails.push([t, text]),
+  });
+  const state = () => box.saved?.round?.schemes[0]?.state;
+  const polled = (what: string, ok: () => boolean) => until(what, async () => (await ks.poll(), ok()));
+  await polled('the check ends and the card is posted', () => box.cards.length > 0);
+  await ks.decide({ ticket: 102, question: 'q1' }, 'Ship it', { id: 1, name: 'Cara' });
+  await polled('the ship fails', () => state() === 'failed');
+  return { ...f, ks, box, state, polled };
+}
+
+test('a failed kit sync ship gets a Try again card where its go was given, and Try again ships it again as the clicker (#2378)', async () => {
+  const { HostJobs } = await import('../src/host-job.ts');
+  const { TRY_AGAIN } = await import('../src/kit-sync.ts');
+  const root = mkdtempSync(join(tmpdir(), 'kit-sync-retry-'));
+  const jobs = new HostJobs(() => false);
+  try {
+    const t = await failingSync(root, jobs);
+    assert.deepEqual(
+      t.box.cards.map((c) => [c.ticket, c.card.kind, c.card.kitSync]),
+      [
+        [102, 'merge', t.kitHead],
+        [102, 'merge', t.kitHead],
+      ],
+      'a Try again card in the chat the go came from',
+    );
+    const q = t.box.cards[1].card.questions[0];
+    assert.match(q.question, /Theory's kit sync ship failed/);
+    assert.deepEqual(
+      (q.options ?? []).map((o) => o.label),
+      [TRY_AGAIN, 'Not now'],
+    );
+    assert.ok(
+      t.box.mails.some(([n, text]) => n === 106 && /failed in tools\/land\.sh \(exit 1\)[\s\S]*Try again/.test(text)),
+      'the scheme hears there is a Try again',
+    );
+    await t.ks.poll();
+    assert.equal(t.box.cards.length, 2, 'polling again posts no second Try again card');
+    rmSync(`${t.log}.fail`);
+    await t.ks.decide({ ticket: 102, question: 'q2' }, TRY_AGAIN, { id: 9, name: 'josh' });
+    await t.polled('the sync ships on its second try', () => t.state() === 'shipped');
+    const runs = readFileSync(t.log, 'utf8').trim().split('\n');
+    assert.deepEqual(
+      runs.map((l) => l.split(' ')[1]),
+      ['1', '9'],
+      'land.sh ran twice: as the first go, then as the one who said try again',
+    );
+    await assert.rejects(t.ks.decide({ ticket: 102, question: 'q2' }, TRY_AGAIN, { id: 9, name: 'josh' }), /no longer waiting/);
+  } finally {
+    await tidy(jobs, root);
+  }
+});
+
+test("a failed kit sync its scheme's main already holds, shipped by hand, counts as shipped at the next look (#2378)", async () => {
+  const { HostJobs } = await import('../src/host-job.ts');
+  const root = mkdtempSync(join(tmpdir(), 'kit-sync-byhand-'));
+  const jobs = new HostJobs(() => false);
+  try {
+    const t = await failingSync(root, jobs);
+    await t.ks.poll();
+    assert.equal(t.state(), 'failed', 'main without the sync: still failed');
+    // The by-hand land: the sync commit, rebased (a new sha), on the scheme's main.
+    const sync = t.box.saved!.round!.schemes[0].commit!;
+    git(t.scheme, ['checkout', '--', LAND.path]); // the fixture's +x is in the index only
+    commit(t.scheme, { 'other.txt': 'main moved on\n' }, 'other');
+    git(t.scheme, [...ID, 'cherry-pick', sync]);
+    assert.notEqual(git(t.scheme, ['rev-parse', 'HEAD']).trim(), sync);
+    await t.ks.poll();
+    assert.equal(t.state(), 'shipped');
+    assert.deepEqual(t.box.settled, [['q2', "Shipped: Theory's main already has this kit sync"]]);
+    assert.equal(git(t.scheme, ['branch', '--list', 'kit-sync/*']).trim(), '', 'its sync branch is gone');
+    assert.equal(readFileSync(t.log, 'utf8').trim().split('\n').length, 1, 'no second ship ran');
+  } finally {
+    await tidy(jobs, root);
+  }
+});

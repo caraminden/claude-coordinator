@@ -339,6 +339,7 @@ const short = (sha: string) => sha.slice(0, 7);
 const CHECK_TIMEOUT = 900;
 export const SHIP = 'Ship it';
 export const NOT_NOW = 'Not now';
+export const TRY_AGAIN = 'Try again';
 
 /**
  * The pre-card check: syntax, the guard's self-test when it changed, then the scheme's quick check (its SMOKE_CMD, else
@@ -536,6 +537,14 @@ export class KitSync {
     const round = s.round!;
     let changed = false;
     for (const x of round.schemes) {
+      // Shipped by hand after a failed ship (#2378): its main has the sync's trailer, so its Try again goes.
+      if (x.state === 'failed' && x.commit && (await this.onMain(round, x))) {
+        x.state = 'shipped';
+        changed = true;
+        if (x.card) this.d.settle(x.card, `Shipped: ${x.name}'s main already has this kit sync`);
+        await this.drop(x);
+        continue;
+      }
       if (x.state !== 'checking' && x.state !== 'shipping') continue;
       const what = x.state === 'checking' ? 'check' : 'ship';
       const job = await this.d.jobs.look(this.jobDir(x.project, what), 6000);
@@ -561,7 +570,11 @@ export class KitSync {
       if (homeChat) this.d.note(homeChat, line);
       if (x.card) this.d.note(x.card.ticket, line);
       const chat = await this.d.chat(x.project);
-      if (x.state === 'failed' && chat) this.d.mail(chat, `Kit sync (kit ${short(round.kit)}): ${x.by?.name}'s go to ship the sync of ${list(x.files)} here failed in tools/land.sh (exit ${job.code}). The branch is ${branchOf(round)} in ${this.worktree(x.project)}. Its last lines:\n\`\`\`\n${tail}\n\`\`\``);
+      // A Try again where the go was given (#2378): the scheme's own card's chat, else Citadel's.
+      const at = x.card?.ticket ?? homeChat;
+      if (x.state === 'failed' && at !== null) x.card = { ticket: at, question: this.d.postCard(at, { questions: [retryQuestion(x, job.code)], kind: 'merge', kitSync: round.kit }) };
+      const again = x.state === 'failed' && at !== null ? ' A Try again card is up for it in the chat the go came from; a fix pushed to the branch ships with it.' : '';
+      if (x.state === 'failed' && chat) this.d.mail(chat, `Kit sync (kit ${short(round.kit)}): ${x.by?.name}'s go to ship the sync of ${list(x.files)} here failed in tools/land.sh (exit ${job.code}). The branch is ${branchOf(round)} in ${this.worktree(x.project)}.${again} Its last lines:\n\`\`\`\n${tail}\n\`\`\``);
       if (x.state === 'shipped') await this.drop(x);
     }
     if (round.schemes.every((x) => x.state !== 'checking') && !round.card && round.schemes.some((x) => x.state === 'green')) {
@@ -587,6 +600,12 @@ export class KitSync {
       }
     }
     if (changed) this.d.save(s);
+  }
+
+  /** Whether the scheme's main has a commit with this round's trailer: its sync shipped by hand. Only commits since the round. */
+  private async onMain(round: Round, x: SchemeSync): Promise<boolean> {
+    const since = `--since=${Math.floor(round.at / 1000) - 86400}`;
+    return !!(await tryGit(x.repo, ['log', '-1', '--format=%H', since, '-E', `--grep=^${TRAILER}: ${round.kit}$`, 'HEAD']))?.trim();
   }
 
   /** Start one scheme's ship as the person who said go, or hand it to its own card when their login can't push there. */
@@ -627,16 +646,20 @@ export class KitSync {
       const s = this.d.load();
       const round = s?.round;
       const isHome = round?.card?.ticket === card.ticket && round.card.question === card.question;
-      const mine = isHome ? round!.schemes.filter((x) => x.state === 'green') : (round?.schemes.filter((x) => x.card?.question === card.question && x.state === 'elsewhere') ?? []);
+      const mine = isHome ? round!.schemes.filter((x) => x.state === 'green') : (round?.schemes.filter((x) => x.card?.question === card.question && (x.state === 'elsewhere' || x.state === 'failed')) ?? []);
       if (!round || !mine.length) throw new Error('This kit sync is no longer waiting: a newer kit change replaced it, or it already shipped');
       for (const x of mine) {
-        if (choice === SHIP) Object.assign(x, { state: 'queued', by });
+        if (choice === SHIP || choice === TRY_AGAIN) Object.assign(x, { state: 'queued', by });
         else {
           x.state = 'dropped';
           await this.drop(x);
         }
       }
       this.d.save(s!);
+      if (choice === TRY_AGAIN) {
+        await this.advance(s!);
+        return `Trying the kit sync in ${list(mine.map((x) => x.name))} again, as ${by.name}`;
+      }
       if (choice === SHIP) await this.advance(s!);
       return choice === SHIP ? `Shipping the kit sync in ${list(mine.map((x) => x.name))}, one after another, as ${by.name}` : `Dropped the kit sync in ${list(mine.map((x) => x.name))}`;
     });
@@ -669,6 +692,18 @@ export function cardQuestion(round: Round) {
     options: [
       { label: SHIP, description: "Ships each ready scheme through its own land script, one after another; one you can't push to gets a card of its own", recommended: true },
       { label: NOT_NOW, description: 'Drops the sync branches; the next kit change makes new ones' },
+    ],
+  };
+}
+
+/** A failed ship's card (#2378): the same sync through land.sh again, pushed as whoever answers. */
+export function retryQuestion(x: SchemeSync, code: number) {
+  return {
+    header: 'Kit sync',
+    question: `${x.name}'s kit sync ship failed: its land script stopped with exit ${code}${code === 75 ? ' (CI gave no verdict)' : ''}, and its Taskmaster has the output. A GitHub outage or a runner problem can pass on a second try. Try again, pushed as you?`,
+    options: [
+      { label: TRY_AGAIN, description: "Ships the same sync through this scheme's land script again", recommended: true },
+      { label: NOT_NOW, description: 'Drops the sync branch; the next kit change makes a new one' },
     ],
   };
 }

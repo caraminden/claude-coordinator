@@ -58,7 +58,7 @@ import { gitOut } from '../git.ts';
 import { thrown } from '../thrown.ts';
 import type { ContentBlock } from '../claude-events.ts';
 import { MachineJobs } from '../machine-jobs.ts';
-import { NOT_NOW as KIT_NOT_NOW, SHIP as KIT_SHIP } from '../kit-sync.ts';
+import { NOT_NOW as KIT_NOT_NOW, SHIP as KIT_SHIP, TRY_AGAIN as KIT_TRY_AGAIN } from '../kit-sync.ts';
 import { stopMinionShip } from '../ship-stop.ts';
 import { approveRoster, FORM_GO } from '../cabal-start.ts';
 import { cabalLead, putOnCabal } from './cabals.ts';
@@ -1156,7 +1156,7 @@ export const ticketRoutes: Route[] = [
       // turn. The answer is held mail for the Taskmaster, as a machine job's is.
       if (data.kitSync) {
         const choice = answers[0]?.selected[0];
-        if (choice !== KIT_SHIP && choice !== KIT_NOT_NOW) throw new HttpError(400, "Pick one of the card's options");
+        if (choice !== KIT_SHIP && choice !== KIT_TRY_AGAIN && choice !== KIT_NOT_NOW) throw new HttpError(400, "Pick one of the card's options");
         let line: string;
         try {
           line = await app.kitSync.decide({ ticket: id, question: data.id }, choice, { id: session.uid ?? -1, name: session.name });

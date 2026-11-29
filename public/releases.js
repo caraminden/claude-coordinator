@@ -744,10 +744,6 @@ function settleDeploys(s) {
   }
 }
 
-/** A target's deploy as last drawn: events replace the objects, so actions look it up again rather than keep one. */
-/** @param {number} projectId @param {string} id */
-const deployOf = (projectId, id) => schemes.get(projectId)?.targets.find((t) => t.target.id === id)?.deploy;
-
 /**
  * A deployable target's Deploy, under its next release (Cara, 2026-11-12: "Yes, on any target that can deploy"): shown
  * while a release waits to deploy, with whether auto-deploy takes it by itself and when. The switch itself is the

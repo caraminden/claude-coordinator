@@ -491,7 +491,7 @@ export const appRoutes: Route[] = [
       }
     },
   },
-  // A target's auto-deploy on or off (#629: "A scheme can turn it off"), from its card, by any member of its scheme.
+  // A target's auto-deploy on or off (#629: "A scheme can turn it off"), from the scheme's Minion rules (#2377), by any member of its scheme.
   {
     method: 'PUT',
     path: '/api/releases/auto-deploy',

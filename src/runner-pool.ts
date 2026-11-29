@@ -58,7 +58,8 @@ export const POOL = {
   /** Threads a job counts as: a plain CI job, and a heavy kind by its `citadel-heavy-<kind>` label (an unknown kind as a build). */
   sizes: { ci: COST.ci, heavy: HEAVY_SIZES as Readonly<Record<string, number>>, heavyUnknown: HEAVY_SIZES.apk },
   /**
-   * A job kind's (repo and job name) learned size (#2333): this percentile of what its last `runs` runs used, each run's
+   * A job kind's (repo and job name) learned size (#2333): this percentile of what its last `runs` runs used (from a step
+   * down by half, only the runs since: countedRuns, #2406), each run's
    * own figure the same percentile of its runner's samples (learnedSize). The books keep each kind's last `runs` past keepMs.
    */
   measure: { runs: 10, pct: 0.9 },
@@ -114,20 +115,22 @@ export function percentile(xs: readonly number[], p: number): number | null {
 }
 
 /**
+ * The runs (newest first) a kind's size counts: older ones stop at the first over twice what every newer run measured,
+ * once at least two newer runs show it (#2406, ToC's check): the kind takes fewer workers now, and a size from a quiet
+ * PC's whole room would wait ~9 more runs to fall. One low run alone (a cancelled or fast-failed one) is not enough.
+ */
+export function countedRuns(runs: readonly number[]): readonly number[] {
+  for (let i = 2, newer = Math.max(runs[0], runs[1]); i < runs.length; newer = Math.max(newer, runs[i++])) if (runs[i] > 2 * newer) return runs.slice(0, i);
+  return runs;
+}
+
+/**
  * A job kind's size from its runs' figures (threads): the spec's number until one is measured. A Windows job never counts
  * under it (Windows misses short-lived processes, so a build reads low); none counts over the most CI may use on a machine
  * lending its scheme (`most`), since a size no machine fits would wait for ever and never be measured again.
  */
 export function learnedSize(spec: number, runs: readonly number[], os: Os | null, most = Infinity): number {
-  // Runs come newest first. Older runs stop counting at the first one over twice what every newer run measured: the kind
-  // takes fewer workers now, and a size from a quiet PC's whole room would wait ~9 more runs to fall (#2406, ToC's check).
-  let cut = runs.length;
-  for (let i = 1, newer = runs[0]; i < runs.length; newer = Math.max(newer, runs[i++]))
-    if (runs[i] > 2 * newer) {
-      cut = i;
-      break;
-    }
-  const p = percentile(runs.slice(0, cut), POOL.measure.pct);
+  const p = percentile(countedRuns(runs), POOL.measure.pct);
   if (p === null) return spec;
   // A tenth over a whole thread is noise, not one more thread.
   const size = Math.max(os === 'windows' ? spec : 1, Math.ceil(p - 0.1));
@@ -718,7 +721,7 @@ export class RunnerPool {
 
   /** What a job kind's runs measured. */
   private measuredOf(repo: string, name: string): Measured {
-    const runs = this.runs.get(kindOf(repo, name)) ?? [];
+    const runs = countedRuns(this.runs.get(kindOf(repo, name)) ?? []);
     const p = percentile(runs, POOL.measure.pct);
     return p === null ? null : { threads: Math.round(p * 10) / 10, runs: runs.length };
   }

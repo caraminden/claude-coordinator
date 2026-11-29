@@ -16,6 +16,7 @@ import { minionJobRoutes } from './minion-jobs.ts';
 import { heavyBuildRoutes } from './heavy-builds.ts';
 import { ciStoreRoutes } from './ci-store.ts';
 import { ciPoolRoutes } from './ci-pool.ts';
+import { attentionRoutes } from './attention.ts';
 import { ownerBusyRoutes } from './owner-busy.ts';
 import { desktopRoutes } from './desktop.ts';
 import { pushRoutes } from './push.ts';
@@ -49,6 +50,7 @@ export const apiRoutes = [
   ...heavyBuildRoutes,
   ...ciStoreRoutes,
   ...ciPoolRoutes,
+  ...attentionRoutes,
   ...ownerBusyRoutes,
   ...desktopRoutes,
   ...pushRoutes,

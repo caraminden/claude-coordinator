@@ -1,0 +1,216 @@
+// What needs a person, what's stuck and what's moving, per scheme (#2352, from #2344's picked take B, "A strip on top of
+// every page", and "One dot per scheme: Yes", Cara 2026-11-28). One list of items built from facts the readout pages
+// already have: the release waits (#2339), the Ship It cards that hold a change, CI's open problems, the runner pool's
+// pauses and queue, the Status verdicts and the machines' role states (#2341's demand). Each scheme's one dot and word
+// come from it, so no two pages disagree. Pure: src/routes/attention.ts gathers the facts. Notes and free text never
+// make an item (#2335, "Facts beat notes").
+import type { Problem } from './ci-problems.ts';
+import type { Role } from './machine-roles.ts';
+import type { Next, Target } from './releases.ts';
+import type { Verdict as StatusVerdict } from './status-page.ts';
+import { asleepWait, blocked, ciPage, itself, type WaitsOn } from './waits-on.ts';
+
+/**
+ * you: a person is named and nothing moves until they act. stuck: it won't move by itself and nobody is on it, or a
+ * pause holds it. moving: it frees by itself. quiet: a failure that blocks nothing; it never counts toward a dot.
+ */
+export type Group = 'you' | 'stuck' | 'moving' | 'quiet';
+export type Page = 'releases' | 'ci' | 'status' | 'machines';
+export type Action = { label: string; href: string } | { label: string; post: string; body: Record<string, unknown> };
+
+export interface Item {
+  /** Stable across reads: a fixed item turns green at once while its request runs, then is gone. */
+  id: string;
+  scheme: number;
+  group: Group;
+  /** What it is, in a line: "Server: its CI failed on main". */
+  what: string;
+  waitsOn: WaitsOn;
+  /** The pages whose strip shows it. */
+  pages: Page[];
+  action?: Action;
+  /** What else the action does: "also lets Theory of Crafting back on". */
+  alt?: string;
+  /** When a moving one should be done, ms. */
+  eta?: number | null;
+  /** A go to ship (a Ship It card), so the verdict can say "needs your go". */
+  go?: true;
+}
+
+/** A scheme's one dot: its tone, and the word every list row and pill shows beside it. */
+export interface Verdict {
+  tone: 'you' | 'stuck' | 'moving' | 'clear';
+  word: string;
+}
+
+export interface Facts {
+  schemes: { id: number; name: string }[];
+  /** Each release target's next release (src/releases.ts view), only the fields read here. */
+  releases: { target: Pick<Target, 'id' | 'projectId' | 'name'>; next: Pick<Next, 'since' | 'text' | 'eta' | 'waitsOn'> | null }[];
+  /** Open Ship It cards (a question asked with kind ship), each holding its minion's change from the next release. */
+  shipCards: { scheme: number; minion: number | null; title: string; href: string; since: number; to: string | null }[];
+  /** CI's open problems per scheme (src/ci-health.ts snapshot), and its standing runners asleep on purpose (#2340). */
+  ci: { scheme: number; problems: Problem[]; asleep: { name: string; since: number }[] }[];
+  /** Status verdicts with the scheme they belong to: each app's, and the server's on the scheme that ships it. */
+  status: { scheme: number; name: string; verdict: StatusVerdict; fixing: boolean }[];
+  /** Machines that hold CI: the pool's pause (P4) or Pause all with CI among the roles it switched off. */
+  pauses: { machine: number; name: string; by: string | null; words: string; kind: 'ci' | 'all'; schemes: number[]; manages: boolean }[];
+  /** The runner pool's jobs that wait with no machine to start on (a pool scheme's only: a pause doesn't hold standing runners). */
+  waiting: { scheme: number; since: number; ship: boolean }[];
+  /** Each machine's roles that are on but can't do their work, per scheme they serve: `blocks` from demand(), `failed` a set up that failed. */
+  machines: { machine: number; name: string; role: Role; roleName: string; schemes: number[]; blocks: boolean; failed: boolean }[];
+  now: number;
+}
+
+const GROUP_OF: Record<WaitsOn['on'], Group> = { person: 'you', machine: 'stuck', blocked: 'stuck', rest: 'quiet', minion: 'moving', self: 'moving', runner: 'moving' };
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const listOf = (names: string[]) => (names.length < 3 ? names.join(' and ') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);
+const actionOf = (w: WaitsOn): Action | undefined => (w.card ? { label: 'Open the card', href: w.card } : w.page);
+
+/** Every item of the schemes in `facts`, the ones that need a person first, then stuck, moving and quiet, oldest first in each. */
+export function attentionItems(f: Facts): Item[] {
+  const name = (id: number) => f.schemes.find((s) => s.id === id)?.name ?? `Scheme ${id}`;
+  const shown = new Set(f.schemes.map((s) => s.id));
+  const items: Item[] = [];
+
+  // A pause that holds waiting CI jobs: one stuck item per scheme it holds, its Resume naming the others it lets back on.
+  const held = new Map<number, Item>();
+  for (const p of f.pauses) {
+    const holds = p.schemes.filter((s) => f.waiting.some((j) => j.scheme === s));
+    for (const s of holds.filter((s) => shown.has(s))) {
+      const jobs = f.waiting.filter((j) => j.scheme === s);
+      const since = Math.min(...jobs.map((j) => j.since));
+      const others = holds.filter((o) => o !== s).map(name);
+      const resume = p.kind === 'ci' ? { post: `api/machines/${p.machine}/ci-pause`, body: { for: null } } : { post: `api/machines/${p.machine}/pause`, body: { pause: false } };
+      const item: Item = {
+        id: `pause:${p.machine}:${s}`,
+        scheme: s,
+        group: 'stuck',
+        what: `${plural(jobs.length, 'CI job')} wait${jobs.length === 1 ? 's' : ''}: ${p.name} is paused ${p.words}`,
+        waitsOn: {
+          on: 'machine',
+          who: p.name,
+          since,
+          chip: `Waits on ${p.name}`,
+          why: `${p.name} is paused ${p.words}${p.by ? ` by ${p.by}` : ''}, and ${jobs.length === 1 ? 'its CI job has' : 'its CI jobs have'} nowhere else to start`,
+          next: p.manages ? `Resume ${p.name}` : `${p.by ?? 'Its owner'} resumes ${p.name}`,
+          page: { label: 'Machines', href: `#/p/${s}/machines` },
+          blocks: jobs.some((j) => j.ship) ? 'the next release' : plural(jobs.length, 'CI job'),
+        },
+        pages: ['ci', 'machines', ...(jobs.some((j) => j.ship) ? (['releases'] as const) : [])],
+        ...(p.manages && { action: { label: 'Resume', ...resume } }),
+        ...(others.length && { alt: `also lets ${listOf(others)} back on` }),
+      };
+      held.set(s, item);
+      items.push(item);
+    }
+  }
+
+  for (const { target: t, next } of f.releases) {
+    if (!next || !shown.has(t.projectId)) continue;
+    const w = next.waitsOn ?? itself(next.text, next.since, 'On its way', 'it goes live by itself');
+    // A release whose CI waits for a runner a pause holds is that pause's item: Resume is what moves it.
+    const pause = w.on === 'runner' ? held.get(t.projectId) : undefined;
+    if (pause) {
+      if (!pause.pages.includes('releases')) pause.pages.push('releases');
+      pause.waitsOn = { ...pause.waitsOn, blocks: 'the next release' };
+      continue;
+    }
+    items.push({ id: `release:${t.projectId}:${t.id}`, scheme: t.projectId, group: GROUP_OF[w.on], what: `${t.name}: ${next.text}`, waitsOn: w, pages: ['releases'], ...(actionOf(w) && { action: actionOf(w) }), ...(next.eta != null && { eta: next.eta }) });
+  }
+
+  // A Ship It card holds its change out of the next release until a member gives the go (#2339 took it off the release rows).
+  for (const c of f.shipCards) {
+    if (!shown.has(c.scheme)) continue;
+    const who = c.minion != null ? `#${c.minion}` : 'Its Taskmaster';
+    items.push({
+      id: `card:${c.href}`,
+      scheme: c.scheme,
+      group: 'you',
+      go: true,
+      what: `${who} ${c.title}: ready to ship`,
+      waitsOn: { on: 'person', who: c.to, since: c.since, chip: c.to ? `Waits on ${c.to}'s go` : 'Needs your go', why: `${who}'s Ship It card waits for ${c.to ? `${c.to}'s` : "a member's"} go, and its change stays out of the next release until then`, next: 'Open the Ship It card', card: c.href },
+      pages: ['releases'],
+      action: { label: 'Open the Ship It card', href: c.href },
+    });
+  }
+
+  for (const { scheme, problems, asleep } of f.ci) {
+    if (!shown.has(scheme)) continue;
+    for (const x of problems) {
+      const what = x.plain?.what ?? x.title.replace(/^CI: /, '');
+      const since = x.since ?? f.now;
+      const page = x.link ? { label: x.link.label, href: x.link.href } : ciPage(scheme);
+      // A red or a slow land holds up deploys too: the Releases strip shows it.
+      const pages: Page[] = x.key.startsWith('red:') || x.key === 'land:slow' ? ['ci', 'releases'] : ['ci'];
+      const fixer = x.fixMinion && !x.fixMinion.closed ? `#${x.fixMinion.number}` : null;
+      // Quiet while its Taskmaster, woken at once, gets someone on it; it rings at `held` (or noFix.ringsAt) if still open (#1662).
+      const ringsAt = x.quiet ? (x.held ?? (x.noFix && !x.noFix.late ? x.noFix.ringsAt : null)) : null;
+      let item: Omit<Item, 'id' | 'scheme' | 'what' | 'pages'>;
+      if (fixer) item = { group: 'moving', waitsOn: { on: 'minion', who: fixer, since, chip: `${fixer} is fixing it`, why: x.why ?? what, next: `Nothing to do: ${fixer} fixes it`, page } };
+      else if (ringsAt != null) item = { group: 'moving', eta: ringsAt, waitsOn: { on: 'minion', who: 'Taskmaster', since, chip: 'The Taskmaster is on it', why: x.why ?? what, next: 'Nothing to do yet: it asks for a person if nobody is on it soon', page } };
+      else if (x.quiet) item = { group: 'quiet', waitsOn: { on: 'rest', who: null, since, chip: 'Blocks nothing', why: x.why ?? what, next: x.plain?.next ?? 'Nothing to do', page } };
+      else item = { group: 'stuck', waitsOn: blocked(x.why ?? what, since, 'Nobody on it', x.plain?.next ?? x.fix ?? 'Start a fix minion', page, pages.includes('releases') ? 'the next release' : 'CI') };
+      items.push({ id: `ci:${scheme}:${x.key}`, scheme, what, pages, ...item, ...(item.waitsOn.page && { action: item.waitsOn.page }) });
+    }
+    for (const r of asleep) items.push({ id: `asleep:${scheme}:${r.name}`, scheme, group: 'quiet', what: `${r.name} is asleep`, waitsOn: asleepWait(r.since), pages: ['ci'] });
+  }
+
+  // A Status verdict rings as stuck until someone presses Investigate (a minion on it: moving); a warning blocks nothing.
+  for (const s of f.status) {
+    if (!shown.has(s.scheme) || s.verdict.tone === 'ok') continue;
+    const why = s.verdict.reasons.join('; ') || 'a tile rings';
+    const page = { label: 'Status page', href: `#/p/${s.scheme}/status` };
+    const group: Group = s.verdict.tone === 'warn' ? 'quiet' : s.fixing ? 'moving' : 'stuck';
+    const waitsOn: WaitsOn =
+      group === 'stuck'
+        ? blocked(why, f.now, 'Nobody on it', 'Press Investigate on its tile', page, s.name)
+        : group === 'moving'
+          ? { on: 'minion', who: null, since: f.now, chip: 'A minion is on it', why, next: 'Nothing to do: a minion is looking', page }
+          : { on: 'rest', who: null, since: f.now, chip: 'Worth a look', why, next: 'Nothing to do now', page };
+    items.push({ id: `status:${s.scheme}:${s.name}`, scheme: s.scheme, group, what: `${s.name}: ${s.verdict.reasons[0] ?? 'needs a look'}`, waitsOn, pages: ['status'], action: page });
+  }
+
+  // A role that can't do the work waiting for it is stuck; one whose set up failed with nothing asked of it is quiet (#2341).
+  for (const m of f.machines) {
+    if (!m.blocks && !m.failed) continue;
+    for (const s of m.schemes.filter((x) => shown.has(x))) {
+      const page = { label: 'Machines', href: `#/p/${s}/machines` };
+      const why = m.failed ? `${m.roleName} set up failed on ${m.name}` : `${m.name} can't do ${m.roleName} yet`;
+      items.push({
+        id: `machine:${m.machine}:${m.role}:${s}`,
+        scheme: s,
+        group: m.blocks ? 'stuck' : 'quiet',
+        what: m.blocks ? `${m.roleName} jobs wait: ${why}` : why,
+        waitsOn: m.blocks
+          ? { ...blocked(why, f.now, `Waits on ${m.name}`, `Set up ${m.roleName} on ${m.name}`, page, `${m.roleName} jobs`), on: 'machine', who: m.name }
+          : { on: 'rest', who: null, since: f.now, chip: 'Blocks nothing', why: `${why}, and no ${m.roleName} job waits for it`, next: 'Nothing to do until a job needs it', page },
+        pages: ['machines'],
+        action: page,
+      });
+    }
+  }
+
+  const order: Group[] = ['you', 'stuck', 'moving', 'quiet'];
+  return items.sort((a, b) => order.indexOf(a.group) - order.indexOf(b.group) || a.waitsOn.since - b.waitsOn.since);
+}
+
+/** One scheme's dot from its items (or the items of a page, or of every scheme): quiet ones never count. */
+export function verdictOf(items: Item[]): Verdict {
+  const you = items.filter((i) => i.group === 'you');
+  const stuck = items.filter((i) => i.group === 'stuck').length;
+  const moving = items.filter((i) => i.group === 'moving').length;
+  const youWord = !you.length ? '' : you.every((i) => i.go) ? (you.length === 1 ? 'needs your go' : `${you.length} need your go`) : you.length === 1 ? 'needs you' : `${you.length} need you`;
+  const words = [youWord, stuck ? `${stuck} stuck` : ''].filter(Boolean);
+  // Red for stuck, since nobody is on it; amber keeps its meaning, a person must answer.
+  if (stuck) return { tone: 'stuck', word: words.join(' · ') };
+  if (you.length) return { tone: 'you', word: youWord };
+  if (moving) return { tone: 'moving', word: `${moving} moving` };
+  return { tone: 'clear', word: 'all clear' };
+}
+
+/** GET /api/attention's answer: the items, and each scheme's verdict by id. */
+export function attention(f: Facts): { items: Item[]; verdicts: Record<number, Verdict> } {
+  const items = attentionItems(f);
+  return { items, verdicts: Object.fromEntries(f.schemes.map((s) => [s.id, verdictOf(items.filter((i) => i.scheme === s.id))])) };
+}

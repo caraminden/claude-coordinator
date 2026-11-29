@@ -1,0 +1,166 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { attention, attentionItems, verdictOf, type Facts } from '../src/attention.ts';
+import { ciHold, itself } from '../src/waits-on.ts';
+
+const NOW = Date.parse('2026-11-28T20:00:00Z');
+const PEEK = 5,
+  CITADEL = 2,
+  TOC = 7;
+
+/** A day with nothing on it, in three schemes. */
+const empty = (): Facts => ({
+  schemes: [
+    { id: CITADEL, name: 'Citadel' },
+    { id: PEEK, name: 'Peek Auras' },
+    { id: TOC, name: 'Theory of Crafting' },
+  ],
+  releases: [],
+  shipCards: [],
+  ci: [],
+  status: [],
+  pauses: [],
+  waiting: [],
+  machines: [],
+  now: NOW,
+});
+
+test("a Ship It go holding a release is the scheme's you item, and its verdict says it needs your go", () => {
+  const f = { ...empty(), shipCards: [{ scheme: PEEK, minion: 928, title: 'Aura picker', href: '#/p/5/t/928?e=41', since: NOW - 3_600_000, to: null }] };
+  const { items, verdicts } = attention(f);
+  assert.equal(items.length, 1);
+  assert.equal(items[0].group, 'you');
+  assert.equal(items[0].waitsOn.on, 'person');
+  assert.deepEqual(items[0].action, { label: 'Open the Ship It card', href: '#/p/5/t/928?e=41' });
+  assert.deepEqual(items[0].pages, ['releases']);
+  assert.deepEqual(verdicts[PEEK], { tone: 'you', word: 'needs your go' });
+  assert.deepEqual(verdicts[CITADEL], { tone: 'clear', word: 'all clear' });
+});
+
+test("a release's desktop CI queued behind a paused PC is stuck, with Resume that also lets the other scheme back on", () => {
+  const since = NOW - 20 * 60_000;
+  const f: Facts = {
+    ...empty(),
+    releases: [{ target: { id: 'citadel-desktop', projectId: CITADEL, name: 'Windows app' }, next: { since, text: 'its CI waits for a runner', eta: null, waitsOn: ciHold('its CI waits for a runner', 'queued', since, CITADEL) } }],
+    pauses: [{ machine: 3, name: 'cara-desktop', by: 'Cara', words: 'for an hour', kind: 'ci', schemes: [CITADEL, TOC], manages: true }],
+    waiting: [
+      { scheme: CITADEL, since, ship: false },
+      { scheme: TOC, since: since + 60_000, ship: false },
+    ],
+  };
+  const items = attentionItems(f);
+  const mine = items.filter((i) => i.scheme === CITADEL);
+  // One item: the release's runner wait is the pause's, not a second "moving" row.
+  assert.equal(mine.length, 1);
+  const [it] = mine;
+  assert.equal(it.group, 'stuck');
+  assert.equal(it.waitsOn.on, 'machine');
+  assert.equal(it.waitsOn.who, 'cara-desktop');
+  assert.equal(it.waitsOn.blocks, 'the next release');
+  assert.ok(it.pages.includes('releases') && it.pages.includes('ci') && it.pages.includes('machines'));
+  assert.deepEqual(it.action, { label: 'Resume', post: 'api/machines/3/ci-pause', body: { for: null } });
+  assert.equal(it.alt, 'also lets Theory of Crafting back on');
+  // Theory of Crafting gets its own item for the same pause, naming Citadel.
+  assert.equal(items.find((i) => i.scheme === TOC)?.alt, 'also lets Citadel back on');
+  assert.deepEqual(attention(f).verdicts[CITADEL], { tone: 'stuck', word: '1 stuck' });
+});
+
+test("a pause the viewer doesn't manage offers no Resume, and one with nothing waiting makes no item", () => {
+  const pause = { machine: 3, name: 'cara-desktop', by: 'Cara', words: 'until tomorrow', kind: 'ci' as const, schemes: [CITADEL], manages: false };
+  const held = attentionItems({ ...empty(), pauses: [pause], waiting: [{ scheme: CITADEL, since: NOW, ship: true }] });
+  assert.equal(held[0].action, undefined);
+  assert.equal(held[0].waitsOn.next, 'Cara resumes cara-desktop');
+  assert.ok(held[0].pages.includes('releases'), "a ship's job waiting holds the next release");
+  assert.deepEqual(attentionItems({ ...empty(), pauses: [pause] }), []);
+});
+
+test('after-ship checks are moving, with their eta, and the verdict counts them', () => {
+  const eta = NOW + 10 * 60_000;
+  const f: Facts = { ...empty(), releases: [{ target: { id: 'citadel-server', projectId: CITADEL, name: 'Server' }, next: { since: NOW - 60_000, text: 'after-ship checks', eta, waitsOn: undefined } }] };
+  const { items, verdicts } = attention(f);
+  assert.equal(items[0].group, 'moving');
+  assert.equal(items[0].eta, eta);
+  assert.equal(items[0].waitsOn.on, 'self');
+  assert.deepEqual(verdicts[CITADEL], { tone: 'moving', word: '1 moving' });
+});
+
+test("GPU set up failed with no GPU job queued is quiet and leaves the dot all clear; with one queued it's stuck", () => {
+  const gpu = { machine: 4, name: 'dragonbox', role: 'gpu' as const, roleName: 'GPU jobs', schemes: [TOC], blocks: false, failed: true };
+  const quiet = attention({ ...empty(), machines: [gpu] });
+  assert.equal(quiet.items[0].group, 'quiet');
+  assert.deepEqual(quiet.verdicts[TOC], { tone: 'clear', word: 'all clear' });
+  const stuck = attention({ ...empty(), machines: [{ ...gpu, blocks: true }] });
+  assert.equal(stuck.items[0].group, 'stuck');
+  assert.equal(stuck.items[0].waitsOn.on, 'machine');
+  assert.deepEqual(stuck.verdicts[TOC], { tone: 'stuck', word: '1 stuck' });
+});
+
+test("CI problems: a red nobody's on is stuck and shows on Releases too, one a fixer runs is moving, an informational one quiet", () => {
+  const f: Facts = {
+    ...empty(),
+    ci: [
+      {
+        scheme: CITADEL,
+        problems: [
+          { key: 'red:tests', title: 'CI: tests red on main', since: NOW - 7_200_000 },
+          { key: 'red:lint', title: 'CI: lint red on main', since: NOW - 3_600_000, fixMinion: { number: 2400, closed: false } },
+          { key: 'fallback', title: 'CI: a fallback ran', quiet: true },
+          { key: 'red:e2e', title: 'CI: e2e red', quiet: true, noFix: { ringsAt: NOW + 600_000, late: false } },
+        ],
+        asleep: [{ name: 'cara-desktop-1', since: NOW - 60_000 }],
+      },
+    ],
+  };
+  const by = (key: string) => attentionItems(f).find((i) => i.id === `ci:${CITADEL}:${key}`)!;
+  assert.equal(by('red:tests').group, 'stuck');
+  assert.deepEqual(by('red:tests').pages, ['ci', 'releases']);
+  assert.equal(by('red:lint').group, 'moving');
+  assert.equal(by('red:lint').waitsOn.who, '#2400');
+  assert.equal(by('fallback').group, 'quiet');
+  assert.equal(by('red:e2e').group, 'moving', 'quiet while its Taskmaster gets someone on it');
+  assert.equal(by('red:e2e').eta, NOW + 600_000);
+  assert.equal(attentionItems(f).find((i) => i.id.startsWith('asleep:'))?.group, 'quiet');
+  assert.deepEqual(attention(f).verdicts[CITADEL], { tone: 'stuck', word: '1 stuck' });
+});
+
+test('Status: bad with nobody on it is stuck, bad with a minion on it moving, a warning quiet', () => {
+  const v = (tone: 'warn' | 'bad') => ({ tone, reasons: ['Memory is 94% used'], tiles: ['memory'] });
+  const items = attentionItems({
+    ...empty(),
+    status: [
+      { scheme: CITADEL, name: 'Citadel', verdict: v('bad'), fixing: false },
+      { scheme: PEEK, name: 'Peek', verdict: v('bad'), fixing: true },
+      { scheme: TOC, name: 'Crafting', verdict: v('warn'), fixing: false },
+    ],
+  });
+  assert.deepEqual(
+    items.map((i) => [i.scheme, i.group]),
+    [
+      [CITADEL, 'stuck'],
+      [PEEK, 'moving'],
+      [TOC, 'quiet'],
+    ],
+  );
+});
+
+test("the verdict: stuck is red and names a waiting go too; quiet never counts; another scheme's items stay out", () => {
+  const f: Facts = {
+    ...empty(),
+    schemes: [{ id: PEEK, name: 'Peek Auras' }],
+    shipCards: [
+      { scheme: PEEK, minion: 1, title: 'a', href: '#/p/5/t/1?e=1', since: NOW, to: null },
+      { scheme: CITADEL, minion: 2, title: 'b', href: '#/p/2/t/2?e=2', since: NOW, to: null },
+    ],
+    machines: [{ machine: 4, name: 'dragonbox', role: 'gpu', roleName: 'GPU jobs', schemes: [PEEK], blocks: true, failed: false }],
+    releases: [{ target: { id: 'aura', projectId: PEEK, name: 'Aura' }, next: { since: NOW, text: 'resting', eta: null, waitsOn: { ...itself('x', NOW, 'x', 'x'), on: 'rest' } } }],
+  };
+  const { items, verdicts } = attention(f);
+  assert.ok(items.every((i) => i.scheme === PEEK));
+  assert.deepEqual(verdicts, { [PEEK]: { tone: 'stuck', word: 'needs your go · 1 stuck' } });
+  assert.deepEqual(verdictOf(items.filter((i) => i.group === 'quiet')), { tone: 'clear', word: 'all clear' });
+  // You first, then stuck, moving and quiet.
+  assert.deepEqual(
+    items.map((i) => i.group),
+    ['you', 'stuck', 'quiet'],
+  );
+});

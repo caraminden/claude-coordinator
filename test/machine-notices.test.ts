@@ -147,13 +147,13 @@ function world() {
   store.updateMachine(m.id, { last_seen_at: AFTERNOON - 3 * HOUR });
   const pushes: { name: string; msg: PushMessage }[] = [];
   const tests: { role: string; by: string }[] = [];
-  const s = { now: AFTERNOON, here: false, idle: true };
+  const s = { now: AFTERNOON, here: false, idle: true, signedOut: false };
   const deps: NoticeDeps = {
     store,
     startedAt: 0,
     here: () => s.here,
     held: () => null,
-    signedOut: () => false,
+    signedOut: () => s.signedOut,
     diskLow: () => null,
     reconnects: () => 0,
     copy: () => null,
@@ -218,16 +218,30 @@ test('the daily check: a switched-on role set up well is tested once a day at an
   w.s.idle = true;
   await w.notices.sweep();
   assert.deepEqual(w.tests, [{ role: 'gpu', by: CHECK_BY }]);
-  // Its check failed: the owner hears, and it's tried again a day later.
+  // Its check failed: tried again an hour later (a failed run keeps the role's work off), and the owner hears only once it fails again.
   w.store.setMachineRole(w.m.id, 'gpu', { setup: { run: run({ by: CHECK_BY, done: w.s.now, ok: false, why: 'no GPU found' }) } });
+  await w.notices.sweep();
+  assert.equal(w.pushes.length, 0);
+  w.s.now += NOTICE.checkRetryMs;
+  await w.notices.sweep();
+  assert.equal(w.tests.length, 2, 'retried after an hour, not a day');
+  w.store.setMachineRole(w.m.id, 'gpu', { setup: { run: run({ by: CHECK_BY, done: w.s.now, ok: false, why: 'no GPU found' }) } });
+  w.s.now += NOTICE.graceMs.check - NOTICE.checkRetryMs;
   await w.notices.sweep();
   assert.deepEqual(
     w.pushes.map((p) => p.msg.title),
     ['amy-pc failed its daily check'],
   );
-  w.s.now += 24 * HOUR;
+  // A pass clears it, and the next check is a day later.
+  w.store.setMachineRole(w.m.id, 'gpu', { setup: { run: run({ by: CHECK_BY, done: w.s.now, ok: true }) } });
   await w.notices.sweep();
-  assert.equal(w.tests.length, 2);
+  assert.deepEqual(w.notices.lines({ name: 'Amy', uid: w.amy.id }), []);
+  w.s.now += NOTICE.checkRetryMs;
+  await w.notices.sweep();
+  assert.equal(w.tests.length, 2, 'a passed check waits a day');
+  w.s.now += NOTICE.checkEveryMs;
+  await w.notices.sweep();
+  assert.equal(w.tests.length, 3);
 });
 
 test("a role whose Set up failed, or one never set up, isn't checked", async () => {
@@ -237,4 +251,16 @@ test("a role whose Set up failed, or one never set up, isn't checked", async () 
   w.store.setMachineRole(w.m.id, 'screen', { on: true });
   await w.notices.sweep();
   assert.deepEqual(w.tests, []);
+});
+
+test('no daily check at the sign-in screen: the Windows screen test would only fail there', async () => {
+  const w = world();
+  w.s.here = true;
+  w.s.signedOut = true;
+  w.store.setMachineRole(w.m.id, 'screen', { on: true, setup: { run: run({ role: 'screen', kind: 'setup', done: AFTERNOON - 25 * HOUR }) } });
+  await w.notices.sweep();
+  assert.deepEqual(w.tests, []);
+  w.s.signedOut = false;
+  await w.notices.sweep();
+  assert.deepEqual(w.tests, [{ role: 'screen', by: CHECK_BY }]);
 });

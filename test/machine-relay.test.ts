@@ -653,3 +653,18 @@ test("gpuFound (One kind of machine H2): a workspace's run-gpu task counts as a 
   relay.setInfo(box, { v: 2, workspaces: [{ name: 'w', tasks: [{ name: 'run-gpu', run: ['gpu.ps1'] }] }] });
   assert.equal(relay.gpuFound(box), true);
 });
+
+test("F2's restart count: each connect after its first since this server started, never a copy kept off; and the stray copy its owner hasn't picked", () => {
+  const { relay, box } = world();
+  relay.connectAgent(box, stream(), { host: 'pc', command: 'fake-mcp', instance: 'aaaa' });
+  assert.equal(relay.reconnects(box.id, 0), 0, "the first connect after a server start is the server's restart, not the agent's");
+  for (let i = 0; i < 3; i++) relay.connectAgent(box, stream(), { host: 'pc', command: 'fake-mcp', instance: 'aaaa' });
+  assert.equal(relay.reconnects(box.id, 0), 3);
+  assert.equal(relay.reconnects(box.id, Date.now() + 1), 0, 'only those since the time asked');
+  // A second copy keeps trying and is kept off: no count, and the owner hears of it until they pick.
+  for (let i = 0; i < 5; i++) relay.connectAgent(box, stream(), { host: 'laptop', command: 'fake-mcp', instance: 'bbbb' });
+  assert.equal(relay.reconnects(box.id, 0), 3);
+  assert.deepEqual(relay.strayCopy(box.id), { host: 'laptop' });
+  relay.keepCopy(box, { host: 'pc', instance: 'aaaa' });
+  assert.equal(relay.strayCopy(box.id), null, 'picked: nothing left to tell');
+});

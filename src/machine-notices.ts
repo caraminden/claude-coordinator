@@ -29,15 +29,21 @@ export const NOTICE = {
   /** Its agent connecting again this many times in restartWindowMs. */
   reconnects: 5,
   reconnectWindowMs: 30 * MIN,
-  /** How long a case holds before it sends: a sign-in a minute after a restart, or a copy kept off once, says nothing. */
-  graceMs: { away: 0, signin: 15 * MIN, disk: 10 * MIN, check: 0, restarts: 0, copies: 10 * MIN } as Record<NoticeKind, number>,
+  /**
+   * How long a case holds before it sends: a sign-in a minute after a restart, or a copy kept off once, says nothing. A
+   * failed check waits out its retry (checkRetryMs, and its run), so only one that fails twice says so.
+   */
+  graceMs: { away: 0, signin: 15 * MIN, disk: 10 * MIN, check: 90 * MIN, restarts: 0, copies: 10 * MIN } as Record<NoticeKind, number>,
   /** A case back this soon after its clear is the same spell. */
   reopenMs: 30 * MIN,
   /** Pushes wait from `from` to `to` o'clock in the owner's time zone. */
   quiet: { from: 22, to: 8 },
   /** The owner's time zone before their browser has said one: Citadel's Pacific (Josh, 2026-11-12). */
   defaultTz: ZONE,
-  /** How often each role's daily check runs, and how long a check that couldn't start waits before it is tried again. */
+  /**
+   * How often each role's daily check runs, and how soon a failed one, or one that couldn't start, is tried again: a
+   * failed run keeps the role's work off (machine-roles.ts setupFailed), so a blip mustn't hold it for a day.
+   */
   checkEveryMs: 24 * HOUR,
   checkRetryMs: HOUR,
 } as const;
@@ -193,6 +199,8 @@ export interface NoticeDeps {
   /** Its agent's connects since `since`, not counting its first since this server started. */
   reconnects(machineId: number, since: number): number;
   copy(machineId: number): { host: string } | null;
+  /** When it was last here, its worker's own beats folded in (a worker alone never moves last_seen_at); left out, the row's. */
+  lastSeen?(machine: Machine): number | null;
   /** Nothing of Citadel's runs there, its owner isn't busy and no manner holds it: a moment for its daily check. */
   idle(machineId: number): boolean;
   /** Start a role's Test as its owner pressed it (RoleSetups.start), throwing when it can't start. */
@@ -222,7 +230,7 @@ export class MachineNotices {
     return {
       name: m.name,
       here: this.d.here(m.id),
-      lastSeenAt: m.last_seen_at ?? null,
+      lastSeenAt: this.d.lastSeen?.(m) ?? m.last_seen_at ?? null,
       startedAt: this.d.startedAt,
       rolesOn: on,
       held: this.d.held(m.id),
@@ -261,13 +269,15 @@ export class MachineNotices {
 
   /** Start one of the machine's daily checks that is due, at an idle moment. */
   private checkIfDue(m: Machine, owner: { id: number }, now: number) {
-    if (!this.d.idle(m.id)) return;
+    // At the sign-in screen the Windows screen's test can only fail, and its failure would keep its jobs off once they sign in.
+    if (!this.d.idle(m.id) || this.d.signedOut(m.id)) return;
     for (const r of this.d.store.machineRoles(m.id)) {
       if (!r.on || !isSetupRole(r.role)) continue;
       const run = storedRun(this.d.store, m.id, r.role);
       // Never set up, still running, or a Set up that failed: that's its owner's to press, not a check's to repeat.
       if (!run || run.done === null || !(run.ok || run.by === CHECK_BY || run.interrupted)) continue;
-      if (now - run.done < NOTICE.checkEveryMs || now - (this.refused.get(`${m.id}:${r.role}`) ?? 0) < NOTICE.checkRetryMs) continue;
+      const every = run.ok ? NOTICE.checkEveryMs : NOTICE.checkRetryMs;
+      if (now - run.done < every || now - (this.refused.get(`${m.id}:${r.role}`) ?? 0) < NOTICE.checkRetryMs) continue;
       try {
         this.d.test(m, r.role, { id: owner.id, name: CHECK_BY, admin: false });
         this.refused.delete(`${m.id}:${r.role}`);

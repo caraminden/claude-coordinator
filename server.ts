@@ -2590,6 +2590,8 @@ machines.notices = new MachineNotices({
   here: (id) => machines.isOnline(id) || !!machines.runnerHost(id, 'windows') || !!machines.runnerHost(id, 'linux') || workers.here(id),
   held: (id) => ownerBusy.held(id),
   signedOut: (id) => machines.signedOut(id),
+  // As the machine's status reads it (machines.ts statusFacts): a worker alone never moves last_seen_at.
+  lastSeen: (m) => ((seen) => (seen ? Math.max(seen, m.last_seen_at ?? 0) : (m.last_seen_at ?? null)))(workers.view(m).seen),
   diskLow: (id) => (store.machineRoles(id).some((r) => r.role === 'ci' && r.on) ? lowDisk(diskUse(diskSaid(id), undefined).free) : null),
   reconnects: (id, since) => machines.reconnects(id, since),
   copy: (id) => machines.strayCopy(id),

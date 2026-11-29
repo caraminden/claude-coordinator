@@ -647,7 +647,7 @@ test("a contraption turn gets its person's own machines, and no one else's, even
     const res = await fetch(`${base}/api/contraptions/turns`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ person, session: 's', prompt: 'count' }),
+      body: JSON.stringify({ person, session: 's', prompt: 'count', machines: true }), // app turns get machines only when they ask (#2351)
     });
     const events = await res.text();
     assert.doesNotMatch(events, /event: error/, events);

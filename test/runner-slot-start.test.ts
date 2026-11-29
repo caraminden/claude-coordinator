@@ -3,7 +3,7 @@
 // runs the launcher in the foreground, so the start's wait for its log reads the real launcher's lines.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -22,7 +22,8 @@ const STUBS: Record<string, string> = {
   *) exec /usr/bin/id "$@" ;;
 esac`,
   // install -o/-g root needs root: the rest of it is real.
-  install: `args=()
+  install: `echo "$*" >> "$INSTALL_LOG"
+args=()
 while (($#)); do case $1 in -o | -g) shift 2 ;; *) args+=("$1"); shift ;; esac; done
 exec /usr/bin/install "\${args[@]}"`,
   runuser: `while [[ $1 != -- ]]; do shift; done
@@ -72,13 +73,14 @@ async function start(uid: number) {
     mkdirSync(join(dir, 'standing'));
     await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
     const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-    const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, CITADEL_POOL: pool, CITADEL_RUNNER_ROOT: join(dir, 'standing'), CC_MACHINE_TOKEN: 'ccm_test', FAKE_UID: String(uid) };
+    const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, CITADEL_POOL: pool, CITADEL_RUNNER_ROOT: join(dir, 'standing'), CC_MACHINE_TOKEN: 'ccm_test', FAKE_UID: String(uid), INSTALL_LOG: join(dir, 'install.log') };
     const child = spawn('bash', [join(tools, 'runner-slot.sh'), 'start', '15', '1', 'f'.repeat(48), url], { env, stdio: ['ignore', 'pipe', 'pipe'] });
     let out = '';
     child.stdout.on('data', (d) => (out += d));
     child.stderr.on('data', (d) => (out += d));
     const code = await new Promise<number | null>((resolve) => child.on('close', resolve));
-    return { code, out, kept: existsSync(join(slot, '_work', 'last-job.txt')), runSh: existsSync(join(slot, 'run.sh')) };
+    const installs = readFileSync(join(dir, 'install.log'), 'utf8');
+    return { code, out, installs, slot, kept: existsSync(join(slot, '_work', 'last-job.txt')), runSh: existsSync(join(slot, 'run.sh')) };
   } finally {
     await new Promise((r) => server.close(r));
     rmSync(dir, { recursive: true, force: true }); // timing-ok: own temp dir
@@ -92,6 +94,7 @@ test("runner-slot.sh start: a slot folder another uid owns (the scheme's user de
   assert.match(r.out, /started citadel-slot-cantrips-1\.service/);
   assert.equal(r.kept, false, "the old uid's files went with it");
   assert.equal(r.runSh, true, "the runner's links were made again in the new folder");
+  assert.match(r.installs, new RegExp(`^-d -m 0700 -o (ci-cantrips-[0-9a-f]{6}) -g \\1 ${r.slot.replaceAll('.', '\\.')}$`, 'm'), "the new folder is the scheme's user's, 0700");
 });
 
 test("runner-slot.sh start: a slot folder its user owns stays warm, its last job's files and links kept", async () => {

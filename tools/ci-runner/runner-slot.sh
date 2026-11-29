@@ -144,10 +144,11 @@ install -d -m 0755 -o root -g root "$pool" "$pool/$repo_name"
 [[ -L $dir ]] && die "$dir is a link, not a folder; nothing changed."
 # A folder another uid owns is one the launcher can't even enter, so it says nothing: the scheme's user was deleted with its
 # last standing runner and made again above with a new uid (#2439). Made afresh; rm never follows a link a job left inside.
-if [[ -d $dir && $(stat -c %u "$dir") != "$(id -u "$user")" ]]; then
-  old=$(stat -c %u "$dir")
-  rm -rf --one-file-system -- "$dir"
+uid=$(id -u "$user")
+if [[ -d $dir ]] && old=$(stat -c %u "$dir") && [[ $old != "$uid" ]]; then
+  # The marker first: a start cut off between the two would otherwise trust links that went with the folder.
   rm -f -- "$pool/$repo_name/.slot-$slot.version"
+  rm -rf --one-file-system -- "$dir"
   echo "made $dir afresh: uid $old owned it, not $user"
 fi
 [[ -d $dir ]] || install -d -m 0700 -o "$user" -g "$user" "$dir"

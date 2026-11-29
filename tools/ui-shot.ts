@@ -35,7 +35,7 @@
 //   open-drawer [left|right]    phones: pull the minions list (right; left is the overview) out; nothing at desktop widths
 //   sleep <ms>
 //   eval <js>                   run it in the page (an expression, an IIFE or statements with return; async) and print what it
-//                               returns as JSON. It FAILS when that is undefined (a missing selector's ?.text): return null on purpose
+//                               returns as JSON. It FAILS when a ?. gave undefined (a missing selector's ?.text): return null on purpose; an action like .click() may return undefined
 //   shot <name>                 save <route>-<width>[-dark]-<name>.png
 //
 //   node tools/ui-shot.ts '#/p/2/t/12' --step 'fill .composer textarea | hello' --step 'key Enter' \
@@ -314,8 +314,9 @@ async function step(page: Page, st: Step, ms: number, shoot: (name: string) => P
       }
     })();
     const v = await page.evaluate(`(async () => { ${asExpr ? `return (${st.arg}\n)` : st.arg} })()`);
-    if (v === undefined) throw new Error('eval returned undefined: a missing selector (?. on null), or statements with no return. Return null on purpose if that is the answer');
-    say(`eval: ${JSON.stringify(v)}`);
+    // An action (`el.click()`) returns undefined on purpose; a `?.` that met null is the missing selector the step must not hide.
+    if (v === undefined && /\?\./.test(st.arg)) throw new Error('eval returned undefined: a ?. met a missing element (a wrong selector). Return null on purpose if that is the answer');
+    say(`eval: ${JSON.stringify(v) ?? 'undefined'}`);
   } else if (st.verb === 'open-drawer') {
     if (!page.phone) return say('open-drawer: not a phone width, nothing to open');
     const side = st.arg || 'right';

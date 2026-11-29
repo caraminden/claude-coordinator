@@ -19,7 +19,7 @@ on the dev copy it starts and keeps, then `citadel-dev-copy stop`. It is also th
 Three things to use rather than work around: `--stub '/api/x={"a":1}'` answers a fetch from before the page's first script
 (`--before` runs after the first read, too late for that); the step `open-drawer` pulls the minions list out at 390 px (a
 phone's shot is the chat otherwise; `open-drawer left` is the overview, and at desktop widths it does nothing); and `eval`
-exits 1 on `undefined` (a missing selector's `?.`), so return `null` when that is the answer. An IIFE works in `eval`.
+exits 1 when a `?.` gives `undefined` (a missing selector), so return `null` when that is the answer; an action like `.click()` still prints `undefined`. An IIFE works in `eval`.
 `ui-measure` re-reads a dev copy's `public/` itself, as ui-shot does. A scratch server takes its port from
 `freePort()` (`src/ports.ts`), and a page that isn't Citadel's gets `test/browser.ts` (headless Chromium over a pipe,
 no port, no dependency).

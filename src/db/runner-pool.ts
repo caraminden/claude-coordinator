@@ -89,7 +89,6 @@ export const poolQueries = {
       )
       .all(runs) as { repo: string; name: string; cores: number }[];
   },
-  /** The jobs not ended yet: what the pool picks up again after a restart. */
   /** Each job's (`repo#job`) runner starts so far, as the pool last kept them: a restart names its next runner after them (#2364). */
   poolTries(this: Store): Record<string, PoolTries> {
     return this.getSetting<Record<string, PoolTries>>('runner_pool_tries') ?? {};
@@ -97,6 +96,7 @@ export const poolQueries = {
   poolSaveTries(this: Store, tries: Record<string, PoolTries>) {
     this.setSetting('runner_pool_tries', tries);
   },
+  /** The jobs not ended yet: what the pool picks up again after a restart. */
   poolOpen(this: Store): PoolRow[] {
     return this.db.prepare('SELECT * FROM pool_jobs WHERE ended_at IS NULL').all() as PoolRow[];
   },

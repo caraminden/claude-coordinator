@@ -21,7 +21,7 @@ app ("Refused by the machine: …").
 
 ## Set it up (once, on the PC)
 
-Nothing here needs Administrator or a reboot. Proven by hand in the desktop spike (#856, 2026-11-17,
+Nothing here needs Administrator or a reboot, except the first WSL install on a PC that never had WSL (step 1). Proven by hand in the desktop spike (#856, 2026-11-17,
 `reports/gpu-jobs-desktop-spike.md`), except where a step says it is new.
 
 1. **The distro.** In a normal PowerShell:

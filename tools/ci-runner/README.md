@@ -303,9 +303,9 @@ user's distro, and a distro of SYSTEM's own is unproven.)
 
 ### Set it up (the PC's owner, once)
 
-Nothing here needs Administrator or a reboot. On Cara's desktop (checked on 2026-11-10): it has WSL 3.0.5 with
+Nothing here needs Administrator or a reboot, except the first WSL install on a PC that never had WSL (see step 1). On Cara's desktop (checked on 2026-11-10): it has WSL 3.0.5 with
 VirtualMachinePlatform Enabled and no distros yet. **If any step says a reboot or a Windows feature is needed, stop
-there and tell the minion**: the PC is never restarted for this.
+there and tell the minion**: a minion never restarts the PC for this. (The one allowed restart is a person's, on their own PC, when step 1's `wsl --install` says to.)
 
 1. **The distro.** In a normal PowerShell:
 

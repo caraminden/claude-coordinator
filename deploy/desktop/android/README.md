@@ -36,8 +36,8 @@ service in the distro, puts four of the distro's ports on perigee's loopback.
 
 ## Setup (once, about 20 minutes, most of it a download)
 
-Nothing here needs Administrator or a reboot. **If a step asks for a reboot or a Windows feature, stop and
-tell the minion**: the PC is never restarted for this. The setup line is safe to paste again at any point; it
+Nothing here needs Administrator or a reboot, except the first WSL install on a PC that never had WSL (step 1). **If any other step asks for a reboot or a Windows feature, stop and
+tell the minion**: a minion never restarts the PC for this. The setup line is safe to paste again at any point; it
 skips what is done.
 
 1. **The distro.** In a normal PowerShell on the desktop:

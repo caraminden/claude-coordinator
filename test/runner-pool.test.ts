@@ -541,6 +541,32 @@ test("a pool scheme's placed job gets a one-job runner in the lowest free slot, 
   assert.deepEqual(w.starts.at(-1), { ...w.starts.at(-1)!, job: 13, slot: 1 });
 });
 
+test("each waiting pool job's reason is logged when it changes, not every look, so a stall can be read afterwards (#2362)", () => {
+  const w = poolWorld({ limit: 4 });
+  const waits = () => w.logs.filter((l) => l.includes(' waits: '));
+  const jobs = () => w.sight([w.j(w.toc, 11), w.j(w.toc, 12), w.j(w.toc, 13), w.j(w.peek, 21)]);
+  w.pool.pass(jobs());
+  assert.deepEqual(
+    waits(),
+    ['Runner pool: caraminden/theory-of-crafting "job 12" (job 12) waits: room on cara-desktop: needs 4 threads, 0 free', 'Runner pool: caraminden/theory-of-crafting "job 13" (job 13) waits: room on cara-desktop: needs 4 threads, 0 free'],
+    "job 11 started; Peek's job is its standing runners', which take it, so it isn't the pool's to explain",
+  );
+  w.tick(POOL.pollMs);
+  w.pool.pass(jobs());
+  assert.equal(waits().length, 2, 'the same reasons again: nothing new');
+  w.desk.off = 'is stepping back: only 3.8 GB of memory free, and the next job needs 4 GB';
+  w.tick(POOL.pollMs);
+  w.pool.pass(jobs());
+  assert.deepEqual(waits().slice(2), [
+    'Runner pool: caraminden/theory-of-crafting "job 12" (job 12) waits: cara-desktop is stepping back: only 3.8 GB of memory free, and the next job needs 4 GB',
+    'Runner pool: caraminden/theory-of-crafting "job 13" (job 13) waits: cara-desktop is stepping back: only 3.8 GB of memory free, and the next job needs 4 GB',
+  ]);
+  w.desk.off = 'is stepping back: only 3.6 GB of memory free, and the next job needs 4 GB';
+  w.tick(POOL.pollMs);
+  w.pool.pass(jobs());
+  assert.equal(waits().length, 4, 'only a number moved: the same reason');
+});
+
 test("a runner that doesn't start frees its room, says why on the job, and is tried again after a minute (Build 11 P3)", async () => {
   const w = poolWorld();
   w.pool.pass(w.sight([w.j(w.toc, 11)]));

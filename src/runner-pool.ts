@@ -521,6 +521,8 @@ export class RunnerPool {
   private lastStart = new Map<number, number>();
   private warm = new Map<number, number>();
   private said = new Map<string, number>();
+  /** Each waiting pool job's reason at the last look, numbers aside, so it is logged only when it changes (#2362). */
+  private waits = new Map<string, string>();
   private started = new Map<string, Started>();
   /** A job whose runner didn't start: not tried again before `until`, and `why` says what went wrong. */
   private failed = new Map<string, { until: number; why: string }>();
@@ -774,6 +776,17 @@ export class RunnerPool {
       this.d.log(`Runner pool (watching): would start ${p.job.repo} "${p.job.name}" (job ${p.job.id}${p.job.ship ? ', a ship' : ''}) on ${nameOf(p.machine)}, place ${p.place} of ${placed.length}`);
     }
     this.said = said;
+    // Each waiting pool job's reason, logged when it changes (numbers aside, so a room count moving every look stays
+    // quiet): the line is only in memory, and a stall must be readable from the journal afterwards (#2362).
+    const waits = new Map<string, string>();
+    for (const p of placed) {
+      const key = `${p.job.repo}#${p.job.id}`;
+      if (p.machine !== null || !p.why || covered.has(key) || (p.job.standing && !held.has(key))) continue;
+      const kind = p.why.replace(/\d+(\.\d+)?/g, '#');
+      waits.set(key, kind);
+      if (this.waits.get(key) !== kind) this.d.log(`Runner pool: ${p.job.repo} "${p.job.name}" (job ${p.job.id}) waits: ${p.why}`);
+    }
+    this.waits = waits;
     // P5: a pool job no machine could take (not one waiting for room there) moves on after FALLBACK.afterMs. Citadel's own
     // ships keep their own fallback (tools/land/ci.sh). A heavy job waits for a machine, as it did for the label handout
     // (src/heavy-place.ts), never sent to GitHub's minutes or perigee.

@@ -61,7 +61,7 @@ export function routeOf(n: Needs, pub: boolean | null, minutes: Minutes | null):
  * from before the probe, null, isn't refused), and to a test-box VM only once it reported MSVC there, since one has no build
  * tools (#2363). Here, not in runner-pool.ts, which imports this file.
  */
-export const links = (m: Pick<PoolMachine, 'msvc' | 'session'>, n: Pick<Needs, 'msvc'>) => !n.msvc || (m.session ? m.msvc === true : m.msvc !== false);
+export const links = (m: Pick<PoolMachine, 'msvc' | 'session' | 'vm'>, n: Pick<Needs, 'msvc'>) => !n.msvc || ((m.vm ?? m.session) ? m.msvc === true : m.msvc !== false);
 
 /** Why each machine couldn't take the job, one line each ("cara-desktop is offline"). */
 type Lender = Pick<PoolMachine, 'name' | 'os' | 'session' | 'schemes' | 'limit' | 'cap' | 'off' | 'msvc'>;

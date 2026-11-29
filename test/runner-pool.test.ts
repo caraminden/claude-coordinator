@@ -223,6 +223,11 @@ test("a Rust scheme's Windows build never goes to a PC whose runner agent report
     'a test-box VM has no build tools (#2363): it takes one only once its agent reported MSVC there',
   );
   assert.deepEqual(at([build(1)], [laptop(), vm({ msvc: true })]), [[1, 13, null]]);
+  assert.deepEqual(
+    at([build(1)], [laptop(), vm({ msvc: null, session: false, vm: true })]).map(([id, m]) => [id, m]),
+    [[1, null]],
+    "nor while its screen isn't signed in: it's still a VM",
+  );
   const plain = job({ id: 2, scheme: PEEK, needs: needsOf(['self-hosted', 'peek-auras-ci'], 'Peek Auras') });
   assert.deepEqual(at([plain], [laptop(), cara()]), [[2, 2, null]], "a scheme that doesn't build Rust still goes where the room is");
   const desk = job({ id: 3, scheme: PEEK, needs: needsOf(['self-hosted', 'peek-auras-desktop'], 'Peek Auras', true) });

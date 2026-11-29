@@ -2548,4 +2548,12 @@ test('a queued job behind a running job of its own run waits its turn on the one
   await again.refresh();
   [v] = again.read();
   assert.equal(v.next?.waitsOn?.chip, 'Waits for a runner');
+  // A running job on another kind of runner is not what the queued one waits behind.
+  jobs[5] = [
+    { ...job(5, 'capture', 'in_progress', null, now - 4 * m, null), labels: ['self-hosted', 'linux'] },
+    { ...job(5, 'windows', 'queued', null, null, null), labels: ['self-hosted', 'desktop'] },
+  ];
+  const other = new CiPackageReader({ store, finder: finderOf([t]), actions: queuedActions, now: () => now });
+  await other.refresh();
+  assert.equal(other.read()[0].next?.waitsOn?.chip, 'Waits for a runner');
 });

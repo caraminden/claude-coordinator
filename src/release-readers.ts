@@ -372,14 +372,14 @@ function jobsProgress(r: RunJobs, skip?: string): { done: number; total: number;
 
 /**
  * A run whose own job holds the runner its next job needs (#2349): the running job, its place among the run's jobs and for
- * how long, and the queued jobs that share a runner label with it. Null when no job of the run runs, or the jobs carry
+ * how long, and the queued jobs that need only runners the running job's labels cover (a subset). Null when no job of the run runs, or the jobs carry
  * no label to tell (then the wait stays the runner's: it may be someone else's job that holds it).
  */
 function ownTurn(r: RunJobs, now: number): { running: string; queued: string[]; runner: string | null; text: string } | null {
   const list = (r.all ?? r.jobs).filter((j) => j.conclusion !== 'skipped');
   const run = list.find((j) => j.status === 'in_progress');
   if (!run) return null;
-  const queued = list.filter((j) => j.status === 'queued' && j.labels.some((l) => run.labels.includes(l)));
+  const queued = list.filter((j) => j.status === 'queued' && j.labels.length > 0 && j.labels.every((l) => run.labels.includes(l)));
   if (!queued.length) return null;
   const mins = Math.floor((now - (ms(run.started_at) ?? now)) / 60_000);
   const text = `${run.name} ${list.indexOf(run) + 1}/${list.length} · running ${mins < 1 ? 'under 1m' : `${mins}m`}`;

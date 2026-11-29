@@ -33,8 +33,6 @@ export interface Item {
   alt?: string;
   /** When a moving one should be done, ms. */
   eta?: number | null;
-  /** A go to ship (a Ship It card), so the verdict can say "needs your go". */
-  go?: true;
 }
 
 /** A scheme's one dot: its tone, and the word every list row and pill shows beside it. */
@@ -47,8 +45,6 @@ export interface Facts {
   schemes: { id: number; name: string }[];
   /** Each release target's next release (src/releases.ts view), only the fields read here. */
   releases: { target: Pick<Target, 'id' | 'projectId' | 'name'>; next: Pick<Next, 'since' | 'text' | 'eta' | 'waitsOn'> | null }[];
-  /** Open Ship It cards (a question asked with kind ship), each holding its minion's change from the next release. */
-  shipCards: { scheme: number; minion: number | null; title: string; href: string; since: number; to: string | null }[];
   /** CI's open problems per scheme (src/ci-health.ts snapshot), and its standing runners asleep on purpose (#2340). */
   ci: { scheme: number; problems: Problem[]; asleep: { name: string; since: number }[] }[];
   /** Status verdicts with the scheme they belong to: each app's, and the server's on the scheme that ships it. */
@@ -144,21 +140,7 @@ export function attentionItems(f: Facts): Item[] {
     });
   }
 
-  // A Ship It card holds its change out of the next release until a member gives the go (#2339 took it off the release rows).
-  for (const c of f.shipCards) {
-    if (!shown.has(c.scheme)) continue;
-    const who = c.minion != null ? `#${c.minion}` : 'Its Taskmaster';
-    items.push({
-      id: `card:${c.href}`,
-      scheme: c.scheme,
-      group: 'you',
-      go: true,
-      what: c.minion != null ? `${who} ${c.title}: ready to ship` : 'The Taskmaster has a change ready to ship',
-      waitsOn: { on: 'person', who: c.to, since: c.since, chip: c.to ? `Waits on ${c.to}'s go` : 'Needs your go', why: `${who}'s Ship It card waits for ${c.to ? `${c.to}'s` : "a member's"} go, and its change stays out of the next release until then`, next: 'Open the Ship It card', card: c.href },
-      pages: ['releases'],
-      action: { label: 'Open the Ship It card', href: c.href },
-    });
-  }
+  // A Ship It go is not here: it stays in its minion's chat and the Needs-you list, not on Releases (Cara, 2026-11-29).
 
   for (const { scheme, problems, asleep } of f.ci) {
     if (!shown.has(scheme)) continue;
@@ -242,7 +224,7 @@ export function verdictOf(items: Item[]): Verdict {
   const you = items.filter((i) => i.group === 'you');
   const stuck = items.filter((i) => i.group === 'stuck').length;
   const moving = items.filter((i) => i.group === 'moving').length;
-  const youWord = !you.length ? '' : you.every((i) => i.go) ? (you.length === 1 ? 'needs your go' : `${you.length} need your go`) : you.length === 1 ? 'needs you' : `${you.length} need you`;
+  const youWord = !you.length ? '' : you.length === 1 ? 'needs you' : `${you.length} need you`;
   const words = [youWord, stuck ? `${stuck} stuck` : ''].filter(Boolean);
   // Red for stuck, since nobody is on it; amber keeps its meaning, a person must answer.
   if (stuck) return { tone: 'stuck', word: words.join(' · ') };

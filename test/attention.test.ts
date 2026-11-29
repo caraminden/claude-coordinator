@@ -17,7 +17,6 @@ const empty = (): Facts => ({
     { id: TOC, name: 'Theory of Crafting' },
   ],
   releases: [],
-  shipCards: [],
   ci: [],
   status: [],
   pauses: [],
@@ -27,19 +26,15 @@ const empty = (): Facts => ({
   now: NOW,
 });
 
-test("a Ship It go holding a release is the scheme's you item, and its verdict says it needs your go", () => {
-  const f = { ...empty(), shipCards: [{ scheme: PEEK, minion: 928, title: 'Aura picker', href: '#/p/5/t/928?e=41', since: NOW - 3_600_000, to: null }] };
-  const { items, verdicts } = attention(f);
+test('a Ship It go gives no item and no dot: it stays off Releases, while a release target waiting on a person still does', () => {
+  const f = { ...empty(), releases: [{ target: { id: 'apk', projectId: PEEK, name: 'APK' }, next: { since: NOW, text: 'ready to release', eta: null, waitsOn: { on: 'person', who: null, since: NOW, chip: 'Needs your go', why: 'w', next: 'Release it' } as never } }] };
+  const { items, verdicts, pages } = attention(f);
   assert.equal(items.length, 1);
-  assert.equal(items[0].group, 'you');
-  assert.equal(items[0].waitsOn.on, 'person');
-  assert.deepEqual(items[0].action, { label: 'Open the Ship It card', href: '#/p/5/t/928?e=41' });
+  assert.equal(items[0].id, 'release:5:apk');
   assert.deepEqual(items[0].pages, ['releases']);
-  assert.deepEqual(verdicts[PEEK], { tone: 'you', word: 'needs your go' });
-  assert.deepEqual(verdicts[CITADEL], { tone: 'clear', word: 'all clear' });
-  // The pills: Releases shows the go, CI and Status don't; All is the go too.
-  const { pages, all } = attention(f);
-  assert.deepEqual([pages.releases.tone, pages.ci.tone, pages.status.tone, all.word], ['you', 'clear', 'clear', 'needs your go']);
+  assert.equal(verdicts[PEEK].tone, 'you');
+  assert.equal(pages.releases.tone, 'you');
+  assert.deepEqual(attention(empty()).items, []);
 });
 
 test("a release's desktop CI queued behind a paused PC is stuck, with Resume that also lets the other scheme back on", () => {
@@ -216,25 +211,21 @@ test('CI: a red nobody is on gets Investigate, which starts its fix minion; one 
   assert.ok(by('stuck:job').action && 'href' in by('stuck:job').action!, 'only a red has a workflow to investigate');
 });
 
-test("the verdict: stuck is red and names a waiting go too; quiet never counts; another scheme's items stay out", () => {
+test("the verdict: stuck is red; quiet never counts; another scheme's items stay out", () => {
   const f: Facts = {
     ...empty(),
     schemes: [{ id: PEEK, name: 'Peek Auras' }],
-    shipCards: [
-      { scheme: PEEK, minion: 1, title: 'a', href: '#/p/5/t/1?e=1', since: NOW, to: null },
-      { scheme: CITADEL, minion: 2, title: 'b', href: '#/p/2/t/2?e=2', since: NOW, to: null },
-    ],
     machines: [{ machine: 4, name: 'dragonbox', role: 'gpu', roleName: 'GPU jobs', schemes: [PEEK], blocks: true, failed: false }],
     releases: [{ target: { id: 'aura', projectId: PEEK, name: 'Aura' }, next: { since: NOW, text: 'resting', eta: null, waitsOn: { ...itself('x', NOW, 'x', 'x'), on: 'rest' } } }],
   };
   const { items, verdicts } = attention(f);
   assert.ok(items.every((i) => i.scheme === PEEK));
-  assert.deepEqual(verdicts, { [PEEK]: { tone: 'stuck', word: 'needs your go · 1 stuck' } });
+  assert.deepEqual(verdicts, { [PEEK]: { tone: 'stuck', word: '1 stuck' } });
   assert.deepEqual(verdictOf(items.filter((i) => i.group === 'quiet')), { tone: 'clear', word: 'all clear' });
-  // You first, then stuck, moving and quiet.
+  // Stuck, then moving, moving and quiet.
   assert.deepEqual(
     items.map((i) => i.group),
-    ['you', 'stuck', 'quiet'],
+    ['stuck', 'quiet'],
   );
 });
 

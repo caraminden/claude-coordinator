@@ -3,7 +3,6 @@
 // is src/attention.ts's.
 import { managesMachine } from '../access.ts';
 import { attention, type Facts } from '../attention.ts';
-import { cardHref, cardWhat } from '../card-links.ts';
 import { HttpError, json, type Route } from '../http.ts';
 import { pausedRoles } from '../machine-pause.ts';
 import { ROLE_NAMES } from '../machine-roles.ts';
@@ -27,15 +26,6 @@ async function facts({ app, session }: Pick<Ctx, 'app' | 'session'>, only: numbe
   const releases = views.flatMap((s) => s.targets.map((tv) => ({ target: tv.target, next: tv.next })));
   // Citadel-only (every-scheme §1, CITADEL_TARGET): the server's own Status verdict sits on the scheme that ships it.
   const server = app.releases.view(() => true).find((s) => s.targets.some((tv) => tv.target.id === CITADEL_TARGET))?.projectId ?? null;
-
-  const shipCards = schemes.flatMap((s) =>
-    store.openCards(s.id).flatMap((e) => {
-      const data = JSON.parse(e.data) as { to?: string };
-      const t = store.getTicket(e.ticket_id);
-      if (!t || cardWhat(e.kind as 'question', data) !== 'ship') return [];
-      return [{ scheme: s.id, minion: t.kind === 'coordinator' ? null : t.number, title: t.title, href: cardHref(t, e.id), since: e.created_at, to: data.to ?? null }];
-    }),
-  );
 
   const ci = (app.ciHealth?.snapshot(canSee) ?? []).map((s) => ({
     scheme: s.id,
@@ -97,7 +87,7 @@ async function facts({ app, session }: Pick<Ctx, 'app' | 'session'>, only: numbe
     ),
   );
 
-  return { schemes, releases, shipCards, ci, status, pauses, waiting, failedTries, machines, now };
+  return { schemes, releases, ci, status, pauses, waiting, failedTries, machines, now };
 }
 
 export const attentionRoutes: Route[] = [

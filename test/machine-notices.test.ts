@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 import { mkdtempSync, rmSync } from 'node:fs';
+import type { ServerResponse } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { Store } from '../src/db.ts';
+import { MachineRelay } from '../src/machines.ts';
 import { type Case, CHECK_BY, casesOf, MachineNotices, NOTICE, type NoticeDeps, type NoticeFacts, quietAt, quietEnds, savePersonTz, personTz, step } from '../src/machine-notices.ts';
 import type { PushMessage } from '../src/push.ts';
 import type { Run } from '../src/role-setup.ts';
@@ -288,4 +291,32 @@ test('no daily check at the sign-in screen: the Windows screen test would only f
   w.s.signedOut = false;
   await w.notices.sweep();
   assert.deepEqual(w.tests, [{ role: 'screen', by: CHECK_BY }]);
+});
+
+/** An agent's event stream, enough for MachineRelay.connectAgent. */
+function stream() {
+  const res = new EventEmitter() as EventEmitter & ServerResponse;
+  Object.assign(res, { writableLength: 0, writeHead() {}, write: () => true, end: () => void res.emit('close') });
+  return res;
+}
+
+test("the restart count: each agent connect after its first since this server started, never a copy kept off; and the stray copy its owner hasn't picked", () => {
+  const store = new Store(':memory:');
+  const relay = new MachineRelay(store, () => {});
+  const box = store.createMachine('box', 'x', 'Amy', store.createUser({ name: 'Amy', login: 'amy' }).id);
+  after(() => {
+    relay.disconnect(box.id);
+    store.db.close();
+  });
+  relay.connectAgent(box, stream(), { host: 'pc', command: 'fake-mcp', instance: 'aaaa' });
+  assert.equal(relay.reconnects(box.id, 0), 0, "the first connect after a server start is the server's restart, not the agent's");
+  for (let i = 0; i < 3; i++) relay.connectAgent(box, stream(), { host: 'pc', command: 'fake-mcp', instance: 'aaaa' });
+  assert.equal(relay.reconnects(box.id, 0), 3);
+  assert.equal(relay.reconnects(box.id, Date.now() + 1), 0, 'only those since the time asked');
+  // A second copy keeps trying and is kept off: no count, and the owner hears of it until they pick.
+  for (let i = 0; i < 5; i++) relay.connectAgent(box, stream(), { host: 'laptop', command: 'fake-mcp', instance: 'bbbb' });
+  assert.equal(relay.reconnects(box.id, 0), 3);
+  assert.deepEqual(relay.strayCopy(box.id), { host: 'laptop' });
+  relay.keepCopy(box, { host: 'pc', instance: 'aaaa' });
+  assert.equal(relay.strayCopy(box.id), null, 'picked: nothing left to tell');
 });

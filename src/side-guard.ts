@@ -149,7 +149,7 @@ export function sideGuard(input: { tool_name?: unknown; tool_input?: Record<stri
   if (READ_TOOLS.has(tool)) return null;
   const mcp = /^mcp__(thread|coordinator)__([a-z_]+)$/.exec(tool);
   // artifact_data reads, unless it's given entries to set; ci_runners lists, but add and remove change the runners.
-  if (mcp && READ_MCP.has(mcp[2]) && !(mcp[2] === 'artifact_data' && input.tool_input?.entries) && !(mcp[2] === 'ci_runners' && input.tool_input?.op !== 'list')) return null;
+  if (mcp && READ_MCP.has(mcp[2]) && !(mcp[2] === 'artifact_data' && input.tool_input?.entries) && !(mcp[2] === 'ci_runners' && input.tool_input?.op !== 'list' && input.tool_input?.op !== 'logs')) return null;
   if (tool === 'Bash') {
     const command = typeof input.tool_input?.command === 'string' ? input.tool_input.command : '';
     if (input.tool_input?.run_in_background) return `${READ_ONLY}, and it runs nothing in the background.`;

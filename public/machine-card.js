@@ -401,21 +401,9 @@ function ciUsePart(c, redraw) {
   const anyway = () => changeUse(c, redraw, 'ci-anyway', {}, (u) => ({ ...u, busy: u.busy && { ...u.busy, anyway: true } }), `run CI anyway on ${c.name}`);
   const names = new Map((view?.projects ?? []).map((p) => [p.id, p.name]));
   const nameOf = (/** @type {number} */ id) => names.get(id) ?? 'another scheme';
-  const stands = [...new Set((c.standing ?? []).map(nameOf))];
-  // The pool's schemes hold when Pause does; a scheme with its own standing runner there doesn't (#2341).
-  const pooled = [...new Set((roleOf(/** @type {MachineRow} */ ({ id: c.id }), 'ci')?.projects ?? []).filter((id) => !(c.standing ?? []).includes(id)).map(nameOf))];
+  const pooled = [...new Set((roleOf(/** @type {MachineRow} */ ({ id: c.id }), 'ci')?.projects ?? []).map(nameOf))];
   const holds = pooled.length ? pooled.join(', ') : 'CI';
-  const held = pause
-    ? h(
-        'div',
-        { class: 'muted' },
-        h('div', {}, h('b', {}, 'Holds: '), pooled.length ? `${holds} (runner pool)` : 'the runner pool'),
-        stands.length ? h('div', {}, h('b', {}, "Doesn't hold: "), `${stands.join(', ')} (their own standing runners)`) : null,
-        h('div', {}, `Resume lets ${holds} start here again.${stands.length ? ` It gives ${stands.join(', ')} no extra room.` : ''}`),
-      )
-    : stands.length
-      ? h('div', { class: 'muted' }, `${stands.join(', ')} still ${stands.length === 1 ? 'runs' : 'run'} on standing runners here, which Pause doesn't hold.`)
-      : null;
+  const held = pause ? h('div', { class: 'muted' }, h('div', {}, h('b', {}, 'Holds: '), pooled.length ? `${holds} (runner pool)` : 'the runner pool'), h('div', {}, `Resume lets ${holds} start here again.`)) : null;
   return h(
     'div',
     { class: 'mcard-ci-use' },

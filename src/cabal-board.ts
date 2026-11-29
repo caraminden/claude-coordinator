@@ -16,23 +16,24 @@ import { pacific } from './schedules.ts';
 import { tierLabel } from '../public/model-table.js';
 import { parseShipNote, type Risk } from './ship-risk.ts';
 
-export type MemberState = 'roster' | 'sealed' | 'running' | 'idle' | 'blocked' | 'merged' | 'shipped' | 'closed';
+export type MemberState = 'roster' | 'sealed' | 'running' | 'idle' | 'shipping' | 'blocked' | 'merged' | 'shipped' | 'closed';
 /** The word people read for each state. */
 export const STATE_WORD: Record<MemberState, string> = {
   roster: 'not started',
   sealed: 'sealed',
   running: 'building',
   idle: 'open',
+  shipping: 'shipping: waiting on its ship',
   blocked: 'blocked',
   merged: 'merged',
   shipped: 'shipped',
   closed: 'dismissed',
 };
 /** Open ones first, the blocked on top (the picked ledger's order). */
-const ORDER: Record<MemberState, number> = { blocked: 0, running: 1, idle: 2, sealed: 3, roster: 4, merged: 5, shipped: 6, closed: 7 };
+const ORDER: Record<MemberState, number> = { blocked: 0, running: 1, shipping: 2, idle: 3, sealed: 4, roster: 5, merged: 6, shipped: 7, closed: 8 };
 const DONE = new Set<MemberState>(['merged', 'shipped', 'closed']);
 /** At work: what a cabal's width counts (#2091). */
-const AT_WORK = new Set<MemberState>(['running', 'idle', 'blocked']);
+const AT_WORK = new Set<MemberState>(['running', 'idle', 'shipping', 'blocked']);
 
 export interface BoardAsk {
   id: number;
@@ -124,6 +125,8 @@ export function doubledFiles(lists: string[][]): string[][] {
 export interface BoardDeps {
   /** Whether a minion is sealed (Runner.parked: state sealed, chained, or waiting on its start card). */
   parked: (t: TicketFields) => boolean;
+  /** Whether a minion's ship is handed off and not reported yet: queued in the ship line, in CI, landing or deploying (Landings.hasHandoff). */
+  shipping?: (ticketId: number) => boolean;
 }
 
 /** The lead's board with every fact read now, or null when it leads none. */
@@ -208,6 +211,7 @@ async function stateOf(t: Ticket | undefined, ship: 'shipped' | 'merged' | null,
   if (ship === 'shipped' || (branchGone && ship === 'merged' && !live)) return 'shipped';
   if (t.status === 'closed') return 'closed';
   if (live) return live;
+  if (deps.shipping?.(t.id)) return 'shipping';
   return 'idle';
 }
 

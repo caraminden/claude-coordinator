@@ -43,7 +43,6 @@ export type LiveDeps = {
     storms: () => StatusSnap['storms'];
     easing: () => StatusSnap['easing'];
     desktops: () => StatusSnap['desktops'];
-    asleep?: () => NonNullable<StatusSnap['asleep']>;
     diskUse: (row: ContraptionRow) => DiskUse | null;
   };
   sweepMs?: number;
@@ -95,7 +94,6 @@ export function publishLive(d: LiveDeps) {
       storms: s.storms(),
       easing: s.easing(),
       desktops: s.desktops(),
-      asleep: s.asleep?.() ?? [],
       disk: Object.fromEntries(store.listContraptions().map((r) => [r.name, s.diskUse(r)])),
       units: units.rows,
       jobs: jobList(),

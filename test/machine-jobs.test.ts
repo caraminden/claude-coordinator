@@ -857,7 +857,7 @@ test('a GPU job with its go waits for its size on a busy machine, starts as turn
     store.updateMachine(id0, { jobs: JSON.stringify({ folders: [], max_limit_h: 12, max_disk_gb: null, gpu: true }) });
     let running = 4;
     const freed: number[][] = [];
-    const none = { workers: null, runners: null, turnThreads: null, ciThreads: null };
+    const none = { workers: null, turnThreads: null, ciThreads: null };
     // 12 threads: four turns of 3 fill it; the GPU job's 4 are free once two end.
     const b = new MachineBalancer({ machines: () => [id0], input: () => ({ threads: 12, caps: none, ship: false, ciWaiting: 0, running }), changed: (ids) => void freed.push(ids), now: () => Date.now() });
     const jobs = new MachineJobs({ store, send: () => true, online: () => true, broadcast() {}, postCard: () => null, settleCard() {}, wake() {}, note() {}, resultsDir: (j) => join(dir, 'jobs', String(j.id)), room: (m, job) => b.ask(m, job), freed: (m, keep) => b.release(m, 'gpu:', keep) });

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Lists every GitHub Actions runner on this Linux PC or in this WSL distro (Citadel #510), the Linux twin of
-# list-runners.ps1: Citadel's runners (the units add-runner.sh wrote, each naming its repo) with their state, then any
+# list-runners.ps1: Citadel's standing runners (the units the retired add-runner.sh wrote before the one-job runners, #2426, each naming its repo) with their state, then any
 # other runner folder in /opt, which Citadel didn't make and never touches. Read-only.
 set -euo pipefail
 root=${CITADEL_RUNNER_ROOT:-/opt}

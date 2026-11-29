@@ -90,7 +90,7 @@ export function putOnCabal(app: App, t: Pick<Ticket, 'id' | 'project_id' | 'titl
 }
 
 export async function boardFor(app: App, leadId: number): Promise<Board | null> {
-  return readBoard(app.store, leadId, { parked: (t) => app.runner.parked(t) });
+  return readBoard(app.store, leadId, { parked: (t) => app.runner.parked(t), shipping: (id) => app.landings.hasHandoff(id) });
 }
 
 /** A board was written (src/cabal-start.ts cabalChanged). */

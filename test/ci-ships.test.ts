@@ -1,4 +1,4 @@
-// The ship watcher (#1268): which runners are on a ship run's job now, from GitHub, sent to the runner agents.
+// The ship watcher (#1268): which runners are on a ship run's job now, from GitHub, kept for the balancer's minion workers (machines.shipsThere).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { github } from './pool-fixtures.ts';
@@ -10,7 +10,7 @@ const jobs = (repo: string, id: number) => `repos/${repo}/actions/runs/${id}/job
 function watch(gh: ReturnType<typeof github>, repos = ['caraminden/claude-coordinator', 'caraminden/peek-auras'], as = (_: string): Record<string, string> | null => ({}), first?: () => string | null) {
   const sent: Ship[][] = [];
   const logs: string[] = [];
-  const w = new ShipWatch({ repos: () => repos, as, send: (s) => sent.push(s), get: gh.get, log: (l) => logs.push(l), first });
+  const w = new ShipWatch({ repos: () => repos, as, onShips: (s) => sent.push(s), get: gh.get, log: (l) => logs.push(l), first });
   return { w, sent, logs };
 }
 
@@ -187,15 +187,9 @@ test('queued jobs for self-hosted runners are counted per repo, and shared among
     },
   });
   const counts: Map<string, number>[] = [];
-  const labels: Map<string, Set<string>>[] = [];
-  const w = new ShipWatch({ repos: () => [repo], as: () => ({}), send: () => {}, get: gh.get, log: () => {}, queued: (m, l) => void (counts.push(m), labels.push(l)) });
+  const w = new ShipWatch({ repos: () => [repo], as: () => ({}), onShips: () => {}, get: gh.get, log: () => {}, queued: (m) => void counts.push(m) });
   await w.tick(0);
   assert.deepEqual([...counts[0]], [[repo, 2]]);
-  // #2064: the labels a queued self-hosted job asks for, so a label no runner has gets one; a hosted job's aren't.
-  assert.deepEqual(
-    [...labels[0]].map(([r, l]) => [r, [...l]]),
-    [[repo, ['citadel']]],
-  );
   const pcs = new Map([
     ['desk', new Set([`${repo}/desk`])],
     ['laptop', new Set([`${repo}/laptop`, 'caraminden/peek-auras/laptop'])],
@@ -208,7 +202,7 @@ test('queued jobs for self-hosted runners are counted per repo, and shared among
   assert.equal(queuedOn('desk', new Map([[repo, 3]]), pcs), 2, 'rounded up: an odd one shrinks both');
 });
 
-test('a queued heavy job (#2120) comes back as one to place, not as waiting CI nor a label to make runners for', async () => {
+test('a queued heavy job (#2120) is not waiting CI', async () => {
   const repo = 'caraminden/peek';
   const gh = github({
     [runs(repo)]: { workflow_runs: [] },
@@ -220,30 +214,22 @@ test('a queued heavy job (#2120) comes back as one to place, not as waiting CI n
       ],
     },
   });
-  const got: [Map<string, number>, Map<string, Set<string>>][] = [];
-  const heavy: unknown[] = [];
-  const read: string[][] = [];
-  const w = new ShipWatch({ repos: () => [repo], as: () => ({}), send: () => {}, get: gh.get, log: () => {}, queued: (m, l) => void got.push([m, l]), heavy: (h, r) => void (heavy.push(...h), read.push([...r])) });
+  const got: Map<string, number>[] = [];
+  const w = new ShipWatch({ repos: () => [repo], as: () => ({}), onShips: () => {}, get: gh.get, log: () => {}, queued: (m) => void got.push(m) });
   await w.tick(0);
-  const [counts, labels] = got[0];
-  assert.deepEqual(read, [[repo]]);
-  assert.deepEqual([...counts], [[repo, 1]]);
-  assert.deepEqual([...labels.get(repo)!], ['peek-ci-linux']);
-  assert.deepEqual(heavy, [{ repo, id: 51, run: 5, name: 'apk', labels: ['self-hosted', 'peek-ci-linux', 'citadel-heavy-apk'] }]);
+  assert.deepEqual([...got[0]], [[repo, 1]]);
 });
 
-test("a pool scheme's heavy job goes to the pool, sized by its kind, never to the label handout (P6)", async () => {
+test("a pool scheme's heavy job goes to the pool, sized by its kind (P6)", async () => {
   const repo = 'caraminden/peek';
   const gh = github({
     [runs(repo)]: { workflow_runs: [] },
     [queuedRuns(repo)]: { workflow_runs: [{ id: 5 }] },
     [jobs(repo, 5)]: { jobs: [{ id: 51, name: 'apk', status: 'queued', labels: ['self-hosted', 'peek-ci-linux', 'citadel-heavy-apk'] }] },
   });
-  const heavy: unknown[] = [];
   const sights: PoolSight[] = [];
-  const w = new ShipWatch({ repos: () => [repo], as: () => ({}), send: () => {}, get: gh.get, log: () => {}, queued: () => {}, heavy: (h) => void heavy.push(...h), pooled: () => true, pool: (s) => void sights.push(s) });
+  const w = new ShipWatch({ repos: () => [repo], as: () => ({}), onShips: () => {}, get: gh.get, log: () => {}, queued: () => {}, pool: (s) => void sights.push(s) });
   await w.tick(0);
-  assert.deepEqual(heavy, []);
   assert.deepEqual(
     sights[0].jobs.map((j) => [j.id, j.labels]),
     [[51, ['self-hosted', 'peek-ci-linux', 'citadel-heavy-apk']]],
@@ -257,7 +243,7 @@ test("a watch with no queued hook never reads queued runs, and a failed read of 
   await plain.w.tick(0);
   assert.ok(!gh.asked.some((p) => p.includes('status=queued')));
   const counts: Map<string, number>[] = [];
-  const w = new ShipWatch({ repos: () => [repo], as: () => ({}), send: () => {}, get: gh.get, log: () => {}, queued: (m) => void counts.push(m) });
+  const w = new ShipWatch({ repos: () => [repo], as: () => ({}), onShips: () => {}, get: gh.get, log: () => {}, queued: (m) => void counts.push(m) });
   assert.deepEqual(await w.tick(0), [{ repo, runner: 'desk' }], 'the 404 on queued runs leaves the ship');
   assert.deepEqual([...counts[0]], []);
 });

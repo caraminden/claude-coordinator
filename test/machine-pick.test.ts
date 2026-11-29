@@ -71,8 +71,8 @@ before(async () => {
 });
 
 /** A machine whose agent offers workspace `w`, ticked, with its Windows screen role lent to these schemes, to every turn there (a person's own machine opens only to the turns that got it at their start: the old minion's token, after its turn ended, still has to reach the next PC). */
-/** boot: its agent is the copy Windows started at boot (#2416), so nobody is signed in; a copy of the agent, which keeps its install id beside it. */
-async function windowsMachine(name: string, schemes: number[], boot = false) {
+/** toolsLent false: only its screen role is lent. boot: its agent is the copy Windows started at boot (#2416), so nobody is signed in; a copy of the agent, which keeps its install id beside it. */
+async function windowsMachine(name: string, schemes: number[], toolsLent = true, boot = false) {
   const dir = join(root, name);
   mkdirSync(join(dir, 'w'), { recursive: true });
   writeFileSync(join(dir, 'machine-agent.json'), JSON.stringify({ workspaces: { w: { path: join(dir, 'w'), tasks: { hi: { run: [process.execPath, '-e', 'console.log(1)'] } } } } }));
@@ -84,6 +84,8 @@ async function windowsMachine(name: string, schemes: number[], boot = false) {
   await until(`${name} to report its workspace`, async () => (await call('/api/machines')).find((m: { name: string; workspaces: unknown[] }) => m.name === name && m.workspaces.length));
   await call(`/api/machines/${machine.id}`, { workspace_tools: true, lend: { server: null, workspaces: ['w'] } }, 'PATCH');
   await call(`/api/machines/${machine.id}/roles`, { role: 'screen', on: true, projects: schemes, everyone: true }, 'PATCH');
+  // Its Tools role (its folders and tasks, which the pooled tools run) is what list_machines reads as "minions get it".
+  if (toolsLent) await call(`/api/machines/${machine.id}/roles`, { role: 'tools', on: true, projects: schemes, everyone: true }, 'PATCH');
   return { id: machine.id as number, ...started };
 }
 
@@ -152,7 +154,7 @@ test('two Windows machines: a minion sticks to one and moves when it goes away; 
 
 test('a Windows machine at the sign-in screen (its agent started at boot, #2416) takes no desktop job: it waits for someone to sign in', async () => {
   const scheme = await call('/api/projects', { name: 'Unattended' }, 'POST');
-  const box = await windowsMachine('win-boot', [scheme.id], true);
+  const box = await windowsMachine('win-boot', [scheme.id], true, true);
   await until('it reads as signed out', async () => (await call('/api/machines')).find((m: { name: string; signed_out?: boolean }) => m.name === 'win-boot')?.signed_out);
   const before = turns().length;
   await call(`/api/projects/${scheme.id}/tickets`, { message: 'windows while nobody is signed in', machines: ['windows'] }, 'POST');
@@ -163,6 +165,18 @@ test('a Windows machine at the sign-in screen (its agent started at boot, #2416)
   assert.equal(refused.status, 503, refused.text);
   assert.match(refused.text, /win-boot is at the Windows sign-in screen: desktop jobs wait until someone signs in/);
   box.agent.kill();
+});
+
+test("the pooled Windows tools skip a PC whose screen is lent to the scheme but whose Tools role isn't, as list_machines says", async () => {
+  const lent = await call('/api/projects', { name: 'ScreenOnly' }, 'POST');
+  await windowsMachine('win-screen-only', [lent.id], false);
+  const before = turns().length;
+  await call(`/api/projects/${lent.id}/tickets`, { message: 'windows please', machines: ['windows'] }, 'POST');
+  const turn = (await until('a turn', () => turns().length > before && turns())).at(-1);
+  assert.deepEqual(Object.keys(turn.results), [], 'a PC lent for its screen alone offers the scheme no Windows tools');
+  const refused = await pooled(turn.token);
+  assert.equal(refused.status, 503, JSON.stringify(refused));
+  assert.match(refused.text, /No Windows machine lent to ScreenOnly/);
 });
 
 test('a GPU job with no machine named goes to a machine whose GPU jobs role is lent to the scheme; another scheme is refused', async () => {

@@ -305,7 +305,7 @@ export class WorkerJoin {
 
   /** The caps its owner set on the Machines page for Minion turns (Build 7 M3); the worker holds these where set, raising that PC's threads and memory to them through its root helper (#2085). */
   pageCaps(machineId: number) {
-    const { ticks: _, runners: __, ...caps } = (this.d.store.machineRoles?.(machineId) ?? []).find((r) => r.role === 'turns')?.caps ?? {};
+    const { ticks: _, ...caps } = (this.d.store.machineRoles?.(machineId) ?? []).find((r) => r.role === 'turns')?.caps ?? {};
     return caps;
   }
 

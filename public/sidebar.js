@@ -212,9 +212,9 @@ function buildHeading(s) {
  */
 function cabalSection({ cabal, rows, mine }, current) {
   const view = openView();
-  return h(
+  const section = h(
     'section',
-    { class: 'thread-group g-cabal', style: `--plot-h: ${plotHue(cabal.build)}` },
+    { class: 'thread-group g-cabal' },
     // "Plot 11: One runner pool" (Cara, 2026-11-28); a Plot with no number is its title. The title shortens, "current" never does.
     h('h3', {}, h('span', { class: 'cabal-h', title: cabal.title }, cabal.build != null ? `${cabal.name}: ${plainTitle(cabal.title)}` : plainTitle(cabal.title)), current ? h('span', { class: 'muted' }, ' current') : ''),
     cabalCard(cabal, {
@@ -228,6 +228,9 @@ function cabalSection({ cabal, rows, mine }, current) {
       redraw: renderSidebar,
     }),
   );
+  // Through the CSSOM: the page's CSP blocks a style attribute (it failed the boot check once a Plot was open, #2424).
+  section.style.setProperty('--plot-h', String(plotHue(cabal.build)));
+  return section;
 }
 
 /** The resting sections' headings (threadgroups.js threadSections). */
@@ -477,13 +480,10 @@ export function revealActiveRow() {
   const box = /** @type {HTMLDetailsElement | null | undefined} */ (document.getElementById('threads')?.closest('.sidebar'));
   if (!box?.open) return;
   let row = box.querySelector('#threads .thread-row.active');
-  // Nor is a cabal member's while its card is shut: open the card.
+  // Nor is the Overseer's (it's the card's header) or a sealed member's while the card is shut. A card opens only by its arrow
+  // (Cara, 2026-11-29: "Never open by itself"): scroll to the card instead.
   const holds = !row && cabalSplit([...openView().tickets.values()], openView().cabals ?? []).cards.find((c) => c.rows.some((t) => t.id === openView().id));
-  if (holds && !openCabals.has(holds.cabal.lead)) {
-    openCabals.add(holds.cabal.lead);
-    renderSidebar();
-    row = box.querySelector('#threads .thread-row.active');
-  }
+  if (holds) row = box.querySelector(`#threads .cabal-card[data-lead="${holds.cabal.lead}"]`);
   // A dismissed minion's row isn't built while its list is shut (renderSidebar): open the list for the one you're on.
   if (!row && !openView().showClosed && openView().tickets?.get(/** @type {number} */ (openView().id))?.status === 'closed') {
     openView().showClosed = true;
@@ -720,13 +720,12 @@ export function threadRow(t, href = threadHref(t)) {
     presenceChip(t),
     ownerChip(t, coord),
     waitChip(t, coord),
-    // A held CI run (#1984) is the note, over a wait's or a release's line.
     // A go that reached it (#2339): the fact leads, and a note written before the go shows struck through as older, on up to two lines.
-    prep && !wait && !t.held_line
+    prep && !wait
       ? [h('span', { class: 'note wo-line' }, waitsChip(prep.wait)), t.note ? (t.note === prep.note ? h('span', { class: 'note t wo-was', title: t.note }, h('span', { class: 'wo-stale-tag' }, 'was: '), h('span', { class: 'wo-stale' }, t.note)) : h('span', { class: 'note t' }, t.note)) : '']
-      : wait && !t.held_line
+      : wait
         ? h('span', { class: `note${quiet && !unread ? ' t' : ''}` }, st.server ? 'Server: ' : '', waitLine(wait), ' · ', waitClock(wait))
-        : rel && !t.held_line
+        : rel
           ? h('span', { class: `note${quiet && !unread ? ' t' : ''}` }, `${rel.target}: ${rel.text || rel.stage}`, rel.since ? [' · ', waitClock({ since: rel.since })] : '')
           : note || ship || gone
             ? h('span', { class: `note${quiet && !unread ? ' t' : ''}` }, ship, gone ? h('span', { class: 'closed-at', title: gone.full }, `Dismissed ${gone.short}`) : '', gone && note ? ' · ' : '', note)

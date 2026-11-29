@@ -81,7 +81,7 @@ export interface ReadFailed {
   error: true;
 }
 
-// Round 4: ci-host.js (GET api/host-load: src/routes/machines.ts, src/host-load.ts HostLoad, src/ci-hold.ts heldRows, src/reaper.ts)
+// Round 4: ci-host.js (GET api/host-load: src/routes/machines.ts, src/host-load.ts HostLoad, src/reaper.ts)
 export type HostJobKind = 'turn' | 'deploy' | 'apk' | 'app';
 
 export interface HostWaits {
@@ -113,8 +113,6 @@ export interface HostLongJob {
   ticket: number;
   who: string;
   what: string;
-  quiet: boolean;
-  held: boolean;
   slug: string;
   state: HostLongState;
   since: number;
@@ -125,31 +123,6 @@ export interface HostLongJob {
   scheme: string;
   number?: number;
   schemeId?: number;
-}
-
-export type HoldKind = 'proof' | 'heavy' | 'suite' | 'main' | 'check' | 'early';
-
-/** src/ci-hold.ts heldRows: a held run with its minion and scheme. */
-export interface HostHeldRun {
-  kind: HoldKind;
-  what: string;
-  url: string;
-  ticket: number | null;
-  since: number;
-  why: string;
-  phase: 'stopping' | 'held' | 'resumed';
-  number?: number;
-  schemeId?: number;
-  scheme?: string;
-}
-
-export interface HostHold {
-  off: boolean;
-  why: string | null;
-  busy: string | null;
-  running: { kind: HoldKind | 'ship'; what: string; url: string | null; ticket: number | null }[];
-  held: HostHeldRun[];
-  cap: string | null;
 }
 
 /** src/reaper.ts byMinion (MinionProcs). */
@@ -191,7 +164,6 @@ export interface HostLoad {
   now: number;
   minions?: HostMinion[];
   reaped?: HostReaped[];
-  hold?: HostHold | null;
 }
 
 // Round 4: ci-numbers.js (GET api/projects/:id/ci-numbers: src/ci-numbers.ts CiNumbers.view)
@@ -330,11 +302,6 @@ export interface CiRunner {
   busy: boolean;
   labels: string[];
   job: string | null;
-  offlineSince: number | null;
-  /** Its PC's agent stopped it on Citadel's plan (#2239): asleep, not offline. */
-  asleep?: true;
-  /** Why it sleeps, as a wait (#2340): on purpose, wakes when a job comes. */
-  waitsOn?: WaitsOn;
 }
 
 export interface CiWaitingJob {
@@ -519,8 +486,6 @@ export interface CiPoolMachine {
     /** Its owner's manners holding new starts (F4, src/owner-busy.ts heldWords), after "is "; null or left out: none. */
     held?: string | null;
   } | null;
-  /** The schemes it lends CI still on their standing runners, which Pause doesn't hold. */
-  standing?: number[];
   running: CiPoolRunning[];
 }
 
@@ -533,24 +498,6 @@ export interface CiPool {
   machines: CiPoolMachine[];
   /** Nothing can be started: the line only says what would be. */
   watching: boolean;
-  /** The schemes the viewer sees that are on the pool. */
-  pooled: number[];
-  /** Each scheme's old runners parked while its move to the pool is on trial (src/runner-park.ts, P6). */
-  parked?: CiPoolParked[];
-}
-
-export interface CiPoolParked {
-  scheme: number;
-  /** Runners GitHub has parked. */
-  runners: number;
-  /** Runners still being parked or put back. */
-  waiting: number;
-  /** The move passed: they come off for good. */
-  kept: boolean;
-  /** Every old runner is parked, so they may be removed for good. */
-  ready: boolean;
-  /** What GitHub last refused, while Citadel tries again. */
-  error: string | null;
 }
 
 /** A scheme's one dot (src/attention.ts Verdict, #2352): every list row and pill reads it. */

@@ -62,8 +62,6 @@ export const pushLog = (r: ReturnType<typeof setup>) => writeFileSync(join(r.dir
 
 export const pushes = (dir: string) => (existsSync(join(dir, 'pushes')) ? readFileSync(join(dir, 'pushes'), 'utf8').trim().split('\n') : []);
 
-export const holdOn = (r: ReturnType<typeof setup>) => rmSync(join(git(r.live, 'rev-parse', '--absolute-git-dir'), 'cc-deploy', 'hold-off'));
-
 // Ship 2, landed while ship 1 holds the line in its deploy; ship 2 is refused before it gets a ticket, so line() can't wait for it.
 export async function refusedBehind(change: [string, string], extra: Record<string, string>, before: (r: ReturnType<typeof setup>) => void = () => {}) {
   const l = await line(

@@ -751,20 +751,14 @@ function ciAgentVersion(r) {
   return row([os, ' ', chip, ' ', h('span', { class: 'ci-agent-ver' }, h('code', {}, u.version), ...behind)], u.why ? `${u.why}.` : '');
 }
 
-/** Why an old CI runner agent wants updating (Build 7 M6b), and the line for each one there.
- * @param {{ runner_update: { url?: string | null, os: ('windows' | 'linux')[], plans?: boolean } }} m */
+/** Why an old CI runner agent wants updating (#2310), and the line for each one there.
+ * @param {{ runner_update: { url?: string | null, os: ('windows' | 'linux')[] } }} m */
 function ciAgentUpdate(m) {
   const u = (m.runner_update.url ?? location.origin).replace(/\/$/, '');
   return h(
     'div',
     {},
-    h(
-      'div',
-      { class: 'cui-notice', 'data-tone': 'warn', role: 'status' },
-      h('strong', {}, 'Its CI runner agent is from before.'),
-      m.runner_update.plans ? " It keeps every runner awake and squeezes the others to 30% while a ship runs, instead of following this PC's balance." : ' It can’t update itself yet.',
-      ' Run its install once more; from then on it updates itself, and its runners and token stay.',
-    ),
+    h('div', { class: 'cui-notice', 'data-tone': 'warn', role: 'status' }, h('strong', {}, 'Its CI runner agent is from before.'), ' It can’t update itself yet.', ' Run its install once more; from then on it updates itself, and its runners and token stay.'),
     m.runner_update.os.map((os) => [h('p', { class: 'small' }, CI_AGENT_UPDATE[os].where), markdownElement(`\`\`\`${CI_AGENT_UPDATE[os].tag}\n${CI_AGENT_UPDATE[os].line(u)}\n\`\`\``)]),
   );
 }

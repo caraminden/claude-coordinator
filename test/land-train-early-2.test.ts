@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import { ci, git, landAsync } from './land-fixture.ts';
 import { line, bad, realOf, shared } from './land-train-fixture.ts';
 import { until } from './wait.ts';
-import { retro, own, pushLog, pushes, holdOn, refusedBehind, busyCheck, light, heavyCalls, lockHeld } from './land-train-early-setup.ts';
+import { retro, own, pushLog, pushes, refusedBehind, busyCheck, light, heavyCalls, lockHeld } from './land-train-early-setup.ts';
 
 test('early next train: an early run that went red is dropped and runs again on its turn, and the train is bisected as usual (#1366)', async () => {
   const l = await line([{}, {}, {}, {}, { change: ['red.txt', 'red\n'] }], (d) => ({ ...shared(d), LAND_TRAIN_MAX: '1', FAKE_RED_PATH: 'red.txt' }));
@@ -34,7 +34,7 @@ test("early next train: a record for a ship that wasn't next is dropped by the n
   assert.ok(!existsSync(join(l.state, 'early')));
 });
 
-test('early next train: with no free runner nothing is pushed early, and with LAND_EARLY=0, <state>/early-off or the CI hold on nothing is tried (#1366, #1902)', async () => {
+test('early next train: with no free runner nothing is pushed early, and with LAND_EARLY=0, or <state>/early-off nothing is tried (#1366)', async () => {
   // The one runner is online, so each ship's CI waits for its run, but busy (a heavy job holds it), so never free.
   const runners = JSON.stringify({ runners: [{ status: 'online', busy: true, labels: [{ name: 'citadel-ci-linux' }] }] });
   const l = await line(
@@ -48,35 +48,15 @@ test('early next train: with no free runner nothing is pushed early, and with LA
   assert.doesNotMatch(done[3].stderr, /early next train/);
   assert.deepEqual(retro(l.r.dir, ' · early train · '), []);
   l.done();
-  for (const how of ['env', 'file', 'hold'] as const) {
-    // With the hold on (#1906) it goes at a deploy alone, and not while another job is on the CI desktop.
-    const off = await line([{}, {}, {}, {}], (d) => ({ ...shared(d), LAND_TRAIN_MAX: '1', ...(how === 'env' ? { LAND_EARLY: '0' } : {}), ...(how === 'hold' ? { FAKE_ACTIVE: '1' } : {}) }), how === 'hold' ? holdOn : undefined);
+  for (const how of ['env', 'file'] as const) {
+    const off = await line([{}, {}, {}, {}], (d) => ({ ...shared(d), LAND_TRAIN_MAX: '1', ...(how === 'env' ? { LAND_EARLY: '0' } : {}) }));
     if (how === 'file') writeFileSync(join(off.state, 'early-off'), '');
     const offDone = await off.go();
     offDone.forEach((d, i) => assert.equal(d.status, 0, `${how}: ship ${i + 1}: ${d.stderr}`));
     const said = offDone.map((d) => d.stderr).join('\n');
-    if (how === 'hold') assert.match(said, /early next train: another Citadel job is on the CI desktop or queued, so ticket\/\d-x's CI waits for its turn/);
-    assert.doesNotMatch(said, how === 'hold' ? /is stacked on this train's top/ : /early next train/, how);
+    assert.doesNotMatch(said, /early next train/, how);
     assert.deepEqual(retro(off.r.dir, ' · early train · '), [], how);
     off.done();
-  }
-});
-
-test('with the CI hold on, the next train goes early at the deploy on an idle desktop, and an own check only when nothing else runs (#1906)', async () => {
-  const l = await line([{}, {}, {}, {}], (d) => ({ ...shared(d), LAND_TRAIN_MAX: '1' }), holdOn);
-  const done = await l.go();
-  done.forEach((d, i) => assert.equal(d.status, 0, `ship ${i + 1}: ${d.stderr}`));
-  const said = done.map((d) => d.stderr).join('\n');
-  assert.match(said, /early next train: ticket\/\d-x.* its CI starts now, while this one deploys/);
-  assert.doesNotMatch(said, /while this one's CI runs/);
-  l.done();
-  for (const active of ['0', '1']) {
-    const c = await line([{}, {}], (d) => ({ ...own(d), FAKE_ACTIVE: active }), holdOn);
-    const ships = await c.go();
-    ships.forEach((d, i) => assert.equal(d.status, 0, `ship ${i + 1}: ${d.stderr}`));
-    if (active === '0') assert.match(ships[1].stderr, /own check: green/);
-    else assert.match(ships[1].stderr, /own check: another Citadel job is on the CI desktop or queued, so this joins the line unchecked/);
-    c.done();
   }
 });
 
@@ -275,17 +255,17 @@ test('light check: no verdict joins the line; with no side runner registered, or
   }
 });
 
-// #2242: a busy or asleep side runner is waited for, not skipped (the fake heavy-ci's FAKE_QUEUED: its CI queue wait),
+// #2242: a busy or offline side runner is waited for, not skipped (the fake heavy-ci's FAKE_QUEUED: its CI queue wait),
 // with the wait in the retro line; nothing taking it in the queue limit, or another ship's light check holding the side
 // runner past LAND_LIGHT_CHECK_LOCK_WAIT, joins the line unchecked, saying so.
 test("light check: a busy side runner or another ship's light check is waited for, the wait in its retro line; nothing taking it joins the line unchecked (#2242)", async () => {
   for (const [extra, hold, said, logged] of [
     [{ FAKE_QUEUED: '14' }, false, /land: light check: green in \d+ s, so it joins the line/, [/^light check · ticket\/2-x · green · \d+s · runner after (1[4-9]|[2-9]\d|\d{3})s$/]],
     [
-      { FAKE_NO_RUNNER: 'no runner took it within 360 s (busy with a longer job, or asleep or off), so the CI run is cancelled', LAND_LIGHT_CHECK_LIMIT: '400' },
+      { FAKE_NO_RUNNER: 'no runner took it within 360 s (busy with a longer job, or off), so the CI run is cancelled', LAND_LIGHT_CHECK_LIMIT: '400' },
       false,
-      /land: light check: nothing ran on CI \(no runner took it within 360 s \(busy with a longer job, or asleep or off\), so the CI run is cancelled\), so this joins the line unchecked/,
-      [/^light check · ticket\/2-x · skipped: nothing ran on CI \(no runner took it within 360 s \(busy with a longer job, or asleep or off\), so the CI run is cancelled\) · \d+s$/],
+      /land: light check: nothing ran on CI \(no runner took it within 360 s \(busy with a longer job, or off\), so the CI run is cancelled\), so this joins the line unchecked/,
+      [/^light check · ticket\/2-x · skipped: nothing ran on CI \(no runner took it within 360 s \(busy with a longer job, or off\), so the CI run is cancelled\) · \d+s$/],
     ],
     [{ LAND_LIGHT_CHECK_LOCK_WAIT: '1' }, true, /land: light check: another ship's light check held the side runner for [1-9]\d* s, so this joins the line unchecked/, [/^light check · ticket\/2-x · skipped: another ship's light check held the side runner · \d+s$/]],
   ] as [Record<string, string>, boolean, RegExp, RegExp[]][]) {

@@ -111,7 +111,7 @@ export function hostLoadBlock(l) {
       : emptyCard('No heavy jobs this week', 'Builds and test runs show here by the machine or CI they ran on.', { mark: '·', hue: 'muted' }),
   );
 
-  return h('section', { class: 'ci-block ci-host' }, h('h3', { class: 'settings-section', 'data-hue': 'running' }, 'Host load'), h('div', { class: 'settings-rows' }, slots, line, holdRow(l), longRow(l), week, places, minionsRow(l)));
+  return h('section', { class: 'ci-block ci-host' }, h('h3', { class: 'settings-section', 'data-hue': 'running' }, 'Host load'), h('div', { class: 'settings-rows' }, slots, line, longRow(l), week, places, minionsRow(l)));
 }
 
 /** @param {{ schemeId?: number; scheme?: string | number; number?: number }} m */
@@ -163,64 +163,20 @@ function minionsRow(l) {
   return row;
 }
 
-// Deploys first (#1902), one Citadel job at a time (#1906): what runs on the CI desktop, what waits and why (src/ci-hold.ts).
-/** @type {Record<string, string>} */
-const RUNS = { ship: 'ship', main: 'main', check: 'own check', early: 'early tests', proof: 'flake proof', heavy: 'heavy job', suite: 'test run' };
-/** A held run, or a long job a ship's hold handed over, as "One job at a time" lists it. */
-/** @typedef {{ since: number; what: string; why: string; phase?: string; who?: string; scheme?: string; number?: number; schemeId?: number; url?: string | null }} HoldItem */
-
-/** @param {HostLoad} l */
-function holdRow(l) {
-  if (!l.hold) return '';
-  const { off, why, busy, running = [], cap } = l.hold;
-  const handed = (l.long ?? []).filter(handedOver).map((j) => ({ ...j, why: why ?? busy ?? (j.quiet ? 'starts within a minute' : 'starts at 2am') }));
-  /** @type {HoldItem[]} */
-  const runs = [...l.hold.held, ...handed].sort((a, b) => a.since - b.since);
-  const waits = runs.filter((r) => r.phase !== 'resumed').length;
-  const chip = off ? toneChip('warn', 'Off') : waits ? toneChip('warn', `${waits} held`) : runs.length ? toneChip('info', 'Starting again') : why ? toneChip('info', 'Ships first') : running.length ? toneChip('info', `${running.length} running`) : toneChip('ok', 'Nothing held');
-  const note = off ? 'nothing is held: jobs run side by side' : runs.length ? `longest ${held(runs[0], l.now)}` : (why ?? busy ?? 'optional jobs start at once');
-  const [row] = settingsRow(
-    { key: 'host-hold', icon: 'lock', hue: runs.length || off ? 'waiting' : 'done', title: 'One job at a time', summary: [chip, note] },
-    runs.length || running.length || cap
-      ? h(
-          'div',
-          { class: 'hue-rows' },
-          ...running.map((r) => hueRow({ hue: 'running', meta: RUNS[r.kind] }, r.kind === 'ship' ? "A ship's tests" : r.what, h('span', { class: 'muted' }, ' · running now'), r.url ? [' · ', h('a', { href: r.url, target: '_blank', rel: 'noopener' }, 'CI run')] : '')),
-          ...runs.map((r) =>
-            hueRow(
-              { hue: r.phase === 'resumed' ? 'running' : 'waiting', meta: held(r, l.now) },
-              r.scheme ? schemeTag(r.scheme, r.number ? r.scheme : r.who) : '',
-              r.number ? [' ', minionLink(r)] : '',
-              ` ${r.what} · `,
-              h('span', { class: 'muted' }, r.phase === 'resumed' ? 'starting again' : r.why),
-              r.url ? [' · ', h('a', { href: r.url, target: '_blank', rel: 'noopener' }, 'CI run')] : h('span', { class: 'muted' }, ' · no CI run yet'),
-            ),
-          ),
-          cap ? hueRow({ hue: 'waiting', meta: 'ships first' }, cap) : '',
-        )
-      : emptyCard('Nothing runs or waits', 'Citadel runs one heavy job at a time here: ships first, then the full run on main, then checks, then heavy jobs and test runs started by hand. One flake proof at a time may run beside ships.'),
-    h(
-      'p',
-      { class: 'look-prose' },
-      "Order: a ship's tests (never stopped), the full run on main, a ship's own check or the next ship's early tests, then everything else. A ship stops whatever runs except a flake proof. One flake proof at a time runs beside ships; the others wait, the longest held first. The full run on main waits for a gap between ships; after 4 hours of waiting it starts anyway. A stopped job starts again from its beginning by itself, unless it was a check whose ship has gone on. A job that has been running for 4 hours keeps no other waiting, and a job held 2 hours is told to its scheme's Taskmaster (main's full run, 2 hours after its 4 are up). While a minion's job is held, its row in the minion list says since when and why.",
-    ),
-  );
-  return row;
-}
-
 // Long jobs (#1363): `citadel-heavy --long` queues them for the scheme's CI at night, from 2am (src/long-jobs.ts).
-/** @param {HostLongJob} j */
-const handedOver = (j) => (j.quiet || j.held) && j.state === 'queued'; // in "One job at a time"
 /** @type {Record<string, string>} */
 const LONG = { queued: 'waits for 2am', dispatched: 'sent to CI, waiting for a runner', running: 'running on CI', done: 'passed' };
 /** @type {Record<string, string>} */
 const LONG_HUE = { queued: 'waiting', dispatched: 'running', running: 'running', done: 'done', failed: 'danger', lost: 'danger' };
+/** What a job's time on its row counts from; an ended one's is "ago". @type {Record<string, string>} */
+const LONG_SINCE = { queued: 'queued', dispatched: 'for', running: 'for' };
 /** @param {HostLoad} l */
 function longRow(l) {
-  const jobs = (l.long ?? []).filter((j) => !handedOver(j));
+  const jobs = l.long ?? [];
   const running = jobs.filter((j) => j.state === 'running' || j.state === 'dispatched').length,
-    queued = jobs.filter((j) => j.state === 'queued').length;
-  const summary = running || queued ? [running && toneChip('info', `${running} running`), queued && toneChip('warn', `${queued} queued`)].filter(Boolean) : [toneChip('ok', 'None queued'), jobs.length ? `${jobs.length} ended today` : 'run at night, from 2am'];
+    queued = jobs.filter((j) => j.state === 'queued').length,
+    failed = jobs.filter((j) => j.state === 'failed' || j.state === 'lost').length;
+  const summary = running || queued || failed ? [running && toneChip('info', `${running} running`), queued && toneChip('warn', `${queued} queued`), failed && toneChip('danger', `${failed} failed`)].filter(Boolean) : [toneChip('ok', 'None queued'), jobs.length ? `${jobs.length} ended today` : 'run at night, from 2am'];
   const [row] = settingsRow(
     { key: 'host-long', icon: 'rows', hue: running ? 'running' : queued ? 'waiting' : 'done', title: 'Long jobs', summary },
     jobs.length
@@ -229,7 +185,7 @@ function longRow(l) {
           { class: 'hue-rows' },
           ...jobs.map((j) =>
             hueRow(
-              { hue: LONG_HUE[j.state], meta: held(j, l.now) },
+              { hue: LONG_HUE[j.state], meta: LONG_SINCE[j.state] ? `${LONG_SINCE[j.state]} ${held(j, l.now)}` : `${held(j, l.now)} ago` },
               schemeTag(j.scheme, j.who),
               `${j.what} · `,
               h('span', { class: 'muted' }, LONG[j.state] ?? (j.state === 'failed' ? `failed, exit ${j.code}` : `lost: ${j.why ?? 'no result'}`)),

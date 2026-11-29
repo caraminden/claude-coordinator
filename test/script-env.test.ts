@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { SCRIPT_ENV, scriptEnv } from './script-env.ts';
+import { SCRIPT_ENV, offlineEnv, scriptEnv } from './script-env.ts';
 
 const root = join(import.meta.dirname, '..');
 const tools = join(root, 'tools');
@@ -81,5 +81,31 @@ test('the suites that start land.sh, deploy.sh or run-tests.sh start them with s
       `${f} must build its env with scriptEnv (test/script-env.ts)`,
     );
     assert.doesNotMatch(text, /\.\.\.process\.env\b(?![^}]*\bscriptEnv)/, `${f} spreads process.env itself: use scriptEnv()`);
+  }
+});
+
+test("offlineEnv drops the turn's server address, token and minion, and every *_TOKEN, as well as scriptEnv's", () => {
+  const live = { COORDINATOR_API: 'http://127.0.0.1:8573', COORDINATOR_TOKEN: 't', COORDINATOR_TICKET: '1', CITADEL_POOL_PORT: '1', GH_TOKEN: 'g', CITADEL_HEAVY_HELD: '1' };
+  const was = Object.fromEntries(Object.keys(live).map((n) => [n, process.env[n]]));
+  Object.assign(process.env, live);
+  try {
+    const env = offlineEnv({ COORDINATOR_TICKET: '42', KEEP: 'x' });
+    for (const n of Object.keys(live).filter((n) => n !== 'COORDINATOR_TICKET')) assert.equal(env[n], undefined, `${n} leaked`);
+    assert.deepEqual([env.COORDINATOR_TICKET, env.KEEP], ['42', 'x'], 'extra can still set one on purpose');
+  } finally {
+    for (const [n, v] of Object.entries(was)) v === undefined ? delete process.env[n] : (process.env[n] = v);
+  }
+});
+
+// The suites that start citadel-heavy where a job CI gives back may go to tools/heavy-builds.ts, which asks the server in
+// COORDINATOR_API to place it on a real machine (#2426: 66 jobs reached a desktop). They build every env with offlineEnv.
+// (citadel-heavy.test.ts and heavy-builds.test.ts set COORDINATOR_API themselves, to nothing or to a fake server.)
+const OFFLINE = ['heavy-ci.test.ts'];
+
+test('the suites that start citadel-heavy off --here start it offline', () => {
+  for (const f of OFFLINE) {
+    const text = readFileSync(join(import.meta.dirname, f), 'utf8');
+    assert.ok(text.includes("from './script-env.ts'") && text.includes('offlineEnv('), `${f} must build its env with offlineEnv (test/script-env.ts)`);
+    assert.doesNotMatch(text, /\.\.\.process\.env\b/, `${f} spreads process.env itself, which carries the turn's server and token: use offlineEnv()`);
   }
 });

@@ -8,7 +8,7 @@ import type { Problem } from './ci-problems.ts';
 import type { Role } from './machine-roles.ts';
 import type { Next, Target } from './releases.ts';
 import type { Verdict as StatusVerdict } from './status-page.ts';
-import { asleepWait, blocked, ciPage, itself, type WaitsOn } from './waits-on.ts';
+import { blocked, ciPage, itself, type WaitsOn } from './waits-on.ts';
 
 /**
  * you: a person is named and nothing moves until they act. stuck: it won't move by itself and nobody is on it, or a
@@ -45,8 +45,8 @@ export interface Facts {
   schemes: { id: number; name: string }[];
   /** Each release target's next release (src/releases.ts view), only the fields read here. */
   releases: { target: Pick<Target, 'id' | 'projectId' | 'name'>; next: Pick<Next, 'since' | 'text' | 'eta' | 'waitsOn'> | null }[];
-  /** CI's open problems per scheme (src/ci-health.ts snapshot), and its standing runners asleep on purpose (#2340). */
-  ci: { scheme: number; problems: Problem[]; asleep: { name: string; since: number }[] }[];
+  /** CI's open problems per scheme (src/ci-health.ts snapshot). */
+  ci: { scheme: number; problems: Problem[] }[];
   /** Status verdicts with the scheme they belong to: each app's, and the server's on the scheme that ships it. */
   /** `target` is what Investigate names (citadel, app:<name>); `fixing` the tiles an open minion is on. */
   status: { scheme: number; name: string; target: string; verdict: StatusVerdict; fixing: string[] }[];
@@ -148,7 +148,7 @@ export function attentionItems(f: Facts): Item[] {
 
   // A Ship It go is not here: it stays in its minion's chat and the Needs-you list, not on Releases (Cara, 2026-11-29).
 
-  for (const { scheme, problems, asleep } of f.ci) {
+  for (const { scheme, problems } of f.ci) {
     if (!shown.has(scheme)) continue;
     for (const x of problems) {
       const what = x.plain?.what ?? x.title.replace(/^CI: /, '');
@@ -169,7 +169,6 @@ export function attentionItems(f: Facts): Item[] {
       const investigate = item.group === 'stuck' && Number.isInteger(workflow) ? { label: 'Investigate', post: `api/projects/${scheme}/ci/investigate`, body: { workflow } } : null;
       items.push({ id: `ci:${scheme}:${x.key}`, scheme, what, pages, ...item, ...(investigate ? { action: investigate } : item.waitsOn.page && { action: item.waitsOn.page }) });
     }
-    for (const r of asleep) items.push({ id: `asleep:${scheme}:${r.name}`, scheme, group: 'quiet', what: `${r.name} is asleep`, waitsOn: asleepWait(r.since), pages: ['ci'] });
   }
 
   // Each Status reading that rings is an item of its own (#2354; Cara, 2026-11-28: "keep the rest minimized with summaries"): bad with

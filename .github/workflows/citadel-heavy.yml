@@ -31,7 +31,6 @@ on:
 
 permissions:
   contents: read
-  id-token: write # the run's own token, no secret: the ask below
 
 jobs:
   heavy:
@@ -39,7 +38,7 @@ jobs:
     # four ships in a row to the suite on perigee on 2026-11-20. The first runner stays the ships' (tests.yml, #1240);
     # a heavy job waits behind a proof instead, and heavy-ci.ts waits too while CI is busy. A long job goes to the runner
     # with the long label (#1592): on 2026-11-22 one held the side runner from 02:04 to 07:30 and five proofs queued behind it.
-    # citadel-heavy-suite (#2120): Citadel puts it on one runner of the PC with room for a full suite (src/heavy-place.ts).
+    # citadel-heavy-suite (#2120): its size; the runner pool starts it on a PC with room for a full suite (src/runner-pool.ts).
     runs-on: ${{ (vars.CI_RUNNER == 'github' || inputs.runner == 'github') && 'ubuntu-latest' || (inputs.long == 'true' && fromJSON('["self-hosted", "citadel-ci-linux", "citadel-ci-linux-long", "citadel-heavy-suite"]') || fromJSON('["self-hosted", "citadel-ci-linux", "citadel-ci-linux-side", "citadel-heavy-suite"]')) }}
     timeout-minutes: ${{ fromJSON(inputs.minutes || '60') }}
     steps:
@@ -50,9 +49,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 26 # perigee's
-      # Deploys first (#1902): while a ship is in line this run is stopped here and Citadel starts it again (tools/ci-hold-ask.ts).
-      - name: ask Citadel whether ships go first
-        run: if [ -f tools/ci-hold-ask.ts ]; then node tools/ci-hold-ask.ts; fi # a snapshot from before #1902 has none
       # Ubuntu 24.04's AppArmor blocks the user namespaces Chrome's sandbox needs on GitHub's own runners (#2198).
       - name: Chrome's sandbox on GitHub's runners
         if: runner.environment == 'github-hosted'
@@ -132,15 +128,6 @@ jobs:
         if: always()
         continue-on-error: true
         run: if [ -x tools/ci-window.sh ]; then tools/ci-window.sh --close; fi
-      # Its room on the PC is free at once (Citadel #2120): Citadel placed this job there by its heavy label and held room
-      # for it; without this step the room is freed at Citadel's next look at GitHub. The run's own token, no secret.
-      - name: tell Citadel its room is free
-        if: always()
-        continue-on-error: true
-        shell: bash
-        run: |
-          t=$(curl -fsS -m 15 -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=citadel-ci-store" | sed -n 's/.*"value":"\([^"]*\)".*/\1/p')
-          curl -fsS -m 15 -X POST -H "Authorization: Bearer $t" -H 'content-type: application/json' -d "{\"runner\":\"$RUNNER_NAME\"}" "${CITADEL_STORE_URL:-http://perigee.tail59477f.ts.net:8574}/api/heavy/done" || true
       # Only this job's: a suite stopped at its limit or cancelled never got to its own cleanup (#1900).
       - name: clear what this job left running
         if: always()

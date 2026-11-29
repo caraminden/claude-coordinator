@@ -35,6 +35,8 @@ const STUB = pageStub(
     mix.forEach((m, i) => { m.id = 300 + i; m.number = 30 + i; });
     cabals[0].members = mix;
   }
+  // ?sealed: H2 is sealed, with its own row in the list (hidden while the card is shut).
+  if (location.search === '?sealed') cabals[0].members[1].state = 'sealed';
   // ?leadcard: the Overseer has a question of its own.
   if (location.search === '?leadcard') lead.open_cards = [{ minion: 101, kind: 'question', what: 'question', label: 'Q', href: '#/p/1/t/7?e=9' }];
   window.stubCabals = cabals;
@@ -44,7 +46,7 @@ const STUB = pageStub(
   const waiter = { id: 201, project_id: 1, kind: 'ticket', number: 21, title: 'H2 work', status: 'idle', build: 10, updated_at: 0, created_at: 0, open_cards: [{ minion: 201, kind: 'question', what: 'question', label: 'Q', href: '#/p/1/t/21?e=5' }] };
   function route(path, url) {
     if (path === 'api/projects') return reply(200, [{ id: 1, name: 'Alpha', inbox: 0, icon: null }]);
-    if (path === 'api/projects/1') return reply(200, { project: { id: 1, name: 'Alpha', instructions: '' }, coordinator, tickets: location.search === '?waits' ? [lead, other, waiter] : location.search === '?mix' ? [lead, other, ...mixRows] : [lead, other], seen: {}, person_notes: {}, pins: [], cabals: location.search === '?late' && !window.formed ? [] : cabals, builds: [{ build: 10, merged: 1, open: 1, behind: 42 }], build_previews: true });
+    if (path === 'api/projects/1') return reply(200, { project: { id: 1, name: 'Alpha', instructions: '' }, coordinator, tickets: location.search === '?sealed' ? [lead, other, { id: 201, project_id: 1, kind: 'ticket', number: 21, title: 'H2 work', status: 'idle', build: 10, updated_at: 0, created_at: 0 }] : location.search === '?waits' ? [lead, other, waiter] : location.search === '?mix' ? [lead, other, ...mixRows] : [lead, other], seen: {}, person_notes: {}, pins: [], cabals: location.search === '?late' && !window.formed ? [] : cabals, builds: [{ build: 10, merged: 1, open: 1, behind: 42 }], build_previews: true });
     // The Overseer's chat strip (#2303): the board in roster order, not started first and finished last.
     if (path === 'api/tickets/101/cabal') {
       const bm = (label, state) => ({ row: 1, label, title: label, number: null, project_id: 1, scheme: null, open: true, lane: '', role: '', state, word: state, after: null, note: '', note_at: null, spend: 0, risk: null, claims: [], files: [], doubled: [] });
@@ -52,7 +54,7 @@ const STUB = pageStub(
     }
     if (path === 'api/projects/1/recap') return reply(200, { since: null, turns: {} });
     let m;
-    if ((m = path.match(/^api\\/tickets\\/(\\d+)$/))) return reply(200, { ticket: m[1] === '100' ? coordinator : lead });
+    if ((m = path.match(/^api\\/tickets\\/(\\d+)$/))) return reply(200, { ticket: m[1] === '100' ? coordinator : m[1] === '201' ? { id: 201, project_id: 1, kind: 'ticket', number: 21, title: 'H2 work', status: 'idle', build: 10, updated_at: 0, created_at: 0 } : lead });
     if ((m = path.match(/^api\\/tickets\\/(\\d+)\\/events$/))) return reply(200, url.search.includes('after=') ? [] : { events: [], tasks: [], more: false });
   }
 `,
@@ -155,6 +157,29 @@ test("a chat click in the scheme keeps the Plot's card (#2274)", { skip }, async
   await waitFor(page, 'the other chat', `import('/base.js').then((m) => { window.shown = m.view.id; }) && window.shown === 102`);
   assert.equal(await page.eval(`import('/base.js').then((m) => m.view.cabals?.length ?? 0)`), 1);
   assert.ok(await page.eval(`!!document.querySelector('.cabal-card')`));
+});
+
+// Cara, 2026-11-29: "Is there something causing Plots to expand themselves?" Her pick: never open by itself. The Overseer is
+// never a row and a sealed member's row is hidden while the card is shut, so opening their chat used to open the card.
+for (const [what, search, id, shown] of [
+  ["the Overseer's chat", '?x', 7, 101],
+  ["a sealed member's chat", '?sealed', 21, 201],
+]) {
+  test(`opening ${what} leaves the Plot's card shut (#2448)`, { skip }, async () => {
+    const page = await browser.page(`${base}${search}#/p/1/t/${id}`, { width: 1280, height: 800 });
+    await waitFor(page, 'the card to draw', `document.querySelector('.cabal-card')`);
+    await waitFor(page, 'that chat', `import('/base.js').then((m) => { window.shown = m.view.id; }) && window.shown === ${shown}`);
+    await page.eval(`import('/sidebar.js').then((m) => m.revealActiveRow())`);
+    assert.equal(await page.eval(`document.querySelector('.cabal-card').hasAttribute('data-open')`), false);
+  });
+}
+
+test("clicking from another chat to the Overseer's leaves the Plot's card shut (#2448)", { skip }, async () => {
+  const page = await browser.page(`${base}#/p/1/t/8`, { width: 1280, height: 800 });
+  await waitFor(page, 'the card to draw', `document.querySelector('.cabal-card')`);
+  await page.eval(`location.hash = '#/p/1/t/7'`);
+  await waitFor(page, 'the Overseer', `import('/base.js').then((m) => { window.shown = m.view.id; }) && window.shown === 101`);
+  assert.equal(await page.eval(`document.querySelector('.cabal-card').hasAttribute('data-open')`), false);
 });
 
 // #2277 (Cara, 2026-11-27): the Overseer is the header; a shut card lists every started member, an open one adds the not-started

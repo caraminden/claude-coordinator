@@ -24,7 +24,7 @@ test('the job poll asks with ETags: an unchanged answer makes no counted call, a
     },
   });
   const sights: PoolSight[] = [];
-  const w = new ShipWatch({ repos: () => [repo], as: () => ({}), send: () => {}, get: gh.get, log: () => {}, queued: () => {}, pool: (s) => void sights.push(s) });
+  const w = new ShipWatch({ repos: () => [repo], as: () => ({}), onShips: () => {}, get: gh.get, log: () => {}, queued: () => {}, pool: (s) => void sights.push(s) });
   await w.tick(0);
   assert.equal(gh.counted.length, 5, 'the first look reads each path once (the pending list too, #2364): the in-progress list serves the ships and the pool');
   assert.deepEqual(
@@ -82,7 +82,7 @@ test("a queued run's running and finished jobs are in the pool's sight with thei
     [`repos/${repo}/actions/runs?status=in_progress&per_page=50`]: { workflow_runs: [{ id: 1, head_branch: 'main' }] },
   });
   const sights: PoolSight[] = [];
-  const w = new ShipWatch({ repos: () => [repo], as: () => ({}), send: () => {}, get: gh.get, log: () => {}, queued: (m) => assert.deepEqual([...m], [[repo, 1]], 'the queued count is still only the queued job'), pool: (s) => void sights.push(s) });
+  const w = new ShipWatch({ repos: () => [repo], as: () => ({}), onShips: () => {}, get: gh.get, log: () => {}, queued: (m) => assert.deepEqual([...m], [[repo, 1]], 'the queued count is still only the queued job'), pool: (s) => void sights.push(s) });
   await w.tick(0);
   assert.deepEqual(
     sights[0].jobs.map((j) => [j.id, j.status, j.runner]),
@@ -107,7 +107,7 @@ test("a run that drops off GitHub's lists is read on its own until its jobs end,
   const store = books();
   const m7 = deskPc();
   const pool = new RunnerPool({ scheme: (r) => (r === repo ? { id: PEEK, name: 'Peek Auras' } : null), first: () => null, machines: () => [m7], store, log: () => {}, now: () => now });
-  const w = new ShipWatch({ repos: () => [repo], as: () => ({}), send: () => {}, get: gh.get, log: () => {}, queued: () => {}, pool: (s) => void pool.pass(s) });
+  const w = new ShipWatch({ repos: () => [repo], as: () => ({}), onShips: () => {}, get: gh.get, log: () => {}, queued: () => {}, pool: (s) => void pool.pass(s) });
   const row = () => store.rows.find((r) => r.job_id === 11)!;
   await w.tick(now);
   assert.equal(row().ended_at, null);
@@ -143,7 +143,7 @@ test('a run that drops off the lists having finished in between is read once, an
   const m7 = deskPc();
   const pool = new RunnerPool({ scheme: (r) => (r === repo ? { id: PEEK, name: 'Peek Auras' } : null), first: () => null, machines: () => [m7], store, log: () => {}, now: () => now });
   const sights: PoolSight[] = [];
-  const w = new ShipWatch({ repos: () => [repo], as: () => ({}), send: () => {}, get: gh.get, log: () => {}, queued: () => {}, pool: (s) => void (sights.push(s), pool.pass(s)) });
+  const w = new ShipWatch({ repos: () => [repo], as: () => ({}), onShips: () => {}, get: gh.get, log: () => {}, queued: () => {}, pool: (s) => void (sights.push(s), pool.pass(s)) });
   await w.tick(now);
   now += POOL.pollMs;
   gh.pages[queuedRuns] = { workflow_runs: [] };
@@ -187,7 +187,7 @@ test("a dropped run whose read fails keeps its jobs open and is read again; afte
   const deps = () => ({ scheme: (r: string) => (r === repo ? { id: PEEK, name: 'Peek Auras' } : null), first: () => null, machines: () => [m7], store, log: () => {}, now: () => now });
   let pool = new RunnerPool(deps());
   const sights: PoolSight[] = [];
-  const watch = () => new ShipWatch({ repos: () => [repo], as: () => ({}), send: () => {}, get: gh.get, log: () => {}, queued: () => {}, openRuns: (r) => pool.openRuns(r), pool: (s) => void (sights.push(s), pool.pass(s)) });
+  const watch = () => new ShipWatch({ repos: () => [repo], as: () => ({}), onShips: () => {}, get: gh.get, log: () => {}, queued: () => {}, openRuns: (r) => pool.openRuns(r), pool: (s) => void (sights.push(s), pool.pass(s)) });
   let w = watch();
   const row = (id: number) => store.rows.find((r) => r.job_id === id)!;
   await w.tick(now);
@@ -248,38 +248,13 @@ test("the pool reads every queued run's jobs, past the five the queued counts re
   const gh = github(pages);
   const sights: PoolSight[] = [];
   let counts = new Map<string, number>();
-  const w = new ShipWatch({ repos: () => [repo], as: () => ({}), send: () => {}, get: gh.get, log: () => {}, queued: (q) => void (counts = q), pool: (s) => void sights.push(s) });
+  const w = new ShipWatch({ repos: () => [repo], as: () => ({}), onShips: () => {}, get: gh.get, log: () => {}, queued: (q) => void (counts = q), pool: (s) => void sights.push(s) });
   await w.tick(0);
   assert.deepEqual(
     sights[0].jobs.map((j) => j.id),
     [10, 20, 30, 40, 50, 60, 70],
   );
   assert.equal(counts.get(repo), 5, 'the queued counts read as before');
-});
-
-test("a repo whose scheme isn't on the pool costs GitHub what it did without the pool: five queued runs' jobs, no in-progress list, nothing in the pool's sight", async () => {
-  const [off, on] = ['caraminden/peek-auras', 'caraminden/delve'];
-  const runs = Array.from({ length: 7 }, (_, k) => ({ id: k + 1, head_branch: 'main' }));
-  const pages: Record<string, unknown> = {};
-  for (const repo of [off, on]) {
-    pages[`repos/${repo}/actions/runs?status=queued&per_page=20`] = { workflow_runs: runs };
-    pages[`repos/${repo}/actions/runs?status=in_progress&per_page=50`] = { workflow_runs: [] };
-    for (const r of runs) pages[`repos/${repo}/actions/runs/${r.id}/jobs?filter=latest&per_page=100`] = { jobs: [{ id: r.id * 10, name: 'build', status: 'queued', labels: ['self-hosted', 'ci'] }] };
-  }
-  const gh = github(pages);
-  const sights: PoolSight[] = [];
-  const w = new ShipWatch({ repos: () => [off, on], as: () => ({}), send: () => {}, get: gh.get, log: () => {}, queued: () => {}, pool: (s) => void sights.push(s), pooled: (repo) => repo === on });
-  await w.tick(0);
-  const asked = (repo: string) => gh.asked.filter((p) => p.includes(repo));
-  // What ShipWatch asked before the pool existed, for the same repo.
-  const before = github(pages);
-  await new ShipWatch({ repos: () => [off], as: () => ({}), send: () => {}, get: before.get, log: () => {}, queued: () => {} }).tick(0);
-  assert.deepEqual(asked(off), before.asked);
-  assert.ok(asked(on).length > before.asked.length, 'the pooled repo reads all seven runs and the in-progress list too');
-  // Read, with nothing listed: a job the pool still had open for it (its scheme just switched off) ends, never stays open for good.
-  assert.deepEqual([...sights[0].repos].sort(), [on, off].sort());
-  assert.ok(sights[0].jobs.length === 7 && sights[0].jobs.every((j) => j.repo === on));
-  assert.ok([...sights[0].runs].every((r) => r.startsWith(`${on}#`)));
 });
 
 test("a job GitHub made in a run it still lists as pending is in the pool's sight, marked pending, read once (#2364)", async () => {
@@ -301,7 +276,7 @@ test("a job GitHub made in a run it still lists as pending is in the pool's sigh
     [jobsOf(6)]: { jobs: [] },
   });
   const sights: PoolSight[] = [];
-  const w = new ShipWatch({ repos: () => [repo], as: () => ({}), send: () => {}, get: gh.get, log: () => {}, queued: () => {}, pool: (s) => void sights.push(s) });
+  const w = new ShipWatch({ repos: () => [repo], as: () => ({}), onShips: () => {}, get: gh.get, log: () => {}, queued: () => {}, pool: (s) => void sights.push(s) });
   await w.tick(0);
   assert.deepEqual(
     sights[0].jobs.map((j) => [j.id, j.name, j.status, !!j.pending]),
@@ -317,7 +292,7 @@ test("a job GitHub made in a run it still lists as pending is in the pool's sigh
 });
 
 test("a pending run's job is held with GitHub's reason, logged, and in the books, and starts once its run does (#2364)", async () => {
-  const w = poolWorld({ pooled: new Set([PEEK]), limit: 16 });
+  const w = poolWorld({ limit: 16 });
   const plan = (o: Partial<SeenJob> = {}) => w.j(w.peek, 51, { name: 'plan', ...o });
   const v = w.pool.pass(w.sight([plan({ pending: true })]));
   assert.equal(w.starts.length, 0, 'no runner for a job GitHub hands out to none');
@@ -341,7 +316,7 @@ test("a pending run's job is held with GitHub's reason, logged, and in the books
 });
 
 test("a pending run's desktop job takes no room or screen from one that can run (#2364, Codex review)", () => {
-  const w = poolWorld({ pooled: new Set([PEEK]), limit: 8 });
+  const w = poolWorld({ limit: 8 });
   const desk = (id: number, o: Partial<SeenJob> = {}) => w.j(w.peek, id, { labels: ['self-hosted', 'peek-auras-desktop'], ...o });
   // The pending one is older, so it would be first in line.
   const v = w.pool.pass(w.sight([desk(51, { pending: true, created: NOW - 600_000, labels: ['self-hosted', 'peek-auras-desktop', 'citadel-heavy-suite'] }), desk(52)]));
@@ -363,7 +338,7 @@ test("a failed read isn't passed off as new: the repo isn't counted as read, so 
   const runningRuns = `repos/${repo}/actions/runs?status=in_progress&per_page=50`;
   const gh = github({ [`repos/${repo}/actions/runs?status=queued&per_page=20`]: { workflow_runs: [] }, [runningRuns]: { workflow_runs: [] } });
   const sights: PoolSight[] = [];
-  const w = new ShipWatch({ repos: () => [repo], as: () => ({}), send: () => {}, get: gh.get, log: () => {}, queued: () => {}, pool: (s) => void sights.push(s) });
+  const w = new ShipWatch({ repos: () => [repo], as: () => ({}), onShips: () => {}, get: gh.get, log: () => {}, queued: () => {}, pool: (s) => void sights.push(s) });
   await w.tick(0);
   assert.ok(sights[0].repos.has(repo));
   delete gh.pages[runningRuns];

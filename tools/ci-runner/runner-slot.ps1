@@ -22,7 +22,7 @@
 
   Start -Session (runner pool P6, #2305) is for a `<scheme>-desktop` job, which opens windows, draws and reads the
   screen: the slot's task runs as the person signed in at the console instead (Interactive, their own desktop, as
-  add-runner.ps1 -Session -Visible did), under conhost --headless so no console shows. Measured in P0 (#2266): an
+  the retired add-runner.ps1 -Session -Visible did), under conhost --headless so no console shows. Measured in P0 (#2266): an
   on-demand Interactive task for the signed-in person starts in their session. Its folder is the slot's own desktop
   folder, C:\citadel-pool\<repo>\desktop-<n>, never the service slot-<n>: git refuses a checkout in a folder another
   account made ("dubious ownership"; Peek's desktop.yml, 2026-11-28), so the two kinds of job keep apart warm builds.
@@ -32,18 +32,19 @@
 
   SYSTEM never writes inside a slot folder, which a job can write: the launcher, running as NETWORK SERVICE (or the
   signed-in person), links the slot to the runner copy and wipes the last runner's files itself. Stop's deletes remove
-  links, never what they name. It never touches the standing runners (C:\actions-runner-*), never restarts the PC.
+  links, never what they name. It never touches a standing runner left from before (C:\actions-runner-*), never restarts the PC.
 
 .EXAMPLE
   .\runner-slot.ps1 -Op Start -Scheme 2 -Slot 1 -Once 0123... -CitadelUrl 'http://perigee.tail59477f.ts.net:8574'
 .EXAMPLE
   .\runner-slot.ps1 -Op Stop -Repo claude-coordinator -Slot 1
+  .\runner-slot.ps1 -Op Logs [-Repo claude-coordinator -Slot 1]   (read-only, #2443: the agent's log, and a slot's logs)
 #>
 [CmdletBinding()]
 param(
-  [Parameter(Mandatory)][ValidateSet('Update', 'Start', 'Stop', 'State', 'Delete')][string]$Op,
+  [Parameter(Mandatory)][ValidateSet('Update', 'Start', 'Stop', 'State', 'Delete', 'Logs')][string]$Op,
   [string]$Scheme,
-  # Stop only: the slot folder's repo name, as Start printed it.
+  # Stop and Logs: the slot folder's repo name, as Start printed it.
   [string]$Repo,
   [int]$Slot,
   [string]$Once,
@@ -193,7 +194,7 @@ if ($Op -eq 'Update') {
 }
 
 # Start and Stop: one slot of one scheme.
-if ($Slot -lt 1 -or $Slot -gt 16) { Stop-With 'Slot must be 1 to 16.' }
+if ($Op -ne 'Logs' -and ($Slot -lt 1 -or $Slot -gt 16)) { Stop-With 'Slot must be 1 to 16.' }
 $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $admin) { Stop-With 'Run this elevated (the agent runs as SYSTEM): it registers a task for NETWORK SERVICE.' }
 function Test-RepoName([string]$Name) { $Name -match '^[A-Za-z0-9_.-]{1,100}$' -and $Name -notmatch '^\.+$' }
@@ -216,6 +217,27 @@ if ($Op -eq 'Delete') {
   # The task ran in this folder: off too, so State lists no slot that isn't there. Start registers it again.
   if ($task -and (Get-SlotFolder $task $Slot) -eq $folder) { Unregister-ScheduledTask -TaskPath $TaskPath -TaskName $name -Confirm:$false }
   Write-Host "deleted $dir"
+  exit 0
+}
+
+# Logs (#2443), read-only: the last 100 lines of the agent's log (beside these scripts), and with -Repo and -Slot that slot's
+# slot.log, slot.prev.log and runner-console.log. A slot folder or file that is itself a link or junction is not read.
+if ($Op -eq 'Logs') {
+  function Write-Tail([string]$Title, [string]$Path) {
+    Write-Host "== $Title (last 100 lines) =="
+    $item = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+    if (-not $item -or $item.PSIsContainer -or $item.Attributes -band [IO.FileAttributes]::ReparsePoint) { Write-Host '(none)'; return }
+    Get-Content -LiteralPath $Path -Tail 100 | ForEach-Object { Write-Host $_ }
+  }
+  Write-Tail 'agent log' (Join-Path $PSScriptRoot 'runner-agent.log')
+  if (-not $Repo) { exit 0 }
+  if (-not (Test-RepoName $Repo)) { Stop-With 'Repo must be the slot folder''s repo name.' }
+  if ($Slot -lt 1 -or $Slot -gt 16) { Stop-With 'Slot must be 1 to 16.' }
+  $logTask = Get-ScheduledTask -TaskPath $TaskPath -TaskName "$Repo slot $Slot" -ErrorAction SilentlyContinue
+  $logDir = Join-Path (Join-Path $Pool $Repo) (Get-SlotFolder $logTask $Slot)
+  $dirItem = Get-Item -LiteralPath $logDir -Force -ErrorAction SilentlyContinue
+  if (-not $dirItem -or -not $dirItem.PSIsContainer -or $dirItem.Attributes -band [IO.FileAttributes]::ReparsePoint) { Stop-With "no slot folder $logDir" }
+  foreach ($f in 'slot.log', 'slot.prev.log', 'runner-console.log') { Write-Tail "$Repo slot ${Slot}: $f" (Join-Path $logDir $f) }
   exit 0
 }
 
@@ -321,14 +343,15 @@ Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'launch-slot.ps1') -Destination 
 $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
 $taskArgs = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$launcher`" -Slot `"$dir`" -Once $Once -CitadelUrl $CitadelUrl -SccachePort $(Get-SlotPort $Scheme $Slot) -UploadMbps $UploadMbps"
 if ($person) {
-  # On the person's own desktop, where a desktop job's windows must show (add-runner.ps1 -Visible); no console of its own.
+  # On the person's own desktop, where a desktop job's windows must show; no console of its own.
   $action = New-ScheduledTaskAction -Execute (Join-Path $env:SystemRoot 'System32\conhost.exe') -Argument "--headless `"$ps`" $taskArgs" -WorkingDirectory $dir
   $principal = New-ScheduledTaskPrincipal -UserId $person -LogonType Interactive -RunLevel Limited
 } else {
   $action = New-ScheduledTaskAction -Execute $ps -Argument $taskArgs -WorkingDirectory $dir
   $principal = New-ScheduledTaskPrincipal -UserId "NT AUTHORITY\NETWORK SERVICE" -LogonType ServiceAccount -RunLevel Limited
 }
-# Below normal, as keep-runners.ps1 holds the standing runners; no time limit a job could hit (GitHub's own ends it).
+# Priority 7 is the task default (below normal: Cara, 2026-11-27, #2262, "Drop the cap, keep low priority"); no time
+# limit a job could hit (GitHub's own ends it).
 $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit 0 -MultipleInstances IgnoreNew -Priority 7 -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
 Register-ScheduledTask -Force -TaskPath $TaskPath -TaskName $name -Action $action -Principal $principal -Settings $settings | Out-Null
 Start-ScheduledTask -TaskPath $TaskPath -TaskName $name

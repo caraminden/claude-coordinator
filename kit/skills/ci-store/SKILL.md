@@ -9,7 +9,7 @@ A scheme's CI jobs run on its self-hosted runners and upload what they keep to C
 tailnet. Nothing goes to GitHub's artifact storage: its quota is shared by every repo of an
 account, and when it fills, every scheme's uploads fail and their ship gates go red (2026-11-13).
 
-CI runs on self-hosted runners on computers members lend it; GitHub-hosted runners only through `CI_RUNNER=github`, after asking Cara (Josh's rule, Cara's yes, 2026-11-05). Nobody adds a scheme's runners: a computer lending the scheme CI registers them by itself once its workflows ask for the labels.
+CI runs on one-job runners Citadel's runner pool starts on computers members lend it; GitHub-hosted runners only when the pool restarts a run no machine could take with `route=github` (2026-11-29, #2426). Nobody adds a scheme's runners.
 
 ## What a workflow may keep
 
@@ -53,7 +53,7 @@ folder:
 - A `permissions:` block replaces the defaults, so list what the job already needs beside
   `id-token: write`.
 - A report that can't be uploaded warns and passes. A build or release that can't fails the step.
-  A job on a GitHub-hosted runner (`CI_RUNNER=github`) can't reach the store: the script skips.
+  A job on a GitHub-hosted runner (`route=github`) can't reach the store: the script skips.
 
 ## Downloading in a later job
 

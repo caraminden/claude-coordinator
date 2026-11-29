@@ -35,7 +35,6 @@ export type MachineRoleKey = 'tools' | 'screen' | 'ci' | 'turns' | 'gpu' | 'buil
 /** The caps an owner sets on a role's card (src/machine-roles.ts Caps, without the Tools ticks machines.ts view takes out). */
 export interface MachineRoleCaps {
   workers?: number;
-  runners?: number;
   threads?: number;
   memory_gb?: number;
   disk_gb?: number;

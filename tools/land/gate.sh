@@ -213,7 +213,7 @@ ci_to_desk() {
   hub gh api -X POST "repos/$ci_slug/actions/workflows/${CI_WORKFLOW##*/}/dispatches" -f ref="$CI_REF" -f 'inputs[where]=desktop' \
     >/dev/null 2>"$state/ci.err" ||
     { why="$gh_why, and starting the run on the desktop failed$(ci_said)"; return 1; }
-  say "$gh_why, so the run goes to Cara's desktop instead$([ "$online" -gt 0 ] || echo " (asleep: the job wakes one)")"
+  say "$gh_why, so the run goes to Cara's desktop instead$([ "$online" -gt 0 ] || echo " (the runner pool starts a runner for it)")"
   retro_log "ci to desktop · $branch · $gh_why"
   ci_gh='' gh_why='' started=$SECONDS online_at=$SECONDS told=''
 }

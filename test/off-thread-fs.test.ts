@@ -425,7 +425,7 @@ test("the long-jobs pump, sweep and lookups make no synchronous file call on the
   mkdirSync(long, { recursive: true });
   const now = Date.now();
   const job = (id: string, more: object) => writeFileSync(join(long, `${id}.json`), JSON.stringify({ id, ticket: 1, slug: 'o/r', sha: 'a'.repeat(40), command: 'x', what: 'x', who: 'C #1', queued_at: now, state: 'queued', ...more }));
-  job('a-1-a', { quiet: true });
+  job('a-1-a', {});
   job('b-2-b', { state: 'running', run_id: 7, slug: 'o/q' });
   job('c-3-c', { state: 'done', ended_at: now - 30 * 24 * 3600_000 });
   writeFileSync(join(long, 'c-3-c.log'), 'x');
@@ -444,7 +444,8 @@ test("the long-jobs pump, sweep and lookups make no synchronous file call on the
   const ok = new LongJobs({
     dir,
     scheme: (t) => ({ projectId: t, slug: 'o/r' }),
-    hours: () => ({}) as never,
+    // Open round the clock, so the queued job starts whatever the hour the test runs at.
+    hours: () => ({ start: '02:00', end: '02:00', until: null, paused: false }) as never,
     gh: async (_p, args) => {
       if (args.some((a) => a.endsWith('/dispatches'))) saved = await readFile(join(long, 'a-1-a.json'), 'utf8');
       return JSON.stringify({ default_branch: 'main', content: '' });
@@ -454,14 +455,12 @@ test("the long-jobs pump, sweep and lookups make no synchronous file call on the
   });
   const seen = await syncCallsUnder(dir, async () => {
     await ok.refresh();
-    assert.equal(ok.heldSince('a-1-a'), undefined);
     assert.equal(ok.list().length, 3);
     await ok.pump();
-    assert.equal(ok.mayResume('a-1-a'), true);
     await jobs.pump();
   });
   assert.deepEqual(seen, []);
-  // A folder that can't be listed keeps the last answer: a held job must not look unknown, so free to start.
+  // A folder that can't be listed keeps the last answer: a running job must not look unknown, so another of its repo free to start.
   fs.renameSync(long, `${long}-away`);
   writeFileSync(long, '');
   await ok.refresh();

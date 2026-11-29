@@ -1646,8 +1646,8 @@ mock.boards('#takes', { boards: [
         slug: 'caraminden/seeded',
         branch: 'main',
         runners: [
-          { name: 'DESKTOP-G248IJ8-desktop', status: 'offline', busy: false, labels: ['self-hosted', 'Windows', 'seeded-ci'], job: null, offlineSince: now - 42 * 60_000 },
-          { name: 'DESKTOP-G248IJ8-linux', status: 'online', busy: true, labels: ['self-hosted', 'Linux', 'seeded-ci-linux'], job: 'tests (linux)', offlineSince: null },
+          { name: 'DESKTOP-G248IJ8-desktop', status: 'offline', busy: false, labels: ['self-hosted', 'Windows', 'seeded-ci'], job: null },
+          { name: 'DESKTOP-G248IJ8-linux', status: 'online', busy: true, labels: ['self-hosted', 'Linux', 'seeded-ci-linux'], job: 'tests (linux)' },
         ],
         // #1019's Running now: the linux runner busy with the landing minion's tests, a hosted lint, nine jobs behind the one runner.
         running: [
@@ -1710,19 +1710,18 @@ mock.boards('#takes', { boards: [
       // #1078: three reds: a fix minion at work (with its re-run), one closed with the red still open, and none yet.
       const fix = minion(c, 'Fix the red drift run 9090', { status: 'running', last_activity: 'Finding the cause… · 2 of 4 done', note: 'the drift check reads a stale fixture' }, 'bug');
       const gone = minion(c, 'Main red: lint.yml run 9091', { status: 'closed', note: 'fixed the lint rule' }, 'bug');
-      const heard = c.store.addEvent(taskmaster(c).id, 'user_message', { author: 'Citadel', text: 'Seeded: CI: 1 job on self-hosted, seeded-ci has waited for a runner. Start a fix minion now.' });
-      c.store.setSetting('ci-health:wake-at', { [`${c.project.id}:stuck:self-hosted,seeded-ci`]: { project: c.project.id, entry: heard.id } });
+      const heard = c.store.addEvent(taskmaster(c).id, 'user_message', { author: 'Citadel', text: 'Seeded: CI: the build job asks for seeded-gpu, which no runner serves. Start a fix minion now.' });
+      c.store.setSetting('ci-health:wake-at', { [`${c.project.id}:pool-stranded:${c.project.id}:build`]: { project: c.project.id, entry: heard.id } });
       c.store.setSetting(`ci-health:${c.project.id}`, {
-        offline: {},
         sent: {},
         problems: [
           {
-            key: 'stuck:self-hosted,seeded-ci',
-            title: 'CI, Seeded: 1 job on self-hosted, seeded-ci has waited for a runner since 31 min ago.',
-            why: 'every runner that serves self-hosted, seeded-ci (DESKTOP-G248IJ8-desktop) is offline, since 42 min ago',
-            fix: 'turn on or wake DESKTOP-G248IJ8, or start its runner service',
+            key: `pool-stranded:${c.project.id}:build`,
+            title: 'CI: build asks for seeded-gpu, which no runner serves',
+            why: 'Seeded is on the runner pool, which serves only `seeded-ci` and `seeded-ci-linux` (plus `citadel-heavy-<kind>` for a size); a job with any other label waits forever',
+            fix: 'change the workflow\'s runs-on for build to ["self-hosted", "seeded-ci"]',
             since: now - 31 * 60_000,
-            plain: { what: "1 CI job can't start: DESKTOP-G248IJ8 is offline (since 42 min ago)", next: 'Turn on or wake DESKTOP-G248IJ8, or start its runner service; this clears once a runner takes the job' },
+            plain: { what: "Seeded's build job is stuck: it asks for seeded-gpu, which no runner serves", next: "Its workflow's runs-on needs the pool's label (seeded-ci); the job runs once it's changed" },
           },
           {
             key: 'red:301',
@@ -1774,14 +1773,14 @@ mock.boards('#takes', { boards: [
         at: now - 60_000,
         slug: 'caraminden/seeded',
         branch: 'main',
-        runners: [{ name: 'DESKTOP-G248IJ8-linux', status: 'online', busy: false, labels: ['self-hosted', 'Linux', 'seeded-ci-linux'], job: null, offlineSince: null }],
+        runners: [{ name: 'DESKTOP-G248IJ8-linux', status: 'online', busy: false, labels: ['self-hosted', 'Linux', 'seeded-ci-linux'], job: null }],
         running: [],
         queues: [],
         waiting: [],
         workflows: [],
         runs: [],
       });
-      c.store.setSetting(`ci-health:${c.project.id}`, { offline: {}, sent: {}, problems: [] });
+      c.store.setSetting(`ci-health:${c.project.id}`, { sent: {}, problems: [] });
       const pc = c.store.createMachine(`seeded-ci-pc-${hex().slice(0, 4)}`, hex(), c.who, seedOwner(c));
       // Someone is at the PC (idle_sec 0) and the CPU sits at 90% or more: the rule's "Overloading".
       c.store.addRunnerLoads(

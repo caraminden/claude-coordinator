@@ -15,7 +15,7 @@ import { hostLoadBlock } from './ci-host.js';
 import { attentionStrip, emptyCard, hueRow, meter, showFirst, statTiles, stripCount, toneChip } from './look.js';
 import { settingsRow } from './settings.js';
 import { measuredWords } from './machine-card.js';
-import { pcCard, runsOnWord, trouble, troubleLine } from './ci-desktop.js';
+import { pcCard, pcWord, trouble, troubleLine } from './ci-desktop.js';
 import { readHealth, testHealth } from './ci-health.js';
 import { numbersTab, readNumbers } from './ci-numbers.js';
 import { codeTab, readCode } from './code-map.js';
@@ -334,21 +334,15 @@ function runningBlock(s, now, ui, pcs) {
   const since = (/** @type {CiRunningJob | undefined} */ j) => (j ? shortSpan(now - Date.parse(j.since)) : null);
   const rows = own.map((r) => {
     const j = running.find((x) => x.runner === r.name);
-    // Asleep (#2239): its PC's agent stopped it on Citadel's plan, to give the room to minion turns; it wakes when work comes.
-    const word = r.status === 'offline' ? (r.asleep ? 'asleep' : 'offline') : j || r.busy || r.job ? 'busy' : 'idle';
+    // GitHub's word for a runner that isn't connected: a one-job runner of the pool's that is gone, nothing waits on it (the line says why a job waits).
+    const word = r.status === 'offline' ? 'offline' : j || r.busy || r.job ? 'busy' : 'idle';
     return {
       word,
       el: hueRow(
-        { hue: { offline: 'danger', asleep: 'muted', busy: 'running', idle: 'done' }[word], lead: word, meta: since(j) },
+        { hue: { offline: 'muted', busy: 'running', idle: 'done' }[word], lead: word, meta: since(j) },
         h('strong', { title: `${r.name}: ${r.labels.join(', ')}` }, j?.machine ? `${j.machine} (pool)` : r.name),
         ' ',
-        j
-          ? jobCell(j)
-          : h(
-              'span',
-              { class: 'muted', title: word === 'asleep' ? "Asleep on purpose: its PC stopped it to make room for minion turns (Citadel balances the PC between them); it wakes when a job comes. GitHub calls it offline: only Citadel's page says asleep" : null },
-              word === 'asleep' ? [r.waitsOn ? waitsChip(r.waitsOn, { since: false }) : '', ' wakes when a job comes'] : word === 'offline' ? (r.offlineSince ? `since ${when(r.offlineSince)}` : 'offline') : (r.job ?? (word === 'busy' ? 'a job from an older run' : 'waiting for work')),
-            ),
+        j ? jobCell(j) : h('span', { class: 'muted' }, word === 'offline' ? 'not connected to GitHub' : (r.job ?? (word === 'busy' ? 'a job from an older run' : 'waiting for work'))),
       ),
     };
   });
@@ -380,13 +374,12 @@ function runningBlock(s, now, ui, pcs) {
   // The Runners tab's notes (#1019: runners moved onto Overview), for a repo whose runners can't be listed or that has none.
   const note = v.runners === null ? "CI health can't list this repo's runners: it needs a repo admin's linked GitHub." : !own.length ? "No self-hosted runners; jobs run on GitHub's." : v.runs.some(githubShip) ? "Ships don't run here unless GitHub can't take them (see Fallbacks)." : '';
   const busy = count('busy') + theirs.length + poolJobs.length,
-    off = count('offline'),
-    asleep = count('asleep');
-  const [tone, word] = off ? ['warn', `${off} offline`] : busy ? ['info', `${busy} busy`] : asleep ? ['ok', `${asleep} asleep`] : ['ok', 'Idle'];
+    off = count('offline');
+  const [tone, word] = busy ? ['info', `${busy} busy`] : ['ok', 'Idle'];
   const [row] = settingsRow(
     { key: `ci-running-${s.id}`, icon: 'box', hue: busy ? 'running' : 'done', title: 'Runners and what they run', summary: [toneChip(tone, word), whySummary, whySummary ? ' · ' : '', head] },
     frees ? h('p', { class: 'look-prose' }, 'Nothing waits for a runner: ', waitsChip(frees, { since: false })) : null,
-    statTiles([String(busy), 'busy', 'running'], [String(count('idle')), 'idle', 'done'], asleep && [String(asleep), 'asleep', 'muted'], off && [String(off), 'offline', 'danger']),
+    statTiles([String(busy), 'busy', 'running'], [String(count('idle')), 'idle', 'done'], off && [String(off), 'offline', 'muted']),
     showFirst({ key: `ci-running-${s.id}`, items, n: 6, noun: 'runners' }),
     note ? h('p', { class: 'look-prose' }, note) : null,
     runsOn(s, pcs, ui),
@@ -407,7 +400,7 @@ function runsOn(s, pcs, ui) {
   if (!mine.length) return '';
   // #2231: a scheme whose ships run on GitHub's shards uses its PC for the rest and the fallbacks.
   const lead = s.view.runs.some(githubShip) ? "Ships run on GitHub's runners; other runs and fallbacks run on " : 'Runs on ';
-  return h('p', { class: 'ci-runs-on muted' }, lead, ...mine.flatMap((pc, i) => [i ? ', ' : '', h('button', { type: 'button', class: 'link', onclick: () => ui.openPc(pc.host) }, pc.host), ` · ${runsOnWord(pc, s.view.runners)[1]}`]));
+  return h('p', { class: 'ci-runs-on muted' }, lead, ...mine.flatMap((pc, i) => [i ? ', ' : '', h('button', { type: 'button', class: 'link', onclick: () => ui.openPc(pc.host) }, pc.host), ` · ${pcWord(pc)[1]}`]));
 }
 
 /**
@@ -519,154 +512,24 @@ const poolItem = (j) =>
     j.starting ? `its runner is starting on ${j.machine}` : j.machine ? (j.pool ? `starts on ${j.machine}` : `would start on ${j.machine}; a standing runner takes it`) : h('span', { class: 'muted' }, j.why ?? 'waiting'),
   );
 
-/** id → the switch a click asked for, shown until the save settles (a failed one rolls back with a toast and Retry). */
-/** @type {Map<number, boolean>} */
-const poolAsked = new Map();
-/** id → the newest click's number: only its answer clears what's shown, so a quick off, on, off doesn't flicker back. */
-/** @type {Map<number, number>} */
-const poolClicks = new Map();
-
 /**
- * @param {CiScheme} s
- * @param {CiPool} pool
- * @param {() => void} redraw
- */
-const poolSwitch = (s, pool, redraw) => {
-  const on = poolAsked.get(s.id) ?? pool.pooled.includes(s.id);
-  return h(
-    'label',
-    { class: 'ci-pool-switch' },
-    h('button', {
-      type: 'button',
-      class: 'rules-switch',
-      role: 'switch',
-      'aria-checked': String(on),
-      'aria-label': `Run ${s.name}'s CI jobs on the runner pool`,
-      onclick: () => {
-        const click = (poolClicks.get(s.id) ?? 0) + 1;
-        poolClicks.set(s.id, click);
-        optimistic({
-          label: `put ${s.name} on ${on ? 'its standing runners' : 'the runner pool'}`,
-          key: `ci-pool:${s.id}`,
-          sets: `ci-pool:${s.id}`,
-          apply: () => {
-            poolAsked.set(s.id, !on);
-            redraw();
-          },
-          send: () => api(`api/projects/${s.id}/ci-pool`, { method: 'PATCH', body: { on: !on } }),
-          undo: () => {
-            poolAsked.delete(s.id);
-            redraw();
-          },
-        }).then(
-          () => {
-            pool.pooled = !on ? [...pool.pooled, s.id] : pool.pooled.filter((x) => x !== s.id);
-            if (poolClicks.get(s.id) === click) poolAsked.delete(s.id);
-            redraw();
-          },
-          () => {},
-        );
-      },
-    }),
-    h('span', {}, 'Run its jobs on the runner pool'),
-  );
-};
-
-/** Schemes whose "Remove them for good" was clicked, until the save settles. @type {Set<number>} */
-const keepAsked = new Set();
-
-/**
- * The scheme's old runners, parked while its move to the pool is on trial (P6): how many, and the button that keeps the move.
- * @param {CiScheme} s
- * @param {import('./types/ci.js').CiPoolParked} park
- * @param {boolean} on
- * @param {() => void} redraw
- */
-const parkRow = (s, park, on, redraw) => {
-  const n = park.runners + park.waiting;
-  const runners = `${n} old runner${n === 1 ? '' : 's'}`;
-  const kept = park.kept || keepAsked.has(s.id);
-  const Runners = `${runners[0].toUpperCase()}${runners.slice(1)}`;
-  const text = park.error
-    ? `${park.error[0].toUpperCase()}${park.error.slice(1)}${/[.)]$/.test(park.error) ? '' : '.'} Citadel tries again every minute.`
-    : !on
-      ? `Putting the labels back on ${runners}, so they take this scheme's jobs again.`
-      : kept
-        ? `${Runners} come off this scheme's computers within half an hour.`
-        : !park.ready
-          ? `${park.runners} of ${runners} parked so far: the pool starts this scheme's jobs once none of them can take one.`
-          : `${Runners} stay installed but take no jobs: switching the pool off puts them back at once. Once the pool has proved itself, remove them for good.`;
-  const keep = h(
-    'button',
-    {
-      type: 'button',
-      class: 'cui-btn cui-small cui-danger',
-      onclick: () =>
-        confirm(`Remove ${s.name}'s ${runners} for good? Do it once the move has passed its checks: switching the pool off after this means setting runners up from scratch.`) &&
-        optimistic({
-          label: `remove ${s.name}'s parked runners`,
-          key: `ci-park:${s.id}`,
-          apply: () => {
-            keepAsked.add(s.id);
-            redraw();
-          },
-          send: () => api(`api/projects/${s.id}/ci-pool`, { method: 'PATCH', body: { on: true, keep: true } }),
-          undo: () => {
-            keepAsked.delete(s.id);
-            redraw();
-          },
-        }).then(
-          () => {
-            park.kept = true;
-            keepAsked.delete(s.id);
-            redraw();
-          },
-          () => {},
-        ),
-    },
-    'Remove them for good',
-  );
-  const lead = park.error ? (on ? 'Not parked' : 'Not back') : kept && on ? 'Coming off' : !on ? 'Putting back' : park.ready ? `${n} parked` : 'Parking';
-  // The lead starts the sentence, not a column of its own: the sentence needs the width.
-  const row = hueRow({ hue: park.error ? 'waiting' : 'held' }, h('b', {}, lead), ' · ', text);
-  // The button under the row, not beside it: the row's words need the width on a phone.
-  return h('div', { class: 'hue-rows' }, row, on && !kept && park.ready && !park.error ? h('div', { class: 'ci-park-keep' }, keep) : null);
-};
-
-/**
- * The scheme's switch between the pool and its standing runners, and its jobs in the pool's one line across every scheme,
- * each with its place and where it starts or why it waits.
+ * The scheme's jobs in the pool's one line across every scheme, each with its place and where it starts or why it waits.
  * @param {CiScheme} s
  * @param {CiPool | null} pool
- * @param {() => void} redraw
  */
-function poolBlock(s, pool, redraw) {
+function poolBlock(s, pool) {
   if (!pool) return '';
   const mine = pool.line.filter((j) => j.scheme === s.id);
-  const on = poolAsked.get(s.id) ?? pool.pooled.includes(s.id);
-  const waiting = mine.filter((j) => !j.starting && !j.machine).length;
-  const hue = waiting ? 'waiting' : on ? 'done' : 'muted';
-  const park = pool.parked?.find((x) => x.scheme === s.id);
-  const prose = pool.watching
-    ? 'Watching only here: the pool shows where it would start each job and why the rest wait, and starts none.'
-    : on
-      ? `The pool starts a one-job runner for each of this scheme's jobs on a machine with room, and the runner is gone once its job ends. ${park ? '' : 'Its standing runners are off.'}`.trim()
-      : "This scheme's standing runners take its jobs. On the pool, Citadel starts a one-job runner for each job on a machine with room instead, and parks the standing runners until you remove them for good.";
+  const hue = mine.some((j) => !j.starting && !j.machine) ? 'waiting' : 'done';
+  const prose = pool.watching ? 'Watching only here: the pool shows where it would start each job and why the rest wait, and starts none.' : "The pool starts a one-job runner for each of this scheme's jobs on a machine with room, and the runner is gone once its job ends.";
   const [row] = settingsRow(
     {
       key: `ci-pool-${s.id}`,
       icon: 'rows',
       hue,
       title: 'The runner pool',
-      summary: [
-        on ? toneChip('ok', 'On the pool') : toneChip('neutral', 'Standing runners'),
-        park && !park.kept ? (park.error ? toneChip('warn', on ? 'Not parked' : 'Not back') : toneChip('violet', !on ? 'Putting back' : park.ready ? `${park.runners + park.waiting} parked` : 'Parking')) : null,
-        // A title: beside a park chip it cuts off at phone width.
-        ((t) => h('span', { title: t }, t))(`${mine.length || 'nothing'} in line · ${pool.total} in all`),
-      ],
+      summary: [`${mine.length || 'nothing'} in line · ${pool.total} in all`],
     },
-    poolSwitch(s, pool, redraw),
-    park ? parkRow(s, park, on, redraw) : null,
     h('p', { class: 'look-prose' }, prose),
     mine.length
       ? showFirst({ key: `ci-pool-${s.id}`, items: mine.map(poolItem), n: 6, noun: 'jobs', wrap: (rows) => h('div', { class: 'hue-rows' }, ...rows) })
@@ -912,7 +775,7 @@ function historyTab(s) {
 function overview(s, pcs, now, ui) {
   // What needs a person is in the strip above; each part here is one closed line (#2354, Citadel's look). Ship CI keeps its own
   // row (Cara, 2026-11-27, "Its own block").
-  return [ciMainBlock(s), shipBlock(s, now), runningBlock(s, now, ui, pcs), healthBlock(ui.health, ui, s.id), fallbacksBlock(s), waitingBlock(s, now, ui), poolBlock(s, ui.pool, ui.redraw), referenceBlock(s, ui), pcs.length ? '' : hostLoadBlock(ui.host)];
+  return [ciMainBlock(s), shipBlock(s, now), runningBlock(s, now, ui, pcs), healthBlock(ui.health, ui, s.id), fallbacksBlock(s), waitingBlock(s, now, ui), poolBlock(s, ui.pool), referenceBlock(s, ui), pcs.length ? '' : hostLoadBlock(ui.host)];
 }
 
 // ---------- the Releases page (#1423) ----------
@@ -1142,11 +1005,7 @@ export function releasesShell() {
       ? [
           h('div', { class: 'ci-list-head' }, 'Desktops'),
           ...pcs.map((x) => {
-            // #2239: every scheme's runners named after it, so the list can't say Fine while some are offline for real.
-            const [tone, word] = runsOnWord(
-              x,
-              (ciRead?.schemes ?? []).flatMap((c) => c.view.runners ?? []),
-            );
+            const [tone, word] = pcWord(x);
             return h(
               'button',
               {
@@ -1242,7 +1101,7 @@ export function releasesShell() {
     }
     drawTabs();
     if (tab === 'releases') {
-      if (body.firstChild !== stripEl) body.replaceChildren(stripEl, relEl);
+      if (body.firstChild !== stripEl || body.lastChild !== relEl) body.replaceChildren(stripEl, relEl);
       drawStrip();
       return;
     }

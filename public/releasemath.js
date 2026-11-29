@@ -59,3 +59,20 @@ export const stuckFor = (p, now = Date.now()) => {
   const ms = p?.waitingOn && !p.brief && !['line', 'land'].includes(p.stage) ? now - p.since : 0;
   return ms > STUCK_MS ? ms : 0;
 };
+
+/** A try its minion's change was sent back on, not a release gone wrong (Cara, 2026-11-29: "This makes it seem like all of the last 5 failed"). */
+/** @param {{ outcome: string }} r */
+export const sentBack = (r) => r.outcome === 'failed';
+/** A smoke-check refusal came before the line, so it never reached CI or the line: the list shows it, the bar and the count don't. */
+/** @param {{ outcome: string, failure?: { kind: string } }} r */
+export const reachedLine = (r) => !(sentBack(r) && r.failure?.kind === 'smoke check');
+/**
+ * The Previous strip's numbers: `releases` kept (sent-back tries aren't releases), `sentBack` tries that reached the line or CI (smoke refusals left out),
+ * `minions` how many distinct minions those came from, and `broke` releases that went wrong live (red).
+ */
+/** @param {{ outcome: string, failure?: { kind: string }, changes: { ticketId: number | null | undefined }[] }[]} recent */
+export const previousCounts = (recent) => {
+  const tries = recent.filter((r) => sentBack(r) && reachedLine(r));
+  const ids = new Set(tries.flatMap((r) => r.changes.map((c) => c.ticketId).filter((x) => x != null)));
+  return { releases: recent.filter((r) => !sentBack(r)).length, sentBack: tries.length, minions: ids.size, broke: recent.filter((r) => r.outcome !== 'live' && r.outcome !== 'signed' && !sentBack(r)).length };
+};

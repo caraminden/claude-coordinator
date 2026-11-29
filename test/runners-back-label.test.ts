@@ -59,10 +59,10 @@ test('the wait route: a scheme whose name makes no runner label is refused 409 w
   assert.equal(waiting(goodMinion.id), 1);
 });
 
-test('the wait route: starved: true makes a seal that waits for a finished job, not for online (#2350)', async () => {
+test('the wait route: starved: true makes a seal that waits for a finished job, not for a machine able alone (#2350)', async () => {
   const starvedAt = () => deliveriesOf(store, 'runners_back', {}).find((r) => r.to_id === goodMinion.id)?.payload.starved_at;
   assert.equal((await post(goodMinion.id)).status, 201);
-  assert.equal(starvedAt(), undefined, 'a plain wait wakes on online');
+  assert.equal(starvedAt(), undefined, 'a plain wait wakes once a machine can take its jobs');
   const before = Date.now();
   assert.equal((await post(goodMinion.id, true)).status, 201);
   assert.ok((starvedAt() ?? 0) >= before, 'a second call replaces the first, now starved');

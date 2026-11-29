@@ -5,7 +5,7 @@ import { cardText, type CardLink } from './card-links.ts';
 import { liveState } from './live-state.ts';
 import { thrown } from './thrown.ts';
 import { NEEDS, NEED_LINES, stateWord } from './needs.ts';
-import { heldToolText } from './msg-settings.ts';
+import { heldToolText, PLOT_LOOP_LIMIT } from './msg-settings.ts';
 import { workerWaitText } from './worker-wait.ts';
 import type { TicketView, StoredEvent, ClaimView, ErrorsDay, EventData } from './mcp-types.ts';
 import { money } from './mcp-text.ts';
@@ -178,7 +178,9 @@ export const MESSAGE_TICKET = () => ({
     C().MSG.loopLimit +
     ' messages either way with one minion in ' +
     C().MSG.loopMin +
-    ' minutes, the next is held until a person continues. Waking an idle minion reloads its whole context: send news it need not act on now with your next message to it instead.',
+    ' minutes (' +
+    PLOT_LOOP_LIMIT +
+    " between a Plot's Overseer and its own members), the next is held until a person continues. Waking an idle minion reloads its whole context: send news it need not act on now with your next message to it instead.",
   inputSchema: {
     type: 'object',
     properties: {
@@ -484,7 +486,9 @@ export const MESSAGE_MINION = () => ({
     C().MSG.loopLimit +
     ' messages either way between two minions in ' +
     C().MSG.loopMin +
-    ' minutes, the next is held until a person continues.',
+    ' minutes (' +
+    PLOT_LOOP_LIMIT +
+    " between a Plot's Overseer and its own members), the next is held until a person continues.",
   inputSchema: {
     type: 'object',
     properties: {

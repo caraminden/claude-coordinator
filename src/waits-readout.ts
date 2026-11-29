@@ -86,7 +86,7 @@ function headlineOf(r: Delivery, other: Ticket | null, now: number): string {
       return `News from its job${m ? ` on ${m[1]}` : ''}`;
     }
     case 'runners_back':
-      return 'Wakes when CI runners are back';
+      return 'Wakes when a machine can run its CI';
   }
   if (r.when_kind === 'at') return `Due at ${hhmm(r.due ?? Number(r.when_arg), now)}`;
   if (r.when_kind === 'ci') return 'Wakes when CI finishes';

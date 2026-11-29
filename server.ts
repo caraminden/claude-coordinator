@@ -60,12 +60,8 @@ import { MachineCopies, wireCopies } from './src/machine-away.ts';
 import { awayTick, machineLink, workerInfo } from './src/machine-turn.ts';
 import { imageFile, WorkerJoin } from './src/worker-join.ts';
 import { RoleSetups, shippedImages } from './src/role-setup.ts';
-import { CiHold, withoutHeld } from './src/ci-hold.ts';
-import { writeHold } from './src/ci-hold-file.ts';
 import { queuedOn, shipsOn, ShipWatch } from './src/ci-ships.ts';
-import { CiAuto, noMachineCard, PASS_MS as CI_AUTO_PASS_MS } from './src/ci-auto.ts';
 import { COST, MachineBalancer } from './src/machine-balancer.ts';
-import { runnerOrder, runnerShares, runnersFor } from './src/machine-balancer.ts';
 import { agentManifest, storedReport } from './src/machine-join.ts';
 import { DEFAULT_SETTINGS, MachineJobs, buildThreads, storedSettings } from './src/machine-jobs.ts';
 import { LongJobs } from './src/long-jobs.ts';
@@ -104,10 +100,8 @@ import { backfillRuns, importAllRubrics } from './src/review-set.ts';
 import { serverWorkWatch } from './src/server-work.ts';
 import { every, stopAll, type Job } from './src/every.ts';
 import { HeavyPlacer } from './src/heavy-place.ts';
-import { type DiskSaid, diskBudget, diskUse, type PcUse, type PoolPc, RunnerPool } from './src/runner-pool.ts';
-import { lowDisk } from './src/runner-pool.ts';
+import { type DiskSaid, diskBudget, diskUse, lowDisk, type PcUse, type PoolPc, RunnerPool } from './src/runner-pool.ts';
 import { MachineNotices } from './src/machine-notices.ts';
-import { poolOn } from './src/runner-pool.ts';
 import { POOL as RUNNER_POOL } from './src/runner-pool.ts';
 import { PcMeter, type ReplayResult } from './src/pc-meter.ts';
 import { BUSY, busyShare, OwnerBusy, type OwnerUse, offWords } from './src/owner-busy.ts';
@@ -117,7 +111,6 @@ import { ghSend } from './src/gh-api.ts';
 import { BuildPlacer, type BuildPc, buildRoom, buildsReady } from './src/heavy-builds.ts';
 import { heavyNow } from './src/heavy-now.ts';
 import { appOwners } from './src/host-load.ts';
-import type { GhJob } from './src/gh-bodies.ts';
 import { handOver, standby } from './src/handover.ts';
 import { guardPipes, keepServing, safely } from './src/safely.ts';
 import { acceptsGzip, connection, framedWithApps, front, HttpError, isSecure, json, ownPath, ownWrites, readJson, requestUrl, router, SECURITY_HEADERS, send, writes, type App } from './src/http.ts';
@@ -152,8 +145,6 @@ import { sweepAppCopies } from './src/app-copy.ts';
 import { loadDecisions, memoryLogins } from './src/decisions-load.ts';
 import { GithubLink, schemeGithub } from './src/github-link.ts';
 import { RepoAccess } from './src/repo-access.ts';
-import { RunnerCap, runnersBeside } from './src/runner-cap.ts';
-import { RunnerPark } from './src/runner-park.ts';
 import { lendsCi, RunnerJobs, RunnerTokens, runnerLabel, runnerManifests } from './src/ci-runner.ts';
 import { RunnerSlots } from './src/runner-slots.ts';
 import { POOL } from './src/turn-line.ts';
@@ -286,18 +277,12 @@ let STATICS: Statics | null = null;
 // read from tools/ci-runner/ with the front end (loadAssets), so they are the live commit's. Nothing in them is secret.
 const RUNNER_FILES = new Set([
   'install-runner-agent.ps1',
-  'add-runner.ps1',
   'list-runners.ps1',
-  'remove-runner.ps1',
-  'start-runner.ps1',
   'sample-load.ps1',
   // The Linux agent in WSL (#510).
   'install-runner-agent.sh',
-  'add-runner.sh',
   'list-runners.sh',
-  'remove-runner.sh',
   'keep-wsl-up.ps1',
-  'keep-runners.ps1',
   // One-job runners in slot folders (runner pool P2, #2269).
   'runner-slot.ps1',
   'launch-slot.ps1',
@@ -768,7 +753,7 @@ for (const [id, msvc] of msvcWords(store.runnerLoadSince(Date.now() - 15 * 60_00
 // Never in a preview or a test server (CITADEL_SERVER_TOOLS=0): a call would start the real Godot editor.
 const serverTools = config.serverTools && !PREVIEW ? new ServerToolSessions() : undefined;
 machines.tokenKey = machineTokenKey;
-const runnerJobs = new RunnerJobs(store, runnerTokens, machines);
+const runnerJobs = new RunnerJobs(store, machines);
 const runnerSlots = new RunnerSlots(store, runnerTokens, machines);
 runnerSlots.log = (line) => console.log(`[runner slots] ${line}`);
 /** Take a card out of people's way with a line saying why (a machine job's go, a superseded kit sync); an answered or settled one stays. */
@@ -787,23 +772,6 @@ function settleCard(card: { ticket: number; question: string }, by: string, line
 // One balancer per machine (Build 7 M6, src/machine-balancer.ts): each connected machine's threads split across its ships,
 // waiting CI, heavy jobs and minion workers. Perigee is never one of them (Josh, "Machines only for now").
 let ciQueued = new Map<string, number>();
-// Each repo's queued jobs' labels, one list a job, and its runners' labels (looked up by GitHub at most once a minute), so the runners a job needs are woken.
-let ciQueuedJobs = new Map<string, string[][]>();
-const runnerLabels = new Map<string, { at: number; list: { name: string; labels: string[] }[] }>();
-const readRunnerLabels = (repo: string) => {
-  const had = runnerLabels.get(repo);
-  if (had && Date.now() - had.at < 60_000) return;
-  runnerLabels.set(repo, { at: Date.now(), list: had?.list ?? [] });
-  const p = schemeOf(repo);
-  if (p)
-    void runnerTokens.listed(p).then(
-      (l) => runnerLabels.set(repo, { at: Date.now(), list: l.map((x) => ({ name: x.name, labels: x.labels })) }),
-      () => {},
-    );
-};
-// Heavy jobs Citadel holds (#2120) keep their repo's runners awake on the owner's later PCs, so one can move there; they
-// stay out of ciQueued, which shrinks workers: their room is the balancer's ask.
-let ciHeavy = new Map<string, number>();
 const ciWaitingAt = (id: number) => {
   const pcs = ciLoad.runnersByPc();
   for (let host = workers.host(id); host; host = host.slice(0, Math.max(0, host.lastIndexOf('-')))) {
@@ -822,7 +790,7 @@ const balancer = new MachineBalancer({
     const [turns, ci] = [caps('turns'), caps('ci')];
     return {
       threads,
-      caps: { workers: turns.workers ?? null, runners: ci.runners ?? null, turnThreads: turns.threads ?? null, ciThreads: ci.threads ?? null },
+      caps: { workers: turns.workers ?? null, turnThreads: turns.threads ?? null, ciThreads: ci.threads ?? null },
       ship: machines.shipsAtWorker(id),
       ciWaiting: ciWaitingAt(id),
       running: runner.turnLine.used(id),
@@ -838,30 +806,11 @@ const balancer = new MachineBalancer({
   now: Date.now,
 });
 if (!BOOT_CHECK) every('machine balancer', MachineBalancer.TICK_MS, () => balancer.tick());
-// Runners awake (Build 7 M6b): each PC's CI runner agents hear their part of its plan every step, so one that stops
-// hearing it wakes its runners. Its plan is no more than its agents can wake (their samples say, asleep ones included).
-const sendRunnerPlans = () => {
-  const pcs = [...new Map([...machines.runnerMachines('windows'), ...machines.runnerMachines('linux')].map((m) => [m.id, m])).values()].flatMap((m) => {
-    const plan = balancer.current(m.id);
-    if (!plan || m.owner_id === null) return [];
-    const agents = machines.runnersOn(m.id).map(({ os }) => ({ key: os, repos: new Set(ciLoad.reposOf(m.id, os)), cap: ciLoad.wakeableOf(m.id, os) }));
-    const caps = agents.map((a) => a.cap ?? Infinity).reduce((a, n) => a + n, 0);
-    return [{ id: m.id, owner: m.owner_id, priority: m.priority ?? null, runners: Math.min(plan.runners, caps), repos: new Set(agents.flatMap((a) => [...a.repos])), agents }];
-  });
-  for (const repo of ciQueuedJobs.keys()) readRunnerLabels(repo);
-  const want = runnersFor(ciQueuedJobs, new Map([...runnerLabels].map(([repo, v]) => [repo, v.list])));
-  const order = runnerOrder(pcs, new Map([...new Set([...ciQueued.keys(), ...ciHeavy.keys()])].map((r) => [r, (ciQueued.get(r) ?? 0) + (ciHeavy.get(r) ?? 0)])), want);
-  for (const pc of pcs) {
-    const part = order.get(pc.id)!;
-    for (const [os, share] of runnerShares(part.runners, pc.agents, part.queued, part.want)) machines.sendRunnerPlan(pc.id, os as 'windows' | 'linux', share);
-  }
-};
-if (!BOOT_CHECK) every('runner plans', MachineBalancer.TICK_MS, sendRunnerPlans);
-// Whether a scheme on the pool uses each machine: its runner agent fetches and updates the runner copy only then.
+// Whether a scheme uses each machine for CI: its runner agent fetches and updates the runner copy only then.
 const sendPool = () =>
   machines.sendPool((id) => {
     const m = store.getMachine(id);
-    return !!m && store.listProjects().some((p) => poolOn(store, p.id) && lendsCi(store, m, p));
+    return !!m && store.listProjects().some((p) => lendsCi(store, m, p));
   });
 if (!BOOT_CHECK) {
   sendPool();
@@ -938,14 +887,15 @@ const codeCounts = new CodeCounts(store, { dir: join(DATA_DIR, 'code-counts'), c
 // One scheme's git a tick, each once a day, after the boot's rush (#1988).
 if (!BOOT_CHECK && !PREVIEW) every('code counts', 5 * 60_000, () => codeCounts.tick(), 10 * 60_000);
 if (serverTools) runner.serverTools = (projectId, kind) => serverToolsFor(projectId, kind);
-// A machine whose Windows screen role is lent comes too, for the pooled mcp__windows__ tools (Build 7 M5): its named tools only with its Tools role.
+// A machine whose Windows screen role is lent comes too, for the pooled mcp__windows__ tools (Build 7 M5), but only with its Tools role lent as well:
+// the pooled tools run its folders and tasks, and list_machines reads the same Tools lend (#2427).
 // A machine named like a tool the server runs (src/server-tools.ts) is left out: perigee-godot's old row (#2179).
 runner.machines = (project, askers) =>
   machines.online().flatMap((m) => {
     if (SERVER_TOOLS.some((t) => t.name === m.name) || !ownerBusy.lendsNow(m, askers)) return [];
     const tools = lendsRole(store, m, 'tools', project, askers);
-    const screen = m.servers.includes('ws') && lendsRole(store, m, 'screen', project, askers);
-    return tools || screen ? [{ ...m, servers: tools ? m.servers : [], ...(screen ? { screen: true as const } : {}) }] : [];
+    const screen = tools && m.servers.includes('ws') && lendsRole(store, m, 'screen', project, askers);
+    return tools ? [{ ...m, servers: m.servers, ...(screen ? { screen: true as const } : {}) }] : [];
   });
 // Turns on connected machines (Build 7, src/machine-turn.ts) and the machines as places for them (src/machine-pools.ts).
 const serverClaude = () => new Promise<string | null>((done) => execFile(config.claudeBin, ['--version'], { timeout: 30_000 }, (err, out) => done(err ? null : out.trim().split('\n')[0])));
@@ -1134,8 +1084,6 @@ const longJobs = new LongJobs({
     runner.emit(id, 'note', { text });
     runner.broadcastTicket(id);
   },
-  hold: (slug, since) => ciHold.why(slug, since),
-  heldRun: (run) => ciHold.isHeld(run),
 });
 // The pump's and CI's lookups read this, not the folder (#1980).
 if (!BOOT_CHECK) every('long jobs folder', 3_000, () => longJobs.refresh());
@@ -1548,7 +1496,7 @@ const listChanged = (msg: { type: 'builds'; projectId: number; builds: BuildSumm
 // Each build branch's header in the minions list (src/builds.ts): feeders folded in and open, commits behind main.
 const builds = new Builds({ store, broadcast: listChanged });
 // Each open cabal's card in the minions list (src/cabal-cards.ts), polled with the build headers.
-const cabals = new CabalCards({ store, broadcast: listChanged, parked: (t) => runner.parked(t) });
+const cabals = new CabalCards({ store, broadcast: listChanged, parked: (t) => runner.parked(t), shipping: (id) => landings.hasHandoff(id) });
 runner.ship = ships.ship;
 
 // What each minion waits on (#544): the land line in this checkout's git dir (tools/deploy-queue.sh), the heavy slots.
@@ -2019,13 +1967,11 @@ const ciHealth = new CiHealth(store, {
   longs: () => longJobs.list(),
   retro: (p, since, now) => readRetro(projectSharedDir(DATA_DIR, p.id), since, now),
   shipTimes: (p, times) => ciNumbers.own(p, times),
-  // Read only once requests come in, after ciLoad is set up below.
-  asleep: () => ciLoad.asleep(),
-  // A scheme on the runner pool (Build 11 P3) is fine while a machine can take its jobs; read once requests come in, after runnerPool is set up below.
-  pool: (p) => (poolOn(store, p.id) ? runnerPool.able(p.id) : null),
-  poolRefusals: (p) => (poolOn(store, p.id) ? runnerPool.refusals(p.id) : []),
-  poolStranded: (p) => (poolOn(store, p.id) ? runnerPool.stranded(p.id) : []),
-  get: withoutHeld(ghGet, (run) => ciHold.isHeld(run)),
+  // A scheme is fine while a machine can take its jobs (Build 11, the runner pool); read once requests come in, after runnerPool is set up below.
+  pool: (p) => runnerPool.able(p.id),
+  poolRefusals: (p) => runnerPool.refusals(p.id),
+  poolStranded: (p) => runnerPool.stranded(p.id),
+  get: ghGet,
   as: (p) => (p.repo_dir ? githubOf(p.repo_dir) : undefined),
   // shortcut: compares against the clone's local branch, so a scheme whose clone lags GitHub's main gets its last green late; read origin's ref too if one does.
   green: (p, runs, branch) => {
@@ -2343,38 +2289,17 @@ const ciLoad = new CiLoad(store, {
   mandate: (project, person, key, title) => mandateAlert('CI load', project, person, key, title, undefined, true),
 });
 if (!BOOT_CHECK) ciLoad.start();
-// CI runners join schemes by themselves (#2064): a scheme whose workflows or queued jobs ask for its runner gets one on the
-// best PC lending it CI; an unticked scheme's come off; no PC lending while jobs wait is one card in its Taskmaster's chat.
-let ciQueuedLabels = new Map<string, Set<string>>();
-// A scheme's move to the pool parks its old runners by label until the move passes; switching off puts them back (P6, src/runner-park.ts).
-const runnerPark = new RunnerPark({ store, tokens: runnerTokens, pooled: (id) => poolOn(store, id) });
-const ciAuto = new CiAuto({
-  store,
-  runnerMachines: (os) => machines.runnerMachines(os),
-  reposOn: (id, os) => ciLoad.reposOn(id, os),
-  // What remove() takes off: asleep standing runners too (a pool scheme's must all go), never the pool's own one-job runners.
-  standingOn: (id, os) => ciLoad.standingOn(id, os),
-  queuedLabels: () => ciQueuedLabels,
-  start: (project, ask) => runnerJobs.start(project, null, ask, APP_NAME),
-  room: (id) => balancer.current(id)?.runners ?? null,
-  card: (project, os, could) => {
-    const taskmaster = store.getOverlord(project.id);
-    if (taskmaster) postCard(app, taskmaster, { questions: [noMachineCard(store, project, os, could)] });
-  },
-  settle: (card, line) => settleCard(card, APP_NAME, line),
-  // A scheme on the runner pool (Build 11 P3) gets no standing runners, and those it had come off.
-  pooled: (project) => poolOn(store, project.id),
-  parked: (project) => runnerPark.trial(project.id),
-});
-if (!BOOT_CHECK && !PREVIEW) every('ci runners by themselves', CI_AUTO_PASS_MS, () => ciAuto.pass(), CI_AUTO_PASS_MS);
-// Ships go first on the CI desktop (#1268): every 15 s, the runners on a ship run's job in any repo with runners on an
-// agent's PC go to that PC's runner agents, which squeeze every other runner there while one runs (src/ci-ships.ts).
+// Every 15 s, ShipWatch reads every repo's CI jobs for the runner pool, and the runners on a ship run's job, so a PC
+// running one makes room for it in its minion workers (src/ci-ships.ts, machines.shipsThere).
 // The agents' samples name their runners' repos; a scheme whose self-hosted jobs ran today counts too, for an agent that sends none.
 const runnerRepos = () =>
   [
     ...ciLoad.runnerRepos(),
-    // Before any runner is there (#2064): a scheme whose workflows ask for its runner, so its queued jobs are read.
-    ...ciAuto.asking,
+    // Before any job of its ran on one (the runner pool, Build 11): a scheme a machine lends CI, so its queued jobs are read.
+    ...store
+      .listProjects()
+      .filter((p) => store.listMachines().some((m) => lendsCi(store, m, p)))
+      .map((p) => repoSlug(p.repo_url) ?? ''),
     ...store
       .listProjects()
       .filter((p) => ciHealth.recent.get(p.id)?.some((j) => j.labels?.includes('self-hosted')))
@@ -2385,33 +2310,13 @@ const asScheme = (repo: string) => {
   const p = schemeOf(repo);
   return p ? githubOf(p.repo_dir!) : null;
 };
-// Heavy CI jobs Citadel places on a PC with room (Build 7 M6c, #2120, src/heavy-place.ts): ShipWatch's look hands it the
-// queued ones; it asks the balancer on the PCs lending the scheme CI, and labels a runner on the one that has room.
-const heavyScheme = (repo: string) => {
-  const p = schemeOf(repo);
-  if (!p) throw new HttpError(404, `No scheme has the repo ${repo}`);
-  return p;
-};
+// Windows test runs' room on a PC, and whether a PC lending a repo CI has a suite's room (src/heavy-place.ts, #2120).
 const heavyPlacer = new HeavyPlacer({
   balancer,
   machines: (repo) => {
     const p = schemeOf(repo);
     const ids = new Set([...machines.runnerMachines('windows'), ...machines.runnerMachines('linux')].map((m) => m.id));
-    return p
-      ? store
-          .listMachines()
-          .filter((m) => ids.has(m.id) && balancer.current(m.id) && lendsCi(store, m, p))
-          .map((m) => ({ id: m.id, name: m.name, priority: m.priority ?? null, hosts: (['windows', 'linux'] as const).flatMap((os) => machines.runnerHost(m.id, os) ?? []) }))
-      : [];
-  },
-  runners: (repo) => runnerTokens.listed(heavyScheme(repo)),
-  addLabel: (repo, id, label) => runnerTokens.addLabel(heavyScheme(repo), id, label),
-  dropLabel: (repo, id, label) => runnerTokens.dropLabel(heavyScheme(repo), id, label),
-  job: async (repo, id) => {
-    const as = asScheme(repo);
-    const r = as ? await ghGet(`repos/${repo}/actions/jobs/${id}`, null, as).catch(() => null) : null;
-    const j = r?.status === 200 ? (r.body as GhJob | null) : null;
-    return j && typeof j.status === 'string' ? { status: j.status, runner: j.runner_name ?? null } : null;
+    return p ? store.listMachines().filter((m) => ids.has(m.id) && balancer.current(m.id) && lendsCi(store, m, p)) : [];
   },
   now: Date.now,
   log: (line) => console.log(line),
@@ -2616,9 +2521,7 @@ function poolPcs(): PoolPc[] {
     const next = runnerPool.view().line.find((j) => !j.starting && lends.includes(j.scheme));
     // shortcut: a job new since the last pass is checked against a plain CI job's need for that one pass; a per-job memory fit in place() is the upgrade.
     const look = ownerBusy.look(m.id, (next?.size ?? COST.ci) * BUSY.memPerThreadGb);
-    // Pause and stepping back hold only the pool's starts: a scheme still on standing runners takes jobs here regardless.
-    const standing = lends.filter((id) => !poolOn(store, id));
-    const use = standing.length < lends.length ? look : null;
+    const use = lends.length ? look : null;
     return [
       {
         id: m.id,
@@ -2644,7 +2547,6 @@ function poolPcs(): PoolPc[] {
         ...(os.length && use ? { off: offWords(use), ...shareOf(use) } : {}),
         hosts: os.map((o) => machines.runnerHost(m.id, o) ?? ''),
         use,
-        standing,
         // What its runners really use (#2333): the pool counts it where it is more than the books.
         cpu: ciLoad.runnerThreads(m.id),
         // The whole PC's (#2333): new jobs start only while it is under POOL.pcShare (BUSY.ciShare while its owner is busy); none before its first fresh sample.
@@ -2664,13 +2566,6 @@ const runnerPool = new RunnerPool({
   store,
   log: (line) => console.log(line),
   now: Date.now,
-  // P3: a scheme switched to the pool has its jobs started here, one one-job runner each, once its standing runners are off every PC.
-  pooled: (id) => poolOn(store, id),
-  // Parked on trial (P6): its old runners stay on the PC on purpose, and only one GitHub hasn't parked yet holds its jobs.
-  standing: (repo, scheme) =>
-    runnerPark.holds(scheme)
-      ? runnerPark.waitsOn(scheme, ciHealth.standingRegistered(scheme))
-      : [...(['windows', 'linux'] as const).flatMap((os) => machines.runnerMachines(os).flatMap((m) => (ciLoad.standingOn(m.id, os).has(repo.toLowerCase()) ? [`on ${m.name}`] : []))), ...ciHealth.standingRegistered(scheme).map((n) => `${n} on GitHub`)],
   // A preview runs on a copy of the data: it watches, and never starts a runner on a person's PC.
   ...(PREVIEW || BOOT_CHECK
     ? {}
@@ -2714,17 +2609,8 @@ runnerSlots.onReport = (r) => runnerPool.onSlot(r);
 const shipWatch = new ShipWatch({
   repos: runnerRepos,
   as: asScheme,
-  send: (ships) => machines.sendShips((host) => shipsOn(host, ships, ciLoad.runnersByPc())),
+  onShips: (ships) => machines.setShips((host) => shipsOn(host, ships, ciLoad.runnersByPc())),
   first: () => liveSlug,
-  heavy: (jobs, read) => {
-    ciHeavy = new Map();
-    for (const j of jobs) ciHeavy.set(j.repo, (ciHeavy.get(j.repo) ?? 0) + 1);
-    void heavyPlacer.pass(jobs, read);
-  },
-  pooled: (repo) => {
-    const p = schemeOf(repo);
-    return !!p && poolOn(store, p.id);
-  },
   openRuns: (repo) => runnerPool.openRuns(repo),
   pool: (sight) => {
     try {
@@ -2733,48 +2619,16 @@ const shipWatch = new ShipWatch({
       console.error(`Runner pool: ${thrown(err).message ?? err}`);
     }
   },
-  queued: (byRepo, labels, jobs) => {
+  queued: (byRepo) => {
     ciQueued = byRepo;
-    ciQueuedLabels = labels;
-    ciQueuedJobs = jobs ?? new Map();
   },
 });
 if (!BOOT_CHECK) shipWatch.start();
-// Deploys first (#1902, Josh 2026-11-24): while a ship holds the CI desktop, optional work stays off it (ships testing on GitHub don't: ADR 0044).
+// A runner pool notice for a repo's scheme: each of its Taskmasters.
 const tellHeld = (repo: string, text: string) => {
   const p = schemeOf(repo);
   for (const t of p ? taskmastersFor(store, p.id) : []) runner.send(t.id, APP_NAME, text, [], runner.isOverlord(t) ? { everyone: true } : {});
 };
-const ciHold = new CiHold({
-  own: () => liveSlug?.toLowerCase() ?? null,
-  repos: () => runnerRepos().map((r) => r.toLowerCase()),
-  as: asScheme,
-  line: () => waits.line.filter((l) => l.label !== 'tools/deploy.sh').length,
-  off: async () =>
-    !!deployState &&
-    (await stat(join(deployState, 'hold-off')).then(
-      () => true,
-      () => false,
-    )),
-  ticket: (repo, branch, heavyId) => {
-    if (heavyId) return longJobs.list().find((j) => j.id === heavyId)?.ticket ?? null;
-    const p = schemeOf(repo);
-    return (p && store.listTickets(p.id).find((t) => t.branch === branch)?.id) ?? null;
-  },
-  closed: (id) => store.getTicket(id)?.status === 'closed',
-  mayResume: (heavyId) => longJobs.mayResume(heavyId),
-  heldSince: (heavyId) => longJobs.heldSince(heavyId),
-  tell: (id, text) => runner.leaveMail(id, APP_NAME, text),
-  report: tellHeld,
-  number: (id) => store.getTicket(id)?.number ?? undefined,
-  changed: (id) => runner.broadcastTicket(id),
-  waiting: () => longJobs.list().flatMap((j) => (j.state === 'queued' && j.held_at && j.held_why ? [{ id: j.id, repo: j.slug.toLowerCase(), ticket: j.ticket, what: j.what, since: j.held_at, why: j.held_why, reported: !!j.reported }] : [])),
-  told: (heavyId) => void longJobs.told(heavyId).catch((e) => console.error(`CI hold: ${heavyId}: ${e?.message ?? e}`)),
-  heldTold: (heavyId) => longJobs.list().find((j) => j.id === heavyId)?.reported,
-  store,
-  publish: (state) => writeHold(join(DATA_DIR, 'projects', '.heavy'), state),
-});
-runner.heldLine = (id) => ciHold.noteFor(id);
 // The full suite on GitHub while a minion waits for its go to ship (#2210, src/pre-ship.ts): every scheme with a public repo.
 const preShip = new PreShip({
   store,
@@ -2800,51 +2654,6 @@ if (!BOOT_CHECK && !PREVIEW) {
       },
       () => {},
     );
-}
-// After the first read of the long jobs: before it, a held one would look free to start again in the day.
-if (!BOOT_CHECK && !PREVIEW) void longJobs.refresh().then(() => ciHold.start());
-// One Peek build while Citadel ships (#1902; Josh, 2026-11-25, "Yes, use labels"). His pick is for Peek alone.
-const CAPPED_REPO = 'caraminden/peek-auras';
-const runnerCap = new RunnerCap({
-  // A scheme whose old runners are parked (P6) is left alone: putting its label back would un-park one.
-  project: () => {
-    const p = schemeOf(CAPPED_REPO);
-    return p && !runnerPark.holds(p.id) ? p : null;
-  },
-  label: (p) => runnerLabel(p.name),
-  why: () => ciHold.shipNow(),
-  here: () => runnersBeside(ciLoad.runnersByPc(), liveSlug, CAPPED_REPO),
-  tokens: runnerTokens,
-  store,
-  report: (p, text) => tellHeld(repoSlug(p.repo_url)!, text),
-});
-// Main's run past its 4 hours has Citadel's runners to itself (Josh, 2026-11-25, "After 4 h, ships wait"): the label ships ask for
-// stays only on a runner main's run can take (the side label), so the next ship waits in GitHub's queue, as land.sh allows for 15 minutes.
-const mainCap = new RunnerCap({
-  project: () => {
-    const p = ownScheme();
-    return p && !runnerPark.holds(p.id) ? p : null;
-  },
-  label: (p) => runnerLabel(p.name),
-  why: () => ciHold.mainAlone(),
-  here: () => (liveSlug ? runnersBeside(ciLoad.runnersByPc(), liveSlug, liveSlug) : null),
-  keepOn: (x) => {
-    const p = ownScheme();
-    return !!p && x.labels.includes(`${runnerLabel(p.name)}-side`);
-  },
-  key: 'runner-cap-main',
-  capMs: 3600_000, // tests.yml stops main's run at 45 minutes
-  tokens: runnerTokens,
-  store,
-  report: (p, text) => tellHeld(repoSlug(p.repo_url)!, text),
-});
-runnerTokens.hostsOf = (m) => (['windows', 'linux'] as const).flatMap((os) => machines.runnerHost(m.id, os) ?? []);
-// A parked runner (P6) lost its scheme's label, and remove-runner may still take it off once its move is kept.
-runnerTokens.owed = (id, label) => runnerCap.owes(id, label) || mainCap.owes(id, label) || runnerPark.owes(id, label);
-if (!BOOT_CHECK && !PREVIEW) {
-  runnerCap.start();
-  mainCap.start();
-  runnerPark.start();
 }
 // A job that ran in the server because systemd-run failed (#519): the first of each cause each day is a Mandate
 // alert for every admin, from the job's scheme, linking its minion, cleared once a job gets its own unit again (#532).
@@ -2971,14 +2780,6 @@ github.onMerged = (repoDir, ticket, base) => {
   catchUp(repoDir);
 };
 
-// Each CI runner token handed out (#320) is told in the scheme Taskmaster's chat, without waking it.
-// One fetched by a runner agent job's scripts goes under that job's note instead (#339).
-runnerTokens.onFetched = (project, text, machine) => {
-  if (runnerJobs.absorb(project, machine, text)) return;
-  const coordinator = store.getOverlord(project.id);
-  if (coordinator) runner.emit(coordinator.id, 'note', { everyone: true, text });
-};
-// So is each runner agent add or remove (#328), once, when it ends, its output collapsed under it (#339); a list isn't.
 // The CI store (#658): a refusal for room is told in the scheme Taskmaster's chat; the rules also run daily (and soon
 // after a start), for schemes that have stopped uploading and for what a restart cut off mid-upload.
 ciStore.onFull = (project, text) => {
@@ -2999,11 +2800,6 @@ ciNumbers.onStep = judged(
 if (!BOOT_CHECK && !PREVIEW) {
   every('ci store sweep', 24 * 60 * 60_000, () => (ciNumbers.sweep(), ciStore.sweep(true)), 15 * 60_000);
 }
-runnerJobs.onNote = (project, text, detail) => {
-  const coordinator = store.getOverlord(project.id);
-  if (coordinator) runner.emit(coordinator.id, 'note', { everyone: true, text, detail });
-};
-
 // A scheme's main that can't follow origin's (#208) is told in its Taskmaster's chat, once per reason.
 mainSync.stuck = (repoDir, why) => {
   if (!why) return;
@@ -3176,12 +2972,9 @@ const app: App = {
   codeCounts,
   workFlow,
   ciTests: (repo, run, c) => ciRuns.testCounts(repo, run, c),
-  ciHold,
-  runnerCap,
   heavy: heavyPlacer,
   pool: runnerPool,
   meter: pcMeter,
-  park: runnerPark,
   ownerBusy,
   buildPlacer,
   heavyNow: (canSee, owns) =>
@@ -3564,7 +3357,6 @@ if (config.front) {
       storms: () => memoryStorms.current(),
       easing: () => memoryEase.current(),
       desktops: () => ciLoad.views(),
-      asleep: () => ciLoad.asleep(),
       diskUse: (row) => services.diskUse(row),
     },
     ...(SETTLED_ROUTE && config.readerSweepMs ? { sweepMs: config.readerSweepMs } : {}),

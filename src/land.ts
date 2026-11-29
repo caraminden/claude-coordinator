@@ -953,7 +953,7 @@ export class LandHandoffs {
       runner.broadcastTicket(id);
       const text = r.starved
         ? `Shipping parked: its CI runners took the jobs but ran no step (runners starved, land.sh exit 75). This minion is woken once a job has finished on them, to hand it off again.`
-        : `Shipping parked: CI gave no verdict (land.sh exit 75), most likely because the runners' machine is off. This minion is woken once the scheme's runners are back, to hand it off again.`;
+        : `Shipping parked: CI gave no verdict (land.sh exit 75), most likely because no machine lending the scheme CI is on. This minion is woken once a machine can take the scheme's jobs again, to hand it off again.`;
       await once('noted', () => runner.emit(id, 'note', { text }));
       return;
     }

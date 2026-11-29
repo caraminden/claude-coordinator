@@ -51,8 +51,8 @@ would push `land/**`: put `branches: [main]` and `pull_request:` back.
 ## Hosted runners prove little here
 
 `windows-latest` is a VM with no GPU, at 100% display scaling, with square window corners. Ten of Peek's test
-assumptions broke on their first run on a real PC after passing there. It is the fallback (`CI_RUNNER=github`, after
-asking Cara), not evidence that desktop code works.
+assumptions broke on their first run on a real PC after passing there. It is the fallback (the runner pool's `route=github`,
+under the minutes guard), not evidence that desktop code works.
 
 ## Still to come
 

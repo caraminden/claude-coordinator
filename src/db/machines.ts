@@ -6,6 +6,20 @@ export type MachineJoin = { id: number; code_hash: string; asker_id: number | nu
 import { type Caps, type LegacyLend, legacyFromRoles, parseLegacyLend, ROLE_NAMES, ROLES, type Role, type RoleRow, rolesFromLegacy, runnerHost, setupFailed, type Ticks } from '../machine-roles.ts';
 
 export const machineQueries = {
+  /**
+   * #2426's test runs of test/heavy-ci.test.ts leaked 66 real jobs onto cara-desktop's Jobs page (Cara, 2026-11-29, "Remove them").
+   * Once, before 135, and only rows that are exactly those: asked by #2426, kind 'other', failed with exit 5, running
+   * `sh -c 'echo ran here; exit 5'`. They never uploaded anything, so there are no result files, and no table points at a job.
+   */
+  dropLeakedTestJobs(this: Store) {
+    if ((this.getSetting<number>('schema_version') ?? 0) >= 135) return;
+    this.db
+      .prepare(`DELETE FROM machine_jobs WHERE asked_by = '#2426 Retire the old runner rules (P7)'
+      AND kind_name = 'other' AND state = 'failed' AND exit_code = 5 AND upload_bytes = 0
+      AND (instr(reason, 'ran here; exit 5') > 0 OR instr(inputs, 'ran here; exit 5') > 0)`)
+      .run();
+  },
+
   listMachines(this: Store): Machine[] {
     return this.db.prepare('SELECT * FROM machines ORDER BY name').all() as unknown as Machine[];
   },
@@ -332,6 +346,34 @@ export const machineQueries = {
       );
       for (const r of mark) console.log(`Machine lends (#2387): ${m.name}'s ${ROLE_NAMES[r]} role is now lent to every scheme its owner sees and follows new ones (CI followed them before).`);
       for (const r of narrowed) console.log(`Machine lends (#2387): ${m.name}'s ${ROLE_NAMES[r]} role was lent to every scheme but is missing one its owner sees (an older release changed it): it is a fixed list now.`);
+    }
+  },
+
+  /**
+   * Every boot (Build 11 P7, #2426): the old runner rules' saved rows go (the brief: "settings rows for deleted keys are
+   * deleted; `machine_roles` caps keep only the owner's limit"). The runner cap's `runner-cap` and `runner-cap-main`, each
+   * scheme's pool switch (`ci_pool:`), parked runners (`ci_park:`) and no-machine card time (`ci_auto_card:`), and a CI
+   * role's `runners` cap; and the deleted CI hold's runs and notes (`ci-hold`, `ci-hold-noted`). Every boot, not once: a
+   * rollback writes them again. Says what it dropped, for the deploy's notes: a run the hold had stopped is never started
+   * again now, so its link goes in them.
+   */
+  retiredRunnerRows(this: Store) {
+    const held = this.getSetting('ci-hold');
+    if (Array.isArray(held) && held.length) console.log(`CI hold (#2426): ${held.length} stopped run(s) not started again: ${held.map((h) => (h as { url?: unknown })?.url ?? '?').join(', ')}`);
+    const rows = this.db.prepare("DELETE FROM settings WHERE key IN ('runner-cap', 'runner-cap-main', 'ci-hold', 'ci-hold-noted') OR key LIKE 'ci\\_pool:%' ESCAPE '\\' OR key LIKE 'ci\\_park:%' ESCAPE '\\' OR key LIKE 'ci\\_auto\\_card:%' ESCAPE '\\'").run().changes;
+    if (rows) console.log(`Runner pool (#2426): dropped ${rows} saved row(s) of the retired runner rules (runner cap, pool switch, parked runners, no-machine card, CI hold).`);
+    // Saved before CAP_KEYS lost it, so Caps no longer names it.
+    const old = (caps: Caps): caps is Caps & { runners: unknown } => 'runners' in caps;
+    for (const m of this.listMachines()) {
+      if (!this.machineRoles(m.id).some((r) => old(r.caps))) continue;
+      this.writeMachineRoles(m.id, (rs) =>
+        rs.map((r) => {
+          if (!old(r.caps)) return r;
+          const { runners: _, ...caps } = r.caps;
+          return { ...r, caps };
+        }),
+      );
+      console.log(`Runner pool (#2426): ${m.name}'s CI runners cap is gone; its CI threads are its one limit.`);
     }
   },
 

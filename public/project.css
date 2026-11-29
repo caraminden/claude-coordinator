@@ -984,7 +984,9 @@ dialog.viewer #chat-cabal { display: none; }
 :is(.cabal-meter i, .cabal-dot):is([data-s="merged"], [data-s="shipped"]) { background: var(--done); }
 :is(.cabal-meter i, .cabal-dot)[data-s="running"] { background: var(--running); animation: cabal-pulse 1.6s ease-in-out infinite; }
 :is(.cabal-meter i, .cabal-dot)[data-s="blocked"] { background: var(--error); }
-:is(.cabal-meter i, .cabal-dot)[data-s="idle"] { background: var(--waiting); }
+:is(.cabal-meter i, .cabal-dot)[data-s="idle"] { background: var(--waiting-tint); } /* the fill amber: --waiting reads brown-red at 8px (Cara, 2026-11-29: "too close to red") */
+:is(.cabal-meter i, .cabal-dot)[data-s="shipping"] { background: #0d9488; } /* teal, between done green and running blue; local to the meter (#2444) */
+@media (prefers-color-scheme: dark) { :is(.cabal-meter i, .cabal-dot)[data-s="shipping"] { background: #2dd4bf; } }
 @keyframes cabal-pulse { 50% { opacity: 0.55; } }
 @media (prefers-reduced-motion: reduce) { :is(.cabal-meter i, .cabal-dot)[data-s="running"] { animation: none; } }
 .cabal-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; }

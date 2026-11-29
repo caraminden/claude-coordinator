@@ -2,7 +2,6 @@
 import type { HeavyPlacer } from './heavy-place.ts';
 import type { RunnerPool } from './runner-pool.ts';
 import type { PcMeter } from './pc-meter.ts';
-import type { RunnerPark } from './runner-park.ts';
 import type { OwnerBusy } from './owner-busy.ts';
 import type { BuildPlacer } from './heavy-builds.ts';
 import type { HeavyNow } from './heavy-now.ts';
@@ -44,14 +43,12 @@ import type { Secrets } from './secrets.ts';
 import type { RepoAccess } from './repo-access.ts';
 import type { CiLoad } from './ci-load.ts';
 import type { CiHealth } from './ci-health.ts';
-import type { RunnerCap } from './runner-cap.ts';
 import type { RunnerJobs, RunnerTokens } from './ci-runner.ts';
 import type { RunnerSlots } from './runner-slots.ts';
 import type { ChunkedUploads } from './chunked-uploads.ts';
 import type { CiNumbers } from './ci-numbers.ts';
 import type { CodeCounts } from './code-counts.ts';
 import type { WorkFlow } from './work-flow.ts';
-import type { CiHold } from './ci-hold.ts';
 import type { CiStore } from './ci-store.ts';
 import type { Previews } from './previews.ts';
 import type { Reaper } from './reaper.ts';
@@ -437,17 +434,12 @@ export interface App {
   ciStore: CiStore;
   /** A CI job's test counts for its run's wait (CiRuns.testCounts, #1368); absent in tests that don't need it. */
   ciTests?: (repo: string, runId: number, c: TestCounts) => void;
-  /** Optional work kept off the CI desktop while ships go first (src/ci-hold.ts, #1902); absent in tests that don't need it. */
-  ciHold?: Pick<CiHold, 'ask' | 'state'>;
-  runnerCap?: Pick<RunnerCap, 'text'>;
-  /** Heavy jobs off the server waiting for room on a PC (src/heavy-place.ts, #2120); absent in tests that don't need it. */
-  heavy?: Pick<HeavyPlacer, 'doneRun' | 'agentAsk' | 'agentDone' | 'holds' | 'room'>;
+  /** Windows test runs' room on a PC, and a suite's room for citadel-cloud (src/heavy-place.ts, #2120); absent in tests that don't need it. */
+  heavy?: Pick<HeavyPlacer, 'agentAsk' | 'agentDone' | 'room'>;
   /** The runner pool's line (src/runner-pool.ts, Build 11 P1: watching only); absent in tests that don't need it. */
   pool?: Pick<RunnerPool, 'view' | 'holds' | 'room'>;
   /** What each lent PC adds, for its card (friends' PCs F6, src/pc-meter.ts); absent in a test that builds none. */
   meter?: Pick<PcMeter, 'views'>;
-  /** A scheme's old runners parked while its move to the pool is on trial (src/runner-park.ts, P6); absent in tests that don't need it. */
-  park?: Pick<RunnerPark, 'begin' | 'keep' | 'state' | 'tick'>;
   /** Each CI machine's pause and its owner's busy spells (src/owner-busy.ts, Build 11 P4); absent in tests that don't need it. */
   ownerBusy?: Pick<OwnerBusy, 'front' | 'pause' | 'resume' | 'anyway' | 'use' | 'held' | 'lendsNow'>;
   /** The heavy jobs each place holds or has waiting (src/heavy-now.ts, #2109); absent in tests that don't need it. */

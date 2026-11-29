@@ -236,19 +236,3 @@ export function pcWord(pc) {
   const hot = pc.now && Math.max(pc.now.cpu, (1 - pc.now.mem_free / pc.now.mem_total) * 100) >= 70;
   return hot ? ['warn', 'Busy'] : ['ok', 'Fine'];
 }
-
-/**
- * A PC's word on a scheme's "Runs on" line (#2239: it said "Fine" with 3 of the scheme's 4 runners there offline): the
- * PC's own trouble first, then the scheme's runners named after it (<PC>, <PC>-2, <PC>-linux) that are offline for real,
- * not asleep on Citadel's plan, then pcWord.
- * @param {PcBrief} pc
- * @param {CiRunner[] | null | undefined} runners
- * @returns {[string, string]}
- */
-export function runsOnWord(pc, runners) {
-  const word = pcWord(pc);
-  if (word[0] === 'danger') return word;
-  const host = pc.host.toLowerCase();
-  const off = (runners ?? []).filter((r) => r.status === 'offline' && !r.asleep && (r.name.toLowerCase() === host || r.name.toLowerCase().startsWith(`${host}-`))).length;
-  return off ? ['danger', `${off} runner${off === 1 ? '' : 's'} offline`] : word;
-}

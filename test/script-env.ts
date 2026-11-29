@@ -75,3 +75,15 @@ export function scriptEnv(extra: Record<string, string | undefined> = {}): NodeJ
   for (const name of Object.keys(env)) if (/^(DEPLOY|LAND|CITADEL_HEAVY)_/.test(name)) delete env[name];
   return { ...env, ...extra };
 }
+
+/**
+ * scriptEnv with no way to reach a Citadel server or a login: every COORDINATOR_* (the turn's server address, token and
+ * minion), CITADEL_POOL_PORT and any *_TOKEN are gone, plus `extra`. A test that starts citadel-heavy without
+ * CITADEL_HEAVY_HERE builds its env with this: with the turn's COORDINATOR_API a job CI gives back goes to
+ * tools/heavy-builds.ts, which places it on a real machine (#2426: heavy-ci.test.ts sent 66 jobs to a desktop that way).
+ */
+export function offlineEnv(extra: Record<string, string | undefined> = {}): NodeJS.ProcessEnv {
+  const env = scriptEnv();
+  for (const name of Object.keys(env)) if (/^COORDINATOR_|^CITADEL_POOL_PORT$|TOKEN$/.test(name)) delete env[name];
+  return { ...env, ...extra };
+}

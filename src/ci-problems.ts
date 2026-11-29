@@ -8,8 +8,6 @@ import { quietUntil } from './alert-wakes.ts';
 import type { Job, Run, Runner } from './ci-health.ts';
 import { LONG_MINUTES, type LongJob } from './long-jobs.ts';
 
-/** A job waiting this long on labels only offline runners serve rings. */
-export const WAIT_MS = 10 * 60_000;
 /** A runner on one job this long is probably hung. */
 export const HUNG_MS = 2 * 3600_000;
 /**
@@ -45,7 +43,7 @@ export interface Problem {
   held?: number;
   /** When it opened, for the "Broken now" list (#1662); kept across polls by ci-health. */
   since?: number;
-  /** What it's shared by (`host:<computer>`, or `billing`): a problem touching several schemes wakes Citadel's Taskmaster once; one scheme's alone wakes that scheme's (#983). */
+  /** What it's shared by (`billing`): a problem touching several schemes wakes Citadel's Taskmaster once; one scheme's alone wakes that scheme's (#983). */
   shared?: string;
   /** The fix minion on it, once one names the run (#992). */
   fixMinion?: { number: number; closed: boolean };
@@ -71,14 +69,14 @@ export const WAKE_AT = 'ci-health:wake-at';
 /**
  * Where a person goes for an open problem (#992, Cara 2026-11-18): the minion fixing it (its chat, the number and title, and whether it has
  * closed with the red still open); else its Taskmaster's chat at the entry the wake became, or at the chat alone when none was recorded.
- * A shared problem's wake is under its shared key (`<key>#<scheme>` when one scheme's alone).
+ * A shared problem's wake is under its shared key.
  */
 export function problemLink(x: Problem, scheme: number, wakes: WakeAt, titleOf: (n: number) => string | undefined): ProblemLink {
   if (x.fixMinion) {
     const { number: n, closed } = x.fixMinion;
     return { kind: 'minion', href: `#/p/${scheme}/t/${n}`, label: `#${n} ${titleOf(n) ?? ''}`.trim(), closed };
   }
-  const at = x.shared ? (wakes[`${x.shared}#${scheme}`] ?? wakes[x.shared]) : wakes[`${scheme}:${x.key}`];
+  const at = x.shared ? wakes[x.shared] : wakes[`${scheme}:${x.key}`];
   return at ? { kind: 'taskmaster', href: `#/p/${at.project}?e=${at.entry}`, label: "the Taskmaster's wake" } : { kind: 'taskmaster', href: `#/p/${scheme}`, label: 'the Taskmaster' };
 }
 
@@ -122,73 +120,10 @@ export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n ==
 /** "Nov 5, 10:31 PST". Always dated: a title that dropped it for today would change at midnight and re-send the alert (#509). */
 export const clock = pacific;
 
-/**
- * The offline runners that are asleep, not dead (#2239): a PC's agent stops the runners Citadel's plan has no room for
- * (Build 7 M6b), and GitHub lists them offline. Each `slept` entry (one repo's, from src/ci-load.ts sleptOf) covers up to
- * `n` of the offline runners named after its PC, as Citadel's scripts name them: <PC>, <PC>-2 on Windows, <PC>-linux,
- * <PC>-linux-2 in WSL. The rest are offline for real.
- */
-export function asleepRunners(runners: readonly { name: string; status: string }[], slept: readonly { host: string; os: 'windows' | 'linux'; n: number }[]): Set<string> {
-  const out = new Set<string>();
-  const linux = /-linux(-\d+)?$/i;
-  for (const s of slept) {
-    const host = s.host.toLowerCase();
-    let left = s.n;
-    for (const r of [...runners].sort((a, b) => a.name.localeCompare(b.name))) {
-      if (left <= 0) break;
-      if (r.status !== 'offline' || out.has(r.name) || !(r.name.toLowerCase() === host || r.name.toLowerCase().startsWith(`${host}-`)) || linux.test(r.name) !== (s.os === 'linux')) continue;
-      out.add(r.name);
-      left--;
-    }
-  }
-  return out;
-}
-
-/** Keep `offline` (runner name → first seen offline) in step with the runner list, in place. */
-export function trackOffline(runners: Runner[], offline: Record<string, number>, now: number): void {
-  const names = new Set(runners.map((r) => r.name));
-  for (const name of Object.keys(offline)) if (!names.has(name)) delete offline[name];
-  for (const r of runners) {
-    if (r.status !== 'offline') delete offline[r.name];
-    else offline[r.name] ??= now;
-  }
-}
-
 /** The repo's runners that can take a job: they carry every label it asks for (GitHub matches them case-blind). */
 export function servers(runners: Runner[], j: Pick<Job, 'labels'>): Runner[] {
   const want = j.labels.map((l) => l.toLowerCase());
   return runners.filter((r) => want.every((l) => r.labels?.some((x) => x.name.toLowerCase() === l)));
-}
-
-/**
- * Work stuck on dead runners: jobs queued WAIT_MS or more whose labels only offline runners serve, per set of labels.
- * A queue behind busy online runners, or on GitHub's hosted runners (none of the repo's serve it), is the page's.
- */
-export function stuckProblems(runners: Runner[], jobs: Job[], offline: Record<string, number>, now: number): Problem[] {
-  const groups = new Map<string, Job[]>();
-  for (const j of jobs) {
-    if (j.status !== 'queued' || now - at(j.created_at) < WAIT_MS) continue;
-    const can = servers(runners, j);
-    if (can.length && can.every((r) => r.status === 'offline')) groups.set(labelsOf(j), [...(groups.get(labelsOf(j)) ?? []), j]);
-  }
-  return [...groups].map(([labels, waiting]) => {
-    const can = servers(runners, waiting[0]);
-    const names = can.map((r) => r.name);
-    const host = sharedHost(names) ?? (names.length === 1 ? names[0].replace(/(-linux)?(-\d+)?$/i, '') : null);
-    const down = Math.min(...can.map((r) => offline[r.name] ?? now));
-    const since = Math.min(...waiting.map((j) => at(j.created_at)));
-    return {
-      key: `stuck:${labels}`,
-      title: `CI: ${plural(waiting.length, 'job')} on ${labels} ${waiting.length === 1 ? 'has' : 'have'} waited for a runner since ${clock(since)}`,
-      why: `every runner that serves ${labels} (${names.join(', ')}) is offline, since ${clock(down)}`,
-      shared: `host:${computerOf(names)}`,
-      plain: {
-        what: `${plural(waiting.length, 'CI job')} can't start: ${host ? `${host} is offline` : `every runner for ${labels} is offline`} (since ${clock(down)})`,
-        next: host ? `Turn on ${host} or restart its runner service; the jobs then start by themselves` : 'Bring one of those runners back online; the jobs then start by themselves',
-      },
-      fix: host ? `turn on ${host} or restart its runner service; once one is online the jobs start by themselves` : `bring one of those runners back online; the jobs start by themselves`,
-    };
-  });
 }
 
 /** #2320: a pool machine that is online but refuses every start (an agent too old for one-job runners): CI is down there, with the agent's own words. */
@@ -516,20 +451,6 @@ export function skippedJobs(latestJobs: Job[], beforeJobs: Job[]): string[] {
 
 /** The schemes named, up to three, or counted. */
 export const schemesText = (names: string[]) => (names.length > 3 ? `${names.length} schemes` : names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0]);
-
-/** The computer a runner is on: its name without the -desktop, -2, -perf or -linux that add-runner appends. Schemes on one PC share it. */
-export const computerOf = (names: string[]) => names.map((n) => n.replace(/(-(desktop|linux|perf|\d+))+$/i, '')).sort()[0];
-
-/**
- * The PC a set of runners share, if they do: runner names are its computer name, with -2, -perf or -linux and the
- * like after it (tools/ci-runner/add-runner.*).
- */
-export function sharedHost(names: string[]): string | null {
-  if (names.length < 2) return null;
-  const host = names.map((n) => n.replace(/(-linux)?(-\d+)?$/i, '')).sort((a, b) => a.length - b.length)[0];
-  const h = host.toLowerCase();
-  return names.every((n) => n.toLowerCase() === h || n.toLowerCase().startsWith(`${h}-`)) ? host : null;
-}
 
 /**
  * The one alert's words for every scheme's open problems: one in full (what, why, fix); several counted, then each in

@@ -11,8 +11,10 @@
 #                                                        homes), refused while its unit runs: the agent's disk budget
 #                                                        (friends' PCs F3) asks it for a slot unused 14 days or the coldest
 #                                                        over the cap
+#   runner-slot.sh logs [<repo name> <slot>]              read-only (#2443): the agent's log's last 100 lines and, for a slot,
+#                                                        its slot.log, slot.prev.log and runner-console.log, read as its user
 #
-# A slot is /opt/citadel-pool/<repo>/slot-<n>, owned by the scheme's user (add-runner.sh's ci-<repo>-<hash>, so one scheme's
+# A slot is /opt/citadel-pool/<repo>/slot-<n>, owned by the scheme's user (ci-<repo>-<hash>, made here, so one scheme's
 # jobs can't touch another's). Its bin, externals and root files are hard links into the one copy of the runner program
 # (cp -al: no extra space, and read-only to that user), never the copy's own folder: two runners in one folder clash
 # (P0, #2266). Start runs launch-slot.sh as that user in a transient unit, citadel-slot-<repo>-<n>.service, whose
@@ -22,7 +24,7 @@
 set -euo pipefail
 
 pool=${CITADEL_POOL:-/opt/citadel-pool}
-# Where add-runner.sh put the standing runners (its CITADEL_RUNNER_ROOT).
+# Where the retired add-runner.sh put the standing runners (its CITADEL_RUNNER_ROOT), seeded from once below.
 standing_root=${CITADEL_RUNNER_ROOT:-/opt}
 copies=$pool/runner
 here=$(dirname "$(readlink -f "$0")")
@@ -48,6 +50,25 @@ state)
     job=$(runuser -u "$owner" -- grep -ao 'Running job: .*' "$dir/runner-console.log" 2> /dev/null | tail -n 1 | cut -c14-200 | tr -cd '[:print:]' | sed 's/["\\]/ /g' || true)
     code=$(runuser -u "$owner" -- grep -aoE 'runner exited -?[0-9]+' "$dir/slot.log" 2> /dev/null | tail -n 1 | grep -oE -- '-?[0-9]+$' || true)
     printf '{"repo":"%s","slot":%s,"running":%s%s%s}\n' "$repo_name" "$n" "$running" "${job:+,\"job\":\"$job\"}" "${code:+,\"exit\":$code}"
+  done
+  exit 0
+  ;;
+logs)
+  agent_log=${CITADEL_AGENT_LOG:-/var/log/citadel-runner-agent.log}
+  echo "== agent log ($agent_log, last 100 lines) =="
+  tail -n 100 "$agent_log" 2>&1 || true
+  [[ $# -ge 2 ]] || exit 0
+  repo_name=${2:-} n=${3:-}
+  [[ $repo_name =~ ^[A-Za-z0-9_.-]{1,100}$ && ! $repo_name =~ ^\.+$ ]] || die "repo must be the slot folder's repo name"
+  [[ $n =~ ^([1-9]|1[0-6])$ ]] || die 'slot must be 1 to 16'
+  dir=$pool/$repo_name/slot-$n
+  [[ -d $dir && ! -L $dir ]] || die "no slot folder $dir"
+  owner=$(stat -c %U "$dir")
+  [[ $owner == ci-* ]] || die "$dir is not a scheme user's folder"
+  for f in slot.log slot.prev.log runner-console.log; do
+    echo "== $repo_name slot $n: $f (last 100 lines) =="
+    # As the scheme's user, never root: a job writes here, and a link in it can only lead where that user can read.
+    runuser -u "$owner" -- timeout 10 tail -n 100 "$dir/$f" 2>&1 || true
   done
   exit 0
   ;;
@@ -85,7 +106,7 @@ update)
   exit 0
   ;;
 start | stop | delete) ;;
-*) die 'usage: runner-slot.sh update | state | start <scheme> <slot> <once> <url> | stop <repo name> <slot> | delete <repo name> <slot>' ;;
+*) die 'usage: runner-slot.sh update | state | logs [<repo name> <slot>] | start <scheme> <slot> <once> <url> | stop <repo name> <slot> | delete <repo name> <slot>' ;;
 esac
 
 slot=${3:-}
@@ -166,6 +187,15 @@ if ! id "$user" > /dev/null 2>&1; then
 fi
 install -d -m 0755 -o root -g root "$pool" "$pool/$repo_name"
 [[ -L $dir ]] && die "$dir is a link, not a folder; nothing changed."
+# A folder another uid owns is one the launcher can't even enter, so it says nothing: the scheme's user was deleted with its
+# last standing runner and made again above with a new uid (#2439). Made afresh; rm never follows a link a job left inside.
+uid=$(id -u "$user")
+if [[ -d $dir ]] && old=$(stat -c %u "$dir") && [[ $old != "$uid" ]]; then
+  # The marker first: a start cut off between the two would otherwise trust links that went with the folder.
+  rm -f -- "$pool/$repo_name/.slot-$slot.version"
+  rm -rf --one-file-system -- "$dir"
+  echo "made $dir afresh: uid $old owned it, not $user"
+fi
 [[ -d $dir ]] || install -d -m 0700 -o "$user" -g "$user" "$dir"
 # The program links, made again whenever the copy changed: cut in a root-only folder beside the slot, then renamed in.
 # rename(2) replaces a link a job put there instead of following it, and refuses a folder a job filled.
@@ -185,7 +215,7 @@ fi
 install -m 0755 -o root -g root "$here/launch-slot.sh" "$pool/launch-slot.sh"
 
 # The scheme's own .env lines for its one-job runners (#2360), $pool/<repo>.env, which launch-slot.sh adds to each slot's:
-# made once, when it has none, from its standing runners' .env (the folders $user owns: add-runner.sh's, for this repo),
+# made once, when it has none, from its standing runners' .env (the folders $user owns: the retired add-runner.sh's, for this repo),
 # less the lines every runner's .env has. What is left was put there by hand: an engine's or an SDK's path. Read as $user,
 # never as root (a job can write there); kept root's, so a job can't change it. The first folder by name wins a key.
 scheme_env=$pool/$repo_name.env
@@ -215,7 +245,7 @@ fi
 
 systemctl reset-failed "$unit" 2>/dev/null || true
 systemd-run --quiet --collect --unit "$unit" --uid "$user" --gid "$user" --working-directory "$dir" \
-  --property Slice=citadel-runners.slice --property Nice=10 --property KillMode=mixed \
+  --property Slice=citadel-runners.slice --property KillMode=mixed \
   --setenv HOME="$dir/home" /bin/bash "$pool/launch-slot.sh" "$dir" "$once" "$url" ${upload:+"$upload"}
 
 # The launcher's first lines say whether the scheme's user got its config: read as that user, never as root.

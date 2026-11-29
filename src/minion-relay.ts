@@ -4,7 +4,8 @@ import { AGENT_NAME } from './auth.ts';
 import type { Approvals } from './approvals.ts';
 import type { Store, Ticket } from './db.ts';
 import { hideTokens } from './hide-tokens.ts';
-import { loopText, msgSettings, MSG_DEFAULTS, neverHold, type MsgSettings } from './msg-settings.ts';
+import { buildOwnerKey } from './db-keys.ts';
+import { loopText, msgSettings, MSG_DEFAULTS, neverHold, PLOT_LOOP_LIMIT, type MsgSettings } from './msg-settings.ts';
 import { pacific } from './pacific.ts';
 import { asData } from './quote.ts';
 import type { QueuedMessage } from './runner.ts';
@@ -94,11 +95,11 @@ export class Relay {
    * A message meant to wake its receiver wakes it, idle or not: the cold hold (#413) saved about $10-18 a week
    * and stalled half its act-now messages over an hour (#1603). `urgent` is still accepted, and changes nothing now.
    */
-  relay(minionId: number, to: number, author: string, text: string, _urgent = false, wake = true, need?: string, sender?: number): boolean | 'mail' | 'parked' {
+  relay(minionId: number, to: number, author: string, text: string, _urgent = false, wake = true, need?: string, sender?: number, notice = false): boolean | 'mail' | 'parked' {
     const minion = this.d.store.getTicket(minionId)!;
     const from = to === minionId ? (sender ?? this.d.store.ownerCoordinator(minion)?.id) : minionId;
     const cfg = this.settings(minionId);
-    const { held, parked, woke } = this.guard(loopKey(minionId), cfg.loopLimit, cfg.loopMin * 60_000, to, author, text, to === minionId, from, !wake, need);
+    const { held, parked, woke } = this.guard(loopKey(minionId), cfg.loopLimit, cfg.loopMin * 60_000, to, author, text, to === minionId, from, !wake, need, notice);
     if (!held) return parked ? 'parked' : !wake && !woke ? 'mail' : false;
     const what = `${to === minionId ? `the ${AGENT_NAME}'s message to #${minion.number}` : `#${minion.number}'s message to the ${AGENT_NAME}`} ("${clip(text)}")`;
     const note = heldNote(held, `#${minion.number} and the ${AGENT_NAME} have exchanged ${cfg.loopLimit} messages in the last ${cfg.loopMin} minutes`, what);
@@ -114,15 +115,28 @@ export class Relay {
    */
   relayMinion(from: number, to: number, author: string, text: string, _urgent = false, wake = true, unparked = false): boolean | 'mail' | 'parked' {
     const cfg = this.settings(from);
-    const { held, parked } = this.guard(minionPairKey(from, to), cfg.loopLimit, cfg.loopMin * 60_000, to, author, text, false, from, !wake);
+    const limit = this.plotPair(from, to) ? Math.max(PLOT_LOOP_LIMIT, cfg.loopLimit) : cfg.loopLimit;
+    const { held, parked } = this.guard(minionPairKey(from, to), limit, cfg.loopMin * 60_000, to, author, text, false, from, !wake);
     if (!held) {
       this.copyToTaskmaster(to, author, text, unparked, from);
       return parked ? 'parked' : !wake ? 'mail' : false;
     }
     const [a, b] = [from, to].map((id) => `#${this.d.store.getTicket(id)!.number}`);
-    const note = heldNote(held, `${a} and ${b} have exchanged ${cfg.loopLimit} messages in the last ${cfg.loopMin} minutes`, `${a}'s message to ${b} ("${clip(text)}")`);
+    const note = heldNote(held, `${a} and ${b} have exchanged ${limit} messages in the last ${cfg.loopMin} minutes`, `${a}'s message to ${b} ("${clip(text)}")`);
     for (const id of [from, to]) this.d.emit(id, 'loop_paused', { minion: id, text: note });
     return true;
+  }
+
+  /** Whether one of two minions leads a Plot the other belongs to (a board row, or the lead's build). */
+  private plotPair(a: number, b: number): boolean {
+    const { store } = this.d;
+    const leads = (lead: number, member: number) => {
+      if (store.cabalRowOf(member)?.lead_id === lead) return true;
+      const m = store.getTicket(member);
+      const l = store.getTicket(lead);
+      return !!m && !!l && m.build != null && store.getSetting<number>(buildOwnerKey(l.project_id, m.build)) === lead;
+    };
+    return leads(a, b) || leads(b, a);
   }
 
   /**
@@ -195,8 +209,8 @@ export class Relay {
     this.d.broadcastTicket(to); // held_ids now lists it, so its bubble reads "Not sent yet" (#910)
   }
 
-  /** Count a message against the loop at `key`: send it (steering a running turn with `steer`; as held mail with `mail`), or hold it once `limit` went in `windowMs` (or one is held already). `held` is how many wait now (0 if it went), `left` how many more may go. */
-  private guard(key: string, limit: number, windowMs: number, to: number, author: string, text: string, steer: boolean, from?: number, mail = false, need?: string): { held: number; left: number; parked?: true; woke?: true } {
+  /** Count a message (a `notice` isn't) against the loop at `key`: send it (steering a running turn with `steer`; as held mail with `mail`), or hold it once `limit` went in `windowMs` (or one is held already). `held` is how many wait now (0 if it went), `left` how many more may go. */
+  private guard(key: string, limit: number, windowMs: number, to: number, author: string, text: string, steer: boolean, from?: number, mail = false, need?: string, notice = false): { held: number; left: number; parked?: true; woke?: true } {
     const { store } = this.d;
     // A kind the receiver's scheme never holds (#1067) wakes it, as wake: true would, cold or not; `woke` says so when it was asked to wait.
     const keep = this.neverHolds(to, need);
@@ -212,9 +226,12 @@ export class Relay {
       this.d.send(to, author, text, [], { from, hold: true, ...(need ? { need } : {}) }, steer);
       return { held: 0, left: limit - loop.sent.length, parked: true };
     }
-    if (!loop.held.length && loop.sent.length < limit) {
-      loop.sent.push(now);
-      store.setSetting(key, loop);
+    // The server's own notice (#2438) is never held and isn't counted: it can't be a loop.
+    if (notice || (!loop.held.length && loop.sent.length < limit)) {
+      if (!notice) {
+        loop.sent.push(now);
+        store.setSetting(key, loop);
+      }
       // Held mail only when the sender chose it (wake: false, fyi): an idle receiver is woken like any other (#1603).
       if (mail) this.mail(to, author, text, from, false, need);
       else this.d.send(to, author, text, [], { from, hold: true, ...(need ? { need } : {}) }, steer);

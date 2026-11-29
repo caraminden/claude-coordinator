@@ -6,7 +6,7 @@
 # its commit and on main (tools/light-check-run.sh). A red there that is the ship's own is refused before the line, as
 # an own check's is; everything else joins the line, where CI decides as before. On CI's side runner, waited for rather than skipped
 # (#2242, quick train piece 2):
-#   - any side runner registered, asleep or online (none: no light check); one busy or asleep is queued for, up to
+#   - any side runner registered, offline or online (none: no light check); one busy or offline is queued for, up to
 #     LAND_LIGHT_CHECK_QUEUE (360 s; less when the time left needs it, so the run keeps 150 s), then heavy-ci.ts cancels it as nothing ran and the ship joins the line, saying so;
 #   - one at a time: another ship's light check is waited for, up to LAND_LIGHT_CHECK_LOCK_WAIT (300 s);
 #   - LAND_LIGHT_CHECK_LIMIT (720 s) for the whole of it, both waits included; past it, no verdict.
@@ -24,7 +24,7 @@ LIGHT_CHECK_LABEL=citadel-ci-linux-side
 light_check() {
   local slug=$1 m c wt lane_c n out v f pid heavy rc waited t1 lockwait queue t0=$SECONDS limit=${LAND_LIGHT_CHECK_LIMIT:-720}
   [ "${LAND_LIGHT_CHECK:-1}" != 0 ] && [ ! -e "$state/light-check-off" ] || return 0
-  # The side runner: registered, asleep or online (the job's labels wake it, as own-check.sh's #2241). Busy is no reason to
+  # The side runner: registered, offline or online (the queued job gets one going, as own-check.sh's #2241). Busy is no reason to
   # skip (#2242): the job waits in its queue, LAND_LIGHT_CHECK_QUEUE at most, and later jobs queue behind it.
   if n=$(pool_room "$slug" "$LIGHT_CHECK_LABEL"); then n=${n% *}; else n=$(own_hub gh api "repos/$slug/actions/runners?per_page=100" --jq "[.runners[] | select(any(.labels[]; .name == \"$LIGHT_CHECK_LABEL\"))] | length" 2>/dev/null) || n=''; fi
   if ! [[ $n =~ ^[1-9][0-9]*$ ]]; then

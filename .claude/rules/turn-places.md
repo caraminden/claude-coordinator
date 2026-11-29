@@ -6,7 +6,6 @@ paths:
   - "src/cloud-*.ts"
   - "src/cloud-*.mjs"
   - "src/ci-runner.ts"
-  - "src/ci-hold.ts"
   - "tools/land/ci.sh"
   - ".github/workflows/tests.yml"
 ---
@@ -27,8 +26,8 @@ go in the same ship, not in follow-ups:
 - **What a stop or the switch does to work already running there.** Either it finishes, or it is brought
   back and rerun elsewhere (a turn on perigee, a CI job on the other runners). Say which, and test it.
 - **What reads where the work ran.** List every reader that assumes the old place and update it, or put it
-  in your brief's Done when. For CI: the CI page (`src/ci-view.ts`), the desktop's hold and its busy counts
-  (`src/ci-hold.ts`), land reds and fallbacks. A reader you leave as it is goes in a handoff in this ship,
+  in your brief's Done when. For CI: the CI page (`src/ci-view.ts`), the runner pool's
+  books (`src/runner-pool.ts`), land reds and fallbacks. A reader you leave as it is goes in a handoff in this ship,
   not only in the risk reason, which nobody picks up.
 
 **Why:** #2153 put cloud sessions live with none of the first three, at 22:25 PST on 2026-11-26. Within 20 minutes a cloud

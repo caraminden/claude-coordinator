@@ -90,14 +90,14 @@ export function machineNamesFor(store: Pick<Store, 'listMachines'>, projectId: n
 
 /**
  * What the composer's Tools menu offers a minion: the scheme's server tools, each machine whose tools are lent to the scheme (who asks
- * decides the rest at the turn), and `windows` when a machine lends it a screen. A machine lent only elsewhere would hand nothing here.
+ * decides the rest at the turn), and `windows` when a machine lends it a screen and its tools. A machine lent only elsewhere would hand nothing here.
  */
 export function offeredMachineNames(store: Pick<Store, 'listMachines' | 'roleGrants'>, projectId: number): string[] {
   const machines = store.listMachines();
   const lent = (id: number, role: 'tools' | 'screen') => store.roleGrants(id, role, projectId);
   const tools = serverToolsFor(projectId, 'ticket').map((t) => t.name);
   const named = machines.filter((m) => lent(m.id, 'tools') && !SERVER_TOOLS.some((t) => t.name === m.name)).map((m) => m.name);
-  return [...new Set([...tools, ...named, ...(machines.some((m) => lent(m.id, 'screen')) ? [WINDOWS_POOL] : [])])];
+  return [...new Set([...tools, ...named, ...(machines.some((m) => lent(m.id, 'screen') && lent(m.id, 'tools')) ? [WINDOWS_POOL] : [])])];
 }
 
 /**

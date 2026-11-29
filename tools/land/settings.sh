@@ -15,7 +15,7 @@ land_settings() {
   # suite's growth (#1606); a run that hangs costs 3 min more before it falls back.
   CI_START=${LAND_CI_START:-90} CI_START_ONLINE=${LAND_CI_START_ONLINE:-900} CI_LIMIT=${LAND_CI_TIMEOUT:-540} CI_POLL=${LAND_CI_POLL:-15} CI_BACKOFF=${LAND_CI_BACKOFF:-60} # #1655: 5 s was 720 calls an hour for each landing waiting
   CI_LATE=${LAND_CI_LATE:-20} CI_LATE_POLL=${LAND_CI_LATE_POLL:-2} # for how long after a push a stop looks for its run, which GitHub lists some seconds late (#1894)
-  CI_WAKE=${LAND_CI_WAKE:-180} # #2299: a job's wait for an asleep runner to wake
+  CI_WAKE=${LAND_CI_WAKE:-180} # a job's wait for an offline registered runner (a repo outside the runner pool) to come online
   CI_STARVE=${LAND_CI_STARVE:-300} # #2350: a job taken this long ago that ran no step past "Set up job" is starved
   CI_ONLINE_POLL=${LAND_CI_ONLINE_POLL:-30} # how often a job waiting past CI_START asks whether a runner is online
   CI_GH_START=${LAND_CI_GH_START:-60} # a ship's run on GitHub with a shard not started by then goes to the desktop (#2209)
@@ -72,8 +72,7 @@ land_settings() {
   # instead of rebasing again, and ci_gate takes the early run as its own.
   # <state>/early: "<top> <its branch> <when pushed> <this branch> <onto> <its riders' tickets, comma-separated, or ->";
   # that landing builds its train of those riders only (early_look), and at its gate counts the run or cancels it
-  # (early_gate). Off: LAND_EARLY=0, or <state>/early-off. With the hold on (no <state>/hold-off, #1902) it goes only at
-  # this train's deploy, on an idle desktop.
+  # (early_gate). Off: LAND_EARLY=0, or <state>/early-off.
   early_ahead='' early_top='' early_pid='' train_only='' train_left='' # train_left: train_only is what is left of a red train (#1918)
 
   # Suspects first (#1346): a red train's real failures (not the flakes) are pinned on ships. Each failing file first runs

@@ -33,8 +33,8 @@ export interface HeavyJob {
 export interface BalanceIn {
   /** The PC's threads, as its agent reported them; the owner's threads caps come in `caps`. */
   threads: number;
-  /** The owner's caps: the most workers, CI runners, and threads for turns and for CI (null: none set). */
-  caps: { workers: number | null; runners: number | null; turnThreads: number | null; ciThreads: number | null };
+  /** The owner's caps: the most workers, and threads for turns and for CI (null: none set). */
+  caps: { workers: number | null; turnThreads: number | null; ciThreads: number | null };
   /** A ship's tests run there now. */
   ship: boolean;
   /** CI jobs queued for runners this PC serves. */
@@ -48,8 +48,6 @@ export interface BalanceIn {
 export interface Plan {
   /** The most minion workers there: the line starts no turn past it. Running ones are never stopped. */
   workers: number;
-  /** CI runners to keep awake (the runner agent applies it; M6's second half). */
-  runners: number;
   /** CI jobs that fit now. */
   ci: number;
   /** The heavy jobs that may start now (keys), and those starting only because they waited HEAVY_WAIT_MS. */
@@ -69,7 +67,7 @@ export function balance(i: BalanceIn): Plan {
   // Ships first, then the heavy jobs already going: neither is ever squeezed.
   let free = T - ship - heavyRunning;
   const ciRoom = i.caps.ciThreads === null ? free : Math.min(free, i.caps.ciThreads);
-  const ci = Math.max(0, Math.min(i.ciWaiting, Math.floor(ciRoom / COST.ci), i.caps.runners ?? Infinity));
+  const ci = Math.max(0, Math.min(i.ciWaiting, Math.floor(ciRoom / COST.ci)));
   free -= ci * COST.ci;
   const waiting = i.heavy.filter((h) => !h.running).sort((a, b) => Number(!!b.first) - Number(!!a.first) || a.since - b.since);
   // The oldest one waiting keeps its size free of new turns (not one past its wait: that one starts anyway).
@@ -88,8 +86,6 @@ export function balance(i: BalanceIn): Plan {
     } else if (i.now - h.since >= HEAVY_WAIT_MS) late.push(h.key);
     else break; // first come first served: a smaller one behind it doesn't jump the queue
   }
-  // CI goes before new turns, so its runners stay awake for all of CI's room, not what the turns leave.
-  const runners = Math.max(0, Math.min(i.caps.runners ?? Infinity, Math.floor(ciRoom / COST.ci)));
   const whys: string[] = [];
   const shrunk = workers < Math.min(most, Math.floor((i.caps.turnThreads ?? T) / COST.turn));
   if (shrunk) {
@@ -104,7 +100,7 @@ export function balance(i: BalanceIn): Plan {
           .join(', ')} running`,
       );
   }
-  return { workers, runners, ci, start, late, why: whys.length ? whys.join('; ') : null };
+  return { workers, ci, start, late, why: whys.length ? whys.join('; ') : null };
 }
 
 /**
@@ -259,114 +255,9 @@ export class MachineBalancer {
         continue;
       }
       this.plans.set(id, plan);
-      if (!was || was.workers !== plan.workers || was.runners !== plan.runners || was.start.join() !== plan.start.join() || was.late.join() !== plan.late.join()) moved.push(id);
-      if ((was?.why ?? null) !== plan.why && plan.why) this.d.log?.(`Balancer: machine ${id}: ${plan.workers} workers, ${plan.runners} runners awake: ${plan.why}`);
+      if (!was || was.workers !== plan.workers || was.start.join() !== plan.start.join() || was.late.join() !== plan.late.join()) moved.push(id);
+      if ((was?.why ?? null) !== plan.why && plan.why) this.d.log?.(`Balancer: machine ${id}: ${plan.workers} workers: ${plan.why}`);
     }
     if (moved.length) this.d.changed(moved);
   }
-}
-
-/** One CI runner agent's part of a plan (M6b): how many of its runners to keep awake, and the repos it wakes one for first. */
-export interface RunnerShare {
-  runners: number;
-  /** Repo -> how many runners it wants up first: the jobs waiting for it, plus one on a later machine for a repo only it has. */
-  queued: Record<string, number>;
-  /**
-   * Repo -> for each queued job, the names of its runners whose labels cover the job's (an old agent ignores this and
-   * wakes by repo alone). The agent keeps one of each list awake, so a job asking for a label only a sleeping runner has
-   * isn't served by a runner without it.
-   */
-  want?: Record<string, string[][]>;
-}
-
-/**
- * For each repo's queued jobs (their labels, `self-hosted` left out), the runners that could take it: those whose labels
- * include every one of the job's. A job no runner covers is left out: nothing to wake for it.
- */
-export function runnersFor(jobs: ReadonlyMap<string, string[][]>, runners: ReadonlyMap<string, { name: string; labels: string[] }[]>): Record<string, string[][]> {
-  const out: Record<string, string[][]> = {};
-  for (const [repo, list] of jobs) {
-    const have = (runners.get(repo) ?? []).map((r) => ({ name: r.name, labels: new Set(r.labels.map((l) => l.toLowerCase())) }));
-    const wants = list.map((asks) => have.filter((r) => asks.every((l) => r.labels.has(l.toLowerCase()))).map((r) => r.name)).filter((names) => names.length);
-    if (wants.length) out[repo.toLowerCase()] = wants.slice(0, 100);
-  }
-  return out;
-}
-
-/** A PC with CI runner agents, as the runners' order sees it. */
-export interface RunnerPc {
-  id: number;
-  owner: number;
-  priority: number | null;
-  /** Its plan's runners. */
-  runners: number;
-  /** The repos its runner agents have runners for. */
-  repos: ReadonlySet<string>;
-}
-
-/**
- * Runners awake follow the owner's order (Josh, 2026-11-25: "put work on machine 1 before using machine 2"; the spec's
- * decisions log: runners awake follow it in M6b). A PC whose owner has an earlier machine with room for CI keeps up only
- * what those can't take: a runner for each job still waiting for its repos (a job waits only when no idle runner took
- * it), and one for each repo only it has. A machine with no order stands after every one with an order; machines of
- * the same order keep their whole plan. Busy runners stay up whatever this says.
- */
-export function runnerOrder(pcs: readonly RunnerPc[], queued: ReadonlyMap<string, number>, want?: Record<string, string[][]>): Map<number, RunnerShare> {
-  const waiting = Object.fromEntries([...queued].filter(([, n]) => n > 0).map(([repo, n]) => [repo.toLowerCase(), n]));
-  const key = (pc: RunnerPc) => pc.priority ?? Infinity;
-  return new Map(
-    pcs.map((pc) => {
-      const before = pcs.filter((o) => o.owner === pc.owner && key(o) < key(pc) && o.runners > 0);
-      if (!before.length) return [pc.id, { runners: pc.runners, queued: waiting, ...(want && Object.keys(want).length ? { want } : {}) }];
-      const covered = new Set(before.flatMap((o) => [...o.repos]));
-      // A later machine hears the labelled jobs only for repos with a job still waiting: the earlier machine's runners take the rest.
-      const mine = want && Object.fromEntries(Object.entries(want).filter(([repo]) => (waiting[repo] ?? 0) > 0));
-      const wanted: Record<string, number> = {};
-      for (const repo of pc.repos) {
-        const n = (waiting[repo] ?? 0) + (covered.has(repo) ? 0 : 1);
-        if (n) wanted[repo] = n;
-      }
-      return [
-        pc.id,
-        {
-          runners: Math.min(
-            pc.runners,
-            Object.values(wanted).reduce((a, n) => a + n, 0),
-          ),
-          queued: wanted,
-          ...(mine && Object.keys(mine).length ? { want: mine } : {}),
-        },
-      ];
-    }),
-  );
-}
-
-/**
- * A PC's runners split among its CI runner agents (a Windows one and a Linux one in WSL can share a PC, M2b), each by
- * the runners wanted for its repos, plus one, so an agent whose runners all sleep (and so leave its samples) still gets
- * its part back; the remainder to the largest fraction, then the most wanted, then by key. No agent gets more than it
- * can wake (`cap`, from its samples; null: it doesn't say): the rest goes to the others. Each hears every repo wanted
- * and wakes its own runners for them first.
- */
-export function runnerShares(runners: number, agents: { key: string; repos: ReadonlySet<string>; cap?: number | null }[], queued: Readonly<Record<string, number>>, want?: Record<string, string[][]>): Map<string, RunnerShare> {
-  const weights = agents.map((a) => 1 + Object.entries(queued).reduce((s, [repo, n]) => s + (a.repos.has(repo) ? n : 0), 0));
-  const total = weights.reduce((s, w) => s + w, 0);
-  const exact = weights.map((w) => (runners * w) / total);
-  const parts = exact.map(Math.floor);
-  const order = agents.map((_, i) => i).sort((i, j) => exact[j] - parts[j] - (exact[i] - parts[i]) || weights[j] - weights[i] || agents[i].key.localeCompare(agents[j].key));
-  const room = (i: number) => (agents[i].cap ?? Infinity) - parts[i];
-  let left = runners - parts.reduce((s, n) => s + n, 0);
-  for (const [i, a] of agents.entries())
-    if (a.cap != null && parts[i] > a.cap) {
-      left += parts[i] - a.cap;
-      parts[i] = a.cap;
-    }
-  for (let k = 0; left > 0 && order.some((i) => room(i) > 0); k++) {
-    const i = order[k % order.length];
-    if (room(i) > 0) {
-      parts[i]++;
-      left--;
-    }
-  }
-  return new Map(agents.map((a, i) => [a.key, { runners: parts[i], queued, ...(want && Object.keys(want).length ? { want } : {}) }]));
 }

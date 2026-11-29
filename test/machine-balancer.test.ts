@@ -13,7 +13,7 @@ import { type BalanceIn, balance, HEAVY_WAIT_MS, MachineBalancer, rank } from '.
 // threads, a turn 3, a CI job 4, a ship 6, an APK build 8, at most 6 workers, 4 turns running.
 const T = 24;
 const NOW = Date.UTC(2026, 10, 25, 23, 0);
-const none = { workers: null, runners: null, turnThreads: null, ciThreads: null };
+const none = { workers: null, turnThreads: null, ciThreads: null };
 
 /** The choices page's take A, as its board computes it (plan('A', k)), the settled plan once running turns end. */
 function board(k: { ci: number; tw: number; ship: boolean; heavy: boolean }) {
@@ -88,10 +88,10 @@ test('a running heavy job holds its size; heavy jobs go in the order they asked'
 });
 
 test("the owner's caps are the ceiling for every role", () => {
-  const p = balance({ ...input({ ci: 5, ship: false, heavy: false }, 0), caps: { workers: 2, runners: 1, turnThreads: null, ciThreads: null } });
-  assert.deepEqual([p.ci, p.runners, p.workers], [1, 1, 2]);
-  const t = balance({ ...input({ ci: 0, ship: false, heavy: false }, 0), caps: { workers: null, runners: null, turnThreads: 7, ciThreads: 8 } });
-  assert.deepEqual([t.workers, t.runners, t.why], [2, 2, null], 'a threads cap is not a squeeze to explain');
+  const p = balance({ ...input({ ci: 5, ship: false, heavy: false }, 0), caps: { workers: 2, turnThreads: null, ciThreads: 5 } });
+  assert.deepEqual([p.ci, p.workers], [1, 2], 'a CI threads cap of 5 fits one CI job of 4');
+  const t = balance({ ...input({ ci: 0, ship: false, heavy: false }, 0), caps: { workers: null, turnThreads: 7, ciThreads: 8 } });
+  assert.deepEqual([t.workers, t.why], [2, null], 'a threads cap is not a squeeze to explain');
 });
 
 // Josh, 2026-11-25: "users with multiple machines should be able to prio them, like say put work on machine 1 before using

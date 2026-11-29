@@ -142,3 +142,53 @@ test('a lend an older release narrowed keeps its mark through a rollback, and th
   assert.deepEqual(builds().projects, [w.delve.id], 'never widened back');
   s.db.close();
 });
+
+test("a scheme someone joins or makes later is lent their PCs' CI lent to every scheme; a hand-picked list stays as it is", () => {
+  const store = new Store(':memory:');
+  const cara = store.createUser({ name: 'Cara', login: 'cara', admin: true });
+  const josh = store.createUser({ name: 'Josh', login: 'josh' });
+  const delve = store.createProject('Delve', 'https://github.com/caraminden/delve.git', cara.id);
+  store.addMember(delve.id, josh.id);
+  const pc = (name: string, owner: number, lent: number[]) => {
+    const m = store.createMachine(name, `h-${name}`, 'Cara', owner);
+    store.writeMachineRoles(m.id, (roles) => roles.map((r) => (r.role === 'ci' ? { ...r, on: true, projects: lent, setup: { runner_agent: true } } : r)));
+    return store.getMachine(m.id)!;
+  };
+  const every = (m: { id: number }) => store.writeMachineRoles(m.id, (roles) => roles.map((r) => (r.role === 'ci' ? { ...r, caps: { ...r.caps, every_scheme: true } } : r)));
+  const m = pc('josh-desktop', josh.id, [delve.id]);
+  every(m);
+  const picked = pc('josh-laptop2', josh.id, [delve.id]);
+  const off = store.createMachine('josh-laptop', 'h', 'Josh', josh.id);
+  const later = store.createProject('Later', null, cara.id);
+  store.addMember(later.id, josh.id);
+  const own = store.createProject('Josh Own', null, josh.id);
+  const ci = (id: number) => store.machineRoles(id).find((r) => r.role === 'ci')!;
+  assert.deepEqual(ci(m.id).projects, [delve.id, later.id, own.id]);
+  assert.deepEqual(ci(picked.id).projects, [delve.id], 'a hand-picked list is never widened (#2387)');
+  // An admin sees every scheme, so their CI PC, lent to all they saw when it connected, gets a scheme someone else makes too.
+  const admins = pc('cara-desktop', cara.id, [delve.id, later.id, own.id]);
+  every(admins);
+  const another = store.createProject('Another', null, josh.id);
+  assert.deepEqual(ci(admins.id).projects, [delve.id, later.id, own.id, another.id]);
+  assert.deepEqual(ci(off.id).projects, [], 'a PC with CI off is left alone');
+});
+
+// Build 11 P7 (#2426): the retired runner rules' saved rows go at boot, and a CI role keeps only the owner's limit.
+test("a boot drops the retired runner rules' settings rows and a CI role's runners cap, keeping its threads and every other row", () => {
+  const w = world();
+  const m = w.store.createMachine('cara-desktop', 'h', 'Cara', w.cara.id);
+  // An older release's CI role: a runners cap beside the owner's threads limit (a variable, as such a row was never typed so).
+  const old = { runners: 3, threads: 6 };
+  w.store.writeMachineRoles(m.id, (roles) => roles.map((r) => (r.role === 'ci' ? { ...r, on: true, caps: { ...r.caps, ...old } } : r.role === 'turns' ? { ...r, caps: { workers: 2 } } : r)));
+  for (const key of ['runner-cap', 'runner-cap-main', 'ci-hold', 'ci-hold-noted', `ci_pool:${w.delve.id}`, `ci_park:${w.delve.id}`, `ci_auto_card:${w.peek.id}`, 'ci-health:2', 'ci_pooling']) w.store.setSetting(key, { x: 1 });
+  const path = w.store.db.location()!;
+  w.store.db.close();
+  const s = new Store(path);
+  for (const key of ['runner-cap', 'runner-cap-main', 'ci-hold', 'ci-hold-noted', `ci_pool:${w.delve.id}`, `ci_park:${w.delve.id}`, `ci_auto_card:${w.peek.id}`]) assert.equal(s.getSetting(key), null, key);
+  assert.deepEqual([s.getSetting('ci-health:2'), s.getSetting('ci_pooling')], [{ x: 1 }, { x: 1 }], 'other rows stay, one whose name only starts alike too');
+  const caps = (r: Role) => s.machineRoles(m.id).find((x) => x.role === r)!.caps;
+  assert.equal('runners' in caps('ci'), false);
+  assert.equal(caps('ci').threads, 6);
+  assert.deepEqual(caps('turns'), { workers: 2 });
+  s.db.close();
+});

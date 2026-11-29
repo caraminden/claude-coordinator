@@ -266,7 +266,6 @@ test("the pool hands the fallback its own waiting jobs, marked no machine or no 
     store: { poolLook: () => {}, poolOpen: () => [], poolLastStarts: () => [] },
     log: () => {},
     now: () => NOW,
-    pooled: () => true,
     start: async () => ({ name: '', ok: true, output: '' }),
     fallback: { look: (j, read) => (looks.push(j), reads.push(read)) },
   });

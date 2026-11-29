@@ -3,8 +3,8 @@
 // <CITADEL_HEAVY_DIR>/long/<id>.json, then the minion ends its turn. This pump, once a minute, starts each queued job on
 // its scheme's CI at night: from 2am Pacific until the job hours of the PC running that repo's runners end (the GPU jobs'
 // hours, src/machine-jobs.ts; Cara, 2026-11-20, picked "Nights only", "Start them at 2am"), one long job per repo at a time,
-// so ships never test beside one in the day. A quiet job (#1902) is an ordinary heavy job ships held: it starts as soon as
-// src/ci-hold.ts lets it, day or night. A workflow with a `long` input runs it on a runner of its own (#1592: on
+// so ships never test beside one in the day. (Quiet jobs, which the CI hold handed over by day, went with the hold: ADR
+// 0045.) A workflow with a `long` input runs it on a runner of its own (#1592: on
 // 2026-11-22 one held the side runner for 5 hours while five flake proofs queued behind it). It reads
 // the run from GitHub on every pass, so a restart loses nothing; when the run ends it writes the command's output to
 // <id>.log beside the job and wakes the minion that queued it, as a GPU job's end does. Every scheme with a
@@ -25,14 +25,6 @@ export interface LongJob {
   who: string;
   queued_at: number;
   state: LongState;
-  /** #1902: an ordinary heavy job a ship held off CI. It starts once the line is empty (or at the hold's cap), by day too, under its usual limit. */
-  quiet?: boolean;
-  /** When ships first held it (src/ci-hold.ts). */
-  held_at?: number;
-  /** Why it waits, while held with no run yet. */
-  held_why?: string;
-  /** Its long hold was told to its Taskmaster (src/ci-hold.ts). */
-  reported?: boolean;
   dispatched_at?: number;
   started_at?: number;
   ended_at?: number;
@@ -61,10 +53,6 @@ export interface LongDeps {
   wake(ticket: number, text: string, light: boolean): void;
   /** A line in the minion's chat that wakes nobody. */
   note(ticket: number, text: string): void;
-  /** Why optional work may not start on this repo's CI now (src/ci-hold.ts), or null. */
-  hold?(slug: string, since?: number): string | null;
-  /** A run the hold stopped and will start again. */
-  heldRun?(run: number): boolean;
   now?: () => number;
 }
 
@@ -200,12 +188,9 @@ export class LongJobs {
       const jobs = await readLongJobsA(this.d.dir);
       this.jobs = jobs;
       this.reads++;
-      // One long job per repo at a time, and one quiet one beside it: they run on different runners.
-      const lane = (j: LongJob) => `${j.quiet ? 'quiet ' : ''}${j.slug.toLowerCase()}`;
-      // A run the hold stopped runs nowhere, so it keeps no other job of its repo from asking the hold, and its cap (#2121:
-      // on Nov 25 one such run kept Peek's older jobs from their 4 h cap, and #942's waited 5 h 32 min). Should it come back
-      // while one started meanwhile still runs, the two overlap: accepted, as each runner takes one job and the other queues on GitHub.
-      const held = new Set(jobs.filter((j) => ACTIVE.includes(j.state) && !(j.run_id && this.d.heldRun?.(j.run_id))).map(lane));
+      // One long job per repo at a time.
+      const lane = (j: LongJob) => j.slug.toLowerCase();
+      const busy = new Set(jobs.filter((j) => ACTIVE.includes(j.state)).map(lane));
       for (const j of jobs) {
         const s = this.d.scheme(j.ticket);
         if (ENDED.includes(j.state)) {
@@ -219,7 +204,7 @@ export class LongJobs {
         // Nobody reads it (#2059). A run already on a runner is left alone; and no wake, which would reopen the minion.
         if (s.closed && j.state === 'queued') {
           await this.finish(j, 'lost', null, 'its minion closed', s.projectId, false);
-          this.d.note(j.ticket, `${j.quiet ? 'Heavy' : 'Long'} job ${j.id} (${j.what}) was dropped before it started: its minion closed.`);
+          this.d.note(j.ticket, `Long job ${j.id} (${j.what}) was dropped before it started: its minion closed.`);
           continue;
         }
         if (!same(s.slug, j.slug)) {
@@ -227,8 +212,8 @@ export class LongJobs {
           continue;
         }
         try {
-          if (j.state === 'queued' && !held.has(lane(j))) {
-            if (await this.start(j, s.projectId)) held.add(lane(j));
+          if (j.state === 'queued' && !busy.has(lane(j))) {
+            if (await this.start(j, s.projectId)) busy.add(lane(j));
           } else if (ACTIVE.includes(j.state)) await this.watch(j, s.projectId);
           if (j.misses && !ENDED.includes(j.state)) {
             j.misses = 0;
@@ -263,50 +248,24 @@ export class LongJobs {
     return !hours.paused && hoursOpen(hours, now) && hoursOpen({ ...hours, start: LONG_START, until: null }, now);
   }
 
-  /** Whether a stopped heavy run may start again now (src/ci-hold.ts): a long job only in its hours, any other whenever. */
-  mayResume(id: string): boolean {
-    const j = this.list().find((x) => x.id === id);
-    return !j || !!j.quiet || this.open(j);
-  }
-
-  /** Since when ships have held a job, before it had a run or after. */
-  heldSince(id: string): number | undefined {
-    return this.list().find((x) => x.id === id)?.held_at;
-  }
-
-  /** A long hold of this job was told to its Taskmaster: it isn't told again. */
-  async told(id: string) {
-    const j = this.jobs.find((x) => x.id === id);
-    if (!j) return;
-    j.reported = true;
-    await this.save(j);
-  }
-
-  /** Dispatch a queued job: a long one in its hours, either kind only while no ship holds the desktop; false when it waits. */
+  /** Dispatch a queued job in its hours; false when it waits. */
   private async start(j: LongJob, projectId: number): Promise<boolean> {
-    const outside = !j.quiet && !this.open(j);
-    const why = outside ? (j.held_at ? 'it is a long job, which starts only in its hours' : null) : this.d.hold?.(j.slug, j.held_at);
-    if (why && (!j.held_at || j.held_why !== why)) {
-      j.held_at ||= j.quiet ? j.queued_at : this.now();
-      j.held_why = why;
-      await this.save(j);
-    }
-    if (why || outside) return false;
+    if (!this.open(j)) return false;
     const branch = JSON.parse(await this.d.gh(projectId, [`repos/${j.slug}`])).default_branch;
     // GitHub checks inputs against the workflow on the branch it runs, so `minutes` goes only when that copy declares it.
     const wf = JSON.parse(await this.d.gh(projectId, [`repos/${j.slug}/contents/.github/workflows/${WORKFLOW}?ref=${encodeURIComponent(branch)}`]));
     const text = Buffer.from(wf.content ?? '', 'base64').toString('utf8');
-    const minutes = !j.quiet && /^\s+minutes:\s*$/m.test(text) ? ['-f', `inputs[minutes]=${LONG_MINUTES}`] : [];
+    const minutes = /^\s+minutes:\s*$/m.test(text) ? ['-f', `inputs[minutes]=${LONG_MINUTES}`] : [];
     // A `long` input sends it to the runner with the long label, so flake proofs and heavy runs never queue behind it on the side runner (#1592; that runner takes side work too between long jobs, #1646).
-    if (!j.quiet && /^\s+long:\s*$/m.test(text)) minutes.push('-f', 'inputs[long]=true');
+    if (/^\s+long:\s*$/m.test(text)) minutes.push('-f', 'inputs[long]=true');
     // Dismissed while GitHub answered: the next pass drops it.
     if (this.d.scheme(j.ticket)?.closed) return false;
     // Saved first and never put back on an error: a dispatch GitHub took but didn't answer is found by watch(), and one it
     // never took goes back in line there once it shows no run, so the command can't run twice.
-    Object.assign(j, { state: 'dispatched', dispatched_at: this.now(), tries: (j.tries ?? 0) + 1, held_why: undefined });
+    Object.assign(j, { state: 'dispatched', dispatched_at: this.now(), tries: (j.tries ?? 0) + 1 });
     await this.save(j);
     await this.d.gh(projectId, ['-X', 'POST', `repos/${j.slug}/actions/workflows/${WORKFLOW}/dispatches`, '-f', `ref=${branch}`, '-f', `inputs[sha]=${j.sha}`, '-f', `inputs[command]=${j.command}`, '-f', `inputs[id]=${j.id}`, ...minutes]);
-    this.d.note(j.ticket, j.quiet ? `Heavy job ${j.id} (${j.what}) went to ${j.slug}'s CI: nothing is ahead of it now.` : `Long job ${j.id} (${j.what}) went to ${j.slug}'s CI for the night.`);
+    this.d.note(j.ticket, `Long job ${j.id} (${j.what}) went to ${j.slug}'s CI for the night.`);
     return true;
   }
 
@@ -327,14 +286,6 @@ export class LongJobs {
       }
       Object.assign(j, { run_id: run.id, url: run.html_url });
       await this.save(j);
-    }
-    // Stopped for a ship: the same run starts again, so its cancelled end isn't the job's.
-    if (this.d.heldRun?.(j.run_id!)) {
-      if (j.state === 'running') {
-        Object.assign(j, { state: 'dispatched', started_at: undefined }); // its deadline (hungProblems) starts again too
-        await this.save(j);
-      }
-      return;
     }
     const run = JSON.parse(await this.d.gh(projectId, [`repos/${j.slug}/actions/runs/${j.run_id}`]));
     if (run.status !== 'completed') {
@@ -378,11 +329,10 @@ export class LongJobs {
       () => null,
     );
     const run = j.url ? ` CI run: ${j.url}` : '';
-    const name = j.quiet ? 'Heavy job' : 'Long job';
     const text =
       state === 'lost'
-        ? `${name} ${j.id} (${j.what}) was lost: ${why}.${log ? ` What it printed: ${log}.` : ''}${run} Nothing more runs; ${j.quiet ? 'run it again with citadel-heavy' : 'queue it again with citadel-heavy --long'} if it still needs to run.`
-        : `${name} ${j.id} (${j.what}) ${state === 'done' ? 'passed' : 'failed'} with exit ${code}${ran}. Output: ${log}.${run}`;
+        ? `Long job ${j.id} (${j.what}) was lost: ${why}.${log ? ` What it printed: ${log}.` : ''}${run} Nothing more runs; queue it again with citadel-heavy --long if it still needs to run.`
+        : `Long job ${j.id} (${j.what}) ${state === 'done' ? 'passed' : 'failed'} with exit ${code}${ran}. Output: ${log}.${run}`;
     this.d.wake(j.ticket, text, state === 'done');
     j.woke = true;
     await this.save(j);
@@ -411,8 +361,6 @@ export function longView(jobs: LongJob[], now = Date.now()) {
       ticket: j.ticket,
       who: j.who,
       what: j.what,
-      quiet: !!j.quiet,
-      held: !!j.held_at,
       slug: j.slug,
       state: j.state,
       since: j.ended_at ?? j.started_at ?? j.dispatched_at ?? j.queued_at,

@@ -10,7 +10,6 @@ import { basename, join } from 'node:path';
 import { lendsRole, lendsToEveryone, machinesFor, managesMachine, taskmasterSeesMachine } from '../access.ts';
 import { readLongJobsA } from '../long-jobs.ts';
 import { runnerAsk, runnerUpdate } from '../ci-runner.ts';
-import { heldRows } from '../ci-hold.ts';
 import { readHeavyA, testCounts } from '../waits.ts';
 import { ciJobReadRoutes, ciNumbersRoute, ciUploadRoute } from './ci-store.ts';
 import { MACHINE_NAME, RESERVED_NAMES, WS_SUFFIX, cleanLend } from '../machines.ts';
@@ -361,8 +360,6 @@ export const agentRoutes: Route[] = [
   },
   agent('GET', '/api/machines/connect', ({ url, res, app }, machine) => {
     const info = (k: string) => (url.searchParams.get(k) ?? '').replace(/[\x00-\x1f\x7f]/g, '').slice(0, 200);
-    // Whether a CI runner agent applies the balancer's plan (Build 7 M6b): one from before shows its row's update line.
-    if (url.searchParams.get('kind') === 'runners') app.machines.runnerPlans.set(`${machine.id}:${url.searchParams.get('os') === 'linux' ? 'linux' : 'windows'}`, url.searchParams.get('plans') === '1');
     return app.machines.connectAgent(machine, res, {
       host: info('host'),
       command: info('command'),
@@ -461,14 +458,12 @@ export const agentRoutes: Route[] = [
     return json(res, 202, {});
   }),
   agent('POST', '/api/machines/job-upload', async ({ req, res, url, app }, machine) => json(res, 201, await app.jobs.upload(machine, req, url))),
-  // A CI runner registration token for a scheme's repo (#320): tools/ci-runner/add-runner.ps1 calls it. With kind 'delete', a
-  // runner's name and its label it hands out no token: Citadel takes that runner off GitHub itself (#476, remove-runner.ps1).
+  // A scheme's repo and runner label for a runner slot (runner-slot.ps1, .sh). Registration and removal tokens retired with
+  // standing runners (Build 11 P7, #2426): one-job runners get just-in-time configs.
   agent('POST', '/api/machines/runner-token', async ({ req, res, app }, machine) => {
     const body = await readJson(req);
-    if (body.kind === 'delete') return json(res, 200, await app.runnerTokens.unregister(machine, body.scheme, body.name, body.label));
-    if (body.mint !== undefined && typeof body.mint !== 'boolean') throw new HttpError(400, 'mint must be true or false');
-    if (body.kind !== undefined && body.kind !== 'register' && body.kind !== 'remove') throw new HttpError(400, 'kind must be register, remove or delete');
-    return json(res, body.mint === false ? 200 : 201, await app.runnerTokens.issue(machine, body.scheme, body.mint !== false, body.kind ?? 'register'));
+    if (body.mint !== false || body.kind !== undefined) throw new HttpError(410, 'Runner tokens are retired (the runner pool, 2026-11-29): Citadel starts a one-job runner for each CI job. Ask with mint false for the names only.');
+    return json(res, 200, app.runnerTokens.names(machine, body.scheme));
   }),
   // A one-job runner's config (runner pool P2, #2269), for the launcher that runs as the slot's low-rights account: it holds no
   // machine token, so the one-time id Citadel sent its agent a moment ago is the whole check. Handed out once, as plain text.
@@ -520,17 +515,6 @@ export const agentRoutes: Route[] = [
       if (!c) throw new HttpError(400, 'Send {done, total, file, failed?, phase?}: whole numbers, done at most total, total over 0; failed a list of file names; phase suite or rerun');
       app.ciTests?.(claims.repository, claims.runId, c);
       return json(res, 202, {});
-    },
-  },
-  // An optional job asks before it starts (tools/ci-hold-ask.ts, #1902): told to wait, Citadel stops the run and starts it
-  // again later, so it never waits long holding a runner.
-  {
-    method: 'POST',
-    path: '/api/ci-hold',
-    who: 'machine',
-    async handler({ req, res, app }) {
-      const { claims } = await app.ciStore.caller(req);
-      return json(res, 200, (await app.ciHold?.ask(claims.repository, claims.runId)) ?? { go: true, why: null });
     },
   },
   ...roleSetupAgentRoutes,
@@ -588,7 +572,7 @@ const runnerAskers = { who: ['person', 'minion', 'taskmaster'], refuse: "Only a 
 const askerOf = ({ session, caller, app }: Ctx) => (caller ? app.store.turnAsker(caller.id) : (session.uid ?? null));
 
 /**
- * The machine a minion's pooled Windows tools open (Build 7 M5): one whose Windows screen role is lent to its scheme for
+ * The machine a minion's pooled Windows tools open (Build 7 M5): one whose Windows screen and Tools roles are lent to its scheme for
  * this turn's asker, online with its workspace tools up and, if it is a person's own, one the turn got at its start
  * (runner.machines adds those); the one it last used while it can, else the shortest screen line.
  */
@@ -597,9 +581,11 @@ function pickWindows(app: App, caller: Ticket, project: Project | undefined, ser
   if (!project || caller.kind === 'coordinator') throw new HttpError(403, "That machine isn't lent to this scheme");
   const asker = app.store.turnAsker(caller.id);
   const owned = app.runner.ownedMachines(caller.id);
+  const askers = asker === null ? [] : [asker];
+  // Its Tools role too (the folders and tasks the pooled tools run): the same lend list_machines reads as "minions get it".
   const eligible = app.machines
     .online()
-    .filter((m) => m.servers.includes('ws') && lendsRole(app.store, m, 'screen', project, asker === null ? [] : [asker]) && (lendsToEveryone(app.store, m, 'screen') || owned.includes(m.id)) && (app.ownerBusy?.lendsNow(m, asker === null ? [] : [asker]) ?? true))
+    .filter((m) => m.servers.includes('ws') && lendsRole(app.store, m, 'screen', project, askers) && lendsRole(app.store, m, 'tools', project, askers) && (lendsToEveryone(app.store, m, 'screen') || owned.includes(m.id)) && (app.ownerBusy?.lendsNow(m, askers) ?? true))
     .map((m) => ({ id: m.id, name: m.name, busy: app.machines.screenBusy(m.id, caller.id), priority: m.priority ?? null }));
   // One at the sign-in screen (started at boot, #2416) has no desktop to drive: its desktop jobs wait for someone to sign in.
   const signedIn = eligible.filter((m) => !app.machines.signedOut(m.id));
@@ -844,7 +830,7 @@ export const machineRoutes: Route[] = [
         const t = app.store.getTicket(j.ticket);
         return t && canSee(t.project_id) ? { ...j, number: t.number, schemeId: t.project_id } : j;
       });
-      json(res, 200, { ...load, long, minions, reaped, hold: app.ciHold ? { ...heldRows(app.ciHold.state(), app.store, canSee), cap: app.runnerCap?.text(canSee) ?? null } : null });
+      json(res, 200, { ...load, long, minions, reaped });
     },
   },
   // Who holds the shared Android emulator's lease (#1128), for the Machines page.

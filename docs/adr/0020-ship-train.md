@@ -261,9 +261,9 @@ first, the train came out different, or the early run went red (it runs again, a
 
 ### One Citadel job at a time (#1906)
 
-Josh, 2026-11-24, picked "One Citadel job, one Peek build". With the CI desktop's hold on (no `<state>/hold-off`) the early
-run goes only at the train's deploy, on an idle desktop, never beside its run; a ship's run stops it. The same holds for a
-ship's own check. Order, slot and caps: `src/ci-hold.ts`, `tools/ci-runner/README.md`. The sections below describe the hold off. With it on, a ship behind a running check gets no light check either (#1620, Cara, 2026-11-22: "Run it, niced"): `ci_busy` sends it into the line unchecked, since a light check is a second job.
+Josh, 2026-11-24, picked "One Citadel job, one Peek build". **Retired** (ADR 0045; Cara, 2026-11-29, "Delete the whole
+hold"): the CI hold, its `<state>/hold-off` switch and `ci_busy` are gone, so the early run and a ship's own check go as
+the sections below describe, and wait in the runner pool's line for a machine with room.
 
 Josh, 2026-11-25, picked "Yes, use labels" on #1902's card ("may Citadel take the job label off Peek's spare build runners while
 a ship is in line, and put it back after?"): while a ship is in line or testing, one of Peek's runners on the desktop takes new builds

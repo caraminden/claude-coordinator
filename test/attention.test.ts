@@ -161,7 +161,6 @@ test("CI problems: a red nobody's on is stuck and shows on Releases too, one a f
           { key: 'fallback', title: 'CI: a fallback ran', quiet: true },
           { key: 'red:e2e', title: 'CI: e2e red', quiet: true, noFix: { ringsAt: NOW + 600_000, late: false } },
         ],
-        asleep: [{ name: 'cara-desktop-1', since: NOW - 60_000 }],
       },
     ],
   };
@@ -173,7 +172,6 @@ test("CI problems: a red nobody's on is stuck and shows on Releases too, one a f
   assert.equal(by('fallback').group, 'quiet');
   assert.equal(by('red:e2e').group, 'moving', 'quiet while its Taskmaster gets someone on it');
   assert.equal(by('red:e2e').eta, NOW + 600_000);
-  assert.equal(attentionItems(f).find((i) => i.id.startsWith('asleep:'))?.group, 'quiet');
   assert.deepEqual(attention(f).verdicts[CITADEL], { tone: 'stuck', word: '1 stuck' });
 });
 
@@ -229,7 +227,6 @@ test('CI: a red nobody is on gets Investigate, which starts its fix minion; one 
     ci: [
       {
         scheme: CITADEL,
-        asleep: [],
         problems: [
           { key: 'red:4417', title: 'CI: tests red on main', since: NOW },
           { key: 'red:9', title: 'CI: lint red', since: NOW, fixMinion: { number: 2400, closed: false } },

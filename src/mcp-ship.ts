@@ -97,11 +97,12 @@ export const HOST_CHECK = {
 export const CI_RUNNERS = {
   name: 'ci_runners',
   description:
-    "List the self-hosted GitHub Actions runner services on the PCs that host CI (more than one can; `host` names one, by its machine name from list_machines or its hostname, left out every PC), through the CI runner agent on each (tools/ci-runner/README.md): which are Citadel's, and with os linux the Linux runners in WSL. add and remove are retired (Build 11, the runner pool): the pool starts a one-job runner for each CI job on a machine that lends the scheme CI, so no scheme needs runners added or taken off by hand. Waits up to 10 minutes; posts no note.",
+    "List the self-hosted GitHub Actions runner services on the PCs that host CI (more than one can; `host` names one, by its machine name from list_machines or its hostname, left out every PC), through the CI runner agent on each (tools/ci-runner/README.md): which are Citadel's, and with os linux the Linux runners in WSL. add and remove are retired (the runner pool, 2026-11-29): the pool starts a one-job runner for each CI job on a machine that lends the scheme CI, so no scheme needs runners added or taken off by hand. op logs (read-only) returns a PC's runner-pool logs in one call: the agent's own log (host-wide: it names every scheme's slots on that PC), and with `slot` that slot's slot.log, slot.prev.log and runner-console.log, last 100 lines each. Waits up to 10 minutes; posts no note.",
   inputSchema: {
     type: 'object',
     properties: {
-      op: { type: 'string', enum: ['add', 'list', 'remove'], description: 'list; add and remove are retired and only say so' },
+      op: { type: 'string', enum: ['add', 'list', 'logs', 'remove'], description: "list; logs (read-only): the PC's runner agent's log (last 100 lines) and, with slot, that slot's slot.log, slot.prev.log and runner-console.log, secrets blanked; add and remove are retired and only say so" },
+      slot: { type: 'number', description: 'With logs: the pool slot (1 to 16) of this scheme whose logs to read' },
       host: { type: 'string', description: 'Which PC: its machine name or hostname. Left out: every PC' },
       os: { type: 'string', enum: ['windows', 'linux'], description: 'Which runners: windows (the default) or linux, which the Linux runner agent there (in WSL on a Windows PC, or on plain Linux) lists' },
     },
@@ -223,7 +224,7 @@ export const MINION_WAKE_WHEN_LIVE = {
 
 export const WAKE_WHEN_RUNNERS_BACK = {
   name: 'wake_when_runners_back',
-  description: `Seal until this scheme's CI runners are back: after land.sh exits 75 (CI gave no verdict, nearly always because the machine the runners run on is off), call this, set state sealed and end your turn. ${APP_NAME} checks the scheme's GitHub runners every 5 minutes and messages you once one labelled <scheme-slug>-ci, <scheme-slug>-ci-linux or <scheme-slug>-desktop is online, so you can run land again. If it can't read the runners with the scheme's GitHub login, it says so at its next check instead. Woken once, then forgotten; a second call replaces the first. When land.sh said "runners starved" (online, but its jobs ran no step), pass starved: true: you are woken once a job has finished on them instead, since starved runners show online.`,
+  description: `Seal until this scheme's CI can run again: after land.sh exits 75 (CI gave no verdict, nearly always because no machine lending the scheme CI is on), call this, set state sealed and end your turn. ${APP_NAME} checks every 5 minutes and messages you, naming them, once a machine of its runner pool can take this scheme's jobs again, so you can run land again. Woken once, then forgotten; a second call replaces the first. When land.sh said "runners starved" (its jobs took a runner but ran no step), pass starved: true: you are woken once a job has also finished on the scheme's runners since.`,
   inputSchema: {
     type: 'object',
     properties: {
@@ -343,11 +344,12 @@ export async function runShipTool(name: string, args: Record<string, unknown>): 
     }
     case 'ci_runners': {
       if (args.op === 'add' || args.op === 'remove')
-        return `ci_runners ${String(args.op)} is retired (Build 11, the runner pool): no scheme needs runners added or taken off by hand. The pool starts a one-job runner for each CI job on a machine lending the scheme CI (its CI page shows the line), and a scheme still on standing runners gets them, and loses them, by itself. ci_runners list still shows what is on the PCs.`;
+        return `ci_runners ${String(args.op)} is retired (the runner pool, 2026-11-29): no scheme needs runners added or taken off by hand. The pool starts a one-job runner for each CI job on a machine lending the scheme CI (its CI page shows the line) ci_runners list still shows what is on the PCs.`;
       const started = await call<CiJob>('POST', `/api/projects/${C().PROJECT}/ci-runners`, {
         op: args.op,
         ...(args.os !== undefined ? { os: args.os } : {}),
         ...(args.host !== undefined ? { host: args.host } : {}),
+        ...(args.slot !== undefined ? { slot: args.slot } : {}),
       });
       let job = started;
       for (const end = Date.now() + 10 * 60_000; job.ok === null && Date.now() < end; ) {
@@ -356,7 +358,7 @@ export async function runShipTool(name: string, args: Record<string, unknown>): 
         job = now.job;
       }
       const head = `${job.op}${job.count ? ` ${job.count}` : ''}${job.os === 'linux' ? ' Linux' : ''} on ${job.machine}, asked by ${job.by}`;
-      if (job.ok === null) return `${head}: still running after 10 minutes. ${job.op === 'list' ? 'A list notes nothing; ask again later.' : "The outcome will be noted in the Taskmaster's chat; ci_runners list afterwards shows the runners."}`;
+      if (job.ok === null) return `${head}: still running after 10 minutes. ${job.op === 'list' || job.op === 'logs' ? 'A list notes nothing; ask again later.' : "The outcome will be noted in the Taskmaster's chat; ci_runners list afterwards shows the runners."}`;
       return `${head}: ${job.ok ? 'done' : 'FAILED'}.\n${job.text}`;
     }
     case 'start_preview': {

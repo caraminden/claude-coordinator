@@ -32,15 +32,13 @@ function world() {
     return Response.json({ message: 'unfaked' }, { status: 500 });
   }) as typeof globalThis.fetch;
   const tokens = new RunnerTokens(store, link, true, fetch);
-  const noted: string[] = [];
-  tokens.onFetched = (_p, words) => noted.push(words);
   /** A machine whose CI role is `on`, lent to `lent`. */
   const pc = (name: string, owner: number, on: boolean, lent: number[]) => {
     const m = store.createMachine(name, 'x', 'Cara', owner);
     store.writeMachineRoles(m.id, (roles) => roles.map((r) => (r.role === 'ci' ? { ...r, on, projects: lent } : r)));
     return store.getMachine(m.id)!;
   };
-  return { store, cara, olive, scheme, other, tokens, calls, noted, pc };
+  return { store, cara, olive, scheme, other, tokens, calls, pc };
 }
 
 test('only a machine lending CI to the scheme gets a one-job config, minted as the owner with self-update off', async () => {
@@ -51,8 +49,6 @@ test('only a machine lending CI to the scheme gets a one-job config, minted as t
   const files = JSON.parse(Buffer.from(config, 'base64').toString());
   assert.equal(JSON.parse(Buffer.from(files['.runner'], 'base64').toString()).disableUpdate, true);
   assert.equal(files['.credentials_rsaparams'], JSON.parse(Buffer.from(CONFIG, 'base64').toString())['.credentials_rsaparams']);
-  // Once per CI job, so no note in the Taskmaster's chat.
-  assert.deepEqual(w.noted, []);
 
   // CI off, lent only to another scheme, or its owner not in the scheme: refused before GitHub is asked.
   await assert.rejects(w.tokens.jit(w.pc('off', w.cara.id, false, [w.scheme.id]), w.scheme, 'n', ['l']), { status: 404 });

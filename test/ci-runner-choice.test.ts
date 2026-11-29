@@ -66,12 +66,6 @@ test("no workflow but a ship's run can take the first runner: every other self-h
   assert.ok(sideJobs >= 4, `the heavy, desktop, proof and tests jobs ask for the side label (found ${sideJobs})`);
 });
 
-test('every runner the setup script adds after the first carries the side label', () => {
-  const s = read('tools/ci-runner/add-runner.sh');
-  assert.match(s, /\[\[ -z \$suffix \]\] \|\| labels\+=",\$label-side"/);
-  assert.match(s, /--labels "\$labels"/);
-});
-
 // The reruns alone are a step of their own with a fresh window (#1374): land.sh, at its CI limit, waits CI_RERUN more for
 // a run in that step, and the step ends its reruns 30 s before that (the job's end and land.sh's next look).
 test("a ship's run reruns its failed files alone in a step of its own, inside the window land.sh gives that step", () => {
@@ -136,7 +130,7 @@ test("a ship's own check runs only on the check runner, in its own group, and ke
   assert.match(runsOn(yml), /runs-on: \$\{\{ startsWith\(github\.ref, 'refs\/heads\/check\/'\) && fromJSON\('\["self-hosted", "citadel-ci-linux-check"\]'\) \|\|/, 'before the hosted-runner switch, so it never goes to GitHub');
   assert.match(yml, /if: \$\{\{ success\(\) && !startsWith\(github\.ref, 'refs\/heads\/check\/'\) && !startsWith\(github\.ref, 'refs\/heads\/early\/'\) \}\}/);
   assert.match(read('tools/own-check.sh'), /^OWN_CHECK_LABEL=citadel-ci-linux-check$/m);
-  // #2241: a check runner Citadel's plan keeps asleep is offline on GitHub; the check job queued for it is what wakes it,
+  // #2241: a check runner not running is offline on GitHub; the check job queued for it is what starts one,
   // so the guard counts it registered, not online (the start limit still ends a check no runner takes).
   const own = read('tools/own-check.sh');
   assert.match(own, /runners\?per_page=100" --jq "\[\.runners\[\] \| select\(any\(\.labels\[\]; \.name == \\"\$OWN_CHECK_LABEL\\"\)\)\] \| length"/);
@@ -145,7 +139,7 @@ test("a ship's own check runs only on the check runner, in its own group, and ke
 
 // The early next train's run (#1568; Cara, 2026-11-22, "Low-priority run on a ship runner"): early/<branch> runs beside the
 // train ahead's, so it has a group per branch (the lands' one-at-a-time group would hold it until that run ends), takes a
-// ship runner before the hosted-runner switch, runs niced, asks Citadel first (#1906), and keeps no land numbers.
+// ship runner before the hosted-runner switch, runs niced, and keeps no land numbers.
 test("the early next train's run goes beside the lands' run, niced, on a ship runner, never GitHub's", () => {
   const yml = read('.github/workflows/tests.yml');
   assert.match(yml, /group: .*startsWith\(github\.ref, 'refs\/heads\/early\/'\) && format\('citadel-early-\{0\}', github\.ref_name\)/);
@@ -154,23 +148,7 @@ test("the early next train's run goes beside the lands' run, niced, on a ship ru
   assert.ok(early >= 0 && !r.split('\n')[0]!.includes('ubuntu-latest'), "on a ship runner, never GitHub's own: their shards are land/'s (#2209)");
   assert.match(yml, /NICENESS: \$\{\{ !startsWith\(github\.ref, 'refs\/heads\/land\/'\) && '10' \|\| '0' \}\}/);
   assert.match(yml, /BURN_IN_NICE: \$\{\{ \(startsWith\(github\.ref, 'refs\/heads\/check\/'\) \|\| startsWith\(github\.ref, 'refs\/heads\/early\/'\)\) && 'nice -n 10'/);
-  const ask = stepBody(yml, 'ask Citadel whether ships go first');
-  assert.doesNotMatch(ask, /early\//, 'it asks: one Citadel job at a time (#1906)');
   assert.match(landText(), /"\+\$top:refs\/heads\/early\/\$nb" "\+\$tip:refs\/heads\/early-base\/\$nb"/, 'land.sh pushes it there, with its base');
-});
-
-// Deploys first (#1902): what isn't a ship's asks Citadel first, and a held run gives its runner back. A ship's run never asks.
-const stepBody = (yml: string, name: string) => yml.slice(yml.indexOf(`- name: ${name}`), yml.indexOf('- name:', yml.indexOf(`- name: ${name}`) + 1));
-test("main's run and heavy jobs ask Citadel before they start, with their own run's token; a ship's run never asks", () => {
-  for (const f of ['tests.yml', 'citadel-heavy.yml']) {
-    const yml = read(`.github/workflows/${f}`);
-    assert.match(stepBody(yml, 'ask Citadel whether ships go first'), /node tools\/ci-hold-ask\.ts/, f);
-    assert.match(yml, /^  id-token: write/m, f);
-  }
-  const yml = read('.github/workflows/tests.yml');
-  const ask = stepBody(yml, 'ask Citadel whether ships go first');
-  assert.ok(ask.includes("if: ${{ !startsWith(github.ref, 'refs/heads/land/') }}"), "only a ship's run in line starts unasked: a check and an early run ask (#1906)");
-  assert.ok(yml.indexOf(ask) < yml.indexOf('- name: the full suite') && !yml.includes('wait for the lands'), 'nothing waits on the runner');
 });
 
 // HE1 (#1863): a heavy job's `npm test` and a flake proof of a property test could never be green: no packages there.
@@ -180,13 +158,6 @@ test('every workflow that runs the tests installs their packages after its check
     const at = yml.indexOf('run: npm ci --ignore-scripts --no-audit --no-fund');
     assert.ok(at > yml.indexOf('actions/checkout@'), f);
   }
-});
-
-// ci_busy keeps an own check and the early next train off a busy desktop (#1906); a flake proof runs beside ships (Josh, 2026-11-25), so it isn't busy.
-test('a flake proof does not make the desktop busy for an own check or the early next train', () => {
-  const [, re] = /ci_busy\(\) \{[^}]*?test\("([^"]+)"\)/s.exec(read('tools/deploy-queue.sh'))!;
-  const busy = (file: string) => new RegExp(re.replaceAll('\\\\', '\\')).test(`.github/workflows/${file}`);
-  assert.deepEqual(['tests.yml', 'citadel-heavy.yml', 'flake-proof.yml', 'desktop.yml'].map(busy), [true, true, false, false]);
 });
 
 // #2209 (Cara, 2026-11-27: "github should actually be the main CI? with my desktop as the fallback", "if they give us

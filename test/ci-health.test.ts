@@ -1,10 +1,8 @@
 // CI health (src/ci-health.ts, #368): the four rules on GitHub answers shaped like Peek Auras' real ones, and the
 // poller putting and clearing admins' Mandate alerts.
-import { withoutHeld } from '../src/ci-hold.ts';
 import { ONE_JOB_RUNNER } from '../src/ci-runner.ts';
 import { perigeeRunner } from '../src/runner-fallback.ts';
 import { poolName } from '../src/runner-slots.ts';
-import type { Slept } from '../src/ci-load.ts';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -16,9 +14,7 @@ import {
   humanText,
   taskmastersFor,
   addRunnerWaiter,
-  onlineRunners,
   runnerWaiters,
-  WAIT_MS,
   HUNG_MS,
   bundleTitle,
   deadGroups,
@@ -27,12 +23,9 @@ import {
   itemKey,
   itemText,
   neverStarted,
-  trackOffline,
   servers,
-  stuckProblems,
   hungProblems,
   redProblem,
-  sharedHost,
   skippedJobs,
   verdictPair,
   type GhAnswer,
@@ -83,43 +76,13 @@ function runOf(fields: Partial<Run> = {}): Run {
   return { id: ids++, name: 'desktop', workflow_id: 7, head_branch: 'main', head_sha: `${ids}abcdef0123`, status: 'completed', conclusion: 'success', created_at: iso(HOUR), ...fields };
 }
 
-test('trackOffline remembers when each runner went offline, forgetting it once back or gone', () => {
-  const offline: Record<string, number> = {};
-  const runners = [
-    { name: 'DESKTOP-G248IJ8-desktop', status: 'offline' },
-    { name: 'DESKTOP-G248IJ8', status: 'online' },
-  ];
-  trackOffline(runners, offline, NOW);
-  trackOffline(runners, offline, NOW + HOUR);
-  assert.deepEqual(offline, { 'DESKTOP-G248IJ8-desktop': NOW }, 'first seen offline, kept');
-  trackOffline([{ name: 'DESKTOP-G248IJ8-desktop', status: 'online' }], offline, NOW + HOUR);
-  assert.deepEqual(offline, {}, 'back online forgets when it went');
-  trackOffline(runners, offline, NOW);
-  trackOffline([], offline, NOW + HOUR);
-  assert.deepEqual(offline, {}, 'a runner removed from GitHub is forgotten');
-});
-
 // Peek's runners as GitHub lists them: four Windows runners on one PC, labelled peek-auras-ci.
 const peekRunner = (name: string, status: string, label = 'peek-auras-ci') => ({ name, status, labels: [{ name: 'self-hosted' }, { name: 'Windows' }, { name: 'X64' }, { name: label }] });
 const queued = (msAgo: number, labels = ['self-hosted', 'peek-auras-ci']) => job({ status: 'queued', conclusion: null, runner_name: null, steps: [], labels, created_at: iso(msAgo) });
 
-test('work stuck on offline runners rings after 10 min, naming the runners, since when and the PC to turn on (#968)', () => {
-  const down = ['DESKTOP-G248IJ8', 'DESKTOP-G248IJ8-2'].map((n) => peekRunner(n, 'offline'));
-  const offline = { 'DESKTOP-G248IJ8': NOW - 3 * HOUR, 'DESKTOP-G248IJ8-2': NOW - 2 * HOUR };
-  const [p, ...rest] = stuckProblems(down, [queued(14 * MIN), queued(12 * MIN), queued(WAIT_MS - 1)], offline, NOW);
-  assert.equal(rest.length, 0);
-  assert.equal(p.key, 'stuck:self-hosted, peek-auras-ci');
-  assert.equal(p.quiet, undefined, 'it rings');
-  assert.equal(p.title, `CI: 2 jobs on self-hosted, peek-auras-ci have waited for a runner since ${clock(NOW - 14 * MIN)}`);
-  assert.equal(p.why, `every runner that serves self-hosted, peek-auras-ci (DESKTOP-G248IJ8, DESKTOP-G248IJ8-2) is offline, since ${clock(NOW - 3 * HOUR)}`);
-  assert.match(p.fix!, /^turn on DESKTOP-G248IJ8 or restart its runner service/);
-  assert.match(clock(NOW), /^Nov 5, 12:00 PST$/, 'times are Pacific');
-
-  assert.deepEqual(stuckProblems(down, [queued(WAIT_MS - 1)], offline, NOW), [], 'under 10 min it waits');
-  assert.deepEqual(stuckProblems(down, [], offline, NOW), [], "offline with nothing waiting is the page's");
-  assert.deepEqual(stuckProblems([...down, peekRunner('DESKTOP-G248IJ8-3', 'online')], [queued(HOUR)], offline, NOW), [], "a queue behind a busy online runner is the page's");
-  assert.deepEqual(stuckProblems(down, [queued(HOUR, ['windows-latest'])], offline, NOW), [], "GitHub's hosted runners aren't the repo's");
+test("servers: the repo's runners carrying every label a job asks for, matched case-blind", () => {
   assert.equal(servers([peekRunner('A', 'online', 'PEEK-AURAS-CI')], { labels: ['peek-auras-ci'] }).length, 1, 'labels match case-blind');
+  assert.equal(servers([peekRunner('A', 'online')], { labels: ['peek-auras-ci', 'gpu'] }).length, 0, 'every label, not one');
 });
 
 test("a runner on one job over 2 h rings as probably hung; under that is the page's (#968)", () => {
@@ -347,6 +310,9 @@ function world({ delve = false } = {}) {
   const quiet: string[] = [];
   const links: (string | undefined)[] = [];
   const mandateUp = { ok: true };
+  // By scheme name: the runner pool's machines that can take its jobs now, and those refusing every start (#2320, a problem that rings at once).
+  const able = new Map<string, string[]>();
+  const refused = new Map<string, string[]>();
   const deps = {
     as: () => undefined,
     get,
@@ -358,14 +324,14 @@ function world({ delve = false } = {}) {
       if (q) quiet.push(key);
       return mandateUp.ok;
     },
-    pool: undefined as ((p: { id: number }) => string[] | null) | undefined,
-    poolRefusals: undefined as ((p: { id: number }) => { machine: string; why: string }[]) | undefined,
+    pool: ((p: { id: number }) => able.get(store.getProject(p.id)?.name ?? '') ?? null) as ((p: { id: number }) => string[] | null) | undefined,
+    poolRefusals: ((p: { id: number }) => (refused.get(store.getProject(p.id)?.name ?? '') ?? []).map((machine) => ({ machine, why: 'this agent only adds, lists and removes runners' }))) as ((p: { id: number }) => { machine: string; why: string }[]) | undefined,
     poolStranded: undefined as ((p: { id: number }) => { job: string; labels: string[] }[]) | undefined,
   };
-  return { store, peek, gh, puts, parts, from, quiet, links, mandateUp, deps, health: new CiHealth(store, deps) as CiHealth };
+  return { store, peek, gh, puts, parts, from, quiet, links, mandateUp, deps, able, refused, health: new CiHealth(store, deps) as CiHealth };
 }
 
-// Peek's desktop runner, offline, and a job on its label waiting: the stuck-runner rule's world.
+// Peek's desktop runner as GitHub lists it, and a job on its label waiting.
 const desk = (status: string, name = 'DESKTOP-G248IJ8-desktop') => ({ name, status, labels: [{ name: 'self-hosted' }, { name: 'peek-auras-ci' }] });
 const waitingRun = (w: ReturnType<typeof world>, t: number, id = 3001) => {
   const r = runOf({ id, status: 'queued', conclusion: null, created_at: new Date(t).toISOString() });
@@ -388,8 +354,8 @@ test('the CI page reads each scheme it may see: runners with their job, the queu
   w.gh.jobs.set(5001, [job({ run_id: 5001, name: 'windows', conclusion: 'failure' })]);
   await w.health.tick(NOW);
   waitingRun(w, NOW);
-  w.gh.runners = [desk('offline')];
-  await w.health.tick(NOW + WAIT_MS);
+  w.refused.set('Peek Auras', ['cara-desktop']);
+  await w.health.tick(NOW + 10 * MIN);
 
   const [peek, ...rest] = w.health.snapshot(() => true);
   assert.deepEqual(rest, [], 'only schemes whose repo has CI are listed: Notes has no workflows');
@@ -397,8 +363,11 @@ test('the CI page reads each scheme it may see: runners with their job, the queu
   const v = peek.view!;
   assert.equal(v.branch, 'main');
   assert.deepEqual(
-    v.runners!.map((r) => [r.name, r.status, r.offlineSince]),
-    [['DESKTOP-G248IJ8-desktop', 'offline', NOW + WAIT_MS]],
+    v.runners!.map((r) => [r.name, r.status]),
+    [
+      ['DESKTOP-G248IJ8-desktop', 'online'],
+      ['DESKTOP-G248IJ8-2', 'offline'],
+    ],
   );
   assert.ok(
     v.waiting.some((j) => j.name === 'lint'),
@@ -410,7 +379,7 @@ test('the CI page reads each scheme it may see: runners with their job, the queu
   );
   assert.ok(v.runs.some((r) => r.id === 3001 && r.url.endsWith('/runs/3001')));
   assert.ok(
-    peek.problems.some((x) => x.key.startsWith('stuck:')),
+    peek.problems.some((x) => x.key.startsWith('pool-refused:')),
     'the ringing problem is on the page with its why and fix',
   );
   assert.ok(peek.problems.every((x) => x.why && x.fix));
@@ -420,24 +389,6 @@ test('the CI page reads each scheme it may see: runners with their job, the queu
     [],
     "a scheme they can't see isn't listed",
   );
-});
-
-test('a scheme on the runner pool with a machine that can take its jobs is fine: no stuck-runner item for its old runners (Build 11 P3)', async () => {
-  for (const able of [['cara-desktop'], []]) {
-    const w = world();
-    w.deps.pool = (p) => (p.id === w.peek.id ? able : null);
-    w.gh.runners = [desk('online')];
-    await w.health.tick(NOW);
-    waitingRun(w, NOW);
-    w.gh.runners = [desk('offline')];
-    await w.health.tick(NOW + WAIT_MS);
-    const [peek] = w.health.snapshot(() => true);
-    assert.equal(
-      peek.problems.some((x) => x.key.startsWith('stuck:')),
-      !able.length,
-      able.length ? 'a machine can take it: fine' : 'no machine can take it: still a problem',
-    );
-  }
 });
 
 test('#2320: a pool scheme whose machines refuse every start gets a runners-down problem with the refusal as the reason; runners-back waits', async () => {
@@ -472,35 +423,6 @@ test('#2385: a queued pool job whose labels no runner serves is a problem naming
   assert.match(items[0].fix!, /peek-auras-ci/);
 });
 
-test("#2239: runners a PC's agent keeps asleep read asleep on the CI page; the rest of the offline ones stay offline", async () => {
-  const w = world();
-  w.gh.runners = [desk('online', 'DESKTOP-G248IJ8-linux'), desk('offline', 'DESKTOP-G248IJ8-linux-2'), desk('offline', 'DESKTOP-G248IJ8-linux-3'), desk('offline', 'DESKTOP-G248IJ8-2')];
-  await w.health.tick(NOW);
-  const health = new CiHealth(w.store, {
-    ...w.deps,
-    asleep: () => [
-      { host: 'DESKTOP-G248IJ8', os: 'linux', repo: 'caraminden/peek-auras', n: 2 },
-      { host: 'DESKTOP-G248IJ8', os: 'windows', repo: 'caraminden/delve', n: 1 },
-    ],
-  });
-  const peek = health.snapshot(() => true).find((s) => s.id === w.peek.id)!;
-  assert.deepEqual(
-    peek.view.runners!.map((r) => [r.name, r.status, !!r.asleep]),
-    [
-      ['DESKTOP-G248IJ8-linux', 'online', false],
-      ['DESKTOP-G248IJ8-linux-2', 'offline', true],
-      ['DESKTOP-G248IJ8-linux-3', 'offline', true],
-      ['DESKTOP-G248IJ8-2', 'offline', false],
-    ],
-    "another repo's sleep doesn't cover this one's Windows runner",
-  );
-  // A reader thread calls it on a bare { store } (src/reader.ts), with the asleep list from main's snapshot or none.
-  const asReader = (deps?: { asleep: () => Slept[] }) => CiHealth.prototype.snapshot.call(Object.assign(Object.create(CiHealth.prototype), { store: w.store, deps }), () => true).find((s) => s.id === w.peek.id)!;
-  assert.equal(asReader().view.runners!.filter((r) => r.asleep).length, 0, 'no deps: every offline runner reads offline');
-  const viaSnap = asReader({ asleep: () => [{ host: 'DESKTOP-G248IJ8', os: 'linux', repo: 'caraminden/peek-auras', n: 2 }] });
-  assert.equal(viaSnap.view.runners!.filter((r) => r.asleep).length, 2);
-});
-
 test('a quieted workflow whose last run on main failed keeps its verdict on the page, marked quiet, and makes no problem (TWIReader #990)', async () => {
   const w = world();
   w.store.setProjectSettings(w.peek.id, { ci_quiet: 'desktop.yml' });
@@ -525,30 +447,29 @@ test('a problem is one Mandate alert per admin with Mandate, cleared when fixed,
   assert.deepEqual<typeof w.puts>(w.puts, [], 'all clear: nothing sent');
   assert.ok(!w.gh.calls.some((c) => c.startsWith('repos/caraminden/notes/') && !c.includes('/workflows?')), 'a repo with no workflows costs one call');
 
-  // The desktop runner goes offline: with nothing waiting on it, that's the page's, not a ring (#968).
+  // The desktop runner goes offline with a job waiting on it: no ring, the runner pool's line says why each job waits.
   w.gh.runners = [desk('offline')];
+  waitingRun(w, t0);
   await w.health.tick(t0 + 5 * MIN);
   await w.health.tick(t0 + HOUR);
   assert.deepEqual<typeof w.puts>(w.puts, []);
-  // A job waits on it: 10 minutes later Cara hears, once. Josh isn't an admin; Rachel has no Mandate.
-  waitingRun(w, t0 + HOUR);
-  await w.health.tick(t0 + HOUR + WAIT_MS - MIN);
-  assert.deepEqual<typeof w.puts>(w.puts, []);
-  await w.health.tick(t0 + HOUR + WAIT_MS);
+  // Its pool machine refuses every start: Cara hears, once. Josh isn't an admin; Rachel has no Mandate.
+  w.refused.set('Peek Auras', ['cara-desktop']);
+  await w.health.tick(t0 + HOUR + 5 * MIN);
   assert.equal(w.puts.length, 1);
   assert.deepEqual(w.puts[0].slice(0, 2), ['Cara', 'ci.open']);
-  assert.match(w.puts[0][2]!, /^Peek Auras: 1 CI job can't start: DESKTOP-G248IJ8-desktop is offline \(since Nov 5, 12:05 PST\)\. .*Turn on DESKTOP-G248IJ8-desktop/);
+  assert.match(w.puts[0][2]!, /^Peek Auras: Peek Auras's CI can't start: cara-desktop refuses to start runners\. .*Update the runner agent on cara-desktop/);
   assert.equal(w.from[0], 'CI health', 'from CI health, not the scheme');
-  await w.health.tick(t0 + HOUR + WAIT_MS + 5 * MIN);
+  await w.health.tick(t0 + HOUR + 10 * MIN);
   assert.equal(w.puts.length, 1, 'unchanged: not put again');
 
-  // A restart remembers both when it went offline and what Cara already has.
+  // A restart remembers what Cara already has.
   const again = new CiHealth(w.store, w.deps);
-  await again.tick(t0 + HOUR + WAIT_MS + 10 * MIN);
+  await again.tick(t0 + HOUR + 15 * MIN);
   assert.equal(w.puts.length, 1, 'a restart does not re-send');
 
-  // Back online: her item is cleared.
-  w.gh.runners = [desk('online')];
+  // Its agent updated: her item is cleared.
+  w.refused.clear();
   await again.tick(t0 + 2 * HOUR);
   assert.deepEqual(w.puts.at(-1), ['Cara', 'ci.open', null]);
   await again.tick(t0 + 2 * HOUR + 5 * MIN);
@@ -558,10 +479,10 @@ test('a problem is one Mandate alert per admin with Mandate, cleared when fixed,
 test('an alert raised before midnight is not sent again after it (#509)', async () => {
   const w = world();
   const t0 = Date.parse('2026-11-11T07:40:00Z'); // 23:40 PST
-  w.gh.runners = [desk('offline')];
-  waitingRun(w, t0);
+  const r = runOf({ id: 3101, name: 'windows', created_at: new Date(t0).toISOString() });
+  w.gh.runs = [r];
+  w.gh.jobs.set(3101, [dead(0, { run_id: 3101, created_at: r.created_at })]);
   await w.health.tick(t0);
-  await w.health.tick(t0 + WAIT_MS);
   assert.equal(w.puts.length, 1);
   await w.health.tick(t0 + 25 * MIN);
   await w.health.tick(t0 + 9 * HOUR);
@@ -687,13 +608,7 @@ test("green with skipped jobs is the page's now: the items an older build sent f
   assert.deepEqual(w.quiet, []);
 });
 
-test('the one alert: one problem in full, several counted with each in full, within 500 characters; sharedHost names the PC runners share', () => {
-  assert.equal(sharedHost(['DESKTOP-G248IJ8', 'DESKTOP-G248IJ8-2', 'DESKTOP-G248IJ8-perf', 'DESKTOP-G248IJ8-linux-2']), 'DESKTOP-G248IJ8');
-  assert.equal(sharedHost(['DESKTOP-G248IJ8-3', 'DESKTOP-G248IJ8-4']), 'DESKTOP-G248IJ8', 'no runner named for the PC alone');
-  assert.equal(sharedHost(['DESKTOP-G248IJ8', 'DESKTOP-AB12CD3']), null, "two PCs' default names aren't one PC");
-  assert.equal(sharedHost(['DESKTOP-G248IJ8', 'CITADEL-BOX-desktop']), null);
-  assert.equal(sharedHost(['DESKTOP-G248IJ8']), null);
-
+test('the one alert: one problem in full, several counted with each in full, within 500 characters', () => {
   const stuck = { scheme: 'Delve', problem: { key: 'stuck:delve-ci', title: 'CI: 2 jobs on delve-ci have waited for a runner since Nov 11, 13:40 PST', why: 'every runner that serves delve-ci (DESKTOP-G248IJ8-linux) is offline', fix: 'turn on DESKTOP-G248IJ8' } };
   assert.equal(bundleTitle([stuck]), 'Delve: 2 jobs on delve-ci have waited for a runner since Nov 11, 13:40 PST. Why: every runner that serves delve-ci (DESKTOP-G248IJ8-linux) is offline. Fix: turn on DESKTOP-G248IJ8.');
   const hung = { scheme: 'Peek Auras', problem: { key: 'hung:X', title: 'CI: runner X has run windows (run 1) since Nov 11, 10:00 PST', why: 'probably hung', fix: 'cancel run 1' } };
@@ -707,46 +622,48 @@ test('the one alert: one problem in full, several counted with each in full, wit
 test('an outage across schemes is one alert that rings once, takes new words quietly, clears when all is well, and rings again on the next (#540)', async () => {
   const w = world({ delve: true });
   const t0 = NOW;
-  // Both repos list the same waiting job (the fake answers every repo's runs alike), each with its own offline runner.
-  w.gh.runners = [desk('offline', 'DESKTOP-G248IJ8')];
-  w.gh.delveRunners = [desk('offline', 'DESKTOP-G248IJ8-linux')];
-  waitingRun(w, t0);
+  // Both schemes' pool machine refuses every start.
+  w.refused.set('Peek Auras', ['cara-desktop']);
+  w.refused.set('Delve', ['cara-desktop']);
   await w.health.tick(t0);
-  await w.health.tick(t0 + WAIT_MS);
+  await w.health.tick(t0 + 5 * MIN);
   assert.equal(w.puts.length, 1, 'one item, not two');
-  assert.match(w.puts[0][2]!, /^CI: 2 problems in Delve and Peek Auras\. Delve: 1 CI job .*; Peek Auras: 1 CI job /);
+  assert.match(w.puts[0][2]!, /^CI: 2 problems in Delve and Peek Auras\. Delve: Delve's CI can't start: .*; Peek Auras: Peek Auras's CI can't start: /);
   assert.deepEqual(w.quiet, [], 'an alert');
 
-  // Another job waits: the same item takes the new words (Mandate pushes only a new item, so this one doesn't ring).
-  waitingRun(w, t0 + MIN, 3002);
-  await w.health.tick(t0 + 2 * WAIT_MS);
-  await w.health.tick(t0 + 3 * WAIT_MS);
+  // A second machine refuses Delve's: the same item takes the new words (Mandate pushes only a new item, so this one doesn't ring).
+  w.refused.set('Delve', ['cara-desktop', 'cara-laptop']);
+  await w.health.tick(t0 + 10 * MIN);
+  await w.health.tick(t0 + 15 * MIN);
   assert.equal(w.puts.length, 2);
   assert.deepEqual(w.puts[1].slice(0, 2), ['Cara', 'ci.open']);
-  assert.match(w.puts[1][2]!, /Delve: 2 CI jobs /);
+  assert.match(w.puts[1][2]!, /Delve: Delve's CI can't start: cara-desktop, cara-laptop /);
 
   // Peek's comes back first: still open, fewer words; then Delve's, and it clears once.
-  w.gh.runners = [desk('online', 'DESKTOP-G248IJ8')];
-  await w.health.tick(t0 + 4 * WAIT_MS);
-  assert.match(w.puts.at(-1)![2]!, /^Delve: 2 CI jobs /);
-  w.gh.delveRunners = [desk('online', 'DESKTOP-G248IJ8-linux')];
-  await w.health.tick(t0 + 5 * WAIT_MS);
-  await w.health.tick(t0 + 6 * WAIT_MS);
+  w.refused.delete('Peek Auras');
+  await w.health.tick(t0 + 20 * MIN);
+  assert.match(w.puts.at(-1)![2]!, /^Delve: Delve's CI can't start: cara-desktop, cara-laptop /);
+  w.refused.delete('Delve');
+  await w.health.tick(t0 + 25 * MIN);
+  await w.health.tick(t0 + 30 * MIN);
   assert.deepEqual(w.puts.slice(3), [['Cara', 'ci.open', null]]);
 
   // The next outage is a new item, so it rings.
-  w.gh.runners = [desk('offline', 'DESKTOP-G248IJ8')];
-  await w.health.tick(t0 + 7 * WAIT_MS);
-  await w.health.tick(t0 + 8 * WAIT_MS);
+  w.refused.set('Peek Auras', ['cara-desktop']);
+  await w.health.tick(t0 + 35 * MIN);
+  await w.health.tick(t0 + 40 * MIN);
   assert.equal(w.puts.length, 5);
   assert.deepEqual(w.puts.at(-1)!.slice(0, 2), ['Cara', 'ci.open']);
 });
 
-test("an older build's per-scheme alarm items are cleared from their scheme, and its runner-offline ring isn't kept (#540, #968)", async () => {
+test("an older build's per-scheme alarm items are cleared from their scheme, and its runner-offline and stuck rings and offline times aren't kept (#540, #968, #2426)", async () => {
   const w = world();
   w.store.setSetting(`ci-health:${w.peek.id}`, {
     offline: { 'DESKTOP-G248IJ8': NOW - HOUR },
-    problems: [{ key: 'runner:DESKTOP-G248IJ8', title: 'CI: runner DESKTOP-G248IJ8 has been offline since Nov 5 03:45' }],
+    problems: [
+      { key: 'runner:DESKTOP-G248IJ8', title: 'CI: runner DESKTOP-G248IJ8 has been offline since Nov 5 03:45' },
+      { key: 'stuck:self-hosted, peek-auras-ci', title: 'CI: 1 job on self-hosted, peek-auras-ci has waited for a runner since Nov 5, 03:50 PST', why: 'every runner that serves self-hosted, peek-auras-ci (DESKTOP-G248IJ8) is offline' },
+    ],
     sent: { 'runner:DESKTOP-G248IJ8': { 1: 'CI: runner DESKTOP-G248IJ8 has been offline since Nov 5 03:45' } },
   });
   w.store.setSetting('ci-health:alert', { 1: 'CI, Peek Auras: runner DESKTOP-G248IJ8 has been offline since Nov 5 03:45' });
@@ -756,26 +673,13 @@ test("an older build's per-scheme alarm items are cleared from their scheme, and
     ['Cara', 'ci.runner:DESKTOP-G248IJ8', null],
     ['Cara', 'ci.open', null],
   ]);
+  const kept = w.store.getSetting<Record<string, unknown>>(`ci-health:${w.peek.id}`)!;
+  assert.equal('offline' in kept, false, 'when each runner went offline is no longer kept');
+  assert.deepEqual(kept.problems, [], 'the stuck problem drops on the first poll, a runner offline or not');
+  assert.deepEqual(w.health.snapshot(() => true).find((x) => x.id === w.peek.id)!.problems, []);
 });
 
-test("a runner list CI health can't read keeps the stuck alerts as they were (#540)", async () => {
-  const w = world();
-  w.gh.runners = [desk('offline')];
-  waitingRun(w, NOW);
-  await w.health.tick(NOW);
-  await w.health.tick(NOW + WAIT_MS);
-  assert.equal(w.puts.length, 1);
-  w.gh.runnersDenied = true;
-  await w.health.tick(NOW + 2 * WAIT_MS);
-  await w.health.tick(NOW + 3 * WAIT_MS);
-  assert.equal(w.puts.length, 1, 'not cleared, not re-sent');
-  w.gh.runnersDenied = false;
-  w.gh.runners = [desk('online')];
-  await w.health.tick(NOW + 4 * WAIT_MS);
-  assert.deepEqual(w.puts.at(-1), ['Cara', 'ci.open', null], 'cleared once the list says so');
-});
-
-test("wake_when_runners_back (#541): a minion parked on CI hears once, when a runner with its scheme's label is online", async () => {
+test("wake_when_runners_back (#541): a minion sealed on CI hears once, naming them, when a machine of the pool can take its scheme's jobs; none, and it stays sealed", async () => {
   const w = world({ delve: true });
   const sent: [number, string][] = [];
   const health = new CiHealth(w.store, { ...w.deps, wake: (id, text) => sent.push([id, text]) });
@@ -787,11 +691,9 @@ test("wake_when_runners_back (#541): a minion parked on CI hears once, when a ru
   for (const t of [parked, other, gone]) addRunnerWaiter(w.store, t, 'run tools/land.sh again.');
   w.store.updateTicket(gone, { status: 'closed' });
 
-  // Online, but not with Peek's label: no wake. The dismissed minion's waiter is dropped.
-  w.gh.runners = [
-    { name: 'DESKTOP-G248IJ8', status: 'offline', labels: [{ name: 'peek-auras-ci' }] },
-    { name: 'X', status: 'online', labels: [{ name: 'other-ci' }] },
-  ];
+  // GitHub lists a runner with Peek's label online, but no machine can take its jobs: no wake. The dismissed minion's waiter is dropped.
+  w.gh.runners = [{ name: 'DESKTOP-G248IJ8', status: 'online', labels: [{ name: 'peek-auras-ci' }] }];
+  w.able.set('Peek Auras', []);
   await health.tick(NOW);
   assert.deepEqual<typeof sent>(sent, []);
   assert.deepEqual(
@@ -799,20 +701,22 @@ test("wake_when_runners_back (#541): a minion parked on CI hears once, when a ru
     [parked, other],
   );
 
-  // The Linux runner comes back: Peek's minion is woken once, Delve's (no runner of its own online) keeps waiting.
-  w.gh.runners = [{ name: 'DESKTOP-G248IJ8-linux', status: 'online', labels: [{ name: 'self-hosted' }, { name: 'peek-auras-ci-linux' }] }];
+  // Two machines can take Peek's jobs: its minion is woken once, naming them; Delve's (none for it) stays sealed.
+  w.gh.runners = [];
+  w.able.set('Peek Auras', ['cara-desktop', 'cara-laptop']);
   await health.tick(NOW + 5 * MIN);
   await health.tick(NOW + 10 * MIN);
   assert.equal(sent.length, 1);
   assert.equal(sent[0][0], parked);
-  assert.match(sent[0][1], /^Peek Auras's CI runners are back \(DESKTOP-G248IJ8-linux online\): run tools\/land\.sh again\. If land seals/);
+  assert.match(sent[0][1], /^Peek Auras's CI can run again: cara-desktop, cara-laptop can take its jobs now: run tools\/land\.sh again\. If land seals/);
+  assert.doesNotMatch(sent[0][1], /runners are back|online/);
   assert.deepEqual(
     runnerWaiters(w.store).map((x) => x.ticket),
     [other],
   );
 
   // Without a way to send, nobody is dropped.
-  w.gh.delveRunners = [{ name: 'D', status: 'online', labels: [{ name: 'delve-ci' }] }];
+  w.able.set('Delve', ['cara-desktop']);
   await w.health.tick(NOW + 15 * MIN);
   assert.deepEqual(
     runnerWaiters(w.store).map((x) => x.ticket),
@@ -824,39 +728,6 @@ test("wake_when_runners_back (#541): a minion parked on CI hears once, when a ru
     [parked, other],
   );
   assert.deepEqual(runnerWaiters(w.store), []);
-});
-
-test("wake_when_runners_back: a runner list the scheme's GitHub login can't read tells the parked minion once and drops it", async () => {
-  const w = world();
-  const sent: [number, string][] = [];
-  const health = new CiHealth(w.store, { ...w.deps, wake: (id, text) => sent.push([id, text]) });
-  const parked = w.store.createTicket({ project_id: w.peek.id, title: 'parked', permission_mode: 'default', created_by: 1 } as any).id;
-  addRunnerWaiter(w.store, parked, 'run tools/land.sh again.');
-  w.gh.runnersDenied = true;
-  // Without a way to send, nobody is dropped.
-  await w.health.tick(NOW);
-  assert.deepEqual(
-    runnerWaiters(w.store).map((x) => x.ticket),
-    [parked],
-  );
-  await health.tick(NOW + 5 * MIN);
-  await health.tick(NOW + 10 * MIN);
-  assert.equal(sent.length, 1, 'once, not every poll');
-  assert.equal(sent[0][0], parked);
-  assert.match(sent[0][1], /can't read Peek Auras's CI runners with the scheme's GitHub login, so it can't tell when they are back: ask a person whether they are, then run tools\/land\.sh again\.$/);
-  assert.deepEqual(runnerWaiters(w.store), []);
-});
-
-test('onlineRunners matches the scheme label, its -linux twin and the -desktop session runner, online only', () => {
-  const r = (name: string, status: string, ...labels: string[]) => ({ name, status, labels: labels.map((name) => ({ name })) });
-  const got = onlineRunners(
-    [r('a', 'online', 'peek-auras-ci'), r('b', 'online', 'peek-auras-ci-linux'), r('c', 'offline', 'peek-auras-ci'), r('d', 'online', 'peek-auras-ci-mac'), { name: 'e', status: 'online' }, r('f', 'online', 'peek-auras-desktop'), r('g', 'offline', 'peek-auras-desktop'), r('h', 'online', 'delve-desktop')],
-    'Peek Auras',
-  );
-  assert.deepEqual(
-    got.map((x) => x.name),
-    ['a', 'b', 'f'],
-  );
 });
 
 // ---------- the land gate's alarm (#561) ----------
@@ -950,7 +821,7 @@ test("the land gate's alarm: a job no runner took is named as that, not as a cap
     9,
   );
   t = through(s, 2, '#2', desktopOff, t);
-  assert.deepEqual(landProblems(s, t), [], "the desktop off isn't the gate failing: the stuck-runner rule covers it");
+  assert.deepEqual(landProblems(s, t), [], "the desktop off isn't the gate failing: the runner pool's line says why its jobs wait");
   // Only what CI said while the land waited on it counts: ci-wait drops the run once the land moves on.
   t = through(
     s,
@@ -2053,31 +1924,6 @@ test('a dispatched re-run GitHub never lists is sent once more, then said; a lat
   assert.equal(w.posts.length, 2);
 });
 
-test('a dispatched re-run the CI desktop hold stopped is listed and waits: not sent again, nobody rung; replaced by a later one, that one counts (#1902)', async () => {
-  const w = redWorld();
-  w.gh.mainRuns = [w.run(9101, 30 * MIN, 'failure')];
-  await w.red.tick(NOW);
-  w.fixer();
-  w.tips.ship = 'tip-a';
-  const held = new Set([9102]);
-  const red = new CiHealth(w.store, { ...w.deps2, get: withoutHeld(w.deps2.get!, (run) => held.has(run)) });
-  await red.tick(NOW + 5 * MIN);
-  assert.equal(w.posts.length, 1);
-  w.gh.mainRuns = [w.run(9102, -6 * MIN, 'cancelled', { event: 'workflow_dispatch' }), ...w.gh.mainRuns];
-  for (const m of [20, 35, 200]) await red.tick(NOW + m * MIN);
-  assert.equal(w.posts.length, 1, 'it waits for ships; it was not lost');
-  assert.equal(w.marks()['7'].rerun?.run, 9102);
-  assert.equal(w.problem(red)!.quiet, true);
-  // A newer main run took its place in the hold.
-  held.delete(9102);
-  held.add(9103);
-  w.gh.mainRuns = [w.run(9103, -201 * MIN, 'cancelled', { event: 'schedule' }), ...w.gh.mainRuns];
-  await red.tick(NOW + 205 * MIN);
-  assert.equal(w.marks()['7'].rerun?.run, 9103);
-  assert.doesNotMatch(JSON.stringify(w.marks()['7'].rerun), /failed/, 'the dropped one is no verdict');
-  assert.equal(w.posts.length, 1);
-});
-
 test("a workflow whose run name shows its input: another input's green neither clears a red nor hides it, and Citadel doesn't start it (#1954, 2CA6)", async () => {
   const w = redWorld();
   w.gh.files.set('desktop.yml', 'name: flake-proof\nrun-name: flake-proof ${{ inputs.file }}\non:\n  workflow_dispatch:\n');
@@ -2239,24 +2085,23 @@ test("a ringing problem wakes its scheme's Taskmaster once, at once, and again o
   const deps = { ...w.deps, tell: (p: { name: string }, text: string, wake?: boolean) => (told.push([p.name, text, !!wake]), true) };
   const health = new CiHealth(w.store, deps);
   const t0 = Date.parse('2026-11-11T20:00:00Z');
-  w.gh.runners = [desk('offline')];
-  waitingRun(w, t0);
   await health.tick(t0);
-  assert.deepEqual(told, [], 'under the wait it says nothing');
-  await health.tick(t0 + WAIT_MS);
+  assert.deepEqual(told, [], 'all well: it says nothing');
+  w.refused.set('Peek Auras', ['cara-desktop']);
+  await health.tick(t0 + 5 * MIN);
   assert.equal(told.length, 1);
   assert.equal(told[0][0], 'Peek Auras', "the scheme's own Taskmaster");
   assert.equal(told[0][2], true, 'a wake, not held mail, so a cold Taskmaster runs');
-  assert.match(told[0][1], /waited for a runner.*Why: .*Fix: /s, 'what, why and the fix');
+  assert.match(told[0][1], /runners are down.*Why: .*Fix: /s, 'what, why and the fix');
   assert.match(told[0][1], /start a fix minion/i);
   // The same outage on the next polls, and after a restart, is not news.
-  await health.tick(t0 + WAIT_MS + 5 * MIN);
-  await new CiHealth(w.store, deps).tick(t0 + WAIT_MS + 10 * MIN);
+  await health.tick(t0 + 10 * MIN);
+  await new CiHealth(w.store, deps).tick(t0 + 15 * MIN);
   assert.equal(told.length, 1, 'once per outage');
-  // Back online, then out again: that's a new problem.
-  w.gh.runners = [desk('online')];
+  // Fixed, then refusing again: that's a new problem.
+  w.refused.clear();
   await health.tick(t0 + HOUR);
-  w.gh.runners = [desk('offline')];
+  w.refused.set('Peek Auras', ['cara-desktop']);
   await health.tick(t0 + HOUR + 5 * MIN);
   assert.equal(told.length, 2, 'it came back');
 });
@@ -2267,11 +2112,10 @@ test('with no Taskmaster to tell, a ringing problem is tried again next poll (#9
   const told: string[] = [];
   const health = new CiHealth(w.store, { ...w.deps, tell: (_p, text) => (has && told.push(text), has) });
   const t0 = Date.parse('2026-11-11T20:00:00Z');
-  w.gh.runners = [desk('offline')];
-  waitingRun(w, t0);
-  await health.tick(t0 + WAIT_MS);
+  w.refused.set('Peek Auras', ['cara-desktop']);
+  await health.tick(t0);
   has = true;
-  await health.tick(t0 + WAIT_MS + 5 * MIN);
+  await health.tick(t0 + 5 * MIN);
   assert.equal(told.length, 1);
 });
 
@@ -2325,46 +2169,11 @@ test('a red on main wakes at red and once more when it rings, naming the run; no
   const held: string[] = [];
   const h2 = new CiHealth(w2.store, { ...w2.deps, tell: (_p, text) => (held.push(text), true) });
   const night = Date.parse('2026-11-11T11:00:00Z'); // 3 AM PST
-  w2.gh.runners = [desk('offline')];
-  waitingRun(w2, night - HOUR);
+  w2.refused.set('Peek Auras', ['cara-desktop']);
   await h2.tick(night);
-  assert.deepEqual(held, [], 'asleep');
+  assert.deepEqual(held, [], 'overnight: held');
   await h2.tick(night + 6 * HOUR + MIN);
   assert.equal(held.length, 1, 'after 9');
-});
-
-test('one PC offline for two schemes wakes Citadel once; for one scheme alone, that scheme (#983)', async () => {
-  const told: [string, string][] = [];
-  const mk = () => {
-    const w = world({ delve: true });
-    const home = w.store.listProjects().find((p) => p.name === 'Notes')!;
-    return { w, health: new CiHealth(w.store, { ...w.deps, home: () => home, tell: (p, text) => (told.push([p.name, text]), true) }) };
-  };
-  const t0 = Date.parse('2026-11-11T20:00:00Z');
-  const both = mk();
-  both.w.gh.runners = [desk('offline', 'DESKTOP-G248IJ8')];
-  both.w.gh.delveRunners = [desk('offline', 'DESKTOP-G248IJ8-linux')];
-  waitingRun(both.w, t0);
-  await both.health.tick(t0 + WAIT_MS);
-  await both.health.tick(t0 + WAIT_MS + 5 * MIN);
-  assert.deepEqual(
-    told.map(([n]) => n),
-    ['Notes'],
-    "one wake, Citadel's",
-  );
-  assert.match(told[0][1], /It touches Delve, Peek Auras\./);
-
-  told.length = 0;
-  const alone = mk();
-  alone.w.gh.runners = [desk('offline', 'DESKTOP-G248IJ8-desktop'), desk('offline', 'DESKTOP-G248IJ8-2')];
-  waitingRun(alone.w, t0);
-  await alone.health.tick(t0 + WAIT_MS);
-  await alone.health.tick(t0 + WAIT_MS + 5 * MIN);
-  assert.deepEqual(
-    told.map(([n]) => n),
-    ['Peek Auras'],
-    "a PC only one scheme uses is that scheme's",
-  );
 });
 
 test('every open problem links to its fix minion, else to the Taskmaster entry that heard of it (#992)', async () => {
@@ -2400,9 +2209,8 @@ test('with no wake entry recorded, a problem falls back to the Taskmaster chat w
   const w = world();
   const health = new CiHealth(w.store, { ...w.deps, tell: () => true });
   const t0 = Date.parse('2026-11-11T20:00:00Z');
-  w.gh.runners = [desk('offline')];
-  waitingRun(w, t0);
-  await health.tick(t0 + WAIT_MS);
+  w.refused.set('Peek Auras', ['cara-desktop']);
+  await health.tick(t0);
   const x = health.snapshot(() => true).find((s) => s.id === w.peek.id)!.problems[0];
   assert.deepEqual(x.link, { kind: 'taskmaster', href: `#/p/${w.peek.id}`, label: 'the Taskmaster' });
 });
@@ -2567,13 +2375,11 @@ test('a red wakes the own Taskmaster of each person its alert rings, else the Ov
 test('every kind of CI alert reads as plain words: the scheme and what is broken, who is on it, what happens next; no run numbers or file names', () => {
   const mark = { run: 44370680700, at: iso(2 * HOUR), told: NOW - 30 * MIN, where: 'windows › Test' };
   const red = runOf({ id: 44370680700, workflow_id: 9, conclusion: 'failure', created_at: iso(2 * HOUR) });
-  const down = [peekRunner('DESKTOP-G248IJ8', 'offline')];
   const all: [string, Problem][] = [
     ['red, waiting', redProblem('desktop.yml', 'main', mark, red, null, NOW)!],
     ['red, no fix', redProblem('desktop.yml', 'main', mark, red, null, NOW + 40 * MIN)!],
     ['red, fix open', redProblem('desktop.yml', 'main', mark, red, { number: 971, closedAt: null }, NOW)!],
     ['red, fix closed', redProblem('desktop.yml', 'main', mark, red, { number: 971, closedAt: NOW - HOUR - MIN }, NOW)!],
-    ['stuck', stuckProblems(down, [queued(14 * MIN)], { 'DESKTOP-G248IJ8': NOW - 3 * HOUR }, NOW)[0]],
     ['hung', hungProblems([job({ status: 'in_progress', conclusion: null, started_at: iso(3 * HOUR), name: 'windows', run_id: 5 })], NOW)[0]],
     ['billing', deadProblem({ labels: 'windows-latest', dead: [dead(30 * MIN)] }, BILLING)],
     ['never started', deadProblem({ labels: 'self-hosted, peek-auras-ci', dead: [dead(30 * MIN)] }, null)],
@@ -2670,18 +2476,6 @@ test('the chat search for a red reads events by id, not minion by minion, and in
   assert.equal(mark.chat.upTo, (prepare('SELECT max(id) AS id FROM events').get() as { id: number }).id);
 });
 
-test("a scheme's standing runners as GitHub last listed them, the runner pool's one-job runners left out (Build 11 P3: the pool starts nothing while any is there)", async () => {
-  const w = world();
-  assert.deepEqual(w.health.standingRegistered(w.peek.id), [], 'unread: none known');
-  // perigee's fallback runner (src/runner-fallback.ts) is one-job too: counted as standing, it held the pool's whole repo.
-  w.gh.runners = [desk('offline'), desk('online', 'pool-m1-l1-j42'), desk('online', 'perigee-7')];
-  await w.health.tick(NOW);
-  assert.deepEqual(w.health.standingRegistered(w.peek.id), ['DESKTOP-G248IJ8-desktop']);
-  w.gh.runners = [];
-  await w.health.tick(NOW + 60_000);
-  assert.deepEqual(w.health.standingRegistered(w.peek.id), []);
-});
-
 test("ONE_JOB_RUNNER matches the names the pool and perigee's fallback really give their runners (a rename on either side turns this red)", async () => {
   let named = '';
   const perigee = perigeeRunner({
@@ -2712,6 +2506,7 @@ test('ships sealed on starved runners make one problem: their Taskmaster hears i
   try {
     w.health = new CiHealth(w.store, { ...w.deps, outbox, tell: (_p, text) => (told.push(text), true) });
     w.gh.runners = [desk('online')];
+    w.able.set('Peek Auras', ['cara-desktop']);
     const seal = () => {
       const id = w.store.createTicket({ project_id: w.peek.id, title: 'T', permission_mode: 'default', created_by: 'Cara' }).id;
       w.store.updateTicket(id, { status: 'idle' });
@@ -2734,7 +2529,7 @@ test('ships sealed on starved runners make one problem: their Taskmaster hears i
     t += 5 * MIN;
     await w.health.tick(t);
     assert.equal(starved().length, 1, 'once while it stays open');
-    assert.equal(deliveriesOf(w.store, 'runners_back', { states: ['waiting'] })[0]?.met_at, null, 'online alone meets no seal');
+    assert.equal(deliveriesOf(w.store, 'runners_back', { states: ['waiting'] })[0]?.met_at, null, 'a machine able alone meets no seal: it waits for a job to finish');
     finish();
     t += 5 * MIN;
     await w.health.tick(t);

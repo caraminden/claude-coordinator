@@ -61,3 +61,12 @@ test('an old CI link opens the same page on its CI tab', { skip }, async () => {
   await waitFor(page, 'the page', `!!document.querySelector('.releases-main .ci-detail [role=tab][aria-selected=true]')`);
   assert.equal(await page.eval(`document.querySelector('.releases-main .ci-detail [role=tab][aria-selected=true]').textContent`), 'History');
 });
+
+test('every tab reaches Releases in one click, from Status (whose body also starts with the attention strip) too', { skip }, async () => {
+  const page = await browser.page(`${app.base}#/p/1/releases/1/status`, { width: 1280, height: 800 });
+  await page.eval('window.open()');
+  await waitFor(page, 'Status picked', `document.querySelector('.releases-main .ci-detail [role=tab][aria-selected=true]')?.textContent === 'Status'`);
+  await page.eval(`[...document.querySelectorAll('.releases-main .ci-detail [role=tab]')].find((t) => t.textContent === 'Releases').click()`);
+  await waitFor(page, 'Releases picked', `document.querySelector('.releases-main .ci-detail [role=tab][aria-selected=true]')?.textContent === 'Releases'`);
+  assert.equal(await page.eval(`!!document.querySelector('.releases-main .ci-detail .rel-tab .rel-body')`), true, 'the Releases list replaces Status');
+});

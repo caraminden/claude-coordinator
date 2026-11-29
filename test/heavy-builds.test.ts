@@ -12,7 +12,7 @@ import { kindOf } from '../tools/heavy-builds.ts';
 import { tempRoot } from './helpers.ts';
 
 // H2: where a heavy job runs (place(), perigee last) and the Builds role's lane on a machine's job queue.
-const none = { workers: null, runners: null, turnThreads: null, ciThreads: null };
+const none = { workers: null, turnThreads: null, ciThreads: null };
 const NOW = Date.parse('2026-11-26T12:00:00Z');
 
 /** Cara's desktop (her order 1) and Josh's PC, 16 threads each, with `turns` minion turns running on each (3 threads a turn). */
@@ -381,7 +381,7 @@ test("a release APK queued by Citadel (a contraption's build job) goes ahead of 
 
 test('a release build is next for the room even when an older build already holds a place in the wait', () => {
   const job = (key: string, since: number, first?: boolean) => ({ key, label: key, size: 8, since, first });
-  const plan = balance({ threads: 8, caps: { workers: null, runners: null, turnThreads: null, ciThreads: null }, ship: false, ciWaiting: 0, running: 0, heavy: [job('build:1', 1), job('build:2', 2, true)], now: 3 });
+  const plan = balance({ threads: 8, caps: { workers: null, turnThreads: null, ciThreads: null }, ship: false, ciWaiting: 0, running: 0, heavy: [job('build:1', 1), job('build:2', 2, true)], now: 3 });
   assert.deepEqual(plan.start, ['build:2']);
 });
 

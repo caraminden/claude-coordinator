@@ -248,6 +248,10 @@ The check on every tool call that stops known accidents.
 **Critic**:
 A Grunt that judges finished work blind against a scheme's rubric.
 
+**Runner pool**:
+Citadel's one line of every scheme's CI jobs: it starts a one-job runner for each on a machine lending that scheme CI with room under its owner's limit, and a job with no room waits.
+Code: `src/runner-pool.ts`, `pool-` runners
+
 ## Retired and restricted words
 
 Never in text people read. The Citadel-wide wording check sends some of them back.
@@ -262,3 +266,4 @@ Never in text people read. The Citadel-wide wording check sends some of them bac
 **Coordinator** _(retired)_: say Taskmaster.
 **Ticket**, **Thread** _(retired)_: say minion.
 **Project** _(retired)_: say scheme.
+**Standing runner**, **runners awake**, **asleep runner** _(retired)_: say runner, a one-job runner the runner pool starts (2026-11-29, #2426).

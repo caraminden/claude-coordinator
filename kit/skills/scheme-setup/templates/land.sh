@@ -1980,7 +1980,7 @@ ci_ask() {
     fi
     [ -z "$down" ] || { ci_none "$down. Park, and run this again once a person says the runners are back"; return 0; }
     ci_down "no runner started CI on ${tip:0:12} within $(((CI_START + 59) / 60)) min"
-    ci_none "no runner has started CI on ${tip:0:12} within $(((CI_START + 59) / 60)) min (the machine they run on is probably off or asleep), so nothing landed. Park, and run this again once a person says the runners are back"
+    ci_none "no runner has started CI on ${tip:0:12} within $(((CI_START + 59) / 60)) min (the machine they run on is probably off or busy), so nothing landed. Park, and run this again once a person says the runners are back"
     return 0
   fi
   # Taken but starved (#2350): the run would sit out CI_LIMIT, and the next landings with it. ci_down's note says why.

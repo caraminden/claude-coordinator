@@ -1,20 +1,19 @@
 #!/usr/bin/env node
 // Citadel's CI runner agent (#328; Josh, 2026-11-05: "Citadel installs it itself"). It runs elevated, as SYSTEM, on
-// the PC that hosts every scheme's self-hosted GitHub Actions runners (first Cara's desktop; any PC with the agent), and does exactly three
-// things when Citadel asks: add a scheme's runners, list the runner services, remove a scheme's runners. Each is a
-// PowerShell script installed next to this file (add-runner.ps1, list-runners.ps1, remove-runner.ps1); it runs only
-// those, with arguments it checks itself, one job at a time. The only code it downloads is its own next version
-// (#2310, "It updates itself" below): this file and those scripts, from the Citadel address it was installed with,
-// each checked against the SHA-256 Citadel sent before any is swapped in. It also reports the PC's load
-// every 30 seconds (#534, the samples below): read-only, through sample-load.ps1 on Windows and /proc on Linux. The scripts fetch their own
-// GitHub tokens from Citadel and never keep them; this file never sees one. It serves no MCP server, no workspace,
-// no shell, and never restarts the PC. On Windows it also keeps keep-runners.ps1 running (#552, below), which holds every
-// runner on the PC at below-normal priority (no CPU cap since #2262).
+// each PC that lends itself to Citadel's runner pool (first Cara's desktop; any PC with the agent), and does two things
+// when Citadel asks: list the runners on the PC (list-runners.ps1) and start a one-job runner in a slot folder
+// (runner-slot.ps1, runner pool P2, #2269), which it then watches until its job ends (SlotWatch, below). It runs only
+// those scripts, installed next to this file, with arguments it checks itself, one job at a time. The only code it
+// downloads is its own next version (#2310, "It updates itself" below): this file and those scripts, from the Citadel
+// address it was installed with, each checked against the SHA-256 Citadel sent before any is swapped in. It also
+// reports the PC's load every 30 seconds (#534, the samples below): read-only, through sample-load.ps1 on Windows and
+// /proc on Linux. The scripts fetch their own GitHub tokens from Citadel and never keep them; this file never sees one.
+// It serves no MCP server, no workspace, no shell, and never restarts the PC.
 //
 //   node runner-agent.mjs <machines url> --token-file <file> [--log <file>]
 //
-// The same file runs as root inside a WSL distro on that PC (#510), where it adds Linux runners with bash scripts of the same
-// names (add-runner.sh, ...), installed by tools/ci-runner/install-runner-agent.sh.
+// The same file runs as root inside a WSL distro on that PC, or on a plain Linux PC (#510), where it runs bash scripts
+// of the same names (list-runners.sh, runner-slot.sh), installed by tools/ci-runner/install-runner-agent.sh.
 //
 // It dials out to Citadel like the machine agent (public/machine-agent.mjs) and holds an event stream open, so the
 // PC needs no open port. It is a helper of the PC's machine agent (One kind of machine H2): pressing Set up on CI runners makes that
@@ -24,19 +23,16 @@ import { createHash } from 'node:crypto';
 import { appendFileSync, closeSync, copyFileSync, existsSync, fstatSync, openSync, readFileSync, readSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, statfsSync, writeFileSync } from 'node:fs';
 import { cpus, freemem, hostname, totalmem } from 'node:os';
 import { dirname, join } from 'node:path';
-import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 
-export const MAX_RUNNERS = 4;
 const JOB_LIMIT_MS = 15 * 60_000;
-const TAIL_LINES = 200;
-const SCRIPTS = { add: 'add-runner.ps1', list: 'list-runners.ps1', remove: 'remove-runner.ps1' };
-// The Linux agent (#510) runs as root inside a WSL distro on the same PC, with bash scripts of the same names.
-const LINUX_SCRIPTS = { add: 'add-runner.sh', list: 'list-runners.sh', remove: 'remove-runner.sh' };
+const TAIL_LINES = 450; // a logs job (#2443) prints up to 4 logs of 100 lines
+// The Linux agent (#510) runs as root in a WSL distro or on a Linux PC, with bash scripts of the same names.
+const LIST_SCRIPT = { windows: 'list-runners.ps1', linux: 'list-runners.sh' };
 // One-job runners in slot folders (runner pool P2, #2269): Citadel sends start; stop, state and update are SlotWatch's own.
 const SLOT_SCRIPT = { windows: 'runner-slot.ps1', linux: 'runner-slot.sh' };
 // delete is the agent's own disk budget's (DiskBudget, friends' PCs F3), never Citadel's: checkJob takes no such op.
-const SLOT_OPS = new Set(['start', 'stop', 'state', 'update', 'delete']);
+const SLOT_OPS = new Set(['start', 'stop', 'state', 'update', 'delete', 'logs']);
 export const MAX_SLOTS = 16;
 /** A one-job runner's name, as src/runner-slots.ts's poolName makes it. */
 const POOL_NAME = /^pool-m\d{1,9}-[wl](?:[1-9]|1[0-6])-[0-9a-z]{1,20}$/;
@@ -54,11 +50,7 @@ export function checkJob(job) {
     return v;
   };
   if (job.op === 'list' && keys === 'id,op') return { id: job.id, op: 'list' };
-  if (job.op === 'remove' && keys === 'id,op,scheme') return { id: job.id, op: 'remove', scheme: scheme(job.scheme) };
-  if (job.op === 'add' && keys === 'count,id,op,scheme') {
-    if (!Number.isInteger(job.count) || job.count < 1 || job.count > MAX_RUNNERS) throw new Error(`count must be 1 to ${MAX_RUNNERS}`);
-    return { id: job.id, op: 'add', scheme: scheme(job.scheme), count: job.count };
-  }
+  if (job.op === 'logs' && (keys === 'id,op' || (keys === 'id,op,repo,slot' && typeof job.repo === 'string' && REPO_NAME.test(job.repo) && Number.isInteger(job.slot) && job.slot >= 1 && job.slot <= MAX_SLOTS))) return { id: job.id, op: 'logs', ...(job.repo ? { repo: job.repo, slot: job.slot } : {}) }; // read-only (#2443)
   // session (P6, #2305): a `<scheme>-desktop` job's runner, in the signed-in person's session; only ever true. upload_mbps (F4): its owner's cap, sent only when set.
   if (job.op === 'start' && /^id,name,once,op,scheme,(session,)?slot(,upload_mbps)?$/.test(keys) && (job.session === undefined || job.session === true)) {
     if (!Number.isInteger(job.slot) || job.slot < 1 || job.slot > MAX_SLOTS) throw new Error(`slot must be 1 to ${MAX_SLOTS}`);
@@ -67,25 +59,18 @@ export function checkJob(job) {
     if ('upload_mbps' in job && (!Number.isInteger(job.upload_mbps) || job.upload_mbps < 1 || job.upload_mbps > 10_000)) throw new Error('upload_mbps must be a whole number of Mbit/s from 1 to 10000');
     return { id: job.id, op: 'start', scheme: scheme(job.scheme), slot: job.slot, once: job.once, name: job.name, ...(job.session ? { session: true } : {}), ...('upload_mbps' in job ? { upload_mbps: job.upload_mbps } : {}) };
   }
-  throw new Error(`refused: this agent only adds, lists and removes runners and starts one-job runners (got op ${JSON.stringify(job?.op)} with ${keys || 'nothing'})`);
+  throw new Error(`refused: this agent only lists runners and starts one-job runners, and reads their logs (got op ${JSON.stringify(job?.op)} with ${keys || 'nothing'})`);
 }
 
-/** Which runners this agent adds: Linux ones where it runs on Linux (in WSL), Windows services everywhere else. */
+/** Which runners this agent starts: Linux ones where it runs on Linux (in WSL), Windows services everywhere else. */
 export const defaultOs = () => (process.platform === 'linux' ? 'linux' : 'windows');
 
 /** What runs for a checked job: the script from this agent's own folder, in Windows PowerShell, or in bash on Linux (#510); never a shell line. */
 export function jobCommand(job, dir, appUrl, systemRoot = process.env.SystemRoot ?? 'C:\\Windows', os = defaultOs()) {
   if (SLOT_OPS.has(job.op)) return slotCommand(job, dir, appUrl, systemRoot, os);
-  if (os === 'linux') {
-    const args = [join(dir, LINUX_SCRIPTS[job.op])];
-    if (job.op !== 'list') args.push(String(job.scheme), appUrl);
-    if (job.op === 'add') args.push(String(job.count));
-    return { command: '/bin/bash', args };
-  }
-  const args = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', join(dir, SCRIPTS[job.op])];
-  if (job.op !== 'list') args.push('-Scheme', String(job.scheme), '-CitadelUrl', appUrl);
-  if (job.op === 'add') args.push('-Count', String(job.count));
-  return { command: join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'), args };
+  if (job.op !== 'list') throw new Error(`no command for op ${JSON.stringify(job.op)}`);
+  if (os === 'linux') return { command: '/bin/bash', args: [join(dir, LIST_SCRIPT.linux)] };
+  return { command: join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'), args: ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', join(dir, LIST_SCRIPT.windows)] };
 }
 
 /**
@@ -99,13 +84,13 @@ function slotCommand(job, dir, appUrl, systemRoot, os) {
     if (job.session) throw new Error("a desktop job's runner needs a Windows session");
     const args = [join(dir, SLOT_SCRIPT.linux), job.op];
     if (job.op === 'start') args.push(String(job.scheme), String(job.slot), job.once, appUrl, ...(job.upload_mbps ? [String(job.upload_mbps)] : []));
-    if (job.op === 'stop' || job.op === 'delete') args.push(job.repo, String(job.slot));
+    if (job.op === 'stop' || job.op === 'delete' || (job.op === 'logs' && job.repo)) args.push(job.repo, String(job.slot));
     return { command: '/bin/bash', args };
   }
   const args = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', join(dir, SLOT_SCRIPT.windows), '-Op', job.op[0].toUpperCase() + job.op.slice(1)];
   if (job.op === 'start') args.push('-Scheme', String(job.scheme), '-Slot', String(job.slot), '-Once', job.once, '-CitadelUrl', appUrl);
   if (job.op === 'start') args.push(...(job.session ? ['-Session'] : []), ...(job.upload_mbps ? ['-UploadMbps', String(job.upload_mbps)] : []));
-  if (job.op === 'stop' || job.op === 'delete') args.push('-Repo', job.repo, '-Slot', String(job.slot));
+  if (job.op === 'stop' || job.op === 'delete' || (job.op === 'logs' && job.repo)) args.push('-Repo', job.repo, '-Slot', String(job.slot));
   if (job.op === 'delete' && job.desktop) args.push('-Desktop');
   return { command: join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'), args };
 }
@@ -183,7 +168,7 @@ export class JobRunner {
     }
     if (this.busy) return { id: job.id, ok: false, output: `runner agent: busy with ${this.busy}; try again when it ends` };
     if (job.op === 'start' && this.draining) return { id: job.id, ok: false, output: `runner agent: ${this.draining}; try again when it ends` };
-    const what = `${job.op}${job.scheme ? ` for scheme ${job.scheme}` : ''}${job.count ? `, ${job.count} runner(s)` : ''}${job.slot ? `, slot ${job.slot}` : ''}`;
+    const what = `${job.op}${job.scheme ? ` for scheme ${job.scheme}` : ''}${job.slot ? `, slot ${job.slot}` : ''}`;
     this.busy = what;
     this.log(`Job ${what}`);
     try {
@@ -604,8 +589,7 @@ export class DiskBudget {
 // file as it was and says why on the Machines row. The swap waits for the agent's own jobs and the one-job runners it
 // watches to end (after UPDATE_DRAIN_MS no new one starts until it has run), keeps the old files as <name>.old, and
 // ends this process with UPDATED: the supervisor (supervise, below) starts it again on the new files. A new version that
-// stops before it connects is rolled back by the supervisor and not taken again. Standing runner services use none of
-// these files, so their jobs run on. It changes nothing about what may run: the job allowlist above is the code's own.
+// stops before it connects is rolled back by the supervisor and not taken again. It changes nothing about what may run: the job allowlist above is the code's own.
 export const UPDATED = 75;
 export const UPDATE_TICK_MS = 15_000;
 export const UPDATE_DRAIN_MS = 15 * 60_000;
@@ -692,6 +676,8 @@ export class SelfUpdate {
   /** Connected (again): the new version is up, so the old files go, and Citadel, which forgot, hears the state again. */
   connected() {
     this.said = '';
+    // On a version that connects: one rolled back for not connecting keeps what the older one used.
+    dropRetired(this.dir, this.log);
     const u = readJsonFile(join(this.dir, UPDATE_FILE));
     if (!u) return;
     for (const n of u.replaced ?? []) rmSync(join(this.dir, `${n}.old`), { force: true });
@@ -824,7 +810,7 @@ export function rollBack(dir, code, mark = true) {
 export async function supervise(args, { dir, log, start = (a) => spawn(process.execPath, a, { stdio: ['ignore', 'inherit', 'inherit', 'ipc'], windowsHide: true }) }) {
   let stopping = false;
   let child = null;
-  // Passed on, and this waits for the child's own wind-down (it wakes the runners it put to sleep, at most 30 s).
+  // Passed on, and this waits a little for the child to end.
   for (const sig of ['SIGTERM', 'SIGINT'])
     process.on(sig, () => {
       stopping = true;
@@ -1054,8 +1040,6 @@ export class Sampler {
   /** One sample, or null on the first look of the CPU clock (there is nothing to compare with yet). */
   async take() {
     const { procs, ...rest } = await this.platform();
-    // Which runners are up and which run a job, for RunnerWake on Windows (where only a sample can say).
-    this.lastProcs = procs;
     this.count++;
     const at = this.now();
     const times = this.times();
@@ -1089,452 +1073,64 @@ export class Sampler {
   }
 }
 
-// ---- Cap and yield (#552; Josh, 2026-11-11: "ok, CI is using my whole desktop, can we limit it a bit?") ----
-// On Windows, keep-runners.ps1 holds every runner on the PC (Citadel's or not) and all it starts at below-normal
-// priority, in one job object it keeps open, with no CPU cap (#2262: under the 75% cap Peek's runners starved on an
-// idle PC; Cara, 2026-11-27, "Drop the cap, keep low priority"); and it starts runner services a reboot left stopped.
-// It runs as long as the agent does. CI_CPU_PERCENT is the Linux runners' cap.
-export const CI_CPU_PERCENT = 75;
-const KEEPER_AGAIN_MS = 60_000;
-/** The Linux runners' slice (systemd), which install-runner-agent.sh makes on plain Linux; in WSL, .wslconfig caps the VM. */
+// ---- Standing runners retired (runner pool P7, #2426; specs/one-runner-pool.md section 8) ----
+// Runners are one-job slots now: the standing runner services, their add and remove scripts, keep-runners.ps1 with
+// its low priority and ship squeeze, runners asleep, caps.json and the Linux slice's CPU quota are gone (the owner's
+// limit on the Machines page decides starts). A PC installed before keeps their files and its slice's quota until
+// the agent's first connect on this version clears them.
+/** The files of the retired rules an older install or agent left in the agent's folder. */
+export const RETIRED_FILES = ['caps.json', 'asleep.json', 'slept.json', 'ships.json', 'keep-runners.ps1', 'add-runner.ps1', 'add-runner.sh', 'remove-runner.ps1', 'remove-runner.sh', 'start-runner.ps1'];
+/** The one-job runners' slice on Linux (runner-slot.sh puts each slot's unit in it); install-runner-agent.sh used to cap it. */
 export const SLICE = 'citadel-runners.slice';
 
 /**
- * The PC's owner's caps (#1933), from caps.json beside this file, which only they (as admin or root) can write:
- * { "cpu_percent": 75, "squeeze_percent": 30 }, each optional. Read once, at the agent's start. A wrong value is logged
- * and keeps its default. The squeezes never exceed the cap they sit in.
+ * Deletes the retired files from `dir`, each on its own: one that won't go is logged and the rest still go.
  * @param {string} dir
  * @param {(line: string) => void} [log]
+ * @returns {string[]} the ones it deleted
  */
-export function ownerCaps(dir, log = () => {}) {
-  const caps = { cpu_percent: CI_CPU_PERCENT, squeeze_percent: SQUEEZE_PERCENT };
-  let set = {};
-  try {
-    const text = readFileSync(join(dir, 'caps.json'), 'utf8').replace(/^\ufeff/, '');
-    set = JSON.parse(text);
-    if (!set || typeof set !== 'object' || Array.isArray(set)) throw new Error('it must be { "cpu_percent": …, "squeeze_percent": … }');
-  } catch (err) {
-    if (err.code !== 'ENOENT') log(`caps.json is ignored: ${err.message}`);
-    set = {};
-  }
-  for (const [k, v] of Object.entries(set)) {
-    if (!(k in caps)) log(`caps.json: ${k} is not a cap (cpu_percent, squeeze_percent)`);
-    else if (!Number.isInteger(v) || v < 1 || v > 100) log(`caps.json: ${k} must be a whole number from 1 to 100, so ${caps[k]} stays`);
-    else caps[k] = v;
-  }
-  const squeeze = Math.min(caps.squeeze_percent, caps.cpu_percent);
-  return { cpu: caps.cpu_percent, squeeze, citadel: Math.min(WINDOWS_CITADEL_SQUEEZE_PERCENT, squeeze) };
-}
-
-/** Plain Linux: caps every runner together at the owner's share of the cores, on the slice the installer made. Elsewhere does nothing. */
-export async function sliceCap(caps, { run = runCommand, units = '/etc/systemd/system', cores = cpus().length, log = () => {} } = {}) {
-  if (!existsSync(join(units, SLICE))) return;
-  const { code, output } = await run({ command: 'systemctl', args: ['set-property', '--runtime', SLICE, `CPUQuota=${Math.max(1, Math.round(cores * caps.cpu))}%`] }, process.env, 30_000);
-  if (code === 0) log(`CI is capped at ${caps.cpu}% of this PC (caps.json changes it).`);
-  else log(`Couldn't cap CI at ${caps.cpu}%: ${output.split('\n').at(-1)}`);
-}
-
-/** keep-runners.ps1 from the agent's folder, in Windows PowerShell, with no cap and this agent's pid (it ends with the agent). */
-export function keeperCommand(dir, pid = process.pid, systemRoot = process.env.SystemRoot ?? 'C:\\Windows', caps = ownerCaps(dir)) {
-  return {
-    command: join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
-    args: ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', join(dir, 'keep-runners.ps1'), '-CpuPercent', '0', '-AgentPid', String(pid), '-SqueezePercent', String(caps.squeeze), '-CitadelSqueezePercent', String(caps.citadel)],
-  };
-}
-
-/** Starts keep-runners.ps1, logs what it says, and starts it again a minute after it ever ends. */
-export function keepRunners(dir, log, again = KEEPER_AGAIN_MS, caps = ownerCaps(dir, log)) {
-  if (!existsSync(join(dir, 'keep-runners.ps1'))) {
-    log("keep-runners.ps1 is not in the agent's folder, so CI is not held at low priority (#552): install the agent again.");
-    return;
-  }
-  const { command, args } = keeperCommand(dir, process.pid, undefined, caps);
-  const child = spawn(command, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
-  for (const stream of [child.stdout, child.stderr]) {
-    createInterface({ input: stream }).on('line', (line) => line.trim() && log(`keep-runners: ${line.trim()}`));
-  }
-  child.on('error', (err) => log(`Couldn't start keep-runners.ps1: ${err.message}`));
-  child.on('close', (code) => {
-    log(`keep-runners.ps1 ended (exit ${code}); starting it again in ${Math.round(again / 1000)}s.`);
-    setTimeout(() => keepRunners(dir, log, again, caps), again).unref();
-  });
-}
-
-// ---- Ships go first (#1268; Cara, 2026-11-20, "Plan approved: build it this way") ----
-// Citadel sends the runners on a ship run (any scheme's land/ branch) every 15 seconds. While a list names any, every
-// other runner on the PC is held to SQUEEZE_PERCENT of it together, shared among those running a job; a list that
-// stops coming lifts it after SHIP_HOLD_MS, so a Citadel that went away never leaves runners squeezed.
-// Off since #2262 (Cara, 2026-11-27, "wait and load balance, not run the job starved"): the agent sends every
-// squeeze an empty list, which lifts one an older agent left; the parts stay for that lift.
-export const SQUEEZE_PERCENT = 30;
-// Windows only (Josh, 2026-11-24, "Squeeze Peek's builds harder"): while a Citadel ship runs, the others share this much.
-export const WINDOWS_CITADEL_SQUEEZE_PERCENT = 10;
-export const SHIP_HOLD_MS = 2 * 60_000;
-
-/** Citadel's list, kept to well-formed entries, names and repos lowercase. */
-export function cleanShips(raw) {
-  const text = (v) => (typeof v === 'string' && v.length <= 200 ? v.toLowerCase() : '');
-  return (Array.isArray(raw) ? raw : [])
-    .map((s) => ({ repo: text(s?.repo), runner: text(s?.runner), ...(s?.first === true ? { first: true } : {}) }))
-    .filter((s) => s.repo && s.runner)
-    .slice(0, 200);
-}
-
-/** Windows: the list for keep-runners.ps1, which reads ships.json beside it every 2 seconds, with its expiry. */
-export function writeShips(dir, ships, now = Date.now()) {
-  const file = join(dir, 'ships.json');
-  writeFileSync(`${file}.new`, JSON.stringify({ until: now + SHIP_HOLD_MS, ships }));
-  renameSync(`${file}.new`, file);
-}
-
-/**
- * Linux (WSL): each Citadel runner unit's CPUQuota, set at runtime (gone at the next boot): about SQUEEZE_PERCENT of
- * the cores shared among the units off the ship running a job, while a ship runs; none otherwise.
- */
-export class LinuxSqueeze {
-  constructor({ run = runCommand, units = '/etc/systemd/system', cores = cpus().length, procs = linuxProcs, identity = runnerIdentity, now = Date.now, log = () => {}, percent = SQUEEZE_PERCENT } = {}) {
-    Object.assign(this, { run, units, cores, procs, identity, now, log, percent, ships: [], until: 0, set: new Map(), said: '', queue: Promise.resolve() });
-  }
-
-  /** Each Citadel runner unit with its runner's repo and name, from the unit add-runner.sh wrote and its .runner. */
-  runners() {
-    let names = [];
+export function dropRetired(dir, log = () => {}) {
+  const gone = [];
+  for (const n of RETIRED_FILES) {
+    const file = join(dir, n);
     try {
-      names = readdirSync(this.units).filter((f) => /^citadel-runner-.+\.service$/.test(f));
-    } catch {}
-    return names.flatMap((unit) => {
-      try {
-        const dir = /^ExecStart=\/bin\/bash (.+)\/bin\/runsvc\.sh$/m.exec(readFileSync(join(this.units, unit), 'utf8'))?.[1];
-        return dir ? [{ unit, dir, ...this.identity(dir) }] : [];
-      } catch {
-        return [];
-      }
-    });
-  }
-
-  update(ships) {
-    this.ships = ships;
-    this.until = this.now() + SHIP_HOLD_MS;
-    return this.next();
-  }
-
-  /** Lifts the squeeze once Citadel hasn't renewed it in time. */
-  tick() {
-    if (!this.until || this.now() < this.until) return Promise.resolve();
-    this.ships = [];
-    this.until = 0;
-    return this.next();
-  }
-
-  /** One apply at a time: a list that comes while systemctl runs waits its turn. */
-  next() {
-    this.queue = this.queue.then(() => this.apply());
-    return this.queue;
-  }
-
-  async apply() {
-    const onShip = (r) => this.ships.some((s) => s.repo === r.repo.toLowerCase() && s.runner === r.name.toLowerCase());
-    const runners = this.runners();
-    const others = this.ships.length ? runners.filter((r) => !onShip(r)) : [];
-    const working = new Set(
-      this.procs()
-        .map((p) => /^(.*)\/bin\/Runner\.Worker$/.exec(p.path)?.[1])
-        .filter(Boolean),
-    );
-    const busy = Math.max(1, others.filter((r) => working.has(r.dir)).length);
-    const quota = Math.max(10, Math.round((this.cores * this.percent) / busy));
-    for (const r of runners) {
-      const want = others.includes(r) ? `${quota}%` : '';
-      // A unit not set yet is set even to no quota: an agent before this one (restarted mid-ship) may have left one.
-      if (this.set.has(r.unit) && this.set.get(r.unit) === want) continue;
-      const { code, output } = await this.run({ command: 'systemctl', args: ['set-property', '--runtime', r.unit, `CPUQuota=${want}`] }, process.env, 30_000);
-      if (code === 0) this.set.set(r.unit, want);
-      else this.log(`Couldn't set ${r.unit}'s CPUQuota to "${want}": ${output.split('\n').at(-1)}`);
+      if (!existsSync(file)) continue;
+      rmSync(file);
+      gone.push(n);
+    } catch (err) {
+      log(`Couldn't delete the retired ${n}: ${err.message}`);
     }
-    const now = this.ships.length ? `A ship runs on ${this.ships.map((s) => `${s.repo} ${s.runner}`).join(', ')}: ${others.length} other Linux runner(s) held to CPUQuota=${quota}% each.` : 'No ship runs: every Linux runner has its normal share again.';
-    if (now !== this.said && (this.ships.length || this.said)) this.log(now);
-    this.said = now;
   }
-}
-
-// ---- Runners awake (Build 7 M6b; Josh, 2026-11-25: "if there is CI to run, we use less workers, or more workers") ----
-// Citadel's balancer splits the PC's threads among its ship, CI, heavy jobs and minion turns, and sends the agent how
-// many CI runners to keep awake, every 10 seconds: { plan: { runners, queued } }. The rest sleep (their service stopped),
-// so GitHub hands a job to a PC with room. A ship's runners and a runner running a job are never stopped; a plan that
-// stops coming wakes every runner it put to sleep after PLAN_HOLD_MS, so a Citadel that went away never leaves CI asleep.
-// The plan holds the ship's threads first; no runner is squeezed (#2262).
-export const PLAN_HOLD_MS = 2 * 60_000;
-
-/** Citadel's plan, checked: the runners to keep awake (a whole number) and CI jobs waiting by repo; null if it isn't one. */
-export function cleanPlan(raw) {
-  const n = raw?.runners;
-  if (!Number.isInteger(n) || n < 0 || n > 1000) return null;
-  const queued = {};
-  if (raw.queued && typeof raw.queued === 'object' && !Array.isArray(raw.queued)) for (const [repo, count] of Object.entries(raw.queued).slice(0, 200)) if (repo.length <= 200 && Number.isInteger(count) && count > 0) queued[repo.toLowerCase()] = Math.min(count, 1000);
-  // want: repo -> a list of runner names for each queued job (those whose labels cover the job's). Optional: a Citadel from before sends none.
-  const want = {};
-  if (raw.want && typeof raw.want === 'object' && !Array.isArray(raw.want))
-    for (const [repo, jobs] of Object.entries(raw.want).slice(0, 200)) {
-      if (repo.length > 200 || !Array.isArray(jobs)) continue;
-      const lists = jobs
-        .slice(0, 100)
-        .flatMap((names) =>
-          Array.isArray(names)
-            ? [
-                names
-                  .filter((x) => typeof x === 'string' && x.length <= 200)
-                  .slice(0, 50)
-                  .map((x) => x.toLowerCase()),
-              ]
-            : [],
-        )
-        .filter((names) => names.length);
-      if (lists.length) want[repo.toLowerCase()] = lists;
-    }
-  return Object.keys(want).length ? { runners: n, queued, want } : { runners: n, queued };
+  if (gone.length) log(`Deleted the retired standing-runner files: ${gone.join(', ')}.`);
+  return gone;
 }
 
 /**
- * Which runners stay awake: { key, repo, name, busy, ship, awake } each, `awake` meaning up now. A ship's runners stay up
- * outside the count (the plan holds their threads apart); a busy one counts and is never stopped. The rest of the count
- * goes to idle runners, a repo's queued jobs first (one runner each), then one repo at a time in turn, each repo's
- * runners already up before ones asleep, so a steady plan moves nothing.
+ * Plain Linux: lifts the CPU quota an older install put on the slice (its unit file) and an older agent set at runtime
+ * (caps.json's share), so slots run uncapped from now on, this boot and the next. Nothing to do once the file has none.
+ * @param {{ run?: (cmd: { command: string, args: string[] }, env: NodeJS.ProcessEnv, limitMs?: number) => Promise<{ code: number, output: string }>, units?: string, log?: (line: string) => void }} [opts]
+ * @returns {Promise<boolean>} whether it lifted one
  */
-export function pickAwake(runners, plan) {
-  const keep = new Set(runners.filter((r) => r.ship || r.busy).map((r) => r.key));
-  let left = Math.max(0, plan.runners - runners.filter((r) => r.busy && !r.ship).length);
-  const idle = new Map();
-  const sorted = runners.filter((r) => !keep.has(r.key)).sort((a, b) => Number(b.awake) - Number(a.awake) || a.repo.localeCompare(b.repo) || a.name.localeCompare(b.name));
-  for (const r of sorted) (idle.get(r.repo) ?? idle.set(r.repo, []).get(r.repo)).push(r);
-  const take = (repo) => {
-    const r = idle.get(repo)?.shift();
-    if (!r) return false;
-    keep.add(r.key);
-    left--;
-    return true;
-  };
-  const wanted = new Map(Object.entries(plan.queued).filter(([repo]) => idle.has(repo)));
-  // Queued jobs that ask for labels: a runner whose labels cover each one's, so a job isn't left waiting while a runner
-  // without them stays up. A job one kept runner (a busy or ship's, or one picked) covers needs no more; of the idle ones
-  // that cover it, one already awake goes first. It counts as the repo's queued job it answers.
-  const claimed = new Set();
-  for (const [repo, jobs] of Object.entries(plan.want ?? {})) {
-    for (const names of jobs) {
-      if (left <= 0) break;
-      const mine = runners.filter((r) => r.repo === repo && names.includes(r.name.toLowerCase()));
-      if (!mine.length) continue;
-      // A kept runner that covers the job takes it, once: a second job with the same labels needs a runner of its own.
-      const took = mine.find((r) => keep.has(r.key) && !claimed.has(r.key));
-      if (took) {
-        claimed.add(took.key);
-        continue;
-      }
-      const pick = (idle.get(repo) ?? []).find((r) => names.includes(r.name.toLowerCase()));
-      if (!pick) continue;
-      idle.set(
-        repo,
-        idle.get(repo).filter((r) => r !== pick),
-      );
-      keep.add(pick.key);
-      claimed.add(pick.key);
-      left--;
-      if (wanted.get(repo) > 0) wanted.set(repo, wanted.get(repo) - 1);
-    }
-  }
-  // Queued jobs: one runner for each, the repos taking turns from the one with most waiting.
-  for (let more = true; left > 0 && more; ) {
-    more = false;
-    for (const [repo] of [...wanted].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))) {
-      if (left <= 0) break;
-      if (wanted.get(repo) > 0 && take(repo)) {
-        wanted.set(repo, wanted.get(repo) - 1);
-        more = true;
-      }
-    }
-  }
-  // Then every repo in turn, so one with no job waiting has a runner up for the next.
-  for (let more = true; left > 0 && more; ) {
-    more = false;
-    for (const repo of [...idle.keys()].sort()) if (left > 0 && take(repo)) more = true;
-  }
-  return keep;
-}
-
-/** The runners the agent (or on Windows keep-runners.ps1) put to sleep, in a file beside it. */
-const SLEPT_FILE = 'slept.json';
-
-/**
- * Applies the plan. Linux stops and starts the runner units itself; Windows writes asleep.json beside keep-runners.ps1,
- * which stops and starts the services (it runs as long as the agent does, and checks each is idle right before).
- * Either way the runners it put to sleep are kept in slept.json, so a restarted agent wakes them, and a runner someone
- * else stopped is never started.
- */
-export class RunnerWake {
-  constructor({ os = defaultOs(), dir = '.', run = runCommand, units = '/etc/systemd/system', procs = linuxProcs, windowsProcs = () => /** @type {{ path?: string }[]} */ ([]), took = tookJob, identity = runnerIdentity, roots = windowsRoots, now = Date.now, log = () => {} } = {}) {
-    // wakeable: the repo of each runner it may keep up (awake, or put to sleep by it), one a runner, for its load samples.
-    Object.assign(this, { os, dir, run, units, procs, windowsProcs, took, identity, roots, now, log, plan: null, until: 0, ships: [], said: '', wakeable: null, queue: Promise.resolve() });
-  }
-
-  update(plan, ships = this.ships) {
-    this.plan = plan;
-    this.ships = ships;
-    this.until = this.now() + PLAN_HOLD_MS;
-    return this.next();
-  }
-
-  /** The ship list moved: its runners stay up. */
-  shipsAre(ships) {
-    this.ships = ships;
-    return this.plan ? this.next() : Promise.resolve();
-  }
-
-  /** Wakes every runner it put to sleep once Citadel hasn't renewed the plan in time. */
-  tick() {
-    if (!this.plan || this.now() < this.until) return Promise.resolve();
-    this.plan = null;
-    this.log('No plan from Citadel for 2 minutes: every runner it put to sleep wakes.');
-    return this.next();
-  }
-
-  next() {
-    this.queue = this.queue.then(() => (this.os === 'linux' ? this.applyLinux() : this.applyWindows()));
-    return this.queue;
-  }
-
-  slept() {
-    try {
-      const list = JSON.parse(readFileSync(join(this.dir, SLEPT_FILE), 'utf8'));
-      return new Set(Array.isArray(list) ? list.filter((x) => typeof x === 'string') : []);
-    } catch {
-      return new Set();
-    }
-  }
-
-  saveSlept(set) {
-    const file = join(this.dir, SLEPT_FILE);
-    writeFileSync(`${file}.new`, JSON.stringify([...set].sort()));
-    renameSync(`${file}.new`, file);
-  }
-
-  onShip(r) {
-    return this.ships.some((s) => s.repo === r.repo.toLowerCase() && s.runner === r.name.toLowerCase());
-  }
-
-  say(text) {
-    if (text !== this.said) this.log(text);
-    this.said = text;
-  }
-
-  async applyLinux() {
-    const units = new LinuxSqueeze({ units: this.units, identity: this.identity }).runners();
-    if (!units.length) return;
-    const slept = this.slept();
-    const { code, output } = await this.run({ command: 'systemctl', args: ['is-active', ...units.map((u) => u.unit)] }, process.env, 30_000);
-    const states = output.trim().split('\n');
-    // is-active exits 3 when any unit is down; its lines still say which.
-    if (code !== 0 && states.length !== units.length) return this.log(`Couldn't read the runner units' state: ${states.at(-1)}`);
-    const working = () =>
-      new Set(
-        this.procs()
-          .map((p) => /^(.*)\/bin(?:\.[\d.]+)?\/Runner\.Worker$/.exec(p.path)?.[1])
-          .filter(Boolean),
-      );
-    const busy = working();
-    const list = units.map((u, i) => ({ ...u, key: u.unit, awake: states[i] === 'active', busy: busy.has(u.dir) || this.took(u.dir), ship: this.onShip(u) }));
-    // One someone else stopped is theirs: left down and out of the count.
-    const ours = list.filter((r) => r.awake || slept.has(r.key));
-    this.wakeable = ours.map((r) => r.repo.toLowerCase());
-    const keep = this.plan ? pickAwake(ours, this.plan) : new Set(ours.map((r) => r.key));
-    for (const r of ours) {
-      const want = keep.has(r.key);
-      if (want === r.awake) continue;
-      // The plan moved since the runner took a job: it finishes, and sleeps at the next look.
-      // Looked at again right before the stop: GitHub may have handed it a job while the ones before it stopped.
-      if (!want && (r.busy || r.ship || working().has(r.dir) || this.took(r.dir))) continue;
-      const { code: c, output: out } = await this.run({ command: 'systemctl', args: [want ? 'start' : 'stop', r.unit] }, process.env, 60_000);
-      if (c !== 0) {
-        this.log(`Couldn't ${want ? 'wake' : 'put to sleep'} ${r.unit}: ${out.split('\n').at(-1)}`);
-        continue;
-      }
-      if (want) slept.delete(r.key);
-      else slept.add(r.key);
-    }
-    for (const key of [...slept]) if (!list.some((r) => r.key === key)) slept.delete(key);
-    this.saveSlept(slept);
-    this.say(this.plan ? `Citadel's plan: ${this.plan.runners} runner(s) awake besides a ship's; ${ours.filter((r) => keep.has(r.key)).length} of ${ours.length} up.` : 'No plan from Citadel: every runner is up.');
-  }
-
-  /** Windows: the runner folders to keep asleep, for keep-runners.ps1 (which keeps its own slept.json). */
-  async applyWindows() {
-    const slept = this.slept();
-    const procs = this.windowsProcs() ?? [];
-    const up = new Set();
-    const working = new Set();
-    for (const p of procs) {
-      const m = /^(.*)\\bin\\(Runner\.Listener|Runner\.Worker)\.exe$/i.exec(p.path ?? '');
-      if (m) (m[2].toLowerCase() === 'runner.worker' ? working : up).add(m[1].toLowerCase());
-    }
-    const list = this.roots().flatMap((dir) => {
-      const { name, repo } = this.identity(dir);
-      if (!name || !repo) return [];
-      const key = dir.toLowerCase();
-      return [{ key, dir, name, repo, awake: up.has(key), busy: working.has(key) || this.took(dir), ship: false }];
-    });
-    for (const r of list) r.ship = this.onShip(r);
-    const ours = list.filter((r) => r.awake || slept.has(r.key));
-    this.wakeable = ours.map((r) => r.repo.toLowerCase());
-    const keep = this.plan ? pickAwake(ours, this.plan) : new Set(ours.map((r) => r.key));
-    const asleep = this.plan ? ours.filter((r) => !keep.has(r.key)).map((r) => r.dir) : [];
-    const file = join(this.dir, 'asleep.json');
-    writeFileSync(`${file}.new`, JSON.stringify({ until: this.plan ? this.until : 0, dirs: asleep }));
-    renameSync(`${file}.new`, file);
-    this.say(this.plan ? `Citadel's plan: ${this.plan.runners} runner(s) awake besides a ship's; ${asleep.length} of ${ours.length} to sleep.` : 'No plan from Citadel: every runner is up.');
-  }
-}
-
-/**
- * Whether a runner's listener holds a job (#2262): the last JobState its newest _diag/Runner_*.log gave is Busy. It
- * says so as it takes the job, before its Worker starts (a starved Worker took 16 s and more), and Online once done.
- * Only the log's last 256 KB is read: by the time a job has written that much, its Worker shows it.
- * @param {string} dir
- */
-export function tookJob(dir) {
-  const diag = join(dir, '_diag');
-  let newest;
+export async function clearSliceQuota({ run = runCommand, units = '/etc/systemd/system', log = () => {} } = {}) {
+  const file = join(units, SLICE);
+  let text;
   try {
-    newest = readdirSync(diag)
-      .filter((f) => /^Runner_.*\.log$/.test(f))
-      .sort()
-      .at(-1);
+    text = readFileSync(file, 'utf8');
   } catch {
     return false;
   }
-  if (!newest) return false;
-  // A log there but unreadable counts as busy: a runner left awake costs nothing, one stopped mid-job loses the job.
-  try {
-    const fd = openSync(join(diag, newest), 'r');
-    try {
-      const size = fstatSync(fd).size;
-      const tail = Buffer.alloc(Math.min(size, 256 * 1024));
-      readSync(fd, tail, 0, tail.length, size - tail.length);
-      return [...tail.toString('utf8').matchAll(/JobState: (\w+)/g)].at(-1)?.[1] === 'Busy';
-    } finally {
-      closeSync(fd);
-    }
-  } catch {
-    return true;
+  if (!/^CPUQuota=/m.test(text)) return false;
+  // Live first: a failure leaves the file as it was, so the next start tries again.
+  const live = await run({ command: 'systemctl', args: ['set-property', '--runtime', SLICE, 'CPUQuota='] }, process.env, 30_000);
+  if (live.code !== 0) {
+    log(`Couldn't lift the retired CPU cap on ${SLICE}: ${live.output.split('\n').at(-1)}`);
+    return false;
   }
-}
-
-/** Windows: the service runners' folders (add-runner.ps1's C:\actions-runner-<repo>[-n]; a -desktop one has no service). */
-export function windowsRoots(root = `${process.env.SystemDrive ?? 'C:'}\\`) {
-  try {
-    return readdirSync(root)
-      .filter((f) => /^actions-runner-/i.test(f) && !/-desktop$/i.test(f))
-      .map((f) => join(root, f));
-  } catch {
-    return [];
-  }
+  writeFileSync(file, text.replace(/^CPUQuota=.*\n?/gm, '').replace('Description=Citadel CI runners, capped together', 'Description=Citadel CI runners'));
+  const reload = await run({ command: 'systemctl', args: ['daemon-reload'] }, process.env, 60_000);
+  if (reload.code !== 0) log(`Lifted the CPU cap on ${SLICE}, but systemd didn't reload: ${reload.output.split('\n').at(-1)}`);
+  else log(`Lifted the retired CPU cap on ${SLICE}: the owner's limit on the Machines page decides starts now.`);
+  return true;
 }
 
 // Up to this much more on every wait before connecting again (#2430, as machine-agent.mjs), so a fleet doesn't dial at once.
@@ -1674,15 +1270,11 @@ async function main() {
   });
   setInterval(() => updater.check().catch((err) => log(`Update check failed: ${err.message}`)), UPDATE_TICK_MS);
   const sampler = new Sampler({ os, dir: jobs.dir });
-  // Runners awake (M6b): the plan's runners stay up.
-  const wake = new RunnerWake({ os, dir: jobs.dir, log, windowsProcs: () => sampler.lastProcs });
   let sampleError = '';
   const sample = async () => {
     try {
       const body = await sampler.take();
       if (body) {
-        // Every runner it may wake, asleep ones included, so Citadel gives it no more than it can keep up.
-        if (wake.wakeable) body.wakeable = wake.wakeable;
         // What its pool folder held at the last measure (friends' PCs F3): Citadel's disk total on the CI card counts it.
         if (disk.bytes !== null) body.pool_bytes = disk.bytes;
         const res = await fetch(new URL('/api/machines/runner-load', appUrl), { method: 'POST', headers: { ...auth, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -1697,67 +1289,15 @@ async function main() {
     setTimeout(sample, sampleMs).unref();
   };
   sample();
-  const caps = ownerCaps(jobs.dir, log);
-  if (os === 'windows') keepRunners(jobs.dir, log, undefined, caps);
-  else sliceCap(caps, { log }).catch((err) => log(`Couldn't cap CI: ${err.message}`));
-  // No ship squeezes a runner (#2262; Cara, 2026-11-27: "if a machine doesnt have room, we can wait and load balance,
-  // not run the job starved"): a ship goes first through the plan's sleep only. The empty list lifts what an older agent left.
-  if (os === 'linux') new LinuxSqueeze({ log, percent: caps.squeeze }).next().catch((err) => log(`Couldn't clear the ship squeeze: ${err.message}`));
-  else {
-    // An older ships.json expires by itself in SHIP_HOLD_MS, so a failed clear is only logged.
-    try {
-      writeShips(jobs.dir, []);
-    } catch (err) {
-      log(`Couldn't clear the ship squeeze: ${err.message}`);
-    }
-  }
-  let lastShips = [];
-  let shipError = '';
-  const ships = async (raw) => {
-    try {
-      lastShips = cleanShips(raw);
-      await wake.shipsAre(lastShips);
-      shipError = '';
-    } catch (err) {
-      if (err.message !== shipError) log(`Couldn't pass on the ships (said once): ${err.message}`);
-      shipError = err.message;
-    }
-  };
-  let planError = '';
-  const plan = async (raw) => {
-    const p = cleanPlan(raw);
-    if (!p) return log(`Citadel sent a plan this agent can't read: ${JSON.stringify(raw).slice(0, 200)}`);
-    try {
-      await wake.update(p, lastShips);
-      planError = '';
-    } catch (err) {
-      if (err.message !== planError) log(`Couldn't apply Citadel's plan (said once): ${err.message}`);
-      planError = err.message;
-    }
-  };
-  setInterval(() => wake.tick().catch((err) => log(`Couldn't wake the runners: ${err.message}`)), 10_000).unref();
-  // Stopped (systemd's stop, Ctrl+C, or its supervisor gone): the runners it put to sleep wake first, as with no agent at all; at most 30 s.
-  let stopped = false;
-  const stop = (sig) => {
-    // Once: systemd's stop reaches it twice, straight and through its supervisor.
-    if (stopped) return;
-    stopped = true;
-    log(`${sig}: waking the runners Citadel's plan had asleep, then stopping.`);
-    setTimeout(() => process.exit(0), 30_000).unref();
-    wake.plan = null;
-    wake
-      .next()
-      .catch((err) => log(`Couldn't wake the runners: ${err.message}`))
-      .finally(() => process.exit(0));
-  };
-  for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => stop(sig));
   // Its supervisor's pipe closes when that process is gone (the task ended, killed): this one goes too, or two would run.
-  if (supervised) process.once('disconnect', () => stop('its supervisor ended'));
-  // Runners a restarted agent put to sleep before stay so only until Citadel's first plan or PLAN_HOLD_MS.
-  setTimeout(() => wake.next().catch((err) => log(`Couldn't wake the runners: ${err.message}`)), PLAN_HOLD_MS).unref();
-
+  if (supervised)
+    process.once('disconnect', () => {
+      log('Its supervisor ended: stopping.');
+      process.exit(0);
+    });
   let retry = 0;
   let fastUntil = 0;
+  let sliceCleared = false;
   for (;;) {
     try {
       slots.pool(false); // Citadel's flag follows its hello
@@ -1765,10 +1305,8 @@ async function main() {
       url.searchParams.set('host', hostname());
       url.searchParams.set('command', 'citadel runner agent');
       url.searchParams.set('kind', 'runners');
-      // Which runners it adds (#510): Citadel sends Linux asks only to a Linux agent.
+      // Which runners it starts (#510): Citadel sends Linux asks only to a Linux agent.
       url.searchParams.set('os', os);
-      // It applies the balancer's plan (M6b): a Citadel that sees no plans=1 shows its row's Update CI agent line.
-      url.searchParams.set('plans', '1');
       // It updates itself (#2310), which only a supervised one can: a Citadel that sees no update=1 shows the row's update line.
       if (supervised) url.searchParams.set('update', '1');
       const res = await fetch(url, { headers: { ...auth, Accept: 'text/event-stream' } });
@@ -1779,9 +1317,13 @@ async function main() {
       if (!res.ok) throw new Error(`Citadel answered ${res.status}`);
       for await (const msg of events(res.body)) {
         if (msg.hello) {
-          log(`Connected to ${new URL(appUrl).host} as "${msg.hello}": adds, lists and removes ${os === 'linux' ? 'Linux ' : ''}CI runners when Citadel asks.`);
+          log(`Connected to ${new URL(appUrl).host} as "${msg.hello}": lists ${os === 'linux' ? 'Linux ' : ''}CI runners and starts one-job ones when Citadel asks.`);
           retry = 0;
           updater.connected();
+          if (os === 'linux' && !sliceCleared) {
+            sliceCleared = true;
+            clearSliceQuota({ log }).catch((err) => log(`Couldn't lift the retired CPU cap: ${err.message}`));
+          }
         } else if (msg.files) {
           updater.want(msg.files).catch((err) => log(`Update failed: ${err.message}`));
         } else if (msg.replaced) {
@@ -1792,10 +1334,6 @@ async function main() {
           fastUntil = Date.now() + RESTART_FAST_MS;
         } else if (msg.runners) {
           answer(msg.runners);
-        } else if (msg.ships) {
-          ships(msg.ships);
-        } else if (msg.plan) {
-          plan(msg.plan);
         } else if (msg.disk) {
           disk.set(msg.disk);
         } else if (typeof msg.pool === 'boolean') {

@@ -3,8 +3,8 @@
   Lists every GitHub Actions runner service and session runner on this PC: its state, folder, and whether Citadel made it.
 
 .DESCRIPTION
-  Citadel #328. Read-only: it changes nothing. A folder with a .citadel-runner marker was made by add-runner.ps1,
-  and the marker says which repo it serves; any other runner (Delve's, one made by hand) shows as "not Citadel's".
+  Citadel #328. Read-only: it changes nothing. A folder with a .citadel-runner marker is a standing runner Citadel
+  made before its one-job runners (the retired add-runner.ps1, #2426), and the marker says which repo it serves; any other runner (Delve's, one made by hand) shows as "not Citadel's".
 #>
 [CmdletBinding()]
 param()
@@ -18,7 +18,7 @@ function Get-Whose([string]$Dir) {
 }
 
 $services = @(Get-CimInstance -ClassName Win32_Service -Filter "Name LIKE 'actions.runner.%'" | Sort-Object Name)
-# Session runners (add-runner.ps1 -Session, Peek Auras' desktop runner) have a logon task named so, not a service.
+# Session runners (the retired add-runner.ps1 -Session, Peek Auras' old desktop runner) have a logon task named so, not a service.
 $tasks = @(Get-ScheduledTask -TaskName 'GitHub runner *' -ErrorAction SilentlyContinue | Sort-Object TaskName)
 if (-not $services -and -not $tasks) {
   Write-Host 'No runner services or session runners on this PC.'

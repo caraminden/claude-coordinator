@@ -208,7 +208,7 @@ async function stateOf(t: Ticket | undefined, ship: 'shipped' | 'merged' | null,
   // A merged commit isn't finished work: a member still at work, blocked or sealed keeps that state (#2302).
   const live = open && asks.some((a) => a.ticket_id === t.id && a.blocking) ? 'blocked' : open && t.status === 'running' ? 'running' : open && deps.parked(t) ? 'sealed' : null;
   if (merged && !live) return 'merged';
-  if (ship === 'shipped' || (branchGone && ship === 'merged' && !live)) return 'shipped';
+  if (!live && (ship === 'shipped' || (branchGone && ship === 'merged'))) return 'shipped';
   if (t.status === 'closed') return 'closed';
   if (live) return live;
   if (deps.shipping?.(t.id)) return 'shipping';

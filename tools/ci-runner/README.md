@@ -623,7 +623,7 @@ left as they are.
   as its one session runner did. The agent runs
   `runner-slot.ps1 -Op Start` (or `runner-slot.sh start`) as SYSTEM or root. That makes the slot folder
   `C:\citadel-pool\<repo>\slot-<n>` (a session job's: `desktop-<n>`; Linux: `/opt/citadel-pool/<repo>/slot-<n>`) and starts the slot's task or unit
-  as the low-rights account: NETWORK SERVICE on Windows, the scheme's `ci-<repo>-<hash>` user on Linux. The launcher
+  as the low-rights account: NETWORK SERVICE on Windows (a session job's: the signed-in person), the scheme's `ci-<repo>-<hash>` user on Linux. The launcher
   (`launch-slot.ps1` or `.sh`) running as that account swaps the id for the config at `POST /api/machines/runner-jit`.
   It passes the config to the runner only in `ACTIONS_RUNNER_INPUT_JITCONFIG`, never in a file, a log or a command line.
   The task's or unit's stored arguments hold only the spent id.

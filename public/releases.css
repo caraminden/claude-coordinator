@@ -219,10 +219,10 @@ b.waits { color: var(--held); }
 
 /* A target's card (#2377, take A; Cara, 2026-11-29: "redesign this whole page from a live and next release focused
    perspective"): its name with what's live as a pill and a quiet Roll back, the next release open under it, the rest as rows. */
-.rel-card.rel-target { padding: 0; overflow: hidden; container-type: inline-size; }
-.rel-target-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; padding: 0.65rem 0.9rem; border-bottom: 1px solid var(--line); }
-.rel-target-head h3 { flex: 0 1 auto; min-width: 0; }
-.rel-target-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rel-card.rel-tcard { padding: 0; overflow: hidden; container-type: inline-size; }
+.rel-tcard-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; padding: 0.65rem 0.9rem; border-bottom: 1px solid var(--line); }
+.rel-tcard-head h3 { flex: 0 1 auto; min-width: 0; }
+.rel-tcard-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rel-live { display: inline-flex; align-items: center; gap: 0.4rem; min-height: 1.9rem; margin: 0 auto 0 0; padding: 0.15rem 0.7rem 0.15rem 0.55rem; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--done) 30%, transparent); background: color-mix(in srgb, var(--done) 10%, var(--panel)); color: var(--ink); font: inherit; font-size: 0.88em; font-variant-numeric: tabular-nums; cursor: pointer; }
 .rel-live:hover, .rel-live[aria-expanded="true"] { border-color: var(--done); }
 .rel-live-dot { width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--done); box-shadow: 0 0 0 3px color-mix(in srgb, var(--done) 22%, transparent); flex: none; }
@@ -263,14 +263,14 @@ a.rel-next-name:hover { text-decoration: underline; }
 .rel-after-toggle > button:hover { color: var(--ink); border-color: var(--control-line); }
 .rel-caret { display: inline-block; transition: transform var(--citadel-motion, 120ms); }
 .rel-after-toggle > button[aria-expanded="true"] .rel-caret { transform: rotate(90deg); }
-.rel-target-rest { margin: 0 0.9rem 0.85rem; }
-.rel-dots { display: inline-flex; align-items: center; gap: 2px; }
+.rel-tcard-rest { margin: 0 0.9rem 0.85rem; }
+.rel-dots { display: inline-flex; align-items: center; gap: 2px; margin-right: 0.5rem; }
 .rel-dots i { width: 5px; height: 0.75rem; border-radius: 2px; background: color-mix(in srgb, var(--done) 55%, transparent); }
 .rel-dots i.f { height: 0.45rem; background: var(--error); }
 /* Previous releases (Cara, 2026-11-29: "needs a LOT of readability work"): by day, one row each, name | ships | clock | took. */
 .rel-hist-zone { margin: 0 0 0.2rem; font-size: 0.82em; text-align: right; }
 .rel-hist-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 1px; font-size: 0.92em; }
-.rel-hist { display: grid; grid-template-columns: 6.5rem minmax(0, 1fr) 4.5rem 6rem; column-gap: 0.75rem; align-items: baseline; padding: 0.35rem 0.5rem; border-radius: 6px; }
+.rel-hist { display: grid; grid-template-columns: 6.5rem minmax(0, 1fr) 4.5rem max-content; column-gap: 0.75rem; align-items: baseline; padding: 0.35rem 0.5rem; border-radius: 6px; }
 .rel-hist:hover { background: color-mix(in srgb, var(--ink) 4%, var(--panel)); }
 .rel-hist[data-day]::before { content: attr(data-day); grid-column: 1 / -1; padding: 0.55rem 0 0.25rem; font-size: 0.75rem; font-weight: 700; letter-spacing: 0.07em; text-transform: uppercase; color: var(--muted); }
 .rel-hist-name { font-weight: 650; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -283,12 +283,13 @@ a.rel-next-name:hover { text-decoration: underline; }
 .rel-hist.fail .rel-hist-name, .rel-hist.fail .rel-failed { color: var(--error); }
 .rel-hist.slow .rel-hist-took { color: var(--waiting); font-weight: 600; }
 @container (max-width: 34rem) {
-  .rel-target-head { padding: 0.6rem 0.7rem; }
-  .rel-target-head h3 { flex: 1 1 0; }
+  .rel-tcard-head { padding: 0.6rem 0.7rem; }
+  /* Name and Roll back on the first line, what's live under them. */
+  .rel-tcard-head h3 { flex: 1 0 60%; }
   .rel-live { order: 3; }
   .rel-rb-open { min-height: 2.5rem; }
   .rel-next { padding: 0.65rem 0.7rem 0.75rem; }
-  .rel-target-rest { margin: 0 0.7rem 0.7rem; }
+  .rel-tcard-rest { margin: 0 0.7rem 0.7rem; }
   .rel-hist { grid-template-columns: minmax(0, 1fr) auto; row-gap: 0.1rem; }
   .rel-hist-at { grid-column: 2; grid-row: 2; }
   .rel-hist-name { grid-column: 1; grid-row: 2; }

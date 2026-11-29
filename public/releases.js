@@ -506,13 +506,13 @@ function targetCard(projectId, tv, alone) {
 
   return h(
     'article',
-    { class: `rel-card rel-target${lit ? ' hl' : ''}`, 'data-target': key },
-    h('header', { class: 'rel-target-head' }, h('h3', {}, iconOf(projectId), h('span', { class: 'rel-target-name' }, alone ? tv.target.name : `${schemeName(projectId)} ${tv.target.name}`)), livePill(tv, key, pin), rb.button),
+    { class: `rel-card rel-tcard${lit ? ' hl' : ''}`, 'data-target': key },
+    h('header', { class: 'rel-tcard-head' }, h('h3', {}, iconOf(projectId), h('span', { class: 'rel-tcard-name' }, alone ? tv.target.name : `${schemeName(projectId)} ${tv.target.name}`)), livePill(tv, key, pin), rb.button),
     liveOpen.has(key) ? liveBody(projectId, tv) : '',
     rb.confirm,
     rb.line,
     nextBlock(projectId, tv, key),
-    rest.length ? h('div', { class: 'settings-rows rel-target-rest' }, ...rest) : '',
+    rest.length ? h('div', { class: 'settings-rows rel-tcard-rest' }, ...rest) : '',
   );
 }
 
@@ -659,7 +659,7 @@ function previousList(projectId, tv) {
       h('span', { class: 'rel-hist-name' }, failed ? h('span', { 'aria-hidden': 'true' }, '✕ ') : '', r.link ? h('a', { class: 'rel-ver', href: r.link, target: '_blank', rel: 'noopener' }, label(r)) : label(r)),
       h('span', { class: 'rel-hist-what' }, failed ? h('span', { class: 'rel-failed' }, r.failure ? failText(r.failure) : r.outcome) : '', ...(r.changes.length ? ships(r) : [h('span', { class: 'muted' }, releaseDetail(r) || 'no minion change named')]), r.failure ? failureLines(projectId, r) : ''),
       h('span', { class: 'rel-hist-at', title: at ? pacificStamp(at) : '' }, at ? pacificClockBare(at) : ''),
-      h('span', { class: 'rel-hist-took', title: slow ? `Over twice the usual ${shortSpan(/** @type {number} */ (usual))}` : '' }, took ?? ''),
+      h('span', { class: 'rel-hist-took', title: slow ? `Over twice the usual ${shortSpan(/** @type {number} */ (usual))}` : '' }, took ? `took ${took}` : ''),
     );
   };
   /** @type {HTMLElement[]} */

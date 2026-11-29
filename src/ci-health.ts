@@ -58,7 +58,7 @@ import type { Project, Store, Ticket, User } from './db.ts';
 import type { GreenRun } from './last-green.ts';
 import { repoSlug } from './prlinks.ts';
 import type { GithubEnv } from './scheme-repo.ts';
-import { pacific } from './pacific.ts';
+import { pacific, pacificDay } from './pacific.ts';
 import { failuresIn, ghText } from './flake-evidence.ts';
 
 import { thrown } from './thrown.ts';
@@ -88,6 +88,9 @@ import {
   stuckProblems,
   refusedProblems,
   hungProblems,
+  starvedProblems,
+  ranSince,
+  STARVED_WAIT_MS,
   deadGroups,
   deadProblem,
   orphanRuns,
@@ -185,10 +188,11 @@ export function runnerWaiters(store: Store): RunnerWaiter[] {
 }
 
 /** Wait for `ticket`'s scheme's runners; a second call replaces the first. With the outbox (the server's) the wait is a row (ADR 0021, step 4). */
-export function addRunnerWaiter(store: Store, ticket: number, reason: string, outbox?: Outbox): void {
+/** `starvedAt`: the seal was on starved runners (#2350), which wait for a job to finish on them. */
+export function addRunnerWaiter(store: Store, ticket: number, reason: string, outbox?: Outbox, starvedAt?: number): void {
   if (outbox) {
     const project_id = store.getTicket(ticket)?.project_id ?? 0;
-    outbox.add({ project_id, kind: 'runners_back', to_kind: 'minion', to_id: ticket, when_kind: 'runners', when_arg: runnerLabel(store.getProject(project_id)?.name ?? ''), payload: { reason }, set_by: `minion:${ticket}`, dedupe_key: String(ticket) });
+    outbox.add({ project_id, kind: 'runners_back', to_kind: 'minion', to_id: ticket, when_kind: 'runners', when_arg: runnerLabel(store.getProject(project_id)?.name ?? ''), payload: { reason, ...(starvedAt ? { starved_at: starvedAt } : {}) }, set_by: `minion:${ticket}`, dedupe_key: String(ticket) });
     return;
   }
   store.setSetting(RUNNER_WAITERS, [...runnerWaiters(store).filter((w) => w.ticket !== ticket), { ticket, reason }]);
@@ -245,6 +249,8 @@ interface Saved {
   problems?: Problem[];
   /** Quiet problem key → user id → the title their Mandate item has (alarm keys only until an older build's are cleared). */
   sent: Record<string, Record<string, string>>;
+  /** The Pacific day the starved problem (#2350) last opened: one alert a day. */
+  starvedTold?: string;
 }
 
 /** The land gate's alarm (#561) as kept: whose scheme it is, the line, and its problems. */
@@ -633,13 +639,17 @@ export class CiHealth {
         runners.map((r) => r.name),
       );
     else this.sayOnce(`runners:${p.id}`, `CI health: can't list ${slug}'s runners (needs a repo admin's linked GitHub), so work stuck on offline runners there goes unseen.`);
-    this.wakeParked(p, runners);
 
     const runs: Run[] = ((await this.read(`repos/${slug}/actions/runs?per_page=${RUNS}`, as))?.workflow_runs ?? []).filter((r: Run) => now - at(r.created_at) <= WINDOW_MS);
     const all: Job[] = [];
     for (const r of runs) all.push(...(await this.jobs(slug, r, as)));
     await this.sweepOrphans(p, slug, runs, as, now);
     this.recent.set(p.id, all);
+    this.wakeParked(p, runners, all, now); // after the jobs: a seal on starved runners waits for one to finish (#2350)
+    const prevStarved = saved.problems?.find((x) => x.key === 'starved');
+    const seals = deliveriesOf(this.store, 'runners_back', { states: ['waiting'] }).flatMap((r) => (r.project_id === p.id && r.met_at == null && r.payload.starved_at ? [{ ticket: r.to_id, since: r.payload.starved_at }] : []));
+    out.push(...starvedProblems(seals, prevStarved, saved.starvedTold, pacificDay(now), now));
+    if (seals.length && !prevStarved) saved.starvedTold = pacificDay(now);
     this.store.setSetting(
       `ci-health:recent:${p.id}`,
       all.map(({ steps, ...j }) => j),
@@ -1472,7 +1482,7 @@ ${text}`,
   }
 
   /** The outbox's rows waiting on this scheme's runners: met once one is online, or when the list can't be read (they are told to ask). The outbox sends, retries and holds them for a dismissed minion. */
-  private meetRunners(p: Project, runners: Runner[] | null) {
+  private meetRunners(p: Project, runners: Runner[] | null, jobs: Job[], now: number) {
     const outbox = this.deps.outbox;
     if (!outbox) return;
     const up = this.upFor(p, runners);
@@ -1481,9 +1491,15 @@ ${text}`,
     for (const r of deliveriesOf(this.store, 'runners_back', { states: ['waiting'] })) {
       if (r.project_id !== p.id || r.met_at != null) continue;
       const reason = String(r.payload.reason).replace(/[.\s]+$/, '');
+      // #2350: starved runners show online, so a seal on them waits for a job to finish there, STARVED_WAIT_MS at most.
+      const s = r.payload.starved_at;
+      const late = !!up && !!s && !ranSince(jobs, schemeLabels(p.name), s);
+      if (late && now - s! < STARVED_WAIT_MS) continue;
       const text = !up
         ? `${APP_NAME} can't read ${p.name}'s CI runners with the scheme's GitHub login, so it can't tell when they are back: ask a person whether they are, then ${reason}.`
-        : `${p.name}'s CI runners are back (${names} online): ${reason}. If land seals again on no runner while they're online, the workflow's runs-on may not match them: ask a person instead of sealing again.`;
+        : late
+          ? `No job has finished on ${p.name}'s CI runners in the ${STARVED_WAIT_MS / 3600_000} h since they starved your ship's CI, so they may still be starved: ${reason}, and if it seals as runners starved again, ask a person to look at the runners' machine instead of sealing again.`
+          : `${p.name}'s CI runners are back (${names} online): ${reason}. If land seals again on no runner while they're online, the workflow's runs-on may not match them: ask a person instead of sealing again.`;
       outbox.meet(r.id, { text });
     }
   }
@@ -1492,8 +1508,8 @@ ${text}`,
    * Message (once) and drop the scheme's minions sealed on its runners, once one of them is online; dismissed ones are dropped.
    * `runners` null: the list can't be read, so nothing would ever say they're back, and the minions hear that instead.
    */
-  wakeParked(p: Project, runners: Runner[] | null) {
-    this.meetRunners(p, runners);
+  wakeParked(p: Project, runners: Runner[] | null, jobs: Job[] = [], now = Date.now()) {
+    this.meetRunners(p, runners, jobs, now);
     const all = runnerWaiters(this.store);
     const mine = (w: RunnerWaiter) => this.store.getTicket(w.ticket)?.project_id === p.id;
     const gone = (w: RunnerWaiter) => {

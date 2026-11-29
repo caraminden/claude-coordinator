@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, afterEach, beforeEach, test } from 'node:test';
 import { addRunnerWaiter, CiHealth, type CiHealthDeps, registerRunnersBack, RUNNER_WAITERS, runnerWaiters } from '../src/ci-health.ts';
+import { STARVED_WAIT_MS } from '../src/ci-problems.ts';
 import { type Project, Store } from '../src/db.ts';
 import type { Runner } from '../src/ci-view.ts';
 import { Outbox, type OutboxRunner } from '../src/outbox.ts';
@@ -139,4 +140,51 @@ test('a scheme on the runner pool counts as back once a machine can take its job
   await w.outbox.poke({ type: 'tick' });
   assert.equal(w.sent.length, 1);
   assert.match(w.sent[0].text, /cara-desktop online/);
+});
+
+// #2350: Peek's ships were woken into runners that showed online but took jobs and ran nothing, four or five times each.
+const job = (labels: string[], completed: number, conclusion = 'success') => ({
+  id: completed,
+  run_id: 1,
+  name: 'build',
+  status: 'completed',
+  conclusion,
+  created_at: new Date(completed - 60_000).toISOString(),
+  started_at: new Date(completed - 60_000).toISOString(),
+  completed_at: new Date(completed).toISOString(),
+  runner_name: 'DESKTOP',
+  labels,
+});
+
+test('a seal on starved runners wakes once a job has finished on them since it, not on online alone', async () => {
+  const w = world();
+  await w.outbox.boot();
+  const id = minion();
+  const sealed = now.t;
+  addRunnerWaiter(store, id, 'run tools/land.sh again.', w.outbox, sealed);
+  now.t += 5 * 60_000;
+  // Online, a job of theirs that finished before the seal, one on GitHub's own runners since, and one cancelled: none counts.
+  w.health.wakeParked(project, runner(true), [job(['peek-auras-ci'], sealed - 60_000), job(['ubuntu-latest'], sealed + 60_000), job(['peek-auras-ci'], sealed + 60_000, 'cancelled')], now.t);
+  await w.outbox.poke({ type: 'tick' });
+  assert.equal(w.sent.length, 0, 'online alone wakes nobody');
+  w.health.wakeParked(project, runner(true), [job(['peek-auras-ci'], sealed + 2 * 60_000)], now.t);
+  await w.outbox.poke({ type: 'tick' });
+  assert.equal(w.sent.length, 1);
+  assert.match(w.sent[0].text, /^Peek Auras's CI runners are back \(DESKTOP online\): run tools\/land\.sh again\./);
+});
+
+test('a seal on starved runners with no job finished since wakes after STARVED_WAIT_MS, saying they may still be starved', async () => {
+  const w = world();
+  await w.outbox.boot();
+  const id = minion();
+  addRunnerWaiter(store, id, 'run tools/land.sh again.', w.outbox, now.t);
+  now.t += STARVED_WAIT_MS - 60_000;
+  w.health.wakeParked(project, runner(true), [], now.t);
+  await w.outbox.poke({ type: 'tick' });
+  assert.equal(w.sent.length, 0);
+  now.t += 60_000;
+  w.health.wakeParked(project, runner(true), [], now.t);
+  await w.outbox.poke({ type: 'tick' });
+  assert.equal(w.sent.length, 1);
+  assert.match(w.sent[0].text, /^No job has finished on Peek Auras's CI runners in the 4 h since they starved your ship's CI, so they may still be starved: run tools\/land\.sh again, and if it seals as runners starved again, ask a person/);
 });

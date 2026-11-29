@@ -18,7 +18,7 @@ type Shapes = {
   /** src/wake.ts: wake_at, due at `when_arg` (ms). */
   wake_at: { when_arg: number; payload: { note: string; setBy: string } };
   /** src/ci-health.ts: wake once the runners labelled `when_arg` are back. `text` is set when it is met. */
-  runners_back: { when_arg: string; payload: { reason: string; text?: string } };
+  runners_back: { when_arg: string; payload: { reason: string; text?: string; starved_at?: number } };
   /** src/ci-armed.ts: a card or Taskmaster message armed for CI on commit `when_arg`. */
   ci_armed: { when_arg: string; payload: Armed };
   /** src/alert-wakes.ts: one scheme's batch of alerts for its Taskmaster. */

@@ -2225,10 +2225,10 @@ const landHandoffs = new LandHandoffs({
     const t = store.getTicket(id);
     if (t && h.learned !== undefined) queueLesson(store, DATA_DIR, t, h.learned, h.touched ?? [], 'land', (text) => void tellTaskmaster(app, t, text, false, true, 'fyi', true).catch((e) => console.error(`Ship lessons repeat alert failed: ${e?.message ?? e}`)));
   },
-  runnersBack: (id, reason) => {
+  runnersBack: (id, reason, starved) => {
     const project = store.getProject(store.getTicket(id)?.project_id ?? 0);
     if (!project || !repoSlug(project.repo_url ?? null) || !runnerLabel(project.name)) return false;
-    addRunnerWaiter(store, id, reason, outbox);
+    addRunnerWaiter(store, id, reason, outbox, starved ? Date.now() : undefined);
     const run = landings.lastLook(id); // CI gave no verdict: parked till runners are back, still a failed try (#1375)
     if (run) recordFailure(store, id, run.output, run.code);
     runner.places.refused(id, true);

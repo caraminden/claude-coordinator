@@ -51,7 +51,10 @@ import {
   RED_FIX_MS,
   type LandState,
   runMinion,
+  registerRunnersBack,
 } from '../src/ci-health.ts';
+import { deliveriesOf, Outbox, type OutboxRunner } from '../src/outbox.ts';
+import { fake } from './typed.ts';
 import { Contraptions } from '../src/contraptions.ts';
 import { quietUntil, type AlertPart } from '../src/alert-wakes.ts';
 import { Store } from '../src/db.ts';
@@ -2675,4 +2678,61 @@ test("ONE_JOB_RUNNER matches the names the pool and perigee's fallback really gi
   assert.equal(named, 'perigee-77');
   for (const n of [named, poolName(3, 'linux', 2, 77), poolName(3, 'windows', 1)]) assert.match(n, ONE_JOB_RUNNER);
   for (const n of ['DESKTOP-G248IJ8-desktop', 'DESKTOP-G248IJ8-linux-2', 'peek-auras-ci']) assert.doesNotMatch(n, ONE_JOB_RUNNER);
+});
+
+// #2350: Peek's ships sealed on runners that took the jobs and ran nothing; a person heard nothing for a day.
+test('ships sealed on starved runners make one problem: their Taskmaster hears it once a day, and it clears when a job finishes there', async () => {
+  const w = world();
+  let t = NOW;
+  const told: string[] = [];
+  const quiet = { send: () => ({ event: { id: 1 } }), holds: () => false, onLane: (_i: number, _w: string, step: () => unknown) => Promise.resolve().then(step), leaveMail: () => {} };
+  const outbox = new Outbox(w.store, fake<OutboxRunner>(quiet), { author: 'Citadel', now: () => t });
+  registerRunnersBack(w.store, outbox);
+  await outbox.boot();
+  try {
+    w.health = new CiHealth(w.store, { ...w.deps, outbox, tell: (_p, text) => (told.push(text), true) });
+    w.gh.runners = [desk('online')];
+    const seal = () => {
+      const id = w.store.createTicket({ project_id: w.peek.id, title: 'T', permission_mode: 'default', created_by: 'Cara' }).id;
+      w.store.updateTicket(id, { status: 'idle' });
+      addRunnerWaiter(w.store, id, 'hand it off again.', outbox, t);
+      return id;
+    };
+    const starved = () => told.filter((x) => /took the jobs but ran no step/.test(x));
+    // A job of theirs finishing since the seal meets it: the run's id is new each time, as GitHub's are.
+    const finish = () => {
+      const run = runOf({ created_at: new Date(t - MIN).toISOString() });
+      w.gh.runs = [run];
+      w.gh.jobs.set(run.id, [job({ run_id: run.id, completed_at: new Date(t).toISOString(), created_at: new Date(t - MIN).toISOString() })]);
+    };
+    const a = seal();
+    t += 5 * MIN;
+    await w.health.tick(t);
+    assert.equal(starved().length, 1, 'its Taskmaster is woken as it opens');
+    assert.match(starved()[0], new RegExp(`Peek Auras: CI: 1 ship sealed since .* on runners that took the jobs but ran no step \\(#${a}\\)`));
+    assert.match(starved()[0], /People's phones ring for this at .* if it's still open/);
+    t += 5 * MIN;
+    await w.health.tick(t);
+    assert.equal(starved().length, 1, 'once while it stays open');
+    assert.equal(deliveriesOf(w.store, 'runners_back', { states: ['waiting'] })[0]?.met_at, null, 'online alone meets no seal');
+    finish();
+    t += 5 * MIN;
+    await w.health.tick(t);
+    assert.notEqual(deliveriesOf(w.store, 'runners_back', {})[0]?.met_at, null, 'a job finished there meets it');
+    // Starved again the same day: the problem opens quiet, with no second wake.
+    seal();
+    t += 5 * MIN;
+    await w.health.tick(t);
+    assert.equal(starved().length, 1, 'one a day');
+    finish();
+    t += 5 * MIN;
+    await w.health.tick(t);
+    // The next day it is news again.
+    t += 24 * HOUR;
+    seal();
+    await w.health.tick(t);
+    assert.equal(starved().length, 2, 'the next day it wakes again');
+  } finally {
+    outbox.stop();
+  }
 });

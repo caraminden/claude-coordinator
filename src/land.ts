@@ -468,10 +468,12 @@ export interface LandResult {
   error?: string;
   /** With failed: the smoke check refused it before it got in line (#1012), so it never held the line or waited on CI. */
   smoke?: boolean;
+  /** With no-ci: its runners took the jobs but ran no step (the kit's "runners starved", #2350), so the wait is for a job to finish there. */
+  starved?: boolean;
 }
 
 export function landResult(output: string, code: number): LandResult {
-  if (code === 75) return { kind: 'no-ci' };
+  if (code === 75) return { kind: 'no-ci', ...(/^land: .*\brunners starved\b/m.test(output) ? { starved: true } : {}) };
   // The kit template's "<branch> moved, but the push to origin failed: <git's output>", which runs on until land.sh's next line.
   const unpushed = code !== 0 && /^land: (\S+) moved, but the push to origin failed: ([\s\S]*?)(?:\n(?=land: )|\n?(?![\s\S]))/m.exec(output);
   if (unpushed) {
@@ -773,8 +775,8 @@ export interface HandoffDeps {
   flakes?(id: number, output: string): void;
   /** The minion that owns build/<n> for this minion's scheme, if one is set. */
   buildOwner?(id: number, build: number): number | null;
-  /** Seal the minion until its scheme's CI runners are back; false when it has none to watch. */
-  runnersBack(id: number, reason: string): boolean;
+  /** Seal the minion until its scheme's CI runners are back (`starved`: until a job finishes on them, #2350); false when it has none to watch. */
+  runnersBack(id: number, reason: string, starved?: boolean): boolean;
   /** Whether the server already runs this minion's branch (a restart that went live before land.sh's end was read). */
   liveAlready(id: number): Promise<boolean>;
   /** Wake the minion with `text` once `commit` (null: the next deploy) is live, the way wake_when_live does, as a success notice (low effort, #951); false when it is live already. */
@@ -905,7 +907,8 @@ export class LandHandoffs {
       );
       return;
     }
-    if (r.kind === 'failed' || (r.kind === 'no-ci' && !(await once('runners', () => this.d.runnersBack(id, 'Your handed-off land sealed because CI gave no verdict (land.sh exit 75). Hand it off again with hand_off_land.'))))) {
+    const sealed = r.starved ? 'its CI runners took the jobs but ran no step (runners starved, land.sh exit 75)' : 'CI gave no verdict (land.sh exit 75)';
+    if (r.kind === 'failed' || (r.kind === 'no-ci' && !(await once('runners', () => this.d.runnersBack(id, `Your handed-off land sealed because ${sealed}. Hand it off again with hand_off_land.`, r.starved))))) {
       const cls = classifyLandFailure(run.output);
       try {
         await once('failed', () => this.d.failed?.(id, cls?.kind ?? null));
@@ -948,7 +951,10 @@ export class LandHandoffs {
     if (r.kind === 'no-ci') {
       store.updateTicket(id, { state: 'parked', note: 'ship sealed: waiting for CI runners' });
       runner.broadcastTicket(id);
-      await once('noted', () => runner.emit(id, 'note', { text: `Shipping parked: CI gave no verdict (land.sh exit 75), most likely because the runners' machine is off. This minion is woken once the scheme's runners are back, to hand it off again.` }));
+      const text = r.starved
+        ? `Shipping parked: its CI runners took the jobs but ran no step (runners starved, land.sh exit 75). This minion is woken once a job has finished on them, to hand it off again.`
+        : `Shipping parked: CI gave no verdict (land.sh exit 75), most likely because the runners' machine is off. This minion is woken once the scheme's runners are back, to hand it off again.`;
+      await once('noted', () => runner.emit(id, 'note', { text }));
       return;
     }
     const into = h.args[0] === '--into' ? h.args[1] : null;

@@ -89,8 +89,8 @@ function setup(name: string, opts: { owner?: number | null; ownerState?: string 
     },
     from: 'Citadel',
     buildOwner: () => (opts.owner === undefined ? 2 : opts.owner),
-    runnersBack: (_id, reason) => {
-      did.push(`runnersBack: ${reason}`);
+    runnersBack: (_id, reason, starved) => {
+      did.push(`runnersBack: ${reason}${starved ? ' (starved)' : ''}`);
       return opts.runners ?? true;
     },
     liveAlready: async () => !!opts.liveAlready,
@@ -575,6 +575,22 @@ test('exit 75 (no CI verdict) parks the minion until the runners are back, or wa
   await none.handoffs.poll();
   assert.equal(none.sent.length, 1);
   assert.match(none.sent[0], /exited 75/);
+});
+
+test('exit 75 on starved runners (#2350) seals until a job finishes on them, and says so', async () => {
+  assert.deepEqual(landResult('land: CI gave no verdict\n', 75), { kind: 'no-ci' });
+  const out = 'land: runners starved: CI on abc123def456 started, but its job "build" on runner peek-ci-1 has run no step for 11 min (its runners are online but starved: busy with something else, or out of CPU or memory), so nothing landed. Park, and run this again once a job has finished on the runners\n';
+  assert.deepEqual(landResult(out, 75), { kind: 'no-ci', starved: true });
+  // The next landings in CI_DOWN say it through the note.
+  assert.equal(landResult("land: CI gave no answer to a landing 40 s ago (runners starved: CI on abc started, but …), so this one doesn't wait\n", 75).starved, true);
+  const s = setup('no-ci-starved');
+  await s.land(out, 75);
+  await s.handoffs.poll();
+  assert.equal(s.ticket.state, 'parked');
+  assert.ok(
+    s.did.some((d) => /^runnersBack: .*ran no step \(runners starved.* \(starved\)$/.test(d)),
+    s.did.join('\n'),
+  );
 });
 
 test('a person who wrote while the land was in line keeps the minion open: it is told, not dismissed', async () => {

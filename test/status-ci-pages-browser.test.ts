@@ -18,10 +18,10 @@ const PAGE = `<!doctype html><meta charset="utf-8"><div id="root"></div><script 
     return new Response(String(path).includes('ship-lines') ? '{"lines":[]}' : 'null', { headers: { 'content-type': 'application/json' } });
   };
   const { shipLinePanel } = await import('/status.js');
-  const { shipChart } = await import('/status.js');
+  const { shipChart, boxOnly } = await import('/status.js');
   const { testHealth } = await import('/ci-health.js');
   const { keepView } = await import('/base.js');
-  Object.assign(window, { shipLinePanel, shipChart, testHealth, keepView });
+  Object.assign(window, { shipLinePanel, shipChart, boxOnly, testHealth, keepView });
   window.ready = true;
 </script>`;
 
@@ -52,6 +52,17 @@ test("Test health's failed read has a Try again that reads again", { skip }, asy
   await waitFor(page, 'the modules', 'window.ready === true');
   const tried = await page.eval<number>(`(() => { let n = 0; const [p] = testHealth({ id: 1 }, { error: true }, () => n++); p.querySelector('button').click(); return n; })()`);
   assert.equal(tried, 1);
+});
+
+test("Box health leaves CI's reading out: a CI-only red reads OK, and a ringing tile keeps the row loud (#2354)", { skip }, async () => {
+  const page = await browser.page(`${app.base}t.html`);
+  await waitFor(page, 'the modules', 'window.ready === true');
+  const got = await page.eval<unknown>(`[
+    boxOnly({ tone: 'bad', reasons: ['CI red on main'], tiles: ['ci'], tones: ['bad'] }),
+    boxOnly({ tone: 'bad', reasons: ['CI red on main', 'disk 95%'], tiles: ['ci', 'disk'], tones: ['bad', 'warn'] }).tone,
+    boxOnly({ tone: 'bad', reasons: ['backups: none'], tiles: ['backups'], tones: ['bad'] }).tone,
+  ]`);
+  assert.deepEqual(got, [{ tone: 'ok', reasons: [], tiles: [], tones: [] }, 'warn', 'bad']);
 });
 
 test('a redraw through keepView keeps the keyboard focus and an inner scroll', { skip }, async () => {

@@ -26,6 +26,15 @@ export const DOT = { ok: 'ready', warn: 'fix', bad: 'down' };
 const CHIP = { ok: 'ok', warn: 'warn', bad: 'danger' };
 /** @type {Record<string, string>} */
 export const WORD = { ok: 'OK', warn: 'Worth a look', bad: 'Needs a person' };
+/** @param {StatusVerdict} v The verdict without its CI reading (#2354), its tone the loudest left. */
+export function boxOnly(v) {
+  const keep = v.tiles.flatMap((k, i) => (k === 'ci' ? [] : [i]));
+  if (keep.length === v.tiles.length) return v;
+  const tones = keep.map((i) => v.tones?.[i] ?? v.tone);
+  /** @type {StatusTone} */
+  const tone = tones.includes('bad') ? 'bad' : tones.includes('warn') ? 'warn' : 'ok';
+  return { tone, reasons: keep.map((i) => v.reasons[i]), tiles: keep.map((i) => v.tiles[i]), tones };
+}
 
 /** @param {number[]} xs */
 const sum = (xs) => xs.reduce((a, b) => a + b, 0);
@@ -1028,14 +1037,18 @@ export function statusPane(onData = () => {}) {
   // Putting the page in again would end a drag on the slider; the next read draws it.
   const draw = () => fit.dragging() || keepView(el, drawNow);
   const drawNow = () => {
-    const { citadel, apps, days, now, shipTimes = [] } = /** @type {StatusData} */ (data);
+    const d = /** @type {StatusData} */ (data);
+    const { days, now, shipTimes = [] } = d;
+    // CI's reading is the CI page's: left out here, so a red on main never makes a pill say "Needs a person" over a quiet row.
+    const citadel = { ...d.citadel, verdict: boxOnly(d.citadel.verdict) };
+    const apps = d.apps.map((a) => ({ ...a, verdict: boxOnly(a.verdict) }));
     const mine = apps.filter((a) => scope === 'all' || a.scheme === scope).sort((x, y) => x.title.localeCompare(y.title));
     const app = mine.find((a) => `app:${a.name}` === picked);
     if (!app) picked = 'citadel';
     pills.replaceChildren(pill('citadel', 'Citadel', citadel.verdict), ...mine.map((a) => pill(`app:${a.name}`, a.title, a.verdict)), mine.length ? '' : h('span', { class: 'muted small st-none' }, 'No app in this scheme.'));
     // The row's closed line: how many readings ring (they're on top too), else how many are worth a look, else quiet. CI's reading is the CI page's.
     const shown = [{ title: 'Citadel', verdict: citadel.verdict }, ...mine];
-    const loud = (/** @type {StatusTone} */ t) => shown.flatMap((x) => x.verdict.reasons.filter((_, i) => x.verdict.tiles[i] !== 'ci' && (x.verdict.tones?.[i] ?? x.verdict.tone) === t).map((r) => `${x.title}: ${r}`));
+    const loud = (/** @type {StatusTone} */ t) => shown.flatMap((x) => x.verdict.reasons.filter((_, i) => (x.verdict.tones?.[i] ?? x.verdict.tone) === t).map((r) => `${x.title}: ${r}`));
     const bad = loud('bad'),
       warn = loud('warn');
     const n = shown.length - 1;

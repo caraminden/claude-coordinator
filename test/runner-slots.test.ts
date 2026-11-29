@@ -8,7 +8,7 @@ import { Credentials } from '../src/credentials.ts';
 import { type Machine, Store } from '../src/db.ts';
 import { GithubLink } from '../src/github-link.ts';
 import type { RunnerJob } from '../src/machines.ts';
-import { OneTime, poolName, RunnerSlots, slotReport } from '../src/runner-slots.ts';
+import { OneTime, POOL_NAME, poolName, RunnerSlots, slotReport } from '../src/runner-slots.ts';
 import { until } from './wait.ts';
 
 const b64 = (v: unknown) => Buffer.from(JSON.stringify(v)).toString('base64');
@@ -194,6 +194,14 @@ function slots() {
   };
   return w;
 }
+
+test("a later start for the same job takes the pool's `again` into its name, which every agent still takes (#2305)", async () => {
+  const w = slots();
+  const r = await w.rs.start(w.project, w.machine, { os: 'windows', slot: 1, labels: ['peek-auras-ci'], job: 141233986962, again: 1 });
+  assert.equal(r.name, `pool-m${w.machine.id}-w1-j141233986962r1`);
+  assert.match(r.name, POOL_NAME);
+  await assert.rejects(w.rs.start(w.project, w.machine, { os: 'windows', slot: 1, labels: ['peek-auras-ci'], job: 5, again: -1 }), { status: 400 });
+});
 
 test('a start mints for the slot, sends the agent only the one-time id, and the launcher swaps it for the config', async () => {
   const w = slots();

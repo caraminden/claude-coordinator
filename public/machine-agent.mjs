@@ -3250,7 +3250,9 @@ async function main() {
   async function takeModule(name) {
     const res = await fetch(new URL(`/${name}`, appUrl));
     if (!res.ok) throw new Error(`could not download ${name} (${res.status})`);
-    writeFileSync(join(dirname(fileURLToPath(import.meta.url)), name), await res.text());
+    // Through a temp file and a rename, so an import beside it (another ask, or another agent run from this folder) never reads half a file.
+    const [file, body] = [join(dirname(fileURLToPath(import.meta.url)), name), await res.text()];
+    if (!existsSync(file) || readFileSync(file, 'utf8') !== body) writeFileSync(`${file}.${process.pid}.tmp`, body), renameSync(`${file}.${process.pid}.tmp`, file);
     return import(`./${name}?at=${Date.now()}`);
   }
 

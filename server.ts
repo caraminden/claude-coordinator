@@ -2434,6 +2434,10 @@ const ownerBusy = new OwnerBusy({
   // The Windows sample first: that is where the person is; a Linux one stands in on a plain Linux PC.
   sample: (id) => ciLoad.newest(id, 'windows') ?? ciLoad.newest(id, 'linux'),
   owner: (id) => store.getUser(store.getMachine(id)?.owner_id ?? -1)?.name ?? 'its owner',
+  vm: (id) => {
+    const m = store.getMachine(id);
+    return !!m && isVm(m);
+  },
 });
 // Build 11 P5 (src/runner-fallback.ts): a pool job no machine could take for 10 minutes moves on: a public repo's to
 // GitHub's runners, a private repo's Windows job too while under 80% of the included minutes, a private repo's Linux job

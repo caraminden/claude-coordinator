@@ -122,7 +122,7 @@ test("a waiting job's reason names the machine and why it holds back, and nothin
 });
 
 /** An OwnerBusy on a fake clock and settings, with one machine's newest sample. */
-function world() {
+function world(vms: readonly number[] = []) {
   let now = T0;
   const settings = new Map<string, unknown>();
   let sample: Sample | null = null;
@@ -131,6 +131,7 @@ function world() {
     now: () => now,
     sample: () => sample,
     owner: () => 'Cara',
+    vm: (id) => vms.includes(id),
   });
   const at = (cpu: number, memFreeGb: number): Sample => ({ at: now, host: 'cara-desktop', os: 'windows', cores: 16, cpu, mem_total: 32 * GB, mem_free: memFreeGb * GB, disk_total: null, disk_free: null, queue: null, pressure: null, idle_sec: 0, temp: null, hv: null, runners: [], restarts: [] });
   return { busy, settings, tick: (ms: number) => (now += ms), setSample: (cpu: number, mem: number) => (sample = at(cpu, mem)) };
@@ -147,6 +148,24 @@ test('a pause holds new jobs back until it ends, and names when', () => {
   w.busy.pause(7, 'resumed', 'Cara');
   assert.equal(offWords(w.busy.use(7)), 'is paused until resumed');
   assert.equal(w.busy.resume(7).pause, null);
+});
+
+// Nov 28, 19:31-23:02 PST (#2362): citadel-test-vm, an 8 GB test-box VM, had 3.4-3.9 GB free, short of a 4-thread
+// job's 4 GB, so it stepped back the whole time and Peek's desktop jobs waited up to 132 minutes beside it, idle.
+test('a test-box VM never steps back for its owner: nobody sits at it, so only a pause holds it (two VMs, one PC)', () => {
+  const w = world([12, 13]);
+  w.setSample(2, 3.8);
+  w.busy.front(12, 'fullscreen');
+  for (const vm of [12, 13]) {
+    const use = w.busy.look(vm, 4);
+    assert.equal(use.busy, null, `VM ${vm}: short memory and a full-screen window are its CI jobs' own, not a person's`);
+    assert.equal(offWords(use), null);
+    assert.equal(w.busy.anyway(vm), false, 'nothing to set aside');
+  }
+  assert.equal(offWords(w.busy.look(7, 4)), 'is stepping back: only 3.8 GB of memory free, and the next job needs 4 GB', "a person's PC still steps back");
+  w.busy.pause(13, 'hour', 'Cara');
+  assert.equal(offWords(w.busy.look(13, 4)), 'is paused until 1:00 PM PST', 'a pause holds a VM too');
+  assert.equal(offWords(w.busy.look(12, 4)), null, "one VM's pause leaves the other");
 });
 
 test("a look reads the machine agent's front and the runner agent's sample, and forgets stale ones", () => {

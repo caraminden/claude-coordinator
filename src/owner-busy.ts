@@ -179,6 +179,8 @@ export interface OwnerBusyDeps {
   sample(machine: number): Sample | null;
   /** Its owner's name, for "Cara is in a game". */
   owner(machine: number): string;
+  /** A test-box VM: nobody sits at it, so what it shows (a full-screen window, short memory) is its CI jobs' own and never steps it back; a pause still holds it (#2362). Left out, none is. */
+  vm?(machine: number): boolean;
 }
 
 /** Every machine's pause and busy spell. The pool calls look() at each pass; the routes call front(), pause() and anyway(). */
@@ -204,6 +206,7 @@ export class OwnerBusy {
   /** Feed the machine's watch what it shows now, and say its pause and busy spell. `memNeedGb`: what the next job there needs. */
   look(machine: number, memNeedGb: number): OwnerUse {
     const now = this.d.now();
+    if (this.d.vm?.(machine)) return { pause: this.pauseOf(machine, now), busy: null };
     const f = this.fronts.get(machine);
     const s = this.d.sample(machine);
     const fresh = s && now - s.at < BUSY.sampleStaleMs ? s : null;

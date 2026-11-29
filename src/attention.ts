@@ -1,6 +1,6 @@
 // What needs a person, what's stuck and what's moving, per scheme (#2352, from #2344's picked take B, "A strip on top of
 // every page", and "One dot per scheme: Yes", Cara 2026-11-28). One list of items built from facts the readout pages
-// already have: the release waits (#2339), the Ship It cards that hold a change, CI's open problems, the runner pool's
+// already have: the release waits (#2339), CI's open problems, the runner pool's
 // pauses and queue, the Status verdicts and the machines' role states (#2341's demand). Each scheme's one dot and word
 // come from it, so no two pages disagree. Pure: src/routes/attention.ts gathers the facts. Notes and free text never
 // make an item (#2335, "Facts beat notes").

@@ -523,7 +523,7 @@ function mannersPart(m, c, redraw) {
           h('option', { value: 'any', selected: !hours }, 'any time'),
           h('option', { value: 'hours', selected: !!hours }, 'only from'),
         ),
-        hours ? [time('from', 'Lending from'), h('span', {}, 'to'), time('to', 'Lending until'), h('span', { class: 'muted' }, hours.zone === zone ? 'your time' : hours.zone)] : null,
+        hours ? [h('span', { class: 'row mcard-manners-range' }, time('from', 'Lending from'), h('span', {}, 'to'), time('to', 'Lending until')), h('span', { class: 'muted' }, hours.zone === zone ? 'your time' : hours.zone)] : null,
       ),
       check('battery', 'Wait while it runs on battery'),
       check('metered', 'Wait on a metered connection'),

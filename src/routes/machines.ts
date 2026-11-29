@@ -270,7 +270,7 @@ export async function dropMachine(app: App, machine: Machine) {
   app.runner.turnLine.forget(machine.id);
   app.ciLoad.forget(machine.id);
   app.machines.workers?.forget(machine.id);
-  app.machines.folderEdits.clones.delete(machine.id);
+  app.machines.folderEdits?.clones.delete(machine.id);
   app.machines.disconnect(machine.id);
   await ownWrites(); // the broadcast re-reads the list (#1244)
   app.broadcast({ type: 'machines', machines: app.machines.list() });

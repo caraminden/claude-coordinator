@@ -26,6 +26,7 @@ const ALLOWED: Record<string, Record<string, string>> = {
   'settings.js': { loading: 'a status span beside a button that the save and load calls rewrite in place (textContent), not a block that gets replaced' },
   'settings-cloud.js': { loading: "the switch's own state words, rewritten in place (textContent) once the setting loads: moved from settings.js (#2200), not a block that gets replaced" },
   'thread.js': { loading: "the label of the Load earlier button while it loads: a button's own text, not a line" },
+  'settings-machines.js': { loading: "the clone picker's first option while its agent lists the schemes: a select's own text, not a line" },
   'home.js': { loading: 'an emptyCard placeholder sized like the card that replaces it' },
   'drawers.js': { dialog: "it is itself a shared part (served to apps as /apps/_citadel/drawers.js): the phone's side panels as named modal drawers" },
 };

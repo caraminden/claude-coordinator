@@ -23,7 +23,7 @@ directly; the only dependencies are dev-only (fast-check, and typescript for the
 ## Plugins
 
 - An empty or short LSP result in a turn's first ~30 s means the server is still indexing: retry, it doesn't mean "no usages".
-- UI minions can pick DevTools (`tools/plugins/devtools`) from the Plugins picker to open a page and read its console.
+- UI minions can pick DevTools (`tools/plugins/devtools`) from the composer's Tools menu to open a page and read its console.
 
 ## Compact instructions
 

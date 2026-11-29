@@ -10,6 +10,7 @@ import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSy
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import type { TurnMachine } from '../src/prompts.ts';
+import type { ServerTool } from '../src/server-tools.ts';
 import { fake } from './typed.ts';
 
 // The snapshot records each file's mode, and the server's umask (077 under its unit) isn't a shell's.
@@ -423,23 +424,28 @@ test('a pooled turn in a unit hands its wrapper the pool too, to start in a unit
 });
 
 // Every turn gets the tools it names, nothing else (#2351; Cara, 2026-11-28, "Off unless the minion names them", "Only when asked"):
-// on the code before it, a minion got every machine lent to its scheme and listed the media tools whether it asked or not.
-test('a minion gets only the machines it names, and the media tools only when it asks (#2351)', async () => {
-  const before = runner.machines;
+// on the code before it, a minion got every machine lent to its scheme and listed the media tools whether it asked or not. One world
+// with everything on offer ("Check: both"): a person's own machine, a lent one, a screen for the Windows pool, a server tool, a media key.
+test('every turn type gets exactly the machines and tools it names, with everything on offer (#2351)', async () => {
+  const before = { machines: runner.machines, serverTools: runner.serverTools, mediaFor: runner.mediaFor };
   try {
-    const lent = (project: number) => (p: { id: number }) => (p.id === project ? [machine(8, 'caras-laptop', cara.id, ['mcp', 'ws']), { ...machine(9, 'dragonbox', josh.id, []), screen: true as const }] : []);
-    const none = await launch({ before: (_t, project) => (runner.machines = lent(project)) });
-    assert.deepEqual(Object.keys(none.mcp.mcpServers), ['thread'], 'naming nothing gets none of the lent machines, nor the Windows pool');
-    const env = (got: Launched) => got.spec.env;
-    assert.equal(env(none).COORDINATOR_MACHINES, undefined);
-    assert.equal(env(none).COORDINATOR_MEDIA_TOOLS, undefined, 'no media tools unasked');
-    const named = await launch({ set: { machines: 'caras-laptop', media: 1 }, before: (_t, project) => (runner.machines = lent(project)) });
-    assert.deepEqual(Object.keys(named.mcp.mcpServers).sort(), ['caras-laptop', 'caras-laptop-ws', 'thread'], 'the named machine, and not the other');
-    assert.equal(env(named).COORDINATOR_MACHINES, 'caras-laptop');
-    assert.equal(env(named).COORDINATOR_MEDIA_TOOLS, '1', 'media on when asked');
-    const pool = await launch({ set: { machines: 'windows' }, before: (_t, project) => (runner.machines = lent(project)) });
-    assert.deepEqual(Object.keys(pool.mcp.mcpServers).sort(), ['thread', 'windows'], "windows names the pool alone, not the screen machines' own servers");
+    const world = (_t: number, project: number) => {
+      runner.machines = (p) => (p.id === project ? [machine(8, 'caras-laptop', cara.id, ['mcp', 'ws']), machine(10, 'gpu-box', josh.id, ['mcp']), { ...machine(9, 'dragonbox', josh.id, ['ws']), screen: true as const }] : []);
+      runner.serverTools = () => [fake<ServerTool>({ name: 'perigee-godot', schemes: [project], notes: '' })];
+      runner.mediaFor = () => true;
+    };
+    const got = async (c: Case) => {
+      const l = await launch({ ...c, before: world });
+      return { servers: Object.keys(l.mcp.mcpServers).sort(), media: l.spec.env.COORDINATOR_MEDIA_TOOLS, machines: l.spec.env.COORDINATOR_MACHINES };
+    };
+    assert.deepEqual(await got({ kind: 'coordinator' }), { servers: ['coordinator'], media: undefined, machines: undefined }, 'a Taskmaster hands work off: none');
+    assert.deepEqual(await got({}), { servers: ['thread'], media: undefined, machines: undefined }, 'a minion naming nothing gets nothing lent, and no media tools');
+    assert.deepEqual(await got({ set: { machines: 'caras-laptop\nperigee-godot', media: 1 } }), { servers: ['caras-laptop', 'caras-laptop-ws', 'perigee-godot', 'thread'], media: '1', machines: 'caras-laptop' });
+    assert.deepEqual(await got({ set: { machines: 'dragonbox' } }), { servers: ['dragonbox-ws', 'thread'], media: undefined, machines: 'dragonbox' }, "a screen machine's own tools, not the pool it didn't name");
+    assert.deepEqual(await got({ set: { machines: 'windows' } }), { servers: ['thread', 'windows'], media: undefined, machines: 'dragonbox' }, "windows names the pool alone, not the screen machines' own servers (dragonbox is listed for its notes: the pool runs on its screen)");
+    // A media switch on a Taskmaster does nothing: create_ticket refuses it there, and the launch ignores a stray one.
+    assert.deepEqual(await got({ kind: 'coordinator', set: { machines: 'caras-laptop', media: 1 } }), { servers: ['coordinator'], media: undefined, machines: undefined });
   } finally {
-    runner.machines = before;
+    Object.assign(runner, before);
   }
 });

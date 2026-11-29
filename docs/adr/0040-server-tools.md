@@ -18,6 +18,9 @@ Not ADR 0019's host tools: those are CLIs a turn runs, not MCP servers. Not a pl
 Code names a plugin's tools `mcp__plugin_<plugin>_<server>__*`, so the names would change, and a plugin's command runs where
 the turn runs.
 
+Since #2351 (Cara, 2026-11-28, "Machines: off unless the minion names them"), the list says which schemes may have one, and a
+minion gets it only when its machines list names it (`create_ticket`/`update_ticket` `machines`, the composer's Tools menu).
+
 Consequences: no Machines page row, no setting in the UI; changing who gets one is a ship. A machine named like a server
 tool is left out of turns, so the old row did nothing from the ship until a person removed it. The bridges' CPU counts
 under perigee-godot's line (`app-godot.slice`), and their log lines go to the server's journal.

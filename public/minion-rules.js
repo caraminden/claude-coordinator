@@ -273,7 +273,7 @@ export function pickers({ settingsRow, settingsHelp, saveProject, typedDraft }) 
 
   const plugins = () => {
     const hand = handLine('tools/mods/my-plugin', (dir) => save(setPluginMode(stored(), dir.replace(/\/+$/, '').replace(/^\.\//, ''), 'picked'), 'add a plugin folder'));
-    return live({ part: 'plugins', icon: 'plug', hue: 'held', title: 'Plugins' }, settingsHelp("Plugin folders found in this scheme's repo.", 'Picked loads one only for minions that pick it (the Plugins picker beside Send); Every minion loads it on every turn. Only an admin changes these.'), (mount) => {
+    return live({ part: 'plugins', icon: 'plug', hue: 'held', title: 'Plugins' }, settingsHelp("Plugin folders found in this scheme's repo.", 'Picked loads one only for minions that pick it (the Tools menu beside Send); Every minion loads it on every turn. Only an admin changes these.'), (mount) => {
       const s = stored(),
         admin = !!account?.admin;
       const found = data.found,

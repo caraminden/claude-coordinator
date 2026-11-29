@@ -14,8 +14,11 @@ and `git_sync` again there. A machine's own `mcp__<name>-ws__…` is for work th
 The test box is a Windows 11 VM whose screen is always signed in and unlocked. It runs at 125%
 with rounded corners and draws on the CPU (WARP) unless a job asks for the GPU. Its machine is
 `citadel-test-vm`, and its own tools are `mcp__citadel-test-vm-ws__…`. If your turn has
-neither set, no Windows machine is online and lent to your scheme with its tools on: say so (the
-Taskmaster's machines tool shows which) and use CI. Proof CI can't give waits for no box, unless
+neither set, look at your prompt first: a minion gets only the machines on its list, and the
+prompt names `windows` or the machine as lent but not on this minion when that is why. Then ask the
+Taskmaster to put it on your list (message_coordinator, need ask); it comes from your next turn.
+When the prompt doesn't name it, no Windows machine is online and lent to your scheme with its
+tools on: say so (the Taskmaster's machines tool shows which) and use CI. Proof CI can't give waits for no box, unless
 the brief or a person asks for it before shipping: the change ships with it listed in the
 scheme's `docs/unproven.md`, and the ready note says so. Setup and costs:
 Citadel's `tools/win-test-box/README.md`. The loop below is the same through either set.

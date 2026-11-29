@@ -545,7 +545,9 @@ function mannersPart(m, c, redraw) {
 export const measuredWords = (m) => (m ? `measured ${m.threads} over ${m.runs} run${m.runs === 1 ? '' : 's'}` : 'not measured yet');
 
 /** The CI chip: what the line says, in a word. @param {CiPoolMachine} c */
-const ciChip = (c) => (c.off === 'is offline' || !c.off ? null : c.use?.pause ? toneChip('neutral', 'Paused') : c.use?.held ? toneChip('neutral', 'Not lending now') : c.use?.busy ? toneChip('warn', 'Stepping back') : c.off.startsWith('has only ') ? toneChip('warn', 'Low on disk') : toneChip('neutral', c.off));
+const ciChip = (c) => (c.off === 'is offline' || !c.off ? null : c.use?.pause ? toneChip('neutral', 'Paused') : c.use?.busy ? toneChip('warn', 'Stepping back') : c.off.startsWith('has only ') ? toneChip('warn', 'Low on disk') : toneChip('neutral', c.off));
+/** The CI chip, with its owner's manners (F4) right after a pause: "Not lending now". @param {CiPoolMachine} c */
+const lendChip = (c) => (c.off && c.off !== 'is offline' && !c.use?.pause && c.use?.held ? toneChip('neutral', 'Not lending now') : ciChip(c));
 
 /**
  * Citadel's disk on the PC (friends' PCs F3): "Citadel keeps 41 of 60 GB here · 210 GB free on the drive", and the low-disk
@@ -576,7 +578,7 @@ function ciPart(c, redraw) {
   return h(
     'div',
     { class: 'mcard-ci' },
-    h('div', { class: 'mcard-ci-head' }, h('b', {}, 'CI jobs here'), c.off ? (ciChip(c) ?? toneChip('neutral', c.off)) : toneChip(c.running.length ? 'info' : 'ok', c.running.length ? `${c.running.length} running` : 'Idle'), meter(c.limit ? c.used / c.limit : 0, room)),
+    h('div', { class: 'mcard-ci-head' }, h('b', {}, 'CI jobs here'), c.off ? (lendChip(c) ?? toneChip('neutral', c.off)) : toneChip(c.running.length ? 'info' : 'ok', c.running.length ? `${c.running.length} running` : 'Idle'), meter(c.limit ? c.used / c.limit : 0, room)),
     // Used is the larger of what the jobs count as and what the runners really use (#2333): both show, so a gap explains itself.
     c.measured === null ? null : h('div', { class: 'muted small' }, `Booked ${c.booked} · measured ${c.measured}: room counts the larger.`),
     c.pc ? h('div', { class: 'muted small' }, `Whole PC, busiest this last minute: ${c.pc.used} of ${c.pc.threads} threads; new jobs start only under ${c.pc.most}.`) : null,

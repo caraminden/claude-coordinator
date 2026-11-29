@@ -65,6 +65,7 @@ const KEPT: Record<string, Record<string, number>> = {
     'test/contraption-turns.test.ts': 3,
     'test/contraption-usage.test.ts': 1,
     'test/deploy.test.ts': 5,
+    'test/disk-budget.test.ts': 2, // an id that says root and a systemctl that answers only is-active for one unit, so runner-slot.sh's root delete runs as a person: fakeSystemd plays `--user show`, not is-active
     'test/fail-retry.test.ts': 1,
     'test/flake-proof-yields.test.ts': 2,
     'test/fmt.test.ts': 1,

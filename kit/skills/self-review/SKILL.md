@@ -147,6 +147,12 @@ still run on it: a types-only edit can still break a test that pins a line.
 | medium | adds a table, or a nullable or defaulted column, leaving existing rows as they are; changes queries; adds a delete a person triggers for one record of their own; other server, engine or tool logic; agent instructions (`CLAUDE.md`, `.claude/`, the kit); anything not in another row |
 | low | front end only (as Project facts names it), docs (`docs/`, `README.md`), tests |
 
+**Done when, line by line** (#2401: #2355 shipped half its Done when as "Not done" and ended on "Needs from you:
+nothing"). At the label, list each Done when line of your brief (and the handoff it names) as met or not met. A line
+not met ends one of two ways: a handoff (`citadel:briefing`) plus an `ask_question` card offering it as a start
+option, or a person's quoted OK to drop it. Write it in the ship's risk_reason as `Not done: <line> <the card's link>`
+(`hand_off_land` refuses a "Not done" with no card link). It never ends in "Needs from you: nothing".
+
 Beside the label, set two words for the people who ship changes, taking the Grunt's as a start:
 **Door** is one-way when reverting the commit can't undo it (rows rewritten or deleted, a
 message sent, something published or pushed to another repo), two-way otherwise. **Blast
@@ -187,7 +193,7 @@ radius** is a word or two for how far a slip reaches (`page`, `route`, `server`,
   "A test proves it" does. The ready
   note carries the count (`risk medium: tab fixes, proofs 9/13`).
 - **Verifier, when it ran:** `Verifier: <n> found, <n> fixed, <n> wrong` under the Risk line; each wrong one with its reason goes in "Not fixed".
-- **Done lines (features):** when your first reply showed done lines, tick each in the ready note (`done 5/5`) and name any not met, with why, in the report line. Bugs, chores and research have none.
+- **Done lines (features):** when your first reply showed done lines, tick each in the ready note (`done 5/5`); any not met goes as section 4's "Done when, line by line" says.
 - **Both:** under that line, `Process: <the skill, agent, doc or tool that sent this change the
   wrong way, and how>` or `Process: none`. Anything
   but none goes to the scheme's retro log (the answer-check hook writes it), where the process digest batches it.

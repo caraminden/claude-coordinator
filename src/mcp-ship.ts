@@ -50,6 +50,17 @@ export const PREP_ULTRA_REVIEWS = {
 };
 
 /** hand_off_land's answer: what happens next, the deploy, and what to do on a failure (its description's rules since #1575). */
+/**
+ * A ship whose summary or risk_reason says "Not done:" with no card's link (#2401; #2355 shipped half its Done when
+ * that way and ended on "Needs from you: nothing"): why it is refused, or null. An unmet line ends in a card (its link,
+ * `?e=<id>`, beside the Not done) or a person's quoted OK to drop it, which is then not a Not done.
+ */
+export function notDoneProblem(args: Record<string, unknown>): string | null {
+  const text = [args.summary, args.risk_reason].filter((v) => typeof v === 'string').join(' ');
+  if (!/\bnot[\s-]+done\b/i.test(text) || /[?&]e=\d+/.test(text)) return null;
+  return 'Not shipped: your summary or risk_reason says "Not done" with no card\'s link. Each Done when line not met gets a handoff and an ask_question card offering it (a start option), or a person\'s quoted OK to drop it (self-review 4, "Done when, line by line"). Post the card, put its link beside the Not done, and hand off again.';
+}
+
 export function handOffResult(args: Record<string, unknown>, contraptions: string[], deploys: boolean): string {
   const deploy = contraptions.length && args.deploy !== false && !args.into ? `, then deploys ${contraptions.join(', ')}; the shipped line says if it went live, so never call deploy_contraption or ask for a redeploy` : '';
   const end = args.stay_open === true ? 'leaves this minion open (stay_open)' : `dismisses this minion${deploys ? ' (or sets pending-deploy for a restart)' : ''}`;
@@ -249,7 +260,7 @@ export const HAND_OFF_LAND = () => ({
   // Always loaded (ALWAYS_LOAD, #1275), so every word here is in every minion's prompt: the how-to lives in the self-review skill.
   description:
     // Its other rules are in its refusals (uncommitted work, a conflict, a missing go) and its result (#1575).
-    'Ship: the server runs tools/land.sh in your worktree (a public/ diff needs the ui-screenshots critic run first, self-review 3).',
+    'Ship: the server runs tools/land.sh in your worktree (a public/ diff needs the ui-screenshots critic run first, self-review 3; "Not done:" takes its card\'s link).',
   inputSchema: {
     type: 'object',
     properties: {
@@ -359,6 +370,8 @@ export async function runShipTool(name: string, args: Record<string, unknown>): 
       return output;
     }
     case 'hand_off_land': {
+      const notDone = notDoneProblem(args);
+      if (notDone) throw new Error(notDone);
       const body: Record<string, unknown> = {};
       for (const k of ['summary', 'learned', 'risk', 'risk_reason', 'go', 'fix_proof', 'into', 'files', 'full', 'build', 'deploy', 'stay_open', 'waiting_on', 'probe', 'when'] as const) if (args[k] !== undefined) body[k] = args[k];
       if (args.fix === true) body.fix = true;

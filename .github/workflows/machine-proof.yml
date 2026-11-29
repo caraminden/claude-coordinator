@@ -31,7 +31,7 @@ jobs:
         run: Write-Output "machine-proof ok on $env:COMPUTERNAME"
   linux:
     if: inputs.os == 'linux'
-    runs-on: ${{ fromJSON(format('["self-hosted", "citadel-ci-linux", "proof-pc-{0}"]', inputs.machine)) }}
+    runs-on: ${{ fromJSON(format('["self-hosted", "citadel-ci-linux", "citadel-ci-linux-side", "proof-pc-{0}"]', inputs.machine)) }}
     timeout-minutes: 5
     steps:
       - name: Run a job on this Linux PC

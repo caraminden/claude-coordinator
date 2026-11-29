@@ -19,7 +19,7 @@ export const plainTitle = (/** @type {string} */ title) => title.replace(/^\s*(?
 function liveMember(m, t) {
   // An open blocking question isn't "stuck" while the turn works: blue with a question dot, red only once it has stopped to wait (Cara, 2026-11-28: "Blue, plus a question dot").
   if (t && m.state === 'blocked') return t.status === 'running' ? { state: 'running', word: 'building, with a question open with the Overseer', ask: true } : { state: 'blocked', word: "waiting on the Overseer's answer" };
-  if (t && (m.state === 'idle' || m.state === 'shipping') && t.status === 'running') return { state: 'running', word: 'building' };
+  if (t && (m.state === 'idle' || m.state === 'shipping' || m.state === 'shipped') && t.status === 'running') return { state: 'running', word: 'building' };
   if (t && m.state === 'running' && t.status !== 'running') return { state: 'idle', word: 'open' };
   return m;
 }

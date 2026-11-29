@@ -253,15 +253,18 @@ test('a member with a Shipped note reads shipped only when not at work (#2451)',
   const closed = mk('Shipped closed');
   const running = mk('Shipped running');
   const away = mk('Shipped sealed');
-  for (const t of [idle, closed, running, away]) {
+  const stuck = mk('Shipped blocked');
+  for (const t of [idle, closed, running, away, stuck]) {
     store.addEvent(t.id, 'note', { text: 'Shipped #1: x. Risk low: small.' });
     store.joinCabal(t.id, lead.id, p.id, t.title);
   }
   store.updateTicket(closed.id, { status: 'closed' });
   store.updateTicket(running.id, { status: 'running' });
   sealed.add(away.id);
+  store.addCabalAsk(lead.id, stuck.id, 'Need a go', true);
   const b = (await readBoard(store, lead.id, deps))!;
   const state = (title: string) => b.members.find((m) => m.title === title)!.state;
+  assert.equal(state('Shipped blocked'), 'blocked');
   assert.equal(state('Shipped idle'), 'shipped');
   assert.equal(state('Shipped closed'), 'shipped');
   assert.equal(state('Shipped running'), 'running', 'back at work after its ship');

@@ -1084,13 +1084,7 @@ function changeList(projectId, tv, key) {
   function frozenLine(e) {
     if (!e.frozen) return '';
     const at = pacificStamp(e.frozen.since);
-    return h(
-      'span',
-      { class: 'frozen stuck', title: 'The time is when Citadel first saw it frozen; nothing records who froze it.' },
-      h('b', { class: 'waits' }, `Frozen since ${at}`),
-      ' · to thaw it, run on perigee: ',
-      h('code', { style: 'display:inline-block;max-width:100%;overflow-x:auto;white-space:nowrap;vertical-align:bottom' }, e.frozen.thaw),
-    );
+    return h('span', { class: 'frozen stuck', title: 'The time is when Citadel first saw it frozen; nothing records who froze it.' }, h('b', { class: 'waits' }, `Frozen since ${at}`), ' · to thaw it, run on perigee: ', h('code', { class: 'thaw-cmd' }, e.frozen.thaw));
   }
   /** Who placed a waiter (#1358): a person's drag pins it; a Taskmaster's move says why it went there. */
   /** @param {Placed | null | undefined} p */

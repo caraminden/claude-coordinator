@@ -300,3 +300,4 @@ a.rel-next-name:hover { text-decoration: underline; }
   .rel-hist-what { grid-column: 1 / -1; }
   .rel-hist-took { grid-column: 1 / -1; text-align: left; font-size: 0.88em; }
 }
+.thaw-cmd { display: inline-block; max-width: 100%; overflow-x: auto; white-space: nowrap; vertical-align: bottom; } /* a class, not a style attribute: the page's CSP blocks one */

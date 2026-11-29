@@ -248,7 +248,7 @@ export function attentionStrip({ items, page, name, member = () => false, also =
   );
   const soonest = Math.min(...m.moving.map((i) => i.eta ?? Infinity).filter((t) => t > now));
   const calm = m.calm
-    ? emptyCard('Nothing needs you', [m.moving.length ? `${m.moving.length} moving by ${m.moving.length === 1 ? 'itself' : 'themselves'}` : 'nothing moving', lastLive ? `last ship live ${ago(lastLive)}` : '', Number.isFinite(soonest) ? `the next done by ~${pacificClock(soonest)}` : ''].filter(Boolean).join(' · '))
+    ? emptyCard('Nothing needs you', [m.moving.length ? `${m.moving.length} moving by ${m.moving.length === 1 ? 'itself' : 'themselves'}` : 'nothing moving', lastLive ? `last ship live ${ago(lastLive)}` : '', Number.isFinite(soonest) ? `the next one done ~${pacificClock(soonest)}` : ''].filter(Boolean).join(' · '))
     : '';
   const rows = [...m.here.map(itemRow), ...m.done.map(doneLine), ...m.moving.map(movingRow)];
   const box = rows.length || (!m.calm && links.length) ? h('div', { class: 'attn-box' }, head, ...rows) : '';

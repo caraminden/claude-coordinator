@@ -518,8 +518,8 @@ function targetCard(projectId, tv, alone) {
       title: nextTitle,
       open: lit,
       summary: n
-        ? [n.waitsOn ? waitsChip(n.waitsOn, { you }) : toneChip('info', stageName(n.stage)), h('span', {}, [`${lineRows} in the line`, n.eta && !n.waitingOn ? `~${shortSpan(Math.max(0, n.eta - Date.now()))} left` : ''].filter(Boolean).join(' · '))]
-        : sum('neutral', 'Nothing on its way', lineRows ? `${lineRows} in the line` : ''),
+        ? [n.waitsOn ? waitsChip(n.waitsOn, { you }) : toneChip('info', stageName(n.stage)), h('span', {}, [`${lineRows} in line`, n.eta && !n.waitingOn ? `~${shortSpan(Math.max(0, n.eta - Date.now()))} left` : ''].filter(Boolean).join(' · '))]
+        : sum('neutral', 'Nothing on its way', lineRows ? `${lineRows} in line` : ''),
     },
     n?.link ? h('p', {}, h('a', { class: 'rel-ver', href: n.link, target: '_blank', rel: 'noopener' }, releaseName(n), ' (try it)')) : '',
     n ? [stageTrack(n.stages, n, { labels: true }), nowLine(projectId, n), newsList(n)] : h('p', { class: 'muted' }, 'Nothing on its way.'),

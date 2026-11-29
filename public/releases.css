@@ -32,12 +32,17 @@ b.waits { color: var(--held); }
 /* The head matches a chat's (thread.css): the title's line, then the pills where a chat has its state, ‹ › × at the end. */
 @media (min-width: 801px) { .rel-head .close-view.narrow-only { display: none; } }
 /* Since #1423 it holds the CI page's list and tabs: Releases' own board is its first tab, its holds above the board. */
-.rel-tab, .rel-holds { display: flex; flex-direction: column; gap: 0.75rem; min-width: 0; }
-.rel-holds:empty { display: none; }
+.rel-tab { display: flex; flex-direction: column; gap: 0.75rem; min-width: 0; }
 .rel-body { display: flex; flex-direction: column; gap: 0.75rem; }
 .rel-empty { margin: 0.5rem 0; }
 .rel-card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 0.75rem 0.9rem; }
 .rel-card.hl { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+/* A target as a section of rows that open (#2353): no card around it, its heading the section's. */
+.rel-card.rel-rows { background: none; border: 0; padding: 0; display: grid; gap: 0.4rem; }
+.rel-card.rel-rows.hl { box-shadow: none; }
+.rel-card.rel-rows.hl .settings-row[data-part="releases-line"] { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 8px; }
+.rel-card.rel-rows > h3.settings-section { margin: 0.4rem 0 0; font-size: 0.78rem; }
+.rel-prev { margin-top: 0; }
 .rel-card > header { display: flex; align-items: center; gap: 0.5rem; }
 .rel-card h3 { margin: 0; flex: 1; font-size: 1.05em; display: flex; align-items: center; gap: 0.45rem; }
 .rel-card h4, .rel-all-wide > h4 { margin: 0.9rem 0 0.2rem; font-size: 0.75rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
@@ -135,8 +140,6 @@ b.waits { color: var(--held); }
 .rel-chip:has(.rel-chip-open:hover) { border-color: var(--control-line); }
 .turn-end .branch-status .rel-chip-slot { display: flex; min-width: 0; }
 /* Previous releases (Cara, 2026-11-12): collapsed under the card's next release and land line. */
-.rel-prev { margin-top: 0.7rem; }
-.rel-prev > summary { cursor: pointer; font-size: 0.75rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
 .rel-prev-list { list-style: none; margin: 0.2rem 0 0; padding: 0; display: flex; flex-direction: column; gap: 2px; font-size: 0.92em; }
 .rel-prev-list li { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 0.6rem; row-gap: 0.15rem; padding: 0.3rem 0.4rem; }
 .rel-prev-list li + li { border-top: 1px solid var(--line); }

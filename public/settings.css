@@ -299,7 +299,7 @@ a.settings-page-link .settings-row-title { display: inline-flex; align-items: ce
    their fix (amber bar: a person must answer; red: stuck), a fix's green done line, and moving rows with a live bar. */
 .attn-strip { display: grid; gap: 0.6rem; margin-bottom: 1rem; }
 .attn-strip:empty { display: none; }
-.attn-box { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); overflow: hidden; }
+.attn-box { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); overflow: hidden; container-type: inline-size; }
 .attn-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.5rem; padding: 0.5rem 0.75rem; background: color-mix(in srgb, var(--muted) 7%, var(--panel)); border-bottom: 1px solid var(--line); }
 .attn-also { margin-left: auto; font-size: 0.85em; color: var(--muted); }
 .attn-also a { color: var(--accent); }
@@ -320,6 +320,7 @@ a.button.attn-act.secondary { background: transparent; color: var(--ink); border
 .attn-done-mark { font-weight: 700; }
 .attn-done-what { font-size: 0.85em; color: var(--muted); min-width: 0; overflow-wrap: anywhere; }
 .attn-move { --h: var(--running); display: grid; gap: 0.35rem; padding: 0.5rem 0.75rem; }
+.attn-move .attn-top { align-items: baseline; flex-wrap: nowrap; }
 .attn-move .attn-what { flex: 1; }
 .attn-time { margin-left: auto; font-size: 0.85em; font-weight: 650; color: var(--running); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .attn-bar { display: block; height: 0.3rem; border-radius: 99px; background: color-mix(in srgb, var(--running) 12%, var(--panel)); overflow: hidden; }
@@ -327,7 +328,8 @@ a.button.attn-act.secondary { background: transparent; color: var(--ink); border
 .attn-bar.loose > i { width: 30%; animation: attn-loose 2.4s ease-in-out infinite alternate; }
 @keyframes attn-loose { from { transform: translateX(-10%); } to { transform: translateX(245%); } }
 @media (prefers-reduced-motion: reduce) { .attn-bar.loose > i { animation: none; width: 100%; opacity: 0.35; } .attn-bar > i { transition: none; } }
-@media (max-width: 640px) {
+/* A narrow box (a phone, or the page's detail pane beside two lists): the fix goes under its item. */
+@container (max-width: 560px) {
   .attn-item { flex-direction: column; align-items: stretch; gap: 0.5rem; }
   .attn-fix { align-self: flex-start; }
   .attn-also { margin-left: 0; flex-basis: 100%; }

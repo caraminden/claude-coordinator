@@ -32,6 +32,9 @@ const BLOCKED: [string, string?][] = [
   ['rm ~/.local/share/claude-coordinator/coordinator.db{,-wal}'],
   ['mv ~/.local/share/claude-coordinator/coordinator.db /tmp/'],
   ['rm ~/.local/share/claude-coordinator/state.db'],
+  // After a keyword the assignment is followed too: a live path in it is still caught.
+  ['for i in 1; do f=~/.local/share/claude-coordinator/state.db; rm $f; done'],
+  ['for i in 1; do f=$X/n$i.md; rm $f; done'],
   ['cp /tmp/old.db ~/.local/share/claude-coordinator/state.db-wal'],
   ['rm ~/.local/share/claude-coordinator/events.db'],
   ['mv ~/.local/share/claude-coordinator/events.db-wal /tmp/'],
@@ -539,6 +542,11 @@ const ALLOWED = [
   'rm -rf "$TMPDIR/out" && mkdir -p "$TMPDIR/out"',
   'd="$TMPDIR/out"; rm -rf "${d:?}"/*',
   'rm -rf "$TMPDIR"/*',
+  // An assignment right after do, then or else sets its variable (the rate of "can't tell what $f holds" didn't move after #425).
+  'for i in 1 2; do f=$TMPDIR/n$i.md; echo a > $f; done',
+  'for i in 1 2; do f=$TMPDIR/n$i.md; rm "$f"; done',
+  'if true; then f=$TMPDIR/x.json; sed -i s/a/b/ "$f"; fi',
+  'while true; do d=$(mktemp -d); rm -rf "$d"; done',
   'D=/tmp/x; rm -rf $D/state.db',
   'T=$(mktemp -d); cp a.db $T/; rm -rf $T',
   'D="$(mktemp -d /tmp/c86-XXXX)"; sqlite3 -readonly ~/.local/share/claude-coordinator/coordinator.db ".backup $D/coordinator.db"; sqlite3 $D/coordinator.db "delete from push_subscriptions"; rm -rf "$D"',
@@ -1526,6 +1534,21 @@ test("a dirty file checked out or restored: its diff is saved under the turn's T
       'git checkout -- a.txt || git show HEAD:./a.txt > a.txt',
     ])
       saved(ok);
+    // The single-file forms retro logs counted as refused (-q, a path with dots and folders) save and pass, clean or dirty.
+    mkdirSync(join(wt, '.github/workflows'), { recursive: true });
+    writeFileSync(join(wt, '.github/workflows/f.yml'), 'w\n');
+    sh('git add .github && git commit -qm w');
+    writeFileSync(join(wt, '.github/workflows/f.yml'), 'mine\n');
+    saved('git checkout -q -- .github/workflows/f.yml');
+    for (const ok of ['git checkout -q -- sub sub/c.txt', 'git checkout -- sub .github']) assert.equal(at(ok), null, ok);
+    for (const ok of ['git checkout -q -- a.txt', 'git checkout -q -- b.txt']) assert.equal(at(ok), null, ok);
+    // A refusal says which reason applied.
+    assert.match(at('git checkout -- "$F"') ?? '', /can't tell what \$F holds/);
+    assert.match(at('git checkout -- "*.txt"') ?? '', /`\*\.txt` is a pattern/);
+    assert.match(at('git checkout -- {a,b}.txt') ?? '', /a pattern, a brace list/);
+    assert.match(at('git checkout nosuchref -- a.txt') ?? '', /`nosuchref` is not a commit/);
+    assert.match(at('git checkout "$R" -- a.txt') ?? '', /can't tell which commit/);
+    assert.match(at('git checkout -- a.txt', mkdtempSync('/tmp/tw-norepo-')) ?? '', /git failed or did not answer .* run the same command again/);
     writeFileSync(join(wt, 'sub/c.txt'), 'mine\n');
     assert.match(readFileSync(saved('git checkout -- c.txt', join(wt, 'sub')), 'utf8'), /^\+mine$/m);
 

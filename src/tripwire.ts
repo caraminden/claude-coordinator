@@ -1224,6 +1224,8 @@ function segmentReason(seg: Segment, st: State, cfg: TripwireConfig): Verdict | 
   const takeAssignments = (orUnknown = false) => {
     while (i < words.length && (/^[A-Za-z_]\w*=/.test(words[i].text) || (orUnknown && words[i].unknown))) assigned.set(...assignment(words[i++], st, cfg));
   };
+  // `do f=…` and `then f=…`: an assignment right after a keyword sets its variable too, as one at the line's start does.
+  while (i < words.length - 1 && KEYWORDS.has(words[i].text)) i++;
   takeAssignments();
   const ghSet = () => [...assigned.keys()].find((v) => GH_VARS.test(v));
   if (ghSet()) return hard(`Setting ${ghSet()} is blocked. ${GH_ENV_WHY}`);

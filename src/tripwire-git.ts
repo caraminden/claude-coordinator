@@ -44,6 +44,11 @@ function git(dir: string, ...args: string[]): { status: number; out: string } | 
   return r.error || r.status === null ? null : { status: r.status, out: r.stdout };
 }
 
+/** git again once when it timed out: a busy disk (a btrfs stall) answers the second time, and a save can't be judged without it. */
+function gitRetry(dir: string, ...args: string[]): { status: number; out: string } | null {
+  return git(dir, ...args) ?? git(dir, ...args);
+}
+
 /** A minion's worktree: <data>/projects/<id>/tickets/<n>, in any scheme. */
 function inWorktree(dir: string, cfg: TripwireConfig): boolean {
   const projects = join(cfg.data, 'projects');
@@ -220,6 +225,8 @@ export interface Save {
 const RAW = ['--binary', '--no-color', '--no-ext-diff', '--no-textconv', '--no-relative', '--src-prefix=a/', '--dst-prefix=b/'];
 /** What a checkout or restore that writes the index throws away (staged, then unstaged), or one that writes only the worktree (unstaged only). */
 const parts = (head: boolean) => (head ? [['staged', '--cached'], ['unstaged']] : [['unstaged']]);
+/** An unknown word as the command wrote it: `$F/a.txt`, or `$(…)` for a substitution. */
+const shownWord = (w: Word) => (w.tmpl ?? w.text).replace(/\0([A-Za-z_]\w*)?\0/g, (_, n) => (n ? `$${n}` : '$(…)'));
 const shq = (p: string) => (/^[\w./@:+=-]+$/.test(p) ? p : `'${p.replace(/'/g, "'\\''")}'`);
 
 /** Each listed path with its mode, from `git ls-files -s -z` or `git ls-tree -r -z`: a NUL-ended `<mode> ...\t<path>` per entry. */
@@ -237,9 +244,9 @@ const entries = (out: string) =>
  * where a folder goes); `indexOnly`, whether the index has files the source lacks.
  */
 function inTheWay(dir: string, source: string | null, paths: string[]): { lost: string[]; indexOnly: boolean } | null {
-  const top = git(dir, 'rev-parse', '--show-toplevel');
-  const index = git(dir, 'ls-files', '-s', '-z', '--full-name', '--', ...paths);
-  const tree = source ? git(dir, 'ls-tree', '-r', '-z', '--full-name', source, '--', ...paths) : index;
+  const top = gitRetry(dir, 'rev-parse', '--show-toplevel');
+  const index = gitRetry(dir, 'ls-files', '-s', '-z', '--full-name', '--', ...paths);
+  const tree = source ? gitRetry(dir, 'ls-tree', '-r', '-z', '--full-name', source, '--', ...paths) : index;
   if (top?.status !== 0 || tree?.status !== 0 || index?.status !== 0) return null;
   const inTree = entries(tree.out);
   const inIndex = entries(index.out);
@@ -265,31 +272,41 @@ function inTheWay(dir: string, source: string | null, paths: string[]): { lost: 
  * (no TMPDIR, no saves list, a folder that isn't a repo) is refused.
  */
 function savePaths(cmd: string, paths: Word[], source: Word | undefined, index: boolean, overlay: boolean, dir: string | null, cfg: TripwireConfig, saves?: Save[]): Verdict | null {
-  const refused = hard(`\`${cmd}\` is blocked. ${NEVER_PATH}`);
+  // Each refusal says which reason applied: a pattern or unknown path, a source it can't read, or git itself not answering.
+  const refuse = (why: string) => hard(`\`${cmd}\` is blocked: ${why} ${NEVER_PATH}`);
+  const gitDown = (what: string) => refuse(`git failed or did not answer (${what}) in ${dir}, so the tripwire can't tell whether the file holds uncommitted work. This is usually a busy disk: run the same command again.`);
   // Codex turns' hook has no saves list: there the old way still holds.
   if (!dir || !saves || !(cfg.env ?? process.env).TMPDIR) return hard(`\`${cmd}\` is blocked: this turn can't save the file's uncommitted changes first. Commit first (a WIP commit is fine), or write it over from HEAD on purpose: \`git show HEAD:./path > path\`.`);
   // A pathspec's magic (`:/`, `:(glob)`), a pattern or a brace list (bash expands `{a,b}.txt` to two files) can reach
   // more than the word it names. A folder or `.` names what it holds, which `git diff` of it saves (#2038).
-  if (paths.some((w) => w.unknown || /[*?[{}]/.test(w.text) || w.text.startsWith(':'))) return refused;
+  {
+    const bad = paths.find((w) => w.unknown || /[*?[{}]/.test(w.text) || w.text.startsWith(':'));
+    if (bad) return refuse(bad.unknown ? `the tripwire can't tell what ${shownWord(bad)} holds, so the path could be anything.` : `\`${bad.text}\` is a pattern, a brace list or a pathspec with magic, which can reach more files than it names.`);
+  }
   if (!paths.length) return null;
   const texts = paths.map((w) => w.text);
-  if (source && (source.unknown || source.text.startsWith('-') || git(dir, 'rev-parse', '--verify', '--quiet', `${source.text}^{tree}`)?.status !== 0)) return refused;
+  if (source) {
+    if (source.unknown || source.text.startsWith('-')) return refuse(`the tripwire can't tell which commit \`${shownWord(source)}\` is.`);
+    const tree = gitRetry(dir, 'rev-parse', '--verify', '--quiet', `${source.text}^{tree}`);
+    if (!tree) return gitDown('rev-parse');
+    if (tree.status !== 0) return refuse(`\`${source.text}\` is not a commit the tripwire can read.`);
+  }
   // Untracked things where the files go are written over, which no diff holds.
   const seen = inTheWay(dir, source?.text ?? null, texts);
-  if (!seen) return refused;
+  if (!seen) return gitDown('ls-files');
   const lost = seen.lost;
   if (lost.length) return hard(`\`${cmd}\` is blocked: it would write over ${lost.length} untracked file(s) (${lost.slice(0, 5).join(', ')}${lost.length > 5 ? ', …' : ''}), which the tripwire can't save. Move them aside or commit them first (a WIP commit is fine).`);
   // A checkout keeps the index's files its source lacks, staged edits and all, so the patches can't recreate them until they're cleared.
   const stray = overlay && seen.indexOnly;
   if (source) {
     // An open conflict's markers and hand edits make no patch `git apply` takes back.
-    const open = git(dir, 'diff', '--name-only', '--diff-filter=U', '--', ...texts);
-    if (open?.status !== 0) return refused;
+    const open = gitRetry(dir, 'diff', '--name-only', '--diff-filter=U', '--', ...texts);
+    if (open?.status !== 0) return gitDown('diff --diff-filter=U');
     if (open.out.trim())
       return hard(`\`${cmd}\` is blocked: it would write over the open conflict in ${open.out.trim().split('\n').slice(0, 5).join(', ')}, which the tripwire can't save. Take a side with \`git checkout --ours -- path\` or \`--theirs\` (they pass mid-merge), or finish the file and \`git add\` it first.`);
   }
-  const quiet = parts(index).map(([, ...flags]) => git(dir, 'diff', '--quiet', ...flags, '--', ...texts)?.status);
-  if (quiet.some((q) => q !== 0 && q !== 1)) return refused;
+  const quiet = parts(index).map(([, ...flags]) => gitRetry(dir, 'diff', '--quiet', ...flags, '--', ...texts)?.status);
+  if (quiet.some((q) => q !== 0 && q !== 1)) return gitDown('diff --quiet');
   if (!quiet.includes(1)) return null;
   // The patches apply to HEAD's version (index too) or the index's (worktree only); another source leaves the files elsewhere.
   const back = index ? (source?.text === 'HEAD' && !stray ? '' : 'restore --source=HEAD --staged --worktree') : source ? 'restore' : '';

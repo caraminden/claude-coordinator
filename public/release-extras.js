@@ -202,7 +202,7 @@ export function watchBlock() {
     'section',
     { class: 'rel-watch' },
     h('h3', { class: 'settings-section', 'data-hue': 'running' }, 'Post-deploy watch'),
-    showFirst({ key: 'watch-deploys', items: rows, n: 5, noun: 'deploys', wrap: (xs) => h('div', { class: 'settings-rows' }, ...xs) }),
+    showFirst({ key: 'watch-deploys', items: rows, n: 1, noun: 'deploys', wrap: (xs) => h('div', { class: 'settings-rows' }, ...xs) }),
     h('p', { class: 'look-prose' }, 'Each reading in the window after a deploy against the same window before it. It only warns: it never reverts.'),
   );
 }

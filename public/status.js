@@ -985,7 +985,7 @@ export function statusPane(onData = () => {}) {
   // its apps', in one row that opens; a reading that rings is also an item in the strip on top, with its Investigate. The day
   // strips are for looking back: a reference row under it.
   const [box, boxSum] = settingsRow({ key: 'st-box', part: 'status-box', icon: 'box', hue: 'muted', title: 'Box health', summary: [toneChip('neutral', 'Reading…')] }, pills, detail);
-  const [days] = settingsRow({ key: 'st-days', part: 'status-days', icon: 'rows', hue: 'accent', title: 'Day by day', summary: [toneChip('violet', 'Reference'), 'what each day held, a strip a day'] }, strips);
+  const [days] = settingsRow({ key: 'st-days', part: 'status-days', icon: 'rows', hue: 'accent', title: 'Day by day', summary: [toneChip('violet', 'Reference'), 'a strip a day'] }, strips);
   const el = /** @type {HTMLDivElement & { show: (to: number | 'all') => void, richer: (i: AttentionItem) => AttentionItem }} */ (h('div', { class: 'st-page' }, h('div', { class: 'settings-rows st-rows' }, box, days)));
   const lines = shipLinePanel(el);
   const workers = workersPanel(el);

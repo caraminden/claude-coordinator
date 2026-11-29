@@ -126,6 +126,9 @@ scheme=${2:-}
 once=${4:-}
 url=${5:-}
 url=${url%/}
+# Its owner's upload cap in Mbit/s for the slot's .env (friends' PCs F4, tools/ci-upload.sh); empty: none.
+upload=${6:-}
+[[ -z $upload || $upload =~ ^[1-9][0-9]{0,4}$ ]] || die 'the upload cap must be a whole number of Mbit/s'
 [[ $scheme =~ ^[0-9]{1,9}$ ]] || die 'scheme must be a scheme id'
 [[ $url =~ ^https?://[^[:space:]\"\'\`]+$ ]] || die 'url must be an http(s) address'
 [[ -n ${CC_MACHINE_TOKEN:-} ]] || die 'No machine token: set CC_MACHINE_TOKEN (the agent does).'
@@ -213,7 +216,7 @@ fi
 systemctl reset-failed "$unit" 2>/dev/null || true
 systemd-run --quiet --collect --unit "$unit" --uid "$user" --gid "$user" --working-directory "$dir" \
   --property Slice=citadel-runners.slice --property Nice=10 --property KillMode=mixed \
-  --setenv HOME="$dir/home" /bin/bash "$pool/launch-slot.sh" "$dir" "$once" "$url"
+  --setenv HOME="$dir/home" /bin/bash "$pool/launch-slot.sh" "$dir" "$once" "$url" ${upload:+"$upload"}
 
 # The launcher's first lines say whether the scheme's user got its config: read as that user, never as root.
 for _ in $(seq 1 40); do

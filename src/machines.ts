@@ -35,6 +35,7 @@ import { pausedRoles, setPaused } from './machine-pause.ts';
 import { legacyFromRoles, ROLE_NAMES, rolesCannot, type Role } from './machine-roles.ts';
 import { POOLED_WINDOWS, WindowsPool, WS_SUFFIX } from './machine-pick.ts';
 import type { RunnerManifest, RunnerUpdate } from './ci-runner.ts';
+import { mannersOf } from './owner-busy.ts';
 
 /** A VM on a computer (Build 10 H4): it shows only on its host's card, and its owner is its host's. */
 export const isVm = (m: Pick<Machine, 'vm_of'>): boolean => m.vm_of != null;
@@ -551,6 +552,8 @@ export class MachineRelay {
     });
     return {
       ...st,
+      // Its owner's manners and what holds new work now (friends' PCs F4, src/owner-busy.ts).
+      manners: { ...mannersOf(this.store, machine.id), held: this.held?.(machine.id) ?? null },
       always_on: !!machine.always_on,
       checked: check,
       checking: this.checks.has(machine.id),
@@ -683,6 +686,8 @@ export class MachineRelay {
 
   /** Workers' own programs and self-tests (src/worker-join.ts); absent in a test that builds none. */
   workers: WorkerJoin | null = null;
+  /** Which of its owner's manners hold new work there now (src/owner-busy.ts OwnerBusy.held); absent in a test that builds none. */
+  held: ((machineId: number) => string | null) | null = null;
   /** Roles' Set up and self-tests (Build 7 M4, src/role-setup.ts); absent in a test that builds none. */
   roleSetups: RoleSetups | null = null;
 

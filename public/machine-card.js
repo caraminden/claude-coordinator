@@ -10,6 +10,7 @@ import { blocking, cannot, capsLine, changeRole, managesRoles, noMsvc, orderLine
 import { heldCaps, signInPart, workerSection, workerState } from './machine-worker-row.js';
 import { setupPart } from './role-setup-card.js';
 import { lastRun } from './role-setup.js';
+import { toast } from './ui/status.js';
 
 /** @import { MachineRole, MachineRoleKey, MachineRow, WorkerMachine } from './types.js' */
 /** @typedef {() => void} Redraw */
@@ -345,7 +346,7 @@ function changeUse(c, redraw, path, body, next, label) {
     apply: () => {
       c.use = next(c.use ?? { pause: null, busy: null });
       // The chip and the line say it at once; the server's own words come with its answer.
-      c.off = c.off === 'is offline' ? c.off : c.use.pause ? `is paused ${c.use.pause.words}` : c.use.busy?.memory && !c.use.busy.anyway ? `is stepping back: ${c.use.busy.why}` : null;
+      c.off = c.off === 'is offline' ? c.off : c.use.pause ? `is paused ${c.use.pause.words}` : c.use.held ? `is ${c.use.held}` : c.use.busy?.memory && !c.use.busy.anyway ? `is stepping back: ${c.use.busy.why}` : null;
       redraw();
     },
     send: () =>
@@ -415,19 +416,126 @@ function ciUsePart(c, redraw) {
   return h(
     'div',
     { class: 'mcard-ci-use' },
-    pause
-      ? [h('span', {}, h('b', {}, `Paused ${pause.words}`), h('span', { class: 'muted' }, ` by ${pause.by}: no new CI job starts here; running ones finish.`)), btn(`Resume ${holds}`, resume)]
-      : busy && !busy.anyway
-        ? busy.memory
-          ? [h('span', {}, h('b', {}, `Stepping back: ${busy.why}.`), h('span', { class: 'muted' }, " No new CI job starts here until it's quiet again; running ones finish.")), h('span', { class: 'mcard-ci-acts' }, btn('Run CI anyway', anyway, 'Start CI jobs here again until this clears'), btn('Pause', pick))]
-          : // A busy spell narrows CI's room rather than stopping it (Cara, 2026-11-28, #2275: "run a few at a time while I am playing a game").
-            [
-              h('span', {}, h('b', {}, `Leaving you room: ${busy.why}.`), h('span', { class: 'muted' }, " Fewer new CI jobs start here, keeping more of the PC free for you until it's quiet again; running ones finish.")),
-              h('span', { class: 'mcard-ci-acts' }, btn('Run CI anyway', anyway, 'Use the usual room until this clears'), btn('Pause', pick)),
-            ]
-        : [busy ? h('span', { class: 'muted' }, `Running CI anyway: ${busy.why}.`) : null, h('span', { class: 'spacer' }), btn('Pause', pick, 'Start no new CI jobs here for a while')],
+    !pause && c.use.held
+      ? [h('span', {}, h('b', {}, `${heldLabel(c.use.held)}.`), h('span', { class: 'muted' }, ` Not lending now: ${c.name} is ${c.use.held}. No new CI job starts here; running ones finish.`)), btn('Pause', pick)]
+      : pause
+        ? [h('span', {}, h('b', {}, `Paused ${pause.words}`), h('span', { class: 'muted' }, ` by ${pause.by}: no new CI job starts here; running ones finish.`)), btn(`Resume ${holds}`, resume)]
+        : busy && !busy.anyway
+          ? busy.memory
+            ? [h('span', {}, h('b', {}, `Stepping back: ${busy.why}.`), h('span', { class: 'muted' }, " No new CI job starts here until it's quiet again; running ones finish.")), h('span', { class: 'mcard-ci-acts' }, btn('Run CI anyway', anyway, 'Start CI jobs here again until this clears'), btn('Pause', pick))]
+            : // A busy spell narrows CI's room rather than stopping it (Cara, 2026-11-28, #2275: "run a few at a time while I am playing a game").
+              [
+                h('span', {}, h('b', {}, `Leaving you room: ${busy.why}.`), h('span', { class: 'muted' }, " Fewer new CI jobs start here, keeping more of the PC free for you until it's quiet again; running ones finish.")),
+                h('span', { class: 'mcard-ci-acts' }, btn('Run CI anyway', anyway, 'Use the usual room until this clears'), btn('Pause', pick)),
+              ]
+          : [busy ? h('span', { class: 'muted' }, `Running CI anyway: ${busy.why}.`) : null, h('span', { class: 'spacer' }), btn('Pause', pick, 'Start no new CI jobs here for a while')],
     held,
   );
+}
+
+/** @typedef {NonNullable<MachineRow['manners']>} Manners */
+
+/** What holds new work in a word or three: "Lending again at 22:00 PST", "On battery", "Metered connection". @param {string} held src/owner-busy.ts heldWords */
+const heldLabel = (held) => {
+  const at = /\(lending again at (.+)\)$/.exec(held);
+  return at ? `Lending again at ${at[1]}` : held === 'on battery' ? 'On battery' : held === 'on a metered connection' ? 'Metered connection' : held;
+};
+
+/**
+ * Its owner's manners (friends' PCs F4; Cara, 2026-11-29, "Good-guest limits"): lending hours in their own time zone, wait
+ * on battery and on a metered connection, and an upload cap. They hold only new work, for every role it lends (CI, builds,
+ * GPU jobs); each change shows at once and goes behind, and a failure puts it back with a toast and Retry.
+ * @param {MachineRow} m @param {CiPoolMachine | null} c @param {Redraw} redraw
+ */
+function mannersPart(m, c, redraw) {
+  const has = m.manners;
+  if (!has || !isMine(m) || !['ci', 'builds', 'gpu'].some((k) => roleOf(m, /** @type {MachineRoleKey} */ (k))?.on)) return null;
+  const cur = has;
+  // The pool's newer word on what holds it, where CI is lent; the machine row's otherwise.
+  const held = c?.use ? (c.use.held ?? null) : cur.held;
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const save = (/** @type {Partial<Manners>} */ change, /** @type {string} */ label) => {
+    const was = { ...cur };
+    optimistic({
+      key: `machine-manners:${m.id}`,
+      apply: () => {
+        m.manners = { ...cur, ...change };
+        redraw();
+      },
+      send: () =>
+        api(`api/machines/${m.id}/manners`, { method: 'POST', body: change }).then((/** @type {Manners} */ back) => {
+          m.manners = back;
+          redraw();
+        }),
+      undo: () => {
+        m.manners = was;
+        redraw();
+      },
+      label: `${label} on ${m.name}`,
+    });
+  };
+  const hours = cur.hours;
+  const time = (/** @type {'from' | 'to'} */ end, /** @type {string} */ label) =>
+    h('input', {
+      type: 'time',
+      value: hours?.[end] ?? '',
+      'aria-label': label,
+      onchange: (/** @type {Event} */ e) => {
+        const v = /** @type {HTMLInputElement} */ (e.currentTarget).value;
+        if (hours && v) save({ hours: { ...hours, [end]: v } }, 'change the lending hours');
+      },
+    });
+  const check = (/** @type {'battery' | 'metered'} */ k, /** @type {string} */ label) => h('label', { class: 'row small' }, h('input', { type: 'checkbox', checked: cur[k], onchange: (/** @type {Event} */ e) => save({ [k]: /** @type {HTMLInputElement} */ (e.currentTarget).checked }, `change "${label}"`) }), label);
+  const upload = h('input', {
+    type: 'number',
+    min: '1',
+    max: '10000',
+    step: '1',
+    placeholder: 'no cap',
+    value: cur.upload_mbps === null ? '' : String(cur.upload_mbps),
+    'aria-label': 'Upload cap in Mbit/s',
+    class: 'mcard-manners-num',
+    onchange: (/** @type {Event} */ e) => {
+      const raw = /** @type {HTMLInputElement} */ (e.currentTarget).value.trim();
+      const n = raw === '' ? null : Number(raw);
+      if (n !== null && (!Number.isInteger(n) || n < 1 || n > 10_000)) return toast('Upload cap: a whole number of Mbit/s from 1 to 10000, or blank for no cap', { tone: 'danger' });
+      save({ upload_mbps: n }, 'set the upload cap');
+    },
+  });
+  const sum = [hours ? `lends ${hours.from}–${hours.to}` : 'lends any time', cur.battery || cur.metered ? `waits ${[cur.battery ? 'on battery' : '', cur.metered ? 'on metered' : ''].filter(Boolean).join(' and ')}` : '', cur.upload_mbps ? `uploads up to ${cur.upload_mbps} Mbit/s` : ''].filter(Boolean).join(' · ');
+  const box = h(
+    'details',
+    { class: 'mcard-manners', open: !!view?.mannersOpen?.has(m.id) },
+    h('summary', { class: 'small' }, h('b', {}, 'Lending hours and manners'), ' ', h('span', { class: 'muted' }, sum), held ? [' ', toneChip('neutral', heldLabel(held))] : null),
+    h(
+      'div',
+      { class: 'mcard-manners-body' },
+      h(
+        'div',
+        { class: 'row small' },
+        h('span', {}, 'Lend'),
+        h(
+          'select',
+          {
+            'aria-label': 'Lending hours',
+            onchange: (/** @type {Event} */ e) => save({ hours: /** @type {HTMLSelectElement} */ (e.currentTarget).value === 'any' ? null : { from: '22:00', to: '08:00', zone } }, 'change the lending hours'),
+          },
+          h('option', { value: 'any', selected: !hours }, 'any time'),
+          h('option', { value: 'hours', selected: !!hours }, 'only from'),
+        ),
+        hours ? [time('from', 'Lending from'), h('span', {}, 'to'), time('to', 'Lending until'), h('span', { class: 'muted' }, hours.zone === zone ? 'your time' : hours.zone)] : null,
+      ),
+      check('battery', 'Wait while it runs on battery'),
+      check('metered', 'Wait on a metered connection'),
+      h('label', { class: 'row small' }, 'Upload to Citadel at most', upload, 'Mbit/s'),
+      h('p', { class: 'muted small' }, 'These hold only new CI jobs, builds and GPU jobs; running ones finish, and the PC stays awake only while one runs. A GPU job waits for its job hours and these hours both; your own "Run now" passes both.'),
+    ),
+  );
+  box.addEventListener('toggle', () => {
+    if (box.open && view) (view.mannersOpen ??= new Set()).add(m.id);
+    else view?.mannersOpen?.delete(m.id);
+  });
+  return box;
 }
 
 /**
@@ -437,7 +545,7 @@ function ciUsePart(c, redraw) {
 export const measuredWords = (m) => (m ? `measured ${m.threads} over ${m.runs} run${m.runs === 1 ? '' : 's'}` : 'not measured yet');
 
 /** The CI chip: what the line says, in a word. @param {CiPoolMachine} c */
-const ciChip = (c) => (c.off === 'is offline' || !c.off ? null : c.use?.pause ? toneChip('neutral', 'Paused') : c.use?.busy ? toneChip('warn', 'Stepping back') : c.off.startsWith('has only ') ? toneChip('warn', 'Low on disk') : toneChip('neutral', c.off));
+const ciChip = (c) => (c.off === 'is offline' || !c.off ? null : c.use?.pause ? toneChip('neutral', 'Paused') : c.use?.held ? toneChip('neutral', 'Not lending now') : c.use?.busy ? toneChip('warn', 'Stepping back') : c.off.startsWith('has only ') ? toneChip('warn', 'Low on disk') : toneChip('neutral', c.off));
 
 /**
  * Citadel's disk on the PC (friends' PCs F3): "Citadel keeps 41 of 60 GB here · 210 GB free on the drive", and the low-disk
@@ -524,6 +632,7 @@ export function machineCard(m, { live, redraw, tools, head = null, details }) {
     !o.choose && !gone && roles.some((r) => r.on) && offs.length ? h('div', { class: 'muted small' }, `${offs.map((r) => r.name).join(', ')} ${offs.length === 1 ? 'is' : 'are'} off. `, h('button', { type: 'button', class: 'link small', onclick: () => ((o.choose = true), redraw()) }, 'Change')) : null,
     splitBar(m, pc),
     ciPart(live?.ci?.find((x) => x.id === m.id) ?? null, redraw),
+    mannersPart(m, live?.ci?.find((x) => x.id === m.id) ?? null, redraw),
     details ? more : null,
   );
 }

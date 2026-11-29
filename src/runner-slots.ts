@@ -13,6 +13,7 @@ import { hostsCi, type Listed, type RunnerOs, type RunnerTokens } from './ci-run
 import type { Machine, Project, Store } from './db.ts';
 import { HttpError } from './http.ts';
 import { isVm, type MachineRelay } from './machines.ts';
+import { mannersOf } from './owner-busy.ts';
 import { needsOf } from './runner-pool.ts';
 import { thrown } from './thrown.ts';
 
@@ -160,7 +161,9 @@ export class RunnerSlots {
   private async send(project: Project, machine: Machine, os: RunnerOs, slot: number, labels: string[], name: string, session: boolean): Promise<{ name: string; ok: boolean; output: string }> {
     const config = await this.tokens.jit(machine, project, name, labels);
     const once = this.once.put(config);
-    const r = await this.relay.runnerJob(machine.id, { op: 'start', scheme: project.id, slot, once, name, ...(session ? { session: true } : {}) }, os, START_MS);
+    // Its owner's upload cap (F4) goes to the slot's .env for tools/ci-upload.sh; sent only when set, as an agent from before it refuses the key.
+    const upload = mannersOf(this.store, machine.id).upload_mbps;
+    const r = await this.relay.runnerJob(machine.id, { op: 'start', scheme: project.id, slot, once, name, ...(session ? { session: true } : {}), ...(upload ? { upload_mbps: upload } : {}) }, os, START_MS);
     if (!r.ok) {
       // Never started (or its launcher never asked): GitHub keeps the registration, so take this one off now.
       this.once.drop(once);

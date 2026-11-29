@@ -148,6 +148,8 @@ export interface MachineReport {
 /** A machine as the Machines page gets it (src/machines.ts view, GET api/machines and the `machines` stream message): the fields the role cards and worker row read. */
 export interface MachineRow {
   id: number;
+  /** Its owner's manners (friends' PCs F4, src/owner-busy.ts Manners) and what holds new work now; left out by a server from before them. */
+  manners?: { hours: { from: string; to: string; zone: string } | null; battery: boolean; metered: boolean; upload_mbps: number | null; held: string | null };
   name: string;
   owner_id: number | null;
   online: boolean;

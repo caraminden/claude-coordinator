@@ -52,6 +52,8 @@ param(
   [switch]$Session,
   # Delete only: the slot's desktop-<n> folder, not its slot-<n>.
   [switch]$Desktop,
+  # Start only: its owner's upload cap in Mbit/s for the slot's .env (F4, tools/ci-upload.sh); 0: none.
+  [int]$UploadMbps = 0,
   [string]$MachineToken = $env:CC_MACHINE_TOKEN,
   # Tests and the P2 proof only; the agent never passes them.
   [string]$Pool = 'C:\citadel-pool',
@@ -317,7 +319,7 @@ $launcher = Join-Path $Pool 'launch-slot.ps1'
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'launch-slot.ps1') -Destination $launcher -Force
 
 $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-$taskArgs = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$launcher`" -Slot `"$dir`" -Once $Once -CitadelUrl $CitadelUrl -SccachePort $(Get-SlotPort $Scheme $Slot)"
+$taskArgs = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$launcher`" -Slot `"$dir`" -Once $Once -CitadelUrl $CitadelUrl -SccachePort $(Get-SlotPort $Scheme $Slot) -UploadMbps $UploadMbps"
 if ($person) {
   # On the person's own desktop, where a desktop job's windows must show (add-runner.ps1 -Visible); no console of its own.
   $action = New-ScheduledTaskAction -Execute (Join-Path $env:SystemRoot 'System32\conhost.exe') -Argument "--headless `"$ps`" $taskArgs" -WorkingDirectory $dir

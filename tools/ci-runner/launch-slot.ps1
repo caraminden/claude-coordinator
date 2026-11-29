@@ -14,6 +14,8 @@ param(
   [Parameter(Mandatory)][string]$CitadelUrl,
   # The slot's own sccache server port (runner-slot.ps1's Get-SlotPort); 0: none set.
   [int]$SccachePort = 0,
+  # Its owner's upload cap in Mbit/s (friends' PCs F4), which tools/ci-upload.sh reads from the slot's .env; 0: none.
+  [int]$UploadMbps = 0,
   [string]$GitBin = 'C:\Program Files\Git\bin'
 )
 $ErrorActionPreference = 'Stop'
@@ -81,6 +83,7 @@ try {
   # Its own sccache server (#2305): a job's processes end with it, sccache's server too, so slots sharing a port broke
   # each other's builds mid-compile (os error 10054).
   $last = if ($SccachePort -gt 0) { @("SCCACHE_SERVER_PORT=$SccachePort") } else { @() }
+  if ($UploadMbps -gt 0) { $last += "CITADEL_UPLOAD_MBPS=$UploadMbps" }
   $lines = @(Merge-SlotEnv $own $schemeEnv $last)
   $lines | Set-Content -LiteralPath (Join-Path $Slot '.env') -Encoding ASCII
   if (Test-Path -LiteralPath $schemeEnv -PathType Leaf) { Log "the slot's .env takes $schemeEnv's lines" }

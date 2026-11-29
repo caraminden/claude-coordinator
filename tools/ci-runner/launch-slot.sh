@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # One-job runner launcher (runner pool P2, #2269): the low-rights half, the Linux twin of launch-slot.ps1. runner-slot.sh
 # start runs it as the scheme's user in the slot's transient unit:
-#   launch-slot.sh <slot folder> <one-time id> <machines url>
+#   launch-slot.sh <slot folder> <one-time id> <machines url> [upload cap in Mbit/s]
 # It wipes the last runner's registration files and writes .env with the slot's own home and its scheme's own lines, then swaps the one-time id for
 # the runner's just-in-time config at Citadel and starts the runner with it in ACTIONS_RUNNER_INPUT_JITCONFIG, never on a
 # command line or in a file (the runner reads the variable and clears it from its own environment). Each step goes to
@@ -10,6 +10,9 @@ set -uo pipefail
 dir=$1
 once=$2
 url=${3%/}
+# Its owner's upload cap (friends' PCs F4), which tools/ci-upload.sh reads from the slot's .env.
+upload=${4:-}
+[[ -z $upload || $upload =~ ^[1-9][0-9]{0,4}$ ]] || upload=''
 log=$dir/slot.log
 [[ -f $log ]] && mv -f "$log" "$dir/slot.prev.log"
 say() { printf '%s %s\n' "$(date -Is)" "$*" >> "$log"; }
@@ -49,7 +52,7 @@ merge_env() {
 }
 scheme_env=$(dirname "$(dirname "$dir")")/$(basename "$(dirname "$dir")").env
 # sccache keeps its cache in the slot's own home (~/.cache/sccache), held to 4 GB (friends' PCs F3): the agent's disk budget counts it with the slot.
-merge_env "$scheme_env" 'DOTNET_CLI_TELEMETRY_OPTOUT=1' 'DOTNET_NOLOGO=1' "HOME=$dir/home" 'SCCACHE_CACHE_SIZE=4G' > .env
+merge_env "$scheme_env" 'DOTNET_CLI_TELEMETRY_OPTOUT=1' 'DOTNET_NOLOGO=1' "HOME=$dir/home" 'SCCACHE_CACHE_SIZE=4G' ${upload:+"CITADEL_UPLOAD_MBPS=$upload"} > .env
 [[ -f $scheme_env ]] && say "the slot's .env takes $scheme_env's lines"
 cfg=$(curl -fsS -X POST -H 'Content-Type: application/json' --data "{\"once\":\"$once\"}" "$url/api/machines/runner-jit" 2>&1) || fail "Citadel didn't hand over the runner's config: ${cfg:0:200}"
 [[ $cfg =~ ^[A-Za-z0-9+/=]{100,}$ ]] || fail "Citadel's answer isn't a runner config"

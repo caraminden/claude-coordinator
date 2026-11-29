@@ -10,7 +10,8 @@
 #   --name    what the file is called in the store (default: PATH's name, plus .tar.gz for a folder)
 #   --target  what the cleanup rules group by beside the workflow, for a workflow that builds several things
 # A report that can't be uploaded warns and passes; a build or release that can't fails the step.
-# CITADEL_STORE_URL overrides where the store is.
+# CITADEL_STORE_URL overrides where the store is. CITADEL_UPLOAD_MBPS, a whole number of Mbit/s (a lent PC's owner's cap,
+# in its CI slot's .env), keeps the upload under it with curl's --limit-rate.
 set -euo pipefail
 
 store=${CITADEL_STORE_URL:-http://perigee.tail59477f.ts.net:8574}
@@ -74,6 +75,13 @@ get_token() {
 }
 get_token
 
+# The owner's cap, in bytes a second; a capped upload's time limit grows to twice what the file takes at that pace.
+limit=() max=1800
+if [[ ${CITADEL_UPLOAD_MBPS:-} =~ ^[1-9][0-9]{0,4}$ ]]; then
+  rate=$((CITADEL_UPLOAD_MBPS * 125000))
+  limit=(--limit-rate "$rate")
+  max=$((1800 + 2 * $(wc -c < "$file") / rate))
+fi
 url="$store/api/ci-store/$name?kind=$kind${target:+&target=$target}"
 # 503: the store is taking other jobs' uploads and has no room to take this one beside them yet, or it
 # couldn't read GitHub's signing keys to check the run token (it tries again within seconds).
@@ -82,7 +90,7 @@ url="$store/api/ci-store/$name?kind=$kind${target:+&target=$target}"
 for try in 1 2 3 4 5 6; do
   rc=0
   code=$(printf 'header = "Authorization: Bearer %s"\n' "$token" |
-    curl -sS --config - --max-time 1800 --connect-timeout 15 -T "$file" -o "$tmp/answer" -w '%{http_code}' "$url") || rc=$?
+    curl -sS --config - ${limit[@]+"${limit[@]}"} --max-time "$max" --connect-timeout 15 -T "$file" -o "$tmp/answer" -w '%{http_code}' "$url") || rc=$?
   if [ "$rc" != 0 ]; then
     case $rc in 6|7|18|28|35|52|55|56) [ "$try" != 6 ] || give_up "the store at $store didn't answer"; sleep "${CI_UPLOAD_WAIT:-30}"; get_token; continue ;; esac
     give_up "the store at $store didn't answer"

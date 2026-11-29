@@ -516,6 +516,8 @@ export interface CiPoolMachine {
   use?: {
     pause: { until: number | null; by: string; at: number; words: string } | null;
     busy: { why: string; since: number; anyway: boolean; memory?: boolean } | null;
+    /** Its owner's manners holding new starts (F4, src/owner-busy.ts heldWords), after "is "; null or left out: none. */
+    held?: string | null;
   } | null;
   /** The schemes it lends CI still on their standing runners, which Pause doesn't hold. */
   standing?: number[];

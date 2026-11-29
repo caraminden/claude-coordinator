@@ -2450,6 +2450,7 @@ const ownerBusy = new OwnerBusy({
   // F4: its agent keeps the PC awake while a CI job, a build, a GPU job or a minion turn of Citadel's runs there.
   running: (id) => runnerPool.bookedOn(id, 'windows', ciLoad.runnerThreads(id)) + runnerPool.bookedOn(id, 'linux', ciLoad.runnerThreads(id)) > 0 || store.machineJobs({ machine: id, states: ['starting', 'running'] }, 1).length > 0 || runner.turnLine.used(id) > 0,
 });
+machines.held = (id) => ownerBusy.held(id);
 // Build 11 P5 (src/runner-fallback.ts): a pool job no machine could take for 10 minutes moves on: a public repo's to
 // GitHub's runners, a private repo's Windows job too while under 80% of the included minutes, a private repo's Linux job
 // to perigee; the scheme's Taskmaster hears once. A preview or boot check never restarts a run.

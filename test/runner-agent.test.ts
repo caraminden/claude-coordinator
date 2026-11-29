@@ -20,6 +20,7 @@ import {
   jobCommand,
   LinuxSqueeze,
   personIdle,
+  reconnectWait,
   redact,
   runCommand,
   runnerUse,
@@ -874,5 +875,58 @@ test('a copy 25 days past its last good update drains the slots: no start meanwh
     assert.deepEqual(f.ran, [], 'a good update is good for a day');
   } finally {
     rmSync(f.dir, { recursive: true, force: true }); // timing-ok: own temp dir
+  }
+});
+
+test('reconnect waits (#2430, as machine-agent.mjs since #2416): backoff to 60 s plus 0-10 s of jitter, 600 s after a replace, and 0-3 s while Citadel restarts', () => {
+  const at = (random: number) => () => random;
+  assert.equal(reconnectWait({ retry: 0, random: at(0) }), 1);
+  assert.equal(reconnectWait({ retry: 3, random: at(0.5) }), 13, '8 s of backoff and 5 of jitter');
+  assert.equal(reconnectWait({ retry: 9, random: at(0) }), 60, 'the backoff stops at 60 s');
+  assert.equal(reconnectWait({ err: { replaced: true }, retry: 9, random: at(0.5) }), 605);
+  // A fleet's agents land 0-10 s apart, not at one instant.
+  assert.equal(reconnectWait({ retry: 9, random: at(0.999) }) > 69.9, true);
+  // Restarting: the first dial within 1 s, then every 1-3 s with no backoff, until fastUntil.
+  const fast = { fastUntil: 2_000, now: 1_000 };
+  assert.equal(reconnectWait({ ...fast, retry: 0, random: at(0.5) }), 0.5);
+  assert.equal(reconnectWait({ ...fast, retry: 9, random: at(0) }), 1);
+  assert.equal(reconnectWait({ ...fast, retry: 9, random: at(0.999) }) < 3, true);
+  assert.equal(reconnectWait({ fastUntil: 2_000, now: 2_000, retry: 9, random: at(0) }), 60, 'after the window, backoff again');
+  // A replaced agent still waits its 600 s, restart or not: dialling at once would drop the other copy.
+  assert.equal(reconnectWait({ ...fast, err: { replaced: true }, retry: 0, random: at(0) }), 600);
+});
+
+test("Citadel's restarting notice (#2430): the runner agent redials at once and every few seconds, not on its 1-2-4-8 s backoff", async () => {
+  // Four drops after the notice: on the fast path they take under 1+3+3+3 = 10 s; on the backoff at least 1+2+4+8 = 15 s.
+  const root = mkdtempSync(join(scratch.dir, 'restarting-'));
+  const ps = join(root, 'win', 'System32', 'WindowsPowerShell', 'v1.0');
+  mkdirSync(ps, { recursive: true });
+  writeFileSync(join(ps, 'powershell.exe'), '#!/bin/sh\nexit 0\n');
+  chmodSync(join(ps, 'powershell.exe'), 0o755);
+  const installed = join(root, 'agent');
+  mkdirSync(installed);
+  copyFileSync(join(import.meta.dirname, '..', 'public', 'runner-agent.mjs'), join(installed, 'runner-agent.mjs'));
+  writeFileSync(join(installed, 'keep-runners.ps1'), '');
+  writeFileSync(join(root, 'token'), 'ccm_1_test\n');
+  const dials: number[] = [];
+  const server = createServer((req, res) => {
+    req.resume();
+    if (!req.url?.startsWith('/api/machines/connect')) return void res.writeHead(200, { 'Content-Type': 'application/json' }).end('{}');
+    dials.push(Date.now());
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    // The first stream says the server is going down, then every stream drops, as while the next server comes up.
+    res.end(dials.length === 1 ? `data: ${JSON.stringify({ restarting: true })}\n\n` : '');
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  const { port } = server.address() as { port: number };
+  const agent = spawn(process.execPath, [join(installed, 'runner-agent.mjs'), `http://127.0.0.1:${port}`, '--token-file', join(root, 'token'), '--os', 'windows', '--sample-ms', '60000', '--log', join(root, 'agent.log')], { env: { ...process.env, SystemRoot: join(root, 'win') }, stdio: 'ignore' });
+  try {
+    await until('four redials after the notice', async () => dials.length >= 5 || Date.now() - (dials[0] ?? Date.now()) > 16_000, 30_000);
+    assert.equal(dials.length >= 5, true, `only ${dials.length - 1} redials in 16 s: ${readFileSync(join(root, 'agent.log'), 'utf8')}`);
+    assert.ok(dials[4] - dials[0] < 12_000, `four redials took ${dials[4] - dials[0]} ms`);
+  } finally {
+    await stopProcs([agent]);
+    server.closeAllConnections();
+    await new Promise((r) => server.close(r));
   }
 });

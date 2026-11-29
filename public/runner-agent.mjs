@@ -1538,6 +1538,21 @@ export function windowsRoots(root = `${process.env.SystemDrive ?? 'C:'}\\`) {
 }
 
 /** Server-sent events from a fetch body, one parsed JSON message per event. */
+// Up to this much more on every wait before connecting again (#2430, as machine-agent.mjs), so a fleet doesn't dial at once.
+const JITTER_S = 10;
+// After Citadel said it is restarting: dial again at once, then every 1-3 s for this long, with no backoff.
+const RESTART_FAST_MS = 2 * 60_000;
+
+/**
+ * Seconds to wait before connecting again (#2430): replaced, backing off, or fast while Citadel restarts; plus jitter.
+ * @param {{ err?: { replaced?: boolean } | null, retry: number, fastUntil?: number, now?: number, random?: () => number }} o
+ */
+export function reconnectWait({ err = null, retry, fastUntil = 0, now = Date.now(), random = Math.random }) {
+  if (err?.replaced) return 600 + random() * JITTER_S;
+  if (now < fastUntil) return retry === 0 ? random() : 1 + random() * 2;
+  return Math.min(60, 2 ** retry) + random() * JITTER_S;
+}
+
 async function* events(body) {
   const decoder = new TextDecoder();
   let buf = '';
@@ -1742,6 +1757,7 @@ async function main() {
   setTimeout(() => wake.next().catch((err) => log(`Couldn't wake the runners: ${err.message}`)), PLAN_HOLD_MS).unref();
 
   let retry = 0;
+  let fastUntil = 0;
   for (;;) {
     try {
       slots.pool(false); // Citadel's flag follows its hello
@@ -1771,6 +1787,9 @@ async function main() {
         } else if (msg.replaced) {
           // Another agent took over with this token: trying again at once would drop it, and it this one, forever.
           throw Object.assign(new Error(`another agent connected with this machine's token, from ${msg.by || 'another computer'}; run only one`), { replaced: true });
+        } else if (msg.restarting) {
+          // Citadel is restarting (#2430, as machine-agent.mjs): the connection drops in a moment, the next server is up in seconds.
+          fastUntil = Date.now() + RESTART_FAST_MS;
         } else if (msg.runners) {
           answer(msg.runners);
         } else if (msg.ships) {
@@ -1785,8 +1804,8 @@ async function main() {
       }
       throw new Error('the connection closed');
     } catch (err) {
-      const wait = err.replaced ? 600 : Math.min(60, 2 ** retry++);
-      log(`Disconnected: ${err.message}. Retrying in ${wait}s.`);
+      const wait = reconnectWait({ err, retry: retry++, fastUntil });
+      log(`Disconnected: ${err.message}. Retrying in ${Math.round(wait)}s.`);
       await new Promise((r) => setTimeout(r, wait * 1000));
     }
   }

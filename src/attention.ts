@@ -128,7 +128,7 @@ export function attentionItems(f: Facts): Item[] {
       scheme: c.scheme,
       group: 'you',
       go: true,
-      what: `${who} ${c.title}: ready to ship`,
+      what: c.minion != null ? `${who} ${c.title}: ready to ship` : 'The Taskmaster has a change ready to ship',
       waitsOn: { on: 'person', who: c.to, since: c.since, chip: c.to ? `Waits on ${c.to}'s go` : 'Needs your go', why: `${who}'s Ship It card waits for ${c.to ? `${c.to}'s` : "a member's"} go, and its change stays out of the next release until then`, next: 'Open the Ship It card', card: c.href },
       pages: ['releases'],
       action: { label: 'Open the Ship It card', href: c.href },

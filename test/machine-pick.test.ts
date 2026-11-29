@@ -100,7 +100,7 @@ test('two Windows machines: a minion sticks to one and moves when it goes away; 
 
   // The lent scheme's turn gets the pooled tools, which reach a machine; not the machines' own (their Tools role isn't lent).
   let before = turns().length;
-  const minion = await call(`/api/projects/${lent.id}/tickets`, { message: 'windows please' }, 'POST');
+  const minion = await call(`/api/projects/${lent.id}/tickets`, { message: 'windows please', machines: ['windows'] }, 'POST');
   let turn = (await until('a turn', () => turns().length > before && turns())).at(-1);
   assert.equal(turn.error, undefined);
   assert.deepEqual(Object.keys(turn.results), ['windows']);
@@ -117,7 +117,7 @@ test('two Windows machines: a minion sticks to one and moves when it goes away; 
   const open = await fetch(`${srv.base}/api/machines/windows/session?server=ws`, { headers: { Authorization: `Bearer ${token}` }, signal: held.signal });
   assert.equal(open.headers.get('x-citadel-machine'), 'win-a');
   before = turns().length;
-  await call(`/api/projects/${lent.id}/tickets`, { message: 'windows as well' }, 'POST');
+  await call(`/api/projects/${lent.id}/tickets`, { message: 'windows as well', machines: ['windows'] }, 'POST');
   const second = (await until('the second minion turn', () => turns().length > before && turns())).at(-1);
   assert.equal((await pooled(second.token)).machine, 'win-b');
   held.abort();
@@ -137,7 +137,7 @@ test('two Windows machines: a minion sticks to one and moves when it goes away; 
 
   // The other scheme isn't ticked: its turn gets no Windows tools at all, and can't open the pooled ones by hand.
   before = turns().length;
-  await call(`/api/projects/${other.id}/tickets`, { message: 'windows too?' }, 'POST');
+  await call(`/api/projects/${other.id}/tickets`, { message: 'windows too?', machines: ['windows'] }, 'POST');
   turn = (await until('a turn', () => turns().length > before && turns())).at(-1);
   assert.deepEqual(Object.keys(turn.results), []);
   assert.doesNotMatch(turn.message, /mcp__windows/);

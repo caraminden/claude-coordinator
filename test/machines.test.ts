@@ -60,7 +60,7 @@ test("a thread uses a connected machine's MCP server, one copy per turn", async 
   const project = await call('/api/projects', { method: 'POST', body: { name: 'P' } });
   assert.deepEqual(machine.projects, [], 'a new machine is lent to no scheme');
   await lend(machine.id, project);
-  const ticket = await call(`/api/projects/${project.id}/tickets`, { method: 'POST', body: { message: 'build it' } });
+  const ticket = await call(`/api/projects/${project.id}/tickets`, { method: 'POST', body: { message: 'build it', machines: ['test-box'] } });
   const [turn] = await until('the first turn', () => turns().length >= 1 && turns());
   assert.equal(turn.error, undefined);
   assert.deepEqual(turn.results['test-box'].tools, ['whoami']);
@@ -83,7 +83,7 @@ test('an online machine reaches no scheme until it is on its list, and then its 
   let ticket = { id: 0 };
   const turnNow = async (message: string) => {
     const before = turns().length;
-    ticket = await call(`/api/projects/${project.id}/tickets`, { method: 'POST', body: { message } });
+    ticket = await call(`/api/projects/${project.id}/tickets`, { method: 'POST', body: { message, machines: ['test-box'] } });
     return (await until('a turn', () => turns().length > before && turns())).at(-1);
   };
   // An admin's new scheme gets nothing by itself, and its minion can't open the machine by id either.
@@ -231,7 +231,7 @@ test('a machine lends what is ticked of what its agent found, and nothing else (
   assert.deepEqual([found.status, found.reason, found.fix], ['fix', 'Lends nothing: nothing is ticked', 'tick']);
   const turnNow = async (message: string) => {
     const before = turns().length;
-    await call(`/api/projects/${project.id}/tickets`, { method: 'POST', body: { message } });
+    await call(`/api/projects/${project.id}/tickets`, { method: 'POST', body: { message, machines: ['ticks'] } });
     return (await until('a turn', () => turns().length > before && turns())).at(-1);
   };
   assert.deepEqual(
@@ -375,7 +375,7 @@ test("an agent can run a server from Claude Code's config, and threads get the m
   // Added without a kind (as before #308), it learns what it runs from its agent, for its next setup lines.
   assert.deepEqual([online.mcp_kind, online.mcp_command], ['claude', 'godot-ai']);
   const before = turns().length;
-  await call(`/api/projects/${project.id}/tickets`, { method: 'POST', body: { message: 'play' } });
+  await call(`/api/projects/${project.id}/tickets`, { method: 'POST', body: { message: 'play', machines: ['desk'] } });
   const turn = (await until('a turn', () => turns().length > before && turns())).at(-1);
   assert.deepEqual(turn.results.desk.tools, ['whoami']);
   assert.match(turn.message, /Notes on desk from its owner:\nNever restart this PC\./);
@@ -402,7 +402,7 @@ test("workspace tools reach minions only once a person switches them on, and fet
 
   // Off: the turn gets the machine's MCP server only, and can't open its workspace tools by hand.
   let before = turns().length;
-  await call(`/api/projects/${project.id}/tickets`, { method: 'POST', body: { message: 'off' } });
+  await call(`/api/projects/${project.id}/tickets`, { method: 'POST', body: { message: 'off', machines: ['wsbox'] } });
   let turn = (await until('a turn', () => turns().length > before && turns())).at(-1);
   assert.deepEqual(
     Object.keys(turn.results).filter((n) => n.startsWith('wsbox')),
@@ -417,7 +417,7 @@ test("workspace tools reach minions only once a person switches them on, and fet
 
   await call(`/api/machines/${machine.id}`, { method: 'PATCH', body: { workspace_tools: true } });
   before = turns().length;
-  const ticket = await call(`/api/projects/${project.id}/tickets`, { method: 'POST', body: { message: 'on' } });
+  const ticket = await call(`/api/projects/${project.id}/tickets`, { method: 'POST', body: { message: 'on', machines: ['wsbox'] } });
   turn = (await until('a turn', () => turns().length > before && turns())).at(-1);
   assert.equal(turn.error, undefined);
   const ws = turn.results['wsbox-ws'];
@@ -449,7 +449,7 @@ test('a machine reaches only the minions of the schemes on its list, and taking 
 
   const turnIn = async (project: { id: number }, message: string) => {
     const before = turns().length;
-    await call(`/api/projects/${project.id}/tickets`, { method: 'POST', body: { message } });
+    await call(`/api/projects/${project.id}/tickets`, { method: 'POST', body: { message, machines: ['vault'] } });
     return (await until('a turn', () => turns().length > before && turns())).at(-1);
   };
   const inA = await turnIn(a, 'lent');
@@ -582,9 +582,10 @@ test("a person's own machine goes only to turns they ask for, in schemes they're
   assert.ok((await call('/api/machines')).some((m: Machine) => m.name === 'josh-box'));
 
   // Josh's turn gets it; Dana's in the same scheme doesn't, nor a turn in a scheme Josh isn't in.
-  const turnIn = async (as: typeof josh.as, project: { id: number }, message: string) => {
+  // Each names the machines it may get (#2351), so what keeps a machine off is whose it is, not a missing name.
+  const turnIn = async (as: typeof josh.as, project: { id: number }, message: string, machines = ['josh-box']) => {
     const before = turns().length;
-    const res = await as(`/api/projects/${project.id}/tickets`, { method: 'POST', body: { message } });
+    const res = await as(`/api/projects/${project.id}/tickets`, { method: 'POST', body: { message, machines } });
     assert.equal(res.status, 201, JSON.stringify(res.data));
     return (await until('a turn', () => turns().length > before && turns())).at(-1);
   };
@@ -614,8 +615,8 @@ test("a person's own machine goes only to turns they ask for, in schemes they're
   assert.equal((await call('/api/machines', { method: 'POST', body: { name: 'shared-box', mine: false } })).machine.owner_id, mineMade.machine.owner_id);
   startAgent(mineMade.token);
   await until('cara-own to come online', async () => (await call('/api/machines')).find((m: Machine) => m.name === 'cara-own' && m.online));
-  assert.deepEqual((await turnIn(asCara, notTheirs, 'cara again')).results['cara-own'].tools, ['whoami']);
-  assert.equal((await turnIn(josh.as, shared, 'josh again')).results['cara-own'], undefined);
+  assert.deepEqual((await turnIn(asCara, notTheirs, 'cara again', ['josh-box', 'cara-own'])).results['cara-own'].tools, ['whoami']);
+  assert.equal((await turnIn(josh.as, shared, 'josh again', ['josh-box', 'cara-own'])).results['cara-own'], undefined);
 
   assert.equal((await josh.as(`/api/machines/${machine.id}`, { method: 'DELETE' })).status, 200);
   await call(`/api/machines/${mineMade.machine.id}`, { method: 'DELETE' });

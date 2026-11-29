@@ -90,7 +90,7 @@ export function showFirst({ key, items, n = 5, noun = 'rows', wrap = (xs) => h('
                   /** @type {HTMLButtonElement | null} */ (box.querySelector('.show-more'))?.focus();
                 },
               },
-              all ? `Show the first ${n} only` : `Show all ${items.length} ${noun}`,
+              all ? (n === 1 ? 'Show the latest only' : `Show the first ${n} only`) : `Show all ${items.length} ${noun}`,
             ),
           ]
         : []),

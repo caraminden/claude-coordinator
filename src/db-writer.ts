@@ -82,6 +82,8 @@ export const WRITES = [
   'addRunnerLoads',
   'pruneRunnerLoad',
   'moveRunnerLoad',
+  'meterBookFacts',
+  'meterSaveReplay',
   'setMachineProjects',
   'deleteMachine',
   'saveView',

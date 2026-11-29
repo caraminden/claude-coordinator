@@ -57,6 +57,8 @@ test("no workflow but a ship's run can take the first runner: every other self-h
       // A heavy run also names its heavy label (#2120), which only narrows it to the one runner Citadel handed it to.
       if (f === 'citadel-heavy.yml') rest = rest.split(', "citadel-heavy-suite"').join('').split(long).join('');
       if (f === 'tests.yml') rest = rest.split(landOnly).join('').split(checkOnly).join('').split(earlyOnly).join('');
+      // A proof job (F9) names one PC by its `proof-pc-<id>` label, which no standing runner carries: it can take no ships' runner. Its Windows form has no side label to ask for.
+      if (f === 'machine-proof.yml') rest = rest.split('fromJSON(format(\'["self-hosted", "citadel-ci", "proof-pc-{0}"]\', inputs.machine))').join('');
       if (/self-hosted|citadel-ci-linux/.test(rest)) bad.push(`${f}:${i + 1}: ${sel.trim()}`);
     });
   }

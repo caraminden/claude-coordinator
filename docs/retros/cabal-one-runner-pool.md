@@ -21,3 +21,8 @@ Formed 9:45 PM PST Nov 27 on Cara's approval of #2264's plan (~$205); shipped to
 
 ## Open
 - test/machine-worker-browser.test.ts went red once before ship (run 46171606751), green in the next two full runs; judged load, not proved. A second red opens a flake minion.
+
+## The tail (added 2026-11-29)
+- The server dismissed P6 #2305 on a clean ship before its after-ship step (switching Citadel on) ran, because the hand-off had no `stay_open`. It cost a reopen and about 9 hours. A member whose after-ship steps are still owed hands off with `stay_open` and `waiting_on`.
+- A wait written in days ("two clean days after P6") outlived Cara's step plan and had to be struck by hand. Gate on a pass someone can see, not a calendar.
+- Citadel passed on the pool at 10:46 AM PST Nov 29, the last scheme. P7 started then.

@@ -417,7 +417,7 @@ function schemeCards(projectId, alone) {
   if (!s) return alone ? [claimsBlock(projectId, redraw), h('p', { class: 'muted rel-empty' }, `Nothing ships from ${schemeName(projectId)} yet: no release, preview or test copy.`)] : [claimsBlock(projectId, redraw)];
   return [
     claimsBlock(projectId, redraw),
-    ...s.targets.flatMap((tv) => [targetCard(projectId, tv, alone), tv.target.id === CITADEL_TARGET_ID ? watchBlock() : '']),
+    ...s.targets.map((tv) => targetCard(projectId, tv, alone)),
     // On its own page the scheme's name is in the heading; among every scheme's cards, it leads each card's title.
     s.testCopies.length
       ? h(
@@ -427,6 +427,8 @@ function schemeCards(projectId, alone) {
           h('div', { class: 'settings-rows' }, settingsRow({ key: `rel:${projectId}:copies`, part: 'releases-copies', icon: 'box', hue: 'teal', title: 'Test copies', summary: [toneChip('info', `${s.testCopies.length} up`), h('span', {}, 'of no release target')] }, copyList(s.testCopies))[0]),
         )
       : '',
+    // Last, so every pipeline's card shows beside it (Cara, 2026-11-29: "put the post deploy watch at the bottom").
+    s.targets.some((tv) => tv.target.id === CITADEL_TARGET_ID) ? watchBlock() : '',
   ];
 }
 

@@ -1,6 +1,7 @@
 // HTTP plumbing for the API: one error type, JSON in and out, and the checks on what a request sends.
 import type { HeavyPlacer } from './heavy-place.ts';
 import type { RunnerPool } from './runner-pool.ts';
+import type { PcMeter } from './pc-meter.ts';
 import type { RunnerPark } from './runner-park.ts';
 import type { OwnerBusy } from './owner-busy.ts';
 import type { BuildPlacer } from './heavy-builds.ts';
@@ -443,6 +444,8 @@ export interface App {
   heavy?: Pick<HeavyPlacer, 'doneRun' | 'agentAsk' | 'agentDone' | 'holds' | 'room'>;
   /** The runner pool's line (src/runner-pool.ts, Build 11 P1: watching only); absent in tests that don't need it. */
   pool?: Pick<RunnerPool, 'view' | 'holds' | 'room'>;
+  /** What each lent PC adds, for its card (friends' PCs F6, src/pc-meter.ts); absent in a test that builds none. */
+  meter?: Pick<PcMeter, 'views'>;
   /** A scheme's old runners parked while its move to the pool is on trial (src/runner-park.ts, P6); absent in tests that don't need it. */
   park?: Pick<RunnerPark, 'begin' | 'keep' | 'state' | 'tick'>;
   /** Each CI machine's pause and its owner's busy spells (src/owner-busy.ts, Build 11 P4); absent in tests that don't need it. */

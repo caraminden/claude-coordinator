@@ -253,7 +253,9 @@ const BUILDS_OK = {
 test('Builds Set up on Linux pulls each image by digest, makes the volumes, then builds the hello APK under the threads cap', async () => {
   const p = pc({ role: 'builds', ask: BUILDS, answers: BUILDS_OK });
   await p.run();
-  assert.deepEqual(p.done(), { ok: true, report: 'Hello-world APK built; images android 2.3 GB, node 2.3 GB' });
+  const done = p.done();
+  assert.match(done!.report!, /^First real job ran in \d+ s: hello-world APK built; images android 2\.3 GB, node 2\.3 GB$/);
+  assert.equal(done!.ok, true);
   assert.ok(p.ran.includes(`podman pull ${ANDROID}`) && p.ran.includes(`podman pull ${NODE}`));
   assert.ok(p.ran.includes('podman volume create citadel-gradle') && p.ran.includes('podman volume create citadel-npm'));
   assert.ok(p.ran.includes(`podman run --rm --security-opt label=disable --cpus 4 -v citadel-gradle:/cache/gradle ${ANDROID} citadel-hello-apk`));

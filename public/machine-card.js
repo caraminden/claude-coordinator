@@ -8,6 +8,7 @@ import { optimistic } from './ui/optimistic.js';
 import { hueRow, meter, schemeTag, toneChip } from './look.js';
 import { blocking, cannot, capsLine, changeRole, managesRoles, noMsvc, orderLine, roleNote, roleOf, schemeChips, sizeOfferPart, standing } from './machine-role-cards.js';
 import { heldCaps, signInPart, workerSection, workerState } from './machine-worker-row.js';
+import { meterPart } from './machine-meter.js';
 import { setupPart } from './role-setup-card.js';
 import { lastRun } from './role-setup.js';
 import { toast } from './ui/status.js';
@@ -635,6 +636,7 @@ export function machineCard(m, { live, redraw, tools, head = null, details }) {
     splitBar(m, pc),
     ciPart(live?.ci?.find((x) => x.id === m.id) ?? null, redraw),
     mannersPart(m, live?.ci?.find((x) => x.id === m.id) ?? null, redraw),
+    meterPart(m.meter),
     details ? more : null,
   );
 }

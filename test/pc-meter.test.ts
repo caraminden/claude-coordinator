@@ -1,0 +1,125 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, test } from 'node:test';
+import { Store } from '../src/db.ts';
+import { dayBounds, endedDays, PcMeter, type ReplayAsk, type ReplayJob, type ReplayMachine, type ReplayResult, replay, savedBy, spellsOf, totalOf } from '../src/pc-meter.ts';
+import { pacificDayStart } from '../src/pacific.ts';
+
+const MIN = 60_000;
+const T0 = pacificDayStart('2026-11-20')! + 10 * 60 * MIN;
+const [START, END] = dayBounds('2026-11-20');
+
+const machine = (id: number, o: Partial<ReplayMachine> = {}): ReplayMachine => ({ id, name: `pc${id}`, priority: null, os: ['windows', 'linux'], session: false, vm: false, schemes: [1], msvc: null, cap: 8, spells: [[START, END + 12 * 60 * MIN]], load: [], ...o });
+const job = (id: number, o: Partial<ReplayJob> = {}): ReplayJob => ({ key: `r#${id}`, repo: 'o/r', id, run: id, scheme: 1, name: `job ${id}`, ship: false, first: false, since: T0, needs: { os: 'windows', session: false, size: 4 }, pub: true, runMs: 30 * MIN, started: T0, ...o });
+const run = (jobs: ReplayJob[], machines: ReplayMachine[], without: number | null) => replay({ start: START, end: END, jobs, machines }, without);
+
+test('a PC that took load saves the waits of the jobs that would have queued behind the others', () => {
+  const jobs = [1, 2, 3, 4].map((id) => job(id));
+  const ms = [machine(1), machine(2)];
+  const all = run(jobs, ms, null);
+  assert.equal(totalOf(all.wait), 0, 'room for all four with both PCs in');
+  const without = run(jobs, ms, 1);
+  assert.equal(totalOf(without.wait), 2 * 30 * MIN, 'two wait one job length on the other PC');
+  assert.deepEqual(savedBy(all, without).get(1), { wait: 60 * MIN, paid: 0, perigee: 0 });
+});
+
+test('a job no machine can take falls back as the pool would: GitHub after 10 min, paid only for a private Windows job, perigee one at a time', () => {
+  const ms = [machine(1)];
+  const pub = run([job(1)], ms, 1);
+  assert.deepEqual([pub.wait[1], pub.paid[1]], [10 * MIN, undefined], "a public repo's job runs free on GitHub after 10 minutes");
+  const win = run([job(1, { pub: false })], ms, 1);
+  assert.equal(win.paid[1], 60, "a private Windows job's 30 minutes bill as 60");
+  const lin = run([job(1, { pub: false, needs: { os: 'linux', session: false, size: 4 } }), job(2, { pub: false, needs: { os: 'linux', session: false, size: 4 } })], ms, 1);
+  assert.equal(lin.wait[1], 10 * MIN + 40 * MIN, 'the second waits for perigee to finish the first');
+  assert.equal(lin.perigee[1], 60 * MIN);
+  const desk = run([job(1, { needs: { os: 'windows', session: true, size: 4 } })], ms, 1);
+  assert.equal(desk.wait[1], END + 12 * 60 * MIN - T0, 'a desktop job has nowhere to go and waits to the end of the replay');
+});
+
+test("a PC busy with its owner's own use has no room, and its jobs wait rather than fall back", () => {
+  // 10 threads, 8 of them the owner's: the 80% share leaves nothing for CI.
+  const busy = machine(1, { load: [[T0, 10, 8]] });
+  const r = run([job(1, { runMs: 5 * MIN })], [busy], null);
+  assert.equal(r.wait[1], 3 * MIN + 15_000, "it starts at the first look after the sample is 3 minutes old, when the pool stops counting the PC's share");
+  assert.equal(r.paid[1], undefined);
+});
+
+test('spells split where the samples stop for more than 90 seconds', () => {
+  assert.deepEqual(spellsOf([60_000, 0, 30_000, 300_000]), [
+    [0, 90_000],
+    [300_000, 330_000],
+  ]);
+});
+
+const root = mkdtempSync(join(tmpdir(), 'pc-meter-'));
+after(() => rmSync(root, { recursive: true, force: true }));
+
+test('the nightly books and replay write machine_days for good, and the card reads them, empty state included', async () => {
+  const db = join(root, 'coordinator.db');
+  const store = new Store(db);
+  const cara = store.createUser({ name: 'Cara', login: 'cara' });
+  const peek = store.createProject('Peek', 'https://github.com/o/r', cara.id);
+  const [a, b, c] = ['desk', 'laptop', 'sams-pc'].map((n) => store.createMachine(n, `h-${n}`, 'cara', cara.id));
+  // Both PCs online all day by their samples; sams-pc only from noon, running nothing.
+  for (let t = START; t < END; t += 30_000) {
+    for (const m of [a, b]) store.addRunnerLoad(m.id, t, JSON.stringify({ os: 'windows', cores: 16, cpu: 5, hv: null, runners: [] }));
+    if (t >= START + 12 * 60 * MIN) store.addRunnerLoad(c.id, t, JSON.stringify({ os: 'windows', cores: 8, cpu: 5, hv: null, runners: [] }));
+  }
+  const labels = JSON.stringify(['self-hosted', 'peek-ci']);
+  store.poolLook({ seen: [1, 2, 3, 4].map((id) => ({ repo: 'o/r', job_id: id, run_id: id, project_id: peek.id, name: `job ${id}`, labels, size: 4, ship: 0, first_seen: T0 })), ran: [], placed: [], ended: [], at: T0 });
+  // Jobs 1 and 2 ran on the desk, 3 and 4 on the laptop, each 30 minutes, all at once.
+  store.poolLook({ seen: [], ran: [1, 2, 3, 4].map((id) => ({ repo: 'o/r', job_id: id, runner: `r${id}`, ran_on: id <= 2 ? a.id : b.id, started_at: T0 })), placed: [], ended: [], at: T0 });
+  store.poolLook({ seen: [], ran: [], placed: [], ended: [1, 2, 3, 4].map((id) => ({ repo: 'o/r', job_id: id, cores: 3 })), at: T0 + 30 * MIN });
+
+  const now = pacificDayStart('2026-11-22')! + 2 * 60 * MIN;
+  assert.ok(endedDays(now, 6).includes('2026-11-20'));
+  const asks: ReplayAsk[] = [];
+  const meter = new PcMeter({
+    store,
+    schemes: () => [{ id: peek.id, name: 'Peek', rust: false, repo: 'o/r' }],
+    machines: () => [a, b, c].map((m) => ({ id: m.id, name: m.name, priority: null, vm: false, schemes: [peek.id], cap: 8, msvc: null })),
+    first: () => null,
+    isPublic: async () => true,
+    db,
+    // The real script, as the server runs it (without the heavy slot).
+    run: async (ask) => {
+      asks.push(ask);
+      const file = join(root, `ask-${ask.day}.json`);
+      writeFileSync(file, JSON.stringify(ask));
+      return JSON.parse(execFileSync(process.execPath, [join(import.meta.dirname, '..', 'tools', 'pool-replay.ts'), file], { encoding: 'utf8' })) as ReplayResult;
+    },
+    now: () => now,
+    log: () => {},
+  });
+  await meter.tick();
+  assert.equal(asks.length, 6, 'each ended day the books still hold is replayed once');
+  await meter.tick();
+  assert.equal(asks.length, 6, 'and not again');
+
+  const day = store.meterDays('2026-11-20').filter((r) => r.day === '2026-11-20');
+  const desk = day.find((r) => r.machine_id === a.id)!;
+  assert.deepEqual([desk.jobs, desk.job_hours, desk.thread_hours], [2, 1, 4], 'thread-hours never under the booked size on Windows');
+  assert.ok(Math.abs(desk.online_hours! - 24) < 0.01, `online ${desk.online_hours}`);
+  assert.equal(desk.wait_saved_hours, 1, 'without the desk its two jobs wait 30 minutes each');
+  assert.equal(day.find((r) => r.machine_id === c.id)!.wait_saved_hours, 0);
+  const [check] = store.meterReplayDays('2026-11-20');
+  assert.deepEqual([check.jobs, check.real_wait_hours, check.replay_wait_hours], [4, 0, 0]);
+
+  const v = meter.views();
+  const dv = v.get(a.id)!;
+  assert.equal(dv.days.length, 7);
+  assert.deepEqual([dv.jobs, dv.jobHours, dv.waitSavedHours, dv.share, dv.gap, dv.empty], [2, 1, 1, 0.5, 0, null]);
+  assert.equal(dv.days.find((d) => d.day === '2026-11-22')!.waitSaved, null, 'today is not replayed yet');
+  assert.deepEqual(v.get(c.id)!.empty, { since: START + 12 * 60 * MIN }, 'a PC that never ran a job shows when it joined');
+  const joined = store.createMachine('new-pc', 'h-new', 'cara', cara.id);
+  store.addRunnerLoad(joined.id, now - 30 * MIN, JSON.stringify({ os: 'windows', cores: 8, cpu: 5, hv: null, runners: [] }));
+  assert.deepEqual(store.meterSince(joined.id), { ran: false, first: now - 30 * MIN }, 'on the day it joins, before any replay keeps a spell, its first sample says when');
+
+  // The books outlive pool_jobs' prune.
+  store.poolPrune(now + 30 * 86_400_000);
+  assert.equal(store.meterDays('2026-11-20').find((r) => r.machine_id === a.id)?.jobs, 2);
+  store.db.close();
+});

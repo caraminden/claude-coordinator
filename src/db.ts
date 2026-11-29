@@ -17,6 +17,7 @@ import { flakeQueries } from './db/flakes.ts';
 import { flowQueries } from './db/flow.ts';
 import { machineQueries } from './db/machines.ts';
 import { poolQueries } from './db/runner-pool.ts';
+import { meterQueries } from './db/pc-meter.ts';
 import { legacyFromRoles, parseLegacyLend, ROLE_NAMES, rolesFromLegacy, runnerHost, runnerSeen, sameLend } from './machine-roles.ts';
 import { minionQueries } from './db/minions.ts';
 import { pushQueries } from './db/push.ts';
@@ -375,6 +376,7 @@ export const SCHEMA_HISTORY = [
   [131, "pool_jobs.cores: what each job's runner measured, for its kind's learned size (#2333)"],
   [132, 'tickets.machines, tickets.media: the machines and media tools a minion names (#2351)'],
   [133, 'machine_roles caps.every_scheme: a CI role lent to every scheme its owner sees is marked to follow new ones (#2387)'],
+  [134, "machine_days, machine_spells, pool_replay_days: what each lent PC adds (friends' PCs F6, #2413)"],
 ] as const;
 export const SCHEMA_VERSION = SCHEMA_HISTORY.at(-1)![0];
 
@@ -900,6 +902,7 @@ const AREAS = [
   flowQueries,
   machineQueries,
   poolQueries,
+  meterQueries,
   minionQueries,
   pushQueries,
   readWarmQueries,
@@ -929,6 +932,7 @@ type Areas = typeof healthQueries &
   typeof flowQueries &
   typeof machineQueries &
   typeof poolQueries &
+  typeof meterQueries &
   typeof minionQueries &
   typeof pushQueries &
   typeof readWarmQueries &

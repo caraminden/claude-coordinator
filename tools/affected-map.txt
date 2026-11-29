@@ -268,3 +268,4 @@ public/machine-setup.js: test/machine-self-update.test.ts
 src/machine-join.ts: test/machine-self-update.test.ts
 src/machines.ts: test/machine-self-update.test.ts
 server.ts: test/machine-self-update.test.ts
+public/sidebar.css: test/plot-colour.test.ts

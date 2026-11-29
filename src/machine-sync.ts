@@ -532,13 +532,14 @@ async function copyCall(d: StateDeps, op: string, at: Placed, s: TurnState, t: T
 /** Where a machine keeps what both sides had when they were last the same, and its copy of the script: under the turns' root, so inside its container. */
 export const syncDir = (dir: string) => join(dirname(dir), '.sync');
 
-const MUST = /^api\/tickets\/\d+\/(land|land\/handoff|preview|mark-image)$/;
-const DISK = /^api\/(tickets\/\d+\/(openrouter|questions|jobs|learned|wake|memory-proposal(\/apply)?)|projects\/\d+\/(tickets|desktop\/publish|releases\/publish|reviews\/.+)|contraptions\/[^/]+\/deploy)$/;
+const MUST = /^api\/tickets\/\d+\/(land|land\/handoff|preview|mark-image|cabal\/start)$/;
+const DISK = /^api\/(tickets\/\d+\/(openrouter|questions|jobs|learned|wake|memory-proposal(\/apply)?|cabal|cabal\/taskmaster)|projects\/\d+\/(tickets|desktop\/publish|releases\/publish|reviews\/.+)|contraptions\/[^/]+\/deploy)$/;
 /**
  * A tool call (its path, no leading slash) that reads or writes the minion's worktree or folders here. What the turn
  * changed on its machine comes home before one (src/routes/machines.ts, turnCall); what one wrote goes back after it.
  * 'must': it would work on stale files, so it waits for them or is refused. 'may': it goes on without (a question asked
- * from a machine whose sync is broken still reaches its person).
+ * from a machine whose sync is broken still reaches its person). A Plot's cabal_start (#2417) starts a member from the
+ * build/<n> branch and handoff its Overseer just made, which reach here only with a checkpoint.
  */
 export const readsDisk = (path: string): 'must' | 'may' | null => (MUST.test(path) ? 'must' : DISK.test(path) ? 'may' : null);
 

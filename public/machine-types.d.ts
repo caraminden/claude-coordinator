@@ -200,6 +200,8 @@ export interface MachineRow {
   created_at: number;
   /** The computer it is a VM on (Build 10 H4), or null. */
   vm_of?: number | null;
+  /** What it adds (friends' PCs F6, src/pc-meter.ts MeterView): its week's jobs and hours, and the replay's estimates; null: no meter. */
+  meter?: MachineMeter | null;
   /** Its VMs (Build 10 H4: a VM is a capability of its computer), each as its own row: they never show as machines of their own. */
   vms?: MachineRow[];
   /** Its agent is from before and reports nothing: Update replaces it. */
@@ -292,4 +294,18 @@ export interface RunsOnChoice {
   id: number;
   name: string;
   why: string | null;
+}
+
+/** One machine's card meter (src/pc-meter.ts MeterView). */
+export interface MachineMeter {
+  days: { day: string; jobs: number; jobHours: number; waitSaved: number | null; rough: boolean }[];
+  jobs: number;
+  jobHours: number;
+  threadHours: number;
+  waitSavedHours: number | null;
+  paidMinutesSaved: number | null;
+  perigeeHoursSaved: number | null;
+  share: number | null;
+  gap: number | null;
+  empty: { since: number | null } | null;
 }

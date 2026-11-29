@@ -31,7 +31,7 @@ function world(o: { os?: 'windows' | 'linux' | 'macos'; agent?: number; online?:
   const sent: unknown[] = [];
   const w = { here: false, testing: false, test: null as SelfTest | null };
   // CI runners (#2064): the runner agents on the row, what a list job answers, the lent schemes and GitHub's runners.
-  const ci = { agents: [] as { os: 'windows' | 'linux'; host: string }[], list: { ok: true, output: 'actions.runner.x Running' }, lent: [] as Project[], runners: new Map<number, Listed[] | Error>() };
+  const ci = { agents: [] as { os: 'windows' | 'linux'; host: string }[], proofs: [] as string[], proof: { ok: true, seconds: 41, why: null as string | null }, list: { ok: true, output: 'actions.runner.x Running' }, lent: [] as Project[], runners: new Map<number, Listed[] | Error>() };
   let now = 1_000_000;
   const deps: RoleSetupDeps = {
     store,
@@ -50,6 +50,7 @@ function world(o: { os?: 'windows' | 'linux' | 'macos'; agent?: number; online?:
       agents: () => ci.agents,
       list: async () => ci.list,
       lent: () => ci.lent,
+      proof: async (_id, os) => (ci.proofs.push(os), ci.proof),
       listed: async (p) => {
         const r = ci.runners.get(p.id) ?? [];
         if (r instanceof Error) throw r;
@@ -274,11 +275,11 @@ test('CI runners: Set up shows the install command and waits for the runner agen
   assert.equal(kept.worker_install, false);
   assert.deepEqual(
     kept.steps.map((x) => `${x.state} ${x.text}`),
-    ['ok Run the install commands below on that PC', 'ok The runner agent connected to Citadel', 'ok Linux runner agent connected, from JOSH-PC', 'ok The Linux runner agent answers a job', 'ok Delve: JOSH-PC idle, JOSH-PC-2 busy'],
+    ['ok Run the install commands below on that PC', 'ok The runner agent connected to Citadel', 'ok Linux runner agent connected, from JOSH-PC', 'ok The Linux runner agent answers a job', 'ok Delve: JOSH-PC idle, JOSH-PC-2 busy', 'ok First real job ran in 41 s on the Linux runner'],
     "another PC's runner, offline, isn't this PC's",
   );
   assert.equal(kept.ok, true);
-  assert.equal(kept.report, '2 runners for 1 scheme');
+  assert.equal(kept.report, 'First real job ran in 41 s');
 });
 
 test("CI runners' Test fails on a runner GitHub shows offline, a GitHub refusal or a job the agent fails; a scheme with none yet passes", async () => {
@@ -441,4 +442,28 @@ test('Minion turns on Linux: the agent writes the elevate script, then T5 self-t
     ['ok', 'ok'],
   );
   assert.match(kept.steps[2].text, /Self-test/);
+});
+
+test("CI runners' Test ends with a real job on the PC: the card's report says how long, or the step that failed", async () => {
+  const t = world();
+  t.ci.agents = [
+    { os: 'windows', host: 'JOSH-PC' },
+    { os: 'linux', host: 'JOSH-PC' },
+  ];
+  t.setups.start(t.machine(), 'ci', 'test', t.josh);
+  await settle();
+  await settle();
+  assert.deepEqual(t.ci.proofs, ['windows', 'linux']);
+  const ok = t.run('ci')!;
+  assert.equal(ok.ok, true);
+  assert.equal(ok.report, 'First real job ran in 41 s');
+  assert.match(ok.steps.map((x) => x.text).join('\n'), /First real job ran in 41 s on the Windows runner/);
+  t.ci.proof = { ok: false, seconds: 5, why: 'step "Run a job" failure' };
+  t.tick(10 * 60_000);
+  t.setups.start(t.machine(), 'ci', 'test', t.josh);
+  await settle();
+  await settle();
+  const bad = t.run('ci')!;
+  assert.equal(bad.ok, false);
+  assert.equal(bad.steps.at(-1)!.text, 'The Linux job failed: step "Run a job" failure');
 });

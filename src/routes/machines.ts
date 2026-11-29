@@ -606,7 +606,7 @@ function openTurnSession({ res, url, app, caller, params }: Ctx, pooled: boolean
     res.setHeader('x-citadel-machine', picked.machine.name);
     if (picked.movedFrom) res.setHeader('x-citadel-moved-from', picked.movedFrom);
   }
-  if (!app.machines.openSession(machine?.id ?? Number(params.machineId), { ticketId: caller!.id, projectId: caller!.project_id }, server, who, res)) throw new HttpError(503, server === 'ws' ? 'That machine is offline, or its workspace tools are off' : 'That machine is offline', true);
+  if (!app.machines.openSession(machine?.id ?? Number(params.machineId), { ticketId: caller!.id, projectId: caller!.project_id }, server, who, res, !!picked)) throw new HttpError(503, server === 'ws' ? 'That machine is offline, or its workspace tools are off' : 'That machine is offline', true);
 }
 
 /** A message from a minion's MCP proxy to its open session. */

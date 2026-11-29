@@ -1,5 +1,6 @@
 // Machines (the CI runners and computers people lend to schemes), their load samples and their jobs (#1313: src/db.ts by area).
 import type { Machine, MachineJob, Store } from '../db.ts';
+import { bookRows, machineJobBook } from '../books.ts';
 
 /** A row of machine_joins (src/db-schema.ts). */
 export type MachineJoin = { id: number; code_hash: string; asker_id: number | null; created_by: string; owner_id: number | null; machine_id: number | null; created_at: number; expires_at: number; used_at: number | null; joined_id: number | null };
@@ -200,7 +201,9 @@ export const machineQueries = {
   ): MachineJob {
     const keys = Object.keys(j) as (keyof typeof j)[];
     const { lastInsertRowid } = this.db.prepare(`INSERT INTO machine_jobs (${keys.join(', ')}) VALUES (${keys.map(() => '?').join(', ')})`).run(...keys.map((k) => j[k] ?? null));
-    return this.getMachineJob(Number(lastInsertRowid))!;
+    const job = this.getMachineJob(Number(lastInsertRowid))!;
+    bookRows(this.db, [machineJobBook(job)]);
+    return job;
   },
 
   getMachineJob(this: Store, id: number): MachineJob | undefined {
@@ -211,6 +214,9 @@ export const machineQueries = {
     const keys = Object.keys(fields) as (keyof typeof fields)[];
     if (!keys.length) return;
     this.db.prepare(`UPDATE machine_jobs SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`).run(...keys.map((k) => fields[k] ?? null), id);
+    // Its news for the books, but for the bytes it uploads, which change nothing there.
+    const job = keys.some((k) => k !== 'upload_bytes' && k !== 'swept_at' && k !== 'live' && k !== 'live_at') ? this.getMachineJob(id) : undefined;
+    if (job) bookRows(this.db, [machineJobBook(job)]);
   },
 
   /** Jobs matching all of these: a machine's, a minion's, a contraption's, a scheme's, of a kind, or in some states; newest first, at most `limit`. */

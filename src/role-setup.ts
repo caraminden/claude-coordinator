@@ -155,6 +155,8 @@ export class RoleSetups {
   private d: RoleSetupDeps;
   /** The run going on each machine: its agent does one at a time. */
   private active = new Map<number, Active>();
+  /** The roles still to set up again on each machine after its restart (F8's paste at sign-in), one at a time. */
+  private resumes = new Map<number, SetupRole[]>();
 
   constructor(d: RoleSetupDeps) {
     this.d = d;
@@ -238,6 +240,37 @@ export class RoleSetups {
     else if (phase === 'test') this.startTest(a, machine);
     else if (role === 'tools') void this.tools(a);
     return { ...run };
+  }
+
+  /**
+   * The lend paste ran again at sign-in after the restart WSL's install needed (friends' PCs F8): each role that is on
+   * there and whose Set up hasn't passed runs it again, as its owner, one at a time on the tick. Returns them.
+   */
+  resume(machine: Machine): SetupRole[] {
+    const roles = this.d.store
+      .machineRoles(machine.id)
+      .filter((r) => r.on && isSetupRole(r.role) && !storedRun(this.d.store, machine.id, r.role)?.ok)
+      .map((r) => r.role as SetupRole);
+    if (roles.length) this.resumes.set(machine.id, roles);
+    else this.resumes.delete(machine.id);
+    return roles;
+  }
+
+  /** The next role of a resume, on a machine with no run going. One its start refuses (offline, say) is left for its card. */
+  private nextResume() {
+    for (const [id, roles] of [...this.resumes]) {
+      if (this.active.has(id)) continue;
+      const machine = this.d.store.getMachine(id);
+      const owner = machine?.owner_id == null ? null : this.d.store.getUser(machine.owner_id);
+      const role = roles.shift();
+      if (!roles.length) this.resumes.delete(id);
+      if (!machine || !owner || !role) continue;
+      try {
+        this.start(machine, role, 'setup', { id: owner.id, name: owner.name, admin: !!owner.admin });
+      } catch {
+        // Its card shows the role not set up, with its Set up button.
+      }
+    }
   }
 
   /**
@@ -404,6 +437,7 @@ export class RoleSetups {
         } else if (now - a.heard > WORKER_WAIT_MS) this.finish(a, false, `No runner agent connected to ${machine.name} in ${WORKER_WAIT_MS / 60_000} minutes: run the install command there as administrator, then press Set up again`);
       } else if (a.phase === 'test' && a.run.role !== 'ci') this.mirror(a, machine);
     }
+    this.nextResume();
   }
 
   /**

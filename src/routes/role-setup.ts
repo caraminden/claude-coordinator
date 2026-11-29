@@ -5,6 +5,7 @@ import { managesMachine } from '../access.ts';
 import type { Machine } from '../db.ts';
 import { HttpError, json, readJson, sendFile, type Ctx, type Route } from '../http.ts';
 import { MAX_SHOT, type RoleSetups } from '../role-setup.ts';
+import { lendAgentRoutes } from './machine-lend.ts';
 
 function setupsOf(app: Ctx['app']): RoleSetups {
   if (!app.machines.roleSetups) throw new HttpError(503, 'No role setup here');
@@ -75,4 +76,6 @@ export const roleSetupAgentRoutes: Route[] = [
     if (!(await setupsOf(app).shot(machine, url.searchParams.get('id') ?? '', bytes))) throw new HttpError(410, 'No such setup running');
     return json(res, 200, { ok: true });
   }),
+  // The lend paste's (friends' PCs F8): its scripts and its word on each step.
+  ...lendAgentRoutes,
 ];

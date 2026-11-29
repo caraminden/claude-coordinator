@@ -71,6 +71,26 @@ export function machineJoinWindows(url, code) {
   ]);
 }
 
+/**
+ * The agent's task for the lend paste (friends' PCs F8, tools/lend/lend.ps1), which sets $name and $token before it:
+ * joined with a code, or the token an update finds in the task it replaces. Node is the paste's own, first on PATH.
+ * @param {string} url
+ */
+export function machineRelinkWindows(url) {
+  return windowsScript(url, '$name', '$token', psJoined, []);
+}
+
+/**
+ * The one line Connect and Update this PC show for Windows (F8): it fetches the lend paste from `path` (/lend/<code>
+ * or /lend/pc/<name>) and runs it. A PC that can't reach the address gets plain words about Tailscale, never a raw error.
+ * @param {string} url
+ * @param {string} path
+ */
+export function lendLine(url, path) {
+  const u = `${url.replace(/\/$/, '')}${path}`;
+  return `& { try { $s = irm '${u}' -TimeoutSec 30 } catch { Write-Host "This PC isn't on Citadel's network yet: install Tailscale from https://tailscale.com/download/windows and accept the invite you were sent, then paste this again." -ForegroundColor Yellow; return }; iex $s }`;
+}
+
 /** The Windows script: `name` and `token` are literal, or $name and $token that `join` sets as it runs; `say` quotes the lines it prints. * @param {string} url
  * @param {string} name
  * @param {string} token

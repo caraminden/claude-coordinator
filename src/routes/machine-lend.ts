@@ -1,0 +1,149 @@
+// The lend paste (friends' PCs F8; Cara, 2026-11-29, take B "One paste, nothing to install first", and "also make this
+// work to update existing machine connections"): one line in normal PowerShell sets up a new Windows PC with a join code,
+// or updates a connected one in place with the token it already holds. These serve that script (tools/lend/lend.ps1,
+// with its header and the agent's task lines) and its admin step, and keep what each step said, so the Connect page and
+// Update this PC show it live. After a WSL restart the paste runs again at sign-in and Set up runs again on what waited.
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { managesMachine } from '../access.ts';
+import type { Machine } from '../db.ts';
+import { HttpError, json, publicOrigin, readJson, type Ctx, type Route } from '../http.ts';
+import { JOIN_CODE } from '../machine-join.ts';
+import { machineRelinkWindows } from '../../public/machine-setup.js';
+
+const LEND = join(import.meta.dirname, '..', '..', 'tools', 'lend');
+const NAME = /^[a-z0-9][a-z0-9-]{0,29}$/;
+/** Where the agent's task lines go in lend.ps1. */
+export const AGENT_TASK = '# AGENT-TASK';
+
+export type LendStep = { key: string; state: 'running' | 'ok' | 'warn' | 'fail'; text: string };
+export type LendProgress = { steps: LendStep[]; done: boolean; resume: boolean; update: boolean; at: number };
+const STATES = ['running', 'ok', 'warn', 'fail'] as const;
+const MAX_STEPS = 30;
+
+/** What each machine's last paste said, in memory: a restart of Citadel loses it, and the next paste says it again. */
+const progress = new Map<number, LendProgress>();
+export const lendProgress = (machineId: number): LendProgress | null => progress.get(machineId) ?? null;
+
+/** A paste's word on its steps, kept only when it is that: known states, short plain text, a few steps. */
+export function cleanLend(body: Record<string, unknown>, now = Date.now()): LendProgress {
+  if (!Array.isArray(body.steps)) throw new HttpError(400, 'steps must be a list');
+  const steps = body.steps.slice(0, MAX_STEPS).flatMap((s): LendStep[] => {
+    const v = (s ?? {}) as Record<string, unknown>;
+    const state = STATES.find((x) => x === v.state);
+    const key = typeof v.key === 'string' && /^[a-z-]{1,20}$/.test(v.key) ? v.key : null;
+    const text =
+      typeof v.text === 'string'
+        ? v.text
+            .replace(/[\x00-\x1f\x7f]/g, ' ')
+            .trim()
+            .slice(0, 300)
+        : '';
+    return state && key && text ? [{ key, state, text }] : [];
+  });
+  return { steps, done: body.done === true, resume: body.resume === true, update: body.update === true, at: now };
+}
+
+/** A value for the script's header, in single quotes: each is checked to plain characters first. */
+const psq = (s: string) => `'${s.replace(/'/g, "''")}'`;
+
+/**
+ * The paste for a new PC (`code`) or an update of `machine`, with `resume` for its run at sign-in after a restart: the
+ * header, then lend.ps1 with the agent's task lines in (`task`: a test's stand-in). Plain ASCII, for Windows PowerShell 5.1.
+ */
+export async function lendScript(o: { url: string; code?: string | null; machine?: string | null; resume?: boolean; node?: string; task?: string }): Promise<string> {
+  const node = o.node ?? process.version;
+  if (!/^v\d+\.\d+\.\d+$/.test(node)) throw new Error(`no Node version to fetch: ${node}`);
+  if (!/^https?:\/\/[A-Za-z0-9.:-]+$/.test(o.url)) throw new Error(`the address ${o.url} isn't one the script can hold`);
+  const body = await readFile(join(LEND, 'lend.ps1'), 'utf8');
+  if (!body.includes(AGENT_TASK)) throw new Error(`lend.ps1 has no ${AGENT_TASK} line`);
+  const task = o.task ?? machineRelinkWindows(o.url);
+  const head = [`$CitadelUrl = ${psq(o.url)}`, `$JoinCode = ${psq(o.code ?? '')}`, `$Machine = ${psq(o.machine ?? '')}`, `$NodeVersion = ${psq(node)}`, `$Resume = $${o.resume ? 'true' : 'false'}`];
+  // A function replacement, so a `$&` or `$'` in the task lines stays as written.
+  return `${head.join('\r\n')}\r\n${body.replace(AGENT_TASK, () => task)}`.replace(/\r?\n/g, '\r\n');
+}
+
+/** A script that only says why it can't go on, for a code or name that isn't one: the line's own catch is for the network. */
+const refusal = (why: string) => `Write-Host ${psq(why)} -ForegroundColor Red\r\n`;
+
+const sendScript = (res: Ctx['res'], text: string) => {
+  const body = Buffer.from(text, 'utf8');
+  res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Length': body.length });
+  res.end(body);
+};
+
+/** The machines' own address, as the joins route gives it to the page. */
+const machinesOrigin = (ctx: Ctx) => ctx.app.machinesUrl?.origin ?? publicOrigin(ctx.req, ctx.app.preview);
+
+/** A route a machine's agent (here, its paste) calls with its token, as routes/role-setup.ts's. */
+const agent = (method: string, path: string, handler: (ctx: Ctx, machine: Machine) => unknown): Route => ({
+  method,
+  path,
+  who: 'machine',
+  handler(ctx) {
+    const machine = ctx.app.machines.authenticate(ctx.req);
+    if (!machine) throw new HttpError(401, 'Unknown machine token; make a new one in the Machines panel');
+    return handler(ctx, machine);
+  },
+});
+
+/** On the machines' address, in routes/machines.ts's agentRoutes (through role-setup.ts's). Nothing they serve is secret. */
+export const lendAgentRoutes: Route[] = [
+  // The paste after a restart asks this until Tailscale is up.
+  { method: 'GET', path: '/lend/ping', who: 'anyone', handler: ({ res }) => sendScript(res, 'ok') },
+  {
+    method: 'GET',
+    path: '/lend/admin.ps1',
+    who: 'anyone',
+    async handler({ res }) {
+      sendScript(res, (await readFile(join(LEND, 'lend-admin.ps1'), 'utf8')).replace(/\r?\n/g, '\r\n'));
+    },
+  },
+  // An update, and its run at sign-in after a restart: the script holds no token, which it reads from the task it replaces.
+  ...(['/lend/pc/:name', '/lend/pc/:name/resume'] as const).map(
+    (path): Route => ({
+      method: 'GET',
+      path,
+      who: 'anyone',
+      async handler(ctx) {
+        const name = ctx.params.name ?? '';
+        if (!NAME.test(name)) return sendScript(ctx.res, refusal("That isn't a machine's update line: copy it again from Update this PC on its card."));
+        return sendScript(ctx.res, await lendScript({ url: machinesOrigin(ctx), machine: name, resume: path.endsWith('/resume') }));
+      },
+    }),
+  ),
+  {
+    // A new PC: the code is used when the paste's agent joins with it (POST /api/machines/join), not here.
+    method: 'GET',
+    path: '/lend/:code',
+    who: 'anyone',
+    async handler(ctx) {
+      const code = ctx.params.code ?? '';
+      if (!JOIN_CODE.test(code)) return sendScript(ctx.res, refusal("That isn't a join code: copy the whole line from Connect a computer again."));
+      return sendScript(ctx.res, await lendScript({ url: machinesOrigin(ctx), code }));
+    },
+  },
+  agent('POST', '/api/machines/lend', async ({ req, res, app }, machine) => {
+    const p = cleanLend(await readJson(req, 50_000));
+    progress.set(machine.id, p);
+    // Its run at sign-in after the WSL restart: what waited on WSL sets up again, one role at a time.
+    const resumed = p.done && p.resume ? (app.machines.roleSetups?.resume(machine) ?? []) : [];
+    return json(res, 202, { resumed });
+  }),
+];
+
+const people = { who: ['person'], refuse: 'Only people manage machines' } as const;
+
+export const lendRoutes: Route[] = [
+  {
+    // Update this PC: the address its line fetches from, and what the PC's last paste said.
+    method: 'GET',
+    path: '/api/machines/:machine/lend',
+    ...people,
+    handler(ctx) {
+      const { res, machine, session } = ctx;
+      if (!managesMachine(session, machine)) throw new HttpError(404, 'No such machine');
+      return json(res, 200, { agent_url: machinesOrigin(ctx), name: machine.name, progress: lendProgress(machine.id) });
+    },
+  },
+];

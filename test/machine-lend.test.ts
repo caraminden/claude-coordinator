@@ -1,0 +1,208 @@
+// The lend paste (friends' PCs F8): the one line, the script it fetches, and its word on each step. The script runs here in
+// pwsh with Windows' commands stood in for, so its steps are checked as they run, not only as text.
+import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, test } from 'node:test';
+import { lendLine, machineRelinkWindows } from '../public/machine-setup.js';
+import { HttpError } from '../src/http.ts';
+import { AGENT_TASK, cleanLend, lendScript } from '../src/routes/machine-lend.ts';
+
+const dir = mkdtempSync(join(tmpdir(), 'machine-lend-'));
+// timing-ok: own temp dir
+after(() => rmSync(dir, { recursive: true, force: true }));
+const hasPwsh = spawnSync('pwsh', ['-NoProfile', '-Command', 'exit 0']).status === 0;
+const skip = hasPwsh ? false : 'no pwsh on PATH';
+const URL_ = 'http://perigee.example.ts.net:8574';
+const TOKEN = `ccm_7_${'a'.repeat(43)}`;
+
+/** pwsh's parser on `text`: its errors, none for a script that parses. */
+function parseErrors(text: string): string[] {
+  const f = join(dir, `parse-${Math.random().toString(36).slice(2)}.ps1`);
+  writeFileSync(f, text);
+  const r = spawnSync('pwsh', ['-NoProfile', '-Command', `$e = $null; [void][System.Management.Automation.Language.Parser]::ParseFile('${f}', [ref]$null, [ref]$e); $e | ForEach-Object { $_.Message }`], { encoding: 'utf8' });
+  return r.stdout.split('\n').filter(Boolean);
+}
+
+test('the served script fills its header, holds the agent task lines in place of its marker, and is plain ASCII', async () => {
+  const s = await lendScript({ url: URL_, code: 'cj_ABCDEFGHJKLM', node: 'v24.11.1' });
+  assert.match(s, /^\$CitadelUrl = 'http:\/\/perigee\.example\.ts\.net:8574'\r\n\$JoinCode = 'cj_ABCDEFGHJKLM'\r\n\$Machine = ''\r\n\$NodeVersion = 'v24\.11\.1'\r\n\$Resume = \$false\r\n/);
+  assert.ok(!s.includes(AGENT_TASK));
+  assert.ok(s.includes(machineRelinkWindows(URL_).replace(/\r?\n/g, '\r\n')));
+  // Windows PowerShell 5.1 reads it in the system code page: a curly quote or an ellipsis would break it.
+  assert.ok(/^[\x09\x0a\x0d\x20-\x7e]*$/.test(s), 'plain ASCII');
+  const u = await lendScript({ url: URL_, machine: 'sams-pc', resume: true, node: 'v24.11.1' });
+  assert.match(u, /\$JoinCode = ''\r\n\$Machine = 'sams-pc'\r\n.*\r\n\$Resume = \$true\r\n/);
+  await assert.rejects(lendScript({ url: "http://x'; rm -r /", code: null }), /isn't one the script can hold/);
+});
+
+test('the served script and its admin step parse in PowerShell', { skip }, async () => {
+  assert.deepEqual(parseErrors(await lendScript({ url: URL_, code: 'cj_ABCDEFGHJKLM' })), []);
+  assert.deepEqual(parseErrors(readFileSync(join(import.meta.dirname, '..', 'tools', 'lend', 'lend-admin.ps1'), 'utf8')), []);
+  assert.deepEqual(parseErrors(lendLine(URL_, '/lend/cj_ABCDEFGHJKLM')), []);
+});
+
+test("the one line, on a PC that can't reach Citadel, says to install Tailscale instead of a raw error", { skip, timeout: 60_000 }, () => {
+  const r = spawnSync('pwsh', ['-NoProfile', '-Command', lendLine('http://127.0.0.1:9', '/lend/cj_ABCDEFGHJKLM')], { encoding: 'utf8', timeout: 50_000 });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /This PC isn't on Citadel's network yet: install Tailscale from https:\/\/tailscale\.com\/download\/windows/);
+  assert.equal(r.stderr.trim(), '');
+});
+
+test('the one line runs what Citadel serves', { skip, timeout: 60_000 }, async () => {
+  const server = createServer((req, res) => res.end(req.url === '/lend/cj_ABCDEFGHJKLM' ? "Write-Output 'ran the paste'" : 'nope'));
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  try {
+    const port = (server.address() as { port: number }).port;
+    const r = await new Promise<{ status: number | null; out: string }>((done) => {
+      const p = spawn('pwsh', ['-NoProfile', '-Command', lendLine(`http://127.0.0.1:${port}`, '/lend/cj_ABCDEFGHJKLM')]);
+      let out = '';
+      p.stdout.on('data', (d) => (out += d));
+      p.on('close', (status) => done({ status, out }));
+    });
+    assert.equal(r.status, 0);
+    assert.match(r.out, /ran the paste/);
+  } finally {
+    server.close();
+  }
+});
+
+/**
+ * Runs the paste in pwsh with Windows' own commands stood in for: curl.exe writes a stub file, Get-ScheduledTask answers
+ * with an agent's task holding TOKEN, Start-Process (the UAC prompt) writes the admin step's result, and
+ * Invoke-RestMethod keeps what it would post. Returns each post's body and the admin step's arguments.
+ */
+async function runPaste(o: { code?: string; machine?: string; admin?: Record<string, unknown> | 'no'; agentSays?: string }) {
+  const home = mkdtempSync(join(dir, 'home-'));
+  const node = join(home, 'coordinator-agent', 'node-v24.11.1');
+  mkdirSync(node, { recursive: true });
+  // The portable Node is here already; as the join it answers with the new machine's name and token.
+  writeFileSync(join(node, 'node.exe'), `#!/bin/sh\necho '{"name":"sams-pc","token":"${TOKEN}"}'\n`);
+  chmodSync(join(node, 'node.exe'), 0o755);
+  const log = join(home, 'posts.jsonl');
+  const admin = o.admin === 'no' ? null : (o.admin ?? { git: 'installed', runner: 'installed', wsl: 'here', boot: 'added', restart: false, why: {} });
+  const stubs = [
+    `$env:USERPROFILE = '${home}'`,
+    "$env:PROCESSOR_ARCHITECTURE = 'AMD64'",
+    "function curl.exe { $i = [array]::IndexOf($args, '-fsSLo'); if ($i -ge 0) { Set-Content -Path $args[$i + 1] -Value 'stub' }; $global:LASTEXITCODE = 0 }",
+    `function Get-ScheduledTask { param($TaskName) if ($TaskName -eq 'Coordinator agent (sams-pc)') { [pscustomobject]@{ Actions = @([pscustomobject]@{ Arguments = '--headless "C:\\node.exe" "C:\\a\\machine-agent.mjs" --supervise ${URL_} ${TOKEN} --config "C:\\a\\machine-agent.json"' }) } } }`,
+    `function Invoke-RestMethod { param($Method, $Uri, $Headers, $ContentType, $Body, $TimeoutSec) Add-Content -Path '${log}' -Value (@{ uri = $Uri; auth = $Headers.Authorization; body = ([Text.Encoding]::UTF8.GetString($Body) | ConvertFrom-Json) } | ConvertTo-Json -Depth 6 -Compress) }`,
+    // RunOnce, for its run at the next sign-in.
+    `function Set-ItemProperty { param($Path, $Name, $Value) Set-Content -Path (Join-Path '${home}' 'runonce.txt') -Value "$Path|$Name|$Value" }`,
+    admin
+      ? `function Start-Process { param($FilePath, $Verb, [switch]$Wait, $ArgumentList) Set-Content -Path (Join-Path '${home}' 'admin-args.txt') -Value "$Verb $ArgumentList"; Set-Content -Path (Join-Path '${home}' 'coordinator-agent/lend-admin.json') -Value '${JSON.stringify(admin)}' }`
+      : "function Start-Process { throw 'The operation was canceled by the user.' }",
+  ];
+  const script = await lendScript({ url: URL_, code: o.code ?? null, machine: o.machine ?? null, node: 'v24.11.1', task: `'${o.agentSays ?? 'It runs in the background now, also after you close this window. To have it start with the PC, paste this again in PowerShell run as administrator.'}'` });
+  const file = join(home, 'paste.ps1');
+  writeFileSync(file, `${stubs.join('\n')}\n${script}`);
+  const r = spawnSync('pwsh', ['-NoProfile', '-File', file], { encoding: 'utf8', timeout: 50_000 });
+  const posts = (() => {
+    try {
+      const text = readFileSync(log, 'utf8'); // raw-read-ok: pwsh has exited, so the file is whole
+      return text
+        .split('\n')
+        .filter(Boolean)
+        .map((l) => JSON.parse(l) as { uri: string; auth: string; body: { steps: { key: string; state: string; text: string }[]; done: boolean; update: boolean } });
+    } catch {
+      return [];
+    }
+  })();
+  const adminArgs = (() => {
+    try {
+      return readFileSync(join(home, 'admin-args.txt'), 'utf8');
+    } catch {
+      return null;
+    }
+  })();
+  const runOnce = (() => {
+    try {
+      return readFileSync(join(home, 'runonce.txt'), 'utf8').trim();
+    } catch {
+      return null;
+    }
+  })();
+  return { r, posts, adminArgs, runOnce, home };
+}
+
+test('a new PC: it joins with the code, starts the agent, asks for admin once and says each step to Citadel with its new token', { skip, timeout: 60_000 }, async () => {
+  const { r, posts, adminArgs } = await runPaste({ code: 'cj_ABCDEFGHJKLM' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(posts.length > 3, r.stdout);
+  assert.ok(posts.every((p) => p.uri === `${URL_}/api/machines/lend` && p.auth === `Bearer ${TOKEN}`));
+  const last = posts.at(-1)!.body;
+  assert.equal(last.done, true);
+  assert.equal(last.update, false);
+  assert.deepEqual(
+    last.steps.map((s) => `${s.key} ${s.state}`),
+    ['reach ok', 'node ok', 'join ok', 'agent ok', 'admin ok', 'git ok', 'runner ok', 'wsl ok', 'boot ok', 'done ok'],
+  );
+  assert.match(last.steps.find((s) => s.key === 'join')!.text, /Joined as sams-pc/);
+  // The admin hint the agent's task lines print is the admin step's now, so the window doesn't show it.
+  assert.doesNotMatch(r.stdout, /paste this again in PowerShell run as administrator/);
+  assert.match(adminArgs ?? '', /^RunAs .*-MachineToken ccm_7_a{43}/);
+});
+
+test('an update finds its token in the task it replaces and registers nothing new', { skip, timeout: 60_000 }, async () => {
+  const { r, posts } = await runPaste({ machine: 'sams-pc' });
+  assert.equal(r.status, 0, r.stderr);
+  const last = posts.at(-1)!.body;
+  assert.equal(last.update, true);
+  assert.equal(posts[0].auth, `Bearer ${TOKEN}`);
+  assert.match(last.steps.find((s) => s.key === 'join')!.text, /keeps its token/);
+  assert.equal(last.steps.at(-1)!.text, 'sams-pc is up to date.');
+  // On a PC with no agent of that name it stops, says why, and posts nothing (it has no token).
+  const other = await runPaste({ machine: 'not-here' });
+  assert.match(other.r.stdout, /This PC has no agent for not-here/);
+  assert.equal(other.posts.length, 0);
+});
+
+test('No on the UAC prompt stops it with what to do; a failed install is a red step, and WSL just installed waits on a restart', { skip, timeout: 120_000 }, async () => {
+  const no = await runPaste({ machine: 'sams-pc', admin: 'no' });
+  const stopped = no.posts.at(-1)!.body.steps.at(-1)!;
+  assert.deepEqual([stopped.key, stopped.state], ['stopped', 'fail']);
+  assert.match(stopped.text, /got No.*Paste this again and press Yes/);
+  const failed = await runPaste({ machine: 'sams-pc', admin: { git: 'failed', runner: 'installed', wsl: 'here', boot: 'same', restart: false, why: { git: 'winget ended with 1' } } });
+  const steps = failed.posts.at(-1)!.body.steps;
+  assert.equal(steps.find((s) => s.key === 'git')!.text, 'Git for Windows did not install: winget ended with 1');
+  assert.equal(steps.at(-1)!.state, 'fail');
+  const restart = await runPaste({ code: 'cj_ABCDEFGHJKLM', admin: { git: 'here', runner: 'installed', wsl: 'installed', boot: 'added', restart: true, why: {} } });
+  const end = restart.posts.at(-1)!.body;
+  assert.equal(end.done, true);
+  assert.deepEqual(end.steps.at(-1)!.key, 'restart');
+  assert.match(end.steps.at(-1)!.text, /carries on by itself when you sign in/);
+  // It runs again at the next sign-in from the update script, fetched beside the agent.
+  const lend = join(restart.home, 'coordinator-agent', 'lend.ps1');
+  assert.equal(restart.runOnce, `HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce|Citadel lend|powershell.exe -NoProfile -ExecutionPolicy Bypass -File "${lend}"`);
+  // No restart, no run at sign-in.
+  assert.equal(failed.runOnce, null);
+});
+
+test("a paste's word on its steps keeps known states and short plain text only", () => {
+  const p = cleanLend(
+    {
+      steps: [
+        { key: 'node', state: 'ok', text: 'Got Node\u001b[31m' },
+        { key: 'BAD KEY', state: 'ok', text: 'x' },
+        { key: 'git', state: 'pwned', text: 'x' },
+        { key: 'wsl', state: 'warn', text: 'y'.repeat(400) },
+      ],
+      done: true,
+      resume: 'yes',
+    },
+    5,
+  );
+  assert.deepEqual(
+    p.steps.map((s) => [s.key, s.state, s.text.length]),
+    [
+      ['node', 'ok', 13],
+      ['wsl', 'warn', 300],
+    ],
+  );
+  assert.equal(p.done, true);
+  assert.equal(p.resume, false);
+  assert.throws(() => cleanLend({ steps: 'x' }), HttpError);
+});

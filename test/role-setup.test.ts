@@ -467,3 +467,28 @@ test("CI runners' Test ends with a real job on the PC: the card's report says ho
   assert.equal(bad.ok, false);
   assert.equal(bad.steps.at(-1)!.text, 'The Linux job failed: step "Run a job" failure');
 });
+
+test('after the restart a WSL install needed, the lend paste sets up again each role that is on and not passed, one at a time (F8)', async () => {
+  const t = world({ check: async () => [{ server: 'mcp', ok: true, tools: ['a'], error: null, ms: 1 }] });
+  const id = t.machine().id;
+  t.store.setMachineRole(id, 'screen', { on: true });
+  t.store.setMachineRole(id, 'tools', { on: true });
+  t.store.setMachineRole(id, 'gpu', { on: false });
+  t.store.setMachineRole(id, 'ci', { on: true, setup: { run: { role: 'ci', ok: true, done: 1 } } });
+  assert.deepEqual(t.setups.resume(t.machine()).sort(), ['screen', 'tools']);
+  t.tick();
+  await settle();
+  const [first, second] = t.run('tools') ? (['tools', 'screen'] as const) : (['screen', 'tools'] as const);
+  assert.equal(t.run(first)!.by, 'Josh', "it runs as the PC's owner");
+  assert.equal(t.run(second), null, 'one at a time');
+  if (first === 'tools') {
+    assert.equal(t.run('tools')!.ok, true);
+    t.tick();
+    assert.equal(t.run('screen')?.done, null, 'the next starts once the one before ends');
+    assert.equal(t.sent.length, 1, "the screen's Set up went to the agent");
+  }
+  assert.equal(t.run('gpu'), null, 'a role that is off stays off');
+  assert.equal(t.run('ci')!.ok, true, 'a passed role is not run again');
+  t.tick();
+  assert.equal(t.sent.length, first === 'tools' ? 1 : 1, 'nothing more queued');
+});

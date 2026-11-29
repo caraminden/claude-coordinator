@@ -71,20 +71,11 @@ test('opening an older database gives every machine a list that lends it exactly
   for (const was of old.machines) {
     const m = store.getMachine(was.id)!;
     const ci = !!was.last_check?.includes('"runners":true');
-    // A CI runner host is left alone: scoped reads the same to an older release, and its rows are kept if they were
-    // read; one never given a list gets every scheme an admin owns, which it served (Build 10 H1: nothing reads scoped).
+    // A CI runner host is left alone: scoped reads the same to an older release. Its CI role, on, is lent to every
+    // scheme its owner sees and follows new ones (#2387; Cara, 2026-11-29, on its card: "Every scheme, follow new"); a
+    // removed person's PC, with no owner, keeps its empty list.
     assert.equal(m.scoped, ci ? was.scoped : 1, `${m.name} reads the same to an older release`);
-    if (ci)
-      assert.deepEqual(
-        store.machineProjects(m.id),
-        was.scoped
-          ? old.rows
-              .filter((r) => r.machine_id === m.id)
-              .map((r) => r.project_id)
-              .sort((a, b) => a - b)
-          : old.schemes.filter(admin).map((p) => p.id),
-        `${m.name}'s rows: kept if they were read`,
-      );
+    if (ci) assert.deepEqual(store.machineProjects(m.id), m.owner_id === null ? [] : old.schemes.map((p) => p.id), `${m.name}'s CI: every scheme its owner sees`);
     // Every machine has an owner now (Build 10 H1): a shared one its created_by's person.
     assert.equal(m.owner_id, was.owner_id ?? cara.id, `${m.name}'s owner`);
     for (const p of old.schemes) {
@@ -95,8 +86,10 @@ test('opening an older database gives every machine a list that lends it exactly
         assert.equal(now, !ci && lentBefore(was, p, askers), `${m.name} in ${p.name} for askers ${askers}`);
         lent += Number(now);
       }
-      // A CI runner host's token fetch and a person's own machine's (which follows its owner) reach the same schemes.
-      if (ci || was.owner_id !== null) assert.equal(mayFetch(store, m, project), fetchedBefore(was, p), `${m.name} fetching for ${p.name}`);
+      // A person's own machine's token fetch (which follows its owner) reaches the same schemes; a CI runner host with an
+      // owner now fetches for every scheme that owner sees (#2387, above), and one with none for no scheme.
+      if (ci) assert.equal(mayFetch(store, m, project), m.owner_id !== null && store.canSee({ uid: m.owner_id, admin: m.owner_id === cara.id }, p.id), `${m.name} fetching for ${p.name}`);
+      else if (was.owner_id !== null) assert.equal(mayFetch(store, m, project), fetchedBefore(was, p), `${m.name} fetching for ${p.name}`);
     }
   }
   assert.ok(lent > 10, 'the table has lent cases, not only refusals');

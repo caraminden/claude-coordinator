@@ -78,7 +78,8 @@
 # commit when the check or CI was red on top of main (so the fix starts from there); anything else
 # leaves it where it was. While this runs, the worktree sits on a detached commit: don't work in it.
 # Exit: 0 landed; 1 refused (a conflict, a clash, a red check, red CI) or main moved but its push
-# failed; 75 CI gave no verdict (no runner took the run, it ran too long, or it was lost twice; or,
+# failed; 75 CI gave no verdict (no runner took the run, its runners took it but ran no step (starved), it ran too
+# long, or it was lost twice; or,
 # for LAND_CI_DOWN seconds after a landing waited out one of those limits, no runner has taken this one's yet):
 # nothing is wrong with the branch and nothing landed, so park and run this again once a person says
 # the runners are back.
@@ -663,11 +664,12 @@ CHECK_LIMIT=${LAND_CHECK_TIMEOUT:-1800}
 # ends within CI_LIMIT. CI is asked every CI_POLL. For CI_GRACE after a push, an older run of the
 # same commit may still be the one that answers, so red or lost is not believed yet. For CI_DOWN after a
 # landing waited out CI_START or CI_LIMIT, the next ones park as soon as no runner has taken theirs. A stopped or refused
-# landing looks for the run of a push under CI_LATE old, which GitHub lists some seconds late.
-for v in LAND_CI_START LAND_CI_TIMEOUT LAND_CI_POLL LAND_CI_GRACE LAND_CI_DOWN LAND_CI_LATE; do
+# landing looks for the run of a push under CI_LATE old, which GitHub lists some seconds late. A job a runner took
+# CI_STARVE ago that has run no step past "Set up job" parks as runners starved (#2350), not at CI_LIMIT; 0 is off.
+for v in LAND_CI_START LAND_CI_TIMEOUT LAND_CI_POLL LAND_CI_GRACE LAND_CI_DOWN LAND_CI_LATE LAND_CI_STARVE; do
   [[ ${!v:-0} =~ ^[0-9]+$ ]] || refuse "$v is in whole seconds, not \"${!v}\""
 done
-CI_START=${LAND_CI_START:-600} CI_LIMIT=${LAND_CI_TIMEOUT:-2700} CI_POLL=${LAND_CI_POLL:-20} CI_GRACE=${LAND_CI_GRACE:-60} CI_DOWN=${LAND_CI_DOWN:-600} CI_LATE=${LAND_CI_LATE:-20}
+CI_START=${LAND_CI_START:-600} CI_LIMIT=${LAND_CI_TIMEOUT:-2700} CI_POLL=${LAND_CI_POLL:-20} CI_GRACE=${LAND_CI_GRACE:-60} CI_DOWN=${LAND_CI_DOWN:-600} CI_LATE=${LAND_CI_LATE:-20} CI_STARVE=${LAND_CI_STARVE:-600}
 [[ $CI_STACK =~ ^[1-9][0-9]*$ ]] || refuse "CI_STACK is a number from 1 up, not \"$CI_STACK\""
 [[ $CI_BATCH =~ ^[1-9][0-9]*$ ]] || refuse "CI_BATCH is a number from 1 up, not \"$CI_BATCH\""
 [[ $FLAKE_RUNS =~ ^[0-9]+$ ]] || refuse "FLAKE_RUNS is a number from 0 up, not \"$FLAKE_RUNS\""
@@ -1879,6 +1881,28 @@ park_retry() {
   queue_phase "waiting for CI on ${tip:0:12} again since $(date +%H:%M) ($park_retried of $PARK_RETRIES)"
 }
 
+# ci_starved: 0, with what to say in $starved, when a job of a run going on $tip was taken by a runner CI_STARVE s ago
+# or more and has run no step past "Set up job" (#2350: runners online but starved, busy with something else or out of
+# CPU). Asked at most once a minute, whatever CI_STATUS is; GitHub not answering is no.
+starve_last=-60
+ci_starved() {
+  local id name started runner ran t age
+  starved=''
+  [ "$CI_STARVE" -gt 0 ] && [ $((SECONDS - starve_last)) -ge 60 ] || return 1
+  starve_last=$SECONDS
+  for id in $(hub gh api "repos/$slug/actions/runs?status=in_progress&head_sha=$tip&per_page=20" --jq '.workflow_runs[].id' 2>/dev/null); do
+    [[ $id =~ ^[0-9]+$ ]] || continue
+    while IFS=$'\t' read -r name started runner ran; do
+      [ "$ran" = 0 ] && t=$(date -d "$started" +%s 2>/dev/null) || continue
+      age=$(($(date +%s) - t))
+      [ "$age" -ge "$CI_STARVE" ] || continue
+      starved="its job \"$name\" on runner $runner has run no step for $((age / 60)) min"
+      return 0
+    done < <(hub gh api "repos/$slug/actions/runs/$id/jobs?filter=latest&per_page=100" --jq '.jobs[] | select(.status == "in_progress" and .started_at != null) | [.name, .started_at, (.runner_name // "-"), ([.steps[]? | select(.name != "Set up job" and (.status == "in_progress" or .status == "completed"))] | length)] | @tsv' 2>/dev/null)
+  done
+  return 1
+}
+
 # Asks CI about $tip, at most every CI_POLL seconds: sets green, refuses on red, repeats a lost run once, parks at the limits.
 ci_ask() {
   local rc=0 waited busy down='' every=$CI_POLL
@@ -1950,6 +1974,13 @@ ci_ask() {
     [ -z "$down" ] || { ci_none "$down. Park, and run this again once a person says the runners are back"; return 0; }
     ci_down "no runner started CI on ${tip:0:12} within $(((CI_START + 59) / 60)) min"
     ci_none "no runner has started CI on ${tip:0:12} within $(((CI_START + 59) / 60)) min (the machine they run on is probably off or asleep), so nothing landed. Park, and run this again once a person says the runners are back"
+    return 0
+  fi
+  # Taken but starved (#2350): the run would sit out CI_LIMIT, and the next landings with it. ci_down's note says why.
+  if [ "$rc" = 2 ] && [ "$waited" -ge "$CI_STARVE" ] && ci_starved; then
+    cat "$cilog" >&2
+    ci_down "runners starved: CI on ${tip:0:12} started, but $starved"
+    ci_none "runners starved: CI on ${tip:0:12} started, but $starved (its runners are online but starved: busy with something else, or out of CPU or memory), so nothing landed. Park, and run this again once a job has finished on the runners"
     return 0
   fi
   if [ "$waited" -ge $((CI_LIMIT + ci_more)) ]; then

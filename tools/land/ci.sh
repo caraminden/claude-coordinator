@@ -120,7 +120,25 @@ ci_burned() {
   [ "$burned" -gt 0 ]
 }
 
-# Only when no runner is online, GitHub errors (#1361) or a runner's clock is off (#900): a slow run says nothing about the next ship.
+# ci_starved: 0, with what to say in $starved, when a job of the run a runner took CI_STARVE s ago or more has run no
+# step past "Set up job" (#2350: the runner is online but starved). Asked at most once a minute; no answer is no.
+starve_last=-60
+ci_starved() {
+  local name started runner ran t age
+  starved=''
+  [ "$CI_STARVE" -gt 0 ] && [ -n "$ci_id" ] && [ $((SECONDS - starve_last)) -ge 60 ] || return 1
+  starve_last=$SECONDS
+  while IFS=$'\t' read -r name started runner ran; do
+    [ "$ran" = 0 ] && t=$(date -d "$started" +%s 2>/dev/null) || continue
+    age=$(($(date +%s) - t))
+    [ "$age" -ge "$CI_STARVE" ] || continue
+    starved="its job \"$name\" on runner $runner has run no step for $((age / 60)) min"
+    return 0
+  done < <(hub gh api "repos/$ci_slug/actions/runs/$ci_id/jobs?filter=latest&per_page=100" --jq '.jobs[] | select(.status == "in_progress" and .started_at != null) | [.name, .started_at, (.runner_name // "-"), ([.steps[]? | select(.name != "Set up job" and (.status == "in_progress" or .status == "completed"))] | length)] | @tsv' 2>/dev/null)
+  return 1
+}
+
+# Only when no runner is online, GitHub errors (#1361), a runner's clock is off (#900) or its runner starved (#2350): a slow run says nothing about the next ship.
 ci_down() { printf '%s %s\n' "$(date +%s)" "$why" >"$state/ci-down" 2>/dev/null || true; }
 
 # "<online> <registered>" runners with the label (#2299: Citadel's plan keeps idle ones asleep, offline, until a job wakes one).
@@ -229,6 +247,8 @@ ci_gate() {
         else
           why="CI didn't finish within ${limit}s of starting${rerun_wait:+, its reruns alone included}"
         fi
+      elif [ "$ran" -ge "$CI_STARVE" ] && ci_starved; then
+        why="runners starved: CI's run started, but $starved (online but starved: busy with something else, or out of CPU or memory; $ci_url)" down=1
       fi
     elif [ -z "$ci_gh" ] && [ "$waited" -ge "$CI_START" ]; then
       # Not started: is a runner online? Asked past CI_START, then every CI_ONLINE_POLL s; a missed answer keeps the last.

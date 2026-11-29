@@ -1239,3 +1239,29 @@ test("batches: the head runs land.local.sh's land_after for itself and each memb
     c.stop();
   }
 });
+
+// #2350: Peek's ships sat out 45 min, four or five times each, on runners that took the jobs but ran nothing.
+test('CI gate: a job a runner took that runs no step for CI_STARVE parks as runners starved, with a ci-down note; one that ran a step waits for CI_LIMIT', async () => {
+  const c = ciSetup(1, { stack: '1' });
+  const ago = (s: number) => new Date(Date.now() - s * 1000).toISOString().replace(/\.\d+Z$/, 'Z');
+  try {
+    writeFileSync(join(c.ci, 'going'), '77\n');
+    writeFileSync(join(c.ci, 'starved-jobs'), `build\t${ago(700)}\tpeek-ci-1\t0\n`);
+    const a = c.land(1, { LAND_CI_STARVE: '1' });
+    c.verdict(await c.tip(a), 2);
+    assert.equal(await a.exit, 75, a.stderr());
+    assert.match(a.stderr(), /runners starved: CI on [0-9a-f]{12} started, but its job "build" on runner peek-ci-1 has run no step for 11 min .*, so nothing landed\. Park, and run this again once a job has finished on the runners/);
+    assert.doesNotMatch(a.stderr(), /hasn't finished within/);
+    assert.match(readFileSync(join(c.state, 'ci-down'), 'utf8'), /^\d+ runners starved: /);
+    assert.match(readFileSync(join(c.ci, 'gh.log'), 'utf8'), /runs\/77\/jobs\?filter=latest/);
+    // The same job once it has run a step is a slow run, not a starved one: CI_LIMIT ends it.
+    writeFileSync(join(c.ci, 'starved-jobs'), `build\t${ago(700)}\tpeek-ci-1\t1\n`);
+    const b = c.land(1, { LAND_CI_STARVE: '1', LAND_CI_TIMEOUT: '3', LAND_CI_DOWN: '0' });
+    // The same commit, its run still going: b waits on it, with no push of its own.
+    assert.equal(await b.exit, 75, b.stderr());
+    assert.match(b.stderr(), /hasn't finished within 1 min/);
+    assert.doesNotMatch(b.stderr(), /runners starved/);
+  } finally {
+    c.stop();
+  }
+});

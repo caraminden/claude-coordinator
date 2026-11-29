@@ -165,6 +165,7 @@ export const issued = (state: string) => (existsSync(join(state, 'queue', '.seq'
 // a commit with that file is red until a red run's log is read, then green (a train's flake-only red, #1346), or FAKE_FLAKY_LOGS red runs' logs (#1864);
 // A ship's run on GitHub's runners (#2209), when main's tests.yml has the shard job: the desktop's run land.sh starts in
 // its place (a dispatch) is a new run, as a push is; FAKE_GH_JOBS: "<desktop jobs not skipped> <shards> <shards not started>", or down.
+// FAKE_STARVED: the run's running jobs as the starve check asks (#2350), "<name><tab><started_at><tab><runner><tab><steps run past Set up job>" lines;
 // FAKE_STEPS: the run's full suite and rerun steps as land.sh asks at its CI limit (#1374), "<name><tab><status><tab><conclusion>" lines;
 // FAKE_BURN: the burn-in step as land.sh asks at its CI limit (#1443), "<status><tab><started_at><tab><completed_at>";
 // FAKE_REAL: "<test file>=<path> ...": a run is red when its commit has any of the paths, and its log names each such test file
@@ -301,6 +302,7 @@ case "$*" in
   *"/actions/runs?status="*) echo "\${FAKE_ACTIVE:-0}" ;;
   *"/actions/runners?"*) [ -z "\${FAKE_RUNNERS_WAIT:-}" ] || { runners "\$FAKE_RUNNERS_WAIT"; exit 0; }; [ "\${FAKE_RUNNERS:-1}" != down ] || exit 1; if [ -n "\${FAKE_RUNNERS_FILE:-}" ]; then if [ "$(head -c1 "\$FAKE_RUNNERS_FILE")" = '{' ]; then jsonrunners "\$FAKE_RUNNERS_FILE"; else runners "$(cat "\$FAKE_RUNNERS_FILE")"; fi; else runners "\${FAKE_RUNNERS:-1}"; fi ;;
   *"/actions/runners "*) [ -z "\${FAKE_RUNNERS_ODD:-}" ] || [ $(($(grep -c '/actions/runners ' "${calls}") % 2)) = 1 ] || { echo >>"${calls}.gone"; runners 0; exit 0; }; [ "\${FAKE_RUNNERS:-1}" != down ] || exit 1; [ "\${FAKE_RUNNERS:-1}" != garbage ] || { echo '<html>Bad gateway</html>'; exit 0; }; if [ -n "\${FAKE_RUNNERS_FILE:-}" ]; then if [ "$(head -c1 "\$FAKE_RUNNERS_FILE")" = '{' ]; then jsonrunners "\$FAKE_RUNNERS_FILE"; else runners "$(cat "\$FAKE_RUNNERS_FILE")"; fi; else runners "\${FAKE_RUNNERS:-1}"; fi ;;
+  *"/actions/runs/"[0-9]*"/jobs"*'Set up job'*) printf '%b' "\${FAKE_STARVED:-}" ;;
   *"/actions/runs/"[0-9]*"/jobs"*'shard ('*) [ "\${FAKE_GH_JOBS:-}" != down ] || exit 1; echo "\${FAKE_GH_JOBS:-0 20 0}" ;;
   *"/actions/runs/"[0-9]*"/jobs "*"rerun failed files alone"*) printf '%b' "\${FAKE_STEPS:-}" ;;
   *"/actions/runs/"[0-9]*"/jobs "*"burn in new and changed tests"*) printf '%b' "\${FAKE_BURN:-}" ;;

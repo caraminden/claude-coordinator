@@ -135,7 +135,8 @@ ci_down() { printf '%s %s\n' "$(date +%s)" "$why" >"$state/ci-down" 2>/dev/null 
 ci_rq() { printf '[.runners[] | select(any(.labels[]; .name == "%s"))] | "\\(map(select(.status == "online")) | length) \\(length)"' "$CI_LABEL"; }
 ci_online() {
   local n
-  n=$(hub gh api "repos/$ci_slug/actions/runners?per_page=100" --jq "$(ci_rq)" 2>"$state/ci.err") || return 1
+  if n=$(pool_room "$ci_slug" "$CI_LABEL"); then n="${n% *} ${n% *}" # the pool starts a runner per job: its able machines are both
+  else n=$(hub gh api "repos/$ci_slug/actions/runners?per_page=100" --jq "$(ci_rq)" 2>"$state/ci.err") || return 1; fi
   [[ $n =~ ^[0-9]+\ [0-9]+$ ]] || { echo "it sent: $(head -c 100 <<<"$n")" >"$state/ci.err"; return 1; }
   echo "$n"
 }
@@ -168,7 +169,7 @@ ci_gate() {
   if [ -z "$ci_id" ] || { [ "$ci_status" = completed ] && [ "$ci_result" != success ]; }; then
     ci_stale=$ci_id ci_id='' ci_status='' ci_result='' # its verdict isn't this run's, if GitHub misses the next ask (LB9)
     # The desktop's runners, for its run or as GitHub's fallback, which is all a run on GitHub needs of them.
-    n=$(hub gh api "repos/$ci_slug/actions/runners" --jq "$(ci_rq)" 2>"$state/ci.err") || { [ -n "$ci_gh" ] || { why="GitHub didn't say which runners are online$(ci_said)"; return 2; }; }
+    if n=$(pool_room "$ci_slug" "$CI_LABEL"); then n="${n% *} ${n% *}"; else n=$(hub gh api "repos/$ci_slug/actions/runners" --jq "$(ci_rq)" 2>"$state/ci.err") || { [ -n "$ci_gh" ] || { why="GitHub didn't say which runners are online$(ci_said)"; return 2; }; }; fi
     [[ $n =~ ^[0-9]+\ [0-9]+$ ]] || [ -n "$ci_gh" ] || { why="GitHub didn't say which runners are online (it sent: $(head -c 100 <<<"$n"))"; return 2; }
     read -r online registered <<<"$n"
     [ -n "$ci_gh" ] || [ "$registered" -gt 0 ] || { why="no $CI_LABEL runner is registered"; return 2; }

@@ -259,6 +259,16 @@
   "m1": "403 A minion may only update itself",
   "m2": "403 A minion may only update itself"
  },
+ "GET /api/ci/pool/room": {
+  "anon": "400 Send ?repo=owner/name&label=<runner label>",
+  "person": "400 Send ?repo=owner/name&label=<runner label>",
+  "member": "400 Send ?repo=owner/name&label=<runner label>",
+  "outsider": "400 Send ?repo=owner/name&label=<runner label>",
+  "tmA": "400 Send ?repo=owner/name&label=<runner label>",
+  "tmB": "400 Send ?repo=owner/name&label=<runner label>",
+  "m1": "400 Send ?repo=owner/name&label=<runner label>",
+  "m2": "400 Send ?repo=owner/name&label=<runner label>"
+ },
  "POST /api/client-errors": {
   "anon": "401 Not logged in",
   "person": "202",

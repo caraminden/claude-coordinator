@@ -48,7 +48,7 @@ own_check() {
     [ "$(queue_proc "${l%% *}")" != "$l" ] || { n=1; break; }
   done
   [ -n "$n" ] || return 0
-  n=$(own_hub gh api "repos/$slug/actions/runners?per_page=100" --jq "[.runners[] | select(any(.labels[]; .name == \"$OWN_CHECK_LABEL\"))] | length" 2>/dev/null) || n=''
+  if n=$(pool_room "$slug" "$OWN_CHECK_LABEL"); then n=${n% *}; else n=$(own_hub gh api "repos/$slug/actions/runners?per_page=100" --jq "[.runners[] | select(any(.labels[]; .name == \"$OWN_CHECK_LABEL\"))] | length" 2>/dev/null) || n=''; fi
   [[ $n =~ ^[1-9][0-9]*$ ]] || return 0
   if ci_busy own_hub "$slug"; then # one Citadel job at a time (#1906): its ship doesn't wait for an idle desktop
     say "own check: another Citadel job is on the CI desktop or queued, so this joins the line unchecked"

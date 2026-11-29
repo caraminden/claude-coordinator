@@ -73,4 +73,19 @@ export const ciPoolRoutes: Route[] = [
       json(res, 200, { on, park: app.park?.state(id) ?? null });
     },
   },
+  // tools/land/common.sh pool_room, from the ship scripts (no Citadel token): whether the repo's jobs are the pool's, and how many
+  // machines could take a job with the label and how many run none, which they read in place of GitHub's runners with it.
+  // Only numbers. pooled false: count GitHub's.
+  {
+    method: 'GET',
+    path: '/api/ci/pool/room',
+    who: 'anyone',
+    handler({ res, app, url }) {
+      const repo = url.searchParams.get('repo') ?? '';
+      const label = url.searchParams.get('label') ?? '';
+      if (!/^[\w.-]+\/[\w.-]+$/.test(repo) || !/^[\w.-]{1,100}$/.test(label)) throw new HttpError(400, 'Send ?repo=owner/name&label=<runner label>');
+      const room = app.pool?.room(repo, label) ?? null;
+      json(res, 200, room ? { pooled: true, ...room } : { pooled: false });
+    },
+  },
 ];

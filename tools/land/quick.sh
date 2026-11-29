@@ -110,10 +110,10 @@ quick_stack() {
 # How many side runners are registered (any state), or nothing when GitHub can't say.
 quick_side() {
   declare -F own_hub >/dev/null || . "$tools/own-check.sh"
-  local slug
+  local slug n
   slug=$(REMOTE=${REMOTE:-${DEPLOY_REMOTE-origin}} early_slug) || return 1 # in line, before land_settings sets REMOTE
-  own_hub gh api "repos/$slug/actions/runners?per_page=100" \
-    --jq "[.runners[] | select(any(.labels[]; .name == \"$QUICK_SIDE_LABEL\"))] | length" 2>/dev/null
+  ! n=$(pool_room "$slug" "$QUICK_SIDE_LABEL") || { echo "${n% *}"; return; }
+  own_hub gh api "repos/$slug/actions/runners?per_page=100" --jq "[.runners[] | select(any(.labels[]; .name == \"$QUICK_SIDE_LABEL\"))] | length" 2>/dev/null
 }
 
 # The full train's front, in top_gate before early_next: plans the gap train on its top ($tip).

@@ -2,6 +2,16 @@
 # Common helpers: the retro log, phase times, and every gh call counted (#2099).
 # Sourced by tools/land.sh up front: definitions only (#2099).
 
+# <slug> <label>: "<able> <free>" pool machines for a job with it (#2305: a pooled scheme has no runners on GitHub to count),
+# or fails when its jobs aren't the pool's or Citadel didn't answer, and GitHub's count stands.
+pool_room() {
+  local out
+  out=$(curl -fsS --max-time 5 -G "${DEPLOY_URL:-http://127.0.0.1:8573}/api/ci/pool/room" \
+    --data-urlencode "repo=$1" --data-urlencode "label=$2" 2>/dev/null) || return 1
+  [[ $out =~ \"pooled\":true,\"able\":([0-9]+),\"free\":([0-9]+) ]] || return 1
+  echo "${BASH_REMATCH[1]} ${BASH_REMATCH[2]}"
+}
+
 # A line in the scheme's retro log: day's land.md, best effort (failures swallowed).
 retro_log() (
   set +e

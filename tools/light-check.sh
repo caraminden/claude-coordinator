@@ -26,7 +26,7 @@ light_check() {
   [ "${LAND_LIGHT_CHECK:-1}" != 0 ] && [ ! -e "$state/light-check-off" ] || return 0
   # The side runner: registered, asleep or online (the job's labels wake it, as own-check.sh's #2241). Busy is no reason to
   # skip (#2242): the job waits in its queue, LAND_LIGHT_CHECK_QUEUE at most, and later jobs queue behind it.
-  n=$(own_hub gh api "repos/$slug/actions/runners?per_page=100" --jq "[.runners[] | select(any(.labels[]; .name == \"$LIGHT_CHECK_LABEL\"))] | length" 2>/dev/null) || n=''
+  if n=$(pool_room "$slug" "$LIGHT_CHECK_LABEL"); then n=${n% *}; else n=$(own_hub gh api "repos/$slug/actions/runners?per_page=100" --jq "[.runners[] | select(any(.labels[]; .name == \"$LIGHT_CHECK_LABEL\"))] | length" 2>/dev/null) || n=''; fi
   if ! [[ $n =~ ^[1-9][0-9]*$ ]]; then
     say "light check: CI's side runner $([ "$n" = 0 ] && echo "isn't registered" || echo "couldn't be read"), so this joins the line unchecked"
     [ "$n" != 0 ] || retro_log "light check · $label · skipped: no side runner registered"

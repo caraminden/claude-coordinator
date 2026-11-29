@@ -858,6 +858,31 @@ test("a paused PC's plain jobs aren't fine because a test-box VM is on: the VM t
   assert.deepEqual(w.pool.able(PEEK), ['cara-desktop', 'citadel-test-vm']);
 });
 
+test("the ship scripts' room for a label: a pool scheme's machines that could take it, and those running no pool job; null when GitHub's runners count (#2305)", () => {
+  const w = poolWorld({ standing: new Set(['caraminden/peek-auras']) });
+  const linux = 'theory-of-crafting-ci-linux';
+  assert.deepEqual(w.pool.room('CaraMinden/Theory-of-Crafting', linux), { able: 1, free: 1 }, 'any case, as GitHub has it');
+  assert.deepEqual(w.pool.room(w.toc, `${linux}-check`), { able: 1, free: 1 }, 'the check and side labels are Linux jobs too');
+  assert.equal(w.pool.room(w.peek, 'peek-auras-ci'), null, "not on the pool: GitHub's count");
+  assert.equal(w.pool.room('someone/else', linux), null, 'no scheme has the repo');
+  assert.equal(poolWorld({ pooled: new Set([TOC, PEEK]), standing: new Set(['caraminden/peek-auras']) }).pool.room(w.peek, 'peek-auras-ci'), null, 'standing runners still there take its jobs');
+  w.pool.pass(w.sight([w.j(w.toc, 11)]));
+  assert.equal(w.starts.length, 1);
+  assert.deepEqual(w.pool.room(w.toc, linux), { able: 1, free: 0 }, 'a job starting there leaves it able but not free');
+  w.desk.os = ['windows'];
+  assert.deepEqual(w.pool.room(w.toc, linux), { able: 0, free: 0 }, 'no machine runs Linux');
+  w.desk.os = ['windows', 'linux'];
+  w.desk.session = false;
+  assert.deepEqual(w.pool.room(w.toc, 'theory-of-crafting-desktop'), { able: 0, free: 0 }, 'a desktop job needs a signed-in test-box VM');
+  w.desk.off = 'is offline';
+  assert.deepEqual(w.pool.room(w.toc, linux), { able: 0, free: 0 }, 'an offline machine takes nothing');
+  const vm: PoolPc = { id: 12, name: 'citadel-test-vm', priority: null, os: ['windows'], session: true, schemes: [TOC], limit: 6, off: null, hosts: ['VM'] };
+  const v = poolWorld({ more: [vm] });
+  v.desk.session = false;
+  assert.deepEqual(v.pool.room(v.toc, 'theory-of-crafting-ci'), { able: 1, free: 1 }, 'as able(): a plain job leaves the test-box VM be while a PC can run it (#2363)');
+  assert.deepEqual(v.pool.room(v.toc, 'theory-of-crafting-desktop'), { able: 1, free: 1 }, "a desktop job is the VM's");
+});
+
 test('a runner that took its job but is never seen running on it (too short to read, or its end report lost) gives its room back after a while (Build 11 P3)', () => {
   const w = poolWorld();
   w.pool.pass(w.sight([w.j(w.toc, 11)]));

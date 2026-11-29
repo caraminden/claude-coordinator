@@ -595,9 +595,29 @@ export class RunnerPool {
    * out (#2363: each of Peek's desktop jobs waited 67-82 s on the test VM for exactly that).
    */
   quietSince(machine: number): number {
-    const at = this.endedAt.get(machine) ?? 0;
-    const busy = [...(this.open?.values() ?? [])].some((o) => o.runner && o.ranOn === machine && !this.gone.has(o.runner.toLowerCase())) || [...this.started.values()].some((r) => r.machine === machine);
-    return busy ? 0 : at;
+    return this.busyOn(machine) ? 0 : (this.endedAt.get(machine) ?? 0);
+  }
+
+  /** Whether a pool job runs or starts on the machine. */
+  private busyOn(machine: number): boolean {
+    return [...(this.open?.values() ?? [])].some((o) => o.runner && o.ranOn === machine && !this.gone.has(o.runner.toLowerCase())) || [...this.started.values()].some((r) => r.machine === machine);
+  }
+
+  /**
+   * For the ship scripts, which count a label's runners on GitHub (tools/land/pool-room.sh, through /api/ci/pool/room): null
+   * when the repo's jobs aren't the pool's (no scheme, its switch off, or standing runners still there), so GitHub's count
+   * stands; else how many machines could take a job with that label now (lending CI, its OS and signed-in session) and
+   * how many of them run no pool job.
+   */
+  room(repo: string, label: string): { able: number; free: number } | null {
+    const s = this.d.scheme(repo.toLowerCase());
+    if (!s || !this.d.pooled?.(s.id) || this.d.standing?.(repo.toLowerCase(), s.id).length) return null;
+    const n = needsOf([label], s.name);
+    // As able(): lending it CI, not off or refusing starts (#2320); a plain job counts a test-box VM only when no PC of its OS lends it CI (#2363).
+    const lent = this.d.machines().filter((m) => m.schemes.includes(s.id));
+    const pcFor = !n.session && lent.some((m) => !m.session && n.os !== null && m.os.includes(n.os) && m.limit >= n.size);
+    const able = lent.filter((m) => !m.off && (this.refused.get(m.id)?.n ?? 0) < POOL.refusedAfter).filter((m) => n.os !== null && m.os.includes(n.os) && (n.session ? m.session : !m.session || !pcFor));
+    return { able: able.length, free: able.filter((m) => !this.busyOn(m.id)).length };
   }
 
   /**

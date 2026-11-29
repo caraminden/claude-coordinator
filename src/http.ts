@@ -442,7 +442,7 @@ export interface App {
   /** Heavy jobs off the server waiting for room on a PC (src/heavy-place.ts, #2120); absent in tests that don't need it. */
   heavy?: Pick<HeavyPlacer, 'doneRun' | 'agentAsk' | 'agentDone' | 'holds' | 'room'>;
   /** The runner pool's line (src/runner-pool.ts, Build 11 P1: watching only); absent in tests that don't need it. */
-  pool?: Pick<RunnerPool, 'view' | 'holds'>;
+  pool?: Pick<RunnerPool, 'view' | 'holds' | 'room'>;
   /** A scheme's old runners parked while its move to the pool is on trial (src/runner-park.ts, P6); absent in tests that don't need it. */
   park?: Pick<RunnerPark, 'begin' | 'keep' | 'state' | 'tick'>;
   /** Each CI machine's pause and its owner's busy spells (src/owner-busy.ts, Build 11 P4); absent in tests that don't need it. */

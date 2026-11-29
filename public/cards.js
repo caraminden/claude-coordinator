@@ -20,7 +20,7 @@
  */
 import { asSpeaker } from './avatars.js';
 import { account, ago, api, fileHref, fileKind, fileUrl, h, noAutofill, isCoordinator, me, openView, taskmasterLabel, taskmasterName, view } from './base.js';
-import { catchUpEvents, followChat, markdown, scrollToBottom, threadRefs } from './core.js';
+import { catchUpEvents, chatScroller, followChat, markdown, scrollToBottom, threadRefs } from './core.js';
 import { optimistic } from './ui/optimistic.js';
 import { changesLine, collapseRuns, planChanges } from './plan-diff.js';
 import { adoptTicket } from './thread-head.js';
@@ -226,9 +226,11 @@ function toLatestAfter(card) {
   });
 }
 
-/** A failed answer brings its card, open again, back into view. @param {Element} card */
+/** A failed answer brings its card, open again, back to just under the thread bar, as the card jump does. @param {Element} card */
 function backTo(card) {
-  if (card.closest('#log')) card.scrollIntoView({ block: 'center' });
+  if (!card.closest('#log')) return;
+  const top = document.getElementById('ticket-head')?.getBoundingClientRect().bottom ?? 0;
+  (chatScroller() ?? window).scrollBy({ top: card.getBoundingClientRect().top - top - 8 });
 }
 
 /**

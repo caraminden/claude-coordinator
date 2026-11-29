@@ -2,7 +2,8 @@
 # Copy to .github/workflows/desktop.yml, swap <scheme-slug> for the scheme's runner label stem, and fill in the tests.
 #
 # The Windows tests that need a desktop (they open windows, draw overlays, read or capture the screen), on the scheme's
-# one session runner (<scheme-slug>-desktop: tools/ci-runner/add-runner.ps1 -Session -Visible in Citadel's repo).
+# runner label <scheme-slug>-desktop: Citadel's runner pool starts a one-job runner for it in a signed-in session on a
+# computer lending the scheme CI (Citadel's tools/ci-runner/runner-slot.ps1).
 # `screen` reads the whole screen first, as the tests do; the desktop jobs run this commit's tests only if it could,
 # and otherwise show as skipped with a "desktop tests NOT RUN" warning, never as green. A workflow of its own, apart
 # from windows.yml, so a desktop runner that is gone or busy holds only this workflow's concurrency group.
@@ -41,7 +42,8 @@ jobs:
   # A locked PC, a Remote Desktop session left disconnected and a desktop that is never shown all refuse it, and then
   # every desktop test would fail on that, not on the scheme's code.
   screen:
-    runs-on: ${{ vars.CI_RUNNER == 'github' && 'windows-latest' || fromJSON('["self-hosted", "<scheme-slug>-desktop"]') }}
+    # A desktop job needs a signed-in session, which GitHub's runners lack: it waits for a machine (Citadel's runner pool).
+    runs-on: [self-hosted, <scheme-slug>-desktop]
     timeout-minutes: 5
     outputs:
       screen: ${{ steps.screen.outputs.screen }}
@@ -67,7 +69,8 @@ jobs:
   desktop-tests:
     needs: screen
     if: needs.screen.outputs.screen == 'pass'
-    runs-on: ${{ vars.CI_RUNNER == 'github' && 'windows-latest' || fromJSON('["self-hosted", "<scheme-slug>-desktop"]') }}
+    # A desktop job needs a signed-in session, which GitHub's runners lack: it waits for a machine (Citadel's runner pool).
+    runs-on: [self-hosted, <scheme-slug>-desktop]
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7

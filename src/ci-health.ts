@@ -1,6 +1,5 @@
 // CI health (#368; ask C3 of shared/project/specs/native-app-ci-asks-2026-11.md): Citadel watches every scheme's
 // GitHub Actions and tells a person when CI is unwell in a way a red test doesn't show:
-//   - a runner offline (GitHub's own runner list, so session runners too);
 //   - jobs that never started (0 steps, no runner: a billing block) or sat queued with no runner to take them;
 //   - a green run on main that skipped jobs which ran the time before (a quiet item, not an alert: below);
 //   - no verdict on main for hours while runs keep coming.
@@ -29,7 +28,6 @@
 //   - a red on main ("Quiet item, Taskmaster fixes"): every workflow not in ci_quiet is watched as #774's were, its
 //     Taskmaster woken to start a fix minion, and the scheme gets a quiet item; it rings only when no minion naming the
 //     run starts within RED_FIX_MS, or the newest verdict after that minion closed is still red;
-//   - an offline runner ("Ring when work waits"): only once a job has waited WAIT_MS on labels only offline runners serve;
 //   - a busy queue ("Nothing; page only"): rings only for a runner on one job over HUNG_MS, which is probably hung;
 //   - no verdict for hours ("Drop it") and green with jobs skipped ("Page only"): the CI page shows them, no item;
 //   - the land gate ("Quiet, ring after 1 h"): since #1662 it waits, like the rest.
@@ -52,7 +50,7 @@ import { breather } from './breathe.ts';
 import { briefNumbers } from './ci-brief.ts';
 import { lines } from './approvals.ts';
 import { APP_NAME } from './appname.ts';
-import { ONE_JOB_RUNNER, runnerLabel, schemeLabels } from './ci-runner.ts';
+import { runnerLabel, schemeLabels } from './ci-runner.ts';
 import { deliveriesOf, type Outbox } from './outbox.ts';
 import type { Project, Store, Ticket, User } from './db.ts';
 import type { GreenRun } from './last-green.ts';
@@ -68,7 +66,6 @@ import {
   humanText,
   VERDICTS,
   redRun,
-  WAIT_MS,
   HUNG_MS,
   RED_FIX_MS,
   type Problem,
@@ -84,8 +81,6 @@ import {
   quietWorkflow,
   HEAVY_WORKFLOW,
   DISPATCH_SINCE,
-  trackOffline,
-  stuckProblems,
   refusedProblems,
   strandedProblems,
   hungProblems,
@@ -107,10 +102,8 @@ import {
   BUNDLE_ITEM,
   itemKey,
 } from './ci-problems.ts';
-import type { Slept } from './ci-load.ts';
 export {
   humanText,
-  WAIT_MS,
   HUNG_MS,
   RED_FIX_MS,
   ORPHAN_MS,
@@ -120,9 +113,7 @@ export {
   problemLink,
   itemText,
   clock,
-  trackOffline,
   servers,
-  stuckProblems,
   hungProblems,
   neverStarted,
   deadGroups,
@@ -133,14 +124,12 @@ export {
   redProblem,
   verdictPair,
   skippedJobs,
-  computerOf,
-  sharedHost,
   bundleTitle,
   ciPage,
   CI_SENDER,
   itemKey,
 } from './ci-problems.ts';
-import { runningWhy, sleepers } from './ci-why.ts';
+import { runningWhy } from './ci-why.ts';
 import { branchTips, type CiView, fallbackStreak, fallbacksOf, type GhBody, type GhNote, type Job, movedRuns, pendingRuns, poolMachineName, type Run, type Runner, runKind, runMinion, runningNow, type ShipTime, shipTimes, viewRun } from './ci-view.ts';
 import type { RetroLine } from './land-reds.ts';
 export { type CiView, type Job, type Run, type Runner, runKind, runMinion, runningNow, type ViewRun } from './ci-view.ts';
@@ -173,8 +162,8 @@ const ACTIVE_MS = 7 * 24 * 3600_000;
 
 // ---------- wake_when_runners_back (#541) ----------
 // A landing whose CI gate got no verdict (the kit's land.sh exits 75: no runner took the run, nearly always the
-// desktop off) seals its minion. Its CI ran on a scratch branch the PR watcher never sees, so this poll wakes it:
-// once one of its scheme's runners (labelled <scheme>-ci or <scheme>-ci-linux, as ci_runners adds them) is online.
+// machines it runs on off) seals its minion. Its CI ran on a scratch branch the PR watcher never sees, so this poll wakes it:
+// once a machine of the runner pool can take its scheme's jobs again (src/runner-pool.ts able).
 
 /** A minion sealed until its scheme's runners are back; in the settings table, so it outlives a restart. */
 export interface RunnerWaiter {
@@ -234,17 +223,10 @@ export function registerRunnersBack(store: Store, outbox: Outbox): void {
   });
 }
 
-/** The online runners carrying a scheme's label: Windows or Linux, or its session runner's (add-runner.ps1 -Session). */
-export function onlineRunners(runners: Runner[], schemeName: string): Runner[] {
-  const labels = schemeLabels(schemeName);
-  return runners.filter((r) => r.status === 'online' && r.labels?.some((l) => labels.includes(l.name)));
-}
-
 // ---------- the poller ----------
 
-/** What is kept across restarts, per scheme: runners first seen offline, its open problems, and its own items' titles. */
+/** What is kept across restarts, per scheme: its open problems and its own items' titles. */
 interface Saved {
-  offline: Record<string, number>;
   /** What was wrong at the last round GitHub fully answered: the one alert is made from these. */
   problems?: Problem[];
   /** Quiet problem key → user id → the title their Mandate item has (alarm keys only until an older build's are cleared). */
@@ -308,8 +290,6 @@ export interface CiHealthDeps {
   dismiss?: (ticketId: number, text: string) => void;
   /** Message a minion (wake_when_runners_back, a run it dispatched); `fyi` for news that needs nothing: a dispatched run that passed, which also runs at low effort (#951). No message, no wakes. */
   wake?: (ticketId: number, text: string, fyi?: boolean, run?: Run) => void;
-  /** #2239: the runners each PC's agent keeps asleep on Citadel's plan (src/ci-load.ts asleep); none, and every offline runner reads offline. */
-  asleep?: () => Slept[];
   /** Held mail for a scheme's Taskmaster (a failed scheduled run), or a message that wakes it (`wake`: a watched workflow gone red); false (no Taskmaster) or none at all, and those wait untold. */
   /** `people`: the admins its alert rings, whose own Taskmasters in the scheme hear of it (taskmastersFor). */
   tell?: (project: Project, text: string, wake?: boolean, people?: number[]) => boolean | number;
@@ -321,7 +301,7 @@ export interface CiHealthDeps {
   green?: (project: Project, runs: GreenRun[], branch: string) => void;
   /** The long jobs (citadel-heavy --long) on record: one running inside its deadline is not a hung runner. */
   longs?: () => LongJob[];
-  /** A scheme on the runner pool (Build 11 P3): the machines that could take its jobs now (src/runner-pool.ts able); null for a scheme on standing runners. With one, it has no runner to be offline: it's fine, and minions waiting on its runners wake. */
+  /** The runner pool's machines that could take a scheme's jobs now (src/runner-pool.ts able): with one, minions sealed on its runners wake; none, and they stay sealed. */
   pool?: (p: Project) => string[] | null;
   /** #2320: the pool machines lending a scheme CI that refused their last starts in a row (src/runner-pool.ts refusals): the scheme's runners are down, whatever else is online. */
   poolRefusals?: (p: Project) => { machine: string; why: string }[];
@@ -351,8 +331,6 @@ export class CiHealth {
   private cache = new Map<string, { etag: string | null; body: unknown }>();
   // Finished runs' jobs and annotations don't change.
   private jobsOf = new Map<string, Job[]>();
-  /** Each scheme's self-hosted runners GitHub listed at its last read, by name. */
-  private registered = new Map<number, string[]>();
   private reasons = new Map<number, string | null>();
   private pausedUntil = 0;
   private busy = false;
@@ -420,7 +398,8 @@ export class CiHealth {
 
   /** One scheme: what's wrong now, kept for the one alert, and the quiet items an older build sent cleared. A round that throws keeps the last. */
   async check(p: Project, slug: string, now: number) {
-    const saved: Saved = { offline: {}, sent: {}, ...this.store.getSetting<Saved>(`ci-health:${p.id}`) };
+    const saved: Saved & { offline?: unknown } = { sent: {}, ...this.store.getSetting<Saved>(`ci-health:${p.id}`) };
+    delete saved.offline; // an older build's runners first seen offline (retired with standing runners)
     saved.problems = opened(await this.problems(p, slug, saved, now), saved.problems, now);
     await this.wakeFor(p, saved.problems, `ci-health:woke:${p.id}`, now);
     await this.deliver(p, [], saved);
@@ -445,8 +424,7 @@ export class CiHealth {
   }
 
   /**
-   * Problems tagged shared (a computer's runners, billing), after every scheme's check: one touching several schemes (billing
-   * always) wakes Citadel's Taskmaster once, naming them; a computer only one scheme uses wakes that scheme's.
+   * Problems tagged shared (billing), after every scheme's check: each wakes Citadel's Taskmaster once, naming the schemes it touches.
    */
   private wakeShared(now: number) {
     const home = this.deps.home?.();
@@ -458,16 +436,13 @@ export class CiHealth {
         if (!x.quiet && x.shared) by.set(x.shared, [...(by.get(x.shared) ?? []), { p, problem: x }]);
       }
     }
-    for (const [k, list] of by) {
-      if (k.startsWith('host:') && list.length === 1) open.set(`${k}#${list[0].p.id}`, { to: list[0].p, schemes: [list[0].p.name], problem: list[0].problem });
-      else open.set(k, { to: home, schemes: list.map((e) => e.p.name), problem: list[0].problem });
-    }
+    for (const [k, list] of by) open.set(k, { to: home, schemes: list.map((e) => e.p.name), problem: list[0].problem });
     const key = 'ci-health:woke:shared';
     const woke = (this.store.getSetting<string[]>(key) ?? []).filter((k) => open.has(k));
     if (quietUntil(now) === null) {
       for (const [k, { to, schemes, problem }] of open) {
         if (woke.includes(k) || !to) continue;
-        const touches = schemes.length > 1 || !k.includes('#') ? `\nIt touches ${schemes.join(', ')}.` : '';
+        const touches = `\nIt touches ${schemes.join(', ')}.`;
         if (this.say(to, k, `${to.name}: ${itemText(problem)}${touches}\n${WAKE_STEPS}`, true, (e) => this.wokeAt(k, to.id, e))) woke.push(k);
       }
     }
@@ -590,7 +565,7 @@ export class CiHealth {
     const poss = (n: string) => (n.endsWith('s') ? `${n}'` : `${n}'s`);
     if (own) return `${poss(p.name)} Taskmaster has been woken`;
     const home = this.deps.home?.();
-    const shared = x.shared && (woke('shared').includes(x.shared) ? home : woke('shared').includes(`${x.shared}#${p.id}`) ? p : undefined);
+    const shared = x.shared && woke('shared').includes(x.shared) ? home : undefined;
     return shared ? `${poss(shared.name)} Taskmaster has been woken` : undefined;
   }
 
@@ -626,21 +601,12 @@ export class CiHealth {
     // Only a whole list (one page) says a workflow is gone.
     if (Array.isArray(answer?.workflows) && (answer.total_count ?? 0) <= answer.workflows.length) this.dropGone(p, new Set(workflows.map((w) => String(w.id))));
     // A repo with no CI costs one conditional request a poll.
-    if (!workflows.length) {
-      saved.offline = {};
-      return [];
-    }
+    if (!workflows.length) return [];
     const out: Problem[] = [];
 
     const listed = await this.read(`repos/${slug}/actions/runners?per_page=100`, as, true);
     const runners: Runner[] | null = Array.isArray(listed?.runners) ? listed.runners : null;
-    if (runners) trackOffline(runners, saved.offline, now);
-    if (runners)
-      this.registered.set(
-        p.id,
-        runners.map((r) => r.name),
-      );
-    else this.sayOnce(`runners:${p.id}`, `CI health: can't list ${slug}'s runners (needs a repo admin's linked GitHub), so work stuck on offline runners there goes unseen.`);
+    if (!runners) this.sayOnce(`runners:${p.id}`, `CI health: can't list ${slug}'s runners (needs a repo admin's linked GitHub), so the CI page can't show which runner runs what there.`);
 
     const runs: Run[] = ((await this.read(`repos/${slug}/actions/runs?per_page=${RUNS}`, as))?.workflow_runs ?? []).filter((r: Run) => now - at(r.created_at) <= WINDOW_MS);
     const all: Job[] = [];
@@ -651,15 +617,12 @@ export class CiHealth {
     const seals = deliveriesOf(this.store, 'runners_back', { states: ['waiting'] }).flatMap((r) => (r.project_id === p.id && r.met_at == null && r.payload.starved_at ? [{ ticket: r.to_id, since: r.payload.starved_at }] : []));
     out.push(...starvedProblems(seals, prevStarved, saved.starvedTold, pacificDay(now), now));
     if (seals.length && !prevStarved) saved.starvedTold = pacificDay(now);
-    this.wakeParked(p, runners, all); // after the jobs (a seal on starved runners waits for one to finish) and the seals, so a quick one still alerts (#2350)
+    this.wakeParked(p, all); // after the jobs (a seal on starved runners waits for one to finish) and the seals, so a quick one still alerts (#2350)
     this.store.setSetting(
       `ci-health:recent:${p.id}`,
       all.map(({ steps, ...j }) => j),
     );
     for (const g of deadGroups(all)) out.push(deadProblem(g, await this.reason(slug, g.dead.at(-1)!, as)));
-    // A runner list it can't read keeps the stuck items as they were: it can't tell, so it neither clears nor rings anew.
-    // A pool scheme a machine can take jobs for has no runner whose being offline strands them: the pool's line says why each waits.
-    if (!this.deps.pool?.(p)?.length) out.push(...(runners ? stuckProblems(runners, all, saved.offline, now) : (saved.problems ?? []).filter((x) => x.key.startsWith('stuck:'))));
     if (!this.deps.pool?.(p)?.length) out.push(...refusedProblems(p, this.deps.poolRefusals?.(p) ?? []));
     out.push(...strandedProblems(p, this.deps.poolStranded?.(p) ?? []));
     out.push(...hungProblems(all, now, this.deps.longs?.() ?? []));
@@ -715,7 +678,6 @@ export class CiHealth {
           busy: !!r.busy,
           labels: (r.labels ?? []).map((l) => l.name),
           job: all.find((j) => j.status === 'in_progress' && j.runner_name === r.name)?.name ?? null,
-          offlineSince: saved.offline[r.name] ?? null,
         })),
       waiting: all
         .filter((j) => j.status === 'queued' || j.status === 'waiting')
@@ -733,15 +695,8 @@ export class CiHealth {
   }
 
   /** Every scheme with CI that `canSee` allows, with its last view and its open problems (the land gate's in the live checkout's scheme), for GET /api/ci. */
-  /** The scheme's standing runners GitHub listed at the last read (Citadel's own one-job runners left out: ONE_JOB_RUNNER); [] when unread. */
-  standingRegistered(projectId: number): string[] {
-    return (this.registered.get(projectId) ?? []).filter((n) => !ONE_JOB_RUNNER.test(n));
-  }
-
   snapshot(canSee: (projectId: number) => boolean) {
     const land = this.store.getSetting<LandWatch>(LAND_WATCH);
-    // `deps` is absent where a reader thread calls this on a bare { store } (src/reader.ts).
-    const slept = this.deps?.asleep?.() ?? [];
     // A scheme whose repo has no workflows has no view, so isn't listed.
     return this.store.listProjects().flatMap((p) => {
       const view = repoSlug(p.repo_url) && canSee(p.id) ? this.store.getSetting<CiView>(`ci-health:view:${p.id}`) : undefined;
@@ -755,13 +710,6 @@ export class CiHealth {
       const { running } = runningWhy(view, who, this.store, p.id);
       const shown = {
         ...view,
-        runners:
-          view.runners &&
-          sleepers(
-            view.runners,
-            slept.filter((x) => x.repo === view.slug.toLowerCase()),
-            view.at,
-          ),
         waiting: view.waiting.map((j) => ({ ...j, who: who(j) })),
         // A runner-pool runner (#2330) says which machine it is on.
         running,
@@ -1476,60 +1424,51 @@ ${text}`,
       });
   }
 
-  /** The scheme's runners online, or for a pool scheme the machines that could take its jobs, as runners by name; null when the list can't be read. */
-  private upFor(p: Project, runners: Runner[] | null): { name: string }[] | null {
-    const able = this.deps.pool?.(p);
-    if (able && !able.length && this.deps.poolRefusals?.(p).length) return [];
-    if (able?.length) return able.map((name) => ({ name }));
-    return runners && onlineRunners(runners, p.name);
+  /** The runner pool's machines that could take the scheme's jobs now: none without the pool (src/runner-pool.ts able leaves out refusing ones). */
+  private ableFor(p: Project): string[] {
+    return this.deps.pool?.(p) ?? [];
   }
 
-  /** The outbox's rows waiting on this scheme's runners: met once one is online, or when the list can't be read (they are told to ask). The outbox sends, retries and holds them for a dismissed minion. */
-  private meetRunners(p: Project, runners: Runner[] | null, jobs: Job[]) {
+  /** The words a minion sealed on its scheme's runners wakes to, once `able` can take its jobs. */
+  private backText(p: Project, able: string[], reason: string): string {
+    return `${p.name}'s CI can run again: ${able.join(', ')} can take its jobs now: ${reason}. If land seals again with no runner taking the jobs while a machine can, the CI page says why each job waits: ask a person instead of sealing again.`;
+  }
+
+  /** The outbox's rows waiting on this scheme's runners: met once a machine can take its jobs. The outbox sends, retries and holds them for a dismissed minion. */
+  private meetRunners(p: Project, jobs: Job[]) {
     const outbox = this.deps.outbox;
     if (!outbox) return;
-    const up = this.upFor(p, runners);
-    if (up && !up.length) return;
-    const names = up?.map((r) => r.name).join(', ');
+    const able = this.ableFor(p);
+    if (!able.length) return;
     for (const r of deliveriesOf(this.store, 'runners_back', { states: ['waiting'] })) {
       if (r.project_id !== p.id || r.met_at != null) continue;
-      const reason = String(r.payload.reason).replace(/[.\s]+$/, '');
-      // #2350: starved runners show online, so a seal on them waits for a job to finish there; its problem tells people.
+      // #2350: a seal on starved runners (they took the jobs but ran no step) waits for a job to finish there; its problem tells people.
       const s = r.payload.starved_at;
-      if (up && s && !ranSince(jobs, schemeLabels(p.name), s)) continue;
-      const text = !up
-        ? `${APP_NAME} can't read ${p.name}'s CI runners with the scheme's GitHub login, so it can't tell when they are back: ask a person whether they are, then ${reason}.`
-        : `${p.name}'s CI runners are back (${names} online): ${reason}. If land seals again on no runner while they're online, the workflow's runs-on may not match them: ask a person instead of sealing again.`;
-      outbox.meet(r.id, { text });
+      if (s && !ranSince(jobs, schemeLabels(p.name), s)) continue;
+      outbox.meet(r.id, { text: this.backText(p, able, String(r.payload.reason).replace(/[.\s]+$/, '')) });
     }
   }
 
-  /**
-   * Message (once) and drop the scheme's minions sealed on its runners, once one of them is online; dismissed ones are dropped.
-   * `runners` null: the list can't be read, so nothing would ever say they're back, and the minions hear that instead.
-   */
-  wakeParked(p: Project, runners: Runner[] | null, jobs: Job[] = []) {
-    this.meetRunners(p, runners, jobs);
+  /** Message (once) and drop the scheme's minions sealed on its runners (the old settings key), once a machine can take its jobs; dismissed ones are dropped. */
+  wakeParked(p: Project, jobs: Job[] = []) {
+    this.meetRunners(p, jobs);
     const all = runnerWaiters(this.store);
     const mine = (w: RunnerWaiter) => this.store.getTicket(w.ticket)?.project_id === p.id;
     const gone = (w: RunnerWaiter) => {
       const t = this.store.getTicket(w.ticket);
       return !t || t.status === 'closed';
     };
-    const up = this.upFor(p, runners);
-    const woken = (!up || up.length) && this.deps.wake ? all.filter((w) => mine(w) && !gone(w)) : [];
+    const able = this.ableFor(p);
+    const woken = able.length && this.deps.wake ? all.filter((w) => mine(w) && !gone(w)) : [];
     if (!woken.length && !all.some(gone)) return;
     // Dropped before sending, so a send that throws can't wake anyone twice.
     this.store.setSetting(
       RUNNER_WAITERS,
       all.filter((w) => !gone(w) && !woken.includes(w)),
     );
-    const names = up?.map((r) => r.name).join(', ');
     for (const w of woken) {
-      const reason = w.reason.replace(/[.\s]+$/, '');
       try {
-        if (!up) this.deps.wake!(w.ticket, `${APP_NAME} can't read ${p.name}'s CI runners with the scheme's GitHub login, so it can't tell when they are back: ask a person whether they are, then ${reason}.`);
-        else this.deps.wake!(w.ticket, `${p.name}'s CI runners are back (${names} online): ${reason}. If land seals again on no runner while they're online, the workflow's runs-on may not match them: ask a person instead of sealing again.`);
+        this.deps.wake!(w.ticket, this.backText(p, able, w.reason.replace(/[.\s]+$/, '')));
       } catch (err) {
         console.error(`Waking #${w.ticket} for its runners failed:`, err); // the others still get theirs
       }

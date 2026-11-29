@@ -183,7 +183,7 @@ export const issued = (state: string) => (existsSync(join(state, 'queue', '.seq'
 // GitHub's exit 137 line); FAKE_LOG=killed-red: killed from outside, but after a test had failed (a verdict);
 // FAKE_LOG=killed-rerun: as after-real, but test/busy.test.ts's rerun alone was killed from outside (no label, #1393);
 // FAKE_CI_GATE: every run stays in progress until that file exists; FAKE_RUNNERS_FILE: how many runners are online, read at each ask, or GitHub's runners
-// JSON, which the --jq filter is run on; FAKE_REGISTERED: how many are registered, asleep ones included, when that isn't JSON (default: as many as online).
+// JSON, which the --jq filter is run on; FAKE_REGISTERED: how many are registered, offline ones included, when that isn't JSON (default: as many as online).
 // FAKE_CI_SLOW: a run's first ask finds it in progress; FAKE_RUNNERS_ODD: every second check before a push finds no runner online.
 // FAKE_UNLISTED="<path> <file> [<asks>]": past the first <asks> questions (default none), no run is listed for a commit whose own change is <path>
 // until that file exists, and it is in progress from then on (#1894); FAKE_RUN_BRANCH: the branch a run was started by, which an ask that names another branch doesn't get;
@@ -208,7 +208,7 @@ case "$*" in *citadel-ci-linux-side*) echo "\${FAKE_SIDE_RUNNERS:-0}"; exit 0 ;;
 # What is left of the hour (#1722, land.sh's gh_quota): "<remaining> <limit> <reset epoch>", FAKE_QUOTA's when set,
 # "down" for no answer; never logged, so every other land test is asked exactly what it was before.
 case "$*" in "api rate_limit "*) [ "\${FAKE_QUOTA:-}" != down ] || exit 1; echo "\${FAKE_QUOTA:-4321 5000 \$((\$(date +%s) + 1500))}"; exit 0 ;; esac
-# The runner checks that ask for "<online> <registered>" (#2299: Citadel's plan keeps idle runners asleep, offline on GitHub):
+# The runner checks that ask for "<online> <registered>" (#2299: registered runners not running are offline on GitHub):
 # a plain number n (FAKE_RUNNERS, FAKE_RUNNERS_WAIT, a FAKE_RUNNERS_FILE that isn't JSON) answers "n <FAKE_REGISTERED, else n>".
 jqx=\${4:-}
 runners() { case "$jqx" in *'\\(length)'*) echo "$1 \${FAKE_REGISTERED:-$1}" ;; *) echo "$1" ;; esac; }

@@ -7,7 +7,6 @@ import { join } from 'node:path';
 import { after, afterEach, beforeEach, test } from 'node:test';
 import { addRunnerWaiter, CiHealth, type CiHealthDeps, registerRunnersBack, RUNNER_WAITERS, runnerWaiters } from '../src/ci-health.ts';
 import { type Project, Store } from '../src/db.ts';
-import type { Runner } from '../src/ci-view.ts';
 import { Outbox, type OutboxRunner } from '../src/outbox.ts';
 import { testPins } from './helpers.ts';
 import { fake } from './typed.ts';
@@ -36,7 +35,10 @@ const minion = () => {
   store.updateTicket(id, { status: 'idle' });
   return id;
 };
-function world(pool?: CiHealthDeps['pool']) {
+function world() {
+  // The runner pool's machines that can take the scheme's jobs now.
+  const able = { now: [] as string[] };
+  const pool: CiHealthDeps['pool'] = (p) => (p.id === project.id ? able.now : null);
   const sent: { id: number; text: string }[] = [];
   let events = 0;
   const runner = {
@@ -49,36 +51,26 @@ function world(pool?: CiHealthDeps['pool']) {
   boxes.push(outbox);
   registerRunnersBack(store, outbox);
   const health = new CiHealth(store, fake<CiHealthDeps>({ outbox, pool }));
-  return { sent, outbox, health };
+  return { sent, outbox, health, able };
 }
-const runner = (online: boolean) => [{ name: 'DESKTOP', status: online ? 'online' : 'offline', labels: [{ name: 'peek-auras-ci' }] }] satisfies Runner[];
 
-test('a wait set while runners are down fires on the poll after they return', async () => {
+test("a wait set while no machine can take the scheme's jobs fires on the poll after one can, naming it", async () => {
   const w = world();
   await w.outbox.boot();
   const id = minion();
   addRunnerWaiter(store, id, 'run tools/land.sh again.', w.outbox);
-  w.health.wakeParked(project, runner(false));
+  w.health.wakeParked(project);
   await w.outbox.poke({ type: 'tick' });
-  assert.equal(w.sent.length, 0);
+  assert.equal(w.sent.length, 0, 'no machine can take its jobs: it stays sealed');
   now.t += 5 * 60_000;
-  w.health.wakeParked(project, runner(true));
+  w.able.now = ['cara-desktop'];
+  w.health.wakeParked(project);
   await w.outbox.poke({ type: 'tick' });
   assert.equal(w.sent.length, 1);
-  assert.match(w.sent[0].text, /^Peek Auras's CI runners are back \(DESKTOP online\): run tools\/land\.sh again\. If land seals/);
-  w.health.wakeParked(project, runner(true));
+  assert.match(w.sent[0].text, /^Peek Auras's CI can run again: cara-desktop can take its jobs now: run tools\/land\.sh again\. If land seals/);
+  w.health.wakeParked(project);
   await w.outbox.poke({ type: 'tick' });
   assert.equal(w.sent.length, 1, 'once');
-});
-
-test('an unreadable runner list still tells the minion to ask a person', async () => {
-  const w = world();
-  await w.outbox.boot();
-  const id = minion();
-  addRunnerWaiter(store, id, 'run tools/land.sh again.', w.outbox);
-  w.health.wakeParked(project, null);
-  await w.outbox.poke({ type: 'tick' });
-  assert.match(w.sent[0].text, /can't read Peek Auras's CI runners .* ask a person whether they are, then run tools\/land\.sh again\./);
 });
 
 test('a dismissed minion keeps its wait for 3 days, and hears it after a reopen', async () => {
@@ -87,13 +79,14 @@ test('a dismissed minion keeps its wait for 3 days, and hears it after a reopen'
   const id = minion();
   addRunnerWaiter(store, id, 'go.', w.outbox);
   store.updateTicket(id, { status: 'closed' });
-  w.health.wakeParked(project, runner(true));
+  w.able.now = ['cara-desktop'];
+  w.health.wakeParked(project);
   await w.outbox.poke({ type: 'tick' });
   assert.equal(w.sent.length, 0);
   assert.equal(store.listDeliveries({ kind: 'runners_back' })[0].state, 'held');
   store.updateTicket(id, { status: 'idle' });
   await w.outbox.poke({ type: 'reopened', ticket: id });
-  w.health.wakeParked(project, runner(true));
+  w.health.wakeParked(project);
   await w.outbox.poke({ type: 'tick' });
   assert.equal(w.sent.length, 1);
 });
@@ -117,28 +110,13 @@ test('saved waits move into the table at boot in one go, none dropped, and the k
   assert.deepEqual(runnerWaiters(store), []);
   await w.outbox.poke({ type: 'tick' }); // a second pass moves nothing twice
   assert.equal(store.listDeliveries({ kind: 'runners_back' }).length, 2);
-  w.health.wakeParked(project, runner(true));
+  w.able.now = ['cara-desktop'];
+  w.health.wakeParked(project);
   await w.outbox.poke({ type: 'tick' });
   assert.deepEqual(
     w.sent.map((s) => s.id),
     [a, b],
   );
-});
-
-test('a scheme on the runner pool counts as back once a machine can take its jobs, with no runner of its own online (Build 11 P3)', async () => {
-  let able: string[] = [];
-  const w = world((p) => (p.id === project.id ? able : null));
-  await w.outbox.boot();
-  const id = minion();
-  addRunnerWaiter(store, id, 'run tools/land.sh again.', w.outbox);
-  w.health.wakeParked(project, []);
-  await w.outbox.poke({ type: 'tick' });
-  assert.equal(w.sent.length, 0, 'no machine can take it yet');
-  able = ['cara-desktop'];
-  w.health.wakeParked(project, []);
-  await w.outbox.poke({ type: 'tick' });
-  assert.equal(w.sent.length, 1);
-  assert.match(w.sent[0].text, /cara-desktop online/);
 });
 
 // #2350: Peek's ships were woken into runners that showed online but took jobs and ran nothing, four or five times each.
@@ -155,29 +133,31 @@ const job = (labels: string[], completed: number, conclusion = 'success') => ({
   labels,
 });
 
-test('a seal on starved runners wakes once a job has finished on them since it, not on online alone', async () => {
+test('a seal on starved runners wakes once a job has finished on them since it, not on a machine able alone', async () => {
   const w = world();
+  w.able.now = ['cara-desktop'];
   await w.outbox.boot();
   const id = minion();
   const sealed = now.t;
   addRunnerWaiter(store, id, 'run tools/land.sh again.', w.outbox, sealed);
   now.t += 5 * 60_000;
-  // Online, a job of theirs that finished before the seal, one on GitHub's own runners since, and one cancelled: none counts.
-  w.health.wakeParked(project, runner(true), [job(['peek-auras-ci'], sealed - 60_000), job(['ubuntu-latest'], sealed + 60_000), job(['peek-auras-ci'], sealed + 60_000, 'cancelled')]);
+  // A machine able, a job of theirs that finished before the seal, one on GitHub's own runners since, and one cancelled: none counts.
+  w.health.wakeParked(project, [job(['peek-auras-ci'], sealed - 60_000), job(['ubuntu-latest'], sealed + 60_000), job(['peek-auras-ci'], sealed + 60_000, 'cancelled')]);
   await w.outbox.poke({ type: 'tick' });
-  assert.equal(w.sent.length, 0, 'online alone wakes nobody');
-  w.health.wakeParked(project, runner(true), [job(['peek-auras-ci'], sealed + 2 * 60_000)]);
+  assert.equal(w.sent.length, 0, 'a machine able alone wakes nobody');
+  w.health.wakeParked(project, [job(['peek-auras-ci'], sealed + 2 * 60_000)]);
   await w.outbox.poke({ type: 'tick' });
   assert.equal(w.sent.length, 1);
-  assert.match(w.sent[0].text, /^Peek Auras's CI runners are back \(DESKTOP online\): run tools\/land\.sh again\./);
+  assert.match(w.sent[0].text, /^Peek Auras's CI can run again: cara-desktop can take its jobs now: run tools\/land\.sh again\./);
 });
 
-test('a seal on starved runners with no job finished since never wakes on online alone, a day on either', async () => {
+test('a seal on starved runners with no job finished since never wakes on a machine able alone, a day on either', async () => {
   const w = world();
+  w.able.now = ['cara-desktop'];
   await w.outbox.boot();
   addRunnerWaiter(store, minion(), 'run tools/land.sh again.', w.outbox, now.t);
   now.t += 24 * 3600_000;
-  w.health.wakeParked(project, runner(true), []);
+  w.health.wakeParked(project, []);
   await w.outbox.poke({ type: 'tick' });
   assert.equal(w.sent.length, 0, 'its problem tells people instead');
 });

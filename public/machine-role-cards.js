@@ -14,7 +14,7 @@ import { toast } from './ui/status.js';
 /** @import { MachineRole, MachineRoleCaps, MachineRoleKey, MachineRow } from './types.js' */
 /** @typedef {() => void} Redraw */
 
-// The caps each role's card edits (spec section 7). CI's runners cap is the most awake at once; Build 7's balancer (M6) holds it.
+// The caps each role's card edits (spec section 7). CI's is the owner's limit: the most CPU threads its jobs there may take (the runner pool's room).
 /** @type {Record<string, [keyof MachineRoleCaps, string, string][]>} */
 const CAPS = {
   turns: [
@@ -23,13 +23,13 @@ const CAPS = {
     ['memory_gb', 'Memory', 'GB'],
     ['disk_gb', 'Disk', 'GB'],
   ],
-  ci: [['runners', 'Runners awake', '']],
+  ci: [['threads', 'CPU threads', '']],
   // The most CPU threads a build there may take (H2 sizes each build job to fit under it).
   builds: [['threads', 'CPU threads', '']],
 };
-/** Bounds of each cap on the page; workers and runners may be 0 (none at once). */
+/** Bounds of each cap on the page; workers may be 0 (none at once). */
 /** @type {Record<string, number[]>} */
-const LIMITS = { ...WORKER_LIMITS, workers: [0, WORKER_LIMITS.workers[1]], runners: [0, 64] };
+const LIMITS = { ...WORKER_LIMITS, workers: [0, WORKER_LIMITS.workers[1]] };
 
 /** Its owner, or an admin (access.ts managesMachine). @param {MachineRow} m */
 export const managesRoles = (m) => !!account?.admin || (m.owner_id !== null && m.owner_id === account?.id);
@@ -179,7 +179,7 @@ export function schemeChips(m, r, redraw) {
 export function capsLine(m, r, redraw) {
   const key = `${m.id}:${r.role}`;
   let words;
-  if (r.role === 'ci') words = r.caps.runners != null ? `up to ${r.caps.runners} runner${r.caps.runners === 1 ? '' : 's'} awake at once` : 'every runner there may be awake';
+  if (r.role === 'ci') words = r.caps.threads != null ? `CI jobs take up to ${r.caps.threads} CPU thread${r.caps.threads === 1 ? '' : 's'}` : 'CI jobs may take every CPU thread there';
   else if (r.role === 'builds') words = r.caps.threads != null ? `builds take up to ${r.caps.threads} CPU thread${r.caps.threads === 1 ? '' : 's'}` : 'builds may take every CPU thread there';
   else {
     const held = heldCaps(m);

@@ -60,7 +60,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "couldn't link $d to the runner copy v$version" }
   }
   Get-ChildItem -LiteralPath $copy -File | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $Slot $_.Name) -Force }
-  # Telemetry off, Git's bash first, and tool homes of the slot's own (add-runner.ps1's, #370), so jobs at once in two
+  # Telemetry off, Git's bash first, and tool homes of the slot's own (as standing runners had, #370), so jobs at once in two
   # slots never share a mise or a cargo.
   $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
   $own = @(

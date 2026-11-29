@@ -295,7 +295,7 @@ test("a ship's light check waits for a runner no longer than its queue limit, ot
   const r = repo();
   // busy: other runs are in progress, which keeps any other job waiting past its limit (the test above); this one goes.
   const res = run(r, 'busy', { CITADEL_HEAVY_CI_QUEUE: '0.1', CITADEL_HEAVY_SHIP: '1' });
-  assert.match(res.stderr, /no runner took it within 0\.1 s \(busy with a longer job, or asleep or off\), so the CI run is cancelled/);
+  assert.match(res.stderr, /no runner took it within 0\.1 s \(busy with a longer job, or off\), so the CI run is cancelled/);
   assert.ok(existsSync(join(r.gh, 'cancelled')), 'the queued run is cancelled, so it never runs late');
 });
 

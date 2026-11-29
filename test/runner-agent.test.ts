@@ -1,51 +1,25 @@
 // The CI runner agent (#328, public/runner-agent.mjs) runs elevated on Cara's desktop, so what it accepts is the whole
-// of its reach: three ops with checked numbers, its own scripts only, one job at a time, tokens kept out of its output.
+// of its reach: list and the one-job runners' ops, with checked fields, its own scripts only, one job at a time, tokens kept out of its output.
 // Here the scripts are faked (a node one-liner stands in for PowerShell); the Windows side is untested until installed.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { createServer } from 'node:http';
 import { type PathLike, chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
-import {
-  linuxProcs,
-  checkJob,
-  keeperCommand,
-  ownerCaps,
-  SLICE,
-  sliceCap,
-  cleanShips,
-  JobRunner,
-  jobCommand,
-  LinuxSqueeze,
-  personIdle,
-  redact,
-  runCommand,
-  runnerUse,
-  msvcHere,
-  Sampler,
-  SHIP_HOLD_MS,
-  SLOT_IDLE_MS,
-  COPY_EVERY_MS,
-  COPY_MAX_MS,
-  COPY_RETRY_MS,
-  SlotWatch,
-  slotStates,
-  writeShips,
-} from '../public/runner-agent.mjs';
+import { linuxProcs, checkJob, clearSliceQuota, dropRetired, RETIRED_FILES, SelfUpdate, SLICE, JobRunner, jobCommand, personIdle, redact, runCommand, runnerUse, msvcHere, Sampler, SLOT_IDLE_MS, COPY_EVERY_MS, COPY_MAX_MS, COPY_RETRY_MS, SlotWatch, slotStates } from '../public/runner-agent.mjs';
 import { bootServer, stopProcs, tempRoot, until } from './helpers.ts';
 
 const ID = 'a'.repeat(24);
 const scratch = tempRoot('runner-agent-');
 after(() => scratch.teardown());
 
-test('it accepts add, list and remove with exactly their fields, and refuses everything else', () => {
-  assert.deepEqual(checkJob({ id: ID, op: 'add', scheme: 3, count: 4 }), { id: ID, op: 'add', scheme: 3, count: 4 });
+test('it accepts list with exactly its fields, and refuses everything else, the retired add and remove included (#2426)', () => {
   assert.deepEqual(checkJob({ id: ID, op: 'list' }), { id: ID, op: 'list' });
-  assert.deepEqual(checkJob({ id: ID, op: 'remove', scheme: 3 }), { id: ID, op: 'remove', scheme: 3 });
   for (const bad of [
     { id: ID, op: 'run', command: 'shutdown /r' },
+    { id: ID, op: 'add', scheme: 3, count: 4 },
+    { id: ID, op: 'remove', scheme: 3 },
     { id: ID, op: 'add', scheme: 3, count: 5 },
     { id: ID, op: 'add', scheme: 3, count: 0 },
     { id: ID, op: 'add', scheme: 3 },
@@ -60,27 +34,21 @@ test('it accepts add, list and remove with exactly their fields, and refuses eve
     assert.throws(() => checkJob(bad), undefined, JSON.stringify(bad));
 });
 
-test("each op runs its own script from the agent's folder in Windows PowerShell, with numbers for arguments", () => {
+test("list runs its own script from the agent's folder in Windows PowerShell, and no other op but the slots' has a command", () => {
   const dir = 'C:\\ProgramData\\citadel-runner-agent';
   const ps = 'C:\\Windows/System32/WindowsPowerShell/v1.0/powershell.exe';
-  const add = jobCommand({ op: 'add', scheme: 3, count: 2 }, dir, 'http://perigee:8574', 'C:\\Windows', 'windows');
-  assert.equal(add.command.replaceAll('\\', '/'), ps.replaceAll('\\', '/'));
-  assert.deepEqual(add.args.slice(0, 5), ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File']);
-  assert.match(add.args[5], /add-runner\.ps1$/);
-  assert.deepEqual(add.args.slice(6), ['-Scheme', '3', '-CitadelUrl', 'http://perigee:8574', '-Count', '2']);
-  assert.match(jobCommand({ op: 'remove', scheme: 3 }, dir, 'u', 'C:\\Windows', 'windows').args[5], /remove-runner\.ps1$/);
+  const list = jobCommand({ op: 'list' }, dir, 'u', 'C:\\Windows', 'windows');
+  assert.equal(list.command.replaceAll('\\', '/'), ps.replaceAll('\\', '/'));
+  assert.deepEqual(list.args.slice(0, 5), ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File']);
   assert.deepEqual(
-    jobCommand({ op: 'list' }, dir, 'u', 'C:\\Windows', 'windows')
-      .args.slice(5)
-      .map((a: string) => a.replace(/.*[\\/]/, '')),
+    list.args.slice(5).map((a: string) => a.replace(/.*[\\/]/, '')),
     ['list-runners.ps1'],
   );
+  for (const os of ['windows', 'linux']) assert.throws(() => jobCommand({ op: 'add', scheme: 3, count: 2 }, dir, 'u', 'C:\\Windows', os), /no command for op "add"/);
 });
 
-test('the Linux agent (#510) runs the bash twin of each script from its folder, with the same checked numbers as arguments', () => {
-  assert.deepEqual(jobCommand({ op: 'add', scheme: 3, count: 2 }, '/opt/citadel-runner-agent', 'http://perigee:8574', undefined, 'linux'), { command: '/bin/bash', args: ['/opt/citadel-runner-agent/add-runner.sh', '3', 'http://perigee:8574', '2'] });
-  assert.deepEqual(jobCommand({ op: 'remove', scheme: 3 }, '/a', 'u', undefined, 'linux').args, ['/a/remove-runner.sh', '3', 'u']);
-  assert.deepEqual(jobCommand({ op: 'list' }, '/a', 'u', undefined, 'linux').args, ['/a/list-runners.sh']);
+test('the Linux agent (#510) runs the bash twin of list from its folder', () => {
+  assert.deepEqual(jobCommand({ op: 'list' }, '/a', 'u', undefined, 'linux'), { command: '/bin/bash', args: ['/a/list-runners.sh'] });
 });
 
 test('tokens are blanked from what goes back to Citadel', () => {
@@ -99,9 +67,9 @@ test('one job at a time: the script gets the machine token in its environment, a
     });
   };
   const jobs = new JobRunner({ dir: '/agent', appUrl: 'http://citadel', token: 'ccm_1_x', run });
-  const first = jobs.handle({ id: ID, op: 'add', scheme: 2, count: 1 });
+  const first = jobs.handle({ id: ID, op: 'list' });
   const second = await jobs.handle({ id: 'b'.repeat(24), op: 'list' });
-  assert.deepEqual(second, { id: 'b'.repeat(24), ok: false, output: 'runner agent: busy with add for scheme 2, 1 runner(s); try again when it ends' });
+  assert.deepEqual(second, { id: 'b'.repeat(24), ok: false, output: 'runner agent: busy with list; try again when it ends' });
   release();
   assert.deepEqual(await first, { id: ID, ok: true, output: 'Done. --token …' });
   assert.equal(calls.length, 1);
@@ -109,10 +77,10 @@ test('one job at a time: the script gets the machine token in its environment, a
   assert.ok(!calls[0].cmd.args.includes('ccm_1_x'), 'never on the command line');
   const refused = await jobs.handle({ id: ID, op: 'shell', command: 'whoami' });
   assert.equal(refused.ok, false);
-  assert.match(refused.output, /only adds, lists and removes/);
+  assert.match(refused.output, /only lists runners and starts one-job runners/);
   assert.equal(calls.length, 1, 'a refused job runs nothing');
-  const failed = await new JobRunner({ dir: '/a', appUrl: 'u', token: 't', run: async () => ({ code: 1, output: 'add-runner: Citadel refused' }) }).handle({ id: ID, op: 'list' });
-  assert.deepEqual(failed, { id: ID, ok: false, output: 'add-runner: Citadel refused' });
+  const failed = await new JobRunner({ dir: '/a', appUrl: 'u', token: 't', run: async () => ({ code: 1, output: 'list-runners: Access denied' }) }).handle({ id: ID, op: 'list' });
+  assert.deepEqual(failed, { id: ID, ok: false, output: 'list-runners: Access denied' });
 });
 
 test("a script's output is collected, and one that runs too long is stopped", async () => {
@@ -149,7 +117,7 @@ test("end to end: the agent connects as a runner agent, a member's list runs its
       restarts: ['2026-10-30T13:34:00.0000000Z'],
     });
     writeFileSync(join(srv.root, 'sample.json'), line);
-    writeFileSync(join(ps, 'powershell.exe'), `#!/bin/sh\ncase "$*" in *sample-load.ps1*) cat '${join(srv.root, 'sample.json')}'; exit 0;; *keep-runners.ps1*) echo "holding: $*"; exit 0;; esac\necho "fake ps: $*"\necho "token was $CC_MACHINE_TOKEN"\n`);
+    writeFileSync(join(ps, 'powershell.exe'), `#!/bin/sh\ncase "$*" in *sample-load.ps1*) cat '${join(srv.root, 'sample.json')}'; exit 0;; esac\necho "fake ps: $*"\necho "token was $CC_MACHINE_TOKEN"\n`);
     chmodSync(join(ps, 'powershell.exe'), 0o755);
     // Its owner is a member who is no admin (an admin is in every scheme), with a scheme of their own.
     const person = (await srv.call('/api/people', { name: 'Mira' })).data;
@@ -159,18 +127,18 @@ test("end to end: the agent connects as a runner agent, a member's list runs its
     assert.equal(made.status, 201, JSON.stringify(made.data));
     const tokenFile = join(srv.root, 'machine-token');
     writeFileSync(tokenFile, `${made.data.token}\n`);
-    // Installed as on the PC, with its scripts beside it: a Windows agent keeps keep-runners.ps1 running (#552).
+    // Installed as on the PC, with the retired standing-runner files an older install left beside it (#2426).
     const installed = join(srv.root, 'agent');
     mkdirSync(installed);
     copyFileSync(agentFile, join(installed, 'runner-agent.mjs'));
-    writeFileSync(join(installed, 'keep-runners.ps1'), '');
+    for (const n of ['keep-runners.ps1', 'add-runner.ps1', 'caps.json']) writeFileSync(join(installed, n), '');
     const logFile = join(srv.root, 'agent.log');
     agent = spawn(process.execPath, [join(installed, 'runner-agent.mjs'), srv.base, '--token-file', tokenFile, '--os', 'windows', '--sample-ms', '200', '--log', logFile], { env: { ...process.env, SystemRoot: join(srv.root, 'win') }, stdio: 'ignore' });
     const online = await until('the runner agent to connect', async () => (await srv.call('/api/machines')).data.find((m: { name: string; online?: boolean }) => m.name === 'desk-runners' && m.online));
     assert.equal(online.runners, true);
-    // The yield (#552): started from its folder with the agent's pid, its lines in the agent's log; no CPU cap since #2262.
-    const held = await until('keep-runners.ps1 to start', async () => existsSync(logFile) && /keep-runners: holding: .*/.exec(readFileSync(logFile, 'utf8'))?.[0]);
-    assert.ok(held.includes(`-File ${join(installed, 'keep-runners.ps1')} -CpuPercent 0 -AgentPid ${agent.pid} -SqueezePercent 30 -CitadelSqueezePercent 10`), held);
+    // Connected, it deletes them and says so; nothing starts keep-runners.ps1 any more.
+    await until('the retired files to go', async () => existsSync(logFile) && /Deleted the retired standing-runner files: caps\.json, keep-runners\.ps1, add-runner\.ps1\./.test(readFileSync(logFile, 'utf8')));
+    for (const n of ['keep-runners.ps1', 'add-runner.ps1', 'caps.json']) assert.equal(existsSync(join(installed, n)), false, n);
     assert.deepEqual(online.servers, [], 'turns never get it as an MCP machine');
 
     // A new runner host acts for every scheme its owner is in (Build 10: one kind of machine, spec section 3), and for none they aren't.
@@ -209,28 +177,12 @@ test("end to end: the agent connects as a runner agent, a member's list runs its
     assert.equal((await slotPost('ccm_1_nope')).status, 401);
     assert.equal((await slotPost(laptop.data.token)).status, 404);
 
-    for (const name of [
-      'install-runner-agent.ps1',
-      'add-runner.ps1',
-      'list-runners.ps1',
-      'remove-runner.ps1',
-      'start-runner.ps1',
-      'sample-load.ps1',
-      'keep-wsl-up.ps1',
-      'keep-runners.ps1',
-      'install-runner-agent.sh',
-      'add-runner.sh',
-      'list-runners.sh',
-      'remove-runner.sh',
-      'runner-slot.ps1',
-      'launch-slot.ps1',
-      'runner-slot.sh',
-      'launch-slot.sh',
-    ]) {
+    for (const name of ['install-runner-agent.ps1', 'list-runners.ps1', 'sample-load.ps1', 'keep-wsl-up.ps1', 'install-runner-agent.sh', 'list-runners.sh', 'runner-slot.ps1', 'launch-slot.ps1', 'runner-slot.sh', 'launch-slot.sh']) {
       assert.equal((await fetch(`${srv.base}/ci-runner/${name}`)).status, 200, name);
     }
     assert.match(await (await fetch(`${srv.base}/runner-agent.mjs`)).text(), /Citadel's CI runner agent/);
     assert.equal((await fetch(`${srv.base}/ci-runner/README.md`)).status, 404);
+    for (const name of RETIRED_FILES.filter((n) => !n.endsWith('.json'))) assert.equal((await fetch(`${srv.base}/ci-runner/${name}`)).status, 404, `${name} is retired`);
     // The Android emulator's distro on the same desktop downloads its setup the same way (#533).
     for (const name of ['setup.sh', 'citadel-android', 'install-sdk.sh']) assert.equal((await fetch(`${srv.base}/android-desktop/${name}`)).status, 200, name);
     assert.equal((await fetch(`${srv.base}/android-desktop/perigee-key.sh`)).status, 404);
@@ -238,43 +190,6 @@ test("end to end: the agent connects as a runner agent, a member's list runs its
   } finally {
     if (agent) await stopProcs([agent]);
     await srv.stop();
-  }
-});
-
-test('no ship squeezes a runner (Cara, 2026-11-27: "if a machine doesnt have room, we can wait and load balance, not run the job starved"): with no plan held, a ship still leaves ships.json empty', async () => {
-  // #2262: a Citadel ship on the PC's WSL runners held every Windows runner to 10% of the PC together, and a Worker
-  // squeezed that hard missed the listener's 30 s handshake. A ship goes first through the plan's sleep only.
-  const root = mkdtempSync(join(scratch.dir, 'no-squeeze-'));
-  const ps = join(root, 'win', 'System32', 'WindowsPowerShell', 'v1.0');
-  mkdirSync(ps, { recursive: true });
-  writeFileSync(join(ps, 'powershell.exe'), '#!/bin/sh\nexit 0\n');
-  chmodSync(join(ps, 'powershell.exe'), 0o755);
-  const installed = join(root, 'agent');
-  mkdirSync(installed);
-  copyFileSync(join(import.meta.dirname, '..', 'public', 'runner-agent.mjs'), join(installed, 'runner-agent.mjs'));
-  writeFileSync(join(installed, 'keep-runners.ps1'), '');
-  writeFileSync(join(root, 'token'), 'ccm_1_test\n');
-  const ship = { repo: 'caraminden/claude-coordinator', runner: 'desktop-g248ij8-linux', first: true };
-  // After the ship, a list job: its answer coming back means the agent has handled the ship before it.
-  let answered = false;
-  const server = createServer((req, res) => {
-    req.resume();
-    if (req.url === '/api/machines/runner-result') answered = true;
-    if (!req.url?.startsWith('/api/machines/connect')) return void res.writeHead(200, { 'Content-Type': 'application/json' }).end('{}');
-    res.writeHead(200, { 'Content-Type': 'text/event-stream' });
-    res.write(`data: ${JSON.stringify({ hello: 'pc' })}\n\ndata: ${JSON.stringify({ ships: [ship] })}\n\ndata: ${JSON.stringify({ runners: { id: ID, op: 'list' } })}\n\n`);
-  });
-  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
-  const { port } = server.address() as { port: number };
-  const logFile = join(root, 'agent.log');
-  const agent = spawn(process.execPath, [join(installed, 'runner-agent.mjs'), `http://127.0.0.1:${port}`, '--token-file', join(root, 'token'), '--os', 'windows', '--sample-ms', '60000', '--log', logFile], { env: { ...process.env, SystemRoot: join(root, 'win') }, stdio: 'ignore' });
-  try {
-    await until('the agent to answer the job after the ship', async () => answered);
-    assert.deepEqual(JSON.parse(readFileSync(join(installed, 'ships.json'), 'utf8')).ships, [], 'keep-runners.ps1 is told of no ship');
-  } finally {
-    await stopProcs([agent]);
-    server.closeAllConnections();
-    await new Promise((r) => server.close(r));
   }
 });
 
@@ -442,153 +357,70 @@ test('a line that arrives in pieces comes back whole: the sampler reads one long
   assert.deepEqual(output.split('\n'), ['first', '{"procs":[[1,0,"system32",2,3]]}']);
 });
 
-// Ships go first (#1268): the agent's half. The units and runners are faked; systemctl is a recorder.
-function linuxRunners() {
-  const units = mkdtempSync(join(scratch.dir, 'squeeze-'));
-  const unit = (name: string, dir: string) => writeFileSync(join(units, name), `# citadel-repo=x\n[Service]\nExecStart=/bin/bash ${dir}/bin/runsvc.sh\n`);
-  unit('citadel-runner-caraminden-claude-coordinator.service', '/opt/r/actions-runner-claude-coordinator');
-  unit('citadel-runner-caraminden-claude-coordinator-2.service', '/opt/r/actions-runner-claude-coordinator-2');
-  unit('citadel-runner-caraminden-twireader.service', '/opt/r/actions-runner-twireader');
-  unit('citadel-runner-caraminden-twireader-2.service', '/opt/r/actions-runner-twireader-2');
-  writeFileSync(join(units, 'citadel-runner-agent.service'), 'ExecStart=/usr/bin/node agent.mjs\n');
-  const who: Record<string, { name: string; repo: string }> = {
-    '/opt/r/actions-runner-claude-coordinator': { name: 'DESKTOP-G248IJ8-linux', repo: 'caraminden/claude-coordinator' },
-    '/opt/r/actions-runner-claude-coordinator-2': { name: 'DESKTOP-G248IJ8-linux-2', repo: 'caraminden/claude-coordinator' },
-    '/opt/r/actions-runner-twireader': { name: 'DESKTOP-G248IJ8-linux', repo: 'caraminden/twireader' },
-    '/opt/r/actions-runner-twireader-2': { name: 'DESKTOP-G248IJ8-linux-2', repo: 'caraminden/twireader' },
-  };
-  const calls: string[] = [];
-  let clock = 0;
-  let working = ['/opt/r/actions-runner-claude-coordinator-2', '/opt/r/actions-runner-twireader'];
-  const squeeze = new LinuxSqueeze({
-    units,
-    cores: 16,
-    identity: (dir: string) => who[dir],
-    now: () => clock,
-    procs: () => working.map((d, i) => ({ pid: i, ppid: 1, path: `${d}/bin/Runner.Worker`, cpu: 0, mem: 0 })),
-    run: async ({ args }: { args: string[] }) => (calls.push(`${args[2]} ${args[3]}`), { code: 0, output: '' }),
-  });
-  return { squeeze, calls, units, tick: (ms: number) => (clock += ms), work: (dirs: string[]) => (working = dirs) };
-}
-
-test('Linux: while a ship runs, every other runner unit gets a CPUQuota sharing about 30% of the cores among those running a job', async () => {
-  const { squeeze, calls, units } = linuxRunners();
-  try {
-    await squeeze.update(cleanShips([{ repo: 'caraminden/claude-coordinator', runner: 'DESKTOP-G248IJ8-linux-2' }]));
-    // 16 cores: 30% is 480% of one core; one other unit (twireader's first) runs a job, so each other unit may use all of it.
-    assert.deepEqual(calls.sort(), ['citadel-runner-caraminden-claude-coordinator-2.service CPUQuota=', 'citadel-runner-caraminden-claude-coordinator.service CPUQuota=480%', 'citadel-runner-caraminden-twireader-2.service CPUQuota=480%', 'citadel-runner-caraminden-twireader.service CPUQuota=480%']);
-  } finally {
-    rmSync(units, { recursive: true, force: true });
-  }
+// Standing runners retired (runner pool P7, #2426): the files an older install left go at the first connect, and the
+// slice's old CPU quota on plain Linux is lifted once.
+test("dropRetired deletes each retired file in the agent's folder, leaves the rest, and says which went", () => {
+  const dir = mkdtempSync(join(scratch.dir, 'retired-'));
+  for (const n of ['caps.json', 'keep-runners.ps1', 'add-runner.sh', 'start-runner.ps1', 'slots.json', 'runner-slot.ps1']) writeFileSync(join(dir, n), 'x');
+  const said: string[] = [];
+  assert.deepEqual(
+    dropRetired(dir, (l: string) => said.push(l)),
+    ['caps.json', 'keep-runners.ps1', 'add-runner.sh', 'start-runner.ps1'],
+  );
+  for (const n of RETIRED_FILES) assert.equal(existsSync(join(dir, n)), false, n);
+  assert.ok(existsSync(join(dir, 'slots.json')) && existsSync(join(dir, 'runner-slot.ps1')), "the slots' own files stay");
+  assert.match(said.join('\n'), /Deleted the retired standing-runner files: caps\.json, keep-runners\.ps1, add-runner\.sh, start-runner\.ps1\./);
+  // Nothing left: nothing said. One that won't go (a folder by that name here) is logged, and the rest still go.
+  said.length = 0;
+  assert.deepEqual(
+    dropRetired(dir, (l: string) => said.push(l)),
+    [],
+  );
+  assert.equal(said.length, 0);
+  mkdirSync(join(dir, 'ships.json'));
+  writeFileSync(join(dir, 'slept.json'), '[]');
+  assert.deepEqual(
+    dropRetired(dir, (l: string) => said.push(l)),
+    ['slept.json'],
+  );
+  assert.match(said[0], /Couldn't delete the retired ships\.json/);
 });
 
-test('Linux: a quota changes only when its share does, and the squeeze lifts when the list empties or stops coming for 2 minutes', async () => {
-  const { squeeze, calls, units, tick, work } = linuxRunners();
-  try {
-    const ship = cleanShips([{ repo: 'CaraMinden/claude-coordinator', runner: 'DESKTOP-G248IJ8-linux-2' }]);
-    await squeeze.update(ship);
-    calls.length = 0;
-    await squeeze.update(ship);
-    assert.deepEqual(calls, [] as string[], 'the same share is not set again every 15 seconds');
-    work(['/opt/r/actions-runner-claude-coordinator-2', '/opt/r/actions-runner-twireader', '/opt/r/actions-runner-twireader-2']);
-    await squeeze.update(ship);
-    assert.equal(calls.length, 3);
-    assert.ok(
-      calls.every((c) => c.endsWith('CPUQuota=240%')),
-      calls.join('; '),
-    );
-    calls.length = 0;
-    await squeeze.update([]);
-    assert.equal(calls.length, 3);
-    assert.ok(
-      calls.every((c) => c.endsWith('CPUQuota=')),
-      calls.join('; '),
-    );
-    await squeeze.update(ship);
-    calls.length = 0;
-    tick(SHIP_HOLD_MS - 1);
-    await squeeze.tick();
-    assert.deepEqual(calls, [] as string[]);
-    tick(1);
-    await squeeze.tick();
-    assert.ok(calls.length === 3 && calls.every((c) => c.endsWith('CPUQuota=')), 'Citadel silent for 2 minutes: lifted');
-  } finally {
-    rmSync(units, { recursive: true, force: true });
-  }
+test("SelfUpdate's connect deletes the retired files, so an agent that updated loses them once its new version is up", () => {
+  const dir = mkdtempSync(join(scratch.dir, 'retired-connect-'));
+  writeFileSync(join(dir, 'asleep.json'), '{}');
+  writeFileSync(join(dir, 'remove-runner.ps1'), '');
+  const updater = new SelfUpdate({ jobs: { dir, appUrl: 'http://x', busy: null, draining: null }, slots: { slots: {}, ticking: false }, report: async () => true, supervised: true });
+  updater.connected();
+  assert.equal(existsSync(join(dir, 'asleep.json')), false);
+  assert.equal(existsSync(join(dir, 'remove-runner.ps1')), false);
 });
 
-test("Linux: a new agent clears every unit's quota at its first look, as one before it may have died mid-ship", async () => {
-  const { squeeze, calls, units } = linuxRunners();
-  try {
-    await squeeze.next();
-    assert.equal(calls.length, 4);
-    assert.ok(
-      calls.every((c) => c.endsWith('CPUQuota=')),
-      calls.join('; '),
-    );
-    calls.length = 0;
-    await squeeze.update([]);
-    assert.deepEqual(calls, [], 'once cleared, an empty list sets nothing');
-  } finally {
-    rmSync(units, { recursive: true, force: true });
-  }
-});
-
-test('Windows: the ships go to ships.json beside keep-runners.ps1 with a 2-minute expiry, malformed entries dropped', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'ships-'));
-  try {
-    writeShips(dir, cleanShips([{ repo: 'CaraMinden/Peek-Auras', runner: 'DESKTOP-G248IJ8' }, { repo: 5 }, null, { repo: 'a/b', runner: 'x'.repeat(201) }, { repo: 'c/d', runner: 'r', first: true }]), 1000);
-    assert.deepEqual(JSON.parse(readFileSync(join(dir, 'ships.json'), 'utf8')), {
-      until: 1000 + SHIP_HOLD_MS,
-      ships: [
-        { repo: 'caraminden/peek-auras', runner: 'desktop-g248ij8' },
-        { repo: 'c/d', runner: 'r', first: true },
-      ],
-    });
-    assert.ok(!existsSync(join(dir, 'ships.json.new')));
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test("the owner's caps.json sets the caps on that PC; today's numbers without one (#1933)", () => {
-  const dir = mkdtempSync(join(scratch.dir, 'caps-'));
-  const caps = (text?: string) => {
-    const said: string[] = [];
-    if (text !== undefined) writeFileSync(join(dir, 'caps.json'), text);
-    return { caps: ownerCaps(dir, (l: string) => said.push(l)), said };
-  };
-  assert.deepEqual(caps(), { caps: { cpu: 75, squeeze: 30, citadel: 10 }, said: [] });
-  assert.deepEqual(caps('{"cpu_percent": 50, "squeeze_percent": 20}').caps, { cpu: 50, squeeze: 20, citadel: 10 });
-  assert.deepEqual(caps('{"cpu_percent": 50}').caps, { cpu: 50, squeeze: 30, citadel: 10 });
-  // Notepad saves UTF-8 with a byte-order mark, which JSON.parse refuses.
-  assert.deepEqual(caps('\ufeff{"cpu_percent": 60}').caps, { cpu: 60, squeeze: 30, citadel: 10 });
-  // A squeeze is never more than the cap it sits in: keep-runners.ps1 divides one by the other.
-  assert.deepEqual(caps('{"cpu_percent": 20}').caps, { cpu: 20, squeeze: 20, citadel: 10 });
-  assert.deepEqual(caps('{"squeeze_percent": 5}').caps, { cpu: 75, squeeze: 5, citadel: 5 });
-  // Anything wrong is said, and that cap keeps its default: the agent never stops for it.
-  for (const bad of ['{not json', '[]', '{"cpu_percent": 0}', '{"cpu_percent": 101}', '{"cpu_percent": "50"}', '{"cpu_percent": 1.5}', '{"cpu": 50}']) {
-    const r = caps(bad);
-    assert.deepEqual(r.caps, { cpu: 75, squeeze: 30, citadel: 10 }, bad);
-    assert.equal(r.said.length, 1, bad);
-  }
-  // Cara, 2026-11-27, "Drop the cap, keep low priority" (#2262): Windows runners get no CPU cap, cpu_percent or not.
-  assert.match(keeperCommand(dir, 7, 'C:\\Windows', { cpu: 50, squeeze: 20, citadel: 10 }).args.join(' '), /-CpuPercent 0 -AgentPid 7 -SqueezePercent 20 -CitadelSqueezePercent 10$/);
-});
-
-test("Linux: the owner's squeeze is used, and the all-CI cap goes on the runners' slice only where the installer made one", async () => {
-  const { squeeze, calls, units } = linuxRunners();
-  Object.assign(squeeze, { percent: 10 });
-  await squeeze.update(cleanShips([{ repo: 'caraminden/claude-coordinator', runner: 'DESKTOP-G248IJ8-linux-2' }]));
-  assert.ok(calls.includes('citadel-runner-caraminden-twireader.service CPUQuota=160%'), calls.join('; '));
+test("plain Linux: the slice's retired CPU quota is lifted live and from its unit file once, and nothing runs where there is none", async () => {
+  const units = mkdtempSync(join(scratch.dir, 'slice-'));
   const ran: string[] = [];
-  const run = async (c: { command: string; args: string[] }) => (ran.push([c.command, ...c.args].join(' ')), { code: 0, output: '' });
-  // Inside WSL no slice was made: .wslconfig caps that VM.
-  await sliceCap({ cpu: 50 }, { run, units, cores: 8 });
+  let code = 0;
+  const run = async (c: { command: string; args: string[] }) => (ran.push([c.command, ...c.args].join(' ')), { code, output: code ? 'Failed to set unit properties' : '' });
+  // In WSL the installer made no slice file: nothing to lift.
+  assert.equal(await clearSliceQuota({ run, units }), false);
   assert.deepEqual(ran, []);
-  writeFileSync(join(units, SLICE), '');
-  await sliceCap({ cpu: 50 }, { run, units, cores: 8 });
-  assert.deepEqual(ran, [`systemctl set-property --runtime ${SLICE} CPUQuota=400%`]);
+  const file = join(units, SLICE);
+  writeFileSync(file, '[Unit]\nDescription=Citadel CI runners, capped together\n[Slice]\nCPUAccounting=yes\nCPUQuota=1200%\n');
+  // systemd refuses: the file stays as it was, for the next start to try again.
+  code = 1;
+  const said: string[] = [];
+  assert.equal(await clearSliceQuota({ run, units, log: (l: string) => said.push(l) }), false);
+  assert.match(readFileSync(file, 'utf8'), /CPUQuota=1200%/);
+  assert.match(said[0], /Couldn't lift the retired CPU cap on citadel-runners\.slice: Failed to set unit properties/);
+  code = 0;
+  ran.length = 0;
+  assert.equal(await clearSliceQuota({ run, units }), true);
+  assert.deepEqual(ran, [`systemctl set-property --runtime ${SLICE} CPUQuota=`, 'systemctl daemon-reload']);
+  assert.equal(readFileSync(file, 'utf8'), '[Unit]\nDescription=Citadel CI runners\n[Slice]\nCPUAccounting=yes\n');
+  // Once: a file with no quota runs nothing.
+  ran.length = 0;
+  assert.equal(await clearSliceQuota({ run, units }), false);
+  assert.deepEqual(ran, []);
 });
 
 // One-job runners (runner pool P2, #2269): Citadel's start op, and the agent's own watch on the slots it started.

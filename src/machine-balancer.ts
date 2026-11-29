@@ -33,8 +33,8 @@ export interface HeavyJob {
 export interface BalanceIn {
   /** The PC's threads, as its agent reported them; the owner's threads caps come in `caps`. */
   threads: number;
-  /** The owner's caps: the most workers, CI runners, and threads for turns and for CI (null: none set). */
-  caps: { workers: number | null; runners: number | null; turnThreads: number | null; ciThreads: number | null };
+  /** The owner's caps: the most workers, and threads for turns and for CI (null: none set). */
+  caps: { workers: number | null; turnThreads: number | null; ciThreads: number | null };
   /** A ship's tests run there now. */
   ship: boolean;
   /** CI jobs queued for runners this PC serves. */
@@ -48,8 +48,6 @@ export interface BalanceIn {
 export interface Plan {
   /** The most minion workers there: the line starts no turn past it. Running ones are never stopped. */
   workers: number;
-  /** CI runners to keep awake (the runner agent applies it; M6's second half). */
-  runners: number;
   /** CI jobs that fit now. */
   ci: number;
   /** The heavy jobs that may start now (keys), and those starting only because they waited HEAVY_WAIT_MS. */
@@ -69,7 +67,7 @@ export function balance(i: BalanceIn): Plan {
   // Ships first, then the heavy jobs already going: neither is ever squeezed.
   let free = T - ship - heavyRunning;
   const ciRoom = i.caps.ciThreads === null ? free : Math.min(free, i.caps.ciThreads);
-  const ci = Math.max(0, Math.min(i.ciWaiting, Math.floor(ciRoom / COST.ci), i.caps.runners ?? Infinity));
+  const ci = Math.max(0, Math.min(i.ciWaiting, Math.floor(ciRoom / COST.ci)));
   free -= ci * COST.ci;
   const waiting = i.heavy.filter((h) => !h.running).sort((a, b) => Number(!!b.first) - Number(!!a.first) || a.since - b.since);
   // The oldest one waiting keeps its size free of new turns (not one past its wait: that one starts anyway).
@@ -88,8 +86,6 @@ export function balance(i: BalanceIn): Plan {
     } else if (i.now - h.since >= HEAVY_WAIT_MS) late.push(h.key);
     else break; // first come first served: a smaller one behind it doesn't jump the queue
   }
-  // CI goes before new turns, so its runners stay awake for all of CI's room, not what the turns leave.
-  const runners = Math.max(0, Math.min(i.caps.runners ?? Infinity, Math.floor(ciRoom / COST.ci)));
   const whys: string[] = [];
   const shrunk = workers < Math.min(most, Math.floor((i.caps.turnThreads ?? T) / COST.turn));
   if (shrunk) {
@@ -104,7 +100,7 @@ export function balance(i: BalanceIn): Plan {
           .join(', ')} running`,
       );
   }
-  return { workers, runners, ci, start, late, why: whys.length ? whys.join('; ') : null };
+  return { workers, ci, start, late, why: whys.length ? whys.join('; ') : null };
 }
 
 /**
@@ -259,8 +255,8 @@ export class MachineBalancer {
         continue;
       }
       this.plans.set(id, plan);
-      if (!was || was.workers !== plan.workers || was.runners !== plan.runners || was.start.join() !== plan.start.join() || was.late.join() !== plan.late.join()) moved.push(id);
-      if ((was?.why ?? null) !== plan.why && plan.why) this.d.log?.(`Balancer: machine ${id}: ${plan.workers} workers, ${plan.runners} runners awake: ${plan.why}`);
+      if (!was || was.workers !== plan.workers || was.start.join() !== plan.start.join() || was.late.join() !== plan.late.join()) moved.push(id);
+      if ((was?.why ?? null) !== plan.why && plan.why) this.d.log?.(`Balancer: machine ${id}: ${plan.workers} workers: ${plan.why}`);
     }
     if (moved.length) this.d.changed(moved);
   }

@@ -19,7 +19,7 @@
 
   Start -Session (runner pool P6, #2305) is for a `<scheme>-desktop` job, which opens windows, draws and reads the
   screen: the slot's task runs as the person signed in at the console instead (Interactive, their own desktop, as
-  add-runner.ps1 -Session -Visible did), under conhost --headless so no console shows. Measured in P0 (#2266): an
+  the retired add-runner.ps1 -Session -Visible did), under conhost --headless so no console shows. Measured in P0 (#2266): an
   on-demand Interactive task for the signed-in person starts in their session. Its folder is the slot's own desktop
   folder, C:\citadel-pool\<repo>\desktop-<n>, never the service slot-<n>: git refuses a checkout in a folder another
   account made ("dubious ownership"; Peek's desktop.yml, 2026-11-28), so the two kinds of job keep apart warm builds.
@@ -29,7 +29,7 @@
 
   SYSTEM never writes inside a slot folder, which a job can write: the launcher, running as NETWORK SERVICE (or the
   signed-in person), links the slot to the runner copy and wipes the last runner's files itself. Stop's deletes remove
-  links, never what they name. It never touches the standing runners (C:\actions-runner-*), never restarts the PC.
+  links, never what they name. It never touches a standing runner left from before (C:\actions-runner-*), never restarts the PC.
 
 .EXAMPLE
   .\runner-slot.ps1 -Op Start -Scheme 2 -Slot 1 -Once 0123... -CitadelUrl 'http://perigee.tail59477f.ts.net:8574'
@@ -315,14 +315,15 @@ Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'launch-slot.ps1') -Destination 
 $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
 $taskArgs = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$launcher`" -Slot `"$dir`" -Once $Once -CitadelUrl $CitadelUrl -SccachePort $(Get-SlotPort $Scheme $Slot)"
 if ($person) {
-  # On the person's own desktop, where a desktop job's windows must show (add-runner.ps1 -Visible); no console of its own.
+  # On the person's own desktop, where a desktop job's windows must show; no console of its own.
   $action = New-ScheduledTaskAction -Execute (Join-Path $env:SystemRoot 'System32\conhost.exe') -Argument "--headless `"$ps`" $taskArgs" -WorkingDirectory $dir
   $principal = New-ScheduledTaskPrincipal -UserId $person -LogonType Interactive -RunLevel Limited
 } else {
   $action = New-ScheduledTaskAction -Execute $ps -Argument $taskArgs -WorkingDirectory $dir
   $principal = New-ScheduledTaskPrincipal -UserId "NT AUTHORITY\NETWORK SERVICE" -LogonType ServiceAccount -RunLevel Limited
 }
-# Below normal, as keep-runners.ps1 holds the standing runners; no time limit a job could hit (GitHub's own ends it).
+# Priority 7 is the task default (below normal: Cara, 2026-11-27, #2262, "Drop the cap, keep low priority"); no time
+# limit a job could hit (GitHub's own ends it).
 $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit 0 -MultipleInstances IgnoreNew -Priority 7 -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
 Register-ScheduledTask -Force -TaskPath $TaskPath -TaskName $name -Action $action -Principal $principal -Settings $settings | Out-Null
 Start-ScheduledTask -TaskPath $TaskPath -TaskName $name

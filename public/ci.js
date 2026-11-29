@@ -15,7 +15,7 @@ import { hostLoadBlock } from './ci-host.js';
 import { attentionStrip, emptyCard, hueRow, meter, showFirst, statTiles, stripCount, toneChip } from './look.js';
 import { settingsRow } from './settings.js';
 import { measuredWords } from './machine-card.js';
-import { pcCard, runsOnWord, trouble, troubleLine } from './ci-desktop.js';
+import { pcCard, pcWord, trouble, troubleLine } from './ci-desktop.js';
 import { readHealth, testHealth } from './ci-health.js';
 import { numbersTab, readNumbers } from './ci-numbers.js';
 import { codeTab, readCode } from './code-map.js';
@@ -334,21 +334,15 @@ function runningBlock(s, now, ui, pcs) {
   const since = (/** @type {CiRunningJob | undefined} */ j) => (j ? shortSpan(now - Date.parse(j.since)) : null);
   const rows = own.map((r) => {
     const j = running.find((x) => x.runner === r.name);
-    // Asleep (#2239): its PC's agent stopped it on Citadel's plan, to give the room to minion turns; it wakes when work comes.
-    const word = r.status === 'offline' ? (r.asleep ? 'asleep' : 'offline') : j || r.busy || r.job ? 'busy' : 'idle';
+    // GitHub's word for a runner that isn't connected: a one-job runner of the pool's that is gone, nothing waits on it (the line says why a job waits).
+    const word = r.status === 'offline' ? 'offline' : j || r.busy || r.job ? 'busy' : 'idle';
     return {
       word,
       el: hueRow(
-        { hue: { offline: 'danger', asleep: 'muted', busy: 'running', idle: 'done' }[word], lead: word, meta: since(j) },
+        { hue: { offline: 'muted', busy: 'running', idle: 'done' }[word], lead: word, meta: since(j) },
         h('strong', { title: `${r.name}: ${r.labels.join(', ')}` }, j?.machine ? `${j.machine} (pool)` : r.name),
         ' ',
-        j
-          ? jobCell(j)
-          : h(
-              'span',
-              { class: 'muted', title: word === 'asleep' ? "Asleep on purpose: its PC stopped it to make room for minion turns (Citadel balances the PC between them); it wakes when a job comes. GitHub calls it offline: only Citadel's page says asleep" : null },
-              word === 'asleep' ? [r.waitsOn ? waitsChip(r.waitsOn, { since: false }) : '', ' wakes when a job comes'] : word === 'offline' ? (r.offlineSince ? `since ${when(r.offlineSince)}` : 'offline') : (r.job ?? (word === 'busy' ? 'a job from an older run' : 'waiting for work')),
-            ),
+        j ? jobCell(j) : h('span', { class: 'muted' }, word === 'offline' ? 'not connected to GitHub' : (r.job ?? (word === 'busy' ? 'a job from an older run' : 'waiting for work'))),
       ),
     };
   });
@@ -380,13 +374,12 @@ function runningBlock(s, now, ui, pcs) {
   // The Runners tab's notes (#1019: runners moved onto Overview), for a repo whose runners can't be listed or that has none.
   const note = v.runners === null ? "CI health can't list this repo's runners: it needs a repo admin's linked GitHub." : !own.length ? "No self-hosted runners; jobs run on GitHub's." : v.runs.some(githubShip) ? "Ships don't run here unless GitHub can't take them (see Fallbacks)." : '';
   const busy = count('busy') + theirs.length + poolJobs.length,
-    off = count('offline'),
-    asleep = count('asleep');
-  const [tone, word] = off ? ['warn', `${off} offline`] : busy ? ['info', `${busy} busy`] : asleep ? ['ok', `${asleep} asleep`] : ['ok', 'Idle'];
+    off = count('offline');
+  const [tone, word] = busy ? ['info', `${busy} busy`] : ['ok', 'Idle'];
   const [row] = settingsRow(
     { key: `ci-running-${s.id}`, icon: 'box', hue: busy ? 'running' : 'done', title: 'Runners and what they run', summary: [toneChip(tone, word), whySummary, whySummary ? ' · ' : '', head] },
     frees ? h('p', { class: 'look-prose' }, 'Nothing waits for a runner: ', waitsChip(frees, { since: false })) : null,
-    statTiles([String(busy), 'busy', 'running'], [String(count('idle')), 'idle', 'done'], asleep && [String(asleep), 'asleep', 'muted'], off && [String(off), 'offline', 'danger']),
+    statTiles([String(busy), 'busy', 'running'], [String(count('idle')), 'idle', 'done'], off && [String(off), 'offline', 'muted']),
     showFirst({ key: `ci-running-${s.id}`, items, n: 6, noun: 'runners' }),
     note ? h('p', { class: 'look-prose' }, note) : null,
     runsOn(s, pcs, ui),
@@ -407,7 +400,7 @@ function runsOn(s, pcs, ui) {
   if (!mine.length) return '';
   // #2231: a scheme whose ships run on GitHub's shards uses its PC for the rest and the fallbacks.
   const lead = s.view.runs.some(githubShip) ? "Ships run on GitHub's runners; other runs and fallbacks run on " : 'Runs on ';
-  return h('p', { class: 'ci-runs-on muted' }, lead, ...mine.flatMap((pc, i) => [i ? ', ' : '', h('button', { type: 'button', class: 'link', onclick: () => ui.openPc(pc.host) }, pc.host), ` · ${runsOnWord(pc, s.view.runners)[1]}`]));
+  return h('p', { class: 'ci-runs-on muted' }, lead, ...mine.flatMap((pc, i) => [i ? ', ' : '', h('button', { type: 'button', class: 'link', onclick: () => ui.openPc(pc.host) }, pc.host), ` · ${pcWord(pc)[1]}`]));
 }
 
 /**
@@ -1012,11 +1005,7 @@ export function releasesShell() {
       ? [
           h('div', { class: 'ci-list-head' }, 'Desktops'),
           ...pcs.map((x) => {
-            // #2239: every scheme's runners named after it, so the list can't say Fine while some are offline for real.
-            const [tone, word] = runsOnWord(
-              x,
-              (ciRead?.schemes ?? []).flatMap((c) => c.view.runners ?? []),
-            );
+            const [tone, word] = pcWord(x);
             return h(
               'button',
               {

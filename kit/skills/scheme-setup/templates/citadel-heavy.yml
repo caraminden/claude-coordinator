@@ -20,8 +20,8 @@
 #      where it says so below. Jobs that need perigee itself (data only it has, its Android emulator) stay there
 #      with `citadel-heavy --here`, and jobs that run Claude never come here, so leave those out.
 #   3. Ship it: GitHub starts a dispatch only from the default branch's copy.
-# Buying compute: the repo variable CI_RUNNER=github runs it on GitHub's own runners, which cost Actions minutes, so
-# ask a person first. Keep the name, run-name, inputs and markers: heavy-ci.ts finds the run and the output by them.
+# GitHub's own runners only by the input route=github, which Citadel's runner pool sends when no machine could take the
+# job (src/runner-fallback.ts). Keep the name, run-name, inputs and markers: heavy-ci.ts finds the run and the output by them.
 name: citadel-heavy
 run-name: heavy ${{ inputs.id }}
 
@@ -41,6 +41,10 @@ on:
         description: the time limit; Citadel sends a longer one for long jobs (citadel-heavy --long, #1363)
         required: false
         default: '60'
+      route:
+        description: "github: run on GitHub's runners (Citadel's runner pool sets it when no machine can take the job)"
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -49,7 +53,7 @@ jobs:
   heavy:
     # citadel-heavy-suite (Citadel #2120): its size. The runner pool starts a one-job runner for it on a PC lending the
     # scheme CI once that PC has room for a full suite, in its owner's order.
-    runs-on: ${{ vars.CI_RUNNER == 'github' && 'ubuntu-latest' || fromJSON('["self-hosted", "<runner-label>", "citadel-heavy-suite"]') }}
+    runs-on: ${{ inputs.route == 'github' && 'ubuntu-latest' || fromJSON('["self-hosted", "<runner-label>", "citadel-heavy-suite"]') }}
     timeout-minutes: ${{ fromJSON(inputs.minutes || '60') }}
     steps:
       - uses: actions/checkout@v4

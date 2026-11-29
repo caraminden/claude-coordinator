@@ -1645,8 +1645,8 @@ mock.boards('#takes', { boards: [
         slug: 'caraminden/seeded',
         branch: 'main',
         runners: [
-          { name: 'DESKTOP-G248IJ8-desktop', status: 'offline', busy: false, labels: ['self-hosted', 'Windows', 'seeded-ci'], job: null, offlineSince: now - 42 * 60_000 },
-          { name: 'DESKTOP-G248IJ8-linux', status: 'online', busy: true, labels: ['self-hosted', 'Linux', 'seeded-ci-linux'], job: 'tests (linux)', offlineSince: null },
+          { name: 'DESKTOP-G248IJ8-desktop', status: 'offline', busy: false, labels: ['self-hosted', 'Windows', 'seeded-ci'], job: null },
+          { name: 'DESKTOP-G248IJ8-linux', status: 'online', busy: true, labels: ['self-hosted', 'Linux', 'seeded-ci-linux'], job: 'tests (linux)' },
         ],
         // #1019's Running now: the linux runner busy with the landing minion's tests, a hosted lint, nine jobs behind the one runner.
         running: [
@@ -1773,7 +1773,7 @@ mock.boards('#takes', { boards: [
         at: now - 60_000,
         slug: 'caraminden/seeded',
         branch: 'main',
-        runners: [{ name: 'DESKTOP-G248IJ8-linux', status: 'online', busy: false, labels: ['self-hosted', 'Linux', 'seeded-ci-linux'], job: null, offlineSince: null }],
+        runners: [{ name: 'DESKTOP-G248IJ8-linux', status: 'online', busy: false, labels: ['self-hosted', 'Linux', 'seeded-ci-linux'], job: null }],
         running: [],
         queues: [],
         waiting: [],

@@ -449,7 +449,7 @@ export const agentRoutes: Route[] = [
   // standing runners (Build 11 P7, #2426): one-job runners get just-in-time configs.
   agent('POST', '/api/machines/runner-token', async ({ req, res, app }, machine) => {
     const body = await readJson(req);
-    if (body.mint !== false || body.kind !== undefined) throw new HttpError(410, 'Runner tokens are retired (Build 11, the runner pool): Citadel starts a one-job runner for each CI job. Ask with mint false for the names only.');
+    if (body.mint !== false || body.kind !== undefined) throw new HttpError(410, 'Runner tokens are retired (the runner pool, 2026-11-29): Citadel starts a one-job runner for each CI job. Ask with mint false for the names only.');
     return json(res, 200, app.runnerTokens.names(machine, body.scheme));
   }),
   // A one-job runner's config (runner pool P2, #2269), for the launcher that runs as the slot's low-rights account: it holds no

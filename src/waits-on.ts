@@ -7,7 +7,7 @@ import type { Store, Ticket } from './db.ts';
 /**
  * Who or what holds it: a person (a go, a version bump), a minion (fixing, preparing the ship), a CI runner, a machine
  * (off or paused, which only a person brings back), itself (a timer, the line, the next deploy: it moves on its own), on
- * purpose (asleep, paused by plan), or blocked (something queued that really can't move). The chip's icon says which;
+ * purpose (paused by plan), or blocked (something queued that really can't move). The chip's icon says which;
  * its colour comes from it too (public/waits-on.js tone).
  */
 export type WaitsOnKind = 'person' | 'minion' | 'runner' | 'machine' | 'self' | 'rest' | 'blocked';
@@ -56,11 +56,6 @@ export function ciHold(why: string, status: string, since: number, projectId: nu
   if (status === 'queued' || status === 'requested') return { on: 'runner', who: null, since, chip: 'Waits for a runner', why, next: `Nothing to do: ${jobs ?? 'it'} ${many ? 'start by themselves' : 'starts by itself'} when one frees`, page };
   if (status === 'waiting') return { on: 'person', who: null, since, chip: 'Waits for an approval', why, next: 'Approve its run on GitHub', page };
   return itself(why, since, 'Waits for the run before it', 'it starts by itself when that one ends', page);
-}
-
-/** A standing runner Citadel's plan has put to sleep (#2340): on purpose, GitHub calls it offline, and it wakes when a job comes. */
-export function asleepWait(since: number): WaitsOn {
-  return { on: 'rest', who: null, since, chip: 'On purpose', why: "Asleep on Citadel's plan: its PC stopped it to make room for minion turns. GitHub calls it offline", next: 'Nothing to do: it wakes when a job comes' };
 }
 
 /** A run or ship that failed and needs a fix before anything after it goes out: red, and says what it holds up. */

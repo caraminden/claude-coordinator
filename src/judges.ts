@@ -64,11 +64,11 @@ export const JUDGES: Judge[] = [
   },
   {
     id: 'ci-runners',
-    name: 'CI health: stuck, hung and dead jobs (#368)',
+    name: 'CI health: hung and dead jobs (#368)',
     mode: 'act',
-    replay: { notYet: 'needs runner-online history, which nothing keeps; GitHub keeps jobs, not when a runner was offline' },
+    replay: { notYet: "needs each poll's job list as GitHub answered it, which nothing keeps" },
     acts: "makes a Mandate alert for every admin and wakes the scheme's Taskmaster",
-    pins: [{ path: 'src/ci-problems.ts', symbols: ['WAIT_MS', 'HUNG_MS', 'stuckProblems', 'hungProblems', 'neverStarted', 'deadGroups', 'deadProblem'] }],
+    pins: [{ path: 'src/ci-problems.ts', symbols: ['HUNG_MS', 'hungProblems', 'neverStarted', 'deadGroups', 'deadProblem'] }],
   },
   {
     id: 'ci-hold',

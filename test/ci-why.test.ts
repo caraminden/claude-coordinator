@@ -1,10 +1,8 @@
-// #2340 (Cara, 2026-11-28: "why is it using all the runners?"): each running job says why it runs, the section counts the kinds,
-// and a runner asleep on Citadel's plan carries its on-purpose wait.
+// #2340 (Cara, 2026-11-28: "why is it using all the runners?"): each running job says why it runs, and the section counts the kinds.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { whyCounts } from '../public/ci-why.js';
-import { sleepers, whyOfRunning } from '../src/ci-why.ts';
-import { asleepWait } from '../src/waits-on.ts';
+import { whyOfRunning } from '../src/ci-why.ts';
 
 const job = (o: object) => ({ name: 'test', run: 1, workflow: 'tests', sha: 'a1', branch: 'main', event: 'push', minion: 1000, ...o });
 const closed = (n: number) => (n === 1000 ? ('closed' as const) : ('open' as const));
@@ -36,25 +34,4 @@ test('the counts line names each kind once, in a fixed order', () => {
   const whys = whyOfRunning([job({ run: 1, name: 'a' }), job({ run: 1, name: 'b' }), job({ run: 1, name: 'c' }), job({ run: 1, name: 'd' }), job({ run: 2, name: 'a' })], 'main', closed);
   assert.equal(whyCounts(whys), '4 after-ship · 1 duplicate');
   assert.equal(whyCounts([]), '');
-});
-
-test('a runner asleep on the plan is a grey, on-purpose wait that wakes with a job', () => {
-  const w = asleepWait(1000);
-  assert.equal(w.on, 'rest');
-  assert.equal(w.chip, 'On purpose');
-  assert.match(w.why, /GitHub calls it offline/);
-  assert.match(w.next, /wakes when a job comes/);
-});
-
-test('sleepers marks the offline runners a PC keeps asleep with the wait, and leaves the rest alone', () => {
-  const runners = [
-    { name: 'PC', status: 'online', offlineSince: null },
-    { name: 'PC-2', status: 'offline', offlineSince: 500 },
-    { name: 'PC-3', status: 'offline', offlineSince: 400 },
-  ];
-  const out = sleepers(runners, [{ host: 'PC', os: 'windows', n: 1 }], 9);
-  assert.equal((out[0] as { asleep?: true }).asleep, undefined);
-  assert.equal((out[1] as { asleep?: true }).asleep, true);
-  assert.equal((out[1] as { waitsOn?: { since: number } }).waitsOn?.since, 500);
-  assert.equal((out[2] as { asleep?: true }).asleep, undefined, 'offline for real: no sleep, no wait');
 });

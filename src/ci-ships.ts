@@ -1,9 +1,8 @@
-// Ships go first on the CI desktop (#1268; Cara, 2026-11-20, "Plan approved: build it this way"): every SHIP_POLL_MS
-// this asks GitHub which ship runs (a `land/…` branch) are going in each repo with runners on a runner agent's PC, and
-// which runner each of their jobs is on, and sends each PC's agents the ships on that PC's own runners (shipsOn, #1934).
-// While a list names runners, the agents squeeze every other runner on the PC; a list that stops coming (2 minutes) lifts
-// it (runner-agent.mjs). Citadel's own ships go first (Cara, 2026-11-21, picked "Citadel's ship goes first" on #1268's
-// card): while one runs on a PC, other schemes' ships there are left off its list, so they are squeezed like any other runner.
+// Every SHIP_POLL_MS this asks GitHub for every repo's queued and running CI jobs, for the runner pool's line
+// (src/runner-pool.ts), and which ship runs (a `land/…` branch) are going and which runner each of their jobs is on, so a
+// PC running one makes room for it in its minion workers (src/machines.ts shipsThere, the balancer). The ship squeeze
+// that once sent each PC's runner agents its ships (#1268, #1934) retired with the runner pool (#2426): ships go first
+// in the pool's line instead.
 import { type GhGet, ghGet, RateLimited, rateLimited } from './gh-api.ts';
 import type { GithubEnv } from './scheme-repo.ts';
 import { every, type Job } from './every.ts';
@@ -14,13 +13,13 @@ import { POOL } from './runner-pool.ts';
 
 export const SHIP_POLL_MS = POOL.pollMs;
 const RATE_LIMITED_MS = 5 * 60_000;
-/** How long a repo whose reads fail keeps its last ships: the agents' own hold, so a ship that ended unseen lifts. */
+/** How long a repo whose reads fail keeps its last ships, so a ship that ended unseen stops holding its PC's room. */
 const KEEP_FAILED_MS = 2 * 60_000;
 /** Queued runs read for their jobs each look, the newest first: the rest wait behind them anyway. */
 const QUEUED_RUNS = 5;
 /** A ship run's branch: what every scheme's land.sh pushes (Cara, 2026-11-20: "No, ship branches only"). */
 export const SHIP_BRANCH = /^land\//;
-/** An early next train's run (#1568, tools/land.sh's early_next): low priority beside a ship's, so squeezed while one runs. */
+/** An early next train's run (#1568, tools/land.sh's early_next): a ship's own only while no land/ run is going. */
 const EARLY_BRANCH = /^early\//;
 
 export interface Ship {
@@ -41,7 +40,7 @@ export function pcOf(ship: Pick<Ship, 'repo' | 'runner'>, pcs: Pcs): string | un
   return hosts.length === 1 ? hosts[0] : undefined;
 }
 
-/** The ships the PC `host` squeezes for: those on its own runners, or only Citadel's own while one of them is. */
+/** The ships on the PC `host`'s own runners, or only Citadel's own while one of them is. */
 export function shipsOn(host: string, ships: Ship[], pcs: Pcs): Ship[] {
   const here = ships.filter((s) => pcOf(s, pcs) === host.toLowerCase());
   return here.some((s) => s.first) ? here.filter((s) => s.first) : here;
@@ -94,15 +93,13 @@ export interface ShipWatchDeps {
   /** The GitHub login that reads a repo: its scheme's; null when no scheme has it, so it isn't read. */
   as: (repo: string) => GithubEnv | null;
   /** Every ship running now, whichever PC it is on: shipsOn picks a PC's own. */
-  send: (ships: Ship[]) => void;
+  onShips: (ships: Ship[]) => void;
   /** owner/name, lowercase, of the repo whose ships go first (Citadel's own); null when unknown. */
   first?: () => string | null;
   /** Each repo's CI jobs queued for self-hosted runners (Build 7 M6: waiting CI shrinks the workers), and the labels those jobs ask for (#2064: a label no runner has gets one); left out, they aren't read. */
   queued?: (byRepo: Map<string, number>, labels: Map<string, Set<string>>, jobs?: Map<string, string[][]>) => void;
   /** Every queued and running self-hosted job, for the runner pool (Build 11 P1); read only with `queued`. */
   pool?: (sight: PoolSight) => void;
-  /** Whether the repo's scheme is switched to the pool; left out, every repo is. Only those get the pool's extra job reads and a place in its sight, so with none pooled GitHub is asked what it was before the pool. */
-  pooled?: (repo: string) => boolean;
   /** The runs the pool's books hold open jobs in, followed from the first look after a restart (#2386). */
   openRuns?: (repo: string) => number[];
   get?: GhGet;
@@ -115,7 +112,7 @@ export class ShipWatch {
   private cache = new Map<string, { etag: string | null; body: unknown }>();
   // A running run's jobs path, with its run's updated_at and when it was read: read again only once either moves on.
   private runRead = new Map<string, { updated: string; at: number }>();
-  // Each repo's ships at its last good read: a read that fails keeps them, so a GitHub hiccup doesn't lift a squeeze.
+  // Each repo's ships at its last good read: a read that fails keeps them, so a GitHub hiccup doesn't drop a running ship.
   private last = new Map<string, { ships: Ship[]; at: number }>();
   // Each pool repo's runs to follow: those its lists named last look, and those read since with a job not yet ended (#2386).
   private follow = new Map<string, Map<number, { head: string | null; listed: number; pending: boolean }>>();
@@ -172,7 +169,7 @@ export class ShipWatch {
             queued.set(repo, w.n);
             if (w.labels.size) labels.set(repo, w.labels);
             if (w.jobs.length) jobs.set(repo, w.jobs);
-            if (this.poolsRepo(repo)) {
+            if (this.deps.pool) {
               await this.running(repo, as, used, sight, now);
               await this.pending(repo, as, used, sight);
               await this.dropped(repo, as, used, sight, now);
@@ -190,19 +187,19 @@ export class ShipWatch {
       for (const path of this.runRead.keys()) if (!used.has(path)) this.runRead.delete(path);
       for (const path of this.cache.keys()) if (!used.has(path)) this.cache.delete(path);
       const first = this.deps.first?.()?.toLowerCase();
-      // Citadel's own ships carry first: true, so shipsOn, and a keeper that squeezes harder for them, can tell them from another scheme's.
+      // Citadel's own ships carry first: true, so shipsOn can tell them from another scheme's.
       const ships = [...this.last.values()].flatMap((l) => l.ships).map((s) => (first && s.repo === first ? { ...s, first: true as const } : s));
-      this.deps.send(ships);
+      this.deps.onShips(ships);
       if (!failed) this.said = '';
       return ships;
     } catch (err) {
       if (!(err instanceof RateLimited)) throw err;
       this.pausedUntil = now + RATE_LIMITED_MS;
-      // An empty list now, so the agents lift at once and one connecting meanwhile isn't handed the old list.
+      // An empty list now, so no PC keeps making room for a ship that may have ended.
       this.last.clear();
-      this.deps.send([]);
+      this.deps.onShips([]);
       this.deps.queued?.(new Map(), new Map());
-      this.say('Ship watch: GitHub says to slow down; looking again in 5 minutes (the agents lift any squeeze meanwhile).');
+      this.say('Ship watch: GitHub says to slow down; looking again in 5 minutes.');
       return null;
     } finally {
       this.busy = false;
@@ -232,7 +229,7 @@ export class ShipWatch {
     let n = 0;
     const labels = new Set<string>();
     const jobLabels: string[][] = [];
-    const pooled = this.poolsRepo(repo);
+    const pooled = !!this.deps.pool;
     if (pooled) for (const r of runs) if (Number.isInteger(r?.id)) sight.runs.add(`${repo}#${r.id}`);
     // The pool reads every listed run's jobs, the oldest first in its line (a 304 costs nothing); the counts keep the newest QUEUED_RUNS.
     const ids = runs.filter((r) => Number.isInteger(r?.id));
@@ -354,10 +351,6 @@ export class ShipWatch {
       if (open) next.set(id, f);
     }
     this.follow.set(repo, next);
-  }
-
-  private poolsRepo(repo: string): boolean {
-    return !!this.deps.pool && (this.deps.pooled?.(repo) ?? true);
   }
 
   private async read(path: string, as: GithubEnv, used: Set<string>): Promise<unknown> {

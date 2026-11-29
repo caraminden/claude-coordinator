@@ -478,6 +478,7 @@ export class Store {
     this.machineOwners();
     this.runnerHostRows();
     this.everySchemeLends();
+    this.retiredRunnerRows();
     this.noteSchemaVersion();
   }
 

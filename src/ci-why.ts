@@ -4,9 +4,7 @@
 // second run of the same job on the same commit is a duplicate (the Windows duplicate itself is #2334's). Citadel's words
 // only: GitHub says nothing of why.
 
-import { asleepRunners } from './ci-problems.ts';
 import { type CiView, poolMachineName } from './ci-view.ts';
-import { asleepWait } from './waits-on.ts';
 
 export type WhyKind = 'after-ship' | 'pr' | 'duplicate' | 'scheduled' | 'by-hand' | 'branch';
 
@@ -62,12 +60,6 @@ export function runningWhy<W>(view: Pick<CiView, 'branch' | 'running'>, who: (j:
   const whys = whyOfRunning(jobs, view.branch, minionState(store, projectId));
   return { running: jobs.map((j, i) => ({ ...j, why: whys[i] })) };
 }
-
-/** The runners with the asleep ones marked (#2239: a PC's agent keeps them asleep on Citadel's plan), each with its on-purpose wait (#2340) since it went offline. */
-export const sleepers = <R extends { name: string; status: string; offlineSince: number | null }>(runners: R[], slept: Parameters<typeof asleepRunners>[1], at: number) => {
-  const asleep = asleepRunners(runners, slept);
-  return runners.map((r) => (asleep.has(r.name) ? { ...r, asleep: true as const, waitsOn: asleepWait(r.offlineSince ?? at) } : r));
-};
 
 /** A scheme's minions' state for the page: whether the minion a commit is for has closed (read now, so it is never stale). */
 export const minionState =

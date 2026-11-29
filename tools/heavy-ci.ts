@@ -458,7 +458,7 @@ async function main(argv: string[]): Promise<number> {
             say(`no runner took the job and GitHub wouldn't cancel the run (${run.html_url}); nothing runs here`);
             return 1;
           }
-          throw new Fallback(`no runner took it within ${queueLimit} s (busy with a longer job, or asleep or off), so the CI run is cancelled`);
+          throw new Fallback(`no runner took it within ${queueLimit} s (busy with a longer job, or off), so the CI run is cancelled`);
         }
         if (gh<{ total_count: number }>([`repos/${slug}/actions/runs?status=in_progress&per_page=1`], 'reading the runs').total_count > 0) {
           queued = Date.now();

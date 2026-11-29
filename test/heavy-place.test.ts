@@ -16,7 +16,7 @@ function world() {
   ]);
   const balancer = new MachineBalancer({
     machines: () => [1, 2],
-    input: (id) => ({ threads: threads.get(id) ?? 8, caps: { workers: null, runners: null, turnThreads: null, ciThreads: null }, ship: false, ciWaiting: 0, running: running.get(id) ?? 0 }),
+    input: (id) => ({ threads: threads.get(id) ?? 8, caps: { workers: null, turnThreads: null, ciThreads: null }, ship: false, ciWaiting: 0, running: running.get(id) ?? 0 }),
     changed: () => {},
     now: () => now,
   });

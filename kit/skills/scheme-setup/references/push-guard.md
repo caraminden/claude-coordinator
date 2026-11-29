@@ -87,14 +87,16 @@ echo 'refs/heads/x 0 refs/heads/main 0' | .githooks/pre-push; echo $?   # 1
 *Done when* the three lines print `.githooks`, `0 failed` and `1`. If you added a protected
 branch name, add a self-test line pushing to it first, in `self_test` in `guard.sh`.
 
-**CI runs on the shared runner.** Every scheme's GitHub Actions jobs run on Cara's desktop, one
-self-hosted runner per repo, labelled `<scheme-slug>-ci` (the scheme's name in lowercase with
-dashes: Peek Auras → `peek-auras-ci`); GitHub's hosted runners are only the fallback. So every
-job in a workflow you write, adapt or find in `.github/workflows/` gets this `runs-on`, with this
-scheme's label, and runs its steps in bash, which works on both:
+**CI runs on Citadel's runner pool.** Every scheme's GitHub Actions jobs run on a one-job runner
+Citadel starts on a computer lending the scheme CI, labelled `<scheme-slug>-ci` (the scheme's name in
+lowercase with dashes: Peek Auras → `peek-auras-ci`); GitHub's hosted runners only when the pool
+restarts a run no machine could take with the input `route=github` (a public repo's, or a private
+Windows one's under its minutes guard). So every job in a workflow you write, adapt or find in
+`.github/workflows/` gets this `runs-on`, with this scheme's label, its `workflow_dispatch` gets a
+`route` input (keep the name: the pool sends it), and it runs its steps in bash, which works on both:
 
 ```yaml
-    runs-on: ${{ vars.CI_RUNNER == 'github' && 'ubuntu-latest' || fromJSON('["self-hosted", "<scheme-slug>-ci"]') }}
+    runs-on: ${{ inputs.route == 'github' && 'ubuntu-latest' || fromJSON('["self-hosted", "<scheme-slug>-ci"]') }}
     defaults:
       run:
         shell: bash

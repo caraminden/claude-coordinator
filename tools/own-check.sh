@@ -6,7 +6,7 @@
 # so a ship red on its own goes back to its minion without holding the line or a ship train. Gated, so the desktop
 # never runs more than one check at a time, beside at most one land's run:
 #   - only while someone else is in the line: with nobody ahead, its run in line starts as soon as a check would;
-#   - only with a runner labelled citadel-ci-linux-check registered (tools/ci-runner/README.md), asleep or online: a check
+#   - only with a runner labelled citadel-ci-linux-check registered (tools/ci-runner/README.md), offline or online: a check
 #     job waiting for it is what Citadel's runner plan wakes it for (#2241), within the start limit below; none, no check;
 #   - only on an idle CI desktop (ci_busy, deploy-queue.sh) while the CI hold is on: one Citadel job at a time (#1906);
 #   - one check at a time (<state>/own-check.lock): a ship that would wait more than LAND_OWN_CHECK_WAIT (120 s) for the

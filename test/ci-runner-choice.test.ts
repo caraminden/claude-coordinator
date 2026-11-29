@@ -66,12 +66,6 @@ test("no workflow but a ship's run can take the first runner: every other self-h
   assert.ok(sideJobs >= 4, `the heavy, desktop, proof and tests jobs ask for the side label (found ${sideJobs})`);
 });
 
-test('every runner the setup script adds after the first carries the side label', () => {
-  const s = read('tools/ci-runner/add-runner.sh');
-  assert.match(s, /\[\[ -z \$suffix \]\] \|\| labels\+=",\$label-side"/);
-  assert.match(s, /--labels "\$labels"/);
-});
-
 // The reruns alone are a step of their own with a fresh window (#1374): land.sh, at its CI limit, waits CI_RERUN more for
 // a run in that step, and the step ends its reruns 30 s before that (the job's end and land.sh's next look).
 test("a ship's run reruns its failed files alone in a step of its own, inside the window land.sh gives that step", () => {
@@ -136,7 +130,7 @@ test("a ship's own check runs only on the check runner, in its own group, and ke
   assert.match(runsOn(yml), /runs-on: \$\{\{ startsWith\(github\.ref, 'refs\/heads\/check\/'\) && fromJSON\('\["self-hosted", "citadel-ci-linux-check"\]'\) \|\|/, 'before the hosted-runner switch, so it never goes to GitHub');
   assert.match(yml, /if: \$\{\{ success\(\) && !startsWith\(github\.ref, 'refs\/heads\/check\/'\) && !startsWith\(github\.ref, 'refs\/heads\/early\/'\) \}\}/);
   assert.match(read('tools/own-check.sh'), /^OWN_CHECK_LABEL=citadel-ci-linux-check$/m);
-  // #2241: a check runner Citadel's plan keeps asleep is offline on GitHub; the check job queued for it is what wakes it,
+  // #2241: a check runner not running is offline on GitHub; the check job queued for it is what starts one,
   // so the guard counts it registered, not online (the start limit still ends a check no runner takes).
   const own = read('tools/own-check.sh');
   assert.match(own, /runners\?per_page=100" --jq "\[\.runners\[\] \| select\(any\(\.labels\[\]; \.name == \\"\$OWN_CHECK_LABEL\\"\)\)\] \| length"/);

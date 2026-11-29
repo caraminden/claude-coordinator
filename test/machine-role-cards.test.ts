@@ -186,7 +186,7 @@ test("a worker's sync reply carries the Minion turns caps its owner set on the p
   const join = new WorkerJoin({ store: s, lends: () => true, info: () => null, ships: () => false, claude: async () => null, changed: () => {}, now: Date.now });
   assert.deepEqual(join.pageCaps(m.id), {});
   await patchRoles(app, as(josh), m, { role: 'turns', caps: { workers: 2, disk_gb: 40 } });
-  await patchRoles(app, as(josh), m, { role: 'ci', caps: { runners: 3 } });
+  await patchRoles(app, as(josh), m, { role: 'ci', caps: { threads: 6 } });
   assert.deepEqual(join.pageCaps(m.id), { workers: 2, disk_gb: 40 });
 });
 

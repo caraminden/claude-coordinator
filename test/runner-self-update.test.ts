@@ -23,9 +23,9 @@ const manifest = (files: Record<string, string>) => ({ version: filesVersion(fil
 
 /** An agent's folder with two files, and Citadel's newer copies of them plus one file it adds. */
 function setup() {
-  const served: Record<string, string> = { '/runner-agent.mjs': 'new agent', '/ci-runner/add-runner.ps1': 'old add', '/ci-runner/runner-slot.ps1': 'new slot' };
-  const h = updateHarness('self-update-', { 'runner-agent.mjs': 'old agent', 'add-runner.ps1': 'old add' }, served);
-  const want = manifest({ 'runner-agent.mjs': sha256('new agent'), 'add-runner.ps1': sha256('old add'), 'runner-slot.ps1': sha256('new slot') });
+  const served: Record<string, string> = { '/runner-agent.mjs': 'new agent', '/ci-runner/list-runners.ps1': 'old list', '/ci-runner/runner-slot.ps1': 'new slot' };
+  const h = updateHarness('self-update-', { 'runner-agent.mjs': 'old agent', 'list-runners.ps1': 'old list' }, served);
+  const want = manifest({ 'runner-agent.mjs': sha256('new agent'), 'list-runners.ps1': sha256('old list'), 'runner-slot.ps1': sha256('new slot') });
   const jobs = { dir: h.dir, os: 'windows', appUrl: 'http://citadel.test:8574', busy: null as string | null, draining: null as string | null };
   const slots = { slots: {} as Record<string, unknown>, ticking: false };
   const updater = new SelfUpdate({ jobs, slots, supervised: true, report: h.report, exit: h.exit, get: h.get, now: h.now });
@@ -59,7 +59,7 @@ test('the agent refuses a file list naming anything but a file of its own folder
   const ok = manifest({ 'runner-agent.mjs': 'a'.repeat(64) });
   assert.deepEqual(checkFiles(ok), ok);
   for (const name of ['../evil.ps1', 'sub/x.ps1', 'machine-token', 'slots.json', 'C:\\x.ps1', 'X.ps1', 'run.cmd']) assert.throws(() => checkFiles(manifest({ 'runner-agent.mjs': 'a'.repeat(64), [name]: 'b'.repeat(64) })), /not one of this folder's/, name);
-  assert.throws(() => checkFiles(manifest({ 'add-runner.ps1': 'a'.repeat(64) })), /must name runner-agent\.mjs/);
+  assert.throws(() => checkFiles(manifest({ 'list-runners.ps1': 'a'.repeat(64) })), /must name runner-agent\.mjs/);
   assert.throws(() => checkFiles(manifest({ 'runner-agent.mjs': 'A'.repeat(64) })), /not a SHA-256/);
   assert.throws(() => checkFiles({ ...ok, version: '000000000000' }), /version doesn't match/);
   assert.throws(() => checkFiles(null), /no files/);
@@ -104,7 +104,7 @@ test("a download that doesn't match its SHA-256, or doesn't come, leaves every f
     const failed = s.reports.at(-1);
     assert.equal(failed?.state, 'failed');
     assert.match(failed!.why, /runner-slot\.ps1 as downloaded doesn't match its SHA-256.*the old files run on/);
-    assert.equal(failed?.version, filesVersion({ 'add-runner.ps1': sha256('old add'), 'runner-agent.mjs': sha256('old agent'), 'runner-slot.ps1': '' }), 'the version it still runs');
+    assert.equal(failed?.version, filesVersion({ 'list-runners.ps1': sha256('old list'), 'runner-agent.mjs': sha256('old agent'), 'runner-slot.ps1': '' }), 'the version it still runs');
     // Not again until the retry is due; then the next try (Citadel away now) fails the same way.
     s.fetched.length = 0;
     await s.updater.check();
@@ -297,15 +297,15 @@ test('end to end: a supervised agent takes a new runner-agent.mjs from Citadel, 
   const root = mkdtempSync(join(tmpdir(), 'self-update-e2e-'));
   const ps = join(root, 'win', 'System32', 'WindowsPowerShell', 'v1.0');
   mkdirSync(ps, { recursive: true });
-  fakeClaude(ps, { name: 'powershell.exe' }); // keep-runners.ps1's stand-in: it ends at once
+  fakeClaude(ps, { name: 'powershell.exe' }); // sample-load.ps1's stand-in: it ends at once
   const installed = join(root, 'agent');
   mkdirSync(installed);
   copyFileSync(join(repo, 'public', 'runner-agent.mjs'), join(installed, 'runner-agent.mjs'));
-  writeFileSync(join(installed, 'keep-runners.ps1'), '');
+  writeFileSync(join(installed, 'list-runners.ps1'), '');
   writeFileSync(join(root, 'token'), 'ccm_1_test\n');
   // Citadel's copy is the same agent with one line more.
   const newer = `${readFileSync(join(repo, 'public', 'runner-agent.mjs'), 'utf8')}\n// the newer one\n`;
-  const files = { 'runner-agent.mjs': sha256(newer), 'keep-runners.ps1': sha256('') };
+  const files = { 'runner-agent.mjs': sha256(newer), 'list-runners.ps1': sha256('') };
   const connects: string[] = [];
   const updates: { state: string; version: string }[] = [];
   const server = createServer((req, res) => {

@@ -329,11 +329,6 @@ export interface CiRunner {
   busy: boolean;
   labels: string[];
   job: string | null;
-  offlineSince: number | null;
-  /** Its PC's agent stopped it on Citadel's plan (#2239): asleep, not offline. */
-  asleep?: true;
-  /** Why it sleeps, as a wait (#2340): on purpose, wakes when a job comes. */
-  waitsOn?: WaitsOn;
 }
 
 export interface CiWaitingJob {

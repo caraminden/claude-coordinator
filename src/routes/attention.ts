@@ -27,11 +27,7 @@ async function facts({ app, session }: Pick<Ctx, 'app' | 'session'>, only: numbe
   // Citadel-only (every-scheme §1, CITADEL_TARGET): the server's own Status verdict sits on the scheme that ships it.
   const server = app.releases.view(() => true).find((s) => s.targets.some((tv) => tv.target.id === CITADEL_TARGET))?.projectId ?? null;
 
-  const ci = (app.ciHealth?.snapshot(canSee) ?? []).map((s) => ({
-    scheme: s.id,
-    problems: s.problems,
-    asleep: (s.view.runners ?? []).flatMap((r) => ('asleep' in r && r.asleep ? [{ name: r.name, since: r.waitsOn?.since ?? s.view.at }] : [])),
-  }));
+  const ci = (app.ciHealth?.snapshot(canSee) ?? []).map((s) => ({ scheme: s.id, problems: s.problems }));
 
   let full: Facts['status'] = [];
   try {

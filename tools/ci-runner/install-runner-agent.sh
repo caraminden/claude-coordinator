@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Installs Citadel's CI runner agent on a Linux PC, or in a WSL distro on a Windows one, once (Citadel #510, #1933): it
-# then adds, lists and removes schemes' Linux runners when someone asks `ci_runners` with os linux. The Linux twin of
+# then starts schemes' one-job Linux runners when Citadel's runner pool places a job here. The Linux twin of
 # install-runner-agent.ps1; tools/ci-runner/README.md ("Linux runners on plain Linux", "Linux runners in WSL") says
 # where it fits. On a Linux PC the machine agent's elevate.sh runs it (One kind of machine H2: the one sudo paste the
 # Machines page shows, on Set up for CI runners). Run it as root; once installed, the agent keeps itself and its scripts current (#2310); running this again does it at once.
@@ -14,15 +14,14 @@
 #      and turns systemd-timesyncd off where WSL itself keeps the clock, because two keepers skew it (#542);
 #   2. installs what the agent and the runners need from the distro's archive (Node, git, curl, the runner's libicu);
 #      on a Linux without apt it names what to install and stops;
-#   3. downloads runner-agent.mjs, add-runner.sh, list-runners.sh, remove-runner.sh, runner-slot.sh and launch-slot.sh from Citadel into
+#   3. downloads runner-agent.mjs, list-runners.sh, runner-slot.sh and launch-slot.sh from Citadel into
 #      /opt/citadel-runner-agent, root's alone, and prints their SHA-256 (after a deploy the agent fetches the ones that
 #      changed itself, checks each against the SHA-256 Citadel sends, and swaps them in between jobs: #2310);
 #   4. keeps the machine token in a file there;
 #   5. installs the systemd service citadel-runner-agent (restarted if it ever stops; --supervise starts the agent again
 #      on its new files after an update, and back on the old ones if they don't connect) and waits until it connects.
-# On plain Linux all runners share citadel-runners.slice, held to 75% of the PC, or the owner's own number in caps.json.
-# Each scheme's runners get a user of their own (no sudo) when add-runner.sh adds them. It touches no runner and
-# nothing on Windows.
+# Each one-job runner runs in citadel-runners.slice, uncapped (the owner's limit on the Machines page decides starts), as
+# its scheme's own user (no sudo), which runner-slot.sh makes. It touches no runner and nothing on Windows.
 set -euo pipefail
 
 url=${1:-}
@@ -95,29 +94,16 @@ if ! command -v node >/dev/null || ! command -v git >/dev/null || ! command -v c
 fi
 node -e 'process.exit(Number(process.versions.node.split(".")[0]) >= 18 ? 0 : 1)' || die "Node $(node -v) is too old: the agent needs 18 or newer."
 
-# Yield (#552; Josh, 2026-11-11: "ok, CI is using my whole desktop, can we limit it a bit?"): every runner service
-# (citadel-runner-*.service, through systemd's prefix drop-in, so runners added later too; the agent matches it as
-# well, harmlessly) runs niced and lightly weighted, so the Android emulator sharing this VM (#533) gets its cores
-# first. What keeps the VM off the rest of the PC is .wslconfig's processors= on Windows (README, "Cap and yield").
-# Runners take it at their next start.
-mkdir -p "$units/citadel-runner-.service.d"
-printf '%s\n' '# Citadel #552: CI yields to the emulator and anything else in this VM.' '[Service]' 'Nice=10' 'CPUWeight=20' > "$units/citadel-runner-.service.d/yield.conf"
-if ! $wsl; then
-  # Plain Linux (#1933): all CI in one slice, held to 75% of the PC's cores, or what caps.json says (the agent sets it).
-  # In WSL, .wslconfig's processors= caps the VM. The agent's own unit matches this prefix too, so its more specific
-  # yield.conf replaces that one: in the capped slice, busy CI would starve the agent that sets the cap.
-  mkdir -p "$units/citadel-runner-agent.service.d"
-  printf '[Service]\nSlice=system.slice\n' > "$units/citadel-runner-agent.service.d/yield.conf"
-  printf 'Slice=citadel-runners.slice\n' >> "$units/citadel-runner-.service.d/yield.conf"
-  printf '%s\n' '[Unit]' 'Description=Citadel CI runners, capped together' '[Slice]' 'CPUAccounting=yes' "CPUQuota=$(( $(nproc) * 75 ))%" > "$units/citadel-runners.slice"
-fi
+# The standing runners' yield drop-ins (#552, #1933) are retired with them (runner pool P7, #2426): an install from before
+# loses them here. The slice's old CPU quota is the agent's to lift (clearSliceQuota), at its first connect.
+rm -rf "$units/citadel-runner-.service.d" "$units/citadel-runner-agent.service.d"
 
 # 3. The agent and its scripts, as Citadel serves them now, in a folder only root can read or change.
 systemctl stop citadel-runner-agent 2>/dev/null || true
 install -d -m 700 -o root -g root "$dir"
 # An update the agent had under way, or one it rolled back, ends with this install (#2310).
 rm -f "$dir/update.json" "$dir/update-failed.json" "$dir"/*.old "$dir"/*.new
-for f in runner-agent.mjs ci-runner/add-runner.sh ci-runner/list-runners.sh ci-runner/remove-runner.sh ci-runner/runner-slot.sh ci-runner/launch-slot.sh; do
+for f in runner-agent.mjs ci-runner/list-runners.sh ci-runner/runner-slot.sh ci-runner/launch-slot.sh; do
   to=$dir/${f#ci-runner/}
   curl -fsSL -o "$to" "$url/$f" || die "Couldn't download $url/$f"
   chmod 600 "$to"
@@ -130,7 +116,7 @@ done
 # 5. The service: started now and at every start of the distro, again a minute after it ever stops.
 cat > "$units/citadel-runner-agent.service" <<EOF
 [Unit]
-Description=Citadel CI runner agent (adds, lists and removes schemes' Linux runners when Citadel asks)
+Description=Citadel CI runner agent (starts schemes' one-job Linux runners when Citadel asks)
 After=network-online.target
 Wants=network-online.target
 
@@ -168,5 +154,5 @@ else
 fi
 echo "Its log:   tail -f $log"
 echo 'Stop it:   systemctl disable --now citadel-runner-agent'
-echo "Remove it: systemctl disable --now citadel-runner-agent; rm -rf $dir $units/citadel-runner-agent.service $units/citadel-runner-agent.service.d"
-echo '(Removing the agent leaves every runner it added in place.)'
+echo "Remove it: systemctl disable --now citadel-runner-agent; rm -rf $dir $units/citadel-runner-agent.service"
+echo '(Removing the agent leaves the pool folder /opt/citadel-pool in place.)'

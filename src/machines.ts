@@ -800,8 +800,6 @@ export class MachineRelay {
     const runner: RunnerAgent = { res, host, os, since: Date.now(), selfUpdate };
     this.runnerAgents.set(key, runner);
     this.sendRunnerFiles(runner);
-    const ships = this.shipsFor(host);
-    if (ships.length) res.write(`data: ${JSON.stringify({ ships })}\n\n`);
     res.write(`data: ${JSON.stringify({ pool: this.poolFor(machine.id) })}\n\n`);
     this.store.updateMachine(machine.id, { last_seen_at: runner.since });
     // Its CI role goes on the first time a runner agent connects, lent where the machine is; switched off after that, it stays off
@@ -1066,11 +1064,13 @@ export class MachineRelay {
     return [...this.runnerAgents.values()].map((r) => r.host);
   }
 
-  /** The runners on a ship run's job now (#1268) on one PC (by hostname, #1934), sent to each runner agent at each look and as it connects. */
+  /**
+   * The runners on a ship run's job now (#1268) on one PC (by hostname, #1934), for shipsThere: the balancer's minion workers
+   * make room for a ship's tests. No longer sent to the runner agents: the ship squeeze retired with the runner pool (#2426).
+   */
   private shipsFor: (host: string) => Ship[] = () => [];
-  sendShips(shipsFor: (host: string) => Ship[]) {
+  setShips(shipsFor: (host: string) => Ship[]) {
     this.shipsFor = shipsFor;
-    for (const r of this.runnerAgents.values()) r.res.write(`data: ${JSON.stringify({ ships: shipsFor(r.host) })}\n\n`);
   }
 
   /**

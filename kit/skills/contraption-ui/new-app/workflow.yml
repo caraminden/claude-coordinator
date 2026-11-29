@@ -7,13 +7,18 @@ on:
   pull_request:
     paths: ['apps/{{name}}/**', '.github/workflows/app-{{name}}.yml']
   workflow_dispatch:
+    inputs:
+      route:
+        description: "github: run on GitHub's runners (Citadel's runner pool sets it when no machine can take the job)"
+        required: false
+        default: ''
 
 permissions:
   contents: read
 
 jobs:
   test:
-    runs-on: ${{ vars.CI_RUNNER == 'github' && 'ubuntu-latest' || fromJSON('["self-hosted", "{{runner}}"]') }}
+    runs-on: ${{ inputs.route == 'github' && 'ubuntu-latest' || fromJSON('["self-hosted", "{{runner}}"]') }}
     timeout-minutes: 10
     defaults:
       run:

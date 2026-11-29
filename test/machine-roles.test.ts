@@ -243,14 +243,14 @@ test('PATCH roles: owner and admins only; on with no list is every scheme its ow
   assert.deepEqual(on.roles.find((r) => r.role === 'turns')?.projects, [mine.id, shared.id], "every scheme he's in, not one he isn't");
   assert.deepEqual(calls, ['told', 'pump']);
   await assert.rejects(patchRoles(app, as(josh), m, { role: 'ci', on: true, projects: [other.id] }), /projects must be a list/);
-  await assert.rejects(patchRoles(app, as(josh), m, { role: 'ci', caps: { runners: -1 } }), /whole number/);
+  await assert.rejects(patchRoles(app, as(josh), m, { role: 'ci', caps: { threads: -1 } }), /whole number/);
   await assert.rejects(patchRoles(app, as(josh), m, { role: 'tools', caps: { ticks: null } }), /caps can only set/);
-  const ci = await patchRoles(app, as(josh), m, { role: 'ci', on: true, projects: [shared.id], caps: { runners: 2 } });
+  const ci = await patchRoles(app, as(josh), m, { role: 'ci', on: true, projects: [shared.id], caps: { threads: 2 } });
   assert.deepEqual(
     ci.roles.find((r) => r.role === 'ci'),
-    { role: 'ci', on: true, caps: { runners: 2 }, setup: null, projects: [shared.id], name: 'CI runners' },
+    { role: 'ci', on: true, caps: { threads: 2 }, setup: null, projects: [shared.id], name: 'CI runners' },
   );
-  await assert.rejects(patchRoles(app, as(cara), m, { role: 'ci', caps: { runners: 4 } }), /Only its owner can set its caps/);
+  await assert.rejects(patchRoles(app, as(cara), m, { role: 'ci', caps: { threads: 4 } }), /Only its owner can set its caps/);
   // For my schemes (Build 10 H1): only its owner lends a role to every turn there, never Minion turns, and takes it back.
   await assert.rejects(patchRoles(app, as(josh), m, { role: 'tools', everyone: 'yes' }), /everyone must be true or false/);
   await assert.rejects(patchRoles(app, as(josh), m, { role: 'turns', everyone: true }), /can't be lent to everyone/);

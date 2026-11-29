@@ -278,18 +278,12 @@ let STATICS: Statics | null = null;
 // read from tools/ci-runner/ with the front end (loadAssets), so they are the live commit's. Nothing in them is secret.
 const RUNNER_FILES = new Set([
   'install-runner-agent.ps1',
-  'add-runner.ps1',
   'list-runners.ps1',
-  'remove-runner.ps1',
-  'start-runner.ps1',
   'sample-load.ps1',
   // The Linux agent in WSL (#510).
   'install-runner-agent.sh',
-  'add-runner.sh',
   'list-runners.sh',
-  'remove-runner.sh',
   'keep-wsl-up.ps1',
-  'keep-runners.ps1',
   // One-job runners in slot folders (runner pool P2, #2269).
   'runner-slot.ps1',
   'launch-slot.ps1',
@@ -797,7 +791,7 @@ const balancer = new MachineBalancer({
     const [turns, ci] = [caps('turns'), caps('ci')];
     return {
       threads,
-      caps: { workers: turns.workers ?? null, runners: ci.runners ?? null, turnThreads: turns.threads ?? null, ciThreads: ci.threads ?? null },
+      caps: { workers: turns.workers ?? null, turnThreads: turns.threads ?? null, ciThreads: ci.threads ?? null },
       ship: machines.shipsAtWorker(id),
       ciWaiting: ciWaitingAt(id),
       running: runner.turnLine.used(id),
@@ -1974,8 +1968,6 @@ const ciHealth = new CiHealth(store, {
   longs: () => longJobs.list(),
   retro: (p, since, now) => readRetro(projectSharedDir(DATA_DIR, p.id), since, now),
   shipTimes: (p, times) => ciNumbers.own(p, times),
-  // Read only once requests come in, after ciLoad is set up below.
-  asleep: () => ciLoad.asleep(),
   // A scheme is fine while a machine can take its jobs (Build 11, the runner pool); read once requests come in, after runnerPool is set up below.
   pool: (p) => runnerPool.able(p.id),
   poolRefusals: (p) => runnerPool.refusals(p.id),
@@ -2298,8 +2290,8 @@ const ciLoad = new CiLoad(store, {
   mandate: (project, person, key, title) => mandateAlert('CI load', project, person, key, title, undefined, true),
 });
 if (!BOOT_CHECK) ciLoad.start();
-// Ships go first on the CI desktop (#1268): every 15 s, the runners on a ship run's job in any repo with runners on an
-// agent's PC go to that PC's runner agents, which squeeze every other runner there while one runs (src/ci-ships.ts).
+// Every 15 s, ShipWatch reads every repo's CI jobs for the runner pool, and the runners on a ship run's job, so a PC
+// running one makes room for it in its minion workers (src/ci-ships.ts, machines.shipsThere).
 // The agents' samples name their runners' repos; a scheme whose self-hosted jobs ran today counts too, for an agent that sends none.
 const runnerRepos = () =>
   [
@@ -2581,7 +2573,7 @@ runnerSlots.onReport = (r) => runnerPool.onSlot(r);
 const shipWatch = new ShipWatch({
   repos: runnerRepos,
   as: asScheme,
-  send: (ships) => machines.sendShips((host) => shipsOn(host, ships, ciLoad.runnersByPc())),
+  onShips: (ships) => machines.setShips((host) => shipsOn(host, ships, ciLoad.runnersByPc())),
   first: () => liveSlug,
   openRuns: (repo) => runnerPool.openRuns(repo),
   pool: (sight) => {
@@ -3362,7 +3354,6 @@ if (config.front) {
       storms: () => memoryStorms.current(),
       easing: () => memoryEase.current(),
       desktops: () => ciLoad.views(),
-      asleep: () => ciLoad.asleep(),
       diskUse: (row) => services.diskUse(row),
     },
     ...(SETTLED_ROUTE && config.readerSweepMs ? { sweepMs: config.readerSweepMs } : {}),

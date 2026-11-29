@@ -275,17 +275,17 @@ test('light check: no verdict joins the line; with no side runner registered, or
   }
 });
 
-// #2242: a busy or asleep side runner is waited for, not skipped (the fake heavy-ci's FAKE_QUEUED: its CI queue wait),
+// #2242: a busy or offline side runner is waited for, not skipped (the fake heavy-ci's FAKE_QUEUED: its CI queue wait),
 // with the wait in the retro line; nothing taking it in the queue limit, or another ship's light check holding the side
 // runner past LAND_LIGHT_CHECK_LOCK_WAIT, joins the line unchecked, saying so.
 test("light check: a busy side runner or another ship's light check is waited for, the wait in its retro line; nothing taking it joins the line unchecked (#2242)", async () => {
   for (const [extra, hold, said, logged] of [
     [{ FAKE_QUEUED: '14' }, false, /land: light check: green in \d+ s, so it joins the line/, [/^light check · ticket\/2-x · green · \d+s · runner after (1[4-9]|[2-9]\d|\d{3})s$/]],
     [
-      { FAKE_NO_RUNNER: 'no runner took it within 360 s (busy with a longer job, or asleep or off), so the CI run is cancelled', LAND_LIGHT_CHECK_LIMIT: '400' },
+      { FAKE_NO_RUNNER: 'no runner took it within 360 s (busy with a longer job, or off), so the CI run is cancelled', LAND_LIGHT_CHECK_LIMIT: '400' },
       false,
-      /land: light check: nothing ran on CI \(no runner took it within 360 s \(busy with a longer job, or asleep or off\), so the CI run is cancelled\), so this joins the line unchecked/,
-      [/^light check · ticket\/2-x · skipped: nothing ran on CI \(no runner took it within 360 s \(busy with a longer job, or asleep or off\), so the CI run is cancelled\) · \d+s$/],
+      /land: light check: nothing ran on CI \(no runner took it within 360 s \(busy with a longer job, or off\), so the CI run is cancelled\), so this joins the line unchecked/,
+      [/^light check · ticket\/2-x · skipped: nothing ran on CI \(no runner took it within 360 s \(busy with a longer job, or off\), so the CI run is cancelled\) · \d+s$/],
     ],
     [{ LAND_LIGHT_CHECK_LOCK_WAIT: '1' }, true, /land: light check: another ship's light check held the side runner for [1-9]\d* s, so this joins the line unchecked/, [/^light check · ticket\/2-x · skipped: another ship's light check held the side runner · \d+s$/]],
   ] as [Record<string, string>, boolean, RegExp, RegExp[]][]) {

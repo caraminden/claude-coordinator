@@ -10,7 +10,7 @@
 #   runner-slot.sh logs [<repo name> <slot>]              read-only (#2443): the agent's log's last 100 lines and, for a slot,
 #                                                        its slot.log, slot.prev.log and runner-console.log, read as its user
 #
-# A slot is /opt/citadel-pool/<repo>/slot-<n>, owned by the scheme's user (add-runner.sh's ci-<repo>-<hash>, so one scheme's
+# A slot is /opt/citadel-pool/<repo>/slot-<n>, owned by the scheme's user (ci-<repo>-<hash>, made here, so one scheme's
 # jobs can't touch another's). Its bin, externals and root files are hard links into the one copy of the runner program
 # (cp -al: no extra space, and read-only to that user), never the copy's own folder: two runners in one folder clash
 # (P0, #2266). Start runs launch-slot.sh as that user in a transient unit, citadel-slot-<repo>-<n>.service, whose
@@ -20,7 +20,7 @@
 set -euo pipefail
 
 pool=${CITADEL_POOL:-/opt/citadel-pool}
-# Where add-runner.sh put the standing runners (its CITADEL_RUNNER_ROOT).
+# Where the retired add-runner.sh put the standing runners (its CITADEL_RUNNER_ROOT), seeded from once below.
 standing_root=${CITADEL_RUNNER_ROOT:-/opt}
 copies=$pool/runner
 here=$(dirname "$(readlink -f "$0")")
@@ -191,7 +191,7 @@ fi
 install -m 0755 -o root -g root "$here/launch-slot.sh" "$pool/launch-slot.sh"
 
 # The scheme's own .env lines for its one-job runners (#2360), $pool/<repo>.env, which launch-slot.sh adds to each slot's:
-# made once, when it has none, from its standing runners' .env (the folders $user owns: add-runner.sh's, for this repo),
+# made once, when it has none, from its standing runners' .env (the folders $user owns: the retired add-runner.sh's, for this repo),
 # less the lines every runner's .env has. What is left was put there by hand: an engine's or an SDK's path. Read as $user,
 # never as root (a job can write there); kept root's, so a job can't change it. The first folder by name wins a key.
 scheme_env=$pool/$repo_name.env
@@ -221,7 +221,7 @@ fi
 
 systemctl reset-failed "$unit" 2>/dev/null || true
 systemd-run --quiet --collect --unit "$unit" --uid "$user" --gid "$user" --working-directory "$dir" \
-  --property Slice=citadel-runners.slice --property Nice=10 --property KillMode=mixed \
+  --property Slice=citadel-runners.slice --property KillMode=mixed \
   --setenv HOME="$dir/home" /bin/bash "$pool/launch-slot.sh" "$dir" "$once" "$url"
 
 # The launcher's first lines say whether the scheme's user got its config: read as that user, never as root.

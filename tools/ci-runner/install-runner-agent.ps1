@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Installs Citadel's CI runner agent on this PC, once: it then adds, lists and removes schemes' runners when Citadel asks.
+  Installs Citadel's CI runner agent on this PC, once: it then starts schemes' one-job runners when Citadel asks.
 
 .DESCRIPTION
   Citadel #328 (Josh, 2026-11-05: "Citadel installs it itself"). Nobody runs it by hand any more (One kind of machine H2,
@@ -11,21 +11,17 @@
     1. checks it's elevated and that Node 18+ and Git for Windows are here;
     2. makes C:\ProgramData\citadel-runner-agent, readable and writable only by Administrators and SYSTEM, so no
        unelevated program can change what the agent runs;
-    3. downloads runner-agent.mjs, add-runner.ps1, list-runners.ps1, remove-runner.ps1, sample-load.ps1,
-       keep-runners.ps1 and start-runner.ps1 (the
-       session runner's launcher, for add-runner.ps1 -Session by hand) from Citadel into it, and prints their
-       SHA-256. After a deploy the agent fetches the ones that changed itself, from the same address, checks each
+    3. downloads runner-agent.mjs, list-runners.ps1, sample-load.ps1, runner-slot.ps1 and launch-slot.ps1 from
+       Citadel into it, and prints their SHA-256. After a deploy the agent fetches the ones that changed itself, from the same address, checks each
        against the SHA-256 Citadel sends, and swaps them in between jobs (#2310, tools/ci-runner/README.md);
     4. keeps the machine token in a file there;
     5. registers the scheduled task "Citadel runner agent", run as SYSTEM with highest privileges, at startup and
        retried every 5 minutes, and starts it now: no reboot, no logon needed. It runs the agent with --supervise,
        which starts it again on its new files after an update, and back on the old ones if they don't connect;
-    6. waits until its log says it connected;
-    7. proves the CPU cap on this PC with keep-runners.ps1 -Prove (#552): a throwaway job of CPU-burning processes,
-       about 20 seconds, touching no runner.
-  It registers, removes and restarts no runner; once it runs, the agent keeps every runner at below-normal priority
-  (keep-runners.ps1; no CPU cap since #2262), and starts runner services that should be running. It never
-  restarts or reboots the PC.
+    6. waits until its log says it connected.
+  It registers no runner: once it runs, the agent starts a one-job runner in a slot folder for each job Citadel's
+  pool places here (runner-slot.ps1), and on its first connect deletes the files of the retired standing runners
+  (runner pool P7, #2426). It never restarts or reboots the PC.
 
 .PARAMETER CitadelUrl
   The machines address: what the Machines page shows in a machine's setup lines.
@@ -86,19 +82,13 @@ if ($LASTEXITCODE -ne 0) { Stop-With "icacls couldn't lock $dir to Administrator
 # 3. The agent and its scripts, as Citadel serves them now.
 $files = [ordered]@{
   'runner-agent.mjs'  = "$url/runner-agent.mjs"
-  'add-runner.ps1'    = "$url/ci-runner/add-runner.ps1"
   'list-runners.ps1'  = "$url/ci-runner/list-runners.ps1"
-  'remove-runner.ps1' = "$url/ci-runner/remove-runner.ps1"
   # The agent's load samples (#534): read-only.
   'sample-load.ps1'   = "$url/ci-runner/sample-load.ps1"
-  # Cap and yield (#552): the agent keeps it running, holding every runner at below-normal priority (no CPU cap since #2262).
-  'keep-runners.ps1'  = "$url/ci-runner/keep-runners.ps1"
   # One-job runners (runner pool P2, #2269): the agent's start op runs runner-slot.ps1, which copies launch-slot.ps1
   # into the pool for the slot's NETWORK SERVICE task.
   'runner-slot.ps1'   = "$url/ci-runner/runner-slot.ps1"
   'launch-slot.ps1'   = "$url/ci-runner/launch-slot.ps1"
-  # Not the agent's: add-runner.ps1 -Session, run by hand from this folder, copies it into a session runner (#370).
-  'start-runner.ps1'  = "$url/ci-runner/start-runner.ps1"
 }
 foreach ($name in $files.Keys) {
   $to = Join-Path $dir $name
@@ -136,17 +126,12 @@ foreach ($i in 1..40) {
 $said | ForEach-Object { Write-Host $_ }
 Write-Host ''
 if ($said -match 'Connected to ') {
-  Write-Host 'The runner agent is running as SYSTEM and starts again at every boot. Citadel can add schemes'' runners now.' -ForegroundColor Green
+  Write-Host 'The runner agent is running as SYSTEM and starts again at every boot. Citadel can start schemes'' runners here now.' -ForegroundColor Green
 } else {
   Write-Host 'It has not connected yet: the lines above say why (nothing above means it did not start).' -ForegroundColor Yellow
 }
-# 7. The cap and yield (#552), proved on this PC: the agent's own copy is already holding the runners.
-Write-Host ''
-Write-Host 'Proving the CI cap on this PC (about 20 seconds, no runner touched)...'
-& "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File (Join-Path $dir 'keep-runners.ps1') -Prove -GitBin $GitBin
-if ($LASTEXITCODE -ne 0) { Write-Host 'The CI cap did not hold here: paste the lines above to the minion.' -ForegroundColor Yellow }
 Write-Host ''
 Write-Host "Its log:   Get-Content -Wait `"$log`""
 Write-Host "Stop it:   Disable-ScheduledTask -TaskName '$task'; Stop-ScheduledTask -TaskName '$task'"
 Write-Host "Remove it: Unregister-ScheduledTask -TaskName '$task' -Confirm:`$false; Remove-Item -Recurse -Force `"$dir`""
-Write-Host '(Removing the agent leaves every runner it added in place.)'
+Write-Host '(Removing the agent leaves the pool folder C:\citadel-pool in place.)'

@@ -335,6 +335,30 @@ export const machineQueries = {
     }
   },
 
+  /**
+   * Every boot (Build 11 P7, #2426): the old runner rules' saved rows go (the brief: "settings rows for deleted keys are
+   * deleted; `machine_roles` caps keep only the owner's limit"). The runner cap's `runner-cap` and `runner-cap-main`, each
+   * scheme's pool switch (`ci_pool:`), parked runners (`ci_park:`) and no-machine card time (`ci_auto_card:`), and a CI
+   * role's `runners` cap. Every boot, not once: a rollback writes them again. Says what it dropped, for the deploy's notes.
+   */
+  retiredRunnerRows(this: Store) {
+    const rows = this.db.prepare("DELETE FROM settings WHERE key IN ('runner-cap', 'runner-cap-main') OR key LIKE 'ci\\_pool:%' ESCAPE '\\' OR key LIKE 'ci\\_park:%' ESCAPE '\\' OR key LIKE 'ci\\_auto\\_card:%' ESCAPE '\\'").run().changes;
+    if (rows) console.log(`Runner pool (#2426): dropped ${rows} saved row(s) of the retired runner rules (runner cap, pool switch, parked runners, no-machine card).`);
+    // Saved before CAP_KEYS lost it, so Caps no longer names it.
+    const old = (caps: Caps): caps is Caps & { runners: unknown } => 'runners' in caps;
+    for (const m of this.listMachines()) {
+      if (!this.machineRoles(m.id).some((r) => old(r.caps))) continue;
+      this.writeMachineRoles(m.id, (rs) =>
+        rs.map((r) => {
+          if (!old(r.caps)) return r;
+          const { runners: _, ...caps } = r.caps;
+          return { ...r, caps };
+        }),
+      );
+      console.log(`Runner pool (#2426): ${m.name}'s CI runners cap is gone; its CI threads are its one limit.`);
+    }
+  },
+
   /** Whether this role of the machine is switched on, lent to the scheme and not failed its Set up there: new work goes to it (access.ts lendsRole adds who asked). */
   roleGrants(this: Store, machineId: number, role: Role, projectId: number): boolean {
     const r = this.machineRoles(machineId).find((x) => x.role === role)!;

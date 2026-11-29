@@ -142,7 +142,7 @@ test('a volume folder the agent cannot read from outside still shows its sign-in
     run: async (_c: string, args: string[]) => {
       calls.push(args);
       if (args[0] === 'volume') return { code: 0, out: `${gone}\n`, err: '' };
-      if (args[0] === 'unshare') return { code: 0, out: 'ok\ngh\ncred 2\norg 2 org-abc\n', err: '' };
+      if (args[0] === 'unshare') return { code: 0, out: 'ok\ngh\ncred 2\norg 2 org-abc\ndone\n', err: '' };
       return { code: 1, out: '', err: '' };
     },
   });
@@ -174,8 +174,9 @@ test('a folder neither the agent nor podman can read says why, and a failed unsh
 
 test('what the in-namespace read prints is parsed to slots, and a folder it could not enter to null', () => {
   assert.equal(parseSignIns(''), null);
-  assert.deepEqual(parseSignIns('ok\n'), { slots: [], github: false });
-  assert.deepEqual(parseSignIns('ok\ncred 1\ncred 3\norg 3 x_y-1\n'), {
+  assert.equal(parseSignIns('ok\ncred 1\n'), null, 'a read cut short says nothing');
+  assert.deepEqual(parseSignIns('ok\ndone\n'), { slots: [], github: false });
+  assert.deepEqual(parseSignIns('ok\ncred 1\ncred 3\norg 3 x_y-1\ndone\n'), {
     slots: [
       { n: 1, org: null },
       { n: 3, org: 'x_y-1' },

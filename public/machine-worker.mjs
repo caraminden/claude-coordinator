@@ -103,7 +103,7 @@ export function signedSlots(home) {
   return slots;
 }
 
-/** Run by `podman unshare sh -c … sh <volume folder>`: prints `ok` once the folder is readable, `gh` for a GitHub sign-in, `cred N` per signed-in account and `org N <id>`. Never a token. */
+/** Run by `podman unshare sh -c … sh <volume folder>`: prints `ok` once the folder is readable, `gh` for a GitHub sign-in, `cred N` per signed-in account and `org N <id>`, then `done`. Never a token. */
 export const SIGNIN_SH = `[ -d "$1" ] && [ -r "$1" ] || exit 0
 echo ok
 [ -s "$1/.config/gh/hosts.yml" ] && echo gh
@@ -116,12 +116,14 @@ for d in ${Array.from({ length: ACCOUNTS }, (_, i) => accountDir(i + 1)).join(' 
   [ -r "$f" ] || { [ $n = 1 ] && f="$1/.claude.json"; }
   [ -r "$f" ] && grep -o '"organizationUuid"[[:space:]]*:[[:space:]]*"[A-Za-z0-9_-]*"' "$f" 2>/dev/null | head -1 | sed -e 's/.*:[[:space:]]*"//' -e 's/"$//' -e "s/^/org $n /"
 done
+echo done
 exit 0`;
 
 /** SIGNIN_SH's output as the worker's facts; null when the folder wasn't readable there. @param {string} out @returns {{ slots: { n: number, org: string | null }[], github: boolean } | null} */
 export function parseSignIns(out) {
   const lines = out.split('\n').map((l) => l.trim());
-  if (!lines.includes('ok')) return null;
+  // A read cut short (killed, timed out) has no `done`: it says nothing rather than "signed out".
+  if (!lines.includes('ok') || !lines.includes('done')) return null;
   const slots = [];
   for (const l of lines) {
     const n = Number(l.match(/^cred (\d+)$/)?.[1]);

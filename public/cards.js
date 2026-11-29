@@ -721,6 +721,8 @@ export function questionCard(ticketId, card, opts = {}) {
   // data-single: one pick-one question with no pictures, which the right-click menu can answer (#1663).
   const el = h('div', { class: 'qcard', ...(card.job ? { 'data-go-job': card.job } : {}), ...(single && !pictures ? { 'data-single': '' } : {}) });
   let answered = false;
+  // Shown after words sent with no pick on a card the server acts on: they went as a message and the card is still open.
+  const sentNote = h('div', { class: 'cui-notice', 'data-tone': 'info', role: 'status', hidden: true }, 'Sent as a message. This card is still open: pick an option to answer it.');
 
   // A picture attached counts as the answer for any question left blank (Cara, 2026-11-18).
   const ready = () => atts.items.some((i) => i.data || i.upload?.name) || picks.every((p) => p.selected.size || p.other.trim());
@@ -792,7 +794,8 @@ export function questionCard(ticketId, card, opts = {}) {
           for (const input of /** @type {NodeListOf<HTMLInputElement>} */ (el.querySelectorAll(`[data-q="${i}"] .other`))) input.value = '';
         }
         atts.items.length = 0;
-        status.textContent = 'Sent as a message. This card is still open: pick an option to answer it.';
+        status.textContent = '';
+        sentNote.hidden = false;
         refresh();
       },
       () => {},
@@ -951,7 +954,7 @@ export function questionCard(ticketId, card, opts = {}) {
     e.preventDefault();
     atts.add(dropped);
   });
-  el.append(head.el, ...card.questions.map(drawQ), atts.el, picker, row);
+  el.append(head.el, sentNote, ...card.questions.map(drawQ), atts.el, picker, row);
   refresh();
 
   const handle = {

@@ -135,7 +135,7 @@ export function roleNote(m, r) {
   const n = r.projects.length;
   if (run?.done && !run.ok && !blocking(m, r)) return r.role === 'gpu' ? 'Setup failed; nothing is waiting for it. Fix: run the Linux connect command in WSL.' : 'Setup failed; nothing is waiting for it. Fix: press Set up again.';
   if (r.role === 'tools' && !blocking(m, r) && !(m.lend?.server || m.lend?.workspaces?.length)) return 'Tick a server or folder to lend.';
-  if (!run?.done && !blocking(m, r) && r.role !== 'tools') return `On for ${n} scheme${n === 1 ? '' : 's'}. Nothing has asked yet; Set up when you want it.`;
+  if (!run?.done && !blocking(m, r) && r.role !== 'tools') return `On for ${n} scheme${n === 1 ? '' : 's'}. Nothing has asked yet; set it up when you want it.`;
   return null;
 }
 

@@ -4,7 +4,7 @@
 // functions in pwsh (the rest of them needs Windows). runner-slot.sh's seed needs root (runuser, a scheme's user): not run.
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -42,7 +42,7 @@ async function launchSh(schemeEnv: string | null) {
   try {
     const slot = join(dir, 'pool', 'gamedevtest', 'slot-1');
     mkdirSync(slot, { recursive: true });
-    writeFileSync(join(slot, 'run.sh'), '#!/bin/bash\necho "config ${#ACTIONS_RUNNER_INPUT_JITCONFIG}"\n');
+    copyFileSync(join(import.meta.dirname, 'fixtures', 'slot-runner', 'run.sh'), join(slot, 'run.sh'));
     chmodSync(join(slot, 'run.sh'), 0o755);
     if (schemeEnv !== null) writeFileSync(join(dir, 'pool', 'gamedevtest.env'), schemeEnv);
     await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));

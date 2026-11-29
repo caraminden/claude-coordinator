@@ -604,7 +604,7 @@ export class RunnerPool {
   }
 
   /**
-   * For the ship scripts, which count a label's runners on GitHub (tools/land/pool-room.sh, through /api/ci/pool/room): null
+   * For the ship scripts, which count a label's runners on GitHub (tools/land/common.sh pool_room, through /api/ci/pool/room): null
    * when the repo's jobs aren't the pool's (no scheme, its switch off, or standing runners still there), so GitHub's count
    * stands; else how many machines could take a job with that label now (lending CI, its OS and signed-in session) and
    * how many of them run no pool job.

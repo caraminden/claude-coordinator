@@ -64,7 +64,7 @@ export function routeOf(n: Needs, pub: boolean | null, minutes: Minutes | null):
 export const links = (m: Pick<PoolMachine, 'msvc' | 'session' | 'vm'>, n: Pick<Needs, 'msvc'>) => !n.msvc || ((m.vm ?? m.session) ? m.msvc === true : m.msvc !== false);
 
 /** Why each machine couldn't take the job, one line each ("cara-desktop is offline"). */
-type Lender = Pick<PoolMachine, 'name' | 'os' | 'session' | 'schemes' | 'limit' | 'cap' | 'off' | 'msvc'>;
+type Lender = Pick<PoolMachine, 'name' | 'os' | 'session' | 'vm' | 'schemes' | 'limit' | 'cap' | 'off' | 'msvc'>;
 
 /**
  * No machine could take the job at all, as against waiting for room on one that could (Cara: "if a machine doesnt have

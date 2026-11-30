@@ -434,7 +434,7 @@ export class TurnLine {
       return block && `it runs only on ${name}: ${block.why}`;
     }
     const home = this.homeLacks(entry.ticket, entry.via);
-    if (home && !this.hasMachine(entry)) return `${home.why}; it waits for a machine that has it`;
+    if (home && !this.hasMachine(entry)) return `${home.why}; ${this.host.pools?.waitsFor?.(entry.ticket) ?? 'it waits for a machine that has it'}`;
     if (this.stalled.size && this.full(this.host.asks(entry.ticket, entry.via).person)) return 'the container it runs in is at its memory limit';
     const hold = this.host.forced(entry.ticket);
     return hold && this.forcedFor(entry.ticket) === null ? `${HOLD.each} turns ${hold.by} started now are still running` : null;
@@ -690,6 +690,7 @@ export class TurnLine {
       return need ? [{ e, ...this.held(need, e) }] : [];
     });
     for (const { e, block } of held) if (block) pools.stuck(e.ticket, e.since, block);
+    pools.unmet?.(this.entries.filter((e) => !this.need(e.ticket) && !this.bound(e.ticket, e.via) && this.homeLacks(e.ticket, e.via)).map((e) => e.ticket));
     const said = held.map(({ e, block }) => `${e.ticket} ${block?.why}`).join('\n');
     if (said === this.heldThere) return;
     this.heldThere = said;

@@ -1233,8 +1233,10 @@ export const ticketRoutes: Route[] = [
       }
       // A pick on the card of a turn that waits for its computer (Build 7 T4): recorded, as the turn it is about is the one that waits. Words or files added to it go in as a message too.
       const added = !!answers[0]?.other || (Array.isArray(body.images) && body.images.length > 0) || (Array.isArray(body.files) && body.files.length > 0);
-      if (data.runsOn && runner.runsOn.answer(id, answers[0]?.selected[0]) && !added) {
-        runner.recordAnswer(id, session.name, `My answer to your Runs on card: ${answers[0].selected[0]}.`, { answer: { questionId: body.questionId, answers } });
+      // The card of a turn whose needs no place has (machine needs N3) shares Runs on's flag; its own pick is tried first.
+      const needsCard = data.runsOn && !added && runner.needsWait.answer(id, data.id, answers[0]?.selected[0]);
+      if (needsCard || (data.runsOn && runner.runsOn.answer(id, answers[0]?.selected[0]) && !added)) {
+        runner.recordAnswer(id, session.name, `My answer to your ${needsCard ? 'Machine needs' : 'Runs on'} card: ${answers[0].selected[0]}.`, { answer: { questionId: body.questionId, answers } });
         return json(res, 202, ticketView(app, id));
       }
       const text = answerText(questions, answers).concat(data.cabalForm && [FORM_GO, 'Start the cabal'].includes(String(answers[0]?.selected[0])) ? `\n\n${approveRoster(app, data.cabalForm, session)}` : ''); // (the old label too, on cards asked before #2270) a Plot's forming card (#2091): its go approves the rows it showed, and the lead reads which

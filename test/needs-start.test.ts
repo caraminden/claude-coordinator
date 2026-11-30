@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { Store } from '../src/db.ts';
 import type { Has, RunnerNeeds } from '../src/machine-needs.ts';
+import { DROP, KEEP, RUN_ANYWAY, SETTLE_MS } from '../src/needs-wait.ts';
 import { Runner } from '../src/runner.ts';
 import { fakeClaude, stopTurns, testPins } from './helpers.ts';
 import { until } from './wait.ts';
@@ -71,4 +72,56 @@ test('a need missing at turn start: no Claude starts, the place is corrected, an
   runner.turnLine.pump();
   await until('the turn to run once perigee has it', () => existsSync(log));
   await until('the turn to end', () => !runner.isRunning(t.id) && store.getTicket(t.id)!.status !== 'running');
+});
+
+// Machine needs N3: when no place has it, its line shows blocked and its owner is asked; Run this turn at perigee
+// anyway starts that turn there with no start check, and the line clears.
+test('none at all: blocked, a card; Run anyway starts the turn at perigee without the check', async () => {
+  const store = new Store(join(root, 'n3.db'));
+  const project = store.createProject('P', null);
+  const t = store.createTicket({ project_id: project.id, title: 'T', permission_mode: 'default', created_by: 'Cara' });
+  store.setTicketDir(t.id, root, null);
+  const dir = join(root, 'n3');
+  mkdirSync(dir);
+  const ran = join(dir, 'claude.log');
+  const runner = new Runner(
+    store,
+    () => {},
+    () => ({}),
+    fakeClaude(dir, { log: { path: ran } }),
+  );
+  let clock = Date.now();
+  runner.now = () => clock;
+  const need = 'zig-not-on-any-path';
+  const cards: { id: number; labels: string[] }[] = [];
+  const told: string[] = [];
+  runner.onNeedsCard = (id, card) => {
+    cards.push({ id, labels: card.options.map((o) => o.label) });
+    return 'c1';
+  };
+  runner.onNeedsTell = (_id, text) => void told.push(text);
+  runner.needs = {
+    of: () => [need],
+    atPerigee: () => [need],
+    own: () => [need],
+    home: () => ({ box: 'host', has: { [need]: { ok: false, at: clock } } }),
+    has: () => null,
+    windows: () => false,
+    missed: () => {},
+  };
+  runner.send(t.id, 'Cara', 'build it');
+  await until('the turn to wait in line', () => runner.turnLine.has(t.id));
+  const calm = { cpu: 5, mem: 0, io: 0, starved: false, why: '' };
+  runner.turnLine.tick(calm);
+  assert.deepEqual([runner.view(store.getTicket(t.id)!).state, runner.view(store.getTicket(t.id)!).note], ['blocked', `waits: no machine has ${need}`]);
+  assert.equal(runner.turnLine.wait(t.id)?.held, `perigee: it has no ${need}, which this minion needs; no machine has ${need} either, so it waits until one does`);
+  clock += SETTLE_MS;
+  runner.turnLine.tick(calm);
+  runner.turnLine.tick(calm);
+  assert.deepEqual(cards, [{ id: t.id, labels: [RUN_ANYWAY, KEEP, DROP] }]);
+  assert.equal(told.length, 1, 'its Taskmaster, once');
+  assert.equal(runner.needsWait.answer(t.id, 'c1', RUN_ANYWAY), true);
+  await until('the turn to run at perigee', () => existsSync(ran));
+  await until('the turn to end', () => !runner.isRunning(t.id) && store.getTicket(t.id)!.status !== 'running');
+  assert.notEqual(runner.view(store.getTicket(t.id)!).state, 'blocked');
 });

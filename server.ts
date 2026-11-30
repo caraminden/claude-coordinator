@@ -3375,6 +3375,12 @@ runner.onRunsOnCard = (ticketId, question) => {
   const to = owner != null ? store.getUser(owner)?.name : undefined;
   return ticket ? postCard(app, ticket, { questions: [question], runsOn: true, ...(to ? { to } : {}) }).id : null;
 };
+// When no place has what a minion needs (machine needs N3): its owner's card, in Runs on's family, and its Taskmaster woken to decide.
+runner.onNeedsCard = (ticketId, question) => runner.onRunsOnCard(ticketId, question);
+runner.onNeedsTell = (ticketId, text) => {
+  const ticket = store.getTicket(ticketId);
+  if (ticket) tellTaskmaster(app, ticket, text, false, true, 'decision').catch((e) => console.error(`[needs] minion ${ticketId}:`, e));
+};
 const routes = router(apiRoutes);
 
 // The scheme the backup chat at /backup talks to: Citadel's own.

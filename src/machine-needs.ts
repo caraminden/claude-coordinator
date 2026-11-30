@@ -102,7 +102,7 @@ export interface Lack {
   unsaid: string[];
 }
 
-const words = (ns: readonly string[]) => (ns.length < 2 ? (ns[0] ?? '') : `${ns.slice(0, -1).join(', ')} and ${ns.at(-1)}`);
+export const words = (ns: readonly string[]) => (ns.length < 2 ? (ns[0] ?? '') : `${ns.slice(0, -1).join(', ')} and ${ns.at(-1)}`);
 
 /**
  * Why a turn needing `needs` can't run where `has` was said, or null: it may. `needs` null: still being read (a scheme's
@@ -205,7 +205,16 @@ export interface PlaceSaid {
  * Where a minion's needs are met, place by place (section 7), for N2's replies and N3's card. `now`: a place meets them
  * and may take the turn; `later`: one meets them but is off or busy (not now); `none`: no place says yes to them all.
  */
-export function whereMet(needs: readonly string[], places: readonly PlaceSaid[], windows: boolean): { met: 'now' | 'later' | 'none'; text: string } {
+export interface Met {
+  met: 'now' | 'later' | 'none';
+  text: string;
+  /** The needs no place says yes to (N3's "waits: no machine has cargo"); empty when each is met somewhere, just not all in one place. */
+  nobody: string[];
+  /** The first place that meets them all but can't take the turn now, and why. */
+  waits: { name: string; off: string } | null;
+}
+
+export function whereMet(needs: readonly string[], places: readonly PlaceSaid[], windows: boolean): Met {
   const each = places.map((p) => ({ p, lack: lacks(p.needs ?? needs, p.has, { windows, mise: p.mise, unsaidOk: p.unsaidOk }) }));
   const yes = each.filter((e) => !e.lack);
   const met = yes.some((e) => !e.p.off) ? 'now' : yes.length ? 'later' : 'none';
@@ -216,7 +225,14 @@ export function whereMet(needs: readonly string[], places: readonly PlaceSaid[],
     const said = lack ? [lack.missing.length ? `no ${words(lack.missing)}` : '', lack.unsaid.length ? `hasn't said about ${words(lack.unsaid)}` : ''].filter(Boolean).join(', ') : all;
     return p.off ? `${p.name}: ${p.off}, last said ${lack || open.length ? said : 'it has it all'}` : `${p.name}: ${said}`;
   };
-  return { met, text: each.length ? each.map(line).join('; ') : 'no place may run its turns' };
+  const says = (p: PlaceSaid, n: string) => !(p.needs ?? needs).includes(n) || !lacks([n], p.has, { windows, mise: p.mise });
+  const later = yes.find((e) => e.p.off);
+  return {
+    met,
+    text: each.length ? each.map(line).join('; ') : 'no place may run its turns',
+    nobody: needs.filter((n) => !places.some((p) => says(p, n))),
+    waits: met === 'later' && later?.p.off ? { name: later.p.name, off: later.p.off } : null,
+  };
 }
 
 /** What the runner (src/runner.ts) asks of machine needs, set by server.ts. */

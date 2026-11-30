@@ -62,10 +62,11 @@ import { fallbacks } from './fallbacks.ts';
 import { ensureSupervisor, handTurn, supervisorSpec, type SupervisorSpec } from './supervisor-client.ts';
 import { awayLine, awayResume, nextMark } from './machine-away.ts';
 import { type AwayEnd, MachineTurn, placedAt, placeTurn } from './machine-turn.ts';
-import { lackedNote, metWhere, perigeeLack, type RunnerNeeds, type whereMet } from './machine-needs.ts';
+import { lackedNote, type Met, metWhere, perigeeLack, type RunnerNeeds, setOwnNeeds } from './machine-needs.ts';
 import { hostReach, writesLine } from './host-reach.ts';
 import type { Block, MachineHost, MachinePools } from './machine-pools.ts';
 import { RunsOn, type runsOnCard } from './runs-on.ts';
+import { NeedsWait, type needsCard } from './needs-wait.ts';
 import { alive, type EveryScheme, type LaunchPlan, TASKMASTER_SLICE, TURN_BUILD_JOBS, TURN_SLICE, turnEnv, turnPins, turnChoice, turnSettings, USAGE_LIMIT, TURN_NODE, wrapperSpec } from './turn-launch.ts';
 import { hideTokens } from './hide-tokens.ts';
 import { hideSecrets } from './secrets.ts';
@@ -483,6 +484,10 @@ export class Runner {
   /** Where each minion's turns may run, when a person said (Build 7 T4). */
   readonly runsOn: RunsOn;
   onRunsOnCard: (ticketId: number, question: ReturnType<typeof runsOnCard>) => string | null = () => null;
+  /** When no place has what a minion needs (machine needs N3, src/needs-wait.ts): its card, and its Taskmaster's wake. */
+  readonly needsWait: NeedsWait;
+  onNeedsCard: (ticketId: number, question: ReturnType<typeof needsCard>) => string | null = () => null;
+  onNeedsTell: (ticketId: number, text: string) => void = () => {};
   /** Files on disk may have changed. `soon`: a turn ended or a reply linked a file, so look within seconds; false: a tool result, looked at throttled (#1542). */
   onFilesMayChange: (ticketId: number, soon: boolean) => void = () => {};
   /** Where the minion's change is, branch to live (src/branch.ts), for its bar and its row's badge. */
@@ -722,6 +727,24 @@ export class Runner {
       store,
       ask: (id, question) => this.onRunsOnCard(id, question),
       settle: (id, card) => this.settleCard(id, card, APP_NAME),
+      changed: (id) => {
+        this.turnLine.reordered();
+        this.turnLine.pump();
+        this.broadcastTicket(id);
+      },
+      now: () => this.now(),
+    });
+    this.needsWait = new NeedsWait({
+      store,
+      needs: (id) => {
+        const t = store.getTicket(id);
+        return (t && this.needs?.of(t)) ?? [];
+      },
+      own: (id) => this.needs?.own(id) ?? [],
+      ask: (id, question) => this.onNeedsCard(id, question),
+      settle: (id, card) => this.settleCard(id, card, APP_NAME),
+      tell: (id, text) => this.onNeedsTell(id, text),
+      drop: (id, own) => void setOwnNeeds(store, id, own),
       changed: (id) => {
         this.turnLine.reordered();
         this.turnLine.pump();
@@ -1310,6 +1333,8 @@ export class Runner {
       ...(shown.machine_away ? { last_activity: shown.machine_away } : {}),
       // One that waits for the computer it is marked for is stuck outside: blocked, with what it waits for (Build 7 T4).
       ...(away && !shown.turn_live ? { state: 'blocked' as const, note: `Waiting for ${away.name}: ${away.why}` } : {}),
+      // One whose needs no place has (machine needs N3): blocked, "waits: no machine has cargo", until a place says yes.
+      ...(!away && !shown.turn_live && !closed && this.turnLine.has(ticket.id) && this.needsWait.note(ticket.id) ? { state: 'blocked' as const, note: this.needsWait.note(ticket.id) } : {}),
       // Messages the loop guard holds for a person's Continue (#1067), for the row's badge and the chat's held-mail card.
       loop_hold: closed ? null : (once('loop-holds', () => loopHolds(this.store)).get(ticket.id) ?? null),
       held_mail: this.heldMail(ticket),
@@ -2761,12 +2786,15 @@ export class Runner {
     home: (id, via) => {
       const ticket = this.store.getTicket(id);
       const project = ticket && this.store.getProject(ticket.project_id);
-      return ticket && project && this.needs ? perigeeLack(this.needs, ticket, () => this.turnPerson(ticket, project, this.waiting(id), !!via)) : null;
+      if (!ticket || !project || !this.needs || this.needsWait.anyway(id)) return null;
+      return perigeeLack(this.needs, ticket, () => this.turnPerson(ticket, project, this.waiting(id), !!via));
     },
+    unmet: (waiting) => this.needsWait.check(waiting.map((w) => ({ ticket: w, met: this.whereMet(w) }))),
+    waitsFor: (id) => this.needsWait.reason(id),
   };
 
   /** Where a minion's needs are met, place by place (src/machine-needs.ts whereMet), for N2's replies and N3's card. */
-  whereMet(ticketId: number): ReturnType<typeof whereMet> | null {
+  whereMet(ticketId: number): Met | null {
     const ticket = this.store.getTicket(ticketId);
     const project = ticket && this.store.getProject(ticket.project_id);
     if (!ticket || !project || !this.needs) return null;
@@ -3295,7 +3323,7 @@ export class Runner {
     if (cloudJob) await writeFile(join(dir, 'cloud.json'), JSON.stringify(cloudJob));
     const spec = cloudJob ? { ...plan, command: join(dir, 'pin', 'bin', TURN_NODE), args: [join(dir, 'pin', 'cloud-turn.mjs'), join(dir, 'cloud.json')] } : plan;
     // Its needs go with it, for the start check in its box; not a cloud job's: the cloud takes no minion with needs of its own.
-    await writeFile(join(dir, 'spec.json'), JSON.stringify(wrapperSpec(spec, ticket.cwd, cloudJob ? [] : ((at > 0 ? this.needs?.of(ticket) : this.needs?.atPerigee(ticket)) ?? []))), { mode: 0o600 });
+    await writeFile(join(dir, 'spec.json'), JSON.stringify(wrapperSpec(spec, ticket.cwd, cloudJob ? [] : ((at > 0 ? this.needs?.of(ticket) : this.needsWait.take(ticket.id) ? [] : this.needs?.atPerigee(ticket)) ?? []))), { mode: 0o600 });
     if (plan.spawn.how === 'container') await containerFiles(dir, place as Extract<TurnPlace, { host: false }>);
     // Its `machine` file and first beat: the machine's agent fetches the folder and starts it (src/machine-turn.ts), from its account's own folder there (#2061).
     const projects = join(dirname(this.store.path), 'projects');

@@ -47,6 +47,10 @@ export interface MachineHost {
   stuck(ticketId: number, since: number, block: Block): void;
   /** Why perigee can't run this waiting turn for what its minion needs (src/machine-needs.ts), or null: it may. Left out: it may. */
   home?(ticketId: number, via?: RetryKind): Block | null;
+  /** Each machine tick: the waiting turns perigee can't take for their needs, with no machine of their own (src/needs-wait.ts). */
+  unmet?(waiting: number[]): void;
+  /** What one of those waits for, in words, or null. */
+  waitsFor?(ticketId: number): string | null;
 }
 
 /** A link that has been gone for less than this since the agent's last sync, or since this server started, is coming back. */

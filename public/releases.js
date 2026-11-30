@@ -711,17 +711,19 @@ function failureLines(projectId, r) {
   const now =
     nx.kind === 'again'
       ? `tried again at ${pacificClock(nx.at)} and failed again (above)`
-      : nx.kind === 'shipped'
-        ? `shipped since${nx.release ? ` in ${nx.release}` : ''}`
-        : nx.kind === 'line'
-          ? `handed off again: ${nx.holds ? 'shipping now' : nx.place ? `${nx.place} in line` : 'in line'}`
-          : nx.kind === 'closed'
-            ? [who, ' closed without shipping it again']
-            : nx.kind === 'fixing'
-              ? [who, ' is fixing it', nx.note ? `: ${nx.note}` : '']
-              : nx.note
-                ? [who, `: ${nx.note}`]
-                : 'nothing yet';
+      : nx.kind === 'merged'
+        ? `merged into ${nx.into} since`
+        : nx.kind === 'shipped'
+          ? `shipped since${nx.release ? ` in ${nx.release}` : ''}`
+          : nx.kind === 'line'
+            ? `handed off again: ${nx.holds ? 'shipping now' : nx.place ? `${nx.place} in line` : 'in line'}`
+            : nx.kind === 'closed'
+              ? [who, ' closed without shipping it again']
+              : nx.kind === 'fixing'
+                ? [who, ' is fixing it', nx.note ? `: ${nx.note}` : '']
+                : nx.note
+                  ? [who, `: ${nx.note}`]
+                  : 'nothing yet';
   const names = failureNames(f);
   return [names ? h('span', { class: 'rel-prev-why muted' }, names) : '', h('span', { class: 'rel-prev-next' }, h('b', {}, 'Now: '), now)];
 }

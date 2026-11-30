@@ -28,7 +28,7 @@ export interface Release {
     names: string[];
     more: number;
     ci: string | null;
-    next: { kind: 'again'; at: number } | { kind: 'shipped'; release: string | null } | { kind: 'line'; place: string | null; holds: boolean } | { kind: 'closed' } | { kind: 'fixing' | 'idle'; note: string | null };
+    next: { kind: 'again'; at: number } | { kind: 'shipped'; release: string | null } | { kind: 'merged'; into: string } | { kind: 'line'; place: string | null; holds: boolean } | { kind: 'closed' } | { kind: 'fixing' | 'idle'; note: string | null };
   };
 }
 

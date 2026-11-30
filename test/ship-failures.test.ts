@@ -163,3 +163,21 @@ test('old rows keep their order, and on a full history a try older than all of i
   assert.equal(tv2.recent[0].changes[0]?.number, u.number);
   assert.equal(tv2.line[0].lastTry, undefined);
 });
+
+// #2457: a try that failed and then went through is not stuck, though nothing went live (a merge into a Plot's branch never does by itself).
+test('a failed try followed by a merge into a Plot, or a main ship still deploying, says so and is not left idle', () => {
+  const w = world();
+  const merged = w.minion('Merged'),
+    deploying = w.minion('Deploying'),
+    stuck = w.minion('Stuck'),
+    before = w.minion('Shipped before');
+  for (const t of [merged, deploying, stuck, before]) recordFailure(w.store, t.id, TESTS_RED, 1, Date.now() - 60_000);
+  w.store.addEvent(merged.id, 'note', { text: 'Merged into build/12: Opt-in test box. Risk low: x. Merged into Plot 12, not live until the build ships.' });
+  w.store.addEvent(deploying.id, 'note', { text: 'Shipped abc123 "x": y. Risk low: z. Waiting for the restart.' });
+  const tv = w.view();
+  attachFailures([tv], { store: w.store, landing: () => false, running: () => false });
+  const by = (id: number) => tv.recent.find((r) => r.changes[0].ticketId === id)?.failure?.next;
+  assert.deepEqual(by(merged.id), { kind: 'merged', into: 'Plot 12' });
+  assert.deepEqual(by(deploying.id), { kind: 'shipped', release: null });
+  assert.equal(by(stuck.id)?.kind, 'idle', 'no later ship: still stuck');
+});

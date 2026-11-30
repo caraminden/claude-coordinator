@@ -28,7 +28,8 @@ export interface ShipFailure extends FailureDetail {
 /** What happened after a failed try, worked out at each read. */
 export type FailureNext =
   | { kind: 'again'; at: number } // a newer try of the same minion failed too: its own row says why
-  | { kind: 'shipped'; release: string | null }
+  | { kind: 'shipped'; release: string | null } // live in it, or (null) shipped to main and not live yet
+  | { kind: 'merged'; into: string } // a feeder's merge into its Plot's branch went through (#2457): nothing goes live by itself
   | { kind: 'line'; place: string | null; holds: boolean } // handed off again
   | { kind: 'closed' }
   | { kind: 'fixing' | 'idle'; note: string | null }; // its turn is running, or not; note: its latest status line
@@ -138,6 +139,15 @@ export function attachFailures(views: Omit<TargetView, 'testCopies'>[], d: Attac
       const live = shipped.get(f.ticketId);
       if (later !== f) return { kind: 'again', at: later.at };
       if (live && live.at > f.at) return { kind: 'shipped', release: live.release };
+      // The minion's own ship note after the failure (#2457): the try went through, though nothing is live yet.
+      const note = d.store
+        .shipNotes(f.ticketId)
+        .filter((n) => n.at > f.at)
+        .pop();
+      if (note) {
+        const into = /^Merged into build\/(\d+)/.exec(note.text);
+        return into ? { kind: 'merged', into: `Plot ${into[1]}` } : { kind: 'shipped', release: null };
+      }
       if (d.landing(f.ticketId)) {
         const e = places.get(f.ticketId);
         return { kind: 'line', place: e?.holds ? null : (e?.place ?? null), holds: !!e?.holds };

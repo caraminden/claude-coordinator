@@ -125,6 +125,7 @@
     elseif ($distros.Count) {
       $made = @()
       $failed = @()
+      $ErrorActionPreference = 'Continue' # wsl.exe's refusals go to stderr; the exit code below is what counts
       foreach ($p in $distros) {
         $file = if ($p.VhdFileName) { $p.VhdFileName } else { 'ext4.vhdx' }
         $vhd = Join-Path ($p.BasePath -replace '^\\\\\?\\', '') $file
@@ -141,6 +142,7 @@
         if ($LASTEXITCODE) { $failed += $d } else { $made += $d }
         & wsl.exe -d $d --exec /bin/true *> $null
       }
+      $ErrorActionPreference = 'Stop'
       if ($failed.Count) { Write-Step 'sparse' 'warn' "Could not make $($failed -join ', ') sparse: it works the same, its disk just doesn't shrink." }
       elseif ($made.Count) { Write-Step 'sparse' 'ok' "WSL disks made sparse: $($made -join ', ')" }
       else { Write-Step 'sparse' 'ok' 'WSL disks are sparse already' }

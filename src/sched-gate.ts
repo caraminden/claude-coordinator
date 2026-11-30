@@ -213,6 +213,11 @@ export class SchedGate {
     return held;
   }
 
+  /** The jobs holding a fresh booking now, by kind and key (`kind\0key`), for the Workers tile (#2491): a row's booked_at stays after a lease is released. */
+  leased(): Set<string> {
+    return new Set([...this.leases.values()].map((l) => id(l.kind, l.key)));
+  }
+
   /** A booked job that didn't start after all (its runner or agent refused): its lease frees at once. */
   release(kind: SchedKind, key: string) {
     this.leases.delete(id(kind, key));

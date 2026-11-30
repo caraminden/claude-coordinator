@@ -46,6 +46,8 @@ export interface BookedNowInput {
   /** The books' rows not ended. */
   rows: readonly SchedJob[];
   places: readonly WatchPlace[];
+  /** Jobs holding a fresh booking now, `kind\0key` (SchedGate.leased): a row's booked_at stays after its lease is released. */
+  leased: ReadonlySet<string>;
   scheme: (projectId: number) => string;
   canSee: (projectId: number) => boolean;
 }
@@ -55,8 +57,8 @@ export function bookedNow(i: BookedNowInput): BookedNow {
   const machines = i.places
     .filter((p) => /^m\d+$/.test(p.id))
     .map((p): BookedMachine => {
-      // Booked counts from the moment the scheduler books a job, as its board does; a Taskmaster's turn takes no worker.
-      const held = i.rows.filter((r) => !r.exempt && (r.started_at !== null || r.booked_at !== null) && placeOf(r) === p.id);
+      // Booked counts what its board counts: started jobs and fresh leases; a Taskmaster's turn takes no worker.
+      const held = i.rows.filter((r) => !r.exempt && (r.started_at !== null || i.leased.has(`${r.kind}\0${r.key}`)) && placeOf(r) === p.id);
       const size = (r: SchedJob) => r.size ?? SCHED.sizes[r.kind];
       return {
         id: Number(p.id.slice(1)),
@@ -65,9 +67,11 @@ export function bookedNow(i: BookedNowInput): BookedNow {
         booked: held.reduce((n, r) => n + size(r), 0),
         measured: p.measured ?? null,
         turns: held.filter((r) => r.kind === 'turn').length,
-        jobs: held.filter((r) => r.kind === 'ci' || r.kind === 'screen').map((r) => ({ scheme: name(r), what: r.project_id !== null && !i.canSee(r.project_id) ? 'A CI job' : (r.label ?? (r.kind === 'screen' ? 'A screen session' : 'A CI job')), threads: size(r), starting: r.started_at === null })),
+        jobs: held
+          .filter((r) => r.kind === 'ci' || r.kind === 'screen')
+          .map((r) => ({ scheme: name(r), what: r.project_id !== null && !i.canSee(r.project_id) ? (r.kind === 'screen' ? 'A screen session' : 'A CI job') : (r.label ?? (r.kind === 'screen' ? 'A screen session' : 'A CI job')), threads: size(r), starting: r.started_at === null })),
       };
     });
-  const waiting = i.rows.flatMap((r) => (r.kind === 'turn' && !r.exempt && r.started_at === null && r.wait_why ? [{ scheme: name(r), who: r.asker ?? '', why: r.wait_why, since: r.asked_at }] : [])).sort((a, b) => a.since - b.since);
+  const waiting = i.rows.flatMap((r) => (r.kind === 'turn' && !r.exempt && r.started_at === null && r.wait_why && !i.leased.has(`turn\0${r.key}`) ? [{ scheme: name(r), who: r.asker ?? '', why: r.wait_why, since: r.asked_at }] : [])).sort((a, b) => a.since - b.since);
   return { machines, waiting };
 }

@@ -16,8 +16,10 @@ test('a PC says what CI and turns book there, and a waiting turn says why (#2491
       row(3, { kind: 'turn', label: null, size: 3, machine_id: 2 }),
       row(4, { kind: 'ci', label: 'queued job', started_at: null, booked_at: 9 }),
       row(5, { kind: 'turn', place: null, machine_id: null, started_at: null, booked_at: null, asker: '#2489', wait_why: 'room on pc2: needs 3 threads, 0 free' }),
+      row(7, { kind: 'turn', place: 'machine', machine_id: 2, started_at: null, booked_at: 5, asker: '#2490', wait_why: 'room on pc2: needs 3 threads, 0 free' }),
       row(6, { project_id: 6, label: 'secret job', machine_id: 2 }),
     ],
+    leased: new Set(['ci\0k4']),
     places: [pc(7, 16), pc(2, 8), { ...pc(0, 4), id: 'perigee' }],
     scheme: (id) => (id === 5 ? 'Peek Auras' : 'Other'),
     canSee: (id) => id === 5,
@@ -40,7 +42,11 @@ test('a PC says what CI and turns book there, and a waiting turn says why (#2491
   );
   assert.deepEqual(
     out.waiting.map((w) => [w.who, w.why]),
-    [['#2489', 'room on pc2: needs 3 threads, 0 free']],
+    [
+      ['#2489', 'room on pc2: needs 3 threads, 0 free'],
+      ['#2490', 'room on pc2: needs 3 threads, 0 free'],
+    ],
   );
+  assert.equal(lap?.booked, 7); // the released, unstarted turn adds nothing
   assert.equal(out.machines.length, 2);
 });

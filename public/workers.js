@@ -168,7 +168,8 @@ export function workersPanel(page) {
     return h(
       'div',
       { class: 'st-booked', 'data-booked': String(b.id) },
-      h('div', { class: 'small' }, h('b', {}, head), ' ', jobs.length ? toneChip('info', `${plural(jobs.length, 'CI job')}`) : toneChip('neutral', 'no CI booked')),
+      meter(b.threads ? Math.min(1, b.booked / b.threads) : 0, head),
+      h('div', { class: 'small' }, jobs.length ? toneChip('info', plural(jobs.length, 'CI job')) : toneChip('neutral', 'no CI booked')),
       jobs.length
         ? h(
             'ul',

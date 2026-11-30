@@ -3280,7 +3280,7 @@ const app: App = {
       waits: (job) => jobs.waits(job),
       scheme: (id) => store.getProject(id)?.name ?? '',
     }),
-  bookedNow: (canSee) => bookedNow({ rows: store.schedJobs({ open: true }), places: schedPlaces(), canSee, scheme: (id) => store.getProject(id)?.name ?? '' }),
+  bookedNow: (canSee) => bookedNow({ rows: store.schedJobs({ since: Date.now() - 3 * 86_400_000, open: true }, 5000), leased: schedGate.leased(), places: schedPlaces(), canSee, scheme: (id) => store.getProject(id)?.name ?? '' }),
   chunked,
   claude: claudeLink,
   codex: codexLink,

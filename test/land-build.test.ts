@@ -453,7 +453,28 @@ test('claims: its own and unclaimed new files merge in; one another feeder alrea
   const before = tipOf(r, 'build/3');
   res = into(r, [OK]);
   assert.equal(res.status, 1);
-  assert.match(res.stderr, /build-claims\.md is the build minion's plan, so only it changes a claim; u\.txt is unclaimed, but #2 merged it in first, so it is #2's\./);
+  assert.match(res.stderr, /build-claims\.md is the build minion's plan, so only it changes a claim; u\.txt \(unclaimed\) changes or removes lines #2 merged in \(line 1\): only add to an unclaimed file\./);
+  assert.equal(tipOf(r, 'build/3'), before);
+});
+
+// Plot 12's retro (#2467): hub files nobody claimed went to the first feeder in, and every later one was refused.
+test('claims (#2467): an unclaimed file another feeder merged in first takes added lines, not changes to its lines', () => {
+  const r = setup();
+  claimed(r);
+  writeFileSync(join(r.wt, 'u.txt'), 'two took it\none adds\n');
+  git(r.wt, 'add', '-A');
+  git(r.wt, 'commit', '-qm', 'u: add');
+  const early = r.run({}, ['--check', '--into', 'build/3', OK]);
+  assert.equal(early.status, 0, early.stderr);
+  let res = into(r, [OK]);
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal(git(r.source, 'show', 'build/3:u.txt'), 'two took it\none adds');
+  writeFileSync(join(r.wt, 'u.txt'), 'one rewrote it\none adds\n');
+  git(r.wt, 'commit', '-qam', 'u: edit');
+  const before = tipOf(r, 'build/3');
+  res = into(r, [OK]);
+  assert.equal(res.status, 1);
+  assert.match(res.stderr, /u\.txt \(unclaimed\) changes or removes lines #2 merged in \(line 1\): only add to an unclaimed file/);
   assert.equal(tipOf(r, 'build/3'), before);
 });
 
@@ -505,7 +526,7 @@ test('claims (#2234): with CLAIMS_GENERATED unset a generated file is refused as
   const before = tipOf(r, 'build/3');
   const res = into(r, [OK]);
   assert.equal(res.status, 1);
-  assert.match(res.stderr, /map\.txt is unclaimed, but #2 merged it in first, so it is #2's/);
+  assert.match(res.stderr, /map\.txt \(unclaimed\) changes or removes lines #2 merged in \(line 1\): only add to an unclaimed file/);
   assert.equal(tipOf(r, 'build/3'), before);
   // CLAIMS_GENERATED alone would skip the claims with nothing making the file again: refused.
   const alone = into(r, [OK], { CLAIMS_GENERATED: MAP.CLAIMS_GENERATED });

@@ -1111,12 +1111,12 @@ undo_guard() {
 # Build claims (#1159): build-claims.md on build/<n>, the build minion's plan, names the files each feeder writes
 # ("#<n>: <paths>"; a path ending in / is a folder, the longest match wins), the hub files any feeder may add to
 # ("shared: <paths>") and the build minion ("build: #<n>"). A feeder's --into is refused when it writes a file another
-# feeder claimed, an unclaimed file another feeder already merged in, the claims file itself, or, in a shared file,
-# lines another feeder merged in. Who merged a commit comes from build/<n>'s reflog ("land.sh --into <branch>"),
+# feeder claimed, the claims file itself, or, in a shared or unclaimed file (#2467), lines another feeder merged in:
+# both take added lines from anyone. Who merged a commit comes from build/<n>'s reflog ("land.sh --into <branch>"),
 # else from a "#<n>" at the start of its subject. It runs at --check, before the lock, and again after the rebase. A plain check, no AI; with no claims file there is no check.
 # The files CLAIMS_GENERATED names (#2234) are nobody's: any feeder writes them, and --into makes them again.
 claims_check() {
-  local trunk=$1 claims me boss mb merged f who m a b why gen=${CLAIMS_GENERATED-}
+  local trunk=$1 claims me boss mb merged f who an m a b why gen=${CLAIMS_GENERATED-}
   claims=$(git show "refs/heads/$build:build-claims.md" 2>/dev/null) || return 0
   [ -z "$gen" ] || [ -n "${CLAIMS_REGENERATE-}" ] || refuse "CLAIMS_GENERATED is set but CLAIMS_REGENERATE, the command making its files, is not, so nothing merged"
   me=$(sed -nE 's#^ticket/([0-9]+)(-.*)?$#\1#p' <<<"$branch")
@@ -1153,24 +1153,20 @@ claims_check() {
         w = substr(l, 1, RLENGTH - 1); sub(/^#/, "", w); n = split(substr(l, RLENGTH + 1), p, /[ \t]+/)
         for (i = 1; i <= n; i++) if (p[i] != "" && (p[i] == f || (p[i] ~ /\/$/ && index(f, p[i]) == 1)) && length(p[i]) > best) { best = length(p[i]); out = w }
       } END { print out }' <<<"$claims")
-    if [ "$who" = shared ]; then
-      # Each run of lines this branch changes or removes, blamed at the merge-base: any another feeder wrote refuses.
+    if [ "$who" = shared ] || [ -z "$who" ]; then
+      # Shared or unclaimed (#2467): each run of lines this branch changes or removes, blamed at the merge-base: any
+      # another feeder wrote refuses, so added lines merge in.
+      an=a
+      [ -n "$who" ] || { who=unclaimed an=an; }
       git -c core.quotePath=false diff -U0 --no-renames "$mb" HEAD -- "$f" | sed -nE 's/^@@ -([0-9]+)(,([0-9]+))? .*/\1 \3/p' | while read -r a b; do
         [ "${b:-1}" != 0 ] || continue
         git blame --porcelain -L "$a,+${b:-1}" "$mb" -- "$f" 2>/dev/null | awk 'length($1) >= 40 && $1 ~ /^[0-9a-f]+$/ { print $1 }' | sort -u | while read -r c; do
           m=$(writer "$c")
-          [ -z "$m" ] || [ "$m" = "$me" ] || echo "$f (shared) changes or removes lines #$m merged in (line $a): only add to a shared file"
+          [ -z "$m" ] || [ "$m" = "$me" ] || echo "$f ($who) changes or removes lines #$m merged in (line $a): only add to $an $who file"
         done
       done | sort -u
-    elif [ -n "$who" ]; then
-      [ "$who" = "$me" ] || echo "$f is #$who's in the claims"
     else
-      for c in $(git rev-list --reverse "refs/heads/$trunk..refs/heads/$build" -- "$f"); do
-        m=$(writer "$c")
-        [ -n "$m" ] || continue
-        [ "$m" = "$me" ] || echo "$f is unclaimed, but #$m merged it in first, so it is #$m's"
-        break
-      done
+      [ "$who" = "$me" ] || echo "$f is #$who's in the claims"
     fi
   done < <(git -c core.quotePath=false diff --name-only --no-renames "$mb" HEAD))
   [ -n "$why" ] || return 0

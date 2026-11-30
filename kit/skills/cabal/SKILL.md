@@ -87,6 +87,7 @@ Your build is `build/<n>`. In a container, each `tools/land.sh` below is the lan
    `tools/land.local.sh`, which each merge makes again; if it isn't set there, ask the scheme's Taskmaster.
    Add each member's line as `cabal_start` gives its number, before its first merge.
    Commit it on your branch and merge it in with `tools/land.sh --into build/<n>` (docs only, so no test files).
+   A file no line names takes only added lines too, like a shared one.
    `--into` refuses a member's merge that writes outside its claim; a member that needs another's file asks you on
    the board, and you move the claim the same way.
 3. **A full run, once no member is still merging.** Each time members merge in and none is still landing into

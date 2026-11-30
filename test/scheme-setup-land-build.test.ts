@@ -378,7 +378,7 @@ test('claims (#2234): with CLAIMS_GENERATED unset a generated file is refused as
   const build = b.at('build/1');
   const res = b.run(1, '--into', 'build/1', 'f1.txt');
   assert.equal(res.status, 1);
-  assert.match(res.stderr, /map\.txt is unclaimed, but #2 merged it in first, so it is #2's/);
+  assert.match(res.stderr, /map\.txt \(unclaimed\) changes or removes lines #2 merged in \(line 1\): only add to an unclaimed file/);
   assert.equal(b.at('build/1'), build);
   // CLAIMS_GENERATED alone would skip the claims with nothing making the file again: refused. CLAIMS_REGENERATE alone
   // does nothing: the claims refuse as today.
@@ -386,7 +386,31 @@ test('claims (#2234): with CLAIMS_GENERATED unset a generated file is refused as
   assert.equal(alone.two.status, 1, alone.two.stderr);
   assert.match(alone.two.stderr, /CLAIMS_GENERATED is set but CLAIMS_REGENERATE, the command making its files, is not, so nothing merged/);
   b = generated({ CLAIMS_REGENERATE: MAP.CLAIMS_REGENERATE });
-  assert.match(b.run(1, '--into', 'build/1', 'f1.txt').stderr, /map\.txt is unclaimed, but #2 merged it in first/);
+  assert.match(b.run(1, '--into', 'build/1', 'f1.txt').stderr, /map\.txt \(unclaimed\) changes or removes lines #2 merged in/);
+});
+
+// Plot 12's retro (#2467): an unclaimed hub file went to the first feeder in, so every later one was refused.
+test('claims (#2467): an unclaimed file another feeder merged in first takes added lines, not changes to its lines', () => {
+  const b = buildSetup({});
+  git(b.wts[2], 'reset', '-q', '--hard', 'build/1');
+  b.commit(b.wts[2], 'build-claims.md', 'build: #3\n#1: f1.txt\n#2: f2.txt\n');
+  git(b.main, 'branch', '-f', 'build/1', 'ticket/3-x');
+  writeFileSync(join(b.wts[1], 'hub.txt'), 'two\n');
+  b.commit(b.wts[1], 'f2.txt', 'two\n');
+  assert.equal(b.run(2, '--into', 'build/1', 'f2.txt').status, 0);
+  git(b.wts[0], 'rebase', '-q', 'build/1');
+  writeFileSync(join(b.wts[0], 'hub.txt'), 'two\none\n');
+  b.commit(b.wts[0], 'f1.txt', 'one\n');
+  const res = b.run(1, '--into', 'build/1', 'f1.txt');
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal(git(b.main, 'show', 'build/1:hub.txt'), 'two\none');
+  writeFileSync(join(b.wts[0], 'hub.txt'), 'one rewrote it\none\n');
+  b.commit(b.wts[0], 'f1.txt', 'one more\n');
+  const build = b.at('build/1');
+  const edit = b.run(1, '--into', 'build/1', 'f1.txt');
+  assert.equal(edit.status, 1);
+  assert.match(edit.stderr, /hub\.txt \(unclaimed\) changes or removes lines #2 merged in \(line 1\): only add to an unclaimed file/);
+  assert.equal(b.at('build/1'), build);
 });
 
 test("land_rebased runs in a feeder's --into, and its commit goes into the build; --into --full and --build never call it", () => {

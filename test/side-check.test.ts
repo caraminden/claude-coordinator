@@ -16,6 +16,7 @@ test('side-check keeps output, stdin passthrough and the exit status', () => {
   made.push(t);
   const r = spawnSync(script, ['x', 'sh', '-c', 'cat; echo err >&2; exit 4'], { env: { ...process.env, TMPDIR: t }, input: 'hello' });
   assert.equal(r.status, 0);
+  assert.equal(r.stdout.toString(), `side-check x: exit 4; output in ${join(t, 'side-checks')}/x.out, .err\n`);
   const d = join(t, 'side-checks');
   assert.equal(readFileSync(join(d, 'x.out'), 'utf8'), 'hello');
   assert.equal(readFileSync(join(d, 'x.err'), 'utf8'), 'err\n');

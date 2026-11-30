@@ -30,7 +30,7 @@ build minion's whole-build review at the end stays as it is.
 turns, in its Codex container), Codex, a model from another family
 on their own ChatGPT plan, reviews the same diff read-only. Start it in the background before the
 reviewer (see "Side by side" below): `S=<kit>/skills/self-review/scripts/side-check.sh`, then a Bash
-call with `run_in_background: true` running `$S codex citadel-codex-review --timeout 540 < "$TMPDIR/review-brief.md"`; the brief's `Follow` line points Codex at the reviewer's rules. Its findings join the
+call with `run_in_background: true` running `$S codex citadel-codex-review --timeout 540 < "$TMPDIR/review-brief.md"` (no redirect of its output: read `$TMPDIR/side-checks/codex.out`); the brief's `Follow` line points Codex at the reviewer's rules. Its findings join the
 Grunt's: drop duplicates, and on a deep review the finding-checker checks them too. A non-zero
 exit (a usage limit, a timeout, or exit 4: the person's Codex usage is past 80% or ahead of pace,
 so it saves their plan) skips it: say so in the report line (`Codex: skipped: <why>`). Its last
@@ -71,7 +71,7 @@ another (#1818). Write `$TMPDIR/review-brief.md` first. Then, in one message and
 
 1. each check that applies, as its own Bash call with `run_in_background: true`, through
    `scripts/side-check.sh <name> <command...>`. It writes `$TMPDIR/side-checks/<name>.out`, `.err`,
-   `.exit` and `.start` / `.end` (epoch seconds), so the output and exit status are kept;
+   `.exit` and `.start` / `.end` (epoch seconds), so the output and exit status are kept. Don't redirect it: read `$TMPDIR/side-checks/<name>.out`, because its own stdout is one pointer line;
 2. the reviewer Grunt (and fresh eyes), foreground as usual.
 
 When the reviewer returns, wait for each check: you get a notice when its background call exits, or

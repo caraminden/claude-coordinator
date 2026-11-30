@@ -53,6 +53,11 @@ export function workerState(m) {
   if (w.signed_in === null) return { tone: 'info', word: 'Connecting', why: 'It is checking its sign-ins.' };
   if (!(m.roles?.find((r) => r.role === 'turns')?.projects ?? m.projects).length) return { tone: 'warn', word: 'Lent to no scheme', why: 'Pick the schemes whose minions may run there on its Minion turns card.' };
   if (!w.passed) return { tone: 'info', word: 'Not tested yet', why: mine(m) ? 'No turn starts there until its self-test passes: run it below.' : 'No turn starts there until its owner runs its self-test.' };
+  // #2456: a scheme whose repo pins its tools in a mise.toml fails its checks without mise, so its turns go elsewhere.
+  if (w.no_mise?.length) {
+    const fix = w.image.state === 'own' ? 'To take them too, install mise in its image, at /usr/local/bin/mise (see mise.jdx.dev).' : "Nothing to install on this PC: mise has to go in Citadel's worker image.";
+    return { tone: 'warn', word: 'Ready · no mise', why: `Its turns have no mise, so minions of ${w.no_mise.join(', ')}, whose repo pins its tools in a mise.toml, run on perigee or another PC instead. ${fix}` };
+  }
   return { tone: 'ok', word: 'Ready', why: `Its owner's minions run there, up to ${heldCaps(m)?.workers ?? '?'} at once.` };
 }
 

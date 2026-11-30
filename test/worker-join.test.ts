@@ -55,6 +55,27 @@ test('a worker is here by its syncs; away, the row keeps its host and caps and n
   assert.deepEqual([away.signed_in, away.github, away.image, away.disk_gb], [null, null, null, null]);
 });
 
+test('a row names the schemes whose turns skip it for want of mise, only once its worker said it has none (#2456)', async () => {
+  const machine = { id: 7, name: 'pc', owner_id: 1 } as Machine;
+  let mise: boolean | null = false;
+  const join = new WorkerJoin({
+    store: { getSetting: ((_k: string, d: unknown) => d) as never, setSetting: (() => {}) as never, listMachines: () => [machine] },
+    lends: () => true,
+    ships: () => false,
+    info: () => ({ claude: '2.0.0 (Claude Code)', max: 2, at: 1_000_000, signedIn: true, mise }),
+    claude: async () => '2.0.0 (Claude Code)',
+    changed: () => {},
+    noMise: (m) => (m.id === 7 ? ['Peek Auras'] : []),
+    now: () => 1_000_000,
+  });
+  await join.report(machine, { boot: 'a', installed: 1, host: 'PC', wsl: true, caps: CAPS, image: { state: 'ready', text: 'x' }, github: true, disk_gb: 3, full: false });
+  assert.deepEqual(join.view(machine).no_mise, ['Peek Auras']);
+  mise = null;
+  assert.deepEqual(join.view(machine).no_mise, [], "not known is not a no: the row doesn't claim it");
+  mise = true;
+  assert.deepEqual(join.view(machine).no_mise, []);
+});
+
 test('a worker says only whether a sign-in is there: anything else in its word is dropped', async () => {
   const { join, machine, say, settings } = joined();
   await say({ github: 'gho_secret', token: 'sk-secret', host: { a: 'secret' }, caps: { ...CAPS, key: 'secret' } });

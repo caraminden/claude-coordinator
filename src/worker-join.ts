@@ -69,6 +69,8 @@ export type WorkerView = {
   /** This server's claude when the worker's differs: no turn starts there until they match. */
   claude_wanted: string | null;
   signed_in: boolean | null;
+  /** The schemes its turns are lent to whose repo needs mise, when its worker said its turns have none (#2456): their turns run elsewhere. */
+  no_mise: string[];
   /** Each of its owner's linked Claude accounts there (#2061): signed in, not, or signed in to another organization than that account here; null while away or not known. */
   accounts: { n: number; there: 'in' | 'out' | 'other' }[] | null;
   github: boolean | null;
@@ -123,6 +125,8 @@ export interface WorkerJoinDeps {
   changed: () => void;
   /** Its owner's Claude accounts against the sign-ins it holds (MachinePools' own). */
   accountsThere?: AccountsThere;
+  /** The schemes its turns are lent to whose repo needs mise (src/toolchain.ts). */
+  noMise?: (m: Machine) => string[];
   now: () => number;
 }
 
@@ -232,6 +236,7 @@ export class WorkerJoin {
       claude: here ? (info?.claude ?? null) : null,
       claude_wanted: here && home && info?.claude && !sameClaude(home, info.claude) ? home : null,
       signed_in: here ? (info?.signedIn ?? null) : null,
+      no_mise: here && info?.mise === false ? (this.d.noMise?.(machine) ?? []) : [],
       accounts: here && info && typeof info.signedIn === 'boolean' && machine.owner_id !== null ? this.accountsOf(machine.owner_id, info) : null,
       github: facts?.github ?? null,
       signin_why: here ? (facts?.signin_why ?? null) : null,

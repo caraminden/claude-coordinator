@@ -904,8 +904,14 @@ runner.machines = (project, askers) =>
   });
 // Turns on connected machines (Build 7, src/machine-turn.ts) and the machines as places for them (src/machine-pools.ts).
 const serverClaude = () => new Promise<string | null>((done) => execFile(config.claudeBin, ['--version'], { timeout: 30_000 }, (err, out) => done(err ? null : out.trim().split('\n')[0])));
+// What each scheme's repo needs of a machine before its turns go there: mise, for a repo with a mise.toml (#2456).
+// Each scheme is read at boot, off the thread, so its first placement needn't wait for it.
+const repoNeeds = new RepoNeedsCache((id) => store.getProject(id)?.repo_dir ?? null, { changed: () => runner.turnLine.pump() });
+for (const p of store.listProjects()) repoNeeds.get(p.id);
 const workers = new WorkerJoin({
   store,
+  // Its row names the schemes whose turns skip it for want of mise (#2456).
+  noMise: (m) => store.listProjects().flatMap((p) => (repoNeeds.get(p.id)?.mise && lendsRole(store, m, 'turns', p, [m.owner_id ?? -1]) ? [p.name] : [])),
   lends: (m) => machines.lendsWorker(m),
   info: workerInfo,
   ships: (id) => machines.shipsAtWorker(id),
@@ -950,10 +956,6 @@ if (!BOOT_CHECK) every('role setups', 5000, () => machines.roleSetups?.tick());
 // A worker's link is its own sync: that computer's agent, if it has one, is another program.
 machineLink.online = (id) => workers.here(id);
 machineLink.poke = (id) => machines.pokeWorker(id);
-// What each scheme's repo needs of a machine before its turns go there: mise, for a repo with a mise.toml (#2456).
-// Each scheme is read at boot, off the thread, so its first placement needn't wait for it.
-const repoNeeds = new RepoNeedsCache((id) => store.getProject(id)?.repo_dir ?? null, { changed: () => runner.turnLine.pump() });
-for (const p of store.listProjects()) repoNeeds.get(p.id);
 runner.pools = new MachinePools({
   store,
   tools: (id) => repoNeeds.get(id),

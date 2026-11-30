@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { Store } from '../src/db.ts';
-import { deployApps, LandHandoffs, landConflict, Landings, landPhase, landResult, NO_CODE, outputTail, prepConflict, prepMessage, type DeployOps, type HandoffDeps } from '../src/land.ts';
+import { deployApps, LandHandoffs, landConflict, Landings, landPhase, landResult, NO_CODE, outputTail, prepConflict, prepMessage, roomWait, type DeployOps, type HandoffDeps } from '../src/land.ts';
 import { addReview, agentToken, bootServer, until } from './helpers.ts';
 import { signalTree } from '../src/ship-stop.ts';
 import type { App } from '../src/http.ts';
@@ -1371,6 +1371,39 @@ test('a smoke refusal (#1012) is a failed land that says it never got in line', 
   assert.equal(s.sent.length, 1);
   assert.match(s.sent[0], /didn't go through: its smoke check refused it before it got in line \(nothing landed, and it never waited on the line or CI\)\. Fix the cause/);
   assert.match(s.sent[0], /prompt-budget\.test\.ts › budget/);
+});
+
+// Both ship scripts' words while the runner pool holds a ship's CI for room (#2523).
+const KIT_ROOM = (m: number) => `land: CI on abc123456789 waits: Citadel's runner pool holds its run for room on a busy machine that can take it, so this waits too, up to 120 min (${m} min so far)`;
+const OWN_ROOM = (m: number) => `land: a citadel-ci-linux runner is online but hasn't started the job (Citadel's runner pool holds it for room), so this waits for it: up to 120 min, ${m} min so far`;
+
+test("roomWait reads the minutes from either ship script's newest held-for-room line, and nothing from a busy runner's (#2523)", () => {
+  assert.equal(roomWait(`${KIT_ROOM(10)}\n${KIT_ROOM(15)}\nland: queue: x`), 15);
+  assert.equal(roomWait(OWN_ROOM(20)), 20);
+  assert.equal(roomWait("land: a citadel-ci-linux runner is online but hasn't started the job (busy with another run, most likely), so this waits for it: up to 15 min, 5 min so far"), null);
+  assert.equal(roomWait('land: waiting for CI on abc1234'), null);
+});
+
+test('a ship the runner pool has held for room 15 min asks its Taskmaster to check, once a run; under 15 min, nothing (#2523)', async () => {
+  const s = setup('room-ask');
+  const asked: string[] = [];
+  s.deps.askTaskmaster = (_id, text) => {
+    asked.push(text);
+  };
+  writeFileSync(join(s.cwd, 'tools', 'land.sh'), `echo ${JSON.stringify(KIT_ROOM(10))} >&2\nwhile [ ! -e more ]; do sleep 0.05; done\necho ${JSON.stringify(KIT_ROOM(15))} >&2\nwhile [ ! -e done ]; do sleep 0.05; done\nprintf '%b' ${JSON.stringify(LIVE)}\n`);
+  assert.ok(await s.landings.handOff(1, s.cwd, { PATH: process.env.PATH! }, [], H));
+  await until('10 min held', async () => /10 min so far/.test((await s.landings.look(1))?.output ?? ''));
+  await s.handoffs.poll();
+  assert.deepEqual(asked, [], 'not yet at 10 min');
+  writeFileSync(join(s.cwd, 'more'), '');
+  await until('15 min held', async () => /15 min so far/.test((await s.landings.look(1))?.output ?? ''));
+  await s.handoffs.poll();
+  await s.handoffs.poll();
+  assert.equal(asked.length, 1, 'asked once, not on every poll');
+  assert.match(asked[0], /waited 15 min for room in Citadel's runner pool.*check nothing is wrong/);
+  writeFileSync(join(s.cwd, 'done'), '');
+  await until('land.sh ends', async () => (await s.landings.look(1))?.code !== null);
+  await s.handoffs.poll();
 });
 
 test('while a handed-off land runs, each poll keeps the minion in outside with its phase, across a restart too', async () => {

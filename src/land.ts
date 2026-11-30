@@ -651,6 +651,19 @@ export function prepConflict(output: string): PrepConflict | null {
   return null;
 }
 
+/** Cara, 2026-11-30, on #2523's card: "After 15 minutes they can ask a taskmaster to make sure nothing is wrong". */
+export const ROOM_ASK_MIN = 15;
+/** How long the newest "runner pool holds it for room" line (both ship scripts, #2523) says the ship's CI has waited, in min; null with none. */
+export function roomWait(output: string): number | null {
+  for (const line of output.split('\n').reverse()) {
+    const m = /runner pool holds (?:its run|it) for room\b.*?\b(\d+) min so far/.exec(line);
+    if (m) return Number(m[1]);
+  }
+  return null;
+}
+export const roomMessage = (min: number) =>
+  `My ship's CI has waited ${min} min for room in Citadel's runner pool: the pool says a machine that can take its jobs is busy, so the ship waits on (up to 2 h, LAND_CI_ROOM) instead of parking. Please check nothing is wrong: the CI page's runner pool for the machine and the jobs ahead of it, and that they are moving. Nothing to do if they are; if a machine or job is stuck, sort it or tell a person. (#2523, sent once a ship)`;
+
 /** The wake for a prep conflict: record the fix with git rerere in a scratch worktree, off the minion's branch. */
 export function prepMessage(p: PrepConflict): string {
   const wt = '"$TMPDIR/train-prep"';
@@ -774,6 +787,8 @@ export interface HandoffDeps {
   from: string;
   /** A finished land's output, for the flakes it names (#1063). */
   flakes?(id: number, output: string): void;
+  /** Ask the minion's Taskmaster to check on it (need: ask), as message_coordinator does. */
+  askTaskmaster?(id: number, text: string): void;
   /** The minion that owns build/<n> for this minion's scheme, if one is set. */
   buildOwner?(id: number, build: number): number | null;
   /** Seal the minion until its scheme's CI runners are back (`starved`: until a job finishes on them, #2350); false when it has none to watch. */
@@ -820,6 +835,7 @@ export class LandHandoffs {
       if (h && run && run.code === null) {
         this.showLanding(id, run);
         await this.tellPrep(id, run);
+        await this.askRoom(id, run);
       }
       if (!h || !run || run.code === null) continue;
       this.busy.add(id);
@@ -853,6 +869,13 @@ export class LandHandoffs {
     if (!p || !(await this.d.landings.prepNew(id, `${p.top} ${p.head}`))) return;
     // fyi: it still runs a turn, but isn't someone writing in line (Landings.talked), so a clean ship still closes it.
     this.d.runner.send(id, this.d.from, prepMessage(p), [], { fyi: true });
+  }
+
+  /** A ship whose CI the runner pool has held for room ROOM_ASK_MIN min (#2523) has its Taskmaster check nothing is wrong, once a run. */
+  private async askRoom(id: number, run: Landing) {
+    const min = roomWait(run.output);
+    if (min == null || min < ROOM_ASK_MIN || !this.d.askTaskmaster || !(await this.d.landings.prepNew(id, 'room-asked'))) return;
+    this.d.askTaskmaster(id, roomMessage(min));
   }
 
   /**

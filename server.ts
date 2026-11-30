@@ -2379,6 +2379,10 @@ const landHandoffs = new LandHandoffs({
     const full = commit && (await waiters.resolve(commit, store.getProject(store.getTicket(id)?.project_id ?? 0)?.repo_dir ?? null));
     return waiters.add(id, full || null, text, true);
   },
+  askTaskmaster: (id, text) => {
+    const t = store.getTicket(id);
+    if (t) void tellTaskmaster(app, t, text, false, true, 'ask').catch((e) => console.error(`Ship room ask failed: ${e?.message ?? e}`));
+  },
   buildOwner: (id, n) => store.getSetting<number>(buildOwnerKey(store.getTicket(id)?.project_id ?? 0, n)) ?? null,
   ...shipApps,
 });

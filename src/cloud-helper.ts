@@ -16,7 +16,11 @@
 //   citadel-cloud collect <out>   bring it home: its reply, exit code and files, or a run here if it didn't deliver;
 //       76 again while it still runs, and a second collect only repeats the first's exit code
 //
-// Exit codes: the command's own wherever it ran (124 past its --minutes), 75 citadel-heavy handed it to the server,
+//   --windows lets a repo's .sh script or a bare bash command go to a scheme CI that runs on Windows (Peek's), which it
+//   otherwise skips for a Linux place: there it ran nothing (Peek #1036, 2026-11-29).
+//
+// Exit codes: the command's own wherever it ran (124 past its --minutes; 1 for an exit 0 that looks like it ran nothing,
+// ranNothing below), 75 citadel-heavy handed it to the server,
 // 76 a cloud step over HAND_MINUTES runs on on its own (wait on check, then collect: it prints both), 69 a brief the cloud
 // couldn't take (run it as a Grunt), 2 a usage error, 143 stopped. Run it as a background command and
 // wait with `citadel-wait pid`; not under citadel-job, which leaves out your Claude login (no cloud there).
@@ -57,6 +61,8 @@ export interface Job {
   files: string[];
   out: string;
   model: string;
+  /** --windows: a bash script may go to a scheme's Windows CI anyway. */
+  windows?: boolean;
 }
 
 /** What the helper reaches outside itself: swapped out by test/cloud-helper.test.ts. */
@@ -92,7 +98,7 @@ export const io = {
 };
 
 /** The usage line for a bad call. */
-const USAGE = 'usage: citadel-cloud run [--minutes N] [--files a,b] [--out <dir>] -- <command> | citadel-cloud brief <file> [--minutes N] [--model sonnet|opus] [--out <dir>] | citadel-cloud check|collect <out>';
+const USAGE = 'usage: citadel-cloud run [--minutes N] [--files a,b] [--out <dir>] [--windows] -- <command> | citadel-cloud brief <file> [--minutes N] [--model sonnet|opus] [--out <dir>] | citadel-cloud check|collect <out>';
 
 /** The job a command line asks for, or a usage error. */
 export function parse(args: string[], now = Date.now()): Job | string {
@@ -113,7 +119,7 @@ export function parse(args: string[], now = Date.now()): Job | string {
   const out = val('out') ?? join(process.env.TMPDIR || tmpdir(), `citadel-cloud-${now.toString(36)}`);
   if (kind === 'run') {
     const cmd = dash < 0 ? '' : rest.slice(dash + 1).join(' ');
-    return cmd.trim() ? { kind, cmd, brief: '', minutes, files, out, model: 'sonnet' } : `run: the command goes after --\n${USAGE}`;
+    return cmd.trim() ? { kind, cmd, brief: '', minutes, files, out, model: 'sonnet', ...(opts.includes('--windows') ? { windows: true } : {}) } : `run: the command goes after --\n${USAGE}`;
   }
   const file = rest[0];
   if (!file || file.startsWith('--')) return `brief: name the file the session reads\n${USAGE}`;
@@ -301,6 +307,16 @@ export async function cloud(job: Job, on: (state: string, detail?: string) => vo
 /** A finished step's state on its chat line: plain words for success and its limit (124, as `timeout`), the exit code kept for a failure. */
 const ended = (code: number | null | undefined, mins: number) => (code === 0 ? `✔ done after ${mins} min` : code === 124 ? `stopped at its time limit, after ${mins} min` : `✗ failed (exit ${code}) after ${mins} min`);
 
+/** Under this, an exit 0 with no output most likely ran nothing (Peek #1040: a bash script on a Windows PC "passed" in 0.2 s, twice). */
+export const EMPTY_MS = 1000;
+/** Whether a finished command looks like it ran nothing: exit 0, fast, and no output but citadel-heavy's own lines. */
+export const ranNothing = (code: number, out: string, ms: number) => code === 0 && ms < EMPTY_MS && !out.split('\n').some((l) => l.trim() && !l.startsWith('citadel-heavy:'));
+
+/** A citadel-heavy workflow that runs on Windows: a windows runner, or a step in Windows PowerShell or cmd (pwsh runs on Linux too). */
+export const windowsCi = (yml: string) => /^\s*runs-on:.*windows/im.test(yml) || /^\s*shell:\s*(powershell|cmd)\s*$/m.test(yml);
+/** A repo's .sh script or a bare bash/sh command anywhere in the line, which needs a Linux box with the repo's toolchain. */
+export const bashScript = (cmd: string) => /(^|[\s;&|(])((ba)?sh\s|[^\s;&|()]*\.sh(?=$|[\s;&|)]))/.test(cmd);
+
 export { type Facts, pickPlace, type Place, SLOWER } from './cloud-pick.ts';
 
 /** The server's half of the facts: the switch and a PC's room. Unreadable counts as off and no room. */
@@ -425,6 +441,13 @@ async function heavy(place: Exclude<Place, 'cloud'>, job: Job, on: (state: strin
   clearInterval(timer);
   unlimit();
   stopping = null;
+  const ms = Date.now() - began;
+  if (ranNothing(code, out, ms)) {
+    const why = `ran nothing? exit 0 in ${(ms / 1000).toFixed(1)} s with no output, so it counts as a failure (exit 1): check it runs where it went, or run it with citadel-heavy --here`;
+    io.log(`citadel-cloud: ⚠ ${why}`);
+    on(`⚠ ${why}`, tail(30));
+    return 1;
+  }
   // --files come to --out as they do from the cloud, so the minion reads them in one place wherever it ran.
   if (place === 'home' && job.files.length) {
     mkdirSync(job.out, { recursive: true });
@@ -602,9 +625,13 @@ function liveLine(job: Job, from: number | null = null) {
 export async function helper(job: Job): Promise<number> {
   const cwd = io.cwd();
   const yml = join(cwd, '.github/workflows/citadel-heavy.yml');
-  const workflow = existsSync(yml);
+  const text = existsSync(yml) ? readFileSync(yml, 'utf8') : null;
+  // Peek #1036: a repo's bash script on the scheme's Windows CI ran nothing, so it takes a Linux place unless --windows.
+  const offWindows = text !== null && job.kind === 'run' && !job.windows && windowsCi(text) && bashScript(job.cmd);
+  const workflow = text !== null && !offWindows;
   // GitHub's runners need the workflow's `runner` input (Citadel's own; the kit's template has none, and GitHub refuses the run).
-  const runnerInput = workflow && /^\s+runner:/m.test(readFileSync(yml, 'utf8'));
+  const runnerInput = workflow && /^\s+runner:/m.test(text ?? '');
+  if (offWindows) io.log("citadel-cloud: skips this scheme's CI: its citadel-heavy workflow runs on Windows, and a bash script needs Linux and the repo's toolchain (--windows sends it there anyway)");
   const slow = job.kind === 'run' ? slower(job.cmd) : null;
   // Plot 13 S6: the server picks while its scheduler places cloud steps, and books the step as it asks; else the pick is made here, as before.
   const asked = await io.ask({ kind: job.kind, files: job.files.length, workflow, runnerInput, slower: slow, what: job.kind === 'run' ? whatOf(job.cmd) : 'a brief' });

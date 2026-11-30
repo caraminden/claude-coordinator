@@ -72,7 +72,9 @@ while (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
   if ((Get-Date) -gt $deadline) { throw 'winget never arrived. Update "App Installer" in the Microsoft Store, then run this again.' }
   Start-Sleep -Seconds 15
 }
-foreach ($id in 'Git.Git', 'OpenJS.NodeJS.LTS', 'jdx.mise', 'Tailscale.Tailscale') {
+# bare.flag (new-test-box.ps1 -Bare): a clean box for the Connect-a-computer paste, Tailscale only.
+$ids = if (Test-Path "$box\bare.flag") { @('Tailscale.Tailscale') } else { @('Git.Git', 'OpenJS.NodeJS.LTS', 'jdx.mise', 'Tailscale.Tailscale') }
+foreach ($id in $ids) {
   Log "Installing $id"
   winget install --id $id --exact --silent --accept-source-agreements --accept-package-agreements --disable-interactivity | Out-Null
   # -1978335189: already installed and nothing newer.

@@ -34,7 +34,10 @@ param(
   # Only the checks: says what it would do and changes nothing.
   [switch]$CheckOnly,
   # Only this PC's bcdboot, never the image's: box-host.ps1 builds as SYSTEM from an ISO its person chose (F10).
-  [switch]$HostBoot
+  [switch]$HostBoot,
+  # A clean machine for proving the Connect-a-computer paste (#2442): the guest installs Tailscale only,
+  # no Git, Node or mise, so the paste has to bring in what it needs.
+  [switch]$Bare
 )
 $ErrorActionPreference = 'Stop'
 function Say([string]$Text) { Write-Host "`n== $Text" -ForegroundColor Cyan }
@@ -197,6 +200,7 @@ if (-not $existing) {
       Copy-Item $guestFiles "$w\citadel-box\"
       # guest-setup.ps1 keeps the box signing in for good with this; the unattend file is deleted there.
       Set-Content -Path "$w\citadel-box\autologon.txt" -Value $password -Encoding ASCII
+      if ($Bare) { Set-Content -Path "$w\citadel-box\bare.flag" -Value 'bare' -Encoding ASCII }
     } finally {
       Dismount-VHD -Path $vhdPath
     }

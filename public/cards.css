@@ -223,6 +223,7 @@ dialog.ultra-review { --cui-dialog-width: 520px; }
 .rqcard .rq-file img, .rqcard .rq-file .rq-ext { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; background: var(--code-bg); display: grid; place-items: center; color: var(--muted); font-weight: 600; }
 .rqcard .rq-file .rq-name { padding: 0.15rem 0.3rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rqcard .rq-actions, .rqcard .rq-decline { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; }
+.rqcard .rq-actions a.button { padding: 0.45rem 0.9rem; font-size: 1em; background: var(--accent); color: var(--on-accent); font-weight: 600; }
 .rqcard .rq-decline input { flex: 1; min-width: 12rem; }
 .rqcard .rq-menu { position: relative; flex: none; }
 .rqcard .rq-menu > summary { list-style: none; cursor: pointer; padding: 0 0.4rem; border-radius: 4px; color: var(--muted); }

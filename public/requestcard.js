@@ -58,7 +58,7 @@ function files(c, projectId) {
       h(
         'a',
         { class: 'rq-file', href: projectId ? sharedHref(projectId, p) : null, title: baseName(p) },
-        fileKind(p) === 'image' && projectId ? h('img', { src: sharedUrl(projectId, p), alt: '', loading: 'lazy' }) : h('span', { class: 'rq-ext' }, baseName(p).split('.').pop()?.slice(0, 5).toUpperCase() ?? 'FILE'),
+        fileKind(p) === 'image' && projectId ? h('img', { src: sharedUrl(projectId, p), alt: '', loading: 'lazy' }) : h('span', { class: 'rq-ext' }, baseName(p).split('.').pop()?.slice(0, 8).toUpperCase() ?? 'FILE'),
         h('span', { class: 'rq-name' }, baseName(p)),
       ),
     ),
@@ -165,7 +165,7 @@ export function requestCard(ticketId, card, projectId) {
         'button',
         {
           type: 'button',
-          class: 'quiet small',
+          class: 'small secondary',
           onclick: () => act('cancel', { status: 'cancelled', progress: null }, async () => ({}), `cancel ${c.appTitle}'s request`),
         },
         'Cancel request',
@@ -180,7 +180,7 @@ export function requestCard(ticketId, card, projectId) {
       ended && c.status !== 'answered' ? h('div', { class: 'rq-end' }, ended) : '',
       c.status === 'answered' ? h('div', { class: 'rq-end muted' }, ended, c.note ? h('span', { class: 'rq-note' }, ` · Note: “${c.note}”`) : '') : '',
       c.status === 'answered' ? (files(c, projectId) ?? '') : '',
-      open && declining ? h('div', { class: 'rq-decline' }, reason, h('button', { type: 'button', class: 'small', onclick: sendNo }, 'Send'), h('button', { type: 'button', class: 'small quiet', onclick: () => ((declining = false), draw(c)) }, 'Back')) : '',
+      open && declining ? h('div', { class: 'rq-decline' }, reason, h('button', { type: 'button', class: 'small', onclick: sendNo }, 'Send'), h('button', { type: 'button', class: 'small secondary', onclick: () => ((declining = false), draw(c)) }, 'Back')) : '',
       open && !declining
         ? h(
             'div',

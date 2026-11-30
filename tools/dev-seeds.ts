@@ -31,6 +31,7 @@ import { lendAfter, lendLines, type LendChange } from '../src/machine-lend.ts';
 import { flowSeed } from './dev-seeds-flow.ts';
 import { cabalSeeds } from './dev-seeds-cabal.ts';
 import { testBoxSeed } from './dev-seeds-testbox.ts';
+import { requestCardsSeed } from './dev-seeds-requests.ts';
 
 export interface SeedCtx {
   store: Store;
@@ -57,7 +58,7 @@ export function seedScheme(store: Store, dataDir: string, login: string): SeedCt
 }
 
 /** A minion with its own working folder under the copy's data, as a real one has under projects/<id>/tickets. */
-function minion(c: SeedCtx, title: string, fields: Parameters<Store['updateTicket']>[1] = {}, type = 'feature'): Ticket {
+export function minion(c: SeedCtx, title: string, fields: Parameters<Store['updateTicket']>[1] = {}, type = 'feature'): Ticket {
   const t = c.store.createTicket({ project_id: c.project.id, title, permission_mode: 'bypassPermissions', created_by: c.who });
   const cwd = join(projectDir(c.dataDir, c.project.id), 'tickets', String(t.id));
   mkdirSync(cwd, { recursive: true });
@@ -80,7 +81,7 @@ function taskmaster(c: SeedCtx): Ticket {
 }
 
 /** Writes a minion's chat: each call adds one event a few seconds after the last, ending about now. */
-function chat(c: SeedCtx, t: Ticket, steps: number) {
+export function chat(c: SeedCtx, t: Ticket, steps: number) {
   let at = Date.now() - steps * 7000;
   let n = 0;
   const put = (kind: string, data: unknown) => Number(c.store.db.prepare('INSERT INTO events (ticket_id, kind, data, created_at) VALUES (?, ?, ?, ?)').run(t.id, kind, JSON.stringify(data), (at += 7000)).lastInsertRowid);
@@ -112,8 +113,8 @@ function chat(c: SeedCtx, t: Ticket, steps: number) {
   };
 }
 
-const hex = () => Math.random().toString(16).slice(2, 14).padEnd(12, '0');
-const route = (c: SeedCtx, t: Ticket, eventId?: number) => `#/p/${c.project.id}/t/${t.number}${eventId ? `?e=${eventId}` : ''}`;
+export const hex = () => Math.random().toString(16).slice(2, 14).padEnd(12, '0');
+export const route = (c: SeedCtx, t: Ticket, eventId?: number) => `#/p/${c.project.id}/t/${t.number}${eventId ? `?e=${eventId}` : ''}`;
 
 /** A claim's queue (#1334): `past` holders an hour apart, a holder mid-plan, and waiting, chained and new minions. */
 function claimQueue(c: SeedCtx, past: number): string {
@@ -160,7 +161,7 @@ function claimQueue(c: SeedCtx, past: number): string {
 }
 
 /** A code-made PNG "screenshot" (#960): a settings page as plain boxes, `rects` as [x, y, w, h, rgb]. */
-function pngOf(w: number, h: number, rects: [number, number, number, number, number][]): Buffer {
+export function pngOf(w: number, h: number, rects: [number, number, number, number, number][]): Buffer {
   const raw = Buffer.alloc((w * 3 + 1) * h);
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
@@ -2091,6 +2092,7 @@ mock.boards('#takes', { boards: [
       return `#/p/${c.project.id}/ci/numbers`;
     },
   },
+  'request-cards': requestCardsSeed,
   'inbox-full': {
     about: 'a Needs-you inbox of 25 minions waiting on people, enough to scroll it open (#668)',
     seed(c) {

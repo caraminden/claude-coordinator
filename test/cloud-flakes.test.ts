@@ -3,7 +3,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { after, test } from 'node:test';
+import { after, mock, test } from 'node:test';
 import { CLOUD_SOURCE, cloudCostUsd, HELPERS_SWITCH, keepNights, nightSightings, readNight, SWEEP, sweepsKey, type SweepNight } from '../src/cloud-flakes.ts';
 import { pickPlace } from '../src/cloud-pick.ts';
 import { Store } from '../src/db.ts';
@@ -156,11 +156,15 @@ test('a minion posts its night; the tab shows it beside the flakes, with its cos
   store.setSetting(OUTSIDE_SWITCH, true);
   after(() => store.setSetting(OUTSIDE_SWITCH, null));
   assert.equal((await call('POST', '/api/tickets/:ticket/cloud-helpers/ask', { req: body({ ...step, files: -1 }), ticket: store.getTicket(t.id) })).status, 400);
+  // Both steps asked in one millisecond: each still gets its own row in the books.
+  mock.timers.enable({ apis: ['Date'], now: Date.now() });
   const home = await ask();
   assert.deepEqual([home.status, home.body.place, home.body.why], [200, 'home', "this turn runs on no person's own Claude login, so no cloud session may take it"], 'no turn on a Claude login: never a cloud session');
   const user = store.createUser({ name: 'Stepper', login: 'stepper' });
   store.setSetting(turnKey(t.id), { person: user.id, account: 1 });
   const cloud = await ask();
+  mock.timers.reset();
+  assert.notEqual(cloud.body.key, home.body.key);
   assert.deepEqual([cloud.body.place, cloud.body.why], ['cloud', pickPlace({ on: true, machine: false, workflow: false, public: false, slower: null }, { kind: 'run', files: [] }).why], "pickPlace's answer");
   const news = (key: string, b: unknown) => call('POST', '/api/tickets/:ticket/cloud-helpers/step', { req: body(b), url: new URL(`http://x/?key=${encodeURIComponent(key)}`), ticket: store.getTicket(t.id) });
   assert.equal((await news(`${t.id + 1}:5`, { state: 'started' })).status, 404, "another minion's step");

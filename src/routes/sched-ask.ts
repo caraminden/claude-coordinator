@@ -150,6 +150,8 @@ export function gpuAnswer(v: { id: number; state: string; machine: string | null
   return answer('gpu', 'refused', { ...o, why: v.error ?? `it ended ${v.state}` });
 }
 
+let lastStepAt = 0;
+
 /** A citadel-cloud step: where it runs, picked on the server, booked as it asks (Plot 13 S6). */
 async function askStep(app: App, who: Asker, body: Record<string, unknown>): Promise<JobAnswer> {
   const ticket = who.ticket;
@@ -165,7 +167,8 @@ async function askStep(app: App, who: Asker, body: Record<string, unknown>): Pro
   const turn = app.store.getSetting<TurnState>(turnKey(ticket.id));
   const job = { kind: ask.kind, files: Array.from({ length: ask.files }, () => '') };
   const { place, why } = stepPick({ on, machine, workflow: ask.workflow, public: pub, slower: ask.slower }, job, { github: slug ? (app.outside?.busy(slug) ?? null) : null, cloud: cloudRefusal(turn) });
-  const at = Date.now();
+  // Never the same millisecond twice: two steps asked at once would share one row in the books.
+  const at = (lastStepAt = Math.max(Date.now(), lastStepAt + 1));
   const key = `${ticket.id}:${at}`;
   // Perigee's room for it as the scheduler sees it: the reason it waits there, if it does (citadel-heavy then waits for its slot).
   const look = place === 'home' && ask.kind === 'run' ? app.outside?.look({ kind: 'cloud-step', key, scheme: who.scheme.id, asker: { person: who.person }, where: 'perigee', since: at }) : undefined;

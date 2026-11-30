@@ -274,6 +274,64 @@ test("CPU of a child that started and ended between two looks still counts, thro
   assert.equal(gone.runners[0].cpu, 15);
 });
 
+test('on Windows a build cut off from its runner by Git Bash counts to the slot its command line or exe names, process by process (#2391)', () => {
+  // Cara's desktop, 2026-11-29: the Listener's only child is Runner.Worker; Git Bash's launcher exits, so each bash's parent is gone.
+  const slot = (n: number) => `C:\\citadel-pool\\peek-auras\\slot-${n}`;
+  const procs = [
+    { pid: 10, ppid: 1, path: `${slot(2)}\\bin\\Runner.Listener.exe`, cpu: 1, mem: 100 },
+    { pid: 11, ppid: 10, path: `${slot(2)}\\bin\\Runner.Worker.exe`, cpu: 1, mem: 100 },
+    { pid: 20, ppid: 1, path: `${slot(1)}\\bin\\Runner.Listener.exe`, cpu: 1, mem: 100 },
+    { pid: 21, ppid: 1, path: `C:\\citadel-pool\\peek-auras\\slot-12\\bin\\Runner.Listener.exe`, cpu: 1, mem: 100 },
+    // The step's bash names its script by msys path; its cargo and rustc hang under it.
+    { pid: 30, ppid: 99, path: 'C:\\Program Files\\Git\\usr\\bin\\bash.exe', cmd: '"C:\\Program Files\\Git\\usr\\bin\\bash.exe" /c/citadel-pool/peek-auras/slot-2/_work/peek-auras/peek-auras/tools/ci-win/keep-dumps.sh', cpu: 1, mem: 10 },
+    { pid: 31, ppid: 30, path: 'C:\\Users\\x\\.cargo\\bin\\cargo.exe', cpu: 2, mem: 10 },
+    { pid: 32, ppid: 31, path: 'C:\\Users\\x\\.rustup\\rustc.exe', cpu: 84, mem: 1000 },
+    // A bash run by a relative path names no slot, but the rustc under its cargo does, by its --out-dir.
+    { pid: 40, ppid: 98, path: 'C:\\Program Files\\Git\\usr\\bin\\bash.exe', cmd: '"C:\\Program Files\\Git\\usr\\bin\\bash.exe" tools/ci-win/test-parallel.sh --workspace', cpu: 1, mem: 10 },
+    { pid: 41, ppid: 40, path: 'C:\\Users\\x\\.cargo\\bin\\cargo.exe', cpu: 3, mem: 10 },
+    { pid: 42, ppid: 41, path: 'C:\\Users\\x\\.rustup\\rustc.exe', cmd: '--crate-type lib --out-dir C:\\citadel-pool\\peek-auras\\slot-1\\_work\\peek-auras\\target\\debug\\deps -C', cpu: 50, mem: 500 },
+    { pid: 43, ppid: 42, path: 'C:\\VS\\link.exe', cpu: 5, mem: 50 },
+    // A test executable lives in the slot's folder, under a bash that names none.
+    { pid: 50, ppid: 97, path: 'C:\\Program Files\\Git\\usr\\bin\\xargs.exe', cmd: '', cpu: 1, mem: 1 },
+    { pid: 51, ppid: 50, path: `${slot(2)}\\_work\\peek-auras\\target\\debug\\deps\\suite-627dc978df6a1357.exe`, cpu: 7, mem: 70 },
+    // A shared sccache server and the person's own programs are nobody's.
+    { pid: 60, ppid: 96, path: 'C:\\actions-runner-peek-auras-shared\\sccache.exe', cmd: '"C:\\actions-runner-peek-auras-shared\\sccache.exe"', cpu: 9, mem: 9 },
+    { pid: 70, ppid: 95, path: 'C:\\Users\\Cara\\Downloads\\peek-auras.exe', cmd: '', cpu: 900, mem: 9000 },
+  ];
+  const first = runnerUse(procs, null);
+  assert.deepEqual(first.runners, [
+    { dir: slot(2), cpu: null, mem: 100 + 100 + 10 + 10 + 1000 + 70 },
+    { dir: slot(1), cpu: null, mem: 100 + 500 + 50 },
+    { dir: 'C:\\citadel-pool\\peek-auras\\slot-12', cpu: null, mem: 100 },
+  ]);
+  // 30 s on: rustc 32 used 98 more; rustc 42 ended (its 50 s don't cancel anyone's) and a new one, 44, used 20; link went with it.
+  const next = procs.filter((p) => p.pid !== 42 && p.pid !== 43).map((p) => (p.pid === 32 ? { ...p, cpu: 182 } : p));
+  next.push({ pid: 44, ppid: 41, path: 'C:\\Users\\x\\.rustup\\rustc.exe', cmd: '--out-dir /c/citadel-pool/peek-auras/slot-1/_work/peek-auras/target', cpu: 20, mem: 400 });
+  assert.deepEqual(
+    runnerUse(next, first.seen).runners.map((r) => [r.dir, r.cpu]),
+    [
+      [slot(2), 98],
+      [slot(1), 20],
+      ['C:\\citadel-pool\\peek-auras\\slot-12', 0],
+    ],
+  );
+});
+
+test("a slot's name and repo read from a .runner written with GitHub's just-in-time keys (#2391)", async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'slot-'));
+  try {
+    writeFileSync(join(dir, '.runner'), `\uFEFF${JSON.stringify({ AgentId: '7', AgentName: 'peek-auras-slot-2-1234', GitHubUrl: 'https://github.com/caraminden/Peek-Auras', WorkFolder: '_work' })}`);
+    let t = 0;
+    const procs = [{ pid: 10, ppid: 1, path: join(dir, 'bin', 'Runner.Listener'), cpu: 1, mem: 1, reaped: 0 }];
+    const sampler = new Sampler({ os: 'linux', now: () => (t += 30_000), times: () => ({ idle: t, total: t * 2 }), procs: () => procs });
+    await sampler.take();
+    const s = (await sampler.take())!;
+    assert.deepEqual([s.runners[0].name, s.runners[0].repo], ['peek-auras-slot-2-1234', 'caraminden/peek-auras']);
+  } finally {
+    rmSync(dir, { recursive: true, force: true }); // timing-ok: own temp dir
+  }
+});
+
 test("linuxProcs reads the time of a process's reaped children", () => {
   const dir = mkdtempSync(join(tmpdir(), 'proc-'));
   mkdirSync(join(dir, '77'));

@@ -5,7 +5,9 @@
 .DESCRIPTION
   Citadel #534. Read-only: it changes nothing and touches no runner. The runner agent (runner-agent.mjs) runs it every
   30 seconds and works the numbers out itself; this only reads what Node can't see on Windows:
-    procs     every process as [pid, parent pid, path, CPU seconds so far, memory bytes]
+    procs     every process as [pid, parent pid, path, CPU seconds so far, memory bytes, its command line up to the
+              first `_work` (a runner's work folder), or '' when it names none]: Git Bash cuts a build off from its
+              runner, so that is how the agent finds whose it is (#2391)
     queue     threads waiting for a core (the processor queue length)
     quser     quser's lines, for whether a person is at the PC and how long since their last input
     hv        with Hyper-V on, the PC's true CPU % (the host's own counters leave guests out) and each VM's share,
@@ -24,8 +26,13 @@ function Read-OrNull([scriptblock]$Block) {
   try { & $Block } catch { $null }
 }
 
-$procs = @(Get-CimInstance -Query 'SELECT ProcessId, ParentProcessId, ExecutablePath, KernelModeTime, UserModeTime, WorkingSetSize FROM Win32_Process' | ForEach-Object {
-    , @([int]$_.ProcessId, [int]$_.ParentProcessId, [string]$_.ExecutablePath, [math]::Round(([double]$_.KernelModeTime + [double]$_.UserModeTime) / 1e7, 2), [long]$_.WorkingSetSize)
+$procs = @(Get-CimInstance -Query 'SELECT ProcessId, ParentProcessId, ExecutablePath, CommandLine, KernelModeTime, UserModeTime, WorkingSetSize FROM Win32_Process' | ForEach-Object {
+    $c = [string]$_.CommandLine
+    $i = $c.IndexOf('_work', [StringComparison]::OrdinalIgnoreCase)
+    # The 200 characters before it hold the runner's folder; a rustc's whole line can run to kilobytes.
+    $s = [math]::Max(0, $i - 200)
+    $cmd = if ($i -ge 0) { $c.Substring($s, [math]::Min($c.Length, $i + 6) - $s) } else { '' }
+    , @([int]$_.ProcessId, [int]$_.ParentProcessId, [string]$_.ExecutablePath, [math]::Round(([double]$_.KernelModeTime + [double]$_.UserModeTime) / 1e7, 2), [long]$_.WorkingSetSize, $cmd)
   })
 
 $queue = Read-OrNull { [int](Get-CimInstance -ClassName Win32_PerfFormattedData_PerfOS_System).ProcessorQueueLength }

@@ -930,12 +930,15 @@ export function personIdle(lines) {
 
 /**
  * Each runner's CPU seconds since the last look and its memory now, from a process list: a runner is a
- * Runner.Listener and everything under it. `procs` are { pid, ppid, path, cpu, mem, reaped? }; `reaped` is the CPU
+ * Runner.Listener and everything under it. `procs` are { pid, ppid, path, cpu, mem, reaped?, cmd? }; `reaped` is the CPU
  * seconds of children that already ended and were collected (Linux's cutime + cstime). `prev` is the last look's
  * result's `seen` (null on the first, when CPU can't be told yet).
  * A tree's running total is each live process's own seconds plus its reaped children's: when a child ends its seconds
  * move from its own to its parent's reaped, so the total never drops, and a compile that began and ended between two
- * looks still counts. Windows has no reaped time (its runners still read low on short-lived processes).
+ * looks still counts. Windows has no reaped time, so there a runner's CPU is each process's own since the last look (one
+ * that ended between looks is missed). Git Bash leaves every process it starts with a parent that has exited (#2391), so
+ * a process out of every runner's tree whose exe or command line (`cmd`, sample-load.ps1) names `<dir>\_work` counts to
+ * that runner, with everything under it.
  */
 export function runnerUse(procs, prev) {
   const kids = new Map();
@@ -943,31 +946,51 @@ export function runnerUse(procs, prev) {
   const seen = new Map(procs.map((p) => [p.pid, p.cpu]));
   const totals = new Map();
   seen.totals = totals;
-  const runners = [];
-  for (const root of procs) {
-    // A Linux runner that updated itself runs from bin.<version>: bin is a symlink there, and /proc resolves it.
-    const m = /^(.*)[\\/]bin(?:\.[\d.]+)?[\\/]Runner\.Listener(?:\.exe)?$/i.exec(root.path ?? '');
-    if (!m) continue;
-    let total = 0;
-    let mem = 0;
-    const done = new Set();
+  const use = [];
+  const done = new Set();
+  const add = (r, root) => {
     const walk = [root];
     while (walk.length) {
       const p = walk.pop();
       // A pid used again can point a parent at its own child.
       if (done.has(p.pid)) continue;
       done.add(p.pid);
-      total += p.cpu + (p.reaped ?? 0);
-      mem += p.mem;
+      r.total += p.cpu + (p.reaped ?? 0);
+      r.fresh += Math.max(0, p.cpu - (prev?.get(p.pid) ?? 0));
+      r.mem += p.mem;
       walk.push(...(kids.get(p.pid) ?? []));
     }
-    totals.set(m[1], total);
-    const before = prev?.totals?.get(m[1]);
-    // No earlier total for this runner (it just started) counts all it has used.
-    runners.push({ dir: m[1], cpu: prev ? (before === undefined ? total : Math.max(0, total - before)) : null, mem });
+  };
+  for (const root of procs) {
+    // A Linux runner that updated itself runs from bin.<version>: bin is a symlink there, and /proc resolves it.
+    const m = /^(.*)[\\/]bin(?:\.[\d.]+)?[\\/]Runner\.Listener(?:\.exe)?$/i.exec(root.path ?? '');
+    if (!m) continue;
+    const r = { dir: m[1], linux: root.reaped !== undefined, work: `${slashed(m[1])}/_work/`, total: 0, fresh: 0, mem: 0 };
+    use.push(r);
+    add(r, root);
   }
+  for (const p of procs) {
+    if (done.has(p.pid)) continue;
+    const named = `${slashed(p.path ?? '')} ${slashed(p.cmd ?? '')}`;
+    const r = use.find((x) => named.includes(x.work));
+    if (r) add(r, p);
+  }
+  const runners = use.map((r) => {
+    totals.set(r.dir, r.total);
+    const before = prev?.totals?.get(r.dir);
+    // No earlier total for this runner (it just started) counts all it has used.
+    const cpu = !prev ? null : !r.linux ? r.fresh : before === undefined ? r.total : Math.max(0, r.total - before);
+    return { dir: r.dir, cpu, mem: r.mem };
+  });
   return { runners, seen };
 }
+
+/** A path as runnerUse compares it: lower case, forward slashes, and Git Bash's /c/ as c:/. */
+const slashed = (s) =>
+  s
+    .toLowerCase()
+    .replaceAll('\\', '/')
+    .replace(/(^|[\s"'=])\/([a-z])\//g, '$1$2:/');
 
 /** Linux's process list from /proc, as runnerUse reads it. A process that ends mid-read is skipped. */
 export function linuxProcs(proc = '/proc') {
@@ -992,10 +1015,11 @@ export function linuxProcs(proc = '/proc') {
 /** A runner folder's name and repo on GitHub, from the .runner file its setup wrote; just the folder if it doesn't read. */
 function runnerIdentity(dir, read = readFileSync) {
   try {
-    const conf = JSON.parse(String(read(join(dir, '.runner'), 'utf8')).replace(/^\uFEFF/, ''));
+    // A one-job runner's .runner, from GitHub's just-in-time config, spells its keys AgentName and GitHubUrl.
+    const conf = Object.fromEntries(Object.entries(JSON.parse(String(read(join(dir, '.runner'), 'utf8')).replace(/^\uFEFF/, ''))).map(([k, v]) => [k.toLowerCase(), v]));
     return {
-      name: String(conf.agentName ?? ''),
-      repo: String(conf.gitHubUrl ?? '')
+      name: String(conf.agentname ?? ''),
+      repo: String(conf.githuburl ?? '')
         .replace(/^https:\/\/github\.com\//i, '')
         .toLowerCase(),
     };
@@ -1028,7 +1052,7 @@ export class Sampler {
     if (this.count % MSVC_EVERY === 1) this.msvc = (await this.msvcLook()) ?? this.msvc;
     return {
       ...(this.msvc === null ? {} : { msvc: this.msvc }),
-      procs: (raw.procs ?? []).map(([pid, ppid, path, cpu, mem]) => ({ pid, ppid, path, cpu, mem })),
+      procs: (raw.procs ?? []).map(([pid, ppid, path, cpu, mem, cmd]) => ({ pid, ppid, path, cpu, mem, ...(cmd ? { cmd } : {}) })),
       queue: raw.queue ?? null,
       idle_sec: personIdle(raw.quser),
       hv: raw.hv ?? null,

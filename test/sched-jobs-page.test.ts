@@ -61,3 +61,34 @@ test("a job on a machine the page doesn't list for this person folds into Other 
   assert.equal(p.running[0]!.place, 'elsewhere');
   assert.equal(p.places.find((x) => x.key === 'elsewhere')!.room, '1 running');
 });
+
+test("switched on (S6): GitHub's lane counts its account's jobs of 20, and each person's cloud sessions are a lane on their own login", () => {
+  const github = new Map([['caraminden', { running: 12, queued: 3, shipQueued: 2 }]]);
+  const people = [
+    { id: 1, name: 'Cara' },
+    { id: 2, name: 'Josh' },
+  ];
+  const on = { github, me: 1, people, cloudOff: null };
+  const p = buildPage({ ...input([row({ kind: 'cloud-step', place: 'cloud', person_id: 2, started_at: NOW - 1000 })]), ...on });
+  assert.equal(p.places.find((x) => x.key === 'github')!.room, '12 of 20 jobs');
+  assert.deepEqual(
+    p.places.filter((x) => x.key.startsWith('cloud')).map((x) => [x.key, x.name, x.room]),
+    [
+      ['cloud:1', 'Your cloud sessions', 'on your own Claude login'],
+      ['cloud:2', "Josh's cloud sessions", '1 running'],
+    ],
+  );
+  assert.equal(p.running[0]!.place, 'cloud:2');
+  const two = buildPage({ ...input([]), ...on, github: new Map([...github, ['josh', { running: 1, queued: 0, shipQueued: 0 }]]), cloudOff: 'cloud helpers and cloud sessions are switched off' });
+  assert.equal(two.places.find((x) => x.key === 'github')!.room, 'caraminden: 12 of 20 jobs · josh: 1 of 20 jobs');
+  assert.equal(two.places.find((x) => x.key === 'cloud:1')!.room, 'off: cloud helpers and cloud sessions are switched off');
+  // Off, the lanes are as before: one GitHub lane and one cloud lane.
+  const off = buildPage(input([]));
+  assert.deepEqual(
+    off.places.filter((x) => x.key === 'github' || x.key.startsWith('cloud')).map((x) => [x.key, x.room]),
+    [
+      ['github', ''],
+      ['cloud', "a person's own Claude login"],
+    ],
+  );
+});

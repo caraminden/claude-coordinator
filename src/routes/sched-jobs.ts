@@ -72,8 +72,7 @@ export interface PageInput {
 const PLACE_NAMES: Record<string, string> = { perigee: 'perigee', github: "GitHub's runners", cloud: 'Cloud sessions', other: 'Other runners', elsewhere: 'Other machines' };
 
 /** The machine's key in the page's lanes. */
-const placeKey = (j: SchedJob, known: Set<number>) =>
-  j.place === 'machine' && j.machine_id != null ? (known.has(j.machine_id) ? `m${j.machine_id}` : 'elsewhere') : j.place === 'cloud' && j.person_id != null ? `cloud:${j.person_id}` : (j.place ?? null);
+const placeKey = (j: SchedJob, known: Set<number>) => (j.place === 'machine' && j.machine_id != null ? (known.has(j.machine_id) ? `m${j.machine_id}` : 'elsewhere') : j.place === 'cloud' && j.person_id != null ? `cloud:${j.person_id}` : (j.place ?? null));
 
 const fmtThreads = (n: number) => `${Math.round(n * 10) / 10}`;
 

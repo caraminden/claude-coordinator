@@ -347,7 +347,7 @@ test("perigee's heavy jobs and cloud steps: booked from their history lines as t
     '2026-11-29T14:03:00-0800\tCI fallback\tjob 5\there\t0\t100\t0\t-\t9\tnone',
   ];
   writeFileSync(join(dir, 'history'), `${lines.join('\n')}\n2026-11-29T14:04:00-0800\tCitadel half a li`);
-  writeFileSync(join(dir, 'cloud-history'), '2026-11-29T22:10:00.000Z\tCitadel #2431\tnpm test\tcloud\t0\t600\t0\t-\n');
+  writeFileSync(join(dir, 'cloud-history'), '2026-11-29T22:10:00.000Z\tCitadel #2431\tnpm test\tcloud\t0\t600\t0\t-\n2026-11-29T22:11:00.000Z\tCitadel #2437\tnpm test\tcloud\t0\t60\t0\tk:7:100\n');
   const ingest = new BooksIngest(store, dir);
   await ingest.run();
   await ingest.run();
@@ -357,7 +357,8 @@ test("perigee's heavy jobs and cloud steps: booked from their history lines as t
   const at = Date.parse('2026-11-29T13:58:18-0800');
   assert.deepEqual([a!.place, a!.project_id, a!.asked_at, a!.started_at, a!.ended_at, a!.cores, a!.wait_why, a!.outcome, a!.label], ['perigee', citadel.id, at, at, at + 15_000, 2, null, 'done', 'node --test a']);
   assert.deepEqual([b!.started_at! - b!.asked_at, b!.wait_why, b!.outcome, b!.cores], [40_000, 'slots', 'exit 1', null]);
-  const [c] = store.schedJobs({ kind: 'cloud-step' });
+  const [c, ...more] = store.schedJobs({ kind: 'cloud-step' });
+  assert.deepEqual(more, [], 'a step the server booked as it asked (k:) is not booked again from its history line');
   assert.deepEqual([c!.place, c!.started_at, c!.ended_at], ['cloud', Date.parse('2026-11-29T22:10:00.000Z') - 600_000, Date.parse('2026-11-29T22:10:00.000Z')]);
   // The rest of the half line comes, then a trim (the newest half kept, by a rename) reads it all again, once each.
   appendFileSync(join(dir, 'history'), 'ne\tx\there\t0\t1\t0\t-\t-\tnone\n');

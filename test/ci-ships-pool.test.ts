@@ -36,6 +36,11 @@ test('the job poll asks with ETags: an unchanged answer makes no counted call, a
     ],
   );
   assert.deepEqual([...sights[0].known].sort(), [`${repo}#1`, `${repo}#2`]);
+  // GitHub's own runners' jobs are in sight apart, for S6's count of Citadel's jobs there (src/sched-outside.ts).
+  assert.deepEqual(
+    sights[0].hosted?.map((h) => [h.id, h.run, h.status, h.ship]),
+    [[23, 2, 'queued', false]],
+  );
   // Unchanged: every path answers 304, and the running run's jobs aren't asked at all.
   gh.counted.length = 0;
   gh.asked.length = 0;
@@ -43,6 +48,7 @@ test('the job poll asks with ETags: an unchanged answer makes no counted call, a
   assert.deepEqual(gh.counted, []);
   assert.ok(!gh.asked.includes(jobsOf(2)), "a running run GitHub says didn't change isn't read again");
   assert.equal(sights[1].jobs.length, 3, 'its jobs still come from the last read');
+  assert.equal(sights[1].hosted?.length, 1, 'and its hosted job too');
   // Its steps moved (a new ETag) but the run didn't: read again once POOL.runningMs has gone by.
   (gh.pages[jobsOf(2)] as { jobs: { steps?: unknown }[] }).jobs[0].steps = [{ name: 'a', status: 'completed' }];
   await w.tick(2 * POOL.pollMs);

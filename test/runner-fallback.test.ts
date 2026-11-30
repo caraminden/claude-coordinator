@@ -53,7 +53,7 @@ test('the route: public to GitHub, private Linux to perigee, private Windows to 
   assert.equal(routeOf(linux, null, null).route, 'wait', 'unknown visibility waits');
 });
 
-function world(o: { pub?: boolean; minutes?: { used: number; included: number }; perigee?: boolean; quiet?: boolean; kept?: Record<string, { at: number; kind: string }>; at?: number; reasons?: string[] } = {}) {
+function world(o: { pub?: boolean; minutes?: { used: number; included: number }; perigee?: boolean; quiet?: boolean; kept?: Record<string, { at: number; kind: string }>; at?: number; reasons?: string[]; busy?: FallbackDeps['githubBusy'] } = {}) {
   let now = o.at ?? NOW;
   const told: { repo: string; text: string }[] = [];
   const restarts: { repo: string; run: number }[] = [];
@@ -67,6 +67,7 @@ function world(o: { pub?: boolean; minutes?: { used: number; included: number };
     github: async (repo, run) => (restarts.push({ repo, run }), { ok: true, why: 'started again on GitHub as run 77' }),
     tell: (repo, text) => told.push({ repo, text }),
     log: () => {},
+    ...(o.busy ? { githubBusy: o.busy } : {}),
     ...(o.kept ? { told: { load: () => structuredClone(o.kept!), save: (all: Record<string, { at: number; kind: string }>) => Object.assign(o.kept!, all) } } : {}),
     ...(o.perigee
       ? {
@@ -115,6 +116,32 @@ test("at 10 minutes with no machine, a public repo's job restarts on GitHub, and
   w.fb.look([look(j, true)]);
   await w.settle();
   assert.deepEqual([w.told.length, w.restarts.length], [1, 1], 'once');
+});
+
+test("switched on (S6), a job GitHub would take waits while a ship's tests wait for a slot there, says so once, and goes once they're in", async () => {
+  let busy: string | null = "a ship's tests wait for a slot on GitHub's runners (20 of 20 jobs in use)";
+  const asked: [string, boolean][] = [];
+  const w = world({ pub: true, busy: (repo, ship) => (asked.push([repo, ship]), busy) });
+  const j = job({ repo: 'caraminden/claude-coordinator', ship: false });
+  w.fb.look([look(j, true)]);
+  w.tick(FALLBACK.afterMs);
+  w.fb.look([look(j, true)]);
+  await w.settle();
+  assert.deepEqual(w.restarts, [], 'not sent to GitHub');
+  assert.equal(w.told.length, 1);
+  assert.match(w.told[0].text, /its repo is public, so GitHub's runners run it for free, but a ship's tests wait for a slot on GitHub's runners \(20 of 20 jobs in use\), so it waits and goes to GitHub once they have room/);
+  assert.deepEqual(asked.at(-1), ['caraminden/claude-coordinator', false]);
+  w.tick(MIN);
+  w.fb.look([look(j, true)]);
+  await w.settle();
+  assert.deepEqual([w.told.length, w.restarts.length], [1, 0], 'told once while it holds');
+  busy = null;
+  w.tick(MIN);
+  w.fb.look([look(j, true)]);
+  await w.settle();
+  assert.deepEqual(w.restarts, [{ repo: 'caraminden/claude-coordinator', run: 1 }], 'GitHub has room: it goes');
+  assert.equal(w.told.length, 2);
+  assert.match(w.told[1].text, /started again on GitHub as run 77/);
 });
 
 test('a look where a machine could take it starts the 10 minutes over', async () => {

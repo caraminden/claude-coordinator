@@ -112,6 +112,8 @@ beforeEach(() => {
     pollMs: 100,
     everyMs: 500,
     place: async () => ({ on: true, machine: false }),
+    ask: async () => null,
+    step: async () => {},
     isPublic: () => false,
     heavy: fakeHeavy,
     heavyDir: () => heavyDir,
@@ -382,6 +384,35 @@ test("a cloud session that goes quiet falls back to perigee's slot by itself; a 
   assert.equal(await helper(job('', { kind: 'brief', brief: 'Look into X.', minutes: 60 })), AT_HOME);
   assert.equal(heavyCalls().length, 1, 'a brief never goes to citadel-heavy');
   assert.deepEqual(claudeCalls(), [], 'nor to a session with helpers off');
+});
+
+test("switched on (S6), the server's answer picks: its place and its wait reason, and a cloud step's started and ended go to its books row", async () => {
+  const asks: unknown[] = [];
+  const news: [string, unknown][] = [];
+  io.place = async () => ({ on: true, machine: true });
+  io.ask = async (a) => (asks.push(a), { place: 'cloud', why: 'a cloud session on your own login', wait: "a ship's tests wait for a slot on GitHub's runners", key: '7:123' });
+  io.step = async (key, n) => void news.push([key, n]);
+  assert.equal(await helper(job('echo asked')), 0);
+  assert.deepEqual(asks, [{ kind: 'run', files: 0, workflow: false, runnerInput: false, slower: null, what: 'echo asked' }]);
+  assert.equal(heavyCalls().length, 0, 'the server said cloud, though io.place says a machine has room');
+  assert.match(said.join('\n'), /waits there: a ship's tests wait/);
+  assert.deepEqual(news, [
+    ['7:123', { state: 'started' }],
+    ['7:123', { state: 'ended', code: 0 }],
+  ]);
+  const last = readFileSync(join(heavyDir, 'cloud-history'), 'utf8').trim().split('\n').at(-1)!.split('\t');
+  assert.equal(last[7], 'k:7:123', 'the history line names its booked row, so the books skip it');
+  const vm = readFileSync(join(root, 'vm-dir'), 'utf8');
+  await until('the VM saw DONE and ended', () => existsSync(join(vm, 'said')) && /DONE/.test(readFileSync(join(vm, 'said'), 'utf8')));
+  // The server's home: perigee's slot, with no step news (citadel-heavy books its own row).
+  news.length = 0;
+  io.ask = async () => ({ place: 'home', why: "this turn runs on no person's own Claude login", wait: null, key: '7:124' });
+  assert.equal(await helper(job('npm test')), 0);
+  assert.deepEqual(
+    heavyCalls().map((c) => c.args.join(' ')),
+    ['--here bash -c npm test'],
+  );
+  assert.deepEqual(news, []);
 });
 
 test('a cloud run is remembered for the next pick\'s "WAY slower" check', async () => {

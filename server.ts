@@ -2685,7 +2685,12 @@ function schedPlaces(): WatchPlace[] {
   if (outsideOn(store)) {
     places.push(githubPlace());
     const sw = { helpers: helpersOn(store), sessions: runner.cloud.on() };
-    places.push(...cloudPlaces(store.listUsers().map((u) => ({ id: u.id, name: u.name, login: claudeLink.linked(u.id) === 'linked' })), sw));
+    places.push(
+      ...cloudPlaces(
+        store.listUsers().map((u) => ({ id: u.id, name: u.name, login: claudeLink.linked(u.id) === 'linked' })),
+        sw,
+      ),
+    );
   } else places.push({ id: 'github', type: 'github', name: "GitHub's runners", os: ['linux', 'windows'], threads: null, takes: { ci: { schemes: 'all' } } });
   for (const m of store.listMachines()) {
     if (m.owner_id === null) continue;

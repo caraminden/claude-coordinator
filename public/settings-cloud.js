@@ -7,7 +7,7 @@ import { optimistic } from './ui/optimistic.js';
 /**
  * An admin switch for every scheme, off by default: cloud sessions (#2193) or cloud helpers (#2200), each a boolean in
  * api/app/settings. The switch and its words are one button, so the whole line is the tap target.
- * @param {{ field: 'cloud_sessions' | 'cloud_helpers', id: string, title: string, label: string, help: [string, string], on: string, off: string }} c
+ * @param {{ field: 'cloud_sessions' | 'cloud_helpers' | 'sched_outside', id: string, title: string, label: string, help: [string, string], on: string, off: string }} c
  */
 function cloudSwitchField(c) {
   const state = h('span', {}, 'Loading…');
@@ -33,7 +33,7 @@ function cloudSwitchField(c) {
     });
   };
   api('api/app/settings').then(
-    (/** @type {{ cloud_sessions?: boolean, cloud_helpers?: boolean }} */ s) => show(!!s[c.field]),
+    (/** @type {{ cloud_sessions?: boolean, cloud_helpers?: boolean, sched_outside?: boolean }} */ s) => show(!!s[c.field]),
     (err) => {
       state.textContent = `Could not load it: ${err.message}`;
     },
@@ -66,4 +66,19 @@ export const cloudHelpersField = () =>
     ],
     on: "On: minions are told of citadel-cloud, which picks a machine, GitHub's runners or a cloud session, in that order.",
     off: "Off: minions aren't told of citadel-cloud; a step handed to it runs on Citadel's own server.",
+  });
+
+/** The scheduler's switch for GitHub's runners and cloud sessions (Plot 13 S6): off, both behave as before it. */
+export const schedOutsideField = () =>
+  cloudSwitchField({
+    field: 'sched_outside',
+    id: 'sched-outside',
+    title: "Scheduler: GitHub's runners and cloud sessions",
+    label: "the scheduler's GitHub and cloud places",
+    help: [
+      "Whether the job scheduler counts Citadel's jobs on GitHub's runners and places citadel-cloud's steps itself, in every scheme. On, a job no machine can take waits while a ship's tests wait for a slot on GitHub, and a step goes to a cloud session only on its own person's Claude login.",
+      'Off, CI overflow and citadel-cloud pick as before. It never changes Cloud sessions or Cloud helpers.',
+    ],
+    on: "On: the scheduler counts GitHub's runners and places cloud steps.",
+    off: 'Off: CI overflow and citadel-cloud pick as before.',
   });

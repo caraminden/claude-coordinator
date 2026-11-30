@@ -97,6 +97,20 @@ export interface MachineTask {
   args?: boolean;
 }
 
+export interface TaskHint {
+  say: string;
+  exit?: number;
+  match?: string;
+}
+
+/** What the page shows of machine-agent.json past the row (#2472; src/machine-folders.ts MachineConfig). */
+export interface MachineConfig {
+  servers: { name: string; run: string[] }[];
+  tasks: Record<string, Record<string, { hints: TaskHint[]; screen: boolean }>>;
+  jobs: { dir: string; distro?: string; folders: Record<string, string>; max_limit_h: number | null; max_disk_gb: number | null; gpu: boolean } | null;
+  hand: string[];
+}
+
 export interface MachineProgram {
   name: string;
   path: string;

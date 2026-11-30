@@ -3,7 +3,7 @@
 // minions never reach these (people only).
 import { managesMachine } from '../access.ts';
 import type { Machine } from '../db.ts';
-import type { FolderAsk } from '../machine-folders.ts';
+import type { FolderAsk, TaskHint } from '../machine-folders.ts';
 import { HttpError, json, readJson, type Ctx, type Route } from '../http.ts';
 import { repoSlug } from '../repo-slug.ts';
 
@@ -44,12 +44,24 @@ function tasksEditable({ app, machine, session }: Ctx): Machine {
 
 const refused = (a: { ok: false; error: string }) => new HttpError(422, a.error);
 
-/** Sends one edit to the agent and answers with the machine's row as it now is. */
-async function edit(ctx: Ctx, ask: Omit<FolderAsk, 'id'>) {
+/**
+ * Sends one edit to the agent and answers with the machine's row as it now is, and the file as the page shows it
+ * (config: null from an agent whose module is from before). `after` runs once the agent has written it.
+ */
+async function edit(ctx: Ctx, ask: Omit<FolderAsk, 'id'>, after?: (machine: Machine) => void) {
   const machine = tasksEditable(ctx);
   const a = await ctx.app.machines.folderEdits.ask(machine.id, ask);
   if (!a.ok) throw refused(a);
-  return json(ctx.res, 200, { machine: ctx.app.machines.view(ctx.app.store.getMachine(machine.id)!) });
+  after?.(machine);
+  return json(ctx.res, 200, { machine: ctx.app.machines.view(ctx.app.store.getMachine(machine.id)!), config: a.config ?? null });
+}
+
+/** The ticked server follows a rename, and is unticked when it goes, so the row never keeps a tick on a name that isn't there. */
+function moveTick(ctx: Ctx, machine: Machine, from: string, to: string | null) {
+  const lend = ctx.app.machines.view(ctx.app.store.getMachine(machine.id)!).lend;
+  if (lend?.server !== from) return;
+  ctx.app.machines.setLend(machine.id, { ...lend, server: to });
+  ctx.app.machines.folderEdits.changed();
 }
 
 const NAME = /^[A-Za-z0-9_-]{1,40}$/;
@@ -66,7 +78,61 @@ function taskBody(body: Record<string, unknown>) {
   if (body.about !== undefined && (typeof body.about !== 'string' || body.about.length > 200 || /[\r\n]/.test(body.about))) throw new HttpError(400, 'about must be one line of at most 200 characters');
   if (body.args !== undefined && typeof body.args !== 'boolean') throw new HttpError(400, 'args must be true or false');
   if (body.was !== undefined && (typeof body.was !== 'string' || !NAME.test(body.was))) throw new HttpError(400, "was must be the task's old name");
-  return { run, ...(typeof body.about === 'string' ? { about: body.about } : {}), ...(body.args === true ? { args: true } : {}), ...(typeof body.was === 'string' ? { was: body.was } : {}) };
+  if (body.screen !== undefined && typeof body.screen !== 'boolean') throw new HttpError(400, 'screen must be true or false');
+  return {
+    run,
+    ...(typeof body.about === 'string' ? { about: body.about } : {}),
+    ...(body.args === true ? { args: true } : {}),
+    ...(typeof body.was === 'string' ? { was: body.was } : {}),
+    ...(body.hints !== undefined ? { hints: hintsBody(body.hints) } : {}),
+    ...(typeof body.screen === 'boolean' ? { screen: body.screen } : {}),
+  };
+}
+
+/** A task's hints: what to tell the minion when it exits with a code, or its output matches a pattern (the agent checks the pattern). */
+function hintsBody(v: unknown): TaskHint[] {
+  if (!Array.isArray(v) || v.length > 20) throw new HttpError(400, 'hints must be a list of at most 20');
+  return v.map((x) => {
+    if (!x || typeof x !== 'object' || Array.isArray(x)) throw new HttpError(400, 'each hint is { say, exit or match }');
+    const { say, exit, match } = x as Record<string, unknown>;
+    if (typeof say !== 'string' || !say.trim() || say.length > 500 || /[\r\n]/.test(say)) throw new HttpError(400, "a hint's say is one line of at most 500 characters");
+    if (exit !== undefined && !Number.isInteger(exit)) throw new HttpError(400, "a hint's exit is a whole number");
+    if (match !== undefined && (typeof match !== 'string' || !match || match.length > 300)) throw new HttpError(400, "a hint's match is a pattern of at most 300 characters");
+    if (exit === undefined && match === undefined) throw new HttpError(400, 'each hint needs an exit code or a match pattern');
+    return { say, ...(exit !== undefined ? { exit: exit as number } : {}), ...(match !== undefined ? { match: match as string } : {}) };
+  });
+}
+
+const SERVER_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,59}$/;
+/** A server's name from the route, as the agent takes it (machine-agent.mjs SERVER_NAME). */
+function serverNamed(v: string | undefined): string {
+  if (!v || !SERVER_NAME.test(v)) throw new HttpError(400, "A server's name is letters, digits, -, _ and ., at most 60, starting with a letter or digit");
+  return v;
+}
+
+/** The jobs block's limits a body changes; at least one. */
+function jobsBody(body: Record<string, unknown>) {
+  const out: Pick<FolderAsk, 'max_limit_h' | 'max_disk_gb' | 'gpu' | 'folders'> = {};
+  if (body.max_limit_h !== undefined) {
+    if (body.max_limit_h !== null && (typeof body.max_limit_h !== 'number' || !(body.max_limit_h > 0) || body.max_limit_h > 48)) throw new HttpError(400, 'max_limit_h must be hours, more than 0 and at most 48, or null');
+    out.max_limit_h = body.max_limit_h;
+  }
+  if (body.max_disk_gb !== undefined) {
+    if (typeof body.max_disk_gb !== 'number' || !(body.max_disk_gb > 0) || body.max_disk_gb > 100_000) throw new HttpError(400, 'max_disk_gb must be a number of GB');
+    out.max_disk_gb = body.max_disk_gb;
+  }
+  if (body.gpu !== undefined) {
+    if (typeof body.gpu !== 'boolean') throw new HttpError(400, 'gpu must be true or false');
+    out.gpu = body.gpu;
+  }
+  if (body.folders !== undefined) {
+    const f = body.folders;
+    if (!f || typeof f !== 'object' || Array.isArray(f) || Object.keys(f).length > 40) throw new HttpError(400, 'folders must be { <name>: <path> }, at most 40');
+    for (const [n, p] of Object.entries(f)) if (!NAME.test(n) || typeof p !== 'string' || !p.trim() || p.length > 500) throw new HttpError(400, 'each jobs folder is a name (letters, digits, - and _) and a full path');
+    out.folders = f as Record<string, string>;
+  }
+  if (!Object.keys(out).length) throw new HttpError(400, 'give max_limit_h, max_disk_gb, gpu or folders');
+  return out;
 }
 
 export const machineFolderRoutes: Route[] = [
@@ -129,7 +195,7 @@ export const machineFolderRoutes: Route[] = [
   },
 ];
 
-/** A folder's tasks, read folders and git_sync, and the screenshots switch, from the page (#2468): the agent writes each. */
+/** A folder's tasks, read folders and git_sync, and the screenshots switch, from the page (#2468), and its servers, tasks' hints and jobs block (#2472): the agent writes each. */
 export const machineTaskRoutes: Route[] = [
   {
     // { run: [argv], about?, args?, was? }: adds or changes task :task of folder :name (renamed from was).
@@ -179,6 +245,51 @@ export const machineTaskRoutes: Route[] = [
     },
   },
   {
+    // The parts of machine-agent.json the page shows past the row (#2472): servers' commands, tasks' hints and screen, the jobs block.
+    method: 'GET',
+    path: '/api/machines/:machine/config',
+    ...editors,
+    handler(ctx) {
+      return edit(ctx, { op: 'config' });
+    },
+  },
+  {
+    // { run: [argv], was? }: adds or changes MCP server :server (renamed from was). No env: a server gets the agent's own.
+    method: 'PUT',
+    path: '/api/machines/:machine/servers/:server',
+    ...editors,
+    async handler(ctx) {
+      tasksEditable(ctx);
+      const server = serverNamed(ctx.params.server);
+      const body = await readJson(ctx.req, 100_000);
+      const run = body.run;
+      if (!Array.isArray(run) || !run.length || run.length > 50 || !run.every((a): a is string => typeof a === 'string' && a.length > 0 && a.length <= 1000 && !a.includes('\0'))) throw new HttpError(400, 'run must be the program and its arguments, each a string, 1 to 50 of them');
+      if (body.was !== undefined && (typeof body.was !== 'string' || !SERVER_NAME.test(body.was))) throw new HttpError(400, "was must be the server's old name");
+      const was = typeof body.was === 'string' ? body.was : undefined;
+      return edit(ctx, { op: 'server', server, run, ...(was ? { was } : {}) }, (m) => was && was !== server && moveTick(ctx, m, was, server));
+    },
+  },
+  {
+    method: 'DELETE',
+    path: '/api/machines/:machine/servers/:server',
+    ...editors,
+    handler(ctx) {
+      tasksEditable(ctx);
+      const server = serverNamed(ctx.params.server);
+      return edit(ctx, { op: 'unserver', server }, (m) => moveTick(ctx, m, server, null));
+    },
+  },
+  {
+    // { max_limit_h?, max_disk_gb?, gpu?, folders? }: the jobs block's limits and the folders jobs may read.
+    method: 'PATCH',
+    path: '/api/machines/:machine/jobs-block',
+    ...editors,
+    async handler(ctx) {
+      tasksEditable(ctx);
+      return edit(ctx, { op: 'jobs', ...jobsBody(await readJson(ctx.req, 50_000)) });
+    },
+  },
+  {
     // { on: boolean }: whether minions there may take screenshots (a test box).
     method: 'PUT',
     path: '/api/machines/:machine/screenshots',
@@ -201,7 +312,7 @@ export const machineFolderAgentRoutes: Route[] = [
     async handler({ req, res, app }) {
       const machine = app.machines.authenticate(req);
       if (!machine) throw new HttpError(401, 'Unknown machine token; make a new one in the Machines panel');
-      if (!app.machines.folderEdits.answer(machine.id, await readJson(req, 50_000))) throw new HttpError(404, 'No such folder ask waits for this machine');
+      if (!app.machines.folderEdits.answer(machine.id, await readJson(req, 500_000))) throw new HttpError(404, 'No such folder ask waits for this machine');
       return json(res, 202, {});
     },
   },

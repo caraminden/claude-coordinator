@@ -3455,7 +3455,9 @@ async function main() {
       if (ask.op === 'clone') log(`Cloning ${githubSlug(ask.url) ?? ask.url} for a folder, as this computer's owner asked on the Machines page.`);
       // Every other op is the module's (#2468: tasks, read folders, git_sync, screenshots), so a new one needs no new agent.
       const done = ask.op === 'clone' ? await cloneFolder(configFile, ask) : editFolders(configFile, ask);
-      const did = ask.op === 'remove' ? `Took folder ${done.name} out of` : ask.op === 'add' || ask.op === 'clone' ? `Added folder ${done.name} to` : `Changed ${ask.op}${done.name ? ` of folder ${done.name}` : ''}${ask.task ? ` (task ${ask.task})` : ''} in`;
+      // A look at the file (#2472) changes nothing.
+      if (ask.op === 'config') return done;
+      const did = ask.op === 'remove' ? `Took folder ${done.name} out of` : ask.op === 'add' || ask.op === 'clone' ? `Added folder ${done.name} to` : `Changed ${ask.op}${done.name ? ` of folder ${done.name}` : ''}${ask.task ? ` (task ${ask.task})` : ''}${ask.server ? ` (server ${ask.server})` : ''} in`;
       log(`${did} ${configFile}, as this computer's owner asked on the Machines page.`);
       await configChanged();
       return done;

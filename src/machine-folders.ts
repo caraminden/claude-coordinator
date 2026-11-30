@@ -20,10 +20,38 @@ export const foldersHere = (agent?: { managed?: boolean | null; configFile?: str
 /** It also edits tasks, read folders, git_sync and screenshots (the row's tasks_here). */
 export const tasksHere = (agent?: Parameters<typeof foldersHere>[0]) => foldersHere(agent) && (agent?.report?.agent ?? 0) >= TASKS_AGENT;
 
-export type FolderOp = 'add' | 'remove' | 'suggest' | 'clone' | 'task' | 'untask' | 'read' | 'git_sync' | 'screenshots';
+export type FolderOp = 'add' | 'remove' | 'suggest' | 'clone' | 'task' | 'untask' | 'read' | 'git_sync' | 'screenshots' | 'server' | 'unserver' | 'jobs' | 'config';
 /** What the agent is asked (public/machine-folders-agent.mjs editFolders says what each op takes). */
-export type FolderAsk = { id: string; op: FolderOp; path?: string; name?: string; url?: string; task?: string; was?: string; run?: string[]; about?: string; args?: boolean; remove?: boolean; on?: boolean };
-export type FolderAnswer = { ok: true; name?: string; path?: string; paths?: string[]; had?: boolean; adopted?: boolean } | { ok: false; error: string };
+export type TaskHint = { say: string; exit?: number; match?: string };
+export type FolderAsk = {
+  id: string;
+  op: FolderOp;
+  path?: string;
+  name?: string;
+  url?: string;
+  task?: string;
+  was?: string;
+  run?: string[];
+  about?: string;
+  args?: boolean;
+  remove?: boolean;
+  on?: boolean;
+  hints?: TaskHint[];
+  screen?: boolean;
+  server?: string;
+  max_limit_h?: number | null;
+  max_disk_gb?: number;
+  gpu?: boolean;
+  folders?: Record<string, string>;
+};
+/** What the page shows of machine-agent.json past the row's summary (#2472; machine-folders-agent.mjs shownConfig). */
+export interface MachineConfig {
+  servers: { name: string; run: string[] }[];
+  tasks: Record<string, Record<string, { hints: TaskHint[]; screen: boolean }>>;
+  jobs: { dir: string; distro?: string; folders: Record<string, string>; max_limit_h: number | null; max_disk_gb: number | null; gpu: boolean } | null;
+  hand: string[];
+}
+export type FolderAnswer = { ok: true; name?: string; path?: string; paths?: string[]; had?: boolean; adopted?: boolean; config?: MachineConfig } | { ok: false; error: string };
 
 /** A clone that is running or failed, for the machine's row: it shows there until the folder arrives or the next try. */
 export interface FolderClone {
@@ -36,6 +64,47 @@ export interface FolderClone {
 
 const text = (v: unknown, max: number) => (typeof v === 'string' ? v.slice(0, max) : undefined);
 
+const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+const strings = (v: unknown, n: number, max: number) =>
+  Array.isArray(v)
+    ? v
+        .filter((x): x is string => typeof x === 'string')
+        .slice(0, n)
+        .map((x) => x.slice(0, max))
+    : [];
+const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+
+/** The config an agent sent, cut to the shape the page reads; null when it sent none (an agent's module from before). */
+export function cleanConfig(v: unknown): MachineConfig | null {
+  if (!isObject(v)) return null;
+  const servers = (Array.isArray(v.servers) ? v.servers : []).slice(0, 100).flatMap((x) => (isObject(x) && typeof x.name === 'string' ? [{ name: x.name.slice(0, 60), run: strings(x.run, 50, 1000) }] : []));
+  const tasks: MachineConfig['tasks'] = {};
+  for (const [folder, ts] of Object.entries(isObject(v.tasks) ? v.tasks : {}).slice(0, 200)) {
+    if (!isObject(ts)) continue;
+    for (const [name, t] of Object.entries(ts).slice(0, 200)) {
+      if (!isObject(t)) continue;
+      const hints = (Array.isArray(t.hints) ? t.hints : []).slice(0, 20).flatMap((x) => (isObject(x) && typeof x.say === 'string' ? [{ say: x.say.slice(0, 500), ...(Number.isInteger(x.exit) ? { exit: x.exit as number } : {}), ...(typeof x.match === 'string' ? { match: x.match.slice(0, 300) } : {}) }] : []));
+      (tasks[folder.slice(0, 40)] ??= {})[name.slice(0, 40)] = { hints, screen: t.screen !== false };
+    }
+  }
+  const j = v.jobs;
+  const jobs = isObject(j)
+    ? {
+        dir: text(j.dir, 500) ?? '',
+        ...(typeof j.distro === 'string' ? { distro: j.distro.slice(0, 60) } : {}),
+        folders: Object.fromEntries(
+          Object.entries(isObject(j.folders) ? j.folders : {})
+            .slice(0, 40)
+            .flatMap(([n, p]) => (typeof p === 'string' ? [[n.slice(0, 40), p.slice(0, 500)]] : [])),
+        ),
+        max_limit_h: num(j.max_limit_h),
+        max_disk_gb: num(j.max_disk_gb),
+        gpu: j.gpu === true,
+      }
+    : null;
+  return { servers, tasks, jobs, hand: strings(v.hand, 40, 60) };
+}
+
 /** The agent's answer as it sent it, checked. */
 export function cleanAnswer(body: Record<string, unknown>): FolderAnswer {
   if (body.ok !== true) return { ok: false, error: text(body.error, 1000) || 'the agent refused it' };
@@ -45,7 +114,7 @@ export function cleanAnswer(body: Record<string, unknown>): FolderAnswer {
         .slice(0, 40)
         .map((p) => p.slice(0, 500))
     : undefined;
-  return { ok: true, name: text(body.name, 40), path: text(body.path, 500), ...(paths ? { paths } : {}), ...(body.had === true ? { had: true } : {}), ...(body.adopted === true ? { adopted: true } : {}) };
+  return { ok: true, name: text(body.name, 40), path: text(body.path, 500), ...(paths ? { paths } : {}), ...(body.had === true ? { had: true } : {}), ...(body.adopted === true ? { adopted: true } : {}), ...(isObject(body.config) ? { config: cleanConfig(body.config)! } : {}) };
 }
 
 /** Asks sent to machines' agents and waiting for their word (POST /api/machines/folder-done), by id; and each machine's clone. */

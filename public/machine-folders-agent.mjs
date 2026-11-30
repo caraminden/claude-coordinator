@@ -184,7 +184,7 @@ function readForEdit(file) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error(`${file} must hold one { … } object: fix it by hand first`);
   const ws = raw.workspaces;
   if (ws !== undefined && (!ws || typeof ws !== 'object' || Array.isArray(ws))) throw new Error(`"workspaces" in ${file} must be { <name>: { path } }: fix it by hand first`);
-  return { text, have: ws ?? {} };
+  return { text, raw, have: ws ?? {} };
 }
 
 /** Writes the config through a temporary file, keeping the old text beside it as machine-agent.json.bak. */
@@ -204,7 +204,69 @@ const save = (file, text, out) => out !== text && writeConfig(file, out);
 /** The keys of a folder's entry the page edits: one with any other key stays its owner's to take out by hand. */
 const PAGE_KEYS = new Set(['path', 'read', 'git_sync', 'tasks']);
 /** The keys of a task the page edits. */
-const TASK_KEYS = new Set(['run', 'about', 'args']);
+const TASK_KEYS = new Set(['run', 'about', 'args', 'hints', 'screen']);
+/** The top-level keys the page edits; the rest (screen_lock, programs, …) stay hand edits. */
+const TOP_KEYS = new Set(['workspaces', 'servers', 'screenshots', 'jobs']);
+/** An MCP server's name, as machine-agent.mjs SERVER_NAME (kept here: an agent from before has no export of it). */
+const SERVER_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,59}$/;
+/** The jobs block's time limit when it gives none (machine-agent.mjs JOB_LIMIT_H). */
+const JOB_LIMIT_H = 12;
+
+const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+/** A command the agent runs as it is: the program, then each argument on its own. */
+const goodRun = (run) => Array.isArray(run) && run.length > 0 && run.length <= 50 && run.every((a) => typeof a === 'string' && a && a.length <= 1000 && !a.includes('\0'));
+
+/**
+ * What the page shows of the file besides the row's summary, as written: each server's command, each task's hints and
+ * screen switch, the jobs block, and the top-level keys only a hand edit changes. Never an env value (servers have none:
+ * they get the agent's own environment).
+ */
+export function shownConfig(raw) {
+  const servers = Object.entries(isObject(raw.servers) ? raw.servers : {}).flatMap(([name, v]) => (SERVER_NAME.test(name) && isObject(v) && goodRun(v.run) ? [{ name, run: v.run }] : []));
+  /** @type {Record<string, Record<string, { hints: { say: string, exit?: number, match?: string }[], screen: boolean }>>} */
+  const tasks = {};
+  for (const [folder, w] of Object.entries(isObject(raw.workspaces) ? raw.workspaces : {})) {
+    if (!isObject(w) || !isObject(w.tasks)) continue;
+    for (const [name, t] of Object.entries(w.tasks)) {
+      if (!isObject(t)) continue;
+      const hints = (Array.isArray(t.hints) ? t.hints : []).filter((x) => isObject(x) && typeof x.say === 'string').map((x) => ({ say: x.say, ...(Number.isInteger(x.exit) ? { exit: x.exit } : {}), ...(typeof x.match === 'string' ? { match: x.match } : {}) }));
+      (tasks[folder] ??= {})[name] = { hints, screen: t.screen !== false };
+    }
+  }
+  const j = raw.jobs;
+  const jobs = isObject(j)
+    ? {
+        dir: typeof j.dir === 'string' ? j.dir : '',
+        ...(typeof j.distro === 'string' ? { distro: j.distro } : {}),
+        folders: Object.fromEntries(Object.entries(isObject(j.folders) ? j.folders : {}).filter(([, p]) => typeof p === 'string')),
+        max_limit_h: typeof j.max_limit_h === 'number' ? j.max_limit_h : null,
+        max_disk_gb: typeof j.max_disk_gb === 'number' ? j.max_disk_gb : null,
+        gpu: j.gpu === true,
+      }
+    : null;
+  return { servers, tasks, jobs, hand: Object.keys(raw).filter((k) => !TOP_KEYS.has(k)) };
+}
+
+/** A task's hints as the page sends them, checked as the agent reads them: what to say, on an exit code or a pattern in its output. */
+function cleanHints(hints) {
+  if (!Array.isArray(hints) || hints.length > 20) throw new Error("A task's hints are a list of at most 20");
+  return hints.map((x) => {
+    if (!isObject(x)) throw new Error('Each hint is { say, exit or match }');
+    const say = typeof x.say === 'string' ? x.say.trim() : '';
+    if (!say || say.length > 500 || /[\r\n]/.test(say)) throw new Error("A hint's words are one line of at most 500 characters");
+    if (x.exit !== undefined && !(Number.isInteger(x.exit) && Math.abs(x.exit) <= 2 ** 32)) throw new Error("A hint's exit code is a whole number");
+    if (x.match !== undefined && (typeof x.match !== 'string' || !x.match || x.match.length > 300)) throw new Error("A hint's pattern is at most 300 characters");
+    if (x.exit === undefined && x.match === undefined) throw new Error('Each hint needs an exit code or a pattern to look for in the output');
+    if (x.match !== undefined) {
+      try {
+        new RegExp(x.match, 'i');
+      } catch (err) {
+        throw new Error(`The hint pattern ${x.match} isn't a regular expression the agent can read: ${err.message}`);
+      }
+    }
+    return { ...(x.exit !== undefined ? { exit: x.exit } : {}), ...(x.match !== undefined ? { match: x.match } : {}), say };
+  });
+}
 
 /** A folder of the config as written, refusing one that isn't there or isn't { path, … }. */
 function folderIn(file, have, name) {
@@ -233,20 +295,31 @@ function cleanTask(ask) {
  *   its own the page doesn't edit (hints, screen) stay.
  * - untask { name, task }; read { name, path, remove? }: a folder minions may read too; git_sync { name, on };
  *   screenshots { on }.
+ * - task also takes hints ([{ say, exit?, match? }], [] takes them out) and screen (false: it doesn't wait for the screen).
+ * - server { server, was?, run }: an MCP server this computer offers (#439), added, changed or renamed; unserver { server }.
+ * - jobs { max_limit_h?, max_disk_gb?, gpu?, folders? }: the jobs block's limits (editJobs).
+ * - config {}: changes nothing. Every op answers with config, the file as the page shows it (shownConfig).
  * @returns {{ name?: string, path?: string }}
  */
 export function editFolders(file, ask, env = process.env) {
-  const { text, have } = readForEdit(file);
+  const done = editOne(file, ask, env);
+  // Every answer carries the file as it now is, so the page shows what was written (an agent from before passes it on).
+  return { ...done, config: shownConfig(readForEdit(file).raw) };
+}
+
+function editOne(file, ask, env) {
+  const { text, raw, have } = readForEdit(file);
   const name = String(ask.name ?? '').trim();
+  if (ask.op === 'config') return {};
   if (ask.op === 'remove') {
     const w = folderIn(file, have, name);
     // An entry as the page writes it: one with settings of its owner's (a key the page doesn't edit) stays theirs.
     const own = Object.keys(w).filter((k) => !PAGE_KEYS.has(k));
     if (own.length) throw new Error(`Folder ${name} has settings written by hand in ${file} (${own.join(', ')}): take it out there`);
-    // A task's hints or screen, written by hand, aren't the page's to throw away either.
+    // A task's keys the page doesn't edit, written by hand, aren't the page's to throw away either (hints and screen are, since #2472).
     const tasks = w.tasks && typeof w.tasks === 'object' ? Object.entries(w.tasks) : [];
     const kept = tasks.filter(([, t]) => !t || typeof t !== 'object' || Object.keys(t).some((k) => !TASK_KEYS.has(k))).map(([n]) => n);
-    if (kept.length) throw new Error(`Folder ${name} has task${kept.length === 1 ? '' : 's'} ${kept.join(', ')} with settings written by hand in ${file} (hints or screen): take it out there`);
+    if (kept.length) throw new Error(`Folder ${name} has task${kept.length === 1 ? '' : 's'} ${kept.join(', ')} with settings written by hand in ${file} (keys the page doesn't edit): take it out there`);
     save(file, text, spliced(file, text, ['workspaces', name], null, `take out folder ${name}`));
     return { name };
   }
@@ -302,15 +375,48 @@ export function editFolders(file, ask, env = process.env) {
     if (was !== task && !Object.hasOwn(tasks, was)) throw new Error(`Folder ${name} has no task "${was}"`);
     if (was !== task && Object.hasOwn(tasks, task)) throw new Error(`Folder ${name} already has a task called ${task}`);
     const { run, about, args } = cleanTask(ask);
+    if (ask.screen !== undefined && typeof ask.screen !== 'boolean') throw new Error('"uses the screen" is yes or no');
     const old = tasks[was] && typeof tasks[was] === 'object' && !Array.isArray(tasks[was]) ? tasks[was] : {};
     const value = { ...old, run, about, args };
     if (!about) delete value.about;
     if (!args) delete value.args;
+    // Hints and screen change only when the page sends them; a page from before keeps what is written.
+    if (ask.hints !== undefined) {
+      const hints = cleanHints(ask.hints);
+      if (hints.length) value.hints = hints;
+      else delete value.hints;
+    }
+    // On is the default, so on takes the key out.
+    if (ask.screen === true) delete value.screen;
+    else if (ask.screen === false) value.screen = false;
     const what = `${Object.hasOwn(tasks, was) ? 'change' : 'add'} task ${task} of folder ${name}`;
     const out = was === task ? text : spliced(file, text, at(was), null, what);
     save(file, text, spliced(file, out, at(task), value, what));
     return { name };
   }
+  if (ask.op === 'server' || ask.op === 'unserver') {
+    if (raw.servers !== undefined && !isObject(raw.servers)) throw new Error(`"servers" in ${file} isn't { <name>: { run } }: fix it by hand first`);
+    const servers = raw.servers ?? {};
+    const server = String(ask.server ?? '').trim();
+    const at = (n) => ['servers', n];
+    if (ask.op === 'unserver') {
+      if (!Object.hasOwn(servers, server)) throw new Error(`There is no server "${server}" in ${file}`);
+      save(file, text, spliced(file, text, at(server), null, `take out server ${server}`));
+      return {};
+    }
+    if (!SERVER_NAME.test(server)) throw new Error(`"${server}" can't be a server's name: use letters, digits, -, _ and ., at most 60, starting with a letter or digit`);
+    const was = ask.was === undefined ? server : String(ask.was);
+    if (was !== server && !Object.hasOwn(servers, was)) throw new Error(`There is no server "${was}" in ${file}`);
+    if (was !== server && Object.hasOwn(servers, server)) throw new Error(`There is already a server called ${server}`);
+    if (!goodRun(ask.run)) throw new Error("A server's command is the program and then its arguments, each one on its own (no shell): at least the program, at most 50 parts");
+    // Keys of its own the page doesn't edit stay.
+    const value = { ...(isObject(servers[was]) ? servers[was] : {}), run: ask.run };
+    const what = `${Object.hasOwn(servers, was) ? 'change' : 'add'} server ${server}`;
+    const out = was === server ? text : spliced(file, text, at(was), null, what);
+    save(file, text, spliced(file, out, at(server), value, what));
+    return {};
+  }
+  if (ask.op === 'jobs') return editJobs(file, text, raw, ask, env);
   if (ask.op !== 'add') throw new Error(`"${ask.op}" isn't something this agent does to folders`);
   const typed = String(ask.path ?? '').trim();
   if (!typed) throw new Error('Give the full path of a folder on that computer');
@@ -332,6 +438,62 @@ export function editFolders(file, ask, env = process.env) {
   }
   save(file, text, spliced(file, text, ['workspaces', added], { path: typed }, `add folder ${added}`));
   return { name: added, path: typed };
+}
+
+/**
+ * The jobs block's limits and folders (#858), each key given changed by itself: max_limit_h (null: the default),
+ * max_disk_gb, gpu and folders ({ <name>: <path> }, the whole list). Its dir and distro are GPU Set up's, and a block
+ * that isn't there yet is Set up's to make.
+ */
+function editJobs(file, text, raw, ask, env) {
+  const j = raw.jobs;
+  if (j === undefined) throw new Error("Jobs aren't set up on this computer: the GPU role's Set up on its card turns them on");
+  if (!isObject(j)) throw new Error(`"jobs" in ${file} isn't { dir, folders, … }: fix it by hand first`);
+  /** @type {[string, unknown][]} */
+  const changes = [];
+  if (ask.max_limit_h !== undefined) {
+    const h = ask.max_limit_h;
+    if (h !== null && (typeof h !== 'number' || !(h > 0) || h > 48)) throw new Error('The time limit is a number of hours, at most 48');
+    if ((j.max_limit_h ?? null) !== h && !(h === JOB_LIMIT_H && j.max_limit_h === undefined)) changes.push(['max_limit_h', h]);
+  }
+  if (ask.max_disk_gb !== undefined) {
+    const gb = ask.max_disk_gb;
+    if (typeof gb !== 'number' || !(gb > 0) || gb > 100_000) throw new Error('The disk cap is a number of GB');
+    if (j.max_disk_gb !== gb) changes.push(['max_disk_gb', gb]);
+  }
+  if (ask.gpu !== undefined) {
+    if (typeof ask.gpu !== 'boolean') throw new Error('GPU is on or off');
+    // Off is the default, so off takes the key out.
+    if ((j.gpu === true) !== ask.gpu) changes.push(['gpu', ask.gpu ? true : null]);
+  }
+  if (ask.folders !== undefined) {
+    if (!isObject(ask.folders) || Object.keys(ask.folders).length > 40) throw new Error("The jobs' folders are { <name>: <path> }, at most 40");
+    if (j.folders !== undefined && !isObject(j.folders)) throw new Error(`"folders" of "jobs" in ${file} isn't { <name>: <path> }: fix it by hand first`);
+    const had = j.folders ?? {};
+    const next = {};
+    for (const [n, p] of Object.entries(ask.folders)) {
+      if (!NAME.test(n)) throw new Error(`"${n}" can't be a jobs folder's name: use letters, digits, - and _, at most 40`);
+      const typed = typeof p === 'string' ? p.trim() : '';
+      if (!typed || typed.length > 500) throw new Error(`Give the full path of jobs folder ${n} on that computer`);
+      // Only a new or moved one is checked: one written before stays as it is (the card lists its problem, if any).
+      if (had[n] !== typed) {
+        if (j.distro) throw new Error(`Jobs here run in ${j.distro}, which can't read Windows folders yet, so they can't have folders`);
+        let real;
+        try {
+          real = realDir(expand(typed, env));
+        } catch (err) {
+          throw new Error(`Jobs folder ${n}: ${err.message} on this computer`);
+        }
+        if (real.includes(',')) throw new Error(`Jobs folder ${n}: ${real} has a comma, which podman's mounts can't take`);
+      }
+      next[n] = typed;
+    }
+    if (JSON.stringify(next) !== JSON.stringify(had)) changes.push(['folders', Object.keys(next).length || j.folders !== undefined ? next : null]);
+  }
+  let out = text;
+  for (const [k, v] of changes) out = spliced(file, out, ['jobs', k], v, `${v === null ? 'take out' : 'set'} jobs → ${k}`);
+  save(file, text, out);
+  return {};
 }
 
 /** Where git repos usually sit on this PC: their folders, at most 40, leaving out those already listed. */

@@ -5,6 +5,7 @@ import { agentLog, machineSetupPosix, machineSetupRunnerAgent, machineSetupRunne
 import { machineJobsSection } from './jobs.js';
 import { connectWizardRedraw, openConnectPanel, openConnectWizard, reportLine } from './machine-connect.js';
 import { isMine, lentLine, machineCard, ownerName } from './machine-card.js';
+import { jobsBlockLimits, serverActs, serverAdder } from './machine-config-edit.js';
 import { editableFolder, screenshotsSwitch } from './machine-folder-edit.js';
 import { removing, renderRemovals, sendRemoval } from './machine-remove.js';
 import { pauseButton } from './machine-role-cards.js';
@@ -402,7 +403,15 @@ function machineConfigHelp(open, foldersHere = false, tasksHere = false) {
   return h(
     'details',
     { class: 'small machine-config-help', open },
-    h('summary', {}, tasksHere ? 'Add a server, or a task hint: in machine-agent.json on that computer' : foldersHere ? "Add a server, or a folder's tasks: in machine-agent.json on that computer" : 'Add a server or a folder: in machine-agent.json on that computer'),
+    h('summary', {}, tasksHere ? 'What is still written by hand in machine-agent.json' : foldersHere ? "Add a server, or a folder's tasks: in machine-agent.json on that computer" : 'Add a server or a folder: in machine-agent.json on that computer'),
+    // Everything but these is edited above (#2373, #2468, #2472); what stays is a test box's lock and the programs a minion may start.
+    tasksHere
+      ? h(
+          'p',
+          { class: 'muted' },
+          'Folders, their tasks and hints, servers, screenshots and the GPU jobs limits are all changed here. Only these stay hand edits: "screen_lock" (a test box\'s screen lock file), "programs" (what minions may start with run_on_host), and the jobs folder itself ("jobs" → "dir", which the GPU role\'s Set up writes).',
+        )
+      : '',
     h('p', { class: 'muted' }, "The file sits beside the agent, in the coordinator-agent folder of that computer's home folder. The agent picks up changes by itself, and what it finds shows here to tick. A server is a program and its arguments (no shell); a folder is a path:"),
     h('pre', {}, CONFIG_EXAMPLE),
     h(
@@ -604,12 +613,17 @@ function machineLends(m) {
   return h(
     'div',
     { class: 'machine-lends' },
-    servers.length
+    servers.length || tasksEditable
       ? h(
           'div',
           { class: 'machine-found' },
-          h('div', { class: 'muted small' }, 'MCP server (one at a time)'),
-          ...servers.map((f) => tick(lend.server === f.name, (on) => save({ ...lend, server: on ? f.name : null }), h('code', {}, f.name), h('span', { class: 'muted' }, f.gone ? ` · ${gone}` : f.from === 'file' ? ' · from machine-agent.json' : " · from Claude Code's config"))),
+          h('div', { class: 'muted small' }, servers.length ? 'MCP server (one at a time)' : 'MCP servers: none yet'),
+          ...servers.map((f) => [
+            tick(lend.server === f.name, (on) => save({ ...lend, server: on ? f.name : null }), h('code', {}, f.name), h('span', { class: 'muted' }, f.gone ? ` · ${gone}` : f.from === 'file' ? ' · from machine-agent.json' : " · from Claude Code's config")),
+            // Its servers in machine-agent.json are edited here (#2472); Claude Code's stay Claude Code's (claude mcp there).
+            tasksEditable && !f.gone ? serverActs(hooks, m, f, renderMachineList) : '',
+          ]),
+          tasksEditable ? serverAdder(hooks, m, renderMachineList) : '',
         )
       : '',
     folders.length
@@ -707,6 +721,8 @@ function machineBody(m) {
       tokenIsMine(m) ? kv('Token', machineTokenShow(m)) : [],
     ),
     m.jobs ? machineJobsSection(m) : '',
+    // Its jobs block's limits and folders, from the page (#2472), as its folders' tasks are.
+    m.managed === true && m.tasks_here === true && managesHere(m) ? jobsBlockLimits({ change: updateRow, put: putRow }, m, renderMachineList) : '',
     h('div', { class: 'row machine-buttons' }, m.runners ? '' : check, pcUpdate, newToken, removing(m) ? null : pauseButton(m, renderMachineList), remove),
     ...(m.vms ?? []).map((/** @type {import('./types.js').MachineRow} */ vm) => machineVm(vm, m)),
   );

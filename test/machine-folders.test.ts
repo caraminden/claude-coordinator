@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import type { ChildProcess } from 'node:child_process';
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { loadConfig } from '../public/machine-agent.mjs';
@@ -100,18 +100,22 @@ test("a folder with settings the page doesn't edit isn't taken out, one with tas
   assert.deepEqual(Object.keys(JSON.parse(readFileSync(real, 'utf8')).workspaces), ['game', 'notes'], 'written to the file it points at');
   editFolders(config, { op: 'task', name: 'notes', task: 'pull', run: ['git', 'pull'] });
   editFolders(config, { op: 'read', name: 'notes', path: join(d, 'repo') });
-  assert.deepEqual(editFolders(config, { op: 'remove', name: 'notes' }), { name: 'notes' }, 'tasks and read folders the page wrote go with it');
+  assert.equal(editFolders(config, { op: 'remove', name: 'notes' }).name, 'notes', 'tasks and read folders the page wrote go with it');
   assert.deepEqual(Object.keys(JSON.parse(readFileSync(real, 'utf8')).workspaces), ['game']);
-  // A task with hints written by hand: the page can't put them back, so the folder stays.
-  writeFileSync(real, `{ "workspaces": { "w": { "path": "/w", "tasks": { "build": { "run": ["make"], "hints": [{ "exit": 2, "say": "x" }] } } } } }`);
-  assert.throws(() => editFolders(config, { op: 'remove', name: 'w' }), /task build with settings written by hand .*\(hints or screen\): take it out there/);
+  // A task with a key the page doesn't edit: the page can't put it back, so the folder stays.
+  writeFileSync(real, `{ "workspaces": { "w": { "path": "/w", "tasks": { "build": { "run": ["make"], "env": "mine" } } } } }`);
+  assert.throws(() => editFolders(config, { op: 'remove', name: 'w' }), /task build with settings written by hand .*\(keys the page doesn't edit\): take it out there/);
+  // Hints and screen the page shows and edits (#2472), so a folder with them goes.
+  writeFileSync(real, `{ "workspaces": { "w": { "path": "/w", "tasks": { "build": { "run": ["make"], "hints": [{ "exit": 2, "say": "x" }], "screen": false } } } } }`);
+  editFolders(config, { op: 'remove', name: 'w' });
+  assert.equal(readFileSync(real, 'utf8'), '{ "workspaces": {} }');
 });
 
 test("the agent adds a folder that is there, named from it, and refuses one that isn't, a repeat, or a bad file", () => {
   const d = dir('Peek Auras', 'other');
   const config = join(d, 'machine-agent.json');
   writeFileSync(config, '{\n  "screenshots": true\n}\n');
-  assert.deepEqual(editFolders(config, { op: 'add', path: join(d, 'Peek Auras') }), { name: 'Peek-Auras', path: join(d, 'Peek Auras') });
+  assert.deepEqual(editFolders(config, { op: 'add', path: join(d, 'Peek Auras') }), { name: 'Peek-Auras', path: join(d, 'Peek Auras'), config: { servers: [], tasks: {}, jobs: null, hand: [] } }, 'with the file as the page shows it');
   assert.equal(readFileSync(`${config}.bak`, 'utf8'), '{\n  "screenshots": true\n}\n', 'the old text is kept beside it');
   assert.deepEqual([...loadConfig(config).workspaces.keys()], ['Peek-Auras'], 'the agent reads what it wrote');
   assert.throws(() => editFolders(config, { op: 'add', path: join(d, 'Peek Auras') }), /already there, as folder Peek-Auras/);
@@ -123,7 +127,7 @@ test("the agent adds a folder that is there, named from it, and refuses one that
   mkdirSync(join(d, 'x', 'Peek Auras'), { recursive: true });
   assert.equal(editFolders(config, { op: 'add', path: join(d, 'x', 'Peek Auras') }).name, 'Peek-Auras-2');
   assert.throws(() => editFolders(config, { op: 'remove', name: 'nope' }), /no folder "nope"/);
-  assert.deepEqual(editFolders(config, { op: 'remove', name: 'Peek-Auras' }), { name: 'Peek-Auras' });
+  assert.equal(editFolders(config, { op: 'remove', name: 'Peek-Auras' }).name, 'Peek-Auras');
   assert.deepEqual(Object.keys(JSON.parse(readFileSync(config, 'utf8')).workspaces), ['Peek-Auras-2']);
   // A file the owner broke is theirs to fix: nothing is written over it.
   writeFileSync(config, '{ "workspaces": { oops');
@@ -243,6 +247,134 @@ test('spliceAt keeps a one-line file one line and a CRLF file CRLF, and a value 
   assert.equal(spliceAt('{\r\n  "a": 1\r\n}\r\n', ['s'], true), '{\r\n  "a": 1,\r\n  "s": true\r\n}\r\n');
   assert.equal(spliceAt('{ "a": 1 }', ['x', 'y'], null), '{ "a": 1 }', 'nothing to take out');
   assert.equal(spliceAt('[1]', ['a'], 1), null);
+});
+
+// #2472: servers, a task's hints and screen, and the jobs block, each from the page.
+const SERVERS = `{
+    "servers": {
+        "godot": { "run": ["uvx", "godot-ai", "attach"] }
+    },
+    "workspaces": {
+        "delve": { "path": "/w/delve", "tasks": { "build": { "run": ["make"], "hints": [{ "match": "locked", "say": "Close the editor" }] } } }
+    },
+    "jobs": { "dir": "/j", "folders": { "art": "/w/art" }, "max_disk_gb": 50, "gpu": true },
+    "screen_lock": "/tmp/screen.lock"
+}
+`;
+
+test('a server is added, changed, renamed and taken out as one entry: the rest of a hand-written file stays byte for byte', () => {
+  const d = dir();
+  const config = join(d, 'machine-agent.json');
+  writeFileSync(config, SERVERS);
+  editFolders(config, { op: 'server', server: 'blender', run: ['blender-mcp', '--port', '9876'] });
+  const one = readFileSync(config, 'utf8');
+  assert.equal(one, SERVERS.replace('"attach"] }\n', '"attach"] },\n        "blender": { "run": ["blender-mcp", "--port", "9876"] }\n'));
+  assert.equal(readFileSync(`${config}.bak`, 'utf8'), SERVERS, 'the old text is kept beside it');
+  // Changed in place, keeping a key of its own the page doesn't edit.
+  writeFileSync(config, SERVERS.replace('"attach"] }', '"attach"], "note": "mine" }'));
+  editFolders(config, { op: 'server', server: 'godot', run: ['uvx', 'godot-ai'] });
+  assert.equal(readFileSync(config, 'utf8'), SERVERS.replace('"godot-ai", "attach"] }', '"godot-ai"], "note": "mine" }'));
+  // Renamed: the old name goes, the new one keeps its own keys.
+  editFolders(config, { op: 'server', server: 'godot.ai', was: 'godot', run: ['uvx', 'godot-ai'] });
+  assert.deepEqual(JSON.parse(readFileSync(config, 'utf8')).servers, { 'godot.ai': { run: ['uvx', 'godot-ai'], note: 'mine' } });
+  editFolders(config, { op: 'unserver', server: 'godot.ai' });
+  assert.equal(readFileSync(config, 'utf8'), SERVERS.replace('"servers": {\n        "godot": { "run": ["uvx", "godot-ai", "attach"] }\n    }', '"servers": {}'));
+  // A file with no servers yet gets the block; the agent reads what it wrote.
+  writeFileSync(config, '{}');
+  editFolders(config, { op: 'server', server: 'tool', run: ['node', 'tool.mjs'] });
+  assert.deepEqual([...loadConfig(config).servers], [['tool', { run: ['node', 'tool.mjs'] }]]);
+  // What the agent couldn't run as asked is refused, and nothing is written.
+  writeFileSync(config, SERVERS);
+  const bad = (ask: Record<string, unknown>, why: RegExp) => assert.throws(() => editFolders(config, { op: 'server', server: 'x', run: ['x'], ...ask }), why);
+  bad({ run: 'npx thing' }, /the program and then its arguments/);
+  bad({ run: [] }, /the program and then its arguments/);
+  bad({ server: '-bad' }, /can't be a server's name/);
+  bad({ server: 'godot', was: 'nope' }, /no server "nope"/);
+  editFolders(config, { op: 'server', server: 'other', run: ['x'] });
+  bad({ server: 'other', was: 'godot' }, /already a server called other/);
+  assert.throws(() => editFolders(config, { op: 'unserver', server: 'nope' }), /no server "nope"/);
+  writeFileSync(config, '{ "servers": [] }');
+  bad({}, /"servers" in .* isn't \{ <name>: \{ run \} \}: fix it by hand first/);
+  assert.equal(readFileSync(config, 'utf8'), '{ "servers": [] }');
+});
+
+test("a task's hints and screen switch are written with it, checked as the agent reads them, and left alone when not sent", () => {
+  const d = dir();
+  const config = join(d, 'machine-agent.json');
+  writeFileSync(config, SERVERS);
+  // Not sent: the hand-written hint stays.
+  editFolders(config, { op: 'task', name: 'delve', task: 'build', run: ['make', 'all'] });
+  assert.equal(readFileSync(config, 'utf8'), SERVERS.replace('"run": ["make"], "hints"', '"run": ["make", "all"], "hints"'));
+  editFolders(config, {
+    op: 'task',
+    name: 'delve',
+    task: 'build',
+    run: ['make'],
+    hints: [
+      { exit: 3, say: 'Out of disk' },
+      { match: 'locked|in use', say: 'Close the editor', exit: 1 },
+    ],
+    screen: false,
+  });
+  assert.equal(readFileSync(config, 'utf8'), SERVERS.replace('"hints": [{ "match": "locked", "say": "Close the editor" }] }', '"hints": [{ "exit": 3, "say": "Out of disk" }, { "exit": 1, "match": "locked|in use", "say": "Close the editor" }], "screen": false }'));
+  // Screen back on is the default, so the key goes; no hints take them out.
+  editFolders(config, { op: 'task', name: 'delve', task: 'build', run: ['make'], hints: [], screen: true });
+  assert.equal(readFileSync(config, 'utf8'), SERVERS.replace(', "hints": [{ "match": "locked", "say": "Close the editor" }]', ''));
+  const bad = (hints: unknown, why: RegExp) => assert.throws(() => editFolders(config, { op: 'task', name: 'delve', task: 'build', run: ['make'], hints }), why);
+  bad([{ say: 'x' }], /an exit code or a pattern/);
+  bad([{ exit: 1.5, say: 'x' }], /whole number/);
+  bad([{ match: '(', say: 'x' }], /isn't a regular expression/);
+  bad([{ exit: 1, say: 'two\nlines' }], /one line/);
+  bad('x', /a list/);
+  assert.throws(() => editFolders(config, { op: 'task', name: 'delve', task: 'build', run: ['make'], screen: 'no' }), /yes or no/);
+  // What the page sees: the hints as written, and the screen switch.
+  writeFileSync(config, SERVERS);
+  rmSync(`${config}.bak`);
+  const { config: shown } = editFolders(config, { op: 'config' });
+  assert.deepEqual(shown, {
+    servers: [{ name: 'godot', run: ['uvx', 'godot-ai', 'attach'] }],
+    tasks: { delve: { build: { hints: [{ match: 'locked', say: 'Close the editor' }], screen: true } } },
+    jobs: { dir: '/j', folders: { art: '/w/art' }, max_limit_h: null, max_disk_gb: 50, gpu: true },
+    hand: ['screen_lock'],
+  });
+  assert.equal(readFileSync(config, 'utf8'), SERVERS, 'a look writes nothing');
+  assert.equal(existsSync(`${config}.bak`), false);
+  // A hint the page wrote is one the agent runs.
+  writeFileSync(config, JSON.stringify({ workspaces: { here: { path: d } } }));
+  editFolders(config, { op: 'task', name: 'here', task: 'build', run: ['make'], hints: [{ match: 'locked', say: 'Close it' }], screen: false });
+  const t = loadConfig(config).workspaces.get('here')?.tasks.get('build');
+  assert.deepEqual([t?.hints.map((x: { say: string }) => x.say), t?.hints[0].match.test('LOCKED'), t?.screen], [['Close it'], true, false]);
+});
+
+test("the jobs block's limits and folders each change only their own key; its dir and a missing block are Set up's", () => {
+  const d = dir('renders', 'a,b');
+  const config = join(d, 'machine-agent.json');
+  writeFileSync(config, SERVERS);
+  editFolders(config, { op: 'jobs', max_limit_h: 6, max_disk_gb: 50, gpu: true });
+  assert.equal(readFileSync(config, 'utf8'), SERVERS.replace('"gpu": true }', '"gpu": true, "max_limit_h": 6 }'), 'only what changed: 50 GB and the GPU were already so');
+  editFolders(config, { op: 'jobs', max_limit_h: null, max_disk_gb: 80, gpu: false });
+  assert.equal(readFileSync(config, 'utf8'), SERVERS.replace('"max_disk_gb": 50, "gpu": true }', '"max_disk_gb": 80 }'), 'the default limit and GPU off take their keys out');
+  editFolders(config, { op: 'jobs', folders: { art: '/w/art', renders: join(d, 'renders') } });
+  assert.deepEqual(JSON.parse(readFileSync(config, 'utf8')).jobs.folders, { art: '/w/art', renders: join(d, 'renders') }, "a folder written before stays though it isn't there");
+  editFolders(config, { op: 'jobs', folders: {} });
+  assert.equal(readFileSync(config, 'utf8'), SERVERS.replace('{ "art": "/w/art" }', '{}').replace('"max_disk_gb": 50, "gpu": true }', '"max_disk_gb": 80 }'));
+  const bad = (ask: Record<string, unknown>, why: RegExp) => assert.throws(() => editFolders(config, { op: 'jobs', ...ask }), why);
+  bad({ max_limit_h: 49 }, /at most 48/);
+  bad({ max_disk_gb: 0 }, /number of GB/);
+  bad({ gpu: 'on' }, /on or off/);
+  bad({ folders: { x: join(d, 'missing') } }, /Jobs folder x: .*does not exist on this computer/);
+  bad({ folders: { x: join(d, 'a,b') } }, /has a comma/);
+  bad({ folders: { 'no spaces': d } }, /can't be a jobs folder's name/);
+  writeFileSync(config, '{ "jobs": { "dir": "\\\\\\\\wsl.localhost\\\\citadel-workers\\\\gpu", "distro": "citadel-workers", "max_disk_gb": 50 } }');
+  bad({ folders: { r: join(d, 'renders') } }, /run in citadel-workers, which can't read Windows folders/);
+  writeFileSync(config, '{}');
+  bad({ max_disk_gb: 10 }, /Jobs aren't set up on this computer: the GPU role's Set up/);
+  assert.equal(readFileSync(config, 'utf8'), '{}');
+  // The agent reads the limits the page wrote.
+  writeFileSync(config, JSON.stringify({ jobs: { dir: d, max_disk_gb: 20 } }, null, 2));
+  editFolders(config, { op: 'jobs', max_limit_h: 3, gpu: true, folders: { renders: join(d, 'renders') } });
+  const j = loadConfig(config).jobs;
+  assert.deepEqual([j?.max_limit_h, j?.gpu, [...(j?.folders ?? [])]], [3, true, [['renders', join(d, 'renders')]]]);
 });
 
 const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, stdio: 'pipe' });

@@ -46,8 +46,7 @@ claims_check() {
         for (i = 1; i <= n; i++) if (p[i] != "" && (p[i] == f || (p[i] ~ /\/$/ && index(f, p[i]) == 1)) && length(p[i]) > best) { best = length(p[i]); out = w }
       } END { print out }' <<<"$claims")
     if [ "$who" = shared ] || [ -z "$who" ]; then
-      # Shared or unclaimed (#2467): each run of lines this branch changes or removes, blamed at the merge-base: any
-      # another feeder wrote refuses, so added lines merge in.
+      # Shared or unclaimed (#2467): lines this branch changes or removes that another feeder wrote (blamed at $mb) refuse.
       an=a && [ -n "$who" ] || { who=unclaimed an=an; }
       if [ "$(git diff --numstat --no-renames "$mb" HEAD -- "$f" | cut -f1)" = - ]; then # a binary: no lines to blame
         for c in $(git rev-list "refs/heads/$trunk..$mb" -- "$f"); do

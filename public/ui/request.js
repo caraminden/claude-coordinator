@@ -51,6 +51,25 @@ function pacific(at) {
   return dayOf.format(d) === dayOf.format(new Date()) ? clock : `${dateOf.format(d)}, ${clock}`;
 }
 
+/**
+ * `text` into `box` with each http(s) URL a link (a new tab), built from text nodes so the text stays text.
+ * @param {HTMLElement} box @param {string} text
+ */
+function linked(box, text) {
+  for (const [i, part] of text.split(/(https?:\/\/[^\s<>"]+[^\s<>".,;:!?)\]'])/).entries()) {
+    if (i % 2 === 0) {
+      if (part) box.append(part);
+      continue;
+    }
+    const a = el('a', null, part);
+    a.href = part;
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    box.append(a);
+  }
+  return box;
+}
+
 /** @param {import('./request.js').Request} r */
 const minionName = (r) => (r.from?.minion != null ? `#${r.from.minion}` : 'the minion');
 
@@ -129,7 +148,7 @@ export function requestFrame(opts) {
       head.append(img);
     }
     const line = el('span', 'cui-request-from');
-    line.append('Asked by ', minionPart(r, linkMinion), ` · ${forWhom(r)}`);
+    line.append('Asked by ', minionPart(r, linkMinion), ' · ', el('span', 'cui-request-for', forWhom(r)));
     head.append(line);
     why.textContent = r.why ?? '';
     why.hidden = !r.why;
@@ -155,7 +174,7 @@ export function requestFrame(opts) {
       const chip = el('span', 'cui-chip', endText ?? '');
       chip.dataset.tone = state === 'sent' ? 'ok' : state === 'declined' ? 'warn' : 'neutral';
       end.append(chip);
-      if (endWhat) end.append(el('span', 'cui-request-what', endWhat));
+      if (endWhat) end.append(linked(el('span', 'cui-request-what'), endWhat));
     }
     sendText.set(state === 'sending' ? 'busy' : 'idle');
     send.disabled = !ready || state === 'sending';
@@ -173,9 +192,9 @@ export function requestFrame(opts) {
    */
   function finish(kind, info = {}, text) {
     state = kind;
-    endWhat = info.what;
+    endWhat = kind === 'declined' ? info.reason : info.what; // the reason sits beside the chip, its links live
     const m = minionName(r);
-    endText = text ?? (kind === 'sent' ? `Sent to ${m} · ${pacific(info.at)}` : kind === 'declined' ? `Told ${m} you can't${info.reason ? `: ${info.reason}` : ''}` : kind === 'answered' ? 'Answered in Citadel' : 'Cancelled');
+    endText = text ?? (kind === 'sent' ? `Sent to ${m} · ${pacific(info.at)}` : kind === 'declined' ? `Told ${m} you can't` : kind === 'answered' ? 'Answered in Citadel' : 'Cancelled');
     draw();
   }
 
@@ -310,7 +329,9 @@ export function requestList({ requests, app, onOpen, last }) {
     a.append(el('b', 'cui-request-says', r.says ?? r.title ?? r.name ?? 'A request'));
     const meta = el('span', 'cui-request-meta');
     const f = r.from ?? {};
-    meta.textContent = [f.minion != null ? `#${f.minion}${f.title ? ` ${f.title}` : ''}` : f.scheme, forWhom(r), r.at ? pacific(r.at) : ''].filter(Boolean).join(' · ');
+    const who = f.minion != null ? `#${f.minion}${f.title ? ` ${f.title}` : ''}` : f.scheme;
+    meta.append(...(who ? [who, ' · '] : []), el('span', 'cui-request-for', forWhom(r)));
+    if (r.at) meta.append(' · ', el('span', 'cui-request-when', pacific(r.at)));
     a.append(meta);
     if (r.progress?.line) a.append(el('span', 'cui-request-progress', r.progress.line));
     if (onOpen) a.addEventListener('click', (e) => onOpen(r, e));

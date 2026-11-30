@@ -106,7 +106,8 @@ test("Can't do it asks why, shows the decline at once and rolls it back if the c
   await page.eval(`(() => { const i = document.querySelector('.cui-request-reason .cui-input'); i.value = 'No warcry on this character'; document.querySelector('.cui-request-reason').requestSubmit(); })(), settle()`);
   assert.equal(await page.eval('f.state'), 'declined', 'shown at once');
   assert.deepEqual(await page.eval(`[reqs[0].kind, reqs[0].arg]`), ['decline', 'No warcry on this character']);
-  assert.equal(await page.eval(`text('.cui-request-end .cui-chip')`), "Told #1046 you can't: No warcry on this character");
+  assert.equal(await page.eval(`text('.cui-request-end .cui-chip')`), "Told #1046 you can't");
+  assert.equal(await page.eval(`text('.cui-request-what')`), 'No warcry on this character');
   await page.eval(`reqs[0].no(new Error('offline')), settle()`);
   assert.equal(await page.eval('f.state'), 'ask', 'rolled back');
   assert.match((await page.eval<string>('toastText()')) ?? '', /^Couldn't tell #1046: offline/);
@@ -170,6 +171,14 @@ test('an unclaimed "anyone" request claims on open: "for you" once it\'s yours, 
   // Already claimed (by this person, as Citadel lists it): no claim.
   await page.eval(`mount({ asked: 'anyone', claimed_by: 'cara' }, { onClaim: () => new Promise((ok, no) => reqs.push({ kind: 'claim', ok, no })) })`);
   assert.equal(await page.eval('reqs.length'), 2);
+});
+
+test("a declined reason's URLs are links, its text stays text", { skip }, async () => {
+  const page = await open();
+  await page.eval(`f.ended('declined', { reason: 'See https://example.com/a?b=1. <b>not bold</b>' })`);
+  assert.deepEqual(await page.eval(`(() => { const a = document.querySelector('.cui-request-what a'); return [a.getAttribute('href'), a.target, a.rel]; })()`), ['https://example.com/a?b=1', '_blank', 'noopener noreferrer']);
+  assert.equal(await page.eval(`text('.cui-request-what')`), 'See https://example.com/a?b=1. <b>not bold</b>');
+  assert.equal(await page.eval(`document.querySelector('.cui-request-what b')`), null);
 });
 
 test('mounted after it ended: "Answered" (not "in Citadel": the list says not who), "No longer asked" for a failed one', { skip }, async () => {

@@ -362,7 +362,9 @@ export class OwnerBusy {
   }
 
   private pauseOf(machine: number, now: number): OwnerUse['pause'] {
-    const p = pauseNow(this.d.store.getSetting<Pause>(pauseKey(machine)), now);
+    // A VM is paused by its own Pause or its PC's: the PC's schedule is the VM's too.
+    const host = mannersHost(this.d.store, machine);
+    const p = pauseNow(this.d.store.getSetting<Pause>(pauseKey(machine)), now) ?? (host === machine ? null : pauseNow(this.d.store.getSetting<Pause>(pauseKey(host)), now));
     return p ? { ...p, words: pauseWords(p, now) } : null;
   }
 

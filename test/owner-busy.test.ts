@@ -415,6 +415,9 @@ test('a VM follows its PC\'s lending hours and manners, scheduler switch include
   busy.front(7, null, { power: 'battery', metered: false });
   assert.equal(busy.held(12), busy.held(7), "the VM is held whenever its PC is: its PC's hours, or its PC's battery");
   assert.notEqual(busy.held(12), null);
+  busy.pause(7, 'hour', 'Cara');
+  assert.ok(busy.use(12).pause, 'pausing the PC pauses its VM');
+  assert.equal(busy.use(13).pause, null, 'a machine on no PC keeps its own');
 });
 
 test('the machine agent reads power and network beside what is in front, and holds the PC awake only while told, letting go when Citadel goes quiet', async () => {

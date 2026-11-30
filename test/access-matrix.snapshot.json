@@ -4242,6 +4242,16 @@
   "m1": "400 contraption is required",
   "m2": "403 A minion may only update itself"
  },
+ "POST /api/tickets/:minion1/requests/1/answer": {
+  "anon": "401 Not logged in",
+  "person": "404 A request takes upload, decline or cancel",
+  "member": "404 A request takes upload, decline or cancel",
+  "outsider": "404 No such minion",
+  "tmA": "403 Only people answer a request's card",
+  "tmB": "403 Only people answer a request's card",
+  "m1": "403 A minion may only update itself",
+  "m2": "403 A minion may only update itself"
+ },
  "GET /api/tickets/:minion1/runs-on": {
   "anon": "401 Not logged in",
   "person": "200",
@@ -5309,6 +5319,16 @@
   "outsider": "403 Only the minion or Taskmaster itself can ask for a release key in its chat",
   "tmA": "400 contraption is required",
   "tmB": "403 Only the minion or Taskmaster itself can ask for a release key in its chat",
+  "m1": "403 A minion may only update itself",
+  "m2": "403 A minion may only update itself"
+ },
+ "POST /api/tickets/:taskmasterA/requests/1/answer": {
+  "anon": "401 Not logged in",
+  "person": "404 A request takes upload, decline or cancel",
+  "member": "404 A request takes upload, decline or cancel",
+  "outsider": "404 No such minion",
+  "tmA": "403 Only people answer a request's card",
+  "tmB": "403 Only people answer a request's card",
   "m1": "403 A minion may only update itself",
   "m2": "403 A minion may only update itself"
  },

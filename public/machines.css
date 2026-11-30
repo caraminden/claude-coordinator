@@ -101,7 +101,6 @@ h4.machine-group { margin: 0.8rem 0 0.2rem; font-size: 0.72em; font-weight: 600;
 .machine-task { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.6rem; align-items: start; padding: 0.2rem 0.45rem; border-left: 3px solid var(--accent); background: var(--accent-soft, transparent); border-radius: 4px; color: var(--fg); }
 .machine-task-acts { display: inline-flex; gap: 0.6rem; }
 .machine-task-name { font-weight: 600; }
-.machine-task-about { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; }
 .machine-task-form { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0.35rem 0.6rem; align-items: center; padding: 0.5rem 0.6rem; border: 1px solid var(--line); border-radius: 6px; color: var(--fg); }
 .machine-task-form input:not([type='checkbox']) { width: 100%; min-width: 0; margin: 0; }
 .machine-task-form .machine-task-args, .machine-task-form .machine-task-note, .machine-task-form .machine-task-buttons { grid-column: 1 / -1; margin: 0; }

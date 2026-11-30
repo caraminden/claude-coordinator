@@ -216,7 +216,7 @@ export function editableFolder(hooks, m, w, redraw) {
               : h(
                   'li',
                   { class: 'machine-task' },
-                  h('div', {}, h('div', {}, h('code', { class: 'machine-task-name' }, t.name), ' ', breakable(joinCommand(t.run))), t.args || t.about ? h('div', { class: 'muted machine-task-about' }, t.args ? toneChip('neutral', 'takes arguments') : '', t.about ?? '') : ''),
+                  h('div', {}, h('div', {}, h('code', { class: 'machine-task-name' }, t.name), ' ', breakable(joinCommand(t.run)), t.args ? [' ', toneChip('neutral', 'takes arguments')] : ''), t.about ? h('div', { class: 'muted' }, t.about) : ''),
                   h(
                     'span',
                     { class: 'machine-task-acts' },

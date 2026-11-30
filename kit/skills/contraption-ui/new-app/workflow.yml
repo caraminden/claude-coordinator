@@ -18,7 +18,7 @@ permissions:
 
 jobs:
   test:
-    runs-on: ${{ inputs.route == 'github' && 'ubuntu-latest' || fromJSON('["self-hosted", "{{runner}}"]') }}
+    runs-on: ${{ inputs.route == 'github' && 'ubuntu-latest' || fromJSON(format('["self-hosted", "{{runner}}", "job-{0}-test"]', github.run_id)) }}
     timeout-minutes: 10
     defaults:
       run:

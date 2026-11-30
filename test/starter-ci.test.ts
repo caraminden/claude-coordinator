@@ -141,12 +141,13 @@ test("a missing manifest or start command, and a program that isn't there, are r
 });
 
 // GitHub's runners only by the runner pool's route=github input (Build 11 P5: a public repo's run no machine could take).
-const ROUTED = `\${{ inputs.route == 'github' && 'ubuntu-latest' || fromJSON('["self-hosted", "<scheme-slug>-ci-linux"]') }}`;
+const ROUTED = `\${{ inputs.route == 'github' && 'ubuntu-latest' || fromJSON(format('["self-hosted", "<scheme-slug>-ci-linux", "job-{0}-check"]', github.run_id)) }}`;
 test("the workflows run only on the scheme's own runner, or GitHub's by the pool's route input, and not on pull requests", () => {
   for (const f of readdirSync(DIR).filter((n) => n.endsWith('.yml'))) {
     const wf = readFileSync(join(DIR, f), 'utf8').replace(/^\s*#.*$|\s#\s.*$/gm, '');
     const runsOn = [...wf.matchAll(/runs-on:(.*)/g)].map((m) => m[1].trim());
-    assert.deepEqual(runsOn, [f === 'ci.yml' ? ROUTED : '[self-hosted, <scheme-slug>-ci-linux]'], f);
+    // Each job names a label of its own, so the pool's runner for it takes only it (#2522).
+    assert.deepEqual(runsOn, [f === 'ci.yml' ? ROUTED : '[self-hosted, <scheme-slug>-ci-linux, "job-${{ github.run_id }}-boot"]'], f);
     assert.doesNotMatch(wf.replace(ROUTED, ''), /ubuntu-|windows-latest|CI_RUNNER|pull_request|upload-artifact|--if-present|\|\| true/, f);
   }
 });

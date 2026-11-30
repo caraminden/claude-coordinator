@@ -165,7 +165,9 @@ check or its failure is in your done note.
 ### 4. Install the push guard
 
 Read `references/push-guard.md` and do it as written: copy `guard.sh`, `pre-push` and `settings.json` from `templates/`, prove the
-guard, then point every workflow job at the scheme's shared runner (`<scheme-slug>-ci`). Nobody adds the runner: a computer
+guard, then point every workflow job at the scheme's shared runner (`<scheme-slug>-ci`), each job with a label of its own beside it
+(`"job-${{ github.run_id }}-<job id>"`, as the templates' `runs-on` has it: GitHub hands a runner any waiting job its labels
+cover, so without it a ship's runner can be handed another job). Nobody adds the runner: a computer
 lending the scheme CI registers it by itself once a workflow asks for the label. A repo with no workflows, when the plan
 says `CI: starter`, gets `templates/starter-ci/` instead, on its Linux runner (`<scheme-slug>-ci-linux`); `CI: none` or `existing`
 adds none.

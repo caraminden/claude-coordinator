@@ -25,7 +25,7 @@ defaults:
 jobs:
   boot:
     # Never GitHub's runners (ci.yml says why).
-    runs-on: [self-hosted, <scheme-slug>-ci-linux]
+    runs-on: [self-hosted, <scheme-slug>-ci-linux, "job-${{ github.run_id }}-boot"]
     timeout-minutes: 75 # past the longest build_timeout (60), so a slow build ends with the check's own message
     steps:
       - uses: actions/checkout@v4

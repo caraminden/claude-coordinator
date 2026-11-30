@@ -43,7 +43,7 @@ jobs:
   # every desktop test would fail on that, not on the scheme's code.
   screen:
     # A desktop job needs a signed-in session, which GitHub's runners lack: it waits for a machine (Citadel's runner pool).
-    runs-on: [self-hosted, <scheme-slug>-desktop]
+    runs-on: [self-hosted, <scheme-slug>-desktop, "job-${{ github.run_id }}-screen"]
     timeout-minutes: 5
     outputs:
       screen: ${{ steps.screen.outputs.screen }}
@@ -70,7 +70,7 @@ jobs:
     needs: screen
     if: needs.screen.outputs.screen == 'pass'
     # A desktop job needs a signed-in session, which GitHub's runners lack: it waits for a machine (Citadel's runner pool).
-    runs-on: [self-hosted, <scheme-slug>-desktop]
+    runs-on: [self-hosted, <scheme-slug>-desktop, "job-${{ github.run_id }}-desktop-tests"]
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7

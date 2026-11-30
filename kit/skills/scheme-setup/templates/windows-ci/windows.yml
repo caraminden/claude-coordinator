@@ -42,7 +42,7 @@ defaults:
 
 jobs:
   build:
-    runs-on: ${{ inputs.route == 'github' && 'windows-latest' || fromJSON('["self-hosted", "<scheme-slug>-ci"]') }}
+    runs-on: ${{ inputs.route == 'github' && 'windows-latest' || fromJSON(format('["self-hosted", "<scheme-slug>-ci", "job-{0}-build"]', github.run_id)) }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7

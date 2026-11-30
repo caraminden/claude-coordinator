@@ -47,7 +47,7 @@ jobs:
   heavy:
     # citadel-heavy-suite (Citadel #2120): its size. The runner pool starts a one-job runner for it on a PC lending the
     # scheme CI once that PC has room for a full suite, in its owner's order.
-    runs-on: [self-hosted, <runner-label>, citadel-heavy-suite]
+    runs-on: [self-hosted, <runner-label>, citadel-heavy-suite, "job-${{ github.run_id }}-heavy"]
     timeout-minutes: ${{ fromJSON(inputs.minutes || '60') }}
     steps:
       - uses: actions/checkout@v4

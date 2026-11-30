@@ -404,6 +404,13 @@ without it, a Windows runner runs `run:` steps in PowerShell.
 
 For Linux jobs, `runs-on: [self-hosted, <scheme-slug>-ci-linux]`; they need no `shell: bash`.
 
+**Give every job a label of its own** (#2522): `"job-${{ github.run_id }}-<job id>"` beside the scheme's label, in a
+`fromJSON(format('[..., "job-{0}-build"]', github.run_id))` where `runs-on` is an expression, as the kit's templates do. The pool
+starts a runner for one job with exactly that job's labels, but GitHub hands a runner any waiting job of the repo whose labels
+it covers, so without one a ship's runner can be handed main's build (Peek, 2026-11-30). Until every job of a repo has one,
+the pool starts a job's runner only where the biggest waiting job its labels would also fit has room, and its wait says so.
+Legs of one matrix may share it: they swap among themselves, at the same size.
+
 ## Citadel's own tests (#523)
 
 Citadel's suite runs on its Linux runners (`citadel-ci-linux`; two of them, but the workflow lets one land's suite

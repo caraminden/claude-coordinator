@@ -35,7 +35,7 @@ defaults:
 
 jobs:
   check:
-    runs-on: ${{ inputs.route == 'github' && 'ubuntu-latest' || fromJSON('["self-hosted", "<scheme-slug>-ci-linux"]') }}
+    runs-on: ${{ inputs.route == 'github' && 'ubuntu-latest' || fromJSON(format('["self-hosted", "<scheme-slug>-ci-linux", "job-{0}-check"]', github.run_id)) }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4

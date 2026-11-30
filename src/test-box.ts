@@ -111,15 +111,20 @@ export function boxLeftovers(host: Machine): string | null {
   if (host.vm_of != null || !r || r.os !== 'windows' || /\bHome\b/.test(r.os_name) || boxStatus(host.id)?.state === 'no-task') return null;
   return [
     `$kit = "$env:ProgramFiles\\Citadel\\test-box"`,
-    `Stop-ScheduledTask -TaskName 'Citadel test box' -ErrorAction SilentlyContinue`,
-    `Unregister-ScheduledTask -TaskName 'Citadel test box' -Confirm:$false -ErrorAction SilentlyContinue`,
+    `$ErrorActionPreference = 'SilentlyContinue'`,
+    `Stop-ScheduledTask -TaskName 'Citadel test box'`,
+    `Unregister-ScheduledTask -TaskName 'Citadel test box' -Confirm:$false`,
     `if (Test-Path "$kit\\box-host.ps1") {`,
-    `  $off = Join-Path $env:TEMP 'citadel-test-box-off'`,
+    `  $off = "$env:TEMP\\citadel-test-box-off"`,
     `  New-Item -ItemType Directory -Force $off | Out-Null`,
-    `  Set-Content -Encoding ASCII "$off\\test-box-want.json" '{"want":"off"}'`,
-    `  powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$kit\\box-host.ps1" -AgentDir $off`,
-    `  $left = try { (Get-Content "$kit\\status\\test-box-status.json" -Raw -ErrorAction Stop | ConvertFrom-Json).state } catch { 'failed' }`,
-    `  if ($left -in 'none', 'cannot') { Remove-Item -Recurse -Force $kit, $off } else { Write-Host "The box was not removed, so its kit stays: $kit\\box-host.log says why. Run this again." }`,
+    `  '{"want":"off"}' | Set-Content "$off\\test-box-want.json"`,
+    `  $f = "$kit\\box-host.ps1"`,
+    `  powershell.exe -ExecutionPolicy Bypass -File $f -AgentDir $off`,
+    `  $s = Get-Content "$kit\\status\\test-box-status.json" -Raw`,
+    `  $state = ($s | ConvertFrom-Json).state`,
+    `  if ($state -in 'none', 'cannot') { Remove-Item -Recurse -Force $kit, $off }`,
+    `  else { "The box is still there: $kit\\box-host.log says why." }`,
     `}`,
+    `$ErrorActionPreference = 'Continue'`,
   ].join('\n');
 }

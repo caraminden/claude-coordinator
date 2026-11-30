@@ -301,8 +301,8 @@ function runLeftovers(state: string) {
   const log = join(pf, 'log.txt');
   // Each stand-in says what it was asked; box-host.ps1's reads the want it was given and writes its status as the real one does.
   const stubs = [
-    `function Stop-ScheduledTask { param($TaskName, $ErrorAction) Add-Content '${log}' "stop $TaskName" }`,
-    `function Unregister-ScheduledTask { param($TaskName, $Confirm, $ErrorAction) Add-Content '${log}' "unregister $TaskName" }`,
+    `function Stop-ScheduledTask { param($TaskName) Add-Content '${log}' "stop $TaskName" }`,
+    `function Unregister-ScheduledTask { param($TaskName, $Confirm) Add-Content '${log}' "unregister $TaskName" }`,
     `function powershell.exe { $d = $args[$args.IndexOf('-AgentDir') + 1]; Add-Content '${log}' "box-host $($args[$args.IndexOf('-File') + 1]) want $(Get-Content "$d/test-box-want.json" -Raw)"; Set-Content '${kit}/status/test-box-status.json' '{"state":"${state}","text":""}' }`,
     `$env:ProgramFiles = '${pf}'`,
     `$env:TEMP = '${pf}'`,
@@ -322,7 +322,7 @@ test("the leftovers PowerShell takes the task away first, has the kit's own box-
   assert.equal(existsSync(done.kit), false, 'the kit and its status folder go');
   const stuck = runLeftovers('failed');
   assert.equal(stuck.r.status, 0, stuck.r.stderr);
-  assert.match(stuck.r.stdout, /The box was not removed, so its kit stays: .*box-host\.log says why\. Run this again\./);
+  assert.match(stuck.r.stdout, /The box is still there: .*box-host\.log says why\./);
   assert.equal(existsSync(join(stuck.kit, 'box-host.ps1')), true, 'kept, so running it again can still remove the box');
 });
 

@@ -107,7 +107,10 @@ export function renderRemovals(el, redraw) {
           : []),
         // Nothing reaches the PC once its row goes, so what Citadel's admin step put there for a test box stays until this runs.
         ...(testbox && !there
-          ? [h('p', { class: 'small' }, `On a Windows Pro PC, Citadel's lend setup leaves its Windows test box task on ${name}, with the box's VM and its disk if one was made. To take them off, run this in PowerShell as administrator on that PC:`), markdownElement(`\`\`\`powershell-admin\n${testbox}\n\`\`\``)]
+          ? [
+              h('p', { class: 'cui-notice', 'data-tone': 'warn' }, `On a Windows Pro PC, Citadel's lend setup leaves its Windows test box task on ${name}, with the box's VM and its disk if one was made. To take them off, run this in PowerShell as administrator on that PC:`),
+              markdownElement(`\`\`\`powershell-admin\n${testbox}\n\`\`\``),
+            ]
           : []),
         there ? '' : h('div', { class: 'row' }, h('span', { class: 'spacer' }), done),
       );

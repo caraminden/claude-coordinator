@@ -4512,6 +4512,16 @@
   "m1": "200",
   "m2": "403 A minion may only update itself"
  },
+ "POST /api/tickets/:minion1/wake-file": {
+  "anon": "401 Not logged in",
+  "person": "403 Only the minion or Taskmaster itself can set a file wake in its chat",
+  "member": "403 Only the minion or Taskmaster itself can set a file wake in its chat",
+  "outsider": "403 Only the minion or Taskmaster itself can set a file wake in its chat",
+  "tmA": "403 Only the minion or Taskmaster itself can set a file wake in its chat",
+  "tmB": "403 Only the minion or Taskmaster itself can set a file wake in its chat",
+  "m1": "200",
+  "m2": "403 A minion may only update itself"
+ },
  "POST /api/tickets/:minion1/wake-runners": {
   "anon": "401 Not logged in",
   "person": "403 Not for people",
@@ -5569,6 +5579,16 @@
   "outsider": "403 Only the minion or Taskmaster itself can set a wake in its chat",
   "tmA": "200",
   "tmB": "403 Only the minion or Taskmaster itself can set a wake in its chat",
+  "m1": "403 A minion may only update itself",
+  "m2": "403 A minion may only update itself"
+ },
+ "POST /api/tickets/:taskmasterA/wake-file": {
+  "anon": "401 Not logged in",
+  "person": "403 Only the minion or Taskmaster itself can set a file wake in its chat",
+  "member": "403 Only the minion or Taskmaster itself can set a file wake in its chat",
+  "outsider": "403 Only the minion or Taskmaster itself can set a file wake in its chat",
+  "tmA": "200",
+  "tmB": "403 Only the minion or Taskmaster itself can set a file wake in its chat",
   "m1": "403 A minion may only update itself",
   "m2": "403 A minion may only update itself"
  },

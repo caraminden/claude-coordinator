@@ -155,6 +155,7 @@ import { MemoryEase } from './src/memory-ease.ts';
 import { publishRooms, ROOM_EVERY_MS } from './src/container-room.ts';
 import { GrowthStop } from './src/growth-stop.ts';
 import { ArtifactSweep } from './src/artifact-sweep.ts';
+import { registerFileWake } from './src/file-wake.ts';
 import { addRunnerWaiter, CiHealth, taskmastersFor, registerRunnersBack, runnerWaiters, type Run } from './src/ci-health.ts';
 import { repoSlug } from './src/prlinks.ts';
 import { git as preGit, PreShip, TICK_MS as PRE_TICK_MS, yieldingIn } from './src/pre-ship.ts';
@@ -595,6 +596,7 @@ if (!BOOT_CHECK && !PREVIEW && runner.units) {
 const outbox = new Outbox(store, runner, { author: APP_NAME, log: (msg) => console.error(msg) });
 const timedWakes = new TimedWakes(store, outbox);
 registerRunnersBack(store, outbox);
+registerFileWake(store, outbox, DATA_DIR); // wake_when_file: a file lands in the scheme's shared folder
 registerCiArmed(() => app, store, outbox); // armed for CI (#715, ADR 0021 step 5)
 // News of a minion's test-box job (#1425, machines.watchBoxes below): its start, its end with the exit code and last lines.
 outbox.register({ kind: 'box_job', describe: (r) => `test box news: ${String(r.payload.text).slice(0, 120)}`, deliver: (rows, ctx) => rows.map((r) => ctx.send(r, String(r.payload.text))) });

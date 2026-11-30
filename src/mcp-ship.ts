@@ -24,6 +24,19 @@ export const WAKE_AT = {
     },
   },
 };
+/** wake_when_file: seal until a file lands in this scheme's shared folder; with neither `path` nor `cancel` it lists the pending ones. */
+export const WAKE_WHEN_FILE = {
+  name: 'wake_when_file',
+  description: `Seal until a file lands in this scheme's shared folder: when one matching \`path\` is there (or already is), ${APP_NAME} messages this chat with the file names and your \`reason\`. A file a person uploads through ${APP_NAME} wakes you at once; one written another way (a minion, a desktop sync) within about a minute. Woken once, then forgotten; a dismissed minion's wakes are dropped. Up to 10 at a time. Without \`path\` or \`cancel\` it lists them. Set state sealed and end your turn after arming.`,
+  inputSchema: {
+    type: 'object',
+    properties: {
+      path: { type: 'string', maxLength: 300, description: 'A glob relative to the scheme shared folder, e.g. "inbox/A3*" or "inbox/peek-auras/cara/*.peekclip"; * and ? stay in one folder, ** crosses folders' },
+      reason: { type: 'string', maxLength: 1000, description: 'What to do once it is there (at most 1,000 characters); it comes back in the wake message' },
+      cancel: { type: 'number', description: 'The id of a pending file wake to cancel' },
+    },
+  },
+};
 /** A minion preps ultra reviews for its turn's person (#1399, Cara 2026-11-20 "Yes, minions prep too"); only they can Start one. */
 export const PREP_ULTRA_REVIEWS = {
   name: 'prep_ultra_reviews',
@@ -439,6 +452,13 @@ export async function runShipTool(name: string, args: Record<string, unknown>): 
       if (r.set) return `Wake set for ${r.set.when}: ${APP_NAME} sends you the note then.\n${lines.join('\n')}`;
       if (r.cancelled) return `Cancelled #${r.cancelled}. ${lines.length ? `Pending:\n${lines.join('\n')}` : 'None left.'}`;
       return lines.length ? `Pending wakes:\n${lines.join('\n')}` : 'No wakes pending.';
+    }
+    case 'wake_when_file': {
+      const r = await call<{ wakes: { id: number; path: string; reason: string }[]; set?: { id: number; path: string }; cancelled?: number }>('POST', `/api/tickets/${C().TICKET}/wake-file`, { path: args.path ?? null, reason: args.reason, cancel: args.cancel ?? null });
+      const lines = r.wakes.map((w) => `#${w.id} ${w.path}: ${w.reason}`);
+      if (r.set) return `Waiting for a file matching ${r.set.path} in the scheme's shared folder: ${APP_NAME} messages you once one is there. Set state sealed and end your turn.\n${lines.join('\n')}`;
+      if (r.cancelled) return `Cancelled #${r.cancelled}. ${lines.length ? `Pending:\n${lines.join('\n')}` : 'None left.'}`;
+      return lines.length ? `Pending file wakes:\n${lines.join('\n')}` : 'No file wakes pending.';
     }
     case 'wake_when_runners_back': {
       const r = await call<{ labels?: string[]; label: string }>('POST', `/api/tickets/${C().TICKET}/wake-runners`, { reason: args.reason, starved: args.starved === true });

@@ -11,6 +11,7 @@ import type { IncomingMessage } from 'node:http';
 import { APP_NAME } from '../appname.ts';
 import { adminAskRefusal } from '../access.ts';
 import { AGENT_NAME } from '../auth.ts';
+import { checkFileWakes } from '../file-wake.ts';
 import { ASK_FILES_MAX, ASK_ITEM_MAX, ASK_SUMMARY_MAX, ASK_UPLOAD_MAX, ASK_UPLOAD_PENDING_MAX, askFiles, askLine, askMessage, askSummary, askUploadsDir, findAskUpload, pendingUploadBytes, saveAskFiles, stageAskUpload, sweepAskUploads } from '../contraption-asks.ts';
 import { AUDIT_DAYS, parseTurn, TurnError } from '../contraption-turns.ts';
 import { loadImages } from '../turn-images.ts';
@@ -870,6 +871,7 @@ export const contraptionRoutes: Route[] = [
         const at = new Date().toISOString();
         const record = { contraption: c.name, person: person.login, item, summary, text, files: paths, at };
         const [sidecar] = await saveAskFiles(shared, c.name, person.login, [{ name: `${at.replace(/[:.]/g, '-')}-ask.json`, data: Buffer.from(`${JSON.stringify(record, null, 2)}\n`) }]);
+        if (app.outbox) void checkFileWakes(app.store, app.outbox, app.dataDir, scheme.id); // wake_when_file
         return json(res, 202, { scheme: scheme.name, member, proposal: false, files: paths, sidecar });
       }
       // Straight to one minion of the home scheme (#416), with no Taskmaster in the path: members only,
@@ -881,6 +883,7 @@ export const contraptionRoutes: Route[] = [
         if (t.status === 'closed') throw new HttpError(409, `#${minion} in ${scheme.name} is dismissed: a person reopens it first`);
         askTimes.set(key, [...recent, Date.now()]);
         const paths = await saveAskFiles(shared, c.name, person.login, files);
+        if (app.outbox) void checkFileWakes(app.store, app.outbox, app.dataDir, scheme.id); // wake_when_file
         const ask = askMessage(c, scheme, person, member, kind, text!, paths, item);
         // Under the person's own name, so the turn runs as them (runner.turnPerson goes by author); never typed, so never a go to merge.
         app.runner.send(t.id, person.name, ask.text, [], { asker: person.id, hold: true, ask: { kind, contraption: c.title, person: person.name, member, summary, ...(item ? { item } : {}) } });
@@ -890,6 +893,7 @@ export const contraptionRoutes: Route[] = [
       const taskmaster = app.store.coordinatorFor(scheme.id, person.id) ?? (await ensureCoordinator(app, scheme));
       askTimes.set(key, [...recent, Date.now()]);
       const paths = await saveAskFiles(shared, c.name, person.login, files);
+      if (app.outbox) void checkFileWakes(app.store, app.outbox, app.dataDir, scheme.id); // wake_when_file
       const ask = askMessage(c, scheme, person, member, kind, text!, paths, item);
       // The chat shows the ask collapsed to a header and its summary (public/askcard.js); the turn reads the whole text.
       const shown = { kind, contraption: c.title, person: person.name, member, summary, ...(item ? { item } : {}) };

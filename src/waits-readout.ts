@@ -85,6 +85,8 @@ function headlineOf(r: Delivery, other: Ticket | null, now: number): string {
       const m = /\bon ([\w.-]+)/.exec(String(r.payload?.text ?? ''));
       return `News from its job${m ? ` on ${m[1]}` : ''}`;
     }
+    case 'file_wake':
+      return `Wakes when a file matching ${r.when_arg} lands`;
     case 'runners_back':
       return 'Wakes when a machine can run its CI';
   }

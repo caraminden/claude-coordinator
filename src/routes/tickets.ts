@@ -54,6 +54,7 @@ import { deciding, postPlan } from '../plan-cards.ts';
 
 export { postPlan };
 import { ensureCoordinatorFor, LINE_FIELDS, schemeTarget } from './projects.ts';
+import { fileWakeCall } from '../file-wake.ts';
 import { pacificTime, parseWakeTime, type Relay, relayDests, takeOffChain } from '../wake.ts';
 import { gitOut } from '../git.ts';
 import { thrown } from '../thrown.ts';
@@ -1915,6 +1916,14 @@ export const ticketRoutes: Route[] = [
       runner.emit(ticket.id, 'note', { text: `Wake set for ${pacificTime(w.at)}: ${note}` });
       return json(res, 200, { set: view([w])[0], wakes: view() });
     },
+  },
+  {
+    // wake_when_file (src/file-wake.ts): the minion itself arms, lists or cancels its waits on a shared-folder file.
+    method: 'POST',
+    path: '/api/tickets/:ticket/wake-file',
+    who: ['self'],
+    refuse: 'Only the minion or Taskmaster itself can set a file wake in its chat',
+    handler: async ({ req, res, ticket, app, session }) => json(res, 200, await fileWakeCall(app, ticket, session.name, await readJson(req))),
   },
   {
     // The list chip's Cancel (ADR 0021 step 7): a person drops one of the outbox's waiting rows for this minion.

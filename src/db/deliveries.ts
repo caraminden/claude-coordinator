@@ -17,6 +17,8 @@ type Shapes = {
   chain: { when_arg: { after: number; base: string | null; since?: number }; payload: { message: string; from: string; reason: string; told?: true; why?: string } };
   /** src/wake.ts: wake_at, due at `when_arg` (ms). */
   wake_at: { when_arg: number; payload: { note: string; setBy: string } };
+  /** src/file-wake.ts: wake once a file matching the glob `when_arg` (relative to the scheme's shared folder) is there. */
+  file_wake: { when_arg: string; payload: { reason: string } };
   /** src/ci-health.ts: wake once the runners labelled `when_arg` are back. `text` is set when it is met. */
   runners_back: { when_arg: string; payload: { reason: string; text?: string; starved_at?: number } };
   /** src/ci-armed.ts: a card or Taskmaster message armed for CI on commit `when_arg`. */

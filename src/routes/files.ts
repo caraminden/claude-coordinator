@@ -8,6 +8,7 @@ import { basename, isAbsolute, join, normalize, sep } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { cleanEntries, entriesView, injectBridge, LIMITS, storeId, writeStore } from '../artifact-data.ts';
 import { DocPreviews } from '../doc-preview.ts';
+import { checkFileWakes } from '../file-wake.ts';
 import { commentMessage, fileTitle, fileType, isArtifact, resolveFile, resolveLink, sharedListable, siblingType } from '../artifacts.ts';
 import type { Session } from '../auth.ts';
 import type { Artifact, Project, Ticket } from '../db.ts';
@@ -544,6 +545,7 @@ export const fileRoutes: Route[] = [
       await realFolders(root, folder);
       const saved = await saveUpload(join(root, ...folder), url.searchParams.get('name') ?? '', req);
       app.broadcast({ type: 'artifacts', projectId: project.id });
+      if (app.outbox) void checkFileWakes(app.store, app.outbox, app.dataDir, project.id);
       const path = [...folder, saved.name].join('/');
       return json(res, 201, { path, name: saved.name, size: saved.size, mtime: Math.round((await stat(saved.path)).mtimeMs) });
     },
@@ -587,6 +589,7 @@ export const fileRoutes: Route[] = [
           await realFolders(root, meta.folder);
           const saved = await place(part, join(root, ...meta.folder), meta.name);
           app.broadcast({ type: 'artifacts', projectId: project.id });
+          if (app.outbox) void checkFileWakes(app.store, app.outbox, app.dataDir, project.id);
           return { path: [...meta.folder, basename(saved)].join('/'), name: basename(saved), size: meta.size, mtime: Math.round((await stat(saved)).mtimeMs) };
         }),
       );

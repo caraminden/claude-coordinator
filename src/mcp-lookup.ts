@@ -234,8 +234,11 @@ export async function runLookupTool(name: string, args: Record<string, unknown>)
       return items.map((c) => `${c.kind} ${c.name} (${c.source})${c.in_kit && c.source !== 'kit' ? ' [kit has one]' : ''}: ${c.description || 'no description'}`).join('\n');
     }
     case 'queue_job': {
-      const j = await call<{ id: number; state: string; machine: string; waits?: string }>('POST', `/api/tickets/${C().TICKET}/jobs`, { machine: args.machine, kind: args.kind, inputs: args.inputs, limit_min: args.limit_min, when: args.when, reason: args.reason });
-      return `Job #${j.id} is ${j.state === 'needs-go' ? `waiting on ${j.machine}'s owner's go: the card is in this chat` : `queued (${j.waits ?? 'starting'})`}. You are woken when it ends or is refused; end your turn when nothing else needs doing.`;
+      // A front on the one ask call (src/routes/sched-ask.ts): placed, waiting with why, or refused with why.
+      const j = await call<{ id: number; answer: { state: string; place: string | null; why: string | null } }>('POST', `/api/tickets/${C().TICKET}/jobs`, { machine: args.machine, kind: args.kind, inputs: args.inputs, limit_min: args.limit_min, when: args.when, reason: args.reason });
+      const a = j.answer;
+      const said = a.state === 'placed' ? `is placed on ${a.place} and starting` : a.state === 'waiting' ? `is queued on ${a.place} and waits: ${a.why}` : `was refused: ${a.why}`;
+      return `Job #${j.id} ${said}. You are woken when it ends or is refused; end your turn when nothing else needs doing.`;
     }
     case 'job_status': {
       const { jobs } = await call<{ jobs: QueuedJob[] }>('GET', `/api/tickets/${C().TICKET}/jobs`);

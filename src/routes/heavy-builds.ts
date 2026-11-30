@@ -7,6 +7,7 @@ import { buildRecipe, HEAVY_KINDS, isHeavyKind, KIND_IMAGE, KIND_SIZE } from '..
 import { ENDED, jobInputs, safeRelPath } from '../machine-jobs.ts';
 import { shippedImages } from '../role-setup.ts';
 import { tmpDirFor } from '../turn-tmp.ts';
+import { askJob, leaseBuild, minionAsker } from './sched-ask.ts';
 import { projectSharedDir } from '../workspace.ts';
 
 const minion = { who: ['minion'], refuse: 'Only the minion itself places its heavy jobs' } as const;
@@ -47,23 +48,14 @@ export const heavyBuildRoutes: Route[] = [
     path: '/api/tickets/:ticket/heavy-book',
     ...minion,
     async handler({ req, res, app, ticket }) {
-      const book = app.heavyBook;
-      if (!book) return json(res, 200, { state: 'off' });
+      // A front on the one ask call (src/routes/sched-ask.ts), in the words tools/heavy-book.ts reads.
       const body = (await readJson(req, 10_000)) ?? {};
-      const key = typeof body.key === 'string' ? body.key.slice(0, 60) : undefined;
-      const line = (v: unknown, what: string) => {
-        if (typeof v !== 'string' || !v.trim()) throw new HttpError(400, `${what} is a line of text`);
-        return v.replace(/[\t\n\r]/g, ' ').slice(0, 200);
-      };
-      if (body.do === 'ask') return json(res, 200, book.ask({ key, who: line(body.who, 'who'), what: line(body.what, 'what'), ticket: ticket.id, scheme: ticket.project_id, person: null }));
-      if (!key) throw new HttpError(400, 'key is the one ask gave');
-      if (body.do === 'renew') return json(res, 200, { ok: book.renew(key) });
-      if (body.do === 'end') {
-        const status = Number.isInteger(body.status) ? (body.status as number) : null;
-        book.end(key, status);
-        return json(res, 200, { ok: true });
-      }
-      throw new HttpError(400, 'do is ask, renew or end');
+      const who = minionAsker(app, ticket);
+      if (body.do !== 'ask') return json(res, 200, leaseBuild(app, who, body));
+      const a = await askJob(app, who, { ...body, kind: 'build' });
+      if (a.state === 'placed') return json(res, 200, { state: 'placed', key: a.key });
+      if (a.state === 'waiting') return json(res, 200, { state: 'waiting', key: a.key, why: a.why });
+      json(res, 200, { state: 'off' });
     },
   },
   {

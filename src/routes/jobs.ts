@@ -4,13 +4,14 @@
 import { join } from 'node:path';
 import type { ContraptionRow, Machine, MachineJob, Project } from '../db.ts';
 import { HttpError, json, ownWrites, readJson, type App, type Ctx, type Route } from '../http.ts';
-import { cleanKind, ENDED, JOB_STATES, jobInputs, jobMachinesFor, kindHash, storedSettings, type Actor, type Choice, type JobKind } from '../machine-jobs.ts';
+import { cleanKind, ENDED, JOB_STATES, jobInputs, jobMachinesFor, kindHash, storedSettings, type Actor, type Choice, type JobKind, type JobView } from '../machine-jobs.ts';
 import { pickJobMachine } from '../machine-pick.ts';
+import { appAsker, type Asker, gpuAnswer, minionAsker } from './sched-ask.ts';
 import { ensureCoordinator } from './projects.ts';
 import { projectSharedDir } from '../workspace.ts';
 
 /** A job as it stands once this request's own writes have landed: the job helpers re-read it before then (#1244). */
-const landed = async (app: App, job: MachineJob) => {
+export const landed = async (app: App, job: MachineJob) => {
   await ownWrites();
   return app.jobs.view(app.store.getMachineJob(job.id) ?? job);
 };
@@ -48,7 +49,7 @@ function jobMachine(app: App, name: unknown, project: Project, kind: JobKind): M
 }
 
 /** The fields queue_job and a contraption's POST share. */
-async function queueFrom(app: App, body: Record<string, unknown>, project: Project, roots: string[]) {
+export async function queueFrom(app: App, body: Record<string, unknown>, project: Project, roots: string[]) {
   const kind = cleanKind(body.kind);
   const machine = jobMachine(app, body.machine, project, kind);
   const when = body.when ?? 'hours';
@@ -57,6 +58,19 @@ async function queueFrom(app: App, body: Record<string, unknown>, project: Proje
   const reason = typeof body.reason === 'string' ? body.reason.trim().slice(0, 200) : '';
   const inputs = await jobInputs(body.inputs, roots);
   return { machine, kind, when: when as 'hours' | 'now', limitS, reason, inputs };
+}
+
+/**
+ * Queue a GPU job for a minion or an app (queue_job, the app's jobs route and the one ask call share it). Inputs come from
+ * what the asker can already read: a minion's worktree and shared folders, an app's DATA_DIR.
+ */
+export async function queueGpu(app: App, who: Asker, body: Record<string, unknown>): Promise<JobView> {
+  const roots = who.ticket ? [who.ticket.cwd, app.sharedDir(who.ticket), projectSharedDir(app.dataDir, who.scheme.id)] : who.contraption ? [app.services.dataDir(who.contraption)] : [];
+  const q = await queueFrom(app, body, who.scheme, roots);
+  // An app's go card goes to its home scheme's Taskmaster chat, which must exist first.
+  if (!who.ticket) await ensureCoordinator(app, who.scheme);
+  const job = app.jobs.queue({ ...q, projectId: who.scheme.id, ticketId: who.ticket?.id ?? null, contraptionId: who.contraption?.id ?? null, askedBy: who.who });
+  return landed(app, job);
 }
 
 /** A person may read a job if they are in its scheme or decide on its machine. */
@@ -82,13 +96,9 @@ export const jobRoutes: Route[] = [
     ...minion,
     async handler(ctx) {
       const { req, res, app, ticket } = ctx;
-      const body = await readJson(req, 100_000);
-      const project = app.store.getProject(ticket.project_id)!;
-      // Inputs come from what the minion can already read: its worktree and the shared folders.
-      const roots = [ticket.cwd, app.sharedDir(ticket), projectSharedDir(app.dataDir, project.id)];
-      const q = await queueFrom(app, body, project, roots);
-      const job = app.jobs.queue({ ...q, projectId: project.id, ticketId: ticket.id, contraptionId: null, askedBy: `#${ticket.number} ${ticket.title}`.slice(0, 120) });
-      return json(res, 201, await landed(app, job));
+      // A front on the one ask call (src/routes/sched-ask.ts): the same queueing, the answer beside the job.
+      const view = await queueGpu(app, minionAsker(app, ticket), await readJson(req, 100_000));
+      return json(res, 201, { ...view, answer: gpuAnswer(view) });
     },
   },
   {
@@ -176,16 +186,9 @@ export const jobRoutes: Route[] = [
     path: '/api/contraptions/jobs',
     who: 'contraption',
     async handler({ req, res, app, contraption: c }) {
-      const home = c.home_scheme === null ? undefined : app.store.getProject(c.home_scheme);
-      if (!home) throw new HttpError(409, `${c.title} has no home scheme: an admin sets one in Settings → Contraptions`);
       const body = await readJson(req, 100_000);
-      const q = await queueFrom(app, body, home, [app.services.dataDir(c)]);
-      // Its go card goes to the home scheme's Taskmaster chat, which must exist first.
-      await ensureCoordinator(app, home);
-      const person = Number(body.person);
-      const who = Number.isInteger(person) ? app.store.getUser(person)?.name : undefined;
-      const job = app.jobs.queue({ ...q, projectId: home.id, ticketId: null, contraptionId: c.id, askedBy: `${c.title}${who ? ` for ${who}` : ''}`.slice(0, 120) });
-      return json(res, 201, await landed(app, job));
+      const view = await queueGpu(app, appAsker(app, c, body.person), body);
+      return json(res, 201, { ...view, answer: gpuAnswer(view) });
     },
   },
   {

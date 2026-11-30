@@ -119,7 +119,7 @@ export interface HeavyAsk {
   key?: string;
   who: string;
   what: string;
-  ticket: number;
+  ticket: number | null;
   scheme: number;
   person: number | null;
 }

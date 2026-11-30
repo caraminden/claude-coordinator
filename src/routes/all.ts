@@ -12,6 +12,7 @@ import { memoryCuratorRoutes } from './memory-curator.ts';
 import { fileRoutes } from './files.ts';
 import { machineRoutes } from './machines.ts';
 import { jobRoutes } from './jobs.ts';
+import { schedAskRoutes } from './sched-ask.ts';
 import { minionJobRoutes } from './minion-jobs.ts';
 import { heavyBuildRoutes } from './heavy-builds.ts';
 import { ciStoreRoutes } from './ci-store.ts';
@@ -54,6 +55,7 @@ export const apiRoutes = [
   ...ciStoreRoutes,
   ...ciPoolRoutes,
   ...schedJobsRoutes,
+  ...schedAskRoutes,
   ...attentionRoutes,
   ...ownerBusyRoutes,
   ...desktopRoutes,

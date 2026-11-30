@@ -531,6 +531,28 @@ test("a contraption queues on its home scheme's machine, and can't read or stop 
   assert.equal((await app('appa', `/api/contraptions/jobs/${j.id}/stop`, {})).state, 'stopped');
 });
 
+test('the one ask call (Plot 13 S7): queue_job and the app jobs route carry its answer, and minions and apps ask it directly', async () => {
+  const front = await app('appa', '/api/contraptions/jobs', { machine: 'josh-gpu', kind: KIND, when: 'now', reason: 'one ask' });
+  assert.deepEqual(front.answer, { state: 'waiting', kind: 'gpu', key: String(front.id), place: 'josh-gpu', why: "for josh-gpu's owner's go on its card" });
+  const asked = await app('appb', '/api/contraptions/sched/ask', { kind: 'gpu', recipe: KIND, machine: 'josh-gpu', when: 'now', reason: 'one ask' });
+  assert.deepEqual([asked.state, asked.place, asked.why], ['waiting', 'josh-gpu', "for josh-gpu's owner's go on its card"]);
+  assert.equal((await app('appb', `/api/contraptions/jobs/${asked.key}`)).asked_by, 'APPB', "booked as the app's own job");
+  assert.equal((await call('minion', `/api/tickets/${ticket.id}/sched/ask`, { kind: 'ci' })).state, 'refused', 'a minion asks the same call');
+  await assert.rejects(app('appb', '/api/contraptions/sched/ask', { kind: 'gpu', machine: 'josh-gpu' }), /400/, 'no recipe: the body is wrong, not a refusal');
+  const nowhere = await app('appb', '/api/contraptions/sched/ask', { kind: 'gpu', recipe: KIND, machine: 'no-such-pc' });
+  assert.deepEqual([nowhere.state, nowhere.key], ['refused', null], 'no machine lends it: refused, nothing queued');
+  await assert.rejects(app('appb', '/api/contraptions/sched/ask', { kind: 'nap' }), /400/);
+  await assert.rejects(app('appb', '/api/contraptions/sched/ask', { kind: 'gpu', recipe: KIND, not_after: 5 }), /400/, 'a deadline is for builds only');
+  const turn = await app('appb', '/api/contraptions/sched/ask', { kind: 'turn' });
+  assert.deepEqual([turn.state, turn.why], ['refused', 'a turn is asked by the turn line when its minion is woken, not by this call']);
+  const step = await app('appb', '/api/contraptions/sched/ask', { kind: 'cloud-step' });
+  assert.equal(step.state, 'refused', "a cloud step is a minion's");
+  const build = await app('appb', '/api/contraptions/sched/ask', { kind: 'build', what: 'cargo build' });
+  assert.deepEqual([build.state, build.kind], ['off', 'build'], 'the sched-perigee switch is off here, so builds keep their slots');
+  assert.equal((await app('appa', `/api/contraptions/jobs/${front.id}/stop`, {})).state, 'stopped');
+  assert.equal((await app('appb', `/api/contraptions/jobs/${asked.key}/stop`, {})).state, 'stopped');
+});
+
 test('the owner removes an always-allowed kind: the next one asks again; nobody else may (#859)', async () => {
   const { kinds } = await call('Josh', `/api/machines/${box.id}/jobs`);
   const hash = kinds.find((k: { name: string }) => k.name === 'whisperx').hash;

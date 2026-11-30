@@ -7,11 +7,12 @@ import { FLAKE_WINDOW_MS } from '../flakes.ts';
 import { HttpError, json, readJson, type Route } from '../http.ts';
 import { repoSlug } from '../prlinks.ts';
 import type { TurnState } from '../runner.ts';
-import { cloudRefusal, outsideOn, readStepAsk, stepNews, stepPick, stepRow } from '../sched-outside.ts';
+import { stepNews } from '../sched-outside.ts';
+import { askJob, minionAsker, STEP_OFF } from './sched-ask.ts';
 import { turnKey } from '../turn-keys.ts';
 
 /** citadel-cloud reads this 409 as "pick as before". */
-export const OUTSIDE_OFF = "the scheduler doesn't place cloud steps (its switch is off), so citadel-cloud picks as before";
+export const OUTSIDE_OFF = STEP_OFF;
 
 export const cloudHelperRoutes: Route[] = [
   {
@@ -44,25 +45,10 @@ export const cloudHelperRoutes: Route[] = [
     who: ['minion'],
     refuse: "Only a minion's turn hands work to a cloud helper",
     async handler({ req, res, app, ticket }) {
-      if (!outsideOn(app.store)) throw new HttpError(409, OUTSIDE_OFF);
-      const ask = readStepAsk(await readJson(req));
-      if (typeof ask === 'string') throw new HttpError(400, ask);
-      const slug = repoSlug(app.store.getProject(ticket.project_id)?.repo_url ?? null);
-      const on = helpersOn(app.store);
-      const machine = !!slug && (app.heavy?.room(slug) ?? false);
-      // Read only where it could change the pick, as citadel-cloud did.
-      const pub = on && ask.kind === 'run' && ask.workflow && ask.runnerInput && !ask.files && !machine && !!slug && (await app.outside?.isPublic(slug)) === true;
-      const turn = app.store.getSetting<TurnState>(turnKey(ticket.id));
-      const person = turn?.person ?? null;
-      const job = { kind: ask.kind, files: Array.from({ length: ask.files }, () => '') };
-      const { place, why } = stepPick({ on, machine, workflow: ask.workflow, public: pub, slower: ask.slower }, job, { github: slug ? (app.outside?.busy(slug) ?? null) : null, cloud: cloudRefusal(turn) });
-      const at = Date.now();
-      const key = `${ticket.id}:${at}`;
-      // Perigee's room for it as the scheduler sees it: the reason it waits there, if it does (citadel-heavy then waits for its slot).
-      const look = place === 'home' && ask.kind === 'run' ? app.outside?.look({ kind: 'cloud-step', key, scheme: ticket.project_id, asker: { person }, where: 'perigee', since: at }) : undefined;
-      const wait = look?.state === 'waiting' ? look.why : null;
-      app.store.bookJobs([stepRow({ key, scheme: ticket.project_id, ticket: ticket.id, number: ticket.number ?? null, person, what: ask.what, at }, place, wait)]);
-      json(res, 200, { place, why, wait, key });
+      // A front on the one ask call (src/routes/sched-ask.ts), in the words citadel-cloud reads.
+      const a = await askJob(app, minionAsker(app, ticket), { kind: 'cloud-step', step: await readJson(req) });
+      if (a.state === 'off') throw new HttpError(409, OUTSIDE_OFF);
+      json(res, 200, { place: a.place === 'perigee' ? 'home' : a.place, why: a.state === 'waiting' ? null : a.why, wait: a.state === 'waiting' ? a.why : null, key: a.key });
     },
   },
   {

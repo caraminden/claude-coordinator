@@ -443,7 +443,9 @@ async function heavy(place: Exclude<Place, 'cloud'>, job: Job, on: (state: strin
   stopping = null;
   const ms = Date.now() - began;
   if (ranNothing(code, out, ms)) {
-    const why = `ran nothing? exit 0 in ${(ms / 1000).toFixed(1)} s with no output, so it counts as a failure (exit 1): check it runs where it went, or run it with citadel-heavy --here`;
+    // Exit 1, not 0: a check read as green having run nothing costs more than a quiet command read once as a failure.
+    const next = place === 'home' ? 'check it does what you meant' : 'check it runs on that machine, or run it with citadel-heavy --here';
+    const why = `ran nothing? exit 0 in ${(ms / 1000).toFixed(1)} s with no output, so it counts as a failure (exit 1): the command itself exited 0, so read that as a pass only if a quick silent run is right for it; else ${next}`;
     io.log(`citadel-cloud: ⚠ ${why}`);
     on(`⚠ ${why}`, tail(30));
     return 1;

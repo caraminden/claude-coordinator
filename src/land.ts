@@ -662,7 +662,7 @@ export function roomWait(output: string): number | null {
   return null;
 }
 export const roomMessage = (min: number) =>
-  `My ship's CI has waited ${min} min for room in Citadel's runner pool: the pool says a machine that can take its jobs is busy, so the ship waits on (up to 2 h, LAND_CI_ROOM) instead of parking. Please check nothing is wrong: the CI page's runner pool for the machine and the jobs ahead of it, and that they are moving. Nothing to do if they are; if a machine or job is stuck, sort it or tell a person. (#2523, sent once a ship)`;
+  `This minion's ship has waited ${min} min for room in Citadel's runner pool: the pool says a machine that can take its jobs is busy, so the ship waits on (up to 2 h, LAND_CI_ROOM) instead of parking. Please check nothing is wrong: the CI page's runner pool for the machine and the jobs ahead of it, and that they are moving. Nothing to do if they are; if a machine or job is stuck, sort it or tell a person. (#2523, sent once a ship)`;
 
 /** The wake for a prep conflict: record the fix with git rerere in a scratch worktree, off the minion's branch. */
 export function prepMessage(p: PrepConflict): string {
@@ -788,7 +788,7 @@ export interface HandoffDeps {
   /** A finished land's output, for the flakes it names (#1063). */
   flakes?(id: number, output: string): void;
   /** Ask the minion's Taskmaster to check on it (need: ask), as message_coordinator does. */
-  askTaskmaster?(id: number, text: string): void;
+  askTaskmaster?(id: number, text: string): void; // the server's own word (notice): the minion's reply routing stays
   /** The minion that owns build/<n> for this minion's scheme, if one is set. */
   buildOwner?(id: number, build: number): number | null;
   /** Seal the minion until its scheme's CI runners are back (`starved`: until a job finishes on them, #2350); false when it has none to watch. */

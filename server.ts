@@ -2381,7 +2381,7 @@ const landHandoffs = new LandHandoffs({
   },
   askTaskmaster: (id, text) => {
     const t = store.getTicket(id);
-    if (t) void tellTaskmaster(app, t, text, false, true, 'ask').catch((e) => console.error(`Ship room ask failed: ${e?.message ?? e}`));
+    if (t) void tellTaskmaster(app, t, text, false, true, 'ask', true).catch((e) => console.error(`Ship room ask failed: ${e?.message ?? e}`));
   },
   buildOwner: (id, n) => store.getSetting<number>(buildOwnerKey(store.getTicket(id)?.project_id ?? 0, n)) ?? null,
   ...shipApps,

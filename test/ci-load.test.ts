@@ -418,7 +418,7 @@ test("a machine's runners' CPU in threads, Windows and WSL each by its own cores
   const wsl = sample(0, { os: 'linux', host: `${PC}-linux`, cores: 24, runners: [{ name: '', repo: '', dir: '/opt/citadel-pool/theory-of-crafting/slot-1', cpu: 50, mem: 1 }] });
   load.add(desk.id, win, NOW - 4 * MIN);
   load.add(desk.id, wsl, NOW - MIN);
-  assert.deepEqual(load.runnerThreads(desk.id, NOW), [{ os: 'linux', repo: '', name: '', dir: '/opt/citadel-pool/theory-of-crafting/slot-1', threads: 12, at: NOW - MIN }], 'the Windows sample is 4 minutes old');
+  assert.deepEqual(load.runnerThreads(desk.id, NOW), [{ os: 'linux', repo: '', name: '', dir: '/opt/citadel-pool/theory-of-crafting/slot-1', threads: 12, mem: 1, at: NOW - MIN }], 'the Windows sample is 4 minutes old');
   load.add(desk.id, win, NOW);
   assert.deepEqual(
     load.runnerThreads(desk.id, NOW).map((r) => [r.os, r.repo, r.threads]),

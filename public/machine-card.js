@@ -169,6 +169,7 @@ function meTile(m, live, redraw) {
   const why = r ? cannot(m, r) : 'Its roles show once the server has them.';
   const st = w?.on ? workerState(m) : null;
   const need = st?.word === 'Needs a Claude sign-in';
+  const noMise = st?.word === 'Ready · no mise';
   const installed = !!w?.host || !!w?.here;
   const flip = (/** @type {boolean} */ on) => {
     if (!r) return;
@@ -197,7 +198,8 @@ function meTile(m, live, redraw) {
   else if (!r?.on) big = 'Off';
   else if (!installed) [big, sub] = ['Not set up', 'Set it up once on that PC: the worker, then your Claude sign-in there.'];
   else if (need) [big, sub] = ['Sign in to Claude here', 'The login stays on this PC; only your turns use it.'];
-  else if (st?.word === 'Ready') [big, sub] = [pool ? `My worker pool: ${pool.used} of ${pool.size} busy` : `My worker pool: up to ${caps?.workers ?? '?'} at once`, held || sub];
+  // Ready, but a mise scheme's turns go elsewhere (#2456): the pool line, a warn chip, and the why under it.
+  else if (st?.word === 'Ready' || noMise) [big, sub] = [pool ? `My worker pool: ${pool.used} of ${pool.size} busy` : `My worker pool: up to ${caps?.workers ?? '?'} at once`, (noMise && st?.why) || held || sub];
   else [big, sub] = [st?.word ?? 'Off', st?.why ?? sub];
   // Not set up and off: Set up in the switch's place (spec section 4) switches it on and opens its steps.
   const control =
@@ -209,7 +211,7 @@ function meTile(m, live, redraw) {
     'div',
     { class: `mcard-tile me ${tone}`.trim() },
     h('div', { class: 'mcard-tile-head' }, h('span', { class: 'mcard-ttl' }, 'For me'), h('span', { class: 'spacer' }), control),
-    h('div', { class: 'mcard-big' }, big, held && pool ? h('span', {}, ' ', toneChip('warn', `Held at ${pool.size} of ${pool.cap}`)) : null),
+    h('div', { class: 'mcard-big' }, big, held && pool ? h('span', {}, ' ', toneChip('warn', `Held at ${pool.size} of ${pool.cap}`)) : null, noMise ? h('span', {}, ' ', toneChip('warn', 'No mise')) : null),
     h('div', { class: 'muted small' }, sub),
     r?.on && !gone ? sizeOfferPart(m, redraw) : null,
     need && w?.here && !gone ? signInPart(m) : null,

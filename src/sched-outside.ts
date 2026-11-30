@@ -68,7 +68,10 @@ export function githubBusy(c: OwnerCount | undefined, ship = false): string | nu
 export interface TallyDeps {
   /** The scheme a repo is, for its rows. */
   scheme(repo: string): number | null;
-  /** The books' open CI rows placed on GitHub (after a restart, the jobs it had). */
+  /**
+   * The books' open CI rows placed on GitHub (after a restart, the jobs it had). Only the tally books these: the pool's rows
+   * (books.ts poolBooks) are self-hosted jobs, which never run on a "GitHub Actions" runner.
+   */
   open(): SchedJob[];
   book(rows: BookRow[]): void;
   now(): number;

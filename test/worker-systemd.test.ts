@@ -190,3 +190,28 @@ test("the self-test says so when a worker image's turns have no mise, and passes
     assert.match(text, has ? /headless Chrome and mise, as on perigee/ : /^turns there lack mise$/);
   }
 });
+
+test('a container is not replaced under a turn still starting or still sending its last files home; a lone starting turn replaces a stale one', async () => {
+  const { w, runs } = fakeWorker();
+  await w.ensureContainer(launch);
+  // Another turn's spec: the -host box's mounts, or another scheme's roots, differ.
+  const other = { ...launch, roots: ['/r', '/s'] };
+  const local = join(tmp.dir, `busy${Math.random()}`);
+  mkdirSync(local, { recursive: true });
+  const a = { dir: '/r/a', local, launch, starting: true, seeded: false, final: false };
+  w.turns.set(a.dir, a as never);
+  await w.ensureContainer(other);
+  assert.equal(runs().length, 1, 'a turn still starting keeps its container');
+  Object.assign(a, { starting: false, seeded: true });
+  writeFileSync(join(local, 'exit.json'), '{}');
+  await w.ensureContainer(other);
+  assert.equal(runs().length, 1, 'an ended turn whose final sync is due keeps its container');
+  a.final = true;
+  await w.ensureContainer(other);
+  assert.equal(runs().length, 2, 'once its files are home the container is free to replace');
+  // The turn asking does not count itself.
+  const b = { dir: '/r/b', local: join(tmp.dir, `b${Math.random()}`), launch, starting: true, seeded: false, final: false };
+  w.turns.set(b.dir, b as never);
+  await w.ensureContainer(launch, [], 'citadel-worker', b as never);
+  assert.equal(runs().length, 3, 'a lone starting turn still replaces a stale container');
+});

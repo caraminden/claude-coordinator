@@ -581,7 +581,7 @@ export class Worker {
         await first();
         const program = await this.syncProgram(t);
         // Its container may have stopped with the machine since the turn began.
-        if (!ask.start) await this.ensureBox(t.launch);
+        if (!ask.start) await this.ensureBox(t.launch, t);
         const arg = Buffer.from(JSON.stringify({ app: `http://127.0.0.1:${this.port}`, dir: t.dir, state: at, ...ask })).toString('base64');
         const r = await this.exec(this.cfg.podman, [...this.inBox(boxOf(this.cfg, t.launch)), this.cfg.node ?? t.launch.wrapper[0], program, arg], ask.start ? 60 * 60_000 : 15 * 60_000);
         const last = r.out.trim().split('\n').pop() ?? '';
@@ -695,7 +695,7 @@ export class Worker {
       if (launch.cwd && this.mine(launch.cwd)) mkdirSync(this.local(launch.cwd), { recursive: true });
       // A host turn's start (T8): the folders' files written after it are the ones its end counts.
       if (launch.host === true) writeFileSync(join(t.local, 'host-began'), '');
-      await this.ensureBox(launch);
+      await this.ensureBox(launch, t);
       // After the container: whether systemd runs in it decides the turn's XDG_RUNTIME_DIR.
       this.fitSpec(t);
       if (launch.sync && !t.dropped) await this.bring(t);
@@ -807,18 +807,20 @@ export class Worker {
   }
 
   /** The container a turn runs in, with its folders when it is a marked minion's (boxOf). @param {Launch} launch */
-  ensureBox(launch) {
-    return this.ensureContainer(launch, launch.host === true ? this.cfg.host : [], boxOf(this.cfg, launch));
+  /** @param {Launch} launch @param {Turn} [self] the turn asking */
+  ensureBox(launch, self) {
+    return this.ensureContainer(launch, launch.host === true ? this.cfg.host : [], boxOf(this.cfg, launch), self);
   }
 
   /**
    * The worker container, running from the spec `launch` needs. One running from another spec is replaced only when no
    * turn runs in it (shortcut: a busy one keeps its old mounts, as a person's container at home does).
    * @param {Launch} launch @param {{ src: string, dst: string, ro?: boolean }[]} [extraMounts] @param {string} [container] a host turn's own (boxOf)
+   * @param {Turn} [self] the turn asking, which doesn't keep the container from being replaced
    */
-  async ensureContainer(launch, extraMounts = [], container = this.cfg.container) {
+  async ensureContainer(launch, extraMounts = [], container = this.cfg.container, self) {
     // One at a time per container: a turn arriving while another's container boots systemd waits for it to be ready.
-    const p = (this.ensuring.get(container) ?? Promise.resolve()).catch(() => {}).then(() => this.ensureOnce(launch, extraMounts, container));
+    const p = (this.ensuring.get(container) ?? Promise.resolve()).catch(() => {}).then(() => this.ensureOnce(launch, extraMounts, container, self));
     this.ensuring.set(container, p);
     try {
       return await p;
@@ -827,16 +829,15 @@ export class Worker {
     }
   }
 
-  /** ensureContainer's work, with no other for the same container running. @param {Launch} launch @param {{ src: string, dst: string, ro?: boolean }[]} extraMounts @param {string} container */
-  async ensureOnce(launch, extraMounts, container) {
+  /** ensureContainer's work, with no other for the same container running. @param {Launch} launch @param {{ src: string, dst: string, ro?: boolean }[]} extraMounts @param {string} container @param {Turn} [self] */
+  async ensureOnce(launch, extraMounts, container, self) {
     const { podman, image } = this.cfg;
     const systemd = await this.bootsSystemd(image);
     const args = containerArgs(this.cfg, launch, extraMounts, container, systemd);
     const want = args[args.indexOf('--label') + 1].split('=')[1];
     const st = await this.exec(podman, ['container', 'inspect', '--format', '{{.State.Running}} {{index .Config.Labels "citadel.spec"}}', container]);
     const [running, has] = st.code ? [] : st.out.trim().split(' ');
-    const others = [...this.turns.values()].some((t) => boxOf(this.cfg, t.launch) === container && !t.starting && !existsSync(join(t.local, 'exit.json')));
-    if (running === 'true' && (has === want || others)) {
+    if (running === 'true' && (has === want || this.inUse(container, self))) {
       // An agent started again finds its container running: what it is made of is read again.
       if (!this.boxes.has(container)) this.boxes.set(container, await this.boxFacts(container, has === want ? systemd : null));
       return;
@@ -851,10 +852,18 @@ export class Worker {
       this.log(`${container}: ${err.message}. Its turns run without systemd until this agent starts again.`);
       this.unbooted.add(image);
       await this.exec(podman, ['rm', '-f', '-t', '0', container]);
-      return this.ensureOnce(launch, extraMounts, container);
+      return this.ensureOnce(launch, extraMounts, container, self);
     }
     this.boxes.set(container, await this.boxFacts(container, systemd));
     await this.version(this.inBox(container));
+  }
+
+  /**
+   * Some turn but `self` still needs `container`: starting in it, running, or ended with its last files not yet home.
+   * @param {string} container @param {Turn} [self]
+   */
+  inUse(container, self) {
+    return [...this.turns.values()].some((t) => t !== self && boxOf(this.cfg, t.launch) === container && (t.starting || !existsSync(join(t.local, 'exit.json')) || !this.settled(t)));
   }
 
   /**

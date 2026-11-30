@@ -93,6 +93,7 @@ h4.machine-group { margin: 0.8rem 0 0.2rem; font-size: 0.72em; font-weight: 600;
 .machine-folder-read .row { display: flex; gap: 0.4rem; align-items: center; flex: 1 1 18rem; min-width: 0; }
 .machine-folder-read input { flex: 1 1 12rem; min-width: 0; margin: 0; }
 .machine-chip { display: inline-flex; align-items: center; gap: 0.2rem; padding: 0 0.1rem 0 0.4rem; border: 1px solid var(--line); border-radius: 999px; background: var(--panel-2, transparent); }
+.machine-chip > button { min-width: 24px; min-height: 24px; text-align: center; }
 .machine-task-list { list-style: none; padding-left: 0 !important; display: grid; gap: 0.2rem; }
 .machine-task { display: flex; gap: 0.6rem; align-items: baseline; justify-content: space-between; flex-wrap: wrap; padding: 0.2rem 0.45rem; border-left: 3px solid var(--accent); background: var(--accent-soft, transparent); border-radius: 4px; color: var(--fg); }
 .machine-task-acts { display: inline-flex; gap: 0.6rem; }

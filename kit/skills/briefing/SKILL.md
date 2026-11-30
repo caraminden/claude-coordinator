@@ -39,6 +39,10 @@ goes on working out what was meant. Eight parts, in this order, cut that down.
    how the minion meets it: `host_check` db (Citadel's database only), `copy_app_data` (a home app's),
    the ship's live `probe`, or a place in the lane. A turn in a container can't open the live data
    itself.
+   A screen, menu, fixture or helper a line names as already there is checked with `rg` on main and
+   cited by file; one that isn't there is called new, with where it goes. TripPresenter's "Settings →
+   Update", "Edit's Slide menu" and a code-made album named in "Done when" were none of them on main,
+   and each builder designed around the gap alone (2026-11-29).
 4. **Already shipped on this**: what git (`git log main --grep`, the paths in play) and the minions
    list show today, with main's sha each claim was checked against (`git log -1 --format=%h main`) and
    the date, and the commits or minions found, or "nothing found (main 4c6376dac, 2026-11-19)". A claim
@@ -48,6 +52,10 @@ goes on working out what was meant. Eight parts, in this order, cut that down.
    Look in the minions list for an open minion deciding or building the same mechanism too (a design
    minion has no files yet). When there is one, send it the new ask as a message instead, or name the
    seam in both briefs (message it its half): which piece each builds, which ships second.
+   A handoff sealed behind a sibling still in flight quotes, under this part or part 6, the picks that
+   sibling has settled that touch the work, each with who and the date; picks still open say "read
+   <decisions log> for #N's entry on unseal". #96's "Name + home zone" for a new trip missed the
+   handoff written while it built, and #101 built a quiet "My trip" and redid it after a card.
 5. **Leave alone**: what the minion must not touch (files, lanes, another minion's branch, live
    data). "Nothing in particular" when true.
    Run `who-touches <the files it will edit>` (on every turn's PATH) and name each open minion

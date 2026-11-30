@@ -55,3 +55,11 @@ test("every scheme's Taskmaster, whatever its role, is told once to start everyt
     assert.match(p, /start_after is for code a minion needs, never for spacing/);
   }
 });
+
+test("a minion's first turn tells it to read the decisions entries added since its handoff before designing; a later turn does not", () => {
+  const first = fake<Ticket>({ id: 2, number: 2, title: 'M', kind: 'ticket', branch: 'ticket/2-m', session_id: null });
+  const t = turnContext(project, first, '/s/1', '/s/p', '/t', '/m');
+  assert.match(t, /handoff file written earlier.*decisions-log entries added since its date, the sibling's included, before you design anything/);
+  const later = turnContext(project, { ...first, session_id: 'abc' }, '/s/1', '/s/p', '/t', '/m');
+  assert.doesNotMatch(later, /decisions-log entries added since/);
+});

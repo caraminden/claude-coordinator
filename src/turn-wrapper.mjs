@@ -6,6 +6,7 @@
 import { spawn } from 'node:child_process';
 import { appendFileSync, openSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { missingAtStart } from './needs-probe.mjs';
 import { claimSpec, feeder, keepPooled, prepare, put } from './turn-run.mjs';
 import { EVERY_MS, treeTicks } from './proc-ticks.mjs';
 
@@ -16,7 +17,7 @@ const spec = claimSpec(dir);
 // The supervisor took it first (the runner starts this when the supervisor is slow to answer): it runs the turn.
 if (!spec) process.exit(0);
 
-/** @param {{ code: number | null, signal: string | null, error?: string }} exit */
+/** @param {{ code: number | null, signal: string | null, error?: string, needs?: string[] }} exit */
 function done(exit) {
   put(dir, 'exit.json', JSON.stringify(exit));
   process.exit(0);
@@ -27,6 +28,10 @@ function failed(err) {
   appendFileSync(file('stderr.log'), `Could not start ${spec.command}: ${err.message}\n`);
   done({ code: null, signal: null, error: err.message });
 }
+
+// What its minion needs, asked once more in the turn's own env, in its box: a miss ends it before Claude starts (machine needs, N1).
+const missing = await missingAtStart(spec);
+if (missing.length) done({ code: null, signal: null, needs: missing });
 
 const pooled = await prepare(dir, spec);
 if (pooled) {

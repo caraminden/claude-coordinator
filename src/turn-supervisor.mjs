@@ -17,6 +17,7 @@ import { randomBytes } from 'node:crypto';
 import { appendFileSync, closeSync, existsSync, openSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { dirname, join } from 'node:path';
+import { missingAtStart } from './needs-probe.mjs';
 import { SHIM, feeder, keepPooled, prepare, put, takeSpec } from './turn-run.mjs';
 
 const [home, version] = process.argv.slice(2);
@@ -139,6 +140,12 @@ async function run(dir, scope, spec, claim) {
   const t = { dir, pid: null, pooled: null, feed: null, adopted: false, claim };
   turns.set(dir, t);
   try {
+    // What its minion needs, asked once more in the turn's own env: a miss ends it before Claude starts (machine needs, N1).
+    const missing = await missingAtStart(spec);
+    if (missing.length) {
+      putIfThere(dir, 'exit.json', JSON.stringify({ code: null, signal: null, needs: missing }));
+      return forget(t);
+    }
     t.pooled = await prepare(dir, spec);
     // What a supervisor that adopts the turn needs to keep it registered; no secrets (the pool's env is PATH, HOME, LANG, TZ).
     if (t.pooled) putIfThere(dir, 'pool-spec.json', JSON.stringify(t.pooled.spec));

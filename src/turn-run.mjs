@@ -19,7 +19,7 @@ import { appendFileSync, closeSync, existsSync, fstatSync, openSync, readFileSyn
 import { join } from 'node:path';
 import { keepTurn } from './pool-client.mjs';
 
-/** @typedef {{ command: string, args: string[], cwd: string, env: Record<string, string>, pool?: import('./pool-client.mjs').PoolSpec }} TurnSpec */
+/** @typedef {{ command: string, args: string[], cwd: string, env: Record<string, string>, pool?: import('./pool-client.mjs').PoolSpec, needs?: string[] }} TurnSpec `needs`: its minion's, checked just before Claude starts (src/needs-probe.mjs) */
 /** @typedef {{ spec: import('./pool-client.mjs').PoolSpec, token: string, reg: import('./pool-client.mjs').TurnReg }} PoolTurn */
 
 /** Write a file the runner may read at any moment: renamed into place, so it never sees it half-written. @param {string} dir @param {string} name @param {string} data */

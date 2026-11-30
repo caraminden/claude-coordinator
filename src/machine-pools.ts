@@ -6,7 +6,7 @@ import { lendsRole } from './access.ts';
 import type { Machine, Store, Ticket } from './db.ts';
 import { sameClaude, type WorkerInfo } from './machine-turn.ts';
 import { pacificStamp } from './pacific.ts';
-import { lacks, type RepoNeeds } from './toolchain.ts';
+import { type Has, lacks } from './machine-needs.ts';
 import type { PressureReading } from './pressure.ts';
 import type { PoolBox } from './turn-limits.ts';
 import type { RetryKind } from './turn-outcome.ts';
@@ -45,6 +45,8 @@ export interface MachineHost {
   takes(machineId: number, ticketId: number, via?: RetryKind): Block | null;
   /** A turn marked for a machine can't start there now. */
   stuck(ticketId: number, since: number, block: Block): void;
+  /** Why perigee can't run this waiting turn for what its minion needs (src/machine-needs.ts), or null: it may. Left out: it may. */
+  home?(ticketId: number, via?: RetryKind): Block | null;
 }
 
 /** A link that has been gone for less than this since the agent's last sync, or since this server started, is coming back. */
@@ -71,8 +73,12 @@ export interface MachinePoolsDeps {
   room?: (machineId: number) => { workers: number; why: string | null } | null;
   /** Which of a person's Claude accounts a worker holding these sign-ins runs turns on, and whether one is ready (ClaudeLink.accountsThere). */
   accountsThere?: AccountsThere;
-  /** What a scheme's repo needs of a machine (src/toolchain.ts RepoNeedsCache), null while it is still read; left out: nothing. */
-  tools?: (projectId: number) => RepoNeeds | null;
+  /** What a minion's turns need of a machine (src/machine-needs.ts MachineNeeds.of; no id: its scheme's alone), null while its scheme's repo is still read; left out: nothing. */
+  needs?: (ticket: { id?: number; project_id: number }) => string[] | null;
+  /** A machine's answers to the asked needs: its agent's, with a turn-start miss recorded here where newer; null: its agent hasn't answered the list. */
+  has?: (machineId: number) => Has | null;
+  /** Whether a Windows machine lent to the scheme can serve this person's minion's Windows tools now (the `windows` need). */
+  windows?: (projectId: number, person: number | null) => boolean;
   /** `claude --version` here. */
   claude: () => Promise<string | null>;
   /** A machine may take turns it couldn't a moment ago. */
@@ -153,7 +159,7 @@ export class MachinePools {
   }
 
   /** Why a turn of this minion for `person` may never run on that machine as things stand, or null. `pick`: for a runs_on pick, which a launch checks again. */
-  refuses(machineId: number, ticket: Pick<Ticket, 'project_id'>, person: number | null, name?: string, pick = false): Block | null {
+  refuses(machineId: number, ticket: Pick<Ticket, 'project_id'> & { id?: number }, person: number | null, name?: string, pick = false): Block | null {
     const never = (why: string): Block => ({ why, never: true });
     const m = this.d.store.getMachine(machineId);
     // A removed machine's number can come to another one.
@@ -164,11 +170,11 @@ export class MachinePools {
     const project = this.d.store.getProject(ticket.project_id);
     if (!project || !lendsRole(this.d.store as Store, m, 'turns', project, [m.owner_id ?? -1])) return never('it is not lent to this scheme');
     const info = this.d.info(m.id);
-    // A repo that pins its tools with mise fails its checks where mise is missing (#2456).
-    const need = this.d.tools ? this.d.tools(ticket.project_id) : { mise: false };
+    // What its minion needs there (machine needs, N1; #2456's mise for a repo pinning its tools with mise among them).
+    const need = this.d.needs ? this.d.needs(ticket) : [];
     // A pick isn't refused while the repo's first read (milliseconds) is still out; its launch waits for it.
-    const tools = need || !pick ? lacks(need, info) : null;
-    if (tools) return tools;
+    const lack = need || !pick ? lacks(need, this.d.has ? this.d.has(m.id) : (info?.has ?? null), { mise: info?.mise, windows: !need?.includes('windows') || !!this.d.windows?.(ticket.project_id, person) }) : null;
+    if (lack) return { why: lack.why, ...(lack.never ? { never: true as const } : {}) };
     if (info?.signedIn === false) return never(`${owner} is not signed in to Claude there`);
     // The account a turn runs on must be signed in there (#2061): the pick there is among those (accountsAt).
     const there = info && known(info) && person !== null ? this.d.accountsThere?.(person, slotsOf(info)) : null;

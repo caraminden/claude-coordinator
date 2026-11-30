@@ -413,6 +413,15 @@ export function turnEnv(from: NodeJS.ProcessEnv): Record<string, string> {
   return env;
 }
 /**
+ * The PATH and HOME a host turn on perigee runs with, for asking perigee's needs (src/machine-needs.ts PerigeeNeeds):
+ * turnEnv's, with mise's shims last as launchPlan adds them. shortcut: the turn's own pin/bin and the Android env aren't
+ * in it, so a need only those have reads "no" here; add them if a scheme ever needs one.
+ */
+export function hostTurnEnv(from: NodeJS.ProcessEnv = process.env): Record<string, string> {
+  const env = turnEnv(from);
+  return { ...env, PATH: [env.PATH, join(homedir(), '.local/share/mise/shims')].filter(Boolean).join(':'), HOME: env.HOME ?? homedir() };
+}
+/**
  * A turn's environment as it goes to a connected machine (Build 7, specs/worker-machines.md section 4): claude and gh sign in
  * there with that machine's own logins, so no Claude or GitHub sign-in of the server's or the person's is sent, by name or by family.
  */
@@ -814,8 +823,10 @@ function settingsTooBig(bytes: number, allow: string[], facts: TurnFacts): strin
 }
 
 /** What the runner writes to a turn's spec.json for its wrapper, from every path that starts one: one place, so the pool can't go missing from one (#1272). */
-export function wrapperSpec(plan: Pick<LaunchPlan, 'command' | 'args' | 'env' | 'pool'>, cwd: string | null) {
-  return { command: plan.command, args: plan.args, cwd, env: plan.env, ...(plan.pool ? { pool: plan.pool } : {}) };
+export function wrapperSpec(plan: Pick<LaunchPlan, 'command' | 'args' | 'env' | 'pool'>, cwd: string | null, needs: readonly string[] = []) {
+  // Its minion's needs (src/machine-needs.ts), which the wrapper checks in the turn's box just before Claude starts; `windows` is no box's.
+  const asked = needs.filter((n) => n !== 'windows');
+  return { command: plan.command, args: plan.args, cwd, env: plan.env, ...(plan.pool ? { pool: plan.pool } : {}), ...(asked.length ? { needs: asked } : {}) };
 }
 
 /** A turn's launch as plain data: nothing here is written or started. The runner writes `files` into the turn's folder, puts command, args and env in its spec.json and spawns the wrapper as `spawn` says. */

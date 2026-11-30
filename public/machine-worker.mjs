@@ -223,14 +223,42 @@ const read = (/** @type {string} */ file) => {
  * @typedef {{ dir: string, local: string, launch: Launch, applied: number, acked: Record<string, number> | null, sentWhole: Record<string, string>, starting: boolean, dropped: boolean, seeded: boolean, script: string | null, home: number, homeFailed: string | null, asked: number, steering: boolean, checking: boolean, checked: number, nextTry: number, failures: number, ref: number, final: boolean, boot?: string | null, rescuing?: boolean, rescued?: true | string, counting: boolean }} Turn
  */
 
+/** src/needs-probe.mjs NEEDS_SH, the same (test/machine-needs.test.ts holds them equal): this file is one its agent downloads, with no imports of ours. */
+export const NEEDS_SH = [
+  'i=0',
+  'for n in "$@"; do',
+  '  case "$n" in',
+  '    "~/"*) p="$HOME/${n#??}" ;;',
+  '    /*) p="$n" ;;',
+  '    *) p="" ;;',
+  '  esac',
+  '  if [ -n "$p" ]; then if [ -e "$p" ]; then r=yes; else r=no; fi',
+  '  elif command -v "$n" >/dev/null 2>&1; then r=yes; else r=no; fi',
+  '  echo "need-$r $i"',
+  '  i=$((i+1))',
+  'done',
+].join('\n');
+/** How often the asked needs are asked again, so a "no" turns "yes" once the tool is installed (src/machine-needs.ts NEEDS_MS). */
+const NEEDS_MS = 10 * 60_000;
+
 /**
- * Whether `mise` is on the PATH where turns run, by `podman <how…>` (#2456): a scheme that pins its tools with mise (Peek
- * Auras' Rust) runs its checks through it and fails without it. Null when podman couldn't say.
- * @param {typeof run} exec @param {string} podman @param {string[]} how @returns {Promise<boolean | null>}
+ * What the place turns run has of `needs` (specs/machine-needs.md section 5: commands on PATH, paths there), by one
+ * `podman <how…> sh -c`, the needs as its arguments. It replaces #2456's mise-only look. Null when podman couldn't say.
+ * @param {typeof run} exec @param {string} podman @param {string[]} how @param {readonly string[]} needs
+ * @returns {Promise<Record<string, boolean> | null>}
  */
-export async function miseHere(exec, podman, how) {
-  const r = await exec(podman, [...how, 'sh', '-c', 'if command -v mise >/dev/null 2>&1; then echo mise-yes; else echo mise-no; fi'], 5 * 60_000);
-  return /^mise-yes$/m.test(r.out) ? true : /^mise-no$/m.test(r.out) ? false : null;
+export async function needsThere(exec, podman, how, needs) {
+  const r = await exec(podman, [...how, 'sh', '-c', NEEDS_SH, 'sh', ...needs], 5 * 60_000);
+  /** @type {Record<string, boolean>} */
+  const said = {};
+  for (const [, yes, i] of r.out.matchAll(/^need-(yes|no) (\d+)$/gm)) if (needs[Number(i)] !== undefined) said[needs[Number(i)]] = yes === 'yes';
+  return Object.keys(said).length ? said : null;
+}
+
+/** The asked list as the server sent it, checked: strings of a need's length, at most 64; null for anything else. @param {unknown} raw */
+function askedList(raw) {
+  if (!Array.isArray(raw) || raw.length > 64 || !raw.every((n) => typeof n === 'string' && n.length > 0 && n.length <= 200 && n !== 'windows')) return null;
+  return [...new Set(raw)].sort();
 }
 
 export class Worker {
@@ -244,8 +272,18 @@ export class Worker {
     /** @type {Map<string, Turn>} */
     this.turns = new Map();
     this.claude = null;
-    /** `mise` is there for its turns (miseHere); null until it is known. @type {boolean | null} */
+    /** `mise` is there for its turns (#2456), for a server from before the asked list; null until it is known. @type {boolean | null} */
     this.mise = null;
+    /** The needs the server asks about (src/machine-needs.ts), and the answers in the turns' box, each with when it was asked. */
+    /** @type {string[]} */
+    this.asked = [];
+    /** @type {Record<string, { ok: boolean, at: number }>} */
+    this.has = {};
+    this.hasAt = 0;
+    /** Where the last look ran (`podman <how…>`), which the asked needs are asked in too; null before the first. @type {string[] | null} */
+    this.how = null;
+    this.probing = false;
+    this.reprobe = false;
     this.load = { at: 0, now: hostLoad() };
     /** Signed in to Claude here at all, and which accounts (signedSlots); null when it couldn't tell. @type {{ at: number, now: boolean | null, slots: { n: number, org: string | null }[] | null, why: string | null }} */
     this.signedIn = { at: 0, now: null, slots: null, why: null };
@@ -353,6 +391,12 @@ export class Worker {
     // Said once the app has it: with another version than the app's own claude, no turn comes here.
     if (claude) this.quietly(`Minion turns: claude here is ${claude}`);
     const reply = await res.json();
+    // The needs asked of this machine: a changed list is answered at once, not at the next refresh.
+    const asked = askedList(reply.needs);
+    if (asked && asked.join('\n') !== this.asked.join('\n')) {
+      this.asked = asked;
+      void this.probe();
+    }
     this.cleared = this.cleared.filter((c) => !cleared.includes(c));
     for (const c of cleared) this.clearing.delete(c.dir);
     for (const c of Array.isArray(reply.clear) ? reply.clear : []) this.clear(c);
@@ -835,7 +879,8 @@ export class Worker {
       this.signedIn.at = now;
       void this.checkSignIn();
     }
-    return { load: this.load.now, signedIn: this.signedIn.now, accounts: this.signedIn.slots, mise: this.mise };
+    if (this.how && now - this.hasAt >= NEEDS_MS) void this.probe();
+    return { load: this.load.now, signedIn: this.signedIn.now, accounts: this.signedIn.slots, mise: this.mise, has: this.has };
   }
 
   /**
@@ -871,14 +916,37 @@ export class Worker {
     this.signedIn.why = why;
   }
 
-  /** `claude --version` there, and whether mise is, by `podman <how…>`. @param {string[]} how */
+  /** `claude --version` there, and what it has of the asked needs (and mise), by `podman <how…>`. @param {string[]} how */
   async version(how) {
     const v = await this.exec(this.cfg.podman, [...how, this.cfg.claude ?? 'claude', '--version'], 15 * 60_000);
     // Unknown when it can't say: the server then places nothing here, rather than trust an old answer.
     this.claude = v.code ? null : v.out.trim().split('\n')[0].slice(0, 80) || null;
     // Looked for with claude, in the same place: a podman that couldn't say keeps the last word.
-    this.mise = (await miseHere(this.exec, this.cfg.podman, how)) ?? this.mise;
+    this.how = how;
+    await this.probe();
     this.poke();
+  }
+
+  /** Ask the asked needs, and mise, where turns run (needsThere); one look at a time, and once more after a list that changed meanwhile. */
+  async probe() {
+    if (!this.how) return;
+    if (this.probing) return void (this.reprobe = true);
+    this.probing = true;
+    try {
+      const needs = [...new Set(['mise', ...this.asked])];
+      const said = await needsThere(this.exec, this.cfg.podman, this.how, needs);
+      this.hasAt = Date.now();
+      if (!said) return;
+      this.mise = said.mise ?? this.mise;
+      // Only what is asked now: a need dropped from the list drops from the answers.
+      this.has = Object.fromEntries(needs.flatMap((n) => (n in said ? [[n, { ok: said[n], at: this.hasAt }]] : this.has[n] ? [[n, this.has[n]]] : [])));
+    } finally {
+      this.probing = false;
+      if (this.reprobe) {
+        this.reprobe = false;
+        void this.probe().then(() => this.poke());
+      }
+    }
   }
 
   /**

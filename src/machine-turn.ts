@@ -14,6 +14,7 @@ import { appendFile, readFile, rename, stat, utimes, writeFile } from 'node:fs/p
 import type { ServerResponse } from 'node:http';
 import { basename, dirname, isAbsolute, join, normalize } from 'node:path';
 import type { Clear } from './machine-away.ts';
+import { type Has, needKind } from './machine-needs.ts';
 import { syncDir, syncScript, type TurnState } from './machine-sync.ts';
 import type { ProcCheck } from './quiet.ts';
 import type { RunningTurn } from './running-turn.ts';
@@ -59,7 +60,15 @@ export interface WorkerInfo {
   accounts?: { n: number; org: string | null }[] | null;
   /** `mise` is on its turn container's PATH (#2456); null: it couldn't tell, or an agent from before. */
   mise?: boolean | null;
+  /** Its answers to the needs it was asked (src/machine-needs.ts), each dated by this server's clock when it changed; null: an agent from before the asked list. */
+  has?: Has | null;
 }
+
+/** What the server asks of every machine's agent on its sync, set at start (server.ts). */
+export const machineAsks = {
+  /** The needs its turn box is asked about (MachineNeeds.askedOf): those of the schemes it runs turns of. */
+  needs: (_machineId: number): string[] => [],
+};
 
 /** The machines' connections, set by the server at start (server.ts): a module here reads them without holding the relay. */
 export const machineLink = {
@@ -407,8 +416,26 @@ export async function owned(machineId: number, dir: unknown): Promise<boolean> {
  * An agent's sync: its worker facts, the turns it holds with what is new in each, answered with what each needs from
  * here and the turns it should start. A turn it names that is no longer the machine's (ended and tidied here) is `gone`.
  */
-type Sync = { turns: Record<string, SyncReply>; start: { dir: string; launch: Offered }[]; clear?: Clear[] };
-type SyncBody = { worker?: { claude?: unknown; max?: unknown; load?: unknown; signedIn?: unknown; accounts?: unknown; mise?: unknown }; turns?: unknown; cleared?: unknown };
+type Sync = { turns: Record<string, SyncReply>; start: { dir: string; launch: Offered }[]; clear?: Clear[]; needs: string[] };
+type SyncBody = { worker?: { claude?: unknown; max?: unknown; load?: unknown; signedIn?: unknown; accounts?: unknown; mise?: unknown; has?: unknown }; turns?: unknown; cleared?: unknown };
+/**
+ * An agent's answers, checked: needs of a known shape, a yes or no each, at most 64. Dated here, not by its clock: an
+ * answer keeps its date until the agent's own date for it moves (it asked again), so a turn-start miss recorded here
+ * compares with it on one clock (newer).
+ */
+function hasSaid(raw: unknown, was: Has | null | undefined, sent: Record<string, number>, now: number): Has | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const out: Has = {};
+  for (const [n, v] of Object.entries(raw as Record<string, { ok?: unknown; at?: unknown }>).slice(0, 64)) {
+    if (needKind(n) === null || n === 'windows' || typeof v?.ok !== 'boolean') continue;
+    const at = typeof v.at === 'number' ? v.at : 0;
+    out[n] = sent[n] === at && was?.[n] && was[n].ok === v.ok ? was[n] : { ok: v.ok, at: now };
+    sent[n] = at;
+  }
+  return out;
+}
+/** Each machine's agent's own date for each answer, last sync. */
+const sentAt = new Map<number, Record<string, number>>();
 /** An agent's signed-in accounts, checked: account numbers 1 to 3, once each, with an organization id or null. */
 function accountsSaid(raw: unknown): WorkerInfo['accounts'] {
   if (!Array.isArray(raw)) return null;
@@ -446,6 +473,7 @@ async function syncNow(machineId: number, body: SyncBody): Promise<Sync> {
       signedIn: typeof body.worker.signedIn === 'boolean' ? body.worker.signedIn : null,
       accounts: accountsSaid(body.worker.accounts),
       mise: typeof body.worker.mise === 'boolean' ? body.worker.mise : null,
+      has: hasSaid(body.worker.has, workers.get(machineId)?.has, sentAt.get(machineId) ?? sentAt.set(machineId, {}).get(machineId)!, now),
     });
   const turns: Record<string, SyncReply> = {};
   const held = new Set<string>();
@@ -468,7 +496,7 @@ async function syncNow(machineId: number, body: SyncBody): Promise<Sync> {
     else if (!held.has(dir) && !(await there(join(dir, 'exit.json'))))
       start.push({ dir, launch: { wrapper: at.wrapper, cwd: at.cwd, home: at.home, roots: at.roots, ...(at.account ? { account: at.account } : {}), ...(at.host ? { host: true } : {}), ...(at.state ? { sync: { at: syncDir(dir), key: at.cwd ? dirname(at.cwd) : dir } } : {}) } });
   }
-  return { turns, start, ...(clear.length ? { clear } : {}) };
+  return { turns, start, ...(clear.length ? { clear } : {}), needs: machineAsks.needs(machineId) };
 }
 
 async function syncTurn(machineId: number, t: SyncTurn): Promise<SyncReply> {

@@ -161,25 +161,48 @@ test('each reason a turn can never run there', () => {
 
 test('a scheme whose repo pins its tools with mise runs its turns only where the worker said it has mise (#2456)', () => {
   // Peek #1038, 2026-11-29: its turn went to a laptop with no mise, and its checks and pre-push failed ("mise: command not found").
+  // Since machine needs (N1), mise is the scheme's found need, and an agent that says only `mise` still counts for it.
   const turn = { project_id: t.project.id };
-  let needs: { mise: boolean } | null = { mise: true };
-  const pools = t.build({ tools: () => needs });
+  let needs: string[] | null = ['mise'];
+  const pools = t.build({ needs: () => needs });
   const why = () => pools.refuses(t.m.id, turn, t.josh.id);
   t.s.info!.mise = false;
-  assert.deepEqual(why(), { why: "it has no mise, which this scheme's mise.toml needs: mise goes in its worker image", never: true });
+  assert.deepEqual(why(), { why: 'it has no mise, which this minion needs', never: true });
   assert.equal('id' in pools.launch(t.m.id, turn, t.josh.id), false, 'nor launched there, at the last moment');
   t.s.info!.mise = null;
-  assert.deepEqual(why(), { why: "its worker hasn't said whether it has mise, which this scheme's mise.toml needs" }, 'not known: it waits for perigee or a machine that said so, never a never');
+  assert.deepEqual(why(), { why: "it hasn't said whether it has mise: its agent may need an update" }, 'not known: it waits for perigee or a machine that said so, never a never');
   delete t.s.info!.mise;
-  assert.deepEqual(why(), { why: "its worker hasn't said whether it has mise, which this scheme's mise.toml needs" }, 'an agent from before #2456');
+  assert.deepEqual(why(), { why: "it hasn't said whether it has mise: its agent may need an update" }, 'an agent from before #2456');
   t.s.info!.mise = true;
   assert.equal(why(), null);
   t.s.info!.mise = false;
-  needs = { mise: false };
+  needs = [];
   assert.equal(why(), null, 'a scheme with no mise file runs there as before');
   needs = null;
   assert.deepEqual(why(), { why: "Citadel is still reading which tools this scheme's repo needs" }, 'its first read, after a boot: it waits');
   assert.equal(pools.choices(t.project.id, t.josh.id)[0].why, null, 'a runs_on pick meanwhile is not refused: its launch checks again');
+});
+
+test("a minion's own needs keep its turns off a machine that said no, or hasn't said, and an answer list beats the old mise fact", () => {
+  const turn = { id: 77, project_id: t.project.id };
+  let has: Record<string, { ok: boolean; at: number }> | null = null;
+  let windows = false;
+  const pools = t.build({ needs: (x) => (x.id === 77 ? ['mise', 'cargo', '~/.local/share/peek/thumbs'] : ['mise']), has: () => has, windows: () => windows });
+  const why = () => pools.refuses(t.m.id, turn, t.josh.id)?.why ?? null;
+  t.s.info!.mise = true;
+  assert.equal(why(), "it hasn't said whether it has cargo and ~/.local/share/peek/thumbs: its agent may need an update", 'an agent that only says mise: it waits for one that answered');
+  assert.equal(pools.refuses(t.m.id, { project_id: t.project.id }, t.josh.id), null, 'the scheme alone (a Runs on pick) needs only mise');
+  has = { mise: { ok: true, at: 1 }, cargo: { ok: false, at: 1 }, '~/.local/share/peek/thumbs': { ok: true, at: 1 } };
+  assert.deepEqual(pools.refuses(t.m.id, turn, t.josh.id), { why: 'it has no cargo, which this minion needs', never: true });
+  has.cargo = { ok: true, at: 2 };
+  assert.equal(why(), null);
+  has.mise = { ok: false, at: 3 };
+  assert.equal(why(), 'it has no mise, which this minion needs', "the list's answer wins over the old mise fact");
+  has.mise = { ok: true, at: 3 };
+  const win = t.build({ needs: () => ['windows'], has: () => ({}), windows: () => windows });
+  assert.equal(win.refuses(t.m.id, turn, t.josh.id)?.why, 'no Windows machine lent to its scheme can serve its Windows tools now');
+  windows = true;
+  assert.equal(win.refuses(t.m.id, turn, t.josh.id), null, 'met by the lent Windows tools: it never moves the turn');
 });
 
 test("a server whose Claude can't be read any more places nothing until it can", async () => {

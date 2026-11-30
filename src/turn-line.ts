@@ -373,7 +373,7 @@ export class TurnLine {
     if (this.ordered && Date.now() - this.ordered.at < 1000) return this.ordered.line;
     const running = this.byPerson();
     // A turn that waits for its machine takes no place in front of anyone, so those stand last.
-    const there = new Set(this.entries.filter((e) => this.away(e.ticket)).map((e) => e.ticket));
+    const there = new Set(this.entries.filter((e) => this.away(e.ticket, e.via)).map((e) => e.ticket));
     const asked = this.asked(this.entries, true);
     let rest = asked.filter((w) => !there.has(w.ticket));
     const line: Waiting[] = [];
@@ -433,6 +433,8 @@ export class TurnLine {
       const { name, block } = this.held(need, entry);
       return block && `it runs only on ${name}: ${block.why}`;
     }
+    const home = this.homeLacks(entry.ticket, entry.via);
+    if (home && !this.hasMachine(entry)) return `${home.why}; it waits for a machine that has it`;
     if (this.stalled.size && this.full(this.host.asks(entry.ticket, entry.via).person)) return 'the container it runs in is at its memory limit';
     const hold = this.host.forced(entry.ticket);
     return hold && this.forcedFor(entry.ticket) === null ? `${HOLD.each} turns ${hold.by} started now are still running` : null;
@@ -743,8 +745,9 @@ export class TurnLine {
     if (this.bound(me.ticket, me.via)) return null;
     const mark = this.host.pools?.mark(me.ticket) ?? null;
     const full = this.full(this.host.asks(me.ticket, via).person);
-    if (!mark && !full && this.forcedFor(me.ticket) !== null) return 0;
-    if (mark || this.used() >= this.size()) return this.machineFor(me, via);
+    const home = !this.homeLacks(me.ticket, via);
+    if (!mark && home && !full && this.forcedFor(me.ticket) !== null) return 0;
+    if (mark || !home || this.used() >= this.size()) return this.machineFor(me, via);
     const ready = this.ready();
     const there = this.needed(ready.filter((e) => e.ticket !== me.ticket)) ? this.machineFor(me, via) : this.spills(me, via) ? this.machineFor(me, via, true) : null;
     return there ?? (!full && this.isFirst(me, ready, true) ? 0 : null);
@@ -788,9 +791,14 @@ export class TurnLine {
     return !!this.host.cloud?.bound(ticketId, via);
   }
 
-  /** It can't start at perigee: marked for a machine, or its session is in the cloud. */
-  private away(ticketId: number): boolean {
-    return !!this.need(ticketId) || this.bound(ticketId);
+  /** It can't start at perigee: marked for a machine, its session is in the cloud, or perigee lacks what it needs. */
+  private away(ticketId: number, via?: RetryKind): boolean {
+    return !!this.need(ticketId) || this.bound(ticketId) || !!this.homeLacks(ticketId, via);
+  }
+
+  /** What perigee lacks of what this turn's minion needs (src/machine-needs.ts), or null. */
+  private homeLacks(ticketId: number, via?: RetryKind): Block | null {
+    return this.host.pools?.home?.(ticketId, via) ?? null;
   }
 
   /** The machines a turn may start on now, best first (src/machine-balancer.ts rank): its owner's order, then where it last ran, then the most room. */
@@ -1039,11 +1047,12 @@ export class TurnLine {
   /** The waiting turns that could start in a place: at perigee all but those marked for a machine, on a machine those marked for it and, while perigee is full or needed, any it may take. */
   private ready(m?: MachinePlace): LineEntry[] {
     const idle = this.entries.filter((e) => !this.host.busy(e.ticket));
-    if (!m) return idle.filter((e) => !this.away(e.ticket) && !(this.stalled.size && this.full(this.host.asks(e.ticket, e.via).person)));
+    if (!m) return idle.filter((e) => !this.away(e.ticket, e.via) && !(this.stalled.size && this.full(this.host.asks(e.ticket, e.via).person)));
     const over = this.used() >= this.size() || this.needed(this.ready());
     return idle.filter((e) => {
       const mark = this.host.pools!.mark(e.ticket);
-      return (mark === m.id || (mark === null && over && !this.bound(e.ticket, e.via))) && !this.host.pools!.takes(m.id, e.ticket, e.via);
+      // One perigee can't run (what it needs) goes to a machine whether or not perigee is full.
+      return (mark === m.id || (mark === null && (over || !!this.homeLacks(e.ticket, e.via)) && !this.bound(e.ticket, e.via))) && !this.host.pools!.takes(m.id, e.ticket, e.via);
     });
   }
 

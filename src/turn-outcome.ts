@@ -21,7 +21,7 @@ export function isNetworkFailure(text: string): boolean {
   return NETWORK_ERROR.test(text) && !isAuthFailure(text) && !/\b(status|API Error:) [1-5]\d\d\b/i.test(text);
 }
 
-export type Kind = 'ok' | 'stopped' | 'paused' | 'away' | 'card' | 'closing' | 'limit' | 'net' | 'switch-account' | 'account-error' | 'killed' | 'no-session' | 'failed';
+export type Kind = 'ok' | 'stopped' | 'paused' | 'away' | 'needs' | 'card' | 'closing' | 'limit' | 'net' | 'switch-account' | 'account-error' | 'killed' | 'no-session' | 'failed';
 
 /**
  * What an ending sets off besides its kind. A turn that ended well: `cleared` (its failure note, the limits it proved
@@ -103,7 +103,7 @@ export function retriesOf(turn: EndedTurn | null | undefined): Retries {
 export interface TurnEnd {
   turn: EndedTurn | null;
   /** How its process exited; null when it was killed with no record of how. */
-  exit: { code: number | null; signal: string | null; error?: string; away?: AwayEnd } | null;
+  exit: { code: number | null; signal: string | null; error?: string; away?: AwayEnd; needs?: unknown } | null;
   /** Its stderr, line by line. */
   stderr: string[];
   /** It asked to close after this turn (close_self). */
@@ -147,6 +147,9 @@ const NO_CONVERSATION = /No conversation found with session ID: ([\w-]+)/;
 const NO_THREADS = /pthread|resource temporarily|EAGAIN/i;
 const NO_MEMORY = /out of memory|allocation failed/i;
 
+/** The needs a turn's start check found missing (src/needs-probe.mjs), from its exit.json: [] for any other end. */
+export const missedNeeds = (exit: { needs?: unknown } | null | undefined): string[] => (Array.isArray(exit?.needs) ? exit.needs.filter((n): n is string => typeof n === 'string').slice(0, 16) : []);
+
 /** What `end` means: its kind, what follows, and the resume it earns. Pure: the caller carries it out. */
 export function outcome(end: TurnEnd): Outcome {
   const { turn, exit } = end;
@@ -162,6 +165,8 @@ export function outcome(end: TurnEnd): Outcome {
   if (turn?.paused && !finished) return { kind: 'paused', followUps: [], ...base, retry: { via: 'restart', retries: r } };
   // Its machine was away too long (Build 7 T6): carried on elsewhere, from its last checkpoint, and counted towards no cap.
   if (exit?.away && !finished) return { kind: 'away', followUps: [], ...base, retry: { via: 'restart', retries: r } };
+  // Its box lacked what its minion needs at the start check (machine needs, N1): no Claude ran, so back in line, counted towards no cap.
+  if (missedNeeds(exit).length && !turn?.result) return { kind: 'needs', followUps: [], ...base, retry: { via: 'restart', retries: r } };
   const code = exit?.code ?? null;
   // Citadel never sends SIGABRT: claude raises it on itself when it can't go on (#1848: five turns whose container was refused threads).
   const abort = exit?.signal === 'SIGABRT';

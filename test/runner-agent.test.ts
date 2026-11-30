@@ -351,7 +351,8 @@ test("a Windows slot in a job counts the job's CPU since the last look, processe
   let t = 1_000_000;
   let job = 40;
   const run = async () => ({ code: 0, output: JSON.stringify({ procs: [[10, 1, `${dir}\\bin\\Runner.Listener.exe`, 2, 100, '']], jobs: [[10, job]], queue: 0, quser: null, hv: null, temp: null }) });
-  const sampler = new Sampler({ os: 'windows', dir: '/', run, now: () => t, times: () => ({ idle: t / 2, total: t }), identity: () => ({ name: 's', repo: 'r' }) });
+  const options = { os: 'windows', dir: '/', run, now: () => t, times: () => ({ idle: t / 2, total: t }), identity: () => ({ name: 's', repo: 'r' }) };
+  const sampler = new Sampler(options);
   await sampler.take();
   t += 30_000;
   job = 70;

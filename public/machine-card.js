@@ -478,7 +478,8 @@ function mannersPart(m, c, redraw) {
         if (hours && v) save({ hours: { ...hours, [end]: v } }, 'change the lending hours');
       },
     });
-  const check = (/** @type {'battery' | 'metered' | 'scheduler'} */ k, /** @type {string} */ label) => h('label', { class: 'row small' }, h('input', { type: 'checkbox', checked: cur[k], onchange: (/** @type {Event} */ e) => save({ [k]: /** @type {HTMLInputElement} */ (e.currentTarget).checked }, `change "${label}"`) }), label);
+  const check = (/** @type {'battery' | 'metered' | 'scheduler'} */ k, /** @type {string} */ label) =>
+    h('label', { class: 'row small' }, h('input', { type: 'checkbox', checked: cur[k], onchange: (/** @type {Event} */ e) => save({ [k]: /** @type {HTMLInputElement} */ (e.currentTarget).checked }, `change "${label}"`) }), label);
   const upload = h('input', {
     type: 'number',
     min: '1',
@@ -495,7 +496,14 @@ function mannersPart(m, c, redraw) {
       save({ upload_mbps: n }, 'set the upload cap');
     },
   });
-  const sum = [hours ? `lends ${hours.from}–${hours.to}` : 'lends any time', cur.battery || cur.metered ? `waits ${[cur.battery ? 'on battery' : '', cur.metered ? 'on metered' : ''].filter(Boolean).join(' and ')}` : '', cur.upload_mbps ? `uploads up to ${cur.upload_mbps} Mbit/s` : '', cur.scheduler ? 'books through the scheduler' : ''].filter(Boolean).join(' · ');
+  const sum = [
+    hours ? `lends ${hours.from}–${hours.to}` : 'lends any time',
+    cur.battery || cur.metered ? `waits ${[cur.battery ? 'on battery' : '', cur.metered ? 'on metered' : ''].filter(Boolean).join(' and ')}` : '',
+    cur.upload_mbps ? `uploads up to ${cur.upload_mbps} Mbit/s` : '',
+    cur.scheduler ? 'books through the scheduler' : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
   const box = h(
     'details',
     { class: 'mcard-manners', open: !!view?.mannersOpen?.has(m.id) },

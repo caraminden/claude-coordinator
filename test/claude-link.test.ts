@@ -619,6 +619,44 @@ test("an API limit rests the key until it lifts; a refused key stops it; a plan'
   assert.notEqual(link.place(uid, undefined, false, undefined, true)?.account, API_ACCOUNT);
 });
 
+test("app chats' and reviews' turns on the key hold room while they run, count toward its spend and marks, and stop at its cap (#2489)", () => {
+  const { link, uid } = linkedPerson([acct(1)]);
+  link.setApiKey(uid, KEY, 10);
+  fullMeters(uid, [1]);
+  const marks: [number, number | null, string][] = [];
+  link.onApiMark = (who, projectId, text) => void marks.push([who, projectId, text]);
+  const on = () => link.place(uid, undefined, false, undefined, true)?.account;
+  // Each running one holds $3: three ($9) leave room under $10, a fourth would reach it.
+  const ends = [link.apiTurn(uid), link.apiTurn(uid), link.apiTurn(uid)];
+  assert.equal(on(), API_ACCOUNT);
+  ends.push(link.apiTurn(uid));
+  assert.equal(on(), 1, 'four held: no room');
+  ends[3]();
+  ends[3](); // ending twice frees one hold, not two
+  assert.equal(on(), API_ACCOUNT);
+  for (const end of ends) end();
+  // What they cost counts as a minion's API turn's does: in the meter, the marks and the cap.
+  link.keepApiSpend(uid, Number.NaN, 'app', 4);
+  link.keepApiSpend(uid, -1, 'app', 4);
+  assert.equal(link.apiView(uid)?.spent_usd, 0, 'no cost, or a nonsense one, counts nothing');
+  link.keepApiSpend(uid, 8.5, 'app', 4);
+  assert.equal(link.apiView(uid)?.spent_usd, 8.5);
+  assert.deepEqual(
+    marks.map(([w, p]) => [w, p]),
+    [[uid, 4]],
+  );
+  assert.match(marks[0][2], /\$8\.50 of its \$10\.00 cap \(80%\)/);
+  link.keepApiSpend(uid, 2, 'review', 7);
+  assert.equal(marks.length, 2);
+  assert.match(marks[1][2], /reached its cap: \$10\.50 of \$10\.00/);
+  assert.equal(link.apiView(uid)?.ready, false);
+  assert.equal(on(), 1, 'at the cap, none starts on the key');
+  // An app turn's session can sit in the API account's folder: the transcript carry-over (#785) looks there too.
+  assert.ok(link.configDirs(uid).some((d) => d.endsWith('/.claude-api')));
+  link.removeApiKey(uid);
+  assert.ok(!link.configDirs(uid).some((d) => d.endsWith('/.claude-api')));
+});
+
 test('the API key never comes back out: not in a reply, the status, the usage view, or the database in plain text (#2487)', async () => {
   const { link, uid } = linkedPerson([acct(1)]);
   for (const r of [await apiRoute('PUT', uid, link, { key: KEY }), await apiRoute('PATCH', uid, link, { cap: 30 })]) {

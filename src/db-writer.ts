@@ -51,6 +51,7 @@ export const WRITES = [
   'putContraptionSession',
   'endContraptionTurn',
   'putTurnAudit',
+  'keepApiSpend',
   'setTurnVerdict',
   'sweepTurnAudit',
   'deleteTurnAudit',

@@ -157,6 +157,32 @@ export function workersPanel(page) {
           }),
         )
       : '';
+  /** What the books hold on a PC: threads booked of its total, and the CI jobs holding them (#2491). @param {number} id */
+  const bookedOn = (id) => w?.booked?.machines.find((m) => m.id === id);
+  /** @param {import('./types/workers.js').BookedNow['machines'][number] | undefined} b */
+  const bookedLines = (b) => {
+    if (!b) return '';
+    const total = b.threads ? ` of ${b.threads}` : '';
+    const jobs = b.jobs;
+    const head = `${b.booked}${total} threads booked${b.turns ? ` · ${plural(b.turns, 'turn')}` : ''}${b.measured != null ? ` · ${b.measured} in use now` : ''}`;
+    return h(
+      'div',
+      { class: 'st-booked', 'data-booked': String(b.id) },
+      h('div', { class: 'small' }, h('b', {}, head), ' ', jobs.length ? toneChip('info', `${plural(jobs.length, 'CI job')}`) : toneChip('neutral', 'no CI booked')),
+      jobs.length
+        ? h(
+            'ul',
+            { class: 'st-heavy' },
+            ...jobs.map((j) => {
+              const text = `${[j.scheme, j.what].filter(Boolean).join(': ')}, ${plural(j.threads, 'thread')}`;
+              return h('li', { class: 'small', title: text }, h('span', { class: 'st-heavy-what' }, text), j.starting ? toneChip('warn', 'starting') : toneChip('ok', 'running'));
+            }),
+          )
+        : '',
+    );
+  };
+  /** The turns the scheduler holds back, with its own reason. */
+  const waitingLines = () => (w?.booked?.waiting.length ? h('ul', { class: 'st-heavy' }, ...w.booked.waiting.map((x) => h('li', { class: 'small', title: x.why }, h('span', { class: 'st-heavy-what' }, `${[x.scheme, x.who].filter(Boolean).join(' ')} waits: ${x.why}`)))) : '');
   /** @param {number} id */
   const heavyOn = (id) => w?.heavy.machines.find((m) => m.id === id)?.jobs ?? [];
   /** @param {WorkerPlace} p @param {HTMLElement | string | null} chip @param {(string | [string, string] | false | null | 0)[][]} notes @param {(HTMLElement | string)[] | false | null} controls */
@@ -172,6 +198,7 @@ export function workersPanel(page) {
         const tip = parts.find((x) => Array.isArray(x));
         return h('div', { class: 'st-sub muted', title: tip ? tip[1] : '' }, parts.map((x) => (Array.isArray(x) ? x[0] : x)).join(' · '));
       }),
+      p.id ? bookedLines(bookedOn(p.id)) : '',
       heavyLines(p.id ? heavyOn(p.id) : (w?.heavy.home ?? [])),
       controls ? h('div', { class: 'st-place-act' }, ...controls) : '',
     );
@@ -185,7 +212,7 @@ export function workersPanel(page) {
     const { pool } = p;
     if (pool.fixed) return `Set to ${pool.fixed.size} by ${pool.fixed.by}`;
     const now = `${p.size} ${p.size === 1 ? 'worker' : 'workers'} now`;
-    const load = reading ? [reading.cpu !== null && `CPU pressure ${reading.cpu}%`, reading.mem !== null && `memory pressure ${reading.mem}%`].filter(Boolean).join(', ') : '';
+    const load = reading ? [reading.cpu !== null && `CPU stalled ${reading.cpu}%`, reading.mem !== null && `memory stalled ${reading.mem}%`].filter(Boolean).join(', ') : '';
     const text = !reading
       ? `Auto: ${now} · no reading from ${who} in the last minute`
       : pressed
@@ -195,7 +222,10 @@ export function workersPanel(page) {
         : p.size >= max
           ? `Auto: ${now}, its most · ${load}`
           : `Auto: ${now} · ${load || 'no CPU or memory reading'} · grows when a turn waits and all its workers are busy`;
-    return pool.why ? [text, `Last change: moved to ${pool.size} workers ${ago(pool.at)}, ${pool.why}`] : text;
+    // A stall is time spent waiting for a core or for memory, not how busy the computer is: 0% can be a full PC.
+    const stall = reading ? 'Stalled is the share of the last minute work waited for a core or memory. It is not how busy the computer is: a full PC can read 0%.' : '';
+    const tip = [pool.why && `Last change: moved to ${pool.size} workers ${ago(pool.at)}, ${pool.why}`, stall].filter(Boolean).join(' ');
+    return tip ? [text, tip] : text;
   };
   /**
    * Why perigee runs past its size (#2316; Cara, 2026-11-28: "perigee at 12/9?"): what took a worker past it, and Auto's shrink under the rest.
@@ -267,6 +297,7 @@ export function workersPanel(page) {
       h('div', { class: 'st-sub muted' }, quickLane(w.lane)),
       h('div', { class: 'st-sub muted' }, waitsLine(w.waits), tooCold(w.waits) ? ' ' : '', tooCold(w.waits) ? toneChip('warn', 'over 10% cold') : ''),
       places ?? '',
+      waitingLines(),
       h(
         'div',
         { class: 'st-workers-act' },

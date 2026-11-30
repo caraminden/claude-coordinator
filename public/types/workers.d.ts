@@ -36,6 +36,7 @@ export interface WorkersTile {
   waits: { count: number; median: number | null; woken: number; cold: number };
   /** The heavy jobs each place holds or has waiting (#2109, src/heavy-now.ts). */
   heavy: HeavyNow;
+  booked: BookedNow;
   /** perigee's own CPU and memory pressure from Auto's last tick (whole percents), null with none in the last minute. */
   reading: { cpu: number | null; mem: number | null } | null;
   /** What holds perigee's Auto down (the line it is over), null when calm or unread. */
@@ -50,6 +51,12 @@ export interface HeavyNowJob {
   what: string;
   threads: number | null;
   waiting: string | null;
+}
+
+/** What each lent PC has booked, and the turns waiting with the scheduler's reason (src/booked-now.ts). */
+export interface BookedNow {
+  machines: { id: number; name: string; threads: number | null; booked: number; measured: number | null; turns: number; jobs: { scheme: string; what: string; threads: number; starting: boolean }[] }[];
+  waiting: { scheme: string; who: string; why: string; since: number }[];
 }
 
 export interface HeavyNow {

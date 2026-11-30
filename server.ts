@@ -119,6 +119,7 @@ import { actionsMinutes, FALLBACK, Fallbacks, type Gh, PERIGEE_HEAVY, perigeeRun
 import { readPressure } from './src/host-load.ts';
 import { ghSend } from './src/gh-api.ts';
 import { BuildPlacer, type BuildPc, buildRoom, buildsReady } from './src/heavy-builds.ts';
+import { bookedNow } from './src/booked-now.ts';
 import { heavyNow } from './src/heavy-now.ts';
 import { appOwners } from './src/host-load.ts';
 import { handOver, standby } from './src/handover.ts';
@@ -3279,6 +3280,7 @@ const app: App = {
       waits: (job) => jobs.waits(job),
       scheme: (id) => store.getProject(id)?.name ?? '',
     }),
+  bookedNow: (canSee) => bookedNow({ rows: store.schedJobs({ open: true }), places: schedPlaces(), canSee, scheme: (id) => store.getProject(id)?.name ?? '' }),
   chunked,
   claude: claudeLink,
   codex: codexLink,

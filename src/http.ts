@@ -7,6 +7,7 @@ import type { PcMeter } from './pc-meter.ts';
 import type { OwnerBusy } from './owner-busy.ts';
 import type { BuildPlacer } from './heavy-builds.ts';
 import type { HeavyBook } from './heavy-book.ts';
+import type { BookedNow } from './booked-now.ts';
 import type { HeavyNow } from './heavy-now.ts';
 import type { MachineCopies } from './machine-away.ts';
 import type { HeldStarts } from './held-starts.ts';
@@ -449,6 +450,8 @@ export interface App {
   ownerBusy?: Pick<OwnerBusy, 'front' | 'pause' | 'resume' | 'anyway' | 'use' | 'held' | 'lendsNow'>;
   /** The heavy jobs each place holds or has waiting (src/heavy-now.ts, #2109); absent in tests that don't need it. */
   heavyNow?: (canSee: (projectId: number) => boolean, owns: (machineId: number) => boolean) => HeavyNow;
+  /** What each lent PC has booked and which turns wait, from the books (src/booked-now.ts, #2491); absent in tests that don't need it. */
+  bookedNow?: (canSee: (projectId: number) => boolean) => BookedNow;
   /** Where citadel-heavy's heavy jobs go, and the Builds role's container jobs (src/heavy-builds.ts, H2); absent in tests that don't need it. */
   buildPlacer?: Pick<BuildPlacer, 'place' | 'buildsMay'>;
   /** citadel-heavy's bookings on perigee while the sched-perigee switch is on (src/heavy-book.ts, Plot 13 S5); absent in tests that don't need it. */

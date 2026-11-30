@@ -220,7 +220,7 @@ const read = (/** @type {string} */ file) => {
 /**
  * @typedef {{ wrapper: string[], cwd: string | null, home: string, roots: string[], sync?: { at: string, key: string }, host?: boolean, account?: number }} Launch sync: its state comes from the server and goes back (public/machine-sync.mjs); `at` is that program's folder, `key` what one of it at a time runs for
  * @typedef {{ start?: boolean, git?: boolean, roots?: string[], final?: boolean, mode?: 'rescue' | 'clear', all?: boolean }} SyncAsk
- * @typedef {{ dir: string, local: string, launch: Launch, applied: number, acked: Record<string, number> | null, sentWhole: Record<string, string>, starting: boolean, dropped: boolean, seeded: boolean, script: string | null, home: number, homeFailed: string | null, asked: number, steering: boolean, checking: boolean, checked: number, nextTry: number, failures: number, ref: number, final: boolean, boot?: string | null, rescuing?: boolean, rescued?: true | string, counting: boolean }} Turn
+ * @typedef {{ dir: string, local: string, launch: Launch, applied: number, acked: Record<string, number> | null, sentWhole: Record<string, string>, starting: boolean, dropped: boolean, seeded: boolean, script: string | null, home: number, homeFailed: string | null, asked: number, steering: boolean, checking: boolean, checked: number, nextTry: number, failures: number, ref: number, final: boolean, boxed?: boolean, boot?: string | null, rescuing?: boolean, rescued?: true | string, counting: boolean }} Turn
  */
 
 /** src/needs-probe.mjs NEEDS_SH, the same (test/machine-needs.test.ts holds them equal): this file is one its agent downloads, with no imports of ours. */
@@ -696,6 +696,7 @@ export class Worker {
       // A host turn's start (T8): the folders' files written after it are the ones its end counts.
       if (launch.host === true) writeFileSync(join(t.local, 'host-began'), '');
       await this.ensureBox(launch, t);
+      t.boxed = true;
       // After the container: whether systemd runs in it decides the turn's XDG_RUNTIME_DIR.
       this.fitSpec(t);
       if (launch.sync && !t.dropped) await this.bring(t);
@@ -859,11 +860,11 @@ export class Worker {
   }
 
   /**
-   * Some turn but `self` still needs `container`: starting in it, running, or ended with its last files not yet home.
+   * Some turn but `self` still needs `container`: starting in it (past its own ensureBox), running, or ended with its last files not yet home.
    * @param {string} container @param {Turn} [self]
    */
   inUse(container, self) {
-    return [...this.turns.values()].some((t) => t !== self && boxOf(this.cfg, t.launch) === container && (t.starting || !existsSync(join(t.local, 'exit.json')) || !this.settled(t)));
+    return [...this.turns.values()].some((t) => t !== self && boxOf(this.cfg, t.launch) === container && (t.starting ? t.boxed === true : !existsSync(join(t.local, 'exit.json')) || !this.settled(t)));
   }
 
   /**

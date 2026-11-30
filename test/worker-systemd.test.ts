@@ -198,10 +198,10 @@ test('a container is not replaced under a turn still starting or still sending i
   const other = { ...launch, roots: ['/r', '/s'] };
   const local = join(tmp.dir, `busy${Math.random()}`);
   mkdirSync(local, { recursive: true });
-  const a = { dir: '/r/a', local, launch, starting: true, seeded: false, final: false };
+  const a = { dir: '/r/a', local, launch, starting: true, boxed: true, seeded: false, final: false };
   w.turns.set(a.dir, a as never);
   await w.ensureContainer(other);
-  assert.equal(runs().length, 1, 'a turn still starting keeps its container');
+  assert.equal(runs().length, 1, 'a turn still starting in it keeps its container');
   Object.assign(a, { starting: false, seeded: true });
   writeFileSync(join(local, 'exit.json'), '{}');
   await w.ensureContainer(other);
@@ -209,9 +209,15 @@ test('a container is not replaced under a turn still starting or still sending i
   a.final = true;
   await w.ensureContainer(other);
   assert.equal(runs().length, 2, 'once its files are home the container is free to replace');
+  w.turns.delete(a.dir);
   // The turn asking does not count itself.
   const b = { dir: '/r/b', local: join(tmp.dir, `b${Math.random()}`), launch, starting: true, seeded: false, final: false };
   w.turns.set(b.dir, b as never);
   await w.ensureContainer(launch, [], 'citadel-worker', b as never);
   assert.equal(runs().length, 3, 'a lone starting turn still replaces a stale container');
+  // Two starting at once: one not yet at its container doesn't hold the other's start to the old spec.
+  const c = { ...b, dir: '/r/c', launch: other };
+  w.turns.set(c.dir, c as never);
+  await w.ensureContainer(other, [], 'citadel-worker', c as never);
+  assert.equal(runs().length, 4, 'a turn still fetching its folder has no container to keep');
 });

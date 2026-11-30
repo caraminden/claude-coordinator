@@ -109,6 +109,7 @@ test('none at all: blocked, a card; Run anyway starts the turn at perigee withou
     has: () => null,
     windows: () => false,
     missed: () => {},
+    changed: () => {},
   };
   runner.send(t.id, 'Cara', 'build it');
   await until('the turn to wait in line', () => runner.turnLine.has(t.id));
@@ -152,6 +153,7 @@ test('none at all, then a place says yes: the line clears and the turn places by
     has: () => null,
     windows: () => false,
     missed: () => {},
+    changed: () => {},
   };
   runner.send(t.id, 'Cara', 'build it');
   await until('the turn to wait in line', () => runner.turnLine.has(t.id));

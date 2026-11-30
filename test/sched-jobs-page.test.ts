@@ -55,3 +55,9 @@ test('with nothing open every place is still listed, off machines included', () 
   assert.ok(p.places.some((x) => x.key === 'm8' && x.room === 'off: is offline'));
   assert.ok(p.places.some((x) => x.key === 'perigee'));
 });
+
+test("a job on a machine the page doesn't list for this person folds into Other machines", () => {
+  const p = buildPage(input([row({ place: 'machine', machine_id: 99, started_at: NOW - 1000 })]));
+  assert.equal(p.running[0]!.place, 'elsewhere');
+  assert.equal(p.places.find((x) => x.key === 'elsewhere')!.room, '1 running');
+});

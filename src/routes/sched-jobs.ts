@@ -4,6 +4,7 @@
 import type { Machine, Ticket } from '../db.ts';
 import type { SchedJob, SchedKind } from '../books.ts';
 import { json, type Route } from '../http.ts';
+import { managesMachine } from '../access.ts';
 
 /** What the filters and chips call a job: Ships are a CI job or build a ship asked for; the rest go by kind. */
 export type JobGroup = 'ship' | 'turn' | 'ci' | 'build' | 'gpu' | 'cloud' | 'screen';
@@ -59,15 +60,17 @@ export interface PageInput {
   ticket: (id: number) => Pick<Ticket, 'number' | 'project_id'> | undefined;
 }
 
-const PLACE_NAMES: Record<string, string> = { perigee: 'perigee', github: "GitHub's runners", cloud: 'Cloud sessions', other: 'Other runners' };
+const PLACE_NAMES: Record<string, string> = { perigee: 'perigee', github: "GitHub's runners", cloud: 'Cloud sessions', other: 'Other runners', elsewhere: 'Other machines' };
 
 /** The machine's key in the page's lanes. */
-const placeKey = (j: SchedJob) => (j.place === 'machine' && j.machine_id != null ? `m${j.machine_id}` : (j.place ?? null));
+const placeKey = (j: SchedJob, known: Set<number>) => (j.place === 'machine' && j.machine_id != null ? (known.has(j.machine_id) ? `m${j.machine_id}` : 'elsewhere') : (j.place ?? null));
 
 const fmtThreads = (n: number) => `${Math.round(n * 10) / 10}`;
 
 /** Build the page's read from the books. Waiting order: ships first, then turns by their step in a person's share, then the rest as asked. */
 export function buildPage(i: PageInput): PageRead {
+  // A machine the page doesn't list for this person (not theirs, or gone) folds into one lane.
+  const known = new Set(i.machines.map((m) => m.id));
   const open = i.jobs.filter((j) => !j.ended_at && i.now - j.asked_at < STALE_MS);
   const name = (id: number | null) => i.machines.find((m) => m.id === id)?.name ?? 'a machine';
   const asker = (j: SchedJob) => (j.asker === 'ship' ? 'for a ship' : j.asker ? (j.asker.startsWith('#') ? `for minion ${j.asker}` : j.asker) : j.kind === 'turn' ? '' : 'automatic');
@@ -79,7 +82,7 @@ export function buildPage(i: PageInput): PageRead {
     let href: string | null = null;
     if (seen && j.project_id) href = t ? `#/p/${t.project_id}/t/${t.number}` : j.kind === 'ci' ? `#/p/${j.project_id}/ci/runs` : j.kind === 'build' || j.kind === 'gpu' ? `#/p/${j.project_id}/machines` : null;
     const running = j.started_at != null;
-    const where = placeKey(j);
+    const where = placeKey(j, known);
     return {
       id: j.id,
       group,
@@ -105,7 +108,7 @@ export function buildPage(i: PageInput): PageRead {
     const r = i.rooms.get(m.id);
     places.push({ key: `m${m.id}`, name: m.name, room: r ? (r.off ? `off: ${r.off}` : `${fmtThreads(Math.max(0, r.limit - r.used))} of ${fmtThreads(r.limit)} threads free`) : '', cap: r?.limit ?? null, off: r?.off ?? null });
   }
-  for (const key of ['github', 'cloud', 'other']) if (running.some((j) => j.place === key) || key !== 'other') places.push({ key, name: PLACE_NAMES[key]!, room: '', cap: null, off: null });
+  for (const key of ['github', 'cloud', 'elsewhere', 'other']) if (running.some((j) => j.place === key) || (key !== 'other' && key !== 'elsewhere')) places.push({ key, name: PLACE_NAMES[key]!, room: '', cap: null, off: null });
   // A lane with no count says what it holds.
   for (const p of places) if (!p.room) p.room = running.filter((j) => j.place === p.key).length ? `${running.filter((j) => j.place === p.key).length} running` : p.key === 'cloud' ? "a person's own Claude login" : 'nothing running';
   // A machine the pool doesn't count but that has jobs is still a lane; one with no jobs and no count is left off.
@@ -125,7 +128,8 @@ export const schedJobsRoutes: Route[] = [
       const read = buildPage({
         now: Date.now(),
         jobs: app.store.schedJobs({ since: Date.now() - STALE_MS, open: true }, 2000),
-        machines: app.store.listMachines(),
+        // As the CI pool's view: a person's own machines (an admin's all); other jobs fold into "Other machines".
+        machines: app.store.listMachines().filter((m) => managesMachine(session, m)),
         rooms,
         sees: (p) => p == null || app.store.canSee(session, p),
         ticket: (id) => app.store.getTicket(id),

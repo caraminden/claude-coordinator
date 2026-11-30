@@ -21,6 +21,7 @@ import { secretName } from '../secrets.ts';
 import { ServiceError } from '../app-services.ts';
 import { copyAppData } from '../app-copy.ts';
 import { contraptionRead } from '../contraption-read.ts';
+import { contraptionRequest, openForPerson, requestCallback } from '../app-requests.ts';
 import { mandateItem, SCHEME_CALLER } from '../mandate-items.ts';
 import { relay } from '../relay.ts';
 import { adoptApp, makeApp } from '../make-app.ts';
@@ -400,6 +401,10 @@ export const contraptionRoutes: Route[] = [
   { method: ['PUT', 'DELETE'], path: '/api/mandate/items/:key', who: ['taskmaster', 'minion'], refuse: 'Only a minion or Taskmaster puts items for its scheme', handler: mandateItem },
   // contraption_read (#295): a minion or Taskmaster reads its asker's data in a contraption, through the app's read commands.
   { method: 'POST', path: '/api/contraption-read/:app', who: ['taskmaster', 'minion'], refuse: "Only a minion or Taskmaster reads a person's contraption data", handler: contraptionRead },
+  // contraption_request (#2459): a minion asks a contraption for data; the app answers at once or needs a person, then calls back.
+  { method: 'POST', path: '/api/contraption-requests/:app', who: ['minion'], refuse: 'Only a minion asks a contraption for data', handler: contraptionRequest },
+  { method: 'GET', path: '/api/contraptions/requests', who: 'contraption', handler: openForPerson },
+  { method: 'POST', path: '/api/contraptions/requests/:id/:action', who: 'contraption', handler: requestCallback },
   // copy_app_data (#1884): a minion of an app's home scheme gets a private copy of its live data in its turn's own folder.
   { method: 'POST', path: '/api/app-copy/:app', who: ['minion'], refuse: "Only a minion's turn gets a copy of an app's data", handler: copyAppData },
   // Semantic memory's model for the app's own data (#488): texts in, unit vectors out. The box's CPU does it,

@@ -15,6 +15,7 @@ import { basename, extname, join } from 'node:path';
 import { homedir, tmpdir } from 'node:os';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { isArtifact } from './src/artifacts.ts';
+import { cancelRequestsOf } from './src/app-requests.ts';
 import { APP_NAME } from './src/appname.ts';
 import { versionIcons } from './src/icons.ts';
 import { shellWorker } from './src/shell.ts';
@@ -602,6 +603,8 @@ registerFileWake(store, outbox, DATA_DIR); // wake_when_file: a file lands in th
 registerCiArmed(() => app, store, outbox); // armed for CI (#715, ADR 0021 step 5)
 // News of a minion's test-box job (#1425, machines.watchBoxes below): its start, its end with the exit code and last lines.
 outbox.register({ kind: 'box_job', describe: (r) => `test box news: ${String(r.payload.text).slice(0, 120)}`, deliver: (rows, ctx) => rows.map((r) => ctx.send(r, String(r.payload.text))) });
+// How a minion's request to a contraption ended (#2459, src/app-requests.ts): one wake per request.
+outbox.register({ kind: 'app_request', describe: (r) => `request news: ${String(r.payload.text).slice(0, 120)}`, deliver: (rows, ctx) => rows.map((r) => ctx.send(r, String(r.payload.text))) });
 // Jobs that outlive a minion's turn (#1890): citadel-job starts them here, and their end wakes the minion.
 const minionJobs = new MinionJobs({
   store,
@@ -1274,6 +1277,7 @@ if (!BOOT_CHECK) {
   runner.onClose = (ticketId) => {
     const stopped = stopPreview(ticketId);
     minionJobs.stop(ticketId);
+    cancelRequestsOf(app, ticketId); // no expiry: a dismissed minion's open requests end, each app told (#2459)
     void outbox.poke({ type: 'closed', ticket: ticketId });
     // Asked afresh (#321): a minion that merged its PR and dismissed itself may have read "not merged" a moment ago.
     waiters.prs.forget?.();

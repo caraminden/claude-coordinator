@@ -221,6 +221,25 @@ export const CONTRAPTION_READ = {
   },
 };
 
+/** Asking a contraption for data (#2459, src/app-requests.ts): minions; the server checks whom it may ask. */
+export const CONTRAPTION_REQUEST = {
+  name: 'contraption_request',
+  description: `Ask one of the ${APP_NAME} apps (contraptions such as peek-auras) for data you need from a person's use of it: a game clip, a capture, a log. The app either answers at once (the files land in this scheme's shared folder, under inbox/<app>/<login>/request-<id>/, and you carry on) or needs the person to do something in it: then you get its id and a link to the app's page for it, and you are woken with one message when it is answered, declined or cancelled, in any state. Meanwhile do what doesn't need the data; with nothing left, seal yourself with a note like "waiting on Cara: 1 clip in Peek Auras" and end your turn. With only app, it lists the requests the app takes (name, title, input schema); with open: true, your open requests there; with cancel, it ends one of yours. It asks this minion's owner unless ask names a member or says "anyone" (every member with the app; the first to take it has it). At most 10 open at once; requests never expire.`,
+  inputSchema: {
+    type: 'object',
+    properties: {
+      app: { type: 'string', description: "The contraption's name, like peek-auras." },
+      request: { type: 'string', description: 'A request the app lists. Leave out to list them.' },
+      args: { type: 'object', description: "The request's input, matching its input schema." },
+      why: { type: 'string', description: 'One line, at most 200 characters, shown to the person: what you need it for. Required with request.' },
+      ask: { type: 'string', description: 'Whom to ask: a member\'s login, or "anyone". Default: this minion\'s owner.' },
+      open: { type: 'boolean', description: 'true, without request: list your open requests in this app.' },
+      cancel: { type: 'string', description: 'The id (rq_…) of one of your open requests to end; the app is told.' },
+    },
+    required: ['app'],
+  },
+};
+
 /** A private copy of an app's live data for this turn (src/app-copy.ts): a home scheme's minions. */
 export const COPY_APP_DATA = () => ({
   name: 'copy_app_data',
@@ -319,6 +338,11 @@ export async function runAppsTool(name: string, args: Record<string, unknown>): 
       const r = await call<Parameters<typeof readText>[2]>('POST', `/api/contraption-read/${encodeURIComponent(args.app)}`, { command: args.command, args: args.args });
       return readText(args.app, args.command as string | undefined, r);
     }
+    case 'contraption_request': {
+      if (typeof args.app !== 'string' || !args.app) throw new Error('app is required, like peek-auras');
+      const r = await call<Record<string, unknown>>('POST', `/api/contraption-requests/${encodeURIComponent(args.app)}`, { request: args.request, args: args.args, why: args.why, ask: args.ask, open: args.open, cancel: args.cancel });
+      return requestText(args.app, r);
+    }
     case 'copy_app_data': {
       if (typeof args.app !== 'string' || !args.app) throw new Error('app is required, like mandate');
       return copyText(args.app, await call<CopyResult & { dir: string }>('POST', `/api/app-copy/${encodeURIComponent(args.app)}`, { files: args.files }));
@@ -348,4 +372,32 @@ export async function runAppsTool(name: string, args: Record<string, unknown>): 
     default:
       return NOT_HERE;
   }
+}
+
+type Shown = { id: string; title: string; asked: string; claimed_by: string | null; status: string; open: string | null; says: string | null; progress: { line: string | null } | null; at: string };
+
+/** contraption_request's answer, as the minion reads it. */
+function requestText(app: string, r: Record<string, unknown>): string {
+  if (typeof r.cancelled === 'string') return `Cancelled ${r.cancelled}; ${app} is told.`;
+  if (Array.isArray(r.requests)) {
+    if (!r.requests.length) return `No open requests of yours in ${app}.`;
+    return (r.requests as Shown[]).map((q) => `- ${q.id}: "${q.title}" asks ${q.claimed_by ?? q.asked}, since ${pacificStamp(Date.parse(q.at))}${q.progress?.line ? `; ${q.progress.line}` : ''}${q.open ? `\n  its page: /c/#/apps/${app}?to=${encodeURIComponent(q.open)}` : ''}`).join('\n');
+  }
+  if (r.done === true) {
+    const files = r.files as string[];
+    return `${app} answered at once (${r.id}).${r.note ? ` Note: ${JSON.stringify(r.note)}` : ''}\n${files.length ? `Files, in this scheme's shared folder: ${files.join(', ')}` : 'No files.'}`;
+  }
+  if (r.waiting === true) {
+    return `${app} needs ${r.asked === 'anyone' ? "one of this scheme's members" : r.asked} to do something there (${r.id})${r.says ? `: ${JSON.stringify(r.says)}` : ''}. Its page: ${r.link} (link it for people like that). You'll be woken with one message when it is answered, declined or cancelled. Do what doesn't need the data; with nothing left, seal yourself with a note like "waiting on ${r.asked === 'anyone' ? 'anyone' : r.asked}: ${app}" and end your turn.`;
+  }
+  if (typeof r.status === 'string' && typeof r.id === 'string') return `Request ${r.id} already ended before ${app}'s answer came back: ${r.status}${r.note ? `, ${JSON.stringify(r.note)}` : ''}.`;
+  // The list: the app's own status and body, as contraption_read passes them.
+  if (r.status === 404) return `${app} takes no requests: it has no /app-api/requests.`;
+  if (r.status === 200 && Array.isArray(r.answer)) {
+    if (!r.answer.length) return `${app} lists no requests.`;
+    return (r.answer as { name: string; title?: string; description?: string; input_schema?: unknown; answers?: string }[])
+      .map((e) => `- ${e.name}${e.title ? ` (${e.title})` : ''}${e.answers ? `, answers ${e.answers}` : ''}: ${e.description ?? ''}${e.input_schema ? `\n  input: ${JSON.stringify(e.input_schema)}` : ''}`)
+      .join('\n');
+  }
+  return `${app} answered ${r.status}: ${typeof r.answer === 'string' ? r.answer : JSON.stringify(r.answer)}`;
 }

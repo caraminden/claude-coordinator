@@ -25,6 +25,8 @@ type Shapes = {
   ci_armed: { when_arg: string; payload: Armed };
   /** src/alert-wakes.ts: one scheme's batch of alerts for its Taskmaster. */
   alert: { when_arg: null; payload: AlertBatch };
+  /** src/app-requests.ts: how a minion's request to a contraption ended (#2459), keyed on the request id. */
+  app_request: { when_arg: number; payload: { text: string } };
   /** server.ts: news from a test box job. */
   box_job: { when_arg: number; payload: { text: string } };
 };

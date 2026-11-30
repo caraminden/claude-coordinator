@@ -9,7 +9,7 @@ import type { ToolDef, RpcRequest } from './mcp-types.ts';
 import { CODEX_IMAGE_TOOL, codexImage, MEDIA_TOOL_LIST } from './mcp-media.ts';
 import { C, call, NOT_HERE } from './mcp-call.ts';
 import { CABAL_BOARD, CABAL_MEMBER, CABAL_MESSAGE_TASKMASTER, CABAL_START, runCabalTool } from './mcp-cabal.ts';
-import { APP_TOOLS, CONTRAPTION_TOOLS, PUBLISH_RELEASE, PUBLISH_DESKTOP, MAKE_RELEASE_KEY, DEPLOY_CONTRAPTION, COPY_APP_DATA, MANDATE_ITEM, CONTRAPTION_READ, CONTRAPTION_TURNS, runAppsTool } from './mcp-apps.ts';
+import { APP_TOOLS, CONTRAPTION_TOOLS, PUBLISH_RELEASE, PUBLISH_DESKTOP, MAKE_RELEASE_KEY, DEPLOY_CONTRAPTION, COPY_APP_DATA, MANDATE_ITEM, CONTRAPTION_READ, CONTRAPTION_REQUEST, CONTRAPTION_TURNS, runAppsTool } from './mcp-apps.ts';
 import {
   WAKE_WHEN_FILE,
   WAKE_AT,
@@ -269,6 +269,7 @@ function toolListAll() {
     REVIEW_SET,
     RECORD_VERDICT,
     CONTRAPTION_READ,
+    CONTRAPTION_REQUEST,
     ...audit,
     ...memory,
     ...(C().MEDIA_TOOLS ? [...MEDIA_TOOL_LIST, CODEX_IMAGE_TOOL] : []),

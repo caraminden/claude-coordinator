@@ -51,15 +51,15 @@ export async function contraptionRead({ req, res, app, params, caller }: Ctx) {
   json(res, 200, { status, answer, ...(truncated ? { truncated: READ_MAX } : {}) });
 }
 
-/** A response's body as text, read no further than READ_MAX bytes. */
-export async function capped(r: Response): Promise<{ text: string; cut: boolean }> {
+/** A response's body as text, read no further than `max` bytes. */
+export async function capped(r: Response, max = READ_MAX): Promise<{ text: string; cut: boolean }> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of r.body ?? []) {
     chunks.push(Buffer.from(chunk));
     size += chunk.length;
-    if (size > READ_MAX) break; // leaving the loop cancels the rest of the body
+    if (size > max) break; // leaving the loop cancels the rest of the body
   }
   // A cut can split a character: toString drops the broken tail into U+FFFD, which is fine for a preview.
-  return { text: Buffer.concat(chunks).subarray(0, READ_MAX).toString('utf8'), cut: size > READ_MAX };
+  return { text: Buffer.concat(chunks).subarray(0, max).toString('utf8'), cut: size > max };
 }

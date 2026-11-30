@@ -18,6 +18,7 @@ import { flowQueries } from './db/flow.ts';
 import { machineQueries } from './db/machines.ts';
 import { poolQueries } from './db/runner-pool.ts';
 import { schedJobQueries } from './db/sched-jobs.ts';
+import { appRequestQueries } from './db/app-requests.ts';
 import { meterQueries } from './db/pc-meter.ts';
 import { legacyFromRoles, parseLegacyLend, ROLE_NAMES, rolesFromLegacy, runnerHost, runnerSeen, sameLend } from './machine-roles.ts';
 import { minionQueries } from './db/minions.ts';
@@ -381,6 +382,7 @@ export const SCHEMA_HISTORY = [
   [135, 'machine_jobs: #2426\'s 66 leaked test jobs ("ran here; exit 5") deleted (#2450)'],
   [136, 'sched_jobs: the books, a row for every job of every kind as its placer placed it (Plot 13 S0, #2431)'],
   [137, 'sched_would: where the scheduler, watching only, would have put each job in the books (Plot 13 S1, #2432)'],
+  [138, 'app_requests: minions asking contraptions for data (#2459)'],
 ] as const;
 export const SCHEMA_VERSION = SCHEMA_HISTORY.at(-1)![0];
 
@@ -909,6 +911,7 @@ const AREAS = [
   machineQueries,
   poolQueries,
   schedJobQueries,
+  appRequestQueries,
   meterQueries,
   minionQueries,
   pushQueries,
@@ -940,6 +943,7 @@ type Areas = typeof healthQueries &
   typeof machineQueries &
   typeof poolQueries &
   typeof schedJobQueries &
+  typeof appRequestQueries &
   typeof meterQueries &
   typeof minionQueries &
   typeof pushQueries &

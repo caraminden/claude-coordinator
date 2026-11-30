@@ -1032,4 +1032,30 @@ CREATE TABLE IF NOT EXISTS sched_would (
   measured INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (kind, key)
 ) WITHOUT ROWID;
+-- Requests (#2459, src/app-requests.ts): a minion asking a contraption for data. Open until the app (or a person in
+-- Citadel) answers or declines it, or it is cancelled; the one move out of 'open' decides who wakes the minion.
+CREATE TABLE IF NOT EXISTS app_requests (
+  id TEXT PRIMARY KEY,
+  project_id INTEGER NOT NULL,
+  ticket_id INTEGER NOT NULL,
+  contraption TEXT NOT NULL,
+  request TEXT NOT NULL,
+  title TEXT NOT NULL,
+  args TEXT NOT NULL,
+  why TEXT NOT NULL,
+  asked INTEGER,
+  claimed_by INTEGER,
+  status TEXT NOT NULL DEFAULT 'open',
+  open_path TEXT,
+  says TEXT,
+  steps TEXT,
+  progress TEXT,
+  note TEXT,
+  files TEXT,
+  created_at INTEGER NOT NULL,
+  ended_at INTEGER,
+  ended_by TEXT
+);
+CREATE INDEX IF NOT EXISTS app_requests_ticket ON app_requests(ticket_id, status);
+CREATE INDEX IF NOT EXISTS app_requests_app ON app_requests(contraption, status);
 `;

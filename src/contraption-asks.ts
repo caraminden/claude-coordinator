@@ -162,16 +162,16 @@ export async function sweepAskUploads(dir: string, now = Date.now()) {
 /**
  * Write an ask's files into `shared`/inbox/<contraption>/<login>/, never over one already there (clip.peekclip,
  * then clip-2.peekclip); an upload is moved in. The first time inbox/ is made, the shared folder's README gets a
- * line saying what it is. Returns their paths relative to the shared folder.
+ * line saying what it is. `sub`: a folder of their own in there (a request's, #2459). Returns their paths relative to the shared folder.
  */
-export async function saveAskFiles(shared: string, contraption: string, login: string, files: AskFile[]): Promise<string[]> {
+export async function saveAskFiles(shared: string, contraption: string, login: string, files: AskFile[], sub?: string): Promise<string[]> {
   if (!files.length) return [];
   const inbox = join(shared, 'inbox');
   if (!existsSync(inbox)) {
     await mkdir(inbox, { recursive: true });
     noteInbox(shared);
   }
-  const rel = ['inbox', safeName(contraption), safeName(login)];
+  const rel = ['inbox', safeName(contraption), safeName(login), ...(sub ? [safeName(sub)] : [])];
   const dir = join(shared, ...rel);
   await mkdir(dir, { recursive: true });
   // A folder some minion swapped for a link elsewhere is not followed out of the shared folder.

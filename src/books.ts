@@ -39,7 +39,7 @@ export type BookRow = {
   size?: number | null;
   /** What it measured, in threads: the 90th percentile of its samples (#2333's rule). */
   cores?: number | null;
-  /** How it ended: done, failed, stopped, refused, left (out of a line unstarted), lost (a restart cut it). */
+  /** How it ended, the first word on it kept: done, failed, stopped, refused, left (out of a line unstarted), lost (a restart cut it). */
   outcome?: string | null;
   /** A turn's step in its person's share: 0 their own words, 1 work for them, 2 automatic. */
   rank?: number | null;
@@ -55,12 +55,13 @@ const COLS = ['project_id', 'ticket_id', 'person_id', 'asker', 'label', 'machine
 
 /**
  * The one write every placer's news goes through. Inside a transaction when called in one (a pool look, a machine job's
- * update); a value left out or null keeps what the row has, but place and machine_id go together. A row first heard of
+ * update); a value left out or null keeps what the row has, but place and machine_id go together, and outcome keeps the first. A row first heard of
  * late (only its end) is asked when it started, else when it ended.
  */
 export function bookRows(db: DatabaseSync, rows: readonly BookRow[], now = Date.now()) {
   if (!rows.length) return;
-  const sets = COLS.map((c) => `${c} = COALESCE(excluded.${c}, ${c})`).join(', ');
+  // How it ended is its first word on it (the runner's failed before the line's done); a reopen clears it.
+  const sets = COLS.map((c) => (c === 'outcome' ? 'outcome = COALESCE(outcome, excluded.outcome)' : `${c} = COALESCE(excluded.${c}, ${c})`)).join(', ');
   const stmt = db.prepare(
     `INSERT INTO sched_jobs (kind, key, place, asked_at, exempt, ${COLS.join(', ')}) VALUES (?, ?, ?, ?, ?, ${COLS.map(() => '?').join(', ')})
      ON CONFLICT (kind, key) DO UPDATE SET ${sets},

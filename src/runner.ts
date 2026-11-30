@@ -3693,7 +3693,7 @@ export class Runner {
     this.clock.clearTimeout(live.stopTimer);
     this.clock.clearTimeout(live.stopGraceTimer);
     this.turns.delete(ticketId);
-    this.turnCpu.end(ticketId, this.turnLine.bookKey(ticketId), this.store);
+    this.turnCpu.end(ticketId, this.turnLine.bookKey(ticketId), this.store, exit?.code === 0 ? 'done' : !exit || exit.signal ? 'stopped' : 'failed');
     this.turnSpend.spends.delete(ticketId);
     // Kept for the failure note below, which quotes its stderr.
     const secrets = this.secretsOfTurn(ticketId);

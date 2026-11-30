@@ -185,8 +185,9 @@ test("turns: a turn's measured threads are its samples' 90th percentile, on its 
   }
   const x = line(t);
   x.run(1);
-  cpu.end(1, x.l.bookKey(1), x.books);
-  assert.equal(x.turns()[0]!.cores, 2);
+  cpu.end(1, x.l.bookKey(1), x.books, 'failed');
+  await x.end(1);
+  assert.deepEqual([x.turns()[0]!.cores, x.turns()[0]!.outcome], [2, 'failed'], "the runner's word on how it ended wins over the line's done");
 });
 
 test('CI jobs: the runner pool books a job as it is seen (waiting), placed and taken (started), and ended with what it measured', () => {

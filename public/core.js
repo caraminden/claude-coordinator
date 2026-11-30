@@ -700,7 +700,7 @@ export function renderUsage(next = usage) {
     const when = (/** @type {number} */ ms) => new Date(ms).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
     const sess = (/** @type {MeterWindow} */ w) => `${Math.round(w.utilization * 100)}%${w.resetsAt ? `, resets ${when(w.resetsAt)}` : ''}`;
     el.title = [
-      accounts ? `Weekly usage combined across ${accounts.length} Claude accounts: ${pct}%${week.resetsAt ? `, next reset ${when(week.resetsAt)}` : ''}` : `Weekly usage of your Claude plan: ${pct}%${week.resetsAt ? `, resets ${when(week.resetsAt)}` : ''}`,
+      accounts ? `Weekly usage combined across ${accounts.length} Claude accounts${accounts.some((a) => a.size) ? ', weighted by plan size' : ''}: ${pct}%${week.resetsAt ? `, next reset ${when(week.resetsAt)}` : ''}` : `Weekly usage of your Claude plan: ${pct}%${week.resetsAt ? `, resets ${when(week.resetsAt)}` : ''}`,
       session ? `5-hour window${accounts ? ' (combined)' : ''}: ${sess(session)}` : null,
       `As of the last turn, ${ago(/** @type {ClaudeUsage} */ (usage).updatedAt)}`,
       // Several Claude accounts (#779): the bar combines them; the tooltip says where new minions start (#793) and lists each, ▸ on that one.

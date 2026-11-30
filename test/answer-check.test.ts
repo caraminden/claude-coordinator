@@ -439,7 +439,7 @@ test("by-hand ask without a card (#2474): #2429's closing line is a hit; nothing
   const body = 'The service is deployed and the tests pass; the fix needs a restart held open on your machine.\n\n';
   const hit = readTurn(jsonl(prompt('go'), say(`${body}${line}`)), 'p1');
   assert.match(answerCheck(hit).join('|'), /^by-hand ask without a card · matched "do the Shift-held restart, then paste outputs"/);
-  for (const ok of ["nothing: it's live and I've closed", "read the report; it closes once you've seen it", 'answer the card above', 'try it on the preview', 'nothing left']) {
+  for (const ok of ["nothing: it's live and I've closed", "read the report; it closes once you've seen it", 'answer the card above', 'try it on the preview', 'nothing left', 'nothing to do; stop here', 'nothing: it shipped, and you can open it any time']) {
     assert.equal(byHandAsk(`${body}**Needs from you:** ${ok}`), null, ok);
   }
   assert.equal(byHandAsk('no closing line'), null);

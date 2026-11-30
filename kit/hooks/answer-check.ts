@@ -137,6 +137,8 @@ const BY_HAND = /^(?:you\s+(?:to|must|need to|can)\s+|please\s+|then\s+|and\s+)*
 export function byHandAsk(text: string): string | null {
   const m = text.match(/^\**Needs from you:?\**:?\**[ \t]*(.+)$/im);
   if (!m) return null;
+  // "nothing" heads a line that asks for nothing; what follows is optional.
+  if (/^\**\s*(?:nothing|none|no one|n\/a)\b/i.test(m[1])) return null;
   for (const clause of m[1].replace(/\*+/g, '').split(/[;,:.]\s+|\s+(?:then|and)\s+|[;,]$/)) {
     if (BY_HAND.test(clause.trim())) return m[1].trim();
   }

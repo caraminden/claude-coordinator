@@ -170,14 +170,16 @@ test('a failed try followed by a merge into a Plot, or a main ship still deployi
   const merged = w.minion('Merged'),
     deploying = w.minion('Deploying'),
     stuck = w.minion('Stuck'),
-    before = w.minion('Shipped before');
-  for (const t of [merged, deploying, stuck, before]) recordFailure(w.store, t.id, TESTS_RED, 1, Date.now() - 60_000);
-  w.store.addEvent(merged.id, 'note', { text: 'Merged into build/12: Opt-in test box. Risk low: x. Merged into Plot 12, not live until the build ships.' });
+    local = w.minion('Pushed nowhere');
+  for (const t of [merged, deploying, stuck, local]) recordFailure(w.store, t.id, TESTS_RED, 1, Date.now() - 60_000);
+  w.store.addEvent(merged.id, 'note', { text: 'Merged into build/12: Opt-in test box. Risk low: x. Merged into build/12, not live until the build ships.' });
   w.store.addEvent(deploying.id, 'note', { text: 'Shipped abc123 "x": y. Risk low: z. Waiting for the restart.' });
+  w.store.addEvent(local.id, 'note', { text: 'Shipped abc123 "x": y. Risk low: z. Shipped locally, not pushed to origin: the push failed.' });
   const tv = w.view();
   attachFailures([tv], { store: w.store, landing: () => false, running: () => false });
   const by = (id: number) => tv.recent.find((r) => r.changes[0].ticketId === id)?.failure?.next;
   assert.deepEqual(by(merged.id), { kind: 'merged', into: 'Plot 12' });
   assert.deepEqual(by(deploying.id), { kind: 'shipped', release: null });
   assert.equal(by(stuck.id)?.kind, 'idle', 'no later ship: still stuck');
+  assert.equal(by(local.id)?.kind, 'idle', 'a ship that never reached origin is not a ship');
 });

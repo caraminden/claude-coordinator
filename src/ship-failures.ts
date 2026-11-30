@@ -142,7 +142,7 @@ export function attachFailures(views: Omit<TargetView, 'testCopies'>[], d: Attac
       // The minion's own ship note after the failure (#2457): the try went through, though nothing is live yet.
       const note = d.store
         .shipNotes(f.ticketId)
-        .filter((n) => n.at > f.at)
+        .filter((n) => n.at > f.at && !n.text.includes('not pushed to origin: the push failed.'))
         .pop();
       if (note) {
         const into = /^Merged into build\/(\d+)/.exec(note.text);

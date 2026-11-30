@@ -235,7 +235,7 @@ test('through the tool: after names minions; unknown and self are refused; with 
     headers: { 'content-type': 'application/json', authorization: `Bearer ${tokens.agentToken(M1.id)}` },
     body: JSON.stringify({ to: `#${M2.number}`, text: 'pass the handoff on', after: [`#${lead.number}`] }),
   });
-  const body: any = await res.json();
+  const body = (await res.json()) as { queued: boolean; after: number[]; commit: string };
   assert.equal(res.status, 201, JSON.stringify(body));
   assert.equal(body.queued, true, 'the piece is unshipped');
   assert.deepEqual(body.after, [lead.number]);

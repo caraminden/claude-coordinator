@@ -963,7 +963,7 @@ export class Worker {
 
   /**
    * The self-test's line on what a turn here has of a perigee turn's (#2249): a user systemd that runs a unit, pwsh with
-   * PSScriptAnalyzer, the .NET 8 SDK and Chrome's headless shell. An owner's own image is theirs to fill, so it passes with that said.
+   * PSScriptAnalyzer, the .NET 8 SDK, Chrome's headless shell and mise. An owner's own image is theirs to fill, so it passes with that said.
    * @param {string} box @returns {Promise<[string, boolean, string]>}
    */
   async turnTools(box) {
@@ -977,10 +977,11 @@ export class Worker {
       ['pwsh with PSScriptAnalyzer', "pwsh -NoProfile -Command 'if (Get-Module -ListAvailable PSScriptAnalyzer) { exit 0 } else { exit 3 }'"],
       ['the .NET 8 SDK', "dotnet --list-sdks | grep -q '^8\\.'"],
       ['headless Chrome', 'ls "$PLAYWRIGHT_BROWSERS_PATH"/chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell >/dev/null'],
+      ['mise', 'mise --version >/dev/null'],
     ];
     const missing = [];
     for (const [name, sh] of checks) if ((await this.exec(this.cfg.podman, [...this.inBox(box), 'env', ...Object.entries(env).map(([k, v]) => `${k}=${v}`), 'sh', '-c', sh], 120_000)).code) missing.push(name);
-    return missing.length ? ['turn tools', false, `turns there lack ${missing.join(', ')}`] : ['turn tools', true, 'turns there have a user systemd, pwsh, the .NET 8 SDK and headless Chrome, as on perigee'];
+    return missing.length ? ['turn tools', false, `turns there lack ${missing.join(', ')}`] : ['turn tools', true, 'turns there have a user systemd, pwsh, the .NET 8 SDK, headless Chrome and mise, as on perigee'];
   }
 }
 

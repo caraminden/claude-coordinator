@@ -168,3 +168,14 @@ test("a brought worktree gets npm ci where a lockfile's ignored node_modules is 
   assert.ok(existsSync(join(repo, 'node_modules')));
   assert.ok(!existsSync(join(repo, 'tracked', 'node_modules')), 'a node_modules git would track is left alone');
 });
+
+test("Citadel's worker image has mise for a mise.toml scheme's turns, its data in the turn's home, and the self-test looks for it", () => {
+  const file = readFileSync(join(import.meta.dirname, '..', 'deploy', 'worker-image', 'Containerfile'), 'utf8');
+  // Where machine-worker.mjs miseHere finds it with `command -v mise`, on any PATH a turn has.
+  assert.match(file, /mise\.run \| MISE_VERSION=v[\d.]+ MISE_INSTALL_PATH=\/usr\/local\/bin\/mise sh/);
+  // mise's own default data folder ($HOME/.local/share/mise) is on the home volume, where installs keep and the turn's PATH has its shims.
+  assert.doesNotMatch(file, /MISE_DATA_DIR/);
+  const turnEnv = JSON.parse(/'(\{[^']*\})' > \/etc\/citadel\/turn-env\.json/.exec(file)![1]);
+  assert.equal(turnEnv.MISE_YES, '1', "a turn's env carries mise's yes: it doesn't get the image's ENV");
+  assert.match(readFileSync(join(import.meta.dirname, '..', 'public', 'machine-worker.mjs'), 'utf8'), /\['mise', 'mise --version/);
+});

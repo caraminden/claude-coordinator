@@ -613,7 +613,8 @@ test('the runner pool holding the job for room: the ship waits past the online b
     const res = await c.runAsync({ FAKE_CI_FILE: state, DEPLOY_URL: url, LAND_CI_START: '0', LAND_CI_START_ONLINE: '1', LAND_CI_ONLINE_POLL: '0', ...procAt(r) }, (s) => {
       if (told || !/runner pool holds it for room/.test(s)) return;
       told = true;
-      writeFileSync(state, 'green');
+      // Past the 1 s online bound, which would have fallen back by then without the hold. timing-ok: stands for minutes, as startsLater
+      setTimeout(() => writeFileSync(state, 'green'), 2500);
     });
     assert.equal(res.status, 0, res.stderr);
     assert.match(res.stderr, /a citadel-ci-linux runner is online but hasn't started the job \(Citadel's runner pool holds it for room\), so this waits for it: up to 120 min/);

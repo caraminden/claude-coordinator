@@ -1974,21 +1974,21 @@ ci_starved() {
 # pool_waits [<limit>]: 0 while Citadel's runner pool holds a job of a run going on $tip for room (#2523: a machine that
 # lends the scheme CI and runs its labels is up, just full or held for a bigger job ahead), so the run is waiting its
 # turn and CI_START, a fresh ci-down note and the starve check don't park it. With <limit>, the clock it counts against
-# stays there, so the time waiting for room doesn't count. Up to CI_ROOM s from the first hold, then it parks as before
+# stays there, so the time waiting for room doesn't count; CI_LIMIT waits on too. Up to CI_ROOM s from the first hold, then it parks as before
 # ($room_out says why). The pool is asked at most once a minute; no Citadel, no run on GitHub, or the pool saying no
 # machine can take the job is no.
 room_at='' room_last=-60 room_held='' room_told='' room_out=''
 pool_waits() {
-  local id
+  local id path
   [ "$CI_ROOM" -gt 0 ] || return 1
   if [ $((SECONDS - room_last)) -ge 60 ]; then
     room_last=$SECONDS room_held=''
-    while read -r id; do
-      [[ $id =~ ^[0-9]+$ ]] || continue
+    while read -r id path; do
+      [[ $id =~ ^[0-9]+$ ]] && { [ -z "$LW" ] || [[ " $LW " == *" ${path##*/} "* ]]; } || continue
       [[ $(curl -fsS --max-time 5 -G "$CITADEL_POOL/api/heavy/held" --data-urlencode "repo=$slug" --data-urlencode "run=$id" 2>/dev/null) == *'"held":true'* ]] || continue
       room_held=$id
       break
-    done < <(hub gh api "repos/$slug/actions/runs?head_sha=$tip&exclude_pull_requests=true&per_page=20" --jq '.workflow_runs[] | select(.status != "completed") | .id' 2>/dev/null)
+    done < <(hub gh api "repos/$slug/actions/runs?head_sha=$tip&exclude_pull_requests=true&per_page=20" --jq '.workflow_runs[] | select(.status != "completed") | "\(.id) \(.path)"' 2>/dev/null)
   fi
   [ -n "$room_held" ] || return 1
   room_at=${room_at:-$SECONDS}
@@ -2096,11 +2096,12 @@ ci_ask() {
   if [ "$waited" -ge $((CI_LIMIT + ci_more)) ]; then
     # One missed answer is not a verdict, so it asks again; a run of them is GitHub's, and no word about the runners (#1655).
     [ "$ci_fail_n" != 1 ] || return 0
+    [ "$ci_fail_n" != 0 ] || ! pool_waits || return 0 # a job of the run still waits for room
     ! ci_more_ask || return 0
     cat "$cilog" >&2
     [ "$ci_fail_n" = 0 ] || { ci_none "GitHub didn't answer since $ci_fail_at ($ci_fail_n polls failed in a row; exit $rc from ${CI_STATUS:-gh}; above), so nothing landed, and whether CI on ${tip:0:12} finished isn't known. That is GitHub or this box's gh login, not the runners or the branch. Park, and run this again once GitHub answers"; return 0; }
     ci_down "CI on ${tip:0:12} didn't finish within $(((CI_LIMIT + 59) / 60)) min"
-    ci_none "CI on ${tip:0:12} hasn't finished within $(((CI_LIMIT + 59) / 60)) min, so nothing landed. Park, and run this again later"
+    ci_none "CI on ${tip:0:12} hasn't finished within $(((CI_LIMIT + 59) / 60)) min${room_out:+ ($room_out)}, so nothing landed. Park, and run this again later"
   fi
 }
 
@@ -2979,7 +2980,7 @@ verify_run() {
         [ "$gate_rc" != 4 ] && { [ -n "$pushed" ] || [ -z "$build_again" ]; } || ci_push
         continue
       fi
-      if [ "$rc" = 4 ] || { [ -z "$ci_begun" ] && [ $((SECONDS - ci_clock)) -ge "$CI_START" ] && ! pool_waits "$CI_START"; } || [ $((SECONDS - ci_clock)) -ge "$CI_LIMIT" ]; then
+      if [ "$rc" = 4 ] || { [ -z "$ci_begun" ] && [ $((SECONDS - ci_clock)) -ge "$CI_START" ] && ! pool_waits "$CI_START"; } || { [ $((SECONDS - ci_clock)) -ge "$CI_LIMIT" ] && ! pool_waits; }; then
         cat "$cilog" >&2
         # A workflow already red is a verdict even if the others never finish.
         if [ -n "$ci_red" ]; then rc=1; break; fi

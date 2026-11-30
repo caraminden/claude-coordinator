@@ -682,7 +682,7 @@ test('CI gate: a run the runner pool holds for room waits past CI_START and a fr
   const c = ciSetup(4, { stack: '1' });
   const held = /Citadel's runner pool holds its run for room/;
   try {
-    writeFileSync(join(c.ci, 'open-runs'), '77\n');
+    writeFileSync(join(c.ci, 'open-runs'), '77 .github/workflows/ci.yml\n');
     writeFileSync(join(c.ci, 'pool-held'), '77\n');
     // Queued past CI_START while the pool holds it: it waits, and lands once CI answers.
     const a = c.land(1, { LAND_CI_START: '1' });
@@ -724,19 +724,19 @@ test('CI gate: a run the runner pool holds for room waits past CI_START and a fr
 });
 
 // The same for a job a runner took but runs nothing on while another job of its run waits for room (#2523).
-test('CI gate: no starve park while the runner pool holds a job of the run for room; CI_LIMIT still ends it', async () => {
+test('CI gate: no starve or CI_LIMIT park while the runner pool holds a job of the run for room, up to CI_ROOM', async () => {
   const c = ciSetup(1, { stack: '1' });
   const ago = (s: number) => new Date(Date.now() - s * 1000).toISOString().replace(/\.\d+Z$/, 'Z');
   try {
     writeFileSync(join(c.ci, 'going'), '77 .github/workflows/ci.yml\n');
     writeFileSync(join(c.ci, 'starved-jobs'), `build\t${ago(700)}\tpeek-ci-1\t0\n`);
-    writeFileSync(join(c.ci, 'open-runs'), '77\n');
+    writeFileSync(join(c.ci, 'open-runs'), '77 .github/workflows/ci.yml\n');
     writeFileSync(join(c.ci, 'pool-held'), '77\n');
-    const a = c.land(1, { LAND_CI_STARVE: '1', LAND_CI_TIMEOUT: '3' });
+    const a = c.land(1, { LAND_CI_STARVE: '1', LAND_CI_TIMEOUT: '1', LAND_CI_ROOM: '3' });
     c.verdict(await c.tip(a), 2);
     assert.equal(await a.exit, 75, a.stderr());
     assert.doesNotMatch(a.stderr(), /runners starved/);
-    assert.match(a.stderr(), /hasn't finished within 1 min/);
+    assert.match(a.stderr(), /hasn't finished within 1 min \(Citadel's runner pool held its run for room for \d+ s, past LAND_CI_ROOM \(3 s\)\)/);
   } finally {
     c.stop();
   }
@@ -1367,6 +1367,23 @@ test('CI gate: a job a runner took that runs no step for CI_STARVE parks as runn
     assert.equal(await b.exit, 75, b.stderr());
     assert.match(b.stderr(), /hasn't finished within 1 min/);
     assert.doesNotMatch(b.stderr(), /runners starved/);
+  } finally {
+    c.stop();
+  }
+});
+
+test("CI gate: the built-in reader's pool check looks only at the workflows it waits for (#2523)", async () => {
+  const c = ciSetup(1, { builtin: true });
+  try {
+    writeFileSync(join(c.ci, 'runs.tsv'), '.github/workflows/ci.yml\t2\tqueued\t-\thttps://ci.test/2\n.github/workflows/slow.yml\t3\tqueued\t-\thttps://ci.test/3\n');
+    writeFileSync(join(c.ci, 'open-runs'), '78 .github/workflows/other.yml\n');
+    writeFileSync(join(c.ci, 'pool-held'), '78\n');
+    const a = c.land(1, { LAND_CI_START: '1' });
+    assert.equal(await a.exit, 75, a.stderr());
+    assert.match(a.stderr(), /no runner has started CI on [0-9a-f]{12} within 1 min/);
+    assert.match(readFileSync(join(c.ci, 'gh.log'), 'utf8'), /exclude_pull_requests/, 'it asked which runs are open');
+    const asked = existsSync(join(c.ci, 'curl.log')) ? readFileSync(join(c.ci, 'curl.log'), 'utf8') : '';
+    assert.doesNotMatch(asked, /run=78/, 'not a workflow it waits for');
   } finally {
     c.stop();
   }

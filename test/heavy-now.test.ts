@@ -73,3 +73,20 @@ test("a hidden scheme's machine job says neither its scheme nor its command (#21
     ],
   );
 });
+
+test("a queued build says its machine's own reason, offline or being removed, and otherwise waits for room (#2515)", () => {
+  const shown = (why: string | null) =>
+    heavyNow({
+      perigee: { holders: [], waiters: [] },
+      machines: [{ id: 1, name: 'PC' }],
+      jobs: [job(10, { state: 'queued', reason: 'cargo build' })],
+      balanced: () => [],
+      waits: () => why,
+      canSee: () => true,
+      owns: () => true,
+      scheme: () => 'Peek',
+    }).machines[0]?.jobs[0]?.waiting;
+  assert.equal(shown('machine is being removed'), 'machine is being removed');
+  assert.equal(shown('machine is offline'), 'machine is offline');
+  assert.equal(shown('waiting for room'), 'no room yet');
+});

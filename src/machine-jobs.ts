@@ -233,7 +233,7 @@ export function jobView(j: MachineJob, extra: { machine?: string; waits?: string
     when: j.run_when,
     reason: j.reason,
     state: j.state as JobState,
-    /** Why a queued job hasn't started: "machine offline", "outside job hours (opens 23:00 PST)", "behind job #N", "machine paused". */
+    /** Why a queued job hasn't started: "machine is offline", "machine is being removed", "machine has its jobs paused", "outside job hours (opens 23:00 PST)", "behind job #N" (src/machine-fit.ts says the machine's part). */
     waits: extra.waits ?? null,
     go: j.go,
     go_by: j.go_by,
@@ -389,8 +389,9 @@ export class MachineJobs {
   waits(job: MachineJob, m = this.machineOf(job)): string | null {
     if (job.state !== 'queued') return null;
     const s = storedSettings(m);
-    const off = machineOff({ removing: !!this.d.removing?.(m.id), links: { agent: this.d.online(m.id) }, jobsPaused: s.paused }, job.go === 'builds' ? 'build' : 'gpu');
-    if (off) return `${m.name} ${off}`;
+    const gpu = job.go === 'builds' ? undefined : this.store.machineRoles(m.id).find((r) => r.role === 'gpu');
+    const off = machineOff({ removing: !!this.d.removing?.(m.id), links: { agent: this.d.online(m.id) }, jobsPaused: s.paused, setupFailed: !!gpu && setupFailed(gpu, 0, () => new Map()) }, job.go === 'builds' ? 'build' : 'gpu');
+    if (off) return `machine ${off}`;
     if (job.go === 'builds') return 'waiting for room';
     const active = this.slotJob(m.id);
     if (active) return `behind job #${active.id}`;
@@ -716,13 +717,12 @@ export class MachineJobs {
     }
     // Its GPU role failed its Set up since a job was queued: they wait for a green one (machine-roles.ts setupFailed; a GPU's isn't per scheme).
     const gpu = this.store.machineRoles(machineId).find((r) => r.role === 'gpu');
-    const next =
-      machineOff({ removing: !!this.d.removing?.(machineId), links: { agent: true }, jobsPaused: s.paused }, 'gpu') || (gpu && setupFailed(gpu, 0, () => new Map()))
-        ? undefined
-        : this.store
-            .machineJobs({ machine: machineId, states: ['queued'] }, 1000)
-            .reverse()
-            .find((j) => j.go !== null && j.go !== 'builds' && (j.go === 'now' || open) && !this.d.held?.(machineId, j.go === 'now'));
+    const next = machineOff({ removing: !!this.d.removing?.(machineId), links: { agent: true }, jobsPaused: s.paused, setupFailed: !!gpu && setupFailed(gpu, 0, () => new Map()) }, 'gpu')
+      ? undefined
+      : this.store
+          .machineJobs({ machine: machineId, states: ['queued'] }, 1000)
+          .reverse()
+          .find((j) => j.go !== null && j.go !== 'builds' && (j.go === 'now' || open) && !this.d.held?.(machineId, j.go === 'now'));
     const key = next && `gpu:${next.id}`;
     this.d.freed?.(machineId, key ?? null);
     if (!next) return;

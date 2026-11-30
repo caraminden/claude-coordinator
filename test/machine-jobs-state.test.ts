@@ -152,7 +152,7 @@ test('a machine being removed starts no new GPU job and says why; once it is not
   w.jobs.decide(id, 'now', w.who);
   w.jobs.pump(w.m().id);
   assert.deepEqual([w.sent.filter((m) => m.type === 'job.start'), w.job(id).state], [[], 'queued']);
-  assert.equal(w.jobs.waits(w.job(id)), 'gpu-box is being removed');
+  assert.equal(w.jobs.waits(w.job(id)), 'machine is being removed');
   w.gone.on = false;
   w.jobs.pump(w.m().id);
   assert.deepEqual(

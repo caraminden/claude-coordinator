@@ -51,7 +51,7 @@ export function heavyNow(i: HeavyNowInput): HeavyNow {
   const named = (j: MachineJob, what: string) => (i.canSee(j.project_id) ? { scheme: i.scheme(j.project_id), what } : { scheme: '', what: "Another scheme's job" });
   const machines = i.machines.flatMap(({ id, name }) => {
     const held = i.balanced(id);
-    const builds = i.jobs.filter((j) => j.machine_id === id && j.go === 'builds').map((j): HeavyNowJob => ({ ...named(j, j.reason), threads: threads(j), waiting: j.state === 'queued' ? (i.waits(j)?.endsWith(' is offline') ? 'machine offline' : 'no room yet') : null }));
+    const builds = i.jobs.filter((j) => j.machine_id === id && j.go === 'builds').map((j): HeavyNowJob => ({ ...named(j, j.reason), threads: threads(j), waiting: j.state === 'queued' ? ((w) => (w?.startsWith('machine ') ? w : 'no room yet'))(i.waits(j)) : null }));
     const others = held
       .filter((h) => !h.key.startsWith('build:'))
       .map((h): HeavyNowJob => {

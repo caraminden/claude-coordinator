@@ -842,7 +842,7 @@ const buildPlacer = new BuildPlacer({
   machines: () =>
     store
       .listMachines()
-      .filter((m) => m.owner_id !== null && machines.isOnline(m.id))
+      .filter((m) => m.owner_id !== null && !machineOff({ removing: machineCopies.removing(m.id), links: { agent: machines.isOnline(m.id) } }, 'build'))
       .map((m) => ({ id: m.id, name: m.name, priority: m.priority ?? null })),
   builds: (id, projectId) => {
     const m = store.getMachine(id);

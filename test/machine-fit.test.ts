@@ -31,6 +31,7 @@ test('one answer per machine state and job kind, in the order removal, offline, 
     ['CI steps back for short memory', { removing: false, links: up, use: short }, 'ci', 'is stepping back: short on memory'],
     ['a GPU job is not held by CI’s holds (its own Run now passes lending hours)', { removing: false, links: up, use: held }, 'gpu', null],
     ['a GPU job holds to the jobs’ own Pause', { removing: false, links: up, jobsPaused: true }, 'gpu', 'has its jobs paused'],
+    ['a GPU job waits out a failed GPU Set up', { removing: false, links: up, setupFailed: true }, 'gpu', 'failed its GPU Set up'],
     ['CI ignores the GPU jobs’ Pause', { removing: false, links: up, jobsPaused: true }, 'ci', null],
     ['offline wins over paused', { removing: false, links: { agent: true }, use: paused }, 'ci', 'is offline'],
   ];

@@ -16,6 +16,8 @@ export interface MachineFacts {
   use?: OwnerUse | null;
   /** The machine's own jobs Pause (its Jobs settings): it holds new GPU jobs. */
   jobsPaused?: boolean;
+  /** Its GPU jobs role failed its Set up (src/machine-roles.ts setupFailed): new GPU jobs wait for a green one. */
+  setupFailed?: boolean;
 }
 
 /** The agent a kind runs through: CI through a runner agent, the rest through the machine agent. */
@@ -31,5 +33,6 @@ export function machineOff(f: MachineFacts, kind?: FitKind): string | null {
   if (!f.links[kind ? LINK[kind] : 'agent']) return 'is offline';
   if ((kind === 'ci' || kind === 'build') && f.use) return offWords(f.use);
   if (kind === 'gpu' && f.jobsPaused) return 'has its jobs paused';
+  if (kind === 'gpu' && f.setupFailed) return 'failed its GPU Set up';
   return null;
 }

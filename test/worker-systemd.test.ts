@@ -169,7 +169,7 @@ test("a brought worktree gets npm ci where a lockfile's ignored node_modules is 
   assert.ok(!existsSync(join(repo, 'tracked', 'node_modules')), 'a node_modules git would track is left alone');
 });
 
-test("Citadel's worker image has mise for a mise.toml scheme's turns, its data in the turn's home, and the self-test looks for it", () => {
+test("Citadel's worker image has mise for a mise.toml scheme's turns, its data in the turn's home", () => {
   const file = readFileSync(join(import.meta.dirname, '..', 'deploy', 'worker-image', 'Containerfile'), 'utf8');
   // Where machine-worker.mjs miseHere finds it with `command -v mise`, on any PATH a turn has.
   assert.match(file, /mise\.run \| MISE_VERSION=v[\d.]+ MISE_INSTALL_PATH=\/usr\/local\/bin\/mise sh/);
@@ -177,5 +177,16 @@ test("Citadel's worker image has mise for a mise.toml scheme's turns, its data i
   assert.doesNotMatch(file, /MISE_DATA_DIR/);
   const turnEnv = JSON.parse(/'(\{[^']*\})' > \/etc\/citadel\/turn-env\.json/.exec(file)![1]);
   assert.equal(turnEnv.MISE_YES, '1', "a turn's env carries mise's yes: it doesn't get the image's ENV");
-  assert.match(readFileSync(join(import.meta.dirname, '..', 'public', 'machine-worker.mjs'), 'utf8'), /\['mise', 'mise --version/);
+});
+
+test("the self-test says so when a worker image's turns have no mise, and passes one that has it", async () => {
+  for (const has of [true, false]) {
+    const { w } = fakeWorker();
+    await w.ensureContainer(launch);
+    const fake = w.exec;
+    w.exec = async (cmd: string, args: Call, timeout?: number) => (!has && args.at(-1)?.startsWith('mise ') ? { code: 127, out: '', err: 'mise: not found' } : fake(cmd, args, timeout));
+    const [, ok, text] = await w.turnTools('citadel-worker');
+    assert.equal(ok, has, text);
+    assert.match(text, has ? /headless Chrome and mise, as on perigee/ : /^turns there lack mise$/);
+  }
 });

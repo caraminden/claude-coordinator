@@ -29,7 +29,7 @@ const REPO = join(import.meta.dirname, '..');
 /** The build files of the worker's image: people's container image (deploy/claude-container), with claude on top there. */
 const IMAGE_DIR = join(REPO, 'deploy', 'claude-container');
 /**
- * The worker's own layer over it (#2249): systemd, pwsh, .NET 8 and headless Chrome, so a turn on a machine has what one
+ * The worker's own layer over it (#2249): systemd, pwsh, .NET 8, headless Chrome and mise, so a turn on a machine has what one
  * on perigee has. Offered as `worker/<file>`, so people's containers on perigee, built from IMAGE_DIR alone, never change for it.
  */
 const WORKER_LAYER_DIR = join(REPO, 'deploy', 'worker-image');

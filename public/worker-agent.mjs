@@ -397,7 +397,7 @@ export class WorkerAgent {
     const { podman, root } = this.cfg;
     const dir = join(root, 'image');
     const base = `${IMAGE}-base:${want.hash}`;
-    // The worker's own layer (deploy/worker-image, #2249: systemd, pwsh, .NET, Chrome), offered as worker/ by an app that has it.
+    // The worker's own layer (deploy/worker-image, #2249: systemd, pwsh, .NET, Chrome, mise), offered as worker/ by an app that has it.
     const layer = want.files.includes(WORKER_LAYER) ? `${IMAGE}-tools:${want.hash}` : null;
     const steps = layer ? 3 : 2;
     const step = async (/** @type {string} */ text, /** @type {string[]} */ args) => {
@@ -421,7 +421,7 @@ export class WorkerAgent {
       }
     }
     if (needBase) await step(`Building its image (1 of ${steps}): the tools turns use. The first build takes about 5 minutes.`, ['-t', base, dir]);
-    if (layer && (await missing(layer))) await step(`Building its image (2 of 3): what perigee's turns have (systemd, pwsh, .NET 8, headless Chrome). It takes a few minutes.`, ['-t', layer, '-f', join(dir, WORKER_LAYER), '--build-arg', `BASE=${base}`, dirname(join(dir, WORKER_LAYER))]);
+    if (layer && (await missing(layer))) await step(`Building its image (2 of 3): what perigee's turns have (systemd, pwsh, .NET 8, headless Chrome, mise). It takes a few minutes.`, ['-t', layer, '-f', join(dir, WORKER_LAYER), '--build-arg', `BASE=${base}`, dirname(join(dir, WORKER_LAYER))]);
     const top = join(root, 'image-claude');
     mkdirSync(top, { recursive: true });
     writeFileSync(join(top, 'Containerfile'), `FROM ${layer ?? base}\nRUN npm install -g --no-audit --no-fund @anthropic-ai/claude-code@${claude} && npm cache clean --force\n`);

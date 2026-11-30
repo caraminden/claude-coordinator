@@ -70,7 +70,7 @@ export function schedJobsPage(_projectId) {
   poller(async () => {
     if (!el.isConnected && read) return false;
     try {
-      read = await api('/api/sched/jobs');
+      read = await api('api/sched/jobs');
       error = '';
     } catch (err) {
       error = /** @type {Error} */ (err).message;

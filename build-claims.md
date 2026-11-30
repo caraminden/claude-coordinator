@@ -7,5 +7,6 @@ shared: public/machine-agent.mjs public/machine-setup.js public/worker-agent.mjs
 #2419: src/machine-jobs.ts src/machine-pause.ts tools/ci-upload.sh
 #2420: src/attention.ts src/needs.ts src/push.ts
 #2421: public/role-setup-agent.mjs public/role-setup.js src/machine-join.ts public/settings-machines.js
-#2423: tools/win-test-box/ public/machine-connect.js src/routes/machine-lend.ts tools/lend/lend.ps1 tools/lend/lend-admin.ps1 tools/dev-seeds.ts tools/dev-seeds-testbox.ts src/routes/machines.ts test/typecheck.test.ts public/machine-testbox-agent.mjs
+#2423: tools/win-test-box/ public/machine-connect.js src/routes/machine-lend.ts tools/dev-seeds.ts tools/dev-seeds-testbox.ts test/typecheck.test.ts
 #2430: test/runner-agent.test.ts public/runner-agent.mjs
+#2453: src/routes/machines.ts tools/lend/lend.ps1 tools/lend/lend-admin.ps1 public/machine-testbox-agent.mjs src/test-box.ts src/routes/test-box.ts src/machine-notices.ts public/machine-boot-task.mjs test/test-box.test.ts test/machine-notices.test.ts test/machine-lend.test.ts test/machine-boot-task.test.ts

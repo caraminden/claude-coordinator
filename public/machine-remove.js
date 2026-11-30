@@ -9,14 +9,18 @@ import { optimistic } from './ui/optimistic.js';
 /** @typedef {{ name: string, command: { tag: 'powershell' | 'bash', command: string } | null, testbox?: string | null }} Removal */
 /** The removals this app has started, until Done: kept over redraws and page switches. @type {Map<string, Removal>} */
 const removals = new Map();
-// A test box's leftovers command is kept in this browser until Done, so a reload brings it back (shortcut: this browser only, not another device; upgrade to a per-owner setting if that is asked for).
+// A test box's leftovers command is kept in this browser until Done, so a reload brings it back (shortcut: this browser only, not another device, and not told apart by who is signed in; upgrade to a per-owner setting if that is asked for).
 const KEPT = 'cc-machine-removals';
 try {
   for (const [id, r] of Object.entries(JSON.parse(localStorage.getItem(KEPT) || '{}'))) if (r?.testbox) removals.set(id, { name: r.name, command: null, testbox: r.testbox });
 } catch {}
-const keep = () => {
+/** Writes what this tab holds into what other tabs saved; `done` is an id just dismissed. @param {string} [done] */
+const keep = (done) => {
   try {
-    localStorage.setItem(KEPT, JSON.stringify(Object.fromEntries([...removals].filter(([, r]) => r.testbox).map(([id, r]) => [id, { name: r.name, testbox: r.testbox }]))));
+    const saved = JSON.parse(localStorage.getItem(KEPT) || '{}');
+    if (done) delete saved[done];
+    for (const [id, r] of removals) if (r.testbox) saved[id] = { name: r.name, testbox: r.testbox };
+    localStorage.setItem(KEPT, JSON.stringify(saved));
   } catch {}
 };
 /** @type {Set<string>} */
@@ -103,7 +107,7 @@ export function renderRemovals(el, redraw) {
       done.onclick = () => {
         removals.delete(id);
         seen.delete(id);
-        keep();
+        keep(id);
         redraw();
       };
       const box = h(

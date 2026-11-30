@@ -15,7 +15,7 @@ import { appFolder, slotsOf } from './app-services.ts';
 import { Containers, specHash, type CmdResult, type ContainerSpec, type Mount } from './containers.ts';
 import type { Credentials } from './credentials.ts';
 import type { Store } from './db.ts';
-import { accountReady, accountUsageKey, pickAccount, WARM_MS, type Meter, type Pick } from './account-pick.ts';
+import { accountReady, accountUsageKey, pickAccount, planSize, PLAN_SIZES, WARM_MS, type Meter, type Pick } from './account-pick.ts';
 import { claudeConfigDir, hostAccountDir, projectSlug, trustHostAccounts } from './sessions.ts';
 import { ensureGradleInit } from './build-cache.ts';
 import { thrown } from './thrown.ts';
@@ -124,7 +124,14 @@ export interface ClaudeAccount {
   expired?: number;
   /** It hit a usage limit that resets then; it isn't ready until that passes or a turn on it gets through. */
   limitedUntil?: number;
+  /** Its plan size in Pro units as Claude reports it (its .claude.json's rate-limit tier, #2486), once read. */
+  sizeReported?: number;
+  /** Its plan size as the person set it in Settings: wins over sizeReported. */
+  sizeSet?: number;
 }
+
+/** An account's plan size in Pro units: the person's pick, else what Claude reported, else unknown (#2486). */
+export const sizeOf = (a: { sizeSet?: number; sizeReported?: number }): number | null => a.sizeSet ?? a.sizeReported ?? null;
 
 /** A person's accounts in their order, where new work goes (src/account-pick.ts, #793) and the one they pinned. */
 export interface AccountSet {
@@ -160,7 +167,7 @@ export interface ClaudeStatus {
   plan?: string;
   error?: string;
   /** Their accounts, in order; the server login's account 1 is the host's own login. */
-  accounts: (ClaudeAccount & { ready: boolean })[];
+  accounts: (ClaudeAccount & { ready: boolean; size: number | null })[];
   /** The account a new or cold turn runs on now. */
   inUse: number | null;
   /** Why that one (src/account-pick.ts, PickWhy). */
@@ -332,7 +339,7 @@ export class ClaudeLink {
       ...(c?.meta.email ? { email: c.meta.email } : {}),
       ...(c?.meta.plan ? { plan: c.meta.plan } : {}),
       ...(login?.error ? { error: login.error } : {}),
-      accounts: (set?.accounts ?? []).map((a) => ({ ...a, ready: accountReady(a, now) })),
+      accounts: (set?.accounts ?? []).map((a) => ({ ...a, ready: accountReady(a, now), size: this.sizeNow(uid, a) })),
       inUse: pick?.n ?? null,
       ...(pick ? { why: pick.why } : {}),
       ...(set?.pinned ? { pinned: set.pinned } : {}),
@@ -350,8 +357,9 @@ export class ClaudeLink {
   private pick(uid: number, set: AccountSet, warm?: string, now = Date.now(), only?: number[]): Pick | null {
     const payer = this.serverLogin(uid) ? null : uid;
     const at = warm ? this.store.getSetting<WarmRecord>(warmKey(uid))?.[warm] : undefined;
+    const sized = set.accounts.map((a) => ({ ...a, size: this.sizeNow(uid, a) }));
     return pickAccount({
-      accounts: only ? set.accounts.filter((a) => only.includes(a.n)) : set.accounts,
+      accounts: only ? sized.filter((a) => only.includes(a.n)) : sized,
       meter: (n) => this.store.getSetting<Meter>(accountUsageKey(payer, n)) ?? null,
       nextUp: set.inUse,
       pinned: set.pinned,
@@ -422,7 +430,7 @@ export class ClaudeLink {
   }
 
   /** A person's accounts in order with the one a new or cold turn runs on now, and why (Runner.claudeAccounts); null with none. */
-  accountList(uid: number): { inUse: number | null; why?: Pick['why']; pinned?: number; accounts: { n: number; label: string; same?: string }[] } | null {
+  accountList(uid: number): { inUse: number | null; why?: Pick['why']; pinned?: number; accounts: { n: number; label: string; same?: string; size: number | null }[] } | null {
     const set = this.accounts(uid);
     if (!set) return null;
     const p = this.pick(uid, set);
@@ -434,32 +442,67 @@ export class ClaudeLink {
       ...(set.pinned ? { pinned: set.pinned } : {}),
       accounts: set.accounts.map((a, i) => {
         const twin = orgs[i] ? set.accounts[orgs.indexOf(orgs[i])] : undefined;
-        return { n: a.n, label: this.label(uid, a), ...(twin && twin.n !== a.n ? { same: this.label(uid, twin) } : {}) };
+        return { n: a.n, label: this.label(uid, a), ...(twin && twin.n !== a.n ? { same: this.label(uid, twin) } : {}), size: sizeOf(a) }; // orgOf above read its .claude.json
       }),
     };
   }
 
-  /** Each folder's Claude organization as last read, by its .claude.json path (orgOf). */
-  private orgs = new Map<string, string | null>();
+  /** Each folder's Claude organization and plan size as last read, by its .claude.json path (orgOf). */
+  private orgs = new Map<string, { org: string | null; size: number | null }>();
 
   /**
-   * The Claude organization account `n`'s folder is signed in to, from its .claude.json (never the credentials). The
-   * organization, not the email: one email can sign in to two organizations, each with its own allowance.
-   * The server has one thread (#1463), so it answers from the last read and rereads behind: the note shows a call late.
+   * What account `n`'s folder's .claude.json says (never the credentials): the Claude organization it is signed in to, and its
+   * plan size from the rate-limit tier (#2486). The organization, not the email: one email can sign in to two organizations,
+   * each with its own allowance. The server has one thread (#1463), so it answers from the last read and rereads behind: the
+   * note shows a call late. A newly read size is kept on the account (sizeReported), so it holds across a restart.
    */
-  private orgOf(uid: number, n: number): string | null {
+  private readAccount(uid: number, n: number): { org: string | null; size: number | null } {
     // The server login's own account keeps .claude.json beside its folder, unless CLAUDE_CONFIG_DIR moved it in.
     const file = this.serverLogin(uid) && n === 1 && !process.env.CLAUDE_CONFIG_DIR ? join(this.home, '.claude.json') : join(this.configDir(uid, n) ?? '', '.claude.json');
+    const last = this.orgs.get(file) ?? { org: null, size: null };
     readFile(file, 'utf8')
       .then(
-        (text) => JSON.parse(text).oauthAccount?.organizationUuid ?? null,
-        () => null,
+        (text) => {
+          const o = JSON.parse(text).oauthAccount;
+          return { org: o?.organizationUuid ?? null, size: planSize(o?.userRateLimitTier) ?? planSize(o?.organizationRateLimitTier) };
+        },
+        () => ({ org: null, size: null }),
       )
       .then(
-        (org) => this.orgs.set(file, org),
-        () => this.orgs.set(file, null),
+        (read) => {
+          this.orgs.set(file, read);
+          if (read.size !== null && this.accounts(uid)?.accounts.find((a) => a.n === n)?.sizeReported !== read.size)
+            this.withAccounts(uid, (set) => {
+              const a = set.accounts.find((x) => x.n === n);
+              if (a) a.sizeReported = read.size!;
+            });
+        },
+        () => this.orgs.set(file, { org: null, size: null }),
       );
-    return this.orgs.get(file) ?? null;
+    return last;
+  }
+
+  private orgOf(uid: number, n: number): string | null {
+    return this.readAccount(uid, n).org;
+  }
+
+  /** Account `a`'s plan size now (sizeOf), and a reread of what Claude reports behind, for next time. */
+  private sizeNow(uid: number, a: ClaudeAccount): number | null {
+    this.readAccount(uid, a.n);
+    return sizeOf(a);
+  }
+
+  /** Set account `n`'s plan size (Pro units, PLAN_SIZES) as the person picked it, or null to go by what Claude reports. */
+  setSize(uid: number, n: number, size: number | null) {
+    if (size !== null && !PLAN_SIZES[size]) throw new Error(`Pick a plan size: ${Object.values(PLAN_SIZES).join(', ')}.`);
+    const ok = this.withAccounts(uid, (set) => {
+      const a = set.accounts.find((x) => x.n === n);
+      if (!a) return false;
+      if (size === null) delete a.sizeSet;
+      else a.sizeSet = size;
+      return true;
+    });
+    if (!ok) throw new Error(`Account ${n} isn't linked.`);
   }
 
   /** limited() for the runner (Runner.onLimit): the account turns move on to, and the first of the accounts to reset. */

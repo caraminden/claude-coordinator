@@ -8,9 +8,24 @@ const live = (w, now) => w && (!w.resetsAt || w.resetsAt > now);
 /** @param {MeterWindow | null | undefined} w @param {number} now */
 const util = (w, now) => (live(w, now) ? Math.min(1, Math.max(0, /** @type {MeterWindow} */ (w).utilization)) : 0);
 
+/** What a plan size is called (src/account-pick.ts PLAN_SIZES). @type {Record<number, string>} */
+export const PLAN_NAMES = { 1: 'Pro', 5: 'Max 5x', 20: 'Max 20x' };
+
+/**
+ * Each account's weight (#2486): its plan size, or while unknown the average of the known ones; all unknown, 1 each.
+ * Twin of weights() in src/account-pick.ts, which the picker counts room with.
+ * @param {(number | null | undefined)[]} sizes
+ */
+export function weights(sizes) {
+  const known = sizes.filter((s) => typeof s === 'number' && s > 0);
+  const avg = known.length ? /** @type {number[]} */ (known).reduce((x, y) => x + y, 0) / known.length : 1;
+  return sizes.map((s) => (typeof s === 'number' && s > 0 ? s : avg));
+}
+
 /**
  * One window combined across a person's accounts (Cara, 2026-11-16: "just combine all accounts into a single bar"):
- * the average utilization, equal weight. An account with no report, or whose window already reset, counts as 0%.
+ * the average utilization weighted by plan size (Cara, 2026-11-29, "Weight by plan size": a Max 5x account fills about four
+ * times as fast as a Max 20x one, so its 0% is a fifth of the room, not a third). An account with no report, or whose window already reset, counts as 0%.
  * resetsAt is the soonest still-ahead reset. Null when no account has reported that window at all.
  */
 /** @param {UsageAccount[]} accounts @param {'weekly' | 'session'} key @param {number} [now] */
@@ -18,7 +33,9 @@ export function combineWindows(accounts, key, now = Date.now()) {
   const ws = accounts.map((a) => a.usage?.[key]);
   if (!ws.some(Boolean)) return null;
   const resets = ws.filter((w) => /** @type {number} */ (w?.resetsAt) > now).map((w) => /** @type {number} */ (w?.resetsAt));
-  return { utilization: ws.map((w) => util(w, now)).reduce((x, y) => x + y, 0) / accounts.length, resetsAt: resets.length ? Math.min(...resets) : null };
+  const wt = weights(accounts.map((a) => a.size));
+  const total = wt.reduce((x, y) => x + y, 0);
+  return { utilization: ws.map((w, i) => util(w, now) * wt[i]).reduce((x, y) => x + y, 0) / total, resetsAt: resets.length ? Math.min(...resets) : null };
 }
 
 /** One account's tooltip line, on the same rule as the bar; ▸ marks where new minions start. */
@@ -30,5 +47,6 @@ export function accountLine(a, current, now = Date.now()) {
   const week = wk ? `week ${pct(wk)}%${live(wk, now) ? '' : ' (week reset, no turns since)'}` : 'no turns yet';
   const sess = a.usage?.session ? `, 5 hours ${pct(a.usage.session)}%` : '';
   // Two links to one Claude organization share one allowance (#1461), whatever their last readings say.
-  return `${current ? '▸ ' : ''}${a.label}: ${week}${sess}${a.same ? ` (the same Claude account as ${a.same})` : ''}`;
+  const plan = a.size && PLAN_NAMES[a.size] ? ` (${PLAN_NAMES[a.size]})` : a.size ? ` (${a.size}× Pro)` : '';
+  return `${current ? '▸ ' : ''}${a.label}${plan}: ${week}${sess}${a.same ? ` (the same Claude account as ${a.same})` : ''}`;
 }

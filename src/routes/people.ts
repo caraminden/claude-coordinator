@@ -346,6 +346,25 @@ export const peopleRoutes: Route[] = [
   },
   {
     method: 'POST',
+    path: '/api/me/claude/size',
+    who: ['person'],
+    async handler({ req, res, app, session }) {
+      const uid = uidOf(session);
+      // Sets account n's plan size in Pro units (#2486): { account: n, size: 1 | 5 | 20 }; size null goes back to what Claude reports.
+      const body = await readJson(req);
+      if (!isInt(body.account)) throw new HttpError(400, 'Which account? Send { account: n, size }.');
+      if (body.size !== null && !isInt(body.size)) throw new HttpError(400, 'Send size as 1 (Pro), 5 (Max 5x), 20 (Max 20x) or null.');
+      try {
+        app.claude.setSize(uid, body.account, body.size);
+      } catch (err) {
+        throw new HttpError(400, thrown(err).message ?? String(err));
+      }
+      await ownWrites(); // the reply reads the credential back (#1244)
+      return json(res, 200, { ...app.claude.status(uid), usage: app.runner.usageOf(uid) });
+    },
+  },
+  {
+    method: 'POST',
     path: '/api/me/claude/code',
     who: ['person'],
     async handler({ req, res, app, session }) {

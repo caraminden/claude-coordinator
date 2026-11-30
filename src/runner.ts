@@ -550,7 +550,7 @@ export class Runner {
    * A person's Claude accounts (#779), in order, with the one turns run on now; null when they have none.
    * The ClaudeLink's, set by the server.
    */
-  claudeAccounts?: (person: number) => { inUse: number | null; why?: string; pinned?: number; accounts: { n: number; label: string; same?: string }[] } | null;
+  claudeAccounts?: (person: number) => { inUse: number | null; why?: string; pinned?: number; accounts: { n: number; label: string; same?: string; size?: number | null }[] } | null;
   /**
    * A turn on `account` hit its limit, which resets at `until` (src/claude-link.ts, limited): the account turns
    * move on to, or null when none is ready, with the earliest reset of the person's accounts.

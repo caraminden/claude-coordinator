@@ -3,6 +3,7 @@ import { account, ago, api, h, noAutofill, icon, view } from './base.js';
 import { gloss } from './help-words.js';
 import { avatarsCard } from './avatar-card.js';
 import { codexToggle, codexWindowsBlock, renderUsage, setCodex } from './core.js';
+import { PLAN_NAMES } from './claudeusage.js';
 import { settingsHelp, settingsRow, settingsTabs, settingsTitle } from './settings.js';
 import { hideButton } from './hidden.js';
 import { copyText } from './ui/markdown.js';
@@ -439,7 +440,7 @@ function replayCard() {
   );
 }
 
-/** @typedef {{ n: number, email?: string, expired?: boolean, ready?: boolean, limitedUntil: number, plan?: string }} ClaudeAccount */
+/** @typedef {{ n: number, email?: string, expired?: boolean, ready?: boolean, limitedUntil: number, plan?: string, size?: number | null, sizeSet?: number, sizeReported?: number }} ClaudeAccount */
 /** @typedef {{ error?: string, accounts?: ClaudeAccount[], host?: boolean, state?: string, linking: number, url?: string, pinned?: number, inUse?: number, usage?: ClaudeUsage }} ClaudeState */
 
 /** A plan's week as of its last turn: "41%, resets Mon 9:00 AM", or null before its first turn. */
@@ -565,6 +566,43 @@ function claudeCard() {
         },
         on ? 'Pin' : 'Unpin',
       );
+    // Plan size (#2486): the bar and the picker weigh each account by it. A pick shows at once, the bar too, and sends behind;
+    // a refusal puts both back. The first choice goes by what Claude reports (or nothing, for an account saved before sizes).
+    const sizePick = (/** @type {ClaudeAccount} */ a) => {
+      const sel = /** @type {HTMLSelectElement} */ (
+        h(
+          'select',
+          { class: 'acct-size', 'aria-label': `Plan size of ${a.email ?? `account ${a.n}`}`, title: 'The usage bar and the account picker count each account by its plan size' },
+          h('option', { value: '' }, a.sizeReported ? `${PLAN_NAMES[a.sizeReported] ?? `${a.sizeReported}× Pro`} (from Claude)` : 'Size unknown'),
+          ...Object.entries(PLAN_NAMES).map(([v, name]) => h('option', { value: v }, name)),
+        )
+      );
+      sel.value = a.sizeSet ? String(a.sizeSet) : '';
+      sel.onchange = () => {
+        const set = sel.value ? Number(sel.value) : null;
+        const size = set ?? a.sizeReported ?? null;
+        const was = st.usage;
+        const usage = was?.accounts ? { ...was, accounts: was.accounts.map((x) => (x.n === a.n ? { ...x, size } : x)) } : was;
+        optimistic({
+          sets: `claude-size:${account?.id}:${a.n}`,
+          apply: () => {
+            render({ ...st, accounts: accounts.map((x) => (x.n === a.n ? { ...x, size, sizeSet: set ?? undefined } : x)), usage });
+            if (usage) renderUsage(usage);
+          },
+          send: () =>
+            api('api/me/claude/size', { method: 'POST', body: { account: a.n, size: set } }).then((next) => {
+              render(next);
+              renderUsage(next.usage);
+            }),
+          undo: () => {
+            render(st);
+            if (was) renderUsage(was);
+          },
+          label: `set the plan size of ${a.email ?? `account ${a.n}`}`,
+        });
+      };
+      return sel;
+    };
     const now = Date.now();
     const rows = accounts.map((a) => {
       const own = st.host && a.n === 1;
@@ -574,7 +612,7 @@ function claudeCard() {
         'li',
         { class: `acct${a.n === st.inUse ? ' in-use' : ''}` },
         h('span', { class: 'n' }, String(a.n)),
-        h('span', { class: 'who' }, h('strong', {}, own ? 'Server login' : a.email || `Account ${a.n}`), h('span', { class: `link-chip ${cls}` }, chip), same ? h('span', { class: 'link-chip warn' }, `Same Claude account as ${same}`) : '', a.plan ? h('span', { class: 'muted small' }, a.plan) : ''),
+        h('span', { class: 'who' }, h('strong', {}, own ? 'Server login' : a.email || `Account ${a.n}`), h('span', { class: `link-chip ${cls}` }, chip), same ? h('span', { class: 'link-chip warn' }, `Same Claude account as ${same}`) : '', sizePick(a)),
         h('span', { class: 'acts' }, a.expired && !own ? link('Link again', a.n) : '', accounts.length < 2 ? '' : a.n === st.pinned ? pin(a, false) : a.expired ? '' : pin(a, true), own ? '' : unlink(a)),
         h('span', { class: 'meters' }, meterText(usageFor(a.n)) || 'No turns on it yet'),
       );
@@ -592,7 +630,7 @@ function claudeCard() {
             'p',
             { class: 'small' },
             st.pinned ? `Pinned to account ${st.pinned}: new minions and cold wakes run on it while it's ready. If it hits a limit they carry on with another, and come back once it resets. ` : "New minions and cold wakes go to the account whose week resets soonest, so its allowance isn't lost at the reset. ",
-            'A minion that ran in the last hour stays on its account while it has room, since moving it rereads its whole conversation; once that account is nearly out for the week, it moves at its next turn. A usage limit moves turns at once, mid-turn included.',
+            "A minion that ran in the last hour stays on its account while it has room, since moving it rereads its whole conversation; once that account is nearly out for the week, it moves at its next turn. A usage limit moves turns at once, mid-turn included. The usage bar counts each account by its plan size, so a Max 5x is a quarter of a Max 20x; set it beside an account if Claude doesn't report it.",
           )
         : '',
       h('ol', { class: 'acct-list' }, rows),

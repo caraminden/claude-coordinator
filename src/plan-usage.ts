@@ -22,7 +22,7 @@ export interface PlanUsageDeps {
   codexWhy: (person: number | null) => string | null;
   turnPerson: (ticket: TicketFields, project: Project, waiting: QueuedMessage[], resuming?: boolean) => number | null;
   limitCleared: (payer: number | null) => void;
-  claudeAccounts: (person: number) => { inUse: number | null; why?: string; pinned?: number; accounts: { n: number; label: string; same?: string }[] } | null | undefined;
+  claudeAccounts: (person: number) => { inUse: number | null; why?: string; pinned?: number; accounts: { n: number; label: string; same?: string; size?: number | null }[] } | null | undefined;
   onCleared: (person: number, account: number) => void;
 }
 
@@ -58,7 +58,7 @@ export class PlanUsage {
    * A person's own plan usage, for their top-bar meter: the server login's, or their container turns', of the
    * account in use. With several accounts (#779) it says which, and carries each account's.
    */
-  usageOf(uid: number | null | undefined): (Usage & { account?: number; why?: string; pinned?: number; accounts?: { n: number; label: string; same?: string; usage: Usage | null }[] }) | null {
+  usageOf(uid: number | null | undefined): (Usage & { account?: number; why?: string; pinned?: number; accounts?: { n: number; label: string; same?: string; size?: number | null; usage: Usage | null }[] }) | null {
     const payer = this.payerOf(uid);
     const acc = uid ? this.d.claudeAccounts(uid) : null;
     const usage = this.d.store.getSetting<Usage>(accountUsageKey(payer, acc?.inUse ?? 1));

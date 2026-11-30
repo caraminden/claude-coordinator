@@ -4,6 +4,8 @@ import { avatarsView } from '../avatar.ts';
 import { WARMER_SETTING } from '../db-warmer.ts';
 import { hashPassword, looksLikeUrl, NOT_PEOPLE, type Session } from '../auth.ts';
 import { costDays, FABLE_CAP_KEY, fableMeter, hostWeek, spendSplit, weekLimit, whereItWent } from '../costs.ts';
+import { scaleToAll } from '../account-pick.ts';
+import { sizeOf } from '../claude-link.ts';
 import { fallbacks } from '../fallbacks.ts';
 import { prOwners } from '../prlinks.ts';
 import { ServiceError } from '../app-services.ts';
@@ -289,10 +291,28 @@ export const appRoutes: Route[] = [
       const uid = session.uid ?? (caller ? store.turnAsker(caller.id) : null);
       if (!uid) throw new HttpError(409, 'No person asked for this turn, so there is no one whose spend to show');
       const payer = runner.payerOf(uid);
-      // 100% is all the person's accounts together (Cara, 2026-11-17: "All accounts combined"), each priced like the one in use.
-      const accounts = Math.max(1, claude.accounts(uid)?.accounts.filter((a) => !a.expired).length ?? 1);
-      const week = weekLimit(store, payer, runner.usageOf(uid));
-      return json(res, 200, { ...whereItWent(store, payer, week && week * accounts, Date.now(), url.searchParams.get('range') === 'all' ? 'all' : 'week'), accounts, fable: fableMeter(store) });
+      // 100% is all the person's accounts together (Cara, 2026-11-17: "All accounts combined"), each priced like the one in use
+      // per plan unit, so a Max 5x adds a quarter of what a 20x does (#2486).
+      const usage = runner.usageOf(uid);
+      const list = claude.accounts(uid)?.accounts.filter((a) => !a.expired) ?? [];
+      const accounts = Math.max(1, list.length);
+      const week = weekLimit(store, payer, usage);
+      return json(res, 200, {
+        ...whereItWent(
+          store,
+          payer,
+          week &&
+            week *
+              scaleToAll(
+                list.map(sizeOf),
+                list.findIndex((a) => a.n === (usage?.account ?? 1)),
+              ),
+          Date.now(),
+          url.searchParams.get('range') === 'all' ? 'all' : 'week',
+        ),
+        accounts,
+        fable: fableMeter(store),
+      });
     },
   },
   // Which minion owns each PR, so the front end can open it instead of GitHub (src/prlinks.ts).

@@ -37,7 +37,7 @@ const STUB = `<script>
     const method = opts.method ?? 'GET';
     const held = (list) => new Promise((done) => list.push({ path, method, body: JSON.parse(opts.body ?? 'null'), done }));
     if (/instructions\\/overlaps$/.test(path)) return window.holdChecks ? held(checks) : reply({ found: [] });
-    if (['PATCH', 'PUT'].includes(method) || path === 'api/me/claude/use') return held(writes);
+    if (['PATCH', 'PUT'].includes(method) || path === 'api/me/claude/use' || path === 'api/me/claude/size') return held(writes);
     if (path === 'api/me') return reply({ id: 1, name: 'Cara', login: 'cara', admin: true, uid: 1 });
     if (path === 'api/projects') return reply([1, 2].map((id) => ({ id, name: scheme(id).name, inbox: 0, icon: null })));
     const one = /^api\\/projects\\/([12])$/.exec(path);

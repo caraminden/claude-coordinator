@@ -158,6 +158,23 @@ test('an unpriced account counts like the priced one beside it, marked assumed',
   );
 });
 
+// #2486: a Max 5x account is a quarter of a Max 20x one, so an unpriced 5x beside a priced 20x adds a quarter of its price.
+test('an unpriced account counts at the priced ones price per plan unit, times its own plan size', () => {
+  const { store, t } = setup('assume-sized');
+  const now = Date.now();
+  store.recordTurn(t.id, { session_id: 'a2', ended_at: now - 3600_000, session_cost_usd: 100, account: 2 });
+  const usage = {
+    ...win(0.5, now + 86400_000),
+    accounts: [
+      { n: 1, label: 'a', size: 5, usage: null },
+      { n: 2, label: 'b', size: 20, usage: win(0.5, now + 6 * 86400_000) },
+    ],
+  };
+  const w = hostWeek(store, usage, now);
+  close(w.parts[0].limit!, 50);
+  close(w.limit!, 250);
+});
+
 test("the day totals and a minion's share of the week count only the server login's turns, as its meter does (#468 S05-3)", () => {
   const { store, p, t } = setup('shown');
   const now = new Date(2026, 9, 28, 15, 0).getTime();

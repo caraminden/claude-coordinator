@@ -15,6 +15,8 @@ export interface UsageAccount {
   n?: number;
   label: string;
   same?: string | null;
+  /** Plan size in Pro units (Max 5x: 5), null while unknown (#2486). */
+  size?: number | null;
   usage?: { weekly?: MeterWindow | null; session?: MeterWindow | null } | null;
 }
 /** A Claude account's plan usage as a turn last reported it (src/turn-messages.ts Usage). */
@@ -29,7 +31,7 @@ export interface ClaudeUsage extends PlanUsage {
   account?: number;
   why?: string;
   pinned?: number;
-  accounts?: { n: number; label: string; same?: string; usage: PlanUsage | null }[];
+  accounts?: { n: number; label: string; same?: string; size?: number | null; usage: PlanUsage | null }[];
 }
 
 /** One window of a person's Codex usage (src/codex.ts CodexUsage): resetsAt in seconds. */

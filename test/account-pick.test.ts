@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { pickAccount, windowNow, type Meter, type PickAccount, type PickInput } from '../src/account-pick.ts';
+import { pickAccount, planSize, scaleToAll, weights, windowNow, type Meter, type PickAccount, type PickInput } from '../src/account-pick.ts';
 
 const H = 3600_000;
 const NOW = 1_800_000_000_000;
@@ -100,4 +100,34 @@ test('with no room anywhere, it keeps next-up while ready, else the next ready o
     }),
     null,
   );
+});
+
+// #2486: room counts in plan units (what's left × plan size), so a Max 20x account has four times a Max 5x one's at the same %.
+test('between accounts that tie on their reset, the one with more room in plan units takes new work', () => {
+  const tie = { 1: week(0.5, 24 * H), 2: week(0.5, 24 * H) };
+  const sized = (a: number, b: number): PickAccount[] => [
+    { n: 1, size: a },
+    { n: 2, size: b },
+  ];
+  assert.equal(pick({ accounts: sized(5, 20), meters: tie, nextUp: 3 })?.n, 2, 'the bigger one, though it comes second');
+  assert.equal(pick({ accounts: sized(5, 20), meters: { 1: null, 2: null }, nextUp: 3 })?.n, 2, 'neither metered yet');
+  assert.equal(pick({ accounts: sized(20, 5), meters: { 1: week(0.9, 24 * H), 2: week(0.1, 24 * H) }, nextUp: 3 })?.n, 2, '20 × 0.1 left < 5 × 0.9 left');
+  assert.equal(pick({ accounts: sized(5, 20), meters: { 1: week(0.5, 24 * H), 2: week(0.5, 48 * H) }, nextUp: 3 })?.n, 1, 'the soonest reset still wins first');
+  assert.equal(pick({ accounts: [{ n: 1 }, { n: 2 }], meters: tie, nextUp: 3 })?.n, 1, 'sizes unknown: list order, as before');
+});
+
+test("a plan's size comes from Claude's rate-limit tier; a tier it doesn't know is unknown, never a guess", () => {
+  assert.equal(planSize('default_claude_max_20x'), 20);
+  assert.equal(planSize('default_claude_max_5x'), 5);
+  assert.equal(planSize('default_claude_pro'), 1);
+  assert.equal(planSize('default_claude_team'), null);
+  assert.equal(planSize(null), null);
+});
+
+test('the week of all accounts together is the in-use one times their weights over its own; unknown sizes count as accounts', () => {
+  assert.deepEqual(weights([20, null, 5]), [20, 12.5, 5]);
+  assert.equal(scaleToAll([20, 20, 5], 2), 9, 'priced on the 5x: 45 / 5');
+  assert.equal(scaleToAll([20, 20, 5], 0), 2.25, 'priced on a 20x: 45 / 20');
+  assert.equal(scaleToAll([null, null], 0), 2, 'as before sizes');
+  assert.equal(scaleToAll([20], -1), 1);
 });

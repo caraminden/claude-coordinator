@@ -17,6 +17,8 @@ export interface Meter {
 
 export interface PickAccount {
   n: number;
+  /** Its plan size in Pro units (Pro 1, Max 5x 5, Max 20x 20), null or absent while unknown (#2486). */
+  size?: number | null;
   expired?: number;
   limitedUntil?: number;
 }
@@ -61,6 +63,41 @@ export const usageKey = (person: number) => `usage:user:${person}`;
 /** Where one Claude account's usage is kept (#779): account 1 keeps the key it had before there were several. */
 export const accountUsageKey = (payer: number | null, account = 1) => `${payer === null ? 'usage' : usageKey(payer)}${account > 1 ? `:account:${account}` : ''}`;
 
+/**
+ * A plan's size in Pro units from Claude's rate-limit tier (the account's .claude.json, `default_claude_max_20x`): Max Nx is N,
+ * Pro is 1. Anything else is unknown (null), never a guess.
+ */
+export function planSize(tier: unknown): number | null {
+  if (typeof tier !== 'string') return null;
+  const max = /max_(\d+)x/.exec(tier);
+  if (max) return Number(max[1]) || null;
+  return /(^|_)pro($|_)/.test(tier) ? 1 : null;
+}
+
+/** The plan sizes a person can pick in Settings, and what they're called. */
+export const PLAN_SIZES: Record<number, string> = { 1: 'Pro', 5: 'Max 5x', 20: 'Max 20x' };
+
+/**
+ * Each account's weight when its room is counted (#2486): its plan size, or while that is unknown the average of the
+ * known ones, so accounts saved before sizes weigh the same as each other, as they did. All unknown: 1 each.
+ * Twin: weights() in public/claudeusage.js, for the bar.
+ */
+export function weights(sizes: (number | null | undefined)[]): number[] {
+  const known = sizes.filter((s): s is number => typeof s === 'number' && s > 0);
+  const avg = known.length ? known.reduce((x, y) => x + y, 0) / known.length : 1;
+  return sizes.map((s) => (typeof s === 'number' && s > 0 ? s : avg));
+}
+
+/**
+ * How many times account `i`'s weekly limit all of `sizes` hold together: their weights over its own (a count of accounts
+ * while sizes are unknown, as before #2486). With `i` not among them (-1), the count too, at least 1.
+ */
+export function scaleToAll(sizes: (number | null | undefined)[], i: number): number {
+  const w = weights(sizes);
+  if (i < 0) return Math.max(1, sizes.length);
+  return w.reduce((x, y) => x + y, 0) / w[i];
+}
+
 /** Linked, its sign-in good, and no limit still running. */
 export const accountReady = (a: PickAccount, now = Date.now()) => !a.expired && !(a.limitedUntil && a.limitedUntil > now);
 
@@ -99,7 +136,11 @@ function nextUp(input: PickInput): { n: number; full: boolean } | null {
   const strict = list.filter((a) => hasRoom(a, input));
   const roomy = strict.length ? strict : list.filter((a) => hasRoom(a, input, false));
   const cur = roomy.find((a) => a.n === input.nextUp);
-  const best = roomy.reduce<PickAccount | null>((b, a) => (!b || resetOf(a.n, input) < resetOf(b.n, input) ? a : b), null);
+  // Soonest reset first; on a tie, more room in plan units (what's left of the week × plan size, #2486), then list order.
+  const w = weights(list.map((a) => a.size));
+  const room = (a: PickAccount) => (1 - (windowNow(input.meter(a.n)?.weekly, input.now, WEEK_MS)?.utilization ?? 0)) * w[list.indexOf(a)];
+  const before = (a: PickAccount, b: PickAccount) => resetOf(a.n, input) < resetOf(b.n, input) || (resetOf(a.n, input) === resetOf(b.n, input) && room(a) > room(b));
+  const best = roomy.reduce<PickAccount | null>((b, a) => (!b || before(a, b) ? a : b), null);
   if (best) return { n: cur && !(resetOf(best.n, input) < resetOf(cur.n, input) - RESET_MARGIN_MS) ? cur.n : best.n, full: false };
   const at = Math.max(
     0,

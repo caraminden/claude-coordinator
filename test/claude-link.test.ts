@@ -322,19 +322,43 @@ test('two account folders signed in to one Claude organization say so; one email
     const accounts = () => link.accountList(user.id)?.accounts;
     await until('the same organization is noted', () => accounts()?.[1]?.same);
     assert.deepEqual(accounts(), [
-      { n: 1, label: "the server's own login" },
-      { n: 2, label: 'cara@x', same: "the server's own login" },
+      { n: 1, label: "the server's own login", size: null },
+      { n: 2, label: 'cara@x', same: "the server's own login", size: null },
     ]);
     signIn(two, 'org-b');
     await until('a re-login is read again', () => accounts()?.[1] && !accounts()![1].same);
     assert.deepEqual(accounts(), [
-      { n: 1, label: "the server's own login" },
-      { n: 2, label: 'cara@x' },
+      { n: 1, label: "the server's own login", size: null },
+      { n: 2, label: 'cara@x', size: null },
     ]);
   } finally {
     if (was === undefined) delete process.env.CLAUDE_CONFIG_DIR;
     else process.env.CLAUDE_CONFIG_DIR = was;
   }
+});
+
+test("an account's plan size comes from its .claude.json's rate-limit tier, kept across a restart; a person's pick wins (#2486)", async () => {
+  const { link, uid } = linkedPerson([acct(1), acct(2)]);
+  mkdirSync(join(root, `home-${uid}`, '.claude-2'), { recursive: true });
+  writeFileSync(join(root, `home-${uid}`, '.claude-2', '.claude.json'), JSON.stringify({ oauthAccount: { organizationUuid: 'o', organizationRateLimitTier: 'default_claude_max_5x', userRateLimitTier: null } }));
+  const sizes = () => link.accountList(uid)?.accounts.map((a) => a.size);
+  await until('the tier to be read', () => sizes()?.[1] === 5);
+  assert.deepEqual(sizes(), [null, 5], 'account 1 has no .claude.json yet: size unknown');
+  assert.equal(link.accounts(uid)?.accounts[1].sizeReported, 5, 'kept on the account, so a restart has it before the next read');
+  link.setSize(uid, 2, 20);
+  link.setSize(uid, 1, 20);
+  assert.deepEqual(sizes(), [20, 20]);
+  assert.deepEqual(
+    link.status(uid).accounts.map((a) => [a.size, a.sizeSet, a.sizeReported]),
+    [
+      [20, 20, undefined],
+      [20, 20, 5],
+    ],
+  );
+  link.setSize(uid, 2, null);
+  assert.deepEqual(sizes(), [20, 5], 'cleared: back to what Claude reports');
+  assert.throws(() => link.setSize(uid, 2, 7), /plan size/);
+  assert.throws(() => link.setSize(uid, 3, 5), /isn't linked/);
 });
 
 // Cancel never removes a linked account (#1856). The tests go through the route, as the page does: a DELETE is Cancel's

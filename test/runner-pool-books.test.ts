@@ -613,3 +613,36 @@ test('a runner GitHub may hand a bigger waiting job of the same labels is starte
     [`Runner pool: ${name} (started for caraminden/peek-auras "bench", job 2, a ship) took "lane" (job 3) instead: GitHub hands a runner any waiting job its labels fit, so "bench" goes back in line`],
   );
 });
+
+test("a job waiting for a bigger same-label job's room is judged by its own size for the fallback: a machine that fits it is no reason to send it away (#2522)", () => {
+  const ranBuild = {
+    repo: 'caraminden/peek-auras',
+    job_id: 900,
+    run_id: 900,
+    project_id: PEEK,
+    name: 'build',
+    labels: '[]',
+    size: 4,
+    ship: 0,
+    first_seen: NOW - 7_200_000,
+    placed_machine: 1,
+    placed_at: NOW - 7_200_000,
+    runner: 'DESK-9',
+    ran_on: 1,
+    started_at: NOW - 7_200_000,
+    ended_at: NOW - 3_600_000,
+    cores: 12,
+    mem_gb: null,
+  };
+  const looked: { job: number; none: boolean }[] = [];
+  // The desk (16 threads) is paused; the laptop (8) is on: it can run the 4-thread bench, never the 12-thread build.
+  const laptop = deskPc({ id: 2, name: 'caras-laptop', hosts: ['LAP'], os: ['windows'], session: false, schemes: [PEEK], limit: 8 });
+  const w = poolWorld({ limit: 16, store: books([ranBuild]), more: [laptop], fallback: { look: (jobs) => looked.push(...jobs.map((f) => ({ job: f.job.id, none: f.none }))) } });
+  w.desk.off = 'is paused';
+  const toc = w.j(w.toc, 9, { status: 'in_progress', runner: 'LAP-1', labels: ['self-hosted', 'peek-auras-ci'] });
+  w.pool.pass(w.sight([toc, w.j(w.peek, 1, { run: 100, name: 'build' }), w.j(w.peek, 2, { run: 200, name: 'bench', ship: true })]));
+  assert.deepEqual(
+    looked.filter((l) => l.job === 2),
+    [{ job: 2, none: false }],
+  );
+});

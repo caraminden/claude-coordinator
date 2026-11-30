@@ -93,10 +93,12 @@ lowercase with dashes: Peek Auras → `peek-auras-ci`); GitHub's hosted runners 
 restarts a run no machine could take with the input `route=github` (a public repo's, or a private
 Windows one's under its minutes guard). So every job in a workflow you write, adapt or find in
 `.github/workflows/` gets this `runs-on`, with this scheme's label, its `workflow_dispatch` gets a
-`route` input (keep the name: the pool sends it), and it runs its steps in bash, which works on both:
+`route` input (keep the name: the pool sends it), and it runs its steps in bash, which works on both. Each job's `runs-on`
+also names a label of its own, `job-<run id>-<job id>` (`build` below; a matrix job adds `${{ strategy.job-index }}`): GitHub
+hands a runner any waiting job its labels cover, so without one the pool's runner for a ship can be handed another job (#2522):
 
 ```yaml
-    runs-on: ${{ inputs.route == 'github' && 'ubuntu-latest' || fromJSON('["self-hosted", "<scheme-slug>-ci"]') }}
+    runs-on: ${{ inputs.route == 'github' && 'ubuntu-latest' || fromJSON(format('["self-hosted", "<scheme-slug>-ci", "job-{0}-build"]', github.run_id)) }}
     defaults:
       run:
         shell: bash

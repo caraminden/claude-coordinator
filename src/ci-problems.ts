@@ -157,7 +157,7 @@ export function strandedProblems(p: { id: number; name: string }, jobs: { job: s
       key: `pool-stranded:${p.id}:${job}`,
       title: `CI: ${job} asks for ${asked}, which no runner serves`,
       why: `${p.name} is on the runner pool, which serves only \`${ci}\` and \`${ci}-linux\` (plus \`citadel-heavy-<kind>\` for a size); a job with any other label waits forever`,
-      fix: `change the workflow's runs-on for ${job} to ["self-hosted", "${ci}"] (add "citadel-heavy-<kind>" for a heavy job)`,
+      fix: `change the workflow's runs-on for ${job} to ["self-hosted", "${ci}", "job-\${{ github.run_id }}-<its job id>"] (add "citadel-heavy-<kind>" for a heavy job; the job- label binds the pool's runner to it, #2522)`,
       plain: { what: `${p.name}'s ${job} job is stuck: it asks for ${asked}, which no runner serves`, next: `Its workflow's runs-on needs the pool's label (${ci}); the job runs once it's changed` },
     });
   }

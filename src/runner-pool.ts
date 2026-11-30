@@ -1073,14 +1073,14 @@ export class RunnerPool {
     // Peek's ship's 4-thread bench runner was handed a 12-thread build). So a job's runner waits for room for the biggest
     // such job; a job whose labels include one of its own (the kit's per-job label) is bound, and counts as itself.
     const lower = new Map(waiting.map((j) => [j, labelsOf(j.repo, j.id).map((l) => l.toLowerCase())]));
-    const handed = new Map<PoolJob, { big: PoolJob; own: number }>();
+    const handed = new Map<PoolJob, { big: PoolJob; job: PoolJob }>();
     const sized = waiting.map((j) => {
       if (j.needs.only !== undefined) return j;
       const mine = new Set(lower.get(j));
       const big = waiting.filter((k) => k.repo === j.repo && k.needs.only === undefined && lower.get(k)!.every((l) => mine.has(l))).reduce((a, k) => (k.needs.size > a.needs.size ? k : a), j);
       if (big === j) return j;
       const s = { ...j, needs: { ...j.needs, size: big.needs.size } };
-      handed.set(s, { big, own: j.needs.size });
+      handed.set(s, { big, job: j });
       return s;
     });
     const placed = place({ jobs: sized.filter((j) => !covered.has(`${j.repo}#${j.id}`)), machines, now, lastStart: this.lastStart, warm: this.warm });
@@ -1181,15 +1181,18 @@ export class RunnerPool {
     // A job waiting FALLBACK.longWaitMs for a machine is told to its Taskmaster (#2484): from when GitHub queued it, or
     // from when its run stopped being pending (its workflow's own queueing is no wait for a machine).
     for (const k of this.pendingAt.keys()) if (!open.has(k)) this.pendingAt.delete(k);
-    this.d.fallback?.waits?.(placed.filter((p) => p.machine === null && p.why && !p.job.watched && !covered.has(`${p.job.repo}#${p.job.id}`)).map((p) => ({ job: p.job, since: Math.max(p.job.since, this.pendingAt.get(`${p.job.repo}#${p.job.id}`) ?? 0), why: p.why! })));
+    // The fallback judges each job by its own needs, not a bigger same-label job's room it waits for.
+    const ownJob = (j: PoolJob) => handed.get(j)?.job ?? j;
+    this.d.fallback?.waits?.(placed.filter((p) => p.machine === null && p.why && !p.job.watched && !covered.has(`${p.job.repo}#${p.job.id}`)).map((p) => ({ job: ownJob(p.job), since: Math.max(p.job.since, this.pendingAt.get(`${p.job.repo}#${p.job.id}`) ?? 0), why: p.why! })));
     // P5: a pool job no machine could take (not one waiting for room there) moves on after FALLBACK.afterMs. Citadel's own
     // ships keep their own fallback (tools/land/ci.sh). A heavy job waits for a machine, as it did for the label handout
     // (src/heavy-place.ts), never sent to GitHub's minutes or perigee.
     const fallen = placed.filter((p) => p.machine === null && !p.job.watched && p.job.needs.only === undefined && !(p.job.ship && p.job.first) && !heavyKind(labelsOf(p.job.repo, p.job.id).map((l) => l.toLowerCase())));
     this.d.fallback?.look(
       fallen.map((p) => {
-        const none = !covered.has(`${p.job.repo}#${p.job.id}`) && noMachine(p.job, machines);
-        return { job: p.job, labels: labelsOf(p.job.repo, p.job.id), none, reasons: none ? machineReasons(p.job, machines) : [] };
+        const job = ownJob(p.job);
+        const none = !covered.has(`${job.repo}#${job.id}`) && noMachine(job, machines);
+        return { job, labels: labelsOf(job.repo, job.id), none, reasons: none ? machineReasons(job, machines) : [] };
       }),
       sight.repos,
     );
@@ -1204,7 +1207,7 @@ export class RunnerPool {
       ship: j.ship,
       since: j.since,
       // Its own size: one waiting for a bigger same-label job's room says so in its why.
-      size: handed.get(j)?.own ?? j.needs.size,
+      size: (handed.get(j)?.job ?? j).needs.size,
       measured: this.measuredOf(j.repo, j.name),
       pool: !j.watched,
       ...o,

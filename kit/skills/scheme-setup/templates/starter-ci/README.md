@@ -53,6 +53,6 @@ squashed onto main, to `pre/<branch>` (and main as `pre-base/<branch>`), and tel
 a red wakes it (#2210, Citadel's `src/pre-ship.ts`). It does so only for a public repo whose scheme doesn't set GitHub's
 runners to never, and only once a workflow on main names `pre/**`. To take it, add `'pre/**'` to a workflow's
 `push: branches:` and give that push GitHub's own runners, which cost nothing on a public repo, so it never takes a
-lent PC from ships: `runs-on: ${{ startsWith(github.ref, 'refs/heads/pre/') && 'ubuntu-latest' || fromJSON('["self-hosted", "<scheme-slug>-ci-linux"]') }}`.
+lent PC from ships: `runs-on: ${{ startsWith(github.ref, 'refs/heads/pre/') && 'ubuntu-latest' || fromJSON(format('["self-hosted", "<scheme-slug>-ci-linux", "job-{0}-check"]', github.run_id)) }}`.
 A new commit pushes over the last, so put `cancel-in-progress: ${{ startsWith(github.ref, 'refs/heads/pre/') }}` in its
 `concurrency`. A private repo gets none: GitHub's runners spend Actions minutes there.

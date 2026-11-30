@@ -49,4 +49,10 @@ test('a PC says what CI and turns book there, and a waiting turn says why (#2491
   );
   assert.equal(lap?.booked, 7); // the released, unstarted turn adds nothing
   assert.equal(out.machines.length, 2);
+  // a scheme the viewer can't see gives away neither its minion nor its reason
+  const hid = bookedNow({ rows: [row(8, { project_id: 6, kind: 'turn', place: null, machine_id: null, started_at: null, booked_at: null, asker: '#9', wait_why: 'room on secret-pc' })], leased: new Set(), places: [], scheme: () => 'X', canSee: () => false });
+  assert.deepEqual(
+    hid.waiting.map((w) => [w.scheme, w.who, w.why.includes('secret')]),
+    [['', 'Another scheme', false]],
+  );
 });

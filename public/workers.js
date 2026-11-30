@@ -170,7 +170,7 @@ export function workersPanel(page) {
       'div',
       { class: 'st-booked', 'data-booked': String(b.id) },
       meter(b.threads ? Math.min(1, b.booked / b.threads) : 0, head),
-      h('div', { class: 'small muted' }, more ? `${more} ` : '', jobs.length ? toneChip('info', plural(jobs.length, 'CI job')) : toneChip('neutral', 'no CI booked')),
+      h('div', { class: 'small muted' }, more ? `${more} ` : '', jobs.length ? toneChip('info', plural(jobs.length, 'CI job')) : toneChip('neutral', 'CI holds none')),
       jobs.length
         ? h(
             'ul',
@@ -184,7 +184,7 @@ export function workersPanel(page) {
     );
   };
   /** The turns the scheduler holds back, with its own reason. */
-  const waitingLines = () => (w?.booked?.waiting.length ? h('ul', { class: 'st-heavy' }, ...w.booked.waiting.map((x) => h('li', { class: 'small muted', title: x.why }, h('span', { class: 'st-heavy-what' }, `${[x.scheme, x.who].filter(Boolean).join(' ')} waits: ${x.why}`)))) : '');
+  const waitingLines = () => (w?.booked?.waiting.length ? h('ul', { class: 'st-heavy' }, ...w.booked.waiting.map((x) => h('li', { class: 'small', title: x.why }, h('span', { class: 'st-heavy-what' }, `${[x.scheme, x.who].filter(Boolean).join(' ')}: ${x.why}`), toneChip('warn', 'waiting')))) : '');
   /** @param {number} id */
   const heavyOn = (id) => w?.heavy.machines.find((m) => m.id === id)?.jobs ?? [];
   /** @param {WorkerPlace} p @param {HTMLElement | string | null} chip @param {(string | [string, string] | false | null | 0)[][]} notes @param {(HTMLElement | string)[] | false | null} controls */

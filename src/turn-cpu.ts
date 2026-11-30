@@ -2,48 +2,18 @@
 // tree is sampled every few seconds, and the 90th percentile of its threads is kept on its row in the books, the way a
 // CI job's is (#2333). A turn is 3 threads by Plot 7's guess; this is what it really takes, so the scheduler can learn it.
 //
-// The tree's CPU so far is each live process's own time plus what its reaped children used (utime, stime, cutime and
-// cstime of /proc/<pid>/stat), so a tool call that ended between samples still counts in its parent. A turn on a
-// connected machine or in the cloud isn't sampled here: its row keeps no measure.
+// The tree's CPU so far is read by src/proc-ticks.mjs. A turn on a connected machine is sampled there by its own wrapper,
+// whose `cpu.json` (its tree's ticks and when) its machine's agent keeps in step here (Plot 13 S4; Cara, 2026-11-29, on
+// #2431's card): its 90th percentile goes on its row the same way. A turn in the cloud keeps no measure.
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Store } from './db.ts';
 import { percentile } from './stats.ts';
+import { EVERY_MS, HZ, MAX_PROCS, procTicks, treeTicks } from './proc-ticks.mjs';
 
-export const TURN_CPU = { everyMs: 10_000, pct: 0.9, maxProcs: 400 };
-/** Linux's USER_HZ: /proc's clock ticks a second. */
-const HZ = 100;
+export { procTicks, treeTicks };
 
-/** A process's CPU in clock ticks (its own and its reaped children's) and its main thread's children; null: gone. */
-export async function procTicks(pid: number, root = '/proc'): Promise<{ ticks: number; kids: number[] } | null> {
-  try {
-    const stat = await readFile(join(root, String(pid), 'stat'), 'utf8');
-    // Fields after the command's closing parenthesis start at the state (field 3): utime is field 14.
-    const f = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
-    const ticks = [11, 12, 13, 14].reduce((n, i) => n + (Number(f[i]) || 0), 0);
-    const kids = await readFile(join(root, String(pid), 'task', String(pid), 'children'), 'utf8').then(
-      (t) => t.split(' ').filter(Boolean).map(Number),
-      () => [] as number[],
-    );
-    return { ticks, kids };
-  } catch {
-    return null;
-  }
-}
-
-/** The whole tree under `pid`, in clock ticks; null when `pid` itself is gone. */
-export async function treeTicks(pid: number, root = '/proc'): Promise<number | null> {
-  const top = await procTicks(pid, root);
-  if (!top) return null;
-  let total = top.ticks;
-  let next = top.kids;
-  for (let seen = 1; next.length && seen < TURN_CPU.maxProcs; seen += next.length) {
-    const got = await Promise.all(next.map((k) => procTicks(k, root)));
-    next = [];
-    for (const g of got) if (g) (total += g.ticks), next.push(...g.kids);
-  }
-  return total;
-}
+export const TURN_CPU = { everyMs: EVERY_MS, pct: 0.9, maxProcs: MAX_PROCS };
 
 const cmdline = (pid: number | string, root: string) => readFile(join(root, String(pid), 'cmdline'), 'utf8').catch(() => '');
 
@@ -65,7 +35,8 @@ async function wrapperPid(dir: string, root: string, scan: boolean): Promise<num
   return null;
 }
 
-type Watched = { dir: string; pid: number | null; scanned: boolean; last: { at: number; ticks: number } | null; samples: number[] };
+/** `file`: a connected machine's turn, read from the `cpu.json` its wrapper writes there, timed by that machine's clock. */
+type Watched = { dir: string; file?: true; pid: number | null; scanned: boolean; last: { at: number; ticks: number } | null; samples: number[] };
 
 /** Samples each watched turn's tree on a timer of its own; stop() hands back its 90th percentile. */
 export class TurnCpu {
@@ -79,8 +50,8 @@ export class TurnCpu {
     this.now = now;
   }
 
-  watch(ticketId: number, dir: string) {
-    this.watched.set(ticketId, { dir, pid: null, scanned: false, last: null, samples: [] });
+  watch(ticketId: number, dir: string, file = false) {
+    this.watched.set(ticketId, { dir, ...(file ? { file: true as const } : {}), pid: null, scanned: false, last: null, samples: [] });
     if (!this.timer) {
       this.timer = setInterval(() => void this.tick(), TURN_CPU.everyMs);
       this.timer.unref();
@@ -117,6 +88,7 @@ export class TurnCpu {
   }
 
   private async sample(w: Watched) {
+    if (w.file) return this.sampleFile(w);
     if (w.pid === null) {
       // pid.json is there but names no process of this turn: look through /proc once.
       w.pid = await wrapperPid(w.dir, this.root, !w.scanned);
@@ -131,6 +103,18 @@ export class TurnCpu {
     const at = this.now();
     if (ticks === null) return;
     if (w.last && at > w.last.at) w.samples.push(Math.max(0, ticks - w.last.ticks) / HZ / ((at - w.last.at) / 1000));
+    w.last = { at, ticks };
+  }
+
+  /** A machine turn's newest `cpu.json`: a reading newer than the last adds a sample; one not yet synced, or unreadable, adds none. */
+  private async sampleFile(w: Watched) {
+    const said = await readFile(join(w.dir, 'cpu.json'), 'utf8')
+      .then((t) => JSON.parse(t) as { at?: unknown; ticks?: unknown } | null)
+      .catch(() => null);
+    const at = Number(said?.at);
+    const ticks = Number(said?.ticks);
+    if (!Number.isFinite(at) || !Number.isFinite(ticks) || (w.last && at <= w.last.at)) return;
+    if (w.last) w.samples.push(Math.max(0, ticks - w.last.ticks) / HZ / ((at - w.last.at) / 1000));
     w.last = { at, ticks };
   }
 }

@@ -3507,7 +3507,7 @@ export class Runner {
     // The server's listener keeps the process up; a Runner alone (a test) can exit with turns followed.
     live.timer.unref();
     this.turns.set(ticketId, live);
-    if (!live.machine && !turn.cloud) this.turnCpu.watch(ticketId, live.dir);
+    if (!turn.cloud) this.turnCpu.watch(ticketId, live.dir, !!live.machine);
     return live;
   }
 

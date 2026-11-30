@@ -169,8 +169,8 @@ const workers = new Map<number, WorkerInfo>();
 const BEAT_STALE_MS = 30_000;
 /** The agent's copy of these only grows: sent as bytes past the size the server holds. */
 const APPENDED = ['stream.jsonl', 'stderr.log'];
-/** Small files the agent sends whole when they change. exit.json is put last, after the stream it ends; host-writes.json (T8) before it. */
-const WHOLE = ['pid.json', 'steer.sent', 'host-writes.json', 'exit.json'];
+/** Small files the agent sends whole when they change. exit.json is put last, after the stream it ends; host-writes.json (T8) and cpu.json (Plot 13 S4: the turn tree's CPU, src/turn-cpu.ts) before it. */
+const WHOLE = ['pid.json', 'steer.sent', 'host-writes.json', 'cpu.json', 'exit.json'];
 const SIGNALS = /^SIG(INT|TERM|KILL)$/;
 
 /** The folder's `machine` file, or null: not a machine turn (or its folder is gone). */

@@ -30,7 +30,7 @@ const CHECKPOINT_MS = 120_000;
 const CHUNK = 2_000_000;
 const APPENDED = ['stream.jsonl', 'stderr.log'];
 // host-writes.json: a host turn's count of files written to its machine's folders (T8), sent before its end.
-const WHOLE = ['pid.json', 'steer.sent', 'host-writes.json', 'exit.json'];
+const WHOLE = ['pid.json', 'steer.sent', 'host-writes.json', 'cpu.json', 'exit.json'];
 /** Where a host turn's folders show inside its container, each at /host/<name> (T8). */
 export const HOST_IN = '/host';
 /** Files counted in one host folder at a turn's end; past it the line says "more than". */

@@ -190,6 +190,33 @@ test("turns: a turn's measured threads are its samples' 90th percentile, on its 
   assert.deepEqual([x.turns()[0]!.cores, x.turns()[0]!.outcome], [2, 'failed'], "the runner's word on how it ended wins over the line's done");
 });
 
+// Cara, 2026-11-29, on #2431's card ("Add it to S4's brief"): a turn on a PC books its CPU the same way, from its wrapper's cpu.json there.
+test("turns on a PC: the cpu.json its wrapper writes there, kept in step by its agent, gives its row's cores by the PC's clock", async (t) => {
+  const dir = join(root, 'turn-pc');
+  mkdirSync(dir, { recursive: true });
+  const cpu = new TurnCpu(join(root, 'no-proc'), () => 5);
+  cpu.watch(2, dir, true);
+  await cpu.tick();
+  writeFileSync(join(dir, 'cpu.json'), 'not yet whole');
+  await cpu.tick();
+  // The PC's clock, not this server's (fixed at 5 here): 1, 3, then 0.5 threads; a reading not newer than the last adds nothing.
+  for (const [at, ticks] of [
+    [1_000_000, 0],
+    [1_010_000, 1000],
+    [1_010_000, 9999],
+    [1_020_000, 4000],
+    [1_030_000, 4500],
+  ] as const) {
+    writeFileSync(join(dir, 'cpu.json'), JSON.stringify({ at, ticks }));
+    await cpu.tick();
+  }
+  const x = line(t);
+  x.run(2);
+  cpu.end(2, x.l.bookKey(2), x.books, 'done');
+  await x.end(2);
+  assert.equal(x.turns()[0]!.cores, 3, 'the 90th percentile of 1, 3 and 0.5 threads, nearest rank as for perigee turns');
+});
+
 test('CI jobs: the runner pool books a job as it is seen (waiting), placed and taken (started), and ended with what it measured', () => {
   const store = new Store(':memory:');
   const seen = { repo: 'o/r', run_id: 1, project_id: null, labels: '[]', size: 4, ship: 1, first_seen: 1000 };

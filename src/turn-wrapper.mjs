@@ -7,6 +7,7 @@ import { spawn } from 'node:child_process';
 import { appendFileSync, openSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { claimSpec, feeder, keepPooled, prepare, put } from './turn-run.mjs';
+import { EVERY_MS, treeTicks } from './proc-ticks.mjs';
 
 const dir = process.argv[2];
 /** @param {string} name */
@@ -60,6 +61,12 @@ if (child.pid) put(dir, 'pid.json', JSON.stringify({ wrapper: process.pid, claud
 child.on('exit', (code, signal) => done({ code, signal }));
 // In a container the runner can't see these pids, so it goes by this heartbeat (runner.ts wrapperAlive).
 setInterval(() => writeFileSync(file('beat'), ''), 5_000).unref();
+// Its tree's CPU (Plot 13 S4): on a connected machine the server can't see the turn's processes, so it reads this (src/turn-cpu.ts).
+setInterval(() => {
+  treeTicks(process.pid)
+    .then((ticks) => ticks === null || writeFileSync(file('cpu.json'), JSON.stringify({ at: Date.now(), ticks })))
+    .catch(() => {});
+}, EVERY_MS).unref();
 
 const tick = feeder(dir, child.stdin);
 const feeding = setInterval(() => tick() || clearInterval(feeding), 250);

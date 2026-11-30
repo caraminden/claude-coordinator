@@ -398,14 +398,19 @@ export async function showProject(projectId, main = { kind: 'chat', number: null
           ),
         ),
     main.home && !narrowHome ? homePanel() : '',
-    h('div', { id: 'github-strip', class: 'github-strip', hidden: true }),
-    h('div', { id: 'hidden-note', class: 'hidden-note', hidden: true }),
-    inboxStrip(),
-    // The coordinator sits above the search so it stays one click away while searching.
-    h('div', { id: 'coordinator-row' }),
-    threadSearchBox(projectId),
-    h('div', { id: 'saved-views', class: 'saved-views' }),
-    h('div', { id: 'prop-filter', class: 'prop-filter' }),
+    // Everything down to Filters is pinned under the tabs while the minion list scrolls (#2469).
+    h(
+      'div',
+      { class: 'panel-pin' },
+      h('div', { id: 'github-strip', class: 'github-strip', hidden: true }),
+      h('div', { id: 'hidden-note', class: 'hidden-note', hidden: true }),
+      inboxStrip(),
+      // The coordinator sits above the search so it stays one click away while searching.
+      h('div', { id: 'coordinator-row' }),
+      threadSearchBox(projectId),
+      h('div', { id: 'saved-views', class: 'saved-views' }),
+      h('div', { id: 'prop-filter', class: 'prop-filter' }),
+    ),
     h('div', { id: 'threads', 'data-part': 'minion-list' }),
     // Orders → Schedules lists the schedules in the panel in place of the Orders menu (#1083); a row opens its page.
     main.kind === 'schedules' ? schedulesPane(projectId, main.schedule) : '',

@@ -15,7 +15,8 @@ import { appFolder, slotsOf } from './app-services.ts';
 import { Containers, specHash, type CmdResult, type ContainerSpec, type Mount } from './containers.ts';
 import type { Credentials } from './credentials.ts';
 import type { Store } from './db.ts';
-import { accountReady, accountUsageKey, pickAccount, planSize, PLAN_SIZES, WARM_MS, type Meter, type Pick } from './account-pick.ts';
+import { accountReady, accountUsageKey, API_ACCOUNT, pickAccount, planSize, PLAN_SIZES, WARM_MS, type Meter, type Pick } from './account-pick.ts';
+import { HttpError } from './http.ts';
 import { claudeConfigDir, hostAccountDir, projectSlug, trustHostAccounts } from './sessions.ts';
 import { ensureGradleInit } from './build-cache.ts';
 import { thrown } from './thrown.ts';
@@ -175,10 +176,44 @@ export interface ClaudeStatus {
   pinned?: number;
   /** The account a sign-in in progress is for. */
   linking?: number;
+  /** Their API-key overflow account (#2487), never the key. */
+  api?: ApiView;
 }
 
+/**
+ * A person's API-key overflow account (#2487, Cara 2026-11-29: "Overflow when plans run out"): an Anthropic API key, sealed in
+ * the credential row (kind claude_api), with this beside it. Its turns' cost counts from `since` (when the key was added).
+ */
+export interface ApiMeta {
+  cap_usd: number;
+  last4: string;
+  since: number;
+  /** A turn on it hit a rate or credit limit that lifts then. */
+  limitedUntil?: number;
+  /** The highest spend mark the person has been told of: 80 or 100 (% of the cap). */
+  told?: number;
+}
+/** What Settings and the usage bar show of it. */
+export interface ApiView {
+  last4: string;
+  cap_usd: number;
+  spent_usd: number;
+  /** The key was refused (a 401): it needs adding again. */
+  failed: boolean;
+  /** Under its cap, its key good and no limit running: a turn may start on it once every plan is full. */
+  ready: boolean;
+  limitedUntil?: number;
+}
+/** $200: the free API credit Cara's account came with (2026-11-29). */
+export const API_DEFAULT_CAP_USD = 200;
+export const API_MAX_CAP_USD = 5000;
+/** Spend marks, in % of the cap, that tell the person once each. */
+const API_MARKS = [80, 100];
+
 /** An account's config folder, relative to its home: account 1 keeps the plain one. */
-export const accountDir = (n: number) => (n === 1 ? '.claude' : `.claude-${n}`);
+export const accountDir = (n: number) => (n === 1 ? '.claude' : n === API_ACCOUNT ? '.claude-api' : `.claude-${n}`);
+/** Every config folder a person's container may run turns in: each plan account's, and the API account's. */
+const FOLDERS = [...Array.from({ length: MAX_ACCOUNTS }, (_, i) => i + 1), API_ACCOUNT];
 
 export { accountReady };
 
@@ -334,6 +369,7 @@ export class ClaudeLink {
     const set = this.accounts(uid);
     const now = Date.now();
     const pick = set && this.pick(uid, set, undefined, now);
+    const api = this.apiView(uid, now);
     const base = {
       host,
       ...(c?.meta.email ? { email: c.meta.email } : {}),
@@ -344,6 +380,7 @@ export class ClaudeLink {
       ...(pick ? { why: pick.why } : {}),
       ...(set?.pinned ? { pinned: set.pinned } : {}),
       ...(login ? { linking: login.n } : {}),
+      ...(api ? { api } : {}),
     };
     if (login && !login.error) return { ...base, state: login.url ? 'waiting for code' : 'starting', ...(login.url ? { url: login.url } : {}) };
     return { ...base, state: host ? 'linked' : !c ? 'not linked' : c.failed ? 'expired' : 'linked' };
@@ -354,7 +391,7 @@ export class ClaudeLink {
    * when it has one to resume, so a session whose cache is still warm stays on its account. `only`: a machine's turn picks
    * among the accounts signed in there (accountsThere), by the same rules.
    */
-  private pick(uid: number, set: AccountSet, warm?: string, now = Date.now(), only?: number[]): Pick | null {
+  private pick(uid: number, set: AccountSet, warm?: string, now = Date.now(), only?: number[], api = true): Pick | null {
     const payer = this.serverLogin(uid) ? null : uid;
     const at = warm ? this.store.getSetting<WarmRecord>(warmKey(uid))?.[warm] : undefined;
     const sized = set.accounts.map((a) => ({ ...a, size: this.sizeNow(uid, a) }));
@@ -364,8 +401,77 @@ export class ClaudeLink {
       nextUp: set.inUse,
       pinned: set.pinned,
       warm: at && now - at.at < WARM_MS ? at.n : null,
+      // A machine signs in with its own logins, and an API turn's key never goes to one.
+      api: api && !only && !!this.apiView(uid, now)?.ready,
       now,
     });
+  }
+
+  /** The API account's key, for hiding it from a turn's chat (Runner.apiKeyOf); null with none. */
+  apiKey(uid: number): string | null {
+    return this.apiCred(uid)?.secret ?? null;
+  }
+
+  /** The API account's credential, or null with none added. */
+  private apiCred(uid: number) {
+    return this.credentials.get<ApiMeta>(uid, 'claude_api');
+  }
+
+  /** What the person's API account has cost since its key was added: its turns' cost at API prices, Claude Code's own count. */
+  apiSpent(uid: number, since: number): number {
+    return this.store.spendOnAccount(this.serverLogin(uid) ? null : uid, API_ACCOUNT, since);
+  }
+
+  /** The API account as Settings shows it, or null with none added. Never the key. */
+  apiView(uid: number, now = Date.now()): ApiView | null {
+    const c = this.apiCred(uid);
+    if (!c) return null;
+    const spent = this.apiSpent(uid, c.meta.since);
+    const limited = !!c.meta.limitedUntil && c.meta.limitedUntil > now;
+    return { last4: c.meta.last4, cap_usd: c.meta.cap_usd, spent_usd: spent, failed: c.failed, ready: !c.failed && !!c.secret && spent < c.meta.cap_usd && !limited, ...(limited ? { limitedUntil: c.meta.limitedUntil } : {}) };
+  }
+
+  /** Add (or replace) the person's API key, with its cap: spend counts afresh from now. */
+  setApiKey(uid: number, key: unknown, cap: unknown): ApiView {
+    const k = typeof key === 'string' ? key.trim() : '';
+    if (!/^sk-ant-[\x21-\x7e]{16,250}$/.test(k)) throw new HttpError(400, "That doesn't look like an Anthropic API key (it starts sk-ant-)");
+    if (/^sk-ant-oat/.test(k)) throw new HttpError(400, "That's a Claude plan sign-in token, not an API key: make one on the Claude Console's API keys page");
+    this.credentials.put(uid, 'claude_api', k, { cap_usd: cap === undefined ? API_DEFAULT_CAP_USD : apiCap(cap), last4: k.slice(-4), since: Date.now() } satisfies ApiMeta);
+    return this.apiView(uid)!;
+  }
+
+  /** Change the cap; a cap raised past the spend lets turns start on it again, and its marks are told afresh. */
+  setApiCap(uid: number, cap: unknown): ApiView {
+    const c = this.apiCred(uid);
+    if (!c?.secret) throw new HttpError(404, 'No API key is added');
+    const cap_usd = apiCap(cap);
+    const spent = this.apiSpent(uid, c.meta.since);
+    const told = API_MARKS.filter((m) => spent >= (cap_usd * m) / 100).at(-1);
+    this.credentials.put(uid, 'claude_api', c.secret, { ...c.meta, cap_usd, ...(told ? { told } : { told: undefined }) } satisfies ApiMeta);
+    // put clears a failure: a refused key stays refused until it's added again.
+    if (c.failed) this.credentials.fail(uid, 'claude_api');
+    return this.apiView(uid)!;
+  }
+
+  removeApiKey(uid: number) {
+    this.credentials.remove(uid, 'claude_api');
+  }
+
+  /**
+   * After an API turn's cost is kept: the line telling the person their spend passed a mark (80% or 100% of the cap), once
+   * per mark, or null.
+   */
+  apiSpendMark(uid: number): string | null {
+    const c = this.apiCred(uid);
+    if (!c?.secret) return null;
+    const spent = this.apiSpent(uid, c.meta.since);
+    const mark = API_MARKS.filter((m) => spent >= (c.meta.cap_usd * m) / 100).at(-1);
+    if (!mark || mark <= (c.meta.told ?? 0)) return null;
+    this.credentials.put(uid, 'claude_api', c.secret, { ...c.meta, told: mark } satisfies ApiMeta);
+    const usd = (n: number) => `$${n.toFixed(2)}`;
+    return mark >= 100
+      ? `API key …${c.meta.last4} reached its cap: ${usd(spent)} of ${usd(c.meta.cap_usd)}. No new turns start on it; once every plan is full, messages wait for a reset as before. Raise the cap in Settings → Your account → Claude to go on.`
+      : `API key …${c.meta.last4} has used ${usd(spent)} of its ${usd(c.meta.cap_usd)} cap (${mark}%). Turns go on running on it while every plan is full, up to the cap.`;
   }
 
   /** The account place() would pick for such a turn, moving nothing: 1 for a server login with no accounts of its own, null for none. */
@@ -413,10 +519,16 @@ export class ClaudeLink {
    * turns move on to, or null when none is ready (every account limited).
    */
   limited(uid: number, n: number, until: number): ClaudeAccount | null {
+    const api = this.apiCred(uid);
+    if (n === API_ACCOUNT && api?.secret) this.credentials.put(uid, 'claude_api', api.secret, { ...api.meta, limitedUntil: until } satisfies ApiMeta);
     return this.withAccounts(uid, (set) => {
       const a = set.accounts.find((x) => x.n === n);
       if (a) a.limitedUntil = until;
       const p = this.pick(uid, set);
+      if (p?.n === API_ACCOUNT) {
+        set.inUse = p.nextUp;
+        return { n: API_ACCOUNT, linkedAt: api?.meta.since ?? 0 };
+      }
       const next = p && set.accounts.find((x) => x.n === p.n);
       if (!p || !next || !accountReady(next)) return null;
       set.inUse = p.nextUp;
@@ -426,20 +538,23 @@ export class ClaudeLink {
 
   /** An account as the chat names it: its email, or the server login's own. */
   private label(uid: number, a: ClaudeAccount): string {
+    if (a.n === API_ACCOUNT) return `your API key …${this.apiCred(uid)?.meta.last4 ?? ''}`;
     return a.email ?? (this.serverLogin(uid) && a.n === 1 ? "the server's own login" : `account ${a.n}`);
   }
 
   /** A person's accounts in order with the one a new or cold turn runs on now, and why (Runner.claudeAccounts); null with none. */
-  accountList(uid: number): { inUse: number | null; why?: Pick['why']; pinned?: number; accounts: { n: number; label: string; same?: string; size: number | null }[] } | null {
+  accountList(uid: number): { inUse: number | null; why?: Pick['why']; pinned?: number; api?: ApiView; accounts: { n: number; label: string; same?: string; size: number | null }[] } | null {
     const set = this.accounts(uid);
     if (!set) return null;
     const p = this.pick(uid, set);
     // Two folders signed in to one Claude organization share one allowance (#1461): `same` names the first by its label, so the meter says so.
     const orgs = set.accounts.map((a) => this.orgOf(uid, a.n));
+    const api = this.apiView(uid);
     return {
       inUse: p?.n ?? null,
       ...(p ? { why: p.why } : {}),
       ...(set.pinned ? { pinned: set.pinned } : {}),
+      ...(api ? { api } : {}),
       accounts: set.accounts.map((a, i) => {
         const twin = orgs[i] ? set.accounts[orgs.indexOf(orgs[i])] : undefined;
         return { n: a.n, label: this.label(uid, a), ...(twin && twin.n !== a.n ? { same: this.label(uid, twin) } : {}), size: sizeOf(a) }; // orgOf above read its .claude.json
@@ -520,6 +635,8 @@ export class ClaudeLink {
 
   /** A turn on account `n` got through: whatever limit it had is gone. */
   cleared(uid: number, n: number) {
+    const api = n === API_ACCOUNT ? this.apiCred(uid) : null;
+    if (api?.secret && api.meta.limitedUntil) this.credentials.put(uid, 'claude_api', api.secret, { ...api.meta, limitedUntil: undefined } satisfies ApiMeta);
     if (!this.accounts(uid)?.accounts.some((a) => a.n === n && a.limitedUntil)) return;
     this.withAccounts(uid, (set) => {
       for (const a of set.accounts) if (a.n === n) delete a.limitedUntil;
@@ -586,14 +703,14 @@ export class ClaudeLink {
       const src = join(claudeConfigDir(process.env), 'projects', slug, 'memory');
       await mkdir(src, { recursive: true });
       // In every account's folder (#779), linked or not, so linking another never changes the spec under running turns.
-      for (let n = 1; n <= MAX_ACCOUNTS; n++) mounts.push({ src, dst: join(this.home, accountDir(n), 'projects', slug, 'memory') });
+      for (const n of FOLDERS) mounts.push({ src, dst: join(this.home, accountDir(n), 'projects', slug, 'memory') });
     }
     const home = this.meta(uid)?.home;
     // Only a sign-in's start chowns a volume (link()), and not while Taskmaster turns write in it: a file that goes mid-walk fails it.
     const made = { image, mounts, env: { HOME: this.home }, chown: !taskmaster && (!home || (this.logins.has(uid) && !this.busy(this.taskmasterName(uid)))) };
     if (!taskmaster) return { ...made, name: this.name(uid), memory: CONTAINER_MEMORY };
     // Claude Code lists its running sessions by pid, and the two containers count pids apart: one list each.
-    if (home) for (let n = 1; n <= MAX_ACCOUNTS; n++) mounts.push({ src: join(home, accountDir(n), 'sessions-taskmaster'), dst: join(this.home, accountDir(n), 'sessions') });
+    if (home) for (const n of FOLDERS) mounts.push({ src: join(home, accountDir(n), 'sessions-taskmaster'), dst: join(this.home, accountDir(n), 'sessions') });
     return { ...made, name: this.taskmasterName(uid), memory: TASKMASTER_MEMORY, slice: TASKMASTER_SLICE, props: ['ManagedOOMPreference=omit'] };
   }
 
@@ -681,16 +798,23 @@ export class ClaudeLink {
    * Where a turn for `uid` runs, or null when it can't run (not linked, signed out). `warm` names the session it resumes,
    * if any (pick()): a fresh one, or one with no session yet, goes where new work goes. A Taskmaster's goes in a container apart.
    */
-  place(uid: number | null, warm?: string, taskmaster = false, only?: number[]): TurnPlace | null {
+  place(uid: number | null, warm?: string, taskmaster = false, only?: number[], api = false): TurnPlace | null {
     const user = uid ? this.store.getUser(uid) : undefined;
     if (!user) return null;
     const set = this.accounts(user.id);
-    const p = set && this.pick(user.id, set, warm, undefined, only);
+    const p = set && this.pick(user.id, set, warm, undefined, only, api);
     // A machine's pick among some of the accounts says nothing of where new work goes here.
     if (set && p && !only && p.nextUp !== set.inUse) this.withAccounts(user.id, (s) => void (s.inUse = p.nextUp));
     const n = p?.n;
     if (only && !(n ? only.includes(n) : !set && only.includes(1))) return null;
+    // The API account (#2487): the person's own key for this turn only, in a folder no plan ever signed in to, so it bills the API.
+    const key = n === API_ACCOUNT ? this.apiCred(user.id)?.secret : null;
+    if (n === API_ACCOUNT && !key) return null;
     if (user.server_login) {
+      if (key) {
+        const configDir = this.hostFolder(user.id, API_ACCOUNT);
+        return { host: true, account: API_ACCOUNT, configDir, env: { CLAUDE_CONFIG_DIR: configDir, ANTHROPIC_API_KEY: key } };
+      }
       if (!n || n === 1) return { host: true };
       const configDir = this.configDir(user.id, n)!;
       return { host: true, account: n, configDir, env: { CLAUDE_CONFIG_DIR: configDir } };
@@ -703,7 +827,7 @@ export class ClaudeLink {
       configDir: join(c.meta.home, accountDir(n)),
       home: c.meta.home,
       turnsDir: this.turnsDir(user.id),
-      env: this.containerEnv(n),
+      env: { ...this.containerEnv(n), ...(key ? { ANTHROPIC_API_KEY: key } : {}) },
       ensure: () => this.ensure(user.id, true, taskmaster),
       account: n,
     };
@@ -738,6 +862,7 @@ export class ClaudeLink {
    * The person reads as expired (their messages wait) only once every account has.
    */
   expire(uid: number, n = 1) {
+    if (n === API_ACCOUNT) return this.credentials.fail(uid, 'claude_api');
     this.withAccounts(uid, (set) => {
       for (const a of set.accounts) if (a.n === n) a.expired = Date.now();
     });
@@ -969,6 +1094,13 @@ export class ClaudeLink {
       return { loggedIn: false, said, raw };
     }
   }
+}
+
+/** A cap in dollars, from Settings. */
+function apiCap(cap: unknown): number {
+  const n = Number(cap);
+  if (!Number.isFinite(n) || n <= 0 || n > API_MAX_CAP_USD) throw new HttpError(400, `A cap is a dollar amount above 0 and at most ${API_MAX_CAP_USD}`);
+  return Math.round(n * 100) / 100;
 }
 
 export function stripAnsi(s: string): string {

@@ -92,6 +92,9 @@ export class Secrets {
   }
 }
 
+/** `secrets` plus the API account's key (#2487), so a turn's chat hides it as it hides a saved secret; never passed to the turn as one. */
+export const withApiKey = (secrets: Map<string, string>, key: string | null | undefined) => (key ? new Map([...secrets, ['ANTHROPIC_API_KEY', key]]) : secrets);
+
 /** The env vars a turn gets for `secrets`, plus CITADEL_SECRET_NAMES listing them. */
 export function secretEnv(secrets: Map<string, string>): Record<string, string> {
   if (!secrets.size) return {};

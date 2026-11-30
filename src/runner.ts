@@ -44,7 +44,7 @@ import { KillWaves } from './kill-wave.ts';
 import { killedSpend } from './turn-row.ts';
 import { previewKey } from './previews.ts';
 import { readScope } from './read-scope.ts';
-import { accountUsageKey, usageKey } from './account-pick.ts';
+import { accountUsageKey, API_ACCOUNT, usageKey } from './account-pick.ts';
 import { accountDir, type TurnPlace } from './claude-link.ts';
 import { asData } from './quote.ts';
 import { type Chain } from './wake.ts';
@@ -69,7 +69,7 @@ import { RunsOn, type runsOnCard } from './runs-on.ts';
 import { NeedsWait, type needsCard } from './needs-wait.ts';
 import { alive, type EveryScheme, type LaunchPlan, TASKMASTER_SLICE, TURN_BUILD_JOBS, TURN_SLICE, turnEnv, turnPins, turnChoice, turnSettings, USAGE_LIMIT, TURN_NODE, wrapperSpec } from './turn-launch.ts';
 import { hideTokens } from './hide-tokens.ts';
-import { hideSecrets } from './secrets.ts';
+import { hideSecrets, withApiKey } from './secrets.ts';
 import type { StatusFields } from './status-trailer.ts';
 import { appFolder, slotsOf } from './app-services.ts';
 import { DEFAULT_CONTRAPTIONS_DIR } from './contraptions.ts';
@@ -550,11 +550,13 @@ export class Runner {
    * A person's Claude accounts (#779), in order, with the one turns run on now; null when they have none.
    * The ClaudeLink's, set by the server.
    */
-  claudeAccounts?: (person: number) => { inUse: number | null; why?: string; pinned?: number; accounts: { n: number; label: string; same?: string; size?: number | null }[] } | null;
+  claudeAccounts?: (person: number) => { inUse: number | null; why?: string; pinned?: number; api?: import('./plan-usage.ts').UsageApi; accounts: { n: number; label: string; same?: string; size?: number | null }[] } | null;
   /**
    * A turn on `account` hit its limit, which resets at `until` (src/claude-link.ts, limited): the account turns
    * move on to, or null when none is ready, with the earliest reset of the person's accounts.
    */
+  /** The person's API-key overflow account (#2487): its key, hidden from a turn's chat as a saved secret is, and the line once its spend passes a mark. */
+  api?: { keyOf: (person: number) => string | null; spent: (person: number) => string | null };
   onLimit?: (person: number, account: number, until: number) => { next: { n: number; label: string } | null; resetAt: number; limits?: { n: number; label: string; until: number }[] } | null;
   /** A turn on `account` got through, so its limit is gone. */
   onCleared?: (person: number, account: number) => void;
@@ -2857,6 +2859,7 @@ export class Runner {
       if (typeof ask === 'string') return ask;
       const { account } = this.accountOf(ask.ticket, ask.person);
       if (account === 0) return 'none of their Claude accounts can run a turn now';
+      if (account === API_ACCOUNT) return 'its turn would run on their API key, which a cloud session never gets';
       // A cloud session can't be checked for a minion's own needs (a command, a folder of perigee's): it runs where they are.
       if (this.needs?.own(id).length) return 'it has needs of its own, which a cloud session is never checked for';
       return this.cloud.takes(id, { type: ask.type, ran: !!ask.ticket.session_id || !!this.store.lastTurnOn(id), repoUrl: ask.project.repo_url });
@@ -3144,7 +3147,7 @@ export class Runner {
     const own = new Set(batch.filter((m) => m.own && !m.from).map((m) => this.personOf?.(m.author) ?? null));
     const secretPerson = own.size === 1 && [...own][0] === person ? person : null;
     const secrets = this.secretsFor?.(project.id, secretPerson) ?? new Map<string, string>();
-    this.turnSecrets.set(ticket.id, secrets);
+    this.turnSecrets.set(ticket.id, withApiKey(secrets, place.env?.ANTHROPIC_API_KEY));
     // Back on Claude after Codex turns: they come first, verbatim, and their thread goes once this turn succeeds.
     const codexThread = this.store.getSetting<CodexThread>(codexThreadKey(ticket.id));
     const handBack = !codex && codexThread ? [{ author: 'System', text: toClaudePreamble(fitLog(readParts(codexThread.log))), images: [] }] : [];
@@ -4068,8 +4071,8 @@ export class Runner {
     let secrets = this.turnSecrets.get(ticketId);
     if (!secrets) {
       const t = this.store.getTicket(ticketId);
-      const person = this.store.getSetting<TurnState>(turnKey(ticketId))?.secretPerson ?? null;
-      secrets = t && this.secretsFor ? this.secretsFor(t.project_id, person) : new Map<string, string>();
+      const state = this.store.getSetting<TurnState>(turnKey(ticketId));
+      secrets = withApiKey(t && this.secretsFor ? this.secretsFor(t.project_id, state?.secretPerson ?? null) : new Map<string, string>(), state?.account === API_ACCOUNT && state.person ? this.api?.keyOf(state.person) : null);
       this.turnSecrets.set(ticketId, secrets);
     }
     return secrets;
@@ -4084,6 +4087,8 @@ export class Runner {
         this.recordGrunts(ticketId, turn.id, state, r.session_id);
         // The turn's real cost, for a Codex turn (unmetered) or one the estimate undercounted; its reply is out, so no steer.
         const ticket = this.store.getTicket(ticketId);
+        const mark = state?.account === API_ACCOUNT && state.person ? this.api?.spent(state.person) : null; // its key's 80% and 100% marks (#2487)
+        if (mark) this.onSpendAlert(ticketId, mark, this.emit(ticketId, 'note', { text: mark }).id, state!.person ?? null);
         if (ticket?.kind === 'ticket') this.turnSpend.checkBudget(ticketId, budgetFor(this.store, ticket), this.store.ticketCost(ticketId), false);
       })
       .catch((e) => console.error(`[turn] minion ${ticketId}: its turn's cost was not recorded: ${(e as Error).message}`));

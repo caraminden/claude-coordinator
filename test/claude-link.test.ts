@@ -5,8 +5,9 @@ import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Readable } from 'node:stream';
 import { after, test } from 'node:test';
-import { accountUsageKey } from '../src/account-pick.ts';
+import { accountUsageKey, API_ACCOUNT, pickAccount } from '../src/account-pick.ts';
 import { ClaudeLink, type ClaudeAccount } from '../src/claude-link.ts';
 import { CodexLink } from '../src/codex-link.ts';
 import { Containers, type RunCmd } from '../src/containers.ts';
@@ -494,4 +495,121 @@ test("Codex's Cancel never signs out, even once the sign-in has finished; Sign o
   );
   await del('/api/me/codex', '?unlink=1', uid, link, codex);
   assert.equal(ran.filter((c) => / codex logout /.test(c)).length, 1);
+});
+
+// The API-key overflow account (#2487, Cara 2026-11-29 picked "Overflow when plans run out").
+const KEY = 'sk-ant-api03-' + 'k'.repeat(40) + 'WXYZ';
+const fullMeters = (uid: number | null, ns: number[]) => {
+  for (const n of ns) store.setSetting(accountUsageKey(uid, n), { weekly: { utilization: 0.99, resetsAt: Date.now() + 86_400_000 }, session: null, updatedAt: Date.now() });
+};
+let apiScheme: { id: number } | null = null;
+async function apiTurn(payer: number | null, cost: number, account = API_ACCOUNT) {
+  apiScheme ??= store.createProject('API spend', null);
+  const t = store.createTicket({ project_id: apiScheme.id, title: 'API turn', permission_mode: 'default', created_by: 'cara' });
+  await store.recordTurn(t.id, { session_id: `s-${t.id}`, session_cost_usd: cost, ended_at: Date.now(), payer, account } as Parameters<Store['recordTurn']>[1]);
+}
+type ApiReply = { status: number; text: string; body: Record<string, unknown> };
+async function apiRoute(method: 'PUT' | 'PATCH' | 'DELETE', uid: number, link: ClaudeLink, body?: object): Promise<ApiReply> {
+  const route = peopleRoutes.find((r) => r.path === '/api/me/claude/api')!;
+  const out: ApiReply = { status: 0, text: '', body: {} };
+  const res = { destroyed: false, headersSent: false, setHeader: () => {}, writeHead: (s: number) => void (out.status = s), end: (b: Buffer | string) => void ((out.text = String(b)), (out.body = JSON.parse(String(b)))) };
+  const req = Object.assign(Readable.from(body ? [Buffer.from(JSON.stringify(body))] : []), { method, headers: { 'content-type': 'application/json' } });
+  const app = { claude: link, runner: { usageOf: () => null } };
+  await route.handler({ req, res, app, session: { uid }, url: new URL('http://x/api/me/claude/api'), params: {} } as unknown as Parameters<typeof route.handler>[0]);
+  return out;
+}
+
+test('the API account takes a turn only once every plan is full, with its key in that turn alone and a folder no plan signed in to (#2487)', async () => {
+  const { link, uid } = linkedPerson([acct(1), acct(2)]);
+  const added = await apiRoute('PUT', uid, link, { key: KEY, cap: 50 });
+  assert.equal(added.status, 200);
+  assert.deepEqual(added.body.api, { last4: 'WXYZ', cap_usd: 50, spent_usd: 0, failed: false, ready: true });
+  // Room on a plan: a plan turn, with no API key in its env.
+  const plan = link.place(uid, undefined, false, undefined, true);
+  assert.ok(plan && !plan.host);
+  assert.equal(plan.account, 1);
+  assert.equal(plan.env.ANTHROPIC_API_KEY, undefined);
+  fullMeters(uid, [1, 2]);
+  const api = link.place(uid, undefined, false, undefined, true);
+  assert.ok(api && !api.host);
+  assert.equal(api.account, API_ACCOUNT);
+  assert.equal(api.env.ANTHROPIC_API_KEY, KEY);
+  assert.match(api.env.CLAUDE_CONFIG_DIR, /\/\.claude-api$/);
+  assert.match(api.configDir, /\/\.claude-api$/);
+  // Only a minion's or Taskmaster's turn (access.turnPlace) overflows: an app turn or a review's stays on a plan, as today.
+  const app = link.place(uid);
+  assert.equal(app?.account, 1);
+  assert.equal(app && !app.host ? app.env.ANTHROPIC_API_KEY : 'host', undefined);
+  // A machine's pick (only) never gets the key.
+  assert.notEqual(link.place(uid, undefined, false, [1, 2], true)?.account, API_ACCOUNT);
+  assert.equal(link.status(uid).inUse, API_ACCOUNT);
+  assert.equal(link.status(uid).why, 'api');
+});
+
+test("the server login's API turn runs on the host with only its key and its own folder (#2487)", () => {
+  const user = store.createUser({ name: 'HostApi', login: `hostapi${++n}`, server_login: true });
+  const link = new ClaudeLink(store, new Credentials(store, 'x'.repeat(40)), join(root, 'data'), join(bin, 'claude'), new Containers(fakeRun), `citadel-claude-ha${n}-`);
+  link.setApiKey(user.id, KEY, undefined);
+  assert.equal(link.apiView(user.id)?.cap_usd, 200, 'the default cap: the $200 credit');
+  assert.deepEqual(link.place(user.id, undefined, false, undefined, true), { host: true }, 'room on the plan');
+  fullMeters(null, [1]);
+  const p = link.place(user.id, undefined, false, undefined, true);
+  const dir = join(root, 'data', 'claude-accounts', String(user.id), String(API_ACCOUNT));
+  assert.deepEqual(p, { host: true, account: API_ACCOUNT, configDir: dir, env: { CLAUDE_CONFIG_DIR: dir, ANTHROPIC_API_KEY: KEY } });
+  assert.equal(existsSync(join(dir, '.credentials.json')), false, 'no plan sign-in in its folder');
+  store.deleteSetting(accountUsageKey(null, 1));
+});
+
+test('API spend at its cap starts no API turn; the 80% and 100% marks are told once each; a raised cap lets it go on (#2487)', async () => {
+  const { link, uid } = linkedPerson([acct(1)]);
+  link.setApiKey(uid, KEY, 10);
+  fullMeters(uid, [1]);
+  await apiTurn(uid, 7);
+  await apiTurn(uid, 50, 1); // a plan turn's cost never counts toward the cap
+  assert.equal(link.apiView(uid)?.spent_usd, 7);
+  assert.equal(link.apiSpendMark(uid), null, 'under 80%');
+  await apiTurn(uid, 1.5);
+  assert.match(link.apiSpendMark(uid) ?? '', /\$8\.50 of its \$10\.00 cap \(80%\)/);
+  assert.equal(link.apiSpendMark(uid), null, 'once');
+  assert.equal(link.place(uid, undefined, false, undefined, true)?.account, API_ACCOUNT);
+  await apiTurn(uid, 2);
+  assert.match(link.apiSpendMark(uid) ?? '', /reached its cap: \$10\.50 of \$10\.00/);
+  assert.equal(link.apiView(uid)?.ready, false);
+  const waits = link.place(uid, undefined, false, undefined, true);
+  assert.equal(waits?.account, 1, 'at the cap the turn goes where it went before: the full plan, which waits out its limit');
+  assert.equal(waits && !waits.host ? waits.env.ANTHROPIC_API_KEY : 'host', undefined);
+  link.setApiCap(uid, 20);
+  assert.equal(link.place(uid, undefined, false, undefined, true)?.account, API_ACCOUNT, 'a raised cap');
+  assert.equal(link.apiSpendMark(uid), null);
+});
+
+test("an API limit rests the key until it lifts; a refused key stops it; a plan's limit moves turns onto it (#2487)", () => {
+  const { link, uid } = linkedPerson([acct(1, { email: 'one@x' })]);
+  link.setApiKey(uid, KEY, 10);
+  assert.deepEqual(link.limitedView(uid, 1, Date.now() + 60_000)?.next, { n: API_ACCOUNT, label: 'your API key …WXYZ' });
+  assert.equal(link.limitedView(uid, API_ACCOUNT, Date.now() + 60_000)?.next, null, "the API's own limit: nothing left");
+  assert.equal(link.apiView(uid)?.ready, false);
+  link.cleared(uid, API_ACCOUNT);
+  assert.equal(link.apiView(uid)?.ready, true);
+  link.expire(uid, API_ACCOUNT);
+  assert.equal(link.apiView(uid)?.failed, true);
+  assert.equal(link.accounts(uid)?.accounts[0].expired, undefined, "the plan's sign-in is untouched");
+  assert.notEqual(link.place(uid, undefined, false, undefined, true)?.account, API_ACCOUNT);
+});
+
+test('the API key never comes back out: not in a reply, the status, the usage view, or the database in plain text (#2487)', async () => {
+  const { link, uid } = linkedPerson([acct(1)]);
+  for (const r of [await apiRoute('PUT', uid, link, { key: KEY }), await apiRoute('PATCH', uid, link, { cap: 30 })]) {
+    assert.equal(r.status, 200);
+    assert.ok(!r.text.includes(KEY) && !r.text.includes(KEY.slice(10, 40)), r.text);
+  }
+  assert.ok(!JSON.stringify(link.status(uid)).includes(KEY));
+  assert.ok(!JSON.stringify(link.accountList(uid)).includes(KEY));
+  for (const f of ['test.db', 'test.db-wal']) if (existsSync(join(root, f))) assert.ok(!readFileSync(join(root, f)).includes(Buffer.from(KEY.slice(10, 40))), `sealed in the database (${f})`);
+  assert.ok(existsSync(join(root, 'test.db-wal')) || existsSync(join(root, 'test.db')));
+  const bad = await apiRoute('PUT', uid, link, { key: 'sk-ant-oat01-' + 'x'.repeat(40) }).catch((e: Error) => e);
+  assert.match(String((bad as Error).message), /plan sign-in token/);
+  assert.equal((await apiRoute('DELETE', uid, link)).body.api, undefined);
+  assert.equal(link.apiView(uid), null);
+  assert.equal(pickAccount({ accounts: [{ n: 1 }], meter: () => null, nextUp: 1, now: 0 })?.n, 1);
 });

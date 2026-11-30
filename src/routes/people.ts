@@ -344,6 +344,22 @@ export const peopleRoutes: Route[] = [
       return json(res, 200, { ...app.claude.status(uid), usage: app.runner.usageOf(uid) });
     },
   },
+  // Your API-key overflow account (#2487): turns run on it only once every plan is full, up to its cap. The key goes in
+  // once, sealed, and never comes back out: only its last 4 characters.
+  {
+    method: ['PUT', 'PATCH', 'DELETE'],
+    path: '/api/me/claude/api',
+    who: ['person'],
+    async handler({ req, res, app, session }) {
+      const uid = uidOf(session);
+      const body = req.method === 'DELETE' ? {} : ((await readJson(req)) ?? {});
+      if (req.method === 'PUT') app.claude.setApiKey(uid, body.key, body.cap);
+      else if (req.method === 'PATCH') app.claude.setApiCap(uid, body.cap);
+      else app.claude.removeApiKey(uid);
+      await ownWrites(); // the reply reads the credential back (#1244)
+      return json(res, 200, { ...app.claude.status(uid), usage: app.runner.usageOf(uid) });
+    },
+  },
   {
     method: 'POST',
     path: '/api/me/claude/size',

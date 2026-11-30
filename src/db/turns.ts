@@ -157,6 +157,11 @@ export const turnQueries = {
     return this.db.prepare('SELECT u.payer, t.project_id, SUM(u.cost_usd) AS cost FROM turns u JOIN tickets t ON t.id = u.ticket_id WHERE u.ended_at >= ? GROUP BY u.payer, t.project_id').all(since) as unknown as { payer: number | null; project_id: number; cost: number }[];
   },
 
+  /** What one payer's turns on exactly account `account` cost since `since`, with no account-1 fallback: the API account's spend (#2487). */
+  spendOnAccount(this: Store, payer: number | null, account: number, since: number): number {
+    return (this.db.prepare('SELECT COALESCE(SUM(cost_usd), 0) AS c FROM turns WHERE payer IS ? AND account = ? AND ended_at >= ?').get(payer, account, since) as { c: number }).c;
+  },
+
   /** What one payer's turns on one of their accounts cost since `since`; a turn from before #905 kept no account and counts as account 1's. */
   accountSpend(this: Store, payer: number | null, account: number, since: number): number | null {
     // Turns kept no account before #905, so a window holding one of those can't be split by account (keepalive pings keep none, and cost next to nothing).

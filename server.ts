@@ -1129,6 +1129,7 @@ runner.onAuthFailure = (person, account) => claudeLink.expire(person, account);
 // Several Claude accounts per person (#779): which one turns run on, and moving on from one at its limit.
 runner.claudeAccounts = (person) => claudeLink.accountList(person);
 runner.onLimit = (person, account, until) => claudeLink.limitedView(person, account, until);
+runner.api = { keyOf: (person) => claudeLink.apiKey(person), spent: (person) => claudeLink.apiSpendMark(person) };
 claudeLink.turnOn = (configDir) => runner.turnIn(configDir);
 runner.onCleared = (person, account) => claudeLink.cleared(person, account);
 runner.onRan = (person, key, account) => claudeLink.ran(person, key, account);

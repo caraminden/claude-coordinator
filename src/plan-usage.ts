@@ -3,7 +3,7 @@
 // Why a person can't use Codex (codexWhy) stays in runner.ts, which launches turns with it.
 // Moved out of runner.ts (#2045): it takes what it needs from the Runner as `PlanUsageDeps`.
 import type { Project, Store, TicketFields } from './db.ts';
-import { accountUsageKey } from './account-pick.ts';
+import { accountUsageKey, API_ACCOUNT } from './account-pick.ts';
 import { codexSwitchKey, codexThreadKey, codexUsageKey, HANDOVER_MAX, type CodexThread, type CodexUsage } from './codex.ts';
 import type { LimitResume, Resumes } from './resumes.ts';
 import { usageWindow, type CodexLimits, type CodexWindow, type QueuedMessage, type RateLimitInfo, type Usage } from './turn-messages.ts';
@@ -14,6 +14,14 @@ import type { Broadcast, LiveTurn, TurnState } from './runner.ts';
 const CODEX_LOG_MAX = 2 * HANDOVER_MAX;
 
 /** What plan usage needs from the Runner. The optional hooks are the Runner's own, which server.ts sets after it is made. */
+/** The API-key overflow account as the usage bar shows it (#2487): dollars of a cap, not a %. */
+export interface UsageApi {
+  cap_usd: number;
+  spent_usd: number;
+  ready: boolean;
+  last4: string;
+}
+
 export interface PlanUsageDeps {
   store: Store;
   turns: Map<number, LiveTurn>;
@@ -22,7 +30,7 @@ export interface PlanUsageDeps {
   codexWhy: (person: number | null) => string | null;
   turnPerson: (ticket: TicketFields, project: Project, waiting: QueuedMessage[], resuming?: boolean) => number | null;
   limitCleared: (payer: number | null) => void;
-  claudeAccounts: (person: number) => { inUse: number | null; why?: string; pinned?: number; accounts: { n: number; label: string; same?: string; size?: number | null }[] } | null | undefined;
+  claudeAccounts: (person: number) => { inUse: number | null; why?: string; pinned?: number; api?: UsageApi; accounts: { n: number; label: string; same?: string; size?: number | null }[] } | null | undefined;
   onCleared: (person: number, account: number) => void;
 }
 
@@ -58,13 +66,17 @@ export class PlanUsage {
    * A person's own plan usage, for their top-bar meter: the server login's, or their container turns', of the
    * account in use. With several accounts (#779) it says which, and carries each account's.
    */
-  usageOf(uid: number | null | undefined): (Usage & { account?: number; why?: string; pinned?: number; accounts?: { n: number; label: string; same?: string; size?: number | null; usage: Usage | null }[] }) | null {
+  usageOf(uid: number | null | undefined): (Usage & { account?: number; why?: string; pinned?: number; accounts?: { n: number; label: string; same?: string; size?: number | null; usage: Usage | null }[]; api?: UsageApi }) | null {
     const payer = this.payerOf(uid);
     const acc = uid ? this.d.claudeAccounts(uid) : null;
-    const usage = this.d.store.getSetting<Usage>(accountUsageKey(payer, acc?.inUse ?? 1));
-    if (!acc || acc.accounts.length < 2) return usage;
+    // The API account (#2487) is overflow, not a plan: the bar shows the plans' meter, and its dollars ride beside it.
+    const plan = acc?.inUse && acc.inUse !== API_ACCOUNT ? acc.inUse : (acc?.accounts[0]?.n ?? 1);
+    const usage = this.d.store.getSetting<Usage>(accountUsageKey(payer, plan));
+    const api = acc?.api ? { api: { cap_usd: acc.api.cap_usd, spent_usd: acc.api.spent_usd, ready: acc.api.ready, last4: acc.api.last4 } } : null;
+    const onApi = acc?.inUse === API_ACCOUNT ? { account: API_ACCOUNT, ...(acc.why ? { why: acc.why } : {}) } : {};
+    if (!acc || acc.accounts.length < 2) return api ? { ...(usage ?? { weekly: null, session: null, updatedAt: 0 }), ...onApi, ...api } : usage;
     // `account` is where a new or cold turn goes now, and `why` (#793): its week resets soonest, it's pinned, or every account is near full.
-    return { ...(usage ?? { weekly: null, session: null, updatedAt: 0 }), account: acc.inUse ?? 1, ...(acc.why ? { why: acc.why } : {}), ...(acc.pinned ? { pinned: acc.pinned } : {}), accounts: acc.accounts.map((a) => ({ ...a, usage: this.d.store.getSetting<Usage>(accountUsageKey(payer, a.n)) })) };
+    return { ...(usage ?? { weekly: null, session: null, updatedAt: 0 }), account: acc.inUse ?? 1, ...(acc.why ? { why: acc.why } : {}), ...(acc.pinned ? { pinned: acc.pinned } : {}), accounts: acc.accounts.map((a) => ({ ...a, usage: this.d.store.getSetting<Usage>(accountUsageKey(payer, a.n)) })), ...api };
   }
 
   /** What the usage bar shows of a person's Codex: whether they can use it, the switch and its windows. */

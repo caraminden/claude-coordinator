@@ -504,6 +504,8 @@ function mannersPart(m, c, redraw) {
   ]
     .filter(Boolean)
     .join(' · ');
+  // A VM follows its PC's (Cara, 2026-11-29, "Follow its PC"): the PC's card sets them.
+  if (m.vm_of != null) return h('p', { class: 'mcard-manners small' }, h('b', {}, 'Lending hours and manners'), ' ', h('span', { class: 'muted' }, `follow the PC it runs on: ${sum}`), held ? [' ', toneChip('warn', heldLabel(held))] : null);
   const box = h(
     'details',
     { class: 'mcard-manners', open: !!view?.mannersOpen?.has(m.id) },

@@ -56,6 +56,8 @@ export const ownerBusyRoutes: Route[] = [
     refuse: 'Only people manage machines',
     async handler({ req, res, app, machine, session }) {
       if (!managesMachine(session, machine)) throw new HttpError(404, 'No such machine');
+      const pc = machine.vm_of == null ? undefined : app.store.getMachine(machine.vm_of);
+      if (pc) throw new HttpError(400, `${machine.name} follows ${pc.name}'s lending hours and manners: set them on ${pc.name}`);
       const body = await readJson(req, 2_000);
       if (!body || typeof body !== 'object' || Array.isArray(body)) throw new HttpError(400, 'Send the manners to change as an object');
       const next = cleanManners(mannersOf(app.store, machine.id), body as Record<string, unknown>);

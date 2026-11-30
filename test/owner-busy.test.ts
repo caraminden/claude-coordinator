@@ -1,7 +1,7 @@
 // Build 11 P4: a machine's owner pauses CI on it, and the pool leaves them room while they're busy (src/owner-busy.ts).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { BUSY, BusyWatch, busyShare, cleanManners, DEFAULT_MANNERS, heldWords, lendingOpen, mannersKey, OwnerBusy, offWords, ownerCpu, pauseEnd, pauseWords, type BusyLook, type Manners } from '../src/owner-busy.ts';
+import { BUSY, BusyWatch, busyShare, cleanManners, DEFAULT_MANNERS, heldWords, lendingOpen, mannersKey, mannersOf, OwnerBusy, offWords, ownerCpu, pauseEnd, pauseWords, type BusyLook, type Manners } from '../src/owner-busy.ts';
 import type { Sample } from '../src/ci-load.ts';
 import { place } from '../src/runner-pool.ts';
 
@@ -399,6 +399,22 @@ test("the routes: the agent's report takes power and network and answers awake; 
   assert.deepEqual(w.settings.get(mannersKey(7)), { ...DEFAULT_MANNERS, battery: false, upload_mbps: 20 });
   assert.equal((await call('/api/machines/:machine/manners', { upload_mbps: -1 }, owner)).status, 400);
   assert.equal((await call('/api/machines/:machine/manners', { battery: true }, { ...owner, session: { uid: 2, name: 'Someone', admin: false } })).status, 404, "only the PC's owner");
+  // A VM follows its PC's (Cara, 2026-11-29, "Follow its PC"): a save on the VM is refused, naming the PC to set them on.
+  const vmOwner = { ...owner, app: { ...owner.app, store: { ...store, getMachine: () => machine } }, machine: { id: 12, name: 'citadel-test-vm', owner_id: 1, vm_of: 7 } };
+  assert.deepEqual(await call('/api/machines/:machine/manners', { scheduler: true }, vmOwner), { status: 400, body: "citadel-test-vm follows pip-laptop's lending hours and manners: set them on pip-laptop" });
+  assert.equal(w.settings.has(mannersKey(12)), false, 'nothing saved for the VM');
+});
+
+test('a VM follows its PC\'s lending hours and manners, scheduler switch included, and its PC\'s battery and network (Cara, 2026-11-29, "Follow its PC")', () => {
+  const settings = new Map<string, unknown>([[mannersKey(7), { battery: true, scheduler: true, hours: { from: '22:00', to: '08:00', ...EST } }]]);
+  const store = { getSetting: <T>(k: string) => (settings.get(k) as T) ?? null, setSetting: (k: string, v: unknown) => settings.set(k, v), deleteSetting: (k: string) => settings.delete(k), getMachine: (id: number) => (id === 12 ? { vm_of: 7 } : { vm_of: null }) };
+  assert.deepEqual(mannersOf(store, 12), mannersOf(store, 7), "the VM reads its PC's row");
+  assert.equal(mannersOf(store, 12).scheduler, true, "ticking the PC's switch covers its VMs");
+  assert.equal(mannersOf({ getSetting: store.getSetting }, 12).scheduler, false, 'a store that names no PC reads the machine itself');
+  const busy = new OwnerBusy({ store, now: () => T0 + 12 * 3_600_000, sample: () => null, owner: () => 'Cara', vm: (id) => id === 12, ci: () => 0, running: () => false });
+  busy.front(7, null, { power: 'battery', metered: false });
+  assert.equal(busy.held(12), busy.held(7), "the VM is held whenever its PC is: its PC's hours, or its PC's battery");
+  assert.notEqual(busy.held(12), null);
 });
 
 test('the machine agent reads power and network beside what is in front, and holds the PC awake only while told, letting go when Citadel goes quiet', async () => {

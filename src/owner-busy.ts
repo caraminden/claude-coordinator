@@ -208,7 +208,11 @@ export interface Manners {
 }
 export const DEFAULT_MANNERS: Manners = { hours: null, battery: true, metered: true, upload_mbps: null, scheduler: false };
 export const mannersKey = (machine: number) => `machine_manners:${machine}`;
-export const mannersOf = (store: Pick<Settings, 'getSetting'>, machine: number): Manners => ({ ...DEFAULT_MANNERS, ...store.getSetting<Partial<Manners>>(mannersKey(machine)) });
+/** Where manners are read from: a store that can also name a machine's PC. */
+export type MannersStore = Pick<Settings, 'getSetting'> & { getMachine?(id: number): { vm_of?: number | null } | undefined };
+/** The machine whose manners a machine follows: a VM follows the PC it runs on (Cara, 2026-11-29, "Follow its PC"), keeping its own roles. */
+export const mannersHost = (store: MannersStore, machine: number): number => store.getMachine?.(machine)?.vm_of ?? machine;
+export const mannersOf = (store: MannersStore, machine: number): Manners => ({ ...DEFAULT_MANNERS, ...store.getSetting<Partial<Manners>>(mannersKey(mannersHost(store, machine))) });
 
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 const isZone = (zone: string) => {
@@ -284,7 +288,7 @@ interface Settings {
 }
 
 export interface OwnerBusyDeps {
-  store: Settings;
+  store: Settings & MannersStore;
   now(): number;
   /** The newest load sample of the machine's runner agent for its own OS (Windows first, where the person is), or null. */
   sample(machine: number): Sample | null;
@@ -322,7 +326,8 @@ export class OwnerBusy {
   /** Which of its owner's manners hold new work on the machine now (heldWords), for CI, builds and GPU jobs alike. */
   held(machine: number, skipHours = false): string | null {
     const now = this.d.now();
-    return heldWords(mannersOf(this.d.store, machine), this.pcOf(machine, now), now, skipHours);
+    // A VM's battery and network are its PC's.
+    return heldWords(mannersOf(this.d.store, machine), this.pcOf(mannersHost(this.d.store, machine), now), now, skipHours);
   }
 
   /** Whether a turn starting now gets the machine's Tools or Windows screen: its owner's own always, anyone else's only while no manner holds it. */

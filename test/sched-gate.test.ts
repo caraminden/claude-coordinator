@@ -314,7 +314,8 @@ test("the 22:35 case: the owner's turn waiting on cara-desktop gets the room a C
   const w = at2235();
   assert.match(w.gate.ask([ownTurn('4681:1')]).get('4681:1')!, /^room on cara-desktop: needs 3 threads, 0 free/, 'the PC is full: the turn waits');
   end(w, 'peek#1');
-  // Peek's next CI job (a ship's, ahead of turns in the line) asks for the 4 threads that just freed.
+  // Peek's next CI job (a ship's, ahead of turns in the line, its row in the books) asks for the 4 threads that just freed.
+  w.rows.push(row({ kind: 'ci', key: 'peek#5', started_at: null }));
   const why = w.gate.ask([ci('peek#5', { ship: true, since: NOW - 30 * MIN })]).get('peek#5');
   assert.equal(why, "held for its owner's turn on cara-desktop", 'no new CI job starts there while its owner waits');
   assert.equal(w.booked.find((b) => b.key === 'peek#5')?.wait_why, why, "the CI job's wait in the books names why");

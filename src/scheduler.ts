@@ -39,6 +39,8 @@ export const SCHED = {
   spill: SPILL,
   /** A placed job's lease: one not renewed this long frees its booking (section 8; S3 keeps the leases). */
   leaseMs: 5 * 60_000,
+  /** An owner's turn waiting on their own PC holds CI off it while it keeps asking: one that hasn't asked this long (the turn line asks every 10 s) holds it no longer (#2492). */
+  ownerHoldMs: 60_000,
 } as const;
 
 /**
@@ -165,6 +167,8 @@ export interface Place {
   memFree?: number | null;
   /** Why it takes no new job now ("is offline", "is paused"); null: it may. */
   off?: string | null;
+  /** Its owner's turn waits for room here (src/sched-gate.ts keeps the claim): no new CI job starts here meanwhile (#2492). */
+  ownerTurn?: boolean;
   jobs: readonly Booked[];
 }
 
@@ -191,6 +195,8 @@ export interface Answer {
   size: number;
   /** A turn started past its place's room (Start now, or resumed after a restart). */
   over?: true;
+  /** An owner's turn waiting for room on their own PC that CI's ending would free: no new CI job starts there meanwhile (#2492). */
+  holds?: string;
 }
 
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
@@ -323,7 +329,7 @@ const ownOf = (r: Room) => Math.max(0, r.pc - [...r.kinds.keys()].reduce((n, k) 
 /** What the share leaves once every job there ends: the place's own use taken off it. */
 const leftOf = (r: Room) => r.most - ownOf(r);
 
-type Try = { state: 'placed'; r: Room } | { state: 'waiting'; why: string; hold?: Room; at?: Room } | { state: 'refused'; why: string };
+type Try = { state: 'placed'; r: Room } | { state: 'waiting'; why: string; hold?: Room; at?: Room; owner?: true } | { state: 'refused'; why: string };
 
 /**
  * Where each ask starts now, and why each other one waits or is refused. Room is taken as jobs are placed, so no place is
@@ -333,6 +339,8 @@ type Try = { state: 'placed'; r: Room } | { state: 'waiting'; why: string; hold?
 export function place(i: PlaceIn): Answer[] {
   const rooms = i.places.map((p, k) => roomOf(p, /^m\d+$/.test(p.id) ? Number(p.id.slice(1)) : 1e9 + k));
   const held = new Set<Room>();
+  // Its owner's turn goes ahead of CI on their own PC (Cara, 2026-11-29, picked "Owner's turns first"): held from the gate's claims, and from turns this look.
+  const ownerHeld = new Set(rooms.filter((r) => r.p.ownerTurn));
   const sizeOf = (a: Ask) => a.size ?? SCHED.sizes[a.kind];
   const lends = (r: Room, a: Ask) => {
     const t = r.p.takes[a.kind];
@@ -381,9 +389,10 @@ export function place(i: PlaceIn): Answer[] {
       if (!on.every((r) => r.screens.has(a.scheme))) return { state: 'waiting', why: `a minion's tools hold the screen on ${names(on)}` };
       return { state: 'waiting', why: on.every((r) => r.ran.has(a.scheme)) ? `its scheme already runs a desktop job on ${names(on)}` : `${SCREENS_AHEAD} on ${names(on)}` };
     }
-    const open = screen.filter((r) => !held.has(r));
+    const forOwner = a.kind === 'ci' ? screen.filter((r) => ownerHeld.has(r)) : [];
+    const open = screen.filter((r) => !held.has(r) && !forOwner.includes(r));
     // The held job isn't named: it may be another scheme's, which this job's people can't see.
-    if (!open.length) return { state: 'waiting', why: `held for a bigger job ahead of it on ${names(screen)}` };
+    if (!open.length) return { state: 'waiting', why: forOwner.length ? `held for its owner's turn on ${names(forOwner)}` : `held for a bigger job ahead of it on ${names(screen)}` };
     const warm = a.scheme === null ? undefined : i.warm?.get(a.scheme);
     // A job that has waited long enough counts a little of the place's own use as free (SCHED.ownSlack).
     const forgiven = (r: Room) => (i.now - a.since >= SCHED.ownSlack.afterMs ? Math.min(SCHED.ownSlack.threads, ownOf(r)) : 0);
@@ -409,10 +418,12 @@ export function place(i: PlaceIn): Answer[] {
     if (full(best, a.kind)) return { state: 'waiting', at: best, why: `room on ${best.p.name}: it runs ${plural(best.kinds.get(a.kind)?.count ?? 0, ONE[a.kind])}, the most it takes${away}` };
     if (!mem(best)) return { state: 'waiting', at: best, why: `memory on ${best.p.name}: needs ${a.mem} GB, ${best.mem} free${away}` };
     const room = `room on ${best.p.name}: needs ${plural(needOf(best, size), 'thread')}, ${freeOf(best, a.kind)} free`;
-    if (i.now - a.since < SCHED.bigHoldMs) return { state: 'waiting', at: best, why: room + away };
+    // An owner's turn on their own PC (lends() lets no one else's there) holds CI off it only for room CI's ending would free: not its own turn limit, nor the PC's own use.
+    const owner = a.kind === 'turn' && best.p.type === 'machine' && limitOf(best, 'turn') - usedOf(best, 'turn') >= needOf(best, size) && leftOf(best) + forgiven(best) >= needOf(best, size) ? { owner: true as const } : {};
+    if (i.now - a.since < SCHED.bigHoldMs) return { state: 'waiting', at: best, why: room + away, ...owner };
     // Its place's own use (a game, say) leaves less than it needs even once every job there ends: holding would only stop the jobs that fit.
     if (leftOf(best) + forgiven(best) < needOf(best, size)) return { state: 'waiting', at: best, why: `${room}; the PC's own use leaves too little to hold it for${away}` };
-    return { state: 'waiting', at: best, hold: best, why: `${room}; nothing smaller starts there meanwhile${away}` };
+    return { state: 'waiting', at: best, hold: best, why: `${room}; nothing smaller starts there meanwhile${away}`, ...owner };
   };
 
   /** A turn's own PC goes before perigee once perigee is down to its last share of turn room, or other people's turns hold more than half of it. */
@@ -473,6 +484,10 @@ export function place(i: PlaceIn): Answer[] {
     if (ask.kind === 'turn' && (ask.asker.urgent || ask.asker.resumed) && wait.at) return take(wait.at, needOf(wait.at, size), true);
     if (ask.notAfter !== undefined && i.now >= ask.notAfter) return out('refused', null, `past its deadline, still waiting: ${wait.why}`);
     if (wait.hold) held.add(wait.hold);
+    if (wait.owner && wait.at) {
+      ownerHeld.add(wait.at);
+      return { ...out('waiting', null, wait.why), holds: wait.at.p.id };
+    }
     return out('waiting', null, wait.why);
   };
   return line(i.asks, i.now, i.lastStart).map(({ ask, rung }) => one(ask, rung));

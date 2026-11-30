@@ -73,6 +73,13 @@ export class SchedGate {
   private leases = new Map<string, Lease>();
   /** The wait_why last written per job, so a look that says the same writes nothing. */
   private said = new Map<string, string>();
+  /**
+   * Owners' turns waiting for room on their own PC (place()'s `holds`), each PC with when the turn last asked for it: no
+   * new CI job starts there meanwhile (#2492). A claim ends once the turn is booked anywhere, starts (perigee too) or
+   * ends, waits there for something else, or stops asking for SCHED.ownerHoldMs: so a held CI job waits only while an
+   * owner's turn is waiting for that PC, never for perigee.
+   */
+  private owners = new Map<string, Map<string, number>>();
 
   constructor(deps: GateDeps) {
     this.d = deps;
@@ -98,6 +105,7 @@ export class SchedGate {
       if (now - l.at >= SCHED.leaseMs || !r || (r.started_at !== null && placeOf(r) === l.place)) this.leases.delete(k);
     }
     for (const [k] of this.said) if (!byId.has(k)) this.said.delete(k);
+    this.sweepOwners(now, byId);
     const places = this.board(now, rows, new Set(asks.map((a) => id(a.kind, a.key))));
     const ofAsk = (a: GateAsk): Ask => ({
       kind: a.kind,
@@ -115,6 +123,14 @@ export class SchedGate {
     for (const ans of place({ asks: asks.map(ofAsk), places, now })) {
       const a = asks.find((x) => x.kind === ans.ask.kind && x.key === ans.ask.key)!;
       const k = id(a.kind, a.key);
+      if (a.kind === 'turn') {
+        const claims = this.owners.get(k) ?? new Map<string, number>();
+        if (ans.state === 'placed') claims.clear();
+        else if (ans.holds) claims.set(ans.holds, now);
+        else claims.delete(whereOf(a));
+        if (claims.size) this.owners.set(k, claims);
+        else this.owners.delete(k);
+      }
       if (ans.state === 'placed' && ans.place === whereOf(a)) {
         this.leases.set(k, { kind: a.kind, key: a.key, place: ans.place, size: ans.size, scheme: a.scheme, person: a.person ?? null, screen: !!a.needs?.screen, at: now });
         this.said.delete(k);
@@ -134,6 +150,15 @@ export class SchedGate {
     return out;
   }
 
+  /** Drops the owners' claims whose turn started or ended, or that weren't asked again in SCHED.ownerHoldMs. */
+  private sweepOwners(now: number, byId: ReadonlyMap<string, SchedJob>) {
+    for (const [k, claims] of this.owners) {
+      const r = byId.get(k);
+      for (const [at, when] of claims) if (!r || r.started_at !== null || now - when >= SCHED.ownerHoldMs) claims.delete(at);
+      if (!claims.size) this.owners.delete(k);
+    }
+  }
+
   /** Every place with the jobs booked there now: the books' started rows and the fresh leases (but the asks' own). */
   private board(now: number, rows: readonly SchedJob[], asking: ReadonlySet<string>): Place[] {
     const jobs = new Map<string, Place['jobs'][number][]>();
@@ -143,7 +168,8 @@ export class SchedGate {
       if (at) add(at, { kind: r.kind, size: r.size ?? SCHED.sizes[r.kind], scheme: r.project_id, person: r.person_id, seen: now - r.started_at! >= SCHED.unseenMs, screen: r.kind === 'ci' && !!this.d.screen?.(r) });
     }
     for (const l of this.leases.values()) if (!asking.has(id(l.kind, l.key))) add(l.place, { kind: l.kind, size: l.size, scheme: l.scheme, person: l.person, seen: false, starting: true, screen: l.screen });
-    return this.d.places().map((p) => ({ ...p, off: null, jobs: [...(jobs.get(p.id) ?? []), ...(this.d.extra?.(p.id) ?? [])] }));
+    const owned = new Set([...this.owners.values()].flatMap((c) => [...c.keys()]));
+    return this.d.places().map((p) => ({ ...p, off: null, ...(owned.has(p.id) ? { ownerTurn: true } : {}), jobs: [...(jobs.get(p.id) ?? []), ...(this.d.extra?.(p.id) ?? [])] }));
   }
 
   /**
@@ -152,7 +178,9 @@ export class SchedGate {
    */
   look(ask: Ask): Answer {
     const now = this.d.now();
-    return place({ asks: [ask], places: this.board(now, this.d.open(), new Set([id(ask.kind, ask.key)])), now })[0]!;
+    const rows = this.d.open();
+    this.sweepOwners(now, new Map(rows.map((r) => [id(r.kind, r.key), r])));
+    return place({ asks: [ask], places: this.board(now, rows, new Set([id(ask.kind, ask.key)])), now })[0]!;
   }
 
   /**

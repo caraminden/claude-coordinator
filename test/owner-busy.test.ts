@@ -1,7 +1,7 @@
 // Build 11 P4: a machine's owner pauses CI on it, and the pool leaves them room while they're busy (src/owner-busy.ts).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { BUSY, BusyWatch, busyShare, cleanManners, DEFAULT_MANNERS, heldWords, lendingOpen, mannersKey, mannersOf, OwnerBusy, offWords, ownerCpu, pauseEnd, pauseWords, type BusyLook, type Manners } from '../src/owner-busy.ts';
+import { BUSY, BusyWatch, busyShare, cleanManners, DEFAULT_MANNERS, heldWords, lendingOpen, mannersKey, mannersOf, memNeedGb, OwnerBusy, offWords, ownerCpu, pauseEnd, pauseWords, type BusyLook, type Manners } from '../src/owner-busy.ts';
 import type { Sample } from '../src/ci-load.ts';
 import { place } from '../src/runner-pool.ts';
 
@@ -460,4 +460,15 @@ test('the machine agent reads power and network beside what is in front, and hol
   now += 1;
   hold.tick();
   assert.deepEqual([hold.held(), kids[1].killed], [false, true], 'no word from Citadel for 5 minutes lets go');
+});
+
+test("the memory gate waits for a kind's measured memory where there is one, a GB a thread only where there isn't (friends' PCs F5)", () => {
+  const guessed = { size: 4, measured: { threads: 3.2, runs: 5 } };
+  assert.equal(memNeedGb(guessed), 4);
+  assert.equal(memNeedGb({ size: 4, measured: null }), 4);
+  const measured = { size: 4, measured: { threads: 3.2, runs: 5, mem: { gb: 10.5, runs: 8 } } };
+  assert.equal(memNeedGb(measured), 10.5);
+  const free = 8 * GB;
+  assert.equal(new BusyWatch().see(quiet(T0, { memFree: free, memNeed: memNeedGb(guessed) * GB }), 'Cara'), null, 'guessed 4 GB fits in 8 free');
+  assert.equal(new BusyWatch().see(quiet(T0, { memFree: free, memNeed: memNeedGb(measured) * GB }), 'Cara')?.why, 'only 8 GB of memory free, and the next job needs 10.5 GB');
 });

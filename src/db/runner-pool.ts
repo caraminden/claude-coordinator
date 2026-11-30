@@ -21,6 +21,8 @@ export type PoolRow = {
   ended_at: number | null;
   /** What its runner's samples measured while it ran, in threads (#2333); null: none did. */
   cores: number | null;
+  /** The most memory its runner's tree held at a sample while it ran, in GB (friends' PCs F5); null: none read. */
+  mem_gb: number | null;
 };
 
 /** A job's runner starts so far and the newest one's time (src/runner-pool.ts, #2364). */
@@ -35,7 +37,7 @@ export type PoolLook = {
   /** Jobs the pool would start (P1) or started on a machine at `at`: the newest place each. */
   placed: { repo: string; job_id: number; machine: number }[];
   /** Jobs that ended (or went) at `at`, with what their runner's samples measured (threads, #2333) when any did. */
-  ended: { repo: string; job_id: number; cores?: number | null }[];
+  ended: { repo: string; job_id: number; cores?: number | null; mem_gb?: number | null }[];
   at: number;
 };
 
@@ -51,8 +53,8 @@ export const poolQueries = {
       for (const r of look.ran) ran.run(r.runner, r.ran_on, r.started_at, r.size ?? null, r.repo, r.job_id);
       const placed = this.db.prepare('UPDATE pool_jobs SET placed_machine = ?, placed_at = ? WHERE repo = ? AND job_id = ?');
       for (const r of look.placed) placed.run(r.machine, look.at, r.repo, r.job_id);
-      const ended = this.db.prepare('UPDATE pool_jobs SET ended_at = ?, cores = COALESCE(?, cores) WHERE repo = ? AND job_id = ? AND ended_at IS NULL');
-      for (const r of look.ended) ended.run(look.at, r.cores ?? null, r.repo, r.job_id);
+      const ended = this.db.prepare('UPDATE pool_jobs SET ended_at = ?, cores = COALESCE(?, cores), mem_gb = COALESCE(?, mem_gb) WHERE repo = ? AND job_id = ? AND ended_at IS NULL');
+      for (const r of look.ended) ended.run(look.at, r.cores ?? null, r.mem_gb ?? null, r.repo, r.job_id);
       bookRows(this.db, poolBooks(look), look.at);
       if (!nested) this.db.exec('COMMIT');
     } catch (err) {
@@ -81,15 +83,15 @@ export const poolQueries = {
       .run(before, keep);
   },
   /** Each job kind's (repo and name) last `runs` measured runs, newest first: what its learned size comes from (#2333). */
-  poolMeasured(this: Store, runs: number): { repo: string; name: string; cores: number }[] {
+  poolMeasured(this: Store, runs: number): { repo: string; name: string; cores: number; mem_gb: number | null }[] {
     return this.db
       .prepare(
-        `SELECT repo, name, cores FROM (
-           SELECT repo, name, cores, ended_at, ROW_NUMBER() OVER (PARTITION BY repo, name ORDER BY ended_at DESC, job_id DESC) AS n
+        `SELECT repo, name, cores, mem_gb FROM (
+           SELECT repo, name, cores, mem_gb, ended_at, ROW_NUMBER() OVER (PARTITION BY repo, name ORDER BY ended_at DESC, job_id DESC) AS n
            FROM pool_jobs WHERE cores IS NOT NULL AND ended_at IS NOT NULL)
          WHERE n <= ? ORDER BY repo, name, n`,
       )
-      .all(runs) as { repo: string; name: string; cores: number }[];
+      .all(runs) as { repo: string; name: string; cores: number; mem_gb: number | null }[];
   },
   /** Each job's (`repo#job`) runner starts so far, as the pool last kept them: a restart names its next runner after them (#2364). */
   poolTries(this: Store): Record<string, PoolTries> {

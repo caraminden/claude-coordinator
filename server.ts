@@ -113,7 +113,7 @@ import { type DiskSaid, diskBudget, diskUse, lowDisk, needsOf, type PcUse, type 
 import { MachineNotices } from './src/machine-notices.ts';
 import { POOL as RUNNER_POOL } from './src/runner-pool.ts';
 import { PcMeter, type ReplayResult } from './src/pc-meter.ts';
-import { BUSY, busyShare, mannersOf, OwnerBusy, type OwnerUse, offWords } from './src/owner-busy.ts';
+import { BUSY, busyShare, mannersOf, memNeedGb, OwnerBusy, type OwnerUse, offWords } from './src/owner-busy.ts';
 import { holds } from './src/test-box.ts';
 import { actionsMinutes, FALLBACK, Fallbacks, type Gh, PERIGEE_HEAVY, perigeeRunner, restartOnGithub } from './src/runner-fallback.ts';
 import { readPressure } from './src/host-load.ts';
@@ -2713,7 +2713,7 @@ function poolPcs(): PoolPc[] {
     const lends = projects.filter((p) => lendsCi(store, m, p)).map((p) => p.id);
     const next = runnerPool.view().line.find((j) => !j.starting && lends.includes(j.scheme));
     // shortcut: a job new since the last pass is checked against a plain CI job's need for that one pass; a per-job memory fit in place() is the upgrade.
-    const look = ownerBusy.look(m.id, (next?.size ?? COST.ci) * BUSY.memPerThreadGb);
+    const look = ownerBusy.look(m.id, memNeedGb(next ?? { size: COST.ci, measured: null }));
     const use = lends.length ? look : null;
     return [
       {

@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { CiLoad } from '../src/ci-load.ts';
 import { Store } from '../src/db.ts';
-import { BusyWatch, busyShare, offWords } from '../src/owner-busy.ts';
+import { BusyWatch, busyShare, memNeedGb, offWords } from '../src/owner-busy.ts';
 import { learnedSize, percentile, POOL, runnerCpuOf, type RunnerCpu } from '../src/runner-pool.ts';
 import { books, job, NOW, PEEK, poolWorld, TOC } from './pool-fixtures.ts';
 
@@ -300,8 +300,8 @@ test("a game on a quiet PC, rebuilt: one or two small jobs run, and ToC's big jo
   const load = fresh();
   // ToC's check measured 13 threads over its runs (today's slots read 12.6 to 14.7 under it), its lint 1.6.
   const rows: PoolRow[] = [1, 2, 3].flatMap((n) => [
-    { repo: 'caraminden/theory-of-crafting', job_id: 900 + n, run_id: 900 + n, project_id: TOC, name: 'check', labels: '[]', size: 4, ship: 0, first_seen: 0, placed_machine: null, placed_at: null, runner: null, ran_on: null, started_at: null, ended_at: n, cores: 13 },
-    { repo: 'caraminden/theory-of-crafting', job_id: 910 + n, run_id: 910 + n, project_id: TOC, name: 'lint', labels: '[]', size: 4, ship: 0, first_seen: 0, placed_machine: null, placed_at: null, runner: null, ran_on: null, started_at: null, ended_at: n, cores: 1.6 },
+    { repo: 'caraminden/theory-of-crafting', job_id: 900 + n, run_id: 900 + n, project_id: TOC, name: 'check', labels: '[]', size: 4, ship: 0, first_seen: 0, placed_machine: null, placed_at: null, runner: null, ran_on: null, started_at: null, ended_at: n, cores: 13, mem_gb: null },
+    { repo: 'caraminden/theory-of-crafting', job_id: 910 + n, run_id: 910 + n, project_id: TOC, name: 'lint', labels: '[]', size: 4, ship: 0, first_seen: 0, placed_machine: null, placed_at: null, runner: null, ran_on: null, started_at: null, ended_at: n, cores: 1.6, mem_gb: null },
   ]);
   const w = poolWorld({ limit: 32, store: books(rows) });
   // Rebuilt, not read: no stored sample is known to be her game alone. Windowed (a full-screen game steps the PC back
@@ -349,7 +349,25 @@ test("a game on a quiet PC, rebuilt: one or two small jobs run, and ToC's big jo
 
 test("a job bigger than the PC's share waits for all of the share, not for room it never leaves, and doesn't hold the machine for ever (#2333 review)", () => {
   // ToC's check measured 8 threads on an 8-thread PC: 80% of it is 6, so it could never find 8 free.
-  const rows: PoolRow[] = [1, 2, 3].map((n) => ({ repo: 'caraminden/theory-of-crafting', job_id: 900 + n, run_id: 900 + n, project_id: TOC, name: 'check', labels: '[]', size: 4, ship: 0, first_seen: 0, placed_machine: null, placed_at: null, runner: null, ran_on: null, started_at: null, ended_at: n, cores: 8 }));
+  const rows: PoolRow[] = [1, 2, 3].map((n) => ({
+    repo: 'caraminden/theory-of-crafting',
+    job_id: 900 + n,
+    run_id: 900 + n,
+    project_id: TOC,
+    name: 'check',
+    labels: '[]',
+    size: 4,
+    ship: 0,
+    first_seen: 0,
+    placed_machine: null,
+    placed_at: null,
+    runner: null,
+    ran_on: null,
+    started_at: null,
+    ended_at: n,
+    cores: 8,
+    mem_gb: null,
+  }));
   const w = poolWorld({ store: books(rows) });
   w.desk.pc = { threads: 8, used: 2 };
   let v = w.pool.pass(w.sight([w.j(w.toc, 1, { name: 'check' })]));
@@ -399,7 +417,7 @@ test("a machine's booked CI threads on one OS: what its owner's own use is recko
 test('Done line (#2275, Cara: "run a few at a time while I am playing a game"): while a windowed game keeps her busy, the pool runs fewer CI jobs, not zero and not all', () => {
   const { db, desk, fresh } = replayWorld();
   const load = fresh();
-  const lint = (n: number): PoolRow => ({ repo: 'caraminden/theory-of-crafting', job_id: 910 + n, run_id: 910 + n, project_id: TOC, name: 'lint', labels: '[]', size: 4, ship: 0, first_seen: 0, placed_machine: null, placed_at: null, runner: null, ran_on: null, started_at: null, ended_at: n, cores: 1.6 });
+  const lint = (n: number): PoolRow => ({ repo: 'caraminden/theory-of-crafting', job_id: 910 + n, run_id: 910 + n, project_id: TOC, name: 'lint', labels: '[]', size: 4, ship: 0, first_seen: 0, placed_machine: null, placed_at: null, runner: null, ran_on: null, started_at: null, ended_at: n, cores: 1.6, mem_gb: null });
   const w = poolWorld({ limit: 32, store: books([1, 2, 3].map(lint)) });
   // Rebuilt: a windowed game (no full-screen signal) at 55% of 32 threads, over owner-busy's half-the-CPU line; each
   // running lint adds its 1.6 threads (5%). The pool's passes feed the owner's busy watch, as server.ts does.
@@ -433,4 +451,79 @@ test('Done line (#2275, Cara: "run a few at a time while I am playing a game"): 
   );
   load.stop();
   db.db.close();
+});
+
+// Friends' PCs F5 (Cara, 2026-11-29, "job sizes that are measured, not guessed"): each kind's memory is measured like its threads.
+const GIB = 1024 ** 3;
+test("a job kind's memory size is the 90th percentile of its runs' peaks, kept in the books, shown on the line and read back after a restart; the gate uses it, else a GB a thread (friends' PCs F5)", () => {
+  const w = poolWorld({ limit: 16 });
+  const suite = (id: number, o = {}) => w.j(w.toc, id, { name: 'test', ...o });
+  const run = (id: number, peaks: number[]) => {
+    w.tick(POOL.pollMs);
+    w.pool.pass(w.sight([suite(id, { status: 'in_progress', runner: `pool-m1-l1-j${id}` })]));
+    for (const gib of peaks) {
+      w.tick(POOL.pollMs);
+      w.desk.cpu = [{ ...slotCpu(w.now() - 1, 2), mem: gib * GIB }];
+      w.pool.pass(w.sight([suite(id, { status: 'in_progress', runner: `pool-m1-l1-j${id}` })]));
+    }
+    w.tick(POOL.pollMs);
+    w.desk.cpu = [];
+    return w.pool.pass(w.sight([]));
+  };
+  let v = w.pool.pass(w.sight([suite(11)]));
+  assert.equal(memNeedGb(v.line[0]), 4, 'no run measured: a GB a thread of its size');
+  run(11, [1.2, 3.14, 2]);
+  assert.equal(w.store.rows.find((r) => r.job_id === 11)!.mem_gb, 3.1, "the run's peak, not its last sample");
+  v = w.pool.pass(w.sight([suite(12)]));
+  assert.deepEqual(v.line[0].measured?.mem, { gb: 3.1, runs: 1 });
+  assert.equal(memNeedGb(v.line[0]), 3.1, 'measured: its own, whatever its threads');
+  // Ten runs more: the 90th percentile of the last 10 (the first, 3.1, is the 11th and drops out).
+  for (let i = 0; i < 10; i++) run(100 + i, [i === 9 ? 9 : i + 1]);
+  v = w.pool.pass(w.sight([suite(12)]));
+  assert.deepEqual(v.line[0].measured?.mem, { gb: 9, runs: 10 }, '1, 2, … 8, 9, 9: nearest rank 9 of 10');
+  // A run whose samples carried no memory keeps what was measured and adds no run.
+  w.tick(POOL.pollMs);
+  w.pool.pass(w.sight([suite(13, { status: 'in_progress', runner: 'pool-m1-l1-j13' })]));
+  w.tick(POOL.pollMs);
+  w.desk.cpu = [slotCpu(w.now() - 1, 2)];
+  w.pool.pass(w.sight([suite(13, { status: 'in_progress', runner: 'pool-m1-l1-j13' })]));
+  w.tick(POOL.pollMs);
+  w.desk.cpu = [];
+  w.pool.pass(w.sight([]));
+  assert.equal(w.store.rows.find((r) => r.job_id === 13)!.mem_gb, null);
+  // After a restart the books give it again; a kind measured before memory was kept has none until a run has one.
+  const again = poolWorld({ limit: 16, store: w.store });
+  v = again.pool.pass(again.sight([again.j(again.toc, 14, { name: 'test' }), again.j(again.toc, 15, { name: 'lint' })]));
+  assert.deepEqual(
+    v.line.map((x) => [x.name, x.measured?.mem?.gb ?? null]),
+    [
+      ['test', 9],
+      ['lint', null],
+    ],
+  );
+});
+
+test("the books keep a run's memory peak with its run, and each kind's last runs' peaks come back newest first (friends' PCs F5)", () => {
+  const store = new Store(':memory:');
+  const seen = (job_id: number) => ({ repo: 'o/toc', job_id, run_id: job_id, project_id: TOC, name: 'test', labels: '[]', size: 4, ship: 0, first_seen: NOW });
+  store.poolLook({ seen: [1, 2, 3].map(seen), ran: [], placed: [], ended: [], at: NOW });
+  store.poolLook({ seen: [], ran: [], placed: [], ended: [{ repo: 'o/toc', job_id: 1, cores: 4, mem_gb: 2.5 }], at: NOW + 1 });
+  store.poolLook({
+    seen: [],
+    ran: [],
+    placed: [],
+    ended: [
+      { repo: 'o/toc', job_id: 2, cores: 5 },
+      { repo: 'o/toc', job_id: 3, cores: 6, mem_gb: 3 },
+    ],
+    at: NOW + 2,
+  });
+  assert.deepEqual(
+    store.poolMeasured(5).map((r) => [r.cores, r.mem_gb]),
+    [
+      [6, 3],
+      [5, null],
+      [4, 2.5],
+    ],
+  );
 });

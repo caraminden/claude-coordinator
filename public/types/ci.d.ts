@@ -426,7 +426,7 @@ export interface CiRead {
 }
 
 /** A job kind's measured runs (src/runner-pool.ts Measured): their percentile in threads, over how many. */
-export type CiPoolMeasured = { threads: number; runs: number } | null;
+export type CiPoolMeasured = { threads: number; runs: number; mem?: { gb: number; runs: number } } | null;
 
 /** One job in the runner pool's line (src/runner-pool.ts PoolLineJob). */
 export interface CiPoolJob {

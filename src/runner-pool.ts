@@ -160,6 +160,8 @@ export interface RunnerCpu {
   dir: string;
   /** Threads it used, on average since the sample before. */
   threads: number;
+  /** Memory its whole tree held at the sample, in bytes (friends' PCs F5); left out: its agent sent none. */
+  mem?: number;
   /** When the sample was taken (ms). */
   at: number;
 }
@@ -553,8 +555,11 @@ export interface PcUse {
   used: number;
 }
 
-/** What a job kind's runs measured: its percentile in threads, over how many runs; null before any. */
-export type Measured = { threads: number; runs: number } | null;
+/**
+ * What a job kind's runs measured: its percentile in threads, over how many runs; null before any. `mem`: the same for the
+ * memory a run peaked at, in GB (friends' PCs F5); left out until a run with a memory sample ended.
+ */
+export type Measured = { threads: number; runs: number; mem?: { gb: number; runs: number } } | null;
 
 /** One job in the line, as the CI page shows it. */
 export interface PoolLineJob {
@@ -652,7 +657,7 @@ export interface PoolDeps {
     poolOpen(): PoolRow[];
     poolLastStarts(): { project_id: number; at: number; machine: number | null }[];
     /** Each job kind's last `runs` measured runs, newest first (#2333); left out, none. */
-    poolMeasured?(runs: number): { repo: string; name: string; cores: number }[];
+    poolMeasured?(runs: number): { repo: string; name: string; cores: number; mem_gb?: number | null }[];
     /** Each job's runner starts so far and the newest one's time, as poolSaveTries last kept them (#2364); left out, none are kept. */
     poolTries?(): Record<string, PoolTries>;
     poolSaveTries?(tries: Record<string, PoolTries>): void;
@@ -718,8 +723,10 @@ export class RunnerPool {
   private strandedJobs = new Map<number, { job: string; labels: string[] }[]>();
   /** Each job kind's measured runs (threads), newest first, at most POOL.measure.runs (#2333). */
   private runs = new Map<string, number[]>();
+  /** Each job kind's runs' memory peaks in GB, newest first, at most POOL.measure.runs (friends' PCs F5). */
+  private memRuns = new Map<string, number[]>();
   /** A running job's runner samples so far (threads), and the newest one's time. */
-  private taking = new Map<string, { at: number; threads: number[] }>();
+  private taking = new Map<string, { at: number; threads: number[]; mem: number }>();
   private current: PoolView = { at: 0, line: [], machines: [], watching: true };
   /** Each machine's last end of a CI job there (ms), by its agent's word or the job leaving GitHub's lists (#2363). */
   private endedAt = new Map<number, number>();
@@ -859,9 +866,13 @@ export class RunnerPool {
 
   /** What a job kind's runs measured. */
   private measuredOf(repo: string, name: string): Measured {
-    const runs = countedRuns(this.runs.get(kindOf(repo, name)) ?? []);
+    const k = kindOf(repo, name);
+    const runs = countedRuns(this.runs.get(k) ?? []);
     const p = percentile(runs, POOL.measure.pct);
-    return p === null ? null : { threads: Math.round(p * 10) / 10, runs: runs.length };
+    if (p === null) return null;
+    const mem = countedRuns(this.memRuns.get(k) ?? []);
+    const m = percentile(mem, POOL.measure.pct);
+    return { threads: Math.round(p * 10) / 10, runs: runs.length, ...(m === null ? {} : { mem: { gb: Math.round(m * 10) / 10, runs: mem.length } }) };
   }
 
   pass(sight: PoolSight): PoolView {
@@ -879,6 +890,7 @@ export class RunnerPool {
       for (const r of this.d.store.poolMeasured?.(POOL.measure.runs) ?? []) {
         const k = kindOf(r.repo, r.name);
         this.runs.set(k, [...(this.runs.get(k) ?? []), r.cores]);
+        if (r.mem_gb != null) this.memRuns.set(k, [...(this.memRuns.get(k) ?? []), r.mem_gb]);
       }
     }
     const open = this.open;
@@ -899,8 +911,8 @@ export class RunnerPool {
       const hit = runnerCpuOf(o.runner, o.repo, pcs.find((m) => m.id === o.ranOn)?.cpu ?? []);
       if (!hit || hit.at <= (o.startedAt ?? Infinity)) continue;
       sampled.add(key);
-      const t = this.taking.get(key) ?? { at: 0, threads: [] };
-      if (hit.at > t.at) this.taking.set(key, { at: hit.at, threads: [...t.threads, hit.threads] });
+      const t = this.taking.get(key) ?? { at: 0, threads: [], mem: 0 };
+      if (hit.at > t.at) this.taking.set(key, { at: hit.at, threads: [...t.threads, hit.threads], mem: Math.max(t.mem, hit.mem ?? 0) });
     }
     /** A job seen on a runner (a new one: GitHub's swaps included) is booked where that runner is. */
     const ran = (o: Open, runner: string) => {
@@ -932,7 +944,13 @@ export class RunnerPool {
         const k = kindOf(o.repo, o.name);
         this.runs.set(k, [cores, ...(this.runs.get(k) ?? [])].slice(0, POOL.measure.runs));
       }
-      look.ended.push({ repo: o.repo, job_id: o.id, cores });
+      // The most its tree held at any sample: what a start of its kind must leave free (friends' PCs F5).
+      const memGb = t && t.mem > 0 ? Math.round((t.mem / 1024 ** 3) * 10) / 10 : null;
+      if (cores !== null && memGb !== null) {
+        const k = kindOf(o.repo, o.name);
+        this.memRuns.set(k, [memGb, ...(this.memRuns.get(k) ?? [])].slice(0, POOL.measure.runs));
+      }
+      look.ended.push({ repo: o.repo, job_id: o.id, cores, mem_gb: cores === null ? null : memGb });
       this.open.delete(key);
       // Its agent's word, when it came first, is the nearer end.
       if (o.runner && !this.gone.delete(o.runner.toLowerCase()) && o.ranOn !== null) this.endedAt.set(o.ranOn, now);

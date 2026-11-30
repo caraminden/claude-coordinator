@@ -64,11 +64,11 @@ export function books(rows: PoolRow[] = []) {
       for (const r of l.seen) {
         const had = rows.find((x) => x.repo === r.repo && x.job_id === r.job_id);
         if (had) had.ended_at = null;
-        else rows.push({ ...r, placed_machine: null, placed_at: null, runner: null, ran_on: null, started_at: null, ended_at: null, cores: null });
+        else rows.push({ ...r, placed_machine: null, placed_at: null, runner: null, ran_on: null, started_at: null, ended_at: null, cores: null, mem_gb: null });
       }
       for (const r of l.placed) Object.assign(rows.find((x) => x.repo === r.repo && x.job_id === r.job_id)!, { placed_machine: r.machine, placed_at: l.at });
       for (const r of l.ran) Object.assign(rows.find((x) => x.repo === r.repo && x.job_id === r.job_id)!, { runner: r.runner, ran_on: r.ran_on, started_at: r.started_at, ...(r.size === undefined ? {} : { size: r.size }) });
-      for (const r of l.ended) Object.assign(rows.find((x) => x.repo === r.repo && x.job_id === r.job_id)!, { ended_at: l.at, ...(r.cores == null ? {} : { cores: r.cores }) });
+      for (const r of l.ended) Object.assign(rows.find((x) => x.repo === r.repo && x.job_id === r.job_id)!, { ended_at: l.at, ...(r.cores == null ? {} : { cores: r.cores }), ...(r.mem_gb == null ? {} : { mem_gb: r.mem_gb }) });
     },
     tries: {} as Record<string, PoolTries>,
     poolTries() {
@@ -80,8 +80,8 @@ export function books(rows: PoolRow[] = []) {
     poolOpen: () => rows.filter((r) => r.ended_at === null),
     poolLastStarts: () => [],
     poolMeasured: (runs: number) => {
-      const out: { repo: string; name: string; cores: number }[] = [];
-      for (const r of rows.filter((x) => x.cores !== null && x.ended_at !== null).sort((a, b) => b.ended_at! - a.ended_at!)) if (out.filter((o) => o.repo === r.repo && o.name === r.name).length < runs) out.push({ repo: r.repo, name: r.name, cores: r.cores! });
+      const out: { repo: string; name: string; cores: number; mem_gb: number | null }[] = [];
+      for (const r of rows.filter((x) => x.cores !== null && x.ended_at !== null).sort((a, b) => b.ended_at! - a.ended_at!)) if (out.filter((o) => o.repo === r.repo && o.name === r.name).length < runs) out.push({ repo: r.repo, name: r.name, cores: r.cores!, mem_gb: r.mem_gb });
       return out;
     },
   };

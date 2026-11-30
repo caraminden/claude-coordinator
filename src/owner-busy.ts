@@ -72,6 +72,12 @@ export interface BusyState {
   memory: boolean;
 }
 
+/**
+ * What the next job needs in memory, in GB (friends' PCs F5): its kind's measured peak (the 90th percentile of its last runs'),
+ * else BUSY.memPerThreadGb a thread of its size, for a kind with no run that had a memory sample yet.
+ */
+export const memNeedGb = (job: { size: number; measured: { threads: number; mem?: { gb: number } } | null }): number => job.measured?.mem?.gb ?? job.size * BUSY.memPerThreadGb;
+
 const gb = (bytes: number) => Math.round((bytes / 1024 ** 3) * 10) / 10;
 
 /** Why a look makes the machine busy right now (before the 2-minute CPU rule and the quiet minutes), or null; `past`: the same in the past tense, for the quiet minutes, before " until <time>". */

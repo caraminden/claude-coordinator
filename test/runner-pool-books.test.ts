@@ -344,7 +344,7 @@ test("the pool's books in the real table: seen, placed, ran, ended, seen again, 
     at: NOW + 3,
   });
   const row = (id: number) => store.poolOpen().find((r) => r.job_id === id);
-  assert.deepEqual({ ...row(1)!, labels: JSON.parse(row(1)!.labels) }, { ...seen(1, PEEK), labels: ['self-hosted'], placed_machine: 4, placed_at: NOW, runner: 'DESK-1', ran_on: 4, started_at: NOW + 1, ended_at: null, cores: null });
+  assert.deepEqual({ ...row(1)!, labels: JSON.parse(row(1)!.labels) }, { ...seen(1, PEEK), labels: ['self-hosted'], placed_machine: 4, placed_at: NOW, runner: 'DESK-1', ran_on: 4, started_at: NOW + 1, ended_at: null, cores: null, mem_gb: null });
   assert.equal(row(3), undefined, 'ended');
   // A second start doesn't move started_at; a job seen again after it ended opens again, the rest of its row kept.
   store.poolLook({ seen: [seen(3, MANDATE)], ran: [{ repo: 'o/peek', job_id: 1, runner: 'DESK-9', ran_on: 4, started_at: NOW + 50 }], placed: [], ended: [], at: NOW + 4 });

@@ -487,7 +487,7 @@ export class CiLoad {
     return (['windows', 'linux'] as const).flatMap((os) => {
       const s = this.latest.get(`${machineId}:${os}`);
       if (!s || now - s.at > STALE_MS) return [];
-      return s.runners.map((r) => ({ os, repo: r.repo.toLowerCase(), name: r.name, dir: r.dir, threads: (r.cpu / 100) * s.cores, at: s.at }));
+      return s.runners.map((r) => ({ os, repo: r.repo.toLowerCase(), name: r.name, dir: r.dir, threads: (r.cpu / 100) * s.cores, mem: r.mem, at: s.at }));
     });
   }
 

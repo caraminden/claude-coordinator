@@ -214,6 +214,12 @@ a.settings-page-link .settings-row-title { display: inline-flex; align-items: ce
   .acct .meters { order: 2; }
   .acct .acct-size { order: 1; }
 }
+/* The API-key overflow account (#2487), under the plan accounts. */
+.api-overflow { display: flex; flex-direction: column; gap: 0.6rem; margin-top: 1rem; }
+.api-overflow > h4, .api-overflow > p { margin: 0; }
+.api-overflow .acct .meters .meter-text { white-space: normal; }
+.api-how > summary { cursor: pointer; color: var(--muted); padding: max(0.2rem, var(--tap-pad)) 0; }
+.api-how > p { margin: 0.3rem 0 0; }
 .account-card .link-kinds { margin: 0; padding-left: 1.1rem; display: flex; flex-direction: column; gap: 0.2rem; }
 .account-card .link-steps p { margin: 0; }
 .account-card .link-steps ol { margin: 0.2rem 0 0; padding-left: 1.3rem; display: flex; flex-direction: column; gap: 0.2rem; }

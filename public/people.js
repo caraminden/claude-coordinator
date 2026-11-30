@@ -6,6 +6,7 @@ import { codexToggle, codexWindowsBlock, renderUsage, setCodex } from './core.js
 import { PLAN_NAMES } from './claudeusage.js';
 import { settingsHelp, settingsRow, settingsTabs, settingsTitle } from './settings.js';
 import { hideButton } from './hidden.js';
+import { meter } from './look.js';
 import { copyText } from './ui/markdown.js';
 import { optimistic } from './ui/optimistic.js';
 import { loadingLine } from './ui/state.js';
@@ -685,7 +686,14 @@ function apiOverflow(st, render) {
   const send = (/** @type {string} */ method, /** @type {object | undefined} */ body) => api('api/me/claude/api', { method, ...(body ? { body } : {}) });
   const go = (/** @type {ClaudeState} */ next, /** @type {() => Promise<ClaudeState>} */ request, /** @type {string} */ label) => optimistic({ key: 'claude-api', sets: 'claude-api', apply: () => render(next), send: request, undo: () => render(st), label }).then(render, () => {});
   const capInput = (/** @type {number} */ value) => h('input', { type: 'number', name: 'cap', min: '1', max: '5000', step: '1', value: String(value), inputmode: 'decimal', class: 'cap-input', 'aria-label': 'Spend cap in dollars' });
-  const what = h('p', { class: 'small' }, 'Optional. When every Claude account above is nearly full, your minions and Taskmasters carry on on your own Anthropic API key, paid by the token, up to your cap. They go back to a plan as soon as one has room. App chats, reviews and machines never use it.');
+  const lead = h('p', { class: 'small' }, 'Optional: once every Claude account above is nearly full, your minions and Taskmasters carry on on your own Anthropic API key, up to your cap.');
+  const how = h(
+    'details',
+    { class: 'api-how small' },
+    h('summary', {}, 'How it works'),
+    h('p', {}, 'It is paid by the token, at API prices. Turns go back to a plan as soon as one has room; app chats, reviews and machines never use the key.'),
+    h('p', {}, 'Make a key on ', h('a', { href: 'https://console.anthropic.com/settings/keys', target: '_blank', rel: 'noopener' }, "the Claude Console's API keys page"), ' and paste it here. It is kept encrypted on the server and never shown again; only its last four characters are.'),
+  );
   if (!a) {
     const key = h('input', { type: 'password', ...noAutofill('anthropic-api-key', 'new-password'), spellcheck: 'false', placeholder: 'sk-ant-api03-…', required: true });
     const cap = capInput(API_DEFAULT_CAP);
@@ -697,14 +705,7 @@ function apiOverflow(st, render) {
       if (!k || !(c > 0)) return;
       go({ ...st, api: { last4: k.slice(-4), cap_usd: c, spent_usd: 0, failed: false, ready: true } }, () => send('PUT', { key: k, cap: c }), 'add your API key');
     };
-    return h(
-      'div',
-      { class: 'api-overflow' },
-      h('h4', {}, 'API key overflow ', h('span', { class: 'link-chip off' }, 'Off')),
-      what,
-      h('p', { class: 'small' }, 'Make a key on ', h('a', { href: 'https://console.anthropic.com/settings/keys', target: '_blank', rel: 'noopener' }, "the Claude Console's API keys page"), ', then paste it here. It is kept encrypted on the server and never shown again; only its last four characters are.'),
-      form,
-    );
+    return h('div', { class: 'api-overflow' }, h('h4', {}, 'API key overflow ', h('span', { class: 'link-chip off' }, 'Off')), lead, how, form);
   }
   const now = Date.now();
   const limited = !!a.limitedUntil && a.limitedUntil > now;
@@ -742,7 +743,6 @@ function apiOverflow(st, render) {
     'div',
     { class: 'api-overflow' },
     h('h4', {}, 'API key overflow ', h('span', { class: `link-chip ${cls}` }, chip)),
-    what,
     h(
       'ol',
       { class: 'acct-list' },
@@ -752,10 +752,11 @@ function apiOverflow(st, render) {
         h('span', { class: 'n' }, '$'),
         h('span', { class: 'who' }, h('strong', {}, `API key …${a.last4}`)),
         h('span', { class: 'acts' }, remove),
-        h('span', { class: 'meters' }, `${usd(a.spent_usd)} of ${usd(a.cap_usd)} spent (${pct}%)${a.failed ? ': Anthropic refused this key, so add it again' : ''}`),
+        h('span', { class: 'meters', 'data-hue': pct >= 100 ? 'danger' : pct >= 80 ? 'waiting' : 'done' }, meter(a.spent_usd / (a.cap_usd || 1), `${usd(a.spent_usd)} of ${usd(a.cap_usd)} spent (${pct}%)${a.failed ? ': Anthropic refused this key, so add it again' : ''}`)),
       ),
     ),
     capForm,
+    how,
   );
 }
 

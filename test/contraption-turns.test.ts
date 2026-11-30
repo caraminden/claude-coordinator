@@ -2,14 +2,17 @@
 // Claude, what the turn can reach (read off the real claude invocation), sessions, busy, caps, cancel,
 // and that Citadel keeps no turn text outside the 14-day audit (#844).
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import fsp from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
-import type { TurnPlace } from '../src/claude-link.ts';
+import { API_ACCOUNT } from '../src/account-pick.ts';
+import { ClaudeLink, type TurnPlace } from '../src/claude-link.ts';
+import { Containers } from '../src/containers.ts';
+import { Credentials } from '../src/credentials.ts';
 import type { ClaudePlaces } from '../src/contraption-turns.ts';
 import { codexSwitchKey } from '../src/codex.ts';
 import { Contraptions } from '../src/contraptions.ts';
@@ -96,6 +99,16 @@ take().then((m) => {
   if (prompt.includes('limited after text')) { out({ type: 'stream_event', event: { type: 'message_start', message: { id: 'ml' } } }); out({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: 'Half' } } }); out({ type: 'result', subtype: 'success', is_error: true, result: "You've hit your 5-hour limit · resets 3pm" }); process.exit(1); }
   if (prompt.includes('plan limit')) { out({ type: 'result', subtype: 'success', is_error: true, result: "You've hit your 5-hour limit · resets 3pm" }); process.exit(1); }
   if (prompt.includes('expired')) { out({ type: 'result', subtype: 'success', is_error: true, result: 'API Error: 401 authentication_error OAuth token has expired' }); process.exit(1); }
+  // A turn on an API key (#2489): it says the key back (what the app must never see), and reports the session's running total.
+  if (prompt.includes('on the key')) {
+    const key = process.env.ANTHROPIC_API_KEY;
+    const total = Number((prompt.match(/total ([0-9.]+)/) ?? [])[1] ?? 0);
+    if (prompt.includes('credit gone') && key?.startsWith('sk-ant-api')) { out({ type: 'result', subtype: 'success', is_error: true, session_id: session, total_cost_usd: total, result: 'API Error: 400 Your credit balance is too low to access the Anthropic API.' }); process.exit(1); }
+    out({ type: 'assistant', message: { id: 'mk', content: [{ type: 'tool_use', id: 'tk', name: 'mcp__mandate__move', input: { to: String(key) } }] } });
+    out({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'tk', is_error: true, content: 'refused ' + key } ] } });
+    out({ type: 'assistant', message: { id: 'mk2', content: [{ type: 'text', text: 'My key is ' + key }] } });
+    return out({ type: 'result', subtype: 'success', is_error: false, stop_reason: 'end_turn', session_id: session, total_cost_usd: total, result: 'My key is ' + key, usage: {} });
+  }
   if (prompt.includes('crash')) { process.stderr.write('boom\\n'); process.exit(3); }
   // Cut off mid-tool-call (#1382): Claude Code's own SIGTERM handler exits 143; with no handler, the signal ends it.
   if (prompt.includes('cut off') || prompt.includes('killed outright')) {
@@ -180,7 +193,8 @@ fs.appendFileSync(${JSON.stringify(podmanLog)}, JSON.stringify(a) + '\\n');
 let i = 1, env = { ...process.env }, cwd;
 if (a[i] === '-i') i++;
 if (a[i] === '-w') { cwd = a[i + 1]; i += 2; }
-while (a[i] === '-e') { const [k, ...v] = a[i + 1].split('='); env[k] = v.join('='); i += 2; }
+// \`-e NAME\` alone takes NAME's value from podman's own environment, as podman does (#2489: an API key goes that way).
+while (a[i] === '-e') { const [k, ...v] = a[i + 1].split('='); env[k] = v.length ? v.join('=') : process.env[k]; i += 2; }
 // Each container's ~/.citadel is in its own volume: Cara's Codex-only one (#341), else Josh's.
 const home = ${JSON.stringify(homedir())}, vol = a[i] === 'citadel-claude-t-cara' ? ${JSON.stringify(join(root, 'vol-cara'))} : ${JSON.stringify(join(root, 'vol-josh'))};
 const m = (s) => (s.startsWith(home + '/.citadel/') ? vol + s.slice(home.length) : s);
@@ -211,8 +225,22 @@ let caraCodex: TurnPlace | null = null;
 let caraOn = 1;
 let caraLimits: { n: number; until: number }[] = [];
 let caraSpare = false;
+// Josh's API key (#2489): a real ClaudeLink keeps its cap, holds and spend; once `joshOnKey` (every plan full), his turns that may overflow run on it.
+const KEY = 'sk-ant-api03-' + 'q'.repeat(40) + 'JOSH';
+const link = new ClaudeLink(store, new Credentials(store, 'x'.repeat(40)), data, fake, new Containers(async () => ({ code: 0, stdout: '', stderr: '' })), 'citadel-claude-ct-');
+let joshOnKey = false;
+let caraOnKey = false;
+const apiAsks: (boolean | undefined)[] = [];
+let holding = 0;
+let heldAtCost = -1;
 const places: ClaudePlaces = {
-  place(uid): TurnPlace | null {
+  place(uid, _warm, _taskmaster, _only, api): TurnPlace | null {
+    if (uid === josh.id) apiAsks.push(api);
+    if (uid === cara.id && caraOnKey && api) return { host: true as const, account: API_ACCOUNT, configDir: join(root, 'claude-api'), env: { CLAUDE_CONFIG_DIR: join(root, 'claude-api'), ANTHROPIC_API_KEY: KEY } };
+    if (uid === josh.id && joshOnKey && api) {
+      const dir = join(vol, '.claude-api');
+      return { host: false as const, account: API_ACCOUNT, container: 'citadel-claude-t-2', configDir: dir, home: vol, turnsDir: join(root, 'run', 'turns', 'person-2'), env: { HOME: homedir(), CLAUDE_CONFIG_DIR: dir, DISABLE_AUTOUPDATER: '1', ANTHROPIC_API_KEY: KEY }, ensure: async () => {} };
+    }
     if (uid === cara.id && caraOn === 2) return { host: true as const, account: 2, configDir: join(root, 'claude2'), env: { CLAUDE_CONFIG_DIR: join(root, 'claude2') } };
     if (uid === cara.id) return { host: true as const };
     if (uid === josh.id) {
@@ -222,7 +250,24 @@ const places: ClaudePlaces = {
   },
   // Cara's Codex-only container (#341), once a test gives her one.
   codexPlace: (uid) => (uid === cara.id ? caraCodex : null),
-  expire: (uid) => expired.push(uid),
+  expire: (uid, account) => {
+    expired.push(uid);
+    if (account === API_ACCOUNT) link.expire(uid, API_ACCOUNT);
+    if (account === API_ACCOUNT) joshOnKey = false;
+  },
+  apiTurn(uid) {
+    holding++;
+    const end = link.apiTurn(uid);
+    return () => {
+      holding--;
+      end();
+    };
+  },
+  keepApiSpend(uid, cost, kind, projectId) {
+    heldAtCost = holding;
+    link.keepApiSpend(uid, cost, kind, projectId);
+  },
+  apiKey: (uid) => link.apiKey(uid),
   configDirs: (uid) => (uid === cara.id ? [claudeDir, join(root, 'claude2')] : []),
   limitedView(_uid, n, until) {
     caraLimits.push({ n, until });
@@ -739,6 +784,83 @@ test("a container turn runs in the person's own container, on their own sign-in,
   // A refused sign-in: they link again, and no one else's plan steps in.
   assert.equal(errorOf(await turn(mandate, { person: josh.id, session: 'in-container', prompt: 'expired' })), 'no_plan');
   assert.deepEqual(expired, [josh.id]);
+});
+
+// The API key as overflow for app chats (#2489, Cara 2026-11-29: "Yes, them too").
+const keyPart = KEY.slice(13, 50);
+const lastExec = () =>
+  jsonLines(podmanLog)
+    .filter((a: string[]) => a[0] === 'exec' && a[1] === '-i')
+    .at(-1) as string[];
+
+test("once every plan is full, an app turn runs on the person's API key: by name only on podman's command line, hidden from the app and the audit, its cost on the key's meter (#2489)", async () => {
+  link.setApiKey(josh.id, KEY, 10);
+  joshOnKey = true;
+  apiAsks.length = 0;
+  const evs = await turn(mandate, { person: josh.id, session: 'overflow', prompt: 'on the key total 0.40' });
+  assert.equal(errorOf(evs), undefined);
+  assert.deepEqual(apiAsks, [true], 'a Claude turn may overflow onto the key');
+  // Claude has the key; `ps` never shows it: podman takes it from its own environment.
+  assert.equal(lastRun().env.ANTHROPIC_API_KEY, KEY);
+  assert.match(lastRun().env.CLAUDE_CONFIG_DIR, /\.claude-api$/);
+  const call = lastExec();
+  assert.equal(call[call.indexOf('ANTHROPIC_API_KEY') - 1], '-e', 'passed by name');
+  assert.ok(!call.some((a) => a.includes(keyPart)), 'never its value in argv');
+  // The app, the audit row and the files Citadel keeps never hold it.
+  const sent = JSON.stringify(evs);
+  assert.ok(!sent.includes(keyPart), sent);
+  assert.match(sent, /My key is \[secret ANTHROPIC_API_KEY hidden\]/);
+  assert.match(sent, /refused \[secret ANTHROPIC_API_KEY hidden\]/, "a failed tool call's error too");
+  const row = store.turnAudit(evs[0].data.turn!)!;
+  assert.ok(row.output.includes('My key is') && !JSON.stringify(row).includes(keyPart), row.output);
+  // What it cost counts against the cap, and it held room while it ran.
+  assert.equal(link.apiView(josh.id)?.spent_usd, 0.4);
+  assert.deepEqual([heldAtCost, holding], [1, 0], 'held while it ran, let go at its end');
+  // A plan's turn costs the key nothing, and gets no key.
+  joshOnKey = false;
+  await turn(mandate, { person: josh.id, session: 'overflow', prompt: 'on the key total 3' });
+  assert.ok(!lastExec().includes('ANTHROPIC_API_KEY'));
+  assert.equal(link.apiView(josh.id)?.spent_usd, 0.4);
+  // At the cap the link stops picking it (claude-link.test.ts).
+  joshOnKey = true;
+  await turn(mandate, { person: josh.id, session: 'overflow2', prompt: 'on the key total 9.7' });
+  assert.equal(link.apiView(josh.id)?.ready, false, 'at its cap');
+  const grep = spawnSync('grep', ['-rl', keyPart, data], { encoding: 'utf8' });
+  assert.deepEqual([grep.status, grep.stdout], [1, ''], 'nothing under the data folder holds the key in plain text');
+  joshOnKey = false;
+  link.removeApiKey(josh.id);
+});
+
+test("an app session's later turns on the key count only the rise in its running total (#2489)", async () => {
+  // On the host, where this test's claude keeps its transcript where Citadel looks for it, so the session resumes.
+  link.setApiKey(cara.id, KEY, 10);
+  caraOnKey = true;
+  await turn(mandate, { session: 'overflow', prompt: 'on the key total 0.40' });
+  assert.equal(lastRun().env.ANTHROPIC_API_KEY, KEY);
+  assert.equal(link.apiView(cara.id)?.spent_usd, 0.4);
+  await turn(mandate, { session: 'overflow', prompt: 'on the key total 0.65' });
+  assert.ok(lastRun().argv.includes('--resume'), 'the same session');
+  assert.equal(link.apiView(cara.id)?.spent_usd.toFixed(2), '0.65', 'its first $0.40 counted once');
+  // A fresh session starts its own total.
+  await turn(mandate, { session: 'overflow', fresh: true, prompt: 'on the key total 0.30' });
+  assert.equal(link.apiView(cara.id)?.spent_usd.toFixed(2), '0.95');
+  caraOnKey = false;
+  link.removeApiKey(cara.id);
+});
+
+test('an API key whose credit runs out stops, and the app turn carries on on a plan; what it cost still counts (#2489)', async () => {
+  const key2 = KEY.replace('JOSH', 'JOS2');
+  link.setApiKey(josh.id, key2, 10);
+  joshOnKey = true;
+  expired.length = 0;
+  const evs = await turn(mandate, { person: josh.id, session: 'credit', prompt: 'on the key credit gone total 0.10' });
+  assert.equal(errorOf(evs), undefined, 'carried on');
+  assert.deepEqual(expired, [josh.id]);
+  assert.equal(link.apiView(josh.id)?.failed, true, 'the key is off until it is added again');
+  assert.ok(!lastExec().includes('ANTHROPIC_API_KEY'), 'the retry ran on a plan');
+  assert.equal(link.apiView(josh.id)?.spent_usd, 0.1);
+  joshOnKey = false;
+  link.removeApiKey(josh.id);
 });
 
 // A blind turn (VoiceAnalyzer #26): nothing in what the model is started with names the person, the login, the home or the app.

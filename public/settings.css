@@ -199,16 +199,19 @@ a.settings-page-link .settings-row-title { display: inline-flex; align-items: ce
 .acct-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.4rem; }
 .acct { display: grid; grid-template-columns: 1.5rem 1fr auto; gap: 0.15rem 0.6rem; align-items: center; padding: 0.5rem 0.6rem; border: 1px solid var(--line); border-radius: 6px; }
 .acct.in-use { border-color: var(--accent); }
-.acct .n { color: var(--muted); font-variant-numeric: tabular-nums; grid-row: span 2; align-self: start; }
+.acct .n { color: var(--muted); font-variant-numeric: tabular-nums; grid-row: span 3; align-self: start; }
 .acct .who { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; min-width: 0; overflow-wrap: anywhere; }
 .acct .meters { grid-column: 2; font-size: 0.85em; color: var(--muted); }
-.acct .acts { grid-row: span 2; display: flex; gap: 0.4rem; align-self: start; }
+.acct .acts { grid-row: span 3; display: flex; gap: 0.4rem; align-self: start; }
 .acct .acts:empty { display: none; }
-.acct .acct-size { font-size: 0.85em; padding: 0.1rem 0.3rem; width: auto; }
+/* The plan size (#2486): its own line under the name, quiet until it's unknown, where it asks to be set. */
+.acct .acct-size { grid-column: 2; justify-self: start; width: auto; font-size: 0.85em; padding: 0.1rem 0.3rem; color: var(--muted); background: transparent; border-color: transparent; }
+.acct .acct-size:hover, .acct .acct-size:focus-visible, .acct .acct-size.unknown { border-color: var(--line); }
 @media (max-width: 560px) {
   .acct { grid-template-columns: 1.2rem 1fr; }
   .acct .acts { grid-row: auto; grid-column: 2; order: 3; }
   .acct .meters { order: 2; }
+  .acct .acct-size { order: 1; }
 }
 .account-card .link-kinds { margin: 0; padding-left: 1.1rem; display: flex; flex-direction: column; gap: 0.2rem; }
 .account-card .link-steps p { margin: 0; }

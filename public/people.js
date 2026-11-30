@@ -572,7 +572,7 @@ function claudeCard() {
       const sel = /** @type {HTMLSelectElement} */ (
         h(
           'select',
-          { class: 'acct-size', 'aria-label': `Plan size of ${a.email ?? `account ${a.n}`}`, title: 'The usage bar and the account picker count each account by its plan size' },
+          { class: `acct-size${a.sizeSet || a.sizeReported ? '' : ' unknown'}`, 'aria-label': `Plan size of ${a.email ?? `account ${a.n}`}`, title: 'The usage bar and the account picker count each account by its plan size' },
           h('option', { value: '' }, a.sizeReported ? `${PLAN_NAMES[a.sizeReported] ?? `${a.sizeReported}× Pro`} (from Claude)` : 'Size unknown'),
           ...Object.entries(PLAN_NAMES).map(([v, name]) => h('option', { value: v }, name)),
         )
@@ -612,7 +612,8 @@ function claudeCard() {
         'li',
         { class: `acct${a.n === st.inUse ? ' in-use' : ''}` },
         h('span', { class: 'n' }, String(a.n)),
-        h('span', { class: 'who' }, h('strong', {}, own ? 'Server login' : a.email || `Account ${a.n}`), h('span', { class: `link-chip ${cls}` }, chip), same ? h('span', { class: 'link-chip warn' }, `Same Claude account as ${same}`) : '', sizePick(a)),
+        h('span', { class: 'who' }, h('strong', {}, own ? 'Server login' : a.email || `Account ${a.n}`), h('span', { class: `link-chip ${cls}` }, chip), same ? h('span', { class: 'link-chip warn' }, `Same Claude account as ${same}`) : ''),
+        sizePick(a),
         h('span', { class: 'acts' }, a.expired && !own ? link('Link again', a.n) : '', accounts.length < 2 ? '' : a.n === st.pinned ? pin(a, false) : a.expired ? '' : pin(a, true), own ? '' : unlink(a)),
         h('span', { class: 'meters' }, meterText(usageFor(a.n)) || 'No turns on it yet'),
       );

@@ -704,7 +704,7 @@ export function renderUsage(next = usage) {
       session ? `5-hour window${accounts ? ' (combined)' : ''}: ${sess(session)}` : null,
       `As of the last turn, ${ago(/** @type {ClaudeUsage} */ (usage).updatedAt)}`,
       // Several Claude accounts (#779): the bar combines them; the tooltip says where new minions start (#793) and lists each, ▸ on that one.
-      ...(accounts ? ['', pickLine(/** @type {ClaudeUsage} */ (usage), accounts), ...accounts.map((a) => accountLine(a, a.n === usage?.account))] : []),
+      ...(accounts ? ['', pickLine(/** @type {ClaudeUsage} */ (usage), accounts), '', ...accounts.map((a) => accountLine(a, a.n === usage?.account))] : []),
     ]
       .filter((line) => line != null)
       .join('\n');

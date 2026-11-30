@@ -71,7 +71,8 @@ const anyPlaces = fc.tuple(anyPlace('perigee', 'perigee'), anyPlace('m1', 'machi
 
 /** A place's use, counted again here from the rule's words: each kind's, and the whole place's. */
 function use(p: Place, plus: readonly Answer[]) {
-  const mine = plus.filter((a) => a.place === p.id && !a.over);
+  // An exempt job (a Taskmaster's turn) is booked nowhere: a place it names doesn't count it.
+  const mine = plus.filter((a) => a.place === p.id && !a.over && !a.ask.exempt);
   const kinds = new Map(
     KINDS.map((k) => {
       const jobs = p.jobs.filter((j) => j.kind === k);
@@ -108,7 +109,9 @@ test('no place is ever booked past its room, and every job that does not start s
       for (const p of places) {
         const u = use(p, out);
         const w = whole(p, places, out);
-        if (w.added && p.threads !== null) assert.ok(w.used <= Math.floor(p.threads * (p.share ?? SCHED.share)) - (p.reserve ?? 0), `${p.id} past its share: ${w.used}`);
+        // A job that has waited SCHED.ownSlack.afterMs may count that much of the place's own use as free (#2484): the one way past the share.
+        const slack = out.some((a) => a.place === p.id && a.size > 0 && NOW - a.ask.since >= SCHED.ownSlack.afterMs) ? SCHED.ownSlack.threads : 0;
+        if (w.added && p.threads !== null) assert.ok(w.used <= Math.floor(p.threads * (p.share ?? SCHED.share)) - (p.reserve ?? 0) + slack, `${p.id} past its share: ${w.used}`);
         if (!u.added) continue;
         for (const [k, v] of u.kinds) {
           if (!v.added) continue;

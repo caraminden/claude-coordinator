@@ -64,7 +64,7 @@ How each click behaves (rule 23, show the result at once):
 - **Send** shows "Sending…" and disables while `onSend` runs, then "Sent to #1046 · 4:12 PM PST" (Pacific, with the
   day when it isn't today) and what you returned as `what`, and **Back to Citadel**. A throw puts the ask back and
   shows a danger toast with Retry.
-- **Can't do it** → reason → **Tell #1046** shows "Told #1046 you can't: <reason>" at once; a throw from `onDecline`
+- **Can't do it** → reason → **Tell #1046** shows "Told #1046 you can't" with the reason beside it (its links live) at once; a throw from `onDecline`
   rolls it back with a Retry toast. Escape or **Back** returns to the ask.
 - A request that ended elsewhere shows its end line, no middle, and **Back to Citadel**: `ended('answered in Citadel')`
   or `ended('cancelled')`, straight from your cancel callback's `why`. Mounted with a `status` that has ended, it shows

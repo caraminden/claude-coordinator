@@ -670,8 +670,14 @@ export const usageMeter = () => h('a', { class: 'usage', href: usageHref(), hidd
 
 export { combineWindows };
 
+/** The API-key overflow account's number (src/account-pick.ts, API_ACCOUNT). */
+const API_ACCOUNT = 9;
+/** Its tooltip line (#2487): dollars of its cap. @param {NonNullable<ClaudeUsage['api']>} a */
+export const apiLine = (a) => `API key …${a.last4} (overflow once every plan is full): $${a.spent_usd.toFixed(2)} of $${a.cap_usd.toFixed(2)}${a.spent_usd >= a.cap_usd ? ', at its cap' : ''}`;
+
 /** Where a person's new minions start and why (#793), from usageOf's account, why and pinned. @param {ClaudeUsage} u @param {NonNullable<ClaudeUsage['accounts']>} accounts */
 export function pickLine(u, accounts) {
+  if (u.api && u.account === API_ACCOUNT) return `New minions start on your API key …${u.api.last4}: every Claude plan is close to its limit. They go back to a plan once one has room.`;
   const a = accounts.find((x) => x.n === u.account);
   if (!a) return 'No Claude account is ready for new minions.';
   const reset = (a.usage?.weekly?.resetsAt ?? 0) > Date.now() ? ` (${new Date(/** @type {number} */ (a.usage?.weekly?.resetsAt)).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' })})` : '';
@@ -705,6 +711,8 @@ export function renderUsage(next = usage) {
       `As of the last turn, ${ago(/** @type {ClaudeUsage} */ (usage).updatedAt)}`,
       // Several Claude accounts (#779): the bar combines them; the tooltip says where new minions start (#793) and lists each, ▸ on that one.
       ...(accounts ? ['', pickLine(/** @type {ClaudeUsage} */ (usage), accounts), '', ...accounts.map((a) => accountLine(a, a.n === usage?.account))] : []),
+      // The API-key overflow account (#2487): dollars of its cap, never in the plans' %.
+      ...(usage?.api ? [accounts ? null : '', `${usage.account === API_ACCOUNT ? '▸ ' : ''}${apiLine(usage.api)}`] : []),
     ]
       .filter((line) => line != null)
       .join('\n');

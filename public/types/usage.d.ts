@@ -32,6 +32,8 @@ export interface ClaudeUsage extends PlanUsage {
   why?: string;
   pinned?: number;
   accounts?: { n: number; label: string; same?: string; size?: number | null; usage: PlanUsage | null }[];
+  /** The API-key overflow account (#2487): dollars of its cap, kept out of the plans' %. */
+  api?: { cap_usd: number; spent_usd: number; ready: boolean; last4: string };
 }
 
 /** One window of a person's Codex usage (src/codex.ts CodexUsage): resetsAt in seconds. */

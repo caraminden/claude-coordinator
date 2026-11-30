@@ -441,7 +441,8 @@ function replayCard() {
 }
 
 /** @typedef {{ n: number, email?: string, expired?: boolean, ready?: boolean, limitedUntil: number, plan?: string, size?: number | null, sizeSet?: number, sizeReported?: number }} ClaudeAccount */
-/** @typedef {{ error?: string, accounts?: ClaudeAccount[], host?: boolean, state?: string, linking: number, url?: string, pinned?: number, inUse?: number, usage?: ClaudeUsage }} ClaudeState */
+/** @typedef {{ last4: string, cap_usd: number, spent_usd: number, failed: boolean, ready: boolean, limitedUntil?: number }} ApiAccount */
+/** @typedef {{ error?: string, accounts?: ClaudeAccount[], host?: boolean, state?: string, linking: number, url?: string, pinned?: number, inUse?: number, why?: string, usage?: ClaudeUsage, api?: ApiAccount }} ClaudeState */
 
 /** A plan's week as of its last turn: "41%, resets Mon 9:00 AM", or null before its first turn. */
 const weekText = (/** @type {MeterWindow | null | undefined} */ w) => (w ? `${Math.round(Math.min(1, Math.max(0, w.utilization)) * 100)}%${w.resetsAt ? `, resets ${new Date(w.resetsAt).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}` : ''}` : null);
@@ -542,7 +543,9 @@ function claudeCard() {
     if (!accounts.length) {
       return card.replaceChildren(title('Not linked', 'off'), errLine, h('p', {}, 'Link your Claude plan so the turns your messages start run on it. Until then your messages wait in the chat.'), h('div', { class: 'row' }, link('Link Claude')), note);
     }
-    const usageFor = (/** @type {number} */ n) => st.usage?.accounts?.find((a) => a.n === n)?.usage ?? (n === (st.usage?.account ?? st.inUse) ? st.usage : null);
+    // On the API account (#2487) the lone plan's meter is still the one usageOf sends.
+    const planUp = [st.usage?.account, st.inUse].find((x) => x != null && x !== API_ACCOUNT) ?? accounts[0]?.n;
+    const usageFor = (/** @type {number} */ n) => st.usage?.accounts?.find((a) => a.n === n)?.usage ?? (n === planUp ? st.usage : null);
     // Pin and Unpin (#793) show at once and send behind; a refusal puts the pin back.
     const pin = (/** @type {ClaudeAccount} */ a, /** @type {boolean} */ on) =>
       h(
@@ -656,6 +659,7 @@ function claudeCard() {
         ),
         full ? h('span', { class: 'muted small' }, 'Three at most') : '',
       ),
+      apiOverflow(st, render),
       note,
     );
   };
@@ -663,6 +667,96 @@ function claudeCard() {
     .then(render)
     .catch((err) => card.replaceChildren(h('p', { class: 'error' }, err.message)));
   return card;
+}
+
+/** The API account's number in Citadel (src/account-pick.ts, API_ACCOUNT). */
+const API_ACCOUNT = 9;
+/** $200, the free API credit Cara's account came with (src/claude-link.ts, API_DEFAULT_CAP_USD). */
+const API_DEFAULT_CAP = 200;
+
+/**
+ * The API-key overflow account (#2487): an Anthropic API key minions and Taskmasters carry on with once every plan above is
+ * nearly full, up to a cap. Every click shows at once; a refusal puts the card back and says why in a toast (optimistic).
+ * @param {ClaudeState} st @param {(st: ClaudeState) => void} render
+ */
+function apiOverflow(st, render) {
+  const usd = (/** @type {number} */ n) => `$${Number(n).toFixed(2)}`;
+  const a = st.api;
+  const send = (/** @type {string} */ method, /** @type {object | undefined} */ body) => api('api/me/claude/api', { method, ...(body ? { body } : {}) });
+  const go = (/** @type {ClaudeState} */ next, /** @type {() => Promise<ClaudeState>} */ request, /** @type {string} */ label) => optimistic({ key: 'claude-api', sets: 'claude-api', apply: () => render(next), send: request, undo: () => render(st), label }).then(render, () => {});
+  const capInput = (/** @type {number} */ value) => h('input', { type: 'number', name: 'cap', min: '1', max: '5000', step: '1', value: String(value), inputmode: 'decimal', class: 'cap-input', 'aria-label': 'Spend cap in dollars' });
+  const what = h('p', { class: 'small' }, 'Optional. When every Claude account above is nearly full, your minions and Taskmasters carry on on your own Anthropic API key, paid by the token, up to your cap. They go back to a plan as soon as one has room. App chats, reviews and machines never use it.');
+  if (!a) {
+    const key = h('input', { type: 'password', ...noAutofill('anthropic-api-key', 'new-password'), spellcheck: 'false', placeholder: 'sk-ant-api03-…', required: true });
+    const cap = capInput(API_DEFAULT_CAP);
+    const form = h('form', { class: 'openrouter-form api-overflow-form' }, h('label', {}, 'API key', key), h('label', {}, 'Spend cap ($)', cap), h('div', { class: 'row' }, h('button', { type: 'submit', class: 'small' }, 'Add key')));
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      const k = key.value.trim();
+      const c = Math.round(Number(cap.value) * 100) / 100;
+      if (!k || !(c > 0)) return;
+      go({ ...st, api: { last4: k.slice(-4), cap_usd: c, spent_usd: 0, failed: false, ready: true } }, () => send('PUT', { key: k, cap: c }), 'add your API key');
+    };
+    return h(
+      'div',
+      { class: 'api-overflow' },
+      h('h4', {}, 'API key overflow ', h('span', { class: 'link-chip off' }, 'Off')),
+      what,
+      h('p', { class: 'small' }, 'Make a key on ', h('a', { href: 'https://console.anthropic.com/settings/keys', target: '_blank', rel: 'noopener' }, "the Claude Console's API keys page"), ', then paste it here. It is kept encrypted on the server and never shown again; only its last four characters are.'),
+      form,
+    );
+  }
+  const now = Date.now();
+  const limited = !!a.limitedUntil && a.limitedUntil > now;
+  const [chip, cls] = a.failed
+    ? ['Key refused', 'warn']
+    : a.spent_usd >= a.cap_usd
+      ? ['At its cap', 'warn']
+      : limited
+        ? [`Limited until ${new Date(/** @type {number} */ (a.limitedUntil)).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`, 'warn']
+        : st.inUse === API_ACCOUNT
+          ? ['In use: plans full', 'use']
+          : ['Standing by', 'ok'];
+  const cap = capInput(a.cap_usd);
+  const capForm = h('form', { class: 'openrouter-cap' }, h('label', {}, 'Spend cap ($)', cap), h('button', { type: 'submit', class: 'small secondary' }, 'Save cap'));
+  capForm.onsubmit = (e) => {
+    e.preventDefault();
+    const next = Math.round(Number(cap.value) * 100) / 100;
+    if (!(next > 0) || next === a.cap_usd) return;
+    go({ ...st, api: { ...a, cap_usd: next, ready: !a.failed && a.spent_usd < next && !limited } }, () => send('PATCH', { cap: next }), 'save your API spend cap');
+  };
+  const remove = h(
+    'button',
+    {
+      type: 'button',
+      class: 'secondary small',
+      onclick: () => {
+        if (!confirm('Remove your API key? Citadel forgets it, and once every plan is full your messages wait for a reset again.')) return;
+        go({ ...st, api: undefined, ...(st.inUse === API_ACCOUNT ? { inUse: undefined } : {}) }, () => send('DELETE', undefined), 'remove your API key');
+      },
+    },
+    'Remove key',
+  );
+  const pct = a.cap_usd > 0 ? Math.min(100, Math.round((a.spent_usd / a.cap_usd) * 100)) : 0;
+  return h(
+    'div',
+    { class: 'api-overflow' },
+    h('h4', {}, 'API key overflow ', h('span', { class: `link-chip ${cls}` }, chip)),
+    what,
+    h(
+      'ol',
+      { class: 'acct-list' },
+      h(
+        'li',
+        { class: `acct${st.inUse === API_ACCOUNT ? ' in-use' : ''}` },
+        h('span', { class: 'n' }, '$'),
+        h('span', { class: 'who' }, h('strong', {}, `API key …${a.last4}`)),
+        h('span', { class: 'acts' }, remove),
+        h('span', { class: 'meters' }, `${usd(a.spent_usd)} of ${usd(a.cap_usd)} spent (${pct}%)${a.failed ? ': Anthropic refused this key, so add it again' : ''}`),
+      ),
+    ),
+    capForm,
+  );
 }
 
 /** @typedef {{ error?: string, state?: string, override?: import('./types/usage.js').CodexState | null, url?: string, code?: string }} CodexState */

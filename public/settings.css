@@ -206,6 +206,7 @@ a.settings-page-link .settings-row-title { display: inline-flex; align-items: ce
 .acct .acts:empty { display: none; }
 /* The plan size (#2486): its own line under the name, quiet until it's unknown, where it asks to be set. */
 .acct .acct-size { grid-column: 2; justify-self: start; width: auto; font-size: 0.85em; padding: 0.1rem 0.3rem; color: var(--muted); background: transparent; border-color: transparent; }
+.acct .acct-size:not(.unknown) { padding-left: 0; }
 .acct .acct-size:hover, .acct .acct-size:focus-visible, .acct .acct-size.unknown { border-color: var(--line); }
 @media (max-width: 560px) {
   .acct { grid-template-columns: 1.2rem 1fr; }

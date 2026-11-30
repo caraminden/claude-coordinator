@@ -57,6 +57,8 @@ import { isVm, MachineRelay } from './src/machines.ts';
 import { SERVER_TOOLS, ServerToolSessions, serverToolsFor } from './src/server-tools.ts';
 import { type Role, setupFailed } from './src/machine-roles.ts';
 import { ciLimit, SchedGate } from './src/sched-gate.ts';
+import { cloudPlaces, GithubTally, githubPlace, outsideOn } from './src/sched-outside.ts';
+import { helpersOn } from './src/cloud-flakes.ts';
 import { SchedWatch, WATCH, type WatchPlace } from './src/sched-watch.ts';
 import { MachinePools } from './src/machine-pools.ts';
 import { RepoNeedsCache } from './src/toolchain.ts';
@@ -2465,6 +2467,7 @@ const repoPublic = async (repo: string): Promise<boolean | null> => {
   const pr = r?.status === 200 ? (r.body as { private?: unknown } | null)?.private : undefined;
   return typeof pr === 'boolean' ? !pr : null;
 };
+const publicRead = new Map<string, { at: number; pub: boolean | null }>();
 const poolFallback = new Fallbacks({
   now: Date.now,
   isPublic: repoPublic,
@@ -2524,6 +2527,8 @@ const poolFallback = new Fallbacks({
   },
   tell: (repo, text) => tellHeld(repo, text),
   log: (line) => console.log(line),
+  // Plot 13 S6: switched on, a job isn't sent to GitHub while a ship's tests wait for a slot there or the account is full.
+  githubBusy: (repo, ship) => (outsideOn(store) ? githubTally.busy(repo, ship) : null),
   told: { load: () => store.poolFallbackTold(), save: (all) => store.poolFallbackSaveTold(all) },
 });
 poolWaiting = (slug, run) => poolFallback.waiting(slug, run);
@@ -2674,9 +2679,14 @@ function schedPlaces(): WatchPlace[] {
       // shortcut: perigee's room is its books alone, with nothing set aside for the server; S5 measures it (spec section 9).
       takes: { turn: { schemes: 'all', jobs: runner.turnLine.size() }, build: { schemes: 'all' }, ci: { schemes: 'all' }, 'cloud-step': { schemes: 'all' } },
     },
-    // shortcut: GitHub's runners take every scheme's CI with no limit (no pool switch, no private-repo minutes), and no person's cloud sessions are a place yet: the books' cloud rows name no person; S3 and S6 place there.
-    { id: 'github', type: 'github', name: "GitHub's runners", os: ['linux', 'windows'], threads: null, takes: { ci: { schemes: 'all' } } },
   ];
+  // Plot 13 S6, switched on: GitHub's runners take an account's GITHUB.jobs at once, and each person with a Claude login is a place of their own.
+  // shortcut: GitHub takes every scheme's CI here; whether a repo is public or within the minutes guard is the fallback's routeOf, which place() doesn't model.
+  if (outsideOn(store)) {
+    places.push(githubPlace());
+    const sw = { helpers: helpersOn(store), sessions: runner.cloud.on() };
+    places.push(...cloudPlaces(store.listUsers().map((u) => ({ id: u.id, name: u.name, login: claudeLink.linked(u.id) === 'linked' })), sw));
+  } else places.push({ id: 'github', type: 'github', name: "GitHub's runners", os: ['linux', 'windows'], threads: null, takes: { ci: { schemes: 'all' } } });
   for (const m of store.listMachines()) {
     if (m.owner_id === null) continue;
     const roles = store.machineRoles(m.id);
@@ -2750,6 +2760,13 @@ const pcMeter = new PcMeter({
 });
 if (!BOOT_CHECK && !PREVIEW) every('pc meter', 3600_000, () => pcMeter.tick(), 20 * 60_000);
 runnerSlots.onReport = (r) => runnerPool.onSlot(r);
+// Citadel's jobs on GitHub's runners, per account, booked as they're seen (Plot 13 S6): the Jobs page's "n of 20 jobs".
+const githubTally = new GithubTally({
+  scheme: (repo) => schemeOf(repo)?.id ?? null,
+  open: () => store.schedJobs({ since: Date.now() - 3 * 86_400_000, open: true }, 5000).filter((r) => r.kind === 'ci' && r.place === 'github'),
+  book: (rows) => store.bookJobs(rows),
+  now: Date.now,
+});
 const shipWatch = new ShipWatch({
   repos: runnerRepos,
   as: asScheme,
@@ -2757,6 +2774,11 @@ const shipWatch = new ShipWatch({
   first: () => liveSlug,
   openRuns: (repo) => runnerPool.openRuns(repo),
   pool: (sight) => {
+    try {
+      githubTally.pass(sight.hosted ?? [], sight.repos);
+    } catch (err) {
+      console.error(`GitHub tally: ${thrown(err).message ?? err}`);
+    }
     try {
       runnerPool.pass(sight);
     } catch (err) {
@@ -3117,6 +3139,19 @@ const app: App = {
   workFlow,
   ciTests: (repo, run, c) => ciRuns.testCounts(repo, run, c),
   heavy: heavyPlacer,
+  outside: {
+    busy: (repo) => githubTally.busy(repo),
+    counts: () => githubTally.counts(),
+    // A repo's visibility, taken as read for an hour, as the fallback's.
+    isPublic: async (repo) => {
+      const had = publicRead.get(repo);
+      if (had && Date.now() - had.at < 3_600_000) return had.pub;
+      const pub = await repoPublic(repo);
+      publicRead.set(repo, { at: Date.now(), pub });
+      return pub;
+    },
+    look: (ask) => schedGate.look(ask),
+  },
   pool: runnerPool,
   meter: pcMeter,
   ownerBusy,

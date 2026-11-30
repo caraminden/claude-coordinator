@@ -1,6 +1,8 @@
 // HTTP plumbing for the API: one error type, JSON in and out, and the checks on what a request sends.
 import type { HeavyPlacer } from './heavy-place.ts';
 import type { RunnerPool } from './runner-pool.ts';
+import type { Answer, Ask } from './scheduler.ts';
+import type { OwnerCount } from './sched-outside.ts';
 import type { PcMeter } from './pc-meter.ts';
 import type { OwnerBusy } from './owner-busy.ts';
 import type { BuildPlacer } from './heavy-builds.ts';
@@ -436,6 +438,8 @@ export interface App {
   ciTests?: (repo: string, runId: number, c: TestCounts) => void;
   /** Windows test runs' room on a PC, and a suite's room for citadel-cloud (src/heavy-place.ts, #2120); absent in tests that don't need it. */
   heavy?: Pick<HeavyPlacer, 'agentAsk' | 'agentDone' | 'room'>;
+  /** GitHub's room per account and the scheduler's look at a cloud step (Plot 13 S6, src/sched-outside.ts); absent in tests that don't need it. */
+  outside?: { busy(repo: string): string | null; counts(): Map<string, OwnerCount>; isPublic(repo: string): Promise<boolean | null>; look(ask: Ask): Answer };
   /** The runner pool's line (src/runner-pool.ts, Build 11 P1: watching only); absent in tests that don't need it. */
   pool?: Pick<RunnerPool, 'view' | 'holds' | 'room'>;
   /** What each lent PC adds, for its card (friends' PCs F6, src/pc-meter.ts); absent in a test that builds none. */

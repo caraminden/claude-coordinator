@@ -275,6 +275,12 @@ export interface FallbackDeps {
   /** One message to the scheme's Taskmaster. */
   tell(repo: string, text: string): void;
   log(line: string): void;
+  /**
+   * Why GitHub's runners can't take one more of the repo's jobs now (a ship's tests wait for a slot there, or its account
+   * is full), or null (Plot 13 S6, src/sched-outside.ts githubBusy; always null while its switch is off). A job held so goes
+   * once GitHub has room again. Left out, GitHub always has room.
+   */
+  githubBusy?(repo: string, ship: boolean): string | null;
   /** The last tell per run (`repo#run`), kept across restarts (#2375); left out, none is kept. */
   told?: { load(): Record<string, Told>; save(all: Record<string, Told>): void };
 }
@@ -294,7 +300,7 @@ export interface FallbackLook {
 
 /** A run's Taskmaster hears of it again after this long, if it is still stuck (#2375). */
 const TELL_AGAIN_MS = 2 * 60 * 60_000;
-type Track = { repo: string; run: number; ship: boolean; since: number; told: boolean; route: Route | null; why: string | null };
+type Track = { repo: string; run: number; ship: boolean; since: number; told: boolean; route: Route | null; why: string | null; held?: boolean };
 type Sent = { key: string; job: PoolJob; labels: readonly string[]; t: Track; tries?: number };
 
 export class Fallbacks {
@@ -320,7 +326,7 @@ export class Fallbacks {
     const now = this.d.now();
     const seen = new Set<string>();
     const due = new Map<string, { sent: Sent[]; reasons: string[] }>();
-    const again = new Map<string, { job: PoolJob; names: string[]; reasons: string[]; why: string }>();
+    const again = new Map<string, { job: PoolJob; names: string[]; reasons: string[]; why: string; held: boolean }>();
     for (const { job, labels, none, reasons } of jobs) {
       const key = `${job.repo}#${job.id}`;
       seen.add(key);
@@ -335,11 +341,13 @@ export class Fallbacks {
       if (!t) this.track.set(key, (t = { repo: job.repo.toLowerCase(), run: job.run, ship: job.ship, since: now, told: false, route: null, why: null }));
       const run = `${t.repo}#${job.run}`;
       if (t.told && t.route !== null && t.route !== 'github') {
-        const g = again.get(run) ?? { job, names: [], reasons: [], why: t.why ?? '' };
+        const g = again.get(run) ?? { job, names: [], reasons: [], why: t.why ?? '', held: !!t.held };
         g.names.push(job.name);
         for (const r of reasons) if (!g.reasons.includes(r)) g.reasons.push(r);
         again.set(run, g);
       }
+      // Held off GitHub (S6) while it had no room: it goes once GitHub has room.
+      if (t.held && !this.d.githubBusy?.(t.repo, t.ship)) t.told = t.held = false;
       if (t.told || now - t.since < FALLBACK.afterMs) continue;
       t.told = true;
       const g = due.get(run) ?? { sent: [], reasons: [] };
@@ -353,15 +361,16 @@ export class Fallbacks {
     this.perigeeLine = this.perigeeLine.filter((k) => this.perigeeJobs.has(k));
     for (const [run, g] of due) void this.send(g.sent, g.reasons).catch((e: unknown) => this.d.log(`Runner pool fallback: ${run}: ${e instanceof Error ? e.message : String(e)}`));
     // Still stuck and told: tell again only for a new kind of reason, or after TELL_AGAIN_MS.
-    for (const [run, g] of again) if (!due.has(run)) this.announce(g.job, g.names, g.reasons, g.why, '');
+    for (const [run, g] of again) if (!due.has(run)) this.announce(g.job, g.names, g.reasons, g.why, '', g.held);
     this.perigeeTick();
   }
 
   /** Tell the run's Taskmaster, unless it was told with this kind of reason less than TELL_AGAIN_MS ago (kept across restarts). */
-  private announce(job: PoolJob, names: string[], reasons: string[], why: string, outcome: string) {
+  private announce(job: PoolJob, names: string[], reasons: string[], why: string, outcome: string, held = false) {
     const run = `${job.repo.toLowerCase()}#${job.run}`;
     const now = this.d.now();
-    const kind = kindOf(reasons);
+    // Held off GitHub is its own kind of tell, so its later send to GitHub is told too.
+    const kind = kindOf(reasons) + (held ? '|held' : '');
     this.last ??= this.d.told?.load() ?? {};
     const was = this.last[run];
     if (was && was.kind === kind && now - was.at < TELL_AGAIN_MS) return;
@@ -409,7 +418,11 @@ export class Fallbacks {
       if (route === 'perigee' && !this.d.perigee) ({ route, why } = { route: 'wait', why: "its repo is private, and perigee's own runner isn't set up, so it waits for a machine" });
       // A machine took it while the reads above ran: its track was dropped, and nothing is sent on.
       if (sent.every((s) => this.track.get(s.key) !== s.t)) return;
-      if (route === 'github') {
+      const busy = route === 'github' ? (this.d.githubBusy?.(job.repo, job.ship) ?? null) : null;
+      if (busy) {
+        ({ route, why } = { route: 'wait', why: `${why}, but ${busy}, so it waits and goes to GitHub once they have room` });
+        for (const s of sent) s.t.held = true;
+      } else if (route === 'github') {
         const r = await this.d.github(job.repo, job.run);
         if (r.ok && minutes && !('error' in minutes)) this.read.delete(`min:${owner}`); // the next read counts this one
         outcome = r.ok ? `: ${r.why}` : `, but it couldn't be: ${r.why}`;
@@ -432,6 +445,7 @@ export class Fallbacks {
       reasons,
       why,
       outcome,
+      sent.some((s) => s.t.held),
     );
     this.d.log(`Runner pool fallback: ${job.repo}#${job.run} (${sent.length} job${sent.length > 1 ? 's' : ''}) → ${route}${outcome}`);
     this.perigeeTick();

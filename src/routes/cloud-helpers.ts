@@ -6,6 +6,12 @@ import { HELPERS_OFF, helpersOn, keepNights, nightSightings, readNight, SWEEP, t
 import { FLAKE_WINDOW_MS } from '../flakes.ts';
 import { HttpError, json, readJson, type Route } from '../http.ts';
 import { repoSlug } from '../prlinks.ts';
+import type { TurnState } from '../runner.ts';
+import { cloudRefusal, outsideOn, readStepAsk, stepNews, stepPick, stepRow } from '../sched-outside.ts';
+import { turnKey } from '../turn-keys.ts';
+
+/** citadel-cloud reads this 409 as "pick as before". */
+export const OUTSIDE_OFF = "the scheduler doesn't place cloud steps (its switch is off), so citadel-cloud picks as before";
 
 export const cloudHelperRoutes: Route[] = [
   {
@@ -27,6 +33,52 @@ export const cloudHelperRoutes: Route[] = [
     handler({ res, app, ticket }) {
       const slug = repoSlug(app.store.getProject(ticket.project_id)?.repo_url ?? null);
       json(res, 200, { on: helpersOn(app.store), machine: !!slug && (app.heavy?.room(slug) ?? false) });
+    },
+  },
+  {
+    // Plot 13 S6: citadel-cloud asks the server where a step runs, with what only it can see, and the server answers as
+    // pickPlace does (src/cloud-pick.ts) with GitHub's room, the asker's own login and the scheduler's reason when the
+    // step waits added, booking the step as it asks. Switched off: 409, and citadel-cloud picks as before.
+    method: 'POST',
+    path: '/api/tickets/:ticket/cloud-helpers/ask',
+    who: ['minion'],
+    refuse: "Only a minion's turn hands work to a cloud helper",
+    async handler({ req, res, app, ticket }) {
+      if (!outsideOn(app.store)) throw new HttpError(409, OUTSIDE_OFF);
+      const ask = readStepAsk(await readJson(req));
+      if (typeof ask === 'string') throw new HttpError(400, ask);
+      const slug = repoSlug(app.store.getProject(ticket.project_id)?.repo_url ?? null);
+      const on = helpersOn(app.store);
+      const machine = !!slug && (app.heavy?.room(slug) ?? false);
+      // Read only where it could change the pick, as citadel-cloud did.
+      const pub = on && ask.kind === 'run' && ask.workflow && ask.runnerInput && !ask.files && !machine && !!slug && (await app.outside?.isPublic(slug)) === true;
+      const turn = app.store.getSetting<TurnState>(turnKey(ticket.id));
+      const person = turn?.person ?? null;
+      const job = { kind: ask.kind, files: Array.from({ length: ask.files }, () => '') };
+      const { place, why } = stepPick({ on, machine, workflow: ask.workflow, public: pub, slower: ask.slower }, job, { github: slug ? (app.outside?.busy(slug) ?? null) : null, cloud: cloudRefusal(turn) });
+      const at = Date.now();
+      const key = `${ticket.id}:${at}`;
+      // Perigee's room for it as the scheduler sees it: the reason it waits there, if it does (citadel-heavy then waits for its slot).
+      const look = place === 'home' && ask.kind === 'run' ? app.outside?.look({ kind: 'cloud-step', key, scheme: ticket.project_id, asker: { person }, where: 'perigee', since: at }) : undefined;
+      const wait = look?.state === 'waiting' ? look.why : null;
+      app.store.bookJobs([stepRow({ key, scheme: ticket.project_id, ticket: ticket.id, number: ticket.number ?? null, person, what: ask.what, at }, place, wait)]);
+      json(res, 200, { place, why, wait, key });
+    },
+  },
+  {
+    // A step's news for its row (S6): it started in its cloud session, or it ended.
+    method: 'POST',
+    path: '/api/tickets/:ticket/cloud-helpers/step',
+    who: ['minion'],
+    refuse: "Only a minion's turn hands work to a cloud helper",
+    async handler({ req, res, app, ticket, url }) {
+      const key = url.searchParams.get('key') ?? '';
+      // Only this minion's own steps.
+      if (!new RegExp(`^${ticket.id}:\\d{1,15}$`).test(key)) throw new HttpError(404, "No such step of this minion's");
+      const row = stepNews(key, await readJson(req), Date.now());
+      if (typeof row === 'string') throw new HttpError(400, row);
+      app.store.bookJobs([row]);
+      json(res, 200, { ok: true });
     },
   },
   {

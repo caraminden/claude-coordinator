@@ -10,6 +10,7 @@ import { thrown } from './thrown.ts';
 import type { GhJob, GhJobsBody, GhRun, GhRunsBody } from './gh-bodies.ts';
 import { heavyKind } from './heavy-place.ts';
 import { POOL } from './runner-pool.ts';
+import type { HostedJob } from './sched-outside.ts';
 
 export const SHIP_POLL_MS = POOL.pollMs;
 const RATE_LIMITED_MS = 5 * 60_000;
@@ -85,6 +86,8 @@ export interface PoolSight {
   runs: Set<string>;
   known: Set<string>;
   repos: Set<string>;
+  /** Jobs on GitHub's own runners, queued or running, in the runs above (Plot 13 S6, src/sched-outside.ts); a pending run's aren't waiting for a slot yet. */
+  hosted?: HostedJob[];
 }
 
 export interface ShipWatchDeps {
@@ -158,7 +161,7 @@ export class ShipWatch {
       }
       if (this.deps.queued) {
         const queued = new Map<string, number>();
-        const sight: PoolSight = { jobs: [], runs: new Set(), known: new Set(), repos: new Set() };
+        const sight: PoolSight = { jobs: [], runs: new Set(), known: new Set(), repos: new Set(), hosted: [] };
         for (const repo of repos) {
           const as = this.deps.as(repo);
           if (as === null) continue;
@@ -230,6 +233,7 @@ export class ShipWatch {
       const jobs = ((await this.read(`repos/${repo}/actions/runs/${r.id}/jobs?filter=latest&per_page=100`, as, used)) as GhJobsBody | null)?.jobs ?? [];
       if (pooled) sight.known.add(`${repo}#${r.id}`);
       for (const j of jobs) {
+        if (pooled) hostedJob(repo, r, j, sight);
         if (!Array.isArray(j?.labels) || !j.labels.includes('self-hosted')) continue;
         // A running or finished job of a run GitHub still lists as queued: the pool's books need its runner (#2386), and
         // running() skips this run as read.
@@ -272,6 +276,7 @@ export class ShipWatch {
       }
       sight.known.add(`${repo}#${r.id}`);
       for (const j of (body as GhJobsBody | null)?.jobs ?? []) {
+        hostedJob(repo, r, j, sight);
         if ((j?.status !== 'queued' && j?.status !== 'in_progress' && j?.status !== 'completed') || !Array.isArray(j.labels) || !j.labels.includes('self-hosted')) continue;
         const seen = seenJob(repo, r, j);
         if (seen) sight.jobs.push(seen);
@@ -368,6 +373,13 @@ export class ShipWatch {
 }
 
 /** A job GitHub listed, as the pool reads it; null for one without an id. */
+/** A job on GitHub's own runners (no `self-hosted` label), queued or running, into the look's tally. */
+function hostedJob(repo: string, r: Pick<GhRun, 'id' | 'head_branch'>, j: GhJob, sight: PoolSight) {
+  if (!sight.hosted || !Array.isArray(j?.labels) || j.labels.includes('self-hosted') || (j.status !== 'queued' && j.status !== 'in_progress')) return;
+  const seen = seenJob(repo, r, j);
+  if (seen) sight.hosted.push({ repo, id: seen.id, run: seen.run, name: seen.name, ship: seen.ship, created: seen.created, status: j.status === 'in_progress' ? 'in_progress' : 'queued' });
+}
+
 function seenJob(repo: string, r: Pick<GhRun, 'id' | 'head_branch'>, j: GhJob): SeenJob | null {
   if (!Number.isSafeInteger(j.id)) return null;
   return {

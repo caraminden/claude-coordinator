@@ -25,6 +25,7 @@ import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSy
 import { homedir, tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { readResult, RESULT } from './cloud-turn.mjs';
+import { type Facts, pickPlace, type Place, type StepAsk } from './cloud-pick.ts';
 import { jsonLines } from './json-lines.ts';
 
 /** Exit code for "run it at home" (EX_UNAVAILABLE), as citadel-heavy's 75 is "the server has it". */
@@ -68,6 +69,10 @@ export const io = {
   quietMs: QUIET_MS,
   everyMs: 60_000,
   place: () => readPlace(),
+  /** Plot 13 S6: the server's pick, or null while its scheduler doesn't place cloud steps (switched off, or an older server). */
+  ask: (a: StepAsk) => askServer(a),
+  /** A step's news for its books row. */
+  step: (key: string, news: { state: 'started' } | { state: 'ended'; code: number }) => stepNews(key, news),
   isPublic: (cwd: string) => isPublic(cwd),
   heavy: 'citadel-heavy',
   line: (text: string, detail: string, event: number | null) => postLine(text, detail, event),
@@ -296,35 +301,7 @@ export async function cloud(job: Job, on: (state: string, detail?: string) => vo
 /** A finished step's state on its chat line: plain words for success and its limit (124, as `timeout`), the exit code kept for a failure. */
 const ended = (code: number | null | undefined, mins: number) => (code === 0 ? `✔ done after ${mins} min` : code === 124 ? `stopped at its time limit, after ${mins} min` : `✗ failed (exit ${code}) after ${mins} min`);
 
-/** Where a step runs (ADR 0042, Cara's four priorities and her pick "Helper checks first", 2026-11-27). */
-export type Place = 'machine' | 'github' | 'cloud' | 'home';
-/** What the pick reads. `slower`: the cloud's runs of this command over perigee's (medians), null with none of either. */
-export interface Facts {
-  on: boolean;
-  machine: boolean;
-  workflow: boolean;
-  public: boolean;
-  slower: number | null;
-}
-/** A cloud session this many times slower than home is "WAY slower" (priority 3). */
-export const SLOWER = 3;
-
-/**
- * Cara's order: a PC lending the scheme CI with room and nothing time-sensitive waiting (1 and 2: off perigee, no overload);
- * GitHub's free runners on a public repo (4: no session when they'd do); a cloud session unless its runs of this command were
- * WAY slower (3); else perigee's own small slot. A command that brings files back skips the CI places, which return only
- * output. A brief needs a model, so it's a cloud session or a Grunt at home.
- */
-export function pickPlace(f: Facts, job: Pick<Job, 'kind' | 'files'>): { place: Place; why: string } {
-  const off = 'cloud helpers are off';
-  if (job.kind === 'brief') return f.on ? { place: 'cloud', why: 'a brief runs in a cloud session' } : { place: 'home', why: off };
-  if (!f.on) return { place: 'home', why: off };
-  const ci = f.workflow && !job.files.length;
-  if (ci && f.machine) return { place: 'machine', why: 'a machine lending this scheme CI has room, with no ship or CI waiting there' };
-  if (ci && f.public) return { place: 'github', why: "this repo is public, so GitHub's own runners take it free" };
-  if (!(f.slower !== null && f.slower >= SLOWER)) return { place: 'cloud', why: "no machine has room and GitHub can't take it" };
-  return { place: 'home', why: `its cloud runs took ${f.slower?.toFixed(1)}× its runs here` };
-}
+export { type Facts, pickPlace, type Place, SLOWER } from './cloud-pick.ts';
 
 /** The server's half of the facts: the switch and a PC's room. Unreadable counts as off and no room. */
 async function readPlace(): Promise<{ on: boolean; machine: boolean }> {
@@ -338,6 +315,32 @@ async function readPlace(): Promise<{ on: boolean; machine: boolean }> {
   } catch {
     return { on: false, machine: false };
   }
+}
+
+/** The server's answer to a step's ask (Plot 13 S6, routes/cloud-helpers.ts): null on its 409 (switched off) or any failure, and the step picks here as before. */
+async function askServer(a: StepAsk): Promise<{ place: Place; why: string; wait: string | null; key: string } | null> {
+  const base = process.env.COORDINATOR_API;
+  const ticket = process.env.COORDINATOR_TICKET;
+  if (!base || !ticket) return null;
+  try {
+    const r = await fetch(`${base}/api/tickets/${ticket}/cloud-helpers/ask`, { method: 'POST', headers: { Authorization: `Bearer ${process.env.COORDINATOR_TOKEN ?? ''}`, 'Content-Type': 'application/json' }, body: JSON.stringify(a) });
+    if (!r.ok) return null;
+    const got = (await r.json()) as { place?: unknown; why?: unknown; wait?: unknown; key?: unknown };
+    if (!['machine', 'github', 'cloud', 'home'].includes(got.place as string) || typeof got.why !== 'string' || typeof got.key !== 'string') return null;
+    return { place: got.place as Place, why: got.why, wait: typeof got.wait === 'string' ? got.wait : null, key: got.key };
+  } catch {
+    return null;
+  }
+}
+
+/** POST a step's news; a failed post is a missing line in the books, never a failed step. */
+async function stepNews(key: string, news: object): Promise<void> {
+  const base = process.env.COORDINATOR_API;
+  const ticket = process.env.COORDINATOR_TICKET;
+  if (!base || !ticket) return;
+  try {
+    await fetch(`${base}/api/tickets/${ticket}/cloud-helpers/step?key=${encodeURIComponent(key)}`, { method: 'POST', headers: { Authorization: `Bearer ${process.env.COORDINATOR_TOKEN ?? ''}`, 'Content-Type': 'application/json' }, body: JSON.stringify(news) });
+  } catch {}
 }
 
 /** Whether origin is a public GitHub repo (GitHub's runners are free there); a failed look counts as private. */
@@ -376,12 +379,12 @@ export function slower(cmd: string, dir = io.heavyDir()): number | null {
   return home && cloud ? cloud / home : null;
 }
 
-/** A cloud run's line for `slower`, in citadel-heavy's history shape. */
-function remember(cmd: string, seconds: number, code: number): void {
+/** A cloud run's line for `slower`, in citadel-heavy's history shape; `book`: its books row's key, when the server booked it as it asked (the books then skip the line). */
+function remember(cmd: string, seconds: number, code: number, book: string | null = null): void {
   try {
     mkdirSync(io.heavyDir(), { recursive: true });
     const who = (process.env.CITADEL_HEAVY_WHO ?? '').replace(/[\t\n]/g, ' ');
-    appendFileSync(join(io.heavyDir(), 'cloud-history'), `${new Date().toISOString()}\t${who}\t${whatOf(cmd)}\tcloud\t0\t${seconds}\t${code}\t-\n`);
+    appendFileSync(join(io.heavyDir(), 'cloud-history'), `${new Date().toISOString()}\t${who}\t${whatOf(cmd)}\tcloud\t0\t${seconds}\t${code}\t${book ? `k:${book}` : '-'}\n`);
   } catch {}
 }
 
@@ -444,6 +447,8 @@ interface Hand {
   job: Job;
   /** Its chat line, rewritten once more by collect. */
   event: number | null;
+  /** Its books row's key, when the server booked it (S6): collect says when it ended. */
+  book?: string | null;
 }
 /** A collected step's exit code, kept so a second check or collect neither waits nor runs it again. */
 const COLLECTED = '.collected.json';
@@ -544,11 +549,13 @@ export async function collect(out: string): Promise<number> {
     io.log(`citadel-cloud: ${why}; runs ${WHERE.home} instead`);
     line.set("the cloud session didn't deliver, so it runs here", why);
     line.at('home');
+    if (h.book) await io.step(h.book, { state: 'ended', code: AT_HOME });
     const code = await heavy('home', h.job, line.set);
     await line.done();
     return collected(out, code);
   }
-  remember(h.job.cmd, mins * 60, result.code === 0 ? 0 : 1);
+  if (h.book) await io.step(h.book, { state: 'ended', code: result.code ?? 1 });
+  remember(h.job.cmd, mins * 60, result.code === 0 ? 0 : 1, h.book ?? null);
   io.log(result.reply);
   io.log(`citadel-cloud: ${ended(result.code, mins)}. Files: ${out}`);
   line.set(ended(result.code, mins), `${result.reply}\n\nIts session: ${h.url}.${missing.length ? `\nNot brought home (still on branch ${h.branch}): ${missing.join(', ')}.` : ''}`);
@@ -594,14 +601,24 @@ function liveLine(job: Job, from: number | null = null) {
 /** The helper's whole call: pick the place, run there, and bring a cloud job that didn't deliver home. */
 export async function helper(job: Job): Promise<number> {
   const cwd = io.cwd();
-  const server = await io.place();
   const yml = join(cwd, '.github/workflows/citadel-heavy.yml');
   const workflow = existsSync(yml);
   // GitHub's runners need the workflow's `runner` input (Citadel's own; the kit's template has none, and GitHub refuses the run).
   const runnerInput = workflow && /^\s+runner:/m.test(readFileSync(yml, 'utf8'));
-  const facts: Facts = { ...server, workflow, public: job.kind === 'run' && runnerInput && !server.machine && !job.files.length && io.isPublic(cwd), slower: job.kind === 'run' ? slower(job.cmd) : null };
-  const { place, why } = pickPlace(facts, job);
+  const slow = job.kind === 'run' ? slower(job.cmd) : null;
+  // Plot 13 S6: the server picks while its scheduler places cloud steps, and books the step as it asks; else the pick is made here, as before.
+  const asked = await io.ask({ kind: job.kind, files: job.files.length, workflow, runnerInput, slower: slow, what: job.kind === 'run' ? whatOf(job.cmd) : 'a brief' });
+  let place: Place;
+  let why: string;
+  if (asked) ({ place, why } = asked);
+  else {
+    const server = await io.place();
+    const facts: Facts = { ...server, workflow, public: job.kind === 'run' && runnerInput && !server.machine && !job.files.length && io.isPublic(cwd), slower: slow };
+    ({ place, why } = pickPlace(facts, job));
+  }
+  const book = asked && place === 'cloud' ? asked.key : null;
   io.log(`citadel-cloud: runs ${WHERE[place]}: ${why}`);
+  if (asked?.wait) io.log(`citadel-cloud: waits there: ${asked.wait}`);
   const line = liveLine(job);
   line.at(place);
   const code = await (async () => {
@@ -609,13 +626,17 @@ export async function helper(job: Job): Promise<number> {
       line.set('not run: a Grunt takes it', why);
       return home(why);
     }
-    line.set('starting', `Why here: ${why}.`);
+    line.set('starting', `Why here: ${why}.${asked?.wait ? ` It waits there: ${asked.wait}.` : ''}`);
     if (place !== 'cloud') return heavy(place, job, line.set);
     const began = Date.now();
-    const c = await cloud(job, line.set);
+    const c = await cloud(job, (state, detail) => {
+      if (book && state === 'started') void io.step(book, { state: 'started' });
+      line.set(state, detail);
+    });
+    if (book && c !== ON_ITS_OWN) await io.step(book, { state: 'ended', code: c });
     if (c === 143) line.set(`stopped after ${Math.round((Date.now() - began) / 60_000)} min`);
     if (job.kind === 'brief' || c !== AT_HOME) {
-      if (job.kind === 'run' && (c === 0 || c === 1)) remember(job.cmd, Math.round((Date.now() - began) / 1000), c);
+      if (job.kind === 'run' && (c === 0 || c === 1)) remember(job.cmd, Math.round((Date.now() - began) / 1000), c, book);
       if (c === AT_HOME) line.set("didn't deliver: a Grunt takes it");
       return c;
     }
@@ -626,7 +647,7 @@ export async function helper(job: Job): Promise<number> {
   })();
   await line.done();
   // A step on its own: collect rewrites the same line.
-  if (code === ON_ITS_OWN) writeFileSync(join(job.out, '.hand.json'), JSON.stringify({ ...readHand(job.out), event: line.event() }));
+  if (code === ON_ITS_OWN) writeFileSync(join(job.out, '.hand.json'), JSON.stringify({ ...readHand(job.out), event: line.event(), book }));
   return code;
 }
 

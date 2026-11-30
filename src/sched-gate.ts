@@ -16,7 +16,7 @@
 // across kinds waits for every caller asking through one call (S4, S7).
 import type { BookRow, SchedJob, SchedKind } from './books.ts';
 import { COST } from './machine-balancer.ts';
-import { type Ask, type Place, place, SCHED } from './scheduler.ts';
+import { type Answer, type Ask, type Place, place, SCHED } from './scheduler.ts';
 import { placeOf, type WatchPlace } from './sched-watch.ts';
 
 /** One placer's start on a machine, asked of the gate. */
@@ -92,14 +92,7 @@ export class SchedGate {
       if (now - l.at >= SCHED.leaseMs || !r || (r.started_at !== null && placeOf(r) === l.place)) this.leases.delete(k);
     }
     for (const [k] of this.said) if (!byId.has(k)) this.said.delete(k);
-    const jobs = new Map<string, Place['jobs'][number][]>();
-    const add = (at: string, j: Place['jobs'][number]) => (jobs.get(at) ?? jobs.set(at, []).get(at)!).push(j);
-    for (const r of rows) {
-      const at = r.started_at === null || r.exempt ? null : placeOf(r);
-      if (at) add(at, { kind: r.kind, size: r.size ?? SCHED.sizes[r.kind], scheme: r.project_id, person: r.person_id, seen: now - r.started_at! >= SCHED.unseenMs, screen: r.kind === 'ci' && !!this.d.screen?.(r) });
-    }
-    for (const l of this.leases.values()) if (!asks.some((a) => id(a.kind, a.key) === id(l.kind, l.key))) add(l.place, { kind: l.kind, size: l.size, scheme: l.scheme, person: l.person, seen: false, screen: l.screen });
-    const places = this.d.places().map((p) => ({ ...p, off: null, jobs: jobs.get(p.id) ?? [] }));
+    const places = this.board(now, rows, new Set(asks.map((a) => id(a.kind, a.key))));
     const ofAsk = (a: GateAsk): Ask => ({
       kind: a.kind,
       key: a.key,
@@ -132,6 +125,27 @@ export class SchedGate {
     }
     if (books.length) this.d.book(books);
     return out;
+  }
+
+  /** Every place with the jobs booked there now: the books' started rows and the fresh leases (but the asks' own). */
+  private board(now: number, rows: readonly SchedJob[], asking: ReadonlySet<string>): Place[] {
+    const jobs = new Map<string, Place['jobs'][number][]>();
+    const add = (at: string, j: Place['jobs'][number]) => (jobs.get(at) ?? jobs.set(at, []).get(at)!).push(j);
+    for (const r of rows) {
+      const at = r.started_at === null || r.exempt ? null : placeOf(r);
+      if (at) add(at, { kind: r.kind, size: r.size ?? SCHED.sizes[r.kind], scheme: r.project_id, person: r.person_id, seen: now - r.started_at! >= SCHED.unseenMs, screen: r.kind === 'ci' && !!this.d.screen?.(r) });
+    }
+    for (const l of this.leases.values()) if (!asking.has(id(l.kind, l.key))) add(l.place, { kind: l.kind, size: l.size, scheme: l.scheme, person: l.person, seen: false, screen: l.screen });
+    return this.d.places().map((p) => ({ ...p, off: null, jobs: jobs.get(p.id) ?? [] }));
+  }
+
+  /**
+   * What place() says of one ask now, booking nothing (Plot 13 S6: a citadel-cloud step's room, for its reason when it
+   * waits). Its own row, if the books have one, isn't counted as running.
+   */
+  look(ask: Ask): Answer {
+    const now = this.d.now();
+    return place({ asks: [ask], places: this.board(now, this.d.open(), new Set([id(ask.kind, ask.key)])), now })[0]!;
   }
 
   /**

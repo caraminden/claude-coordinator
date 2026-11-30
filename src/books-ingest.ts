@@ -22,10 +22,12 @@ const secs = (v: string | undefined) => (v !== undefined && v !== '' && v !== '-
 /**
  * One history line as a row, or null for one the books get elsewhere or can't read. history: started (when it asked),
  * who, what, where, wait s, run s, status, pressure, CPU s, what it waited on. cloud-history: when it ended, who, what,
- * cloud, 0, run s, status.
+ * cloud, 0, run s, status, and `k:<its books key>` when the server booked it as it asked.
  */
 export function historyBook(line: string, file: File, projects: ReadonlyMap<string, number>): BookRow | null {
-  const [when, who, what, where, wait, run, status, , cpu, why] = line.split('\t');
+  const [when, who, what, where, wait, run, status, booked, cpu, why] = line.split('\t');
+  // A cloud step the server booked as it asked (Plot 13 S6) has its row already.
+  if (file === 'cloud-history' && booked?.startsWith('k:')) return null;
   const at = Date.parse(when ?? '');
   const runS = secs(run);
   if (!who || !Number.isFinite(at) || runS === null) return null;

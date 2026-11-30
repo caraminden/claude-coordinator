@@ -76,8 +76,8 @@ export const schedOutsideField = () =>
     title: "Scheduler: GitHub's runners and cloud sessions",
     label: "the scheduler's GitHub and cloud places",
     help: [
-      "Whether the job scheduler counts Citadel's jobs on GitHub's runners and places citadel-cloud's steps itself, in every scheme. On, a job no machine can take waits while a ship's tests wait for a slot on GitHub, and a step goes to a cloud session only on its own person's Claude login.",
-      'Off, CI overflow and citadel-cloud pick as before. It never changes Cloud sessions or Cloud helpers.',
+      "Whether the job scheduler counts Citadel's jobs on GitHub's runners and places citadel-cloud's steps itself, in every scheme.",
+      "On, a job no machine can take waits while a ship's tests wait for a slot on GitHub, and a step goes to a cloud session only on its own person's Claude login. Off, CI overflow and citadel-cloud pick as before. It never changes Cloud sessions or Cloud helpers.",
     ],
     on: "On: the scheduler counts GitHub's runners and places cloud steps.",
     off: 'Off: CI overflow and citadel-cloud pick as before.',

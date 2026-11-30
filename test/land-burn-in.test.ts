@@ -64,6 +64,23 @@ for (const [alone, said, not] of [
   });
 }
 
+// #2496: fast-check's counterexample in the output is a real failing input, whatever the copy count: never "racy".
+for (const alone of ['', 'failed', 'passed', 'unrun']) {
+  test(`a burn-in red whose output holds a property test's counterexample (alone: ${alone || 'not run'}) is refused as a real bug with its seed, not a race`, () => {
+    const r = setup();
+    const c = ci(r);
+    r.commit(r.wt, 'test/real.test.ts', 'prop\n');
+    const res = c.run({ FAKE_CI: 'red', FAKE_STEP: 'burn in new and changed tests', FAKE_LOG: 'burn', FAKE_COUNTEREXAMPLE: '1', ...(alone ? { FAKE_BURN_ALONE: alone } : {}) });
+    assert.equal(res.status, 1, res.stderr);
+    const said = res.stderr
+      .split('\n')
+      .filter((l) => l.startsWith('land: a new or changed test'))
+      .join('\n');
+    assert.match(said, /A property test found a failing input: a real bug, not a race\. Fix the code, and rerun with the seed it printed \(-1234567\)/);
+    assert.doesNotMatch(said, /racy|plain red|fix the race|no time left/);
+  });
+}
+
 test("the run gets the ship's base as land-base/<branch> beside land/<branch>, and both go when the ship is done", async () => {
   const r = setup();
   const c = ci(r);

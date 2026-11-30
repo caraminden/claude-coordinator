@@ -365,6 +365,7 @@ case "$*" in
     if [ "\${FAKE_LOG:-}" = burn ]; then # the burn-in step's log: a land test burned in quotes run-tests.sh's lines
       printf '%b burn-in: test/real.test.ts, copy 2 of 10 (its output from the failing tests on):\n' "$p"
       echo "not ok 1 - the red test's output (run $3)"
+      [ -z "\${FAKE_COUNTEREXAMPLE:-}" ] || printf '%b Error: Property failed after 4 tests\\n%b { seed: -1234567, path: "3:0", endOnFailure: true }\\n%b Counterexample: [0,"a"]\\n' "$p" "$p" "$p" # fast-check's report of a real failing input (#2496)
       printf '%b land: run-tests: test/slow.test.ts: failed in the full run, passed alone: likely load, not your change (1-minute load 31.5)\n' "$p"
       if [ -n "\${FAKE_BURN_ALONE:-}" ]; then # #2141: every copy failed, then the file ran once alone: failed or passed
         printf '%b burn-in: test/real.test.ts: failed in 10 of 10 copies at once (copies 1 2 3 4 5 6 7 8 9 10), in 14 s\n' "$p"

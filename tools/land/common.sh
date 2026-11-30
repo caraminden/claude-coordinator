@@ -62,15 +62,13 @@ land_timing() (
   rm -f "$times" ${claims_flag:+"$claims_flag"}
 ) >/dev/null 2>&1
 
-# Every gh call is counted in $state/gh-calls (epoch seconds, branch, endpoint; no tokens) so a rate-limit run-out can be traced (#1655).
-# Called at top level by hub() and own-check.sh's own_hub; gh_quota's rate_limit read is not counted (#1722).
+# Every gh call is counted in $state/gh-calls (epoch seconds, branch, endpoint) to trace a rate-limit run-out (#1655); gh_quota's read isn't (#1722).
 gh_count() { [ "$1" != gh ] || printf '%s %s %s\n' "$(date +%s)" "${branch:-?}" "${2:-} ${3:-}" >>"$state/gh-calls" 2>/dev/null || true; }
 
 # As the box's own gh login (#182), whoever's turn this is; never holding the lock.
 hub() { gh_count "$@"; env -u GH_TOKEN -u GITHUB_TOKEN GH_CONFIG_DIR="$HOME/.config/gh" GH_PROMPT_DISABLED=1 GIT_TERMINAL_PROMPT=0 timeout 30 "$@" 9>&- 7>&- 6>&-; }
 
-# What is left of the login's hour (#1722), logged at each CI wait: "<left>/<limit>, resets in <n> min", or "unknown".
-# Free: GitHub doesn't count the rate_limit read, and gh_count skips it (timeout 10).
+# What is left of the login's hour (#1722): "<left>/<limit>, resets in <n> min", or "unknown". Free: GitHub doesn't count the read.
 gh_quota() {
   local l='' m='' r=''
   read -r l m r < <(hub timeout 10 gh api rate_limit --jq '.resources.core | "\(.remaining) \(.limit) \(.reset)"' 2>/dev/null) || true
@@ -80,7 +78,7 @@ gh_quota() {
   else echo unknown; fi
 }
 
-# A burn-in red's advice (#2141): a file red in every copy ran once alone on CI (burn-in.sh), and red alone is no race.
+# A burn-in red's advice (#2141): a file red in every copy ran once alone on CI; red alone is no race.
 burn_list() { paste -sd, | sed 's/,/, /g'; }
 burn_advice() {
   local p u o r="fix the race (a shared path, a fixed port, a timing assumption), not the wait"
@@ -88,7 +86,9 @@ burn_advice() {
   p=$(sed -n 's/.*burn-in: \(refused: \)\{0,1\}\([^ ]*\): alone: failed.*/\2/p' <<<"$1" | sort -u)
   u=$(sed -n 's/.*burn-in: \(refused: \)\{0,1\}\([^ ]*\): alone: no time left.*/\2/p' <<<"$1" | sort -u)
   o=$(sed -n 's/.*burn-in: \([^ ]*\): failed in [0-9]* of [0-9]* copies.*/\1/p' <<<"$1" | sort -u | grep -vxF -f <(echo "$p") || true)
-  if [ -z "$p" ] && [ -n "$u" ] && [ "$o" = "$u" ]; then
+  if grep -qE 'Property failed after|Counterexample:' <<<"$1"; then # fast-check found a real failing input (#2496)
+    echo "A property test found a failing input: a real bug, not a race. Fix the code, and rerun with the seed it printed ($(grep -om1 'seed: -*[0-9]*' <<<"$1" | grep -o '[-0-9]*$'))"
+  elif [ -z "$p" ] && [ -n "$u" ] && [ "$o" = "$u" ]; then
     echo "$(burn_list <<<"$u") failed in every copy and CI had no time left to run it alone, so it may be a plain red or a race:" \
       "run it alone with citadel-test (red there is a plain red, green a race) and fix that"
   elif [ -z "$p" ]; then

@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { Store } from '../src/db.ts';
 import { landArgs } from '../src/land.ts';
-import { addReview, agentToken, bootServer, REPO, until } from './helpers.ts';
+import { addReview, agentToken, bootServer, until } from './helpers.ts';
 import { mcpAgent, mcpOnce } from './mcp-agent.ts';
 import { json } from './typed.ts';
 
@@ -22,8 +22,8 @@ after(() => srv.stop());
 test("landing keeps the calling turn's token: land.sh gets it, and the turn's tools stay logged in (#225)", async () => {
   const store = new Store(join(srv.data, 'coordinator.db'));
   const project = store.createProject('P', null);
-  // The scheme this server runs, so the route lets it land.
-  store.setProjectRepoDir(project.id, REPO);
+  // A scratch folder, never this checkout (#2503: see the restart test below).
+  store.setProjectRepoDir(project.id, join(srv.root, 'repo'));
   const minion = store.createTicket({ project_id: project.id, title: 'M', permission_mode: 'default', created_by: 'Cara' });
   const cwd = join(srv.root, 'worktree');
   mkdirSync(join(cwd, 'tools'), { recursive: true });
@@ -142,7 +142,10 @@ test("a landing outlives the server that started it: its deploy report reaches t
   try {
     const store = new Store(join(first.data, 'coordinator.db'));
     const project = store.createProject('P', null);
-    store.setProjectRepoDir(project.id, REPO);
+    // A scratch folder, never this checkout (#2503): a server that boots with a scheme on a real checkout takes its
+    // GitHub origin as the scheme's repo (followOrigins) and reads its releases' workflow runs with gh, and a read
+    // still in flight when the test ended was a process the leak guard failed the file for.
+    store.setProjectRepoDir(project.id, join(root, 'repo'));
     const minion = store.createTicket({ project_id: project.id, title: 'M', permission_mode: 'default', created_by: 'Cara' });
     const cwd = join(root, 'worktree');
     mkdirSync(join(cwd, 'tools'), { recursive: true });

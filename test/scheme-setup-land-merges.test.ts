@@ -246,6 +246,20 @@ for (const [what, main, branch, want] of [
     assert.deepEqual(driver(main, readme([]), branch), { status: 0, text: want });
   });
 
+const multi = (paths: string, what = 'A') => readme([]).replace('| `a` | A |', `| ${paths} | ${what} |`);
+for (const [what, base, main, branch, want] of [
+  ['each adds a path to the same row', multi('`a`'), multi('`a`, `m`'), multi('`a`, `b`'), multi('`a`, `m`, `b`')],
+  ['each adds a path, only main edits the text', multi('`a`'), multi('`a`, `m`', 'A2'), multi('`a`, `b`'), multi('`a`, `m`, `b`', 'A2')],
+  ['each adds a path, only the branch edits the text', multi('`a`'), multi('`a`, `m`'), multi('`a`, `b`', 'A3'), multi('`a`, `m`, `b`', 'A3')],
+  ['one removes a path, the other adds one', multi('`a`, `x`'), multi('`a`'), multi('`a`, `x`, `b`'), multi('`a`, `b`')],
+])
+  test(`the rows rule: a row listing several files, ${what}`, () => {
+    assert.deepEqual(driver(main, base, branch), { status: 0, text: want });
+  });
+test('the rows rule: a row listing several files stops when both sides change its text differently', () => {
+  assert.equal(driver(multi('`a`, `m`', 'A2'), multi('`a`'), multi('`a`, `b`', 'A3')).status, 1);
+});
+
 test("a clash no rule takes leaves git's own markers at the size the path's conflict-marker-size asks (git's %L)", () => {
   const base = readme([]);
   const r = setup('true', {}, ROWS);

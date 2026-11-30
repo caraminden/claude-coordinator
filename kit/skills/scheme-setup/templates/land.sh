@@ -349,7 +349,9 @@ fi
 #                          nearest heading above (a line starting with #) that matches <regex>: $BRANCH's rows, then
 #                          the branch's, where the table had no rows of its own between them (a Layout table both add
 #                          a file to). A row one side changed or removed, beside rows the other side only added, takes
-#                          both. Every line of the clash is a row, the line above it is one too, and two rows with the
+#                          both. Rows both sides changed (same count) merge their first cell as a set of comma-separated
+#                          paths: both sides' added paths stay, a removed one goes, and the row's text must be changed
+#                          by at most one side. Every line of the clash is a row, the line above it is one too, and two rows with the
 #                          same first cell (one file listed twice) is a clash; a row both sides changed always is.
 #   <path> main            $BRANCH's copy: a file land_rebased makes again from the merged tree (a baseline).
 #   <path> hook            land.local.sh's land_merge decides.
@@ -403,6 +405,35 @@ merge_rules() { # <rule> <regex> [<rule> <regex>...]: the first that takes the h
   return 1
 }
 MD_ROW='^\|.*\|[[:space:]]*$'
+# <base row> <main's row> <the branch's row>: a table row both sides changed. Its first cell is a comma-separated set of paths:
+# main's and the branch's additions both stay, a path either removed goes. The rest of the row (its text) is the side's that
+# changed it; both changing it differently fails.
+merge_row_sets() {
+  local -a s x y
+  local c r i p res=() cell
+  local -A rest=() sets=()
+  for i in 1 2 3; do
+    c=${!i#|} c=${c%%|*} r=${!i#|*|}
+    rest[$i]=$r
+    IFS=, read -ra x <<<"$c"
+    sets[$i]=$(for p in "${x[@]}"; do p=${p#"${p%%[![:space:]]*}"}; printf '%s\n' "${p%"${p##*[![:space:]]}"}"; done)
+  done
+  if [ "${rest[2]}" = "${rest[1]}" ]; then r=${rest[3]}
+  elif [ "${rest[3]}" = "${rest[1]}" ] || [ "${rest[3]}" = "${rest[2]}" ]; then r=${rest[2]}
+  else return 1; fi
+  # In base order unless a side dropped it, then main's new paths, then the branch's.
+  while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    [ ${#res[@]} -gt 0 ] && printf '%s\n' "${res[@]}" | grep -qxF -- "$p" && continue
+    if grep -qxF -- "$p" <<<"${sets[1]}"; then
+      grep -qxF -- "$p" <<<"${sets[2]}" && grep -qxF -- "$p" <<<"${sets[3]}" || continue
+    fi
+    res+=("$p")
+  done <<<"${sets[1]}"$'\n'"${sets[2]}"$'\n'"${sets[3]}"
+  [ ${#res[@]} -gt 0 ] || return 1
+  cell=$(printf '%s, ' "${res[@]}")
+  printf '| %s |%s\n' "${cell%, }" "${r}"
+}
 merge_hunk() { # <rule> <regex>, on M (main's lines), O (base) and B (the branch's)
   local i l n o
   local -a R
@@ -427,6 +458,9 @@ merge_hunk() { # <rule> <regex>, on M (main's lines), O (base) and B (the branch
         elif [ ${#B[@]} -gt "$n" ] && [ "$(printf '%s\n' "${B[@]: -n}")" = "$o" ]; then R=("${B[@]:0:${#B[@]}-n}" "${M[@]}")
         elif [ ${#M[@]} -gt "$n" ] && [ "$(printf '%s\n' "${M[@]:0:n}")" = "$o" ]; then R=("${B[@]}" "${M[@]:n}")
         elif [ ${#M[@]} -gt "$n" ] && [ "$(printf '%s\n' "${M[@]: -n}")" = "$o" ]; then R=("${M[@]:0:${#M[@]}-n}" "${B[@]}")
+        elif [ ${#M[@]} = "$n" ] && [ ${#B[@]} = "$n" ]; then
+          # Both changed the same rows: each row's first cell is a set of paths (a Layout row listing several files).
+          for ((i = 0; i < n; i++)); do R+=("$(merge_row_sets "${O[i]}" "${M[i]}" "${B[i]}")") || return 1; done
         else return 1
         fi
       fi

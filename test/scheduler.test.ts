@@ -121,7 +121,8 @@ test('ten minutes of waiting moves a job up one step, never onto urgent', () => 
       const fresh = rungOf(a, NOW);
       const later = rungOf(a, NOW + steps * SCHED.moveUpMs + extra);
       if (a.asker.urgent) return assert.equal(later, RUNG.urgent);
-      assert.equal(later, Math.max(RUNG.firstShip, fresh - 2 * steps));
+      // A turn's rung stands between two steps: its first step up is the one rung onto the ships' step, then two a step.
+      assert.equal(later, Math.max(RUNG.firstShip, fresh - 2 * steps + (steps ? fresh % 2 : 0)));
     }),
   );
   // A check that has waited 10 minutes stands with other schemes' ships; one more step, with Citadel's.
@@ -130,13 +131,26 @@ test('ten minutes of waiting moves a job up one step, never onto urgent', () => 
     [0, 10, 20, 30].map((m) => rungOf(check, NOW + m * MIN)),
     [RUNG.check, RUNG.ship, RUNG.firstShip, RUNG.firstShip],
   );
-  // A turn a person waits on passes other schemes' ships after 10 minutes.
+  // A turn a person waits on stands level with other schemes' ships after 10 minutes, oldest first (Cara, 2026-11-29,
+  // "Level with other schemes' ships"): ahead of a ship that came after it, behind one that has waited as long, and
+  // behind Citadel's.
   const turn: Ask = { kind: 'turn', key: 't', scheme: 1, asker: { person: 1 }, since: NOW - 10 * MIN };
-  const ship: Ask = { kind: 'ci', key: 's', scheme: 2, asker: { ship: true }, since: NOW - 11 * MIN + 2 * MIN };
+  const ship = (key: string, ago: number, first = false): Ask => ({ kind: 'ci', key, scheme: 2, asker: { ship: true, first }, since: NOW - ago });
   assert.deepEqual(
-    line([ship, turn], NOW).map((x) => x.ask.key),
-    ['t', 's'],
+    [0, 10, 20, 30].map((m) => rungOf({ ...turn, since: NOW }, NOW + m * MIN)),
+    [RUNG.turn, RUNG.ship, RUNG.firstShip, RUNG.firstShip],
   );
+  assert.deepEqual(
+    line([ship('newer', 9 * MIN), ship('ours', 0, true), turn, ship('older', 9.5 * MIN + MIN)], NOW).map((x) => x.ask.key),
+    // The ship that has waited as long has itself moved up, level with Citadel's.
+    ['older', 'ours', 't', 'newer'],
+  );
+});
+
+test('a place whose cap for a kind is no jobs at all says so (it once threw: CI burn-in, seed -430638278)', () => {
+  const pc: Place = { id: 'm2', type: 'machine', name: 'm2', owner: 3, threads: 32, takes: { 'cloud-step': { schemes: 'all', jobs: 0 } }, jobs: [] };
+  const [a] = place({ asks: [{ kind: 'cloud-step', key: 'c', scheme: null, asker: {}, since: NOW }], places: [pc], now: NOW });
+  assert.deepEqual([a.state, a.why], ['waiting', 'room on m2: it runs 0 cloud steps, the most it takes']);
 });
 
 test("the order holds across kinds: ships, then people's turns, then the rest", () => {

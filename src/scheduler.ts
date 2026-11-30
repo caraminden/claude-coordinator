@@ -40,8 +40,9 @@ export const SCHED = {
 /**
  * The order's rungs. Section 7's six steps, with the ships' step split in two as Plot 11 had it (Citadel's, then other
  * schemes') and turns a person waits on standing between other ships and other checks. One step up is two rungs, so a CI
- * job climbs exactly as in Plot 11 (rest, other ships, Citadel's ships) and a waiting turn passes other ships after 10
- * minutes. Nothing waits its way onto `urgent`.
+ * job climbs exactly as in Plot 11 (rest, other ships, Citadel's ships). A turn's first step up puts it level with other
+ * schemes' ships, oldest first, not past them (Cara, 2026-11-29, picked "Level with other schemes' ships"); its next,
+ * level with Citadel's. Nothing waits its way onto `urgent`.
  */
 export const RUNG = { urgent: 0, firstShip: 2, ship: 4, turn: 5, check: 6, auto: 8, background: 10 } as const;
 /** The rungs whose schemes take turns (section 7: "within step 4 and 6 schemes take turns"). */
@@ -204,7 +205,9 @@ export function rungOf(a: Pick<Ask, 'kind' | 'asker' | 'since'>, now: number): n
   const k = a.asker;
   if (k.urgent) return RUNG.urgent;
   const base = k.background || a.kind === 'gpu' ? RUNG.background : a.kind === 'turn' ? (k.auto ? RUNG.auto : RUNG.turn) : k.ship ? (k.first ? RUNG.firstShip : RUNG.ship) : RUNG.check;
-  return Math.max(RUNG.firstShip, base - 2 * Math.floor(Math.max(0, now - a.since) / SCHED.moveUpMs));
+  const steps = Math.floor(Math.max(0, now - a.since) / SCHED.moveUpMs);
+  // A rung between two steps (a turn's) climbs onto the step above it first, level with the jobs there.
+  return Math.max(RUNG.firstShip, (steps ? base - (base % 2) : base) - 2 * (steps ? steps - (base % 2) : 0));
 }
 
 /**
@@ -371,7 +374,7 @@ export function place(i: PlaceIn): Answer[] {
     if (!big.length) return { state: can.some((r) => limitOf(r, a.kind) >= size) ? 'waiting' : 'refused', why: `too big for now: needs ${plural(size, 'thread')}, and the most ${word} may use on any machine for it is ${Math.max(...open.map((r) => limitOf(r, a.kind)))}${away}` };
     // rank() leaves out places with nothing free: one more thread each keeps their order and lets a full one be waited for.
     const best = ranked(big, 1)!;
-    if (full(best, a.kind)) return { state: 'waiting', at: best, why: `room on ${best.p.name}: it runs ${plural(best.kinds.get(a.kind)!.count, ONE[a.kind])}, the most it takes${away}` };
+    if (full(best, a.kind)) return { state: 'waiting', at: best, why: `room on ${best.p.name}: it runs ${plural(best.kinds.get(a.kind)?.count ?? 0, ONE[a.kind])}, the most it takes${away}` };
     if (!mem(best)) return { state: 'waiting', at: best, why: `memory on ${best.p.name}: needs ${a.mem} GB, ${best.mem} free${away}` };
     const room = `room on ${best.p.name}: needs ${plural(needOf(best, size), 'thread')}, ${freeOf(best, a.kind)} free`;
     if (i.now - a.since < SCHED.bigHoldMs) return { state: 'waiting', at: best, why: room + away };

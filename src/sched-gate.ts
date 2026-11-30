@@ -131,6 +131,17 @@ export class SchedGate {
     return out;
   }
 
+  /**
+   * A machine job's start (src/machine-jobs.ts room(): its key `build:<id>` or `gpu:<id>`): booked, or false to wait. Its
+   * books key is the job's id, for either kind.
+   */
+  machineJob(machine: number, job: { key: string; size: number }, mj: { id: number; project_id: number; created_at: number } | undefined): boolean {
+    if (!mj) return false;
+    const build = job.key.startsWith('build:');
+    const key = String(mj.id);
+    return this.ask([{ kind: build ? 'build' : 'gpu', key, machine, scheme: mj.project_id, size: job.size, since: mj.created_at, needs: build ? {} : { gpu: true }, seq: mj.id }]).get(key) === null;
+  }
+
   /** A booked job that didn't start after all (its runner or agent refused): its lease frees at once. */
   release(kind: SchedKind, key: string) {
     this.leases.delete(id(kind, key));

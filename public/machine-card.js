@@ -478,7 +478,7 @@ function mannersPart(m, c, redraw) {
         if (hours && v) save({ hours: { ...hours, [end]: v } }, 'change the lending hours');
       },
     });
-  const check = (/** @type {'battery' | 'metered'} */ k, /** @type {string} */ label) => h('label', { class: 'row small' }, h('input', { type: 'checkbox', checked: cur[k], onchange: (/** @type {Event} */ e) => save({ [k]: /** @type {HTMLInputElement} */ (e.currentTarget).checked }, `change "${label}"`) }), label);
+  const check = (/** @type {'battery' | 'metered' | 'scheduler'} */ k, /** @type {string} */ label) => h('label', { class: 'row small' }, h('input', { type: 'checkbox', checked: cur[k], onchange: (/** @type {Event} */ e) => save({ [k]: /** @type {HTMLInputElement} */ (e.currentTarget).checked }, `change "${label}"`) }), label);
   const upload = h('input', {
     type: 'number',
     min: '1',
@@ -495,7 +495,7 @@ function mannersPart(m, c, redraw) {
       save({ upload_mbps: n }, 'set the upload cap');
     },
   });
-  const sum = [hours ? `lends ${hours.from}–${hours.to}` : 'lends any time', cur.battery || cur.metered ? `waits ${[cur.battery ? 'on battery' : '', cur.metered ? 'on metered' : ''].filter(Boolean).join(' and ')}` : '', cur.upload_mbps ? `uploads up to ${cur.upload_mbps} Mbit/s` : ''].filter(Boolean).join(' · ');
+  const sum = [hours ? `lends ${hours.from}–${hours.to}` : 'lends any time', cur.battery || cur.metered ? `waits ${[cur.battery ? 'on battery' : '', cur.metered ? 'on metered' : ''].filter(Boolean).join(' and ')}` : '', cur.upload_mbps ? `uploads up to ${cur.upload_mbps} Mbit/s` : '', cur.scheduler ? 'books through the scheduler' : ''].filter(Boolean).join(' · ');
   const box = h(
     'details',
     { class: 'mcard-manners', open: !!view?.mannersOpen?.has(m.id) },
@@ -521,6 +521,8 @@ function mannersPart(m, c, redraw) {
       check('battery', 'Wait while it runs on battery'),
       check('metered', 'Wait on a metered connection'),
       h('label', { class: 'row small' }, 'CI uploads at most', upload, 'Mbit/s'),
+      // The one job scheduler, placing (Plot 13 S3): off, CI, builds, GPU jobs and screens each keep their own count here.
+      check('scheduler', 'Book its CI jobs, builds, GPU jobs and screen through the job scheduler (new)'),
       h('p', { class: 'muted small' }, 'Only new work waits; running jobs finish, and the PC stays awake only while one runs. A GPU job also keeps its own job hours; "Run now" skips both.'),
     ),
   );

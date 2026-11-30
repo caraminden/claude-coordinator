@@ -1,7 +1,7 @@
 import type { PoolLook, PoolRow, PoolTries } from '../src/db/runner-pool.ts';
 import type { PoolSight, SeenJob } from '../src/ci-ships.ts';
 import { poolName } from '../src/runner-slots.ts';
-import { RunnerPool, type PoolJob, type PoolMachine, type PoolPc } from '../src/runner-pool.ts';
+import { RunnerPool, type PoolDeps, type PoolJob, type PoolMachine, type PoolPc } from '../src/runner-pool.ts';
 
 // What the pool's tests share: job and machine builders, the scheme ids, a fake GitHub, an in-memory pool_jobs and a
 // pool world. One home, so a pool test file doesn't carry its own copy (the #2394 code-health run's split of
@@ -88,7 +88,7 @@ export function books(rows: PoolRow[] = []) {
 }
 
 // P3 (#2275): the pool starts one-job runners for every scheme's jobs (no switch since P7, #2426).
-export function poolWorld(o: { limit?: number; store?: ReturnType<typeof books>; at?: number; more?: PoolPc[] } = {}) {
+export function poolWorld(o: { limit?: number; store?: ReturnType<typeof books>; at?: number; more?: PoolPc[]; gate?: PoolDeps['gate'] } = {}) {
   const toc = 'caraminden/theory-of-crafting';
   const peek = 'caraminden/peek-auras';
   let now = o.at ?? NOW;
@@ -110,6 +110,7 @@ export function poolWorld(o: { limit?: number; store?: ReturnType<typeof books>;
       names.push(poolName(ask.machine, ask.os, ask.slot, ask.job, ask.again));
       return new Promise((resolve, reject) => answers.push((r) => (r instanceof Error ? reject(r) : resolve({ name: '', ...r }))));
     },
+    ...(o.gate ? { gate: o.gate } : {}),
   });
   const j = (repo: string, id: number, o2: Partial<SeenJob> = {}): SeenJob => ({ repo, id, run: id, name: `job ${id}`, labels: repo === toc ? ['self-hosted', 'theory-of-crafting-ci-linux'] : ['self-hosted', 'peek-auras-ci'], ship: false, created: NOW - 60_000, status: 'queued', runner: null, ...o2 });
   const sight = (jobs: SeenJob[]): PoolSight => {

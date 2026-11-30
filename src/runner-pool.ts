@@ -980,20 +980,22 @@ export class RunnerPool {
     // On a machine switched on to the scheduler, its room is the scheduler's: every kind's jobs there booked (Plot 13 S3).
     const gate = this.d.gate;
     const gated = gate ? placed.filter((p) => p.machine !== null && !p.job.watched && !this.failed.has(`${p.job.repo}#${p.job.id}`) && gate.on(p.machine)) : [];
-    const booked = gate?.ask(
-      gated.map((p) => ({
-        kind: 'ci' as const,
-        key: `${p.job.repo}#${p.job.id}`,
-        machine: p.machine!,
-        scheme: p.job.scheme,
-        size: p.job.needs.size,
-        since: p.job.since,
-        ship: p.job.ship,
-        first: p.job.first,
-        seq: p.job.id,
-        needs: { os: p.job.needs.os, screen: p.job.needs.session, ...(p.job.needs.msvc ? { msvc: true } : {}), ...(p.job.needs.only === undefined ? {} : { proof: true }) },
-      })),
-    );
+    const booked = gated.length
+      ? gate!.ask(
+          gated.map((p) => ({
+            kind: 'ci' as const,
+            key: `${p.job.repo}#${p.job.id}`,
+            machine: p.machine!,
+            scheme: p.job.scheme,
+            size: p.job.needs.size,
+            since: p.job.since,
+            ship: p.job.ship,
+            first: p.job.first,
+            seq: p.job.id,
+            needs: { os: p.job.needs.os, screen: p.job.needs.session, ...(p.job.needs.msvc ? { msvc: true } : {}), ...(p.job.needs.only === undefined ? {} : { proof: true }) },
+          })),
+        )
+      : undefined;
     for (const p of placed) {
       const key = `${p.job.repo}#${p.job.id}`;
       if (p.machine === null) continue;
@@ -1132,6 +1134,8 @@ export class RunnerPool {
     this.lastStart.set(job.scheme, now);
     const fail = (why: string, refusal = true) => {
       this.started.delete(name);
+      // Its booking on a machine switched on to the scheduler frees with it (Plot 13 S3).
+      this.d.gate?.release('ci', key);
       // An agent that couldn't be reached is offline's business, not a refusal to start. Nor is one busy with another job
       // or draining its slots for an update (its answer ends "try again when it ends"): it starts the next one after.
       if (refusal && !agentBusy(why)) this.refused.set(machine, { n: (this.refused.get(machine)?.n ?? 0) + 1, why: why.slice(0, 200) });

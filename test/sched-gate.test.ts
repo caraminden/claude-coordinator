@@ -1,0 +1,159 @@
+// The scheduler placing (Plot 13 S3, src/sched-gate.ts): on a switched-on machine, CI jobs, builds, GPU jobs and screen
+// sessions book one room, and a job that doesn't fit waits with place()'s reason in the books.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import type { BookRow, SchedJob } from '../src/books.ts';
+import { SchedGate, type GateAsk } from '../src/sched-gate.ts';
+import { SCHED } from '../src/scheduler.ts';
+import type { WatchPlace } from '../src/sched-watch.ts';
+import { PEEK, poolWorld } from './pool-fixtures.ts';
+import { POOL } from '../src/runner-pool.ts';
+import { until } from './wait.ts';
+
+const NOW = Date.UTC(2026, 10, 29, 20, 0);
+const MIN = 60_000;
+
+const desk: WatchPlace = { id: 'm1', type: 'machine', name: 'cara-desktop', owner: 1, os: ['windows', 'linux'], threads: 20, takes: { ci: { schemes: [PEEK], threads: 12 }, build: { schemes: [PEEK], threads: 8 }, gpu: { schemes: [PEEK], jobs: 1 } }, gpu: true };
+const vm: WatchPlace = { id: 'm3', type: 'machine', name: 'citadel-test-vm', owner: 1, os: ['windows'], vm: true, session: true, threads: 8, takes: { ci: { schemes: [PEEK], threads: 6 }, screen: { schemes: [PEEK], jobs: 1 } } };
+
+function row(o: Partial<SchedJob> & Pick<SchedJob, 'kind' | 'key'>): SchedJob {
+  return { id: 0, project_id: PEEK, ticket_id: null, person_id: null, asker: null, label: null, place: 'machine', machine_id: 1, asked_at: NOW - 5 * MIN, started_at: NOW - 5 * MIN, ended_at: null, wait_why: null, over: null, size: 4, cores: null, outcome: null, rank: null, booked_at: null, exempt: 0, ...o };
+}
+
+function world(rows: SchedJob[] = [], o: { on?: number[]; screenKeys?: string[] } = {}) {
+  let now = NOW;
+  const booked: BookRow[] = [];
+  const gate = new SchedGate({
+    on: (m) => (o.on ?? [1, 3]).includes(m),
+    places: () => [desk, vm],
+    open: () => rows,
+    screen: (r) => (o.screenKeys ?? []).includes(r.key),
+    book: (rs) => booked.push(...rs),
+    now: () => now,
+  });
+  return { gate, booked, rows, tick: (ms: number) => (now += ms) };
+}
+
+const ci = (key: string, o: Partial<GateAsk> = {}): GateAsk => ({ kind: 'ci', key, machine: 1, scheme: PEEK, size: 4, since: NOW - MIN, ...o });
+
+test('every kind on a switched-on machine draws on one count: a build running there leaves CI only what is left', () => {
+  // A build of 8 runs on the desktop; its 20 threads at the 80% share leave 16, so 8 are free for anything else.
+  const w = world([row({ kind: 'build', key: '41', size: 8 })]);
+  const got = w.gate.ask([ci('peek#1', { size: 4 }), ci('peek#2', { size: 4 }), ci('peek#3', { size: 4 })]);
+  assert.equal(got.get('peek#1'), null, 'the first fits: booked');
+  assert.equal(got.get('peek#2'), null, 'so does the second: 8 of 8 free');
+  assert.match(got.get('peek#3')!, /^room on cara-desktop: needs 4 threads, 0 free/, 'the third waits, with the scheduler saying why');
+  const books = w.booked.filter((b) => b.booked_at === NOW);
+  assert.deepEqual(
+    books.map((b) => [b.key, b.machine_id, b.size]),
+    [
+      ['peek#1', 1, 4],
+      ['peek#2', 1, 4],
+    ],
+    'each booked one is in the books with when, where and its size',
+  );
+  // The lease holds its room until the books show it running: a GPU job asked now finds the desktop full.
+  assert.match(w.gate.ask([{ kind: 'gpu', key: '77', machine: 1, scheme: PEEK, size: 4, since: NOW, needs: { gpu: true } }]).get('77')!, /^room on cara-desktop/);
+});
+
+test('a lease frees its room once it runs out, and at once when its start is released', () => {
+  const w = world();
+  assert.equal(w.gate.ask([ci('peek#1', { size: 12 })]).get('peek#1'), null);
+  assert.match(w.gate.ask([ci('peek#2', { size: 4 })]).get('peek#2')!, /^room on cara-desktop/, "CI's 12 are booked");
+  w.gate.release('ci', 'peek#1');
+  assert.equal(w.gate.ask([ci('peek#2', { size: 4 })]).get('peek#2'), null, 'its runner refused: the room is free again');
+  w.tick(SCHED.leaseMs);
+  assert.equal(w.gate.ask([ci('peek#3', { size: 8 })]).get('peek#3'), null, 'a lease never seen running frees after SCHED.leaseMs');
+});
+
+test('a lease gives way to its books row once the job runs there, so it counts once', () => {
+  const w = world();
+  assert.equal(w.gate.ask([ci('peek#1', { size: 6 })]).get('peek#1'), null);
+  w.rows.push(row({ kind: 'ci', key: 'peek#1', size: 6, started_at: NOW }));
+  // 12 of CI's limit less the 6 running: 6 free, so a job of 6 fits (it would not if lease and row both counted).
+  assert.equal(w.gate.ask([ci('peek#2', { size: 6 })]).get('peek#2'), null);
+});
+
+test("a CI desktop job and a minion's screen session never hold one VM's screen at once, and the one that waits says why", () => {
+  const screen: GateAsk = { kind: 'screen', key: 's1', machine: 3, scheme: PEEK, size: 1, since: NOW };
+  const desktop = ci('peek#9', { machine: 3, needs: { os: 'windows', screen: true } });
+  // A minion's tools hold the VM's screen: the CI desktop job waits.
+  const held = world([row({ kind: 'screen', key: 's0', machine_id: 3, size: 1 })]);
+  assert.equal(held.gate.ask([desktop]).get('peek#9'), "a minion's tools hold the screen on citadel-test-vm");
+  assert.deepEqual(held.booked, [], 'its books row is written once the pool has seen it (no row here yet)');
+  // A CI desktop job runs on it: the minion's screen session waits.
+  const busy = world([row({ kind: 'ci', key: 'peek#8', machine_id: 3, size: 4 })], { screenKeys: ['peek#8'] });
+  assert.equal(busy.gate.ask([screen]).get('s1'), 'the screen on citadel-test-vm is in use');
+  // A plain CI job on the VM takes no screen: the session may open.
+  const plain = world([row({ kind: 'ci', key: 'peek#7', machine_id: 3, size: 4 })]);
+  assert.equal(plain.gate.ask([screen]).get('s1'), null);
+  // One booked this look counts for the next ask at once, before any books row shows it.
+  const fresh = world();
+  assert.equal(fresh.gate.ask([desktop]).get('peek#9'), null);
+  assert.equal(fresh.gate.ask([screen]).get('s1'), 'the screen on citadel-test-vm is in use');
+});
+
+test("a waiting job's reason goes in its books row once, and again only when it changes", () => {
+  const w = world([row({ kind: 'build', key: '41', size: 16 }), row({ kind: 'ci', key: 'peek#1', started_at: null, place: null, machine_id: null })]);
+  w.gate.ask([ci('peek#1')]);
+  w.gate.ask([ci('peek#1')]);
+  assert.deepEqual(
+    w.booked.map((b) => [b.key, b.wait_why]),
+    [['peek#1', 'room on cara-desktop: needs 4 threads, 0 free']],
+  );
+});
+
+test("the runner pool asks the gate only for a switched-on machine, starts a job only once booked, and frees a refused start's booking", async () => {
+  const asked: GateAsk[][] = [];
+  const freed: string[] = [];
+  let answer: string | null = 'room on cara-desktop: needs 4 threads, 2 free';
+  let on = false;
+  const gate = {
+    on: () => on,
+    ask: (asks: readonly GateAsk[]) => (asked.push([...asks]), new Map(asks.map((a) => [a.key, answer]))),
+    release: (_kind: string, key: string) => void freed.push(key),
+  };
+  const w = poolWorld({ gate });
+  const job = w.j(w.peek, 61, { name: 'test' });
+  // Off: the pool places and starts as before, and never asks.
+  w.pool.pass(w.sight([job]));
+  assert.deepEqual([w.starts.length, asked.length], [1, 0]);
+  // On, and the scheduler says wait: no runner, and the line says why.
+  const w2 = poolWorld({ gate });
+  on = true;
+  const v = w2.pool.pass(w2.sight([w2.j(w2.peek, 62, { name: 'test' })]));
+  assert.equal(w2.starts.length, 0);
+  assert.equal(v.line[0].why, 'room on cara-desktop: needs 4 threads, 2 free (the scheduler books cara-desktop)');
+  assert.deepEqual(
+    asked.at(-1)!.map((a) => [a.kind, a.key, a.machine, a.scheme, a.needs?.os]),
+    [['ci', 'caraminden/peek-auras#62', 1, PEEK, 'windows']],
+  );
+  // Booked: its runner starts; the agent refuses it, so its booking frees.
+  answer = null;
+  w2.tick(POOL.pollMs);
+  w2.pool.pass(w2.sight([w2.j(w2.peek, 62, { name: 'test' })]));
+  assert.deepEqual(
+    w2.starts.map((s) => s.job),
+    [62],
+  );
+  w2.answers[0]({ ok: false, output: 'no' });
+  await until('the refused start is freed', () => freed.length === 1);
+  assert.deepEqual(freed, ['caraminden/peek-auras#62']);
+});
+
+test("a build or GPU job on a switched-on machine books under its job's id and its kind, the GPU job needing the machine's GPU", () => {
+  const w = world();
+  assert.equal(w.gate.machineJob(1, { key: 'build:12', size: 8 }, { id: 12, project_id: PEEK, created_at: NOW - MIN }), true);
+  assert.equal(w.gate.machineJob(1, { key: 'gpu:13', size: 4 }, { id: 13, project_id: PEEK, created_at: NOW - MIN }), true);
+  assert.deepEqual(
+    w.booked.map((b) => [b.kind, b.key, b.machine_id]),
+    [
+      ['build', '12', 1],
+      ['gpu', '13', 1],
+    ],
+  );
+  // One GPU job per machine: a second waits; and the VM has no GPU, so one asked there never books.
+  assert.equal(w.gate.machineJob(1, { key: 'gpu:14', size: 4 }, { id: 14, project_id: PEEK, created_at: NOW }), false);
+  assert.equal(w.gate.machineJob(3, { key: 'gpu:15', size: 4 }, { id: 15, project_id: PEEK, created_at: NOW }), false);
+  assert.equal(w.gate.machineJob(1, { key: 'build:16', size: 4 }, undefined), false, 'a job gone from the store never starts');
+});

@@ -863,12 +863,7 @@ const schedGate = new SchedGate({
 });
 /** A build or GPU job's start on a switched-on machine: booked by the scheduler, and held in the balancer so turns there still count it. */
 function schedRoom(id: number, job: { key: string; label: string; size: number }): 'start' | 'wait' {
-  const n = job.key.slice(job.key.indexOf(':') + 1);
-  const mj = store.getMachineJob(Number(n));
-  if (!mj) return 'wait';
-  const build = job.key.startsWith('build:');
-  const why = schedGate.ask([{ kind: build ? 'build' : 'gpu', key: n, machine: id, scheme: mj.project_id, size: job.size, since: mj.created_at, needs: build ? {} : { gpu: true }, seq: mj.id }]).get(n);
-  if (why !== null) return 'wait';
+  if (!schedGate.machineJob(id, job, store.getMachineJob(Number(job.key.slice(job.key.indexOf(':') + 1))))) return 'wait';
   balancer.hold(id, job);
   return 'start';
 }

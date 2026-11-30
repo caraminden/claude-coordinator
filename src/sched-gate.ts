@@ -142,7 +142,7 @@ export class SchedGate {
       const at = r.started_at === null || r.exempt ? null : placeOf(r);
       if (at) add(at, { kind: r.kind, size: r.size ?? SCHED.sizes[r.kind], scheme: r.project_id, person: r.person_id, seen: now - r.started_at! >= SCHED.unseenMs, screen: r.kind === 'ci' && !!this.d.screen?.(r) });
     }
-    for (const l of this.leases.values()) if (!asking.has(id(l.kind, l.key))) add(l.place, { kind: l.kind, size: l.size, scheme: l.scheme, person: l.person, seen: false, screen: l.screen });
+    for (const l of this.leases.values()) if (!asking.has(id(l.kind, l.key))) add(l.place, { kind: l.kind, size: l.size, scheme: l.scheme, person: l.person, seen: false, starting: true, screen: l.screen });
     return this.d.places().map((p) => ({ ...p, off: null, jobs: [...(jobs.get(p.id) ?? []), ...(this.d.extra?.(p.id) ?? [])] }));
   }
 

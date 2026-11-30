@@ -362,4 +362,8 @@ test("an idle VM's fraction of a thread doesn't keep a job that needs all its th
   const two = [vm(0.1), { ...vm(0.1), id: 'm13', name: 'citadel-test-vm-2' }];
   const whys = place({ asks: [capture(0, 'capture'), capture(0, 'windows'), capture(0, 'e2e')], places: two, now: NOW }).map((a) => a.why);
   assert.deepEqual(whys, [null, null, "its scheme's desktop jobs ahead of it in line get the screen first on citadel-test-vm, citadel-test-vm-2"]);
+  // Across looks too: a job booked but not started (a lease) holds the screen without being said to run; a started one is.
+  const e2e = (jobs: Place['jobs']) => place({ asks: [capture(0, 'e2e')], places: [vm(0.1, jobs)], now: NOW })[0].why;
+  assert.equal(e2e([{ kind: 'ci', size: 4, scheme: 5, screen: true, seen: false, starting: true }]), "its scheme's desktop jobs ahead of it in line get the screen first on citadel-test-vm");
+  assert.equal(e2e([{ kind: 'ci', size: 4, scheme: 5, screen: true, seen: false }]), 'its scheme already runs a desktop job on citadel-test-vm');
 });

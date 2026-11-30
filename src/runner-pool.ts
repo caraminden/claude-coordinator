@@ -302,6 +302,8 @@ export interface PoolMachine {
   cap?: number;
   /** The whole PC's share new jobs stay under (POOL.pcShare of its threads); a job bigger than it needs only this much free, as a build does. Left out: not measured. */
   most?: number;
+  /** The schemes of `desktop` whose desktop job is on a runner now, not still starting: only those are said to "already run" one (#2484). Left out: all of `desktop`. */
+  onScreen?: readonly number[];
   /** `free` as a job that has waited POOL.ownSlack.afterMs sees it: up to POOL.ownSlack.threads of the PC's own use counted as free (#2484). Left out: `free`. */
   aged?: number;
   /** What `most` leaves once every CI job there ends (the owner's own use taken off it); a job needing more isn't held for, so a game can't freeze the small jobs behind it. Left out: not measured. */
@@ -395,7 +397,7 @@ export function place(i: PlaceIn): Placed[] {
   // `<machine>:<scheme>`: a screen a scheme's desktop job is on, so a second goes to another VM, this look's too.
   const screens = new Set(i.machines.flatMap((m) => (m.desktop ?? []).map((s) => `${m.id}:${s}`)));
   // The ones really on a screen now; the rest of `screens` is this look's own placing, which may yet not start (#2484).
-  const running = new Set(screens);
+  const running = new Set(i.machines.flatMap((m) => (m.onScreen ?? m.desktop ?? []).map((s) => `${m.id}:${s}`)));
   const name = (id: number) => i.machines.find((m) => m.id === id)?.name ?? `machine ${id}`;
   return line(i.jobs, i.now, i.lastStart).map(({ job, step }, k): Placed => {
     const out = (machine: number | null, why: string | null): Placed => ({ job, place: k + 1, step, machine, why });
@@ -1031,6 +1033,7 @@ export class RunnerPool {
       off: m.off ?? (pc === null ? 'has sent no fresh load reading (its runner agent sends one every 30 seconds)' : lowDisk(m.disk?.free)),
       free: used.get(m.id)?.free ?? m.limit,
       desktop: [...new Set([...this.started.values()].filter((r) => r.session && r.machine === m.id).map((r) => r.scheme))],
+      onScreen: [...new Set([...this.started.values()].filter((r) => r.session && r.machine === m.id && onJob.has(r.name)).map((r) => r.scheme))],
       ...(minionScreens?.has(m.id) ? { screenHeld: true } : {}),
       ...poolRoom(m.limit, used.get(m.id)),
     }));

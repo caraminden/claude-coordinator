@@ -386,6 +386,7 @@ export class Fallbacks {
       this.last ??= this.d.told?.load() ?? {};
       const key = `${run}!wait`;
       if (this.last[key] && now - this.last[key].at < 2 * TELL_AGAIN_MS) continue;
+      for (const [k, v] of Object.entries(this.last)) if (now - v.at > 2 * TELL_AGAIN_MS) delete this.last[k];
       this.last[key] = { at: now, kind: 'wait' };
       this.d.told?.save(this.last);
       const mins = Math.round(FALLBACK.longWaitMs / 60_000);

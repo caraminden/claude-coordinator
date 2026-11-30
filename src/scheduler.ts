@@ -117,6 +117,8 @@ export interface Booked {
   person?: number | null;
   /** false: no sample of the place has seen it yet (it started under SCHED.unseenMs ago), so it counts on top of the measure. */
   seen?: boolean;
+  /** Booked but not started yet (a lease): it holds its room and screen, and isn't said to "already run" (#2484). */
+  starting?: boolean;
   /** A CI job that draws on the place's screen: one per scheme at a time (#2362). */
   screen?: boolean;
 }
@@ -290,7 +292,7 @@ function roomOf(p: Place, n: number): Room {
   }
   // Whole threads, as Plot 11 counted them: an idle VM's 0.1 of a thread never kept a 4-thread job off its 4 threads (#2484).
   r.pc = (p.measured == null ? seen : Math.round(p.measured)) + unseen;
-  r.ran = new Set(r.screens);
+  r.ran = new Set(p.jobs.filter((j) => j.kind !== 'screen' && j.screen && !j.starting).map((j) => j.scheme ?? null));
   return r;
 }
 

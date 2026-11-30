@@ -138,7 +138,9 @@ function machineAt(m: ReplayMachine, t: number, running: readonly Running[]): Po
   const most = s ? POOL.pcShare * s[1] : undefined;
   const left = s && most !== undefined ? Math.max(0, most - s[2]) : undefined;
   const free = Math.max(0, Math.min(m.cap - booked, left === undefined ? Infinity : left - booked));
-  return { id: m.id, name: m.name, priority: m.priority, os: m.os, session: m.session, vm: m.vm, schemes: m.schemes, msvc: m.msvc, limit: m.cap, cap: m.cap, free, most, left, off: on ? null : 'is offline' };
+  // As the live pool: a job that has waited POOL.ownSlack.afterMs counts a little of the PC's own use as free (#2484).
+  const aged = most === undefined || left === undefined ? undefined : Math.max(0, Math.min(m.cap - booked, left - booked + Math.min(POOL.ownSlack.threads, most - left)));
+  return { id: m.id, name: m.name, priority: m.priority, os: m.os, session: m.session, vm: m.vm, schemes: m.schemes, msvc: m.msvc, limit: m.cap, cap: m.cap, free, most, left, aged, off: on ? null : 'is offline' };
 }
 
 const poolJob = (j: ReplayJob): PoolJob => ({ repo: j.repo, id: j.id, run: j.run, name: j.name, scheme: j.scheme, ship: j.ship, first: j.first, since: j.since, needs: j.needs });

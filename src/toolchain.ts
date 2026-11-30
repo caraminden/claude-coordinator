@@ -27,13 +27,17 @@ export function lacks(need: RepoNeeds | null, has: ToolsThere | null): { why: st
   return { why: "its worker hasn't said whether it has mise, which this scheme's mise.toml needs" };
 }
 
-/** What the repo checked out at `dir` needs, from its files. */
+/** What the repo checked out at `dir` needs, from its files. Rejects when a file can't be looked at (not a plain "not there"). */
 export async function repoNeeds(dir: string, look: (path: string) => Promise<unknown> = stat): Promise<RepoNeeds> {
+  const missing = (err: unknown) => ['ENOENT', 'ENOTDIR'].includes((err as NodeJS.ErrnoException)?.code ?? '');
   const found = await Promise.all(
     MISE_FILES.map((f) =>
       look(join(dir, f)).then(
         () => true,
-        () => false,
+        (err: unknown) => {
+          if (missing(err)) return false;
+          throw err;
+        },
       ),
     ),
   );

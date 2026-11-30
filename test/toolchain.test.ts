@@ -24,6 +24,12 @@ test('a repo needs mise when mise.toml, .mise.toml or a config folder of mise is
   assert.deepEqual(await repoNeeds(repo('config', '.config/mise.toml')), { mise: true });
   assert.deepEqual(await repoNeeds(repo('plain', 'package.json')), { mise: false });
   assert.deepEqual(await repoNeeds(join(root, 'gone')), { mise: false }, 'no checkout: no file');
+  const eio = Object.assign(new Error('EIO'), { code: 'EIO' });
+  await assert.rejects(
+    repoNeeds('/repo', () => Promise.reject(eio)),
+    /EIO/,
+    'a file that can\'t be looked at is no "not there": the cache holds to the stricter rule',
+  );
 });
 
 test('only a yes from the worker lets a mise repo in; a no is never, not knowing waits', () => {

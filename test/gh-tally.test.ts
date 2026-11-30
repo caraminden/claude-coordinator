@@ -5,7 +5,15 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { GhTally, ghGet, ghPost, ghShare, ghTally, pathShape, rateLimited, SHARE_MS } from '../src/gh-api.ts';
+import { GhQuotaWatch, GhTally, ghGet, ghPost, ghShare, ghTally, pathShape, rateLimited, SHARE_MS } from '../src/gh-api.ts';
+
+/** A folder holding a `gh` that runs `script`: this file's one fake. */
+function fakeGh(prefix: string, script: string): string {
+  const bin = mkdtempSync(join(tmpdir(), prefix));
+  writeFileSync(join(bin, 'gh'), `#!/bin/sh\n${script}\n`);
+  chmodSync(join(bin, 'gh'), 0o755);
+  return bin;
+}
 
 test('a 429, or a 403 naming the rate limit, is GitHub saying to slow down', () => {
   assert.equal(rateLimited({ status: 429, body: null }), true);
@@ -42,18 +50,14 @@ test('a report names at most its busiest few paths', () => {
 });
 
 test("the server's reads and posts land in its tally: a 304 free, every other answer counted", async () => {
-  const bin = mkdtempSync(join(tmpdir(), 'gh-tally-'));
-  try {
-    writeFileSync(
-      join(bin, 'gh'),
-      `#!/bin/sh
-case "$*" in
+  const bin = fakeGh(
+    'gh-tally-',
+    `case "$*" in
   *If-None-Match*) printf 'HTTP/2.0 304 Not Modified\\r\\n\\r\\n'; exit 1 ;;
   *) printf 'HTTP/2.0 200 OK\\r\\n\\r\\n{}' ;;
-esac
-`,
-    );
-    chmodSync(join(bin, 'gh'), 0o755);
+esac`,
+  );
+  try {
     const as = { PATH: `${bin}:${process.env.PATH}` };
     ghTally.report();
     assert.equal((await ghGet('repos/o/r/actions/runs/7', null, as)).status, 200);
@@ -68,20 +72,16 @@ esac
 // #2511: on Nov 29 the server spent about 1,300 of the login's 2,250 calls in 54 min, most of them `actions/runs/N/jobs`
 // read apart by CI wait, CI health, pre-ship and ship polls, each with its own etag cache. One answer serves them all.
 test('readers of the same path share one answer for a few seconds, then its etag, so a second poller costs nothing', async () => {
-  const bin = mkdtempSync(join(tmpdir(), 'gh-share-'));
-  const calls = join(bin, 'calls');
-  try {
-    writeFileSync(
-      join(bin, 'gh'),
-      `#!/bin/sh
-echo "$*" >> '${calls}'
+  const bin = fakeGh(
+    'gh-share-',
+    `echo "$*" >> "$(dirname "$0")/calls"
 case "$*" in
   *If-None-Match*) printf 'HTTP/2.0 304 Not Modified\\r\\nEtag: W/"j1"\\r\\n\\r\\n'; exit 1 ;;
   *) printf 'HTTP/2.0 200 OK\\r\\nEtag: W/"j1"\\r\\n\\r\\n{"jobs":[1]}' ;;
-esac
-`,
-    );
-    chmodSync(join(bin, 'gh'), 0o755);
+esac`,
+  );
+  const calls = join(bin, 'calls');
+  try {
     const as = { PATH: `${bin}:${process.env.PATH}` };
     const path = 'repos/o/r/actions/runs/9/jobs?per_page=100';
     const said = () => readFileSync(calls, 'utf8').trim().split('\n');
@@ -101,4 +101,14 @@ esac
     ghShare.ms = SHARE_MS;
     rmSync(bin, { recursive: true, force: true }); // timing-ok: own temp dir
   }
+});
+
+test('under 1000 calls left, the Taskmaster hears once per GitHub hour', () => {
+  const w = new GhQuotaWatch();
+  const rate = (remaining: number, reset: number) => ({ resources: { core: { remaining, limit: 5000, reset } } });
+  assert.equal(w.check(rate(1000, 3600), 0), null);
+  assert.match(w.check(rate(999, 3600), 0)!, /999 of 5000 API calls left this hour, refilling in 60 min/);
+  assert.equal(w.check(rate(400, 3600), 60_000), null);
+  assert.match(w.check(rate(800, 7200), 3_600_000)!, /800 of 5000/);
+  assert.equal(w.check(null), null);
 });

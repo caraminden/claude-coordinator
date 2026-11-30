@@ -169,7 +169,7 @@ import { addRunnerWaiter, CiHealth, taskmastersFor, registerRunnersBack, runnerW
 import { repoSlug } from './src/prlinks.ts';
 import { git as preGit, PreShip, TICK_MS as PRE_TICK_MS, yieldingIn } from './src/pre-ship.ts';
 import { Incidents, readCiRuns, readDeploys, readJournal, writeReport } from './src/incidents.ts';
-import { ghGet, ghHelpers, ghPost, ghTally } from './src/gh-api.ts';
+import { GhQuotaWatch, ghGet, ghHelpers, ghPost, ghRate, ghTally } from './src/gh-api.ts';
 import { ciEvidence } from './src/flake-evidence.ts';
 import { CiLoad, msvcWords } from './src/ci-load.ts';
 import { callMandate } from './src/mandate-items.ts';
@@ -2451,6 +2451,14 @@ const logGhTally = (when: string) => {
   if (r) console.log(`github: ${when} ${r}`);
 };
 if (!BOOT_CHECK) every('github tally', 10 * 60_000, () => logGhTally('last 10 min'));
+// Under LOW_QUOTA calls left in the server login's hour, Citadel's Taskmaster hears once that hour (#2511); rate_limit is free.
+const quotaWatch = new GhQuotaWatch();
+if (!BOOT_CHECK && !PREVIEW)
+  every('github quota', 2 * 60_000, async () => {
+    const text = quotaWatch.check(await ghRate(undefined));
+    const home = ownScheme();
+    if (text && home) tellHome(home.id, text);
+  });
 if (!BOOT_CHECK)
   every('artifact sweep', 60 * 60_000, async () => {
     if (await pressure.gate('artifact sweep')) await artifactSweep.tick();

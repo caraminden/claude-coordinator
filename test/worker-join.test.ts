@@ -105,6 +105,29 @@ test('of two workers on one token the newest install has it, also after a reboot
   assert.equal('replaced' in (await say({ boot: 'later', installed: at.now })), false);
 });
 
+test("the newest install by this server's clock keeps the token: a PC whose clock runs ahead loses it to a later install", async () => {
+  const { at, say } = joined();
+  const ahead = at.now + 3_600_000;
+  assert.equal('replaced' in (await say({ boot: 'pc1', installed: ahead })), false);
+  at.now += 1000;
+  assert.equal('replaced' in (await say({ boot: 'pc1', installed: ahead })), false, 'a lone PC with a fast clock is never told replaced');
+  at.now += 60_000;
+  assert.equal('replaced' in (await say({ boot: 'pc2', installed: at.now })), false, 'installed after it, though earlier by the clocks');
+  at.now += 1000;
+  assert.deepEqual(await say({ boot: 'pc1', installed: ahead }), { replaced: true });
+  assert.equal('replaced' in (await say({ boot: 'pc2', installed: at.now - 1000 })), false);
+});
+
+test('one kept before installs were dated here: the PC older by its clock still loses, a later install wins', async () => {
+  const { at, say, settings } = joined();
+  settings.set('worker-join:7', { installed: 50, host: 'PC', wsl: true, caps: null, seen: 0, test: null, passed: null });
+  assert.equal('replaced' in (await say({ boot: 'new', installed: 50 })), false);
+  assert.deepEqual(await say({ boot: 'old', installed: 10 }), { replaced: true });
+  at.now += 1000;
+  assert.equal('replaced' in (await say({ boot: 'newest', installed: 60 })), false);
+  assert.deepEqual(await say({ boot: 'new', installed: 50 }), { replaced: true });
+});
+
 test('no turn until its self-test passes once, nor while it fails, its disk is full or its image is not there', async () => {
   const { join, machine, at, say } = joined();
   assert.equal(join.hold(7), null, 'one set up by hand has no self-test of this kind');

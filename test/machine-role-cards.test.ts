@@ -9,6 +9,8 @@ import { dropMachine, patchRoles, pauseMachine } from '../src/routes/machines.ts
 import { containerArgs, workerConfig } from '../public/machine-worker.mjs';
 import { pageCaps, WorkerAgent } from '../public/worker-agent.mjs';
 import { WorkerJoin } from '../src/worker-join.ts';
+import { MachinePools } from '../src/machine-pools.ts';
+import { syncTurns, workerInfo } from '../src/machine-turn.ts';
 
 // The role cards on a machine's row (Build 7 M3, specs/machine-connections.md section 7): Pause all and its one click
 // back, and the caps its owner sets on the page reaching the worker, which holds them where set (raising that PC's slice
@@ -80,6 +82,26 @@ test('a removed machine takes its Pause all with it, so a new PC given the same 
   assert.ok(pausedRoles(s, m.id));
   await dropMachine(app, m);
   assert.equal(pausedRoles(s, m.id), null);
+});
+
+test("a new PC given a removed machine's id starts clean: not connected yet, and none of the old PC's answers", async () => {
+  const { s, app, m, josh } = setup();
+  let now = Date.now();
+  const pools = (info: typeof workerInfo) => new MachinePools({ store: s, online: () => false, lends: () => true, info, ships: () => false, claude: () => Promise.resolve(null), changed: () => {}, now: () => now });
+  await syncTurns(m.id, { worker: { claude: '2.1.0', max: 2, signedIn: true, has: { mise: { ok: true, at: 1 } } }, turns: [] });
+  s.setSetting('worker-seen' as never, { [m.id]: now - 60_000 } as never);
+  const before = pools(() => null);
+  (app as unknown as { runner: { pools: MachinePools } }).runner.pools = before;
+  now += 3_600_000;
+  assert.match(before.machines()[0].block?.why ?? '', /^away since/, 'the old PC is away since it was last seen');
+  await dropMachine(app, m);
+  const pc = s.createMachine('new-pc', '', 'Josh', josh.id);
+  assert.equal(pc.id, m.id, 'the id is reused');
+  assert.equal(workerInfo(pc.id), null, "none of the old PC's answers");
+  const after = pools(workerInfo);
+  now += 3_600_000;
+  assert.equal(after.machines()[0].block?.why, 'it has not connected yet', 'after a restart too');
+  assert.equal(before.machines()[0].block?.why, 'it has not connected yet');
 });
 
 test("the page's caps reach the worker: it holds them where set, and puts threads and memory below its slice's on its containers", async () => {

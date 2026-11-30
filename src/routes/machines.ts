@@ -30,7 +30,7 @@ import { thrown } from '../thrown.ts';
 import { request } from 'node:http';
 import { projectSharedDir } from '../workspace.ts';
 import { readsDisk, stateCall, syncScript, type StateDeps } from '../machine-sync.ts';
-import { askCheckpoint, AWAY_MS, endAway, heardAt, liveOn, machineLink, owned, placedNow, sendFolder, syncTurns } from '../machine-turn.ts';
+import { askCheckpoint, AWAY_MS, endAway, forgetMachine, heardAt, liveOn, machineLink, owned, placedNow, sendFolder, syncTurns } from '../machine-turn.ts';
 import { UNINSTALL } from '../machine-away.ts';
 import { BLOB_BYTES } from '../worker-join.ts';
 import { joinState, makeJoin, redeemJoin, storedReport } from '../machine-join.ts';
@@ -280,6 +280,8 @@ export async function dropMachine(app: App, machine: Machine) {
   app.runner.turnLine.forget(machine.id);
   app.ciLoad.forget(machine.id);
   app.machines.workers?.forget(machine.id);
+  app.runner.pools?.forget(machine.id);
+  forgetMachine(machine.id); // its worker's answers and last sync, which a new PC given this id must not inherit
   app.machines.folderEdits?.clones.delete(machine.id);
   app.machines.disconnect(machine.id);
   await ownWrites(); // the broadcast re-reads the list (#1244)

@@ -50,7 +50,7 @@ type ImageState = { state: 'ready' | 'building' | 'failed' | 'own'; text: string
 export type PcSize = { threads: number; memory_gb: number };
 type Facts = { boot: string; at: number; since: number; host: string; wsl: boolean; caps: WorkerCaps | null; held: WorkerCaps | null; pc: PcSize | null; image: ImageState | null; github: boolean | null; signin_why: string | null; disk_gb: number | null; full: boolean; folders: HostFolder[]; folder_problems: string[] };
 /** Kept over a restart: how the worker was last set up (its newest install, by when that ran) and what its tests said. */
-type Kept = { installed?: number; host: string; wsl: boolean; caps: WorkerCaps | null; seen: number; test: SelfTest | null; passed: number | null };
+type Kept = { installed?: number; installs?: Record<string, number>; host: string; wsl: boolean; caps: WorkerCaps | null; seen: number; test: SelfTest | null; passed: number | null };
 /** A machine's worker as its row shows it. */
 export type WorkerView = {
   on: boolean;
@@ -278,9 +278,20 @@ export class WorkerJoin {
     const boot = text(body.boot, 40);
     const now = this.d.now();
     const kept = this.kept(machine.id);
-    // Two PCs with one token (the worker moved to another): the newest install has it, also after the other one's reboot. A clock ahead is taken as now.
-    const installed = Math.min(count(body.installed, 1e14) ?? 0, now);
-    if (installed < (kept?.installed ?? 0)) return { replaced: true };
+    // Two PCs with one token (the worker moved to another): the newest install has it, also after the other one's reboot.
+    // Newest by this server's clock, the first time each install is heard, so a PC whose clock runs ahead can't keep it (area review 2026-11-30).
+    const installed = count(body.installed, 1e14) ?? 0;
+    const installs = { ...(kept?.installs ?? {}) };
+    if (!(installed in installs)) {
+      // `installed` is the PC-clock time saved before installs were dated here, no longer written, so it stays at or before that deploy:
+      // an install older by its own clock is the older PC (one already running when this shipped).
+      installs[installed] = installed < (kept?.installed ?? 0) ? 0 : now;
+      for (const old of Object.keys(installs)
+        .sort((a, b) => installs[b] - installs[a])
+        .slice(8))
+        delete installs[old];
+    }
+    if (installs[installed] < Math.max(...Object.values(installs))) return { replaced: true };
     const was = this.facts.get(machine.id);
     const facts: Facts = {
       boot,
@@ -306,7 +317,7 @@ export class WorkerJoin {
     this.facts.set(machine.id, facts);
     // seen is saved now and then: it only dates "away since" after a restart of this server.
     const seen = kept?.seen ?? 0;
-    this.keep(machine.id, { installed, host: facts.host, wsl: facts.wsl, caps: facts.caps, seen: now - seen > 5 * 60_000 ? now : seen });
+    this.keep(machine.id, { installs, host: facts.host, wsl: facts.wsl, caps: facts.caps, seen: now - seen > 5 * 60_000 ? now : seen });
     this.heardTest(machine.id, body.test);
     const test = this.tests.get(machine.id);
     return { ...(await this.wanted()), on: this.d.lends(machine), test: test ? test.id : null, ships: this.d.ships(machine.id), wait: now - facts.since < this.hereMs, caps: this.pageCaps(machine.id) };

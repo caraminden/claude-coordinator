@@ -237,6 +237,16 @@ export const sameClaude = (home: string | null, there: string | null): boolean =
 
 export const workerInfo = (machineId: number): WorkerInfo | null => workers.get(machineId) ?? null;
 
+/** A removed machine: what its worker said goes with it, since its id can come to a new PC (area review 2026-11-30). */
+export function forgetMachine(machineId: number) {
+  workers.delete(machineId);
+  contact.delete(machineId);
+  sentAt.delete(machineId);
+  lines.delete(machineId);
+  for (const dir of placed.get(machineId) ?? []) if (placedOn.get(dir)?.id === machineId) placedOn.delete(dir);
+  placed.delete(machineId);
+}
+
 const size = (file: string) =>
   stat(file).then(
     (s) => s.size,

@@ -110,6 +110,12 @@ export class MachinePools {
     this.began = d.now();
   }
 
+  /** A removed machine: its saved last-seen goes, so a new PC given its id reads as not connected yet. */
+  forget(machineId: number) {
+    const { [String(machineId)]: gone, ...rest } = this.seen;
+    if (gone !== undefined) this.d.store.setSetting(SEEN, (this.seen = rest));
+  }
+
   /** Whether a GitHub login is signed in on machine `machineId`'s worker; null: not known (#2318). */
   github(machineId: number): boolean | null {
     return this.d.github?.(machineId) ?? null;

@@ -30,10 +30,12 @@ function world() {
   const woke: string[] = [];
   const cards: object[] = [];
   const settled: string[] = [];
+  const gone = { on: false };
   const jobs = new MachineJobs({
     store,
     send: (_m, msg) => (sent.push(msg), true),
     online: () => true,
+    removing: () => gone.on,
     broadcast() {},
     postCard: (_j, c) => (cards.push(c), { ticket: 1, question: `q${cards.length}` }),
     settleCard: (_c, _by, text) => void settled.push(text),
@@ -55,7 +57,7 @@ function world() {
   const job = (id: number) => store.getMachineJob(id)!;
   // The whole day, or (closed) a minute that is never now.
   const settings = (s: object) => store.updateMachine(box, { job_settings: JSON.stringify({ ...DEFAULT_SETTINGS, ...s }) });
-  return { store, jobs, sent, woke, cards, settled, clock, who, m, queue, running, job, settings };
+  return { store, jobs, sent, woke, cards, settled, clock, who, m, queue, running, job, settings, gone };
 }
 
 test('a "paused" the agent sent before it acted on a resume is answered with the resume, not believed; a second one is (2MA3)', () => {
@@ -140,5 +142,21 @@ test('dropping jobs stops the one on the machine, settles the waiting one’s ca
   assert.deepEqual(
     [on, waits].map((id) => w.woke.some((t) => t.includes(`Job #${id}`) && t.includes('removed from Citadel'))),
     [true, true],
+  );
+});
+
+test('a machine being removed starts no new GPU job and says why; once it is not, the job starts (#2515)', () => {
+  const w = world();
+  w.gone.on = true;
+  const id = w.queue();
+  w.jobs.decide(id, 'now', w.who);
+  w.jobs.pump(w.m().id);
+  assert.deepEqual([w.sent.filter((m) => m.type === 'job.start'), w.job(id).state], [[], 'queued']);
+  assert.equal(w.jobs.waits(w.job(id)), 'gpu-box is being removed');
+  w.gone.on = false;
+  w.jobs.pump(w.m().id);
+  assert.deepEqual(
+    w.sent.filter((m) => m.type === 'job.start').map((m) => m.id),
+    [id],
   );
 });

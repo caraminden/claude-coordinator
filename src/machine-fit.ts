@@ -12,7 +12,7 @@ export interface MachineFacts {
   removing: boolean;
   /** Its agents connected now: the machine agent, a runner agent (either OS). Left out: not connected. */
   links: { agent?: boolean; runner?: boolean };
-  /** Its owner's Pause, lending manners and busy spell (src/owner-busy.ts): they hold new CI jobs. */
+  /** Its owner's Pause, lending manners and busy spell (src/owner-busy.ts): they hold new CI jobs and builds. */
   use?: OwnerUse | null;
   /** The machine's own jobs Pause (its Jobs settings): it holds new GPU jobs. */
   jobsPaused?: boolean;
@@ -29,7 +29,7 @@ const LINK: Record<FitKind, keyof MachineFacts['links']> = { ci: 'runner', build
 export function machineOff(f: MachineFacts, kind?: FitKind): string | null {
   if (f.removing) return 'is being removed';
   if (!f.links[kind ? LINK[kind] : 'agent']) return 'is offline';
-  if (kind === 'ci' && f.use) return offWords(f.use);
+  if ((kind === 'ci' || kind === 'build') && f.use) return offWords(f.use);
   if (kind === 'gpu' && f.jobsPaused) return 'has its jobs paused';
   return null;
 }

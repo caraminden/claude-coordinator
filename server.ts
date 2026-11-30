@@ -113,7 +113,8 @@ import { type DiskSaid, diskBudget, diskUse, lowDisk, needsOf, type PcUse, type 
 import { MachineNotices } from './src/machine-notices.ts';
 import { POOL as RUNNER_POOL } from './src/runner-pool.ts';
 import { PcMeter, type ReplayResult } from './src/pc-meter.ts';
-import { BUSY, busyShare, mannersOf, memNeedGb, OwnerBusy, type OwnerUse, offWords } from './src/owner-busy.ts';
+import { BUSY, busyShare, mannersOf, memNeedGb, OwnerBusy, type OwnerUse } from './src/owner-busy.ts';
+import { machineOff } from './src/machine-fit.ts';
 import { holds } from './src/test-box.ts';
 import { actionsMinutes, FALLBACK, Fallbacks, type Gh, PERIGEE_HEAVY, perigeeRunner, restartOnGithub } from './src/runner-fallback.ts';
 import { readPressure } from './src/host-load.ts';
@@ -954,6 +955,7 @@ const jobs = new MachineJobs({
   freed: (id, keep) => balancer.release(id, 'gpu:', keep),
   send: (id, msg) => machines.sendJob(id, msg),
   online: (id) => machines.isOnline(id),
+  removing: (id) => machineCopies.removing(id),
   postCard: (job, card) => {
     const ticket = job.ticket_id !== null ? store.getTicket(job.ticket_id) : store.getCoordinator(job.project_id);
     return ticket ? { ticket: ticket.id, question: postCard(app, ticket, { ...card, job: job.id }).id } : null;
@@ -2532,7 +2534,12 @@ function buildPc(id: number, size: number): BuildPc {
   const windows = !!machines.runnerHost(id, 'windows');
   // The pool's just-started jobs count too, as builds count in the pool's room: each lane's new starts are unseen by the other's reading.
   const use = ciOn ? ownerBusy.use(id) : ownerBusy.look(id, size * BUSY.memPerThreadGb);
-  return { off: offWords(use), ...shareOf(use), ...(windows || machines.runnerHost(id, 'linux') ? { use: ciLoad.pcThreads(id, now, RUNNER_POOL.pcWindowMs, windows) } : {}), unseen: buildsUnseen(id, now) + runnerPool.unseenOn(id, now) };
+  return {
+    off: machineOff({ removing: machineCopies.removing(id), links: { agent: machines.isOnline(id) }, use }, 'build'),
+    ...shareOf(use),
+    ...(windows || machines.runnerHost(id, 'linux') ? { use: ciLoad.pcThreads(id, now, RUNNER_POOL.pcWindowMs, windows) } : {}),
+    unseen: buildsUnseen(id, now) + runnerPool.unseenOn(id, now),
+  };
 }
 const ownerBusy = new OwnerBusy({
   store,
@@ -2745,9 +2752,9 @@ function poolPcs(): PoolPc[] {
         cap: Math.min(ci.caps.threads ?? threads, threads),
         // Citadel's disk there (friends' PCs F3): under DISK.minFreeGb free, nothing starts; the card shows "41 of 60 GB".
         disk: diskUse(diskSaid(m.id), ci.caps.disk_gb),
-        off: os.length ? null : 'is offline',
-        // Paused or stepping back (P4): the pool's reason for starting nothing here.
-        ...(os.length && use ? { off: offWords(use), ...shareOf(use) } : {}),
+        // Being removed, offline, paused or stepping back (P4): the pool's reason for starting nothing here (src/machine-fit.ts).
+        off: machineOff({ removing: machineCopies.removing(m.id), links: { runner: os.length > 0 }, use }, 'ci'),
+        ...(os.length ? shareOf(use) : {}),
         hosts: os.map((o) => machines.runnerHost(m.id, o) ?? ''),
         use,
         // What its runners really use (#2333): the pool counts it where it is more than the books.
@@ -2840,7 +2847,7 @@ function schedPlaces(): WatchPlace[] {
       threads: pc?.threads ?? storedReport(m)?.threads ?? null,
       measured: pc?.used ?? null,
       ...(ci?.share === undefined ? {} : { share: ci.share }),
-      off: ci?.off ?? (machines.isOnline(m.id) ? null : 'is offline'),
+      off: ci?.off ?? machineOff({ removing: machineCopies.removing(m.id), links: { agent: machines.isOnline(m.id) } }),
     });
   }
   return places;

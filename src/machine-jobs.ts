@@ -14,6 +14,7 @@ import type { Machine, MachineJob, Store, User } from './db.ts';
 import { HttpError } from './http.ts';
 import { ZONE } from './pacific.ts';
 import { setupFailed } from './machine-roles.ts';
+import { machineOff } from './machine-fit.ts';
 import { every, type Job } from './every.ts';
 import type { CardQuestion } from './ci-armed.ts';
 
@@ -290,6 +291,8 @@ export interface JobDeps {
   /** Send an agent a job message; false if no agent with a jobs block is connected for that machine. */
   send(machineId: number, msg: AgentJobMessage): boolean;
   online(machineId: number): boolean;
+  /** Its removal began (src/machine-away.ts): no new job starts there. Left out: none is. */
+  removing?(machineId: number): boolean;
   broadcast(msg: object): void;
   /** Post the go card; returns where it is, or null when there is nowhere to post it. */
   postCard(job: MachineJob, card: { questions: CardQuestion[]; recipe?: object; to?: string }): { ticket: number; question: string } | null;
@@ -385,10 +388,10 @@ export class MachineJobs {
   /** Why a queued job hasn't started yet, or null when it would start at the next pump. */
   waits(job: MachineJob, m = this.machineOf(job)): string | null {
     if (job.state !== 'queued') return null;
-    if (!this.d.online(m.id)) return 'machine offline';
-    if (job.go === 'builds') return 'waiting for room';
     const s = storedSettings(m);
-    if (s.paused) return 'machine paused';
+    const off = machineOff({ removing: !!this.d.removing?.(m.id), links: { agent: this.d.online(m.id) }, jobsPaused: s.paused }, job.go === 'builds' ? 'build' : 'gpu');
+    if (off) return `${m.name} ${off}`;
+    if (job.go === 'builds') return 'waiting for room';
     const active = this.slotJob(m.id);
     if (active) return `behind job #${active.id}`;
     if (job.go !== 'now' && !hoursOpen(s, this.now())) return `outside job hours (opens ${s.start} ${pacificClock(this.now()).zone})`;
@@ -714,7 +717,7 @@ export class MachineJobs {
     // Its GPU role failed its Set up since a job was queued: they wait for a green one (machine-roles.ts setupFailed; a GPU's isn't per scheme).
     const gpu = this.store.machineRoles(machineId).find((r) => r.role === 'gpu');
     const next =
-      s.paused || (gpu && setupFailed(gpu, 0, () => new Map()))
+      machineOff({ removing: !!this.d.removing?.(machineId), links: { agent: true }, jobsPaused: s.paused }, 'gpu') || (gpu && setupFailed(gpu, 0, () => new Map()))
         ? undefined
         : this.store
             .machineJobs({ machine: machineId, states: ['queued'] }, 1000)

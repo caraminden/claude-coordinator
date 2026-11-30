@@ -15,6 +15,7 @@ import { ciJobReadRoutes, ciNumbersRoute, ciUploadRoute } from './ci-store.ts';
 import { MACHINE_NAME, RESERVED_NAMES, WS_SUFFIX, cleanLend, forgetKept } from '../machines.ts';
 import { forgetNotices } from '../machine-notices.ts';
 import { mannersKey } from '../owner-busy.ts';
+import { machineOff } from '../machine-fit.ts';
 import { POOLED_WINDOWS } from '../machine-pick.ts';
 import { SERVER_TOOLS, serverToolKey, type ServerTool } from '../server-tools.ts';
 import type { Machine, Project, Ticket } from '../db.ts';
@@ -591,7 +592,16 @@ function pickWindows(app: App, caller: Ticket, project: Project | undefined, ser
   // Its Tools role too (the folders and tasks the pooled tools run): the same lend list_machines reads as "minions get it".
   const eligible = app.machines
     .online()
-    .filter((m) => m.servers.includes('ws') && lendsRole(app.store, m, 'screen', project, askers) && lendsRole(app.store, m, 'tools', project, askers) && (lendsToEveryone(app.store, m, 'screen') || owned.includes(m.id)) && (app.ownerBusy?.lendsNow(m, askers) ?? true))
+    // online() is connected machines only; being removed takes no new screen session (src/machine-fit.ts).
+    .filter(
+      (m) =>
+        !machineOff({ removing: !!app.machineCopies?.removing(m.id), links: { agent: true } }, 'screen') &&
+        m.servers.includes('ws') &&
+        lendsRole(app.store, m, 'screen', project, askers) &&
+        lendsRole(app.store, m, 'tools', project, askers) &&
+        (lendsToEveryone(app.store, m, 'screen') || owned.includes(m.id)) &&
+        (app.ownerBusy?.lendsNow(m, askers) ?? true),
+    )
     .map((m) => ({ id: m.id, name: m.name, busy: app.machines.screenBusy(m.id, caller.id), priority: m.priority ?? null }));
   // One at the sign-in screen (started at boot, #2416) has no desktop to drive: its desktop jobs wait for someone to sign in.
   const signedIn = eligible.filter((m) => !app.machines.signedOut(m.id));

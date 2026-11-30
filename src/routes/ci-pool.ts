@@ -3,7 +3,7 @@
 import { HttpError, json, type Route } from '../http.ts';
 import { managesMachine } from '../access.ts';
 import { lowDisk } from '../runner-pool.ts';
-import { offWords } from '../owner-busy.ts';
+import { machineOff } from '../machine-fit.ts';
 
 export const ciPoolRoutes: Route[] = [
   {
@@ -30,7 +30,7 @@ export const ciPoolRoutes: Route[] = [
             // A Pause or "Run CI anyway" since the pool's last pass shows at once, not after the next one (P4).
             const use = m.use && app.ownerBusy ? app.ownerBusy.use(m.id) : m.use;
             // Its disk (friends' PCs F3) holds it too when neither does.
-            const off = use && m.off !== 'is offline' ? (offWords(use) ?? lowDisk(m.disk?.free)) : m.off;
+            const off = use ? (machineOff({ removing: !!app.machineCopies?.removing(m.id), links: { runner: m.off !== 'is offline' }, use }, 'ci') ?? lowDisk(m.disk?.free)) : m.off;
             return { ...m, use, off, running: m.running.map((r) => (sees(r.scheme) ? r : { ...r, repo: '', scheme: 0, name: "another scheme's job", measured: null })) };
           }),
       });

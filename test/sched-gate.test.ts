@@ -202,6 +202,23 @@ test("bad slots on a switched-on machine (Cara, 2026-11-29): 3 refused starts in
   await until("Peek's red clears", () => w.pool.refusals(PEEK).length === 0);
 });
 
+test('a machine switched off from the scheduler forgets its per-scheme refusals, so switching it on days later starts clean', async () => {
+  let on = true;
+  const gate = { on: () => on, ask: (asks: readonly GateAsk[]) => new Map(asks.map((a) => [a.key, null])), release: () => {}, moved: () => {}, screensHeld: () => new Set<number>() };
+  const w = poolWorld({ gate });
+  for (const id of [81, 82, 83]) {
+    w.pool.pass(w.sight([w.j(w.peek, id)]));
+    w.answers.at(-1)!({ ok: false, output: 'Runner registration failed: 404' });
+    await until(`peek job ${id} refused`, () => w.logs.some((l) => l.includes(`couldn't start`) && l.includes(`job ${id})`)));
+    w.tick(POOL.startAgainMs);
+  }
+  assert.equal(w.pool.refusals(PEEK).length, 1, 'three in a row: red');
+  on = false;
+  w.pool.pass(w.sight([]));
+  on = true;
+  assert.deepEqual(w.pool.refusals(PEEK), [], 'switched on again: no old red');
+});
+
 test("a lease frees as soon as its job's row has ended, so a short job never holds its room or screen for minutes", () => {
   const w = world();
   assert.equal(w.gate.machineJob(1, { key: 'gpu:20', size: 4 }, { id: 20, project_id: PEEK, created_at: NOW }), true);

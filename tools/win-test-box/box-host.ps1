@@ -103,8 +103,14 @@ function Invoke-Run($w) {
     @{ name = $name } | ConvertTo-Json -Compress | Set-Content -Encoding ASCII $madeFile
     Remove-LeftDisk $name
     Write-Status 'building' "Making the box from $($iso.Name): 30 to 60 minutes, nothing to do meanwhile."
+    # Sized from this PC: a fifth of its memory (8 to 32 GB) and a quarter of its threads (4 to 8), so a 190 GB desktop gets 32 GB and 8 vCPUs, a 16 GB laptop 8 GB and 4.
+    $totalGb = [Math]::Round((Get-CimInstance Win32_OperatingSystem).TotalVisibleMemorySize / 1MB)
+    $threads = [int](Get-CimInstance Win32_ComputerSystem).NumberOfLogicalProcessors
+    $boxGb = [Math]::Min(32, [Math]::Max(8, [int][Math]::Floor($totalGb / 5)))
+    $boxCpus = [Math]::Min(8, [Math]::Max(4, [int][Math]::Floor($threads / 4)))
+    Write-Host "  sizing the box: $boxGb GB and $boxCpus vCPUs on this PC ($totalGb GB, $threads threads)"
     # -HostBoot: the ISO is its person's file, so none of its programs runs here as SYSTEM.
-    $said = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $kit 'new-test-box.ps1') -IsoPath $iso.FullName -Name $name -HostBoot 2>&1 | ForEach-Object { "$_" }
+    $said = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $kit 'new-test-box.ps1') -IsoPath $iso.FullName -Name $name -MemoryGB $boxGb -Cpus $boxCpus -HostBoot 2>&1 | ForEach-Object { "$_" }
     $said | Write-Host
     if ($LASTEXITCODE) {
       $why = ($said | Where-Object { $_ -match '^Stopped: ' } | Select-Object -Last 1) -replace '^Stopped: ', ''

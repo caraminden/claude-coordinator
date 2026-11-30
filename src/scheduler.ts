@@ -15,6 +15,7 @@ import type { SchedKind } from './books.ts';
 import { rank } from './machine-balancer.ts';
 import { SPILL, spillsAt } from './turn-limits.ts';
 import { POOL, type Os } from './runner-pool.ts';
+import { type Has, lacks } from './machine-needs.ts';
 
 /** The scheduler's numbers, in one place: starting values, changed only here. */
 export const SCHED = {
@@ -82,6 +83,11 @@ export interface Ask {
     msvc?: boolean;
     /** With `where`: a few-second proof that the named place runs a job. First in line, and it takes no room. */
     proof?: boolean;
+    /** Machine needs (specs/machine-needs.md): commands on its PATH and paths there, every one met where it runs. */
+    cmds?: readonly string[];
+    paths?: readonly string[];
+    /** It needs Windows tools: true, a Windows machine lent to its scheme serves them now; null, none does. Never moves the job. */
+    windowsTools?: boolean | null;
   };
   /** Threads; left out, the caller's learned size for its kind key, else SCHED.sizes. */
   size?: number;
@@ -140,6 +146,8 @@ export interface Place {
   gpu?: boolean;
   /** What its agent said of MSVC; null or left out: nothing. */
   msvc?: boolean | null;
+  /** What it said of the needs asked of it, each with its time (src/machine-needs.ts); null or left out: nothing yet. */
+  has?: Has | null;
   takes: Partial<Record<SchedKind, Take>>;
   /** Its threads; null: no CPU of ours to count (GitHub's runners, a cloud session). */
   threads: number | null;
@@ -334,8 +342,18 @@ export function place(i: PlaceIn): Answer[] {
     const os = cands.filter((r) => !n.os || !r.p.os || r.p.os.includes(n.os));
     const runs = os.filter((r) => (!window || r.p.session) && (!n.gpu || r.p.gpu));
     const vm = (r: Room) => r.p.vm ?? !!r.p.session;
-    const fits = runs.filter((r) => !n.msvc || (vm(r) ? r.p.msvc === true : r.p.msvc !== false));
-    if (runs.length && !fits.length) return { state: 'refused', why: `it builds Rust, which links with MSVC (Visual Studio Build Tools), and no machine lending its scheme ${word} has it: ${names(runs)}` };
+    const built = runs.filter((r) => !n.msvc || (vm(r) ? r.p.msvc === true : r.p.msvc !== false));
+    if (runs.length && !built.length) return { state: 'refused', why: `it builds Rust, which links with MSVC (Visual Studio Build Tools), and no machine lending its scheme ${word} has it: ${names(runs)}` };
+    // Its machine needs, by the one matcher (lacks): perigee's unsaid ones pass, its turn's start check answers them.
+    const tools = [...(n.cmds ?? []), ...(n.paths ?? []), ...(n.windowsTools === undefined ? [] : ['windows'])];
+    const lack = (r: Room) => (tools.length ? lacks(tools, r.p.has ?? null, { windows: n.windowsTools === true, unsaidOk: r.p.type === 'perigee' }) : null);
+    const fits = built.filter((r) => !lack(r));
+    if (built.length && !fits.length) {
+      const lacking = built.map((r) => ({ r, l: lack(r)! }));
+      const gone = [...new Set(lacking.flatMap(({ l }) => l.missing))];
+      const why = gone.length ? `no machine lending its scheme ${word} has ${gone.join(', ')}` : `${lacking[0].l.why}: ${names(built)}`;
+      return lacking.every(({ l }) => l.never) ? { state: 'refused', why } : { state: 'waiting', why };
+    }
     // A test VM takes only jobs that need its screen while a PC could fit the job: a VM has no build tools and shares its host's CPU anyway (#2363).
     const pcs = window || a.kind === 'screen' ? [] : fits.filter((r) => r.p.type === 'machine' && !vm(r) && limitOf(r, a.kind) >= needOf(r, size));
     const can = pcs.length ? pcs : fits;

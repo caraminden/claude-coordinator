@@ -36,7 +36,8 @@ import { citadelSliceDir, MemoryStorms, stormDetail, stormPeople } from './src/m
 import { startContainerRelief, victimText } from './src/container-relief.ts';
 import { readGrowth } from './src/growth-alarm.ts';
 import type { Delivery } from './src/db/deliveries.ts';
-import type { MachineJob } from './src/db-rows.ts';
+import type { MachineJob, Ticket } from './src/db-rows.ts';
+import type { Ask } from './src/scheduler.ts';
 import { Reaper, shownCommand, type ReaperStore } from './src/reaper.ts';
 import { StandingChecks } from './src/standing-checks.ts';
 import { startRealtime } from './src/realtime.ts';
@@ -61,9 +62,9 @@ import { cloudPlaces, GithubTally, githubPlace, outsideOn } from './src/sched-ou
 import { helpersOn } from './src/cloud-flakes.ts';
 import { SchedWatch, WATCH, type WatchPlace } from './src/sched-watch.ts';
 import { MachinePools } from './src/machine-pools.ts';
-import { RepoNeedsCache } from './src/toolchain.ts';
+import { MachineNeeds, needKind, newer, ownNeeds, PerigeeNeeds, RepoNeedsCache, type Has } from './src/machine-needs.ts';
 import { MachineCopies, wireCopies } from './src/machine-away.ts';
-import { awayTick, machineLink, workerInfo } from './src/machine-turn.ts';
+import { awayTick, machineAsks, machineLink, workerInfo } from './src/machine-turn.ts';
 import { imageFile, WorkerJoin } from './src/worker-join.ts';
 import { RoleSetups, shippedImages } from './src/role-setup.ts';
 import { queuedOn, shipsOn, ShipWatch } from './src/ci-ships.ts';
@@ -79,7 +80,7 @@ import { tmpDirFor } from './src/turn-tmp.ts';
 import { Pusher, loadVapidKeys, type PushTrigger } from './src/push.ts';
 import { Runner, slimEvent } from './src/runner.ts';
 import { describesIn } from './src/review-describe.ts';
-import { pinTurnFiles, turnEnv } from './src/turn-launch.ts';
+import { hostTurnEnv, pinTurnFiles, turnEnv } from './src/turn-launch.ts';
 import { probeThp } from './src/unit-thp.ts';
 import { fillPinSpares } from './src/pin-spares.ts';
 import { exitWithParent, killNaming } from './src/exit-with-parent.ts';
@@ -903,9 +904,21 @@ if (!BOOT_CHECK && !PREVIEW)
 // Turns on a machine switched on to the scheduler (Plot 13 S4; one switch for every kind, Cara 2026-11-29: "there shouldnt be two systems") start there only once they fit beside its CI, builds and the rest.
 runner.turnLine.sched = {
   on: (id) => schedGate.on(id),
-  room: (machine, t) => schedGate.ask([{ kind: 'turn', key: t.key, machine, scheme: store.getTicket(t.ticket)?.project_id ?? null, person: t.person, size: COST.turn, since: t.since }]).get(t.key) ?? null,
+  room: (machine, t) => {
+    const ticket = store.getTicket(t.ticket);
+    return schedGate.ask([{ kind: 'turn', key: t.key, machine, scheme: ticket?.project_id ?? null, person: t.person, size: COST.turn, since: t.since, needs: ticket ? turnNeeds(ticket, t.person) : {} }]).get(t.key) ?? null;
+  },
   release: (key) => schedGate.release('turn', key),
 };
+/** A minion's machine needs as the scheduler asks them: commands, paths, and whether its Windows tools are served now. */
+function turnNeeds(t: Ticket, person: number | null): NonNullable<Ask['needs']> {
+  const all = machineNeeds.of(t) ?? [];
+  return {
+    cmds: all.filter((n) => needKind(n) === 'cmd'),
+    paths: all.filter((n) => needKind(n) === 'path'),
+    ...(all.includes('windows') ? { windowsTools: windowsTools(t.project_id, person) || null } : {}),
+  };
+}
 /** Whether a CI job's books row draws on its machine's screen: a desktop or perf job, from its labels. */
 function schedScreen(row: { key: string; project_id: number | null }): boolean {
   const p = row.project_id === null ? null : store.getProject(row.project_id);
@@ -990,10 +1003,50 @@ runner.machines = (project, askers) =>
   });
 // Turns on connected machines (Build 7, src/machine-turn.ts) and the machines as places for them (src/machine-pools.ts).
 const serverClaude = () => new Promise<string | null>((done) => execFile(config.claudeBin, ['--version'], { timeout: 30_000 }, (err, out) => done(err ? null : out.trim().split('\n')[0])));
-// What each scheme's repo needs of a machine before its turns go there: mise, for a repo with a mise.toml (#2456).
-// Each scheme is read at boot, off the thread, so its first placement needn't wait for it.
+// What each minion needs of the place its turn runs (specs/machine-needs.md, N1): its scheme's (found in its repo, as
+// mise for a mise.toml since #2456, plus its set list) and its own. Each scheme is read at boot, off the thread, so its
+// first placement needn't wait for it.
 const repoNeeds = new RepoNeedsCache((id) => store.getProject(id)?.repo_dir ?? null, { changed: () => runner.turnLine.pump() });
 for (const p of store.listProjects()) repoNeeds.get(p.id);
+const machineNeeds = new MachineNeeds({ store, repo: repoNeeds, now: Date.now });
+// Perigee answers the same list, in a host turn's env and in each person's Claude container.
+const perigeeNeeds = new PerigeeNeeds({ env: () => hostTurnEnv(), changed: () => runner.turnLine.pump() });
+if (!BOOT_CHECK) every('perigee needs', 60_000, () => perigeeNeeds.refresh(machineNeeds.askedOf(() => true)), 5000);
+// A start check's miss on a machine, kept until its agent answers again (the newer answer wins).
+const machineMissed = new Map<number, Has>();
+const machineHas = (id: number) => newer(workerInfo(id)?.has, machineMissed.get(id));
+// Its scheme's Windows tools (src/machine-pick.ts) can serve this person's minion now: a screen lent with tools.
+const windowsTools = (projectId: number, person: number | null) => {
+  const p = store.getProject(projectId);
+  return !!p && runner.machines(p, person === null ? [] : [person]).some((m) => m.screen);
+};
+// Each machine is asked the needs of the schemes it lends turns to.
+machineAsks.needs = (id) => {
+  const m = store.getMachine(id);
+  return m
+    ? machineNeeds.askedOf((pid) => {
+        const p = store.getProject(pid);
+        return !!p && lendsRole(store, m, 'turns', p, [m.owner_id ?? -1]);
+      })
+    : [];
+};
+runner.needs = {
+  of: (t) => machineNeeds.of(t),
+  atPerigee: (t) => machineNeeds.atPerigee(t),
+  own: (id) => ownNeeds(store, id),
+  home: (person) => {
+    const box = claudeLink.box(person);
+    return { box, has: perigeeNeeds.has(box) };
+  },
+  has: machineHas,
+  windows: windowsTools,
+  missed: (at, missing) => {
+    if ('box' in at) return perigeeNeeds.missed(at.box, missing);
+    const now = Date.now();
+    machineMissed.set(at.machine, { ...machineMissed.get(at.machine), ...Object.fromEntries(missing.map((n) => [n, { ok: false, at: now }])) });
+    runner.turnLine.pump();
+  },
+};
 const workers = new WorkerJoin({
   store,
   // Its row names the schemes whose turns skip it for want of mise (#2456).
@@ -1044,7 +1097,9 @@ machineLink.online = (id) => workers.here(id);
 machineLink.poke = (id) => machines.pokeWorker(id);
 runner.pools = new MachinePools({
   store,
-  tools: (id) => repoNeeds.get(id),
+  needs: (t) => machineNeeds.of(t),
+  has: machineHas,
+  windows: windowsTools,
   online: (id) => workers.here(id),
   lends: (m) => machines.lendsWorker(m),
   info: workerInfo,
@@ -2714,6 +2769,7 @@ function schedPlaces(): WatchPlace[] {
       type: 'perigee',
       name: 'perigee',
       os: ['linux'],
+      has: perigeeNeeds.has('host'),
       threads: hostCores(),
       // Measured live, the server's own share set aside first (spec section 9); builds at most the CPUs citadel-heavy pins one to.
       ...perigeeMeter.room(),
@@ -2752,7 +2808,7 @@ function schedPlaces(): WatchPlace[] {
     if (role('screen')) takes.screen = { schemes: lent('screen'), jobs: 1 };
     if (!Object.keys(takes).length) continue;
     places.push({
-      ...{ id: `m${m.id}`, type: 'machine', name: m.name, owner: m.owner_id, priority: m.priority ?? null, vm: isVm(m), gpu: !!role('gpu'), takes },
+      ...{ id: `m${m.id}`, type: 'machine', name: m.name, owner: m.owner_id, priority: m.priority ?? null, vm: isVm(m), gpu: !!role('gpu'), has: machineHas(m.id), takes },
       ...(ci ? { os: ci.os, session: ci.session, msvc: ci.msvc ?? null } : {}),
       threads: pc?.threads ?? storedReport(m)?.threads ?? null,
       measured: pc?.used ?? null,

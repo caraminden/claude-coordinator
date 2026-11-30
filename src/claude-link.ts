@@ -628,6 +628,12 @@ export class ClaudeLink {
     this.closing = true;
   }
 
+  /** The box on perigee a minion turn for `uid` runs in, with no pick made: `host`, or their Claude container's name (machine needs). */
+  box(uid: number | null): string {
+    const user = uid ? this.store.getUser(uid) : undefined;
+    return !user || user.server_login ? 'host' : (this.credentials.get<ClaudeMeta>(user.id, 'claude_runner')?.meta.container ?? 'host');
+  }
+
   /**
    * Where a turn for `uid` runs, or null when it can't run (not linked, signed out). `warm` names the session it resumes,
    * if any (pick()): a fresh one, or one with no session yet, goes where new work goes. A Taskmaster's goes in a container apart.

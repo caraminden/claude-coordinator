@@ -62,7 +62,7 @@ import { fallbacks } from './fallbacks.ts';
 import { ensureSupervisor, handTurn, supervisorSpec, type SupervisorSpec } from './supervisor-client.ts';
 import { awayLine, awayResume, nextMark } from './machine-away.ts';
 import { type AwayEnd, MachineTurn, placedAt, placeTurn } from './machine-turn.ts';
-import { type Has, lacks, type PlaceSaid, whereMet } from './machine-needs.ts';
+import { lackedNote, metWhere, perigeeLack, type RunnerNeeds, type whereMet } from './machine-needs.ts';
 import { hostReach, writesLine } from './host-reach.ts';
 import type { Block, MachineHost, MachinePools } from './machine-pools.ts';
 import { RunsOn, type runsOnCard } from './runs-on.ts';
@@ -349,22 +349,6 @@ function owedRetries(o: OwedResume): Retries {
 
 /** How a turn's MCP server reaches the API; without `token` it mints the ticket's next turn token, which retires the one before (a side fork, `side`, reuses the running turn's). */
 export type CoordinatorEnv = (ticket: TicketFields, token?: string, side?: boolean) => Record<string, string>;
-
-/** What the runner asks of machine needs (src/machine-needs.ts), set by server.ts. */
-export interface RunnerNeeds {
-  /** A minion's whole list (its scheme's and its own); null while its scheme's repo is still read. */
-  of(ticket: Pick<Ticket, 'id' | 'project_id'>): string[] | null;
-  /** Its own needs alone. */
-  own(ticketId: number): string[];
-  /** Perigee's answers in the box this person's turns run in there: the host, or their own Claude container. */
-  home(person: number | null): { box: string; has: Has | null };
-  /** A machine's answers (its agent's, a start miss recorded here where newer). */
-  has(machineId: number): Has | null;
-  /** Its scheme's lent Windows tools can serve this person's minion now. */
-  windows(projectId: number, person: number | null): boolean;
-  /** A turn-start check found `missing` lacking where its turn ran: perigee's `box`, or a machine. */
-  missed(at: { machine: number } | { box: string }, missing: string[]): void;
-}
 
 export class Runner {
   private turns = new Map<number, LiveTurn>();
@@ -2741,9 +2725,7 @@ export class Runner {
   /** Its start check found `missing` lacking where it was placed: that place's answer is corrected, so the line places it where they are. */
   private lackedAtStart(ticketId: number, live: LiveTurn, missing: string[]) {
     this.needs?.missed(live.machine ? { machine: live.machine.id } : { box: live.container ?? 'host' }, missing);
-    const where = live.machine?.name ?? 'perigee';
-    const what = missing.length === 1 ? `${missing[0]} is` : `${missing.slice(0, -1).join(', ')} and ${missing.at(-1)} are`;
-    this.emit(ticketId, 'note', { text: `Its turn didn't start on ${where}: ${what} missing there now, which this minion needs. No Claude ran; the turn is back in line for a place that has ${missing.length === 1 ? 'it' : 'them'}.` });
+    this.emit(ticketId, 'note', { text: lackedNote(live.machine?.name ?? 'perigee', missing) });
   }
 
   /** A minion's status as people read it: one waiting for a worker is working, unless it waits for its own computer. */
@@ -2779,12 +2761,7 @@ export class Runner {
     home: (id, via) => {
       const ticket = this.store.getTicket(id);
       const project = ticket && this.store.getProject(ticket.project_id);
-      const needs = ticket && this.needs?.of(ticket);
-      // No needs, or its scheme's repo still being read (milliseconds): perigee as before; the start check still asks.
-      if (!ticket || !project || !needs?.length) return null;
-      const person = this.turnPerson(ticket, project, this.waiting(id), !!via);
-      const lack = lacks(needs, this.needs!.home(person).has, { windows: this.needs!.windows(project.id, person), unsaidOk: true });
-      return lack && { why: `perigee: ${lack.why}`, ...(lack.never ? { never: true as const } : {}) };
+      return ticket && project && this.needs ? perigeeLack(this.needs, ticket, () => this.turnPerson(ticket, project, this.waiting(id), !!via)) : null;
     },
   };
 
@@ -2792,15 +2769,10 @@ export class Runner {
   whereMet(ticketId: number): ReturnType<typeof whereMet> | null {
     const ticket = this.store.getTicket(ticketId);
     const project = ticket && this.store.getProject(ticket.project_id);
-    const needs = ticket && this.needs?.of(ticket);
-    if (!ticket || !project || !needs) return null;
+    if (!ticket || !project || !this.needs) return null;
     const person = this.turnPerson(ticket, project, this.waiting(ticketId), false);
     const lent = (this.pools?.machines() ?? []).filter((m) => m.owner === person && !this.pools!.refuses(m.id, { project_id: project.id }, person)?.never);
-    const places: PlaceSaid[] = [
-      { name: 'perigee', has: this.needs!.home(person).has, off: null, unsaidOk: true },
-      ...lent.map((m) => ({ name: m.name, has: this.needs!.has(m.id), off: m.block?.why ?? null, mise: null })),
-    ];
-    return whereMet(needs, places, this.needs!.windows(project.id, person));
+    return metWhere(this.needs, ticket, person, lent);
   }
 
   /** A cloud follow-up runs on the account its session was started on (#2153): another can't resume it. */
@@ -3323,7 +3295,7 @@ export class Runner {
     if (cloudJob) await writeFile(join(dir, 'cloud.json'), JSON.stringify(cloudJob));
     const spec = cloudJob ? { ...plan, command: join(dir, 'pin', 'bin', TURN_NODE), args: [join(dir, 'pin', 'cloud-turn.mjs'), join(dir, 'cloud.json')] } : plan;
     // Its needs go with it, for the start check in its box; not a cloud job's: the cloud takes no minion with needs of its own.
-    await writeFile(join(dir, 'spec.json'), JSON.stringify(wrapperSpec(spec, ticket.cwd, cloudJob ? [] : (this.needs?.of(ticket) ?? []))), { mode: 0o600 });
+    await writeFile(join(dir, 'spec.json'), JSON.stringify(wrapperSpec(spec, ticket.cwd, cloudJob ? [] : ((at > 0 ? this.needs?.of(ticket) : this.needs?.atPerigee(ticket)) ?? []))), { mode: 0o600 });
     if (plan.spawn.how === 'container') await containerFiles(dir, place as Extract<TurnPlace, { host: false }>);
     // Its `machine` file and first beat: the machine's agent fetches the folder and starts it (src/machine-turn.ts), from its account's own folder there (#2061).
     const projects = join(dirname(this.store.path), 'projects');

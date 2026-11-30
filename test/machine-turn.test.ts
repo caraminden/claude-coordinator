@@ -5,10 +5,10 @@ import { basename, join } from 'node:path';
 import { after, test } from 'node:test';
 import { bootServer, lines, ok, stopProcs, tempRoot, until, type Booted } from './helpers.ts';
 import { machineFakes } from './machine-fakes.ts';
-import { askCheckpoint, awayTimes, MachineTurn, machineLink, placeTurn, placedAt, sameClaude, syncTurns, workerInfo, type MachineLaunch } from '../src/machine-turn.ts';
+import { askCheckpoint, awayTimes, machineAsks, MachineTurn, machineLink, placeTurn, placedAt, sameClaude, syncTurns, workerInfo, type MachineLaunch } from '../src/machine-turn.ts';
 import { runningTurn, wrapperAlive } from '../src/running-turn.ts';
 import { machineEnv } from '../src/turn-launch.ts';
-import { containerArgs, miseHere, workerConfig, Worker } from '../public/machine-worker.mjs';
+import { containerArgs, needsThere, workerConfig, Worker } from '../public/machine-worker.mjs';
 
 // A turn on a connected machine (Build 7 T2): the sync contract by itself, then the whole path with the real server,
 // the real agent and its worker, a stand-in podman that runs the "container's" commands here with the turns folder
@@ -77,27 +77,53 @@ test("the server keeps whether a worker's turns have mise, and only a yes or a n
   assert.equal(workerInfo(9101)?.mise, null, 'an agent from before says nothing of it');
 });
 
-test('the worker looks for mise where its turns run, with its claude, and says it on each sync (#2456)', async () => {
-  let said = 'mise-no\n';
+test('the worker asks the needs it is sent where its turns run, mise always, and says each with its time (machine needs N1)', async () => {
+  let said = (needs: string[]) => needs.map((n, i) => `need-${n === 'cargo' ? 'yes' : 'no'} ${i}`).join('\n');
   const seen: string[][] = [];
   const run = async (_cmd: string, args: string[]) => {
     seen.push(args);
     if (args.includes('--version')) return { code: 0, out: '2.0.0 (Claude Code)\n', err: '' };
-    return { code: 0, out: said, err: '' };
+    return { code: 0, out: said(args.slice(args.indexOf('-c') + 3)), err: '' };
   };
   const w = new Worker({ config: { root: join(root, 'w-mise'), image: 'img' }, appUrl: 'http://127.0.0.1:9', token: 't', run });
   w.poke = () => {};
   assert.equal(w.facts().mise, null, 'not known before it looked');
   await w.version(['run', '--rm', 'img']);
-  assert.equal(w.facts().mise, false);
+  assert.equal(w.facts().mise, false, "an older server's mise fact still comes from the same look");
   assert.deepEqual(seen.at(-1)!.slice(0, 4), ['run', '--rm', 'img', 'sh'], 'in the image its turns run from');
-  said = 'mise-yes\n';
-  await w.version(['exec', 'citadel-worker']);
-  assert.equal(w.facts().mise, true);
-  said = '';
-  await w.version(['exec', 'citadel-worker']);
-  assert.equal(w.facts().mise, true, "a podman that couldn't say keeps the last word");
-  assert.equal(await miseHere(async () => ({ code: 125, out: '', err: 'Error: no such container' }), 'podman', ['exec', 'x']), null);
+  assert.deepEqual(seen.at(-1)!.slice(-2), ['sh', 'mise'], 'the needs go as arguments, never into the script');
+  w.asked = ['cargo', '~/data'];
+  await w.probe();
+  const has = w.facts().has as Record<string, { ok: boolean; at: number }>;
+  assert.deepEqual(Object.fromEntries(Object.entries(has).map(([n, v]) => [n, v.ok])), { mise: false, cargo: true, '~/data': false });
+  assert.ok(has.cargo.at > 0, 'each answer carries its time');
+  said = () => '';
+  await w.probe();
+  assert.equal(w.facts().has.cargo.ok, true, "a podman that couldn't say keeps the last word");
+  w.asked = [];
+  said = (needs) => needs.map((_, i) => `need-yes ${i}`).join('\n');
+  await w.probe();
+  assert.deepEqual(Object.keys(w.facts().has), ['mise'], 'a need no longer asked drops from the answers');
+  assert.equal(await needsThere(async () => ({ code: 125, out: '', err: 'Error: no such container' }), 'podman', ['exec', 'x'], ['cargo']), null);
+});
+
+test("the server stamps a worker's answers by its own clock, anew only when the agent asked again, and sends its asked list", async () => {
+  machineAsks.needs = (id) => (id === 9102 ? ['cargo'] : []);
+  try {
+    const r = await syncTurns(9102, { worker: { claude: '1', max: 1, has: { cargo: { ok: true, at: 5 }, 'bad need!': { ok: true, at: 5 }, mise: { ok: 'yes', at: 5 } } } });
+    assert.deepEqual(r.needs, ['cargo']);
+    const first = workerInfo(9102)?.has;
+    assert.deepEqual(Object.keys(first ?? {}), ['cargo'], 'junk and bad shapes are dropped');
+    assert.notEqual(first!.cargo.at, 5, "stamped by the server's clock, not the agent's");
+    await syncTurns(9102, { worker: { claude: '1', max: 1, has: { cargo: { ok: true, at: 5 } } } });
+    assert.strictEqual(workerInfo(9102)?.has?.cargo, first!.cargo, 'the same answer keeps its stamp');
+    await syncTurns(9102, { worker: { claude: '1', max: 1, has: { cargo: { ok: true, at: 9 } } } });
+    assert.notStrictEqual(workerInfo(9102)?.has?.cargo, first!.cargo, 'asked again: stamped anew');
+    await syncTurns(9102, { worker: { claude: '1', max: 1 } });
+    assert.equal(workerInfo(9102)?.has, null, 'an agent from before says nothing');
+  } finally {
+    machineAsks.needs = () => [];
+  }
 });
 
 test('the stream is appended only at the size the server holds, so a resend or a gap changes nothing', async () => {

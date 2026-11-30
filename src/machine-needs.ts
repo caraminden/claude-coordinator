@@ -9,6 +9,7 @@ import { execFile } from 'node:child_process';
 import { stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Store } from './db.ts';
+import type { Ticket } from './db-rows.ts';
 import { NEEDS_SH, needsHere, readAnswers } from './needs-probe.mjs';
 
 /** At most this many needs of a minion's own, and of a scheme's set list (starting values, section 5). */
@@ -191,6 +192,8 @@ export class RepoNeedsCache {
 /** One place, as whereMet reads it. */
 export interface PlaceSaid {
   name: string;
+  /** Its own list where it differs (perigee's: MachineNeeds.atPerigee). */
+  needs?: readonly string[];
   has: Has | null;
   /** Why it takes no turn now (off, away, busy), or null. */
   off: string | null;
@@ -203,7 +206,7 @@ export interface PlaceSaid {
  * and may take the turn; `later`: one meets them but is off or busy (not now); `none`: no place says yes to them all.
  */
 export function whereMet(needs: readonly string[], places: readonly PlaceSaid[], windows: boolean): { met: 'now' | 'later' | 'none'; text: string } {
-  const each = places.map((p) => ({ p, lack: lacks(needs, p.has, { windows, mise: p.mise, unsaidOk: p.unsaidOk }) }));
+  const each = places.map((p) => ({ p, lack: lacks(p.needs ?? needs, p.has, { windows, mise: p.mise, unsaidOk: p.unsaidOk }) }));
   const yes = each.filter((e) => !e.lack);
   const met = yes.some((e) => !e.p.off) ? 'now' : yes.length ? 'later' : 'none';
   const line = ({ p, lack }: (typeof each)[number]) => {
@@ -211,6 +214,47 @@ export function whereMet(needs: readonly string[], places: readonly PlaceSaid[],
     return p.off ? `${p.name}: ${p.off}, ${lack ? `last said ${said}` : 'last said it has it all'}` : `${p.name}: ${said}`;
   };
   return { met, text: each.length ? each.map(line).join('; ') : 'no place may run its turns' };
+}
+
+/** What the runner (src/runner.ts) asks of machine needs, set by server.ts. */
+export interface RunnerNeeds {
+  /** A minion's whole list (its scheme's and its own); null while its scheme's repo is still read. */
+  of(ticket: Pick<Ticket, 'id' | 'project_id'>): string[] | null;
+  /** Its list as perigee checks it (MachineNeeds.atPerigee). */
+  atPerigee(ticket: Pick<Ticket, 'id' | 'project_id'>): string[] | null;
+  /** Its own needs alone. */
+  own(ticketId: number): string[];
+  /** Perigee's answers in the box this person's turns run in there: the host, or their own Claude container. */
+  home(person: number | null): { box: string; has: Has | null };
+  /** A machine's answers (its agent's, a start miss recorded here where newer). */
+  has(machineId: number): Has | null;
+  /** Its scheme's lent Windows tools can serve this person's minion now. */
+  windows(projectId: number, person: number | null): boolean;
+  /** A turn-start check found `missing` lacking where its turn ran: perigee's `box`, or a machine. */
+  missed(at: { machine: number } | { box: string }, missing: string[]): void;
+}
+
+/** Why perigee can't take this minion's turn now, for the turn line (MachineHost.home); null: it may, or it has no needs. */
+export function perigeeLack(n: RunnerNeeds, ticket: Pick<Ticket, 'id' | 'project_id'>, person: () => number | null): { why: string; never?: true } | null {
+  const needs = n.atPerigee(ticket);
+  // No needs, or its scheme's repo still being read (milliseconds): perigee as before; the start check still asks.
+  if (!needs?.length) return null;
+  const who = person();
+  const lack = lacks(needs, n.home(who).has, { windows: n.windows(ticket.project_id, who), unsaidOk: true });
+  return lack && { why: `perigee: ${lack.why}`, ...(lack.never ? { never: true as const } : {}) };
+}
+
+/** whereMet for one minion: perigee in its person's box, then `machines` (theirs that may run it, `block` why not now). */
+export function metWhere(n: RunnerNeeds, ticket: Pick<Ticket, 'id' | 'project_id'>, person: number | null, machines: readonly { id: number; name: string; block?: { why: string } | null }[]) {
+  const needs = n.of(ticket);
+  if (!needs) return null;
+  const places: PlaceSaid[] = [{ name: 'perigee', needs: n.atPerigee(ticket) ?? needs, has: n.home(person).has, off: null, unsaidOk: true }, ...machines.map((m) => ({ name: m.name, has: n.has(m.id), off: m.block?.why ?? null, mise: null }))];
+  return whereMet(needs, places, n.windows(ticket.project_id, person));
+}
+
+/** The note a turn's start-check miss leaves in its chat. */
+export function lackedNote(where: string, missing: readonly string[]): string {
+  return `Its turn didn't start on ${where}: ${words(missing)} ${missing.length === 1 ? 'is' : 'are'} missing there now, which this minion needs. No Claude ran; the turn is back in line for a place that has ${missing.length === 1 ? 'it' : 'them'}.`;
 }
 
 /** The setting keys of minions with needs of their own: `needs:<ticket>`. */
@@ -247,6 +291,16 @@ export class MachineNeeds {
   of(t: { id?: number; project_id: number }): string[] | null {
     const scheme = this.scheme(t.project_id);
     return scheme && [...new Set([...scheme, ...(t.id === undefined ? [] : ownNeeds(this.d.store, t.id))])];
+  }
+
+  /**
+   * Its list as perigee checks it: the mise a repo's mise.toml implies is left out, unless the scheme or minion set it
+   * too, as #2456 never held perigee's turns for it (its people's turn containers have none).
+   */
+  atPerigee(t: { id?: number; project_id: number }): string[] | null {
+    const all = this.of(t);
+    const set = (n: string) => schemeSet(this.d.store, t.project_id).includes(n) || (t.id !== undefined && ownNeeds(this.d.store, t.id).includes(n));
+    return all && (this.d.repo.get(t.project_id)?.mise && !set('mise') ? all.filter((n) => n !== 'mise') : all);
   }
 
   /** The needs places are asked about, by scheme: those declared now, and those declared within ASKED_MS. Never `windows`. */

@@ -577,7 +577,7 @@ test('a runner GitHub may hand a bigger waiting job of the same labels is starte
   const build = w.j(w.peek, 1, { run: 100, name: 'build' });
   const bench = (labels = ['self-hosted', 'peek-auras-ci']) => w.j(w.peek, 2, { run: 200, name: 'bench', ship: true, labels });
   let v = w.pool.pass(w.sight([toc, build, bench()]));
-  assert.deepEqual(w.starts, [], "no runner for the ship's bench: GitHub could hand it the 7-thread build, and the desk has 4 free");
+  assert.equal(w.starts.length, 0, "no runner for the ship's bench: GitHub could hand it the 7-thread build, and the desk has 4 free");
   const why = v.line.find((x) => x.id === 2)!.why!;
   assert.match(why, /needs 7 threads, 4 free/);
   assert.match(why, /"build"/, 'its wait names the job its runner could be handed');
@@ -585,7 +585,7 @@ test('a runner GitHub may hand a bigger waiting job of the same labels is starte
   w.tick(POOL.pollMs);
   const own = ['self-hosted', 'peek-auras-ci', 'job-200-bench'];
   w.pool.pass(w.sight([toc, build, bench(own)]));
-  assert.deepEqual(w.starts, []);
+  assert.equal(w.starts.length, 0);
   // Every job names one (the kit's per-job label): no other job fits the bench's runner, so it starts in its own 4.
   w.tick(POOL.pollMs);
   const built = w.j(w.peek, 1, { run: 100, name: 'build', labels: ['self-hosted', 'peek-auras-ci', 'job-100-build'] });

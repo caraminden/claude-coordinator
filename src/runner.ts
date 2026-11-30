@@ -600,6 +600,8 @@ export class Runner {
   inContainer(container: string): number {
     return [...this.turns.values()].filter((t) => t.container === container).length;
   }
+  /** How many of `person`'s turns run on their API key now (#2487): each holds back room under its cap (ClaudeLink.apiRoom). */
+  onApiKey = (person: number) => [...this.turns.keys()].map((id) => this.store.getSetting<TurnState>(turnKey(id))).filter((s) => s?.account === API_ACCOUNT && s.person === person).length;
   /** A message (not an fyi notice) came for a minion: a handed-off land then leaves it open (server.ts, src/land.ts). */
   onMessage?: (ticketId: number) => void;
   /** Other children of this server a restart would kill: landings that fell back to a child (src/land.ts), contraption turns, app deploys, ultra reviews. */
@@ -3956,7 +3958,7 @@ export class Runner {
       out = outcome({ ...end, account: pick ? ('resetAt' in pick ? 'all-limited' : 'ready') : null });
     }
     if (out.kind === 'switch-account' && out.retry && pick && !('resetAt' in pick)) {
-      const why = limit ? out.reason! : `This account's Claude sign-in expired: link it again in Settings → Your account.`;
+      const why = limit ? out.reason! : turn!.account === API_ACCOUNT ? `Your API key stopped working (${out.reason}): it's off until you add it again in Settings → Your account → Claude.` : `This account's Claude sign-in expired: link it again in Settings → Your account.`;
       this.emit(ticketId, 'note', { text: `${why}\nCarrying on with ${pick.label} (account ${pick.n}): this turn picks up where it stopped.` });
       // Owed until its turn takes it (takeQueue): it waits behind this turn's save, and the turn's own record is gone,
       // so a restart meanwhile would otherwise leave nothing to say it carries on (A1, #1286).
@@ -3965,7 +3967,7 @@ export class Runner {
       return out;
     }
     if (out.switchesSpent) this.emit(ticketId, 'note', { text: `It has already switched Claude accounts ${out.switchesSpent} times in a row, so it stops switching.` });
-    if (out.authFailed) this.emit(ticketId, 'note', { text: `${this.store.getUser(turn!.person!)?.name ?? 'This person'}'s Claude sign-in expired. Link Claude again in Settings → Your account; their messages wait until then.` });
+    if (out.authFailed) this.emit(ticketId, 'note', { text: `${this.store.getUser(turn!.person!)?.name ?? 'This person'}'s ${turn!.account === API_ACCOUNT ? 'API key stopped working' : 'Claude sign-in expired'}. Link Claude again in Settings → Your account; their messages wait until then.` });
     // Killed from outside before it finished: the server resumes it once (#1364); a second kill in a row stops.
     if (out.kind === 'killed' && out.retry) this.waitForKillResume(ticketId, live, out.retry.retries, out.killed!);
     else this.turnFailed(ticketId, out, stderr, code, usage, codexReset, pick && 'resetAt' in pick ? pick : undefined);

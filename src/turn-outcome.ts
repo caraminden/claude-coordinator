@@ -3,6 +3,7 @@
  * which the runner's wrap-up and its restart recovery both call, so a killed turn is judged by the same rows with or
  * without a restart. A new way for a turn to end is a new row here, not another resume path in src/runner.ts.
  */
+import { API_ACCOUNT } from './account-pick.ts';
 import { isAuthFailure } from './claude-link.ts';
 import { USAGE_LIMIT } from './turn-launch.ts';
 import type { AwayEnd } from './machine-turn.ts';
@@ -195,7 +196,9 @@ export function outcome(end: TurnEnd): Outcome {
   // A container's sign-in that stopped working. Not a Codex turn's: its 401 is OpenAI's, and says nothing about the
   // Claude sign-in. A host turn on the server login's own account 1 has no sign-in of Citadel's to expire.
   const limit = !!reason && USAGE_LIMIT.test(reason);
-  const authFailed = !!turn?.person && !turn.codex && (!!turn.container || (turn.account ?? 1) > 1) && isAuthFailure(`${resultError ?? ''}\n${end.stderr.join('\n')}`);
+  // An API key's account problem (its credit used up, a key revoked) is its key's: the key stops and the turn goes back to a plan (#2487).
+  const told = `${resultError ?? ''}\n${end.stderr.join('\n')}`;
+  const authFailed = !!turn?.person && !turn.codex && (!!turn.container || (turn.account ?? 1) > 1) && (isAuthFailure(told) || (turn.account === API_ACCOUNT && ACCOUNT_ERROR.test(told)));
   // Another of its person's Claude accounts carries a limited or signed-out turn on, first of all.
   const switchable = !!turn?.person && !turn.codex && turn.account !== undefined && (limit || authFailed);
   if (switchable && end.account === undefined) return { kind: 'switch-account', followUps: [], reason, killed, authFailed, askAccount: true };

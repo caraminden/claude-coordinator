@@ -209,6 +209,13 @@ export const API_DEFAULT_CAP_USD = 200;
 export const API_MAX_CAP_USD = 5000;
 /** Spend marks, in % of the cap, that tell the person once each. */
 const API_MARKS = [80, 100];
+/**
+ * Room each API turn running or starting holds back under the cap, so turns that start together can't all spend its last
+ * dollars: about the 90th percentile of a turn's cost (Citadel's turns, Nov 2026: $3.05; the mean was $1.34).
+ */
+export const API_TURN_HOLD_USD = 3;
+/** How long a handed-out API place counts as starting: a turn's setup (its folder, prompt, session) before the runner keeps its state. */
+const API_START_MS = 2 * 60_000;
 
 /** An account's config folder, relative to its home: account 1 keeps the plain one. */
 export const accountDir = (n: number) => (n === 1 ? '.claude' : n === API_ACCOUNT ? '.claude-api' : `.claude-${n}`);
@@ -272,6 +279,10 @@ export async function resolveClaudeLater(bin: string, path = process.env.PATH ??
 export class ClaudeLink {
   /** Sign-ins in progress, by user id. */
   private logins = new Map<number, Login>();
+  /** When each API place was handed out, by person (apiRoom). */
+  private apiStarts = new Map<number, number[]>();
+  /** How many of a person's turns run on their API key now (server.ts: Runner.onApiKey). */
+  apiRunning?: (uid: number) => number;
   private home = homedir();
   /** Whether turns are running in a container right now (it isn't restarted under them). */
   /** How many turns run in a container now. */
@@ -402,7 +413,7 @@ export class ClaudeLink {
       pinned: set.pinned,
       warm: at && now - at.at < WARM_MS ? at.n : null,
       // A machine signs in with its own logins, and an API turn's key never goes to one.
-      api: api && !only && !!this.apiView(uid, now)?.ready,
+      api: api && !only && this.apiRoom(uid, now),
       now,
     });
   }
@@ -420,6 +431,14 @@ export class ClaudeLink {
   /** What the person's API account has cost since its key was added: its turns' cost at API prices, Claude Code's own count. */
   apiSpent(uid: number, since: number): number {
     return this.store.spendOnAccount(this.serverLogin(uid) ? null : uid, API_ACCOUNT, since);
+  }
+
+  /** Whether a new turn fits under the API key's cap: its spend plus API_TURN_HOLD_USD for each API turn running or starting. */
+  private apiRoom(uid: number, now: number): boolean {
+    const v = this.apiView(uid, now);
+    const starting = (this.apiStarts.get(uid) ?? []).filter((at) => now - at < API_START_MS);
+    this.apiStarts.set(uid, starting);
+    return !!v?.ready && v.spent_usd + (starting.length + (this.apiRunning?.(uid) ?? 0)) * API_TURN_HOLD_USD < v.cap_usd;
   }
 
   /** The API account as Settings shows it, or null with none added. Never the key. */
@@ -810,6 +829,7 @@ export class ClaudeLink {
     // The API account (#2487): the person's own key for this turn only, in a folder no plan ever signed in to, so it bills the API.
     const key = n === API_ACCOUNT ? this.apiCred(user.id)?.secret : null;
     if (n === API_ACCOUNT && !key) return null;
+    if (key) this.apiStarts.set(user.id, [...(this.apiStarts.get(user.id) ?? []), Date.now()]);
     if (user.server_login) {
       if (key) {
         const configDir = this.hostFolder(user.id, API_ACCOUNT);

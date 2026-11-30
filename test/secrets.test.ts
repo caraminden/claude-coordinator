@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { Contraptions } from '../src/contraptions.ts';
 import { hashPassword } from '../src/auth.ts';
+import { accountUsageKey } from '../src/account-pick.ts';
 import { Store } from '../src/db.ts';
 import { Secrets } from '../src/secrets.ts';
 import { looksSecret } from '../public/secret-check.js';
@@ -44,7 +45,14 @@ createInterface({ input: process.stdin }).once('line', (line) => {
   const prompt = JSON.parse(line);
   const secrets = {};
   for (const [k, v] of Object.entries(process.env)) if (k.startsWith('CITADEL_SECRET_')) secrets[k] = createHash('sha256').update(v).digest('hex');
-  appendFileSync(${JSON.stringify(join(root, 'turns.jsonl'))}, JSON.stringify({ prompt, token: process.env.COORDINATOR_TOKEN, secrets, names: process.env.CITADEL_SECRET_NAMES ?? null }) + '\\n');
+  const apiKey = process.env.ANTHROPIC_API_KEY ? createHash('sha256').update(process.env.ANTHROPIC_API_KEY).digest('hex') : null;
+  appendFileSync(${JSON.stringify(join(root, 'turns.jsonl'))}, JSON.stringify({ prompt, token: process.env.COORDINATOR_TOKEN, secrets, names: process.env.CITADEL_SECRET_NAMES ?? null, apiKey }) + '\\n');
+  if (JSON.stringify(prompt).includes('say the key')) {
+    console.log('plain line: ' + process.env.ANTHROPIC_API_KEY);
+    console.log(JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'my key is ' + process.env.ANTHROPIC_API_KEY }] } }));
+    console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'done' }));
+    process.exit(0);
+  }
   if (JSON.stringify(prompt).includes('fail loudly')) {
     process.stderr.write('connecting with ' + process.env.CITADEL_SECRET_SITE_PW + '\\nboom\\n');
     process.exit(3);
@@ -289,5 +297,32 @@ test('a chat message that looks like a password or key is caught; ordinary words
   assert.equal(looksSecret('The password is hunter2.'), 'hunter2');
   for (const s of ['merge it', 'see https://github.com/foo/bar/pull/12?x=abcdefghijklmnop1234', 'landed e59ee5ee5652109c1685ea6d68628e59dc3b6f9f', 'the password field should be masked', 'reset my password please', 'look at src/routes/contraptions.ts:512', '`CITADEL_SECRET_SITE_PW`']) {
     assert.ok(!looksSecret(s), s);
+  }
+});
+
+// The API-key overflow account (#2487): its key goes to the turn that runs on it alone, and the chat hides it as a saved secret.
+test("an API turn alone gets the person's API key, and the chat hides it when the turn says it", async () => {
+  const API_KEY = 'sk-ant-api03-' + 'Qx7'.repeat(14) + 'Tail';
+  await ok('/api/me/claude/api', { method: 'PUT', body: { key: API_KEY, cap: 20 } });
+  const before = turns().length;
+  await ok(`/api/tickets/${ticket.id}/messages`, { body: { text: 'say the key' } });
+  await until('the plan turn', () => turns().length > before);
+  await idle();
+  assert.equal(turns().at(-1).apiKey, null, 'a plan turn had the API key in its env');
+  store.setSetting(accountUsageKey(null, 1), { weekly: { utilization: 0.99, resetsAt: Date.now() + 86_400_000 }, session: null, updatedAt: Date.now() });
+  try {
+    await ok(`/api/tickets/${ticket.id}/messages`, { body: { text: 'say the key' } });
+    await until('the API turn', () => turns().length > before + 1);
+    await idle();
+    assert.equal(turns().at(-1).apiKey, sha(API_KEY), 'the API turn had its key');
+    const events = JSON.stringify(await ok(`/api/tickets/${ticket.id}/events?after=0`));
+    assert.ok(!events.includes(API_KEY), 'the key said in a turn is in the events');
+    assert.match(events, /my key is \[secret ANTHROPIC_API_KEY hidden\]/);
+    assert.match(events, /plain line: \[secret ANTHROPIC_API_KEY hidden\]/);
+    assert.deepEqual(filesHolding(root, API_KEY), [], 'a file holds the API key');
+    assert.ok(!out.includes(API_KEY), 'the server printed the API key');
+  } finally {
+    store.deleteSetting(accountUsageKey(null, 1));
+    await ok('/api/me/claude/api', { method: 'DELETE' });
   }
 });

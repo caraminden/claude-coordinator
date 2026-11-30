@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { after, test } from 'node:test';
 import { accountUsageKey, API_ACCOUNT, pickAccount } from '../src/account-pick.ts';
-import { ClaudeLink, type ClaudeAccount } from '../src/claude-link.ts';
+import { API_TURN_HOLD_USD, ClaudeLink, type ClaudeAccount } from '../src/claude-link.ts';
 import { CodexLink } from '../src/codex-link.ts';
 import { Containers, type RunCmd } from '../src/containers.ts';
 import { Credentials } from '../src/credentials.ts';
@@ -583,6 +583,21 @@ test('API spend at its cap starts no API turn; the 80% and 100% marks are told o
   link.setApiCap(uid, 20);
   assert.equal(link.place(uid, undefined, false, undefined, true)?.account, API_ACCOUNT, 'a raised cap');
   assert.equal(link.apiSpendMark(uid), null);
+});
+
+test('API turns running or starting hold room under the cap, so turns that start together stop short of it (#2487)', async () => {
+  const { link, uid } = linkedPerson([acct(1)]);
+  link.setApiKey(uid, KEY, 10);
+  fullMeters(uid, [1]);
+  await apiTurn(uid, 4);
+  const on = () => link.place(uid, undefined, false, undefined, true)?.account;
+  link.apiRunning = () => 1;
+  assert.equal(API_TURN_HOLD_USD, 3);
+  assert.equal(on(), API_ACCOUNT, '$4 spent and $3 held by the one running: under $10');
+  assert.equal(on(), 1, 'a second at once: $4 + $3 running + $3 starting reaches the cap');
+  link.apiRunning = () => 0;
+  assert.equal(on(), API_ACCOUNT, 'the one running ended: $4 + $3 starting');
+  assert.equal(link.apiView(uid)?.ready, true, 'Settings still shows the key ready: only a new turn waits');
 });
 
 test("an API limit rests the key until it lifts; a refused key stops it; a plan's limit moves turns onto it (#2487)", () => {

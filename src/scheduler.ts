@@ -350,7 +350,7 @@ export function place(i: PlaceIn): Answer[] {
     const fits = built.filter((r) => !lack(r));
     if (built.length && !fits.length) {
       const lacking = built.map((r) => ({ r, l: lack(r)! }));
-      const gone = [...new Set(lacking.flatMap(({ l }) => l.missing))];
+      const gone = [...new Set(lacking.flatMap(({ l }) => l.missing.filter((m) => m !== 'windows')))];
       const why = gone.length ? `no machine lending its scheme ${word} has ${gone.join(', ')}` : `${lacking[0].l.why}: ${names(built)}`;
       return lacking.every(({ l }) => l.never) ? { state: 'refused', why } : { state: 'waiting', why };
     }

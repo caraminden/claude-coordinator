@@ -284,6 +284,21 @@ test('a turn starts on perigee while it has clear room, and on its own PC once p
   assert.deepEqual([resumed.state, resumed.over, resumed.rung, forced.rung], ['placed', true, RUNG.turn, RUNG.urgent]);
 });
 
+// Machine needs N1: one matcher (src/machine-needs.ts lacks) filters every place, perigee too, and says the miss in words.
+test("a turn goes only where its needs are met; a no is refused in words, a place that hasn't said makes it wait", () => {
+  const cargo = (ok: boolean) => ({ cargo: { ok, at: NOW } });
+  const asks = (needs: Ask['needs']) => [turnOf(1, 't1', { needs })];
+  const full = perigee(8, running(8, 2));
+  assert.deepEqual(where(place({ asks: asks({ cmds: ['cargo'] }), places: [perigee(8, running(6, 1)), desktop([], { has: cargo(true) })], now: NOW })), { t1: 'm7' }, 'as before: perigee fills, her PC has it');
+  assert.deepEqual(where(place({ asks: asks({ cmds: ['cargo'] }), places: [{ ...perigee(8), has: cargo(false) }, desktop([], { has: cargo(true) })], now: NOW })), { t1: 'm7' }, 'perigee has room but no cargo');
+  assert.deepEqual(where(place({ asks: asks({ cmds: ['cargo'] }), places: [{ ...full, has: cargo(false) }, desktop([], { has: cargo(false) })], now: NOW })), { t1: 'refused: no machine lending its scheme turns has cargo' });
+  assert.equal(where(place({ asks: asks({ cmds: ['cargo'] }), places: [{ ...full, has: cargo(false) }, desktop()], now: NOW })).t1.startsWith('waiting: '), true, "her PC hasn't said: it waits");
+  assert.deepEqual(where(place({ asks: asks({ cmds: ['cargo'] }), places: [perigee(8)], now: NOW })), { t1: 'perigee' }, 'perigee unsaid: its start check answers');
+  assert.deepEqual(where(place({ asks: asks({ paths: ['~/data'], windowsTools: true }), places: [{ ...perigee(8), has: { '~/data': { ok: true, at: NOW } } }], now: NOW })), { t1: 'perigee' }, 'windows met never moves it');
+  assert.equal(where(place({ asks: asks({ windowsTools: null }), places: [perigee(8)], now: NOW })).t1, 'waiting: no Windows machine lent to its scheme can serve its Windows tools now: perigee');
+  assert.deepEqual(where(place({ asks: asks({}), places: [{ ...perigee(8), has: cargo(false) }], now: NOW })), { t1: 'perigee' }, 'no needs: as before');
+});
+
 test('CI and turns on one PC draw on the same measured room, not on each other', () => {
   // Blocker 4 (reports/compute-scaling-audit.md): 8 turns on a 32-thread PC left CI 32 - 8 x 3 = 8 threads, 2 jobs.
   // With turns at what they measure (1 thread) and the PC measuring 8 in use, 80% of 32 leaves 17: four 4-thread jobs.

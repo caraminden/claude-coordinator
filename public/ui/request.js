@@ -204,7 +204,7 @@ export function requestFrame(opts) {
     try {
       await onDecline(text);
     } catch (err) {
-      if (state !== 'declined') return;
+      if (/** @type {string} */ (state) !== 'declined') return; // finish() and the page's clicks change it meanwhile
       state = 'ask';
       draw();
       toast(`Couldn't tell ${minionName(r)}: ${err instanceof Error ? err.message : String(err)}`, { tone: 'danger', action: { label: 'Retry', run: () => void doDecline(text) } });

@@ -71,8 +71,10 @@ export const POOL = {
    * A job kind's (repo and job name) learned size (#2333): this percentile of what its last `runs` runs used (less its stale
    * peaks, `stale`: countedRuns, #2406), each run's
    * own figure the same percentile of its runner's samples (learnedSize). The books keep each kind's last `runs` past keepMs.
+   * A run under `minMs` (seen running to seen ended) sizes nothing: on 2026-11-30 a 30-second ToC flake, one 0.8-thread
+   * sample and its kind's only run, booked the next three at 1 thread and one ran at 21.4 (#2526). Its figure stays in the books.
    */
-  measure: { runs: 10, pct: 0.9, stale: { after: 5, over: 1.5 } },
+  measure: { runs: 10, pct: 0.9, stale: { after: 5, over: 1.5 }, minMs: 2 * 60_000 },
   /** A run no GitHub list has named this long is no longer read on its own (src/ci-ships.ts dropped(), #2386): the lists' gap lasts a look. */
   droppedMs: 10 * 60_000,
   /** A running job no runner sample has shown yet counts by its books on top of the measure this long: 3 of the agent's 30 s samples. */
@@ -662,8 +664,8 @@ export interface PoolDeps {
     poolLook(look: PoolLook): void;
     poolOpen(): PoolRow[];
     poolLastStarts(): { project_id: number; at: number; machine: number | null }[];
-    /** Each job kind's last `runs` measured runs, newest first (#2333); left out, none. */
-    poolMeasured?(runs: number): { repo: string; name: string; cores: number; mem_gb?: number | null }[];
+    /** Each job kind's last `runs` measured runs that lasted `minMs` or more, newest first (#2333, #2526); left out, none. */
+    poolMeasured?(runs: number, minMs: number): { repo: string; name: string; cores: number; mem_gb?: number | null }[];
     /** Each job's runner starts so far and the newest one's time, as poolSaveTries last kept them (#2364); left out, none are kept. */
     poolTries?(): Record<string, PoolTries>;
     poolSaveTries?(tries: Record<string, PoolTries>): void;
@@ -893,7 +895,7 @@ export class RunnerPool {
       // A job started before its starts were kept (the first restart with #2364, or a lost setting): a runner from then may
       // hold any name up to its count, so its next one starts past any count a run reaches.
       if (this.d.store.poolTries) for (const r of this.d.store.poolOpen()) if (r.placed_at !== null && !this.tries.has(`${r.repo}#${r.job_id}`)) this.tries.set(`${r.repo}#${r.job_id}`, { n: POOL.unkeptTries, at: r.placed_at });
-      for (const r of this.d.store.poolMeasured?.(POOL.measure.runs) ?? []) {
+      for (const r of this.d.store.poolMeasured?.(POOL.measure.runs, POOL.measure.minMs) ?? []) {
         const k = kindOf(r.repo, r.name);
         this.runs.set(k, [...(this.runs.get(k) ?? []), r.cores]);
         if (r.mem_gb != null) this.memRuns.set(k, [...(this.memRuns.get(k) ?? []), r.mem_gb]);
@@ -946,13 +948,14 @@ export class RunnerPool {
       this.taking.delete(key);
       const p = t ? percentile(t.threads, POOL.measure.pct) : null;
       const cores = p === null ? null : Math.round(p * 10) / 10;
-      if (cores !== null) {
+      const lasted = o.startedAt !== null && now - o.startedAt >= POOL.measure.minMs;
+      if (cores !== null && lasted) {
         const k = kindOf(o.repo, o.name);
         this.runs.set(k, [cores, ...(this.runs.get(k) ?? [])].slice(0, POOL.measure.runs));
       }
       // The most its tree held at any sample: what a start of its kind must leave free (friends' PCs F5).
       const memGb = t && t.mem > 0 ? Math.round((t.mem / 1024 ** 3) * 10) / 10 : null;
-      if (cores !== null && memGb !== null) {
+      if (cores !== null && lasted && memGb !== null) {
         const k = kindOf(o.repo, o.name);
         this.memRuns.set(k, [memGb, ...(this.memRuns.get(k) ?? [])].slice(0, POOL.measure.runs));
       }

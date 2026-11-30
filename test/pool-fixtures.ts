@@ -79,9 +79,10 @@ export function books(rows: PoolRow[] = []) {
     },
     poolOpen: () => rows.filter((r) => r.ended_at === null),
     poolLastStarts: () => [],
-    poolMeasured: (runs: number) => {
+    poolMeasured: (runs: number, minMs = 0) => {
       const out: { repo: string; name: string; cores: number; mem_gb: number | null }[] = [];
-      for (const r of rows.filter((x) => x.cores !== null && x.ended_at !== null).sort((a, b) => b.ended_at! - a.ended_at!)) if (out.filter((o) => o.repo === r.repo && o.name === r.name).length < runs) out.push({ repo: r.repo, name: r.name, cores: r.cores!, mem_gb: r.mem_gb });
+      for (const r of rows.filter((x) => x.cores !== null && x.ended_at !== null && x.ended_at - (x.started_at ?? x.ended_at) >= minMs).sort((a, b) => b.ended_at! - a.ended_at!))
+        if (out.filter((o) => o.repo === r.repo && o.name === r.name).length < runs) out.push({ repo: r.repo, name: r.name, cores: r.cores!, mem_gb: r.mem_gb });
       return out;
     },
   };

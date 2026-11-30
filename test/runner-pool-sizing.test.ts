@@ -8,7 +8,7 @@ import { CiLoad } from '../src/ci-load.ts';
 import { Store } from '../src/db.ts';
 import { BusyWatch, busyShare, memNeedGb, offWords } from '../src/owner-busy.ts';
 import { countedRuns, learnedSize, percentile, POOL, runnerCpuOf, type RunnerCpu } from '../src/runner-pool.ts';
-import { books, job, NOW, PEEK, poolWorld, TOC } from './pool-fixtures.ts';
+import { books, job, MIN, NOW, PEEK, poolWorld, TOC } from './pool-fixtures.ts';
 
 // #2333 (Cara, 2026-11-28, #2275's card: "Shouldnt the idea with a single pool be that we can better manage resources on the
 // machine as to not overrun ourselves and mange load better?"): room counts what CI really uses, and each job kind its own size.
@@ -58,8 +58,8 @@ test("a job kind's size is learned from its runners' samples while it ran, kept 
   }
   assert.equal(v.machines[0].running[0].measured, null, 'no run of its kind has ended yet');
   assert.equal(w.store.rows.find((r) => r.job_id === 12)!.size, 4);
-  // The look that finds it ended brings its last sample, which counts; job 12 is sized by the run in that same look.
-  w.tick(POOL.pollMs);
+  // The look that finds it ended, two minutes on, brings its last sample, which counts; job 12 is sized by the run in that same look.
+  w.tick(POOL.measure.minMs);
   w.desk.cpu = [slotCpu(w.now() - 1, 15)];
   v = w.pool.pass(w.sight([suite(12)]));
   assert.equal(w.store.rows.find((r) => r.job_id === 11)!.cores, 15, "the run's 90th percentile of 9, 14, 15");
@@ -305,8 +305,8 @@ test("a game on a quiet PC, rebuilt: one or two small jobs run, and ToC's big jo
   const load = fresh();
   // ToC's check measured 13 threads over its runs (today's slots read 12.6 to 14.7 under it), its lint 1.6.
   const rows: PoolRow[] = [1, 2, 3].flatMap((n) => [
-    { repo: 'caraminden/theory-of-crafting', job_id: 900 + n, run_id: 900 + n, project_id: TOC, name: 'check', labels: '[]', size: 4, ship: 0, first_seen: 0, placed_machine: null, placed_at: null, runner: null, ran_on: null, started_at: null, ended_at: n, cores: 13, mem_gb: null },
-    { repo: 'caraminden/theory-of-crafting', job_id: 910 + n, run_id: 910 + n, project_id: TOC, name: 'lint', labels: '[]', size: 4, ship: 0, first_seen: 0, placed_machine: null, placed_at: null, runner: null, ran_on: null, started_at: null, ended_at: n, cores: 1.6, mem_gb: null },
+    { repo: 'caraminden/theory-of-crafting', job_id: 900 + n, run_id: 900 + n, project_id: TOC, name: 'check', labels: '[]', size: 4, ship: 0, first_seen: 0, placed_machine: null, placed_at: null, runner: null, ran_on: null, started_at: n - 10 * MIN, ended_at: n, cores: 13, mem_gb: null },
+    { repo: 'caraminden/theory-of-crafting', job_id: 910 + n, run_id: 910 + n, project_id: TOC, name: 'lint', labels: '[]', size: 4, ship: 0, first_seen: 0, placed_machine: null, placed_at: null, runner: null, ran_on: null, started_at: n - 10 * MIN, ended_at: n, cores: 1.6, mem_gb: null },
   ]);
   const w = poolWorld({ limit: 32, store: books(rows) });
   // Rebuilt, not read: no stored sample is known to be her game alone. Windowed (a full-screen game steps the PC back
@@ -370,7 +370,7 @@ test("a job bigger than the PC's share waits for all of the share, not for room 
     placed_at: null,
     runner: null,
     ran_on: null,
-    started_at: null,
+    started_at: n - 10 * MIN,
     ended_at: n,
     cores: 8,
     mem_gb: null,
@@ -424,7 +424,25 @@ test("a machine's booked CI threads on one OS: what its owner's own use is recko
 test('Done line (#2275, Cara: "run a few at a time while I am playing a game"): while a windowed game keeps her busy, the pool runs fewer CI jobs, not zero and not all', () => {
   const { db, desk, fresh } = replayWorld();
   const load = fresh();
-  const lint = (n: number): PoolRow => ({ repo: 'caraminden/theory-of-crafting', job_id: 910 + n, run_id: 910 + n, project_id: TOC, name: 'lint', labels: '[]', size: 4, ship: 0, first_seen: 0, placed_machine: null, placed_at: null, runner: null, ran_on: null, started_at: null, ended_at: n, cores: 1.6, mem_gb: null });
+  const lint = (n: number): PoolRow => ({
+    repo: 'caraminden/theory-of-crafting',
+    job_id: 910 + n,
+    run_id: 910 + n,
+    project_id: TOC,
+    name: 'lint',
+    labels: '[]',
+    size: 4,
+    ship: 0,
+    first_seen: 0,
+    placed_machine: null,
+    placed_at: null,
+    runner: null,
+    ran_on: null,
+    started_at: n - 10 * MIN,
+    ended_at: n,
+    cores: 1.6,
+    mem_gb: null,
+  });
   const w = poolWorld({ limit: 32, store: books([1, 2, 3].map(lint)) });
   // Rebuilt: a windowed game (no full-screen signal) at 55% of 32 threads, over owner-busy's half-the-CPU line; each
   // running lint adds its 1.6 threads (5%). The pool's passes feed the owner's busy watch, as server.ts does.
@@ -473,7 +491,8 @@ test("a job kind's memory size is the 90th percentile of its runs' peaks, kept i
       w.desk.cpu = [{ ...slotCpu(w.now() - 1, 2), mem: gib * GIB }];
       w.pool.pass(w.sight([suite(id, { status: 'in_progress', runner: `pool-m1-l1-j${id}` })]));
     }
-    w.tick(POOL.pollMs);
+    // A run of two minutes or more, so it counts (#2526).
+    w.tick(POOL.measure.minMs);
     w.desk.cpu = [];
     return w.pool.pass(w.sight([]));
   };
@@ -533,4 +552,49 @@ test("the books keep a run's memory peak with its run, and each kind's last runs
       [4, 2.5],
     ],
   );
+});
+
+// #2526 (Cara, 2026-11-30, picked "Fix it"): on Nov 30 ToC's first "flake" job ran 30 s (one 0.8-thread sample, a clean
+// success), its kind's only run, so the three flakes seen next were booked at 1 thread each; one ran at 21.4 for 33 min.
+test("a run too short to measure doesn't size its kind: ToC's 30-second flake left the next three at the spec's 4, not 1 (#2526)", () => {
+  const w = poolWorld({ limit: 32 });
+  const flake = (id: number, o = {}) => w.j(w.toc, id, { name: 'flake', ...o });
+  const running = (id: number, slot: number) => flake(id, { status: 'in_progress', runner: `pool-m1-l${slot}-j${id}` });
+  w.pool.pass(w.sight([flake(1)]));
+  w.tick(POOL.pollMs);
+  w.pool.pass(w.sight([running(1, 1)]));
+  w.tick(30_000);
+  w.desk.cpu = [slotCpu(w.now() - 1, 0.8)];
+  w.pool.pass(w.sight([running(1, 1)]));
+  // It ends; the three flakes of the next run are sized in the same look.
+  w.tick(POOL.pollMs);
+  w.desk.cpu = [];
+  let v = w.pool.pass(w.sight([flake(2), flake(3), flake(4)]));
+  assert.equal(w.store.rows.find((r) => r.job_id === 1)!.cores, 0.8, 'its figure is still kept in the books');
+  assert.deepEqual(
+    v.line.map((x) => x.size),
+    [4, 4, 4],
+    'booked at the spec, not the 1 thread its one short run read',
+  );
+  assert.equal(v.line[0].measured, null);
+  // After a restart too: the books' short run is no run of its kind.
+  const again = poolWorld({ limit: 32, store: w.store });
+  v = again.pool.pass(again.sight([again.j(again.toc, 5, { name: 'flake' })]));
+  assert.equal(v.line[0].size, 4);
+  // One of them runs at 21.4 threads: the room counts what it really uses, whatever it was booked for.
+  w.tick(POOL.pollMs);
+  w.pool.pass(w.sight([running(2, 1), running(3, 2), running(4, 3)]));
+  w.tick(POOL.pollMs);
+  w.desk.cpu = [slotCpu(w.now() - 1, 2.2, 1), slotCpu(w.now() - 1, 0.9, 2), slotCpu(w.now() - 1, 21.4, 3)];
+  const three = [running(2, 1), running(3, 2), running(4, 3)];
+  v = w.pool.pass(w.sight(three));
+  assert.deepEqual([v.machines[0].booked, v.machines[0].measured, v.machines[0].used, v.machines[0].free], [12, 25, 25, 7]);
+  // Runs that lasted count: after half an hour the three end, and the kind is booked at its 90th percentile, 21.4.
+  w.tick(30 * MIN);
+  w.desk.cpu = [slotCpu(w.now() - 1, 2.2, 1), slotCpu(w.now() - 1, 0.9, 2), slotCpu(w.now() - 1, 21.4, 3)];
+  w.pool.pass(w.sight(three));
+  w.tick(POOL.pollMs);
+  w.desk.cpu = [];
+  v = w.pool.pass(w.sight([flake(6)]));
+  assert.deepEqual([v.line[0].size, v.line[0].measured], [22, { threads: 21.4, runs: 3 }]);
 });

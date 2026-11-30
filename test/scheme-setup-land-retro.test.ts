@@ -1,0 +1,89 @@
+// The scheme-setup template land.sh's refusal lines in the day's retro log (#2464): a refused ship says why in
+// land.md, as Citadel's own land.sh does (land conflict, smoke), so a scheme's retro can count them.
+import assert from 'node:assert/strict';
+import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { git, setup, ciSetup } from './scheme-setup-land-fixture.ts';
+
+/** Every line of every day's land.md in a retro-log folder but the timing lines, without the time. */
+const reasons = (dir: string) =>
+  readdirSync(dir)
+    .sort()
+    .flatMap((day) => readFileSync(join(dir, day, 'land.md'), 'utf8').split('\n'))
+    .filter((l) => /^- \d\d:\d\d:\d\dZ · /.test(l) && !l.includes(' · timing · '))
+    .map((l) => l.replace(/^- \d\d:\d\d:\d\dZ · /, ''));
+const short = (where: string, ref: string) => git(where, 'rev-parse', '--short', ref);
+
+test('a rebase conflict in line names the conflicted file, then the timing line says refused at rebase', () => {
+  const r = setup();
+  r.commit(r.wt, 'a.txt', 'mine\n');
+  r.commit(r.main, 'a.txt', 'theirs\n');
+  const shared = join(r.dir, 'shared');
+  const res = r.run({ COORDINATOR_SHARED_DIR: shared, LAND_SMOKE: '0' });
+  assert.equal(res.status, 1, res.stderr);
+  assert.deepEqual(reasons(join(shared, 'retro-log')), [`land conflict · ticket/1-x onto ${short(r.main, 'main')}: a.txt · in line`]);
+  const day = readdirSync(join(shared, 'retro-log'))[0];
+  const lines = readFileSync(join(shared, 'retro-log', day, 'land.md'), 'utf8')
+    .trimEnd()
+    .split('\n');
+  assert.match(lines.at(-1)!, / · timing · ticket\/1-x · .* · refused at rebase$/, 'the timing line comes after it, its format as before');
+  assert.match(lines[2], /A line per refusal naming why/, 'the header names the new lines');
+});
+
+test('a conflict the smoke check finds before the line is one land conflict line, as Citadel words it', () => {
+  const r = setup();
+  r.commit(r.wt, 'a.txt', 'mine\n');
+  r.commit(r.main, 'a.txt', 'theirs\n');
+  const shared = join(r.dir, 'shared');
+  const res = r.run({ COORDINATOR_SHARED_DIR: shared });
+  assert.equal(res.status, 1, res.stderr);
+  assert.match(res.stderr, /smoke: it conflicts with main/);
+  assert.deepEqual(reasons(join(shared, 'retro-log')), [`land conflict · ticket/1-x onto ${short(r.main, 'main')}: a.txt · before the line`]);
+});
+
+test("a red SMOKE_CMD names its first error line, not a passing summary above it, and the seconds; with no shared folder it goes in .git's land-log", () => {
+  const r = setup('true', { SMOKE_CMD: 'echo "tests: 0 failed so far"; echo "Error: the widget broke" >&2; echo "more noise"; exit 3' });
+  r.commit(r.wt, 'b.txt', 'mine\n');
+  const res = r.run();
+  assert.equal(res.status, 1, res.stderr);
+  assert.match(res.stderr, /smoke: SMOKE_CMD failed \(exit 3\)/);
+  const [line, ...more] = reasons(join(git(r.main, 'rev-parse', '--absolute-git-dir'), 'land-log'));
+  assert.match(line, /^smoke · ticket\/1-x · SMOKE_CMD \(exit 3\): Error: the widget broke · \d+s$/);
+  assert.deepEqual(more, []);
+});
+
+test('a red check in line names its first error line; one with no output says so', () => {
+  const r = setup('echo "starting"; echo "not ok 4 - the widget renders"; echo "# fail 1"; exit 1');
+  r.commit(r.wt, 'b.txt', 'mine\n');
+  const shared = join(r.dir, 'shared');
+  let res = r.run({ COORDINATOR_SHARED_DIR: shared });
+  assert.equal(res.status, 1, res.stderr);
+  assert.match(res.stderr, /the check failed on the rebased branch/);
+  assert.deepEqual(reasons(join(shared, 'retro-log')), ['check · ticket/1-x · not ok 4 - the widget renders']);
+
+  const q = setup(); // the default check: red, silently, while a file named "red" exists
+  q.commit(q.wt, 'red', 'x\n');
+  const quiet = join(q.dir, 'shared');
+  res = q.run({ COORDINATOR_SHARED_DIR: quiet });
+  assert.equal(res.status, 1, res.stderr);
+  assert.deepEqual(reasons(join(quiet, 'retro-log')), ['check · ticket/1-x · no output']);
+});
+
+test("red CI names the commit and CI's first error line", async () => {
+  const c = ciSetup(1, { builtin: true });
+  const shared = join(c.dir, 'shared');
+  try {
+    writeFileSync(join(c.ci, 'failed-steps'), '1 1\n'); // one job, a failed step: red, not a lost runner
+    writeFileSync(join(c.ci, 'runs.tsv'), '.github/workflows/ci.yml\t2\tcompleted\tsuccess\thttps://ci.test/2\n.github/workflows/slow.yml\t3\tcompleted\tfailure\thttps://ci.test/3\n');
+    const a = c.land(1, { COORDINATOR_SHARED_DIR: shared });
+    const sha = await c.tip(a);
+    assert.equal(await a.exit, 1, a.stderr());
+    assert.match(a.stderr(), /CI is red on/);
+    const [line, ...more] = reasons(join(shared, 'retro-log'));
+    assert.match(line, new RegExp(`^ci red · ticket/1-x · ${sha} · \\S*slow\\.yml: completed failure https://ci\\.test/3$`));
+    assert.deepEqual(more, []);
+  } finally {
+    c.stop();
+  }
+});

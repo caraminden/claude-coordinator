@@ -226,6 +226,30 @@ QUEUE_DIR=''
 say() { echo "land: $*" >&2; }
 refuse() { say "$*"; exit 1; }
 park() { say "$*"; exit 75; }
+# retro_log <text>: a "- <UTC time>Z · <text>" line in the day's retro log, <TIMING_LOG or .git/land-log>/<UTC day>/land.md,
+# as Citadel's retro_log (tools/land/common.sh) writes it. Best effort: a failure here never changes the outcome.
+retro_log() (
+  set +eu
+  dir=${TIMING_LOG:-${state:+$state/land-log}}
+  [ -n "$dir" ] || exit 0 # --check runs before $state is known: with no shared folder, nowhere to write
+  dir=$dir/$(date -u +%F)
+  mkdir -p "$dir" || exit 0
+  [ -e "$dir/land.md" ] || printf '%s\n\n' '# Retro log: land.sh' "Written by the scheme's tools/land.sh (no session id, so one file per day). A line per refusal naming why, before the timing line: land conflict (the conflicted files, and where: at hand-off, before the line or in line), smoke (what the quick checks before the line caught: its first error line, in seconds), check (the check or the guards red in line: its first error line), ci red (the commit and CI's first error line), else refused (the refusal's first words). A timing line per landing that got in line, landed or not. Phase times in whole seconds, - for a phase never reached: line (waiting in line for the lock, or for its batch to reach the front), rebase (the rebase and the check), ci-queue (until a runner took the job), ci-run (until CI's verdict; for a batch member riding another's run, from its batch reaching the front until the batch was green)." >>"$dir/land.md"
+  printf -- '- %sZ · %s\n' "$(date -u +%T)" "$1" >>"$dir/land.md"
+) >/dev/null 2>&1 || true
+# first_error: the first line on stdin that reads as an error (not a "0 failed" summary), else its last non-empty line,
+# trimmed to 200 characters ("no output" for none): what a refusal's retro line names.
+first_error() {
+  local all l
+  all=$(cat) || true
+  l=$(grep -aEi 'error|fail|not ok|panic|exception|traceback|✖' <<<"$all" | grep -avEi '(fail|error)[a-z]*[: ]+0([^0-9]|$)|(^|[^0-9])0 (fail|error)' | head -n 1) || true
+  [ -n "$l" ] || l=$(grep -a '[^[:space:]]' <<<"$all" | tail -n 1) || true
+  l=${l#land: } l=${l#"${l%%[![:space:]]*}"}
+  l=${l:-no output}
+  echo "${l:0:200}"
+}
+# conflicted: the files a stopped rebase or merge left conflicted, comma-separated, for a land conflict line.
+conflicted() { git diff --name-only --diff-filter=U 2>/dev/null | sed ':a;N;$!ba;s/\n/, /g' | grep . || echo 'no conflicted files found'; }
 
 # The scheme's own settings and hooks: every value above it sets wins. Plain shell, sourced here under set -e, so
 # a command in it that fails (its last line too: a false `[ x ] && y`) stops the landing, loudly.
@@ -1321,6 +1345,7 @@ early_conflict() {
     *) fix="On conflicts: run git rebase $BRANCH, resolve them keeping the other minions' changes, re-test, commit, then run this again" ;;
   esac
   [ "$mode" = build ] || fix+=$regen_hint
+  retro_log "land conflict · $branch onto $(git rev-parse --short "refs/heads/$onto"): ${files:-no conflicted files named} · $2"
   say "$branch won't $([ "$mode" = build ] && echo "merge $onto in" || echo "rebase onto $onto") ($(git log -1 --format='%h "%s"' "refs/heads/$onto")) cleanly, by git merge-tree $2, so nothing landed${files:+; conflicted files: $files}. $fix"
   return 1
 }
@@ -1577,8 +1602,9 @@ gh_quota() {
 pre=$(git rev-parse HEAD) # the branch as it was: every build starts from here
 base=''    # the commit the build sits on: main, or the commit of the one directly ahead
 tip=''     # the build: $pre rebased onto $base, once it passed the check
-blocked='' # why it can't land on $base (a conflict, a clash, a red check, red CI). Final only once it is the head
-           # and $base is main: until then the fault may lie in an unlanded commit it sits on, so it waits.
+blocked='' blocked_log='' # why it can't land on $base (a conflict, a clash, a red check, red CI). Final only once it is the head
+           # and $base is main (blocked_log: its retro line, written then; '' says the refusal's first words instead):
+           # until then the fault may lie in an unlanded commit it sits on, so it waits.
            # shortcut: it waits for the ones ahead to land, not just to turn green; read their verdicts
            # from their tickets if a red landing holding up the ones behind it ever costs real time.
 keep=''    # the rebased commit the branch moves to on the way out, if it sits on main by then
@@ -1612,12 +1638,7 @@ ship_timing() (
   elif [ "$1" = 1 ]; then out="refused at $at"
   else out="stopped at $at"; [ "$1" = 0 ] || out="$out (exit $1)"; fi
   [ "$SHIP_M" = 1 ] || out="$out · batch $SHIP_N of $SHIP_M"
-  dir=${TIMING_LOG:-$state/land-log}/$(date -u +%F)
-  mkdir -p "$dir" || exit 0
-  [ -e "$dir/land.md" ] || printf '%s\n\n' '# Retro log: land.sh' "Written by the scheme's tools/land.sh (no session id, so one file per day): a timing line per landing that got in line, landed or not. Phase times in whole seconds, - for a phase never reached: line (waiting in line for the lock, or for its batch to reach the front), rebase (the rebase and the check), ci-queue (until a runner took the job), ci-run (until CI's verdict; for a batch member riding another's run, from its batch reaching the front until the batch was green)." >>"$dir/land.md"
-  printf -- '- %sZ · timing · %s · line %s · rebase %s · ci-queue %s · ci-run %s · %s\n' "$(date -u +%T)" "$branch" \
-    "$(span "$T_start" "$T_lock")" "$(span "$T_build" "$T_built")" "$(span "$T_ci" "${T_cirun:-$T_gate}")" \
-    "$(span "$T_cirun" "$T_gate")" "$out" >>"$dir/land.md"
+  retro_log "timing · $branch · line $(span "$T_start" "$T_lock") · rebase $(span "$T_build" "$T_built") · ci-queue $(span "$T_ci" "${T_cirun:-$T_gate}") · ci-run $(span "$T_cirun" "$T_gate") · $out"
 )
 # However a landing ends: the timing line (best effort: a failure here never changes the outcome), then the ship line.
 ship_end() {
@@ -1834,9 +1855,10 @@ ci_down_fresh() {
   down="CI gave no answer to a landing $((now - at)) s ago ($why), so this one doesn't wait for it and nothing landed; CI is asked again from $(date -d "@$((at + CI_DOWN))" +%H:%M)"
 }
 
-# ci_red <what was red>: $tip is refused (the head of a red batch bisects).
+# ci_red <what was red> [<its error line>, else CI's first]: $tip is refused (the head of a red batch bisects).
 ci_red() {
   say "$1"
+  blocked_log="ci red · $branch · ${tip:0:12} · ${2:-$(first_error <"$cilog")}"
   [ "$Q_AHEAD" = 0 ] || say "that commit sits on $Q_PREDNAME's, which hasn't landed: waiting to see whether it does before giving up"
   blocked="$1 (above), so $BRANCH is untouched. Fix it, commit, then run this again"
   keep=${bare:-$tip} verdict=red T_gate=$SECONDS
@@ -1866,7 +1888,7 @@ ci_none() {
       queue_set 5 green
       queue_phase "land_fallback passed ${tip:0:12}" ;;
     75) park_retry "land.local.sh's land_fallback gave no verdict either (exit 75): $1" ;;
-    *) ci_red "land.local.sh's land_fallback failed on ${tip:0:12} in CI's place (exit $rc)" ;;
+    *) ci_red "land.local.sh's land_fallback failed on ${tip:0:12} in CI's place (exit $rc)" "land_fallback in CI's place (exit $rc)" ;;
   esac
 }
 
@@ -2061,6 +2083,7 @@ guards() {
     *)
       tail -n 40 "$log" >&2
       keep=${bare:-$(git rev-parse HEAD)}
+      blocked_log="check · $branch · the guards (exit $rc): $(first_error <"$log")"
       blocked="the guards ($GUARD_CMD) failed on the rebased branch (exit $rc, full log: $log), so $BRANCH is untouched"
       return 1 ;;
   esac
@@ -2172,7 +2195,7 @@ titles() {
 build() {
   local want=$1 on phase rc=0 clashes fork log chk v reuse=''
   [ -z "$pushed" ] || ci_cancel # its run is on a commit that will never land now
-  base=$want tip='' blocked='' keep='' bare='' green='' retried='' nojobs_again='' flaked=0 pushed_at='' verdict=-
+  base=$want tip='' blocked='' blocked_log='' keep='' bare='' green='' retried='' nojobs_again='' flaked=0 pushed_at='' verdict=-
   T_build=$SECONDS T_built='' T_ci='' T_cirun='' T_gate='' at=rebase
   queue_set 4 -
   queue_set 5 "$UNRUN"
@@ -2194,6 +2217,7 @@ build() {
     if git merge-base --is-ancestor "$want" HEAD || land_git theirs merge -q -m "Merge $BRANCH into $build" "$want" 9>&- 6>&-; then
       note_branch "$(git rev-parse HEAD)"
     else
+      blocked_log="land conflict · $branch merging $(git rev-parse --short "$want"): $(conflicted) · in line"
       git merge --abort 2>/dev/null || true
       blocked="merging $BRANCH into $build failed (see git's output above), so nothing landed. Take $BRANCH in on your branch by hand (git merge $BRANCH), resolve it keeping both sides, run tools/land.sh --into $build --full, then this again"
       return 0
@@ -2201,6 +2225,7 @@ build() {
   elif land_rebase "$want" 9>&- 6>&-; then
     note_branch "$(git rev-parse HEAD)"
   else
+    blocked_log="land conflict · $branch onto $(git rev-parse --short "$want"): $(conflicted) · in line"
     git rebase --abort 2>/dev/null || true # nothing to abort if it never started
     prep_say "$want"
     blocked="the rebase onto $BRANCH failed (see git's output above), so nothing landed. On conflicts: run git rebase $BRANCH, resolve them keeping the other minions' changes, re-test, commit, then run this again$regen_hint"
@@ -2272,6 +2297,7 @@ build() {
     if [ "$rc" != 0 ] && { [ "$rc" = 124 ] || [ "$rc" = 137 ] || ! known_red "the check" <"$log"; }; then
       tail -n 40 "$log" >&2
       keep=${bare:-$(git rev-parse HEAD)}
+      blocked_log="check · $branch · $(first_error <"$log")"
       blocked="the check failed on the rebased branch (full log: $log), so $BRANCH is untouched"
       return 0
     fi
@@ -2728,9 +2754,12 @@ early_check() {
   fi
   tail -n 40 "$log" >&2
   early_back "${bare:-$(git rev-parse HEAD)}"
+  smoke_red "the check: $(first_error <"$log")"
   refuse "smoke: the check failed on the rebased branch (full log: $log), before the line ($((SECONDS - t0)) s), so nothing landed and nobody waited on it; $branch is now on that rebase onto $BRANCH, so the fix starts from there. Fix it, re-test, commit, then run this again"
 }
 
+# smoke_red <what failed>: the smoke refusal's retro line, with the seconds since the smoke check's start ($t0).
+smoke_red() { retro_log "smoke · $branch · $1 · $((SECONDS - t0))s"; }
 # The smoke check (step 0): before the line, so what fails in seconds never waits in it.
 smoke() {
   local t0=$SECONDS out rc=0 passed=1
@@ -2739,6 +2768,7 @@ smoke() {
   # Commit titles, again on the rebased commit: here without the same patches on main, and land_under's (#1983); one the rebase would empty is named.
   if [ "$mode" = land ] && ! out=$(titles "nothing landed" --cherry-pick --right-only "refs/heads/$BRANCH...$pre" ${under:+"^$under"} 2>&1); then
     sed 's/^land: /land: smoke: /' <<<"$out. If $BRANCH already has that commit's change, git rebase $BRANCH drops it" >&2
+    smoke_red "commit titles: $(first_error <<<"$out")"
     refuse "smoke: a commit title is wrong, before the line ($((SECONDS - t0)) s), so nothing landed and nobody waited on it. Fix it, re-test, commit, then run this again"
   fi
   early_plan
@@ -2746,6 +2776,7 @@ smoke() {
   if [ -n "$SMOKE_CMD" ] && [ "$SMOKE_CMD" != "$early_cmd" ]; then
     out=$(timeout -k 10 "$SMOKE_TIMEOUT" bash -c "$SMOKE_CMD" 2>&1 6>&-) || rc=$?
     if { [ "$rc" = 124 ] || [ "$rc" = 137 ]; } && [ -n "$FAST" ]; then
+      smoke_red "SMOKE_CMD ran past $SMOKE_TIMEOUT s"
       refuse "smoke: SMOKE_CMD ran past $SMOKE_TIMEOUT s, and a fast land goes live on it alone, so nothing landed. Find what hangs; a land labelled high takes the full gate"
     elif [ "$rc" = 124 ] || [ "$rc" = 137 ]; then
       say "smoke: SMOKE_CMD ran past $SMOKE_TIMEOUT s, so it doesn't decide: getting in line"
@@ -2753,6 +2784,7 @@ smoke() {
     elif [ "$rc" != 0 ]; then
       known_red "smoke: SMOKE_CMD" <<<"$out" || {
         tail -n 60 <<<"$out" | sed 's/^/land: smoke: /' >&2
+        smoke_red "SMOKE_CMD (exit $rc): $(first_error <<<"$out")"
         refuse "smoke: SMOKE_CMD failed (exit $rc), before the line ($((SECONDS - t0)) s), so nothing landed and nobody waited on it. Fix it, re-test, commit, then run this again"
       }
       passed='' # it said so, and it did not pass either
@@ -2931,6 +2963,7 @@ if [ "$mode" = into ] || [ "$mode" = full ]; then
     [ "$mode" = into ] || refuse "$build has commits $branch doesn't: run git merge $build (not a rebase), re-test, then run this again. Nothing merged"
     say "rebasing $branch onto $build ($(git log -1 --format='%h "%s"' "$bbase"))"
     if ! land_git ours rebase -q "$bbase" 6>&-; then
+      retro_log "land conflict · $branch onto $(git rev-parse --short "$bbase"): $(conflicted) · in line"
       git rebase --abort 2>/dev/null || true
       refuse "the rebase onto $build failed (see git's output above), so $build is untouched. On conflicts: run git rebase $build, resolve them keeping the other feeders' changes, re-test, commit, then run this again"
     fi
@@ -2985,7 +3018,7 @@ if [ "$mode" = into ] || [ "$mode" = full ]; then
         flock -w "$CHECK_WAIT" 7 || { echo "land: the check lock was still taken after ${CHECK_WAIT}s"; exit 1; }
         timeout -k 30 "$CHECK_LIMIT" bash -c "$chk" 2>&1 7>&- 6>&-
       ) >"$log" 7>"$state/land-check.lock" 6>&- || rc=$?
-      [ "$rc" = 0 ] || { tail -n 40 "$log" >&2; refuse "the check failed on the rebased branch (full log: $log), so $build is untouched; $branch keeps the rebased work"; }
+      [ "$rc" = 0 ] || { tail -n 40 "$log" >&2; retro_log "check · $branch · $(first_error <"$log")"; refuse "the check failed on the rebased branch (full log: $log), so $build is untouched; $branch keeps the rebased work"; }
     fi
   else
     # The build minion's merge of $BRANCH: the full check and CI, judged as --verify judges (no fast mode, no known reds).
@@ -3066,7 +3099,7 @@ while :; do
     # it sat on has landed and only skipped ones are ahead for a moment, so the build and its CI run still stand.
     if [ -n "$base" ] && [ "$base" != "$(git rev-parse "refs/heads/$BRANCH")" ]; then
       [ -z "$pushed" ] || ci_cancel
-      base='' tip='' blocked='' green='' verdict=-
+      base='' tip='' blocked='' blocked_log='' green='' verdict=-
       queue_set 4 -
       queue_set 5 "$UNRUN"
       queue_set 6 -
@@ -3080,7 +3113,7 @@ while :; do
   fi
 
   if [ -n "$blocked" ]; then
-    [ "$Q_AHEAD" != 0 ] || refuse "$blocked"
+    [ "$Q_AHEAD" != 0 ] || { retro_log "${blocked_log:-refused · $branch · ${blocked%%, so *}}"; refuse "$blocked"; }
   elif [ -n "$tip" ] && [ -n "$BATCH" ]; then
     if [ -n "$looked" ]; then
       batch_regreen

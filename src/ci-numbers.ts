@@ -104,7 +104,7 @@ export class CiNumbers {
     const have = new Set([PUSH_TO_VERDICT, PUSH_TO_VERDICT_PIPELINE].flatMap((n) => this.store.ciNumberRuns(project.id, n, 'refs/heads/main', 500).map((r) => r.run_id)));
     const fresh = times.filter((t) => !have.has(t.runId)).sort((a, b) => a.at - b.at);
     if (!fresh.length) return;
-    // The run's own suite-time-pipeline row says it was a pipeline ship (no log read); a run with no suite row (a suite that overlapped another, a fallback's other run) stays in the plain series, as old rows do.
+    // The run's own suite-time-pipeline row says it was a pipeline ship (no log read); a run with no suite row at all (its suite overlapped another's, or the PC was busy, #1811/#2082, or the upload failed, or a fallback's other run) is filed plain, as old rows are: a known gap, rare, and filing it nowhere would drop the reading (#2221).
     const pipeline = new Set(
       this.store.ciNumberRunIds(
         project.id,
@@ -113,10 +113,16 @@ export class CiNumbers {
       ),
     );
     const names = this.store.ciNumberNames(project.id);
-    const room = LIMITS.series - names.length;
+    let room = LIMITS.series - names.length;
     const rows = fresh
       .map((t) => ({ name: pipeline.has(t.runId) ? PUSH_TO_VERDICT_PIPELINE : PUSH_TO_VERDICT, t }))
-      .filter(({ name }) => names.includes(name) || room >= 1)
+      .filter(({ name }) => {
+        if (names.includes(name)) return true;
+        if (room < 1) return false;
+        room--;
+        names.push(name);
+        return true;
+      })
       .map(({ name, t }) => ({ project_id: project.id, name, value: t.value, unit: 's', workflow: t.workflow, run_id: t.runId, run_attempt: 1, sha: t.sha, ref: this.lineOf(project.id, `refs/heads/${t.branch}`), created_at: t.at }));
     if (!rows.length) return;
     this.store.putCiNumbers(rows);

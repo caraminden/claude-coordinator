@@ -145,6 +145,8 @@ const KEPT: Record<string, Record<string, number>> = {
     'test/rename-project.test.ts': 2,
     'test/replay.test.ts': 1,
     'test/restart-hold.test.ts': 1,
+    // A claude that echoes the API key it got back, and a podman exec that passes a bare `-e NAME` on from its own env (#2489).
+    'test/review-describe.test.ts': 2,
     'test/review-set-api.test.ts': 1,
     'test/run-tests-scope.test.ts': 1,
     'test/runner-agent.test.ts': 2,

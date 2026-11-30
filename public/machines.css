@@ -93,7 +93,7 @@ h4.machine-group { margin: 0.8rem 0 0.2rem; font-size: 0.72em; font-weight: 600;
 .machine-folder-read > .muted { flex-basis: 100%; }
 .machine-folder-read .row { display: flex; gap: 0.4rem; align-items: center; flex: 1 1 18rem; min-width: 0; }
 .machine-folder-read input { flex: 1 1 12rem; min-width: 0; margin: 0; }
-.machine-chip { display: inline-flex; align-items: center; gap: 0.2rem; padding: 0 0.1rem 0 0.4rem; border: 1px solid var(--line); border-radius: 999px; background: var(--panel-2, transparent); }
+.machine-chip { display: inline-flex; align-items: center; gap: 0.2rem; padding: 0 0.1rem 0 0.4rem; border: 1px solid var(--line); border-radius: 0.75rem; background: var(--panel-2, transparent); }
 .machine-chip { max-width: 100%; min-width: 0; }
 .machine-chip > code, .machine-task { min-width: 0; overflow-wrap: anywhere; }
 .machine-chip > button { min-width: 24px; min-height: 24px; text-align: center; }
@@ -106,9 +106,11 @@ h4.machine-group { margin: 0.8rem 0 0.2rem; font-size: 0.72em; font-weight: 600;
 .machine-task-form .machine-task-args, .machine-task-form .machine-task-note, .machine-task-form .machine-task-buttons { grid-column: 1 / -1; margin: 0; }
 .machine-task-buttons { display: flex; gap: 0.4rem; }
 .machine-task-form label { margin: 0; }
+.machine-task-form > label { align-self: start; padding-top: 0.45rem; }
+.machine-found + .machine-task-form, .machine-task + .machine-task-form { margin-top: 0.4rem; }
 .machine-folder-edit > button, .machine-task-buttons button, .machine-folder-read button { width: auto; justify-self: start; margin: 0; }
 .machine-task-argv { display: flex; flex-wrap: wrap; gap: 0.25rem; align-items: center; margin-top: 0.25rem; }
-.machine-task-argv code { padding: 0 0.3rem; border: 1px solid var(--line); border-radius: 4px; }
+.machine-task-argv code { max-width: 100%; padding: 0 0.3rem; border: 1px solid var(--line); border-radius: 4px; overflow-wrap: anywhere; }
 @media (max-width: 600px) {
   .machine-task-form { grid-template-columns: minmax(0, 1fr); }
 }
@@ -118,10 +120,11 @@ h4.machine-group { margin: 0.8rem 0 0.2rem; font-size: 0.72em; font-weight: 600;
 .machine-hints > button { width: auto; justify-self: start; margin: 0; }
 .machine-hint { display: grid; grid-template-columns: 6rem minmax(0, 1fr) auto; gap: 0.3rem; align-items: center; padding-left: 0.5rem; border-left: 3px solid var(--line); }
 .machine-hint > button { grid-column: 3; grid-row: 1; min-width: 24px; min-height: 24px; margin: 0; }
-.machine-hint-say { grid-column: 1 / 3; }
+.machine-hint-say { grid-column: 1 / -1; }
 /* The jobs block's limits (#2472): a label and its number a row, the GPU box and the save under them. */
 .machine-jobs-block { display: grid; gap: 0.5rem; }
 .machine-jobs-block > p { margin: 0; }
+.machine-jobs-head { padding-top: 0.6rem; border-top: 1px solid var(--line); }
 .machine-jobs-limits { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0.35rem 0.6rem; align-items: center; }
 .machine-jobs-limits label { margin: 0; }
 .machine-jobs-limits .row { display: flex; gap: 0.5rem; align-items: center; min-width: 0; }
@@ -131,6 +134,10 @@ h4.machine-group { margin: 0.8rem 0 0.2rem; font-size: 0.72em; font-weight: 600;
 .machine-jobs-gpu input { width: auto; margin: 0; }
 .machine-jobs-save { width: auto; margin: 0; }
 input.machine-jobs-fname { flex: 0 1 8rem; }
+@media (max-width: 600px) {
+  .machine-task-form > label { padding-top: 0; }
+  .machine-hint > button { min-width: 40px; min-height: 40px; }
+}
 .machine-lending { display: flex; flex-wrap: wrap; gap: 0.35rem; align-items: center; }
 /* A scheme on a machine's list (#438): its name and a remove button, in one pill. */
 .scheme-chip { display: inline-flex; align-items: center; gap: 0.3rem; padding: 0.1rem 0.2rem 0.1rem 0.65rem; font-size: 0.85em; line-height: 1.3; }

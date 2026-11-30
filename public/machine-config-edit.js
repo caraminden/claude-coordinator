@@ -117,7 +117,7 @@ function serverForm(hooks, m, d, redraw) {
     name,
     h('label', { for: `${id}-run` }, 'Command'),
     h('div', {}, command, parts),
-    h('p', { class: 'muted small machine-task-note' }, "No shell, and no keys here: it runs with the agent's own environment on that computer, so put a token it needs in an environment variable there. The command shows on this page."),
+    h('p', { class: 'muted small machine-task-note' }, 'No shell, and no keys: the command shows on this page, so a token it needs goes in an environment variable on that computer.'),
     h(
       'div',
       { class: 'row machine-task-buttons' },
@@ -274,7 +274,7 @@ export function jobsBlockLimits(hooks, m, redraw) {
   return h(
     'div',
     { class: 'machine-found machine-jobs-block small' },
-    h('div', { class: 'muted' }, 'GPU jobs on this computer (machine-agent.json)'),
+    h('strong', { class: 'machine-jobs-head' }, 'GPU jobs on this computer (machine-agent.json)'),
     h(
       'div',
       { class: 'machine-jobs-limits' },

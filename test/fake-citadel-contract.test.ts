@@ -71,6 +71,11 @@ const probes: Probe[] = [
   { name: 'minion, a non-member', path: `/api/contraptions/minions/1?person=${Josh.id}` },
   { name: 'minion, a bad number', path: `/api/contraptions/minions/x?person=${Rachel.id}` },
   { name: 'minions, too many', path: `/api/contraptions/minions?person=${Rachel.id}&n=${Array.from({ length: 51 }, (_, i) => i + 1)}` },
+  { name: 'requests open for a person', path: `/api/contraptions/requests?person=${Josh.id}` },
+  { name: 'requests: not enabled', path: `/api/contraptions/requests?person=${Dana.id}` },
+  { name: 'requests: a bad person', path: '/api/contraptions/requests?person=x' },
+  { name: 'request answer: no such request', method: 'POST', path: '/api/contraptions/requests/rq_0000000000000000/answer', body: { note: 'x' } },
+  { name: 'request: an unknown action', method: 'POST', path: '/api/contraptions/requests/rq_0000000000000000/finish', body: {} },
   { name: 'relay to nobody', path: '/api/contraptions/relay/ghost/x', headers: { 'X-Citadel-Person': String(Josh.id) } },
   { name: 'turn: not JSON', method: 'POST', path: '/api/contraptions/turns', raw: '{', type: 'application/json' },
   { name: 'turn: wrong content type', method: 'POST', path: '/api/contraptions/turns', raw: 'x', type: 'text/plain' },
@@ -201,4 +206,54 @@ test('turn ids are numbers, a verdict reason may be null, and scripted asks hit 
   assert.equal((await post('asks', { person: 1, kind: 'bug', text: 'x', minion: 3 })).status, 409);
   assert.equal((await post('asks', { person: 1, kind: 'bug', text: 'x' })).status, 202); // the refused 409 used none up
   assert.equal((await post('asks', { person: 1, kind: 'bug', text: 'x' })).status, 429);
+});
+
+test('fake.request sends the app a request; its callbacks end it once, and an anyone one goes to the first to claim it', async () => {
+  const { createServer } = await import('node:http');
+  const got: { path: string; body: Record<string, unknown> }[] = [];
+  const app = createServer((req, res) => {
+    let b = '';
+    req.on('data', (c) => (b += c));
+    req.on('end', () => {
+      const body = b ? JSON.parse(b) : {};
+      got.push({ path: req.url!, body });
+      const out = req.url!.endsWith('/cancel') ? [200, {}] : req.url!.endsWith('/now') ? [200, { done: true, note: '3', files: [] }] : [202, { waiting: true, open: `/apps/peek/#/r/${body.id}`, says: 'Record' }];
+      res.writeHead(out[0] as number, { 'content-type': 'application/json' }).end(JSON.stringify(out[1]));
+    });
+  }).listen(0, '127.0.0.1');
+  await new Promise((r) => app.once('listening', r));
+  const origin = `http://127.0.0.1:${(app.address() as import('node:net').AddressInfo).port}`;
+  const fake = await startFakeCitadel({
+    app: 'peek',
+    people: [
+      { id: 1, login: 'cara', name: 'Cara', member: true },
+      { id: 2, login: 'josh', name: 'Josh', member: true },
+    ],
+  });
+  after(() => {
+    app.close();
+    return fake.close();
+  });
+  const call = (path: string, body: object = {}) => fetch(`${fake.url}${path}`, { method: 'POST', headers: { Authorization: `Bearer ${fake.key}`, 'content-type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.status);
+
+  assert.equal(fake.requests[(await fake.request(origin, { name: 'now' })).id].status, 'answered');
+  const clip = await fake.request(origin, { name: 'clips', args: { n: 1 } });
+  assert.equal(clip.status, 202);
+  assert.deepEqual(got.at(-1)!.body.args, { n: 1 });
+  assert.equal(fake.requests[clip.id].open, `/apps/peek/#/r/${clip.id}`);
+  assert.equal(await call(`/api/contraptions/requests/${clip.id}/progress`, { line: '1 of 2' }), 200);
+  assert.equal(await call(`/api/contraptions/requests/${clip.id}/answer`, { note: 'done' }), 200);
+  assert.equal(await call(`/api/contraptions/requests/${clip.id}/answer`, { note: 'again' }), 409);
+
+  const any = await fake.request(origin, { name: 'clips', anyone: true });
+  assert.equal(got.at(-1)!.body.anyone, true);
+  assert.equal(await call(`/api/contraptions/requests/${any.id}/answer`, { note: 'x' }), 400, 'say who');
+  assert.equal(await call(`/api/contraptions/requests/${any.id}/claim?person=2`), 200);
+  assert.equal(await call(`/api/contraptions/requests/${any.id}/decline?person=1`, { reason: 'no' }), 409, 'Josh is on it');
+  assert.equal(await call(`/api/contraptions/requests/${any.id}/decline?person=2`, { reason: 'no' }), 200);
+
+  const waiting = await fake.request(origin, { name: 'clips' });
+  assert.equal(await fake.cancelRequest(origin, waiting.id), 200);
+  assert.equal(got.at(-1)!.path, `/apps/peek/app-api/requests/clips/${waiting.id}/cancel`);
+  assert.equal(fake.requests[waiting.id].status, 'cancelled');
 });

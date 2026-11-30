@@ -855,6 +855,75 @@ Nothing under `/app-api/read` may change data. Citadel waits 15 s and passes bac
 marked cut, so give commands args that narrow the answer. No `/app-api/read` (404) tells the session
 your app offers no reads.
 
+## Requests from minions: `/app-api/requests`
+
+A minion that needs data from someone's use of your app (a clip, a capture, a log) asks for it with its
+`contraption_request` tool. Your app either answers at once or sends the person to one of its pages to do
+something, and calls back when they're done. The files go to the minion's scheme's shared folder, under
+`inbox/<app>/<login>/request-<id>/`, beside a `request.json`, and the minion is woken with one message.
+It's the other way round from an ask: an ask is your app telling a scheme something.
+
+Citadel calls your server directly (not through the relay), signed with your key as the person asked,
+`from: scheme-<id>`. No `/app-api/requests` (404) means your app takes no requests.
+
+**What you take:** `GET $BASE_PATH/app-api/requests` →
+
+```json
+[{ "name": "clips", "title": "Game clips", "description": "Record named moments in the game, one clip each",
+   "input_schema": { "type": "object" }, "answers": "now" | "person" | "either" }]
+```
+
+Names follow the read rule (`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`). `title` is what people read, `description`
+what the minion reads. You decide what you answer at once (Cara, 2026-11-29, "the app decides"): answer at
+once only with data you're happy for any minion on the person's scheme to read. Anything else needs the person.
+
+**A request:** `POST $BASE_PATH/app-api/requests/<name>` with
+
+```json
+{ "id": "rq_8f3a…", "args": { }, "why": "So #1046 can find where the heavy stun bar draws",
+  "from": { "scheme": "Peek Auras", "minion": 1046, "title": "Heavy stun bar", "link": "/c/#/p/3/t/1046" },
+  "anyone": true }
+```
+
+Key your own record on `id`. `anyone: true` means any member of the scheme with your app enabled may do it
+(the identity is then one of them, the minion's owner when they can): the first to open its page claims it
+(`claim`, below). Without it, the identity is the one person asked. Answer within 15 s with one of:
+
+- **At once:** `200 { "done": true, "note": "Latest 3 captures", "files": [{ "name", "data" } | { "upload" }] }`.
+  Files as an ask takes them: base64 up to 16 MiB in all, or big ones streamed first to
+  `POST /api/contraptions/asks/files?person=<the identity's sub>` and named by `upload`. `files` may be empty
+  when the note (at most 4,000 characters) is the answer.
+- **Needs the person:** `202 { "waiting": true, "open": "/apps/<name>/#/requests/rq_8f3a…", "says": "Record 1 clip on your PC", "steps": ["Equip a shield", …] }`.
+  `open` is required: the path of your page that asks for this request, under `/apps/<name>/` (no `..`,
+  at most 1,000 characters, the push `open` rule), not your home page. Citadel links people to it as
+  `#/apps/<name>?to=<open>`. A 202 without a valid `open` fails the request, and the minion hears why.
+  `says` is one line (Citadel keeps 200 characters); `steps` are optional (12, of 120 characters each).
+- **Refused:** any 4xx `{ "error": "not linked: open Peek Auras on your PC" }`: the minion gets the text.
+  A 5xx, a timeout or a body with neither `done: true` nor `waiting: true` fails it as "not answering".
+
+**Ending one that waits**, with your bearer key; `?person=<id>` says who acted (needed on an `anyone` one
+nobody has claimed yet, and it claims it):
+
+| Call | Body | Answer |
+|---|---|---|
+| `POST /api/contraptions/requests/<id>/claim?person=<id>` | none | `{ id, claimed_by }`; 409 `"<name> is on it"` once another claimed it |
+| `POST /api/contraptions/requests/<id>/progress` | `{ "line": "2 of 3 clips taken", "done": 2, "of": 3 }` | `{ kept }`: at most one a second is kept |
+| `POST /api/contraptions/requests/<id>/answer` | `{ "note", "files" }` as the instant answer | `{ id, status, files }` |
+| `POST /api/contraptions/requests/<id>/decline` | `{ "reason": "No warcry on this character" }` (required, 200 characters) | `{ id, status }` |
+
+Each answers 404 for an id that isn't your app's, 403 for a person who isn't the one asked (or, on an
+`anyone` one, not a member with your app), and 409 once the request has ended (answered, declined,
+cancelled, failed). The first end wins, so a second answer can't wake the minion twice.
+
+**Ended from Citadel's side** (the minion cancels it, its minion is dismissed, or a person ends it in
+Citadel): `POST $BASE_PATH/app-api/requests/<name>/<id>/cancel { "why": "cancelled" | "answered in Citadel" }`,
+signed like the request. Best effort, one retry, then forgotten: your next call on it gets 409 anyway.
+Requests never expire.
+
+**After a restart:** `GET /api/contraptions/requests?person=<id>` lists that person's open requests (asked
+of them, or `anyone` ones nobody else has claimed): `[{ id, name, title, args, why, from, asked, claimed_by,
+status, open, says, steps, progress, note, files, at }]`, so your app needs no table of its own.
+
 ## Big uploads: `/apps/_citadel/uploads/<name>`
 
 For files past the proxy's 20 MiB (a trip's videos, a folder of photos): the page sends them to Citadel in
@@ -1132,6 +1201,7 @@ red would hold a real release. So name what your updater gates on.
 | Embed call | 16 texts of 4,000 characters |
 | Push | 100 logins a send; title 200, body 2000, open 1000, tag 100 characters; data block 4 KB with Citadel's keys |
 | `/app-api/read` timeout, answer | 15 s, 64 KB |
+| Requests | 15 s for the first answer; `why` and `says` 200, note 4,000, `open` 1,000 characters; 12 steps of 120; files as asks; 10 open per minion, no expiry |
 | Open paths, relay paths | 20 each |
 | Timers | 5 |
 | Build | 1 to 60 minutes, default 20, not counting the wait for a heavy slot |
@@ -1145,6 +1215,9 @@ red would hold a real release. So name what your updater gates on.
 
 Newest first.
 
+- **2026-11-29:** Minions can ask your app for data: `GET`/`POST $BASE_PATH/app-api/requests` and the
+  `/api/contraptions/requests` callbacks ("Requests from minions"). The fake Citadel sends one with
+  `fake.request(...)` and answers the callbacks, recording them in `fake.requests`.
 - **2026-11-28:** A turn no longer gets the person's online machines unless it sends `machines: true`
   (it used to unless `machines: false`). Nothing else a turn gets changed: every extra is off unless asked.
 - **2026-11-20:** A turn cut off by a Citadel restart or a stray SIGTERM ends with `error` `interrupted`

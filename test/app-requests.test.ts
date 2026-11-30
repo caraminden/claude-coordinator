@@ -60,7 +60,9 @@ async function turn(plan: object[], id = minion.id): Promise<Out[]> {
   return t.out;
 }
 /** A call the app makes back to Citadel with its key. */
-const back = (path: string, body?: object) => fetch(srv.base + path, { method: body ? 'POST' : 'GET', headers: { Authorization: `Bearer ${peekKey}`, ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body && JSON.stringify(body) }).then(async (r) => ({ status: r.status, data: await r.json() }));
+type Row = { id: string; name: string; why: string; says: string; progress: { line: string }; asked: string; from: { minion: number } };
+const back = <T = Out['data']>(path: string, body?: object): Promise<{ status: number; data: T }> =>
+  fetch(srv.base + path, { method: body ? 'POST' : 'GET', headers: { Authorization: `Bearer ${peekKey}`, ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body && JSON.stringify(body) }).then(async (r) => ({ status: r.status, data: (await r.json()) as T }));
 /** Turns whose prompt names request `id`: its wakes. */
 const wakesOf = (id: string) => turns().filter((t: { prompt: unknown }) => JSON.stringify(t.prompt).includes(`(${id})`));
 const shared = () => join(root, 'data', 'projects', String(project.id), 'shared', 'project');
@@ -134,18 +136,18 @@ test('the app answers a waiting request: progress, then two answers race, one wi
   assert.equal((await srv.call(`/api/tickets/${minion.id}`, { state: 'parked', note: 'waiting on Cara: 1 clip in Peek' }, 'PATCH')).status, 200);
   assert.deepEqual(await back(`/api/contraptions/requests/${id}/progress`, { line: '1 of 2 clips taken', done: 1, of: 2 }), { status: 200, data: { kept: true } });
   assert.deepEqual(await back(`/api/contraptions/requests/${id}/progress`, { line: 'again' }), { status: 200, data: { kept: false } }, 'one a second');
-  const rebuilt = await back(`/api/contraptions/requests?person=${cara}`);
-  const row = rebuilt.data.find((r: { id: string }) => r.id === id);
+  const rebuilt = await back<Row[]>(`/api/contraptions/requests?person=${cara}`);
+  const row = rebuilt.data.find((r) => r.id === id)!;
   assert.deepEqual([row.name, row.why, row.says, row.progress.line, row.asked, row.from.minion], ['clips', 'So #1 can find the stun bar', 'Record 1 clip on your PC', '1 of 2 clips taken', 'cara', minion.number]);
-  assert.deepEqual((await back(`/api/contraptions/requests?person=${people.Josh}`)).data, [], "Josh isn't asked");
+  assert.deepEqual((await back<Row[]>(`/api/contraptions/requests?person=${people.Josh}`)).data, [], "Josh isn't asked");
 
   const n = turns().length;
   const answers = await Promise.all(['one', 'two'].map((x) => back(`/api/contraptions/requests/${id}/answer`, { note: `Took ${x} tries`, files: [{ name: 'heavy-stun.peekclip', data: b64(`CLIP ${x}`) }] })));
   assert.deepEqual(answers.map((a) => a.status).sort(), [200, 409]);
   const won = answers.find((a) => a.status === 200)!;
   assert.deepEqual(won.data.files, [`inbox/peek/cara/request-${id}/heavy-stun.peekclip`]);
-  assert.match(answers.find((a) => a.status === 409)!.data.error, /has already ended: answered/);
-  const woke = await until('the wake', () => turns().length > n && wakesOf(id).length && wakesOf(id));
+  assert.match(String(answers.find((a) => a.status === 409)!.data.error), /has already ended: answered/);
+  const woke = await until('the wake', () => turns().length > n && wakesOf(id).length > 0 && wakesOf(id));
   await idle();
   assert.equal(wakesOf(id).length, 1, 'one wake for two answers');
   const text = JSON.stringify(woke[0].prompt);
@@ -160,7 +162,7 @@ test('a declined request wakes the minion with the reason', async () => {
   const id = wait.data.id as string;
   assert.equal((await back(`/api/contraptions/requests/${id}/decline`, {})).status, 400);
   assert.equal((await back(`/api/contraptions/requests/${id}/decline`, { reason: 'No warcry on this character' })).status, 200);
-  const woke = await until('the wake', () => wakesOf(id).length && wakesOf(id));
+  const woke = await until('the wake', () => wakesOf(id).length > 0 && wakesOf(id));
   await idle();
   assert.match(JSON.stringify(woke[0].prompt), /Peek: Cara declined your request \\"Game clips\\" .*No warcry on this character/);
   assert.equal((await back('/api/contraptions/requests/rq_0000000000000000/answer', { note: 'x' })).status, 404);
@@ -182,14 +184,14 @@ test('ask: a named member, or refused with which; "anyone" goes to the first who
   assert.equal(JSON.parse(seen.slice(n).find((s) => s.path === '/apps/peek/app-api/requests/clips')!.body).anyone, true);
   for (const who of [cara, people.Josh])
     assert.ok(
-      (await back(`/api/contraptions/requests?person=${who}`)).data.some((r: { id: string }) => r.id === id),
+      (await back<Row[]>(`/api/contraptions/requests?person=${who}`)).data.some((r) => r.id === id),
       'both see it',
     );
   assert.equal((await back(`/api/contraptions/requests/${id}/answer`, { note: 'x' })).status, 400, 'anyone: say who');
   assert.equal((await back(`/api/contraptions/requests/${id}/claim?person=${people.Dana}`, {})).status, 403, 'Dana is no member');
   assert.deepEqual(await back(`/api/contraptions/requests/${id}/claim?person=${people.Josh}`, {}), { status: 200, data: { id, claimed_by: 'josh' } });
   assert.deepEqual(await back(`/api/contraptions/requests/${id}/answer?person=${cara}`, { note: 'x' }), { status: 409, data: { error: 'Josh is on it' } });
-  assert.ok(!(await back(`/api/contraptions/requests?person=${cara}`)).data.some((r: { id: string }) => r.id === id), 'gone from the others once claimed');
+  assert.ok(!(await back<Row[]>(`/api/contraptions/requests?person=${cara}`)).data.some((r) => r.id === id), 'gone from the others once claimed');
   assert.equal((await back(`/api/contraptions/requests/${id}/answer?person=${people.Josh}`, { note: 'Done it' })).status, 200);
   await until('the wake', () => wakesOf(id).length);
   await idle();
@@ -211,7 +213,7 @@ test("the minion cancels its own; a dismissed minion's open requests are cancell
   assert.equal((await srv.call(`/api/tickets/${minion.id}/status`, { status: 'closed' })).status, 200);
   await until('the app told of the dismissal', () => seen.slice(n).some((s) => s.path === `/apps/peek/app-api/requests/clips/${b.data.id}/cancel`));
   assert.equal((await back(`/api/contraptions/requests/${b.data.id}/answer`, { note: 'late' })).status, 409);
-  assert.equal((await back(`/api/contraptions/requests?person=${cara}`)).data.length, 0, 'nothing open is left');
+  assert.equal((await back<Row[]>(`/api/contraptions/requests?person=${cara}`)).data.length, 0, 'nothing open is left');
   assert.equal(turns().length, before, 'nobody woken');
 });
 

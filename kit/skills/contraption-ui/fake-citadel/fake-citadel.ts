@@ -4,7 +4,8 @@
 //
 // It answers the calls `references/api.md` describes, with the same statuses and body shapes:
 //   turns (SSE, scripted), cancel, messages, verdict, sessions, media + openrouter, spend, asks (and asks/files uploads), home,
-//   minions, relay, push (each enabled person has one phone, and every send reaches it).
+//   minions, relay, push (each enabled person has one phone, and every send reaches it), and requests from minions:
+//   `fake.request(origin, …)` sends your app one as Citadel would, and the /api/contraptions/requests callbacks end it.
 // Citadel's own repo runs it against the real API (test/fake-citadel-contract.test.ts), so the two can't
 // drift. What it leaves out: the audit, caps, containers, jobs, embeddings and secrets; a call to one of
 // those answers 404 `not_faked` so a test never passes by accident. Also not faked, and so unlike the real
@@ -66,6 +67,27 @@ export interface FakeApp {
   relayPaths?: string[];
 }
 
+/** A request from a minion (api.md, "Requests from minions"), as the fake keeps it. */
+export interface FakeRequest {
+  id: string;
+  name: string;
+  args: Record<string, unknown>;
+  why: string;
+  from: { scheme: string; minion: number; title: string; link: string };
+  /** The person asked, or null for anyone. */
+  person: number | null;
+  claimed_by: number | null;
+  status: 'open' | 'answered' | 'declined' | 'cancelled' | 'failed';
+  open: string | null;
+  says: string | null;
+  steps: string[];
+  progress: Record<string, unknown> | null;
+  note: string | null;
+  /** The files' names as answered (an upload's by its name). */
+  files: string[];
+  at: string;
+}
+
 export interface FakeOptions {
   /** Your app's name (the `app` claim; `/apps/<app>`). */
   app: string;
@@ -108,6 +130,16 @@ export interface FakeCitadel {
   /** POST /api/contraptions/push bodies that passed its checks, with the logins it skipped. */
   pushes: { to: string[]; title?: string; body?: string; open?: string; tag?: string; data?: Record<string, string>; skipped: string[] }[];
   relayed: { to: string; method: string; path: string; identity: string }[];
+  /** Requests sent with `request`, by id, as your app and its callbacks left them. */
+  requests: Record<string, FakeRequest>;
+  /**
+   * Send your app a request as a minion would: POST `origin`/apps/<app>/app-api/requests/<name>, signed as `person`
+   * (default the first), `anyone` for any member. Returns your app's status and body; the request is kept open on a
+   * 202 with a valid `open`, answered on a 200 done, failed otherwise.
+   */
+  request(origin: string, r: { name: string; args?: Record<string, unknown>; why?: string; person?: number; anyone?: boolean; minion?: number }): Promise<{ id: string; status: number; body: unknown }>;
+  /** Citadel ending a request from its side: POST …/app-api/requests/<name>/<id>/cancel { why }. */
+  cancelRequest(origin: string, id: string, why?: 'cancelled' | 'answered in Citadel'): Promise<number>;
   close(): Promise<void>;
 }
 
@@ -119,6 +151,14 @@ const whole = (v: unknown): v is number => typeof v === 'number' && Number.isInt
 
 /** A call's JSON body: unchecked, each route checks the fields it reads. */
 type AppBody = Record<string, unknown>;
+
+/** Why a 202's `open` can't be a request's page (Citadel's src/app-requests.ts badOpen), or null. */
+function badOpen(app: string, open: unknown): string | null {
+  if (typeof open !== 'string' || !open) return 'a 202 needs open: the path of the page that asks the person';
+  if (open.length > 1000) return 'open is at most 1000 characters';
+  if (!open.startsWith(`/apps/${app}/`) || /[\\\u0000-\u001f\u007f]|%2e|%2f|%5c|\/\.\.?(\/|$|\?|#)/i.test(open)) return `open must be a path under /apps/${app}/`;
+  return null;
+}
 
 /** Why a push body would be refused (Citadel's src/fcm.ts parsePush), or null. */
 function pushProblem(app: string, b: AppBody): string | null {
@@ -188,6 +228,52 @@ export async function startFakeCitadel(opts: FakeOptions): Promise<FakeCitadel> 
     spend: [],
     pushes: [],
     relayed: [],
+    requests: {},
+    request: async (origin, r) => {
+      const id = `rq_${randomBytes(8).toString('hex')}`;
+      const minion = r.minion ?? 1;
+      const req: FakeRequest = {
+        id,
+        name: r.name,
+        args: r.args ?? {},
+        why: r.why ?? 'A test asks',
+        from: { scheme: home?.name ?? 'Home', minion, title: 'A test minion', link: `/c/#/p/${home?.id ?? 1}/t/${minion}` },
+        person: r.anyone ? null : (r.person ?? people[0].id),
+        claimed_by: null,
+        status: 'open',
+        open: null,
+        says: null,
+        steps: [],
+        progress: null,
+        note: null,
+        files: [],
+        at: new Date().toISOString(),
+      };
+      f.requests[id] = req;
+      const res = await fetch(`${origin}/apps/${opts.app}/app-api/requests/${r.name}`, {
+        method: 'POST',
+        headers: { 'x-citadel-identity': f.identity(r.person ?? people[0].id, { from: `scheme-${home?.id ?? 1}`, fromTitle: home?.name ?? 'Home' }), 'content-type': 'application/json' },
+        body: JSON.stringify({ id, args: req.args, why: req.why, from: req.from, ...(r.anyone ? { anyone: true } : {}) }),
+      });
+      const text = await res.text();
+      let body: unknown = text;
+      try {
+        body = JSON.parse(text);
+      } catch {}
+      const b = (body && typeof body === 'object' ? body : {}) as AppBody;
+      if (res.status === 200 && b.done === true) Object.assign(req, { status: 'answered', note: typeof b.note === 'string' ? b.note : null, files: ((b.files ?? []) as { name?: string; upload?: string }[]).map((x) => x.name ?? uploads.get(x.upload ?? '')?.name ?? 'file') });
+      else if (res.status === 202 && b.waiting === true && !badOpen(opts.app, b.open)) Object.assign(req, { open: b.open, says: typeof b.says === 'string' ? b.says : null, steps: Array.isArray(b.steps) ? b.steps : [] });
+      else req.status = 'failed';
+      return { id, status: res.status, body };
+    },
+    cancelRequest: async (origin, id, why = 'cancelled') => {
+      const r = f.requests[id];
+      if (!r) throw new Error(`fake Citadel: no request ${id}`);
+      if (r.status === 'open') r.status = 'cancelled';
+      const res = await fetch(`${origin}/apps/${opts.app}/app-api/requests/${r.name}/${id}/cancel`, { method: 'POST', headers: { 'x-citadel-identity': f.identity(r.claimed_by ?? r.person ?? people[0].id), 'content-type': 'application/json' }, body: JSON.stringify({ why }) });
+      await res.arrayBuffer();
+      return res.status;
+    },
     close: () =>
       new Promise((r) => {
         server.closeAllConnections();
@@ -371,6 +457,72 @@ export async function startFakeCitadel(opts: FakeOptions): Promise<FakeCitadel> 
         if (!p) return;
         if (!home) return fail(res, 409, 'No home scheme');
         return json(res, 200, { id: home.id, name: home.name, member: !!p.member });
+      }
+      if (path === '/api/contraptions/requests' && m === 'GET') {
+        const p = enabled(res, q.get('person'));
+        if (!p) return;
+        return json(
+          res,
+          200,
+          Object.values(f.requests)
+            .filter((r) => r.status === 'open' && (r.person === p.id || (r.person === null && p.member && (r.claimed_by === null || r.claimed_by === p.id))))
+            .map((r) => ({
+              id: r.id,
+              name: r.name,
+              title: r.name,
+              args: r.args,
+              why: r.why,
+              from: r.from,
+              asked: r.person === null ? 'anyone' : people.find((x) => x.id === r.person)?.login,
+              claimed_by: people.find((x) => x.id === r.claimed_by)?.login ?? null,
+              status: r.status,
+              open: r.open,
+              says: r.says,
+              steps: r.steps,
+              progress: r.progress,
+              note: r.note,
+              files: null,
+              at: r.at,
+            })),
+        );
+      }
+      t = /^\/api\/contraptions\/requests\/([^/]+)\/([^/]+)$/.exec(path);
+      if (t && m === 'POST') {
+        const [, id, action] = t;
+        if (!['claim', 'progress', 'answer', 'decline'].includes(action)) return fail(res, 404, 'A request takes claim, progress, answer or decline');
+        const r = f.requests[id];
+        if (!r) return fail(res, 404, `No request ${id}`);
+        const b = action === 'claim' ? {} : await body(req, res, 23_000_000);
+        if (b === undefined) return;
+        if (r.status !== 'open') return fail(res, 409, `Request ${id} has already ended: ${r.status}`);
+        let actor: FakePerson | undefined;
+        if (q.has('person')) {
+          actor = enabled(res, q.get('person'));
+          if (!actor) return;
+          if (r.person !== null && actor.id !== r.person) return fail(res, 403, 'This request asks someone else');
+          if (r.person === null && !actor.member) return fail(res, 403, `${actor.name} isn't a member`);
+          if (r.person === null && r.claimed_by !== null && r.claimed_by !== actor.id) return fail(res, 409, `${people.find((x) => x.id === r.claimed_by)?.name} is on it`);
+          if (r.person === null) r.claimed_by = actor.id;
+        } else actor = people.find((x) => x.id === (r.person ?? r.claimed_by));
+        if (!actor && action !== 'progress') return fail(res, 400, 'person is required: anyone on the scheme may answer this request, so say who');
+        if (action === 'claim') return json(res, 200, { id, claimed_by: actor!.login });
+        if (action === 'progress') {
+          r.progress = { line: b.line ?? null, done: b.done ?? null, of: b.of ?? null, at: new Date().toISOString() };
+          return json(res, 200, { kept: true });
+        }
+        if (action === 'decline') {
+          if (typeof b.reason !== 'string' || !b.reason.trim() || b.reason.length > 200) return fail(res, 400, 'reason is required: one line, at most 200 characters');
+          Object.assign(r, { status: 'declined', note: b.reason });
+          return json(res, 200, { id, status: 'declined' });
+        }
+        if (b.files != null && !Array.isArray(b.files)) return fail(res, 400, 'Files must be a list');
+        const asked = (b.files ?? []) as { name?: string; upload?: string }[];
+        const named = asked.map((x) => (x.upload === undefined ? x.name : uploads.get(x.upload)?.person === actor!.id ? (x.name ?? uploads.get(x.upload)!.name) : null));
+        if (named.includes(null)) return fail(res, 404, 'No upload');
+        if (!named.length && !b.note) return fail(res, 400, 'An answer needs files or a note');
+        for (const x of asked) if (x.upload !== undefined) uploads.delete(x.upload);
+        Object.assign(r, { status: 'answered', note: typeof b.note === 'string' ? b.note : null, files: named });
+        return json(res, 200, { id, status: 'answered', files: named.map((n) => `inbox/${opts.app}/${actor!.login}/request-${id}/${n}`) });
       }
       t = /^\/api\/contraptions\/minions(?:\/([^/]+))?$/.exec(path);
       if (t && m === 'GET') {

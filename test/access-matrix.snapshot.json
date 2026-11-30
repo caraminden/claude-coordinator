@@ -1299,6 +1299,26 @@
   "m1": "403 A minion may only update itself",
   "m2": "403 A minion may only update itself"
  },
+ "DELETE /api/machines/:m/programs/nope": {
+  "anon": "401 Not logged in",
+  "person": "409 mx is offline",
+  "member": "404 No such machine",
+  "outsider": "404 No such machine",
+  "tmA": "403 Only a machine's owner or an admin changes its machine-agent.json",
+  "tmB": "403 Only a machine's owner or an admin changes its machine-agent.json",
+  "m1": "403 A minion may only update itself",
+  "m2": "403 A minion may only update itself"
+ },
+ "PUT /api/machines/:m/programs/nope": {
+  "anon": "401 Not logged in",
+  "person": "409 mx is offline",
+  "member": "404 No such machine",
+  "outsider": "404 No such machine",
+  "tmA": "403 Only a machine's owner or an admin changes its machine-agent.json",
+  "tmB": "403 Only a machine's owner or an admin changes its machine-agent.json",
+  "m1": "403 A minion may only update itself",
+  "m2": "403 A minion may only update itself"
+ },
  "GET /api/machines/:m/roles": {
   "anon": "401 Not logged in",
   "person": "200",
@@ -1336,6 +1356,16 @@
   "outsider": "404 No such machine",
   "tmA": "403 Only people manage machines",
   "tmB": "403 Only people manage machines",
+  "m1": "403 A minion may only update itself",
+  "m2": "403 A minion may only update itself"
+ },
+ "PUT /api/machines/:m/screen-lock": {
+  "anon": "401 Not logged in",
+  "person": "409 mx is offline",
+  "member": "404 No such machine",
+  "outsider": "404 No such machine",
+  "tmA": "403 Only a machine's owner or an admin changes its machine-agent.json",
+  "tmB": "403 Only a machine's owner or an admin changes its machine-agent.json",
   "m1": "403 A minion may only update itself",
   "m2": "403 A minion may only update itself"
  },

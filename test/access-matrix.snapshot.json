@@ -3732,6 +3732,16 @@
   "m1": "409 The minion is not mid-turn",
   "m2": "403 A minion may only update itself"
  },
+ "POST /api/tickets/:minion1/cloud-helpers/ask": {
+  "anon": "401 Not logged in",
+  "person": "403 Only a minion's turn hands work to a cloud helper",
+  "member": "403 Only a minion's turn hands work to a cloud helper",
+  "outsider": "403 Only a minion's turn hands work to a cloud helper",
+  "tmA": "403 Only a minion's turn hands work to a cloud helper",
+  "tmB": "403 Only a minion's turn hands work to a cloud helper",
+  "m1": "409 the scheduler doesn't place cloud steps (its switch is off), so citadel-cloud picks as before",
+  "m2": "403 A minion may only update itself"
+ },
  "POST /api/tickets/:minion1/cloud-helpers/line": {
   "anon": "401 Not logged in",
   "person": "403 Only a minion's turn hands work to a cloud helper",
@@ -3750,6 +3760,16 @@
   "tmA": "403 Only a minion's turn hands work to a cloud helper",
   "tmB": "403 Only a minion's turn hands work to a cloud helper",
   "m1": "200",
+  "m2": "403 A minion may only update itself"
+ },
+ "POST /api/tickets/:minion1/cloud-helpers/step": {
+  "anon": "401 Not logged in",
+  "person": "403 Only a minion's turn hands work to a cloud helper",
+  "member": "403 Only a minion's turn hands work to a cloud helper",
+  "outsider": "403 Only a minion's turn hands work to a cloud helper",
+  "tmA": "403 Only a minion's turn hands work to a cloud helper",
+  "tmB": "403 Only a minion's turn hands work to a cloud helper",
+  "m1": "404 No such step of this minion's",
   "m2": "403 A minion may only update itself"
  },
  "GET /api/tickets/:minion1/cloud-helpers/switch": {
@@ -4812,6 +4832,16 @@
   "m1": "403 A minion may only update itself",
   "m2": "403 A minion may only update itself"
  },
+ "POST /api/tickets/:taskmasterA/cloud-helpers/ask": {
+  "anon": "401 Not logged in",
+  "person": "403 Only a minion's turn hands work to a cloud helper",
+  "member": "403 Only a minion's turn hands work to a cloud helper",
+  "outsider": "403 Only a minion's turn hands work to a cloud helper",
+  "tmA": "403 Only a minion's turn hands work to a cloud helper",
+  "tmB": "403 Only a minion's turn hands work to a cloud helper",
+  "m1": "403 A minion may only update itself",
+  "m2": "403 A minion may only update itself"
+ },
  "POST /api/tickets/:taskmasterA/cloud-helpers/line": {
   "anon": "401 Not logged in",
   "person": "403 Only a minion's turn hands work to a cloud helper",
@@ -4823,6 +4853,16 @@
   "m2": "403 A minion may only update itself"
  },
  "GET /api/tickets/:taskmasterA/cloud-helpers/place": {
+  "anon": "401 Not logged in",
+  "person": "403 Only a minion's turn hands work to a cloud helper",
+  "member": "403 Only a minion's turn hands work to a cloud helper",
+  "outsider": "403 Only a minion's turn hands work to a cloud helper",
+  "tmA": "403 Only a minion's turn hands work to a cloud helper",
+  "tmB": "403 Only a minion's turn hands work to a cloud helper",
+  "m1": "403 A minion may only update itself",
+  "m2": "403 A minion may only update itself"
+ },
+ "POST /api/tickets/:taskmasterA/cloud-helpers/step": {
   "anon": "401 Not logged in",
   "person": "403 Only a minion's turn hands work to a cloud helper",
   "member": "403 Only a minion's turn hands work to a cloud helper",

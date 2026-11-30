@@ -344,6 +344,7 @@ button.link.mcard-open, .mcard button.link { align-self: flex-start; display: in
 .mcard-manners-body .mcard-manners-range { flex-wrap: nowrap; }
 .mcard-testbox .mcard-manners-body p { margin: 0; font-size: var(--size-small); }
 .mcard-testbox .mcard-manners-body p[role='status'] { min-height: 2lh; }
+.mcard-testbox-update { display: grid; gap: 0.5rem; justify-items: start; }
 @media (max-width: 800px) {
   .mcard-testbox > summary { padding-block: 0.55rem; }
 }

@@ -134,10 +134,14 @@ test("a desktop job goes to a VM whose screen its scheme isn't using, one a VM i
     [
       [1, 1, null],
       [2, 2, null],
-      [3, null, 'its scheme already runs a desktop job on citadel-test-vm-1, citadel-test-vm-2'],
+      [3, null, "its scheme's desktop jobs ahead of it in line get the screen first on citadel-test-vm-1, citadel-test-vm-2"],
     ],
-    'one each, and the third says why',
+    'one each, and the third says why: nothing of its scheme runs there yet (#2484)',
   );
+  // #2484, 2026-11-29: Peek's capture and windows were given the two screens each look and then turned back by the
+  // scheduler for room, and e2e read "already runs a desktop job" for 93 minutes while none of the three ran anywhere.
+  assert.equal(at([desk(3)], [vm(1, { desktop: [PEEK] }), vm(2, { desktop: [PEEK] })])[0][2], 'its scheme already runs a desktop job on citadel-test-vm-1, citadel-test-vm-2', 'said only of jobs really on the screens');
+  assert.match(String(at([desk(2), desk(3)], [vm(1, { desktop: [PEEK] }), vm(2)])[1][2]), /^its scheme's desktop jobs ahead of it in line get the screen first on /, 'one running, one placed this look');
   assert.deepEqual(at([job({ id: 4, scheme: PEEK })], [vm(1, { desktop: [PEEK] })]), [[4, 1, null]], 'a plain job still runs beside it');
 });
 
@@ -274,4 +278,23 @@ test('the books follow the job each runner really took: a same-repo swap books n
   const e = settle([r('s1', 10, NOW, ['self-hosted', 'peek-auras-ci-long']), r('s2', 20, NOW, ['self-hosted', 'peek-auras-ci-side'])], [{ repo: 'o/peek', id: 10, runner: 's2' }], NOW);
   assert.deepEqual(Object.fromEntries(e.holds), { s1: { machine: 1, job: null }, s2: { machine: 1, job: 10 } });
   assert.deepEqual(e.free, [20]);
+});
+
+// #2484, 2026-11-29: Peek's desktop jobs need all 4 threads of a test VM. With about 1 thread of the VM's own use measured
+// they read "needs 4 threads, 3 free; the PC's own use leaves too little to hold it for" from 15:17 PST on, look after look.
+test("a job short only by a sliver of the PC's own use gets the room once it has waited POOL.ownSlack.afterMs (#2484)", () => {
+  const vm = (o: Partial<PoolMachine> = {}) => pc({ id: 1, name: 'citadel-test-vm', limit: 4, free: 3, most: 4, left: 3, aged: 4, ...o });
+  const desk = (waited: number, id = 1) => job({ id, scheme: PEEK, since: NOW - waited, needs: { os: 'windows', session: true, size: 4 } });
+  const at = (jobs: PoolJob[], m: PoolMachine) => place({ jobs, machines: [m], now: NOW, lastStart: new Map(), warm: new Map() }).map((p) => [p.machine, p.why]);
+  assert.deepEqual(at([desk(POOL.ownSlack.afterMs - 1)], vm()), [[null, "room on citadel-test-vm: needs 4 threads, 3 free; the PC's own use leaves too little to hold it for"]], 'before the bound it waits, as ever');
+  assert.deepEqual(at([desk(POOL.ownSlack.afterMs)], vm()), [[1, null]], 'at the bound it starts');
+  assert.equal(POOL.ownSlack.afterMs, 10 * MIN);
+  // Two threads of own use is past the sliver: it still waits, and says why.
+  assert.deepEqual(at([desk(60 * MIN)], vm({ free: 2, left: 2, aged: 3 })), [[null, "room on citadel-test-vm: needs 4 threads, 2 free; the PC's own use leaves too little to hold it for"]]);
+  // The forgiven thread is given once: a second old job behind the first finds nothing, and no room reads below 0.
+  const plain = (id: number, size: number) => job({ id, scheme: PEEK, since: NOW - 60 * MIN, needs: { os: 'windows', session: false, size } });
+  assert.deepEqual(at([plain(1, 4), plain(2, 1)], vm()), [
+    [1, null],
+    [null, 'room on citadel-test-vm: needs 1 thread, 0 free; nothing smaller starts there meanwhile'],
+  ]);
 });

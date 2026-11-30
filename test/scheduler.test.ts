@@ -225,7 +225,7 @@ test("CI jobs on machines are placed exactly as Plot 11's place() places them, r
           ...{ id, name: `pc${id}`, priority: m.priority, os: m.os, session: m.session, schemes: m.schemes, limit, cap: limit, off: m.off, desktop: m.session ? m.desktop : [], msvc: m.msvc },
           ...(m.vm === undefined ? {} : { vm: m.vm }),
           free: Math.max(0, Math.min(limit - used, whole ? most - m.pcUsed! : Infinity)),
-          ...(whole ? { most, left: most - Math.max(0, m.pcUsed! - used) } : {}),
+          ...(whole ? { most, left: most - Math.max(0, m.pcUsed! - used), aged: Math.max(0, Math.min(limit - used, most - m.pcUsed! + Math.min(SCHED.ownSlack.threads, Math.max(0, m.pcUsed! - used)))) } : {}),
         });
         places.push({
           ...{ id: `m${id}`, type: 'machine', name: `pc${id}`, priority: m.priority, os: m.os, session: m.session, msvc: m.msvc, off: m.off, share: m.share },
@@ -342,4 +342,24 @@ test('CI falls to GitHub, then perigee, only when no machine could ever take it'
   const full: Place = { ...github, jobs: Array.from({ length: 20 }, () => ({ kind: 'ci' as const, size: 4 })) };
   assert.deepEqual(where(place({ asks: [{ ...ci, scheme: 3 }], places: [busy, full, perigee(8)], now: NOW })), { c: "waiting: room on GitHub's runners: it runs 20 CI jobs, the most it takes" });
   assert.deepEqual(where(place({ asks: [{ ...ci, scheme: 3 }], places: [busy, perigee(8)], now: NOW })), { c: 'perigee' });
+});
+
+// #2484, 2026-11-29 18:52 to 20:25 PST: Peek's capture and windows waited 93 minutes for citadel-test-vm and
+// citadel-test-vm-2, each idle, at "needs 4 threads, 3.874 free; the PC's own use leaves too little to hold it for".
+test("an idle VM's fraction of a thread doesn't keep a job that needs all its threads off it, and a thread of its own use holds one 10 minutes at most (#2484)", () => {
+  const vm = (measured: number, jobs: Place['jobs'] = []): Place => ({ id: 'm12', type: 'machine', name: 'citadel-test-vm', os: ['windows'], session: true, vm: true, threads: 4, share: 1, measured, takes: { ci: { schemes: [5], threads: 4, measured: 0.03 } }, jobs });
+  const capture = (waited: number, key = 'capture'): Ask => ({ kind: 'ci', key, scheme: 5, asker: {}, since: NOW - waited, size: 4, needs: { os: 'windows', screen: true } });
+  const at = (asks: Ask[], p: Place) => place({ asks, places: [p], now: NOW }).map((a) => [a.state, a.why]);
+  assert.deepEqual(at([capture(0)], vm(0.126)), [['placed', null]], 'tonight: 3.874 of 4 free');
+  assert.deepEqual(at([capture(93 * MIN)], vm(0.126)), [['placed', null]]);
+  // A whole thread of its own use: the wait is bounded by SCHED.ownSlack.afterMs.
+  assert.deepEqual(at([capture(SCHED.ownSlack.afterMs - 1)], vm(1.2)), [['waiting', "room on citadel-test-vm: needs 4 threads, 3 free; the PC's own use leaves too little to hold it for"]]);
+  assert.deepEqual(at([capture(SCHED.ownSlack.afterMs)], vm(1.2)), [['placed', null]]);
+  assert.deepEqual(at([capture(60 * MIN)], vm(2.2))[0][0], 'waiting', 'two threads of own use is no sliver');
+  // Only the place's own use is forgiven, never another job's room.
+  assert.deepEqual(at([capture(60 * MIN)], vm(1, [{ kind: 'ci', size: 1, scheme: 7 }]))[0][0], 'waiting');
+  // And the reason of the job behind two the look placed: nothing of its scheme runs on a screen yet.
+  const two = [vm(0.1), { ...vm(0.1), id: 'm13', name: 'citadel-test-vm-2' }];
+  const whys = place({ asks: [capture(0, 'capture'), capture(0, 'windows'), capture(0, 'e2e')], places: two, now: NOW }).map((a) => a.why);
+  assert.deepEqual(whys, [null, null, "its scheme's desktop jobs ahead of it in line get the screen first on citadel-test-vm, citadel-test-vm-2"]);
 });

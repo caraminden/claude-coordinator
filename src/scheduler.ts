@@ -14,7 +14,7 @@
 import type { SchedKind } from './books.ts';
 import { rank } from './machine-balancer.ts';
 import { SPILL, spillsAt } from './turn-limits.ts';
-import { POOL, type Os } from './runner-pool.ts';
+import { POOL, SCREENS_AHEAD, type Os } from './runner-pool.ts';
 import { type Has, lacks } from './machine-needs.ts';
 
 /** The scheduler's numbers, in one place: starting values, changed only here. */
@@ -23,6 +23,8 @@ export const SCHED = {
   moveUpMs: POOL.moveUpMs,
   /** A job too big for the room that keeps opening holds its place after this long (Plot 11's). */
   bigHoldMs: POOL.bigHoldMs,
+  /** The bound on a job missing its room by a sliver of the place's own use (Plot 11's, #2484): measures count in whole threads, and a job that has waited `afterMs` counts up to `threads` of the place's own use as free. */
+  ownSlack: POOL.ownSlack,
   /** A running job no sample has shown yet counts by its books on top of the measure this long (Plot 11's). */
   unseenMs: POOL.unseenMs,
   /** New jobs start only while the whole place stays under this share of its threads (the caller passes 0.7 while its owner is busy). */
@@ -270,13 +272,15 @@ interface Room {
   mem: number | null;
   /** The schemes with a CI job on its screen, and whether a screen session holds it. */
   screens: Set<number | null>;
+  /** Those of `screens` that were on it before this look placed any. */
+  ran: Set<number | null>;
   session: boolean;
   /** Turns there by person. */
   turns: Map<number | null, number>;
 }
 
 function roomOf(p: Place, n: number): Room {
-  const r: Room = { p, n, most: p.threads === null ? Infinity : Math.floor(p.threads * (p.share ?? SCHED.share)) - (p.reserve ?? 0), pc: 0, kinds: new Map(), mem: p.memFree ?? null, screens: new Set(), session: false, turns: new Map() };
+  const r: Room = { p, n, most: p.threads === null ? Infinity : Math.floor(p.threads * (p.share ?? SCHED.share)) - (p.reserve ?? 0), pc: 0, kinds: new Map(), mem: p.memFree ?? null, screens: new Set(), ran: new Set(), session: false, turns: new Map() };
   let seen = 0;
   let unseen = 0;
   for (const j of p.jobs) {
@@ -284,7 +288,9 @@ function roomOf(p: Place, n: number): Room {
     if (j.seen === false) unseen += j.size;
     else seen += j.size;
   }
-  r.pc = (p.measured ?? seen) + unseen;
+  // Whole threads, as Plot 11 counted them: an idle VM's 0.1 of a thread never kept a 4-thread job off its 4 threads (#2484).
+  r.pc = (p.measured == null ? seen : Math.round(p.measured)) + unseen;
+  r.ran = new Set(r.screens);
   return r;
 }
 
@@ -302,16 +308,18 @@ const limitOf = (r: Room, kind: SchedKind) => r.p.takes[kind]?.threads ?? r.p.th
 /** A kind's use there: the larger of its books and its measure (with the books of its jobs no sample has seen). */
 function usedOf(r: Room, kind: SchedKind): number {
   const k = r.kinds.get(kind);
-  return Math.max(k?.booked ?? 0, (r.p.takes[kind]?.measured ?? 0) + (k?.unseen ?? 0));
+  return Math.max(k?.booked ?? 0, Math.round(r.p.takes[kind]?.measured ?? 0) + (k?.unseen ?? 0));
 }
 /** Threads free there for one more job of a kind: within the kind's limit and the whole place's share. */
-const freeOf = (r: Room, kind: SchedKind) => Math.max(0, Math.min(limitOf(r, kind) - usedOf(r, kind), r.most - r.pc));
+const freeOf = (r: Room, kind: SchedKind, forgiven = 0) => Math.max(0, Math.min(limitOf(r, kind) - usedOf(r, kind), r.most - r.pc + forgiven));
 /** A job above the place's share waits for all of it, not for room the share never leaves. */
 const needOf = (r: Room, size: number) => Math.min(size, r.most);
 /** Whether its count of this kind is at the most it takes. */
 const full = (r: Room, kind: SchedKind) => (r.kinds.get(kind)?.count ?? 0) >= (r.p.takes[kind]?.jobs ?? Infinity);
+/** The place's own use: what it uses that no job there accounts for. */
+const ownOf = (r: Room) => Math.max(0, r.pc - [...r.kinds.keys()].reduce((n, k) => n + usedOf(r, k), 0));
 /** What the share leaves once every job there ends: the place's own use taken off it. */
-const leftOf = (r: Room) => r.most - Math.max(0, r.pc - [...r.kinds.keys()].reduce((n, k) => n + usedOf(r, k), 0));
+const leftOf = (r: Room) => r.most - ownOf(r);
 
 type Try = { state: 'placed'; r: Room } | { state: 'waiting'; why: string; hold?: Room; at?: Room } | { state: 'refused'; why: string };
 
@@ -368,22 +376,25 @@ export function place(i: PlaceIn): Answer[] {
     const screen = window ? on.filter((r) => !r.session && !r.screens.has(a.scheme)) : a.kind === 'screen' ? on.filter((r) => !r.session && !r.screens.size) : on;
     if (!screen.length) {
       if (a.kind === 'screen') return { state: 'waiting', why: `the screen on ${names(on)} is in use` };
-      return { state: 'waiting', why: on.every((r) => r.screens.has(a.scheme)) ? `its scheme already runs a desktop job on ${names(on)}` : `a minion's tools hold the screen on ${names(on)}` };
+      if (!on.every((r) => r.screens.has(a.scheme))) return { state: 'waiting', why: `a minion's tools hold the screen on ${names(on)}` };
+      return { state: 'waiting', why: on.every((r) => r.ran.has(a.scheme)) ? `its scheme already runs a desktop job on ${names(on)}` : `${SCREENS_AHEAD} on ${names(on)}` };
     }
     const open = screen.filter((r) => !held.has(r));
     // The held job isn't named: it may be another scheme's, which this job's people can't see.
     if (!open.length) return { state: 'waiting', why: `held for a bigger job ahead of it on ${names(screen)}` };
     const warm = a.scheme === null ? undefined : i.warm?.get(a.scheme);
+    // A job that has waited long enough counts a little of the place's own use as free (SCHED.ownSlack).
+    const forgiven = (r: Room) => (i.now - a.since >= SCHED.ownSlack.afterMs ? Math.min(SCHED.ownSlack.threads, ownOf(r)) : 0);
     const ranked = (rs: readonly Room[], more: number) => {
       const [best] = rank(
-        rs.map((r) => ({ id: r.n, priority: r.p.priority ?? null, free: freeOf(r, a.kind) + more })),
+        rs.map((r) => ({ id: r.n, priority: r.p.priority ?? null, free: freeOf(r, a.kind, more ? 0 : forgiven(r)) + more })),
         { warm: rs.find((r) => r.p.id === warm)?.n ?? null },
       );
       return best ? rs.find((r) => r.n === best.id)! : null;
     };
     const mem = (r: Room) => a.mem === undefined || r.mem === null || r.mem >= a.mem;
     const fit = ranked(
-      open.filter((r) => !full(r, a.kind) && mem(r) && freeOf(r, a.kind) >= needOf(r, size)),
+      open.filter((r) => !full(r, a.kind) && mem(r) && freeOf(r, a.kind, forgiven(r)) >= needOf(r, size)),
       0,
     );
     if (fit) return { state: 'placed', r: fit };
@@ -398,7 +409,7 @@ export function place(i: PlaceIn): Answer[] {
     const room = `room on ${best.p.name}: needs ${plural(needOf(best, size), 'thread')}, ${freeOf(best, a.kind)} free`;
     if (i.now - a.since < SCHED.bigHoldMs) return { state: 'waiting', at: best, why: room + away };
     // Its place's own use (a game, say) leaves less than it needs even once every job there ends: holding would only stop the jobs that fit.
-    if (leftOf(best) < needOf(best, size)) return { state: 'waiting', at: best, why: `${room}; the PC's own use leaves too little to hold it for${away}` };
+    if (leftOf(best) + forgiven(best) < needOf(best, size)) return { state: 'waiting', at: best, why: `${room}; the PC's own use leaves too little to hold it for${away}` };
     return { state: 'waiting', at: best, hold: best, why: `${room}; nothing smaller starts there meanwhile${away}` };
   };
 

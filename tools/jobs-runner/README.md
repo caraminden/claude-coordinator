@@ -12,7 +12,7 @@ reports its state every 10 s. The design is the shared folder's `specs/desktop-g
 | Container | rootless podman, one job at a time, `--network none` unless the kind asks for it, no capabilities, the owner's uid inside |
 | A job sees | `/in` (its inputs, read-only), `/out`, `/state` (its checkpoints), `/cache` (its kind's model downloads, kept between jobs), `/private/<name>` (the owner's folders the kind names, read-only) |
 | Leaves the PC | the files in `/out` and the job's log, nothing else; a link in `/out` that points outside it is listed, never read |
-| Kept up by | the logon task **Citadel WSL citadel-jobs** (`tools/ci-runner/keep-wsl-up.ps1 -Distro citadel-jobs`) |
+| Kept up by | the task **Citadel WSL citadel-jobs** (at logon; with the PC if run as administrator) (`tools/ci-runner/keep-wsl-up.ps1 -Distro citadel-jobs`) |
 
 The owner's `jobs` block in `machine-agent.json` is the outer wall: whatever the app sends, a job reads only the
 folders listed there, runs at most `max_limit_h` hours of running time (paused time doesn't count) and the jobs

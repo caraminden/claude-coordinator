@@ -144,7 +144,7 @@ second copy of the runner agent that runs inside that distro.
 | Runners | one-job runners in `/opt/citadel-pool/<repo>/slot-<n>`, each in a transient unit `citadel-slot-<repo>-<n>.service` in `citadel-runners.slice` ([one-job runners](#one-job-runners-in-slot-folders-runner-pool-p2-2269)) |
 | Runs as | the scheme's own user `ci-<repo>-<6 hex>` (no sudo), which `runner-slot.sh` makes, so one scheme's jobs can't touch another's |
 | Agent | `/opt/citadel-runner-agent` (root's alone), the systemd service `citadel-runner-agent`, its own machine host on the Machines page |
-| Kept up by | the logon task **Citadel WSL runners** (`keep-wsl-up.ps1`), which holds the distro open: WSL stops a distro seconds after the last program using it exits, and its services with it |
+| Kept up by | the task **Citadel WSL runners** (`keep-wsl-up.ps1`; it starts at logon, or with the PC when the script is run in PowerShell as administrator), which holds the distro open: WSL stops a distro seconds after the last program using it exits, and its services with it |
 
 The distro is **cut off from Windows** (`/etc/wsl.conf`: no `C:` mount, no running Windows programs), because a CI job
 there runs inside its owner's own WSL and could otherwise read their files or run programs as them. Install a scheme's
@@ -239,6 +239,8 @@ there and tell the minion**: a minion never restarts the PC for this. (The one a
    ```powershell
    $u = 'http://perigee.tail59477f.ts.net:8574'; iwr "$u/ci-runner/keep-wsl-up.ps1" -UseBasicParsing -OutFile "$env:TEMP\keep-wsl-up.ps1"; powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\keep-wsl-up.ps1"
    ```
+
+   Run it in PowerShell as administrator and the tasks start with the PC, before anyone signs in (#2429); in a plain one they start at logon. Run it again the same way to change that: a task made as administrator may refuse a plain re-run.
 
    It registers the task **Citadel WSL runners** for you and says when `citadel-ci` is Running. It also registers
    **Citadel WSL ports** (#1763), which tells `citadel-ci` every 10 s how many Windows listening ports `wslrelay`

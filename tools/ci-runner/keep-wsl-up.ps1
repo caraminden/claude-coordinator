@@ -114,4 +114,4 @@ Write-Host "Stop it:   Disable-ScheduledTask -TaskName '$task'; Stop-ScheduledTa
 Write-Host "Remove it: Unregister-ScheduledTask -TaskName '$task' -Confirm:`$false"
 if ($Distro -eq 'citadel-ci') { Write-Host "Task 'Citadel WSL ports' tells $Distro every 10 s how many Windows listening ports wslrelay holds; CI fails a suite that left more (#1763)." }
 Write-Host "Task 'Citadel WSL clock' masks systemd-timesyncd in any running distro every 5 minutes; what it masked: $env:LOCALAPPDATA\citadel-wsl-clock.log"
-if (-not $admin) { Write-Host 'To start these with the PC, before anyone signs in, run this script again in PowerShell run as administrator.' -ForegroundColor Yellow }
+if (-not $admin) { Write-Host 'To start these with the PC, before anyone signs in, run this script again in PowerShell run as administrator (an administrator account only).' -ForegroundColor Yellow }

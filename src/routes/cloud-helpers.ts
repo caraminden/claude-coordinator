@@ -48,7 +48,7 @@ export const cloudHelperRoutes: Route[] = [
       // A front on the one ask call (src/routes/sched-ask.ts), in the words citadel-cloud reads.
       const a = await askJob(app, minionAsker(app, ticket), { kind: 'cloud-step', step: await readJson(req) });
       if (a.state === 'off') throw new HttpError(409, OUTSIDE_OFF);
-      json(res, 200, { place: a.place === 'perigee' ? 'home' : a.place, why: a.state === 'waiting' ? null : a.why, wait: a.state === 'waiting' ? a.why : null, key: a.key });
+      json(res, 200, { place: a.place === 'perigee' ? 'home' : a.place, why: a.chose ?? '', wait: a.state === 'waiting' ? a.why : null, key: a.key });
     },
   },
   {

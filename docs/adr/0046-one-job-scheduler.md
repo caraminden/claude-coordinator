@@ -39,9 +39,11 @@ shared folder. Widens ADR 0045 (one runner pool) from CI jobs to every kind of j
   and gets `{ state, kind, key, place, why }`: placed, waiting with why, or refused with why. A deadline refuses; it
   never jumps the line. `citadel-heavy` (through `tools/heavy-book.ts`), `citadel-cloud` and `queue_job` keep their names
   and are fronts on it. Turns, CI jobs and screen sessions are asked by the turn line, the CI watcher and the Windows
-  tools, so the call refuses them, saying where they are asked.
+  tools, which ask the same scheduler from inside the server (`SchedGate.ask`, `src/sched-gate.ts`), so the call
+  refuses them, saying where they are asked.
 - **Places.** A PC (its Linux and Windows sides one count, its VMs counted on it), a screen, a GPU, perigee (its server's
-  own share set aside first), GitHub's runners (20 jobs at once per account) and a person's cloud sessions. A machine
+  own share set aside first), GitHub's runners (20 jobs at once per account: the Free plan's; the account's real plan
+  isn't readable with the server's GitHub token, checked 2026-11-30) and a person's cloud sessions. A machine
   runs only its owner's turns; CI screen jobs go only to test VMs.
 - **Switched off, piece by piece.** Each piece shipped live behind a switch that stays off until someone turns it on:
   per machine ("Book jobs and turns via the scheduler") and Citadel-wide (`sched-perigee`, `sched-outside`). While a

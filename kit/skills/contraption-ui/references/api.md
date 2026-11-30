@@ -817,7 +817,8 @@ there is room, in its own order (ships, then people, then the rest: your app nev
 - `waiting`: no room yet; `why` says for what, in plain words. Ask again with the same `key` (a build), or poll the job (a GPU job).
 - `refused`: no place could ever take it, and `why` says why (no machine lends your home scheme that, past its
   deadline, a kind your app can't ask for). Nothing was booked.
-- `off`: the scheduler's switch for that kind is off, so the old way still decides (a build runs as before).
+- `off` (for now): the scheduler's switch for that kind is off, so the old way still decides (a build runs as before).
+  It goes once the switches do; treat it as `placed` with no booking to renew.
 
 The body is `{ kind, person?, … }` with the kind's own fields:
 - `kind: "build"`: `{ what, key?, not_after? }`, a build or test run on perigee. `what` names it on the Jobs page; send
@@ -825,7 +826,8 @@ The body is `{ kind, person?, … }` with the kind's own fields:
   runs and `{ kind: "build", do: "end", key, status }` when it ends (each answers `{ ok }`); a booking not renewed for 5
   minutes is let go. `not_after` (ms): still waiting then, it is refused and leaves the line.
 - `kind: "gpu"`: the fields of `POST /api/contraptions/jobs` below, with the recipe as `recipe` in place of `kind`.
-  `key` is the job's id: read and stop it there.
+  `key` is the job's id: read and stop it there. No machine lent to your home scheme online to pick: `waiting` with no
+  `key` (nothing queued), so ask again later or name the machine.
 - `turn`, `ci`, `screen` and `cloud-step` are refused: Citadel asks those itself.
 
 `POST /api/contraptions/jobs` answers the job with the same answer as its `answer` field.

@@ -45,6 +45,11 @@ test('a build still waiting at its deadline is refused and leaves the line; one 
   const late = askBuild(app, asker(t1), { what: 'x' }, Date.now() - 1);
   assert.deepEqual([late.state, late.why], ['refused', 'still waiting at its deadline (no room)']);
   assert.deepEqual(ended, ['heavy-c']);
+  // Asked again past its deadline: it leaves the line before perigee's book could place it.
+  const n = asks.length;
+  next = { state: 'placed', key: 'heavy-d' };
+  assert.deepEqual([askBuild(app, asker(t1), { what: 'x', key: 'heavy-d' }, Date.now() - 1).state, asks.length], ['refused', n]);
+  assert.deepEqual(ended, ['heavy-c', 'heavy-d']);
 });
 
 test("another minion's build answers as if it didn't exist: it can't renew or end it", () => {
@@ -59,4 +64,15 @@ test("a GPU job's states read as the one answer", () => {
   assert.equal(gpuAnswer({ ...v, state: 'queued' }).why, 'next in its line');
   assert.equal(gpuAnswer({ ...v, state: 'running' }).state, 'placed');
   assert.deepEqual([gpuAnswer({ ...v, state: 'refused', error: 'the owner said no' }).state, gpuAnswer({ ...v, state: 'refused', error: 'the owner said no' }).why], ['refused', 'the owner said no']);
+});
+
+test("an app's build is booked under its title, so a renewal that leaves out who it was for still finds it", () => {
+  const c = { id: 3, title: 'Mandate' } as Asker['contraption'];
+  const forCara: Asker = { scheme, ticket: null, contraption: c, person: 1, who: 'Mandate for Cara' };
+  next = { state: 'waiting', key: 'heavy-app', why: 'no room' };
+  askBuild(app, forCara, { what: 'cargo build' }, null);
+  assert.equal(asks.at(-1)!.who, 'Mandate');
+  store.bookJobs([{ kind: 'build', key: 'heavy-app', project_id: scheme.id, asker: 'Mandate', asked_at: Date.now() }]);
+  assert.deepEqual(leaseBuild(app, { ...forCara, person: null, who: 'Mandate' }, { do: 'renew', key: 'heavy-app' }), { ok: true });
+  assert.throws(() => leaseBuild(app, { ...forCara, contraption: { id: 4, title: 'Other' } as Asker['contraption'], who: 'Other' }, { do: 'end', key: 'heavy-app' }), /No such job/);
 });

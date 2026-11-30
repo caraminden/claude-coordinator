@@ -27,6 +27,8 @@ export interface JobAnswer {
   key: string | null;
   place: string | null;
   why: string | null;
+  /** Why it went to that place, when the kind picks between places (a cloud step). */
+  chose?: string;
 }
 
 /** Who asks: a minion's turn, or an app (for one of its people, when it says). */
@@ -48,7 +50,7 @@ export const ASKED_ELSEWHERE: Readonly<Partial<Record<SchedKind, string>>> = {
 };
 const KINDS: readonly SchedKind[] = ['build', 'gpu', 'cloud-step', 'turn', 'ci', 'screen'];
 
-const answer = (kind: SchedKind, state: JobAnswer['state'], o: Partial<Omit<JobAnswer, 'kind' | 'state'>> = {}): JobAnswer => ({ state, kind, key: o.key ?? null, place: o.place ?? null, why: o.why ?? null });
+const answer = (kind: SchedKind, state: JobAnswer['state'], o: Partial<Omit<JobAnswer, 'kind' | 'state'>> = {}): JobAnswer => ({ state, kind, key: o.key ?? null, place: o.place ?? null, why: o.why ?? null, ...(o.chose ? { chose: o.chose } : {}) });
 
 /** A build's answer while its kind's switch is off, in words. */
 const BUILD_OFF = "perigee's builds take citadel-heavy's slots as before (the sched-perigee switch is off)";
@@ -69,6 +71,13 @@ export async function askJob(app: App, who: Asker, body: Record<string, unknown>
   return askStep(app, who, body);
 }
 
+/**
+ * The name a build is booked under, and owned by: a minion's turn's ticket, or an app's title (not who it asked for, so
+ * a renewal that leaves `person` out still finds it).
+ * shortcut: two apps with the same title in one scheme could renew each other's builds; key the books by the app's id if that ever happens.
+ */
+const bookedAs = (who: Asker) => (who.contraption ? who.contraption.title : who.who);
+
 const line = (v: unknown, what: string) => {
   if (typeof v !== 'string' || !v.trim()) throw new HttpError(400, `${what} is a line of text`);
   return v.replace(/[\t\n\r]/g, ' ').slice(0, 200);
@@ -79,10 +88,14 @@ export function askBuild(app: Pick<App, 'store' | 'heavyBook'>, who: Asker, body
   if (!book) return answer('build', 'off', { why: BUILD_OFF });
   const key = typeof body.key === 'string' ? body.key.slice(0, 60) : undefined;
   if (key) owned(app, who, 'build', key);
-  const a = book.ask({ key, who: body.who === undefined ? who.who : line(body.who, 'who'), what: line(body.what, 'what'), ticket: who.ticket?.id ?? null, scheme: who.scheme.id, person: who.person });
+  // A deadline refuses, never jumps the line (section 8): one asked again past it leaves the line before it could be booked.
+  if (key && notAfter !== null && Date.now() >= notAfter) {
+    book.end(key, null);
+    return answer('build', 'refused', { key, why: 'still waiting at its deadline' });
+  }
+  const a = book.ask({ key, who: who.contraption ? bookedAs(who) : body.who === undefined ? who.who : line(body.who, 'who'), what: line(body.what, 'what'), ticket: who.ticket?.id ?? null, scheme: who.scheme.id, person: who.person });
   if (a.state === 'off') return answer('build', 'off', { why: BUILD_OFF });
   if (a.state === 'placed') return answer('build', 'placed', { key: a.key, place: 'perigee' });
-  // A deadline refuses, never jumps the line (section 8): the job leaves it, and nothing running is touched.
   if (notAfter !== null && Date.now() >= notAfter) {
     book.end(a.key, null);
     return answer('build', 'refused', { key: a.key, why: `still waiting at its deadline (${a.why})` });
@@ -109,7 +122,7 @@ export function leaseBuild(app: Pick<App, 'store' | 'heavyBook'>, who: Asker, bo
 function owned(app: Pick<App, 'store'>, who: Asker, kind: SchedKind, key: string) {
   const row = app.store.schedJob(kind, key);
   if (!row) return;
-  const mine = who.ticket ? row.ticket_id === who.ticket.id : row.ticket_id === null && row.project_id === who.scheme.id && row.asker === who.who;
+  const mine = who.ticket ? row.ticket_id === who.ticket.id : row.ticket_id === null && row.project_id === who.scheme.id && row.asker === bookedAs(who);
   if (!mine) throw new HttpError(404, `No such job of ${who.who}'s`);
 }
 
@@ -121,8 +134,9 @@ async function askGpu(app: App, who: Asker, body: Record<string, unknown>): Prom
     // queue_job's `kind` is the recipe; here `kind` is the job's kind, so the recipe comes as `recipe`.
     return gpuAnswer(await queueGpu(app, who, { ...body, kind: body.recipe }));
   } catch (err) {
-    // No machine lends this scheme GPU jobs, or none is online to pick: no place can take it now, and nothing was queued.
-    if (err instanceof HttpError && (err.status === 404 || err.status === 503)) return answer('gpu', 'refused', { why: err.message });
+    // No machine lends this scheme GPU jobs: refused. None is online to pick: it waits, unqueued, so ask again (or name one).
+    if (err instanceof HttpError && err.status === 404) return answer('gpu', 'refused', { why: err.message });
+    if (err instanceof HttpError && err.status === 503) return answer('gpu', 'waiting', { why: err.message });
     throw err;
   }
 }
@@ -158,7 +172,7 @@ async function askStep(app: App, who: Asker, body: Record<string, unknown>): Pro
   const wait = look?.state === 'waiting' ? look.why : null;
   app.store.bookJobs([stepRow({ key, scheme: who.scheme.id, ticket: ticket.id, number: ticket.number ?? null, person: who.person, what: ask.what, at }, place, wait)]);
   const where = place === 'home' ? 'perigee' : place;
-  return wait ? answer('cloud-step', 'waiting', { key, place: where, why: wait }) : answer('cloud-step', 'placed', { key, place: where, why });
+  return wait ? answer('cloud-step', 'waiting', { key, place: where, why: wait, chose: why }) : answer('cloud-step', 'placed', { key, place: where, why, chose: why });
 }
 
 /** A minion's turn as the asker. */

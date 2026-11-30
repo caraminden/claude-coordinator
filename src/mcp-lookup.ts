@@ -235,9 +235,9 @@ export async function runLookupTool(name: string, args: Record<string, unknown>)
     }
     case 'queue_job': {
       // A front on the one ask call (src/routes/sched-ask.ts): placed, waiting with why, or refused with why.
-      const j = await call<{ id: number; answer: { state: string; place: string | null; why: string | null } }>('POST', `/api/tickets/${C().TICKET}/jobs`, { machine: args.machine, kind: args.kind, inputs: args.inputs, limit_min: args.limit_min, when: args.when, reason: args.reason });
+      const j = await call<{ id: number; state: string; answer: { state: string; place: string | null; why: string | null } }>('POST', `/api/tickets/${C().TICKET}/jobs`, { machine: args.machine, kind: args.kind, inputs: args.inputs, limit_min: args.limit_min, when: args.when, reason: args.reason });
       const a = j.answer;
-      const said = a.state === 'placed' ? `is placed on ${a.place} and starting` : a.state === 'waiting' ? `is queued on ${a.place} and waits: ${a.why}` : `was refused: ${a.why}`;
+      const said = a.state === 'placed' ? `is placed on ${a.place} and starting` : a.state === 'waiting' ? `is queued on ${a.place} and waits: ${a.why}${j.state === 'needs-go' ? ' (the card is in this chat)' : ''}` : `was refused: ${a.why}`;
       return `Job #${j.id} ${said}. You are woken when it ends or is refused; end your turn when nothing else needs doing.`;
     }
     case 'job_status': {

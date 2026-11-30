@@ -309,6 +309,16 @@
   "m1": "403 Only a turn answering a person's own typed message may read their data in nope, and this one isn't (a GitHub or system message, a relay, a wake, or several people). Ask them to send the request in this chat.",
   "m2": "403 Only a turn answering a person's own typed message may read their data in nope, and this one isn't (a GitHub or system message, a relay, a wake, or several people). Ask them to send the request in this chat."
  },
+ "POST /api/contraption-requests/nope": {
+  "anon": "401 Not logged in",
+  "person": "403 Only a minion asks a contraption for data",
+  "member": "403 Only a minion asks a contraption for data",
+  "outsider": "403 Only a minion asks a contraption for data",
+  "tmA": "403 Only a minion asks a contraption for data",
+  "tmB": "403 Only a minion asks a contraption for data",
+  "m1": "404 nope isn't a contraption here",
+  "m2": "404 nope isn't a contraption here"
+ },
  "GET /api/contraptions": {
   "anon": "401 Not logged in",
   "person": "200",
@@ -600,6 +610,26 @@
   "m2": "401 Unknown contraption key: send the one in its key folder (contraption.key) as Authorization: Bearer"
  },
  "PUT /api/contraptions/relay/nope/x": {
+  "anon": "401 Unknown contraption key: send the one in its key folder (contraption.key) as Authorization: Bearer",
+  "person": "403 Only a contraption's own server may call this, on Citadel's machine, not through the web",
+  "member": "403 Only a contraption's own server may call this, on Citadel's machine, not through the web",
+  "outsider": "403 Only a contraption's own server may call this, on Citadel's machine, not through the web",
+  "tmA": "401 Unknown contraption key: send the one in its key folder (contraption.key) as Authorization: Bearer",
+  "tmB": "401 Unknown contraption key: send the one in its key folder (contraption.key) as Authorization: Bearer",
+  "m1": "401 Unknown contraption key: send the one in its key folder (contraption.key) as Authorization: Bearer",
+  "m2": "401 Unknown contraption key: send the one in its key folder (contraption.key) as Authorization: Bearer"
+ },
+ "GET /api/contraptions/requests": {
+  "anon": "401 Unknown contraption key: send the one in its key folder (contraption.key) as Authorization: Bearer",
+  "person": "403 Only a contraption's own server may call this, on Citadel's machine, not through the web",
+  "member": "403 Only a contraption's own server may call this, on Citadel's machine, not through the web",
+  "outsider": "403 Only a contraption's own server may call this, on Citadel's machine, not through the web",
+  "tmA": "401 Unknown contraption key: send the one in its key folder (contraption.key) as Authorization: Bearer",
+  "tmB": "401 Unknown contraption key: send the one in its key folder (contraption.key) as Authorization: Bearer",
+  "m1": "401 Unknown contraption key: send the one in its key folder (contraption.key) as Authorization: Bearer",
+  "m2": "401 Unknown contraption key: send the one in its key folder (contraption.key) as Authorization: Bearer"
+ },
+ "POST /api/contraptions/requests/1/answer": {
   "anon": "401 Unknown contraption key: send the one in its key folder (contraption.key) as Authorization: Bearer",
   "person": "403 Only a contraption's own server may call this, on Citadel's machine, not through the web",
   "member": "403 Only a contraption's own server may call this, on Citadel's machine, not through the web",

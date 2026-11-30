@@ -20,7 +20,7 @@ export const foldersHere = (agent?: { managed?: boolean | null; configFile?: str
 /** It also edits tasks, read folders, git_sync and screenshots (the row's tasks_here). */
 export const tasksHere = (agent?: Parameters<typeof foldersHere>[0]) => foldersHere(agent) && (agent?.report?.agent ?? 0) >= TASKS_AGENT;
 
-export type FolderOp = 'add' | 'remove' | 'suggest' | 'clone' | 'task' | 'untask' | 'read' | 'git_sync' | 'screenshots' | 'server' | 'unserver' | 'jobs' | 'config';
+export type FolderOp = 'add' | 'remove' | 'suggest' | 'clone' | 'task' | 'untask' | 'read' | 'git_sync' | 'screenshots' | 'server' | 'unserver' | 'jobs' | 'program' | 'unprogram' | 'screen_lock' | 'config';
 /** What the agent is asked (public/machine-folders-agent.mjs editFolders says what each op takes). */
 export type TaskHint = { say: string; exit?: number; match?: string };
 export type FolderAsk = {
@@ -39,6 +39,7 @@ export type FolderAsk = {
   hints?: TaskHint[];
   screen?: boolean;
   server?: string;
+  program?: string;
   max_limit_h?: number | null;
   max_disk_gb?: number;
   gpu?: boolean;
@@ -49,6 +50,10 @@ export interface MachineConfig {
   servers: { name: string; run: string[] }[];
   tasks: Record<string, Record<string, { hints: TaskHint[]; screen: boolean }>>;
   jobs: { dir: string; distro?: string; folders: Record<string, string>; max_limit_h: number | null; max_disk_gb: number | null; gpu: boolean } | null;
+  /** The programs block as written (#2475): absent from an agent's module from before. */
+  programs?: { name: string; path: string; about: string; args: boolean }[];
+  /** A test box's screen lock file as written; null when the key isn't there. */
+  screen_lock?: string | null;
   hand: string[];
 }
 export type FolderAnswer = { ok: true; name?: string; path?: string; paths?: string[]; had?: boolean; adopted?: boolean; config?: MachineConfig } | { ok: false; error: string };
@@ -102,7 +107,9 @@ export function cleanConfig(v: unknown): MachineConfig | null {
         gpu: j.gpu === true,
       }
     : null;
-  return { servers, tasks, jobs, hand: strings(v.hand, 40, 60) };
+  const programs = Array.isArray(v.programs) ? v.programs.slice(0, 100).flatMap((x) => (isObject(x) && typeof x.name === 'string' && typeof x.path === 'string' ? [{ name: x.name.slice(0, 40), path: x.path.slice(0, 500), about: text(x.about, 300) ?? '', args: x.args === true }] : [])) : undefined;
+  const screen = v.screen_lock === undefined ? {} : { screen_lock: text(v.screen_lock, 500) ?? null };
+  return { servers, tasks, jobs, ...(programs ? { programs } : {}), ...screen, hand: strings(v.hand, 40, 60) };
 }
 
 /** The agent's answer as it sent it, checked. */

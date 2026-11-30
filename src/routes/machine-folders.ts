@@ -110,6 +110,13 @@ function serverNamed(v: string | undefined): string {
   return v;
 }
 
+const PROGRAM_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}$/;
+/** A program's name from the route, as the agent takes it (machine-agent.mjs PROGRAM_NAME). */
+function programNamed(v: string | undefined): string {
+  if (!v || !PROGRAM_NAME.test(v)) throw new HttpError(400, "A program's name is letters, digits, -, _ and ., at most 40, starting with a letter or digit");
+  return v;
+}
+
 /** The jobs block's limits a body changes; at least one. */
 function jobsBody(body: Record<string, unknown>) {
   const out: Pick<FolderAsk, 'max_limit_h' | 'max_disk_gb' | 'gpu' | 'folders'> = {};
@@ -195,7 +202,7 @@ export const machineFolderRoutes: Route[] = [
   },
 ];
 
-/** A folder's tasks, read folders and git_sync, and the screenshots switch, from the page (#2468), and its servers, tasks' hints and jobs block (#2472): the agent writes each. */
+/** A folder's tasks, read folders and git_sync, and the screenshots switch, from the page (#2468), its servers, tasks' hints and jobs block (#2472), and its programs and screen lock (#2475): the agent writes each. */
 export const machineTaskRoutes: Route[] = [
   {
     // { run: [argv], about?, args?, was? }: adds or changes task :task of folder :name (renamed from was).
@@ -277,6 +284,44 @@ export const machineTaskRoutes: Route[] = [
       tasksEditable(ctx);
       const server = serverNamed(ctx.params.server);
       return edit(ctx, { op: 'unserver', server }, (m) => moveTick(ctx, m, server, null));
+    },
+  },
+  {
+    // { path, about?, args?, was? }: adds or changes program :program (renamed from was), one minions marked for this PC
+    // may start with run_on_host (#2475). The agent checks the path is a program there, as its own list reads it.
+    method: 'PUT',
+    path: '/api/machines/:machine/programs/:program',
+    ...editors,
+    async handler(ctx) {
+      tasksEditable(ctx);
+      const program = programNamed(ctx.params.program);
+      const body = await readJson(ctx.req, 10_000);
+      if (typeof body.path !== 'string' || !body.path.trim() || body.path.length > 500 || body.path.includes('\0')) throw new HttpError(400, "path must be the program's full path on that computer");
+      if (body.about !== undefined && (typeof body.about !== 'string' || body.about.length > 300 || /[\r\n]/.test(body.about))) throw new HttpError(400, 'about must be one line of at most 300 characters');
+      if (body.args !== undefined && typeof body.args !== 'boolean') throw new HttpError(400, 'args must be true or false');
+      if (body.was !== undefined && (typeof body.was !== 'string' || !PROGRAM_NAME.test(body.was))) throw new HttpError(400, "was must be the program's old name");
+      return edit(ctx, { op: 'program', program, path: body.path.trim(), ...(typeof body.about === 'string' ? { about: body.about } : {}), ...(body.args === true ? { args: true } : {}), ...(typeof body.was === 'string' ? { was: body.was } : {}) });
+    },
+  },
+  {
+    method: 'DELETE',
+    path: '/api/machines/:machine/programs/:program',
+    ...editors,
+    handler(ctx) {
+      tasksEditable(ctx);
+      return edit(ctx, { op: 'unprogram', program: programNamed(ctx.params.program) });
+    },
+  },
+  {
+    // { path }: a test box's screen lock file (#2475); an empty path takes it out.
+    method: 'PUT',
+    path: '/api/machines/:machine/screen-lock',
+    ...editors,
+    async handler(ctx) {
+      tasksEditable(ctx);
+      const body = await readJson(ctx.req, 10_000);
+      if (typeof body.path !== 'string' || body.path.length > 500 || body.path.includes('\0')) throw new HttpError(400, "path must be the lock file's full path on that computer, or empty to take it out");
+      return edit(ctx, { op: 'screen_lock', path: body.path.trim() });
     },
   },
   {

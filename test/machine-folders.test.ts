@@ -115,7 +115,7 @@ test("the agent adds a folder that is there, named from it, and refuses one that
   const d = dir('Peek Auras', 'other');
   const config = join(d, 'machine-agent.json');
   writeFileSync(config, '{\n  "screenshots": true\n}\n');
-  assert.deepEqual(editFolders(config, { op: 'add', path: join(d, 'Peek Auras') }), { name: 'Peek-Auras', path: join(d, 'Peek Auras'), config: { servers: [], tasks: {}, jobs: null, hand: [] } }, 'with the file as the page shows it');
+  assert.deepEqual(editFolders(config, { op: 'add', path: join(d, 'Peek Auras') }), { name: 'Peek-Auras', path: join(d, 'Peek Auras'), config: { servers: [], tasks: {}, jobs: null, programs: [], screen_lock: null, hand: [] } }, 'with the file as the page shows it');
   assert.equal(readFileSync(`${config}.bak`, 'utf8'), '{\n  "screenshots": true\n}\n', 'the old text is kept beside it');
   assert.deepEqual([...loadConfig(config).workspaces.keys()], ['Peek-Auras'], 'the agent reads what it wrote');
   assert.throws(() => editFolders(config, { op: 'add', path: join(d, 'Peek Auras') }), /already there, as folder Peek-Auras/);
@@ -341,7 +341,9 @@ test("a task's hints and screen switch are written with it, checked as the agent
     servers: [{ name: 'godot', run: ['uvx', 'godot-ai', 'attach'] }],
     tasks: { delve: { build: { hints: [{ match: 'locked', say: 'Close the editor' }], screen: true } } },
     jobs: { dir: '/j', folders: { art: '/w/art' }, max_limit_h: null, max_disk_gb: 50, gpu: true },
-    hand: ['screen_lock'],
+    programs: [],
+    screen_lock: '/tmp/screen.lock',
+    hand: [],
   });
   assert.equal(readFileSync(config, 'utf8'), SERVERS, 'a look writes nothing');
   assert.equal(existsSync(`${config}.bak`), false);
@@ -381,6 +383,82 @@ test("the jobs block's limits and folders each change only their own key; its di
   editFolders(config, { op: 'jobs', max_limit_h: 3, gpu: true, folders: { renders: join(d, 'renders') } });
   const j = loadConfig(config).jobs;
   assert.deepEqual([j?.max_limit_h, j?.gpu, [...(j?.folders ?? [])]], [3, true, [['renders', join(d, 'renders')]]]);
+});
+
+test('a program is added, changed, renamed and taken out as one entry: the rest of a hand-written file stays byte for byte', () => {
+  const d = dir('bin', 'Godot');
+  const config = join(d, 'machine-agent.json');
+  const exe = join(d, 'bin', 'blender.exe');
+  writeFileSync(exe, '');
+  writeFileSync(join(d, 'Godot', 'godot.exe'), '');
+  writeFileSync(config, HAND);
+  editFolders(config, { op: 'program', program: 'blender', path: exe, about: 'Blender', args: true });
+  assert.equal(readFileSync(config, 'utf8'), HAND.replace('godot.exe" } }', `godot.exe" }, "blender": { "path": ${JSON.stringify(exe)}, "about": "Blender", "args": true } }`), 'a one-line block stays one line');
+  assert.equal(readFileSync(`${config}.bak`, 'utf8'), HAND, 'the old text is kept beside it');
+  // Changed in place, keeping a key of its own the page doesn't edit; a %VAR% is written as typed.
+  const own = HAND.replace('godot.exe" }', 'godot.exe", "note": "mine" }');
+  writeFileSync(config, own);
+  editFolders(config, { op: 'program', program: 'godot', path: '%GAMES%/Godot/godot.exe', args: false }, { GAMES: d });
+  assert.equal(readFileSync(config, 'utf8'), own.replace('"C:\\\\Godot\\\\godot.exe", "note"', '"%GAMES%/Godot/godot.exe", "note"'));
+  // Renamed: the old name goes, the new one keeps its own keys; taken out, the block stays as an empty one.
+  editFolders(config, { op: 'program', program: 'godot.4', was: 'godot', path: exe, about: '' });
+  assert.deepEqual(JSON.parse(readFileSync(config, 'utf8')).programs, { 'godot.4': { path: exe, note: 'mine' } });
+  editFolders(config, { op: 'unprogram', program: 'godot.4' });
+  assert.equal(readFileSync(config, 'utf8'), HAND.replace('{ "godot": { "path": "C:\\\\Godot\\\\godot.exe" } }', '{}'));
+  // A file with no programs yet gets the block, and the agent's own list reads what it wrote.
+  writeFileSync(config, '{}');
+  const done = editFolders(config, { op: 'program', program: 'blender', path: exe, args: true });
+  assert.deepEqual([...loadConfig(config).programs], [['blender', { name: 'blender', path: exe, about: '', args: true }]]);
+  assert.deepEqual(done.config.programs, [{ name: 'blender', path: exe, about: '', args: true }], 'the page reads it back as written');
+  // What loadPrograms would leave out, or startProgram couldn't start, is refused, and nothing is written.
+  writeFileSync(config, HAND);
+  const bad = (ask: Record<string, unknown>, why: RegExp) => assert.throws(() => editFolders(config, { op: 'program', program: 'x', path: exe, ...ask }, {}), why);
+  bad({ program: '-bad' }, /can't be a program's name/);
+  bad({ program: 'a b' }, /can't be a program's name/);
+  bad({ path: '' }, /full path/);
+  bad({ path: 'blender.exe' }, /must be a full path/);
+  bad({ path: '%NOPE%\\x.exe' }, /NOPE is not set on this computer/);
+  bad({ path: join(d, 'missing.exe') }, /isn't there on this computer/);
+  bad({ path: join(d, 'bin') }, /is a folder, not a program/);
+  bad({ about: 'two\nlines' }, /one line of at most 300/);
+  bad({ args: 'yes' }, /yes or no/);
+  bad({ program: 'godot', was: 'nope' }, /no program "nope"/);
+  bad({ program: 'godot', was: 'x' }, /no program "x"/);
+  editFolders(config, { op: 'program', program: 'other', path: exe });
+  bad({ program: 'other', was: 'godot' }, /already a program called other/);
+  assert.throws(() => editFolders(config, { op: 'unprogram', program: 'nope' }), /no program "nope"/);
+  writeFileSync(config, '{ "programs": [] }');
+  bad({}, /"programs" in .* isn't \{ <name>: \{ path \} \}: fix it by hand first/);
+  assert.equal(readFileSync(config, 'utf8'), '{ "programs": [] }');
+  // A key written twice can't be taken out safely: refused with the line to write by hand.
+  const twice = '{ "programs": { "godot": { "path": "/a" }, "godot": { "path": "/b" } } }';
+  writeFileSync(config, twice);
+  assert.throws(() => editFolders(config, { op: 'unprogram', program: 'godot' }), /a key twice\?\): .*there by hand, taking out "programs" → "godot"/);
+  assert.equal(readFileSync(config, 'utf8'), twice);
+});
+
+test("a test box's screen lock is set and cleared as its own key, and refused where the agent couldn't take it", () => {
+  const d = dir('locks');
+  const config = join(d, 'machine-agent.json');
+  writeFileSync(config, SERVERS);
+  const lock = join(d, 'locks', 'screen.lock');
+  editFolders(config, { op: 'screen_lock', path: lock });
+  assert.equal(readFileSync(config, 'utf8'), SERVERS.replace('"/tmp/screen.lock"', JSON.stringify(lock)), "the file needn't be there yet, only its folder");
+  assert.equal(loadConfig(config).screenLock, lock, 'the agent takes the lock the page wrote');
+  const cleared = editFolders(config, { op: 'screen_lock', path: '' });
+  assert.equal(readFileSync(config, 'utf8'), SERVERS.replace(',\n    "screen_lock": "/tmp/screen.lock"', ''));
+  assert.equal(cleared.config.screen_lock, null);
+  // A file with none gets it at the end.
+  writeFileSync(config, HAND);
+  assert.equal(editFolders(config, { op: 'screen_lock', path: lock }).config.screen_lock, lock);
+  assert.equal(readFileSync(config, 'utf8'), HAND.replace('godot.exe" } }\n', `godot.exe" } },\n    "screen_lock": ${JSON.stringify(lock)}\n`));
+  assert.throws(() => editFolders(config, { op: 'screen_lock', path: join(d, 'nowhere', 'screen.lock') }), /The screen lock's folder: .*does not exist on this computer/);
+  assert.throws(() => editFolders(config, { op: 'screen_lock', path: 'screen.lock' }), /must be a full path/);
+  assert.equal(JSON.parse(readFileSync(config, 'utf8')).screen_lock, lock, 'nothing written');
+  // Clearing one that isn't there changes nothing.
+  writeFileSync(config, '{}');
+  editFolders(config, { op: 'screen_lock', path: '' });
+  assert.equal(readFileSync(config, 'utf8'), '{}');
 });
 
 const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, stdio: 'pipe' });
@@ -529,6 +607,9 @@ test('its owner adds, clones and takes out folders from the page; the agent writ
     [`/api/machines/${machine.id}/servers/evil`, { run: ['calc'] }, 'PUT'],
     [`/api/machines/${machine.id}/servers/evil`, undefined, 'DELETE'],
     [`/api/machines/${machine.id}/jobs-block`, { max_disk_gb: 1 }, 'PATCH'],
+    [`/api/machines/${machine.id}/programs/evil`, { path: '/bin/sh' }, 'PUT'],
+    [`/api/machines/${machine.id}/programs/godot`, undefined, 'DELETE'],
+    [`/api/machines/${machine.id}/screen-lock`, { path: '/tmp/x.lock' }, 'PUT'],
   ] as const) {
     assert.equal((await dana(path, body, method)).status, 404, `${method} ${path} from someone else's account`);
   }
@@ -539,7 +620,7 @@ test('its owner adds, clones and takes out folders from the page; the agent writ
   // Servers, a task's hints and screen, and the jobs block (#2472): each through the agent, and the page reads them back.
   const mt = `/api/machines/${machine.id}`;
   const shown = await call(`${mt}/config`);
-  assert.deepEqual([shown.config.servers, shown.config.jobs, shown.config.hand], [[], null, ['programs']], 'what is still a hand edit');
+  assert.deepEqual([shown.config.servers, shown.config.jobs, shown.config.programs, shown.config.screen_lock, shown.config.hand], [[], null, [{ name: 'godot', path: '/opt/godot/godot', about: '', args: false }], null, []], 'nothing is left a hand edit');
   const served = await call(`${mt}/servers/tool`, { run: ['node', 'tool.mjs', '--port', '0'] }, 'PUT');
   assert.deepEqual(served.config.servers, [{ name: 'tool', run: ['node', 'tool.mjs', '--port', '0'] }]);
   assert.deepEqual(JSON.parse(readFileSync(config, 'utf8')).servers, { tool: { run: ['node', 'tool.mjs', '--port', '0'] } });
@@ -567,6 +648,29 @@ test('its owner adds, clones and takes out folders from the page; the agent writ
   const missing = await s.call(`${mt}/jobs-block`, { folders: { renders: join(home, 'repo-b'), gone: join(home, 'nowhere') } }, 'PATCH');
   assert.equal(missing.status, 422, "a folder that isn't there");
   writeFileSync(config, spliceAt(readFileSync(config, 'utf8'), ['jobs'], null)!);
+  // Programs and a test box's screen lock (#2475): each through the agent, and its own list reads them back.
+  const prog = join(home, 'repo-b', 'tool.sh');
+  writeFileSync(prog, '');
+  const programmed = await call(`${mt}/programs/tool`, { path: prog, about: 'A tool', args: true }, 'PUT');
+  assert.deepEqual(
+    programmed.config.programs.map((p: { name: string }) => p.name),
+    ['godot', 'tool'],
+  );
+  assert.deepEqual(JSON.parse(readFileSync(config, 'utf8')).programs.tool, { path: prog, about: 'A tool', args: true });
+  await until('the agent to list the program', async () => ((await row()) as Row & { programs?: { name: string }[] | null }).programs?.some((p) => p.name === 'tool'));
+  const noProgram = await s.call(`${mt}/programs/x`, { path: join(home, 'nowhere') }, 'PUT');
+  assert.equal(noProgram.status, 422, "a program that isn't there");
+  assert.match(String((noProgram.data as { error: string }).error), /isn't there on this computer/);
+  assert.equal((await s.call(`${mt}/programs/a%20b`, { path: prog }, 'PUT')).status, 400, 'a name the agent would leave out');
+  assert.equal((await s.as({ token: agentToken(s.data, ticket.id) })(`${mt}/programs/evil`, { path: prog }, 'PUT')).status, 403, "a minion can't add a program");
+  assert.deepEqual(
+    (await call(`${mt}/programs/tool`, undefined, 'DELETE')).config.programs.map((p: { name: string }) => p.name),
+    ['godot'],
+  );
+  const locked = await call(`${mt}/screen-lock`, { path: join(home, 'screen.lock') }, 'PUT');
+  assert.equal(locked.config.screen_lock, join(home, 'screen.lock'));
+  assert.equal((await call(`${mt}/screen-lock`, { path: '' }, 'PUT')).config.screen_lock, null);
+  assert.equal(JSON.parse(readFileSync(config, 'utf8')).screen_lock, undefined);
 
   // Ticked, then taken out: it is unticked too, and the folder itself stays.
   await call(`/api/machines/${machine.id}`, { lend: { server: null, workspaces: ['repo-a'] } }, 'PATCH');

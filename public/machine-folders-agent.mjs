@@ -4,9 +4,9 @@
 // writes machine-agent.json itself: only the one entry under "workspaces" changes, the rest of the text stays as its
 // owner wrote it. Since #2468 its tasks, read folders, git_sync and the screenshots switch are edited there the same way. The agent downloads this file from the
 // app at each use (machine-agent.mjs takeModule), as it does role-setup-agent.mjs, and it imports the agent beside it.
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, isAbsolute, join } from 'node:path';
 import { expand, hostPath, NAME, realDir, run } from './machine-agent.mjs';
 
 /** Where the JSON value starting at i ends. Loose on purpose: spliceFolder checks its result by parsing it. */
@@ -205,10 +205,12 @@ const save = (file, text, out) => out !== text && writeConfig(file, out);
 const PAGE_KEYS = new Set(['path', 'read', 'git_sync', 'tasks']);
 /** The keys of a task the page edits. */
 const TASK_KEYS = new Set(['run', 'about', 'args', 'hints', 'screen']);
-/** The top-level keys the page edits; the rest (screen_lock, programs, …) stay hand edits. */
-const TOP_KEYS = new Set(['workspaces', 'servers', 'screenshots', 'jobs']);
+/** The top-level keys the page edits; any other stays a hand edit. */
+const TOP_KEYS = new Set(['workspaces', 'servers', 'screenshots', 'jobs', 'programs', 'screen_lock']);
 /** An MCP server's name, as machine-agent.mjs SERVER_NAME (kept here: an agent from before has no export of it). */
 const SERVER_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,59}$/;
+/** A program's name, as machine-agent.mjs PROGRAM_NAME (kept here for the same reason). */
+const PROGRAM_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}$/;
 /** The jobs block's time limit when it gives none (machine-agent.mjs JOB_LIMIT_H). */
 const JOB_LIMIT_H = 12;
 
@@ -244,7 +246,10 @@ export function shownConfig(raw) {
         gpu: j.gpu === true,
       }
     : null;
-  return { servers, tasks, jobs, hand: Object.keys(raw).filter((k) => !TOP_KEYS.has(k)) };
+  // Each program as written (a %VAR% stays as it is), those loadPrograms would leave out too: the card lists its problem.
+  const programs = Object.entries(isObject(raw.programs) ? raw.programs : {}).flatMap(([name, p]) => (isObject(p) && typeof p.path === 'string' ? [{ name, path: p.path, about: typeof p.about === 'string' ? p.about : '', args: p.args === true }] : []));
+  const screen_lock = raw.screen_lock === undefined ? null : String(raw.screen_lock);
+  return { servers, tasks, jobs, programs, screen_lock, hand: Object.keys(raw).filter((k) => !TOP_KEYS.has(k)) };
 }
 
 /** A task's hints as the page sends them, checked as the agent reads them: what to say, on an exit code or a pattern in its output. */
@@ -298,6 +303,9 @@ function cleanTask(ask) {
  * - task also takes hints ([{ say, exit?, match? }], [] takes them out) and screen (false: it doesn't wait for the screen).
  * - server { server, was?, run }: an MCP server this computer offers (#439), added, changed or renamed; unserver { server }.
  * - jobs { max_limit_h?, max_disk_gb?, gpu?, folders? }: the jobs block's limits (editJobs).
+ * - program { program, was?, path, about?, args? }: a program minions marked for this PC may start (run_on_host), added,
+ *   changed or renamed (editProgram); unprogram { program }.
+ * - screen_lock { path }: a test box's screen lock file; an empty path takes the key out.
  * - config {}: changes nothing. Every op answers with config, the file as the page shows it (shownConfig).
  * @returns {{ name?: string, path?: string, config: ReturnType<typeof shownConfig> }}
  */
@@ -417,6 +425,20 @@ function editOne(file, ask, env) {
     return {};
   }
   if (ask.op === 'jobs') return editJobs(file, text, raw, ask, env);
+  if (ask.op === 'program' || ask.op === 'unprogram') return editProgram(file, text, raw, ask, env);
+  if (ask.op === 'screen_lock') {
+    const typed = String(ask.path ?? '').trim();
+    if (typed) {
+      // As loadConfig reads it: the file needn't be there yet, but its folder must.
+      try {
+        realDir(dirname(expand(typed, env)));
+      } catch (err) {
+        throw new Error(`The screen lock's folder: ${err.message} on this computer`);
+      }
+    }
+    save(file, text, spliced(file, text, ['screen_lock'], typed || null, typed ? `set screen_lock to ${typed}` : 'take out screen_lock'));
+    return {};
+  }
   if (ask.op !== 'add') throw new Error(`"${ask.op}" isn't something this agent does to folders`);
   const typed = String(ask.path ?? '').trim();
   if (!typed) throw new Error('Give the full path of a folder on that computer');
@@ -493,6 +515,52 @@ function editJobs(file, text, raw, ask, env) {
   let out = text;
   for (const [k, v] of changes) out = spliced(file, out, ['jobs', k], v, `${v === null ? 'take out' : 'set'} jobs → ${k}`);
   save(file, text, out);
+  return {};
+}
+
+/**
+ * A program of the programs block (Build 7 T8). What loadPrograms would leave out is refused here, and a path that isn't
+ * a file on this computer too: startProgram would refuse it at every start. Keys of its own the page doesn't edit stay.
+ */
+function editProgram(file, text, raw, ask, env) {
+  if (raw.programs !== undefined && !isObject(raw.programs)) throw new Error(`"programs" in ${file} isn't { <name>: { path } }: fix it by hand first`);
+  const programs = raw.programs ?? {};
+  const name = String(ask.program ?? '').trim();
+  const at = (n) => ['programs', n];
+  if (ask.op === 'unprogram') {
+    if (!Object.hasOwn(programs, name)) throw new Error(`There is no program "${name}" in ${file}`);
+    save(file, text, spliced(file, text, at(name), null, `take out program ${name}`));
+    return {};
+  }
+  if (!PROGRAM_NAME.test(name)) throw new Error(`"${name}" can't be a program's name: use letters, digits, -, _ and ., at most 40, starting with a letter or digit`);
+  const was = ask.was === undefined ? name : String(ask.was);
+  if (was !== name && !Object.hasOwn(programs, was)) throw new Error(`There is no program "${was}" in ${file}`);
+  if (was !== name && Object.hasOwn(programs, name)) throw new Error(`There is already a program called ${name}`);
+  const typed = typeof ask.path === 'string' ? ask.path.trim() : '';
+  if (!typed || typed.length > 500 || typed.includes('\0')) throw new Error("Give the program's full path on that computer");
+  let path;
+  try {
+    path = expand(typed, env);
+  } catch (err) {
+    throw new Error(`${err.message}, so ${typed} can't be found`);
+  }
+  if (!isAbsolute(path)) throw new Error(`${typed} must be a full path`);
+  let isFile = false;
+  try {
+    isFile = statSync(path).isFile();
+  } catch {
+    throw new Error(`${typed} isn't there on this computer`);
+  }
+  if (!isFile) throw new Error(`${typed} is a folder, not a program`);
+  const about = ask.about === undefined ? '' : ask.about;
+  if (typeof about !== 'string' || about.length > 300 || /[\r\n]/.test(about)) throw new Error("A program's about is one line of at most 300 characters");
+  if (ask.args !== undefined && typeof ask.args !== 'boolean') throw new Error('"takes arguments" is yes or no');
+  const value = { ...(isObject(programs[was]) ? programs[was] : {}), path: typed, about: about.trim(), args: ask.args === true };
+  if (!value.about) delete value.about;
+  if (!value.args) delete value.args;
+  const what = `${Object.hasOwn(programs, was) ? 'change' : 'add'} program ${name}`;
+  const out = was === name ? text : spliced(file, text, at(was), null, what);
+  save(file, text, spliced(file, out, at(name), value, what));
   return {};
 }
 

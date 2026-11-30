@@ -89,7 +89,7 @@ repeat the file. The check below reads a handoff the message names.
 A minion started on a handoff re-checks its premise first: the sha the handoff names against current
 local `main` (`git log <sha>..main -- <paths in play>`, `git log main --grep`), before it builds. When
 the premise is false or already shipped, it stops and says so on a card with what it found; it does
-not fix something nearby instead. The handoff's "Checked on main <sha>" line is what it re-checks from.
+not fix something nearby instead. Its start prompt carries this check; the sha in part 4 is what it re-checks from.
 
 ## Writing a handoff
 

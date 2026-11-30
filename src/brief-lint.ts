@@ -31,7 +31,7 @@ export function briefWarning(text: string): string | null {
   const missing = [
     !QUOTE.test(text) && 'no quoted words from a person (their ask in quotes, with who and the date)',
     !DONE_WHEN.test(text) && 'no "Done when" (the end state a person can see or check)',
-    !SHIPPED.test(text) && 'no "Already shipped on this" (what git and the minions list show today, with the date, or "nothing found")',
+    !SHIPPED.test(text) && 'no "Already shipped on this" (what git and the minions list show today, with the main sha it was checked on, and the date, or "nothing found")',
     !LEAVE_ALONE.test(text) && 'no "Leave alone" (what the minion must not touch)',
   ].filter(Boolean);
   if (!missing.length) return null;

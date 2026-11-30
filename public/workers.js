@@ -182,7 +182,7 @@ export function workersPanel(page) {
     );
   };
   /** The turns the scheduler holds back, with its own reason. */
-  const waitingLines = () => (w?.booked?.waiting.length ? h('ul', { class: 'st-heavy' }, ...w.booked.waiting.map((x) => h('li', { class: 'small', title: x.why }, h('span', { class: 'st-heavy-what' }, `${[x.scheme, x.who].filter(Boolean).join(' ')} waits: ${x.why}`)))) : '');
+  const waitingLines = () => (w?.booked?.waiting.length ? h('ul', { class: 'st-heavy' }, ...w.booked.waiting.map((x) => h('li', { class: 'small muted', title: x.why }, h('span', { class: 'st-heavy-what' }, `${[x.scheme, x.who].filter(Boolean).join(' ')} waits: ${x.why}`)))) : '');
   /** @param {number} id */
   const heavyOn = (id) => w?.heavy.machines.find((m) => m.id === id)?.jobs ?? [];
   /** @param {WorkerPlace} p @param {HTMLElement | string | null} chip @param {(string | [string, string] | false | null | 0)[][]} notes @param {(HTMLElement | string)[] | false | null} controls */

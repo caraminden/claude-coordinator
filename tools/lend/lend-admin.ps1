@@ -80,8 +80,11 @@ try {
 }
 
 # 3. WSL 2, only when it is missing: it is the one install that needs a restart.
+$ErrorActionPreference = 'Continue' # wsl.exe's "not installed" words go to stderr, which Stop would turn into an end
 & wsl.exe --version *> $null
-if ($LASTEXITCODE -ne 0 -and -not $Box) {
+$wslCode = $LASTEXITCODE
+$ErrorActionPreference = 'Stop'
+if ($wslCode -ne 0 -and -not $Box) {
   Write-Host 'Installing WSL 2...'
   & wsl.exe --install --no-distribution
   if ($LASTEXITCODE) {

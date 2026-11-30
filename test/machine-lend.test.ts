@@ -99,7 +99,7 @@ test('the one line runs what Citadel serves', { skip, timeout: 60_000 }, async (
  * with an agent's task holding TOKEN, Start-Process (the UAC prompt) writes the admin step's result, and
  * Invoke-RestMethod keeps what it would post. Returns each post's body and the admin step's arguments.
  */
-async function runPaste(o: { code?: string; machine?: string; machineId?: number; admin?: Record<string, unknown> | 'no'; agentSays?: string }) {
+async function runPaste(o: { code?: string; machine?: string; machineId?: number; admin?: Record<string, unknown> | 'no'; agentSays?: string; wslMissing?: boolean }) {
   const home = mkdtempSync(join(dir, 'home-'));
   const node = join(home, 'coordinator-agent', 'node-v24.11.1');
   mkdirSync(node, { recursive: true });
@@ -109,6 +109,8 @@ async function runPaste(o: { code?: string; machine?: string; machineId?: number
   const log = join(home, 'posts.jsonl');
   const admin = o.admin === 'no' ? null : (o.admin ?? { git: 'installed', runner: 'installed', wsl: 'here', boot: 'added', restart: false, why: {} });
   const stubs = [
+    // The wsl.exe that ships with Windows, with WSL not installed: its words go to stderr, which a paste under Stop must not end on.
+    ...(o.wslMissing ? ["function wsl.exe { Write-Error 'The Windows Subsystem for Linux is not installed.'; $global:LASTEXITCODE = 1 }"] : []),
     `$env:USERPROFILE = '${home}'`,
     "$env:PROCESSOR_ARCHITECTURE = 'AMD64'",
     "function curl.exe { $i = [array]::IndexOf($args, '-fsSLo'); if ($i -ge 0) { Set-Content -Path $args[$i + 1] -Value 'stub' }; $global:LASTEXITCODE = 0 }",
@@ -194,6 +196,13 @@ test('an update finds its token in the task it replaces and registers nothing ne
   assert.equal(renamed.r.status, 0, renamed.r.stderr);
   assert.equal(renamed.posts.at(-1)!.body.steps.at(-1)!.text, 'sams-pc is up to date.');
   assert.equal((await runPaste({ machine: 'sams-laptop', machineId: 8 })).posts.length, 0, "another machine's id finds no task");
+});
+
+test('A PC whose wsl.exe says WSL is not installed goes on to the admin step, with no raw error', { skip, timeout: 120_000 }, async () => {
+  const r = await runPaste({ machine: 'sams-pc', wslMissing: true });
+  const steps = r.posts.at(-1)!.body.steps;
+  assert.deepEqual(steps.map((x) => `${x.key} ${x.state}`).slice(-2), ['boot ok', 'done ok']);
+  assert.ok(steps.some((x) => x.key === 'admin' && x.state === 'ok'));
 });
 
 test('No on the UAC prompt stops it with what to do; a failed install is a red step, and WSL just installed waits on a restart', { skip, timeout: 120_000 }, async () => {

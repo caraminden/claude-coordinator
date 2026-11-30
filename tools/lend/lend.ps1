@@ -112,8 +112,11 @@
     # later; older ones want --allow-unsafe (a corruption risk), so they are left as they are.
     $wslVer = $null
     if (Get-Command wsl.exe -ErrorAction SilentlyContinue) {
+      # The wsl.exe that ships with Windows, with WSL not installed, prints its words to stderr: under Stop that ends the paste, so Continue here.
+      $ErrorActionPreference = 'Continue'
       $v = @(& wsl.exe --version 2> $null) | ForEach-Object { $_ -replace "`0", '' } | Select-String '(\d+)\.(\d+)\.(\d+)' | Select-Object -First 1
       if ($v) { $wslVer = [version]"$($v.Matches[0].Groups[1]).$($v.Matches[0].Groups[2]).$($v.Matches[0].Groups[3])" }
+      $ErrorActionPreference = 'Stop'
     }
     $distros = @()
     if (Get-Command wsl.exe -ErrorAction SilentlyContinue) { $distros = @(Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss' -ErrorAction SilentlyContinue | ForEach-Object { Get-ItemProperty $_.PSPath } | Where-Object { $_.DistributionName -and $_.BasePath }) }

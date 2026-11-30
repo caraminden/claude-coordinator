@@ -30,6 +30,8 @@ export const BUSY = {
   quietMs: 5 * MIN,
   /** What a CI job needs in memory, per thread of its size (a plain 4-thread job: 4 GB). */
   memPerThreadGb: 1,
+  /** A measured need counts at most this share of the PC's memory: a kind that peaked on a bigger PC must not wait for ever for room a small one never has (friends' PCs F5 review). */
+  memNeedMaxShare: 0.75,
   /** A machine agent's word on what is in front holds this long (it says every 30 seconds). */
   frontStaleMs: 2 * MIN,
   /** A runner agent's load sample older than this says nothing about now (it sends one every 30 seconds). */
@@ -358,7 +360,10 @@ export class OwnerBusy {
     const f = this.fronts.get(machine);
     const s = this.d.sample(machine);
     const fresh = s && now - s.at < BUSY.sampleStaleMs ? s : null;
-    const busy = this.watch(machine).see({ now, front: f && now - f.at < BUSY.frontStaleMs ? f.front : null, ownerCpu: fresh ? ownerCpu(fresh, this.d.ci?.(machine, fresh.os) ?? 0) : null, memFree: fresh ? fresh.mem_free : null, memNeed: memNeedGb * 1024 ** 3 }, this.d.owner(machine));
+    const busy = this.watch(machine).see(
+      { now, front: f && now - f.at < BUSY.frontStaleMs ? f.front : null, ownerCpu: fresh ? ownerCpu(fresh, this.d.ci?.(machine, fresh.os) ?? 0) : null, memFree: fresh ? fresh.mem_free : null, memNeed: Math.min(memNeedGb * 1024 ** 3, fresh ? fresh.mem_total * BUSY.memNeedMaxShare : Infinity) },
+      this.d.owner(machine),
+    );
     return { pause: this.pauseOf(machine, now), busy, held: this.held(machine) };
   }
 

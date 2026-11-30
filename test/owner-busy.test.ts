@@ -472,3 +472,11 @@ test("the memory gate waits for a kind's measured memory where there is one, a G
   assert.equal(new BusyWatch().see(quiet(T0, { memFree: free, memNeed: memNeedGb(guessed) * GB }), 'Cara'), null, 'guessed 4 GB fits in 8 free');
   assert.equal(new BusyWatch().see(quiet(T0, { memFree: free, memNeed: memNeedGb(measured) * GB }), 'Cara')?.why, 'only 8 GB of memory free, and the next job needs 10.5 GB');
 });
+
+test("a measured memory need over three quarters of a PC's memory counts as three quarters, so a bigger PC's peak never holds a small one for ever (friends' PCs F5 review)", () => {
+  const w = world([]);
+  w.setSample(2, 25);
+  assert.equal(offWords(w.busy.look(7, 40)), null, '40 GB asked on a 32 GB PC with 25 free: capped at 24');
+  w.setSample(2, 20);
+  assert.equal(offWords(w.busy.look(7, 40)), 'is stepping back: only 20 GB of memory free, and the next job needs 24 GB');
+});

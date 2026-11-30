@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { jumpParts, linkThreadRefs, linkUrls, prLinkOpen, prNumberRoute, prOwnerRoute, prUrlParts, threadNumberHref } from '../public/threadrefs.js';
+import { appPathLinks, jumpParts, linkThreadRefs, linkUrls, prLinkOpen, prNumberRoute, prOwnerRoute, prUrlParts, threadNumberHref } from '../public/threadrefs.js';
 import { threadHref } from '../public/base.js';
 
 const link = (html, titleOf) => linkThreadRefs(html, 2, titleOf);
@@ -324,4 +324,21 @@ test('"PRs (#115 and #146)" reads every number after "PRs" as a PR, not a minion
     );
   assert.equal(lnk('The tech tree PRs (#115 and #146) and the walk fixes (PR #186)'), `The tech tree ${ghPr(115, 'PRs (#115')} and ${ghPr(146, '#146')}) and the walk fixes (${toOwner('PR #186')})`);
   assert.equal(lnk('PRs: #115, #146'), `${ghPr(115, 'PRs: #115')}, ${ghPr(146, '#146')}`);
+});
+
+test('appPathLinks: a bare Citadel app path in card text becomes a markdown link (#2488)', () => {
+  const to = '%2Fapps%2Fpeek-auras%2F%23%2Frequests%2Frq_656d73a46cf85561';
+  // The text Peek Auras' minion put on its card, word for word.
+  assert.equal(appPathLinks(`Open it at /c/#/apps/peek-auras?to=${to} with the game running.`), `Open it at [peek-auras](#/apps/peek-auras?to=${to}) with the game running.`);
+  assert.equal(appPathLinks(`See #/apps/peek-auras?to=${to}.`), `See [peek-auras](#/apps/peek-auras?to=${to}).`);
+  assert.equal(appPathLinks('Open /c/#/apps/mandate'), 'Open [mandate](#/apps/mandate)');
+  // A markdown link to the /c/ form keeps its words, with a route the card can follow.
+  assert.equal(appPathLinks(`[Open the request](/c/#/apps/peek?to=x)`), '[Open the request](#/apps/peek?to=x)');
+  assert.equal(appPathLinks('[Open the request](#/apps/peek?to=x)'), '[Open the request](#/apps/peek?to=x)');
+  // Code spans, other routes and plain text stay as they are.
+  assert.equal(appPathLinks('run `/c/#/apps/peek` now'), 'run `/c/#/apps/peek` now');
+  assert.equal(appPathLinks('see #/p/2/t/4 and #12'), 'see #/p/2/t/4 and #12');
+  assert.equal(appPathLinks('no links here'), 'no links here');
+  const fenced = 'Run:\n```bash\ncurl /c/#/apps/peek\n```\nthen /c/#/apps/peek';
+  assert.equal(appPathLinks(fenced), 'Run:\n```bash\ncurl /c/#/apps/peek\n```\nthen [peek](#/apps/peek)');
 });

@@ -28,6 +28,7 @@ import { answerNow } from './inbox.js';
 import { cardAttachments } from './composer.js';
 import { pastedFiles } from './paste.js';
 import { refreshViewerBar, setViewerGallery } from './artifacts.js';
+import { appPathLinks } from './threadrefs.js';
 import { jobRecipe } from './jobs.js';
 
 /**
@@ -606,9 +607,12 @@ export function settleSpend(log, data) {
 
 // ---------- question cards ----------
 
-/** A card's question or option text: plain, unless it holds a fenced block or a link to a Citadel page, which draw as in a reply (header, Copy, #898). */
+/** A card's question or option text: plain, unless it holds a fenced block or a link to a Citadel page (a bare app path too), which draw as in a reply (header, Copy, #898). */
 /** @param {string} text @param {number} ticketId */
-const cardText = (text, ticketId) => (/^ {0,3}(```|~~~)/m.test(text) || /\]\(#\//.test(text) ? markdown(text, ticketId) : text);
+const cardText = (text, ticketId) => {
+  const linked = appPathLinks(text); // a bare app path ("/c/#/apps/…") is a link too (#2488)
+  return /^ {0,3}(```|~~~)/m.test(linked) || /\]\(#\//.test(linked) ? markdown(linked, ticketId) : text;
+};
 
 /** A cabal forming card's members, one row each: what it does, its cost and when it starts, with its model small and muted. */
 /** @param {RosterRow[]} rows */

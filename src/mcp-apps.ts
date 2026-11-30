@@ -224,7 +224,7 @@ export const CONTRAPTION_READ = {
 /** Asking a contraption for data (#2459, src/app-requests.ts): minions; the server checks whom it may ask. */
 export const CONTRAPTION_REQUEST = {
   name: 'contraption_request',
-  description: `Ask one of the ${APP_NAME} apps (contraptions such as peek-auras) for data you need from a person's use of it: a game clip, a capture, a log. The app either answers at once (the files land in this scheme's shared folder, under inbox/<app>/<login>/request-<id>/, and you carry on) or needs the person to do something in it: then you get its id and a link to the app's page for it, and you are woken with one message when it is answered, declined or cancelled, in any state. Meanwhile do what doesn't need the data; with nothing left, seal yourself with a note like "waiting on Cara: 1 clip in Peek Auras" and end your turn. With only app, it lists the requests the app takes (name, title, input schema); with open: true, your open requests there; with cancel, it ends one of yours. It asks this minion's owner unless ask names a member or says "anyone" (every member with the app; the first to take it has it). At most 10 open at once; requests never expire.`,
+  description: `Ask one of the ${APP_NAME} apps (contraptions such as peek-auras) for data you need from a person's use of it: a game clip, a capture, a log. The app either answers at once (the files land in this scheme's shared folder, under inbox/<app>/<login>/request-<id>/, and you carry on) or needs the person to do something in it: then you get its id, Citadel posts a request card in this chat and a Needs-you row for the person (so don't post a card of your own for it), the reply hands you a markdown link to the request's page to paste if you mention it, and you are woken with one message when it is answered, declined or cancelled, in any state. Meanwhile do what doesn't need the data; with nothing left, seal yourself with a note like "waiting on Cara: 1 clip in Peek Auras" and end your turn. With only app, it lists the requests the app takes (name, title, input schema); with open: true, your open requests there; with cancel, it ends one of yours. It asks this minion's owner unless ask names a member or says "anyone" (every member with the app; the first to take it has it). At most 10 open at once; requests never expire.`,
   inputSchema: {
     type: 'object',
     properties: {
@@ -376,19 +376,22 @@ export async function runAppsTool(name: string, args: Record<string, unknown>): 
 
 type Shown = { id: string; title: string; asked: string; claimed_by: string | null; status: string; open: string | null; says: string | null; progress: { line: string | null } | null; at: string };
 
+/** A request's page as a markdown link a minion pastes into a reply (#2488): the `#/` route, which chats and cards both follow. */
+const requestMd = (app: string, link: string) => `[Open the request in ${app}](${link.replace(/^\/c\/#\//, '#/')})`;
+
 /** contraption_request's answer, as the minion reads it. */
 function requestText(app: string, r: Record<string, unknown>): string {
   if (typeof r.cancelled === 'string') return `Cancelled ${r.cancelled}; ${app} is told.`;
   if (Array.isArray(r.requests)) {
     if (!r.requests.length) return `No open requests of yours in ${app}.`;
-    return (r.requests as Shown[]).map((q) => `- ${q.id}: "${q.title}" asks ${q.claimed_by ?? q.asked}, since ${pacificStamp(Date.parse(q.at))}${q.progress?.line ? `; ${q.progress.line}` : ''}${q.open ? `\n  its page: /c/#/apps/${app}?to=${encodeURIComponent(q.open)}` : ''}`).join('\n');
+    return (r.requests as Shown[]).map((q) => `- ${q.id}: "${q.title}" asks ${q.claimed_by ?? q.asked}, since ${pacificStamp(Date.parse(q.at))}${q.progress?.line ? `; ${q.progress.line}` : ''}${q.open ? `\n  its page, as a link: ${requestMd(app, `/c/#/apps/${app}?to=${encodeURIComponent(q.open)}`)}` : ''}`).join('\n');
   }
   if (r.done === true) {
     const files = r.files as string[];
     return `${app} answered at once (${r.id}).${r.note ? ` Note: ${JSON.stringify(r.note)}` : ''}\n${files.length ? `Files, in this scheme's shared folder: ${files.join(', ')}` : 'No files.'}`;
   }
   if (r.waiting === true) {
-    return `${app} needs ${r.asked === 'anyone' ? "one of this scheme's members" : r.asked} to do something there (${r.id})${r.says ? `: ${JSON.stringify(r.says)}` : ''}. Its page: ${r.link} (link it for people like that). You'll be woken with one message when it is answered, declined or cancelled. Do what doesn't need the data; with nothing left, seal yourself with a note like "waiting on ${r.asked === 'anyone' ? 'anyone' : r.asked}: ${app}" and end your turn.`;
+    return `${app} needs ${r.asked === 'anyone' ? "one of this scheme's members" : r.asked} to do something there (${r.id})${r.says ? `: ${JSON.stringify(r.says)}` : ''}. Citadel already posted a request card for it in this chat and a Needs-you row for ${r.asked === 'anyone' ? 'the members asked' : r.asked}, so don't post a card of your own for it. If you mention it in a reply, paste this markdown link as it is, never the bare path: ${requestMd(app, String(r.link))} You'll be woken with one message when it is answered, declined or cancelled. Do what doesn't need the data; with nothing left, seal yourself with a note like "waiting on ${r.asked === 'anyone' ? 'anyone' : r.asked}: ${app}" and end your turn.`;
   }
   if (typeof r.status === 'string' && typeof r.id === 'string') return `Request ${r.id} already ended before ${app}'s answer came back: ${r.status}${r.note ? `, ${JSON.stringify(r.note)}` : ''}.`;
   // The list: the app's own status and body, as contraption_read passes them.

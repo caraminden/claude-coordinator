@@ -352,6 +352,7 @@ test('the contraption_request tool says what came back', async () => {
     req.on('end', () => {
       const app = req.url!.split('/').at(-1);
       if (app === 'none') return void res.writeHead(200, { 'Content-Type': 'application/json' }).end('{"status":404,"answer":"Not found"}');
+      if (app === 'listed') return void res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ requests: [{ id: 'rq_3', title: 'Game clips', asked: 'cara', claimed_by: null, status: 'open', open: '/apps/listed/#/r', says: null, progress: null, at: '2026-11-29T12:00:00Z' }] }));
       res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(answers[body]));
     });
   });
@@ -362,8 +363,15 @@ test('the contraption_request tool says what came back', async () => {
   try {
     assert.equal(await call({ app: 'peek' }), `- clips (Game clips), answers person: Record named moments\n  input: {"type":"object"}`);
     assert.equal(await call({ app: 'peek', request: 'captures' }), 'peek answered at once (rq_1). Note: "Latest 1"\nFiles, in this scheme\'s shared folder: inbox/peek/cara/request-rq_1/snap.png');
-    assert.match(await call({ app: 'peek', request: 'clips' }), /^peek needs cara to do something there \(rq_2\): "Record 1 clip"\. Its page: \/c\/#\/apps\/peek\?to=x .*woken with one message/);
+    const waiting = await call({ app: 'peek', request: 'clips' });
+    assert.match(waiting, /^peek needs cara to do something there \(rq_2\): "Record 1 clip"\./);
+    assert.match(waiting, /Citadel already posted a request card for it in this chat and a Needs-you row for cara/, 'names the card Citadel posts');
+    assert.match(waiting, /don't post a card of your own/, 'says not to post another');
+    assert.ok(waiting.includes('[Open the request in peek](#/apps/peek?to=x)'), 'hands back a ready-made markdown link');
+    assert.doesNotMatch(waiting, /(^|[^(])\/c\/#\//, 'no bare /c/#/ path to paste');
+    assert.match(waiting, /woken with one message/);
     assert.equal(await call({ app: 'peek', open: true }), 'No open requests of yours in peek.');
+    assert.match(await call({ app: 'listed', open: true }), /\n  its page, as a link: \[Open the request in listed\]\(#\/apps\/listed\?to=%2Fapps%2Flisted%2F%23%2Fr\)$/);
     assert.equal(await call({ app: 'peek', cancel: 'rq_2' }), 'Cancelled rq_2; peek is told.');
     assert.equal(await call({ app: 'none' }), 'none takes no requests: it has no /app-api/requests.');
   } finally {

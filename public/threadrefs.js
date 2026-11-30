@@ -125,6 +125,27 @@ export function showParts(hash) {
 }
 
 /**
+ * Card text with its Citadel app paths as links (#2488): a bare "/c/#/apps/<name>?to=…" or "#/apps/<name>…"
+ * becomes "[<name>](#/apps/<name>…)", and a markdown link to the "/c/#/" form gets the "#/" route,
+ * which a card can follow (inAppHash). Code spans and fenced blocks stay as typed; a sentence's closing mark stays outside the link.
+ */
+/** @param {string} text */
+export function appPathLinks(text) {
+  return text
+    .split(/(^ {0,3}(?:```|~~~)[^]*?^ {0,3}(?:```|~~~)[^\n]*$|`[^`\n]*`)/m)
+    .map((part, i) =>
+      i % 2
+        ? part
+        : part.replace(/\]\(\/c\/#\/apps\//g, '](#/apps/').replace(/(?<![(\w/#\]])(?:\/c\/)?#\/apps\/[A-Za-z0-9._-]+(?:\?[^\s()[\]<>`]*)?/g, (m) => {
+            const end = /[.,;:!?]+$/.exec(m)?.[0] ?? '';
+            const route = m.slice(0, m.length - end.length).replace(/^\/c\//, '');
+            return `[${route.slice('#/apps/'.length).split('?')[0]}](${route})${end}`;
+          }),
+    )
+    .join('');
+}
+
+/**
  * The in-app route ("#/p/2/t/11") a link points at, if it stays in this app: a bare "#/…" route,
  * or an absolute URL on this page (same origin and path) whose hash is a route. Null otherwise,
  * so links elsewhere keep opening in a new tab.

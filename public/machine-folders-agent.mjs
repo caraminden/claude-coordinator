@@ -429,13 +429,16 @@ function editOne(file, ask, env) {
   if (ask.op === 'screen_lock') {
     const typed = String(ask.path ?? '').trim();
     if (typed) {
-      // As loadConfig reads it: the file needn't be there yet, but its folder must.
+      // As loadConfig reads it: the file needn't be there yet, but its folder must, and it can't be a folder itself.
+      let p;
       try {
-        realDir(dirname(expand(typed, env)));
+        p = join(realDir(dirname(expand(typed, env))), basename(typed));
       } catch (err) {
         throw new Error(`The screen lock's folder: ${err.message} on this computer`);
       }
+      if (existsSync(p) && statSync(p).isDirectory()) throw new Error(`${typed} is a folder: the screen lock is a file in one`);
     }
+    if (raw.screen_lock !== undefined && String(raw.screen_lock) !== typed) screenFree(String(raw.screen_lock), env);
     save(file, text, spliced(file, text, ['screen_lock'], typed || null, typed ? `set screen_lock to ${typed}` : 'take out screen_lock'));
     return {};
   }
@@ -519,8 +522,27 @@ function editJobs(file, text, raw, ask, env) {
 }
 
 /**
- * A program of the programs block (Build 7 T8). What loadPrograms would leave out is refused here, and a path that isn't
- * a file on this computer too: startProgram would refuse it at every start. Keys of its own the page doesn't edit stay.
+ * Refuses moving or taking out a screen lock someone holds or waits for: the holder would let go of the new path and
+ * leave the old lock behind. The line folder beside the lock is machine-agent.mjs's screenLineDir.
+ */
+function screenFree(old, env) {
+  let p;
+  try {
+    p = expand(old, env);
+  } catch {
+    return;
+  }
+  let waiting = [];
+  try {
+    waiting = readdirSync(join(dirname(p), 'screen-line'));
+  } catch {}
+  if (existsSync(p) || waiting.length) throw new Error(`The screen is in use (${p}${waiting.length ? `, ${waiting.length} waiting` : ''}): change the lock once it's free, or delete that file by hand if nothing holds it`);
+}
+
+/**
+ * A program of the programs block (Build 7 T8). What loadPrograms would leave out is refused here; a program not
+ * installed yet may be listed, as startProgram refuses it at start. Keys of its own the page doesn't edit stay. A new
+ * one (no was) never replaces one already there; an existing name loadPrograms skips can still be renamed or taken out.
  */
 function editProgram(file, text, raw, ask, env) {
   if (raw.programs !== undefined && !isObject(raw.programs)) throw new Error(`"programs" in ${file} isn't { <name>: { path } }: fix it by hand first`);
@@ -533,8 +555,8 @@ function editProgram(file, text, raw, ask, env) {
     return {};
   }
   if (!PROGRAM_NAME.test(name)) throw new Error(`"${name}" can't be a program's name: use letters, digits, -, _ and ., at most 40, starting with a letter or digit`);
-  const was = ask.was === undefined ? name : String(ask.was);
-  if (was !== name && !Object.hasOwn(programs, was)) throw new Error(`There is no program "${was}" in ${file}`);
+  const was = ask.was === undefined ? null : String(ask.was);
+  if (was !== null && !Object.hasOwn(programs, was)) throw new Error(`There is no program "${was}" in ${file}`);
   if (was !== name && Object.hasOwn(programs, name)) throw new Error(`There is already a program called ${name}`);
   const typed = typeof ask.path === 'string' ? ask.path.trim() : '';
   if (!typed || typed.length > 500 || typed.includes('\0')) throw new Error("Give the program's full path on that computer");
@@ -545,21 +567,14 @@ function editProgram(file, text, raw, ask, env) {
     throw new Error(`${err.message}, so ${typed} can't be found`);
   }
   if (!isAbsolute(path)) throw new Error(`${typed} must be a full path`);
-  let isFile = false;
-  try {
-    isFile = statSync(path).isFile();
-  } catch {
-    throw new Error(`${typed} isn't there on this computer`);
-  }
-  if (!isFile) throw new Error(`${typed} is a folder, not a program`);
   const about = ask.about === undefined ? '' : ask.about;
   if (typeof about !== 'string' || about.length > 300 || /[\r\n]/.test(about)) throw new Error("A program's about is one line of at most 300 characters");
   if (ask.args !== undefined && typeof ask.args !== 'boolean') throw new Error('"takes arguments" is yes or no');
-  const value = { ...(isObject(programs[was]) ? programs[was] : {}), path: typed, about: about.trim(), args: ask.args === true };
+  const value = { ...(was !== null && isObject(programs[was]) ? programs[was] : {}), path: typed, about: about.trim(), args: ask.args === true };
   if (!value.about) delete value.about;
   if (!value.args) delete value.args;
-  const what = `${Object.hasOwn(programs, was) ? 'change' : 'add'} program ${name}`;
-  const out = was === name ? text : spliced(file, text, at(was), null, what);
+  const what = `${was === null ? 'add' : 'change'} program ${name}`;
+  const out = was === null || was === name ? text : spliced(file, text, at(was), null, what);
   save(file, text, spliced(file, out, at(name), value, what));
   return {};
 }

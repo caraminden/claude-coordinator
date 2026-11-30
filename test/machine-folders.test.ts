@@ -398,7 +398,7 @@ test('a program is added, changed, renamed and taken out as one entry: the rest 
   // Changed in place, keeping a key of its own the page doesn't edit; a %VAR% is written as typed.
   const own = HAND.replace('godot.exe" }', 'godot.exe", "note": "mine" }');
   writeFileSync(config, own);
-  editFolders(config, { op: 'program', program: 'godot', path: '%GAMES%/Godot/godot.exe', args: false }, { GAMES: d });
+  editFolders(config, { op: 'program', program: 'godot', was: 'godot', path: '%GAMES%/Godot/godot.exe', args: false }, { GAMES: d });
   assert.equal(readFileSync(config, 'utf8'), own.replace('"C:\\\\Godot\\\\godot.exe", "note"', '"%GAMES%/Godot/godot.exe", "note"'));
   // Renamed: the old name goes, the new one keeps its own keys; taken out, the block stays as an empty one.
   editFolders(config, { op: 'program', program: 'godot.4', was: 'godot', path: exe, about: '' });
@@ -412,24 +412,32 @@ test('a program is added, changed, renamed and taken out as one entry: the rest 
   assert.deepEqual(done.config.programs, [{ name: 'blender', path: exe, about: '', args: true }], 'the page reads it back as written');
   // What loadPrograms would leave out, or startProgram couldn't start, is refused, and nothing is written.
   writeFileSync(config, HAND);
-  const bad = (ask: Record<string, unknown>, why: RegExp) => assert.throws(() => editFolders(config, { op: 'program', program: 'x', path: exe, ...ask }, {}), why);
+  const bad = (ask: Record<string, unknown>, why: RegExp, msg?: string) => assert.throws(() => editFolders(config, { op: 'program', program: 'x', path: exe, ...ask }, {}), why, msg);
   bad({ program: '-bad' }, /can't be a program's name/);
   bad({ program: 'a b' }, /can't be a program's name/);
   bad({ path: '' }, /full path/);
   bad({ path: 'blender.exe' }, /must be a full path/);
   bad({ path: '%NOPE%\\x.exe' }, /NOPE is not set on this computer/);
-  bad({ path: join(d, 'missing.exe') }, /isn't there on this computer/);
-  bad({ path: join(d, 'bin') }, /is a folder, not a program/);
   bad({ about: 'two\nlines' }, /one line of at most 300/);
   bad({ args: 'yes' }, /yes or no/);
   bad({ program: 'godot', was: 'nope' }, /no program "nope"/);
   bad({ program: 'godot', was: 'x' }, /no program "x"/);
   editFolders(config, { op: 'program', program: 'other', path: exe });
   bad({ program: 'other', was: 'godot' }, /already a program called other/);
+  bad({ program: 'other' }, /already a program called other/, 'a new one never replaces one there (two people adding at once)');
   assert.throws(() => editFolders(config, { op: 'unprogram', program: 'nope' }), /no program "nope"/);
   writeFileSync(config, '{ "programs": [] }');
   bad({}, /"programs" in .* isn't \{ <name>: \{ path \} \}: fix it by hand first/);
   assert.equal(readFileSync(config, 'utf8'), '{ "programs": [] }');
+  // One not installed yet can be listed (startProgram refuses it at start), and a name loadPrograms skips can still be
+  // renamed or taken out from the card.
+  writeFileSync(config, '{ "programs": { "old tool": { "path": "/a" }, "older": { "path": "/b" } } }');
+  editFolders(config, { op: 'program', program: 'later', path: join(d, 'not-yet', 'tool.exe') });
+  editFolders(config, { op: 'program', program: 'old-tool', was: 'old tool', path: '/a' });
+  assert.deepEqual(JSON.parse(readFileSync(config, 'utf8')).programs, { older: { path: '/b' }, later: { path: join(d, 'not-yet', 'tool.exe') }, 'old-tool': { path: '/a' } });
+  writeFileSync(config, '{ "programs": { "old tool": { "path": "/a" } } }');
+  editFolders(config, { op: 'unprogram', program: 'old tool' });
+  assert.deepEqual(JSON.parse(readFileSync(config, 'utf8')).programs, {});
   // A key written twice can't be taken out safely: refused with the line to write by hand.
   const twice = '{ "programs": { "godot": { "path": "/a" }, "godot": { "path": "/b" } } }';
   writeFileSync(config, twice);
@@ -440,10 +448,22 @@ test('a program is added, changed, renamed and taken out as one entry: the rest 
 test("a test box's screen lock is set and cleared as its own key, and refused where the agent couldn't take it", () => {
   const d = dir('locks');
   const config = join(d, 'machine-agent.json');
-  writeFileSync(config, SERVERS);
+  const old = join(d, 'old.lock');
+  const base = SERVERS.replace('"/tmp/screen.lock"', JSON.stringify(old));
+  writeFileSync(config, base);
   const lock = join(d, 'locks', 'screen.lock');
+  // Held, or waited for: moving it would leave the holder letting go of the new path.
+  writeFileSync(old, '{}');
+  assert.throws(() => editFolders(config, { op: 'screen_lock', path: lock }), /The screen is in use/);
+  rmSync(old);
+  mkdirSync(join(d, 'screen-line'));
+  writeFileSync(join(d, 'screen-line', 't-1.json'), '{}');
+  assert.throws(() => editFolders(config, { op: 'screen_lock', path: '' }), /The screen is in use .*1 waiting/);
+  rmSync(join(d, 'screen-line', 't-1.json'));
+  assert.equal(readFileSync(config, 'utf8'), base, 'nothing written');
+  assert.throws(() => editFolders(config, { op: 'screen_lock', path: join(d, 'locks') }), /is a folder: the screen lock is a file in one/);
   editFolders(config, { op: 'screen_lock', path: lock });
-  assert.equal(readFileSync(config, 'utf8'), SERVERS.replace('"/tmp/screen.lock"', JSON.stringify(lock)), "the file needn't be there yet, only its folder");
+  assert.equal(readFileSync(config, 'utf8'), base.replace(JSON.stringify(old), JSON.stringify(lock)), "the file needn't be there yet, only its folder");
   assert.equal(loadConfig(config).screenLock, lock, 'the agent takes the lock the page wrote');
   const cleared = editFolders(config, { op: 'screen_lock', path: '' });
   assert.equal(readFileSync(config, 'utf8'), SERVERS.replace(',\n    "screen_lock": "/tmp/screen.lock"', ''));
@@ -658,9 +678,13 @@ test('its owner adds, clones and takes out folders from the page; the agent writ
   );
   assert.deepEqual(JSON.parse(readFileSync(config, 'utf8')).programs.tool, { path: prog, about: 'A tool', args: true });
   await until('the agent to list the program', async () => ((await row()) as Row & { programs?: { name: string }[] | null }).programs?.some((p) => p.name === 'tool'));
-  const noProgram = await s.call(`${mt}/programs/x`, { path: join(home, 'nowhere') }, 'PUT');
-  assert.equal(noProgram.status, 422, "a program that isn't there");
-  assert.match(String((noProgram.data as { error: string }).error), /isn't there on this computer/);
+  const twice = await s.call(`${mt}/programs/tool`, { path: prog }, 'PUT');
+  assert.equal(twice.status, 422, 'an add over one already there');
+  assert.match(String((twice.data as { error: string }).error), /already a program called tool/);
+  assert.equal((await call(`${mt}/programs/tool`, { path: join(home, 'not-yet', 'tool.sh'), was: 'tool' }, 'PUT')).config.programs[1].path, join(home, 'not-yet', 'tool.sh'), 'one not installed yet');
+  const noSuch = await s.call(`${mt}/programs/a%20b`, undefined, 'DELETE');
+  assert.equal(noSuch.status, 422, 'taking out any name reaches the agent, which says it is not there');
+  assert.match(String((noSuch.data as { error: string }).error), /no program "a b"/);
   assert.equal((await s.call(`${mt}/programs/a%20b`, { path: prog }, 'PUT')).status, 400, 'a name the agent would leave out');
   assert.equal((await s.as({ token: agentToken(s.data, ticket.id) })(`${mt}/programs/evil`, { path: prog }, 'PUT')).status, 403, "a minion can't add a program");
   assert.deepEqual(

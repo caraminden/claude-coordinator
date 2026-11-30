@@ -117,6 +117,9 @@ function programNamed(v: string | undefined): string {
   return v;
 }
 
+/** A program already in the file, as the route or a rename names it: any key, so one loadPrograms skips can still go. */
+const programThere = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= 200 && !/[\0-\x1f]/.test(v);
+
 /** The jobs block's limits a body changes; at least one. */
 function jobsBody(body: Record<string, unknown>) {
   const out: Pick<FolderAsk, 'max_limit_h' | 'max_disk_gb' | 'gpu' | 'folders'> = {};
@@ -299,7 +302,7 @@ export const machineTaskRoutes: Route[] = [
       if (typeof body.path !== 'string' || !body.path.trim() || body.path.length > 500 || body.path.includes('\0')) throw new HttpError(400, "path must be the program's full path on that computer");
       if (body.about !== undefined && (typeof body.about !== 'string' || body.about.length > 300 || /[\r\n]/.test(body.about))) throw new HttpError(400, 'about must be one line of at most 300 characters');
       if (body.args !== undefined && typeof body.args !== 'boolean') throw new HttpError(400, 'args must be true or false');
-      if (body.was !== undefined && (typeof body.was !== 'string' || !PROGRAM_NAME.test(body.was))) throw new HttpError(400, "was must be the program's old name");
+      if (body.was !== undefined && !programThere(body.was)) throw new HttpError(400, "was must be the program's old name");
       return edit(ctx, { op: 'program', program, path: body.path.trim(), ...(typeof body.about === 'string' ? { about: body.about } : {}), ...(body.args === true ? { args: true } : {}), ...(typeof body.was === 'string' ? { was: body.was } : {}) });
     },
   },
@@ -309,7 +312,12 @@ export const machineTaskRoutes: Route[] = [
     ...editors,
     handler(ctx) {
       tasksEditable(ctx);
-      return edit(ctx, { op: 'unprogram', program: programNamed(ctx.params.program) });
+      let program: string | undefined;
+      try {
+        program = decodeURIComponent(ctx.params.program ?? '');
+      } catch {}
+      if (!programThere(program)) throw new HttpError(400, 'Name the program to take out');
+      return edit(ctx, { op: 'unprogram', program });
     },
   },
   {

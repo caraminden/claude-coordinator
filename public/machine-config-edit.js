@@ -338,7 +338,7 @@ function saveProgram(hooks, m, d, list) {
   sendConfig(
     hooks,
     m,
-    { path: `programs/${encodeURIComponent(name)}`, method: 'PUT', body: { path, about, args: d.args, ...(d.was && d.was !== name ? { was: d.was } : {}) } },
+    { path: `programs/${encodeURIComponent(name)}`, method: 'PUT', body: { path, about, args: d.args, ...(d.was ? { was: d.was } : {}) } },
     (c) => {
       const all = c.programs ?? [];
       const at = all.findIndex((x) => x.name === d.was);
@@ -474,6 +474,10 @@ export function screenLockEdit(hooks, m, redraw) {
     'div',
     { class: 'machine-lock small' },
     h('div', { class: 'row machine-lock-edit' }, input, h('button', { type: 'button', class: 'secondary small', onclick: () => send(input.value.trim()) }, 'Save'), had ? h('button', { type: 'button', class: 'link small', onclick: () => send('') }, 'Clear') : ''),
-    h('span', { class: 'muted' }, had ? "The file minions' screen tasks and its CI desktop jobs take turns with. Its folder must be there." : 'None: nothing waits for the screen here.'),
+    h(
+      'span',
+      { class: 'muted' },
+      `${had ? "The file minions' screen tasks and its CI desktop jobs take turns with. Its folder must be there." : 'None: nothing waits for the screen here.'}${m.report?.os === 'windows' ? " The test box's CI hooks always take C:\\citadel-box\\screen.lock, so keep it there for them to share the screen." : ''}`,
+    ),
   );
 }

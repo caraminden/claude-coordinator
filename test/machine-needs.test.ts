@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
-import { ASKED_MS, checkNeeds, type Has, lackedNote, lacks, MachineNeeds, MINION_NEEDS, NEEDS_MS, needKind, newer, ownNeeds, PerigeeNeeds, RepoNeedsCache, repoNeeds, SCHEME_NEEDS, setOwnNeeds, setSchemeNeeds, whereMet } from '../src/machine-needs.ts';
+import { ASKED_MS, checkNeeds, type Has, lackedNote, lacks, MachineNeeds, MINION_NEEDS, NEEDS_MS, needKind, newer, ownNeeds, PerigeeNeeds, RepoNeedsCache, repoNeeds, SCHEME_NEEDS, setOwnNeeds, setSchemeNeeds, setWaivedNeeds, whereMet } from '../src/machine-needs.ts';
 import { missingAtStart, NEEDS_SH, needsHere } from '../src/needs-probe.mjs';
 import { SUPERVISOR_FILES } from '../src/supervisor-client.ts';
 import { hostTurnEnv } from '../src/turn-launch.ts';
@@ -55,6 +55,19 @@ test("a minion's needs are its scheme's (found and set) plus its own; a saved ro
   setOwnNeeds(store, 7, ['~/data', 'windows', 'cargo']);
   assert.deepEqual(needs.of({ id: 7, project_id: 1 }), ['mise', 'cargo', '~/data', 'windows']);
   assert.deepEqual(needs.of({ project_id: 1 }), ['mise', 'cargo'], 'no minion: the scheme alone');
+  // N3's Drop that need: this minion goes without its scheme's cargo; the scheme and its other minions keep it.
+  setWaivedNeeds(store, 7, ['cargo']);
+  assert.deepEqual(needs.of({ id: 7, project_id: 1 }), ['mise', '~/data', 'windows', 'cargo'], 'its own cargo still counts');
+  setOwnNeeds(store, 7, ['~/data', 'windows']);
+  assert.deepEqual(
+    [needs.of({ id: 7, project_id: 1 }), needs.of({ id: 8, project_id: 1 })],
+    [
+      ['mise', '~/data', 'windows'],
+      ['mise', 'cargo'],
+    ],
+  );
+  setWaivedNeeds(store, 7, []);
+  setOwnNeeds(store, 7, ['~/data', 'windows', 'cargo']);
   assert.throws(() => setOwnNeeds(store, 7, ['cargo; rm']), /not a need/);
   assert.throws(
     () =>

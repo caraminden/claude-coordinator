@@ -125,3 +125,42 @@ test('none at all: blocked, a card; Run anyway starts the turn at perigee withou
   await until('the turn to end', () => !runner.isRunning(t.id) && store.getTicket(t.id)!.status !== 'running');
   assert.notEqual(runner.view(store.getTicket(t.id)!).state, 'blocked');
 });
+
+test('none at all, then a place says yes: the line clears and the turn places by itself', async () => {
+  const store = new Store(join(root, 'n3-yes.db'));
+  const project = store.createProject('P', null);
+  const t = store.createTicket({ project_id: project.id, title: 'T', permission_mode: 'default', created_by: 'Cara' });
+  store.setTicketDir(t.id, root, null);
+  const dir = join(root, 'n3-yes');
+  mkdirSync(dir);
+  const ran = join(dir, 'claude.log');
+  const runner = new Runner(
+    store,
+    () => {},
+    () => ({}),
+    fakeClaude(dir, { log: { path: ran } }),
+  );
+  // One the box has, so the real turn-start check passes once perigee's answer says so.
+  const need = 'sh';
+  let ok = false;
+  runner.needs = {
+    of: () => [need],
+    atPerigee: () => [need],
+    own: () => [need],
+    home: () => ({ box: 'host', has: { [need]: { ok, at: Date.now() } } }),
+    has: () => null,
+    windows: () => false,
+    missed: () => {},
+  };
+  runner.send(t.id, 'Cara', 'build it');
+  await until('the turn to wait in line', () => runner.turnLine.has(t.id));
+  const calm = { cpu: 5, mem: 0, io: 0, starved: false, why: '' };
+  runner.turnLine.tick(calm);
+  assert.equal(runner.view(store.getTicket(t.id)!).state, 'blocked');
+  // Installed, and answered at a refresh.
+  ok = true;
+  runner.turnLine.tick(calm);
+  await until('the turn to run at perigee', () => existsSync(ran));
+  assert.equal(runner.needsWait.note(t.id), null);
+  await until('the turn to end', () => !runner.isRunning(t.id) && store.getTicket(t.id)!.status !== 'running');
+});

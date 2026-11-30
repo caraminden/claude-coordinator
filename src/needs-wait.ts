@@ -32,8 +32,9 @@ interface Wait {
 /** What the line shows for one: "waits: no machine has cargo". */
 export const blockedNote = (met: Pick<Met, 'nobody'>, needs: readonly string[]) => `waits: no machine has ${met.nobody.length ? words(met.nobody) : `all of ${words(needs)}`}`;
 
-/** The card to the minion's owner. `drop`: its own needs among those nobody has, which Drop that need takes off. */
-export function needsCard(met: Met, needs: readonly string[], drop: readonly string[]) {
+/** The card to the minion's owner. Drop that need takes off what nobody has, when each need is someone's to drop. */
+export function needsCard(met: Met, needs: readonly string[]) {
+  const drop = met.nobody;
   const what = met.nobody.length ? words(met.nobody) : `all of ${words(needs)} in one place`;
   return {
     header: 'Machine needs',
@@ -41,7 +42,7 @@ export function needsCard(met: Met, needs: readonly string[], drop: readonly str
     options: [
       { label: RUN_ANYWAY, description: 'Only this turn, without the check: it may fail where it uses what is missing. The needs stay, and the next turn waits again.' },
       { label: KEEP, description: 'It starts by itself once a place has it; asked again after a day.' },
-      ...(drop.length ? [{ label: DROP, description: `Takes ${words(drop)} off this minion's needs, so it runs where it can now.` }] : []),
+      ...(drop.length ? [{ label: DROP, description: `This minion goes without ${words(drop)} from now on, so it runs where it would have before; its scheme's other minions keep what the scheme needs.` }] : []),
     ],
   };
 }
@@ -50,15 +51,14 @@ export interface NeedsWaitDeps {
   store: Pick<Store, 'setSetting' | 'deleteSetting' | 'settingsWithPrefix'> & { getTicket(id: number): { status: string } | undefined };
   /** A minion's whole list of needs, and its own alone. */
   needs: (ticketId: number) => string[];
-  own: (ticketId: number) => string[];
   /** Post its card to the minion's owner and return its id. */
   ask: (ticketId: number, card: ReturnType<typeof needsCard>) => string | null;
   /** Take back a card that no longer asks anything. */
   settle: (ticketId: number, cardId: string) => void;
   /** Wake its Taskmaster (need: decision). */
   tell: (ticketId: number, text: string) => void;
-  /** Set its own needs to this list. */
-  drop: (ticketId: number, own: string[]) => void;
+  /** It goes without these needs from now on: off its own list, and let off its scheme's. */
+  drop: (ticketId: number, needs: string[]) => void;
   /** Its line or place may have changed. */
   changed: (ticketId: number) => void;
   now: () => number;
@@ -128,17 +128,15 @@ export class NeedsWait {
         this.save(ticket, w);
       }
       if (w.card || (w.kept !== undefined && now - w.kept < UNSEEN_MS)) continue;
-      const own = this.d.own(ticket);
-      const drop = met.nobody.filter((n) => own.includes(n));
-      const id = this.d.ask(ticket, needsCard(met, needs, drop));
-      if (id) this.save(ticket, { ...w, card: { id, at: now, drop } });
+      const id = this.d.ask(ticket, needsCard(met, needs));
+      if (id) this.save(ticket, { ...w, card: { id, at: now, drop: met.nobody } });
     }
     for (const id of [...this.said.keys()]) if (!seen.has(id)) this.say(id, null);
     // Not waiting now (its turn started or was stopped): a card about that turn asks nothing; a closed minion's row goes.
     for (const [id, w] of this.waits) {
       if (seen.has(id)) continue;
       const t = this.d.store.getTicket(id);
-      if (!t || t.status === 'closed') this.clear(id);
+      if (!t || t.status === 'closed') this.save(id, null);
       else if (w.card) {
         this.d.settle(id, w.card.id);
         const { card: _, ...rest } = w;
@@ -157,10 +155,7 @@ export class NeedsWait {
     else if (pick === KEEP) this.save(ticketId, { ...rest, kept: this.d.now() });
     else {
       this.save(ticketId, rest);
-      this.d.drop(
-        ticketId,
-        this.d.own(ticketId).filter((n) => !drop.includes(n)),
-      );
+      this.d.drop(ticketId, drop);
     }
     this.d.changed(ticketId);
     return true;

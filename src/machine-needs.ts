@@ -23,6 +23,7 @@ export const NEEDS_MS = 10 * 60_000;
 const PATH_MAX = 200;
 
 const OWN = 'needs:';
+const WAIVED = 'needs-waived:';
 const SCHEME = 'scheme-needs:';
 const ASKED = 'needs-asked';
 
@@ -72,6 +73,9 @@ const read = (store: Pick<Store, 'getSetting'>, key: string): string[] => {
 export const ownNeeds = (store: Pick<Store, 'getSetting'>, ticketId: number) => read(store, OWN + ticketId);
 /** Set a minion's own needs (an empty list clears them); throws on a bad one. N2's tools and the tests set them here. */
 export const setOwnNeeds = (store: Rows, ticketId: number, needs: unknown) => save(store, OWN + ticketId, needs, MINION_NEEDS);
+/** Its scheme's needs this one minion goes without: a Drop that need on N3's card (src/needs-wait.ts). */
+export const waivedNeeds = (store: Pick<Store, 'getSetting'>, ticketId: number) => read(store, WAIVED + ticketId);
+export const setWaivedNeeds = (store: Rows, ticketId: number, needs: unknown) => save(store, WAIVED + ticketId, needs, SCHEME_NEEDS);
 /** A scheme's set needs, for every one of its turns. */
 export const schemeSet = (store: Pick<Store, 'getSetting'>, projectId: number) => read(store, SCHEME + projectId);
 export const setSchemeNeeds = (store: Rows, projectId: number, needs: unknown) => save(store, SCHEME + projectId, needs, SCHEME_NEEDS);
@@ -306,10 +310,11 @@ export class MachineNeeds {
     return [...new Set([...(found.mise ? ['mise'] : []), ...schemeSet(this.d.store, projectId)])];
   }
 
-  /** A minion's whole list: its scheme's, then its own. No id: its scheme's alone (a Runs on pick for the scheme). */
+  /** A minion's whole list: its scheme's (less those it was let off), then its own. No id: its scheme's alone (a Runs on pick for the scheme). */
   of(t: { id?: number; project_id: number }): string[] | null {
     const scheme = this.scheme(t.project_id);
-    return scheme && [...new Set([...scheme, ...(t.id === undefined ? [] : ownNeeds(this.d.store, t.id))])];
+    const waived = t.id === undefined ? [] : waivedNeeds(this.d.store, t.id);
+    return scheme && [...new Set([...scheme.filter((n) => !waived.includes(n)), ...(t.id === undefined ? [] : ownNeeds(this.d.store, t.id))])];
   }
 
   /**

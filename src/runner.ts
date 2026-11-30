@@ -62,7 +62,7 @@ import { fallbacks } from './fallbacks.ts';
 import { ensureSupervisor, handTurn, supervisorSpec, type SupervisorSpec } from './supervisor-client.ts';
 import { awayLine, awayResume, nextMark } from './machine-away.ts';
 import { type AwayEnd, MachineTurn, placedAt, placeTurn } from './machine-turn.ts';
-import { lackedNote, type Met, metWhere, perigeeLack, type RunnerNeeds, setOwnNeeds } from './machine-needs.ts';
+import { lackedNote, type Met, metWhere, ownNeeds, perigeeLack, type RunnerNeeds, setOwnNeeds, setWaivedNeeds, waivedNeeds } from './machine-needs.ts';
 import { hostReach, writesLine } from './host-reach.ts';
 import type { Block, MachineHost, MachinePools } from './machine-pools.ts';
 import { RunsOn, type runsOnCard } from './runs-on.ts';
@@ -740,11 +740,17 @@ export class Runner {
         const t = store.getTicket(id);
         return (t && this.needs?.of(t)) ?? [];
       },
-      own: (id) => this.needs?.own(id) ?? [],
       ask: (id, question) => this.onNeedsCard(id, question),
       settle: (id, card) => this.settleCard(id, card, APP_NAME),
       tell: (id, text) => this.onNeedsTell(id, text),
-      drop: (id, own) => void setOwnNeeds(store, id, own),
+      drop: (id, needs) => {
+        setOwnNeeds(
+          store,
+          id,
+          ownNeeds(store, id).filter((n) => !needs.includes(n)),
+        );
+        setWaivedNeeds(store, id, [...new Set([...waivedNeeds(store, id), ...needs.filter((n) => !ownNeeds(store, id).includes(n))])]);
+      },
       changed: (id) => {
         this.turnLine.reordered();
         this.turnLine.pump();

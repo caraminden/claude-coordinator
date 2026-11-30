@@ -39,12 +39,11 @@ const later: Met = whereMet(
 const now: Met = whereMet(['cargo'], [{ name: 'perigee', has: { cargo: yes }, off: null, unsaidOk: true }], false);
 
 function keeper(own: Record<number, string[]> = {}) {
-  const s = { now: T, asked: [] as { id: number; card: { question: string; options: { label: string }[] } }[], told: [] as { id: number; text: string }[], settled: [] as string[], changed: [] as number[], dropped: [] as { id: number; own: string[] }[] };
+  const s = { now: T, asked: [] as { id: number; card: { question: string; options: { label: string }[] } }[], told: [] as { id: number; text: string }[], settled: [] as string[], changed: [] as number[], dropped: [] as { id: number; needs: string[] }[] };
   const build = () =>
     new NeedsWait({
       store,
       needs: (id) => [...new Set(['mise', ...(own[id] ?? [])])],
-      own: (id) => own[id] ?? [],
       ask: (id, card) => {
         s.asked.push({ id, card });
         return `card${s.asked.length}`;
@@ -53,8 +52,8 @@ function keeper(own: Record<number, string[]> = {}) {
       settle: (id, card) => void (own[id] && s.settled.push(card)),
       tell: (id, text) => void s.told.push({ id, text }),
       drop: (id, list) => {
-        s.dropped.push({ id, own: list });
-        own[id] = list;
+        s.dropped.push({ id, needs: list });
+        own[id] = (own[id] ?? []).filter((n) => !list.includes(n));
       },
       changed: (id) => void s.changed.push(id),
       now: () => s.now,
@@ -105,15 +104,33 @@ test('a restart neither re-asks nor re-wakes', () => {
   assert.deepEqual([s.asked.length, s.told.length], [1, 1]);
 });
 
-test("a need its scheme set has no Drop: only the minion's own are its to drop", () => {
+test('a need its scheme set can be dropped for this minion too; none for needs met, just not all in one place', () => {
   const id = minion();
-  const { s, w } = keeper();
+  const other = minion();
+  const { s, w } = keeper({ [id]: [], [other]: ['cargo'] });
   const mise = whereMet(['mise'], [{ name: 'caras-laptop', has: { mise: no }, off: null }], false);
   w.check([{ ticket: id, met: mise }]);
   s.now += SETTLE_MS;
   w.check([{ ticket: id, met: mise }]);
   assert.deepEqual(
     s.asked[0].card.options.map((o) => o.label),
+    [RUN_ANYWAY, KEEP, DROP],
+  );
+  const split = whereMet(
+    ['mise', 'cargo'],
+    [
+      { name: 'perigee', has: { mise: yes, cargo: no }, off: null, unsaidOk: true },
+      { name: 'caras-laptop', has: { mise: no, cargo: yes }, off: null },
+    ],
+    false,
+  );
+  assert.deepEqual([split.met, split.nobody], ['none', []]);
+  w.check([{ ticket: other, met: split }]);
+  s.now += SETTLE_MS;
+  w.check([{ ticket: other, met: split }]);
+  assert.equal(w.note(other), 'waits: no machine has all of mise and cargo');
+  assert.deepEqual(
+    s.asked[1].card.options.map((o) => o.label),
     [RUN_ANYWAY, KEEP],
   );
 });
@@ -176,14 +193,14 @@ test('Keep waiting: asked again a day later, not before', () => {
   assert.equal(s.asked.length, 2);
 });
 
-test('Drop that need: takes only what nobody has off its own list', () => {
+test('Drop that need: it goes without only what nobody has', () => {
   const id = minion();
   const { s, w } = keeper({ [id]: ['cargo', '/data/thumbs'] });
   w.check([{ ticket: id, met: none }]);
   s.now += SETTLE_MS;
   w.check([{ ticket: id, met: none }]);
   assert.equal(w.answer(id, 'card1', DROP), true);
-  assert.deepEqual(s.dropped, [{ id, own: ['/data/thumbs'] }]);
+  assert.deepEqual(s.dropped, [{ id, needs: ['cargo'] }]);
 });
 
 test("a turn no longer waiting settles its card; a closed minion's row goes", () => {

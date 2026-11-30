@@ -991,6 +991,8 @@ export class RunnerPool {
     };
     const used = usedNow();
     // A machine whose agent has sent no fresh sample (Citadel just restarted, or the agent stopped) starts nothing until one comes: it can't tell a quiet PC from a full one.
+    // A machine switched off from the scheduler forgets its per-scheme refusals: switched on again later, it starts clean.
+    for (const k of this.slotRefused.keys()) if (!this.d.gate?.on(Number(k.slice(k.indexOf(':') + 1)))) this.slotRefused.delete(k);
     const minionScreens = pcs.some((m) => this.d.gate?.on(m.id)) ? this.d.gate!.screensHeld() : undefined;
     const machines = pcs.map(({ hosts: _, cpu: __, share: ___, pc, ...m }) => ({
       ...m,

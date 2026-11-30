@@ -2455,9 +2455,11 @@ if (!BOOT_CHECK) every('github tally', 10 * 60_000, () => logGhTally('last 10 mi
 const quotaWatch = new GhQuotaWatch();
 if (!BOOT_CHECK && !PREVIEW)
   every('github quota', 2 * 60_000, async () => {
-    const text = quotaWatch.check(await ghRate(undefined));
+    // Only once someone can hear it: a warning with no Taskmaster to take it would spend the hour's one telling.
     const home = ownScheme();
-    if (text && home) tellHome(home.id, text);
+    if (!home || !store.getOverlord(home.id)) return;
+    const text = quotaWatch.check(await ghRate(undefined));
+    if (text) tellHome(home.id, text);
   });
 if (!BOOT_CHECK)
   every('artifact sweep', 60 * 60_000, async () => {
@@ -2568,7 +2570,7 @@ machines.screens = {
 const poolGh =
   (as: GithubEnv): Gh =>
   async (method, path, body) => {
-    if (method === 'GET') return ghGet(path, null, as);
+    if (method === 'GET') return ghGet(path, null, as, true); // decides on a run's state now: restart, cancel
     const fields: Record<string, string> = {};
     for (const [k, v] of Object.entries(body ?? {}))
       if (v && typeof v === 'object') for (const [k2, v2] of Object.entries(v)) fields[`${k}[${k2}]`] = String(v2);

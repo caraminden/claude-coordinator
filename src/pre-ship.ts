@@ -317,7 +317,7 @@ export class PreShip {
     }
     const lines: string[] = [];
     for (const x of red) {
-      const jobs = await this.d.get(`repos/${slug}/actions/runs/${x.id}/jobs?per_page=100`, null, this.d.as(p)).catch(() => null);
+      const jobs = await this.d.get(`repos/${slug}/actions/runs/${x.id}/jobs?per_page=100`, null, this.d.as(p), true).catch(() => null);
       const failed = ((jobs?.body as { jobs?: { name?: string; conclusion?: string | null }[] } | null)?.jobs ?? []).filter((j) => j.conclusion === 'failure').map((j) => j.name);
       lines.push(`- ${x.name ?? 'a run'} ${x.conclusion}${failed.length ? ` in ${failed.slice(0, 8).join(', ')}${failed.length > 8 ? `, ${failed.length - 8} more` : ''}` : ''}: ${x.html_url} (\`ci-failures ${x.id} -R ${slug}\` prints its failing tests)`);
     }

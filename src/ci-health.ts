@@ -1538,7 +1538,8 @@ ${text}`,
     if (kept) return kept;
     const body = await this.read(`repos/${slug}/actions/runs/${r.id}/jobs?per_page=100`, as);
     const jobs: Job[] = Array.isArray(body?.jobs) ? body.jobs : [];
-    if (r.status === 'completed' && Array.isArray(body?.jobs)) {
+    // Kept for good only once every job has ended too: a shared answer (ghShare) can predate the run's end by a few seconds.
+    if (r.status === 'completed' && Array.isArray(body?.jobs) && jobs.every((j) => j.status === 'completed')) {
       this.jobsOf.set(key, jobs);
       this.cache.delete(`repos/${slug}/actions/runs/${r.id}/jobs?per_page=100`);
       if (this.jobsOf.size > 2000) this.jobsOf.delete(this.jobsOf.keys().next().value!);

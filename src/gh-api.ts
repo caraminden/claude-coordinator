@@ -15,7 +15,8 @@ export interface GhAnswer {
   etag: string | null;
   body: unknown;
 }
-export type GhGet = (path: string, etag: string | null, as: GithubEnv) => Promise<GhAnswer>;
+/** `fresh`: always ask GitHub (with the shared etag), never another reader's answer of a moment ago (ghShare). */
+export type GhGet = (path: string, etag: string | null, as: GithubEnv, fresh?: boolean) => Promise<GhAnswer>;
 
 /** Which login a read runs as (its token, or for none gh's own config folder), as a short hash: never the token itself. */
 function loginKey(as: GithubEnv): string {
@@ -206,10 +207,11 @@ export const SHARE_MS = 15_000;
 const SHARE_MAX = 400;
 
 /**
- * The last answer to each path, per login (#2511). CI wait, CI health, pre-ship, ship and incident polls each kept
- * their own etag cache, so on Nov 29 the same run's jobs were read apart by each, and an in-flight run's jobs change
- * between their polls, so few came back 304: the server spent about 1,300 of the login's 2,250 calls in 54 min. Now a
- * read within SHARE_MS of another is that answer, and a later one asks with the shared etag.
+ * The last answer to each path, per login (#2511): a read within SHARE_MS of another is that answer, with no call, and a
+ * later one asks with the shared etag, so a body another poller already has comes back as a free 304. Why: CI wait, CI
+ * health, pre-ship, ship and incident polls each keep their own etag cache, and an in-flight run's jobs change between
+ * their polls, so on Nov 29 the server spent about 1,300 of the login's 2,250 calls in 54 min, mostly the same runs' jobs.
+ * A reader that acts on a run having just ended asks `fresh`: a shared answer can be up to SHARE_MS old.
  */
 export const ghShare = {
   ms: SHARE_MS,
@@ -225,10 +227,11 @@ export const ghShare = {
  * One REST GET, conditional on `etag`, through the login's helper when it is up, else the gh CLI; any HTTP status comes
  * back, only a failure to ask throws. Shares answers with every other reader of the path (ghShare).
  */
-export async function ghGet(path: string, etag: string | null, as: GithubEnv): Promise<GhAnswer> {
-  const key = `${loginKey(as)}\0${path}`;
+export async function ghGet(path: string, etag: string | null, as: GithubEnv, fresh = false): Promise<GhAnswer> {
+  // GitHub's jobs list is filter=latest by default, so the ship polls' explicit one is the same answer as the others'.
+  const key = `${loginKey(as)}\0${path.replace(/([?&])filter=latest(&|$)/, '$1')}`;
   const had = ghShare.got.get(key);
-  if (had && Date.now() - had.at < ghShare.ms) {
+  if (had && !fresh && Date.now() - had.at < ghShare.ms) {
     ghTally.add(path, 'shared');
     return etag === had.etag ? { status: 304, etag, body: null } : { status: 200, etag: had.etag, body: had.body };
   }
@@ -324,13 +327,9 @@ export class GhError extends Error {
   }
 }
 
-/** `gh api rate_limit`'s answer, or null: GitHub doesn't count this read, so it stays out of the tally. */
+/** `gh api rate_limit`'s answer; throws when gh fails. GitHub doesn't count this read, so it stays out of the tally. */
 export async function ghRate(as: GithubEnv): Promise<unknown> {
-  try {
-    return JSON.parse((await run('gh', ['api', 'rate_limit'], { env: asEnv(as), timeout: 30_000 })).stdout);
-  } catch {
-    return null;
-  }
+  return JSON.parse((await run('gh', ['api', 'rate_limit'], { env: asEnv(as), timeout: 30_000 })).stdout);
 }
 
 /** Under this many calls left in the login's hour, the Taskmaster hears of it (#2511): lands stall once it runs out. */

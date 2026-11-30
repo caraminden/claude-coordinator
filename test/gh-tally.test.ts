@@ -90,13 +90,18 @@ esac`,
     assert.deepEqual(await ghGet(path, null, as), { status: 200, etag: 'W/"j1"', body: { jobs: [1] } });
     assert.deepEqual(await ghGet(path, null, as), { status: 200, etag: 'W/"j1"', body: { jobs: [1] } });
     assert.deepEqual(await ghGet(path, 'W/"j1"', as), { status: 304, etag: 'W/"j1"', body: null });
+    assert.deepEqual(await ghGet('repos/o/r/actions/runs/9/jobs?filter=latest&per_page=100', null, as), { status: 200, etag: 'W/"j1"', body: { jobs: [1] } });
     assert.equal(said().length, 1);
+    // A reader that acts on the run having just ended asks GitHub, with the shared etag.
+    assert.deepEqual(await ghGet(path, null, as, true), { status: 200, etag: 'W/"j1"', body: { jobs: [1] } });
+    assert.equal(said().length, 2);
     // Past the shared moment, a reader that never saw the answer asks with its etag: a free 304, and it gets the body.
     ghShare.ms = 0;
     assert.deepEqual(await ghGet(path, null, as), { status: 200, etag: 'W/"j1"', body: { jobs: [1] } });
-    assert.equal(said().length, 2);
+    assert.equal(said().length, 3);
     assert.match(said()[1], /If-None-Match: W\/"j1"/);
-    assert.equal(ghTally.report(), '1 counted, 1 free (304), 2 shared: repos/o/r/actions/runs/N/jobs?per_page 1+1 free+2 shared');
+    assert.match(said()[2], /If-None-Match: W\/"j1"/);
+    assert.equal(ghTally.report(), '1 counted, 2 free (304), 3 shared: repos/o/r/actions/runs/N/jobs?per_page 1+2 free+2 shared, repos/o/r/actions/runs/N/jobs?filter&per_page 0+1 shared');
   } finally {
     ghShare.ms = SHARE_MS;
     rmSync(bin, { recursive: true, force: true }); // timing-ok: own temp dir

@@ -581,7 +581,7 @@ export async function readCiRuns(get: GhGet, slug: string, as: GithubEnv, from: 
   const out: CiRun[] = raw.map((r) => ({ id: r.id, workflow: r.name ?? 'a workflow', branch: r.head_branch ?? '', conclusion: r.conclusion ?? null, created: Date.parse(r.created_at), updated: Date.parse(r.updated_at ?? r.created_at), url: r.html_url ?? `https://github.com/${slug}/actions/runs/${r.id}` }));
   const inWindow = out.filter((r) => (r.created >= from && r.created <= to) || (r.updated >= from && r.updated <= to));
   for (const r of inWindow.filter((x) => x.conclusion === 'failure').slice(0, maxFailed)) {
-    const a = await get(`repos/${slug}/actions/runs/${r.id}/jobs?per_page=50`, null, as).catch(() => null);
+    const a = await get(`repos/${slug}/actions/runs/${r.id}/jobs?per_page=50`, null, as, true).catch(() => null);
     const job = ((a?.body as GhJobsBody | null)?.jobs ?? []).find((j) => j.conclusion === 'failure');
     if (!job) continue;
     const stepName = (job.steps ?? []).find((s) => s.conclusion === 'failure')?.name;

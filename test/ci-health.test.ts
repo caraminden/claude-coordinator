@@ -222,7 +222,8 @@ esac
   chmodSync(join(bin, 'gh'), 0o755);
   const as = { PATH: `${bin}:${process.env.PATH}` };
   assert.deepEqual(await ghGet('repos/o/r/actions/runners', null, as), { status: 200, etag: 'W/"e1"', body: { total_count: 1, runners: [{ name: 'r', status: 'online' }] } });
-  assert.deepEqual(await ghGet('repos/o/r/actions/runners', 'W/"e1"', as), { status: 304, etag: 'W/"e1"', body: null });
+  // fresh: through gh, so its exit-1 304 is parsed, not the shared answer of a moment ago.
+  assert.deepEqual(await ghGet('repos/o/r/actions/runners', 'W/"e1"', as, true), { status: 304, etag: 'W/"e1"', body: null });
 });
 
 // ---------- the poller ----------

@@ -1123,7 +1123,7 @@ runner.pools = new MachinePools({
   now: Date.now,
 });
 runner.refuseTurn = (ticket, author, from, asker) => turnRefusal(store, ticket, author, (uid) => claudeLink.linked(uid), from, asker);
-runner.placeFor = (person, warm, taskmaster, only) => turnPlace(store, claudeLink, person, warm, taskmaster, only);
+runner.placeFor = (person, warm, taskmaster, only, launch) => turnPlace(store, claudeLink, person, warm, taskmaster, only, launch);
 runner.accountFor = (person, warm) => claudeLink.accountFor(person, warm);
 runner.onAuthFailure = (person, account) => claudeLink.expire(person, account);
 // Several Claude accounts per person (#779): which one turns run on, and moving on from one at its limit.

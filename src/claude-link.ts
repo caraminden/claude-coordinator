@@ -215,7 +215,7 @@ const API_MARKS = [80, 100];
  */
 export const API_TURN_HOLD_USD = 3;
 /** How long a handed-out API place counts as starting: a turn's setup (its folder, prompt, session) before the runner keeps its state. */
-const API_START_MS = 2 * 60_000;
+const API_START_MS = 60_000;
 
 /** An account's config folder, relative to its home: account 1 keeps the plain one. */
 export const accountDir = (n: number) => (n === 1 ? '.claude' : n === API_ACCOUNT ? '.claude-api' : `.claude-${n}`);
@@ -279,7 +279,7 @@ export async function resolveClaudeLater(bin: string, path = process.env.PATH ??
 export class ClaudeLink {
   /** Sign-ins in progress, by user id. */
   private logins = new Map<number, Login>();
-  /** When each API place was handed out, by person (apiRoom). */
+  /** When each API turn was placed to start (place's `launch`, not a look at where one would run), by person (apiRoom). */
   private apiStarts = new Map<number, number[]>();
   /** How many of a person's turns run on their API key now (server.ts: Runner.onApiKey). */
   apiRunning?: (uid: number) => number;
@@ -450,12 +450,14 @@ export class ClaudeLink {
     return { last4: c.meta.last4, cap_usd: c.meta.cap_usd, spent_usd: spent, failed: c.failed, ready: !c.failed && !!c.secret && spent < c.meta.cap_usd && !limited, ...(limited ? { limitedUntil: c.meta.limitedUntil } : {}) };
   }
 
-  /** Add (or replace) the person's API key, with its cap: spend counts afresh from now. */
+  /** Add (or replace) the person's API key, with its cap: a new key's spend counts afresh from now; the same key again (topped up, or refused and fixed) keeps its count. */
   setApiKey(uid: number, key: unknown, cap: unknown): ApiView {
     const k = typeof key === 'string' ? key.trim() : '';
     if (!/^sk-ant-[\x21-\x7e]{16,250}$/.test(k)) throw new HttpError(400, "That doesn't look like an Anthropic API key (it starts sk-ant-)");
     if (/^sk-ant-oat/.test(k)) throw new HttpError(400, "That's a Claude plan sign-in token, not an API key: make one on the Claude Console's API keys page");
-    this.credentials.put(uid, 'claude_api', k, { cap_usd: cap === undefined ? API_DEFAULT_CAP_USD : apiCap(cap), last4: k.slice(-4), since: Date.now() } satisfies ApiMeta);
+    const same = this.apiCred(uid);
+    const kept = same?.secret === k ? { since: same.meta.since, ...(same.meta.told ? { told: same.meta.told } : {}) } : { since: Date.now() };
+    this.credentials.put(uid, 'claude_api', k, { cap_usd: cap === undefined ? (same?.secret === k ? same.meta.cap_usd : API_DEFAULT_CAP_USD) : apiCap(cap), last4: k.slice(-4), ...kept } satisfies ApiMeta);
     return this.apiView(uid)!;
   }
 
@@ -817,7 +819,7 @@ export class ClaudeLink {
    * Where a turn for `uid` runs, or null when it can't run (not linked, signed out). `warm` names the session it resumes,
    * if any (pick()): a fresh one, or one with no session yet, goes where new work goes. A Taskmaster's goes in a container apart.
    */
-  place(uid: number | null, warm?: string, taskmaster = false, only?: number[], api = false): TurnPlace | null {
+  place(uid: number | null, warm?: string, taskmaster = false, only?: number[], api = false, launch = false): TurnPlace | null {
     const user = uid ? this.store.getUser(uid) : undefined;
     if (!user) return null;
     const set = this.accounts(user.id);
@@ -829,7 +831,7 @@ export class ClaudeLink {
     // The API account (#2487): the person's own key for this turn only, in a folder no plan ever signed in to, so it bills the API.
     const key = n === API_ACCOUNT ? this.apiCred(user.id)?.secret : null;
     if (n === API_ACCOUNT && !key) return null;
-    if (key) this.apiStarts.set(user.id, [...(this.apiStarts.get(user.id) ?? []), Date.now()]);
+    if (key && launch) this.apiStarts.set(user.id, [...(this.apiStarts.get(user.id) ?? []), Date.now()]);
     if (user.server_login) {
       if (key) {
         const configDir = this.hostFolder(user.id, API_ACCOUNT);

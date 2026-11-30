@@ -583,6 +583,10 @@ test('API spend at its cap starts no API turn; the 80% and 100% marks are told o
   link.setApiCap(uid, 20);
   assert.equal(link.place(uid, undefined, false, undefined, true)?.account, API_ACCOUNT, 'a raised cap');
   assert.equal(link.apiSpendMark(uid), null);
+  link.setApiKey(uid, KEY, undefined);
+  assert.deepEqual([link.apiView(uid)?.spent_usd, link.apiView(uid)?.cap_usd, link.apiSpendMark(uid)], [10.5, 20, null], 'the same key added again keeps its spend, cap and marks');
+  link.setApiKey(uid, KEY.replace('WXYZ', 'ABCD'), 10);
+  assert.equal(link.apiView(uid)?.spent_usd, 0, 'a new key counts afresh');
 });
 
 test('API turns running or starting hold room under the cap, so turns that start together stop short of it (#2487)', async () => {
@@ -590,7 +594,8 @@ test('API turns running or starting hold room under the cap, so turns that start
   link.setApiKey(uid, KEY, 10);
   fullMeters(uid, [1]);
   await apiTurn(uid, 4);
-  const on = () => link.place(uid, undefined, false, undefined, true)?.account;
+  const on = () => link.place(uid, undefined, false, undefined, true, true)?.account;
+  for (let i = 0; i < 5; i++) link.place(uid, undefined, false, undefined, true); // looks, not starts: they hold nothing
   link.apiRunning = () => 1;
   assert.equal(API_TURN_HOLD_USD, 3);
   assert.equal(on(), API_ACCOUNT, '$4 spent and $3 held by the one running: under $10');

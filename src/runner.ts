@@ -529,7 +529,7 @@ export class Runner {
   private planUsage: PlanUsage;
   private cleanup: DismissedCleanup;
   /** Where a turn for a person runs (#213, src/claude-link.ts): the host, their own container, or why it can't run at all; `only`: on a machine, its accounts signed in there (#2061). */
-  placeFor?: (person: number | null, warm?: string, taskmaster?: boolean, only?: number[]) => TurnPlace | { refused: string };
+  placeFor?: (person: number | null, warm?: string, taskmaster?: boolean, only?: number[], launch?: boolean) => TurnPlace | { refused: string };
   /** The account such a turn would run on, moving nothing (ClaudeLink.accountFor, #1888): null for none. */
   accountFor?: (person: number, warm?: string) => number | null;
   /** The start_after chains still to fire (LiveWaiters.chains, set by the server): the minions that wait on another. */
@@ -3105,7 +3105,7 @@ export class Runner {
     // A hidden keepalive (#862): it re-reads the cached prefix and changes nothing of the minion's, the chat included.
     const keepalive = !!batch[0]?.keepalive;
     // Whose Claude it runs on (sender pays, #213): the host's login for its owner, else their own container; on a machine, an account signed in there (#2061).
-    const claudePlace = this.placeFor?.(person, warmKey(ticket), ticket.kind === 'coordinator', keepalive || batch[0]?.fresh ? undefined : (this.cloudAccount(ticket.id, person) ?? this.pools?.accountsAt(this.turnLine.placeOf(ticket.id), person))) ?? { host: true as const };
+    const claudePlace = this.placeFor?.(person, warmKey(ticket), ticket.kind === 'coordinator', keepalive || batch[0]?.fresh ? undefined : (this.cloudAccount(ticket.id, person) ?? this.pools?.accountsAt(this.turnLine.placeOf(ticket.id), person)), true) ?? { host: true as const };
     if ('refused' in claudePlace) {
       if (keepalive) return;
       this.emit(ticket.id, 'note', { text: claudePlace.refused });

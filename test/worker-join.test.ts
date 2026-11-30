@@ -126,6 +126,10 @@ test('one kept before installs were dated here: the PC older by its clock still 
   at.now += 1000;
   assert.equal('replaced' in (await say({ boot: 'newest', installed: 60 })), false);
   assert.deepEqual(await say({ boot: 'new', installed: 50 }), { replaced: true });
+  at.now += 3_600_000;
+  assert.deepEqual(await say({ boot: 'old', installed: 10 }), { replaced: true }, 'heard within the hour: it stays the older one');
+  assert.equal('replaced' in (await say({ boot: 'slow', installed: 5 })), false, 'after the hour the PC clock saved before goes: a new PC with a slow clock wins');
+  assert.equal((settings.get('worker-join:7') as { installed?: number }).installed, undefined);
 });
 
 test('no turn until its self-test passes once, nor while it fails, its disk is full or its image is not there', async () => {

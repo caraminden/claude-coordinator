@@ -66,6 +66,10 @@ goes on working out what was meant. Eight parts, in this order, cut that down.
 8. **Model and effort**, with one line of why from the Taskmaster's model table: `Opus 5.5 high:
    design-shaped, a new flow`. create_ticket takes the pick in `model` and `effort`; the
    line in the brief is the why. Nothing above high unless a person asks (`citadel:subagents`).
+   Work tied to a command or folder only some places have (cargo, a bench folder under `~/.local/share`,
+   Windows tools) passes create_ticket's `needs`, or a **`Machine needs: cargo, ~/data`** line in the
+   brief: its turns then go where those are, and the reply says where that is. Name a machine
+   (`runs_on`) only when the person's ask means that machine.
    Then **`Expected cost: ~$N`** on a line of its own. Rule of thumb: the usual cost for the type on that
    model (the budget part of list_tickets' lines, or the Budget line at the top of your own turns) times
    how many minions' worth of work the brief holds; a port, a migration or many files weighs more, a

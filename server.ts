@@ -1046,6 +1046,10 @@ runner.needs = {
     machineMissed.set(at.machine, { ...machineMissed.get(at.machine), ...Object.fromEntries(missing.map((n) => [n, { ok: false, at: now }])) });
     runner.turnLine.pump();
   },
+  changed: () => {
+    machineNeeds.changed();
+    runner.turnLine.pump();
+  },
 };
 const workers = new WorkerJoin({
   store,

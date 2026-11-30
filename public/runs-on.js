@@ -38,6 +38,9 @@ export function openRunsOn(t) {
   /** @type {string | null} */
   let failed = null;
   const list = h('div', { class: 'hue-rows', role: 'radiogroup', 'aria-label': 'Runs on' });
+  /** Its machine needs and each place's answer (machine needs N2), once read. @type {{ all: string[], own: string[], where: string | null, places: { name: string, said: string, ok: boolean | null }[] } | null} */
+  let needs = null;
+  const needsBox = h('div', { class: 'runs-on-needs' });
   /** @param {string} value @param {string} name @param {string} line @param {unknown} [off] */
   const option = (value, name, line, off) =>
     h(
@@ -66,15 +69,37 @@ export function openRunsOn(t) {
       gone ? option(now, `${now} only`, "Not yours to pick, or it isn't connected to Citadel any more", true) : '',
       machines && !rows.length ? h('p', { class: 'muted small' }, 'No connected computer runs minion turns yet.') : machines ? '' : h('p', { class: 'muted small' }, failed ? `Couldn't read your computers: ${failed}` : 'Reading your computers…'),
     );
+    needsBox.replaceChildren(
+      ...(needs?.all.length
+        ? [
+            h(
+              'p',
+              { class: 'small' },
+              h('b', {}, 'Needs: '),
+              needs.all.map((n, i) => [i ? ', ' : '', needs?.own.includes(n) ? n : h('span', { title: "The scheme's" }, n, h('span', { class: 'muted' }, ' (scheme)'))]),
+            ),
+            h(
+              'ul',
+              { class: 'runs-on-places small' },
+              (needs.places ?? []).map((p) => h('li', { 'data-met': String(p.ok) }, h('b', {}, p.name), ` ${p.said}`)),
+            ),
+          ]
+        : needs
+          ? [h('p', { class: 'muted small' }, 'No machine needs: its turns can run anywhere it may.')]
+          : []),
+    );
   };
   const dialog = openDialog({
     title: `Where #${t.number ?? t.id} runs`,
     className: 'runs-on',
-    body: [h('p', { class: 'muted small' }, t.runs_on ? `Set by ${t.runs_on.by}, ${ago(t.runs_on.at)}. A change counts from its next turn.` : 'A change counts from its next turn.'), list],
+    body: [h('p', { class: 'muted small' }, t.runs_on ? `Set by ${t.runs_on.by}, ${ago(t.runs_on.at)}. A change counts from its next turn.` : 'A change counts from its next turn.'), list, needsBox],
   });
   draw();
   api(`api/tickets/${t.id}/runs-on`)
-    .then((r) => (machines = r.machines))
+    .then((r) => {
+      machines = r.machines;
+      needs = r.needs ?? null;
+    })
     .catch((err) => (failed = err.message))
     .finally(draw);
 }

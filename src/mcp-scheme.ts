@@ -208,7 +208,7 @@ export const GET_PROJECT_SETTINGS = {
 export const SET_PROJECT_SETTINGS = {
   name: 'set_project_settings',
   description:
-    "Replace the approval rules, plugin folders, optional plugin folders, quiet CI workflows, watched CI workflows, default effort, fast mode, screenshot widths, themes, requirement and note, onboarding step, and/or the name and repo URL of this scheme; leave out what should stay, and send the whole new list, not just the change (an empty list clears it, except screenshot widths and themes, which keep at least one). They apply from each minion's next turn. Only change them when people ask, or (onboarding) as setup moves along.",
+    "Replace the machine needs, approval rules, plugin folders, optional plugin folders, quiet CI workflows, watched CI workflows, default effort, fast mode, screenshot widths, themes, requirement and note, onboarding step, and/or the name and repo URL of this scheme; leave out what should stay, and send the whole new list, not just the change (an empty list clears it, except screenshot widths and themes, which keep at least one). They apply from each minion's next turn. Only change them when people ask, or (onboarding) as setup moves along.",
   inputSchema: {
     type: 'object',
     properties: {
@@ -221,6 +221,13 @@ export const SET_PROJECT_SETTINGS = {
         type: 'array',
         items: { type: 'string' },
         description: 'Folder paths relative to the repo root, e.g. "tools/mods/delve", or absolute. Each is loaded with --plugin-dir when it exists (a relative one in the minion\'s worktree).',
+      },
+      machine_needs: {
+        type: ['array', 'null'],
+        items: { type: 'string' },
+        maxItems: 16,
+        description:
+          "What every turn of this scheme needs of where it runs (machine needs): commands on PATH (cargo, mise), paths a turn must see (/data/x, ~/x) or windows. Replaces the set list; null or [] for none. A repo's mise.toml adds mise by itself. Its minions' turns then go only where all are met, from each one's next turn. A need only some of its work has goes on that minion (create_ticket needs) instead: a path here pins every turn to the one place that has it.",
       },
       optional_plugin_folders: {
         type: 'array',
@@ -485,6 +492,8 @@ export async function runSchemeTool(name: string, args: Record<string, unknown>)
     }
     case 'get_project_settings': {
       const { project } = await call<{ project: ProjectView }>('GET', `/api/projects/${C().PROJECT}?tickets=none`); // the scheme's fields, not every minion's view (#1514)
+      const needs = await call<{ set: string[]; found: string[] | null }>('GET', `/api/projects/${C().PROJECT}/machine-needs`);
+      const needsLine = `\n\nMachine needs (every turn of the scheme): ${needs.set.length ? needs.set.join(', ') : 'none set'}${needs.found?.length ? `; found from its repo: ${needs.found.join(', ')}` : ''}`;
       const show = (text: string) =>
         text
           ? text
@@ -492,7 +501,7 @@ export async function runSchemeTool(name: string, args: Record<string, unknown>)
               .map((l) => `- ${l}`)
               .join('\n')
           : '(none)';
-      return `Approval rules (need a person's OK):\n${show(project.approval_rules)}\n\nPlugin folders (every minion):\n${show(project.plugin_dirs)}\n\nOptional plugin folders (only minions that pick them, with plugin_folders on create_ticket or update_ticket):\n${show(project.optional_plugin_dirs)}\n\nQuiet CI workflows (their red scheduled or dispatched runs don't message the Taskmaster):\n${show(project.ci_quiet ?? '')}\n\nWatched CI workflows (their first red run on the default branch in a streak wakes the Taskmaster):\n${show(project.ci_watch ?? '')}\n\nDefault effort: ${project.default_effort || "Claude Code's default"}\n\nShipping: ship_path ${project.ship_path}; a person's go from: ${project.go_from}; try it first: ${project.try_first}\n\nFast mode (land now, test behind): ${project.land_mode === 'fast' ? 'on' : 'off'}\n\nFable: ${project.fable_ok === 'off' ? 'off' : 'on'}; numbered builds: ${project.builds}; grill before code: ${project.grill}; GitHub's own runners: ${project.gh_runners}\n\nScreenshots: widths ${project.shot_widths}, themes ${project.shot_themes}, ${project.shots_required ? 'required in the ready note' : 'not required'}${project.shot_note ? `, note: ${project.shot_note}` : ''}`;
+      return `Approval rules (need a person's OK):\n${show(project.approval_rules)}\n\nPlugin folders (every minion):\n${show(project.plugin_dirs)}\n\nOptional plugin folders (only minions that pick them, with plugin_folders on create_ticket or update_ticket):\n${show(project.optional_plugin_dirs)}\n\nQuiet CI workflows (their red scheduled or dispatched runs don't message the Taskmaster):\n${show(project.ci_quiet ?? '')}\n\nWatched CI workflows (their first red run on the default branch in a streak wakes the Taskmaster):\n${show(project.ci_watch ?? '')}\n\nDefault effort: ${project.default_effort || "Claude Code's default"}\n\nShipping: ship_path ${project.ship_path}; a person's go from: ${project.go_from}; try it first: ${project.try_first}\n\nFast mode (land now, test behind): ${project.land_mode === 'fast' ? 'on' : 'off'}\n\nFable: ${project.fable_ok === 'off' ? 'off' : 'on'}; numbered builds: ${project.builds}; grill before code: ${project.grill}; GitHub's own runners: ${project.gh_runners}\n\nScreenshots: widths ${project.shot_widths}, themes ${project.shot_themes}, ${project.shots_required ? 'required in the ready note' : 'not required'}${project.shot_note ? `, note: ${project.shot_note}` : ''}${needsLine}`;
     }
     case 'set_project_settings': {
       const body: Record<string, unknown> = {};
@@ -517,13 +526,17 @@ export async function runSchemeTool(name: string, args: Record<string, unknown>)
         body.repo_url = args.repo_url;
         if (args.replace_repo === true) body.replace_repo = true;
       }
+      // Machine needs are their own row (src/routes/workers.ts), saved first: a refused list changes nothing else.
+      const needs = args.machine_needs === undefined ? null : await call<{ set: string[] }>('PUT', `/api/projects/${C().PROJECT}/machine-needs`, { needs: args.machine_needs });
+      const needsSaved = needs ? `Machine needs: ${needs.set.length ? needs.set.join(', ') : 'none'}, from each minion's next turn.` : '';
+      if (needs && !Object.keys(body).length) return `Saved. ${needsSaved}`;
       if (!Object.keys(body).length)
         throw new Error(
-          'Pass approval_rules, plugin_folders, optional_plugin_folders, quiet_workflows, watch_workflows, default_effort, land_mode, fable_ok, builds, grill, gh_runners, screenshot_widths, screenshot_themes, screenshots_required, screenshot_note, ship_path, go_from, try_first, onboarding, onboarding_mode, name, repo_url or a mix',
+          'Pass machine_needs, approval_rules, plugin_folders, optional_plugin_folders, quiet_workflows, watch_workflows, default_effort, land_mode, fable_ok, builds, grill, gh_runners, screenshot_widths, screenshot_themes, screenshots_required, screenshot_note, ship_path, go_from, try_first, onboarding, onboarding_mode, name, repo_url or a mix',
         );
       const project = await call<ProjectView>('PATCH', `/api/projects/${C().PROJECT}`, body);
       const n = (text: string) => (text ? text.split('\n').length : 0);
-      return `Saved: ${n(project.approval_rules)} approval rule(s), ${n(project.plugin_dirs)} plugin folder(s), ${n(project.optional_plugin_dirs)} optional plugin folder(s), ${n(project.ci_quiet ?? '')} quiet CI workflow(s), ${n(project.ci_watch ?? '')} watched CI workflow(s), default effort ${project.default_effort || "Claude Code's default"}, fast mode ${project.land_mode === 'fast' ? 'on' : 'off'}, Fable ${project.fable_ok}, builds ${project.builds}, grill ${project.grill}, GitHub runners ${project.gh_runners}, screenshots ${project.shot_widths} px in ${project.shot_themes}, shipping ${project.ship_path} with a go from ${project.go_from} and try first ${project.try_first}, onboarding ${project.onboarding} (${project.onboarding_mode}). They apply from each minion's next turn.${args.repo_url !== undefined ? ` Repo recorded as ${project.repo_url}: nothing was cloned, so a person still clones it into the repo folder, sets up the push guard and gives Citadel GitHub access. With a checkout already there, the URL reverts at the next restart until the checkout's origin is re-pointed.` : ''}`;
+      return `${needsSaved ? `${needsSaved} ` : ''}Saved: ${n(project.approval_rules)} approval rule(s), ${n(project.plugin_dirs)} plugin folder(s), ${n(project.optional_plugin_dirs)} optional plugin folder(s), ${n(project.ci_quiet ?? '')} quiet CI workflow(s), ${n(project.ci_watch ?? '')} watched CI workflow(s), default effort ${project.default_effort || "Claude Code's default"}, fast mode ${project.land_mode === 'fast' ? 'on' : 'off'}, Fable ${project.fable_ok}, builds ${project.builds}, grill ${project.grill}, GitHub runners ${project.gh_runners}, screenshots ${project.shot_widths} px in ${project.shot_themes}, shipping ${project.ship_path} with a go from ${project.go_from} and try first ${project.try_first}, onboarding ${project.onboarding} (${project.onboarding_mode}). They apply from each minion's next turn.${args.repo_url !== undefined ? ` Repo recorded as ${project.repo_url}: nothing was cloned, so a person still clones it into the repo folder, sets up the push guard and gives Citadel GitHub access. With a checkout already there, the URL reverts at the next restart until the checkout's origin is re-pointed.` : ''}`;
     }
     case 'get_app_instructions': {
       const app = await call<{ text: string; by?: string }>('GET', '/api/app/instructions');

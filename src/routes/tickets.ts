@@ -64,6 +64,7 @@ import { NOT_NOW as KIT_NOT_NOW, SHIP as KIT_SHIP, TRY_AGAIN as KIT_TRY_AGAIN } 
 import { stopMinionShip } from '../ship-stop.ts';
 import { approveRoster, FORM_GO } from '../cabal-start.ts';
 import { cabalLead, putOnCabal } from './cabals.ts';
+import { placeChange } from './workers.ts';
 
 /** A minion's plugin picks (#361) as stored, from its scheme's optional folders; a Taskmaster loads none. */
 /**
@@ -689,9 +690,12 @@ export const ticketRoutes: Route[] = [
     who: ['person', 'taskmaster', 'minion'],
     async handler(ctx) {
       const { req, res, app, session, caller, ticket } = ctx;
-      const closeCancelled = setLabels(app, ticket, await readJson(req), session.name, caller?.id ?? null);
+      const body = await readJson(req);
+      const place = placeChange(app, ticket, body, caller ?? null, session); // checked before anything is set
+      const closeCancelled = setLabels(app, ticket, body, session.name, caller?.id ?? null);
+      const notes = place();
       await ownWrites(); // the reply re-reads the row it just wrote (#1244)
-      return json(res, 200, { ...ticketView(app, ticket.id), ...(closeCancelled && { close_cancelled: closeCancelled }) });
+      return json(res, 200, { ...ticketView(app, ticket.id), ...(closeCancelled && { close_cancelled: closeCancelled }), ...(notes.length && { notes }) });
     },
   },
   {

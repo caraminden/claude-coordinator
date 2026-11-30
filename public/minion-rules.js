@@ -426,6 +426,101 @@ export function pickers({ settingsRow, settingsHelp, saveProject, typedDraft }) 
     );
   };
 
+  /** The scheme's Machine needs (machine needs N2): its own row on the server, read once, each change saved at once behind. */
+  const needs = () => {
+    /** @type {{ set: string[], found: string[] | null } | null} */
+    let cur = null;
+    let failed = false;
+    /** @param {string[]} next @param {string} what */
+    const commit = (next, what) => {
+      const was = cur;
+      void optimistic({
+        sets: `machine-needs:${p.id}`,
+        apply: () => {
+          cur = { set: next, found: cur?.found ?? null };
+          row.dispatchEvent(new Event('settings-refresh'));
+        },
+        send: () => api(`api/projects/${p.id}/machine-needs`, { method: 'PUT', body: { needs: next } }),
+        undo: () => {
+          cur = was;
+          row.dispatchEvent(new Event('settings-refresh'));
+        },
+        label: what,
+      }).then(
+        (/** @type {{ set: string[], found: string[] | null }} */ r) => {
+          // The server's answer: a need the repo still asks for stays, as found.
+          cur = r;
+          row.dispatchEvent(new Event('settings-refresh'));
+        },
+        () => {},
+      ); // a failure was undone and shown by optimistic
+    };
+    const hand = handLine(
+      'cargo, ~/data or windows',
+      (v) => {
+        const add = v
+          .split(',')
+          .map((n) => n.trim())
+          .filter((n) => n && !cur?.set.includes(n));
+        if (cur && add.length) commit([...cur.set, ...add], `add the machine need ${add.join(', ')}`);
+      },
+      'Add a need',
+    );
+    const row = live(
+      { part: 'machine-needs', icon: 'monitor', hue: 'running', title: 'Machine needs' },
+      settingsHelp(
+        'What every turn of this scheme needs where it runs: a command (cargo), a folder (~/data) or windows.',
+        "Its minions' turns then go only to places that have them all, from each one's next turn. A repo's mise.toml adds mise by itself. A need only some work has goes on that minion instead: a folder here pins every turn to the one place that has it.",
+      ),
+      (mount) => {
+        if (!cur) {
+          mount.replaceChildren(h('p', { class: failed ? 'error small' : 'muted small' }, failed ? "Couldn't read this scheme's machine needs: reload to retry." : 'Reading…'));
+          return failed ? 'Not read' : '…';
+        }
+        const set = cur.set,
+          found = cur.found ?? [];
+        mount.replaceChildren(
+          set.length || found.length
+            ? h(
+                'div',
+                { class: 'rules-chips' },
+                found.map((n) => h('span', { class: 'rules-chip', title: 'Found from the repo' }, n, ' ', h('span', { class: 'muted small' }, 'from the repo'))),
+                set.map((n) =>
+                  h(
+                    'span',
+                    { class: 'rules-chip', 'aria-pressed': 'true' },
+                    n,
+                    h(
+                      'button',
+                      {
+                        type: 'button',
+                        class: 'rules-mini',
+                        'aria-label': `Remove ${n}`,
+                        onclick: () =>
+                          commit(
+                            set.filter((x) => x !== n),
+                            `remove the machine need ${n}`,
+                          ),
+                      },
+                      '✕',
+                    ),
+                  ),
+                ),
+              )
+            : h('p', { class: 'muted small' }, 'None: its turns run anywhere.'),
+          hand,
+        );
+        const all = [...found, ...set];
+        return all.length ? all.join(', ') : 'None';
+      },
+    );
+    api(`api/projects/${p.id}/machine-needs`)
+      .then((/** @type {{ set: string[], found: string[] | null }} */ r) => (cur = r))
+      .catch(() => (failed = true))
+      .finally(() => row.dispatchEvent(new Event('settings-refresh')));
+    return row;
+  };
+
   const effort = () =>
     live({ part: 'default-effort', icon: 'spark', hue: 'running', title: 'Default effort' }, settingsHelp('How hard minions think when they have no effort of their own.', 'Claude default leaves it to Claude Code. The Taskmaster is not affected.'), (mount) => {
       const cur = stored().default_effort ?? '';
@@ -805,7 +900,7 @@ export function pickers({ settingsRow, settingsHelp, saveProject, typedDraft }) 
     return row;
   };
 
-  return { approvals, plugins, listGroups, ci, effort, fable, builds, grill, ghRunners, messages, shots, ship, go, tryFirst, autoDeploy, data, refreshAll };
+  return { approvals, plugins, listGroups, ci, needs, effort, fable, builds, grill, ghRunners, messages, shots, ship, go, tryFirst, autoDeploy, data, refreshAll };
 }
 
 /** Link rows to pages that live elsewhere (N9). */

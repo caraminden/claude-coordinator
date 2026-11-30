@@ -2633,6 +2633,26 @@
   "m1": "403 A minion may only update itself",
   "m2": "403 A minion may only update itself"
  },
+ "GET /api/projects/:p/machine-needs": {
+  "anon": "401 Not logged in",
+  "person": "200",
+  "member": "200",
+  "outsider": "404 No such scheme",
+  "tmA": "200",
+  "tmB": "403 Outside this Taskmaster's scheme",
+  "m1": "200",
+  "m2": "200"
+ },
+ "PUT /api/projects/:p/machine-needs": {
+  "anon": "401 Not logged in",
+  "person": "400 Pass needs: the whole list, or null for none",
+  "member": "400 Pass needs: the whole list, or null for none",
+  "outsider": "404 No such scheme",
+  "tmA": "400 Pass needs: the whole list, or null for none",
+  "tmB": "403 Outside this Taskmaster's scheme",
+  "m1": "403 A minion may only update itself",
+  "m2": "403 A minion may only update itself"
+ },
  "GET /api/projects/:p/machines": {
   "anon": "401 Not logged in",
   "person": "403 Only a Taskmaster lists and checks machines here; people use the Machines page",
@@ -4242,6 +4262,16 @@
   "m1": "400 Message is required",
   "m2": "403 A minion may only update itself"
  },
+ "POST /api/tickets/:minion1/needs": {
+  "anon": "401 Not logged in",
+  "person": "403 Only the minion itself says what it needs this way; the Taskmaster uses update_ticket's needs, people the Runs on dialog",
+  "member": "403 Only the minion itself says what it needs this way; the Taskmaster uses update_ticket's needs, people the Runs on dialog",
+  "outsider": "403 Only the minion itself says what it needs this way; the Taskmaster uses update_ticket's needs, people the Runs on dialog",
+  "tmA": "403 Only the minion itself says what it needs this way; the Taskmaster uses update_ticket's needs, people the Runs on dialog",
+  "tmB": "403 Only the minion itself says what it needs this way; the Taskmaster uses update_ticket's needs, people the Runs on dialog",
+  "m1": "400 Pass needs (what its turns need), on (anywhere, perigee or a machine), or both",
+  "m2": "403 A minion may only update itself"
+ },
  "POST /api/tickets/:minion1/nonsense": {
   "anon": "401 Not logged in",
   "person": "404 Not found",
@@ -5349,6 +5379,16 @@
   "outsider": "403 Only a minion messages another minion this way",
   "tmA": "403 Only a minion messages another minion this way",
   "tmB": "403 Only a minion messages another minion this way",
+  "m1": "403 A minion may only update itself",
+  "m2": "403 A minion may only update itself"
+ },
+ "POST /api/tickets/:taskmasterA/needs": {
+  "anon": "401 Not logged in",
+  "person": "403 Only the minion itself says what it needs this way; the Taskmaster uses update_ticket's needs, people the Runs on dialog",
+  "member": "403 Only the minion itself says what it needs this way; the Taskmaster uses update_ticket's needs, people the Runs on dialog",
+  "outsider": "403 Only the minion itself says what it needs this way; the Taskmaster uses update_ticket's needs, people the Runs on dialog",
+  "tmA": "400 A Taskmaster always runs at perigee",
+  "tmB": "403 Only the minion itself says what it needs this way; the Taskmaster uses update_ticket's needs, people the Runs on dialog",
   "m1": "403 A minion may only update itself",
   "m2": "403 A minion may only update itself"
  },

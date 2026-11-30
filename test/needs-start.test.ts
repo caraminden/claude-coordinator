@@ -51,6 +51,7 @@ test('a need missing at turn start: no Claude starts, the place is corrected, an
       missed.push({ at, missing });
       home = { ...home, ...Object.fromEntries(missing.map((n) => [n, { ok: false, at: Date.now() }])) };
     },
+    changed: () => {},
   };
   runner.needs = needs;
   runner.send(t.id, 'Cara', 'build it');

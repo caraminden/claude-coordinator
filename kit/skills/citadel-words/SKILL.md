@@ -65,6 +65,14 @@ _Avoid_: plugin, widget
 A person's own computer connected to Citadel, lent to a scheme for its tools and workspaces.
 Code: `machine`, `mcp__<name>-ws`
 
+**Need**:
+One thing a minion's turns can't do their work without where they run: a command on PATH, a path, or `windows` (its scheme's lent Windows tools). Its turns go only where every need is met; the scheme has needs of its own too ("Machine needs" in its settings).
+Code: `need`, `needs` (create_ticket, update_ticket, the minion's `need` tool), `src/machine-needs.ts`
+
+**Has**:
+A place's last checked answer for one need (perigee's, or a machine's), with when it was checked. Nobody types it: places are asked.
+Code: `has`, `Has`
+
 **Kit**:
 The skills, agents and hooks every turn of every scheme loads, shown as `citadel:<name>`.
 Code: `kit/`

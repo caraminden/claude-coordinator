@@ -656,6 +656,13 @@ button.ci-run:not(:disabled):hover { background: var(--panel); }
 .runs-on-opt > span { display: grid; min-width: 0; }
 .runs-on-opt b { color: var(--ink); }
 .runs-on-opt.off { cursor: default; opacity: 0.8; }
+/* Its machine needs and each place's answer (machine needs N2): a bar in done's hue where all are met. */
+.runs-on-needs { margin-top: var(--space-3); }
+.runs-on-needs p { margin: 0 0 var(--space-2); }
+.runs-on-places { display: grid; gap: var(--space-1); margin: 0; padding: 0; list-style: none; }
+.runs-on-places li { padding: var(--space-1) var(--space-3); border-left: 3px solid var(--line); overflow-wrap: anywhere; }
+.runs-on-places li[data-met='true'] { border-left-color: var(--done); }
+.runs-on-places li[data-met='false'] { border-left-color: var(--error); }
 .st-place-act label { display: inline-flex; gap: var(--space-2); align-items: center; margin: 0; }
 .st-place-act select { width: auto; margin: 0; padding-block: var(--space-1); font-size: 0.82em; }
 .st-place-act .st-limits { margin-block: var(--space-1) 0; }

@@ -216,33 +216,40 @@ export interface Met {
   nobody: string[];
   /** The first place that meets them all but can't take the turn now, and why. */
   waits: { name: string; off: string } | null;
+  /** Each place's own words, for the Runs on dialog. ok: it has them all, null: it may take the turn but hasn't said about some, false: it lacks one. */
+  places: { name: string; said: string; ok: boolean | null }[];
 }
 
 export function whereMet(needs: readonly string[], places: readonly PlaceSaid[], windows: boolean): Met {
   const each = places.map((p) => ({ p, lack: lacks(p.needs ?? needs, p.has, { windows, mise: p.mise, unsaidOk: p.unsaidOk }) }));
   const yes = each.filter((e) => !e.lack);
   const met = yes.some((e) => !e.p.off) ? 'now' : yes.length ? 'later' : 'none';
-  const line = ({ p, lack }: (typeof each)[number]) => {
-    // Perigee (unsaidOk) may take a turn on needs it hasn't answered: say so rather than "has it all".
-    const open = lack || !p.unsaidOk ? [] : (p.needs ?? needs).filter((n) => n !== 'windows' && p.has?.[n] === undefined && !(n === 'mise' && typeof p.mise === 'boolean'));
+  // Perigee (unsaidOk) may take a turn on needs it hasn't answered: say so rather than "has it all".
+  const unsaid = ({ p, lack }: (typeof each)[number]) => (lack || !p.unsaidOk ? [] : (p.needs ?? needs).filter((n) => n !== 'windows' && p.has?.[n] === undefined && !(n === 'mise' && typeof p.mise === 'boolean')));
+  const line = (e: (typeof each)[number]) => {
+    const { p, lack } = e;
+    const open = unsaid(e);
     const all = open.length ? `hasn't said about ${words(open)}; its turn-start check asks` : 'has it all';
     const said = lack ? [lack.missing.length ? `no ${words(lack.missing)}` : '', lack.unsaid.length ? `hasn't said about ${words(lack.unsaid)}` : ''].filter(Boolean).join(', ') : all;
-    return p.off ? `${p.name}: ${p.off}, last said ${lack || open.length ? said : 'it has it all'}` : `${p.name}: ${said}`;
+    return p.off ? `${p.off}, last said ${lack || open.length ? said : 'it has it all'}` : said;
   };
   const says = (p: PlaceSaid, n: string) => !(p.needs ?? needs).includes(n) || !lacks([n], p.has, { windows, mise: p.mise });
   const later = yes.find((e) => e.p.off);
+  // One place's words may hold a "; " themselves, so the dialog gets them as a list.
+  const list = each.map((e) => ({ name: e.p.name, said: line(e), ok: e.lack ? false : unsaid(e).length ? null : true }));
   return {
     met,
-    text: each.length ? each.map(line).join('; ') : 'no place may run its turns',
+    text: list.length ? list.map((l) => `${l.name}: ${l.said}`).join('; ') : 'no place may run its turns',
     nobody: needs.filter((n) => !places.some((p) => says(p, n))),
     waits: met === 'later' && later?.p.off ? { name: later.p.name, off: later.p.off } : null,
+    places: list,
   };
 }
 
 /** What the runner (src/runner.ts) asks of machine needs, set by server.ts. */
 export interface RunnerNeeds {
-  /** A minion's whole list (its scheme's and its own); null while its scheme's repo is still read. */
-  of(ticket: Pick<Ticket, 'id' | 'project_id'>): string[] | null;
+  /** A minion's whole list (its scheme's and its own; no id: its scheme's alone); null while its scheme's repo is still read. */
+  of(ticket: { id?: number; project_id: number }): string[] | null;
   /** Its list as perigee checks it (MachineNeeds.atPerigee). */
   atPerigee(ticket: Pick<Ticket, 'id' | 'project_id'>): string[] | null;
   /** Its own needs alone. */
@@ -255,6 +262,8 @@ export interface RunnerNeeds {
   windows(projectId: number, person: number | null): boolean;
   /** A turn-start check found `missing` lacking where its turn ran: perigee's `box`, or a machine. */
   missed(at: { machine: number } | { box: string }, missing: string[]): void;
+  /** A minion's or scheme's needs were set: places are asked the new list, and the line looks again. */
+  changed(): void;
 }
 
 /** Why perigee can't take this minion's turn now, for the turn line (MachineHost.home); null: it may, or it has no needs. */
@@ -268,10 +277,10 @@ export function perigeeLack(n: RunnerNeeds, ticket: Pick<Ticket, 'id' | 'project
 }
 
 /** whereMet for one minion: perigee in its person's box, then `machines` (theirs that may run it, `block` why not now). */
-export function metWhere(n: RunnerNeeds, ticket: Pick<Ticket, 'id' | 'project_id'>, person: number | null, machines: readonly { id: number; name: string; block?: { why: string } | null }[]) {
+export function metWhere(n: RunnerNeeds, ticket: Pick<Ticket, 'id' | 'project_id'>, person: number | null, machines: readonly { id: number; name: string; block?: { why: string } | null }[], perigee = true) {
   const needs = n.of(ticket);
   if (!needs) return null;
-  const places: PlaceSaid[] = [{ name: 'perigee', needs: n.atPerigee(ticket) ?? needs, has: n.home(person).has, off: null, unsaidOk: true }, ...machines.map((m) => ({ name: m.name, has: n.has(m.id), off: m.block?.why ?? null, mise: null }))];
+  const places: PlaceSaid[] = [...(perigee ? [{ name: 'perigee', needs: n.atPerigee(ticket) ?? needs, has: n.home(person).has, off: null, unsaidOk: true }] : []), ...machines.map((m) => ({ name: m.name, has: n.has(m.id), off: m.block?.why ?? null, mise: null }))];
   return whereMet(needs, places, n.windows(ticket.project_id, person));
 }
 

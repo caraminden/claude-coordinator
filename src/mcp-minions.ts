@@ -108,6 +108,15 @@ export const READ_TICKET = {
   },
 };
 
+/** What a minion's turns need of where they run (machine needs N2, specs/machine-needs.md): create_ticket and update_ticket. */
+const MACHINE_NEEDS = {
+  type: ['array', 'null'],
+  items: { type: 'string' },
+  maxItems: 8,
+  description:
+    "What its turns can't do their work without, beyond its scheme's own Machine needs: a command on PATH (cargo, gradle), a path its turn must see (/data/x, ~/.local/share/app/bench), or windows (switches the scheme's lent Windows tools on for it). Its turns then run only where every one is met; the reply says place by place where that is. Pass it for work tied to a command or folder only some places have.",
+};
+
 export const CREATE_TICKET = {
   name: 'create_ticket',
   description:
@@ -146,8 +155,9 @@ export const CREATE_TICKET = {
       runs_on: {
         type: 'string',
         description:
-          "Where its turns may run: 'anywhere' (default; its owner's connected machine when perigee is full or someone with no machine waits for it), 'perigee', or a machine's name for work that needs that computer. Only the machine's owner picks it, so their own ask must name it; its turns wait while that computer is off.",
+          "Where its turns may run: 'anywhere' (default; its owner's connected machine when perigee is full or someone with no machine waits for it), 'perigee', or a machine's name for work that needs that computer. Only the machine's owner picks it, so their own ask must name it; its turns wait while that computer is off. For work that needs a command or folder, pass needs instead: its turns then go wherever that is.",
       },
+      needs: { ...MACHINE_NEEDS, description: `${MACHINE_NEEDS.description} Left out, a "Machine needs: cargo, ~/data" line in the brief (or its handoff) is read.` },
       cloud: {
         type: ['object', 'boolean'],
         description:
@@ -230,7 +240,7 @@ export const MESSAGE_TASKMASTER = () => ({
 export const UPDATE_TICKET = {
   name: 'update_ticket',
   description:
-    "Change a minion's title, state, note, build group (the major build it is assigned to), model, effort, Workflow switch or extra plugin folders, or take it off its start_after chain (start_after: null: it stays sealed); leave out what should stay. A new model, effort, switch or folder applies from its next turn. State null on a sealed minion unseals it: a turn starts that reads what was held for it (a chained one starts now). (The branch keeps its original name.)",
+    "Change a minion's title, state, note, build group (the major build it is assigned to), model, effort, Workflow switch, extra plugin folders, machine needs or where its turns run (runs_on: moves it between turns without replacing it), or take it off its start_after chain (start_after: null: it stays sealed); leave out what should stay. A new model, effort, switch or folder applies from its next turn. State null on a sealed minion unseals it: a turn starts that reads what was held for it (a chained one starts now). (The branch keeps its original name.)",
   inputSchema: {
     type: 'object',
     properties: {
@@ -247,9 +257,29 @@ export const UPDATE_TICKET = {
       machines: MACHINES,
       media: MEDIA,
       cabal: { type: ['integer', 'string', 'null'], description: 'The #N of the lead whose Plot board it goes on ("<scheme>#N" for a lead in another scheme); null takes it off its board.' },
+      needs: { ...MACHINE_NEEDS, description: `${MACHINE_NEEDS.description} Replaces its own list; null or [] takes them off. From its next turn: the running one stays where it is.` },
+      runs_on: {
+        type: 'string',
+        description: "Moves it between turns, keeping its context (worktree and session): 'anywhere', 'perigee', or a machine's name. Only your person's own machines, lent to this scheme for turns, so their ask must name it; for a command or folder, set needs instead. Its next turn goes there; the running one stays.",
+      },
       start_after: { type: 'null', description: 'Only null: takes a sealed minion off its start_after chain but keeps it sealed. Its brief stays held as mail, it no longer starts when its leader ships, and it starts only when someone unseals it or you message it with unpark.' },
     },
     required: ['ticket_id'],
+  },
+};
+
+/** The minion's own need tool (machine needs N2, spec section 8): needs for its next turns, or a machine, and a carry-on turn. */
+export const NEED_TOOL = {
+  name: 'need',
+  description:
+    "Say what your next turns need, or move them, keeping this session and worktree. Use it when your work needs a command or folder that isn't where you run (a `command not found`, a missing bench folder): needs are added to your own, and your turns then go only where all are met. Name a machine with `on` only when the work is meant for that machine (a person asked for it there); for a tool or folder, pass needs. By default it queues one carry-on turn that starts when this turn ends, placed there: commit, then end your turn. The reply says place by place where your needs are met.",
+  inputSchema: {
+    type: 'object',
+    properties: {
+      needs: { type: 'array', items: { type: 'string' }, maxItems: 8, description: "Needs to add: a command on PATH (cargo), a path your turn must see (/data/x or ~/x), or windows (the scheme's lent Windows tools)" },
+      on: { type: 'string', description: "'anywhere', 'perigee', or a machine's name: only your owner's own machines lent to this scheme for turns. Sets your Runs on mark as people's dialog does" },
+      carry_on: { type: 'boolean', description: 'false: queue no carry-on turn (default true)' },
+    },
   },
 };
 
@@ -621,6 +651,7 @@ export async function runMinionsTool(name: string, args: Record<string, unknown>
         build: args.build,
         build_owner: args.build_owner === true || undefined,
         runs_on: args.runs_on,
+        needs: args.needs,
         lead: args.lead === true || undefined,
         cloud: args.cloud ?? undefined,
         cabal: args.cabal ?? undefined,
@@ -668,8 +699,29 @@ export async function runMinionsTool(name: string, args: Record<string, unknown>
       return `${how}${copied}${r.left <= 2 ? ` ${r.left} more between you before the loop guard holds them. ${ask}` : ''}`;
     }
     case 'update_ticket':
-      needOne(args, ['title', 'state', 'note', 'replies', 'build', 'model', 'effort', 'workflow', 'plugin_folders', 'machines', 'media', 'start_after', 'cabal'], 'update_ticket');
-      return `Updated. ${ticketLine(await call<TicketView>('PATCH', `/api/tickets/${await id(args)}`, { ...labelFields(args), cabal: args.cabal, model: args.model, effort: args.effort, pick_reason: args.reason, workflow: args.workflow, plugin_dirs: args.plugin_folders, machines: args.machines, media: args.media }))}`;
+      needOne(args, ['title', 'state', 'note', 'replies', 'build', 'model', 'effort', 'workflow', 'plugin_folders', 'machines', 'media', 'needs', 'runs_on', 'start_after', 'cabal'], 'update_ticket');
+      {
+        const t = await call<TicketView>('PATCH', `/api/tickets/${await id(args)}`, {
+          ...labelFields(args),
+          cabal: args.cabal,
+          model: args.model,
+          effort: args.effort,
+          pick_reason: args.reason,
+          workflow: args.workflow,
+          plugin_dirs: args.plugin_folders,
+          machines: args.machines,
+          media: args.media,
+          needs: args.needs,
+          runs_on: args.runs_on,
+        });
+        return [`Updated. ${ticketLine(t)}`, ...(t.notes ?? [])].join('\n');
+      }
+    case 'need': {
+      const r = await call<{ needs: string[]; runs_on: { on: string } | null; where: string | null; carry_on: boolean }>('POST', `/api/tickets/${C().TICKET}/needs`, { needs: args.needs ?? null, on: args.on ?? null, carry_on: args.carry_on !== false });
+      const place = r.runs_on ? `Runs on: ${r.runs_on.on}.` : '';
+      const next = r.carry_on ? 'A carry-on turn is queued: end this turn now and it starts there, with this session.' : 'No carry-on turn: your next turn, whenever it comes, goes there.';
+      return [`Your own needs: ${r.needs.length ? r.needs.join(', ') : 'none'}. ${place}`.trim(), r.where, next].filter(Boolean).join('\n');
+    }
     case 'set_thread_status':
       needOne(args, ['title', 'state', 'note', 'replies', 'build'], 'set_thread_status');
       {

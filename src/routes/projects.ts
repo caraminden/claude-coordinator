@@ -37,7 +37,7 @@ import { FLAKE_WINDOW_MS, PROOF_RUNS, fileChangedAt, flakeBrief } from '../flake
 import { HELPERS_SWITCH, helpersOn, type SweepNight, sweepsKey } from '../cloud-flakes.ts';
 import { OUTSIDE_SWITCH, outsideOn } from '../sched-outside.ts';
 import { LAND_REDS_MS, landReds, readRetro } from '../land-reds.ts';
-import { runsOnPick } from './workers.ts';
+import { briefNeeds, needsPick, runsOnPick, setMinionNeeds, whereLine } from './workers.ts';
 import { MODEL_REQUIRED, scheduleFields, scheduleTemplate, scheduleView } from './schedule-api.ts';
 import { turnEnv, turnPins } from '../turn-launch.ts';
 import { byteSize } from '../prompts.ts';
@@ -372,6 +372,14 @@ export async function createMinion(app: App, project: Project, body: Awaited<Ret
   if (leads && body.cabal != null) throw new HttpError(400, "A Plot's Overseer can't be on another cabal: leave out cabal, or lead and build_owner");
   if (body.cabal != null) cabalLead(store, project.id, body.cabal, null, typeof body.title === 'string' ? body.title : ''); // refused before anything is made
   // Where its turns run (Build 7 T4), checked as the person who asked: only a machine's owner picks it.
+  // Its own machine needs (machine needs N2): create_ticket's needs, else its brief's (or handoff's) `Machine needs:` line.
+  const lined = body.needs === undefined ? briefNeeds(briefText) : undefined;
+  let needs: string[] | undefined;
+  try {
+    needs = needsPick(body.needs ?? lined);
+  } catch (err) {
+    throw lined ? new HttpError(400, `The brief's Machine needs line: ${thrown(err).message}`) : err;
+  }
   const runsOn = body.runs_on == null ? null : runsOnPick(app, project.id, body.runs_on, caller && !picked ? caller.person_id : (session.uid ?? null));
   const asked = newMark(project.repo_url, body.cloud, props.type, message, projectSharedDir(app.dataDir, project.id)); // #2153
   const cloudOff = !app.runner.cloud.on(); // the admin switch (#2193): off, a mark it can't keep is no refusal, the minion runs here
@@ -384,6 +392,7 @@ export async function createMinion(app: App, project: Project, body: Awaited<Ret
   // Its first turn runs for whoever asked: the person, or the person of the Taskmaster's turn that made it.
   store.addPick(id, model, effort, pickBy, because);
   store.updateTicket(id, { picked_because: because, person_id: caller && !picked ? caller.person_id : (session.uid ?? null), parent: parent?.number ?? null, ...(workflow ? { workflow } : {}), ...(plugins ? { plugin_dirs: plugins } : {}), ...(named ? { machines: named } : {}), ...(media ? { media } : {}) });
+  if (needs?.length) setMinionNeeds(app, id, needs, session.name);
   await ownWrites(); // its build owner and the reply read the row back (#1244)
   if (body.cabal != null) putOnCabal(app, { id, project_id: project.id, title }, body.cabal, session.name, cabal?.row);
   else if (leads) store.ensureCabal(id, project.id);
@@ -441,6 +450,8 @@ export async function createMinion(app: App, project: Project, body: Awaited<Ret
   // A Plot has its own branch by default (#2272); without one only when Builds is off or its members are all in other schemes, which can't be told apart here, so a warning.
   if (body.lead === true && !owner && !build && project.builds !== 'off')
     notes.push("Plots get a branch by default: a Plot goes without one only when the scheme's Builds setting is off, or all its members are in other schemes (they ship to their own main). Otherwise make it with build and build_owner: true, as the Taskmaster prompt says. It was still created.");
+  const where = whereLine(app, { id, project_id: project.id });
+  if (where) notes.push(where);
   // A brief an agent wrote (the Taskmaster's) is checked for its person's words and done-when (#1108); a person's own typed ask is already their words.
   if (caller) {
     const warning = briefWarning(briefText);

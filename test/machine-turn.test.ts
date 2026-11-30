@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, type ChildProcess } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { after, test } from 'node:test';
 import { bootServer, lines, ok, stopProcs, tempRoot, until, type Booted } from './helpers.ts';
@@ -395,9 +395,11 @@ if (a[0] !== 'exec') process.exit(a[0] === 'run' ? 0 : 1);
 const detached = a[1] === '-d';
 const cmd = a.slice(detached ? 3 : 2).map((s) => (s === ${JSON.stringify(turnsDir)} || s.startsWith(${JSON.stringify(turnsDir + '/')}) ? ${JSON.stringify(join(workerRoot, 'fs'))} + s : s));
 if (cmd.includes('--version')) { console.log('9.9.9 (fake)'); process.exit(0); }
+// The box's image has its own PATH: a command in the worker's bin folder is on its PATH, for a turn and a needs ask, and not at perigee.
+for (const d of cmd) { const f = require('node:path').join(d, 'spec.json'); try { const sp = JSON.parse(require('node:fs').readFileSync(f, 'utf8')); sp.env.PATH = ${JSON.stringify(join(workerRoot, 'bin'))} + ':' + sp.env.PATH; require('node:fs').writeFileSync(f, JSON.stringify(sp)); } catch {} }
 if (detached) { spawn(cmd[0], cmd.slice(1), { detached: true, stdio: 'ignore' }).unref(); process.exit(0); }
 // The state sync program (T3) reads the server's paths from its call: where the container would mount them, it is told.
-process.exit(spawnSync(cmd[0], cmd.slice(1), { stdio: 'inherit', env: { ...process.env, CITADEL_SYNC_PREFIX: ${JSON.stringify(join(workerRoot, 'fs'))} } }).status ?? 1);
+process.exit(spawnSync(cmd[0], cmd.slice(1), { stdio: 'inherit', env: { ...process.env, PATH: ${JSON.stringify(join(workerRoot, 'bin'))} + ':' + process.env.PATH, CITADEL_SYNC_PREFIX: ${JSON.stringify(join(workerRoot, 'fs'))} } }).status ?? 1);
 `,
   );
 // claude: says what it hears on stdin (the prompt, then steers), asks the app who it is through COORDINATOR_API as its
@@ -419,10 +421,13 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
     status = (await fetch(process.env.COORDINATOR_API + '/api/tickets/' + process.env.COORDINATOR_TICKET, { headers: { Authorization: 'Bearer ' + process.env.COORDINATOR_TOKEN } })).status;
   } catch {}
   fs.appendFileSync(${JSON.stringify(heard)}, JSON.stringify({ n, api: process.env.COORDINATOR_API, status, dir: process.argv[1], config: process.env.CLAUDE_CONFIG_DIR ?? null, key: process.env.ANTHROPIC_API_KEY ?? null, token: process.env.COORDINATOR_TOKEN, resume: process.argv[process.argv.indexOf('--resume') + 1] }) + '\\n');
+  said++;
   out({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'heard ' + n }] } });
 });
 process.on('SIGINT', () => end('interrupted'));
-setInterval(() => fs.existsSync(${JSON.stringify(release)}) && end('done'), 20);
+// It ends on the release file once it has said what it heard, so a turn queued behind it is heard too, not ended unheard.
+let said = 0;
+setInterval(() => said && fs.existsSync(${JSON.stringify(release)}) && end('done'), 20);
 `,
 );
 chmodSync(claude, 0o755);
@@ -656,6 +661,43 @@ test("a minion's worktree, session and files go to the machine before its turn, 
   await until('the minion to be told', async () => /never came home is here now/.test(JSON.stringify(await call(`/api/tickets/${t.id}/events?after=0`))));
   // Being told starts its next turn (there again): let it end.
   await end(t.id);
+});
+
+// Machine needs N2 (spec section 8): a minion at perigee says it needs a folder only the machine has; the carry-on turn its
+// need call queued starts there once this turn ends, on the same session, with no person's message.
+test("a minion's need call moves its next turn to the machine that has it, on its own session", async () => {
+  const s = srv!;
+  const call = async (path: string, body?: unknown, method?: string) => ok(await s.call(path, body, method));
+  const project = (await call('/api/projects')).find((p: { name: string }) => p.name === 'Repo');
+  // The stand-in podman puts the worker's bin folder on its turns' PATH: so this command is the machine's alone.
+  const need = 'n2-only-here';
+  mkdirSync(join(workerRoot, 'bin'), { recursive: true });
+  symlinkSync('/bin/true', join(workerRoot, 'bin', need));
+  rmSync(release, { force: true });
+  writeFileSync(heard, '');
+  const t = await call(`/api/projects/${project.id}/tickets`, { message: 'at perigee first' });
+  const [first] = (await until('its first turn to say what it heard', () => lines(heard).length === 1 && lines(heard))).map((l) => JSON.parse(l));
+  assert.equal(first.api, s.base.replace('localhost', '127.0.0.1'), 'perigee, with nothing to say otherwise');
+  // Its conversation, as perigee's claude keeps it, for the carry-on turn to resume.
+  const { cwd } = (await call(`/api/tickets/${t.id}`)).ticket;
+  const kept = join(root, 'claude', 'projects', cwd.replace(/[^a-zA-Z0-9]/g, '-'), `${readFileSync(sessionFile, 'utf8')}.jsonl`);
+  mkdirSync(join(kept, '..'), { recursive: true });
+  writeFileSync(kept, '{"n":1}\n');
+  const r = await fetch(`${first.api}/api/tickets/${t.id}/needs`, { method: 'POST', headers: { Authorization: `Bearer ${first.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ needs: [need] }) });
+  const body = (await r.json()) as { needs: string[]; carry_on: boolean; where: string };
+  assert.equal(r.status, 200, JSON.stringify(body));
+  assert.deepEqual([body.needs, body.carry_on], [[need], true]);
+  assert.match(body.where, new RegExp(`^Its turns need ${need.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}: .*Place by place: perigee: .*w1: `));
+  writeFileSync(release, '');
+  const [next] = (await until('the carry-on turn to say what it heard', () => lines(heard).length === 2 && lines(heard).slice(1))).map((l) => JSON.parse(l));
+  assert.notEqual(next.api, first.api, 'on the machine');
+  assert.equal(next.resume, readFileSync(sessionFile, 'utf8'), 'its own session');
+  const events = await call(`/api/tickets/${t.id}/events?after=0`);
+  assert.ok(
+    events.some((e: { kind: string; data: string | object }) => e.kind === 'user_message' && /"author":"System".*Carry on: your turns now run where/.test(typeof e.data === 'string' ? e.data : JSON.stringify(e.data))),
+    'the carry-on message is its prompt',
+  );
+  await until('the carry-on turn to end', async () => (await call(`/api/tickets/${t.id}`)).ticket.status !== 'running');
 });
 
 function require_dirs(dir: string): string[] {

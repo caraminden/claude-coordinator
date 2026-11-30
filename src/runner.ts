@@ -1013,6 +1013,7 @@ export class Runner {
       memoryScheme: (projectId) => this.memoryScheme(projectId),
       machines: (p, askers) => this.machines(p, askers),
       serverTools: (p, kind) => this.serverTools(p, kind),
+      needsOf: (t) => this.needs?.of(t) ?? null,
       refsText: (t) => this.refs.refsText(t),
       codexWhy: (person) => this.codexWhy(person),
       codexPlaceFor: (person) => this.codexPlaceFor?.(person),
@@ -2801,14 +2802,23 @@ export class Runner {
     waitsFor: (id) => this.needsWait.reason(id),
   };
 
+  /** Whose its next turn is, so whose machines it may run on: whereMet's places, and a minion's own `need` with `on`. */
+  placePerson(ticketId: number): number | null {
+    const ticket = this.store.getTicket(ticketId);
+    const project = ticket && this.store.getProject(ticket.project_id);
+    return ticket && project ? this.turnPerson(ticket, project, this.waiting(ticketId), false) : null;
+  }
+
   /** Where a minion's needs are met, place by place (src/machine-needs.ts whereMet), for N2's replies and N3's card. */
   whereMet(ticketId: number): Met | null {
     const ticket = this.store.getTicket(ticketId);
     const project = ticket && this.store.getProject(ticket.project_id);
     if (!ticket || !project || !this.needs) return null;
-    const person = this.turnPerson(ticket, project, this.waiting(ticketId), false);
-    const lent = (this.pools?.machines() ?? []).filter((m) => m.owner === person && !this.pools!.refuses(m.id, { project_id: project.id }, person)?.never);
-    return metWhere(this.needs, ticket, person, lent);
+    const person = this.placePerson(ticketId);
+    // Its Runs on mark narrows the places: perigee alone, or that one machine alone.
+    const mark = this.runsOn.get(ticketId);
+    const lent = (this.pools?.machines() ?? []).filter((m) => (mark ? m.id === mark.machine : m.owner === person && !this.pools!.refuses(m.id, { project_id: project.id }, person)?.never));
+    return metWhere(this.needs, ticket, person, lent, !mark || mark.machine === null);
   }
 
   /** A cloud follow-up runs on the account its session was started on (#2153): another can't resume it. */

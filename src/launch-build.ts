@@ -4,7 +4,7 @@
 // Starting the turn, and what it means for the minion, stays in runner.ts (launchTurn).
 // Moved out of runner.ts (#2045): it takes what it needs from the Runner as `TurnLaunchesDeps`.
 import { jobMachinesFor } from './machine-jobs.ts';
-import { handedTools, namedTools } from './turn-tools.ts';
+import { handedTools, namedTools, WINDOWS_POOL } from './turn-tools.ts';
 import { access, mkdir, rm, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { buildOwnerKey, onboardingOpen, type EventRow, type Project, type Store, type Ticket, type TicketFields } from './db.ts';
@@ -81,6 +81,8 @@ export interface TurnLaunchesDeps {
   machines: (project: Project, askers: number[]) => TurnMachine[];
   /** The tools the server runs for a scheme's minions (src/server-tools.ts, #2179); none when absent. */
   serverTools?: (projectId: number, kind: string) => ServerTool[];
+  /** Its whole needs list (machine needs N2): a declared `windows`, its own or its scheme's, hands it the pooled Windows tools. */
+  needsOf?: (ticket: Ticket) => string[] | null;
   refsText: (ticket: Ticket) => string;
   codexWhy: (person: number | null) => string | null;
   codexPlaceFor: (person: number) => TurnPlace | null | undefined;
@@ -136,7 +138,7 @@ export class TurnLaunches {
   ) {
     const { place, person, asker, model, effort, codex } = f;
     // Only what the minion names (#2351; Cara, 2026-11-28, "Off unless the minion names them"): the rest is named in its prompt, for it to ask.
-    const handed = handedTools(namedTools(ticket.machines), f.machines, this.d.serverTools?.(project.id, ticket.kind) ?? []);
+    const handed = handedTools([...new Set([...namedTools(ticket.machines), ...(this.d.needsOf?.(ticket)?.includes(WINDOWS_POOL) ? [WINDOWS_POOL] : [])])], f.machines, this.d.serverTools?.(project.id, ticket.kind) ?? []);
     const { machines, serverTools } = handed;
     const { files: filesDir, shared: sharedDir, memory: memoryDir } = f.folders;
     // The turn's folder, with its own copy of the pinned files: a restart sweeps the server's copy, and

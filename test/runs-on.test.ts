@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { Store } from '../src/db.ts';
 import { CLEAR, KEEP, RUN_HERE, RunsOn, UNSEEN_MS } from '../src/runs-on.ts';
-import { bootServer, fakeClaude, lines, ok, tempRoot, type Booted } from './helpers.ts';
+import { agentToken, bootServer, fakeClaude, lines, ok, tempRoot, type Booted } from './helpers.ts';
 import { until } from './wait.ts';
 
 // "Runs on" (Build 7 T4). Cara, 2026-11-25, for a minion that needs one machine: "Add it to Build 7 now".
@@ -163,7 +163,90 @@ test('a marked minion waits for its machine with perigee free, shows blocked, an
   await until('it to run at perigee', () => lines(log).length === 3);
   assert.match(JSON.stringify(lines(log)[2]), /small dataset/);
   const menu = await call(`/api/tickets/${t.id}/runs-on`);
-  assert.deepEqual(menu, { runs_on: null, machines: [{ id: machine.id, name: 'w1', why: 'it is not lent to this scheme' }] });
+  assert.deepEqual(menu, { runs_on: null, machines: [{ id: machine.id, name: 'w1', why: 'it is not lent to this scheme' }], needs: { all: [], own: [], where: null, places: [] } });
   ok(await runsOn(t.id, 'perigee'));
   assert.equal((await view()).runs_on.on, 'perigee');
+});
+
+// Machine needs N2 (specs/machine-needs.md sections 6 and 8): a scheme's list, a brief's line, update_ticket's needs and runs_on.
+test('needs are declared on the scheme, in a brief or by update_ticket, and each reply says where its turns can go', async () => {
+  const call = async (path: string, body?: unknown, method?: string) => ok(await srv!.call(path, body, method));
+  const project = await call('/api/projects', { name: 'Needs' });
+  assert.match((await srv!.call(`/api/projects/${project.id}/machine-needs`, { needs: ['cargo; rm'] }, 'PUT')).data.error, /not a need/);
+  assert.deepEqual(await call(`/api/projects/${project.id}/machine-needs`, { needs: ['zig-n2'] }, 'PUT'), { set: ['zig-n2'], found: [] });
+  assert.match((await srv!.call(`/api/projects/${project.id}/machine-needs`, { need: [] }, 'PUT')).data.error, /Pass needs/, 'a body with no needs is no wipe');
+  assert.deepEqual(await call(`/api/projects/${project.id}/machine-needs`), { set: ['zig-n2'], found: [] });
+
+  const make = (message: string, extra = {}) => srv!.call(`/api/projects/${project.id}/tickets`, { message, start_after: null, ...extra });
+  assert.match((await make('Build it.\nMachine needs: cargo; rm')).data.error, /The brief's Machine needs line: .*not a need/);
+  const t = ok(await make('Build it.\n\n**Machine needs:** ~/nowhere-n2, windows\n'));
+  const where = t.notes.find((n: string) => n.startsWith('Its turns need'));
+  assert.match(where, /^Its turns need zig-n2, ~\/nowhere-n2, windows: .*Place by place: perigee: /, t.notes.join('\n'));
+  const view = async () => (await call(`/api/tickets/${t.id}`)).ticket;
+  assert.match((await view()).machines, /^windows$/m, "windows switches the scheme's lent Windows tools on for it");
+  assert.deepEqual((await call(`/api/tickets/${t.id}/runs-on`)).needs.own, ['~/nowhere-n2', 'windows']);
+
+  // Given, the param wins over the brief's line; none is none.
+  const plain = ok(await make('Machine needs: none', { needs: ['gradle'] }));
+  const { all, own } = (await call(`/api/tickets/${plain.id}/runs-on`)).needs;
+  assert.deepEqual({ all, own }, { all: ['zig-n2', 'gradle'], own: ['gradle'] });
+
+  // update_ticket: needs replace its own list, runs_on moves it between turns; each answers where.
+  const patched = await call(`/api/tickets/${plain.id}`, { needs: ['cargo'], runs_on: 'perigee' }, 'PATCH');
+  assert.equal(patched.runs_on.on, 'perigee');
+  assert.match(patched.notes[0], /^Its turns need zig-n2, cargo: /);
+  assert.deepEqual((await call(`/api/tickets/${plain.id}/runs-on`)).needs.own, ['cargo']);
+  assert.match((await srv!.call(`/api/tickets/${plain.id}`, { runs_on: 'nowhere' }, 'PATCH')).data.error, /runs_on is anywhere, perigee/);
+  assert.match((await srv!.call(`/api/tickets/${plain.id}`, { needs: ['a b'] }, 'PATCH')).data.error, /not a need/);
+  const cleared = await call(`/api/tickets/${plain.id}`, { needs: null }, 'PATCH');
+  assert.match(cleared.notes[0], /^Its turns need zig-n2: /, "the scheme's stay");
+  await call(`/api/projects/${project.id}/machine-needs`, { needs: null }, 'PUT');
+  assert.equal((await call(`/api/tickets/${plain.id}`, { needs: [] }, 'PATCH')).notes, undefined, 'no needs: nothing to say');
+});
+
+// N2 (spec section 8): a Taskmaster moves a minion with update_ticket, as its own person; a minion's need names only
+// its owner's machines; a mark narrows where its turns can go to that one place.
+test("a Taskmaster's update_ticket moves a minion, a minion's need names only its owner's machines, and a mark narrows where", async () => {
+  const call = async (path: string, body?: unknown, method?: string) => ok(await srv!.call(path, body, method));
+  const project = await call('/api/projects', { name: 'Moves' });
+  const w1 = (await call('/api/machines')).find((m: { name: string }) => m.name === 'w1');
+  await call(`/api/machines/${w1.id}`, { projects: [project.id] }, 'PATCH');
+  // Mira, a member, lends her own computer to the scheme too.
+  const made = (await srv!.call('/api/people', { name: 'Mira' })).data;
+  const invited = await fetch(`${srv!.base}/api/invite/${made.token}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: 'a-long-password' }) });
+  const mira = srv!.as({ cookie: invited.headers.get('set-cookie')!.split(';')[0] });
+  await call(`/api/projects/${project.id}/members`, { person: made.person.id });
+  const pc = ok(await mira('/api/machines', { name: 'miras-pc', mine: true })).machine;
+  ok(await mira(`/api/machines/${pc.id}`, { lend: { server: null, workspaces: [], worker: true }, projects: [project.id] }, 'PATCH'));
+
+  const t = ok(await srv!.call(`/api/projects/${project.id}/tickets`, { message: 'move me', start_after: null }));
+  // Its Taskmaster (Cara's) moves it to her machine and says what it needs: the reply asks w1 alone, not perigee.
+  await call(`/api/projects/${project.id}`);
+  const { DatabaseSync } = await import('node:sqlite');
+  const db = new DatabaseSync(join(srv!.data, 'coordinator.db'), { readOnly: true, timeout: 30_000 });
+  const tm = (db.prepare("SELECT id FROM tickets WHERE project_id = ? AND kind = 'coordinator'").get(project.id) as { id: number }).id;
+  db.close();
+  const asTm = srv!.as({ token: agentToken(srv!.data, tm) });
+  const moved = ok(await asTm(`/api/tickets/${t.id}`, { needs: ['cargo-n2'], runs_on: 'w1' }, 'PATCH'));
+  assert.equal(moved.runs_on.on, 'w1');
+  assert.match(moved.notes[0], /^Its turns need cargo-n2: .*Place by place: w1: [^;]*\.$/, 'w1 alone');
+  assert.deepEqual(
+    (await call(`/api/tickets/${t.id}/runs-on`)).needs.places.map((p: { name: string }) => p.name),
+    ['w1'],
+  );
+  assert.equal(ok(await asTm(`/api/tickets/${t.id}`, { runs_on: null }, 'PATCH')).runs_on, null, 'null clears the mark');
+  ok(await asTm(`/api/tickets/${t.id}`, { runs_on: 'w1' }, 'PATCH'));
+  assert.match((await asTm(`/api/tickets/${t.id}`, { runs_on: 'miras-pc' }, 'PATCH')).data.error, /runs_on is anywhere, perigee or w1|can't run only on miras-pc/, "not Cara's");
+
+  // The minion's own need: its owner's machine, not Mira's, though both are lent here.
+  const asMinion = srv!.as({ token: agentToken(srv!.data, t.id) });
+  const theirs = await asMinion(`/api/tickets/${t.id}/needs`, { on: 'miras-pc', carry_on: false });
+  assert.deepEqual([theirs.status, theirs.data.error], [403, "It can't run only on miras-pc: only Mira can pick it"]);
+  const home = ok(await asMinion(`/api/tickets/${t.id}/needs`, { on: 'perigee', carry_on: false }));
+  assert.deepEqual([home.runs_on.on, home.runs_on.by, home.carry_on], ['perigee', `#${t.number}`, false]);
+  assert.deepEqual(
+    (await call(`/api/tickets/${t.id}/runs-on`)).needs.places.map((p: { name: string }) => p.name),
+    ['perigee'],
+    'perigee alone',
+  );
 });

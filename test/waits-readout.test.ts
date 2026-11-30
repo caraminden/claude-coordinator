@@ -76,6 +76,21 @@ test("a relay shows its sender's number and a headline; its words become the sec
   assert.deepEqual(wake.facts, ['Set by the Taskmaster at 12:00 PST', 'due 12:30']);
 });
 
+// #2502: a relay with `after` names the sibling minions it waits on, and still links its sender.
+test("a relay waiting on sibling minions names them; its sender's link and chip stay", () => {
+  const store = new Store(join(root, 'r-after.db'));
+  const p = store.createProject('P', null);
+  const mk = () => store.createTicket({ project_id: p.id, title: 'T', permission_mode: 'default', created_by: 'Cara' });
+  const [to, from, a, b] = [mk(), mk(), mk(), mk()];
+  const after = [a, b].map((m) => ({ after: m.id, number: m.number!, base: null, since: 0 }));
+  store.addDelivery({ project_id: p.id, kind: 'relay', to_kind: 'minion', to_id: to.id, set_by: `minion:${from.id}`, when_kind: 'live', when_arg: 'fa4fb3f6d0000000000000000000000000000000', payload: { ticket: from.id, to: { minion: to.id, number: to.number ?? 0 }, text: 'Pass the handoff on.', after } }, NOW);
+  const [relay] = waitsFor(store, store.getTicket(to.id)!, () => [], NOW);
+  assert.equal(relay.chip, `⇢ #${from.number}`);
+  assert.deepEqual(relay.link, { project: p.id, number: from.number });
+  assert.equal(relay.headline, `Note from #${from.number} once #${a.number}, #${b.number}'s work is live`);
+  assert.ok(relay.facts.includes(`and for #${a.number}, #${b.number}'s work to go live`), relay.facts.join(' | '));
+});
+
 test('the second line: a first sentence, cut at a colon or a word when long; a line with no sentence still reads', () => {
   assert.equal(firstLine('#823 is live (3325dcea). Your seam can rebase now.'), '#823 is live (3325dcea).');
   assert.equal(firstLine("Check whether main's windows-check is fixed: git fetch, then git grep UnsupportedWindows origin/main -- crates/app must come back empty."), "Check whether main's windows-check is fixed");

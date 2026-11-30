@@ -49,7 +49,8 @@ const field = (o: unknown, k: string): unknown => (typeof o === 'object' && o !=
 
 /** The minion a wait names: a relay's sender, a chain's leader, a wait on another minion's work. */
 export function otherId(r: Pick<Delivery, 'kind' | 'when_arg' | 'payload'>): number | null {
-  const id = Number(field(r.when_arg, 'ticket') ?? field(r.when_arg, 'after') ?? field(r.payload, 'after') ?? (r.kind === 'relay' ? field(r.payload, 'ticket') : null));
+  const after = field(r.payload, 'after'); // a relay's is a list of sibling minions (#2502), not the one it names
+  const id = Number(field(r.when_arg, 'ticket') ?? field(r.when_arg, 'after') ?? (Array.isArray(after) ? null : after) ?? (r.kind === 'relay' ? field(r.payload, 'ticket') : null));
   return Number.isFinite(id) && id ? id : null;
 }
 function otherOf(store: Store, r: Delivery): Ticket | null {
@@ -57,6 +58,11 @@ function otherOf(store: Store, r: Delivery): Ticket | null {
   return id ? (store.getTicket(id) ?? null) : null;
 }
 
+/** A relay's `after` minions as "#3, #5" (relay_when_live, #2502), or null when it has none. */
+const siblings = (r: Delivery) => {
+  const a = field(r.payload, 'after');
+  return Array.isArray(a) && a.length ? a.map((x) => `#${field(x, 'number')}`).join(', ') : null;
+};
 const sha = (r: Delivery) => (typeof r.when_arg === 'string' && /^[0-9a-f]{7,40}$/i.test(r.when_arg) ? r.when_arg.slice(0, 7) : null);
 /** "is live" or "ships": a merged wait fires once it is on main, a live one once it is deployed. */
 const lands = (r: Delivery) => (r.when_kind === 'merged' ? 'ships' : 'is live');
@@ -74,6 +80,7 @@ function headlineOf(r: Delivery, other: Ticket | null, now: number): string {
   const target = n ? `${n}'s change` : (sha(r) ?? 'its commit');
   switch (r.kind) {
     case 'relay':
+      if (siblings(r)) return `Note${n ? ` from ${n}` : ''} once ${siblings(r)}'s work ${lands(r)}`;
       return n ? `Note from ${n} once its change ${lands(r)}` : `Note once ${target} ${lands(r)}`;
     case 'wake_at':
       return `Wakes itself at ${hhmm(r.due ?? Number(r.when_arg), now)}${r.payload?.setBy === 'Taskmaster' || r.set_by === 'Taskmaster' ? ', set by the Taskmaster' : ''}`;
@@ -127,7 +134,11 @@ function setter(store: Store, by: string): string {
 
 function factsOf(store: Store, r: Delivery, now: number): string[] {
   const s = sha(r);
-  return [`Set by ${setter(store, field(r.payload, 'setBy') === 'Taskmaster' ? 'Taskmaster' : r.set_by)} ${at(r.created_at, now)}`, r.due != null ? `due ${hhmm(r.due, now)}` : s ? `waits for ${s} to ${r.when_kind === 'merged' ? 'reach main' : 'go live'}` : ''].filter(Boolean);
+  return [
+    `Set by ${setter(store, field(r.payload, 'setBy') === 'Taskmaster' ? 'Taskmaster' : r.set_by)} ${at(r.created_at, now)}`,
+    r.due != null ? `due ${hhmm(r.due, now)}` : s ? `waits for ${s} to ${r.when_kind === 'merged' ? 'reach main' : 'go live'}` : '',
+    siblings(r) ? `and for ${siblings(r)}'s work to go live` : '',
+  ].filter(Boolean);
 }
 
 const whatOf = (r: Delivery) => String(field(r.payload, 'note') ?? field(r.payload, 'reason') ?? field(r.payload, 'text') ?? field(r.when_arg, 'reason') ?? r.kind).slice(0, 300);

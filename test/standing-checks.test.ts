@@ -12,7 +12,8 @@ import { CHECKS, HEALTH_KIND, integrityDue, keptChecks, runChecks, StandingCheck
 const root = mkdtempSync(join(tmpdir(), 'standing-checks-'));
 after(() => rmSync(root, { recursive: true, force: true }));
 let n = 0;
-const NOW = Date.now();
+// STANDING_NOW pins the clock to reproduce a time of day (#2482); unset, it is the wall clock.
+const NOW = process.env.STANDING_NOW ? Number(process.env.STANDING_NOW) : Date.now();
 const MIN = 60_000;
 
 function setup() {
@@ -81,12 +82,16 @@ test('3: a due wake not fired, one given up on, one fired twice, and a schedule 
   for (const text of [`wake\n\n(delivery #${twice.id})`, `wake\n\n(delivery #${twice.id})`, `wake\n\n(delivery #${once.id})`, `wake\n\n(The server restarted while sending this, so it may repeat delivery #${once.id}.)`]) {
     store.addEvent(t.id, 'user_message', { author: 'Citadel', text });
   }
-  const s = store.schedules.create({ project_id: project.id, name: 'Nightly', cron: '0 3 * * *', brief: 'b', type: 'chore', created_by: 'Cara' }, NOW);
+  // The slot sits 6 min back, so the pair below (slot+1, slot+4) is inside one slot whatever the time of day (#2482: a fixed
+  // 0 3 * * * put NOW-3min and NOW on either side of it between 03:00 and 03:03).
+  const slot = new Date(Math.floor((NOW - 6 * MIN) / MIN) * MIN);
+  const s = store.schedules.create({ project_id: project.id, name: 'Nightly', cron: `${slot.getMinutes()} ${slot.getHours()} * * *`, brief: 'b', type: 'chore', created_by: 'Cara' }, NOW);
   sql('UPDATE schedules SET next_run_at = ? WHERE id = ?', NOW - 30 * MIN, s.id);
   // A start that crashed before its slot was marked has no brief; its retry is the second minion (schedules.ts).
   const [x, y] = [minion('Nightly'), minion('Nightly')];
   store.addEvent(y.id, 'user_message', { author: 'Cara', text: 'brief', schedule: 'Nightly' });
-  sql('UPDATE tickets SET created_at = ? WHERE id = ?', NOW - 3 * MIN, x.id);
+  sql('UPDATE tickets SET created_at = ? WHERE id = ?', slot.getTime() + MIN, x.id);
+  sql('UPDATE tickets SET created_at = ? WHERE id = ?', slot.getTime() + 4 * MIN, y.id);
   // A start that failed moved next_run_at on: the missed slot is only in last_error.
   const f = store.schedules.create({ project_id: project.id, name: 'Weekly', cron: '0 4 * * 1', brief: 'b', type: 'chore', created_by: 'Cara' }, NOW);
   sql('UPDATE schedules SET last_error = ?, next_run_at = ? WHERE id = ?', 'its template is gone', NOW + 3600_000, f.id);

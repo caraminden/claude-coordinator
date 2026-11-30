@@ -304,7 +304,7 @@ test('on Windows a build cut off from its runner by Git Bash counts to the slot 
     { dir: slot(1), cpu: null, mem: 100 + 500 + 50 },
     { dir: 'C:\\citadel-pool\\peek-auras\\slot-12', cpu: null, mem: 100 },
   ]);
-  // 30 s on: rustc 32 used 98 more; rustc 42 ended (its 50 s don't cancel anyone's) and a new one, 44, used 20; link went with it.
+  // 30 s on: rustc 32 used 98 more; rustc 42 ended (its time since the last look is lost, but it no longer cancels the others') and a new one, 44, used 20; link went with it.
   const next = procs.filter((p) => p.pid !== 42 && p.pid !== 43).map((p) => (p.pid === 32 ? { ...p, cpu: 182 } : p));
   next.push({ pid: 44, ppid: 41, path: 'C:\\Users\\x\\.rustup\\rustc.exe', cmd: '--out-dir /c/citadel-pool/peek-auras/slot-1/_work/peek-auras/target', cpu: 20, mem: 400 });
   assert.deepEqual(

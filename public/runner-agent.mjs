@@ -972,7 +972,8 @@ export function runnerUse(procs, prev) {
   for (const p of procs) {
     if (done.has(p.pid)) continue;
     const named = `${slashed(p.path ?? '')} ${slashed(p.cmd ?? '')}`;
-    const r = use.find((x) => named.includes(x.work));
+    // Linux keeps its runners' trees whole (reaped time), so only Windows looks.
+    const r = use.find((x) => !x.linux && named.includes(x.work));
     if (r) add(r, p);
   }
   const runners = use.map((r) => {

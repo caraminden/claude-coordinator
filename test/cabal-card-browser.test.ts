@@ -133,7 +133,7 @@ for (const width of [1280, 390]) {
     await waitFor(page, 'the card to draw', `document.querySelector('.cabal-build a') && document.querySelector('.panel-pin')`);
     if (width < 800) {
       await page.eval(`document.querySelector('.citadel-drawer-handle.right').click()`);
-      await waitFor(page, 'the drawer to slide in', `document.querySelector('.panel-pin').getBoundingClientRect().left < ${width}`);
+      await page.eval(`(async () => { const left = () => document.querySelector('.panel-pin').getBoundingClientRect().left; let last = NaN; while (left() !== last || left() >= ${width}) { last = left(); await new Promise((r) => setTimeout(r, 100)); } })()`); // timing-ok: sampling the slide's position until it stops
     }
     const onTop = await page.eval<boolean>(`(() => {
     const pin = document.querySelector('.panel-pin'), a = document.querySelector('.cabal-build a');

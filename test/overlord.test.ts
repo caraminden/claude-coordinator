@@ -231,6 +231,14 @@ test("dismissing a Taskmaster's card for everyone tells the Taskmaster that aske
   assert.equal(cards(overlord.id).find((c) => c.id === id).settled.dismissed, true);
 });
 
+test("a person's own Taskmaster in any scheme is found for what belongs to no scheme, and never someone else's or the Overlord (#2489)", () => {
+  const own = db.ownTaskmaster(Josh.id);
+  assert.equal(own?.id, db.coordinatorFor(Shared.id, Josh.id)!.id);
+  assert.equal(own?.coordinator_of, Josh.id);
+  const nobody = db.createUser({ name: 'Ned', login: 'ned' });
+  assert.equal(db.ownTaskmaster(nobody.id), undefined);
+});
+
 test("an Overlord turn runs for whoever started it, else the scheme's owner, never its last person (Cara's R4)", () => {
   const s = new Store(join(root, 'r4.db'));
   const cara = s.createUser({ name: 'Cara', login: 'cara', admin: true });

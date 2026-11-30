@@ -496,7 +496,9 @@ export class ContraptionTurns {
     const wantCodex = isCodexModel(req.model) || (!req.blind && !!this.store.getSetting<boolean>(codexSwitchKey(req.person)));
     if (wantCodex && req.imageBlocks?.length) return fail('bad_request', 'images need a Claude turn: this one runs on Codex');
     // Once every plan is full, a Claude turn carries on on the person's API key, up to its cap (#2489, Cara 2026-11-29: "Yes, them too").
-    const place = this.claude.place(req.person, known ? appWarmKey(c.id, req.session) : undefined, false, undefined, !wantCodex);
+    // A Codex turn never takes the key; one that can't run on Codex runs on Claude, so it may.
+    const onClaude = !wantCodex || !!this.codexWhy(req.person);
+    const place = this.claude.place(req.person, known ? appWarmKey(c.id, req.session) : undefined, false, undefined, onClaude);
     if (!place) return fail('no_plan', "This person hasn't linked their Claude in Citadel (Settings → Claude), or it needs linking again");
     const apiKey = this.claude.apiKey?.(req.person);
     const hide = apiKey ? new Map([['ANTHROPIC_API_KEY', apiKey]]) : null;
@@ -979,7 +981,6 @@ export class ContraptionTurns {
     return error('failed', `${codex ? 'Codex' : 'Claude'} ended without a reply (exit ${code ?? 'unknown'})${why ? `: ${why.split('\n').filter(Boolean).at(-1)!.slice(0, 300)}` : ''}`);
   }
 
-  /** Stop a running turn: its process group on the host, claude itself in a container. */
   /**
    * Count a Claude turn's own cost (#2489): the rise in its session's running total since the last session run in its folders
    * (appCostKey). Kept on every account, so a session that moves onto the person's API key counts only what it spends there;
@@ -997,6 +998,7 @@ export class ContraptionTurns {
     if (place.account === API_ACCOUNT) this.claude.keepApiSpend?.(person, total - base, 'app', c.home_scheme);
   }
 
+  /** Stop a running turn: its process group on the host, claude itself in a container. */
   private stop(live: Live, why: 'timeout' | 'canceled') {
     if (live.stopped) return;
     live.stopped = why;

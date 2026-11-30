@@ -1346,7 +1346,8 @@ runner.onSpendAlert = (ticketId, text, eventId, person) => notify(ticketId, { ki
 // An app chat's or review's turn took a person's API key past 80% or 100% of its cap (#2489): they have no minion's chat to say it
 // in, so their own Taskmaster's chat in that scheme says it, with the same push a minion's turn gives.
 claudeLink.onApiMark = (uid, projectId, text) => {
-  const taskmaster = projectId === null ? undefined : store.coordinatorFor(projectId, uid);
+  // An app with no home scheme (or one since deleted) tells the person's own Taskmaster wherever it is: the mark is told only once.
+  const taskmaster = (projectId === null ? undefined : store.coordinatorFor(projectId, uid)) ?? store.ownTaskmaster(uid);
   if (taskmaster) runner.onSpendAlert(taskmaster.id, text, runner.emit(taskmaster.id, 'note', { text }).id, uid);
 };
 

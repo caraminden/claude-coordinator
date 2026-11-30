@@ -92,6 +92,12 @@ export const minionQueries = {
     return this.db.prepare("SELECT * FROM tickets WHERE project_id = ? AND kind = 'coordinator' AND (coordinator_of = ? OR coordinator_of IS NULL) ORDER BY coordinator_of IS NULL LIMIT 1").get(projectId, userId) as unknown as Ticket | undefined;
   },
 
+  /** A person's own Taskmaster in any scheme, the oldest: for what is theirs alone and belongs to no scheme (#2489). */
+  ownTaskmaster(this: Store, userId: number): Ticket | undefined {
+    const row = this.db.prepare("SELECT id FROM tickets WHERE kind = 'coordinator' AND coordinator_of = ? ORDER BY id LIMIT 1").get(userId) as { id: number } | undefined;
+    return row && this.getTicket(row.id);
+  },
+
   /** Every Taskmaster of a scheme: the owner's, the Overlord, then the others by age. */
   listCoordinators(this: Store, projectId: number): Ticket[] {
     return this.db

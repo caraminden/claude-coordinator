@@ -171,7 +171,7 @@ test("a brought worktree gets npm ci where a lockfile's ignored node_modules is 
 
 test("Citadel's worker image has mise for a mise.toml scheme's turns, its data in the turn's home", () => {
   const file = readFileSync(join(import.meta.dirname, '..', 'deploy', 'worker-image', 'Containerfile'), 'utf8');
-  // Where machine-worker.mjs miseHere finds it with `command -v mise`, on any PATH a turn has.
+  // Where machine-worker.mjs needsThere finds it with `command -v mise`, on any PATH a turn has.
   assert.match(file, /mise\.run \| MISE_VERSION=v[\d.]+ MISE_INSTALL_PATH=\/usr\/local\/bin\/mise sh/);
   // mise's own default data folder ($HOME/.local/share/mise) is on the home volume, where installs keep and the turn's PATH has its shims.
   assert.doesNotMatch(file, /MISE_DATA_DIR/);

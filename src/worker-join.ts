@@ -125,7 +125,7 @@ export interface WorkerJoinDeps {
   changed: () => void;
   /** Its owner's Claude accounts against the sign-ins it holds (MachinePools' own). */
   accountsThere?: AccountsThere;
-  /** The schemes its turns are lent to whose repo needs mise (src/toolchain.ts). */
+  /** The schemes its turns are lent to whose repo needs mise (src/machine-needs.ts). */
   noMise?: (m: Machine) => string[];
   now: () => number;
 }

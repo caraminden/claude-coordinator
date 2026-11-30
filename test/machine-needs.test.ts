@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { ASKED_MS, checkNeeds, type Has, lackedNote, lacks, MachineNeeds, MINION_NEEDS, NEEDS_MS, needKind, newer, ownNeeds, PerigeeNeeds, RepoNeedsCache, repoNeeds, SCHEME_NEEDS, setOwnNeeds, setSchemeNeeds, whereMet } from '../src/machine-needs.ts';
 import { missingAtStart, NEEDS_SH, needsHere } from '../src/needs-probe.mjs';
+import { SUPERVISOR_FILES } from '../src/supervisor-client.ts';
 import { hostTurnEnv } from '../src/turn-launch.ts';
 
 // Machine needs N1 (specs/machine-needs.md sections 5, 9 and 10): what a minion needs of where its turn runs, checked
@@ -193,6 +194,11 @@ test('the shell answers a list with one sh -c, the needs as arguments; the worke
   assert.deepEqual(await missingAtStart({ needs: ['cargo', 'windows', '~/gone'], env }), ['~/gone'], 'windows is no box to answer');
   assert.deepEqual(await missingAtStart({ env }), [], 'no needs: no check');
   assert.deepEqual(await needsHere(['cargo'], { PATH: '/nonexistent' }), { cargo: false });
+});
+
+test("the supervisor's copied files are every local file it imports, the start check's included", () => {
+  const read = (f: string) => readFileSync(new URL(`../src/${f}`, import.meta.url), 'utf8');
+  for (const f of SUPERVISOR_FILES) for (const [, dep] of read(f).matchAll(/from '\.\/([^']+)'/g)) assert.ok(SUPERVISOR_FILES.includes(dep), `${f} imports ${dep}`);
 });
 
 test("perigee's host is asked in a host turn's PATH, mise's shims there too", () => {

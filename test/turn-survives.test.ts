@@ -258,6 +258,18 @@ test('a command too long to start is reported at once, not as a turn killed a mi
   rmSync(dir, { recursive: true, force: true });
 });
 
+test("a container's or machine's turn whose box lacks a need ends before its command starts, saying which (machine needs N1)", () => {
+  const dir = mkdtempSync(join(tmpdir(), 'wrapper-needs-'));
+  for (const f of ['prompt.jsonl', 'stream.jsonl', 'stderr.log']) writeFileSync(join(dir, f), '');
+  const ran = join(dir, 'ran');
+  const spec = { command: 'sh', args: ['-c', `: > ${ran}`], cwd: dir, env: { PATH: process.env.PATH, HOME: dir }, needs: ['sh', 'zig-not-on-any-path', '~/gone'] };
+  writeFileSync(join(dir, 'spec.json'), JSON.stringify(spec));
+  spawnSync(process.execPath, [join(import.meta.dirname, '..', 'src', 'turn-wrapper.mjs'), dir]);
+  assert.deepEqual(JSON.parse(readFileSync(join(dir, 'exit.json'), 'utf8')), { code: null, signal: null, needs: ['zig-not-on-any-path', '~/gone'] });
+  assert.equal(existsSync(ran), false, 'its command never ran');
+  rmSync(dir, { recursive: true, force: true }); // timing-ok: own temp dir
+});
+
 test('a running ticket says when its turn started, before any claude event, and keeps it across a re-attach', async () => {
   const id = newTicket();
   const t0 = Date.now();

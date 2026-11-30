@@ -24,7 +24,7 @@ export interface SupervisorSpec {
 }
 
 /** Its code, the files `src/turn-supervisor.mjs` runs from. */
-export const SUPERVISOR_FILES = ['turn-supervisor.mjs', 'turn-run.mjs', 'pool-client.mjs'];
+export const SUPERVISOR_FILES = ['turn-supervisor.mjs', 'turn-run.mjs', 'pool-client.mjs', 'needs-probe.mjs'];
 
 /** A turns folder's supervisor for the pinned code: its folder, and its unit in the Taskmasters' slice, apart from a minion storm. */
 export function supervisorSpec(turnsDir: string, unitTag: string, pins: { MCP_DIR: string; SUPERVISOR_VERSION: string }, env: NodeJS.ProcessEnv = process.env): SupervisorSpec {

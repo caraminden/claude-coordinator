@@ -1,0 +1,313 @@
+// The scheduler's core (Plot 13 S1, src/scheduler.ts): properties of the pure place(), and that it answers CI jobs on
+// machines exactly as Plot 11's place() (src/runner-pool.ts) does.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import fc from 'fast-check';
+import type { SchedKind } from '../src/books.ts';
+import { place as poolPlace, type Os, type PoolJob, type PoolMachine } from '../src/runner-pool.ts';
+import { type Answer, type Ask, line, place, type Place, RUNG, rungOf, SCHED } from '../src/scheduler.ts';
+
+const NOW = 1_800_000_000_000;
+const MIN = 60_000;
+const KINDS: readonly SchedKind[] = ['turn', 'ci', 'build', 'gpu', 'screen', 'cloud-step'];
+
+/** Section 7's step (1 to 6) of an ask that has not waited, written out again from the spec's list. */
+function specStep(a: Ask): number {
+  if (a.asker.urgent) return 1;
+  if (a.asker.background || a.kind === 'gpu') return 6;
+  if (a.kind === 'turn') return a.asker.auto ? 5 : 3;
+  return a.asker.ship ? 2 : 4;
+}
+
+const asker = fc.record({ person: fc.option(fc.integer({ min: 1, max: 3 }), { nil: undefined }), ship: fc.boolean(), first: fc.boolean(), urgent: fc.boolean(), auto: fc.boolean(), background: fc.boolean() }, { requiredKeys: [] });
+const anyAsk = (since: fc.Arbitrary<number>): fc.Arbitrary<Ask> =>
+  fc.record(
+    {
+      kind: fc.constantFrom(...KINDS),
+      key: fc.uuid(),
+      scheme: fc.option(fc.integer({ min: 1, max: 3 }), { nil: null }),
+      asker,
+      needs: fc.record({ os: fc.constantFrom<Os | null>('windows', 'linux', null), screen: fc.boolean(), gpu: fc.boolean(), msvc: fc.boolean() }, { requiredKeys: [] }),
+      size: fc.integer({ min: 1, max: 24 }),
+      mem: fc.integer({ min: 1, max: 32 }),
+      notAfter: fc.integer({ min: NOW - 5 * MIN, max: NOW + 5 * MIN }),
+      where: fc.constantFrom('perigee', 'm1', 'm2', 'github', 'cloud:1', 'nowhere'),
+      since,
+      gate: fc.constant('outside its job hours'),
+      exempt: fc.boolean(),
+    },
+    { requiredKeys: ['kind', 'key', 'scheme', 'asker', 'since'] },
+  );
+const sinceAny = fc.integer({ min: NOW - 40 * MIN, max: NOW });
+
+const take = fc.record({ schemes: fc.oneof(fc.constant('all' as const), fc.subarray([1, 2, 3])), threads: fc.integer({ min: 0, max: 32 }), jobs: fc.integer({ min: 0, max: 8 }), measured: fc.integer({ min: 0, max: 32 }) }, { requiredKeys: ['schemes'] });
+const booked = fc.record({ kind: fc.constantFrom(...KINDS), size: fc.integer({ min: 0, max: 8 }), scheme: fc.integer({ min: 1, max: 3 }), person: fc.integer({ min: 1, max: 3 }), seen: fc.boolean(), screen: fc.boolean() }, { requiredKeys: ['kind', 'size'] });
+const anyPlace = (id: string, type: Place['type']): fc.Arbitrary<Place> =>
+  fc.record(
+    {
+      id: fc.constant(id),
+      type: fc.constant(type),
+      name: fc.constant(id),
+      owner: fc.integer({ min: 1, max: 3 }),
+      priority: fc.option(fc.integer({ min: 1, max: 3 }), { nil: null }),
+      os: fc.subarray<Os>(['windows', 'linux'], { minLength: 1 }),
+      session: fc.boolean(),
+      vm: fc.boolean(),
+      gpu: fc.boolean(),
+      msvc: fc.option(fc.boolean(), { nil: null }),
+      takes: fc.dictionary(fc.constantFrom(...KINDS), take) as fc.Arbitrary<Place['takes']>,
+      threads: type === 'github' || type === 'cloud' ? fc.constant(null) : fc.integer({ min: 2, max: 32 }),
+      share: fc.constantFrom(0.7, 0.8),
+      reserve: fc.integer({ min: 0, max: 4 }),
+      measured: fc.option(fc.integer({ min: 0, max: 32 }), { nil: null }),
+      memFree: fc.option(fc.integer({ min: 0, max: 64 }), { nil: null }),
+      off: fc.option(fc.constant('is offline'), { nil: null, freq: 5 }),
+      jobs: fc.array(booked, { maxLength: 6 }),
+    },
+    { requiredKeys: ['id', 'type', 'name', 'takes', 'threads', 'jobs'] },
+  );
+const anyPlaces = fc.tuple(anyPlace('perigee', 'perigee'), anyPlace('m1', 'machine'), anyPlace('m2', 'machine'), anyPlace('github', 'github'), anyPlace('cloud:1', 'cloud')).chain((ps) => fc.subarray(ps));
+
+/** A place's use, counted again here from the rule's words: each kind's, and the whole place's. */
+function use(p: Place, plus: readonly Answer[]) {
+  const mine = plus.filter((a) => a.place === p.id && !a.over);
+  const kinds = new Map(
+    KINDS.map((k) => {
+      const jobs = p.jobs.filter((j) => j.kind === k);
+      const sum = (js: readonly { size: number }[]) => js.reduce((n, j) => n + j.size, 0);
+      const added = mine.filter((a) => a.ask.kind === k);
+      const used = Math.max(sum(jobs), (p.takes[k]?.measured ?? 0) + sum(jobs.filter((j) => j.seen === false)));
+      return [k, { used: used + sum(added), count: jobs.length + added.filter((a) => a.size > 0 || !a.ask.needs?.proof).length, added: added.length }];
+    }),
+  );
+  const seen = p.jobs.filter((j) => j.seen !== false).reduce((n, j) => n + j.size, 0);
+  const unseen = p.jobs.reduce((n, j) => n + j.size, 0) - seen;
+  return { kinds, whole: (p.measured ?? seen) + unseen + mine.reduce((n, a) => n + a.size, 0), added: mine.filter((a) => a.size > 0).length };
+}
+
+test('no place is ever booked past its room, and every job that does not start says why', () => {
+  fc.assert(
+    fc.property(fc.array(anyAsk(sinceAny), { maxLength: 12 }), anyPlaces, (asks, places) => {
+      const out = place({ asks, places, now: NOW });
+      assert.equal(out.length, asks.length);
+      for (const a of out) {
+        if (a.state === 'placed') assert.equal(a.why, null);
+        else assert.ok(a.why && a.place === null && a.size === 0, `a ${a.state} job with no reason: ${JSON.stringify(a)}`);
+        if (a.state === 'placed' && !a.ask.exempt) assert.ok(places.some((p) => p.id === a.place));
+      }
+      for (const p of places) {
+        const u = use(p, out);
+        if (!u.added) continue;
+        if (p.threads !== null) assert.ok(u.whole <= Math.floor(p.threads * (p.share ?? SCHED.share)) - (p.reserve ?? 0), `${p.id} past its share: ${u.whole}`);
+        for (const [k, v] of u.kinds) {
+          if (!v.added) continue;
+          const t = p.takes[k]!;
+          const placedHere = out.filter((a) => a.place === p.id && a.ask.kind === k && !a.over && !a.ask.exempt && !a.ask.needs?.proof);
+          if (!placedHere.length) continue;
+          assert.ok(v.used <= (t.threads ?? p.threads ?? Infinity), `${p.id} past its ${k} limit: ${v.used}`);
+          assert.ok(v.count <= (t.jobs ?? Infinity), `${p.id} past its ${k} count: ${v.count}`);
+        }
+      }
+      // A screen session holds its screen alone: no two on one place in a look.
+      for (const p of places) assert.ok(out.filter((a) => a.place === p.id && a.ask.kind === 'screen' && !a.ask.exempt).length + p.jobs.filter((j) => j.kind === 'screen').length <= Math.max(1, p.jobs.filter((j) => j.kind === 'screen').length));
+    }),
+    { numRuns: 400 },
+  );
+});
+
+test('ten minutes of waiting moves a job up one step, never onto urgent', () => {
+  fc.assert(
+    fc.property(anyAsk(fc.constant(NOW)), fc.integer({ min: 0, max: 8 }), fc.integer({ min: 0, max: 10 * MIN - 1 }), (a, steps, extra) => {
+      const fresh = rungOf(a, NOW);
+      const later = rungOf(a, NOW + steps * SCHED.moveUpMs + extra);
+      if (a.asker.urgent) return assert.equal(later, RUNG.urgent);
+      assert.equal(later, Math.max(RUNG.firstShip, fresh - 2 * steps));
+    }),
+  );
+  // A check that has waited 10 minutes stands with other schemes' ships; one more step, with Citadel's.
+  const check: Ask = { kind: 'ci', key: 'c', scheme: 1, asker: {}, since: NOW };
+  assert.deepEqual(
+    [0, 10, 20, 30].map((m) => rungOf(check, NOW + m * MIN)),
+    [RUNG.check, RUNG.ship, RUNG.firstShip, RUNG.firstShip],
+  );
+  // A turn a person waits on passes other schemes' ships after 10 minutes.
+  const turn: Ask = { kind: 'turn', key: 't', scheme: 1, asker: { person: 1 }, since: NOW - 10 * MIN };
+  const ship: Ask = { kind: 'ci', key: 's', scheme: 2, asker: { ship: true }, since: NOW - 11 * MIN + 2 * MIN };
+  assert.deepEqual(
+    line([ship, turn], NOW).map((x) => x.ask.key),
+    ['t', 's'],
+  );
+});
+
+test("the order holds across kinds: ships, then people's turns, then the rest", () => {
+  fc.assert(
+    fc.property(fc.array(anyAsk(fc.constant(NOW)), { minLength: 2, maxLength: 12 }), (raw) => {
+      const asks = raw.map((a) => ({ ...a, needs: {}, gate: undefined, exempt: false, where: undefined }));
+      const steps = line(asks, NOW).map((x) => specStep(x.ask));
+      assert.deepEqual(
+        steps,
+        [...steps].sort((a, b) => a - b),
+      );
+      // Among ships, Citadel's first.
+      const ships = line(asks, NOW)
+        .filter((x) => specStep(x.ask) === 2)
+        .map((x) => !!x.ask.asker.first);
+      assert.deepEqual(
+        ships,
+        [...ships].sort((a, b) => Number(b) - Number(a)),
+      );
+      // Room for one job only, every kind welcome: the one that starts is the first in the order.
+      const one: Place = { id: 'perigee', type: 'perigee', name: 'perigee', threads: 10, share: 1, takes: Object.fromEntries(KINDS.map((k) => [k, { schemes: 'all' as const }])), jobs: [] };
+      // (GPU jobs and screen sessions go only to machines: left out of this one.)
+      const here = asks.filter((a) => a.kind !== 'gpu' && a.kind !== 'screen').map((a) => ({ ...a, size: 10, mem: undefined, notAfter: undefined, asker: { ...a.asker, urgent: false } }));
+      const placed = place({ asks: here, places: [one], now: NOW }).filter((a) => a.state === 'placed');
+      assert.equal(placed.length, Math.min(1, here.length));
+      if (placed.length) assert.equal(specStep(placed[0].ask), Math.min(...here.map(specStep)));
+    }),
+  );
+});
+
+// What RunnerPool makes of a machine (src/runner-pool.ts usedNow), from the same facts the scheduler's place is made of.
+const pc = fc.record({
+  priority: fc.option(fc.integer({ min: 1, max: 3 }), { nil: null }),
+  os: fc.subarray<Os>(['windows', 'linux'], { minLength: 1 }),
+  session: fc.boolean(),
+  vm: fc.option(fc.boolean(), { nil: undefined }),
+  schemes: fc.subarray([1, 2, 3]),
+  threads: fc.integer({ min: 4, max: 32 }),
+  share: fc.constantFrom(0.7, 0.8),
+  cap: fc.option(fc.integer({ min: 0, max: 32 }), { nil: undefined }),
+  pcUsed: fc.option(fc.integer({ min: 0, max: 32 }), { nil: undefined }),
+  booked: fc.integer({ min: 0, max: 16 }),
+  measured: fc.option(fc.integer({ min: 0, max: 16 }), { nil: undefined }),
+  off: fc.option(fc.constant('is offline'), { nil: null, freq: 5 }),
+  desktop: fc.subarray([1, 2, 3]),
+  msvc: fc.option(fc.boolean(), { nil: null }),
+});
+const ciJob = fc.record({
+  scheme: fc.integer({ min: 1, max: 4 }),
+  ship: fc.boolean(),
+  first: fc.boolean(),
+  waited: fc.integer({ min: 0, max: 35 * MIN }),
+  os: fc.constantFrom<Os | null>('windows', 'linux', null),
+  session: fc.boolean(),
+  size: fc.integer({ min: 1, max: 20 }),
+  msvc: fc.boolean(),
+  only: fc.option(fc.integer({ min: 1, max: 5 }), { nil: undefined, freq: 8 }),
+});
+
+test("CI jobs on machines are placed exactly as Plot 11's place() places them, reason for reason", () => {
+  fc.assert(
+    fc.property(fc.array(pc, { maxLength: 4 }), fc.array(ciJob, { maxLength: 10 }), fc.dictionary(fc.constantFrom('1', '2', '3', '4'), fc.integer({ min: 0, max: 50 })), fc.dictionary(fc.constantFrom('1', '2', '3', '4'), fc.integer({ min: 1, max: 4 })), (pcs, js, last, warmAt) => {
+      const machines: PoolMachine[] = [];
+      const places: Place[] = [];
+      pcs.forEach((m, k) => {
+        const id = k + 1;
+        const limit = Math.min(m.cap ?? m.threads, m.threads);
+        const used = Math.max(m.booked, m.measured ?? 0);
+        const most = Math.floor(m.threads * m.share);
+        const whole = m.pcUsed !== undefined;
+        machines.push({
+          ...{ id, name: `pc${id}`, priority: m.priority, os: m.os, session: m.session, schemes: m.schemes, limit, cap: limit, off: m.off, desktop: m.session ? m.desktop : [], msvc: m.msvc },
+          ...(m.vm === undefined ? {} : { vm: m.vm }),
+          free: Math.max(0, Math.min(limit - used, whole ? most - m.pcUsed! : Infinity)),
+          ...(whole ? { most, left: most - Math.max(0, m.pcUsed! - used) } : {}),
+        });
+        places.push({
+          ...{ id: `m${id}`, type: 'machine', name: `pc${id}`, priority: m.priority, os: m.os, session: m.session, msvc: m.msvc, off: m.off, share: m.share },
+          ...(m.vm === undefined ? {} : { vm: m.vm }),
+          takes: { ci: { schemes: m.schemes, threads: limit, measured: m.measured } },
+          threads: whole ? m.threads : null,
+          measured: m.pcUsed,
+          jobs: [{ kind: 'ci', size: m.booked }, ...(m.session ? m.desktop : []).map((scheme) => ({ kind: 'ci' as const, size: 0, scheme, screen: true }))],
+        });
+      });
+      const jobs: PoolJob[] = js.map((j, k) => ({
+        ...{ repo: 'o/r', id: k + 1, run: 1, name: `job ${k}`, scheme: j.scheme, ship: j.ship, first: j.first, since: NOW - j.waited },
+        needs: j.only !== undefined ? { os: j.os, session: false, size: 1, only: j.only } : { os: j.session ? 'windows' : j.os, session: j.session, size: j.size, ...(j.msvc ? { msvc: true as const } : {}) },
+      }));
+      const asks: Ask[] = jobs.map((j) => ({
+        ...{ kind: 'ci', key: String(j.id), scheme: j.scheme, asker: { ship: j.ship, first: j.first }, since: j.since, seq: j.id, size: j.needs.size },
+        needs: { os: j.needs.os, screen: j.needs.session, msvc: !!j.needs.msvc, ...(j.needs.only !== undefined ? { proof: true } : {}) },
+        ...(j.needs.only !== undefined ? { where: `m${j.needs.only}` } : {}),
+      }));
+      const lastStart = new Map(Object.entries(last).map(([s, ago]) => [Number(s), NOW - ago * MIN]));
+      const theirs = poolPlace({ jobs, machines, now: NOW, lastStart, warm: new Map(Object.entries(warmAt).map(([s, m]) => [Number(s), m])) });
+      const ours = place({ asks, places, now: NOW, lastStart, warm: new Map(Object.entries(warmAt).map(([s, m]) => [Number(s), `m${m}`])) });
+      assert.deepEqual(
+        ours.map((a) => ({ job: Number(a.ask.key), line: a.line, machine: a.place, why: a.why?.replace(/the place it names \(m(\d+)\)/, 'the machine it names ($1)') ?? null, step: a.ask.needs?.proof ? 0 : a.rung / 2 - 1 })),
+        theirs.map((p) => ({ job: p.job.id, line: p.place, machine: p.machine === null ? null : `m${p.machine}`, why: p.why, step: p.step })),
+      );
+    }),
+    { numRuns: 1500 },
+  );
+});
+
+const perigee = (turns: number, jobs: Place['jobs'] = []): Place => ({ id: 'perigee', type: 'perigee', name: 'perigee', threads: 32, takes: { turn: { schemes: 'all', jobs: turns }, build: { schemes: 'all', jobs: 2 }, ci: { schemes: 'all' } }, jobs });
+const desktop = (jobs: Place['jobs'] = [], more: Partial<Place> = {}): Place => ({ id: 'm7', type: 'machine', name: 'cara-desktop', owner: 1, os: ['windows', 'linux'], threads: 32, takes: { turn: { schemes: 'all', jobs: 8, threads: 18 }, ci: { schemes: [2] } }, jobs, ...more });
+const turnOf = (person: number, key = `t${person}`, more: Partial<Ask> = {}): Ask => ({ kind: 'turn', key, scheme: 2, asker: { person }, since: NOW, size: 1, ...more });
+const running = (n: number, person: number): Place['jobs'] => Array.from({ length: n }, () => ({ kind: 'turn' as const, size: 1, person }));
+const where = (out: Answer[]) => Object.fromEntries(out.map((a) => [a.ask.key, a.place ?? `${a.state}: ${a.why}`]));
+
+test('a turn starts on perigee while it has clear room, and on its own PC once perigee fills or fills with other people', () => {
+  // Clear room: perigee, even for a person with a PC.
+  assert.deepEqual(where(place({ asks: [turnOf(1)], places: [perigee(8, running(2, 1)), desktop()], now: NOW })), { t1: 'perigee' });
+  // Perigee's last quarter (6 of 8): Cara's goes to her PC; Josh, who has none here, still gets perigee.
+  assert.deepEqual(where(place({ asks: [turnOf(1), turnOf(2)], places: [perigee(8, running(6, 1)), desktop()], now: NOW })), { t1: 'm7', t2: 'perigee' });
+  // Other people's turns hold more than half of it (5 of 8): hers moves to her PC first.
+  assert.deepEqual(where(place({ asks: [turnOf(1)], places: [perigee(8, running(5, 2)), desktop()], now: NOW })), { t1: 'm7' });
+  // Her own five do not.
+  assert.deepEqual(where(place({ asks: [turnOf(1)], places: [perigee(8, running(5, 1)), desktop()], now: NOW })), { t1: 'perigee' });
+  // A machine runs only its owner's turns: at perigee's size Josh's waits, and says why; it never goes past.
+  assert.deepEqual(where(place({ asks: [turnOf(2)], places: [perigee(8, running(8, 1)), desktop()], now: NOW })), { t2: 'waiting: room on perigee: it runs 8 turns, the most it takes' });
+  // Her PC full too: hers waits for perigee. Start now may still go past, and says so.
+  const fullPc = desktop(running(8, 1));
+  assert.deepEqual(where(place({ asks: [turnOf(1)], places: [perigee(8, running(8, 2)), fullPc], now: NOW })), { t1: 'waiting: room on cara-desktop: it runs 8 turns, the most it takes' });
+  const [forced] = place({ asks: [turnOf(1, 't1', { asker: { person: 1, urgent: true } })], places: [perigee(8, running(8, 2)), fullPc], now: NOW });
+  assert.deepEqual([forced.state, forced.place, forced.over], ['placed', 'm7', true]);
+});
+
+test('CI and turns on one PC draw on the same measured room, not on each other', () => {
+  // Blocker 4 (reports/compute-scaling-audit.md): 8 turns on a 32-thread PC left CI 32 - 8 x 3 = 8 threads, 2 jobs.
+  // With turns at what they measure (1 thread) and the PC measuring 8 in use, 80% of 32 leaves 17: four 4-thread jobs.
+  const ci = (k: number): Ask => ({ kind: 'ci', key: `c${k}`, scheme: 2, asker: {}, needs: { os: 'linux' }, since: NOW, seq: k });
+  const out = place({ asks: [1, 2, 3, 4, 5, 6].map(ci), places: [desktop(running(8, 1), { measured: 8 })], now: NOW });
+  assert.deepEqual(
+    out.map((a) => a.state),
+    ['placed', 'placed', 'placed', 'placed', 'waiting', 'waiting'],
+  );
+  assert.equal(out[4].why, 'room on cara-desktop: needs 4 threads, 1 free');
+});
+
+test('a gate, an exemption, a deadline and a named place', () => {
+  const places = [perigee(1, running(1, 2))];
+  const [gated, exempt, late, pinned, nowhere] = place({
+    asks: [
+      { kind: 'gpu', key: 'g', scheme: 2, asker: {}, since: NOW, gate: 'outside its job hours (11 PM to 8 AM)' },
+      turnOf(1, 'tm', { exempt: true }),
+      turnOf(1, 'late', { notAfter: NOW - 1 }),
+      { kind: 'build', key: 'here', scheme: 2, asker: {}, since: NOW, where: 'perigee' },
+      { kind: 'build', key: 'lost', scheme: 2, asker: {}, since: NOW, where: 'm9' },
+    ],
+    places,
+    now: NOW,
+  }).sort((a, b) => ['g', 'tm', 'late', 'here', 'lost'].indexOf(a.ask.key) - ['g', 'tm', 'late', 'here', 'lost'].indexOf(b.ask.key));
+  assert.deepEqual([gated.state, gated.why, gated.line], ['waiting', 'outside its job hours (11 PM to 8 AM)', 0]);
+  assert.deepEqual([exempt.state, exempt.place, exempt.size, exempt.line], ['placed', 'perigee', 0, 0]);
+  assert.deepEqual([late.state, late.why], ['refused', 'past its deadline, still waiting: room on perigee: it runs 1 turn, the most it takes']);
+  assert.deepEqual([pinned.state, pinned.place], ['placed', 'perigee']);
+  assert.deepEqual([nowhere.state, nowhere.why], ['refused', 'the place it names (m9) lends no builds to its scheme']);
+});
+
+test('CI falls to GitHub, then perigee, only when no machine could ever take it', () => {
+  const ci: Ask = { kind: 'ci', key: 'c', scheme: 2, asker: {}, needs: { os: 'linux' }, since: NOW };
+  const github: Place = { id: 'github', type: 'github', name: "GitHub's runners", threads: null, takes: { ci: { schemes: 'all', jobs: 20 } }, jobs: [] };
+  const busy = desktop([{ kind: 'ci', size: 30 }]);
+  // A machine that could take it is full: it waits there.
+  assert.deepEqual(where(place({ asks: [ci], places: [busy, github, perigee(8)], now: NOW })), { c: 'waiting: room on cara-desktop: needs 4 threads, 0 free' });
+  // No machine lends its scheme CI: GitHub's; with GitHub at its 20, perigee, the last place.
+  assert.deepEqual(where(place({ asks: [{ ...ci, scheme: 3 }], places: [busy, github, perigee(8)], now: NOW })), { c: 'github' });
+  const full: Place = { ...github, jobs: Array.from({ length: 20 }, () => ({ kind: 'ci' as const, size: 4 })) };
+  assert.deepEqual(where(place({ asks: [{ ...ci, scheme: 3 }], places: [busy, full, perigee(8)], now: NOW })), { c: "waiting: room on GitHub's runners: it runs 20 CI jobs, the most it takes" });
+  assert.deepEqual(where(place({ asks: [{ ...ci, scheme: 3 }], places: [busy, perigee(8)], now: NOW })), { c: 'perigee' });
+});

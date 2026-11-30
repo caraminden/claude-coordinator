@@ -1,0 +1,444 @@
+// The one job scheduler's core (Plot 13 S1, specs/one-job-scheduler.md sections 6 to 8): place() answers, for every job
+// asked of any kind (a turn, a CI job, a build, a GPU job, a screen session, a cloud step) and every place (a machine,
+// perigee, GitHub's runners, a person's cloud sessions), where it starts now, or why it waits, or why no place could
+// ever take it. Pure: S1 only watches with it (src/sched-watch.ts); S3 on place through it.
+//   - Room (section 6, Plot 11's rule made the only one): a job starts only where its size fits in the place's limit for
+//     its kind, and the whole place stays under its share with the job added, and there is memory for it. A kind's use is
+//     the larger of its books and its measure; the whole place's is what it measures, plus the books of jobs no sample
+//     has seen. Kinds no longer subtract from each other: all draw on the same measured room.
+//   - Order (section 7; Cara, 2026-11-29: "Ships, then people, then the rest"): the rungs below, a job moving up one step
+//     each SCHED.moveUpMs it has waited. A job never names its own priority: its rung comes from its kind and its asker.
+//   - Nothing running is ever stopped, slowed or moved: no room means the job waits (Cara, 2026-11-27).
+// For CI jobs on machines it answers as Plot 11's place() in src/runner-pool.ts does, reason for reason
+// (test/scheduler.test.ts holds the two together).
+import type { SchedKind } from './books.ts';
+import { rank } from './machine-balancer.ts';
+import { POOL, type Os } from './runner-pool.ts';
+
+/** The scheduler's numbers, in one place: starting values, changed only here. */
+export const SCHED = {
+  /** Each this long a job has waited moves it up one step (Plot 11's). */
+  moveUpMs: POOL.moveUpMs,
+  /** A job too big for the room that keeps opening holds its place after this long (Plot 11's). */
+  bigHoldMs: POOL.bigHoldMs,
+  /** A running job no sample has shown yet counts by its books on top of the measure this long (Plot 11's). */
+  unseenMs: POOL.unseenMs,
+  /** New jobs start only while the whole place stays under this share of its threads (the caller passes 0.7 while its owner is busy). */
+  share: POOL.pcShare,
+  /** Threads a job counts as until its kind key is measured: a turn's 3 is Plot 7's guess, a GPU job's 4 the spec's. */
+  sizes: { turn: 3, ci: 4, build: 4, gpu: 4, screen: 1, 'cloud-step': 1 } as Readonly<Record<SchedKind, number>>,
+  /**
+   * Where a turn starts (Cara, 2026-11-29: "Spill before it's full", "Turns should start to prio your own PC if/when other
+   * users are filling up Perigee"): a person's own PC goes first once perigee is down to this share of its turn room, or
+   * other people's turns hold more than `others` of it. Both are #2357's starting values.
+   */
+  spill: { last: 0.25, others: 0.5 },
+  /** A placed job's lease: one not renewed this long frees its booking (section 8; S3 keeps the leases). */
+  leaseMs: 5 * 60_000,
+} as const;
+
+/**
+ * The order's rungs. Section 7's six steps, with the ships' step split in two as Plot 11 had it (Citadel's, then other
+ * schemes') and turns a person waits on standing between other ships and other checks. One step up is two rungs, so a CI
+ * job climbs exactly as in Plot 11 (rest, other ships, Citadel's ships) and a waiting turn passes other ships after 10
+ * minutes. Nothing waits its way onto `urgent`.
+ */
+export const RUNG = { urgent: 0, firstShip: 2, ship: 4, turn: 5, check: 6, auto: 8, background: 10 } as const;
+/** The rungs whose schemes take turns (section 7: "within step 4 and 6 schemes take turns"). */
+const TURNS_BETWEEN_SCHEMES: readonly number[] = [RUNG.check, RUNG.background];
+
+export type PlaceType = 'machine' | 'perigee' | 'github' | 'cloud';
+
+/** What a job asks for (section 8). No priority: the order's step comes from `kind` and `asker`. */
+export interface Ask {
+  kind: SchedKind;
+  /** The asker's own id for it, as the books key it. */
+  key: string;
+  scheme: number | null;
+  asker: {
+    /** The person it is for: a machine runs only its owner's turns, a cloud session only its person's work. */
+    person?: number | null;
+    /** A ship's tests or build; `first`: of the scheme whose ships go first (Citadel's own). */
+    ship?: boolean;
+    first?: boolean;
+    /** A person marked it urgent or pressed Start now, or it fixes shipping that is broken; a turn so marked (or resumed after a restart) may start past its place's room. */
+    urgent?: boolean;
+    /** A turn nobody is waiting on: a schedule's, a wake's. */
+    auto?: boolean;
+    /** A burn-in, a flake proof, a nightly run. */
+    background?: boolean;
+  };
+  needs?: {
+    /** null: a CI job whose labels name no Windows or Linux runner; left out: either will do. */
+    os?: Os | null;
+    /** It draws in a window: a CI job's only on a test VM signed in, never a person's own screen (#2305). */
+    screen?: boolean;
+    gpu?: boolean;
+    /** A Windows build that links with MSVC. */
+    msvc?: boolean;
+    /** With `where`: a few-second proof that the named place runs a job. First in line, and it takes no room. */
+    proof?: boolean;
+  };
+  /** Threads; left out, the caller's learned size for its kind key, else SCHED.sizes. */
+  size?: number;
+  /** Memory in GB, checked only where the place's free memory is known. */
+  mem?: number;
+  /** A deadline: still waiting then, it is refused. It never jumps the line. */
+  notAfter?: number;
+  /** A place's id, only for what exists today: a minion's "runs on" mark, a proof on a named PC, `--here`. */
+  where?: string;
+  /** When it was asked (ms). */
+  since: number;
+  /** Its kind's own gate, in words ("outside its job hours"): it is not in line yet. */
+  gate?: string | null;
+  /** It takes no worker (a Taskmaster's turn): placed at once, booked nowhere. */
+  exempt?: boolean;
+  /** Breaks a tie between two asked at the same moment (a CI job's id). */
+  seq?: number;
+}
+
+/** A job that runs on a place now, as the books have it. */
+export interface Booked {
+  kind: SchedKind;
+  size: number;
+  scheme?: number | null;
+  person?: number | null;
+  /** false: no sample of the place has seen it yet (it started under SCHED.unseenMs ago), so it counts on top of the measure. */
+  seen?: boolean;
+  /** A CI job that draws on the place's screen: one per scheme at a time (#2362). */
+  screen?: boolean;
+}
+
+/** What a place takes of one kind: "at most this much for this kind" (the owner's limits; perigee's turn size). */
+export interface Take {
+  schemes: readonly number[] | 'all';
+  threads?: number;
+  jobs?: number;
+  /** Threads this kind's jobs there measured at the newest sample; left out, only its books count. */
+  measured?: number | null;
+}
+
+export interface Place {
+  /** `perigee`, `m<machine id>`, `github`, `cloud:<person id>`. */
+  id: string;
+  type: PlaceType;
+  name: string;
+  /** Its owner: only their turns run there. */
+  owner?: number | null;
+  /** Its owner's order among machines (null: none, after every one with an order). */
+  priority?: number | null;
+  /** Left out: any. */
+  os?: readonly Os[];
+  /** A test VM signed in on Windows, for CI jobs that draw in a window. */
+  session?: boolean;
+  /** A test VM, signed in or not: a plain job keeps off it while a PC can run it (#2363). Left out: `session`. */
+  vm?: boolean;
+  gpu?: boolean;
+  /** What its agent said of MSVC; null or left out: nothing. */
+  msvc?: boolean | null;
+  takes: Partial<Record<SchedKind, Take>>;
+  /** Its threads; null: no CPU of ours to count (GitHub's runners, a cloud session). */
+  threads: number | null;
+  /** The share of its threads new jobs stay under; left out, SCHED.share. */
+  share?: number;
+  /** Threads set aside first (perigee: the server's own share). */
+  reserve?: number;
+  /** Threads the whole place used at its newest sample, everything on it counted; null or left out: its books stand in. */
+  measured?: number | null;
+  /** Free memory in GB at its newest sample; null or left out: not checked. */
+  memFree?: number | null;
+  /** Why it takes no new job now ("is offline", "is paused"); null: it may. */
+  off?: string | null;
+  jobs: readonly Booked[];
+}
+
+export interface PlaceIn {
+  asks: readonly Ask[];
+  places: readonly Place[];
+  now: number;
+  /** Each scheme's last start (ms), for taking turns. */
+  lastStart?: ReadonlyMap<number, number>;
+  /** Each scheme's place where its last job ran: its warm folder. */
+  warm?: ReadonlyMap<number, string>;
+}
+
+export interface Answer {
+  ask: Ask;
+  /** placed: it starts on `place` now. waiting: `why` says for what. refused: no place could ever take it, and `why` says so. */
+  state: 'placed' | 'waiting' | 'refused';
+  place: string | null;
+  why: string | null;
+  /** Its place in line, 1 the first; 0: not in line (exempt, or behind its kind's own gate). */
+  line: number;
+  rung: number;
+  /** The threads it was booked at there (0: none). */
+  size: number;
+  /** A turn started past its place's room (Start now, or resumed after a restart). */
+  over?: true;
+}
+
+const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
+const OS_WORD: Record<Os, string> = { windows: 'Windows', linux: 'Linux' };
+const WORD: Record<SchedKind, string> = { ci: 'CI', build: 'builds', turn: 'turns', gpu: 'GPU jobs', screen: 'screen sessions', 'cloud-step': 'cloud steps' };
+const ONE: Record<SchedKind, string> = { ci: 'CI job', build: 'build', turn: 'turn', gpu: 'GPU job', screen: 'screen session', 'cloud-step': 'cloud step' };
+
+/**
+ * Where a kind looks, in order. A CI job goes on to the next only when no place before could ever take it (perigee is
+ * CI's last place; a job a machine can take waits for room there, as in Plot 11); every other kind goes on when none
+ * before has room now. A turn's two swap when it spills (SCHED.spill). A place type not listed takes the kind only
+ * when the ask names the place.
+ */
+const TIERS: Record<SchedKind, readonly PlaceType[]> = {
+  ci: ['machine', 'github', 'perigee'],
+  build: ['machine', 'perigee'],
+  turn: ['perigee', 'machine'],
+  gpu: ['machine'],
+  screen: ['machine'],
+  'cloud-step': ['machine', 'github', 'cloud', 'perigee'],
+};
+
+/** A job's rung now: its kind's and asker's, less one step (two rungs) each SCHED.moveUpMs it has waited, never onto `urgent`. */
+export function rungOf(a: Pick<Ask, 'kind' | 'asker' | 'since'>, now: number): number {
+  const k = a.asker;
+  if (k.urgent) return RUNG.urgent;
+  const base = k.background || a.kind === 'gpu' ? RUNG.background : a.kind === 'turn' ? (k.auto ? RUNG.auto : RUNG.turn) : k.ship ? (k.first ? RUNG.firstShip : RUNG.ship) : RUNG.check;
+  return Math.max(RUNG.firstShip, base - 2 * Math.floor(Math.max(0, now - a.since) / SCHED.moveUpMs));
+}
+
+/**
+ * The line: proofs, then by rung, oldest first; on the rungs where schemes take turns, the scheme whose last start is
+ * oldest (never: before any) next, each its own oldest job, and a scheme that goes moves to the back.
+ * shortcut: turns stand oldest first among themselves; the turn line's own order (fair shares, the quick lane) is its
+ * caller's to keep by asking for its pick alone (S4).
+ */
+export function line(asks: readonly Ask[], now: number, lastStart: ReadonlyMap<number, number> = new Map()): { ask: Ask; rung: number }[] {
+  const old = (a: Ask, b: Ask) => a.since - b.since || (a.seq ?? 0) - (b.seq ?? 0);
+  const proofs = asks.filter((a) => a.needs?.proof && a.where !== undefined).sort(old);
+  const by = new Map<number, Ask[]>();
+  for (const a of asks) {
+    if (proofs.includes(a)) continue;
+    const r = rungOf(a, now);
+    (by.get(r) ?? by.set(r, []).get(r)!).push(a);
+  }
+  const out: { ask: Ask; rung: number }[] = proofs.map((ask) => ({ ask, rung: RUNG.urgent }));
+  const turn = new Map<number | null, number>();
+  let tick = now;
+  for (const rung of [...by.keys()].sort((a, b) => a - b)) {
+    const at = by.get(rung)!.sort(old);
+    if (!TURNS_BETWEEN_SCHEMES.includes(rung)) {
+      for (const ask of at) out.push({ ask, rung });
+      continue;
+    }
+    const queues = new Map<number | null, Ask[]>();
+    for (const a of at) (queues.get(a.scheme) ?? queues.set(a.scheme, []).get(a.scheme)!).push(a);
+    const when = (s: number | null) => turn.get(s) ?? (s === null ? undefined : lastStart.get(s)) ?? -Infinity;
+    while (queues.size) {
+      const [s] = [...queues.keys()].sort((a, b) => when(a) - when(b) || old(queues.get(a)![0], queues.get(b)![0]));
+      const q = queues.get(s)!;
+      out.push({ ask: q.shift()!, rung });
+      if (!q.length) queues.delete(s);
+      turn.set(s, ++tick);
+    }
+  }
+  return out;
+}
+
+/** A place's room while a look places jobs on it. */
+interface Room {
+  p: Place;
+  /** rank()'s id: machines by their own, the rest after them. */
+  n: number;
+  /** The most the whole place may use: its share of its threads, less its reserve. */
+  most: number;
+  /** What the whole place uses: its measure (else its books), plus the books of jobs no sample has seen. */
+  pc: number;
+  kinds: Map<SchedKind, { booked: number; unseen: number; count: number }>;
+  mem: number | null;
+  /** The schemes with a CI job on its screen, and whether a screen session holds it. */
+  screens: Set<number | null>;
+  session: boolean;
+  /** Turns there by person. */
+  turns: Map<number | null, number>;
+}
+
+function roomOf(p: Place, n: number): Room {
+  const r: Room = { p, n, most: p.threads === null ? Infinity : Math.floor(p.threads * (p.share ?? SCHED.share)) - (p.reserve ?? 0), pc: 0, kinds: new Map(), mem: p.memFree ?? null, screens: new Set(), session: false, turns: new Map() };
+  let seen = 0;
+  let unseen = 0;
+  for (const j of p.jobs) {
+    book(r, j.kind, j.size, j.seen === false, j);
+    if (j.seen === false) unseen += j.size;
+    else seen += j.size;
+  }
+  r.pc = (p.measured ?? seen) + unseen;
+  return r;
+}
+
+function book(r: Room, kind: SchedKind, size: number, unseen: boolean, j: Pick<Booked, 'scheme' | 'person' | 'screen'>) {
+  const k = r.kinds.get(kind) ?? r.kinds.set(kind, { booked: 0, unseen: 0, count: 0 }).get(kind)!;
+  k.booked += size;
+  k.count++;
+  if (unseen) k.unseen += size;
+  if (kind === 'screen') r.session = true;
+  else if (j.screen) r.screens.add(j.scheme ?? null);
+  if (kind === 'turn') r.turns.set(j.person ?? null, (r.turns.get(j.person ?? null) ?? 0) + 1);
+}
+
+const limitOf = (r: Room, kind: SchedKind) => r.p.takes[kind]?.threads ?? r.p.threads ?? Infinity;
+/** A kind's use there: the larger of its books and its measure (with the books of its jobs no sample has seen). */
+function usedOf(r: Room, kind: SchedKind): number {
+  const k = r.kinds.get(kind);
+  return Math.max(k?.booked ?? 0, (r.p.takes[kind]?.measured ?? 0) + (k?.unseen ?? 0));
+}
+/** Threads free there for one more job of a kind: within the kind's limit and the whole place's share. */
+const freeOf = (r: Room, kind: SchedKind) => Math.max(0, Math.min(limitOf(r, kind) - usedOf(r, kind), r.most - r.pc));
+/** A job above the place's share waits for all of it, not for room the share never leaves. */
+const needOf = (r: Room, size: number) => Math.min(size, r.most);
+/** Whether its count of this kind is at the most it takes. */
+const full = (r: Room, kind: SchedKind) => (r.kinds.get(kind)?.count ?? 0) >= (r.p.takes[kind]?.jobs ?? Infinity);
+/** What the share leaves once every job there ends: the place's own use taken off it. */
+const leftOf = (r: Room) => r.most - Math.max(0, r.pc - [...r.kinds.keys()].reduce((n, k) => n + usedOf(r, k), 0));
+
+type Try = { state: 'placed'; r: Room } | { state: 'waiting'; why: string; hold?: Room; at?: Room } | { state: 'refused'; why: string };
+
+/**
+ * Where each ask starts now, and why each other one waits or is refused. Room is taken as jobs are placed, so no place is
+ * booked past its room in one look (but a turn marked urgent, which says `over`). A job that has waited SCHED.bigHoldMs
+ * for thread room holds the place it waits for: no later job starts there in this look.
+ */
+export function place(i: PlaceIn): Answer[] {
+  const rooms = i.places.map((p, k) => roomOf(p, /^m\d+$/.test(p.id) ? Number(p.id.slice(1)) : 1e9 + k));
+  const held = new Set<Room>();
+  const sizeOf = (a: Ask) => a.size ?? SCHED.sizes[a.kind];
+  const lends = (r: Room, a: Ask) => {
+    const t = r.p.takes[a.kind];
+    if (!t || (t.schemes !== 'all' && (a.scheme === null || !t.schemes.includes(a.scheme)))) return false;
+    // A machine runs only its owner's turns (Josh, 2026-11-25); a cloud session runs on its own person's login.
+    return r.p.type === 'cloud' || (r.p.type === 'machine' && a.kind === 'turn') ? r.p.owner != null && r.p.owner === a.asker.person : true;
+  };
+  const names = (rs: readonly Room[]) => rs.map((r) => r.p.name).join(', ');
+
+  /** One tier of places for one ask: Plot 11's place(), a kind's own count and the screen's one session added. */
+  const tryTier = (a: Ask, cands: readonly Room[]): Try => {
+    const n = a.needs ?? {};
+    const size = sizeOf(a);
+    const word = WORD[a.kind];
+    if (n.os === null) return { state: 'refused', why: 'its labels name no Windows or Linux runner (a `<scheme>-ci` or `<scheme>-ci-linux` label)' };
+    const window = !!n.screen && a.kind !== 'screen';
+    const os = cands.filter((r) => !n.os || !r.p.os || r.p.os.includes(n.os));
+    const runs = os.filter((r) => (!window || r.p.session) && (!n.gpu || r.p.gpu));
+    const vm = (r: Room) => r.p.vm ?? !!r.p.session;
+    const fits = runs.filter((r) => !n.msvc || (vm(r) ? r.p.msvc === true : r.p.msvc !== false));
+    if (runs.length && !fits.length) return { state: 'refused', why: `it builds Rust, which links with MSVC (Visual Studio Build Tools), and no machine lending its scheme ${word} has it: ${names(runs)}` };
+    // A test VM takes only jobs that need its screen while a PC could fit the job: a VM has no build tools and shares its host's CPU anyway (#2363).
+    const pcs = window || a.kind === 'screen' ? [] : fits.filter((r) => r.p.type === 'machine' && !vm(r) && limitOf(r, a.kind) >= needOf(r, size));
+    const can = pcs.length ? pcs : fits;
+    const away = can === pcs && pcs.length < fits.length ? ` (test-box VMs take only desktop and perf jobs while ${names(pcs)} can run it)` : '';
+    if (!can.length) {
+      if (window) return { state: 'refused', why: `no test-box VM lending its scheme ${word} is signed in on Windows (a desktop job never runs on a person's own screen)` };
+      return { state: 'refused', why: n.gpu && os.length ? `no place lending its scheme ${word} has a GPU` : `no machine lending its scheme ${word} runs ${n.os ? OS_WORD[n.os] : 'it'}` };
+    }
+    const on = can.filter((r) => !r.p.off);
+    if (!on.length) return { state: 'waiting', why: can.map((r) => `${r.p.name} ${r.p.off}`).join('; ') + away };
+    // One screen, one set of books: a minion's session holds it whole; CI jobs that draw on it go one per scheme (#2362).
+    const screen = window ? on.filter((r) => !r.session && !r.screens.has(a.scheme)) : a.kind === 'screen' ? on.filter((r) => !r.session && !r.screens.size) : on;
+    if (!screen.length) {
+      if (a.kind === 'screen') return { state: 'waiting', why: `the screen on ${names(on)} is in use` };
+      return { state: 'waiting', why: on.every((r) => r.screens.has(a.scheme)) ? `its scheme already runs a desktop job on ${names(on)}` : `a minion's tools hold the screen on ${names(on)}` };
+    }
+    const open = screen.filter((r) => !held.has(r));
+    // The held job isn't named: it may be another scheme's, which this job's people can't see.
+    if (!open.length) return { state: 'waiting', why: `held for a bigger job ahead of it on ${names(screen)}` };
+    const warm = a.scheme === null ? undefined : i.warm?.get(a.scheme);
+    const ranked = (rs: readonly Room[], more: number) => {
+      const [best] = rank(
+        rs.map((r) => ({ id: r.n, priority: r.p.priority ?? null, free: freeOf(r, a.kind) + more })),
+        { warm: rs.find((r) => r.p.id === warm)?.n ?? null },
+      );
+      return best ? rs.find((r) => r.n === best.id)! : null;
+    };
+    const mem = (r: Room) => a.mem === undefined || r.mem === null || r.mem >= a.mem;
+    const fit = ranked(
+      open.filter((r) => !full(r, a.kind) && mem(r) && freeOf(r, a.kind) >= needOf(r, size)),
+      0,
+    );
+    if (fit) return { state: 'placed', r: fit };
+    // Only a place whose whole limit fits it is waited for (held): holding one it can never fit would starve it.
+    const big = open.filter((r) => limitOf(r, a.kind) >= size);
+    // Never, when no place that runs it has the limit; while the only one that has is held or its screen is busy, it waits.
+    if (!big.length) return { state: can.some((r) => limitOf(r, a.kind) >= size) ? 'waiting' : 'refused', why: `too big for now: needs ${plural(size, 'thread')}, and the most ${word} may use on any machine for it is ${Math.max(...open.map((r) => limitOf(r, a.kind)))}${away}` };
+    // rank() leaves out places with nothing free: one more thread each keeps their order and lets a full one be waited for.
+    const best = ranked(big, 1)!;
+    if (full(best, a.kind)) return { state: 'waiting', at: best, why: `room on ${best.p.name}: it runs ${plural(best.kinds.get(a.kind)!.count, ONE[a.kind])}, the most it takes${away}` };
+    if (!mem(best)) return { state: 'waiting', at: best, why: `memory on ${best.p.name}: needs ${a.mem} GB, ${best.mem} free${away}` };
+    const room = `room on ${best.p.name}: needs ${plural(needOf(best, size), 'thread')}, ${freeOf(best, a.kind)} free`;
+    if (i.now - a.since < SCHED.bigHoldMs) return { state: 'waiting', at: best, why: room + away };
+    // Its place's own use (a game, say) leaves less than it needs even once every job there ends: holding would only stop the jobs that fit.
+    if (leftOf(best) < needOf(best, size)) return { state: 'waiting', at: best, why: `${room}; the PC's own use leaves too little to hold it for${away}` };
+    return { state: 'waiting', at: best, hold: best, why: `${room}; nothing smaller starts there meanwhile${away}` };
+  };
+
+  /** A turn's own PC goes before perigee once perigee is down to its last share of turn room, or other people's turns hold more than half of it. */
+  const spills = (a: Ask, perigee: readonly Room[]) =>
+    perigee.every((r) => {
+      const t = r.p.takes.turn!;
+      const count = r.kinds.get('turn')?.count ?? 0;
+      const others = count - (r.turns.get(a.asker.person ?? null) ?? 0);
+      const left = Math.min(t.jobs ? (t.jobs - count) / t.jobs : 1, limitOf(r, 'turn') > 0 && limitOf(r, 'turn') < Infinity ? freeOf(r, 'turn') / limitOf(r, 'turn') : 1);
+      return left <= SCHED.spill.last || (t.jobs ? others / t.jobs > SCHED.spill.others : false);
+    });
+
+  let k = 0;
+  const one = (ask: Ask, rung: number): Answer => {
+    const out = (state: Answer['state'], at: string | null, why: string | null, size = 0): Answer => ({ ask, state, place: at, why, line: ask.exempt || ask.gate ? 0 : k, rung, size });
+    if (ask.exempt) return out('placed', ask.where ?? i.places.find((p) => p.type === 'perigee')?.id ?? null, null);
+    if (ask.gate) return out('waiting', null, ask.gate);
+    k++;
+    const size = sizeOf(ask);
+    const take = (r: Room, booked: number, over = false): Answer => {
+      if (booked) {
+        book(r, ask.kind, booked, true, { scheme: ask.scheme, person: ask.asker.person, screen: !!ask.needs?.screen });
+        r.pc += booked;
+        if (r.mem !== null && ask.mem !== undefined) r.mem -= ask.mem;
+      }
+      return { ...out('placed', r.p.id, null, booked), ...(over ? { over: true as const } : {}) };
+    };
+    if (ask.needs?.proof && ask.where !== undefined) {
+      // A proof runs on the place it names and nowhere else, whatever room it has: it lasts seconds (F9).
+      const r = rooms.find((x) => x.p.id === ask.where && x.p.takes[ask.kind]);
+      if (!r) return out('refused', null, `the place it names (${ask.where}) lends no ${WORD[ask.kind]}`);
+      const os = ask.needs.os;
+      if (os === null || (os && r.p.os && !r.p.os.includes(os))) return out('refused', null, `${r.p.name} runs no ${os ? OS_WORD[os] : 'Windows or Linux job'}`);
+      return r.p.off ? out('waiting', null, `${r.p.name} ${r.p.off}`) : take(r, 0);
+    }
+    const lent = rooms.filter((r) => lends(r, ask));
+    if (!lent.length) return out('refused', null, `no ${ask.kind === 'turn' || ask.kind === 'cloud-step' ? 'place' : 'machine'} lends ${WORD[ask.kind]} to its scheme`);
+    let tiers: Room[][];
+    if (ask.where !== undefined) {
+      tiers = [lent.filter((r) => r.p.id === ask.where)];
+      if (!tiers[0].length) return out('refused', null, `the place it names (${ask.where}) lends no ${WORD[ask.kind]} to its scheme`);
+    } else {
+      tiers = TIERS[ask.kind].map((t) => lent.filter((r) => r.p.type === t)).filter((t) => t.length);
+      if (!tiers.length) return out('refused', null, `no place that takes ${WORD[ask.kind]} unasked lends them to its scheme`);
+      if (ask.kind === 'turn' && tiers.length === 2 && spills(ask, tiers[0])) tiers.reverse();
+    }
+    let wait: Extract<Try, { state: 'waiting' }> | null = null;
+    let never: string | null = null;
+    for (const t of tiers) {
+      const x = tryTier(ask, t);
+      if (x.state === 'placed') return take(x.r, needOf(x.r, size));
+      if (x.state === 'refused') never ??= x.why;
+      else {
+        wait ??= x;
+        if (ask.kind === 'ci') break;
+      }
+    }
+    if (!wait) return out('refused', null, never);
+    // Start now, and a turn resumed after a restart, still may go past (section 6): on the place it waits for.
+    if (ask.kind === 'turn' && ask.asker.urgent && wait.at) return take(wait.at, needOf(wait.at, size), true);
+    if (ask.notAfter !== undefined && i.now >= ask.notAfter) return out('refused', null, `past its deadline, still waiting: ${wait.why}`);
+    if (wait.hold) held.add(wait.hold);
+    return out('waiting', null, wait.why);
+  };
+  return line(i.asks, i.now, i.lastStart).map(({ ask, rung }) => one(ask, rung));
+}

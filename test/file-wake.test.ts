@@ -36,6 +36,7 @@ const mk = (title: string) => {
 };
 const M1 = mk('One');
 const M2 = mk('Two');
+const M4 = mk('Four');
 store.db.close();
 const dirA = projectSharedDir(data, A.id);
 mkdirSync(join(dirA, 'inbox'), { recursive: true });
@@ -51,8 +52,12 @@ after(async () => {
   await scratch.teardown();
 });
 async function tool(t: { id: number; project_id: number; kind: string }, name: string, args: object) {
-  const r = await mcpOnce(agentEnv(srv.base, agentToken(data, t.id), t, 'thread'), 'tools/call', { name, arguments: args }, scratch.track);
-  return { text: r.content[0].text as string, error: !!r.isError };
+  // A wake starts the minion's turn, which rotates its token: a call a moment later is read with the new one.
+  return until('the tool call to be let in', async () => {
+    const r = await mcpOnce(agentEnv(srv.base, agentToken(data, t.id), t, 'thread'), 'tools/call', { name, arguments: args }, scratch.track);
+    const text = r.content[0].text as string;
+    return /Not logged in/.test(text) ? null : { text, error: !!r.isError };
+  });
 }
 const said = async (id: number) => ((await srv.call(`/api/tickets/${id}/events?after=0`)).data as { kind: string; data: string }[]).filter((e) => e.kind === 'user_message').map((e) => JSON.parse(e.data).text as string);
 const put = (name: string, folder = 'inbox') => fetch(`${srv.base}/api/projects/${A.id}/shared/upload?folder=${folder}&name=${encodeURIComponent(name)}`, { method: 'PUT', headers: { Cookie: srv.cookie }, body: 'clip' });
@@ -83,8 +88,11 @@ test('two arms on one file wake twice, once each; a cancel drops one; a bad path
   await put('C-one.mp4');
   await until('the wake', async () => (await said(M2.id)).length === 1);
   assert.match((await said(M2.id))[0], /first/);
-  for (let i = 0; i < 10; i++) assert.equal((await tool(M2, 'wake_when_file', { path: `never/${i}*`, reason: 'x' })).error, false);
-  assert.match((await tool(M2, 'wake_when_file', { path: 'never/z*', reason: 'x' })).text, /Already 10/);
+});
+
+test('the 11th arm is refused', async () => {
+  for (let i = 0; i < 10; i++) assert.equal((await tool(M4, 'wake_when_file', { path: `never/${i}*`, reason: 'x' })).error, false);
+  assert.match((await tool(M4, 'wake_when_file', { path: 'never/z*', reason: 'x' })).text, /Already 10/);
 });
 
 test('a file written some other way is found on the minute scan', async () => {

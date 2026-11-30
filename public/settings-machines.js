@@ -277,7 +277,7 @@ function renderMachineList() {
       head: h('span', { class: 'mcard-owner' }, host ? toneChip('info', `VM on ${host}`) : '', isMine(m) ? '' : toneChip('neutral', ownerName(m, live)), machineHead(m)),
       details: () => machineBody(m),
       host,
-      update: () => connectComputer(m),
+      update: !removing(m) && managesHere(m) ? () => connectComputer(m) : null,
     });
   // Each VM gets a card of its own after its host's, with its own roles: a test-box VM is where the pool runs screen jobs (#2305).
   const card = (/** @type {import('./types.js').MachineRow} */ m) => [one(m), ...(m.vms ?? []).map((vm) => one(vm, m.name))];

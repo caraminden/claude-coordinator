@@ -7,6 +7,8 @@ import { randomBytes } from 'node:crypto';
 
 /** The first agent that edits its own folders (public/machine-agent.mjs AGENT_VERSION): an older one gets today's file help. */
 export const FOLDER_AGENT = 9;
+/** The first agent that also edits a folder's tasks, read folders and git_sync, and its screenshots switch (#2468). */
+export const TASKS_AGENT = 10;
 /** How long an add, a removal or a suggestion waits for the agent's word. */
 export const EDIT_MS = 20_000;
 /** How long a clone may take before Citadel stops waiting (the agent's own git is stopped at 20 minutes). */
@@ -15,8 +17,12 @@ export const CLONE_MS = 21 * 60_000;
 /** Its agent adds and takes out its own folders when the page asks (the row's folders_here): connected, managed, run with a config file, new enough. */
 export const foldersHere = (agent?: { managed?: boolean | null; configFile?: string | null; report?: { agent?: number } | null }) => !!agent?.managed && !!agent.configFile && (agent.report?.agent ?? 0) >= FOLDER_AGENT;
 
-export type FolderOp = 'add' | 'remove' | 'suggest' | 'clone';
-export type FolderAsk = { id: string; op: FolderOp; path?: string; name?: string; url?: string };
+/** It also edits tasks, read folders, git_sync and screenshots (the row's tasks_here). */
+export const tasksHere = (agent?: Parameters<typeof foldersHere>[0]) => foldersHere(agent) && (agent?.report?.agent ?? 0) >= TASKS_AGENT;
+
+export type FolderOp = 'add' | 'remove' | 'suggest' | 'clone' | 'task' | 'untask' | 'read' | 'git_sync' | 'screenshots';
+/** What the agent is asked (public/machine-folders-agent.mjs editFolders says what each op takes). */
+export type FolderAsk = { id: string; op: FolderOp; path?: string; name?: string; url?: string; task?: string; was?: string; run?: string[]; about?: string; args?: boolean; remove?: boolean; on?: boolean };
 export type FolderAnswer = { ok: true; name?: string; path?: string; paths?: string[]; had?: boolean; adopted?: boolean } | { ok: false; error: string };
 
 /** A clone that is running or failed, for the machine's row: it shows there until the folder arrives or the next try. */

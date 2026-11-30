@@ -3,6 +3,7 @@
 // minions never reach these (people only).
 import { managesMachine } from '../access.ts';
 import type { Machine } from '../db.ts';
+import type { FolderAsk } from '../machine-folders.ts';
 import { HttpError, json, readJson, type Ctx, type Route } from '../http.ts';
 import { repoSlug } from '../repo-slug.ts';
 
@@ -29,7 +30,43 @@ function cloneable(app: Ctx['app'], uid: number | undefined, machine: Machine) {
     .sort((a, b) => Number(b.lent) - Number(a.lent) || a.name.localeCompare(b.name));
 }
 
+/**
+ * The machine, when the person may change what its folders run (#2468): its owner or an admin, as the brief has it
+ * ("Only the owner or an admin edits tasks, on the page"), with its agent here and new enough. Minions never reach these.
+ */
+function tasksEditable({ app, machine, session }: Ctx): Machine {
+  if (!managesMachine(session, machine)) throw new HttpError(404, 'No such machine');
+  if (!app.machines.isOnline(machine.id)) throw new HttpError(409, `${machine.name} is offline`);
+  if (!app.machines.view(machine).tasks_here) throw new HttpError(409, `${machine.name}'s agent is from before a folder's tasks could be changed here: update it, or change them in machine-agent.json on that computer`);
+  return machine;
+}
+
 const refused = (a: { ok: false; error: string }) => new HttpError(422, a.error);
+
+/** Sends one edit to the agent and answers with the machine's row as it now is. */
+async function edit(ctx: Ctx, ask: Omit<FolderAsk, 'id'>) {
+  const machine = tasksEditable(ctx);
+  const a = await ctx.app.machines.folderEdits.ask(machine.id, ask);
+  if (!a.ok) throw refused(a);
+  return json(ctx.res, 200, { machine: ctx.app.machines.view(ctx.app.store.getMachine(machine.id)!) });
+}
+
+const NAME = /^[A-Za-z0-9_-]{1,40}$/;
+/** A folder's or task's name from the route. */
+function named(v: string | undefined, what: string): string {
+  if (!v || !NAME.test(v)) throw new HttpError(400, `${what} is letters, digits, - and _, at most 40`);
+  return v;
+}
+
+/** The task a body holds: a fixed command (the program, then each argument on its own), no shell. */
+function taskBody(body: Record<string, unknown>) {
+  const run = body.run;
+  if (!Array.isArray(run) || !run.length || run.length > 50 || !run.every((a): a is string => typeof a === 'string' && a.length > 0 && a.length <= 1000 && !a.includes('\0'))) throw new HttpError(400, 'run must be the program and its arguments, each a string, 1 to 50 of them');
+  if (body.about !== undefined && (typeof body.about !== 'string' || body.about.length > 200 || /[\r\n]/.test(body.about))) throw new HttpError(400, 'about must be one line of at most 200 characters');
+  if (body.args !== undefined && typeof body.args !== 'boolean') throw new HttpError(400, 'args must be true or false');
+  if (body.was !== undefined && (typeof body.was !== 'string' || !NAME.test(body.was))) throw new HttpError(400, "was must be the task's old name");
+  return { run, ...(typeof body.about === 'string' ? { about: body.about } : {}), ...(body.args === true ? { args: true } : {}), ...(typeof body.was === 'string' ? { was: body.was } : {}) };
+}
 
 export const machineFolderRoutes: Route[] = [
   {
@@ -87,6 +124,62 @@ export const machineFolderRoutes: Route[] = [
       if (lend?.workspaces.includes(ctx.params.name)) ctx.app.machines.setLend(machine.id, { ...lend, workspaces: lend.workspaces.filter((n) => n !== ctx.params.name) });
       ctx.app.machines.folderEdits.changed();
       return json(ctx.res, 200, { machine: ctx.app.machines.view(ctx.app.store.getMachine(machine.id)!) });
+    },
+  },
+];
+
+/** A folder's tasks, read folders and git_sync, and the screenshots switch, from the page (#2468): the agent writes each. */
+export const machineTaskRoutes: Route[] = [
+  {
+    // { run: [argv], about?, args?, was? }: adds or changes task :task of folder :name (renamed from was).
+    method: 'PUT',
+    path: '/api/machines/:machine/folders/:name/tasks/:task',
+    ...people,
+    async handler(ctx) {
+      const name = named(ctx.params.name, "A folder's name");
+      const task = named(ctx.params.task, "A task's name");
+      return edit(ctx, { op: 'task', name, task, ...taskBody(await readJson(ctx.req, 100_000)) });
+    },
+  },
+  {
+    method: 'DELETE',
+    path: '/api/machines/:machine/folders/:name/tasks/:task',
+    ...people,
+    handler: (ctx) => edit(ctx, { op: 'untask', name: named(ctx.params.name, "A folder's name"), task: named(ctx.params.task, "A task's name") }),
+  },
+  {
+    // { path, remove? }: a folder minions may read too, added or taken out.
+    method: 'POST',
+    path: '/api/machines/:machine/folders/:name/read',
+    ...people,
+    async handler(ctx) {
+      const name = named(ctx.params.name, "A folder's name");
+      const body = await readJson(ctx.req, 10_000);
+      if (typeof body.path !== 'string' || !body.path.trim() || body.path.length > 500) throw new HttpError(400, 'path must be a full path on that computer');
+      return edit(ctx, { op: 'read', name, path: body.path.trim(), ...(body.remove === true ? { remove: true } : {}) });
+    },
+  },
+  {
+    // { git_sync: boolean }
+    method: 'PATCH',
+    path: '/api/machines/:machine/folders/:name',
+    ...people,
+    async handler(ctx) {
+      const name = named(ctx.params.name, "A folder's name");
+      const body = await readJson(ctx.req, 10_000);
+      if (typeof body.git_sync !== 'boolean') throw new HttpError(400, 'git_sync must be true or false');
+      return edit(ctx, { op: 'git_sync', name, on: body.git_sync });
+    },
+  },
+  {
+    // { on: boolean }: whether minions there may take screenshots (a test box).
+    method: 'PUT',
+    path: '/api/machines/:machine/screenshots',
+    ...people,
+    async handler(ctx) {
+      const body = await readJson(ctx.req, 10_000);
+      if (typeof body.on !== 'boolean') throw new HttpError(400, 'on must be true or false');
+      return edit(ctx, { op: 'screenshots', on: body.on });
     },
   },
 ];

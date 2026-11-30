@@ -89,6 +89,14 @@ export interface MachineFolder {
 }
 
 /** A program its owner lets marked minions start (src/host-reach.ts HostProgram). */
+/** A task of a lent folder, as its agent reports it: a fixed command, no shell (#2468 edits it from the page). */
+export interface MachineTask {
+  name: string;
+  run: string[];
+  about?: string;
+  args?: boolean;
+}
+
 export interface MachineProgram {
   name: string;
   path: string;
@@ -190,12 +198,16 @@ export interface MachineRow {
   /** What its agent's jobs block lets jobs use, or null: no jobs there. */
   jobs: { gpu?: unknown } | null;
   /** adding and removing: a change from the page on its way (#2373). */
-  workspaces: { name: string; path?: string; read?: string[]; tasks?: { name: string }[]; adding?: boolean; removing?: boolean }[];
+  workspaces: { name: string; path?: string; read?: string[]; git_sync?: boolean; tasks?: MachineTask[]; adding?: boolean; removing?: boolean; gone?: boolean }[];
+  /** Its owner turned screenshots on in machine-agent.json (a test box); absent from an agent before #2468. */
+  screenshots?: boolean;
   screen: { holder: { what: string; who: string; since: number | null } | null; line: unknown[] } | null;
   programs: MachineProgram[] | null;
   config_file: string | null;
   /** Its agent adds and takes out folders when the page asks (#2373). */
   folders_here?: boolean;
+  /** It also edits a folder's tasks, read folders, git_sync and screenshots when the page asks (#2468). */
+  tasks_here?: boolean;
   /** A scheme's repo being cloned there from the page, or the clone that failed. */
   folder_clone?: { scheme: string; repo: string; state: 'cloning' | 'failed'; error: string | null; since: number } | null;
   removing?: unknown;

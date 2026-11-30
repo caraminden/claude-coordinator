@@ -27,7 +27,7 @@ import { thrown } from './thrown.ts';
 import { asData } from './quote.ts';
 import type { WorkerJoin } from './worker-join.ts';
 import type { RoleSetups } from './role-setup.ts';
-import { FolderEdits, foldersHere } from './machine-folders.ts';
+import { FolderEdits, foldersHere, tasksHere } from './machine-folders.ts';
 import { HostStarts, cleanPrograms, type HostProgram } from './host-reach.ts';
 import { cleanReport, agentIsOld, type MachineReport, storedReport } from './machine-join.ts';
 import { pausedRoles, setPaused } from './machine-pause.ts';
@@ -264,6 +264,8 @@ interface Agent {
   /** The programs its owner lets marked minions start there (Build 7 T8, src/host-reach.ts), and the config file that lists them. */
   programs?: HostProgram[];
   configFile?: string | null;
+  /** Its config's screenshots switch (#2468); undefined from an agent before it says. */
+  screenshots?: boolean;
   /** The jobs (#857) it last said it holds; null when it named none at all, or hasn't said. */
   jobs?: Set<number> | null;
   /** Its hourly check, and the connect check for an agent that never posts its info (#437). */
@@ -629,6 +631,8 @@ export class MachineRelay {
       programs: agent ? (agent.programs ?? []) : null,
       config_file: agent?.configFile ?? null,
       folders_here: foldersHere(agent),
+      tasks_here: tasksHere(agent),
+      screenshots: agent?.screenshots,
       folder_clone: this.folderEdits.clones.get(machine.id) ?? null,
       /** What its owner's machine-agent.json lets jobs use (#857), or null: no jobs there. */
       jobs: storedOffer(machine),
@@ -1062,7 +1066,7 @@ export class MachineRelay {
   }
 
   /** The agent says what it offers: its servers, and the workspaces in its config. False if it isn't connected. */
-  setInfo(machine: Machine, body: { v?: unknown; found?: unknown; servers?: unknown; workspaces?: unknown; problems?: unknown; jobs?: unknown; known_jobs?: unknown; known_builds?: unknown; programs?: unknown; config_file?: unknown; report?: unknown }): boolean {
+  setInfo(machine: Machine, body: { v?: unknown; found?: unknown; servers?: unknown; workspaces?: unknown; problems?: unknown; jobs?: unknown; known_jobs?: unknown; known_builds?: unknown; programs?: unknown; config_file?: unknown; screenshots?: unknown; report?: unknown }): boolean {
     const agent = this.agents.get(machine.id);
     // A runner agent posts no info: it offers no MCP server or workspaces.
     if (!agent) return false;
@@ -1071,6 +1075,7 @@ export class MachineRelay {
     agent.workspaces = cleanWorkspaces(body.workspaces);
     agent.programs = cleanPrograms(body.programs);
     agent.configFile = typeof body.config_file === 'string' ? body.config_file.slice(0, 500) : null;
+    agent.screenshots = typeof body.screenshots === 'boolean' ? body.screenshots : undefined;
     // What the PC can do (Build 7 M2), kept for its row while it is offline; an agent from before says nothing, so its row offers Update.
     agent.report = cleanReport(body.report);
     const report = agent.report && JSON.stringify(agent.report);

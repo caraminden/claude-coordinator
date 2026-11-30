@@ -31,7 +31,7 @@ import { urgentRoutes } from './urgent.ts';
 import { workerRoutes } from './workers.ts';
 import { roleSetupRoutes } from './role-setup.ts';
 import { lendRoutes } from './machine-lend.ts';
-import { machineFolderRoutes } from './machine-folders.ts';
+import { machineFolderRoutes, machineTaskRoutes } from './machine-folders.ts';
 
 export const apiRoutes = [
   ...usageRoutes,
@@ -65,5 +65,6 @@ export const apiRoutes = [
   ...roleSetupRoutes,
   ...lendRoutes,
   ...machineFolderRoutes,
+  ...machineTaskRoutes,
   ...urgentRoutes,
 ];

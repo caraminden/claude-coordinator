@@ -792,6 +792,7 @@ export class WorkspaceHost {
     return {
       workspaces: [...this.all.values()].map((w) => ({ name: w.name, path: w.path, read: w.read, git_sync: w.gitSync, tasks: [...w.tasks].map(([name, t]) => ({ name, run: t.run, about: t.about, args: t.args })) })),
       programs: [...this.programs.values()].map((p) => ({ name: p.name, path: p.path, about: p.about, args: p.args })),
+      screenshots: this.screenshots,
       config_file: this.configFile,
       problems: this.problems,
     };
@@ -2534,7 +2535,7 @@ async function installService(name, argv) {
 // ---------- connect with a join code (Build 7 M2) ----------
 
 /** This agent's version, in its report. A row whose agent reports nothing is from before and offers Update. */
-export const AGENT_VERSION = 9;
+export const AGENT_VERSION = 10;
 
 /** A program's output, or null when it isn't there, fails or takes too long. Windows' wsl.exe writes UTF-16. */
 function probe(command, args, timeout = 8000) {
@@ -3452,9 +3453,10 @@ async function main() {
       const { suggestFolders, githubSlug, cloneFolder, editFolders } = await takeModule('machine-folders-agent.mjs');
       if (ask.op === 'suggest') return { paths: suggestFolders({ taken: [...host.all.values()].map((w) => w.path) }) };
       if (ask.op === 'clone') log(`Cloning ${githubSlug(ask.url) ?? ask.url} for a folder, as this computer's owner asked on the Machines page.`);
-      const done = ask.op === 'clone' ? await cloneFolder(configFile, ask) : ask.op === 'add' || ask.op === 'remove' ? editFolders(configFile, ask) : null;
-      if (!done) throw new Error(`"${ask.op}" isn't something this agent does to folders`);
-      log(`${ask.op === 'remove' ? 'Took folder' : 'Added folder'} ${done.name} ${ask.op === 'remove' ? 'out of' : 'to'} ${configFile}, as this computer's owner asked on the Machines page.`);
+      // Every other op is the module's (#2468: tasks, read folders, git_sync, screenshots), so a new one needs no new agent.
+      const done = ask.op === 'clone' ? await cloneFolder(configFile, ask) : editFolders(configFile, ask);
+      const did = ask.op === 'remove' ? `Took folder ${done.name} out of` : ask.op === 'add' || ask.op === 'clone' ? `Added folder ${done.name} to` : `Changed ${ask.op}${done.name ? ` of folder ${done.name}` : ''}${ask.task ? ` (task ${ask.task})` : ''} in`;
+      log(`${did} ${configFile}, as this computer's owner asked on the Machines page.`);
       await configChanged();
       return done;
     };

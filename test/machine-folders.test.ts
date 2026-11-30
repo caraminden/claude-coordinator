@@ -7,8 +7,8 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, symlinkSync,
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { loadConfig } from '../public/machine-agent.mjs';
-import { cloneFolder, cloneProblem, editFolders, folderName, githubSlug, spliceFolder, suggestFolders } from '../public/machine-folders-agent.mjs';
-import { FolderEdits } from '../src/machine-folders.ts';
+import { cloneFolder, cloneProblem, editFolders, folderName, githubSlug, spliceAt, spliceFolder, suggestFolders } from '../public/machine-folders-agent.mjs';
+import { FolderEdits, tasksHere } from '../src/machine-folders.ts';
 import { Store } from '../src/db.ts';
 import { agentToken, bootServer, ok, stopProcs, tempRoot, until, type Booted } from './helpers.ts';
 import { machineFakes } from './machine-fakes.ts';
@@ -84,20 +84,24 @@ test("a splice that can't be proved right is refused, and the file stays as it w
   assert.equal(readFileSync(config, 'utf8'), twice);
 });
 
-test("a folder with tasks or settings written by hand isn't taken out, and a linked config stays a link", () => {
+test("a folder with settings the page doesn't edit isn't taken out, one with tasks is, and a linked config stays a link", () => {
   const d = dir('repo');
   const real = join(d, 'dotfiles', 'machine-agent.json');
   mkdirSync(join(d, 'dotfiles'));
-  const kept = `{\n  "workspaces": {\n    "game": { "path": ${JSON.stringify(join(d, 'repo'))}, "tasks": { "build": { "run": ["make"] } } }\n  }\n}\n`;
+  const kept = `{\n  "workspaces": {\n    "game": { "path": ${JSON.stringify(join(d, 'repo'))}, "tasks": { "build": { "run": ["make"] } }, "note": "mine" }\n  }\n}\n`;
   writeFileSync(real, kept);
   const config = join(d, 'machine-agent.json');
   symlinkSync(real, config);
-  assert.throws(() => editFolders(config, { op: 'remove', name: 'game' }), /has tasks or settings written by hand/);
+  assert.throws(() => editFolders(config, { op: 'remove', name: 'game' }), /has settings written by hand.*\(note\): take it out there/);
   assert.equal(readFileSync(real, 'utf8'), kept);
   mkdirSync(join(d, 'notes'));
   editFolders(config, { op: 'add', path: join(d, 'notes') });
   assert.ok(lstatSync(config).isSymbolicLink(), 'still a link');
   assert.deepEqual(Object.keys(JSON.parse(readFileSync(real, 'utf8')).workspaces), ['game', 'notes'], 'written to the file it points at');
+  editFolders(config, { op: 'task', name: 'notes', task: 'pull', run: ['git', 'pull'] });
+  editFolders(config, { op: 'read', name: 'notes', path: join(d, 'repo') });
+  assert.deepEqual(editFolders(config, { op: 'remove', name: 'notes' }), { name: 'notes' }, 'tasks and read folders the page wrote go with it');
+  assert.deepEqual(Object.keys(JSON.parse(readFileSync(real, 'utf8')).workspaces), ['game']);
 });
 
 test("the agent adds a folder that is there, named from it, and refuses one that isn't, a repeat, or a bad file", () => {
@@ -127,6 +131,115 @@ test("the agent adds a folder that is there, named from it, and refuses one that
   editFolders(fresh, { op: 'add', path: join(d, 'other') });
   assert.deepEqual(JSON.parse(readFileSync(fresh, 'utf8')), { workspaces: { other: { path: join(d, 'other') } } });
   assert.equal(folderName('my repo (old)!'), 'my-repo-old');
+});
+
+test('a task is added, changed, renamed and taken out as one entry: the rest of a hand-written file stays byte for byte', () => {
+  const d = dir();
+  const config = join(d, 'machine-agent.json');
+  writeFileSync(config, HAND);
+  // A new task in a folder that has tasks: one line after the last.
+  editFolders(config, { op: 'task', name: 'delve', task: 'test', run: ['dotnet', 'test', '--no-build'], about: 'Run the tests', args: true });
+  const one = readFileSync(config, 'utf8');
+  assert.equal(one, HAND.replace('"run": ["dotnet", "build"] } }', '"run": ["dotnet", "build"] }, "test": { "run": ["dotnet", "test", "--no-build"], "about": "Run the tests", "args": true } }'));
+  assert.equal(readFileSync(`${config}.bak`, 'utf8'), HAND, 'the old text is kept beside it');
+  // A folder with no tasks yet: its tasks block is made.
+  editFolders(config, { op: 'task', name: 'vault', task: 'pull', run: ['git', 'pull', '--ff-only'] });
+  assert.equal(readFileSync(config, 'utf8'), one.replace('"git_sync": false\n', '"git_sync": false,\n            "tasks": {\n              "pull": { "run": ["git", "pull", "--ff-only"] }\n            }\n'));
+  editFolders(config, { op: 'untask', name: 'vault', task: 'pull' });
+  editFolders(config, { op: 'untask', name: 'delve', task: 'test' });
+  assert.equal(readFileSync(config, 'utf8'), HAND.replace('"git_sync": false\n', '"git_sync": false,\n            "tasks": {}\n'));
+  writeFileSync(config, HAND);
+  // Changed in place, keeping keys of its own the page doesn't edit; "takes arguments" off and no about leave theirs out.
+  const hinted = HAND.replace('"build": { "run": ["dotnet", "build"] }', '"build": { "run": ["dotnet", "build"], "hints": [{ "exit": 1, "say": "x" }], "args": true }');
+  writeFileSync(config, hinted);
+  editFolders(config, { op: 'task', name: 'delve', task: 'build', run: ['dotnet', 'build', '-c', 'Release'], about: '' });
+  assert.equal(readFileSync(config, 'utf8'), hinted.replace('{ "run": ["dotnet", "build"], "hints": [{ "exit": 1, "say": "x" }], "args": true }', '{ "run": ["dotnet", "build", "-c", "Release"], "hints": [{ "exit": 1, "say": "x" }] }'));
+  // Renamed: the old name goes, the new one keeps its own keys.
+  editFolders(config, { op: 'task', name: 'delve', task: 'release', was: 'build', run: ['dotnet', 'build', '-c', 'Release'], args: true });
+  const tasks = JSON.parse(readFileSync(config, 'utf8')).workspaces.delve.tasks;
+  assert.deepEqual(tasks, { release: { run: ['dotnet', 'build', '-c', 'Release'], hints: [{ exit: 1, say: 'x' }], args: true } });
+  // In a folder that is there, the agent reads the task it wrote.
+  writeFileSync(config, JSON.stringify({ workspaces: { here: { path: d } } }));
+  editFolders(config, { op: 'task', name: 'here', task: 'build', run: ['make', 'all'], about: 'Build it', args: true });
+  const t = loadConfig(config).workspaces.get('here')?.tasks.get('build');
+  assert.deepEqual([t?.run, t?.about, t?.args], [['make', 'all'], 'Build it', true]);
+});
+
+test('a task the agent could run differently than asked is refused, and nothing is written', () => {
+  const d = dir();
+  const config = join(d, 'machine-agent.json');
+  writeFileSync(config, HAND);
+  const bad = (ask: Record<string, unknown>, why: RegExp) => assert.throws(() => editFolders(config, { op: 'task', name: 'delve', task: 'x', run: ['make'], ...ask }), why);
+  bad({ run: [] }, /the program and then its arguments/);
+  bad({ run: 'make all' }, /the program and then its arguments/);
+  bad({ run: ['make', ''] }, /the program and then its arguments/);
+  bad({ run: ['make', 1] }, /the program and then its arguments/);
+  bad({ about: 'two\nlines' }, /one line/);
+  bad({ args: 'yes' }, /yes or no/);
+  bad({ task: 'no spaces' }, /can't be a task's name/);
+  bad({ name: 'nope' }, /no folder "nope"/);
+  bad({ was: 'nope' }, /no task "nope"/);
+  editFolders(config, { op: 'task', name: 'delve', task: 'test', run: ['dotnet', 'test'] });
+  bad({ task: 'test', was: 'build' }, /already has a task called test/);
+  assert.throws(() => editFolders(config, { op: 'untask', name: 'delve', task: 'nope' }), /no task "nope"/);
+  assert.throws(() => editFolders(config, { op: 'rename-everything' }), /isn't something this agent does/);
+  // A hand-written tasks block the page can't read: theirs to fix.
+  writeFileSync(config, '{ "workspaces": { "a": { "path": "/a", "tasks": [] } } }');
+  bad({ name: 'a' }, /"tasks" of folder a .* isn't \{ <name>: \{ run \} \}: fix it by hand/);
+  assert.equal(readFileSync(config, 'utf8'), '{ "workspaces": { "a": { "path": "/a", "tasks": [] } } }');
+});
+
+test("a file it can't splice safely is left alone, and the error gives the line to write by hand", () => {
+  const d = dir();
+  const config = join(d, 'machine-agent.json');
+  // Task z twice: JSON keeps the last, so cutting one text span wouldn't take it out.
+  const twice = '{ "workspaces": { "a": { "path": "/a", "tasks": { "z": { "run": ["x"] }, "z": { "run": ["y"] } } } } }';
+  writeFileSync(config, twice);
+  assert.throws(
+    () => editFolders(config, { op: 'untask', name: 'a', task: 'z' }),
+    (err: Error) => err.message.includes('take out task z of folder a there by hand, taking out "workspaces" → "a" → "tasks" → "z"'),
+  );
+  assert.equal(readFileSync(config, 'utf8'), twice);
+  assert.equal(existsSync(`${config}.bak`), false, 'nothing written, so no .bak either');
+});
+
+test('read folders, git_sync and the screenshots switch each change only their own key', () => {
+  const d = dir('assets', 'shared');
+  const config = join(d, 'machine-agent.json');
+  writeFileSync(config, HAND);
+  editFolders(config, { op: 'read', name: 'delve', path: join(d, 'assets') });
+  editFolders(config, { op: 'read', name: 'delve', path: join(d, 'shared') });
+  assert.equal(readFileSync(config, 'utf8'), HAND.replace('"run": ["dotnet", "build"] } } }', `"run": ["dotnet", "build"] } }, "read": [${JSON.stringify(join(d, 'assets'))}, ${JSON.stringify(join(d, 'shared'))}] }`));
+  assert.throws(() => editFolders(config, { op: 'read', name: 'delve', path: join(d, 'shared') }), /already readable in delve/);
+  assert.throws(() => editFolders(config, { op: 'read', name: 'delve', path: join(d, 'missing') }), /does not exist on this computer/);
+  // Taken out by the path the page shows (the real one), even when written another way.
+  editFolders(config, { op: 'read', name: 'delve', path: join(d, 'assets', '..', 'assets'), remove: true });
+  assert.deepEqual(JSON.parse(readFileSync(config, 'utf8')).workspaces.delve.read, [join(d, 'shared')]);
+  editFolders(config, { op: 'read', name: 'delve', path: join(d, 'shared'), remove: true });
+  assert.equal(readFileSync(config, 'utf8'), HAND, 'the last one out takes "read" with it');
+  assert.throws(() => editFolders(config, { op: 'read', name: 'delve', path: join(d, 'shared'), remove: true }), /isn't a read folder of delve/);
+
+  // git_sync: off is written as false; on is the default, so the key goes.
+  editFolders(config, { op: 'git_sync', name: 'vault', on: true });
+  assert.equal(readFileSync(config, 'utf8'), HAND.replace(',\n            "git_sync": false', ''));
+  editFolders(config, { op: 'git_sync', name: 'vault', on: false });
+  assert.equal(readFileSync(config, 'utf8'), HAND);
+  assert.throws(() => editFolders(config, { op: 'git_sync', name: 'vault', on: 'off' }), /on or off/);
+
+  editFolders(config, { op: 'screenshots', on: false });
+  assert.equal(readFileSync(config, 'utf8'), HAND.replace('\n    "screenshots": true,', ''));
+  assert.equal(loadConfig(config).screenshots, false);
+  editFolders(config, { op: 'screenshots', on: true });
+  assert.equal(loadConfig(config).screenshots, true);
+  assert.deepEqual(JSON.parse(readFileSync(config, 'utf8')), { ...JSON.parse(HAND), screenshots: true });
+});
+
+test('spliceAt keeps a one-line file one line and a CRLF file CRLF, and a value already there is replaced in place', () => {
+  assert.equal(spliceAt('{"a":1,"b":{"c":2}}', ['b', 'c'], 3), '{"a":1,"b":{"c":3}}');
+  assert.equal(spliceAt('{"a":1}', ['b', 'c', 'd'], [1]), '{"a":1, "b": { "c": { "d": [1] } }}');
+  assert.equal(spliceAt('{\r\n  "a": 1\r\n}\r\n', ['s'], true), '{\r\n  "a": 1,\r\n  "s": true\r\n}\r\n');
+  assert.equal(spliceAt('{ "a": 1 }', ['x', 'y'], null), '{ "a": 1 }', 'nothing to take out');
+  assert.equal(spliceAt('[1]', ['a'], 1), null);
 });
 
 const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, stdio: 'pipe' });

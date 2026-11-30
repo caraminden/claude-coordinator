@@ -14,7 +14,7 @@ import { RESERVED_NAMES, WS_SUFFIX } from './machines.ts';
  * The newest agent version (public/machine-agent.mjs AGENT_VERSION, which test/machine-join.test.ts pins this to): a row whose agent reports less, or nothing,
  * offers Update, unless it updates itself (8 on, #2337), which then needs no version bump to reach it.
  */
-export const LATEST_AGENT = 9;
+export const LATEST_AGENT = 10;
 /** What a self-updating machine agent is sent (#2337): machine-agent.mjs's SHA-256 as served, in the runner agent's manifest shape. */
 export function agentManifest(body: Buffer): RunnerManifest {
   const files = { 'machine-agent.mjs': createHash('sha256').update(body).digest('hex') };

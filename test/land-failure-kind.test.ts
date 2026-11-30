@@ -161,3 +161,11 @@ test("the fallback's no-answers on perigee are not the change, whatever ✖ thei
   // The limit hit and a file named as the ship's own: still its own red.
   assert.equal(kind(`${log}land: tests failed on the rebased branch: the suite ran out of time, and test/flaky.test.ts fails alone here and passes on main (full log: /x), so main is untouched`), 'own-test');
 });
+
+test("a burn-in red holding a property test's counterexample is a real bug, never a race, even red alone too (#2496)", () => {
+  const out = 'land: a new or changed test failed its burn-in in CI (https://ci/1): test/a.test.ts: failed in 3 of 10 copies at once. A property test found a failing input: a real bug, not a race. Fix the code, and rerun with the seed it printed (-7), then run this again';
+  const c = classifyLandFailure(out);
+  assert.equal(c?.kind, 'burn-in');
+  assert.match(c!.line, /real bug, not a race/);
+  assert.doesNotMatch(c!.line, /racy|fix the race/);
+});

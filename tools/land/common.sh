@@ -86,8 +86,8 @@ burn_advice() {
   p=$(sed -n 's/.*burn-in: \(refused: \)\{0,1\}\([^ ]*\): alone: failed.*/\2/p' <<<"$1" | sort -u)
   u=$(sed -n 's/.*burn-in: \(refused: \)\{0,1\}\([^ ]*\): alone: no time left.*/\2/p' <<<"$1" | sort -u)
   o=$(sed -n 's/.*burn-in: \([^ ]*\): failed in [0-9]* of [0-9]* copies.*/\1/p' <<<"$1" | sort -u | grep -vxF -f <(echo "$p") || true)
-  if grep -qE 'Property failed after|Counterexample:' <<<"$1"; then # fast-check found a real failing input (#2496)
-    echo "A property test found a failing input: a real bug, not a race. Fix the code, and rerun with the seed it printed ($(grep -om1 'seed: -*[0-9]*' <<<"$1" | grep -o '[-0-9]*$'))"
+  if grep -F 'burn in new and' <<<"$1" | grep -qE 'Property failed after|Counterexample:'; then # fast-check found a real failing input (#2496)
+    echo "A property test found a failing input: a real bug, not a race. Fix the code, and rerun with the seed it printed ($(grep -om1 'seed: -*[0-9]*' <<<"$1"|grep -o '[-0-9]*$'))"
   elif [ -z "$p" ] && [ -n "$u" ] && [ "$o" = "$u" ]; then
     echo "$(burn_list <<<"$u") failed in every copy and CI had no time left to run it alone, so it may be a plain red or a race:" \
       "run it alone with citadel-test (red there is a plain red, green a race) and fix that"

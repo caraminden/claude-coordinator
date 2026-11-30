@@ -557,6 +557,7 @@ export function classifyLandFailure(output: string): { kind: string; line: strin
       'burn-in',
       "Kind: a new or changed test failed its burn-in in every copy and alone too, so it is not a race: a plain red, or a fault only CI's environment has (a temp path, git identity, a missing tool). Yours: read its output, fix that (not a race, not the wait), run it with citadel-test, then hand off again.",
     );
+  if (/failed its burn-in in CI.*A property test found a failing input/.test(output)) return k('burn-in', 'Kind: a new or changed property test found a failing input: a real bug, not a race. Yours: fix the code (the seed it printed reruns it), then hand off again.');
   if (/failed its burn-in in CI/.test(output)) return k('burn-in', 'Kind: a new or changed test failed its burn-in (racy when run as copies at once). Yours: fix the race (a shared path, a fixed port, a timing assumption), not the wait; run it with tools/burn-in.sh <file>, then hand off again.');
   // The fallback's no-answers on perigee (#1863): the log shown above them can hold a ✖ of a file that then passed alone.
   if (/^land: .*(ran out of its time limit and no test is known to be|packages the tests import could not be installed)/m.test(output))

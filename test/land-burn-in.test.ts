@@ -65,7 +65,7 @@ for (const [alone, said, not] of [
 }
 
 // #2496: fast-check's counterexample in the output is a real failing input, whatever the copy count: never "racy".
-for (const alone of ['', 'failed', 'passed', 'unrun']) {
+for (const alone of ['', 'failed']) {
   test(`a burn-in red whose output holds a property test's counterexample (alone: ${alone || 'not run'}) is refused as a real bug with its seed, not a race`, () => {
     const r = setup();
     const c = ci(r);

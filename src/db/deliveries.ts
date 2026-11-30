@@ -2,7 +2,7 @@
 import type { Store } from '../db.ts';
 import type { AlertBatch } from '../alert-wakes.ts';
 import type { Armed } from '../ci-armed.ts';
-import type { Relay } from '../wake.ts';
+import type { Relay, RelayAfter } from '../wake.ts';
 import { inScope, scoped } from '../read-scope.ts';
 
 export type DeliveryState = 'waiting' | 'held' | 'sending' | 'sent' | 'dropped' | 'failed';
@@ -11,8 +11,8 @@ export type DeliveryState = 'waiting' | 'held' | 'sending' | 'sent' | 'dropped' 
 type Shapes = {
   /** src/wake.ts: wake the minion once `when_arg`'s commit (null: the server's next commit) is live. `text` and `light` are set when it is met. */
   wake_when_live: { when_arg: string | null; payload: { reason: string; since: string | null; light?: boolean; text?: string } };
-  /** src/wake.ts: a note `ticket` sends once its commit `when_arg` ships or is live; `batch` groups the ones met together. */
-  relay: { when_arg: string; payload: { ticket: number; to: Relay['to']; text: string; batch?: number } };
+  /** src/wake.ts: a note `ticket` sends once its commit `when_arg` ships or is live, and each `after` minion's work too; `batch` groups the ones met together. */
+  relay: { when_arg: string; payload: { ticket: number; to: Relay['to']; text: string; after?: RelayAfter[]; batch?: number } };
   /** src/wake.ts: a sealed minion's brief, held until minion `after`'s work is live or merged. `why` is set when it is met. */
   chain: { when_arg: { after: number; base: string | null; since?: number }; payload: { message: string; from: string; reason: string; told?: true; why?: string } };
   /** src/wake.ts: wake_at, due at `when_arg` (ms). */

@@ -20,6 +20,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { buildRefOf, madeCommits } from './branch.ts';
 import { buildOwnerKey, type Store, type Ticket } from './db.ts';
+import { HttpError } from './http.ts';
 import { scoped } from './read-scope.ts';
 import type { Delivery, DeliveryState, NewDelivery } from './db/deliveries.ts';
 import { githubRepo } from './github.ts';
@@ -43,9 +44,14 @@ export interface Relay {
   to: { scheme: string; taskmaster: number } | { minion: number; number: number };
   text: string;
   commit: string;
+  /** Minions of its scheme whose work must be live too (relay_when_live's `after`), with follow()'s base and since for each. */
+  after?: RelayAfter[];
   /** A killed server left it half sent: the copy delivered now says it may repeat (set by the outbox). */
   repeat?: true;
 }
+
+/** One minion a relay also waits on: its work live, as a start_after chain on it sees it. */
+export type RelayAfter = { after: number; number: number; base: string | null; since: number };
 
 /** Relays split into runs from one minion with the same text and commit, in order: they share their Taskmaster notes. */
 export function groupRelays(rs: Relay[]): Relay[][] {
@@ -416,7 +422,16 @@ export class LiveWaiters {
     return out;
   }
 
-  private relayOf = (r: Delivery<'relay'>): Relay => ({ id: r.id, ticket: r.payload.ticket, to: r.payload.to, text: r.payload.text, commit: r.when_arg });
+  private relayOf = (r: Delivery<'relay'>): Relay => ({ id: r.id, ticket: r.payload.ticket, to: r.payload.to, text: r.payload.text, commit: r.when_arg, ...(r.payload.after?.length ? { after: r.payload.after } : {}) });
+
+  /** Where a relay's `after` minions stand: 'go' once every one's work is live, else the first that isn't, waiting or dismissed unshipped. */
+  private async afterState(r: Pick<Relay, 'ticket' | 'after'>): Promise<{ state: 'go' | 'wait' | 'unshipped'; number?: number }> {
+    for (const a of r.after ?? []) {
+      const state = await this.liveState(r.ticket, a);
+      if (state !== 'go') return { state, number: a.number };
+    }
+    return { state: 'go' };
+  }
 
   /** Hand each relay to `deliver` (held mail); then, once no other relay of its group (one minion, text and commit) waits, the sender's Taskmaster gets its one note. */
   private deliverRelays(rows: Delivery<'relay'>[], repeat: (r: Delivery) => boolean): Outcome[] {
@@ -463,7 +478,7 @@ export class LiveWaiters {
       to_id: 'minion' in r.to ? r.to.minion : (this.store.getTicket(r.to.taskmaster)?.project_id ?? 0),
       when_kind: 'live',
       when_arg: r.commit,
-      payload: { ticket: r.ticket, to: r.to, text: r.text },
+      payload: { ticket: r.ticket, to: r.to, text: r.text, ...(r.after?.length ? { after: r.after } : {}) },
       set_by: `minion:${r.ticket}`,
       ...(hash ? { origin: `${RELAYS}:${hash}` } : {}),
     };
@@ -793,11 +808,12 @@ export class LiveWaiters {
     let since: string | null;
     do {
       since = this.proven;
-      if (await this.live({ ticket: r.ticket, commit: r.commit, reason: '', since })) {
+      if ((await this.live({ ticket: r.ticket, commit: r.commit, reason: '', since })) && (await this.afterState(r)).state === 'go') {
         this.deliver(relay);
         return { queued: false, relay };
       }
     } while (since !== this.proven);
+    if (r.after?.length && !this.outbox) throw new Error('A relay waiting on minions needs the outbox');
     if (this.outbox) {
       const row = this.outbox.add({ ...this.relayRow(relay), when_kind: (await this.elsewhere(r.ticket)) ? 'merged' : 'live' });
       relay = this.relayOf(row);
@@ -835,8 +851,11 @@ export class LiveWaiters {
         if (r.met_at != null) continue;
         const w = { ticket: r.payload.ticket, commit: r.when_arg, reason: '', since: this.proven };
         const shipped = (await this.live(w)) ? 'live' : await this.shippedRebased(w, r.created_at);
-        if (shipped === 'live') found.push(r);
-        else if (shipped === 'dead') this.outbox.cancel(r.id, `#${this.store.getTicket(w.ticket)?.number ?? w.ticket} was dismissed without shipping \`${(w.commit ?? '').slice(0, 7)}\``);
+        if (shipped === 'live') {
+          const siblings = await this.afterState(this.relayOf(r));
+          if (siblings.state === 'go') found.push(r);
+          else if (siblings.state === 'unshipped') this.outbox.cancel(r.id, `#${siblings.number} was dismissed without shipping, so its work will never be live`);
+        } else if (shipped === 'dead') this.outbox.cancel(r.id, `#${this.store.getTicket(w.ticket)?.number ?? w.ticket} was dismissed without shipping \`${(w.commit ?? '').slice(0, 7)}\``);
       }
       const first = new Map<string, number>();
       for (const r of found) {
@@ -1252,6 +1271,26 @@ export class TimedWakes {
       this.outbox.clock(),
     );
   }
+}
+
+/**
+ * relay_when_live's `after` (#2502): `raw` (#N or N, or a list) as this scheme's minions whose work must be live too. One live
+ * already drops out; one dismissed unshipped, an unknown one or the caller itself is refused.
+ */
+export async function relayAfter(store: Store, waiters: LiveWaiters, ticket: Pick<Ticket, 'id' | 'project_id'>, raw: unknown): Promise<RelayAfter[]> {
+  const asked = raw == null ? [] : Array.isArray(raw) ? raw : [raw];
+  if (asked.length > 20) throw new HttpError(400, 'At most 20 minions in `after`');
+  const after: RelayAfter[] = [];
+  for (const a of asked) {
+    const n = Number(String(a).trim().replace(/^#/, ''));
+    const m = Number.isInteger(n) && n > 0 ? store.getTicketByNumber(ticket.project_id, n) : null;
+    if (!m || m.kind === 'coordinator') throw new HttpError(404, `There is no minion ${String(a).slice(0, 20)} in this scheme for \`after\``);
+    if (m.id === ticket.id) throw new HttpError(400, '`after` names other minions: your own work is `commit`');
+    const f = await waiters.follow(m.id, 'live');
+    if (f.state === 'unshipped') throw new HttpError(409, `#${m.number} was dismissed without shipping, so its work will never be live`);
+    if (f.state === 'wait' && !after.some((x) => x.after === m.id)) after.push({ after: m.id, number: m.number!, base: f.base, since: f.since });
+  }
+  return after;
 }
 
 /**

@@ -217,13 +217,14 @@ export const SHIP_LESSONS = {
 
 export const RELAY_WHEN_LIVE = {
   name: 'relay_when_live',
-  description: `Queue a note for another scheme's Taskmaster (\`to\` is the scheme's name) or a minion of this scheme (\`to\` is #N), sent as held mail (it wakes nothing) once \`commit\` is live (in a scheme this server doesn't run: landed). Use it instead of asking the Taskmaster to relay something once you are live. Call it before hand_off_land; \`commit\` defaults to your branch's head. Your Taskmaster sees it now: it gets the full text as held mail at once, and a one-line note when it goes out. To send one note to several, pass \`to\` as a list rather than calling once each. A dismissed minion's relays still go out, and a failed land leaves them queued: call it with no arguments to list yours (a \`#id\` each), or with \`cancel\` to drop one. Several allowed.`,
+  description: `Queue a note for another scheme's Taskmaster (\`to\` is the scheme's name) or a minion of this scheme (\`to\` is #N), sent as held mail (it wakes nothing) once \`commit\` is live (in a scheme this server doesn't run: landed), and with \`after\` once each of those minions' work is live too. Use it instead of asking the Taskmaster to relay something once you are live. Call it before hand_off_land; \`commit\` defaults to your branch's head. Your Taskmaster sees it now: it gets the full text as held mail at once, and a one-line note when it goes out. To send one note to several, pass \`to\` as a list rather than calling once each. A dismissed minion's relays still go out, and a failed land leaves them queued: call it with no arguments to list yours (a \`#id\` each), or with \`cancel\` to drop one. Several allowed.`,
   inputSchema: {
     type: 'object',
     properties: {
       to: { anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' }, maxItems: 20 }], description: "Another scheme's name, or #N for a minion of this scheme; a list (at most 20) sends the same note to each in one call, and your Taskmaster gets one note for all of them" },
       text: { type: 'string', maxLength: 10000, description: 'The note, self-contained (at most 10,000 characters)' },
-      commit: { type: 'string', description: "Optional: the commit to wait for (a hash); your branch's head if left out" },
+      commit: { type: 'string', description: "Optional: the commit to wait for (a hash); your branch's head if left out (with `after`: nothing of yours)" },
+      after: { type: 'array', items: { type: 'string' }, maxItems: 20, description: 'Optional: minions of this scheme (#N) whose work must be live first, e.g. ["#2459", "#2460"]: for a design minion relaying a cross-scheme handoff once the pieces it waits on are live. One dismissed without shipping drops the relay' },
       cancel: { type: 'number', description: 'Drop your pending relay with this id instead' },
     },
   },
@@ -424,18 +425,19 @@ export async function runShipTool(name: string, args: Record<string, unknown>): 
       return `Waiting for ${what}: ${APP_NAME} sends ${C().ROLE === 'thread' ? 'you' : 'the minion'} a message once it is ${r.merged ? "on the scheme's main" : 'live'}.${C().ROLE === 'thread' ? ' Set state sealed and end your turn.' : ''}`;
     }
     case 'relay_when_live': {
-      const r = await call<{ relays: { id: number; to: string; commit: string; text: string }[]; cancelled?: number; id?: number; queued?: boolean; ids: number[]; to?: string; commit: string }>('POST', `/api/tickets/${C().TICKET}/relay-when-live`, {
+      const r = await call<{ relays: { id: number; to: string; commit: string; after?: number[]; text: string }[]; cancelled?: number; id?: number; queued?: boolean; ids: number[]; to?: string; commit: string; after?: number[] }>('POST', `/api/tickets/${C().TICKET}/relay-when-live`, {
         to: args.to ?? null,
         text: args.text,
         commit: args.commit ?? null,
+        after: args.after ?? null,
         cancel: args.cancel ?? null,
       });
-      const lines = r.relays.map((o) => `#${o.id} to ${o.to}, once \`${String(o.commit).slice(0, 7)}\` is live: ${o.text.length > 120 ? o.text.slice(0, 120) + '…' : o.text}`);
+      const lines = r.relays.map((o) => `#${o.id} to ${o.to}, once \`${String(o.commit).slice(0, 7)}\`${o.after?.length ? ` and #${o.after.join(', #')}'s work` : ''} is live: ${o.text.length > 120 ? o.text.slice(0, 120) + '…' : o.text}`);
       if (r.cancelled) return `Cancelled relay #${r.cancelled}. ${lines.length ? `Pending:\n${lines.join('\n')}` : 'None left.'}`;
       if (r.id)
         return r.queued
-          ? `Queued as #${r.id}${r.ids?.length > 1 ? ` (relays #${r.ids.join(', #')}, one per recipient)` : ''}: ${APP_NAME} leaves it as held mail for ${r.to} once \`${r.commit.slice(0, 7)}\` is live, and your Taskmaster has the full text. If the land fails it stays queued: fix it, or cancel it. Do not ask the Taskmaster to relay it.`
-          : `\`${r.commit.slice(0, 7)}\` was live already, so the note went to ${r.to} now.`;
+          ? `Queued as #${r.id}${r.ids?.length > 1 ? ` (relays #${r.ids.join(', #')}, one per recipient)` : ''}: ${APP_NAME} leaves it as held mail for ${r.to} once \`${r.commit.slice(0, 7)}\`${r.after?.length ? ` and #${r.after.join(', #')}'s work` : ''} is live, and your Taskmaster has the full text. If the land fails it stays queued: fix it, or cancel it. Do not ask the Taskmaster to relay it.`
+          : `\`${r.commit.slice(0, 7)}\`${r.after ? ' and any minions in `after`' : ''} ${r.after ? 'were' : 'was'} live already, so the note went to ${r.to} now.`;
       return lines.length ? `Pending relays:\n${lines.join('\n')}` : 'No relays pending.';
     }
     case 'prep_ultra_reviews': {

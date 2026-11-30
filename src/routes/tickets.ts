@@ -55,7 +55,7 @@ import { deciding, postPlan } from '../plan-cards.ts';
 export { postPlan };
 import { ensureCoordinatorFor, LINE_FIELDS, schemeTarget } from './projects.ts';
 import { fileWakeCall } from '../file-wake.ts';
-import { pacificTime, parseWakeTime, type Relay, relayDests, takeOffChain } from '../wake.ts';
+import { pacificTime, parseWakeTime, relayAfter, type Relay, relayDests, takeOffChain } from '../wake.ts';
 import { gitOut } from '../git.ts';
 import { thrown } from '../thrown.ts';
 import type { ContentBlock } from '../claude-events.ts';
@@ -1849,7 +1849,7 @@ export const ticketRoutes: Route[] = [
       const { req, res, app, ticket } = ctx;
       const { store, runner, waiters } = app;
       const body = await readJson(req);
-      const mine = () => waiters.relays(ticket.id).map((r) => ({ id: r.id, to: 'scheme' in r.to ? r.to.scheme : `#${r.to.number}`, commit: r.commit, text: r.text }));
+      const mine = () => waiters.relays(ticket.id).map((r) => ({ id: r.id, to: 'scheme' in r.to ? r.to.scheme : `#${r.to.number}`, commit: r.commit, after: (r.after ?? []).map((a) => a.number), text: r.text }));
       if (body.cancel != null) {
         const r = waiters.cancelRelay(ticket.id, Number(body.cancel));
         if (!r) throw new HttpError(404, `No pending relay ${Number(body.cancel)} of yours`);
@@ -1875,23 +1875,27 @@ export const ticketRoutes: Route[] = [
           tos.push({ scheme: project.name, taskmaster: (await ensureCoordinatorFor(app, project, null)).id }); // not for a member: the Overlord (#919)
         }
       }
-      const commit = body.commit == null || body.commit === '' ? (ticket.cwd ? await gitOut(['rev-parse', 'HEAD'], ticket.cwd) : null) : await waiters.resolve(String(body.commit), store.getProject(ticket.project_id)?.repo_dir ?? null, !!(await waiters.elsewhere(ticket.id)));
+      const after = await relayAfter(store, waiters, ticket, body.after);
+      const elsewhere = !!(await waiters.elsewhere(ticket.id)); // with `after` and no commit, the live head stands in for the caller's own work (a design minion has none)
+      const own = body.after != null && !elsewhere && waiters.head ? waiters.head : ticket.cwd ? await gitOut(['rev-parse', 'HEAD'], ticket.cwd) : null;
+      const commit = body.commit == null || body.commit === '' ? own : await waiters.resolve(String(body.commit), store.getProject(ticket.project_id)?.repo_dir ?? null, elsewhere);
       if (!commit) throw new HttpError(400, body.commit ? `No commit ${String(body.commit).slice(0, 40)} in the live checkout or the scheme's repo` : 'No commit to wait for: commit the work first, or give a commit');
       const added = [];
-      for (const to of tos) added.push({ to, ...(await waiters.addRelay({ ticket: ticket.id, to, text, commit })) });
+      for (const to of tos) added.push({ to, ...(await waiters.addRelay({ ticket: ticket.id, to, text, commit, ...(after.length ? { after } : {}) })) });
       const taskmaster = store.ownerCoordinator(ticket);
       const queuedRs = added.filter((a) => a.queued).map((a) => a.relay);
       const sentRs = added.filter((a) => !a.queued).map((a) => a.relay);
       const dest = relayDests(added.map((a) => a.relay));
+      const once = `${commit.slice(0, 7)}${after.length ? ` and ${after.map((a) => `#${a.number}`).join(', ')}'s work` : ''}`;
       // One note for the whole call, naming every recipient (#1001).
-      if (queuedRs.length && taskmaster) runner.leaveMail(taskmaster.id, `#${ticket.number} ${ticket.title}`, `(for your tracking; nothing to do) #${ticket.number} will send this to ${relayDests(queuedRs)} once ${commit.slice(0, 7)} is live: ${text}`);
+      if (queuedRs.length && taskmaster) runner.leaveMail(taskmaster.id, `#${ticket.number} ${ticket.title}`, `(for your tracking; nothing to do) #${ticket.number} will send this to ${relayDests(queuedRs)} once ${once} is live: ${text}`);
       if (sentRs.length) waiters.sent(sentRs);
       const short = text.length > 200 ? text.slice(0, 200) + '…' : text;
-      if (queuedRs.length) runner.emit(ticket.id, 'note', { text: `Relay to ${relayDests(queuedRs)} queued until ${commit.slice(0, 7)} is live: ${short}` });
+      if (queuedRs.length) runner.emit(ticket.id, 'note', { text: `Relay to ${relayDests(queuedRs)} queued until ${once} is live: ${short}` });
       if (sentRs.length) runner.emit(ticket.id, 'note', { text: `Relay to ${relayDests(sentRs)} sent: ${commit.slice(0, 7)} was live already: ${short}` });
       const queued = queuedRs.length > 0;
       const relay = queuedRs[0] ?? added[0].relay;
-      return json(res, 201, { queued, id: relay.id, ids: queuedRs.map((r) => r.id), commit, to: dest, relays: mine() });
+      return json(res, 201, { queued, id: relay.id, ids: queuedRs.map((r) => r.id), commit, ...(body.after != null ? { after: after.map((a) => a.number) } : {}), to: dest, relays: mine() });
     },
   },
   {

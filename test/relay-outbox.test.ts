@@ -243,3 +243,56 @@ test('a relay whose minion was dismissed without shipping is dropped with a reas
   assert.equal(rows()[0].state, 'dropped');
   assert.match(rows()[0].reason ?? '', /dismissed without shipping/);
 });
+
+// #2502: a design minion has no commit of its own to wait on, so relay_when_live's `after` waits on sibling minions' work.
+test('a relay with after: [#a, #b] stays queued while one is unshipped and goes once both are live; one dismissed unshipped drops it', async () => {
+  const base = commit();
+  store.setProjectRepoDir(project.id, repo);
+  const [from, a, b, to] = [minion(), minion(), minion(), minion()];
+  const work = (m: { id: number }, branch: string) => {
+    git('checkout', '-q', '-b', branch);
+    writeFileSync(join(repo, branch), branch); // a file of its own: the siblings merge without a conflict
+    git('add', '-A');
+    git('commit', '-q', '-m', branch);
+    git('checkout', '-q', 'main');
+    store.setTicketDir(m.id, repo, branch);
+  };
+  const land = (branch: string) => {
+    git('merge', '-q', '--no-ff', '-m', `ship ${branch}`, branch);
+    return git('rev-parse', 'HEAD');
+  };
+  work(a, `a${k}`);
+  work(b, `b${k}`);
+  const s = server(base);
+  await s.outbox.boot();
+  const after = [];
+  for (const m of [a, b]) {
+    const f = await s.waiters.follow(m.id, 'live');
+    assert.equal(f.state, 'wait');
+    after.push({ after: m.id, number: m.number!, base: f.base, since: f.since });
+  }
+  const added = await s.waiters.addRelay({ ticket: from.id, to: { minion: to.id, number: to.number! }, text: 'pass it on', commit: base, after });
+  assert.equal(added.queued, true, 'its own commit is live, but neither sibling is');
+  assert.deepEqual(rows()[0].payload.after, after);
+
+  await s.waiters.check(land(`a${k}`));
+  await s.outbox.poke({ type: 'tick' });
+  assert.equal(s.r.delivered.length, 0, '#b is not shipped yet');
+  assert.equal(rows()[0].state, 'waiting');
+
+  await s.waiters.check(land(`b${k}`));
+  await s.outbox.poke({ type: 'tick' });
+  assert.equal(s.r.delivered.length, 1, 'both live: sent');
+  assert.equal(s.r.delivered[0].text, 'pass it on');
+
+  // A sibling dismissed without shipping: the relay is dropped, not left waiting forever.
+  const c = minion();
+  work(c, `c${k}`);
+  const f = await s.waiters.follow(c.id, 'live');
+  await s.waiters.addRelay({ ticket: from.id, to: { minion: to.id, number: to.number! }, text: 'never', commit: base, after: [{ after: c.id, number: c.number!, base: f.base, since: f.since }] });
+  store.updateTicket(c.id, { status: 'closed' });
+  await s.waiters.check(git('rev-parse', 'HEAD'));
+  await s.outbox.poke({ type: 'tick' });
+  assert.equal(s.r.delivered.length, 1, 'nothing more sent');
+  assert.equal(rows().find((r) => r.payload.text === 'never')?.state, 'dropped');
+});

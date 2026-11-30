@@ -7,7 +7,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, syml
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { loadConfig } from '../public/machine-agent.mjs';
-import { cloneFolder, cloneProblem, editFolders, folderName, githubSlug, spliceAt, spliceFolder, suggestFolders } from '../public/machine-folders-agent.mjs';
+import { cloneFolder, cloneProblem, editFolders, folderName, githubSlug, shownConfig, spliceAt, spliceFolder, suggestFolders } from '../public/machine-folders-agent.mjs';
 import { FolderEdits, tasksHere } from '../src/machine-folders.ts';
 import { Store } from '../src/db.ts';
 import { agentToken, bootServer, ok, stopProcs, tempRoot, until, type Booted } from './helpers.ts';
@@ -435,7 +435,16 @@ test('a program is added, changed, renamed and taken out as one entry: the rest 
   editFolders(config, { op: 'program', program: 'later', path: join(d, 'not-yet', 'tool.exe') });
   editFolders(config, { op: 'program', program: 'old-tool', was: 'old tool', path: '/a' });
   assert.deepEqual(JSON.parse(readFileSync(config, 'utf8')).programs, { older: { path: '/b' }, later: { path: join(d, 'not-yet', 'tool.exe') }, 'old-tool': { path: '/a' } });
-  writeFileSync(config, '{ "programs": { "old tool": { "path": "/a" } } }');
+  writeFileSync(config, '{ "programs": { "old tool": { "path": "/a" }, "nopath": {} } }');
+  assert.deepEqual(
+    editFolders(config, { op: 'unprogram', program: 'nopath' }).config.programs.map((p) => p.name),
+    ['old tool'],
+    'the card lists one the agent skips too, so it can go',
+  );
+  assert.deepEqual(shownConfig({ programs: { nopath: {}, arr: [1] } }).programs, [
+    { name: 'nopath', path: '', about: '', args: false },
+    { name: 'arr', path: '', about: '', args: false },
+  ]);
   editFolders(config, { op: 'unprogram', program: 'old tool' });
   assert.deepEqual(JSON.parse(readFileSync(config, 'utf8')).programs, {});
   // A key written twice can't be taken out safely: refused with the line to write by hand.

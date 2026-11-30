@@ -429,7 +429,14 @@ export function programsBlock(hooks, m, redraw) {
             : h(
                 'div',
                 { class: 'machine-task' },
-                h('div', {}, h('span', { class: 'machine-task-name' }, p.name), p.args ? h('span', { class: 'muted' }, ' · takes arguments') : '', p.about ? h('span', { class: 'muted' }, ` · ${p.about}`) : '', h('code', { class: 'machine-program-path' }, breakable(p.path))),
+                h(
+                  'div',
+                  {},
+                  h('span', { class: 'machine-task-name' }, p.name),
+                  p.args ? h('span', { class: 'muted' }, ' · takes arguments') : '',
+                  p.about ? h('span', { class: 'muted' }, ` · ${p.about}`) : '',
+                  p.path ? h('code', { class: 'machine-program-path' }, breakable(p.path)) : h('span', { class: 'error machine-program-path' }, "No path, so minions can't start it"),
+                ),
                 h('span', { class: 'machine-task-acts' }, h('button', { type: 'button', class: 'link small', onclick: () => open({ was: p.name, name: p.name, path: p.path, about: p.about, args: p.args }) }, 'Edit'), h('button', { type: 'button', class: 'link small', onclick: () => remove(p) }, 'Remove')),
               ),
         ),
@@ -474,10 +481,6 @@ export function screenLockEdit(hooks, m, redraw) {
     'div',
     { class: 'machine-lock small' },
     h('div', { class: 'row machine-lock-edit' }, input, h('button', { type: 'button', class: 'secondary small', onclick: () => send(input.value.trim()) }, 'Save'), had ? h('button', { type: 'button', class: 'link small', onclick: () => send('') }, 'Clear') : ''),
-    h(
-      'span',
-      { class: 'muted' },
-      `${had ? "The file minions' screen tasks and its CI desktop jobs take turns with. Its folder must be there." : 'None: nothing waits for the screen here.'}${m.report?.os === 'windows' ? " The test box's CI hooks always take C:\\citadel-box\\screen.lock, so keep it there for them to share the screen." : ''}`,
-    ),
+    h('span', { class: 'muted' }, `${had ? "Minions' screen tasks and CI desktop jobs take turns with this file." : 'None: nothing waits for the screen here.'}${m.report?.os === 'windows' ? ' Its CI hooks use C:\\citadel-box\\screen.lock.' : ''}`),
   );
 }

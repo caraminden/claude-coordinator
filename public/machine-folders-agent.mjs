@@ -247,7 +247,11 @@ export function shownConfig(raw) {
       }
     : null;
   // Each program as written (a %VAR% stays as it is), those loadPrograms would leave out too: the card lists its problem.
-  const programs = Object.entries(isObject(raw.programs) ? raw.programs : {}).flatMap(([name, p]) => (isObject(p) && typeof p.path === 'string' ? [{ name, path: p.path, about: typeof p.about === 'string' ? p.about : '', args: p.args === true }] : []));
+  // Every entry, even one loadPrograms skips (no path), so the card can fix or take it out.
+  const programs = Object.entries(isObject(raw.programs) ? raw.programs : {}).map(([name, v]) => {
+    const p = isObject(v) ? v : {};
+    return { name, path: typeof p.path === 'string' ? p.path : '', about: typeof p.about === 'string' ? p.about : '', args: p.args === true };
+  });
   const screen_lock = raw.screen_lock === undefined ? null : String(raw.screen_lock);
   return { servers, tasks, jobs, programs, screen_lock, hand: Object.keys(raw).filter((k) => !TOP_KEYS.has(k)) };
 }

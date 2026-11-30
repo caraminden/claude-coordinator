@@ -335,6 +335,8 @@ interface Session {
   jobAsks?: Set<unknown>;
   /** The pooled Windows tools' session on a screen machine: a screen job in the books (Plot 13 S0). */
   screen?: true;
+  /** Its screen job is in the books: from its opening, or on a machine switched on to the scheduler from its first call (Plot 13 S3). */
+  booked?: true;
 }
 
 /**
@@ -726,6 +728,12 @@ export class MachineRelay {
   workers: WorkerJoin | null = null;
   /** Which of its owner's manners hold new work there now (src/owner-busy.ts OwnerBusy.held); absent in a test that builds none. */
   held: ((machineId: number) => string | null) | null = null;
+  /**
+   * The one job scheduler for screens (Plot 13 S3, src/sched-gate.ts): on a machine switched on to it, a minion's pooled
+   * Windows tools hold its screen from their first call to the turn's end (Cara, 2026-11-29, "From first use to turn
+   * end"), and `take` books it or says why it waits. Absent in a test that builds none: booked as the session opens.
+   */
+  screens: { on(machineId: number): boolean; take(s: { machineId: number; key: string; projectId: number | null }): string | null } | null = null;
   /** Roles' Set up and self-tests (Build 7 M4, src/role-setup.ts); absent in a test that builds none. */
   roleSetups: RoleSetups | null = null;
   /** What tells each machine's owner it needs them (friends' PCs F2, src/machine-notices.ts); absent in a test that builds none. */
@@ -1594,7 +1602,8 @@ export class MachineRelay {
     const minion = 'ticketId' in holder ? holder : null;
     this.sessions.set(id, { machineId, holder: holderKey(holder), ticketId: minion?.ticketId ?? null, projectId: minion?.projectId ?? null, server, who, res, ...(screen ? { screen: true as const } : {}) });
     agent.sessions.add(id);
-    if (screen) this.store.bookJobs([{ kind: 'screen', key: id, ticket_id: minion?.ticketId ?? null, project_id: minion?.projectId ?? null, asker: who, place: 'machine', machine_id: machineId, started_at: Date.now(), size: 1 }]);
+    // Switched on to the scheduler, its screen is booked at its first call instead (fromSession).
+    if (screen && !this.screens?.on(machineId)) this.bookScreen(this.sessions.get(id)!, id);
     res.writeHead(200, SSE_HEADERS);
     res.write(`data: ${JSON.stringify({ session: id, ...(server === 'mcp' && machine.lent ? { lent: machine.lent } : {}) })}\n\n`);
     const ping = setInterval(() => res.write(': ping\n\n'), PING_MS);
@@ -1604,6 +1613,12 @@ export class MachineRelay {
     });
     this.onChange();
     return true;
+  }
+
+  /** A pooled Windows tools' session holds its machine's screen from now: a screen job in the books. */
+  private bookScreen(s: Session, id: string) {
+    s.booked = true;
+    this.store.bookJobs([{ kind: 'screen', key: id, ticket_id: s.ticketId, project_id: s.projectId, asker: s.who, place: 'machine', machine_id: s.machineId, started_at: Date.now(), size: 1 }]);
   }
 
   /** A message from a thread's proxy to the machine. False if the session or machine is gone. */
@@ -1619,6 +1634,16 @@ export class MachineRelay {
         return true;
       }
       (s.gpuAsks ??= new Set()).add(call.id);
+    }
+    if (s.screen && !s.booked && call?.method === 'tools/call') {
+      const why = this.screens?.on(s.machineId) ? this.screens.take({ machineId: s.machineId, key: sessionId, projectId: s.projectId }) : null;
+      if (why) {
+        const name = this.store.getMachine(s.machineId)?.name ?? 'its machine';
+        const text = `The screen on ${name} is busy: ${why}. Nothing was run. Try this call again in a few minutes (a CI job holds the screen until it ends), or ask for another Windows machine.`;
+        s.res.write(`data: ${JSON.stringify({ message: { jsonrpc: '2.0', id: call.id, result: { content: [{ type: 'text', text }], isError: true } } })}\n\n`);
+        return true;
+      }
+      this.bookScreen(s, sessionId);
     }
     if (s.server === 'ws' && s.ticketId !== null && call?.method === 'tools/call' && ['run_task', 'job', 'stop_job'].includes(call.params?.name as string)) (s.jobAsks ??= new Set()).add(call.id);
     const agent = this.agents.get(s.machineId);
@@ -1636,7 +1661,7 @@ export class MachineRelay {
     const s = this.sessions.get(id);
     if (!s) return;
     this.sessions.delete(id);
-    if (s.screen) this.store.bookJobs([{ kind: 'screen', key: id, ended_at: Date.now(), outcome: 'done' }]);
+    if (s.booked) this.store.bookJobs([{ kind: 'screen', key: id, ended_at: Date.now(), outcome: 'done' }]);
     const agent = this.agents.get(s.machineId);
     agent?.sessions.delete(id);
     // The agent stops that session's MCP server.

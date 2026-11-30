@@ -272,6 +272,41 @@ test("screen sessions: the pooled Windows tools' session is booked on its machin
   relay.disconnect(box.id);
 });
 
+test("screen sessions on a machine switched on to the scheduler: booked at the tools' first call, a busy screen refuses the call with why, and held to the turn's end", () => {
+  const store = new Store(':memory:');
+  const relay = new MachineRelay(store, () => {});
+  const box = store.createMachine('test-vm', 'x', 'Cara', store.createUser({ name: 'Cara', login: 'cara' }).id);
+  relay.connectAgent(box, stream(), { host: 'h', command: 'fake-mcp' });
+  let busy: string | null = 'a CI desktop job (peek#9) has been on it for 4 min';
+  const took: string[] = [];
+  relay.screens = { on: (id) => id === box.id, take: (s) => (took.push(s.key), busy) };
+  const said: string[] = [];
+  const pooled = Object.assign(stream(), { write: (d: string) => (said.push(d), true) });
+  assert.equal(relay.openSession(box.id, { ticketId: 2, projectId: 1 }, 'mcp', '#2', pooled, true), true);
+  const id = (JSON.parse(said[0]!.slice(6)) as { session: string }).session;
+  assert.deepEqual(store.schedJobs({ kind: 'screen' }), [], 'opened but unused: no screen held, so CI may take it');
+  const call = (n: number) => relay.fromSession(id, { ticketId: 2, projectId: 1 }, { jsonrpc: '2.0', id: n, method: 'tools/call', params: { name: 'screenshot', arguments: {} } });
+  assert.equal(call(1), true);
+  const refused = JSON.parse(said.at(-1)!.slice(6)) as { message: { id: number; result: { isError: boolean; content: { text: string }[] } } };
+  assert.deepEqual([refused.message.id, refused.message.result.isError], [1, true]);
+  assert.equal(refused.message.result.content[0]!.text, 'The screen on test-vm is busy: a CI desktop job (peek#9) has been on it for 4 min. Nothing was run. Try this call again in a few minutes (a CI job holds the screen until it ends), or ask for another Windows machine.');
+  assert.deepEqual(store.schedJobs({ kind: 'screen' }), [], 'still not held');
+  busy = null;
+  call(2);
+  const [s] = store.schedJobs({ kind: 'screen' });
+  assert.deepEqual([s!.key, s!.machine_id, s!.started_at !== null, s!.ended_at, s!.asker], [id, box.id, true, null, '#2'], 'booked at the call that got the screen');
+  call(3);
+  assert.equal(took.length, 2, 'held from then on: later calls ask nothing');
+  pooled.end();
+  assert.equal(row(store, 'screen', id).outcome, 'done');
+  // Switched on, a session never used ends with nothing in the books.
+  const idle = stream();
+  relay.openSession(box.id, { ticketId: 3, projectId: 1 }, 'mcp', '#3', idle, true);
+  idle.end();
+  assert.equal(store.schedJobs({ kind: 'screen' }).length, 1);
+  relay.disconnect(box.id);
+});
+
 test("perigee's heavy jobs and cloud steps: booked from their history lines as they end, once each, and none another placer books", async () => {
   const dir = join(root, 'heavy');
   mkdirSync(dir, { recursive: true });

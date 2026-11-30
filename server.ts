@@ -853,14 +853,16 @@ const schedGate = new SchedGate({
   on: (id) => mannersOf(store, id).scheduler,
   places: () => schedPlaces(),
   open: () => store.schedJobs({ since: Date.now() - WATCH.backMs, open: true }, 5000),
-  screen: (row) => {
-    const p = row.project_id === null ? null : store.getProject(row.project_id);
-    const labels = p && store.poolLabels(row.key);
-    return !!(p && labels && needsOf(JSON.parse(labels) as string[], p.name).session);
-  },
+  screen: (row) => schedScreen(row),
   book: (rows) => store.bookJobs(rows),
   now: Date.now,
 });
+/** Whether a CI job's books row draws on its machine's screen: a desktop or perf job, from its labels. */
+function schedScreen(row: { key: string; project_id: number | null }): boolean {
+  const p = row.project_id === null ? null : store.getProject(row.project_id);
+  const labels = p && store.poolLabels(row.key);
+  return !!(p && labels && needsOf(JSON.parse(labels) as string[], p.name).session);
+}
 /** A build or GPU job's start on a switched-on machine: booked by the scheduler, and held in the balancer so turns there still count it. */
 function schedRoom(id: number, job: { key: string; label: string; size: number }): 'start' | 'wait' {
   if (!schedGate.machineJob(id, job, store.getMachineJob(Number(job.key.slice(job.key.indexOf(':') + 1))))) return 'wait';
@@ -2411,6 +2413,17 @@ const ownerBusy = new OwnerBusy({
   running: (id) => runnerPool.bookedOn(id, 'windows', ciLoad.runnerThreads(id)) + runnerPool.bookedOn(id, 'linux', ciLoad.runnerThreads(id)) > 0 || store.machineJobs({ machine: id, states: ['starting', 'running'] }, 1).length > 0 || runner.turnLine.used(id) > 0,
 });
 machines.held = (id) => ownerBusy.held(id);
+// Switched on to the scheduler, a minion's Windows tools hold a VM's screen from their first call (Plot 13 S3); a call
+// while a CI desktop job is on it hears which job and for how long so far.
+machines.screens = {
+  on: (id) => schedGate.on(id),
+  take: ({ machineId, key, projectId }) => {
+    const why = schedGate.ask([{ kind: 'screen', key, machine: machineId, scheme: projectId, size: 1, since: Date.now() }]).get(key) ?? null;
+    if (!why) return null;
+    const ci = store.schedJobs({ since: Date.now() - WATCH.backMs, open: true }, 5000).find((r) => r.kind === 'ci' && r.machine_id === machineId && r.started_at !== null && schedScreen(r));
+    return ci ? `a CI desktop job (${ci.key}) has been on it for ${Math.max(1, Math.round((Date.now() - ci.started_at!) / 60_000))} min` : why;
+  },
+};
 // Build 11 P5 (src/runner-fallback.ts): a pool job no machine could take for 10 minutes moves on: a public repo's to
 // GitHub's runners, a private repo's Windows job too while under 80% of the included minutes, a private repo's Linux job
 // to perigee; the scheme's Taskmaster hears once. A preview or boot check never restarts a run.

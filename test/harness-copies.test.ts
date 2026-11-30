@@ -87,7 +87,7 @@ const KEPT: Record<string, Record<string, number>> = {
     'test/keepalive.test.ts': 3,
     'test/kill-resume.test.ts': 1,
     'test/killed-spend.test.ts': 1,
-    'test/kit-sync.test.ts': 8,
+    'test/kit-sync.test.ts': 9, // fake land.sh scripts per round shape; #2476's rebases and runs the scheme's smoke check
     'test/land-2.test.ts': 3,
     'test/land-4.test.ts': 1,
     'test/land-build.test.ts': 2,

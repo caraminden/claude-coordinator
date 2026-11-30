@@ -12,7 +12,7 @@
  * Taskmaster. This file holds the git side; KitSync (below) runs the rounds.
  */
 import { execFile } from 'node:child_process';
-import { access, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { access, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -275,9 +275,10 @@ export async function schemeRepos(projectsDir: string, ids: number[]): Promise<{
  * Where one scheme stands in a round. none: nothing to sync; pr: behind, but it ships by pull request (no tools/land.sh),
  * so it is only listed; conflict: a file clashes with the scheme's own edits; checking, green, red: its check;
  * queued, shipping, shipped, failed: after a go; elsewhere: the go's login can't push there, so the scheme has its own
- * card; dropped: Not now, or superseded.
+ * card; dropped: Not now, or superseded. After a failed ship (#2476): rechecking, the same quick check running on the
+ * scheme's main without the sync; waiting, main fails it too, so the sync waits for main to move and pass.
  */
-export type SchemeState = 'none' | 'pr' | 'conflict' | 'checking' | 'green' | 'red' | 'queued' | 'shipping' | 'shipped' | 'failed' | 'elsewhere' | 'dropped';
+export type SchemeState = 'none' | 'pr' | 'conflict' | 'checking' | 'green' | 'red' | 'queued' | 'shipping' | 'shipped' | 'failed' | 'elsewhere' | 'dropped' | 'rechecking' | 'waiting';
 export interface SchemeSync {
   project: number;
   name: string;
@@ -291,6 +292,12 @@ export interface SchemeSync {
   by?: { id: number; name: string };
   /** Its own card, when the go's login couldn't push to it. */
   card?: Card;
+  /**
+   * After a failed ship (#2476): `main` the scheme's commit the check ran (or runs) on, `cmd` the command that failed in
+   * land.sh ('' its quick check); `checks` and `tries` count the checks on main and the ships kit sync started by itself;
+   * `failure` the last ship's; `judging` while the first check after that failure runs.
+   */
+  wait?: { main: string; cmd: string; checks: number; tries: number; failure: { code: number; why: string; tail: string }; judging?: true };
 }
 export interface Card {
   ticket: number;
@@ -342,6 +349,11 @@ export interface KitSyncDeps {
 
 const short = (sha: string) => sha.slice(0, 7);
 const CHECK_TIMEOUT = 900;
+/** Bounds on waiting out a scheme's red main (#2476): checks of a moved main, and ships started without a go. */
+const MAX_MAIN_CHECKS = 12;
+const MAX_TRIES = 3;
+/** The states with a job running: a round keeps them, and the server polls fast. */
+const RUNNING: SchemeState[] = ['checking', 'queued', 'shipping', 'rechecking'];
 export const SHIP = 'Ship it';
 export const NOT_NOW = 'Not now';
 export const TRY_AGAIN = 'Try again';
@@ -349,6 +361,7 @@ export const TRY_AGAIN = 'Try again';
 /**
  * The pre-card check: syntax, the guard's self-test when it changed, then the scheme's quick check (its SMOKE_CMD, else
  * its CHECK, land.sh's default when land.local.sh sets neither), in a fresh worktree, so packages are installed first.
+ * KIT_SYNC_CMD, when set, is the command instead: the one a failed ship's land.sh ran, rerun on main (#2476).
  */
 export const CHECK_SCRIPT = `set -u
 bash -n tools/land.sh || exit
@@ -377,7 +390,7 @@ if [ -f package-lock.json ] && [ ! -d node_modules ]; then
   echo "kit sync: installing packages (npm ci)"
   timeout -k 10 ${CHECK_TIMEOUT} npm ci --no-audit --no-fund --loglevel=error || exit
 fi
-cmd=\${SMOKE_CMD:-$CHECK}
+cmd=\${KIT_SYNC_CMD:-\${SMOKE_CMD:-$CHECK}}
 echo "kit sync: running: $cmd"
 timeout -k 10 ${CHECK_TIMEOUT} bash -c "$cmd"`;
 
@@ -415,7 +428,7 @@ export class KitSync {
       const head = (await git(this.d.kitDir, ['rev-parse', 'HEAD'])).trim();
       const blobs = await templateBlobs(this.d.kitDir, head);
       // A running check or ship keeps its round: superseding would leave its job writing into the next round's folder.
-      const shipping = s?.round?.schemes.some((x) => x.state === 'checking' || x.state === 'queued' || x.state === 'shipping');
+      const shipping = s?.round?.schemes.some((x) => RUNNING.includes(x.state));
       if (JSON.stringify(blobs) !== JSON.stringify(s?.blobs) && !shipping) {
         if (s?.round) await this.supersede(s.round);
         s = { blobs, round: await this.start(head, blobs, s?.blobs ?? {}) };
@@ -427,14 +440,18 @@ export class KitSync {
 
   /** Whether a round has work running (the server polls faster then). */
   active(): boolean {
-    return !!this.d.load()?.round?.schemes.some((x) => ['checking', 'queued', 'shipping'].includes(x.state));
+    return !!this.d.load()?.round?.schemes.some((x) => RUNNING.includes(x.state));
   }
 
   private worktree(project: number) {
     return join(this.d.projectsDir, String(project), 'kit-sync');
   }
-  private jobDir(project: number, what: 'check' | 'ship') {
+  private jobDir(project: number, what: 'check' | 'ship' | 'main') {
     return join(this.d.runDir, `${project}-${what}`);
+  }
+  /** Where the quick check runs on a scheme's main without the sync (#2476): a detached worktree of its own. */
+  private mainTree(project: number) {
+    return join(this.d.projectsDir, String(project), 'kit-sync-main');
   }
 
   /** Sync every scheme that is behind: merge, commit on its branch in its worktree, start its check. */
@@ -483,23 +500,47 @@ export class KitSync {
       }
       sync.state = 'checking';
       const guard = merged.some((f) => f.path === KIT_FILES[1].path);
-      this.d.jobs.start({
-        dir: this.jobDir(project, 'check'),
-        cwd: this.worktree(project),
-        // In a heavy slot like every other heavy job (#2112): a round with many schemes behind checks a few at a time. CHECK_TIMEOUT
-        // is inside the script, so it times the run and not the wait; the card shows 'checking' while it waits. --here: it needs
-        // this worktree. A ship isn't wrapped: land.sh refuses under citadel-heavy and takes its own slot for its suite.
-        argv: [join(import.meta.dirname, '../tools/citadel-heavy'), '--here', '--heavy', 'bash', '-c', CHECK_SCRIPT],
-        env: { ...this.d.env(null), CITADEL_HEAVY_WHO: `kit sync ${name}`, KIT_SYNC_GUARD: guard ? '1' : '0' },
-        unit: `citadel-kit-sync-check-${project}-${Date.now()}`,
-        description: `Kit sync check for ${name}`,
-        ticketId: 0,
-      });
+      this.check(sync, 'check', this.worktree(project), guard);
       // Saved the moment its check runs, still with the old blobs (the round isn't whole yet): a restart now finds this check in
       // its round and waits for it, instead of starting every check again over the first (ME2).
       this.d.save({ blobs: prevBlobs, round });
     }
     return round;
+  }
+
+  /** The quick check (CHECK_SCRIPT) in `cwd`: the sync's worktree before the card, or main's after a failed ship (#2476). */
+  private check(x: SchemeSync, what: 'check' | 'main', cwd: string, guard = false, cmd = '') {
+    this.d.jobs.start({
+      dir: this.jobDir(x.project, what),
+      cwd,
+      // In a heavy slot like every other heavy job (#2112): a round with many schemes behind checks a few at a time. CHECK_TIMEOUT
+      // is inside the script, so it times the run and not the wait; the card shows 'checking' while it waits. --here: it needs
+      // this worktree. A ship isn't wrapped: land.sh refuses under citadel-heavy and takes its own slot for its suite.
+      argv: [join(import.meta.dirname, '../tools/citadel-heavy'), '--here', '--heavy', 'bash', '-c', CHECK_SCRIPT],
+      env: { ...this.d.env(null), CITADEL_HEAVY_WHO: `kit sync ${x.name}`, KIT_SYNC_GUARD: guard ? '1' : '0', ...(cmd ? { KIT_SYNC_CMD: cmd } : {}) },
+      unit: `citadel-kit-sync-${what}-${x.project}-${Date.now()}`,
+      description: what === 'check' ? `Kit sync check for ${x.name}` : `Kit sync check of ${x.name}'s main`,
+      ticketId: 0,
+    });
+  }
+
+  /**
+   * Check the scheme's `main` commit without the sync (#2476), in a detached worktree; it borrows the sync's installed
+   * packages, as the sync changes no package file.
+   */
+  private async checkMain(x: SchemeSync, main: string, cmd: string) {
+    const wt = this.mainTree(x.project);
+    await this.dropMain(x);
+    await git(x.repo, ['worktree', 'add', '-q', '--detach', wt, main]);
+    const modules = join(this.worktree(x.project), 'node_modules');
+    if (await exists(modules)) await symlink(modules, join(wt, 'node_modules'));
+    x.state = 'rechecking';
+    this.check(x, 'main', wt, false, cmd);
+  }
+
+  private async dropMain(x: { project: number; repo: string }) {
+    await rm(this.mainTree(x.project), { recursive: true, force: true });
+    await tryGit(x.repo, ['worktree', 'prune']);
   }
 
   /** The sync's branch and commit, in a fresh worktree off the scheme's main. */
@@ -520,6 +561,7 @@ export class KitSync {
     const wt = this.worktree(sync.project);
     // Gone before git's remove, which would walk an installed node_modules file by file on the event loop's thread pool.
     await rm(wt, { recursive: true, force: true });
+    await rm(this.mainTree(sync.project), { recursive: true, force: true });
     try {
       await git(sync.repo, ['worktree', 'prune']);
       for (const b of (await git(sync.repo, ['for-each-ref', '--format=%(refname:short)', 'refs/heads/kit-sync/'])).split('\n').filter(Boolean)) await git(sync.repo, ['branch', '-q', '-D', b]);
@@ -543,11 +585,22 @@ export class KitSync {
     let changed = false;
     for (const x of round.schemes) {
       // Shipped by hand after a failed ship (#2378): its main has the sync's trailer, so its Try again goes.
-      if (x.state === 'failed' && x.commit && (await this.onMain(round, x))) {
+      if ((x.state === 'failed' || x.state === 'waiting') && x.commit && (await this.onMain(round, x))) {
         x.state = 'shipped';
         changed = true;
         if (x.card) this.d.settle(x.card, `Shipped: ${x.name}'s main already has this kit sync`);
         await this.drop(x);
+        continue;
+      }
+      if (x.state === 'waiting') {
+        changed = (await this.mainMoved(round, x)) || changed;
+        continue;
+      }
+      if (x.state === 'rechecking') {
+        const job = await this.d.jobs.look(this.jobDir(x.project, 'main'), 6000);
+        if (!job || job.code === null) continue;
+        changed = true;
+        await this.mainChecked(round, x, job.code, outputTail(job.output));
         continue;
       }
       if (x.state !== 'checking' && x.state !== 'shipping') continue;
@@ -568,19 +621,15 @@ export class KitSync {
         }
         continue;
       }
-      x.state = job.code === 0 ? 'shipped' : 'failed';
-      const home = this.d.home();
-      const homeChat = home === null ? null : await this.d.chat(home);
-      const line = x.state === 'shipped' ? `Kit sync: ${x.name} shipped ${list(x.files)}, pushed as ${x.by?.name}.` : `Kit sync: ${x.name}'s ship failed (land.sh exit ${job.code}${job.code === 75 ? ': CI gave no verdict' : ''}).`;
-      if (homeChat) this.d.note(homeChat, line);
-      if (x.card) this.d.note(x.card.ticket, line);
-      const chat = await this.d.chat(x.project);
-      // A Try again where the go was given (#2378): the scheme's own card's chat, else Citadel's.
-      const at = x.card?.ticket ?? homeChat;
-      if (x.state === 'failed' && at !== null) x.card = { ticket: at, question: this.d.postCard(at, { questions: [retryQuestion(x, job.code)], kind: 'merge', kitSync: round.kit }) };
-      const again = x.state === 'failed' && at !== null ? ' A Try again card is up for it in the chat the go came from; a fix pushed to the branch ships with it.' : '';
-      if (x.state === 'failed' && chat) this.d.mail(chat, `Kit sync (kit ${short(round.kit)}): ${x.by?.name}'s go to ship the sync of ${list(x.files)} here failed in tools/land.sh (exit ${job.code}). The branch is ${branchOf(round)} in ${this.worktree(x.project)}.${again} Its last lines:\n\`\`\`\n${tail}\n\`\`\``);
-      if (x.state === 'shipped') await this.drop(x);
+      // A red that isn't CI's silence (exit 75) may be the scheme's own (#2476): the same check runs on the main it rebased onto.
+      const cmd = job.code === 75 ? null : failedCheck(job.output);
+      const main = cmd === null ? null : await this.shipBase(x);
+      if (cmd !== null && main && (x.wait?.checks ?? 0) < MAX_MAIN_CHECKS) {
+        x.wait = { main, cmd, checks: (x.wait?.checks ?? 0) + 1, tries: x.wait?.tries ?? 0, failure: { code: job.code, why: whatBroke(job.output), tail }, judging: true };
+        await this.checkMain(x, main, cmd);
+        continue;
+      }
+      await this.shipEnded(round, x, job.code, tail, job.code === 0 || job.code === 75 ? undefined : `${whatBroke(job.output)}.`);
     }
     if (round.schemes.every((x) => x.state !== 'checking') && !round.card && round.schemes.some((x) => x.state === 'green')) {
       const home = this.d.home();
@@ -605,6 +654,79 @@ export class KitSync {
       }
     }
     if (changed) this.d.save(s);
+  }
+
+  /** A ship's end: shipped, or failed with a Try again card where its go was given (#2378), saying what broke when known (#2476). */
+  private async shipEnded(round: Round, x: SchemeSync, code: number, tail: string, why?: string) {
+    x.state = code === 0 ? 'shipped' : 'failed';
+    x.wait = undefined;
+    const home = this.d.home();
+    const homeChat = home === null ? null : await this.d.chat(home);
+    const line = x.state === 'shipped' ? `Kit sync: ${x.name} shipped ${list(x.files)}, pushed as ${x.by?.name}.` : `Kit sync: ${x.name}'s ship failed (land.sh exit ${code}${code === 75 ? ': CI gave no verdict' : ''}).${why ? ` ${why}` : ''}`;
+    if (homeChat) this.d.note(homeChat, line);
+    if (x.card) this.d.note(x.card.ticket, line);
+    const chat = await this.d.chat(x.project);
+    // A Try again where the go was given (#2378): the scheme's own card's chat, else Citadel's.
+    const at = x.card?.ticket ?? homeChat;
+    if (x.state === 'failed' && at !== null) x.card = { ticket: at, question: this.d.postCard(at, { questions: [retryQuestion(x, code, why)], kind: 'merge', kitSync: round.kit }) };
+    const again = x.state === 'failed' && at !== null ? ' A Try again card is up for it in the chat the go came from; a fix pushed to the branch ships with it.' : '';
+    if (x.state === 'failed' && chat) this.d.mail(chat, `Kit sync (kit ${short(round.kit)}): ${x.by?.name}'s go to ship the sync of ${list(x.files)} here failed in tools/land.sh (exit ${code}). The branch is ${branchOf(round)} in ${this.worktree(x.project)}.${again} Its last lines:\n\`\`\`\n${tail}\n\`\`\``);
+    if (x.state === 'shipped') await this.drop(x);
+  }
+
+  /**
+   * The failed command's run on main without the sync ended (#2476). Green after a failure: the sync broke it, so a card
+   * saying what broke. Red: the scheme's own red, so no card; its Taskmaster hears once per failed ship, and the sync waits
+   * for main to move. Green after main moved: the sync ships again by itself, as the same go.
+   */
+  private async mainChecked(round: Round, x: SchemeSync, code: number, tail: string) {
+    const w = x.wait!;
+    const { failure: f, judging } = w;
+    delete w.judging;
+    await this.dropMain(x);
+    const check = w.cmd ? `\`${w.cmd}\`` : 'its quick check';
+    if (code !== 0 && code !== 124 && code !== 137) {
+      x.state = 'waiting';
+      if (!judging) return;
+      const home = this.d.home();
+      const homeChat = home === null ? null : await this.d.chat(home);
+      const line = `Kit sync: ${x.name}'s ship waits on ${x.name}'s main: ${f.why}, and main fails ${check} too without the sync. Its Taskmaster has it; the sync ships by itself once that main passes.`;
+      if (homeChat) this.d.note(homeChat, line);
+      if (x.card && x.card.ticket !== homeChat) this.d.note(x.card.ticket, line);
+      const chat = await this.d.chat(x.project);
+      if (chat)
+        this.d.mail(
+          chat,
+          `Kit sync (kit ${short(round.kit)}): ${x.by?.name}'s go to ship the sync of ${list(x.files)} here failed in tools/land.sh (exit ${f.code}): ${f.why}. This scheme's main (${short(w.main)}) fails it too without the sync (${check}, exit ${code}), so the red is this scheme's own, not the kit's. No card for people: once main moves and passes, kit sync ships the same sync by itself. Fixing main is all it needs. The check on main, its last lines:\n\`\`\`\n${tail}\n\`\`\`\nThe ship's:\n\`\`\`\n${f.tail}\n\`\`\``,
+        );
+      return;
+    }
+    const timedOut = code !== 0;
+    if (judging) return this.shipEnded(round, x, f.code, f.tail, `${f.why}. ${timedOut ? `${check} timed out on ${x.name}'s main, so kit sync can't tell whose red it is` : `${check} passes on ${x.name}'s main without the sync, so the sync broke it`}.`);
+    if (w.tries >= MAX_TRIES) return this.shipEnded(round, x, f.code, f.tail, `${f.why}. Kit sync shipped it ${MAX_TRIES} times by itself after ${x.name}'s main came back, and stopped there.`);
+    w.tries++;
+    x.state = 'queued';
+  }
+
+  /** A waiting sync's look (#2476): once the scheme's main moved, the failed command runs on it again; true when it started one. */
+  private async mainMoved(round: Round, x: SchemeSync): Promise<boolean> {
+    const w = x.wait!;
+    const head = (await tryGit(x.repo, ['rev-parse', 'HEAD']))?.trim();
+    if (!head || head === w.main) return false;
+    if (w.checks >= MAX_MAIN_CHECKS) {
+      await this.shipEnded(round, x, w.failure.code, w.failure.tail, `${w.failure.why}. ${x.name}'s main stayed red through ${MAX_MAIN_CHECKS} checks, so kit sync stopped waiting on it.`);
+      return true;
+    }
+    w.main = head;
+    w.checks++;
+    await this.checkMain(x, head, w.cmd);
+    return true;
+  }
+
+  /** The scheme's main commit a failed ship's branch sits on: land.sh leaves a red check's branch on its rebase. */
+  private async shipBase(x: SchemeSync): Promise<string | null> {
+    const main = (await tryGit(x.repo, ['rev-parse', 'HEAD']))?.trim();
+    return (main && (await tryGit(this.worktree(x.project), ['merge-base', 'HEAD', main]))?.trim()) || null;
   }
 
   /** Whether the scheme's main has a commit with this round's trailer: its sync shipped by hand. Only commits since the round. */
@@ -701,11 +823,36 @@ export function cardQuestion(round: Round) {
   };
 }
 
-/** A failed ship's card (#2378): the same sync through land.sh again, pushed as whoever answers. */
-export function retryQuestion(x: SchemeSync, code: number) {
+/**
+ * The command a failed land.sh ran that kit sync can run again on main (#2476), from the lines land.sh says as it runs:
+ * '' its SMOKE_CMD (the check script's default), the early check's or the in-line check's command, or null for a red
+ * that isn't a check (CI, a push, a conflict), which can't be rerun cheaply.
+ */
+export function failedCheck(output: string): string | null {
+  const last = (re: RegExp) => [...output.matchAll(re)].at(-1)?.[1] ?? null;
+  if (/^land: smoke: SMOKE_CMD failed/m.test(output)) return '';
+  if (/^land: smoke: the check failed on the rebased branch/m.test(output)) return last(/^land: smoke: running (.+) on \S+ rebased onto /gm);
+  if (/^land: the check failed on the rebased branch/m.test(output)) return last(/^land: running (.+)$/gm);
+  return null;
+}
+
+/** What broke, for people (#2476): land.sh's refusal (its last line) and the first failing line before it. */
+export function whatBroke(output: string): string {
+  const lines = output.split('\n').map((l) => l.trimEnd());
+  const cap = (l: string) => (l.length > 240 ? `${l.slice(0, 240)}…` : l);
+  const refusal = lines
+    .findLast((l) => l.startsWith('land: '))
+    ?.slice(6)
+    .replace(/ \(full log: [^)]*\)/, '');
+  const first = lines.map((l) => l.replace(/^land: smoke: /, '').trim()).find((l) => /^(FAIL\b|not ok\b|✖|×|Error\b|error\b|ERROR\b)/.test(l));
+  return [refusal ? `land.sh said "${cap(refusal.split(/, (?:so|before the line) /)[0])}"` : 'land.sh gave no reason', first ? `the first failing line is "${cap(first)}"` : ''].filter(Boolean).join(', and ');
+}
+
+/** A failed ship's card (#2378): the same sync through land.sh again, pushed as whoever answers. `why`: what broke (#2476). */
+export function retryQuestion(x: SchemeSync, code: number, why?: string) {
   return {
     header: 'Kit sync',
-    question: `${x.name}'s kit sync ship failed: its land script stopped with exit ${code}${code === 75 ? ' (CI gave no verdict)' : ''}, and its Taskmaster has the output. A GitHub outage or a runner problem can pass on a second try. Try again, pushed as you?`,
+    question: `${x.name}'s kit sync ship failed: its land script stopped with exit ${code}${code === 75 ? ' (CI gave no verdict)' : ''}, and its Taskmaster has the output. ${why ?? 'A GitHub outage or a runner problem can pass on a second try.'} Try again, pushed as you?`,
     options: [
       { label: TRY_AGAIN, description: "Ships the same sync through this scheme's land script again", recommended: true },
       { label: NOT_NOW, description: 'Drops the sync branch; the next kit change makes a new one' },

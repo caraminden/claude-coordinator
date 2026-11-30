@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { until } from './wait.ts';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { type KitSyncDeps, type KitSyncState, byHandNote, CHECK_SCRIPT, dupCaseLabels, KIT_FILES, lineDistance, merge3, pickBase, planScheme, schemeRepos, templateHistory, TRAILER } from '../src/kit-sync.ts';
+import { type KitSyncDeps, type KitSyncState, byHandNote, CHECK_SCRIPT, dupCaseLabels, failedCheck, KIT_FILES, lineDistance, merge3, pickBase, planScheme, schemeRepos, templateHistory, TRAILER, whatBroke } from '../src/kit-sync.ts';
 
 const git = (cwd: string, args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 64 << 20 });
 const ID = ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false'];
@@ -561,10 +561,11 @@ test("a scheme's check runs in a citadel-heavy slot, so a round with several sch
 // #2378: Theory of Crafting's sync ship failed on a GitHub outage (2026-11-29) and had no way back but a by-hand land.sh.
 // A failed ship now gets a Try again card where its go was given, and a failed sync its scheme's main already holds (shipped
 // by hand) counts as shipped at the next look, its card settled and its branch gone.
-function failingRound(root: string) {
+function failingRound(root: string, code = 1) {
   const kit = repo(root, 'kit');
-  // land.sh fails while <log>.fail exists, as a ship refused on a GitHub outage; it records each run.
-  const land1 = `${RECORDING_LAND}[ ! -e "$KIT_TEST_LOG.fail" ] || { echo "CI is red"; exit 1; }\n`;
+  // land.sh fails while <log>.fail exists, as a ship whose check (red only with the sync) refused it, or with exit 75 as CI
+  // giving no verdict; it records each run.
+  const land1 = `${RECORDING_LAND}[ ! -e "$KIT_TEST_LOG.fail" ] || { echo "land: running ! grep -q '^# v2' tools/land.sh" >&2; echo "not ok 3 - test/ship.test.ts: wanted 2, got 0"; echo "land: the check failed on the rebased branch (full log: /tmp/x.log), so main is untouched" >&2; exit ${code}; }\n`;
   commit(kit, { [LAND.template]: land1 }, 'v1');
   const projectsDir = join(root, 'projects');
   const s = repo(projectsDir, '6/repo');
@@ -578,9 +579,9 @@ function failingRound(root: string) {
   return { kit, projectsDir, scheme: s, kitHead, log };
 }
 
-async function failingSync(root: string, jobs: KitSyncDeps['jobs']) {
+async function failingSync(root: string, jobs: KitSyncDeps['jobs'], code = 1) {
   const { KitSync } = await import('../src/kit-sync.ts');
-  const f = failingRound(root);
+  const f = failingRound(root, code);
   const box = { saved: undefined as KitSyncState | undefined, cards: [] as { ticket: number; card: Parameters<KitSyncDeps['postCard']>[1] }[], settled: [] as [string, string][], mails: [] as [number, string][], notes: [] as [number, string][] };
   const ks = new KitSync({
     kitDir: f.kit,
@@ -627,6 +628,12 @@ test('a failed kit sync ship gets a Try again card where its go was given, and T
     );
     const q = t.box.cards[1].card.questions[0];
     assert.match(q.question, /Theory's kit sync ship failed/);
+    // #2476: main passes the same check without the sync, so the card says the sync broke it and what broke, not a guess.
+    assert.match(q.question, /passes on Theory's main without the sync/);
+    assert.match(q.question, /land\.sh said "the check failed on the rebased branch"/);
+    assert.match(q.question, /`! grep -q '\^# v2' tools\/land\.sh` passes on Theory's main/);
+    assert.match(q.question, /not ok 3 - test\/ship\.test\.ts: wanted 2, got 0/);
+    assert.doesNotMatch(q.question, /GitHub outage/);
     assert.deepEqual(
       (q.options ?? []).map((o) => o.label),
       [TRY_AGAIN, 'Not now'],
@@ -674,4 +681,128 @@ test("a failed kit sync its scheme's main already holds, shipped by hand, counts
   } finally {
     await tidy(jobs, root);
   }
+});
+
+test('a kit sync ship that CI gave no verdict on keeps the GitHub and runner wording, and runs no check on main (#2476)', async () => {
+  const { HostJobs } = await import('../src/host-job.ts');
+  const root = mkdtempSync(join(tmpdir(), 'kit-sync-75-'));
+  const jobs = new HostJobs(() => false);
+  try {
+    const t = await failingSync(root, jobs, 75);
+    const q = t.box.cards[1].card.questions[0].question;
+    assert.match(q, /exit 75 \(CI gave no verdict\)/);
+    assert.match(q, /A GitHub outage or a runner problem can pass on a second try/);
+    assert.ok(!existsSync(join(root, 'run', '6-main')), 'no check on main for a ship CI never judged');
+  } finally {
+    await tidy(jobs, root);
+  }
+});
+
+// #2476: Peek Auras, 2026-11-29. A fast-mode ship (smoke only, the full check behind it) left Peek's main red at 18:14 PST;
+// the kit sync's ship rebased onto that main at 18:31 and its smoke check failed on Peek's own red, and Cara got a Try
+// again card saying a GitHub outage might pass on a second try. A red the scheme's main has without the sync is its own:
+// no card, its Taskmaster is told, and the sync ships by itself once main moves and passes.
+// The fake land.sh rebases onto main and runs the scheme's SMOKE_CMD there, as the template's smoke check does.
+// The fake land.sh rebases onto main and runs the scheme's CHECK_LIGHT there as the template's early check does, saying
+// what it runs; SMOKE_CMD passes, as Peek's did, so only a rerun of the very command that failed finds main red.
+const SMOKING_LAND = `#!/usr/bin/env bash
+# v1
+git -c user.name=t -c user.email=t@t -c commit.gpgsign=false rebase -q main || exit 1
+SMOKE_CMD= CHECK_LIGHT=; . tools/land.local.sh
+bash -c "$SMOKE_CMD" || exit 1
+echo "land: smoke: running $CHECK_LIGHT on $(git branch --show-current) rebased onto main ($(git log -1 --format=%h main))" >&2
+bash -c "$CHECK_LIGHT" || { echo "land: smoke: the check failed on the rebased branch (full log: /tmp/x.log), before the line (1 s), so nothing landed and nobody waited on it" >&2; exit 1; }
+echo "$(git rev-parse HEAD) $KIT_TEST_WHO" >>"$KIT_TEST_LOG"
+`;
+const RED_SMOKE = `SMOKE_CMD='true'\nCHECK_LIGHT='if [ -e red ]; then echo "FAIL test/red.test.ts: 2 sleep(s) of 100 ms or more"; exit 1; fi'\n`;
+
+test("a kit sync ship that fails on the scheme's own red main posts no card, tells its Taskmaster and ships once main passes (#2476)", async () => {
+  const { HostJobs } = await import('../src/host-job.ts');
+  const { KitSync, SHIP } = await import('../src/kit-sync.ts');
+  const root = mkdtempSync(join(tmpdir(), 'kit-sync-mainred-'));
+  const jobs = new HostJobs(() => false);
+  try {
+    const kit = repo(root, 'kit');
+    commit(kit, { [LAND.template]: SMOKING_LAND }, 'v1');
+    const projectsDir = join(root, 'projects');
+    const s = repo(projectsDir, '7/repo');
+    commit(s, { [LAND.path]: SMOKING_LAND, 'tools/land.local.sh': RED_SMOKE }, 'setup');
+    git(s, ['update-index', '--chmod=+x', LAND.path]);
+    git(s, [...ID, 'commit', '-q', '-m', 'exec']);
+    git(s, ['checkout', '--', LAND.path]);
+    commit(kit, { [LAND.template]: SMOKING_LAND.replace('# v1', '# v2: a kit fix') }, 'v2');
+    const log = join(root, 'shipped.log');
+    writeFileSync(log, '');
+    const box = { saved: undefined as KitSyncState | undefined, cards: [] as { ticket: number; card: Parameters<KitSyncDeps['postCard']>[1] }[], mails: [] as [number, string][], notes: [] as [number, string][] };
+    const ks = new KitSync({
+      kitDir: kit,
+      projectsDir,
+      runDir: join(root, 'run'),
+      jobs,
+      load: () => box.saved && JSON.parse(JSON.stringify(box.saved)),
+      save: (x) => (box.saved = x),
+      projects: () => [
+        { id: 2, name: 'Citadel' },
+        { id: 7, name: 'Peek' },
+      ],
+      home: () => 2,
+      chat: async (p) => 100 + p,
+      env: (person) => ({ ...jobEnv(root), KIT_TEST_LOG: log, KIT_TEST_WHO: String(person) }),
+      canPush: async () => true,
+      postCard: (ticket, card) => (box.cards.push({ ticket, card }), `q${box.cards.length}`),
+      settle: () => {},
+      note: (t, text) => box.notes.push([t, text]),
+      mail: (t, text) => box.mails.push([t, text]),
+    });
+    const state = () => box.saved?.round?.schemes[0]?.state;
+    const polled = (what: string, ok: () => boolean) => until(what, async () => (await ks.poll(), ok()));
+    await polled('the check passes and the card is posted', () => box.cards.length > 0);
+    // Between the check and the go, a fast-mode ship leaves the scheme's main red.
+    commit(s, { red: 'a sleep too many\n' }, 'a fast ship: red behind it');
+    const redMain = git(s, ['rev-parse', 'HEAD']).trim();
+    await ks.decide({ ticket: 102, question: 'q1' }, SHIP, { id: 1, name: 'Cara' });
+    await polled("the ship fails and main's own check is red too", () => state() === 'waiting');
+    assert.equal(box.cards.length, 1, "no Try again card: the red is the scheme's own");
+    const told = box.mails.filter(([t]) => t === 107);
+    assert.equal(told.length, 1, "the scheme's Taskmaster is told once");
+    assert.match(told[0][1], /smoke: the check failed on the rebased branch/, 'naming the failing check');
+    assert.match(told[0][1], /fails it too without the sync \(`if \[ -e red \]/, 'the very command that failed, rerun on main');
+    assert.match(told[0][1], /FAIL test\/red\.test\.ts/, 'and the failing file');
+    assert.match(told[0][1], new RegExp(`main \\(${redMain.slice(0, 7)}\\) fails it too`));
+    assert.ok(
+      box.notes.some(([t, text]) => t === 102 && /waits on Peek's main/.test(text)),
+      "the go's chat hears it waits on that main",
+    );
+    assert.equal(readFileSync(log, 'utf8'), '', 'nothing shipped');
+
+    await ks.poll();
+    assert.equal(state(), 'waiting', 'main has not moved: it keeps waiting, with no new check');
+
+    // The scheme's fix lands: main moves and passes.
+    git(s, ['rm', '-q', 'red']);
+    git(s, [...ID, 'commit', '-q', '-m', 'the fix']);
+    await polled('the sync ships by itself', () => state() === 'shipped');
+    assert.equal(box.cards.length, 1, 'still no card');
+    const runs = readFileSync(log, 'utf8').trim().split('\n');
+    assert.deepEqual(
+      runs.map((l) => l.split(' ')[1]),
+      ['1'],
+      'it shipped once, as the go',
+    );
+    assert.equal(git(join(projectsDir, '7/repo'), ['worktree', 'list']).trim().split('\n').length, 1, 'no sync or main-check worktree is left');
+  } finally {
+    await tidy(jobs, root);
+  }
+});
+
+test("a failed ship's output names the command to rerun on main, and what broke in people's words (#2476)", () => {
+  const smoke = 'land: smoke: checking kit-sync/abc before it queues\nland: smoke: Error: tsc found 2 errors\nland: smoke: SMOKE_CMD failed (exit 2), before the line (9 s), so nothing landed and nobody waited on it. Fix it';
+  assert.equal(failedCheck(smoke), '', "SMOKE_CMD: the check script's own default");
+  assert.equal(whatBroke(smoke), 'land.sh said "smoke: SMOKE_CMD failed (exit 2)", and the first failing line is "Error: tsc found 2 errors"');
+  const early = 'land: smoke: running A=1 tools/check.sh on kit-sync/abc rebased onto main (1234567)\nFAIL companion/test/x.test.ts: 2 sleep(s)\nland: smoke: the check failed on the rebased branch (full log: /x), before the line (36 s), so nothing landed';
+  assert.equal(failedCheck(early), 'A=1 tools/check.sh');
+  assert.equal(whatBroke(early), 'land.sh said "smoke: the check failed on the rebased branch", and the first failing line is "FAIL companion/test/x.test.ts: 2 sleep(s)"');
+  assert.equal(failedCheck('land: running npm run check\nnot ok 1\nland: the check failed on the rebased branch (full log: /x), so main is untouched'), 'npm run check');
+  assert.equal(failedCheck('land: ci red: test (ubuntu) failed on 1234567'), null, "CI's red isn't rerun here");
+  assert.equal(failedCheck('land: smoke: it conflicts with main, before the line'), null);
 });

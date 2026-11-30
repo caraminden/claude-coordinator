@@ -1,11 +1,11 @@
 // #1722: the server's GitHub reads and posts are tallied by the shape of their path, a 304 apart (GitHub doesn't count
 // it against the login's hour), so the next "API rate limit exceeded" says which poller spent the quota.
 import assert from 'node:assert/strict';
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { GhTally, ghGet, ghPost, ghTally, pathShape, rateLimited } from '../src/gh-api.ts';
+import { GhTally, ghGet, ghPost, ghShare, ghTally, pathShape, rateLimited, SHARE_MS } from '../src/gh-api.ts';
 
 test('a 429, or a 403 naming the rate limit, is GitHub saying to slow down', () => {
   assert.equal(rateLimited({ status: 429, body: null }), true);
@@ -61,6 +61,44 @@ esac
     assert.equal((await ghPost('repos/o/r/actions/runs/7/rerun', as)).status, 200);
     assert.equal(ghTally.report(), '2 counted, 1 free (304): repos/o/r/actions/runs/N 1+1 free, repos/o/r/actions/runs/N/rerun 1');
   } finally {
+    rmSync(bin, { recursive: true, force: true }); // timing-ok: own temp dir
+  }
+});
+
+// #2511: on Nov 29 the server spent about 1,300 of the login's 2,250 calls in 54 min, most of them `actions/runs/N/jobs`
+// read apart by CI wait, CI health, pre-ship and ship polls, each with its own etag cache. One answer serves them all.
+test('readers of the same path share one answer for a few seconds, then its etag, so a second poller costs nothing', async () => {
+  const bin = mkdtempSync(join(tmpdir(), 'gh-share-'));
+  const calls = join(bin, 'calls');
+  try {
+    writeFileSync(
+      join(bin, 'gh'),
+      `#!/bin/sh
+echo "$*" >> '${calls}'
+case "$*" in
+  *If-None-Match*) printf 'HTTP/2.0 304 Not Modified\\r\\nEtag: W/"j1"\\r\\n\\r\\n'; exit 1 ;;
+  *) printf 'HTTP/2.0 200 OK\\r\\nEtag: W/"j1"\\r\\n\\r\\n{"jobs":[1]}' ;;
+esac
+`,
+    );
+    chmodSync(join(bin, 'gh'), 0o755);
+    const as = { PATH: `${bin}:${process.env.PATH}` };
+    const path = 'repos/o/r/actions/runs/9/jobs?per_page=100';
+    const said = () => readFileSync(calls, 'utf8').trim().split('\n');
+    ghTally.report();
+    // CI wait reads the run, then CI health and pre-ship read it within seconds, one with no etag and one with the shared one.
+    assert.deepEqual(await ghGet(path, null, as), { status: 200, etag: 'W/"j1"', body: { jobs: [1] } });
+    assert.deepEqual(await ghGet(path, null, as), { status: 200, etag: 'W/"j1"', body: { jobs: [1] } });
+    assert.deepEqual(await ghGet(path, 'W/"j1"', as), { status: 304, etag: 'W/"j1"', body: null });
+    assert.equal(said().length, 1);
+    // Past the shared moment, a reader that never saw the answer asks with its etag: a free 304, and it gets the body.
+    ghShare.ms = 0;
+    assert.deepEqual(await ghGet(path, null, as), { status: 200, etag: 'W/"j1"', body: { jobs: [1] } });
+    assert.equal(said().length, 2);
+    assert.match(said()[1], /If-None-Match: W\/"j1"/);
+    assert.equal(ghTally.report(), '1 counted, 1 free (304), 2 shared: repos/o/r/actions/runs/N/jobs?per_page 1+1 free+2 shared');
+  } finally {
+    ghShare.ms = SHARE_MS;
     rmSync(bin, { recursive: true, force: true }); // timing-ok: own temp dir
   }
 });

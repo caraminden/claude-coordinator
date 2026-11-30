@@ -1876,9 +1876,11 @@ export const ticketRoutes: Route[] = [
         }
       }
       const after = await relayAfter(store, waiters, ticket, body.after);
-      const elsewhere = !!(await waiters.elsewhere(ticket.id)); // with `after` and no commit, the live head stands in for the caller's own work (a design minion has none)
-      const own = body.after != null && !elsewhere && waiters.head ? waiters.head : ticket.cwd ? await gitOut(['rev-parse', 'HEAD'], ticket.cwd) : null;
-      const commit = body.commit == null || body.commit === '' ? own : await waiters.resolve(String(body.commit), store.getProject(ticket.project_id)?.repo_dir ?? null, elsewhere);
+      const elsewhere = !!(await waiters.elsewhere(ticket.id)); // with `after` and no commit, the live head (elsewhere: the scheme's main) stands in for the caller's own work: a design minion has none
+      const repoDir = store.getProject(ticket.project_id)?.repo_dir ?? null;
+      const stand = body.after == null ? null : elsewhere ? repoDir && (await gitOut(['rev-parse', 'main'], repoDir)) : waiters.head;
+      const own = stand || (ticket.cwd ? await gitOut(['rev-parse', 'HEAD'], ticket.cwd) : null);
+      const commit = body.commit == null || body.commit === '' ? own : await waiters.resolve(String(body.commit), repoDir, elsewhere);
       if (!commit) throw new HttpError(400, body.commit ? `No commit ${String(body.commit).slice(0, 40)} in the live checkout or the scheme's repo` : 'No commit to wait for: commit the work first, or give a commit');
       const added = [];
       for (const to of tos) added.push({ to, ...(await waiters.addRelay({ ticket: ticket.id, to, text, commit, ...(after.length ? { after } : {}) })) });

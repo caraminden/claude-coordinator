@@ -847,6 +847,7 @@ export class LiveWaiters {
       this.migrateRelays();
       // The check finds a relay's commit live; the outbox sends it. One batch per minion, text and commit: they share the Taskmaster's note.
       const found: Delivery<'relay'>[] = [];
+      const dropped = new Map<number, string[]>(); // sender → its relays dropped on an unshipped `after` minion, told in one message
       for (const r of deliveriesOf(this.store, 'relay', { states: ['waiting'] })) {
         if (r.met_at != null) continue;
         const w = { ticket: r.payload.ticket, commit: r.when_arg, reason: '', since: this.proven };
@@ -854,9 +855,14 @@ export class LiveWaiters {
         if (shipped === 'live') {
           const siblings = await this.afterState(this.relayOf(r));
           if (siblings.state === 'go') found.push(r);
-          else if (siblings.state === 'unshipped') this.outbox.cancel(r.id, `#${siblings.number} was dismissed without shipping, so its work will never be live`);
+          else if (siblings.state === 'unshipped') {
+            const why = `#${siblings.number} was dismissed without shipping, so its work will never be live`;
+            this.outbox.cancel(r.id, why);
+            dropped.set(r.payload.ticket, [...(dropped.get(r.payload.ticket) ?? []), `relay #${r.id} to ${relayDests([this.relayOf(r)])} (${why})`]);
+          }
         } else if (shipped === 'dead') this.outbox.cancel(r.id, `#${this.store.getTicket(w.ticket)?.number ?? w.ticket} was dismissed without shipping \`${(w.commit ?? '').slice(0, 7)}\``);
       }
+      for (const [from, lines] of dropped) if (this.store.getTicket(from)?.status !== 'closed') this.send(from, `Dropped, never sent: ${lines.join('; ')}. Queue the note again without that minion (relay_when_live), or pass it on yourself.`, true);
       const first = new Map<string, number>();
       for (const r of found) {
         const key = JSON.stringify([r.payload.ticket, r.when_arg, r.payload.text]);

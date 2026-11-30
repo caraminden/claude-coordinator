@@ -220,3 +220,26 @@ test('a relay to two recipients: the route returns the queued ids, and the tool 
   assert.ok(m, `the text names every relay: ${t.text}`);
   assert.equal(m![1], m![2]);
 });
+
+// #2502: `after` waits on sibling minions; with no commit, nothing of the caller's own (a design minion has none).
+test('through the tool: after names minions; unknown and self are refused; with no commit it waits on main, not the caller', async () => {
+  const lead = mk('Piece');
+  git('checkout', '-q', '-b', 'piece');
+  const tip = commit();
+  git('checkout', '-q', 'main');
+  store.setTicketDir(lead.id, repo, 'piece');
+  assert.match((await tool(M1.id, 'relay_when_live', { to: 'B', text: 'x', after: ['#99999'] })).text, /no minion #99999/);
+  assert.match((await tool(M1.id, 'relay_when_live', { to: `#${lead.number}`, text: 'x', after: [`#${M1.number}`] })).text, /`after` names other minions/);
+  const res = await fetch(`${srv!.base}/api/tickets/${M1.id}/relay-when-live`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${tokens.agentToken(M1.id)}` },
+    body: JSON.stringify({ to: `#${M2.number}`, text: 'pass the handoff on', after: [`#${lead.number}`] }),
+  });
+  const body: any = await res.json();
+  assert.equal(res.status, 201, JSON.stringify(body));
+  assert.equal(body.queued, true, 'the piece is unshipped');
+  assert.deepEqual(body.after, [lead.number]);
+  assert.notEqual(body.commit, tip);
+  assert.equal(body.commit, git('rev-parse', 'main'), 'the scheme runs elsewhere: its main stands in');
+  assert.match((await tool(M1.id, 'relay_when_live', {})).text, new RegExp(`and #${lead.number}'s work is live: pass the handoff on`));
+});

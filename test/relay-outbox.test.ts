@@ -45,12 +45,12 @@ afterEach(() => {
 const minion = () => store.createTicket({ project_id: project.id, title: 'T', permission_mode: 'default', created_by: 'Cara' });
 const T0 = Date.UTC(2026, 10, 14, 20, 0);
 
-function server(head: string) {
+function server(head: string, send: (ticket: number, text: string) => void = () => assert.fail('legacy send')) {
   const r = { delivered: [] as Relay[], notes: [] as Relay[][], failFirst: false };
   const runner = { send: () => ({ event: { id: 1 } }), holds: () => false, onLane: (_i: number, _w: string, step: () => unknown) => Promise.resolve().then(step), leaveMail: () => {} };
   const outbox = new Outbox(store, runner as unknown as OutboxRunner, { author: 'Citadel', now: () => T0 });
   boxes.push(outbox);
-  const waiters = new LiveWaiters(store, repo, head, () => assert.fail('legacy send'), outbox);
+  const waiters = new LiveWaiters(store, repo, head, send, outbox);
   waiters.deliver = (x) => {
     if (r.failFirst) throw new Error('mail failed');
     r.delivered.push(x);
@@ -263,7 +263,8 @@ test('a relay with after: [#a, #b] stays queued while one is unshipped and goes 
   };
   work(a, `a${k}`);
   work(b, `b${k}`);
-  const s = server(base);
+  const told: [number, string][] = [];
+  const s = server(base, (id, text) => told.push([id, text]));
   await s.outbox.boot();
   const after = [];
   for (const m of [a, b]) {
@@ -295,4 +296,7 @@ test('a relay with after: [#a, #b] stays queued while one is unshipped and goes 
   await s.outbox.poke({ type: 'tick' });
   assert.equal(s.r.delivered.length, 1, 'nothing more sent');
   assert.equal(rows().find((r) => r.payload.text === 'never')?.state, 'dropped');
+  assert.equal(told.length, 1, 'the sender hears its relay was dropped');
+  assert.equal(told[0][0], from.id);
+  assert.match(told[0][1], new RegExp(`Dropped, never sent: relay #\\d+ to #${to.number} \\(#${c.number} was dismissed without shipping`));
 });

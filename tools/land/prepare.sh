@@ -76,7 +76,7 @@ stacked_of() {
   c=$({ cat "$state/stacked" "$state/own-checked" 2>/dev/null; ! quick_on || cat "$state/quick-stacked" 2>/dev/null; true; } | awk -v k="$1 $2" '$1 " " $2 == k { print $3; exit }') && [ -n "$c" ] && git cat-file -e "$c^{commit}" 2>/dev/null && echo "$c"
 }
 
-# <onto>: a scratch worktree of HEAD rebased onto <onto> as a ship does, path printed; 1 if that stops.
+# <onto>: a scratch worktree of HEAD rebased onto <onto> as a ship does, path printed; 1 if it stops.
 rebased_wt() {
   local wt base
   base=${under:-$(git merge-base "$1" HEAD)} && wt=$(mktemp -d "${TMPDIR:-/tmp}/land-prep.XXXXXX") || return 1
@@ -120,7 +120,6 @@ smoke() {
   local t0=$SECONDS out rc=0 tests=() f lost left=() wt='' here=$PWD
   smoke_fail() {
     local on=${wt:+ on its rebase onto main (rebase first)}
-    [ -z "$wt" ] || { cd "$here" && drop_wt "$wt"; }
     retro_log "smoke · $label · $1 · $((SECONDS - t0))s"
     refuse "smoke: $1$on, before the line ($((SECONDS - t0)) s), so nothing landed and nobody waited on it. Fix it, re-test (citadel-test), commit, then run this again${formatted:+. tools/land.sh $formatted}"
   }
@@ -151,6 +150,7 @@ smoke() {
   fi
   # Tests run on the tree that ships (npm packages linked), or the branch if its rebase stops.
   if [ "$mode" = land ] && ! git merge-base --is-ancestor main HEAD && wt=$(rebased_wt main) && cd "$wt"; then
+    trap 'cd "$here"; drop_wt "$wt"' EXIT
     "$tools/test-deps.sh" . &>/dev/null || true
     say "smoke: testing $branch rebased onto main ($(git rev-parse --short main)), as it ships"
   fi
@@ -195,7 +195,7 @@ smoke() {
       fi
     fi
   fi
-  [ -z "$wt" ] || { cd "$here" && drop_wt "$wt"; }
+  [ -z "$wt" ] || { cd "$here" && drop_wt "$wt" && trap - EXIT; }
   [ "$rc" != 0 ] || rm -f "$state/pulled/${branch//\//-}" # past its limit they haven't passed
   say "smoke: passed in $((SECONDS - t0)) s"
 }

@@ -4,7 +4,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { test } from 'node:test';
-import { land, env, git, setup, ci } from './land-fixture.ts';
+import { land, env, git, setup, ci, stopShip } from './land-fixture.ts';
 import { until } from './wait.ts';
 import { landText } from './land-files.ts';
 import { repo, timings, waits, procAt, once, retries, flaky, landLog, guardSetup, smokeSetup, startsLater, ciDown } from './land-setup.ts';
@@ -295,7 +295,7 @@ test("a clean smoke check lands as before, its time outside the timing line; tes
   assert.deepEqual(off.ran(), []);
 });
 
-test("the smoke check tests the branch rebased onto main, as it ships: a base behind main's newer schema passes with no rebase by hand, and a red there still refuses with the branch left as it was (#2500)", () => {
+test("the smoke check tests the branch rebased onto main, as it ships: a base behind main's newer schema passes with no rebase by hand, and a red there still refuses with the branch left as it was (#2500)", async () => {
   const worktrees = (r: { source: string }) => git(r.source, 'worktree', 'list').split('\n').length;
   const r = smokeSetup();
   r.commit(r.source, 'schema.txt', '141\n'); // main moved on after the branch started: the tests need main's file
@@ -313,6 +313,18 @@ test("the smoke check tests the branch rebased onto main, as it ships: a base be
   assert.match(no.stderr, /^land: smoke: tests failed \(exit 1\) on its rebase onto main \(rebase first\), before the line/m);
   assert.equal(git(red.wt, 'rev-parse', 'HEAD'), tip, 'the branch is not moved by the smoke check');
   assert.equal(worktrees(red), 2, 'the scratch worktree is gone after a refusal too');
+
+  // A Stop while the tests run (src/ship-stop.ts's TERM to land.sh and all it runs) leaves no scratch worktree behind.
+  const stop = smokeSetup();
+  stop.commit(stop.source, 'schema.txt', '141\n');
+  const child = spawn('bash', [land], { cwd: stop.wt, stdio: ['ignore', 'ignore', 'pipe'], env: { ...env, DEPLOY_LIVE: stop.live, DEPLOY_SOURCE: stop.source, DEPLOY_NOTE: join(stop.dir, 'note'), SMOKE_ARGS: join(stop.dir, 'smoke-args'), SMOKE_SLEEP: '60' } });
+  let ended = false;
+  child.once('close', () => (ended = true));
+  await until('the smoke tests to start', () => stop.ran().length > 0);
+  assert.equal(worktrees(stop), 3, 'the scratch worktree is there while they run');
+  stopShip(child.pid!);
+  await until('land.sh to end', () => ended);
+  assert.equal(worktrees(stop), 2, 'a Stop removes it');
 
   // A branch already on main's tip is tested where it is, as before.
   const on = smokeSetup();

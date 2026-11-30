@@ -8,19 +8,22 @@
 // one signal and stops there; --list only prints. Matches that aren't yours are left running and counted.
 //
 // Which processes are yours (the design call #2497 left open), any one of:
-//   1. its cgroup is a turn scope of this minion. Every turn runs in a systemd scope named
-//      citadel-turn-<tag>-<minion>-<started>.scope (src/runner.ts); everything the turn starts lands in it and stays
+//   1. its cgroup is a turn unit of this minion. Every turn runs in a systemd scope named
+//      citadel-turn-<tag>-<minion>-<started>.scope (src/runner.ts; a .service when the supervisor declines); everything the turn starts lands in it and stays
 //      there when it is reparented or daemonizes, which ancestry and process groups don't survive. Any turn of the
 //      same minion counts, so a dev server an earlier turn left running is still yours.
 //   2. its cgroup is a heavy scope (tools/heavy-unit) bound to such a turn scope (its BindsTo).
 //   3. its working folder is inside your $TMPDIR or your git worktree (only a linked worktree: never the main clone,
 //      the live checkout, $HOME or a folder above it, /tmp). This covers machines and containers with no turn scope.
-// Never yours: this command, its ancestors (your shell, the turn's own claude), another account's processes.
+// Never yours: this command, its ancestors (your shell, the turn's own claude), another account's processes, and the
+// turn's own tools: every child of the turn's claude that isn't a Bash call's `<shell> -c …` (its MCP servers, LSP
+// and plugin servers, hooks), everything under them, and a heavy scope named for one of their pids
+// (citadel-heavy-<pid>-…). So `citadel-stop node` stops your test's leftover node, not your turn's tools.
 // Not an environment marker: reading other processes' environments is what the tripwire refuses (secrets).
 // CITADEL_STOP_CGROUP stands in for this process's own cgroup, for tests.
 import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync, readlinkSync, realpathSync, statSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { constants, homedir } from 'node:os';
 import { resolve, sep } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
@@ -42,6 +45,8 @@ export interface Self {
   roots: string[];
   /** This command and its ancestors. */
   skip: Set<number>;
+  /** The turn's own tools and everything under them (harnessOf). */
+  harness: Set<number>;
   /** The unit a heavy scope is bound to (its BindsTo), or null. */
   boundTo: (unit: string) => string | null;
 }
@@ -50,8 +55,8 @@ const leaf = (cgroup: string) => cgroup.slice(cgroup.lastIndexOf('/') + 1);
 
 /** The regex for this minion's turn scopes, from the leaf of the cgroup this runs in. */
 export function turnScopesOf(cgroup: string): RegExp | null {
-  const m = leaf(cgroup).match(/^(citadel-turn-[0-9a-f]+-\d+-)\d+\.scope$/);
-  return m ? new RegExp(`^${m[1]}\\d+\\.scope$`) : null;
+  const m = leaf(cgroup).match(/^(citadel-turn-[0-9a-f]+-\d+-)\d+\.(scope|service)$/);
+  return m ? new RegExp(`^${m[1]}\\d+\\.(scope|service)$`) : null;
 }
 
 /** Folders too wide to count as anyone's own: a process working in one could be anybody's. */
@@ -61,10 +66,30 @@ export function tooWide(dir: string, home = homedir()): boolean {
   return home === d || home.startsWith(d.endsWith(sep) ? d : d + sep);
 }
 
+/**
+ * The turn's own tools: the children of the turn's claude (the nearest of `skip`, this command's ancestors, whose
+ * program is claude) other than a Bash call's `<shell> -c …`, and everything under them.
+ */
+export function harnessOf(procs: Proc[], skip: Set<number>): Set<number> {
+  const claude = procs.find((p) => skip.has(p.pid) && /^(\S*\/)?claude$/.test(p.cmd.split(' ')[0]));
+  const out = new Set<number>();
+  if (!claude) return out;
+  const kids = new Map<number, Proc[]>();
+  for (const p of procs) kids.set(p.ppid, [...(kids.get(p.ppid) ?? []), p]);
+  const todo = (kids.get(claude.pid) ?? []).filter((p) => !skip.has(p.pid) && !/^(\S*\/)?(ba|z|da|k|fi)?sh -c /.test(p.cmd));
+  for (let p = todo.pop(); p; p = todo.pop()) {
+    out.add(p.pid);
+    todo.push(...(kids.get(p.pid) ?? []));
+  }
+  return out;
+}
+
 /** Why a process is yours, or null when it isn't. */
 export function whyMine(p: Proc, me: Self): string | null {
-  if (me.skip.has(p.pid)) return null;
+  if (me.skip.has(p.pid) || me.harness.has(p.pid)) return null;
   const unit = leaf(p.cgroup);
+  const heavyOf = unit.match(/^citadel-heavy-(\d+)-/)?.[1];
+  if (heavyOf && me.harness.has(Number(heavyOf))) return null;
   if (me.turnScopes) {
     if (me.turnScopes.test(unit)) return 'your turn';
     if (/^citadel-heavy-[\w-]+\.scope$/.test(unit)) {
@@ -140,7 +165,7 @@ function worktree(cwd: string): string | null {
   }
 }
 
-export function selfNow(): Self {
+export function selfNow(procs: Proc[]): Self {
   const cgroup =
     process.env.CITADEL_STOP_CGROUP ??
     (read('/proc/self/cgroup') ?? '')
@@ -169,7 +194,8 @@ export function selfNow(): Self {
     }
     return bound.get(unit)!;
   };
-  return { turnScopes: turnScopesOf(cgroup), roots: [...new Set(roots)], skip: lineage(), boundTo };
+  const skip = lineage();
+  return { turnScopes: turnScopesOf(cgroup), roots: [...new Set(roots)], skip, harness: harnessOf(procs, skip), boundTo };
 }
 
 const USAGE = 'usage: citadel-stop <pattern> [--list] [--signal <SIG>]   (pattern: a regex matched against the whole command line, as pkill -f)';
@@ -183,7 +209,7 @@ export function parseArgs(argv: string[]): { pattern: RegExp; list: boolean; sig
     if (a === '--list' || a === '-l') list = true;
     else if (a === '--signal' || a === '-s') {
       const s = (argv[++i] ?? '').toUpperCase().replace(/^(SIG)?/, 'SIG');
-      if (!/^SIG[A-Z0-9]+$/.test(s)) throw new Error(`--signal needs a signal name, such as TERM or KILL\n${USAGE}`);
+      if (!(s in constants.signals)) throw new Error(`--signal needs a signal name, such as TERM or KILL\n${USAGE}`);
       signal = s as NodeJS.Signals;
     } else if (a === '--help' || a === '-h') throw new Error(USAGE);
     else if (a === '--' && pattern === null) pattern = argv[++i] ?? null;
@@ -198,12 +224,19 @@ export function parseArgs(argv: string[]): { pattern: RegExp; list: boolean; sig
 /** Is the process still the one listed (same pid, same start) and not yet gone? */
 const still = (p: Proc) => readProc(p.pid)?.start === p.start;
 
-/** Signal a listed process only if its pid still names it, so a pid reused since the listing is never hit. */
-function send(p: Proc, sig: NodeJS.Signals): void {
-  if (!still(p)) return;
+/**
+ * Signal a listed process only if its pid still names it, so a pid reused since the listing is never hit. Whether it
+ * was sent. shortcut: the check and the kill are two steps (Node has no pidfd); the gap is microseconds, so a reuse
+ * inside it needs the pid space to wrap in that time; upgrade if Node gains pidfd_send_signal.
+ */
+function send(p: Proc, sig: NodeJS.Signals): boolean {
+  if (!still(p)) return false;
   try {
     process.kill(p.pid, sig);
-  } catch {}
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 async function main(): Promise<number> {
@@ -214,49 +247,60 @@ async function main(): Promise<number> {
     console.error(`citadel-stop: ${(e as Error).message}`);
     return 2;
   }
-  const me = selfNow();
+  const procs = listProcs();
+  const me = selfNow(procs);
   if (!me.turnScopes && me.roots.length === 0) {
     console.error("citadel-stop: can't tell which processes are yours here: no turn scope, no $TMPDIR of your own, no linked git worktree. Stop yours by pid (`kill <pid>`).");
     return 2;
   }
-  const matches = listProcs().filter((p) => !me.skip.has(p.pid) && o.pattern.test(p.cmd));
+  const matches = procs.filter((p) => !me.skip.has(p.pid) && o.pattern.test(p.cmd));
   const mine = matches.map((p) => ({ p, why: whyMine(p, me) })).filter((m): m is { p: Proc; why: string } => m.why !== null);
   const others = matches.filter((p) => !mine.some((m) => m.p.pid === p.pid));
+  const tools = others.filter((p) => me.harness.has(p.pid) || me.harness.has(Number(leaf(p.cgroup).match(/^citadel-heavy-(\d+)-/)?.[1])));
+  const theirs = others.filter((p) => !tools.includes(p));
+  const pids = (ps: Proc[]) =>
+    `${ps
+      .slice(0, 12)
+      .map((p) => p.pid)
+      .join(' ')}${ps.length > 12 ? ' …' : ''}`;
+  const after = () => {
+    if (tools.length) console.log(`left running ${tools.length} of your turn's own tools (its MCP, LSP and plugin servers): ${pids(tools)}`);
+    if (theirs.length) console.log(`left running ${theirs.length} that match but aren't yours (other minions', Citadel's or its apps'): ${pids(theirs)}`);
+  };
   const line = (p: Proc, why: string) => `  ${p.pid}  ${p.cmd.length > 140 ? `${p.cmd.slice(0, 140)}…` : p.cmd}  (${why})`;
-  const theirs = others.length
-    ? `left running ${others.length} that match but aren't yours (other minions', Citadel's or its apps'): ${others
-        .slice(0, 12)
-        .map((p) => p.pid)
-        .join(' ')}${others.length > 12 ? ' …' : ''}`
-    : '';
   if (mine.length === 0) {
     console.log(`citadel-stop: none of yours match ${o.pattern}.`);
-    if (theirs) console.log(theirs);
+    after();
     return 1;
   }
   if (o.list) {
     console.log(`citadel-stop: ${mine.length} of yours match ${o.pattern} (listed, not stopped):`);
     for (const m of mine) console.log(line(m.p, m.why));
-    if (theirs) console.log(theirs);
+    after();
     return 0;
   }
-  for (const m of mine) send(m.p, o.signal ?? 'SIGTERM');
+  if (o.signal) {
+    const sent = mine.filter((m) => send(m.p, o.signal!));
+    console.log(`citadel-stop: sent ${o.signal} to ${sent.length} of ${mine.length} of yours matching ${o.pattern}:`);
+    for (const m of sent) console.log(line(m.p, m.why));
+    after();
+    return sent.length === mine.length ? 0 : 1;
+  }
+  for (const m of mine) send(m.p, 'SIGTERM');
   let left = mine;
-  if (!o.signal) {
-    for (let t = 0; t < 50 && left.length; t++) {
-      await sleep(100);
-      left = left.filter((m) => still(m.p));
-    }
-    for (const m of left) send(m.p, 'SIGKILL');
-    await sleep(200);
+  for (let t = 0; t < 50 && left.length; t++) {
+    await sleep(100);
     left = left.filter((m) => still(m.p));
   }
+  for (const m of left) send(m.p, 'SIGKILL');
+  if (left.length) await sleep(200);
+  left = left.filter((m) => still(m.p));
   const stopped = mine.filter((m) => !left.includes(m));
-  console.log(`citadel-stop: ${o.signal ? `sent ${o.signal} to` : 'stopped'} ${o.signal ? mine.length : stopped.length} of yours matching ${o.pattern}:`);
-  for (const m of o.signal ? mine : stopped) console.log(line(m.p, m.why));
-  if (!o.signal && left.length) console.log(`still running after SIGKILL: ${left.map((m) => m.p.pid).join(' ')}`);
-  if (theirs) console.log(theirs);
-  return !o.signal && left.length ? 1 : 0;
+  console.log(`citadel-stop: stopped ${stopped.length} of yours matching ${o.pattern}:`);
+  for (const m of stopped) console.log(line(m.p, m.why));
+  if (left.length) console.log(`still running after SIGKILL: ${pids(left.map((m) => m.p))}`);
+  after();
+  return left.length ? 1 : 0;
 }
 
 if (import.meta.main) process.exitCode = await main();

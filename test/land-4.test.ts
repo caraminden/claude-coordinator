@@ -310,7 +310,7 @@ test("the smoke check tests the branch rebased onto main, as it ships: a base be
   const tip = git(red.wt, 'rev-parse', 'HEAD');
   const no = red.smoke({ SMOKE_NEEDS: 'nowhere.txt' });
   assert.equal(no.status, 1, no.stderr);
-  assert.match(no.stderr, /^land: smoke: tests failed \(exit 1\), before the line/m);
+  assert.match(no.stderr, /^land: smoke: tests failed \(exit 1\) on its rebase onto main \(rebase first\), before the line/m);
   assert.equal(git(red.wt, 'rev-parse', 'HEAD'), tip, 'the branch is not moved by the smoke check');
   assert.equal(worktrees(red), 2, 'the scratch worktree is gone after a refusal too');
 

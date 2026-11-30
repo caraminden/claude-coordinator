@@ -16,7 +16,7 @@ under_of() {
 
 # Ship-time merges (#1221, #1418): git with the kit core's driver (tools/land-core.sh --merge, MERGES in land.local.sh) for
 # the files tools/ship-numbers.attributes names: a taken SCHEMA_HISTORY number moves on, MIGRATIONS lines and Layout rows
-# both added stay, counts add up, the prompt baseline is main's (measured again below), and the type baseline too when a
+# both added stay, counts add up, the prompt baseline is main's, and the type baseline too when a
 # commit only lowered it. The rest conflicts as before. <main side>: ours for merge-tree and a rebase, theirs for --build's
 # merge of main. A tools/ without the core (mid-rebase) renumbers only.
 numbers_git() {
@@ -56,7 +56,7 @@ trial() {
 }
 
 # <dir> <git or numbers_git ours>: after a rebase in <dir> stopped, go on while every stop is one rerere fully resolved
-# (no file unmerged). 1 at any other stop, the rebase left for the caller.
+# 1 at any other stop, the rebase left for the caller.
 rerere_on() {
   local d=$1 n step
   shift
@@ -76,7 +76,7 @@ stacked_of() {
   c=$({ cat "$state/stacked" "$state/own-checked" 2>/dev/null; ! quick_on || cat "$state/quick-stacked" 2>/dev/null; true; } | awk -v k="$1 $2" '$1 " " $2 == k { print $3; exit }') && [ -n "$c" ] && git cat-file -e "$c^{commit}" 2>/dev/null && echo "$c"
 }
 
-# <onto>: a scratch worktree of HEAD rebased onto <onto> as a ship does it, path printed; 1 if that stops.
+# <onto>: a scratch worktree of HEAD rebased onto <onto> as a ship does, path printed; 1 if that stops.
 rebased_wt() {
   local wt base
   base=${under:-$(git merge-base "$1" HEAD)} && wt=$(mktemp -d "${TMPDIR:-/tmp}/land-prep.XXXXXX") || return 1
@@ -119,9 +119,10 @@ early_check() {
 smoke() {
   local t0=$SECONDS out rc=0 tests=() f lost left=() wt='' here=$PWD
   smoke_fail() {
+    local on=${wt:+ on its rebase onto main (rebase first)}
     [ -z "$wt" ] || { cd "$here" && drop_wt "$wt"; }
     retro_log "smoke · $label · $1 · $((SECONDS - t0))s"
-    refuse "smoke: $1, before the line ($((SECONDS - t0)) s), so nothing landed and nobody waited on it. Fix it, re-test (citadel-test), commit, then run this again${formatted:+. tools/land.sh $formatted}"
+    refuse "smoke: $1$on, before the line ($((SECONDS - t0)) s), so nothing landed and nobody waited on it. Fix it, re-test (citadel-test), commit, then run this again${formatted:+. tools/land.sh $formatted}"
   }
   say "smoke: checking $branch before it queues"
   if [ "$mode" != full ]; then
@@ -150,7 +151,7 @@ smoke() {
   fi
   # Tests run on the tree that ships (npm packages linked), or the branch if its rebase stops.
   if [ "$mode" = land ] && ! git merge-base --is-ancestor main HEAD && wt=$(rebased_wt main) && cd "$wt"; then
-    "$tools/test-deps.sh" . &>/dev/null
+    "$tools/test-deps.sh" . &>/dev/null || true
     say "smoke: testing $branch rebased onto main ($(git rev-parse --short main)), as it ships"
   fi
   if [ -x tools/citadel-test ] && [ -f tools/always-tests.txt ]; then
@@ -328,7 +329,7 @@ undo_guard() {
 }
 
 # attrs_of <onto>: a scratch folder holding <onto>'s .gitattributes files, printed, for trial()'s merge-tree to run in
-# with an empty index: git before 2.40 ignores attr.tree (#2071). Removed after the trial.
+# with an empty index: git before 2.40 ignores attr.tree (#2071).
 attrs_of() {
   local d m o p
   d=$(mktemp -d "${TMPDIR:-/tmp}/land-attrs.XXXXXX") && d=$(cd "$d" && pwd -P) || return 1

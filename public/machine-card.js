@@ -531,9 +531,13 @@ function mannersPart(m, c, redraw, host = '') {
       check('battery', 'Wait while it runs on battery'),
       check('metered', 'Wait on a metered connection'),
       h('label', { class: 'row small' }, 'CI uploads at most', upload, 'Mbit/s'),
-      // The one job scheduler, placing (Plot 13 S3): off, CI, builds, GPU jobs and screens each keep their own count here.
+      // The one job scheduler, placing (Plot 13 S3, turns S4): off, turns, CI, builds, GPU jobs and screens each keep their own count here.
       check('scheduler', 'Book jobs through the scheduler (new)'),
-      h('p', { class: 'muted small' }, 'Only new work waits; running jobs finish, and the PC stays awake only while one runs. A GPU job also keeps its own job hours; "Run now" skips both. Booking through the scheduler makes CI, builds, GPU jobs and Windows screens here share one count; off, each keeps its own.'),
+      h(
+        'p',
+        { class: 'muted small' },
+        'Only new work waits; running jobs finish, and the PC stays awake only while one runs. A GPU job also keeps its own job hours; "Run now" skips both. Booking through the scheduler makes your turns, CI, builds, GPU jobs and Windows screens here share one count, and sends your turns here before perigee fills up; off, each keeps its own.',
+      ),
     ),
   );
   box.addEventListener('toggle', () => {

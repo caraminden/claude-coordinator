@@ -26,10 +26,11 @@ function setup() {
   const dana = s.createUser({ name: 'Dana', login: 'dana' });
   const mine = s.createProject('josh-scheme', null, josh.id);
   const m = s.createMachine('josh-pc', '', 'Josh', josh.id);
+  const runner = { turnLine: { pump: () => {}, forget: () => {} }, pools: null as MachinePools | null };
   const app = {
     store: s,
     machines: { rolesChanged: () => {}, endSessionsWhere: () => {}, list: () => [], view: () => ({}), disconnect: () => {}, gpuFound: () => false },
-    runner: { turnLine: { pump: () => {}, forget: () => {} } },
+    runner,
     ciLoad: { forget: () => {} },
     jobs: { drop: () => {} },
     broadcast: () => {},
@@ -40,7 +41,7 @@ function setup() {
       .machineRoles(m.id)
       .filter((r) => r.on)
       .map((r) => r.role);
-  return { s, app, as, m, cara, josh, dana, mine, on };
+  return { s, app, runner, as, m, cara, josh, dana, mine, on };
 }
 
 test('Pause all switches every role that is on off, and Resume puts back those same roles with their schemes', async () => {
@@ -85,13 +86,13 @@ test('a removed machine takes its Pause all with it, so a new PC given the same 
 });
 
 test("a new PC given a removed machine's id starts clean: not connected yet, and none of the old PC's answers", async () => {
-  const { s, app, m, josh } = setup();
+  const { s, app, runner, m, josh } = setup();
   let now = Date.now();
   const pools = (info: typeof workerInfo) => new MachinePools({ store: s, online: () => false, lends: () => true, info, ships: () => false, claude: () => Promise.resolve(null), changed: () => {}, now: () => now });
   await syncTurns(m.id, { worker: { claude: '2.1.0', max: 2, signedIn: true, has: { mise: { ok: true, at: 1 } } }, turns: [] });
   s.setSetting('worker-seen' as never, { [m.id]: now - 60_000 } as never);
   const before = pools(() => null);
-  (app as unknown as { runner: { pools: MachinePools } }).runner.pools = before;
+  runner.pools = before;
   now += 3_600_000;
   assert.match(before.machines()[0].block?.why ?? '', /^away since/, 'the old PC is away since it was last seen');
   await dropMachine(app, m);

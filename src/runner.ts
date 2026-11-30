@@ -1255,6 +1255,8 @@ export class Runner {
       // Its turn waits for a worker (#1868): it shows as working, and its activity line says where it stands.
       worker_wait: closed ? null : this.turnLine.wait(ticket.id),
       runs_on: closed ? null : this.runsOn.view(ticket.id),
+      // Its waiting turn's needs no place has (machine needs N3): "waits: no machine has cargo". Here, so readers see it too.
+      needs_blocked: closed || !this.turnLine.has(ticket.id) ? null : this.needsWait.note(ticket.id),
       machine_away: closed || !this.turns.has(ticket.id) ? null : awayLine(this.turns.get(ticket.id)!.dir ?? ''),
       // Who marked it Urgent, when and why (#1888).
       urgent: closed ? null : this.urgent.view(ticket.id),
@@ -1340,7 +1342,7 @@ export class Runner {
       // One that waits for the computer it is marked for is stuck outside: blocked, with what it waits for (Build 7 T4).
       ...(away && !shown.turn_live ? { state: 'blocked' as const, note: `Waiting for ${away.name}: ${away.why}` } : {}),
       // One whose needs no place has (machine needs N3): blocked, "waits: no machine has cargo", until a place says yes.
-      ...(!away && !shown.turn_live && !closed && this.turnLine.has(ticket.id) && this.needsWait.note(ticket.id) ? { state: 'blocked' as const, note: this.needsWait.note(ticket.id) } : {}),
+      ...(!away && !shown.turn_live && shown.needs_blocked ? { state: 'blocked' as const, note: shown.needs_blocked } : {}),
       // Messages the loop guard holds for a person's Continue (#1067), for the row's badge and the chat's held-mail card.
       loop_hold: closed ? null : (once('loop-holds', () => loopHolds(this.store)).get(ticket.id) ?? null),
       held_mail: this.heldMail(ticket),

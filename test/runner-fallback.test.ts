@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import type { PoolSight, SeenJob } from '../src/ci-ships.ts';
 import { actionsMinutes, FALLBACK, type FallbackDeps, type FallbackLook, Fallbacks, type Gh, machineReasons, noMachine, PERIGEE_HEAVY, perigeeNext, perigeeRunner, restartOnGithub, routeOf } from '../src/runner-fallback.ts';
 import type { PoolJob, PoolMachine, PoolPc } from '../src/runner-pool.ts';
-import { RunnerPool } from '../src/runner-pool.ts';
+import { POOL, RunnerPool } from '../src/runner-pool.ts';
 import { makeJob, makePc } from './pool-fixtures.ts';
 
 // Where a pool job goes when no machine can take it (Build 11 P5, specs/one-runner-pool.md section 5). Cara, 2026-11-27,
@@ -585,4 +585,70 @@ test('a look while the send is still reading GitHub does not tell a second, rout
   await w.settle();
   assert.equal(w.told.length, 1);
   assert.match(w.told[0].text, /So its repo is public/);
+});
+
+// #2484, 2026-11-29: Peek's desktop run sat queued 93 minutes with a machine that "could" take each job, so the
+// no-machine fallback never spoke and nobody heard until a person asked.
+test("a pool job waiting 20 minutes for a machine, room or not, is told to its scheme's Taskmaster once a run, with each job's reason (#2484)", () => {
+  const kept: Record<string, { at: number; kind: string }> = {};
+  const w = world({ kept });
+  const peek = 'caraminden/peek-auras';
+  const desk = (id: number, name: string) => job({ id, ship: false, run: 1566, repo: peek, name, scheme: PEEK, needs: { os: 'windows', session: true, size: 4 } });
+  const waiting = (since: number) => [
+    { job: desk(1, 'capture'), since, why: "room on citadel-test-vm: needs 4 threads, 3 free; the PC's own use leaves too little to hold it for" },
+    { job: desk(2, 'e2e'), since, why: "its scheme's desktop jobs ahead of it in line get the screen first on citadel-test-vm" },
+  ];
+  const t0 = w.now();
+  w.tick(FALLBACK.longWaitMs - 1);
+  w.fb.waits(waiting(t0));
+  assert.equal(w.told.length, 0, 'not before 20 minutes');
+  w.tick(1);
+  w.fb.waits(waiting(t0));
+  assert.equal(FALLBACK.longWaitMs, 20 * 60_000);
+  assert.deepEqual(w.told, [
+    {
+      repo: peek,
+      text: `CI: caraminden/peek-auras's run 1566 has had 2 jobs waiting for a machine for over 20 minutes. "capture" waits: room on citadel-test-vm: needs 4 threads, 3 free; the PC's own use leaves too little to hold it for. "e2e" waits: its scheme's desktop jobs ahead of it in line get the screen first on citadel-test-vm. Nothing was moved: they keep their place in the pool's line, and you won't hear of this run's wait again unless it lasts hours.`,
+    },
+  ]);
+  // Every later look, and a restart (a new Fallbacks reading the kept tells): not again.
+  w.tick(30 * 60_000);
+  w.fb.waits(waiting(t0));
+  const again = world({ kept, at: w.now() });
+  again.fb.waits(waiting(t0));
+  assert.deepEqual([w.told.length, again.told.length], [1, 0]);
+  // Another run's wait is its own.
+  again.fb.waits([{ job: { ...desk(3, 'capture'), run: 1570 }, since: t0, why: 'room on caras-laptop: needs 4 threads, 3 free' }]);
+  assert.match(again.told[0].text, /run 1570 has had a job waiting for a machine for over 20 minutes\. "capture" waits: room on caras-laptop.*it keeps its place/);
+});
+
+test("the pool hands every waiting job's reason on for the long-wait tell, its clock starting once GitHub stops holding its run pending (#2484)", () => {
+  const peek = 'caraminden/peek-auras';
+  let now = NOW;
+  const waits: { id: number; since: number; why: string }[][] = [];
+  const full: PoolPc = { id: 1, name: 'cara-desktop', priority: null, os: ['windows', 'linux'], session: false, schemes: [PEEK], limit: 2, hosts: ['DESK'], pc: { threads: 32, used: 0 } } as PoolPc;
+  const pool = new RunnerPool({
+    scheme: (r) => (r === peek ? { id: PEEK, name: 'Peek Auras' } : null),
+    first: () => 'caraminden/claude-coordinator',
+    machines: () => [full],
+    store: { poolLook: () => {}, poolOpen: () => [], poolLastStarts: () => [] },
+    log: () => {},
+    now: () => now,
+    start: async () => ({ name: '', ok: true, output: '' }),
+    fallback: { look: () => {}, waits: (js) => waits.push(js.map((x) => ({ id: x.job.id, since: x.since, why: x.why }))) },
+  });
+  const j = (id: number, pending = false): SeenJob => ({ repo: peek, id, run: id, name: `job ${id}`, labels: ['self-hosted', 'peek-auras-ci'], ship: false, created: NOW - 30 * 60_000, status: 'queued', runner: null, ...(pending ? { pending } : {}) });
+  const sight = (jobs: SeenJob[]): PoolSight => ({ jobs, runs: new Set(jobs.map((x) => `${peek}#${x.run}`)), known: new Set(jobs.map((x) => `${peek}#${x.run}`)), repos: new Set([peek]) });
+  // Job 1's run is running; job 2's is still pending on GitHub.
+  pool.pass(sight([j(1), j(2, true)]));
+  assert.deepEqual(waits.at(-1), [{ id: 1, since: NOW - 30 * 60_000, why: 'too big for now: needs 4 threads, and the most CI may use on any machine for it is 2' }]);
+  now += POOL.pollMs;
+  pool.pass(sight([j(1), j(2)]));
+  assert.deepEqual(
+    waits.at(-1)?.map((x) => [x.id, x.since]),
+    [
+      [1, NOW - 30 * 60_000],
+      [2, NOW],
+    ],
+  );
 });

@@ -20,6 +20,8 @@ import type { Needs, PoolJob, PoolMachine } from './runner-pool.ts';
 export const FALLBACK = {
   /** No machine able to take a job for this long sends it on. */
   afterMs: 10 * 60_000,
+  /** A pool job still waiting for a machine this long, whatever the reason (no room included), is told to its scheme's Taskmaster once (#2484). */
+  longWaitMs: 20 * 60_000,
   /** Private repos' Windows jobs stop going to GitHub once this share of the included minutes is used (specs/ci-hosted-overflow.md's guard). */
   guard: 0.8,
   /** The account's included Actions minutes a month: Pro's 3,000 (specs/ci-hosted-overflow.md). GitHub's API doesn't say it, so Citadel sets it. */
@@ -363,6 +365,35 @@ export class Fallbacks {
     // Still stuck and told: tell again only for a new kind of reason, or after TELL_AGAIN_MS.
     for (const [run, g] of again) if (!due.has(run)) this.announce(g.job, g.names, g.reasons, g.why, '', g.held);
     this.perigeeTick();
+  }
+
+  /**
+   * Each pool look: every pool job still waiting for a machine, with its reason and since when it could have started.
+   * The first time one has waited FALLBACK.longWaitMs, its run's Taskmaster hears, once a run (kept across restarts; a run
+   * still stuck 4 hours on is told again). Nothing is moved: a job with a machine that could take it keeps its place.
+   * #2484: Peek's desktop run waited 93 minutes, 2026-11-29, and only the journal said why.
+   */
+  waits(jobs: readonly { job: PoolJob; since: number; why: string }[]) {
+    const now = this.d.now();
+    const due = new Map<string, { job: PoolJob; lines: string[] }>();
+    for (const { job, since, why } of jobs) {
+      if (now - since < FALLBACK.longWaitMs) continue;
+      const run = `${job.repo.toLowerCase()}#${job.run}`;
+      const g = due.get(run) ?? due.set(run, { job, lines: [] }).get(run)!;
+      g.lines.push(`"${job.name}" waits: ${why}`);
+    }
+    for (const [run, { job, lines }] of due) {
+      this.last ??= this.d.told?.load() ?? {};
+      const key = `${run}!wait`;
+      if (this.last[key] && now - this.last[key].at < 2 * TELL_AGAIN_MS) continue;
+      this.last[key] = { at: now, kind: 'wait' };
+      this.d.told?.save(this.last);
+      const mins = Math.round(FALLBACK.longWaitMs / 60_000);
+      this.d.tell(
+        job.repo,
+        `CI: ${job.repo}'s run ${job.run}${job.ship ? ' (a ship)' : ''} has had ${lines.length > 1 ? `${lines.length} jobs` : 'a job'} waiting for a machine for over ${mins} minutes. ${lines.join('. ')}. Nothing was moved: ${lines.length > 1 ? 'they keep their place' : 'it keeps its place'} in the pool's line, and you won't hear of this run's wait again unless it lasts hours.`,
+      );
+    }
   }
 
   /** Tell the run's Taskmaster, unless it was told with this kind of reason less than TELL_AGAIN_MS ago (kept across restarts). */

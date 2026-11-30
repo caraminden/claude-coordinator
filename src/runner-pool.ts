@@ -660,7 +660,7 @@ export interface PoolDeps {
   /** Start one one-job runner (src/runner-slots.ts RunnerSlots.start); rejects, or answers ok false, when it didn't start. Left out, the pool only watches. */
   start?(ask: { repo: string; scheme: number; machine: number; os: Os; slot: number; labels: string[]; job: number; again: number }): Promise<{ name: string; ok: boolean; output: string }>;
   /** P5: each look's pool jobs, whether any machine could take each, and the repos whose jobs were read (src/runner-fallback.ts); left out, none falls back. */
-  fallback?: { look(jobs: FallbackLook[], read: ReadonlySet<string>): void };
+  fallback?: { look(jobs: FallbackLook[], read: ReadonlySet<string>): void; waits?(jobs: { job: PoolJob; since: number; why: string }[]): void };
   /** The one job scheduler (Plot 13 S3, src/sched-gate.ts): a job placed on a machine switched on to it starts only once booked there. Left out, none is. */
   gate?: Pick<SchedGate, 'on' | 'ask' | 'release' | 'moved' | 'screensHeld'>;
 }
@@ -692,6 +692,8 @@ export class RunnerPool {
   private said = new Map<string, number>();
   /** Each waiting pool job's reason at the last look, numbers aside, so it is logged only when it changes (#2362). */
   private waits = new Map<string, string>();
+  /** When each open job's run was last seen pending on GitHub: its wait for a machine starts after (#2484). */
+  private pendingAt = new Map<string, number>();
   private started = new Map<string, Started>();
   /** A job whose runner didn't start: not tried again before `until`, and `why` says what went wrong. */
   private failed = new Map<string, { until: number; why: string }>();
@@ -1116,10 +1118,15 @@ export class RunnerPool {
     }
     for (const j of pending) {
       const key = `${j.repo}#${j.id}`;
+      this.pendingAt.set(key, now);
       waits.set(key, PENDING_WHY);
       if (this.waits.get(key) !== PENDING_WHY) this.d.log(`Runner pool: ${j.repo} "${j.name}" (job ${j.id}) waits: ${PENDING_WHY}`);
     }
     this.waits = waits;
+    // A job waiting FALLBACK.longWaitMs for a machine is told to its Taskmaster (#2484): from when GitHub queued it, or
+    // from when its run stopped being pending (its workflow's own queueing is no wait for a machine).
+    for (const k of this.pendingAt.keys()) if (!open.has(k)) this.pendingAt.delete(k);
+    this.d.fallback?.waits?.(placed.filter((p) => p.machine === null && p.why && !p.job.watched && !covered.has(`${p.job.repo}#${p.job.id}`)).map((p) => ({ job: p.job, since: Math.max(p.job.since, this.pendingAt.get(`${p.job.repo}#${p.job.id}`) ?? 0), why: p.why! })));
     // P5: a pool job no machine could take (not one waiting for room there) moves on after FALLBACK.afterMs. Citadel's own
     // ships keep their own fallback (tools/land/ci.sh). A heavy job waits for a machine, as it did for the label handout
     // (src/heavy-place.ts), never sent to GitHub's minutes or perigee.

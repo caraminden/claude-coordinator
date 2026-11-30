@@ -419,7 +419,11 @@ test("a pool scheme's desktop jobs start in the signed-in session, one at a time
     ],
     "the second desktop job waits for the first; the plain job takes the next slot of the scheme's warm folders",
   );
-  assert.equal(v.line.find((x) => x.id === 22)?.why, 'its scheme already runs a desktop job on cara-desktop');
+  assert.equal(v.line.find((x) => x.id === 22)?.why, "its scheme's desktop jobs ahead of it in line get the screen first on cara-desktop", 'the look that places the first: nothing runs yet (#2484)');
+  w.tick(POOL.pollMs);
+  const next = w.pool.pass(w.sight([desk(21), desk(22), w.j(w.peek, 23)]));
+  assert.equal(next.line.find((x) => x.id === 22)?.why, 'its scheme already runs a desktop job on cara-desktop', 'once its runner is started');
+  assert.equal(w.starts.length, 2);
   // The first desktop runner ends: the second starts.
   w.pool.onSlot({ runner: 'pool-m1-w1-j21', event: 'ended' });
   w.tick(POOL.pollMs);

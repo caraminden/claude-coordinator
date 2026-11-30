@@ -64,6 +64,7 @@ $freeGb = [Math]::Round($os.FreePhysicalMemory / 1MB, 1)
 $totalGb = [Math]::Round($os.TotalVisibleMemorySize / 1MB)
 Write-Host "  Memory: $freeGb GB free of $totalGb GB; the box holds $MemoryGB GB all the time it runs"
 $existing = Get-VM -Name $Name -ErrorAction SilentlyContinue
+if ($existing -and $Bare) { Write-Host "  Note: -Bare only applies when the VM is first made; '$Name' already exists, so it keeps whatever it was built with." -ForegroundColor Yellow }
 if (-not $existing -and $freeGb -lt $MemoryGB + 2) { Stop-With "only $freeGb GB of memory is free; the box needs $MemoryGB GB plus some room. Close something or pass a smaller -MemoryGB." }
 $vhdDir = (Get-VMHost).VirtualHardDiskPath
 $vhdPath = Join-Path $vhdDir "$Name.vhdx"
@@ -255,6 +256,7 @@ Next (README.md, steps 5-8), in the box's window (Hyper-V Manager, Connect):
   5. Sign Tailscale in (its tray icon).
   6. On Citadel's Machines page, add the machine '$Name', paste its Windows lines into PowerShell in the box.
   7. For each scheme: PowerShell as administrator in the box, C:\citadel-box\add-scheme.ps1 -Repo <owner/repo>
+     (not on a -Bare box: it has no Git or Node, so lend it by the Connect paste instead of steps 6-7)
   8. Close the window. Never sign out of the box or lock it.
 Restart the box only from inside it (Restart-Computer). Never Restart-VM -Force or a plain Restart-VM: that is a hard reset.
 "@

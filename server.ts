@@ -2427,9 +2427,11 @@ machines.screens = {
   take: ({ machineId, key, projectId }) => {
     const why = schedGate.ask([{ kind: 'screen', key, machine: machineId, scheme: projectId, size: 1, since: Date.now() }]).get(key) ?? null;
     if (!why) return null;
-    const ci = store.schedJobs({ since: Date.now() - 3 * 86_400_000, open: true }, 5000).find((r) => r.kind === 'ci' && r.machine_id === machineId && r.started_at !== null && schedScreen(r));
-    const busy = ci ? `a CI desktop job (${ci.key}) has been on it for ${Math.max(1, Math.round((Date.now() - ci.started_at!) / 60_000))} min` : why;
-    return `The screen on ${store.getMachine(machineId)?.name ?? 'that machine'} is busy: ${busy}. Nothing was run. Try this call again in a few minutes (a CI job holds the screen until it ends), or ask for another Windows machine.`;
+    // Who holds the screen: a CI desktop job, or another minion's tools (held until its turn ends), with how long so far.
+    const on = store.schedJobs({ since: Date.now() - 3 * 86_400_000, open: true }, 5000).find((r) => r.machine_id === machineId && r.started_at !== null && r.key !== key && (r.kind === 'screen' || (r.kind === 'ci' && schedScreen(r))));
+    const min = on ? Math.max(1, Math.round((Date.now() - on.started_at!) / 60_000)) : 0;
+    const busy = !on ? `${why}.` : on.kind === 'ci' ? `a CI desktop job (${on.key}) has been on it for ${min} min, and holds it until it ends.` : `another minion's Windows tools have held it for ${min} min, until that minion's turn ends.`;
+    return `The screen on ${store.getMachine(machineId)?.name ?? 'that machine'} is busy: ${busy} Nothing was run. Try this call again in a few minutes, or ask for another Windows machine.`;
   },
 };
 // Build 11 P5 (src/runner-fallback.ts): a pool job no machine could take for 10 minutes moves on: a public repo's to

@@ -938,7 +938,8 @@ export function personIdle(lines) {
  * looks still counts. Windows has no reaped time, so there a runner's CPU is each process's own since the last look (one
  * that ended between looks is missed). Git Bash leaves every process it starts with a parent that has exited (#2391), so
  * a process out of every runner's tree whose exe or command line (`cmd`, sample-load.ps1) names `<dir>\_work` counts to
- * that runner, with everything under it.
+ * that runner, with everything under it. A Windows slot's launcher puts it in a job (#2521): the listener's `job` is that
+ * job's CPU seconds, ended processes' too, and is its running total.
  */
 export function runnerUse(procs, prev) {
   const kids = new Map();
@@ -965,7 +966,7 @@ export function runnerUse(procs, prev) {
     // A Linux runner that updated itself runs from bin.<version>: bin is a symlink there, and /proc resolves it.
     const m = /^(.*)[\\/]bin(?:\.[\d.]+)?[\\/]Runner\.Listener(?:\.exe)?$/i.exec(root.path ?? '');
     if (!m) continue;
-    const r = { dir: m[1], linux: root.reaped !== undefined, work: `${slashed(m[1])}/_work/`, total: 0, fresh: 0, mem: 0 };
+    const r = { dir: m[1], linux: root.reaped !== undefined, job: root.job, work: `${slashed(m[1])}/_work/`, total: 0, fresh: 0, mem: 0 };
     use.push(r);
     add(r, root);
   }
@@ -977,10 +978,11 @@ export function runnerUse(procs, prev) {
     if (r) add(r, p);
   }
   const runners = use.map((r) => {
+    if (r.job !== undefined) r.total = r.job;
     totals.set(r.dir, r.total);
     const before = prev?.totals?.get(r.dir);
     // No earlier total for this runner (it just started) counts all it has used.
-    const cpu = !prev ? null : !r.linux ? r.fresh : before === undefined ? r.total : Math.max(0, r.total - before);
+    const cpu = !prev ? null : !r.linux && r.job === undefined ? r.fresh : before === undefined ? r.total : Math.max(0, r.total - before);
     return { dir: r.dir, cpu, mem: r.mem };
   });
   return { runners, seen };
@@ -1050,10 +1052,11 @@ export class Sampler {
     const { code, output } = await this.run({ command: join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'), args }, process.env, SAMPLE_LIMIT_MS);
     if (code !== 0) throw new Error(`sample-load.ps1 ended with exit ${code}: ${output.split('\n').at(-1)}`);
     const raw = JSON.parse(output.split('\n').at(-1));
+    const jobs = new Map((raw.jobs ?? []).filter(Array.isArray));
     if (this.count % MSVC_EVERY === 1) this.msvc = (await this.msvcLook()) ?? this.msvc;
     return {
       ...(this.msvc === null ? {} : { msvc: this.msvc }),
-      procs: (raw.procs ?? []).map(([pid, ppid, path, cpu, mem, cmd]) => ({ pid, ppid, path, cpu, mem, ...(cmd ? { cmd } : {}) })),
+      procs: (raw.procs ?? []).map(([pid, ppid, path, cpu, mem, cmd]) => ({ pid, ppid, path, cpu, mem, ...(cmd ? { cmd } : {}), ...(jobs.has(pid) ? { job: jobs.get(pid) } : {}) })),
       queue: raw.queue ?? null,
       idle_sec: personIdle(raw.quser),
       hv: raw.hv ?? null,

@@ -317,6 +317,40 @@ test('on Windows a build cut off from its runner by Git Bash counts to the slot 
   );
 });
 
+test("a Windows slot in a job counts the job's CPU since the last look, processes that ended between looks too (#2521)", async () => {
+  const dir = 'C:\\citadel-pool\\peek-auras\\slot-3';
+  // The launcher's job holds the runner and every orphan Git Bash makes: its total (job) counts the ended ones too.
+  const procs = (job: number, rustc: number) => [
+    { pid: 10, ppid: 1, path: `${dir}\\bin\\Runner.Listener.exe`, cpu: 2, mem: 100, job },
+    { pid: 11, ppid: 10, path: `${dir}\\bin\\Runner.Worker.exe`, cpu: 3, mem: 100 },
+    { pid: 30, ppid: 99, path: 'C:\\Users\\x\\.rustup\\rustc.exe', cmd: `--out-dir ${dir}\\_work\\target`, cpu: rustc, mem: 500 },
+  ];
+  const first = runnerUse(procs(40, 10), null);
+  assert.deepEqual(first.runners, [{ dir, cpu: null, mem: 700 }]);
+  // 30 s on, rustc used 5 more, and rustcs and links that started and ended between the looks used 300: the job saw all of it.
+  assert.deepEqual(runnerUse(procs(345, 15), first.seen).runners, [{ dir, cpu: 305, mem: 700 }]);
+  // A slot with no job (its launcher couldn't make one) still counts its processes' own time.
+  const bare = procs(0, 10).map(({ job, ...p }) => p);
+  assert.deepEqual(
+    runnerUse(
+      bare.map((p) => (p.pid === 30 ? { ...p, cpu: 15 } : p)),
+      runnerUse(bare, null).seen,
+    ).runners,
+    [{ dir, cpu: 5, mem: 700 }],
+  );
+
+  // sample-load.ps1 hands the job totals over as [listener pid, CPU seconds].
+  let t = 1_000_000;
+  let job = 40;
+  const run = async () => ({ code: 0, output: JSON.stringify({ procs: [[10, 1, `${dir}\\bin\\Runner.Listener.exe`, 2, 100, '']], jobs: [[10, job]], queue: 0, quser: null, hv: null, temp: null }) });
+  const sampler = new Sampler({ os: 'windows', dir: '/', run, now: () => t, times: () => ({ idle: t / 2, total: t }), identity: () => ({ name: 's', repo: 'r' }) });
+  await sampler.take();
+  t += 30_000;
+  job = 70;
+  const s = (await sampler.take())!;
+  assert.equal(s.runners[0].cpu, Math.round((30 / (30 * s.cores)) * 1000) / 10);
+});
+
 test("a slot's name and repo read from a .runner written with GitHub's just-in-time keys (#2391)", async () => {
   const dir = mkdtempSync(join(tmpdir(), 'slot-'));
   try {

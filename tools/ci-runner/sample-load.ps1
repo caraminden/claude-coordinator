@@ -5,6 +5,7 @@
 .DESCRIPTION
   Citadel #534. Read-only: it changes nothing and touches no runner. The runner agent (runner-agent.mjs) runs it every
   30 seconds and works the numbers out itself; this only reads what Node can't see on Windows:
+    jobs      each slot runner's job CPU seconds (launch-slot.ps1's job, ended processes too) as [listener pid, seconds]
     procs     every process as [pid, parent pid, path, CPU seconds so far, memory bytes, its command line up to the
               first `_work` (a runner's work folder), or '' when it names none]: Git Bash cuts a build off from its
               runner, so that is how the agent finds whose it is (#2391)
@@ -35,6 +36,42 @@ $procs = @(Get-CimInstance -Query 'SELECT ProcessId, ParentProcessId, Executable
     , @([int]$_.ProcessId, [int]$_.ParentProcessId, [string]$_.ExecutablePath, [math]::Round(([double]$_.KernelModeTime + [double]$_.UserModeTime) / 1e7, 2), [long]$_.WorkingSetSize, $cmd)
   })
 
+# Each slot runner's job (launch-slot.ps1 makes it, #2521) as [listener pid, CPU seconds of everything that ran in it,
+# ended processes too]. A runner with no job is left out, and the agent counts its processes one by one.
+$jobs = @(Read-OrNull {
+    $listeners = @($procs | Where-Object { $_[2] -match '^(.*)\\bin(\.[\d.]+)?\\Runner\.Listener\.exe$' })
+    if ($listeners.Count) {
+      Add-Type -TypeDefinition @'
+using System; using System.Runtime.InteropServices;
+public static class SlotJobRead {
+  [StructLayout(LayoutKind.Sequential)]
+  struct Accounting {
+    public long TotalUserTime; public long TotalKernelTime; public long ThisPeriodUserTime; public long ThisPeriodKernelTime;
+    public uint PageFaults; public uint TotalProcesses; public uint ActiveProcesses; public uint TerminatedProcesses;
+  }
+  [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern IntPtr OpenJobObjectW(uint access, bool inherit, string name);
+  [DllImport("kernel32.dll", SetLastError = true)] static extern bool QueryInformationJobObject(IntPtr job, int infoClass, out Accounting info, int size, IntPtr returned);
+  [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+  // CPU seconds, or -1 when there is no such job.
+  public static double Seconds(string name) {
+    IntPtr job = OpenJobObjectW(0x4, false, name);
+    if (job == IntPtr.Zero) return -1;
+    try {
+      Accounting a;
+      if (!QueryInformationJobObject(job, 1, out a, Marshal.SizeOf(typeof(Accounting)), IntPtr.Zero)) return -1;
+      return (a.TotalUserTime + a.TotalKernelTime) / 1e7;
+    } finally { CloseHandle(job); }
+  }
+}
+'@
+      foreach ($l in $listeners) {
+        $null = $l[2] -match '^(.*)\\bin(\.[\d.]+)?\\Runner\.Listener\.exe$'
+        $sec = [SlotJobRead]::Seconds('Global\CitadelPoolSlot-' + ($Matches[1].TrimEnd('\').ToLowerInvariant() -replace '[^a-z0-9]+', '-'))
+        if ($sec -ge 0) { , @($l[0], [math]::Round($sec, 2)) }
+      }
+    }
+  })
+
 $queue = Read-OrNull { [int](Get-CimInstance -ClassName Win32_PerfFormattedData_PerfOS_System).ProcessorQueueLength }
 
 $quser = Read-OrNull {
@@ -59,7 +96,7 @@ $temp = Read-OrNull {
   if ($zones.Count) { [math]::Round((($zones | Measure-Object -Property CurrentTemperature -Maximum).Maximum / 10) - 273.15, 1) }
 }
 
-$out = @{ procs = $procs; queue = $queue; quser = $quser; hv = $hv; temp = $temp }
+$out = @{ procs = $procs; jobs = $jobs; queue = $queue; quser = $quser; hv = $hv; temp = $temp }
 if ($Restarts) {
   # Get-WinEvent throws when nothing matches: no hard restarts is an empty list.
   $found = Read-OrNull {

@@ -99,6 +99,31 @@ try {
   if ($config -isnot [string] -or $config -notmatch '^[A-Za-z0-9+/=]{100,}$') { throw "Citadel's answer isn't a runner config" }
   $env:ACTIONS_RUNNER_INPUT_JITCONFIG = $config
   Remove-Variable config
+  # The slot's job (#2521): the runner and all it starts run in it, so the agent (SYSTEM) reads the slot's whole CPU from
+  # it, ended processes' too, which Windows keeps nowhere else. Breakaway is refused (the default): Git Bash asks for it
+  # whenever a job allows it, so its processes would get out (#1268). sample-load.ps1 names the job from the slot the
+  # same way. No job (a desktop slot's person may lack the right to make a Global name) only leaves the agent counting
+  # processes as before.
+  try {
+    Add-Type -TypeDefinition @'
+using System; using System.Runtime.InteropServices;
+public static class SlotJob {
+  [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern IntPtr CreateJobObjectW(IntPtr attributes, string name);
+  [DllImport("kernel32.dll", SetLastError = true)] static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
+  [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
+  // The handle stays open for the launcher's life: the job lasts as long as it.
+  public static void Join(string name) {
+    IntPtr job = CreateJobObjectW(IntPtr.Zero, name);
+    if (job == IntPtr.Zero || !AssignProcessToJobObject(job, GetCurrentProcess())) throw new System.ComponentModel.Win32Exception();
+  }
+}
+'@
+    $jobName = 'Global\CitadelPoolSlot-' + ($Slot.TrimEnd('\').ToLowerInvariant() -replace '[^a-z0-9]+', '-')
+    [SlotJob]::Join($jobName)
+    Log "in job $jobName"
+  } catch {
+    Log "no job, so the agent counts the slot's processes one by one: $($_.Exception.Message)"
+  }
   Log "runner v$version, starting the runner"
   & cmd.exe /c "`"$Slot\run.cmd`" > `"$Slot\runner-console.log`" 2>&1"
   $code = $LASTEXITCODE

@@ -152,7 +152,7 @@ button.nav-item.add { width: 100%; text-align: left; background: none; border: 0
   :is(.sidebar, .shelf)[open] > summary { box-sizing: border-box; min-height: 1.9rem; }
   .sidebar[open] > summary { position: sticky; top: 0; z-index: 2; height: 2.4rem; margin-bottom: 0; padding-bottom: 0.5rem; background: var(--bg); }
   /* ...and so does everything down to Filters, under it; only the list scrolls (#2469). */
-  .sidebar[open] > .panel-pin { position: sticky; top: 2.4rem; z-index: 1; background: var(--bg); padding-bottom: 0.5rem; }
+  .sidebar[open] > .panel-pin { position: sticky; top: 2.4rem; z-index: 1; background: var(--bg); padding-bottom: 0.5rem; max-height: 60dvh; overflow-y: auto; overscroll-behavior: contain; }
   #log .msg :is(p, li, blockquote, h1, h2, h3, h4, h5, h6) { max-width: 100ch; }
   #log > .note { max-width: 100ch; margin-inline: auto; }
 }
@@ -204,7 +204,7 @@ button.nav-item.add { width: 100%; text-align: left; background: none; border: 0
   /* In a drawer the panel's bar closes it. */
   .panels > details.citadel-drawer > summary::after { content: '✕'; }
   /* The rows down to Filters stay under that bar too (#2469): its bottom edge is where they pin. */
-  .panels > details.citadel-drawer > .panel-pin { position: sticky; top: 2.25rem; z-index: 1; background: var(--bg); padding-bottom: 0.5rem; }
+  .panels > details.citadel-drawer > .panel-pin { position: sticky; top: 2.25rem; z-index: 1; background: var(--bg); padding-bottom: 0.5rem; max-height: 60dvh; overflow-y: auto; overscroll-behavior: contain; }
   /* ...and stays at the top while the list under it scrolls, so ✕ is always in reach. */
   .panels > details.citadel-drawer > summary {
     position: sticky; z-index: 2; top: calc(-0.75rem - var(--top-inset)); min-height: 2.5rem; background: var(--bg);

@@ -3,7 +3,7 @@
 // the turn's own Claude login (sender pays) and draws on that person's plan. On every turn's PATH (src/turn-launch.ts pins
 // this file with cloud-turn.mjs and cloud-run-vm.mjs beside it), so it imports nothing that reaches the database.
 //
-//   citadel-cloud run [--minutes 30] [--files a,b] [--out <dir>] -- <command>
+//   citadel-cloud run [--minutes 30] [--files a,b] [--out <dir>] [--windows] -- <command>
 //       A command job: <command> (bash) runs where Cara's four priorities put it (pickPlace below): a PC lending this
 //       scheme CI with room, GitHub's free runners on a public repo, a cloud session on your branch's last commit, or
 //       perigee's own heavy-job slot. Wherever it runs its output streams here; in the cloud its runner pushes a progress

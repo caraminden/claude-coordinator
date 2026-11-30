@@ -4,7 +4,8 @@
 // page's ordinary save, so it is a version History can undo.
 import { execFile } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
-import { AUTH_VARS, resolveClaudeLater, type TurnPlace } from './claude-link.ts';
+import { AUTH_VARS, podmanEnv, resolveClaudeLater, type TurnPlace } from './claude-link.ts';
+import { hideSecrets } from './secrets.ts';
 import { BUILT_INS, isAgentFile, isKit, onFailText, whenText, type OnFail, type ReviewEntry } from './review-set.ts';
 
 /** How it works with the others (Q7, phase 3), which the agent may set on a scheme's own entries besides the body. */
@@ -121,6 +122,8 @@ export interface OneShot {
   model?: string;
   effort?: string;
   system?: string;
+  /** What the call cost, whenever Claude reported it, a failed answer's too (#2489: a call on an API key counts against its cap). */
+  onCost?: (usd: number) => void;
 }
 
 /** runDescribe with what it cost: the model's text and the call's dollars, as Claude reported them (null when it didn't). */
@@ -134,17 +137,21 @@ export async function runOneShot(place: TurnPlace, prompt: string, o: OneShot): 
     env = place.env ? { ...Object.fromEntries(Object.entries(o.hostEnv).filter(([k]) => !AUTH_VARS.includes(k))), ...place.env } : o.hostEnv;
   } else {
     await place.ensure();
-    const cenv = Object.entries(place.env).flatMap(([k, v]) => ['-e', `${k}=${v}`]);
-    argv = ['podman', 'exec', '-i', '-w', place.turnsDir, ...cenv, place.container, await resolveClaudeLater(o.claudeBin), ...ARGS];
-    env = Object.fromEntries(Object.entries(process.env).filter((e): e is [string, string] => e[1] !== undefined));
+    const cenv = podmanEnv(place.env);
+    argv = ['podman', 'exec', '-i', '-w', place.turnsDir, ...cenv.flags, place.container, await resolveClaudeLater(o.claudeBin), ...ARGS];
+    // podman gets the server's environment, plus the person's API key on an API call (podmanEnv: never in argv).
+    env = { ...Object.fromEntries(Object.entries(process.env).filter((e): e is [string, string] => e[1] !== undefined)), ...cenv.pass };
     running.set(place.container, describesIn(place.container) + 1);
   }
+  // The person's API key, on a call that runs on it (#2489): never in what goes back to them.
+  const key = place.env?.ANTHROPIC_API_KEY;
+  const hide = (text: string) => (key ? hideSecrets(text, new Map([['ANTHROPIC_API_KEY', key]])) : text);
   try {
     const out = await new Promise<string>((done, fail) => {
       const child = execFile(argv[0], argv.slice(1), { cwd: place.host ? o.cwd : undefined, env, timeout: o.timeoutMs ?? TIMEOUT_MS, maxBuffer: 4 << 20 }, (err, stdout, stderr) => {
         // err.message is the whole command line: people read this, so say what happened instead.
         const why = () => (err!.killed ? `it ran past ${Math.round((o.timeoutMs ?? TIMEOUT_MS) / 1000)} s` : stderr.trim().split('\n').pop() || `Claude stopped with no answer (exit ${err!.code ?? err!.signal})`);
-        if (err && !stdout) fail(new Error(`The agent didn't answer: ${why().slice(0, 300)}`));
+        if (err && !stdout) fail(new Error(`The agent didn't answer: ${hide(why()).slice(0, 300)}`));
         else done(stdout);
       });
       child.stdin?.end(prompt);
@@ -153,10 +160,12 @@ export async function runOneShot(place: TurnPlace, prompt: string, o: OneShot): 
     try {
       r = JSON.parse(out);
     } catch {
-      throw new Error(`The agent didn't answer: ${out.trim().slice(0, 300)}`);
+      throw new Error(`The agent didn't answer: ${hide(out.trim()).slice(0, 300)}`);
     }
-    if (r?.is_error || typeof r?.result !== 'string') throw new Error(`The agent didn't answer: ${String(r?.result ?? r?.subtype ?? 'no result').slice(0, 300)}`);
-    return { text: r.result, cost: typeof r.total_cost_usd === 'number' ? r.total_cost_usd : null };
+    const cost = typeof r?.total_cost_usd === 'number' && Number.isFinite(r.total_cost_usd) ? r.total_cost_usd : null;
+    if (cost !== null) o.onCost?.(cost);
+    if (r?.is_error || typeof r?.result !== 'string') throw new Error(`The agent didn't answer: ${hide(String(r?.result ?? r?.subtype ?? 'no result')).slice(0, 300)}`);
+    return { text: hide(r.result), cost };
   } finally {
     if (!place.host) running.set(place.container, describesIn(place.container) - 1);
   }

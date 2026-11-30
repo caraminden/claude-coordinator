@@ -23,11 +23,15 @@ import { appendFile, copyFile, cp, mkdir, readFile, realpath, rm, stat, writeFil
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { ClaudeEvent } from './claude-events.ts';
-import { AUTH_VARS, isAuthFailure, resolveClaudeLater, type TurnPlace } from './claude-link.ts';
+import { API_ACCOUNT } from './account-pick.ts';
+import { AUTH_VARS, isAuthFailure, podmanEnv, resolveClaudeLater, type TurnPlace } from './claude-link.ts';
 import type { Contraptions } from './contraptions.ts';
 import type { ContraptionRow, Store } from './db.ts';
 import { blockText, claudeParts, codexModelFor, codexSwitchKey, fitLog, isCodexModel, readParts, toClaudePreamble, CODEX_WAITING } from './codex.ts';
 import { USAGE_LIMIT, turnEnv, tripwireConfig } from './turn-launch.ts';
+import { ACCOUNT_ERROR } from './turn-outcome.ts';
+import { hideSecretsIn } from './secrets.ts';
+import type { ApiSpendKind } from './db/turns.ts';
 import { clockTime, parseResetTime, ZONE } from './pacific.ts';
 import { realClock, type Clock } from './clock.ts';
 import type { ImageBlock } from './turn-images.ts';
@@ -263,6 +267,8 @@ interface Live {
   media: MediaTurn | null;
   /** What the model got and said, for the audit row (#844): set once claude is about to start. */
   audit: { model: string | null; system: string; prompt: string; output: string } | null;
+  /** The person's API key, by name, while they have one added (#2489): hidden in everything the turn sends out or keeps. */
+  hide: Map<string, string> | null;
 }
 
 /** How long a turn's audit row is kept (#844), and how much of each text it holds. */
@@ -274,10 +280,25 @@ export const AUDIT_STEER = '\n\n--- sent during the turn ---\n';
 
 /** An app session as the account pick knows it (ClaudePlaces.place). */
 const appWarmKey = (contraption: number, session: string) => `app:${contraption}:${session}`;
+/**
+ * The last Claude session run in a config folder and working folder, and its running total (#2489): claude carries a session's
+ * total_cost_usd over on --resume only when it was the last one run there, so a turn's own cost is the rise since then.
+ */
+const appCostKey = (person: number, configDir: string, cwd: string) => `app-cost:${person}:${sha256(`${configDir}\n${cwd}`).slice(0, 16)}`;
+type AppCost = { session: string; total: number };
 
 export interface ClaudePlaces {
-  /** `warm` names the session a turn resumes (`app:<contraption>:<name>`), which stays on its account while its cache is warm (#793). */
-  place(uid: number | null, warm?: string): TurnPlace | null;
+  /**
+   * `warm` names the session a turn resumes (`app:<contraption>:<name>`), which stays on its account while its cache is warm (#793).
+   * `api`: the person's API key may take it once every plan is full (#2489; ClaudeLink.place).
+   */
+  place(uid: number | null, warm?: string, taskmaster?: boolean, only?: number[], api?: boolean): TurnPlace | null;
+  /** A turn starts on the person's API key: it holds room under the key's cap until the returned call (ClaudeLink.apiTurn). */
+  apiTurn?(uid: number): () => void;
+  /** What a turn on the person's API key cost, counted against its cap (ClaudeLink.keepApiSpend). */
+  keepApiSpend?(uid: number, cost: number, kind: ApiSpendKind, projectId: number | null): void;
+  /** The person's API key, to hide in what their turns send out; null with none (ClaudeLink.apiKey). */
+  apiKey?(uid: number): string | null;
   /** A Claude turn of session `key` ended on `account` (ClaudeLink.ran). */
   ran?(uid: number, key: string, account: number): void;
   /** The server login's Codex-only container (#341), whose place() is the host. */
@@ -470,13 +491,19 @@ export class ContraptionTurns {
     if (this.names.has(key)) return fail('busy', `A turn is already running in ${req.session}`);
     if (c.turn_cap && this.store.contraptionTurnsSince(c.id, req.person, dayStart()) >= c.turn_cap) return fail('limit', `${c.title}'s cap of ${c.turn_cap} turns a day is used up for this person`);
     const known = !req.fresh && this.store.contraptionSession(c.id, req.person, req.session);
-    const place = this.claude.place(req.person, known ? appWarmKey(c.id, req.session) : undefined);
-    if (!place) return fail('no_plan', "This person hasn't linked their Claude in Citadel (Settings → Claude), or it needs linking again");
-
     // The server login's Codex turns run in its Codex-only container (#341); its Claude turns, and the session's bookkeeping, stay on the host.
     // A blind turn is Claude's only (Codex's own prompt and folder aren't proven clean), whatever the switch says.
     const wantCodex = isCodexModel(req.model) || (!req.blind && !!this.store.getSetting<boolean>(codexSwitchKey(req.person)));
     if (wantCodex && req.imageBlocks?.length) return fail('bad_request', 'images need a Claude turn: this one runs on Codex');
+    // Once every plan is full, a Claude turn carries on on the person's API key, up to its cap (#2489, Cara 2026-11-29: "Yes, them too").
+    const place = this.claude.place(req.person, known ? appWarmKey(c.id, req.session) : undefined, false, undefined, !wantCodex);
+    if (!place) return fail('no_plan', "This person hasn't linked their Claude in Citadel (Settings → Claude), or it needs linking again");
+    const apiKey = this.claude.apiKey?.(req.person);
+    const hide = apiKey ? new Map([['ANTHROPIC_API_KEY', apiKey]]) : null;
+    if (hide) {
+      const raw = emit;
+      emit = (event, data) => raw(event, hideSecretsIn(data, hide));
+    }
     const at = (wantCodex && place.host && !this.codexWhy(req.person) && this.claude.codexPlace(req.person)) || place;
 
     // Busy only once the turn is recorded, so a throw here can't leave the name busy until a restart (#468 S04-8).
@@ -500,6 +527,7 @@ export class ContraptionTurns {
       replied: false,
       steers: new Set(),
       audit: null,
+      hide,
       media: req.media ? { person: req.person, name: c.name, home: c.home_scheme, emit, codex: this.codexAt(req.person, place) } : null,
     };
     this.names.add(key);
@@ -514,6 +542,7 @@ export class ContraptionTurns {
     let lastMessage: string | null = null;
     const out: Emit = (event, data) => {
       if (event === 'start' && retrying) return;
+      if (hide) data = hideSecretsIn(data, hide); // before the audit keeps any of it
       if (event !== 'start') sent = true;
       // A new message id, or a tool call since the last text, starts a new paragraph, as the chat shows it (#1726).
       if (event === 'tool' && (data as { parent: string | null }).parent === null) toolSince = true;
@@ -528,6 +557,9 @@ export class ContraptionTurns {
       }
       emit(event, data);
     };
+    // An API turn holds room under the key's cap (#2489), taken with no wait since the pick, so two turns at once can't both
+    // slip under it; ended in the finally.
+    let unhold = place.account === API_ACCOUNT ? (this.claude.apiTurn?.(req.person) ?? null) : null;
     try {
       // Private, and new: mkdir without `recursive` fails on a folder that is already there, as mkdtemp would.
       if (blind?.root) await mkdir(blind.root, { mode: 0o700 });
@@ -535,7 +567,9 @@ export class ContraptionTurns {
       if (r.retry) {
         // The limit moved this person's turns to their next account; turn() carries the session's transcript over to it.
         retrying = true;
-        const next = this.claude.place(req.person, known ? appWarmKey(c.id, req.session) : undefined);
+        const next = this.claude.place(req.person, known ? appWarmKey(c.id, req.session) : undefined, false, undefined, true);
+        unhold?.();
+        unhold = next?.account === API_ACCOUNT ? (this.claude.apiTurn?.(req.person) ?? null) : null;
         await rm(dir.onHost, { recursive: true, force: true }); // turn() makes it again
         live.replied = false;
         live.steers.clear();
@@ -547,6 +581,7 @@ export class ContraptionTurns {
     } catch (err) {
       fail('failed', String(thrown(err).message ?? err).slice(0, 300));
     } finally {
+      unhold?.();
       this.live.delete(id);
       this.names.delete(key);
       this.store.endContraptionTurn(id, outcome, usage);
@@ -715,11 +750,12 @@ export class ContraptionTurns {
       const exe = codex ? process.execPath : await resolveClaudeLater(this.claudeBin);
       // A blind turn makes its random folder inside the container, and runs there.
       const [wd, script, more] = blind ? [BLIND_ROOT, 'echo $$ > "$0"; mkdir -p "$1" && cd "$1" && shift && exec "$@"', [blind.cwd]] : [runIn.cwd, 'echo $$ > "$0"; exec "$@"', []];
-      cmdArgs = ['exec', '-i', '-w', wd, ...Object.entries(env).flatMap(([k, v]) => ['-e', `${k}=${v}`]), at.container, 'sh', '-c', script, join(dir.inside, 'pid'), ...more, exe, ...argv];
+      cmdArgs = ['exec', '-i', '-w', wd, ...podmanEnv(env).flags, at.container, 'sh', '-c', script, join(dir.inside, 'pid'), ...more, exe, ...argv];
     }
     if (live.stopped) return { outcome: live.stopped, usage: null };
 
-    const child = spawn(cmd, cmdArgs, { cwd: at.host ? where.cwd : undefined, env: at.host ? env : turnEnv(this.env), detached: true, stdio: ['pipe', 'pipe', 'pipe'] });
+    // podman gets the server's environment, plus the person's API key on an API turn (podmanEnv: never in argv).
+    const child = spawn(cmd, cmdArgs, { cwd: at.host ? where.cwd : undefined, env: at.host ? env : { ...turnEnv(this.env), ...podmanEnv(env).pass }, detached: true, stdio: ['pipe', 'pipe', 'pipe'] });
     live.child = child;
     emit('start', { turn: live.id, session: req.session, claudeSession, provider, model });
     child.stdin!.on('error', () => {}); // claude exited without reading it all
@@ -844,6 +880,7 @@ export class ContraptionTurns {
     });
     clearTimeout(timer);
     if (!codex) this.claude.ran?.(req.person, appWarmKey(c.id, req.session), place.account ?? 1);
+    if (!codex) this.keepCost(c, req.person, place, where, blind, result);
     if (codex) {
       // This turn's log joins the session's, for the way back to Claude; its folder goes when the turn ends.
       let log = '';
@@ -874,7 +911,7 @@ export class ContraptionTurns {
       // Checked again at the end: the person may have opted out, or deleted the session, while the turn ran.
       if (kept && keepAt && !this.store.getSetting(optOutKey(req.person)) && this.store.contraptionSession(c.id, req.person, req.session)) {
         try {
-          await keepTurn(keepAt, {
+          const keep = {
             at: Date.now(),
             turn: live.id,
             prompt: req.prompt,
@@ -890,7 +927,9 @@ export class ContraptionTurns {
             calls: [...kept.calls.values()],
             text: cap(kept.text),
             stop: String(result.stop_reason ?? result.subtype ?? 'end_turn'),
-          });
+          };
+          // The replay file is kept on disk: the person's API key never goes into it (#2489).
+          await keepTurn(keepAt, live.hide ? hideSecretsIn(keep, live.hide) : keep);
           // And after: an opt-out or delete during the write's awaits records itself first, then drops files, so one of the two removes it.
           if (this.store.getSetting(optOutKey(req.person)) || !this.store.contraptionSession(c.id, req.person, req.session)) await rm(keepAt, { force: true });
         } catch (err) {
@@ -908,6 +947,13 @@ export class ContraptionTurns {
       if (r?.next && canRetry() && !live.stopped) return { outcome: 'retry', usage, retry: true };
       if (r && !r.next && r.resetAt < until) line += ` Another of this person's Claude accounts resets first, at ${clockTime(r.resetAt, ZONE)}.`;
       return error('limit', line);
+    }
+    // An API key's account problem (its credit used up, a key revoked) is its key's (#2489, as a minion's turn, #2487): the key
+    // stops, and the turn goes back to a plan while nothing has gone out.
+    if (!codex && place.account === API_ACCOUNT && (isAuthFailure(why) || ACCOUNT_ERROR.test(why))) {
+      this.claude.expire(req.person, API_ACCOUNT);
+      if (canRetry() && !live.stopped) return { outcome: 'retry', usage, retry: true };
+      return error('no_plan', `This person's API key stopped working (${why.split('\n')[0].slice(0, 200)}): it's off until they add it again in Citadel (Settings → Your account → Claude)`);
     }
     // A Codex turn's 401 is OpenAI's: it says nothing about the Claude sign-in.
     if (!codex && isAuthFailure(why)) {
@@ -934,6 +980,23 @@ export class ContraptionTurns {
   }
 
   /** Stop a running turn: its process group on the host, claude itself in a container. */
+  /**
+   * Count a Claude turn's own cost (#2489): the rise in its session's running total since the last session run in its folders
+   * (appCostKey). Kept on every account, so a session that moves onto the person's API key counts only what it spends there;
+   * on the key, it goes against the key's cap.
+   */
+  private keepCost(c: ContraptionRow, person: number, place: TurnPlace, where: { cwd: string; configDir: string }, blind: Blind | null, result: ClaudeEvent | null) {
+    const total = result?.total_cost_usd;
+    if (typeof total !== 'number' || !Number.isFinite(total) || total < 0) return;
+    const session = typeof result?.session_id === 'string' ? result.session_id : null;
+    // A blind turn's folder is its own and goes with it: nothing runs there again.
+    const key = blind || !session ? null : appCostKey(person, where.configDir, where.cwd);
+    const last = key ? this.store.getSetting<AppCost>(key) : undefined;
+    const base = last && last.session === session && last.total <= total ? last.total : 0;
+    if (key) this.store.setSetting(key, { session: session!, total } satisfies AppCost);
+    if (place.account === API_ACCOUNT) this.claude.keepApiSpend?.(person, total - base, 'app', c.home_scheme);
+  }
+
   private stop(live: Live, why: 'timeout' | 'canceled') {
     if (live.stopped) return;
     live.stopped = why;

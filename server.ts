@@ -1343,6 +1343,12 @@ runner.onRetryFailed = (ticketId, text) => {
   if (ticket && ticket.kind !== 'coordinator') tellTaskmaster(app, ticket, text, false, true, 'ask', true).catch((e) => console.error(`[fail-retry] minion ${ticketId}:`, e));
 };
 runner.onSpendAlert = (ticketId, text, eventId, person) => notify(ticketId, { kind: 'spend', text, eventId, also: person ? store.getUser(person)?.name : undefined });
+// An app chat's or review's turn took a person's API key past 80% or 100% of its cap (#2489): they have no minion's chat to say it
+// in, so their own Taskmaster's chat in that scheme says it, with the same push a minion's turn gives.
+claudeLink.onApiMark = (uid, projectId, text) => {
+  const taskmaster = projectId === null ? undefined : store.coordinatorFor(projectId, uid);
+  if (taskmaster) runner.onSpendAlert(taskmaster.id, text, runner.emit(taskmaster.id, 'note', { text }).id, uid);
+};
 
 // Chained minions (create_ticket's start_after): one starts with its held brief once its leader's work is in (src/wake.ts startChained).
 const startChain = (c: Chain, why: string) => startChained(c, why, { store, runner, waiters });

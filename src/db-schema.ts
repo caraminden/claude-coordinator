@@ -1059,4 +1059,14 @@ CREATE TABLE IF NOT EXISTS app_requests (
 );
 CREATE INDEX IF NOT EXISTS app_requests_ticket ON app_requests(ticket_id, status);
 CREATE INDEX IF NOT EXISTS app_requests_app ON app_requests(contraption, status);
+-- App chats' and reviews' turns on a person's API key (#2489): they have no minion, so no turns row, yet count against the key's cap
+-- (ClaudeLink.apiSpent sums these with the turns rows on the API account). payer is null for the server login, as on turns.
+CREATE TABLE IF NOT EXISTS api_spend (
+  id INTEGER PRIMARY KEY,
+  payer INTEGER,
+  ended_at INTEGER NOT NULL,
+  cost_usd REAL NOT NULL,
+  kind TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS api_spend_payer ON api_spend(payer, ended_at);
 `;

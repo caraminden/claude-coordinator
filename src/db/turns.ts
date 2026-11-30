@@ -1,4 +1,5 @@
 // Turns: what each cost, their steps' times, and spend by minion, day and payer (#1313: src/db.ts by area).
+import { API_ACCOUNT } from '../account-pick.ts';
 import { type FinishedStep, STEP_RATIO, type SpendRowRaw, type Turn, type TurnResult } from '../db-rows.ts';
 import type { GruntRow } from '../grunts.ts';
 import type { KeepaliveRow } from '../keepalive.ts';
@@ -6,6 +7,9 @@ import type { PromptHashes } from '../prompt-hashes.ts';
 import { scoped } from '../read-scope.ts';
 import { turnRow } from '../turn-row.ts';
 import type { Store } from '../db.ts';
+
+/** What kind of turn without a minion ran on an API key (#2489): an app chat's, or a review's. */
+export type ApiSpendKind = 'app' | 'review';
 
 export const turnQueries = {
   /**
@@ -157,9 +161,22 @@ export const turnQueries = {
     return this.db.prepare('SELECT u.payer, t.project_id, SUM(u.cost_usd) AS cost FROM turns u JOIN tickets t ON t.id = u.ticket_id WHERE u.ended_at >= ? GROUP BY u.payer, t.project_id').all(since) as unknown as { payer: number | null; project_id: number; cost: number }[];
   },
 
-  /** What one payer's turns on exactly account `account` cost since `since`, with no account-1 fallback: the API account's spend (#2487). */
-  spendOnAccount(this: Store, payer: number | null, account: number, since: number): number {
-    return (this.db.prepare('SELECT COALESCE(SUM(cost_usd), 0) AS c FROM turns WHERE payer IS ? AND account = ? AND ended_at >= ?').get(payer, account, since) as { c: number }).c;
+  /**
+   * What one payer's API key has cost since `since` (#2487, #2489): their minions' turns on the API account, plus their app chats'
+   * and reviews' turns on it (api_spend), which have no turns row.
+   */
+  apiSpend(this: Store, payer: number | null, since: number): number {
+    return (
+      this.db
+        .prepare(`SELECT (SELECT COALESCE(SUM(cost_usd), 0) FROM turns WHERE payer IS ? AND account = ${API_ACCOUNT} AND ended_at >= ?)
+          + (SELECT COALESCE(SUM(cost_usd), 0) FROM api_spend WHERE payer IS ? AND ended_at >= ?) AS c`)
+        .get(payer, since, payer, since) as { c: number }
+    ).c;
+  },
+
+  /** An app chat's or review's turn that ran on the payer's API key (#2489): what it cost, so its cap holds it. */
+  keepApiSpend(this: Store, payer: number | null, cost: number, kind: ApiSpendKind) {
+    this.db.prepare('INSERT INTO api_spend (payer, ended_at, cost_usd, kind) VALUES (?, ?, ?, ?)').run(payer, Date.now(), cost, kind);
   },
 
   /** What one payer's turns on one of their accounts cost since `since`; a turn from before #905 kept no account and counts as account 1's. */

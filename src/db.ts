@@ -385,6 +385,7 @@ export const SCHEMA_HISTORY = [
   [137, 'sched_would: where the scheduler, watching only, would have put each job in the books (Plot 13 S1, #2432)'],
   [138, 'app_requests: minions asking contraptions for data (#2459)'],
   [139, 'sched_jobs.booked_at: when the scheduler booked a job on a machine switched on to place through it (Plot 13 S3, #2434)'],
+  [140, "api_spend: app chats' and reviews' turns on a person's API key, counted against its cap (#2489)"],
 ] as const;
 export const SCHEMA_VERSION = SCHEMA_HISTORY.at(-1)![0];
 

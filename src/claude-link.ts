@@ -15,6 +15,7 @@ import { appFolder, slotsOf } from './app-services.ts';
 import { Containers, specHash, type CmdResult, type ContainerSpec, type Mount } from './containers.ts';
 import type { Credentials } from './credentials.ts';
 import type { Store } from './db.ts';
+import type { ApiSpendKind } from './db/turns.ts';
 import { accountReady, accountUsageKey, API_ACCOUNT, pickAccount, planSize, PLAN_SIZES, WARM_MS, type Meter, type Pick } from './account-pick.ts';
 import { HttpError } from './http.ts';
 import { claudeConfigDir, hostAccountDir, projectSlug, trustHostAccounts } from './sessions.ts';
@@ -106,6 +107,16 @@ export async function imageHashAsync(dir: string): Promise<string> {
 
 /** Variables that would win over the container's own sign-in (Claude Code's auth precedence), so a container turn never gets the server's. */
 export const AUTH_VARS = ['ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_BASE_URL', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY'];
+
+/**
+ * `podman exec`'s -e flags for `env`, and what podman's own environment adds (#2489): a person's API key goes by name only
+ * (`-e ANTHROPIC_API_KEY`, which podman reads from its own environment), never as `NAME=value` in argv, where `ps` shows
+ * it to every account on the box.
+ */
+export function podmanEnv(env: Record<string, string>): { flags: string[]; pass: Record<string, string> } {
+  const flags = Object.entries(env).flatMap(([k, v]) => ['-e', k === 'ANTHROPIC_API_KEY' ? k : `${k}=${v}`]);
+  return { flags, pass: env.ANTHROPIC_API_KEY ? { ANTHROPIC_API_KEY: env.ANTHROPIC_API_KEY } : {} };
+}
 
 /** Turn errors that mean the sign-in itself was refused, not a limit or an outage. */
 export function isAuthFailure(text: string): boolean {
@@ -283,6 +294,13 @@ export class ClaudeLink {
   private apiStarts = new Map<number, number[]>();
   /** How many of a person's turns run on their API key now (server.ts: Runner.onApiKey). */
   apiRunning?: (uid: number) => number;
+  /** App chats' and reviews' turns running on each person's API key now (apiTurn, #2489): each holds room under its cap too. */
+  private apiSide = new Map<number, number>();
+  /**
+   * An app chat's or review's turn took its person's API key past a mark (80% or 100% of its cap, apiSpendMark), in scheme
+   * `projectId` (the app's home scheme, or the scheme the review ran for; null with neither): server.ts tells them.
+   */
+  onApiMark: (uid: number, projectId: number | null, text: string) => void = () => {};
   private home = homedir();
   /** Whether turns are running in a container right now (it isn't restarted under them). */
   /** How many turns run in a container now. */
@@ -430,7 +448,31 @@ export class ClaudeLink {
 
   /** What the person's API account has cost since its key was added: its turns' cost at API prices, Claude Code's own count. */
   apiSpent(uid: number, since: number): number {
-    return this.store.spendOnAccount(this.serverLogin(uid) ? null : uid, API_ACCOUNT, since);
+    return this.store.apiSpend(this.serverLogin(uid) ? null : uid, since);
+  }
+
+  /**
+   * An app chat's or review's turn starts on `uid`'s API key (#2489; place's pick, made just before with no wait between):
+   * it holds API_TURN_HOLD_USD under the cap until the returned call, which ends it. Call that once, when the turn ends.
+   */
+  apiTurn(uid: number): () => void {
+    this.apiSide.set(uid, (this.apiSide.get(uid) ?? 0) + 1);
+    let held = true;
+    return () => {
+      if (!held) return;
+      held = false;
+      const n = (this.apiSide.get(uid) ?? 1) - 1;
+      if (n > 0) this.apiSide.set(uid, n);
+      else this.apiSide.delete(uid);
+    };
+  }
+
+  /** Keep what an app chat's or review's turn on `uid`'s API key cost (#2489), and tell them once it passes a mark. */
+  keepApiSpend(uid: number, cost: number, kind: ApiSpendKind, projectId: number | null) {
+    if (!Number.isFinite(cost) || cost <= 0) return;
+    this.store.keepApiSpend(this.serverLogin(uid) ? null : uid, cost, kind);
+    const mark = this.apiSpendMark(uid);
+    if (mark) this.onApiMark(uid, projectId, mark);
   }
 
   /** Whether a new turn fits under the API key's cap: its spend plus API_TURN_HOLD_USD for each API turn running or starting. */
@@ -438,7 +480,7 @@ export class ClaudeLink {
     const v = this.apiView(uid, now);
     const starting = (this.apiStarts.get(uid) ?? []).filter((at) => now - at < API_START_MS);
     this.apiStarts.set(uid, starting);
-    return !!v?.ready && v.spent_usd + (starting.length + (this.apiRunning?.(uid) ?? 0)) * API_TURN_HOLD_USD < v.cap_usd;
+    return !!v?.ready && v.spent_usd + (starting.length + (this.apiRunning?.(uid) ?? 0) + (this.apiSide.get(uid) ?? 0)) * API_TURN_HOLD_USD < v.cap_usd;
   }
 
   /** The API account as Settings shows it, or null with none added. Never the key. */
@@ -671,9 +713,13 @@ export class ClaudeLink {
     return home && join(home, accountDir(n));
   }
 
-  /** Every linked account's config folder, as this server sees it (an app turn's session may sit in another account's after a switch, #785). */
+  /**
+   * Every linked account's config folder, as this server sees it (an app turn's session may sit in another account's after a switch,
+   * #785), and the API account's while a key is added (#2489: an app turn runs there once every plan is full).
+   */
   configDirs(uid: number): string[] {
-    return (this.accounts(uid)?.accounts ?? []).flatMap((a) => this.configDir(uid, a.n) ?? []);
+    const ns = [...(this.accounts(uid)?.accounts ?? []).map((a) => a.n), ...(this.apiCred(uid) ? [API_ACCOUNT] : [])];
+    return ns.flatMap((n) => this.configDir(uid, n) ?? []);
   }
 
   /**

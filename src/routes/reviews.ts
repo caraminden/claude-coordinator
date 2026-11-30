@@ -6,6 +6,7 @@ import { BUILT_INS, calibratedText, isAgentFile, isKit, loadStarters, readAgentF
 import { describeCron, loadTemplates, templateFields, templateVars } from '../schedules.ts';
 import { describePrompt, readProposals, runDescribe } from '../review-describe.ts';
 import { turnEnv } from '../turn-launch.ts';
+import { API_ACCOUNT } from '../account-pick.ts';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Project, Ticket } from '../db.ts';
@@ -264,16 +265,23 @@ export const reviewRoutes: Route[] = [
       const { text } = (await readJson(req)) ?? {};
       if (typeof text !== 'string' || !text.trim() || text.length > 2000) throw new HttpError(400, 'Describe the change in 1 to 2,000 characters');
       const uid = session.uid!; // who: ['person']
-      const place = app.claude.place(uid);
+      // Once every plan is full, it runs on the person's API key, up to its cap (#2489, Cara 2026-11-29: "Yes, them too").
+      const place = app.claude.place(uid, undefined, false, undefined, true);
       if (!place) throw new HttpError(409, "Your Claude plan isn't linked (Settings → Your account), so there's no login of yours to run the agent on");
-      await ensure(app, project);
-      const entries = app.store.reviews.list(project.id);
-      let reply: string;
+      // On the key, it holds room under the cap from the pick (no wait between) to its end, and its cost counts against it.
+      const api = place.account === API_ACCOUNT;
+      const unhold = api ? app.claude.apiTurn(uid) : null;
       try {
-        reply = await runDescribe(place, describePrompt(text.trim(), entries), { claudeBin: process.env.CLAUDE_BIN ?? 'claude', hostEnv: turnEnv(process.env), cwd: join(app.claude.turnsDir(uid), 'review-describe') });
+        await ensure(app, project);
+        const entries = app.store.reviews.list(project.id);
+        const onCost = api ? (usd: number) => app.claude.keepApiSpend(uid, usd, 'review', project.id) : undefined;
+        const reply = await runDescribe(place, describePrompt(text.trim(), entries), { claudeBin: process.env.CLAUDE_BIN ?? 'claude', hostEnv: turnEnv(process.env), cwd: join(app.claude.turnsDir(uid), 'review-describe'), onCost });
         return json(res, 200, readProposals(reply, entries));
       } catch (err) {
+        if (err instanceof HttpError) throw err;
         throw new HttpError(502, thrown(err).message ?? String(err));
+      } finally {
+        unhold?.();
       }
     },
   },

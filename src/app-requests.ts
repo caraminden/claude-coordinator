@@ -48,7 +48,7 @@ function refusal(app: App, user: User | undefined, projectId: number, c: Contrap
   const scheme = app.store.getProject(projectId)!.name;
   if (!user) return 'No such person';
   if (user.disabled_at) return `${user.name}'s account is disabled`;
-  if (!app.store.canSee({ uid: user.id, admin: !!user.admin }, projectId)) return `${user.name} isn't a member of ${scheme}`;
+  if (!app.store.inScheme(user.id, projectId)) return `${user.name} isn't a member of ${scheme}`;
   if (!app.contraptions.enabled(c.name, user.id)) return `${user.name} doesn't have ${c.title} enabled`;
   return null;
 }
@@ -206,6 +206,7 @@ export async function tellCancel(app: App, r: AppRequest, why: string) {
 /** A dismissed minion's open requests end as cancelled, each app told; nobody is woken (no expiry, Cara's F3). */
 export function cancelRequestsOf(app: App, ticketId: number) {
   for (const r of app.store.ticketAppRequests(ticketId, true)) {
+    lastProgress.delete(r.id);
     if (app.store.endAppRequest(r.id, 'cancelled', 'dismissed', null, Date.now())) void tellCancel(app, r, 'cancelled');
   }
 }
@@ -226,6 +227,7 @@ export async function contraptionRequest({ req, res, app, params, caller }: Ctx)
     const r = typeof body.cancel === 'string' ? store.appRequest(body.cancel) : undefined;
     if (!r || r.ticket_id !== ticket.id || r.contraption !== c.name) throw new HttpError(404, `No request ${String(body.cancel)} of yours in ${c.title}`);
     if (!store.endAppRequest(r.id, 'cancelled', 'minion', null, Date.now())) throw ended(store.appRequest(r.id)!);
+    lastProgress.delete(r.id);
     void tellCancel(app, r, 'cancelled');
     return json(res, 200, { cancelled: r.id });
   }
@@ -277,6 +279,7 @@ export async function contraptionRequest({ req, res, app, params, caller }: Ctx)
   };
   store.addAppRequest(r);
   const fail = (why: string, status = 502): never => {
+    lastProgress.delete(r.id);
     store.endAppRequest(r.id, 'failed', 'app', why, Date.now());
     throw new HttpError(status, why);
   };
@@ -299,7 +302,9 @@ export async function contraptionRequest({ req, res, app, params, caller }: Ctx)
       return fail(`${c.title}'s answer had bad files: ${thrown(err).message}`);
     }
     if (!store.endAppRequest(r.id, 'answered', 'app', note, Date.now())) throw ended(store.appRequest(r.id)!);
-    const paths = await fileAnswer(app, r, signer, files, note);
+    const paths = await fileAnswer(app, r, signer, files, note).catch((err) => {
+      throw new HttpError(500, `${c.title} answered, but Citadel couldn't file its answer: ${thrown(err).message}`);
+    });
     return json(res, 200, { done: true, id: r.id, note, files: paths });
   }
   if (got.status === 202 && a.waiting === true) {
@@ -405,7 +410,15 @@ export async function requestCallback({ req, res, app, url, params, contraption 
   if (!files.length && !note) throw new HttpError(400, 'An answer needs files or a note');
   if (!store.endAppRequest(r.id, 'answered', `app:${actor!.login}`, note, Date.now())) throw ended(store.appRequest(r.id)!);
   lastProgress.delete(r.id);
-  const paths = await fileAnswer(app, r, actor!, files, note);
+  let paths: string[];
+  try {
+    paths = await fileAnswer(app, r, actor!, files, note);
+  } catch (err) {
+    // The row has ended, so a retry gets 409: wake the minion anyway, or it waits on a request that is over.
+    const why = thrown(err).message;
+    wake(app, r, `[${c.title} answered your request "${r.title}" (${r.id}), for ${actor!.name} at ${at}, but Citadel couldn't file the answer: ${why}. Ask again if you still need it.]`);
+    throw new HttpError(500, `Answer taken, but Citadel couldn't file it: ${why}`);
+  }
   const what = paths.length ? `${paths.length} file${paths.length === 1 ? '' : 's'} in ${paths[0].replace(/[^/]*$/, '')}: ${await sizes(app, r.project_id, paths)}.` : 'No files.';
   wake(app, r, `[${c.title} answered your request "${r.title}" (${r.id}), for ${actor!.name} at ${at}:\n${what}${note ? ` Note: ${JSON.stringify(note)}` : ''}]`);
   return json(res, 200, { id: r.id, status: 'answered', files: paths });

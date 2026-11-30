@@ -2,7 +2,7 @@
 // `claude -p` calls contraption_request's route mid-turn with its thread token, as the MCP tool does; the app's
 // callbacks go to Citadel with its bearer key. The scheme is an ordinary one, not Citadel's.
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
@@ -80,8 +80,9 @@ before(async () => {
   cara = (await srv.call('/api/me')).data.id;
   project = (await srv.call('/api/projects', { name: 'Peek Auras' })).data;
   for (const name of ['Josh', 'Dana', 'Olive']) people[name] = (await srv.call('/api/people', { name })).data.person.id;
+  people.Ada = (await srv.call('/api/people', { name: 'Ada', admin: true })).data.person.id;
   for (const name of ['Josh', 'Olive']) assert.equal((await srv.call(`/api/projects/${project.id}/members`, { person: people[name] })).status, 200);
-  for (const id of [cara, people.Josh, people.Dana]) assert.equal((await srv.call(`/api/contraptions/peek/people/${id}`, { enabled: true }, 'PUT')).status, 200);
+  for (const id of [cara, people.Josh, people.Dana, people.Ada]) assert.equal((await srv.call(`/api/contraptions/peek/people/${id}`, { enabled: true }, 'PUT')).status, 200);
   minion = (await srv.call(`/api/projects/${project.id}/tickets`, { message: 'start' })).data;
   await idle();
 });
@@ -168,13 +169,29 @@ test('a declined request wakes the minion with the reason', async () => {
   assert.equal((await back('/api/contraptions/requests/rq_0000000000000000/answer', { note: 'x' })).status, 404);
 });
 
+test("an answer Citadel can't file still wakes the minion, once", async () => {
+  const [wait] = await turn([ask('clips')]);
+  const id = wait.data.id as string;
+  mkdirSync(join(shared(), 'inbox/peek/cara'), { recursive: true });
+  writeFileSync(join(shared(), `inbox/peek/cara/request-${id}`), 'a file where the folder goes');
+  const got = await back(`/api/contraptions/requests/${id}/answer`, { files: [{ name: 'a.peekclip', data: b64('CLIP') }] });
+  assert.equal(got.status, 500);
+  assert.match(String(got.data.error), /Answer taken, but Citadel couldn't file it/);
+  const woke = await until('the wake', () => wakesOf(id).length > 0 && wakesOf(id));
+  await idle();
+  assert.match(JSON.stringify(woke[0].prompt), /but Citadel couldn't file the answer/);
+  assert.equal((await back(`/api/contraptions/requests/${id}/answer`, { note: 'again' })).status, 409);
+  assert.equal(wakesOf(id).length, 1);
+});
+
 test('ask: a named member, or refused with which; "anyone" goes to the first who claims it', async () => {
-  const [josh, nobody, dana, olive, bad] = await turn([ask('clips', { ask: 'josh' }), ask('clips', { ask: 'ghost' }), ask('clips', { ask: 'dana' }), ask('clips', { ask: 'olive' }), ask('clips', { ask: 7 })]);
+  const [josh, nobody, dana, olive, bad, ada] = await turn([ask('clips', { ask: 'josh' }), ask('clips', { ask: 'ghost' }), ask('clips', { ask: 'dana' }), ask('clips', { ask: 'olive' }), ask('clips', { ask: 7 }), ask('clips', { ask: 'ada' })]);
   assert.deepEqual([josh.status, josh.data.asked], [202, 'josh']);
   assert.deepEqual([nobody.status, nobody.data.error], [404, 'No one has the login ghost']);
   assert.deepEqual([dana.status, dana.data.error], [403, "Dana isn't a member of Peek Auras"]);
   assert.deepEqual([olive.status, olive.data.error], [403, "Olive doesn't have Peek enabled"]);
   assert.equal(bad.status, 400);
+  assert.deepEqual([ada.status, ada.data.error], [403, "Ada isn't a member of Peek Auras"], 'an admin is no member');
   assert.equal((await back(`/api/contraptions/requests/${josh.data.id}/answer?person=${cara}`, { note: 'mine' })).status, 403, 'only Josh answers his');
 
   const n = seen.length;
@@ -189,6 +206,7 @@ test('ask: a named member, or refused with which; "anyone" goes to the first who
     );
   assert.equal((await back(`/api/contraptions/requests/${id}/answer`, { note: 'x' })).status, 400, 'anyone: say who');
   assert.equal((await back(`/api/contraptions/requests/${id}/claim?person=${people.Dana}`, {})).status, 403, 'Dana is no member');
+  assert.equal((await back(`/api/contraptions/requests/${id}/claim?person=${people.Ada}`, {})).status, 403, 'nor is an admin outside the scheme');
   assert.deepEqual(await back(`/api/contraptions/requests/${id}/claim?person=${people.Josh}`, {}), { status: 200, data: { id, claimed_by: 'josh' } });
   assert.deepEqual(await back(`/api/contraptions/requests/${id}/answer?person=${cara}`, { note: 'x' }), { status: 409, data: { error: 'Josh is on it' } });
   assert.ok(!(await back<Row[]>(`/api/contraptions/requests?person=${cara}`)).data.some((r) => r.id === id), 'gone from the others once claimed');

@@ -28,6 +28,8 @@ export const BUSY_PC = 80;
 const SUITE_TIME = /^suite-time(-pipeline)?$/;
 /** #2231: the series Citadel keeps itself from GitHub's run times: a ship's push to its CI verdict, in seconds. */
 export const PUSH_TO_VERDICT = 'push-to-verdict';
+/** #2471: a ship whose suite included the pipeline's own test files ("tier all", #581) runs ~70-80 s longer, so it is its own series, as suite-time-pipeline is (#1700). */
+export const PUSH_TO_VERDICT_PIPELINE = 'push-to-verdict-pipeline';
 
 /** Small by rule: numbers, not reports. */
 export const LIMITS = { perUpload: 50, series: 100, bodyBytes: 16_384, keepMs: 400 * DAY };
@@ -99,13 +101,29 @@ export class CiNumbers {
 
   /** #2231: ship runs' push-to-verdict, read from GitHub's run and job times (no upload: GitHub's runners can't reach the store), kept once per run and flagged by the same rule. */
   own(project: Project, times: ShipTime[]): void {
-    const have = new Set(this.store.ciNumberRuns(project.id, PUSH_TO_VERDICT, 'refs/heads/main', 500).map((n) => n.run_id));
+    const have = new Set([PUSH_TO_VERDICT, PUSH_TO_VERDICT_PIPELINE].flatMap((n) => this.store.ciNumberRuns(project.id, n, 'refs/heads/main', 500).map((r) => r.run_id)));
     const fresh = times.filter((t) => !have.has(t.runId)).sort((a, b) => a.at - b.at);
     if (!fresh.length) return;
-    if (!this.store.ciNumberNames(project.id).includes(PUSH_TO_VERDICT) && this.store.ciNumberNames(project.id).length >= LIMITS.series) return;
-    const rows = fresh.map((t) => ({ project_id: project.id, name: PUSH_TO_VERDICT, value: t.value, unit: 's', workflow: t.workflow, run_id: t.runId, run_attempt: 1, sha: t.sha, ref: this.lineOf(project.id, `refs/heads/${t.branch}`), created_at: t.at }));
+    // The run's own suite-time-pipeline row says it was a pipeline ship (no log read); a run with no suite row (a suite that overlapped another, a fallback's other run) stays in the plain series, as old rows do.
+    const pipeline = new Set(
+      this.store.ciNumberRunIds(
+        project.id,
+        'suite-time-pipeline',
+        fresh.map((t) => t.runId),
+      ),
+    );
+    const names = this.store.ciNumberNames(project.id);
+    const room = LIMITS.series - names.length;
+    const rows = fresh
+      .map((t) => ({ name: pipeline.has(t.runId) ? PUSH_TO_VERDICT_PIPELINE : PUSH_TO_VERDICT, t }))
+      .filter(({ name }) => names.includes(name) || room >= 1)
+      .map(({ name, t }) => ({ project_id: project.id, name, value: t.value, unit: 's', workflow: t.workflow, run_id: t.runId, run_attempt: 1, sha: t.sha, ref: this.lineOf(project.id, `refs/heads/${t.branch}`), created_at: t.at }));
+    if (!rows.length) return;
     this.store.putCiNumbers(rows);
-    for (const ref of new Set(rows.map((r) => r.ref))) this.check(project, PUSH_TO_VERDICT, ref);
+    for (const key of new Set(rows.map((r) => `${r.name}\t${r.ref}`))) {
+      const [name, ref] = key.split('\t');
+      this.check(project, name, ref);
+    }
   }
 
   /** A ship's land/<branch> run is main's next commit (tools/land.sh pushes the commit it is about to land there), so it is main's line; a build's ship run keeps its own ref (#2082). */

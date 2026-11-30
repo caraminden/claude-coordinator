@@ -37,6 +37,13 @@ export const ciNumberQueries = {
     return row?.ref ?? null;
   },
 
+  /** Of these runs, the ones a series has a reading for. */
+  ciNumberRunIds(this: Store, projectId: number, name: string, runIds: number[]): number[] {
+    if (!runIds.length) return [];
+    const rows = this.db.prepare(`SELECT DISTINCT run_id FROM ci_numbers WHERE project_id = ? AND name = ? AND run_id IN (${runIds.map(() => '?').join(',')})`).all(projectId, name, ...runIds) as { run_id: number }[];
+    return rows.map((r) => r.run_id);
+  },
+
   /** The series names a scheme has. */
   ciNumberNames(this: Store, projectId: number): string[] {
     return (this.db.prepare('SELECT DISTINCT name FROM ci_numbers WHERE project_id = ?').all(projectId) as { name: string }[]).map((r) => r.name);

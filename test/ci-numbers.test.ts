@@ -381,3 +381,28 @@ test("ship runs' push-to-verdict from GitHub's times is kept once a run on main'
   numbers.own(p, times(14, [300, 300, 300]));
   assert.deepEqual(told, [300]);
 });
+
+test('a streak of pipeline-kind ships after plain ones is its own series and flags no step (#2471)', () => {
+  const store = new Store(join(root, 'push-to-verdict-kind.db'));
+  const p = store.createProject('Peek', 'https://github.com/caraminden/peek-auras', null);
+  const numbers = new CiNumbers(store, () => Date.UTC(2026, 10, 29));
+  const told: number[] = [];
+  numbers.onStep = (_p, step) => told.push(step.level);
+  const at = (i: number) => Date.UTC(2026, 10, 29, 0, i);
+  const ship = (id: number, value: number) => ({ runId: id, sha: `s${id}`, branch: `land/ticket/${id}-a`, workflow: 'tests on GitHub', at: at(id), value });
+  // The run's own suite-time row (sent from the run) says which kind it was; a pipeline ship's is in suite-time-pipeline.
+  const suite = (id: number, name: string) => store.putCiNumbers([{ project_id: p.id, name, value: 100, unit: 's', workflow: 'tests', run_id: id, run_attempt: 1, sha: `s${id}`, ref: 'refs/heads/main', created_at: at(id) }]);
+  for (let i = 1; i <= 12; i++) suite(i, 'suite-time');
+  numbers.own(
+    p,
+    Array.from({ length: 12 }, (_, i) => ship(i + 1, 170 + (i % 3))),
+  );
+  for (let i = 13; i <= 16; i++) suite(i, 'suite-time-pipeline');
+  numbers.own(
+    p,
+    [13, 14, 15, 16].map((i) => ship(i, 230)),
+  );
+  assert.deepEqual(told, []);
+  assert.equal(store.ciNumbers(p.id, 'push-to-verdict').length, 12);
+  assert.equal(store.ciNumbers(p.id, 'push-to-verdict-pipeline').length, 4);
+});

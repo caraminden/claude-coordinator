@@ -155,7 +155,7 @@ function chart(series, commit) {
  */
 function seriesRow(s, view, rules, ships = false) {
   // #2231: with ships on GitHub's runners (which can't reach the store), a series a workflow sends comes from the nightly and the desktop fallbacks only.
-  const deskOnly = ships && view.name !== 'push-to-verdict';
+  const deskOnly = ships && !view.name.startsWith('push-to-verdict');
   const pts = view.points,
     unit = view.unit,
     last = /** @type {Point} */ (pts.at(-1));
@@ -207,7 +207,13 @@ function seriesRow(s, view, rules, ships = false) {
         ),
     }),
     deskOnly ? h('p', { class: 'look-prose' }, "Ships run their CI on GitHub's runners, which can't send numbers here, so this series' points come from main's nightly run and from ships that fell back to the desktop.") : null,
-    view.name === 'push-to-verdict' ? h('p', { class: 'look-prose' }, "Read from GitHub's own run and job times: each ship's push to its CI verdict; after a fallback, from the first push.") : null,
+    view.name.startsWith('push-to-verdict')
+      ? h(
+          'p',
+          { class: 'look-prose' },
+          "Read from GitHub's own run and job times: each ship's push to its CI verdict; after a fallback, from the first push. Ships whose suite included the pipeline's own tests run longer and are their own series (push-to-verdict-pipeline); rows from before the split stay in push-to-verdict.",
+        )
+      : null,
     h('p', { class: 'look-prose' }, `A step up is flagged once ${rules.held} runs in a row are over ${Math.round(rules.pct * 100)}% above the median of the ${rules.base} runs before, and past their usual run-to-run wobble. It wakes the Taskmaster; it never blocks a ship.`),
   );
   return row;

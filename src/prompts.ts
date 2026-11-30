@@ -424,6 +424,8 @@ export function promptParts(
       // Done lines (#1115) open a feature minion's first session (#1574): moved out of every minion's system prompt. `type` is
       // its type property, which the runner (and the prompt-eval rig) pass along on the ticket.
       doneLines: ticket.type === 'feature' && !ticket.session_id ? [DONE_LINES] : [],
+      // Premise check (#2463): a brief or handoff's "Already shipped on this" names the main sha it was checked on.
+      premise: !ticket.session_id ? ["Before building, re-check your brief's premise on current main (`git log <its sha>..main -- <paths>`); if it is false or already shipped, stop and say so on a card instead of fixing something nearby."] : [],
       // The advisor trial (#817, #954): only a `+…-advisor` model gets it, and it rides the turn message because it depends on the model.
       advisor: advisedModel(ticket.model).advisor
         ? [`You run with the ${advisedModel(ticket.model).advisor} advisor tool, and this is an advisor trial: call it once with your plan before your first code edit, once with your diff summary before you ship, and again whenever a fix did not hold. A trial minion that never consults it is a failed trial run.`]

@@ -40,8 +40,9 @@ goes on working out what was meant. Eight parts, in this order, cut that down.
    the ship's live `probe`, or a place in the lane. A turn in a container can't open the live data
    itself.
 4. **Already shipped on this**: what git (`git log main --grep`, the paths in play) and the minions
-   list show today, with the date checked and the commits or minions found, or "nothing found
-   (checked 2026-11-19)". A minion that starts on work already shipped repeats it. For anything
+   list show today, with main's sha each claim was checked against (`git log -1 --format=%h main`) and
+   the date, and the commits or minions found, or "nothing found (main 4c6376dac, 2026-11-19)". A claim
+   with no sha can't be told from a stale one. A minion that starts on work already shipped repeats it. For anything
    bigger than a one-file fix, first send a `citadel:scout` Grunt the area or your draft: its
    "Touched" lines go here, its "Tried or ruled out" and "Reusable" lines in part 6.
    Look in the minions list for an open minion deciding or building the same mechanism too (a design
@@ -85,12 +86,18 @@ When a handoff file already holds the eight parts, the create_ticket message is 
 full path plus what the file can't know (where it ships, the lane, the load on the box). Don't
 repeat the file. The check below reads a handoff the message names.
 
+A minion started on a handoff re-checks its premise first: the sha the handoff names against current
+local `main` (`git log <sha>..main -- <paths in play>`, `git log main --grep`), before it builds. When
+the premise is false or already shipped, it stops and says so on a card with what it found; it does
+not fix something nearby instead. Its start prompt carries this check; the sha in part 4 is what it re-checks from.
+
 ## Writing a handoff
 
 A handoff is a brief kept in a file so a fresh minion can begin from it.
 
 - In the shared folder's `handoffs/`, one file per minion, titled `# Handoff: <goal>`.
-- The eight parts as its sections, in the same order. Part 2 is the pick that started it: `**Pick
+- Starts with `Checked on main <sha> (<date>).` and ends part 4 with that sha, so a minion can re-check
+  what changed since. The eight parts as its sections, in the same order. Part 2 is the pick that started it: `**Pick
   (Josh, 2026-11-19):** "Go on A1"`, plus the original ask it came from.
 - Under about 60 lines; link the long material rather than copy it.
 - No one deletes a handoff: Citadel files it by itself once the minion started from it closes,
@@ -128,7 +135,7 @@ Done when
 - The top bar's Usage reads the scheme's total for today (PST), matching the Costs page's row.
 - A test pins the total for a scheme with two people's turns.
 
-Already shipped on this: nothing found (git log main --grep=usage, 2026-11-19).
+Already shipped on this: nothing found (git log main --grep=usage, main 4c6376dac, 2026-11-19).
 Leave alone: the per-person Costs page.
 Ruled out: a per-person toggle (Cara, same message: "no toggle"). Tried: nothing yet.
 Read first: src/costs.ts (the totals), public/topbar.js (the bar), test/costs.test.ts.

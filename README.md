@@ -122,7 +122,7 @@ This is the proof-of-concept stage: minions, chat, live output and a board.
   the install line registers a Task Scheduler task that starts the agent now and at every
   logon, in the person's own session, with no reboot; on macOS and Linux the agent installs
   itself as a launchd agent or a systemd user unit.
-  **Workspace tools** (#90): the agent reads workspaces from that file, which only the computer's owner edits:
+  **Workspace tools** (#90): the agent reads workspaces from that file, which only the computer's owner (or an admin, from the Machines page) edits:
   a folder, extra read-only folders, and named tasks with a fixed argv (no shell; a minion's
   arguments are appended only to a task that says `"args": true`). With a folder ticked (an older agent: its "All its folders" switch on),
   turns also get `mcp__<name>-ws__…`: `workspaces`, `git_sync` (fetch origin, detached
@@ -136,7 +136,7 @@ This is the proof-of-concept stage: minions, chat, live output and a board.
   A workspace its owner keeps on a branch (an Obsidian vault with Obsidian Git) sets
   `"git_sync": false`: `git_sync` refuses there, `workspaces` and the Machines page say it's off,
   and an agent whose workspaces all have it off doesn't offer the tool.
-  A new folder is added on that computer, in that file; the page shows the lines to write.
+  A folder is added (#2373), and its tasks, read folders, `git_sync` and the `screenshots` switch are edited (#2468), from its card on the Machines page: the agent writes only that entry of the file, keeps the rest byte for byte with a `.bak` beside it, and refuses a file it can't splice safely, naming the line to write by hand. Task hints, `screen`, servers and the jobs block stay hand edits in that file.
   A CI runner host (`tools/ci-runner/`) is added from its own button under the list, with
   its own install line.
   The agent re-reads the file when it changes. Builds still run whatever the repo's project
@@ -228,7 +228,7 @@ uses the built-in `node:sqlite`. Nothing in `src/` imports a package: the devDep
 | `src/routes/machine-lend.ts`, `tools/lend/` | The lend paste (friends' PCs F8): one line in normal PowerShell sets up a new Windows PC with a join code, or updates a connected one in place with the token its task holds (Update this PC). It gets a portable Node, starts the agent, makes the WSL disks sparse, asks for admin once (`lend-admin.ps1`: Git, the CI runner agent, WSL, the boot task) and after a WSL install runs again at the next sign-in; each step goes to Citadel and shows live in the Connect wizard |
 | `src/test-box.ts`, `src/routes/test-box.ts`, `public/test-box-part.js`, `public/machine-testbox-agent.mjs` | The Windows test box Citadel makes on a lent PC (friends' PCs F10): its owner's opt-in on the PC's card and at the end of the Connect wizard (greyed on Home), the box's row made as the PC's VM lending the screen and CI, and the PC agent's ask each minute (run, save while its owner is busy or paused, off), which it writes for the SYSTEM task the admin step installed (`tools/win-test-box/box-host.ps1`) |
 | `src/worker-join.ts`, `public/machine-worker-row.js` | Joining a machine as a worker: the server's side of that program and its self-test, and Minion turns on the machine's row of the Machines page |
-| `src/machine-folders.ts`, `src/routes/machine-folders.ts`, `public/machine-folders-agent.mjs` | Folders added from the Machines page (#2373): the owner's add, removal, path suggestions and a scheme's repo cloned there, sent to the machine's agent, which takes `machine-folders-agent.mjs` from the app at each ask and writes its own machine-agent.json |
+| `src/machine-folders.ts`, `src/routes/machine-folders.ts`, `public/machine-folders-agent.mjs`, `public/machine-folder-edit.js` | Folders added from the Machines page (#2373): the owner's add, removal, path suggestions and a scheme's repo cloned there, and (#2468, owner or admin) a folder's tasks, read folders, git sync and the screenshots switch (`machine-folder-edit.js` on the card), sent to the machine's agent, which takes `machine-folders-agent.mjs` from the app at each ask and writes only that entry of its own machine-agent.json |
 | `src/host-reach.ts` | What a minion marked for a machine reaches on its owner's turn there (Build 7 T8): who gets it, the `run_on_host` starts sent to that PC's agent, and the chat's line on what it wrote to the owner's folders |
 | `tools/worker/` | What makes a PC a worker, served at `/worker-setup/`: `install-worker.ps1` (Windows, a WSL distro of its own), `install-worker.sh` (Linux and inside that distro), and `citadel-worker`, the owner's sign-ins and caps there |
 | `tools/build-images/`, `.github/workflows/build-images.yml` | Citadel's build images for a machine's Builds role (Android, Node, Rust; H1): their Dockerfiles, the hello-world APK the self-test builds, and `images.json`, each pinned by digest, which the server hands the agent at Set up; the workflow builds, checks and pushes them to ghcr.io |

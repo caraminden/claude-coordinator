@@ -286,6 +286,11 @@ test("a scheme's repo is cloned into ~/work, one already cloned is adopted, and 
   assert.equal(githubSlug('https://github.com/a/..'), null, "a name of dots isn't a repo");
 });
 
+test("an agent from before #2468 adds folders but isn't sent task edits", () => {
+  const agent = (n: number) => ({ managed: true, configFile: '/c', report: { agent: n } });
+  assert.deepEqual([tasksHere(agent(9)), tasksHere(agent(10)), tasksHere({ ...agent(10), configFile: null })], [false, true, false]);
+});
+
 test("an ask waits for its own machine's answer, and fails when the agent isn't there, goes, or says nothing", async () => {
   const sent: unknown[] = [];
   let online = true;
@@ -306,7 +311,7 @@ test("an ask waits for its own machine's answer, and fails when the agent isn't 
   assert.deepEqual(await edits.ask(1, { op: 'add', path: '/p' }), { ok: false, error: "the machine's agent isn't connected" });
 });
 
-type Row = { id: number; name: string; workspaces: { name: string; path: string }[]; lend: { workspaces: string[] } | null; folders_here: boolean; folder_clone: { state: string; repo: string; error: string | null } | null; managed: boolean | null };
+type Row = { id: number; name: string; workspaces: { name: string; path: string }[]; lend: { workspaces: string[] } | null; folders_here: boolean; tasks_here?: boolean; screenshots?: boolean; folder_clone: { state: string; repo: string; error: string | null } | null; managed: boolean | null };
 
 let base = '';
 before(async () => {
@@ -351,6 +356,26 @@ test('its owner adds, clones and takes out folders from the page; the agent writ
   const ticket = store.createTicket({ project_id: scheme.id, kind: 'ticket', title: 'A minion', permission_mode: 'default', created_by: 'Cara' });
   const minion = await s.as({ token: agentToken(s.data, ticket.id) })(`/api/machines/${machine.id}/folders`, { path: join(home, 'repo-b') }, 'POST');
   assert.equal(minion.status, 403, "a minion can't add one");
+
+  // Its tasks, read folders, git_sync and screenshots (#2468): each reaches the file through the agent, and the row shows it.
+  const at = `/api/machines/${machine.id}/folders/repo-a`;
+  assert.equal((await row()).tasks_here, true);
+  const tasked = await call(`${at}/tasks/build`, { run: ['make', 'all'], about: 'Build it', args: true }, 'PUT');
+  assert.deepEqual(tasked.machine.workspaces.find((w: { name: string }) => w.name === 'repo-a').tasks, [{ name: 'build', run: ['make', 'all'], about: 'Build it', args: true }]);
+  assert.equal((await s.as({ token: agentToken(s.data, ticket.id) })(`${at}/tasks/evil`, { run: ['sh', '-c', 'x'] }, 'PUT')).status, 403, "a minion can't add a task");
+  assert.equal((await s.call(`${at}/tasks/build`, { run: 'make all' }, 'PUT')).status, 400, 'a command is a list, not a line for a shell');
+  const nowhere = await s.call(`/api/machines/${machine.id}/folders/nope/tasks/build`, { run: ['make'] }, 'PUT');
+  assert.deepEqual([nowhere.status, (nowhere.data as { error: string }).error], [422, `There is no folder "nope" in ${config}`]);
+  const read = await call(`${at}/read`, { path: join(home, 'repo-b') }, 'POST');
+  assert.deepEqual(read.machine.workspaces.find((w: { name: string }) => w.name === 'repo-a').read, [join(home, 'repo-b')]);
+  const synced = await call(at, { git_sync: false }, 'PATCH');
+  assert.equal(synced.machine.workspaces.find((w: { name: string }) => w.name === 'repo-a').git_sync, false);
+  assert.equal((await row()).screenshots, true);
+  assert.equal((await call(`/api/machines/${machine.id}/screenshots`, { on: false }, 'PUT')).machine.screenshots, false);
+  assert.deepEqual(JSON.parse(readFileSync(config, 'utf8')).workspaces['repo-a'], { path: join(home, 'repo-a'), tasks: { build: { run: ['make', 'all'], about: 'Build it', args: true } }, read: [join(home, 'repo-b')], git_sync: false });
+  assert.ok(readFileSync(config, 'utf8').startsWith('{\n    "programs"'), 'the rest of the file as it was');
+  const untasked = await call(`${at}/tasks/build`, undefined, 'DELETE');
+  assert.deepEqual(untasked.machine.workspaces.find((w: { name: string }) => w.name === 'repo-a').tasks, []);
 
   // Ticked, then taken out: it is unticked too, and the folder itself stays.
   await call(`/api/machines/${machine.id}`, { lend: { server: null, workspaces: ['repo-a'] } }, 'PATCH');

@@ -5,6 +5,7 @@ import { agentLog, machineSetupPosix, machineSetupRunnerAgent, machineSetupRunne
 import { machineJobsSection } from './jobs.js';
 import { connectWizardRedraw, openConnectPanel, openConnectWizard, reportLine } from './machine-connect.js';
 import { isMine, lentLine, machineCard, ownerName } from './machine-card.js';
+import { folderEditor, screenshotsSwitch } from './machine-folder-edit.js';
 import { removing, renderRemovals, sendRemoval } from './machine-remove.js';
 import { pauseButton } from './machine-role-cards.js';
 import { forgetWorkerLink, workerReason } from './machine-worker-row.js';
@@ -81,7 +82,7 @@ export function machinesPage(main = {}) {
         { class: 'muted' },
         h('li', {}, h('strong', {}, 'One MCP server per machine.'), ' Connect another computer for a second one.'),
         h('li', {}, h('strong', {}, 'How minions see it.'), ' Its tools as ', h('code', {}, 'mcp__<name>__…'), ', its ticked folders as ', h('code', {}, 'mcp__<name>-ws__…'), ': git sync and the tasks its owner lists, nothing else.'),
-        h('li', {}, h('strong', {}, 'Commands live on that computer.'), ' Commands and tasks are only in ', h('code', {}, 'machine-agent.json'), ' there, beside the agent.'),
+        h('li', {}, h('strong', {}, 'Commands live on that computer.'), ' Commands and tasks are kept in ', h('code', {}, 'machine-agent.json'), " there, beside the agent: its owner edits a folder's tasks from its line below, and its agent writes them there."),
         h('li', {}, h('strong', {}, 'For me is yours alone.'), ' Minion turns there run only your own turns, on your own Claude sign-in on that PC. For my schemes lends the rest to the schemes ticked on each role.'),
         h('li', {}, h('strong', {}, 'When a minion gets it.'), " At the start of its turn: the tools of every machine online and lent to its scheme, plus the machine's notes."),
       ),
@@ -396,12 +397,12 @@ const WORKSPACE_EXAMPLE = `{
   }
 }`;
 
-/** How a new server, or a folder's tasks, get onto a machine: in the file on that computer (a folder itself can be added from here, #2373). */
-function machineConfigHelp(open, foldersHere = false) {
+/** How a new server, or a folder's tasks, get onto a machine: in the file on that computer (a folder itself can be added from here, #2373, and its tasks, #2468). */
+function machineConfigHelp(open, foldersHere = false, tasksHere = false) {
   return h(
     'details',
     { class: 'small machine-config-help', open },
-    h('summary', {}, foldersHere ? "Add a server, or a folder's tasks: in machine-agent.json on that computer" : 'Add a server or a folder: in machine-agent.json on that computer'),
+    h('summary', {}, tasksHere ? 'Add a server, or a task hint: in machine-agent.json on that computer' : foldersHere ? "Add a server, or a folder's tasks: in machine-agent.json on that computer" : 'Add a server or a folder: in machine-agent.json on that computer'),
     h('p', { class: 'muted' }, "The file sits beside the agent, in the coordinator-agent folder of that computer's home folder. The agent picks up changes by itself, and what it finds shows here to tick. A server is a program and its arguments (no shell); a folder is a path:"),
     h('pre', {}, CONFIG_EXAMPLE),
     h(
@@ -536,7 +537,7 @@ function folderAdder(m) {
     h('div', { class: 'row' }, pick),
     cloning ? h('p', { class: 'cui-notice small', 'data-tone': 'info', role: 'status' }, h('span', { class: 'cui-spin', 'aria-hidden': 'true' }), ` Cloning ${clone.repo} for ${clone.scheme}… it shows above to tick once it's there.`) : '',
     clone?.state === 'failed' && !clonesSeen.has(clone.since) ? h('p', { class: 'cui-notice small', 'data-tone': 'danger', role: 'alert' }, `Couldn't clone ${clone.repo}: ${clone.error} `, h('button', { type: 'button', class: 'link', onclick: () => (clonesSeen.add(clone.since), renderMachineList()) }, 'Dismiss')) : '',
-    h('p', { class: 'muted small' }, `A clone goes in ${m.report?.os === 'windows' ? 'C:\\work' : '~/work'}, using the GitHub login already on that computer; Citadel sends none. Its tasks and read folders are still added in machine-agent.json.`),
+    h('p', { class: 'muted small' }, `A clone goes in ${m.report?.os === 'windows' ? 'C:\\work' : '~/work'}, using the GitHub login already on that computer; Citadel sends none.${m.tasks_here ? '' : ' Its tasks and read folders are still added in machine-agent.json.'}`),
   );
 }
 
@@ -597,6 +598,9 @@ function machineLends(m) {
   const gone = online ? 'not found there now' : 'ticked';
   // Its owner adds and takes out folders here when its agent can (#2373); everyone else, and an older agent, uses the file.
   const editable = online && m.folders_here === true && isMine(m);
+  // Its tasks, read folders, git sync and screenshots, by its owner or an admin, when its agent takes them (#2468).
+  const tasksEditable = online && m.tasks_here === true && managesHere(m);
+  const hooks = { change: updateRow, put: putRow };
   return h(
     'div',
     { class: 'machine-lends' },
@@ -623,9 +627,9 @@ function machineLends(m) {
                     'div',
                     { class: 'row machine-folder-line' },
                     tick(lend.workspaces.includes(w.name), (on) => save({ ...lend, workspaces: on ? [...lend.workspaces, w.name] : lend.workspaces.filter((n) => n !== w.name) }), h('strong', {}, w.name), w.gone ? h('span', { class: 'muted' }, ` · ${gone}`) : ''),
-                    editable && !w.gone && !w.tasks?.length && !w.read?.length && w.git_sync !== false ? h('button', { type: 'button', class: 'link small', title: 'Take it out of machine-agent.json there; the folder itself stays', onclick: () => removeFolder(m, w) }, 'Remove') : '',
+                    editable && !w.gone ? h('button', { type: 'button', class: 'link small', title: 'Take it out of machine-agent.json there; the folder itself stays', onclick: () => removeFolder(m, w) }, 'Remove') : '',
                   ),
-              w.gone ? '' : workspaceDetail(w),
+              w.gone ? '' : tasksEditable && !w.adding && !w.removing ? folderEditor(hooks, m, w, renderMachineList) : workspaceDetail(w),
             ),
           ),
         )
@@ -636,9 +640,17 @@ function machineLends(m) {
         : h('p', { class: 'muted small' }, "It found no MCP server in Claude Code's config there and no machine-agent.json entries.")
       : h('p', { class: 'muted small' }, m.last_seen_at ? 'Offline: what it finds there shows once it connects.' : 'Once it connects, what it finds on that computer shows here to tick.'),
     servers.length || folders.length ? h('p', { class: 'cui-notice small' }, 'Minions run these tools on this computer, so only tick what you trust them with.') : '',
+    tasksEditable ? h('div', { class: 'machine-found' }, screenshotsSwitch(hooks, m)) : '',
     editable ? folderAdder(m) : '',
     online && isMine(m) && !m.folders_here && (m.report?.agent ?? 0) < 9 ? h('p', { class: 'cui-notice small', 'data-tone': 'info' }, m.agent_self_update ? 'Its agent adds folders from here once it updates itself, after the next deploy.' : 'Update its agent (the Update button above) to add folders from here.') : '',
-    online ? machineConfigHelp(!editable && !servers.length && !folders.length, editable) : '',
+    online && managesHere(m) && m.folders_here && !m.tasks_here
+      ? h(
+          'p',
+          { class: 'cui-notice small', 'data-tone': 'info' },
+          m.agent_self_update ? "Its agent changes a folder's tasks from here once it updates itself, after the next deploy. Until then they're in machine-agent.json there." : "Update its agent (the Update button above) to change a folder's tasks from here. Until then they're in machine-agent.json there.",
+        )
+      : '',
+    online ? machineConfigHelp(!editable && !servers.length && !folders.length, editable, tasksEditable) : '',
     ...problems,
     m.checked?.results.length ? checked : '',
   );

@@ -139,3 +139,45 @@ test('the list: a row per request linking to its page, and the empty state namin
   await page.eval('list([])');
   assert.equal(await page.eval(`text('.cui-empty-text')`), 'Nothing asked of you right nowWhen a minion needs something from Peek Auras, it shows up here.');
 });
+
+test('a decline Retry pressed after the page moved on does nothing: a send under way or an end from Citadel stands', { skip }, async () => {
+  const page = await open();
+  await page.eval(`document.querySelector('.cui-request-foot .cui-ghost').click(), settle()`);
+  await page.eval(`(() => { document.querySelector('.cui-request-reason .cui-input').value = 'No'; document.querySelector('.cui-request-reason').requestSubmit(); })(), settle()`);
+  await page.eval(`reqs[0].no(new Error('offline')), settle()`);
+  await page.eval(`f.ready(true), document.querySelector('.cui-request-foot .cui-primary').click(), settle()`);
+  assert.equal(await page.eval('f.state'), 'sending');
+  await page.eval(`document.querySelector('.cui-toast-action').click(), settle()`);
+  assert.equal(await page.eval('f.state'), 'sending', 'the stale Retry left the send alone');
+  assert.equal(await page.eval('reqs.length'), 2, 'and sent no decline');
+  await page.eval(`reqs[1].ok({}), settle()`);
+  assert.equal(await page.eval('f.state'), 'sent');
+});
+
+test('an unclaimed "anyone" request claims on open: "for you" once it\'s yours, "<name> is on it" when taken', { skip }, async () => {
+  const page = await browser.page(app.base);
+  await page.eval(`mount({ asked: 'anyone', claimed_by: null }, { onClaim: () => new Promise((ok, no) => reqs.push({ kind: 'claim', ok, no })) })`);
+  assert.equal(await page.eval('reqs[0].kind'), 'claim', 'claimed as the page opened');
+  assert.equal(await page.eval(`text('.cui-request-head')`), 'Asked by #1046 Heavy stun bar · for anyone');
+  await page.eval(`reqs[0].ok(null), settle()`);
+  assert.equal(await page.eval(`text('.cui-request-head')`), 'Asked by #1046 Heavy stun bar · for you');
+  assert.equal(await page.eval('f.state'), 'ask');
+  await page.eval(`mount({ asked: 'anyone', claimed_by: null }, { onClaim: () => new Promise((ok, no) => reqs.push({ kind: 'claim', ok, no })) })`);
+  await page.eval(`reqs[1].ok('Josh'), settle()`);
+  assert.equal(await page.eval('f.state'), 'taken');
+  assert.equal(await page.eval(`text('.cui-request-end .cui-chip')`), 'Josh is on it');
+  assert.equal(await page.eval(`text('.cui-request-slot')`), null);
+  // Already claimed (by this person, as Citadel lists it): no claim.
+  await page.eval(`mount({ asked: 'anyone', claimed_by: 'cara' }, { onClaim: () => new Promise((ok, no) => reqs.push({ kind: 'claim', ok, no })) })`);
+  assert.equal(await page.eval('reqs.length'), 2);
+});
+
+test('mounted after it ended: "Answered" (not "in Citadel": the list says not who), "No longer asked" for a failed one', { skip }, async () => {
+  const page = await browser.page(app.base);
+  await page.eval(`mount({ status: 'answered' })`);
+  assert.equal(await page.eval(`text('.cui-request-end .cui-chip')`), 'Answered');
+  await page.eval(`f.sent({ what: 'clip', at: '2026-01-15T00:12:00Z' })`);
+  assert.equal(await page.eval(`text('.cui-request-end .cui-chip')`), 'Sent to #1046 · Jan 14, 4:12 PM PST');
+  await page.eval(`mount({ status: 'failed' })`);
+  assert.equal(await page.eval(`text('.cui-request-end .cui-chip')`), 'No longer asked');
+});

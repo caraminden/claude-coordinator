@@ -471,6 +471,7 @@
 :where(.cui-request-slot) { min-width: 0; }
 :where(.cui-request-slot:empty) { display: none; }
 :where(.cui-request-end) { display: flex; flex-wrap: wrap; align-items: center; gap: var(--citadel-space-2); }
+:where(.cui-request-end > .cui-chip) { max-width: 100%; box-sizing: border-box; white-space: normal; overflow-wrap: anywhere; }
 :where(.cui-request-what) { color: var(--citadel-muted); font-size: var(--citadel-size-small); overflow-wrap: anywhere; }
 :where(.cui-request-foot) {
   display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--citadel-space-2); padding: var(--citadel-space-2) var(--citadel-space-3);

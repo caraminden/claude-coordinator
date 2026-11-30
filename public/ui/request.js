@@ -78,11 +78,11 @@ const forWhom = (r) => (r.asked === 'anyone' && !r.claimed_by ? 'for anyone' : '
 /**
  * The request page's frame: section.cui-request with a header (who asks, for whom), a body (the why, the app's
  * line and steps, `slot` for the app's own middle, the end line) and a footer (Can't do it and Send, or Back to
- * Citadel). Its data-state says where it stands: ask, sending, declining, sent, declined, answered or cancelled.
+ * Citadel). Its data-state says where it stands: ask, sending, declining, sent, declined, answered, cancelled or taken.
  * @type {typeof import('./request.js').requestFrame}
  */
 export function requestFrame(opts) {
-  const { onSend, onDecline, sendLabel = 'Send', icon, linkMinion = true } = opts;
+  const { onSend, onDecline, onClaim, sendLabel = 'Send', icon, linkMinion = true } = opts;
   let r = opts.request;
   const box = el('section', 'cui-request');
   const head = el('header', 'cui-request-head');
@@ -166,12 +166,16 @@ export function requestFrame(opts) {
     foot.hidden = !open && !back.hasAttribute('href');
   }
 
-  /** @param {import('./request.js').EndKind} kind @param {{ at?: Date | string | number; what?: string; reason?: string }} [info] */
-  function finish(kind, info = {}) {
+  /**
+   * The end line: `kind` is the data-state, `text` overrides its words (an answer whose source the page doesn't know,
+   * a failed request, someone else on it).
+   * @param {string} kind @param {{ at?: Date | string | number; what?: string; reason?: string }} [info] @param {string} [text]
+   */
+  function finish(kind, info = {}, text) {
     state = kind;
     endWhat = info.what;
     const m = minionName(r);
-    endText = kind === 'sent' ? `Sent to ${m} · ${pacific(info.at)}` : kind === 'declined' ? `Told ${m} you can't${info.reason ? `: ${info.reason}` : ''}` : kind === 'answered' ? 'Answered in Citadel' : 'Cancelled';
+    endText = text ?? (kind === 'sent' ? `Sent to ${m} · ${pacific(info.at)}` : kind === 'declined' ? `Told ${m} you can't${info.reason ? `: ${info.reason}` : ''}` : kind === 'answered' ? 'Answered in Citadel' : 'Cancelled');
     draw();
   }
 
@@ -193,7 +197,8 @@ export function requestFrame(opts) {
 
   /** @param {string} text */
   async function doDecline(text) {
-    if (!onDecline) return;
+    // A Retry pressed after the page moved on (a send under way, an end from Citadel) does nothing.
+    if (!onDecline || (state !== 'ask' && state !== 'declining')) return;
     // Shown at once; a failure puts the ask back with a Retry.
     finish('declined', { reason: text });
     try {
@@ -233,10 +238,29 @@ export function requestFrame(opts) {
   drawHead();
   // A request that ended before the page drew it opens on its end line.
   const s = r.status;
-  if (s === 'answered') finish('answered');
+  // Answered with no word on where: the app calls sent() when the answer was its own.
+  if (s === 'answered') finish('answered', {}, 'Answered');
   else if (s === 'declined') finish('declined');
-  else if (s === 'cancelled' || s === 'failed') finish('cancelled');
+  else if (s === 'cancelled') finish('cancelled');
+  else if (s === 'failed') finish('cancelled', {}, 'No longer asked');
   else draw();
+
+  // An "anyone" request nobody has claimed is claimed by opening its page (F2: "the first to open it claims it").
+  async function doClaim() {
+    if (!onClaim || state !== 'ask') return;
+    try {
+      const by = await onClaim();
+      if (state !== 'ask' && state !== 'declining') return;
+      if (by) finish('taken', {}, `${by} is on it`);
+      else {
+        r = { ...r, claimed_by: r.claimed_by ?? 'you' };
+        drawHead();
+      }
+    } catch (err) {
+      toast(`Couldn't take this on: ${err instanceof Error ? err.message : String(err)}`, { tone: 'danger', action: { label: 'Retry', run: () => void doClaim() } });
+    }
+  }
+  if (r.asked === 'anyone' && !r.claimed_by) void doClaim();
 
   return {
     element: box,
@@ -282,6 +306,7 @@ export function requestList({ requests, app, onOpen, last }) {
     const li = el('li', 'cui-request-row');
     const a = el('a', 'cui-request-open');
     if (r.open) a.href = r.open;
+    else if (onOpen) a.href = '#'; // onOpen takes the click; a link with no href can't be reached by Tab
     a.append(el('b', 'cui-request-says', r.says ?? r.title ?? r.name ?? 'A request'));
     const meta = el('span', 'cui-request-meta');
     const f = r.from ?? {};

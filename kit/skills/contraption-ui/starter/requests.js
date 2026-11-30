@@ -37,9 +37,16 @@ function show() {
     sendLabel: 'Send clip',
     ready: false,
     onSend: async () => {
-      await later(600); // your server's POST /api/contraptions/requests/<id>/answer
+      await later(600); // your server's POST /api/contraptions/requests/<id>/answer (on a 409, see references/request.md)
       r.status = 'answered';
-      return { what: 'heavy-stun.clip · 3.1 MB' };
+      r.sent = { what: 'heavy-stun.clip · 3.1 MB', at: new Date() }; // kept, so a reopened page says "Sent to"
+      return r.sent;
+    },
+    // An "anyone" request is taken on by opening it: your server's POST /api/contraptions/requests/<id>/claim?person=<id>,
+    // resolving null when it's this person's now, or the name from a 409 ("Josh is on it" → "Josh").
+    onClaim: async () => {
+      await later(200);
+      return null;
     },
     onDecline: async () => {
       await later(300); // your server's POST /api/contraptions/requests/<id>/decline
@@ -58,6 +65,7 @@ function show() {
   });
   frame.slot.append(rec);
   main.replaceChildren(frame.element);
+  if (r.sent) frame.sent(r.sent);
 }
 
 addEventListener('hashchange', show);

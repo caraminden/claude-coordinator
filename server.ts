@@ -881,6 +881,8 @@ const heavyBook = new HeavyBook({
   open: () => store.schedJobs({ since: Date.now() - 3 * 86_400_000, kind: 'build', open: true }, 5000),
   size: () => perigeeBuildThreads(hostCores(), perigeeMeter.room().reserve),
   hold: () => {
+    // Right after a start, perigee's held slots (jobs that ran on file locks while it was down) aren't read yet.
+    if (!heavySnapshot.read) return "Citadel is reading perigee's heavy slots after a restart";
     const { level, why } = memoryEase.get();
     return level === 'ok' ? null : `Citadel is easing off memory (${level}${why ? `: ${why}` : ''})`;
   },

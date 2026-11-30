@@ -140,7 +140,7 @@ export interface HeavyBookDeps {
 }
 
 interface Asker {
-  scheme: number;
+  scheme: number | null;
   person: number | null;
   since: number;
   seen: number;
@@ -159,8 +159,13 @@ export class HeavyBook {
   constructor(deps: HeavyBookDeps) {
     this.d = deps;
     const now = deps.now();
-    // A restart: each job the books have running on perigee renews within a lease, or is ended by the sweep.
-    for (const r of deps.open()) if (r.kind === 'build' && r.key.startsWith('heavy-') && r.started_at !== null) this.running.set(r.key, now);
+    // A restart: each job the books have running on perigee renews within a lease, or is ended by the sweep; each one
+    // waiting keeps its place in the line when it asks again, or leaves it.
+    for (const r of deps.open()) {
+      if (r.kind !== 'build' || !r.key.startsWith('heavy-')) continue;
+      if (r.started_at !== null) this.running.set(r.key, now);
+      else this.waiting.set(r.key, { scheme: r.project_id, person: r.person_id, since: r.asked_at, seen: now });
+    }
   }
 
   ask(a: HeavyAsk): HeavyAnswer {
@@ -172,8 +177,9 @@ export class HeavyBook {
     if (key && this.ready.has(key)) return this.start(key);
     const was = key ? this.waiting.get(key) : undefined;
     if (!key || !was) {
-      // A first ask (or one a restart forgot): its row is written now, so the books show it waiting.
-      key ||= `heavy-${now.toString(36)}-${randomBytes(4).toString('hex')}`;
+      // A first ask, or one whose key ended (it stopped asking past PERIGEE.goneMs): a new row, written now, so the
+      // books show it waiting. An ended row is never booked again: it no longer counts as open.
+      key = `heavy-${now.toString(36)}-${randomBytes(4).toString('hex')}`;
       this.waiting.set(key, { scheme: a.scheme, person: a.person, since: now, seen: now });
       this.d.book([{ kind: 'build', key, project_id: a.scheme, ticket_id: a.ticket, person_id: a.person, asker: a.who, label: a.what, asked_at: now }]);
     } else was.seen = now;

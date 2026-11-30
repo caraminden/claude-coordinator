@@ -168,6 +168,7 @@ export function pinTurnFiles(dataDir: string): TurnPins {
     'citadel-build-cache',
     'heavy-ci.ts',
     'heavy-builds.ts',
+    'heavy-book.ts',
     'mem-room',
     'citadel-callgrind',
     'citadel-cloud',

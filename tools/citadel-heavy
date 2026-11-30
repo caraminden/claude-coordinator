@@ -435,9 +435,21 @@ limit() {
 
 # Try each slot once (priority jobs from the top, leaving the plain jobs' first ones free); on success fd 8 holds it and $slot says which.
 slot=
+# Jobs the server booked on perigee (Plot 13 S5) run in slot files from 64 up: a plain job here counts each one held as a
+# plain slot taken, so the two lines never run more at once than the file line alone would. Off, there are none.
+booked_held() {
+  local f c=0
+  for f in "$dir"/slot-6[4-9] "$dir"/slot-[7-9][0-9] "$dir"/slot-1[0-2][0-9]; do
+    [ -e "$f" ] || continue
+    { flock -n 9 || c=$((c + 1)); } 9<"$f"
+  done
+  echo "$c"
+}
+
 take() {
   local i j n
   n=$(limit)
+  [ -n "$first" ] || n=$((n - $(booked_held)))
   for ((j = 0; j < n; j++)); do
     i=$j
     [ -z "$first" ] || i=$((n - 1 - j))
@@ -579,10 +591,13 @@ if sched_on; then
       said=$why told=$SECONDS
     fi
     touch "$waitfile" 2>/dev/null
-    if [ $((SECONDS - since)) -ge "$max_wait" ]; then
-      say "no booking on perigee after $(dur $((SECONDS - since))) of waiting, so this waits for a heavy slot here ($who: $what)"
-      key=
-      break
+    # The same deadline as the file line's (#553): no slot has changed hands for $max_wait s, so it gives up and runs
+    # nothing (it never jumps to the file line past the scheduler's room).
+    now_held=$(hands)
+    if [ "$now_held" != "$held" ]; then held=$now_held moved=$SECONDS; fi
+    if [ $((SECONDS - moved)) -ge "$max_wait" ]; then
+      "${book[@]}" end "$key" 75 >/dev/null 2>&1
+      stuck
     fi
     try_elsewhere "$@"
     sleep "${CITADEL_HEAVY_BOOK_POLL:-5}"
@@ -676,6 +691,7 @@ export CITADEL_HEAVY_HELD=1
 renewer=
 if [ -n "$booked" ]; then
   (
+    lost=
     trap 'kill "$s" 2>/dev/null; exit 0' TERM
     while :; do
       sleep "${CITADEL_HEAVY_RENEW_S:-60}" &
@@ -683,8 +699,10 @@ if [ -n "$booked" ]; then
       wait "$s"
       kill -0 $$ 2>/dev/null || exit 0
       "${book[@]}" renew "$booked" >/dev/null 2>&1
+      # 1: the server has no such booking (it ended it after renewals stopped reaching it); say so once, and run on.
+      [ $? -ne 1 ] || [ -n "$lost" ] || { lost=1; echo "citadel-heavy: Citadel lost this job's booking on perigee; it runs on, counted again from its history line" >&2; }
     done
-  ) 8>&- </dev/null >/dev/null 2>&1 &
+  ) 8>&- </dev/null >/dev/null &
   renewer=$!
 fi
 t1=$(us) c0=$(cpu_ticks)

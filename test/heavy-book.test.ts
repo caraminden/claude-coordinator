@@ -132,6 +132,23 @@ test('off, nothing is booked; a memory hold waits with its words; switched on a 
   assert.equal(again.renew('heavy-never'), false);
 });
 
+test("a restart keeps a waiting job's place: it is booked before one that asked after it", () => {
+  const w = world();
+  const a = w.ask('Citadel #1 (cara)') as { key: string };
+  w.tick(1000);
+  const b = w.ask('Citadel #2 (cara)') as { key: string; state: string };
+  assert.equal(b.state, 'waiting');
+  w.tick(1000);
+  const again = new HeavyBook(w.deps);
+  const c = again.ask({ who: 'Citadel #3 (cara)', what: 'node --test', ticket: 9, scheme: w.scheme, person: null }) as { key: string; state: string };
+  assert.equal(c.state, 'waiting');
+  again.end(a.key, 0);
+  w.tick(1000);
+  assert.equal(again.ask({ key: c.key, who: 'Citadel #3 (cara)', what: 'node --test', ticket: 9, scheme: w.scheme, person: null }).state, 'waiting', 'the room went to the job that asked first');
+  assert.deepEqual(again.ask({ key: b.key, who: 'Citadel #2 (cara)', what: 'node --test', ticket: 9, scheme: w.scheme, person: null }), { state: 'placed', key: b.key });
+  assert.equal(w.row(b.key).asked_at, NOW + 1000, 'its row keeps when it asked');
+});
+
 test('the sweep: a waiting job that stops asking leaves the line, a running one that stops renewing ends', () => {
   const w = world();
   const a = w.ask('Citadel #1 (cara)') as { key: string };
@@ -141,6 +158,8 @@ test('the sweep: a waiting job that stops asking leaves the line, a running one 
   w.book.sweep();
   assert.deepEqual([w.row(b.key).ended_at, w.row(b.key).outcome], [NOW + PERIGEE.goneMs, 'left']);
   assert.equal(w.row(a.key).ended_at, null, 'renewed, it runs on');
+  const back = w.ask('Citadel #2 (cara)', b.key);
+  assert.notEqual((back as { key: string }).key, b.key, 'asking again with its ended key starts a new row: the ended one no longer counts as open');
   w.tick(SCHED.leaseMs);
   w.book.sweep();
   assert.deepEqual([w.row(a.key).ended_at, w.row(a.key).outcome], [NOW + PERIGEE.goneMs + SCHED.leaseMs, null], 'ended, its outcome left to its history line');

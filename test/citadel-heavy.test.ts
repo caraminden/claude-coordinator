@@ -1117,6 +1117,51 @@ test('the server stopped mid-job: the job runs to its end and writes history; th
   assert.ok(!readdirSync(dir).some((f) => /^slot-64\.who$/.test(f)), 'its slot file went with it');
 });
 
+test("switched on, a job in the file line counts a booked job's slot as taken, and a lost booking says so once and runs on", async () => {
+  const s = await bookServer((c) => (c.do === 'ask' ? { state: 'placed', key: 'heavy-held' } : c.do === 'renew' ? { ok: false } : { ok: true }));
+  const { dir, env } = booking(s.port);
+  try {
+    const go = join(root, 'held-go');
+    const bUp = join(root, 'held-b-up');
+    const a = job(env, 'Citadel #12 (cara)', `${touch(join(root, 'held-up'))}; ${waitFor(go)}`);
+    await until('the booked job to run', () => existsSync(join(root, 'held-up')));
+    // A ship's check or the CI fallback runner: no minion's token, so the file line, with its one slot.
+    const b = job({ ...env, COORDINATOR_TOKEN: undefined }, 'CI fallback', touch(bUp));
+    const waitOf = () => readdirSync(dir).find((f) => f.startsWith('wait-'));
+    await until('the file-line job to wait for a slot', () => {
+      const w = waitOf();
+      return !!w && readFileSync(join(dir, w), 'utf8').split('\n')[3] === 'slots';
+    });
+    assert.ok(!existsSync(bUp), 'it waits while the booked job holds its slot');
+    await until('the lost booking said', () => /Citadel lost this job's booking on perigee; it runs on/.test(a.err()));
+    writeFileSync(go, '');
+    assert.equal(await a.done, 0);
+    assert.equal(await b.done, 0);
+    assert.ok(existsSync(bUp), 'it ran once the booked job ended');
+    assert.equal(a.err().match(/lost this job's booking/g)?.length, 1, 'said once');
+  } finally {
+    await s.stop();
+  }
+});
+
+test('switched on, a job no slot has moved for in its whole wait gives up with 75 and ends its booking, never jumping to the file line', async () => {
+  const s = await bookServer((c) => (c.do === 'ask' ? { state: 'waiting', key: 'heavy-late', why: 'room on perigee: needs 4 threads, 0 free' } : { ok: true }));
+  try {
+    const { dir, env } = booking(s.port);
+    const a = job({ ...env, CITADEL_HEAVY_MAX_WAIT: '1' }, 'Citadel #9 (cara)', touch(join(root, 'late-ran')));
+    assert.equal(await a.done, 75, a.err());
+    assert.match(a.err(), /gave up: no heavy slot has changed hands/);
+    assert.ok(!existsSync(join(root, 'late-ran')), 'nothing ran');
+    assert.deepEqual(
+      s.calls.filter((c) => c.do === 'end'),
+      [{ do: 'end', key: 'heavy-late', status: 75 }],
+    );
+    assert.ok(!existsSync(join(dir, 'history')) || !readFileSync(join(dir, 'history'), 'utf8').includes('late-ran'));
+  } finally {
+    await s.stop();
+  }
+});
+
 test("a stale switch file, a priority job or no minion's token never asks the server", async () => {
   const s = await bookServer(() => ({ state: 'placed', key: 'heavy-no' }));
   try {

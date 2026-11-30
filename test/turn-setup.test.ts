@@ -367,7 +367,7 @@ test('every turn finds citadel-heavy first on its PATH, pinned, with the shared 
   assert.deepEqual([t.cloudHelper.status, t.cloudHelper.stderr.split(' run ')[0], t.cloudVm], [2, 'usage: citadel-cloud', true], 'citadel-cloud (#2200) runs from the pin, its runner beside it');
   // What citadel-heavy runs from its own folder is pinned beside it (mem-room was not, so a minion's job never waited for memory: #1863).
   const beside = [...new Set([...t.heavy.matchAll(/\$\(dirname "\$0"\)\/([\w.-]+)/g)].map((m) => m[1]))].sort();
-  assert.deepEqual(beside, ['heavy-builds.ts', 'heavy-ci.ts', 'mem-room']);
+  assert.deepEqual(beside, ['heavy-book.ts', 'heavy-builds.ts', 'heavy-ci.ts', 'mem-room']);
   for (const f of beside) assert.ok(existsSync(join(MCP_DIR, 'bin', f)), `${f} pinned beside citadel-heavy`);
   const [shims, pinBin] = t.env.PATH.split(':');
   assert.ok(!t.env.PATH.startsWith(MCP_DIR) && pinBin.endsWith('/pin/bin'), "the turn's own pinned copy, which outlives a restart");

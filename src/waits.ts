@@ -666,6 +666,8 @@ export class HeavySnapshot {
     this.dir = dir;
     this.held = held;
   }
+  /** Whether a read has finished since the server started: before then get() knows no holders, not that none hold a slot. */
+  read = false;
   get() {
     return this.last;
   }
@@ -674,6 +676,7 @@ export class HeavySnapshot {
     return (this.reading ??= readHeavyA(this.dir, Date.now(), this.held)
       .then((r) => {
         this.last = r;
+        this.read = true;
       })
       .catch(() => {})
       .finally(() => {

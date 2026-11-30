@@ -203,6 +203,8 @@ const save = (file, text, out) => out !== text && writeConfig(file, out);
 
 /** The keys of a folder's entry the page edits: one with any other key stays its owner's to take out by hand. */
 const PAGE_KEYS = new Set(['path', 'read', 'git_sync', 'tasks']);
+/** The keys of a task the page edits. */
+const TASK_KEYS = new Set(['run', 'about', 'args']);
 
 /** A folder of the config as written, refusing one that isn't there or isn't { path, … }. */
 function folderIn(file, have, name) {
@@ -241,6 +243,10 @@ export function editFolders(file, ask, env = process.env) {
     // An entry as the page writes it: one with settings of its owner's (a key the page doesn't edit) stays theirs.
     const own = Object.keys(w).filter((k) => !PAGE_KEYS.has(k));
     if (own.length) throw new Error(`Folder ${name} has settings written by hand in ${file} (${own.join(', ')}): take it out there`);
+    // A task's hints or screen, written by hand, aren't the page's to throw away either.
+    const tasks = w.tasks && typeof w.tasks === 'object' ? Object.entries(w.tasks) : [];
+    const kept = tasks.filter(([, t]) => !t || typeof t !== 'object' || Object.keys(t).some((k) => !TASK_KEYS.has(k))).map(([n]) => n);
+    if (kept.length) throw new Error(`Folder ${name} has task${kept.length === 1 ? '' : 's'} ${kept.join(', ')} with settings written by hand in ${file} (hints or screen): take it out there`);
     save(file, text, spliced(file, text, ['workspaces', name], null, `take out folder ${name}`));
     return { name };
   }

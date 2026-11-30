@@ -10,7 +10,7 @@ import { toast } from './ui/status.js';
 /** @typedef {Row['workspaces'][number]} FolderRow */
 /** @typedef {import('./machine-types.d.ts').MachineTask} Task */
 /** @typedef {{ change: (m: Row, edit: (row: Row) => void) => void, put: (row: Row | undefined) => void }} RowHooks */
-/** @typedef {{ was: string | null, name: string, command: string, args: boolean, about: string }} TaskDraft */
+/** @typedef {{ was: string | null, name: string, command: string, args: boolean, about: string, run?: string[] }} TaskDraft */
 
 /**
  * A command line split into its parts, the way a person writes one: spaces split, "double" or 'single' quotes keep
@@ -57,7 +57,8 @@ const changeFolder = (hooks, m, folder, edit) => hooks.change(m, (x) => (x.works
 /** Saves a draft as a task: it shows at once, and goes back with a toast if the agent refuses it. @param {RowHooks} hooks @param {Row} m @param {FolderRow} w @param {TaskDraft} d */
 function saveTask(hooks, m, w, d) {
   const name = d.name.trim();
-  const { argv, open } = splitCommand(d.command);
+  // A command as written in the file, left as it was: its exact parts, even ones no line of text can quote (both ' and ").
+  const { argv, open } = d.run && d.command === joinCommand(d.run) ? { argv: d.run, open: false } : splitCommand(d.command);
   if (!/^[A-Za-z0-9_-]{1,40}$/.test(name)) return toast("A task's name is letters, digits, - and _, at most 40");
   if (open) return toast('A quote in the command is never closed');
   if (!argv.length) return toast('Type the command: the program, then its arguments');
@@ -218,7 +219,7 @@ export function editableFolder(hooks, m, w, redraw) {
                   h(
                     'span',
                     { class: 'machine-task-acts' },
-                    h('button', { type: 'button', class: 'link small', onclick: () => open({ was: t.name, name: t.name, command: joinCommand(t.run), args: !!t.args, about: t.about ?? '' }) }, 'Edit'),
+                    h('button', { type: 'button', class: 'link small', onclick: () => open({ was: t.name, name: t.name, command: joinCommand(t.run), run: t.run, args: !!t.args, about: t.about ?? '' }) }, 'Edit'),
                     h('button', { type: 'button', class: 'link small', onclick: () => removeTask(hooks, m, w, t) }, 'Remove'),
                   ),
                 ),

@@ -102,6 +102,9 @@ test("a folder with settings the page doesn't edit isn't taken out, one with tas
   editFolders(config, { op: 'read', name: 'notes', path: join(d, 'repo') });
   assert.deepEqual(editFolders(config, { op: 'remove', name: 'notes' }), { name: 'notes' }, 'tasks and read folders the page wrote go with it');
   assert.deepEqual(Object.keys(JSON.parse(readFileSync(real, 'utf8')).workspaces), ['game']);
+  // A task with hints written by hand: the page can't put them back, so the folder stays.
+  writeFileSync(real, `{ "workspaces": { "w": { "path": "/w", "tasks": { "build": { "run": ["make"], "hints": [{ "exit": 2, "say": "x" }] } } } } }`);
+  assert.throws(() => editFolders(config, { op: 'remove', name: 'w' }), /task build with settings written by hand .*\(hints or screen\): take it out there/);
 });
 
 test("the agent adds a folder that is there, named from it, and refuses one that isn't, a repeat, or a bad file", () => {
@@ -374,6 +377,20 @@ test('its owner adds, clones and takes out folders from the page; the agent writ
   assert.equal((await call(`/api/machines/${machine.id}/screenshots`, { on: false }, 'PUT')).machine.screenshots, false);
   assert.deepEqual(JSON.parse(readFileSync(config, 'utf8')).workspaces['repo-a'], { path: join(home, 'repo-a'), tasks: { build: { run: ['make', 'all'], about: 'Build it', args: true } }, read: [join(home, 'repo-b')], git_sync: false });
   assert.ok(readFileSync(config, 'utf8').startsWith('{\n    "programs"'), 'the rest of the file as it was');
+  // A person who neither owns it nor is an admin can't see it, let alone change what it runs.
+  const made = await call('/api/people', { name: 'Dana' }, 'POST');
+  const invited = await fetch(`${base}/api/invite/${made.token}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: 'Dana-password-1' }) });
+  const dana = s.as({ cookie: invited.headers.get('set-cookie')!.split(';')[0] });
+  for (const [path, body, method] of [
+    [`${at}/tasks/evil`, { run: ['calc'] }, 'PUT'],
+    [`${at}/tasks/build`, undefined, 'DELETE'],
+    [`${at}/read`, { path: home }, 'POST'],
+    [at, { git_sync: true }, 'PATCH'],
+    [`/api/machines/${machine.id}/screenshots`, { on: true }, 'PUT'],
+  ] as const) {
+    assert.equal((await dana(path, body, method)).status, 404, `${method} ${path} from someone else's account`);
+  }
+  assert.deepEqual(Object.keys(JSON.parse(readFileSync(config, 'utf8')).workspaces['repo-a'].tasks), ['build'], 'nothing they asked was written');
   const untasked = await call(`${at}/tasks/build`, undefined, 'DELETE');
   assert.deepEqual(untasked.machine.workspaces.find((w: { name: string }) => w.name === 'repo-a').tasks, []);
 

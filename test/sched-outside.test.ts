@@ -98,6 +98,14 @@ test('GithubTally after a restart: the open rows are its jobs, so none is booked
   const t = new GithubTally({ scheme: () => 2, open: () => open, book: (rows) => booked.push(rows), now: () => 50 });
   t.pass([hosted('cara/a', 1, 'in_progress', true)], new Set(['cara/a']));
   assert.deepEqual(booked, [[{ kind: 'ci', key: 'cara/a#2', ended_at: 50, outcome: 'left' }]]);
+  // Switched off: what it had open ends, and a second drop books nothing.
+  t.drop();
+  t.drop();
+  assert.deepEqual(booked.slice(1), [[{ kind: 'ci', key: 'cara/a#1', ended_at: 50 }]]);
+  assert.equal(t.counts().size, 0);
+  const cold = new GithubTally({ scheme: () => 2, open: () => open, book: (rows) => booked.push(rows), now: () => 60 });
+  cold.drop();
+  assert.equal(booked.at(-1)!.length, 2, 'off from boot: the rows a restart left open end too');
 });
 
 test('cloud places: one per person with a Claude login, taking only what the switches allow, and the scheduler lends each only to its owner', () => {

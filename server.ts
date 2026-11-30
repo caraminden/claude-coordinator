@@ -2780,7 +2780,9 @@ const shipWatch = new ShipWatch({
   openRuns: (repo) => runnerPool.openRuns(repo),
   pool: (sight) => {
     try {
-      githubTally.pass(sight.hosted ?? [], sight.repos);
+      // Off, nothing is booked: the jobs it had open end, so the books and the Jobs page are as before S6.
+      if (outsideOn(store)) githubTally.pass(sight.hosted ?? [], sight.repos);
+      else githubTally.drop();
     } catch (err) {
       console.error(`GitHub tally: ${thrown(err).message ?? err}`);
     }

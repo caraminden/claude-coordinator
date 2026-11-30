@@ -372,7 +372,6 @@ export class ShipWatch {
   }
 }
 
-/** A job GitHub listed, as the pool reads it; null for one without an id. */
 /** A job on GitHub's own runners (no `self-hosted` label), queued or running, into the look's tally. */
 function hostedJob(repo: string, r: Pick<GhRun, 'id' | 'head_branch'>, j: GhJob, sight: PoolSight) {
   if (!sight.hosted || !Array.isArray(j?.labels) || j.labels.includes('self-hosted') || (j.status !== 'queued' && j.status !== 'in_progress')) return;
@@ -380,6 +379,7 @@ function hostedJob(repo: string, r: Pick<GhRun, 'id' | 'head_branch'>, j: GhJob,
   if (seen) sight.hosted.push({ repo, id: seen.id, run: seen.run, name: seen.name, ship: seen.ship, created: seen.created, status: j.status === 'in_progress' ? 'in_progress' : 'queued' });
 }
 
+/** A job GitHub listed, as the pool reads it; null for one without an id. */
 function seenJob(repo: string, r: Pick<GhRun, 'id' | 'head_branch'>, j: GhJob): SeenJob | null {
   if (!Number.isSafeInteger(j.id)) return null;
   return {

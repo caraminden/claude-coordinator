@@ -87,7 +87,7 @@ export class GithubTally {
   }
 
   /** One pass: the hosted jobs seen, and the repos read (a repo whose read failed keeps its jobs). */
-  pass(hosted: readonly HostedJob[], read: ReadonlySet<string>) {
+  pass(hosted: readonly HostedJob[], read: ReadonlySet<string> | 'all') {
     const now = this.d.now();
     if (!this.loaded) {
       for (const r of this.d.open()) this.jobs.set(r.key, { owner: ownerOf(r.key), ship: r.asker === 'ship', running: r.started_at !== null });
@@ -111,11 +111,16 @@ export class GithubTally {
     }
     for (const [key, j] of [...this.jobs]) {
       const repo = key.slice(0, key.lastIndexOf('#'));
-      if (seen.has(key) || !read.has(repo)) continue;
+      if (seen.has(key) || (read !== 'all' && !read.has(repo))) continue;
       this.jobs.delete(key);
       rows.push({ kind: 'ci', key, ended_at: now, ...(j.running ? {} : { outcome: 'left' }) });
     }
     if (rows.length) this.d.book(rows);
+  }
+
+  /** The switch off: every job it has open ends (`left` if it never ran), and nothing more is booked until it's on. */
+  drop() {
+    this.pass([], 'all');
   }
 
   /** Each account's count now. */

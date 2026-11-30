@@ -550,7 +550,8 @@ test('a turn placed on a machine starts, streams, steers, survives a server rest
   assert.doesNotMatch(agent.output(), /could not start/);
 });
 
-test("a minion's worktree, session and files go to the machine before its turn, come home at checkpoints, and go on from either side", async () => {
+// Its many phases (two machine turns, a restart, checkpoints, the way home) passed 60 s with 8 copies on CI's 4 CPUs; 150 s still means it hung.
+test("a minion's worktree, session and files go to the machine before its turn, come home at checkpoints, and go on from either side", { timeout: 150_000 }, async () => {
   const s = srv!;
   const call = async (path: string, body?: unknown, method?: string) => ok(await s.call(path, body, method));
   const there = (p: string) => join(workerRoot, 'fs', p);

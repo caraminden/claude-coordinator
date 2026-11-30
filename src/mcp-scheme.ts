@@ -532,7 +532,7 @@ export async function runSchemeTool(name: string, args: Record<string, unknown>)
       if (needs && !Object.keys(body).length) return `Saved. ${needsSaved}`;
       if (!Object.keys(body).length)
         throw new Error(
-          'Pass machine_needs, approval_rules, plugin_folders, optional_plugin_folders, quiet_workflows, watch_workflows, default_effort, land_mode, fable_ok, builds, grill, gh_runners, screenshot_widths, screenshot_themes, screenshots_required, screenshot_note, ship_path, go_from, try_first, onboarding, onboarding_mode, name, repo_url or a mix',
+          'Pass approval_rules, machine_needs, plugin_folders, optional_plugin_folders, quiet_workflows, watch_workflows, default_effort, land_mode, fable_ok, builds, grill, gh_runners, screenshot_widths, screenshot_themes, screenshots_required, screenshot_note, ship_path, go_from, try_first, onboarding, onboarding_mode, name, repo_url or a mix',
         );
       const project = await call<ProjectView>('PATCH', `/api/projects/${C().PROJECT}`, body);
       const n = (text: string) => (text ? text.split('\n').length : 0);

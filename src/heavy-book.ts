@@ -16,7 +16,7 @@
 import { randomBytes } from 'node:crypto';
 import type { BookRow, SchedJob } from './books.ts';
 import { readHost } from './cpu-ledger.ts';
-import { hostTextSync, MEMINFO } from './host-signals.ts';
+import { hostText, MEMINFO } from './host-signals.ts';
 import type { GateAsk } from './sched-gate.ts';
 import { SCHED } from './scheduler.ts';
 
@@ -63,13 +63,17 @@ export class PerigeeMeter {
   private last: CpuRead | null = null;
   private server: number[] = [];
   private used: number | null = null;
+  private mem: number | null = null;
   private read: () => Promise<CpuRead | null>;
+  private readMem: () => Promise<number | null>;
 
-  constructor(read: () => Promise<CpuRead | null> = readCpu) {
+  constructor(read: () => Promise<CpuRead | null> = readCpu, readMem: () => Promise<number | null> = memFreeGb) {
     this.read = read;
+    this.readMem = readMem;
   }
 
   async tick() {
+    this.mem = await this.readMem();
     const r = await this.read();
     if (!r) return;
     const was = this.last;
@@ -82,9 +86,9 @@ export class PerigeeMeter {
     if (this.server.length > PERIGEE.ring) this.server.shift();
   }
 
-  /** Threads in use but the server's (null before two readings), and the threads set aside for the server. */
-  room(): { measured: number | null; reserve: number } {
-    return { measured: this.used === null ? null : Math.round(this.used * 10) / 10, reserve: serverShare(this.server) };
+  /** Threads in use but the server's (null before two readings), the threads set aside for the server, and free memory in GB. */
+  room(): { measured: number | null; reserve: number; memFree: number | null } {
+    return { measured: this.used === null ? null : Math.round(this.used * 10) / 10, reserve: serverShare(this.server), memFree: this.mem };
   }
 }
 
@@ -96,9 +100,9 @@ async function readCpu(): Promise<CpuRead | null> {
 }
 
 /** MemAvailable in GB, or null without one. */
-export function memFreeGb(): number | null {
+export async function memFreeGb(): Promise<number | null> {
   try {
-    const kb = Number(/^MemAvailable:\s+(\d+)/m.exec(hostTextSync(MEMINFO))?.[1]);
+    const kb = Number(/^MemAvailable:\s+(\d+)/m.exec(await hostText(MEMINFO))?.[1]);
     return Number.isFinite(kb) ? Math.round(kb / 1e5) / 10 : null;
   } catch {
     return null;

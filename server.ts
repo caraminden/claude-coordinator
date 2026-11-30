@@ -106,7 +106,7 @@ import { backfillRuns, importAllRubrics } from './src/review-set.ts';
 import { serverWorkWatch } from './src/server-work.ts';
 import { every, stopAll, type Job } from './src/every.ts';
 import { BooksIngest } from './src/books-ingest.ts';
-import { HeavyBook, memFreeGb, PERIGEE, PERIGEE_SWITCH, PerigeeMeter, SWITCH_FILE } from './src/heavy-book.ts';
+import { HeavyBook, PERIGEE, PERIGEE_SWITCH, PerigeeMeter, SWITCH_FILE } from './src/heavy-book.ts';
 import { HeavyPlacer } from './src/heavy-place.ts';
 import { type DiskSaid, diskBudget, diskUse, lowDisk, needsOf, type PcUse, type PoolPc, RunnerPool } from './src/runner-pool.ts';
 import { MachineNotices } from './src/machine-notices.ts';
@@ -2714,7 +2714,6 @@ function schedPlaces(): WatchPlace[] {
       threads: hostCores(),
       // Measured live, the server's own share set aside first (spec section 9); builds at most the CPUs citadel-heavy pins one to.
       ...perigeeMeter.room(),
-      memFree: memFreeGb(),
       takes: { turn: { schemes: 'all', jobs: runner.turnLine.size() }, build: { schemes: 'all', threads: PERIGEE.buildThreads }, ci: { schemes: 'all' }, 'cloud-step': { schemes: 'all' } },
     },
   ];

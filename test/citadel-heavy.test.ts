@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
+import { holds } from './holds.ts';
 import { until } from './wait.ts';
 
 // tools/citadel-heavy (#325): the host-wide slots for heavy builds, on a throwaway lock folder.
@@ -1015,4 +1016,122 @@ test('a land.sh takes no heavy slot, whatever its past runs say or the caller gu
     writeFileSync(go, '');
   }
   assert.equal(await holder.done, 0);
+});
+
+// Plot 13 S5: with the sched-perigee switch on (its file in the lock folder, fresh), a minion's plain job asks the server
+// for a booking on perigee (tools/heavy-book.ts), and keeps its file locks when the server is down.
+type Call = { do: string; key?: string; who?: string; status?: number };
+async function bookServer(answer: (c: Call, asks: number) => object) {
+  const { createServer } = await import('node:http');
+  const calls: Call[] = [];
+  const server = createServer((req, res) => {
+    let body = '';
+    req.on('data', (b) => (body += b));
+    req.on('end', () => {
+      const c = JSON.parse(body) as Call;
+      calls.push(c);
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify(answer(c, calls.filter((x) => x.do === 'ask').length)));
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  const port = (server.address() as { port: number }).port;
+  const stop = () =>
+    new Promise<void>((r) => {
+      server.closeAllConnections();
+      server.close(() => r());
+    });
+  return { calls, port, stop };
+}
+function booking(port: number, on = true) {
+  const f = folder(1);
+  mkdirSync(f.dir, { recursive: true });
+  if (on) writeFileSync(join(f.dir, 'sched-perigee'), 'on\n');
+  const env = { ...f.env, COORDINATOR_API: `http://127.0.0.1:${port}`, COORDINATOR_TOKEN: 'tok', COORDINATOR_TICKET: '7', CITADEL_HEAVY_NO_ELSEWHERE: '1', CITADEL_HEAVY_BOOK_POLL: '0.1', CITADEL_HEAVY_RENEW_S: '0.2' };
+  return { ...f, env };
+}
+const historyOf = (dir: string) =>
+  readFileSync(join(dir, 'history'), 'utf8')
+    .trim()
+    .split('\n')
+    .map((l) => l.split('\t'));
+
+test('switched on, a job waits for its booking on the server, says why, runs in a slot of its own, renews, and ends it', async () => {
+  const s = await bookServer((c, asks) => (c.do !== 'ask' ? { ok: true } : asks < 4 ? { state: 'waiting', key: 'heavy-abc', why: 'no room on perigee: 9 of 9 threads in use' } : { state: 'placed', key: 'heavy-abc' }));
+  const { dir, env } = booking(s.port);
+  try {
+    const go = join(root, 'book-go');
+    const a = job(env, 'Citadel #9 (cara)', `${touch(join(root, 'book-up'))}; ${waitFor(go)}`);
+    await until('it to say why it waits', () => /waiting for room on perigee: no room on perigee: 9 of 9 threads in use/.test(a.err()));
+    assert.ok(!existsSync(join(root, 'book-up')), 'it waits for the booking');
+    const wait = readdirSync(dir).find((f) => f.startsWith('wait-'));
+    assert.ok(wait, 'a wait file says it waits');
+    assert.equal(readFileSync(join(dir, wait!), 'utf8').split('\n')[3], 'sched');
+    await until('it to run once booked', () => existsSync(join(root, 'book-up')));
+    assert.match(readFileSync(join(dir, 'slot-64.who'), 'utf8').trim(), /^Citadel #9 \(cara\): sh -c .* \(since \d\d:\d\d, pid \d+\)$/);
+    await until('a renewal', () => s.calls.some((c) => c.do === 'renew' && c.key === 'heavy-abc'));
+    writeFileSync(go, '');
+    assert.equal(await a.done, 0);
+    assert.deepEqual(
+      s.calls.filter((c) => c.do === 'end'),
+      [{ do: 'end', key: 'heavy-abc', status: 0 }],
+    );
+    const [line] = historyOf(dir);
+    assert.equal(line!.length, 11);
+    assert.deepEqual([line![3], line![6], line![9], line![10]], ['here', '0', 'sched', 'k:heavy-abc']);
+    assert.ok(Number(line![4]) >= 0);
+    assert.deepEqual(
+      s.calls.filter((c) => c.do === 'ask').map((c) => c.key),
+      [undefined, 'heavy-abc', 'heavy-abc', 'heavy-abc'],
+      'it asks again with its key',
+    );
+    const n = s.calls.length;
+    // Three renewal periods with none: the renewer went with the job.
+    await holds('no renewal after the job ended', () => s.calls.length === n, { ms: 600 });
+  } finally {
+    await s.stop();
+  }
+});
+
+test('the server stopped mid-job: the job runs to its end and writes history; the next waits for a file slot as before', async () => {
+  const s = await bookServer((c) => (c.do === 'ask' ? { state: 'placed', key: 'heavy-mid' } : { ok: true }));
+  const { dir, env } = booking(s.port);
+  const go = join(root, 'mid-go');
+  const a = job(env, 'Citadel #10 (cara)', `${touch(join(root, 'mid-up'))}; ${waitFor(go)}; exit 3`);
+  await until('it to run once booked', () => existsSync(join(root, 'mid-up')));
+  await s.stop();
+  writeFileSync(go, '');
+  assert.equal(await a.done, 3, "its command's status");
+  // The next job: the switch file is still fresh, but nothing answers.
+  const b = spawnSync(heavy, ['true'], { env: { ...env, CITADEL_HEAVY_WHO: 'Citadel #11 (cara)' }, encoding: 'utf8', timeout: 20_000 });
+  assert.equal(b.status, 0);
+  assert.match(b.stderr, /Citadel didn't answer for a booking on perigee, so this waits for a heavy slot here as before/);
+  const lines = historyOf(dir);
+  assert.deepEqual(
+    lines.map((l) => [l[1], l[6], l[10]]),
+    [
+      ['Citadel #10 (cara)', '3', 'k:heavy-mid'],
+      ['Citadel #11 (cara)', '0', undefined],
+    ],
+  );
+  assert.ok(!readdirSync(dir).some((f) => /^slot-64\.who$/.test(f)), 'its slot file went with it');
+});
+
+test("a stale switch file, a priority job or no minion's token never asks the server", async () => {
+  const s = await bookServer(() => ({ state: 'placed', key: 'heavy-no' }));
+  try {
+    const stale = booking(s.port);
+    utimesSync(join(stale.dir, 'sched-perigee'), new Date(Date.now() - 600_000), new Date(Date.now() - 600_000));
+    assert.equal(spawnSync(heavy, ['true'], { env: stale.env, timeout: 20_000 }).status, 0);
+    const first = booking(s.port);
+    assert.equal(spawnSync(heavy, ['true'], { env: { ...first.env, CITADEL_HEAVY_PRIORITY: '1' }, timeout: 20_000 }).status, 0);
+    const none = booking(s.port);
+    assert.equal(spawnSync(heavy, ['true'], { env: { ...none.env, COORDINATOR_TOKEN: undefined }, timeout: 20_000 }).status, 0);
+    const off = booking(s.port, false);
+    assert.equal(spawnSync(heavy, ['true'], { env: off.env, timeout: 20_000 }).status, 0);
+    assert.deepEqual(s.calls, []);
+    for (const f of [stale, first, none, off]) assert.equal(historyOf(f.dir)[0]!.length, 10, 'a plain history line');
+  } finally {
+    await s.stop();
+  }
 });

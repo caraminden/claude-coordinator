@@ -116,7 +116,7 @@ test("the GitHub owner defaults to the owner of Citadel's origin and can be set"
   })();
   const r = await s.call('/api/app/settings');
   assert.equal(r.status, 200);
-  assert.deepEqual(r.data, { github_owner: null, github_owner_default: repoSlug(origin)?.split('/')[0] ?? null, cloud_sessions: false, cloud_helpers: false, sched_outside: false });
+  assert.deepEqual(r.data, { github_owner: null, github_owner_default: repoSlug(origin)?.split('/')[0] ?? null, cloud_sessions: false, cloud_helpers: false, sched_outside: false, sched_perigee: false });
   assert.equal((await s.call('/api/app/settings', { github_owner: 'not a name' }, 'PUT')).status, 400);
   assert.equal((await s.call('/api/app/settings', { github_owner: 'test-owner' }, 'PUT')).data.github_owner, 'test-owner');
   // The cloud sessions switch (#2193): off by default, a boolean only, and kept.
@@ -134,6 +134,10 @@ test("the GitHub owner defaults to the owner of Citadel's origin and can be set"
   const outside = (await s.call('/api/app/settings', { sched_outside: true }, 'PUT')).data;
   assert.deepEqual([outside.sched_outside, outside.cloud_helpers, outside.cloud_sessions], [true, false, false]);
   assert.equal((await s.call('/api/app/settings', { sched_outside: false }, 'PUT')).data.sched_outside, false);
+  // Perigee in the scheduler (Plot 13 S5): off by default, a boolean only.
+  assert.equal((await s.call('/api/app/settings', { sched_perigee: 'on' }, 'PUT')).status, 400);
+  assert.equal((await s.call('/api/app/settings', { sched_perigee: true }, 'PUT')).data.sched_perigee, true);
+  assert.equal((await s.call('/api/app/settings', { sched_perigee: false }, 'PUT')).data.sched_perigee, false);
   assert.equal((await s.call('/api/app/settings')).data.github_owner, 'test-owner', 'a refused PUT saves neither field');
   // Off, create_ticket's cloud mark is no refusal (a scheme with no GitHub repo can't keep one): the minion runs here, and the reply says so.
   const plain = (await create({ name: 'Cloud off', source: 'none' })).data;

@@ -41,9 +41,13 @@ Create either file when it is first needed.
    every hook failure, and the steps that took longest. The kit's hooks log each tripwire or
    guard.sh refusal, red test, failed push, refused stop and `process` line (what sent a self-review the wrong way) to the scheme's shared folder:
    `grep -l '<your branch>' "$COORDINATOR_SHARED_DIR"/retro-log/*/*.md` finds your sessions'
-   logs. land.sh's rebase conflicts (`land conflict` lines naming the files) and its likely
-   flakes (`flake` lines: a test file that failed in the ship or deploy run and passed alone,
-   with the load average), and its `smoke` refusals (what the quick checks before the line caught, in seconds) go in the day's `retro-log/<date>/land.md`, as it has no session id. Each finding cites one of these,
+   logs. land.sh's rebase conflicts (`land conflict` lines naming the files) and its
+   `smoke` refusals (what the quick checks before the line caught, in seconds) go in the
+   day's `retro-log/<date>/land.md`, as it has no session id, beside a `timing` line per ship. Citadel's
+   own land.sh also writes likely flakes there (`flake` lines: a test file that failed in the
+   ship or deploy run and passed alone, with the load average); a scheme's (the kit's template)
+   writes instead a `check` or `ci red` line with the first error line of a red check or CI,
+   or `refused` with the refusal's first words. Each finding cites one of these,
    so it reads "the citadel:check-runner was briefed without the test filter and ran the slow
    suite three times", never "checks felt slow". In the gathering, use a subagent and keep
    only what it concludes.

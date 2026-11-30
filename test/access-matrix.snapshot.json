@@ -1099,6 +1099,16 @@
   "m1": "403 A minion may only update itself",
   "m2": "403 A minion may only update itself"
  },
+ "GET /api/machines/:m/config": {
+  "anon": "401 Not logged in",
+  "person": "409 mx is offline",
+  "member": "404 No such machine",
+  "outsider": "404 No such machine",
+  "tmA": "403 Only a machine's owner or an admin changes its machine-agent.json",
+  "tmB": "403 Only a machine's owner or an admin changes its machine-agent.json",
+  "m1": "403 A minion may only update itself",
+  "m2": "403 A minion may only update itself"
+ },
  "GET /api/machines/:m/contraption-session": {
   "anon": "401 Not a running contraption turn",
   "person": "401 Not a running contraption turn",
@@ -1154,8 +1164,8 @@
   "person": "409 mx is offline",
   "member": "404 No such machine",
   "outsider": "404 No such machine",
-  "tmA": "403 Only a machine's owner or an admin changes its folders",
-  "tmB": "403 Only a machine's owner or an admin changes its folders",
+  "tmA": "403 Only a machine's owner or an admin changes its machine-agent.json",
+  "tmB": "403 Only a machine's owner or an admin changes its machine-agent.json",
   "m1": "403 A minion may only update itself",
   "m2": "403 A minion may only update itself"
  },
@@ -1164,8 +1174,8 @@
   "person": "409 mx is offline",
   "member": "404 No such machine",
   "outsider": "404 No such machine",
-  "tmA": "403 Only a machine's owner or an admin changes its folders",
-  "tmB": "403 Only a machine's owner or an admin changes its folders",
+  "tmA": "403 Only a machine's owner or an admin changes its machine-agent.json",
+  "tmB": "403 Only a machine's owner or an admin changes its machine-agent.json",
   "m1": "403 A minion may only update itself",
   "m2": "403 A minion may only update itself"
  },
@@ -1174,8 +1184,8 @@
   "person": "409 mx is offline",
   "member": "404 No such machine",
   "outsider": "404 No such machine",
-  "tmA": "403 Only a machine's owner or an admin changes its folders",
-  "tmB": "403 Only a machine's owner or an admin changes its folders",
+  "tmA": "403 Only a machine's owner or an admin changes its machine-agent.json",
+  "tmB": "403 Only a machine's owner or an admin changes its machine-agent.json",
   "m1": "403 A minion may only update itself",
   "m2": "403 A minion may only update itself"
  },
@@ -1184,8 +1194,8 @@
   "person": "409 mx is offline",
   "member": "404 No such machine",
   "outsider": "404 No such machine",
-  "tmA": "403 Only a machine's owner or an admin changes its folders",
-  "tmB": "403 Only a machine's owner or an admin changes its folders",
+  "tmA": "403 Only a machine's owner or an admin changes its machine-agent.json",
+  "tmB": "403 Only a machine's owner or an admin changes its machine-agent.json",
   "m1": "403 A minion may only update itself",
   "m2": "403 A minion may only update itself"
  },
@@ -1226,6 +1236,16 @@
   "outsider": "404 No such machine",
   "tmA": "403 Only people decide on a machine's jobs",
   "tmB": "403 Only people decide on a machine's jobs",
+  "m1": "403 A minion may only update itself",
+  "m2": "403 A minion may only update itself"
+ },
+ "PATCH /api/machines/:m/jobs-block": {
+  "anon": "401 Not logged in",
+  "person": "409 mx is offline",
+  "member": "404 No such machine",
+  "outsider": "404 No such machine",
+  "tmA": "403 Only a machine's owner or an admin changes its machine-agent.json",
+  "tmB": "403 Only a machine's owner or an admin changes its machine-agent.json",
   "m1": "403 A minion may only update itself",
   "m2": "403 A minion may only update itself"
  },
@@ -1324,8 +1344,8 @@
   "person": "409 mx is offline",
   "member": "404 No such machine",
   "outsider": "404 No such machine",
-  "tmA": "403 Only a machine's owner or an admin changes its folders",
-  "tmB": "403 Only a machine's owner or an admin changes its folders",
+  "tmA": "403 Only a machine's owner or an admin changes its machine-agent.json",
+  "tmB": "403 Only a machine's owner or an admin changes its machine-agent.json",
   "m1": "403 A minion may only update itself",
   "m2": "403 A minion may only update itself"
  },
@@ -1336,6 +1356,26 @@
   "outsider": "404 No such machine",
   "tmA": "403 Only people manage machines",
   "tmB": "403 Only people manage machines",
+  "m1": "403 A minion may only update itself",
+  "m2": "403 A minion may only update itself"
+ },
+ "DELETE /api/machines/:m/servers/nope": {
+  "anon": "401 Not logged in",
+  "person": "409 mx is offline",
+  "member": "404 No such machine",
+  "outsider": "404 No such machine",
+  "tmA": "403 Only a machine's owner or an admin changes its machine-agent.json",
+  "tmB": "403 Only a machine's owner or an admin changes its machine-agent.json",
+  "m1": "403 A minion may only update itself",
+  "m2": "403 A minion may only update itself"
+ },
+ "PUT /api/machines/:m/servers/nope": {
+  "anon": "401 Not logged in",
+  "person": "409 mx is offline",
+  "member": "404 No such machine",
+  "outsider": "404 No such machine",
+  "tmA": "403 Only a machine's owner or an admin changes its machine-agent.json",
+  "tmB": "403 Only a machine's owner or an admin changes its machine-agent.json",
   "m1": "403 A minion may only update itself",
   "m2": "403 A minion may only update itself"
  },

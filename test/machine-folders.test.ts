@@ -519,12 +519,48 @@ test('its owner adds, clones and takes out folders from the page; the agent writ
     [`${at}/read`, { path: home }, 'POST'],
     [at, { git_sync: true }, 'PATCH'],
     [`/api/machines/${machine.id}/screenshots`, { on: true }, 'PUT'],
+    [`/api/machines/${machine.id}/config`, undefined, 'GET'],
+    [`/api/machines/${machine.id}/servers/evil`, { run: ['calc'] }, 'PUT'],
+    [`/api/machines/${machine.id}/servers/evil`, undefined, 'DELETE'],
+    [`/api/machines/${machine.id}/jobs-block`, { max_disk_gb: 1 }, 'PATCH'],
   ] as const) {
     assert.equal((await dana(path, body, method)).status, 404, `${method} ${path} from someone else's account`);
   }
   assert.deepEqual(Object.keys(JSON.parse(readFileSync(config, 'utf8')).workspaces['repo-a'].tasks), ['build'], 'nothing they asked was written');
   const untasked = await call(`${at}/tasks/build`, undefined, 'DELETE');
   assert.deepEqual(untasked.machine.workspaces.find((w: { name: string }) => w.name === 'repo-a').tasks, []);
+
+  // Servers, a task's hints and screen, and the jobs block (#2472): each through the agent, and the page reads them back.
+  const mt = `/api/machines/${machine.id}`;
+  const shown = await call(`${mt}/config`);
+  assert.deepEqual([shown.config.servers, shown.config.jobs, shown.config.hand], [[], null, ['programs']], 'what is still a hand edit');
+  const served = await call(`${mt}/servers/tool`, { run: ['node', 'tool.mjs', '--port', '0'] }, 'PUT');
+  assert.deepEqual(served.config.servers, [{ name: 'tool', run: ['node', 'tool.mjs', '--port', '0'] }]);
+  assert.deepEqual(JSON.parse(readFileSync(config, 'utf8')).servers, { tool: { run: ['node', 'tool.mjs', '--port', '0'] } });
+  await until('the agent to say it has the server', async () => ((await row()) as Row & { found?: { name: string }[] }).found?.some((f) => f.name === 'tool'));
+  await call(mt, { lend: { server: 'tool', workspaces: [] } }, 'PATCH');
+  const renamed = await call(`${mt}/servers/tool-2`, { run: ['node', 'tool.mjs'], was: 'tool' }, 'PUT');
+  assert.equal(renamed.machine.lend.server, 'tool-2', 'the tick follows its rename');
+  assert.deepEqual(JSON.parse(readFileSync(config, 'utf8')).servers, { 'tool-2': { run: ['node', 'tool.mjs'] } });
+  assert.equal((await s.call(`${mt}/servers/x`, { run: 'npx thing' }, 'PUT')).status, 400, 'a command is a list, not a line for a shell');
+  assert.equal((await s.as({ token: agentToken(s.data, ticket.id) })(`${mt}/servers/evil`, { run: ['calc'] }, 'PUT')).status, 403, "a minion can't add a server");
+  const unserved = await call(`${mt}/servers/tool-2`, undefined, 'DELETE');
+  assert.deepEqual([unserved.machine.lend.server, unserved.config.servers], [null, []], 'taken out, and unticked');
+  const hinted = await call(`${at}/tasks/build`, { run: ['make'], hints: [{ exit: 2, say: 'Run setup first' }], screen: false }, 'PUT');
+  assert.deepEqual(hinted.config.tasks['repo-a'].build, { hints: [{ exit: 2, say: 'Run setup first' }], screen: false });
+  assert.equal((await s.call(`${at}/tasks/build`, { run: ['make'], hints: [{ say: 'no condition' }] }, 'PUT')).status, 400);
+  const noJobs = await s.call(`${mt}/jobs-block`, { max_disk_gb: 10 }, 'PATCH');
+  assert.equal(noJobs.status, 422);
+  assert.match(String((noJobs.data as { error: string }).error), /Jobs aren't set up on this computer/);
+  const jobsDir = join(home, 'jobs');
+  mkdirSync(jobsDir);
+  writeFileSync(config, spliceAt(readFileSync(config, 'utf8'), ['jobs'], { dir: jobsDir, max_disk_gb: 20 })!);
+  const limited = await call(`${mt}/jobs-block`, { max_limit_h: 4, folders: { renders: join(home, 'repo-b') } }, 'PATCH');
+  assert.deepEqual(limited.config.jobs, { dir: jobsDir, folders: { renders: join(home, 'repo-b') }, max_limit_h: 4, max_disk_gb: 20, gpu: false });
+  await until('the agent to offer jobs with the new limit', async () => ((await row()) as Row & { jobs?: { max_limit_h?: number } | null }).jobs?.max_limit_h === 4);
+  const missing = await s.call(`${mt}/jobs-block`, { folders: { renders: join(home, 'repo-b'), gone: join(home, 'nowhere') } }, 'PATCH');
+  assert.equal(missing.status, 422, "a folder that isn't there");
+  writeFileSync(config, spliceAt(readFileSync(config, 'utf8'), ['jobs'], null)!);
 
   // Ticked, then taken out: it is unticked too, and the folder itself stays.
   await call(`/api/machines/${machine.id}`, { lend: { server: null, workspaces: ['repo-a'] } }, 'PATCH');

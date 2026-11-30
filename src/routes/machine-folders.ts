@@ -8,7 +8,7 @@ import { HttpError, json, readJson, type Ctx, type Route } from '../http.ts';
 import { repoSlug } from '../repo-slug.ts';
 
 const people = { who: ['person'], refuse: "Only a machine's owner adds its folders" } as const;
-const editors = { who: ['person'], refuse: "Only a machine's owner or an admin changes its folders" } as const;
+const editors = { who: ['person'], refuse: "Only a machine's owner or an admin changes its machine-agent.json" } as const;
 
 /** The machine, when the person is its owner and its agent is here and new enough to edit its own folders. */
 function owned({ app, machine, session }: Ctx): Machine {

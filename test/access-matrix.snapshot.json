@@ -1986,6 +1986,36 @@
   "m1": "403 A minion may only update itself",
   "m2": "403 A minion may only update itself"
  },
+ "DELETE /api/me/claude/api": {
+  "anon": "401 Not logged in",
+  "person": "200",
+  "member": "200",
+  "outsider": "200",
+  "tmA": "403 Not available to the Taskmaster",
+  "tmB": "403 Not available to the Taskmaster",
+  "m1": "403 A minion may only update itself",
+  "m2": "403 A minion may only update itself"
+ },
+ "PATCH /api/me/claude/api": {
+  "anon": "401 Not logged in",
+  "person": "404 No API key is added",
+  "member": "404 No API key is added",
+  "outsider": "404 No API key is added",
+  "tmA": "403 Not available to the Taskmaster",
+  "tmB": "403 Not available to the Taskmaster",
+  "m1": "403 A minion may only update itself",
+  "m2": "403 A minion may only update itself"
+ },
+ "PUT /api/me/claude/api": {
+  "anon": "401 Not logged in",
+  "person": "400 That doesn't look like an Anthropic API key (it starts sk-ant-)",
+  "member": "400 That doesn't look like an Anthropic API key (it starts sk-ant-)",
+  "outsider": "400 That doesn't look like an Anthropic API key (it starts sk-ant-)",
+  "tmA": "403 Not available to the Taskmaster",
+  "tmB": "403 Not available to the Taskmaster",
+  "m1": "403 A minion may only update itself",
+  "m2": "403 A minion may only update itself"
+ },
  "POST /api/me/claude/code": {
   "anon": "401 Not logged in",
   "person": "400 Paste the code Anthropic showed you.",

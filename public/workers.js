@@ -164,12 +164,13 @@ export function workersPanel(page) {
     if (!b) return '';
     const total = b.threads ? ` of ${b.threads}` : '';
     const jobs = b.jobs;
-    const head = `${b.booked}${total} threads booked${b.turns ? ` · ${plural(b.turns, 'turn')}` : ''}${b.measured != null ? ` · ${b.measured} in use now` : ''}`;
+    const head = `${b.booked}${total} threads booked`;
+    const more = [b.turns ? plural(b.turns, 'turn') : '', b.measured != null ? `${b.measured} in use now` : ''].filter(Boolean).join(' · ');
     return h(
       'div',
       { class: 'st-booked', 'data-booked': String(b.id) },
       meter(b.threads ? Math.min(1, b.booked / b.threads) : 0, head),
-      h('div', { class: 'small' }, jobs.length ? toneChip('info', plural(jobs.length, 'CI job')) : toneChip('neutral', 'no CI booked')),
+      h('div', { class: 'small muted' }, more ? `${more} ` : '', jobs.length ? toneChip('info', plural(jobs.length, 'CI job')) : toneChip('neutral', 'no CI booked')),
       jobs.length
         ? h(
             'ul',

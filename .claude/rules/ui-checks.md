@@ -8,7 +8,7 @@ paths:
 
 # Checking a UI change
 
-**Tap targets:** the ui-screenshots rubric fails anything you tap under `--citadel-control-h` on phones or 24 px on desktop (a text link in a sentence is exempt). Check it with `ui-measure`'s `tap` finding before the critic: #2460 spent two critic rounds on it.
+**Tap targets:** the ui-screenshots rubric fails anything you tap under `--citadel-control-h` on phones or 24 px on desktop (a text link in a sentence is exempt). Its `ui-measure` script (`citadel:self-review` section 3) flags each one as a `tap` finding before the critic does: #2460 spent two critic fix commits on it.
 
 **Critic before the hand-off.** `hand_off_land` refuses any diff under `public/**` (even a few lines, a help-text edit, or a non-visual file such as an agent script) until the ui-screenshots critic has a recorded run: run it first, shooting after the page has settled (`citadel:self-review` section 3).
 

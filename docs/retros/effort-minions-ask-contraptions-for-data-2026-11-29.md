@@ -43,10 +43,9 @@ for Peek's repo. Times are Pacific.
      ("phone tap targets `--citadel-control-h` tall"), and so do `citadel:contraption-ui` and `ui-measure`'s `tap`
      finding. But `.claude/rules/ui-checks.md`, which loads as soon as an author reads a `public/` file, did not
      carry it. Self-review's line comes after the build, and it didn't stop #2460.
-   - **Shipped here:** a tap-target line in `.claude/rules/ui-checks.md` that points at the rubric. This is the first
-     time a retro has found it, so it gets no ledger row.
-   - Running `ui-measure` before the critic, from ui-shot, would be stronger. If a second retro finds this again,
-     that is the next step.
+   - **Shipped here:** a tap-target line in `.claude/rules/ui-checks.md` that points at the rubric and at self-review's
+     `ui-measure` step. This is the first time a retro has found it, so it gets no ledger row.
+   - If a second retro finds it again, the next step is for `tools/ui-shot.ts` to print the `tap` findings itself.
 
 ## Not fixed, and why
 

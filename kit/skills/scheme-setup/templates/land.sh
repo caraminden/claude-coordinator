@@ -1156,13 +1156,10 @@ claims_check() {
     if [ "$who" = shared ] || [ -z "$who" ]; then
       # Shared or unclaimed (#2467): each run of lines this branch changes or removes, blamed at the merge-base: any
       # another feeder wrote refuses, so added lines merge in.
-      an=a
-      [ -n "$who" ] || { who=unclaimed an=an; }
-      # A binary has no lines to blame: a change to one another feeder merged in refuses.
-      if [ "$(git diff --numstat --no-renames "$mb" HEAD -- "$f" | cut -f1)" = - ]; then
+      an=a && [ -n "$who" ] || { who=unclaimed an=an; }
+      if [ "$(git diff --numstat --no-renames "$mb" HEAD -- "$f" | cut -f1)" = - ]; then # a binary: no lines to blame
         for c in $(git rev-list "refs/heads/$trunk..$mb" -- "$f"); do
-          m=$(writer "$c")
-          [ -z "$m" ] || [ "$m" = "$me" ] || { echo "$f ($who) is binary and #$m merged it in, so only #$m changes it"; break; }
+          m=$(writer "$c") && [ -n "$m" ] && [ "$m" != "$me" ] && { echo "$f ($who) is binary and #$m merged it in, so only #$m changes it"; break; }
         done
         continue
       fi

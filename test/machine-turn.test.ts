@@ -5,10 +5,10 @@ import { basename, join } from 'node:path';
 import { after, test } from 'node:test';
 import { bootServer, lines, ok, stopProcs, tempRoot, until, type Booted } from './helpers.ts';
 import { machineFakes } from './machine-fakes.ts';
-import { askCheckpoint, awayTimes, MachineTurn, machineLink, placeTurn, placedAt, sameClaude, syncTurns, type MachineLaunch } from '../src/machine-turn.ts';
+import { askCheckpoint, awayTimes, MachineTurn, machineLink, placeTurn, placedAt, sameClaude, syncTurns, workerInfo, type MachineLaunch } from '../src/machine-turn.ts';
 import { runningTurn, wrapperAlive } from '../src/running-turn.ts';
 import { machineEnv } from '../src/turn-launch.ts';
-import { containerArgs, workerConfig, Worker } from '../public/machine-worker.mjs';
+import { containerArgs, miseHere, workerConfig, Worker } from '../public/machine-worker.mjs';
 
 // A turn on a connected machine (Build 7 T2): the sync contract by itself, then the whole path with the real server,
 // the real agent and its worker, a stand-in podman that runs the "container's" commands here with the turns folder
@@ -64,6 +64,40 @@ test('a placed turn is offered to its own machine until the agent holds it, and 
     (await syncTurns(1, {})).start.filter((s) => s.dir === dir),
     [],
   );
+});
+
+test("the server keeps whether a worker's turns have mise, and only a yes or a no (#2456)", async () => {
+  await syncTurns(9101, { worker: { claude: '1', max: 1, mise: false } });
+  assert.equal(workerInfo(9101)?.mise, false);
+  await syncTurns(9101, { worker: { claude: '1', max: 1, mise: true } });
+  assert.equal(workerInfo(9101)?.mise, true);
+  await syncTurns(9101, { worker: { claude: '1', max: 1, mise: 'yes' } });
+  assert.equal(workerInfo(9101)?.mise, null, 'junk is not known');
+  await syncTurns(9101, { worker: { claude: '1', max: 1 } });
+  assert.equal(workerInfo(9101)?.mise, null, 'an agent from before says nothing of it');
+});
+
+test('the worker looks for mise where its turns run, with its claude, and says it on each sync (#2456)', async () => {
+  let said = 'mise-no\n';
+  const seen: string[][] = [];
+  const run = async (_cmd: string, args: string[]) => {
+    seen.push(args);
+    if (args.includes('--version')) return { code: 0, out: '2.0.0 (Claude Code)\n', err: '' };
+    return { code: 0, out: said, err: '' };
+  };
+  const w = new Worker({ config: { root: join(root, 'w-mise'), image: 'img' }, appUrl: 'http://127.0.0.1:9', token: 't', run });
+  w.poke = () => {};
+  assert.equal(w.facts().mise, null, 'not known before it looked');
+  await w.version(['run', '--rm', 'img']);
+  assert.equal(w.facts().mise, false);
+  assert.deepEqual(seen.at(-1)!.slice(0, 4), ['run', '--rm', 'img', 'sh'], 'in the image its turns run from');
+  said = 'mise-yes\n';
+  await w.version(['exec', 'citadel-worker']);
+  assert.equal(w.facts().mise, true);
+  said = '';
+  await w.version(['exec', 'citadel-worker']);
+  assert.equal(w.facts().mise, true, "a podman that couldn't say keeps the last word");
+  assert.equal(await miseHere(async () => ({ code: 125, out: '', err: 'Error: no such container' }), 'podman', ['exec', 'x']), null);
 });
 
 test('the stream is appended only at the size the server holds, so a resend or a gap changes nothing', async () => {

@@ -159,6 +159,29 @@ test('each reason a turn can never run there', () => {
   assert.deepEqual(why(), { why: 'that computer was removed', never: true });
 });
 
+test('a scheme whose repo pins its tools with mise runs its turns only where the worker said it has mise (#2456)', () => {
+  // Peek #1038, 2026-11-29: its turn went to a laptop with no mise, and its checks and pre-push failed ("mise: command not found").
+  const turn = { project_id: t.project.id };
+  let needs: { mise: boolean } | null = { mise: true };
+  const pools = t.build({ tools: () => needs });
+  const why = () => pools.refuses(t.m.id, turn, t.josh.id);
+  t.s.info!.mise = false;
+  assert.deepEqual(why(), { why: "it has no mise, which this scheme's mise.toml needs: mise goes in its worker image", never: true });
+  assert.equal('id' in pools.launch(t.m.id, turn, t.josh.id), false, 'nor launched there, at the last moment');
+  t.s.info!.mise = null;
+  assert.deepEqual(why(), { why: "its worker hasn't said whether it has mise, which this scheme's mise.toml needs" }, 'not known: it waits for perigee or a machine that said so, never a never');
+  delete t.s.info!.mise;
+  assert.deepEqual(why(), { why: "its worker hasn't said whether it has mise, which this scheme's mise.toml needs" }, 'an agent from before #2456');
+  t.s.info!.mise = true;
+  assert.equal(why(), null);
+  t.s.info!.mise = false;
+  needs = { mise: false };
+  assert.equal(why(), null, 'a scheme with no mise file runs there as before');
+  needs = null;
+  assert.deepEqual(why(), { why: "Citadel is still reading which tools this scheme's repo needs" }, 'its first read, after a boot: it waits');
+  assert.equal(pools.choices(t.project.id, t.josh.id)[0].why, null, 'a runs_on pick meanwhile is not refused: its launch checks again');
+});
+
 test("a server whose Claude can't be read any more places nothing until it can", async () => {
   t.s.claude = null;
   t.s.now += 60 * MIN;

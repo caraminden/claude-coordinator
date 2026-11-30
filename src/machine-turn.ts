@@ -57,6 +57,8 @@ export interface WorkerInfo {
   signedIn?: boolean | null;
   /** Which of its owner's accounts are signed in there (#2061), each with the Claude organization it names; null: it couldn't tell, or an agent from before. */
   accounts?: { n: number; org: string | null }[] | null;
+  /** `mise` is on its turn container's PATH (#2456); null: it couldn't tell, or an agent from before. */
+  mise?: boolean | null;
 }
 
 /** The machines' connections, set by the server at start (server.ts): a module here reads them without holding the relay. */
@@ -406,7 +408,7 @@ export async function owned(machineId: number, dir: unknown): Promise<boolean> {
  * here and the turns it should start. A turn it names that is no longer the machine's (ended and tidied here) is `gone`.
  */
 type Sync = { turns: Record<string, SyncReply>; start: { dir: string; launch: Offered }[]; clear?: Clear[] };
-type SyncBody = { worker?: { claude?: unknown; max?: unknown; load?: unknown; signedIn?: unknown; accounts?: unknown }; turns?: unknown; cleared?: unknown };
+type SyncBody = { worker?: { claude?: unknown; max?: unknown; load?: unknown; signedIn?: unknown; accounts?: unknown; mise?: unknown }; turns?: unknown; cleared?: unknown };
 /** An agent's signed-in accounts, checked: account numbers 1 to 3, once each, with an organization id or null. */
 function accountsSaid(raw: unknown): WorkerInfo['accounts'] {
   if (!Array.isArray(raw)) return null;
@@ -443,6 +445,7 @@ async function syncNow(machineId: number, body: SyncBody): Promise<Sync> {
       load: loadSaid(body.worker.load),
       signedIn: typeof body.worker.signedIn === 'boolean' ? body.worker.signedIn : null,
       accounts: accountsSaid(body.worker.accounts),
+      mise: typeof body.worker.mise === 'boolean' ? body.worker.mise : null,
     });
   const turns: Record<string, SyncReply> = {};
   const held = new Set<string>();

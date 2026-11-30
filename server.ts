@@ -56,6 +56,7 @@ import { isVm, MachineRelay } from './src/machines.ts';
 import { SERVER_TOOLS, ServerToolSessions, serverToolsFor } from './src/server-tools.ts';
 import { setupFailed } from './src/machine-roles.ts';
 import { MachinePools } from './src/machine-pools.ts';
+import { RepoNeedsCache } from './src/toolchain.ts';
 import { MachineCopies, wireCopies } from './src/machine-away.ts';
 import { awayTick, machineLink, workerInfo } from './src/machine-turn.ts';
 import { imageFile, WorkerJoin } from './src/worker-join.ts';
@@ -949,8 +950,13 @@ if (!BOOT_CHECK) every('role setups', 5000, () => machines.roleSetups?.tick());
 // A worker's link is its own sync: that computer's agent, if it has one, is another program.
 machineLink.online = (id) => workers.here(id);
 machineLink.poke = (id) => machines.pokeWorker(id);
+// What each scheme's repo needs of a machine before its turns go there: mise, for a repo with a mise.toml (#2456).
+// Each scheme is read at boot, off the thread, so its first placement needn't wait for it.
+const repoNeeds = new RepoNeedsCache((id) => store.getProject(id)?.repo_dir ?? null, { changed: () => runner.turnLine.pump() });
+for (const p of store.listProjects()) repoNeeds.get(p.id);
 runner.pools = new MachinePools({
   store,
+  tools: (id) => repoNeeds.get(id),
   online: (id) => workers.here(id),
   lends: (m) => machines.lendsWorker(m),
   info: workerInfo,

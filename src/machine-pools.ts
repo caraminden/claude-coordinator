@@ -6,6 +6,7 @@ import { lendsRole } from './access.ts';
 import type { Machine, Store, Ticket } from './db.ts';
 import { sameClaude, type WorkerInfo } from './machine-turn.ts';
 import { pacificStamp } from './pacific.ts';
+import { lacks, type RepoNeeds } from './toolchain.ts';
 import type { PressureReading } from './pressure.ts';
 import type { PoolBox } from './turn-limits.ts';
 import type { RetryKind } from './turn-outcome.ts';
@@ -70,6 +71,8 @@ export interface MachinePoolsDeps {
   room?: (machineId: number) => { workers: number; why: string | null } | null;
   /** Which of a person's Claude accounts a worker holding these sign-ins runs turns on, and whether one is ready (ClaudeLink.accountsThere). */
   accountsThere?: AccountsThere;
+  /** What a scheme's repo needs of a machine (src/toolchain.ts RepoNeedsCache), null while it is still read; left out: nothing. */
+  tools?: (projectId: number) => RepoNeeds | null;
   /** `claude --version` here. */
   claude: () => Promise<string | null>;
   /** A machine may take turns it couldn't a moment ago. */
@@ -149,8 +152,8 @@ export class MachinePools {
     return this.home.version;
   }
 
-  /** Why a turn of this minion for `person` may never run on that machine as things stand, or null. */
-  refuses(machineId: number, ticket: Pick<Ticket, 'project_id'>, person: number | null, name?: string): Block | null {
+  /** Why a turn of this minion for `person` may never run on that machine as things stand, or null. `pick`: for a runs_on pick, which a launch checks again. */
+  refuses(machineId: number, ticket: Pick<Ticket, 'project_id'>, person: number | null, name?: string, pick = false): Block | null {
     const never = (why: string): Block => ({ why, never: true });
     const m = this.d.store.getMachine(machineId);
     // A removed machine's number can come to another one.
@@ -161,6 +164,11 @@ export class MachinePools {
     const project = this.d.store.getProject(ticket.project_id);
     if (!project || !lendsRole(this.d.store as Store, m, 'turns', project, [m.owner_id ?? -1])) return never('it is not lent to this scheme');
     const info = this.d.info(m.id);
+    // A repo that pins its tools with mise fails its checks where mise is missing (#2456).
+    const need = this.d.tools ? this.d.tools(ticket.project_id) : { mise: false };
+    // A pick isn't refused while the repo's first read (milliseconds) is still out; its launch waits for it.
+    const tools = need || !pick ? lacks(need, info) : null;
+    if (tools) return tools;
     if (info?.signedIn === false) return never(`${owner} is not signed in to Claude there`);
     // The account a turn runs on must be signed in there (#2061): the pick there is among those (accountsAt).
     const there = info && known(info) && person !== null ? this.d.accountsThere?.(person, slotsOf(info)) : null;
@@ -190,7 +198,7 @@ export class MachinePools {
   choices(projectId: number, person: number | null): { id: number; name: string; why: string | null }[] {
     return this.d.store.listMachines().flatMap((m) => {
       if (!(this.d.lends(m) || m.owner_id === person)) return [];
-      const why = m.owner_id !== person ? `only ${this.d.store.getUser(m.owner_id ?? -1)?.name ?? 'its owner'} can pick it` : (this.refuses(m.id, { project_id: projectId }, person)?.why ?? null);
+      const why = m.owner_id !== person ? `only ${this.d.store.getUser(m.owner_id ?? -1)?.name ?? 'its owner'} can pick it` : (this.refuses(m.id, { project_id: projectId }, person, undefined, true)?.why ?? null);
       return [{ id: m.id, name: m.name, why }];
     });
   }

@@ -223,6 +223,16 @@ const read = (/** @type {string} */ file) => {
  * @typedef {{ dir: string, local: string, launch: Launch, applied: number, acked: Record<string, number> | null, sentWhole: Record<string, string>, starting: boolean, dropped: boolean, seeded: boolean, script: string | null, home: number, homeFailed: string | null, asked: number, steering: boolean, checking: boolean, checked: number, nextTry: number, failures: number, ref: number, final: boolean, boot?: string | null, rescuing?: boolean, rescued?: true | string, counting: boolean }} Turn
  */
 
+/**
+ * Whether `mise` is on the PATH where turns run, by `podman <how…>` (#2456): a scheme that pins its tools with mise (Peek
+ * Auras' Rust) runs its checks through it and fails without it. Null when podman couldn't say.
+ * @param {typeof run} exec @param {string} podman @param {string[]} how @returns {Promise<boolean | null>}
+ */
+export async function miseHere(exec, podman, how) {
+  const r = await exec(podman, [...how, 'sh', '-c', 'if command -v mise >/dev/null 2>&1; then echo mise-yes; else echo mise-no; fi'], 5 * 60_000);
+  return /^mise-yes$/m.test(r.out) ? true : /^mise-no$/m.test(r.out) ? false : null;
+}
+
 export class Worker {
   /** @param {{ config: unknown, appUrl: string, token: string, log?: (...a: unknown[]) => void, run?: typeof run, checkpointMs?: number }} o */
   constructor(o) {
@@ -234,6 +244,8 @@ export class Worker {
     /** @type {Map<string, Turn>} */
     this.turns = new Map();
     this.claude = null;
+    /** `mise` is there for its turns (miseHere); null until it is known. @type {boolean | null} */
+    this.mise = null;
     this.load = { at: 0, now: hostLoad() };
     /** Signed in to Claude here at all, and which accounts (signedSlots); null when it couldn't tell. @type {{ at: number, now: boolean | null, slots: { n: number, org: string | null }[] | null, why: string | null }} */
     this.signedIn = { at: 0, now: null, slots: null, why: null };
@@ -823,7 +835,7 @@ export class Worker {
       this.signedIn.at = now;
       void this.checkSignIn();
     }
-    return { load: this.load.now, signedIn: this.signedIn.now, accounts: this.signedIn.slots };
+    return { load: this.load.now, signedIn: this.signedIn.now, accounts: this.signedIn.slots, mise: this.mise };
   }
 
   /**
@@ -859,11 +871,13 @@ export class Worker {
     this.signedIn.why = why;
   }
 
-  /** `claude --version` there, by `podman <how…>`. @param {string[]} how */
+  /** `claude --version` there, and whether mise is, by `podman <how…>`. @param {string[]} how */
   async version(how) {
     const v = await this.exec(this.cfg.podman, [...how, this.cfg.claude ?? 'claude', '--version'], 15 * 60_000);
     // Unknown when it can't say: the server then places nothing here, rather than trust an old answer.
     this.claude = v.code ? null : v.out.trim().split('\n')[0].slice(0, 80) || null;
+    // Looked for with claude, in the same place: a podman that couldn't say keeps the last word.
+    this.mise = (await miseHere(this.exec, this.cfg.podman, how)) ?? this.mise;
     this.poke();
   }
 

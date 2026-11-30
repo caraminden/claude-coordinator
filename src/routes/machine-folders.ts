@@ -8,6 +8,7 @@ import { HttpError, json, readJson, type Ctx, type Route } from '../http.ts';
 import { repoSlug } from '../repo-slug.ts';
 
 const people = { who: ['person'], refuse: "Only a machine's owner adds its folders" } as const;
+const editors = { who: ['person'], refuse: "Only a machine's owner or an admin changes its folders" } as const;
 
 /** The machine, when the person is its owner and its agent is here and new enough to edit its own folders. */
 function owned({ app, machine, session }: Ctx): Machine {
@@ -134,8 +135,9 @@ export const machineTaskRoutes: Route[] = [
     // { run: [argv], about?, args?, was? }: adds or changes task :task of folder :name (renamed from was).
     method: 'PUT',
     path: '/api/machines/:machine/folders/:name/tasks/:task',
-    ...people,
+    ...editors,
     async handler(ctx) {
+      tasksEditable(ctx);
       const name = named(ctx.params.name, "A folder's name");
       const task = named(ctx.params.task, "A task's name");
       return edit(ctx, { op: 'task', name, task, ...taskBody(await readJson(ctx.req, 100_000)) });
@@ -144,15 +146,19 @@ export const machineTaskRoutes: Route[] = [
   {
     method: 'DELETE',
     path: '/api/machines/:machine/folders/:name/tasks/:task',
-    ...people,
-    handler: (ctx) => edit(ctx, { op: 'untask', name: named(ctx.params.name, "A folder's name"), task: named(ctx.params.task, "A task's name") }),
+    ...editors,
+    handler(ctx) {
+      tasksEditable(ctx);
+      return edit(ctx, { op: 'untask', name: named(ctx.params.name, "A folder's name"), task: named(ctx.params.task, "A task's name") });
+    },
   },
   {
     // { path, remove? }: a folder minions may read too, added or taken out.
     method: 'POST',
     path: '/api/machines/:machine/folders/:name/read',
-    ...people,
+    ...editors,
     async handler(ctx) {
+      tasksEditable(ctx);
       const name = named(ctx.params.name, "A folder's name");
       const body = await readJson(ctx.req, 10_000);
       if (typeof body.path !== 'string' || !body.path.trim() || body.path.length > 500) throw new HttpError(400, 'path must be a full path on that computer');
@@ -163,8 +169,9 @@ export const machineTaskRoutes: Route[] = [
     // { git_sync: boolean }
     method: 'PATCH',
     path: '/api/machines/:machine/folders/:name',
-    ...people,
+    ...editors,
     async handler(ctx) {
+      tasksEditable(ctx);
       const name = named(ctx.params.name, "A folder's name");
       const body = await readJson(ctx.req, 10_000);
       if (typeof body.git_sync !== 'boolean') throw new HttpError(400, 'git_sync must be true or false');
@@ -175,8 +182,9 @@ export const machineTaskRoutes: Route[] = [
     // { on: boolean }: whether minions there may take screenshots (a test box).
     method: 'PUT',
     path: '/api/machines/:machine/screenshots',
-    ...people,
+    ...editors,
     async handler(ctx) {
+      tasksEditable(ctx);
       const body = await readJson(ctx.req, 10_000);
       if (typeof body.on !== 'boolean') throw new HttpError(400, 'on must be true or false');
       return edit(ctx, { op: 'screenshots', on: body.on });

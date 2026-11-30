@@ -1149,6 +1149,46 @@
   "m1": "403 A minion may only update itself",
   "m2": "403 A minion may only update itself"
  },
+ "PATCH /api/machines/:m/folders/nope": {
+  "anon": "401 Not logged in",
+  "person": "409 mx is offline",
+  "member": "404 No such machine",
+  "outsider": "404 No such machine",
+  "tmA": "403 Only a machine's owner or an admin changes its folders",
+  "tmB": "403 Only a machine's owner or an admin changes its folders",
+  "m1": "403 A minion may only update itself",
+  "m2": "403 A minion may only update itself"
+ },
+ "POST /api/machines/:m/folders/nope/read": {
+  "anon": "401 Not logged in",
+  "person": "409 mx is offline",
+  "member": "404 No such machine",
+  "outsider": "404 No such machine",
+  "tmA": "403 Only a machine's owner or an admin changes its folders",
+  "tmB": "403 Only a machine's owner or an admin changes its folders",
+  "m1": "403 A minion may only update itself",
+  "m2": "403 A minion may only update itself"
+ },
+ "DELETE /api/machines/:m/folders/nope/tasks/nope": {
+  "anon": "401 Not logged in",
+  "person": "409 mx is offline",
+  "member": "404 No such machine",
+  "outsider": "404 No such machine",
+  "tmA": "403 Only a machine's owner or an admin changes its folders",
+  "tmB": "403 Only a machine's owner or an admin changes its folders",
+  "m1": "403 A minion may only update itself",
+  "m2": "403 A minion may only update itself"
+ },
+ "PUT /api/machines/:m/folders/nope/tasks/nope": {
+  "anon": "401 Not logged in",
+  "person": "409 mx is offline",
+  "member": "404 No such machine",
+  "outsider": "404 No such machine",
+  "tmA": "403 Only a machine's owner or an admin changes its folders",
+  "tmB": "403 Only a machine's owner or an admin changes its folders",
+  "m1": "403 A minion may only update itself",
+  "m2": "403 A minion may only update itself"
+ },
  "GET /api/machines/:m/folders/suggest": {
   "anon": "401 Not logged in",
   "person": "403 Only mx's owner adds or takes out its folders: they're on their computer",
@@ -1276,6 +1316,16 @@
   "outsider": "404 No such machine",
   "tmA": "403 Only people manage machines",
   "tmB": "403 Only people manage machines",
+  "m1": "403 A minion may only update itself",
+  "m2": "403 A minion may only update itself"
+ },
+ "PUT /api/machines/:m/screenshots": {
+  "anon": "401 Not logged in",
+  "person": "409 mx is offline",
+  "member": "404 No such machine",
+  "outsider": "404 No such machine",
+  "tmA": "403 Only a machine's owner or an admin changes its folders",
+  "tmB": "403 Only a machine's owner or an admin changes its folders",
   "m1": "403 A minion may only update itself",
   "m2": "403 A minion may only update itself"
  },

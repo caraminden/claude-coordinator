@@ -103,6 +103,7 @@ const FILL: Record<string, string> = {
   wait: '1',
   role: 'tools',
   action: 'answer',
+  task: 'nope',
 };
 // Routes probed at other paths than FILL gives: a query the route needs, or more than one case.
 const PATHS: Record<string, string[]> = {

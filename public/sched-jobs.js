@@ -46,7 +46,11 @@ export function schedJobsPage(_projectId) {
     const sum = quiet ? 'Nothing running · nothing waiting' : `${r.running.length} running · ${r.waiting.length} waiting${r.waiting.length ? ` · longest wait ${span(r.longest)}` : ''}`;
     page.replaceChildren(
       h('div', { class: 'sj-top' }, h('h2', {}, 'Jobs by machine'), h('span', { class: 'sj-sum' }, sum)),
-      h('div', { class: 'sj-filters', role: 'group', 'aria-label': 'Kind' }, ...FILTERS.map(([f, label]) => h('button', { type: 'button', class: 'sj-filter', 'aria-pressed': String(filter === f), onclick: () => ((filter = f), draw()) }, label))),
+      h(
+        'div',
+        { class: 'sj-filters', role: 'group', 'aria-label': 'Kind' },
+        ...FILTERS.map(([f, label]) => h('button', { type: 'button', class: 'sj-filter', 'aria-pressed': String(filter === f), onclick: () => ((filter = f), draw()) }, f === 'all' ? null : h('span', { class: 'sj-dot', 'data-kind': f, 'aria-hidden': 'true' }), label)),
+      ),
       ...(quiet ? [emptyCard('All quiet', 'Nothing is running or waiting. The next job starts at once.')] : []),
       h(
         'div',
@@ -85,7 +89,13 @@ export function schedJobsPage(_projectId) {
  */
 function lane(p, shown, all) {
   const bar = p.cap ? h('div', { class: 'sj-bar', role: 'img', 'aria-label': p.room }, ...all.map((j) => segment(j, /** @type {number} */ (p.cap)))) : null;
-  return h('div', { class: 'sj-lane', 'data-off': p.off ? '1' : null }, h('header', {}, p.name, h('span', {}, p.room)), bar, ...(shown.length ? shown.map((j) => job(j, 0, Date.now())) : [h('div', { class: 'sj-quiet' }, all.length ? 'Nothing of this kind here' : p.off ? 'Off' : 'Nothing running')]));
+  return h(
+    'div',
+    { class: 'sj-lane', 'data-off': p.off ? '1' : null },
+    h('header', {}, p.name, h('span', {}, p.off ? [toneChip('neutral', 'Off'), ` ${p.off}`] : p.room)),
+    bar,
+    ...(shown.length ? shown.map((j) => job(j, 0, Date.now())) : [h('div', { class: 'sj-quiet' }, all.length ? 'Nothing of this kind here' : p.off ? 'Off' : 'Nothing running')]),
+  );
 }
 
 /** @param {PageJob} j @param {number} cap */
@@ -104,5 +114,5 @@ function segment(j, cap) {
 function job(j, pos, now) {
   const tail = j.why ? h('span', { class: 'sj-r' }, j.why) : h('span', { class: 'sj-r' }, span(now - (j.started_at ?? now)));
   const kids = [h('span', { class: 'sj-dot', 'data-kind': j.group, title: WORD[j.group] }), h('span', { class: 'sj-nm' }, pos ? h('span', { class: 'sj-pos' }, String(pos)) : null, j.what, j.sub ? h('small', {}, ` ${j.sub}`) : null, j.over ? toneChip('warn', `past its size: ${j.over}`) : null), tail];
-  return j.href ? h('a', { class: 'sj-job', href: j.href }, ...kids) : h('div', { class: 'sj-job' }, ...kids);
+  return j.href ? h('a', { class: 'sj-job', href: j.href }, ...kids) : h('div', { class: `sj-job${j.why ? ' sj-waits' : ''}` }, ...kids);
 }

@@ -106,11 +106,11 @@ export function buildPage(i: PageInput): PageRead {
   const places: PlaceRoom[] = [{ key: 'perigee', name: PLACE_NAMES.perigee!, room: '', cap: null, off: null }];
   for (const m of i.machines) {
     const r = i.rooms.get(m.id);
-    places.push({ key: `m${m.id}`, name: m.name, room: r ? (r.off ? `off: ${r.off}` : `${fmtThreads(Math.max(0, r.limit - r.used))} of ${fmtThreads(r.limit)} threads free`) : '', cap: r?.limit ?? null, off: r?.off ?? null });
+    places.push({ key: `m${m.id}`, name: m.name, room: r ? (r.off ? r.off : `${fmtThreads(Math.max(0, r.limit - r.used))} of ${fmtThreads(r.limit)} threads free`) : '', cap: r?.limit ?? null, off: r?.off ?? null });
   }
   for (const key of ['github', 'cloud', 'elsewhere', 'other']) if (running.some((j) => j.place === key) || (key !== 'other' && key !== 'elsewhere')) places.push({ key, name: PLACE_NAMES[key]!, room: '', cap: null, off: null });
   // A lane with no count says what it holds.
-  for (const p of places) if (!p.room) p.room = running.filter((j) => j.place === p.key).length ? `${running.filter((j) => j.place === p.key).length} running` : p.key === 'cloud' ? "a person's own Claude login" : 'nothing running';
+  for (const p of places) if (!p.room) p.room = running.filter((j) => j.place === p.key).length ? `${running.filter((j) => j.place === p.key).length} running` : p.key === 'cloud' ? "a person's own Claude login" : '';
   // A machine the pool doesn't count but that has jobs is still a lane; one with no jobs and no count is left off.
   const shown = places.filter((p) => p.cap != null || p.off || running.some((j) => j.place === p.key) || ['perigee', 'github', 'cloud'].includes(p.key) || i.rooms.has(Number(p.key.slice(1))));
   return { at: i.now, places: shown, running, waiting, longest: waiting.reduce((m, j) => Math.max(m, i.now - j.asked_at), 0) };

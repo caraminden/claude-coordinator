@@ -52,7 +52,7 @@ test('with nothing open every place is still listed, off machines included', () 
     ]),
   });
   assert.equal(p.running.length + p.waiting.length, 0);
-  assert.ok(p.places.some((x) => x.key === 'm8' && x.room === 'off: is offline'));
+  assert.ok(p.places.some((x) => x.key === 'm8' && x.room === 'is offline'));
   assert.ok(p.places.some((x) => x.key === 'perigee'));
 });
 

@@ -44,7 +44,7 @@ for (const m of all<{ id: number; name: string; owner_id: number | null; report:
     if (r.role === 'turns') takes.turn = { schemes: lentTo(m.id, 'turns', caps), jobs: caps.workers ?? setting<{ size: number }>(`turn-pool:${m.id}`)?.size ?? 3, ...threads };
   }
   const threads = (JSON.parse(m.report ?? '{}') as { threads?: number }).threads;
-  if (Object.keys(takes).length && threads) places.push({ id: `m${m.id}`, type: 'machine', name: m.name, owner: m.owner_id, priority: m.priority, session: m.vm_of !== null, vm: m.vm_of !== null, takes, threads });
+  if (Object.keys(takes).length && threads) places.push({ id: `m${m.id}`, type: 'machine', name: m.name, owner: m.owner_id, priority: m.priority, session: m.vm_of !== null, vm: m.vm_of !== null, ...(m.vm_of === null ? {} : { host: `m${m.vm_of}` }), takes, threads });
 }
 
 // A turn's size: what the books measured for its scheme (S0), else SCHED.sizes.turn.

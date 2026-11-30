@@ -53,6 +53,7 @@ const anyPlace = (id: string, type: Place['type']): fc.Arbitrary<Place> =>
       os: fc.subarray<Os>(['windows', 'linux'], { minLength: 1 }),
       session: fc.boolean(),
       vm: fc.boolean(),
+      ...(id === 'm2' ? { host: fc.constant('m1') } : {}),
       gpu: fc.boolean(),
       msvc: fc.option(fc.boolean(), { nil: null }),
       takes: fc.dictionary(fc.constantFrom(...KINDS), take) as fc.Arbitrary<Place['takes']>,
@@ -82,7 +83,22 @@ function use(p: Place, plus: readonly Answer[]) {
   );
   const seen = p.jobs.filter((j) => j.seen !== false).reduce((n, j) => n + j.size, 0);
   const unseen = p.jobs.reduce((n, j) => n + j.size, 0) - seen;
-  return { kinds, whole: (p.measured ?? seen) + unseen + mine.reduce((n, a) => n + a.size, 0), added: mine.filter((a) => a.size > 0).length };
+  return { kinds, seen, unseen, placed: mine.reduce((n, a) => n + a.size, 0), added: mine.filter((a) => a.size > 0).length };
+}
+/** The whole machine's use (section 6): the larger of its books and its measure, plus what no sample has seen; a PC's count holds its VMs' jobs too. */
+function whole(p: Place, places: readonly Place[], plus: readonly Answer[]) {
+  const all = [p, ...places.filter((v) => v.host === p.id && v !== p && p.host === undefined)].map((x) => use(x, plus));
+  const sum = (f: (u: ReturnType<typeof use>) => number) => all.reduce((n, u) => n + f(u), 0);
+  return {
+    used:
+      Math.max(
+        sum((u) => u.seen),
+        p.measured ?? 0,
+      ) +
+      sum((u) => u.unseen) +
+      sum((u) => u.placed),
+    added: sum((u) => u.added),
+  };
 }
 
 test('no place is ever booked past its room, and every job that does not start says why', () => {
@@ -97,8 +113,9 @@ test('no place is ever booked past its room, and every job that does not start s
       }
       for (const p of places) {
         const u = use(p, out);
+        const w = whole(p, places, out);
+        if (w.added && p.threads !== null) assert.ok(w.used <= Math.floor(p.threads * (p.share ?? SCHED.share)) - (p.reserve ?? 0), `${p.id} past its share: ${w.used}`);
         if (!u.added) continue;
-        if (p.threads !== null) assert.ok(u.whole <= Math.floor(p.threads * (p.share ?? SCHED.share)) - (p.reserve ?? 0), `${p.id} past its share: ${u.whole}`);
         for (const [k, v] of u.kinds) {
           if (!v.added) continue;
           const t = p.takes[k]!;
@@ -221,6 +238,9 @@ test("CI jobs on machines are placed exactly as Plot 11's place() places them, r
         const used = Math.max(m.booked, m.measured ?? 0);
         const most = Math.floor(m.threads * m.share);
         const whole = m.pcUsed !== undefined;
+        // Plot 11 took the PC's measure alone, so a measure under its books freed booked room; section 6 takes the larger
+        // (#2428, S3's review). The two are held to agree where the measure covers the books.
+        if (whole) m = { ...m, pcUsed: Math.max(m.pcUsed!, m.booked) };
         machines.push({
           ...{ id, name: `pc${id}`, priority: m.priority, os: m.os, session: m.session, schemes: m.schemes, limit, cap: limit, off: m.off, desktop: m.session ? m.desktop : [], msvc: m.msvc },
           ...(m.vm === undefined ? {} : { vm: m.vm }),
@@ -346,6 +366,53 @@ test('CI falls to GitHub, then perigee, only when no machine could ever take it'
 
 // #2484, 2026-11-29 18:52 to 20:25 PST: Peek's capture and windows waited 93 minutes for citadel-test-vm and
 // citadel-test-vm-2, each idle, at "needs 4 threads, 3.874 free; the PC's own use leaves too little to hold it for".
+test('a seen job measured low keeps the room it is booked at (section 6: the larger of the books and the measure)', () => {
+  // A 6-thread build the agent measures at 1 thread, on 8 threads at a share of 1: 2 threads are left, not 7.
+  const pc = (jobs: Place['jobs'], measured: number | null): Place => ({ id: 'm7', type: 'machine', name: 'pc', threads: 8, share: 1, measured, takes: { build: { schemes: 'all' }, ci: { schemes: 'all' } }, jobs });
+  const ci = (size: number): Ask => ({ kind: 'ci', key: `c${size}`, scheme: 2, asker: {}, since: NOW, size });
+  const at = (size: number, jobs: Place['jobs'], measured: number | null) => place({ asks: [ci(size)], places: [pc(jobs, measured)], now: NOW }).map((a) => a.why ?? a.place)[0];
+  assert.equal(at(4, [{ kind: 'build', size: 6 }], 1), 'room on pc: needs 4 threads, 2 free');
+  assert.equal(at(2, [{ kind: 'build', size: 6 }], 1), 'm7');
+  // The measure still wins when it is the larger (the PC's own use), and an unseen job counts on top of either.
+  assert.equal(at(2, [{ kind: 'build', size: 2 }], 7), 'room on pc: needs 2 threads, 1 free');
+  assert.equal(
+    at(
+      2,
+      [
+        { kind: 'build', size: 6 },
+        { kind: 'ci', size: 1, seen: false },
+      ],
+      1,
+    ),
+    'room on pc: needs 2 threads, 1 free',
+  );
+});
+
+test("a VM's jobs count on the PC it runs on: one count for the whole machine, each its own limits and screen", () => {
+  // Cara, 2026-11-29, on #2434's card: "Count on the PC". A 16-thread desktop at 80% is 12 threads for it and its two 4-thread VMs together.
+  const pc = (jobs: Place['jobs'] = [], more: Partial<Place> = {}): Place => ({ id: 'm7', type: 'machine', name: 'cara-desktop', os: ['windows', 'linux'], threads: 16, takes: { ci: { schemes: 'all' } }, jobs, ...more });
+  const vm = (id: number, jobs: Place['jobs'] = [], more: Partial<Place> = {}): Place => ({ id: `m${id}`, type: 'machine', name: `vm${id}`, host: 'm7', os: ['windows'], session: true, vm: true, threads: 4, share: 1, takes: { ci: { schemes: 'all' } }, jobs, ...more });
+  const plain = (key: string, size: number): Ask => ({ kind: 'ci', key, scheme: 2, asker: {}, since: NOW, size, needs: { os: 'linux' } });
+  const window = (key: string, scheme: number): Ask => ({ kind: 'ci', key, scheme, asker: {}, since: NOW, size: 4, needs: { os: 'windows', screen: true } });
+  const full = { kind: 'ci' as const, size: 4, scheme: 9, screen: true };
+  const at = (asks: Ask[], places: Place[]) => where(place({ asks, places, now: NOW }));
+  // Alone the desktop takes 12 threads; with both VMs full it has 4 left.
+  assert.deepEqual(at([plain('a', 12)], [pc(), vm(12), vm(13)]), { a: 'm7' });
+  assert.deepEqual(at([plain('a', 8)], [pc(), vm(12, [full]), vm(13, [full])]), { a: 'waiting: room on cara-desktop: needs 8 threads, 4 free' });
+  assert.deepEqual(at([plain('a', 4)], [pc(), vm(12, [full]), vm(13, [full])]), { a: 'm7' });
+  // And a full desktop leaves its VM none, whatever the VM's own 4 threads say; the reason names the PC.
+  assert.deepEqual(at([window('w', 2)], [pc([{ kind: 'ci', size: 10 }]), vm(12)]), { w: 'waiting: room on vm12, which runs on cara-desktop: needs 4 threads, 2 free' });
+  // Jobs placed in one look share the count too: two window jobs take 8, so a 6-thread job has only 4.
+  assert.deepEqual(at([window('w1', 1), window('w2', 2), plain('a', 6)], [pc(), vm(12), vm(13)]), { w1: 'm12', w2: 'm13', a: 'waiting: room on cara-desktop: needs 6 threads, 4 free' });
+  // The PC's measure holds its VMs (it is the hypervisor's host): a measure that already shows them isn't added to their books.
+  assert.deepEqual(at([plain('a', 4)], [pc([], { measured: 8 }), vm(12, [full]), vm(13, [full])]), { a: 'm7' });
+  // 70% while its owner is busy: 11 threads for all three.
+  assert.deepEqual(at([plain('a', 4)], [pc([], { share: 0.7 }), vm(12, [full]), vm(13, [full])]), { a: 'waiting: room on cara-desktop: needs 4 threads, 3 free' });
+  // Each VM keeps its own screen (one job a scheme) and its own limit; a VM whose PC isn't a place counts alone, as before.
+  assert.deepEqual(at([window('w', 9)], [pc(), vm(12, [full])]), { w: 'waiting: its scheme already runs a desktop job on vm12' });
+  assert.deepEqual(at([window('w', 2)], [vm(12)]), { w: 'm12' });
+});
+
 test("an idle VM's fraction of a thread doesn't keep a job that needs all its threads off it, and a thread of its own use holds one 10 minutes at most (#2484)", () => {
   const vm = (measured: number, jobs: Place['jobs'] = []): Place => ({ id: 'm12', type: 'machine', name: 'citadel-test-vm', os: ['windows'], session: true, vm: true, threads: 4, share: 1, measured, takes: { ci: { schemes: [5], threads: 4, measured: 0.03 } }, jobs });
   const capture = (waited: number, key = 'capture'): Ask => ({ kind: 'ci', key, scheme: 5, asker: {}, since: NOW - waited, size: 4, needs: { os: 'windows', screen: true } });

@@ -2834,6 +2834,8 @@ function schedPlaces(): WatchPlace[] {
     if (!Object.keys(takes).length) continue;
     places.push({
       ...{ id: `m${m.id}`, type: 'machine', name: m.name, owner: m.owner_id, priority: m.priority ?? null, vm: isVm(m), gpu: !!role('gpu'), has: machineHas(m.id), takes },
+      // A VM's jobs count on the PC it runs on (Cara, 2026-11-29, "Count on the PC").
+      ...(m.vm_of == null ? {} : { host: `m${m.vm_of}` }),
       ...(ci ? { os: ci.os, session: ci.session, msvc: ci.msvc ?? null } : {}),
       threads: pc?.threads ?? storedReport(m)?.threads ?? null,
       measured: pc?.used ?? null,

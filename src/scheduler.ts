@@ -149,6 +149,12 @@ export interface Place {
   session?: boolean;
   /** A test VM, signed in or not: a plain job keeps off it while a PC can run it (#2363). Left out: `session`. */
   vm?: boolean;
+  /**
+   * The PC it is a VM of (that place's id): its jobs count on that PC's whole-machine room too, one count for the PC and
+   * its VMs (Cara, 2026-11-29, "Count on the PC"), while its own limits and screen stay its own.
+   * shortcut: a host that is not among the places (it lends nothing) is not counted; pass it with empty `takes` then.
+   */
+  host?: string;
   gpu?: boolean;
   /** What its agent said of MSVC; null or left out: nothing. */
   msvc?: boolean | null;
@@ -274,8 +280,14 @@ interface Room {
   n: number;
   /** The most the whole place may use: its share of its threads, less its reserve. */
   most: number;
-  /** What the whole place uses: its measure (else its books), plus the books of jobs no sample has seen. */
+  /** What the whole place uses: the larger of its books and its measure, plus the books of jobs no sample has seen; a PC's holds its VMs' jobs too. */
   pc: number;
+  /** Its books: the sizes of its jobs a sample has seen, and of those none has. */
+  books: { seen: number; unseen: number };
+  /** The PC it runs on, when that is a place too. */
+  up: Room | null;
+  /** Of `pc`, what its VMs' jobs are booked at: not its own use. */
+  guests: number;
   kinds: Map<SchedKind, { booked: number; unseen: number; count: number }>;
   mem: number | null;
   /** The schemes with a CI job on its screen, and whether a screen session holds it. */
@@ -288,7 +300,7 @@ interface Room {
 }
 
 function roomOf(p: Place, n: number): Room {
-  const r: Room = { p, n, most: p.threads === null ? Infinity : Math.floor(p.threads * (p.share ?? SCHED.share)) - (p.reserve ?? 0), pc: 0, kinds: new Map(), mem: p.memFree ?? null, screens: new Set(), ran: new Set(), session: false, turns: new Map() };
+  const r: Room = { p, n, most: p.threads === null ? Infinity : Math.floor(p.threads * (p.share ?? SCHED.share)) - (p.reserve ?? 0), pc: 0, books: { seen: 0, unseen: 0 }, up: null, guests: 0, kinds: new Map(), mem: p.memFree ?? null, screens: new Set(), ran: new Set(), session: false, turns: new Map() };
   let seen = 0;
   let unseen = 0;
   for (const j of p.jobs) {
@@ -296,8 +308,10 @@ function roomOf(p: Place, n: number): Room {
     if (j.seen === false) unseen += j.size;
     else seen += j.size;
   }
+  r.books = { seen, unseen };
   // Whole threads, as Plot 11 counted them: an idle VM's 0.1 of a thread never kept a 4-thread job off its 4 threads (#2484).
-  r.pc = (p.measured == null ? seen : Math.round(p.measured)) + unseen;
+  // The larger of the books and the measure (section 6): a seen build measured at 1 thread still holds the 6 it is booked at.
+  r.pc = Math.max(seen, Math.round(p.measured ?? 0)) + unseen;
   r.ran = new Set(p.jobs.filter((j) => j.kind !== 'screen' && j.screen && !j.starting).map((j) => j.scheme ?? null));
   return r;
 }
@@ -319,13 +333,15 @@ function usedOf(r: Room, kind: SchedKind): number {
   return Math.max(k?.booked ?? 0, Math.round(r.p.takes[kind]?.measured ?? 0) + (k?.unseen ?? 0));
 }
 /** Threads free there for one more job of a kind: within the kind's limit and the whole place's share. */
-const freeOf = (r: Room, kind: SchedKind, forgiven = 0) => Math.max(0, Math.min(limitOf(r, kind) - usedOf(r, kind), r.most - r.pc + forgiven));
+const freeOf = (r: Room, kind: SchedKind, forgiven = 0) => Math.max(0, Math.min(limitOf(r, kind) - usedOf(r, kind), r.most - r.pc + forgiven, upFree(r)));
+/** What the PC a VM runs on has left for it: the PC's share, with every job on it and its VMs counted. */
+const upFree = (r: Room) => (r.up ? r.up.most - r.up.pc : Infinity);
 /** A job above the place's share waits for all of it, not for room the share never leaves. */
 const needOf = (r: Room, size: number) => Math.min(size, r.most);
 /** Whether its count of this kind is at the most it takes. */
 const full = (r: Room, kind: SchedKind) => (r.kinds.get(kind)?.count ?? 0) >= (r.p.takes[kind]?.jobs ?? Infinity);
 /** The place's own use: what it uses that no job there accounts for. */
-const ownOf = (r: Room) => Math.max(0, r.pc - [...r.kinds.keys()].reduce((n, k) => n + usedOf(r, k), 0));
+const ownOf = (r: Room) => Math.max(0, r.pc - r.guests - [...r.kinds.keys()].reduce((n, k) => n + usedOf(r, k), 0));
 /** What the share leaves once every job there ends: the place's own use taken off it. */
 const leftOf = (r: Room) => r.most - ownOf(r);
 
@@ -338,6 +354,15 @@ type Try = { state: 'placed'; r: Room } | { state: 'waiting'; why: string; hold?
  */
 export function place(i: PlaceIn): Answer[] {
   const rooms = i.places.map((p, k) => roomOf(p, /^m\d+$/.test(p.id) ? Number(p.id.slice(1)) : 1e9 + k));
+  // A PC and its VMs are one machine with one count: the PC's holds its VMs' books, under the one measure it takes of them all.
+  for (const r of rooms) r.up = r.p.host === undefined ? null : (rooms.find((x) => x !== r && x.p.id === r.p.host && x.p.host === undefined) ?? null);
+  for (const r of rooms) {
+    const vms = rooms.filter((v) => v.up === r);
+    if (!vms.length) continue;
+    const sum = (f: (v: Room) => number) => vms.reduce((n, v) => n + f(v), 0);
+    r.guests = sum((v) => v.books.seen + v.books.unseen);
+    r.pc = Math.max(r.books.seen + sum((v) => v.books.seen), Math.round(r.p.measured ?? 0)) + r.books.unseen + sum((v) => v.books.unseen);
+  }
   const held = new Set<Room>();
   // Its owner's turn goes ahead of CI on their own PC (Cara, 2026-11-29, picked "Owner's turns first"): held from the gate's claims, and from turns this look.
   const ownerHeld = new Set(rooms.filter((r) => r.p.ownerTurn));
@@ -417,7 +442,9 @@ export function place(i: PlaceIn): Answer[] {
     const best = ranked(big, 1)!;
     if (full(best, a.kind)) return { state: 'waiting', at: best, why: `room on ${best.p.name}: it runs ${plural(best.kinds.get(a.kind)?.count ?? 0, ONE[a.kind])}, the most it takes${away}` };
     if (!mem(best)) return { state: 'waiting', at: best, why: `memory on ${best.p.name}: needs ${a.mem} GB, ${best.mem} free${away}` };
-    const room = `room on ${best.p.name}: needs ${plural(needOf(best, size), 'thread')}, ${freeOf(best, a.kind)} free`;
+    // A VM short of room only because the PC it runs on is: the reason names the PC.
+    const onPc = best.up && upFree(best) < Math.min(limitOf(best, a.kind) - usedOf(best, a.kind), best.most - best.pc) ? `, which runs on ${best.up.p.name}` : '';
+    const room = `room on ${best.p.name}${onPc}: needs ${plural(needOf(best, size), 'thread')}, ${freeOf(best, a.kind)} free`;
     // An owner's turn on their own PC (lends() lets no one else's there) holds CI off it only for room CI's ending would free: not its own turn limit, nor the PC's own use.
     const owner = a.kind === 'turn' && best.p.type === 'machine' && limitOf(best, 'turn') - usedOf(best, 'turn') >= needOf(best, size) && leftOf(best) + forgiven(best) >= needOf(best, size) ? { owner: true as const } : {};
     if (i.now - a.since < SCHED.bigHoldMs) return { state: 'waiting', at: best, why: room + away, ...owner };
@@ -445,6 +472,10 @@ export function place(i: PlaceIn): Answer[] {
       if (booked) {
         book(r, ask.kind, booked, true, { scheme: ask.scheme, person: ask.asker.person, screen: !!ask.needs?.screen });
         r.pc += booked;
+        if (r.up) {
+          r.up.pc += booked;
+          r.up.guests += booked;
+        }
         if (r.mem !== null && ask.mem !== undefined) r.mem -= ask.mem;
       }
       return { ...out('placed', r.p.id, null, booked), ...(over ? { over: true as const } : {}) };

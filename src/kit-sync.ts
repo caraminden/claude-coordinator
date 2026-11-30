@@ -622,14 +622,16 @@ export class KitSync {
         continue;
       }
       // A red that isn't CI's silence (exit 75) may be the scheme's own (#2476): the same check runs on the main it rebased onto.
-      const cmd = job.code === 75 ? null : failedCheck(job.output);
+      // The whole log, not the tail: land.sh says what it runs before 40 to 60 lines of the check's own output.
+      const output = job.code === 0 || job.code === 75 ? job.output : ((await this.d.jobs.look(this.jobDir(x.project, what), 1 << 20))?.output ?? job.output);
+      const cmd = job.code === 75 ? null : failedCheck(output);
       const main = cmd === null ? null : await this.shipBase(x);
       if (cmd !== null && main && (x.wait?.checks ?? 0) < MAX_MAIN_CHECKS) {
-        x.wait = { main, cmd, checks: (x.wait?.checks ?? 0) + 1, tries: x.wait?.tries ?? 0, failure: { code: job.code, why: whatBroke(job.output), tail }, judging: true };
+        x.wait = { main, cmd, checks: (x.wait?.checks ?? 0) + 1, tries: x.wait?.tries ?? 0, failure: { code: job.code, why: whatBroke(output), tail }, judging: true };
         await this.checkMain(x, main, cmd);
         continue;
       }
-      await this.shipEnded(round, x, job.code, tail, job.code === 0 || job.code === 75 ? undefined : `${whatBroke(job.output)}.`);
+      await this.shipEnded(round, x, job.code, tail, job.code === 0 || job.code === 75 ? undefined : `${whatBroke(output)}.`);
     }
     if (round.schemes.every((x) => x.state !== 'checking') && !round.card && round.schemes.some((x) => x.state === 'green')) {
       const home = this.d.home();

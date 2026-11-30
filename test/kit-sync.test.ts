@@ -704,14 +704,15 @@ test('a kit sync ship that CI gave no verdict on keeps the GitHub and runner wor
 // no card, its Taskmaster is told, and the sync ships by itself once main moves and passes.
 // The fake land.sh rebases onto main and runs the scheme's SMOKE_CMD there, as the template's smoke check does.
 // The fake land.sh rebases onto main and runs the scheme's CHECK_LIGHT there as the template's early check does, saying
-// what it runs; SMOKE_CMD passes, as Peek's did, so only a rerun of the very command that failed finds main red.
+// what it runs, then a long tail of the check's output (past the 6000 characters a job's look reads); SMOKE_CMD passes,
+// as Peek's did, so only a rerun of the very command that failed finds main red.
 const SMOKING_LAND = `#!/usr/bin/env bash
 # v1
 git -c user.name=t -c user.email=t@t -c commit.gpgsign=false rebase -q main || exit 1
 SMOKE_CMD= CHECK_LIGHT=; . tools/land.local.sh
 bash -c "$SMOKE_CMD" || exit 1
 echo "land: smoke: running $CHECK_LIGHT on $(git branch --show-current) rebased onto main ($(git log -1 --format=%h main))" >&2
-bash -c "$CHECK_LIGHT" || { echo "land: smoke: the check failed on the rebased branch (full log: /tmp/x.log), before the line (1 s), so nothing landed and nobody waited on it" >&2; exit 1; }
+bash -c "$CHECK_LIGHT" || { seq 1 2000 | sed 's/^/  at a stack frame of the check, line /' >&2; echo "land: smoke: the check failed on the rebased branch (full log: /tmp/x.log), before the line (1 s), so nothing landed and nobody waited on it" >&2; exit 1; }
 echo "$(git rev-parse HEAD) $KIT_TEST_WHO" >>"$KIT_TEST_LOG"
 `;
 const RED_SMOKE = `SMOKE_CMD='true'\nCHECK_LIGHT='if [ -e red ]; then echo "FAIL test/red.test.ts: 2 sleep(s) of 100 ms or more"; exit 1; fi'\n`;

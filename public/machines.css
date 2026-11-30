@@ -324,6 +324,7 @@ button.link.mcard-open, .mcard button.link { align-self: flex-start; display: in
 .mcard-details summary { cursor: pointer; color: var(--muted); }
 .mcard-details .machine-body { border-top: 0; padding: 0.5rem 0 0; }
 .mcard-manners summary { cursor: pointer; padding: 0.3rem 0.5rem; border-radius: 6px; }
+.mcard-manners-vm { padding: 0.3rem 0.5rem; }
 .mcard-manners[open] > summary { background: color-mix(in srgb, var(--accent) 7%, var(--panel)); }
 .mcard-manners-body { display: grid; gap: 0.35rem; padding: 0.4rem 0.5rem 0.2rem; }
 .mcard-manners-body .row { gap: 0.4rem; flex-wrap: wrap; margin: 0; }

@@ -438,9 +438,9 @@ const heldLabel = (held) => {
  * Its owner's manners (friends' PCs F4; Cara, 2026-11-29, "Good-guest limits"): lending hours in their own time zone, wait
  * on battery and on a metered connection, and an upload cap. They hold only new work, for every role it lends (CI, builds,
  * GPU jobs); each change shows at once and goes behind, and a failure puts it back with a toast and Retry.
- * @param {MachineRow} m @param {CiPoolMachine | null} c @param {Redraw} redraw
+ * @param {MachineRow} m @param {CiPoolMachine | null} c @param {Redraw} redraw @param {string} [host] the PC a VM runs on
  */
-function mannersPart(m, c, redraw) {
+function mannersPart(m, c, redraw, host = '') {
   const has = m.manners;
   if (!has || !isMine(m) || !SHARED_ROLES.some((k) => roleOf(m, /** @type {MachineRoleKey} */ (k))?.on)) return null;
   const cur = has;
@@ -505,7 +505,7 @@ function mannersPart(m, c, redraw) {
     .filter(Boolean)
     .join(' · ');
   // A VM follows its PC's (Cara, 2026-11-29, "Follow its PC"): the PC's card sets them.
-  if (m.vm_of != null) return h('p', { class: 'mcard-manners small' }, h('b', {}, 'Lending hours and manners'), ' ', h('span', { class: 'muted' }, `follow the PC it runs on: ${sum}`), held ? [' ', toneChip('warn', heldLabel(held))] : null);
+  if (m.vm_of != null) return h('div', { class: 'mcard-manners mcard-manners-vm small' }, h('b', {}, 'Lending hours and manners'), ' ', h('span', { class: 'muted' }, `follow ${host || 'the PC it runs on'}: ${sum}`), held ? [' ', toneChip('warn', heldLabel(held))] : null);
   const box = h(
     'details',
     { class: 'mcard-manners', open: !!view?.mannersOpen?.has(m.id) },
@@ -609,9 +609,9 @@ function blockLine(m) {
 /**
  * One computer's card.
  * @param {MachineRow} m
- * @param {{ live: Live | null, redraw: Redraw, tools?: () => Node | null, head?: Node | null, details?: () => Node }} ctx
+ * @param {{ live: Live | null, redraw: Redraw, tools?: () => Node | null, head?: Node | null, details?: () => Node, host?: string }} ctx host: the PC a VM runs on
  */
-export function machineCard(m, { live, redraw, tools, head = null, details }) {
+export function machineCard(m, { live, redraw, tools, head = null, details, host = '' }) {
   const o = openFor(m.id);
   const pc = pcOf(m, live);
   const gone = away(m);
@@ -641,7 +641,7 @@ export function machineCard(m, { live, redraw, tools, head = null, details }) {
     !o.choose && !gone && roles.some((r) => r.on) && offs.length ? h('div', { class: 'muted small' }, `${offs.map((r) => r.name).join(', ')} ${offs.length === 1 ? 'is' : 'are'} off. `, h('button', { type: 'button', class: 'link small', onclick: () => ((o.choose = true), redraw()) }, 'Change')) : null,
     splitBar(m, pc),
     ciPart(live?.ci?.find((x) => x.id === m.id) ?? null, redraw),
-    mannersPart(m, live?.ci?.find((x) => x.id === m.id) ?? null, redraw),
+    mannersPart(m, live?.ci?.find((x) => x.id === m.id) ?? null, redraw, host),
     testBoxPart(m, redraw, { mine: isMine(m) }),
     meterPart(m.meter),
     details ? more : null,

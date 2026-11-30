@@ -406,7 +406,7 @@ merge_rules() { # <rule> <regex> [<rule> <regex>...]: the first that takes the h
   return 1
 }
 MD_ROW='^\|.*\|[[:space:]]*$'
-# <base row> <main's row> <the branch's row>: a table row both sides changed. Its first cell is a comma-separated set of paths:
+# <base row> <main's row> <the branch's row>: a table row both sides changed. Its first cell is a comma-separated list of paths:
 # main's and the branch's additions both stay, a path either removed goes. The rest of the row (its text) is the side's that
 # changed it; both changing it differently fails.
 merge_row_sets() {

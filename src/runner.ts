@@ -2715,11 +2715,11 @@ export class Runner {
   }
 
   /** A turn a pause stopped waits in the line to carry on; one stopped before claude had its prompt runs its batch again. */
-  private waitOutPause(ticketId: number, turn: TurnState, retry: { via: RetryKind; retries: Retries }, away?: AwayEnd) {
+  private waitOutPause(ticketId: number, turn: TurnState, retry: { via: RetryKind; retries: Retries }, away?: AwayEnd, keep = false) {
     const rerun = !turn.offset && this.queue.giveBack(ticketId, false, true).length > 0;
     if (!rerun) this.queue.owe(ticketId, { ...owedOf(retry.via, retry.retries), ...(away ? { away } : { paused: true }) });
-    // Never takes a worker here: the turn ending still holds its own, and a Resume may have come already.
-    this.turnLine.join(ticketId, rerun ? undefined : retry.via);
+    // Never takes a worker here: the turn ending still holds its own, and a Resume may have come already. `keep`: a needs miss keeps its place.
+    this.turnLine.join(ticketId, rerun ? undefined : retry.via, keep);
   }
 
   /** Its start check found `missing` lacking where it was placed: that place's answer is corrected, so the line places it where they are. */
@@ -3771,7 +3771,7 @@ export class Runner {
     const unreached = out.kind === 'no-session' && !turn?.restoreFailed && this.sessionUnreached(ticketId, out.noSession!);
     const status: 'idle' | 'error' = cleared || unreached || out.kind === 'stopped' || out.kind === 'paused' || out.kind === 'away' || out.kind === 'needs' || out.kind === 'card' ? 'idle' : 'error';
     if (out.kind === 'needs') this.lackedAtStart(ticketId, live, missedNeeds(exit));
-    if (out.kind === 'paused' || out.kind === 'away' || out.kind === 'needs') this.waitOutPause(ticketId, turn!, out.retry!, out.kind === 'away' ? exit!.away : undefined);
+    if (out.kind === 'paused' || out.kind === 'away' || out.kind === 'needs') this.waitOutPause(ticketId, turn!, out.retry!, out.kind === 'away' ? exit!.away : undefined, out.kind === 'needs');
     if (status === 'error') {
       out = this.endFailed(ticketId, live, turn, end, out, hideSecrets(stderr.slice(-10).join('\n'), secrets), code);
       const said = out.killed && !exit ? this.store.eventsOfKinds(ticketId, ['note', 'error']).findLast((e) => JSON.parse(e.data).text?.startsWith(out.killed)) : undefined;

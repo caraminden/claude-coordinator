@@ -175,6 +175,7 @@ test('whereMet tells "not now" from "none at all", place by place', () => {
   );
   assert.equal(whereMet(['cargo'], [{ name: 'perigee', has: yes, off: null }], false).met, 'now');
   assert.equal(whereMet(['mise'], [{ name: 'perigee', needs: [], has: null, off: null }], false).met, 'now', "perigee's own list");
+  assert.deepEqual(whereMet(['cargo', 'zig'], [{ name: 'perigee', has: yes, off: null, unsaidOk: true }], false), { met: 'now', text: "perigee: hasn't said about zig; its turn-start check asks" }, "perigee may take it unanswered, but doesn't claim it has it all");
   assert.equal(lackedNote('cara-desktop', ['cargo', 'zig']), "Its turn didn't start on cara-desktop: cargo and zig are missing there now, which this minion needs. No Claude ran; the turn is back in line for a place that has them.");
 });
 

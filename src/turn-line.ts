@@ -840,12 +840,19 @@ export class TurnLine {
     this.host.changed(this.waiting());
   }
 
-  /** Into the line (keeping a place it has), taking no worker even when one is free. */
-  join(ticketId: number, via?: RetryKind) {
+  /** When the turn holding a worker now asked for it (its line entry's `since`), or null. */
+  askedAt(ticketId: number): number | null {
+    const since = Number(this.granted.get(ticketId)?.key.split(':')[1]);
+    return Number.isFinite(since) && since > 0 ? since : null;
+  }
+
+  /** Into the line (keeping a place it has), taking no worker even when one is free. `keep`: take back the place its worker's turn asked from (1 ms on, so its row gets a key of its own). */
+  join(ticketId: number, via?: RetryKind, keep = false) {
     if (this.host.exempt(ticketId)) return;
     const own = this.entries.find((e) => e.ticket === ticketId);
     if (!own) {
-      const entry: LineEntry = { ticket: ticketId, since: Date.now(), ...(via ? { via } : {}) };
+      const asked = keep ? this.askedAt(ticketId) : null;
+      const entry: LineEntry = { ticket: ticketId, since: asked === null ? Date.now() : asked + 1, ...(via ? { via } : {}) };
       this.save([...this.entries, entry]);
       const asks = this.host.asks(ticketId, via);
       this.book({ key: keyOfTurn(entry), ticket_id: ticketId, person_id: asks.person, rank: asks.rank, asked_at: entry.since, wait_why: this.whyWaits(entry) });

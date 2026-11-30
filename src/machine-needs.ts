@@ -210,8 +210,11 @@ export function whereMet(needs: readonly string[], places: readonly PlaceSaid[],
   const yes = each.filter((e) => !e.lack);
   const met = yes.some((e) => !e.p.off) ? 'now' : yes.length ? 'later' : 'none';
   const line = ({ p, lack }: (typeof each)[number]) => {
-    const said = lack ? [lack.missing.length ? `no ${words(lack.missing)}` : '', lack.unsaid.length ? `hasn't said about ${words(lack.unsaid)}` : ''].filter(Boolean).join(', ') : 'has it all';
-    return p.off ? `${p.name}: ${p.off}, ${lack ? `last said ${said}` : 'last said it has it all'}` : `${p.name}: ${said}`;
+    // Perigee (unsaidOk) may take a turn on needs it hasn't answered: say so rather than "has it all".
+    const open = lack || !p.unsaidOk ? [] : (p.needs ?? needs).filter((n) => n !== 'windows' && p.has?.[n] === undefined && !(n === 'mise' && typeof p.mise === 'boolean'));
+    const all = open.length ? `hasn't said about ${words(open)}; its turn-start check asks` : 'has it all';
+    const said = lack ? [lack.missing.length ? `no ${words(lack.missing)}` : '', lack.unsaid.length ? `hasn't said about ${words(lack.unsaid)}` : ''].filter(Boolean).join(', ') : all;
+    return p.off ? `${p.name}: ${p.off}, last said ${lack || open.length ? said : 'it has it all'}` : `${p.name}: ${said}`;
   };
   return { met, text: each.length ? each.map(line).join('; ') : 'no place may run its turns' };
 }

@@ -37,6 +37,7 @@ test('a need missing at turn start: no Claude starts, the place is corrected, an
   const need = 'zig-not-on-any-path';
   let home: Has | null = null;
   const missed: unknown[] = [];
+  let missedAt: number | null = null;
   const needs: RunnerNeeds = {
     of: () => [need],
     atPerigee: () => [need],
@@ -45,6 +46,7 @@ test('a need missing at turn start: no Claude starts, the place is corrected, an
     has: () => null,
     windows: () => false,
     missed: (at, missing) => {
+      missedAt ??= Date.now();
       missed.push({ at, missing });
       home = { ...home, ...Object.fromEntries(missing.map((n) => [n, { ok: false, at: Date.now() }])) };
     },
@@ -55,6 +57,7 @@ test('a need missing at turn start: no Claude starts, the place is corrected, an
   assert.deepEqual(missed, [{ at: { box: 'host' }, missing: [need] }], "perigee's host box, the one it was placed in");
   await until('the turn to be back in line', () => !runner.isRunning(t.id) && runner.turnLine.has(t.id));
   assert.equal(existsSync(log), false, 'no Claude process started');
+  assert.ok(runner.turnLine.wait(t.id)!.since < missedAt!, 'it keeps the place it asked from, not a fresh one at the back');
   assert.equal(runner.turnLine.wait(t.id)?.held, `perigee: it has no ${need}, which this minion needs; it waits for a machine that has it`);
   const notes = store.eventsOfKinds(t.id, ['note']).map((e) => JSON.parse(e.data).text as string);
   assert.ok(

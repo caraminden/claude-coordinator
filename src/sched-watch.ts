@@ -91,6 +91,8 @@ export function askOf(r: SchedJob, f: AskFacts): Ask {
     size: sizeOf(r, f.runs),
     since: r.asked_at,
     exempt: !!r.exempt,
+    // A minion's tools are lent on a named machine (its screen, its GPU): the ask named it, so the answer is for that one.
+    ...((r.kind === 'screen' || r.kind === 'gpu') && r.machine_id !== null ? { where: `m${r.machine_id}` } : {}),
   };
 }
 
@@ -98,14 +100,15 @@ export function askOf(r: SchedJob, f: AskFacts): Ask {
  * What the scheduler would have done with `key` at `t`, among `rows` (every row asked by `t` and not ended by it): the
  * ones that had started are the places' booked room, the rest stand in line.
  */
-export function lookAt(t: number, key: { kind: SchedKind; key: string }, rows: readonly SchedJob[], places: readonly WatchPlace[], f: AskFacts): Answer | null {
+export function lookAt(t: number, key: SchedJob, rows: readonly SchedJob[], places: readonly WatchPlace[], f: AskFacts): Answer | null {
   const jobs = new Map<string, Place['jobs'][number][]>(places.map((p) => [p.id, []]));
-  const asks: Ask[] = [];
+  // The job itself always asks: one that ended the instant it was asked is not among `rows`.
+  const asks: Ask[] = [askOf(key, f)];
   for (const r of rows) {
-    const mine = r.kind === key.kind && r.key === key.key;
+    if (r.kind === key.kind && r.key === key.key) continue;
     // A row that never started and never ended is not a job still waiting a day on.
-    if (!mine && r.started_at === null && t - r.asked_at > WATCH.backMs) continue;
-    if (!mine && r.started_at !== null && r.started_at <= t) {
+    if (r.started_at === null && t - r.asked_at > WATCH.backMs) continue;
+    if (r.started_at !== null && r.started_at <= t) {
       if (!r.exempt) jobs.get(placeOf(r) ?? '')?.push({ kind: r.kind, size: sizeOf(r, f.runs), scheme: r.project_id, person: r.person_id, seen: t - r.started_at >= SCHED.unseenMs });
     } else asks.push(askOf(r, f));
   }

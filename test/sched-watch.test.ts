@@ -41,6 +41,13 @@ test('each job gets one answer, judged at the moment it was asked, beside where 
   // Cara's goes to her own PC, where the real line sent it to perigee.
   assert.deepEqual([x.would('d')!.state, x.would('d')!.place], ['placed', 'm7']);
   assert.deepEqual([x.would('tm')!.state, x.would('tm')!.size], ['placed', 0]);
+  // A job the books heard of as it ended, the instant it was asked, still gets its answer (and never blocks the rest).
+  x.book({ kind: 'build', key: 'blip', project_id: 2, place: 'perigee', asked_at: T0 + 43_000, started_at: T0 + 43_000, ended_at: T0 + 43_000 });
+  x.clock.now = T0 + 3 * MIN;
+  assert.deepEqual(
+    x.watch.tick().map((w) => w.key),
+    ['blip'],
+  );
   // Nothing is judged twice, and the books' own rows are untouched.
   assert.deepEqual(x.watch.tick(), []);
   assert.equal(x.store.schedJob('turn', 'c')!.place, 'perigee');
@@ -70,6 +77,18 @@ test('a job the books hear of late is judged at its asked time, by the places as
   x.clock.now = T0 + 8 * MIN;
   x.watch.tick();
   assert.deepEqual([x.would('b2')!.state, x.would('b2')!.why], ['waiting', 'room on perigee: needs 4 threads, 0 free']);
+});
+
+test("a minion's screen session is judged on the machine it named", () => {
+  const vm: WatchPlace = { id: 'm12', type: 'machine', name: 'test-vm', owner: 1, threads: 8, vm: true, session: true, takes: { screen: { schemes: 'all' } } };
+  const x = watcher(() => [perigee(2), { ...desktop, session: true, takes: { ...desktop.takes, screen: { schemes: 'all' } } }, vm]);
+  x.book({ kind: 'screen', key: 's1', project_id: 2, place: 'machine', machine_id: 12, asked_at: T0 + 1000, started_at: T0 + 1000 }, { kind: 'screen', key: 's2', project_id: 2, place: 'machine', machine_id: 12, asked_at: T0 + 2000, started_at: T0 + 2000 });
+  x.clock.now = T0 + 2 * MIN;
+  x.watch.tick();
+  const s = (key: string) => x.store.schedWould('screen', key)!;
+  assert.deepEqual([s('s1').state, s('s1').place], ['placed', 'm12']);
+  // The second waits for that screen; it is not sent to the desktop's.
+  assert.deepEqual([s('s2').state, s('s2').why], ['waiting', 'the screen on test-vm is in use']);
 });
 
 test('a watcher in trouble says so once and breaks nothing', () => {

@@ -54,7 +54,7 @@ goes on working out what was meant. Eight parts, in this order, cut that down.
    seam in both briefs (message it its half): which piece each builds, which ships second.
    A handoff sealed behind a sibling still in flight quotes, under this part or part 6, the picks that
    sibling has settled that touch the work, each with who and the date; picks still open say "read
-   <decisions log> for #N's entry on unseal". #96's "Name + home zone" for a new trip missed the
+   <the scheme's decisions log: `search_decisions`, or its decisions file> for #N's entry on unseal". #96's "Name + home zone" for a new trip missed the
    handoff written while it built, and #101 built a quiet "My trip" and redid it after a card.
 5. **Leave alone**: what the minion must not touch (files, lanes, another minion's branch, live
    data). "Nothing in particular" when true.

@@ -428,7 +428,7 @@ export function promptParts(
       // Premise check (#2463): a brief or handoff's "Already shipped on this" names the main sha it was checked on.
       premise: !ticket.session_id
         ? [
-            "Before building, re-check your brief's premise on current main (`git log <its sha>..main -- <paths>`); if it is false or already shipped, stop and say so on a card instead of fixing something nearby. If your brief is a handoff file written earlier (it may have waited sealed behind a sibling), read the decisions-log entries added since its date, the sibling's included, before you design anything.",
+            "Before building, re-check your brief's premise on current main (`git log <its sha>..main -- <paths>`); if it is false or already shipped, stop and say so on a card instead of fixing something nearby. If your brief is a handoff file written earlier (it may have waited sealed behind a sibling), read the decisions-log entries added since its date or the main sha it names, the sibling's included, before you design anything.",
           ]
         : [],
       // The advisor trial (#817, #954): only a `+…-advisor` model gets it, and it rides the turn message because it depends on the model.

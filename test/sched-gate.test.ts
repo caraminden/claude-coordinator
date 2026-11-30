@@ -6,7 +6,7 @@ import type { BookRow, SchedJob } from '../src/books.ts';
 import { ciLimit, SchedGate, type GateAsk } from '../src/sched-gate.ts';
 import { SCHED } from '../src/scheduler.ts';
 import type { WatchPlace } from '../src/sched-watch.ts';
-import { job, PEEK, pc, poolWorld, TOC } from './pool-fixtures.ts';
+import { CITADEL, job, PEEK, pc, poolWorld, TOC } from './pool-fixtures.ts';
 import { place as poolPlace } from '../src/runner-pool.ts';
 import { POOL } from '../src/runner-pool.ts';
 import { until } from './wait.ts';
@@ -292,4 +292,67 @@ test("a turn on a switched-on PC books its room there, and waits with the schedu
   assert.equal(calm.booked.at(-1)?.booked_at, NOW, 'booked as it is placed');
   const busy = world([], { places: [at(15)] });
   assert.match(busy.gate.ask([turnAsk('7:1')]).get('7:1') ?? '', /room on cara-desktop: needs 3 threads, 1 free/);
+});
+
+// #2492 (Cara, 2026-11-29, picked "Owner's turns first"): on a PC its owner lends, the owner's turn waiting there goes
+// ahead of waiting CI jobs from any scheme; running ones are never stopped, and CI gets the PC back once no such turn waits.
+const lent: WatchPlace = { ...desk, takes: { ...desk.takes, ci: { schemes: [PEEK], threads: 16 }, turn: { schemes: [CITADEL], jobs: 4 } } };
+const ownTurn = (key: string, o: Partial<GateAsk> = {}): GateAsk => ({ kind: 'turn', key, machine: 1, scheme: CITADEL, person: 1, size: 3, since: NOW, ...o });
+/** cara-desktop as it was at 22:35 PST: four of Peek's CI jobs fill the 16 threads its share leaves, and Cara's turn has its row in the books, waiting (perigee is full). */
+function at2235() {
+  const rows = [1, 2, 3, 4].map((n) => row({ kind: 'ci', key: `peek#${n}`, size: 4 }));
+  rows.push(row({ kind: 'turn', key: '4681:1', project_id: CITADEL, person_id: 1, size: 3, started_at: null, machine_id: null, place: null }));
+  return world(rows, { places: [lent], on: [1] });
+}
+const end = (w: ReturnType<typeof at2235>, key: string) =>
+  w.rows.splice(
+    w.rows.findIndex((r) => r.key === key),
+    1,
+  );
+
+test("the 22:35 case: the owner's turn waiting on cara-desktop gets the room a CI job frees, not the next CI job", () => {
+  const w = at2235();
+  assert.match(w.gate.ask([ownTurn('4681:1')]).get('4681:1')!, /^room on cara-desktop: needs 3 threads, 0 free/, 'the PC is full: the turn waits');
+  end(w, 'peek#1');
+  // Peek's next CI job (a ship's, ahead of turns in the line) asks for the 4 threads that just freed.
+  const why = w.gate.ask([ci('peek#5', { ship: true, since: NOW - 30 * MIN })]).get('peek#5');
+  assert.equal(why, "held for its owner's turn on cara-desktop", 'no new CI job starts there while its owner waits');
+  assert.equal(w.booked.find((b) => b.key === 'peek#5')?.wait_why, why, "the CI job's wait in the books names why");
+  assert.equal(w.gate.ask([ownTurn('4681:1')]).get('4681:1'), null, 'the turn places on its PC first');
+});
+
+test("a CI job held for the owner's turn starts once no such turn waits: the turn placed, gone home, or no longer asking", () => {
+  const placed = at2235();
+  placed.gate.ask([ownTurn('4681:1')]);
+  end(placed, 'peek#1');
+  end(placed, 'peek#2');
+  assert.match(placed.gate.ask([ci('peek#5')]).get('peek#5')!, /^held for its owner's turn/);
+  assert.equal(placed.gate.ask([ownTurn('4681:1')]).get('4681:1'), null);
+  assert.equal(placed.gate.ask([ci('peek#5')]).get('peek#5'), null, 'the turn took 3 of the 8 freed: the CI job starts in the rest');
+
+  const home = at2235();
+  home.gate.ask([ownTurn('4681:1')]);
+  end(home, 'peek#1');
+  home.rows.find((r) => r.key === '4681:1')!.started_at = NOW;
+  home.rows.find((r) => r.key === '4681:1')!.place = 'perigee';
+  assert.equal(home.gate.ask([ci('peek#5')]).get('peek#5'), null, "a worker freed on perigee and the turn started there: the PC is CI's again");
+
+  const gone = at2235();
+  gone.gate.ask([ownTurn('4681:1')]);
+  end(gone, 'peek#1');
+  gone.tick(SCHED.ownerHoldMs);
+  assert.equal(gone.gate.ask([ci('peek#5')]).get('peek#5'), null, 'a turn that stopped asking for the PC (stopped, or waiting for perigee only) holds it no longer');
+});
+
+test("an owner's turn holds CI off only for room CI's ending would free: not its own turn limit, nor the PC's own use", () => {
+  // Its turn count is at the most the PC takes: holding CI back would free nothing for it.
+  const capped: WatchPlace = { ...lent, takes: { ...lent.takes, turn: { schemes: [CITADEL], jobs: 1 } } };
+  const rows = [row({ kind: 'turn', key: '1:1', project_id: CITADEL, person_id: 1, size: 3 }), row({ kind: 'turn', key: '4681:1', project_id: CITADEL, person_id: 1, size: 3, started_at: null, machine_id: null, place: null })];
+  const w = world(rows, { places: [capped], on: [1] });
+  assert.match(w.gate.ask([ownTurn('4681:1')]).get('4681:1')!, /the most it takes/);
+  assert.equal(w.gate.ask([ci('peek#5')]).get('peek#5'), null);
+  // A game takes 15 of the 16 threads the share leaves: even with every job there ended the turn wouldn't fit.
+  const game = world([row({ kind: 'turn', key: '4681:1', project_id: CITADEL, person_id: 1, size: 3, started_at: null, machine_id: null, place: null })], { places: [{ ...lent, measured: 15 }], on: [1] });
+  assert.match(game.gate.ask([ownTurn('4681:1', { since: NOW - 30 * MIN })]).get('4681:1')!, /^room on cara-desktop/);
+  assert.match(game.gate.ask([ci('peek#5', { size: 1 })]).get('peek#5') ?? '', /^(?!held)/, 'a CI job is never held for a turn that can never fit');
 });

@@ -352,7 +352,7 @@ test('the contraption_request tool says what came back', async () => {
     req.on('end', () => {
       const app = req.url!.split('/').at(-1);
       if (app === 'none') return void res.writeHead(200, { 'Content-Type': 'application/json' }).end('{"status":404,"answer":"Not found"}');
-      if (app === 'listed') return void res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ requests: [{ id: 'rq_3', title: 'Game clips', asked: 'cara', claimed_by: null, status: 'open', open: '/apps/listed/#/r', says: null, progress: null, at: '2026-11-29T12:00:00Z' }] }));
+      if (app === 'listed') return void res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ requests: [{ id: 'rq_3', title: 'Game clips', asked: 'cara', claimed_by: null, status: 'open', open: '/apps/listed/#/r(1)', says: null, progress: null, at: '2026-11-29T12:00:00Z' }] }));
       res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(answers[body]));
     });
   });
@@ -371,7 +371,7 @@ test('the contraption_request tool says what came back', async () => {
     assert.doesNotMatch(waiting, /(^|[^(])\/c\/#\//, 'no bare /c/#/ path to paste');
     assert.match(waiting, /woken with one message/);
     assert.equal(await call({ app: 'peek', open: true }), 'No open requests of yours in peek.');
-    assert.match(await call({ app: 'listed', open: true }), /\n  its page, as a link: \[Open the request in listed\]\(#\/apps\/listed\?to=%2Fapps%2Flisted%2F%23%2Fr\)$/);
+    assert.match(await call({ app: 'listed', open: true }), /\n  its page, as a link: \[Open the request in listed\]\(#\/apps\/listed\?to=%2Fapps%2Flisted%2F%23%2Fr%281%29\)$/);
     assert.equal(await call({ app: 'peek', cancel: 'rq_2' }), 'Cancelled rq_2; peek is told.');
     assert.equal(await call({ app: 'none' }), 'none takes no requests: it has no /app-api/requests.');
   } finally {

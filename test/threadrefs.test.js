@@ -339,6 +339,11 @@ test('appPathLinks: a bare Citadel app path in card text becomes a markdown link
   assert.equal(appPathLinks('run `/c/#/apps/peek` now'), 'run `/c/#/apps/peek` now');
   assert.equal(appPathLinks('see #/p/2/t/4 and #12'), 'see #/p/2/t/4 and #12');
   assert.equal(appPathLinks('no links here'), 'no links here');
+  // Marks around a path stay outside it; a path in a link's label stays as typed; parentheses can't end the link.
+  assert.equal(appPathLinks('Open "/c/#/apps/peek?to=x%2F" now'), 'Open "[peek](#/apps/peek?to=x%2F)" now');
+  assert.equal(appPathLinks('**/c/#/apps/peek?to=x**'), '**[peek](#/apps/peek?to=x)**');
+  assert.equal(appPathLinks('[/c/#/apps/peek](/c/#/apps/peek)'), '[/c/#/apps/peek](#/apps/peek)');
+  assert.equal(appPathLinks('see /c/#/apps/peek?to=%2Fapps%2Fpeek%2Fclip(1) (the clip)'), 'see [peek](#/apps/peek?to=%2Fapps%2Fpeek%2Fclip%281%29) (the clip)');
   const fenced = 'Run:\n```bash\ncurl /c/#/apps/peek\n```\nthen /c/#/apps/peek';
   assert.equal(appPathLinks(fenced), 'Run:\n```bash\ncurl /c/#/apps/peek\n```\nthen [peek](#/apps/peek)');
 });

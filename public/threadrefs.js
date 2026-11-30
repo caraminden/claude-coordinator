@@ -127,7 +127,8 @@ export function showParts(hash) {
 /**
  * Card text with its Citadel app paths as links (#2488): a bare "/c/#/apps/<name>?to=…" or "#/apps/<name>…"
  * becomes "[<name>](#/apps/<name>…)", and a markdown link to the "/c/#/" form gets the "#/" route,
- * which a card can follow (inAppHash). Code spans and fenced blocks stay as typed; a sentence's closing mark stays outside the link.
+ * which a card can follow (inAppHash). Code spans, fenced blocks and a link's own label stay as typed; a sentence's closing mark (and a quote or bold
+ * mark) stays outside the link, and a "(" or ")" in the path is escaped so the markdown link holds.
  */
 /** @param {string} text */
 export function appPathLinks(text) {
@@ -136,10 +137,11 @@ export function appPathLinks(text) {
     .map((part, i) =>
       i % 2
         ? part
-        : part.replace(/\]\(\/c\/#\/apps\//g, '](#/apps/').replace(/(?<![(\w/#\]])(?:\/c\/)?#\/apps\/[A-Za-z0-9._-]+(?:\?[^\s()[\]<>`]*)?/g, (m) => {
-            const end = /[.,;:!?]+$/.exec(m)?.[0] ?? '';
+        : part.replace(/\]\(\/c\/#\/apps\//g, '](#/apps/').replace(/(?<![([\w/#\]])(?:\/c\/)?#\/apps\/[A-Za-z0-9._-]+(?:\?(?:[^\s()[\]<>`]|\([^\s()[\]<>`]*\))*)?/g, (m) => {
+            // A path inside a link's label ("[/c/#/apps/x](…)") is that link's words, not a second link.
+            const end = /[.,;:!?"'*_]+$/.exec(m)?.[0] ?? '';
             const route = m.slice(0, m.length - end.length).replace(/^\/c\//, '');
-            return `[${route.slice('#/apps/'.length).split('?')[0]}](${route})${end}`;
+            return `[${route.slice('#/apps/'.length).split('?')[0]}](${route.replace(/\(/g, '%28').replace(/\)/g, '%29')})${end}`;
           }),
     )
     .join('');

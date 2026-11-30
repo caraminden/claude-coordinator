@@ -376,8 +376,12 @@ export async function runAppsTool(name: string, args: Record<string, unknown>): 
 
 type Shown = { id: string; title: string; asked: string; claimed_by: string | null; status: string; open: string | null; says: string | null; progress: { line: string | null } | null; at: string };
 
-/** A request's page as a markdown link a minion pastes into a reply (#2488): the `#/` route, which chats and cards both follow. */
-const requestMd = (app: string, link: string) => `[Open the request in ${app}](${link.replace(/^\/c\/#\//, '#/')})`;
+/** A request's page as a markdown link a minion pastes into a reply (#2488): the `#/` route, which chats and cards both follow; a "(" or ")" (encodeURIComponent keeps them) is escaped so the link holds. */
+const requestMd = (app: string, link: string) =>
+  `[Open the request in ${app}](${link
+    .replace(/^\/c\/#\//, '#/')
+    .replace(/\(/g, '%28')
+    .replace(/\)/g, '%29')})`;
 
 /** contraption_request's answer, as the minion reads it. */
 function requestText(app: string, r: Record<string, unknown>): string {

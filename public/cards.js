@@ -868,7 +868,7 @@ export function questionCard(ticketId, card, opts = {}) {
           class: `opt${thumb ? ' pic' : ''}${o.recommended ? ' suggested' : ''}`,
           'data-label': o.label,
           onclick: (/** @type {MouseEvent} */ e) => {
-            if (/** @type {Element} */ (e.target).closest?.('pre')) return; // a command in the description: Copy and selecting it don't pick
+            if (/** @type {Element} */ (e.target).closest?.('pre, a')) return; // a command or a link in the description: Copy, selecting or following it doesn't pick
             const unpick = !answered && picks[i].selected.has(o.label);
             thumb && !unpick ? thumb.click() : choose(o);
           },

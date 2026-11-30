@@ -351,8 +351,9 @@ fi
 #                          a file to). A row one side changed or removed, beside rows the other side only added, takes
 #                          both. Rows both sides changed (same count) merge their first cell as a set of comma-separated
 #                          paths: both sides' added paths stay, a removed one goes, and the row's text must be changed
-#                          by at most one side. Every line of the clash is a row, the line above it is one too, and two rows with the
-#                          same first cell (one file listed twice) is a clash; a row both sides changed always is.
+#                          by at most one side (a cell with anything but backticked paths in it, or a side that replaced the
+#                          row's paths and its text, is a clash). Every line of the clash is a row, the line above it is one too, and two rows with the
+#                          same first cell (one file listed twice) is a clash.
 #   <path> main            $BRANCH's copy: a file land_rebased makes again from the merged tree (a baseline).
 #   <path> hook            land.local.sh's land_merge decides.
 # A path may have several append, sum, count and rows lines: each clash tries them in order. main takes the whole file, so it stands
@@ -417,6 +418,14 @@ merge_row_sets() {
     rest[$i]=$r
     IFS=, read -ra x <<<"$c"
     sets[$i]=$(for p in "${x[@]}"; do p=${p#"${p%%[![:space:]]*}"}; printf '%s\n' "${p%"${p##*[![:space:]]}"}"; done)
+  done
+  # Only bare backticked paths are a set (a note with a comma in the cell is text), and a side that changed the row's text
+  # without keeping any of its paths wrote another row.
+  for i in 1 2 3; do
+    while IFS= read -r p; do [ -z "$p" ] || [[ $p =~ ^\`[^\`]+\`$ ]] || return 1; done <<<"${sets[$i]}"
+  done
+  for i in 2 3; do
+    [ "${rest[$i]}" = "${rest[1]}" ] || printf '%s\n' "${sets[1]}" | grep -qxFf <(printf '%s\n' "${sets[$i]}") || return 1
   done
   if [ "${rest[2]}" = "${rest[1]}" ]; then r=${rest[3]}
   elif [ "${rest[3]}" = "${rest[1]}" ] || [ "${rest[3]}" = "${rest[2]}" ]; then r=${rest[2]}

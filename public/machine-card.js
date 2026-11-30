@@ -530,7 +530,7 @@ function mannersPart(m, c, redraw) {
       check('metered', 'Wait on a metered connection'),
       h('label', { class: 'row small' }, 'CI uploads at most', upload, 'Mbit/s'),
       // The one job scheduler, placing (Plot 13 S3): off, CI, builds, GPU jobs and screens each keep their own count here.
-      check('scheduler', 'Book its CI jobs, builds, GPU jobs and screen through the job scheduler (new)'),
+      check('scheduler', 'Book jobs through the scheduler (new)'),
       h('p', { class: 'muted small' }, 'Only new work waits; running jobs finish, and the PC stays awake only while one runs. A GPU job also keeps its own job hours; "Run now" skips both.'),
     ),
   );

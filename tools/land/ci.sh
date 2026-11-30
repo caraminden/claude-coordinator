@@ -141,7 +141,7 @@ ci_online() {
 
 # 0: green on this commit. 1: red ($ci_lost: its runner was lost, so no verdict). 2: no answer, with the reason in $why.
 ci_gate() {
-  local url online='' registered online_at='' started=$SECONDS waited ci_taken='' taken_at='' nap down n told='' limit=$CI_LIMIT rerun_wait='' burn_wait='' ran
+  local url online='' registered online_at='' started=$SECONDS waited ci_taken='' taken_at='' nap down n told='' held='' up limit=$CI_LIMIT rerun_wait='' burn_wait='' ran
   local ci_gh='' gh_why='' gh_n gh_miss=0
   ci_lost='' ci_step=''
   [ "${LAND_CI:-1}" != 0 ] || { why="LAND_CI=0 was set"; return 2; }
@@ -243,15 +243,20 @@ ci_gate() {
       # Not started: is a runner online? Asked past CI_START, then every CI_ONLINE_POLL s; a missed answer keeps the last.
       if [ -z "$online_at" ] || [ $((SECONDS - online_at)) -ge "$CI_ONLINE_POLL" ]; then
         if n=$(ci_online); then read -r online registered <<<"$n"; online_at=$SECONDS; fi
+        # #2523: the runner pool holds it for room (a machine that can take it is busy), so it waits on, up to CI_ROOM.
+        held=$(curl -fsS --max-time 5 "${DEPLOY_URL:-http://127.0.0.1:8573}/api/heavy/held?repo=$ci_slug&run=$ci_id" 2>/dev/null) || held=''
+        [[ $held == *'"held":true'* ]] || held=''
       fi
       if [ -z "$online" ]; then why="GitHub didn't say which runners are online$(ci_said)" down=1
       elif [ "$online$registered" = 00 ]; then why="no runner started the job within ${CI_START}s, and no $CI_LABEL runner is registered" down=1
       elif [ "$online" = 0 ]; then
         [ "$waited" -lt "$CI_WAKE" ] || why="no runner started the job within ${waited}s: none of the $registered came online (its PC off, most likely)" down=1
-      elif [ "$waited" -ge "$CI_START_ONLINE" ]; then why="no runner started the job within ${CI_START_ONLINE}s, though a $CI_LABEL runner is online"
+      elif [ "$waited" -ge "$CI_START_ONLINE" ] && { [ -z "$held" ] || [ "$waited" -ge "$CI_ROOM" ]; }; then
+        why="no runner started the job within ${CI_START_ONLINE}s, though a $CI_LABEL runner is online${held:+ (the runner pool held it for room past LAND_CI_ROOM)}"
       elif [ -z "$told" ] || [ $((SECONDS - told)) -ge 300 ]; then
         # Every 5 min, a new phase too (DEPLOY_QUEUE_STALL).
-        say "a $CI_LABEL runner is online but hasn't started the job (busy with another run, most likely), so this waits for it: up to $((CI_START_ONLINE / 60)) min, $((waited / 60)) min so far"
+        if [ -z "$held" ]; then n="busy with another run, most likely" up=$CI_START_ONLINE; else n="Citadel's runner pool holds it for room" up=$CI_ROOM; fi
+        say "a $CI_LABEL runner is online but hasn't started the job ($n), so this waits for it: up to $((up / 60)) min, $((waited / 60)) min so far"
         queue_phase "waiting for CI: a busy runner, $((waited / 60)) min so far"
         told=$SECONDS
       fi

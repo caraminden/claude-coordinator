@@ -18,6 +18,7 @@ land_settings() {
   CI_WAKE=${LAND_CI_WAKE:-180} # a job's wait for an offline registered runner (a repo outside the runner pool) to come online
   CI_STARVE=${LAND_CI_STARVE:-300} # #2350: a job taken this long ago that ran no step past "Set up job" is starved
   CI_ONLINE_POLL=${LAND_CI_ONLINE_POLL:-30} # how often a job waiting past CI_START asks whether a runner is online
+  CI_ROOM=${LAND_CI_ROOM:-7200} # #2523: while Citadel's runner pool holds the job for room, it waits past CI_START_ONLINE up to this from the push
   CI_GH_START=${LAND_CI_GH_START:-60} # a ship's run on GitHub with a shard not started by then goes to the desktop (#2209)
   # The reruns alone get a window of their own (#1374): the workflow reruns the failed files in a step of its own, and at
   # CI_LIMIT a run whose full suite step failed and that has a rerun step gets CI_RERUN s more, once. A run still in its

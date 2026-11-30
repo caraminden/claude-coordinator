@@ -733,10 +733,13 @@ CHECK_LIMIT=${LAND_CHECK_TIMEOUT:-1800}
 # landing waited out CI_START or CI_LIMIT, the next ones park as soon as no runner has taken theirs. A stopped or refused
 # landing looks for the run of a push under CI_LATE old, which GitHub lists some seconds late. A job a runner took
 # CI_STARVE ago that has run no step past "Set up job" parks as runners starved (#2350), not at CI_LIMIT; 0 is off.
-for v in LAND_CI_START LAND_CI_TIMEOUT LAND_CI_POLL LAND_CI_GRACE LAND_CI_DOWN LAND_CI_LATE LAND_CI_STARVE; do
+# While Citadel's runner pool (at LAND_CITADEL_URL) holds a job of the run for room, none of those three park, for up to
+# CI_ROOM (pool_waits, #2523); 0 is off.
+for v in LAND_CI_START LAND_CI_TIMEOUT LAND_CI_POLL LAND_CI_GRACE LAND_CI_DOWN LAND_CI_LATE LAND_CI_STARVE LAND_CI_ROOM; do
   [[ ${!v:-0} =~ ^[0-9]+$ ]] || refuse "$v is in whole seconds, not \"${!v}\""
 done
 CI_START=${LAND_CI_START:-600} CI_LIMIT=${LAND_CI_TIMEOUT:-2700} CI_POLL=${LAND_CI_POLL:-20} CI_GRACE=${LAND_CI_GRACE:-60} CI_DOWN=${LAND_CI_DOWN:-600} CI_LATE=${LAND_CI_LATE:-20} CI_STARVE=${LAND_CI_STARVE:-600}
+CI_ROOM=${LAND_CI_ROOM:-7200} CITADEL_POOL=${LAND_CITADEL_URL:-http://127.0.0.1:8573}
 [[ $CI_STACK =~ ^[1-9][0-9]*$ ]] || refuse "CI_STACK is a number from 1 up, not \"$CI_STACK\""
 [[ $CI_BATCH =~ ^[1-9][0-9]*$ ]] || refuse "CI_BATCH is a number from 1 up, not \"$CI_BATCH\""
 [[ $FLAKE_RUNS =~ ^[0-9]+$ ]] || refuse "FLAKE_RUNS is a number from 0 up, not \"$FLAKE_RUNS\""
@@ -1832,7 +1835,7 @@ ci_from=-
 # range, from the commit under its first member (B_BASE[1], from batch_look) to $tip; one not under $tip is full.
 ci_start() {
   local rc=0 l
-  ci_clock=$SECONDS ci_last=$SECONDS ci_fail_n=0 ci_begun='' T_ci=$SECONDS T_cirun='' T_gate='' at=ci ci_more=0 ci_more_keys='' ci_from=-
+  ci_clock=$SECONDS ci_last=$SECONDS ci_fail_n=0 ci_begun='' T_ci=$SECONDS T_cirun='' T_gate='' at=ci ci_more=0 ci_more_keys='' ci_from=- room_at='' room_out='' room_last=-60
   if [ -n "$BATCH" ] && [ -n "$LANES" ]; then
     ci_from=${B_BASE[1]:--}
     l="full (${B_BASE[1]:--} is not under ${tip:0:12})"
@@ -1872,7 +1875,7 @@ ci_push() {
   hub git push -q --no-verify origin ":refs/heads/$CI_REF" 2>/dev/null || true
   late_sha=$tip late_at=$SECONDS late_seen='' # before the push: a stop can end it once origin has it
   hub git push -q --no-verify origin "+$tip:refs/heads/$CI_REF" || { late_sha=''; refuse "couldn't push ${tip:0:12} to origin's $CI_REF, so CI can't run on it and nothing landed"; }
-  pushed=1 pushed_at=$SECONDS ci_clock=$SECONDS ci_begun='' ci_more=0 ci_more_keys=''
+  pushed=1 pushed_at=$SECONDS ci_clock=$SECONDS ci_begun='' ci_more=0 ci_more_keys='' room_at='' room_out='' room_last=-60
   say "waiting for CI on ${tip:0:12} (origin's $CI_REF). GitHub calls left this hour: $(gh_quota)"
 }
 
@@ -1968,6 +1971,39 @@ ci_starved() {
   return 1
 }
 
+# pool_waits [<limit>]: 0 while Citadel's runner pool holds a job of a run going on $tip for room (#2523: a machine that
+# lends the scheme CI and runs its labels is up, just full or held for a bigger job ahead), so the run is waiting its
+# turn and CI_START, a fresh ci-down note and the starve check don't park it. With <limit>, the clock it counts against
+# stays there, so the time waiting for room doesn't count. Up to CI_ROOM s from the first hold, then it parks as before
+# ($room_out says why). The pool is asked at most once a minute; no Citadel, no run on GitHub, or the pool saying no
+# machine can take the job is no.
+room_at='' room_last=-60 room_held='' room_told='' room_out=''
+pool_waits() {
+  local id
+  [ "$CI_ROOM" -gt 0 ] || return 1
+  if [ $((SECONDS - room_last)) -ge 60 ]; then
+    room_last=$SECONDS room_held=''
+    while read -r id; do
+      [[ $id =~ ^[0-9]+$ ]] || continue
+      [[ $(curl -fsS --max-time 5 -G "$CITADEL_POOL/api/heavy/held" --data-urlencode "repo=$slug" --data-urlencode "run=$id" 2>/dev/null) == *'"held":true'* ]] || continue
+      room_held=$id
+      break
+    done < <(hub gh api "repos/$slug/actions/runs?head_sha=$tip&exclude_pull_requests=true&per_page=20" --jq '.workflow_runs[] | select(.status != "completed") | .id' 2>/dev/null)
+  fi
+  [ -n "$room_held" ] || return 1
+  room_at=${room_at:-$SECONDS}
+  if [ $((SECONDS - room_at)) -ge "$CI_ROOM" ]; then
+    room_out="Citadel's runner pool held its run for room for $((SECONDS - room_at)) s, past LAND_CI_ROOM ($CI_ROOM s)"
+    return 1
+  fi
+  [ -z "${1:-}" ] || ci_clock=$((SECONDS - $1))
+  if [ -z "$room_told" ] || [ $((SECONDS - room_told)) -ge 300 ]; then
+    room_told=$SECONDS
+    say "CI on ${tip:0:12} waits: Citadel's runner pool holds its run for room on a busy machine that can take it, so this waits too, up to $((CI_ROOM / 60)) min ($(((SECONDS - room_at) / 60)) min so far)"
+    queue_phase "waiting for CI: the runner pool holds it for room, $(((SECONDS - room_at) / 60)) min so far"
+  fi
+}
+
 # Asks CI about $tip, at most every CI_POLL seconds: sets green, refuses on red, repeats a lost run once, parks at the limits.
 ci_ask() {
   local rc=0 waited busy down='' every=$CI_POLL
@@ -2033,6 +2069,7 @@ ci_ask() {
   # until then a red or lost verdict shows as rc 3 (above).
   if [ -z "$ci_begun" ] && { [ "$waited" -ge "$CI_START" ] || { [ "$rc" = 3 ] && { [ -z "$pushed_at" ] || [ $((SECONDS - pushed_at)) -ge "$CI_GRACE" ]; } && [ "$park_retried" = 0 ] && ci_down_fresh; }; }; then
     [ "$ci_fail_n" != 1 ] || return 0 # one missed answer: asked again
+    [ "$rc" != 3 ] || ! pool_waits "$CI_START" || return 0
     cat "$cilog" >&2
     [ "$rc" = 3 ] || { ci_none "CI gave no answer about ${tip:0:12} for $(((CI_START + 59) / 60)) min (exit $rc from ${CI_STATUS:-gh}; above), so nothing landed. That is GitHub or this box's gh login, not the runners or the branch: a person needs to look. Park, and run this again after"; return 0; }
     # Runs going elsewhere in the repo mean the runners are there and busy (the ones stacked behind this, say): the
@@ -2043,13 +2080,14 @@ ci_ask() {
       ci_begun=1
       return 0
     fi
+    [ -z "$room_out" ] || { ci_none "$room_out, so nothing landed. Park, and run this again once a job has finished on its runners"; return 0; }
     [ -z "$down" ] || { ci_none "$down. Park, and run this again once a person says the runners are back"; return 0; }
     ci_down "no runner started CI on ${tip:0:12} within $(((CI_START + 59) / 60)) min"
     ci_none "no runner has started CI on ${tip:0:12} within $(((CI_START + 59) / 60)) min (the machine they run on is probably off or busy), so nothing landed. Park, and run this again once a person says the runners are back"
     return 0
   fi
   # Taken but starved (#2350): the run would sit out CI_LIMIT, and the next landings with it. ci_down's note says why.
-  if [ "$rc" = 2 ] && [ "$waited" -ge "$CI_STARVE" ] && ci_starved; then
+  if [ "$rc" = 2 ] && [ "$waited" -ge "$CI_STARVE" ] && ci_starved && ! pool_waits; then
     cat "$cilog" >&2
     ci_down "runners starved: CI on ${tip:0:12} started, but $starved"
     ci_none "runners starved: CI on ${tip:0:12} started, but $starved (its runners are online but starved: busy with something else, or out of CPU or memory), so nothing landed. Park, and run this again once a job has finished on the runners"
@@ -2941,7 +2979,7 @@ verify_run() {
         [ "$gate_rc" != 4 ] && { [ -n "$pushed" ] || [ -z "$build_again" ]; } || ci_push
         continue
       fi
-      if [ "$rc" = 4 ] || { [ -z "$ci_begun" ] && [ $((SECONDS - ci_clock)) -ge "$CI_START" ]; } || [ $((SECONDS - ci_clock)) -ge "$CI_LIMIT" ]; then
+      if [ "$rc" = 4 ] || { [ -z "$ci_begun" ] && [ $((SECONDS - ci_clock)) -ge "$CI_START" ] && ! pool_waits "$CI_START"; } || [ $((SECONDS - ci_clock)) -ge "$CI_LIMIT" ]; then
         cat "$cilog" >&2
         # A workflow already red is a verdict even if the others never finish.
         if [ -n "$ci_red" ]; then rc=1; break; fi

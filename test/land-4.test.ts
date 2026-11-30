@@ -611,12 +611,12 @@ test('the runner pool holding the job for room: the ship waits past the online b
     writeFileSync(state, 'queued');
     let told = false;
     const res = await c.runAsync({ FAKE_CI_FILE: state, DEPLOY_URL: url, LAND_CI_START: '0', LAND_CI_START_ONLINE: '1', LAND_CI_ONLINE_POLL: '0', ...procAt(r) }, (s) => {
-      if (told || !/Citadel's runner pool holds the job for room/.test(s)) return;
+      if (told || !/runner pool holds it for room/.test(s)) return;
       told = true;
       writeFileSync(state, 'green');
     });
     assert.equal(res.status, 0, res.stderr);
-    assert.match(res.stderr, /Citadel's runner pool holds the job for room on a busy machine, so this waits for it: up to 120 min/);
+    assert.match(res.stderr, /a citadel-ci-linux runner is online but hasn't started the job \(Citadel's runner pool holds it for room\), so this waits for it: up to 120 min/);
     assert.match(res.stderr, /CI passed/);
     assert.doesNotMatch(res.stderr, /CI FALLBACK|no runner started/);
     assert.equal(c.localRuns(), 0, 'no suite on perigee');

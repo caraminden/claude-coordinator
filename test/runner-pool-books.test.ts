@@ -534,6 +534,22 @@ test("a pool scheme's run is held while one of its jobs waits in the pool for a 
   assert.equal(w.pool.holds(w.peek, 31), false, 'on its runner: nothing waits');
 });
 
+// #2523: land.sh asks the same to keep a ship waiting rather than park, so it must turn no when no runner can ever take it.
+test('a held run is no longer held once the machine that could take it is off, or a job of its scheme fits no machine', () => {
+  const w = poolWorld({ limit: 16 });
+  const job = w.j(w.peek, 31, { labels: ['self-hosted', 'peek-auras-ci', 'citadel-heavy-suite'] });
+  w.pool.pass(w.sight([job]));
+  assert.equal(w.pool.holds(w.peek, 31), true);
+  w.desk.off = 'is off';
+  w.tick(POOL.pollMs);
+  w.pool.pass(w.sight([job]));
+  assert.equal(w.pool.holds(w.peek, 31), false, 'its one machine is off');
+  w.desk.off = null;
+  w.tick(POOL.pollMs);
+  w.pool.pass(w.sight([job, w.j(w.peek, 32, { labels: ['self-hosted', 'peek-auras-heavy'] })]));
+  assert.equal(w.pool.holds(w.peek, 31), false, 'a job of its scheme fits no machine');
+});
+
 test('#2385: a queued job whose labels name no runner is listed as stranded; one on the scheme label is not', () => {
   const w = poolWorld({ limit: 16 });
   w.pool.pass(w.sight([w.j(w.peek, 41, { name: 'heavy', labels: ['self-hosted', 'peek-auras-heavy'] }), w.j(w.peek, 42, { labels: ['self-hosted', 'peek-auras-ci', 'citadel-heavy-suite'] })]));

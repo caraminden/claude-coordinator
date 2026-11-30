@@ -314,8 +314,8 @@ export const ranNothing = (code: number, out: string, ms: number) => code === 0 
 
 /** A citadel-heavy workflow that runs on Windows: a windows runner, or a step in Windows PowerShell or cmd (pwsh runs on Linux too). */
 export const windowsCi = (yml: string) => /^\s*runs-on:.*windows/im.test(yml) || /^\s*shell:\s*(powershell|cmd)\s*$/m.test(yml);
-/** A repo's .sh script or a bare bash/sh command anywhere in the line, which needs a Linux box with the repo's toolchain. */
-export const bashScript = (cmd: string) => /(^|[\s;&|(])((ba)?sh\s|[^\s;&|()]*\.sh(?=$|[\s;&|)]))/.test(cmd);
+/** A repo's .sh script or a bare bash/sh run as a command (first in the line or after ; & | (, past VAR=x), which needs a Linux box with the repo's toolchain. */
+export const bashScript = (cmd: string) => /(^|[;&|(])\s*(\w+=\S*\s+)*((ba)?sh(\s|$)|[^\s;&|()]*\.sh(?=$|[\s;&|)]))/.test(cmd);
 
 export { type Facts, pickPlace, type Place, SLOWER } from './cloud-pick.ts';
 

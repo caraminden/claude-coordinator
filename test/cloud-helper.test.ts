@@ -7,7 +7,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, beforeEach, test } from 'node:test';
-import { AT_HOME, cloud, collect, due, type Facts, HAND_MINUTES, helper, io, ON_ITS_OWN, type Job, MAX_MINUTES, parse, pickPlace, ranNothing, SLOWER, sessionText, slower, stop } from '../src/cloud-helper.ts';
+import { AT_HOME, cloud, collect, due, type Facts, HAND_MINUTES, helper, io, ON_ITS_OWN, type Job, MAX_MINUTES, parse, pickPlace, ranNothing, bashScript, SLOWER, sessionText, slower, stop } from '../src/cloud-helper.ts';
 import type { StepAsk } from '../src/cloud-pick.ts';
 import { stepPick } from '../src/sched-outside.ts';
 import { until } from './wait.ts';
@@ -365,6 +365,11 @@ test("a repo's .sh script or a bare bash command never goes to a scheme's Window
     ['--here'],
     'its fallback is perigee, never the Windows PC',
   );
+});
+
+test('bashScript: a .sh or bash/sh run as a command, not a .sh named as an argument', () => {
+  for (const yes of ['tools/test-touched.sh', './x.sh --base main', 'FOO=1 tools/x.sh', 'cd a && bash -c "cargo test"', 'sh tools/x', 'make; ./ci.sh', 'bash']) assert.equal(bashScript(yes), true, yes);
+  for (const no of ['cargo test', 'git add run.sh', 'grep -r sh src', 'git push', 'mise exec -- cargo test', 'npm run fish']) assert.equal(bashScript(no), false, no);
 });
 
 test('parse: --windows asks for a Windows CI anyway', () => {

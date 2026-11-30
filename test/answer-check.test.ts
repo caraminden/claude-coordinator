@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, readdirSync, writeFileSync, rmSync } from 'n
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { answerCheck, answerHook, liveClaimCheck, liveClaims, placeholderInCommand, processLine, proposalLine, readTurn, shipReviewCheck, statusLineCheck, titleCheck } from '../kit/hooks/answer-check.ts';
+import { answerCheck, byHandAsk, answerHook, liveClaimCheck, liveClaims, placeholderInCommand, processLine, proposalLine, readTurn, shipReviewCheck, statusLineCheck, titleCheck } from '../kit/hooks/answer-check.ts';
 
 // Fixture transcripts in Claude Code's JSONL shape: the prompt carries promptId, assistant entries don't.
 const prompt = (text: string, promptId = 'p1') => ({ type: 'user', promptId, message: { role: 'user', content: [{ type: 'text', text }] } });
@@ -432,4 +432,19 @@ test('exempt shapes: KEEP, a bare full stop, a hand_off_land or close_self last 
   assert.equal(answerCheck(t(FIVE, 'Now the tests.')).length, 1);
   assert.equal(statusLineCheck(t(['Bash', 'Edit'], 'Shipped it.')).length, 1);
   assert.equal(statusLineCheck(t(['mcp__thread__hand_off_land', 'Bash'], 'Shipped it.')).length, 1, 'only the last call counts');
+});
+
+test("by-hand ask without a card (#2474): #2429's closing line is a hit; nothing, a read, a card link or a posted card are not", () => {
+  const line = '**Needs from you:** do the Shift-held restart, then paste outputs';
+  const body = 'The service is deployed and the tests pass; the fix needs a restart held open on your machine.\n\n';
+  const hit = readTurn(jsonl(prompt('go'), say(`${body}${line}`)), 'p1');
+  assert.match(answerCheck(hit).join('|'), /^by-hand ask without a card · matched "do the Shift-held restart, then paste outputs"/);
+  for (const ok of ["nothing: it's live and I've closed", "read the report; it closes once you've seen it", 'answer the card above', 'try it on the preview', 'nothing left']) {
+    assert.equal(byHandAsk(`${body}**Needs from you:** ${ok}`), null, ok);
+  }
+  assert.equal(byHandAsk('no closing line'), null);
+  assert.ok(byHandAsk('**Needs from you:** read the plan, then run the installer'));
+  assert.deepEqual(answerCheck(readTurn(jsonl(prompt('go'), say(`${body}${line} ([card](#/p/2/t/9?e=4))`)), 'p1')), []);
+  assert.deepEqual(answerCheck(readTurn(jsonl(prompt('go'), call('mcp__thread__ask_question', 1), say(`${body}${line}`)), 'p1')), []);
+  assert.equal(answerCheck(readTurn(jsonl(prompt('go'), call('mcp__thread__message_coordinator', 1), say(`${body}${line}`)), 'p1')).length, 1, 'a message is no card');
 });

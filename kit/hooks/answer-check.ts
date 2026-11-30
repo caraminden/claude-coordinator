@@ -15,6 +15,8 @@
  *    (or one Citadel can't read) at the end of the final reply; the title still the opening words of the first
  *    message at the end of the first turn (CITADEL_MINION_TITLE, the title the turn started with); and a ship handed
  *    off (hand_off_land or land) with no self-review anywhere in the session.
+ *  - By-hand ask without a card (#2474): the closing `**Needs from you:**` line asks a person to do, run, restart,
+ *    paste ... something, and the turn posted no ask_question or propose_* nor linked a card. Sent back (REFUSED).
  * Each hit writes one `would refuse` line to the retro log. The weekly process digest counts them and
  * how many were false alarms; refusal turns on only for a check with under one false alarm in five.
  * Refusing is on for two shapes, the proposal without a card (Josh, 2026-11-19, "Go on C3", #1106) and a
@@ -129,6 +131,18 @@ export function proposalLine(text: string): string | null {
   return null;
 }
 
+const BY_HAND = /^(?:you\s+(?:to|must|need to|can)\s+|please\s+|then\s+|and\s+)*(?:do|run|restart|reboot|paste|install|open|click|press|flip|copy|type|sign in|log in|plug|power|enable|disable|toggle|start|stop|upload|download|send me|tell me|hold)\b/i;
+
+/** The clause of the final `**Needs from you:**` line that asks a person to act by hand (do, run, paste, restart ...), or null. */
+export function byHandAsk(text: string): string | null {
+  const m = text.match(/^\**Needs from you:?\**:?\**[ \t]*(.+)$/im);
+  if (!m) return null;
+  for (const clause of m[1].replace(/\*+/g, '').split(/[;,:.]\s+|\s+(?:then|and)\s+|[;,]$/)) {
+    if (BY_HAND.test(clause.trim())) return m[1].trim();
+  }
+  return null;
+}
+
 /** A final text that is only KEEP or a full stop: a side turn's whole answer, with nothing to add a status line to. */
 const isBareReply = (text: string) => /^(?:KEEP|\.)[.!\s]*$/i.test(text.trim());
 
@@ -148,6 +162,10 @@ export function answerCheck(turn: Turn): string[] {
   const proposed = acted ? null : proposalLine(text);
   // The matched line comes first: the opening alone (120 characters) hides which line fired.
   if (proposed) hits.push(`proposal without a card · matched "${proposed.slice(0, 120)}" · ${quote}`);
+  // A by-hand step is a card too (Cara, 2026-11-29, #2474): only a card lands in her Needs-you list.
+  const cardPosted = /\]\(#\/p\/\d+\/t\/\d+\?e=\d+\)/.test(text) || turn.toolCalls.some((n) => /(^|__)(ask_question|propose_[a-z_]+)$/.test(n));
+  const byHand = cardPosted ? null : byHandAsk(text);
+  if (byHand) hits.push(`by-hand ask without a card · matched "${byHand.slice(0, 120)}" · ${quote}`);
   const placeholder = placeholderInCommand(text) ?? (turn.cardText ? placeholderInCommand(turn.cardText) : null);
   if (placeholder) hits.push(`placeholder in a command · "${placeholder.slice(0, 120)}"`);
   return hits;
@@ -309,7 +327,7 @@ export function processLine(text: string): string | null {
 }
 
 /** The shapes whose stop is sent back, once per prompt. */
-const REFUSED = /^(?:proposal without a card|minion-state claim without a read)/;
+const REFUSED = /^(?:proposal without a card|by-hand ask without a card|minion-state claim without a read)/;
 
 /**
  * Runs the checks for one Stop of a Citadel turn and logs each hit; returns the hits.
@@ -358,6 +376,7 @@ function refusalFor(input: HookInput, hits: string[], stateDir: string): string 
   }
   const why: string[] = [];
   if (hits.some((h) => h.startsWith('proposal without a card'))) why.push(PROPOSAL_WHY);
+  if (hits.some((h) => h.startsWith('by-hand ask'))) why.push(BY_HAND_WHY);
   const state = hits.find((h) => h.startsWith('minion-state claim'));
   if (state) why.push(STATE_WHY.replace('$CLAIM', state.slice(state.indexOf('"'))));
   return `[citadel answer check] ${why.join(' ')}`;
@@ -367,4 +386,8 @@ const PROPOSAL_WHY =
   'Your reply proposes work (a proposal, recommendation, next steps or follow-ups) and no card, plan or message to the Taskmaster went with it. ' +
   "Post the choice as an ask_question card (a plan as propose_plan; a handoff as a message to the Taskmaster), one option per proposal with your pick marked, then write the reply again with the card's link. " +
   'If nobody has a choice to make (a report that only lists what was done), write the reply again without the proposal wording.';
+const BY_HAND_WHY =
+  'Your closing "Needs from you" line asks a person to do something by hand, and no card went with it, so it never reaches their Needs-you list or notifies them. ' +
+  "Post the step as an ask_question card (options: Doing it now, Later, Can't), then write the reply again with the card's link. " +
+  'If nobody has to act (it is live, or only a read), write the closing line as nothing, or as the read.';
 const STATE_WHY = "Your reply states another minion's state ($CLAIM) and this turn read none of it, so it comes from memory or an earlier reply. " + 'Call live_facts for that minion (read_ticket or list_tickets count too), then write the reply again from what it says now.';

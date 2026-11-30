@@ -112,6 +112,25 @@ h4.machine-group { margin: 0.8rem 0 0.2rem; font-size: 0.72em; font-weight: 600;
 @media (max-width: 600px) {
   .machine-task-form { grid-template-columns: minmax(0, 1fr); }
 }
+.machine-task-hints-label { align-self: start; padding-top: 0.45rem; }
+/* A task's hints (#2472): an exit code or a pattern on the first line with its ×, what the minion is told under them. */
+.machine-hints { display: grid; gap: 0.4rem; min-width: 0; }
+.machine-hints > button { width: auto; justify-self: start; margin: 0; }
+.machine-hint { display: grid; grid-template-columns: 6rem minmax(0, 1fr) auto; gap: 0.3rem; align-items: center; padding-left: 0.5rem; border-left: 3px solid var(--line); }
+.machine-hint > button { grid-column: 3; grid-row: 1; min-width: 24px; min-height: 24px; margin: 0; }
+.machine-hint-say { grid-column: 1 / 3; }
+/* The jobs block's limits (#2472): a label and its number a row, the GPU box and the save under them. */
+.machine-jobs-block { display: grid; gap: 0.5rem; }
+.machine-jobs-block > p { margin: 0; }
+.machine-jobs-limits { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0.35rem 0.6rem; align-items: center; }
+.machine-jobs-limits label { margin: 0; }
+.machine-jobs-limits .row { display: flex; gap: 0.5rem; align-items: center; min-width: 0; }
+.machine-jobs-num { flex: none; width: 6rem !important; margin: 0; }
+.machine-jobs-gpu, .machine-jobs-save { grid-column: 1 / -1; justify-self: start; }
+.machine-jobs-gpu { display: flex; gap: 0.4rem; align-items: center; }
+.machine-jobs-gpu input { width: auto; margin: 0; }
+.machine-jobs-save { width: auto; margin: 0; }
+input.machine-jobs-fname { flex: 0 1 8rem; }
 .machine-lending { display: flex; flex-wrap: wrap; gap: 0.35rem; align-items: center; }
 /* A scheme on a machine's list (#438): its name and a remove button, in one pill. */
 .scheme-chip { display: inline-flex; align-items: center; gap: 0.3rem; padding: 0.1rem 0.2rem 0.1rem 0.65rem; font-size: 0.85em; line-height: 1.3; }

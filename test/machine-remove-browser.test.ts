@@ -159,3 +159,16 @@ test('a reload while it drains keeps Removing… and the command, from the serve
     await stream.body?.cancel().catch(() => {});
   }
 });
+
+test('a removed PC’s test box leftovers command survives a reload, until Done', { skip }, async () => {
+  const cmd = 'Unregister-ScheduledTask -TaskName CitadelBox';
+  await page.eval(`localStorage.setItem('cc-machine-removals', JSON.stringify({ '999:2020-01-01': { name: 'gone-pc', testbox: ${JSON.stringify(cmd)} } }))`);
+  await page.send('Page.reload', {});
+  await wait('the leftovers', `!!${panel('gone-pc')}?.querySelector('pre.cui-shell[data-tone=admin]')`);
+  assert.match(await page.eval<string>(`${panel('gone-pc')}.textContent`), /gone-pc is removed[^]*Unregister-ScheduledTask/);
+  await page.eval(`${panel('gone-pc')}.querySelector('button.secondary').click()`);
+  assert.equal(await page.eval(`!!${panel('gone-pc')}`), false);
+  await page.send('Page.reload', {});
+  await wait('the machines', `document.querySelectorAll('.mcard').length > 0`);
+  assert.equal(await page.eval(`!!${panel('gone-pc')}`), false, 'Done is kept too');
+});

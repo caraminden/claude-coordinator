@@ -9,6 +9,16 @@ import { optimistic } from './ui/optimistic.js';
 /** @typedef {{ name: string, command: { tag: 'powershell' | 'bash', command: string } | null, testbox?: string | null }} Removal */
 /** The removals this app has started, until Done: kept over redraws and page switches. @type {Map<string, Removal>} */
 const removals = new Map();
+// A test box's leftovers command is kept in this browser until Done, so a reload brings it back (shortcut: this browser only, not another device; upgrade to a per-owner setting if that is asked for).
+const KEPT = 'cc-machine-removals';
+try {
+  for (const [id, r] of Object.entries(JSON.parse(localStorage.getItem(KEPT) || '{}'))) if (r?.testbox) removals.set(id, { name: r.name, command: null, testbox: r.testbox });
+} catch {}
+const keep = () => {
+  try {
+    localStorage.setItem(KEPT, JSON.stringify(Object.fromEntries([...removals].filter(([, r]) => r.testbox).map(([id, r]) => [id, { name: r.name, testbox: r.testbox }]))));
+  } catch {}
+};
 /** @type {Set<string>} */
 const seen = new Set();
 
@@ -58,6 +68,7 @@ export function sendRemoval(machine, { redraw, drop }) {
       const command = uninstallFor(machine, reply);
       if (command || reply.testbox) removals.set(key(machine), { name: machine.name, command, testbox: reply.testbox ?? null });
       else removals.delete(key(machine));
+      keep();
       // A 202 keeps its row until its agent has cleared the copies there.
       if (reply.removing) redraw();
       else drop();
@@ -92,6 +103,7 @@ export function renderRemovals(el, redraw) {
       done.onclick = () => {
         removals.delete(id);
         seen.delete(id);
+        keep();
         redraw();
       };
       const box = h(

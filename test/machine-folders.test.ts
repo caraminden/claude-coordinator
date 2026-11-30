@@ -296,6 +296,12 @@ test('a server is added, changed, renamed and taken out as one entry: the rest o
   writeFileSync(config, '{ "servers": [] }');
   bad({}, /"servers" in .* isn't \{ <name>: \{ run \} \}: fix it by hand first/);
   assert.equal(readFileSync(config, 'utf8'), '{ "servers": [] }');
+  // A key written twice can't be taken out safely (JSON keeps the last): refused with the line to write by hand.
+  const twice = '{ "servers": { "godot": { "run": ["a"] }, "godot": { "run": ["b"] } }, "jobs": { "dir": "/j", "gpu": true, "gpu": true } }';
+  writeFileSync(config, twice);
+  assert.throws(() => editFolders(config, { op: 'unserver', server: 'godot' }), /a key twice\?\): .*there by hand, taking out "servers" → "godot"/);
+  assert.throws(() => editFolders(config, { op: 'jobs', gpu: false }), /a key twice\?\): .*there by hand, taking out "jobs" → "gpu"/);
+  assert.equal(readFileSync(config, 'utf8'), twice);
 });
 
 test("a task's hints and screen switch are written with it, checked as the agent reads them, and left alone when not sent", () => {

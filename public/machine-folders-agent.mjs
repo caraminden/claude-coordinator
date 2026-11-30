@@ -299,7 +299,7 @@ function cleanTask(ask) {
  * - server { server, was?, run }: an MCP server this computer offers (#439), added, changed or renamed; unserver { server }.
  * - jobs { max_limit_h?, max_disk_gb?, gpu?, folders? }: the jobs block's limits (editJobs).
  * - config {}: changes nothing. Every op answers with config, the file as the page shows it (shownConfig).
- * @returns {{ name?: string, path?: string }}
+ * @returns {{ name?: string, path?: string, config: ReturnType<typeof shownConfig> }}
  */
 export function editFolders(file, ask, env = process.env) {
   const done = editOne(file, ask, env);

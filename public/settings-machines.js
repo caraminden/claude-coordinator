@@ -409,7 +409,7 @@ function machineConfigHelp(open, foldersHere = false, tasksHere = false) {
       ? h(
           'p',
           { class: 'muted' },
-          'Folders, their tasks and hints, servers, screenshots and the GPU jobs limits are all changed here. Only these stay hand edits: "screen_lock" (a test box\'s screen lock file), "programs" (what minions may start with run_on_host), and the jobs folder itself ("jobs" → "dir", which the GPU role\'s Set up writes).',
+          'Folders, their tasks and hints, servers, screenshots and the GPU jobs limits are all changed here. Not on this page yet, so still written in the file: "screen_lock" (a test box\'s screen lock file), "programs" (what minions may start with run_on_host), and the jobs folder itself ("jobs" → "dir", which the GPU role\'s Set up writes).',
         )
       : '',
     h('p', { class: 'muted' }, "The file sits beside the agent, in the coordinator-agent folder of that computer's home folder. The agent picks up changes by itself, and what it finds shows here to tick. A server is a program and its arguments (no shell); a folder is a path:"),

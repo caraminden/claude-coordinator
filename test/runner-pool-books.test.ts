@@ -548,3 +548,68 @@ test("osOfLabel: a scheme's labels say which runner OS it asks for; another sche
   assert.equal(osOfLabel('Delve', 'delve-desktop'), null);
   assert.equal(osOfLabel('Delve', 'delve-ci-other'), null);
 });
+
+// Peek Auras, 2026-11-30 12:35-12:40 PST (#2522): every Windows job asks for [self-hosted, peek-auras-ci], so GitHub handed
+// the runner started for a ship's 4-thread `bench` the 12-thread `build` waiting with the same labels, on a PC with room for 4.
+test('a runner GitHub may hand a bigger waiting job of the same labels is started only where that job fits; a job with a label of its own is bound and starts at once (#2522)', () => {
+  const ranBuild = {
+    repo: 'caraminden/peek-auras',
+    job_id: 900,
+    run_id: 900,
+    project_id: PEEK,
+    name: 'build',
+    labels: '[]',
+    size: 4,
+    ship: 0,
+    first_seen: NOW - 7_200_000,
+    placed_machine: 1,
+    placed_at: NOW - 7_200_000,
+    runner: 'DESK-9',
+    ran_on: 1,
+    started_at: NOW - 7_200_000,
+    ended_at: NOW - 3_600_000,
+    cores: 7,
+    mem_gb: null,
+  };
+  const w = poolWorld({ store: books([ranBuild]) });
+  // ToC runs 4 threads on the desk; main's `build` (7 threads, learned) waits; the ship's `bench` (4) is queued after it.
+  const toc = w.j(w.toc, 9, { status: 'in_progress', runner: 'DESK-l1' });
+  const build = w.j(w.peek, 1, { run: 100, name: 'build' });
+  const bench = (labels = ['self-hosted', 'peek-auras-ci']) => w.j(w.peek, 2, { run: 200, name: 'bench', ship: true, labels });
+  let v = w.pool.pass(w.sight([toc, build, bench()]));
+  assert.deepEqual(w.starts, [], "no runner for the ship's bench: GitHub could hand it the 7-thread build, and the desk has 4 free");
+  const why = v.line.find((x) => x.id === 2)!.why!;
+  assert.match(why, /needs 7 threads, 4 free/);
+  assert.match(why, /"build"/, 'its wait names the job its runner could be handed');
+  // Only the ship's job naming a label of its own binds nothing: its runner still covers the build's labels.
+  w.tick(POOL.pollMs);
+  const own = ['self-hosted', 'peek-auras-ci', 'job-200-bench'];
+  w.pool.pass(w.sight([toc, build, bench(own)]));
+  assert.deepEqual(w.starts, []);
+  // Every job names one (the kit's per-job label): no other job fits the bench's runner, so it starts in its own 4.
+  w.tick(POOL.pollMs);
+  const built = w.j(w.peek, 1, { run: 100, name: 'build', labels: ['self-hosted', 'peek-auras-ci', 'job-100-build'] });
+  w.pool.pass(w.sight([toc, built, bench(own)]));
+  assert.deepEqual(
+    w.starts.map((s) => [s.job, s.labels]),
+    [[2, own]],
+  );
+  // A runner that took another job than its own says so once, and its own job goes back in line.
+  w.tick(POOL.pollMs);
+  const stolen = w.j(w.peek, 3, { run: 300, name: 'lane' });
+  w.pool.pass(w.sight([toc, built, bench(own), stolen]));
+  w.tick(POOL.pollMs);
+  const name = w.names[0];
+  w.pool.pass(w.sight([toc, built, bench(own), w.j(w.peek, 3, { run: 300, name: 'lane', status: 'in_progress', runner: name })]));
+  w.tick(POOL.pollMs);
+  v = w.pool.pass(w.sight([toc, built, bench(own), w.j(w.peek, 3, { run: 300, name: 'lane', status: 'in_progress', runner: name })]));
+  assert.deepEqual(
+    v.line.filter((x) => x.id === 2).map((x) => [x.starting, x.why]),
+    [[false, 'room on cara-desktop: needs 4 threads, 0 free; nothing smaller starts there meanwhile']],
+    'the ship waits in line again, for room the stolen job now holds',
+  );
+  assert.deepEqual(
+    w.logs.filter((l) => l.includes(' took ')),
+    [`Runner pool: ${name} (started for caraminden/peek-auras "bench", job 2, a ship) took "lane" (job 3) instead: GitHub hands a runner any waiting job its labels fit, so "bench" goes back in line`],
+  );
+});

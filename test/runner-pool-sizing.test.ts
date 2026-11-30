@@ -316,9 +316,11 @@ test("a game on a quiet PC, rebuilt: one or two small jobs run, and ToC's big jo
     load.add(desk, { host: 'DESKTOP-G248IJ8', os: 'windows', cores: 32, cpu: pct, mem_total: 192 * 1024 * MiB, mem_free: 100 * 1024 * MiB, hv: { total: pct, vms: {} }, runners: [] }, at);
     load.add(desk, { host: 'DESKTOP-G248IJ8', os: 'linux', cores: 24, cpu: 1, mem_total: 96 * 1024 * MiB, mem_free: 90 * 1024 * MiB, runners: [] }, at);
   };
-  // A started job runs on its runner from the next look on, as GitHub then lists it.
+  // A started job runs on its runner from the next look on, as GitHub then lists it. Each names a label of its own (the kit's
+  // per-job label, #2522): with only the shared ones, GitHub could hand a lint's runner the check, so no lint would start.
+  const own = (id: number) => ['self-hosted', 'theory-of-crafting-ci-linux', `job-${id}`];
   const jobs = () =>
-    [w.j(w.toc, 1, { name: 'check', ship: true }), w.j(w.toc, 2, { name: 'lint' }), w.j(w.toc, 3, { name: 'lint' })].map((x) => {
+    [w.j(w.toc, 1, { name: 'check', ship: true, labels: own(1) }), w.j(w.toc, 2, { name: 'lint', labels: own(2) }), w.j(w.toc, 3, { name: 'lint', labels: own(3) })].map((x) => {
       const s = w.starts.find((y) => y.job === x.id);
       return s ? { ...x, status: 'in_progress' as const, runner: `pool-m1-l${s.slot}-j${x.id}` } : x;
     });

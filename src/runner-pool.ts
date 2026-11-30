@@ -639,7 +639,7 @@ export interface PoolView {
 type Open = { repo: string; id: number; run: number; scheme: number; name: string; size: number; runner: string | null; ranOn: number | null; startedAt: number | null };
 
 /** A one-job runner the pool started, until its agent says it ended or stopped, its job ends, or it is forgotten. */
-type Started = PoolRunner & { scheme: number; os: Os; slot: number; size: number; jobName: string; took: boolean; ran: boolean; session: boolean };
+type Started = PoolRunner & { scheme: number; os: Os; slot: number; size: number; jobName: string; took: boolean; ran: boolean; session: boolean; ship: boolean; told?: boolean };
 
 /** Which machine a runner is on: a pool slot's `pool-m<id>-` (P2's src/runner-slots.ts), else the hostname its name starts with (the longest that fits). */
 export function machineOfRunner(runner: string, pcs: readonly Pick<PoolPc, 'id' | 'hosts'>[]): number | null {
@@ -998,6 +998,13 @@ export class RunnerPool {
     for (const r of this.started.values()) {
       const job = holds.get(r.name)?.job;
       if (job != null && job !== r.job && this.d.gate?.on(r.machine)) this.d.gate.moved('ci', `${r.repo}#${r.job}`, `${r.repo}#${job}`);
+      // GitHub handed it another job than its own (#2522): said once, for reading a stall from the journal.
+      const ran = took.find((t) => t.runner.toLowerCase() === r.name.toLowerCase());
+      if (ran && ran.id !== r.job && !r.told) {
+        r.told = true;
+        const other = this.open.get(`${ran.repo}#${ran.id}`)?.name ?? '';
+        this.d.log(`Runner pool: ${r.name} (started for ${r.repo} "${r.jobName}", job ${r.job}${r.ship ? ', a ship' : ''}) took "${other}" (job ${ran.id}) instead: GitHub hands a runner any waiting job its labels fit, so "${r.jobName}" goes back in line`);
+      }
     }
     const covered = new Map<string, Started>();
     for (const r of [...this.started.values()]) {
@@ -1061,9 +1068,27 @@ export class RunnerPool {
       ...(minionScreens?.has(m.id) ? { screenHeld: true } : {}),
       ...poolRoom(m.limit, used.get(m.id)),
     }));
-    const placed = place({ jobs: waiting.filter((j) => !covered.has(`${j.repo}#${j.id}`)), machines, now, lastStart: this.lastStart, warm: this.warm });
-    const nameOf = (id: number | null) => (id === null ? null : (machines.find((m) => m.id === id)?.name ?? `machine ${id}`));
     const labelsOf = (repo: string, id: number) => sight.jobs.find((j) => j.repo === repo && j.id === id)?.labels ?? [];
+    // GitHub hands a runner any waiting job of its repo whose labels its own cover, not the one it was started for (#2522:
+    // Peek's ship's 4-thread bench runner was handed a 12-thread build). So a job's runner waits for room for the biggest
+    // such job; a job whose labels include one of its own (the kit's per-job label) is bound, and counts as itself.
+    const lower = new Map(waiting.map((j) => [j, labelsOf(j.repo, j.id).map((l) => l.toLowerCase())]));
+    const handed = new Map<PoolJob, { big: PoolJob; own: number }>();
+    const sized = waiting.map((j) => {
+      if (j.needs.only !== undefined) return j;
+      const mine = new Set(lower.get(j));
+      const big = waiting.filter((k) => k.repo === j.repo && k.needs.only === undefined && lower.get(k)!.every((l) => mine.has(l))).reduce((a, k) => (k.needs.size > a.needs.size ? k : a), j);
+      if (big === j) return j;
+      const s = { ...j, needs: { ...j.needs, size: big.needs.size } };
+      handed.set(s, { big, own: j.needs.size });
+      return s;
+    });
+    const placed = place({ jobs: sized.filter((j) => !covered.has(`${j.repo}#${j.id}`)), machines, now, lastStart: this.lastStart, warm: this.warm });
+    for (const p of placed) {
+      const big = handed.get(p.job)?.big;
+      if (big && p.why) p.why += ` (GitHub may hand its runner "${big.name}", job ${big.id}, which waits with the same labels)`;
+    }
+    const nameOf = (id: number | null) => (id === null ? null : (machines.find((m) => m.id === id)?.name ?? `machine ${id}`));
     for (const [k, f] of [...this.failed]) if (f.until <= now || !listed.has(k)) this.failed.delete(k);
     // Forgotten only once no runner could still hold one of its names: its job ended, and its newest start is past POOL.namesMs.
     let pruned = false;
@@ -1178,7 +1203,8 @@ export class RunnerPool {
       labels: labelsOf(j.repo, j.id),
       ship: j.ship,
       since: j.since,
-      size: j.needs.size,
+      // Its own size: one waiting for a bigger same-label job's room says so in its why.
+      size: handed.get(j)?.own ?? j.needs.size,
       measured: this.measuredOf(j.repo, j.name),
       pool: !j.watched,
       ...o,
@@ -1241,7 +1267,7 @@ export class RunnerPool {
     this.tries.set(key, { n: again + 1, at: now });
     this.saveTries();
     const name = poolName(machine, os, slot, job.id, again);
-    const rec: Started = { name, repo: job.repo, machine, job: job.id, labels, at: now, scheme: job.scheme, os, slot, size: job.needs.size, jobName: job.name, took: false, ran: false, session: job.needs.session };
+    const rec: Started = { name, repo: job.repo, machine, job: job.id, labels, at: now, scheme: job.scheme, os, slot, size: job.needs.size, jobName: job.name, took: false, ran: false, session: job.needs.session, ship: job.ship };
     this.started.set(name, rec);
     this.lastStart.set(job.scheme, now);
     const fail = (why: string, refusal = true) => {

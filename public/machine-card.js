@@ -534,12 +534,8 @@ function mannersPart(m, c, redraw, host = '') {
       // The one job scheduler, placing (Plot 13 S3): off, CI, builds, GPU jobs and screens each keep their own count here.
       check('scheduler', 'Book jobs through the scheduler (new)'),
       // Your turns too (S4), its own switch: they share that count and start here before perigee fills.
-      cur.scheduler ? check('turns', 'Book my turns here too (new)') : null,
-      h(
-        'p',
-        { class: 'muted small' },
-        'Only new work waits; running jobs finish, and the PC stays awake only while one runs. A GPU job also keeps its own job hours; "Run now" skips both. Booking through the scheduler makes CI, builds, GPU jobs and Windows screens here share one count; off, each keeps its own. Your turns booked here too join that count, and start here first once perigee fills up.',
-      ),
+      cur.scheduler ? h('div', { class: 'mcard-manners-sub' }, check('turns', 'Book my turns here too (new)'), h('p', { class: 'muted small' }, 'They share that count, and start here first once perigee fills up.')) : null,
+      h('p', { class: 'muted small' }, 'Only new work waits; running jobs finish, and the PC stays awake only while one runs. A GPU job also keeps its own job hours; "Run now" skips both. Booking through the scheduler makes CI, builds, GPU jobs and Windows screens here share one count; off, each keeps its own.'),
     ),
   );
   box.addEventListener('toggle', () => {

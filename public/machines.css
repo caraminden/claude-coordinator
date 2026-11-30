@@ -332,6 +332,9 @@ button.link.mcard-open, .mcard button.link { align-self: flex-start; display: in
 .mcard-manners-body input, .mcard-manners-body select { width: auto; margin: 0; flex: none; }
 .mcard-manners-body .mcard-manners-num { width: 6rem; }
 .mcard-manners-body .mcard-manners-range { flex-wrap: nowrap; }
+/* A box that shows only while the one above is ticked (turns under the scheduler, Plot 13 S4): set in under its label. */
+.mcard-manners-sub { padding-left: 1.4rem; }
+.mcard-manners-sub p { margin: 0; }
 .mcard-testbox .mcard-manners-body p { margin: 0; font-size: var(--size-small); }
 .mcard-testbox .mcard-manners-body p[role='status'] { min-height: 2lh; }
 @media (max-width: 800px) {

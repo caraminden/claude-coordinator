@@ -365,12 +365,14 @@ test("an account's plan size comes from its .claude.json's rate-limit tier, kept
 // Cancel never removes a linked account (#1856). The tests go through the route, as the page does: a DELETE is Cancel's
 // unless it carries unlink=1, so a page from before #1856, whose Cancel and Unlink were one request, removes none either.
 type Reply = { status: number; body: Record<string, unknown> };
+/** A people route's handler on a stand-in context: only the parts the route reads. */
+const callRoute = (route: (typeof peopleRoutes)[number], ctx: object) => route.handler(ctx as unknown as Parameters<typeof route.handler>[0]);
 async function del(path: '/api/me/claude' | '/api/me/codex', query: string, uid: number, link: ClaudeLink, codex?: CodexLink): Promise<Reply> {
   const route = peopleRoutes.find((r) => r.method === 'DELETE' && r.path === path)!;
   const out: Reply = { status: 0, body: {} };
   const res = { destroyed: false, headersSent: false, writeHead: (s: number) => void (out.status = s), end: (b: Buffer | string) => void (out.body = JSON.parse(String(b))) };
   const app = { claude: link, codex, runner: { usageOf: () => null, codexView: () => null } };
-  await route.handler({ res, app, session: { uid }, url: new URL(`http://x${path}${query}`), params: {} } as unknown as Parameters<typeof route.handler>[0]);
+  await callRoute(route, { res, app, session: { uid }, url: new URL(`http://x${path}${query}`), params: {} });
   return out;
 }
 
@@ -515,7 +517,7 @@ async function apiRoute(method: 'PUT' | 'PATCH' | 'DELETE', uid: number, link: C
   const res = { destroyed: false, headersSent: false, setHeader: () => {}, writeHead: (s: number) => void (out.status = s), end: (b: Buffer | string) => void ((out.text = String(b)), (out.body = JSON.parse(String(b)))) };
   const req = Object.assign(Readable.from(body ? [Buffer.from(JSON.stringify(body))] : []), { method, headers: { 'content-type': 'application/json' } });
   const app = { claude: link, runner: { usageOf: () => null } };
-  await route.handler({ req, res, app, session: { uid }, url: new URL('http://x/api/me/claude/api'), params: {} } as unknown as Parameters<typeof route.handler>[0]);
+  await callRoute(route, { req, res, app, session: { uid }, url: new URL('http://x/api/me/claude/api'), params: {} });
   return out;
 }
 

@@ -331,7 +331,7 @@ export function requestList({ requests, app, onOpen, last }) {
     const f = r.from ?? {};
     const who = f.minion != null ? `#${f.minion}${f.title ? ` ${f.title}` : ''}` : f.scheme;
     meta.append(...(who ? [who, ' · '] : []), el('span', 'cui-request-for', forWhom(r)));
-    if (r.at) meta.append(' · ', el('span', 'cui-request-when', pacific(r.at)));
+    if (r.at) meta.append(' ', el('span', 'cui-request-when', `· ${pacific(r.at)}`)); // the dot wraps with the time
     a.append(meta);
     if (r.progress?.line) a.append(el('span', 'cui-request-progress', r.progress.line));
     if (onOpen) a.addEventListener('click', (e) => onOpen(r, e));

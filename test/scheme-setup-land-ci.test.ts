@@ -1,7 +1,7 @@
 // The scheme-setup template land.sh: the CI gate and the stack.
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { env, git, landLockFree, sleep, until, queueSetup, timingLines, ciSetup, rebasedHook, GREEN, RED, LOST } from './scheme-setup-land-fixture.ts';
@@ -671,6 +671,72 @@ test('CI gate: an old red run of the same commit is not believed just after the 
     assert.equal(await c.tip(b), next);
     assert.equal(await b.exit, 75, b.stderr());
     assert.match(b.stderr(), /CI gave no answer about [0-9a-f]{12} for 1 min \(exit 5 from "\$CI_FAKE"; above\)/);
+  } finally {
+    c.stop();
+  }
+});
+
+// Peek Auras #1079 (2026-11-30) parked twice, at CI_START and then on the outage note, while Citadel's runner pool held its
+// jobs for room on a busy PC. Cara: "We shouldnt be timing out if we know that the reason is just a full CI" (#2523).
+test('CI gate: a run the runner pool holds for room waits past CI_START and a fresh outage note; the pool saying no, not answering, or holding past CI_ROOM parks', async () => {
+  const c = ciSetup(4, { stack: '1' });
+  const held = /Citadel's runner pool holds its run for room/;
+  try {
+    writeFileSync(join(c.ci, 'open-runs'), '77\n');
+    writeFileSync(join(c.ci, 'pool-held'), '77\n');
+    // Queued past CI_START while the pool holds it: it waits, and lands once CI answers.
+    const a = c.land(1, { LAND_CI_START: '1' });
+    const sa = await c.tip(a);
+    await until('it to hear the pool holds the run', () => held.test(a.stderr()));
+    c.verdict(sa, GREEN);
+    assert.equal(await a.exit, 0, a.stderr());
+    assert.match(readFileSync(join(c.ci, 'curl.log'), 'utf8'), /\/api\/heavy\/held .*repo=.* .*run=77/);
+    // A fresh outage note doesn't park it either while the pool holds it.
+    writeFileSync(join(c.state, 'ci-down'), `${Math.floor(Date.now() / 1000)} no runner started CI on 0123456789ab within 1 min\n`);
+    const b = c.land(2);
+    const sb = await c.tip(b);
+    await until('it to hear the pool holds the run', () => held.test(b.stderr()));
+    c.verdict(sb, GREEN);
+    assert.equal(await b.exit, 0, b.stderr());
+    assert.doesNotMatch(b.stderr(), /doesn't wait for it/);
+    // The pool says no machine can take it: it parks as before.
+    writeFileSync(join(c.ci, 'pool-held'), '');
+    const d = c.land(3, { LAND_CI_START: '1', LAND_CI_DOWN: '0' });
+    assert.equal(await d.exit, 75, d.stderr());
+    assert.match(d.stderr(), /no runner has started CI on [0-9a-f]{12} within 1 min/);
+    assert.doesNotMatch(d.stderr(), held);
+    // No Citadel answering: the same.
+    writeFileSync(join(c.ci, 'pool-held'), '77\n');
+    writeFileSync(join(c.ci, 'pool-down'), '');
+    const e = c.land(3, { LAND_CI_START: '1', LAND_CI_DOWN: '0' });
+    assert.equal(await e.exit, 75, e.stderr());
+    assert.match(e.stderr(), /no runner has started CI on [0-9a-f]{12} within 1 min/);
+    // Held past CI_ROOM: it parks, saying how long the pool held it.
+    rmSync(join(c.ci, 'pool-down'));
+    const f = c.land(4, { LAND_CI_START: '1', LAND_CI_DOWN: '0', LAND_CI_ROOM: '2' });
+    assert.equal(await f.exit, 75, f.stderr());
+    assert.match(f.stderr(), held);
+    assert.match(f.stderr(), /Citadel's runner pool held its run for room for \d+ s, past LAND_CI_ROOM \(2 s\), so nothing landed\. Park/);
+    assert.deepEqual(c.landed(), ['f1.txt: 1', 'f2.txt: 2']);
+  } finally {
+    c.stop();
+  }
+});
+
+// The same for a job a runner took but runs nothing on while another job of its run waits for room (#2523).
+test('CI gate: no starve park while the runner pool holds a job of the run for room; CI_LIMIT still ends it', async () => {
+  const c = ciSetup(1, { stack: '1' });
+  const ago = (s: number) => new Date(Date.now() - s * 1000).toISOString().replace(/\.\d+Z$/, 'Z');
+  try {
+    writeFileSync(join(c.ci, 'going'), '77 .github/workflows/ci.yml\n');
+    writeFileSync(join(c.ci, 'starved-jobs'), `build\t${ago(700)}\tpeek-ci-1\t0\n`);
+    writeFileSync(join(c.ci, 'open-runs'), '77\n');
+    writeFileSync(join(c.ci, 'pool-held'), '77\n');
+    const a = c.land(1, { LAND_CI_STARVE: '1', LAND_CI_TIMEOUT: '3' });
+    c.verdict(await c.tip(a), 2);
+    assert.equal(await a.exit, 75, a.stderr());
+    assert.doesNotMatch(a.stderr(), /runners starved/);
+    assert.match(a.stderr(), /hasn't finished within 1 min/);
   } finally {
     c.stop();
   }

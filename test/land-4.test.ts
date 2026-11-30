@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { test } from 'node:test';
 import { land, env, git, setup, ci, stopShip } from './land-fixture.ts';
 import { until } from './wait.ts';
@@ -586,6 +588,56 @@ test('a runner online but busy past the short bound: the ship waits for it, land
   assert.ok(!existsSync(ciDown(r)), 'no ci-down note');
   const queued = Number(landLog(shared).match(/· timing · ticket\/1-x · .* · ci-queue (\d+) · /)?.[1]);
   assert.ok(queued >= 2, `it waited past the 1 s bound in the queue (${queued} s)`);
+});
+
+// #2523 (Peek Auras #1079, 2026-11-30; Cara: "We shouldnt be timing out if we know that the reason is just a full CI"): while
+// Citadel's runner pool holds the run's job for room, the ship waits past LAND_CI_START_ONLINE, up to LAND_CI_ROOM; when the
+// pool says no, or doesn't answer, it falls back at LAND_CI_START_ONLINE as before.
+test('the runner pool holding the job for room: the ship waits past the online bound and lands on CI; the pool saying no falls back as before', async () => {
+  let held = true;
+  const asked: URL[] = [];
+  const server = createServer((req, res) => {
+    const url = new URL(req.url ?? '/', 'http://x');
+    if (url.pathname === '/api/heavy/held') asked.push(url);
+    res.writeHead(url.pathname === '/api/heavy/held' ? 200 : 404, { 'content-type': 'application/json' }).end(url.pathname === '/api/heavy/held' ? JSON.stringify({ held }) : '{}');
+  });
+  await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
+  try {
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const r = setup();
+    const c = ci(r);
+    r.commit(r.wt, 'b.txt', 'mine\n');
+    const state = join(r.dir, 'ci-state');
+    writeFileSync(state, 'queued');
+    let told = false;
+    const res = await c.runAsync({ FAKE_CI_FILE: state, DEPLOY_URL: url, LAND_CI_START: '0', LAND_CI_START_ONLINE: '1', LAND_CI_ONLINE_POLL: '0', ...procAt(r) }, (s) => {
+      if (told || !/Citadel's runner pool holds the job for room/.test(s)) return;
+      told = true;
+      writeFileSync(state, 'green');
+    });
+    assert.equal(res.status, 0, res.stderr);
+    assert.match(res.stderr, /Citadel's runner pool holds the job for room on a busy machine, so this waits for it: up to 120 min/);
+    assert.match(res.stderr, /CI passed/);
+    assert.doesNotMatch(res.stderr, /CI FALLBACK|no runner started/);
+    assert.equal(c.localRuns(), 0, 'no suite on perigee');
+    assert.equal(asked[0]?.searchParams.get('run'), '7', 'it asks about its own run');
+    // Held past LAND_CI_ROOM, or the pool saying no: the online bound ends the wait, as before.
+    for (const [extra, h] of [
+      [{ LAND_CI_ROOM: '2' }, true],
+      [{}, false],
+    ] as const) {
+      held = h;
+      const q = setup();
+      const qc = ci(q);
+      q.commit(q.wt, 'b.txt', 'mine\n');
+      const qs = join(q.dir, 'ci-state');
+      writeFileSync(qs, 'queued');
+      const out = await qc.runAsync({ FAKE_CI_FILE: qs, DEPLOY_URL: url, LAND_CI_START: '0', LAND_CI_START_ONLINE: '1', LAND_CI_ONLINE_POLL: '0', ...extra, ...procAt(q) }, () => {});
+      assert.match(out.stderr, /CI FALLBACK: no runner started the job within \d+s, though a citadel-ci-linux runner is online/, `held ${h}`);
+    }
+  } finally {
+    server.close();
+  }
 });
 
 test('a busy perigee: the busy limit counts no time while a runner is online and CI still waits on it', async () => {

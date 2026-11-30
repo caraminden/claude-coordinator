@@ -4,6 +4,7 @@
 // supervisor, and a version that never connects is put back. An agent that does this never shows Update.
 import assert from 'node:assert/strict';
 import { type ChildProcess, spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -442,7 +443,10 @@ test('end to end: a supervised machine agent takes a new machine-agent.mjs from 
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   const { port } = server.address() as { port: number };
-  const agent = spawn(process.execPath, [join(installed, AGENT), '--supervise', `http://127.0.0.1:${port}`, 'ccm_1_test', '--config', join(installed, 'machine-agent.json'), '--log', join(root, 'agent.log')], { stdio: 'ignore' });
+  // A token of its own: an agent holds a port picked from its token to stay the only copy, so copies of this test at once
+  // with one token turned each other away.
+  const token = `ccm_1_${randomBytes(8).toString('hex')}`;
+  const agent = spawn(process.execPath, [join(installed, AGENT), '--supervise', `http://127.0.0.1:${port}`, token, '--config', join(installed, 'machine-agent.json'), '--log', join(root, 'agent.log')], { stdio: 'ignore' });
   try {
     await until('the agent to say it is current after starting again', async () => updates.some((u) => u.state === 'current'));
     assert.equal(readFileSync(join(installed, AGENT), 'utf8'), newer);

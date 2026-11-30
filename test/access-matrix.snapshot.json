@@ -639,6 +639,16 @@
   "m1": "401 Unknown contraption key: send the one in its key folder (contraption.key) as Authorization: Bearer",
   "m2": "401 Unknown contraption key: send the one in its key folder (contraption.key) as Authorization: Bearer"
  },
+ "POST /api/contraptions/sched/ask": {
+  "anon": "401 Unknown contraption key: send the one in its key folder (contraption.key) as Authorization: Bearer",
+  "person": "403 Only a contraption's own server may call this, on Citadel's machine, not through the web",
+  "member": "403 Only a contraption's own server may call this, on Citadel's machine, not through the web",
+  "outsider": "403 Only a contraption's own server may call this, on Citadel's machine, not through the web",
+  "tmA": "401 Unknown contraption key: send the one in its key folder (contraption.key) as Authorization: Bearer",
+  "tmB": "401 Unknown contraption key: send the one in its key folder (contraption.key) as Authorization: Bearer",
+  "m1": "401 Unknown contraption key: send the one in its key folder (contraption.key) as Authorization: Bearer",
+  "m2": "401 Unknown contraption key: send the one in its key folder (contraption.key) as Authorization: Bearer"
+ },
  "GET /api/contraptions/secrets/nope": {
   "anon": "401 Unknown contraption key: send the one in its key folder (contraption.key) as Authorization: Bearer",
   "person": "403 Only a contraption's own server may call this, on Citadel's machine, not through the web",
@@ -4442,6 +4452,16 @@
   "m1": "403 A minion may only update itself",
   "m2": "403 A minion may only update itself"
  },
+ "POST /api/tickets/:minion1/sched/ask": {
+  "anon": "401 Not logged in",
+  "person": "403 Only a minion asks for its own jobs here",
+  "member": "403 Only a minion asks for its own jobs here",
+  "outsider": "403 Only a minion asks for its own jobs here",
+  "tmA": "403 Only a minion asks for its own jobs here",
+  "tmB": "403 Only a minion asks for its own jobs here",
+  "m1": "400 kind is one of build, gpu, cloud-step, turn, ci, screen",
+  "m2": "403 A minion may only update itself"
+ },
  "POST /api/tickets/:minion1/secret": {
   "anon": "401 Not logged in",
   "person": "404 No such secret card",
@@ -5559,6 +5579,16 @@
   "outsider": "404 No such minion",
   "tmA": "403 Only people change where a minion runs; a new minion's is create_ticket's runs_on",
   "tmB": "403 Only people change where a minion runs; a new minion's is create_ticket's runs_on",
+  "m1": "403 A minion may only update itself",
+  "m2": "403 A minion may only update itself"
+ },
+ "POST /api/tickets/:taskmasterA/sched/ask": {
+  "anon": "401 Not logged in",
+  "person": "403 Only a minion asks for its own jobs here",
+  "member": "403 Only a minion asks for its own jobs here",
+  "outsider": "403 Only a minion asks for its own jobs here",
+  "tmA": "403 Only a minion asks for its own jobs here",
+  "tmB": "403 Only a minion asks for its own jobs here",
   "m1": "403 A minion may only update itself",
   "m2": "403 A minion may only update itself"
  },

@@ -136,7 +136,7 @@ export function requestCard(ticketId, card, projectId) {
     if (c.instant) {
       el.classList.add('instant');
       const n = c.files.filter((p) => !p.endsWith('/request.json')).length;
-      return el.replaceChildren(h('div', { class: 'rq-head' }, icon(c), h('span', { class: 'rq-line' }, `${c.appTitle} answered at once: ${n ? count(n, 'file') : 'a note'}`, h('span', { class: 'muted' }, ` · ${c.title}`))), c.note ? h('div', { class: 'rq-note' }, c.note) : '', files(c, projectId) ?? '');
+      return el.replaceChildren(h('div', { class: 'rq-head' }, icon(c), h('span', { class: 'rq-line' }, `${c.appTitle} answered at once: ${n ? count(n, 'file') : 'a note'}`, h('span', { class: 'muted' }, ` ·\u00a0${c.title}`))), c.note ? h('div', { class: 'rq-note' }, c.note) : '', files(c, projectId) ?? '');
     }
     const [tone, word] = requestPill(c);
     const open = c.status === 'open';

@@ -71,7 +71,7 @@ export const requestCardsSeed: { about: string; seed: (c: SeedCtx) => string } =
       true,
     );
     ask('Game clips', 'Record 3 clips on your PC: heavy stun on a boss, on a pack, and a full bar', 'So I can find where the heavy stun bar draws', 3 * 86_400_000, () => {});
-    ask('Game clips', 'Record 1 clip of a heavy stun with a shield up', 'To see whether a shield changes the bar', 2 * 3_600_000, (id) => c.store.setAppRequestProgress(id, JSON.stringify({ line: '2 of 3 clips taken', done: 2, of: 3, at: new Date().toISOString() })));
+    ask('Game clips', 'Record 3 clips of a heavy stun with a shield up', 'To see whether a shield changes the bar', 2 * 3_600_000, (id) => c.store.setAppRequestProgress(id, JSON.stringify({ line: '2 of 3 clips taken', done: 2, of: 3, at: new Date().toISOString() })));
     ask('Game clips', 'Record 1 clip of a heavy stun', 'To check the bar sits above the life globe', 5 * 3_600_000, (id) => {
       c.store.endAppRequest(id, 'answered', `app:${login}`, 'Took two tries', now - 4 * 3_600_000);
       c.store.setAppRequestFiles(id, JSON.stringify([file(id, 'heavy-stun.peekclip', Buffer.alloc(3000)), file(id, 'bar.png', still)]));

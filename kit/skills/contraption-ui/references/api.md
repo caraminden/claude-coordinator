@@ -924,6 +924,9 @@ Requests never expire.
 of them, or `anyone` ones nobody else has claimed): `[{ id, name, title, args, why, from, asked, claimed_by,
 status, open, says, steps, progress, note, files, at }]`, so your app needs no table of its own.
 
+**Your request page** (the 202's `open`) wears Citadel UI's request frame, `ui/request.js`'s `requestFrame()`, and your
+requests list its `requestList()` ([request.md](request.md)): people learn one page for every app.
+
 ## Big uploads: `/apps/_citadel/uploads/<name>`
 
 For files past the proxy's 20 MiB (a trip's videos, a folder of photos): the page sends them to Citadel in

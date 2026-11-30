@@ -30,3 +30,5 @@ main {
 @media (max-width: 800px) {
   main { padding: var(--citadel-space-3); }
 }
+/* requests.html: the request frame or the list, one readable column. */
+.requests { box-sizing: border-box; width: 100%; max-width: 44rem; margin: 0 auto; padding: var(--citadel-space-4); }

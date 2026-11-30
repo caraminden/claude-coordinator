@@ -90,6 +90,10 @@
     "optimistic.js": [
       "optimistic"
     ],
+    "request.js": [
+      "requestFrame",
+      "requestList"
+    ],
     "rail.js": [
       "FRAME",
       "chromeIntent",
@@ -154,6 +158,26 @@
       "cui-notice",
       "cui-primary",
       "cui-rec",
+      "cui-request",
+      "cui-request-body",
+      "cui-request-end",
+      "cui-request-foot",
+      "cui-request-from",
+      "cui-request-head",
+      "cui-request-icon",
+      "cui-request-last",
+      "cui-request-list",
+      "cui-request-meta",
+      "cui-request-minion",
+      "cui-request-open",
+      "cui-request-progress",
+      "cui-request-reason",
+      "cui-request-rows",
+      "cui-request-says",
+      "cui-request-slot",
+      "cui-request-steps",
+      "cui-request-what",
+      "cui-request-why",
       "cui-skeleton",
       "cui-skeleton-card",
       "cui-small",

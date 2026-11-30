@@ -438,6 +438,7 @@ window.COLOURS = [
         <tr><td><code>ui/media.js</code></td><td>The media viewer: <code>lightbox</code> (pictures and clips one at a time, ←/→, a filmstrip), <code>scrubber</code> (a clip's frame strip, seek bar and Start/End pins, passed in and out through callbacks) and <code>panner</code> (a panorama that pans with a mini-map). Ported from TripPresenter's Show (#833); Citadel's file viewer is built on it.</td><td>ES module; brings its own constructed stylesheet; needs base.css</td></tr>
         <tr><td><code>ui/dialog.js</code></td><td>The dialog: <code>cui-dialog</code> on a native <code>&lt;dialog&gt;</code>, <code>cui-dialog-head</code> on its header. The head and its ✕ stay at the top while the body scrolls; one <code>mountDialogs()</code> call closes it on a backdrop click (a drag out of it doesn't count); Escape as ever; the page behind doesn't scroll (#383). <code>openDialog({ title, body })</code> builds, opens and removes one from script (#872).</td><td>ES module; its look is <code>.cui-dialog</code> in base.css</td></tr>
         <tr><td><code>ui/upload.js</code></td><td>Big uploads (#832): <code>mountUpload()</code> draws a drop zone with file and folder pickers, a row per file with its progress, Pause or Resume and ✕, a total with Pause all, and a line naming what it left out; <code>startUpload()</code> sends one file in 8 MiB chunks that resume after a dropped connection or a reload. Into an app's <code>DATA_DIR/uploads/&lt;login&gt;/</code>, or the shared folder from Files.</td><td>ES module; its look is <code>.cui-upload</code> in base.css</td></tr>
+        <tr><td><code>ui/request.js</code></td><td>The request frame (#2461): <code>requestFrame()</code> is the one frame every request page wears when a minion asks your app for something a person has to do: who asks and why, your line and steps, your own middle in its <code>slot</code>, <b>Can't do it</b> and <b>Send</b>, then "Sent to #1046 · 4:12 PM PST" with <b>Back to Citadel</b>, or "Answered in Citadel" / "Cancelled". <code>requestList()</code> is your requests list and its empty state.</td><td>ES module; its look is <code>.cui-request</code> in base.css</td></tr>
         <tr><td><code>drawers.js</code></td><td><code>NARROW</code> = 800: the phone breakpoint, exported once.</td><td>ES module, as today</td></tr>
       </tbody>
     </table></div>
@@ -799,6 +800,34 @@ background: var(--citadel-warn-tint);</code></pre></div>
       <div class="mk-about">
         <p>For files past the app proxy's 20 MiB, or a whole folder (#832). Each file goes in 8 MiB chunks; a dropped connection or a server error retries from the server's offset, and after 8 failures or a refusal the row pauses with the reason under it. Files go one at a time; the bar is accent while sending, warn while paused, ok when done. Hidden files and kinds <code>accept</code> doesn't take are named on the one "Left out" line, never dropped silently.</p>
         <p class="mk-lives">Lives in: <code>/apps/_citadel/ui/upload.js</code> (<code>mountUpload</code>, <code>startUpload</code>, <code>droppedFiles</code>, <code>formatBytes</code>) · <code>.cui-upload</code> and its parts in <code>ui/base.css</code></p>
+      </div>
+    </div>
+    <h3>Request frame</h3>
+    <div class="mk-specimen">
+      <div class="mk-show doc-col">
+        <section class="cui-request" data-state="ask">
+          <header class="cui-request-head"><span class="cui-request-from">Asked by <a class="cui-request-minion" href="#" target="_top">#1046 Heavy stun bar on the player</a> · for you</span></header>
+          <div class="cui-request-body">
+            <p class="cui-request-why">So #1046 can find where the heavy stun bar draws</p>
+            <h2 class="cui-request-says">Record 1 clip on your PC: heavy stun on you</h2>
+            <ol class="cui-request-steps"><li>Equip a shield</li><li>Hold block in a pack of hitters</li><li>Get knocked out twice</li></ol>
+            <div class="cui-request-slot"><div class="doc-request-slot">The app's own middle: Peek's record bar, Start</div></div>
+          </div>
+          <footer class="cui-request-foot"><button type="button" class="cui-btn cui-ghost">Can't do it</button><button type="button" class="cui-btn cui-primary">Send</button></footer>
+        </section>
+        <section class="cui-request" data-state="sent">
+          <header class="cui-request-head"><span class="cui-request-from">Asked by <a class="cui-request-minion" href="#" target="_top">#1046 Heavy stun bar on the player</a> · for you</span></header>
+          <div class="cui-request-body">
+            <p class="cui-request-why">So #1046 can find where the heavy stun bar draws</p>
+            <div class="cui-request-end" role="status"><span class="cui-chip" data-tone="ok">Sent to #1046 · 4:12 PM PST</span><span class="cui-request-what">heavy-stun.peekclip · 3.1 MB</span></div>
+          </div>
+          <footer class="cui-request-foot"><a class="cui-btn" href="#" target="_top">Back to Citadel</a></footer>
+        </section>
+        <div class="cui-request-list"><div class="cui-empty" data-tone="neutral"><span class="cui-empty-mark" aria-hidden="true">·</span><div class="cui-empty-text"><b>Nothing asked of you right now</b><span>When a minion needs something from Peek Auras, it shows up here.</span></div></div></div>
+      </div>
+      <div class="mk-about">
+        <p>Where a request's link lands in your app (Cara, 2026-11-29, picked "A shared frame every app uses"): a minion asked with <code>contraption_request</code>, your server answered 202 with this page's path, and the person opened it from the card in Citadel. You fill only the middle; the frame draws the rest, so people learn it once. Send shows "Sending…" while your <code>onSend</code> runs and puts the ask back with a Retry toast if it throws; Can't do it asks for a reason (what <code>/decline</code> takes) and shows the decline at once. A request ended in Citadel shows "Answered in Citadel" or "Cancelled" and no middle. Times are Pacific. The list is <code>requestList()</code>: a row per open request linking to its page, or this empty state.</p>
+        <p class="mk-lives">Lives in: <code>/apps/_citadel/ui/request.js</code> (<code>requestFrame</code>, <code>requestList</code>) · <code>.cui-request</code> and its parts in <code>ui/base.css</code></p>
       </div>
     </div>
   </section>
@@ -1205,6 +1234,49 @@ row.innerHTML =
 .cui-scope .cui-upload-file[data-state="paused"] .cui-upload-bar::-moz-progress-bar { background: var(--citadel-warn); }
 .cui-scope .cui-upload-file[data-state="done"] .cui-upload-bar::-webkit-progress-value { background: var(--citadel-ok); }
 .cui-scope .cui-upload-file[data-state="done"] .cui-upload-bar::-moz-progress-bar { background: var(--citadel-ok); }
+/* Request frame (ui/request.js, base.css's cui-request): the frame a contraption's request page wears; a card with a header, a body and a footer. */
+.cui-scope .cui-request {
+  display: flex; flex-direction: column; box-sizing: border-box; min-width: 0; border: 1px solid var(--citadel-border); border-radius: var(--citadel-radius-lg);
+  background: var(--citadel-surface); color: var(--citadel-text); font: var(--citadel-size-body)/1.45 var(--citadel-font);
+}
+.cui-scope .cui-request-head {
+  display: flex; align-items: center; gap: var(--citadel-space-2); padding: var(--citadel-space-2) var(--citadel-space-3);
+  border-bottom: 1px solid var(--citadel-border); color: var(--citadel-muted); font-size: var(--citadel-size-small);
+}
+.cui-scope .cui-request-icon { flex: none; width: 20px; height: 20px; border-radius: var(--citadel-radius-sm); }
+.cui-scope .cui-request-from { min-width: 0; overflow-wrap: anywhere; }
+.cui-scope .cui-request-minion { color: var(--citadel-text); font-weight: 600; }
+.cui-scope a.cui-request-minion { color: var(--citadel-accent); text-decoration: none; }
+.cui-scope a.cui-request-minion:hover { text-decoration: underline; }
+.cui-scope .cui-request-body { display: flex; flex-direction: column; gap: var(--citadel-space-2); padding: var(--citadel-space-3); min-width: 0; }
+.cui-scope .cui-request-why { margin: 0; color: var(--citadel-muted); font-style: italic; overflow-wrap: anywhere; }
+.cui-scope .cui-request-says { margin: 0; font: 600 var(--citadel-size-h2)/1.3 var(--citadel-font); overflow-wrap: anywhere; }
+.cui-scope .cui-request-steps { margin: 0; padding-inline-start: 1.4em; display: flex; flex-direction: column; gap: 2px; }
+.cui-scope .cui-request-slot { min-width: 0; }
+.cui-scope .cui-request-slot:empty { display: none; }
+.cui-scope .cui-request-end { display: flex; flex-wrap: wrap; align-items: center; gap: var(--citadel-space-2); }
+.cui-scope .cui-request-what { color: var(--citadel-muted); font-size: var(--citadel-size-small); overflow-wrap: anywhere; }
+.cui-scope .cui-request-foot {
+  display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--citadel-space-2); padding: var(--citadel-space-2) var(--citadel-space-3);
+  border-top: 1px solid var(--citadel-border);
+}
+.cui-scope .cui-request-reason { display: flex; flex-wrap: wrap; gap: var(--citadel-space-2); flex: 1; margin: 0; }
+.cui-scope .cui-request-reason > .cui-input { flex: 1 1 14rem; min-width: 0; }
+.cui-scope .cui-request-list { display: flex; flex-direction: column; gap: var(--citadel-space-2); font: var(--citadel-size-body)/1.45 var(--citadel-font); color: var(--citadel-text); }
+.cui-scope .cui-request-rows { display: flex; flex-direction: column; gap: var(--citadel-space-2); margin: 0; padding: 0; list-style: none; }
+.cui-scope .cui-request-open {
+  display: flex; flex-direction: column; gap: 2px; padding: var(--citadel-space-2) var(--citadel-space-3); border: 1px solid var(--citadel-border);
+  border-inline-start: 3px solid var(--citadel-accent); border-radius: var(--citadel-radius-sm); background: var(--citadel-surface); color: inherit; text-decoration: none;
+  transition: border-color var(--citadel-motion);
+}
+.cui-scope .cui-request-open:hover { border-color: color-mix(in srgb, var(--citadel-accent) 60%, var(--citadel-border)); border-inline-start-color: var(--citadel-accent); }
+.cui-scope .cui-request-open:focus-visible { outline: 2px solid var(--citadel-focus); outline-offset: 2px; }
+.cui-scope .cui-request-open > .cui-request-says { font-size: var(--citadel-size-body); }
+.cui-scope .cui-request-meta, .cui-scope .cui-request-last { color: var(--citadel-muted); font-size: var(--citadel-size-small); overflow-wrap: anywhere; }
+.cui-scope .cui-request-progress { color: var(--citadel-accent); font-size: var(--citadel-size-small); }
+.cui-scope .cui-request [hidden] { display: none; }
+.cui-scope .doc-col > .cui-request + .cui-request, .cui-scope .doc-col > .cui-request + .cui-request-list { margin-top: var(--citadel-space-3); }
+.cui-scope .doc-request-slot { padding: var(--citadel-space-3); border-radius: var(--citadel-radius-sm); background: color-mix(in srgb, var(--citadel-text) 6%, transparent); color: var(--citadel-muted); font-size: var(--citadel-size-small); }
 /* Dialog (ui/dialog.js, base.css's cui-dialog). */
 .cui-scope .cui-dialog { --cui-dialog-pad: var(--citadel-space-4); box-sizing: border-box; width: min(480px, calc(100vw - 2 * var(--citadel-space-3))); max-width: none; max-height: min(420px, calc(100dvh - 2 * var(--citadel-space-3))); margin: auto; padding: 0 var(--cui-dialog-pad) var(--cui-dialog-pad); overflow-y: auto; overscroll-behavior: contain; border: 1px solid var(--citadel-border); border-radius: var(--citadel-radius-lg); background: var(--citadel-surface); color: var(--citadel-text); font: var(--citadel-size-body)/1.45 var(--citadel-font); box-shadow: 0 12px 32px rgb(0 0 0 / 0.22); }
 .cui-scope .cui-dialog::backdrop { background: rgb(0 0 0 / 0.4); }

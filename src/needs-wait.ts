@@ -17,8 +17,8 @@ export { KEEP };
 export const DROP = 'Drop that need';
 
 interface Wait {
-  /** When this wait was first seen as "none at all". */
-  since: number;
+  /** When this wait was first seen as "none at all"; left out while it isn't waiting, so the next wait settles anew. */
+  since?: number;
   /** Its open card, since when, and the needs its Drop that need takes off. */
   card?: { id: string; at: number; drop: string[] };
   /** When a person picked Keep waiting: asked again a day later. */
@@ -117,8 +117,9 @@ export class NeedsWait {
       }
       const note = blockedNote(met, needs);
       this.say(ticket, { note, reason: `${note.replace(/^waits: /, '')} either, so it waits until one does` });
-      const w = this.waits.get(ticket) ?? { since: now, told: [] };
-      if (!this.waits.has(ticket)) this.save(ticket, w);
+      const was = this.waits.get(ticket);
+      const w: Wait & { since: number } = { told: [], ...was, since: was?.since ?? now };
+      if (was?.since === undefined) this.save(ticket, w);
       if (now - w.since < SETTLE_MS || w.once) continue;
       const keys = met.nobody.length ? met.nobody : [needs.join(' + ')];
       const fresh = keys.filter((k) => !w.told.includes(k));
@@ -137,9 +138,9 @@ export class NeedsWait {
       if (seen.has(id)) continue;
       const t = this.d.store.getTicket(id);
       if (!t || t.status === 'closed') this.save(id, null);
-      else if (w.card) {
-        this.d.settle(id, w.card.id);
-        const { card: _, ...rest } = w;
+      else if (w.card || w.since !== undefined) {
+        if (w.card) this.d.settle(id, w.card.id);
+        const { card: _, since: __, ...rest } = w;
         this.save(id, rest);
       }
     }

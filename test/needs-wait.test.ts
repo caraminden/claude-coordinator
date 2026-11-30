@@ -173,6 +173,9 @@ test('Run this turn at perigee anyway: that one turn skips the needs, the next w
   assert.equal(w.anyway(id), true, 'held until its turn starts');
   assert.equal(w.take(id), true);
   assert.equal(w.take(id), false, 'used once');
+  w.check([]);
+  w.check([{ ticket: id, met: none }]);
+  s.now += SETTLE_MS;
   w.check([{ ticket: id, met: none }]);
   assert.equal(s.asked.length, 2, 'the next turn is asked about again');
   assert.equal(s.told.length, 1, 'its Taskmaster already knows');
@@ -213,6 +216,12 @@ test("a turn no longer waiting settles its card; a closed minion's row goes", ()
   assert.deepEqual(s.settled, ['card1']);
   assert.equal(w.note(id), null);
   assert.ok(store.getSetting(`needs-wait:${id}`), 'kept: its Taskmaster was told');
+  // Waiting again later (a place that flapped): the minute's settle starts anew before its owner is asked.
+  w.check([{ ticket: id, met: none }]);
+  assert.equal(s.asked.length, 1);
+  s.now += SETTLE_MS;
+  w.check([{ ticket: id, met: none }]);
+  assert.deepEqual([s.asked.length, s.told.length], [2, 1]);
   store.updateTicket(id, { status: 'closed' });
   w.check([]);
   assert.equal(store.getSetting(`needs-wait:${id}`) ?? null, null);

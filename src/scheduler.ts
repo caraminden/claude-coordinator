@@ -152,7 +152,7 @@ export interface Place {
   /**
    * The PC it is a VM of (that place's id): its jobs count on that PC's whole-machine room too, one count for the PC and
    * its VMs (Cara, 2026-11-29, "Count on the PC"), while its own limits and screen stay its own.
-   * shortcut: a host that is not among the places (it lends nothing) is not counted; pass it with empty `takes` then.
+   * shortcut: a host that is not among the places (the server leaves out a PC that lends nothing) is not counted: its VMs count alone, as before.
    */
   host?: string;
   gpu?: boolean;
@@ -349,8 +349,8 @@ const needOf = (r: Room, size: number) => Math.min(size, r.most);
 const full = (r: Room, kind: SchedKind) => (r.kinds.get(kind)?.count ?? 0) >= (r.p.takes[kind]?.jobs ?? Infinity);
 /** The place's own use: what it uses that no job there accounts for. */
 const ownOf = (r: Room) => Math.max(0, r.pc - r.guests - [...r.kinds.keys()].reduce((n, k) => n + usedOf(r, k), 0));
-/** What the share leaves once every job there ends: the place's own use taken off it. */
-const leftOf = (r: Room) => r.most - ownOf(r);
+/** What the share leaves once every job there ends: the place's own use taken off it, and for a VM no more than its PC would leave. */
+const leftOf = (r: Room): number => Math.min(r.most - ownOf(r), r.up ? leftOf(r.up) : Infinity);
 
 type Try = { state: 'placed'; r: Room } | { state: 'waiting'; why: string; hold?: Room; at?: Room; owner?: true } | { state: 'refused'; why: string };
 

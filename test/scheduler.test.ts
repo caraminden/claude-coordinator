@@ -380,6 +380,11 @@ test("a VM's jobs count on the PC it runs on: one count for the whole machine, e
   // Each VM keeps its own screen (one job a scheme) and its own limit; a VM whose PC isn't a place counts alone, as before.
   assert.deepEqual(at([window('w', 9)], [pc(), vm(12, [full])]), { w: 'waiting: its scheme already runs a desktop job on vm12' });
   assert.deepEqual(at([window('w', 2)], [vm(12)]), { w: 'm12' });
+  // A VM's job its PC's own use (a game on 10 of 12 threads) keeps out isn't held for: the VM's smaller jobs wouldn't free that room (#2484's guard, read on the PC).
+  const game = [pc([], { measured: 10 }), vm(12)];
+  const late = { ...window('w', 2), since: NOW - SCHED.bigHoldMs };
+  assert.deepEqual(at([late], game), { w: "waiting: room on vm12, which runs on cara-desktop: needs 4 threads, 2 free; the PC's own use leaves too little to hold it for" });
+  assert.deepEqual(at([late, { ...window('s', 3), size: 2 }], game), { w: "waiting: room on vm12, which runs on cara-desktop: needs 4 threads, 2 free; the PC's own use leaves too little to hold it for", s: 'm12' });
 });
 
 test("an idle VM's fraction of a thread doesn't keep a job that needs all its threads off it, and a thread of its own use holds one 10 minutes at most (#2484)", () => {

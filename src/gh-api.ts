@@ -205,21 +205,27 @@ export const ghTally = new GhTally();
 export const SHARE_MS = 15_000;
 /** The most answers kept: their etags turn a reader's first look into a free 304. The oldest go first. */
 const SHARE_MAX = 400;
+/** An answer no one has asked about for this long goes: every poller looks within 2 min, so it's a run that ended. */
+const SHARE_KEEP_MS = 5 * 60_000;
 
 /**
  * The last answer to each path, per login (#2511): a read within SHARE_MS of another is that answer, with no call, and a
  * later one asks with the shared etag, so a body another poller already has comes back as a free 304. Why: CI wait, CI
  * health, pre-ship, ship and incident polls each keep their own etag cache, and an in-flight run's jobs change between
  * their polls, so on Nov 29 the server spent about 1,300 of the login's 2,250 calls in 54 min, mostly the same runs' jobs.
- * A reader that acts on a run having just ended asks `fresh`: a shared answer can be up to SHARE_MS old.
+ * A reader that acts on a run having just ended asks `fresh`: a shared answer can be up to SHARE_MS old. `at` is when the
+ * read that got it began, so a slow read never replaces an answer asked for after it.
  */
 export const ghShare = {
   ms: SHARE_MS,
   got: new Map<string, { at: number; etag: string; body: unknown }>(),
-  keep(key: string, etag: string, body: unknown) {
+  keep(key: string, at: number, etag: string, body: unknown) {
+    const was = this.got.get(key);
+    if (was && was.at > at) return;
     this.got.delete(key);
-    this.got.set(key, { at: Date.now(), etag, body });
-    if (this.got.size > SHARE_MAX) this.got.delete(this.got.keys().next().value!);
+    this.got.set(key, { at, etag, body });
+    // At most SHARE_MAX entries, so a whole sweep per new answer is cheap.
+    for (const [k, v] of this.got) if (v.at < Date.now() - SHARE_KEEP_MS || this.got.size > SHARE_MAX) this.got.delete(k);
   },
 };
 
@@ -229,17 +235,19 @@ export const ghShare = {
  */
 export async function ghGet(path: string, etag: string | null, as: GithubEnv, fresh = false): Promise<GhAnswer> {
   // GitHub's jobs list is filter=latest by default, so the ship polls' explicit one is the same answer as the others'.
-  const key = `${loginKey(as)}\0${path.replace(/([?&])filter=latest(&|$)/, '$1')}`;
+  const key = `${loginKey(as)}\0${path.replace(/[?&]filter=latest$/, '').replace(/([?&])filter=latest&/, '$1')}`;
   const had = ghShare.got.get(key);
   if (had && !fresh && Date.now() - had.at < ghShare.ms) {
     ghTally.add(path, 'shared');
     return etag === had.etag ? { status: 304, etag, body: null } : { status: 200, etag: had.etag, body: had.body };
   }
   const asked = had?.etag ?? etag;
+  const began = Date.now();
   const a = await ghGetOnce(path, asked, as);
-  if (a.status === 200 && a.etag) ghShare.keep(key, a.etag, a.body);
+  if (a.status === 200 && a.etag) ghShare.keep(key, began, a.etag, a.body);
   if (a.status !== 304 || !had || asked !== had.etag) return a;
-  had.at = Date.now();
+  // Still the answer GitHub gives: it counts as asked now (unless a newer one replaced it meanwhile).
+  if (ghShare.got.get(key) === had) ghShare.keep(key, began, had.etag, had.body);
   return etag === had.etag ? a : { status: 200, etag: had.etag, body: had.body };
 }
 

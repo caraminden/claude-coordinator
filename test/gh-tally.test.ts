@@ -117,3 +117,20 @@ test('under 1000 calls left, the Taskmaster hears once per GitHub hour', () => {
   assert.match(w.check(rate(800, 7200), 3_600_000)!, /800 of 5000/);
   assert.equal(w.check(null), null);
 });
+
+test('a slow read never replaces an answer asked for after it, and answers no one asks about go', () => {
+  const t0 = Date.now();
+  try {
+    ghShare.keep('k', t0, 'W/"new"', 'new');
+    ghShare.keep('k', t0 - 1_000, 'W/"old"', 'old');
+    assert.equal(ghShare.got.get('k')?.body, 'new');
+    ghShare.keep('stale', t0 - 6 * 60_000, 'W/"s"', 's');
+    ghShare.keep('k2', t0, 'W/"x"', 'x');
+    assert.equal(ghShare.got.has('stale'), false);
+    for (let i = 0; i < 450; i++) ghShare.keep(`n${i}`, t0, 'W/"n"', i);
+    assert.equal(ghShare.got.size, 400);
+    assert.equal(ghShare.got.has('n449'), true);
+  } finally {
+    ghShare.got.clear();
+  }
+});

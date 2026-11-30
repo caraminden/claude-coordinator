@@ -295,6 +295,32 @@ test("a clean smoke check lands as before, its time outside the timing line; tes
   assert.deepEqual(off.ran(), []);
 });
 
+test("the smoke check tests the branch rebased onto main, as it ships: a base behind main's newer schema passes with no rebase by hand, and a red there still refuses with the branch left as it was (#2500)", () => {
+  const worktrees = (r: { source: string }) => git(r.source, 'worktree', 'list').split('\n').length;
+  const r = smokeSetup();
+  r.commit(r.source, 'schema.txt', '141\n'); // main moved on after the branch started: the tests need main's file
+  const res = r.smoke({ SMOKE_NEEDS: 'schema.txt' });
+  assert.equal(res.status, 0, res.stderr);
+  assert.match(res.stderr, /^land: smoke: testing ticket\/1-x rebased onto main \(\w+\), as it ships$/m);
+  assert.deepEqual(r.ran(), ['--timeout 300 test/always.test.ts test/mine.test.ts'], 'one run, no rerun alone');
+  assert.equal(worktrees(r), 2, 'the scratch worktree is gone');
+
+  const red = smokeSetup();
+  red.commit(red.source, 'schema.txt', '141\n');
+  const tip = git(red.wt, 'rev-parse', 'HEAD');
+  const no = red.smoke({ SMOKE_NEEDS: 'nowhere.txt' });
+  assert.equal(no.status, 1, no.stderr);
+  assert.match(no.stderr, /^land: smoke: tests failed \(exit 1\), before the line/m);
+  assert.equal(git(red.wt, 'rev-parse', 'HEAD'), tip, 'the branch is not moved by the smoke check');
+  assert.equal(worktrees(red), 2, 'the scratch worktree is gone after a refusal too');
+
+  // A branch already on main's tip is tested where it is, as before.
+  const on = smokeSetup();
+  const here = on.smoke();
+  assert.equal(here.status, 0, here.stderr);
+  assert.doesNotMatch(here.stderr, /rebased onto main/);
+});
+
 test('the smoke check runs changed .js and .mjs tests too, and reruns a failed one alone: one passing .ts file never makes it a flake (#2167)', () => {
   const r = smokeSetup();
   // citadel-test, red on a .ts, a .js and a .mjs file; alone, the .js and .mjs ones still fail.

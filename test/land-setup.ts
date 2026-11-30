@@ -190,6 +190,8 @@ echo "\${CITADEL_TEST_ALWAYS:+alone }$*" >>"$SMOKE_ARGS"
 sleep "\${SMOKE_SLEEP:-0}"
 code=\${SMOKE_EXIT:-}; [ -z "\${CITADEL_TEST_ALWAYS:-}" ] || code=\${SMOKE_ALONE_EXIT-$code}
 [ -z "$code" ] || [ "$code" = 0 ] || { echo "✖ test/always.test.ts:3 › a snapshot"; echo "full output: /somewhere/citadel-test.log"; exit "$code"; }
+# SMOKE_NEEDS: a file the tests need in the tree they run in (one main added after the branch started, #2500).
+[ -z "\${SMOKE_NEEDS:-}" ] || [ -e "$SMOKE_NEEDS" ] || { echo "✖ test/always.test.ts:3 › needs $SMOKE_NEEDS"; exit 1; }
 `,
   );
   chmodSync(join(r.source, 'tools', 'citadel-test'), 0o755);

@@ -270,7 +270,15 @@ function renderMachineList() {
   // A field someone is typing in keeps its place over a redraw.
   const at = el.contains(document.activeElement) && document.activeElement.id ? document.activeElement : null;
   const one = (/** @type {import('./types.js').MachineRow} */ m, /** @type {string} */ host = '') =>
-    machineCard(m, { live, redraw: renderMachineList, tools: () => machineLends(m), head: h('span', { class: 'mcard-owner' }, host ? toneChip('info', `VM on ${host}`) : '', isMine(m) ? '' : toneChip('neutral', ownerName(m, live)), machineHead(m)), details: () => machineBody(m), host });
+    machineCard(m, {
+      live,
+      redraw: renderMachineList,
+      tools: () => machineLends(m),
+      head: h('span', { class: 'mcard-owner' }, host ? toneChip('info', `VM on ${host}`) : '', isMine(m) ? '' : toneChip('neutral', ownerName(m, live)), machineHead(m)),
+      details: () => machineBody(m),
+      host,
+      update: () => connectComputer(m),
+    });
   // Each VM gets a card of its own after its host's, with its own roles: a test-box VM is where the pool runs screen jobs (#2305).
   const card = (/** @type {import('./types.js').MachineRow} */ m) => [one(m), ...(m.vms ?? []).map((vm) => one(vm, m.name))];
   // An admin still reaches everyone's computers (to fix or remove one), closed under their own.

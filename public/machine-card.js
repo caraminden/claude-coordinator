@@ -617,9 +617,9 @@ function blockLine(m) {
 /**
  * One computer's card.
  * @param {MachineRow} m
- * @param {{ live: Live | null, redraw: Redraw, tools?: () => Node | null, head?: Node | null, details?: () => Node, host?: string }} ctx host: the PC a VM runs on
+ * @param {{ live: Live | null, redraw: Redraw, tools?: () => Node | null, head?: Node | null, details?: () => Node, host?: string, update?: (() => void) | null }} ctx host: the PC a VM runs on; update: opens Update this PC
  */
-export function machineCard(m, { live, redraw, tools, head = null, details, host = '' }) {
+export function machineCard(m, { live, redraw, tools, head = null, details, host = '', update = null }) {
   const o = openFor(m.id);
   const pc = pcOf(m, live);
   const gone = away(m);
@@ -650,7 +650,7 @@ export function machineCard(m, { live, redraw, tools, head = null, details, host
     splitBar(m, pc),
     ciPart(live?.ci?.find((x) => x.id === m.id) ?? null, redraw),
     mannersPart(m, live?.ci?.find((x) => x.id === m.id) ?? null, redraw, host),
-    testBoxPart(m, redraw, { mine: isMine(m) }),
+    testBoxPart(m, redraw, { mine: isMine(m), update }),
     meterPart(m.meter),
     details ? more : null,
   );

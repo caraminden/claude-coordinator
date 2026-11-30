@@ -65,12 +65,16 @@ test('ticking makes the box as the PC’s own VM, owned by its owner, lending th
   assert.equal(store.listMachines().length, 2);
 });
 
-test('a PC lent to every scheme lends its box to every scheme too, and a PC removed takes its box and its setting with it', () => {
+test('a PC lent to every scheme and everyone there lends its box the same way, and a PC removed takes its box and its setting with it', () => {
   const { store, app, peek, host } = setup();
-  store.setMachineRole(host().id, 'ci', { projects: [peek.id], everyScheme: [peek.id] });
+  store.setMachineRole(host().id, 'ci', { projects: [peek.id], everyScheme: [peek.id], caps: { everyone: true } });
   boxTick(app, host(), true, 'Sam');
   const box = store.getMachine(store.getSetting<BoxSetting>(boxKey(host().id))!.box!)!;
-  for (const role of ['screen', 'ci']) assert.equal(store.machineRoles(box.id).find((r) => r.role === role)?.caps.every_scheme, true, role);
+  for (const role of ['screen', 'ci']) {
+    const caps = store.machineRoles(box.id).find((r) => r.role === role)?.caps;
+    assert.equal(caps?.every_scheme, true, role);
+    assert.equal(caps?.everyone, true, `${role}: everyone's turns there, or its jobs wait on a lend card`);
+  }
   assert.equal(forgetBox(store, box), undefined, 'the box itself has no box');
   assert.equal(forgetBox(store, host())?.id, box.id);
   assert.equal(store.getSetting(boxKey(host().id)), null);

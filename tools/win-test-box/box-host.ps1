@@ -68,6 +68,34 @@ function Test-Joined([string]$Name) {
   try { [bool](Invoke-Command -VMName $Name -Credential $cred -ErrorAction Stop -ScriptBlock { Get-ScheduledTask -TaskName 'Coordinator agent (*)' -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -notmatch ' at boot$' } }) } catch { $false }
 }
 
+# The box's sign-in answers over PowerShell Direct once it has booted: up to about 3 minutes.
+function Wait-Box([string]$Name) {
+  $cred = Get-BoxCred $Name
+  if (-not $cred) { return }
+  foreach ($i in 1..18) {
+    try { Invoke-Command -VMName $Name -Credential $cred -ErrorAction Stop -ScriptBlock { 1 } | Out-Null; return } catch { Start-Sleep -Seconds 10 }
+  }
+}
+
+# Citadel's name, pinned in the box's hosts file to the address this PC finds for it: the box reaches the tailnet
+# through this PC's network, but its own Tailscale isn't signed in, so a tailnet name doesn't always resolve in there.
+function Set-BoxHosts([string]$Name, [string]$Url) {
+  $cred = Get-BoxCred $Name
+  $h = ([Uri]$Url).Host
+  if (-not $cred -or $h -match '^[0-9.]+$') { return }
+  $ip = try { [Net.Dns]::GetHostAddresses($h) | Where-Object { $_.AddressFamily -eq 'InterNetwork' } | Select-Object -First 1 } catch { $null }
+  if (-not $ip) { Write-Host "  this PC can't resolve $h, so the box's hosts file stays as it is"; return }
+  try {
+    Invoke-Command -VMName $Name -Credential $cred -ErrorAction Stop -ArgumentList "$ip", $h -ScriptBlock {
+      param($ip, $h)
+      $f = "$env:SystemRoot\System32\drivers\etc\hosts"
+      $keep = @(Get-Content $f -ErrorAction SilentlyContinue | Where-Object { $_ -notmatch '# citadel$' })
+      Set-Content $f -Encoding ASCII -Value ($keep + "$ip $h # citadel")
+      ipconfig /flushdns | Out-Null
+    }
+  } catch { Write-Host "  the box's hosts file: $_" }
+}
+
 # A disk left by a build that stopped partway: Hyper-V's folder, under the name only this script gives its box.
 function Remove-LeftDisk([string]$Name) {
   $vhd = Join-Path (Get-VMHost).VirtualHardDiskPath "$Name.vhdx"
@@ -128,22 +156,33 @@ function Invoke-Run($w) {
   if ($vm.State -ne 'Running') {
     Start-VM -VM $vm
     # Its own agent comes back on its own once it has booted (it starts at sign-in, which is automatic).
-    Start-Sleep -Seconds 20
+    Wait-Box $name
   }
+  if ($w.url) { Set-BoxHosts $name $w.url }
   if (Test-Joined $name) { Write-Status 'running' 'The box is running and lent to Citadel.'; return }
   if (-not $w.code -or -not $w.url) { Write-Status 'joining' 'The box is made: joining it to Citadel.'; return }
   Write-Status 'joining' 'Joining the box to Citadel...'
   $cred = Get-BoxCred $name
   if (-not $cred) { Write-Status 'failed' "The box's password file is gone, so it can't be reached. Untick the test box on Citadel to remove it, then tick it again."; return }
+  $stopped = $null
   try {
     Invoke-Command -VMName $name -Credential $cred -ErrorAction Stop -ArgumentList $w.url, $w.code -ScriptBlock {
       param($u, $c)
+      try { Invoke-WebRequest "$u/lend/ping" -UseBasicParsing -TimeoutSec 15 | Out-Null } catch { throw "The box can't reach Citadel at $u through this PC's network: $_" }
       $s = Invoke-RestMethod "$u/lend/$($c)?box=1" -TimeoutSec 30
       Invoke-Expression $s
     } 2>&1 | ForEach-Object { Write-Host "  box: $_" }
-  } catch { Write-Host "  the box's paste stopped: $_" }
-  if (Test-Joined $name) { Write-Status 'running' 'The box is running and lent to Citadel.' }
-  else { Write-Status 'failed' "The box did not join Citadel: its log is in the box, C:\Users\citadel\coordinator-agent. Citadel tries again in 30 minutes." }
+  } catch {
+    Write-Host "  the box's paste stopped: $_"
+    $stopped = if ("$_" -match "can't reach Citadel") { "$($_.Exception.Message.TrimEnd('.'))." } else { $null }
+  }
+  # Its agent can take a few minutes to show after the paste (an admin step, a sign-in): look for it before saying it failed.
+  foreach ($i in $(if ($stopped) { 1 } else { 1..20 })) {
+    if (Test-Joined $name) { Write-Status 'running' 'The box is running and lent to Citadel.'; return }
+    Start-Sleep -Seconds 15
+  }
+  $why = if ($stopped) { $stopped } else { "The box did not join Citadel: its log is in the box, C:\Users\citadel\coordinator-agent." }
+  Write-Status 'failed' "$why Citadel tries again in 30 minutes."
 }
 
 function Invoke-Save($w) {

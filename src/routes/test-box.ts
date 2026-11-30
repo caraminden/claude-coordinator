@@ -74,8 +74,9 @@ export function boxTick(app: BoxApp, host: Machine, on: boolean, by: string, now
     );
     app.store.linkMachineVm(box.id, host.id);
     const ci = app.store.machineRoles(host.id).find((r) => r.role === 'ci');
-    // Lent to every scheme as the PC's CI is (caps.every_scheme): then it follows new schemes too.
-    for (const role of ['screen', 'ci'] as const) app.store.setMachineRole(box.id, role, { on: true, projects: ci?.projects ?? [], everyScheme: ci?.caps.every_scheme ? ci.projects : undefined });
+    // Lent as the PC's CI is: to every scheme (caps.every_scheme, so it follows new ones too) and to everyone's turns there
+    // (caps.everyone), or its desktop jobs wait on a lend card (#2388's run, Nov 29).
+    for (const role of ['screen', 'ci'] as const) app.store.setMachineRole(box.id, role, { on: true, projects: ci?.projects ?? [], everyScheme: ci?.caps.every_scheme ? ci.projects : undefined, ...(ci?.caps.everyone ? { caps: { everyone: true } } : {}) });
   }
   app.store.setSetting(key, { on: true, box: box.id, by, at: now } satisfies BoxSetting);
 }

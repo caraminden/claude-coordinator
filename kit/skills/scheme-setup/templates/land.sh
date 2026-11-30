@@ -228,7 +228,7 @@ refuse() { say "$*"; exit 1; }
 park() { say "$*"; exit 75; }
 # retro_log <text>: a "- <UTC time>Z · <text>" line in the day's retro log, <TIMING_LOG or .git/land-log>/<UTC day>/land.md,
 # as Citadel's retro_log (tools/land/common.sh) writes it. Best effort: a failure here never changes the outcome.
-retro_log() (
+retro_log() { (
   set +eu
   dir=${TIMING_LOG:-${state:+$state/land-log}}
   [ -n "$dir" ] || exit 0 # --check runs before $state is known: with no shared folder, nowhere to write
@@ -236,7 +236,7 @@ retro_log() (
   mkdir -p "$dir" || exit 0
   [ -e "$dir/land.md" ] || printf '%s\n\n' '# Retro log: land.sh' "Written by the scheme's tools/land.sh (no session id, so one file per day). A line per refusal naming why, before the timing line: land conflict (the conflicted files, and where: at hand-off, before the line or in line), smoke (what the quick checks before the line caught: its first error line, in seconds), check (the check or the guards red in line: its first error line), ci red (the commit and CI's first error line), else refused (the refusal's first words). A timing line per landing that got in line, landed or not. Phase times in whole seconds, - for a phase never reached: line (waiting in line for the lock, or for its batch to reach the front), rebase (the rebase and the check), ci-queue (until a runner took the job), ci-run (until CI's verdict; for a batch member riding another's run, from its batch reaching the front until the batch was green)." >>"$dir/land.md"
   printf -- '- %sZ · %s\n' "$(date -u +%T)" "$1" >>"$dir/land.md"
-) >/dev/null 2>&1 || true
+) >/dev/null 2>&1 || true; } # || true inside: a full disk under set -e mustn't stop the refusal it explains
 # first_error: the first line on stdin that reads as an error (not a "0 failed" summary), else its last non-empty line,
 # trimmed to 200 characters ("no output" for none): what a refusal's retro line names.
 first_error() {
@@ -3027,6 +3027,7 @@ if [ "$mode" = into ] || [ "$mode" = full ]; then
       0) ;;
       75) park "CI gave no verdict on $(git rev-parse --short=12 HEAD), so $build is untouched. Park, and run this again once a person says the runners are back" ;;
       *) sed -n 's/^verify: failing /land:   failing: /p' <<<"$out" >&2
+         retro_log "check · $branch · the full check or CI: $(sed -n 's/^verify: failing //p' <<<"$out" | first_error)"
          refuse "the full check or CI is red on $branch (above), so $build is untouched. Fix it, commit, then run this again" ;;
     esac
   fi

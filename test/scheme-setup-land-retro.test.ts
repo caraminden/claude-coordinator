@@ -87,3 +87,28 @@ test("red CI names the commit and CI's first error line", async () => {
     c.stop();
   }
 });
+
+test('the early check red on the rebase is a smoke line with its first error line', () => {
+  const check = 'test ! -e red || { echo "Error: main broke the widget"; exit 1; }';
+  const r = setup(check, { EARLY_CHECK: '1', CHECK_LIGHT: check });
+  r.commit(r.main, 'red', 'main broke it\n'); // red only once rebased onto main
+  r.commit(r.wt, 'b.txt', 'b\n');
+  const shared = join(r.dir, 'shared');
+  const res = r.run({ COORDINATOR_SHARED_DIR: shared });
+  assert.equal(res.status, 1, res.stderr);
+  assert.match(res.stderr, /smoke: the check failed on the rebased branch/);
+  const [line, ...more] = reasons(join(shared, 'retro-log'));
+  assert.match(line, /^smoke · ticket\/1-x · the check: Error: main broke the widget · \d+s$/);
+  assert.deepEqual(more, []);
+});
+
+test('any other refusal in line says its first words: a land_preflight that refuses', () => {
+  const r = setup('true', {}, 'land_preflight() { return 1; }\n');
+  r.commit(r.wt, 'b.txt', 'mine\n');
+  const shared = join(r.dir, 'shared');
+  const res = r.run({ COORDINATOR_SHARED_DIR: shared, LAND_SMOKE: '0' });
+  assert.equal(res.status, 1, res.stderr);
+  const [line, ...more] = reasons(join(shared, 'retro-log'));
+  assert.match(line, /^refused · ticket\/1-x · land\.local\.sh's land_preflight refused [0-9a-f]{12} \(exit 1, above\)$/);
+  assert.deepEqual(more, []);
+});

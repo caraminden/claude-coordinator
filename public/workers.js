@@ -272,6 +272,7 @@ export function workersPanel(page) {
         { class: 'st-workers-act' },
         places ? '' : h('label', {}, 'Minion turns at once', sizePick(home)),
         button('line', w.waiting ? `See the line (${w.waiting})` : 'See the line', 'Who waits for a worker, next first, and who is Urgent', () => openLine()),
+        view?.projectId ? h('a', { class: 'cui-btn cui-small', href: `#/p/${view.projectId}/jobs`, title: 'Every job running or waiting, by machine' }, 'See every job') : '',
         ...(w.paused
           ? [button('resume', 'Resume minions', 'Waiting turns start again, and stopped ones carry on', () => pause(false)), w.paused.stop ? '' : button('stop', 'Stop running ones', 'Stop the running turns too; they carry on after Resume', () => pause('stop'))]
           : [button('pause', 'Pause new turns', 'Running turns finish; no new minion turn starts until Resume', () => pause(true)), button('stop', 'Pause and stop running ones', 'Running turns stop and carry on where they were after Resume', () => pause('stop'))]),

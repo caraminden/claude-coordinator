@@ -530,7 +530,7 @@ function poolBlock(s, pool) {
       title: 'The runner pool',
       summary: [`${mine.length || 'nothing'} in line · ${pool.total} in all`],
     },
-    h('p', { class: 'look-prose' }, prose),
+    h('p', { class: 'look-prose' }, prose, ' ', h('a', { href: `#/p/${s.id}/jobs` }, 'See every job, by machine →')),
     mine.length
       ? showFirst({ key: `ci-pool-${s.id}`, items: mine.map(poolItem), n: 6, noun: 'jobs', wrap: (rows) => h('div', { class: 'hue-rows' }, ...rows) })
       : emptyCard('Nothing of this scheme in line', pool.total ? `${pool.total} jobs of other schemes are in line.` : 'Jobs show here while they wait for a machine.'),

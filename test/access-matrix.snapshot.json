@@ -3272,6 +3272,16 @@
   "m1": "403 A minion may only update itself",
   "m2": "403 A minion may only update itself"
  },
+ "GET /api/sched/jobs": {
+  "anon": "401 Not logged in",
+  "person": "200",
+  "member": "200",
+  "outsider": "200",
+  "tmA": "403 Only people read the Jobs page",
+  "tmB": "403 Only people read the Jobs page",
+  "m1": "403 A minion may only update itself",
+  "m2": "403 A minion may only update itself"
+ },
  "DELETE /api/schedules/:s": {
   "anon": "401 Not logged in",
   "person": "200",

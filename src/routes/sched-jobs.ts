@@ -1,0 +1,136 @@
+// The Jobs page's read (Plot 13 S2, #2433; Cara's pick, 2026-11-29, take B "By machine"): every job open in the books
+// (`sched_jobs`, src/books.ts), by place, with each place's room, and one Waiting list in the order they'd start. It reads
+// only: nothing here places or stops a job. Another scheme's job shows by kind and size alone.
+import type { Machine, Ticket } from '../db.ts';
+import type { SchedJob, SchedKind } from '../books.ts';
+import { json, type Route } from '../http.ts';
+
+/** What the filters and chips call a job: Ships are a CI job or build a ship asked for; the rest go by kind. */
+export type JobGroup = 'ship' | 'turn' | 'ci' | 'build' | 'gpu' | 'cloud' | 'screen';
+export interface PageJob {
+  id: number;
+  group: JobGroup;
+  /** What it is, or "another scheme's job". */
+  what: string;
+  /** Who asked, in words. */
+  sub: string;
+  /** The lane it runs in (a place key), null while it waits. */
+  place: string | null;
+  size: number | null;
+  asked_at: number;
+  started_at: number | null;
+  /** Why it waits, in plain words; null running. */
+  why: string | null;
+  /** Past its place's size (a turn started with Start now, say). */
+  over: string | null;
+  /** Where a click goes: the minion, the ship's runs or the machine's card. Null: not this person's to open. */
+  href: string | null;
+}
+export interface PlaceRoom {
+  key: string;
+  name: string;
+  /** A short line: "6 of 16 threads busy", "off: is offline". */
+  room: string;
+  /** Threads the place has and the share in use, for the bar; null for a place that has no count. */
+  cap: number | null;
+  off: string | null;
+}
+export interface PageRead {
+  at: number;
+  places: PlaceRoom[];
+  running: PageJob[];
+  waiting: PageJob[];
+  /** Longest wait now, ms. */
+  longest: number;
+}
+
+/** Open rows older than this are a restart's leftovers, not work. */
+const STALE_MS = 2 * 24 * 3_600_000;
+const GROUPS: Record<SchedKind, JobGroup> = { turn: 'turn', ci: 'ci', build: 'build', gpu: 'gpu', screen: 'screen', 'cloud-step': 'cloud' };
+
+export interface PageInput {
+  now: number;
+  jobs: SchedJob[];
+  machines: Pick<Machine, 'id' | 'name'>[];
+  /** The pool's room per machine, from the runner pool's view; a machine it doesn't list shows no count. */
+  rooms: Map<number, { limit: number; used: number; off: string | null }>;
+  sees: (project: number | null) => boolean;
+  /** A minion's number in its scheme, for its link. */
+  ticket: (id: number) => Pick<Ticket, 'number' | 'project_id'> | undefined;
+}
+
+const PLACE_NAMES: Record<string, string> = { perigee: 'perigee', github: "GitHub's runners", cloud: 'Cloud sessions', other: 'Other runners' };
+
+/** The machine's key in the page's lanes. */
+const placeKey = (j: SchedJob) => (j.place === 'machine' && j.machine_id != null ? `m${j.machine_id}` : (j.place ?? null));
+
+const fmtThreads = (n: number) => `${Math.round(n * 10) / 10}`;
+
+/** Build the page's read from the books. Waiting order: ships first, then turns by their step in a person's share, then the rest as asked. */
+export function buildPage(i: PageInput): PageRead {
+  const open = i.jobs.filter((j) => !j.ended_at && i.now - j.asked_at < STALE_MS);
+  const name = (id: number | null) => i.machines.find((m) => m.id === id)?.name ?? 'a machine';
+  const asker = (j: SchedJob) => (j.asker === 'ship' ? 'for a ship' : j.asker ? (j.asker.startsWith('#') ? `for minion ${j.asker}` : j.asker) : j.kind === 'turn' ? '' : 'automatic');
+  const wordsOf = (j: SchedJob) => j.wait_why ?? 'waiting for room';
+  const view = (j: SchedJob): PageJob => {
+    const seen = i.sees(j.project_id);
+    const group: JobGroup = j.asker === 'ship' && (j.kind === 'ci' || j.kind === 'build') ? 'ship' : GROUPS[j.kind];
+    const t = j.ticket_id ? i.ticket(j.ticket_id) : undefined;
+    let href: string | null = null;
+    if (seen && j.project_id) href = t ? `#/p/${t.project_id}/t/${t.number}` : j.kind === 'ci' ? `#/p/${j.project_id}/ci/runs` : j.kind === 'build' || j.kind === 'gpu' ? `#/p/${j.project_id}/machines` : null;
+    const running = j.started_at != null;
+    const where = placeKey(j);
+    return {
+      id: j.id,
+      group,
+      what: seen ? (j.label ?? (j.kind === 'turn' ? (t ? `Minion #${t.number}` : 'A turn') : 'A job')) : "another scheme's job",
+      sub: seen ? asker(j) : '',
+      place: running ? where : null,
+      size: j.cores ?? j.size,
+      asked_at: j.asked_at,
+      started_at: j.started_at,
+      why: running ? null : wordsOf(j),
+      over: j.over,
+      href,
+    };
+  };
+  const all = open.filter((j) => !j.exempt || j.started_at != null).map(view);
+  const running = all.filter((j) => j.started_at != null);
+  const rank = (j: PageJob, row: SchedJob | undefined) => (j.group === 'ship' ? 0 : j.group === 'turn' ? 1 + (row?.rank ?? 2) : 4);
+  const byId = new Map(open.map((j) => [j.id, j]));
+  const waiting = all.filter((j) => j.started_at == null).sort((a, b) => rank(a, byId.get(a.id)) - rank(b, byId.get(b.id)) || a.asked_at - b.asked_at || a.id - b.id);
+
+  const places: PlaceRoom[] = [{ key: 'perigee', name: PLACE_NAMES.perigee!, room: '', cap: null, off: null }];
+  for (const m of i.machines) {
+    const r = i.rooms.get(m.id);
+    places.push({ key: `m${m.id}`, name: m.name, room: r ? (r.off ? `off: ${r.off}` : `${fmtThreads(Math.max(0, r.limit - r.used))} of ${fmtThreads(r.limit)} threads free`) : '', cap: r?.limit ?? null, off: r?.off ?? null });
+  }
+  for (const key of ['github', 'cloud', 'other']) if (running.some((j) => j.place === key) || key !== 'other') places.push({ key, name: PLACE_NAMES[key]!, room: '', cap: null, off: null });
+  // A lane with no count says what it holds.
+  for (const p of places) if (!p.room) p.room = running.filter((j) => j.place === p.key).length ? `${running.filter((j) => j.place === p.key).length} running` : p.key === 'cloud' ? "a person's own Claude login" : 'nothing running';
+  // A machine the pool doesn't count but that has jobs is still a lane; one with no jobs and no count is left off.
+  const shown = places.filter((p) => p.cap != null || p.off || running.some((j) => j.place === p.key) || ['perigee', 'github', 'cloud'].includes(p.key) || i.rooms.has(Number(p.key.slice(1))));
+  return { at: i.now, places: shown, running, waiting, longest: waiting.reduce((m, j) => Math.max(m, i.now - j.asked_at), 0) };
+}
+
+export const schedJobsRoutes: Route[] = [
+  {
+    method: 'GET',
+    path: '/api/sched/jobs',
+    who: ['person'],
+    refuse: 'Only people read the Jobs page',
+    handler: ({ res, app, session }) => {
+      const pool = app.pool?.view();
+      const rooms = new Map((pool?.machines ?? []).map((m) => [m.id, { limit: m.limit, used: m.used, off: m.off }]));
+      const read = buildPage({
+        now: Date.now(),
+        jobs: app.store.schedJobs({ since: Date.now() - STALE_MS, open: true }, 2000),
+        machines: app.store.listMachines(),
+        rooms,
+        sees: (p) => p == null || app.store.canSee(session, p),
+        ticket: (id) => app.store.getTicket(id),
+      });
+      json(res, 200, read);
+    },
+  },
+];

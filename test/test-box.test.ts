@@ -238,7 +238,7 @@ test('the agent side: what the task last said, what Citadel wants written down, 
 });
 
 /** dropMachine's app, with only what a PC leaving reaches stubbed (test/machine-role-cards.test.ts's shape). */
-const dropApp = (store: Store) =>
+const dropApp = (store: Store): Parameters<typeof dropMachine>[0] =>
   ({
     store,
     machines: { list: () => [], disconnect: () => {} },
@@ -246,7 +246,7 @@ const dropApp = (store: Store) =>
     ciLoad: { forget: () => {} },
     jobs: { drop: () => {} },
     broadcast: () => {},
-  }) as unknown as Parameters<typeof dropMachine>[0];
+  }) as never; // dropMachine takes the whole App: these are the parts a drop reaches
 
 test('a removed PC takes its manners, kept copy, notices and box with it: a new PC given its id inherits none of them', async () => {
   const { store, app, host, sam } = setup();

@@ -32,7 +32,7 @@ export function requestPill(c) {
 export function endLine(c) {
   const by = c.endedBy ? ` by ${c.endedBy === me ? 'you' : c.endedBy}` : '';
   if (c.status === 'declined') return `Declined${by}${c.how === 'citadel' ? ' in Citadel' : ''}${c.note ? `: “${c.note}”` : ''}`;
-  if (c.status === 'cancelled') return c.how === 'dismissed' ? 'Cancelled: the minion was dismissed' : `Cancelled${by}`;
+  if (c.status === 'cancelled') return c.how === 'dismissed' ? 'Cancelled: the minion was dismissed' : c.how === 'minion' ? 'Cancelled by the minion' : `Cancelled${by}`;
   if (c.status === 'failed') return `Failed${c.note ? `: ${c.note}` : ''}`;
   if (c.status === 'answered') return `Answered${by}${c.how === 'citadel' ? ' with Upload instead' : ''}${c.endedAt ? ` · ${new Date(c.endedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : ''}`;
   return null;
@@ -180,6 +180,7 @@ export function requestCard(ticketId, card, projectId) {
       ended && c.status !== 'answered' ? h('div', { class: 'rq-end' }, ended) : '',
       c.status === 'answered' ? h('div', { class: 'rq-end muted' }, ended, c.note ? h('span', { class: 'rq-note' }, ` · Note: “${c.note}”`) : '') : '',
       c.status === 'answered' ? (files(c, projectId) ?? '') : '',
+      c.status === 'answered' && c.open ? h('div', { class: 'rq-actions' }, h('a', { class: 'button small secondary', href: c.open }, `See it in ${c.appTitle}`)) : '',
       open && declining ? h('div', { class: 'rq-decline' }, reason, h('button', { type: 'button', class: 'small', onclick: sendNo }, 'Send'), h('button', { type: 'button', class: 'small secondary', onclick: () => ((declining = false), draw(c)) }, 'Back')) : '',
       open && !declining
         ? h(

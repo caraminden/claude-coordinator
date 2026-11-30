@@ -266,6 +266,10 @@ test("a request's card: one line for an instant answer; a waiting one moves in t
   assert.equal(await railCount(), 1);
   assert.equal((await srv.call(`/api/tickets/${minion.id}`, { state: 'parked', note: 'waiting on Cara' }, 'PATCH')).status, 200);
   assert.equal((await needsYou()).length, 1, 'it counts while the minion is sealed');
+  assert.equal((await srv.call(`/api/tickets/${minion.id}/sleep`, { asleep: true })).status, 200);
+  assert.deepEqual([(await needsYou()).length, await railCount()], [0, 0], 'asleep, it leaves Needs-you and the rail alike');
+  assert.equal((await srv.call(`/api/tickets/${minion.id}/sleep`, { asleep: false })).status, 200);
+  assert.equal(await railCount(), 1);
 
   assert.equal((await back(`/api/contraptions/requests/${id}/progress`, { line: '1 of 2 clips taken', done: 1, of: 2 })).status, 200);
   assert.equal((await cardOf(id)).results.at(-1)?.progress?.line, '1 of 2 clips taken', 'progress moves the card');

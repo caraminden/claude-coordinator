@@ -21,6 +21,7 @@ import { appFolder, appRoot, MANIFEST, parseManifest } from './app-services.ts';
 import { seal, sealKey, unseal } from './credentials.ts';
 import type { ContraptionRow, NewContraption, Store, User } from './db.ts';
 import { connection, HttpError } from './http.ts';
+import { sleepKey } from './needs.ts';
 import { inOrder } from '../public/reorder.js';
 
 /** Where the live server's key folders go, unless CITADEL_CONTRAPTIONS_DIR says otherwise; another DATA_DIR keeps its own under it. */
@@ -177,8 +178,9 @@ export class Contraptions {
    * `deployed`: when its last deploy went live (ms), so a frame open across a dropped stream still catches up (#1690, frames.js deploysSince).
    */
   mine(uid: number) {
-    // The rail's count on each app (#2460): its requests waiting on this person that no one else has claimed.
-    const waiting = this.store.waitingAppRequests(uid).filter((r) => r.claimed_by === null || r.claimed_by === uid);
+    // The rail's count on each app (#2460): its requests waiting on this person that no one else has claimed, on minions
+    // that aren't asleep (Needs-you hides those too: #1636, "Hide them too").
+    const waiting = this.store.waitingAppRequests(uid).filter((r) => (r.claimed_by === null || r.claimed_by === uid) && !this.store.getSetting(sleepKey(r.ticket_id)));
     return Promise.all(
       inOrder(this.store.contraptionsFor(uid), (c: ContraptionRow) => c.name, this.store.listOrder(uid, 'apps')).map(async (c: ContraptionRow) => {
         const requests = waiting.filter((r) => r.contraption === c.name).length;

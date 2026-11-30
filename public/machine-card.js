@@ -478,7 +478,7 @@ function mannersPart(m, c, redraw, host = '') {
         if (hours && v) save({ hours: { ...hours, [end]: v } }, 'change the lending hours');
       },
     });
-  const check = (/** @type {'battery' | 'metered' | 'scheduler' | 'turns'} */ k, /** @type {string} */ label) =>
+  const check = (/** @type {'battery' | 'metered' | 'scheduler'} */ k, /** @type {string} */ label) =>
     h('label', { class: 'row small' }, h('input', { type: 'checkbox', checked: cur[k], onchange: (/** @type {Event} */ e) => save({ [k]: /** @type {HTMLInputElement} */ (e.currentTarget).checked }, `change "${label}"`) }), label);
   const upload = h('input', {
     type: 'number',
@@ -500,7 +500,7 @@ function mannersPart(m, c, redraw, host = '') {
     hours ? `lends ${hours.from}–${hours.to}` : 'lends any time',
     cur.battery || cur.metered ? `waits ${[cur.battery ? 'on battery' : '', cur.metered ? 'on metered' : ''].filter(Boolean).join(' and ')}` : '',
     cur.upload_mbps ? `uploads up to ${cur.upload_mbps} Mbit/s` : '',
-    cur.scheduler ? (cur.turns ? 'books jobs and turns through the scheduler' : 'books through the scheduler') : '',
+    cur.scheduler ? 'books through the scheduler' : '',
   ]
     .filter(Boolean)
     .join(' · ');
@@ -531,11 +531,13 @@ function mannersPart(m, c, redraw, host = '') {
       check('battery', 'Wait while it runs on battery'),
       check('metered', 'Wait on a metered connection'),
       h('label', { class: 'row small' }, 'CI uploads at most', upload, 'Mbit/s'),
-      // The one job scheduler, placing (Plot 13 S3): off, CI, builds, GPU jobs and screens each keep their own count here.
+      // The one job scheduler, placing (Plot 13 S3, turns S4): off, turns, CI, builds, GPU jobs and screens each keep their own count here.
       check('scheduler', 'Book jobs through the scheduler (new)'),
-      // Your turns too (S4), its own switch: they share that count and start here before perigee fills.
-      cur.scheduler ? h('div', { class: 'mcard-manners-sub' }, check('turns', 'Book my turns here too (new)'), h('p', { class: 'muted small' }, 'They share that count, and start here first once perigee fills up.')) : null,
-      h('p', { class: 'muted small' }, 'Only new work waits; running jobs finish, and the PC stays awake only while one runs. A GPU job also keeps its own job hours; "Run now" skips both. Booking through the scheduler makes CI, builds, GPU jobs and Windows screens here share one count; off, each keeps its own.'),
+      h(
+        'p',
+        { class: 'muted small' },
+        'Only new work waits; running jobs finish, and the PC stays awake only while one runs. A GPU job also keeps its own job hours; "Run now" skips both. Booking through the scheduler makes your turns, CI, builds, GPU jobs and Windows screens here share one count, and starts your turns here first once perigee fills up; off, each keeps its own.',
+      ),
     ),
   );
   box.addEventListener('toggle', () => {

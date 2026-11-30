@@ -20,6 +20,8 @@ export interface MyContraption {
   up?: boolean;
   /** Its own address, https://<name>.<domain>/, when Citadel serves apps on their own hosts (APPS_DOMAIN); absent otherwise. */
   url?: string;
+  /** Requests from minions waiting on you in it (#2460), when there are any: the count on its icon. */
+  requests?: number;
 }
 
 /** One rail entry: Citadel first (`name` null), then each contraption. */
@@ -30,6 +32,8 @@ export interface RailItem {
   icon: string | null;
   current: boolean;
   down?: boolean;
+  /** Requests from minions waiting on you in it (#2460), when there are any. */
+  requests?: number;
 }
 
 /** The rail's entries for `mine`, with `current` the contraption showing (null: Citadel's own views). None when nothing is enabled. */
@@ -62,6 +66,9 @@ export function hideRail(): void;
 
 /** Fetch your contraptions and draw the rail, or take it away when there are none. Resolves to whether there is one. */
 export function showRail(): Promise<boolean>;
+
+/** Ask for the rail's entries again and redraw it if they changed (a request's count moved, #2460). */
+export function refreshRail(): Promise<void>;
 
 /** How the rail's Install button installs the app showing, or null to hide it (#297). `own`: on the app's own page, not framed in Citadel. */
 export type InstallMode = 'prompt' | 'intent' | 'tab' | 'ios';

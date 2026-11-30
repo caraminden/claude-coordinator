@@ -3,6 +3,7 @@
 import { ago, api, h, heldWhilePressed, phase, isCoordinator, isSeen, jumpHref, schemeIcon, taskmasterLabel, threadHref, view } from './base.js';
 import { answeredItems, putBackCards, withoutCards, cardEvent, countMoved, isShipping, isWorking, itemTicket, minionCount, openPill, otherSchemes, rowTarget, schemePill, seenInScheme, stripItems, syncBadge, turnMoved, wantsBadge } from './schemecounts.js';
 import { TM_VIEW } from './mine.js';
+import { refreshRail } from './rail.js';
 import { iconSrc } from './schemes.js';
 import { askWhy, mentions } from './threadstate.js';
 import { mountTips } from './ui/tip.js';
@@ -28,7 +29,7 @@ const ticketOf = (id) => itemTicket(view, id);
 // A ready/complete/try minion you've opened since it changed goes faint and stops counting; cards count until answered.
 // A mention (#1149) goes once you've opened its chat since it came.
 /** @param {InboxItem} item */
-const faded = (item) => (item.kind === 'replies' && isSeen(/** @type {Pick<Ticket, 'id' | 'updated_at'>} */ (ticketOf(item.ticketId) ?? { id: item.ticketId, updated_at: 0 }))) || (item.kind === 'mention' && (view?.seen?.[item.ticketId] ?? 0) >= item.at);
+const faded = (item) => (item.kind === 'request' && !!item.card?.taken) || (item.kind === 'replies' && isSeen(/** @type {Pick<Ticket, 'id' | 'updated_at'>} */ (ticketOf(item.ticketId) ?? { id: item.ticketId, updated_at: 0 }))) || (item.kind === 'mention' && (view?.seen?.[item.ticketId] ?? 0) >= item.at);
 
 /**
  * The newest mention of you in each minion's chat, as its row shows it (#1149).
@@ -178,9 +179,18 @@ export const countsIfOwed = () => countsOwed && countsSoon();
 // Other schemes' news.
 const others = otherSchemes(countsSoon);
 
+let railTimer = 0;
+/** Refetch the rail's counts once a burst of request moves has passed. */
+function railSoon() {
+  clearTimeout(railTimer);
+  railTimer = window.setTimeout(refreshRail, 1500);
+}
+
 /** A chat event from the stream: refetch when it opens or settles a card, in this scheme or another. */
 /** @param {ChatEvent} event */
 export function inboxEvent(event) {
+  // A request to a contraption opened or moved (#2460): its app's count on the rail may have too.
+  if (event.kind === 'request' || event.kind === 'request_result') railSoon();
   if (view?.kind !== 'project') return;
   // Lazily, like the sidebar: home.js pulls in the app shell (core, sidebar), which a node test can't load.
   if (view.home) import('./home.js').then((m) => m.homeEvent(event));
@@ -216,7 +226,7 @@ export function inboxOtherTicket(ticket) {
 
 // What each kind of item asks of you, as a chip on its minion's row.
 /** @type {Record<string, string>} */
-const ASKS = { approval: '✋ Approve', question: '❓ Question', notice: '🔔 Notice', doc: '🗳️ Picks', secret: '🔑 Secret', plan: '📋 Plan', replies: '💬 Reply', mention: '@ Mention', quiet: '💤 Quiet', loop: '⏸ Loop guard' };
+const ASKS = { approval: '✋ Approve', question: '❓ Question', notice: '🔔 Notice', doc: '🗳️ Picks', secret: '🔑 Secret', plan: '📋 Plan', replies: '💬 Reply', mention: '@ Mention', quiet: '💤 Quiet', loop: '⏸ Loop guard', request: '📥 Request' };
 const OPEN_KEY = 'cc-inbox-open'; // whether this browser keeps the strip opened
 
 // One strip, kept across scheme pages so it doesn't flicker as they redraw. Made on first use: a module's top-level code must not call into another while they load.

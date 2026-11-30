@@ -314,7 +314,7 @@ export function rowWhy(t, st, now = Date.now()) {
 /**
  * Why an item is in your Needs you (#906), for its inbox chip's popover: what it is, since when (Pacific) and when it
  * leaves. `item` is src/inbox.ts's; `t` its minion, when this page has it. Every kind the server sends has one (the test).
- * @param {{ at: number, kind: string, card?: { notice?: unknown, doc?: unknown, secret?: unknown, stage?: number, n?: number, text?: string, by?: string } }} item @param {Row | undefined} t @param {number} [now]
+ * @param {{ at: number, kind: string, card?: { notice?: unknown, doc?: unknown, secret?: unknown, stage?: number, n?: number, text?: string, by?: string, taken?: boolean, claimed?: { name: string } | null, appTitle?: string, title?: string, why?: string } }} item @param {Row | undefined} t @param {number} [now]
  */
 export function askWhy(item, t, now = Date.now()) {
   const since = pacific(item.at, now);
@@ -334,6 +334,10 @@ export function askWhy(item, t, now = Date.now()) {
       return `The loop guard has held ${card.n === 1 ? 'a message' : `${card.n} messages`} since ${since} ("${card.text}"). Continue in its chat sends ${card.n === 1 ? 'it' : 'them'}.`;
     case 'mention':
       return `${card.by} mentioned you at ${since}: "${card.text}". It leaves once you open its chat.`;
+    case 'request':
+      return card.taken
+        ? `${card.claimed?.name ?? 'Someone'} is on it: ${card.appTitle} asked anyone on the scheme for ${card.title} at ${since}. It leaves once it's answered.`
+        : `${card.appTitle} asks you for ${card.title} since ${since}: ${card.why}. Open it from its card, or upload instead. It counts even while the minion is sealed.`;
     case 'replies':
       return `It offered one-tap replies at ${since} and waits for a go. It stops counting once you open it.`;
     default:

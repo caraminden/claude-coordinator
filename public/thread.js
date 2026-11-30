@@ -28,6 +28,7 @@ import { asSpeaker, authorKind } from './avatars.js';
 import { clamp, markQueued, messageBody, previewNodes, showTakenBack, strikeNote, unclamp, userBubble } from './bubbles.js';
 import { initSeen, leftText, narrow, phaseRows, progressUi, renderProgress, scheduleProgress } from './progress-ui.js';
 import { answerRef, answerSummary, approvalCard, loopCard, messagesBelow, planCard, questionCard, settleSpend, speaker, speakerKind, spendCard } from './cards.js';
+import { requestCard } from './requestcard.js';
 import { markHeld, refreshBranch, renderTicketHead, unpark } from './thread-head.js';
 import { openLine, startNowLine } from './worker-line.js';
 
@@ -752,6 +753,11 @@ function drawEvent(event, scroll) {
       if ((row && /** @type {Element} */ (row.querySelector('.notes')).childElementCount) === 0) /** @type {Element} */ (row).remove();
       else if (row) narrationSummary(/** @type {HTMLElement} */ (row));
     }
+  } else if (event.kind === 'request') {
+    // A minion's request to a contraption (#2460): the slim card, redrawn in place by each request_result.
+    nodes.push(requestCard(event.ticket_id, data, /** @type {number} */ (openView().ticket?.project_id)));
+  } else if (event.kind === 'request_result') {
+    openView().cards.get(data.id)?.settle(data);
   } else if (event.kind === 'plan_result') {
     openView().cards.get(data.id)?.settle(data);
   } else if (event.kind === 'ultrareview') {

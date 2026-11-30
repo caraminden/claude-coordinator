@@ -16,8 +16,8 @@ import { optimistic } from './ui/optimistic.js';
 import { appHash, appLink, classifyLink, mountLinkHandler } from './extlinks.js';
 import { menu, mountAppMenu } from './app-menu.js';
 
-/** @typedef {{ name: string; title: string; icon?: string | null; up?: boolean; url?: string }} MyContraption */
-/** @typedef {{ name: string | null; title: string; href: string; icon: string | null; current: boolean; down?: boolean }} RailItem */
+/** @typedef {{ name: string; title: string; icon?: string | null; up?: boolean; url?: string; requests?: number }} MyContraption */
+/** @typedef {{ name: string | null; title: string; href: string; icon: string | null; current: boolean; down?: boolean; requests?: number }} RailItem */
 /** @typedef {'prompt' | 'intent' | 'tab' | 'ios'} InstallMode */
 /** @typedef {Event & { prompt(): Promise<void>; userChoice: Promise<{ outcome: string }> }} InstallPromptEvent */
 /** @typedef {EventTarget & { matches: boolean }} Narrow A MediaQueryList, or in a frame an EventTarget that Citadel's state messages drive. */
@@ -105,7 +105,8 @@ export function railItems(mine, current, citadel = '/', inCitadel = false) {
     const down = c.up === false;
     // Through Citadel UI's own route (src/apps.ts kit), so a page never loads another contraption's host.
     const icon = !c.icon || down ? null : /^https?:/.test(c.icon) ? c.icon : `/apps/_citadel/icon/${c.name}`;
-    return { name: c.name, title: c.title, href: `${inCitadel ? '' : citadel}#/apps/${c.name}`, icon, current: c.name === current, down };
+    // Its minions' requests waiting on you (#2460): a count on its icon.
+    return { name: c.name, title: c.title, href: `${inCitadel ? '' : citadel}#/apps/${c.name}`, icon, current: c.name === current, down, ...(c.requests ? { requests: c.requests } : {}) };
   });
   return [{ name: null, title: 'Citadel', href: citadel, icon: `${citadel}icon.svg`, current: !items.some((i) => i.current) }, ...items];
 }
@@ -589,6 +590,14 @@ function retryIcon(pic, tile, tries = 1) {
   }, RECHECK_MS);
 }
 
+/** Ask for the rail's entries again and redraw it if they changed: a request's count moved (#2460). Nothing while it's shut away or open. */
+export async function refreshRail() {
+  if (!nav || host || nav.classList.contains('open')) return;
+  const mark = shown;
+  const items = await fetchItems();
+  if (mark === shown && nav && items && !nav.classList.contains('open') && entries(items) !== drawn) drawRail(items);
+}
+
 /** Fetch your contraptions and draw the rail, or take it away when there are none. */
 export async function showRail() {
   if (inNativeApp()) {
@@ -644,7 +653,7 @@ function drawRail(items) {
     const a = document.createElement('a');
     a.href = item.href;
     a.dataset.app = item.name ?? '';
-    a.title = item.down ? `${item.title} (unavailable)` : item.title;
+    a.title = item.down ? `${item.title} (unavailable)` : item.requests ? `${item.title} (${item.requests} request${item.requests === 1 ? '' : 's'} for you)` : item.title;
     if (item.current) {
       a.className = 'current';
       a.setAttribute('aria-current', 'page');
@@ -672,6 +681,13 @@ function drawRail(items) {
     label.className = 'label';
     label.textContent = item.title;
     a.append(pic, label);
+    if (item.requests) {
+      const n = document.createElement('span');
+      n.className = 'requests';
+      n.setAttribute('aria-hidden', 'true'); // the title says it
+      n.textContent = item.requests > 9 ? '9+' : String(item.requests);
+      a.append(n);
+    }
     // Already here: just put the switcher away.
     a.addEventListener('click', (e) => {
       if (a.classList.contains('current')) e.preventDefault();
@@ -998,6 +1014,9 @@ html.has-citadel-rail { --citadel-rail: calc(56px + env(safe-area-inset-left, 0p
 .citadel-rail .tile { display: flex; align-items: center; justify-content: center; background: #5a534c; font-weight: 650; }
 .citadel-rail a:is(.current, :hover, :focus-visible) :is(img, .tile) { opacity: 1; }
 .citadel-rail a.down .tile { opacity: 0.35; }
+.citadel-rail a { position: relative; }
+.citadel-rail .requests { position: absolute; top: 0; right: 0; min-width: 16px; height: 16px; padding: 0 4px; box-sizing: border-box; border-radius: 8px;
+  background: #dc2626; color: #fff; font: 700 10px/16px system-ui, sans-serif; text-align: center; pointer-events: none; }
 .citadel-rail a.reorder-dragging { background: #3a3530; }
 .citadel-rail a.reorder-dragging :is(img, .tile) { opacity: 1; }
 .citadel-rail .label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

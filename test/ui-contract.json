@@ -108,6 +108,7 @@
       "openRail",
       "opensApart",
       "railItems",
+      "refreshRail",
       "showRail"
     ],
     "drawers.js": [

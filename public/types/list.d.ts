@@ -32,7 +32,7 @@ export interface InboxItem {
   kind: string;
   ticketId: number;
   at: number;
-  card?: { id?: number | string; by?: string; to?: string; stage?: number; notice?: unknown; secret?: unknown; doc?: { path?: string } };
+  card?: { id?: number | string; by?: string; to?: string; stage?: number; notice?: unknown; secret?: unknown; doc?: { path?: string }; taken?: boolean };
   key: string;
   eventId?: number;
   from?: { projectId: number; scheme: string; number: number | null; kind: string; title: string };

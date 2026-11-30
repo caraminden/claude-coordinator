@@ -242,13 +242,13 @@ type Card = {
 type Ev = { id: number; kind: string; data: string };
 /** Request `id`'s card in the minion's chat as stored, and the request_results sent after it. */
 async function cardOf(id: string) {
-  const evs = (await srv.call(`/api/tickets/${minion.id}/events?after=0`)).data as unknown as Ev[];
+  const evs = (await srv.call(`/api/tickets/${minion.id}/events?after=0`)).data as Ev[];
   const mine = (kind: string) => evs.filter((e) => e.kind === kind && (JSON.parse(e.data) as Card).id === id);
   return { event: mine('request')[0], card: mine('request').map((e) => JSON.parse(e.data) as Card)[0], results: mine('request_result').map((e) => JSON.parse(e.data) as Card) };
 }
 type Item = { kind: string; key: string; eventId?: number; card: Card };
 const needsYou = async (who?: string) => ((await (who ? srv.as({ cookie: cookies[who] }) : srv.call)(`/api/projects/${project.id}/inbox`)).data.items as Item[]).filter((i) => i.kind === 'request');
-const railCount = async () => ((await srv.call('/api/contraptions/mine')).data as unknown as { name: string; requests?: number }[]).find((c) => c.name === 'peek')?.requests ?? 0;
+const railCount = async () => ((await srv.call('/api/contraptions/mine')).data as { name: string; requests?: number }[]).find((c) => c.name === 'peek')?.requests ?? 0;
 const onCard = (id: string, action: string, body: object = {}, who?: string) => (who ? srv.as({ cookie: cookies[who] }) : srv.call)(`/api/tickets/${minion.id}/requests/${id}/${action}`, body);
 
 test("a request's card: one line for an instant answer; a waiting one moves in the chat, counts in Needs-you and the rail, and Upload instead answers it", async () => {
@@ -305,7 +305,7 @@ test('Can\'t do it and Cancel from the card wake the minion; an "anyone" one som
     (await needsYou()).map((i) => [i.key, i.card.taken, i.card.claimed?.login]),
     [[`request:${id}`, true, 'josh']],
   );
-  const badge = async () => ((await srv.call('/api/projects')).data as unknown as { id: number; inbox: number }[]).find((p) => p.id === project.id)?.inbox;
+  const badge = async () => ((await srv.call('/api/projects')).data as { id: number; inbox: number }[]).find((p) => p.id === project.id)?.inbox;
   assert.equal(await badge(), 0, "Cara's badge doesn't count Josh's claim");
   assert.equal(await railCount(), 0, "Cara's rail doesn't count Josh's");
   await until('both wakes', () => wakesOf(a.data.id as string).length && wakesOf(b.data.id as string).length);

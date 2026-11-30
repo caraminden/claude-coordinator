@@ -10,7 +10,7 @@
 /** What schemePill reads of a scheme's row. @typedef {Partial<Pick<SchemeListed, 'inbox' | 'running' | 'working' | 'shipping' | 'fresh'>>} PillSource */
 
 // Chat events that open or settle a card.
-const CARD_EVENTS = new Set(['question', 'question_result', 'plan', 'plan_result', 'approval', 'approval_result']);
+const CARD_EVENTS = new Set(['question', 'question_result', 'plan', 'plan_result', 'approval', 'approval_result', 'request', 'request_result']);
 
 /** A chat event that opens or settles a card (a typed answer settles one too). */
 /** @param {EventBits} event */

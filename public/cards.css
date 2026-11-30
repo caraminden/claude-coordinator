@@ -205,3 +205,27 @@ dialog.ultra-review { --cui-dialog-width: 520px; }
 @media (max-width: 700px) { .qcard button.dismiss { min-height: 40px; } }
 .qcard button.dismiss:hover { color: var(--accent); }
 .qcard button.dismiss[hidden] { display: none; }
+
+/* A minion's request to a contraption (#2460, requestcard.js): the slim card, Cara's take A on #2455's choices page. */
+.rqcard { border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--line)); border-radius: 8px; background: var(--panel); padding: 0.55rem 0.7rem; display: flex; flex-direction: column; gap: 0.4rem; }
+.rqcard.ended { border-color: var(--line); }
+.rqcard.drop { outline: 2px dashed var(--accent); outline-offset: 2px; }
+.rqcard.instant { padding: 0.35rem 0.6rem; gap: 0.3rem; }
+.rqcard .rq-head { display: flex; align-items: center; gap: 0.5rem; min-width: 0; }
+.rqcard .rq-head > b, .rqcard .rq-line { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rqcard .rq-icon { flex: none; width: 22px; height: 22px; border-radius: 6px; object-fit: cover; display: inline-grid; place-items: center; font-size: 0.75em; font-weight: 700; background: color-mix(in srgb, var(--accent) 18%, var(--panel)); color: var(--accent); }
+.rqcard .rq-why, .rqcard .rq-end, .rqcard .rq-progress { font-size: var(--size-small); }
+.rqcard .rq-progress { display: grid; gap: 0.2rem; }
+.rqcard .rq-bar { height: 5px; border-radius: 3px; background: var(--code-bg); overflow: hidden; }
+.rqcard .rq-bar i { display: block; height: 100%; background: var(--running); transition: width 0.4s; }
+.rqcard .rq-files { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+.rqcard .rq-file { display: flex; flex-direction: column; width: 88px; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; text-decoration: none; color: inherit; font-size: 0.75em; }
+.rqcard .rq-file img, .rqcard .rq-file .rq-ext { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; background: var(--code-bg); display: grid; place-items: center; color: var(--muted); font-weight: 600; }
+.rqcard .rq-file .rq-name { padding: 0.15rem 0.3rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rqcard .rq-actions, .rqcard .rq-decline { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; }
+.rqcard .rq-decline input { flex: 1; min-width: 12rem; }
+.rqcard .rq-menu { position: relative; flex: none; }
+.rqcard .rq-menu > summary { list-style: none; cursor: pointer; padding: 0 0.4rem; border-radius: 4px; color: var(--muted); }
+.rqcard .rq-menu > summary::-webkit-details-marker { display: none; }
+.rqcard .rq-menu[open] > button { position: absolute; right: 0; top: 1.6rem; z-index: 5; white-space: nowrap; background: var(--panel); border: 1px solid var(--line); box-shadow: 0 4px 12px rgb(0 0 0 / 0.12); }
+@media (max-width: 700px) { .rqcard .rq-actions > * { min-height: 40px; } .rqcard .rq-menu > summary { padding: 0.4rem 0.6rem; } }

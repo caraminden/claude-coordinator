@@ -2421,7 +2421,8 @@ machines.screens = {
     const why = schedGate.ask([{ kind: 'screen', key, machine: machineId, scheme: projectId, size: 1, since: Date.now() }]).get(key) ?? null;
     if (!why) return null;
     const ci = store.schedJobs({ since: Date.now() - WATCH.backMs, open: true }, 5000).find((r) => r.kind === 'ci' && r.machine_id === machineId && r.started_at !== null && schedScreen(r));
-    return ci ? `a CI desktop job (${ci.key}) has been on it for ${Math.max(1, Math.round((Date.now() - ci.started_at!) / 60_000))} min` : why;
+    const busy = ci ? `a CI desktop job (${ci.key}) has been on it for ${Math.max(1, Math.round((Date.now() - ci.started_at!) / 60_000))} min` : why;
+    return `The screen on ${store.getMachine(machineId)?.name ?? 'that machine'} is busy: ${busy}. Nothing was run. Try this call again in a few minutes (a CI job holds the screen until it ends), or ask for another Windows machine.`;
   },
 };
 // Build 11 P5 (src/runner-fallback.ts): a pool job no machine could take for 10 minutes moves on: a public repo's to

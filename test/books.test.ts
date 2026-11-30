@@ -277,7 +277,7 @@ test("screen sessions on a machine switched on to the scheduler: booked at the t
   const relay = new MachineRelay(store, () => {});
   const box = store.createMachine('test-vm', 'x', 'Cara', store.createUser({ name: 'Cara', login: 'cara' }).id);
   relay.connectAgent(box, stream(), { host: 'h', command: 'fake-mcp' });
-  let busy: string | null = 'a CI desktop job (peek#9) has been on it for 4 min';
+  let busy: string | null = 'The screen on test-vm is busy: a CI desktop job (peek#9) has been on it for 4 min.';
   const took: string[] = [];
   relay.screens = { on: (id) => id === box.id, take: (s) => (took.push(s.key), busy) };
   const said: string[] = [];
@@ -289,7 +289,7 @@ test("screen sessions on a machine switched on to the scheduler: booked at the t
   assert.equal(call(1), true);
   const refused = JSON.parse(said.at(-1)!.slice(6)) as { message: { id: number; result: { isError: boolean; content: { text: string }[] } } };
   assert.deepEqual([refused.message.id, refused.message.result.isError], [1, true]);
-  assert.equal(refused.message.result.content[0]!.text, 'The screen on test-vm is busy: a CI desktop job (peek#9) has been on it for 4 min. Nothing was run. Try this call again in a few minutes (a CI job holds the screen until it ends), or ask for another Windows machine.');
+  assert.equal(refused.message.result.content[0]!.text, busy, "the scheduler's words, as the minion's tool result");
   assert.deepEqual(store.schedJobs({ kind: 'screen' }), [], 'still not held');
   busy = null;
   call(2);

@@ -728,11 +728,7 @@ export class MachineRelay {
   workers: WorkerJoin | null = null;
   /** Which of its owner's manners hold new work there now (src/owner-busy.ts OwnerBusy.held); absent in a test that builds none. */
   held: ((machineId: number) => string | null) | null = null;
-  /**
-   * The one job scheduler for screens (Plot 13 S3, src/sched-gate.ts): on a machine switched on to it, a minion's pooled
-   * Windows tools hold its screen from their first call to the turn's end (Cara, 2026-11-29, "From first use to turn
-   * end"), and `take` books it or says why it waits. Absent in a test that builds none: booked as the session opens.
-   */
+  /** On a VM switched on to the scheduler (Plot 13 S3): a minion's tools hold its screen from their first call (take: null) or are told why not; absent in a test, booked as it opens. */
   screens: { on(machineId: number): boolean; take(s: { machineId: number; key: string; projectId: number | null }): string | null } | null = null;
   /** Roles' Set up and self-tests (Build 7 M4, src/role-setup.ts); absent in a test that builds none. */
   roleSetups: RoleSetups | null = null;
@@ -1636,10 +1632,8 @@ export class MachineRelay {
       (s.gpuAsks ??= new Set()).add(call.id);
     }
     if (s.screen && !s.booked && call?.method === 'tools/call') {
-      const why = this.screens?.on(s.machineId) ? this.screens.take({ machineId: s.machineId, key: sessionId, projectId: s.projectId }) : null;
-      if (why) {
-        const name = this.store.getMachine(s.machineId)?.name ?? 'its machine';
-        const text = `The screen on ${name} is busy: ${why}. Nothing was run. Try this call again in a few minutes (a CI job holds the screen until it ends), or ask for another Windows machine.`;
+      const text = this.screens?.on(s.machineId) ? this.screens.take({ machineId: s.machineId, key: sessionId, projectId: s.projectId }) : null;
+      if (text) {
         s.res.write(`data: ${JSON.stringify({ message: { jsonrpc: '2.0', id: call.id, result: { content: [{ type: 'text', text }], isError: true } } })}\n\n`);
         return true;
       }

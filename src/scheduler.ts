@@ -280,7 +280,7 @@ interface Room {
   n: number;
   /** The most the whole place may use: its share of its threads, less its reserve. */
   most: number;
-  /** What the whole place uses: the larger of its books and its measure, plus the books of jobs no sample has seen; a PC's holds its VMs' jobs too. */
+  /** What the whole place uses: its measure (else its books), plus the books of jobs no sample has seen; a PC's holds its VMs' jobs too. */
   pc: number;
   /** Its books: the sizes of its jobs a sample has seen, and of those none has. */
   books: { seen: number; unseen: number };
@@ -299,6 +299,14 @@ interface Room {
   turns: Map<number | null, number>;
 }
 
+/**
+ * What a whole place uses of the jobs its samples have seen: its measure, else their books.
+ * shortcut: the measure wins even under the books (a seen 6-thread build measured at 1 leaves 7 of 8), where section 6
+ * says the larger of the two; taking the larger books a PC's 8 idle turns at 24 threads and leaves its CI none, so which
+ * it is waits on Plot 13's Overseer (#2428's board, asked 2026-11-30).
+ */
+const wholeOf = (seen: number, measured: number | null | undefined) => (measured == null ? seen : Math.round(measured));
+
 function roomOf(p: Place, n: number): Room {
   const r: Room = { p, n, most: p.threads === null ? Infinity : Math.floor(p.threads * (p.share ?? SCHED.share)) - (p.reserve ?? 0), pc: 0, books: { seen: 0, unseen: 0 }, up: null, guests: 0, kinds: new Map(), mem: p.memFree ?? null, screens: new Set(), ran: new Set(), session: false, turns: new Map() };
   let seen = 0;
@@ -310,8 +318,7 @@ function roomOf(p: Place, n: number): Room {
   }
   r.books = { seen, unseen };
   // Whole threads, as Plot 11 counted them: an idle VM's 0.1 of a thread never kept a 4-thread job off its 4 threads (#2484).
-  // The larger of the books and the measure (section 6): a seen build measured at 1 thread still holds the 6 it is booked at.
-  r.pc = Math.max(seen, Math.round(p.measured ?? 0)) + unseen;
+  r.pc = wholeOf(seen, p.measured) + unseen;
   r.ran = new Set(p.jobs.filter((j) => j.kind !== 'screen' && j.screen && !j.starting).map((j) => j.scheme ?? null));
   return r;
 }
@@ -361,7 +368,7 @@ export function place(i: PlaceIn): Answer[] {
     if (!vms.length) continue;
     const sum = (f: (v: Room) => number) => vms.reduce((n, v) => n + f(v), 0);
     r.guests = sum((v) => v.books.seen + v.books.unseen);
-    r.pc = Math.max(r.books.seen + sum((v) => v.books.seen), Math.round(r.p.measured ?? 0)) + r.books.unseen + sum((v) => v.books.unseen);
+    r.pc = wholeOf(r.books.seen + sum((v) => v.books.seen), r.p.measured) + r.books.unseen + sum((v) => v.books.unseen);
   }
   const held = new Set<Room>();
   // Its owner's turn goes ahead of CI on their own PC (Cara, 2026-11-29, picked "Owner's turns first"): held from the gate's claims, and from turns this look.

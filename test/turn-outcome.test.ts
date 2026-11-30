@@ -47,6 +47,11 @@ const rows: [string, TurnEnd, Partial<ReturnType<typeof outcome>>][] = [
   [`switched ${RETRIES.switch.cap} times in a row: waits out the limit`, end({ turn: onAccount({ retries: { switch: RETRIES.switch.cap } }), account: 'ready' }), { kind: 'limit', switchesSpent: RETRIES.switch.cap, retry: { via: 'limit', retries: { limit: 1 } } }],
   ['a Codex limit never switches Claude accounts', end({ turn: onAccount({ codex: true }) }), { kind: 'limit', askAccount: undefined }],
   ['an expired sign-in on account 2 asks the account pick', end({ turn: { person: 7, account: 2, result: { error: true, text: 'API Error: 401 authentication_error' } } }), { kind: 'switch-account', authFailed: true, askAccount: true }],
+  [
+    'a login past its time limit is a refused sign-in (Failed to authenticate)',
+    end({ turn: { person: 7, account: 2, result: { error: true, text: 'Failed to authenticate: this login reached its time limit and cannot be renewed. Run `claude auth login` to sign in again.' } } }),
+    { kind: 'switch-account', authFailed: true, askAccount: true },
+  ],
   ['an expired sign-in with no other account fails', end({ turn: { person: 7, account: 2, result: { error: true, text: 'API Error: 401 authentication_error' } }, account: null }), { kind: 'failed', authFailed: true }],
   ['account 1 on the host has no sign-in of ours', end({ turn: { person: 7, account: 1, result: { error: true, text: 'API Error: 401 authentication_error' } } }), { kind: 'failed', authFailed: false }],
   ['an API key out of credit stops the key and asks the account pick (#2487)', end({ turn: { person: 7, account: 9, result: { error: true, text: 'API Error: 400 Your credit balance is too low to access the Anthropic API.' } } }), { kind: 'switch-account', authFailed: true, askAccount: true }],
@@ -131,4 +136,11 @@ test('a SIGABRT is put down to claude aborting itself, with the cause its stderr
   assert.match(killed([heap, eagain]), /it couldn't start a thread or a process\./);
   assert.match(killed(['FATAL ERROR: JavaScript heap out of memory']), /its last output says it ran out of memory\./);
   assert.match(killed([], 'SIGKILL'), /^Killed by SIGKILL from outside Citadel\./);
+});
+
+test('isAuthFailure knows the dead-login wording (#2490)', async () => {
+  const { isAuthFailure } = await import('../src/claude-link.ts');
+  const text = 'Failed to authenticate: this login reached its time limit and cannot be renewed. Run `claude auth login`';
+  assert.equal(isAuthFailure(text), true);
+  assert.equal(isAuthFailure('You have hit your usage limit'), false);
 });

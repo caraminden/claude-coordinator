@@ -109,7 +109,7 @@ export const AUTH_VARS = ['ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_API_KEY', 'CLAUDE_C
 
 /** Turn errors that mean the sign-in itself was refused, not a limit or an outage. */
 export function isAuthFailure(text: string): boolean {
-  return /\b401\b|authentication_error|invalid (x-)?api[ -]key|invalid bearer token|oauth token (has )?(expired|revoked)|token (has )?expired|please run \/login/i.test(text);
+  return /\b401\b|authentication_error|invalid (x-)?api[ -]key|invalid bearer token|oauth token (has )?(expired|revoked)|token (has )?expired|please run \/login|failed to authenticate|cannot be renewed|reached its time limit|claude auth login/i.test(text);
 }
 
 /** Most Claude accounts one person may link (#779): each is its own config folder, so its own sign-in. */

@@ -3958,7 +3958,7 @@ export class Runner {
       out = outcome({ ...end, account: pick ? ('resetAt' in pick ? 'all-limited' : 'ready') : null });
     }
     if (out.kind === 'switch-account' && out.retry && pick && !('resetAt' in pick)) {
-      const why = limit ? out.reason! : turn!.account === API_ACCOUNT ? `Your API key stopped working (${out.reason}): it's off until you add it again in Settings → Your account → Claude.` : `This account's Claude sign-in expired: link it again in Settings → Your account.`;
+      const why = limit ? out.reason! : turn!.account === API_ACCOUNT ? `Your API key stopped working (${out.reason}): it's off until you add it again in Settings → Your account → Claude.` : `This account's Claude sign-in expired: link it again in Settings → Your account → Claude.`;
       this.emit(ticketId, 'note', { text: `${why}\nCarrying on with ${pick.label} (account ${pick.n}): this turn picks up where it stopped.` });
       // Owed until its turn takes it (takeQueue): it waits behind this turn's save, and the turn's own record is gone,
       // so a restart meanwhile would otherwise leave nothing to say it carries on (A1, #1286).

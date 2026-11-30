@@ -49,7 +49,7 @@ export const PARTS: Part[] = [
   { name: 'my-instructions', label: 'My instructions', page: '/my-instructions', where: 'Settings → My instructions', words: 'my own personal instructions' },
   { name: 'citadel-wide-instructions', label: 'Citadel-wide instructions', page: '/app-instructions', where: 'Settings → Citadel-wide (admins)', words: 'citadel wide global instructions' },
   // Settings
-  { name: 'claude-login', label: 'Your Claude login', page: '/account', where: 'Settings → Your account', words: 'claude login link subscription account' },
+  { name: 'claude-login', label: 'Claude', page: '/account', where: 'Settings → Your account → Claude', words: 'claude login link subscription account expired relink sign in again' },
   { name: 'github-login', label: 'Your GitHub login', page: '/account', where: 'Settings → Your account', words: 'github login account' },
   { name: 'secrets', label: 'Secrets', page: '/account', where: 'Settings → Your account', words: 'secrets keys passwords api' },
   { name: 'password', label: 'Change your password', page: '/account', where: 'Settings → Your account', words: 'password change sign in' },

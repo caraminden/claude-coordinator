@@ -912,7 +912,7 @@ export class ContraptionTurns {
     // A Codex turn's 401 is OpenAI's: it says nothing about the Claude sign-in.
     if (!codex && isAuthFailure(why)) {
       if (!place.host || (place.account ?? 1) > 1) this.claude.expire(req.person, place.account);
-      return error('no_plan', "This person's Claude sign-in was refused: they need to link it again in Citadel");
+      return error('no_plan', "This person's Claude sign-in was refused: they need to link it again in Citadel (Settings → Your account → Claude)");
     }
     // SIGTERM from outside the turn (#1382): a Citadel restart (systemd stops every process of the service, claude
     // with it, while the server lingers a few seconds), or a stray `pkill`. Its work so far is in the session's

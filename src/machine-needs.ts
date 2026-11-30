@@ -261,7 +261,7 @@ export function lackedNote(where: string, missing: readonly string[]): string {
 export const ownNeedKeys = (store: Pick<Store, 'settingKeys'>) => store.settingKeys(OWN).flatMap((k) => (/^needs:\d+$/.test(k) ? [Number(k.slice(OWN.length))] : []));
 
 export interface NeedsDeps {
-  store: Pick<Store, 'getSetting' | 'setSetting' | 'deleteSetting' | 'settingKeys' | 'getTicket' | 'listProjects'>;
+  store: Pick<Store, 'getSetting' | 'setSetting' | 'deleteSetting' | 'settingKeys'> & { getTicket(id: number): Pick<Ticket, 'project_id' | 'status'> | undefined; listProjects(): readonly { id: number }[] };
   repo: Pick<RepoNeedsCache, 'get'>;
   now: () => number;
 }

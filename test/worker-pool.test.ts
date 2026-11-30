@@ -880,3 +880,25 @@ test("perigee's own summary carries its last reading, and what holds it down whe
   assert.deepEqual([p.turns.summary().reading, p.turns.summary().pressed], [{ cpu: 70, mem: 2 }, 'CPU pressure 70%']);
   p.turns.stop();
 });
+
+// Machine needs N1: perigee is filtered too. A turn whose needs perigee's box lacks goes to a machine that has them,
+// and with none, waits saying why; a turn with no needs places as before.
+test("perigee lacking a minion's need: its turn takes a machine; with none it waits, saying why", async () => {
+  const at = Date.now();
+  const one: MachinePlace = { id: 7, name: 'one', owner: 1, cap: 3, block: null, away: null, load: { reading: { cpu: 10, mem: 0 }, box: ok, at }, priority: null, room: null };
+  const why = 'perigee: it has no cargo, which this minion needs';
+  const home = (id: number) => (id === 5 ? { why, never: true as const } : null);
+  const l = line({}, { machines: () => [one], mark: () => null, nameOf: () => 'one', takes: () => null, stuck: () => {}, home });
+  l.turns.setSize(3, 'Cara', 7);
+  l.turns.enter(6);
+  l.turns.enter(5);
+  assert.deepEqual([l.turns.placeOf(6), l.turns.placeOf(5)], [0, 7], 'no needs: perigee as before; lacking one: the machine');
+  l.turns.stop();
+  const none = line({}, { machines: () => [], mark: () => null, nameOf: () => 'none', takes: () => null, stuck: () => {}, home });
+  assert.equal(none.turns.enter(5), false, 'perigee has room, but not what it needs');
+  assert.equal(none.turns.wait(5)?.held, `${why}; it waits for a machine that has it`);
+  assert.deepEqual([none.turns.enter(6), none.turns.placeOf(6)], [true, 0], 'one with no needs takes perigee past it');
+  none.turns.pump();
+  assert.deepEqual([none.turns.has(5), none.started], [true, []], 'the line moved, and it still waits');
+  none.turns.stop();
+});

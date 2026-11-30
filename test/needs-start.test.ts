@@ -1,0 +1,71 @@
+import assert from 'node:assert/strict';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, test } from 'node:test';
+import { Store } from '../src/db.ts';
+import type { Has, RunnerNeeds } from '../src/machine-needs.ts';
+import { Runner } from '../src/runner.ts';
+import { fakeClaude, stopTurns, testPins } from './helpers.ts';
+import { until } from './wait.ts';
+testPins();
+
+const root = mkdtempSync(join(tmpdir(), 'needs-start-'));
+after(async () => {
+  await stopTurns(root);
+  rmSync(root, { recursive: true, force: true }); // timing-ok: own temp dir
+});
+process.env.CLAUDE_CONFIG_DIR = join(root, 'claude');
+
+// Machine needs N1 (specs/machine-needs.md section 5): a need that went missing since the place last answered stops
+// the start in the turn's own box, before any model call. The place's answer is corrected and the turn goes back in
+// line, where it now waits for a place that has it.
+const log = join(root, 'claude.log');
+const fake = fakeClaude(root, { log: { path: log } });
+
+test('a need missing at turn start: no Claude starts, the place is corrected, and the turn waits in line saying why', async () => {
+  const store = new Store(join(root, 'test.db'));
+  const project = store.createProject('P', null);
+  const t = store.createTicket({ project_id: project.id, title: 'T', permission_mode: 'default', created_by: 'Cara' });
+  store.setTicketDir(t.id, root, null);
+  const runner = new Runner(
+    store,
+    () => {},
+    () => ({}),
+    fake,
+  );
+  const need = 'zig-not-on-any-path';
+  let home: Has | null = null;
+  const missed: unknown[] = [];
+  const needs: RunnerNeeds = {
+    of: () => [need],
+    atPerigee: () => [need],
+    own: () => [need],
+    home: () => ({ box: 'host', has: home }),
+    has: () => null,
+    windows: () => false,
+    missed: (at, missing) => {
+      missed.push({ at, missing });
+      home = { ...home, ...Object.fromEntries(missing.map((n) => [n, { ok: false, at: Date.now() }])) };
+    },
+  };
+  runner.needs = needs;
+  runner.send(t.id, 'Cara', 'build it');
+  await until('the start check to correct perigee', () => missed.length > 0);
+  assert.deepEqual(missed, [{ at: { box: 'host' }, missing: [need] }], "perigee's host box, the one it was placed in");
+  await until('the turn to be back in line', () => !runner.isRunning(t.id) && runner.turnLine.has(t.id));
+  assert.equal(existsSync(log), false, 'no Claude process started');
+  assert.equal(runner.turnLine.wait(t.id)?.held, `perigee: it has no ${need}, which this minion needs; it waits for a machine that has it`);
+  const notes = store.eventsOfKinds(t.id, ['note']).map((e) => JSON.parse(e.data).text as string);
+  assert.ok(
+    notes.some((n) => n.startsWith(`Its turn didn't start on perigee: ${need} is missing there now`)),
+    notes.join('\n'),
+  );
+  assert.notEqual(store.getTicket(t.id)!.status, 'error', 'a miss is no failure');
+  // Once perigee has it again (installed, then answered at a refresh), the same turn runs there.
+  home = { [need]: { ok: true, at: Date.now() } };
+  runner.needs = { ...needs, atPerigee: () => [], of: () => [] };
+  runner.turnLine.pump();
+  await until('the turn to run once perigee has it', () => existsSync(log));
+  await until('the turn to end', () => !runner.isRunning(t.id) && store.getTicket(t.id)!.status !== 'running');
+});

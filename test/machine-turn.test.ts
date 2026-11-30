@@ -448,7 +448,8 @@ test("a machine turn's environment carries no Claude or GitHub sign-in", () => {
 
 test('a turn placed on a machine starts, streams, steers, survives a server restart and ends there', async () => {
   // HOME is the scratch root: a scheme's folder must be under the server's home, and on CI the temp folder isn't under the runner's.
-  const env = { HOME: root, CLAUDE_BIN: claude, ANTHROPIC_API_KEY: 'the-servers-key', PATH: `${bin}:${process.env.PATH}` };
+  // A worker that stopped syncing counts as here for 4 s, not 10: so a stop while it is away ends it at its SIGTERM, 5 s on, not its SIGKILL at 15 (burn-in, #2478).
+  const env = { HOME: root, CLAUDE_BIN: claude, ANTHROPIC_API_KEY: 'the-servers-key', PATH: `${bin}:${process.env.PATH}`, CITADEL_WORKER_HERE_MS: '4000' };
   srv = await bootServer({ root, env });
   procs.push(srv.proc);
   const turnsDir = join(srv.data, 'run', 'turns');

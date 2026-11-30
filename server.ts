@@ -1049,6 +1049,7 @@ runner.needs = {
 };
 const workers = new WorkerJoin({
   store,
+  hereMs: config.workerHereMs,
   // Its row names the schemes whose turns skip it for want of mise (#2456).
   noMise: (m) => store.listProjects().flatMap((p) => (repoNeeds.get(p.id)?.mise && lendsRole(store, m, 'turns', p, [m.owner_id ?? -1]) ? [p.name] : [])),
   lends: (m) => machines.lendsWorker(m),

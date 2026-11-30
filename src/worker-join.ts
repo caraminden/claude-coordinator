@@ -127,6 +127,8 @@ export interface WorkerJoinDeps {
   accountsThere?: AccountsThere;
   /** The schemes its turns are lent to whose repo needs mise (src/machine-needs.ts). */
   noMise?: (m: Machine) => string[];
+  /** HERE_MS, which a test turns down (CITADEL_WORKER_HERE_MS). */
+  hereMs?: number;
   now: () => number;
 }
 
@@ -143,12 +145,14 @@ export class WorkerJoin {
 
   constructor(d: WorkerJoinDeps) {
     this.d = d;
+    this.hereMs = d.hereMs ?? HERE_MS;
   }
+  private readonly hereMs: number;
 
   /** Its worker is running and reaches this server: turns there go on, and can start. */
   here(machineId: number): boolean {
     const at = this.d.info(machineId)?.at;
-    return at !== undefined && this.d.now() - at < HERE_MS;
+    return at !== undefined && this.d.now() - at < this.hereMs;
   }
 
   private kept(machineId: number): Kept | null {
@@ -173,7 +177,7 @@ export class WorkerJoin {
   refuses(machineId: number, from: unknown): boolean {
     const facts = this.facts.get(machineId);
     if (typeof from === 'string' && from === facts?.boot) return false;
-    if (!facts || this.d.now() - facts.at >= HERE_MS) return false;
+    if (!facts || this.d.now() - facts.at >= this.hereMs) return false;
     // A program's own new boot syncs once before its first word, and one replaced syncs until it hears: only a sync with no header is an agent's block.
     if (typeof from === 'string') return true;
     if (!this.twice.has(machineId) || this.d.now() - this.twice.get(machineId)! > 30_000) this.d.changed();
@@ -282,7 +286,7 @@ export class WorkerJoin {
       boot,
       at: now,
       // Another program spoke for this machine a moment ago: it is told, and ends its turns, before this one takes any.
-      since: !was || was.boot === boot ? (was?.since ?? 0) : now - was.at < HERE_MS ? now : 0,
+      since: !was || was.boot === boot ? (was?.since ?? 0) : now - was.at < this.hereMs ? now : 0,
       host: text(body.host, 80),
       wsl: body.wsl === true,
       caps: cleanCaps(body.caps),
@@ -305,7 +309,7 @@ export class WorkerJoin {
     this.keep(machine.id, { installed, host: facts.host, wsl: facts.wsl, caps: facts.caps, seen: now - seen > 5 * 60_000 ? now : seen });
     this.heardTest(machine.id, body.test);
     const test = this.tests.get(machine.id);
-    return { ...(await this.wanted()), on: this.d.lends(machine), test: test ? test.id : null, ships: this.d.ships(machine.id), wait: now - facts.since < HERE_MS, caps: this.pageCaps(machine.id) };
+    return { ...(await this.wanted()), on: this.d.lends(machine), test: test ? test.id : null, ships: this.d.ships(machine.id), wait: now - facts.since < this.hereMs, caps: this.pageCaps(machine.id) };
   }
 
   /** The caps its owner set on the Machines page for Minion turns (Build 7 M3); the worker holds these where set, raising that PC's threads and memory to them through its root helper (#2085). */

@@ -118,6 +118,7 @@ export const WRITES = [
   'poolPrune',
   'bookJobs',
   'booksSweep',
+  'schedWouldSave',
 ];
 
 /**

@@ -1,6 +1,6 @@
 // Claude Coordinator: a shared web UI over headless Claude Code sessions.
 import { fillFor, retroWake } from './src/cabal-start.ts';
-import './src/host-signals.ts'; // first: a test server's fixed zone (TZ) is set before any module reads the clock (#1485)
+import { cores as hostCores } from './src/host-signals.ts'; // first: a test server's fixed zone (TZ) is set before any module reads the clock (#1485)
 import { flagUnbacked, FLAG_KEY } from './src/backup-flag.ts';
 import { execFile, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -54,7 +54,8 @@ import { buildOwnerKey, SCHEMA_VERSION, Store, type Artifact, type CiNumberStep,
 import { moveEventsOffThread } from './src/events-db.ts';
 import { isVm, MachineRelay } from './src/machines.ts';
 import { SERVER_TOOLS, ServerToolSessions, serverToolsFor } from './src/server-tools.ts';
-import { setupFailed } from './src/machine-roles.ts';
+import { type Role, setupFailed } from './src/machine-roles.ts';
+import { SchedWatch, WATCH, type WatchPlace } from './src/sched-watch.ts';
 import { MachinePools } from './src/machine-pools.ts';
 import { RepoNeedsCache } from './src/toolchain.ts';
 import { MachineCopies, wireCopies } from './src/machine-away.ts';
@@ -102,7 +103,7 @@ import { serverWorkWatch } from './src/server-work.ts';
 import { every, stopAll, type Job } from './src/every.ts';
 import { BooksIngest } from './src/books-ingest.ts';
 import { HeavyPlacer } from './src/heavy-place.ts';
-import { type DiskSaid, diskBudget, diskUse, lowDisk, type PcUse, type PoolPc, RunnerPool } from './src/runner-pool.ts';
+import { type DiskSaid, diskBudget, diskUse, lowDisk, needsOf, type PcUse, type PoolPc, RunnerPool } from './src/runner-pool.ts';
 import { MachineNotices } from './src/machine-notices.ts';
 import { POOL as RUNNER_POOL } from './src/runner-pool.ts';
 import { PcMeter, type ReplayResult } from './src/pc-meter.ts';
@@ -2596,6 +2597,68 @@ const runnerPool = new RunnerPool({
       }),
   ...(PREVIEW || BOOT_CHECK ? {} : { fallback: poolFallback }),
 });
+// The scheduler, watching only (Plot 13 S1): every place as it is now, for place() to say where it would have put each job.
+function schedPlaces(): WatchPlace[] {
+  const projects = store.listProjects();
+  const pcs = new Map(poolPcs().map((m) => [m.id, m]));
+  const now = Date.now();
+  const places: WatchPlace[] = [
+    {
+      id: 'perigee',
+      type: 'perigee',
+      name: 'perigee',
+      os: ['linux'],
+      threads: hostCores(),
+      // shortcut: perigee's room is its books alone, with nothing set aside for the server; S5 measures it (spec section 9).
+      takes: { turn: { schemes: 'all', jobs: runner.turnLine.size() }, build: { schemes: 'all' }, ci: { schemes: 'all' }, 'cloud-step': { schemes: 'all' } },
+    },
+  ];
+  for (const m of store.listMachines()) {
+    if (m.owner_id === null) continue;
+    const roles = store.machineRoles(m.id);
+    const role = (r: Role) => roles.find((x) => x.role === r && x.on);
+    const lent = (r: Role) => projects.filter((p) => lendsRole(store, m, r, p, [m.owner_id!])).map((p) => p.id);
+    const ci = pcs.get(m.id);
+    const windows = !!machines.runnerHost(m.id, 'windows');
+    // The whole PC's measure, as the pool reads it; a machine lending no CI is read the same way.
+    const pc = ci ? ci.pc : withBuilds(m.id, ciLoad.pcThreads(m.id, now, RUNNER_POOL.pcWindowMs, windows));
+    const takes: WatchPlace['takes'] = {};
+    if (ci) takes.ci = { schemes: ci.schemes, threads: ci.cap ?? ci.limit, measured: ci.cpu?.length ? ci.cpu.reduce((n, r) => n + r.threads, 0) : null };
+    // The owner's limits stay as "at most this much for this kind" (section 6); the turn line's Auto size is the most turns there.
+    const turns = role('turns');
+    if (turns) takes.turn = { schemes: lent('turns'), jobs: runner.turnLine.size(m.id), ...(turns.caps.threads == null ? {} : { threads: turns.caps.threads }) };
+    const builds = role('builds');
+    if (builds) takes.build = { schemes: lent('builds'), ...(builds.caps.threads == null ? {} : { threads: builds.caps.threads }) };
+    if (role('gpu')) takes.gpu = { schemes: lent('gpu'), jobs: 1 };
+    if (role('screen')) takes.screen = { schemes: lent('screen'), jobs: 1 };
+    if (!Object.keys(takes).length) continue;
+    places.push({
+      ...{ id: `m${m.id}`, type: 'machine', name: m.name, owner: m.owner_id, priority: m.priority ?? null, vm: isVm(m), gpu: !!role('gpu'), takes },
+      ...(ci ? { os: ci.os, session: ci.session, msvc: ci.msvc ?? null } : {}),
+      threads: pc?.threads ?? storedReport(m)?.threads ?? null,
+      measured: pc?.used ?? null,
+      ...(ci?.share === undefined ? {} : { share: ci.share }),
+      off: ci?.off ?? (machines.isOnline(m.id) ? null : 'is offline'),
+    });
+  }
+  return places;
+}
+const schedWatch = new SchedWatch({
+  store,
+  places: schedPlaces,
+  first: () => store.listProjects().find((p) => liveSlug && repoSlug(p.repo_url)?.toLowerCase() === liveSlug.toLowerCase())?.id ?? null,
+  // A CI job's needs are in its labels, which the pool's books keep.
+  needs: (row) => {
+    const p = row.kind === 'ci' && row.project_id !== null ? store.getProject(row.project_id) : null;
+    const labels = p && store.poolLabels(row.key);
+    if (!p || !labels) return null;
+    const n = needsOf(JSON.parse(labels) as string[], p.name, buildsRust(p));
+    return { os: n.os, screen: n.session, msvc: !!n.msvc };
+  },
+  now: Date.now,
+  log: (line) => console.log(line),
+});
+if (!BOOT_CHECK && !PREVIEW) every('sched watch', WATCH.everyMs, () => void schedWatch.tick(), 45_000);
 // What each lent PC adds (friends' PCs F6): the nightly day books and the replay, on perigee's heavy slot.
 const pcMeter = new PcMeter({
   store,

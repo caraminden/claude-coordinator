@@ -380,6 +380,7 @@ export const SCHEMA_HISTORY = [
   [134, "machine_days, machine_spells, pool_replay_days: what each lent PC adds (friends' PCs F6, #2413)"],
   [135, 'machine_jobs: #2426\'s 66 leaked test jobs ("ran here; exit 5") deleted (#2450)'],
   [136, 'sched_jobs: the books, a row for every job of every kind as its placer placed it (Plot 13 S0, #2431)'],
+  [137, 'sched_would: where the scheduler, watching only, would have put each job in the books (Plot 13 S1, #2432)'],
 ] as const;
 export const SCHEMA_VERSION = SCHEMA_HISTORY.at(-1)![0];
 

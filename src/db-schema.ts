@@ -1019,4 +1019,17 @@ CREATE TABLE IF NOT EXISTS sched_jobs (
 );
 CREATE INDEX IF NOT EXISTS sched_jobs_asked ON sched_jobs(asked_at);
 CREATE INDEX IF NOT EXISTS sched_jobs_open ON sched_jobs(ended_at);
+CREATE TABLE IF NOT EXISTS sched_would (
+  kind TEXT NOT NULL,
+  key TEXT NOT NULL,
+  at INTEGER NOT NULL,
+  state TEXT NOT NULL,
+  place TEXT,
+  why TEXT,
+  rung INTEGER NOT NULL,
+  line INTEGER NOT NULL,
+  size REAL NOT NULL,
+  measured INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (kind, key)
+) WITHOUT ROWID;
 `;

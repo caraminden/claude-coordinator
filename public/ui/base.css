@@ -476,8 +476,10 @@
   display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--citadel-space-2); padding: var(--citadel-space-2) var(--citadel-space-3);
   border-top: 1px solid var(--citadel-border);
 }
-:where(.cui-request-reason) { display: flex; flex-wrap: wrap; gap: var(--citadel-space-2); flex: 1; margin: 0; }
+:where(.cui-request-reason) { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--citadel-space-2); flex: 1; margin: 0; }
 :where(.cui-request-reason > .cui-input) { flex: 1 1 14rem; min-width: 0; }
+:where(.cui-request-foot > a.cui-btn) { text-decoration: none; }
+@media (max-width: 800px) { :where(.cui-request-reason > .cui-input) { flex-basis: 100%; } }
 :where(.cui-request-list) { display: flex; flex-direction: column; gap: var(--citadel-space-2); font: var(--citadel-size-body)/1.45 var(--citadel-font); color: var(--citadel-text); }
 :where(.cui-request-rows) { display: flex; flex-direction: column; gap: var(--citadel-space-2); margin: 0; padding: 0; list-style: none; }
 :where(.cui-request-open) {

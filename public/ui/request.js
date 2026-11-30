@@ -272,7 +272,7 @@ export function requestFrame(opts) {
 export function requestList({ requests, app, onOpen, last }) {
   const box = el('div', 'cui-request-list');
   if (!requests.length) {
-    const empty = emptyState('Nothing asked of you right now', `When a minion needs something from ${app}, it shows up here.`, { mark: '·', tone: 'neutral' });
+    const empty = emptyState('Nothing asked of you right now', `When a minion needs something from ${app}, it shows up here.`, { mark: '✓', tone: 'ok' });
     if (last) empty.querySelector('.cui-empty-text')?.append(el('span', 'cui-request-last', last));
     box.append(empty);
     return box;

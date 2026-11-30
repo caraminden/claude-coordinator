@@ -823,7 +823,7 @@ background: var(--citadel-warn-tint);</code></pre></div>
           </div>
           <footer class="cui-request-foot"><a class="cui-btn" href="#" target="_top">Back to Citadel</a></footer>
         </section>
-        <div class="cui-request-list"><div class="cui-empty" data-tone="neutral"><span class="cui-empty-mark" aria-hidden="true">·</span><div class="cui-empty-text"><b>Nothing asked of you right now</b><span>When a minion needs something from Peek Auras, it shows up here.</span></div></div></div>
+        <div class="cui-request-list"><div class="cui-empty" data-tone="ok"><span class="cui-empty-mark" aria-hidden="true">✓</span><div class="cui-empty-text"><b>Nothing asked of you right now</b><span>When a minion needs something from Peek Auras, it shows up here.</span></div></div></div>
       </div>
       <div class="mk-about">
         <p>Where a request's link lands in your app (Cara, 2026-11-29, picked "A shared frame every app uses"): a minion asked with <code>contraption_request</code>, your server answered 202 with this page's path, and the person opened it from the card in Citadel. You fill only the middle; the frame draws the rest, so people learn it once. Send shows "Sending…" while your <code>onSend</code> runs and puts the ask back with a Retry toast if it throws; Can't do it asks for a reason (what <code>/decline</code> takes) and shows the decline at once. A request ended in Citadel shows "Answered in Citadel" or "Cancelled" and no middle. Times are Pacific. The list is <code>requestList()</code>: a row per open request linking to its page, or this empty state.</p>
@@ -1260,8 +1260,10 @@ row.innerHTML =
   display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--citadel-space-2); padding: var(--citadel-space-2) var(--citadel-space-3);
   border-top: 1px solid var(--citadel-border);
 }
-.cui-scope .cui-request-reason { display: flex; flex-wrap: wrap; gap: var(--citadel-space-2); flex: 1; margin: 0; }
+.cui-scope .cui-request-reason { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--citadel-space-2); flex: 1; margin: 0; }
 .cui-scope .cui-request-reason > .cui-input { flex: 1 1 14rem; min-width: 0; }
+.cui-scope .cui-request-foot > a.cui-btn { text-decoration: none; }
+@media (max-width: 800px) { .cui-scope .cui-request-reason > .cui-input { flex-basis: 100%; } }
 .cui-scope .cui-request-list { display: flex; flex-direction: column; gap: var(--citadel-space-2); font: var(--citadel-size-body)/1.45 var(--citadel-font); color: var(--citadel-text); }
 .cui-scope .cui-request-rows { display: flex; flex-direction: column; gap: var(--citadel-space-2); margin: 0; padding: 0; list-style: none; }
 .cui-scope .cui-request-open {

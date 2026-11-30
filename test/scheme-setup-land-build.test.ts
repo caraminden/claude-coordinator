@@ -378,15 +378,16 @@ test('claims (#2234): with CLAIMS_GENERATED unset a generated file is refused as
   const build = b.at('build/1');
   const res = b.run(1, '--into', 'build/1', 'f1.txt');
   assert.equal(res.status, 1);
-  assert.match(res.stderr, /map\.txt \(unclaimed\) changes or removes lines #2 merged in \(line 1\): only add to an unclaimed file/);
+  // Both feeders made map.txt, so it adds lines at their merge-base and the claims pass it (#2467); the rebase refuses.
+  assert.match(res.stderr, /the rebase onto build\/1 failed/);
   assert.equal(b.at('build/1'), build);
   // CLAIMS_GENERATED alone would skip the claims with nothing making the file again: refused. CLAIMS_REGENERATE alone
-  // does nothing: the claims refuse as today.
+  // does nothing: the rebase refuses as with neither.
   const alone = generated({ CLAIMS_GENERATED: MAP.CLAIMS_GENERATED });
   assert.equal(alone.two.status, 1, alone.two.stderr);
   assert.match(alone.two.stderr, /CLAIMS_GENERATED is set but CLAIMS_REGENERATE, the command making its files, is not, so nothing merged/);
   b = generated({ CLAIMS_REGENERATE: MAP.CLAIMS_REGENERATE });
-  assert.match(b.run(1, '--into', 'build/1', 'f1.txt').stderr, /map\.txt \(unclaimed\) changes or removes lines #2 merged in/);
+  assert.match(b.run(1, '--into', 'build/1', 'f1.txt').stderr, /the rebase onto build\/1 failed/);
 });
 
 // Plot 12's retro (#2467): an unclaimed hub file went to the first feeder in, so every later one was refused.

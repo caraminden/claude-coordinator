@@ -526,7 +526,8 @@ test('claims (#2234): with CLAIMS_GENERATED unset a generated file is refused as
   const before = tipOf(r, 'build/3');
   const res = into(r, [OK]);
   assert.equal(res.status, 1);
-  assert.match(res.stderr, /map\.txt \(unclaimed\) changes or removes lines #2 merged in \(line 1\): only add to an unclaimed file/);
+  // Both feeders made map.txt, so it adds lines at their merge-base and the claims pass it (#2467); the rebase refuses.
+  assert.match(res.stderr, /the rebase onto build\/3 failed .*conflicted files: map\.txt/);
   assert.equal(tipOf(r, 'build/3'), before);
   // CLAIMS_GENERATED alone would skip the claims with nothing making the file again: refused.
   const alone = into(r, [OK], { CLAIMS_GENERATED: MAP.CLAIMS_GENERATED });

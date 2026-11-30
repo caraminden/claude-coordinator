@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import { after, test } from 'node:test';
 import { ApkBuilds, type Runner } from '../src/apk-build.ts';
 import { ApkMachine, type ApkMachineDeps } from '../src/apk-machine.ts';
@@ -215,4 +215,27 @@ test("capacitorExtras: nothing for a project that isn't Capacitor's, and a hoist
   symlinkSync(join(top, 'store/@capacitor/android'), join(top, 'node_modules/@capacitor/android'));
   put(top, { '.gitignore': 'node_modules\n', 'app/android/capacitor.settings.gradle': "new File('../../node_modules/@capacitor/android/capacitor')" });
   assert.deepEqual(capacitorExtras(top, 'app/android'), ['node_modules/@capacitor/android/capacitor/A.java']);
+});
+
+test("a snapshot carries a Capacitor project's packages when cap sync wrote their real paths, outside a checkout whose node_modules is a link", () => {
+  const top = join(root, 'linked');
+  const live = join(root, 'linked-live/android/node_modules');
+  put(live, { '@capacitor/android/capacitor/build.gradle': 'a', '@citadel/android-shell/android/build.gradle': 'b' });
+  put(top, { '.gitignore': 'node_modules/\n', 'android/native/app/build.gradle': 'x', 'android/native/build.gradle': 'x' });
+  const real = (p: string) => `new File('${relative(join(top, 'android/native'), join(live, p))}')`;
+  put(top, { 'android/native/capacitor.settings.gradle': `project(':a').projectDir = ${real('@capacitor/android/capacitor')}\nproject(':b').projectDir = ${real('@citadel/android-shell/android')}\n` });
+  symlinkSync(live, join(top, 'android/node_modules'));
+  git(root, 'init', '-q', '-b', 'main', 'linked');
+  git(top, 'add', '-A');
+  git(top, '-c', 'user.email=a@b', '-c', 'user.name=n', 'commit', '-qm', 'i');
+  const into = mkdtempSync(join(root, 'pack-'));
+  const out = mkdtempSync(join(root, 'unpacked-'));
+  execFileSync(process.execPath, [join(import.meta.dirname, '../tools/heavy-builds.ts'), '--pack', top, into, 'android/native']);
+  execFileSync('tar', ['-xzf', join(into, 'snapshot.tgz'), '-C', out]);
+  const settings = readFileSync(join(out, 'android/native/capacitor.settings.gradle'), 'utf8');
+  const dirs = [...settings.matchAll(/new File\('([^']+)'\)/g)].map((m) => resolve(out, 'android/native', m[1]));
+  assert.equal(dirs.length, 2);
+  for (const d of dirs) assert.ok(existsSync(join(d, 'build.gradle')) && d.startsWith(out), `${d} is in the snapshot`);
+  // The checkout's own file is left as cap sync wrote it.
+  assert.match(readFileSync(join(top, 'android/native/capacitor.settings.gradle'), 'utf8'), /linked-live/);
 });

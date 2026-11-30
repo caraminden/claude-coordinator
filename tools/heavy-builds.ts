@@ -7,8 +7,8 @@
 // --place-only exits 0 when a machine could take it now, 1 when none can. Like heavy-ci.ts beside it, a turn runs this
 // file alone (src/turn-launch.ts): it imports only from heavy-ci.ts.
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { basename, isAbsolute, join, relative, resolve } from 'node:path';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { FALLBACK, SECRETS } from './heavy-ci.ts';
 
@@ -75,12 +75,23 @@ const KEPT_HOME = new RegExp(`^(?:${[...SECRETS.map((g) => g.replace('**/', ''))
  * and key files stay. None for a project that isn't Capacitor's.
  */
 export function capacitorExtras(top: string, dir: string): string[] {
+  return capacitorPlan(top, dir).extras;
+}
+
+/**
+ * capacitorExtras, plus the capacitor.settings.gradle to ship in place of the checkout's. A build checkout's node_modules
+ * is a link into the live slot, so `cap sync` writes each package's real path (../../../apps/x/node_modules/...): outside
+ * the checkout, where the snapshot can't carry it and a machine has no such path. Such a path is re-pointed at the
+ * package as the checkout reaches it (a node_modules above the project that holds the same folder), and sent that way.
+ */
+export function capacitorPlan(top: string, dir: string): { extras: string[]; settings?: { name: string; text: string } } {
   const project = resolve(top, dir);
+  const name = join(dir, 'capacitor.settings.gradle');
   let settings: string;
   try {
     settings = readFileSync(join(project, 'capacitor.settings.gradle'), 'utf8');
   } catch {
-    return [];
+    return { extras: [] };
   }
   const gradleHere = (at: string) => existsSync(join(at, 'build.gradle')) || existsSync(join(at, 'build.gradle.kts'));
   const outputs = (at: string, name: string) => name === '.gradle' || name === '.cxx' || (name === 'build' && gradleHere(at));
@@ -99,35 +110,59 @@ export function capacitorExtras(top: string, dir: string): string[] {
       else out.add(relative(top, path));
     }
   };
-  for (const [, pkg] of settings.matchAll(/new File\(\s*['"]([^'"]*node_modules\/(?:@[^/'"]+\/)?[^/'"]+)/g)) {
-    const at = resolve(project, pkg);
-    if (!relative(top, at).startsWith('..') && existsSync(at)) walk(at);
+  let text = settings;
+  for (const [, path, pkg] of settings.matchAll(/new File\(\s*['"](([^'"]*node_modules\/(?:@[^/'"]+\/)?[^/'"]+)[^'"]*)/g)) {
+    let at = resolve(project, pkg);
+    if (relative(top, at).startsWith('..')) {
+      // The same folder, by its real path, under a node_modules between the project and the checkout's top.
+      const name = pkg.slice(pkg.indexOf('node_modules/') + 'node_modules/'.length);
+      const real = existsSync(at) ? realpathSync(at) : null;
+      let found: string | null = null;
+      for (let d = project; !relative(top, d).startsWith('..') && !found; d = dirname(d)) {
+        const c = join(d, 'node_modules', name);
+        if (real && existsSync(c) && realpathSync(c) === real) found = c;
+        if (d === top) break;
+      }
+      if (!found) throw new Error(`${pkg} (in capacitor.settings.gradle) is outside the checkout and no node_modules in it holds that package`);
+      text = text.replace(path, relative(project, found) + path.slice(pkg.length));
+      at = found;
+    }
+    if (existsSync(at)) walk(at);
   }
-  return [...out];
+  return { extras: [...out], settings: text === settings ? undefined : { name, text } };
 }
 
 /**
  * The working copy as it is (tracked and untracked files, .gitignore kept, no .env or key files but a tracked
  * debug.keystore), plus `extras` (capacitorExtras), whose links are followed: a linked node_modules goes as its files.
  */
-export function snapshot(top: string, into: string, extras: string[] = []): string {
+export function snapshot(top: string, into: string, extras: string[] = [], settings?: { name: string; text: string }): string {
   const file = join(into, 'snapshot.tgz');
   const listed = execFileSync('git', ['-C', top, 'ls-files', '-z', '-co', '--exclude-standard', '--', ':/', ...SECRETS.map((g) => `:(top,exclude,glob)${g}`)], { encoding: 'utf8', maxBuffer: 256 << 20 });
   // A link on the way to an extra file (node_modules itself, where .gitignore names only the folder) isn't packed as a link.
   const parents = new Set(extras.flatMap((f) => f.split('/').map((_, i, p) => p.slice(0, i).join('/'))));
   // The one key file that goes: a tracked debug.keystore, which is public by the android-app skill's rule and which debug builds sign with.
   const debug = execFileSync('git', ['-C', top, 'ls-files', '-z', '--', ':(top,glob)**/debug.keystore'], { encoding: 'utf8' });
-  const list = `${listed}${debug}`.split('\0').filter((f) => f && !parents.has(f));
-  const plain = extras.length ? join(into, 'snapshot.tar') : file;
+  const list = `${listed}${debug}`.split('\0').filter((f) => f && !parents.has(f) && f !== settings?.name);
+  const plain = extras.length || settings ? join(into, 'snapshot.tar') : file;
   // A file deleted since it was added is in the list but not on disk: left out, not an error. --no-recursion: a
   // checked-out submodule is listed as its folder, and its own .env and keys must not ride along inside it.
   const tar = (args: string[], names: string[]) => {
     const r = spawnSync('tar', ['-C', top, '--null', '--no-recursion', '--ignore-failed-read', ...args, '-T', '-'], { input: names.map((n) => `${n}\0`).join(''), stdio: ['pipe', 'ignore', 'pipe'] });
     if (r.status !== 0 && r.status !== 1) throw new Error(`tar couldn't pack the working copy: ${String(r.stderr).trim().slice(-300)}`);
   };
-  tar([extras.length ? '-cf' : '-czf', plain], list);
-  if (extras.length) {
-    tar(['--dereference', '-rf', plain], extras);
+  tar([extras.length || settings ? '-cf' : '-czf', plain], list);
+  if (extras.length || settings) {
+    if (extras.length) tar(['--dereference', '-rf', plain], extras);
+    if (settings) {
+      // The rewritten file, from a folder of its own: the checkout's is left as it is.
+      const side = mkdtempSync(join(into, 'settings-'));
+      mkdirSync(dirname(join(side, settings.name)), { recursive: true });
+      writeFileSync(join(side, settings.name), settings.text);
+      const r = spawnSync('tar', ['-C', side, '-rf', plain, settings.name], { stdio: ['ignore', 'ignore', 'pipe'] });
+      rmSync(side, { recursive: true, force: true });
+      if (r.status !== 0) throw new Error(`tar couldn't add the rewritten ${settings.name}: ${String(r.stderr).trim().slice(-300)}`);
+    }
     const z = spawnSync('gzip', ['-f', plain], { stdio: ['ignore', 'ignore', 'pipe'] });
     if (z.status !== 0) throw new Error(`gzip couldn't pack the working copy: ${String(z.stderr).trim().slice(-300)}`);
     renameSync(`${plain}.gz`, file);
@@ -147,7 +182,8 @@ async function runOnce(kind: string, argv: string[], back: string[], top: string
   const spots = await place(kind);
   if (!spots.length) return fallback('no machine with the Builds role has room for it now');
   const dir = execFileSync('git', ['rev-parse', '--show-prefix'], { encoding: 'utf8' }).trim().replace(/\/$/, '');
-  const snap = snapshot(top, scratch, kind === 'apk' ? capacitorExtras(top, dir) : []);
+  const plan: ReturnType<typeof capacitorPlan> = kind === 'apk' ? capacitorPlan(top, dir) : { extras: [] };
+  const snap = snapshot(top, scratch, plan.extras, plan.settings);
   let started: { job: number; machine: string } | null = null;
   for (const s of spots) {
     try {
@@ -300,8 +336,10 @@ export async function main(args: string[]): Promise<number> {
 if (import.meta.main) {
   const argv = process.argv.slice(2);
   // `--pack <top> <into> <dir>`: how Citadel snapshots a release build's checkout off its own thread (src/apk-machine.ts).
-  if (argv[0] === '--pack') snapshot(argv[1], argv[2], capacitorExtras(argv[1], argv[3]));
-  else
+  if (argv[0] === '--pack') {
+    const plan = capacitorPlan(argv[1], argv[3]);
+    snapshot(argv[1], argv[2], plan.extras, plan.settings);
+  } else
     main(argv).then((code) => {
       process.exitCode = code;
     });

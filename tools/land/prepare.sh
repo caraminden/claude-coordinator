@@ -76,20 +76,29 @@ stacked_of() {
   c=$({ cat "$state/stacked" "$state/own-checked" 2>/dev/null; ! quick_on || cat "$state/quick-stacked" 2>/dev/null; true; } | awk -v k="$1 $2" '$1 " " $2 == k { print $3; exit }') && [ -n "$c" ] && git cat-file -e "$c^{commit}" 2>/dev/null && echo "$c"
 }
 
-# <onto>: whether the rebase onto <onto>, which trial() says stops, goes through with the fixes git rerere recorded.
-# Replayed in a scratch worktree. shortcut: a checkout each time (about 1 s), only after trial() found a conflict; cache if it runs often.
-rerere_covers() {
-  local wt base ok=1
-  [ ${#rr[@]} -gt 0 ] && base=${under:-$(git merge-base "$1" HEAD)} && wt=$(mktemp -d "${TMPDIR:-/tmp}/land-prep.XXXXXX") || return 1
-  if git worktree add -q --detach "$wt" HEAD >/dev/null 2>&1; then
-    { numbers_git ours -C "$wt" "${rr[@]}" rebase -q --onto "$1" "$base" >/dev/null 2>&1 || rerere_on "$wt" numbers_git ours; } && ok=0
-    git -C "$wt" "${rr[@]}" rebase --abort >/dev/null 2>&1 || true
-    git worktree remove --force "$wt" >/dev/null 2>&1 || true
-  fi
-  rmdir "$wt" 2>/dev/null || true
-  return $ok
+# <onto>: a scratch worktree of HEAD rebased onto <onto> as a ship does it, path printed; 1 if that stops.
+rebased_wt() {
+  local wt base
+  base=${under:-$(git merge-base "$1" HEAD)} && wt=$(mktemp -d "${TMPDIR:-/tmp}/land-prep.XXXXXX") || return 1
+  git worktree add -q --detach "$wt" HEAD &>/dev/null &&
+    { numbers_git ours -C "$wt" "${rr[@]}" rebase -q --onto "$1" "$base" &>/dev/null || rerere_on "$wt" numbers_git ours; } && echo "$wt" && return
+  drop_wt "$wt"
+  return 1
+}
+drop_wt() {
+  git -C "$1" "${rr[@]}" rebase --abort &>/dev/null || true
+  git worktree remove --force "$1" &>/dev/null || true
+  rmdir "$1" 2>/dev/null || true
 }
 
+# <onto>: whether the rebase onto <onto>, which trial() says stops, goes through with the fixes git rerere recorded.
+rerere_covers() {
+  local wt
+  [ ${#rr[@]} -gt 0 ] && wt=$(rebased_wt "$1") && drop_wt "$wt"
+}
+
+# The early check (#770): <onto> <when>. Whether the rebase onto <onto> would stop (trial, rerere_covers): refused as
+# conflict() does. shortcut: a merge, not a replay: a rare branch passes it and stops in the rebase.
 early_check() {
   local files at
   trial "$1" && return 0
@@ -106,10 +115,11 @@ early_check() {
 
 # The smoke check (#1012): the checks that fail in seconds, before the line, so a refused land never waits there or for
 # CI. It reads the branch's own tools (a repo without one skips that check). Tests past LAND_SMOKE_TIMEOUT (300 s) don't
-# decide. shortcut: tests run on the branch, not its rebase onto main; use a merge-tree commit if that bites. Off: LAND_SMOKE=0.
+# decide. A plain ship's tests run on its rebase onto main (#2500). Off: LAND_SMOKE=0.
 smoke() {
-  local t0=$SECONDS out rc=0 tests=() f lost left=()
+  local t0=$SECONDS out rc=0 tests=() f lost left=() wt='' here=$PWD
   smoke_fail() {
+    [ -z "$wt" ] || { cd "$here" && drop_wt "$wt"; }
     retro_log "smoke · $label · $1 · $((SECONDS - t0))s"
     refuse "smoke: $1, before the line ($((SECONDS - t0)) s), so nothing landed and nobody waited on it. Fix it, re-test (citadel-test), commit, then run this again${formatted:+. tools/land.sh $formatted}"
   }
@@ -137,6 +147,11 @@ smoke() {
     out=$("$tools/citadel-node" "$tools/stale-docs" refs --new-since "$(git merge-base main HEAD)" 2>/dev/null) && rc=0 || rc=$?
     if [ "$rc" = 1 ]; then sed 's/^/land: smoke: /' <<<"$out" >&2; smoke_fail "an instruction file names a path that is not in the repo (tools/stale-docs refs: fix the line, or allow-list it in .stale-docs-allow with a reason)"; fi
     rc=0
+  fi
+  # Tests run on the tree that ships (npm packages linked), or the branch if its rebase stops.
+  if [ "$mode" = land ] && ! git merge-base --is-ancestor main HEAD && wt=$(rebased_wt main) && cd "$wt"; then
+    "$tools/test-deps.sh" . &>/dev/null
+    say "smoke: testing $branch rebased onto main ($(git rev-parse --short main)), as it ships"
   fi
   if [ -x tools/citadel-test ] && [ -f tools/always-tests.txt ]; then
     # The always-tests, and in a plain land the branch's changed test files.
@@ -179,6 +194,7 @@ smoke() {
       fi
     fi
   fi
+  [ -z "$wt" ] || { cd "$here" && drop_wt "$wt"; }
   [ "$rc" != 0 ] || rm -f "$state/pulled/${branch//\//-}" # past its limit they haven't passed
   say "smoke: passed in $((SECONDS - t0)) s"
 }
@@ -311,12 +327,6 @@ undo_guard() {
   ' "$base" "$(sed -nE 's|^ticket/([0-9]+)-.*|\1|p' <<<"$branch")"
 }
 
-# The early check (#770): <onto> <when>. Whether the rebase onto <onto> (--build's merge of it) would stop on a conflict,
-# by git merge-tree (no worktree, index or ref touched). With $under, as the rebase's --onto leaves it behind. On a
-# conflict it logs the files as conflict() does, says the same refusal, and fails; a git that can't tell counts as clean.
-# shortcut: a three-way merge, not a replay: a branch that changes a line and back can pass here and still stop in the
-# rebase, and a cherry-picked commit with a later one on the same lines is refused here though the rebase would skip it.
-# A conflict the git rerere fix resolves counts as clean (rerere_covers).
 # attrs_of <onto>: a scratch folder holding <onto>'s .gitattributes files, printed, for trial()'s merge-tree to run in
 # with an empty index: git before 2.40 ignores attr.tree (#2071). Removed after the trial.
 attrs_of() {

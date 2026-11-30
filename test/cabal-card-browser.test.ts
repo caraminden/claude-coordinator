@@ -126,6 +126,19 @@ test('opening a card that has no member rows to show moves nothing', { skip }, a
   assert.equal(await page.eval(hit), true, 'shut: the bottom of the Preview link is the link');
 });
 
+// A row's own z-index (the Preview link's) must not paint over the block pinned above the list (#2473).
+test('a Plot header scrolled up under the pinned block stays behind it', { skip }, async () => {
+  const page = await browser.page(`${base}#/p/1`, { width: 1280, height: 800 });
+  await waitFor(page, 'the card to draw', `document.querySelector('.cabal-build a') && document.querySelector('.panel-pin')`);
+  const onTop = await page.eval<boolean>(`(() => {
+    const pin = document.querySelector('.panel-pin'), a = document.querySelector('.cabal-build a');
+    document.getElementById('threads').style.marginTop = (pin.getBoundingClientRect().bottom - a.getBoundingClientRect().top - 4) + 'px';
+    const r = a.getBoundingClientRect();
+    return pin.contains(document.elementFromPoint(r.left + r.width / 2, r.top + 2));
+  })()`);
+  assert.equal(onTop, true, 'the pinned block, not the Preview link, is what shows at that point');
+});
+
 // #2240: a cabal formed while the page was away (asleep, or its stream down over a restart) had no card until the list
 // next changed: the reconnect's resync took the builds from the answer and left the cabals.
 test('a resync brings the card of a cabal formed while the stream was down', { skip }, async () => {

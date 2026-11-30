@@ -153,6 +153,8 @@ button.nav-item.add { width: 100%; text-align: left; background: none; border: 0
   .sidebar[open] > summary { position: sticky; top: 0; z-index: 2; height: 2.4rem; margin-bottom: 0; padding-bottom: 0.5rem; background: var(--bg); }
   /* ...and so does everything down to Filters, under it; only the list scrolls (#2469). */
   .sidebar[open] > .panel-pin { position: sticky; top: 2.4rem; z-index: 1; background: var(--bg); padding-bottom: 0.5rem; max-height: 60dvh; overflow-y: auto; overscroll-behavior: contain; }
+  /* Rows with a z-index of their own (a Plot header's Preview link) stay inside the list, under the pinned block. */
+  #threads { isolation: isolate; }
   #log .msg :is(p, li, blockquote, h1, h2, h3, h4, h5, h6) { max-width: 100ch; }
   #log > .note { max-width: 100ch; margin-inline: auto; }
 }

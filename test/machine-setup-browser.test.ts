@@ -84,7 +84,7 @@ test('a machine lends what is ticked under Choose what it shares from what its a
   await until('the agent to report', async () => (await machine('tick-box')).found?.length);
   await openMachines();
   const row = await choose('tick-box', 'tools');
-  const boxes = `[...${row}.querySelectorAll('.machine-lends label')]`;
+  const boxes = `[...${row}.querySelectorAll('.machine-lends label.machine-lend-tick')]`;
   await wait('its ticks', `${boxes}.length === 2`);
   assert.deepEqual(await page.eval<string[]>(`${boxes}.map((l) => l.textContent + ':' + l.querySelector('input').checked)`), ["godot-ai · from Claude Code's config:false", 'vault:false']);
   assert.doesNotMatch(await page.eval<string>('document.body.textContent'), /sk-secret-123/);

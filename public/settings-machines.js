@@ -588,7 +588,7 @@ function machineLends(m) {
   const tick = (on, change, ...label) => {
     const box = h('input', { type: 'checkbox', checked: on });
     box.onchange = () => change(box.checked);
-    return h('label', { class: 'row small' }, box, h('span', {}, ...label));
+    return h('label', { class: 'row small machine-lend-tick' }, box, h('span', {}, ...label));
   };
   const online = m.managed === true;
   const found = m.found ?? [];

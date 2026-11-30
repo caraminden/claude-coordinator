@@ -57,6 +57,14 @@ export const appRequestQueries = {
   endAppRequest(this: Store, id: string, status: Exclude<RequestStatus, 'open'>, by: string, note: string | null, at: number): boolean {
     return this.db.prepare("UPDATE app_requests SET status = ?, ended_by = ?, note = ?, ended_at = ? WHERE id = ? AND status = 'open'").run(status, by, note, at, id).changes === 1;
   },
+  /**
+   * The requests waiting on person `uid` at a page (Needs-you and the rail's count, #2460), oldest first: asked of
+   * them, or "anyone" ones on a scheme they're in with the app enabled, someone else's claim included.
+   */
+  waitingAppRequests(this: Store, uid: number): AppRequest[] {
+    const rows = this.db.prepare("SELECT * FROM app_requests WHERE status = 'open' AND open_path IS NOT NULL AND (asked = ? OR asked IS NULL) ORDER BY created_at").all(uid) as AppRequest[];
+    return rows.filter((r) => r.asked === uid || (this.inScheme(uid, r.project_id) && this.contraptionEnabled(r.contraption, uid)));
+  },
   setAppRequestFiles(this: Store, id: string, files: string) {
     this.db.prepare('UPDATE app_requests SET files = ? WHERE id = ?').run(files, id);
   },

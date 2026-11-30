@@ -177,8 +177,11 @@ export class Contraptions {
    * `deployed`: when its last deploy went live (ms), so a frame open across a dropped stream still catches up (#1690, frames.js deploysSince).
    */
   mine(uid: number) {
+    // The rail's count on each app (#2460): its requests waiting on this person that no one else has claimed.
+    const waiting = this.store.waitingAppRequests(uid).filter((r) => r.claimed_by === null || r.claimed_by === uid);
     return Promise.all(
       inOrder(this.store.contraptionsFor(uid), (c: ContraptionRow) => c.name, this.store.listOrder(uid, 'apps')).map(async (c: ContraptionRow) => {
+        const requests = waiting.filter((r) => r.contraption === c.name).length;
         const deployed = this.store.listContraptionDeploys(c.name, 1, 'deployed')[0]?.finished_at;
         return {
           name: c.name,
@@ -188,6 +191,7 @@ export class Contraptions {
           ...(this.appsDomain ? { url: this.appUrl(c.name) } : {}),
           ...((await this.clipboard(c)) ? { clipboard: true } : {}),
           ...(deployed ? { deployed } : {}),
+          ...(requests ? { requests } : {}),
         };
       }),
     );

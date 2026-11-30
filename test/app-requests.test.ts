@@ -41,6 +41,7 @@ let peekKey = '';
 let peekPub = '';
 let cara = 0;
 const people: Record<string, number> = {};
+const cookies: Record<string, string> = {};
 
 const turns = () => jsonLines(join(root, 'turns.jsonl'));
 const idle = (id = minion.id) =>
@@ -79,7 +80,12 @@ before(async () => {
   peekKey = readFileSync(join(m.data.keys_dir, 'contraption.key'), 'utf8');
   cara = (await srv.call('/api/me')).data.id;
   project = (await srv.call('/api/projects', { name: 'Peek Auras' })).data;
-  for (const name of ['Josh', 'Dana', 'Olive']) people[name] = (await srv.call('/api/people', { name })).data.person.id;
+  for (const name of ['Josh', 'Dana', 'Olive']) {
+    const made = (await srv.call('/api/people', { name })).data;
+    people[name] = made.person.id;
+    const res = await fetch(`${srv.base}/api/invite/${made.token}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: 'a-long-password' }) });
+    cookies[name] = res.headers.get('set-cookie')!.split(';')[0];
+  }
   people.Ada = (await srv.call('/api/people', { name: 'Ada', admin: true })).data.person.id;
   for (const name of ['Josh', 'Olive']) assert.equal((await srv.call(`/api/projects/${project.id}/members`, { person: people[name] })).status, 200);
   for (const id of [cara, people.Josh, people.Dana, people.Ada]) assert.equal((await srv.call(`/api/contraptions/peek/people/${id}`, { enabled: true }, 'PUT')).status, 200);
@@ -214,6 +220,99 @@ test('ask: a named member, or refused with which; "anyone" goes to the first who
   await until('the wake', () => wakesOf(id).length);
   await idle();
   assert.ok(existsSync(join(shared(), `inbox/peek/josh/request-${id}/request.json`)), "a note-only answer still keeps the request's record");
+});
+
+type Card = {
+  id: string;
+  status: string;
+  says: string | null;
+  why: string;
+  appTitle: string;
+  asked: { login: string } | null;
+  claimed: { login: string } | null;
+  open: string | null;
+  progress: { line: string } | null;
+  files: string[];
+  note: string | null;
+  endedBy: string | null;
+  how: string | null;
+  instant?: boolean;
+  taken?: boolean;
+};
+type Ev = { id: number; kind: string; data: string };
+/** Request `id`'s card in the minion's chat as stored, and the request_results sent after it. */
+async function cardOf(id: string) {
+  const evs = (await srv.call(`/api/tickets/${minion.id}/events?after=0`)).data as unknown as Ev[];
+  const mine = (kind: string) => evs.filter((e) => e.kind === kind && (JSON.parse(e.data) as Card).id === id);
+  return { event: mine('request')[0], card: mine('request').map((e) => JSON.parse(e.data) as Card)[0], results: mine('request_result').map((e) => JSON.parse(e.data) as Card) };
+}
+type Item = { kind: string; key: string; eventId?: number; card: Card };
+const needsYou = async (who?: string) => ((await (who ? srv.as({ cookie: cookies[who] }) : srv.call)(`/api/projects/${project.id}/inbox`)).data.items as Item[]).filter((i) => i.kind === 'request');
+const railCount = async () => ((await srv.call('/api/contraptions/mine')).data as unknown as { name: string; requests?: number }[]).find((c) => c.name === 'peek')?.requests ?? 0;
+const onCard = (id: string, action: string, body: object = {}, who?: string) => (who ? srv.as({ cookie: cookies[who] }) : srv.call)(`/api/tickets/${minion.id}/requests/${id}/${action}`, body);
+
+test("a request's card: one line for an instant answer; a waiting one moves in the chat, counts in Needs-you and the rail, and Upload instead answers it", async () => {
+  const [now, wait] = await turn([ask('captures'), ask('clips')]);
+  const instant = (await cardOf(now.data.id as string)).card;
+  assert.deepEqual([instant.instant, instant.status, instant.files], [true, 'answered', [`inbox/peek/cara/request-${now.data.id}/snap.png`]]);
+  const id = wait.data.id as string;
+  const { event, card } = await cardOf(id);
+  assert.deepEqual([card.status, card.appTitle, card.says, card.why, card.asked?.login, card.open], ['open', 'Peek', 'Record 1 clip on your PC', 'So #1 can find the stun bar', 'cara', `#/apps/peek?to=${encodeURIComponent(`/apps/peek/#/requests/${id}`)}`]);
+  assert.deepEqual(
+    (await needsYou()).map((i) => [i.key, i.eventId, i.card.taken]),
+    [[`request:${id}`, event.id, false]],
+  );
+  assert.ok(!(await needsYou('Josh')).some((i) => i.key === `request:${id}`), "not Josh's");
+  assert.equal(await railCount(), 1);
+  assert.equal((await srv.call(`/api/tickets/${minion.id}`, { state: 'parked', note: 'waiting on Cara' }, 'PATCH')).status, 200);
+  assert.equal((await needsYou()).length, 1, 'it counts while the minion is sealed');
+
+  assert.equal((await back(`/api/contraptions/requests/${id}/progress`, { line: '1 of 2 clips taken', done: 1, of: 2 })).status, 200);
+  assert.equal((await cardOf(id)).results.at(-1)?.progress?.line, '1 of 2 clips taken', 'progress moves the card');
+  assert.equal((await onCard(id, 'upload', { files: [] })).status, 400, 'Upload instead needs a file');
+  assert.equal((await onCard(id, 'shout')).status, 404);
+  const n = seen.length;
+  const up = await onCard(id, 'upload', { files: [{ name: 'clip.peekclip', data: b64('CLIP') }], note: 'by hand' });
+  assert.equal(up.status, 200);
+  assert.deepEqual([up.data.status, up.data.how, up.data.endedBy, up.data.files, up.data.note], ['answered', 'citadel', 'Cara', [`inbox/peek/cara/request-${id}/clip.peekclip`], 'by hand']);
+  assert.equal(readFileSync(join(shared(), `inbox/peek/cara/request-${id}/clip.peekclip`), 'utf8'), 'CLIP');
+  assert.equal((await onCard(id, 'upload', { files: [{ name: 'again', data: b64('x') }] })).status, 409, 'the first end wins');
+  await until('the app told', () => seen.slice(n).some((s) => s.path === `/apps/peek/app-api/requests/clips/${id}/cancel` && JSON.parse(s.body).why === 'answered in Citadel'));
+  await until('the wake', () => wakesOf(id).length);
+  await idle();
+  assert.equal(wakesOf(id).length, 1);
+  assert.match(JSON.stringify(wakesOf(id)[0].prompt), /Cara answered your request \\"Game clips\\" \(rq_\w+\) to Peek in Citadel \(Upload instead\)/);
+  assert.equal((await cardOf(id)).card.status, 'answered', "the chat's card is rewritten, for a reload");
+  assert.deepEqual([await needsYou(), await railCount()], [[], 0]);
+});
+
+test('Can\'t do it and Cancel from the card wake the minion; an "anyone" one someone claimed says so in the others\' Needs-you without counting', async () => {
+  const [a, b, any] = await turn([ask('clips'), ask('clips'), ask('clips', { ask: 'anyone' })]);
+  assert.equal((await onCard(a.data.id as string, 'decline', {}, 'Josh')).status, 400, 'a reason is required');
+  assert.equal((await onCard(a.data.id as string, 'decline', { reason: 'x' }, 'Dana')).status, 404, "Dana is no member: the minion isn't hers to see");
+  const no = await onCard(a.data.id as string, 'decline', { reason: 'No shield on this character' }, 'Josh');
+  assert.deepEqual([no.status, no.data.status, no.data.note, no.data.endedBy], [200, 'declined', 'No shield on this character', 'Josh'], 'any member may');
+  const off = await onCard(b.data.id as string, 'cancel');
+  assert.deepEqual([off.data.status, off.data.how], ['cancelled', 'citadel']);
+  const id = any.data.id as string;
+  assert.ok(
+    (await needsYou('Josh')).some((i) => i.key === `request:${id}` && !i.card.taken),
+    "an anyone one is in each eligible member's",
+  );
+  assert.equal((await back(`/api/contraptions/requests/${id}/claim?person=${people.Josh}`, {})).status, 200);
+  assert.equal((await cardOf(id)).results.at(-1)?.claimed?.login, 'josh');
+  assert.deepEqual(
+    (await needsYou()).map((i) => [i.key, i.card.taken, i.card.claimed?.login]),
+    [[`request:${id}`, true, 'josh']],
+  );
+  const badge = async () => ((await srv.call('/api/projects')).data as unknown as { id: number; inbox: number }[]).find((p) => p.id === project.id)?.inbox;
+  assert.equal(await badge(), 0, "Cara's badge doesn't count Josh's claim");
+  assert.equal(await railCount(), 0, "Cara's rail doesn't count Josh's");
+  await until('both wakes', () => wakesOf(a.data.id as string).length && wakesOf(b.data.id as string).length);
+  await idle();
+  assert.match(JSON.stringify(wakesOf(a.data.id as string)[0].prompt), /Josh declined your request .* in Citadel at .*No shield on this character/);
+  assert.match(JSON.stringify(wakesOf(b.data.id as string)[0].prompt), /Cara cancelled your request/);
+  await turn([{ app: 'peek', body: { cancel: id } }]);
 });
 
 test("the minion cancels its own; a dismissed minion's open requests are cancelled, the app told, nobody woken", async () => {

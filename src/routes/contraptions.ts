@@ -21,7 +21,7 @@ import { secretName } from '../secrets.ts';
 import { ServiceError } from '../app-services.ts';
 import { copyAppData } from '../app-copy.ts';
 import { contraptionRead } from '../contraption-read.ts';
-import { contraptionRequest, openForPerson, requestCallback } from '../app-requests.ts';
+import { contraptionRequest, openForPerson, personRequest, requestCallback } from '../app-requests.ts';
 import { mandateItem, SCHEME_CALLER } from '../mandate-items.ts';
 import { relay } from '../relay.ts';
 import { adoptApp, makeApp } from '../make-app.ts';
@@ -405,6 +405,8 @@ export const contraptionRoutes: Route[] = [
   { method: 'POST', path: '/api/contraption-requests/:app', who: ['minion'], refuse: 'Only a minion asks a contraption for data', handler: contraptionRequest },
   { method: 'GET', path: '/api/contraptions/requests', who: 'contraption', handler: openForPerson },
   { method: 'POST', path: '/api/contraptions/requests/:id/:action', who: 'contraption', handler: requestCallback },
+  // A request's card (#2460): a person answers it in Citadel (Upload instead), declines it (Can't do it) or cancels it.
+  { method: 'POST', path: '/api/tickets/:ticket/requests/:id/:action', who: ['person'], refuse: "Only people answer a request's card", handler: personRequest },
   // copy_app_data (#1884): a minion of an app's home scheme gets a private copy of its live data in its turn's own folder.
   { method: 'POST', path: '/api/app-copy/:app', who: ['minion'], refuse: "Only a minion's turn gets a copy of an app's data", handler: copyAppData },
   // Semantic memory's model for the app's own data (#488): texts in, unit vectors out. The box's CPU does it,

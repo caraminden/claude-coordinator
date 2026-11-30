@@ -1,4 +1,5 @@
 // The Needs-you inbox: everything in a scheme that waits on a person, as one list of items.
+import { requestCard } from './app-requests.ts';
 import type { Approvals } from './approvals.ts';
 import type { Project, Store, Ticket } from './db.ts';
 import { inOrder } from '../public/reorder.js';
@@ -88,6 +89,16 @@ export function inboxItems(store: Store, approvals: Approvals, projectId: number
     ...openMentions(store, projectId, person, store.seenTimes(person, projectId))
       .filter((m) => all.some((t) => t.id === m.ticketId) && !asleep.has(m.ticketId))
       .map((m) => ({ kind: 'mention', ticketId: m.ticketId, at: m.at, card: { by: m.by, text: m.text }, eventId: m.eventId, key: `mention:${m.eventId}` })),
+    // A minion's request to a contraption waiting on them at its page (#2460; Cara picked "Needs-you plus rail count", 2026-11-29):
+    // theirs whoever the minion's assignee, and even while it's sealed, since the seal is on them; an "anyone" one is every
+    // eligible member's, and once someone else claims it, a row that says so and doesn't count (inboxWaiting).
+    ...(me === undefined ? [] : store.waitingAppRequests(me))
+      .filter((r) => r.project_id === projectId && all.some((t) => t.id === r.ticket_id) && !asleep.has(r.ticket_id))
+      .map((r) => {
+        const card = { ...requestCard(store, r), taken: r.claimed_by !== null && r.claimed_by !== me };
+        const eventId = store.eventsOfKinds(r.ticket_id, ['request']).find((e) => JSON.parse(e.data).id === r.id)?.id;
+        return { kind: 'request', ticketId: r.ticket_id, at: r.created_at, card, eventId, key: `request:${r.id}` };
+      }),
     // Ready, try and complete are for a person to look at, not answers, so they're not here (#1121; Josh, 2026-11-19: "Answers only").
     // Minions set replies as a turn ends, so a running one is listed with its chips hidden for a moment.
     ...tickets.filter((t) => t.replies && awake.has(t.id) && !['ready', 'complete', 'try'].includes(t.state ?? '')).map((t) => ({ kind: 'replies', ticketId: t.id, at: t.updated_at, key: `replies:${t.id}` })),
@@ -98,7 +109,7 @@ export function inboxItems(store: Store, approvals: Approvals, projectId: number
 /** The items the scheme's Needs-you badge counts for `person`, who last saw each minion at `seen` (ticket id -> time): a replies item they opened since it changed stops counting, as in public/inbox.js. */
 export function inboxWaiting(store: Store, approvals: Approvals, projectId: number, person: string, seen: Record<number, number>): InboxItem[] {
   const updated = new Map(store.listTickets(projectId).map((t) => [t.id, t.updated_at]));
-  return inboxItems(store, approvals, projectId, person).filter((i) => !(i.kind === 'replies' && (seen[i.ticketId] ?? 0) >= (updated.get(i.ticketId) ?? 0)));
+  return inboxItems(store, approvals, projectId, person).filter((i) => !(i.kind === 'replies' && (seen[i.ticketId] ?? 0) >= (updated.get(i.ticketId) ?? 0)) && !(i.kind === 'request' && (i.card as { taken: boolean }).taken));
 }
 
 /** How many minions the badge counts: one with any item left in `inboxWaiting`; the open scheme's strip counts with the same function (#1400). */

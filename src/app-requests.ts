@@ -18,7 +18,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { ASK_FILES_MAX, askFiles, askLine, askUploadsDir, findAskUpload, saveAskFiles, sweepAskUploads, type AskFile } from './contraption-asks.ts';
 import { capped } from './contraption-read.ts';
 import { CONTRAPTION_NAME } from './contraptions.ts';
-import type { ContraptionRow, Ticket, User } from './db.ts';
+import type { ContraptionRow, Store, Ticket, User } from './db.ts';
 import type { AppRequest } from './db/app-requests.ts';
 import { HttpError, isInt, isRecord, json, readJson, type App, type Ctx } from './http.ts';
 import { pacificStamp } from './pacific.ts';
@@ -155,6 +155,64 @@ function shown(app: App, r: AppRequest) {
   };
 }
 
+/** Who ended a request, in words for its card: a person's name, the minion's #N, or null (the app itself, or a failure). */
+function endedBy(store: Store, r: AppRequest): string | null {
+  if (r.ended_by === 'minion') return `#${store.getTicket(r.ticket_id)?.number ?? '?'}`;
+  const login = /^(?:app|person):(.+)$/.exec(r.ended_by ?? '')?.[1];
+  return login ? (store.findUser('login', login)?.name ?? login) : null;
+}
+
+/**
+ * A request as its card in the minion's chat draws it (#2460, public/requestcard.js): the `request` event's data,
+ * rewritten on each move and sent again as a `request_result`. `how` is where it ended: the app, Citadel's card
+ * (citadel), the minion, or its dismissal.
+ */
+export function requestCard(store: Store, r: AppRequest, instant = false) {
+  const c = store.getContraption(r.contraption);
+  const person = (id: number | null) => {
+    const u = id === null ? undefined : store.getUser(id);
+    return u ? { login: u.login, name: u.name } : null;
+  };
+  const how = r.ended_by === null ? null : r.ended_by.startsWith('person:') ? 'citadel' : r.ended_by.startsWith('app') ? 'app' : r.ended_by;
+  return {
+    id: r.id,
+    app: r.contraption,
+    appTitle: c?.title ?? r.contraption,
+    icon: !c?.icon ? null : /^https?:/.test(c.icon) ? c.icon : `/apps/_citadel/icon/${c.name}`,
+    title: r.title,
+    why: r.why,
+    says: r.says,
+    asked: person(r.asked),
+    claimed: person(r.claimed_by),
+    status: r.status,
+    progress: parse(r.progress) as { line: string | null; done: number | null; of: number | null } | null,
+    note: r.note,
+    files: (parse(r.files) as string[] | null) ?? [],
+    open: r.open_path ? `#/apps/${r.contraption}?to=${encodeURIComponent(r.open_path)}` : null,
+    at: r.created_at,
+    endedAt: r.ended_at,
+    endedBy: endedBy(store, r),
+    how,
+    ...(instant ? { instant: true } : {}),
+  };
+}
+
+/** Post request `id`'s card in its minion's chat: once it waits on a person, or as one line for an instant answer. */
+function postCard(app: App, id: string, instant = false) {
+  const r = app.store.appRequest(id);
+  if (r) app.runner.emit(r.ticket_id, 'request', requestCard(app.store, r, instant));
+}
+
+/** Redraw request `id`'s card after a move: its event's data rewritten, and a request_result for open pages. */
+function syncCard(app: App, id: string) {
+  const r = app.store.appRequest(id);
+  const e = r && app.store.eventsOfKinds(r.ticket_id, ['request']).find((ev) => JSON.parse(ev.data).id === id);
+  if (!r || !e) return;
+  const card = requestCard(app.store, r, JSON.parse(e.data).instant === true);
+  app.store.setEventData(e.id, card);
+  app.runner.emit(r.ticket_id, 'request_result', card);
+}
+
 /** Files the app sent, filed under inbox/<app>/<login>/request-<id>/ with request.json; returns their paths. */
 async function fileAnswer(app: App, r: AppRequest, by: Who, files: AskFile[], note: string | null): Promise<string[]> {
   const shared = projectSharedDir(app.dataDir, r.project_id);
@@ -179,6 +237,12 @@ async function sizes(app: App, projectId: number, paths: string[]): Promise<stri
     return `${p.split('/').pop()}${size}`;
   };
   return (await Promise.all(paths.map(one))).join(', ');
+}
+
+/** An answer's files and note, for the minion's wake. */
+async function answered(app: App, r: AppRequest, paths: string[], note: string | null): Promise<string> {
+  const what = paths.length ? `${paths.length} file${paths.length === 1 ? '' : 's'} in ${paths[0].replace(/[^/]*$/, '')}: ${await sizes(app, r.project_id, paths)}.` : 'No files.';
+  return `${what}${note ? ` Note: ${JSON.stringify(note)}` : ''}`;
 }
 
 /** Wake the minion once with how its request ended: one outbox row keyed on the request id. */
@@ -207,7 +271,9 @@ export async function tellCancel(app: App, r: AppRequest, why: string) {
 export function cancelRequestsOf(app: App, ticketId: number) {
   for (const r of app.store.ticketAppRequests(ticketId, true)) {
     lastProgress.delete(r.id);
-    if (app.store.endAppRequest(r.id, 'cancelled', 'dismissed', null, Date.now())) void tellCancel(app, r, 'cancelled');
+    if (!app.store.endAppRequest(r.id, 'cancelled', 'dismissed', null, Date.now())) continue;
+    syncCard(app, r.id);
+    void tellCancel(app, r, 'cancelled');
   }
 }
 
@@ -228,6 +294,7 @@ export async function contraptionRequest({ req, res, app, params, caller }: Ctx)
     if (!r || r.ticket_id !== ticket.id || r.contraption !== c.name) throw new HttpError(404, `No request ${String(body.cancel)} of yours in ${c.title}`);
     if (!store.endAppRequest(r.id, 'cancelled', 'minion', null, Date.now())) throw ended(store.appRequest(r.id)!);
     lastProgress.delete(r.id);
+    syncCard(app, r.id);
     void tellCancel(app, r, 'cancelled');
     return json(res, 200, { cancelled: r.id });
   }
@@ -303,8 +370,10 @@ export async function contraptionRequest({ req, res, app, params, caller }: Ctx)
     }
     if (!store.endAppRequest(r.id, 'answered', 'app', note, Date.now())) throw ended(store.appRequest(r.id)!);
     const paths = await fileAnswer(app, r, signer, files, note).catch((err) => {
+      postCard(app, r.id, true);
       throw new HttpError(500, `${c.title} answered, but Citadel couldn't file its answer: ${thrown(err).message}`);
     });
+    postCard(app, r.id, true);
     return json(res, 200, { done: true, id: r.id, note, files: paths });
   }
   if (got.status === 202 && a.waiting === true) {
@@ -322,6 +391,7 @@ export async function contraptionRequest({ req, res, app, params, caller }: Ctx)
       : [];
     // An answer that raced the 202 already ended it: say how.
     if (!store.setAppRequestWaiting(r.id, a.open as string, says, steps.length ? JSON.stringify(steps) : null)) return json(res, 200, shown(app, store.appRequest(r.id)!));
+    postCard(app, r.id);
     return json(res, 202, { waiting: true, id: r.id, says, steps, open: a.open, link: pageLink(c.name, a.open as string), asked: asked?.login ?? 'anyone' });
   }
   if (got.status >= 400 && got.status < 500) return fail(`${c.title} refused: ${typeof a.error === 'string' ? a.error.slice(0, 500) : `it answered ${got.status}`}`, 422);
@@ -383,7 +453,10 @@ export async function requestCallback({ req, res, app, url, params, contraption 
   const body = action === 'claim' ? {} : ((await readJson(req, action === 'answer' ? ANSWER_BYTES : 64 * 1024)) ?? {});
   if (r.status !== 'open') throw ended(r);
   const actor = actorOf(app, c, r, callbackPerson(app, c, url), action !== 'progress');
-  if (action === 'claim') return json(res, 200, { id: r.id, claimed_by: actor!.login });
+  if (action === 'claim') {
+    syncCard(app, r.id);
+    return json(res, 200, { id: r.id, claimed_by: actor!.login });
+  }
   if (action === 'progress') {
     const line = askLine(body.line, 'line', WHY_MAX);
     for (const k of ['done', 'of'] as const) if (body[k] !== undefined && (!isInt(body[k]) || (body[k] as number) < 0)) throw new HttpError(400, `${k} must be a whole number`);
@@ -391,6 +464,7 @@ export async function requestCallback({ req, res, app, url, params, contraption 
     if (now - (lastProgress.get(r.id) ?? 0) < 1000) return json(res, 200, { kept: false });
     if (!store.setAppRequestProgress(r.id, JSON.stringify({ line, done: body.done ?? null, of: body.of ?? null, at: new Date(now).toISOString() }))) throw ended(store.appRequest(r.id)!);
     lastProgress.set(r.id, now);
+    syncCard(app, r.id);
     return json(res, 200, { kept: true });
   }
   const at = pacificStamp(Date.now());
@@ -399,6 +473,7 @@ export async function requestCallback({ req, res, app, url, params, contraption 
     if (!reason) throw new HttpError(400, `reason is required: one line, at most ${WHY_MAX} characters`);
     if (!store.endAppRequest(r.id, 'declined', `app:${actor!.login}`, reason, Date.now())) throw ended(store.appRequest(r.id)!);
     lastProgress.delete(r.id);
+    syncCard(app, r.id);
     wake(app, r, `[${c.title}: ${actor!.name} declined your request "${r.title}" (${r.id}) at ${at}: ${JSON.stringify(reason)}]`);
     return json(res, 200, { id: r.id, status: 'declined' });
   }
@@ -414,12 +489,67 @@ export async function requestCallback({ req, res, app, url, params, contraption 
   try {
     paths = await fileAnswer(app, r, actor!, files, note);
   } catch (err) {
+    syncCard(app, r.id);
     // The row has ended, so a retry gets 409: wake the minion anyway, or it waits on a request that is over.
     const why = thrown(err).message;
     wake(app, r, `[${c.title} answered your request "${r.title}" (${r.id}), for ${actor!.name} at ${at}, but Citadel couldn't file the answer: ${why}. Ask again if you still need it.]`);
     throw new HttpError(500, `Answer taken, but Citadel couldn't file it: ${why}`);
   }
-  const what = paths.length ? `${paths.length} file${paths.length === 1 ? '' : 's'} in ${paths[0].replace(/[^/]*$/, '')}: ${await sizes(app, r.project_id, paths)}.` : 'No files.';
-  wake(app, r, `[${c.title} answered your request "${r.title}" (${r.id}), for ${actor!.name} at ${at}:\n${what}${note ? ` Note: ${JSON.stringify(note)}` : ''}]`);
+  syncCard(app, r.id);
+  wake(app, r, `[${c.title} answered your request "${r.title}" (${r.id}), for ${actor!.name} at ${at}:\n${await answered(app, r, paths, note)}]`);
   return json(res, 200, { id: r.id, status: 'answered', files: paths });
+}
+
+/**
+ * A person's move on a request's card (#2460): POST /api/tickets/<ticket>/requests/<id>/<upload | decline | cancel>.
+ * Any member of the minion's scheme may (friends, and the card says who it asks): Upload instead answers it with
+ * files dropped on the card { files: [{ name, data }], note? }, Can't do it declines it { reason }, Cancel ends it.
+ * The app is told (answered in Citadel, or cancelled) and the minion woken once, as for the app's own end.
+ */
+export async function personRequest({ req, res, app, params, session, ticket }: Ctx) {
+  const { store } = app;
+  const action = params.action;
+  if (!['upload', 'decline', 'cancel'].includes(action)) throw new HttpError(404, 'A request takes upload, decline or cancel');
+  const r = ID.test(params.id) ? store.appRequest(params.id) : undefined;
+  if (!r || r.ticket_id !== ticket!.id) throw new HttpError(404, `No request ${params.id} on this minion`);
+  const body = (await readJson(req, action === 'upload' ? ANSWER_BYTES : 64 * 1024)) ?? {};
+  const person = typeof session.uid === 'number' ? store.getUser(session.uid) : undefined;
+  if (!person || !store.inScheme(person.id, r.project_id)) throw new HttpError(403, `Only ${store.getProject(r.project_id)?.name ?? 'the scheme'}'s members answer its requests`);
+  if (r.status !== 'open') throw ended(r);
+  const title = store.getContraption(r.contraption)?.title ?? r.contraption;
+  const by = `person:${person.login}`;
+  const at = pacificStamp(Date.now());
+  const end = (status: 'answered' | 'declined' | 'cancelled', note: string | null) => {
+    if (!store.endAppRequest(r.id, status, by, note, Date.now())) throw ended(store.appRequest(r.id)!);
+    lastProgress.delete(r.id);
+  };
+  if (action === 'cancel') {
+    end('cancelled', null);
+    wake(app, r, `[${person.name} cancelled your request "${r.title}" (${r.id}) to ${title} from its card at ${at}.]`);
+  } else if (action === 'decline') {
+    const reason = askLine(body.reason, 'reason', WHY_MAX);
+    if (!reason) throw new HttpError(400, `reason is required: one line, at most ${WHY_MAX} characters`);
+    end('declined', reason);
+    wake(app, r, `[${person.name} declined your request "${r.title}" (${r.id}) to ${title} in Citadel at ${at}: ${JSON.stringify(reason)}]`);
+  } else {
+    if (body.note !== undefined && body.note !== null && (typeof body.note !== 'string' || body.note.length > NOTE_MAX)) throw new HttpError(400, `note is text of at most ${NOTE_MAX} characters`);
+    const note = typeof body.note === 'string' ? body.note.trim() || null : null;
+    const files = await askFiles(body.files);
+    if (!files.length) throw new HttpError(400, 'Upload instead needs at least one file');
+    end('answered', note);
+    let paths: string[];
+    try {
+      paths = await fileAnswer(app, r, person, files, note);
+    } catch (err) {
+      const why = thrown(err).message;
+      syncCard(app, r.id);
+      void tellCancel(app, r, 'answered in Citadel');
+      wake(app, r, `[${person.name} answered your request "${r.title}" (${r.id}) in Citadel at ${at}, but Citadel couldn't file the answer: ${why}. Ask again if you still need it.]`);
+      throw new HttpError(500, `Answer taken, but Citadel couldn't file it: ${why}`);
+    }
+    wake(app, r, `[${person.name} answered your request "${r.title}" (${r.id}) to ${title} in Citadel (Upload instead) at ${at}:\n${await answered(app, r, paths, note)}]`);
+  }
+  syncCard(app, r.id);
+  void tellCancel(app, r, action === 'upload' ? 'answered in Citadel' : 'cancelled');
+  return json(res, 200, requestCard(store, store.appRequest(r.id)!));
 }

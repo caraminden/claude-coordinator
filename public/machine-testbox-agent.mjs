@@ -11,6 +11,8 @@ export const BOX_TASK = 'Citadel test box';
 export const BOX_EVERY_MS = 60_000;
 /** A failed build is tried again this often, not every minute: a change of want tries at once. */
 export const RETRY_FAILED_MS = 30 * 60_000;
+/** A box waiting on its ISO looks for it in Downloads this often, not every minute (each look checks Hyper-V first). */
+export const LOOK_ISO_MS = 5 * 60_000;
 const NAME = /^[a-z0-9][a-z0-9-]{0,29}$/;
 const CODE = /^cj_[2-9A-HJ-NP-Z]{12}$/;
 /** Where the SYSTEM task writes its status: the kit's own folder, which this agent's person may read but not change (lend-admin.ps1). */
@@ -31,7 +33,8 @@ export function settled(want, state) {
   if (want === 'off') return ['none', 'no-task', 'cannot'].includes(state);
   // Saved, or never built: nothing starts building or runs while the PC is held.
   if (want === 'save') return ['saved', 'none', 'cannot', 'needs-iso', 'needs-restart', 'failed'].includes(state);
-  return state === 'running' || state === 'cannot';
+  // Waiting on a restart only the PC's owner can do: the agent's first tick after it starts the task again anyway.
+  return state === 'running' || state === 'cannot' || state === 'needs-restart';
 }
 
 /** Citadel's answer as the want file holds it, or null when it isn't one. */
@@ -76,7 +79,7 @@ export function watchTestBox({ appUrl, auth, dir, statusDir = STATUS_DIR, log, r
     try {
       age = now() - statSync(join(statusDir, 'test-box-status.json')).mtimeMs;
     } catch {}
-    if (!changed && (settled(w, status.state) || (status.state === 'failed' && age < RETRY_FAILED_MS))) return;
+    if (!changed && (settled(w, status.state) || (status.state === 'failed' && age < RETRY_FAILED_MS) || (status.state === 'needs-iso' && age < LOOK_ISO_MS))) return;
     if (said !== `${w} ${status.state}`) log(`Test box: Citadel wants it ${w === 'run' ? 'running' : w === 'save' ? 'saved' : 'off'}, and it is ${status.state}; starting the task that sees to it.`);
     said = `${w} ${status.state}`;
     // The task ignores a start while it runs (MultipleInstances IgnoreNew): the next minute's tick starts it again if need be.

@@ -3,18 +3,21 @@
 // owner is busy or paused, off once unticked) and gets a join code while the box joins; once the PC says it's gone, its row
 // goes too. The agent's side writes what Citadel wants and starts the PC's SYSTEM task only when there is something to do.
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { editionFrom } from '../public/machine-agent.mjs';
-import { readStatus, settled, wantFile, watchTestBox } from '../public/machine-testbox-agent.mjs';
+import { LOOK_ISO_MS, readStatus, settled, wantFile, watchTestBox } from '../public/machine-testbox-agent.mjs';
 import { Store, type Machine } from '../src/db.ts';
 import { hashJoinCode } from '../src/machine-join.ts';
-import type { OwnerUse } from '../src/owner-busy.ts';
+import { spellsKey } from '../src/machine-notices.ts';
+import { DEFAULT_MANNERS, mannersKey, mannersOf, type OwnerUse } from '../src/owner-busy.ts';
+import { dropMachine } from '../src/routes/machines.ts';
 import { lendScript } from '../src/routes/machine-lend.ts';
 import { boxAsk, boxTick, type BoxApp } from '../src/routes/test-box.ts';
-import { boxCannot, boxKey, boxName, boxView, cleanStatus, forgetBox, holds, wantOf, type BoxSetting } from '../src/test-box.ts';
+import { boxCannot, boxKey, boxLeftovers, boxName, boxStatus, boxView, cleanStatus, forgetBox, holds, setBoxStatus, wantOf, type BoxSetting } from '../src/test-box.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'test-box-'));
 // timing-ok: own temp dir
@@ -229,6 +232,121 @@ test('the agent side: what the task last said, what Citadel wants written down, 
     await w.tick();
     assert.equal(runs.length, n + 1, 'a new join code alone is no new word: a failed join still waits');
     assert.equal(JSON.parse(readFileSync(join(agent, 'test-box-want.json'), 'utf8')).code, 'cj_ABCDEFGHJKLM', 'but the file has the code for the next try');
+  } finally {
+    w.stop();
+  }
+});
+
+/** dropMachine's app, with only what a PC leaving reaches stubbed (test/machine-role-cards.test.ts's shape). */
+const dropApp = (store: Store) =>
+  ({
+    store,
+    machines: { list: () => [], disconnect: () => {} },
+    runner: { turnLine: { forget: () => {} } },
+    ciLoad: { forget: () => {} },
+    jobs: { drop: () => {} },
+    broadcast: () => {},
+  }) as unknown as Parameters<typeof dropMachine>[0];
+
+test('a removed PC takes its manners, kept copy, notices and box with it: a new PC given its id inherits none of them', async () => {
+  const { store, app, host, sam } = setup();
+  const id = host().id;
+  boxTick(app, host(), true, 'Sam');
+  const box = store.getSetting<BoxSetting>(boxKey(id))!.box!;
+  store.setSetting(mannersKey(id), { hours: { from: '09:00', to: '17:00', zone: 'America/Los_Angeles' }, battery: false });
+  store.setSetting(`machine-kept:${id}`, { keep: { host: 'SAMS-PC', instance: 'a' }, off: [{ host: 'SAMS-PC', instance: 'b' }] });
+  store.setSetting(spellsKey(id), { away: { since: 1, sent: 1 } });
+  setBoxStatus(id, { state: 'running', text: '', at: 1 });
+  assert.notDeepEqual(mannersOf(store, id), DEFAULT_MANNERS);
+  await dropMachine(dropApp(store), host());
+  assert.equal(store.getMachine(box), undefined, 'its box row goes with it');
+  // SQLite gives the highest id again once its row is gone: the next PC added is this one's id.
+  const again = store.createMachine('dans-pc', 'y', 'Sam', sam.id);
+  assert.equal(again.id, id, 'the id is reused, so the checks below are about the new PC');
+  assert.deepEqual(mannersOf(store, again.id), DEFAULT_MANNERS);
+  assert.equal(store.getSetting(`machine-kept:${again.id}`), null);
+  assert.equal(store.getSetting(spellsKey(again.id)), null);
+  assert.equal(store.getSetting(boxKey(again.id)), null);
+  assert.equal(boxStatus(again.id), null, "the box's last word, kept in memory, goes too");
+});
+
+test("removing a Windows PC says what of its test box stays there and the admin PowerShell that takes it off; none where it can't be", () => {
+  const { store, app, host } = setup();
+  const never = boxLeftovers(store, host());
+  assert.ok(never, "a Pro PC's admin step installed the task even if the box was never ticked");
+  assert.match(never, /Unregister-ScheduledTask -TaskName 'Citadel test box'/);
+  assert.match(never, /if \(-not \$vm\) \{ \$vm = '' \}/, 'no row to name a VM by: only box.json can');
+  boxTick(app, host(), true, 'Sam');
+  assert.match(boxLeftovers(store, host())!, /if \(-not \$vm\) \{ \$vm = 'sams-pc-box' \}/);
+  const home = setup('Windows 11 Home');
+  assert.equal(boxLeftovers(home.store, home.host()), null);
+  const vm = store.getMachine(store.getSetting<BoxSetting>(boxKey(host().id))!.box!)!;
+  assert.equal(boxLeftovers(store, vm), null, 'a box has no box of its own');
+  const linux = setup('Ubuntu 24.04');
+  linux.store.updateMachine(linux.host().id, { report: report('Ubuntu 24.04', 'linux') });
+  assert.equal(boxLeftovers(linux.store, linux.host()), null);
+  const old = setup();
+  setBoxStatus(old.host().id, { state: 'no-task', text: '', at: 1 });
+  assert.equal(boxLeftovers(old.store, old.host()), null, 'its agent says no task was ever installed');
+  setBoxStatus(old.host().id, { state: 'none', text: '', at: 1 }); // statuses are the module's, and every setup's PC is id 1
+});
+
+test('the leftovers PowerShell stops and unregisters the task, removes the VM box.json names, and deletes the kit', { skip: spawnSync('pwsh', ['-NoProfile', '-Command', 'exit 0']).status === 0 ? false : 'no pwsh on PATH' }, () => {
+  const { store, app, host } = setup();
+  boxTick(app, host(), true, 'Sam');
+  const pf = join(dir, `pf-${Math.random().toString(36).slice(2)}`);
+  const kit = join(pf, 'Citadel', 'test-box');
+  mkdirSync(kit, { recursive: true });
+  writeFileSync(join(kit, 'box.json'), '{"name":"made-under-old-name"}');
+  writeFileSync(join(kit, 'remove-test-box.ps1'), '');
+  const log = join(pf, 'log.txt');
+  // Windows' commands, stood in for: each says what it was asked. A backslash path still joins on Linux's pwsh.
+  const stubs = [
+    `function Stop-ScheduledTask { param($TaskName, $ErrorAction) Add-Content '${log}' "stop $TaskName" }`,
+    `function Unregister-ScheduledTask { param($TaskName, $Confirm, $ErrorAction) Add-Content '${log}' "unregister $TaskName" }`,
+    `function powershell.exe { Add-Content '${log}' "remove $($args -join ' ')" }`,
+    `$env:ProgramFiles = '${pf}'`,
+  ].join('\n');
+  const script = boxLeftovers(store, host())!.replace(/\\/g, '/');
+  const r = spawnSync('pwsh', ['-NoProfile', '-NonInteractive', '-Command', `${stubs}\n${script}`], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stderr.trim(), '');
+  const lines = readFileSync(log, 'utf8').trim().split(/\r?\n/);
+  assert.deepEqual(lines.slice(0, 2), ['stop Citadel test box', 'unregister Citadel test box'], 'the task goes first, so it cannot start the box again');
+  assert.match(lines[2]!, /-File .*Citadel\/test-box\/remove-test-box\.ps1 -Name made-under-old-name -Force$/, 'the VM it made, by box.json');
+  assert.equal(existsSync(kit), false, 'the kit and its status folder go');
+});
+
+test('a box waiting on a restart is settled, and one waiting on its ISO looks again every few minutes, not every minute', async () => {
+  assert.equal(settled('run', 'needs-restart'), true);
+  assert.equal(settled('run', 'needs-iso'), false);
+  const agent = join(dir, 'agent-iso');
+  mkdirSync(agent);
+  const status = join(agent, 'test-box-status.json');
+  writeFileSync(status, '{"state":"needs-iso","text":"Download the ISO"}');
+  let clock = Date.now();
+  utimesSync(status, clock / 1000, clock / 1000);
+  const runs: string[][] = [];
+  const w = watchTestBox({
+    appUrl: 'http://c',
+    auth: {},
+    dir: agent,
+    statusDir: agent,
+    log: () => {},
+    every: 3_600_000,
+    now: () => clock,
+    post: async () => ({ ok: true, json: async () => ({ want: 'run', name: 'sams-pc-box', code: null }) }),
+    run: ((_f: string, args: string[]) => void runs.push(args)) as never,
+  });
+  try {
+    await w.tick();
+    assert.equal(runs.length, 1, 'its first word starts the task');
+    clock += 60_000;
+    await w.tick();
+    assert.equal(runs.length, 1, 'a minute on: the task looked moments ago');
+    clock += LOOK_ISO_MS;
+    await w.tick();
+    assert.equal(runs.length, 2, 'past LOOK_ISO_MS since the task last wrote: it looks again');
   } finally {
     w.stop();
   }

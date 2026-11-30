@@ -12,7 +12,9 @@ import { readLongJobsA } from '../long-jobs.ts';
 import { runnerAsk, runnerUpdate } from '../ci-runner.ts';
 import { readHeavyA, testCounts } from '../waits.ts';
 import { ciJobReadRoutes, ciNumbersRoute, ciUploadRoute } from './ci-store.ts';
-import { MACHINE_NAME, RESERVED_NAMES, WS_SUFFIX, cleanLend } from '../machines.ts';
+import { MACHINE_NAME, RESERVED_NAMES, WS_SUFFIX, cleanLend, forgetKept } from '../machines.ts';
+import { forgetNotices } from '../machine-notices.ts';
+import { mannersKey } from '../owner-busy.ts';
 import { POOLED_WINDOWS } from '../machine-pick.ts';
 import { SERVER_TOOLS, serverToolKey, type ServerTool } from '../server-tools.ts';
 import type { Machine, Project, Ticket } from '../db.ts';
@@ -32,7 +34,7 @@ import { UNINSTALL } from '../machine-away.ts';
 import { BLOB_BYTES } from '../worker-join.ts';
 import { joinState, makeJoin, redeemJoin, storedReport } from '../machine-join.ts';
 import { roleSetupAgentRoutes } from './role-setup.ts';
-import { forgetBox } from '../test-box.ts';
+import { boxLeftovers, forgetBox } from '../test-box.ts';
 import { machineFolderAgentRoutes } from './machine-folders.ts';
 import { heavyRoutes } from './heavy.ts';
 
@@ -269,6 +271,10 @@ export async function dropMachine(app: App, machine: Machine) {
   app.jobs.drop(machine.id, `${machine.name} was removed from Citadel`, () => true);
   app.store.deleteMachine(machine.id);
   setPaused(app.store, machine.id, []); // ids are reused: a new PC must not inherit its Resume
+  // Nor its lending hours and other manners, its kept copy, or its owner notices' spells (Plot 12 ship review).
+  app.store.deleteSetting(mannersKey(machine.id));
+  forgetKept(app.store, machine.id);
+  forgetNotices(app.store, machine.id);
   app.machineCopies?.forget(machine.id);
   app.runner.turnLine.forget(machine.id);
   app.ciLoad.forget(machine.id);
@@ -1021,6 +1027,8 @@ export const machineRoutes: Route[] = [
     ...people,
     handler: managed(async ({ res, app, machine, url }) => {
       const copies = app.machineCopies;
+      // What of its Windows test box stays on that PC, for its owner to take off by hand (src/test-box.ts boxLeftovers).
+      const testbox = boxLeftovers(app.store, machine);
       // A worker's copies of minions go first (Build 7 T6): its Minion turns switch goes off, its turns there run out, and
       // its agent sends home what never came and deletes the rest; the row goes once it has (dropRemoved). Offline, or
       // with ?now, it goes at once: what is there stays there, and its turns carry on at perigee.
@@ -1030,10 +1038,10 @@ export const machineRoutes: Route[] = [
         app.machines.pokeWorker(machine.id);
         await ownWrites();
         app.broadcast({ type: 'machines', machines: app.machines.list() });
-        return json(res, 202, { removing: true, uninstall: UNINSTALL });
+        return json(res, 202, { removing: true, uninstall: UNINSTALL, testbox });
       }
       await dropMachine(app, machine);
-      return json(res, 200, { uninstall: UNINSTALL });
+      return json(res, 200, { uninstall: UNINSTALL, testbox });
     }),
   },
 

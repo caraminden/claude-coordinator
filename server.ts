@@ -105,6 +105,7 @@ import { MachineNotices } from './src/machine-notices.ts';
 import { POOL as RUNNER_POOL } from './src/runner-pool.ts';
 import { PcMeter, type ReplayResult } from './src/pc-meter.ts';
 import { BUSY, busyShare, OwnerBusy, type OwnerUse, offWords } from './src/owner-busy.ts';
+import { holds } from './src/test-box.ts';
 import { actionsMinutes, FALLBACK, Fallbacks, type Gh, PERIGEE_HEAVY, perigeeRunner, restartOnGithub } from './src/runner-fallback.ts';
 import { readPressure } from './src/host-load.ts';
 import { ghSend } from './src/gh-api.ts';
@@ -2494,6 +2495,8 @@ machines.notices = new MachineNotices({
   startedAt: noticesStarted,
   here: (id) => machines.isOnline(id) || !!machines.runnerHost(id, 'windows') || !!machines.runnerHost(id, 'linux') || workers.here(id),
   held: (id) => ownerBusy.held(id),
+  // A test box is saved while its PC is held, as its ask reads it (routes/test-box.ts boxAsk): no away push for that.
+  hostHold: (id) => holds(ownerBusy.use(id)),
   signedOut: (id) => machines.signedOut(id),
   // As the machine's status reads it (machines.ts statusFacts): a worker alone never moves last_seen_at.
   lastSeen: (m) => ((seen) => (seen ? Math.max(seen, m.last_seen_at ?? 0) : (m.last_seen_at ?? null)))(workers.view(m).seen),

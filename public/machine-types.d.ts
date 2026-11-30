@@ -265,6 +265,8 @@ export interface MachineUninstall {
 export interface MachineRemoveReply {
   removing?: boolean;
   uninstall: MachineUninstall;
+  /** The admin PowerShell that takes its Windows test box (VM, disk, SYSTEM task and kit) off that PC, or null (src/test-box.ts boxLeftovers). */
+  testbox?: string | null;
 }
 
 /** A step of a role's Set up (src/role-setup.ts Step). */

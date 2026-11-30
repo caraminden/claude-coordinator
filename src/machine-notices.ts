@@ -19,6 +19,7 @@ import { ROLE_NAMES, type Role } from './machine-roles.ts';
 import { ZONE } from './pacific.ts';
 import type { PushMessage } from './push.ts';
 import { isSetupRole, type Run, type SetupRole, storedRun } from './role-setup.ts';
+import { boxKey, type BoxSetting } from './test-box.ts';
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -201,7 +202,9 @@ export function savePersonTz(store: Store, name: string, tz: unknown): boolean {
   return true;
 }
 
-const spellsKey = (machineId: number) => `machine-notices:${machineId}`;
+export const spellsKey = (machineId: number) => `machine-notices:${machineId}`;
+/** A removed machine's spells go with it (routes/machines.ts dropMachine): ids are reused, and a new PC starts with none. */
+export const forgetNotices = (store: Pick<Store, 'deleteSetting'>, machineId: number) => store.deleteSetting(spellsKey(machineId));
 
 /** Whether a role's last run is a daily check that failed (not one cut off by a restart). */
 const checkFailed = (run: Run | null) => !!run && run.by === CHECK_BY && run.done !== null && run.ok === false && !run.interrupted;
@@ -211,6 +214,8 @@ export interface NoticeDeps {
   startedAt: number;
   here(machineId: number): boolean;
   held(machineId: number): string | null;
+  /** What holds a PC so its Windows test box is saved (src/test-box.ts holds: its Pause, manners or owner's use), or null. Left out, none does. */
+  hostHold?(machineId: number): string | null;
   signedOut(machineId: number): boolean;
   diskLow(machineId: number): string | null;
   /** Its agent's connects since `since`, not counting its first since this server started. */
@@ -236,6 +241,20 @@ export class MachineNotices {
     this.d = d;
   }
 
+  /**
+   * Why a test box Citadel made (F10) is away on purpose, or null: its PC saves it while held (paused, outside its lending
+   * hours, on battery, its owner busy), removes it once unticked, and has it only while it's there itself. Then no "Turn
+   * it on": its PC's own notices speak for it (Plot 12 ship review). A VM made by hand isn't one: it never saves itself.
+   */
+  private boxHeld(m: Machine): string | null {
+    if (m.vm_of == null) return null;
+    const s = this.d.store.getSetting<BoxSetting>(boxKey(m.vm_of));
+    if (s?.box !== m.id) return null;
+    if (!s.on) return 'its test box is being removed';
+    if (!this.d.here(m.vm_of)) return 'its PC is away';
+    return this.d.hostHold?.(m.vm_of) ?? null;
+  }
+
   /** The facts casesOf reads for one machine. */
   facts(m: Machine, now: number, was?: Spells): NoticeFacts {
     const roles = this.d.store.machineRoles(m.id);
@@ -251,7 +270,7 @@ export class MachineNotices {
       startedAt: this.d.startedAt,
       awayOpen: !!was?.away && was.away.cleared === undefined,
       rolesOn: on,
-      held: this.d.held(m.id),
+      held: this.d.held(m.id) ?? this.boxHeld(m),
       signedOut: this.d.signedOut(m.id),
       diskLow: this.d.diskLow(m.id),
       failed,

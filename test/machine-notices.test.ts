@@ -10,6 +10,7 @@ import { MachineRelay } from '../src/machines.ts';
 import { type Case, CHECK_BY, casesOf, MachineNotices, NOTICE, type NoticeDeps, type NoticeFacts, quietAt, quietEnds, savePersonTz, personTz, step } from '../src/machine-notices.ts';
 import type { PushMessage } from '../src/push.ts';
 import type { Run } from '../src/role-setup.ts';
+import { boxKey } from '../src/test-box.ts';
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -319,4 +320,48 @@ test("the restart count: each agent connect after its first since this server st
   assert.deepEqual(relay.strayCopy(box.id), { host: 'laptop' });
   relay.keepCopy(box, { host: 'pc', instance: 'aaaa' });
   assert.equal(relay.strayCopy(box.id), null, 'picked: nothing left to tell');
+});
+
+test('a test box its PC saved (outside lending hours, paused, busy) or is removing sends no away push; one that should run does', async () => {
+  const w = world();
+  // amy-pc is here and lends; amy-pc-box, the box Citadel made on it, has been away three hours.
+  const box = w.store.createMachine('amy-pc-box', '', 'Amy', w.amy.id);
+  w.store.linkMachineVm(box.id, w.m.id);
+  w.store.setMachineRole(box.id, 'ci', { on: true });
+  w.store.updateMachine(box.id, { last_seen_at: AFTERNOON - 3 * HOUR });
+  w.store.setSetting(boxKey(w.m.id), { on: true, box: box.id, by: 'Amy', at: 0 });
+  let hold: string | null = 'is outside its lending hours';
+  let hostHere = true;
+  const notices = new MachineNotices({ ...w.deps, here: (id) => id === w.m.id && hostHere, hostHold: () => hold });
+  const boxPushes = () => w.pushes.filter((p) => p.msg.title === 'amy-pc-box is away');
+  await notices.sweep();
+  assert.deepEqual(boxPushes(), [], 'saved while its PC is held: no "Turn it on"');
+  hold = 'paused until resumed';
+  await notices.sweep();
+  assert.deepEqual(boxPushes(), []);
+  hold = null;
+  hostHere = false;
+  await notices.sweep();
+  assert.deepEqual(boxPushes(), [], 'its PC away too: the PC is the one to turn on');
+  hostHere = true;
+  w.store.setSetting(boxKey(w.m.id), { on: false, box: box.id, by: 'Amy', at: 0 });
+  await notices.sweep();
+  assert.deepEqual(boxPushes(), [], 'unticked: it is being removed on purpose');
+  w.store.setSetting(boxKey(w.m.id), { on: true, box: box.id, by: 'Amy', at: 0 });
+  await notices.sweep();
+  assert.equal(boxPushes().length, 1, 'wanted running, its PC here and free: away is news');
+});
+
+test('a VM made by hand is not saved by its PC, so its PC being held keeps its away notice', async () => {
+  const w = world();
+  const vm = w.store.createMachine('citadel-test-vm', '', 'Amy', w.amy.id);
+  w.store.linkMachineVm(vm.id, w.m.id);
+  w.store.setMachineRole(vm.id, 'ci', { on: true });
+  w.store.updateMachine(vm.id, { last_seen_at: AFTERNOON - 3 * HOUR });
+  const notices = new MachineNotices({ ...w.deps, here: (id) => id === w.m.id, hostHold: () => 'paused until resumed' });
+  await notices.sweep();
+  assert.deepEqual(
+    w.pushes.map((p) => p.msg.title),
+    ['citadel-test-vm is away'],
+  );
 });

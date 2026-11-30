@@ -451,6 +451,8 @@ export type KeptCopy = { keep: CopyId; off: CopyId[] };
 /** How long a copy kept off still shows on the card after its last try: it tries every minute or so. */
 const CONTENDER_SHOWN_MS = 5 * 60_000;
 const keptKey = (machineId: number) => `machine-kept:${machineId}`;
+/** A removed machine's pick goes with it: ids are reused, and a new PC must not start with an old one's copies turned away. */
+export const forgetKept = (store: Pick<Store, 'deleteSetting'>, machineId: number) => store.deleteSetting(keptKey(machineId));
 
 /** Whether two copies are one (#2416): the same PC, and the same install where both say (an agent from before says none). */
 export function sameCopy(a: CopyId, b: CopyId): boolean {

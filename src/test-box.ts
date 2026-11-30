@@ -90,9 +90,35 @@ export function boxView(store: Pick<Store, 'getSetting'>, m: Machine) {
 
 /** A PC leaving Citadel: its box's setting goes, and its box's row is returned for dropping with it (routes/machines.ts dropMachine). */
 export function forgetBox(store: Pick<Store, 'getSetting' | 'deleteSetting' | 'getMachine'>, host: Machine): Machine | undefined {
+  statuses.delete(host.id); // ids are reused: a new PC hears nothing of this one's box
   const s = store.getSetting<BoxSetting>(boxKey(host.id));
   if (!s) return undefined;
   store.deleteSetting(boxKey(host.id));
   const box = s.box != null ? store.getMachine(s.box) : undefined;
   return box?.vm_of === host.id ? box : undefined;
+}
+
+/**
+ * What a PC leaving Citadel keeps of its test box, as the admin PowerShell that takes it off (Plot 12 ship review): the
+ * SYSTEM task and kit the lend paste's admin step installs on every Pro, Enterprise or Education PC, and the box's VM and
+ * disk if one was made. Removing the row reaches nothing there (its agent's token goes with it), so the Machines page
+ * shows this to its owner. Null for a PC that can't have them: a VM, not Windows, Home, or one whose agent says no task.
+ * Read before forgetBox, which drops the box's name.
+ */
+export function boxLeftovers(store: Pick<Store, 'getSetting' | 'getMachine'>, host: Machine): string | null {
+  const r = storedReport(host);
+  if (host.vm_of != null || !r || r.os !== 'windows' || /\bHome\b/.test(r.os_name) || boxStatus(host.id)?.state === 'no-task') return null;
+  const s = store.getSetting<BoxSetting>(boxKey(host.id));
+  const row = s?.box != null ? store.getMachine(s.box)?.name : undefined;
+  // box.json names the VM it made (a renamed row keeps that name); the row's name only when it has none.
+  const name = row && /^[a-z0-9][a-z0-9-]{0,29}$/.test(row) ? `'${row}'` : "''";
+  return [
+    `$kit = "$env:ProgramFiles\\Citadel\\test-box"`,
+    `Stop-ScheduledTask -TaskName 'Citadel test box' -ErrorAction SilentlyContinue`,
+    `Unregister-ScheduledTask -TaskName 'Citadel test box' -Confirm:$false -ErrorAction SilentlyContinue`,
+    `$vm = try { "$((Get-Content "$kit\\box.json" -Raw -ErrorAction Stop | ConvertFrom-Json).name)" } catch { '' }`,
+    `if (-not $vm) { $vm = ${name} }`,
+    `if ($vm -and (Test-Path "$kit\\remove-test-box.ps1")) { powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$kit\\remove-test-box.ps1" -Name $vm -Force }`,
+    `Remove-Item -Recurse -Force $kit -ErrorAction SilentlyContinue`,
+  ].join('\n');
 }

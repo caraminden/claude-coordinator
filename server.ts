@@ -2400,7 +2400,7 @@ const shipTrail = new ShipTrail({
 const trailPoll = () => Promise.race([shipTrail.poll().catch((err) => console.error(`[ship trail] ${thrown(err).message}`)), sleep(2000, undefined, { ref: false })]);
 if (!BOOT_CHECK && !PREVIEW) every('land hand-offs', 5_000, async () => (serverWork.sync(), await trailPoll(), await landHandoffs.poll(), serverWork.sync()));
 // Was a blocking scan at each start, before the listen (#1463).
-if (!BOOT_CHECK && !PREVIEW) every('pool jobs prune', 24 * 3600_000, () => store.poolPrune(Date.now() - RUNNER_POOL.keepMs, RUNNER_POOL.measure.runs, RUNNER_POOL.measure.minMs), 15 * 60_000);
+if (!BOOT_CHECK && !PREVIEW) every('pool jobs prune', 24 * 3600_000, () => store.poolPrune(Date.now() - RUNNER_POOL.keepMs, RUNNER_POOL.measure.runs), 15 * 60_000);
 if (!BOOT_CHECK && !PREVIEW) every('landings prune', 24 * 3600_000, () => landings.prune(), 10 * 60_000);
 if (!BOOT_CHECK) {
   every('deploy watch', 60_000, () => deployWatch!.tick(), 0);

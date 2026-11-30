@@ -71,32 +71,29 @@ export const poolQueries = {
   },
   /**
    * Deletes the rows of jobs that ended before `before` (the caller passes now - POOL.keepMs), but each job kind's newest
-   * `keep` measured runs that ran `minMs` or more, which its learned size comes from (a weekly job's too; poolMeasured).
+   * `keep` measured runs, which its learned size comes from (a weekly job's too).
    */
-  poolPrune(this: Store, before: number, keep = 0, minMs = 0) {
+  poolPrune(this: Store, before: number, keep = 0) {
     this.db
       .prepare(
         `DELETE FROM pool_jobs WHERE ended_at IS NOT NULL AND ended_at < ? AND (repo, job_id) NOT IN (
            SELECT repo, job_id FROM (
              SELECT repo, job_id, ROW_NUMBER() OVER (PARTITION BY repo, name ORDER BY ended_at DESC, job_id DESC) AS n
-             FROM pool_jobs WHERE cores IS NOT NULL AND ended_at IS NOT NULL AND COALESCE(ended_at - started_at, 0) >= ?)
+             FROM pool_jobs WHERE cores IS NOT NULL AND ended_at IS NOT NULL)
            WHERE n <= ?)`,
       )
-      .run(before, minMs, keep);
+      .run(before, keep);
   },
-  /**
-   * Each job kind's (repo and name) last `runs` measured runs that ran `minMs` or more (seen running to seen ended; no start
-   * seen counts as none), newest first: what its learned size comes from (#2333, #2526).
-   */
-  poolMeasured(this: Store, runs: number, minMs = 0): { repo: string; name: string; cores: number; mem_gb: number | null }[] {
+  /** Each job kind's (repo and name) last `runs` measured runs, newest first: what its learned size comes from (#2333). */
+  poolMeasured(this: Store, runs: number): { repo: string; name: string; cores: number; mem_gb: number | null }[] {
     return this.db
       .prepare(
         `SELECT repo, name, cores, mem_gb FROM (
            SELECT repo, name, cores, mem_gb, ended_at, ROW_NUMBER() OVER (PARTITION BY repo, name ORDER BY ended_at DESC, job_id DESC) AS n
-           FROM pool_jobs WHERE cores IS NOT NULL AND ended_at IS NOT NULL AND COALESCE(ended_at - started_at, 0) >= ?)
+           FROM pool_jobs WHERE cores IS NOT NULL AND ended_at IS NOT NULL)
          WHERE n <= ? ORDER BY repo, name, n`,
       )
-      .all(minMs, runs) as { repo: string; name: string; cores: number; mem_gb: number | null }[];
+      .all(runs) as { repo: string; name: string; cores: number; mem_gb: number | null }[];
   },
   /** Each job's (`repo#job`) runner starts so far, as the pool last kept them: a restart names its next runner after them (#2364). */
   poolTries(this: Store): Record<string, PoolTries> {

@@ -88,6 +88,8 @@ function open(url = START.href) {
     const r = route(url, START, ALIASES);
     if (r.kind === 'here') { if (wc.getURL() !== r.url) wc.loadURL(r.url); }
     else if (r.kind === 'browser') shell.openExternal(r.url);
+    // A file or raw picture opens in a child window sharing this login, so Citadel stays where it was (#2454).
+    else if (r.kind === 'popup') return { action: 'allow', overrideBrowserWindowOptions: { parent: win, width: 1000, height: 760, autoHideMenuBar: true, webPreferences: { sandbox: true, contextIsolation: true } } };
     return { action: 'deny' };
   });
   wc.on('will-navigate', (e) => {
@@ -95,7 +97,7 @@ function open(url = START.href) {
     if (r.kind === 'here' && r.url === e.url) return;
     e.preventDefault();
     if (r.kind === 'here') wc.loadURL(r.url);
-    else if (r.kind === 'browser') shell.openExternal(r.url);
+    else if (r.kind === 'browser' || r.kind === 'popup') shell.openExternal(r.url);
   });
   // No menu means no Ctrl+R / F5 accelerators (#1526): handle the browser's reload keys here, in every window.
   wc.on('before-input-event', (e, input) => {

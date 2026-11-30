@@ -237,9 +237,9 @@ export class TurnLine {
    * perigee's quick lane, and `moved` once it counts in the pool. `over`: it took a perigee worker past the size (#2316): its card was answered,
    * it ran on through a restart, or its machine could not take it after all.
    */
-  private granted = new Map<number, { steps: number; person: number; place: number; lent?: true; forced?: number; lane?: { since: number; moved?: true }; over?: Over; key: string }>();
+  private granted = new Map<number, { steps: number; person: number; place: number; lent?: true; forced?: number; lane?: { since: number; moved?: true }; over?: Over; key: string; outcome?: string }>();
   /** Turns that take no worker (a Taskmaster's), running: their books key and steps, so they are booked too. */
-  private free = new Map<number, { key: string; steps: number }>();
+  private free = new Map<number, { key: string; steps: number; outcome?: string }>();
   private admitting: { ticket: number; place: number; lane: boolean; since: number } | null = null;
   /** The box's memory level at the last tick, which sizes the quick lane. */
   private level: PoolBox['level'] = 'ok';
@@ -989,7 +989,7 @@ export class TurnLine {
       if (place > 0) this.warm.set(ticketId, place);
       else this.warm.delete(ticketId);
       const now = Date.now();
-      this.book({ key: g.key, ticket_id: ticketId, person_id: asks.person, rank: asks.rank, ...placeRow(place), asked_at: key ? null : since, started_at: now, over: over ?? (lane && past ? 'lane' : past && !key ? 'over' : null), size: place === CLOUD_PLACE ? null : COST.turn });
+      this.book({ key: g.key, ticket_id: ticketId, person_id: asks.person, rank: asks.rank, ...placeRow(place), asked_at: key ? null : since, started_at: key ? null : now, over: over ?? (lane && past ? 'lane' : past && !key ? 'over' : null), size: place === CLOUD_PLACE ? null : COST.turn });
     }
     this.unlist(ticketId);
     this.roomWhy.delete(ticketId);
@@ -1012,6 +1012,12 @@ export class TurnLine {
       this.book({ key, ticket_id: ticketId, place: 'perigee', machine_id: null, asked_at: now, started_at: now, exempt: true });
     }
     return true;
+  }
+
+  /** How its turn ended, in the runner's words: its row ends with its last turn's, as a resume after a limit or a switch goes on in the same row (#2498). */
+  ended(ticketId: number, outcome: string) {
+    const held = this.granted.get(ticketId) ?? this.free.get(ticketId);
+    if (held) held.outcome = outcome;
   }
 
   /** Its running turn's row in the books, for what its process measured (src/turn-cpu.ts); null: none. */
@@ -1041,12 +1047,12 @@ export class TurnLine {
     if (free) {
       if (--free.steps > 0) return;
       this.free.delete(ticketId);
-      return this.book({ key: free.key, ended_at: Date.now(), outcome: 'done' });
+      return this.book({ key: free.key, ended_at: Date.now(), outcome: free.outcome ?? 'done' });
     }
     const held = this.granted.get(ticketId);
     if (!held || --held.steps > 0) return;
     this.granted.delete(ticketId);
-    this.book({ key: held.key, ended_at: Date.now(), outcome: 'done' });
+    this.book({ key: held.key, ended_at: Date.now(), outcome: held.outcome ?? 'done' });
     this.settle();
     // Once its lane is idle too, so what it has queued stands in the line with the rest.
     this.pumpIn(0);

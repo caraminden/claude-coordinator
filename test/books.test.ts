@@ -154,6 +154,31 @@ test('turns: a restart re-attaches a running turn to its own row, not to the new
   );
 });
 
+test('turns: a restart keeps a re-attached turn its first start, so the books show no wait it never had (#2498)', async (t) => {
+  const x = line(t, 2);
+  x.run(1);
+  x.tick(60_000);
+  x.run(2);
+  x.tick(60_000);
+  x.run(3); // both workers taken: 3 really waits
+  x.tick(20 * 60_000);
+  x.restart();
+  x.l.close();
+  let endOne = () => {};
+  void x.l.reattach(1, () => new Promise<void>((r) => (endOne = r)));
+  void x.l.reattach(2, () => new Promise(() => {}));
+  x.l.open(0);
+  const by = (id: number) => x.turns().find((r) => r.ticket_id === id)!;
+  assert.deepEqual([by(1).asked_at, by(1).started_at], [1_000_000, 1_000_000], 'turn 1 started when it asked, before the restart');
+  assert.deepEqual([by(2).asked_at, by(2).started_at], [1_060_000, 1_060_000]);
+  // Every turn whose row shows a wait says why it waited.
+  endOne();
+  for (let i = 0; i < 5; i++) await Promise.resolve();
+  x.tick(1);
+  for (const r of x.turns()) if (r.started_at !== null && r.started_at > r.asked_at) assert.ok(r.wait_why, `row ${r.key} waited ${r.started_at - r.asked_at} ms with no reason`);
+  assert.ok(by(3).started_at! > by(3).asked_at, '3 waited for a worker');
+});
+
 test("turns: a turn's measured threads are its samples' 90th percentile, on its row", async (t) => {
   // A fake /proc: the wrapper (its command line names the folder) and one child, each with CPU ticks.
   const proc = join(root, 'proc');
@@ -185,9 +210,30 @@ test("turns: a turn's measured threads are its samples' 90th percentile, on its 
   }
   const x = line(t);
   x.run(1);
-  cpu.end(1, x.l.bookKey(1), x.books, 'failed');
+  cpu.end(1, x.l.bookKey(1), x.books);
+  x.l.ended(1, 'failed');
   await x.end(1);
   assert.deepEqual([x.turns()[0]!.cores, x.turns()[0]!.outcome], [2, 'failed'], "the runner's word on how it ended wins over the line's done");
+});
+
+test("turns: a row its turn's resume goes on in (a usage limit, an account switch) ends as its last turn did, not its first (#2498)", async (t) => {
+  const x = line(t);
+  const ends: (() => void)[] = [];
+  const step = () => void x.l.hold(1, () => new Promise<void>((r) => ends.push(r)));
+  assert.equal(x.l.enter(1), true);
+  step();
+  // The turn hits its 5-hour limit (the runner calls that a failed exit) and its resume on another login starts in its lane, holding the same worker.
+  assert.equal(x.l.enter(1, 'switch'), true);
+  step();
+  x.l.ended(1, 'failed');
+  ends[0]!();
+  for (let i = 0; i < 5; i++) await Promise.resolve();
+  x.l.ended(1, 'done');
+  ends[1]!();
+  for (let i = 0; i < 5; i++) await Promise.resolve();
+  const rows = x.turns();
+  assert.equal(rows.length, 1, 'one row for both turns');
+  assert.deepEqual([rows[0]!.ended_at !== null, rows[0]!.outcome], [true, 'done']);
 });
 
 // Cara, 2026-11-29, on #2431's card ("Add it to S4's brief"): a turn on a PC books its CPU the same way, from its wrapper's cpu.json there.
@@ -212,7 +258,7 @@ test("turns on a PC: the cpu.json its wrapper writes there, kept in step by its 
   }
   const x = line(t);
   x.run(2);
-  cpu.end(2, x.l.bookKey(2), x.books, 'done');
+  cpu.end(2, x.l.bookKey(2), x.books);
   await x.end(2);
   assert.equal(x.turns()[0]!.cores, 3, 'the 90th percentile of 1, 3 and 0.5 threads, nearest rank as for perigee turns');
 });

@@ -70,10 +70,10 @@ export class TurnCpu {
     return p === null ? null : Math.round(p * 10) / 10;
   }
 
-  /** It ended: what it measured and how it ended go on its row in the books (`key`: the line's, while it still holds it). */
-  end(ticketId: number, key: string | null, books: Pick<Store, 'bookJobs'>, outcome: string) {
+  /** It ended: what it measured goes on its row in the books (`key`: the line's, while it still holds it); how it ended is the line's (TurnLine.ended). */
+  end(ticketId: number, key: string | null, books: Pick<Store, 'bookJobs'>) {
     const cores = this.stop(ticketId);
-    if (key) books.bookJobs([{ kind: 'turn', key, cores, outcome }]);
+    if (key) books.bookJobs([{ kind: 'turn', key, cores }]);
   }
 
   /** One sample of every watched turn; a tick still reading when the next comes is skipped. */

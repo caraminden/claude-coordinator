@@ -626,7 +626,7 @@ test("the pool hands every waiting job's reason on for the long-wait tell, its c
   const peek = 'caraminden/peek-auras';
   let now = NOW;
   const waits: { id: number; since: number; why: string }[][] = [];
-  const full: PoolPc = { id: 1, name: 'cara-desktop', priority: null, os: ['windows', 'linux'], session: false, schemes: [PEEK], limit: 2, hosts: ['DESK'], pc: { threads: 32, used: 0 } } as PoolPc;
+  const full: PoolPc = { id: 1, name: 'cara-desktop', priority: null, os: ['windows', 'linux'], session: false, schemes: [PEEK], limit: 2, off: null, hosts: ['DESK'], pc: { threads: 32, used: 0 } };
   const pool = new RunnerPool({
     scheme: (r) => (r === peek ? { id: PEEK, name: 'Peek Auras' } : null),
     first: () => 'caraminden/claude-coordinator',

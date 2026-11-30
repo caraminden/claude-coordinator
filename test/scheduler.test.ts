@@ -265,6 +265,9 @@ test('a turn starts on perigee while it has clear room, and on its own PC once p
   assert.deepEqual(where(place({ asks: [turnOf(1)], places: [perigee(8, running(8, 2)), fullPc], now: NOW })), { t1: 'waiting: room on cara-desktop: it runs 8 turns, the most it takes' });
   const [forced] = place({ asks: [turnOf(1, 't1', { asker: { person: 1, urgent: true } })], places: [perigee(8, running(8, 2)), fullPc], now: NOW });
   assert.deepEqual([forced.state, forced.place, forced.over], ['placed', 'm7', true]);
+  // One resumed after a restart goes past too, but takes no step in the order from it (section 6, not section 7's first step).
+  const [resumed] = place({ asks: [turnOf(1, 't1', { asker: { person: 1, resumed: true } })], places: [perigee(8, running(8, 2)), fullPc], now: NOW });
+  assert.deepEqual([resumed.state, resumed.over, resumed.rung, forced.rung], ['placed', true, RUNG.turn, RUNG.urgent]);
 });
 
 test('CI and turns on one PC draw on the same measured room, not on each other', () => {

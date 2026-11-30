@@ -2612,6 +2612,8 @@ function schedPlaces(): WatchPlace[] {
       // shortcut: perigee's room is its books alone, with nothing set aside for the server; S5 measures it (spec section 9).
       takes: { turn: { schemes: 'all', jobs: runner.turnLine.size() }, build: { schemes: 'all' }, ci: { schemes: 'all' }, 'cloud-step': { schemes: 'all' } },
     },
+    // shortcut: GitHub's runners take every scheme's CI with no limit (no pool switch, no private-repo minutes), and no person's cloud sessions are a place yet: the books' cloud rows name no person; S3 and S6 place there.
+    { id: 'github', type: 'github', name: "GitHub's runners", os: ['linux', 'windows'], threads: null, takes: { ci: { schemes: 'all' } } },
   ];
   for (const m of store.listMachines()) {
     if (m.owner_id === null) continue;

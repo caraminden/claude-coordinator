@@ -63,6 +63,8 @@ export interface Ask {
     first?: boolean;
     /** A person marked it urgent or pressed Start now, or it fixes shipping that is broken; a turn so marked (or resumed after a restart) may start past its place's room. */
     urgent?: boolean;
+    /** A turn resumed after a restart: it may start past its place's room too, in its own place in the order (section 6). */
+    resumed?: boolean;
     /** A turn nobody is waiting on: a schedule's, a wake's. */
     auto?: boolean;
     /** A burn-in, a flake proof, a nightly run. */
@@ -435,7 +437,7 @@ export function place(i: PlaceIn): Answer[] {
     }
     if (!wait) return out('refused', null, never);
     // Start now, and a turn resumed after a restart, still may go past (section 6): on the place it waits for.
-    if (ask.kind === 'turn' && ask.asker.urgent && wait.at) return take(wait.at, needOf(wait.at, size), true);
+    if (ask.kind === 'turn' && (ask.asker.urgent || ask.asker.resumed) && wait.at) return take(wait.at, needOf(wait.at, size), true);
     if (ask.notAfter !== undefined && i.now >= ask.notAfter) return out('refused', null, `past its deadline, still waiting: ${wait.why}`);
     if (wait.hold) held.add(wait.hold);
     return out('waiting', null, wait.why);

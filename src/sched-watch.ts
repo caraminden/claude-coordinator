@@ -85,8 +85,8 @@ export function askOf(r: SchedJob, f: AskFacts): Ask {
     kind: r.kind,
     key: r.key,
     scheme: r.project_id,
-    // A turn that took a worker past its place's size on a person's word (Start now) or a restart is the order's first step.
-    asker: { person: r.person_id, ship, first: ship && r.project_id === f.first, auto: r.kind === 'turn' && r.rank === 2, urgent: r.over === 'forced' || r.over === 'restart' },
+    // A turn that took a worker past its place's size on a person's word (Start now) is the order's first step; one resumed after a restart may go past too, in its own place in the order.
+    asker: { person: r.person_id, ship, first: ship && r.project_id === f.first, auto: r.kind === 'turn' && r.rank === 2, urgent: r.over === 'forced', resumed: r.over === 'restart' },
     needs: f.needs?.(r) ?? (r.kind === 'gpu' ? { gpu: true } : {}),
     size: sizeOf(r, f.runs),
     since: r.asked_at,

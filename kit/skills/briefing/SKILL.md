@@ -113,8 +113,13 @@ A handoff is a brief kept in a file so a fresh minion can begin from it.
   Give each handoff's option its `start` (ask_question): a plain pick then starts that minion with no turn. A handoff that needs a sibling's work first names it:
   `after` (the sibling option's label) and `when` (live, or merged), so the server starts the leader and chains the follower; a start carries no build unless it says so.
 - A set written together (a chain, an idea minion's pieces): each handoff lists every tool, flag or route it calls, with
-  the `rg -n` line that finds it on main or the earlier piece, by number, that adds it. The piece that turns the feature
+  the `rg -n` line that finds it on main or the earlier piece, by number, that adds it. Check each "piece N adds X" both
+  ways before the card is posted: X is in piece N's own What to build too, or neither builds it (#2460's missing event;
+  `rg -n 'piece [0-9]+ adds' <the set's files>`, then `rg -n` X in piece N). The piece that turns the feature
   on has a Done when line that starts it as a person or Taskmaster would, with no hand-set rows.
+- A handoff in the set for another scheme's repo, waiting on this scheme's pieces, isn't left as held mail ("pass it on
+  once 2–4 are live" fires nothing). Once the pieces are started and have numbers, queue it yourself:
+  `relay_when_live` with `to` (that scheme), `after` (the pieces' #N) and the handoff's path; it goes when they're all live.
 - A handoff matches the option it is offered as, before the card is posted: a card start passes the file
   unread (ADR 0038). When a pick comes with words or from a choices page and narrows or changes it (fewer
   pieces, another option, a different number), whoever reads it (the Taskmaster or the card's minion) edits

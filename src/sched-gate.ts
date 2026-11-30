@@ -9,6 +9,8 @@
 //     screen.
 //   - Booked: a lease the job holds until the books say it started there (then its row is the booking) or ended, or
 //     SCHED.leaseMs passes; the row's booked_at says when, so the books show none started there without one.
+//   - Room only: a place's own holds (owner busy, lending hours, low disk) are each placer's to apply, as before, so a GPU
+//     job's "Run now" isn't held to CI's lending hours.
 //   - Waiting: the books' wait_why says why, in place()'s words.
 // shortcut: each placer asks only for its own jobs, so the order across kinds is first come as room opens; one line
 // across kinds waits for every caller asking through one call (S4, S7).
@@ -85,8 +87,8 @@ export class SchedGate {
     const byId = new Map(rows.map((r) => [id(r.kind, r.key), r]));
     for (const [k, l] of this.leases) {
       const r = byId.get(k);
-      // The books have it running there (its row books it now), or it never started in time: the lease is done.
-      if (now - l.at >= SCHED.leaseMs || (r && r.started_at !== null && placeOf(r) === l.place)) this.leases.delete(k);
+      // The books have it running there (its row books it now), or ended (no open row: the gate books one as it leases), or it never started in time: the lease is done.
+      if (now - l.at >= SCHED.leaseMs || !r || (r.started_at !== null && placeOf(r) === l.place)) this.leases.delete(k);
     }
     for (const [k] of this.said) if (!byId.has(k)) this.said.delete(k);
     const jobs = new Map<string, Place['jobs'][number][]>();
@@ -96,7 +98,7 @@ export class SchedGate {
       if (at) add(at, { kind: r.kind, size: r.size ?? SCHED.sizes[r.kind], scheme: r.project_id, person: r.person_id, seen: now - r.started_at! >= SCHED.unseenMs, screen: r.kind === 'ci' && !!this.d.screen?.(r) });
     }
     for (const l of this.leases.values()) if (!asks.some((a) => id(a.kind, a.key) === id(l.kind, l.key))) add(l.place, { kind: l.kind, size: l.size, scheme: l.scheme, person: l.person, seen: false, screen: l.screen });
-    const places = this.d.places().map((p) => ({ ...p, jobs: jobs.get(p.id) ?? [] }));
+    const places = this.d.places().map((p) => ({ ...p, off: null, jobs: jobs.get(p.id) ?? [] }));
     const ofAsk = (a: GateAsk): Ask => ({
       kind: a.kind,
       key: a.key,
@@ -135,11 +137,30 @@ export class SchedGate {
    * A machine job's start (src/machine-jobs.ts room(): its key `build:<id>` or `gpu:<id>`): booked, or false to wait. Its
    * books key is the job's id, for either kind.
    */
-  machineJob(machine: number, job: { key: string; size: number }, mj: { id: number; project_id: number; created_at: number } | undefined): boolean {
+  machineJob(machine: number, job: { key: string; size: number; first?: boolean }, mj: { id: number; project_id: number; created_at: number } | undefined): boolean {
     if (!mj) return false;
     const build = job.key.startsWith('build:');
     const key = String(mj.id);
-    return this.ask([{ kind: build ? 'build' : 'gpu', key, machine, scheme: mj.project_id, size: job.size, since: mj.created_at, needs: build ? {} : { gpu: true }, seq: mj.id }]).get(key) === null;
+    return this.ask([{ kind: build ? 'build' : 'gpu', key, machine, scheme: mj.project_id, size: job.size, since: mj.created_at, first: !!job.first, needs: build ? {} : { gpu: true }, seq: mj.id }]).get(key) === null;
+  }
+
+  /**
+   * A runner booked for one job took another of its repo (runner-pool.ts settle()): its booking moves to the job it took,
+   * whose row then shows when it was booked. Once only: the lease is gone from `from` after.
+   */
+  moved(kind: SchedKind, from: string, to: string) {
+    const l = this.leases.get(id(kind, from));
+    if (!l || from === to) return;
+    this.leases.delete(id(kind, from));
+    this.leases.set(id(kind, to), { ...l, key: to });
+    this.d.book([{ kind, key: to, place: 'machine', machine_id: Number(l.place.slice(1)), size: l.size, booked_at: l.at, project_id: l.scheme }]);
+  }
+
+  /** The machines whose screen a minion's Windows tools hold now (a screen job booked or running there), for the runner pool's placer. */
+  screensHeld(): Set<number> {
+    const held = new Set(this.d.open().flatMap((r) => (r.kind === 'screen' && r.started_at !== null && r.machine_id !== null ? [r.machine_id] : [])));
+    for (const l of this.leases.values()) if (l.kind === 'screen') held.add(Number(l.place.slice(1)));
+    return held;
   }
 
   /** A booked job that didn't start after all (its runner or agent refused): its lease frees at once. */

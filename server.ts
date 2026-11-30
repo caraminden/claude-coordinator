@@ -852,7 +852,8 @@ const buildPlacer = new BuildPlacer({
 const schedGate = new SchedGate({
   on: (id) => mannersOf(store, id).scheduler,
   places: () => schedPlaces(),
-  open: () => store.schedJobs({ since: Date.now() - WATCH.backMs, open: true }, 5000),
+  // Open jobs asked in the last 3 days: a GPU job runs up to 48 h, and a turn's screen session never a day.
+  open: () => store.schedJobs({ since: Date.now() - 3 * 86_400_000, open: true }, 5000),
   screen: (row) => schedScreen(row),
   book: (rows) => store.bookJobs(rows),
   now: Date.now,
@@ -863,20 +864,26 @@ function schedScreen(row: { key: string; project_id: number | null }): boolean {
   const labels = p && store.poolLabels(row.key);
   return !!(p && labels && needsOf(JSON.parse(labels) as string[], p.name).session);
 }
-/** A build or GPU job's start on a switched-on machine: booked by the scheduler, and held in the balancer so turns there still count it. */
-function schedRoom(id: number, job: { key: string; label: string; size: number }): 'start' | 'wait' {
-  if (!schedGate.machineJob(id, job, store.getMachineJob(Number(job.key.slice(job.key.indexOf(':') + 1))))) return 'wait';
-  balancer.hold(id, job);
-  return 'start';
+/**
+ * A build or GPU job's start on a switched-on machine: the lane's own checks first, as when off (owner busy, the
+ * balancer, its threads cap), then the scheduler's booking; one it refuses stays held as waiting in the balancer.
+ */
+function schedRoom(id: number, job: { key: string; label: string; size: number; first?: boolean }, lane: 'start' | 'late' | 'wait'): 'start' | 'late' | 'wait' {
+  if (lane === 'wait' || schedGate.machineJob(id, job, store.getMachineJob(Number(job.key.slice(job.key.indexOf(':') + 1))))) return lane;
+  balancer.wait(id, job);
+  return 'wait';
 }
 const jobs = new MachineJobs({
   store,
   broadcast,
-  room: (id, job) => (schedGate.on(id) ? schedRoom(id, job) : job.key.startsWith('build:') ? buildRoom(balancer, id, job, buildsRole(id)?.caps.threads ?? null, buildPc(id, job.size)) : buildRoom(balancer, id, job, null)),
+  room: (id, job) => {
+    const lane = job.key.startsWith('build:') ? buildRoom(balancer, id, job, buildsRole(id)?.caps.threads ?? null, buildPc(id, job.size)) : buildRoom(balancer, id, job, null);
+    return schedGate.on(id) ? schedRoom(id, job, lane) : lane;
+  },
   heavyDone: (key) => {
     balancer.done(key);
-    // A booked job that never started (stopped while starting): its lease frees now; one that started is ended by its books row.
-    schedGate.release(key.startsWith('build:') ? 'build' : 'gpu', key.slice(key.indexOf(':') + 1));
+    // A booked build that never started (stopped while starting): its lease frees now (a GPU job's frees as its row ends).
+    if (key.startsWith('build:')) schedGate.release('build', key.slice(6));
   },
   heavyHeld: (id, job) => balancer.hold(id, job),
   buildsMay: (job) => buildPlacer.buildsMay(job.machine_id, job.project_id),
@@ -2420,7 +2427,7 @@ machines.screens = {
   take: ({ machineId, key, projectId }) => {
     const why = schedGate.ask([{ kind: 'screen', key, machine: machineId, scheme: projectId, size: 1, since: Date.now() }]).get(key) ?? null;
     if (!why) return null;
-    const ci = store.schedJobs({ since: Date.now() - WATCH.backMs, open: true }, 5000).find((r) => r.kind === 'ci' && r.machine_id === machineId && r.started_at !== null && schedScreen(r));
+    const ci = store.schedJobs({ since: Date.now() - 3 * 86_400_000, open: true }, 5000).find((r) => r.kind === 'ci' && r.machine_id === machineId && r.started_at !== null && schedScreen(r));
     const busy = ci ? `a CI desktop job (${ci.key}) has been on it for ${Math.max(1, Math.round((Date.now() - ci.started_at!) / 60_000))} min` : why;
     return `The screen on ${store.getMachine(machineId)?.name ?? 'that machine'} is busy: ${busy}. Nothing was run. Try this call again in a few minutes (a CI job holds the screen until it ends), or ask for another Windows machine.`;
   },

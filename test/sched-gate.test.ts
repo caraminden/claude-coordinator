@@ -6,7 +6,8 @@ import type { BookRow, SchedJob } from '../src/books.ts';
 import { SchedGate, type GateAsk } from '../src/sched-gate.ts';
 import { SCHED } from '../src/scheduler.ts';
 import type { WatchPlace } from '../src/sched-watch.ts';
-import { PEEK, poolWorld } from './pool-fixtures.ts';
+import { job, PEEK, pc, poolWorld } from './pool-fixtures.ts';
+import { place as poolPlace } from '../src/runner-pool.ts';
 import { POOL } from '../src/runner-pool.ts';
 import { until } from './wait.ts';
 
@@ -20,15 +21,19 @@ function row(o: Partial<SchedJob> & Pick<SchedJob, 'kind' | 'key'>): SchedJob {
   return { id: 0, project_id: PEEK, ticket_id: null, person_id: null, asker: null, label: null, place: 'machine', machine_id: 1, asked_at: NOW - 5 * MIN, started_at: NOW - 5 * MIN, ended_at: null, wait_why: null, over: null, size: 4, cores: null, outcome: null, rank: null, booked_at: null, exempt: 0, ...o };
 }
 
-function world(rows: SchedJob[] = [], o: { on?: number[]; screenKeys?: string[] } = {}) {
+function world(rows: SchedJob[] = [], o: { on?: number[]; screenKeys?: string[]; places?: WatchPlace[] } = {}) {
   let now = NOW;
   const booked: BookRow[] = [];
   const gate = new SchedGate({
     on: (m) => (o.on ?? [1, 3]).includes(m),
-    places: () => [desk, vm],
+    places: () => o.places ?? [desk, vm],
     open: () => rows,
     screen: (r) => (o.screenKeys ?? []).includes(r.key),
-    book: (rs) => booked.push(...rs),
+    book: (rs) => {
+      booked.push(...rs);
+      // As the books do: a booking for a job they don't have yet makes its row, not started.
+      for (const b of rs) if (!rows.some((r) => r.kind === b.kind && r.key === b.key)) rows.push(row({ kind: b.kind, key: b.key, machine_id: b.machine_id ?? null, size: b.size ?? null, started_at: null }));
+    },
     now: () => now,
   });
   return { gate, booked, rows, tick: (ms: number) => (now += ms) };
@@ -112,6 +117,8 @@ test("the runner pool asks the gate only for a switched-on machine, starts a job
     on: () => on,
     ask: (asks: readonly GateAsk[]) => (asked.push([...asks]), new Map(asks.map((a) => [a.key, answer]))),
     release: (_kind: string, key: string) => void freed.push(key),
+    moved: () => {},
+    screensHeld: () => new Set<number>(),
   };
   const w = poolWorld({ gate });
   const job = w.j(w.peek, 61, { name: 'test' });
@@ -173,4 +180,49 @@ test("the bad-slot seam: a scheme's slot it names takes none of that scheme's jo
     [73],
     "Peek's slot on the desk is bad; Theory of Crafting's isn't",
   );
+});
+
+test("a lease frees as soon as its job's row has ended, so a short job never holds its room or screen for minutes", () => {
+  const w = world();
+  assert.equal(w.gate.machineJob(1, { key: 'gpu:20', size: 4 }, { id: 20, project_id: PEEK, created_at: NOW }), true);
+  w.rows.push(row({ kind: 'gpu', key: '20', size: 4, started_at: null }));
+  assert.equal(w.gate.machineJob(1, { key: 'gpu:21', size: 4 }, { id: 21, project_id: PEEK, created_at: NOW }), false, 'one GPU job: 20 is booked');
+  w.rows.splice(0); // 20 ran and ended between looks: its row is no longer open
+  assert.equal(w.gate.machineJob(1, { key: 'gpu:21', size: 4 }, { id: 21, project_id: PEEK, created_at: NOW }), true);
+});
+
+test("the gate judges room only: a place's own holds (CI's lending hours) are its placer's, so a GPU Run now still books", () => {
+  const w = world([], { places: [{ ...desk, off: 'is outside its lending hours' }, vm] });
+  assert.equal(w.gate.machineJob(1, { key: 'gpu:30', size: 4, first: true }, { id: 30, project_id: PEEK, created_at: NOW }), true);
+});
+
+test('a runner booked for one job that took another: the booking moves to the job it took, once', () => {
+  const w = world();
+  assert.equal(w.gate.ask([ci('r#1', { size: 12 })]).get('r#1'), null);
+  w.rows.push(row({ kind: 'ci', key: 'r#1', size: 12, started_at: null }), row({ kind: 'ci', key: 'r#2', size: 12, started_at: null }));
+  w.gate.moved('ci', 'r#1', 'r#2');
+  w.gate.moved('ci', 'r#1', 'r#2');
+  assert.deepEqual(
+    w.booked.filter((b) => b.key === 'r#2').map((b) => [b.machine_id, b.size, b.booked_at]),
+    [[1, 12, NOW]],
+    'the job that runs shows when it was booked',
+  );
+  assert.equal(
+    w.gate
+      .ask([ci('r#1', { size: 4 })])
+      .get('r#1')!
+      .startsWith('room on cara-desktop'),
+    true,
+    'its room is still booked, under r#2',
+  );
+});
+
+test("a minion's screen held on a VM: the gate names it, and the pool's placer sends a desktop job to another VM or says why it waits", () => {
+  const w = world([row({ kind: 'screen', key: 's0', machine_id: 3, size: 1 })]);
+  assert.deepEqual([...w.gate.screensHeld()], [3]);
+  assert.equal(w.gate.ask([{ kind: 'screen', key: 's1', machine: 1, scheme: PEEK, size: 1, since: NOW }]).get('s1') !== undefined, true);
+  const desktop = job({ id: 1, scheme: PEEK, needs: { os: 'windows', session: true, size: 4 } });
+  const at = (machines: ReturnType<typeof pc>[]) => poolPlace({ jobs: [desktop], machines, now: NOW, lastStart: new Map(), warm: new Map() }).map((p) => [p.machine, p.why]);
+  assert.deepEqual(at([pc({ id: 3, free: 16, screenHeld: true }), pc({ id: 4, free: 8 })]), [[4, null]], 'the held VM has more room, but a minion is on its screen');
+  assert.deepEqual(at([pc({ id: 3, name: 'citadel-test-vm', screenHeld: true })]), [[null, "a minion's tools hold the screen on citadel-test-vm"]]);
 });

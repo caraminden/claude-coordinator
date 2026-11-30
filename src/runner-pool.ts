@@ -295,6 +295,8 @@ export interface PoolMachine {
   off: string | null;
   /** The schemes with a desktop job on its screen: one each at a time (#2362). Left out, none. */
   desktop?: readonly number[];
+  /** A minion's Windows tools hold its screen (a machine switched on to the scheduler, Plot 13 S3): no desktop job goes there. */
+  screenHeld?: boolean;
   /** Its Windows runner agent found MSVC (Visual Studio Build Tools' C++ tools) there; null or left out: it didn't say (#2390). */
   msvc?: boolean | null;
   /** Citadel's disk there (friends' PCs F3): free space under DISK.minFreeGb starts nothing; left out: not measured. */
@@ -401,8 +403,10 @@ export function place(i: PlaceIn): Placed[] {
     if (!can.length) return out(null, n.session ? "no test-box VM lending its scheme CI is signed in on Windows (a desktop job never runs on a person's own screen)" : `no machine lending its scheme CI runs ${OS_WORD[n.os]}`);
     const on = can.filter((m) => !m.off);
     if (!on.length) return out(null, can.map((m) => `${m.name} ${m.off}`).join('; ') + away);
-    const screen = n.session ? on.filter((m) => !screens.has(`${m.id}:${job.scheme}`)) : on;
-    if (!screen.length) return out(null, `its scheme already runs a desktop job on ${on.map((m) => m.name).join(', ')}`);
+    const unheld = n.session ? on.filter((m) => !m.screenHeld) : on;
+    if (!unheld.length) return out(null, `a minion's tools hold the screen on ${on.map((m) => m.name).join(', ')}`);
+    const screen = n.session ? unheld.filter((m) => !screens.has(`${m.id}:${job.scheme}`)) : unheld;
+    if (!screen.length) return out(null, `its scheme already runs a desktop job on ${unheld.map((m) => m.name).join(', ')}`);
     const open = screen.filter((m) => !held.has(m.id));
     // The held job isn't named: it may be another scheme's, which this job's people can't see.
     if (!open.length) return out(null, `held for a bigger job ahead of it on ${screen.map((m) => m.name).join(', ')}`);
@@ -630,7 +634,7 @@ export interface PoolDeps {
    */
   badSlot?(scheme: number, machine: number): boolean;
   /** The one job scheduler (Plot 13 S3, src/sched-gate.ts): a job placed on a machine switched on to it starts only once booked there. Left out, none is. */
-  gate?: Pick<SchedGate, 'on' | 'ask' | 'release'>;
+  gate?: Pick<SchedGate, 'on' | 'ask' | 'release' | 'moved' | 'screensHeld'>;
 }
 
 /** A job kind: its repo and job name. */
@@ -918,6 +922,11 @@ export class RunnerPool {
     const took: Took[] = [...this.open.values()].flatMap((o) => (o.runner ? [{ repo: o.repo, id: o.id, runner: o.runner }] : []));
     const onJob = new Set(took.map((t) => t.runner.toLowerCase()));
     const { holds } = settle([...this.started.values()], took, now);
+    // A runner the scheduler booked for one job that took another: the booking goes with the job it took.
+    for (const r of this.started.values()) {
+      const job = holds.get(r.name)?.job;
+      if (job != null && job !== r.job && this.d.gate?.on(r.machine)) this.d.gate.moved('ci', `${r.repo}#${r.job}`, `${r.repo}#${job}`);
+    }
     const covered = new Map<string, Started>();
     for (const r of [...this.started.values()]) {
       const running = onJob.has(r.name);
@@ -966,6 +975,7 @@ export class RunnerPool {
     };
     const used = usedNow();
     // A machine whose agent has sent no fresh sample (Citadel just restarted, or the agent stopped) starts nothing until one comes: it can't tell a quiet PC from a full one.
+    const minionScreens = pcs.some((m) => this.d.gate?.on(m.id)) ? this.d.gate!.screensHeld() : undefined;
     const machines = pcs.map(({ hosts: _, cpu: __, share: ___, pc, ...m }) => ({
       ...m,
       // A scheme whose slot there keeps failing to start takes no job there this look (the seam; its rule waits on Cara's pick).
@@ -973,6 +983,7 @@ export class RunnerPool {
       off: m.off ?? (pc === null ? 'has sent no fresh load reading (its runner agent sends one every 30 seconds)' : lowDisk(m.disk?.free)),
       free: used.get(m.id)?.free ?? m.limit,
       desktop: [...new Set([...this.started.values()].filter((r) => r.session && r.machine === m.id).map((r) => r.scheme))],
+      ...(minionScreens?.has(m.id) ? { screenHeld: true } : {}),
       ...(used.get(m.id)?.pc ? { most: used.get(m.id)!.pc!.most, left: used.get(m.id)!.pc!.most - Math.max(0, used.get(m.id)!.pc!.used - used.get(m.id)!.used) } : {}),
     }));
     const placed = place({ jobs: waiting.filter((j) => !covered.has(`${j.repo}#${j.id}`)), machines, now, lastStart: this.lastStart, warm: this.warm });

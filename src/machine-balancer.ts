@@ -182,6 +182,14 @@ export class MachineBalancer {
     return go;
   }
 
+  /** It waits after all (a say past the plan's, src/sched-gate.ts): held as waiting, so no new turn starts there meanwhile. */
+  wait(machineId: number, job: { key: string; label: string; size: number; first?: boolean }) {
+    const jobs = this.heavy.get(machineId) ?? new Map<string, HeavyJob>();
+    this.heavy.set(machineId, jobs);
+    jobs.set(job.key, { ...job, since: jobs.get(job.key)?.since ?? this.d.now() });
+    this.d.changed([machineId]);
+  }
+
   /** A job already running there (found again after a server restart) holds its size, whatever the plan. */
   hold(machineId: number, job: { key: string; label: string; size: number }) {
     const jobs = this.heavy.get(machineId) ?? new Map<string, HeavyJob>();

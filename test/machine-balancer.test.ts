@@ -170,6 +170,15 @@ test('a heavy job asks, waits while turns hold its size, starts when they end, a
   assert.equal(b.ask(99, apk), 'start', 'a machine the balancer has no say on (no threads reported) never holds a job');
 });
 
+test('wait (Plot 13 S3): a job the plan let start but the scheduler refused holds no threads, and still holds back new turns as it waits', () => {
+  const b = new MachineBalancer({ machines: () => [7], input: () => ({ threads: T, caps: { ...none, workers: 6 }, ship: false, ciWaiting: 2, running: 2 }), changed: () => {}, now: () => NOW });
+  const build = { key: 'build:4', label: 'build', size: 8 };
+  assert.equal(b.ask(7, build), 'start');
+  b.wait(7, build);
+  assert.equal(b.holding(7, 'build:'), 0, 'not running');
+  assert.equal(b.plan(7)!.workers, 2, 'no new turn while it waits');
+});
+
 test('the tick tells only the machines whose plan moved', () => {
   let ci = 0;
   const told: number[][] = [];

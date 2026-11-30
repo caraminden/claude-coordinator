@@ -532,7 +532,7 @@ function mannersPart(m, c, redraw, host = '') {
       check('metered', 'Wait on a metered connection'),
       h('label', { class: 'row small' }, 'CI uploads at most', upload, 'Mbit/s'),
       // The one job scheduler, placing (Plot 13 S3, turns S4): off, turns, CI, builds, GPU jobs and screens each keep their own count here.
-      check('scheduler', 'Book jobs through the scheduler (new)'),
+      check('scheduler', 'Book jobs and turns via the scheduler (new)'),
       h(
         'p',
         { class: 'muted small' },

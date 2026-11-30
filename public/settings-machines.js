@@ -5,7 +5,7 @@ import { agentLog, machineSetupPosix, machineSetupRunnerAgent, machineSetupRunne
 import { machineJobsSection } from './jobs.js';
 import { connectWizardRedraw, openConnectPanel, openConnectWizard, reportLine } from './machine-connect.js';
 import { isMine, lentLine, machineCard, ownerName } from './machine-card.js';
-import { folderEditor, screenshotsSwitch } from './machine-folder-edit.js';
+import { editableFolder, screenshotsSwitch } from './machine-folder-edit.js';
 import { removing, renderRemovals, sendRemoval } from './machine-remove.js';
 import { pauseButton } from './machine-role-cards.js';
 import { forgetWorkerLink, workerReason } from './machine-worker-row.js';
@@ -629,7 +629,7 @@ function machineLends(m) {
                     tick(lend.workspaces.includes(w.name), (on) => save({ ...lend, workspaces: on ? [...lend.workspaces, w.name] : lend.workspaces.filter((n) => n !== w.name) }), h('strong', {}, w.name), w.gone ? h('span', { class: 'muted' }, ` · ${gone}`) : ''),
                     editable && !w.gone ? h('button', { type: 'button', class: 'link small', title: 'Take it out of machine-agent.json there; the folder itself stays', onclick: () => removeFolder(m, w) }, 'Remove') : '',
                   ),
-              w.gone ? '' : tasksEditable && !w.adding && !w.removing ? folderEditor(hooks, m, w, renderMachineList) : workspaceDetail(w),
+              w.gone ? '' : tasksEditable && !w.adding && !w.removing ? editableFolder(hooks, m, w, renderMachineList) : workspaceDetail(w),
             ),
           ),
         )

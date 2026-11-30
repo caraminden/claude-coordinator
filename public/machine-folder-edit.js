@@ -174,7 +174,7 @@ function taskForm(hooks, m, w, d, redraw) {
  * takes them (the row's tasks_here).
  * @param {RowHooks} hooks @param {Row} m @param {FolderRow} w @param {() => void} redraw
  */
-export function folderEditor(hooks, m, w, redraw) {
+export function editableFolder(hooks, m, w, redraw) {
   const key = `${m.id}:${w.name}`;
   const draft = drafts.get(key);
   const sync = h('input', { type: 'checkbox', checked: w.git_sync !== false });

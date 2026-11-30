@@ -7,7 +7,9 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, beforeEach, test } from 'node:test';
-import { AT_HOME, cloud, collect, due, type Facts, HAND_MINUTES, helper, io, ON_ITS_OWN, type Job, MAX_MINUTES, parse, pickPlace, SLOWER, sessionText, slower, stop } from '../src/cloud-helper.ts';
+import { AT_HOME, cloud, collect, due, type Facts, HAND_MINUTES, helper, io, ON_ITS_OWN, type Job, MAX_MINUTES, parse, pickPlace, ranNothing, SLOWER, sessionText, slower, stop } from '../src/cloud-helper.ts';
+import type { StepAsk } from '../src/cloud-pick.ts';
+import { stepPick } from '../src/sched-outside.ts';
 import { until } from './wait.ts';
 
 const root = mkdtempSync(join(tmpdir(), 'cloud-helper-'));
@@ -75,6 +77,7 @@ writeFileSync(
   `#!${process.execPath}
 require('node:fs').appendFileSync(${JSON.stringify(join(root, 'heavy.log'))}, JSON.stringify({ args: process.argv.slice(2), github: process.env.CITADEL_HEAVY_GITHUB ?? null, what: process.env.CITADEL_HEAVY_WHAT }) + '\\n');
 if (process.env.FAKE_HEAVY_CHILD) require('node:child_process').spawn(process.execPath, [${JSON.stringify(join(root, 'grandchild.js'))}], { stdio: 'inherit' });
+if (process.env.FAKE_HEAVY_OUT !== '') process.stdout.write((process.env.FAKE_HEAVY_OUT ?? 'ran') + '\\n');
 setTimeout(() => process.exit(Number(process.env.FAKE_HEAVY_CODE || 0)), Number(process.env.FAKE_HEAVY_MS || 0));
 `,
 );
@@ -126,6 +129,7 @@ beforeEach(() => {
   rmSync(join(work, '.github'), { recursive: true, force: true }); // timing-ok: own temp dir
   delete process.env.FAKE_HEAVY_CODE;
   delete process.env.FAKE_HEAVY_MS;
+  delete process.env.FAKE_HEAVY_OUT;
   rmSync(join(root, 'vm-dir'), { force: true });
   delete process.env.CITADEL_JOB;
   delete process.env.CITADEL_CLOUD;
@@ -317,6 +321,78 @@ test("a public repo whose citadel-heavy workflow has no runner input (the kit's 
   await helper(job('npm test', { minutes: 60 }));
   assert.match(said.join('\n'), /runs in a cloud session/);
   assert.ok(!heavyCalls().some((c) => c.github), 'never on GitHub');
+});
+
+// Peek Auras' citadel-heavy workflow (#1036, 2026-11-29): its PCs and GitHub's fallback are Windows, the command runs in Git Bash.
+const WINDOWS_HEAVY = `on:\n  workflow_dispatch:\n    inputs:\n      runner:\njobs:\n  heavy:\n    runs-on: \${{ vars.CI_RUNNER == 'github' && 'windows-latest' || fromJSON('["self-hosted", "peek-auras-ci", "citadel-heavy-suite"]') }}\n    steps:\n      - name: lower priority\n        shell: powershell\n        run: echo low\n`;
+
+test("a repo's .sh script or a bare bash command never goes to a scheme's Windows CI (Peek #1036); other commands, and --windows, still do", async () => {
+  mkdirSync(join(work, '.github/workflows'), { recursive: true });
+  writeFileSync(join(work, '.github/workflows/citadel-heavy.yml'), WINDOWS_HEAVY);
+  // The server's pick as routes/cloud-helpers.ts makes it: a Windows PC with room, GitHub free, the cloud not this turn's.
+  const asks: StepAsk[] = [];
+  io.ask = async (a) => {
+    asks.push(a);
+    const { place, why } = stepPick({ on: true, machine: true, workflow: a.workflow, public: true, slower: a.slower }, { kind: a.kind, files: [] }, { github: null, cloud: 'no own login' });
+    return { place, why, wait: null, key: `7:${asks.length}` };
+  };
+  for (const cmd of ['tools/test-touched.sh', 'FOO=1 ./tools/test-touched.sh --base main', 'cd crates && bash -c "cargo test"', 'sh tools/x']) assert.equal(await helper(job(cmd)), 0, cmd);
+  process.env.FAKE_HEAVY_CODE = '75';
+  assert.equal(await helper(job('cargo test --locked')), 75);
+  assert.equal(await helper(job('tools/test-touched.sh', { windows: true })), 75);
+  assert.deepEqual(
+    heavyCalls().map((c) => c.args.slice(0, -1).join(' ')),
+    ['--here bash -c', '--here bash -c', '--here bash -c', '--here bash -c', 'bash -c', 'bash -c'],
+  );
+  assert.deepEqual(
+    asks.map((a) => a.workflow),
+    [false, false, false, false, true, true],
+    "the server's pick is told there's no CI place for it either",
+  );
+  assert.match(said.join('\n'), /its citadel-heavy workflow runs on Windows/);
+  // Picked here (the server unread), with room on a Windows PC and the cloud on: a cloud session (Linux), else perigee.
+  io.ask = async () => null;
+  io.place = async () => ({ on: true, machine: true });
+  process.env.FAKE_MODE = 'quiet';
+  io.quietMs = 1500;
+  const before = heavyCalls().length;
+  await helper(job('tools/test-touched.sh', { minutes: 60 }));
+  assert.match(said.join('\n'), /runs in a cloud session/);
+  assert.deepEqual(
+    heavyCalls()
+      .slice(before)
+      .map((c) => c.args[0]),
+    ['--here'],
+    'its fallback is perigee, never the Windows PC',
+  );
+});
+
+test('parse: --windows asks for a Windows CI anyway', () => {
+  assert.equal((parse(['run', '--windows', '--', 'tools/x.sh']) as Job).windows, true);
+  assert.equal((parse(['run', '--', 'tools/x.sh']) as Job).windows, undefined);
+});
+
+test('an exit 0 in under a second with no output comes back flagged "ran nothing?" and counts as a failure; output, or a failure, stays as it is', async () => {
+  io.place = async () => ({ on: false, machine: false });
+  process.env.FAKE_HEAVY_OUT = '';
+  assert.equal(await helper(job('tools/test-touched.sh')), 1);
+  assert.match(said.join('\n'), /citadel-cloud: ⚠ ran nothing\? exit 0 in 0\.\d s with no output/);
+  assert.match(lines.at(-1)![0], /⚠ ran nothing\? exit 0 in 0\.\d s with no output/);
+  process.env.FAKE_HEAVY_CODE = '2';
+  assert.equal(await helper(job('tools/test-touched.sh')), 2, 'a failure keeps its own code');
+  delete process.env.FAKE_HEAVY_CODE;
+  process.env.FAKE_HEAVY_OUT = 'test result: ok. 12 passed';
+  said.length = 0;
+  assert.equal(await helper(job('tools/test-touched.sh')), 0);
+  assert.doesNotMatch(said.join('\n'), /ran nothing/);
+});
+
+test("ranNothing: only an exit 0, under a second, with no output but citadel-heavy's own lines", () => {
+  assert.equal(ranNothing(0, '', 200), true);
+  assert.equal(ranNothing(0, 'citadel-heavy: runs here\n\n', 200), true);
+  assert.equal(ranNothing(0, 'ok\n', 200), false);
+  assert.equal(ranNothing(1, '', 200), false);
+  assert.equal(ranNothing(0, '', 5000), false);
 });
 
 test('at home --minutes still holds (exit 124) and --files come to --out, as from the cloud', async () => {

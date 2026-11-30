@@ -157,3 +157,20 @@ test("a build or GPU job on a switched-on machine books under its job's id and i
   assert.equal(w.gate.machineJob(3, { key: 'gpu:15', size: 4 }, { id: 15, project_id: PEEK, created_at: NOW }), false);
   assert.equal(w.gate.machineJob(1, { key: 'build:16', size: 4 }, undefined), false, 'a job gone from the store never starts');
 });
+
+test("the bad-slot seam: a scheme's slot it names takes none of that scheme's jobs; left out, the pool places as before", () => {
+  const off = poolWorld();
+  off.pool.pass(off.sight([off.j(off.peek, 71)]));
+  assert.deepEqual(
+    off.starts.map((s) => s.machine),
+    [1],
+  );
+  const bad = new Set([`${PEEK}:1`]);
+  const on = poolWorld({ badSlot: (s, m) => bad.has(`${s}:${m}`) });
+  on.pool.pass(on.sight([on.j(on.peek, 72), on.j(on.toc, 73)]));
+  assert.deepEqual(
+    on.starts.map((s) => s.job),
+    [73],
+    "Peek's slot on the desk is bad; Theory of Crafting's isn't",
+  );
+});

@@ -88,7 +88,7 @@ export function books(rows: PoolRow[] = []) {
 }
 
 // P3 (#2275): the pool starts one-job runners for every scheme's jobs (no switch since P7, #2426).
-export function poolWorld(o: { limit?: number; store?: ReturnType<typeof books>; at?: number; more?: PoolPc[]; gate?: PoolDeps['gate'] } = {}) {
+export function poolWorld(o: { limit?: number; store?: ReturnType<typeof books>; at?: number; more?: PoolPc[]; gate?: PoolDeps['gate']; badSlot?: PoolDeps['badSlot'] } = {}) {
   const toc = 'caraminden/theory-of-crafting';
   const peek = 'caraminden/peek-auras';
   let now = o.at ?? NOW;
@@ -111,6 +111,7 @@ export function poolWorld(o: { limit?: number; store?: ReturnType<typeof books>;
       return new Promise((resolve, reject) => answers.push((r) => (r instanceof Error ? reject(r) : resolve({ name: '', ...r }))));
     },
     ...(o.gate ? { gate: o.gate } : {}),
+    ...(o.badSlot ? { badSlot: o.badSlot } : {}),
   });
   const j = (repo: string, id: number, o2: Partial<SeenJob> = {}): SeenJob => ({ repo, id, run: id, name: `job ${id}`, labels: repo === toc ? ['self-hosted', 'theory-of-crafting-ci-linux'] : ['self-hosted', 'peek-auras-ci'], ship: false, created: NOW - 60_000, status: 'queued', runner: null, ...o2 });
   const sight = (jobs: SeenJob[]): PoolSight => {

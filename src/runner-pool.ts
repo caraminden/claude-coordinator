@@ -624,6 +624,11 @@ export interface PoolDeps {
   start?(ask: { repo: string; scheme: number; machine: number; os: Os; slot: number; labels: string[]; job: number; again: number }): Promise<{ name: string; ok: boolean; output: string }>;
   /** P5: each look's pool jobs, whether any machine could take each, and the repos whose jobs were read (src/runner-fallback.ts); left out, none falls back. */
   fallback?: { look(jobs: FallbackLook[], read: ReadonlySet<string>): void };
+  /**
+   * Whether a scheme's slot on a machine keeps failing to start, so its jobs go elsewhere or wait (#2440: 40 refused starts
+   * in a row on one slot). Left out, none is: the rule waits on Cara's pick on Plot 13's Overseer's card.
+   */
+  badSlot?(scheme: number, machine: number): boolean;
   /** The one job scheduler (Plot 13 S3, src/sched-gate.ts): a job placed on a machine switched on to it starts only once booked there. Left out, none is. */
   gate?: Pick<SchedGate, 'on' | 'ask' | 'release'>;
 }
@@ -963,6 +968,8 @@ export class RunnerPool {
     // A machine whose agent has sent no fresh sample (Citadel just restarted, or the agent stopped) starts nothing until one comes: it can't tell a quiet PC from a full one.
     const machines = pcs.map(({ hosts: _, cpu: __, share: ___, pc, ...m }) => ({
       ...m,
+      // A scheme whose slot there keeps failing to start takes no job there this look (the seam; its rule waits on Cara's pick).
+      ...(this.d.badSlot ? { schemes: m.schemes.filter((s) => !this.d.badSlot!(s, m.id)) } : {}),
       off: m.off ?? (pc === null ? 'has sent no fresh load reading (its runner agent sends one every 30 seconds)' : lowDisk(m.disk?.free)),
       free: used.get(m.id)?.free ?? m.limit,
       desktop: [...new Set([...this.started.values()].filter((r) => r.session && r.machine === m.id).map((r) => r.scheme))],

@@ -6,7 +6,7 @@ import type { BookRow, SchedJob } from '../src/books.ts';
 import { SchedGate, type GateAsk } from '../src/sched-gate.ts';
 import { SCHED } from '../src/scheduler.ts';
 import type { WatchPlace } from '../src/sched-watch.ts';
-import { job, PEEK, pc, poolWorld } from './pool-fixtures.ts';
+import { job, PEEK, pc, poolWorld, TOC } from './pool-fixtures.ts';
 import { place as poolPlace } from '../src/runner-pool.ts';
 import { POOL } from '../src/runner-pool.ts';
 import { until } from './wait.ts';
@@ -165,21 +165,41 @@ test("a build or GPU job on a switched-on machine books under its job's id and i
   assert.equal(w.gate.machineJob(1, { key: 'build:16', size: 4 }, undefined), false, 'a job gone from the store never starts');
 });
 
-test("the bad-slot seam: a scheme's slot it names takes none of that scheme's jobs; left out, the pool places as before", () => {
-  const off = poolWorld();
-  off.pool.pass(off.sight([off.j(off.peek, 71)]));
+test("bad slots on a switched-on machine (Cara, 2026-11-29): 3 refused starts in a row skip that scheme's jobs there for 15 min, then one retry; CI health is red for that scheme only, and only its own start clears it", async () => {
+  const gate = { on: () => true, ask: (asks: readonly GateAsk[]) => new Map(asks.map((a) => [a.key, null])), release: () => {}, moved: () => {}, screensHeld: () => new Set<number>() };
+  const w = poolWorld({ gate });
+  const refuse = async (id: number) => {
+    w.pool.pass(w.sight([w.j(w.peek, id)]));
+    const n = w.answers.length;
+    assert.equal(w.starts.at(-1)!.job, id, `peek job ${id} starts on the desk`);
+    w.answers[n - 1]!({ ok: false, output: 'Runner registration failed: 404' });
+    await until(`peek job ${id} refused`, () => w.logs.some((l) => l.includes(`couldn't start`) && l.includes(`job ${id})`)));
+    w.tick(POOL.startAgainMs);
+  };
+  await refuse(81);
+  await refuse(82);
+  assert.deepEqual(w.pool.refusals(PEEK), [], 'two in a row: not yet');
+  await refuse(83);
+  assert.deepEqual(w.pool.refusals(PEEK), [{ machine: 'cara-desktop', why: 'Runner registration failed: 404' }], "Peek's CI health goes red on the desk");
+  // Another scheme's start there works: Peek stays red, and Theory of Crafting was never red.
+  w.pool.pass(w.sight([w.j(w.toc, 90)]));
+  w.answers.at(-1)!({ ok: true, output: '' });
+  await new Promise<void>((r) => setImmediate(r)); // its answer's handler has run
+  assert.deepEqual([w.pool.refusals(PEEK).length, w.pool.refusals(TOC).length], [1, 0]);
+  // Peek's jobs skip the desk, saying why, for 15 minutes from the last refusal.
+  const starts = w.starts.length;
+  const v = w.pool.pass(w.sight([w.j(w.peek, 84)]));
+  assert.equal(w.starts.length, starts, 'no Peek start on the desk');
+  assert.match(v.line.find((l) => l.id === 84)!.why!, /cara-desktop refused its scheme's last 3 starts: one more try 15 min after the last/);
+  // Then one retry, not one per waiting job; it works, and Peek's red clears.
+  w.tick(POOL.badSlotMs);
+  w.pool.pass(w.sight([w.j(w.peek, 84), w.j(w.peek, 85)]));
   assert.deepEqual(
-    off.starts.map((s) => s.machine),
-    [1],
+    w.starts.slice(starts).map((x) => x.job),
+    [84],
   );
-  const bad = new Set([`${PEEK}:1`]);
-  const on = poolWorld({ badSlot: (s, m) => bad.has(`${s}:${m}`) });
-  on.pool.pass(on.sight([on.j(on.peek, 72), on.j(on.toc, 73)]));
-  assert.deepEqual(
-    on.starts.map((s) => s.job),
-    [73],
-    "Peek's slot on the desk is bad; Theory of Crafting's isn't",
-  );
+  w.answers.at(-1)!({ ok: true, output: '' });
+  await until("Peek's red clears", () => w.pool.refusals(PEEK).length === 0);
 });
 
 test("a lease frees as soon as its job's row has ended, so a short job never holds its room or screen for minutes", () => {

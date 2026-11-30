@@ -190,7 +190,8 @@ function Invoke-Run($w) {
     # Its own agent comes back on its own once it has booted (it starts at sign-in, which is automatic).
     Wait-Box $name
   }
-  if ($w.url) { [void](Set-BoxRelay $name $w.url) }
+  # Every start needs it (the switch's address moves when the PC restarts): without it the box can't reach Citadel, even joined.
+  if ($w.url -and -not (Set-BoxRelay $name $w.url)) { Write-Status 'failed' "This PC couldn't set up the box's relay to Citadel: its log, $kit\box-host.log, says why. Citadel tries again in 30 minutes."; return }
   if (Test-Joined $name) { Write-Status 'running' 'The box is running and lent to Citadel.'; return }
   if (-not $w.code -or -not $w.url) { Write-Status 'joining' 'The box is made: joining it to Citadel.'; return }
   Write-Status 'joining' 'Joining the box to Citadel...'

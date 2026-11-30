@@ -56,7 +56,7 @@ import { moveEventsOffThread } from './src/events-db.ts';
 import { isVm, MachineRelay } from './src/machines.ts';
 import { SERVER_TOOLS, ServerToolSessions, serverToolsFor } from './src/server-tools.ts';
 import { type Role, setupFailed } from './src/machine-roles.ts';
-import { SchedGate } from './src/sched-gate.ts';
+import { ciLimit, SchedGate } from './src/sched-gate.ts';
 import { SchedWatch, WATCH, type WatchPlace } from './src/sched-watch.ts';
 import { MachinePools } from './src/machine-pools.ts';
 import { RepoNeedsCache } from './src/toolchain.ts';
@@ -858,6 +858,12 @@ const schedGate = new SchedGate({
   book: (rows) => store.bookJobs(rows),
   now: Date.now,
 });
+// Turns on a switched-on machine book their room here too (Plot 13 S4): a turn starts there only once it fits beside its CI, builds and the rest.
+runner.turnLine.sched = {
+  on: (id) => schedGate.on(id),
+  room: (machine, t) => schedGate.ask([{ kind: 'turn', key: t.key, machine, scheme: store.getTicket(t.ticket)?.project_id ?? null, person: t.person, size: COST.turn, since: t.since }]).get(t.key) ?? null,
+  release: (key) => schedGate.release('turn', key),
+};
 /** Whether a CI job's books row draws on its machine's screen: a desktop or perf job, from its labels. */
 function schedScreen(row: { key: string; project_id: number | null }): boolean {
   const p = row.project_id === null ? null : store.getProject(row.project_id);
@@ -1004,6 +1010,8 @@ runner.pools = new MachinePools({
   hold: (id) => workers.hold(id),
   github: (id) => workers.github(id),
   room: (id) => {
+    // Switched on to the scheduler (Plot 13 S4), turns and CI share its measured room: the balancer no longer cuts its turn workers for CI.
+    if (schedGate.on(id)) return null;
     const plan = balancer.current(id);
     return plan && { workers: plan.workers, why: plan.why };
   },
@@ -2608,7 +2616,7 @@ function poolPcs(): PoolPc[] {
         schemes: projects.filter((p) => lendsCi(store, m, p)).map((p) => p.id),
         // What its Windows runner agent's MSVC probe last said (#2390): a Rust scheme's Windows builds skip a false.
         msvc: machines.runnerMsvc.get(m.id) ?? null,
-        limit: Math.max(0, Math.min(ci.caps.threads ?? threads, threads - runner.turnLine.used(m.id) * COST.turn)),
+        limit: ciLimit(ci.caps.threads ?? null, threads, runner.turnLine.used(m.id), schedGate.on(m.id)),
         cap: Math.min(ci.caps.threads ?? threads, threads),
         // Citadel's disk there (friends' PCs F3): under DISK.minFreeGb free, nothing starts; the card shows "41 of 60 GB".
         disk: diskUse(diskSaid(m.id), ci.caps.disk_gb),

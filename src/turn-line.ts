@@ -27,7 +27,7 @@
 import { HOLD } from './start-now.ts';
 import type { Store } from './db.ts';
 import type { PressureReading } from './pressure.ts';
-import { limitsOf, MACHINE_LIMITS, refuse, LIMIT_INFO, type LimitKey, type PoolBox, type PoolLimits, type SavedLimits } from './turn-limits.ts';
+import { limitsOf, MACHINE_LIMITS, refuse, LIMIT_INFO, spillsAt, type LimitKey, type PoolBox, type PoolLimits, type SavedLimits } from './turn-limits.ts';
 import type { Block, MachineHost, MachinePlace } from './machine-pools.ts';
 import { COST, rank } from './machine-balancer.ts';
 import { CLOUD_PLACE } from './cloud-pool.ts';
@@ -198,6 +198,20 @@ export interface LineHost {
   readonly detached: boolean;
 }
 
+/**
+ * The scheduler's side of the line (Plot 13 S4, specs/one-job-scheduler.md section 6). On a machine whose owner switched
+ * the scheduler on, a turn starts there only once its room is booked (turns and CI draw on the same measured room), a
+ * person's turn goes to that PC before perigee once perigee is filling (SCHED.spill), and a turn that PC refuses as it
+ * launches waits rather than run past perigee's size. Off, the line is as before.
+ */
+export interface TurnSched {
+  on(machine: number): boolean;
+  /** Book a turn's room on a switched-on machine: null booked (start it now), else why it waits. */
+  room(machine: number, turn: { key: string; ticket: number; person: number; since: number }): string | null;
+  /** A booking whose turn didn't start there after all. */
+  release(key: string): void;
+}
+
 /** What the line needs of the cloud pool (src/cloud-pool.ts, the runner's side of it). */
 export interface CloudHost {
   /** Its conversation is a cloud session on the login of the person its next turn is for: that turn runs there and nowhere else. */
@@ -245,6 +259,10 @@ export class TurnLine {
   private heldThere = '';
   /** The machine each minion's last turn ran on, so its next goes back while there is room (warm caches, Build 7 M6). shortcut: kept in memory, so a restart forgets it; save it if cold starts after a deploy cost. */
   private warm = new Map<number, number>();
+  /** The one job scheduler (Plot 13 S4) on the machines whose owner switched it on, set by server.ts; null: none is. */
+  sched: TurnSched | null = null;
+  /** Why its own switched-on machine last said no room, for its wait's words (S4). */
+  private roomWhy = new Map<number, string>();
 
   constructor(host: LineHost) {
     this.host = host;
@@ -261,13 +279,38 @@ export class TurnLine {
     return this.granted.get(ticketId)?.place ?? 0;
   }
 
-  /** Its machine can't take the turn it was given a worker for there: unless marked for it, it runs at perigee, over the size if need be. */
-  comeHome(ticketId: number) {
+  /**
+   * Its machine can't take the turn it was given a worker for there: unless marked for it, it runs at perigee, over the size if need be.
+   * false: that machine is switched on to the scheduler and perigee is full, so it doesn't (S4: no turn starts past perigee's size); its caller puts it back in the line.
+   */
+  comeHome(ticketId: number): boolean {
     const held = this.granted.get(ticketId);
-    if (!held?.place) return;
+    if (!held?.place) return true;
+    if (this.onAt(held.place) && this.used() >= this.size()) return false;
     held.place = 0;
     if (this.used() > this.size()) held.over = 'home';
     this.book({ key: held.key, place: 'perigee', machine_id: null, over: held.over ?? null });
+    return true;
+  }
+
+  /** Its owner switched the scheduler on for that machine. */
+  private onAt(place: number): boolean {
+    return place > 0 && !!this.sched?.on(place);
+  }
+
+  /** Perigee is filling for this turn's person (SCHED.spill): their own switched-on PC goes first. */
+  private spills(me: LineEntry, via = me.via): boolean {
+    if (!this.sched) return false;
+    return spillsAt({ jobs: this.size(), count: this.used(), mine: this.byPerson().get(this.host.asks(me.ticket, via).person) ?? 0 });
+  }
+
+  /** Its room on that machine is booked, or the machine isn't the scheduler's (nothing to book); a refusal's words are kept for its wait. */
+  private booked(me: LineEntry, place: number, via = me.via): boolean {
+    if (!this.onAt(place)) return true;
+    const why = this.sched!.room(place, { key: keyOfTurn(me), ticket: me.ticket, person: this.host.asks(me.ticket, via).person, since: me.since });
+    if (why === null) this.roomWhy.delete(me.ticket);
+    else this.roomWhy.set(me.ticket, `${this.host.pools?.nameOf(place) ?? `machine ${place}`}: ${why}`);
+    return why === null;
   }
 
   private laneUsed(): number {
@@ -703,7 +746,7 @@ export class TurnLine {
     if (!mark && !full && this.forcedFor(me.ticket) !== null) return 0;
     if (mark || this.used() >= this.size()) return this.machineFor(me, via);
     const ready = this.ready();
-    const there = this.needed(ready.filter((e) => e.ticket !== me.ticket)) ? this.machineFor(me, via) : null;
+    const there = this.needed(ready.filter((e) => e.ticket !== me.ticket)) ? this.machineFor(me, via) : this.spills(me, via) ? this.machineFor(me, via, true) : null;
     return there ?? (!full && this.isFirst(me, ready, true) ? 0 : null);
   }
 
@@ -720,11 +763,11 @@ export class TurnLine {
     return !rest.length || this.best([me, ...rest], home)?.ticket === me.ticket;
   }
 
-  /** The machine a turn can start on now, or null. */
-  private machineFor(me: LineEntry, via = me.via): number | null {
+  /** The machine a turn can start on now, or null; `spill`: only one switched on to the scheduler. One switched on books its room as it is picked. */
+  private machineFor(me: LineEntry, via = me.via, spill = false): number | null {
     const mark = this.host.pools?.mark(me.ticket) ?? null;
     if (mark === 0) return null;
-    return this.ranked(me, via).find((m) => this.isFirst(me, this.ready(m)))?.id ?? null;
+    return this.ranked(me, via).find((m) => (!spill || this.onAt(m.id)) && this.isFirst(me, this.ready(m)) && this.booked(me, m.id, via))?.id ?? null;
   }
 
   /** It may start in the cloud now: bound there, or a job the cloud may take; first among those. */
@@ -843,6 +886,7 @@ export class TurnLine {
     const gone = this.entries.filter((e) => e.ticket === ticketId);
     if (!gone.some((e) => !(plainOnly && e.via))) return false;
     this.save(this.entries.filter((e) => e.ticket !== ticketId));
+    this.roomWhy.delete(ticketId);
     for (const e of gone) this.book({ key: keyOfTurn(e), ended_at: Date.now(), outcome: 'left' });
     return true;
   }
@@ -872,11 +916,11 @@ export class TurnLine {
     const forced = (e: LineEntry) => this.forcedFor(e.ticket) !== null;
     const entry = this.best(this.used() < this.size() ? ready : ready.filter(forced), true);
     // Urgent or a long wait puts it first; its own machine is still its place while perigee is needed.
-    if (entry) return this.admit(entry, (!forced(entry) && this.needed(ready) && this.machineFor(entry)) || 0);
+    if (entry) return this.admit(entry, (!forced(entry) && (this.needed(ready) ? this.machineFor(entry) : this.spills(entry) && this.machineFor(entry, entry.via, true))) || 0);
     // Each machine, its owner's order first, takes the best of the turns that would rather go there than anywhere else.
     for (const m of rank(this.machines().map((x) => ({ ...x, free: this.sizeOf(x) - this.used(x.id) })))) {
       const there = this.best(this.ready(m).filter((e) => this.ranked(e)[0]?.id === m.id));
-      if (there) return this.admit(there, m.id);
+      if (there && this.booked(there, m.id)) return this.admit(there, m.id);
     }
     // The quick lane last: a quick turn whose machine had room went there above.
     const quick = this.best(this.laneReady(), true);
@@ -894,6 +938,7 @@ export class TurnLine {
       this.admitting = null;
     }
     // Its turn needed no starting any more, or went back in the line (a new ask, with a row of its own).
+    if (this.granted.get(entry.ticket)?.key !== keyOfTurn(entry) && this.onAt(place)) this.sched!.release(keyOfTurn(entry));
     if (this.granted.get(entry.ticket)?.key !== keyOfTurn(entry)) this.book({ key: keyOfTurn(entry), ended_at: Date.now(), outcome: this.has(entry.ticket) ? 'requeued' : 'left' });
     this.pumpIn(this.host.gapMs);
   }
@@ -931,6 +976,7 @@ export class TurnLine {
       this.book({ key: g.key, ticket_id: ticketId, person_id: asks.person, rank: asks.rank, ...placeRow(place), asked_at: key ? null : since, started_at: now, over: over ?? (lane && past ? 'lane' : past && !key ? 'over' : null), size: place === CLOUD_PLACE ? null : COST.turn });
     }
     this.unlist(ticketId);
+    this.roomWhy.delete(ticketId);
     return true;
   }
 
@@ -965,7 +1011,9 @@ export class TurnLine {
     if (m) return `${m.name}: ${m.why}`;
     if (this.host.busy(e.ticket)) return 'a step of its own still runs';
     const n = this.size();
-    return this.used() >= n ? `perigee's ${n} worker${n === 1 ? ' is' : 's are'} taken` : 'others are ahead of it';
+    const room = this.roomWhy.get(e.ticket);
+    if (this.used() >= n) return `perigee's ${n} worker${n === 1 ? ' is' : 's are'} taken${room ? `, and ${room}` : ''}`;
+    return 'others are ahead of it';
   }
 
   private book(row: Omit<BookRow, 'kind'>) {

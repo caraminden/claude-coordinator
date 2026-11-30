@@ -2820,12 +2820,12 @@ export class Runner {
     const here = away ? null : this.turnAtHome(ticket, project, person);
     const on = away || here ? null : this.pools?.launch(at, ticket, person, this.runsOn.get(ticket.id)?.name);
     if (on && 'id' in on) return on;
-    if (need) {
+    // So does one whose computer is the scheduler's while perigee is full (Plot 13 S4): no turn starts past perigee's size.
+    if (need || !this.turnLine.comeHome(ticket.id)) {
       this.turnLine.join(ticket.id, via);
       return 'wait';
     }
     if (at && (on ?? here)) this.emit(ticket.id, 'note', { text: `This turn runs at perigee: ${this.pools?.nameOf(at) ?? 'its computer'} could not take it as it started (${(on ?? here)?.why}).` });
-    this.turnLine.comeHome(ticket.id);
     return null;
   }
 

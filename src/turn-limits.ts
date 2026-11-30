@@ -68,3 +68,16 @@ export interface PoolBox {
   freeGb: number | null;
   level: 'ok' | 'easing' | 'tight';
 }
+
+/** Where a turn spills to its person's own PC (Cara, 2026-11-29: "Spill before it's full"): perigee down to its `last` share of turn room, or other people's turns over `others` of it. #2357's starting values; SCHED.spill in src/scheduler.ts. */
+export const SPILL = { last: 0.25, others: 0.5 } as const;
+
+/**
+ * Whether a person's turn goes to their own PC before perigee (SPILL): perigee is down to its last share of turn
+ * room (by count of `jobs`, or by threads `free` of `limit`), or other people's turns hold more than `others` of it.
+ * `count`: turns running there; `mine`: those of this turn's person. The scheduler's place() (src/scheduler.ts) and the turn line both ask this.
+ */
+export function spillsAt(t: { jobs?: number; count: number; mine: number; free?: number; limit?: number }): boolean {
+  const left = Math.min(t.jobs ? (t.jobs - t.count) / t.jobs : 1, t.limit ? (t.free ?? 0) / t.limit : 1);
+  return left <= SPILL.last || (t.jobs ? (t.count - t.mine) / t.jobs > SPILL.others : false);
+}

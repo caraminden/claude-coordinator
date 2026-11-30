@@ -15,6 +15,7 @@
 // shortcut: each placer asks only for its own jobs, so the order across kinds is first come as room opens; one line
 // across kinds waits for every caller asking through one call (S4, S7).
 import type { BookRow, SchedJob, SchedKind } from './books.ts';
+import { COST } from './machine-balancer.ts';
 import { type Ask, type Place, place, SCHED } from './scheduler.ts';
 import { placeOf, type WatchPlace } from './sched-watch.ts';
 
@@ -167,4 +168,13 @@ export class SchedGate {
   release(kind: SchedKind, key: string) {
     this.leases.delete(id(kind, key));
   }
+}
+
+/**
+ * CI's thread limit on a machine for the runner pool: its owner's cap, else its threads. Switched on to the scheduler
+ * (Plot 13 S4), turns no longer take 3 threads each off it: both draw on the PC's measured room (spec section 6). Off,
+ * as before.
+ */
+export function ciLimit(cap: number | null, threads: number, turns: number, on: boolean): number {
+  return Math.max(0, Math.min(cap ?? threads, on ? threads : threads - turns * COST.turn));
 }

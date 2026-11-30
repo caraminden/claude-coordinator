@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { BookRow, SchedJob } from '../src/books.ts';
-import { SchedGate, type GateAsk } from '../src/sched-gate.ts';
+import { ciLimit, SchedGate, type GateAsk } from '../src/sched-gate.ts';
 import { SCHED } from '../src/scheduler.ts';
 import type { WatchPlace } from '../src/sched-watch.ts';
 import { job, PEEK, pc, poolWorld, TOC } from './pool-fixtures.ts';
@@ -262,4 +262,34 @@ test("a minion's screen held on a VM: the gate names it, and the pool's placer s
   const at = (machines: ReturnType<typeof pc>[]) => poolPlace({ jobs: [desktop], machines, now: NOW, lastStart: new Map(), warm: new Map() }).map((p) => [p.machine, p.why]);
   assert.deepEqual(at([pc({ id: 3, free: 16, screenHeld: true }), pc({ id: 4, free: 8 })]), [[4, null]], 'the held VM has more room, but a minion is on its screen');
   assert.deepEqual(at([pc({ id: 3, name: 'citadel-test-vm', screenHeld: true })]), [[null, "a minion's tools hold the screen on citadel-test-vm"]]);
+});
+
+// Plot 13 S4: turns and CI on a switched-on PC share its measured room; CI's limit no longer falls 3 threads a turn.
+test("eight turns on cara-desktop: off, CI's limit is gone; switched on, CI keeps the room the measurements show", () => {
+  assert.equal(ciLimit(null, 24, 8, false), 0, 'as before: 24 threads less 3 for each of 8 turns');
+  assert.equal(ciLimit(null, 24, 8, true), 24);
+  assert.equal(ciLimit(18, 24, 8, true), 18, "the owner's cap still holds, as at most");
+  const big: WatchPlace = { ...desk, threads: 24, measured: 3, takes: { ci: { schemes: [PEEK], threads: ciLimit(null, 24, 8, true) }, turn: { schemes: [PEEK], jobs: 8 } } };
+  // Eight turns waiting on Claude, seen by the samples: the PC measures 3 threads used in all.
+  const turns = Array.from({ length: 8 }, (_, i) => row({ kind: 'turn', key: `${100 + i}:1`, size: 3, person_id: 1 }));
+  const w = world(turns, { places: [big] });
+  assert.deepEqual(
+    [...w.gate.ask([ci('peek#1'), ci('peek#2'), ci('peek#3')])],
+    [
+      ['peek#1', null],
+      ['peek#2', null],
+      ['peek#3', null],
+    ],
+    '12 of the 19 threads the share leaves, beside 8 idle turns',
+  );
+});
+
+test("a turn on a switched-on PC books its room there, and waits with the scheduler's words while the PC is busy", () => {
+  const turnAsk = (key: string): GateAsk => ({ kind: 'turn', key, machine: 1, scheme: PEEK, person: 1, size: 3, since: NOW - MIN });
+  const at = (measured: number): WatchPlace => ({ ...desk, threads: 20, measured, takes: { ...desk.takes, turn: { schemes: [PEEK], jobs: 4 } } });
+  const calm = world([], { places: [at(2)] });
+  assert.equal(calm.gate.ask([turnAsk('7:1')]).get('7:1'), null);
+  assert.equal(calm.booked.at(-1)?.booked_at, NOW, 'booked as it is placed');
+  const busy = world([], { places: [at(15)] });
+  assert.match(busy.gate.ask([turnAsk('7:1')]).get('7:1') ?? '', /room on cara-desktop: needs 3 threads, 1 free/);
 });

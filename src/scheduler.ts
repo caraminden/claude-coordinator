@@ -13,6 +13,7 @@
 // (test/scheduler.test.ts holds the two together).
 import type { SchedKind } from './books.ts';
 import { rank } from './machine-balancer.ts';
+import { SPILL, spillsAt } from './turn-limits.ts';
 import { POOL, type Os } from './runner-pool.ts';
 
 /** The scheduler's numbers, in one place: starting values, changed only here. */
@@ -32,7 +33,7 @@ export const SCHED = {
    * users are filling up Perigee"): a person's own PC goes first once perigee is down to this share of its turn room, or
    * other people's turns hold more than `others` of it. Both are #2357's starting values.
    */
-  spill: { last: 0.25, others: 0.5 },
+  spill: SPILL,
   /** A placed job's lease: one not renewed this long frees its booking (section 8; S3 keeps the leases). */
   leaseMs: 5 * 60_000,
 } as const;
@@ -386,11 +387,9 @@ export function place(i: PlaceIn): Answer[] {
   /** A turn's own PC goes before perigee once perigee is down to its last share of turn room, or other people's turns hold more than half of it. */
   const spills = (a: Ask, perigee: readonly Room[]) =>
     perigee.every((r) => {
-      const t = r.p.takes.turn!;
+      const limit = limitOf(r, 'turn');
       const count = r.kinds.get('turn')?.count ?? 0;
-      const others = count - (r.turns.get(a.asker.person ?? null) ?? 0);
-      const left = Math.min(t.jobs ? (t.jobs - count) / t.jobs : 1, limitOf(r, 'turn') > 0 && limitOf(r, 'turn') < Infinity ? freeOf(r, 'turn') / limitOf(r, 'turn') : 1);
-      return left <= SCHED.spill.last || (t.jobs ? others / t.jobs > SCHED.spill.others : false);
+      return spillsAt({ jobs: r.p.takes.turn!.jobs, count, mine: r.turns.get(a.asker.person ?? null) ?? 0, ...(limit > 0 && limit < Infinity ? { free: freeOf(r, 'turn'), limit } : {}) });
     });
 
   let k = 0;

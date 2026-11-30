@@ -1527,8 +1527,9 @@ function wholeListing({ name, args }: { name: string; args: Word[] }): number {
   return 0;
 }
 
-/** The allowed way to stop your own server, named in every kill-by-name refusal (Mandate #86's logs: 4 sessions retried). */
-const STOP_BY_PID = "Stop your own server by its pid: `kill <pid>` with the pid it printed when it started (`citadel-dev-copy start` prints one, and `citadel-dev-copy stop` stops it), `$!` right after you start it in the background, or the pid `ss -ltnp 'sport = :<your port>'` shows for your own port, written out.";
+/** The allowed ways to stop your own server, named in every kill-by-name refusal (Mandate #86's logs: 4 sessions retried); citadel-stop is the by-name one (#2497). */
+const STOP_BY_PID =
+  "To stop your own processes by name, run `citadel-stop <pattern>` (on every turn's PATH): it matches the pattern against command lines as `pkill -f` does but stops only yours (your turn's, its heavy commands', and ones working in your worktree or $TMPDIR), and leaves the rest running; `citadel-stop <pattern> --list` shows them first. Or stop your own server by its pid: `kill <pid>` with the pid it printed when it started (`citadel-dev-copy start` prints one, and `citadel-dev-copy stop` stops it), `$!` right after you start it in the background, or the pid `ss -ltnp 'sport = :<your port>'` shows for your own port, written out.";
 const LISTING_KILL_WHY =
   'That `kill` takes its pids from the whole socket table narrowed by grep or awk, so a pattern that comes out empty or loose kills every server on the account: on 2026-11-03 `kill $(ss -ltnp | grep ":$P " …)` with an empty $P took Citadel and every contraption down for 7½ hours (#299). ' + STOP_BY_PID;
 const PROCESS_KILL_WHY =

@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# citadel-stop (#2497): stop your own processes by name, the allowed way out of the tripwire's pkill refusals; usage
+# and which processes count as yours in citadel-stop.ts, which turn-launch copies beside this into the pin's bin/.
+exec node "$(dirname "$(readlink -f "$0")")/citadel-stop.ts" "$@"

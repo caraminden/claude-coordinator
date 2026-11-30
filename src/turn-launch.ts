@@ -151,7 +151,7 @@ export function pinTurnFiles(dataDir: string): TurnPins {
   const HEAVY = join(MCP_DIR, 'bin', 'citadel-heavy');
   const HEAVY_SOURCE = join(import.meta.dirname, '..', 'tools', 'citadel-heavy');
   if (existsSync(HEAVY_SOURCE)) cpSync(HEAVY_SOURCE, HEAVY);
-  // citadel-android, the shared headless emulator (#381), citadel-wait, the one blocking command a turn waits with (#481), citadel-dev-copy, a dev copy of Citadel from the turn's worktree (#482), ci-failures, what failed in a CI run (#644), citadel-test, a few test files with only the failures shown (#641), who-touches, which other worktrees change a path (#1159), who-uses, who imports or calls a file or symbol and which tests reach it (#1781), and stale-docs, which finds dead paths in instruction files and stale shared-folder files (#1164), on every turn's PATH the same way; citadel-android-mic.ts, the emulator's synthetic mic (#843), sits beside citadel-android, which runs it; citadel-build-cache shows and clears the shared build caches (#1153); heavy-ci.ts sits beside citadel-heavy, which sends heavy jobs to the scheme's CI through it (#1160), and heavy-builds.ts, to a machine's Builds role (H2), as mem-room does, which tells it how much memory is free (#1340, #1863); citadel-callgrind counts a program's instructions despite perigee's AVX-512 glibc (#1397); citadel-shot, a marked screenshot of a Citadel page for a step a person is asked to do (#2449).
+  // citadel-android, the shared headless emulator (#381), citadel-wait, the one blocking command a turn waits with (#481), citadel-dev-copy, a dev copy of Citadel from the turn's worktree (#482), ci-failures, what failed in a CI run (#644), citadel-test, a few test files with only the failures shown (#641), who-touches, which other worktrees change a path (#1159), who-uses, who imports or calls a file or symbol and which tests reach it (#1781), citadel-stop, a turn's own processes stopped by name (#2497), and stale-docs, which finds dead paths in instruction files and stale shared-folder files (#1164), on every turn's PATH the same way; citadel-android-mic.ts, the emulator's synthetic mic (#843), sits beside citadel-android, which runs it; citadel-build-cache shows and clears the shared build caches (#1153); heavy-ci.ts sits beside citadel-heavy, which sends heavy jobs to the scheme's CI through it (#1160), and heavy-builds.ts, to a machine's Builds role (H2), as mem-room does, which tells it how much memory is free (#1340, #1863); citadel-callgrind counts a program's instructions despite perigee's AVX-512 glibc (#1397); citadel-shot, a marked screenshot of a Citadel page for a step a person is asked to do (#2449).
   for (const tool of [
     'citadel-android',
     'citadel-wait',
@@ -173,6 +173,8 @@ export function pinTurnFiles(dataDir: string): TurnPins {
     'citadel-callgrind',
     'citadel-cloud',
     'citadel-shot',
+    'citadel-stop',
+    'citadel-stop.ts',
   ]) {
     const source = join(import.meta.dirname, '..', 'tools', tool);
     if (existsSync(source)) cpSync(source, join(MCP_DIR, 'bin', tool));

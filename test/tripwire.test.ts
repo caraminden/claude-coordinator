@@ -694,6 +694,9 @@ test('every kill-by-name refusal names a way to stop your own server that the tr
   for (const no of ['pkill -f dev.ts', 'killall node', 'kill $(pgrep -f dev.ts)', 'kill $(ss -ltnp | grep ":$P " | grep -o "pid=[0-9]*" | cut -d= -f2)']) {
     const why = bash(no) ?? '';
     assert.match(why, /`kill <pid>` with the pid it printed when it started/, no);
+    // #2497: the by-name way out, which the tripwire lets through
+    assert.match(why, /run `citadel-stop <pattern>`[^]*stops only yours/, no);
+    for (const ok of ['citadel-stop dev.ts', "citadel-stop 'node .*server.ts' --list"]) assert.equal(bash(ok), null, ok);
     const look = why.match(/`(ss -ltnp 'sport = :<your port>')`/)?.[1];
     assert.ok(look, no);
     for (const ok of [look.replace('<your port>', '18431'), 'kill 41234', 'kill $!']) assert.equal(bash(ok), null, ok);

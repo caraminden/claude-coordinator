@@ -65,6 +65,7 @@ const NOT_JUDGES: Record<string, { why: string; calls: number }> = {
   'src/fault-points.ts': { why: 'test-only fault injection kills its own process', calls: 1 },
   'tools/dev-copy.ts': { why: 'stops the dev copy it started', calls: 3 },
   'tools/citadel-shot.ts': { why: 'stops the browser it started, found by its profile folder inside its own copy (#2449); judges nothing', calls: 1 },
+  'tools/citadel-stop.ts': { why: "a turn stops its own processes by name (#2497): its turn scope's, its heavy scopes' and its folders' only, each pid re-checked by start time before the signal; judges nothing", calls: 1 },
   'tools/ci-hedge.ts': { why: 'a CI step stops the test run it started once the other copy of its shard passed first (#2359), on a fixed rule read from GitHub, and asks whether those processes are gone; judges nothing', calls: 2 },
   'tools/review-escapes/run.ts': { why: 'stops processes a verifier case left running in its own folder (#1740)', calls: 1 },
   'kit/skills/run-on-windows/scripts/wco/rig.ts': { why: 'stops and pings the rig processes it started', calls: 3 },

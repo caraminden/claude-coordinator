@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { BooksIngest } from '../src/books-ingest.ts';
 import { Store } from '../src/db.ts';
-import { HeavyBook, PERIGEE, PerigeeMeter, serverShare } from '../src/heavy-book.ts';
+import { HeavyBook, PERIGEE, PerigeeMeter, perigeeBuildThreads, serverShare } from '../src/heavy-book.ts';
 import { SchedGate } from '../src/sched-gate.ts';
 import { SCHED } from '../src/scheduler.ts';
 import type { WatchPlace } from '../src/sched-watch.ts';
@@ -15,11 +15,11 @@ import type { WatchPlace } from '../src/sched-watch.ts';
 const NOW = Date.UTC(2026, 10, 30, 3, 0);
 
 /** perigee as server.ts makes it: 16 threads at the 80% share is 12, less the server's 2 is 10; builds at most 4. */
-function world(o: { measured?: number | null; reserve?: number; buildThreads?: number; files?: number; on?: boolean; hold?: string | null } = {}) {
+function world(o: { threads?: number; measured?: number | null; reserve?: number; buildThreads?: number; files?: number; on?: boolean; hold?: string | null } = {}) {
   const store = new Store(':memory:');
   const scheme = store.createProject('Citadel', null).id;
   let now = NOW;
-  const perigee = (): WatchPlace => ({ id: 'perigee', type: 'perigee', name: 'perigee', os: ['linux'], threads: 16, measured: o.measured ?? null, reserve: o.reserve ?? 2, takes: { build: { schemes: 'all', threads: o.buildThreads ?? PERIGEE.buildThreads } } });
+  const perigee = (): WatchPlace => ({ id: 'perigee', type: 'perigee', name: 'perigee', os: ['linux'], threads: o.threads ?? 16, measured: o.measured ?? null, reserve: o.reserve ?? 2, takes: { build: { schemes: 'all', threads: o.buildThreads ?? perigeeBuildThreads(o.threads ?? 16, o.reserve ?? 2) } } });
   const gate = new SchedGate({
     on: () => true,
     places: () => [perigee()],
@@ -28,7 +28,7 @@ function world(o: { measured?: number | null; reserve?: number; buildThreads?: n
     extra: (p) => (p === 'perigee' ? Array.from({ length: o.files ?? 0 }, () => ({ kind: 'build' as const, size: PERIGEE.buildThreads })) : []),
     now: () => now,
   });
-  const deps = { on: () => o.on ?? true, gate, book: (rows: Parameters<Store['bookJobs']>[0]) => store.bookJobs(rows), open: () => store.schedJobs({ kind: 'build', open: true }), hold: () => o.hold ?? null, now: () => now };
+  const deps = { on: () => o.on ?? true, gate, book: (rows: Parameters<Store['bookJobs']>[0]) => store.bookJobs(rows), open: () => store.schedJobs({ kind: 'build', open: true }), hold: () => o.hold ?? null, size: () => perigeeBuildThreads(o.threads ?? 16, o.reserve ?? 2), now: () => now };
   const book = new HeavyBook(deps);
   const ask = (who: string, key?: string) => book.ask({ key, who, what: 'node --test', ticket: 9, scheme, person: null });
   const row = (key: string) => store.schedJobs({ kind: 'build' }).find((r) => r.key === key)!;
@@ -89,6 +89,13 @@ test("the measure and the server's share leave no room: the job waits, and nothi
   assert.match((a as { why: string }).why, /perigee/);
   assert.equal(world({ measured: 6 }).ask('Citadel #1 (cara)').state, 'placed', 'one thread less used and it fits');
   assert.equal(world({ measured: 6, reserve: 3 }).ask('Citadel #1 (cara)').state, 'waiting', "a busier server's bigger share takes it back");
+});
+
+test("on a box with less room than a suite past the server's share, a job still fits alone, as in the file line", () => {
+  assert.deepEqual([perigeeBuildThreads(16, 2), perigeeBuildThreads(16, 9), perigeeBuildThreads(4, 2), perigeeBuildThreads(2, 2)], [4, 3, 1, 1]);
+  const w = world({ threads: 4 });
+  assert.equal(w.ask('Citadel #1 (cara)').state, 'placed', 'not left waiting its whole hour for room that never comes');
+  assert.equal(w.ask('Citadel #2 (cara)').state, 'waiting');
 });
 
 test("slots the file line holds (the server was down, a deploy's build) count as builds on perigee", () => {

@@ -58,6 +58,11 @@ export function serverShare(threads: readonly number[]): number {
   return Math.max(PERIGEE.serverFloor, Math.ceil(s[Math.min(s.length - 1, Math.floor(0.9 * s.length))]!));
 }
 
+/** The most threads builds take on perigee, and so a booked job's size: PERIGEE.buildThreads, or less on a box whose room past the server's share is smaller (a job there still fits, as it did in the file line). */
+export function perigeeBuildThreads(threads: number, reserve: number): number {
+  return Math.max(1, Math.min(PERIGEE.buildThreads, Math.floor(threads * SCHED.share) - reserve));
+}
+
 /** Perigee's measured room: busy threads (the server's own taken out, since its share is set aside), and the share. */
 export class PerigeeMeter {
   private last: CpuRead | null = null;
@@ -127,6 +132,8 @@ export interface HeavyBookDeps {
   book(rows: BookRow[]): void;
   /** The books' open build rows, to take running jobs back after a restart. */
   open(): SchedJob[];
+  /** A booked job's threads: perigeeBuildThreads() of perigee now. */
+  size(): number;
   /** Why perigee holds every new build now (memory easing off), or null. */
   hold(): string | null;
   now(): number;
@@ -177,7 +184,8 @@ export class HeavyBook {
     }
     // The whole line asks together, oldest first, so two never book the same room. One booked while another asks keeps
     // its lease in the gate, ready, until it asks again a few seconds later.
-    const line = [...this.waiting].map(([k, w]): GateAsk => ({ kind: 'build', key: k, machine: null, scheme: w.scheme, person: w.person, size: SCHED.sizes.build, mem: PERIGEE.memGb, since: w.since }));
+    const size = this.d.size();
+    const line = [...this.waiting].map(([k, w]): GateAsk => ({ kind: 'build', key: k, machine: null, scheme: w.scheme, person: w.person, size, mem: PERIGEE.memGb, since: w.since }));
     const out = this.d.gate.ask(line);
     for (const [k, why] of out)
       if (why === null) {

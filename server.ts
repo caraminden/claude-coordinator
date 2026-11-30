@@ -106,7 +106,7 @@ import { backfillRuns, importAllRubrics } from './src/review-set.ts';
 import { serverWorkWatch } from './src/server-work.ts';
 import { every, stopAll, type Job } from './src/every.ts';
 import { BooksIngest } from './src/books-ingest.ts';
-import { HeavyBook, PERIGEE, PERIGEE_SWITCH, PerigeeMeter, SWITCH_FILE } from './src/heavy-book.ts';
+import { HeavyBook, PERIGEE, perigeeBuildThreads, PERIGEE_SWITCH, PerigeeMeter, SWITCH_FILE } from './src/heavy-book.ts';
 import { HeavyPlacer } from './src/heavy-place.ts';
 import { type DiskSaid, diskBudget, diskUse, lowDisk, needsOf, type PcUse, type PoolPc, RunnerPool } from './src/runner-pool.ts';
 import { MachineNotices } from './src/machine-notices.ts';
@@ -879,6 +879,7 @@ const heavyBook = new HeavyBook({
   gate: schedGate,
   book: (rows) => store.bookJobs(rows),
   open: () => store.schedJobs({ since: Date.now() - 3 * 86_400_000, kind: 'build', open: true }, 5000),
+  size: () => perigeeBuildThreads(hostCores(), perigeeMeter.room().reserve),
   hold: () => {
     const { level, why } = memoryEase.get();
     return level === 'ok' ? null : `Citadel is easing off memory (${level}${why ? `: ${why}` : ''})`;
@@ -2714,7 +2715,7 @@ function schedPlaces(): WatchPlace[] {
       threads: hostCores(),
       // Measured live, the server's own share set aside first (spec section 9); builds at most the CPUs citadel-heavy pins one to.
       ...perigeeMeter.room(),
-      takes: { turn: { schemes: 'all', jobs: runner.turnLine.size() }, build: { schemes: 'all', threads: PERIGEE.buildThreads }, ci: { schemes: 'all' }, 'cloud-step': { schemes: 'all' } },
+      takes: { turn: { schemes: 'all', jobs: runner.turnLine.size() }, build: { schemes: 'all', threads: perigeeBuildThreads(hostCores(), perigeeMeter.room().reserve) }, ci: { schemes: 'all' }, 'cloud-step': { schemes: 'all' } },
     },
   ];
   // Plot 13 S6, switched on: GitHub's runners take an account's GITHUB.jobs at once, and each person with a Claude login is a place of their own.

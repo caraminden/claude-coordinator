@@ -34,10 +34,12 @@ export interface PickInput {
   pinned?: number;
   /** The account this session's cache is warm on, if it is. */
   warm?: number | null;
+  /** The person's API-key overflow account (#2487) can take a turn: added, under its spend cap, not refused. */
+  api?: boolean;
   now: number;
 }
 
-export type PickWhy = 'warm' | 'pinned' | 'soonest' | 'full';
+export type PickWhy = 'warm' | 'pinned' | 'soonest' | 'full' | 'api';
 
 export interface Pick {
   /** The account this turn runs on. */
@@ -57,6 +59,11 @@ export const SESSION_BACK = 0.7;
 /** New work moves to an account with room only when its week resets at least this much sooner than next-up's. */
 export const RESET_MARGIN_MS = 6 * 3600_000;
 const WEEK_MS = 7 * 24 * 3600_000;
+/**
+ * The API-key overflow account's number (#2487): not a plan login, so never in AccountSet.accounts, but numbered past
+ * every plan's so its turns' cost and warm sessions are kept by account as theirs are.
+ */
+export const API_ACCOUNT = 9;
 
 /** Where a person's own plan usage is kept (their container turns'), apart from the server login's `usage`. */
 export const usageKey = (person: number) => `usage:user:${person}`;
@@ -158,6 +165,8 @@ function nextUp(input: PickInput): { n: number; full: boolean } | null {
 export function pickAccount(input: PickInput): Pick | null {
   const up = nextUp(input);
   if (!up) return null;
+  // Overflow, not a plan (Cara, 2026-11-29, "Overflow when plans run out"): only once no plan has room, warm or pinned ones included.
+  if (up.full && input.api) return { n: API_ACCOUNT, nextUp: up.n, why: 'api' };
   const ready = (n: number | null | undefined) => n != null && input.accounts.some((a) => a.n === n && accountReady(a, input.now));
   const warm = input.accounts.find((a) => a.n === input.warm);
   if (warm && (up.full ? accountReady(warm, input.now) : hasRoom(warm, input, false))) return { n: warm.n, nextUp: up.n, why: 'warm' };

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { pickAccount, planSize, scaleToAll, weights, windowNow, type Meter, type PickAccount, type PickInput } from '../src/account-pick.ts';
+import { API_ACCOUNT, pickAccount, planSize, scaleToAll, weights, windowNow, type Meter, type PickAccount, type PickInput } from '../src/account-pick.ts';
 
 const H = 3600_000;
 const NOW = 1_800_000_000_000;
@@ -130,4 +130,37 @@ test('the week of all accounts together is the in-use one times their weights ov
   assert.equal(scaleToAll([20, 20, 5], 0), 2.25, 'priced on a 20x: 45 / 20');
   assert.equal(scaleToAll([null, null], 0), 2, 'as before sizes');
   assert.equal(scaleToAll([20], -1), 1);
+});
+
+// The API-key overflow account (#2487, Cara 2026-11-29 picked "Overflow when plans run out"): only once every plan is full.
+test('every plan full: the turn goes to the API account while it is under its cap', () => {
+  const full = { 1: week(0.98, 24 * H), 2: week(0.99, 120 * H) };
+  assert.deepEqual(pick({ api: true, meters: full }), { n: API_ACCOUNT, nextUp: 1, why: 'api' });
+  assert.equal(pick({ api: true, meters: full, warm: 1 })?.n, API_ACCOUNT, 'a warm session on a full plan moves too');
+  assert.equal(pick({ api: true, meters: full, pinned: 2 })?.n, API_ACCOUNT, 'and a pinned one');
+  assert.equal(
+    pick({
+      api: true,
+      accounts: [
+        { n: 1, limitedUntil: NOW + H },
+        { n: 2, limitedUntil: NOW + H },
+      ],
+    })?.n,
+    API_ACCOUNT,
+    'every plan at its limit',
+  );
+  assert.equal(pick({ api: true, meters: { 1: week(0.4, 24 * H, 0.95), 2: week(0.4, 24 * H, 0.92) } })?.n, API_ACCOUNT, 'every 5-hour window full');
+});
+
+test('one plan with room: the turn stays on a plan account, never the API one', () => {
+  assert.deepEqual(pick({ api: true, meters: { 1: week(0.98, 24 * H), 2: week(0.5, 120 * H) } }), { n: 2, nextUp: 2, why: 'soonest' });
+  assert.equal(pick({ api: true })?.n, 2, 'room everywhere');
+  assert.equal(pick({ api: true, warm: API_ACCOUNT, meters: { 1: week(0.98, 24 * H), 2: week(0.5, 120 * H) } })?.n, 2, 'a session warm on the API goes back to a plan with room');
+  assert.equal(pick({ api: true, meters: { 1: week(0.98, -1), 2: week(0.99, 120 * H) } })?.n, 1, 'a plan past its weekly reset has room again');
+});
+
+test('API spend at its cap (api off): every plan full runs as it does today, on a plan account', () => {
+  const full = { 1: week(0.98, 24 * H), 2: week(0.99, 120 * H) };
+  assert.deepEqual(pick({ api: false, meters: full }), { n: 1, nextUp: 1, why: 'full' });
+  assert.deepEqual(pick({ meters: full }), { n: 1, nextUp: 1, why: 'full' });
 });

@@ -8,6 +8,8 @@ paths:
 
 # Checking a UI change
 
+**Tap targets:** anything you tap is at least 24 px tall on desktop and 40 px on phones (the ui-screenshots rubric's tap-target line, since #471): set a min-height before the critic finds it. #2460 spent two critic rounds on it.
+
 **Critic before the hand-off.** `hand_off_land` refuses any diff under `public/**` (even a few lines, a help-text edit, or a non-visual file such as an agent script) until the ui-screenshots critic has a recorded run: run it first, shooting after the page has settled (`citadel:self-review` section 3).
 
 Moved from CLAUDE.md's "Check commands" (it points here). A UI change is also checked in a dev copy

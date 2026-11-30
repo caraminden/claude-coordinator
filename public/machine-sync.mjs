@@ -1044,7 +1044,9 @@ export class Machine {
     if (work && existsSync(join(work, '.git'))) {
       const { nested } = await snapshot(work);
       const loose = (await git(['-C', work, 'ls-files', '--others', '--exclude-standard', '-z'])).split('\0').filter((f) => SECRET_NAME.test(basename(f)));
-      keys.push(...nested, ...loose);
+      // An ignored key (`.env`) only here keeps it too; a wholly ignored folder (node_modules and its fixture keys) comes back as `dir/` and is not looked into.
+      const ignored = (await git(['-C', work, 'ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z'])).split('\0').filter((f) => f && !f.endsWith('/') && SECRET_NAME.test(basename(f)));
+      keys.push(...nested, ...loose, ...ignored);
     }
     if (keys.length) return { stays: `${keys.slice(0, 3).join(', ').slice(0, 200)}${keys.length > 3 ? ` and ${keys.length - 3} more` : ''}` };
     if (work && look.git) {

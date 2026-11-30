@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import { dirname, join } from 'node:path';
@@ -441,6 +441,22 @@ test('a copy holding a repo of its own or a key the server never gets is not del
   unlinkSync(join(s.there, 'deploy.pem'));
   assert.deepEqual(await s.machine.clear(true), {});
   assert.ok(!existsSync(s.prefix + s.repo), 'removing the machine takes the scheme copy too, once no other minion is on it');
+});
+
+test('a git-ignored key only here keeps the copy too, but one inside an ignored folder does not', async () => {
+  const s = await scheme();
+  await s.machine.sync({ start: true });
+  appendFileSync(join(s.prefix + s.repo, '.git', 'info', 'exclude'), '.env\nnode_modules/\n');
+  put(join(s.there, '.env'), 'KEY=1');
+  put(join(s.there, 'node_modules', 'pkg', 'test', 'fixture.pem'), 'not a real key');
+  s.mode.copy = true;
+  const { stays } = await s.machine.clear(false);
+  assert.match(stays ?? '', /\.env/);
+  assert.doesNotMatch(stays ?? '', /fixture/);
+  assert.ok(existsSync(join(s.there, '.env')));
+  unlinkSync(join(s.there, '.env'));
+  assert.deepEqual(await s.machine.clear(false), {}, "a package's fixture under an ignored folder does not keep it");
+  assert.ok(!existsSync(s.there));
 });
 
 test('what the server has cleaned up since is sent again whole', async () => {

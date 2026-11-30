@@ -68,6 +68,17 @@ function remember() {
   try { writeFileSync(PLACE(), JSON.stringify({ ...win.getNormalBounds(), maximized: win.isMaximized() || maximizeOnShow })); } catch {}
 }
 
+/** A Citadel page a child window links to opens in the main window, and the child steps aside (never the system browser). */
+function showHere(child, url) {
+  if (win && !win.isDestroyed()) {
+    if (win.webContents.getURL() !== url) win.webContents.loadURL(url);
+    if (win.isMinimized()) win.restore();
+    win.show();
+    win.focus();
+  }
+  try { if (!child.isDestroyed()) child.close(); } catch {}
+}
+
 function open(url = START.href) {
   const place = placement();
   win = new BrowserWindow({
@@ -98,11 +109,13 @@ function open(url = START.href) {
       const r = route(e.url, START, ALIASES);
       if (r.kind === 'popup' && r.url === e.url) return;
       e.preventDefault();
-      if (r.kind === 'browser' || r.kind === 'here') shell.openExternal(r.url);
+      if (r.kind === 'here') showHere(child, r.url);
+      else if (r.kind === 'browser') shell.openExternal(r.url);
     });
     child.webContents.setWindowOpenHandler(({ url }) => {
       const r = route(url, START, ALIASES);
-      if (r.kind !== 'none') shell.openExternal(r.url);
+      if (r.kind === 'here') showHere(child, r.url);
+      else if (r.kind !== 'none') shell.openExternal(r.url);
       return { action: 'deny' };
     });
   });

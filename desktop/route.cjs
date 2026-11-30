@@ -16,6 +16,11 @@ function route(href, start, aliases = []) {
     const rel = url.pathname.startsWith(start.pathname) ? url.pathname.slice(start.pathname.length) : url.pathname.replace(/^\//, '');
     return /^api\//.test(rel) ? { kind: 'popup', url: url.href } : { kind: 'here', url: url.href };
   }
+  // A contraption's page (<name>.citadel.zip, in a frame) links to Citadel with a relative /c/ address, so it lands on the app's own host,
+  // which the server redirects to Citadel's. A link out of a frame to the top window is checked before that redirect: say it is Citadel's.
+  if (!url.username && !url.password && url.protocol === start.protocol && url.hostname.endsWith(`.${start.hostname}`) && url.pathname.startsWith(start.pathname)) {
+    return route(new URL(url.pathname + url.search + url.hash, start.origin).href, start);
+  }
   if (!url.username && !url.password && url.protocol === 'https:' && aliases.includes(url.hostname)) {
     return route(new URL(url.pathname + url.search + url.hash, start.origin).href, start);
   }

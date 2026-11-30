@@ -57,3 +57,13 @@ test("the viewer's picture is not wrapped in a link that navigates (#2454)", asy
   assert.ok(block.includes("h('img'"), 'the image branch was not found');
   assert.ok(!/h\('a'/.test(block), 'the image must not sit inside an anchor');
 });
+
+test("a /c/ link on a contraption's host (a request page's Back to Citadel) opens in the app on Citadel's host", () => {
+  assert.deepEqual(go('https://peek.citadel.zip/c/#/p/2/t/9'), { kind: 'here', url: 'https://citadel.zip/c/#/p/2/t/9' });
+  assert.deepEqual(go('https://mandate.citadel.zip/c/?next=%2Fapps%2Ftoc%2F'), { kind: 'here', url: 'https://citadel.zip/c/?next=%2Fapps%2Ftoc%2F' });
+  // The app's own pages and a look-alike host still go to the browser.
+  assert.equal(go('https://peek.citadel.zip/apps/peek/').kind, 'browser');
+  assert.equal(go('https://peek.citadel.zip/').kind, 'browser');
+  assert.equal(go('https://peek.evil.zip/c/#/p/2/t/9').kind, 'browser');
+  assert.equal(go('https://u:p@peek.citadel.zip/c/').kind, 'browser');
+});

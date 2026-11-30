@@ -24,8 +24,8 @@ export function weights(sizes) {
 
 /**
  * One window combined across a person's accounts (Cara, 2026-11-16: "just combine all accounts into a single bar"):
- * the average utilization weighted by plan size (Cara, 2026-11-29, "Weight by plan size": a Max 5x account fills about four
- * times as fast as a Max 20x one, so its 0% is a fifth of the room, not a third). An account with no report, or whose window already reset, counts as 0%.
+ * the average utilization weighted by plan size (Cara, 2026-11-29, picked "Weight by plan size"; #2486 weighs by the plan's
+ * own multiple of Pro, so beside two Max 20x a fresh Max 5x is 5/45 of the room, not a third). An account with no report, or whose window already reset, counts as 0%.
  * resetsAt is the soonest still-ahead reset. Null when no account has reported that window at all.
  */
 /** @param {UsageAccount[]} accounts @param {'weekly' | 'session'} key @param {number} [now] */

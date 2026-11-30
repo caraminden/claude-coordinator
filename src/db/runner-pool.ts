@@ -38,6 +38,8 @@ export type PoolLook = {
   placed: { repo: string; job_id: number; machine: number }[];
   /** Jobs that ended (or went) at `at`, with what their runner's samples measured (threads, #2333) when any did. */
   ended: { repo: string; job_id: number; cores?: number | null; mem_gb?: number | null }[];
+  /** Waiting jobs whose reason changed this look, for the books' wait_why (#2406). */
+  waits?: { repo: string; job_id: number; why: string }[];
   at: number;
 };
 

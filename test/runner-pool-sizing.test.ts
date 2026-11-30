@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { CiLoad } from '../src/ci-load.ts';
 import { Store } from '../src/db.ts';
 import { BusyWatch, busyShare, memNeedGb, offWords } from '../src/owner-busy.ts';
-import { learnedSize, percentile, POOL, runnerCpuOf, type RunnerCpu } from '../src/runner-pool.ts';
+import { countedRuns, learnedSize, percentile, POOL, runnerCpuOf, type RunnerCpu } from '../src/runner-pool.ts';
 import { books, job, NOW, PEEK, poolWorld, TOC } from './pool-fixtures.ts';
 
 // #2333 (Cara, 2026-11-28, #2275's card: "Shouldnt the idea with a single pool be that we can better manage resources on the
@@ -115,18 +115,23 @@ test("a learned size is the 90th percentile of its runs, rounded up to a whole t
   assert.equal(learnedSize(4, [30], 'linux', 2), 4, "a cap under the spec's number leaves the spec's number");
 });
 
-test('a kind whose newest two runs or more measure under half an older run counts only those newer runs, so a job that takes fewer workers fits at once (#2406)', () => {
+test('an old run over half again everything the five or more runs since it measured stops counting, so a kind that takes fewer workers shrinks though its new runs vary (#2406)', () => {
   // ToC's check, 2026-11-29: five runs on a quiet cara-desktop read 19.0 to 20.3 threads, so it counted 21 and by day,
-  // with 19 or 20 of the PC's 25 free, never started. Cara picked "ToC uses fewer workers": its next runs read about 8.
-  const quiet = [20.3, 20.0, 20.1, 20.0, 19.0];
-  assert.equal(learnedSize(4, quiet, 'linux'), 21);
-  assert.equal(learnedSize(4, [8.5, 8, ...quiet], 'linux'), 9, 'two runs at half are enough: it need not wait out 9 more');
-  assert.equal(learnedSize(4, [8, ...quiet], 'linux'), 21, 'one low run alone (cancelled, or failed fast) moves nothing');
-  assert.equal(learnedSize(4, [1, 12, 12, 12, 12], 'linux'), 12);
-  assert.equal(learnedSize(4, [2, 2, ...quiet], 'windows'), 4, "a Windows kind's floor still holds");
-  // A run a little under the rest is noise, and a step up counts at once, as before.
-  assert.equal(learnedSize(4, [9, 13.2, 12, 14], 'linux'), 14);
-  assert.equal(learnedSize(4, [20, 8, 8], 'linux'), 20);
+  // with 19 or 20 of the PC's 25 free, never started. Cara picked "ToC uses fewer workers"; its runs since then, newest
+  // first, as pool_jobs.cores has them. They vary 2.2 to 12.2, so no old run was ever twice all the newer ones (#2406's
+  // first rule), and at 00:30 PST on Nov 30 it still asked for 20 threads and its ship got no CI verdict.
+  const quiet = [20.0, 20.1, 20.3];
+  const capped = [2.2, 6.1, 2.5, 12.2, 5.2, 4.8, 10.9];
+  assert.equal(learnedSize(4, [...capped, ...quiet], 'linux'), 13, 'the capped runs alone: 12.2 is their 90th percentile');
+  assert.equal(learnedSize(4, [...capped.slice(2), ...quiet, 20.0, 19.0], 'linux'), 13, 'from the fifth capped run on (16:14 PST, Nov 29)');
+  assert.equal(learnedSize(4, [...capped.slice(3), ...quiet, 20.0, 19.0], 'linux'), 21, 'four lower runs are not enough yet');
+  assert.equal(learnedSize(4, [1, 12, 12, 12, 12], 'linux'), 12, 'one low run alone (cancelled, or failed fast) moves nothing');
+  assert.equal(learnedSize(4, [2, 2, 2, 2, 2, ...quiet], 'windows'), 4, "a Windows kind's floor still holds");
+  // Runs a little under an old one are noise, and a step up counts at once, as before.
+  assert.equal(learnedSize(4, [10, 9, 11, 10, 9, 14], 'linux'), 14);
+  assert.equal(learnedSize(4, [20, 8, 8, 8, 8, 8], 'linux'), 20);
+  // Only the stale peak goes: the runs older than it that the newer ones bear out still count.
+  assert.deepEqual(countedRuns([5, 6, 5, 6, 5, 20, 6]), [5, 6, 5, 6, 5, 6]);
 });
 
 test("the books' measured runs: each kind's newest first, at most the number asked for, only those measured (#2333)", () => {

@@ -166,6 +166,11 @@ test("each waiting pool job's reason is logged when it changes, not every look, 
   w.tick(POOL.pollMs);
   w.pool.pass(jobs());
   assert.equal(waits().length, 2, 'the same reasons again: nothing new');
+  // The scheduler's books get each reason too, when it changes (#2406: ToC's check waited 10 minutes with wait_why empty).
+  assert.deepEqual(
+    w.store.looks.flatMap((l) => l.waits ?? []),
+    [12, 13].map((job_id) => ({ repo: 'caraminden/theory-of-crafting', job_id, why: 'room on cara-desktop: needs 4 threads, 0 free' })),
+  );
   w.desk.off = 'is stepping back: only 3.8 GB of memory free, and the next job needs 4 GB';
   w.tick(POOL.pollMs);
   w.pool.pass(jobs());

@@ -139,6 +139,7 @@ export function poolBooks(look: PoolLook): BookRow[] {
     ...look.seen.map((r): BookRow => ({ kind: 'ci', key: key(r), project_id: r.project_id, label: r.name, asker: r.ship ? 'ship' : null, asked_at: r.first_seen, size: r.size, reopen: true })),
     ...look.placed.map((r): BookRow => ({ kind: 'ci', key: key(r), place: 'machine', machine_id: r.machine })),
     ...look.ran.map((r): BookRow => ({ kind: 'ci', key: key(r), place: runnerPlace(r.runner, r.ran_on), machine_id: r.ran_on, started_at: r.started_at, size: r.size ?? null })),
+    ...(look.waits ?? []).map((r): BookRow => ({ kind: 'ci', key: key(r), wait_why: r.why })),
     ...look.ended.map((r): BookRow => ({ kind: 'ci', key: key(r), ended_at: look.at, cores: r.cores ?? null })),
   ];
 }

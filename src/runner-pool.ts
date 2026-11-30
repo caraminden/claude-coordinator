@@ -68,11 +68,11 @@ export const POOL = {
   /** Threads a job counts as: a plain CI job, and a heavy kind by its `citadel-heavy-<kind>` label (an unknown kind as a build). */
   sizes: { ci: COST.ci, heavy: HEAVY_SIZES as Readonly<Record<string, number>>, heavyUnknown: HEAVY_SIZES.apk },
   /**
-   * A job kind's (repo and job name) learned size (#2333): this percentile of what its last `runs` runs used (from a step
-   * down by half, only the runs since: countedRuns, #2406), each run's
+   * A job kind's (repo and job name) learned size (#2333): this percentile of what its last `runs` runs used (less its stale
+   * peaks, `stale`: countedRuns, #2406), each run's
    * own figure the same percentile of its runner's samples (learnedSize). The books keep each kind's last `runs` past keepMs.
    */
-  measure: { runs: 10, pct: 0.9 },
+  measure: { runs: 10, pct: 0.9, stale: { after: 5, over: 1.5 } },
   /** A run no GitHub list has named this long is no longer read on its own (src/ci-ships.ts dropped(), #2386): the lists' gap lasts a look. */
   droppedMs: 10 * 60_000,
   /** A running job no runner sample has shown yet counts by its books on top of the measure this long: 3 of the agent's 30 s samples. */
@@ -190,13 +190,19 @@ export function percentile(xs: readonly number[], p: number): number | null {
 }
 
 /**
- * The runs (newest first) a kind's size counts: older ones stop at the first over twice what every newer run measured,
- * once at least two newer runs show it (#2406, ToC's check): the kind takes fewer workers now, and a size from a quiet
- * PC's whole room would wait ~9 more runs to fall. One low run alone (a cancelled or fast-failed one) is not enough.
+ * The runs (newest first) a kind's size counts: all but the stale peaks, each a run over POOL.measure.stale.over times
+ * everything the POOL.measure.stale.after or more runs since it measured (#2406, ToC's check): the kind takes fewer workers
+ * now, and a size read from a quiet PC's whole room may never find that room again to be measured down. A few low runs
+ * (cancelled, failed fast) are not enough, and neither is a cliff: ToC's capped runs read 2.2 to 12.2 threads, never
+ * half of its old 20, which is how the first rule (twice every newer run) missed it.
  */
 export function countedRuns(runs: readonly number[]): readonly number[] {
-  for (let i = 2, newer = Math.max(runs[0], runs[1]); i < runs.length; newer = Math.max(newer, runs[i++])) if (runs[i] > 2 * newer) return runs.slice(0, i);
-  return runs;
+  let newer = 0;
+  return runs.filter((r, i) => {
+    const stale = i >= POOL.measure.stale.after && r > POOL.measure.stale.over * newer;
+    if (!stale) newer = Math.max(newer, r);
+    return !stale;
+  });
 }
 
 /**
@@ -1135,7 +1141,10 @@ export class RunnerPool {
       if (p.machine !== null || !p.why || covered.has(key) || p.job.watched) continue;
       const kind = p.why.replace(/(?<![\w.-])\d+(\.\d+)?(?![\w-])/g, '#');
       waits.set(key, kind);
-      if (this.waits.get(key) !== kind) this.d.log(`Runner pool: ${p.job.repo} "${p.job.name}" (job ${p.job.id}) waits: ${p.why}`);
+      if (this.waits.get(key) === kind) continue;
+      this.d.log(`Runner pool: ${p.job.repo} "${p.job.name}" (job ${p.job.id}) waits: ${p.why}`);
+      // The books' wait_why too (#2406): the gate writes only its own refusals, so a job the pool itself kept waiting had none.
+      (look.waits ??= []).push({ repo: p.job.repo, job_id: p.job.id, why: p.why });
     }
     for (const j of pending) {
       const key = `${j.repo}#${j.id}`;
@@ -1159,7 +1168,7 @@ export class RunnerPool {
       }),
       sight.repos,
     );
-    if (look.seen.length || look.ran.length || look.placed.length || look.ended.length) this.d.store.poolLook(look);
+    if (look.seen.length || look.ran.length || look.placed.length || look.ended.length || look.waits?.length) this.d.store.poolLook(look);
     const lineJob = (j: PoolJob, o: { place: number; step: number; machine: string | null; why: string | null; starting: boolean }): PoolLineJob => ({
       repo: j.repo,
       scheme: j.scheme,

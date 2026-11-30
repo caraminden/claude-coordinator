@@ -294,7 +294,9 @@ test('CI jobs: the runner pool books a job as it is seen (waiting), placed and t
   const [a, b, c] = ['o/r#1', 'o/r#2', 'o/r#3'].map((k) => row(store, 'ci', k));
   assert.deepEqual([a!.asker, a!.label, a!.asked_at, a!.started_at, a!.ended_at, a!.place, a!.machine_id, a!.cores, a!.size], ['ship', 'a', 1000, 2000, 9000, 'machine', 5, 3.2, 4]);
   assert.deepEqual([b!.place, b!.machine_id, b!.started_at, b!.ended_at], ['github', null, 2500, null]);
-  assert.deepEqual([c!.asker, c!.place, c!.started_at], [null, null, null], 'still waiting for a runner');
+  assert.deepEqual([c!.asker, c!.place, c!.started_at, c!.wait_why], [null, null, null, null], 'still waiting for a runner');
+  store.poolLook({ seen: [], ran: [], placed: [], ended: [], waits: [{ repo: 'o/r', job_id: 3, why: 'room on pc: needs 4 threads, 0 free' }], at: 9500 });
+  assert.equal(row(store, 'ci', 'o/r#3')!.wait_why, 'room on pc: needs 4 threads, 0 free', "the pool's own reason, which only its log had (#2406)");
   assert.deepEqual([runnerPlace('perigee-12', null), runnerPlace('someone-else', null)], ['perigee', 'other']);
 });
 

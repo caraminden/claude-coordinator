@@ -106,6 +106,7 @@ import { backfillRuns, importAllRubrics } from './src/review-set.ts';
 import { serverWorkWatch } from './src/server-work.ts';
 import { every, stopAll, type Job } from './src/every.ts';
 import { BooksIngest } from './src/books-ingest.ts';
+import { HeavyBook, memFreeGb, PERIGEE, PERIGEE_SWITCH, PerigeeMeter, SWITCH_FILE } from './src/heavy-book.ts';
 import { HeavyPlacer } from './src/heavy-place.ts';
 import { type DiskSaid, diskBudget, diskUse, lowDisk, needsOf, type PcUse, type PoolPc, RunnerPool } from './src/runner-pool.ts';
 import { MachineNotices } from './src/machine-notices.ts';
@@ -858,8 +859,44 @@ const schedGate = new SchedGate({
   open: () => store.schedJobs({ since: Date.now() - 3 * 86_400_000, open: true }, 5000),
   screen: (row) => schedScreen(row),
   book: (rows) => store.bookJobs(rows),
+  // citadel-heavy's slots held by file lock (its fallback, priority jobs, callers with no minion's token) are builds on perigee too (Plot 13 S5).
+  extra: (place) =>
+    place === 'perigee'
+      ? heavySnapshot
+          .get()
+          .holders.filter((h) => (h.slot ?? 0) <= PERIGEE.slotBase)
+          .map(() => ({ kind: 'build' as const, size: PERIGEE.buildThreads }))
+      : [],
   now: Date.now,
 });
+// Perigee joins the scheduler (Plot 13 S5, src/heavy-book.ts): its room measured live, the server's share set aside, and
+// citadel-heavy's jobs booked there while the sched-perigee switch is on.
+const perigeeMeter = new PerigeeMeter();
+if (!BOOT_CHECK && !PREVIEW) every('perigee meter', PERIGEE.sampleMs, () => perigeeMeter.tick(), 0);
+const perigeeOn = () => store.getSetting<boolean>(PERIGEE_SWITCH) === true;
+const heavyBook = new HeavyBook({
+  on: perigeeOn,
+  gate: schedGate,
+  book: (rows) => store.bookJobs(rows),
+  open: () => store.schedJobs({ since: Date.now() - 3 * 86_400_000, kind: 'build', open: true }, 5000),
+  hold: () => {
+    const { level, why } = memoryEase.get();
+    return level === 'ok' ? null : `Citadel is easing off memory (${level}${why ? `: ${why}` : ''})`;
+  },
+  now: Date.now,
+});
+// The switch file tells citadel-heavy to ask here; while the switch is off, or the server is down, it goes stale and citadel-heavy keeps its file locks.
+if (!BOOT_CHECK && !PREVIEW)
+  every(
+    'perigee switch',
+    PERIGEE.markMs,
+    async () => {
+      heavyBook.sweep();
+      const dir = join(DATA_DIR, 'projects', '.heavy');
+      await (perigeeOn() ? mkdir(dir, { recursive: true }).then(() => writeFile(join(dir, SWITCH_FILE), 'on\n')) : rm(join(dir, SWITCH_FILE), { force: true })).catch(() => {});
+    },
+    5_000,
+  );
 // Turns on a machine switched on to the scheduler (Plot 13 S4; one switch for every kind, Cara 2026-11-29: "there shouldnt be two systems") start there only once they fit beside its CI, builds and the rest.
 runner.turnLine.sched = {
   on: (id) => schedGate.on(id),
@@ -2675,8 +2712,10 @@ function schedPlaces(): WatchPlace[] {
       name: 'perigee',
       os: ['linux'],
       threads: hostCores(),
-      // shortcut: perigee's room is its books alone, with nothing set aside for the server; S5 measures it (spec section 9).
-      takes: { turn: { schemes: 'all', jobs: runner.turnLine.size() }, build: { schemes: 'all' }, ci: { schemes: 'all' }, 'cloud-step': { schemes: 'all' } },
+      // Measured live, the server's own share set aside first (spec section 9); builds at most the CPUs citadel-heavy pins one to.
+      ...perigeeMeter.room(),
+      memFree: memFreeGb(),
+      takes: { turn: { schemes: 'all', jobs: runner.turnLine.size() }, build: { schemes: 'all', threads: PERIGEE.buildThreads }, ci: { schemes: 'all' }, 'cloud-step': { schemes: 'all' } },
     },
   ];
   // Plot 13 S6, switched on: GitHub's runners take an account's GITHUB.jobs at once, and each person with a Claude login is a place of their own.
@@ -3162,6 +3201,7 @@ const app: App = {
   meter: pcMeter,
   ownerBusy,
   buildPlacer,
+  heavyBook,
   heavyNow: (canSee, owns) =>
     heavyNow({
       perigee: heavySnapshot.get(),

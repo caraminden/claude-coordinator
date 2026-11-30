@@ -7,7 +7,7 @@ import { optimistic } from './ui/optimistic.js';
 /**
  * An admin switch for every scheme, off by default: cloud sessions (#2193) or cloud helpers (#2200), each a boolean in
  * api/app/settings. The switch and its words are one button, so the whole line is the tap target.
- * @param {{ field: 'cloud_sessions' | 'cloud_helpers' | 'sched_outside', id: string, title: string, label: string, help: [string, string], on: string, off: string }} c
+ * @param {{ field: 'cloud_sessions' | 'cloud_helpers' | 'sched_outside' | 'sched_perigee', id: string, title: string, label: string, help: [string, string], on: string, off: string }} c
  */
 function cloudSwitchField(c) {
   const state = h('span', {}, 'Loading…');
@@ -33,7 +33,7 @@ function cloudSwitchField(c) {
     });
   };
   api('api/app/settings').then(
-    (/** @type {{ cloud_sessions?: boolean, cloud_helpers?: boolean, sched_outside?: boolean }} */ s) => show(!!s[c.field]),
+    (/** @type {{ cloud_sessions?: boolean, cloud_helpers?: boolean, sched_outside?: boolean, sched_perigee?: boolean }} */ s) => show(!!s[c.field]),
     (err) => {
       state.textContent = `Could not load it: ${err.message}`;
     },
@@ -81,4 +81,16 @@ export const schedOutsideField = () =>
     ],
     on: "On: the scheduler counts GitHub's runners and places cloud steps.",
     off: 'Off: CI overflow and citadel-cloud pick as before.',
+  });
+
+/** Perigee's heavy jobs booked by the scheduler (Plot 13 S5): off, citadel-heavy keeps its file locks, as before. */
+export const schedPerigeeField = () =>
+  cloudSwitchField({
+    field: 'sched_perigee',
+    id: 'sched-perigee',
+    title: 'Perigee in the scheduler',
+    label: 'perigee in the scheduler',
+    help: ["Whether a minion's heavy builds and test runs on perigee are booked by Citadel's scheduler, on perigee's measured room with the server's own share set aside, alongside its turns and CI.", 'Off, they wait for a heavy slot as before. With the server down or restarting they wait for a slot either way.'],
+    on: "On: heavy jobs on perigee wait in the scheduler's line for measured room.",
+    off: 'Off: heavy jobs on perigee wait for a heavy slot, as before.',
   });

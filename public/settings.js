@@ -15,7 +15,7 @@ import { gloss } from './help-words.js';
 import { HOME_SCHEME } from './schemes.js';
 import { ORDERS_GROUPS, SETTINGS_GROUPS, isOrdersPage } from './settings-pages.js';
 import { GO_FROM, SHIP_PATHS, TRY_FIRST, label as optionLabel } from './shipping.js';
-import { cloudHelpersField, cloudSessionsField, schedOutsideField } from './settings-cloud.js';
+import { cloudHelpersField, cloudSessionsField, schedOutsideField, schedPerigeeField } from './settings-cloud.js';
 
 // ---------- push notifications ----------
 
@@ -1349,7 +1349,7 @@ export function appInstructionsEditor() {
     'section',
     { class: 'artifacts-main instructions-main' },
     h('div', { class: 'ticket-head', id: 'app-instructions-head' }),
-    settingsJump(['app-instructions-text', 'Instructions'], ['app-instructions-recent', 'Recent changes'], ['github-owner-section', 'GitHub owner'], ['cloud-sessions-section', 'Cloud sessions'], ['cloud-helpers-section', 'Cloud helpers'], ['sched-outside-section', 'Scheduler places']),
+    settingsJump(['app-instructions-text', 'Instructions'], ['app-instructions-recent', 'Recent changes'], ['github-owner-section', 'GitHub owner'], ['cloud-sessions-section', 'Cloud sessions'], ['cloud-helpers-section', 'Cloud helpers'], ['sched-outside-section', 'Scheduler places'], ['sched-perigee-section', 'Perigee in the scheduler']),
     settingsHelp('Rules for how people like to work in every scheme, read by each minion and Taskmaster from its next turn.', 'They come right before its scheme instructions, and a scheme instruction overrides one of these only where it names the rule it replaces.'),
     aids.el,
     textarea,
@@ -1360,6 +1360,7 @@ export function appInstructionsEditor() {
     cloudSessionsField(),
     cloudHelpersField(),
     schedOutsideField(),
+    schedPerigeeField(),
   );
   (async () => {
     try {

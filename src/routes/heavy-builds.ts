@@ -41,6 +41,32 @@ const resultsDir = (app: App, projectId: number, id: number) => join(projectShar
 
 export const heavyBuildRoutes: Route[] = [
   {
+    // citadel-heavy's booking on perigee (Plot 13 S5, src/heavy-book.ts): ask (again every few seconds while it waits),
+    // renew while it runs, end with its status. `off`: the switch is off, so it keeps its file locks.
+    method: 'POST',
+    path: '/api/tickets/:ticket/heavy-book',
+    ...minion,
+    async handler({ req, res, app, ticket }) {
+      const book = app.heavyBook;
+      if (!book) return json(res, 200, { state: 'off' });
+      const body = (await readJson(req, 10_000)) ?? {};
+      const key = typeof body.key === 'string' ? body.key.slice(0, 60) : undefined;
+      const line = (v: unknown, what: string) => {
+        if (typeof v !== 'string' || !v.trim()) throw new HttpError(400, `${what} is a line of text`);
+        return v.replace(/[\t\n\r]/g, ' ').slice(0, 200);
+      };
+      if (body.do === 'ask') return json(res, 200, book.ask({ key, who: line(body.who, 'who'), what: line(body.what, 'what'), ticket: ticket.id, scheme: ticket.project_id, person: null }));
+      if (!key) throw new HttpError(400, 'key is the one ask gave');
+      if (body.do === 'renew') return json(res, 200, { ok: book.renew(key) });
+      if (body.do === 'end') {
+        const status = Number.isInteger(body.status) ? (body.status as number) : null;
+        book.end(key, status);
+        return json(res, 200, { ok: true });
+      }
+      throw new HttpError(400, 'do is ask, renew or end');
+    },
+  },
+  {
     method: 'POST',
     path: '/api/tickets/:ticket/heavy-builds',
     ...minion,

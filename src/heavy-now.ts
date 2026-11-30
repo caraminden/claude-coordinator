@@ -22,7 +22,7 @@ export interface HeavyNow {
 }
 
 /** citadel-heavy's wait reasons, said on a row. */
-const LINE: Record<string, string> = { line: 'in line', slots: 'all slots busy', load: 'perigee is busy', memory: 'short on memory', first: 'a deploy goes first' };
+const LINE: Record<string, string> = { line: 'in line', slots: 'all slots busy', load: 'perigee is busy', memory: 'short on memory', first: 'a deploy goes first', sched: 'waiting for room on perigee' };
 
 export interface HeavyNowInput {
   perigee: HeavyJobs;

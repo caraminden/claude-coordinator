@@ -6,6 +6,7 @@ import type { OwnerCount } from './sched-outside.ts';
 import type { PcMeter } from './pc-meter.ts';
 import type { OwnerBusy } from './owner-busy.ts';
 import type { BuildPlacer } from './heavy-builds.ts';
+import type { HeavyBook } from './heavy-book.ts';
 import type { HeavyNow } from './heavy-now.ts';
 import type { MachineCopies } from './machine-away.ts';
 import type { HeldStarts } from './held-starts.ts';
@@ -450,6 +451,8 @@ export interface App {
   heavyNow?: (canSee: (projectId: number) => boolean, owns: (machineId: number) => boolean) => HeavyNow;
   /** Where citadel-heavy's heavy jobs go, and the Builds role's container jobs (src/heavy-builds.ts, H2); absent in tests that don't need it. */
   buildPlacer?: Pick<BuildPlacer, 'place' | 'buildsMay'>;
+  /** citadel-heavy's bookings on perigee while the sched-perigee switch is on (src/heavy-book.ts, Plot 13 S5); absent in tests that don't need it. */
+  heavyBook?: Pick<HeavyBook, 'ask' | 'renew' | 'end'>;
   /** Numbers the schemes' CI sends per run, kept for months and flagged on a step up (src/ci-numbers.ts, #1369). */
   ciNumbers: CiNumbers;
   /** Each scheme's files by size and by how many minions changed them, counted daily (src/code-counts.ts, #1988). */

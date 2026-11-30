@@ -85,7 +85,8 @@
 #   CITADEL_HEAVY_GUESS=heavy), Cara: "Let the minion make an intelligent guess for unknowns". Its own runs decide after.
 # Priority jobs skip the judgment, and CITADEL_HEAVY_JUDGE=0 turns it off. A light job's nested citadel-heavy calls are judged on their own.
 # The history line's ninth column is the command's CPU time in seconds (its waited-for children, from /proc/$$/stat), so
-# old 8-column lines still parse; a job that ran elsewhere writes - there. The tenth, last, is what it waited on.
+# old 8-column lines still parse; a job that ran elsewhere writes - there. The tenth is what it waited on (sched: the
+# server's booking on perigee), and an eleventh, k:<key>, is there only for a job the server booked (Plot 13 S5).
 set -uo pipefail
 
 say() { echo "citadel-heavy: $*" >&2; }
@@ -547,61 +548,114 @@ head_age() {
 # A priority job waits for a slot: a plain job leaves free slots to it. A marker its writer stopped freshening doesn't count.
 first_waits() { [ -z "$first" ] && age=$(head_age "$dir/first") && [ "$age" -lt "$head_stale" ]; }
 first_who() { local l; l=$(cat "$dir/first" 2>/dev/null); echo "${l%%: *}"; }
-exec 7<>"$dir/queue${first:+.first}"
+# Booked on the server (Plot 13 S5, src/heavy-book.ts): while Citadel's sched-perigee switch is on (its file here, rewritten
+# every minute while it is) and this is a minion's plain job, the server books it on perigee's measured room, the server's
+# own share set aside, in its line with every other job there, in place of a slot here. It asks again every
+# CITADEL_HEAVY_BOOK_POLL s while it waits, says why, and its books row shows it waiting. Booked, it runs here as below
+# in a slot file of its own (slot-64 up, past the file line's), renewing its booking each minute, and its history line
+# ends with k:<its books key>. With the server down, restarting or saying off, it waits for a slot here as before, and
+# the server counts the slots the file line holds once it is back.
 since=$SECONDS t0=$(us)
-exec 6<>"$dir/queue.past"
-past= told_past= got= # past: it is the one going past a stopped head; got: it holds a slot already, taken past a stopped head
-if ! flock -n 7; then
-  waiting_on line
-  say "others are in line for a heavy slot first (next: $(next)); waiting ($who: $what)"
-  holders
-  told=$SECONDS
-  until flock -w "$poll" 7; do
+book=("${ci[0]}" "$(dirname "$0")/heavy-book.ts")
+booked=
+sched_on() {
+  local age
+  [ -z "$first" ] && [ -n "${COORDINATOR_API:-}" ] && [ -n "${COORDINATOR_TOKEN:-}" ] && [ -n "${COORDINATOR_TICKET:-}" ] && [ -f "${book[1]}" ] || return 1
+  age=$(head_age "$dir/sched-perigee") && [ "$age" -lt "${CITADEL_HEAVY_SWITCH_STALE:-120}" ]
+}
+if sched_on; then
+  key= said= why= told=-60
+  while :; do
+    ans=$("${book[@]}" ask "$who" "$what" $key 2>/dev/null) || ans=
+    case $ans in
+      placed\ *) key=${ans#placed }; break ;;
+      waiting\ *) ans=${ans#waiting }; key=${ans%% *} why=${ans#* } ;;
+      off) key=; break ;;
+      *) say "Citadel didn't answer for a booking on perigee, so this waits for a heavy slot here as before ($who: $what)"; key=; break ;;
+    esac
+    if [ "$why" != "$said" ] || [ $((SECONDS - told)) -ge 60 ]; then
+      [ "$why" = "$said" ] || waiting_on sched
+      say "waiting for room on perigee: $why ($who: $what)"
+      said=$why told=$SECONDS
+    fi
     touch "$waitfile" 2>/dev/null
-    stuck
+    if [ $((SECONDS - since)) -ge "$max_wait" ]; then
+      say "no booking on perigee after $(dur $((SECONDS - since))) of waiting, so this waits for a heavy slot here ($who: $what)"
+      key=
+      break
+    fi
     try_elsewhere "$@"
-    if age=$(head_age "$headfile") && [ "$age" -ge "$head_stale" ]; then
-      [ -n "$told_past" ] || say "the job next in line ($(next)) has not moved for $age s (stopped or frozen), so this one goes past it ($who: $what)"
-      told_past=1
-      # One at a time past the head, as in the line itself: each would else run its own load clock and start together.
-      if [ -n "$past" ] || flock -n 6; then
-        past=1
-        if admit; then got=1; break; fi
+    sleep "${CITADEL_HEAVY_BOOK_POLL:-5}"
+  done
+  if [ -n "$key" ]; then
+    for ((i = 64; i < 128; i++)); do
+      exec 8<>"$dir/slot-$i"
+      if flock -n 8; then slot=$i booked=$key; break; fi
+      exec 8>&-
+    done
+    rm -f "$waitfile"
+    if [ -z "$booked" ]; then
+      "${book[@]}" end "$key" 75 >/dev/null 2>&1
+      say "booked on perigee, but no slot file was free, so this waits for a heavy slot here ($who: $what)"
+    elif [ $((SECONDS - since)) -ge 2 ]; then say "booked on perigee after $((SECONDS - since))s"; fi
+  fi
+fi
+if [ -z "$booked" ]; then
+  exec 7<>"$dir/queue${first:+.first}"
+  exec 6<>"$dir/queue.past"
+  past= told_past= got= # past: it is the one going past a stopped head; got: it holds a slot already, taken past a stopped head
+  if ! flock -n 7; then
+    waiting_on line
+    say "others are in line for a heavy slot first (next: $(next)); waiting ($who: $what)"
+    holders
+    told=$SECONDS
+    until flock -w "$poll" 7; do
+      touch "$waitfile" 2>/dev/null
+      stuck
+      try_elsewhere "$@"
+      if age=$(head_age "$headfile") && [ "$age" -ge "$head_stale" ]; then
+        [ -n "$told_past" ] || say "the job next in line ($(next)) has not moved for $age s (stopped or frozen), so this one goes past it ($who: $what)"
+        told_past=1
+        # One at a time past the head, as in the line itself: each would else run its own load clock and start together.
+        if [ -n "$past" ] || flock -n 6; then
+          past=1
+          if admit; then got=1; break; fi
+        fi
       fi
-    fi
-    if [ $((SECONDS - told)) -ge 60 ]; then
-      say "still waiting after $(((SECONDS - since) / 60)) min, in line behind $(next) ($who: $what)"
-      told=$SECONDS
-    fi
-  done
+      if [ $((SECONDS - told)) -ge 60 ]; then
+        say "still waiting after $(((SECONDS - since) / 60)) min, in line behind $(next) ($who: $what)"
+        told=$SECONDS
+      fi
+    done
+  fi
+  [ -n "$got" ] || { printf '%s: %s (since %s)\n' "$who" "$what" "$(date +%H:%M)" >"$headfile" 2>/dev/null && marked=$first; }
+  if [ -z "$got" ] && ! admit; then
+    waiting_on "$waiting"
+    tell ""
+    told=$SECONDS
+    said=$waiting
+    until admit; do
+      sleep "$poll"
+      touch "$headfile" 2>/dev/null
+      stuck
+      try_elsewhere "$@"
+      if [ "$waiting" = "$said" ]; then touch "$waitfile" 2>/dev/null; else waiting_on "$waiting"; fi
+      if [ "$waiting" != "$said" ] || [ $((SECONDS - told)) -ge 60 ]; then
+        tell "still waiting after $(((SECONDS - since) / 60)) min: "
+        told=$SECONDS
+        said=$waiting
+      fi
+    done
+  fi
+  # The marker goes before the line's lock, so the next priority job's own isn't deleted.
+  [ -z "$marked" ] || rm -f "$dir/first"
+  marked=
+  exec 7>&- 6>&-
+  rm -f "$waitfile"
+  if [ "$forced" = mem ]; then say "memory is still short ($(mem_text)) after $(dur "$mem_wait") waiting, so this starts anyway in slot $((slot + 1)), with the workers that fit"
+  elif [ -n "$forced" ]; then say "the box is still busy ($(load_text)) after $(dur "$load_wait") waiting on it, so this starts anyway in slot $((slot + 1))"; fi
+  [ $((SECONDS - since)) -lt 2 ] || [ -n "$forced" ] || say "got slot $((slot + 1)) after $((SECONDS - since))s"
 fi
-[ -n "$got" ] || { printf '%s: %s (since %s)\n' "$who" "$what" "$(date +%H:%M)" >"$headfile" 2>/dev/null && marked=$first; }
-if [ -z "$got" ] && ! admit; then
-  waiting_on "$waiting"
-  tell ""
-  told=$SECONDS
-  said=$waiting
-  until admit; do
-    sleep "$poll"
-    touch "$headfile" 2>/dev/null
-    stuck
-    try_elsewhere "$@"
-    if [ "$waiting" = "$said" ]; then touch "$waitfile" 2>/dev/null; else waiting_on "$waiting"; fi
-    if [ "$waiting" != "$said" ] || [ $((SECONDS - told)) -ge 60 ]; then
-      tell "still waiting after $(((SECONDS - since) / 60)) min: "
-      told=$SECONDS
-      said=$waiting
-    fi
-  done
-fi
-# The marker goes before the line's lock, so the next priority job's own isn't deleted.
-[ -z "$marked" ] || rm -f "$dir/first"
-marked=
-exec 7>&- 6>&-
-rm -f "$waitfile"
-if [ "$forced" = mem ]; then say "memory is still short ($(mem_text)) after $(dur "$mem_wait") waiting, so this starts anyway in slot $((slot + 1)), with the workers that fit"
-elif [ -n "$forced" ]; then say "the box is still busy ($(load_text)) after $(dur "$load_wait") waiting on it, so this starts anyway in slot $((slot + 1))"; fi
-[ $((SECONDS - since)) -lt 2 ] || [ -n "$forced" ] || say "got slot $((slot + 1)) after $((SECONDS - since))s"
 
 # A Node test suite run through tools/citadel-node keeps slot-N.progress up to date with its file counts (#545),
 # which Citadel shows as the holder's wait; another command leaves it alone, and shows elapsed time only.
@@ -618,6 +672,21 @@ export CITADEL_TEST_PROGRESS=$progress
 # The command runs as a child without the lock's fd, so a daemon it leaves behind (sccache, a build
 # server) can't keep the slot; this shell holds it until the command ends.
 export CITADEL_HEAVY_HELD=1
+# A booked job renews its booking each minute while this shell lives; it stops with the job, or within a minute of this shell's death.
+renewer=
+if [ -n "$booked" ]; then
+  (
+    trap 'kill "$s" 2>/dev/null; exit 0' TERM
+    while :; do
+      sleep "${CITADEL_HEAVY_RENEW_S:-60}" &
+      s=$!
+      wait "$s"
+      kill -0 $$ 2>/dev/null || exit 0
+      "${book[@]}" renew "$booked" >/dev/null 2>&1
+    done
+  ) 8>&- </dev/null >/dev/null 2>&1 &
+  renewer=$!
+fi
 t1=$(us) c0=$(cpu_ticks)
 nicer=()
 [ -n "$first" ] || { nicer=(nice -n 19); ! command -v ionice >/dev/null || nicer+=(ionice -c 3); }
@@ -639,13 +708,18 @@ fi
 rm -f "$dir/slot-$slot.who" "$waitfile" "$waitfile.tmp" "$progress" "$progress.tmp" "$dir/slot-$slot.out" 2>/dev/null
 trap - EXIT
 exec 8>&-
+if [ -n "$renewer" ]; then
+  kill "$renewer" 2>/dev/null
+  wait "$renewer" 2>/dev/null
+fi
+[ -z "$booked" ] || "${book[@]}" end "$booked" "$status" >/dev/null 2>&1
 history="$dir/history"
 [ -z "$forced" ] || reason=forced
 # A job that took a free slot at once waited 0 s: the clock also spans its own setup (forks for the slot count, the
 # pressure, mem-room), which passed 1 s on a starved CI runner and read as a wait on nothing (#1426).
 waited=$(((t1 - t0) / 1000000))
 [ "$reason" != none ] || waited=0
-line="$(date -d "@$started" +%FT%T%z)	${who//[$'\t\n']/ }	${what//[$'\t\n']/ }	here	$waited	$((($(us) - t1) / 1000000))	$status	${pressure:--}	$((($(cpu_ticks) - c0) / 100))	$reason"
+line="$(date -d "@$started" +%FT%T%z)	${who//[$'\t\n']/ }	${what//[$'\t\n']/ }	here	$waited	$((($(us) - t1) / 1000000))	$status	${pressure:--}	$((($(cpu_ticks) - c0) / 100))	$reason${booked:+	k:$booked}"
 { printf '%s\n' "$line" >>"$history"; } 2>/dev/null
 trim_history
 exit "$status"

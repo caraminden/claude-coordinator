@@ -22,16 +22,18 @@ const secs = (v: string | undefined) => (v !== undefined && v !== '' && v !== '-
 /**
  * One history line as a row, or null for one the books get elsewhere or can't read. history: started (when it asked),
  * who, what, where, wait s, run s, status, pressure, CPU s, what it waited on. cloud-history: when it ended, who, what,
- * cloud, 0, run s, status, and `k:<its books key>` when the server booked it as it asked.
+ * cloud, 0, run s, status, and `k:<its books key>` when the server booked it as it asked (Plot 13 S6). A heavy job the
+ * server booked (Plot 13 S5, src/heavy-book.ts) ends its history line with `k:<its books key>`, an 11th column, so the
+ * line fills in that row rather than booking a second.
  */
 export function historyBook(line: string, file: File, projects: ReadonlyMap<string, number>): BookRow | null {
-  const [when, who, what, where, wait, run, status, booked, cpu, why] = line.split('\t');
+  const [when, who, what, where, wait, run, status, booked, cpu, why, heavy] = line.split('\t');
   // A cloud step the server booked as it asked (Plot 13 S6) has its row already.
   if (file === 'cloud-history' && booked?.startsWith('k:')) return null;
   const at = Date.parse(when ?? '');
   const runS = secs(run);
   if (!who || !Number.isFinite(at) || runS === null) return null;
-  const base = { key: keyOf(line), asker: who, label: what ?? null, project_id: projects.get(schemeOfWho(who).toLowerCase()) ?? null, outcome: status === '0' ? 'done' : `exit ${status}` };
+  const base = { key: heavy && /^k:heavy-[0-9a-z-]{1,40}$/.test(heavy) ? heavy.slice(2) : keyOf(line), asker: who, label: what ?? null, project_id: projects.get(schemeOfWho(who).toLowerCase()) ?? null, outcome: status === '0' ? 'done' : `exit ${status}` };
   if (file === 'cloud-history') return { ...base, kind: 'cloud-step', place: 'cloud', machine_id: null, asked_at: at - runS * 1000, started_at: at - runS * 1000, ended_at: at };
   if (where !== 'here' || who === 'CI fallback') return null;
   const waited = secs(wait) ?? 0;

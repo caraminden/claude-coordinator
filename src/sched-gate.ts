@@ -24,7 +24,8 @@ export interface GateAsk {
   kind: SchedKind;
   /** The books' key for it (a CI job's `<repo>#<job>`, a machine job's id, a screen session's id). */
   key: string;
-  machine: number;
+  /** null: perigee (Plot 13 S5, src/heavy-book.ts). */
+  machine: number | null;
   scheme: number | null;
   person?: number | null;
   /** Threads, as its placer sized it. */
@@ -33,6 +34,8 @@ export interface GateAsk {
   ship?: boolean;
   first?: boolean;
   needs?: Ask['needs'];
+  /** Memory it needs there, in GB. */
+  mem?: number;
   seq?: number;
 }
 
@@ -46,6 +49,8 @@ export interface GateDeps {
   /** Whether a CI job's row draws on its machine's screen (a desktop or perf job, from its labels). */
   screen?(row: SchedJob): boolean;
   book(rows: BookRow[]): void;
+  /** Jobs a place holds that the books don't have (perigee: citadel-heavy's file-locked slots, Plot 13 S5). */
+  extra?(place: string): Place['jobs'];
   now(): number;
 }
 
@@ -61,6 +66,7 @@ interface Lease {
 }
 
 const id = (kind: SchedKind, key: string) => `${kind}\0${key}`;
+const whereOf = (a: GateAsk) => (a.machine === null ? 'perigee' : `m${a.machine}`);
 
 export class SchedGate {
   private d: GateDeps;
@@ -100,7 +106,8 @@ export class SchedGate {
       asker: { person: a.person ?? null, ship: !!a.ship, first: !!a.first },
       needs: a.needs ?? {},
       size: a.size,
-      where: `m${a.machine}`,
+      ...(a.mem === undefined ? {} : { mem: a.mem }),
+      where: whereOf(a),
       since: a.since,
       ...(a.seq === undefined ? {} : { seq: a.seq }),
     });
@@ -108,10 +115,10 @@ export class SchedGate {
     for (const ans of place({ asks: asks.map(ofAsk), places, now })) {
       const a = asks.find((x) => x.kind === ans.ask.kind && x.key === ans.ask.key)!;
       const k = id(a.kind, a.key);
-      if (ans.state === 'placed' && ans.place === `m${a.machine}`) {
+      if (ans.state === 'placed' && ans.place === whereOf(a)) {
         this.leases.set(k, { kind: a.kind, key: a.key, place: ans.place, size: ans.size, scheme: a.scheme, person: a.person ?? null, screen: !!a.needs?.screen, at: now });
         this.said.delete(k);
-        books.push({ kind: a.kind, key: a.key, place: 'machine', machine_id: a.machine, size: ans.size, booked_at: now, ...(byId.has(k) ? {} : { project_id: a.scheme, asked_at: a.since }) });
+        books.push({ kind: a.kind, key: a.key, place: a.machine === null ? 'perigee' : 'machine', machine_id: a.machine, size: ans.size, booked_at: now, ...(byId.has(k) ? {} : { project_id: a.scheme, asked_at: a.since }) });
         out.set(a.key, null);
         continue;
       }
@@ -136,7 +143,7 @@ export class SchedGate {
       if (at) add(at, { kind: r.kind, size: r.size ?? SCHED.sizes[r.kind], scheme: r.project_id, person: r.person_id, seen: now - r.started_at! >= SCHED.unseenMs, screen: r.kind === 'ci' && !!this.d.screen?.(r) });
     }
     for (const l of this.leases.values()) if (!asking.has(id(l.kind, l.key))) add(l.place, { kind: l.kind, size: l.size, scheme: l.scheme, person: l.person, seen: false, screen: l.screen });
-    return this.d.places().map((p) => ({ ...p, off: null, jobs: jobs.get(p.id) ?? [] }));
+    return this.d.places().map((p) => ({ ...p, off: null, jobs: [...(jobs.get(p.id) ?? []), ...(this.d.extra?.(p.id) ?? [])] }));
   }
 
   /**

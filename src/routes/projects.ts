@@ -1,5 +1,6 @@
 // Schemes: their settings and instructions, new minions, the property registry, schedules, the inbox,
 // search, and one Taskmaster writing to another's.
+import { PERIGEE_SWITCH } from '../heavy-book.ts';
 import { checkAsk, formatAsk } from '../ask-form.ts';
 import { gateSettings, planSettings, SETTING_FIELDS, settingsNotes } from '../scheme-settings.ts';
 import { mkdir, rm, stat } from 'node:fs/promises';
@@ -949,6 +950,7 @@ export const projectRoutes: Route[] = [
         if (body.cloud_sessions !== undefined && typeof body.cloud_sessions !== 'boolean') throw new HttpError(400, 'cloud_sessions is true or false');
         if (body.cloud_helpers !== undefined && typeof body.cloud_helpers !== 'boolean') throw new HttpError(400, 'cloud_helpers is true or false');
         if (body.sched_outside !== undefined && typeof body.sched_outside !== 'boolean') throw new HttpError(400, 'sched_outside is true or false');
+        if (body.sched_perigee !== undefined && typeof body.sched_perigee !== 'boolean') throw new HttpError(400, 'sched_perigee is true or false');
         // All checked before either is saved.
         if (body.github_owner !== undefined) {
           if (owner) app.store.setSetting(GITHUB_OWNER, owner);
@@ -957,8 +959,9 @@ export const projectRoutes: Route[] = [
         if (body.cloud_sessions !== undefined) app.store.setSetting(CLOUD_SWITCH, body.cloud_sessions);
         if (body.cloud_helpers !== undefined) app.store.setSetting(HELPERS_SWITCH, body.cloud_helpers);
         if (body.sched_outside !== undefined) app.store.setSetting(OUTSIDE_SWITCH, body.sched_outside);
+        if (body.sched_perigee !== undefined) app.store.setSetting(PERIGEE_SWITCH, body.sched_perigee);
       }
-      return json(res, 200, { github_owner: app.store.getSetting<string>(GITHUB_OWNER), github_owner_default: await citadelOwner(), cloud_sessions: app.runner.cloud.on(), cloud_helpers: helpersOn(app.store), sched_outside: outsideOn(app.store) });
+      return json(res, 200, { github_owner: app.store.getSetting<string>(GITHUB_OWNER), github_owner_default: await citadelOwner(), cloud_sessions: app.runner.cloud.on(), cloud_helpers: helpersOn(app.store), sched_outside: outsideOn(app.store), sched_perigee: app.store.getSetting<boolean>(PERIGEE_SWITCH) === true });
     },
   },
   {

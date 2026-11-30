@@ -720,8 +720,11 @@ export function heavyWaits({ holders, waiters }: HeavyJobs, usual: (key: string)
           ? 'a heavy slot is free, but the box is busy: it starts when the load eases, or within 5 min'
           : w.reason === 'memory'
             ? 'a heavy slot is free, but memory is short: it starts when room frees up, or within 5 min, with fewer workers'
-            : `${place} in line for a heavy slot${busy ? `, all held (${busy})` : ''}`;
-      out.set(w.who, { kind: 'heavy', stage: 'slot', chip: w.reason === 'load' ? 'slot · busy box' : w.reason === 'memory' ? 'slot · short on memory' : `slot · ${place}`, text, since: w.since, usual: usual('heavy:slot') });
+            : w.reason === 'sched'
+              ? "waiting for room on perigee, in the scheduler's line: it starts when a booking there frees up"
+              : `${place} in line for a heavy slot${busy ? `, all held (${busy})` : ''}`;
+      const chip = w.reason === 'load' ? 'slot · busy box' : w.reason === 'memory' ? 'slot · short on memory' : w.reason === 'sched' ? 'perigee · waiting for room' : `slot · ${place}`;
+      out.set(w.who, { kind: 'heavy', stage: 'slot', chip, text, since: w.since, usual: usual('heavy:slot') });
     });
   for (const j of [...holders, ...waiters]) overlayFrozen(out.get(j.who), j.frozen);
   return out;

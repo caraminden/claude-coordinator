@@ -142,6 +142,7 @@ function showingFiles(ticket: Ticket, filesDir: string | null, sharedDir: string
     '- `![caption](path)` shows an inline preview: use it for images, GIFs and videos.',
     '- `[title](path)` shows a card: use it for documents, web pages and PDFs. A card for a .zip, .7z, .tar, .gz, .apk, .xpi, .crx downloads it when clicked.',
     ticket.kind === 'coordinator' ? '' : '- To point at part of a picture (where to click, what changed), draw on it with mark_image rather than describe where.',
+    ticket.kind === 'coordinator' ? '' : "- A step asking someone to click in Citadel: `citadel-shot <route> '<button text>'` prints its marked shot, as they see it (`--as <login>` for another person), to paste beside it.",
     filesDir ? filesLine(filesDir) : '',
     "Linking a file is the only way people see it; they cannot browse your folders. Files you link are also listed in the scheme's artifacts, so link only what is meant for people, not files you made for your own use (test pages, scratch notes, fixtures).",
     sharedDir

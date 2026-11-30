@@ -116,6 +116,8 @@ export const WRITES = [
   'saveTimeLogExplain',
   'poolLook',
   'poolPrune',
+  'bookJobs',
+  'booksSweep',
 ];
 
 /**

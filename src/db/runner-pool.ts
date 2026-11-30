@@ -1,5 +1,6 @@
 // The runner pool's books (Build 11 P1, src/runner-pool.ts): every CI job it has seen, where it ran and when it ended.
 import type { Store } from '../db.ts';
+import { bookRows, poolBooks } from '../books.ts';
 
 export type PoolRow = {
   repo: string;
@@ -52,6 +53,7 @@ export const poolQueries = {
       for (const r of look.placed) placed.run(r.machine, look.at, r.repo, r.job_id);
       const ended = this.db.prepare('UPDATE pool_jobs SET ended_at = ?, cores = COALESCE(?, cores) WHERE repo = ? AND job_id = ? AND ended_at IS NULL');
       for (const r of look.ended) ended.run(look.at, r.cores ?? null, r.repo, r.job_id);
+      bookRows(this.db, poolBooks(look), look.at);
       if (!nested) this.db.exec('COMMIT');
     } catch (err) {
       if (!nested)

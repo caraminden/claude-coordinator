@@ -1088,6 +1088,7 @@ export async function route() {
     else if ((m = hash.match(PAGE_ROUTE)))
       await showProject(Number(m[1]), { kind: m[2] }); // every Settings and Orders page in the table (settings-pages.js)
     else if ((m = hash.match(/^#\/p\/(\d+)\/schedules(?:\/(\d+))?$/))) await showProject(Number(m[1]), { kind: 'schedules', schedule: Number(m[2]) || null });
+    else if ((m = hash.match(/^#\/p\/(\d+)\/jobs$/))) await showProject(Number(m[1]), { kind: 'jobs' });
     else if ((m = hash.match(/^#\/p\/(\d+)\/chains(?:\/(\d+))?$/))) await showProject(Number(m[1]), { kind: 'chains', focus: Number(m[2]) || null });
     else if ((m = hash.match(/^#\/p\/(\d+)\/cabal\/(\d+)$/))) await showProject(Number(m[1]), { kind: 'cabal', focus: Number(m[2]) });
     // Releases, CI and Status are one page's tabs (#1423): their old addresses open it on their tab. CI's All (Home's) opens the

@@ -5,7 +5,7 @@ import { PAGES } from './settings-pages.js';
 
 // Derived from the table of Settings and Orders pages (settings-pages.js); Files and the Settings list itself aren't rows.
 const ADMIN_ONLY = new Set(PAGES.filter((p) => p.admin).map((p) => p.kind));
-const KEEP = new Set(['artifacts', 'shared', 'settings', ...PAGES.map((p) => p.kind)]);
+const KEEP = new Set(['artifacts', 'shared', 'settings', 'jobs', ...PAGES.map((p) => p.kind)]);
 const ITEM_PAGES = new Set(PAGES.filter((p) => p.item).map((p) => p.kind));
 
 /** The hash to open for scheme `id` when you click it while on `hash`. `isAdmin` gates the admin Settings tabs.

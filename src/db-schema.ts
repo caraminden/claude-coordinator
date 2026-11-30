@@ -992,4 +992,31 @@ CREATE TABLE IF NOT EXISTS pool_replay_days (
   replay_wait_hours REAL NOT NULL,
   at INTEGER NOT NULL
 );
+-- The books (Plot 13 S0, src/db/sched-jobs.ts): one row for every job of every kind, as its placer placed it: who asked,
+-- where it ran, when it was asked, started and ended, why it waited and what it measured.
+CREATE TABLE IF NOT EXISTS sched_jobs (
+  id INTEGER PRIMARY KEY,
+  kind TEXT NOT NULL,
+  key TEXT NOT NULL,
+  project_id INTEGER,
+  ticket_id INTEGER,
+  person_id INTEGER,
+  asker TEXT,
+  label TEXT,
+  place TEXT,
+  machine_id INTEGER,
+  asked_at INTEGER NOT NULL,
+  started_at INTEGER,
+  ended_at INTEGER,
+  wait_why TEXT,
+  over TEXT,
+  size REAL,
+  cores REAL,
+  outcome TEXT,
+  rank INTEGER,
+  exempt INTEGER NOT NULL DEFAULT 0,
+  UNIQUE (kind, key)
+);
+CREATE INDEX IF NOT EXISTS sched_jobs_asked ON sched_jobs(asked_at);
+CREATE INDEX IF NOT EXISTS sched_jobs_open ON sched_jobs(ended_at);
 `;

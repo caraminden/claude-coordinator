@@ -99,6 +99,7 @@ import { queueLesson } from './src/ship-lessons.ts';
 import { backfillRuns, importAllRubrics } from './src/review-set.ts';
 import { serverWorkWatch } from './src/server-work.ts';
 import { every, stopAll, type Job } from './src/every.ts';
+import { BooksIngest } from './src/books-ingest.ts';
 import { HeavyPlacer } from './src/heavy-place.ts';
 import { type DiskSaid, diskBudget, diskUse, lowDisk, type PcUse, type PoolPc, RunnerPool } from './src/runner-pool.ts';
 import { MachineNotices } from './src/machine-notices.ts';
@@ -1383,6 +1384,9 @@ const growthStop = new GrowthStop();
 // The heavy folder is read off the thread every few seconds; memory easing and the release readers take its last answer.
 const heavySnapshot = new HeavySnapshot(join(DATA_DIR, 'projects', '.heavy'));
 if (!BOOT_CHECK) every('heavy folder', 3_000, () => heavySnapshot.refresh(), 0);
+// The books (Plot 13 S0): perigee's heavy jobs and the cloud steps, from the lines they write as they end.
+const booksIngest = new BooksIngest(store, join(DATA_DIR, 'projects', '.heavy'));
+if (!BOOT_CHECK) every('books', 60_000, () => booksIngest.run(), 30_000);
 const memoryEase = new MemoryEase({
   heavyDir: join(DATA_DIR, 'projects', '.heavy'),
   record: (at, episode) => store.addHealthEvent('memory-easing', at, BOOT_COMMIT ?? null, JSON.stringify(episode)),

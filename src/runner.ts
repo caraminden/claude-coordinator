@@ -99,6 +99,7 @@ import { type LoadedCommands, type MessageFile, type MessageImage, type QueuedMe
 import { contextKey, windowKey, freshKey, handoffKey, failNoteKey, unreachedKey, closeCancelledKey, turnKey, warmKey, savingKey, commandsKey, schemeCommandsKey } from './turn-keys.ts';
 import { sleepKey, type Sleep } from './needs.ts';
 import { argInProc, claudePidNow } from './wrapper-alive.ts';
+import { TurnCpu } from './turn-cpu.ts';
 
 /** Whether `path` is there, asked off the server's thread (#1808). */
 const exists = (path: string) =>
@@ -405,6 +406,7 @@ export class Runner {
   private resumes: Resumes;
   /** The worker pool and the line of turns waiting for one (src/turn-line.ts, #1868). */
   readonly turnLine: TurnLine;
+  private turnCpu = new TurnCpu();
   readonly urgent: Urgent;
   readonly startNow: StartNow;
   readonly places: LinePlaces;
@@ -736,6 +738,7 @@ export class Runner {
       start: (entry) => this.startLined(entry),
       pauseTurn: (id) => this.pauseTurn(id),
       changed: (ids) => this.lineChanged(ids),
+      books: store,
       carded: () => this.cardWaits.all().flatMap((k) => (k.answer || !this.store.getTicket(k.ticket) ? [] : [{ ticket: k.ticket, person: k.person ?? 0 }])),
       get gapMs() {
         return self.resumeGapMs;
@@ -1682,6 +1685,7 @@ export class Runner {
       clearInterval(live.timer);
       this.unfollow(live);
       this.turns.delete(ticketId);
+      this.turnCpu.stop(ticketId);
       this.compactWatch.ended(ticketId);
       return false;
     }
@@ -3503,6 +3507,7 @@ export class Runner {
     // The server's listener keeps the process up; a Runner alone (a test) can exit with turns followed.
     live.timer.unref();
     this.turns.set(ticketId, live);
+    if (!live.machine && !turn.cloud) this.turnCpu.watch(ticketId, live.dir);
     return live;
   }
 
@@ -3688,6 +3693,7 @@ export class Runner {
     this.clock.clearTimeout(live.stopTimer);
     this.clock.clearTimeout(live.stopGraceTimer);
     this.turns.delete(ticketId);
+    this.turnCpu.end(ticketId, this.turnLine.bookKey(ticketId), this.store, exit?.code === 0 ? 'done' : !exit || exit.signal ? 'stopped' : 'failed');
     this.turnSpend.spends.delete(ticketId);
     // Kept for the failure note below, which quotes its stderr.
     const secrets = this.secretsOfTurn(ticketId);

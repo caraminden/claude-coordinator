@@ -331,6 +331,8 @@ interface Session {
   gpuAsks?: Set<unknown>;
   /** A minion's run_task, job and stop_job calls waiting on the agent's answer, by JSON-RPC id: a job waiting for the screen gets a box watch (#1425). */
   jobAsks?: Set<unknown>;
+  /** The pooled Windows tools' session on a screen machine: a screen job in the books (Plot 13 S0). */
+  screen?: true;
 }
 
 /**
@@ -496,6 +498,8 @@ export class MachineRelay {
   constructor(store: Store, onChange: () => void) {
     this.store = store;
     this.onChange = onChange;
+    // No session outlives the server that held its stream: one the books still have open was cut by a restart.
+    store.booksSweep('screen', [], Date.now());
     // A status also changes with time alone (offline 5 minutes is Down): say so when one does.
     every('machine statuses', 60_000, () => this.statuses());
   }
@@ -1576,15 +1580,16 @@ export class MachineRelay {
     return true;
   }
 
-  /** A turn's proxy started: give it a session whose stream carries the machine's replies. */
-  openSession(machineId: number, holder: SessionHolder, server: MachineServer, who: string, res: ServerResponse): boolean {
+  /** A turn's proxy started: give it a session whose stream carries the machine's replies. `screen`: the pooled Windows tools' (routes/machines.ts pickWindows). */
+  openSession(machineId: number, holder: SessionHolder, server: MachineServer, who: string, res: ServerResponse, screen = false): boolean {
     const agent = this.agents.get(machineId);
     const machine = this.online().find((m) => m.id === machineId && m.servers.includes(server));
     if (!agent || !machine) return false;
     const id = randomBytes(12).toString('hex');
     const minion = 'ticketId' in holder ? holder : null;
-    this.sessions.set(id, { machineId, holder: holderKey(holder), ticketId: minion?.ticketId ?? null, projectId: minion?.projectId ?? null, server, who, res });
+    this.sessions.set(id, { machineId, holder: holderKey(holder), ticketId: minion?.ticketId ?? null, projectId: minion?.projectId ?? null, server, who, res, ...(screen ? { screen: true as const } : {}) });
     agent.sessions.add(id);
+    if (screen) this.store.bookJobs([{ kind: 'screen', key: id, ticket_id: minion?.ticketId ?? null, project_id: minion?.projectId ?? null, asker: who, place: 'machine', machine_id: machineId, started_at: Date.now(), size: 1 }]);
     res.writeHead(200, SSE_HEADERS);
     res.write(`data: ${JSON.stringify({ session: id, ...(server === 'mcp' && machine.lent ? { lent: machine.lent } : {}) })}\n\n`);
     const ping = setInterval(() => res.write(': ping\n\n'), PING_MS);
@@ -1626,6 +1631,7 @@ export class MachineRelay {
     const s = this.sessions.get(id);
     if (!s) return;
     this.sessions.delete(id);
+    if (s.screen) this.store.bookJobs([{ kind: 'screen', key: id, ended_at: Date.now(), outcome: 'done' }]);
     const agent = this.agents.get(s.machineId);
     agent?.sessions.delete(id);
     // The agent stops that session's MCP server.

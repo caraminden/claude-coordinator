@@ -109,8 +109,8 @@ function windowsScript(url, name, token, say, join) {
     start: `${both} | Enable-ScheduledTask | Out-Null; Start-ScheduledTask -TaskName "${task}"`,
     remove: `${both} | Unregister-ScheduledTask -Confirm:$false; ${killAgent(name)}`,
   };
-  return [
-    '& {',
+  // One line (#2311): PSReadLine 2.0 types a pasted bare LF as Ctrl+Enter, reversing a multi-line paste.
+  const lines = [
     '$ErrorActionPreference = "Stop"',
     '$node = (Get-Command node -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source',
     'if (-not $node -or [version](& $node -v).TrimStart("v") -lt [version]"18.0") { throw "Node 18 or newer is not on this PowerShell\'s PATH. Install it (winget install OpenJS.NodeJS.LTS), open a new PowerShell window and paste this again." }',
@@ -143,8 +143,8 @@ function windowsScript(url, name, token, say, join) {
     say(`Stop it: ${help.stop}`),
     say(`Start it again: ${help.start}`),
     say(`Remove it: ${help.remove}`),
-    '}',
-  ].join('\n');
+  ];
+  return `& { ${lines.join('; ')} }`;
 }
 
 /** The CI runner agent's one-time install line (tools/ci-runner/README.md), for an admin PowerShell on a PC that hosts CI, with this app's machines address and the token filled in. * @param {string} url

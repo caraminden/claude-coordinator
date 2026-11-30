@@ -88,14 +88,31 @@ function open(url = START.href) {
     const r = route(url, START, ALIASES);
     if (r.kind === 'here') { if (wc.getURL() !== r.url) wc.loadURL(r.url); }
     else if (r.kind === 'browser') shell.openExternal(r.url);
+    // A file or raw picture opens in a child window sharing this login, so Citadel stays where it was (#2454).
+    else if (r.kind === 'popup') return { action: 'allow', overrideBrowserWindowOptions: { parent: win, width: 1000, height: 760, autoHideMenuBar: true, webPreferences: { sandbox: true, contextIsolation: true } } };
     return { action: 'deny' };
+  });
+  // The file's child window keeps the same rule: a link inside it never takes it to another site (#2454).
+  wc.on('did-create-window', (child) => {
+    child.webContents.on('will-navigate', (e) => {
+      const r = route(e.url, START, ALIASES);
+      if (r.kind === 'popup' && r.url === e.url) return;
+      e.preventDefault();
+      if (r.kind === 'browser' || r.kind === 'here') shell.openExternal(r.url);
+    });
+    child.webContents.setWindowOpenHandler(({ url }) => {
+      const r = route(url, START, ALIASES);
+      if (r.kind !== 'none') shell.openExternal(r.url);
+      return { action: 'deny' };
+    });
   });
   wc.on('will-navigate', (e) => {
     const r = route(e.url, START, ALIASES);
-    if (r.kind === 'here' && r.url === e.url) return;
+    // A popup address (a Download button's same-window link) goes through: the response is an in-app download.
+    if ((r.kind === 'here' || r.kind === 'popup') && r.url === e.url) return;
     e.preventDefault();
     if (r.kind === 'here') wc.loadURL(r.url);
-    else if (r.kind === 'browser') shell.openExternal(r.url);
+    else if (r.kind === 'browser' || r.kind === 'popup') shell.openExternal(r.url);
   });
   // No menu means no Ctrl+R / F5 accelerators (#1526): handle the browser's reload keys here, in every window.
   wc.on('before-input-event', (e, input) => {

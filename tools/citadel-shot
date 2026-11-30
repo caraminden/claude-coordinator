@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# citadel-shot (#2449): a marked screenshot of a Citadel page, for a step a person is asked to do there; usage in citadel-shot.ts.
+# On a turn's PATH it sits in the pin's bin/ and runs the live checkout's copy, whose code it shoots; in the repo, the one beside it.
+here=$(dirname "$(readlink -f "$0")")
+script=$here/citadel-shot.ts
+[ -f "$script" ] || script=${CITADEL_LIVE_CHECKOUT:-$HOME/claude-coordinator}/tools/citadel-shot.ts
+[ -f "$script" ] || { echo "citadel-shot: no $script: Citadel's checkout is older than the command" >&2; exit 2; }
+exec node "$script" "$@"

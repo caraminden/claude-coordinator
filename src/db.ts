@@ -17,6 +17,7 @@ import { flakeQueries } from './db/flakes.ts';
 import { flowQueries } from './db/flow.ts';
 import { machineQueries } from './db/machines.ts';
 import { poolQueries } from './db/runner-pool.ts';
+import { schedJobQueries } from './db/sched-jobs.ts';
 import { meterQueries } from './db/pc-meter.ts';
 import { legacyFromRoles, parseLegacyLend, ROLE_NAMES, rolesFromLegacy, runnerHost, runnerSeen, sameLend } from './machine-roles.ts';
 import { minionQueries } from './db/minions.ts';
@@ -378,6 +379,7 @@ export const SCHEMA_HISTORY = [
   [133, 'machine_roles caps.every_scheme: a CI role lent to every scheme its owner sees is marked to follow new ones (#2387)'],
   [134, "machine_days, machine_spells, pool_replay_days: what each lent PC adds (friends' PCs F6, #2413)"],
   [135, 'machine_jobs: #2426\'s 66 leaked test jobs ("ran here; exit 5") deleted (#2450)'],
+  [136, 'sched_jobs: the books, a row for every job of every kind as its placer placed it (Plot 13 S0, #2431)'],
 ] as const;
 export const SCHEMA_VERSION = SCHEMA_HISTORY.at(-1)![0];
 
@@ -905,6 +907,7 @@ const AREAS = [
   flowQueries,
   machineQueries,
   poolQueries,
+  schedJobQueries,
   meterQueries,
   minionQueries,
   pushQueries,
@@ -935,6 +938,7 @@ type Areas = typeof healthQueries &
   typeof flowQueries &
   typeof machineQueries &
   typeof poolQueries &
+  typeof schedJobQueries &
   typeof meterQueries &
   typeof minionQueries &
   typeof pushQueries &

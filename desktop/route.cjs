@@ -1,5 +1,6 @@
 // Where a link the desktop app's window meets goes (#1186), kept apart from Electron so test/desktop-route.test.ts can run it.
 //   { kind: 'here', url }     Citadel's: load it in the window, on START's host (a citadel.zip link is moved there)
+//   { kind: 'popup', url }    Citadel's own file or API address (a raw picture, a download): never the main window (#2454); a child window of the app
 //   { kind: 'browser', url }  another site's http(s) page, mailto:, or an APP_SCHEMES link: the default browser, mail app or the app registered for it
 //   { kind: 'none' }          anything else (javascript:, file:, a bad address): ignored
 // Contraptions' own app schemes, handed to Windows to open their app (#1410). A fixed list, never every scheme.
@@ -10,9 +11,13 @@ function route(href, start, aliases = []) {
   try { url = new URL(href, start); } catch { return { kind: 'none' }; }
   if (url.protocol === 'mailto:' || APP_SCHEMES.has(url.protocol)) return { kind: 'browser', url: url.href };
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return { kind: 'none' };
-  if (url.origin === start.origin) return { kind: 'here', url: url.href };
+  if (url.origin === start.origin) {
+    // A raw file (api/...) loaded into the main window replaces Citadel with a bare picture only Back escapes (#2454).
+    const rel = url.pathname.startsWith(start.pathname) ? url.pathname.slice(start.pathname.length) : url.pathname.replace(/^\//, '');
+    return /^api\//.test(rel) ? { kind: 'popup', url: url.href } : { kind: 'here', url: url.href };
+  }
   if (!url.username && !url.password && url.protocol === 'https:' && aliases.includes(url.hostname)) {
-    return { kind: 'here', url: new URL(url.pathname + url.search + url.hash, start.origin).href };
+    return route(new URL(url.pathname + url.search + url.hash, start.origin).href, start);
   }
   return { kind: 'browser', url: url.href };
 }

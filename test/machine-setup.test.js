@@ -7,7 +7,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { machineSetupPosix, machineSetupRunnerAgent, machineSetupRunnerAgentLinux, machineSetupWindows, machineSetupWorkerLinux, machineSetupWorkerWindows, workerCapsCommand, workerCommand } from '../public/machine-setup.js';
+import { machineJoinWindows, machineSetupPosix, machineSetupRunnerAgent, machineSetupRunnerAgentLinux, machineSetupWindows, machineSetupWorkerLinux, machineSetupWorkerWindows, workerCapsCommand, workerCommand } from '../public/machine-setup.js';
 import { backgroundService, claudeServerNames, cmdLine, loadConfig } from '../public/machine-agent.mjs';
 
 const root = mkdtempSync(join(tmpdir(), 'machine-setup-'));
@@ -16,7 +16,7 @@ test('the install lines name no MCP server and no folder: the page ticks those l
   assert.equal(machineSetupPosix('https://a', 'pc', 't'), 'mkdir -p ~/coordinator-agent && cd ~/coordinator-agent &&\ncurl -fsSLO https://a/machine-agent.mjs &&\nnode machine-agent.mjs https://a t --config machine-agent.json --install pc');
   const win = machineSetupWindows('https://a', 'pc', 't');
   assert.doesNotMatch(win, /CC_WORKSPACE_SETUP|--claude-mcp| -- /);
-  assert.match(win, /--config `"\$dir\\machine-agent\.json`" --log `"\$log`""\n/);
+  assert.match(win, /--config `"\$dir\\machine-agent\.json`" --log `"\$log`""; /);
 });
 
 test("the agent finds Claude Code's stdio servers by name only, in every scope", () => {
@@ -162,7 +162,7 @@ test('the Windows task runs hidden, logs, replaces a running copy and shows what
   assert.match(win, /Register-ScheduledTask -Force -TaskName "Coordinator agent \(pc\)" -Action \$action -Trigger \$triggers /);
   // So stopping it disables the task too, and quotes inside the printed lines are doubled for PowerShell.
   assert.ok(win.includes(`'Stop it: ${both} | Disable-ScheduledTask | Out-Null; ${both} | Stop-ScheduledTask;`));
-  assert.match(win, /'Stop it: [^\n]*-Filter "Name=''node\.exe''" [^\n]*machine-agent-pc\.log[^\n]*'\n/);
+  assert.match(win, /'Stop it: [^\n]*-Filter "Name=''node\.exe''" [^\n]*machine-agent-pc\.log[^']*'; /);
   assert.ok(at('$skip = @(Get-Content $log') < at('Start-ScheduledTask -TaskName "Coordinator agent (pc)"'));
   assert.ok(at('Start-ScheduledTask -TaskName "Coordinator agent (pc)"') < at('foreach ($i in 1..40)'));
   // The twin at boot needs admin (#2416): only an elevated paste runs machine-boot-task.mjs, after the logon task it copies is
@@ -172,7 +172,7 @@ test('the Windows task runs hidden, logs, replaces a running copy and shows what
   assert.match(win, /if \("\$boot" -match "\^Added\|already there"\) \{ "[^"]*starts again when the PC starts[^"]*" \} else \{ "[^"]*starts again at every logon\. To have it start with the PC[^"]*paste this again in PowerShell run as administrator\." \}/);
   assert.match(win, /'Its output: Get-Content -Wait -Encoding UTF8 "\$env:USERPROFILE\\coordinator-agent\\machine-agent-pc\.log"'/);
   assert.ok(win.includes(`'Remove it: ${both} | Unregister-ScheduledTask -Confirm:$false; Get-CimInstance `));
-  assert.match(win, /\n}$/);
+  assert.match(win, /^& \{ .* \}$/);
 });
 
 test('systemd gets % doubled everywhere, but $ only in ExecStart, where it expands', () => {
@@ -230,4 +230,18 @@ test("a worker's install line hands over the token without putting it on the scr
   assert.match(machineSetupWorkerLinux('https://a/', 'ccm_tok', { memory_gb: 12 }), /bash "\$f" "\$u" --memory 12$/);
   assert.match(machineSetupWorkerWindows('https://a/', 'ccm_tok', {}), /-Url \$u; \$env:CC_MACHINE_TOKEN = \$null$/);
   assert.match(machineSetupWorkerWindows('https://a/', 'ccm_tok', { threads: 6 }), /-Url \$u -Threads 6; /);
+});
+
+// #2311: Windows PowerShell 5.1's PSReadLine 2.0 types a pasted bare LF as Ctrl+Enter (insert line above), so a
+// multi-line script some copy paths leave with LF endings pastes with its lines reversed and the cursor on the top
+// line, and Enter doesn't run it. One line has no line ending to lose.
+test('the Windows setup and join scripts are one line that PowerShell parses', () => {
+  const scripts = [machineSetupWindows('https://a', 'pc', 'ccm_1_x'), machineJoinWindows('https://a', 'cj_AAAAAAAAAAAA')];
+  for (const win of scripts) assert.doesNotMatch(win, /[\r\n]/);
+  if (spawnSync('pwsh', ['-v']).error) return; // CI and perigee have pwsh; the no-newline check above is the bug's own
+  for (const win of scripts) {
+    const parse = '$e = $null; [void][System.Management.Automation.Language.Parser]::ParseInput([Console]::In.ReadToEnd(), [ref]$null, [ref]$e); $e | ForEach-Object { $_.Message }';
+    const r = spawnSync('pwsh', ['-NoProfile', '-NonInteractive', '-Command', parse], { input: win, encoding: 'utf8' });
+    assert.equal(r.stdout.trim(), '', `PowerShell refused the script:\n${r.stdout}${r.stderr}`);
+  }
 });

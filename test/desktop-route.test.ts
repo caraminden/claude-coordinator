@@ -42,3 +42,18 @@ test('only a build under a launcher has one to point shortcuts at (#2274)', () =
   // A test copy unzipped by hand: no launcher, so no shortcut to itself.
   assert.equal(launcherOf('C:\\Users\\Cara\\Downloads\\citadel-desktop-test(2)\\Citadel\\Citadel.exe', has), null);
 });
+
+test('a Citadel file or API address never loads into the main window (#2454)', () => {
+  assert.equal(go('/c/api/tickets/5/file?path=a.png').kind, 'popup');
+  assert.equal(go('https://cara.apps.webplatformisbestplatform.net/c/api/tickets/5/uploads/a.png').kind, 'popup');
+  assert.equal(go('/c/#/f/5/a.png').kind, 'here');
+});
+
+test("the viewer's picture is not wrapped in a link that navigates (#2454)", async () => {
+  const { readFileSync } = await import('node:fs');
+  const src = readFileSync(new URL('../public/artifacts.js', import.meta.url), 'utf8');
+  const at = src.indexOf("if (kind === 'image') {");
+  const block = src.slice(at, src.indexOf("} else if (kind === 'video')", at));
+  assert.ok(block.includes("h('img'"), 'the image branch was not found');
+  assert.ok(!/h\('a'/.test(block), 'the image must not sit inside an anchor');
+});

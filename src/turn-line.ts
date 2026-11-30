@@ -29,10 +29,11 @@ import type { Store } from './db.ts';
 import type { PressureReading } from './pressure.ts';
 import { limitsOf, MACHINE_LIMITS, refuse, LIMIT_INFO, type LimitKey, type PoolBox, type PoolLimits, type SavedLimits } from './turn-limits.ts';
 import type { Block, MachineHost, MachinePlace } from './machine-pools.ts';
-import { rank } from './machine-balancer.ts';
+import { COST, rank } from './machine-balancer.ts';
 import { CLOUD_PLACE } from './cloud-pool.ts';
 import type { RetryKind } from './turn-outcome.ts';
 import type { WorkerWait } from './worker-wait.ts';
+import type { BookRow } from './books.ts';
 
 /** The pool's fixed numbers. What Auto steers by (fewest and most, the pressure lines, the time per step) is src/turn-limits.ts, tunable (#1892). */
 export const POOL = {
@@ -191,6 +192,8 @@ export interface LineHost {
   pools?: MachineHost;
   /** The cloud's pool (#2153); left out, there is none. */
   cloud?: CloudHost;
+  /** The books (Plot 13 S0, src/db/sched-jobs.ts): each turn's ask, place and end as the line decides them; left out, none. */
+  books?: Pick<Store, 'bookJobs' | 'openJobKey' | 'booksSweep'>;
   readonly gapMs: number;
   readonly detached: boolean;
 }
@@ -205,6 +208,11 @@ export interface CloudHost {
 
 const inLane = (g: { lent?: true; lane?: { moved?: true } }) => !!g.lane && !g.lane.moved && !g.lent;
 
+/** A turn's row in the books: the minion and when it asked, which a restart keeps (the line is saved). */
+export const keyOfTurn = (e: Pick<LineEntry, 'ticket' | 'since'>) => `${e.ticket}:${e.since}`;
+/** The line's place as the books have it: 0 perigee, CLOUD_PLACE the cloud, else a machine. */
+const placeRow = (place: number): Pick<BookRow, 'place' | 'machine_id'> => (place === CLOUD_PLACE ? { place: 'cloud', machine_id: null } : place > 0 ? { place: 'machine', machine_id: place } : { place: 'perigee', machine_id: null });
+
 export class TurnLine {
   private host: LineHost;
   private entries: LineEntry[];
@@ -215,8 +223,10 @@ export class TurnLine {
    * perigee's quick lane, and `moved` once it counts in the pool. `over`: it took a perigee worker past the size (#2316): its card was answered,
    * it ran on through a restart, or its machine could not take it after all.
    */
-  private granted = new Map<number, { steps: number; person: number; place: number; lent?: true; forced?: number; lane?: { since: number; moved?: true }; over?: Over }>();
-  private admitting: { ticket: number; place: number; lane: boolean } | null = null;
+  private granted = new Map<number, { steps: number; person: number; place: number; lent?: true; forced?: number; lane?: { since: number; moved?: true }; over?: Over; key: string }>();
+  /** Turns that take no worker (a Taskmaster's), running: their books key and steps, so they are booked too. */
+  private free = new Map<number, { key: string; steps: number }>();
+  private admitting: { ticket: number; place: number; lane: boolean; since: number } | null = null;
   /** The box's memory level at the last tick, which sizes the quick lane. */
   private level: PoolBox['level'] = 'ok';
   /** The reading of Auto's last tick, for the tile. */
@@ -257,6 +267,7 @@ export class TurnLine {
     if (!held?.place) return;
     held.place = 0;
     if (this.used() > this.size()) held.over = 'home';
+    this.book({ key: held.key, place: 'perigee', machine_id: null, over: held.over ?? null });
   }
 
   private laneUsed(): number {
@@ -658,7 +669,7 @@ export class TurnLine {
 
   /** Take a worker for a turn that starts now, or join the line (keeping a place it has) and return false: start() comes later. */
   enter(ticketId: number, via?: RetryKind): boolean {
-    if (this.host.exempt(ticketId)) return true;
+    if (this.host.exempt(ticketId)) return this.enterFree(ticketId);
     const held = this.granted.get(ticketId);
     const paused = !!this.paused();
     // Only the turn that holds it goes on (an account switch queues its resume in its turn's end); a resume its save holds up takes its turn in the line.
@@ -666,19 +677,19 @@ export class TurnLine {
       held.steps++;
       return true;
     }
-    if (this.admitting?.ticket === ticketId) return this.grant(ticketId, via, this.admitting.place, this.admitting.lane);
+    if (this.admitting?.ticket === ticketId) return this.grant(ticketId, via, this.admitting.place, this.admitting.lane, this.admitting.since);
     const own = this.entries.find((e) => e.ticket === ticketId);
     // Its queue's turn never goes before the resume it waits for: the resume takes the queue along.
     if (!paused && !this.closed && !this.host.busy(ticketId) && !(own?.via && !via)) {
       const me = own ?? { ticket: ticketId, since: Date.now(), via };
       // The cloud first, for a job it may take (#2153).
       if (this.cloudFor(me)) {
-        return this.grant(ticketId, via, CLOUD_PLACE);
+        return this.grant(ticketId, via, CLOUD_PLACE, false, me.since);
       }
       const place = this.placeFor(me, via);
-      if (place !== null) return this.grant(ticketId, via, place);
+      if (place !== null) return this.grant(ticketId, via, place, false, me.since);
       // Perigee full and no machine of its own free: the quick lane, last.
-      if (this.laneFor(me, via)) return this.grant(ticketId, via, 0, true);
+      if (this.laneFor(me, via)) return this.grant(ticketId, via, 0, true, me.since);
     }
     this.join(ticketId, via);
     return false;
@@ -782,8 +793,12 @@ export class TurnLine {
   join(ticketId: number, via?: RetryKind) {
     if (this.host.exempt(ticketId)) return;
     const own = this.entries.find((e) => e.ticket === ticketId);
-    if (!own) this.save([...this.entries, { ticket: ticketId, since: Date.now(), ...(via ? { via } : {}) }]);
-    else if (via && own.via !== via) this.save(this.entries.map((e) => (e === own ? { ...own, via } : e)));
+    if (!own) {
+      const entry: LineEntry = { ticket: ticketId, since: Date.now(), ...(via ? { via } : {}) };
+      this.save([...this.entries, entry]);
+      const asks = this.host.asks(ticketId, via);
+      this.book({ key: keyOfTurn(entry), ticket_id: ticketId, person_id: asks.person, rank: asks.rank, asked_at: entry.since, wait_why: this.whyWaits(entry) });
+    } else if (via && own.via !== via) this.save(this.entries.map((e) => (e === own ? { ...own, via } : e)));
     if (this.used() < this.size() || this.forcedFor(ticketId) !== null || this.host.pools?.machines().length || this.laneReady().length || this.cloudReady().length) this.pumpIn(0);
   }
 
@@ -808,17 +823,27 @@ export class TurnLine {
 
   /** A turn the last server left running holds its worker, over the size if need be. */
   reattach(ticketId: number, step: () => unknown, place = 0): unknown {
-    if (this.host.exempt(ticketId)) return step();
+    const key = this.host.books?.openJobKey('turn', ticketId) ?? null;
+    if (this.host.exempt(ticketId)) {
+      if (!key) return step();
+      this.free.set(ticketId, { key, steps: 1 });
+      return this.hold(ticketId, step);
+    }
     const over = !place && this.used() >= this.size();
-    this.grant(ticketId, undefined, place);
-    if (over) this.granted.get(ticketId)!.over = 'restart';
+    this.grant(ticketId, undefined, place, false, Date.now(), key);
+    if (over) {
+      this.granted.get(ticketId)!.over = 'restart';
+      this.book({ key: this.granted.get(ticketId)!.key, over: 'restart' });
+    }
     return this.hold(ticketId, step);
   }
 
   /** Out of the line (a stop, a dismissal; its last message taken back, `plainOnly`: a resume still starts): whether it was in it. */
   leave(ticketId: number, plainOnly = false): boolean {
-    if (!this.entries.some((e) => e.ticket === ticketId && !(plainOnly && e.via))) return false;
+    const gone = this.entries.filter((e) => e.ticket === ticketId);
+    if (!gone.some((e) => !(plainOnly && e.via))) return false;
     this.save(this.entries.filter((e) => e.ticket !== ticketId));
+    for (const e of gone) this.book({ key: keyOfTurn(e), ended_at: Date.now(), outcome: 'left' });
     return true;
   }
 
@@ -829,6 +854,8 @@ export class TurnLine {
 
   open(wait: number) {
     this.closed = false;
+    // Its re-attached turns are in: a row still open that is neither running nor waiting was cut by the restart.
+    this.host.books?.booksSweep('turn', [...[...this.granted.values()].map((g) => g.key), ...[...this.free.values()].map((f) => f.key), ...this.entries.map(keyOfTurn)], Date.now());
     this.pumpIn(wait);
   }
 
@@ -858,7 +885,7 @@ export class TurnLine {
 
   private admit(entry: LineEntry, place: number, lane = false) {
     this.save(this.entries.filter((e) => e.ticket !== entry.ticket));
-    this.admitting = { ticket: entry.ticket, place, lane };
+    this.admitting = { ticket: entry.ticket, place, lane, since: entry.since };
     try {
       this.host.start(entry);
     } catch (err) {
@@ -866,6 +893,8 @@ export class TurnLine {
     } finally {
       this.admitting = null;
     }
+    // Its turn needed no starting any more, or went back in the line (a new ask, with a row of its own).
+    if (this.granted.get(entry.ticket)?.key !== keyOfTurn(entry)) this.book({ key: keyOfTurn(entry), ended_at: Date.now(), outcome: this.has(entry.ticket) ? 'requeued' : 'left' });
     this.pumpIn(this.host.gapMs);
   }
 
@@ -882,25 +911,78 @@ export class TurnLine {
     this.timer.unref();
   }
 
-  private grant(ticketId: number, via?: RetryKind, place = 0, lane = false): true {
+  /** `since`: when it asked (its line entry's), which keys its row; `key`: a re-attached turn's row. */
+  private grant(ticketId: number, via?: RetryKind, place = 0, lane = false, since = Date.now(), key?: string | null): true {
     const held = this.granted.get(ticketId);
     if (held) {
       held.steps++;
       delete held.lent;
     } else {
       const forced = place ? undefined : (this.forcedFor(ticketId) ?? undefined);
-      this.granted.set(ticketId, { steps: 1, person: this.host.asks(ticketId, via).person, place, forced, ...(lane && !place ? { lane: { since: Date.now() } } : {}), ...(forced !== undefined && !lane && this.used() >= this.size() ? { over: 'forced' as const } : {}) });
+      const asks = this.host.asks(ticketId, via);
+      // Past perigee's size at its start: a Start now's worker, the quick lane's, or nothing else free (#2316's why).
+      const past = !place && this.used() >= this.size();
+      const over: Over | undefined = forced !== undefined && !lane && past ? 'forced' : undefined;
+      const g = { steps: 1, person: asks.person, place, forced, ...(lane && !place ? { lane: { since: Date.now() } } : {}), ...(over ? { over } : {}), key: key ?? keyOfTurn({ ticket: ticketId, since }) };
+      this.granted.set(ticketId, g);
       if (place > 0) this.warm.set(ticketId, place);
       else this.warm.delete(ticketId);
+      const now = Date.now();
+      this.book({ key: g.key, ticket_id: ticketId, person_id: asks.person, rank: asks.rank, ...placeRow(place), asked_at: key ? null : since, started_at: now, over: over ?? (lane && past ? 'lane' : past && !key ? 'over' : null), size: place === CLOUD_PLACE ? null : COST.turn });
     }
-    this.leave(ticketId);
+    this.unlist(ticketId);
     return true;
   }
 
+  /** Out of the line as it starts: its row goes on as the running turn's. */
+  private unlist(ticketId: number) {
+    if (this.has(ticketId)) this.save(this.entries.filter((e) => e.ticket !== ticketId));
+  }
+
+  /** A turn that takes no worker starts at once; booked all the same. */
+  private enterFree(ticketId: number): true {
+    const held = this.free.get(ticketId);
+    if (held) held.steps++;
+    else {
+      const now = Date.now();
+      const key = keyOfTurn({ ticket: ticketId, since: now });
+      this.free.set(ticketId, { key, steps: 1 });
+      this.book({ key, ticket_id: ticketId, place: 'perigee', machine_id: null, asked_at: now, started_at: now, exempt: true });
+    }
+    return true;
+  }
+
+  /** Its running turn's row in the books, for what its process measured (src/turn-cpu.ts); null: none. */
+  bookKey(ticketId: number): string | null {
+    return this.granted.get(ticketId)?.key ?? this.free.get(ticketId)?.key ?? null;
+  }
+
+  /** Why a turn waits as it joins, in words; it keeps the first why. */
+  private whyWaits(e: LineEntry): string {
+    const held = this.heldBy(e);
+    if (held) return held;
+    const m = this.machineWait(e).machine;
+    if (m) return `${m.name}: ${m.why}`;
+    if (this.host.busy(e.ticket)) return 'a step of its own still runs';
+    const n = this.size();
+    return this.used() >= n ? `perigee's ${n} worker${n === 1 ? ' is' : 's are'} taken` : 'others are ahead of it';
+  }
+
+  private book(row: Omit<BookRow, 'kind'>) {
+    this.host.books?.bookJobs([{ kind: 'turn', ...row }]);
+  }
+
   private release(ticketId: number) {
+    const free = this.free.get(ticketId);
+    if (free) {
+      if (--free.steps > 0) return;
+      this.free.delete(ticketId);
+      return this.book({ key: free.key, ended_at: Date.now(), outcome: 'done' });
+    }
     const held = this.granted.get(ticketId);
     if (!held || --held.steps > 0) return;
     this.granted.delete(ticketId);
+    this.book({ key: held.key, ended_at: Date.now(), outcome: 'done' });
     this.settle();
     // Once its lane is idle too, so what it has queued stands in the line with the rest.
     this.pumpIn(0);

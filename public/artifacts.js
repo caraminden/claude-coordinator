@@ -785,7 +785,8 @@ function renderFileBody(body, { kind, src, size, name, path, ticketId, bridge, o
   // The full-screen viewer reuses its stage: a text answer for a file opened before the one showing is dropped.
   const load = (body.textLoad = {});
   if (kind === 'image') {
-    body.append(h('a', { href: src, target: '_blank', rel: 'noopener' }, h('img', { class: 'artifact-media', src, alt: name })));
+    // Not a link to the raw file: in the desktop app that replaced the whole window with a bare picture (#2454). The Open button is the way out.
+    body.append(h('img', { class: 'artifact-media', src, alt: name }));
   } else if (kind === 'video') {
     body.append(h('video', { class: 'artifact-media', src, controls: true, autoplay: true, muted: true, loop: true, playsinline: true }));
   } else if (kind === 'audio') {

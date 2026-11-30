@@ -171,8 +171,8 @@ export class SchedGate {
 }
 
 /**
- * CI's thread limit on a machine for the runner pool: its owner's cap, else its threads. Switched on to the scheduler
- * (Plot 13 S4), turns no longer take 3 threads each off it: both draw on the PC's measured room (spec section 6). Off,
+ * CI's thread limit on a machine for the runner pool: its owner's cap, else its threads. Its turns booking through the
+ * scheduler (Plot 13 S4, `on`), turns no longer take 3 threads each off it: both draw on the PC's measured room (spec section 6). Off,
  * as before.
  */
 export function ciLimit(cap: number | null, threads: number, turns: number, on: boolean): number {

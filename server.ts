@@ -109,7 +109,7 @@ import { type DiskSaid, diskBudget, diskUse, lowDisk, needsOf, type PcUse, type 
 import { MachineNotices } from './src/machine-notices.ts';
 import { POOL as RUNNER_POOL } from './src/runner-pool.ts';
 import { PcMeter, type ReplayResult } from './src/pc-meter.ts';
-import { BUSY, busyShare, mannersOf, OwnerBusy, type OwnerUse, offWords } from './src/owner-busy.ts';
+import { BUSY, busyShare, mannersOf, OwnerBusy, type OwnerUse, offWords, turnsBook } from './src/owner-busy.ts';
 import { holds } from './src/test-box.ts';
 import { actionsMinutes, FALLBACK, Fallbacks, type Gh, PERIGEE_HEAVY, perigeeRunner, restartOnGithub } from './src/runner-fallback.ts';
 import { readPressure } from './src/host-load.ts';
@@ -858,9 +858,10 @@ const schedGate = new SchedGate({
   book: (rows) => store.bookJobs(rows),
   now: Date.now,
 });
-// Turns on a switched-on machine book their room here too (Plot 13 S4): a turn starts there only once it fits beside its CI, builds and the rest.
+// Turns on a machine whose owner ticked both switches (Plot 13 S4, turnsBook) start there only once they fit beside its CI, builds and the rest.
+const turnsBookOn = (id: number) => turnsBook(mannersOf(store, id));
 runner.turnLine.sched = {
-  on: (id) => schedGate.on(id),
+  on: turnsBookOn,
   room: (machine, t) => schedGate.ask([{ kind: 'turn', key: t.key, machine, scheme: store.getTicket(t.ticket)?.project_id ?? null, person: t.person, size: COST.turn, since: t.since }]).get(t.key) ?? null,
   release: (key) => schedGate.release('turn', key),
 };
@@ -1010,8 +1011,8 @@ runner.pools = new MachinePools({
   hold: (id) => workers.hold(id),
   github: (id) => workers.github(id),
   room: (id) => {
-    // Switched on to the scheduler (Plot 13 S4), turns and CI share its measured room: the balancer no longer cuts its turn workers for CI.
-    if (schedGate.on(id)) return null;
+    // Its turns booking through the scheduler (Plot 13 S4), turns and CI share its measured room: the balancer no longer cuts its turn workers for CI.
+    if (turnsBookOn(id)) return null;
     const plan = balancer.current(id);
     return plan && { workers: plan.workers, why: plan.why };
   },
@@ -2616,7 +2617,7 @@ function poolPcs(): PoolPc[] {
         schemes: projects.filter((p) => lendsCi(store, m, p)).map((p) => p.id),
         // What its Windows runner agent's MSVC probe last said (#2390): a Rust scheme's Windows builds skip a false.
         msvc: machines.runnerMsvc.get(m.id) ?? null,
-        limit: ciLimit(ci.caps.threads ?? null, threads, runner.turnLine.used(m.id), schedGate.on(m.id)),
+        limit: ciLimit(ci.caps.threads ?? null, threads, runner.turnLine.used(m.id), turnsBookOn(m.id)),
         cap: Math.min(ci.caps.threads ?? threads, threads),
         // Citadel's disk there (friends' PCs F3): under DISK.minFreeGb free, nothing starts; the card shows "41 of 60 GB".
         disk: diskUse(diskSaid(m.id), ci.caps.disk_gb),

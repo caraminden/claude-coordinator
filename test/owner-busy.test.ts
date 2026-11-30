@@ -1,7 +1,7 @@
 // Build 11 P4: a machine's owner pauses CI on it, and the pool leaves them room while they're busy (src/owner-busy.ts).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { BUSY, BusyWatch, busyShare, cleanManners, DEFAULT_MANNERS, heldWords, lendingOpen, mannersKey, mannersOf, OwnerBusy, offWords, ownerCpu, pauseEnd, pauseWords, type BusyLook, type Manners } from '../src/owner-busy.ts';
+import { BUSY, BusyWatch, busyShare, cleanManners, DEFAULT_MANNERS, heldWords, lendingOpen, mannersKey, mannersOf, OwnerBusy, offWords, ownerCpu, pauseEnd, pauseWords, turnsBook, type BusyLook, type Manners } from '../src/owner-busy.ts';
 import type { Sample } from '../src/ci-load.ts';
 import { place } from '../src/runner-pool.ts';
 
@@ -360,11 +360,16 @@ test('the agent is told to keep the PC awake only while a job of Citadel runs th
 
 test("the card's manners change only the fields sent, and a bad one is refused in plain words", () => {
   assert.deepEqual(cleanManners(DEFAULT_MANNERS, { upload_mbps: 10 }), { ...DEFAULT_MANNERS, upload_mbps: 10 });
-  assert.deepEqual(cleanManners(manners({ upload_mbps: 10 }), { battery: false, hours: { from: '22:00', to: '07:30', zone: 'Europe/Berlin' } }), { hours: { from: '22:00', to: '07:30', zone: 'Europe/Berlin' }, battery: false, metered: true, upload_mbps: 10, scheduler: false });
+  assert.deepEqual(cleanManners(manners({ upload_mbps: 10 }), { battery: false, hours: { from: '22:00', to: '07:30', zone: 'Europe/Berlin' } }), { hours: { from: '22:00', to: '07:30', zone: 'Europe/Berlin' }, battery: false, metered: true, upload_mbps: 10, scheduler: false, turns: false });
   assert.deepEqual(cleanManners(manners({ upload_mbps: 10 }), { upload_mbps: null }).valueOf(), DEFAULT_MANNERS);
   // The one job scheduler's switch per machine (Plot 13 S3): off unless its owner turns it on.
   assert.equal(DEFAULT_MANNERS.scheduler, false);
   assert.deepEqual(cleanManners(DEFAULT_MANNERS, { scheduler: true }), { ...DEFAULT_MANNERS, scheduler: true });
+  // Turns get their own switch (Plot 13 S4), off until its owner ticks it: S3's switch alone leaves turns as they were.
+  assert.equal(DEFAULT_MANNERS.turns, false);
+  assert.deepEqual(cleanManners(DEFAULT_MANNERS, { turns: true }), { ...DEFAULT_MANNERS, turns: true });
+  assert.equal(typeof cleanManners(DEFAULT_MANNERS, { turns: 'yes' }), 'string');
+  assert.deepEqual([manners({ scheduler: true }), manners({ turns: true }), manners({ scheduler: true, turns: true })].map(turnsBook), [false, false, true], 'turns book only with both on');
   for (const bad of [{ upload_mbps: 0 }, { upload_mbps: 2.5 }, { upload_mbps: '5' }, { battery: 'yes' }, { scheduler: 1 }, { hours: { from: '25:00', to: '08:00', zone: 'UTC' } }, { hours: { from: '22:00', to: '08:00', zone: 'Mars/Olympus' } }, { hours: '22-08' }])
     assert.equal(typeof cleanManners(DEFAULT_MANNERS, bad), 'string', JSON.stringify(bad));
 });

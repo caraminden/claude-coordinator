@@ -344,7 +344,7 @@ train_reporter() {
 # Whether this ship would ride the quick train, and why not (#1912; tools/quick-train.ts): one retro line per ship. In a
 # subshell, failures swallowed, 10 s at most, so it never decides a landing. LAND_RISK is the hand-off's label
 # (src/ship-handoff.ts). shortcut: judged on the branch before its rebase.
-quick_train_line() (
+quick_train_line() { (
   set +e
   { [ "$mode" = land ] || [ "$mode" = build ]; } && [ -f "$tools/quick-train.ts" ] || exit 0
   base=$(under_of) && [ -n "$base" ] || base=$(git merge-base main HEAD)
@@ -355,7 +355,7 @@ quick_train_line() (
   # With the gap train on (tools/land/quick.sh), the answer is kept for the front that plans one.
   ! quick_on || find "$state/quick" -type f -mmin +1440 -delete 2>/dev/null || true # a day, as train_dir's verdicts
   ! quick_on || { mkdir -p -m 700 "$state/quick" && echo "$(git rev-parse HEAD) ${out:-not:}" >"$state/quick/${branch//\//-}"; }
-) >/dev/null 2>&1 9>&- 7>&- 6>&- 5>&- </dev/null || true
+) >/dev/null 2>&1 9>&- 7>&- 6>&- 5>&- </dev/null || true; }
 
 # <a red run's log>: what a refused rider hears of it, its last 40 lines, after the test it skipped, if any (the wake's
 # kind is read from it, #1914).

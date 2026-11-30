@@ -204,7 +204,7 @@ test('the commands carry the address and code, and the Windows one registers the
   assert.match(win, /-Argument "--headless `"\$node`" `"\$dir\\machine-agent\.mjs`" --supervise https:\/\/m \$token --config /);
   assert.match(win, /Register-ScheduledTask -Force -TaskName "Coordinator agent \(\$name\)"/);
   // The lines it prints expand $name only; everything else stays as typed.
-  assert.match(win, /"Stop it: [^\n]*-TaskName `"Coordinator agent \(\$name\)`"[^\n]*Stop-Process -Id `\$_\.ProcessId -Force }"\n/);
+  assert.match(win, /"Stop it: [^"]*-TaskName `"Coordinator agent \(\$name\)`"[^\n]*Stop-Process -Id `\$_\.ProcessId -Force }"; /);
   // The token line is the same script with the name and token written in.
   assert.match(machineSetupWindows('https://m', 'pc', 'ccm_1_x'), /'Its output: Get-Content -Wait -Encoding UTF8 "\$env:USERPROFILE\\coordinator-agent\\machine-agent-pc\.log"'/);
   assert.deepEqual(

@@ -108,6 +108,10 @@ export interface MachineConfig {
   servers: { name: string; run: string[] }[];
   tasks: Record<string, Record<string, { hints: TaskHint[]; screen: boolean }>>;
   jobs: { dir: string; distro?: string; folders: Record<string, string>; max_limit_h: number | null; max_disk_gb: number | null; gpu: boolean } | null;
+  /** The programs block as written (#2475); absent from an agent's module from before. */
+  programs?: MachineProgram[];
+  /** A test box's screen lock file as written; null when the key isn't there. */
+  screen_lock?: string | null;
   hand: string[];
 }
 

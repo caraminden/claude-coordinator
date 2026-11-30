@@ -134,6 +134,16 @@ h4.machine-group { margin: 0.8rem 0 0.2rem; font-size: 0.72em; font-weight: 600;
 .machine-jobs-gpu input { width: auto; margin: 0; }
 .machine-jobs-save { width: auto; margin: 0; }
 input.machine-jobs-fname { flex: 0 1 8rem; }
+.machine-programs { display: grid; gap: 0.5rem; }
+.machine-programs > p, .machine-programs > .machine-task-list { margin: 0; }
+.machine-programs > .machine-server-add { justify-self: start; }
+.machine-lock { display: grid; gap: 0.25rem; min-width: 0; }
+.machine-lock-edit { gap: 0.5rem; flex-wrap: nowrap; align-items: center; min-width: 0; }
+.machine-lock-edit input { flex: 1; min-width: 0; margin: 0; }
+.machine-lock-edit button { flex: none; margin: 0; }
+.machine-program-path { display: block; }
+.machine-programs .machine-task-args { flex-wrap: nowrap; gap: 0.4rem; }
+.machine-programs .machine-task-args input { width: auto; flex: none; margin: 0; }
 @media (max-width: 600px) {
   .machine-task-form > label { padding-top: 0; }
   .machine-hint > button { min-width: 40px; min-height: 40px; }

@@ -5,7 +5,7 @@ import { agentLog, machineSetupPosix, machineSetupRunnerAgent, machineSetupRunne
 import { machineJobsSection } from './jobs.js';
 import { connectWizardRedraw, openConnectPanel, openConnectWizard, reportLine } from './machine-connect.js';
 import { isMine, lentLine, machineCard, ownerName } from './machine-card.js';
-import { jobsBlockLimits, serverActs, serverAdder } from './machine-config-edit.js';
+import { jobsBlockLimits, programsBlock, screenLockEdit, serverActs, serverAdder, showsScreenLock } from './machine-config-edit.js';
 import { editableFolder, screenshotsSwitch } from './machine-folder-edit.js';
 import { removing, renderRemovals, sendRemoval } from './machine-remove.js';
 import { pauseButton } from './machine-role-cards.js';
@@ -404,13 +404,9 @@ function machineConfigHelp(open, foldersHere = false, tasksHere = false) {
     'details',
     { class: 'small machine-config-help', open },
     h('summary', {}, tasksHere ? 'What is still written by hand in machine-agent.json' : foldersHere ? "Add a server, or a folder's tasks: in machine-agent.json on that computer" : 'Add a server or a folder: in machine-agent.json on that computer'),
-    // Everything but these is edited above (#2373, #2468, #2472); what stays is a test box's lock and the programs a minion may start.
+    // Everything but the jobs folder is edited on the card (#2373, #2468, #2472, #2475); that one is GPU Set up's.
     tasksHere
-      ? h(
-          'p',
-          { class: 'muted' },
-          'Folders, their tasks and hints, servers, screenshots and the GPU jobs limits are all changed here. Not on this page yet, so still written in the file: "screen_lock" (a test box\'s screen lock file), "programs" (what minions may start with run_on_host), and the jobs folder itself ("jobs" → "dir", which the GPU role\'s Set up writes).',
-        )
+      ? h('p', { class: 'muted' }, 'Folders, their tasks and hints, servers, screenshots, the GPU jobs limits, the programs minions may start and a test box\'s screen lock are all changed on this card. The one thing left in the file is the jobs folder itself ("jobs" → "dir"), which the GPU role\'s Set up writes.')
       : '',
     h('p', { class: 'muted' }, "The file sits beside the agent, in the coordinator-agent folder of that computer's home folder. The agent picks up changes by itself, and what it finds shows here to tick. A server is a program and its arguments (no shell); a folder is a path:"),
     h('pre', {}, CONFIG_EXAMPLE),
@@ -698,6 +694,9 @@ function machineBody(m) {
   // The lend paste with no code (F8): it updates a Windows PC in place, keeping its token, roles and schemes.
   const pcUpdate = m.report?.os === 'windows' && !m.update && !removing(m) && managesHere(m) ? h('button', { type: 'button', class: 'secondary small', title: 'Opens the one line that updates its agent, Node and what its roles run, in place', onclick: () => connectComputer(m) }, 'Update this PC') : '';
   const kv = (label, ...value) => [h('span', { class: 'muted' }, label), h('div', {}, ...value)];
+  // What its file holds past the row, for its owner or an admin, edited through its agent (#2472, #2475).
+  const fileHere = m.managed === true && m.tasks_here === true && managesHere(m);
+  const hooks = { change: updateRow, put: putRow };
   return h(
     'div',
     { class: 'machine-body' },
@@ -714,6 +713,7 @@ function machineBody(m) {
         h('label', { class: 'row small always-on', title: 'On: offline over 5 minutes shows as Down. Off: a laptop that comes and goes shows as Asleep.' }, alwaysOn, h('span', {}, 'Always on')),
       ),
       m.screen ? kv('Screen', machineScreen(m.screen)) : [],
+      fileHere && showsScreenLock(m, renderMachineList) ? kv('Screen lock', screenLockEdit(hooks, m, renderMachineList)) : [],
       m.agent_update || m.agent_self_update ? kv('Agent', agentVersion(m.agent_update ?? null)) : [],
       m.runner_agents?.length || (m.runner_update && managesHere(m)) ? kv('CI agent', ...(m.runner_agents ?? []).map(ciAgentVersion), m.runner_update && managesHere(m) ? ciAgentUpdate(m) : '') : [],
       managesHere(m) ? kv('Name', machineRename(m)) : [],
@@ -722,7 +722,8 @@ function machineBody(m) {
     ),
     m.jobs ? machineJobsSection(m) : '',
     // Its jobs block's limits and folders, from the page (#2472), as its folders' tasks are.
-    m.managed === true && m.tasks_here === true && managesHere(m) ? jobsBlockLimits({ change: updateRow, put: putRow }, m, renderMachineList) : '',
+    fileHere ? jobsBlockLimits(hooks, m, renderMachineList) : '',
+    fileHere ? programsBlock(hooks, m, renderMachineList) : '',
     h('div', { class: 'row machine-buttons' }, m.runners ? '' : check, pcUpdate, newToken, removing(m) ? null : pauseButton(m, renderMachineList), remove),
     ...(m.vms ?? []).map((/** @type {import('./types.js').MachineRow} */ vm) => machineVm(vm, m)),
   );

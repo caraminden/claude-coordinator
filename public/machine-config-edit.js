@@ -1,5 +1,5 @@
 // The rest of machine-agent.json on a machine's card (#2472): the MCP servers it offers and the jobs block's limits and
-// folders. Cara, 2026-11-29: "We should make it able to do everything via the UI". As with folders and tasks
+// folders, and since #2475 the programs minions may start (run_on_host) and a test box's screen lock file. Cara, 2026-11-29: "We should make it able to do everything via the UI". As with folders and tasks
 // (public/machine-folder-edit.js), each change goes to the machine's agent, which writes only that key; only its owner
 // or an admin edits here (src/routes/machine-folders.ts). A server is a fixed command with no shell, and no env: it gets
 // the agent's own environment there, so a key or token never travels through Citadel.
@@ -13,8 +13,11 @@ import { toast } from './ui/status.js';
 /** @typedef {{ name: string, from?: string, gone?: boolean }} FoundServer */
 /** @typedef {{ was: string | null, name: string, command: string, run?: string[] }} ServerDraft */
 /** @typedef {{ limit: string, disk: string, gpu: boolean }} JobsDraft */
+/** @typedef {import('./machine-types.d.ts').MachineProgram} Program */
+/** @typedef {{ was: string | null, name: string, path: string, about: string, args: boolean }} ProgramDraft */
 
 const SERVER_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,59}$/;
+const PROGRAM_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}$/;
 
 /** The server form open per machine, as typed, kept over redraws. @type {Map<number, ServerDraft>} */
 const serverDrafts = new Map();
@@ -22,6 +25,10 @@ const serverDrafts = new Map();
 const jobsDrafts = new Map();
 /** @type {Map<number, { name: string, path: string }>} */
 const jobFolderDrafts = new Map();
+/** The program form open per machine, as typed. @type {Map<number, ProgramDraft>} */
+const programDrafts = new Map();
+/** The screen lock path as typed, per machine. @type {Map<number, string>} */
+const lockDrafts = new Map();
 
 /** The ticked server follows its rename on the row, and is unticked when it goes (the server does the same). @param {Row} x @param {string} from @param {string | null} to */
 function moveTick(x, from, to) {
@@ -295,5 +302,178 @@ export function jobsBlockLimits(hooks, m, redraw) {
           h('div', { class: 'row' }, fname, fpath, h('button', { type: 'button', class: 'secondary small', onclick: addFolder }, 'Add')),
         ),
     h('p', { class: 'muted' }, 'Jobs folder: ', h('code', {}, breakable(j.dir || '?')), " (the GPU role's Set up chose it)"),
+  );
+}
+
+/** Sends one change to the file, shown at once in the config held for the card, and put back with a toast if refused. @param {RowHooks} hooks @param {Row} m @param {{ path: string, method: string, body?: Record<string, unknown> }} req @param {(c: import('./machine-types.d.ts').MachineConfig) => void} edit @param {string} label @param {() => void} [back] */
+function sendConfig(hooks, m, req, edit, label, back = () => {}) {
+  /** @type {() => void} */
+  let undo = () => {};
+  optimistic({
+    key: `machine:${m.id}:folders`,
+    apply: () => {
+      undo = changeConfig(m, edit);
+      hooks.change(m, () => {});
+    },
+    send: () => api(`api/machines/${m.id}/${req.path}`, { method: req.method, ...(req.body ? { body: req.body } : {}) }).then(took(hooks, m)),
+    undo: () => {
+      undo();
+      back();
+      hooks.change(m, () => {});
+    },
+    label,
+  });
+}
+
+/** Saves a draft as a program; the agent checks the path is a program there. @param {RowHooks} hooks @param {Row} m @param {ProgramDraft} d @param {Program[]} list */
+function saveProgram(hooks, m, d, list) {
+  const name = d.name.trim();
+  const path = d.path.trim();
+  const about = d.about.trim();
+  if (!PROGRAM_NAME.test(name)) return toast("A program's name is letters, digits, -, _ and ., at most 40, starting with a letter or digit");
+  if (!path) return toast(`Type the program's full path on ${m.name}`);
+  if (name !== d.was && list.some((p) => p.name === name)) return toast(`${m.name} already has a program called ${name}`);
+  programDrafts.delete(m.id);
+  const p = { name, path, about, args: d.args };
+  sendConfig(
+    hooks,
+    m,
+    { path: `programs/${encodeURIComponent(name)}`, method: 'PUT', body: { path, about, args: d.args, ...(d.was && d.was !== name ? { was: d.was } : {}) } },
+    (c) => {
+      const all = c.programs ?? [];
+      const at = all.findIndex((x) => x.name === d.was);
+      c.programs = at >= 0 ? all.map((x, i) => (i === at ? p : x)) : [...all, p];
+    },
+    `${d.was ? 'change' : 'add'} program ${name} on ${m.name}`,
+    () => programDrafts.set(m.id, d),
+  );
+}
+
+/** The form for a new program or one being changed. @param {RowHooks} hooks @param {Row} m @param {ProgramDraft} d @param {Program[]} list @param {() => void} redraw */
+function programForm(hooks, m, d, list, redraw) {
+  const id = `machine-${m.id}-program`;
+  const win = m.report?.os === 'windows';
+  const name = h('input', { id: `${id}-name`, value: d.name, placeholder: 'blender', autocomplete: 'off', maxlength: 40 });
+  const path = h('input', { id: `${id}-path`, value: d.path, placeholder: win ? 'C:\\Program Files\\Blender Foundation\\Blender 4.2\\blender.exe' : '/usr/bin/blender', autocomplete: 'off', spellcheck: 'false', maxlength: 500 });
+  const about = h('input', { id: `${id}-about`, value: d.about, placeholder: 'Opens a scene to look at', autocomplete: 'off', maxlength: 300 });
+  const args = h('input', { id: `${id}-args`, type: 'checkbox', checked: d.args });
+  const keep = () => programDrafts.set(m.id, { ...d, name: name.value, path: path.value, about: about.value, args: args.checked });
+  for (const el of [name, path, about]) el.addEventListener('input', keep);
+  args.addEventListener('change', keep);
+  const save = () => (keep(), saveProgram(hooks, m, /** @type {ProgramDraft} */ (programDrafts.get(m.id)), list));
+  for (const el of [name, path, about]) el.addEventListener('keydown', (e) => /** @type {KeyboardEvent} */ (e).key === 'Enter' && save());
+  return h(
+    'div',
+    { class: 'machine-task-form' },
+    h('label', { for: `${id}-name` }, 'Name'),
+    name,
+    h('label', { for: `${id}-path` }, 'Path'),
+    path,
+    h('label', { for: `${id}-about` }, 'About'),
+    about,
+    h('label', { class: 'row small machine-task-args' }, args, h('span', {}, 'Takes arguments: a minion may pass it its own')),
+    h('p', { class: 'muted small machine-task-note' }, `Its full path on ${m.name} (%USERPROFILE% and the like work). It starts with no shell, and never while it sits in a folder minions can write to.`),
+    h(
+      'div',
+      { class: 'row machine-task-buttons' },
+      h('button', { type: 'button', class: 'small', onclick: save }, d.was ? 'Save program' : 'Add program'),
+      h(
+        'button',
+        {
+          type: 'button',
+          class: 'secondary small',
+          onclick: () => {
+            programDrafts.delete(m.id);
+            redraw();
+          },
+        },
+        'Cancel',
+      ),
+    ),
+  );
+}
+
+/**
+ * The programs minions marked for this PC may start (run_on_host), as written in its file, each with Edit and Remove, and
+ * Add program; '' until the file is read, or from an agent whose module is from before.
+ * @param {RowHooks} hooks @param {Row} m @param {() => void} redraw
+ */
+export function programsBlock(hooks, m, redraw) {
+  const list = configFor(m, redraw).config?.programs;
+  if (!list) return '';
+  const d = programDrafts.get(m.id);
+  /** @param {Program} p */
+  const remove = (p) => {
+    if (!confirm(`Take program ${p.name} out of machine-agent.json on ${m.name}? Minions can no longer start it.`)) return;
+    sendConfig(hooks, m, { path: `programs/${encodeURIComponent(p.name)}`, method: 'DELETE' }, (c) => (c.programs = (c.programs ?? []).filter((x) => x.name !== p.name)), `take program ${p.name} off ${m.name}`);
+  };
+  /** @param {ProgramDraft} next */
+  const open = (next) => {
+    programDrafts.set(m.id, next);
+    redraw();
+  };
+  return h(
+    'div',
+    { class: 'machine-found machine-programs small' },
+    h('strong', { class: 'machine-jobs-head' }, 'Programs minions may start (machine-agent.json)'),
+    list.length || d ? '' : h('p', { class: 'muted' }, 'None yet. A minion marked for this computer can start only a program listed here, by its name.'),
+    h(
+      'ul',
+      { class: 'machine-task-list' },
+      ...list.map((p) =>
+        h(
+          'li',
+          {},
+          d?.was === p.name
+            ? programForm(hooks, m, d, list, redraw)
+            : h(
+                'div',
+                { class: 'machine-task' },
+                h('div', {}, h('span', { class: 'machine-task-name' }, p.name), p.args ? h('span', { class: 'muted' }, ' · takes arguments') : '', p.about ? h('span', { class: 'muted' }, ` · ${p.about}`) : '', h('code', { class: 'machine-program-path' }, breakable(p.path))),
+                h('span', { class: 'machine-task-acts' }, h('button', { type: 'button', class: 'link small', onclick: () => open({ was: p.name, name: p.name, path: p.path, about: p.about, args: p.args }) }, 'Edit'), h('button', { type: 'button', class: 'link small', onclick: () => remove(p) }, 'Remove')),
+              ),
+        ),
+      ),
+    ),
+    d && d.was === null ? programForm(hooks, m, d, list, redraw) : d ? '' : h('button', { type: 'button', class: 'secondary small machine-server-add', onclick: () => open({ was: null, name: '', path: '', about: '', args: false }) }, 'Add program'),
+  );
+}
+
+/** Whether the card shows the screen lock: a test box (its row has a screen) or a file that already names one. @param {Row} m @param {() => void} redraw */
+export const showsScreenLock = (m, redraw) => !!m.screen || typeof configFor(m, redraw).config?.screen_lock === 'string';
+
+/**
+ * A test box's screen lock file, the one its CI desktop jobs take too: set, changed or cleared from the card.
+ * @param {RowHooks} hooks @param {Row} m @param {() => void} redraw
+ */
+export function screenLockEdit(hooks, m, redraw) {
+  const c = configFor(m, redraw).config;
+  if (!c || c.screen_lock === undefined) return h('span', { class: 'muted small' }, 'Reading machine-agent.json…');
+  const had = c.screen_lock ?? '';
+  const input = h('input', { value: lockDrafts.get(m.id) ?? had, placeholder: m.report?.os === 'windows' ? 'C:\\citadel\\screen.lock' : '/var/lock/citadel-screen.lock', autocomplete: 'off', spellcheck: 'false', maxlength: 500, 'aria-label': 'The screen lock file' });
+  input.addEventListener('input', () => lockDrafts.set(m.id, input.value));
+  /** @param {string} path */
+  const send = (path) => {
+    if (path === had) {
+      lockDrafts.delete(m.id);
+      return redraw();
+    }
+    if (path === '' && !confirm(`Take the screen lock out of machine-agent.json on ${m.name}? Minions' tasks and its CI desktop jobs no longer wait for each other there.`)) return;
+    lockDrafts.delete(m.id);
+    sendConfig(
+      hooks,
+      m,
+      { path: 'screen-lock', method: 'PUT', body: { path } },
+      (x) => (x.screen_lock = path || null),
+      path ? `set ${m.name}'s screen lock` : `take ${m.name}'s screen lock out`,
+      () => lockDrafts.set(m.id, path),
+    );
+  };
+  input.addEventListener('keydown', (e) => /** @type {KeyboardEvent} */ (e).key === 'Enter' && send(input.value.trim()));
+  return h(
+    'div',
+    { class: 'machine-lock small' },
+    h('div', { class: 'row machine-lock-edit' }, input, h('button', { type: 'button', class: 'secondary small', onclick: () => send(input.value.trim()) }, 'Save'), had ? h('button', { type: 'button', class: 'link small', onclick: () => send('') }, 'Clear') : ''),
+    h('span', { class: 'muted' }, had ? "The file minions' screen tasks and its CI desktop jobs take turns with. Its folder must be there." : 'None: nothing waits for the screen here.'),
   );
 }

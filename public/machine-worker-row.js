@@ -402,23 +402,26 @@ function hostPrograms(m, k) {
       : list.length
         ? h('ul', { class: 'worker-reach' }, ...list.map((p) => h('li', {}, h('code', {}, p.name), h('span', { class: 'worker-reach-path' }, p.path), p.args ? toneChip('neutral', 'takes arguments') : null, p.about ? h('span', { class: 'muted small' }, p.about) : null)))
         : h('p', { class: 'muted small' }, 'None yet.'),
-    mine(m) && list
-      ? folded(
-          k,
-          'programs',
-          'Change the programs',
-          m.config_file
-            ? h(
-                'div',
-                { class: 'worker-install' },
-                h('p', { class: 'small' }, 'In PowerShell on that PC, open its agent config, add a "programs" block like this one and save; the agent picks it up within seconds:'),
-                shell('powershell', `notepad ${quoted(true, m.config_file)}`),
-                markdownElement(`\`\`\`json\n${PROGRAMS_EXAMPLE}\n\`\`\``),
-                h('p', { class: 'muted small' }, 'A minion starts one by its name, with arguments only where "args" is true. The agent starts nothing that is not on this list, and nothing at all while a folder minions may write to holds the agent, its config or that program.'),
-              )
-            : h('p', { class: 'muted small' }, 'Its agent runs without a config file. Install it again with one (the install command on that machine) to list programs.'),
-        )
-      : null,
+    // Edited in the card's Details with an agent that can (#2475); by hand in the file with one from before.
+    mine(m) && list && m.tasks_here === true
+      ? h('p', { class: 'muted small' }, 'Add, change or take one out under Details on this card: its agent writes the file.')
+      : mine(m) && list
+        ? folded(
+            k,
+            'programs',
+            'Change the programs',
+            m.config_file
+              ? h(
+                  'div',
+                  { class: 'worker-install' },
+                  h('p', { class: 'small' }, 'In PowerShell on that PC, open its agent config, add a "programs" block like this one and save; the agent picks it up within seconds:'),
+                  shell('powershell', `notepad ${quoted(true, m.config_file)}`),
+                  markdownElement(`\`\`\`json\n${PROGRAMS_EXAMPLE}\n\`\`\``),
+                  h('p', { class: 'muted small' }, 'A minion starts one by its name, with arguments only where "args" is true. The agent starts nothing that is not on this list, and nothing at all while a folder minions may write to holds the agent, its config or that program.'),
+                )
+              : h('p', { class: 'muted small' }, 'Its agent runs without a config file. Install it again with one (the install command on that machine) to list programs.'),
+          )
+        : null,
   );
 }
 

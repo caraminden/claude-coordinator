@@ -99,7 +99,7 @@ try {
   $ErrorActionPreference = 'Continue'
   # For its person, who pasted: the account that pressed Yes may be another one, an administrator's (Plot 12 ship review).
   $bootArgs = @((Join-Path $AgentDir 'machine-boot-task.mjs'), (Join-Path $AgentDir 'machine-agent.mjs'))
-  if ($PersonSid -match '^S-1-5-21(-\d+)+$') { $bootArgs += @('--sid', $PersonSid) }
+  if ($PersonSid -match '^S-1-(5-21|12-1)(-\d+)+$') { $bootArgs += @('--sid', $PersonSid) }
   $said = & $Node @bootArgs 2>&1 | ForEach-Object { "$_" }
   $ErrorActionPreference = 'Stop'
   if ($LASTEXITCODE) { throw "$said" }
@@ -118,7 +118,7 @@ if (-not $Box) {
     else {
       # Program Files, where only administrators may make folders (anyone may in ProgramData, ahead of this step).
       $kit = Join-Path $env:ProgramFiles 'Citadel\test-box'
-      $sid = if ($PersonSid -match '^S-1-5-21-[\d-]+$') { $PersonSid } else { [Security.Principal.WindowsIdentity]::GetCurrent().User.Value }
+      $sid = if ($PersonSid -match '^S-1-(5-21|12-1)(-\d+)+$') { $PersonSid } else { [Security.Principal.WindowsIdentity]::GetCurrent().User.Value }
       New-Item -ItemType Directory -Force (Join-Path $kit 'status') | Out-Null
       & icacls.exe $kit /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
       if ($LASTEXITCODE) { throw "icacls ended with $LASTEXITCODE" }

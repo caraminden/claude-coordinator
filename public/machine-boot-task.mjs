@@ -34,8 +34,8 @@ $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (Ne
 Register-ScheduledTask -Force -TaskName $name -Action $action -Trigger $trigger -Principal $principal -Settings $settings | Out-Null
 "added $name"`;
 
-/** A Windows user SID as the lend paste sends it (lend-admin.ps1 checks the same), so nothing else reaches PowerShell. */
-export const PERSON_SID = /^S-1-5-21(-\d+)+$/;
+/** A Windows user SID as the lend paste sends it, a local or domain account's (S-1-5-21) or Entra ID's (S-1-12-1), as lend-admin.ps1 checks: nothing else reaches PowerShell. */
+export const PERSON_SID = /^S-1-(5-21|12-1)(-\d+)+$/;
 
 /**
  * Make or refresh the boot twin of the task that runs this file (Windows only), for `sid`'s account when given.

@@ -1028,7 +1028,7 @@ export const machineRoutes: Route[] = [
     handler: managed(async ({ res, app, machine, url }) => {
       const copies = app.machineCopies;
       // What of its Windows test box stays on that PC, for its owner to take off by hand (src/test-box.ts boxLeftovers).
-      const testbox = boxLeftovers(app.store, machine);
+      const testbox = boxLeftovers(machine);
       // A worker's copies of minions go first (Build 7 T6): its Minion turns switch goes off, its turns there run out, and
       // its agent sends home what never came and deletes the rest; the row goes once it has (dropRemoved). Offline, or
       // with ?now, it goes at once: what is there stays there, and its turns carry on at perigee.

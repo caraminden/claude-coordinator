@@ -272,49 +272,58 @@ test('a removed PC takes its manners, kept copy, notices and box with it: a new 
 
 test("removing a Windows PC says what of its test box stays there and the admin PowerShell that takes it off; none where it can't be", () => {
   const { store, app, host } = setup();
-  const never = boxLeftovers(store, host());
+  const never = boxLeftovers(host());
   assert.ok(never, "a Pro PC's admin step installed the task even if the box was never ticked");
   assert.match(never, /Unregister-ScheduledTask -TaskName 'Citadel test box'/);
-  assert.match(never, /if \(-not \$vm\) \{ \$vm = '' \}/, 'no row to name a VM by: only box.json can');
   boxTick(app, host(), true, 'Sam');
-  assert.match(boxLeftovers(store, host())!, /if \(-not \$vm\) \{ \$vm = 'sams-pc-box' \}/);
+  // The box's row name never reaches it: only box.json, which the PC's task wrote when it made the VM, names one to remove.
+  assert.ok(!boxLeftovers(host())!.includes('sams-pc-box'));
   const home = setup('Windows 11 Home');
-  assert.equal(boxLeftovers(home.store, home.host()), null);
+  assert.equal(boxLeftovers(home.host()), null);
   const vm = store.getMachine(store.getSetting<BoxSetting>(boxKey(host().id))!.box!)!;
-  assert.equal(boxLeftovers(store, vm), null, 'a box has no box of its own');
+  assert.equal(boxLeftovers(vm), null, 'a box has no box of its own');
   const linux = setup('Ubuntu 24.04');
   linux.store.updateMachine(linux.host().id, { report: report('Ubuntu 24.04', 'linux') });
-  assert.equal(boxLeftovers(linux.store, linux.host()), null);
+  assert.equal(boxLeftovers(linux.host()), null);
   const old = setup();
   setBoxStatus(old.host().id, { state: 'no-task', text: '', at: 1 });
-  assert.equal(boxLeftovers(old.store, old.host()), null, 'its agent says no task was ever installed');
+  assert.equal(boxLeftovers(old.host()), null, 'its agent says no task was ever installed');
   setBoxStatus(old.host().id, { state: 'none', text: '', at: 1 }); // statuses are the module's, and every setup's PC is id 1
 });
 
-test('the leftovers PowerShell stops and unregisters the task, removes the VM box.json names, and deletes the kit', { skip: spawnSync('pwsh', ['-NoProfile', '-Command', 'exit 0']).status === 0 ? false : 'no pwsh on PATH' }, () => {
-  const { store, app, host } = setup();
-  boxTick(app, host(), true, 'Sam');
+/** Run the leftovers PowerShell with Windows' commands stood in for; box-host.ps1's stand-in ends with `state`. */
+function runLeftovers(state: string) {
+  const { host } = setup();
   const pf = join(dir, `pf-${Math.random().toString(36).slice(2)}`);
   const kit = join(pf, 'Citadel', 'test-box');
-  mkdirSync(kit, { recursive: true });
-  writeFileSync(join(kit, 'box.json'), '{"name":"made-under-old-name"}');
-  writeFileSync(join(kit, 'remove-test-box.ps1'), '');
+  mkdirSync(join(kit, 'status'), { recursive: true });
+  writeFileSync(join(kit, 'box-host.ps1'), '');
   const log = join(pf, 'log.txt');
-  // Windows' commands, stood in for: each says what it was asked. A backslash path still joins on Linux's pwsh.
+  // Each stand-in says what it was asked; box-host.ps1's reads the want it was given and writes its status as the real one does.
   const stubs = [
     `function Stop-ScheduledTask { param($TaskName, $ErrorAction) Add-Content '${log}' "stop $TaskName" }`,
     `function Unregister-ScheduledTask { param($TaskName, $Confirm, $ErrorAction) Add-Content '${log}' "unregister $TaskName" }`,
-    `function powershell.exe { Add-Content '${log}' "remove $($args -join ' ')" }`,
+    `function powershell.exe { $d = $args[$args.IndexOf('-AgentDir') + 1]; Add-Content '${log}' "box-host $($args[$args.IndexOf('-File') + 1]) want $(Get-Content "$d/test-box-want.json" -Raw)"; Set-Content '${kit}/status/test-box-status.json' '{"state":"${state}","text":""}' }`,
     `$env:ProgramFiles = '${pf}'`,
+    `$env:TEMP = '${pf}'`,
   ].join('\n');
-  const script = boxLeftovers(store, host())!.replace(/\\/g, '/');
-  const r = spawnSync('pwsh', ['-NoProfile', '-NonInteractive', '-Command', `${stubs}\n${script}`], { encoding: 'utf8' });
-  assert.equal(r.status, 0, r.stderr);
-  assert.equal(r.stderr.trim(), '');
-  const lines = readFileSync(log, 'utf8').trim().split(/\r?\n/);
-  assert.deepEqual(lines.slice(0, 2), ['stop Citadel test box', 'unregister Citadel test box'], 'the task goes first, so it cannot start the box again');
-  assert.match(lines[2]!, /-File .*Citadel\/test-box\/remove-test-box\.ps1 -Name made-under-old-name -Force$/, 'the VM it made, by box.json');
-  assert.equal(existsSync(kit), false, 'the kit and its status folder go');
+  // A backslash path joins on Linux's pwsh too once it's a slash.
+  const r = spawnSync('pwsh', ['-NoProfile', '-NonInteractive', '-Command', `${stubs}\n${boxLeftovers(host())!.replace(/\\/g, '/')}`], { encoding: 'utf8' });
+  return { r, kit, lines: readFileSync(log, 'utf8').trim().split(/\r?\n/) };
+}
+const noPwsh = spawnSync('pwsh', ['-NoProfile', '-Command', 'exit 0']).status === 0 ? false : 'no pwsh on PATH';
+
+test("the leftovers PowerShell takes the task away first, has the kit's own box-host remove the box, and deletes the kit only once it says none", { skip: noPwsh }, () => {
+  const done = runLeftovers('none');
+  assert.equal(done.r.status, 0, done.r.stderr);
+  assert.equal(done.r.stderr.trim(), '');
+  assert.deepEqual(done.lines.slice(0, 2), ['stop Citadel test box', 'unregister Citadel test box'], 'the task goes first, so it cannot start the box again');
+  assert.match(done.lines[2]!, /^box-host .*Citadel\/test-box\/box-host\.ps1 want \{"want":"off"\}/, 'box-host.ps1 removes only the VM its box.json names, a half-built disk too');
+  assert.equal(existsSync(done.kit), false, 'the kit and its status folder go');
+  const stuck = runLeftovers('failed');
+  assert.equal(stuck.r.status, 0, stuck.r.stderr);
+  assert.match(stuck.r.stdout, /The box was not removed, so its kit stays: .*box-host\.log says why\. Run this again\./);
+  assert.equal(existsSync(join(stuck.kit, 'box-host.ps1')), true, 'kept, so running it again can still remove the box');
 });
 
 test('a box waiting on a restart is settled, and one waiting on its ISO looks again every few minutes, not every minute', async () => {

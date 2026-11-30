@@ -349,7 +349,13 @@ test('a test box its PC saved (outside lending hours, paused, busy) or is removi
   assert.deepEqual(boxPushes(), [], 'unticked: it is being removed on purpose');
   w.store.setSetting(boxKey(w.m.id), { on: true, box: box.id, by: 'Amy', at: 0 });
   await notices.sweep();
-  assert.equal(boxPushes().length, 1, 'wanted running, its PC here and free: away is news');
+  assert.deepEqual(boxPushes(), [], 'just let go: its PC starts it again, so no push the moment the hold ends');
+  w.s.now += NOTICE.awayMs - MIN;
+  await notices.sweep();
+  assert.deepEqual(boxPushes(), [], 'its away clock runs from when the hold ended');
+  w.s.now += 2 * MIN;
+  await notices.sweep();
+  assert.equal(boxPushes().length, 1, 'wanted running, its PC here and free, and still away hours later: that is news');
 });
 
 test('a VM made by hand is not saved by its PC, so its PC being held keeps its away notice', async () => {

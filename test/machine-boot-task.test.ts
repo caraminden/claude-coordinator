@@ -27,6 +27,7 @@ test("the person's SID reaches the PowerShell as its own variable, and anything 
   await assert.rejects(ensureBootTask('f', run, "S-1-5-21-1'; Remove-Item C:\\"), /isn't a Windows user's SID/);
   assert.equal(envs.length, 2);
   assert.equal(PERSON_SID.test('S-1-5-18'), false, 'SYSTEM is no person');
+  assert.equal(PERSON_SID.test('S-1-12-1-3297440512-1281463043-2296634299-2531813574'), true, "an Entra ID account's, on a PC signed in with a work or school account");
 });
 
 test('the task is registered for that SID, and one registered for the admin before is made again for its person', () => {
@@ -50,7 +51,10 @@ test('the boot task script parses in PowerShell, and its user check splits PC\\u
 test("the lend paste's admin step hands the boot task its person's SID, only when it is one", () => {
   const ps = readFileSync(join(import.meta.dirname, '..', 'tools', 'lend', 'lend-admin.ps1'), 'utf8');
   const step = ps.slice(ps.indexOf('# 4.'), ps.indexOf('# 5.'));
-  assert.match(step, /if \(\$PersonSid -match '\^S-1-5-21\(-\\d\+\)\+\$'\) \{ \$bootArgs \+= @\('--sid', \$PersonSid\) \}/);
+  const sid = "if ($PersonSid -match '^S-1-(5-21|12-1)(-\\d+)+$') { $bootArgs += @('--sid', $PersonSid) }";
+  assert.ok(step.includes(sid), step);
+  // The same as the node side's check, so a SID one lets through the other does too.
+  assert.equal(PERSON_SID.source, '^S-1-(5-21|12-1)(-\\d+)+$');
   assert.match(step, /& \$Node @bootArgs/);
   // lend.ps1 sends it for the paste's own account (it already did, for the test box's task).
   const lend = readFileSync(join(import.meta.dirname, '..', 'tools', 'lend', 'lend.ps1'), 'utf8');

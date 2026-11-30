@@ -236,6 +236,8 @@ export class MachineNotices {
   private d: NoticeDeps;
   /** When each machine's role last had a daily check refused at its start (`<machine>:<role>`), so it waits NOTICE.checkRetryMs. */
   private refused = new Map<string, number>();
+  /** When each test box was last seen held by its PC (boxHeld): its away clock starts there, not at its last sign of life. */
+  private boxHeldAt = new Map<number, number>();
 
   constructor(d: NoticeDeps) {
     this.d = d;
@@ -255,6 +257,13 @@ export class MachineNotices {
     return this.d.hostHold?.(m.vm_of) ?? null;
   }
 
+  /** A box's hold, noting when it last held, so a box let go has NOTICE.awayMs to come back before it counts as away. */
+  private boxHold(m: Machine, now: number): string | null {
+    const held = this.boxHeld(m);
+    if (held) this.boxHeldAt.set(m.id, now);
+    return held;
+  }
+
   /** The facts casesOf reads for one machine. */
   facts(m: Machine, now: number, was?: Spells): NoticeFacts {
     const roles = this.d.store.machineRoles(m.id);
@@ -263,14 +272,17 @@ export class MachineNotices {
       const run = storedRun(this.d.store, m.id, role);
       return checkFailed(run) ? [{ role, why: run!.why }] : [];
     });
+    const boxHeld = this.boxHold(m, now);
+    const heldAt = this.boxHeldAt.get(m.id) ?? null;
+    const seen = this.d.lastSeen?.(m) ?? m.last_seen_at ?? null;
     return {
       name: m.name,
       here: this.d.here(m.id),
-      lastSeenAt: this.d.lastSeen?.(m) ?? m.last_seen_at ?? null,
+      lastSeenAt: seen !== null && heldAt !== null ? Math.max(seen, heldAt) : seen,
       startedAt: this.d.startedAt,
       awayOpen: !!was?.away && was.away.cleared === undefined,
       rolesOn: on,
-      held: this.d.held(m.id) ?? this.boxHeld(m),
+      held: this.d.held(m.id) ?? boxHeld,
       signedOut: this.d.signedOut(m.id),
       diskLow: this.d.diskLow(m.id),
       failed,

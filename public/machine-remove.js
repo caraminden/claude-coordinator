@@ -80,8 +80,8 @@ export function renderRemovals(el, redraw) {
   // A VM (Build 10 H4) is inside its computer's row, so it is still there while it is.
   const machines = /** @type {MachineRow[]} */ (openView().machines).flatMap((m) => [m, ...(m.vms ?? [])]);
   for (const m of machines) if (m.removing && m.owner_id === account?.id) removals.set(key(m), { name: m.name, command: uninstallFor(m, { removing: true, uninstall: /** @type {MachineRemoveReply['uninstall']} */ (m.removing) }), testbox: removals.get(key(m))?.testbox ?? null });
-  /** @type {[string, Removal, boolean][]} */
-  const shown = [...removals].filter(([, r]) => r.command || r.testbox).map(([id, r]) => [id, r, machines.some((m) => key(m) === id)]);
+  // A test box's command waits until its PC's row is gone: while it drains, its box may still be running a job.
+  const shown = /** @type {[string, Removal, boolean][]} */ ([...removals].map(([id, r]) => [id, r, machines.some((m) => key(m) === id)])).filter(([, r, there]) => r.command || (r.testbox && !there));
   // Left alone while nothing changed, so a selection in a command survives the list's redraws.
   const drawn = JSON.stringify(shown);
   if (el.dataset.drawn === drawn) return;
@@ -106,7 +106,9 @@ export function renderRemovals(el, redraw) {
             ]
           : []),
         // Nothing reaches the PC once its row goes, so what Citadel's admin step put there for a test box stays until this runs.
-        ...(testbox ? [h('p', { class: 'small' }, `Citadel's Windows test box task stays on ${name}, with the box's VM and its disk if one was made. To take them off, run this in PowerShell as administrator on that PC:`), markdownElement(`\`\`\`powershell-admin\n${testbox}\n\`\`\``)] : []),
+        ...(testbox && !there
+          ? [h('p', { class: 'small' }, `On a Windows Pro PC, Citadel's lend setup leaves its Windows test box task on ${name}, with the box's VM and its disk if one was made. To take them off, run this in PowerShell as administrator on that PC:`), markdownElement(`\`\`\`powershell-admin\n${testbox}\n\`\`\``)]
+          : []),
         there ? '' : h('div', { class: 'row' }, h('span', { class: 'spacer' }), done),
       );
       box.dataset.name = name;

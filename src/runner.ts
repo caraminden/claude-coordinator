@@ -3967,7 +3967,7 @@ export class Runner {
       return out;
     }
     if (out.switchesSpent) this.emit(ticketId, 'note', { text: `It has already switched Claude accounts ${out.switchesSpent} times in a row, so it stops switching.` });
-    if (out.authFailed) this.emit(ticketId, 'note', { text: `${this.store.getUser(turn!.person!)?.name ?? 'This person'}'s ${turn!.account === API_ACCOUNT ? 'API key stopped working' : 'Claude sign-in expired'}. Link Claude again in Settings → Your account; their messages wait until then.` });
+    if (out.authFailed) this.emit(ticketId, 'note', { text: `${this.store.getUser(turn!.person!)?.name ?? 'This person'}'s ${turn!.account === API_ACCOUNT ? 'API key stopped working' : 'Claude sign-in expired'}. Link Claude again in Settings → Your account → Claude; their messages wait until then.` });
     // Killed from outside before it finished: the server resumes it once (#1364); a second kill in a row stops.
     if (out.kind === 'killed' && out.retry) this.waitForKillResume(ticketId, live, out.retry.retries, out.killed!);
     else this.turnFailed(ticketId, out, stderr, code, usage, codexReset, pick && 'resetAt' in pick ? pick : undefined);

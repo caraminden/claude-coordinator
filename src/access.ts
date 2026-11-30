@@ -153,7 +153,7 @@ export function claudeRefusal(who: User, linked: ClaudeLinked, asOwner = false):
   if (who.server_login) return null;
   const state = linked(who.id);
   if (state === 'linked') return null;
-  if (state === 'expired') return `${who.name}'s Claude sign-in expired, so this message waits here and Claude hasn't seen it. Link Claude again in Settings → Your account.`;
+  if (state === 'expired') return `${who.name}'s Claude sign-in expired, so this message waits here and Claude hasn't seen it. Link Claude again in Settings → Your account → Claude.`;
   return asOwner
     ? `Turns in this scheme start once its owner, ${who.name}, links their Claude account in Settings → Your account, so this message waits here and Claude hasn't seen it.`
     : `Turns for ${who.name} start once they link their Claude account in Settings → Your account, so this message waits here and Claude hasn't seen it.`;

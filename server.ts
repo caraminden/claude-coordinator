@@ -56,6 +56,7 @@ import { moveEventsOffThread } from './src/events-db.ts';
 import { isVm, MachineRelay } from './src/machines.ts';
 import { SERVER_TOOLS, ServerToolSessions, serverToolsFor } from './src/server-tools.ts';
 import { type Role, setupFailed } from './src/machine-roles.ts';
+import { SchedGate } from './src/sched-gate.ts';
 import { SchedWatch, WATCH, type WatchPlace } from './src/sched-watch.ts';
 import { MachinePools } from './src/machine-pools.ts';
 import { RepoNeedsCache } from './src/toolchain.ts';
@@ -108,7 +109,7 @@ import { type DiskSaid, diskBudget, diskUse, lowDisk, needsOf, type PcUse, type 
 import { MachineNotices } from './src/machine-notices.ts';
 import { POOL as RUNNER_POOL } from './src/runner-pool.ts';
 import { PcMeter, type ReplayResult } from './src/pc-meter.ts';
-import { BUSY, busyShare, OwnerBusy, type OwnerUse, offWords } from './src/owner-busy.ts';
+import { BUSY, busyShare, mannersOf, OwnerBusy, type OwnerUse, offWords } from './src/owner-busy.ts';
 import { holds } from './src/test-box.ts';
 import { actionsMinutes, FALLBACK, Fallbacks, type Gh, PERIGEE_HEAVY, perigeeRunner, restartOnGithub } from './src/runner-fallback.ts';
 import { readPressure } from './src/host-load.ts';
@@ -846,11 +847,40 @@ const buildPlacer = new BuildPlacer({
   free: (id) => balancer.free(id, buildsRole(id)?.caps.threads ?? null, 'build:'),
   warm: (projectId, kind) => store.machineJobs({ project: projectId, kindName: kind, states: ['done'] }, 1)[0]?.machine_id ?? null,
 });
+// The one job scheduler, placing (Plot 13 S3): a machine whose owner switched it on in its manners books its CI jobs,
+// builds, GPU jobs and screen sessions here first; off, nobody asks it.
+const schedGate = new SchedGate({
+  on: (id) => mannersOf(store, id).scheduler,
+  places: () => schedPlaces(),
+  open: () => store.schedJobs({ since: Date.now() - WATCH.backMs, open: true }, 5000),
+  screen: (row) => {
+    const p = row.project_id === null ? null : store.getProject(row.project_id);
+    const labels = p && store.poolLabels(row.key);
+    return !!(p && labels && needsOf(JSON.parse(labels) as string[], p.name).session);
+  },
+  book: (rows) => store.bookJobs(rows),
+  now: Date.now,
+});
+/** A build or GPU job's start on a switched-on machine: booked by the scheduler, and held in the balancer so turns there still count it. */
+function schedRoom(id: number, job: { key: string; label: string; size: number }): 'start' | 'wait' {
+  const n = job.key.slice(job.key.indexOf(':') + 1);
+  const mj = store.getMachineJob(Number(n));
+  if (!mj) return 'wait';
+  const build = job.key.startsWith('build:');
+  const why = schedGate.ask([{ kind: build ? 'build' : 'gpu', key: n, machine: id, scheme: mj.project_id, size: job.size, since: mj.created_at, needs: build ? {} : { gpu: true }, seq: mj.id }]).get(n);
+  if (why !== null) return 'wait';
+  balancer.hold(id, job);
+  return 'start';
+}
 const jobs = new MachineJobs({
   store,
   broadcast,
-  room: (id, job) => (job.key.startsWith('build:') ? buildRoom(balancer, id, job, buildsRole(id)?.caps.threads ?? null, buildPc(id, job.size)) : buildRoom(balancer, id, job, null)),
-  heavyDone: (key) => balancer.done(key),
+  room: (id, job) => (schedGate.on(id) ? schedRoom(id, job) : job.key.startsWith('build:') ? buildRoom(balancer, id, job, buildsRole(id)?.caps.threads ?? null, buildPc(id, job.size)) : buildRoom(balancer, id, job, null)),
+  heavyDone: (key) => {
+    balancer.done(key);
+    // A booked job that never started (stopped while starting): its lease frees now; one that started is ended by its books row.
+    schedGate.release(key.startsWith('build:') ? 'build' : 'gpu', key.slice(key.indexOf(':') + 1));
+  },
   heavyHeld: (id, job) => balancer.hold(id, job),
   buildsMay: (job) => buildPlacer.buildsMay(job.machine_id, job.project_id),
   // Its owner's lending hours, battery and metered connection (F4) hold new GPU jobs; their own "Run now" passes the hours.
@@ -2600,6 +2630,7 @@ const runnerPool = new RunnerPool({
         },
       }),
   ...(PREVIEW || BOOT_CHECK ? {} : { fallback: poolFallback }),
+  gate: schedGate,
 });
 // The scheduler, watching only (Plot 13 S1): every place as it is now, for place() to say where it would have put each job.
 function schedPlaces(): WatchPlace[] {

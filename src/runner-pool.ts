@@ -13,6 +13,7 @@
 //   - The one thing GitHub decides: a runner made for job A may take job B of the same repo (P0, #2266). settle() keeps
 //     the books by the job each runner really took.
 // Pure but for RunnerPool, which reads ShipWatch's look (src/ci-ships.ts) and the store.
+import type { SchedGate } from './sched-gate.ts';
 import type { OwnerUse } from './owner-busy.ts';
 import { runnerLabel } from './ci-runner.ts';
 import { HEAVY_SIZES, heavyKind } from './heavy-place.ts';
@@ -623,6 +624,8 @@ export interface PoolDeps {
   start?(ask: { repo: string; scheme: number; machine: number; os: Os; slot: number; labels: string[]; job: number; again: number }): Promise<{ name: string; ok: boolean; output: string }>;
   /** P5: each look's pool jobs, whether any machine could take each, and the repos whose jobs were read (src/runner-fallback.ts); left out, none falls back. */
   fallback?: { look(jobs: FallbackLook[], read: ReadonlySet<string>): void };
+  /** The one job scheduler (Plot 13 S3, src/sched-gate.ts): a job placed on a machine switched on to it starts only once booked there. Left out, none is. */
+  gate?: Pick<SchedGate, 'on' | 'ask' | 'release'>;
 }
 
 /** A job kind: its repo and job name. */
@@ -974,6 +977,23 @@ export class RunnerPool {
     for (const [k, t] of [...this.tries]) if (!open.has(k) && now - t.at >= POOL.namesMs) pruned = this.tries.delete(k);
     if (pruned) this.saveTries();
     const said = new Map<string, number>();
+    // On a machine switched on to the scheduler, its room is the scheduler's: every kind's jobs there booked (Plot 13 S3).
+    const gate = this.d.gate;
+    const gated = gate ? placed.filter((p) => p.machine !== null && !p.job.watched && !this.failed.has(`${p.job.repo}#${p.job.id}`) && gate.on(p.machine)) : [];
+    const booked = gate?.ask(
+      gated.map((p) => ({
+        kind: 'ci' as const,
+        key: `${p.job.repo}#${p.job.id}`,
+        machine: p.machine!,
+        scheme: p.job.scheme,
+        size: p.job.needs.size,
+        since: p.job.since,
+        ship: p.job.ship,
+        first: p.job.first,
+        seq: p.job.id,
+        needs: { os: p.job.needs.os, screen: p.job.needs.session, ...(p.job.needs.msvc ? { msvc: true } : {}), ...(p.job.needs.only === undefined ? {} : { proof: true }) },
+      })),
+    );
     for (const p of placed) {
       const key = `${p.job.repo}#${p.job.id}`;
       if (p.machine === null) continue;
@@ -984,11 +1004,20 @@ export class RunnerPool {
           p.why = f.why;
           continue;
         }
+        const wait = booked?.get(key);
+        if (wait) {
+          p.why = `${wait} (the scheduler books ${nameOf(p.machine)})`;
+          p.machine = null;
+          continue;
+        }
         const r = this.begin(p.job, p.machine, labelsOf(p.job.repo, p.job.id), now);
         if (typeof r !== 'string') {
           look.placed.push({ repo: p.job.repo, job_id: p.job.id, machine: p.machine });
           covered.set(key, r);
-        } else p.why = `${r} on ${nameOf(p.machine)}`;
+        } else {
+          p.why = `${r} on ${nameOf(p.machine)}`;
+          if (booked?.has(key)) gate!.release('ci', key);
+        }
         p.machine = null;
         continue;
       }

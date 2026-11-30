@@ -1,0 +1,138 @@
+// The scheduler placing (Plot 13 S3, specs/one-job-scheduler.md section 14): on a machine whose owner switched it on
+// (the card's "Lending hours and manners", Manners.scheduler), the runner pool, the builds lane, GPU jobs and a minion's
+// screen ask here before they start a job, and start it only once it is booked. Off, nobody asks and every placer
+// behaves as before (Cara, 2026-11-29, "Piece by piece, switched off").
+//   - Each placer keeps choosing its own job and machine, and its own rules (one-job runners, job hours and the owner's
+//     go, one job per screen). What changes on a switched-on machine is the room: place() (src/scheduler.ts) judges it
+//     with every kind's jobs there booked, from the books' open rows and this gate's fresh leases, so a CI job, a build,
+//     a GPU job and a screen session draw on one count, and a CI desktop job and a minion's Windows tools never share a
+//     screen.
+//   - Booked: a lease the job holds until the books say it started there (then its row is the booking) or ended, or
+//     SCHED.leaseMs passes; the row's booked_at says when, so the books show none started there without one.
+//   - Waiting: the books' wait_why says why, in place()'s words.
+// shortcut: each placer asks only for its own jobs, so the order across kinds is first come as room opens; one line
+// across kinds waits for every caller asking through one call (S4, S7).
+import type { BookRow, SchedJob, SchedKind } from './books.ts';
+import { type Ask, type Place, place, SCHED } from './scheduler.ts';
+import { placeOf, type WatchPlace } from './sched-watch.ts';
+
+/** One placer's start on a machine, asked of the gate. */
+export interface GateAsk {
+  kind: SchedKind;
+  /** The books' key for it (a CI job's `<repo>#<job>`, a machine job's id, a screen session's id). */
+  key: string;
+  machine: number;
+  scheme: number | null;
+  person?: number | null;
+  /** Threads, as its placer sized it. */
+  size: number;
+  since: number;
+  ship?: boolean;
+  first?: boolean;
+  needs?: Ask['needs'];
+  seq?: number;
+}
+
+export interface GateDeps {
+  /** Its owner switched the scheduler on for this machine. */
+  on(machine: number): boolean;
+  /** Every place as it is now (server.ts schedPlaces). */
+  places(): WatchPlace[];
+  /** The books' rows not ended. */
+  open(): SchedJob[];
+  /** Whether a CI job's row draws on its machine's screen (a desktop or perf job, from its labels). */
+  screen?(row: SchedJob): boolean;
+  book(rows: BookRow[]): void;
+  now(): number;
+}
+
+interface Lease {
+  kind: SchedKind;
+  key: string;
+  place: string;
+  size: number;
+  scheme: number | null;
+  person: number | null;
+  screen: boolean;
+  at: number;
+}
+
+const id = (kind: SchedKind, key: string) => `${kind}\0${key}`;
+
+export class SchedGate {
+  private d: GateDeps;
+  private leases = new Map<string, Lease>();
+  /** The wait_why last written per job, so a look that says the same writes nothing. */
+  private said = new Map<string, string>();
+
+  constructor(deps: GateDeps) {
+    this.d = deps;
+  }
+
+  on(machine: number): boolean {
+    return this.d.on(machine);
+  }
+
+  /**
+   * Book each ask on its machine, or say why it waits: a map from its key to null (booked: start it) or the reason.
+   * Asks are judged together, in the scheduler's order, so two in one call never book the same room.
+   */
+  ask(asks: readonly GateAsk[]): Map<string, string | null> {
+    const out = new Map<string, string | null>();
+    if (!asks.length) return out;
+    const now = this.d.now();
+    const rows = this.d.open();
+    const byId = new Map(rows.map((r) => [id(r.kind, r.key), r]));
+    for (const [k, l] of this.leases) {
+      const r = byId.get(k);
+      // The books have it running there (its row books it now), or it never started in time: the lease is done.
+      if (now - l.at >= SCHED.leaseMs || (r && r.started_at !== null && placeOf(r) === l.place)) this.leases.delete(k);
+    }
+    for (const [k] of this.said) if (!byId.has(k)) this.said.delete(k);
+    const jobs = new Map<string, Place['jobs'][number][]>();
+    const add = (at: string, j: Place['jobs'][number]) => (jobs.get(at) ?? jobs.set(at, []).get(at)!).push(j);
+    for (const r of rows) {
+      const at = r.started_at === null || r.exempt ? null : placeOf(r);
+      if (at) add(at, { kind: r.kind, size: r.size ?? SCHED.sizes[r.kind], scheme: r.project_id, person: r.person_id, seen: now - r.started_at! >= SCHED.unseenMs, screen: r.kind === 'ci' && !!this.d.screen?.(r) });
+    }
+    for (const l of this.leases.values()) if (!asks.some((a) => id(a.kind, a.key) === id(l.kind, l.key))) add(l.place, { kind: l.kind, size: l.size, scheme: l.scheme, person: l.person, seen: false, screen: l.screen });
+    const places = this.d.places().map((p) => ({ ...p, jobs: jobs.get(p.id) ?? [] }));
+    const ofAsk = (a: GateAsk): Ask => ({
+      kind: a.kind,
+      key: a.key,
+      scheme: a.scheme,
+      asker: { person: a.person ?? null, ship: !!a.ship, first: !!a.first },
+      needs: a.needs ?? {},
+      size: a.size,
+      where: `m${a.machine}`,
+      since: a.since,
+      ...(a.seq === undefined ? {} : { seq: a.seq }),
+    });
+    const books: BookRow[] = [];
+    for (const ans of place({ asks: asks.map(ofAsk), places, now })) {
+      const a = asks.find((x) => x.kind === ans.ask.kind && x.key === ans.ask.key)!;
+      const k = id(a.kind, a.key);
+      if (ans.state === 'placed' && ans.place === `m${a.machine}`) {
+        this.leases.set(k, { kind: a.kind, key: a.key, place: ans.place, size: ans.size, scheme: a.scheme, person: a.person ?? null, screen: !!a.needs?.screen, at: now });
+        this.said.delete(k);
+        books.push({ kind: a.kind, key: a.key, place: 'machine', machine_id: a.machine, size: ans.size, booked_at: now, ...(byId.has(k) ? {} : { project_id: a.scheme, asked_at: a.since }) });
+        out.set(a.key, null);
+        continue;
+      }
+      const why = ans.why ?? 'no room for it there yet';
+      out.set(a.key, why);
+      if (this.said.get(k) !== why) {
+        this.said.set(k, why);
+        // Only a job the books already have gets its reason: a screen session asked for is booked once it opens.
+        if (byId.has(k)) books.push({ kind: a.kind, key: a.key, wait_why: why });
+      }
+    }
+    if (books.length) this.d.book(books);
+    return out;
+  }
+
+  /** A booked job that didn't start after all (its runner or agent refused): its lease frees at once. */
+  release(kind: SchedKind, key: string) {
+    this.leases.delete(id(kind, key));
+  }
+}

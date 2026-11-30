@@ -158,7 +158,7 @@ export interface MachineReport {
 export interface MachineRow {
   id: number;
   /** Its owner's manners (friends' PCs F4, src/owner-busy.ts Manners) and what holds new work now; left out by a server from before them. */
-  manners?: { hours: { from: string; to: string; zone: string } | null; battery: boolean; metered: boolean; upload_mbps: number | null; held: string | null };
+  manners?: { hours: { from: string; to: string; zone: string } | null; battery: boolean; metered: boolean; upload_mbps: number | null; scheduler: boolean; held: string | null };
   /** A Windows PC's test box (friends' PCs F10, src/test-box.ts boxView): null off Windows and on a VM. */
   test_box?: { on: boolean; box: number | null; cannot: string | null; status: { state: string; text: string; at: number } | null } | null;
   name: string;

@@ -203,8 +203,10 @@ export interface Manners {
   metered: boolean;
   /** Its CI jobs' uploads to Citadel stay under this many Mbit/s (tools/ci-upload.sh --limit-rate); null: no cap. */
   upload_mbps: number | null;
+  /** Its CI jobs, builds, GPU jobs and screen sessions book through the one job scheduler (Plot 13 S3, src/sched-gate.ts); off, each placer keeps its own count. */
+  scheduler: boolean;
 }
-export const DEFAULT_MANNERS: Manners = { hours: null, battery: true, metered: true, upload_mbps: null };
+export const DEFAULT_MANNERS: Manners = { hours: null, battery: true, metered: true, upload_mbps: null, scheduler: false };
 export const mannersKey = (machine: number) => `machine_manners:${machine}`;
 export const mannersOf = (store: Pick<Settings, 'getSetting'>, machine: number): Manners => ({ ...DEFAULT_MANNERS, ...store.getSetting<Partial<Manners>>(mannersKey(machine)) });
 
@@ -228,7 +230,7 @@ export function cleanManners(was: Manners, body: Record<string, unknown>): Manne
     else if (typeof h.zone !== 'string' || h.zone.length > 64 || !isZone(h.zone)) return 'hours.zone must be a time zone such as Europe/Berlin';
     else next.hours = { from: h.from, to: h.to, zone: h.zone };
   }
-  for (const k of ['battery', 'metered'] as const) {
+  for (const k of ['battery', 'metered', 'scheduler'] as const) {
     if (!(k in body)) continue;
     if (typeof body[k] !== 'boolean') return `${k} must be true or false`;
     next[k] = body[k];

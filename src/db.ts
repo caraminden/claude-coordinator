@@ -238,6 +238,7 @@ const MIGRATIONS: [table: string, column: string, ddl: string][] = [
   ['cabal_rows', 'asked_at', 'ALTER TABLE cabal_rows ADD COLUMN asked_at INTEGER'],
   // What a job's runner measured while it ran, in threads: its kind's learned size comes from these (#2333).
   ['pool_jobs', 'cores', 'ALTER TABLE pool_jobs ADD COLUMN cores REAL'],
+  ['sched_jobs', 'booked_at', 'ALTER TABLE sched_jobs ADD COLUMN booked_at INTEGER'],
 ];
 
 /**
@@ -383,6 +384,7 @@ export const SCHEMA_HISTORY = [
   [136, 'sched_jobs: the books, a row for every job of every kind as its placer placed it (Plot 13 S0, #2431)'],
   [137, 'sched_would: where the scheduler, watching only, would have put each job in the books (Plot 13 S1, #2432)'],
   [138, 'app_requests: minions asking contraptions for data (#2459)'],
+  [139, 'sched_jobs.booked_at: when the scheduler booked a job on a machine switched on to place through it (Plot 13 S3, #2434)'],
 ] as const;
 export const SCHEMA_VERSION = SCHEMA_HISTORY.at(-1)![0];
 

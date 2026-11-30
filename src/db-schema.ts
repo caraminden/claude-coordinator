@@ -1015,6 +1015,7 @@ CREATE TABLE IF NOT EXISTS sched_jobs (
   outcome TEXT,
   rank INTEGER,
   exempt INTEGER NOT NULL DEFAULT 0,
+  booked_at INTEGER,
   UNIQUE (kind, key)
 );
 CREATE INDEX IF NOT EXISTS sched_jobs_asked ON sched_jobs(asked_at);

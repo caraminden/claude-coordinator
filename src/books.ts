@@ -37,6 +37,8 @@ export type BookRow = {
   over?: string | null;
   /** What it was booked at, in threads. */
   size?: number | null;
+  /** When the scheduler booked it on its machine (Plot 13 S3, src/sched-gate.ts): only on a machine switched on to place through it. */
+  booked_at?: number | null;
   /** What it measured, in threads: the 90th percentile of its samples (#2333's rule). */
   cores?: number | null;
   /** How it ended, the first word on it kept: done, failed, stopped, refused, left (out of a line unstarted), lost (a restart cut it). */
@@ -51,7 +53,7 @@ export type BookRow = {
 
 export type SchedJob = Required<Omit<BookRow, 'exempt' | 'reopen'>> & { id: number; exempt: number; asked_at: number };
 
-const COLS = ['project_id', 'ticket_id', 'person_id', 'asker', 'label', 'machine_id', 'started_at', 'ended_at', 'wait_why', 'over', 'size', 'cores', 'outcome', 'rank'] as const;
+const COLS = ['project_id', 'ticket_id', 'person_id', 'asker', 'label', 'machine_id', 'started_at', 'ended_at', 'wait_why', 'over', 'size', 'cores', 'outcome', 'rank', 'booked_at'] as const;
 
 /**
  * The one write every placer's news goes through. Inside a transaction when called in one (a pool look, a machine job's

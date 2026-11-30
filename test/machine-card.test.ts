@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { GUID, sharedFlip, threadParts } from '../public/machine-card.js';
+import { GUID, measuredWords, sharedFlip, threadParts } from '../public/machine-card.js';
 import { pickRoles } from '../public/machine-connect.js';
 
 // The Machines page, take B (Build 10 H3, specs/one-kind-of-machine.md section 4): the For my schemes switch, the
@@ -125,4 +125,10 @@ test("a worker still on the old fixed caps, none set on the page, is offered its
   assert.equal(sizeOffer(row(old, {}, { here: false })), null, 'away');
   assert.equal(sizeOffer({ ...row(old), owner_id: 2 }), null, "someone else's PC");
   setAccount(null);
+});
+
+test("a job kind's measured line says its memory beside its threads, only once a run had a memory sample (friends' PCs F5)", () => {
+  assert.equal(measuredWords(null), 'not measured yet');
+  assert.equal(measuredWords({ threads: 13.2, runs: 5 }), 'measured 13.2 over 5 runs');
+  assert.equal(measuredWords({ threads: 4.8, runs: 8, mem: { gb: 3.1, runs: 1 } }), 'measured 4.8 over 8 runs; 3.1 GB of memory over 1 run');
 });

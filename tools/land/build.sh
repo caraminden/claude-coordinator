@@ -50,6 +50,14 @@ claims_check() {
       # another feeder wrote refuses, so added lines merge in.
       an=a
       [ -n "$who" ] || { who=unclaimed an=an; }
+      # A binary has no lines to blame: a change to one another feeder merged in refuses.
+      if [ "$(git diff --numstat --no-renames "$mb" HEAD -- "$f" | cut -f1)" = - ]; then
+        for c in $(git rev-list "refs/heads/$trunk..$mb" -- "$f"); do
+          m=$(writer "$c")
+          [ -z "$m" ] || [ "$m" = "$me" ] || { echo "$f ($who) is binary and #$m merged it in, so only #$m changes it"; break; }
+        done
+        continue
+      fi
       git -c core.quotePath=false diff -U0 --no-renames "$mb" HEAD -- "$f" | sed -nE 's/^@@ -([0-9]+)(,([0-9]+))? .*/\1 \3/p' | while read -r a b; do
         [ "${b:-1}" != 0 ] || continue
         git blame --porcelain -L "$a,+${b:-1}" "$mb" -- "$f" 2>/dev/null | awk 'length($1) >= 40 && $1 ~ /^[0-9a-f]+$/ { print $1 }' | sort -u | while read -r c; do

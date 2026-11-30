@@ -341,7 +341,7 @@ test("claims (#1159): the template and Citadel's land.sh carry the same claims_c
 
 // Generated files (#2234, Peek Build 2: tools/affected-map.txt moved 7 times and refused 4 feeder merges). map.txt lists
 // the f*.txt files, and each feeder refreshes it beside its own claimed file. #2 merges first; #1's map, made without
-// f2.txt, is unclaimed but #2's by merge order, and conflicts with the build's.
+// f2.txt, conflicts with the build's.
 function generated(config: Record<string, string>) {
   const b = buildSetup(config);
   git(b.wts[2], 'reset', '-q', '--hard', 'build/1');
@@ -397,6 +397,7 @@ test('claims (#2467): an unclaimed file another feeder merged in first takes add
   b.commit(b.wts[2], 'build-claims.md', 'build: #3\n#1: f1.txt\n#2: f2.txt\n');
   git(b.main, 'branch', '-f', 'build/1', 'ticket/3-x');
   writeFileSync(join(b.wts[1], 'hub.txt'), 'two\n');
+  writeFileSync(join(b.wts[1], 'pic.bin'), Buffer.from([0, 1, 2, 0]));
   b.commit(b.wts[1], 'f2.txt', 'two\n');
   assert.equal(b.run(2, '--into', 'build/1', 'f2.txt').status, 0);
   git(b.wts[0], 'rebase', '-q', 'build/1');
@@ -411,6 +412,14 @@ test('claims (#2467): an unclaimed file another feeder merged in first takes add
   const edit = b.run(1, '--into', 'build/1', 'f1.txt');
   assert.equal(edit.status, 1);
   assert.match(edit.stderr, /hub\.txt \(unclaimed\) changes or removes lines #2 merged in \(line 1\): only add to an unclaimed file/);
+  assert.equal(b.at('build/1'), build);
+  // A binary has no lines to add to: replacing #2's refuses too.
+  git(b.wts[0], 'reset', '-q', '--hard', 'HEAD~1');
+  writeFileSync(join(b.wts[0], 'pic.bin'), Buffer.from([0, 7, 7, 0]));
+  b.commit(b.wts[0], 'f1.txt', 'one more\n');
+  const bin = b.run(1, '--into', 'build/1', 'f1.txt');
+  assert.equal(bin.status, 1);
+  assert.match(bin.stderr, /pic\.bin \(unclaimed\) is binary and #2 merged it in, so only #2 changes it/);
   assert.equal(b.at('build/1'), build);
 });
 

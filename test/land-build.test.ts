@@ -478,8 +478,30 @@ test('claims (#2467): an unclaimed file another feeder merged in first takes add
   assert.equal(tipOf(r, 'build/3'), before);
 });
 
+test('claims (#2467): a binary unclaimed file has no lines to add to, so a change to one another feeder merged in refuses; a new one merges', () => {
+  const r = setup();
+  const { two } = claimed(r);
+  writeFileSync(join(two, 'pic.bin'), Buffer.from([0, 1, 2, 0]));
+  git(two, 'add', '-A');
+  git(two, 'commit', '-qm', '#2: pic');
+  assert.equal(into(r, [OK], {}, two).status, 0);
+  git(r.wt, 'rebase', '-q', 'build/3');
+  writeFileSync(join(r.wt, 'mine.bin'), Buffer.from([0, 9, 0]));
+  git(r.wt, 'add', '-A');
+  git(r.wt, 'commit', '-qm', 'mine.bin');
+  let res = into(r, [OK]);
+  assert.equal(res.status, 0, res.stderr);
+  writeFileSync(join(r.wt, 'pic.bin'), Buffer.from([0, 7, 7, 0]));
+  git(r.wt, 'commit', '-qam', 'pic: replace');
+  const before = tipOf(r, 'build/3');
+  res = into(r, [OK]);
+  assert.equal(res.status, 1);
+  assert.match(res.stderr, /pic\.bin \(unclaimed\) is binary and #2 merged it in, so only #2 changes it/);
+  assert.equal(tipOf(r, 'build/3'), before);
+});
+
 // Generated files (#2234, as the kit's: test/scheme-setup-land-build.test.ts). map.txt lists the [bc].txt files; #2
-// merges c.txt with its map, and #1's map, made without c.txt, conflicts with it and is #2's by merge order.
+// merges c.txt with its map, and #1's map, made without c.txt, conflicts with it.
 const MAP = { CLAIMS_GENERATED: 'map.txt', CLAIMS_REGENERATE: 'ls [bc].txt | sort >map.txt' };
 // A feeder's commit of <file> and its map, titled "#<n>:" as Citadel's are (the regenerated commit is too).
 function feed(wt: string, n: number, file: string, map: string) {

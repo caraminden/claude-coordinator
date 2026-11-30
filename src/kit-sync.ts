@@ -705,6 +705,13 @@ export class KitSync {
     }
     const timedOut = code !== 0;
     if (judging) return this.shipEnded(round, x, f.code, f.tail, `${f.why}. ${timedOut ? `${check} timed out on ${x.name}'s main, so kit sync can't tell whose red it is` : `${check} passes on ${x.name}'s main without the sync, so the sync broke it`}.`);
+    // Shipped by hand while the check ran: main has it, so nothing to ship again.
+    if (await this.onMain(round, x)) {
+      x.state = 'shipped';
+      x.wait = undefined;
+      if (x.card) this.d.settle(x.card, `Shipped: ${x.name}'s main already has this kit sync`);
+      return this.drop(x);
+    }
     if (w.tries >= MAX_TRIES) return this.shipEnded(round, x, f.code, f.tail, `${f.why}. Kit sync shipped it ${MAX_TRIES} times by itself after ${x.name}'s main came back, and stopped there.`);
     w.tries++;
     x.state = 'queued';

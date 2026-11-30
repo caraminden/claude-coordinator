@@ -715,67 +715,74 @@ echo "land: smoke: running $CHECK_LIGHT on $(git branch --show-current) rebased 
 bash -c "$CHECK_LIGHT" || { seq 1 2000 | sed 's/^/  at a stack frame of the check, line /' >&2; echo "land: smoke: the check failed on the rebased branch (full log: /tmp/x.log), before the line (1 s), so nothing landed and nobody waited on it" >&2; exit 1; }
 echo "$(git rev-parse HEAD) $KIT_TEST_WHO" >>"$KIT_TEST_LOG"
 `;
-const RED_SMOKE = `SMOKE_CMD='true'\nCHECK_LIGHT='if [ -e red ]; then echo "FAIL test/red.test.ts: 2 sleep(s) of 100 ms or more"; exit 1; fi'\n`;
+// The check holds while <log>.hold exists, so a test can act while the check on main runs.
+const RED_SMOKE = `SMOKE_CMD='true'\nCHECK_LIGHT='while [ -e "$KIT_TEST_LOG.hold" ]; do sleep 0.05; done; if [ -e red ]; then echo "FAIL test/red.test.ts: 2 sleep(s) of 100 ms or more"; exit 1; fi'\n`;
+
+/** Peek's round up to its wait: the check passes, main goes red behind it, the go's ship fails on it and main fails it too. */
+async function mainRedSync(root: string, jobs: KitSyncDeps['jobs']) {
+  const { KitSync, SHIP } = await import('../src/kit-sync.ts');
+  const kit = repo(root, 'kit');
+  commit(kit, { [LAND.template]: SMOKING_LAND }, 'v1');
+  const projectsDir = join(root, 'projects');
+  const s = repo(projectsDir, '7/repo');
+  commit(s, { [LAND.path]: SMOKING_LAND, 'tools/land.local.sh': RED_SMOKE }, 'setup');
+  git(s, ['update-index', '--chmod=+x', LAND.path]);
+  git(s, [...ID, 'commit', '-q', '-m', 'exec']);
+  git(s, ['checkout', '--', LAND.path]);
+  commit(kit, { [LAND.template]: SMOKING_LAND.replace('# v1', '# v2: a kit fix') }, 'v2');
+  const log = join(root, 'shipped.log');
+  writeFileSync(log, '');
+  const box = { saved: undefined as KitSyncState | undefined, cards: [] as { ticket: number; card: Parameters<KitSyncDeps['postCard']>[1] }[], mails: [] as [number, string][], notes: [] as [number, string][] };
+  const ks = new KitSync({
+    kitDir: kit,
+    projectsDir,
+    runDir: join(root, 'run'),
+    jobs,
+    load: () => box.saved && JSON.parse(JSON.stringify(box.saved)),
+    save: (x) => (box.saved = x),
+    projects: () => [
+      { id: 2, name: 'Citadel' },
+      { id: 7, name: 'Peek' },
+    ],
+    home: () => 2,
+    chat: async (p) => 100 + p,
+    env: (person) => ({ ...jobEnv(root), KIT_TEST_LOG: log, KIT_TEST_WHO: String(person) }),
+    canPush: async () => true,
+    postCard: (ticket, card) => (box.cards.push({ ticket, card }), `q${box.cards.length}`),
+    settle: () => {},
+    note: (t, text) => box.notes.push([t, text]),
+    mail: (t, text) => box.mails.push([t, text]),
+  });
+  const state = () => box.saved?.round?.schemes[0]?.state;
+  const polled = (what: string, ok: () => boolean) => until(what, async () => (await ks.poll(), ok()));
+  await polled('the check passes and the card is posted', () => box.cards.length > 0);
+  // Between the check and the go, a fast-mode ship leaves the scheme's main red.
+  commit(s, { red: 'a sleep too many\n' }, 'a fast ship: red behind it');
+  const redMain = git(s, ['rev-parse', 'HEAD']).trim();
+  await ks.decide({ ticket: 102, question: 'q1' }, SHIP, { id: 1, name: 'Cara' });
+  await polled("the ship fails and main's own check is red too", () => state() === 'waiting');
+  assert.equal(box.cards.length, 1, "no Try again card: the red is the scheme's own");
+  const told = box.mails.filter(([t]) => t === 107);
+  assert.equal(told.length, 1, "the scheme's Taskmaster is told once");
+  assert.match(told[0][1], /smoke: the check failed on the rebased branch/, 'naming the failing check');
+  assert.match(told[0][1], /fails it too without the sync \(`[^`]*if \[ -e red \]/, 'the very command that failed, rerun on main');
+  assert.match(told[0][1], /FAIL test\/red\.test\.ts/, 'and the failing file');
+  assert.match(told[0][1], new RegExp(`main \\(${redMain.slice(0, 7)}\\) fails it too`));
+  assert.ok(
+    box.notes.some(([t, text]) => t === 102 && /waits on Peek's main/.test(text)),
+    "the go's chat hears it waits on that main",
+  );
+  assert.equal(readFileSync(log, 'utf8'), '', 'nothing shipped');
+
+  return { ks, box, s, log, state, polled, projectsDir };
+}
 
 test("a kit sync ship that fails on the scheme's own red main posts no card, tells its Taskmaster and ships once main passes (#2476)", async () => {
   const { HostJobs } = await import('../src/host-job.ts');
-  const { KitSync, SHIP } = await import('../src/kit-sync.ts');
   const root = mkdtempSync(join(tmpdir(), 'kit-sync-mainred-'));
   const jobs = new HostJobs(() => false);
   try {
-    const kit = repo(root, 'kit');
-    commit(kit, { [LAND.template]: SMOKING_LAND }, 'v1');
-    const projectsDir = join(root, 'projects');
-    const s = repo(projectsDir, '7/repo');
-    commit(s, { [LAND.path]: SMOKING_LAND, 'tools/land.local.sh': RED_SMOKE }, 'setup');
-    git(s, ['update-index', '--chmod=+x', LAND.path]);
-    git(s, [...ID, 'commit', '-q', '-m', 'exec']);
-    git(s, ['checkout', '--', LAND.path]);
-    commit(kit, { [LAND.template]: SMOKING_LAND.replace('# v1', '# v2: a kit fix') }, 'v2');
-    const log = join(root, 'shipped.log');
-    writeFileSync(log, '');
-    const box = { saved: undefined as KitSyncState | undefined, cards: [] as { ticket: number; card: Parameters<KitSyncDeps['postCard']>[1] }[], mails: [] as [number, string][], notes: [] as [number, string][] };
-    const ks = new KitSync({
-      kitDir: kit,
-      projectsDir,
-      runDir: join(root, 'run'),
-      jobs,
-      load: () => box.saved && JSON.parse(JSON.stringify(box.saved)),
-      save: (x) => (box.saved = x),
-      projects: () => [
-        { id: 2, name: 'Citadel' },
-        { id: 7, name: 'Peek' },
-      ],
-      home: () => 2,
-      chat: async (p) => 100 + p,
-      env: (person) => ({ ...jobEnv(root), KIT_TEST_LOG: log, KIT_TEST_WHO: String(person) }),
-      canPush: async () => true,
-      postCard: (ticket, card) => (box.cards.push({ ticket, card }), `q${box.cards.length}`),
-      settle: () => {},
-      note: (t, text) => box.notes.push([t, text]),
-      mail: (t, text) => box.mails.push([t, text]),
-    });
-    const state = () => box.saved?.round?.schemes[0]?.state;
-    const polled = (what: string, ok: () => boolean) => until(what, async () => (await ks.poll(), ok()));
-    await polled('the check passes and the card is posted', () => box.cards.length > 0);
-    // Between the check and the go, a fast-mode ship leaves the scheme's main red.
-    commit(s, { red: 'a sleep too many\n' }, 'a fast ship: red behind it');
-    const redMain = git(s, ['rev-parse', 'HEAD']).trim();
-    await ks.decide({ ticket: 102, question: 'q1' }, SHIP, { id: 1, name: 'Cara' });
-    await polled("the ship fails and main's own check is red too", () => state() === 'waiting');
-    assert.equal(box.cards.length, 1, "no Try again card: the red is the scheme's own");
-    const told = box.mails.filter(([t]) => t === 107);
-    assert.equal(told.length, 1, "the scheme's Taskmaster is told once");
-    assert.match(told[0][1], /smoke: the check failed on the rebased branch/, 'naming the failing check');
-    assert.match(told[0][1], /fails it too without the sync \(`if \[ -e red \]/, 'the very command that failed, rerun on main');
-    assert.match(told[0][1], /FAIL test\/red\.test\.ts/, 'and the failing file');
-    assert.match(told[0][1], new RegExp(`main \\(${redMain.slice(0, 7)}\\) fails it too`));
-    assert.ok(
-      box.notes.some(([t, text]) => t === 102 && /waits on Peek's main/.test(text)),
-      "the go's chat hears it waits on that main",
-    );
-    assert.equal(readFileSync(log, 'utf8'), '', 'nothing shipped');
-
+    const { ks, box, s, log, state, polled, projectsDir } = await mainRedSync(root, jobs);
     await ks.poll();
     assert.equal(state(), 'waiting', 'main has not moved: it keeps waiting, with no new check');
 
@@ -791,6 +798,29 @@ test("a kit sync ship that fails on the scheme's own red main posts no card, tel
       'it shipped once, as the go',
     );
     assert.equal(git(join(projectsDir, '7/repo'), ['worktree', 'list']).trim().split('\n').length, 1, 'no sync or main-check worktree is left');
+  } finally {
+    await tidy(jobs, root);
+  }
+});
+
+test('a sync shipped by hand while the check on main runs is not shipped again (#2476)', async () => {
+  const { HostJobs } = await import('../src/host-job.ts');
+  const root = mkdtempSync(join(tmpdir(), 'kit-sync-mainred-hand-'));
+  const jobs = new HostJobs(() => false);
+  try {
+    const { ks, box, s, log, state, polled } = await mainRedSync(root, jobs);
+    writeFileSync(`${log}.hold`, '');
+    git(s, ['rm', '-q', 'red']);
+    git(s, [...ID, 'commit', '-q', '-m', 'the fix']);
+    await ks.poll();
+    assert.equal(state(), 'rechecking', 'main moved: its check runs, held');
+    // A person ships the sync by hand meanwhile: its commit, with the trailer, on main.
+    git(s, [...ID, 'cherry-pick', box.saved!.round!.schemes[0].commit!]);
+    rmSync(`${log}.hold`);
+    await polled('the check on main ends', () => state() !== 'rechecking');
+    assert.equal(state(), 'shipped');
+    assert.equal(readFileSync(log, 'utf8'), '', 'land.sh never ran again');
+    assert.equal(git(s, ['branch', '--list', 'kit-sync/*']).trim(), '', 'its sync branch is gone');
   } finally {
     await tidy(jobs, root);
   }

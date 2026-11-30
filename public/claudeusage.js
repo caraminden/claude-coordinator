@@ -9,7 +9,7 @@ const live = (w, now) => w && (!w.resetsAt || w.resetsAt > now);
 const util = (w, now) => (live(w, now) ? Math.min(1, Math.max(0, /** @type {MeterWindow} */ (w).utilization)) : 0);
 
 /** What a plan size is called (src/account-pick.ts PLAN_SIZES). @type {Record<number, string>} */
-export const PLAN_NAMES = { 1: 'Pro', 5: 'Max 5x', 20: 'Max 20x' };
+export const PLAN_NAMES = { 1: 'Pro', 5: 'Max 5x', 10: 'Max 10x', 20: 'Max 20x' };
 
 /**
  * Each account's weight (#2486): its plan size, or while unknown the average of the known ones; all unknown, 1 each.
@@ -25,7 +25,7 @@ export function weights(sizes) {
 /**
  * One window combined across a person's accounts (Cara, 2026-11-16: "just combine all accounts into a single bar"):
  * the average utilization weighted by plan size (Cara, 2026-11-29, picked "Weight by plan size"; #2486 weighs by the plan's
- * own multiple of Pro, so beside two Max 20x a fresh Max 5x is 5/45 of the room, not a third). An account with no report, or whose window already reset, counts as 0%.
+ * own multiple of Pro, so beside a Max 10x a fresh Max 5x is a third of the room, not a half). An account with no report, or whose window already reset, counts as 0%.
  * resetsAt is the soonest still-ahead reset. Null when no account has reported that window at all.
  */
 /** @param {UsageAccount[]} accounts @param {'weekly' | 'session'} key @param {number} [now] */

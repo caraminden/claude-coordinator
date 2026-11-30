@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { API_ACCOUNT, pickAccount, planSize, scaleToAll, weights, windowNow, type Meter, type PickAccount, type PickInput } from '../src/account-pick.ts';
+import { API_ACCOUNT, PLAN_SIZES, pickAccount, planSize, scaleToAll, weights, windowNow, type Meter, type PickAccount, type PickInput } from '../src/account-pick.ts';
 
 const H = 3600_000;
 const NOW = 1_800_000_000_000;
@@ -163,4 +163,26 @@ test('API spend at its cap (api off): every plan full runs as it does today, on 
   const full = { 1: week(0.98, 24 * H), 2: week(0.99, 120 * H) };
   assert.deepEqual(pick({ api: false, meters: full }), { n: 1, nextUp: 1, why: 'full' });
   assert.deepEqual(pick({ meters: full }), { n: 1, nextUp: 1, why: 'full' });
+});
+
+// Cara, 2026-11-29: "the $100 is 5x and the $200 is 10x, they changed it recently" (#2486).
+test('Max 10x is a plan size: read from its tier, offered in Settings, and weighed twice a Max 5x', async () => {
+  assert.equal(planSize('default_claude_max_10x'), 10);
+  assert.equal(PLAN_SIZES[10], 'Max 10x');
+  assert.equal(scaleToAll([10, 5], 0), 1.5, 'a $200 and a $100 account: 15 / 10');
+  assert.deepEqual(
+    pick({
+      accounts: [
+        { n: 1, size: 5 },
+        { n: 2, size: 10 },
+      ],
+      meters: { 1: week(0.5, 24 * H), 2: week(0.5, 24 * H) },
+      nextUp: 3,
+    }),
+    { n: 2, nextUp: 2, why: 'soonest' },
+    'the bigger one wins a tie on room',
+  );
+  // The bar's names are the server's (public/claudeusage.js, a twin).
+  const { PLAN_NAMES } = await import('../public/claudeusage.js');
+  assert.deepEqual(PLAN_NAMES, PLAN_SIZES);
 });

@@ -292,7 +292,7 @@ export const appRoutes: Route[] = [
       if (!uid) throw new HttpError(409, 'No person asked for this turn, so there is no one whose spend to show');
       const payer = runner.payerOf(uid);
       // 100% is all the person's accounts together (Cara, 2026-11-17: "All accounts combined"), each priced like the one in use
-      // per plan unit, so a Max 5x adds a quarter of what a 20x does (#2486).
+      // per plan unit, so a Max 5x adds half of what a 10x does (#2486).
       const usage = runner.usageOf(uid);
       const list = claude.accounts(uid)?.accounts.filter((a) => !a.expired) ?? [];
       const accounts = Math.max(1, list.length);

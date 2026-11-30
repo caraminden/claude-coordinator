@@ -369,7 +369,7 @@ export const peopleRoutes: Route[] = [
       // Sets account n's plan size in Pro units (#2486): { account: n, size: 1 | 5 | 20 }; size null goes back to what Claude reports.
       const body = await readJson(req);
       if (!isInt(body.account)) throw new HttpError(400, 'Which account? Send { account: n, size }.');
-      if (body.size !== null && !isInt(body.size)) throw new HttpError(400, 'Send size as 1 (Pro), 5 (Max 5x), 20 (Max 20x) or null.');
+      if (body.size !== null && !isInt(body.size)) throw new HttpError(400, 'Send size as 1 (Pro), 5 (Max 5x), 10 (Max 10x), 20 (Max 20x) or null.');
       try {
         app.claude.setSize(uid, body.account, body.size);
       } catch (err) {

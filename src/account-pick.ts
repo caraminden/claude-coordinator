@@ -17,7 +17,7 @@ export interface Meter {
 
 export interface PickAccount {
   n: number;
-  /** Its plan size in Pro units (Pro 1, Max 5x 5, Max 20x 20), null or absent while unknown (#2486). */
+  /** Its plan size in Pro units (Pro 1, Max 5x 5, Max 10x 10, Max 20x 20), null or absent while unknown (#2486). */
   size?: number | null;
   expired?: number;
   limitedUntil?: number;
@@ -82,7 +82,7 @@ export function planSize(tier: unknown): number | null {
 }
 
 /** The plan sizes a person can pick in Settings, and what they're called. */
-export const PLAN_SIZES: Record<number, string> = { 1: 'Pro', 5: 'Max 5x', 20: 'Max 20x' };
+export const PLAN_SIZES: Record<number, string> = { 1: 'Pro', 5: 'Max 5x', 10: 'Max 10x', 20: 'Max 20x' };
 
 /**
  * Each account's weight when its room is counted (#2486): its plan size, or while that is unknown the average of the

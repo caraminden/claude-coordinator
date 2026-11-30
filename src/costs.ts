@@ -110,7 +110,7 @@ export function hostWeek(store: Store, usage: (Meter & { accounts?: { n: number;
   const parts = list.map((a): WeekPart => ({ n: a.n, label: a.label, limit: weekLimit(store, null, { weekly: a.usage?.weekly ?? null, account: a.n }, now), assumed: false }));
   const priced = parts.filter((p) => p.limit !== null);
   if (!priced.length) return { limit: null, parts };
-  // An unpriced account counts as the priced ones' price per plan unit times its own size (#2486: a Max 5x is a quarter of a 20x).
+  // An unpriced account counts as the priced ones' price per plan unit times its own size (#2486: a Max 5x is half of a 10x).
   const w = weights(list.map((a) => a.size));
   const perUnit = priced.reduce((x, p) => x + p.limit!, 0) / priced.reduce((x, p) => x + w[parts.indexOf(p)], 0);
   for (const [i, p] of parts.entries())

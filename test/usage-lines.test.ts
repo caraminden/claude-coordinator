@@ -16,7 +16,7 @@ test('an account whose week already reset shows 0% with a note, so the lines add
   assert.equal(accountLine({ n: 3, label: 'new', usage: null }, false, now), 'new: no turns yet');
 });
 
-// Cara, 2026-11-29, picked "Weight by plan size" (#2486): a Max 5x account is a quarter of a Max 20x one.
+// Cara, 2026-11-29, picked "Weight by plan size" (#2486): a Max 5x account counts by its plan's multiple of Pro.
 test('the combined bar weighs each account by its plan size; one of unknown size counts as the known ones average', () => {
   const ahead = now + 86400000;
   const acct = (n: number, u: number, size?: number | null) => ({ n, label: `a${n}`, usage: { weekly: w(u, ahead), session: null }, size });
@@ -32,4 +32,13 @@ test('the combined bar weighs each account by its plan size; one of unknown size
 test('an account line names its plan size', () => {
   assert.equal(accountLine({ ...fresh, size: 5 }, false, now), 'cara (Max 5x): week 84%, 5 hours 20%');
   assert.equal(accountLine({ ...fresh, size: 1 }, false, now), 'cara (Pro): week 84%, 5 hours 20%');
+});
+
+// Cara, 2026-11-29: the $200 plan is Max 10x now, the $100 one Max 5x.
+test('a Max 10x and a Max 5x weigh two to one, and the tooltip names the size', () => {
+  const ahead = now + 86400000;
+  const acct = (n: number, u: number, size: number) => ({ n, label: `a${n}`, usage: { weekly: w(u, ahead), session: null }, size });
+  // (10 × 0.9 + 5 × 0) / 15 = 0.6, where equal weight said 0.45
+  assert.ok(Math.abs((combineWindows([acct(1, 0.9, 10), acct(2, 0, 5)], 'weekly', now)?.utilization ?? 0) - 0.6) < 1e-9);
+  assert.equal(accountLine({ ...fresh, size: 10 }, false, now), 'cara (Max 10x): week 84%, 5 hours 20%');
 });

@@ -12,7 +12,7 @@ for Peek's repo. Times are Pacific.
 | Wall time | 2 h 21 min, from #2455's creation at 16:19 to its close at 18:40. The four builds ran 16:33 to 18:17[^t] |
 | Cost | $36.41 in all: #2455 $5.43, #2458 $1.41, #2459 $9.11, #2460 $12.61, #2461 $7.85[^cost]. #2455 estimated about $50 for the four pieces[^r] |
 | Ship attempts | 5 timing lines: 4 landed and 1 refused at CI (#2458's burn-in)[^land] |
-| Land conflicts | 1: #2459 on `src/db-schema.ts` at hand-off, against #2432's table, which shipped 13 minutes earlier. It shipped 4 minutes later[^land] |
+| Land conflicts | 1: #2459 on `src/db-schema.ts` at hand-off, against #2432's table, which reached main about 4 minutes earlier. It shipped about 14 minutes after the conflict[^land] |
 | Person corrections to a build minion | 0. Cara's only words in the four build chats are her start line[^r] |
 | Critic rounds | #2460 5, #2461 2[^r] |
 
@@ -37,14 +37,16 @@ for Peek's repo. Times are Pacific.
    - **Fix:** `relay_when_live` waits on other minions' work too (for example `after: ["#2459", "#2460", "#2461"]`
      sends once all three are live). The briefing and retro text for another scheme's handoff should name that form,
      not fyi mail. This is part B of the same handoff (tool code in `src/mcp-ship.ts`).
-3. **The tap-size rule lives only in the critic's rubric, so authors meet it at the critic.** Two of #2460's three critic
-   fix commits (of five critic rounds) were tap sizes: 40 px on phones, then a 24 px menu trigger on desktop[^git]. The rule dates from #471
-   (2026-11-10). It is in the ui-screenshots rubric, but not in `.claude/rules/ui-checks.md`, which an author loads
-   while building.
-   - **Shipped here:** a tap-target line in `.claude/rules/ui-checks.md` (24 px desktop, 40 px phone, after the rubric's
-     line). This is the first time a retro has found it, so it gets no ledger row.
-   - A check that prints undersized tap targets from `tools/ui-shot.ts` would be stronger. If a second retro finds
-     the same thing, that is the next step.
+3. **The tap-size rule wasn't in the file an author loads while building.** Two of #2460's three critic fix commits
+   (of five critic rounds) were tap sizes: 40 px on phones, then a 24 px menu trigger on desktop[^git].
+   - The rule has been in the ui-screenshots rubric since #396 (2026-11-08). Self-review's UI checks name it
+     ("phone tap targets `--citadel-control-h` tall"), and so do `citadel:contraption-ui` and `ui-measure`'s `tap`
+     finding. But `.claude/rules/ui-checks.md`, which loads as soon as an author reads a `public/` file, did not
+     carry it. Self-review's line comes after the build, and it didn't stop #2460.
+   - **Shipped here:** a tap-target line in `.claude/rules/ui-checks.md` that points at the rubric. This is the first
+     time a retro has found it, so it gets no ledger row.
+   - Running `ui-measure` before the critic, from ui-shot, would be stronger. If a second retro finds this again,
+     that is the next step.
 
 ## Not fixed, and why
 

@@ -74,6 +74,8 @@ while (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
 }
 # bare.flag (new-test-box.ps1 -Bare): a clean box for the Connect-a-computer paste, Tailscale only.
 $ids = if (Test-Path "$box\bare.flag") { @('Tailscale.Tailscale') } else { @('Git.Git', 'OpenJS.NodeJS.LTS', 'jdx.mise', 'Tailscale.Tailscale') }
+# notailscale.flag (new-test-box.ps1 -NoTailscale): a box Citadel makes reaches Citadel through its PC's relay instead.
+if (Test-Path "$box\notailscale.flag") { $ids = @($ids | Where-Object { $_ -ne 'Tailscale.Tailscale' }) }
 foreach ($id in $ids) {
   Log "Installing $id"
   winget install --id $id --exact --silent --accept-source-agreements --accept-package-agreements --disable-interactivity | Out-Null

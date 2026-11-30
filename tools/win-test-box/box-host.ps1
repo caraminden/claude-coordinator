@@ -34,6 +34,9 @@ $statusFile = Join-Path $kit 'status\test-box-status.json'
 $wantFile = Join-Path $AgentDir 'test-box-want.json'
 # The VM this made, so an off still finds it once the want file no longer names it.
 $madeFile = Join-Path $kit 'box.json'
+# The relay to Citadel this PC keeps for the box (Set-BoxRelay): where it listens, and its firewall rule's name.
+$relayFile = Join-Path $kit 'relay.json'
+$relayRule = 'CitadelTestBoxRelay'
 
 function Write-Status([string]$State, [string]$Text) {
   $s = [ordered]@{ state = $State; text = $Text; at = (Get-Date).ToUniversalTime().ToString('o') } | ConvertTo-Json -Compress
@@ -77,23 +80,52 @@ function Wait-Box([string]$Name) {
   }
 }
 
-# Citadel's name, pinned in the box's hosts file to the address this PC finds for it: the box reaches the tailnet
-# through this PC's network, but its own Tailscale isn't signed in, so a tailnet name doesn't always resolve in there.
-function Set-BoxHosts([string]$Name, [string]$Url) {
+# Citadel through this PC (Cara, 2026-11-30, picked "Relay via the PC": "I dont think we need anything on the net other
+# than citadel"). The box has no Tailscale, and Hyper-V's NAT doesn't carry its traffic into the tailnet (#2388's run: the
+# name resolved, the connection didn't), so this PC relays Citadel's one port from its own address on the box's switch
+# (netsh portproxy, which Windows' IP Helper service runs), and the box's hosts file points Citadel's name there. The
+# switch's address changes when the PC restarts, so each start of the box sets it again. True when it is in place.
+function Set-BoxRelay([string]$Name, [string]$Url) {
   $cred = Get-BoxCred $Name
-  $h = ([Uri]$Url).Host
-  if (-not $cred -or $h -match '^[0-9.]+$') { return }
-  $ip = try { [Net.Dns]::GetHostAddresses($h) | Where-Object { $_.AddressFamily -eq 'InterNetwork' } | Select-Object -First 1 } catch { $null }
-  if (-not $ip) { Write-Host "  this PC can't resolve $h, so the box's hosts file stays as it is"; return }
+  if (-not $cred) { return $false }
+  $u = [Uri]$Url
+  # shortcut: a Citadel address that is an IP can't be pointed elsewhere by the hosts file; MACHINES_URL is a name.
+  if ("$($u.HostNameType)" -ne 'Dns') { Write-Host "  Citadel's address $($u.Host) is not a name, so the box can't be pointed at the relay"; return $false }
+  $port = $u.Port
+  $ip = try { [Net.Dns]::GetHostAddresses($u.Host) | Where-Object { $_.AddressFamily -eq 'InterNetwork' } | Select-Object -First 1 } catch { $null }
+  if (-not $ip) { Write-Host "  this PC can't resolve $($u.Host): is Tailscale on here?"; return $false }
+  $alias = "vEthernet ($(@(Get-VMNetworkAdapter -VMName $Name)[0].SwitchName))"
+  $listen = (Get-NetIPAddress -InterfaceAlias $alias -AddressFamily IPv4 -ErrorAction SilentlyContinue | Select-Object -First 1).IPAddress
+  if (-not $listen) { Write-Host "  this PC has no address on $alias, the box's switch"; return $false }
   try {
-    Invoke-Command -VMName $Name -Credential $cred -ErrorAction Stop -ArgumentList "$ip", $h -ScriptBlock {
+    Remove-BoxRelay
+    Set-Service iphlpsvc -StartupType Automatic
+    Start-Service iphlpsvc
+    & netsh.exe interface portproxy add v4tov4 listenaddress=$listen listenport=$port connectaddress=$ip connectport=$port | Out-Null
+    if ($LASTEXITCODE) { throw "netsh portproxy add ended with $LASTEXITCODE" }
+    @{ listen = $listen; port = $port } | ConvertTo-Json -Compress | Set-Content $relayFile -Encoding ASCII
+    New-NetFirewallRule -Name $relayRule -DisplayName 'Citadel test box relay' -Direction Inbound -Action Allow -Protocol TCP -LocalAddress $listen -LocalPort $port -InterfaceAlias $alias -Profile Any | Out-Null
+    Invoke-Command -VMName $Name -Credential $cred -ErrorAction Stop -ArgumentList $listen, $u.Host -ScriptBlock {
       param($ip, $h)
       $f = "$env:SystemRoot\System32\drivers\etc\hosts"
       $keep = @(Get-Content $f -ErrorAction SilentlyContinue | Where-Object { $_ -notmatch '# citadel$' })
       Set-Content $f -Encoding ASCII -Value ($keep + "$ip $h # citadel")
       ipconfig /flushdns | Out-Null
     }
-  } catch { Write-Host "  the box's hosts file: $_" }
+    Write-Host "  relaying $($u.Host):$port for the box from $($listen):$port to $($ip):$port"
+    $true
+  } catch {
+    Write-Host "  the relay to Citadel: $_"
+    $false
+  }
+}
+
+# The relay's port proxy and firewall rule, as Set-BoxRelay recorded them: before a new one, and when the box goes.
+function Remove-BoxRelay {
+  Remove-NetFirewallRule -Name $relayRule -ErrorAction SilentlyContinue
+  $r = try { Get-Content $relayFile -Raw -ErrorAction Stop | ConvertFrom-Json } catch { $null }
+  if ($r) { & netsh.exe interface portproxy delete v4tov4 listenaddress=$($r.listen) listenport=$($r.port) | Out-Null }
+  Remove-Item $relayFile -ErrorAction SilentlyContinue
 }
 
 # A disk left by a build that stopped partway: Hyper-V's folder, under the name only this script gives its box.
@@ -138,7 +170,7 @@ function Invoke-Run($w) {
     $boxCpus = [Math]::Min(8, [Math]::Max(4, [int][Math]::Floor($threads / 4)))
     Write-Host "  sizing the box: $boxGb GB and $boxCpus vCPUs on this PC ($totalGb GB, $threads threads)"
     # -HostBoot: the ISO is its person's file, so none of its programs runs here as SYSTEM.
-    $said = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $kit 'new-test-box.ps1') -IsoPath $iso.FullName -Name $name -MemoryGB $boxGb -Cpus $boxCpus -HostBoot 2>&1 | ForEach-Object { "$_" }
+    $said = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $kit 'new-test-box.ps1') -IsoPath $iso.FullName -Name $name -MemoryGB $boxGb -Cpus $boxCpus -HostBoot -NoTailscale 2>&1 | ForEach-Object { "$_" }
     $said | Write-Host
     if ($LASTEXITCODE) {
       $why = ($said | Where-Object { $_ -match '^Stopped: ' } | Select-Object -Last 1) -replace '^Stopped: ', ''
@@ -158,7 +190,7 @@ function Invoke-Run($w) {
     # Its own agent comes back on its own once it has booted (it starts at sign-in, which is automatic).
     Wait-Box $name
   }
-  if ($w.url) { Set-BoxHosts $name $w.url }
+  if ($w.url) { [void](Set-BoxRelay $name $w.url) }
   if (Test-Joined $name) { Write-Status 'running' 'The box is running and lent to Citadel.'; return }
   if (-not $w.code -or -not $w.url) { Write-Status 'joining' 'The box is made: joining it to Citadel.'; return }
   Write-Status 'joining' 'Joining the box to Citadel...'
@@ -168,7 +200,7 @@ function Invoke-Run($w) {
   try {
     Invoke-Command -VMName $name -Credential $cred -ErrorAction Stop -ArgumentList $w.url, $w.code -ScriptBlock {
       param($u, $c)
-      try { Invoke-WebRequest "$u/lend/ping" -UseBasicParsing -TimeoutSec 15 | Out-Null } catch { throw "The box can't reach Citadel at $u through this PC's network: $_" }
+      try { Invoke-WebRequest "$u/lend/ping" -UseBasicParsing -TimeoutSec 15 | Out-Null } catch { throw "The box can't reach Citadel at $u through this PC's relay: $_" }
       $s = Invoke-RestMethod "$u/lend/$($c)?box=1" -TimeoutSec 30
       Invoke-Expression $s
     } 2>&1 | ForEach-Object { Write-Host "  box: $_" }
@@ -205,6 +237,7 @@ function Invoke-Off {
     Remove-Item (Join-Path $kit "$name.password.txt") -ErrorAction SilentlyContinue
   }
   Remove-Item $madeFile -ErrorAction SilentlyContinue
+  Remove-BoxRelay
   Write-Status 'none' 'No test box on this PC.'
 }
 

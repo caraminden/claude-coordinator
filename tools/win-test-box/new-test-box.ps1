@@ -37,7 +37,9 @@ param(
   [switch]$HostBoot,
   # A clean machine for proving the Connect-a-computer paste (#2442): the guest installs Tailscale only,
   # no Git, Node or mise, so the paste has to bring in what it needs.
-  [switch]$Bare
+  [switch]$Bare,
+  # No Tailscale in the guest: a box Citadel makes reaches Citadel through its PC's relay (box-host.ps1, F10).
+  [switch]$NoTailscale
 )
 $ErrorActionPreference = 'Stop'
 function Say([string]$Text) { Write-Host "`n== $Text" -ForegroundColor Cyan }
@@ -202,6 +204,7 @@ if (-not $existing) {
       # guest-setup.ps1 keeps the box signing in for good with this; the unattend file is deleted there.
       Set-Content -Path "$w\citadel-box\autologon.txt" -Value $password -Encoding ASCII
       if ($Bare) { Set-Content -Path "$w\citadel-box\bare.flag" -Value 'bare' -Encoding ASCII }
+      if ($NoTailscale) { Set-Content -Path "$w\citadel-box\notailscale.flag" -Value 'relay' -Encoding ASCII }
     } finally {
       Dismount-VHD -Path $vhdPath
     }

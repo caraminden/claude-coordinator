@@ -3,6 +3,7 @@
 // which writes only that entry of machine-agent.json (public/machine-folders-agent.mjs editFolders); a task stays a
 // fixed command with no shell, and only its owner or an admin edits it here (src/routes/machine-folders.ts).
 import { api, h } from './base.js';
+import { toneChip } from './look.js';
 import { optimistic } from './ui/optimistic.js';
 import { toast } from './ui/status.js';
 
@@ -149,7 +150,7 @@ function taskForm(hooks, m, w, d, redraw) {
     h('label', { for: `${id}-about` }, 'About'),
     about,
     h('label', { class: 'row small machine-task-args' }, args, h('span', {}, 'Takes arguments: a minion may add its own at the end')),
-    h('p', { class: 'muted small machine-task-note' }, 'No shell: |, > and && reach the program as plain text. Minions run only the command as written here.'),
+    h('p', { class: 'muted small machine-task-note' }, 'No shell: |, > and && reach the program as plain text.'),
     h(
       'div',
       { class: 'row machine-task-buttons' },
@@ -201,7 +202,7 @@ export function editableFolder(hooks, m, w, redraw) {
       'div',
       { class: 'machine-folder-read' },
       h('span', { class: 'muted' }, 'Also readable'),
-      ...(w.read ?? []).map((r) => h('span', { class: 'machine-chip' }, h('code', {}, r), h('button', { type: 'button', class: 'link small', title: 'Minions no longer read it', 'aria-label': `Take out ${r}`, onclick: () => changeRead(hooks, m, w, r, true) }, '×'))),
+      ...(w.read ?? []).map((r) => h('span', { class: 'machine-chip' }, h('code', {}, breakable(r)), h('button', { type: 'button', class: 'link small', title: 'Minions no longer read it', 'aria-label': `Take out ${r}`, onclick: () => changeRead(hooks, m, w, r, true) }, '×'))),
       h('div', { class: 'row' }, read, h('button', { type: 'button', class: 'secondary small', onclick: addRead }, 'Add')),
     ),
     h('div', { class: 'muted' }, tasks.length ? 'Tasks' : 'No tasks yet: minions can only git sync here'),
@@ -215,7 +216,7 @@ export function editableFolder(hooks, m, w, redraw) {
               : h(
                   'li',
                   { class: 'machine-task' },
-                  h('span', {}, h('code', {}, t.name), ': ', joinCommand(t.run), t.args ? h('span', { class: 'muted' }, ' …takes arguments') : '', t.about ? h('span', { class: 'muted' }, ` (${t.about})`) : ''),
+                  h('div', {}, h('div', {}, h('code', { class: 'machine-task-name' }, t.name), ' ', breakable(joinCommand(t.run))), t.args || t.about ? h('div', { class: 'muted machine-task-about' }, t.args ? toneChip('neutral', 'takes arguments') : '', t.about ?? '') : ''),
                   h(
                     'span',
                     { class: 'machine-task-acts' },
@@ -229,6 +230,9 @@ export function editableFolder(hooks, m, w, redraw) {
     draft && draft.was === null ? taskForm(hooks, m, w, draft, redraw) : draft ? '' : h('button', { type: 'button', class: 'secondary small', onclick: () => open({ was: null, name: '', command: '', args: false, about: '' }) }, 'Add task'),
   );
 }
+
+/** A path or command that may break after each \\ or /, so it wraps between folders, not mid-name. @param {string} s */
+const breakable = (s) => s.split(/(?<=[\\/])/).flatMap((part, i) => (i ? [h('wbr', {}), part] : [part]));
 
 /** The screenshots switch, for a test box: minions there may take pictures of its screen. @param {RowHooks} hooks @param {Row} m */
 export function screenshotsSwitch(hooks, m) {

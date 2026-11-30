@@ -1,4 +1,4 @@
-// The one ask call (Plot 13 S7, specs/one-job-scheduler.md section 8; ADR 0047): a minion or an app asks for a job of any
+// The one ask call (Plot 13 S7, specs/one-job-scheduler.md section 8; ADR 0046): a minion or an app asks for a job of any
 // kind it may start itself, and gets one answer back: placed (where, and its key), waiting (why, in plain words) or
 // refused (why no place could ever take it). citadel-heavy (through tools/heavy-book.ts), citadel-cloud and queue_job keep
 // their names and are fronts on this call; an app asks it through the contraption API.

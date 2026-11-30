@@ -186,6 +186,29 @@ Code: `pipeline-lane`
 A minion's branch running on a copy of the data, for people to try before it ships.
 Code: `start_preview`
 
+### Jobs and the scheduler
+
+**Job**:
+One piece of work that needs room somewhere: a turn, a CI job, a build or test run, a GPU job, a screen session, a cloud step. Anything in Citadel asks for one with the one ask call and is told placed, waiting (with why) or refused (with why).
+Code: `sched_jobs` row, `askJob` (`src/routes/sched-ask.ts`), `/api/tickets/<id>/sched/ask`, `/api/contraptions/sched/ask`
+_Avoid_: task, slot, heavy job (for the whole idea)
+
+**Kind**:
+Which sort of job it is; it decides the job's step in the order and which rules of its own apply.
+Code: `kind` (`turn`, `ci`, `build`, `gpu`, `screen`, `cloud-step`)
+
+**Place**:
+Where a job can run: a machine, perigee, GitHub's runners, a person's cloud sessions.
+Code: `place`, `perigee`, `m<id>`, `github`, `cloud:<person>`
+
+**Room**:
+What a place has free right now, in threads and memory (a screen or a GPU: one job each). No room means the job waits; nothing running is stopped.
+Code: `room`, `place()` in `src/scheduler.ts`
+
+**Books**:
+The scheduler's record of every job asked, placed, started and ended; the Jobs page reads it.
+Code: `sched_jobs`, `src/books.ts`
+
 ### A minion's state
 
 **Sealed**:

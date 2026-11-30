@@ -118,7 +118,7 @@ public static class SlotJob {
   }
 }
 '@
-    $jobName = 'Global\CitadelPoolSlot-' + ($Slot.TrimEnd('\').ToLowerInvariant() -replace '[^a-z0-9]+', '-')
+    $jobName = 'Global\CitadelPoolSlot-' + ($Slot.TrimEnd('\').ToLowerInvariant().Replace('\', '/'))
     [SlotJob]::Join($jobName)
     Log "in job $jobName"
   } catch {

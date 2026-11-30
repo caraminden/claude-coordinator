@@ -66,7 +66,7 @@ public static class SlotJobRead {
 '@
       foreach ($l in $listeners) {
         $null = $l[2] -match '^(.*)\\bin(\.[\d.]+)?\\Runner\.Listener\.exe$'
-        $sec = [SlotJobRead]::Seconds('Global\CitadelPoolSlot-' + ($Matches[1].TrimEnd('\').ToLowerInvariant() -replace '[^a-z0-9]+', '-'))
+        $sec = [SlotJobRead]::Seconds('Global\CitadelPoolSlot-' + ($Matches[1].TrimEnd('\').ToLowerInvariant().Replace('\', '/')))
         if ($sec -ge 0) { , @($l[0], [math]::Round($sec, 2)) }
       }
     }

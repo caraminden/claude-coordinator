@@ -338,6 +338,14 @@ test("a Windows slot in a job counts the job's CPU since the last look, processe
     ).runners,
     [{ dir, cpu: 5, mem: 700 }],
   );
+  // A look that fell back to the walk, then the job again: its first job look counts the processes' own, not the job's
+  // whole total less the walk's.
+  const walked = runnerUse(bare, runnerUse(procs(40, 10), null).seen);
+  assert.deepEqual(runnerUse(procs(3000, 15), walked.seen).runners, [{ dir, cpu: 5, mem: 700 }]);
+  // The next runner in the slot (a new listener, a new job) is never measured against the last one's total.
+  const fresh = procs(40, 15).map((p) => (p.pid === 10 ? { ...p, pid: 12 } : p.pid === 11 ? { ...p, ppid: 12 } : p));
+  // Its rustc used 5 more, and the new listener its own 2.
+  assert.deepEqual(runnerUse(fresh, runnerUse(procs(400, 10), null).seen).runners, [{ dir, cpu: 7, mem: 700 }]);
 
   // sample-load.ps1 hands the job totals over as [listener pid, CPU seconds].
   let t = 1_000_000;

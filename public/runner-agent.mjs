@@ -966,7 +966,7 @@ export function runnerUse(procs, prev) {
     // A Linux runner that updated itself runs from bin.<version>: bin is a symlink there, and /proc resolves it.
     const m = /^(.*)[\\/]bin(?:\.[\d.]+)?[\\/]Runner\.Listener(?:\.exe)?$/i.exec(root.path ?? '');
     if (!m) continue;
-    const r = { dir: m[1], linux: root.reaped !== undefined, job: root.job, work: `${slashed(m[1])}/_work/`, total: 0, fresh: 0, mem: 0 };
+    const r = { dir: m[1], linux: root.reaped !== undefined, job: root.job, pid: root.pid, work: `${slashed(m[1])}/_work/`, total: 0, fresh: 0, mem: 0 };
     use.push(r);
     add(r, root);
   }
@@ -978,11 +978,14 @@ export function runnerUse(procs, prev) {
     if (r) add(r, p);
   }
   const runners = use.map((r) => {
+    // A job's total is kept by its listener's pid: a new runner's job, or a look that fell back to the walk, never
+    // subtracts another count. Its first look counts only its processes' own (a job left open may hold an old total).
+    const key = r.job === undefined ? r.dir : `job ${r.pid}`;
     if (r.job !== undefined) r.total = r.job;
-    totals.set(r.dir, r.total);
-    const before = prev?.totals?.get(r.dir);
+    totals.set(key, r.total);
+    const before = prev?.totals?.get(key);
     // No earlier total for this runner (it just started) counts all it has used.
-    const cpu = !prev ? null : !r.linux && r.job === undefined ? r.fresh : before === undefined ? r.total : Math.max(0, r.total - before);
+    const cpu = !prev ? null : !r.linux && (r.job === undefined || before === undefined) ? r.fresh : before === undefined ? r.total : Math.max(0, r.total - before);
     return { dir: r.dir, cpu, mem: r.mem };
   });
   return { runners, seen };

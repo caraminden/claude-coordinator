@@ -229,4 +229,4 @@ dialog.ultra-review { --cui-dialog-width: 520px; }
 .rqcard .rq-menu > summary { list-style: none; cursor: pointer; padding: 0 0.4rem; border-radius: 4px; color: var(--muted); }
 .rqcard .rq-menu > summary::-webkit-details-marker { display: none; }
 .rqcard .rq-menu[open] > button { position: absolute; right: 0; top: 1.6rem; z-index: 5; white-space: nowrap; background: var(--panel); border: 1px solid var(--line); box-shadow: 0 4px 12px rgb(0 0 0 / 0.12); }
-@media (max-width: 700px) { .rqcard .rq-head > b { white-space: normal; } .rqcard .rq-actions > * { min-height: 40px; } .rqcard .rq-menu > summary { padding: 0.4rem 0.6rem; } }
+@media (max-width: 700px) { .rqcard .rq-head > b, .rqcard .rq-line { white-space: normal; } .rqcard .rq-actions > * { min-height: 40px; } .rqcard .rq-menu > summary { padding: 0.4rem 0.6rem; } }

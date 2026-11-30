@@ -175,7 +175,7 @@ export function requestCard(ticketId, card, projectId) {
     el.replaceChildren(
       h('div', { class: 'rq-head' }, icon(c), h('b', {}, `${c.appTitle} · ${c.title}`), toneChip(tone, word), open ? menu : ''),
       c.says ? h('div', { class: 'rq-says' }, c.says) : '',
-      h('div', { class: 'rq-why muted' }, `Asks ${who(c.asked)}${c.asked ? '' : ' on the scheme'} · ${c.why} · asked ${ago(c.at)}`),
+      h('div', { class: 'rq-why muted' }, `Asks ${who(c.asked)}${c.asked ? '' : ' on the scheme'} · ${c.why} · asked\u00a0${ago(c.at)}`),
       bar ? h('div', { class: 'rq-progress' }, bar, p?.line ? h('span', { class: 'muted' }, p.line) : '') : '',
       ended && c.status !== 'answered' ? h('div', { class: 'rq-end' }, ended) : '',
       c.status === 'answered' ? h('div', { class: 'rq-end muted' }, ended, c.note ? h('span', { class: 'rq-note' }, ` · Note: “${c.note}”`) : '') : '',

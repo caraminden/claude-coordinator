@@ -258,6 +258,8 @@ function guessOs() {
   return /mac|linux|x11|cros/i.test(platform) && !/android/i.test(`${platform} ${navigator.userAgent}`) ? 'posix' : 'windows';
 }
 
+/** A redraw is waiting for the folder box to be left. */
+let redrawWaits = false;
 function renderMachineList() {
   const el = document.getElementById('machine-list');
   if (!el) return;
@@ -265,7 +267,11 @@ function renderMachineList() {
   // and an open dropdown aren't cut off by the 30 s refresh or a machine update.
   const active = document.activeElement;
   if ((active instanceof HTMLInputElement || active instanceof HTMLSelectElement) && el.contains(active) && active.closest('.machine-folder-add')) {
-    active.addEventListener('blur', () => setTimeout(renderMachineList), { once: true });
+    if (!redrawWaits) {
+      redrawWaits = true;
+      // A beat after the blur, so a click that blurred the box (Add folder) still lands before the card is replaced.
+      active.addEventListener('blur', () => setTimeout(() => ((redrawWaits = false), renderMachineList()), 300), { once: true });
+    }
     return;
   }
   view.machineOpen ??= new Set();

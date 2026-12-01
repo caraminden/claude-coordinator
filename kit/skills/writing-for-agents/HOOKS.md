@@ -27,7 +27,7 @@ Prefer a narrow matcher and the end of a turn over every call.
 | `test-first.ts` | PostToolUse on edits, Bash (runs inside `run.ts`) | A source edit before any red test run | reminds, once per session |
 | `any-nudge.ts` | PostToolUse on Write, Edit, MultiEdit to a `.ts`/`.tsx` file (runs inside `run.ts`) | An edit that raises the file's count of explicit `any`, `as unknown as` and `@ts-ignore`-style comments (#1789) | adds context, each time |
 | `flail-brake.ts` | PostToolUse on edits, Bash (runs inside `run.ts`) | Same test red three times with no edit | reminds, once per streak |
-| `batch-nudge.ts` | PostToolUse on Read, Grep, Glob, Bash, edits (runs inside flail-brake.ts) | Third single read-only call in a row, even-numbered minions only; a trial (#1278, live 2026-11-20, planned for a week; the code sets no end date) | reminds, once per run |
+| `batch-nudge.ts` | PostToolUse on Read, Grep, Glob, Bash, edits (runs inside flail-brake.ts) | Third single read-only call in a row, even-numbered minions only; a trial (#1278, picked 2026-11-20, planned for a week; the code sets no end date) | reminds, once per run |
 | `retro-log.ts` | PostToolUse on Bash (inside `run.ts`), Stop, SubagentStop | Writes the retro log the other modes count into | counts |
 | `run.ts` | PostToolUse on Bash (and PostToolUseFailure on Bash), file tools, Read, Grep, Glob | Runs test-first, any-nudge, flail-brake (with batch-nudge), retro-log and seen.ts in one node process, in hooks.json's old order (#1296) | as each check |
 | `hook-input.ts` | none: not a hook | The types of the hook input and transcript lines the hooks read (#1799) | none |

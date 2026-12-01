@@ -1,4 +1,5 @@
 // Claude Coordinator: a shared web UI over headless Claude Code sessions.
+import { RepoToolsReader } from './src/ci-tools-repo.ts';
 import { fillFor, retroWake } from './src/cabal-start.ts';
 import { cores as hostCores } from './src/host-signals.ts'; // first: a test server's fixed zone (TZ) is set before any module reads the clock (#1485)
 import { flagUnbacked, FLAG_KEY } from './src/backup-flag.ts';
@@ -2506,6 +2507,7 @@ if (!BOOT_CHECK)
   });
 // The CI desktop's load (#534): the runner agents' samples and CI health's jobs become a verdict per PC; one that
 // holds is a quiet Mandate item for every admin, cleared when it ends.
+const repoTools = new RepoToolsReader(store);
 const ciLoad = new CiLoad(store, {
   jobs: () => store.listProjects().map((project) => ({ project, jobs: ciHealth.recent.get(project.id) ?? [] })),
   hosts: () => machines.runnerHosts(),
@@ -2831,6 +2833,7 @@ function poolPcs(): PoolPc[] {
 const runnerPool = new RunnerPool({
   scheme: (repo) => {
     const p = schemeOf(repo);
+    if (p) void repoTools.look(p);
     return p ? { id: p.id, name: p.name, rust: buildsRust(p), tools: schemeTools(store, p.id) } : null;
   },
   first: () => liveSlug,
@@ -3363,6 +3366,7 @@ const app: App = {
   runnerJobs,
   runnerSlots,
   ciLoad,
+  repoTools,
   heavyDir: join(DATA_DIR, 'projects', '.heavy'),
   ciHealth,
   ciStore,

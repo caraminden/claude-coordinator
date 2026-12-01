@@ -73,24 +73,28 @@ export function toolsBlock(s, member, redraw) {
   /** @param {string} id @param {boolean} on */
   const pick = (id, on) => {
     const was = t.picked;
+    const wasRepo = t.repo;
     const next = t.catalog.map((c) => c.id).filter((x) => (x === id ? on : was.includes(x)));
     optimistic({
       key: `ci-tools:${s.id}`,
       label: `change ${s.name}'s CI tools`,
       apply: () => {
         t.picked = next;
+        if (t.repo) t.repo = { ...t.repo, more: t.repo.more.filter((m) => !next.includes(m.id)) };
         sent.set(s.id, { picked: next, tools: t, at: Date.now() });
         redraw();
       },
       send: () => api(`api/projects/${s.id}/ci-tools`, { method: 'PUT', body: { tools: next } }),
       undo: () => {
         t.picked = was;
+        t.repo = wasRepo;
         sent.delete(s.id);
         redraw();
       },
     })
       .then((/** @type {CiTools & { tools: string[] }} */ r) => {
         t.picked = r.picked;
+        t.repo = r.repo;
         t.machines = r.machines;
         redraw();
       })
@@ -130,6 +134,8 @@ export function toolsBlock(s, member, redraw) {
         h('label', { class: 'ci-tool-pick' }, h('input', { type: 'checkbox', checked: t.picked.includes(c.id), disabled: !member, onchange: (/** @type {Event} */ e) => pick(c.id, /** @type {HTMLInputElement} */ (e.target).checked) }), h('span', {}, h('b', {}, c.name), ' ', h('span', { class: 'muted small' }, c.what))),
       ),
     ),
+    t.repo?.filled ? h('p', { class: 'look-prose muted small' }, `Ticked by itself from what the repo shows: ${t.repo.found.map((f) => `${name(f.id)} (${f.why})`).join('; ')}. Change it any time; a pick of yours is never overwritten.`) : '',
+    ...(t.repo?.more ?? []).map((m) => h('div', { class: 'ci-tool-more' }, toneChip('info', 'Repo also uses'), ' ', h('b', {}, name(m.id)), ' ', h('span', { class: 'muted small' }, `(${m.why}) `), member ? h('button', { class: 'btn small', onclick: () => pick(m.id, true) }, 'Add') : '')),
     rows.size ? h('h4', { class: 'ci-tools-where' }, 'Where each stands') : '',
     rows.size
       ? h(

@@ -1,6 +1,7 @@
 // Machines: people list and manage them; a machine's agent connects with its own token; a minion's
 // turn opens sessions to one and sends them messages.
 import { CI_TOOLS, schemeTools, setSchemeTools, toolsOf } from '../ci-tools.ts';
+import { markPicked, repoView } from '../ci-tools-repo.ts';
 import { boxCapacity } from '../box-capacity.ts';
 import { HOST_SAMPLE_KEEP_MS } from '../db-rows.ts';
 import { appOwners, hostLoad } from '../host-load.ts';
@@ -544,7 +545,8 @@ const people = { who: ['person'], refuse: 'Only people manage machines' } as con
 function toolsView(app: App, projectId: number) {
   const p = app.store.getProject(projectId);
   const machines = p ? app.store.listMachines().filter((m) => lendsCi(app.store, m, p)) : [];
-  return { catalog: CI_TOOLS, picked: schemeTools(app.store, projectId), machines: machines.map((m) => ({ name: m.name, vm: isVm(m), found: toolsOf(app.ciLoad.tools.get(m.id), app.machines.runnerMsvc.get(m.id)), install: app.machines.toolInstalls.view(m.id) })) };
+  if (p) void app.repoTools?.look(p);
+  return { repo: repoView(app.store, projectId), catalog: CI_TOOLS, picked: schemeTools(app.store, projectId), machines: machines.map((m) => ({ name: m.name, vm: isVm(m), found: toolsOf(app.ciLoad.tools.get(m.id), app.machines.runnerMsvc.get(m.id)), install: app.machines.toolInstalls.view(m.id) })) };
 }
 
 const ctxToken = (req: Ctx['req']) => (req.headers.authorization ?? '').match(/^Bearer (cmt_[\w-]+)$/)?.[1] ?? '';
@@ -775,6 +777,7 @@ export const machineRoutes: Route[] = [
     async handler({ req, res, app, project }) {
       const body = (await readJson(req)) as { tools?: unknown };
       const tools = setSchemeTools(app.store, project.id, body.tools);
+      markPicked(app.store, project.id);
       return json(res, 200, { tools, ...toolsView(app, project.id) });
     },
   },

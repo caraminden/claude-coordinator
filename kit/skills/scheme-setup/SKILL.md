@@ -180,6 +180,12 @@ it, or the plan's By hand part says it lacks one, that tool goes on one card to 
 exact install command in a tagged block (`bash` or `powershell-admin`). A `no MSVC` or a tool a workflow step can't install gets the
 same card. The first CI run waits for the owner's answer.
 
+**Windows CI tools** need no step of yours: Citadel reads the repo's default branch (a `*.csproj` or `global.json` naming .NET 8, a
+Godot 4.7 C# `project.godot`, a workflow asking for a GPU) and ticks the scheme's "Tools its Windows jobs need" on its CI page by
+itself, once the setup commit that adds those files is on that branch; a person's own pick is never overwritten. After the setup ships,
+name in your done note the tools it ticked (the CI page says "Ticked by itself from what the repo shows") and any the repo shows that it
+left unticked.
+
 *Done when* `git config core.hooksPath` prints `.githooks`, `tools/guard.sh --self-test` ends `0 failed`, a push to main through
 `.githooks/pre-push` exits 1, no job's `runs-on` is a bare hosted runner, and with CI on, every toolchain tool is on a lending
 computer or on a card to its owner.

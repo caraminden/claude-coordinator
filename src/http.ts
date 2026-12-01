@@ -1,4 +1,5 @@
 // HTTP plumbing for the API: one error type, JSON in and out, and the checks on what a request sends.
+import type { RepoToolsReader } from './ci-tools-repo.ts';
 import type { HeavyPlacer } from './heavy-place.ts';
 import type { RunnerPool } from './runner-pool.ts';
 import type { Answer, Ask } from './scheduler.ts';
@@ -428,6 +429,8 @@ export interface App {
   heavyDir?: string;
   /** Closed minions' processes (src/reaper.ts, #1365): what runs from which minion, for the host load; absent in tests that don't need it. */
   reaper?: Pick<Reaper, 'running'>;
+  /** Reads each scheme's repo for the CI tools it needs (src/ci-tools-repo.ts); absent in tests that don't need it. */
+  repoTools?: Pick<RepoToolsReader, 'look'>;
   /** The CI page's snapshot (#968); absent in tests that don't need it. */
   ciHealth?: Pick<CiHealth, 'snapshot' | 'redBrief' | 'named' | 'runsSince' | 'broken'>;
   /** The Status page's data and perigee's memory and disk sampler (#1123); absent in tests that don't need it. */

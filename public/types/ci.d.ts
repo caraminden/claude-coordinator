@@ -414,6 +414,8 @@ export interface CiProblem {
 export interface CiTools {
   catalog: { id: string; name: string; what: string; perf?: true }[];
   picked: string[];
+  /** What its repo showed it needs (src/ci-tools-repo.ts): `filled` the pick was ticked from it, `more` what it shows that isn't picked. */
+  repo?: { found: { id: string; why: string }[]; filled: boolean; more: { id: string; why: string }[] };
   /** `install`: Citadel's ask that its runner agent install tools there (src/tool-install.ts), or null. */
   machines: { name: string; vm: boolean; found: Record<string, boolean> | null; install?: { state: 'asked' | 'running' | 'done' | 'failed'; since: number; tools: string[]; at?: number; why?: string } | null }[];
 }

@@ -28,11 +28,14 @@ flake_one() {
 
 # <function>: runs it on each red job's lines of $failed alone, as $failed (#2209: a run on GitHub is 20 shards, each with its
 # own reruns, and gh's lines are "<job>\t<step>\t<time> …"; a log with no job is one), and fails if it fails on any.
+# A local, not a "failed=… cmd" prefix: that exports it to every command the function runs, and a shard log over 128 KiB
+# then fails each exec with "Argument list too long" (#2591).
 each_job() {
-  local job rc=0
+  local job rc=0 all=$failed failed
   while IFS= read -r job; do
-    if [ -z "$job" ]; then "$@" || rc=1; else failed=$(awk -F '\t' -v j="$job" 'NF > 2 && $1 == j' <<<"$failed") "$@" || rc=1; fi
-  done < <(awk -F '\t' 'NF > 2 { print $1 }' <<<"$failed" | sort -u | grep . || echo)
+    if [ -z "$job" ]; then failed=$all; else failed=$(awk -F '\t' -v j="$job" 'NF > 2 && $1 == j' <<<"$all"); fi
+    "$@" || rc=1
+  done < <(awk -F '\t' 'NF > 2 { print $1 }' <<<"$all" | sort -u | grep . || echo)
   return $rc
 }
 

@@ -393,3 +393,24 @@ test('G: a sharded run counts skipped tests and names failing files in every red
   assert.match(labels, /failed again alone test\/real\.test\.ts/);
   assert.match(labels, /failed in the full run, passed alone test\/b\.test\.ts/);
 });
+
+// #2591: a red shard whose log is over Linux's 128 KiB limit on one environment string. each_job handed each shard's lines
+// to its judge as a prefix assignment, which exports them to every command the judge runs: each exec failed with
+// "Argument list too long", so a ship of flakes only was judged red and a real failure lost its label.
+test('G: a shard log over 128 KiB is judged like a small one (#2591)', () => {
+  const at = (job: string, line: string) => `${job}\\tthe full suite\\t2026-12-01T08:01:09.3414420Z ${line}`;
+  const head = (job: string) => at(job, 'run-tests: 1 test file(s) failed; rerunning each alone once to tell load from a real failure');
+  const flaky = (job: string, f: string) => [head(job), at(job, `run-tests: ${f}: failed in the full run, passed alone: likely load, not your change (1-minute load 3.10)`)];
+  // 3000 lines of about 100 bytes in shard (9), ahead of its rerun: about 300 KiB.
+  const big = `filler=$(for ((i = 0; i < 3000; i++)); do printf 'shard (9)\\tthe full suite\\t2026-12-01T08:00:00.0000000Z ok %d - %080d\\n' "$i" 0; done)`;
+  const failed = (lines: string[]) => `${big}\nfailed="$filler"$'\\n${lines.join('\\n')}' burn_red=''\n[ "\${#failed}" -gt 200000 ] || echo small`;
+  const flakes = failed([...flaky('shard (9)', 'test/b.test.ts'), ...flaky('shard (3)', 'test/a.test.ts')]);
+  assert.equal(run({ script: `${flakes}\nflake_only || echo red` }).out, 'test/a.test.ts, test/b.test.ts\n');
+  assert.equal(run({ script: `${flakes}\ntrain_failing` }).out, 'test/a.test.ts\ntest/b.test.ts\n');
+  const mixed = failed([head('shard (9)'), at('shard (9)', 'run-tests: test/real.test.ts: failed again alone: a real failure'), ...flaky('shard (3)', 'test/a.test.ts')]);
+  assert.equal(run({ script: `${mixed}\nflake_only || echo red` }).out, 'red\n');
+  assert.equal(run({ script: `${mixed}\ntrain_real` }).out, 'test/real.test.ts\n');
+  const labels = run({ script: `${mixed}\ntrain_labels` }).out;
+  assert.match(labels, /failed again alone test\/real\.test\.ts/);
+  assert.match(labels, /failed in the full run, passed alone test\/a\.test\.ts/);
+});

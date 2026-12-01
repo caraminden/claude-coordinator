@@ -190,7 +190,7 @@ test("the timeline shows a reader outside the lead's scheme no log, no other ask
   store.addCabalLog(lead.id, '#1', 'SECRET-LOG');
   store.addCabalAsk(lead.id, theirs.id, 'SECRET-ASK', false);
   store.addCabalAsk(lead.id, mine.id, 'AWAY-ASK', false);
-  store.addEvent(theirs.id, 'note', { text: 'Shipped abc1234 SECRET-SHIP' });
+  store.addEvent(theirs.id, 'note', { text: 'Shipped abc1234: SECRET-SHIP. Risk low: x. Live now.' });
   const whole = (await readBoard(store, lead.id, { parked: () => false }))!;
 
   const outside = timelineText(
@@ -270,6 +270,18 @@ test('a member with a Shipped note reads shipped only when not at work (#2451)',
   assert.equal(state('Shipped running'), 'running', 'back at work after its ship');
   assert.equal(state('Shipped sealed'), 'sealed');
   assert.equal(b.counts.merged, 2);
+});
+
+test("the server's dismissal note after a ship doesn't hide the ship note (#2546)", async () => {
+  const lead = minion('Plot 10 lead', null, null, 0);
+  const gone = minion('Shipped and dismissed', null, null, 0);
+  store.addEvent(gone.id, 'note', { text: 'Shipped abc1234 "x": docs. Risk low: small. Live now.' });
+  store.addEvent(gone.id, 'note', { text: 'Shipped and live, so the server dismissed this minion.' });
+  store.joinCabal(gone.id, lead.id, p.id, gone.title);
+  store.updateTicket(gone.id, { status: 'closed' });
+  const b = (await readBoard(store, lead.id, deps))!;
+  assert.deepEqual([b.members[0].state, b.members[0].risk, b.counts.merged], ['shipped', 'low', 1]);
+  assert.equal(store.shipNotes(gone.id).length, 1, 'one ship in the timeline and for ship failures');
 });
 
 test('a member whose ship is handed off (queued, in CI, deploying) is shipping, not idle (#2444)', async () => {

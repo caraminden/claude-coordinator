@@ -1,6 +1,7 @@
 // Releases, app deploys and what shipped (#1313: src/db.ts by area).
 import type { ContraptionDeployRow, ReleaseRow, TicketKind } from '../db-rows.ts';
 import type { Store } from '../db.ts';
+import { parseShipNote } from '../ship-risk.ts';
 
 export const releaseQueries = {
   /** A scheme's releases of one target started or live since `since`, oldest first (#1123). */
@@ -59,14 +60,16 @@ export const releaseQueries = {
 
   /** A minion's newest ship note ("Shipped …" or "Merged into …"), for its risk label on a cabal board (#2090). */
   lastShipNote(this: Store, ticketId: number): string | null {
-    const r = this.db.prepare(`SELECT data FROM events WHERE ticket_id = ? AND kind = 'note' AND (data LIKE '{"text":"Shipped %' OR data LIKE '{"text":"Merged %') ORDER BY id DESC LIMIT 1`).get(ticketId) as { data: string } | undefined;
-    return r ? String(JSON.parse(r.data).text ?? '') : null;
+    return this.shipNotes(ticketId).at(-1)?.text ?? null;
   },
 
-  /** Every "Shipped …" or "Merged …" note of a minion, oldest first: a cabal's timeline (#2096). */
+  /**
+   * A minion's ship notes, oldest first: a cabal's timeline (#2096). Only what parseShipNote reads: the server's
+   * "Shipped and live, so the server dismissed this minion." follows each one and is no ship (#2546).
+   */
   shipNotes(this: Store, ticketId: number): { text: string; at: number }[] {
     const rows = this.db.prepare(`SELECT data, created_at FROM events WHERE ticket_id = ? AND kind = 'note' AND (data LIKE '{"text":"Shipped %' OR data LIKE '{"text":"Merged %') ORDER BY id`).all(ticketId) as { data: string; created_at: number }[];
-    return rows.map((r) => ({ text: String(JSON.parse(r.data).text ?? ''), at: r.created_at }));
+    return rows.map((r) => ({ text: String(JSON.parse(r.data).text ?? ''), at: r.created_at })).filter((n) => parseShipNote(n.text));
   },
 
   /** Record a release of a scheme's target (src/releases.ts). */

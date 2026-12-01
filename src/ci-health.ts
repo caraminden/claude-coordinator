@@ -60,6 +60,7 @@ import { pacific, pacificDay } from './pacific.ts';
 import { failuresIn, ghText } from './flake-evidence.ts';
 
 import { thrown } from './thrown.ts';
+import { unstickScheme } from './ci-unstick.ts';
 import type { LongJob } from './long-jobs.ts';
 import type { Oversize } from './pool-oversize.ts';
 import {
@@ -623,6 +624,8 @@ export class CiHealth {
     const all: Job[] = [];
     for (const r of runs) all.push(...(await this.jobs(slug, r, as)));
     await this.sweepOrphans(p, slug, runs, as, now);
+    const io = { read: <T>(path: string) => this.read<T>(path, as, true), post: (path: string, f?: Record<string, string>) => (this.deps.post ?? ghPost)(path, as, f) };
+    out.push(...(await unstickScheme(this.store, p, slug, runs, now, io)));
     this.recent.set(p.id, all);
     const prevStarved = saved.problems?.find((x) => x.key === 'starved');
     const seals = deliveriesOf(this.store, 'runners_back', { states: ['waiting'] }).flatMap((r) => (r.project_id === p.id && r.met_at == null && r.payload.starved_at ? [{ ticket: r.to_id, since: r.payload.starved_at }] : []));

@@ -307,7 +307,15 @@ function world({ delve = false } = {}) {
     else if (gh.files.has(/\/contents\/\.github\/workflows\/([^?]+)/.exec(path)?.[1] ?? '')) body = { content: Buffer.from(gh.files.get(/workflows\/([^?]+)/.exec(path)![1])!).toString('base64') };
     else if (/^repos\/caraminden\/[^/]+$/.test(path)) body = { default_branch: 'main' };
     else if (/\/runs\/\d+\/jobs/.test(path)) body = { jobs: gh.jobs.get(Number(/runs\/(\d+)\//.exec(path)![1])) ?? [] };
-    else if (/check-runs\/\d+\/annotations/.test(path)) body = gh.notes.get(Number(/check-runs\/(\d+)\//.exec(path)![1])) ?? [{ message: BILLING, annotation_level: 'failure' }];
+    // One run read on its own, and a workflow's runs by status (#2582: is a pending run's concurrency group free?).
+    else if (/\/actions\/runs\/\d+$/.test(path)) {
+      const r = gh.runs.find((x) => x.id === Number(/runs\/(\d+)$/.exec(path)![1]));
+      if (!r) return { status: 404, etag: null, body: { message: 'Not Found' } };
+      body = r;
+    } else if (/\/actions\/workflows\/\d+\/runs\?status=\w+&per_page=100$/.test(path)) {
+      const [, wf, st] = /workflows\/(\d+)\/runs\?status=(\w+)&/.exec(path)!;
+      body = { workflow_runs: gh.runs.filter((r) => r.workflow_id === Number(wf) && r.status === st) };
+    } else if (/check-runs\/\d+\/annotations/.test(path)) body = gh.notes.get(Number(/check-runs\/(\d+)\//.exec(path)![1])) ?? [{ message: BILLING, annotation_level: 'failure' }];
     else return { status: 404, etag: null, body: { message: 'Not Found' } };
     const tag = etagOf(body);
     return etag === tag ? { status: 304, etag: tag, body: null } : { status: 200, etag: tag, body };
@@ -2684,4 +2692,41 @@ test("a ship's push-to-verdict is handed over with its tier from a shard's log, 
   got.clear();
   await health.tick(NOW + 5 * HOUR);
   assert.deepEqual(Object.fromEntries(got), { 103: undefined, 106: undefined });
+});
+
+test('a run GitHub leaves pending past STUCK_MS with its concurrency group free is cancelled and re-run once (#2582)', async () => {
+  const w = world();
+  const posts: string[] = [];
+  // Peek's main desktop run 46726867362 on Dec 1: pending 12 min, its only job queued; the run before it was cancelled 11 min ago.
+  const stuck = runOf({ id: 46726867362, status: 'pending', conclusion: null, path: '.github/workflows/desktop.yml', created_at: iso(12 * MIN), updated_at: iso(12 * MIN) });
+  const before = runOf({ id: 46726852322, status: 'completed', conclusion: 'cancelled', created_at: iso(13 * MIN), updated_at: iso(11 * MIN) });
+  w.gh.runs = [stuck, before];
+  w.gh.jobs.set(stuck.id, [job({ run_id: stuck.id, name: 'plan', status: 'queued', conclusion: null, runner_name: '', created_at: iso(12 * MIN), labels: ['self-hosted', 'peek-auras-ci'] })]);
+  w.gh.files.set('desktop.yml', 'name: desktop\non: [push, workflow_dispatch]\nconcurrency:\n  group: desktop-${{ github.ref }}\n  cancel-in-progress: true\njobs: {}\n');
+  const post = async (path: string) => {
+    posts.push(path);
+    if (path.endsWith('/cancel')) (stuck.status = 'completed'), (stuck.conclusion = 'cancelled');
+    if (path.endsWith('/rerun')) (stuck.status = 'queued'), (stuck.conclusion = null);
+    return { status: path.endsWith('/cancel') ? 202 : 201 };
+  };
+  const health = new CiHealth(w.store, { ...w.deps, post });
+  await health.tick(NOW);
+  assert.deepEqual(posts, ['repos/caraminden/peek-auras/actions/runs/46726867362/cancel', 'repos/caraminden/peek-auras/actions/runs/46726867362/rerun']);
+  // Its rerun sits pending again: no second cancel, ever, for this run.
+  stuck.status = 'pending';
+  await health.tick(NOW + 5 * MIN);
+  await health.tick(NOW + 15 * MIN);
+  assert.equal(posts.length, 2, 'never twice for one run');
+  // Each step is a health event; the stuck re-run is told: an alert for its people, once.
+  const logged = w.store.healthEventsSince(['ci-unstick'], 0).map((e) => e.detail);
+  assert.deepEqual(
+    logged.map((d) => /^Peek Auras: (cancelled|re-ran|run \d+ .*couldn't start it again: its re-run sat pending again)/.test(d)),
+    [true, true, true],
+  );
+  assert.ok(logged.every((d) => d.includes('46726867362')));
+  const open = w.store.getSetting<{ problems?: Problem[] }>(`ci-health:${w.peek.id}`)?.problems ?? [];
+  assert.deepEqual(
+    open.filter((x) => x.key.startsWith('unstick:')).map((x) => x.key),
+    ['unstick:46726867362'],
+  );
 });

@@ -1174,7 +1174,7 @@ export class RunnerPool {
     const fitJobOf = (repo: string, name: string, os: Os | null, id: number, size: number): FitJob => {
       const s = this.d.scheme(repo);
       const labels = labelsOf(repo, id);
-      return { profile: model!.profile(repo, name, os), spec: s && labels.length ? needsOf(labels, s.name, s.rust).size : size };
+      return { profile: model!.profile(repo, name, os), spec: s && labels.length ? needsOf(labels, s.name, s.rust).size : size, name };
     };
     const fitFor = (m: PoolPc): PoolMachine['fit'] => {
       const place = model && m.model && !(m.vm ?? m.session) ? fitPlaceOf(m, model.kwin(m.id), now, POOL.pcShare) : null;
@@ -1186,7 +1186,7 @@ export class RunnerPool {
       ];
       return { place, running, risk: model!.risk(m.id) };
     };
-    const fitted = new Map(pcs.flatMap((m) => (fitFor(m) ? [[m.id, fitFor(m)!] as const] : [])));
+    const fitted = new Map(pcs.flatMap((m) => [[m.id, fitFor(m)] as const]).flatMap(([id, f]) => (f ? [[id, f] as const] : [])));
     const machines = pcs.map(({ hosts: _, cpu: __, peak: ___, model: ____, share, pc, ...m }) => ({
       ...m,
       ...(fitted.has(m.id) ? { fit: fitted.get(m.id) } : {}),
@@ -1237,7 +1237,8 @@ export class RunnerPool {
             place: (machine) => fitted.get(machine),
             job: (key) => {
               const o = open.get(key);
-              if (o) return fitJobOf(o.repo, o.name, osOfRunner(o.runner), o.id, o.size);
+              // Booked but on no runner yet: its OS is the waiting job's, so it counts as the pool counts its runner.
+              if (o) return fitJobOf(o.repo, o.name, osOfRunner(o.runner) ?? waiting.find((j) => `${j.repo}#${j.id}` === key)?.needs.os ?? null, o.id, o.size);
               const r = [...this.started.values()].find((x) => `${x.repo}#${x.job}` === key);
               return r && fitJobOf(r.repo, r.jobName, osOfRunner(r.name), r.job, r.size);
             },

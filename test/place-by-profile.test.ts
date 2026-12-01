@@ -163,6 +163,8 @@ test("the gate: with the pool's model, a switched-on machine's CI jobs come from
   const ask = (key: string, j: FitJob) => ({ kind: 'ci' as const, key, machine: 1, scheme: PEEK, size: 17, since: NOW - MIN, seq: 3, needs: { os: 'linux' as const }, job: j });
   // Two builds just started, by the books: a third waits for their bursts; without the model the books' 34 threads say the same in the old words.
   assert.match(gate.ask([ask('o/peek#3', build)], model).get('o/peek#3')!, /would pass 90% if this CI job bursts beside the 2 running/);
+  // With the job's name, as the pool sends it, the line names it.
+  assert.match(gate.ask([ask('o/peek#3', { ...build, name: 'build' })], model).get('o/peek#3')!, /would pass 90% if this build bursts beside the 2 running/);
   assert.match(gate.ask([ask('o/peek#3', build)]).get('o/peek#3')!, /^room on cara-desktop: needs 17 threads/);
   // One build there: a second booked now (a lease, not started) counts as a whole run ahead for the ask after it.
   rows.pop();

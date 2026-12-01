@@ -168,6 +168,8 @@ export interface FitPlace {
 export interface FitJob {
   profile: Profile | null;
   spec: number;
+  /** Its job's name, for the waiting line's words. */
+  name?: string;
 }
 
 /** A job running there: its kind, and when it started (jobs started together are at the same step). */

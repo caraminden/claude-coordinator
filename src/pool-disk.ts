@@ -1,5 +1,5 @@
-// Citadel's disk on a lent PC (friends' PCs F3): its cap, what is used and what the runner agent is told. Moved whole out of
-// src/runner-pool.ts (#2543, its size budget), which still exports these.
+// Citadel's disk on a lent PC (friends' PCs F3): its cap, what is used and what the runner agent is told.
+// src/runner-pool.ts exports these too.
 import type { Os } from './runner-pool.ts';
 
 /**

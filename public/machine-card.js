@@ -440,10 +440,11 @@ const heldLabel = (held) => {
  */
 function selfCheckLine(cur) {
   const s = cur.self_check;
-  if (!s || !s.ran) return h('p', { class: 'muted small' }, 'CI over 90%: no CI ran here in the last day.');
+  if (!s) return h('p', { class: 'muted small' }, "CI over 90%: not counted yet. The count comes from this PC's Windows runner agent, and none has sent a reading in the last day.");
+  if (!s.ran) return h('p', { class: 'muted small' }, 'CI over 90%: no CI ran here in the last day.');
   const pct = Math.round((s.over / s.ran) * 1000) / 10;
   const chance = s.risk > 0 ? `1 burst in ${Math.round(1 / s.risk)}` : 'no burst';
-  return h('p', { class: 'muted small' }, `CI over 90%: ${Math.round(s.over)} of the ${Math.round(s.ran)} minutes CI ran here in the last day (${pct}%).`, cur.profile ? ` Past 2% it starts jobs more carefully for a day: now ${chance} may pass 90%.` : '');
+  return h('p', { class: 'muted small' }, `CI over 90%: ${Math.round(s.over)} of the ${Math.round(s.ran)} minutes CI ran here in the last day (${pct}%). Past 2% it starts jobs more carefully for a day: now ${chance} may pass 90%.`);
 }
 
 /**
@@ -547,7 +548,7 @@ function mannersPart(m, c, redraw, host = '') {
       check('scheduler', 'Book jobs and turns via the scheduler (new)'),
       // The profile model placing CI (#2543): off, CI's room here is counted by booked sizes as before.
       check('profile', 'Start CI jobs by their measured profiles (new)'),
-      selfCheckLine(cur),
+      cur.profile ? selfCheckLine(cur) : null,
       h(
         'p',
         { class: 'muted small' },

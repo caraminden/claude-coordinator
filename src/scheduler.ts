@@ -508,7 +508,7 @@ export function place(i: PlaceIn): Answer[] {
     const refused = fitOn(best);
     if (refused && fj) {
       // The model's words for the wait; held for only when it would fit once the CI there ends.
-      const words = waitWords(best.p.name, ONE.ci, best.fitRan.length, refused) + away;
+      const words = waitWords(best.p.name, fj.name ?? ONE.ci, best.fitRan.length, refused) + away;
       if (i.now - a.since < SCHED.bigHoldMs) return { state: 'waiting', at: best, why: words };
       if (!modelFits(best.p.fit!.place, [], fj, { seed, risk: best.p.fit!.risk }).ok) return { state: 'waiting', at: best, why: `${words}; the PC's own use leaves too little to hold it for` };
       return { state: 'waiting', at: best, hold: best, why: `${words}; nothing smaller starts there meanwhile` };

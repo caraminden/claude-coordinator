@@ -731,7 +731,7 @@ export function renderUsage(next = usage) {
       .join('\n');
   }
   for (const el of /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('.usage:not(.codex)'))) renderCodexSwitch(el), renderGeminiChip(el);
-  for (const el of /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('.codex-toggle'))) syncToggle(el);
+  for (const el of /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('.codex-toggle:not(.gemini-toggle)'))) syncToggle(el);
   for (const el of /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('.codex-windows'))) fillCodexWindows(el);
 }
 

@@ -9,6 +9,10 @@ import { Containers } from './containers.ts';
 import type { GeminiUsage } from './gemini.ts';
 import { thrown } from './thrown.ts';
 
+/** What it uses of the person's Claude container and of podman. */
+type GeminiClaude = Pick<ClaudeLink, 'volumeHome' | 'serverLogin' | 'name' | 'ensure'>;
+type GeminiContainers = Pick<Containers, 'status' | 'exec'>;
+
 export type GeminiState = 'no container' | 'not linked' | 'starting' | 'waiting' | 'checking' | 'linked';
 
 export interface GeminiStatus {
@@ -40,12 +44,12 @@ const CODE_WAIT_MS = 60_000;
 export class GeminiLink {
   private logins = new Map<number, Login>();
   private usageAt = new Map<number, number>();
-  private claude: ClaudeLink;
-  private containers: Containers;
+  private claude: GeminiClaude;
+  private containers: GeminiContainers;
   private get: (k: string) => unknown;
   private set: (k: string, v: unknown) => void;
 
-  constructor(claude: ClaudeLink, settings: { get: (k: string) => unknown; set: (k: string, v: unknown) => void }, containers = new Containers()) {
+  constructor(claude: GeminiClaude, settings: { get: (k: string) => unknown; set: (k: string, v: unknown) => void }, containers: GeminiContainers = new Containers()) {
     this.claude = claude;
     this.containers = containers;
     this.get = settings.get;
@@ -206,7 +210,7 @@ export function parseUsage(text: string, now = Date.now()): GeminiUsage {
       const name =
         l
           .slice(0, pct.index)
-          .replace(/[:\-–—|█░▓▒\s[\]]+$/u, '')
+          .replace(/[:\-–—|│┃█░▓▒\s[\]]+$/u, '')
           .trim() || 'Usage';
       const left = /\b(left|remaining)\b/i.test(l);
       const resets = /resets?\s+(?:in|at|on)?\s*([^|()]+?)\s*(?:[|)]|$)/i.exec(l)?.[1] ?? null;

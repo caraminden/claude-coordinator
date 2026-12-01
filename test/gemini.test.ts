@@ -1,0 +1,205 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, test } from 'node:test';
+import { geminiLines, geminiTop } from '../public/geminiusage.js';
+import { AltThreads } from '../src/alt-threads.ts';
+import { codexSwitchKey, codexThreadKey } from '../src/codex.ts';
+import { Store } from '../src/db.ts';
+import { geminiModelFor, geminiSwitchKey, geminiThreadKey, isGeminiModel } from '../src/gemini.ts';
+import { GeminiLink, geminiLinkedKey, parseUsage, signInUrl, usageText } from '../src/gemini-link.ts';
+import { Runner } from '../src/runner.ts';
+import { testPins } from './helpers.ts';
+
+testPins();
+
+// Gemini as a third runner (#2583, ADR 0049): the model map, the sign-in's parsing and states, the switch (one of
+// Gemini's and Codex's at a time), the usage it keeps, and the hand-over to and from Claude.
+const root = mkdtempSync(join(tmpdir(), 'gemini-'));
+// timing-ok: own temp dir
+after(() => rmSync(root, { recursive: true, force: true }));
+
+test('a Claude pick maps to the Gemini model of its tier, the effort to its thinking level', () => {
+  const rows: [string | null, string | null, string][] = [
+    ['claude-opus-5-5', 'high', 'gemini-4-neon-high'],
+    ['claude-fable-5-2', 'max', 'gemini-4-neon-xhigh'],
+    ['claude-sonnet-5-5', 'medium', 'gemini-4-carbon-medium'],
+    ['claude-sonnet-5-5', 'max', 'gemini-4-carbon-high'],
+    ['claude-haiku-5-5', 'low', 'gemini-4-hydrogen-low'],
+    [null, null, 'gemini-4-carbon-high'],
+    ['gemini-4-hydrogen', 'xhigh', 'gemini-4-hydrogen-xhigh'],
+    ['gemini-4-neon', 'nonsense', 'gemini-4-neon-high'],
+  ];
+  for (const [model, effort, want] of rows) assert.equal(geminiModelFor(model, effort), want, `${model} ${effort}`);
+  assert.ok(isGeminiModel('gemini-4-carbon'));
+  assert.ok(!isGeminiModel('gemini-4-carbon-high'), 'a level suffix is agy’s id, not a pick');
+  assert.ok(!isGeminiModel('gpt-6-astra'));
+});
+
+test("the sign-in link is read from agy's output once it is whole", () => {
+  const out = 'Authentication required. Please visit the URL to log in:\n  https://accounts.google.com/o/oauth2/auth?client_id=x&scope=y\n\nWaiting for authentication (timeout 60s)...\nOr, paste the authorization code here and press Enter:';
+  assert.equal(signInUrl(out), 'https://accounts.google.com/o/oauth2/auth?client_id=x&scope=y');
+  assert.equal(signInUrl('Authentication required. Please visit the URL to log in:\n'), null, 'no link yet');
+  assert.equal(signInUrl('Please visit the URL to log in: https://evil.example/x'), null, "only Google's sign-in");
+  assert.equal(usageText(`${out}\nWeekly quota: 40% used`), 'Weekly quota: 40% used', 'the report without the sign-in lines');
+});
+
+test('the usage report reads each line with a percent, "left" as the rest of 100', () => {
+  const u = parseUsage('Gemini 4 Neon: 40% used, resets in 3 days\nDaily requests │ 75% remaining │ resets at 5pm\nPlan: Google AI Pro', 7);
+  assert.deepEqual(u, {
+    quotas: [
+      { name: 'Gemini 4 Neon', usedPercent: 40, resets: '3 days' },
+      { name: 'Daily requests', usedPercent: 25, resets: '5pm' },
+    ],
+    tokens: null,
+    updatedAt: 7,
+  });
+  assert.equal(geminiTop(u), 40);
+  assert.equal(geminiTop({ quotas: [], tokens: null, updatedAt: 0 }), null, 'none read yet');
+  assert.deepEqual(geminiLines({ quotas: [], tokens: { input: 100, output: 5, cacheRead: 40 }, updatedAt: 0 }), ['Last turn: 140 tokens in (40 cached), 5 out']);
+});
+
+/** A GeminiLink over a fake container: `models` is what `agy models` answers. */
+function link(opts: { container?: boolean; running?: boolean; models?: { code: number; out: string } }) {
+  const settings = new Map<string, unknown>();
+  const calls: string[][] = [];
+  const claude = { volumeHome: () => (opts.container === false ? null : '/h'), serverLogin: () => false, name: (uid: number) => `citadel-claude-${uid}`, ensure: async () => {} };
+  const containers = {
+    status: async () => ({ state: opts.running === false ? ('stopped' as const) : ('running' as const), spec: null }),
+    exec: async (_name: string, cmd: string[]) => {
+      calls.push(cmd);
+      if (cmd.join(' ') === 'agy models') return { code: opts.models?.code ?? 0, stdout: opts.models?.out ?? 'gemini-4-neon', stderr: '' };
+      return { code: 0, stdout: '', stderr: '' };
+    },
+  };
+  const l = new GeminiLink(claude, { get: (k) => settings.get(k), set: (k, v) => (v === null ? settings.delete(k) : settings.set(k, v)) }, containers);
+  return { l, settings, calls };
+}
+
+test('whether a person is signed in is what their agy says, and only in their own running container', async () => {
+  const none = link({ container: false });
+  assert.equal(none.l.status(1).state, 'no container');
+  await none.l.refresh(1);
+  assert.deepEqual(none.calls, [], 'no container: agy is never asked');
+
+  const stopped = link({ running: false });
+  await stopped.l.refresh(1);
+  assert.deepEqual(stopped.calls, [], 'a stopped container is not started for a check');
+  assert.equal(stopped.l.status(1).state, 'not linked');
+
+  const yes = link({});
+  await yes.l.refresh(1);
+  assert.equal(yes.l.status(1).state, 'linked');
+  assert.equal(yes.settings.get(geminiLinkedKey(1)), true);
+
+  const signedOut = link({ models: { code: 1, out: 'Error: Please sign in to view available models' } });
+  signedOut.settings.set(geminiLinkedKey(1), true);
+  await signedOut.l.refresh(1);
+  assert.equal(signedOut.l.status(1).state, 'not linked', 'agy signed out: so is Settings');
+
+  const flaky = link({ models: { code: 1, out: 'network unreachable' } });
+  flaky.settings.set(geminiLinkedKey(1), true);
+  await flaky.l.refresh(1);
+  assert.equal(flaky.l.status(1).state, 'linked', 'an unrelated failure leaves the login as it was');
+
+  yes.l.signedOut(1);
+  assert.equal(yes.l.status(1).state, 'not linked', 'a turn that found them signed out');
+});
+
+test('a pasted code with no sign-in waiting is refused before agy sees it', () => {
+  const { l } = link({});
+  assert.throws(() => l.code(1, '4/0AbCdEf'), /No Gemini sign-in is waiting/);
+});
+
+test('signing out checks agy really signed out', async () => {
+  const { l, settings, calls } = link({});
+  settings.set(geminiLinkedKey(1), true);
+  await assert.rejects(l.unlink(1), /didn't sign out/, 'agy models still answers: not signed out');
+  assert.equal(l.status(1).state, 'linked');
+  assert.deepEqual(calls.slice(-2), [
+    ['agy', '-p', '/logout'],
+    ['agy', 'models'],
+  ]);
+});
+
+function runner() {
+  const store = new Store(join(root, `r${Math.random().toString(36).slice(2)}.db`));
+  const sent: { type: string; to: number; gemini?: { on: boolean }; codex?: { on: boolean } }[] = [];
+  const r = new Runner(
+    store,
+    (m) => sent.push(m as (typeof sent)[number]),
+    () => ({}),
+    'claude',
+  );
+  r.codexReady = () => null;
+  r.geminiReady = () => null;
+  return { store, r, sent, josh: store.createUser({ name: 'Josh', login: 'josh' }).id, amy: store.createUser({ name: 'Amy', login: 'amy' }).id };
+}
+
+test('only one of the Gemini and Codex switches is on at once, and each says who it told', () => {
+  const { store, r, sent, josh } = runner();
+  assert.equal(r.setCodexSwitch(josh, true), null);
+  assert.equal(r.planUsage.setGeminiSwitch(josh, true), null);
+  assert.equal(store.getSetting(geminiSwitchKey(josh)), true);
+  assert.equal(store.getSetting(codexSwitchKey(josh)), null, 'Gemini on turned Codex off');
+  assert.ok(
+    sent.some((m) => m.type === 'codex' && m.to === josh && m.codex?.on === false),
+    "Codex's bar heard it went off",
+  );
+  assert.equal(r.setCodexSwitch(josh, true), null);
+  assert.equal(store.getSetting(geminiSwitchKey(josh)), null, 'and Codex on turns Gemini off');
+  assert.equal(sent.at(-2)?.type, 'gemini');
+  assert.equal(sent.at(-2)?.gemini?.on, false);
+});
+
+test("the Gemini switch won't go on for someone who isn't signed in, and says why", () => {
+  const { store, r, josh } = runner();
+  r.geminiReady = () => 'you are not signed in to Gemini (Settings → Your account)';
+  assert.equal(r.planUsage.setGeminiSwitch(josh, true), 'you are not signed in to Gemini (Settings → Your account)');
+  assert.equal(store.getSetting(geminiSwitchKey(josh)), null);
+  assert.equal(r.geminiWhy(null), 'Gemini runs only for a person');
+  assert.equal(r.planUsage.geminiView(josh)?.ready, false);
+});
+
+test("a person's Gemini usage keeps the quotas when a turn brings only tokens, and is theirs alone", () => {
+  const { r, josh, amy } = runner();
+  r.planUsage.updateGeminiUsage('Weekly: 40% used, resets Monday', josh);
+  r.planUsage.updateGeminiUsage(null, josh, { input_tokens: 10, output_tokens: 3, cache_read_input_tokens: 2 });
+  const u = r.planUsage.geminiView(josh)?.usage;
+  assert.deepEqual(u?.quotas, [{ name: 'Weekly', usedPercent: 40, resets: 'Monday' }]);
+  assert.deepEqual(u?.tokens, { input: 10, output: 3, cacheRead: 2 });
+  assert.equal(r.planUsage.geminiView(amy)?.usage, null);
+});
+
+test('a Gemini turn starts from Claude’s and Codex’s turns, resumes only its own person’s conversation, and hands back to Claude', async () => {
+  const store = new Store(join(root, 'alt.db'));
+  const alt = new AltThreads(store);
+  const dir = mkdtempSync(join(root, 'turn-'));
+  const part = (text: string) => `${JSON.stringify({ text })}\n`;
+  store.setSetting(codexThreadKey(5), { thread: 'cx', person: 1, log: part('codex said hi') });
+  // Person 1's first Gemini turn: no conversation yet, so a new one from the hand-over, which carries Codex's turns.
+  let s = alt.start(5, 1, 'gemini');
+  assert.deepEqual(s, { handBack: [], resume: null });
+  await alt.handover(dir, 5, 1, 'gemini', null, s.resume);
+  assert.match(readFileSync(join(dir, 'handover.md'), 'utf8'), /codex said hi/);
+  store.setSetting(geminiThreadKey(5), { thread: 'conv-1', person: 1, log: part('gemini said hi') });
+  assert.equal(alt.start(5, 1, 'gemini').resume, 'conv-1', 'the same person resumes');
+  // Person 2 can't resume person 1's conversation (it's in person 1's login): a new one, keeping the log.
+  s = alt.start(5, 2, 'gemini');
+  assert.equal(s.resume, null);
+  await alt.handover(dir, 5, 2, 'gemini', null, s.resume);
+  assert.deepEqual(store.getSetting(geminiThreadKey(5)), { thread: null, person: 2, log: part('gemini said hi') });
+  assert.match(readFileSync(join(dir, 'handover.md'), 'utf8'), /codex said hi[\s\S]*gemini said hi/);
+  assert.ok(alt.offClaude(5, 'claude-opus-5-5', null), 'an open thread keeps it off the Claude cache');
+  // Back on Claude: both logs come first; a failed hand-back keeps them, a good one drops them.
+  const back = alt.start(5, 2, null).handBack.map((m) => m.text);
+  assert.equal(back.length, 2);
+  assert.match(back[1], /<gemini-turns>[\s\S]*gemini said hi/);
+  alt.handedBack(5, false);
+  assert.equal(store.getSetting(codexThreadKey(5)) !== null, true, 'a failed hand-back keeps the log');
+  alt.handedBack(5, true);
+  assert.equal(store.getSetting(codexThreadKey(5)), null);
+  assert.equal(store.getSetting(geminiThreadKey(5)), null);
+  assert.ok(!alt.offClaude(5, 'claude-opus-5-5', null));
+});

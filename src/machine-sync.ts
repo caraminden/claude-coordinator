@@ -540,7 +540,7 @@ const DISK = /^api\/(tickets\/\d+\/(openrouter|questions|jobs|learned|wake|memor
  * 'must': it would work on stale files, so it waits for them or is refused. 'may': it goes on without (a question asked
  * from a machine whose sync is broken still reaches its person). A Plot's cabal_start (#2417) starts a member from the
  * build/<n> branch and handoff its Overseer just made, which reach here only with a checkpoint. A message to the Taskmaster
- * or a minion (#2540) may name a handoff the turn just wrote, so it comes home before the reader looks.
+ * or a minion (#2540) may name a handoff the turn just wrote: a checkpoint is tried first (best effort, so a broken sync still lets it send).
  */
 export const readsDisk = (path: string): 'must' | 'may' | null => (MUST.test(path) ? 'must' : DISK.test(path) ? 'may' : null);
 

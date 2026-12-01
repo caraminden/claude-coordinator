@@ -11,6 +11,7 @@ import { handoffIn } from '../src/ideas.ts';
 import { spokenText } from '../src/memory.ts';
 import { isLoose, markedNotPicked, moveFile, NOT_PICKED, SHIPPED } from '../src/handoff-tidy.ts';
 import { attachEventsIfThere } from '../src/events-db.ts';
+import { cabalQueries } from '../src/db/cabals.ts';
 
 const DAY = 86_400_000;
 
@@ -33,6 +34,7 @@ export function planSweep(db: DatabaseSync, projectId: number, shared: string, m
   const closed = first("= 'closed'");
   const pins = (db.prepare('SELECT path FROM shared_pins WHERE project_id = ?').all(projectId) as { path: string }[]).map((p) => p.path);
   const started = (rel: string) => new Set((db.prepare('SELECT heading FROM brief_starts WHERE project_id = ? AND path = ? AND ticket_id IS NOT NULL').all(projectId, join(shared, rel)) as { heading: string }[]).map((r) => r.heading));
+  const waiting = cabalQueries.waitingRowHandoffs.call({ db }, projectId);
   const plan: Plan = { shipped: [], notPicked: [], keep: [], listed: [], total: 0 };
   let names: string[] = [];
   try {
@@ -49,6 +51,10 @@ export function planSweep(db: DatabaseSync, projectId: number, shared: string, m
     const o = open.find(named);
     if (pins.includes(rel) || pins.includes(join(shared, rel))) {
       plan.keep.push({ rel, why: 'pinned' });
+      continue;
+    }
+    if (waiting.some((h) => h === rel || h === join(shared, rel))) {
+      plan.keep.push({ rel, why: 'an unstarted Plot row starts from it' });
       continue;
     }
     if (o) {

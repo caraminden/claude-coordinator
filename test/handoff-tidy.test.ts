@@ -63,13 +63,22 @@ test('a handoff an unstarted Plot row waits to start from stays, wherever else i
   const lead = minion('Plot lead', 'lead the Plot');
   store.ensureCabal(lead.id, project);
   store.addCabalRow(lead.id, { label: 'FX', handoff: 'handoffs/fixer.md' });
-  store.addCabalRow(lead.id, { label: 'FY', handoff: join(shared, 'handoffs/abs.md') });
+  // A row bound for another scheme still reads its handoff from the Plot's scheme.
+  const other = store.createProject('Other3', null).id;
+  store.addCabalRow(lead.id, { label: 'FY', handoff: join(shared, 'handoffs/abs.md'), project_id: other });
   const member = minion('member', 'Your brief is the handoff handoffs/started.md');
   store.addCabalRow(lead.id, { label: 'FZ', handoff: 'handoffs/started.md', ticket_id: member.id });
   const quoted = 'The Overseer said: "cabal_board refused my new handoff handoffs/fixer.md as missing"';
   assert.equal(await tidyForClosed(store, dir, project, quoted), null);
   assert.equal(await tidyForClosed(store, dir, project, `see ${shared}/handoffs/abs.md`), null);
   assert.ok(existsSync(join(shared, 'handoffs/fixer.md')) && existsSync(join(shared, 'handoffs/abs.md')));
+  // The backlog sweep keeps them by the same rule.
+  const plan = planSweep(store.db, project, shared, []);
+  for (const rel of ['handoffs/fixer.md', 'handoffs/abs.md'])
+    assert.ok(
+      plan.keep.some((k) => k.rel === rel && /Plot row/.test(k.why)),
+      rel,
+    );
   // A started row's member closing still files its handoff.
   store.updateTicket(member.id, { status: 'closed' });
   assert.equal(await tidyForClosed(store, dir, project, 'Your brief is the handoff handoffs/started.md'), 'handoffs/shipped/started.md');

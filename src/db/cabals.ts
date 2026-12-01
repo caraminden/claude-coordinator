@@ -1,6 +1,7 @@
 // Cabal boards (#2090): what is written on a cabal's board, keyed by its lead (the Overseer). Each member's row, notes,
 // asks, the lead's log and its red-run line. What is derived from facts (state, merges, claims, spend, risk) is
 // src/cabal-board.ts's, read when the board is read.
+import type { DatabaseSync } from 'node:sqlite';
 import type { Store } from '../db.ts';
 
 export interface CabalRow {
@@ -125,12 +126,16 @@ export const cabalQueries = {
     return this.db.prepare('SELECT * FROM cabal_rows WHERE id = ?').get(id) as CabalMemberRow | undefined;
   },
 
-  /** Handoffs (as rows hold them: relative or whole paths) that unstarted rows of open Plots in a scheme still wait to start from. */
-  waitingRowHandoffs(this: Store, projectId: number): string[] {
+  /**
+   * Handoffs (as rows hold them: relative or whole paths) that unstarted rows of a scheme's open Plots still wait to
+   * start from. A row bound for another scheme reads its handoff from the Plot's own scheme too (src/cabal-start.ts), so
+   * the Plot's scheme is the one. Needs only `db`, so tools/handoffs-sweep.ts calls it on its bare database.
+   */
+  waitingRowHandoffs(this: { db: DatabaseSync }, projectId: number): string[] {
     const rows = this.db
       .prepare(
         `SELECT r.handoff FROM cabal_rows r JOIN cabals c ON c.lead_id = r.lead_id JOIN tickets t ON t.id = c.lead_id
-        WHERE r.ticket_id IS NULL AND r.handoff != '' AND t.status != 'closed' AND COALESCE(r.project_id, c.project_id) = ?`,
+        WHERE r.ticket_id IS NULL AND r.handoff != '' AND t.status != 'closed' AND c.project_id = ?`,
       )
       .all(projectId) as { handoff: string }[];
     return rows.map((r) => r.handoff);

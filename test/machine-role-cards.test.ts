@@ -230,7 +230,17 @@ test("CI's row says plainly when its Windows runner agent found no MSVC, and wha
   const ci = { role: 'ci', on: true, name: 'CI runners', caps: {}, projects: [1], setup: null } as never;
   const m = (msvc: boolean | null) => ({ id: 2, online: true, blocks: [], runner_agents: [{ os: 'windows', host: 'LAPTOP', since: 1, msvc }] }) as never;
   assert.deepEqual(standing(m(false), ci), { text: 'connected · no MSVC', tone: 'warn' });
-  assert.match(roleNote(m(false), ci) ?? '', /No MSVC here, so Rust schemes' Windows builds run on other PCs\. .*install Visual Studio Build Tools with its "Desktop development with C\+\+" workload/);
+  assert.match(
+    roleNote(m(false), ci) ?? '',
+    /No MSVC here, so Rust schemes' Windows builds run on other PCs\. (Its owner can install them from here|Install C\+\+ Build Tools puts them in): Visual Studio Build Tools with its C\+\+ workload and the Windows SDK, about \d+ GB to download and \d+ GB on disk, 10 to 30 minutes\. .*nobody needs to be at the PC/,
+  );
+  // #2529: the install from the card shows its progress, and a failure its reason above the offer again.
+  const at = (msvc_install: unknown) => ({ id: 2, online: true, blocks: [], runner_agents: [{ os: 'windows', host: 'LAPTOP', since: 1, msvc: false, msvc_install }] }) as never;
+  assert.deepEqual(standing(at({ state: 'running', since: Date.now() - 7 * 60_000 }), ci), { text: 'installing C++ Build Tools', tone: 'info' });
+  assert.match(roleNote(at({ state: 'running', since: Date.now() - 7 * 60_000 }), ci) ?? '', /^Installing the C\+\+ Build Tools: 7 min so far, usually 10 to 30\. Nobody needs to be at the PC/);
+  assert.equal(roleNote(at({ state: 'asked', since: Date.now() }), ci), 'Asking the PC to install the C++ Build Tools…');
+  assert.match(roleNote(at({ state: 'failed', since: 1, why: 'Visual Studio is in use on the PC; close it, then press Install again' }), ci) ?? '', /^The C\+\+ Build Tools install didn't finish: Visual Studio is in use on the PC; close it, then press Install again\. No MSVC here/);
+  assert.deepEqual(standing(at({ state: 'failed', since: 1, why: 'x' }), ci), { text: 'connected · no MSVC', tone: 'warn' });
   for (const msvc of [true, null]) {
     assert.deepEqual(standing(m(msvc), ci), { text: '✓ runner agent connected', tone: 'ok' }, `msvc ${msvc}`);
     assert.equal(roleNote(m(msvc), ci), null);

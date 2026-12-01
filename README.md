@@ -200,6 +200,7 @@ uses the built-in `node:sqlite`. Nothing in `src/` imports a package: the devDep
 | `src/tripwire.ts` | PreToolUse hook every turn gets: blocks known accidents (live data, checkout, units, keys) |
 | `src/push.ts` | Web Push: VAPID keys and signing, payload encryption, when to notify |
 | `src/machines.ts` | Relays MCP traffic between minion turns and connected machines |
+| `src/msvc-install.ts` | A Windows CI PC's C++ Build Tools install, asked for on its CI card and run by its runner agent (#2529) |
 | `src/running-turn.ts` | A running turn behind one interface (#1937, ADR 0024): signal, stop before its claude starts, alive, re-attach and what a restart would do to it, for each kind (the server's child, a unit or supervisor scope, a container), so the runner doesn't ask the kind for these |
 | `src/turn-files.ts` | What the server reads and writes in a running turn's folder off its own thread (#2137): a steer's append to steer.jsonl, in order, and the files a turn's end reads (steer.sent, stderr.log, a Codex log) |
 | `src/turn-supervisor.mjs`, `src/supervisor-client.ts`, `src/turn-run.mjs` | The shared turn supervisor (#1343) that starts host turns' claude, each in a scope of its own; the runner's side of it; and what it and the per-turn wrapper (`src/turn-wrapper.mjs`) both run |

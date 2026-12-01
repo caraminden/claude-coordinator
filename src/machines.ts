@@ -35,6 +35,7 @@ import { legacyFromRoles, ROLE_NAMES, rolesCannot, type Role } from './machine-r
 import { POOLED_WINDOWS, WindowsPool, WS_SUFFIX } from './machine-pick.ts';
 import type { RunnerManifest, RunnerUpdate } from './ci-runner.ts';
 import { mannersOf } from './owner-busy.ts';
+import { MsvcInstalls } from './msvc-install.ts';
 import { boxView } from './test-box.ts';
 import type { MachineNotices } from './machine-notices.ts';
 
@@ -621,7 +622,7 @@ export class MachineRelay {
       /** Only its CI runner agents are connected now, no machine agent (Build 10 H6: no row is a "runner host" any more). */
       runners: runnersOnly,
       /** Its CI runner agents connected now, beside its agent (Build 7 M2b). */
-      runner_agents: runnersHere.map(({ os, host, since, selfUpdate, update }) => ({ os, host, since, self_update: selfUpdate, update: update ?? null, latest: this.runnerFiles(os)?.version ?? null, ...(os === 'windows' ? { msvc: this.runnerMsvc.get(machine.id) ?? null } : {}) })),
+      runner_agents: runnersHere.map(({ os, host, since, selfUpdate, update }) => ({ os, host, since, self_update: selfUpdate, update: update ?? null, latest: this.runnerFiles(os)?.version ?? null, ...(os === 'windows' ? this.msvcInstalls.row(machine.id) : {}) })),
       /**
        * Its CI runner agents that need their install run once more: from before they updated themselves (#2310). The row
        * offers their update line.
@@ -974,6 +975,8 @@ export class MachineRelay {
     this.runnerMsvc.set(machineId, msvc);
     this.onChange();
   }
+  /** Each Windows runner agent's C++ Build Tools install from the CI card (#2529, src/msvc-install.ts). */
+  readonly msvcInstalls = new MsvcInstalls(this.runnerAgents, this.runnerMsvc, () => this.onChange());
   /** The address agents dial (MACHINES_URL), for an old CI runner agent's update line; null: the page's own. */
   agentUrl: string | null = null;
 

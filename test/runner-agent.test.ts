@@ -8,7 +8,31 @@ import { type PathLike, chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempS
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
-import { linuxProcs, checkJob, clearSliceQuota, dropRetired, RETIRED_FILES, SelfUpdate, SLICE, JobRunner, jobCommand, personIdle, reconnectWait, redact, runCommand, runnerUse, msvcHere, Sampler, SLOT_IDLE_MS, COPY_EVERY_MS, COPY_MAX_MS, COPY_RETRY_MS, SlotWatch, slotStates } from '../public/runner-agent.mjs';
+import {
+  linuxProcs,
+  MsvcInstall,
+  checkJob,
+  clearSliceQuota,
+  dropRetired,
+  RETIRED_FILES,
+  SelfUpdate,
+  SLICE,
+  JobRunner,
+  jobCommand,
+  personIdle,
+  reconnectWait,
+  redact,
+  runCommand,
+  runnerUse,
+  msvcHere,
+  Sampler,
+  SLOT_IDLE_MS,
+  COPY_EVERY_MS,
+  COPY_MAX_MS,
+  COPY_RETRY_MS,
+  SlotWatch,
+  slotStates,
+} from '../public/runner-agent.mjs';
 import { bootServer, stopProcs, tempRoot, until } from './helpers.ts';
 
 const ID = 'a'.repeat(24);
@@ -118,7 +142,10 @@ test("end to end: the agent connects as a runner agent, a member's list runs its
       restarts: ['2026-10-30T13:34:00.0000000Z'],
     });
     writeFileSync(join(srv.root, 'sample.json'), line);
-    writeFileSync(join(ps, 'powershell.exe'), `#!/bin/sh\ncase "$*" in *sample-load.ps1*) cat '${join(srv.root, 'sample.json')}'; exit 0;; esac\necho "fake ps: $*"\necho "token was $CC_MACHINE_TOKEN"\n`);
+    writeFileSync(
+      join(ps, 'powershell.exe'),
+      `#!/bin/sh\ncase "$*" in *sample-load.ps1*) cat '${join(srv.root, 'sample.json')}'; exit 0;; *install-msvc.ps1*) echo "install-msvc: downloading the Build Tools installer from Microsoft"; echo "install-msvc: couldn't download the installer from Microsoft: offline"; exit 2;; esac\necho "fake ps: $*"\necho "token was $CC_MACHINE_TOKEN"\n`,
+    );
     chmodSync(join(ps, 'powershell.exe'), 0o755);
     // Its owner is a member who is no admin (an admin is in every scheme), with a scheme of their own.
     const person = (await srv.call('/api/people', { name: 'Mira' })).data;
@@ -164,6 +191,23 @@ test("end to end: the agent connects as a runner agent, a member's list runs its
     // Its MSVC probe (#2390) rides the samples to its row, where the pool and the Machines page read it: no Visual Studio here.
     type Row = { id: number; runner_agents?: { os: string; msvc?: boolean | null }[] };
     await until('its MSVC word on its row', async () => ((await mira('/api/machines')).data as Row[]).find((m) => m.id === made.data.machine.id)?.runner_agents?.find((r) => r.os === 'windows')?.msvc === false);
+    // Its owner's one click (#2529) reaches the agent, which runs install-msvc.ps1 and tells the row how it went.
+    type Install = { state: string; why?: string } | null;
+    const install = async () => (((await mira('/api/machines')).data as (Row & { runner_agents?: { os: string; msvc_install?: Install }[] })[]).find((m) => m.id === made.data.machine.id)?.runner_agents?.find((r) => r.os === 'windows')?.msvc_install ?? null) as Install;
+    assert.equal(await install(), null, 'nothing asked yet');
+    const asked = await mira(`/api/machines/${made.data.machine.id}/msvc-install`, {});
+    assert.equal(asked.status, 202, JSON.stringify(asked.data));
+    assert.equal(asked.data.msvc_install.state, 'asked');
+    const ended = await until('the install to end', async () => ((await install())?.state === 'failed' ? install() : null));
+    assert.equal(ended?.why, "couldn't download the installer from Microsoft: offline");
+    assert.match(readFileSync(logFile, 'utf8'), /Installing the C\+\+ Build Tools, as the owner asked/);
+    // Only its owner or an admin asks; a PC with no Windows runner agent can't.
+    const stranger = (await srv.call('/api/people', { name: 'Ola' })).data;
+    const olaIn = await fetch(`${srv.base}/api/invite/${stranger.token}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: 'a-long-password' }) });
+    const ola = srv.as({ cookie: olaIn.headers.get('set-cookie')!.split(';')[0] });
+    assert.equal((await ola(`/api/machines/${made.data.machine.id}/msvc-install`, {})).status, 404);
+    const bare = (await mira('/api/machines', { name: 'no-runner' })).data;
+    assert.equal((await mira(`/api/machines/${bare.machine.id}/msvc-install`, {})).status, 409);
     // Only a runner host's token sends them, and only a sample that checks out.
     const post = (token: string, body: unknown) => fetch(`${srv.base}/api/machines/runner-load`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     assert.equal((await post(made.data.token, { os: 'windows', host: 'x', cores: 1, cpu: 500, mem_total: 1, mem_free: 1, runners: [] })).status, 400);
@@ -891,4 +935,63 @@ test('logs (#2443): the slot script is run with the op and the checked repo and 
   assert.deepEqual(jobCommand({ id: ID, op: 'logs' }, '/agent', 'http://x', undefined, 'linux').args, ['/agent/runner-slot.sh', 'logs']);
   const win = jobCommand(job, 'C:\\agent', 'http://x', 'C:\\Windows', 'windows').args;
   assert.deepEqual(win.slice(-6), ['-Op', 'Logs', '-Repo', 'cantrips', '-Slot', '2']);
+});
+
+// #2529: the owner's click runs install-msvc.ps1 as SYSTEM; its end is told by msvcHere's word, not the installer's alone.
+test('the C++ Build Tools install: done only once MSVC is found, failed with the reason otherwise, one at a time', async () => {
+  const run = (code: number, output: string) => {
+    const calls: string[][] = [];
+    const fn = async ({ args }: { args: string[] }) => (calls.push(args), { code, output });
+    return Object.assign(fn, { calls });
+  };
+  const make = (r: ReturnType<typeof run>, look: () => Promise<boolean | null>, os = 'windows') => {
+    const said: Record<string, unknown>[] = [];
+    const found: boolean[] = [];
+    let t = 1000;
+    const i = new MsvcInstall({ dir: 'C:\\agent', os, run: r as never, look, report: (b: Record<string, unknown>) => void said.push(b), found: (m: boolean) => void found.push(m), now: () => (t += 1000) });
+    return { i, said, found };
+  };
+  const ok = run(0, 'install-msvc: installing\ninstall-msvc: done');
+  const a = make(ok, async () => true);
+  await a.i.start();
+  assert.match(ok.calls[0].join(' '), /-ExecutionPolicy Bypass -File C:\\agent.install-msvc\.ps1$/);
+  assert.deepEqual(
+    a.said.map((b) => b.state),
+    ['running', 'done'],
+  );
+  assert.equal(a.said[1].msvc, true);
+  assert.deepEqual(a.found, [true], 'the sampler hears it at once');
+  assert.equal(a.i.running, false);
+
+  const restart = make(run(3010, 'install-msvc: done; a restart of the PC finishes it'), async () => false);
+  await restart.i.start();
+  assert.deepEqual(restart.said.at(-1), { state: 'failed', since: 2000, msvc: false, why: 'the installer wants the PC restarted before the C++ tools are found', at: 3000 });
+
+  const blocked = make(run(1, 'some log line\ninstall-msvc: Windows on this PC is too old for Visual Studio 2022 Build Tools'), async () => {
+    throw new Error('not looked at');
+  });
+  await blocked.i.start();
+  assert.equal(blocked.said.at(-1)?.why, 'Windows on this PC is too old for Visual Studio 2022 Build Tools');
+
+  const half = make(run(0, 'install-msvc: done'), async () => false);
+  await half.i.start();
+  assert.match(String(half.said.at(-1)?.why), /said done, but the C\+\+ tools or the Windows SDK still/);
+
+  const linux = make(run(0, ''), async () => true, 'linux');
+  await linux.i.start();
+  assert.equal(linux.said.at(-1)?.state, 'failed');
+
+  // A second ask while one runs starts nothing, and a self-update waits for it.
+  let finish = (_: { code: number; output: string }) => {};
+  const slow = Object.assign(async () => new Promise<{ code: number; output: string }>((r) => (finish = r)), { calls: [] as string[][] });
+  const s = make(slow as never, async () => true);
+  const first = s.i.start();
+  await s.i.start();
+  assert.equal(s.said.filter((b) => b.state === 'running').length, 2, 'said again, not run again');
+  const updater = new SelfUpdate({ jobs: { dir: '/x', appUrl: '', busy: null, draining: null }, slots: { slots: {}, ticking: false }, report: async () => true, supervised: true });
+  updater.install = s.i;
+  assert.equal(updater.busy(), 'installing the C++ Build Tools');
+  finish({ code: 0, output: 'install-msvc: done' });
+  await first;
+  assert.equal(updater.busy(), null);
 });

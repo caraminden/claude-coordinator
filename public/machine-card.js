@@ -6,7 +6,7 @@ import { account, api, h, view } from './base.js';
 import { openMenu } from './ui/menu.js';
 import { optimistic } from './ui/optimistic.js';
 import { hueRow, meter, schemeTag, toneChip } from './look.js';
-import { blocking, cannot, capsLine, changeRole, managesRoles, noMsvc, orderLine, roleNote, roleOf, schemeChips, sizeOfferPart, standing } from './machine-role-cards.js';
+import { blocking, cannot, capsLine, changeRole, managesRoles, msvcButton, noMsvc, orderLine, roleNote, roleOf, schemeChips, sizeOfferPart, standing } from './machine-role-cards.js';
 import { heldCaps, signInPart, workerSection, workerState } from './machine-worker-row.js';
 import { meterPart } from './machine-meter.js';
 import { setupPart } from './role-setup-card.js';
@@ -288,7 +288,7 @@ function chooseRows(m, redraw, tools) {
               { class: 'muted small mcard-role-note' },
               roleNote(m, r),
               // The grey and amber states keep their way forward on the row: Set up lives in the opened body.
-              isOpen || !r.on || r.role === 'tools' || (r.role === 'ci' && noMsvc(m)) ? null : [' ', h('button', { type: 'button', class: 'link small', onclick: () => ((o.role = r.role), redraw()) }, 'Set up')],
+              r.role === 'ci' && noMsvc(m) ? msvcButton(m, redraw) : isOpen || !r.on || r.role === 'tools' ? null : [' ', h('button', { type: 'button', class: 'link small', onclick: () => ((o.role = r.role), redraw()) }, 'Set up')],
             )
           : null,
         r.on ? opener(`${n} scheme${n === 1 ? '' : 's'}`, isOpen, () => ((o.role = isOpen ? null : r.role), redraw())) : null,

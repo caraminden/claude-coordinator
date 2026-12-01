@@ -201,8 +201,11 @@ export const steadyOf = (j: FitJob) => j.profile?.steady ?? j.spec;
 /** The memory a PC keeps free of CI's peaks (spec section 5): the larger of 4 GB and a tenth of it. */
 export const memFloorGb = (totalGb: number) => Math.max(4, totalGb / 10);
 
-/** A job's memory peak in GB on a PC of `totalGb`: its kind's measured peak, else memNeedGb's guess for a kind never measured, at most BUSY.memNeedMaxShare of the PC. */
-export const memOf = (j: FitJob, totalGb: number) => j.profile?.memGb ?? Math.min(memNeedGb({ size: j.spec, measured: null }), totalGb * BUSY.memNeedMaxShare);
+/**
+ * A job's memory peak in GB on a PC of `totalGb`: its kind's measured peak, else memNeedGb's guess for a kind never measured;
+ * either at most BUSY.memNeedMaxShare of the PC, so a kind that peaked on a bigger PC doesn't wait on a smaller one for ever.
+ */
+export const memOf = (j: FitJob, totalGb: number) => Math.min(j.profile?.memGb ?? memNeedGb({ size: j.spec, measured: null }), totalGb * BUSY.memNeedMaxShare);
 
 /** A seeded draw in [0, 1) (mulberry32), so the same seed draws the same futures. */
 export function seeded(seed: number): () => number {

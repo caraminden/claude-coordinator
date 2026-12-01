@@ -2543,12 +2543,12 @@ function buildsUnseen(id: number, now: number): number {
   const lately = store.machineJobs({ machine: id, states: ['starting', 'running'] }, 50).filter((j) => j.go === 'builds' && now - (j.started_at ?? now) < RUNNER_POOL.unseenMs);
   return lately.reduce((a, j) => a + buildThreads(j), 0);
 }
-/** A PC's reading with the builds just started there, which it can't show yet, added to its use. */
 /** A machine's memory at its agent's newest fresh sample, in bytes; null: none fresh. */
-function memOf(id: number, windows: boolean): { total: number; free: number } | null {
+function pcMemory(id: number, windows: boolean): { total: number; free: number } | null {
   const s = ciLoad.fresh(id, windows ? 'windows' : 'linux');
   return s ? { total: s.mem_total, free: s.mem_free } : null;
 }
+/** A PC's reading with the builds just started there, which it can't show yet, added to its use. */
 function withBuilds(id: number, pc: PcUse | null): PcUse | null {
   return pc && { ...pc, used: pc.used + buildsUnseen(id, Date.now()) };
 }
@@ -2806,7 +2806,7 @@ function poolPcs(): PoolPc[] {
         // The most the whole PC read over the reclaim window (#2536): CI's books it left idle that long count as free.
         peak: os.length ? ciLoad.pcPeak(m.id, Date.now(), RUNNER_POOL.reclaim.afterMs, os.includes('windows')) : null,
         // Its memory, for the model's memory line (#2544): the Windows agent's reading where it has one, as `pc` is read.
-        mem: memOf(m.id, os.includes('windows')),
+        mem: pcMemory(m.id, os.includes('windows')),
         // "Keep for me" (#2544): its owner's threads CI never plans into; the floor is the PC's, so a test-box VM keeps none (#2362).
         ...(isVm(m) || !ci.caps.keep_threads ? {} : { keep: ci.caps.keep_threads }),
       },

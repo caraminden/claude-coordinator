@@ -30,6 +30,8 @@ Status: accepted, 2026-11-27 (#2264's card); built as Plot 11 (P0 to P7, #2266 t
   (`src/runner-fallback.ts`).
 - **The owner's limit is the one cap.** A machine's CI role keeps its CPU threads (the CI card's "CPU threads"); the
   runners cap is gone, and a boot drops it from saved roles (`retiredRunnerRows`, `src/db/machines.ts`).
+  Beside it, "Keep for me" (#2544, `specs/ci-sizing-from-profiles.md` section 5, started by Cara 2026-11-30) is no
+  second cap on CI: it is threads of the PC its owner keeps, so the share new jobs start under is that much lower.
 
 ## What this retired (P7, #2426)
 

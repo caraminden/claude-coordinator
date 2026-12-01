@@ -196,8 +196,9 @@ export function capsLine(m, r, redraw) {
   const key = `${m.id}:${r.role}`;
   let words;
   if (r.role === 'ci') {
-    words = r.caps.threads != null ? `CI jobs take up to ${r.caps.threads} CPU thread${r.caps.threads === 1 ? '' : 's'}` : 'CI jobs may take every CPU thread there';
-    if (r.caps.keep_threads && m.vm_of == null) words += ` · ${r.caps.keep_threads} kept for ${setsCaps(m) ? 'you' : 'its owner'}`;
+    const keep = m.vm_of == null ? (r.caps.keep_threads ?? 0) : 0;
+    const kept = `${keep} kept for ${setsCaps(m) ? 'you' : 'its owner'}`;
+    words = r.caps.threads != null ? `CI jobs take up to ${r.caps.threads} CPU thread${r.caps.threads === 1 ? '' : 's'}${keep ? ` · ${kept}` : ''}` : keep ? `CI jobs may take every CPU thread there but the ${kept}` : 'CI jobs may take every CPU thread there';
   } else if (r.role === 'builds') words = r.caps.threads != null ? `builds take up to ${r.caps.threads} CPU thread${r.caps.threads === 1 ? '' : 's'}` : 'builds may take every CPU thread there';
   else {
     const held = heldCaps(m);

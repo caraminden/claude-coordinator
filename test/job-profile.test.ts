@@ -170,6 +170,13 @@ test('fits: memory, the floor is a tenth on a big PC, and a kind never measured 
   assert.match(fits(small, [], job(null, 12)).why, /would be 6 GB, over the 4 GB/);
 });
 
+test('fits: memory, a measured peak bigger than the PC counts as 3/4 of it, so a kind that peaked on a bigger PC can still start', () => {
+  // 14 GB measured on a 31 GB PC, asked of a 16 GB one: it counts 12, all CI may plan into (16 less 4).
+  const sixteen: FitPlace = { threads: 16, share: 0.8, used: 0, ci: 0, now: T0, mem: { total: 16, used: 0, ci: 0 } };
+  assert.equal(fits(sixteen, [], job(memKind(14), 1)).ok, true);
+  assert.equal(fits({ ...sixteen, mem: { total: 16, used: 0.5, ci: 0 } }, [], job(memKind(14), 1)).line, 'memory');
+});
+
 test('fits: "Keep for me" lowers both lines by its threads', () => {
   // The steady line: 10 own + 8 is under 25.6, over 25.6 - 10.
   assert.equal(fits(pc(), [], job(null, 8)).ok, true);

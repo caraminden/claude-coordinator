@@ -346,7 +346,7 @@ const limitOf = (r: Room, kind: SchedKind) => r.p.takes[kind]?.threads ?? r.p.th
 /** A kind's use there: the larger of its books (CI's less what the place left idle of them, reclaimOf) and its measure (with the books of its jobs no sample has seen). */
 function usedOf(r: Room, kind: SchedKind): number {
   const k = r.kinds.get(kind);
-  const idle = kind === 'ci' && r.p.threads !== null ? reclaimOf(r.old, r.p.peak, r.p.threads, r.p.share) : 0;
+  const idle = kind === 'ci' && r.p.threads !== null ? reclaimOf(r.old, r.p.peak, r.p.threads, limitOf(r, kind), r.p.share) : 0;
   return Math.max((k?.booked ?? 0) - idle, Math.round(r.p.takes[kind]?.measured ?? 0) + (k?.unseen ?? 0));
 }
 /** Threads free there for one more job of a kind: within the kind's limit and the whole place's share. */

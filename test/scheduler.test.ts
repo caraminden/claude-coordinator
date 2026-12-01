@@ -80,7 +80,7 @@ function use(p: Place, plus: readonly Answer[]) {
       const sum = (js: readonly { size: number }[]) => js.reduce((n, j) => n + j.size, 0);
       const added = mine.filter((a) => a.ask.kind === k);
       // CI's books of jobs that have run SCHED.reclaim.afterMs count at no more than the place's peak, within reclaimOf's bound (#2536).
-      const idle = k === 'ci' && p.threads !== null ? reclaimOf(sum(jobs.filter((j) => j.old)), p.peak, p.threads, p.share) : 0;
+      const idle = k === 'ci' && p.threads !== null ? reclaimOf(sum(jobs.filter((j) => j.old)), p.peak, p.threads, p.takes.ci?.threads ?? p.threads, p.share) : 0;
       const used = Math.max(sum(jobs) - idle, (p.takes[k]?.measured ?? 0) + sum(jobs.filter((j) => j.seen === false)));
       return [k, { used: used + sum(added), count: jobs.length + added.filter((a) => a.size > 0 || !a.ask.needs?.proof).length, added: added.length }];
     }),
@@ -241,7 +241,7 @@ test("CI jobs on machines are placed exactly as Plot 11's place() places them, r
         const whole = m.pcUsed !== undefined;
         // Of its books, those of jobs that have run SCHED.reclaim.afterMs, as the pool's usedNow() counts them (#2536).
         const old = Math.min(m.old, m.booked);
-        const used = Math.max(m.booked - (whole ? reclaimOf(old, m.peak, m.threads, m.share) : 0), m.measured ?? 0);
+        const used = Math.max(m.booked - (whole ? reclaimOf(old, m.peak, m.threads, limit, m.share) : 0), m.measured ?? 0);
         machines.push({
           ...{ id, name: `pc${id}`, priority: m.priority, os: m.os, session: m.session, schemes: m.schemes, limit, cap: limit, off: m.off, desktop: m.session ? m.desktop : [], msvc: m.msvc },
           ...(m.vm === undefined ? {} : { vm: m.vm }),
@@ -440,19 +440,22 @@ test("an idle VM's fraction of a thread doesn't keep a job that needs all its th
   assert.equal(e2e([{ kind: 'ci', size: 4, scheme: 5, screen: true, seen: false }]), 'its scheme already runs a desktop job on citadel-test-vm');
 });
 
-test("CI's books a PC left idle for SCHED.reclaim.afterMs count as free for the next job, at most the PC's threads past its share, as in Plot 11's pool (#2536)", () => {
-  // Tonight's cara-desktop: a 17-thread build and a 4-thread bench booked, the whole PC at a few threads (Cara, 2026-11-30 17:47 PST).
-  const desk = (jobs: Place['jobs'], more: Partial<Place> = {}): Place => ({ id: 'm7', type: 'machine', name: 'cara-desktop', os: ['windows'], threads: 32, measured: 6, peak: 8, takes: { ci: { schemes: [3], threads: 32, measured: 3 } }, jobs, ...more });
-  const build = (): Ask => ({ kind: 'ci', key: 'build', scheme: 3, asker: { ship: true }, since: NOW, size: 17, needs: { os: 'windows' } });
+test("CI's books a PC left idle for SCHED.reclaim.afterMs count as free for the next job, within the PC's threads past its share and CI's limit, as in Plot 11's pool (#2536)", () => {
+  // A 32-thread PC lending CI 24: a 16-thread build and a 4-thread bench booked, the whole PC at a few threads.
+  const desk = (jobs: Place['jobs'], more: Partial<Place> = {}): Place => ({ id: 'm7', type: 'machine', name: 'cara-desktop', os: ['windows'], threads: 32, measured: 6, peak: 6, takes: { ci: { schemes: [3], threads: 24, measured: 3 } }, jobs, ...more });
+  const build = (): Ask => ({ kind: 'ci', key: 'build', scheme: 3, asker: { ship: true }, since: NOW, size: 10, needs: { os: 'windows' } });
   const at = (p: Place) => place({ asks: [build()], places: [p], now: NOW }).map((a) => [a.state, a.why]);
   const ran = (old: boolean): Place['jobs'] => [
-    { kind: 'ci', size: 17, scheme: 3, old },
+    { kind: 'ci', size: 16, scheme: 3, old },
     { kind: 'ci', size: 4, scheme: 3, old },
   ];
-  assert.deepEqual(at(desk(ran(false))), [['waiting', 'room on cara-desktop: needs 17 threads, 11 free']], 'young books hold their whole size');
-  // 21 booked, the PC peaked at 8: 13 idle, of which 7 (32 less its share of 25) count: 32 - 14 = 18 free, the share 19.
+  assert.deepEqual(at(desk(ran(false))), [['waiting', 'room on cara-desktop: needs 10 threads, 4 free']], 'young books hold their whole size');
+  // 20 booked, the PC peaked at 6: 14 idle, of which 7 (32 less its share of 25) count: 24 - 13 = 11 free. Its books with the build: 30 of 32.
   assert.deepEqual(at(desk(ran(true))), [['placed', null]]);
-  assert.deepEqual(at(desk(ran(true), { peak: 16 })), [['waiting', 'room on cara-desktop: needs 17 threads, 16 free']], 'the PC peaked at 16: 5 reclaimed');
-  assert.deepEqual(at(desk(ran(true), { share: 0.7 })), [['waiting', 'room on cara-desktop: needs 17 threads, 11 free']], 'none while its owner is busy');
-  assert.deepEqual(at(desk(ran(true), { peak: null })), [['waiting', 'room on cara-desktop: needs 17 threads, 11 free']], 'none with no reading');
+  assert.deepEqual(at(desk(ran(true), { peak: 16 })), [['waiting', 'room on cara-desktop: needs 10 threads, 8 free']], 'the PC peaked at 16: 4 reclaimed');
+  assert.deepEqual(at(desk(ran(true), { share: 0.7 })), [['waiting', 'room on cara-desktop: needs 10 threads, 4 free']], 'none while its owner is busy');
+  assert.deepEqual(at(desk(ran(true), { peak: null })), [['waiting', 'room on cara-desktop: needs 10 threads, 4 free']], 'none with no reading');
+  // Lending CI all 32 threads (cara-desktop with no CI cap): its books may fill the PC already, so a burst back would pass it.
+  const all = desk([{ kind: 'ci', size: 28, scheme: 3, old: true }], { takes: { ci: { schemes: [3], threads: 32, measured: 3 } } });
+  assert.deepEqual(at(all), [['waiting', 'room on cara-desktop: needs 10 threads, 4 free']]);
 });

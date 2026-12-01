@@ -99,8 +99,9 @@ export const POOL = {
    * 17-thread build waited at "0 free"). The books of CI jobs that have run `afterMs` or longer count, for room, at no more
    * than the most the whole PC read over that time: the gap is free for the next job (reclaimOf). The whole PC's reading,
    * not the runners', so a runner that reads low on Windows (#2521: its slots 20-30 points under the PC) frees nothing it
-   * really uses. Bounded: at most the PC's threads past its share (7 of a 32-thread PC's), so if every such job bursts
-   * back to its books at once the PC is full, never booked past its threads; none while its owner is busy.
+   * really uses. Bounded: at most the PC's threads past its share (7 of a 32-thread PC's) and past CI's limit there, so if
+   * every such job bursts back to its books at once with the new one, CI's books are within the PC's threads; none while
+   * its owner is busy. A PC lending CI all its threads (cara-desktop with no CI cap) reclaims nothing: its books may fill it already.
    */
   reclaim: { afterMs: 3 * 60_000 },
 } as const;
@@ -408,11 +409,13 @@ export function slackOf(most: number | undefined, need = Infinity, share: number
 /**
  * Threads of CI's books on a measured PC that count as free (POOL.reclaim, #2536): `old`, the books of its CI jobs that have
  * run POOL.reclaim.afterMs or longer, less the most the whole PC read over that time (`peak`), at most its threads past its
- * share; none while its owner is busy (a share under the usual one) or with no reading.
+ * share and past CI's `limit` there, so CI's books with the next job counted in full stay within the PC's threads (and
+ * within `limit` and the share's headroom): a PC lending CI all its threads reclaims nothing. None while its owner is busy
+ * (a share under the usual one) or with no reading.
  */
-export function reclaimOf(old: number, peak: number | null | undefined, threads: number, share: number = POOL.pcShare): number {
+export function reclaimOf(old: number, peak: number | null | undefined, threads: number, limit: number, share: number = POOL.pcShare): number {
   if (peak == null || share < POOL.pcShare) return 0;
-  return Math.max(0, Math.min(old - Math.ceil(peak), threads - Math.floor(threads * share)));
+  return Math.max(0, Math.min(old - Math.ceil(peak), threads - Math.max(limit, Math.floor(threads * share))));
 }
 
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
@@ -1084,7 +1087,7 @@ export class RunnerPool {
     // A runner the scheduler booked for one job that took another: the booking goes with the job it took.
     for (const r of this.started.values()) {
       const job = holds.get(r.name)?.job;
-      if (job != null && job !== r.job && this.d.gate?.on(r.machine)) this.d.gate.moved('ci', `${r.repo}#${r.job}`, `${r.repo}#${job}`);
+      if (job != null && job !== r.job && this.d.gate?.on(r.machine)) this.d.gate.moved('ci', `${r.repo}#${r.job}`, `${r.repo}#${job}`, this.open.get(`${r.repo}#${job}`)?.size);
       // GitHub handed it another job than its own (#2522): said once, for reading a stall from the journal.
       const ran = took.find((t) => t.runner.toLowerCase() === r.name.toLowerCase());
       if (ran && ran.id !== r.job && !r.told) {
@@ -1134,7 +1137,7 @@ export class RunnerPool {
           const b = booked.get(m.id) ?? 0;
           const u = unseen.get(m.id) ?? 0;
           const measured = m.cpu?.length ? Math.round(m.cpu.reduce((a, r) => a + r.threads, 0)) + u : null;
-          const used = Math.max(b - (m.pc ? reclaimOf(old.get(m.id) ?? 0, m.peak, m.pc.threads, m.share) : 0), measured ?? 0);
+          const used = Math.max(b - (m.pc ? reclaimOf(old.get(m.id) ?? 0, m.peak, m.pc.threads, m.limit, m.share) : 0), measured ?? 0);
           // The whole PC too: Windows can't see a runner's child processes (its runners read about 0 while Peek's builds
           // filled the PC), and the owner's own programs and VMs take room CI's books know nothing of.
           const pc = m.pc ? { ...m.pc, used: Math.round(m.pc.used) + u, most: Math.floor(m.pc.threads * (m.share ?? POOL.pcShare)) } : null;

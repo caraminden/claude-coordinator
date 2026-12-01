@@ -630,6 +630,25 @@ test('a runner GitHub may hand a bigger waiting job of the same labels is starte
   );
 });
 
+test("on a machine the scheduler books, a runner that took another job than its own moves its booking at that job's own size, as the pool books it (#2536)", () => {
+  const moved: [string, string, number | undefined][] = [];
+  const gate = { on: () => true, ask: () => new Map<string, string | null>(), release: () => {}, moved: (_k: string, from: string, to: string, size?: number) => void moved.push([from, to, size]), screensHeld: () => new Set<number>() };
+  const w = poolWorld({ limit: 16, gate });
+  // A 6-thread suite's runner started; GitHub hands it the 4-thread lane, whose labels its own cover.
+  const suite = w.j(w.peek, 1, { run: 100, name: 'suite', labels: ['self-hosted', 'peek-auras-ci', 'citadel-heavy-suite'] });
+  const lane = (o = {}) => w.j(w.peek, 2, { run: 200, name: 'lane', ...o });
+  w.pool.pass(w.sight([suite]));
+  assert.deepEqual(
+    w.starts.map((x) => x.job),
+    [1],
+  );
+  w.tick(POOL.pollMs);
+  w.pool.pass(w.sight([suite, lane()]));
+  w.tick(POOL.pollMs);
+  w.pool.pass(w.sight([suite, lane({ status: 'in_progress', runner: w.names[0] })]));
+  assert.deepEqual(moved, [['caraminden/peek-auras#1', 'caraminden/peek-auras#2', 4]]);
+});
+
 test("a job waiting for a bigger same-label job's room is judged by its own size for the fallback: a machine that fits it is no reason to send it away (#2522)", () => {
   const ranBuild = {
     repo: 'caraminden/peek-auras',

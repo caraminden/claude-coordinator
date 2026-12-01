@@ -168,7 +168,7 @@ export class SchedWatch {
       const t = r.asked_at;
       // The places as last seen before the job was asked; from before the ring (or its first minute), as now with no measure.
       const seen = this.ring.findLast((s) => s.at <= t && t - s.at <= 2 * WATCH.everyMs);
-      const places = seen?.places ?? live.map((p) => ({ ...p, measured: null, memFree: null, off: null, takes: Object.fromEntries(Object.entries(p.takes).map(([k, v]) => [k, { ...v, measured: null }])) }));
+      const places = seen?.places ?? live.map((p) => ({ ...p, measured: null, peak: null, memFree: null, off: null, takes: Object.fromEntries(Object.entries(p.takes).map(([k, v]) => [k, { ...v, measured: null }])) }));
       const a = lookAt(t, r, this.d.store.schedAt(t), places, f);
       if (a) out.push({ kind: r.kind, key: r.key, at: t, state: a.state, place: a.place, why: a.why, rung: a.rung, line: a.line, size: a.ask.exempt ? 0 : (a.ask.size ?? 0), measured: seen ? 1 : 0 });
     }

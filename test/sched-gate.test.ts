@@ -254,6 +254,18 @@ test('a runner booked for one job that took another: the booking moves to the jo
   );
 });
 
+test("a runner booked for a 12-thread build that took a 4-thread job: the booking moves at the job's own size, as the pool books it (#2536)", () => {
+  const w = world();
+  assert.equal(w.gate.ask([ci('r#1', { size: 12 })]).get('r#1'), null);
+  w.gate.moved('ci', 'r#1', 'r#2', 4);
+  assert.deepEqual(
+    w.booked.filter((b) => b.key === 'r#2').map((b) => [b.machine_id, b.size]),
+    [[1, 4]],
+  );
+  // Its lease holds 4, not 12: an 8-thread job fits beside it in CI's 12 there, where 12 would leave none.
+  assert.equal(w.gate.ask([ci('r#3', { size: 8 })]).get('r#3'), null);
+});
+
 test("a minion's screen held on a VM: the gate names it, and the pool's placer sends a desktop job to another VM or says why it waits", () => {
   const w = world([row({ kind: 'screen', key: 's0', machine_id: 3, size: 1 })]);
   assert.deepEqual([...w.gate.screensHeld()], [3]);

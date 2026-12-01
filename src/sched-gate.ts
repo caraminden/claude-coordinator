@@ -196,14 +196,17 @@ export class SchedGate {
 
   /**
    * A runner booked for one job took another of its repo (runner-pool.ts settle()): its booking moves to the job it took,
-   * whose row then shows when it was booked. Once only: the lease is gone from `from` after.
+   * whose row then shows when it was booked. Once only: the lease is gone from `from` after. `size`: the job it took's own,
+   * as the pool books it (#2536: a 17-thread build's booking moved onto Peek's 4-thread release held 13 idle threads for
+   * its whole run); left out, the booking's.
    */
-  moved(kind: SchedKind, from: string, to: string) {
+  moved(kind: SchedKind, from: string, to: string, size?: number) {
     const l = this.leases.get(id(kind, from));
     if (!l || from === to) return;
     this.leases.delete(id(kind, from));
-    this.leases.set(id(kind, to), { ...l, key: to });
-    this.d.book([{ kind, key: to, place: 'machine', machine_id: Number(l.place.slice(1)), size: l.size, booked_at: l.at, project_id: l.scheme }]);
+    const moved = { ...l, key: to, size: size ?? l.size };
+    this.leases.set(id(kind, to), moved);
+    this.d.book([{ kind, key: to, place: 'machine', machine_id: Number(l.place.slice(1)), size: moved.size, booked_at: l.at, project_id: l.scheme }]);
   }
 
   /** The machines whose screen a minion's Windows tools hold now (a screen job booked or running there), for the runner pool's placer. */

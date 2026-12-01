@@ -8,6 +8,7 @@ import { dropTurnDir } from './turn-tmp.ts';
 import { GLOBAL_OWNER } from './properties.ts';
 import { CACHE_TTL_MS, KEEPALIVE_AFTER_MS, KEEPALIVE_GATES_KEY, KEEPALIVE_OFF_KEY, KEEPALIVE_REPORT_KEY, SERIES_CAP_MS, WEEK_MS, countGate, inWindow, keepaliveKey, missed, reportText, tooManyMisses, weekReport, type KeepaliveSeries } from './keepalive.ts';
 import { cardHeld } from './card-wait.ts';
+import { API_ACCOUNT } from './account-pick.ts';
 import { pacificDay } from './pacific.ts';
 import type { MinionQueue } from './minion-queue.ts';
 import type { KillResume, LimitResume, NetResume } from './resumes.ts';
@@ -121,8 +122,11 @@ export class KeepaliveRun {
     const person = this.d.turnPerson(t, p, lined ? this.d.waiting(t.id) : []);
     if (this.d.codexTurn(t, p, person)) return 'codex';
     // In line it would run as the waiting turn: on another account that pays to write a cache the turn may not use (#1888).
-    const last = lined ? this.d.store.lastTurnOn(t.id) : null;
-    if (last && !sameAccount(last, this.d.accountOf(t, person))) return 'other account';
+    const last = this.d.store.lastTurnOn(t.id);
+    // On the API key (#2487) Claude Code caches for 5 minutes, not the plans' hour: by now there is nothing to keep, and a
+    // ping would pay to write it all again (#2561: all three there read 0 tokens, and switched keepalives off).
+    if (last?.account === API_ACCOUNT) return 'api key';
+    if (lined && last && !sameAccount(last, this.d.accountOf(t, person))) return 'other account';
     const s = this.d.store.getSetting<KeepaliveSeries>(keepaliveKey(t.id));
     if (!s) return 'no series';
     if (s.stopped) return `stopped ${s.stopped}`;

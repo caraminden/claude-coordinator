@@ -7,6 +7,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, wri
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
+import { API_ACCOUNT } from '../src/account-pick.ts';
 import { Store } from '../src/db.ts';
 import type { QueueRecord } from '../src/minion-queue.ts';
 import type { MinionJob } from '../src/minion-jobs.ts';
@@ -421,6 +422,26 @@ test('no keepalive in line when its turn would run on another Claude account tha
       runner.personOf = undefined;
     }
   });
+});
+
+// #2561: the three misses that switched keepalives off on Nov 30 were the only three keepalives ever run on the API key,
+// and each read 0 tokens: Claude Code caches for 5 minutes there, so at 55 minutes there is nothing left to keep.
+test('no keepalive for a minion whose last turn ran on the API key, where the cache lives 5 minutes, not an hour', async () => {
+  store.deleteSetting(KEEPALIVE_GATES_KEY);
+  const id = minion();
+  const end = pst(14);
+  await realTurn(id, end);
+  const onAccount = (account: number) => store.recordTurn(id, { session_id: 'sess', ended_at: end, session_cost_usd: 0.05, duration_ms: 1000, usage: { input_tokens: 10, output_tokens: 2, cache_read_input_tokens: 100_000, cache_creation_input_tokens: 0 }, account });
+  onAccount(API_ACCOUNT);
+  const before = callCount();
+  runner.keepaliveSweep(end + KEEPALIVE_AFTER_MS);
+  await idle(id);
+  assert.equal(callCount(), before, 'nothing to keep warm');
+  assert.deepEqual(store.getSetting(KEEPALIVE_GATES_KEY), { '2026-11-16': { 'api key': 1 } }, 'counted under its own gate');
+  onAccount(1);
+  runner.keepaliveSweep(end + KEEPALIVE_AFTER_MS + 60_000);
+  await until('the keepalive on a plan account', () => callCount() > before);
+  await idle(id);
 });
 
 // 2A2 (#1510): a keepalive sweep that lands between recover() and its staggered resumes leaves the owed resume alone,

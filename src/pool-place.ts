@@ -302,7 +302,7 @@ export interface PoolMachine {
    * there with their starts, and its allowed chance (its self-check's; left out, PROFILE.risk). With it, fits() alone
    * decides its CPU room: `free`, `aged`, `slack` and `left` are not read.
    */
-  fit?: { place: FitPlace; running: readonly FitRunning[]; risk?: number };
+  fit?: { place: FitPlace; running: readonly FitRunning[]; risk?: number; guests?: { ci: number; vms: readonly { id: number; used: number }[] } };
 }
 
 export interface Placed {

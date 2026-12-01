@@ -17,6 +17,7 @@
 import type { BookRow, SchedJob, SchedKind } from './books.ts';
 import type { FitJob, FitPlace, FitRunning } from './job-profile.ts';
 import { COST } from './machine-balancer.ts';
+import { type GuestVm, guestsOf } from './pool-fit.ts';
 import { type Answer, type Ask, type Place, place, SCHED } from './scheduler.ts';
 import { placeOf, type WatchPlace } from './sched-watch.ts';
 
@@ -46,7 +47,7 @@ export interface GateAsk {
 
 /** The profile model's facts from the runner pool (#2543): a machine switched onto it as fits() asks of it, and a CI job there (by its books' key) as it counts. */
 export interface GateModel {
-  place(machine: number): { place: FitPlace; risk?: number } | undefined;
+  place(machine: number): { place: FitPlace; risk?: number; guests?: { ci: number; vms: readonly GuestVm[] } } | undefined;
   job(key: string): FitJob | undefined;
 }
 
@@ -184,28 +185,32 @@ export class SchedGate {
     const owned = new Set([...this.owners.values()].flatMap((c) => [...c.keys()]));
     // A machine switched onto the profile model: the CI jobs the books have there, each with its start, for fits() (spec section 8).
     // One the pool no longer knows is left to the PC's measure, where its use already is.
-    const all = this.d.places();
     const fitOf = (at: string): Pick<Place, 'fit'> => {
       const f = model && /^m\d+$/.test(at) ? model.place(Number(at.slice(1))) : undefined;
       if (!f) return {};
-      const running: FitRunning[] = [];
       const there = new Set<string>();
-      // Its test VMs' CI jobs count ahead on it too, as the pool counts them (src/pool-fit.ts guestsOf).
-      const here = new Set([at, ...all.filter((p) => p.host === at).map((p) => p.id)]);
-      for (const r of rows) {
-        if (r.kind !== 'ci' || r.started_at === null || r.exempt || !here.has(placeOf(r) ?? '')) continue;
-        there.add(r.key);
-        const j = model!.job(r.key);
-        if (j) running.push({ ...j, startedAt: r.started_at });
-      }
-      // A booked job not started yet has its whole run ahead of it.
-      for (const l of this.leases.values()) {
-        const j = l.kind === 'ci' && here.has(l.place) && !asking.has(id(l.kind, l.key)) && !there.has(l.key) ? model!.job(l.key) : undefined;
-        if (j) running.push({ ...j, startedAt: now });
-      }
-      return { fit: { ...f, running } };
+      const on = (where: string): FitRunning[] => {
+        const running: FitRunning[] = [];
+        for (const r of rows) {
+          if (r.kind !== 'ci' || r.started_at === null || r.exempt || placeOf(r) !== where) continue;
+          there.add(r.key);
+          const j = model!.job(r.key);
+          if (j) running.push({ ...j, startedAt: r.started_at });
+        }
+        // A booked job not started yet has its whole run ahead of it.
+        for (const l of this.leases.values()) {
+          const j = l.kind === 'ci' && l.place === where && !asking.has(id(l.kind, l.key)) && !there.has(l.key) ? model!.job(l.key) : undefined;
+          if (j) running.push({ ...j, startedAt: now });
+        }
+        return running;
+      };
+      // Its test VMs' CI jobs count ahead on it too, by the books' rows: the VMs' part of CI's use is worked out again
+      // from these jobs, so a job only the pool or only the books have is never both left out and taken off (guestsOf).
+      const guests = guestsOf(f.guests?.vms ?? [], (vm) => on(`m${vm}`));
+      const { guests: _, ...fit } = f;
+      return { fit: { ...fit, place: { ...f.place, ci: f.place.ci - (f.guests?.ci ?? 0) + guests.ci }, running: [...on(at), ...guests.running] } };
     };
-    return all.map((p) => ({ ...p, off: null, ...(owned.has(p.id) ? { ownerTurn: true } : {}), ...fitOf(p.id), jobs: [...(jobs.get(p.id) ?? []), ...(this.d.extra?.(p.id) ?? [])] }));
+    return this.d.places().map((p) => ({ ...p, off: null, ...(owned.has(p.id) ? { ownerTurn: true } : {}), ...fitOf(p.id), jobs: [...(jobs.get(p.id) ?? []), ...(this.d.extra?.(p.id) ?? [])] }));
   }
 
   /**

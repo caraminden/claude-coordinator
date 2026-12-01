@@ -12,7 +12,7 @@
 import type { ToolId } from './ci-tools.ts';
 import { type CheckStep, checkStep, ciOver, type Fit, type FitPlace, type FitRunning, fits, type KwinReading, PROFILE, parseTrace, type Profile, profileOf, riskAt, type Step, windowsFactor } from './job-profile.ts';
 import { links } from './runner-fallback.ts';
-import { fitPlaceOf, guestsOf, osOfRunner } from './pool-fit.ts';
+import { fitPlaceOf, guestsOf, osOfRunner, vmsOf } from './pool-fit.ts';
 import { lowDisk, needsOf, type Os, POOL, type PoolPc, type PoolView } from './runner-pool.ts';
 
 /** The watcher's numbers. */
@@ -139,7 +139,7 @@ export function judge(view: PoolView, pcs: readonly PoolPc[], f: JudgeFacts, now
     if (!pc.pc || (pc.vm ?? pc.session)) continue;
     // Its test VMs' jobs count ahead on it, and a VM running one reads as CI's use (guestsOf).
     const on = (id: number): FitRunning[] => (view.machines.find((m) => m.id === id)?.running ?? []).filter((r) => !(r.starting && r.since >= view.at)).map((r) => ({ profile: profile(r.repo, r.name, osOfRunner(r.runner ?? null)), spec: f.spec?.(r.repo, r.name) ?? r.size, startedAt: r.since }));
-    const guests = guestsOf(pc, pcs, on);
+    const guests = guestsOf(vmsOf(pc, pcs), on);
     places.set(pc.id, {
       pc,
       place: fitPlaceOf(pc, f.kwin.get(pc.id) ?? 1, now, POOL.pcShare, guests.ci)!,

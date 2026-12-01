@@ -16,7 +16,7 @@
 import type { ToolId } from './ci-tools.ts';
 import type { SchedGate } from './sched-gate.ts';
 import { type FitJob, type FitRunning, type Profile, type TraceSample, traceOf } from './job-profile.ts';
-import { fitPlaceOf, guestsOf, modelFree, osOfRunner } from './pool-fit.ts';
+import { fitPlaceOf, guestsOf, modelFree, osOfRunner, vmsOf } from './pool-fit.ts';
 import { type Oversize, oversizeOf, type PoolKind } from './pool-oversize.ts';
 import { heavyKind } from './heavy-place.ts';
 import type { PoolSight } from './ci-ships.ts';
@@ -587,11 +587,12 @@ export class RunnerPool {
         ...[...this.started.values()].filter((r) => r.machine === id && !onJob.has(r.name)).map((r) => ({ ...fitJobOf(r.repo, bookedAs.get(r.name)?.name ?? r.jobName, osOfRunner(r.name), bookedAs.get(r.name)?.id ?? r.job, r.size), startedAt: now })),
       ];
       // The jobs in its test VMs run on its CPU: they count ahead beside its own (guestsOf).
-      const guests = guestsOf(m, pcs, on);
+      const vms = vmsOf(m, pcs);
+      const guests = guestsOf(vms, on);
       const place = fitPlaceOf(m, model.kwin(m.id), now, POOL.pcShare, guests.ci);
       if (!place) return undefined;
       const running = [...on(m.id), ...guests.running];
-      return { place, running, risk: model!.risk(m.id) };
+      return { place, running, risk: model.risk(m.id), ...(vms.length ? { guests: { ci: guests.ci, vms } } : {}) };
     };
     const fitted = new Map(pcs.flatMap((m) => [[m.id, fitFor(m)] as const]).flatMap(([id, f]) => (f ? [[id, f] as const] : [])));
     const machines = pcs.map(({ hosts: _, cpu: __, peak: ___, model: ____, share, pc, ...m }) => ({

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { SchedJob } from '../src/books.ts';
 import { CHECK, checkStep, ciOver, type FitJob, type FitPlace, PROFILE, profileOf, riskAt, waitWords, fits } from '../src/job-profile.ts';
-import { fitPlaceOf, guestsOf, modelFree } from '../src/pool-fit.ts';
+import { fitPlaceOf, guestsOf, modelFree, vmsOf } from '../src/pool-fit.ts';
 import { CHECK_KEY, PoolWatch } from '../src/pool-watch.ts';
 import { type PoolPc, place as poolPlace, POOL, RunnerPool } from '../src/runner-pool.ts';
 import { SchedGate, type GateModel } from '../src/sched-gate.ts';
@@ -364,12 +364,24 @@ test('the pool: "Keep for me" lowers the most new jobs start under on a PC off t
 // 2026-12-01 on cara-desktop: Peek's `test` was placed beside jobs running in its test VMs ("0 of 200 draws pass 90%"),
 // and the PC read 93 to 99% a minute later. Cara: "Do what you can to figure out the slowdown", then "Fix it now".
 test("a PC's test VMs: the jobs running in them count ahead on the PC, and a VM running one reads as CI's use, not the PC's own", () => {
-  const vm = (id: number, used: number) => ({ id, host: 1, pc: { threads: 8, used } });
   const perf = { profile: null, spec: 4, startedAt: NOW - MIN };
-  const g = guestsOf({ id: 1 }, [{ id: 1, pc: { threads: 32, used: 20 } }, vm(2, 3), vm(3, 5), { id: 4, host: 9, pc: { threads: 8, used: 7 } }], (m) => (m === 2 || m === 4 ? [perf] : []));
+  const pcs = [
+    { id: 1, pc: { threads: 32, used: 20 } },
+    { id: 2, host: 1, pc: { threads: 8, used: 3 } },
+    { id: 3, host: 1, pc: { threads: 8, used: 5 } },
+    { id: 4, host: 9, pc: { threads: 8, used: 7 } },
+    { id: 5, host: 1, pc: { threads: 8, used: 7 } },
+  ];
+  const vms = vmsOf({ id: 1 }, pcs);
+  assert.deepEqual(
+    vms.map((v) => v.id),
+    [2, 3, 5],
+  );
   // VM 2 runs a job: its 3 threads are CI's. VM 3 runs none: its 5 stay the PC's own use. VM 4 is on another PC.
-  assert.deepEqual(g, { running: [perf], ci: 3 });
-  assert.equal(fitPlaceOf({ pc: { threads: 32, used: 20 }, limit: 32 }, 1, NOW, 0.8, g.ci)!.ci, 3);
+  // VM 5 reads 7 with one 4-thread job: only 4 come off the PC's own use, so the PC never looks emptier than its reading.
+  const g = guestsOf(vms, (m) => (m === 3 ? [] : [perf]));
+  assert.deepEqual(g, { running: [perf, perf], ci: 7 });
+  assert.equal(fitPlaceOf({ pc: { threads: 32, used: 20 }, limit: 32 }, 1, NOW, 0.8, g.ci)!.ci, 7);
 });
 
 test('the pool: a build that would start on a quiet PC waits while jobs run in its test VMs, and starts once they end', () => {
@@ -402,10 +414,14 @@ test("the gate: CI jobs the books have in a PC's test VM count ahead on the PC f
   const flat: FitJob = { profile: null, spec: 4 };
   const rows = [3, 4, 5].map((n) => row({ kind: 'ci', key: `o/peek#${n}`, machine_id: 2, started_at: NOW - MIN }));
   const gate = new SchedGate({ on: () => true, places: () => [pcPlace, vmPlace], open: () => rows, book: () => {}, now: () => NOW });
-  // The pool's place for the PC: 18 threads read, 12 of them its VMs' CI.
-  const model: GateModel = { place: (m) => (m === 1 ? { place: desk({ used: 18, ci: 12 }) } : undefined), job: (k) => (k === 'o/peek#9' ? build : flat) };
+  // The pool's place for the PC: 22 threads read, 12 of them its VMs' CI.
+  const model: GateModel = { place: (m) => (m === 1 ? { place: desk({ used: 22, ci: 12 }), guests: { ci: 12, vms: [{ id: 2, used: 12 }] } } : undefined), job: (k) => (k === 'o/peek#9' ? build : flat) };
   const ask = { kind: 'ci' as const, key: 'o/peek#9', machine: 1, scheme: PEEK, size: 17, since: NOW - MIN, seq: 3, needs: { os: 'linux' as const }, job: { ...build, name: 'build' } };
-  assert.match(gate.ask([ask], model).get('o/peek#9')!, /would pass 90% if this build bursts beside the 3 running/);
+  assert.match(gate.ask([ask], model).get('o/peek#9')!, /has no steady room for this build beside the 3 running/);
+  // The books no longer have them though the pool's reading still counts the VM as CI's: its 12 threads go back to the
+  // PC's own use (22 and the build's steady 5.33 pass the share of 25.6), never both taken off and left out.
   rows.length = 0;
-  assert.equal(gate.ask([ask], model).get('o/peek#9'), null);
+  assert.match(gate.ask([ask], model).get('o/peek#9')!, /has no steady room for this build on top of the PC's own use/);
+  const quiet: GateModel = { ...model, place: (m) => (m === 1 ? { place: desk(), guests: { ci: 0, vms: [{ id: 2, used: 0 }] } } : undefined) };
+  assert.equal(gate.ask([ask], quiet).get('o/peek#9'), null);
 });

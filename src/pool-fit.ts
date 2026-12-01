@@ -25,19 +25,26 @@ export function fitPlaceOf(pc: Pick<PoolPc, 'pc' | 'cpu' | 'share' | 'limit' | '
   return { threads: pc.pc.threads, share: pc.share ?? pcShare, used: pc.pc.used, ci, limit: pc.limit, now, ...(pc.keep ? { keep: pc.keep } : {}), ...(mem ? { mem } : {}) };
 }
 
+/** A PC's test VMs for guestsOf: each one's id and the threads the whole VM reads now. */
+export type GuestVm = { id: number; used: number };
+export const vmsOf = (pc: Pick<PoolPc, 'id'>, pcs: readonly Pick<PoolPc, 'id' | 'host' | 'pc'>[]): GuestVm[] => pcs.filter((v) => v.host === pc.id).map((v) => ({ id: v.id, used: v.pc?.used ?? 0 }));
+
 /**
  * A PC's test VMs as fits() counts them (#2543, 2026-12-01: Peek's `test` started beside three VM jobs the model read
  * as "0 of 200 draws", and the PC read 99%): the jobs running in them count ahead on the PC like its own, and a VM
- * running one reads as CI's use, not the PC's own (a VM running none stays the PC's own use, as the spec has it).
+ * running some reads as CI's use, not the PC's own, up to those jobs' steady levels: so counting them never leaves the
+ * PC with more room than its reading alone did. A VM running none stays the PC's own use, as the spec has it.
  * shortcut: a VM job's memory guess is counted on top of the VM's own memory (a few GB too careful); upgrade when a VM job is traced.
  */
-export function guestsOf(pc: Pick<PoolPc, 'id'>, pcs: readonly Pick<PoolPc, 'id' | 'host' | 'pc'>[], on: (machine: number) => readonly FitRunning[]): { running: FitRunning[]; ci: number } {
+export function guestsOf(vms: readonly GuestVm[], on: (machine: number) => readonly FitRunning[]): { running: FitRunning[]; ci: number } {
   const out = { running: [] as FitRunning[], ci: 0 };
-  for (const vm of pcs) {
-    const jobs = vm.host === pc.id ? on(vm.id) : [];
-    if (!jobs.length) continue;
+  for (const vm of vms) {
+    const jobs = on(vm.id);
     out.running.push(...jobs);
-    out.ci += vm.pc?.used ?? 0;
+    out.ci += Math.min(
+      vm.used,
+      jobs.reduce((a, j) => a + steadyOf(j), 0),
+    );
   }
   return out;
 }

@@ -434,7 +434,7 @@ test('leaves a process', () => {
     assert.equal(r.code, 1, r.log);
     // The file's own count (test/leak-file.ts, #1763) catches it before the run's guard, and kills it.
     assert.match(r.log, /leak guard: \S*leak\.test\.mjs left these behind[^]*1 process\(es\) still running/);
-    assert.match(r.log, /test\/leak\.test\.mjs: not rerun: the leak guard found what it left behind in the full run/, 'a leak is no flake');
+    assert.match(r.log, /test\/leak\.test\.mjs: not rerun: every test passed in the full run but the leak guard found what it left behind/, 'a leak is no flake');
     assert.doesNotMatch(r.log, /passed alone/);
   } finally {
     try {
@@ -462,7 +462,7 @@ test('passes, and leaves a process the first time only', () => {
 });
 `;
     try {
-      const later = ci ? { DEPLOY_RERUN_LATER: 'reruns', DEPLOY_RERUN_DEADLINE: inSeconds(-1) } : {};
+      const later: Record<string, string> = ci ? { DEPLOY_RERUN_LATER: 'reruns', DEPLOY_RERUN_DEADLINE: inSeconds(-1) } : {};
       const full = await run(['ok.test.mjs', 'once.test.mjs', 'leak-once.test.mjs'], later, (dir) => {
         writeFileSync(join(dir, 'test', 'leak-once.test.mjs'), leakOnce);
         writeFileSync(join(dir, 'test', 'leak-guard.ts'), `export * from ${JSON.stringify(join(import.meta.dirname, 'leak-guard.ts'))};\n`);
@@ -472,8 +472,9 @@ test('passes, and leaves a process the first time only', () => {
       assert.match(full.log, /✔ passes, and leaves a process the first time only/);
       assert.match(full.log, /leak guard: \S*leak-once\.test\.mjs left these behind/, 'the run still names the leak');
       assert.match(r.log, /run-tests: 2 test file\(s\) failed; rerunning each alone/);
-      assert.match(r.log, /run-tests: test\/leak-once\.test\.mjs: not rerun: the leak guard found what it left behind in the full run/);
+      assert.match(r.log, /run-tests: test\/leak-once\.test\.mjs: not rerun: every test passed in the full run but the leak guard found what it left behind/);
       assert.doesNotMatch(r.log, /leak-once\.test\.mjs: failed in the full run, passed alone/, "src/flakes.ts's parseFlakes would log it");
+      assert.match(readFileSync(join(full.dir, ci ? 'reruns' : 'land-test-rerun.log'), 'utf8'), ci ? /^test\/leak-once\.test\.mjs\t\d+\tleak$/m : /^== test\/once\.test\.mjs$/m);
       // A real "failed, then passed alone" beside it is labelled and logged as before.
       assert.match(r.log, /run-tests: test\/once\.test\.mjs: failed in the full run, passed alone: likely load/);
       assert.deepEqual(
@@ -488,6 +489,35 @@ test('passes, and leaves a process the first time only', () => {
     }
   });
 }
+
+test('a file with a failed test that also leaks is rerun as any other: failing again alone, it is a real failure that names the file', async () => {
+  const pidFile = join(root, 'leaked-red-pid');
+  const gone = join(tmpdir(), 'run-tests-leak-gone', 'z');
+  const redLeak = `import test from 'node:test';
+import { spawn } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
+test('fails and leaves a process', () => {
+  const p = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 120000)', ${JSON.stringify(gone)}], { detached: true, stdio: 'ignore' });
+  p.unref();
+  writeFileSync(${JSON.stringify(pidFile)}, String(p.pid));
+  throw new Error('red');
+});
+`;
+  try {
+    const r = await run(['ok.test.mjs', 'red-leak.test.mjs'], {}, (dir) => {
+      writeFileSync(join(dir, 'test', 'red-leak.test.mjs'), redLeak);
+      writeFileSync(join(dir, 'test', 'leak-guard.ts'), `export * from ${JSON.stringify(join(import.meta.dirname, 'leak-guard.ts'))};\n`);
+    });
+    assert.equal(r.code, 1, r.log);
+    assert.match(r.log, /leak guard: \S*red-leak\.test\.mjs left these behind/);
+    assert.match(r.log, /run-tests: test\/red-leak\.test\.mjs: failed again alone: a real failure/, "blame.sh's train_real names it");
+    assert.doesNotMatch(r.log, /not rerun|passed alone/);
+  } finally {
+    try {
+      process.kill(Number(readFileSync(pidFile, 'utf8')), 'SIGKILL');
+    } catch {} // the guard killed it
+  }
+});
 
 // The tiers (#581): a repo whose tools/pipeline-files.txt names test/pipe.test.mjs, on a branch off main (one entry
 // with spaces round it and a CRLF, which count for nothing). Each test

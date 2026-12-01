@@ -11,7 +11,8 @@
     1. checks it's elevated and that Node 18+ and Git for Windows are here;
     2. makes C:\ProgramData\citadel-runner-agent, readable and writable only by Administrators and SYSTEM, so no
        unelevated program can change what the agent runs;
-    3. downloads runner-agent.mjs, list-runners.ps1, sample-load.ps1, runner-slot.ps1 and launch-slot.ps1 from
+    3. downloads runner-agent.mjs, tool-install.mjs, list-runners.ps1, sample-load.ps1, runner-slot.ps1, launch-slot.ps1,
+       install-msvc.ps1 and install-tools.ps1 from
        Citadel into it, and prints their SHA-256. After a deploy the agent fetches the ones that changed itself, from the same address, checks each
        against the SHA-256 Citadel sends, and swaps them in between jobs (#2310, tools/ci-runner/README.md);
     4. keeps the machine token in a file there;
@@ -82,6 +83,8 @@ if ($LASTEXITCODE -ne 0) { Stop-With "icacls couldn't lock $dir to Administrator
 # 3. The agent and its scripts, as Citadel serves them now.
 $files = [ordered]@{
   'runner-agent.mjs'  = "$url/runner-agent.mjs"
+  # Its CI tools' look and installs (#2576), which it imports.
+  'tool-install.mjs'  = "$url/ci-runner/tool-install.mjs"
   'list-runners.ps1'  = "$url/ci-runner/list-runners.ps1"
   # The agent's load samples (#534): read-only.
   'sample-load.ps1'   = "$url/ci-runner/sample-load.ps1"
@@ -89,6 +92,9 @@ $files = [ordered]@{
   # into the pool for the slot's NETWORK SERVICE task.
   'runner-slot.ps1'   = "$url/ci-runner/runner-slot.ps1"
   'launch-slot.ps1'   = "$url/ci-runner/launch-slot.ps1"
+  # The CI tools Citadel asks it to install (#2529, #2576): Microsoft's signed installers and Godot's checked zip, run as SYSTEM.
+  'install-msvc.ps1'  = "$url/ci-runner/install-msvc.ps1"
+  'install-tools.ps1' = "$url/ci-runner/install-tools.ps1"
 }
 foreach ($name in $files.Keys) {
   $to = Join-Path $dir $name

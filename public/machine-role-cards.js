@@ -118,6 +118,69 @@ const unset = (m, r) => {
 
 /** Its Windows runner agent found no MSVC (Visual Studio Build Tools' C++ tools), so Rust schemes' Windows builds skip it (#2390). @param {MachineRow} m */
 export const noMsvc = (m) => !!m.runner_agents?.some((a) => a.os === 'windows' && a.msvc === false);
+/** Its Windows runner agent's CI tools install (#2529, #2576) when it has the C++ Build Tools in it, or null. @param {MachineRow} m */
+const msvcInstall = (m) => {
+  const i = current(m).runner_agents?.find((a) => a.os === 'windows')?.tools_install;
+  return i?.tools.includes('msvc') ? i : null;
+};
+/** @param {MachineRow} m */
+const installing = (m) => ['asked', 'running'].includes(msvcInstall(m)?.state ?? '');
+// What the offer says it puts on the PC, measured on the Windows test box (#2529).
+const MSVC_SIZE = 'about 2 GB to download, 7 GB on disk, 10 to 30 minutes';
+
+/** The CI note while MSVC is missing: the offer, the install's progress, or why it failed (#2529). @param {MachineRow} m */
+function msvcNote(m) {
+  const i = msvcInstall(m);
+  if (i?.state === 'asked') return 'Asking the PC to install the C++ Build Tools…';
+  if (i?.state === 'running') {
+    const min = Math.max(0, Math.floor((Date.now() - i.since) / 60_000));
+    return `Installing the C++ Build Tools: ${min} min so far, usually 10 to 30. Nobody needs to be at the PC; Rust schemes' Windows builds come here once it's done.`;
+  }
+  if (i?.state === 'failed') return `The C++ Build Tools install didn't finish: ${i.why ?? 'no reason given'}. Rust schemes' Windows builds run on other PCs until it does.`;
+  if (i?.state === 'done' && i.why) return `The C++ Build Tools installed; ${i.why}.`;
+  const how = managesRoles(m) ? 'Install C++ Build Tools adds' : 'Its owner can add';
+  return `No MSVC here, so Rust schemes' Windows builds run on other PCs. ${how} Visual Studio Build Tools (C++) and the Windows SDK: ${MSVC_SIZE}. The runner agent installs them itself; nobody needs to be at the PC.`;
+}
+
+/**
+ * The one click that installs them (#2529): shows Asking at once, the request behind; a refusal puts the button back with a toast and Retry.
+ * Null for anyone but its owner or an admin, and while an install runs. @param {MachineRow} m @param {Redraw} redraw
+ */
+export function msvcButton(m, redraw) {
+  if (!managesRoles(m) || !noMsvc(m) || installing(m)) return null;
+  const agent = () => current(m).runner_agents?.find((a) => a.os === 'windows');
+  const failed = msvcInstall(m)?.state === 'failed';
+  return [
+    ' ',
+    h(
+      'button',
+      {
+        type: 'button',
+        class: 'secondary small',
+        title: `Install Visual Studio Build Tools (C++) and the Windows SDK on ${m.name}: ${MSVC_SIZE}`,
+        onclick: () => {
+          const was = agent()?.tools_install ?? null;
+          optimistic({
+            key: `msvc-install:${m.id}`,
+            apply: () => {
+              const a = agent();
+              if (a) a.tools_install = { state: 'asked', since: Date.now(), tools: ['msvc'] };
+              redraw();
+            },
+            send: () => api(`api/machines/${m.id}/msvc-install`, { method: 'POST' }),
+            undo: () => {
+              const a = agent();
+              if (a) a.tools_install = was;
+              redraw();
+            },
+            label: `install the C++ Build Tools on ${m.name}`,
+          });
+        },
+      },
+      failed ? 'Try the install again' : 'Install C++ Build Tools',
+    ),
+  ];
+}
 
 /** How a role stands, in a few words, and the tone of its chip. @param {MachineRow} m @param {MachineRole} r */
 export function standing(m, r) {
@@ -136,7 +199,7 @@ export function standing(m, r) {
   if (r.role === 'screen') return m.screen ? { text: `✓ screen ${m.screen.holder ? 'busy' : 'free'}`, tone: 'ok' } : unset(m, r);
   if (r.role === 'ci') {
     // Only a connected runner agent says it (#2390).
-    if (noMsvc(m)) return { text: 'connected · no MSVC', tone: 'warn' };
+    if (noMsvc(m)) return installing(m) ? { text: 'installing C++ Build Tools', tone: 'info' } : { text: 'connected · no MSVC', tone: 'warn' };
     if (m.runners) return m.online ? { text: '✓ runner host connected', tone: 'ok' } : { text: 'offline', tone: 'neutral' };
     // One PC's row (Build 7 M2b): its runner agent joins it, so CI stands by that agent, whatever the PC's own agent does.
     const n = m.runner_agents?.length ?? 0;
@@ -152,7 +215,7 @@ export function standing(m, r) {
 /** Why a role's chip is grey or amber, and its one next step; null when there is nothing to say. @param {MachineRow} m @param {MachineRole} r */
 export function roleNote(m, r) {
   if (!r.on || standing(m, r).tone === 'ok') return null;
-  if (r.role === 'ci' && noMsvc(m)) return 'No MSVC here, so Rust schemes\' Windows builds run on other PCs. To take them too, install Visual Studio Build Tools with its "Desktop development with C++" workload, which brings the Windows SDK too; Citadel sees it within 10 minutes.';
+  if (r.role === 'ci' && noMsvc(m)) return msvcNote(m);
   const run = lastRun(r);
   const n = r.projects.length;
   if (run?.done && !run.ok && !blocking(m, r)) return r.role === 'gpu' ? 'Setup failed; nothing is waiting for it. Fix: run the Linux connect command in WSL.' : 'Setup failed; nothing is waiting for it. Fix: press Set up again.';

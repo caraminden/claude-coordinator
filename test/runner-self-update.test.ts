@@ -48,7 +48,7 @@ test("Citadel's list and the agent's: both installers' download lists, one versi
 
   const files = { 'b.ps1': 'f'.repeat(64), 'runner-agent.mjs': 'a'.repeat(64) };
   assert.equal(serverVersion(files), filesVersion(files));
-  const m = runnerManifests((name) => readFileSync(name === 'runner-agent.mjs' ? join(repo, 'public', name) : join(repo, 'tools/ci-runner', name)));
+  const m = runnerManifests((name) => readFileSync(name.endsWith('.mjs') ? join(repo, 'public', name) : join(repo, 'tools/ci-runner', name)));
   assert.ok(m.windows && m.linux);
   assert.deepEqual(checkFiles(m.windows), m.windows, 'the agent takes the list the server makes');
   assert.equal(m.linux.files['runner-agent.mjs'], m.windows.files['runner-agent.mjs']);
@@ -301,6 +301,7 @@ test('end to end: a supervised agent takes a new runner-agent.mjs from Citadel, 
   const installed = join(root, 'agent');
   mkdirSync(installed);
   copyFileSync(join(repo, 'public', 'runner-agent.mjs'), join(installed, 'runner-agent.mjs'));
+  copyFileSync(join(repo, 'public', 'tool-install.mjs'), join(installed, 'tool-install.mjs'));
   writeFileSync(join(installed, 'list-runners.ps1'), '');
   writeFileSync(join(root, 'token'), 'ccm_1_test\n');
   // Citadel's copy is the same agent with one line more.

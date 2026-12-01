@@ -99,6 +99,27 @@ $b = @(Merge-SlotEnv @('DOTNET_NOLOGO=1') '${join(dir, 'none.env')}')
   }
 });
 
+test("launch-slot.ps1's Merge-SlotEnv: the agent's @tools.env comes before the scheme's file, whose own line wins (#2576)", { skip: noPwsh }, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'slot-env-'));
+  try {
+    const tools = join(dir, '@tools.env');
+    writeFileSync(tools, "# Citadel's\r\nGODOT=C:\\Godot\\Citadel.exe\r\nDOTNET_ROOT=C:\\Program Files\\dotnet\r\n");
+    const scheme = join(dir, 'gamedevtest.env');
+    writeFileSync(scheme, 'GODOT=D:\\Engines\\godot.exe\r\n');
+    const { last } = pwsh(
+      'launch-slot.ps1',
+      `$a = @(Merge-SlotEnv @('DOTNET_NOLOGO=1') @('${tools}', '${scheme}'))
+$b = @(Merge-SlotEnv @('DOTNET_NOLOGO=1') @('${tools}', '${join(dir, 'none.env')}'))
+@{ a = $a; b = $b } | ConvertTo-Json -Compress`,
+      dir,
+    );
+    assert.deepEqual(last.a, ['DOTNET_NOLOGO=1', 'GODOT=D:\\Engines\\godot.exe', 'DOTNET_ROOT=C:\\Program Files\\dotnet']);
+    assert.deepEqual(last.b, ['DOTNET_NOLOGO=1', 'GODOT=C:\\Godot\\Citadel.exe', 'DOTNET_ROOT=C:\\Program Files\\dotnet'], 'no scheme file: the agent’s lines stand');
+  } finally {
+    rmSync(dir, { recursive: true, force: true }); // timing-ok: own temp dir
+  }
+});
+
 test("launch-slot.ps1's Merge-SlotEnv: the slot's own sccache port replaces the one a scheme file seeded from a standing runner, so slots never share a server (#2305)", { skip: noPwsh }, () => {
   const dir = mkdtempSync(join(tmpdir(), 'slot-env-'));
   try {

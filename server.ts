@@ -175,6 +175,7 @@ import { GhQuotaWatch, ghGet, ghHelpers, ghPost, ghRate, ghTally } from './src/g
 import { ciEvidence } from './src/flake-evidence.ts';
 import { CiLoad, msvcWords, toolsWords } from './src/ci-load.ts';
 import { schemeTools, toolsOf } from './src/ci-tools.ts';
+import { toInstall } from './src/tool-install.ts';
 import { callMandate } from './src/mandate-items.ts';
 import { adminAlert, adminClear, fallbacks } from './src/fallbacks.ts';
 import { TimerAlerts } from './src/timer-alerts.ts';
@@ -301,6 +302,11 @@ const RUNNER_FILES = new Set([
   // One-job runners in slot folders (runner pool P2, #2269).
   'runner-slot.ps1',
   'launch-slot.ps1',
+  // The CI tools Citadel asks an agent to install (#2529, #2576): their installers, and the agent's module that runs them
+  // (public/tool-install.mjs, served from the front end's files as runner-agent.mjs is).
+  'install-msvc.ps1',
+  'install-tools.ps1',
+  'tool-install.mjs',
   'runner-slot.sh',
   'launch-slot.sh',
 ]);
@@ -338,7 +344,8 @@ async function loadAssets() {
   // A copy without tools/ci-runner (a test's or a preview's) boots: an OS missing a file gets no list (runnerManifests).
   for (const name of RUNNER_FILES) {
     const body = await readFile(join(import.meta.dirname, 'tools', 'ci-runner', name)).catch(() => null);
-    if (body) runnerBodies.set(name, body);
+    const own = body ?? (name.endsWith('.mjs') ? assets.get(name) : undefined);
+    if (own) runnerBodies.set(name, own);
   }
   // Swapped together after the last await: SIGHUP's caller sets liveCommit in the same tick, so /api/health never pairs the new version with the old commit (#1628).
   ASSETS = assets;
@@ -2927,6 +2934,23 @@ const schedWatch = new SchedWatch({
   log: (line) => console.log(line),
 });
 if (!BOOT_CHECK && !PREVIEW) every('sched watch', WATCH.everyMs, () => void schedWatch.tick(), 45_000);
+// A Windows PC lending CI to a scheme installs the tools it picked (and MSVC for a Rust scheme) once its agent says they're
+// missing (#2576; Cara, 2026-12-01: "Yes, every machine, by itself"): the agent runs the installers as SYSTEM (src/tool-install.ts).
+if (!BOOT_CHECK && !PREVIEW)
+  every(
+    'ci tool installs',
+    60_000,
+    () => {
+      for (const pc of poolPcs()) {
+        const schemes = pc.schemes.flatMap((id) => {
+          const p = store.getProject(id);
+          return p ? [{ rust: buildsRust(p), tools: schemeTools(store, id) }] : [];
+        });
+        machines.toolInstalls.auto(pc.id, toInstall(pc.tools ?? null, schemes));
+      }
+    },
+    90_000,
+  );
 // The profile model, watching the pool (#2542): beside each of its looks, where the model would have started each job.
 const poolWatch = new PoolWatch({
   store,

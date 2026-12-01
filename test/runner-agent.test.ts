@@ -6,9 +6,10 @@ import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { type PathLike, chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
-import { linuxProcs, checkJob, clearSliceQuota, dropRetired, RETIRED_FILES, SelfUpdate, SLICE, JobRunner, jobCommand, personIdle, reconnectWait, redact, runCommand, runnerUse, msvcHere, Sampler, SLOT_IDLE_MS, COPY_EVERY_MS, COPY_MAX_MS, COPY_RETRY_MS, SlotWatch, slotStates } from '../public/runner-agent.mjs';
+import { linuxProcs, checkJob, clearSliceQuota, dropRetired, RETIRED_FILES, SelfUpdate, SLICE, JobRunner, jobCommand, personIdle, reconnectWait, redact, runCommand, runnerUse, Sampler, SLOT_IDLE_MS, COPY_EVERY_MS, COPY_MAX_MS, COPY_RETRY_MS, SlotWatch, slotStates } from '../public/runner-agent.mjs';
+import { INSTALLING, msvcHere, ToolInstall, TOOLS_ENV, toolsEnvLines, writeToolsEnv } from '../public/tool-install.mjs';
 import { bootServer, stopProcs, tempRoot, until } from './helpers.ts';
 
 const ID = 'a'.repeat(24);
@@ -118,7 +119,10 @@ test("end to end: the agent connects as a runner agent, a member's list runs its
       restarts: ['2026-10-30T13:34:00.0000000Z'],
     });
     writeFileSync(join(srv.root, 'sample.json'), line);
-    writeFileSync(join(ps, 'powershell.exe'), `#!/bin/sh\ncase "$*" in *sample-load.ps1*) cat '${join(srv.root, 'sample.json')}'; exit 0;; esac\necho "fake ps: $*"\necho "token was $CC_MACHINE_TOKEN"\n`);
+    writeFileSync(
+      join(ps, 'powershell.exe'),
+      `#!/bin/sh\ncase "$*" in *sample-load.ps1*) cat '${join(srv.root, 'sample.json')}'; exit 0;; *install-msvc.ps1*) echo "install-msvc: downloading the Build Tools installer from Microsoft"; echo "install-msvc: couldn't download the installer from Microsoft: offline"; exit 2;; esac\necho "fake ps: $*"\necho "token was $CC_MACHINE_TOKEN"\n`,
+    );
     chmodSync(join(ps, 'powershell.exe'), 0o755);
     // Its owner is a member who is no admin (an admin is in every scheme), with a scheme of their own.
     const person = (await srv.call('/api/people', { name: 'Mira' })).data;
@@ -132,6 +136,7 @@ test("end to end: the agent connects as a runner agent, a member's list runs its
     const installed = join(srv.root, 'agent');
     mkdirSync(installed);
     copyFileSync(agentFile, join(installed, 'runner-agent.mjs'));
+    copyFileSync(join(dirname(agentFile), 'tool-install.mjs'), join(installed, 'tool-install.mjs'));
     for (const n of ['keep-runners.ps1', 'add-runner.ps1', 'caps.json']) writeFileSync(join(installed, n), '');
     const logFile = join(srv.root, 'agent.log');
     agent = spawn(process.execPath, [join(installed, 'runner-agent.mjs'), srv.base, '--token-file', tokenFile, '--os', 'windows', '--sample-ms', '200', '--log', logFile], { env: { ...process.env, SystemRoot: join(srv.root, 'win') }, stdio: 'ignore' });
@@ -162,8 +167,25 @@ test("end to end: the agent connects as a runner agent, a member's list runs its
     // The CPU is this machine's own, so a busy test host may be judged overloaded: only that it was judged is this test's.
     assert.notEqual(pc.verdict.kind, 'none', pc.verdict.text);
     // Its MSVC probe (#2390) rides the samples to its row, where the pool and the Machines page read it: no Visual Studio here.
-    type Row = { id: number; runner_agents?: { os: string; msvc?: boolean | null }[] };
+    type Install = { state: string; why?: string } | null;
+    type Row = { id: number; runner_agents?: { os: string; msvc?: boolean | null; tools_install?: Install }[] };
     await until('its MSVC word on its row', async () => ((await mira('/api/machines')).data as Row[]).find((m) => m.id === made.data.machine.id)?.runner_agents?.find((r) => r.os === 'windows')?.msvc === false);
+    // Its owner's one click (#2529) reaches the agent, which runs install-msvc.ps1 and tells the row how it went.
+    const install = async () => (((await mira('/api/machines')).data as Row[]).find((m) => m.id === made.data.machine.id)?.runner_agents?.find((r) => r.os === 'windows')?.tools_install ?? null) as Install;
+    assert.equal(await install(), null, 'nothing asked yet');
+    const asked = await mira(`/api/machines/${made.data.machine.id}/msvc-install`, {});
+    assert.equal(asked.status, 202, JSON.stringify(asked.data));
+    assert.equal(asked.data.tools_install.state, 'asked');
+    const ended = await until('the install to end', async () => ((await install())?.state === 'failed' ? install() : null));
+    assert.equal(ended?.why, "the C++ Build Tools: couldn't download the installer from Microsoft: offline");
+    assert.match(readFileSync(logFile, 'utf8'), /Installing the C\+\+ Build Tools, as Citadel asked/);
+    // Only its owner or an admin asks; a PC with no Windows runner agent can't.
+    const stranger = (await srv.call('/api/people', { name: 'Ola' })).data;
+    const olaIn = await fetch(`${srv.base}/api/invite/${stranger.token}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: 'a-long-password' }) });
+    const ola = srv.as({ cookie: olaIn.headers.get('set-cookie')!.split(';')[0] });
+    assert.equal((await ola(`/api/machines/${made.data.machine.id}/msvc-install`, {})).status, 404);
+    const bare = (await mira('/api/machines', { name: 'no-runner' })).data;
+    assert.equal((await mira(`/api/machines/${bare.machine.id}/msvc-install`, {})).status, 409);
     // Only a runner host's token sends them, and only a sample that checks out.
     const post = (token: string, body: unknown) => fetch(`${srv.base}/api/machines/runner-load`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     assert.equal((await post(made.data.token, { os: 'windows', host: 'x', cores: 1, cpu: 500, mem_total: 1, mem_free: 1, runners: [] })).status, 400);
@@ -844,6 +866,7 @@ test("Citadel's restarting notice (#2430): the runner agent redials at once and 
   const installed = join(root, 'agent');
   mkdirSync(installed);
   copyFileSync(join(import.meta.dirname, '..', 'public', 'runner-agent.mjs'), join(installed, 'runner-agent.mjs'));
+  copyFileSync(join(import.meta.dirname, '..', 'public', 'tool-install.mjs'), join(installed, 'tool-install.mjs'));
   writeFileSync(join(root, 'token'), 'ccm_1_test\n');
   const dials: number[] = [];
   const server = createServer((req, res) => {
@@ -891,4 +914,126 @@ test('logs (#2443): the slot script is run with the op and the checked repo and 
   assert.deepEqual(jobCommand({ id: ID, op: 'logs' }, '/agent', 'http://x', undefined, 'linux').args, ['/agent/runner-slot.sh', 'logs']);
   const win = jobCommand(job, 'C:\\agent', 'http://x', 'C:\\Windows', 'windows').args;
   assert.deepEqual(win.slice(-6), ['-Op', 'Logs', '-Repo', 'cantrips', '-Slot', '2']);
+});
+
+// #2529, #2576: an install Citadel asks for runs each tool's installer as SYSTEM; its end is told by the tools look, not the installers' word alone.
+test('the CI tools install: done only once the look finds them, failed with each reason otherwise, one at a time', async () => {
+  const run = (answer: (args: string[]) => { code: number; output: string }) => {
+    const calls: string[][] = [];
+    const fn = async ({ args }: { args: string[] }) => (calls.push(args), answer(args));
+    return Object.assign(fn, { calls });
+  };
+  const make = (r: ReturnType<typeof run>, look: () => Promise<Record<string, boolean>>, os = 'windows') => {
+    const said: Record<string, unknown>[] = [];
+    const found: Record<string, boolean>[] = [];
+    let envs = 0;
+    let t = 1000;
+    const i = new ToolInstall({ dir: 'C:\\agent', os, run: r as never, look, env: () => envs++, report: (b: object) => void said.push(b as Record<string, unknown>), found: (f: Record<string, boolean>) => void found.push(f), now: () => (t += 1000) });
+    return { i, said, found, envs: () => envs };
+  };
+  const ok = run(() => ({ code: 0, output: 'install-tools: done' }));
+  const a = make(ok, async () => ({ msvc: true, 'dotnet-8': true, 'godot-4.7.2-mono': true, gpu: false }));
+  await a.i.start(['msvc', 'dotnet-8', 'godot-4.7.2-mono', 'gpu', 'dotnet-8']);
+  assert.deepEqual(
+    ok.calls.map((c) => c.slice(4).join(' ')),
+    ['-File C:\\agent/install-msvc.ps1', '-File C:\\agent/install-tools.ps1 -Tool dotnet-8', '-File C:\\agent/install-tools.ps1 -Tool godot-4.7.2-mono'].map((c) => c.replace('/', process.platform === 'win32' ? '\\' : '/')),
+    'each installable tool once, in turn; no installer for a GPU',
+  );
+  assert.deepEqual(ok.calls[0].slice(0, 4), ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass']);
+  assert.deepEqual(
+    a.said.map((b) => b.state),
+    ['running', 'done'],
+  );
+  assert.deepEqual(a.said[1].tools, ['msvc', 'dotnet-8', 'godot-4.7.2-mono']);
+  assert.equal(a.found.length, 1, 'the sampler hears it at once');
+  assert.equal(a.envs(), 1, "the slots' tools env is written after");
+  assert.equal(a.i.running, false);
+
+  const restart = make(
+    run(() => ({ code: 3010, output: 'install-msvc: done; a restart of the PC finishes it' })),
+    async () => ({ msvc: false }),
+  );
+  await restart.i.start(['msvc']);
+  assert.deepEqual(restart.said.at(-1), { state: 'failed', since: 2000, tools: ['msvc'], found: { msvc: false }, why: 'the installer wants the PC restarted before the C++ Build Tools can be found', at: 3000 });
+
+  // One fails, the other installs: failed, naming the one and why; the look still runs, so the other's word goes out.
+  const some = make(
+    run((args) => (args.includes('dotnet-8') ? { code: 2, output: 'install-tools: downloading\ninstall-tools: couldn’t download dotnet-install.ps1 from Microsoft: offline' } : { code: 0, output: 'install-tools: done' })),
+    async () => ({ 'dotnet-8': false, 'godot-4.7.2-mono': true }),
+  );
+  await some.i.start(['dotnet-8', 'godot-4.7.2-mono']);
+  assert.equal(some.said.at(-1)?.why, 'the .NET 8 SDK: couldn’t download dotnet-install.ps1 from Microsoft: offline');
+  assert.deepEqual(some.found, [{ 'dotnet-8': false, 'godot-4.7.2-mono': true }]);
+
+  const blocked = make(
+    run(() => ({ code: 1, output: 'some log line\ninstall-msvc: Windows on this PC is too old for Visual Studio 2022 Build Tools' })),
+    async () => {
+      throw new Error('not looked at');
+    },
+  );
+  await blocked.i.start(['msvc']);
+  assert.equal(blocked.said.at(-1)?.why, 'the C++ Build Tools: Windows on this PC is too old for Visual Studio 2022 Build Tools');
+
+  const half = make(
+    run(() => ({ code: 0, output: 'install-msvc: done' })),
+    async () => ({ msvc: false }),
+  );
+  await half.i.start(['msvc']);
+  assert.match(String(half.said.at(-1)?.why), /said done, but the C\+\+ Build Tools still can't be found/);
+
+  const linux = make(
+    run(() => ({ code: 0, output: '' })),
+    async () => ({}),
+    'linux',
+  );
+  await linux.i.start(['dotnet-8']);
+  assert.equal(linux.said.at(-1)?.state, 'failed');
+  const none = make(
+    run(() => ({ code: 0, output: '' })),
+    async () => ({}),
+  );
+  await none.i.start(['gpu', 'C:\\evil']);
+  assert.match(String(none.said.at(-1)?.why), /none of the tools asked for/);
+
+  // A second ask while one runs starts nothing, and a self-update waits for it.
+  let finish = (_: { code: number; output: string }) => {};
+  const slow = Object.assign(async () => new Promise<{ code: number; output: string }>((r) => (finish = r)), { calls: [] as string[][] });
+  const s = make(slow as never, async () => ({ msvc: true }));
+  const first = s.i.start(['msvc']);
+  await s.i.start(['msvc']);
+  assert.equal(s.said.filter((b) => b.state === 'running').length, 2, 'said again, not run again');
+  const updater = new SelfUpdate({ jobs: { dir: '/x', appUrl: '', busy: null, draining: null }, slots: { slots: {}, ticking: false }, report: async () => true, supervised: true });
+  updater.install = s.i;
+  assert.equal(updater.busy(), INSTALLING);
+  finish({ code: 0, output: 'install-msvc: done' });
+  await first;
+  assert.equal(updater.busy(), null);
+});
+
+// #2576: the slots' GODOT and DOTNET_ROOT lines come from where the tools are, written only when they change.
+test("the agent's @tools.env: a line for each tool found where Citadel puts it, rewritten only on a change, gone with the tools", () => {
+  const files = new Map<string, string>();
+  const io = (here: string[]) => ({
+    exists: (p: string) => here.includes(p),
+    read: (f: string) => {
+      const t = files.get(f);
+      if (t === undefined) throw new Error('ENOENT');
+      return t;
+    },
+    write: (f: string, t: string) => void files.set(f, t),
+    remove: (f: string) => void files.delete(f),
+    env: { ProgramFiles: 'C:\\Program Files' },
+  });
+  const godot = 'C:\\Godot\\Godot_v4.7.2-stable_mono_win64\\Godot_v4.7.2-stable_mono_win64_console.exe';
+  const both = [godot, 'C:\\Program Files\\dotnet\\dotnet.exe'];
+  assert.deepEqual(toolsEnvLines(io(both).exists, io(both).env), [`GODOT=${godot}`, 'DOTNET_ROOT=C:\\Program Files\\dotnet']);
+  assert.equal(writeToolsEnv(io([])), false, 'nothing found, no file: nothing to write');
+  assert.equal(writeToolsEnv(io(both)), true);
+  assert.match(files.get(TOOLS_ENV) ?? '', /\r\nGODOT=C:\\Godot\\.+_console\.exe\r\nDOTNET_ROOT=C:\\Program Files\\dotnet\r\n$/);
+  assert.equal(TOOLS_ENV, 'C:\\citadel-pool\\@tools.env');
+  assert.equal(writeToolsEnv(io(both)), false, 'the same lines: not written again');
+  assert.equal(writeToolsEnv(io([godot])), true);
+  assert.doesNotMatch(files.get(TOOLS_ENV) ?? '', /DOTNET_ROOT/);
+  assert.equal(writeToolsEnv(io([])), true);
+  assert.equal(files.has(TOOLS_ENV), false, 'no tools left: the file goes');
 });

@@ -495,6 +495,12 @@ export const agentRoutes: Route[] = [
     if (!app.machines.runnerResult(machine, await readJson(req, 100_000))) throw new HttpError(410, 'No such runner job');
     return json(res, 202, {});
   }),
+  // A Windows runner agent's word on the CI tools install Citadel or its owner asked for (#2529, #2576, public/tool-install.mjs ToolInstall).
+  agent('POST', '/api/machines/runner-install', async ({ req, res, app }, machine) => {
+    if (!app.machines.runnersOn(machine.id).some((r) => r.os === 'windows')) throw new HttpError(403, 'Only a Windows CI runner agent installs CI tools');
+    if (!app.machines.toolInstalls.note(machine.id, (await readJson(req, 10_000)) as Record<string, unknown>)) throw new HttpError(400, 'state must be running, done or failed, with since a time');
+    return json(res, 202, {});
+  }),
   // A CI runner agent's load sample, every 30 seconds (#534, src/ci-load.ts).
   agent('POST', '/api/machines/runner-load', async ({ req, res, app }, machine) => {
     if (!app.machines.runnersOn(machine.id).length) throw new HttpError(403, 'Only a CI runner agent sends load samples');
@@ -538,7 +544,7 @@ const people = { who: ['person'], refuse: 'Only people manage machines' } as con
 function toolsView(app: App, projectId: number) {
   const p = app.store.getProject(projectId);
   const machines = p ? app.store.listMachines().filter((m) => lendsCi(app.store, m, p)) : [];
-  return { catalog: CI_TOOLS, picked: schemeTools(app.store, projectId), machines: machines.map((m) => ({ name: m.name, vm: isVm(m), found: toolsOf(app.ciLoad.tools.get(m.id), app.machines.runnerMsvc.get(m.id)) })) };
+  return { catalog: CI_TOOLS, picked: schemeTools(app.store, projectId), machines: machines.map((m) => ({ name: m.name, vm: isVm(m), found: toolsOf(app.ciLoad.tools.get(m.id), app.machines.runnerMsvc.get(m.id)), install: app.machines.toolInstalls.view(m.id) })) };
 }
 
 const ctxToken = (req: Ctx['req']) => (req.headers.authorization ?? '').match(/^Bearer (cmt_[\w-]+)$/)?.[1] ?? '';
@@ -1014,6 +1020,17 @@ export const machineRoutes: Route[] = [
     path: '/api/machines/:machine/pause',
     ...people,
     handler: managed(async ({ req, res, app, machine, session }) => json(res, 200, await pauseMachine(app, session, machine, await readJson(req)))),
+  },
+  {
+    // Install C++ Build Tools (#2529): its CI card's one click; the PC's Windows runner agent installs them as SYSTEM.
+    method: 'POST',
+    path: '/api/machines/:machine/msvc-install',
+    ...people,
+    handler: managed(({ res, app, machine }) => {
+      const r = app.machines.toolInstalls.ask(machine.id, ['msvc']);
+      if (typeof r === 'string') throw new HttpError(409, r);
+      return json(res, 202, { tools_install: r });
+    }),
   },
   {
     // Two copies on its token (#2416): its owner keeps one, { host, instance } as the card shows it; the other stays off.

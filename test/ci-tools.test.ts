@@ -6,7 +6,7 @@ import { dayBounds, replay } from '../src/pc-meter.ts';
 import { pacificDayStart } from '../src/pacific.ts';
 import { machineReasons, noMachine, routeOf } from '../src/runner-fallback.ts';
 import { needsOf, place, type PoolJob, type PoolMachine } from '../src/runner-pool.ts';
-import { toolsHere } from '../public/runner-agent.mjs';
+import { toolsHere } from '../public/tool-install.mjs';
 import { job, NOW, pc } from './pool-fixtures.ts';
 
 // A scheme's CI tools (#2576; Cara, 2026-12-01: "We should stop making machines without the capabilities they need",

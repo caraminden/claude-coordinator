@@ -480,7 +480,7 @@ export function place(i: PlaceIn): Placed[] {
 }
 
 /** A measured PC's `most`, `left` and `aged` from its use now (the whole PC's, and CI's part of it). */
-function poolRoom(limit: number, u: { used: number; pc: { used: number; most: number } | null } | undefined): Pick<PoolMachine, 'most' | 'left' | 'aged'> {
+export function poolRoom(limit: number, u: { used: number; pc: { used: number; most: number } | null } | undefined): Pick<PoolMachine, 'most' | 'left' | 'aged'> {
   if (!u?.pc) return {};
   const own = Math.max(0, u.pc.used - u.used);
   return { most: u.pc.most, left: u.pc.most - own, aged: Math.max(0, Math.min(limit - u.used, u.pc.most - u.pc.used + Math.min(POOL.ownSlack.threads, own))) };

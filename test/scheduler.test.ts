@@ -390,6 +390,19 @@ test("a VM's jobs count on the PC it runs on: one count for the whole machine, e
   assert.deepEqual(at([late, { ...window('s', 3), size: 2 }], game), { w: "waiting: room on vm12, which runs on cara-desktop: needs 4 threads, 2 free; the PC's own use leaves too little to hold it for", s: 'm12' });
 });
 
+// #2530, 2026-11-30: the pool's twin (test/runner-pool-place.test.ts, the same name).
+test("a build at a PC's whole share starts 3 minutes on beside a thread or two of the PC's own use (#2530)", () => {
+  const laptop = (measured: number): Place => ({ id: 'm2', type: 'machine', name: 'caras-laptop', os: ['windows'], threads: 16, measured, takes: { ci: { schemes: 'all' } }, jobs: [] });
+  const desktop = (measured: number): Place => ({ id: 'm7', type: 'machine', name: 'cara-desktop', os: ['windows'], threads: 32, measured, takes: { ci: { schemes: 'all' } }, jobs: [] });
+  const build = (waited: number): Ask => ({ kind: 'ci', key: 'build', scheme: 5, asker: {}, since: NOW - waited, size: 16, needs: { os: 'windows' } });
+  const at = (a: Ask, p: Place) => place({ asks: [a], places: [p], now: NOW }).map((x) => [x.state, x.why]);
+  assert.deepEqual(at(build(3 * MIN - 1), laptop(2)), [['waiting', "room on caras-laptop: needs 12 threads, 10 free; the PC's own use leaves too little to hold it for"]]);
+  assert.deepEqual(at(build(3 * MIN), laptop(2)), [['placed', null]]);
+  assert.deepEqual(at(build(3 * MIN), desktop(11)), [['placed', null]]);
+  assert.deepEqual(at(build(60 * MIN), laptop(3)), [['waiting', "room on caras-laptop: needs 12 threads, 9 free; the PC's own use leaves too little to hold it for"]]);
+  assert.deepEqual(at(build(60 * MIN), desktop(13)), [['waiting', "room on cara-desktop: needs 16 threads, 12 free; the PC's own use leaves too little to hold it for"]]);
+});
+
 test("an idle VM's fraction of a thread doesn't keep a job that needs all its threads off it, and a thread of its own use holds one 10 minutes at most (#2484)", () => {
   const vm = (measured: number, jobs: Place['jobs'] = []): Place => ({ id: 'm12', type: 'machine', name: 'citadel-test-vm', os: ['windows'], session: true, vm: true, threads: 4, share: 1, measured, takes: { ci: { schemes: [5], threads: 4, measured: 0.03 } }, jobs });
   const capture = (waited: number, key = 'capture'): Ask => ({ kind: 'ci', key, scheme: 5, asker: {}, since: NOW - waited, size: 4, needs: { os: 'windows', screen: true } });

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { line, needsOf, place, POOL, type PoolJob, type PoolMachine, settle, stepOf } from '../src/runner-pool.ts';
+import { line, needsOf, place, POOL, poolRoom, type PoolJob, type PoolMachine, settle, stepOf } from '../src/runner-pool.ts';
 import { CITADEL, job, MANDATE, MIN, NOW, PEEK, pc } from './pool-fixtures.ts';
 
 // The pool's line and placing rule (Build 11 P1, specs/one-runner-pool.md sections 3 and 4). Cara, 2026-11-27, #2264's
@@ -278,6 +278,32 @@ test('the books follow the job each runner really took: a same-repo swap books n
   const e = settle([r('s1', 10, NOW, ['self-hosted', 'peek-auras-ci-long']), r('s2', 20, NOW, ['self-hosted', 'peek-auras-ci-side'])], [{ repo: 'o/peek', id: 10, runner: 's2' }], NOW);
   assert.deepEqual(Object.fromEntries(e.holds), { s1: { machine: 1, job: null }, s2: { machine: 1, job: 10 } });
   assert.deepEqual(e.free, [20]);
+});
+
+// #2530, 2026-11-30 16:34 to 16:56 PST: Peek's 16-thread build read "needs 16 threads, 15 free" on cara-desktop (32 threads,
+// 7 to 10 of them its owner's work and test VMs) and "needs 12 threads, 10 free" on caras-laptop (16 threads, its share 12),
+// each "the PC's own use leaves too little to hold it for", look after look; each run in the workflow's concurrency group
+// paid that wait in turn. One thread after 10 minutes was too little for a PC that size, and too late.
+test("a build at a PC's whole share starts 3 minutes on beside a thread or two of the PC's own use (#2530)", () => {
+  const build = (waited: number, id = 1) => job({ id, scheme: PEEK, since: NOW - waited, needs: { os: 'windows', size: 16 } });
+  // As the pool reads a PC (poolRoom): its CI limit, its share of the whole PC, and its own use, with no CI job there.
+  const read = (id: number, name: string, limit: number, most: number, own: number) => pc({ id, name, limit, free: Math.min(limit, most - own), ...poolRoom(limit, { used: 0, pc: { used: own, most } }) });
+  const laptop = (own: number) => read(2, 'caras-laptop', 16, 12, own);
+  const desktop = (own: number) => read(7, 'cara-desktop', 32, 25, own);
+  const at = (jobs: PoolJob[], m: PoolMachine) => place({ jobs, machines: [m], now: NOW, lastStart: new Map(), warm: new Map() }).map((p) => [p.machine, p.why]);
+  assert.deepEqual(at([build(3 * MIN - 1)], laptop(2)), [[null, "room on caras-laptop: needs 12 threads, 10 free; the PC's own use leaves too little to hold it for"]], 'before the bound it waits');
+  assert.deepEqual(at([build(3 * MIN)], laptop(2)), [[2, null]], 'the laptop: 2 threads of its own use, 3 minutes on');
+  assert.deepEqual(at([build(3 * MIN)], laptop(1)), [[2, null]]);
+  assert.deepEqual(at([build(3 * MIN)], desktop(11)), [[7, null]], 'the desktop: 14 of the 16 it needs free');
+  // The allowance is a thread for each 10 of the PC's share (2 of the laptop's 12, 3 of the desktop's 25): past it, it waits as ever.
+  assert.deepEqual(at([build(60 * MIN)], laptop(3)), [[null, "room on caras-laptop: needs 12 threads, 9 free; the PC's own use leaves too little to hold it for"]]);
+  assert.deepEqual(at([build(60 * MIN)], desktop(13)), [[null, "room on cara-desktop: needs 16 threads, 12 free; the PC's own use leaves too little to hold it for"]]);
+  // Short of the room only by another job's use, it holds the PC from the same 3 minutes: no smaller job takes the room meanwhile.
+  const busy = { ...laptop(2), free: 6, ...poolRoom(16, { used: 4, pc: { used: 6, most: 12 } }) };
+  assert.deepEqual(at([build(3 * MIN), job({ id: 2, scheme: PEEK, since: NOW, needs: { os: 'windows', size: 4 } })], busy), [
+    [null, 'room on caras-laptop: needs 12 threads, 6 free; nothing smaller starts there meanwhile'],
+    [null, 'held for a bigger job ahead of it on caras-laptop'],
+  ]);
 });
 
 // #2484, 2026-11-29: Peek's desktop jobs need all 4 threads of a test VM. With about 1 thread of the VM's own use measured

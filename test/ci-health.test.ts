@@ -447,9 +447,10 @@ test("#2554: a job kind over its line is a quiet problem that wakes its scheme's
     [['Peek Auras', true, true]],
     'its Taskmaster, once over two polls',
   );
-  assert.ok(
-    w.puts.filter(([, key]) => key.includes('pool-oversize')).every(([, key]) => w.quiet.includes(key)),
-    'any Mandate item for it is quiet',
+  assert.deepEqual(
+    w.puts.filter(([, , text]) => text),
+    [],
+    'no phone item opens for it',
   );
 });
 

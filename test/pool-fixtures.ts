@@ -1,4 +1,4 @@
-import type { MeasuredRow, PoolLook, PoolRow, PoolTries } from '../src/db/runner-pool.ts';
+import type { KindRow, PoolLook, PoolRow, PoolTries } from '../src/db/runner-pool.ts';
 import type { PoolSight, SeenJob } from '../src/ci-ships.ts';
 import { poolName } from '../src/runner-slots.ts';
 import { RunnerPool, type PoolDeps, type PoolJob, type PoolMachine, type PoolPc } from '../src/runner-pool.ts';
@@ -79,10 +79,15 @@ export function books(rows: PoolRow[] = []) {
     },
     poolOpen: () => rows.filter((r) => r.ended_at === null),
     poolLastStarts: () => [],
+    poolKinds: (since: number) => {
+      const done = rows.filter((x) => x.ended_at !== null && x.ended_at >= since).sort((a, b) => b.ended_at! - a.ended_at!);
+      const kinds = new Map<string, KindRow>();
+      for (const r of done) if (r.project_id !== null && !kinds.has(`${r.repo}#${r.name}`)) kinds.set(`${r.repo}#${r.name}`, { repo: r.repo, name: r.name, project_id: r.project_id, labels: r.labels, ended_at: r.ended_at! });
+      return { kinds: [...kinds.values()], ran: done.flatMap((r) => (r.ran_on !== null && r.runner !== null ? [{ ran_on: r.ran_on, runner: r.runner.replace(/\d+$/, '') }] : [])) };
+    },
     poolMeasured: (runs: number) => {
-      const out: MeasuredRow[] = [];
-      for (const r of rows.filter((x) => x.cores !== null && x.ended_at !== null).sort((a, b) => b.ended_at! - a.ended_at!))
-        if (out.filter((o) => o.repo === r.repo && o.name === r.name).length < runs) out.push({ repo: r.repo, name: r.name, cores: r.cores!, mem_gb: r.mem_gb, project_id: r.project_id, labels: r.labels, ended_at: r.ended_at, runner: r.runner, ran_on: r.ran_on });
+      const out: { repo: string; name: string; cores: number; mem_gb: number | null }[] = [];
+      for (const r of rows.filter((x) => x.cores !== null && x.ended_at !== null).sort((a, b) => b.ended_at! - a.ended_at!)) if (out.filter((o) => o.repo === r.repo && o.name === r.name).length < runs) out.push({ repo: r.repo, name: r.name, cores: r.cores!, mem_gb: r.mem_gb });
       return out;
     },
   };

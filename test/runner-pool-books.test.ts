@@ -643,6 +643,8 @@ test('#2554: a job kind over half the CI room of the smallest PC lending its kin
     ...[6, 5.5, 4].map((c, i) => peek(50 + i, 'build-windows', c, 'pool-m2-w1-j1')),
     // A desktop job holds a VM's screen alone, whatever its size.
     ...[7, 7, 7].map((c, i) => ({ ...peek(60 + i, 'e2e', c, 'pool-m12-w1-j1'), labels: JSON.stringify(['self-hosted', 'peek-auras-desktop']) })),
+    // Never measured (each run too short for enough samples): its spec, 8 for an apk build, is over the line too.
+    ...[1, 2].map((i) => ({ ...peek(70 + i, 'apk', 0), cores: null, labels: JSON.stringify(['self-hosted', 'peek-auras-ci', 'citadel-heavy-apk']) })),
     // A kind not seen in POOL.keepMs (Peek split it away) is not flagged any more.
     ...[18, 18, 18].map((c, i) => ({ ...peek(40 + i, 'old-build', c), ended_at: at - POOL.keepMs - 1 })),
   ]);
@@ -653,21 +655,50 @@ test('#2554: a job kind over half the CI room of the smallest PC lending its kin
   w.desk.session = false;
   w.desk.cap = 32;
   w.pool.pass(w.sight([]));
-  assert.deepEqual(w.pool.oversize(PEEK), [{ job: 'build', size: 20, line: 6, machine: 'caras-laptop', threads: 16 }], 'lint and build-windows are within 6; the VM (6 threads) lends plain jobs only when no PC does');
+  assert.deepEqual(
+    w.pool.oversize(PEEK),
+    [
+      { job: 'apk', size: 8, line: 6, machine: 'caras-laptop', threads: 16 },
+      { job: 'build', size: 20, line: 6, machine: 'caras-laptop', threads: 16 },
+    ],
+    'lint and build-windows are within 6; the VM (6 threads) lends plain jobs only when no PC does',
+  );
   assert.deepEqual(w.pool.oversize(TOC), [{ job: 'check', size: 21, line: 12, machine: 'cara-desktop', threads: 32 }], 'only the desktop runs Linux jobs');
+  // Its owner keeps 4 threads for themselves: room 12 - 4, so two jobs fit beside each other at 4.
+  laptop.keep = 4;
+  assert.deepEqual(
+    w.pool.oversize(PEEK).map((x) => [x.job, x.line]),
+    [
+      ['apk', 4],
+      ['build', 4],
+      ['build-windows', 4],
+    ],
+  );
+  laptop.keep = undefined;
   // Offline, its OS unread, the laptop still lends: the flag doesn't come and go with it (each return would wake the Taskmaster again).
   laptop.off = 'is offline';
   laptop.os = ['windows', 'linux'];
   laptop.hosts = [];
   assert.deepEqual(
     w.pool.oversize(PEEK).map((x) => [x.job, x.line, x.machine]),
-    [['build', 6, 'caras-laptop']],
+    [
+      ['apk', 6, 'caras-laptop'],
+      ['build', 6, 'caras-laptop'],
+    ],
     'its Windows runs in the books say it lends Windows jobs',
   );
   assert.deepEqual(
     w.pool.oversize(TOC).map((x) => x.line),
     [12],
     'an offline machine is no Linux lender on its unread OS',
+  );
+  // Connected, the OS its agents report wins over what it ran before: Linux runs from a WSL runner it no longer lends.
+  const wsl = poolWorld({ limit: 32, store: books([toc(1, 21), { ...toc(2, 9), runner: 'pool-m2-l1-j2', ran_on: 2 }]), at, more: [deskPc({ id: 2, name: 'caras-laptop', os: ['windows'], session: false, schemes: [TOC], limit: 16, cap: 16, hosts: ['LAPTOP'] })] });
+  wsl.desk.cap = 32;
+  wsl.pool.pass(wsl.sight([]));
+  assert.deepEqual(
+    wsl.pool.oversize(TOC).map((x) => [x.line, x.machine]),
+    [[12, 'cara-desktop']],
   );
   // Split to 6 or under (Peek Auras #1136): no longer flagged.
   const split = poolWorld({ limit: 32, store: books(peekBuild.map((_, i) => peek(i + 1, 'build', 5.5))), at, more: [laptop] });

@@ -750,7 +750,9 @@ export interface PoolDeps {
     poolOpen(): PoolRow[];
     poolLastStarts(): { project_id: number; at: number; machine: number | null }[];
     /** Each job kind's last `runs` measured runs, newest first (#2333); left out, none. */
-    poolMeasured?(runs: number): { repo: string; name: string; cores: number; mem_gb?: number | null; project_id?: number | null; labels?: string; ended_at?: number | null; runner?: string | null; ran_on?: number | null }[];
+    poolMeasured?(runs: number): { repo: string; name: string; cores: number; mem_gb?: number | null }[];
+    /** The job kinds ended since `since` and each machine's runner names, for oversize() (#2554); left out, only the kinds seen since the restart. */
+    poolKinds?(since: number): { kinds: { repo: string; name: string; project_id: number; labels: string; ended_at: number }[]; ran: { ran_on: number; runner: string }[] };
     /** Each job's runner starts so far and the newest one's time, as poolSaveTries last kept them (#2364); left out, none are kept. */
     poolTries?(): Record<string, PoolTries>;
     poolSaveTries?(tries: Record<string, PoolTries>): void;
@@ -990,10 +992,10 @@ export class RunnerPool {
         const k = kindOf(r.repo, r.name);
         this.runs.set(k, [...(this.runs.get(k) ?? []), r.cores]);
         if (r.mem_gb != null) this.memRuns.set(k, [...(this.memRuns.get(k) ?? []), r.mem_gb]);
-        // Newest first, so a kind's first row has its newest labels.
-        if (!this.kinds.has(k) && r.project_id != null && r.labels && r.ended_at != null) this.kinds.set(k, { repo: r.repo.toLowerCase(), name: r.name, scheme: r.project_id, labels: JSON.parse(r.labels), last: r.ended_at });
-        this.ranOs(r.ran_on, r.runner);
       }
+      const seen = this.d.store.poolKinds?.(this.d.now() - POOL.keepMs);
+      for (const r of seen?.kinds ?? []) this.kinds.set(kindOf(r.repo, r.name), { repo: r.repo.toLowerCase(), name: r.name, scheme: r.project_id, labels: JSON.parse(r.labels), last: r.ended_at });
+      for (const r of seen?.ran ?? []) this.ranOs(r.ran_on, r.runner);
     }
     return this.open;
   }

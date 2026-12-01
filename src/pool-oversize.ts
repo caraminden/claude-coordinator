@@ -5,8 +5,8 @@ import { learnedSize, needsOf, type Os, POOL, type PoolPc } from './runner-pool.
 import { links } from './runner-fallback.ts';
 
 /**
- * How many of a job kind's jobs should fit side by side in the CI room (POOL.pcShare of its threads, or of its CI cap) of
- * the smallest PC lending it: its line is that room over this, rounded down. Cara, 2026-11-30: "Are we sure we shouldnt
+ * How many of a job kind's jobs should fit side by side in the CI room (POOL.pcShare of its threads, or of its CI cap,
+ * less what its owner keeps) of the smallest PC lending it: its line is that room over this, rounded down. Cara, 2026-11-30: "Are we sure we shouldnt
  * be slicing the jobs up into smaller chunks so they can fit alongside each other and on smaller machines etc?" On that
  * day: 6 threads for a Windows job (caras-laptop: 16 threads, room 12.8, two side by side; cara-desktop's 25.6 takes
  * four) and 12 for a Linux one (only cara-desktop runs them). Half the laptop's threads (8) would still run one at a time
@@ -35,8 +35,8 @@ export interface Oversize {
 
 /**
  * The scheme's job kinds seen in POOL.keepMs that book more than their line (BESIDE). Sized as learnedSize without its cap
- * (`runs`: each kind's measured runs). A kind's lenders are the machines lending the scheme CI that run its OS (read now,
- * or `ran` before: offline, a machine's OS isn't read) and link it, PCs before VMs as place() has them. A desktop job is
+ * (`runs`: each kind's measured runs). A kind's lenders are the machines lending the scheme CI that run its OS (read now from its agents,
+ * or offline, when its OS isn't read, `ran`: what it ran before) and link it, PCs before VMs as place() has them. A desktop job is
  * left out: it holds a VM's screen alone whatever its size.
  */
 export function oversizeOf(scheme: { id: number; name: string; rust?: boolean }, kinds: Iterable<[string, PoolKind]>, runs: ReadonlyMap<string, readonly number[]>, ran: ReadonlyMap<number, ReadonlySet<Os>>, machines: readonly PoolPc[], now: number): Oversize[] {
@@ -47,13 +47,15 @@ export function oversizeOf(scheme: { id: number; name: string; rust?: boolean },
     const needs = needsOf(kind.labels, scheme.name, scheme.rust);
     if (needs.only !== undefined || needs.os === null || needs.session) continue;
     const os = needs.os;
-    const can = lent.filter((m) => ((m.hosts.length > 0 && m.os.includes(os)) || !!ran.get(m.id)?.has(os)) && links(m, needs));
+    const can = lent.filter((m) => (m.hosts.length > 0 ? m.os.includes(os) : !!ran.get(m.id)?.has(os)) && links(m, needs));
     const pcs = can.filter((m) => !(m.vm ?? m.session));
     const lenders = pcs.length ? pcs : can;
     if (!lenders.length) continue;
     const threads = (m: PoolPc) => m.cap ?? m.limit;
-    const small = lenders.reduce((a, b) => (threads(b) < threads(a) ? b : a));
-    const line = Math.max(1, Math.floor((POOL.pcShare * threads(small)) / BESIDE));
+    // Its CI room as the placer counts a PC's (most): its share, less what its owner keeps for themselves.
+    const room = (m: PoolPc) => Math.floor(threads(m) * (m.share ?? POOL.pcShare)) - (m.keep ?? 0);
+    const small = lenders.reduce((a, b) => (room(b) < room(a) ? b : a));
+    const line = Math.max(1, Math.floor(room(small) / BESIDE));
     const size = learnedSize(needs.size, runs.get(k) ?? [], os);
     if (size > line) out.push({ job: kind.name, size, line, machine: small.name, threads: threads(small) });
   }

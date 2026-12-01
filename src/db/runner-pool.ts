@@ -3,8 +3,8 @@ import type { Store } from '../db.ts';
 import { bookRows, poolBooks } from '../books.ts';
 import type { PoolWould, TraceRow } from '../pool-watch.ts';
 
-/** A measured run as poolMeasured reads it back: its size, and its kind's scheme, labels and machine OS for oversize() (#2554). */
-export type MeasuredRow = Pick<PoolRow, 'repo' | 'name' | 'mem_gb' | 'project_id' | 'labels' | 'ended_at' | 'runner' | 'ran_on'> & { cores: number };
+/** A job kind as poolKinds reads it back (#2554). */
+export type KindRow = { repo: string; name: string; project_id: number; labels: string; ended_at: number };
 
 export type PoolRow = {
   repo: string;
@@ -124,15 +124,25 @@ export const poolQueries = {
     }
   },
   /** Each job kind's (repo and name) last `runs` measured runs, newest first: what its learned size comes from (#2333). */
-  poolMeasured(this: Store, runs: number): MeasuredRow[] {
+  poolMeasured(this: Store, runs: number): { repo: string; name: string; cores: number; mem_gb: number | null }[] {
     return this.db
       .prepare(
-        `SELECT repo, name, cores, mem_gb, project_id, labels, ended_at, runner, ran_on FROM (
-           SELECT repo, name, cores, mem_gb, project_id, labels, ended_at, runner, ran_on, ROW_NUMBER() OVER (PARTITION BY repo, name ORDER BY ended_at DESC, job_id DESC) AS n
+        `SELECT repo, name, cores, mem_gb FROM (
+           SELECT repo, name, cores, mem_gb, ended_at, ROW_NUMBER() OVER (PARTITION BY repo, name ORDER BY ended_at DESC, job_id DESC) AS n
            FROM pool_jobs WHERE cores IS NOT NULL AND ended_at IS NOT NULL)
          WHERE n <= ? ORDER BY repo, name, n`,
       )
-      .all(runs) as MeasuredRow[];
+      .all(runs) as { repo: string; name: string; cores: number; mem_gb: number | null }[];
+  },
+  /**
+   * The job kinds (repo and name) ended since `since`, measured or not, each with its newest scheme and labels; and the
+   * runner names (numbers cut off) each machine ran them on, whose OS letter says what it lends (#2554, oversize()).
+   */
+  poolKinds(this: Store, since: number): { kinds: KindRow[]; ran: { ran_on: number; runner: string }[] } {
+    // SQLite takes a bare column from the row MAX() picked: each kind's newest labels.
+    const kinds = this.db.prepare('SELECT repo, name, project_id, labels, MAX(ended_at) AS ended_at FROM pool_jobs WHERE ended_at >= ? AND project_id IS NOT NULL GROUP BY repo, name').all(since) as KindRow[];
+    const ran = this.db.prepare("SELECT DISTINCT ran_on, rtrim(runner, '0123456789') AS runner FROM pool_jobs WHERE ended_at >= ? AND ran_on IS NOT NULL AND runner IS NOT NULL").all(since) as { ran_on: number; runner: string }[];
+    return { kinds, ran };
   },
   /** Each job's (`repo#job`) runner starts so far, as the pool last kept them: a restart names its next runner after them (#2364). */
   poolTries(this: Store): Record<string, PoolTries> {

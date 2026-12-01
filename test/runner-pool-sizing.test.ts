@@ -169,6 +169,16 @@ test("the books' measured runs: each kind's newest first, at most the number ask
       ['test', 12],
     ],
   );
+  // #2554: every kind ended since then, measured or not, with its newest labels; each machine's runner names cut of their numbers.
+  store.poolLook({ seen: [{ ...seen(6, 'test'), labels: '["new"]' }], ran: [{ repo: 'o/toc', job_id: 6, runner: 'pool-m7-l2-j60', ran_on: 7, started_at: NOW + 4 }], placed: [], ended: [{ repo: 'o/toc', job_id: 6 }], at: NOW + 5 });
+  store.poolLook({ seen: [], ran: [{ repo: 'o/toc', job_id: 3, runner: 'pool-m7-l2-j61', ran_on: 7, started_at: NOW + 4 }], placed: [], ended: [], at: NOW + 6 });
+  const kinds = store.poolKinds(NOW + 2);
+  assert.deepEqual(kinds.kinds.map((k) => [k.name, k.labels, k.ended_at]).sort(), [['test', '["new"]', NOW + 5]], 'lint ended before then; test is unmeasured now and keeps its newest labels');
+  assert.deepEqual(
+    kinds.ran.map((r) => [r.ran_on, r.runner]),
+    [[7, 'pool-m7-l2-j']],
+    'two runs on one slot are one row',
+  );
   store.db.close();
 });
 

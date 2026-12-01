@@ -11,7 +11,9 @@
 #                                                      CLOUD_FLAKE_STEP (1440) s, then its verdict. With a progress branch,
 #                                                      the results so far are pushed there after each batch (HEAD stays put),
 #                                                      and no batch runs past <until> (epoch seconds): the tool collects then
-#   tools/cloud-flake-vm.sh finish <result branch>     commit and push the results
+#   tools/cloud-flake-vm.sh finish <result branch> [<until>]
+#                                                      commit and push the results; past <until> nothing is pushed, as
+#                                                      the tool has collected the progress branch and gone
 #
 # Verdicts: clean (every copy passed), flaky (some failed, or all did and the file then passed alone), red (it failed alone too:
 # a plain red or the VM's own environment, no race), skipped (a test skipped here, so it proves nothing), stopped (over the limit).
@@ -96,7 +98,8 @@ case ${1:-} in
     fi
     ;;
   finish)
-    branch=${2:?usage: cloud-flake-vm.sh finish <result branch>}
+    branch=${2:?usage: cloud-flake-vm.sh finish <result branch> [<until>]}
+    if [ -n "${3:-}" ] && [ "$(date +%s)" -ge "$3" ]; then echo "cloud-flake-vm: past the sweep's deadline: the tool read the progress branch; nothing to push"; exit 0; fi
     touch "$results"
     SHA=$(git rev-parse HEAD) node -e '
       const fs = require("node:fs");
@@ -110,7 +113,7 @@ case ${1:-} in
     echo "cloud-flake-vm: pushed the results to $branch"
     ;;
   *)
-    sed -n '2,14p' "$0"
+    sed -n '2,18p' "$0"
     exit 2
     ;;
 esac

@@ -13,7 +13,7 @@ import { FlakeFixes } from '../src/flake-fixes.ts';
 import { cloudHelperRoutes } from '../src/routes/cloud-helpers.ts';
 import { projectRoutes } from '../src/routes/projects.ts';
 import { flakeBrief } from '../src/flakes.ts';
-import { batchStep, fits, flag, helpersOff, io, judge, type Plan, proof, type Ran, readBatches, sessionText, sweep } from '../tools/cloud-flake.ts';
+import { batchStep, collect, fits, flag, helpersOff, io, judge, type Plan, proof, type Ran, readBatches, sessionText, sweep } from '../tools/cloud-flake.ts';
 
 // Flake repeat-runs in cloud sessions (#2187): a night's results as a minion posts them, the cloud sightings they make, which
 // the Test health tab shows as cloud-only and the fix-minion count never sees, and the VM script's verdicts.
@@ -291,6 +291,14 @@ esac
   assert.equal(git(origin, 'rev-parse', 'cloud/t1-z-beat^'), head, 'its parent is the tested commit, which the tool reads the sha from');
   assert.match(git(origin, 'log', '-1', '--format=%s', 'cloud/t1-z-beat'), /^cloud-flake-vm: test\/flaky\.test\.ts: flaky \(3 of 10 copies failed\)/);
   assert.equal(git(work, 'rev-parse', 'HEAD'), head, "a progress push leaves HEAD alone, so finish's sha is still the tested one");
+  const got = collect('cloud/t1-z-beat', work);
+  assert.equal(got?.sha, head, 'the tool reads the sha the batches ran at');
+  assert.equal(readBatches(got?.text ?? '').length, 2);
+  assert.equal(git(origin, 'branch', '--list', 'cloud/t1-z-beat'), '', 'and deletes the progress branch');
+  assert.equal(collect('cloud/t1-z-beat', work), null, 'no progress branch: nothing came back');
+  const past = spawnSync('bash', ['tools/cloud-flake-vm.sh', 'finish', 'cloud/t1-late', String(Math.floor(Date.now() / 1000) - 1)], { cwd: work, env, encoding: 'utf8' });
+  assert.equal(past.status, 0, past.stderr);
+  assert.equal(git(origin, 'branch', '--list', 'cloud/t1-late'), '', 'past the deadline the tool has gone: no result branch left behind');
   const r = spawnSync('bash', ['tools/cloud-flake-vm.sh', 'finish', 'cloud/t1-z'], { cwd: work, env, encoding: 'utf8' });
   assert.equal(r.status, 0, r.stdout + r.stderr);
   const pushed = readBatches(git(origin, 'show', 'cloud/t1-z:.citadel/out/flake.jsonl'));
@@ -342,6 +350,14 @@ test('a sweep ends by its deadline: the batches back by then are posted as its n
     Object.assign(io, { start: async (): Promise<Ran> => ({ batches: null, cut: true, started: true, minutes: 25, sha: null, error: 'no batch came back before the deadline' }) });
     await sweep(10, 10, true);
     assert.match((posted[1] as { error: string }).error, /^cut short .*: no batch came back before the deadline$/, 'nothing back: still a night, saying so');
+    // The VM stopped starting batches and its result came home whole, just before the deadline: still cut short, by the clock.
+    let clock = now;
+    Object.assign(io, {
+      now: () => clock,
+      start: async (): Promise<Ran> => ((clock = now + 23 * 60_000), { batches: readBatches(`${JSON.stringify(row('test/a.test.ts', 'clean'))}\n`), started: true, minutes: 23, sha: null, error: null }),
+    });
+    await sweep(10, 10, true);
+    assert.match((posted[2] as { error: string }).error, /^cut short at the sweep's 25-minute deadline: 2 of 3 files/);
   } finally {
     Object.assign(io, saved);
     env === undefined ? delete process.env.COORDINATOR_TOKEN : (process.env.COORDINATOR_TOKEN = env);

@@ -43,6 +43,8 @@ const STEP_S = STEP_MIN * 60;
  * for the last push; whatever came back by then is the night, cut short. CLOUD_FLAKE_MINUTES sets it, for a try. */
 const SWEEP_MIN = 25;
 const VM_MARGIN_S = 150;
+/** When the VM stops starting batches (epoch seconds): the deadline less the margin. */
+const vmUntil = (deadline: number) => Math.floor(deadline / 1000) - VM_MARGIN_S;
 
 export interface Plan {
   ref: string;
@@ -56,7 +58,7 @@ export interface Plan {
 
 /** What the session is told to run: fetch the ref, set up, one batch a step, push. */
 export function sessionText(p: Plan, nodeMajor: string): string {
-  const cmds = [`git fetch -q --depth=1 origin ${p.ref} && git checkout -q --detach FETCH_HEAD`, `bash tools/cloud-flake-vm.sh setup ${nodeMajor}`, ...p.steps, `bash tools/cloud-flake-vm.sh finish ${p.branch}`];
+  const cmds = [`git fetch -q --depth=1 origin ${p.ref} && git checkout -q --detach FETCH_HEAD`, `bash tools/cloud-flake-vm.sh setup ${nodeMajor}`, ...p.steps, `bash tools/cloud-flake-vm.sh finish ${p.branch}${p.deadline ? ` ${vmUntil(p.deadline)}` : ''}`];
   return [
     "You are a test runner for Citadel, a web app that runs Claude Code sessions. Run these shell commands from the repo's root, one at a time, in order, and nothing else. Don't read, fix or investigate code or a failure: a failing test run is the result being measured, so go on to the next command.",
     `Run each in the foreground with a 10-minute timeout; one still running then, wait for in the background (none takes over ${STEP_MIN} minutes).`,
@@ -66,10 +68,10 @@ export function sessionText(p: Plan, nodeMajor: string): string {
 }
 
 /** A batch's step for the VM. Paths are checked first: they go into a shell command. */
-export function batchStep(file: string, copies: number, beat?: { branch: string; until: number }): string {
+export function batchStep(file: string, copies: number, beat?: { branch: string; deadline: number }): string {
   if (!/^[A-Za-z0-9_./-]+\.test\.[cm]?[jt]s$/.test(file) || file.split('/').includes('..')) throw new Error(`not a test file path: ${file}`);
   if (beat && !/^cloud\/[A-Za-z0-9_.-]+$/.test(beat.branch)) throw new Error(`not a cloud branch: ${beat.branch}`);
-  return `bash tools/cloud-flake-vm.sh run ${file} ${copies}${beat ? ` ${beat.branch} ${Math.floor(beat.until / 1000)}` : ''}`;
+  return `bash tools/cloud-flake-vm.sh run ${file} ${copies}${beat ? ` ${beat.branch} ${vmUntil(beat.deadline)}` : ''}`;
 }
 
 /** Whether a file's batch fits one step, from one run alone: copies at once on 4 vCPU beside 2 load burners run about two at a time. */
@@ -169,10 +171,12 @@ async function session(p: Plan): Promise<Ran> {
   }
 }
 
-const git = (...args: string[]) => execFileSync('git', args, { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+const gitIn = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+const git = (...args: string[]) => gitIn(repo, ...args);
 
 /** The results a session pushed to its progress branch so far, and the sha they ran at (its tip's parent); the branch is then deleted. */
-function collect(beat: string): { text: string; sha: string } | null {
+export function collect(beat: string, cwd = repo): { text: string; sha: string } | null {
+  const git = (...args: string[]) => gitIn(cwd, ...args);
   const ref = `refs/citadel-cloud/${beat}`;
   try {
     git('fetch', '-q', 'origin', `+refs/heads/${beat}:${ref}`);
@@ -328,13 +332,14 @@ export async function sweep(n: number, copies: number, post: boolean): Promise<n
   }
   const id = Number(process.env.COORDINATOR_TICKET) || 0;
   const branch = cloudBranch(id, Date.now());
-  const beat = { branch: `${branch}-beat`, until: deadline - VM_MARGIN_S * 1000 };
+  const beat = { branch: `${branch}-beat`, deadline };
   console.log(`cloud-flake: sweeping ${picks.length} files × ${copies} copies on ${ref}, a line as each batch comes back, until ${new Date(deadline).toISOString()}: ${picks.join(', ')}`);
   const ran = await io.start({ ref, branch, beat: beat.branch, deadline, steps: picks.map((f) => batchStep(f, copies, beat)) });
   for (const b of ran.batches ?? []) console.log(line(b));
   console.log(costLine(ran.minutes));
   const missing = ran.batches ? picks.filter((f) => !ran.batches!.some((b) => b.file === f)) : [];
-  const short = ran.cut ? `cut short at the sweep's ${cap}-minute deadline: ` : '';
+  // The VM's own stop counts too: its skipped batches can reach home before the deadline, as a whole result with files missing.
+  const short = ran.cut || io.now() >= vmUntil(deadline) * 1000 ? `cut short at the sweep's ${cap}-minute deadline: ` : '';
   const error = ran.batches ? (missing.length ? `${short}${missing.length} of ${picks.length} files came back with no result: ${missing.join(', ')}` : null) : `${short}${ran.error ?? 'no result'}`;
   if (missing.length) console.log(`cloud-flake: ${error}`);
   const night = { sha: ran.sha, sessions: ran.started ? 1 : 0, minutes: ran.started ? ran.minutes : 0, files: ran.batches ?? [], error };

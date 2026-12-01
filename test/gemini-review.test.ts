@@ -40,7 +40,7 @@ log({ args: a, input: JSON.parse(input), cwd: process.cwd(), file, tripwire: JSO
 const out = (e) => process.stdout.write(JSON.stringify(e) + '\\n');
 out({ event: 'step_update', step_update: { step_index: 3, state: 'RUNNING', step_type: 'agent_response', text_delta: 'No findings. ' } });
 out({ event: 'step_update', step_update: { step_index: 3, state: 'DONE', step_type: 'agent_response', text_delta: 'Risk: low' } });
-out({ event: 'result', result: { status: 'SUCCESS', response: 'ignored' } });
+out({ event: 'result', result: { status: 'SUCCESS', response: process.env.FAKE_RESPONSE ?? '' } });
 setTimeout(() => {}, 60000);
 }
 `,
@@ -78,7 +78,7 @@ test('under the limit it reviews once, read-only: a review-mode tripwire in its 
   rmSync(log, { force: true });
   const r = await review('Review branch x.', { cwd: root, timeoutMs: 10_000, bin: agy, env: { ...env, FAKE_USAGE: 'Gemini 4 Neon: 40% used' } });
   assert.equal(r.code, 0, r.text);
-  assert.equal(r.text, 'No findings. Risk: low');
+  assert.equal(r.text, 'No findings. Risk: low', 'no response: the narration');
   assert.equal(r.usage, 'Gemini 4 Neon 40%');
   const run = logged().find((m) => m.args)!;
   assert.deepEqual(run.input, { event: 'user', message: { content: 'Review branch x.' } });
@@ -94,6 +94,8 @@ test('an unreadable /usage does not stop the review, and a timeout is exit 124',
   const r = await review('Review.', { cwd: root, timeoutMs: 10_000, bin: agy, env });
   assert.equal(r.code, 0);
   assert.equal(r.usage, '');
+  const told = await review('Review.', { cwd: root, timeoutMs: 10_000, bin: agy, env: { ...env, FAKE_RESPONSE: '1. Must fix: x\nRisk: high' } });
+  assert.equal(told.text, '1. Must fix: x\nRisk: high', "the result's response wins over the narration");
   const t = await review('Review.', { cwd: root, timeoutMs: 500, bin: agy, env: { ...env, FAKE_SLOW: '1' } });
   assert.equal(t.code, 124);
   assert.match(t.text, /didn't finish the review/);

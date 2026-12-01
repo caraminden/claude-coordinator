@@ -166,10 +166,10 @@ function run(brief: string, opts: ReviewOptions & { bin: string; env: Record<str
         if (s.state === 'DONE' && text.trim()) last = text.trim();
       } else if (ev.event === 'result' && ev.result) {
         const r = ev.result;
-        const text = last || String(r.response ?? '').trim();
+        const text = String(r.response ?? '').trim() || last;
         if (r.status === 'SUCCESS' && text) return finish(0, text);
         const err = typeof r.error === 'string' ? r.error : r.error ? JSON.stringify(r.error) : '';
-        const why = err || `the run ended ${r.status ?? 'without a status'}`;
+        const why = err || (r.status === 'SUCCESS' ? 'it finished with no review text' : `the run ended ${r.status ?? 'without a status'}`);
         finish(isLimit(why) ? 4 : 1, isLimit(why) ? `Skipped: your Gemini plan is at its limit (${why}).` : `The Gemini review failed: ${why}${last ? `\nIts last message:\n${last}` : ''}`);
       }
     });

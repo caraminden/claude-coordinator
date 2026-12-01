@@ -138,6 +138,11 @@ test('a review reads: git diff and log, rg, sed line prints, pipes and > /dev/nu
     'find src -name "*.ts" | wc -l',
     'git status; git branch --show-current',
     'cd src && ls -la',
+    'git status -sb && git rev-list --count main..HEAD',
+    'git diff -b --check --color-words -R HEAD~1 >/dev/null',
+    'git log -i --grep fix -n 5 && git describe --always --tags',
+    'git ls-files -m; git shortlog -s -n HEAD; git blame -C a.ts',
+    'rg \'a|b\' "src/x y.ts" || true',
   ])
     await reviewRun('run_command', { CommandLine: c, Cwd: worktree });
   await reviewRun('read_file', { Path: `${worktree}/README.md` });
@@ -152,7 +157,8 @@ test('a review writes nothing and runs nothing else: edits, redirects, writing o
     ["sed -i 's/a/b/' a.ts", /sed -i/],
     ["sed -n '1w /tmp/x' a.ts", /only line prints/],
     ['find . -name x -delete', /find -delete is off/],
-    ['find . -exec rm {} ;', /find -exec is off/],
+    ['find . -exec rm {} ;', /"\{" is off/],
+    ['find . -exec rm x ;', /find -exec is off/],
     ['sort -o out a.txt', /sort is not one/],
     ['sort -uo src/x.ts a.txt', /sort is not one/],
     ['tree -ao out.txt .', /tree is not one/],
@@ -167,16 +173,29 @@ test('a review writes nothing and runs nothing else: edits, redirects, writing o
     ["git grep -nO'touch /tmp/p;' x", /git grep is not one/],
     ['git log -n --output=x', /needs a value that isn't an option/],
     ['git branch new-one', /only lists branches/],
-    ['find . {-delete,}', /Brace lists/],
-    ['sed -n -e 1p {-i,} a.ts', /Brace lists/],
-    ['cat {a,b}.ts', /Brace lists/],
+    ['find . {-delete,}', /"\{" is off/],
+    ['find . {{x},-delete}', /"\{" is off/],
+    ['git diff {HEAD@{0},--output=/tmp/pwn}', /"\{" is off/],
+    ['sed -n -e 1p {-i,} a.ts', /"\{" is off/],
+    ['cat {a,b}.ts', /"\{" is off/],
+    ["find . $'\\x2ddelete'", /"\$" is off/],
+    ['cat <<EOF\n$(touch /tmp/pwn)\nEOF', /"<" is off/],
+    ['cat a.ts\ntouch b', /a new line/],
+    ['cat ~/.gem*/oauth_creds.json', /"\*" is off/],
+    ["cat ~/.gem'ini'/oauth_creds.json", /off limits/],
+    ['cat "$HOME/.gem"', /"\$" is off inside double quotes/],
+    ['echo $HOME', /"\$" is off/],
+    ['cat a\\.ts', /"\\" is off/],
+    ["cat 'a.ts", /unclosed quote/],
+    ['git diff 2>out', /Redirects write files/],
+    ['git diff>/dev/nullx', /Redirects write files/],
     ['node -e "1"', /node is not one/],
     ['touch a', /touch is not one/],
-    ['cat $(echo a)', /\$\(…\)|Variables/],
-    ['cat $FILE', /Variables/],
+    ['cat $(echo a)', /"\$" is off/],
+    ['cat $FILE', /"\$" is off/],
     ['FOO=1 git diff', /Setting variables/],
-    ['git diff &', /"&" are off/],
-    ['(git diff)', /are off/],
+    ['git diff &', /background job/],
+    ['(git diff)', /"\(" is off/],
     ['tail -f log.txt', /tail -f is not an option/],
   ];
   for (const [c, why] of cases) await reviewDenied('run_command', { CommandLine: c, Cwd: worktree }, why);
@@ -189,4 +208,5 @@ test('a review writes nothing and runs nothing else: edits, redirects, writing o
   await reviewDenied('read_file', { Path: `${home}/.ssh/id_rsa` }, /SSH keys/);
   await reviewDenied('run_command', { CommandLine: 'cat ~/.ssh/id_rsa' }, /SSH keys/);
   await reviewDenied('run_command', { CommandLine: 'cat ~/.gemini/config/hooks.json' }, /off limits/);
+  await reviewDenied('run_command', { CommandLine: 'cat oauth_creds.json', Cwd: `${home}/.gemini` }, /off limits/);
 });

@@ -65,7 +65,7 @@ const SPECS = {
     lv: ['regexp', 'context', 'after-context', 'before-context', 'max-count', 'include', 'exclude', 'exclude-dir'],
   },
   git: {
-    s: 'pwsarvltez',
+    s: 'pwsarvltezbuRWimC',
     num: true,
     v: 'nULSG',
     // Some take a value or not (--stat, --abbrev): they're in both lists, so --stat and --stat=200 both pass.
@@ -128,6 +128,15 @@ const SPECS = {
       'no-merged',
       'cc',
       'name-rev',
+      'branch',
+      'count',
+      'check',
+      'color-words',
+      'function-context',
+      'no-prefix',
+      'always',
+      'tags',
+      'ignore-space-at-eol',
     ],
     lv: ['format', 'pretty', 'since', 'until', 'after', 'before', 'author', 'committer', 'grep', 'max-count', 'skip', 'diff-filter', 'relative', 'unified', 'stat', 'date', 'abbrev', 'abbrev-ref', 'short', 'contains', 'merged', 'no-merged', 'find-renames', 'color'],
   },
@@ -143,7 +152,7 @@ const SED_PRINT = /^\s*(\d+|\$)(\s*,\s*(\d+|\$|\+\d+))?\s*p\s*(;\s*(\d+|\$)(\s*,
 /** Bash's brace expansion, which could make an option (`{-delete,}`) after this hook has read the word. */
 const BRACES = /\{[^}]*(,|\.\.)[^}]*\}/;
 const REVIEW_HELP =
-  "Citadel's Gemini reviewer is read-only: git diff, log, show, status, blame and the like, rg, grep, cat, head, tail, sed -n 'A,Bp', ls, find with tests only, wc, each with its common reading options, joined by |, && or ;, with no variables, $(…), brace lists, redirects (but to /dev/null) or background jobs. read_file, list_dir and grep_search work too.";
+  "Citadel's Gemini reviewer is read-only: git diff, log, show, status, blame and the like, rg, grep, cat, head, tail, sed -n 'A,Bp', ls, find with tests only, wc, each with its common reading options, joined by |, && or ;, quoted with '…' (or \"…\" holding no $), with no variables, $(…), brace lists, globs outside quotes, redirects (but to /dev/null), new lines or background jobs. read_file, list_dir and grep_search work too.";
 
 /** Why `args` hold an option `spec` doesn't list, or null. A detached value may not start with '-', so it can't hide one. */
 function optionsReason(cmd, args, spec) {
@@ -219,6 +228,33 @@ function programReason(words) {
   }
   if (!Object.hasOwn(SPECS, cmd) || cmd === 'git') return `${cmd} is not one of the reviewer's read-only programs.`;
   return optionsReason(cmd, args, SPECS[cmd]);
+}
+
+/** Characters a review's command may hold outside quotes: no $, backticks, backslashes, braces, globs, parens, ! or #. */
+const PLAIN = /[A-Za-z0-9 \t_\-./:=,@%+^~|;&]/;
+/**
+ * Why a review's raw command holds shell syntax the tripwire's lex() can't follow (a heredoc body, $'\x2d', a nested
+ * brace list, a glob onto ~/.gemini), or null. Checked before lex(): only plain words, '…' and "…" without $ ` \ !,
+ * joined by |, &&, || and ;, with > /dev/null (or 2>) the one redirect.
+ */
+export function rawReason(command) {
+  let q = null;
+  for (let i = 0; i < command.length; i++) {
+    const c = command[i];
+    if (q === "'") {
+      if (c === "'") q = null;
+    } else if (q === '"') {
+      if (c === '"') q = null;
+      else if ('$`\\!'.includes(c)) return `"${c}" is off inside double quotes here: use single quotes.`;
+    } else if (c === "'" || c === '"') q = c;
+    else if (c === '&' && command[i + 1] !== '&' && command[i - 1] !== '&') return '"&" (a background job) is off here.';
+    else if (c === '>' || (c === '2' && command[i + 1] === '>')) {
+      const m = /^2?>\s*\/dev\/null(?=[\s;|&]|$)/.exec(command.slice(i));
+      if (!m || (i > 0 && !/[\s;|&]/.test(command[i - 1]))) return 'Redirects write files: only > /dev/null is allowed here.';
+      i += m[0].length - 1;
+    } else if (!PLAIN.test(c)) return `"${c === '\n' ? 'a new line' : c}" is off here outside single quotes (no $, backticks, backslashes, braces, globs, parens, redirects or new lines).`;
+  }
+  return q ? 'An unclosed quote is off here.' : null;
 }
 
 /** Why a review's shell command isn't read-only, from the tripwire's lex() tokens, or null. */
@@ -302,8 +338,11 @@ export async function check(input, cfgFile) {
     if (typeof command !== 'string') deny('This shell call has no command.');
     self(command);
     if (mode === 'review') {
-      const why = readOnlyReason(lex(command, config.home));
+      const toks = rawReason(command) === null ? lex(command, config.home) : null;
+      const why = toks ? readOnlyReason(toks) : rawReason(command);
       if (why) deny(`${why} ${REVIEW_HELP}`);
+      for (const t of toks) if (t.kind === 'word') self(` ${t.word.text}`);
+      if (typeof args.Cwd === 'string') self(` ${args.Cwd}`);
     }
     rule('Bash', { command });
     const dir = typeof args.Cwd === 'string' && args.Cwd ? at(args.Cwd) : cwd;

@@ -165,7 +165,7 @@ jobs:
         # A run that isn't a land's runs niced, so a landing that starts beside it gets the CPU first. A ship's own check
         # runs half as many files at once too (#1567): it shares the 16 processors with a land's run more often than not.
         env:
-          CITADEL_TEST_CONCURRENCY: ${{ vars.CI_RUNNER != 'github' && '8' || '' }} # half the 16 of the whole suite: this is one of two halves (#2565)
+          CITADEL_TEST_CONCURRENCY: ${{ startsWith(github.ref, 'refs/heads/check/') && '4' || (vars.CI_RUNNER != 'github' && '8' || '') }} # half of the 16 (a check's 8) of the whole suite: one of two halves (#2565)
           CITADEL_TEST_SHARD: ${{ matrix.shard }}/2
           NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
           NICENESS: ${{ !startsWith(github.ref, 'refs/heads/land/') && '10' || '0' }}
@@ -182,7 +182,8 @@ jobs:
           : >"$RUNNER_TEMP/tests.log"
           tail -n +1 -f "$RUNNER_TEMP/tests.log" & tailer=$!
           # The file counts and failed files so far, on to the Releases page (#1368); it never fails the step.
-          node tools/ci-progress.ts "$RUNNER_TEMP/tests.progress" & poster=$!
+          # only the first half posts: Citadel keys the counts by run, so two halves would overwrite each other (#2565)
+          { [ "${{ matrix.shard }}" != 0 ] || exec node tools/ci-progress.ts "$RUNNER_TEMP/tests.progress"; } & poster=$!
           tools/ci-runner/win-ports.sh before "$RUNNER_TEMP/win-ports" || true # Windows' half of the leak count (#1763): the step after the numbers
           # The window this suite ran in, kept on the machine's disk where every runner on it can read it (#1811): a suite that
           # shared the machine with another suite run reads slow for that reason, not the code's, so the numbers step skips it.
@@ -199,6 +200,7 @@ jobs:
           rm -f "$RUNNER_TEMP/suite-overlap"
           for f in "$win"/*; do
             [ "$f" != "$me" ] || continue
+            case $f in "$win/${GITHUB_RUN_ID:-0}-"*) continue ;; esac # this run's other half shares the machine on purpose (#2565)
             read -r s e <"$f" || continue
             if [ "$e" = 0 ]; then
               pid=${f##*-}; [ -n "$(find "$f" -mmin -30)" ] || continue
@@ -268,7 +270,7 @@ jobs:
           # Streamed as the full suite's is: a run cancelled mid-rerun still shows the labels so far.
           : >"$RUNNER_TEMP/reruns.log"
           tail -n +1 -f "$RUNNER_TEMP/reruns.log" & tailer=$!
-          node tools/ci-progress.ts "$RUNNER_TEMP/reruns.progress" & poster=$! # the reruns' counts, as the full suite's
+          { [ "${{ matrix.shard }}" != 0 ] || exec node tools/ci-progress.ts "$RUNNER_TEMP/reruns.progress"; } & poster=$! # the reruns' counts, as the full suite's
           DEPLOY_TEST_CPU_WEIGHT= DEPLOY_RERUN_FROM="$RUNNER_TEMP/reruns" nice -n "$NICENESS" tools/run-tests.sh "$RUNNER_TEMP/reruns.log" || rc=$?
           kill "$poster" 2>/dev/null || true # it ends by itself with no run token: bash -e would fail the step on that kill
           wait "$poster" || true # its last send, the final counts (#1667): 5 s at most

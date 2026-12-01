@@ -215,7 +215,7 @@ test('the desktop test job is two halves split by name, 8 files at once, with th
   const yml = read('.github/workflows/tests.yml');
   assert.match(yml, /matrix:\n\s+shard: \[0, 1\]/);
   assert.match(yml, /CITADEL_TEST_SHARD: \$\{\{ matrix\.shard \}\}\/2/);
-  assert.match(yml, /CITADEL_TEST_CONCURRENCY: \$\{\{ vars\.CI_RUNNER != 'github' && '8' \|\| '' \}\}/);
+  assert.match(yml, /CITADEL_TEST_CONCURRENCY: \$\{\{ startsWith\(github\.ref, 'refs\/heads\/check\/'\) && '4' \|\| \(vars\.CI_RUNNER != 'github' && '8' \|\| ''\) \}\}/);
   assert.match(yml, /name: burn in new and changed tests\n\s+#[^\n]*\n\s+if: \$\{\{ matrix\.shard == 0 &&/);
   assert.doesNotMatch(yml, /export CITADEL_TEST_TIMES=\$HOME\/\.cache\/citadel-test-times\.tsv/, 'a per-runner times file would split the halves differently');
   assert.match(read('tools/land/ci.sh'), /startswith\("test \("\)/, 'land.sh finds the halves by name');

@@ -69,20 +69,15 @@ export class GeminiLink {
     return { state: 'not linked', ...error };
   }
 
-  /** Ask their agy whether it's signed in (`agy models`), if their container is running: never started for this. */
+  /** Ask a signed-in person's agy whether they still are (`agy models`), if their container is running: never started for this. Signing in sets it (link). */
   async refresh(uid: number): Promise<void> {
-    if (this.status(uid).state === 'no container' || this.logins.get(uid)?.child) return;
+    if (this.status(uid).state !== 'linked' || this.logins.get(uid)?.child) return;
     if ((await this.containers.status(this.claude.name(uid))).state !== 'running') return;
     const r = await this.containers.exec(this.claude.name(uid), ['agy', 'models'], { timeout: 30_000 }).catch(() => null);
     if (!r) return;
     const out = `${r.stdout}\n${r.stderr}`;
     if (r.code === 0) this.set(geminiLinkedKey(uid), true);
     else if (/sign in|authenticat/i.test(out)) this.set(geminiLinkedKey(uid), null);
-  }
-
-  /** At boot: re-check only people already signed in (to catch a sign-out), so a server with none never runs podman. */
-  recheck(uids: number[]) {
-    for (const uid of uids) if (this.status(uid).state === 'linked') void this.refresh(uid);
   }
 
   /** A Gemini turn found them signed out (src/gemini-turn.ts says so): Settings shows Sign in again. */

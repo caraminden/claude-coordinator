@@ -1167,7 +1167,7 @@ runner.codexPlaceFor = (uid) => claudeLink.codexPlace(uid);
 runner.wakeCodex = (uid) => void claudeLink.wakeCodex(uid).catch((err) => console.error(`Starting the Codex container for a review failed: ${err.message}`));
 // Gemini turns (#2583, ADR 0049): as Codex's, in the person's own container once they've signed in to Antigravity there.
 const geminiLink = new GeminiLink(claudeLink, { get: (k) => store.getSetting(k), set: (k, v) => (v === null ? store.deleteSetting(k) : store.setSetting(k, v)) });
-geminiLink.recheck(store.listUsers().map((u) => u.id));
+for (const u of store.listUsers()) void geminiLink.refresh(u.id); // only people signed in: a server with none never runs podman
 runner.geminiReady = (uid) => {
   const state = geminiLink.status(uid).state;
   return state === 'linked' ? null : state === 'no container' ? 'Gemini runs in your own Claude container, so link your Claude in Settings first' : 'you are not signed in to Gemini (Settings → Your account)';

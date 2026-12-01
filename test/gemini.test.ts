@@ -89,14 +89,21 @@ test('whether a person is signed in is what their agy says, and only in their ow
   assert.deepEqual(none.calls, [], 'no container: agy is never asked');
 
   const stopped = link({ running: false });
+  stopped.settings.set(geminiLinkedKey(1), true);
   await stopped.l.refresh(1);
   assert.deepEqual(stopped.calls, [], 'a stopped container is not started for a check');
-  assert.equal(stopped.l.status(1).state, 'not linked');
+  assert.equal(stopped.l.status(1).state, 'linked');
+
+  const never = link({});
+  await never.l.refresh(1);
+  assert.deepEqual(never.looked, [], 'not signed in: podman is never asked (signing in is what links them)');
+  assert.equal(never.l.status(1).state, 'not linked');
 
   const yes = link({});
+  yes.settings.set(geminiLinkedKey(1), true);
   await yes.l.refresh(1);
+  assert.deepEqual(yes.calls, [['agy', 'models']]);
   assert.equal(yes.l.status(1).state, 'linked');
-  assert.equal(yes.settings.get(geminiLinkedKey(1)), true);
 
   const signedOut = link({ models: { code: 1, out: 'Error: Please sign in to view available models' } });
   signedOut.settings.set(geminiLinkedKey(1), true);
@@ -110,14 +117,6 @@ test('whether a person is signed in is what their agy says, and only in their ow
 
   yes.l.signedOut(1);
   assert.equal(yes.l.status(1).state, 'not linked', 'a turn that found them signed out');
-});
-
-test('at boot only people already signed in are re-checked, so a server with none never runs podman', async () => {
-  const boot = link({});
-  boot.settings.set(geminiLinkedKey(2), true);
-  boot.l.recheck([1, 2, 3]);
-  await until('the signed-in person checked', () => boot.calls.length === 1);
-  assert.deepEqual(boot.looked, ['citadel-claude-2'], 'only person 2 is looked up in podman');
 });
 
 test('a pasted code with no sign-in waiting is refused before agy sees it', () => {

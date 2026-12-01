@@ -6,8 +6,11 @@
 #
 #   tools/cloud-flake-vm.sh setup <node major>         Node of that major (into /opt), devDependencies, git identity, sqlite3,
 #                                                      the browser tests' headless Chromium
-#   tools/cloud-flake-vm.sh run <test file> <copies>   one batch: <copies> at once under load (tools/flake-proof.sh), at most
-#                                                      CLOUD_FLAKE_STEP (1440) s, then its verdict
+#   tools/cloud-flake-vm.sh run <test file> <copies> [<progress branch> <until>]
+#                                                      one batch: <copies> at once under load (tools/flake-proof.sh), at most
+#                                                      CLOUD_FLAKE_STEP (1440) s, then its verdict. With a progress branch,
+#                                                      the results so far are pushed there after each batch (HEAD stays put),
+#                                                      and no batch runs past <until> (epoch seconds): the tool collects then
 #   tools/cloud-flake-vm.sh finish <result branch>     commit and push the results
 #
 # Verdicts: clean (every copy passed), flaky (some failed, or all did and the file then passed alone), red (it failed alone too:
@@ -54,10 +57,18 @@ case ${1:-} in
   run)
     file=${2:?usage: cloud-flake-vm.sh run <test file> <copies>}
     copies=${3:-10}
+    beat=${4:-}
+    until=${5:-}
+    limit=${CLOUD_FLAKE_STEP:-1440}
+    if [ -n "$until" ]; then
+      left=$((until - $(date +%s)))
+      [ "$left" -gt 30 ] || { echo "cloud-flake-vm: $file: not run, the sweep's deadline is near"; exit 0; }
+      [ "$left" -lt "$limit" ] && limit=$left
+    fi
     log=$(mktemp)
     t0=$SECONDS
     rc=0
-    CI=1 timeout -k 10 "${CLOUD_FLAKE_STEP:-1440}" bash tools/flake-proof.sh "$file" "$copies" >"$log" 2>&1 || rc=$?
+    CI=1 timeout -k 10 "$limit" bash tools/flake-proof.sh "$file" "$copies" >"$log" 2>&1 || rc=$?
     secs=$((SECONDS - t0))
     failed=$(grep -oE "failed in [0-9]+ of $copies copies" "$log" | head -n 1 | grep -oE '^failed in [0-9]+' | grep -oE '[0-9]+$')
     if [ "$rc" = 0 ]; then verdict=clean failed=0
@@ -72,7 +83,17 @@ case ${1:-} in
     else detail=$(tail -n 25 "$log"); fi
     F=$file C=$copies N=${failed:-0} V=$verdict S=$secs D=$detail node -e 'const e = process.env; console.log(JSON.stringify({ file: e.F, copies: +e.C, failed: Math.min(+e.N || (e.V === "flaky" || e.V === "red" ? +e.C : 0), +e.C), verdict: e.V, seconds: +e.S, detail: e.D.slice(0, 1500) }))' >>"$results"
     rm -f "$log"
-    echo "cloud-flake-vm: $file: $verdict (${failed:-0} of $copies copies failed) in $secs s"
+    said="cloud-flake-vm: $file: $verdict (${failed:-0} of $copies copies failed) in $secs s"
+    echo "$said"
+    if [ -n "$beat" ]; then
+      # The results so far on a commit beside HEAD (a scratch index), so finish's `git rev-parse HEAD` still names the tested sha.
+      idx=$(mktemp)
+      GIT_INDEX_FILE=$idx git read-tree HEAD &&
+        GIT_INDEX_FILE=$idx git update-index --add --cacheinfo "100644,$(git hash-object -w "$results"),$results" &&
+        c=$(git commit-tree "$(GIT_INDEX_FILE=$idx git write-tree)" -p HEAD -m "$said [skip ci]") &&
+        git push -q origin "+$c:refs/heads/$beat" || echo "cloud-flake-vm: the progress push to $beat failed"
+      rm -f "$idx"
+    fi
     ;;
   finish)
     branch=${2:?usage: cloud-flake-vm.sh finish <result branch>}

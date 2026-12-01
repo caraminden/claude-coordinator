@@ -13,7 +13,7 @@ import { FlakeFixes } from '../src/flake-fixes.ts';
 import { cloudHelperRoutes } from '../src/routes/cloud-helpers.ts';
 import { projectRoutes } from '../src/routes/projects.ts';
 import { flakeBrief } from '../src/flakes.ts';
-import { batchStep, fits, flag, helpersOff, io, judge, proof, readBatches, sessionText, sweep } from '../tools/cloud-flake.ts';
+import { batchStep, fits, flag, helpersOff, io, judge, type Plan, proof, type Ran, readBatches, sessionText, sweep } from '../tools/cloud-flake.ts';
 
 // Flake repeat-runs in cloud sessions (#2187): a night's results as a minion posts them, the cloud sightings they make, which
 // the Test health tab shows as cloud-only and the fix-minion count never sees, and the VM script's verdicts.
@@ -268,12 +268,30 @@ esac
   git(work, 'add', '.');
   git(work, 'commit', '-qm', 'base');
   git(work, 'remote', 'add', 'origin', origin);
-  const env = { ...process.env, CLOUD_FLAKE_STEP: '1', HOME: dir };
+  const env = { ...process.env, CLOUD_FLAKE_STEP: '1', HOME: dir, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
+  const head = git(work, 'rev-parse', 'HEAD');
+  const soon = String(Math.floor(Date.now() / 1000) + 3600);
   for (const f of ['clean', 'flaky', 'race', 'red', 'skip', 'slow', 'timedout']) {
-    const r = spawnSync('bash', ['tools/cloud-flake-vm.sh', 'run', `test/${f}.test.ts`, '10'], { cwd: work, env, encoding: 'utf8' });
+    // A sweep's first two batches push their results so far to its progress branch (#2560).
+    const beat = f === 'clean' || f === 'flaky' ? ['cloud/t1-z-beat', soon] : [];
+    const r = spawnSync('bash', ['tools/cloud-flake-vm.sh', 'run', `test/${f}.test.ts`, '10', ...beat], { cwd: work, env, encoding: 'utf8' });
     assert.equal(r.status, 0, r.stderr);
   }
-  const r = spawnSync('bash', ['tools/cloud-flake-vm.sh', 'finish', 'cloud/t1-z'], { cwd: work, env: { ...env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' }, encoding: 'utf8' });
+  const late = spawnSync('bash', ['tools/cloud-flake-vm.sh', 'run', 'test/clean2.test.ts', '10', 'cloud/t1-z-beat', String(Math.floor(Date.now() / 1000) + 10)], { cwd: work, env, encoding: 'utf8' });
+  assert.match(late.stdout, /not run, the sweep's deadline is near/, 'no batch starts past the deadline');
+  const sofar = readBatches(git(origin, 'show', 'cloud/t1-z-beat:.citadel/out/flake.jsonl'));
+  assert.deepEqual(
+    sofar.map((b) => [b.file, b.verdict]),
+    [
+      ['test/clean.test.ts', 'clean'],
+      ['test/flaky.test.ts', 'flaky'],
+    ],
+    'the progress branch holds the batches so far',
+  );
+  assert.equal(git(origin, 'rev-parse', 'cloud/t1-z-beat^'), head, 'its parent is the tested commit, which the tool reads the sha from');
+  assert.match(git(origin, 'log', '-1', '--format=%s', 'cloud/t1-z-beat'), /^cloud-flake-vm: test\/flaky\.test\.ts: flaky \(3 of 10 copies failed\)/);
+  assert.equal(git(work, 'rev-parse', 'HEAD'), head, "a progress push leaves HEAD alone, so finish's sha is still the tested one");
+  const r = spawnSync('bash', ['tools/cloud-flake-vm.sh', 'finish', 'cloud/t1-z'], { cwd: work, env, encoding: 'utf8' });
   assert.equal(r.status, 0, r.stdout + r.stderr);
   const pushed = readBatches(git(origin, 'show', 'cloud/t1-z:.citadel/out/flake.jsonl'));
   assert.deepEqual(
@@ -291,7 +309,43 @@ esac
   assert.match(pushed[1].detail, /failing tests:\nboom/);
   const result = JSON.parse(git(origin, 'show', 'cloud/t1-z:.citadel/result.json'));
   assert.deepEqual(result.files, ['.citadel/out/flake.jsonl']);
-  assert.match(result.reply, /Cloud flake run at [0-9a-f]{40}:\n- test\/clean.test.ts: clean/);
+  assert.match(result.reply, new RegExp(`Cloud flake run at ${head}:\\n- test/clean.test.ts: clean`));
+});
+
+test('a sweep ends by its deadline: the batches back by then are posted as its night, cut short, with the rest named', async () => {
+  const saved = { ...io };
+  const env = process.env.COORDINATOR_TOKEN;
+  const plans: Plan[] = [];
+  const posted: unknown[] = [];
+  const now = 1_800_000_000_000;
+  Object.assign(io, {
+    helpersOff: async () => null,
+    noCloud: () => null,
+    now: () => now,
+    picks: async () => ['test/a.test.ts', 'test/b.test.ts', 'test/c.test.ts'],
+    start: async (p: Plan): Promise<Ran> => (plans.push(p), { batches: [row('test/a.test.ts', 'clean'), row('test/b.test.ts', 'flaky', 2)], cut: true, started: true, minutes: 25, sha: 'a'.repeat(40), error: null }),
+    post: async (night: unknown) => (posted.push(night), { sightings: 1 }),
+  });
+  try {
+    process.env.COORDINATOR_TOKEN = 'x';
+    assert.equal(await sweep(10, 10, true), 1, 'a cut-short night is no clean one');
+    const [p] = plans;
+    assert.equal(p.deadline, now + 25 * 60_000, 'the whole sweep fits under the 30-minute background limit');
+    assert.equal(p.beat, `${p.branch}-beat`);
+    assert.equal(p.steps[0], `bash tools/cloud-flake-vm.sh run test/a.test.ts 10 ${p.beat} ${Math.floor((now + 25 * 60_000 - 150_000) / 1000)}`, 'the VM starts no batch past the deadline, less a margin');
+    assert.equal(posted.length, 1, 'the night is posted, not lost');
+    const night = posted[0] as { files: unknown[]; error: string; sha: string; sessions: number };
+    assert.equal(night.files.length, 2);
+    assert.equal(night.sha, 'a'.repeat(40));
+    assert.equal(night.sessions, 1);
+    assert.match(night.error, /^cut short at the sweep's 25-minute deadline: 1 of 3 files came back with no result: test\/c\.test\.ts$/);
+    Object.assign(io, { start: async (): Promise<Ran> => ({ batches: null, cut: true, started: true, minutes: 25, sha: null, error: 'no batch came back before the deadline' }) });
+    await sweep(10, 10, true);
+    assert.match((posted[1] as { error: string }).error, /^cut short .*: no batch came back before the deadline$/, 'nothing back: still a night, saying so');
+  } finally {
+    Object.assign(io, saved);
+    env === undefined ? delete process.env.COORDINATOR_TOKEN : (process.env.COORDINATOR_TOKEN = env);
+  }
 });
 
 test("citadel-cloud's live line: one note per step, rewritten in place, and only this minion's own", async () => {

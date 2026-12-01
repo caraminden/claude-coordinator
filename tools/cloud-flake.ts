@@ -18,6 +18,7 @@
 //       on GitHub; the night (results, sessions × minutes, its cost) goes to the Test health tab, and each flaky file there
 //       becomes a cloud sighting, marked cloud-only, which never refuses a ship or starts a fix minion. Exits 1 when a
 //       picked file came back with no result (the night says which). While the cloud helpers switch is off it runs nothing.
+//       It prints a line as each batch comes back and ends by itself within 25 minutes, posting what came back by then, cut short.
 //
 // The session runs tools/cloud-flake-vm.sh's steps, each under 25 minutes, and pushes its results to a cloud/ branch, which
 // src/cloud-turn.mjs (the same driver a cloud turn uses) reads back and deletes. Citadel's repo only: the VM script runs node tests.
@@ -37,11 +38,20 @@ const repo = join(tools, '..');
  * 2 hours: a foreground command moved to the background at 10 minutes is never given a longer timeout. */
 const STEP_MIN = 25;
 const STEP_S = STEP_MIN * 60;
+/** A sweep's whole run, from start to posting: under the same 30-minute background limit, so a night always gets posted (#2560:
+ * the Nov 30 and Dec 1 sweeps were killed past it with every batch still on the VM). The VM starts no batch past it, less a margin
+ * for the last push; whatever came back by then is the night, cut short. CLOUD_FLAKE_MINUTES sets it, for a try. */
+const SWEEP_MIN = 25;
+const VM_MARGIN_S = 150;
 
 export interface Plan {
   ref: string;
   steps: string[];
   branch: string;
+  /** The VM pushes each batch's results so far here (a sweep's). */
+  beat?: string;
+  /** When to stop waiting and collect `beat` (epoch ms). */
+  deadline?: number;
 }
 
 /** What the session is told to run: fetch the ref, set up, one batch a step, push. */
@@ -56,9 +66,10 @@ export function sessionText(p: Plan, nodeMajor: string): string {
 }
 
 /** A batch's step for the VM. Paths are checked first: they go into a shell command. */
-export function batchStep(file: string, copies: number): string {
+export function batchStep(file: string, copies: number, beat?: { branch: string; until: number }): string {
   if (!/^[A-Za-z0-9_./-]+\.test\.[cm]?[jt]s$/.test(file) || file.split('/').includes('..')) throw new Error(`not a test file path: ${file}`);
-  return `bash tools/cloud-flake-vm.sh run ${file} ${copies}`;
+  if (beat && !/^cloud\/[A-Za-z0-9_.-]+$/.test(beat.branch)) throw new Error(`not a cloud branch: ${beat.branch}`);
+  return `bash tools/cloud-flake-vm.sh run ${file} ${copies}${beat ? ` ${beat.branch} ${Math.floor(beat.until / 1000)}` : ''}`;
 }
 
 /** Whether a file's batch fits one step, from one run alone: copies at once on 4 vCPU beside 2 load burners run about two at a time. */
@@ -81,8 +92,10 @@ export function readBatches(text: string): SweepFile[] {
   return night.files;
 }
 
-interface Ran {
+export interface Ran {
   batches: SweepFile[] | null;
+  /** Cut short at the deadline: `batches` are the ones pushed to the progress branch by then. */
+  cut?: boolean;
   started: boolean;
   minutes: number;
   error: string | null;
@@ -106,6 +119,7 @@ async function session(p: Plan): Promise<Ran> {
     limitMs: (15 + p.steps.length * STEP_MIN) * 60_000,
     pollMs: CLOUD.pollMs,
     startMs: CLOUD.startMs,
+    beat: p.beat ?? null,
   };
   writeFileSync(join(dir, 'job.json'), JSON.stringify(job));
   const began = Date.now();
@@ -116,6 +130,8 @@ async function session(p: Plan): Promise<Ran> {
     if (ev.type === 'system' && ev.subtype === 'cloud' && ev.session && !started) {
       started = true;
       console.log(`cloud-flake: session ${ev.url ?? ev.session}, results on ${p.branch}`);
+    } else if (ev.type === 'system' && ev.subtype === 'cloud_progress' && typeof (ev as { text?: unknown }).text === 'string') {
+      console.log(`cloud-flake: batch back at ${((Date.now() - began) / 60_000).toFixed(1)} min: ${(ev as { text: string }).text.split('\n')[0]}`);
     } else if (ev.type === 'assistant') {
       for (const c of ev.message?.content ?? []) if (c.text) console.log(`cloud-flake: ${c.text.split('\n')[0].slice(0, 300)}`);
     } else if (ev.type === 'result') result = ev;
@@ -123,13 +139,30 @@ async function session(p: Plan): Promise<Ran> {
   const stop = () => child.kill('SIGTERM');
   process.once('SIGTERM', stop);
   process.once('SIGINT', stop);
+  let cut = false;
+  const timer = p.deadline
+    ? setTimeout(
+        () => {
+          cut = true;
+          console.log(`cloud-flake: the sweep's deadline: no more waiting; collecting what came back on ${p.beat}`);
+          stop();
+        },
+        Math.max(0, p.deadline - Date.now()),
+      )
+    : null;
   await new Promise((r) => child.once('exit', r));
+  if (timer) clearTimeout(timer);
   const minutes = (Date.now() - began) / 60_000;
   const file = join(dir, 'files', 'flake.jsonl');
   try {
     const r = result as { is_error?: boolean; result?: string } | null;
-    const batches = existsSync(file) ? readBatches(readFileSync(file, 'utf8')) : null;
-    const sha = /Cloud flake run at ([0-9a-f]{40})/.exec(r?.result ?? '')?.[1] ?? null;
+    let batches = existsSync(file) ? readBatches(readFileSync(file, 'utf8')) : null;
+    let sha = /Cloud flake run at ([0-9a-f]{40})/.exec(r?.result ?? '')?.[1] ?? null;
+    if (!batches && p.beat) {
+      const got = io.collect(p.beat);
+      if (got) [batches, sha] = [readBatches(got.text), got.sha];
+    }
+    if (cut) return { batches, started: started || !!batches, minutes, sha, cut, error: batches ? null : 'no batch came back before the deadline' };
     return { batches, started: started || !!batches, minutes, sha, error: batches ? null : (r?.result ?? 'the session ended with no result').slice(0, 600) };
   } finally {
     rmSync(dir, { recursive: true, force: true }); // timing-ok: own temp dir
@@ -137,6 +170,28 @@ async function session(p: Plan): Promise<Ran> {
 }
 
 const git = (...args: string[]) => execFileSync('git', args, { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+
+/** The results a session pushed to its progress branch so far, and the sha they ran at (its tip's parent); the branch is then deleted. */
+function collect(beat: string): { text: string; sha: string } | null {
+  const ref = `refs/citadel-cloud/${beat}`;
+  try {
+    git('fetch', '-q', 'origin', `+refs/heads/${beat}:${ref}`);
+  } catch {
+    return null; // no batch pushed
+  }
+  try {
+    return { text: git('show', `${ref}:.citadel/out/flake.jsonl`), sha: git('rev-parse', `${ref}^`) };
+  } catch {
+    return null;
+  } finally {
+    try {
+      git('update-ref', '-d', ref);
+      git('push', '-q', 'origin', '--delete', beat);
+    } catch (err) {
+      console.log(`cloud-flake: couldn't delete ${beat}: ${(err as Error).message}`);
+    }
+  }
+}
 
 /** Why this turn can't use the cloud at all, or null. */
 function noCloud(): string | null {
@@ -169,6 +224,16 @@ export const io = {
   push: (src: string) => git('push', '-q', 'origin', `HEAD:refs/heads/${src}`),
   drop: (src: string) => git('push', '-q', 'origin', '--delete', src),
   start: (p: Plan) => session(p),
+  collect: (beat: string) => collect(beat),
+  /** The files to sweep: the scheme's flakiest (or CLOUD_FLAKE_PICKS, comma-separated, for a try), those on the ref's tip. */
+  picks: async (n: number, ref: string) => {
+    git('fetch', '-q', 'origin', ref);
+    const onMain = new Set(git('ls-tree', '-r', '--name-only', 'FETCH_HEAD', 'test').split('\n'));
+    const listed = process.env.CLOUD_FLAKE_PICKS?.split(',').filter(Boolean);
+    return (listed ?? ((await api(`cloud-sweep/picks?n=${n}`)) as { files: string[] }).files).filter((f) => onMain.has(f));
+  },
+  post: async (night: unknown) => (await api('cloud-sweep', night)) as { sightings: number },
+  now: () => Date.now(),
 };
 
 function home(files: string[], copies: number, why: string): boolean {
@@ -253,30 +318,31 @@ export async function sweep(n: number, copies: number, post: boolean): Promise<n
   const off = io.noCloud();
   if (off) throw new Error(`the sweep runs only in the cloud: ${off}`);
   if (post && !process.env.COORDINATOR_TOKEN) throw new Error("no turn token here to post the night with: run it in a minion's turn, or with --no-post");
-  git('fetch', '-q', 'origin', process.env.CLOUD_FLAKE_REF || 'main');
-  const onMain = new Set(git('ls-tree', '-r', '--name-only', 'FETCH_HEAD', 'test').split('\n'));
-  // CLOUD_FLAKE_PICKS (comma-separated): sweep these instead of the scheme's flakiest, for a try of the sweep itself.
-  const listed = process.env.CLOUD_FLAKE_PICKS?.split(',').filter(Boolean);
-  const picks = (listed ?? ((await api(`cloud-sweep/picks?n=${n}`)) as { files: string[] }).files).filter((f) => onMain.has(f));
+  const cap = Number(process.env.CLOUD_FLAKE_MINUTES) || SWEEP_MIN;
+  const deadline = io.now() + cap * 60_000;
+  const ref = process.env.CLOUD_FLAKE_REF || 'main';
+  const picks = await io.picks(n, ref);
   if (!picks.length) {
     console.log('cloud-flake: no flaky file in 14 days to sweep; nothing ran');
     return 0;
   }
   const id = Number(process.env.COORDINATOR_TICKET) || 0;
-  console.log(`cloud-flake: sweeping ${picks.length} files × ${copies} copies on ${process.env.CLOUD_FLAKE_REF || 'main'}: ${picks.join(', ')}`);
-  const ref = process.env.CLOUD_FLAKE_REF || 'main';
-  const ran = await io.start({ ref, branch: cloudBranch(id, Date.now()), steps: picks.map((f) => batchStep(f, copies)) });
+  const branch = cloudBranch(id, Date.now());
+  const beat = { branch: `${branch}-beat`, until: deadline - VM_MARGIN_S * 1000 };
+  console.log(`cloud-flake: sweeping ${picks.length} files × ${copies} copies on ${ref}, a line as each batch comes back, until ${new Date(deadline).toISOString()}: ${picks.join(', ')}`);
+  const ran = await io.start({ ref, branch, beat: beat.branch, deadline, steps: picks.map((f) => batchStep(f, copies, beat)) });
   for (const b of ran.batches ?? []) console.log(line(b));
   console.log(costLine(ran.minutes));
   const missing = ran.batches ? picks.filter((f) => !ran.batches!.some((b) => b.file === f)) : [];
-  const error = ran.batches ? (missing.length ? `${missing.length} of ${picks.length} files came back with no result: ${missing.join(', ')}` : null) : ran.error;
+  const short = ran.cut ? `cut short at the sweep's ${cap}-minute deadline: ` : '';
+  const error = ran.batches ? (missing.length ? `${short}${missing.length} of ${picks.length} files came back with no result: ${missing.join(', ')}` : null) : `${short}${ran.error ?? 'no result'}`;
   if (missing.length) console.log(`cloud-flake: ${error}`);
   const night = { sha: ran.sha, sessions: ran.started ? 1 : 0, minutes: ran.started ? ran.minutes : 0, files: ran.batches ?? [], error };
   if (!post) {
     console.log(`cloud-flake: not posted (--no-post): ${JSON.stringify(night)}`);
     return error ? 1 : 0;
   }
-  const saved = (await api('cloud-sweep', night)) as { sightings: number };
+  const saved = await io.post(night);
   console.log(`cloud-flake: the night is on the Test health tab; ${saved.sightings} cloud sighting(s) recorded${error ? `; ${error}` : ''}`);
   return error ? 1 : 0;
 }
@@ -304,7 +370,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     console.log(
       readFileSync(fileURLToPath(import.meta.url), 'utf8')
         .split('\n')
-        .slice(1, 23)
+        .slice(1, 24)
         .join('\n')
         .replace(/^\/\/ ?/gm, ''),
     );

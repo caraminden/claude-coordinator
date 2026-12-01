@@ -197,24 +197,33 @@ test('--affected with nothing changed is not a failure: it says so and runs only
 // names what the wide pick would add, @pinned first, and how to run them; land.sh's own runs (CITADEL_TEST_FILES=0) don't.
 test('files named by hand: one line names the tests the wide pick adds for the change, @pinned first', async () => {
   const dir = makeRepo(join(tmp, 'skipped-repo'));
-  for (const f of ['citadel-node', 'citadel-node.cjs', 'citadel-test-reporter.ts', 'affected.ts', 'affected-map.txt']) cpSync(join(repo, 'tools', f), join(dir, 'tools', f));
+  for (const f of ['citadel-node', 'citadel-node.cjs', 'citadel-test-reporter.ts', 'affected.ts']) cpSync(join(repo, 'tools', f), join(dir, 'tools', f));
   for (const f of ['leak-guard.ts', 'leak-file.ts']) cpSync(join(repo, 'test', f), join(dir, 'test', f));
-  writeFileSync(join(dir, 'test', 'mine.test.ts'), "import { test } from 'node:test';\ntest('mine', () => {});\n");
+  writeFileSync(join(dir, 'tools', 'affected-map.txt'), '@tests test/*.test.ts\n@pinned test/access-matrix.test.ts\nsrc/routes/**: test/other.test.ts test/access-matrix.test.ts\n');
+  const passing = "import { test } from 'node:test';\ntest('ok', () => {});\n";
+  for (const t of ['mine', 'other', 'access-matrix']) writeFileSync(join(dir, 'test', `${t}.test.ts`), passing);
   git(dir, 'add', '.');
   git(dir, 'commit', '-qm', 'tools');
   mkdirSync(join(dir, 'src', 'routes'), { recursive: true });
-  writeFileSync(join(dir, 'src', 'routes', 'new-thing.ts'), 'export const x = 1;\n');
-  const env = { CITADEL_TEST_FILES: '4', CITADEL_HEAVY_HELD: '1' }; // the gate off, the line on
-  const r = await run(['test/mine.test.ts', '--base', 'HEAD'], noList, env, dir);
+  writeFileSync(join(dir, 'src', 'routes', 'new-thing.ts'), 'export const x = 1;\n'); // the change: a new route, not yet added
+  // The gate off, the line on: CI's own variables would hide it.
+  const env = { CITADEL_TEST_FILES: '4', CITADEL_HEAVY_HELD: '1', RUNNER_TEMP: undefined, GITHUB_ACTIONS: undefined };
+  const line = (out: string) => out.match(/^skipped: (\d+) test file\(s\) the ship's CI runs for your change: (.*)\. Run them here: citadel-test --affected --wide --base HEAD$/m);
+  let r = await run(['test/mine.test.ts', '--base', 'HEAD'], noList, env, dir);
   assert.equal(r.code, 0, r.out);
-  const line = r.out.match(/^skipped: (\d+) test file\(s\) the ship's CI runs for your change: (.*)\. Run them here: citadel-test --affected --wide --base HEAD$/m);
-  assert.ok(line, r.out);
-  assert.match(line[2], /^test\/access-matrix\.test\.ts, /, 'the @pinned route test comes first');
-  assert.ok(!line[2].includes('test/mine.test.ts'), 'a file this run ran is not skipped');
-  const landRun = await run(['test/mine.test.ts', '--base', 'HEAD'], noList, {}, dir);
-  assert.doesNotMatch(landRun.out, /^skipped:/m, "land.sh's own runs leave it out");
-  const wide = await run(['--wide', '--base', 'HEAD', '--name', 'none-such'], noList, env, dir);
-  assert.doesNotMatch(wide.out, /^skipped:/m, '--wide runs them, so it says nothing');
+  assert.deepEqual(line(r.out)?.slice(1), ['2', 'test/access-matrix.test.ts, test/other.test.ts'], `the @pinned route test first: ${r.out}`);
+  r = await run(['test/access-matrix.test.ts', '--base', 'HEAD'], noList, env, dir);
+  assert.equal(r.code, 0, r.out);
+  assert.deepEqual(line(r.out)?.slice(1), ['1', 'test/other.test.ts'], `a file this run ran is not skipped: ${r.out}`);
+  r = await run(['--wide', '--base', 'HEAD'], noList, env, dir);
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /^✔ 2 passed/m, '--wide ran both');
+  assert.doesNotMatch(r.out, /^skipped:/m, '--wide runs them, so it says nothing');
+  for (const quiet of [{}, { ...env, GITHUB_ACTIONS: 'true' }]) {
+    r = await run(['test/mine.test.ts', '--base', 'HEAD'], noList, quiet, dir);
+    assert.equal(r.code, 0, r.out);
+    assert.doesNotMatch(r.out, /^skipped:/m, "land.sh's own runs (CITADEL_TEST_FILES=0) and CI leave it out");
+  }
 });
 
 test('workers follow the memory room: a short room says so and runs fewer files at once (#1340)', async () => {

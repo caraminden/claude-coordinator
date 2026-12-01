@@ -1026,8 +1026,7 @@ The rail draws from `GET /apps/_citadel/api/mine` on your own host (the browser'
 your key): `{ name, citadel, apps: [{ name, title, icon, up, url?, clipboard?, deployed?, requests? }] }`,
 the person's name, Citadel's address (null when you're on Citadel's host), and the apps enabled for
 them, `up` false when its service doesn't answer; `url` is the app's own address when apps have a
-domain, `deployed` its last deploy's time, `requests` its requests waiting on the person
-(`MyContraption` in `rail.d.ts`). Their icons come from `/apps/_citadel/icon/<name>`, fetched by Citadel.
+domain, `deployed` its last deploy's time, `requests` its requests waiting on the person. Their icons come from `/apps/_citadel/icon/<name>`, fetched by Citadel.
 
 ## Heavy steps and disk use
 

@@ -166,7 +166,7 @@ The check: squint at the phone and desktop shots in both modes. Name the view's 
 should see the accent, the cards and where each status sits, and count at least three hues besides
 the status tones (the accent, accent-2, a category hue) on any view with a list or two cards. Fewer
 is the bland default this section exists to stop: add the tints, icon tiles, tags and stat tiles
-above until it passes. The critic's `ui-screenshots` rubric fails the hue count (`citadel:critique`).
+above until it passes. The critic's `ui-screenshots` rubric fails the squint and the hue count (`citadel:critique`).
 
 ## The rules
 

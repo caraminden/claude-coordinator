@@ -36,7 +36,7 @@ the picture plain. Tell your app's agent this in its prompt if it should point a
   inside Citadel's frame that takes the person out of Citadel.
 - Fenced code blocks drawn by `markdownElement`/`updateMarkdown` get a Copy button
   (`.cui-copy`, top right, shown on hover; always on a phone) that copies the code exactly (a shell-tagged block without its
-  trailing newlines, so a paste doesn't run on Enter twice). For
+  trailing newlines: one pasted into PowerShell leaves the cursor on a blank line, so Enter wouldn't run it). For
   your own Copy buttons, `copyText(text)` resolves whether it worked and also works on plain http and in Citadel's
   frame, which gives an app no clipboard rights of its own (#1086): call it from the click itself, never on load.
 - A fence tagged with where it runs gets a coloured header saying so (#898): `powershell-admin` (`pwsh-admin`, `ps1-admin`, `admin-powershell`; amber, "Run as

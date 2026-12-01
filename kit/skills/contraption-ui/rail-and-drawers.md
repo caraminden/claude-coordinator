@@ -41,7 +41,7 @@ if (!hasRail) { /* nothing enabled besides you: drop the slot and the swipe page
 
 ## Either way
 
-- The script asks Citadel for the person's contraptions (`GET /apps/_citadel/api/mine` on your own host, their own login: `{ name, citadel, apps: [{ name, title, icon, up, url?, clipboard?, deployed?, requests? }] }`; `MyContraption` in `rail.d.ts`) and draws nothing if there are none.
+- The script asks Citadel for the person's contraptions (`GET /apps/_citadel/api/mine` on your own host, their own login: `{ name, citadel, apps: [{ name, title, icon, up, url?, clipboard?, deployed?, requests? }] }`) and draws nothing if there are none.
 - It brings its own styles (classes `citadel-rail*`, as a constructed stylesheet, so a strict `style-src` CSP doesn't block it). It needs nothing else from you.
 - Your `icon` in Citadel's registry (Settings → Contraptions) is a path you serve, relative to your base: `/icon.svg` means `/apps/<name>/icon.svg`. Make it square and at least 72 px; it's shown at 34–36 px with rounded corners. With no icon you get a letter tile.
 - Picking an app opens it inside Citadel's window (next section); picking the one you're in does nothing (in the default mode it closes the switcher).

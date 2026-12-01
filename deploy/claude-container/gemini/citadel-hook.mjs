@@ -141,6 +141,8 @@ const SPECS = {
     lv: ['format', 'pretty', 'since', 'until', 'after', 'before', 'author', 'committer', 'grep', 'max-count', 'skip', 'diff-filter', 'relative', 'unified', 'stat', 'date', 'abbrev', 'abbrev-ref', 'short', 'contains', 'merged', 'no-merged', 'find-renames', 'color'],
   },
 };
+/** git branch's listing options only: its other letters (-u, -m, -c, -d, -f) set, rename, copy or delete branches. */
+const GIT_BRANCH = { s: 'arlv', l: ['list', 'show-current', 'all', 'remotes', 'verbose', 'no-color'], lv: ['contains', 'merged', 'no-merged', 'format', 'sort'] };
 /** git's reading commands (git grep is left out: its -O runs a pager command, and rg does the same job). */
 const GIT_READS = new Set(['diff', 'log', 'show', 'status', 'rev-parse', 'merge-base', 'blame', 'ls-files', 'ls-tree', 'cat-file', 'shortlog', 'describe', 'rev-list', 'branch']);
 /** find's tests a review may use, with a value and without; its actions (-exec, -delete, -fprint) are not among them. */
@@ -224,7 +226,7 @@ function programReason(words) {
     if (!GIT_READS.has(sub)) return `git ${sub ?? '(no command)'} is not one of the reviewer's read-only git commands.`;
     const rest = args.slice(i + 1);
     if (sub === 'branch' && rest.some((a) => !a.startsWith('-'))) return 'git branch only lists branches here.';
-    return optionsReason(`git ${sub}`, rest, SPECS.git);
+    return optionsReason(`git ${sub}`, rest, sub === 'branch' ? GIT_BRANCH : SPECS.git);
   }
   if (!Object.hasOwn(SPECS, cmd) || cmd === 'git') return `${cmd} is not one of the reviewer's read-only programs.`;
   return optionsReason(cmd, args, SPECS[cmd]);
@@ -248,6 +250,8 @@ export function rawReason(command) {
       else if ('$`\\!'.includes(c)) return `"${c}" is off inside double quotes here: use single quotes.`;
     } else if (c === "'" || c === '"') q = c;
     else if (c === '&' && command[i + 1] !== '&' && command[i - 1] !== '&') return '"&" (a background job) is off here.';
+    // bash expands ~+, ~- and ~N (the folder stack) where lex() sees a plain word: a word-start ~ is the home folder alone.
+    else if (c === '~' && (i === 0 || /[\s;|&=:]/.test(command[i - 1])) && !/^~([/\s;|&]|$)/.test(command.slice(i, i + 2))) return '"~" is the home folder alone here (~/ or ~): ~+, ~- and ~user are off.';
     else if (c === '>' || (c === '2' && command[i + 1] === '>')) {
       const m = /^2?>\s*\/dev\/null(?=[\s;|&]|$)/.exec(command.slice(i));
       if (!m || (i > 0 && !/[\s;|&]/.test(command[i - 1]))) return 'Redirects write files: only > /dev/null is allowed here.';

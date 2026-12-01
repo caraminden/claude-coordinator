@@ -4,7 +4,6 @@ import { ago, api, h, heldWhilePressed, phase, isCoordinator, isSeen, jumpHref, 
 import { answeredItems, putBackCards, withoutCards, cardEvent, countMoved, isDeploying, isWorking, itemTicket, minionCount, openPill, otherSchemes, rowTarget, schemePill, seenInScheme, stripItems, syncBadge, turnMoved, wantsBadge } from './schemecounts.js';
 import { TM_VIEW } from './mine.js';
 import { refreshRail } from './rail.js';
-import { pendingRelease } from './releases.js';
 import { iconSrc } from './schemes.js';
 import { askWhy, mentions } from './threadstate.js';
 import { mountTips } from './ui/tip.js';
@@ -174,6 +173,11 @@ function countsSoon(badge = true) {
     refreshSchemeCounts();
   }, 2000);
 }
+/** @typedef {(t: Ticket) => unknown} ReleaseOf */
+/** @type {ReleaseOf} */
+let pendingRelease = () => null;
+/** Where a minion's change on its way in a release comes from (releases.js pendingRelease, handed over by sidebar.js): this file stays loadable in a node test without the releases page. @param {ReleaseOf} fn */
+export const useReleases = (fn) => void (pendingRelease = fn);
 /** Another scheme's release moved (core.js): its pill's green count may have, as a dismissed minion's change goes live (#2553). */
 export const otherReleasesMoved = () => countsSoon(false);
 /** The tab is back (core.js): fetch the counts a hidden spell put off. */

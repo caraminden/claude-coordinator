@@ -749,7 +749,7 @@ export interface PoolDeps {
     poolOpen(): PoolRow[];
     poolLastStarts(): { project_id: number; at: number; machine: number | null }[];
     /** Each job kind's last `runs` measured runs, newest first (#2333); left out, none. */
-    poolMeasured?(runs: number): { repo: string; name: string; cores: number; mem_gb?: number | null }[];
+    poolMeasured?(runs: number): { repo: string; name: string; cores: number; mem_gb?: number | null; project_id?: number | null; labels?: string; ended_at?: number | null; runner?: string | null }[];
     /** Each job's runner starts so far and the newest one's time, as poolSaveTries last kept them (#2364); left out, none are kept. */
     poolTries?(): Record<string, PoolTries>;
     poolSaveTries?(tries: Record<string, PoolTries>): void;
@@ -826,6 +826,10 @@ export class RunnerPool {
   private endedAt = new Map<number, number>();
   /** Pool runners (lowercase) their agent said ended or stopped, while their job may still read as running. */
   private gone = new Set<string>();
+  /** Each job kind's scheme, newest labels and when it was last seen or ended (#2554), for oversize(). */
+  private kinds = new Map<string, { repo: string; name: string; scheme: number; labels: readonly string[]; last: number }>();
+  /** The OSes each machine has run pool jobs on, by its runners' names (#2554): an offline machine's OS isn't read, but it still lends. */
+  private osRan = new Map<number, Set<Os>>();
 
   constructor(d: PoolDeps) {
     this.d = d;
@@ -969,8 +973,8 @@ export class RunnerPool {
     return { threads: Math.round(p * 10) / 10, runs: runs.length, ...(m === null ? {} : { mem: { gb: Math.round(m * 10) / 10, runs: mem.length } }) };
   }
 
-  pass(sight: PoolSight): PoolView {
-    const now = this.d.now();
+  /** The books read back once, on the first pass or oversize() after a start. */
+  private load(): Map<string, Open> {
     if (!this.open) {
       this.open = new Map(this.d.store.poolOpen().map((r) => [`${r.repo}#${r.job_id}`, { repo: r.repo, id: r.job_id, run: r.run_id, scheme: r.project_id ?? 0, name: r.name, size: r.size, runner: r.runner, ranOn: r.ran_on, startedAt: r.started_at }]));
       for (const r of this.d.store.poolLastStarts()) {
@@ -985,9 +989,55 @@ export class RunnerPool {
         const k = kindOf(r.repo, r.name);
         this.runs.set(k, [...(this.runs.get(k) ?? []), r.cores]);
         if (r.mem_gb != null) this.memRuns.set(k, [...(this.memRuns.get(k) ?? []), r.mem_gb]);
+        // Newest first, so a kind's first row has its newest labels.
+        if (!this.kinds.has(k) && r.project_id != null && r.labels && r.ended_at != null) this.kinds.set(k, { repo: r.repo.toLowerCase(), name: r.name, scheme: r.project_id, labels: JSON.parse(r.labels), last: r.ended_at });
+        if (r.runner) this.ranOs(r.runner);
       }
     }
-    const open = this.open;
+    return this.open;
+  }
+
+  /** A pool runner's name says its machine and OS (poolName): that machine runs jobs of that OS. */
+  private ranOs(runner: string) {
+    const m = /^pool-m(\d+)-([wl])/i.exec(runner);
+    if (m) this.osRan.set(Number(m[1]), (this.osRan.get(Number(m[1])) ?? new Set<Os>()).add(m[2].toLowerCase() === 'l' ? 'linux' : 'windows'));
+  }
+
+  /**
+   * The scheme's job kinds seen in POOL.keepMs that book more threads than some PC lending their kind of job can give CI
+   * (`cap`), so they wait for the bigger one while the smaller sits idle (#2554; Cara, 2026-11-30, "make sure all schemes
+   * follow this pattern so we can more effectively balance the job load"; the rule: kit/skills/ci-store, "Size each job
+   * to fit every lender"). Sized as learnedSize without its cap. A kind's lenders are the machines lending the scheme CI that
+   * run its OS (read now, or run before: offline, a machine's OS isn't read) and link it; a desktop job's are the
+   * test-box VMs. One lender leaves nothing to balance, so it is never flagged.
+   */
+  oversize(scheme: number): { job: string; size: number; take: string[]; smallest: { machine: string; threads: number } }[] {
+    this.load();
+    const now = this.d.now();
+    const lent = this.d.machines().filter((m) => m.schemes.includes(scheme));
+    const out: { job: string; size: number; take: string[]; smallest: { machine: string; threads: number } }[] = [];
+    for (const [k, kind] of this.kinds) {
+      const s = kind.scheme === scheme && now - kind.last <= POOL.keepMs ? this.d.scheme(kind.repo) : null;
+      if (!s) continue;
+      const needs = needsOf(kind.labels, s.name, s.rust);
+      if (needs.only !== undefined || needs.os === null) continue;
+      const os = (m: PoolPc) => (m.hosts.length ? m.os.includes(needs.os!) : false) || !!this.osRan.get(m.id)?.has(needs.os!);
+      const vms = lent.filter((m) => (m.vm ?? m.session) && os(m));
+      const pcs = lent.filter((m) => !(m.vm ?? m.session) && os(m) && links(m, needs));
+      const lenders = needs.session ? vms : pcs.length ? pcs : vms.filter((m) => links(m, needs));
+      if (lenders.length < 2) continue;
+      const size = learnedSize(needs.size, this.runs.get(k) ?? [], needs.os);
+      const room = (m: PoolPc) => m.cap ?? m.limit;
+      const small = lenders.reduce((a, b) => (room(b) < room(a) ? b : a));
+      if (size <= room(small)) continue;
+      out.push({ job: kind.name, size, take: lenders.filter((m) => room(m) >= size).map((m) => m.name), smallest: { machine: small.name, threads: room(small) } });
+    }
+    return out.sort((a, b) => a.job.localeCompare(b.job));
+  }
+
+  pass(sight: PoolSight): PoolView {
+    const now = this.d.now();
+    const open = this.load();
     const pcs = this.d.machines();
     const look: PoolLook = { seen: [], ran: [], placed: [], ended: [], at: now };
     const first = this.d.first()?.toLowerCase() ?? null;
@@ -1054,6 +1104,7 @@ export class RunnerPool {
       const trace = cores !== null && o.startedAt !== null ? traceOf(o.startedAt, now, t!.seen) : null;
       look.ended.push({ repo: o.repo, job_id: o.id, cores, mem_gb: cores === null ? null : memGb, trace: trace && JSON.stringify(trace) });
       this.open.delete(key);
+      if (o.runner) this.ranOs(o.runner);
       // Its agent's word, when it came first, is the nearer end.
       if (o.runner && !this.gone.delete(o.runner.toLowerCase()) && o.ranOn !== null) this.endedAt.set(o.ranOn, now);
     }
@@ -1062,6 +1113,7 @@ export class RunnerPool {
       if (!s || j.status === 'completed') continue;
       const key = `${j.repo}#${j.id}`;
       const needs = needsOf(j.labels, s.name, s.rust);
+      this.kinds.set(kindOf(j.repo, j.name), { repo: j.repo.toLowerCase(), name: j.name, scheme: s.id, labels: j.labels, last: now });
       const most = Math.max(0, ...pcs.filter((m) => m.schemes.includes(s.id)).map((m) => m.cap ?? m.limit));
       if (needs.only === undefined) needs.size = learnedSize(needs.size, this.runs.get(kindOf(j.repo, j.name)) ?? [], needs.os, most);
       const ship = j.ship;

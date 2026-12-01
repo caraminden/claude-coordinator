@@ -3,6 +3,9 @@ import type { Store } from '../db.ts';
 import { bookRows, poolBooks } from '../books.ts';
 import type { PoolWould, TraceRow } from '../pool-watch.ts';
 
+/** A measured run as poolMeasured reads it back: its size, and its kind's scheme, labels and machine OS for oversize() (#2554). */
+export type MeasuredRow = Pick<PoolRow, 'repo' | 'name' | 'mem_gb' | 'project_id' | 'labels' | 'ended_at' | 'runner'> & { cores: number };
+
 export type PoolRow = {
   repo: string;
   job_id: number;
@@ -121,15 +124,15 @@ export const poolQueries = {
     }
   },
   /** Each job kind's (repo and name) last `runs` measured runs, newest first: what its learned size comes from (#2333). */
-  poolMeasured(this: Store, runs: number): { repo: string; name: string; cores: number; mem_gb: number | null }[] {
+  poolMeasured(this: Store, runs: number): MeasuredRow[] {
     return this.db
       .prepare(
-        `SELECT repo, name, cores, mem_gb FROM (
-           SELECT repo, name, cores, mem_gb, ended_at, ROW_NUMBER() OVER (PARTITION BY repo, name ORDER BY ended_at DESC, job_id DESC) AS n
+        `SELECT repo, name, cores, mem_gb, project_id, labels, ended_at, runner FROM (
+           SELECT repo, name, cores, mem_gb, project_id, labels, ended_at, runner, ROW_NUMBER() OVER (PARTITION BY repo, name ORDER BY ended_at DESC, job_id DESC) AS n
            FROM pool_jobs WHERE cores IS NOT NULL AND ended_at IS NOT NULL)
          WHERE n <= ? ORDER BY repo, name, n`,
       )
-      .all(runs) as { repo: string; name: string; cores: number; mem_gb: number | null }[];
+      .all(runs) as MeasuredRow[];
   },
   /** Each job's (`repo#job`) runner starts so far, as the pool last kept them: a restart names its next runner after them (#2364). */
   poolTries(this: Store): Record<string, PoolTries> {

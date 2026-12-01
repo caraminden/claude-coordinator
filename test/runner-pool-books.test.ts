@@ -10,6 +10,7 @@ import { ciPoolRoutes } from '../src/routes/ci-pool.ts';
 import { agentBusy, line, machineOfRunner, osOfLabel, place, POOL, type PoolPc, RunnerPool, settle } from '../src/runner-pool.ts';
 import { POOL_NAME } from '../src/runner-slots.ts';
 import { books, CITADEL, deskPc, job, MANDATE, NOW, PEEK, poolWorld, TOC } from './pool-fixtures.ts';
+import type { PoolRow } from '../src/db/runner-pool.ts';
 
 test('the watcher keeps the books, counts running jobs as used room, and logs each would-start once', () => {
   const repo = 'caraminden/peek-auras';
@@ -602,6 +603,66 @@ test('#2385: a queued job whose labels name no runner is listed as stranded; one
   const w = poolWorld({ limit: 16 });
   w.pool.pass(w.sight([w.j(w.peek, 41, { name: 'heavy', labels: ['self-hosted', 'peek-auras-heavy'] }), w.j(w.peek, 42, { labels: ['self-hosted', 'peek-auras-ci', 'citadel-heavy-suite'] })]));
   assert.deepEqual(w.pool.stranded(PEEK), [{ job: 'heavy', labels: ['self-hosted', 'peek-auras-heavy'] }]);
+});
+
+// #2554 (Cara, 2026-11-30: "make sure all schemes follow this pattern so we can more effectively balance the job load"):
+// Peek's build measured 12.6 to 19.3 threads in its last 10 runs (the books, Nov 30), so it learns 20 and only
+// cara-desktop (32) can take it; caras-laptop (16) lends Peek CI too and sits idle beside its wait.
+test('#2554: a job kind bigger than a PC lending its kind of job is flagged, naming the machines that can take it', () => {
+  const at = NOW + 3_600_000;
+  const peekBuild = [19.2, 19.3, 15.3, 14.8, 14.5, 15.1, 12.6, 14.6, 14.2, 16.9];
+  const row = (job_id: number, repo: string, project_id: number, name: string, labels: string[], cores: number, runner: string, ended_at: number): PoolRow => ({
+    repo,
+    job_id,
+    run_id: job_id,
+    project_id,
+    name,
+    labels: JSON.stringify(labels),
+    size: 4,
+    ship: 0,
+    first_seen: ended_at - 600_000,
+    placed_machine: null,
+    placed_at: null,
+    runner,
+    ran_on: Number(/^pool-m(\d+)/.exec(runner)![1]),
+    started_at: ended_at - 300_000,
+    ended_at,
+    cores,
+    mem_gb: null,
+    trace: null,
+  });
+  const peek = (id: number, name: string, cores: number, runner = 'pool-m7-w1-j1') => row(id, 'caraminden/peek-auras', PEEK, name, ['self-hosted', 'peek-auras-ci'], cores, runner, NOW - id * 60_000);
+  const toc = (id: number, cores: number) => row(id, 'caraminden/theory-of-crafting', TOC, 'check', ['self-hosted', 'theory-of-crafting-ci-linux'], cores, 'pool-m7-l1-j1', NOW - id * 60_000);
+  const store = books([
+    ...peekBuild.map((c, i) => peek(i + 1, 'build', c)),
+    ...[3, 2.5, 3.1].map((c, i) => peek(20 + i, 'lint', c, 'pool-m2-w1-j1')),
+    // Linux: only the desktop has run Linux jobs, so ToC's 21-thread check has one machine of its kind and nothing to balance.
+    ...[21, 20.3, 19].map((c, i) => toc(30 + i, c)),
+    // A kind not seen in POOL.keepMs (Peek split it away) is not flagged any more.
+    ...[18, 18, 18].map((c, i) => ({ ...peek(40 + i, 'old-build', c), ended_at: at - POOL.keepMs - 1 })),
+  ]);
+  const laptop = deskPc({ id: 2, name: 'caras-laptop', os: ['windows'], session: false, schemes: [TOC, PEEK], limit: 16, cap: 16, hosts: ['LAPTOP'] });
+  const vm = deskPc({ id: 12, name: 'citadel-test-vm', os: ['windows'], session: true, vm: true, schemes: [TOC, PEEK], limit: 6, hosts: ['BOX'] });
+  const w = poolWorld({ limit: 32, store, at, more: [laptop, vm] });
+  w.desk.name = 'cara-desktop';
+  w.desk.session = false;
+  w.desk.cap = 32;
+  w.pool.pass(w.sight([]));
+  assert.deepEqual(w.pool.oversize(PEEK), [{ job: 'build', size: 20, take: ['cara-desktop'], smallest: { machine: 'caras-laptop', threads: 16 } }], "the 3-thread lint fits both; the VM takes only desktop jobs, so it isn't a lender of build's kind");
+  assert.deepEqual(w.pool.oversize(TOC), [], 'one machine runs Linux jobs');
+  // Offline, its OS unread, the laptop still lends: the flag doesn't come and go with it (each return would wake the Taskmaster again).
+  laptop.off = 'is offline';
+  laptop.os = ['windows', 'linux'];
+  laptop.hosts = [];
+  assert.deepEqual(
+    w.pool.oversize(PEEK).map((x) => x.job),
+    ['build'],
+  );
+  assert.deepEqual(w.pool.oversize(TOC), [], 'an offline machine is no Linux lender on its unread OS');
+  // Split under 16 (Peek Auras #1136): no longer flagged.
+  const split = poolWorld({ limit: 32, store: books(peekBuild.map((_, i) => peek(i + 1, 'build', 9))), at, more: [laptop] });
+  split.pool.pass(split.sight([]));
+  assert.deepEqual(split.pool.oversize(PEEK), []);
 });
 
 test("osOfLabel: a scheme's labels say which runner OS it asks for; another scheme's or a session runner's don't count", () => {

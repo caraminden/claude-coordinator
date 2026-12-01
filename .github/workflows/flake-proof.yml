@@ -26,7 +26,8 @@ jobs:
   proof:
     # 12 threads, the Linux line (citadel:ci-store, "Size each job to fit beside another"; #2565): 10 copies at once and 2
     # burners, a load of 12, the low end of where these flakes failed (12 to 26). Its burners were nproc/2, 8 on the 16-thread
-    # VM, and it measured 17. Its 5 batches stay one after another: each must be clean, and a red one stops the run.
+    # VM, and it measured 17. A heavy file (about 2 CPUs a copy) still runs over 12: burn-in.sh weighs files only on a ship's run.
+    # Its 5 batches stay one after another: each must be clean, and a red one stops the run.
     runs-on: ${{ fromJSON('["self-hosted", "citadel-ci-linux", "citadel-ci-linux-side"]') }}
     timeout-minutes: 120
     steps:

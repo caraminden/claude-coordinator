@@ -131,8 +131,8 @@ export function proposalLine(text: string): string | null {
   return null;
 }
 
-/** A markdown link to a contraption request's page (`#/apps/<app>?to=…requests/rq_…`, or the `/c/#/` form), as contraption_request hands it back. */
-const REQUEST_LINK = /\]\((?:\/c\/)?#\/apps\/[\w.-]+\?to=[^)\s]*requests%2Frq_[0-9a-z]+/i;
+/** A markdown link to a contraption request's page: the one contraption_request hands back (`[Open the request in <app>](#/apps/<app>?to=…)`), or any link to an app's `…requests/rq_…` view (`#/` or the `/c/#/` form). */
+const REQUEST_LINK = /\[Open the request in [^\]]+\]\((?:\/c\/)?#\/apps\/[^)\s]*\?to=|\]\((?:\/c\/)?#\/apps\/[\w.-]+\?to=[^)\s]*requests%2Frq_[0-9a-z]+/i;
 
 const BY_HAND = /^(?:you\s+(?:to|must|need to|can)\s+|please\s+|then\s+|and\s+)*(?:do|run|restart|reboot|paste|install|open|click|press|flip|copy|type|sign in|log in|plug|power|enable|disable|toggle|start|stop|upload|download|send me|tell me|hold)\b/i;
 

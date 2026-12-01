@@ -457,6 +457,9 @@ test("by-hand ask with a contraption request (#2551): Peek #1048's request link,
   assert.deepEqual(answerCheck(readTurn(jsonl(prompt('go'), say(peek1048)), 'p1')), [], 'the #/ request link');
   const peek1050 = `${body}**Needs from you:** open the [clip request in Peek Auras](/c/#/apps/peek-auras?to=%2Fapps%2Fpeek-auras%2F%23%2Frequests%2Frq_a17fc784fea6e66a) and record the clip.`;
   assert.deepEqual(answerCheck(readTurn(jsonl(prompt('go'), say(peek1050)), 'p1')), [], 'the /c/# request link');
+  // Another app's request page need not be a requests/rq_ view: the link text contraption_request hands back is the mark.
+  const other = `${body}**Needs from you:** [Open the request in voice](#/apps/voice?to=%2Fapps%2Fvoice%2F%23%2Ftakes%2F12) and record the line.`;
+  assert.deepEqual(answerCheck(readTurn(jsonl(prompt('go'), say(other)), 'p1')), [], "the tool's own link text");
   const peek1047 = `${body}**Needs from you:** open the link above and record the two clips. I wake when you answer.`;
   assert.deepEqual(answerCheck(readTurn(jsonl(prompt('go'), call('mcp__thread__contraption_request', 1), say(peek1047)), 'p1')), [], 'a contraption_request call this turn');
   const plain = `${body}**Needs from you:** open [Peek Auras](#/apps/peek-auras) and record the clip.`;

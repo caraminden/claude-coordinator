@@ -44,6 +44,7 @@ A ship that is all a command's output (a reformat, a regenerated baseline or gen
 
 Every ship is reviewed, whatever its size or risk (Josh, 2026-11-25: "It's ok for no human to review, but we
 should ALWAYS have at least minion reviews"): the hand-off refuses one with no reviewer Grunt since your last ship.
+Run that Grunt in the foreground (no `run_in_background`): a background one answers before it has read anything, so it doesn't count and the hand-off refuses.
 
 - **Deep** when the change is high in 4, takes the fix route in 5 whatever its size, or the diff is over about 300 lines.
 - **Light** for everything else.

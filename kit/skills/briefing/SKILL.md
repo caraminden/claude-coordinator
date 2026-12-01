@@ -60,6 +60,10 @@ goes on working out what was meant. Eight parts, in this order, cut that down.
    data). "Nothing in particular" when true.
    Run `who-touches <the files it will edit>` (on every turn's PATH) and name each open minion
    already changing one of them, so the new one plans around it instead of meeting it as a conflict at the ship.
+   A brief that grows a file checks its size room first: `wc -l` (bytes for a ship script) against its limit where the
+   repo keeps one (Citadel: `test/size-budget.test.ts`, LIMIT, ALLOWED plus SLACK, SHIP_LIMITS; `tools/size-room.ts`
+   only measures a branch, so the minion runs it before its hand-off). Name each file with under ~200 lines or bytes of
+   room and say: new code goes in a new module, or budget a limit-raise card (a ship script's needs a person's quoted go).
    Minions sealed on the same leader can't show up in `who-touches` yet. When two will edit the same
    files (README.md's Layout table, a design-system page), say which ships second and rebases.
 6. **Ruled out or tried**: decisions already made (quoted, dated), what was tried and failed and

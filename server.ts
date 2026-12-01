@@ -1292,6 +1292,7 @@ const kitSync = new KitSync({
     runner.broadcastTicket(ticket);
   },
   mail: (ticket, text) => runner.leaveMail(ticket, APP_NAME, text),
+  held: (repo, run) => app.pool?.holds(repo, run) ?? false,
 });
 if (!BOOT_CHECK && !PREVIEW) {
   // The templates are looked at every 10 minutes (a kit-only deploy may not restart the server), and a running round every 20 s.

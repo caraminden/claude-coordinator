@@ -37,7 +37,7 @@ import { joinState, makeJoin, redeemJoin, storedReport } from '../machine-join.t
 import { roleSetupAgentRoutes } from './role-setup.ts';
 import { boxLeftovers, forgetBox } from '../test-box.ts';
 import { machineFolderAgentRoutes } from './machine-folders.ts';
-import { heavyRoutes } from './heavy.ts';
+import { heavyRoutes, heldRoute } from './heavy.ts';
 
 /** The reds an Investigate press is starting a minion for (#1491), by `<scheme>:<workflow>`: a second press waits for the first. */
 const investigating = new Set<string>();
@@ -685,17 +685,21 @@ export const machineRoutes: Route[] = [
       return json(res, 200, { job: await app.runnerJobs.wait(project.id, wait * 1000) });
     },
   },
-  // On the app's own address only when machines have no address of their own (MACHINES_URL).
-  ...agentRoutes.map(
-    (r): Route => ({
-      ...r,
-      handler(ctx) {
-        if (ctx.app.machinesUrl) throw new HttpError(403, `Machines connect at ${ctx.app.machinesUrl.origin}, not here`);
-        if (ctx.app.preview) throw new HttpError(403, 'Machines connect to the live app, not a preview');
-        return r.handler(ctx);
-      },
-    }),
-  ),
+  // On the app's own address only when machines have no address of their own (MACHINES_URL). The pool's held check is read
+  // there too (#2538): land.sh's pool_waits asks 127.0.0.1, and a 403 read as "not held" parked ships waiting for room.
+  heldRoute,
+  ...agentRoutes
+    .filter((r) => r !== heldRoute)
+    .map(
+      (r): Route => ({
+        ...r,
+        handler(ctx) {
+          if (ctx.app.machinesUrl) throw new HttpError(403, `Machines connect at ${ctx.app.machinesUrl.origin}, not here`);
+          if (ctx.app.preview) throw new HttpError(403, 'Machines connect to the live app, not a preview');
+          return r.handler(ctx);
+        },
+      }),
+    ),
 
   // The CI desktop's load (#534): each PC with a runner agent, for admins and the members of a scheme with runners there.
   {

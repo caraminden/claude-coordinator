@@ -5,6 +5,21 @@ import { HttpError, json, readJson, type Route } from '../http.ts';
 
 const KEY = /^[\w-]{1,40}$/;
 
+// tools/heavy-ci.ts, from a turn or its job (which has no Citadel token): a heavy job Citadel holds for room keeps waiting,
+// rather than going back to perigee after CITADEL_HEAVY_CI_QUEUE as one no runner is up for does. Only a yes or no. The ship
+// scripts' pool_waits (#2523) ask it on the app's own address too, so routes/machines.ts serves it there as well (#2538).
+export const heldRoute: Route = {
+  method: 'GET',
+  path: '/api/heavy/held',
+  who: 'anyone',
+  handler({ res, app, url }) {
+    const repo = url.searchParams.get('repo') ?? '';
+    const run = Number(url.searchParams.get('run'));
+    if (!/^[\w.-]+\/[\w.-]+$/.test(repo) || !Number.isSafeInteger(run)) throw new HttpError(400, 'Send ?repo=owner/name&run=<run id>');
+    return json(res, 200, { held: app.pool?.holds(repo, run) ?? false });
+  },
+};
+
 export const heavyRoutes: Route[] = [
   {
     method: 'POST',
@@ -26,17 +41,5 @@ export const heavyRoutes: Route[] = [
       return json(res, 200, { go: app.heavy.agentAsk(machine.id, body.key, label) });
     },
   },
-  // tools/heavy-ci.ts, from a turn or its job (which has no Citadel token): a heavy job Citadel holds for room keeps waiting,
-  // rather than going back to perigee after CITADEL_HEAVY_CI_QUEUE as one no runner is up for does. Only a yes or no.
-  {
-    method: 'GET',
-    path: '/api/heavy/held',
-    who: 'anyone',
-    handler({ res, app, url }) {
-      const repo = url.searchParams.get('repo') ?? '';
-      const run = Number(url.searchParams.get('run'));
-      if (!/^[\w.-]+\/[\w.-]+$/.test(repo) || !Number.isSafeInteger(run)) throw new HttpError(400, 'Send ?repo=owner/name&run=<run id>');
-      return json(res, 200, { held: app.pool?.holds(repo, run) ?? false });
-    },
-  },
+  heldRoute,
 ];

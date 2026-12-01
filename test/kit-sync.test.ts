@@ -561,11 +561,11 @@ test("a scheme's check runs in a citadel-heavy slot, so a round with several sch
 // #2378: Theory of Crafting's sync ship failed on a GitHub outage (2026-11-29) and had no way back but a by-hand land.sh.
 // A failed ship now gets a Try again card where its go was given, and a failed sync its scheme's main already holds (shipped
 // by hand) counts as shipped at the next look, its card settled and its branch gone.
-function failingRound(root: string, code = 1) {
+function failingRound(root: string, code = 1, says = `echo "land: running ! grep -q '^# v2' tools/land.sh" >&2; echo "not ok 3 - test/ship.test.ts: wanted 2, got 0"; echo "land: the check failed on the rebased branch (full log: /tmp/x.log), so main is untouched" >&2`) {
   const kit = repo(root, 'kit');
   // land.sh fails while <log>.fail exists, as a ship whose check (red only with the sync) refused it, or with exit 75 as CI
   // giving no verdict; it records each run.
-  const land1 = `${RECORDING_LAND}[ ! -e "$KIT_TEST_LOG.fail" ] || { echo "land: running ! grep -q '^# v2' tools/land.sh" >&2; echo "not ok 3 - test/ship.test.ts: wanted 2, got 0"; echo "land: the check failed on the rebased branch (full log: /tmp/x.log), so main is untouched" >&2; exit ${code}; }\n`;
+  const land1 = `${RECORDING_LAND}[ ! -e "$KIT_TEST_LOG.fail" ] || { ${says}; exit ${code}; }\n`;
   commit(kit, { [LAND.template]: land1 }, 'v1');
   const projectsDir = join(root, 'projects');
   const s = repo(projectsDir, '6/repo');
@@ -579,9 +579,9 @@ function failingRound(root: string, code = 1) {
   return { kit, projectsDir, scheme: s, kitHead, log };
 }
 
-async function failingSync(root: string, jobs: KitSyncDeps['jobs'], code = 1) {
+async function failingSync(root: string, jobs: KitSyncDeps['jobs'], code = 1, says?: string, deps: Partial<KitSyncDeps> = {}) {
   const { KitSync } = await import('../src/kit-sync.ts');
-  const f = failingRound(root, code);
+  const f = failingRound(root, code, says);
   const box = { saved: undefined as KitSyncState | undefined, cards: [] as { ticket: number; card: Parameters<KitSyncDeps['postCard']>[1] }[], settled: [] as [string, string][], mails: [] as [number, string][], notes: [] as [number, string][] };
   const ks = new KitSync({
     kitDir: f.kit,
@@ -602,12 +602,13 @@ async function failingSync(root: string, jobs: KitSyncDeps['jobs'], code = 1) {
     settle: (card, line) => box.settled.push([card.question, line]),
     note: (t, text) => box.notes.push([t, text]),
     mail: (t, text) => box.mails.push([t, text]),
+    ...deps,
   });
   const state = () => box.saved?.round?.schemes[0]?.state;
   const polled = (what: string, ok: () => boolean) => until(what, async () => (await ks.poll(), ok()));
   await polled('the check ends and the card is posted', () => box.cards.length > 0);
   await ks.decide({ ticket: 102, question: 'q1' }, 'Ship it', { id: 1, name: 'Cara' });
-  await polled('the ship fails', () => state() === 'failed');
+  await polled('the ship fails', () => state() === 'failed' || state() === 'retrying');
   return { ...f, ks, box, state, polled };
 }
 
@@ -683,7 +684,7 @@ test("a failed kit sync its scheme's main already holds, shipped by hand, counts
   }
 });
 
-test('a kit sync ship that CI gave no verdict on keeps the GitHub and runner wording, and runs no check on main (#2476)', async () => {
+test('a kit sync ship that CI gave no verdict on for no known reason gets a card saying what land.sh said, and runs no check on main (#2476, #2538)', async () => {
   const { HostJobs } = await import('../src/host-job.ts');
   const root = mkdtempSync(join(tmpdir(), 'kit-sync-75-'));
   const jobs = new HostJobs(() => false);
@@ -691,7 +692,9 @@ test('a kit sync ship that CI gave no verdict on keeps the GitHub and runner wor
     const t = await failingSync(root, jobs, 75);
     const q = t.box.cards[1].card.questions[0].question;
     assert.match(q, /exit 75 \(CI gave no verdict\)/);
-    assert.match(q, /A GitHub outage or a runner problem can pass on a second try/);
+    assert.match(q, /CI gave no verdict: its land script said "the check failed on the rebased branch, so main is untouched"\./);
+    assert.match(q, /Try again runs the same ship once more, unchanged\./);
+    assert.doesNotMatch(q, /GitHub outage/, 'no guess at a cause');
     assert.ok(!existsSync(join(root, 'run', '6-main')), 'no check on main for a ship CI never judged');
   } finally {
     await tidy(jobs, root);
@@ -836,4 +839,110 @@ test("a failed ship's output names the command to rerun on main, and what broke 
   assert.equal(failedCheck('land: running npm run check\nnot ok 1\nland: the check failed on the rebased branch (full log: /x), so main is untouched'), 'npm run check');
   assert.equal(failedCheck('land: ci red: test (ubuntu) failed on 1234567'), null, "CI's red isn't rerun here");
   assert.equal(failedCheck('land: smoke: it conflicts with main, before the line'), null);
+});
+
+// #2538: real land.sh output of failed kit sync ships (events.db, 2026-11-29 and 30), trimmed to the lines that matter.
+const TOC_ROOM = `land: tools/land.sh is part of the pipeline, so this ships alone, in no batch
+land: smoke: passed in 0 s
+land: rebasing kit-sync/a792298 onto main (0ff0ca4 "Build chat screenshots: review fixes (#173)")
+land: running true
+land: waiting for CI on 83ba6ad59f73 (origin's land/full/kit-sync/a792298). GitHub calls left this hour: 3850/5000, resets in 32 min
+ci.yml: queued - https://github.com/caraminden/theory-of-crafting/actions/runs/46554597067
+ci.yml: not started on 83ba6ad59f73
+land: no runner has started CI on 83ba6ad59f73 within 10 min (the machine they run on is probably off or busy), so nothing landed. Park, and run this again once a person says the runners are back
+ship: refused 83ba6ad59f73 batch 1 of 1 deploy none`;
+const TOC_DOWN = `land: waiting for CI on 5bfbbc3aa8c4 (origin's land/full/kit-sync/053e8ad). GitHub calls left this hour: 1755/5000, resets in 4 min
+ci.yml: pending - https://github.com/caraminden/theory-of-crafting/actions/runs/46298605744
+land: CI gave no answer to a landing 112 s ago (no runner started CI on 5bfbbc3aa8c4 within 10 min), so this one doesn't wait for it and nothing landed; CI is asked again from 11:11. Park, and run this again once a person says the runners are back`;
+const VOICE_RED = `land: running tools/check.sh
+\x1b[41m\x1b[1m FAIL \x1b[22m\x1b[49m app/server/rated-set-isolation.test.ts\x1b[2m > \x1b[22mnothing but the rating route, the rating page and the research tools names the rated set or its folder
+\x1b[31m\x1b[1mAssertionError\x1b[22m: expected [ 'tools/land.sh' ] to deeply equal []\x1b[39m
+land: the check failed on the rebased branch (full log: /home/x/projects/11/repo/.git/land-check-kit-sync-6a6ed71.log), so main is untouched
+ship: refused e94a7d22d864 batch 1 of 1 deploy none`;
+const TOC_CI_RED = `ci.yml: completed failure https://github.com/caraminden/theory-of-crafting/actions/runs/46492170107
+land: CI is red on 367e612e16f4
+land: CI is red on 367e612e16f4 (above), so main is untouched. Fix it, commit, then run this again`;
+// No kit sync ship has failed on these yet: land.sh's own wording (kit/skills/scheme-setup/templates/land.sh).
+const GITHUB_DOWN = `land: GitHub didn't answer since 17:02 (6 polls failed in a row; exit 1 from gh; above), so nothing landed, and whether CI on 83ba6ad59f73 finished isn't known. That is GitHub or this box's gh login, not the runners or the branch. Park, and run this again once GitHub answers`;
+const CONFLICT = `land: the rebase onto main failed (see git's output above), so nothing landed. On conflicts: run git rebase main, resolve them keeping the other minions' changes, re-test, commit, then run this again`;
+const SMOKE_CONFLICT = 'land: smoke: it conflicts with main, before the line (3 s), so nothing landed and nobody waited on it. Fix it, re-test, commit, then run this again';
+
+test('a failed kit sync ship is classified from its output and whether the runner pool holds its CI (#2538)', async () => {
+  const { shipFailure } = await import('../src/kit-sync.ts');
+  const asked: [string, number | undefined][] = [];
+  const pool = (held: boolean) => (repo: string, run?: number) => (asked.push([repo, run]), held);
+  const room = shipFailure(75, TOC_ROOM, pool(true));
+  assert.equal(room.cause, 'room', "Theory's Nov 30 park: CI waited for room behind Peek's builds");
+  assert.deepEqual(asked, [['caraminden/theory-of-crafting', 46554597067]], 'the pool is asked about the run in the output');
+  assert.match(room.why, /runner pool was holding it for room/);
+  const off = shipFailure(75, TOC_ROOM, pool(false));
+  assert.equal(off.cause, 'runners', 'not held: the machines are off');
+  assert.match(off.retry, /once a machine that runs its CI is on again/);
+  assert.equal(shipFailure(75, TOC_DOWN, pool(true)).cause, 'room', "a fresh ci-down note from a landing whose CI didn't start");
+  assert.equal(shipFailure(75, GITHUB_DOWN, pool(true)).cause, 'github');
+  assert.equal(shipFailure(75, "land: Citadel's runner pool held its run for room for 7300 s, past LAND_CI_ROOM (7200 s), so nothing landed. Park", pool(false)).cause, 'room', 'its land script waited for room and gave up');
+  const voice = shipFailure(1, VOICE_RED, pool(false));
+  assert.equal(voice.cause, 'check');
+  assert.match(voice.why, /the first failing line is "FAIL app\/server\/rated-set-isolation\.test\.ts > nothing but the rating route/, "VoiceAnalyzer's failing test, named without its colours");
+  const ci = shipFailure(1, TOC_CI_RED, pool(false));
+  assert.equal(ci.cause, 'check');
+  assert.match(ci.why, /CI is red on 367e612e16f4/);
+  assert.equal(shipFailure(1, CONFLICT, pool(false)).cause, 'conflict');
+  assert.equal(shipFailure(1, SMOKE_CONFLICT, pool(false)).cause, 'conflict');
+  assert.match(shipFailure(1, CONFLICT, pool(false)).retry, /same clash/);
+  const other = shipFailure(2, 'land: lane full: tools/land.sh\nland: the lock is held by pid 4 since 17:00', pool(false));
+  assert.equal(other.cause, 'other');
+  assert.match(other.why, /exit 2: its land script said "the lock is held by pid 4 since 17:00"/);
+  assert.match(whatBroke(VOICE_RED), /the first failing line is "FAIL {2}app\/server\/rated-set-isolation\.test\.ts/, "#2476's wording names it too, without colours");
+});
+
+test('a kit sync ship that parked while the runner pool held its CI ships again by itself, and gets a card only after 3 tries (#2538)', async () => {
+  const { HostJobs } = await import('../src/host-job.ts');
+  const { RETRY_WAITS_MIN, TRY_AGAIN } = await import('../src/kit-sync.ts');
+  const root = mkdtempSync(join(tmpdir(), 'kit-sync-room-'));
+  const jobs = new HostJobs(() => false);
+  let clock = Date.parse('2026-11-30T17:46:00-08:00');
+  const runs = (log: string) => readFileSync(log, 'utf8').trim().split('\n');
+  try {
+    const says = TOC_ROOM.split('\n')
+      .map((l) => `echo '${l.replace(/'/g, "'\\''")}'`)
+      .join('; ');
+    const t = await failingSync(root, jobs, 75, says, { held: () => true, now: () => clock });
+    assert.equal(t.state(), 'retrying');
+    assert.equal(t.box.cards.length, 1, 'no Try again card: only the first Ship it card');
+    assert.ok(
+      t.box.notes.some(([n, text]) => n === 102 && /never started because Citadel's runner pool was holding it for room[\s\S]*again by itself in 10 min \(try 1 of 3\)/.test(text)),
+      'one line where people look',
+    );
+    assert.ok(
+      t.box.mails.some(([n, text]) => n === 106 && /exit 75[\s\S]*nothing to do[\s\S]*no runner has started CI/.test(text)),
+      "the scheme's Taskmaster still gets the output",
+    );
+    await t.ks.poll();
+    assert.equal(runs(t.log).length, 1, 'not before its wait is up');
+    assert.equal(t.ks.active(), false);
+    for (const [i, wait] of RETRY_WAITS_MIN.entries()) {
+      clock += wait * 60_000;
+      assert.equal(t.ks.active(), true, 'a retry that is due is looked at on the fast timer');
+      await t.polled(`retry ${i + 1} runs and parks again`, () => runs(t.log).length === i + 2 && (t.state() === 'retrying' || t.state() === 'failed'));
+    }
+    assert.equal(t.state(), 'failed', 'stops after the cap');
+    assert.equal(t.box.cards.length, 2, 'a card only now');
+    const q = t.box.cards[1].card.questions[0].question;
+    assert.match(q, /never started because Citadel's runner pool was holding it for room/);
+    assert.match(q, /shipped it again 3 times by itself over about 70 min/);
+    assert.match(q, /Try again can pass once those builds are done/);
+    assert.deepEqual(
+      runs(t.log).map((l) => l.split(' ')[1]),
+      ['1', '1', '1', '1'],
+      "every try ran as the go's person",
+    );
+    // A person's Try again starts a fresh set of tries, and passes once CI has room.
+    rmSync(`${t.log}.fail`);
+    await t.ks.decide({ ticket: 102, question: 'q2' }, TRY_AGAIN, { id: 9, name: 'josh' });
+    await t.polled('the sync ships', () => t.state() === 'shipped');
+    assert.equal(t.box.saved!.round!.schemes[0].retry, undefined);
+  } finally {
+    await tidy(jobs, root);
+  }
 });

@@ -58,6 +58,11 @@ test('the usage report reads each line with a percent, "left" as the rest of 100
     updatedAt: 7,
   });
   assert.equal(geminiTop(u), 40);
+  // agy 1.5.21's real report is a tab-separated table (seen on Cara's plan, 2026-12-01): a readable name, "remaining" read as left.
+  assert.deepEqual(parseUsage('Gemini Models\tWeekly Limit Remaining\t100%\nClaude and GPT models\tFive Hour Limit Remaining\t60%', 7).quotas, [
+    { name: 'Gemini Models · Weekly Limit', usedPercent: 0, resets: null },
+    { name: 'Claude and GPT models · Five Hour Limit', usedPercent: 40, resets: null },
+  ]);
   assert.equal(geminiTop({ quotas: [], tokens: null, updatedAt: 0 }), null, 'none read yet');
   assert.deepEqual(geminiLines({ quotas: [], tokens: { input: 100, output: 5, cacheRead: 40 }, updatedAt: 0 }), ['Last turn: 140 tokens in (40 cached), 5 out']);
 });

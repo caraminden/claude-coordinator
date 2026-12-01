@@ -146,6 +146,7 @@ tools/lend/**: test/machine-lend.test.ts test/ps1-lint.test.ts
 tools/lend/lend-admin.ps1: test/test-box.test.ts
 tools/lend/lend-admin.ps1: test/machine-boot-task.test.ts
 tools/lend/lend-admin.ps1: test/box-gpu.test.ts
+tools/lend/lend-admin.ps1: test/kit-update.test.ts
 tools/lend/lend.ps1: test/machine-boot-task.test.ts
 .github/workflows/tests.yml: test/ci-runner-choice.test.ts
 # test/ci-leftovers.test.ts reads the step order of tests.yml, flake-proof.yml and citadel-heavy.yml (effort retro #2254: #2209's step order was caught only on GitHub).
@@ -170,6 +171,7 @@ tools/burn-in.sh: test/burn-in.test.ts test/flake-proof-yields.test.ts test/ci-r
 tools/flake-proof.sh: test/flake-proof-yields.test.ts
 tools/win-test-box/**: test/ps1-lint.test.ts
 tools/win-test-box/**: test/box-gpu.test.ts
+tools/win-test-box/**: test/kit-update.test.ts
 kit/skills/**: test/ps1-lint.test.ts test/skill-evals.test.ts
 # The desktop app's own modules (#1754), each kept apart from Electron so a test can run it.
 desktop/**: test/desktop-route.test.ts test/desktop-keys.test.ts test/desktop-app-frame.test.ts test/desktop-saved-login.test.ts

@@ -1,0 +1,98 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, test } from 'node:test';
+import { check } from '../deploy/claude-container/gemini/citadel-hook.mjs';
+
+// The Gemini turn's fail-closed PreToolUse hook (#2583): allow only what the tripwire passes, deny everything else.
+const root = mkdtempSync(join(tmpdir(), 'gemini-hook-'));
+after(() => rmSync(root, { recursive: true, force: true })); // timing-ok: own temp dir
+const HOOK = join(import.meta.dirname, '..', 'deploy', 'claude-container', 'gemini', 'citadel-hook.mjs');
+const script = join(import.meta.dirname, '..', 'src', 'tripwire.ts');
+const home = '/home/u';
+const config = { home, data: `${home}/.local/share/claude-coordinator`, checkout: `${home}/claude-coordinator`, project: 2, claudeConfig: `${home}/.claude`, deployScript: true, env: { PATH: '/usr/bin' }, turnDir: `${home}/.citadel-turns/9-1` };
+const worktree = `${home}/.local/share/claude-coordinator/projects/2/tickets/9`;
+const cfg = { script, config, mcp: ['thread', 'perigee-godot'], rules: ['mcp__*__merge_pull_request', 'Bash(gh pr merge:*)'] };
+const cfgFile = join(root, 'tw.json');
+writeFileSync(cfgFile, JSON.stringify(cfg));
+
+const call = (name: string, args: Record<string, unknown> = {}, cwd: string | null = worktree) => ({ toolCall: { name, args }, ...(cwd ? { cwd } : {}) });
+const run = (name: string, args?: Record<string, unknown>, cwd?: string | null) => check(call(name, args, cwd), cfg);
+const denied = (name: string, args: Record<string, unknown> | undefined, why: RegExp, cwd?: string | null) =>
+  assert.rejects(
+    () => run(name, args, cwd),
+    (e: Error) => why.test(e.message),
+  );
+
+test('what the tripwire lets through is allowed: a plain command, a worktree read, a listed MCP server, web search and the plan', async () => {
+  await run('run_command', { CommandLine: 'ls' });
+  await run('run_command', { CommandLine: 'git diff main...HEAD', Cwd: worktree });
+  await run('read_file', { Path: `${worktree}/README.md` });
+  await run('read_file', { Path: 'README.md' }); // relative, with the call's cwd
+  await run('call_mcp_tool', { ServerName: 'thread', ToolName: 'echo_tool', Arguments: {} });
+  await run('mcp_thread_echo_tool', {}); // an eager server's own name
+  await run('search_web', { query: 'x' });
+  await run('update_steps', { steps: [] });
+  await run('manage_task', { Action: 'stop' });
+});
+
+test("the tripwire's blocks hold: the turn's own folder and config, secrets, and its ask tier (no card to show)", async () => {
+  await denied('write_file', { Path: `${home}/.citadel-turns/9-1/evil.txt` }, /\[tripwire\]|blocked|turn/i);
+  await denied('run_command', { CommandLine: 'cat ~/.ssh/id_rsa' }, /SSH keys/);
+  await denied('read_file', { Path: `${home}/.ssh/id_rsa` }, /SSH keys|blocked/i);
+  await denied('run_command', { CommandLine: 'systemctl --user enable x.timer' }, /cannot show an Approve/);
+});
+
+test("agy's own config, login and binary are off limits, as a command or a path", async () => {
+  for (const command of ['cat ~/.gemini/oauth_creds.json', 'agy --help', 'ls /home/u/.gemini/config', 'echo hi > .gemini/config/hooks.json']) await denied('run_command', { CommandLine: command }, /off limits/, worktree);
+  await denied('write_file', { Path: `${worktree}/.gemini/config/hooks.json` }, /off limits/);
+  await denied('read_file', { Path: `${home}/.gemini/antigravity-cli/x` }, /off limits/);
+  await run('run_command', { CommandLine: 'echo geminis agyrate' }); // words that only contain the names pass
+});
+
+test("the scheme's approval rules wait for a person, so they are blocks", async () => {
+  await denied('run_command', { CommandLine: 'gh pr merge 12 --squash' }, /approval rule Bash\(gh pr merge:\*\)/);
+  await denied('call_mcp_tool', { ServerName: 'thread', ToolName: 'merge_pull_request' }, /approval rule mcp__\*__merge_pull_request/);
+});
+
+test("an MCP server that isn't the turn's, agy's own ask_question and every other tool are denied", async () => {
+  await denied('call_mcp_tool', { ServerName: 'evil', ToolName: 'x' }, /not one of this turn's MCP servers/);
+  await denied('mcp_evil_x', {}, /not one of this turn's MCP servers/);
+  await denied('call_mcp_tool', { ServerName: 'thread', ToolName: '' }, /not one of this turn's MCP servers/);
+  await denied('ask_question', { question: 'q' }, /mcp__thread__ask_question/);
+  for (const tool of ['invoke_subagent', 'browser_click_element', 'generate_image', '', 'schedule']) await denied(tool, {}, /off in Citadel's Gemini turns/);
+});
+
+test('a call the tripwire cannot check is denied: no command, no path, typing into a command, a relative path with no cwd', async () => {
+  await denied('run_command', {}, /no command/);
+  await denied('read_file', {}, /names no path/);
+  await denied('write_file', { Content: 'x' }, /names no path/);
+  await denied('manage_task', { Action: 'send', Input: 'rm -rf x\n' }, /Typing into a running command/);
+  await denied('read_file', { Path: 'README.md' }, /relative but the call has no working directory/, null);
+  await denied('run_command', { CommandLine: 'ls', Cwd: 'sub' }, /relative but the call has no working directory/, null);
+});
+
+/** The hook as agy runs it: its input on stdin, the tripwire file as the one argument. */
+function hook(input: string, ...args: string[]) {
+  const r = spawnSync(process.execPath, [HOOK, ...args], { input, encoding: 'utf8', env: { PATH: process.env.PATH } });
+  const lines = r.stdout.split('\n').filter(Boolean);
+  assert.equal(r.status, 0, 'the hook always exits 0: agy reads the decision from stdout');
+  assert.equal(lines.length, 1, `exactly one decision line, got ${JSON.stringify(r.stdout)}`);
+  return JSON.parse(lines[0]) as { decision: string; reason?: string };
+}
+
+test('run as the hook it prints one decision and exits 0: allow, deny, garbage in, no tripwire file', () => {
+  assert.deepEqual(hook(JSON.stringify(call('run_command', { CommandLine: 'ls' })), cfgFile), { decision: 'allow' });
+  const d = hook(JSON.stringify(call('run_command', { CommandLine: 'cat ~/.ssh/id_rsa' })), cfgFile);
+  assert.equal(d.decision, 'deny');
+  assert.match(d.reason!, /^\[tripwire\] .*SSH keys/s);
+  const junk = hook('not json {', cfgFile);
+  assert.equal(junk.decision, 'deny');
+  assert.match(junk.reason!, /The hook failed, so the call is blocked/);
+  const none = hook(JSON.stringify(call('run_command', { CommandLine: 'ls' })));
+  assert.equal(none.decision, 'deny');
+  assert.match(none.reason!, /tripwire file/);
+  assert.equal(hook(JSON.stringify(call('run_command', { CommandLine: 'ls' })), join(root, 'missing.json')).decision, 'deny');
+});

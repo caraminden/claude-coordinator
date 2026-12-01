@@ -129,7 +129,7 @@ const PATHS: Record<string, string[]> = {
 const FRESH: Record<string, Probe['fresh']> = { 'DELETE /api/schedules/:schedule': 'schedule', 'DELETE /api/machines/:machine': 'machine' };
 // Routes whose success starts a real container: only their refusals are probed (test/claude-link.test.ts
 // and test/codex-link.test.ts cover the rest).
-const NOT_AS_PERSON = new Set(['POST /api/me/claude', 'POST /api/me/codex']);
+const NOT_AS_PERSON = new Set(['POST /api/me/claude', 'POST /api/me/codex', 'POST /api/me/gemini']);
 // Routes that leave something behind that changes other routes' answers go after all the rest, people
 // after threads: a failed GitHub sign-in is kept for the account page, and a tune-up starts a
 // Taskmaster turn, which retires tmA's token.

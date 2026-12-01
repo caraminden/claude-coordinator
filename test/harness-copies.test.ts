@@ -37,6 +37,7 @@ const KEPT: Record<string, Record<string, number>> = {
     'test/build-branches.test.ts': 2,
     'test/burn-in.test.ts': 3,
     'test/card-links.test.ts': 6,
+    'test/gemini-turn.test.ts': 1,
     'test/chained-minions.test.ts': 5,
     'test/ci-failures.test.ts': 1,
     'test/ci-health.test.ts': 1,

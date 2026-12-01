@@ -88,6 +88,7 @@ export async function check(input, cfgFile) {
     if (server) name = tool.slice(`mcp_${server}_`.length);
   }
   if (server !== null && servers.includes(server) && name) return rule(`mcp__${server}__${name}`, args);
+  if (server && servers.includes(server)) deny(`This ${server} call names no tool.`);
   if (server !== null || tool.startsWith('mcp_')) deny(`${server || tool} is not one of this turn's MCP servers (${servers.join(', ') || 'none'}).`);
   if (tool === 'ask_question') deny("agy's own ask_question has nobody to answer it here: ask with Citadel's mcp__thread__ask_question (call_mcp_tool, server thread).");
   deny(`${tool || 'This tool'} is off in Citadel's Gemini turns: use run_command, read_file, write_file, edit_file, search_web, update_steps and this turn's MCP tools (call_mcp_tool).`);

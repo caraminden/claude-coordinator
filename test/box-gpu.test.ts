@@ -208,15 +208,9 @@ test('box-host: the hourly look touches only a box that is running and lent, and
   assert.equal(run('run', 'running', 'Off'), 'not synced: The box is running and lent to Citadel.');
 });
 
-test('the kit the admin step copies has the GPU scripts, and the hourly GPU task goes with the box task', () => {
-  const admin = readFileSync(join(root, 'tools', 'lend', 'lend-admin.ps1'), 'utf8');
-  const list = /foreach \(\$f in ((?:'[^']+',? ?)+)\) \{\s+Invoke-WebRequest "\$url\/lend\/test-box/.exec(admin)?.[1];
-  assert.deepEqual(
-    list?.split(',').map((f) => f.trim().replace(/'/g, '')),
-    KIT_FILES,
-    'the admin step copies exactly what Citadel serves',
-  );
+test('the kit Citadel serves has the GPU scripts, and box-host registers the hourly GPU task with the box task', () => {
+  const host = readFileSync(join(kitSrc, 'box-host.ps1'), 'utf8');
   assert.ok(KIT_FILES.includes('gpu-host.ps1') && KIT_FILES.includes('gpu.ps1'));
-  assert.match(admin, /\$gpuTask = 'Citadel test box GPU'/);
-  assert.match(admin, /box-host\.ps1`" -AgentDir `"\$AgentDir`" -GpuCheck"/);
+  assert.match(host, /\$gpuTask = 'Citadel test box GPU'/);
+  assert.match(host, /-Argument "\$run -GpuCheck"/);
 });

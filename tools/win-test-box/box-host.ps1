@@ -25,13 +25,22 @@
 
 .PARAMETER GpuCheck
   The hourly look the admin step registers as the task "Citadel test box GPU": while the box runs, give it its GPU, or
-  copy a new GPU driver's files into it, when this PC's driver has changed since the last copy. Nothing else.
+  copy a new GPU driver's files into it, when this PC's driver has changed since the last copy. Before that, it brings
+  the kit up to date with Citadel (#2584, Update-Kit) and puts back either kit task that is missing.
+
+.PARAMETER CitadelUrl
+  With -Init, from the admin step: the address this PC was lent with, kept in the kit's own kit.json for the updates.
+
+.PARAMETER PersonSid
+  With -Init, from the admin step: the account of the person who lent the PC, who may start the box's task.
 #>
 [CmdletBinding()]
 param(
   [Parameter(Mandatory)][string]$AgentDir,
   [switch]$Init,
-  [switch]$GpuCheck
+  [switch]$GpuCheck,
+  [string]$CitadelUrl,
+  [string]$PersonSid
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -46,6 +55,13 @@ $relayFile = Join-Path $kit 'relay.json'
 $relayRule = 'CitadelTestBoxRelay'
 # What Sync-BoxGpu last did, and for which drivers: it runs gpu-host.ps1 again only when they change, or after a while.
 $gpuFile = Join-Path $kit 'gpu.json'
+# Where Citadel is and whose PC this is, as the admin step said (-Init): in the kit, which only administrators and SYSTEM
+# change, never the want file, which its person writes and could point at a server of their own.
+$kitConf = Join-Path $kit 'kit.json'
+# Where the kit's own update stands, for the agent to send beside the box's status (Update-Kit).
+$kitStatusFile = Join-Path $kit 'status\kit-status.json'
+$boxTask = 'Citadel test box'
+$gpuTask = 'Citadel test box GPU'
 
 function Write-Status([string]$State, [string]$Text) {
   $s = [ordered]@{ state = $State; text = $Text; at = (Get-Date).ToUniversalTime().ToString('o') } | ConvertTo-Json -Compress
@@ -312,6 +328,113 @@ function Invoke-Off {
   Write-Status 'none' 'No test box on this PC.'
 }
 
+# ---- The kit updates itself (#2584; Cara, 2026-12-01: "I thought we added auto update? what happened to that?") ----
+# The hourly task asks Citadel for the kit's manifest (each file's SHA-256, as Citadel serves it), fetches only the files
+# that differ, checks every one against its hash, and swaps them all only once every one checked out: a bad download
+# keeps the whole old kit. It swaps only while it holds the box's mutex, so no box run ever sees half of each kit.
+
+function Read-KitConf {
+  $c = try { Get-Content $kitConf -Raw -ErrorAction Stop | ConvertFrom-Json } catch { return $null }
+  $url = if ("$($c.url)" -match '^https?://[A-Za-z0-9.:-]+$') { "$($c.url)" } else { return $null }
+  $sid = if ("$($c.sid)" -match '^S-1-(5-21|12-1)(-\d+)+$') { "$($c.sid)" } else { '' }
+  [pscustomobject]@{ url = $url; sid = $sid }
+}
+
+# The version is the last one the whole kit matched; a waiting or failed update keeps it.
+function Write-KitStatus([string]$State, [string]$Why, [string]$Version) {
+  if (-not $Version) { $Version = try { "$((Get-Content $kitStatusFile -Raw -ErrorAction Stop | ConvertFrom-Json).version)" } catch { '' } }
+  if ($Why.Length -gt 200) { $Why = $Why.Substring(0, 197) + '...' }
+  $s = [ordered]@{ version = $Version; state = $State; why = $Why; at = (Get-Date).ToUniversalTime().ToString('o') } | ConvertTo-Json -Compress
+  Set-Content -Path "$kitStatusFile.tmp" -Value $s -Encoding UTF8
+  Move-Item -Force "$kitStatusFile.tmp" $kitStatusFile
+  Write-Host "[kit $State] $Version $Why"
+}
+
+# True when the kit matches Citadel's, or waits only on a busy box ($Busy: another run holds the mutex).
+function Update-Kit([switch]$Busy) {
+  $news = @()
+  try {
+    $c = Read-KitConf
+    if (-not $c) { Write-KitStatus 'failed' "This PC's kit has no address for Citadel: Update this PC once (on its card)"; return $false }
+    $m = Invoke-RestMethod "$($c.url)/lend/test-box/manifest.json" -UseBasicParsing -TimeoutSec 60
+    $want = [ordered]@{}
+    foreach ($p in @($m.files.PSObject.Properties)) {
+      # Names land in a path and hashes are compared: anything else in the manifest is refused whole.
+      if ($p.Name -notmatch '^[a-z0-9][a-z0-9-]*\.ps1$' -or "$($p.Value)" -notmatch '^[0-9a-f]{64}$') { throw "Citadel's kit manifest has a bad entry: $($p.Name)" }
+      $want[$p.Name] = "$($p.Value)"
+    }
+    if (-not $want.Count -or "$($m.version)" -notmatch '^[0-9a-f]{12}$') { throw "Citadel's kit manifest is empty or has no version" }
+    $hash = { param($f) if (Test-Path $f) { (Get-FileHash -Algorithm SHA256 $f).Hash.ToLowerInvariant() } else { '' } }
+    $stale = @($want.Keys | Where-Object { (& $hash (Join-Path $kit $_)) -ne $want[$_] })
+    if (-not $stale.Count) { Write-KitStatus 'current' '' $m.version; return $true }
+    if ($Busy) { Write-KitStatus 'waiting' "$($stale -join ', ') changed: the update waits for the box's run to end, within the hour"; return $true }
+    foreach ($f in $stale) {
+      $new = Join-Path $kit "$f.new"
+      $news += $new
+      Invoke-WebRequest "$($c.url)/lend/test-box/$f" -UseBasicParsing -TimeoutSec 120 -OutFile $new
+      if ((& $hash $new) -ne $want[$f]) { throw "$f came with the wrong SHA-256, so the kit was kept as it was" }
+    }
+    foreach ($f in $stale) { Move-Item -Force (Join-Path $kit "$f.new") (Join-Path $kit $f) }
+    Write-KitStatus 'current' "Updated $($stale -join ', ')" $m.version
+    $true
+  } catch {
+    Write-KitStatus 'failed' "$($_.Exception.Message)"
+    $false
+  } finally {
+    foreach ($n in $news) { Remove-Item -Force $n -ErrorAction SilentlyContinue }
+  }
+}
+
+# Its person may start the box's task (the agent does when Citadel's word changes), on top of what Windows gives
+# administrators and SYSTEM: read and run, not change.
+function Grant-TaskStart([string]$Task, [string]$Sid) {
+  $svc = New-Object -ComObject Schedule.Service
+  $svc.Connect()
+  $t = $svc.GetFolder('\').GetTask($Task)
+  $sd = $t.GetSecurityDescriptor(4)
+  if ($sd -notmatch [regex]::Escape(";;;$Sid)")) { $t.SetSecurityDescriptor("$sd(A;;GRGX;;;$Sid)", 0) }
+}
+
+# The kit's two SYSTEM tasks: the box's, which the agent starts, and the hourly look (the GPU and this kit's update).
+# -Force (the admin step) registers both again; otherwise only one that is missing comes back. Returns what it registered.
+# shortcut: a task that is there but changed in a newer kit is left as it is; compare its action once one needs to change.
+function Register-KitTasks([switch]$Force) {
+  $have = @(Get-ScheduledTask -TaskName 'Citadel test box*' -ErrorAction SilentlyContinue | ForEach-Object { $_.TaskName })
+  $principal = New-ScheduledTaskPrincipal -UserId 'S-1-5-18' -LogonType ServiceAccount -RunLevel Highest
+  $run = "-NoProfile -ExecutionPolicy Bypass -File `"$kit\box-host.ps1`" -AgentDir `"$AgentDir`""
+  $done = @()
+  if ($Force -or $boxTask -notin $have) {
+    $sid = (Read-KitConf).sid
+    if (-not $sid) { throw "kit.json names no person to start the box's task: Update this PC once (on its card)" }
+    $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Hours 3) -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
+    Register-ScheduledTask -Force -TaskName $boxTask -Action (New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $run) -Principal $principal -Settings $settings -Trigger (New-ScheduledTaskTrigger -AtStartup) | Out-Null
+    Grant-TaskStart $boxTask $sid
+    $done += $boxTask
+  }
+  if ($Force -or $gpuTask -notin $have) {
+    # A daily trigger repeating hourly: Windows PowerShell 5.1 has no plain "every hour, for ever".
+    $hourly = New-ScheduledTaskTrigger -Daily -At '00:05'
+    $hourly.Repetition = (New-ScheduledTaskTrigger -Once -At '00:05' -RepetitionInterval (New-TimeSpan -Hours 1) -RepetitionDuration (New-TimeSpan -Days 1)).Repetition
+    $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Hours 1) -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
+    Register-ScheduledTask -Force -TaskName $gpuTask -Action (New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "$run -GpuCheck") -Principal $principal -Settings $settings -Trigger $hourly | Out-Null
+    $done += $gpuTask
+  }
+  if ($done) { Write-Host "Registered $($done -join ' and ')" }
+  $done
+}
+
+# The admin step's part (-Init): keep the address and person, bring the rest of the kit in, register both tasks, and
+# write the first status. Throws when the box can't work from here, so the admin step says failed.
+function Initialize-Kit([bool]$Free) {
+  $CitadelUrl = "$CitadelUrl".TrimEnd('/')
+  if ($CitadelUrl -notmatch '^https?://[A-Za-z0-9.:-]+$') { throw "-CitadelUrl must be Citadel's address, not '$CitadelUrl'" }
+  if ($PersonSid -notmatch '^S-1-(5-21|12-1)(-\d+)+$') { throw "-PersonSid must be an account's SID, not '$PersonSid'" }
+  @{ url = $CitadelUrl; sid = $PersonSid } | ConvertTo-Json -Compress | Set-Content -Encoding ASCII $kitConf
+  if (-not (Update-Kit -Busy:(-not $Free))) { throw "The kit's files didn't come: $((Get-Content $kitStatusFile -Raw | ConvertFrom-Json).why)" }
+  Register-KitTasks -Force | Out-Null
+  if (-not (Test-Path $statusFile)) { Write-Status 'none' 'No test box on this PC.' }
+}
+
 # The hourly look (-GpuCheck): only a box that is running and lent, as the last status says; the main task does the rest.
 function Invoke-GpuCheck {
   $name = Get-Made
@@ -327,18 +450,30 @@ function Invoke-GpuCheck {
 # Tests load the functions above on their own: . .\box-host.ps1 -AgentDir <folder>
 if ($MyInvocation.InvocationName -eq '.') { return }
 
+# One run at a time between this task, the hourly look and the admin step, which skip rather than wait: a partition takes
+# the box down for a few minutes, and nothing else may start, save or remove it, or swap the kit's files, meanwhile.
+$lock = New-Object Threading.Mutex($false, 'Global\CitadelTestBox')
+$got = try { $lock.WaitOne($(if ($GpuCheck -or $Init) { 0 } else { 30 * 60 * 1000 })) } catch [Threading.AbandonedMutexException] { $true }
 if ($Init) {
-  if (-not (Test-Path $statusFile)) { Write-Status 'none' 'No test box on this PC.' }
+  try { Initialize-Kit $got } finally { if ($got) { $lock.ReleaseMutex() } }
   return
 }
-# One run at a time between this task and the hourly GPU look, which skips its hour rather than wait: a partition takes
-# the box down for a few minutes, and nothing else may start, save or remove it meanwhile.
-$lock = New-Object Threading.Mutex($false, 'Global\CitadelTestBox')
-$got = try { $lock.WaitOne($(if ($GpuCheck) { 0 } else { 30 * 60 * 1000 })) } catch [Threading.AbandonedMutexException] { $true }
-if (-not $got) { Write-Host 'Another run of the test box task is working on the box; this one stops.'; return }
+if (-not $got) {
+  # The kit still says whether an update waits on that run.
+  if ($GpuCheck) { Update-Kit -Busy | Out-Null }
+  Write-Host 'Another run of the test box task is working on the box; this one stops.'
+  return
+}
 try { Start-Transcript -Path (Join-Path $kit $(if ($GpuCheck) { 'box-gpu.log' } else { 'box-host.log' })) -Force | Out-Null } catch { Write-Verbose 'no transcript' }
 try {
-  if ($GpuCheck) { Invoke-GpuCheck; return }
+  # A missing kit task comes back from the other one: the hourly look puts the box's back, and the box's the hourly look.
+  try { Register-KitTasks | Out-Null } catch { Write-Host "  the kit's tasks: $_" }
+  if ($GpuCheck) {
+    # This run already holds the old box-host.ps1 in memory; the new one runs from the next hour.
+    Update-Kit | Out-Null
+    Invoke-GpuCheck
+    return
+  }
   $os = Get-CimInstance Win32_OperatingSystem
   if ($os.Caption -notmatch 'Pro|Enterprise|Education') { Write-Status 'cannot' "$($os.Caption) has no Hyper-V: a test box needs Windows Pro, Enterprise or Education."; return }
   # Each pass does what the want file says; a word that changed meanwhile gets one more pass, a few at most.

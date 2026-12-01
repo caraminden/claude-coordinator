@@ -180,7 +180,7 @@ export interface MachineRow {
   /** Its owner's manners (friends' PCs F4, src/owner-busy.ts Manners) and what holds new work now; left out by a server from before them. */
   manners?: { hours: { from: string; to: string; zone: string } | null; battery: boolean; metered: boolean; upload_mbps: number | null; scheduler: boolean; profile?: boolean; held: string | null; self_check?: { ran: number; over: number; step: number; risk: number } | null };
   /** A Windows PC's test box (friends' PCs F10, src/test-box.ts boxView): null off Windows and on a VM. */
-  test_box?: { on: boolean; box: number | null; cannot: string | null; status: { state: string; text: string; at: number } | null } | null;
+  test_box?: { on: boolean; box: number | null; cannot: string | null; status: { state: string; text: string; at: number } | null; kit?: { version: string; state: 'current' | 'waiting' | 'failed'; why: string; at: number } | null } | null;
   name: string;
   owner_id: number | null;
   online: boolean;

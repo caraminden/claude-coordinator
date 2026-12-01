@@ -114,6 +114,7 @@ try {
 # 5. The Windows test box's task (F10), on Pro, Enterprise or Education: it does nothing until its owner ticks the box on
 # Citadel, so ticking it later needs no second admin prompt. It runs tools/win-test-box/box-host.ps1 as SYSTEM, from a
 # folder only administrators may change, and its person may start it (the agent does when Citadel's word changes).
+# The hourly task beside it keeps the kit up to date (#2584).
 if (-not $Box) {
   try {
     $caption = (Get-CimInstance Win32_OperatingSystem).Caption
@@ -129,32 +130,15 @@ if (-not $Box) {
       & icacls.exe $kit /grant "*${sid}:RX" | Out-Null
       & icacls.exe (Join-Path $kit 'status') /grant "*${sid}:(OI)(CI)RX" | Out-Null
       if ($LASTEXITCODE) { throw "icacls ended with $LASTEXITCODE" }
-      foreach ($f in 'box-host.ps1', 'new-test-box.ps1', 'remove-test-box.ps1', 'guest-setup.ps1', 'stay-signed-in.ps1', 'add-scheme.ps1', 'screen-lock.ps1', 'gpu-host.ps1', 'gpu.ps1') {
-        Invoke-WebRequest "$url/lend/test-box/$f" -UseBasicParsing -OutFile (Join-Path $kit $f)
-      }
-      $task = 'Citadel test box'
-      $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$kit\box-host.ps1`" -AgentDir `"$AgentDir`""
-      $principal = New-ScheduledTaskPrincipal -UserId 'S-1-5-18' -LogonType ServiceAccount -RunLevel Highest
-      $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Hours 3) -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
-      Register-ScheduledTask -Force -TaskName $task -Action $action -Principal $principal -Settings $settings -Trigger (New-ScheduledTaskTrigger -AtStartup) | Out-Null
-      # Read and run for its person, on top of what Windows gives administrators and SYSTEM: they can start it, not change it.
-      $svc = New-Object -ComObject Schedule.Service
-      $svc.Connect()
-      $t = $svc.GetFolder('\').GetTask($task)
-      $sd = $t.GetSecurityDescriptor(4)
-      if ($sd -notmatch [regex]::Escape(";;;$sid)")) { $t.SetSecurityDescriptor("$sd(A;;GRGX;;;$sid)", 0) }
-      # The hourly look at the box's GPU (#2581): a new GPU driver's files reach the box's partition without a paste or a
-      # restart, and a box that couldn't have one looks again. It does nothing on a PC with no box running. A daily trigger
-      # repeating hourly: Windows PowerShell 5.1 has no plain "every hour, for ever".
-      $gpuTask = 'Citadel test box GPU'
-      $gpuAction = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$kit\box-host.ps1`" -AgentDir `"$AgentDir`" -GpuCheck"
-      $hourly = New-ScheduledTaskTrigger -Daily -At '00:05'
-      $hourly.Repetition = (New-ScheduledTaskTrigger -Once -At '00:05' -RepetitionInterval (New-TimeSpan -Hours 1) -RepetitionDuration (New-TimeSpan -Days 1)).Repetition
-      $gpuSettings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Hours 1) -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
-      Register-ScheduledTask -Force -TaskName $gpuTask -Action $gpuAction -Principal $principal -Settings $gpuSettings -Trigger $hourly | Out-Null
+      # box-host.ps1 brings the rest of the kit in from Citadel's manifest, checking each file's hash, and registers the
+      # box's task and the hourly look, which keeps the kit up to date from then on (#2584): no paste for a kit change.
+      Invoke-WebRequest "$url/lend/test-box/box-host.ps1" -UseBasicParsing -OutFile (Join-Path $kit 'box-host.ps1')
+      $ErrorActionPreference = 'Continue'
+      $said = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$kit\box-host.ps1" -AgentDir $AgentDir -Init -CitadelUrl $url -PersonSid $sid 2>&1 | ForEach-Object { "$_" }
+      $ErrorActionPreference = 'Stop'
+      if ($LASTEXITCODE) { throw "box-host.ps1 -Init stopped: $(@($said | Where-Object { "$_".Trim() }) | Select-Object -Last 1)" }
       # Now as well, so a box that is already running gets its GPU without waiting for the hour.
-      Start-ScheduledTask -TaskName $gpuTask -ErrorAction SilentlyContinue
-      & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$kit\box-host.ps1" -AgentDir $AgentDir -Init | Out-Null
+      Start-ScheduledTask -TaskName 'Citadel test box GPU' -ErrorAction SilentlyContinue
       $result.testbox = 'ready'
     }
   } catch {

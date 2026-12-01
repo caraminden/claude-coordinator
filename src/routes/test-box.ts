@@ -1,12 +1,14 @@
 // The Windows test box Citadel makes on a lent PC (friends' PCs F10, src/test-box.ts): its owner's tick, and its agent's
 // ask each minute for what the box should be. In routes/machine-lend.ts's lists, beside the lend paste it builds on.
+import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { managesMachine } from '../access.ts';
+import { filesVersion, type RunnerManifest } from '../ci-runner.ts';
 import type { Machine } from '../db.ts';
 import { HttpError, json, ownWrites, readJson, type App, type Ctx, type Route } from '../http.ts';
 import { makeJoin } from '../machine-join.ts';
-import { boxCannot, boxKey, boxName, boxStatus, cleanStatus, holds, setBoxStatus, wantOf, type BoxSetting } from '../test-box.ts';
+import { boxCannot, boxKey, boxName, boxStatus, cleanKit, cleanStatus, holds, setBoxStatus, setKitStatus, wantOf, type BoxSetting } from '../test-box.ts';
 
 /** A join code for the box's own row, made when the PC says the box is ready to join and kept a while: codes last 15 minutes. */
 const codes = new Map<number, { code: string; at: number }>();
@@ -25,10 +27,11 @@ export async function boxAsk(app: BoxApp, host: Machine, body: Record<string, un
   const status = cleanStatus(body.status, now);
   const was = boxStatus(host.id);
   setBoxStatus(host.id, status);
+  const kitMoved = setKitStatus(host.id, cleanKit(body.kit, now));
   const key = boxKey(host.id);
   let s = app.store.getSetting<BoxSetting>(key);
   let box = s?.box != null ? app.store.getMachine(s.box) : undefined;
-  let moved = was?.state !== status.state;
+  let moved = was?.state !== status.state || kitMoved;
   // Its row removed on the Machines page while wanted: that takes the box away too.
   if (s?.on && s.box !== null && !box) app.store.setSetting(key, (s = { ...s, on: false }));
   // Taken away: once the PC says no box is there, its row goes and nothing is kept.
@@ -85,6 +88,19 @@ export function boxTick(app: BoxApp, host: Machine, on: boolean, by: string, now
 export const KIT_FILES = ['box-host.ps1', 'new-test-box.ps1', 'remove-test-box.ps1', 'guest-setup.ps1', 'stay-signed-in.ps1', 'add-scheme.ps1', 'screen-lock.ps1', 'gpu-host.ps1', 'gpu.ps1'];
 const KIT = join(import.meta.dirname, '..', '..', 'tools', 'win-test-box');
 
+/** A kit file as it is served: CRLF, which Windows PowerShell 5.1 wants, so its hash is the served body's. */
+const kitBody = async (file: string) => Buffer.from((await readFile(join(KIT, file), 'utf8')).replace(/\r?\n/g, '\r\n'), 'utf8');
+
+/** Each kit file's SHA-256 as served, and their version: box-host.ps1's Update-Kit fetches those that differ (#2584). */
+export async function kitManifest(): Promise<RunnerManifest> {
+  const files: Record<string, string> = {};
+  for (const f of KIT_FILES)
+    files[f] = createHash('sha256')
+      .update(await kitBody(f))
+      .digest('hex');
+  return { version: filesVersion(files), files };
+}
+
 /** On the machines' address: the kit for anyone (nothing in it is secret), the box's ask with the PC's own token. */
 export const testBoxAgentRoutes: Route[] = [
   {
@@ -93,8 +109,9 @@ export const testBoxAgentRoutes: Route[] = [
     who: 'anyone',
     async handler({ res, params }) {
       const file = params.file ?? '';
+      if (file === 'manifest.json') return json(res, 200, await kitManifest(), { 'Cache-Control': 'no-store' });
       if (!KIT_FILES.includes(file)) throw new HttpError(404, 'No such file in the test box kit');
-      const body = Buffer.from((await readFile(join(KIT, file), 'utf8')).replace(/\r?\n/g, '\r\n'), 'utf8');
+      const body = await kitBody(file);
       res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Length': body.length });
       res.end(body);
     },
@@ -106,7 +123,7 @@ export const testBoxAgentRoutes: Route[] = [
     async handler({ req, res, app }) {
       const host = app.machines.authenticate(req);
       if (!host) throw new HttpError(401, 'Unknown machine token; make a new one in the Machines panel');
-      return json(res, 200, await boxAsk(app, host, await readJson(req, 2_000), Date.now(), async (m) => (await import('./machines.ts')).dropMachine(app, m)));
+      return json(res, 200, await boxAsk(app, host, await readJson(req, 4_000), Date.now(), async (m) => (await import('./machines.ts')).dropMachine(app, m)));
     },
   },
 ];

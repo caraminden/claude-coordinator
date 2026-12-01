@@ -28,6 +28,16 @@ export function readStatus(dir, read = (f) => readFileSync(f, 'utf8')) {
   }
 }
 
+/** Where the kit's own update stands (box-host.ps1 Write-KitStatus, #2584), or null from a kit that doesn't update itself. */
+export function readKit(dir, read = (f) => readFileSync(f, 'utf8')) {
+  try {
+    const k = JSON.parse(read(join(dir, 'kit-status.json')).replace(/^\uFEFF/, ''));
+    return { version: String(k?.version ?? ''), state: String(k?.state ?? ''), why: String(k?.why ?? '').slice(0, 300) };
+  } catch {
+    return null;
+  }
+}
+
 /** Whether the box already is what Citadel wants (nothing for the task to do), from the status file's state. */
 export function settled(want, state) {
   if (want === 'off') return ['none', 'no-task', 'cannot'].includes(state);
@@ -63,7 +73,7 @@ export function watchTestBox({ appUrl, auth, dir, statusDir = STATUS_DIR, log, r
   let said = '';
   const tick = async () => {
     const status = readStatus(statusDir);
-    const res = await send(JSON.stringify({ status }));
+    const res = await send(JSON.stringify({ status, kit: readKit(statusDir) }));
     // A Citadel from before F10 has no such route.
     if (!res.ok || status.state === 'no-task') return;
     const want = wantFile(await res.json(), appUrl);

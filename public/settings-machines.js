@@ -723,6 +723,7 @@ function machineBody(m) {
       m.screen ? kv('Screen', machineScreen(m.screen)) : [],
       fileHere && showsScreenLock(m, renderMachineList) ? kv('Screen lock', screenLockEdit(hooks, m, renderMachineList)) : [],
       m.agent_update || m.agent_self_update ? kv('Agent', agentVersion(m.agent_update ?? null)) : [],
+      showsKit(m) ? kv('Test box kit', kitVersion(m.test_box?.kit ?? null)) : [],
       m.runner_agents?.length || (m.runner_update && managesHere(m)) ? kv('CI agent', ...(m.runner_agents ?? []).map(ciAgentVersion), m.runner_update && managesHere(m) ? ciAgentUpdate(m) : '') : [],
       managesHere(m) ? kv('Name', machineRename(m)) : [],
       kv('Notes', machineNotes(m)),
@@ -768,11 +769,28 @@ const CI_AGENT_UPDATE = {
 /** The machine agent's version and where its own update stands (#2337), as the CI agent's line shows it.
  * @param {NonNullable<import('./types.js').MachineRow['agent_update']> | null} u null: connected, no report yet */
 function agentVersion(u) {
-  // Every state has its line, so a change of state moves nothing below it (design system: a status change moves nothing).
-  const why = (/** @type {string} */ t) => h('p', { class: 'look-prose ci-agent-why' }, t);
-  if (!u) return h('div', { class: 'ci-agent small' }, h('div', {}, toneChip('neutral', 'Checking')), why('It hasn’t said its version yet.'));
-  const chip = { current: toneChip('ok', 'Up to date'), waiting: toneChip('info', 'Update waiting'), updating: toneChip('info', 'Updating'), failed: toneChip('danger', 'Update failed') }[u.state];
-  return h('div', { class: 'ci-agent small' }, h('div', {}, chip, ' ', h('span', { class: 'ci-agent-ver' }, h('code', {}, u.version))), why(u.why ? `${u.why}.` : 'It updates itself after every deploy.'));
+  if (!u) return updateLine(toneChip('neutral', 'Checking'), '', 'It hasn’t said its version yet.');
+  return updateLine(UPDATE_CHIP[u.state](), u.version, u.why ? `${u.why}.` : 'It updates itself after every deploy.');
+}
+
+/** Each update state's chip, for the agents and the test box kit alike. */
+const UPDATE_CHIP = { current: () => toneChip('ok', 'Up to date'), waiting: () => toneChip('info', 'Update waiting'), updating: () => toneChip('info', 'Updating'), failed: () => toneChip('danger', 'Update failed') };
+
+/** A chip, a version and why, on lines of their own: every state has its line, so a change of state moves nothing below it (design system: a status change moves nothing).
+ * @param {Node} chip @param {string} version @param {string} why */
+function updateLine(chip, version, why) {
+  return h('div', { class: 'ci-agent small' }, h('div', {}, chip, version ? [' ', h('span', { class: 'ci-agent-ver' }, h('code', {}, version))] : ''), h('p', { class: 'look-prose ci-agent-why' }, why));
+}
+
+/** A Windows PC with the test box's kit: its agent says how its kit's update stands, or that the kit is from before it could (#2584).
+ * @param {import('./types.js').MachineRow} m */
+const showsKit = (m) => !!(m.test_box?.kit || (m.test_box?.status && m.test_box.status.state !== 'no-task'));
+
+/** The admin-only test box kit's own update (#2584): the hourly task brings it up to date with Citadel.
+ * @param {NonNullable<NonNullable<import('./types.js').MachineRow['test_box']>['kit']> | null} k */
+function kitVersion(k) {
+  if (!k) return updateLine(toneChip('warn', 'Can’t update itself'), '', 'Its kit is from before it could: Update this PC once, and it keeps itself up to date hourly after that.');
+  return updateLine(UPDATE_CHIP[k.state](), k.version, k.why ? `${k.why}.` : 'It updates itself hourly.');
 }
 
 /** Each CI runner agent's version and where its own update stands (#2310), as a toned chip and its why.

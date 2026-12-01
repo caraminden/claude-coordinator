@@ -221,7 +221,7 @@ test('the agent side: what the task last said, what Citadel wants written down, 
     await w.tick();
     assert.equal(runs.length, 1, 'running and wanted running: nothing to do');
     assert.deepEqual(JSON.parse(readFileSync(join(agent, 'test-box-want.json'), 'utf8')), { want: 'run', name: 'sams-pc-box', code: null, url: 'http://c' });
-    assert.deepEqual(JSON.parse(posts.at(-1)!), { status: { state: 'running', text: 'ok' } });
+    assert.deepEqual(JSON.parse(posts.at(-1)!), { status: { state: 'running', text: 'ok' }, kit: null }, 'no kit line from a kit that does not update itself');
     answer = { want: 'save', name: 'sams-pc-box', code: null };
     await w.tick();
     assert.deepEqual(runs.at(-1), ['/run', '/tn', 'Citadel test box'], 'a change starts the task');

@@ -24,6 +24,35 @@ const statuses = new Map<number, BoxStatus>();
 export const boxStatus = (host: number): BoxStatus | null => statuses.get(host) ?? null;
 export const setBoxStatus = (host: number, status: BoxStatus) => void statuses.set(host, status);
 
+/** Where the kit's own update stands on the PC (box-host.ps1 Write-KitStatus, #2584): its version, the last one the whole
+ * kit matched ('' before any), and why a waiting or failed one waits. Null: a kit from before it updated itself. */
+export type KitStatus = { version: string; state: 'current' | 'waiting' | 'failed'; why: string; at: number };
+const kits = new Map<number, KitStatus>();
+export const kitStatus = (host: number): KitStatus | null => kits.get(host) ?? null;
+/** Keeps the agent's word on the kit; true when it changed what its card shows. */
+export function setKitStatus(host: number, kit: KitStatus | null): boolean {
+  const was = kits.get(host) ?? null;
+  if (kit) kits.set(host, kit);
+  else kits.delete(host);
+  return was?.version !== kit?.version || was?.state !== kit?.state || was?.why !== kit?.why;
+}
+
+/** The agent's word on the kit, or null when it sent none or a bad one: a bad kit line never costs the box its ask. */
+export function cleanKit(v: unknown, now = Date.now()): KitStatus | null {
+  const k = (v ?? null) as Record<string, unknown> | null;
+  if (!k || typeof k !== 'object') return null;
+  const state = (['current', 'waiting', 'failed'] as const).find((x) => x === k.state);
+  if (!state || typeof k.version !== 'string' || !/^([0-9a-f]{12})?$/.test(k.version)) return null;
+  const why =
+    typeof k.why === 'string'
+      ? k.why
+          .replace(/[\x00-\x1f\x7f]/g, ' ')
+          .trim()
+          .slice(0, 300)
+      : '';
+  return { version: k.version, state, why, at: now };
+}
+
 /** The agent's word on the box, kept only when it is one: a known state and a short line of plain text. */
 export function cleanStatus(v: unknown, now = Date.now()): BoxStatus {
   const s = (v ?? {}) as Record<string, unknown>;
@@ -85,12 +114,13 @@ export function boxView(store: Pick<Store, 'getSetting'>, m: Machine) {
   if (m.vm_of != null || (r && r.os !== 'windows')) return null;
   const s = store.getSetting<BoxSetting>(boxKey(m.id));
   const status = boxStatus(m.id);
-  return { on: s?.on ?? false, box: s?.box ?? null, cannot: s?.on ? null : boxCannot(m, status), status };
+  return { on: s?.on ?? false, box: s?.box ?? null, cannot: s?.on ? null : boxCannot(m, status), status, kit: kitStatus(m.id) };
 }
 
 /** A PC leaving Citadel: its box's setting goes, and its box's row is returned for dropping with it (routes/machines.ts dropMachine). */
 export function forgetBox(store: Pick<Store, 'getSetting' | 'deleteSetting' | 'getMachine'>, host: Machine): Machine | undefined {
   statuses.delete(host.id); // ids are reused: a new PC hears nothing of this one's box
+  kits.delete(host.id);
   const s = store.getSetting<BoxSetting>(boxKey(host.id));
   if (!s) return undefined;
   store.deleteSetting(boxKey(host.id));

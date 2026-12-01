@@ -4,12 +4,11 @@
 
 # Build claims (#1159): build-claims.md on build/<n> names each feeder's files ("#<n>: <paths>"; a path ending in / is
 # a folder, longest match wins), files any feeder may add to ("shared: <paths>") and the build minion ("build: #<n>").
-# --into refuses a file another feeder claimed or the claims file. Shared and unclaimed files are anyone's (#2467): a
-# clean rebase is their check, and after it lines another merged in that this branch changed are named (#2533). Who
-# merged: build/<n>'s reflog ("land.sh --into <branch>"), else a leading "#<n>". At --check and after the rebase; no
-# file, no check. CLAIMS_GENERATED's (#2234) are anyone's.
+# --into refuses a file another feeder claimed, or the claims file; shared and unclaimed ones are anyone's (#2467; lines
+# others wrote are named, #2533). Who merged: build/<n>'s reflog ("land.sh --into <branch>"), else a leading "#<n>".
+# At --check and after the rebase; no file, no check. CLAIMS_GENERATED's (#2234) are anyone's.
 claims_check() {
-  local trunk=$1 names=${2-} claims me boss mb merged f who m a b why notes gen=${CLAIMS_GENERATED-}
+  local trunk=$1 names=${2-} claims me boss mb merged f who m a b ln why notes gen=${CLAIMS_GENERATED-}
   claims=$(git show "refs/heads/$build:build-claims.md" 2>/dev/null) || return 0
   [ -z "$gen" ] || [ -n "${CLAIMS_REGENERATE-}" ] || refuse "CLAIMS_GENERATED is set but CLAIMS_REGENERATE, the command making its files, is not, so nothing merged"
   me=$(sed -nE 's#^ticket/([0-9]+)(-.*)?$#\1#p' <<<"$branch")
@@ -47,32 +46,31 @@ claims_check() {
         for (i = 1; i <= n; i++) if (p[i] != "" && (p[i] == f || (p[i] ~ /\/$/ && index(f, p[i]) == 1)) && length(p[i]) > best) { best = length(p[i]); out = w }
       } END { print out }' <<<"$claims")
     if [ "$who" = shared ] || [ -z "$who" ]; then
-      # Shared or unclaimed (#2467): anyone's, the rebase is the check (#2533). With names (after the rebase), lines
-      # another feeder wrote (blamed at $mb) that this branch changes or removes are named.
+      # Shared or unclaimed (#2467): anyone's; with names, lines another feeder wrote (blamed at $mb) are named (#2533).
       [ -n "$names" ] || continue
       [ -n "$who" ] || who=unclaimed
       if [ "$(git diff --numstat --no-renames "$mb" HEAD -- "$f" | cut -f1)" = - ]; then # a binary: no lines to blame
         for c in $(git rev-list "refs/heads/$trunk..$mb" -- "$f"); do
-          m=$(writer "$c") && [ -n "$m" ] && [ "$m" != "$me" ] && { echo "~$f ($who, binary), #$m's"; break; }
+          m=$(writer "$c") && [ -n "$m" ] && [ "$m" != "$me" ] && { printf '\t%s\n' "$f ($who, binary), #$m's"; break; }
         done
         continue
       fi
       git -c core.quotePath=false diff -U0 --no-renames "$mb" HEAD -- "$f" | sed -nE 's/^@@ -([0-9]+)(,([0-9]+))? .*/\1 \3/p' | while read -r a b; do
         [ "${b:-1}" != 0 ] || continue
-        git blame --porcelain -L "$a,+${b:-1}" "$mb" -- "$f" 2>/dev/null | awk 'length($1) >= 40 && $1 ~ /^[0-9a-f]+$/ { print $1 }' | sort -u | while read -r c; do
+        git blame --porcelain -L "$a,+${b:-1}" "$mb" -- "$f" 2>/dev/null |
+          awk 'length($1) >= 40 && $1 ~ /^[0-9a-f]+$/ && !($1 in l) { l[$1] = $3 } END { for (c in l) print c, l[c] }' | while read -r c ln; do
           m=$(writer "$c")
-          [ -z "$m" ] || [ "$m" = "$me" ] || echo "~$f ($who) line $a, #$m's"
+          [ -z "$m" ] || [ "$m" = "$me" ] || printf '\t%s\n' "$f ($who) line $ln, #$m's"
         done
       done | sort -u
     else
       [ "$who" = "$me" ] || echo "$f is #$who's in the claims"
     fi
   done < <(git -c core.quotePath=false diff --name-only --no-renames "$mb" HEAD))
-  notes=$(sed -n 's/^~//p' <<<"$why") why=$(sed '/^~/d' <<<"$why")
-  if [ -z "$why" ]; then
-    [ -z "$notes" ] || say "changed other members' lines: $(sed ':a;N;$!ba;s/\n/; /g' <<<"$notes")"
-    return 0
-  fi
+  # Notes start with a tab, which git's paths never do.
+  notes=$(awk 'sub(/^\t/, "")' <<<"$why") why=$(awk '!/^\t/' <<<"$why")
+  [ -z "$names" ] || claims_named=$(sed ':a;N;$!ba;s/\n/; /g' <<<"$notes")
+  [ -n "$why" ] || return 0
   why="$branch writes outside its claim in $build's build-claims.md, so nothing merged: $(sed ':a;N;$!ba;s/\n/; /g' <<<"$why"). A late need goes through the build minion: ask #${boss:-?} (message_minion) to move the claim, or leave those files to their owners, then run this again"
   [ -z "$check" ] || { say "$why"; exit 3; } # hand_off_land's early check: exit 3 stops the hand-off with this text
   refuse "$why"
@@ -95,6 +93,7 @@ merge_into() {
   git update-ref -m "land.sh --into $branch" "refs/heads/$build" "$tip" "$base" || refuse "$build moved while this ran (not by land.sh, which holds its lock), so nothing merged: run it again"
   land_mark merged
   queue_done ok
+  [ -z "${claims_named-}" ] || say "changed other members' lines: $claims_named"
   say "$build is now at $(git log -1 --format='%h "%s"' "$tip"); main and the live checkout are untouched"
   exit 0
 }

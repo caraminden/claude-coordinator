@@ -577,6 +577,23 @@ test("claims (#2533): a shared file takes changes to lines another feeder merged
   assert.equal(res.status, 0, res.stderr);
 });
 
+// #2533: one hunk over two feeders' lines names each with its own line, and the line comes once, as it merges.
+test("claims (#2533): an edit across two other feeders' shared lines names each feeder's own line", () => {
+  const r = setup();
+  claimed(r);
+  const four = worktree(r, 'ticket/4-z');
+  writeFileSync(join(four, 'hub.txt'), 'top\nfrom two\nfrom four\n');
+  git(four, 'commit', '-qam', '#4: hub');
+  assert.equal(into(r, [OK], {}, four).status, 0);
+  git(r.wt, 'rebase', '-q', 'build/3');
+  writeFileSync(join(r.wt, 'hub.txt'), 'top\nfrom two and four, merged by one\n');
+  git(r.wt, 'commit', '-qam', 'hub: join');
+  const res = into(r, [OK]);
+  assert.equal(res.status, 0, res.stderr);
+  assert.deepEqual(res.stderr.match(/^land: changed other members' lines: .*$/gm), ["land: changed other members' lines: hub.txt (shared) line 2, #2's; hub.txt (shared) line 3, #4's"]);
+  assert.match(res.stderr, /changed other members' lines: .*\nland: build\/3 is now at /, 'said as it merges, after the tests');
+});
+
 // #2533: the same edit when another feeder changed that line first is a real conflict: git refuses it, naming the file.
 test('claims (#2533): a change to a shared line another feeder changed meanwhile is refused by the rebase, naming the file', () => {
   const r = setup();

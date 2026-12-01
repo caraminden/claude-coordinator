@@ -430,8 +430,7 @@ test('claims (#2533): an unclaimed file another feeder merged in first takes cha
   const theirs = b.at('build/1');
   const clash = b.run(1, '--into', 'build/1', 'f1.txt');
   assert.equal(clash.status, 1);
-  assert.match(clash.stderr, /hub\.txt/);
-  assert.match(clash.stderr, /the rebase onto build\/1 failed/);
+  assert.match(clash.stderr, /the rebase onto build\/1 failed \(see git's output above; conflicted files: hub\.txt\)/);
   assert.equal(b.at('build/1'), theirs);
 });
 

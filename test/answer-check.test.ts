@@ -448,3 +448,29 @@ test("by-hand ask without a card (#2474): #2429's closing line is a hit; nothing
   assert.deepEqual(answerCheck(readTurn(jsonl(prompt('go'), call('mcp__thread__ask_question', 1), say(`${body}${line}`)), 'p1')), []);
   assert.equal(answerCheck(readTurn(jsonl(prompt('go'), call('mcp__thread__message_coordinator', 1), say(`${body}${line}`)), 'p1')).length, 1, 'a message is no card');
 });
+
+test("by-hand ask with a contraption request (#2551): Peek #1048's request link, the /c/ link, or a contraption_request call is the card; a plain app link is not", () => {
+  // Peek Auras #1048's refused reply (2026-11-30): the request's own card is already in the chat, and the reply links its page.
+  const req = '#/apps/peek-auras?to=%2Fapps%2Fpeek-auras%2F%23%2Frequests%2Frq_48fc9a5258a63855';
+  const body = "Good news: the clips aren't lost, and you don't need the console. Closing the window doesn't end the request. It's still open, so nothing has to be asked again.\n\n";
+  const peek1048 = `${body}**Needs from you:** [Open the request](${req}) and press **Send clips** on the PC where PoE 2 is running.`;
+  assert.deepEqual(answerCheck(readTurn(jsonl(prompt('go'), say(peek1048)), 'p1')), [], 'the #/ request link');
+  const peek1050 = `${body}**Needs from you:** open the [clip request in Peek Auras](/c/#/apps/peek-auras?to=%2Fapps%2Fpeek-auras%2F%23%2Frequests%2Frq_a17fc784fea6e66a) and record the clip.`;
+  assert.deepEqual(answerCheck(readTurn(jsonl(prompt('go'), say(peek1050)), 'p1')), [], 'the /c/# request link');
+  const peek1047 = `${body}**Needs from you:** open the link above and record the two clips. I wake when you answer.`;
+  assert.deepEqual(answerCheck(readTurn(jsonl(prompt('go'), call('mcp__thread__contraption_request', 1), say(peek1047)), 'p1')), [], 'a contraption_request call this turn');
+  const plain = `${body}**Needs from you:** open [Peek Auras](#/apps/peek-auras) and record the clip.`;
+  assert.match(answerCheck(readTurn(jsonl(prompt('go'), say(plain)), 'p1')).join('|'), /^by-hand ask without a card/, 'an app link is no request');
+  assert.match(answerCheck(readTurn(jsonl(prompt('go'), say(peek1047)), 'p1')).join('|'), /^by-hand ask without a card/, 'no card, no request');
+});
+
+test('the by-hand refusal names contraption_request as the way out for a step in an app (#2551)', (t) => {
+  const shared = mkdtempSync(join(tmpdir(), 'answer-refuse-'));
+  const stateDir = mkdtempSync(join(tmpdir(), 'answer-state-'));
+  t.after(() => [shared, stateDir].forEach((d) => rmSync(d, { recursive: true, force: true })));
+  const out: { block?: string } = {};
+  const text = 'The clip recorder needs a person at the PC.\n\n**Needs from you:** open Peek Auras and record the clip.';
+  answerHook({ session_id: 'r1', prompt_id: 'p1', last_assistant_message: text }, { COORDINATOR_ROLE: 'thread', COORDINATOR_SHARED_DIR: shared }, { stateDir, out });
+  assert.match(out.block ?? '', /contraption_request/);
+  assert.match(out.block ?? '', /don't post a card of your own/);
+});

@@ -131,6 +131,9 @@ export function proposalLine(text: string): string | null {
   return null;
 }
 
+/** A markdown link to a contraption request's page (`#/apps/<app>?to=…requests/rq_…`, or the `/c/#/` form), as contraption_request hands it back. */
+const REQUEST_LINK = /\]\((?:\/c\/)?#\/apps\/[\w.-]+\?to=[^)\s]*requests%2Frq_[0-9a-z]+/i;
+
 const BY_HAND = /^(?:you\s+(?:to|must|need to|can)\s+|please\s+|then\s+|and\s+)*(?:do|run|restart|reboot|paste|install|open|click|press|flip|copy|type|sign in|log in|plug|power|enable|disable|toggle|start|stop|upload|download|send me|tell me|hold)\b/i;
 
 /** The clause of the final `**Needs from you:**` line that asks a person to act by hand (do, run, paste, restart ...), or null. */
@@ -165,7 +168,8 @@ export function answerCheck(turn: Turn): string[] {
   // The matched line comes first: the opening alone (120 characters) hides which line fired.
   if (proposed) hits.push(`proposal without a card · matched "${proposed.slice(0, 120)}" · ${quote}`);
   // A by-hand step is a card too (Cara, 2026-11-29, #2474): only a card lands in her Needs-you list.
-  const cardPosted = /\]\(#\/p\/\d+\/t\/\d+\?e=\d+\)/.test(text) || turn.toolCalls.some((n) => /(^|__)(ask_question|propose_[a-z_]+)$/.test(n));
+  // A contraption_request is one too (#2551): Citadel posts its request card and Needs-you row, so its call this turn, or a link to the request's page it returned, counts.
+  const cardPosted = /\]\(#\/p\/\d+\/t\/\d+\?e=\d+\)/.test(text) || REQUEST_LINK.test(text) || turn.toolCalls.some((n) => /(^|__)(ask_question|propose_[a-z_]+|contraption_request)$/.test(n));
   const byHand = cardPosted ? null : byHandAsk(text);
   if (byHand) hits.push(`by-hand ask without a card · matched "${byHand.slice(0, 120)}" · ${quote}`);
   const placeholder = placeholderInCommand(text) ?? (turn.cardText ? placeholderInCommand(turn.cardText) : null);
@@ -391,5 +395,6 @@ const PROPOSAL_WHY =
 const BY_HAND_WHY =
   'Your closing "Needs from you" line asks a person to do something by hand, and no card went with it, so it never reaches their Needs-you list or notifies them. ' +
   "Post the step as an ask_question card (options: Doing it now, Later, Can't), then write the reply again with the card's link. " +
+  "When the step is in an app (a clip, a capture, a log from a contraption), ask with contraption_request instead: Citadel posts its card and Needs-you row, so don't post a card of your own; paste the request link it returns. " +
   'If nobody has to act (it is live, or only a read), write the closing line as nothing, or as the read.';
 const STATE_WHY = "Your reply states another minion's state ($CLAIM) and this turn read none of it, so it comes from memory or an earlier reply. " + 'Call live_facts for that minion (read_ticket or list_tickets count too), then write the reply again from what it says now.';

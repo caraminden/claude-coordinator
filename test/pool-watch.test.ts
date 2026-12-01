@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { PROFILE } from '../src/job-profile.ts';
 import { judge, kwinReadings, type PoolWould, PoolWatch, profilesOf, type TraceRow } from '../src/pool-watch.ts';
-import type { PoolLineJob, PoolMachineView, PoolPc, PoolView } from '../src/runner-pool.ts';
+import { POOL, type PoolLineJob, type PoolMachineView, type PoolPc, type PoolView } from '../src/runner-pool.ts';
 
 const NOW = PROFILE.winFrom + 86_400_000;
 const PEEK = 5;
@@ -52,8 +52,10 @@ test('judge: the line in order, each start the model would make counted for the 
 });
 
 test('judge: a running job past its burst leaves room; a job the pool is starting is judged without itself', () => {
-  const past = [{ repo: REPO, scheme: PEEK, name: 'build', size: 4, measured: null, since: NOW - 4 * PROFILE.stepMs, pool: true, starting: false }];
+  const past = [{ repo: REPO, scheme: PEEK, name: 'build', size: 4, measured: null, since: NOW - 4 * PROFILE.stepMs, pool: true, starting: false, runner: 'pool-m7-l1-1-0' }];
   assert.equal(judge(view([lineJob(2)], past), [pc()], facts, NOW)[0].would, 7);
+  // The same build before its burst (its runner's OS read for its profile) leaves none: their bursts would meet.
+  assert.equal(judge(view([lineJob(2)], [{ ...past[0], since: NOW - PROFILE.stepMs }]), [pc()], facts, NOW)[0].would, null);
   const starting = [{ repo: REPO, scheme: PEEK, name: 'build', size: 4, measured: null, since: NOW, pool: true, starting: true }];
   const [r] = judge(view([lineJob(3, { starting: true, machine: 'cara-desktop', place: 0, why: null })], starting), [pc()], facts, NOW);
   assert.deepEqual([r.pool, r.would, r.pool_why], [7, 7, null]);
@@ -92,15 +94,27 @@ test("judge: the PC's own use is its CPU less what its runners read, a Windows s
   assert.equal(r.steady, 17.8);
 });
 
-test("profilesOf: a Windows run's trace times the correction of the PC it ran on; a Linux one's as read", () => {
+test("profilesOf: a kind a repo, job and OS; a Windows run's trace times the correction of the PC it ran on, a Linux one's as read", () => {
   const rows: TraceRow[] = [
     { repo: 'O/Peek', name: 'build', runner: 'pool-m7-w1-1-0', ran_on: 7, trace: '[[10,null]]' },
     { repo: REPO, name: 'build', runner: 'pool-m7-l1-1-0', ran_on: 7, trace: '[[10,null]]' },
-    { repo: REPO, name: 'lint', runner: null, ran_on: null, trace: 'not json' },
+    { repo: REPO, name: 'build', runner: 'gh-runner-1', ran_on: null, trace: '[[30,null]]' },
+    { repo: REPO, name: 'lint', runner: 'pool-m7-l1-2-0', ran_on: 7, trace: 'not json' },
   ];
   const p = profilesOf(rows, new Map([[7, 1.5]]));
-  assert.deepEqual(p.get(`${REPO}\0build`)!.runs, [[15], [10]]);
-  assert.equal(p.has(`${REPO}\0lint`), false);
+  assert.deepEqual(p.get(`${REPO}\0build\0windows`)!.runs, [[15]]);
+  assert.deepEqual(p.get(`${REPO}\0build\0linux`)!.runs, [[10]], "a run on no pool runner is no OS's");
+  assert.equal(p.has(`${REPO}\0lint\0linux`), false);
+});
+
+test("judge: a kind never traced on the job's OS counts at its labels' spec size, not the size the pool learned", () => {
+  // Peek's build is traced on Linux only: its Windows job, which the pool counts as 15, counts at the spec size.
+  const [win] = judge(view([lineJob(1, { labels: ['self-hosted', 'peek-ci'], size: 15 })]), [pc()], facts, NOW);
+  assert.equal(win.steady, 10 + POOL.sizes.ci);
+  // A running job with no profile counts at the spec size the watcher saw in line, else the size the pool counts it as.
+  const running = [{ repo: REPO, scheme: PEEK, name: 'lint', size: 15, measured: null, since: NOW - 60_000, pool: true, starting: false, runner: 'pool-m7-l1-2-0' }];
+  assert.equal(judge(view([lineJob(2)], running), [pc()], facts, NOW)[0].steady, 10 + 15 + 2.8);
+  assert.equal(judge(view([lineJob(2)], running), [pc()], { ...facts, spec: () => 4 }, NOW)[0].steady, 10 + 4 + 2.8);
 });
 
 test("kwinReadings: each Windows reading with its slots and the nearest WSL reading's, none before Nov 30", () => {

@@ -49,20 +49,22 @@ export type TraceRow = {
   trace: string | null;
 };
 
-const kindOf = (repo: string, name: string) => `${repo.toLowerCase()}\0${name}`;
+// A kind is its repo, job name and OS (spec section 4): a job's Windows and Linux runs are profiled apart.
+const kindOf = (repo: string, name: string, os: Os) => `${repo.toLowerCase()}\0${name}\0${os}`;
 const osOfRunner = (runner: string | null): Os | null => {
   const m = /^pool-m\d+-([wl])\d+-/i.exec(runner ?? '');
   return m ? (m[1].toLowerCase() === 'l' ? 'linux' : 'windows') : null;
 };
 
-/** Each kind's profile from its traces (newest first), a Windows run's steps times the correction of the PC it ran on. */
+/** Each kind's profile from its traces (newest first), a Windows run's steps times the correction of the PC it ran on. A run on no pool runner (no OS known) counts for none. */
 export function profilesOf(rows: readonly TraceRow[], kwin: ReadonlyMap<number, number>): Map<string, Profile> {
   const by = new Map<string, Step[][]>();
   for (const r of rows) {
     const t = parseTrace(r.trace);
-    if (!t) continue;
-    const k = osOfRunner(r.runner) === 'windows' && r.ran_on !== null ? (kwin.get(r.ran_on) ?? 1) : 1;
-    const key = kindOf(r.repo, r.name);
+    const os = osOfRunner(r.runner);
+    if (!t || !os) continue;
+    const k = os === 'windows' && r.ran_on !== null ? (kwin.get(r.ran_on) ?? 1) : 1;
+    const key = kindOf(r.repo, r.name, os);
     (by.get(key) ?? by.set(key, []).get(key)!).push(t.map(([th, mem]) => [th * k, mem]));
   }
   const out = new Map<string, Profile>();
@@ -121,12 +123,14 @@ export interface JudgeFacts {
   profiles: ReadonlyMap<string, Profile>;
   /** Each PC's Windows correction; left out, 1. */
   kwin: ReadonlyMap<number, number>;
+  /** A running job's spec size, as its labels gave it when the watcher saw it in line; left out or unknown: the size the pool counts it as. */
+  spec?(repo: string, name: string): number | undefined;
 }
 
 /** The model's answer for every job in `view`'s line beside the pool's, at `now`. */
 export function judge(view: PoolView, pcs: readonly PoolPc[], f: JudgeFacts, now: number): PoolWould[] {
   const byName = new Map(view.machines.map((m) => [m.name, m.id]));
-  const profile = (repo: string, name: string) => f.profiles.get(kindOf(repo, name)) ?? null;
+  const profile = (repo: string, name: string, os: Os | null) => (os ? (f.profiles.get(kindOf(repo, name, os)) ?? null) : null);
   // Each PC as fits() asks of it: its own use the whole PC less what its CI runners read (a Windows slot corrected), and the
   // jobs there before this look: a runner the pool starts now is its answer, not one the model gave.
   const places = new Map<number, { pc: PoolPc; place: FitPlace; running: FitRunning[] }>();
@@ -138,7 +142,7 @@ export function judge(view: PoolView, pcs: readonly PoolPc[], f: JudgeFacts, now
     places.set(pc.id, {
       pc,
       place: { threads: pc.pc.threads, share: pc.share ?? POOL.pcShare, used: pc.pc.used, ci, limit: pc.limit, now },
-      running: seen.filter((r) => !(r.starting && r.since >= view.at)).map((r) => ({ profile: profile(r.repo, r.name), spec: r.size, startedAt: r.since })),
+      running: seen.filter((r) => !(r.starting && r.since >= view.at)).map((r) => ({ profile: profile(r.repo, r.name, osOfRunner(r.runner ?? null)), spec: f.spec?.(r.repo, r.name) ?? r.size, startedAt: r.since })),
     });
   }
   const out: PoolWould[] = [];
@@ -150,7 +154,8 @@ export function judge(view: PoolView, pcs: readonly PoolPc[], f: JudgeFacts, now
     const pool = j.starting && j.machine !== null ? (byName.get(j.machine) ?? null) : null;
     // A runner the pool started in an earlier look is that job's last answer, already written: it is one of the jobs there now.
     if (pool !== null && !view.machines.find((m) => m.id === pool)?.running.some((r) => r.starting && r.since >= view.at && r.repo === j.repo && r.name === j.name)) continue;
-    const job = { profile: profile(j.repo, j.name), spec: j.size };
+    // A kind never traced counts at its spec size from its labels, not the size the pool learned (spec section 5).
+    const job = { profile: profile(j.repo, j.name, n.os), spec: n.size };
     let best: { id: number; name: string; fit: Fit; room: number } | null = null;
     let near: { id: number; name: string; fit: Fit } | null = null;
     for (const [id, p] of places) {
@@ -187,6 +192,8 @@ export class PoolWatch {
   private kwin: { at: number; map: Map<number, number> } | null = null;
   /** Each job's last pair of answers written (`pool would`), so a row is written only when one moves. */
   private last = new Map<string, string>();
+  /** Each kind's spec size from its labels, as last seen in line, for its runs once they leave it (one entry a kind). */
+  private specs = new Map<string, number>();
   private said = '';
 
   constructor(d: PoolWatchDeps) {
@@ -214,7 +221,12 @@ export class PoolWatch {
       this.profiles = null;
     }
     if (!this.profiles || now - this.profiles.at >= PWATCH.profilesEveryMs) this.profiles = { at: now, map: profilesOf(this.d.store.poolTraces(PROFILE.runs), this.kwin.map) };
-    const rows = judge(view, pcs, { scheme: this.d.scheme, profiles: this.profiles.map, kwin: this.kwin.map }, now);
+    for (const j of view.line) {
+      const s = this.d.scheme(j.scheme);
+      if (s) this.specs.set(`${j.repo.toLowerCase()}\0${j.name}`, needsOf(j.labels, s.name, s.rust).size);
+    }
+    const spec = (repo: string, name: string) => this.specs.get(`${repo.toLowerCase()}\0${name}`);
+    const rows = judge(view, pcs, { scheme: this.d.scheme, profiles: this.profiles.map, kwin: this.kwin.map, spec }, now);
     const next = new Map<string, string>();
     const write: PoolWould[] = [];
     for (const r of rows) {

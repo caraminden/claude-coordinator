@@ -681,6 +681,8 @@ export interface PoolRunning {
   repo: string;
   scheme: number;
   name: string;
+  /** Its runner's name (the OS a pool runner's slot is in; #2542's watcher reads it); null: not known yet. */
+  runner?: string | null;
   size: number;
   measured: Measured;
   /** When it started running, or its runner was started (ms). */
@@ -1333,8 +1335,8 @@ export class RunnerPool {
         disk: m.disk ?? null,
         use: m.use ?? null,
         running: [
-          ...[...open.values()].filter((o) => o.runner && o.ranOn === m.id).map((o) => ({ repo: o.repo, scheme: o.scheme, name: o.name, size: o.size, measured: this.measuredOf(o.repo, o.name), since: o.startedAt ?? now, pool: o.runner!.toLowerCase().startsWith('pool-'), starting: false })),
-          ...[...this.started.values()].filter((r) => r.machine === m.id && !onJob.has(r.name)).map((r) => ({ repo: r.repo, scheme: r.scheme, name: r.jobName, size: r.size, measured: this.measuredOf(r.repo, r.jobName), since: r.at, pool: true, starting: true })),
+          ...[...open.values()].filter((o) => o.runner && o.ranOn === m.id).map((o) => ({ repo: o.repo, scheme: o.scheme, name: o.name, size: o.size, measured: this.measuredOf(o.repo, o.name), runner: o.runner, since: o.startedAt ?? now, pool: o.runner!.toLowerCase().startsWith('pool-'), starting: false })),
+          ...[...this.started.values()].filter((r) => r.machine === m.id && !onJob.has(r.name)).map((r) => ({ repo: r.repo, scheme: r.scheme, name: r.jobName, size: r.size, measured: this.measuredOf(r.repo, r.jobName), runner: r.name, since: r.at, pool: true, starting: true })),
         ],
       })),
     };

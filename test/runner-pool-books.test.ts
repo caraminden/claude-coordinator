@@ -102,29 +102,46 @@ test("the prune keeps each kind's newest measured runs, however old: a weekly jo
   store.db.close();
 });
 
-test("traces are kept with their run's cores, read back newest first a kind, and pruned with them; the model's rows go after keepMs (#2542)", () => {
+test("traces are kept a kind and OS, read back newest first, and pruned past each one's newest; the model's rows go after keepMs (#2542)", () => {
   const store = new Store(':memory:');
-  const job = (job_id: number, name: string) => ({ repo: 'o/peek', job_id, run_id: job_id, project_id: PEEK, name, labels: '[]', size: 4, ship: 0, first_seen: NOW });
-  store.poolLook({ seen: [job(1, 'build'), job(2, 'build'), job(3, 'build')], ran: [{ repo: 'o/peek', job_id: 2, runner: 'pool-m7-w1-2-0', ran_on: 7, started_at: NOW }], placed: [], ended: [], at: NOW });
+  const job = (job_id: number) => ({ repo: 'o/peek', job_id, run_id: job_id, project_id: PEEK, name: 'build', labels: '[]', size: 4, ship: 0, first_seen: NOW });
+  const ran = (job_id: number, runner: string) => ({ repo: 'o/peek', job_id, runner, ran_on: 7, started_at: NOW });
+  store.poolLook({ seen: [1, 2, 3, 4, 5].map(job), ran: [ran(1, 'pool-m7-l1-1-0'), ran(2, 'pool-m7-w1-2-0'), ran(3, 'pool-m7-l1-3-0'), ran(5, 'gh-runner-1')], placed: [], ended: [], at: NOW });
   store.poolLook({ seen: [], ran: [], placed: [], ended: [{ repo: 'o/peek', job_id: 1, cores: 5, trace: '[[5,null]]' }], at: NOW + 1 });
   store.poolLook({ seen: [], ran: [], placed: [], ended: [{ repo: 'o/peek', job_id: 2, cores: 6, trace: '[[1,2],[6,3]]' }], at: NOW + 2 });
-  store.poolLook({ seen: [], ran: [], placed: [], ended: [{ repo: 'o/peek', job_id: 3 }], at: NOW + 3 });
-  assert.deepEqual(
-    store.poolTraces(10).map((r) => [r.name, r.runner, r.ran_on, r.trace]),
-    [
-      ['build', 'pool-m7-w1-2-0', 7, '[[1,2],[6,3]]'],
-      ['build', null, null, '[[5,null]]'],
+  store.poolLook({
+    seen: [],
+    ran: [],
+    placed: [],
+    ended: [
+      { repo: 'o/peek', job_id: 3, cores: 7, trace: '[[7,null]]' },
+      { repo: 'o/peek', job_id: 4 },
     ],
+    at: NOW + 3,
+  });
+  store.poolLook({ seen: [], ran: [], placed: [], ended: [{ repo: 'o/peek', job_id: 5, cores: 3, trace: '[[3,null]]' }], at: NOW + 4 });
+  assert.deepEqual(
+    store.poolTraces(10).map((r) => [r.runner, r.ran_on, r.trace]),
+    [
+      ['pool-m7-l1-3-0', 7, '[[7,null]]'],
+      ['pool-m7-w1-2-0', 7, '[[1,2],[6,3]]'],
+      ['pool-m7-l1-1-0', 7, '[[5,null]]'],
+    ],
+    "each OS's newest first; a run on another runner (no OS known) is no kind's",
   );
-  assert.equal(store.poolTraces(1).length, 1);
+  assert.deepEqual(
+    store.poolTraces(1).map((r) => r.runner),
+    ['pool-m7-l1-3-0', 'pool-m7-w1-2-0'],
+    'a newer Linux run leaves the Windows trace in its own last runs',
+  );
   const would = (job_id: number, at: number) => ({ repo: 'o/peek', job_id, at, pool: null, pool_why: 'waits', would: 7, steady: 12.5, risk: 0.02, why: 'cara-desktop: fits' });
   store.poolWouldSave([would(1, NOW), would(1, NOW + POOL.keepMs + 5), would(1, NOW)]);
   assert.equal((store.db.prepare('SELECT count(*) AS n FROM pool_would').get() as { n: number }).n, 2, 'one row a job and moment');
   store.poolPrune(NOW + POOL.keepMs, 1);
   assert.deepEqual(
-    store.poolTraces(10).map((r) => r.trace),
-    ['[[1,2],[6,3]]'],
-    'the kind keeps its newest measured run, trace and all',
+    (store.db.prepare('SELECT job_id FROM pool_jobs ORDER BY job_id').all() as { job_id: number }[]).map((r) => r.job_id),
+    [2, 3, 5],
+    "5 is the kind's newest measured run, its learned size's; 3 and 2 are each OS's newest trace; 1 and 4 go",
   );
   assert.deepEqual(
     (store.db.prepare('SELECT at FROM pool_would').all() as { at: number }[]).map((r) => r.at),

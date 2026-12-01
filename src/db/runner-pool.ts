@@ -46,6 +46,9 @@ export type PoolLook = {
   at: number;
 };
 
+/** A pool runner's OS from its name (pool-m<machine>-<w|l><slot>-…), as src/pool-watch.ts reads it; NULL for another runner. */
+const RUNNER_OS = "CASE WHEN lower(runner) GLOB 'pool-m[0-9]*-w[0-9]*' THEN 'windows' WHEN lower(runner) GLOB 'pool-m[0-9]*-l[0-9]*' THEN 'linux' END";
+
 export const poolQueries = {
   poolLook(this: Store, look: PoolLook) {
     const nested = this.db.isTransaction;
@@ -74,7 +77,8 @@ export const poolQueries = {
   },
   /**
    * Deletes the rows of jobs that ended before `before` (the caller passes now - POOL.keepMs), but each job kind's newest
-   * `keep` measured runs, which its learned size comes from (a weekly job's too).
+   * `keep` measured runs, which its learned size comes from (a weekly job's too), and each kind's newest `keep` traces on
+   * each OS, its profile's (#2542).
    */
   poolPrune(this: Store, before: number, keep = 0) {
     this.db
@@ -83,19 +87,24 @@ export const poolQueries = {
            SELECT repo, job_id FROM (
              SELECT repo, job_id, ROW_NUMBER() OVER (PARTITION BY repo, name ORDER BY ended_at DESC, job_id DESC) AS n
              FROM pool_jobs WHERE cores IS NOT NULL AND ended_at IS NOT NULL)
+           WHERE n <= ?
+           UNION ALL
+           SELECT repo, job_id FROM (
+             SELECT repo, job_id, ROW_NUMBER() OVER (PARTITION BY repo, name, ${RUNNER_OS} ORDER BY ended_at DESC, job_id DESC) AS n
+             FROM pool_jobs WHERE trace IS NOT NULL AND ended_at IS NOT NULL AND ${RUNNER_OS} IS NOT NULL)
            WHERE n <= ?)`,
       )
-      .run(before, keep);
+      .run(before, keep, keep);
     this.db.prepare('DELETE FROM pool_would WHERE at < ?').run(before);
   },
-  /** Each job kind's last `runs` kept traces, newest first: its profile (#2542, src/pool-watch.ts). */
+  /** Each job kind's (repo, name and its pool runner's OS) last `runs` kept traces, newest first: its profile (#2542, src/pool-watch.ts). */
   poolTraces(this: Store, runs: number): TraceRow[] {
     return this.db
       .prepare(
         `SELECT repo, name, runner, ran_on, trace FROM (
-           SELECT repo, name, runner, ran_on, trace, ended_at, ROW_NUMBER() OVER (PARTITION BY repo, name ORDER BY ended_at DESC, job_id DESC) AS n
-           FROM pool_jobs WHERE trace IS NOT NULL AND ended_at IS NOT NULL)
-         WHERE n <= ? ORDER BY repo, name, n`,
+           SELECT repo, job_id, name, runner, ran_on, trace, ended_at, ROW_NUMBER() OVER (PARTITION BY repo, name, ${RUNNER_OS} ORDER BY ended_at DESC, job_id DESC) AS n
+           FROM pool_jobs WHERE trace IS NOT NULL AND ended_at IS NOT NULL AND ${RUNNER_OS} IS NOT NULL)
+         WHERE n <= ? ORDER BY repo, name, n, ended_at DESC, job_id DESC`,
       )
       .all(runs) as TraceRow[];
   },

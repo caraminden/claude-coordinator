@@ -203,8 +203,15 @@ test('median, and a live process told apart from a reused pid or a zombie', asyn
   }
 });
 
-test('the lock list counts holders, not waiters or other lock kinds, and none to read trusts every slot (#1562)', async () => {
-  const list = ['1: FLOCK  ADVISORY  WRITE 767318 00:23:231177942 0 EOF', '1: -> FLOCK  ADVISORY  WRITE 767400 00:23:555 0 EOF', '2: POSIX  ADVISORY  WRITE 1234 00:23:777 0 EOF', '3: OFDLCK ADVISORY  READ  -1 00:05:888 0 EOF', '4: FLOCK  ADVISORY  READ  99 fd:01:42 0 EOF'].join('\n');
+test('the lock list counts exclusive holders, not waiters, shared locks or other kinds, and none to read trusts every slot (#1562)', async () => {
+  const list = [
+    '1: FLOCK  ADVISORY  WRITE 767318 00:23:231177942 0 EOF',
+    '1: -> FLOCK  ADVISORY  WRITE 767400 00:23:555 0 EOF',
+    '2: POSIX  ADVISORY  WRITE 1234 00:23:777 0 EOF',
+    '3: OFDLCK ADVISORY  READ  -1 00:05:888 0 EOF',
+    '4: FLOCK  ADVISORY  WRITE 99 fd:01:42 0 EOF',
+    '5: FLOCK  ADVISORY  READ  100 00:23:999 0 EOF',
+  ].join('\n');
   assert.deepEqual([...flockedInodes(list)!].sort(), [231177942, 42].sort());
   assert.equal(flockedInodes(null), null);
   assert.equal(heldIn(null, undefined), true);

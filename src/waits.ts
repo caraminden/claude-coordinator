@@ -598,13 +598,13 @@ export interface HeavyJob {
 
 /**
  * The inodes holding a flock(1) lock, from the kernel's list (/proc/locks: "1: FLOCK  ADVISORY  WRITE <pid> <maj>:<min>:<inode> 0 EOF");
- * a waiter's line ("1: -> FLOCK …") holds nothing. Null when there's no list to read. Read in the server, so the `waits` job
+ * a waiter's line ("1: -> FLOCK …") holds nothing, and a shared (READ) lock is a look's own try, never a slot's (#2548). Null when there's no list to read. Read in the server, so the `waits` job
  * starts no process outside a PID namespace (#1562; it ran `flock -n` per held slot every 2 s). Only the inode is matched: btrfs names a
  * different device here than stat does, and a stale .who on a slot whose inode another filesystem has locked is all a clash costs.
  */
 export function flockedInodes(text: string | null): Set<number> | null {
   if (text == null) return null;
-  return new Set([...text.matchAll(/^\d+:\s+FLOCK\s+\S+\s+\S+\s+\S+\s+[0-9a-f]+:[0-9a-f]+:(\d+)\s/gm)].map((m) => Number(m[1])));
+  return new Set([...text.matchAll(/^\d+:\s+FLOCK\s+\S+\s+WRITE\s+\S+\s+[0-9a-f]+:[0-9a-f]+:(\d+)\s/gm)].map((m) => Number(m[1])));
 }
 
 /** Whether a heavy slot's lock is held: a holder killed past its trap leaves its .who behind, but not the lock. */

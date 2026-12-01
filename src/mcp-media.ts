@@ -1,4 +1,4 @@
-// The generative media tools (#717, #733), split out of mcp.ts: their descriptions, schemas and the Codex image call.
+// The generative media tools (#717, #733), split out of mcp.ts: their descriptions, schemas and the Codex and Gemini (#2590) image calls.
 import { spawn } from 'node:child_process';
 
 export const MEDIA_COMMON =
@@ -28,7 +28,7 @@ export const IMAGE_PROPS = {
 export const NOT_DEFAULT = "Only on a person's explicit ask or a scheme system's call; otherwise draw with code.";
 export const NOT_DEFAULT_AUDIO = "Only on a person's explicit ask or a scheme system's call; otherwise make sound with code.";
 /** Which generative tool makes what (Cara, 2026-11-14, "Codex for raster images"). */
-export const IMAGE_ROUTING = "Raster images (PNG) go to generate_image_codex, on the person's ChatGPT plan; use this tool for SVG (Recraft), and for a PNG only when generate_image_codex refuses (no Codex login, or a Codex limit is near).";
+export const IMAGE_ROUTING = "Raster images (PNG) go to generate_image_codex, on the person's ChatGPT plan, or generate_image_gemini, on their Google AI plan, when Codex refuses or they have only Gemini; use this tool for SVG (Recraft), and for a PNG only when both refuse (no login, or a limit is near).";
 export const MEDIA_TOOL_LIST = [
   { name: 'generate_image', description: `${NOT_DEFAULT} Then: make an image from a prompt through OpenRouter. ${IMAGE_ROUTING} ${MEDIA_COMMON}${IMAGE_MODELS}`, inputSchema: { type: 'object', properties: IMAGE_PROPS, required: ['prompt', 'out'] } },
   {
@@ -105,17 +105,7 @@ export async function codexImage(args: Record<string, unknown>, env: NodeJS.Proc
   const refs = args.refs ?? [];
   if (!Array.isArray(refs) || refs.some((r: unknown) => typeof r !== 'string' || !r)) throw new Error('refs must be a list of image paths');
   const argv = ['--image-gen', '--timeout', '600', '--out', args.out, ...(args.transparent === true ? ['--transparent'] : []), ...(args.overwrite === true ? ['--overwrite'] : []), ...refs.flatMap((r: string) => ['--image', r])];
-  const r = await new Promise<{ code: number | null; out: string; err: string }>((done) => {
-    const child = spawn('citadel-codex-review', argv, { env, cwd, stdio: ['pipe', 'pipe', 'pipe'] });
-    let out = '';
-    let err = '';
-    child.stdout.on('data', (b) => (out += b));
-    child.stderr.on('data', (b) => (err = (err + b).slice(-4000)));
-    child.on('error', (e) => done({ code: null, out, err: e.message }));
-    child.on('close', (code) => done({ code, out, err }));
-    child.stdin.on('error', () => {});
-    child.stdin.end(args.prompt);
-  });
+  const r = await driver('citadel-codex-review', argv, args.prompt, env, cwd);
   const usage = /^Codex usage: .*$/m.exec(r.err)?.[0];
   const why = r.err
     .replace(/^Codex usage: .*$/m, '')
@@ -124,4 +114,54 @@ export async function codexImage(args: Record<string, unknown>, env: NodeJS.Proc
   if (r.code === 0) return `${r.out.trim()} with Codex on this person's ChatGPT plan.${usage ? ` ${usage}.` : ''}`;
   if (r.code === 4) throw new Error(`${why} Use generate_image (OpenRouter) for this one; it refuses too when the person has no OpenRouter key.`);
   throw new Error(`Codex couldn't make the image${r.code === null ? '' : ` (exit ${r.code})`}: ${why || 'no reason given'}`);
+}
+
+/** Run an image driver with the prompt on stdin: its exit code (null when it couldn't start), stdout and stderr's tail. */
+function driver(bin: string, argv: string[], prompt: string, env: NodeJS.ProcessEnv, cwd: string): Promise<{ code: number | null; out: string; err: string }> {
+  return new Promise((done) => {
+    const child = spawn(bin, argv, { env, cwd, stdio: ['pipe', 'pipe', 'pipe'] });
+    let out = '';
+    let err = '';
+    child.stdout.on('data', (b) => (out += b));
+    child.stderr.on('data', (b) => (err = (err + b).slice(-4000)));
+    child.on('error', (e) => done({ code: null, out, err: e.message }));
+    child.on('close', (code) => done({ code, out, err }));
+    child.stdin.on('error', () => {});
+    child.stdin.end(prompt);
+  });
+}
+
+/** A PNG through agy's own generate_image on the person's Google AI plan (#2590): listed beside generate_image_codex, refused on a turn whose person isn't signed in to Gemini where it can reach (mcp.ts). */
+export const GEMINI_IMAGE_TOOL = {
+  name: 'generate_image_gemini',
+  description: `${NOT_DEFAULT} Then: make or edit a PNG with Gemini's own image generation (agy's generate_image) on the Google AI plan of the person this turn runs for, with no per-image charge. Use it for a raster image when generate_image_codex refuses or the person has only Gemini; SVG and sound go to OpenRouter's generate_image and generate_audio, and so does a PNG when this one refuses because a Gemini quota is near (it reads their quotas first and refuses at 80% of any, leaving the rest for their own work). To edit, pass the image in refs and say what to change. No size or aspect setting: say the shape you want in the prompt (Gemini makes about 1024 px). Writes the .png and returns its absolute path: link it as ![caption](/abs/path). Takes a minute or two. One take first; more only when asked or when it misses.`,
+  inputSchema: {
+    type: 'object',
+    properties: {
+      prompt: { type: 'string', maxLength: 8000, description: 'What to draw, or for an edit what to change' },
+      out: { type: 'string', description: 'Where to write it, a .png inside your worktree or a shared folder (relative paths start in your worktree)' },
+      refs: { type: 'array', items: { type: 'string' }, maxItems: 5, description: 'Optional: images (png, jpg, gif or webp paths in your worktree or the shared folders) to edit or to take style or subject from' },
+      overwrite: MEDIA_OVERWRITE,
+    },
+    required: ['prompt', 'out'],
+  },
+};
+
+/** generate_image_gemini: one --image-gen run of citadel-gemini-review (src/gemini-review.ts), which reaches the person's agy as their Gemini reviews do. */
+export async function geminiImage(args: Record<string, unknown>, env: NodeJS.ProcessEnv, cwd: string): Promise<string> {
+  if (typeof args.prompt !== 'string' || !args.prompt.trim() || args.prompt.length > 8000) throw new Error('prompt is required, at most 8000 characters');
+  if (typeof args.out !== 'string' || !args.out) throw new Error('out is required: a .png path');
+  const refs = args.refs ?? [];
+  if (!Array.isArray(refs) || refs.length > 5 || refs.some((r: unknown) => typeof r !== 'string' || !r)) throw new Error('refs must be a list of up to 5 image paths');
+  const argv = ['--image-gen', '--timeout', '600', '--out', args.out, ...(args.overwrite === true ? ['--overwrite'] : []), ...refs.flatMap((r: string) => ['--image', r])];
+  const r = await driver('citadel-gemini-review', argv, args.prompt, env, cwd);
+  const usage = /^Gemini usage: .*$/m.exec(r.err)?.[0];
+  const why = r.err
+    .replace(/^Gemini usage: .*$/m, '')
+    .replace(/^citadel-gemini-review: /gm, '')
+    .trim();
+  if (r.code === 0) return `${r.out.trim()} with Gemini on this person's Google AI plan.${usage ? ` ${usage}.` : ''}`;
+  if (r.code === 4) throw new Error(`gemini_over_pace: ${why} Use generate_image (OpenRouter) for this one; it refuses too when the person has no OpenRouter key.`);
+  if (r.code === 3) throw new Error(`gemini_not_ready: ${why}`);
+  throw new Error(`Gemini couldn't make the image${r.code === null ? '' : ` (exit ${r.code})`}: ${why || 'no reason given'}`);
 }

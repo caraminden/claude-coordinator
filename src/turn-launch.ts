@@ -802,6 +802,8 @@ export interface TurnFacts {
   mediaTools?: boolean;
   /** The person it runs for has a Codex login this turn can reach: a minion is offered generate_image_codex (#733). */
   codexImages?: boolean;
+  /** The person is signed in to Gemini where this turn can reach it: generate_image_gemini works (#2590). */
+  geminiImages?: boolean;
   /** It leads a cabal or is on one's board (#2090): offered cabal_board; a lead (#2091) cabal_start and cabal_member too. */
   cabal?: boolean | 'lead';
   /** The one person whose own typed message it answers (#295). */
@@ -1088,6 +1090,7 @@ export async function launchPlan(facts: TurnFacts): Promise<LaunchPlan> {
   if (facts.media && ticket.kind !== 'coordinator') env.COORDINATOR_MEDIA = '1';
   if (facts.mediaTools && ticket.kind !== 'coordinator') env.COORDINATOR_MEDIA_TOOLS = '1';
   if (facts.codexImages && ticket.kind !== 'coordinator') env.COORDINATOR_CODEX_IMAGES = '1';
+  if (facts.geminiImages && ticket.kind !== 'coordinator') env.COORDINATOR_GEMINI_IMAGES = '1';
   // The person's own GitHub token (or none, so it can't push).
   if (facts.env.github) env = { ...env, ...facts.env.github };
   // Saved secrets (#838): CITADEL_SECRET_<NAME>, and CITADEL_SECRET_NAMES listing them.

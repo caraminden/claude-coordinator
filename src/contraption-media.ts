@@ -3,7 +3,8 @@
 // adds, named `citadel`, which runs them through src/openrouter.ts with the turn person's own key and cap.
 // Files go to a media folder per contraption and person, which the app reads and clears with its key.
 // When the person has Codex, it also gets generate_image_codex (#733's tool): a PNG from Codex's image_gen on
-// their own ChatGPT login, run in their container by codexImage() below.
+// their own ChatGPT login, run in their container by codexImage() below; signed in to Gemini, generate_image_gemini
+// (#2590), agy's generate_image on their Google AI plan, by geminiImage() the same way.
 import { spawn, spawnSync } from 'node:child_process';
 import { closeSync, constants, copyFileSync, fstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { readdir, rm, stat } from 'node:fs/promises';
@@ -182,6 +183,24 @@ export const CODEX_TOOL_DEF = {
   },
 };
 
+export const GEMINI_TOOL = 'generate_image_gemini';
+/** Offered only to a turn whose person is signed in to Gemini (MediaTurn.gemini), after Codex's (#2590). */
+export const GEMINI_TOOL_DEF = {
+  name: GEMINI_TOOL,
+  description:
+    "Make or edit a PNG with Gemini's own image generation on the Google AI plan of the person this turn is for, with no per-image charge. For a PNG when generate_image_codex isn't offered or refuses; SVG, WebP and sound go to generate_image and generate_audio, and so does a PNG when this refuses with gemini_over_pace (it reads their Gemini quotas first and leaves the rest for their own work). To edit, pass the image in refs and say what to change. No size or aspect setting: say the shape you want in the prompt (about 1024 px). Writes to your media folder with a `<file>.json` note; the app shows it from there. Takes a minute or two. A refusal starts with its code (gemini_over_pace, gemini_not_ready, …): say what it means to the person rather than retrying. One take first; more only when asked or when it misses.",
+  inputSchema: {
+    type: 'object',
+    properties: {
+      prompt: { type: 'string', maxLength: 8000, description: 'What to draw, or for an edit what to change' },
+      out: { type: 'string', description: `${OUT}. .png` },
+      refs: { type: 'array', items: { type: 'string' }, maxItems: 5, description: 'Optional: images in your media folder (png, jpg or webp) to edit or to take style or subject from' },
+      overwrite: OVERWRITE,
+    },
+    required: ['prompt', 'out'],
+  },
+};
+
 /** Where a person's Codex runs for a media call: their own container, or the server login's Codex container (#341). */
 export interface CodexAt {
   container: string;
@@ -203,10 +222,12 @@ export interface MediaTurn {
   emit: (event: string, data: object) => void;
   /** Where generate_image_codex runs, or null: the person has no Codex a turn can reach. */
   codex: CodexAt | null;
+  /** Where generate_image_gemini runs (#2590), or null: the person isn't signed in to Gemini where a turn can reach. Gemini runs in the same container as Codex. */
+  gemini?: CodexAt | null;
 }
 
 /** The tools a turn's tools/list gives. */
-export const mediaTools = (turn: MediaTurn) => (turn.codex ? [...MEDIA_TOOL_LIST, CODEX_TOOL_DEF] : MEDIA_TOOL_LIST);
+export const mediaTools = (turn: MediaTurn) => [...MEDIA_TOOL_LIST, ...(turn.codex ? [CODEX_TOOL_DEF] : []), ...(turn.gemini ? [GEMINI_TOOL_DEF] : [])];
 
 const PNG = new Set(['.png']);
 const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -217,16 +238,16 @@ const MAX_CODEX_PNG = 50 * 1024 * 1024;
  * The PNG a run left in its folder. The container can write there, so it's opened without following a link
  * and must be a plain PNG file of a sane size: the server must never copy one of its own files into the folder the app serves.
  */
-function readPng(file: string): Buffer {
+function readPng(file: string, label = 'Codex'): Buffer {
   let fd: number;
   try {
     fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   } catch {
-    throw new Error('Codex said it was done but left no picture');
+    throw new Error(`${label} said it was done but left no picture`);
   }
   try {
     const st = fstatSync(fd);
-    if (!st.isFile() || st.size > MAX_CODEX_PNG) throw new Error("Codex left something that isn't a PNG file");
+    if (!st.isFile() || st.size > MAX_CODEX_PNG) throw new Error(`${label} left something that isn't a PNG file`);
     const buf = Buffer.alloc(st.size);
     let got = 0;
     while (got < st.size) {
@@ -234,7 +255,7 @@ function readPng(file: string): Buffer {
       if (!n) break;
       got += n;
     }
-    if (got < 8 || !buf.subarray(0, 8).equals(PNG_MAGIC)) throw new Error("Codex left something that isn't a PNG file");
+    if (got < 8 || !buf.subarray(0, 8).equals(PNG_MAGIC)) throw new Error(`${label} left something that isn't a PNG file`);
     return buf.subarray(0, got);
   } finally {
     closeSync(fd);
@@ -249,9 +270,29 @@ const PODMAN_FAILED = new Set([125, 126, 127]);
  * the media folder with a note. The driver there checks the hook, the sign-in and the person's Codex pace itself.
  */
 export async function codexImage(at: CodexAt, dir: string, args: Record<string, unknown>): Promise<{ path: string; usage: string | null }> {
+  if (args.background !== undefined && args.background !== 'transparent') throw new HttpError(400, 'background is "transparent", or leave it out');
+  return containerImage('codex', at, dir, args, args.background === 'transparent' ? ['--transparent'] : []);
+}
+
+/**
+ * generate_image_gemini for a contraption turn (#2590): one `citadel-gemini-review --image-gen` run in the person's
+ * container, as codexImage runs Codex's: the driver checks the hook, the sign-in and the person's Gemini quotas itself.
+ */
+export const geminiImage = (at: CodexAt, dir: string, args: Record<string, unknown>) => containerImage('gemini', at, dir, args, []);
+
+const DRIVERS = {
+  codex: { file: 'codex-review.ts', tool: CODEX_TOOL, model: 'codex image_gen', label: 'Codex', usage: /^Codex usage: (.*)$/m, prefix: /^citadel-codex-review: /gm },
+  gemini: { file: 'gemini-review.ts', tool: GEMINI_TOOL, model: 'gemini generate_image', label: 'Gemini', usage: /^Gemini usage: (.*)$/m, prefix: /^citadel-gemini-review: /gm },
+} as const;
+
+/**
+ * One --image-gen run of a plan's driver in the person's container, in a folder of its own under their turns folder
+ * (refs copied in), whose PNG is copied to `out` in the media folder with a note.
+ */
+async function containerImage(kind: keyof typeof DRIVERS, at: CodexAt, dir: string, args: Record<string, unknown>, extra: string[]): Promise<{ path: string; usage: string | null }> {
+  const d = DRIVERS[kind];
   const prompt = typeof args.prompt === 'string' ? args.prompt.trim() : '';
   if (!prompt || prompt.length > 8000) throw new HttpError(400, 'prompt is required, at most 8000 characters');
-  if (args.background !== undefined && args.background !== 'transparent') throw new HttpError(400, 'background is "transparent", or leave it out');
   const refs: unknown = args.refs ?? [];
   if (!Array.isArray(refs) || refs.length > 5 || refs.some((r) => typeof r !== 'string' || !r)) throw new HttpError(400, 'refs is a list of up to 5 image paths in your media folder');
   const file = target(outPath(args.out, [dir], PNG, MEDIA_PLACE), 1, 0, args.overwrite === true);
@@ -263,11 +304,11 @@ export async function codexImage(at: CodexAt, dir: string, args: Record<string, 
   }
   await at.ensure();
   mkdirSync(at.turnsDir, { recursive: true });
-  const job = mkdtempSync(join(at.turnsDir, 'media-codex-'));
+  const job = mkdtempSync(join(at.turnsDir, `media-${kind}-`));
   try {
-    // The driver and what it imports, and the tripwire Codex's hook loads, as inContainer copies them for a host turn's review.
-    const driver = join(job, 'codex-review.ts');
-    copyPinned(join(import.meta.dirname, 'codex-review.ts'), job);
+    // The driver and what it imports, and the tripwire the plan's hook loads, as inContainer copies them for a host turn's review.
+    const driver = join(job, d.file);
+    copyPinned(join(import.meta.dirname, d.file), job);
     copyPinned(join(import.meta.dirname, 'tripwire.ts'), job);
     const cfg = join(job, 'codex-tripwire.json');
     writeFileSync(cfg, JSON.stringify({ script: join(job, 'tripwire.ts'), config: at.tripwire }), { mode: 0o444 });
@@ -278,11 +319,11 @@ export async function codexImage(at: CodexAt, dir: string, args: Record<string, 
       return ['--image', name];
     });
     const env = { ...at.env, CITADEL_CODEX_TRIPWIRE: cfg };
-    const argv = ['exec', '-i', '-w', job, ...Object.entries(env).flatMap(([k, v]) => ['-e', `${k}=${v}`]), at.container, process.execPath, driver, '--image-gen', '--timeout', '600', '--out', 'out.png', ...(args.background === 'transparent' ? ['--transparent'] : []), ...images];
+    const argv = ['exec', '-i', '-w', job, ...Object.entries(env).flatMap(([k, v]) => ['-e', `${k}=${v}`]), at.container, process.execPath, driver, '--image-gen', '--timeout', '600', '--out', 'out.png', ...extra, ...images];
     const r = await new Promise<{ code: number | null; err: string }>((done) => {
       const child = spawn(at.podman, argv, { stdio: ['pipe', 'ignore', 'pipe'] });
       let err = '';
-      // The driver's own limit is 600 s, but its wait for the person's Codex lock isn't: past 15 minutes, stop it in the container too.
+      // The driver's own limit is 600 s, but Codex's wait for the person's lock isn't: past 15 minutes, stop it in the container too.
       // shortcut: a canceled turn doesn't stop a run already going; pass the turn's end down if runs pile up.
       const timer = setTimeout(() => {
         spawnSync(at.podman, ['exec', at.container, 'pkill', '-f', '--', driver], { stdio: 'ignore', timeout: 10_000 });
@@ -300,17 +341,13 @@ export async function codexImage(at: CodexAt, dir: string, args: Record<string, 
       child.stdin!.on('error', () => {});
       child.stdin!.end(prompt);
     });
-    const usage = /^Codex usage: (.*)$/m.exec(r.err)?.[1] ?? null;
-    const why =
-      r.err
-        .replace(/^Codex usage: .*$/m, '')
-        .replace(/^citadel-codex-review: /gm, '')
-        .trim() || 'no reason given';
-    if (r.code === 4) throw refusal(429, 'codex_over_pace', `${why} Use generate_image for this one.`);
-    if (r.code === 3) throw refusal(503, 'codex_not_ready', why);
-    if (r.code === null || PODMAN_FAILED.has(r.code)) throw new Error(`Couldn't run Codex in this person's container (${at.container}): ${why}`);
-    if (r.code !== 0) throw new Error(`Codex couldn't make the image (exit ${r.code}): ${why}`);
-    writeOutput(file, readPng(join(job, 'out.png')), { tool: CODEX_TOOL, prompt, model: 'codex image_gen', cost_usd: 0, date: new Date().toISOString(), ...(args.background ? { background: args.background } : {}), ...(refs.length ? { refs } : {}) });
+    const usage = d.usage.exec(r.err)?.[1] ?? null;
+    const why = r.err.replace(d.usage, '').replace(d.prefix, '').trim() || 'no reason given';
+    if (r.code === 4) throw refusal(429, `${kind}_over_pace`, `${why} Use generate_image for this one.`);
+    if (r.code === 3) throw refusal(503, `${kind}_not_ready`, why);
+    if (r.code === null || PODMAN_FAILED.has(r.code)) throw new Error(`Couldn't run ${d.label} in this person's container (${at.container}): ${why}`);
+    if (r.code !== 0) throw new Error(`${d.label} couldn't make the image (exit ${r.code}): ${why}`);
+    writeOutput(file, readPng(join(job, 'out.png'), d.label), { tool: d.tool, prompt, model: d.model, cost_usd: 0, date: new Date().toISOString(), ...(args.background ? { background: args.background } : {}), ...(refs.length ? { refs } : {}) });
     return { path: file, usage };
   } finally {
     rmSync(job, { recursive: true, force: true });
@@ -318,7 +355,7 @@ export async function codexImage(at: CodexAt, dir: string, args: Record<string, 
 }
 
 /** Run one tool for `turn`: the `media` event goes to the app's stream, the text to the agent. */
-export async function runMediaTool(openrouter: OpenRouter, dataDir: string, turn: MediaTurn, tool: MediaTool | typeof CODEX_TOOL, args: Record<string, unknown>): Promise<{ text: string; isError: boolean }> {
+export async function runMediaTool(openrouter: OpenRouter, dataDir: string, turn: MediaTurn, tool: MediaTool | typeof CODEX_TOOL | typeof GEMINI_TOOL, args: Record<string, unknown>): Promise<{ text: string; isError: boolean }> {
   const dir = mediaDir(dataDir, turn.name, turn.person);
   try {
     mkdirSync(dir, { recursive: true });
@@ -328,6 +365,13 @@ export async function runMediaTool(openrouter: OpenRouter, dataDir: string, turn
       const path = relative(dir, r.path).split(sep).join('/');
       turn.emit('media', { tool, ok: true, files: [{ path, bytes: statSync(r.path).size, type: 'image/png' }], model: 'codex image_gen', cost_usd: 0 });
       return { text: `Wrote ${path} with Codex on this person's ChatGPT plan, no charge.${r.usage ? ` Codex usage: ${r.usage}.` : ''}`, isError: false };
+    }
+    if (tool === GEMINI_TOOL) {
+      if (!turn.gemini) throw refusal(503, 'gemini_not_ready', "This person isn't signed in to Gemini where a turn can reach it");
+      const r = await geminiImage(turn.gemini, dir, args);
+      const path = relative(dir, r.path).split(sep).join('/');
+      turn.emit('media', { tool, ok: true, files: [{ path, bytes: statSync(r.path).size, type: 'image/png' }], model: 'gemini generate_image', cost_usd: 0 });
+      return { text: `Wrote ${path} with Gemini on this person's Google AI plan, no charge.${r.usage ? ` Gemini usage: ${r.usage}.` : ''}`, isError: false };
     }
     const r = await openrouter.tool(tool, args, { userId: turn.person, ticketId: null, projectId: turn.home, roots: [dir], place: MEDIA_PLACE });
     const files = r.paths.map((p) => ({ path: relative(dir, p).split(sep).join('/'), bytes: statSync(p).size, type: MEDIA_TYPE[extname(p).toLowerCase()] ?? 'application/octet-stream' }));
@@ -346,7 +390,7 @@ export async function runMediaTool(openrouter: OpenRouter, dataDir: string, turn
  * One JSON-RPC message to the `citadel` MCP server (streamable HTTP, JSON answers only): the answer to
  * send, or null for a notification (202, no body).
  */
-export async function mcpMessage(message: unknown, tools: { name: string }[], call: (tool: MediaTool | typeof CODEX_TOOL, args: Record<string, unknown>) => Promise<{ text: string; isError: boolean }>): Promise<object | null> {
+export async function mcpMessage(message: unknown, tools: { name: string }[], call: (tool: MediaTool | typeof CODEX_TOOL | typeof GEMINI_TOOL, args: Record<string, unknown>) => Promise<{ text: string; isError: boolean }>): Promise<object | null> {
   const msg = message as { jsonrpc?: unknown; id?: unknown; method?: unknown; params?: { protocolVersion?: unknown; name?: unknown; arguments?: Record<string, unknown> | null } | null } | null;
   if (!msg || typeof msg !== 'object' || Array.isArray(msg) || msg.jsonrpc !== '2.0' || typeof msg.method !== 'string') {
     return { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Send one JSON-RPC 2.0 message' } };
@@ -368,7 +412,7 @@ export async function mcpMessage(message: unknown, tools: { name: string }[], ca
       const name = msg.params?.name;
       if (!tools.some((t) => t.name === name)) return { jsonrpc: '2.0', id: msg.id, error: { code: -32602, message: `No tool ${String(name).slice(0, 60)}` } };
       const args = msg.params?.arguments && typeof msg.params.arguments === 'object' && !Array.isArray(msg.params.arguments) ? msg.params.arguments : {};
-      const r = await call(name as MediaTool | typeof CODEX_TOOL, args); // one of `tools`, checked just above
+      const r = await call(name as MediaTool | typeof CODEX_TOOL | typeof GEMINI_TOOL, args); // one of `tools`, checked just above
       return answer({ content: [{ type: 'text', text: r.text }], isError: r.isError });
     }
     default:

@@ -1032,6 +1032,7 @@ export class Runner {
       needsOf: (t) => this.needs?.of(t) ?? null,
       refsText: (t) => this.refs.refsText(t),
       codexWhy: (person) => this.codexWhy(person),
+      geminiWhy: (person) => this.geminiWhy(person),
       codexPlaceFor: (person) => this.codexPlaceFor?.(person),
       githubFor: (person, dir, later) => this.githubFor?.(person, dir, later),
       mediaFor: (person) => this.mediaFor?.(person),

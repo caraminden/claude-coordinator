@@ -52,6 +52,8 @@ function config(env: NodeJS.ProcessEnv) {
     MEDIA_TOOLS: env.COORDINATOR_MEDIA_TOOLS === '1',
     /** generate_image_codex (#733): refused on a turn whose person has no Codex login it can reach (#878). */
     CODEX_IMAGES: env.COORDINATOR_CODEX_IMAGES === '1',
+    /** generate_image_gemini (#2590): refused on a turn whose person isn't signed in to Gemini where it can reach. */
+    GEMINI_IMAGES: env.COORDINATOR_GEMINI_IMAGES === '1',
   };
 }
 const configs = new WeakMap<object, ReturnType<typeof config>>();

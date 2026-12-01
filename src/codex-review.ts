@@ -158,7 +158,7 @@ export function images(args: string[], cwd: string, env: Record<string, string |
         return rel && !rel.startsWith('..') && !isAbsolute(rel);
       })
     )
-      return { error: `${p} is outside this worktree and the shared folders, so it can't go to Codex` };
+      return { error: `${p} is outside this worktree and the shared folders, so it can't be sent` };
     paths.push(real);
   }
   return { paths };
@@ -170,7 +170,7 @@ export function images(args: string[], cwd: string, env: Record<string, string |
  */
 export function outPath(p: string | undefined, cwd: string, overwrite: boolean, env: Record<string, string | undefined> = process.env): { path: string } | { error: string } {
   if (!p) return { error: '--out needs a path' };
-  if (extname(p).toLowerCase() !== '.png') return { error: `${p} must end in .png: Codex makes PNGs` };
+  if (extname(p).toLowerCase() !== '.png') return { error: `${p} must end in .png` };
   const path = resolve(cwd, p);
   const roots = [cwd, env.COORDINATOR_SHARED_DIR, env.COORDINATOR_FILES_DIR].flatMap((d) => (d ? [resolve(d)] : []));
   const within = (rs: string[], dir: string) =>

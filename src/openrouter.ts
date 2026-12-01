@@ -177,7 +177,7 @@ export function resetsAt(now = Date.now()): string {
 const money = (n: number) => `$${n.toFixed(n < 1 ? 3 : 2)}`;
 
 /** A media call's refusal as a stable code (#732), which contraption turns hand to their app. */
-export type MediaCode = 'openrouter_not_connected' | 'openrouter_key_refused' | 'over_cap' | 'over_call_limit' | 'openrouter_refused' | 'codex_over_pace' | 'codex_not_ready' | 'bad_request' | 'failed';
+export type MediaCode = 'openrouter_not_connected' | 'openrouter_key_refused' | 'over_cap' | 'over_call_limit' | 'openrouter_refused' | 'codex_over_pace' | 'codex_not_ready' | 'gemini_over_pace' | 'gemini_not_ready' | 'bad_request' | 'failed';
 export const refusal = (status: number, code: MediaCode, message: string) => Object.assign(new HttpError(status, message), { code });
 /** The code for any error a media call threw: its own, else a bad argument (4xx) or a failure. */
 export const mediaCode = (err: unknown): MediaCode => (err as { code?: MediaCode } | null)?.code ?? (err instanceof HttpError && err.status < 500 ? 'bad_request' : 'failed');

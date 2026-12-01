@@ -6,8 +6,10 @@
 // agy (1.5.21, probed 2026-12-01) blocks a call on {"decision":"deny"}, and on a hook that crashes, exits non-zero,
 // prints garbage, times out or is missing, but runs it on a hook that exits 0 and prints nothing. So this one always
 // prints a decision, and anything but a clean pass is a deny. Only the tools below are allowed; agy's others (its own
-// ask_question, subagents, swarm, schedule, workflows, the browser, image generation) are off. The tripwire's ask tier
+// ask_question, subagents, swarm, schedule, workflows, the browser, image generation) are off, but for mode "image". The tripwire's ask tier
 // and the scheme's approval rules need a person's card, which these turns can't show, so both are plain blocks.
+//
+// mode "image" (#2590): citadel-gemini-review --image-gen's run: generate_image on its reference images only (image()).
 //
 // mode "review" in the file (#2589): citadel-gemini-review's read-only run (src/gemini-review.ts). agy has no read-only
 // sandbox, so this hook is the whole guard: the file reads above and run_command with read-only programs only
@@ -322,6 +324,7 @@ export async function check(input, cfgFile) {
     if (own && servers.includes(own)) return;
     deny(`${tool || 'This tool'} is off: this app's turn runs only its own tools${servers.length ? ` (${servers.map((s) => `mcp__${s}`).join(', ')})` : ''}.`);
   }
+  if (mode === 'image') return image(tool, args, cfgFile, at);
   const reads = () => {
     const paths = pathArgs(args);
     if (!paths.length) deny(`This ${tool} call names no path, so the tripwire cannot check it.`);
@@ -371,6 +374,43 @@ export async function check(input, cfgFile) {
   if (server !== null || tool.startsWith('mcp_')) deny(`${server || tool} is not one of this turn's MCP servers (${servers.join(', ') || 'none'}).`);
   if (tool === 'ask_question') deny("agy's own ask_question has nobody to answer it here: ask with Citadel's mcp__thread__ask_question (call_mcp_tool, server thread).");
   deny(`${tool || 'This tool'} is off in Citadel's Gemini turns: use run_command, read_file, write_file, edit_file, search_web, update_steps and this turn's MCP tools (call_mcp_tool).`);
+}
+
+/** Every file named in a call's path-like arguments (Path, ImagePaths: ["a", "b"], and the like), lists too; not a bare name like ImageName: "red_cube". */
+const pathValues = (args) =>
+  Object.entries(args ?? {})
+    .filter(([k]) => /path|file|dir|image/i.test(k))
+    .flatMap(([, v]) => (Array.isArray(v) ? v : [v]))
+    .filter((v) => typeof v === 'string' && (/[/\\]/.test(v) || /\.(png|jpe?g|webp|gif)$/i.test(v)));
+
+/**
+ * mode "image" (#2590): citadel-gemini-review --image-gen's run, which only makes one picture. generate_image and the
+ * image-generator subagent that calls it, the file `refs` (the run's reference images, checked by the driver) as its
+ * only inputs, and reads inside `brain` (the run's own conversation folders, where generate_image saves) so it can look
+ * at what it made. Nothing else: no shell, writes, MCP or web.
+ */
+function image(tool, args, cfgFile, at) {
+  if (tool === 'finish' || tool === 'wait' || tool === 'wait_5_seconds' || tool === 'update_steps' || tool === 'invoke_subagent') return;
+  const refs = new Set((Array.isArray(cfgFile.refs) ? cfgFile.refs : []).map((r) => resolve(String(r))));
+  const brains = (Array.isArray(cfgFile.brain) ? cfgFile.brain : []).map((b) => resolve(String(b)));
+  const inBrain = (p) => brains.some((b) => p.startsWith(`${b}/`)) && !p.split('/').includes('..');
+  if (tool === 'generate_image') {
+    for (const v of pathValues(args)) {
+      const p = resolve(at(v.replace(/^file:\/\//, '')));
+      if (!refs.has(p) && !inBrain(p)) deny(`generate_image may read only the reference images this run was given, not ${v}.`);
+    }
+    return;
+  }
+  if (READS.has(tool)) {
+    const paths = pathArgs(args);
+    if (!paths.length) deny(`This ${tool} call names no path, so the tripwire cannot check it.`);
+    for (const v of paths) {
+      const p = resolve(at(v.replace(/^file:\/\//, '')));
+      if (!refs.has(p) && !inBrain(p)) deny(`${tool} is off here except for the images this run made or was given.`);
+    }
+    return;
+  }
+  deny(`${tool || 'This tool'} is off: this run only makes one image with generate_image.`);
 }
 
 // Run as the hook; imported (by its tests), it only exports check.

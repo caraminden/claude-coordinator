@@ -380,7 +380,12 @@ export class ContraptionTurns {
 
   /** Where a media turn's generate_image_codex runs (#732), as a Codex turn would: the person's container, or the server login's Codex one. */
   private codexAt(person: number, place: TurnPlace): CodexAt | null {
-    const at = this.codexWhy(person) ? null : place.host ? this.claude.codexPlace(person) : place;
+    return this.codexWhy(person) ? null : this.containerAt(person, place);
+  }
+
+  /** The person's container for a media call (Codex's, where Gemini runs too, #2590): theirs, or the server login's Codex one. */
+  private containerAt(person: number, place: TurnPlace): CodexAt | null {
+    const at = place.host ? this.claude.codexPlace(person) : place;
     if (!at || at.host) return null;
     return { container: at.container, turnsDir: at.turnsDir, env: at.env, tripwire: tripwireConfig(0, at.configDir, false), ensure: at.ensure, podman: this.podman };
   }
@@ -549,7 +554,7 @@ export class ContraptionTurns {
       steers: new Set(),
       audit: null,
       hide,
-      media: req.media ? { person: req.person, name: c.name, home: c.home_scheme, emit, codex: this.codexAt(req.person, place) } : null,
+      media: req.media ? { person: req.person, name: c.name, home: c.home_scheme, emit, codex: this.codexAt(req.person, place), gemini: this.geminiWhy(req.person) ? null : this.containerAt(req.person, place) } : null,
     };
     this.names.add(key);
     this.live.set(id, live);

@@ -87,6 +87,8 @@ export interface TurnLaunchesDeps {
   needsOf?: (ticket: Ticket) => string[] | null;
   refsText: (ticket: Ticket) => string;
   codexWhy: (person: number | null) => string | null;
+  /** Why the person's turns can't use Gemini (#2583), or null: signed in to it. */
+  geminiWhy: (person: number | null) => string | null;
   codexPlaceFor: (person: number) => TurnPlace | null | undefined;
   githubFor: (person: number | null, turnDir: string, later?: boolean) => TurnGithub | null | undefined;
   mediaFor: (person: number | null) => boolean | undefined;
@@ -329,6 +331,8 @@ export class TurnLaunches {
         mediaTools: ticket.kind !== 'coordinator' && ticket.media === 1,
         // A Codex turn has image_gen itself; a host turn reaches Codex only through the person's Codex container.
         codexImages: !codex && !gemini && ticket.kind !== 'coordinator' && !this.d.codexWhy(person) && (!place.host || !!reviewAt),
+        // A Gemini turn too (#2590): its hook keeps agy's own image tool off, so this one runs it in a run of its own; a host turn reaches agy in the same container as Codex.
+        geminiImages: !codex && ticket.kind !== 'coordinator' && !this.d.geminiWhy(person) && (!place.host || !!reviewAt),
         // A minion on a cabal board or leading one (#2090) is offered cabal_board; no other turn pays for its text.
         cabal: ticket.kind !== 'coordinator' && (this.d.store.getCabal(ticket.id) ? 'lead' : this.d.store.inCabal(ticket.id)),
         typer: typer && !typer.disabled_at ? { id: typer.id, login: typer.login } : null,

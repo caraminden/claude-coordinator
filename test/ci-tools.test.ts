@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { cleanFound, jobTools, lacking, schemeTools, setSchemeTools } from '../src/ci-tools.ts';
-import { machineReasons } from '../src/runner-fallback.ts';
+import { machineReasons, noMachine, routeOf } from '../src/runner-fallback.ts';
 import { needsOf, place, type PoolJob, type PoolMachine } from '../src/runner-pool.ts';
 import { toolsHere } from '../public/runner-agent.mjs';
 import { job, NOW, pc } from './pool-fixtures.ts';
@@ -63,6 +63,13 @@ test("Delve's jobs go only where its tools are, and wait naming what's missing w
   assert.deepEqual(at([plain], [desktop()]), [[4, 7, null]], "a PC whose agent hasn't said still takes it");
   assert.deepEqual(at([plain], [desktop({ tools: { 'dotnet-8': false } }), testVm()]), [[4, 12, null]], 'one that said it lacks one does not');
   assert.deepEqual(machineReasons(plain, [desktop({ tools: { 'dotnet-8': false } })]), ['cara-desktop lacks .NET 8 SDK']);
+});
+
+test("a job no machine has its tools for waits for one, never falling back to GitHub's runners (#2556)", () => {
+  const n = needsOf(['self-hosted', 'delve-ci'], 'Delve', false, DELVE_TOOLS);
+  assert.ok(noMachine({ scheme: DELVE, needs: n }, [pc({ id: 14, name: 'cara-desktop-box', vm: true, schemes: [DELVE], tools: null })]));
+  assert.deepEqual(routeOf(n, true, null), { route: 'wait', why: "it needs .NET 8 SDK, Godot 4.7.2 (.NET) (its scheme's CI tools), which GitHub's runners and perigee don't have, so it waits for a machine that has them" });
+  assert.equal(routeOf(needsOf(['self-hosted', 'delve-ci'], 'Delve'), true, null).route, 'github', 'a scheme that picked none still goes to GitHub when its repo is public');
 });
 
 test("a picked MSVC is checked as Peek's Rust link is, and Peek's own words stay (#2390)", () => {

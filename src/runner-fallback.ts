@@ -49,6 +49,8 @@ const OS_WORD = { windows: 'Windows', linux: 'Linux' } as const;
 export function routeOf(n: Needs, pub: boolean | null, minutes: Minutes | null): { route: Route; why: string } {
   if (n.session) return { route: 'wait', why: "it needs a signed-in session or a GPU, which GitHub's runners and perigee don't have, so it waits for a machine" };
   if (!n.os) return { route: 'wait', why: 'its labels name no Windows or Linux runner, so nothing else can run it either' };
+  // A scheme's picked tools (#2576): GitHub's runners and perigee have no Godot or GPU, and running there anyway is the bare box's failure (#2556).
+  if (n.tools?.length) return { route: 'wait', why: `it needs ${n.tools.map(toolName).join(', ')} (its scheme's CI tools), which GitHub's runners and perigee don't have, so it waits for a machine that has them` };
   if (pub === null) return { route: 'wait', why: "Citadel couldn't read whether its repo is public, so it waits for a machine" };
   if (pub) return { route: 'github', why: "its repo is public, so GitHub's runners run it for free" };
   if (n.os === 'linux') return { route: 'perigee', why: 'its repo is private, so it runs on perigee, one such job at a time and only while perigee is quiet' };

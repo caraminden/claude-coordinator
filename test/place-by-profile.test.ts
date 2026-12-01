@@ -182,19 +182,31 @@ test('the pool, end to end: switched off nothing changes; switched on, a job the
   const jobs = [peekJob(1, 'build'), peekJob(2, 'build'), peekJob(3, 'lint')];
   w.pool.pass(w.sight(jobs));
   assert.equal(w.starts.length, 3);
-  // On: a fresh pool on the same PC starts one build (two bursts would pass 90%) and the lint; the second build's line says why.
+  // On: a fresh pool on the same PC starts one build (two bursts would pass 90%) and the other repo's lint; the second build's line says why.
+  // (A lint with the builds' labels would wait behind the build: GitHub may hand its runner that one, #2541.)
   const w2 = poolWorld({ limit: 32, model });
   w2.desk.pc = { threads: 32, used: 6 };
   w2.desk.model = true;
   w2.desk.session = false;
-  const v = w2.pool.pass(w2.sight([w2.j(w2.peek, 1, { name: 'build' }), w2.j(w2.peek, 2, { name: 'build' }), w2.j(w2.peek, 3, { name: 'lint' })]));
+  const v = w2.pool.pass(w2.sight([w2.j(w2.peek, 1, { name: 'build' }), w2.j(w2.peek, 2, { name: 'build' }), w2.j(w2.toc, 3, { name: 'lint' })]));
   assert.deepEqual(w2.starts.map((s) => s.job).sort(), [1, 3]);
   const waits = v.line.find((j) => j.id === 2)!;
-  assert.match(waits.why!, /^cara-desktop would pass 90% if this build bursts beside the 1 running/);
+  assert.match(waits.why!, /^cara-desktop would pass 90% if this build bursts beside the 2 running/);
   const card = v.machines.find((m) => m.id === 1)!;
   assert.equal(card.model, true);
   // Its free room is the steady line's: 25.6 less the owner's 6, the build's 5.33 and the lint's 0.5.
   assert.equal(card.free, 13.8);
+  // Same labels (#2541): the lint's runner may be handed the second build, so it is drawn as that build and waits behind it.
+  const w3 = poolWorld({ limit: 32, model });
+  w3.desk.pc = { threads: 32, used: 6 };
+  w3.desk.model = true;
+  w3.desk.session = false;
+  const v3 = w3.pool.pass(w3.sight([w3.j(w3.peek, 1, { name: 'build' }), w3.j(w3.peek, 2, { name: 'build' }), w3.j(w3.peek, 3, { name: 'lint' })]));
+  assert.deepEqual(
+    w3.starts.map((s) => s.job),
+    [1],
+  );
+  for (const id of [2, 3]) assert.match(v3.line.find((j) => j.id === id)!.why!, /would pass 90% if this build bursts|starts after "build"/, `job ${id}`);
 });
 
 test('fitPlaceOf and modelFree: own use is the whole PC less its CI slots, a Windows slot corrected', () => {

@@ -13,6 +13,8 @@ import { api, view } from './base.js';
 export const CLOSED_PAGE = 50;
 /** @type {WeakMap<TicketList, ClosedState>} */
 const states = new WeakMap();
+/** Ids each list already asked the server for (fetchClosedIds), so one it doesn't have isn't asked for again. @type {WeakMap<TicketList, Set<number>>} */
+const asked = new WeakMap();
 
 /** A list's paging state: `total` the server's count of dismissed minions, `cursor` the oldest row of the pages read, `more` whether older ones remain. */
 /** @param {TicketList} [list] */
@@ -199,4 +201,32 @@ export async function fetchClosedByNumber(number) {
 export async function searchClosed(q) {
   const { tickets, more } = await api(`api/projects/${/** @type {View} */ (view).projectId}?tickets=closed&limit=${CLOSED_PAGE}&q=${encodeURIComponent(q)}`);
   return { tickets, more: !!more };
+}
+
+/**
+ * The dismissed minions among `ids` the list doesn't hold yet, read into it (#2553): a dismissed minion whose change is on
+ * its way in a release shows under Deploying (#764) and counts in the pill, whether or not the Dismissed list was opened.
+ * Each id is asked for once per list. Resolves with whether any came.
+ * @param {Iterable<number>} ids
+ * @param {TicketList} [list]
+ * @param {(path: string) => Promise<{ tickets: Ticket[] }>} [read] the server read (a test's stand-in)
+ */
+export async function fetchClosedIds(ids, list = /** @type {View} */ (view).tickets, read = api) {
+  const done = asked.get(list) ?? asked.set(list, new Set()).get(list) ?? new Set();
+  const want = [...ids].filter((id) => !list.has(id) && !done.has(id));
+  if (!want.length) return false;
+  for (const id of want) done.add(id);
+  const { projectId } = /** @type {View} */ (view);
+  const got = await read(`api/projects/${projectId}?tickets=closed&ids=${want.join(',')}`).catch(() => null);
+  if (!got || view?.kind !== 'project' || view.tickets !== list) {
+    if (!got) for (const id of want) done.delete(id); // a failed read is tried again on the next draw
+    return false;
+  }
+  let added = false;
+  for (const t of /** @type {Ticket[]} */ (got.tickets))
+    if (!list.has(t.id)) {
+      list.set(t.id, t);
+      added = true;
+    }
+  return added;
 }

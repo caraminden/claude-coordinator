@@ -18,7 +18,7 @@ import { refreshWelcome, welcomePanel } from './welcome.js';
 import { byUrgency, cardChip, cardsYours, rowBar, rowState, rowUnread, rowWhy, SHIP, spokenCell, workingBy } from './threadstate.js';
 import { progressTrack, waitBar, waitClock, waitLine, waitWords } from './wait.js';
 import { renderInbox, useReleases } from './inbox.js';
-import { CLOSED_PAGE, closedCount, closedState, loadAllClosed, loadMoreClosed, loadedClosed, searchClosed } from './closedlist.js';
+import { CLOSED_PAGE, closedCount, closedState, fetchClosedIds, loadAllClosed, loadMoreClosed, loadedClosed, searchClosed } from './closedlist.js';
 import { pendingRelease, releaseIds, releaseOrder } from './releases.js';
 import { replaceHash } from './navstack.js';
 import { openDialog } from './ui/dialog.js';
@@ -257,6 +257,8 @@ export function renderSidebar() {
   const el = document.getElementById('threads');
   if (!el || heldWhilePressed(renderSidebar)) return;
   // Each minion's change on its way in a release (#764): its row says which, and a dismissed one stays under Deploying till it's live.
+  // One dismissed before this page loaded isn't in the list until the Dismissed list opens: read it in (#2553).
+  void fetchClosedIds(releaseIds(openView().projectId)).then((added) => added && scheduleSidebar());
   /** @type {(Ticket & { release?: ReturnType<typeof pendingRelease> })[]} */
   const all = [...openView().tickets.values()].map((t) => {
     const release = pendingRelease(t);

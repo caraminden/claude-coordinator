@@ -50,3 +50,22 @@ test('a reconnect during a read of dismissed minions leaves the new list free to
   assert.equal(closedState(next).busy, null);
   assert.equal(closedState(next).failed, false);
 });
+
+// #2553: Peek's Windows release waited on a CI runner while its four dismissed minions fell out of Deploying after a
+// reload: the page held only the open minions until the Dismissed list opened. The release's ids are read in.
+test('fetchClosedIds: the dismissed minions a release still waits on are read into the list, each once', async () => {
+  const { fetchClosedIds } = await import('../public/closedlist.js');
+  const asked = [];
+  const read = async (path) => {
+    asked.push(path);
+    const ids = new URL(path, 'http://x').searchParams.get('ids').split(',').map(Number);
+    return { tickets: ids.filter((id) => id !== 99).map((id) => row(id, 10, { status: 'closed' })) };
+  };
+  setView({ kind: 'project', projectId: 3, tickets: new Map([[1130, row(1130, 10)]]) });
+  // The Windows release, waiting for a runner: #1121, #1123, #1125, #1133 dismissed, #1130 open, 99 not a minion here.
+  assert.equal(await fetchClosedIds([1121, 1123, 1125, 1133, 1130, 99], view.tickets, read), true);
+  assert.deepEqual([...view.tickets.keys()].sort(), [1121, 1123, 1125, 1130, 1133]);
+  assert.match(asked[0], /tickets=closed&ids=1121,1123,1125,1133,99$/, 'one read, only the ones it lacks');
+  assert.equal(await fetchClosedIds([1121, 1123, 1125, 1133, 1130, 99], view.tickets, read), false, 'nothing new');
+  assert.equal(asked.length, 1, 'not asked again, the missing one included');
+});

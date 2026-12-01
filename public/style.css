@@ -247,6 +247,9 @@ h2 { font-size: 1.15rem; margin: 0; }
 .usage[data-level="error"] .fill { background: var(--error); }
 .usage[data-level="error"] .label { color: var(--error); }
 .usage[hidden] { display: none; }
+/* The person's own ceiling for this window (#2597), a tick where it sits. */
+.usage[data-ceiling] .track { position: relative; }
+.usage[data-ceiling] .track::after { content: ''; position: absolute; top: 0; bottom: 0; left: min(var(--ceil), calc(100% - 2px)); width: 2px; background: var(--ink); }
 /* "Enable Codex override" (#337): in Settings, and under the usage bar past 90% Claude usage */
 .codex-switch { display: flex; flex-wrap: wrap; align-items: center; gap: 0.2rem 0.6rem; font-size: 0.8em; color: var(--muted); }
 .codex-switch[hidden], .codex-switch [hidden], .codex-toggle [hidden] { display: none; }

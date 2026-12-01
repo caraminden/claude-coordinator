@@ -1,6 +1,7 @@
 /** @import { Account, ChatEvent, EventsPage, Ticket } from './types.js' */ /** @import { ClaudeUsage, CodexState, CodexUsage, CodexWindow, MeterWindow, PlanUsage } from './types/usage.js' */ /** @import { PrRepo, PrTarget } from './threadrefs.js' */ /** @typedef {HTMLFormElement & Record<'login' | 'password', HTMLInputElement>} LoginForm */ // The app shell: markdown and chat scrolling, live updates, usage, routing and sign-in. What every
 // module shares without needing the shell (state, api, h, helpers) is base.js.
 import { accountLine, combineWindows } from './claudeusage.js';
+import { markCeiling } from './ai-use.js';
 import { shouldReload } from './update-when.js';
 import { inMerged } from './mine.js';
 import { KEPT_EVENTS, openView, reloadQuietly, ago, api, baseName, fileExt, fileHref, fileKind, fileUrl, h, isLocalPath, keepChat, me, missedNews, newsArrived, replayKept, setAccount, setShowLogin, setView, shortPath, threadHref, threadLabel, view } from './base.js';
@@ -712,7 +713,7 @@ export function renderUsage(next = usage) {
     const pct = Math.round(Math.min(1, Math.max(0, week.utilization)) * 100);
     /** @type {Element} */ (el.querySelector('.label')).textContent = `Week ${pct}%`;
     el.setAttribute('aria-label', `Usage details: week ${pct}%`);
-    el.style.setProperty('--pct', `${pct}%`);
+    markCeiling(el, 'claude', 'week').style.setProperty('--pct', `${pct}%`);
     // Several accounts: out only once every one is (turns move to the next by themselves).
     const out = accounts ? accounts.every((a) => high(a.usage)) : week.status && week.status !== 'allowed';
     el.dataset.level = out || pct >= 90 ? 'error' : pct >= 75 ? 'warn' : '';
@@ -761,7 +762,7 @@ export function codexWindowsBlock() {
       ...ws.flatMap((w) => {
         const bar = codexBar();
         bar.hidden = false;
-        setBar(bar, w.pct, `${w.pct}%`);
+        setBar(markCeiling(bar, 'codex', (w.windowDurationMins ?? 0) >= 1440 ? 'week' : 'session'), w.pct, `${w.pct}%`);
         return [h('dt', {}, windowName(w.windowDurationMins)), h('dd', {}, bar, w.resetsAt && w.pct ? h('span', { class: 'muted' }, `resets ${when(w.resetsAt * 1000)}`) : '')];
       }),
     ),

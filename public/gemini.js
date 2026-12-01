@@ -2,7 +2,7 @@
 // Gemini switch (only one of Gemini's and Codex's is on at once), and Gemini's usage. Google shows a code after the
 // person signs in; they paste it here and it goes to agy in their container (src/gemini-link.ts), nowhere else.
 import { api, h } from './base.js';
-import { reviewBox } from './ai-use.js';
+import { ceilingFields, markCeiling, reviewBox } from './ai-use.js';
 import { gemini, setGemini } from './core.js';
 import { codexLevel } from './codexusage.js';
 import { meter } from './look.js';
@@ -62,7 +62,7 @@ function usageBlock() {
       { class: 'kv' },
       ...(u?.quotas ?? []).flatMap((q) => [
         h('dt', {}, q.name),
-        h('dd', { 'data-level': q.usedPercent == null ? '' : codexLevel(q.usedPercent) }, q.usedPercent == null ? `?% used${q.resets ? `, resets ${q.resets}` : ''}` : meter(q.usedPercent / 100, `${Math.round(q.usedPercent)}% used${q.resets ? `, resets ${q.resets}` : ''}`)),
+        h('dd', { 'data-level': q.usedPercent == null ? '' : codexLevel(q.usedPercent) }, q.usedPercent == null ? `?% used${q.resets ? `, resets ${q.resets}` : ''}` : markCeiling(meter(q.usedPercent / 100, `${Math.round(q.usedPercent)}% used${q.resets ? `, resets ${q.resets}` : ''}`), 'gemini', 'quota')),
       ]),
     ),
     u?.tokens ? h('p', { class: 'muted small' }, lines.at(-1)) : '',
@@ -149,6 +149,7 @@ export function geminiCard() {
         h('div', { class: 'row' }, act('Sign out', 'DELETE', 'secondary', "Sign out of Gemini? Your turns can't run on it until you sign in again.", 'api/me/gemini?unlink=1')),
         toggle,
         reviewBox('gemini'),
+        ceilingFields('gemini'),
         note,
       );
     }

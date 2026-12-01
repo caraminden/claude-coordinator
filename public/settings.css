@@ -237,6 +237,17 @@ a.settings-page-link .settings-row-title { display: inline-flex; align-items: ce
 /* The cards' AI switches (#2597): a full-height tap row on phones, and a gap before the card's own note under them. */
 @media (max-width: 800px) { .settings-row-body .codex-override .toggle { min-height: var(--citadel-control-h); } }
 .settings-row-body .ai-use { margin-bottom: 0.75rem; }
+/* A usage ceiling per AI (#2597): its fields, and the tick on a meter where it sits. */
+.ai-ceiling { margin: 0.75rem 0; }
+.ai-use + .ai-ceiling { margin-top: 0; }
+.ai-ceiling p { margin: 0.3rem 0 0; }
+.ai-ceiling-head { margin-top: 0; }
+.ai-ceiling-fields { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); margin-top: var(--space-2); }
+.ai-ceiling-field { display: inline-flex; align-items: center; gap: var(--space-2); }
+.ai-ceiling-field input { width: 4.5rem; }
+@media (max-width: 800px) { .ai-ceiling-field input { min-height: var(--citadel-control-h); } }
+.meter[data-ceiling] .meter-bar { position: relative; }
+.meter[data-ceiling] .meter-bar::after { content: ''; position: absolute; top: 0; bottom: 0; left: min(var(--ceil), calc(100% - 2px)); width: 2px; background: var(--ink); }
 .settings-block[hidden] { display: none; }
 
 

@@ -64,8 +64,8 @@ export const releaseQueries = {
   },
 
   /**
-   * A minion's ship notes, oldest first: a cabal's timeline (#2096). Only what parseShipNote reads: the server's
-   * "Shipped and live, so the server dismissed this minion." follows each one and is no ship (#2546).
+   * A minion's ship notes, oldest first: a cabal's timeline (#2096). Only what parseShipNote reads: a dismissing server
+   * then posts "Shipped and live, so the server dismissed this minion.", which is no ship (#2546).
    */
   shipNotes(this: Store, ticketId: number): { text: string; at: number }[] {
     const rows = this.db.prepare(`SELECT data, created_at FROM events WHERE ticket_id = ? AND kind = 'note' AND (data LIKE '{"text":"Shipped %' OR data LIKE '{"text":"Merged %') ORDER BY id`).all(ticketId) as { data: string; created_at: number }[];

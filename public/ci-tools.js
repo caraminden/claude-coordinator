@@ -20,6 +20,13 @@ export function toolLine(machines, id) {
 }
 
 /**
+ * A pick sent from this page, shown until a newer read of /api/ci (another `tools` object) agrees: a read begun before the
+ * save would undo it on screen. A minute on, the reads win, so another person's pick isn't hidden.
+ * @type {Map<number, { picked: string[], tools: CiTools, at: number }>}
+ */
+const sent = new Map();
+
+/**
  * @param {CiScheme} s
  * @param {boolean} member only a scheme's members change its pick
  * @param {() => void} redraw
@@ -27,6 +34,9 @@ export function toolLine(machines, id) {
 export function toolsBlock(s, member, redraw) {
   const t = s.tools;
   if (!t) return '';
+  const mine = sent.get(s.id);
+  if (mine && mine.tools !== t && (mine.picked.join() === t.picked.join() || Date.now() - mine.at > 60_000)) sent.delete(s.id);
+  else if (mine) t.picked = mine.picked;
   const name = (/** @type {string} */ id) => t.catalog.find((c) => c.id === id)?.name ?? id;
   /** @param {string} id @param {boolean} on */
   const pick = (id, on) => {
@@ -37,11 +47,13 @@ export function toolsBlock(s, member, redraw) {
       label: `change ${s.name}'s CI tools`,
       apply: () => {
         t.picked = next;
+        sent.set(s.id, { picked: next, tools: t, at: Date.now() });
         redraw();
       },
       send: () => api(`api/projects/${s.id}/ci-tools`, { method: 'PUT', body: { tools: next } }),
       undo: () => {
         t.picked = was;
+        sent.delete(s.id);
         redraw();
       },
     })

@@ -929,12 +929,11 @@ export class RunnerPool {
 
   /**
    * Whether a job of this run waits in the pool with a machine that could take it (tools/heavy-ci.ts, through /api/heavy/held:
-   * then it keeps waiting rather than going back to perigee), as HeavyPlacer.holds is for a scheme off the pool. With no run,
-   * any of the repo's: a failed kit sync ship's cause (#2538).
+   * then it keeps waiting rather than going back to perigee), as HeavyPlacer.holds is for a scheme off the pool.
    */
-  holds(repo: string, run?: number): boolean {
+  holds(repo: string, run: number): boolean {
     const r = repo.toLowerCase();
-    return [...(this.open?.values() ?? [])].some((o) => (run === undefined || o.run === run) && o.repo.toLowerCase() === r && o.runner === null && this.able(o.scheme).length > 0);
+    return [...(this.open?.values() ?? [])].some((o) => o.run === run && o.repo.toLowerCase() === r && o.runner === null && this.able(o.scheme).length > 0);
   }
 
   /** The runs whose jobs the books hold open, for ShipWatch to follow from its first look after a restart (#2386). */

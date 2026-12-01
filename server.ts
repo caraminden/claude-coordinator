@@ -1283,7 +1283,8 @@ const kitSync = new KitSync({
     const slug = githubRepo(origin);
     // An origin that isn't GitHub's can't be asked: land.sh's push decides.
     if (!slug) return !!origin;
-    return new Promise((done) => execFile('gh', ['api', `repos/${slug}`, '--jq', '.permissions.push'], { env: { ...process.env, ...env }, timeout: 30_000 }, (err, out) => done(!err && String(out).trim() === 'true')));
+    // GitHub down or slow isn't a no (#2538): only its own answer, a 401, 403 or 404, says this login can't push; land.sh's push decides the rest.
+    return new Promise((done) => execFile('gh', ['api', `repos/${slug}`, '--jq', '.permissions.push'], { env: { ...process.env, ...env }, timeout: 30_000 }, (err, out, errOut) => done(err ? !/HTTP 40[134]\b/.test(String(errOut)) || /rate limit/i.test(String(errOut)) : String(out).trim() === 'true')));
   },
   postCard: (ticket, card) => postCard(app, store.getTicket(ticket)!, card).id,
   settle: (card, line) => settleCard(card, APP_NAME, line),
@@ -1293,6 +1294,26 @@ const kitSync = new KitSync({
   },
   mail: (ticket, text) => runner.leaveMail(ticket, APP_NAME, text),
   held: (repo, run) => app.pool?.holds(repo, run) ?? false,
+  // A red CI run's failed jobs (#2538): GitHub's --log-failed lines are "<job>\t<step>\t<time> <line>".
+  ciLog: (repo, run, env) =>
+    new Promise((done) =>
+      execFile('gh', ['run', 'view', String(run), '-R', repo, '--log-failed'], { env: { ...process.env, ...env }, timeout: 60_000, maxBuffer: 32 << 20 }, (err, out) => {
+        const lines = err ? [] : String(out).split('\n').filter(Boolean);
+        if (!lines.length) return done(null);
+        done({
+          job: lines[0].split('\t')[0],
+          text: lines
+            .map((l) =>
+              l
+                .split('\t')
+                .slice(2)
+                .join('\t')
+                .replace(/^\S+Z ?/, ''),
+            )
+            .join('\n'),
+        });
+      }),
+    ),
 });
 if (!BOOT_CHECK && !PREVIEW) {
   // The templates are looked at every 10 minutes (a kit-only deploy may not restart the server), and a running round every 20 s.

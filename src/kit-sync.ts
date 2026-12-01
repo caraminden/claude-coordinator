@@ -349,10 +349,12 @@ export interface KitSyncDeps {
   /** Held mail for a scheme's Taskmaster: in its chat at once, read on its next turn. */
   mail(ticket: number, text: string): void;
   /**
-   * Whether Citadel's runner pool holds a job of this GitHub run (any of the repo's, with no run) for room on a machine that
-   * can take it (#2538): a ship that parked on CI not starting was only waiting its turn. Without a pool, never.
+   * Whether Citadel's runner pool holds a job of this GitHub run for room on a machine that can take it (#2538): a ship
+   * that parked on CI not starting was only waiting its turn. Without a pool, never.
    */
-  held?(repo: string, run?: number): boolean;
+  held?(repo: string, run: number): boolean;
+  /** A red CI run's failed jobs' log (#2538), read as that person's GitHub login: the first failed job and its lines. */
+  ciLog?(repo: string, run: number, env: Record<string, string>): Promise<CiLog | null>;
   now?(): number;
 }
 
@@ -645,7 +647,10 @@ export class KitSync {
       let f: ShipFailure | null = null;
       if (job.code !== 0) {
         // Passing causes ship again by themselves, a few times, before anyone is asked (#2538).
-        f = shipFailure(job.code, output, (repo, run) => this.d.held?.(repo, run) ?? false);
+        // CI red: its log is on GitHub, not in land.sh's output, so the failing test is read from there.
+        const red = output.match(/completed failure https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/actions\/runs\/(\d+)/);
+        const ci = red && x.by && this.d.ciLog ? await this.d.ciLog(red[1], Number(red[2]), this.d.env(x.by.id)).catch(() => null) : null;
+        f = shipFailure(job.code, output, (repo, run) => this.d.held?.(repo, run) ?? false, ci);
         if ((f.cause === 'room' || f.cause === 'github') && (x.retry?.n ?? 0) < RETRY_WAITS_MIN.length) {
           await this.retryLater(round, x, f, job.code, tail);
           continue;
@@ -955,7 +960,19 @@ export interface ShipFailure {
   retry: string;
 }
 
-export function shipFailure(code: number, output: string, held: (repo: string, run?: number) => boolean): ShipFailure {
+/** What GitHub's log of a red run's failed jobs says (#2538): the first failed job's name, and the lines with GitHub's prefix cut. */
+export interface CiLog {
+  job: string;
+  text: string;
+}
+
+/** Network and server errors from git or gh: GitHub down or unreachable, not the branch. */
+const UNREACHABLE = /Could not resolve host|unable to access 'https:\/\/github\.com|The requested URL returned error: 5\d\d|HTTP 5\d\d|Connection (?:timed out|reset)|Internal Server Error|Service Unavailable|Bad Gateway|API rate limit exceeded/;
+const CHECK_RETRY = 'Try again only helps once a fix is pushed to the sync branch, or the test is fixed on main.';
+const ONCE_MORE = 'Try again runs the same ship once more, unchanged.';
+const ROOM_RETRY = 'Try again can pass once those builds are done.';
+
+export function shipFailure(code: number, output: string, held: (repo: string, run: number) => boolean, ci?: CiLog | null): ShipFailure {
   const text = plain(output);
   const refusal = text
     .split('\n')
@@ -964,25 +981,35 @@ export function shipFailure(code: number, output: string, held: (repo: string, r
     .replace(/ \(full log: [^)]*\)/, '')
     .trim();
   const said = refusal ? `its land script said "${refusal.length > 240 ? `${refusal.slice(0, 240)}…` : refusal}".` : 'its land script gave no reason.';
+  const github: ShipFailure = { cause: 'github', why: "GitHub didn't answer while it waited for CI, so CI's verdict never came.", retry: 'Try again can pass once GitHub answers again.' };
   if (refusal && /\bthe rebase onto \S+ failed\b|\bconflicts with [^,\s]+, before the line\b/.test(refusal))
     return { cause: 'conflict', why: "The sync clashes with changes made on the scheme's main since the sync was made.", retry: 'Try again hits the same clash unless a minion resolves it on the sync branch first; Not now drops it, and the next kit change makes a fresh one on the newer main.' };
+  if (refusal?.startsWith("couldn't push") && UNREACHABLE.test(text)) return { ...github, why: "GitHub couldn't be reached when its land script pushed the sync for CI." };
   if (code !== 75) {
+    if (ci && /^land: CI is red on/m.test(text)) {
+      const test = failingLine(plain(ci.text));
+      return { cause: 'check', why: `CI's "${ci.job}" job failed${test ? `: the first failing line is "${test}"` : ''}.`, retry: CHECK_RETRY };
+    }
     if (failedCheck(text) !== null || /^land: (smoke: )?(CI is red on|ci red:)|land_fallback failed/m.test(text)) {
       const test = failingLine(text);
-      return { cause: 'check', why: `A check failed${test ? `: the first failing line is "${test}"` : `, and ${said}`}`, retry: 'Try again only helps once a fix is pushed to the sync branch, or the test is fixed on main.' };
+      return { cause: 'check', why: `A check failed${test ? `: the first failing line is "${test}"` : `, and ${said}`}`, retry: CHECK_RETRY };
     }
-    return { cause: 'other', why: `It stopped with exit ${code}: ${said}`, retry: 'Try again runs the same ship once more, unchanged.' };
+    return { cause: 'other', why: `It stopped with exit ${code}: ${said}`, retry: ONCE_MORE };
   }
-  if (/That is GitHub or this box's gh login|GitHub didn't answer|API rate limit exceeded/.test(text)) return { cause: 'github', why: "GitHub didn't answer while it waited for CI, so CI's verdict never came.", retry: 'Try again can pass once GitHub answers again.' };
-  if (/runner pool held its run for room|^land: runners starved/m.test(text)) return { cause: 'room', why: "Its CI was waiting for room on a busy machine behind other schemes' builds, longer than its land script waits.", retry: 'Try again can pass once those builds are done.' };
-  if (/no runner (?:has )?started CI|hasn't finished within/.test(text)) {
-    const runs = [...text.matchAll(/https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/actions\/runs\/(\d+)/g)];
-    const repo = runs[0]?.[1];
-    const isHeld = runs.length ? runs.some(([, r, id]) => held(r, Number(id))) : !!repo && held(repo);
-    if (isHeld) return { cause: 'room', why: "Its CI never started because Citadel's runner pool was holding it for room on a busy machine behind other schemes' builds.", retry: 'Try again can pass once those builds are done.' };
+  if (/That is GitHub or this box's gh login|GitHub didn't answer|API rate limit exceeded/.test(text)) return github;
+  if (/runner pool held its run for room/.test(text)) return { cause: 'room', why: "Its CI was waiting for room on a busy machine behind other schemes' builds, longer than its land script waits.", retry: ROOM_RETRY };
+  if (/^land: runners starved/m.test(text)) return { cause: 'room', why: 'Its CI started, but its runners were starved: busy with something else, or out of CPU or memory.', retry: 'Try again can pass once a job has finished on those runners.' };
+  const runs = [...text.matchAll(/https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/actions\/runs\/(\d+)/g)];
+  const isHeld = () => runs.some(([, r, id]) => held(r, Number(id)));
+  if (/hasn't finished within/.test(text)) {
+    if (isHeld()) return { cause: 'room', why: "Its CI didn't finish in time because Citadel's runner pool was holding part of it for room on a busy machine.", retry: ROOM_RETRY };
+    return { cause: 'other', why: "Its CI ran past its land script's time limit without a verdict.", retry: 'Try again runs it once more; it passes only if CI is quicker this time.' };
+  }
+  if (/no runner (?:has )?started CI/.test(text)) {
+    if (isHeld()) return { cause: 'room', why: "Its CI never started because Citadel's runner pool was holding it for room on a busy machine behind other schemes' builds.", retry: ROOM_RETRY };
     return { cause: 'runners', why: "Its CI never started, and Citadel's runner pool isn't holding it for room, so the machines that run this scheme's CI are probably off or not lent to it.", retry: 'Try again only helps once a machine that runs its CI is on again.' };
   }
-  return { cause: 'other', why: `CI gave no verdict: ${said}`, retry: 'Try again runs the same ship once more, unchanged.' };
+  return { cause: 'other', why: `CI gave no verdict: ${said}`, retry: ONCE_MORE };
 }
 
 /** The first failing test line in a check's output, ANSI colours stripped (vitest's FAIL is coloured). */

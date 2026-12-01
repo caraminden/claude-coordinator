@@ -865,12 +865,14 @@ land: CI is red on 367e612e16f4 (above), so main is untouched. Fix it, commit, t
 // No kit sync ship has failed on these yet: land.sh's own wording (kit/skills/scheme-setup/templates/land.sh).
 const GITHUB_DOWN = `land: GitHub didn't answer since 17:02 (6 polls failed in a row; exit 1 from gh; above), so nothing landed, and whether CI on 83ba6ad59f73 finished isn't known. That is GitHub or this box's gh login, not the runners or the branch. Park, and run this again once GitHub answers`;
 const CONFLICT = `land: the rebase onto main failed (see git's output above), so nothing landed. On conflicts: run git rebase main, resolve them keeping the other minions' changes, re-test, commit, then run this again`;
+const LATE = "land: CI on 83ba6ad59f73 hasn't finished within 40 min, so nothing landed. Park, and run this again later";
+const PUSH_REFUSED = "land: couldn't push 83ba6ad59f73 to origin's land/full/kit-sync/a792298, so CI can't run on it and nothing landed";
 const SMOKE_CONFLICT = 'land: smoke: it conflicts with main, before the line (3 s), so nothing landed and nobody waited on it. Fix it, re-test, commit, then run this again';
 
 test('a failed kit sync ship is classified from its output and whether the runner pool holds its CI (#2538)', async () => {
   const { shipFailure } = await import('../src/kit-sync.ts');
-  const asked: [string, number | undefined][] = [];
-  const pool = (held: boolean) => (repo: string, run?: number) => (asked.push([repo, run]), held);
+  const asked: [string, number][] = [];
+  const pool = (held: boolean) => (repo: string, run: number) => (asked.push([repo, run]), held);
   const room = shipFailure(75, TOC_ROOM, pool(true));
   assert.equal(room.cause, 'room', "Theory's Nov 30 park: CI waited for room behind Peek's builds");
   assert.deepEqual(asked, [['caraminden/theory-of-crafting', 46554597067]], 'the pool is asked about the run in the output');
@@ -893,6 +895,20 @@ test('a failed kit sync ship is classified from its output and whether the runne
   const other = shipFailure(2, 'land: lane full: tools/land.sh\nland: the lock is held by pid 4 since 17:00', pool(false));
   assert.equal(other.cause, 'other');
   assert.match(other.why, /exit 2: its land script said "the lock is held by pid 4 since 17:00"/);
+  const late = `ci.yml: in_progress - https://github.com/caraminden/theory-of-crafting/actions/runs/46554597067\n${LATE}`;
+  assert.equal(shipFailure(75, late, pool(true)).cause, 'room', 'ran long because part of it waited for room');
+  const slow = shipFailure(75, late, pool(false));
+  assert.equal(slow.cause, 'other', "ran long with nothing held: not a machine that's off");
+  assert.match(slow.why, /ran past its land script's time limit/);
+  assert.equal(shipFailure(75, 'land: runners starved: 3 jobs queued 20 min on busy runners. Park', pool(false)).cause, 'room');
+  const push = shipFailure(1, `fatal: unable to access 'https://github.com/caraminden/theory-of-crafting.git/': The requested URL returned error: 503\n${PUSH_REFUSED}`, pool(false));
+  assert.equal(push.cause, 'github', "a push GitHub didn't take is GitHub down, so it ships again by itself");
+  assert.match(push.why, /couldn't be reached when its land script pushed/);
+  assert.equal(shipFailure(1, `remote: Permission to caraminden/theory-of-crafting.git denied to x.\n${PUSH_REFUSED}`, pool(false)).cause, 'other', 'a refused push is not an outage');
+  const named = shipFailure(1, TOC_CI_RED, pool(false), { job: 'test (ubuntu-latest)', text: 'Run npm test\nnot ok 3 - crafting recipes load\n# fail 1' });
+  assert.equal(named.cause, 'check');
+  assert.equal(named.why, `CI's "test (ubuntu-latest)" job failed: the first failing line is "not ok 3 - crafting recipes load".`, "CI's failing test, read from GitHub's log");
+  assert.equal(shipFailure(1, TOC_CI_RED, pool(false), null).why, ci.why, "no log from GitHub: the land script's own words");
   assert.match(whatBroke(VOICE_RED), /the first failing line is "FAIL {2}app\/server\/rated-set-isolation\.test\.ts/, "#2476's wording names it too, without colours");
 });
 

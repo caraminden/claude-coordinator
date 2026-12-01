@@ -361,6 +361,7 @@ function score(o: Out, label: string, since = 0) {
         const mine = o.load[m][i] - o.ci[m][i];
         // Minutes CI put it over the line: over with CI, and its own use alone would not have been.
         if (o.load[m][i] > 0.9 * th && mine <= 0.9 * th) over90 += TICK / 60_000;
+        // At 100%: 98% or more, as #2537's replay counted it (a PC's reading rarely shows a full 100).
         if (o.load[m][i] >= 0.98 * th && mine < 0.9 * th) full += TICK / 60_000;
       }
     }

@@ -33,7 +33,7 @@ const lineJob = (id: number, o: Partial<PoolLineJob> = {}): PoolLineJob => ({
   ...o,
 });
 const machineView = (running: PoolMachineView['running'] = []): PoolMachineView => ({ id: 7, name: 'cara-desktop', limit: 32, used: 0, booked: 0, measured: null, free: 32, pc: null, off: null, disk: null, use: null, running });
-const view = (line: PoolLineJob[], running: PoolMachineView['running'] = []): PoolView => ({ at: NOW, line, machines: [machineView(running)], watching: false });
+const view = (line: PoolLineJob[], running: PoolMachineView['running'] = [], at = NOW): PoolView => ({ at, line, machines: [machineView(running)], watching: false });
 const facts = { scheme: () => ({ name: 'Peek', rust: false }), profiles: profilesOf(traces, new Map()), kwin: new Map<number, number>() };
 
 test('judge: the line in order, each start the model would make counted for the jobs after it', () => {
@@ -57,6 +57,21 @@ test('judge: a running job past its burst leaves room; a job the pool is startin
   const starting = [{ repo: REPO, scheme: PEEK, name: 'build', size: 4, measured: null, since: NOW, pool: true, starting: true }];
   const [r] = judge(view([lineJob(3, { starting: true, machine: 'cara-desktop', place: 0, why: null })], starting), [pc()], facts, NOW);
   assert.deepEqual([r.pool, r.would, r.pool_why], [7, 7, null]);
+  // Started in an earlier look and not yet taken: its answer was written then; it is one of the jobs there now.
+  const earlier = [{ ...starting[0], since: NOW - 15_000 }];
+  assert.deepEqual(judge(view([lineJob(3, { starting: true, machine: 'cara-desktop', place: 0, why: null })], earlier), [pc()], facts, NOW), []);
+});
+
+test("judge: two builds the pool starts in one look are judged from before its starts, the model's own first start counted for the second", () => {
+  const two = [1, 2].map(() => ({ repo: REPO, scheme: PEEK, name: 'build', size: 4, measured: null, since: NOW, pool: true, starting: true }));
+  const rows = judge(view([lineJob(1, { starting: true, machine: 'cara-desktop', place: 0, why: null }), lineJob(2, { starting: true, machine: 'cara-desktop', place: 0, why: null })], two), [pc()], facts, NOW);
+  assert.deepEqual(
+    rows.map((r) => [r.job_id, r.pool, r.would]),
+    [
+      [1, 7, 7],
+      [2, 7, null],
+    ],
+  );
 });
 
 test('judge: only plain jobs on PCs that lend the scheme CI and run their OS', () => {
@@ -67,6 +82,7 @@ test('judge: only plain jobs on PCs that lend the scheme CI and run their OS', (
   assert.equal(judge(view([lineJob(6)]), [pc({ off: 'is paused' })], facts, NOW)[0].would, null);
   assert.equal(judge(view([lineJob(6)]), [pc({ vm: true })], facts, NOW)[0].why, 'waits: no PC lends it CI now');
   assert.equal(judge(view([lineJob(6)]), [pc({ pc: null })], facts, NOW)[0].why, 'waits: no PC lends it CI now');
+  assert.equal(judge(view([lineJob(6)]), [pc({ disk: { free: 5 * 1024 ** 3, used_gb: null, cap_gb: null } })], facts, NOW)[0].why, 'waits: no PC lends it CI now', 'the pool starts nothing on a PC low on disk');
 });
 
 test("judge: the PC's own use is its CPU less what its runners read, a Windows slot's reading corrected", () => {
@@ -107,9 +123,9 @@ test('PoolWatch: a row when a pair of answers moves, none while they hold, and n
   w.tick(view([lineJob(1)]), [pc()]);
   now += 15_000;
   const starting = [{ repo: REPO, scheme: PEEK, name: 'build', size: 4, measured: null, since: now, pool: true, starting: true }];
-  w.tick(view([lineJob(1, { starting: true, machine: 'cara-desktop', why: null })], starting), [pc()]);
+  w.tick(view([lineJob(1, { starting: true, machine: 'cara-desktop', why: null })], starting, now), [pc()]);
   now += 15_000;
-  w.tick(view([lineJob(1, { starting: true, machine: 'cara-desktop', why: null })], starting), [pc({ pc: { threads: 32, used: 30 } })]);
+  w.tick(view([lineJob(1, { starting: true, machine: 'cara-desktop', why: null })], starting, now), [pc({ pc: { threads: 32, used: 30 } })]);
   assert.deepEqual(
     saved.map((r) => [r.at - NOW, r.pool, r.would]),
     [
@@ -118,6 +134,25 @@ test('PoolWatch: a row when a pair of answers moves, none while they hold, and n
       [45_000, 7, 7],
     ],
   );
+});
+
+test('PoolWatch: rows a write lost are written again at the next look', () => {
+  const saved: PoolWould[] = [];
+  let fail = true;
+  const save = (r: PoolWould[]) => {
+    if (fail) throw new Error('database is locked');
+    saved.push(...r);
+  };
+  const lines: string[] = [];
+  const w = new PoolWatch({ store: { poolTraces: () => traces, poolWouldSave: save, runnerLoadSince: () => [] }, scheme: () => ({ name: 'Peek', rust: false }), now: () => NOW, log: (l) => lines.push(l) });
+  w.tick(view([lineJob(1)]), [pc()]);
+  fail = false;
+  w.tick(view([lineJob(1)]), [pc()]);
+  assert.deepEqual(
+    saved.map((r) => [r.job_id, r.would]),
+    [[1, 7]],
+  );
+  assert.deepEqual(lines, ['[pool watch] database is locked']);
 });
 
 test('PoolWatch: trouble is one log line, said once, and no throw', () => {

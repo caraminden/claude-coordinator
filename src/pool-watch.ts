@@ -5,12 +5,13 @@
 //   - The model's: the line in order, each job on the PC with the most room both lines leave, each start counted for the
 //     jobs after it. Plain jobs on PCs only: desktop and proof jobs, and test-box VMs, are the pool's alone (spec section 7).
 //     Same-label jobs are taken one by one in line order (biggest first is Z2's), and nothing is held for a waited job.
-//   - A row is written when a job's pair of answers changes, so a job waiting an hour with neither moving is one row; its
-//     first start is the last row the pool's side writes.
+//     It starts from the PCs as they were before this look's starts (the pool's starts are its answers, not the model's).
+//   - A row is written when a job's pair of answers changes, so a job waiting an hour with neither moving is one row: a
+//     pair holds from its row's `at` to the job's next row, or to its start in pool_jobs.
 // Pure but for PoolWatch, which reads the store.
 import { type Fit, type FitPlace, type FitRunning, fits, type KwinReading, PROFILE, parseTrace, type Profile, profileOf, type Step, windowsFactor } from './job-profile.ts';
 import { links } from './runner-fallback.ts';
-import { needsOf, type Os, POOL, type PoolPc, type PoolView } from './runner-pool.ts';
+import { lowDisk, needsOf, type Os, POOL, type PoolPc, type PoolView } from './runner-pool.ts';
 
 /** The watcher's numbers. */
 export const PWATCH = {
@@ -126,8 +127,9 @@ export interface JudgeFacts {
 export function judge(view: PoolView, pcs: readonly PoolPc[], f: JudgeFacts, now: number): PoolWould[] {
   const byName = new Map(view.machines.map((m) => [m.name, m.id]));
   const profile = (repo: string, name: string) => f.profiles.get(kindOf(repo, name)) ?? null;
-  // Each PC as fits() asks of it: its own use the whole PC less what its CI runners read (a Windows slot corrected).
-  const places = new Map<number, { pc: PoolPc; place: FitPlace; running: (FitRunning & { repo: string; name: string; starting: boolean })[] }>();
+  // Each PC as fits() asks of it: its own use the whole PC less what its CI runners read (a Windows slot corrected), and the
+  // jobs there before this look: a runner the pool starts now is its answer, not one the model gave.
+  const places = new Map<number, { pc: PoolPc; place: FitPlace; running: FitRunning[] }>();
   for (const pc of pcs) {
     if (!pc.pc || (pc.vm ?? pc.session)) continue;
     const k = f.kwin.get(pc.id) ?? 1;
@@ -136,7 +138,7 @@ export function judge(view: PoolView, pcs: readonly PoolPc[], f: JudgeFacts, now
     places.set(pc.id, {
       pc,
       place: { threads: pc.pc.threads, share: pc.share ?? POOL.pcShare, used: pc.pc.used, ci, limit: pc.limit, now },
-      running: seen.map((r) => ({ repo: r.repo, name: r.name, starting: r.starting, profile: profile(r.repo, r.name), spec: r.size, startedAt: r.since })),
+      running: seen.filter((r) => !(r.starting && r.since >= view.at)).map((r) => ({ profile: profile(r.repo, r.name), spec: r.size, startedAt: r.since })),
     });
   }
   const out: PoolWould[] = [];
@@ -146,18 +148,14 @@ export function judge(view: PoolView, pcs: readonly PoolPc[], f: JudgeFacts, now
     const n = needsOf(j.labels, s.name, s.rust);
     if (n.os === null || n.session || n.only !== undefined) continue;
     const pool = j.starting && j.machine !== null ? (byName.get(j.machine) ?? null) : null;
+    // A runner the pool started in an earlier look is that job's last answer, already written: it is one of the jobs there now.
+    if (pool !== null && !view.machines.find((m) => m.id === pool)?.running.some((r) => r.starting && r.since >= view.at && r.repo === j.repo && r.name === j.name)) continue;
     const job = { profile: profile(j.repo, j.name), spec: j.size };
     let best: { id: number; name: string; fit: Fit; room: number } | null = null;
     let near: { id: number; name: string; fit: Fit } | null = null;
     for (const [id, p] of places) {
-      if (p.pc.off || !p.pc.schemes.includes(j.scheme) || !p.pc.os.includes(n.os) || !links(p.pc, n)) continue;
-      // A job the pool is starting is among the jobs there already: it is judged without itself.
-      let mine = p.running;
-      if (pool === id) {
-        const i = mine.findIndex((r) => r.starting && r.repo === j.repo && r.name === j.name);
-        if (i >= 0) mine = mine.filter((_, x) => x !== i);
-      }
-      const fit = fits(p.place, mine, job, { seed: (now ^ j.id) >>> 0 });
+      if (p.pc.off || lowDisk(p.pc.disk?.free) || !p.pc.schemes.includes(j.scheme) || !p.pc.os.includes(n.os) || !links(p.pc, n)) continue;
+      const fit = fits(p.place, p.running, job, { seed: (now ^ j.id) >>> 0 });
       const room = p.place.share * p.place.threads - fit.steady;
       if (fit.ok && (!best || room > best.room)) best = { id, name: p.pc.name, fit, room };
       if (!near || fit.risk < near.fit.risk || (fit.risk === near.fit.risk && fit.steady < near.fit.steady)) near = { id, name: p.pc.name, fit };
@@ -165,8 +163,8 @@ export function judge(view: PoolView, pcs: readonly PoolPc[], f: JudgeFacts, now
     const shown = best ?? near;
     const why = best ? `${best.name}: ${best.fit.why}` : near ? `waits: nearest ${near.name}: ${near.fit.why}` : 'waits: no PC lends it CI now';
     out.push({ repo: j.repo, job_id: j.id, at: now, pool, pool_why: pool === null ? j.why : null, would: best?.id ?? null, steady: shown?.fit.steady ?? null, risk: shown?.fit.risk ?? null, why });
-    // A start the model would make counts for the jobs after it, as the pool's own starts do.
-    if (best && pool === null) places.get(best.id)!.running.push({ repo: j.repo, name: j.name, starting: false, ...job, startedAt: now });
+    // A start the model would make counts for the jobs after it.
+    if (best) places.get(best.id)!.running.push({ ...job, startedAt: now });
   }
   return out;
 }
@@ -222,17 +220,12 @@ export class PoolWatch {
     for (const r of rows) {
       const key = `${r.repo}#${r.job_id}`;
       const pair = `${r.pool} ${r.would}`;
-      const was = this.last.get(key);
-      // Once the pool started it, the job's watching is done.
-      if (was && !was.startsWith('null ')) {
-        next.set(key, was);
-        continue;
-      }
       next.set(key, pair);
-      if (was !== pair) write.push(r);
+      if (this.last.get(key) !== pair) write.push(r);
     }
-    this.last = next;
+    // Saved first: a write that throws leaves the last pairs as they were, so the next look writes these rows again.
     if (write.length) this.d.store.poolWouldSave(write);
+    this.last = next;
     return write;
   }
 }

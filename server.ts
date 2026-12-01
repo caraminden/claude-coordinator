@@ -2772,6 +2772,8 @@ function poolPcs(): PoolPc[] {
         // The whole PC's (#2333): new jobs start only while it is under POOL.pcShare (BUSY.ciShare while its owner is busy); none before its first fresh sample.
         // On a test-box VM nobody sits at, running no turn or build of Citadel's, readings from before its CI went quiet are the ended job's own (#2363).
         pc: os.length ? withBuilds(m.id, ciLoad.pcThreads(m.id, Date.now(), RUNNER_POOL.pcWindowMs, os.includes('windows'), isVm(m) && !store.machineJobs({ machine: m.id, states: ['starting', 'running'] }, 1).length ? runnerPool.quietSince(m.id) : 0)) : undefined,
+        // The most the whole PC read over the reclaim window (#2536): CI's books it left idle that long count as free.
+        peak: os.length ? (ciLoad.pcThreads(m.id, Date.now(), RUNNER_POOL.reclaim.afterMs, os.includes('windows'))?.used ?? null) : null,
       },
     ];
   });
@@ -2856,6 +2858,8 @@ function schedPlaces(): WatchPlace[] {
       ...(ci ? { os: ci.os, session: ci.session, msvc: ci.msvc ?? null } : {}),
       threads: pc?.threads ?? storedReport(m)?.threads ?? null,
       measured: pc?.used ?? null,
+      // CI's books the PC left idle over this window count as free (#2536): read as the pool reads it.
+      ...(ci ? { peak: ci.peak ?? null } : {}),
       ...(ci?.share === undefined ? {} : { share: ci.share }),
       off: ci?.off ?? machineOff({ removing: machineCopies.removing(m.id), links: { agent: machines.isOnline(m.id) } }),
     });

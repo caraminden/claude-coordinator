@@ -14,7 +14,7 @@
 import type { SchedKind } from './books.ts';
 import { rank } from './machine-balancer.ts';
 import { SPILL, spillsAt } from './turn-limits.ts';
-import { POOL, SCREENS_AHEAD, slackOf, type Os } from './runner-pool.ts';
+import { POOL, reclaimOf, SCREENS_AHEAD, slackOf, type Os } from './runner-pool.ts';
 import { type Has, lacks } from './machine-needs.ts';
 
 /** The scheduler's numbers, in one place: starting values, changed only here. */
@@ -27,6 +27,8 @@ export const SCHED = {
   ownSlack: POOL.ownSlack,
   /** A running job no sample has shown yet counts by its books on top of the measure this long (Plot 11's). */
   unseenMs: POOL.unseenMs,
+  /** CI's books of jobs that have run `afterMs` count at no more than the whole place's peak over it, within a bound (Plot 11's, #2536: reclaimOf). */
+  reclaim: POOL.reclaim,
   /** New jobs start only while the whole place stays under this share of its threads (the caller passes 0.7 while its owner is busy). */
   share: POOL.pcShare,
   /** Threads a job counts as until its kind key is measured: a turn's 3 is Plot 7's guess, a GPU job's 4 the spec's. */
@@ -121,6 +123,8 @@ export interface Booked {
   seen?: boolean;
   /** Booked but not started yet (a lease): it holds its room and screen, and isn't said to "already run" (#2484). */
   starting?: boolean;
+  /** It has run SCHED.reclaim.afterMs or longer: a CI job's books the place didn't use count as free (#2536). */
+  old?: boolean;
   /** A CI job that draws on the place's screen: one per scheme at a time (#2362). */
   screen?: boolean;
 }
@@ -169,6 +173,8 @@ export interface Place {
   reserve?: number;
   /** Threads the whole place used at its newest sample, everything on it counted; null or left out: its books stand in. */
   measured?: number | null;
+  /** The most the whole place used over SCHED.reclaim.afterMs; null or left out: none of CI's books is reclaimed (#2536). */
+  peak?: number | null;
   /** Free memory in GB at its newest sample; null or left out: not checked. */
   memFree?: number | null;
   /** Why it takes no new job now ("is offline", "is paused"); null: it may. */
@@ -297,6 +303,8 @@ interface Room {
   session: boolean;
   /** Turns there by person. */
   turns: Map<number | null, number>;
+  /** The books of its CI jobs that have run SCHED.reclaim.afterMs (reclaimOf). */
+  old: number;
 }
 
 /**
@@ -308,11 +316,12 @@ interface Room {
 const wholeOf = (seen: number, measured: number | null | undefined) => (measured == null ? seen : Math.round(measured));
 
 function roomOf(p: Place, n: number): Room {
-  const r: Room = { p, n, most: p.threads === null ? Infinity : Math.floor(p.threads * (p.share ?? SCHED.share)) - (p.reserve ?? 0), pc: 0, books: { seen: 0, unseen: 0 }, up: null, guests: 0, kinds: new Map(), mem: p.memFree ?? null, screens: new Set(), ran: new Set(), session: false, turns: new Map() };
+  const r: Room = { p, n, most: p.threads === null ? Infinity : Math.floor(p.threads * (p.share ?? SCHED.share)) - (p.reserve ?? 0), pc: 0, books: { seen: 0, unseen: 0 }, up: null, guests: 0, kinds: new Map(), mem: p.memFree ?? null, screens: new Set(), ran: new Set(), session: false, turns: new Map(), old: 0 };
   let seen = 0;
   let unseen = 0;
   for (const j of p.jobs) {
     book(r, j.kind, j.size, j.seen === false, j);
+    if (j.kind === 'ci' && j.old) r.old += j.size;
     if (j.seen === false) unseen += j.size;
     else seen += j.size;
   }
@@ -334,10 +343,11 @@ function book(r: Room, kind: SchedKind, size: number, unseen: boolean, j: Pick<B
 }
 
 const limitOf = (r: Room, kind: SchedKind) => r.p.takes[kind]?.threads ?? r.p.threads ?? Infinity;
-/** A kind's use there: the larger of its books and its measure (with the books of its jobs no sample has seen). */
+/** A kind's use there: the larger of its books (CI's less what the place left idle of them, reclaimOf) and its measure (with the books of its jobs no sample has seen). */
 function usedOf(r: Room, kind: SchedKind): number {
   const k = r.kinds.get(kind);
-  return Math.max(k?.booked ?? 0, Math.round(r.p.takes[kind]?.measured ?? 0) + (k?.unseen ?? 0));
+  const idle = kind === 'ci' && r.p.threads !== null ? reclaimOf(r.old, r.p.peak, r.p.threads, r.p.share) : 0;
+  return Math.max((k?.booked ?? 0) - idle, Math.round(r.p.takes[kind]?.measured ?? 0) + (k?.unseen ?? 0));
 }
 /** Threads free there for one more job of a kind: within the kind's limit and the whole place's share. */
 const freeOf = (r: Room, kind: SchedKind, forgiven = 0) => Math.max(0, Math.min(limitOf(r, kind) - usedOf(r, kind), r.most - r.pc + forgiven, upFree(r)));

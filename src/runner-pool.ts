@@ -357,7 +357,7 @@ export interface PoolMachine {
   schemes: readonly number[];
   /** Threads CI may use there at most: the owner's CI limit, less the minion turns running there. */
   limit: number;
-  /** Threads free for CI now: `limit` less what CI uses there, booked or measured, whichever is more. */
+  /** Threads free for CI now: `limit` less what CI uses there, booked (less what the PC left idle of it, reclaimOf) or measured, whichever is more. */
   free: number;
   /** P5: the owner's CI limit before minion turns take their share; a job within it waits for room there, never falls back. Left out: `limit`. */
   cap?: number;
@@ -691,7 +691,7 @@ export interface PoolMachineView {
   id: number;
   name: string;
   limit: number;
-  /** The larger of `booked` and `measured`, which `free` is the limit less. */
+  /** The larger of `booked` (less what the PC left idle of it, reclaimOf) and `measured`, which `free` is the limit less. */
   used: number;
   /** Threads the jobs there count as. */
   booked: number;

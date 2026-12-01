@@ -109,7 +109,7 @@ export function lookAt(t: number, key: SchedJob, rows: readonly SchedJob[], plac
     // A row that never started and never ended is not a job still waiting a day on.
     if (r.started_at === null && t - r.asked_at > WATCH.backMs) continue;
     if (r.started_at !== null && r.started_at <= t) {
-      if (!r.exempt) jobs.get(placeOf(r) ?? '')?.push({ kind: r.kind, size: sizeOf(r, f.runs), scheme: r.project_id, person: r.person_id, seen: t - r.started_at >= SCHED.unseenMs });
+      if (!r.exempt) jobs.get(placeOf(r) ?? '')?.push({ kind: r.kind, size: sizeOf(r, f.runs), scheme: r.project_id, person: r.person_id, seen: t - r.started_at >= SCHED.unseenMs, old: t - r.started_at >= SCHED.reclaim.afterMs });
     } else asks.push(askOf(r, f));
   }
   const out = place({ asks, places: places.map((p) => ({ ...p, jobs: jobs.get(p.id)! })), now: t });

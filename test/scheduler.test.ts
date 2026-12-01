@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import fc from 'fast-check';
 import type { SchedKind } from '../src/books.ts';
-import { place as poolPlace, poolRoom, slackOf, type Os, type PoolJob, type PoolMachine } from '../src/runner-pool.ts';
+import { place as poolPlace, poolRoom, reclaimOf, slackOf, type Os, type PoolJob, type PoolMachine } from '../src/runner-pool.ts';
 import { type Answer, type Ask, line, place, type Place, RUNG, rungOf, SCHED } from '../src/scheduler.ts';
 
 const NOW = 1_800_000_000_000;
@@ -41,7 +41,7 @@ const anyAsk = (since: fc.Arbitrary<number>): fc.Arbitrary<Ask> =>
 const sinceAny = fc.integer({ min: NOW - 40 * MIN, max: NOW });
 
 const take = fc.record({ schemes: fc.oneof(fc.constant('all' as const), fc.subarray([1, 2, 3])), threads: fc.integer({ min: 0, max: 32 }), jobs: fc.integer({ min: 0, max: 8 }), measured: fc.integer({ min: 0, max: 32 }) }, { requiredKeys: ['schemes'] });
-const booked = fc.record({ kind: fc.constantFrom(...KINDS), size: fc.integer({ min: 0, max: 8 }), scheme: fc.integer({ min: 1, max: 3 }), person: fc.integer({ min: 1, max: 3 }), seen: fc.boolean(), screen: fc.boolean() }, { requiredKeys: ['kind', 'size'] });
+const booked = fc.record({ kind: fc.constantFrom(...KINDS), size: fc.integer({ min: 0, max: 8 }), scheme: fc.integer({ min: 1, max: 3 }), person: fc.integer({ min: 1, max: 3 }), seen: fc.boolean(), old: fc.boolean(), screen: fc.boolean() }, { requiredKeys: ['kind', 'size'] });
 const anyPlace = (id: string, type: Place['type']): fc.Arbitrary<Place> =>
   fc.record(
     {
@@ -61,6 +61,7 @@ const anyPlace = (id: string, type: Place['type']): fc.Arbitrary<Place> =>
       share: fc.constantFrom(0.7, 0.8),
       reserve: fc.integer({ min: 0, max: 4 }),
       measured: fc.option(fc.integer({ min: 0, max: 32 }), { nil: null }),
+      peak: fc.option(fc.integer({ min: 0, max: 32 }), { nil: null }),
       memFree: fc.option(fc.integer({ min: 0, max: 64 }), { nil: null }),
       off: fc.option(fc.constant('is offline'), { nil: null, freq: 5 }),
       jobs: fc.array(booked, { maxLength: 6 }),
@@ -78,7 +79,9 @@ function use(p: Place, plus: readonly Answer[]) {
       const jobs = p.jobs.filter((j) => j.kind === k);
       const sum = (js: readonly { size: number }[]) => js.reduce((n, j) => n + j.size, 0);
       const added = mine.filter((a) => a.ask.kind === k);
-      const used = Math.max(sum(jobs), (p.takes[k]?.measured ?? 0) + sum(jobs.filter((j) => j.seen === false)));
+      // CI's books of jobs that have run SCHED.reclaim.afterMs count at no more than the place's peak, within reclaimOf's bound (#2536).
+      const idle = k === 'ci' && p.threads !== null ? reclaimOf(sum(jobs.filter((j) => j.old)), p.peak, p.threads, p.share) : 0;
+      const used = Math.max(sum(jobs) - idle, (p.takes[k]?.measured ?? 0) + sum(jobs.filter((j) => j.seen === false)));
       return [k, { used: used + sum(added), count: jobs.length + added.filter((a) => a.size > 0 || !a.ask.needs?.proof).length, added: added.length }];
     }),
   );
@@ -207,6 +210,8 @@ const pc = fc.record({
   cap: fc.option(fc.integer({ min: 0, max: 32 }), { nil: undefined }),
   pcUsed: fc.option(fc.integer({ min: 0, max: 32 }), { nil: undefined }),
   booked: fc.integer({ min: 0, max: 16 }),
+  old: fc.integer({ min: 0, max: 16 }),
+  peak: fc.option(fc.integer({ min: 0, max: 32 }), { nil: undefined }),
   measured: fc.option(fc.integer({ min: 0, max: 16 }), { nil: undefined }),
   off: fc.option(fc.constant('is offline'), { nil: null, freq: 5 }),
   desktop: fc.subarray([1, 2, 3]),
@@ -232,9 +237,11 @@ test("CI jobs on machines are placed exactly as Plot 11's place() places them, r
       pcs.forEach((m, k) => {
         const id = k + 1;
         const limit = Math.min(m.cap ?? m.threads, m.threads);
-        const used = Math.max(m.booked, m.measured ?? 0);
         const most = Math.floor(m.threads * m.share);
         const whole = m.pcUsed !== undefined;
+        // Of its books, those of jobs that have run SCHED.reclaim.afterMs, as the pool's usedNow() counts them (#2536).
+        const old = Math.min(m.old, m.booked);
+        const used = Math.max(m.booked - (whole ? reclaimOf(old, m.peak, m.threads, m.share) : 0), m.measured ?? 0);
         machines.push({
           ...{ id, name: `pc${id}`, priority: m.priority, os: m.os, session: m.session, schemes: m.schemes, limit, cap: limit, off: m.off, desktop: m.session ? m.desktop : [], msvc: m.msvc },
           ...(m.vm === undefined ? {} : { vm: m.vm }),
@@ -247,7 +254,8 @@ test("CI jobs on machines are placed exactly as Plot 11's place() places them, r
           takes: { ci: { schemes: m.schemes, threads: limit, measured: m.measured } },
           threads: whole ? m.threads : null,
           measured: m.pcUsed,
-          jobs: [{ kind: 'ci', size: m.booked }, ...(m.session ? m.desktop : []).map((scheme) => ({ kind: 'ci' as const, size: 0, scheme, screen: true }))],
+          ...(m.peak === undefined ? {} : { peak: m.peak }),
+          jobs: [{ kind: 'ci', size: m.booked - old }, { kind: 'ci', size: old, old: true }, ...(m.session ? m.desktop : []).map((scheme) => ({ kind: 'ci' as const, size: 0, scheme, screen: true }))],
         });
       });
       const jobs: PoolJob[] = js.map((j, k) => ({
@@ -430,4 +438,21 @@ test("an idle VM's fraction of a thread doesn't keep a job that needs all its th
   const e2e = (jobs: Place['jobs']) => place({ asks: [capture(0, 'e2e')], places: [vm(0.1, jobs)], now: NOW })[0].why;
   assert.equal(e2e([{ kind: 'ci', size: 4, scheme: 5, screen: true, seen: false, starting: true }]), "its scheme's desktop jobs ahead of it in line get the screen first on citadel-test-vm");
   assert.equal(e2e([{ kind: 'ci', size: 4, scheme: 5, screen: true, seen: false }]), 'its scheme already runs a desktop job on citadel-test-vm');
+});
+
+test("CI's books a PC left idle for SCHED.reclaim.afterMs count as free for the next job, at most the PC's threads past its share, as in Plot 11's pool (#2536)", () => {
+  // Tonight's cara-desktop: a 17-thread build and a 4-thread bench booked, the whole PC at a few threads (Cara, 2026-11-30 17:47 PST).
+  const desk = (jobs: Place['jobs'], more: Partial<Place> = {}): Place => ({ id: 'm7', type: 'machine', name: 'cara-desktop', os: ['windows'], threads: 32, measured: 6, peak: 8, takes: { ci: { schemes: [3], threads: 32, measured: 3 } }, jobs, ...more });
+  const build = (): Ask => ({ kind: 'ci', key: 'build', scheme: 3, asker: { ship: true }, since: NOW, size: 17, needs: { os: 'windows' } });
+  const at = (p: Place) => place({ asks: [build()], places: [p], now: NOW }).map((a) => [a.state, a.why]);
+  const ran = (old: boolean): Place['jobs'] => [
+    { kind: 'ci', size: 17, scheme: 3, old },
+    { kind: 'ci', size: 4, scheme: 3, old },
+  ];
+  assert.deepEqual(at(desk(ran(false))), [['waiting', 'room on cara-desktop: needs 17 threads, 11 free']], 'young books hold their whole size');
+  // 21 booked, the PC peaked at 8: 13 idle, of which 7 (32 less its share of 25) count: 32 - 14 = 18 free, the share 19.
+  assert.deepEqual(at(desk(ran(true))), [['placed', null]]);
+  assert.deepEqual(at(desk(ran(true), { peak: 16 })), [['waiting', 'room on cara-desktop: needs 17 threads, 16 free']], 'the PC peaked at 16: 5 reclaimed');
+  assert.deepEqual(at(desk(ran(true), { share: 0.7 })), [['waiting', 'room on cara-desktop: needs 17 threads, 11 free']], 'none while its owner is busy');
+  assert.deepEqual(at(desk(ran(true), { peak: null })), [['waiting', 'room on cara-desktop: needs 17 threads, 11 free']], 'none with no reading');
 });

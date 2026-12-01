@@ -552,7 +552,7 @@ function mannersPart(m, c, redraw, host = '') {
       h(
         'p',
         { class: 'muted small' },
-        'Only new work waits; running jobs finish, and the PC stays awake only while one runs. A GPU job also keeps its own job hours; "Run now" skips both. Booking through the scheduler makes your turns, CI, builds, GPU jobs and Windows screens here share one count, and starts your turns here first once perigee fills up; off, each keeps its own.',
+        'Only new work waits; running jobs finish, and the PC stays awake only while one runs. A GPU job also keeps its own job hours; "Run now" skips both. Booking through the scheduler makes your turns, CI, builds, GPU jobs and Windows screens here share one count, and starts your turns here first once perigee fills up; off, each keeps its own. Starting CI jobs by their measured profiles starts one when the measured use of this PC, plus what the jobs running here may still do, stays under 80% of it (90% for a short burst); off, each job counts as a fixed number of threads.',
       ),
     ),
   );

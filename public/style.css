@@ -264,6 +264,10 @@ h2 { font-size: 1.15rem; margin: 0; }
 .codex-switch .codex-usage[data-level="warn"] { color: var(--waiting); }
 .codex-switch .codex-usage[data-level="error"] { color: var(--error); }
 .codex-switch .claude-back { color: var(--done); }
+/* Gemini (#2583): its sign-in code box, and its quotas' levels */
+.gemini-code { flex: 1 1 14rem; min-width: 0; font-family: var(--mono, monospace); }
+.gemini-usage-block dd[data-level="warn"] { color: var(--waiting); }
+.gemini-usage-block dd[data-level="error"] { color: var(--error); }
 /* "Week 9%" → "Week 10%" doesn't nudge the bar: room for "Week 100%" (rule 13). */
 .usage .label { min-width: 9ch; text-align: right; font-variant-numeric: tabular-nums; }
 @media (max-width: 600px) { .usage .track { width: 3rem; } }

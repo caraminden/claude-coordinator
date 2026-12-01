@@ -224,7 +224,7 @@ export const appRoutes: Route[] = [
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' });
       // stream: this tab's id, which its presence heartbeats name (#695).
       const stream = randomUUID();
-      res.write(`data: ${JSON.stringify({ type: 'hello', version: app.assetVersion, usage: app.runner.usageOf(session.uid), codex: app.runner.codexView(session.uid), stream })}\n\n`);
+      res.write(`data: ${JSON.stringify({ type: 'hello', version: app.assetVersion, usage: app.runner.usageOf(session.uid), codex: app.runner.codexView(session.uid), gemini: app.runner.planUsage.geminiView(session.uid), stream })}\n\n`);
       for (const msg of app.presence.snapshot()) if (mayReceive(app.store, session, msg.projectId)) res.write(`data: ${JSON.stringify(msg)}\n\n`);
       app.clients.set(res, session);
       app.presence.open(stream, session.name);

@@ -1,6 +1,7 @@
 // Settings tabs for who is in Citadel: a scheme's members, everyone (admins only), and your own account.
 import { account, ago, api, h, noAutofill, icon, view } from './base.js';
 import { gloss } from './help-words.js';
+import { geminiCard } from './gemini.js';
 import { avatarsCard } from './avatar-card.js';
 import { codexToggle, codexWindowsBlock, renderUsage, setCodex } from './core.js';
 import { PLAN_NAMES } from './claudeusage.js';
@@ -399,6 +400,7 @@ export function accountPage() {
       { class: 'settings-rows' },
       accountRow('spark', 'accent', 'Claude', claudeCard(), '', { part: 'claude-login' }),
       accountRow('key', 'running', 'Codex', codexCard()),
+      accountRow('plug', 'teal', 'Gemini', geminiCard()),
       accountRow('branch', 'ink', 'GitHub', githubCard(), '', { part: 'github-login' }),
       accountRow('globe', 'held', 'OpenRouter', openrouterCard()),
       accountRow('vault', 'done', 'Secrets', secretsCard(), 'Passwords and keys for minions and apps', { part: 'secrets' }),

@@ -51,6 +51,19 @@ export interface CodexUsage {
 
 /** What codexusage.js reads: a CodexUsage that may not say when it was read, or none. */
 export type CodexUsageIn = (Pick<CodexUsage, 'primary' | 'secondary'> & Partial<Pick<CodexUsage, 'updatedAt'>>) | null | undefined;
+/** A person's Gemini usage (src/gemini.ts GeminiUsage, #2583): each quota line of agy's /usage, and the last turn's tokens. */
+export interface GeminiUsage {
+  quotas: { name: string; usedPercent: number | null; resets: string | null }[];
+  tokens: { input: number; output: number; cacheRead: number } | null;
+  updatedAt: number;
+}
+/** A person's Gemini switch as the stream gives it (src/plan-usage.ts geminiView). */
+export interface GeminiState {
+  ready: boolean;
+  why: string | null;
+  on: boolean;
+  usage: GeminiUsage | null;
+}
 /** A person's Codex override as the stream gives it (src/runner.ts codexView). */
 export interface CodexState {
   ready: boolean;

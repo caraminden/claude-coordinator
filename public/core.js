@@ -48,6 +48,7 @@ import { showPart } from './show-part.js';
 import { initAppSwitch } from './appswitch.js';
 import { onPresenceMsg, presenceHello, reportPresence } from './presence.js';
 import { codexLevel, codexTop, codexWindows, windowName } from './codexusage.js';
+import { geminiLines, geminiTop } from './geminiusage.js';
 import { mountLoginMap } from './login-map.js';
 
 /** Every Settings and Orders page's route, built from the one table of pages (settings-pages.js). */
@@ -473,6 +474,7 @@ function connectStream(catchUp = false) {
       if (msg.type === 'codex') renderUsage();
       renderModelPicker();
     }
+    if ((msg.type === 'hello' || msg.type === 'gemini') && 'gemini' in msg) setGemini(msg.gemini);
     if (msg.type === 'hello' || msg.type === 'usage') {
       // Rows of minions that hit the usage limit count down to its reset: they redraw only when the numbers changed (#1532).
       const same = msg.usage === undefined || JSON.stringify(msg.usage) === JSON.stringify(usage);
@@ -656,6 +658,14 @@ setInterval(reloadWhenIdle, 2000);
 /** The person's Codex (#337): { ready, why, on, usage }, or null when nobody is signed in. @type {CodexState | null} */
 export let codex = null;
 let codexHint = '';
+/** The person's Gemini (#2583), as codex: { ready, why, on, usage }. @type {import('./types/usage.js').GeminiState | null} */
+export let gemini = null;
+/** @param {import('./types/usage.js').GeminiState | null | undefined} next */ export function setGemini(next) {
+  gemini = next ?? null;
+  renderUsage();
+  renderModelPicker();
+  dispatchEvent(new Event('citadel-gemini'));
+}
 
 // The usage bars link to Settings → Usage (Cara, 2026-11-17). Settings pages take any scheme's id, so the link uses the one last open.
 /** @type {number | null} */ let usageProject = null;
@@ -720,7 +730,7 @@ export function renderUsage(next = usage) {
       .filter((line) => line != null)
       .join('\n');
   }
-  for (const el of /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('.usage:not(.codex)'))) renderCodexSwitch(el);
+  for (const el of /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('.usage:not(.codex)'))) renderCodexSwitch(el), renderGeminiChip(el);
   for (const el of /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('.codex-toggle'))) syncToggle(el);
   for (const el of /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('.codex-windows'))) fillCodexWindows(el);
 }
@@ -813,6 +823,19 @@ export function codexToggle() {
   cu.textContent = `Codex ${top}%`;
   cu.dataset.level = codexLevel(top);
   cu.title = [...codexWindows(cx.usage).map(windowText), `As of the last Codex turn, ${ago(/** @type {CodexUsage} */ (cx.usage).updatedAt)}`].join('\n');
+}
+
+/** Under each usage bar while Gemini is switched on (#2583): its fullest quota, as Codex's. @param {HTMLElement} meter */
+function renderGeminiChip(meter) {
+  const at = /** @type {HTMLElement} */ (meter.nextElementSibling?.classList.contains('codex-switch') ? meter.nextElementSibling : meter);
+  let sw = at.nextElementSibling?.classList.contains('gemini-switch') ? /** @type {HTMLElement} */ (at.nextElementSibling) : null;
+  if (!sw) at.after((sw = h('div', { class: 'codex-switch gemini-switch', hidden: true }, h('span', { class: 'codex-usage' }))));
+  sw.hidden = !gemini?.on;
+  const top = geminiTop(gemini?.usage);
+  const cu = /** @type {HTMLElement} */ (sw.firstElementChild);
+  cu.textContent = top == null ? 'On Gemini' : `Gemini ${top}%`;
+  cu.dataset.level = top == null ? '' : codexLevel(top);
+  cu.title = [...geminiLines(gemini?.usage), 'Your turns run on Gemini until you switch it off in Settings → Your account.'].join('\n');
 }
 
 /** @param {HTMLInputElement} box */ async function flipCodex(box) {

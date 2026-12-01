@@ -4,7 +4,7 @@
 /** @import { ComposerForm, PendingMessage, SavedItem } from './types/chat.js' */
 /** @import { Ticket } from './types.js' */
 import { account, api, formatSize, h, noAutofill, isCoordinator, me, openView, uploadUrl, view } from './base.js';
-import { codex, reloadWhenIdle, scrollToBottom, sending, setSending } from './core.js';
+import { codex, gemini, reloadWhenIdle, scrollToBottom, sending, setSending } from './core.js';
 import { adoptTicket } from './thread-head.js';
 import { renderTyping } from './thread.js';
 import { base64Url, blobBase64, userBubble } from './bubbles.js';
@@ -1217,7 +1217,15 @@ const CODEX_MODELS = [
 ];
 const EFFORTS = EFFORT_LEVELS;
 /** @param {string} id */
-export const modelName = (id) => [...MODELS, ...CODEX_MODELS].find(([m]) => m === id)?.[1] ?? id;
+export const modelName = (id) => [...MODELS, ...CODEX_MODELS, ...GEMINI_MODELS].find(([m]) => m === id)?.[1] ?? id;
+// Gemini's (#2583, src/gemini.ts GEMINI_MODELS): for people signed in to Antigravity in their own container.
+const GEMINI_MODELS = [
+  ['gemini-4-neon', 'Gemini 4 Neon'],
+  ['gemini-4-carbon', 'Gemini 4 Carbon'],
+  ['gemini-4-hydrogen', 'Gemini 4 Hydrogen'],
+];
+/** Why Gemini can't be picked here, briefly, or null. */
+const geminiBlocked = () => (!gemini ? 'sign in first' : gemini.ready ? null : /container/.test(gemini.why ?? '') ? 'link your Claude first' : 'sign in to Gemini first');
 /** Why Codex can't be picked here, briefly, or null. */
 function codexBlocked() {
   const cx = /** @type {{ ready?: boolean, why?: string } | null} */ (codex);
@@ -1367,6 +1375,7 @@ export function renderModelPicker() {
   const onPhone = phone.matches;
   const defModel = !t.model && t.last_model ? modelName(t.last_model) : onPhone ? 'Default' : 'Model';
   const blocked = codexBlocked();
+  const gBlocked = geminiBlocked();
   model.replaceChildren(
     h('option', { value: '' }, defModel),
     h(
@@ -1379,9 +1388,10 @@ export function renderModelPicker() {
       }),
     ),
     h('optgroup', { label: blocked ? `Codex (${blocked})` : 'Codex' }, ...CODEX_MODELS.map(([id, name]) => h('option', { value: id, disabled: !!blocked && t.model !== id, title: blocked ? `Codex: ${/** @type {{ why?: string } | null} */ (codex)?.why ?? 'sign in to Citadel to use Codex'}` : null }, name))),
+    h('optgroup', { label: gBlocked ? `Gemini (${gBlocked})` : 'Gemini' }, ...GEMINI_MODELS.map(([id, name]) => h('option', { value: id, disabled: !!gBlocked && t.model !== id, title: gBlocked ? `Gemini: ${gemini?.why ?? 'sign in to Citadel to use Gemini'}` : null }, name))),
   );
   // A model set outside these lists (say, by an older version) still shows as itself.
-  if (t.model && ![...MODELS, ...CODEX_MODELS].some(([id]) => id === t.model)) model.append(h('option', { value: t.model }, t.model));
+  if (t.model && ![...MODELS, ...CODEX_MODELS, ...GEMINI_MODELS].some(([id]) => id === t.model)) model.append(h('option', { value: t.model }, t.model));
   model.value = t.model ?? '';
   // Why it runs on this model (#1061): a tooltip on the picker, and a line under the pickers in the phone menu.
   const why = t.picked_because ? `Picked because: ${t.picked_because}` : '';

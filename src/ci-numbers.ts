@@ -104,7 +104,8 @@ export class CiNumbers {
     const have = new Set([PUSH_TO_VERDICT, PUSH_TO_VERDICT_PIPELINE].flatMap((n) => this.store.ciNumberRuns(project.id, n, 'refs/heads/main', 500).map((r) => r.run_id)));
     const fresh = times.filter((t) => !have.has(t.runId)).sort((a, b) => a.at - b.at);
     if (!fresh.length) return;
-    // The run's own suite-time-pipeline row says it was a pipeline ship (no log read); a run with no suite row at all (its suite overlapped another's, or the PC was busy, #1811/#2082, or the upload failed, or a fallback's other run) is filed plain, as old rows are: a known gap, rare, and filing it nowhere would drop the reading (#2221).
+    // #2578: runs on GitHub's runners send no suite-time row (tools/ci-numbers.sh skips there), so the poll reads their tier from the shard log and sets `pipeline`; an own-runner run's suite-time-pipeline row still counts.
+    // A run with neither (no suite row at all: its suite overlapped another's, or the PC was busy, #1811/#2082, or the upload failed) is filed plain, as old rows are: a known gap, rare, and filing it nowhere would drop the reading (#2221).
     const pipeline = new Set(
       this.store.ciNumberRunIds(
         project.id,
@@ -115,7 +116,7 @@ export class CiNumbers {
     const names = this.store.ciNumberNames(project.id);
     let room = LIMITS.series - names.length;
     const rows = fresh
-      .map((t) => ({ name: pipeline.has(t.runId) ? PUSH_TO_VERDICT_PIPELINE : PUSH_TO_VERDICT, t }))
+      .map((t) => ({ name: t.pipeline || pipeline.has(t.runId) ? PUSH_TO_VERDICT_PIPELINE : PUSH_TO_VERDICT, t }))
       .filter(({ name }) => {
         if (names.includes(name)) return true;
         if (room < 1) return false;
@@ -130,6 +131,11 @@ export class CiNumbers {
       const [name, ref] = key.split('\t');
       this.check(project, name, ref);
     }
+  }
+
+  /** Of these runs, the ones whose push-to-verdict is kept already (the poll reads a log only for the rest, #2578). */
+  kept(project: Project, runIds: number[]): number[] {
+    return [PUSH_TO_VERDICT, PUSH_TO_VERDICT_PIPELINE].flatMap((n) => this.store.ciNumberRunIds(project.id, n, runIds));
   }
 
   /** A ship's land/<branch> run is main's next commit (tools/land.sh pushes the commit it is about to land there), so it is main's line; a build's ship run keeps its own ref (#2082). */

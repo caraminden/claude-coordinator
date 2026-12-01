@@ -2649,3 +2649,29 @@ test('ships sealed on starved runners make one problem: their Taskmaster hears i
     outbox.stop();
   }
 });
+
+test("a ship's push-to-verdict is handed over with its tier from a shard's log, only for runs not kept yet, and a run whose log didn't come waits (#2578)", async () => {
+  const w = world();
+  const ghJob = (run_id: number, name: string) => job({ run_id, name, runner_name: 'GitHub Actions 5', labels: ['ubuntu-latest'], created_at: iso(30 * MIN), completed_at: iso(27 * MIN) });
+  const land = (id: number, n: number) => runOf({ id, name: 'tests', workflow_id: 9, head_branch: `land/ticket/${n}-x`, head_sha: `${n}`.repeat(10), created_at: iso(30 * MIN), updated_at: iso(27 * MIN) });
+  const runs = [land(101, 1), land(102, 2), land(103, 3), land(104, 4), land(105, 5)];
+  w.gh.runs = runs;
+  const logs = new Map<number, string | null>();
+  for (const r of runs) {
+    const j = ghJob(r.id, 'shard (0)');
+    w.gh.jobs.set(r.id, [ghJob(r.id, 'times'), j]);
+    logs.set(j.id, r.id === 101 ? 'x\nrun-tests: tier all (pipeline test files included): tools/land.sh is a pipeline file\n' : r.id === 103 ? null : r.id === 104 ? 'a log with no tier line' : 'run-tests: tier product (the 48 pipeline test files left out): this change touches nothing in tools/pipeline-files.txt\n');
+  }
+  const read: number[] = [];
+  const got: Record<number, boolean | undefined> = {};
+  const health = new CiHealth(w.store, {
+    ...w.deps,
+    log: async (_s: string, id: number) => (read.push(id), logs.get(id) ?? null),
+    shipKept: () => [105],
+    shipTimes: (_p: unknown, times: { runId: number; pipeline?: boolean }[]) => void times.forEach((t) => (got[t.runId] = t.pipeline)),
+  });
+  await health.tick(NOW);
+  // 101 pipeline, 102 product, 103 (log never came) held back for the next poll, 104 no tier line (plain), 105 kept already (no log read).
+  assert.deepEqual(got, { 101: true, 102: undefined, 104: undefined, 105: undefined });
+  assert.equal(read.length, 4);
+});

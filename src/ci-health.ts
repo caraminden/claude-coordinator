@@ -132,7 +132,7 @@ export {
   itemKey,
 } from './ci-problems.ts';
 import { runningWhy } from './ci-why.ts';
-import { branchTips, type CiView, fallbackStreak, fallbacksOf, type GhBody, type GhNote, type Job, movedRuns, pendingRuns, poolMachineName, type Run, type Runner, runKind, runMinion, runningNow, type ShipTime, shipTimes, viewRun } from './ci-view.ts';
+import { branchTips, type CiView, fallbackStreak, fallbacksOf, type GhBody, type GhNote, type Job, movedRuns, pendingRuns, poolMachineName, type Run, type Runner, runKind, runMinion, runningNow, type ShipTime, shipTiers, shipTimes, viewRun } from './ci-view.ts';
 import type { RetroLine } from './land-reds.ts';
 export { type CiView, type Job, type Run, type Runner, runKind, runMinion, runningNow, type ViewRun } from './ci-view.ts';
 import { type LandSeen, type LandState, newLandState, landStep, landProblems, ownFallbackProblems } from './ci-land-gate.ts';
@@ -316,6 +316,8 @@ export interface CiHealthDeps {
   retro?: (project: Project, since: number, now: number) => Promise<RetroLine[]>;
   /** #2231: each poll's ship runs' push-to-verdict, for the Numbers tab (CiNumbers.own); none, and they aren't kept. */
   shipTimes?: (project: Project, times: ShipTime[]) => void;
+  /** Of these ship runs, the ones whose push-to-verdict is kept already (#2578): no log is read for them. */
+  shipKept?: (project: Project, runIds: number[]) => number[];
 }
 
 /**
@@ -657,7 +659,12 @@ export class CiHealth {
     out.push(...ownFallbackProblems(fallbackStreak(runs, all, fallbacks), now));
     const times = shipTimes(runs, all, fallbacks, now);
     const moved = movedRuns(runs, fallbacks);
-    if (times.length) this.deps.shipTimes?.(p, times);
+    const kept =
+      this.deps.shipKept?.(
+        p,
+        times.map((t) => t.runId),
+      ) ?? [];
+    if (times.length) this.deps.shipTimes?.(p, await shipTiers(times, all, kept, (id) => this.logOf(slug, id, as)));
     const shown: CiView['workflows'] = [];
     for (const w of workflows) {
       if (String(w.path ?? '').endsWith(`/${HEAVY_WORKFLOW}`)) continue; // minions' own commands: no verdict on main to show

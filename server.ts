@@ -2167,6 +2167,7 @@ const ciHealth = new CiHealth(store, {
   longs: () => longJobs.list(),
   retro: (p, since, now) => readRetro(projectSharedDir(DATA_DIR, p.id), since, now),
   shipTimes: (p, times) => ciNumbers.own(p, times),
+  shipKept: (p, runIds) => ciNumbers.kept(p, runIds),
   // A scheme is fine while a machine can take its jobs (Build 11, the runner pool); read once requests come in, after runnerPool is set up below.
   pool: (p) => runnerPool.able(p.id),
   poolRefusals: (p) => runnerPool.refusals(p.id),

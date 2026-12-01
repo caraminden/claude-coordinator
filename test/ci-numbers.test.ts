@@ -406,3 +406,30 @@ test('a streak of pipeline-kind ships after plain ones is its own series and fla
   assert.equal(store.ciNumbers(p.id, 'push-to-verdict').length, 12);
   assert.equal(store.ciNumbers(p.id, 'push-to-verdict-pipeline').length, 4);
 });
+
+test("a ship the poll read as pipeline-tier from its job log is push-to-verdict-pipeline with no suite row, GitHub's runners sending none (#2578)", () => {
+  const store = new Store(join(root, 'push-to-verdict-log.db'));
+  const p = store.createProject('Peek', 'https://github.com/caraminden/peek-auras', null);
+  const numbers = new CiNumbers(store, () => Date.UTC(2026, 11, 1));
+  const told: number[] = [];
+  numbers.onStep = (_p, step) => told.push(step.level);
+  const at = (i: number) => Date.UTC(2026, 11, 1, 0, i);
+  const ship = (id: number, value: number, pipeline?: boolean) => ({ runId: id, sha: `s${id}`, branch: `land/ticket/${id}-a`, workflow: 'tests on GitHub', at: at(id), value, pipeline });
+  // No suite-time or suite-time-pipeline row at all: the run's log said which kind it was.
+  numbers.own(
+    p,
+    Array.from({ length: 12 }, (_, i) => ship(i + 1, 170 + (i % 3), false)),
+  );
+  numbers.own(
+    p,
+    [13, 14, 15, 16].map((i) => ship(i, 250, true)),
+  );
+  assert.deepEqual(told, []);
+  assert.equal(store.ciNumbers(p.id, 'push-to-verdict').length, 12);
+  assert.equal(store.ciNumbers(p.id, 'push-to-verdict-pipeline').length, 4);
+  // What is kept is told to the poll, so it reads no log for it again.
+  assert.deepEqual(
+    numbers.kept(p, [1, 13, 99]).sort((a, b) => a - b),
+    [1, 13],
+  );
+});

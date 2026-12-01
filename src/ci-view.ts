@@ -203,6 +203,8 @@ export interface ShipTime {
   workflow: string;
   at: number;
   value: number;
+  /** #2578: the run's own log said its suite included the pipeline's test files ("tier all"); set by the poll for GitHub's runs, which send no suite-time row. */
+  pipeline?: boolean;
 }
 /**
  * The last day's ship runs' push-to-verdict, for the Numbers tab: each `land/` run that ended green or red, on GitHub or the
@@ -225,6 +227,33 @@ export function shipTimes(runs: Run[], jobs: Job[], fallbacks: Fallback[], now: 
     const from = prev && moved.has(prev.id) && Date.parse(r.created_at) - Date.parse(prev.created_at) <= FALLBACK_MS ? Date.parse(prev.created_at) : Date.parse(r.created_at);
     const end = Date.parse(r.created_at) + shape.secs * 1000;
     out.push({ runId: r.id, sha: r.head_sha, branch: r.head_branch, workflow: `${r.name} on ${shape.where === 'github' ? 'GitHub' : 'own runners'}`, at: end, value: Math.round((end - from) / 1000) });
+  }
+  return out;
+}
+
+/**
+ * #2578: each new GitHub ship run with its tier ("tier all" = pipeline-tier) from a shard's `run-tests: tier` log line, the one
+ * signal a run on GitHub's runners still has (they can't upload a suite-time row). A run whose logs didn't come waits for the next
+ * poll (the window is a day, so it is bounded); one whose logs came with no tier line is plain, as a no-suite-row run always was.
+ */
+export async function shipTiers(times: ShipTime[], all: Job[], kept: number[], readLog: (jobId: number) => Promise<string | null>): Promise<ShipTime[]> {
+  const out: ShipTime[] = [];
+  for (const t of times) {
+    if (kept.includes(t.runId) || !t.workflow.endsWith(' on GitHub')) {
+      out.push(t);
+      continue;
+    }
+    const shards = all.filter((j) => j.run_id === t.runId && j.conclusion !== 'skipped' && /^shard\b/.test(j.name)).slice(0, 3);
+    let tier: string | undefined;
+    let unread = false;
+    for (const j of shards) {
+      const log = await readLog(j.id);
+      if (log == null) unread = true;
+      else tier = /run-tests: tier (all|product)\b/.exec(log)?.[1];
+      if (tier) break;
+    }
+    if (!tier && (unread || !shards.length)) continue;
+    out.push(tier === 'all' ? { ...t, pipeline: true } : t);
   }
   return out;
 }

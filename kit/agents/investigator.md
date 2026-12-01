@@ -22,20 +22,20 @@ environment; the database view masks them, leave it so.
 Open the source that matches the question first; the others only when a line is missing.
 
 - **Database** (every scheme's chat, so a Citadel admin's or Citadel scheme member's turn only).
-  `sqlite3 -readonly ~/.local/share/claude-coordinator/coordinator.db "<SQL>"`. In a person's
-  container that file is not visible (`unable to open database file`): say so in one line
-  and use the `host_check` tool with `what: "db"` and the same SQL (at most 1,000 rows, secrets
-  shown as `[hidden]`). If `host_check` refuses the turn, say that and stop on that source.
+  `citadel-db "<SQL>"`, from any turn (perigee, a person's container or a lent machine) and its
+  Grunts: one read-only statement, at most 1,000 rows, secrets shown as `[hidden]`. With only MCP
+  tools, the `host_check` tool with `what: "db"` and the same SQL does the same. If it refuses the
+  turn, say that and stop on that source. Not found (an older turn): `sqlite3 -readonly
+  ~/.local/share/claude-coordinator/coordinator.db "<SQL>"` on perigee.
   Times are epoch milliseconds: `datetime(x/1000,'unixepoch','-8 hours')` is PST until
   2027-03-14, then use `-7` for PDT.
   - `tickets`: one row per minion. `id` is the internal id, `number` the #N people see (per
     scheme, `project_id`); `state`, `note`, `status`, `branch`, `model`, `effort`, `created_at`,
     `updated_at`, `closed_at`. Map #N to `id` first: `SELECT id FROM tickets WHERE project_id=<scheme> AND number=<N>`
     (your own scheme's id is in the worktree path, `projects/<id>/`).
-  - `events`: the chat and turn stream, in its own file beside it, `events.db`: open that file
-    (`sqlite3 -readonly -safe ~/.local/share/claude-coordinator/events.db`) and map #N to `ticket_id`
-    from the main file first; `-safe` refuses ATTACH, so a join across both files is `host_check`'s (it
-    attaches events.db for you). The main file's `events_old`, if any, is a stale copy from before the move (the server drops it at start). `ticket_id` is the internal id, `kind` is `claude`
+  - `events`: the chat and turn stream, in its own file beside it, `events.db`, which `citadel-db`
+    attaches for you: `citadel-db "SELECT … FROM events WHERE ticket_id = …"` works, joins too (with
+    `sqlite3` open that file, `-safe`, and map #N to `ticket_id` from the main file first). The main file's `events_old`, if any, is a stale copy from before the move (the server drops it at start). `ticket_id` is the internal id, `kind` is `claude`
     (the model's raw messages, tool calls and results as JSON in `data`), `note`, `user_message`,
     `question`, `question_result`, `plan`, `plan_result`, `approval`, `approval_result`, `error`,
     `replaced`, `fresh`, `strike`. Cut `data` with `substr(data,1,300)`; a `claude` event is

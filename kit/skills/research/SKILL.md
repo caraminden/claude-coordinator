@@ -83,7 +83,7 @@ date, so the earlier report stays:
 ## Numbers carry their query
 
 Every number in a report (a count, price, percentage, duration, cost) gets a numbered footnote
-holding the query or command that produced it, and the date it ran: "[1] `sqlite3 -readonly … 'select count(*) …'`, ran
+holding the query or command that produced it, and the date it ran: "[1] `citadel-db 'select count(*) …'`, ran
 2026-11-19". A number from a page cites that page's link and date. A number with no footnote is
 marked "my guess" in the text.
 

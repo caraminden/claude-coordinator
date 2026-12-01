@@ -543,6 +543,7 @@ const READ_ONLY_COMMANDS = [
     'systemctl --user list-units',
     'systemctl --user list-timers',
     'sqlite3 -readonly -safe',
+    'citadel-db',
     'sqlite3 -safe -readonly',
     'gh pr view',
     'gh pr list',

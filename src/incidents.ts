@@ -531,7 +531,7 @@ export function render(incident: Open, from: number, to: number, g: Gathered, db
     '',
     '## Reading more',
     '',
-    `- \`sqlite3 -readonly ${dbPath} "SELECT datetime(at/1000,'unixepoch'), kind, commit_sha, detail FROM health_events WHERE at BETWEEN ${from} AND ${to} ORDER BY at"\``,
+    `- \`citadel-db "SELECT datetime(at/1000,'unixepoch'), kind, commit_sha, detail FROM health_events WHERE at BETWEEN ${from} AND ${to} ORDER BY at"\``,
     `- \`journalctl --user -u ${UNIT} --since @${sec(from)} --until @${sec(to)}\``,
     `- \`gh run list --created ${new Date(from).toISOString()}..${new Date(to).toISOString()} -L 200\``,
     '',

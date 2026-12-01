@@ -447,7 +447,7 @@ export class DeployWatch {
 
   private message(head: string, s: Suspect, suspects: Suspect[], unowned: { sha: string }[], found: Finding[], w: Watched, len: number, woken: boolean, from = w.at): string {
     const tops = found.flatMap((f) => f.top.map((t) => `- ${t.n}× ${t.detail.slice(0, 300)}`));
-    const sql = `sqlite3 -readonly ${this.d.dbPath} "SELECT datetime(at/1000, 'unixepoch'), kind, commit_sha, detail FROM health_events WHERE at >= ${w.at - len} AND at < ${from + len} ORDER BY at"`;
+    const sql = `citadel-db "SELECT datetime(at/1000, 'unixepoch'), kind, commit_sha, detail FROM health_events WHERE at >= ${w.at - len} AND at < ${from + len} ORDER BY at"`;
     const others = suspects.filter((o) => o !== s).map((o) => `#${o.number ?? o.ticketId} (${o.commits.length})`);
     return [
       head,

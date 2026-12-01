@@ -2773,7 +2773,7 @@ function poolPcs(): PoolPc[] {
         // On a test-box VM nobody sits at, running no turn or build of Citadel's, readings from before its CI went quiet are the ended job's own (#2363).
         pc: os.length ? withBuilds(m.id, ciLoad.pcThreads(m.id, Date.now(), RUNNER_POOL.pcWindowMs, os.includes('windows'), isVm(m) && !store.machineJobs({ machine: m.id, states: ['starting', 'running'] }, 1).length ? runnerPool.quietSince(m.id) : 0)) : undefined,
         // The most the whole PC read over the reclaim window (#2536): CI's books it left idle that long count as free.
-        peak: os.length ? (ciLoad.pcThreads(m.id, Date.now(), RUNNER_POOL.reclaim.afterMs, os.includes('windows'))?.used ?? null) : null,
+        peak: os.length ? ciLoad.pcPeak(m.id, Date.now(), RUNNER_POOL.reclaim.afterMs, os.includes('windows')) : null,
       },
     ];
   });

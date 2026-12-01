@@ -23,6 +23,8 @@ const DAY_MS = 24 * 3600_000;
 const BUCKET_MS = 5 * MIN;
 // A sample older than this isn't "now": the agent posts every 30 seconds.
 const STALE_MS = 3 * MIN;
+// Two whole-PC readings further apart than this left a stretch unmeasured: two of the agent's 30-second posts missed.
+const GAP_MS = 75_000;
 
 // The rule's starting values (Josh approved the plan, 2026-11-11). Looked at over WINDOW_MS:
 export const WINDOW_MS = 15 * MIN;
@@ -506,6 +508,27 @@ export class CiLoad {
    * `since`: readings before it don't count (the newest always does), as on a test-box VM whose CI just went quiet (#2363).
    */
   pcThreads(machineId: number, now = Date.now(), windowMs = 60_000, windows = false, since = 0): PcUse | null {
+    const mine = this.pcReadings(machineId, now, windows);
+    const newest = mine.at(-1);
+    if (!newest) return null;
+    const window = mine.filter((r) => newest.at - r.at <= windowMs && r.at >= since);
+    return { threads: newest.threads, used: Math.max(...(window.length ? window : [newest]).map((r) => r.used)) };
+  }
+
+  /**
+   * The most the whole PC read over the whole of `windowMs` (#2536: CI's idle books), or null unless its readings cover it:
+   * one from its start, one from its end and no gap between them past GAP_MS, so a quiet reading after an agent's silence
+   * can't vouch for minutes nobody measured.
+   */
+  pcPeak(machineId: number, now = Date.now(), windowMs = STALE_MS, windows = false): number | null {
+    const window = this.pcReadings(machineId, now, windows).filter((r) => now - r.at <= windowMs);
+    if (!window.length || now - window[0].at < windowMs - GAP_MS || now - window.at(-1)!.at > GAP_MS) return null;
+    if (window.some((r, i) => i > 0 && r.at - window[i - 1].at > GAP_MS)) return null;
+    return Math.max(...window.map((r) => r.used));
+  }
+
+  /** One machine's whole-PC readings of the last STALE_MS, oldest first, of the OS that speaks for it (pcThreads). */
+  private pcReadings(machineId: number, now: number, windows: boolean) {
     if (!this.pcSeen) {
       this.flush();
       this.pcSeen = new Map();
@@ -513,11 +536,7 @@ export class CiLoad {
     }
     const seen = (this.pcSeen.get(machineId) ?? []).filter((r) => now - r.at <= STALE_MS);
     const os = windows || seen.some((r) => r.os === 'windows') ? 'windows' : 'linux';
-    const mine = seen.filter((r) => r.os === os);
-    const newest = mine.at(-1);
-    if (!newest) return null;
-    const window = mine.filter((r) => newest.at - r.at <= windowMs && r.at >= since);
-    return { threads: newest.threads, used: Math.max(...(window.length ? window : [newest]).map((r) => r.used)) };
+    return seen.filter((r) => r.os === os);
   }
 
   /**

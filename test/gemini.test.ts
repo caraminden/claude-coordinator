@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -62,7 +63,7 @@ test('the usage report reads each line with a percent, "left" as the rest of 100
 });
 
 /** A GeminiLink over a fake container: `models` is what `agy models` answers. */
-function link(opts: { container?: boolean; running?: boolean; models?: { code: number; out: string } }) {
+function link(opts: { container?: boolean; running?: boolean; models?: { code: number; out: string } }, run?: typeof spawn) {
   const settings = new Map<string, unknown>();
   const calls: string[][] = [];
   const looked: string[] = [];
@@ -78,7 +79,7 @@ function link(opts: { container?: boolean; running?: boolean; models?: { code: n
       return { code: 0, stdout: '', stderr: '' };
     },
   };
-  const l = new GeminiLink(claude, { get: (k) => settings.get(k), set: (k, v) => (v === null ? settings.delete(k) : settings.set(k, v)) }, containers);
+  const l = new GeminiLink(claude, { get: (k) => settings.get(k), set: (k, v) => (v === null ? settings.delete(k) : settings.set(k, v)) }, containers, run);
   return { l, settings, calls, looked };
 }
 
@@ -117,6 +118,38 @@ test('whether a person is signed in is what their agy says, and only in their ow
 
   yes.l.signedOut(1);
   assert.equal(yes.l.status(1).state, 'not linked', 'a turn that found them signed out');
+});
+
+/** podman as agy 1.5.21 answers it: on a terminal (under `script`) agy shows Google's link and reads the code; with
+ * plain pipes it refuses at once and never reads one. Run in Node, so no fake executable on disk. */
+const AGY = `const args = process.argv.slice(1).join(' ');
+if (!args.includes('script -qefc')) { console.error("Error: authentication required. Run 'agy' to log in, then retry."); process.exit(1); }
+process.stdout.write('Authentication required. Please visit the URL to log in:\\r\\n  https://accounts.google.com/o/oauth2/auth?x=1\\r\\nOr, paste the authorization code here and press Enter:');
+let code = '';
+process.stdin.on('data', (d) => {
+  code += d;
+  if (!code.includes('\\n')) return;
+  if (code.trim() === 'GOODCODE1234') { process.stdout.write('Weekly quota: 3% used\\r\\n'); process.exit(0); }
+  console.log('Error: authentication failed: token exchange failed: oauth2: "invalid_grant" "Malformed auth code."');
+  process.exit(1);
+});`;
+const podmanLike = ((_cmd: string, args: readonly string[], opts: object) => spawn(process.execPath, ['-e', AGY, ...args], opts)) as typeof spawn;
+
+test("signing in runs agy on a terminal, so Google's link shows and the pasted code reaches it", async () => {
+  const usage: string[] = [];
+  const good = link({}, podmanLike);
+  assert.equal((await good.l.link(1, (t) => usage.push(t))).state, 'waiting');
+  const waiting = good.l.status(1);
+  assert.equal(waiting.state === 'waiting' && waiting.url, 'https://accounts.google.com/o/oauth2/auth?x=1');
+  good.l.code(1, 'GOODCODE1234');
+  await until('signed in', () => good.l.status(1).state === 'linked');
+  assert.deepEqual(usage, ['Weekly quota: 3% used'], 'the usage report, with no carriage returns');
+
+  const bad = link({}, podmanLike);
+  await bad.l.link(1);
+  bad.l.code(1, 'WRONGCODE1234');
+  await until('the sign-in ended', () => bad.l.status(1).state === 'not linked');
+  assert.match(bad.l.status(1).error ?? '', /didn't accept that code/);
 });
 
 test('a pasted code with no sign-in waiting is refused before agy sees it', () => {

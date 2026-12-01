@@ -40,18 +40,23 @@ export const geminiLinkedKey = (uid: number) => `gemini:linked:user:${uid}`;
 const USAGE_EVERY_MS = 5 * 60_000;
 /** agy's own wait for the pasted code, from when it shows the link. */
 const CODE_WAIT_MS = 60_000;
+/** agy signs in only on a terminal: with plain pipes it refuses at once and never reads the pasted code (#2583, checked
+ * against agy 1.5.21). `script` gives it one; `stty -echo` keeps the pasted code out of what it prints. */
+export const SIGN_IN = ['script', '-qefc', 'stty -echo; exec agy -p /usage', '/dev/null'];
 
 export class GeminiLink {
   private logins = new Map<number, Login>();
   private usageAt = new Map<number, number>();
   private claude: GeminiClaude;
   private containers: GeminiContainers;
+  private run: typeof spawn;
   private get: (k: string) => unknown;
   private set: (k: string, v: unknown) => void;
 
-  constructor(claude: GeminiClaude, settings: { get: (k: string) => unknown; set: (k: string, v: unknown) => void }, containers: GeminiContainers = new Containers()) {
+  constructor(claude: GeminiClaude, settings: { get: (k: string) => unknown; set: (k: string, v: unknown) => void }, containers: GeminiContainers = new Containers(), run: typeof spawn = spawn) {
     this.claude = claude;
     this.containers = containers;
+    this.run = run;
     this.get = settings.get;
     this.set = settings.set;
   }
@@ -93,7 +98,7 @@ export class GeminiLink {
     try {
       await this.claude.ensure(uid);
       if (this.logins.get(uid) !== login) return this.status(uid);
-      const child = spawn('podman', ['exec', '-i', this.claude.name(uid), 'agy', '-p', '/usage'], { stdio: ['pipe', 'pipe', 'pipe'] });
+      const child = this.run('podman', ['exec', '-i', this.claude.name(uid), ...SIGN_IN], { stdio: ['pipe', 'pipe', 'pipe'] });
       login.child = child;
       await new Promise<void>((resolve) => {
         const timer = setTimeout(() => {
@@ -102,7 +107,7 @@ export class GeminiLink {
           resolve();
         }, 60_000);
         const take = (buf: Buffer) => {
-          login.out = (login.out + stripAnsi(buf.toString())).slice(-20_000);
+          login.out = (login.out + stripAnsi(buf.toString()).replaceAll('\r', '')).slice(-20_000);
           const url = signInUrl(login.out);
           if (url && !login.url) {
             Object.assign(login, { url, until: Date.now() + CODE_WAIT_MS });
@@ -190,6 +195,7 @@ export function signInUrl(out: string): string | null {
 /** The usage report in a `/usage` run's output: everything but its sign-in lines. */
 export function usageText(out: string): string {
   return out
+    .replace(/^[\s\S]*press Enter:/, '') // the pasted code isn't echoed, so the report starts on the prompt's line
     .split('\n')
     .filter((l) => !/Authentication required|Please visit the URL|https:\/\/|Waiting for authentication|paste the authorization code/.test(l))
     .join('\n')
@@ -221,6 +227,7 @@ export function parseUsage(text: string, now = Date.now()): GeminiUsage {
 
 function signInError(code: number | null, out: string, sent: boolean): string {
   if (code === 127 || /executable file .*not found|agy: not found/i.test(out)) return 'Your container is from before Gemini was added: it updates once no turns run in it. Try again then.';
+  if (sent && /invalid_grant|Malformed auth code/i.test(out)) return "Google didn't accept that code. Start again, sign in, and paste the whole code Google shows.";
   if (/timed out|interrupted/i.test(out)) return sent ? "Google didn't take that code in time. Start again and paste the code as soon as Google shows it." : 'Google waits only 60 seconds for the code. Start again, and paste the code as soon as Google shows it.';
   return `Gemini's sign-in ended (${code === null ? 'stopped' : `exit ${code}`}) without signing in: ${lastLines(usageText(out))}`;
 }

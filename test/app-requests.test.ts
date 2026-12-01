@@ -365,6 +365,7 @@ test('the contraption_request tool says what came back', async () => {
     assert.equal(await call({ app: 'peek', request: 'captures' }), 'peek answered at once (rq_1). Note: "Latest 1"\nFiles, in this scheme\'s shared folder: inbox/peek/cara/request-rq_1/snap.png');
     const waiting = await call({ app: 'peek', request: 'clips' });
     assert.match(waiting, /^peek needs cara to do something there \(rq_2\): "Record 1 clip"\./);
+    // kit/hooks/answer-check.ts reads "posted a request card" in this answer as the by-hand step's card (#2551).
     assert.match(waiting, /Citadel already posted a request card for it in this chat and a Needs-you row for cara/, 'names the card Citadel posts');
     assert.match(waiting, /don't post a card of your own/, 'says not to post another');
     assert.ok(waiting.includes('[Open the request in peek](#/apps/peek?to=x)'), 'hands back a ready-made markdown link');

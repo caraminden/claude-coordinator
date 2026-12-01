@@ -114,3 +114,56 @@ test('run as the hook it prints one decision and exits 0: allow, deny, garbage i
   assert.match(none.reason!, /tripwire file/);
   assert.equal(hook(JSON.stringify(call('run_command', { CommandLine: 'ls' })), join(root, 'missing.json')).decision, 'deny');
 });
+
+// citadel-gemini-review's run (#2589): mode "review" is read-only, since agy has no sandbox of its own.
+const review = { ...cfg, mode: 'review', mcp: [], rules: [] };
+const reviewRun = (name: string, args?: Record<string, unknown>) => check(call(name, args), review);
+const reviewDenied = (name: string, args: Record<string, unknown> | undefined, why: RegExp) =>
+  assert.rejects(
+    () => reviewRun(name, args),
+    (e: Error) => why.test(e.message),
+  );
+
+test('a review reads: git diff and log, rg, sed line prints, pipes and > /dev/null, and the file read tools', async () => {
+  for (const c of ['git diff main...HEAD -- src/a.ts | head -50', 'git -C src log --oneline -5 && git show HEAD:README.md', "rg -n 'x' src 2>/dev/null", "sed -n '1,40p' README.md", "sed -n -e '5,+3p;40p' a.ts", 'find src -name "*.ts" | wc -l', 'git status; git branch --show-current', 'cd src && ls -la'])
+    await reviewRun('run_command', { CommandLine: c, Cwd: worktree });
+  await reviewRun('read_file', { Path: `${worktree}/README.md` });
+  await reviewRun('grep_search', { SearchDirectory: worktree, Query: 'x' });
+  await reviewRun('update_steps', { steps: [] });
+});
+
+test('a review writes nothing and runs nothing else: edits, redirects, writing options, other programs, $(…), MCP and the web', async () => {
+  const cases: [string, RegExp][] = [
+    ["sed -n '1,20p' a.ts > out", /Redirects write files/],
+    ['git diff >> notes.md', /Redirects write files/],
+    ["sed -i 's/a/b/' a.ts", /sed -i/],
+    ["sed -n '1w /tmp/x' a.ts", /only line prints/],
+    ['find . -name x -delete', /find may only list/],
+    ['find . -exec rm {} ;', /find may only list/],
+    ['sort -o out a.txt', /sort -o writes/],
+    ['uniq a.txt out.txt', /second file is its output/],
+    ['rg --pre ./run x', /rg --pre/],
+    ['git commit -m x', /git commit is not one/],
+    ['git -c core.pager=sh log', /git -c is off/],
+    ['git diff --output=x', /--output/],
+    ['git branch new-one', /only lists branches/],
+    ['git grep -O x', /pager/],
+    ['node -e "1"', /node is not one/],
+    ['touch a', /touch is not one/],
+    ['cat $(echo a)', /\$\(…\)|Variables/],
+    ['cat $FILE', /Variables/],
+    ['FOO=1 git diff', /Setting variables/],
+    ['git diff &', /"&" are off/],
+    ['(git diff)', /are off/],
+  ];
+  for (const [c, why] of cases) await reviewDenied('run_command', { CommandLine: c, Cwd: worktree }, why);
+  await reviewDenied('write_file', { Path: `${worktree}/a.ts`, Content: 'x' }, /read-only/);
+  await reviewDenied('edit_file', { Path: `${worktree}/a.ts` }, /read-only/);
+  await reviewDenied('call_mcp_tool', { ServerName: 'thread', ToolName: 'echo_tool' }, /read-only/);
+  await reviewDenied('search_web', { query: 'x' }, /read-only/);
+  await reviewDenied('manage_task', { Action: 'stop' }, /read-only/);
+  // The tripwire's own blocks still hold under the read-only list.
+  await reviewDenied('read_file', { Path: `${home}/.ssh/id_rsa` }, /SSH keys/);
+  await reviewDenied('run_command', { CommandLine: 'cat ~/.ssh/id_rsa' }, /SSH keys/);
+  await reviewDenied('run_command', { CommandLine: 'cat ~/.gemini/config/hooks.json' }, /off limits/);
+});

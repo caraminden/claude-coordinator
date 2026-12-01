@@ -80,7 +80,7 @@ checks it (the lenses' "Fix proofs"), and the base check in
 
 **Open `references/review-extras.md` when one applies:**
 - **A feeder** (your base is `build/<n>`): reviewed on the build's tip, with two more brief lines.
-- **Codex second opinion (light and deep):** run `citadel-codex-review --check` on every light or deep review; open it when that prints `ready`.
+- **Codex and Gemini second opinions (light and deep):** run `citadel-codex-review --check` and `citadel-gemini-review --check` on every light or deep review; open it when either prints `ready`.
 - **Tests against the base (light and deep):** when the diff adds or changes tests.
 - **Fresh eyes:** any feature (the minion's `type`, or the kind the brief names), even with the pre-ship review off: the reference says which are small enough to skip.
 

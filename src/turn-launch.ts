@@ -214,8 +214,12 @@ export function pinTurnFiles(dataDir: string): TurnPins {
   const CODEX_REVIEW = pinnedCopy('codex-review.ts');
   const CODEX_TURN = pinnedCopy('codex-turn.ts');
   const GEMINI_TURN = pinnedCopy('gemini-turn.ts');
-  const CODEX_REVIEW_BIN = join(import.meta.dirname, '..', 'tools', 'citadel-codex-review');
-  if (existsSync(CODEX_REVIEW_BIN)) cpSync(CODEX_REVIEW_BIN, join(MCP_DIR, 'bin', 'citadel-codex-review'));
+  // citadel-gemini-review (#2589) beside Codex's: each shim runs its pinned driver beside it.
+  pinnedCopy('gemini-review.ts');
+  for (const name of ['citadel-codex-review', 'citadel-gemini-review']) {
+    const bin = join(import.meta.dirname, '..', 'tools', name);
+    if (existsSync(bin)) cpSync(bin, join(MCP_DIR, 'bin', name));
+  }
   // A turn's pin copy is hard links to these files (copyPinned), so they are read-only: a write into a turn's copy must fail, not reach the server's.
   const lock = (d: string): void => {
     for (const e of readdirSync(d, { withFileTypes: true })) {

@@ -6,7 +6,7 @@ import type { Project, Store, TicketFields } from './db.ts';
 import { accountUsageKey, API_ACCOUNT } from './account-pick.ts';
 import { codexSwitchKey, codexThreadKey, codexUsageKey, HANDOVER_MAX, type CodexThread, type CodexUsage } from './codex.ts';
 import { geminiSwitchKey, geminiThreadKey, geminiUsageKey, type GeminiThread, type GeminiUsage } from './gemini.ts';
-import { parseUsage } from './gemini-link.ts';
+import { parseUsage } from './gemini.ts';
 import type { LimitResume, Resumes } from './resumes.ts';
 import { usageWindow, type CodexLimits, type CodexWindow, type QueuedMessage, type RateLimitInfo, type Usage } from './turn-messages.ts';
 import { turnKey } from './turn-keys.ts';

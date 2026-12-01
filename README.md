@@ -520,6 +520,15 @@ Gemini model gets Claude, with a note saying why. App turns run on Gemini the sa
 way (#2588, as Codex's): the shim's `--gemini-mode contraption` and the hook's
 contraption mode give the agent only the app's own MCP tools, and a blind turn stays on Claude.
 
+**Gemini reviews (#2589).** Beside Codex's, `citadel-gemini-review` (`src/gemini-review.ts`,
+on every turn's PATH) gives self-review a second opinion on the person's own Gemini plan:
+`--check` prints `ready` once `agy models` says they're signed in, in a container that has
+the hook. It reads their `/usage` first and skips (exit 4) when a quota is 80% used, then
+runs `agy` once with a fresh `HOME` whose hook gets the turn's tripwire config in mode
+`review`. agy has no read-only sandbox, so that hook is the guard: file reads and
+`run_command` with read-only programs only (git's reading commands, rg, grep, cat, `sed -n
+'A,Bp'` and the like, no variables, `$(…)` or redirects), no writes, MCP or web.
+
 **People's own GitHub.** With an OAuth App set up, each person links their GitHub
 in Settings → Your account, and a turn pushes and opens pull requests as the
 person it runs for (who sent its messages; a relay counts as its sender's

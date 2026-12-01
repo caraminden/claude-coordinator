@@ -1,0 +1,4 @@
+#!/bin/sh
+# A read-only second-opinion review by Gemini on the person's own Google login (#2589): src/gemini-review.ts,
+# pinned beside this folder in every turn (pin/bin/../gemini-review.ts).
+exec node "$(dirname "$(readlink -f "$0")")/../gemini-review.ts" "$@"

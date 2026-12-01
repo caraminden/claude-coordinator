@@ -6,7 +6,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { stripAnsi, type ClaudeLink } from './claude-link.ts';
 import { Containers } from './containers.ts';
-import type { GeminiUsage } from './gemini.ts';
+import { usageText } from './gemini.ts';
 import { thrown } from './thrown.ts';
 
 /** What it uses of the person's Claude container and of podman. */
@@ -190,39 +190,6 @@ export class GeminiLink {
 /** Google's sign-in link in agy's "Authentication required" output, once it's out. */
 export function signInUrl(out: string): string | null {
   return /Please visit the URL to log in:\s*(https:\/\/accounts\.google\.com\/\S+)/.exec(out)?.[1] ?? null;
-}
-
-/** The usage report in a `/usage` run's output: everything but its sign-in lines. */
-export function usageText(out: string): string {
-  return out
-    .replace(/^[\s\S]*press Enter:/, '') // the pasted code isn't echoed, so the report starts on the prompt's line
-    .split('\n')
-    .filter((l) => !/Authentication required|Please visit the URL|https:\/\/|Waiting for authentication|paste the authorization code/.test(l))
-    .join('\n')
-    .trim();
-}
-
-/**
- * The usage report's quota lines: each one with a percentage, its name and when it resets.
- * shortcut: agy's /usage wording is unseen (it needs a plan login); this reads any "<name> … NN% … resets …" line. Check it on Cara's first sign-in.
- */
-export function parseUsage(text: string, now = Date.now()): GeminiUsage {
-  const quotas = text
-    .split('\n')
-    .map((l) => l.trim())
-    .flatMap((l) => {
-      const pct = /(\d+(?:\.\d+)?)\s*%/.exec(l);
-      if (!pct) return [];
-      const name =
-        l
-          .slice(0, pct.index)
-          .replace(/[:\-–—|│┃█░▓▒\s[\]]+$/u, '')
-          .trim() || 'Usage';
-      const left = /\b(left|remaining)\b/i.test(l);
-      const resets = /resets?\s+(?:in|at|on)?\s*([^|()]+?)\s*(?:[|)]|$)/i.exec(l)?.[1] ?? null;
-      return [{ name, usedPercent: left ? Math.max(0, 100 - Number(pct[1])) : Number(pct[1]), resets }];
-    });
-  return { quotas, tokens: null, updatedAt: now };
 }
 
 export function signInError(code: number | null, out: string, sent: boolean, linked = true): string {

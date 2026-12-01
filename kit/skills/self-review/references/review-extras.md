@@ -23,21 +23,24 @@ If `build/<n>` takes another feeder's merge before yours and that merge changes 
 changes, rebase and run the scheme's own reviewing agents again on the new tip; not the rest. The
 build minion's whole-build review at the end stays as it is.
 
-## Codex second opinion
+## Codex and Gemini second opinions
 
-**Codex second opinion (light and deep):** when `citadel-codex-review --check` prints `ready`
-(the turn's person has signed in to Codex in their container, or for the server login's host
-turns, in its Codex container), Codex, a model from another family
-on their own ChatGPT plan, reviews the same diff read-only. Start it in the background before the
-reviewer (see "Side by side" below): `S=<kit>/skills/self-review/scripts/side-check.sh`, then a Bash
-call with `run_in_background: true` running `$S codex citadel-codex-review --timeout 540 < "$TMPDIR/review-brief.md"` (no redirect of its output: read `$TMPDIR/side-checks/codex.out`); the brief's `Follow` line points Codex at the reviewer's rules. Its findings join the
-Grunt's: drop duplicates, and on a deep review the finding-checker checks them too. A non-zero
-exit (a usage limit, a timeout, or exit 4: the person's Codex usage is past 80% or ahead of pace,
-so it saves their plan) skips it: say so in the report line (`Codex: skipped: <why>`). Its last
-stderr line, `Codex usage: 5-hour N%, weekly N%`, goes in the report line too. Anything else
-`--check` prints means it isn't set up: skip it silently.
+**Codex and Gemini second opinions (light and deep):** run `citadel-codex-review --check` and
+`citadel-gemini-review --check`. Each that prints `ready` (the turn's person has signed in to
+Codex or Gemini in their container; for Codex, the server login's host turns too, in its Codex
+container) gets a review of the same diff, read-only, from a model of another family on that
+person's own plan. When both print `ready`, run both. Start each in the background before the
+reviewer (see "Side by side" below): `S=<kit>/skills/self-review/scripts/side-check.sh`, then one
+Bash call with `run_in_background: true` each, running `$S codex citadel-codex-review --timeout 540 < "$TMPDIR/review-brief.md"`
+and `$S gemini citadel-gemini-review --timeout 540 < "$TMPDIR/review-brief.md"` (no redirect of their output: read
+`$TMPDIR/side-checks/codex.out` and `gemini.out`); the brief's `Follow` line points each at the reviewer's rules. Their
+findings join the Grunt's: drop duplicates, and on a deep review the finding-checker checks them too. A non-zero
+exit (a usage limit, a timeout, or exit 4: the person's usage is near its limit, so it saves their plan; for Codex
+also ahead of pace) skips that one: say so in the report line (`Codex: skipped: <why>`, `Gemini: skipped: <why>`).
+Each one's last stderr line, `Codex usage: 5-hour N%, weekly N%` or `Gemini usage: …`, goes in the report line too.
+Anything else `--check` prints means it isn't set up: skip that one silently.
 
-Codex reads whatever repo the command runs in, so a review run from a scratch clone sends that
+Each reads whatever repo the command runs in, so a review run from a scratch clone sends that
 diff to the person's plan too. That is by design; cost-check before running it on a throwaway diff.
 
 ## Tests against the base
@@ -65,7 +68,7 @@ goes under the Risk line in 5.
 
 ## Side by side
 
-The reviewer Grunt, Codex and the base check are independent, and Codex (about 6 to 8 minutes) and the
+The reviewer Grunt, Codex, Gemini and the base check are independent, and Codex (about 6 to 8 minutes) and the
 base check (about 9 to 11) each take as long as the reviewer, so run them together, not one after
 another (#1818). Write `$TMPDIR/review-brief.md` first. Then, in one message and before the reviewer:
 
@@ -76,8 +79,8 @@ another (#1818). Write `$TMPDIR/review-brief.md` first. Then, in one message and
 
 When the reviewer returns, wait for each check: you get a notice when its background call exits, or
 `citadel-wait file $TMPDIR/side-checks/<name>.exit` (Bash timeout 600000, repeated on exit 124). Then read its
-`.out` and `.exit` (and `.err`, whose last line is Codex's usage line): the exit status means what
-this file said above (non-zero Codex exit: skipped, say why; base-check's own `Result:` line goes under the
+`.out` and `.exit` (and `.err`, whose last line is Codex's or Gemini's usage line): the exit status means what
+this file said above (non-zero Codex or Gemini exit: skipped, say why; base-check's own `Result:` line goes under the
 Risk line). A missing `.exit` after its call ended means the check was killed: say so, don't treat it as a pass.
 
 ## Fresh eyes

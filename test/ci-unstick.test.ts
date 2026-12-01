@@ -1,6 +1,8 @@
 // #2582: a run GitHub leaves pending with its concurrency group free is cancelled and started again once
 // (src/ci-unstick.ts); runs a group legitimately holds, young runs and ships' runs are never touched.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { AGAIN_MS, FREE_MS, groupPerRef, STUCK_MS, stuckRuns, type Unstuck, unstick, unstuckProblems } from '../src/ci-unstick.ts';
 import type { Run } from '../src/ci-view.ts';
@@ -17,7 +19,7 @@ const run = (f: Partial<Run> = {}): Run => ({ id: ids++, name: 'desktop', workfl
 const stuck = (f: Partial<Run> = {}) => run({ status: 'pending', conclusion: null, created_at: iso(12 * MIN), ...f });
 
 /** GitHub as the runs say: cancel ends a run, a re-run queues it; `refuse` answers those POSTs with an error. */
-function gh(runs: Run[], { yml = PER_REF, refuse = [] as RegExp[], cancelLags = false } = {}) {
+function gh(runs: Run[], { yml = PER_REF as string | null, refuse = [] as RegExp[], cancelLags = false } = {}) {
   const posts: string[] = [];
   const saves: Unstuck[][] = [];
   const logs: string[] = [];
@@ -87,7 +89,12 @@ test('the group is the branch only when the workflow names the ref: a run going 
     assert.deepEqual(whole.posts, [], `held by ${yml ?? 'an unreadable file'}`);
   }
   assert.equal(groupPerRef(PER_REF), true);
-  assert.equal(groupPerRef('concurrency: ci-${{ github.head_ref || github.run_id }}\n'), true);
+  assert.equal(groupPerRef('concurrency: ci-${{ github.ref_name }}-${{ github.sha }}\n'), true);
+  assert.equal(groupPerRef('concurrency: ci-${{ github.head_ref || github.run_id }}\n'), false, 'a conditional is read as the whole workflow');
+  // Citadel's own tests.yml: a ref for some branches, one fixed group ('citadel-off-land') for main and the rest.
+  const ours = readFileSync(join(import.meta.dirname, '../.github/workflows/tests.yml'), 'utf8');
+  assert.match(ours, /^concurrency:/m);
+  assert.equal(groupPerRef(ours), false);
   assert.equal(groupPerRef(WHOLE), false);
   assert.equal(groupPerRef('jobs:\n  a:\n    concurrency: x-${{ github.ref }}\n'), false, "a job's own group isn't the run's");
 });

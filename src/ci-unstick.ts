@@ -59,7 +59,7 @@ const sameGroup = (a: Run, b: Run, perRef: boolean) => a.workflow_id === b.workf
 
 /**
  * Whether a workflow file's top-level concurrency group names the ref (`desktop-${{ github.ref }}`): then a run's group
- * is its workflow and branch. Anything else (a fixed name, no top-level group, a file that can't be read) is read as
+ * is its workflow and branch. Anything else (a fixed name, a conditional, no top-level group, a file that can't be read) is read as
  * the whole workflow, the narrower call: a run going on any branch keeps it held.
  */
 export function groupPerRef(yml: string | null): boolean {
@@ -67,6 +67,8 @@ export function groupPerRef(yml: string | null): boolean {
   const line = /^concurrency:[ \t]*(.*)$/m.exec(yml);
   if (!line) return false;
   const group = line[1].trim() || (/^concurrency:[^\n]*\n(?:[ \t]+[^\n]*\n)*?[ \t]+group:[ \t]*([^\n]+)/m.exec(yml)?.[1] ?? '');
+  // A conditional (Citadel's own tests.yml: a ref for some branches, else 'citadel-off-land' for all) may fall back to a fixed name.
+  if (/&&|\|\||\?|\bcase\(|\bstartsWith\(|\bcontains\(/.test(group)) return false;
   return /github\.(?:ref|head_ref|ref_name|sha|run_id)\b|github\.event\.pull_request/.test(group);
 }
 

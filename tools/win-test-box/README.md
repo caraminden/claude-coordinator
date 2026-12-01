@@ -157,6 +157,14 @@ Stop-VM citadel-test-vm; Remove-VMGpuPartitionAdapter -VMName citadel-test-vm; S
 
 ## If something goes wrong
 
+- **The box's password changed** (a box Citadel makes; its card says "This PC's saved password for the box doesn't work in it"). Someone changed `citadel`'s password inside the box, so her PC can no longer reach it, and the box's own sign-in still holds the old one. On her PC, in PowerShell as administrator, run this and type the new password when it asks. It checks the password works in the box, gives the box's sign-in the new one, saves it for the PC and starts the box task again; the password is never printed. For another box, put its name in `$box`.
+  ```powershell-admin
+  $kit = 'C:\Program Files\Citadel\test-box'; $box = 'cara-desktop-box'
+  $cred = Get-Credential citadel -Message "The box's new password"
+  Invoke-Command -VMName $box -Credential $cred -ErrorAction Stop -ScriptBlock ([scriptblock]::Create((Get-Content "$kit\stay-signed-in.ps1" -Raw))) -ArgumentList $cred.GetNetworkCredential().Password, 'Apply'
+  Set-Content "$kit\$box.password.txt" -Value $cred.GetNetworkCredential().Password -Encoding ASCII -NoNewline
+  Start-ScheduledTask 'Citadel test box'
+  ```
 - **A desktop job fails with `BitBlt: Access is denied`, or a minion's screenshot does.** The box's screen is gone: someone signed out, or it restarted and didn't sign in again. Connect (step 4) and look.
 - **The box sits at the sign-in screen** (its runner and machine show offline). The autologon broke. On her PC, in PowerShell as administrator:
 

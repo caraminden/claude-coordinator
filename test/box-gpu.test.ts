@@ -165,6 +165,22 @@ test('box-host: a gpu-host.ps1 that dies reads as failed, never as a box-host th
   assert.equal(r.notes[0], " Giving it this PC's GPU failed (the call itself broke); it tries again in 6 hours.");
 });
 
+test('box-host: a box that refuses the saved password says so on the card; a box still booting does not', { skip: noPwsh }, () => {
+  // Cara, 2026-12-01, changed the box's password inside it: the card said "did not join" and sent us looking in the box.
+  const kit = join(dir, 'kit-cred');
+  mkdirSync(join(kit, 'status'), { recursive: true });
+  copyFileSync(join(kitSrc, 'box-host.ps1'), join(kit, 'box-host.ps1'));
+  writeFileSync(join(kit, 'box.password.txt'), 'pw');
+  const r = pwsh(
+    [`. '${join(kit, 'box-host.ps1')}' -AgentDir '${kit}'`, 'function Invoke-Command { if ($script:err) { throw $script:err } }', `$out = foreach ($e in 'The credential is invalid.', 'The virtual machine is not running.', $null) { $script:err = $e; Test-BoxCred 'box' }`, `"$($out -join ',')|$badPassword"`].join('\n'),
+  );
+  assert.equal(r.code, 0, r.err + r.out);
+  const [seen, text] = r.out.trim().split('\n').at(-1)!.split('|');
+  assert.equal(seen, 'False,True,True');
+  assert.match(text, /saved password for the box doesn't work/);
+  assert.match(readFileSync(join(kitSrc, 'README.md'), 'utf8'), /The box's password changed/);
+});
+
 test('box-host: the hourly look touches only a box that is running and lent, and rewrites its card only when the GPU line changed', { skip: noPwsh }, () => {
   const kit = join(dir, 'kit-check');
   mkdirSync(join(kit, 'status'), { recursive: true });

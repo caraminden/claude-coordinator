@@ -927,7 +927,7 @@ export class CiHealth {
         .filter((r) => r.status === 'completed' && r.conclusion === 'success' && (at(r.created_at) > at(was.at) || r.id === was.run))
         .sort((a, b) => at(a.created_at) - at(b.created_at))[0];
       const sha = was.sha ?? onMain.get(Number(w))?.find((r) => r.id === was.run)?.head_sha;
-      const green = here ?? (sha ? await this.sameCodeGreen(slug, branch, w, sha, was.at, (rs) => own(w, was, rs), as) : undefined);
+      const green = here ?? (sha ? await this.sameCodeGreen(slug, branch, w, sha, was, (rs) => own(w, was, rs), as) : undefined);
       if (!green) continue;
       const elsewhere = green.head_branch === branch ? '' : `, a run on ${green.head_branch} of ${branch}'s commit`;
       const text = `${runUrl(slug, green)} (${short(green.head_sha)}, ${pacific(ended(green))}${elsewhere}), after run ${was.run} failed`;
@@ -994,13 +994,28 @@ export class CiHealth {
    * `branch`'s own code, started after the red: the red's commit `sha`, or one `branch` has gained since. Another branch's own code
    * never counts (Cara, 2026-11-18). Every job must have passed or been skipped; anything GitHub doesn't say counts for nothing.
    */
-  private async sameCodeGreen(slug: string, branch: string, w: string, sha: string, after: string, own: (rs: Run[]) => Run[], as: GithubEnv): Promise<Run | undefined> {
+  private async sameCodeGreen(slug: string, branch: string, w: string, sha: string, was: RedMark, own: (rs: Run[]) => Run[], as: GithubEnv): Promise<Run | undefined> {
     const listed = (await this.read(`repos/${slug}/actions/workflows/${w}/runs?status=success&per_page=${RUNS}`, as, true))?.workflow_runs;
     // A pull request's run tests a merge of its head commit, not the commit.
     const runs = own(Array.isArray(listed) ? (listed as Run[]) : [])
-      .filter((r) => r.head_branch !== branch && !r.event?.startsWith('pull_request') && r.status === 'completed' && r.conclusion === 'success' && at(r.created_at) > at(after))
+      .filter((r) => r.head_branch !== branch && !r.event?.startsWith('pull_request') && r.status === 'completed' && r.conclusion === 'success' && at(r.created_at) > at(was.at))
       .sort((a, b) => at(a.created_at) - at(b.created_at));
     if (!runs.length) return;
+    // Josh/Cara, 2026-12-01: a ship's run may leave out the pipeline's own tests (tools/run-tests.sh's product tier), so it counts only
+    // when the red's failing files are known and none is one of them.
+    const failed = [...new Set((was.failures ?? []).map((f) => f.file))];
+    if (!failed.length) return;
+    const list = await this.read(`repos/${slug}/contents/tools/pipeline-files.txt?ref=${encodeURIComponent(branch)}`, as, true);
+    if (
+      typeof list?.content === 'string' &&
+      failed.some((f) =>
+        Buffer.from(String(list.content), 'base64')
+          .toString()
+          .split('\n')
+          .some((l) => l.replace(/#.*/, '').trim() === f),
+      )
+    )
+      return;
     const since = await this.read<{ status?: string; commits?: { sha: string }[] }>(`repos/${slug}/compare/${sha}...${encodeURIComponent(branch)}`, as, true);
     // Not `ahead`: the red's commit is no longer in the branch's history.
     if (since?.status !== 'ahead' && since?.status !== 'identical') return;

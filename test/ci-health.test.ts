@@ -254,6 +254,7 @@ function world({ delve = false } = {}) {
     mainRuns: [] as Run[],
     // Workflow 7's green runs on any branch, and by red sha what main holds past it (compare/<sha>...main) (#2550).
     greens: [] as Run[],
+    pipeline: '' as string | null,
     compare: new Map<string, { status: string; commits: { sha: string }[] }>(),
     // Workflows listed after desktop's two (#1254: citadel-heavy's).
     workflows: [] as { id: number; name: string; path: string; state: string }[],
@@ -294,6 +295,7 @@ function world({ delve = false } = {}) {
     else if (path.endsWith('/actions/runners?per_page=100')) body = { runners: gh.runners };
     else if (path.includes('/actions/workflows/7/runs?branch=main')) body = { workflow_runs: gh.mainRuns };
     else if (/\/actions\/workflows\/\d+\/runs\?branch=main/.test(path)) body = { workflow_runs: [] };
+    else if (path.includes('/contents/tools/pipeline-files.txt') && gh.pipeline != null) body = { content: Buffer.from(gh.pipeline).toString('base64') };
     else if (path.endsWith('/actions/workflows/7/runs?status=success&per_page=50')) body = { workflow_runs: gh.greens };
     else if (gh.compare.has(/\/compare\/(\w+)\.\.\.main/.exec(path)?.[1] ?? '')) body = gh.compare.get(/compare\/(\w+)\./.exec(path)![1]);
     else if (path.endsWith('/branches/main')) body = { name: 'main', commit: { sha: gh.mainHead } };
@@ -1207,7 +1209,7 @@ test("a green run on another branch clears main's red only when it ran main's co
   const ship = (fields: Partial<Run>) => run({ id: 8102, head_branch: 'land/ticket/12-fix', head_sha: 'f00d002fff', created_at: iso(10 * MIN), updated_at: iso(5 * MIN), ...fields });
   const passed = () => [job({ run_id: 8102, name: 'shard', conclusion: 'success' }), job({ run_id: 8102, name: 'desktop', conclusion: 'skipped' })];
   /** A red on main at bad0001, main since moved on to f00d002, and one green run on another branch; polled twice. */
-  const after = async (green: Run, jobs: Job[] = passed()) => {
+  const after = async (green: Run, jobs: Job[] = passed(), failures = [{ file: 'test/a.test.ts', name: '', message: '' }], list = '# the pipeline\ntools/land.sh\ntest/land.test.ts # x\n') => {
     const w = outsideWorld();
     w.quietDelve();
     const told: [string, boolean][] = [];
@@ -1215,6 +1217,9 @@ test("a green run on another branch clears main's red only when it ran main's co
     w.gh.mainRuns = [run({ id: 8101, event: 'schedule', head_sha: 'bad0001fff', conclusion: 'failure', created_at: iso(40 * MIN), updated_at: iso(30 * MIN) })];
     await health.tick(NOW);
     assert.equal(told.length, 1);
+    const key = `ci-health:red:${w.peek.id}`;
+    w.store.setSetting(key, Object.fromEntries(Object.entries(w.store.getSetting<Record<string, any>>(key)!).map(([k, m]) => [k, { ...m, failures }])));
+    w.gh.pipeline = list;
     w.gh.compare.set('bad0001fff', { status: 'ahead', commits: [{ sha: 'f00d001fff' }, { sha: 'f00d002fff' }] });
     w.gh.greens = [green];
     w.gh.jobs.set(green.id, jobs);
@@ -1241,6 +1246,9 @@ test("a green run on another branch clears main's red only when it ran main's co
   // Not the whole run: a job cancelled, or no job to read.
   assert.deepEqual(await after(ship({}), [...passed(), job({ run_id: 8102, conclusion: 'cancelled' })]), stays);
   assert.deepEqual(await after(ship({}), []), stays);
+  // A run that may have left out the pipeline's tests counts only when the red's file wasn't one of them, and is known.
+  assert.deepEqual(await after(ship({}), passed(), [{ file: 'test/land.test.ts', name: '', message: '' }]), stays);
+  assert.deepEqual(await after(ship({}), passed(), []), stays);
   // An earlier run than the red's.
   assert.deepEqual(await after(ship({ created_at: iso(50 * MIN) })), stays);
 });

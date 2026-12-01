@@ -47,7 +47,7 @@ export async function detectTools(tree: readonly string[], read: (path: string) 
   if (sdk) out.set('godot-4.7.2-mono', `${sdk[0]} uses Godot.NET.Sdk 4.7`);
   else if (feat) out.set('godot-4.7.2-mono', `${feat[0]} is a Godot 4.7 C# project`);
 
-  const gpu = workflows.find(([, t]) => t.split('\n').some((l) => !/^\s*#/.test(l) && /\bgpu\.ps1\b|\bnvidia-smi\b|runs-on:.*\bgpu\b/i.test(l)));
+  const gpu = workflows.find(([, t]) => t.split('\n').some((l) => !/^\s*#/.test(l) && /\bgpu\.ps1\b|runs-on:.*\bgpu\b/i.test(l)));
   if (gpu) out.set('gpu', `${gpu[0]} asks for a GPU`);
   return CI_TOOLS.flatMap((t) => (out.has(t.id) ? [{ id: t.id, why: out.get(t.id)! }] : []));
 }

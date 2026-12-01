@@ -69,8 +69,8 @@ weight=${DEPLOY_TEST_CPU_WEIGHT-500}
 # counts what it leaves behind (test/leak-file.ts, #1763), so a rerun alone runs it too: a leak red there is a real one,
 # never a flake that passed alone. Nor is a file whose tests all passed in the full run and that the guard named there
 # (#2593): its leak need not repeat alone (Dec 1: rootless podman's one pause process is charged to whichever file starts
-# it first), so it isn't rerun but labelled "not rerun", which keeps the run red, blames no file and logs no flake. A file
-# with a failed test as well is rerun as any other.
+# it first), so when it is clean alone it is labelled "not rerun", which keeps the run red, blames no file and logs no
+# flake; a leak that repeats alone is "failed again alone", as before. A file with a failed test is labelled as any other.
 guard=() rerun_guard=()
 [ -r test/leak-guard.ts ] && guard=(--global-setup test/leak-guard.ts) rerun_guard=(--test-global-setup=test/leak-guard.ts)
 cgroup=$(sed -n 's|^0::||p' /proc/self/cgroup 2>/dev/null)
@@ -140,10 +140,6 @@ rerun_alone() {
   for i in "${!files[@]}"; do
     f=${files[$i]}
     rerun_counts "$i" "$f"
-    if [ "${leaked[i]}" = leak ]; then
-      say "$f: not rerun: every test passed in the full run but the leak guard found what it left behind (named above), a real red that a clean rerun alone wouldn't clear: no flake"
-      continue
-    fi
     left=$((budget - SECONDS)) due=
     [ -z "$deadline" ] || due=$((deadline - $(date +%s)))
     if [ -n "$due" ] && [ -n "$real" ]; then
@@ -171,7 +167,14 @@ rerun_alone() {
     kind=$frc
     [ "$frc" -le 128 ] || [ $((SECONDS - began)) -ge "$this" ] || kind=killed
     case $kind in
-      0) say "$f: failed in the full run, passed alone: likely load, not your change (1-minute load $load)"; log_flake "$f" ;;
+      0)
+        if [ "${leaked[i]}" = leak ]; then
+          # "not rerun" is the readers' no-verdict label (tools/land/blame.sh, main-red.sh, src/land.ts): red, blaming no file.
+          say "$f: not rerun: no flake label: every test passed in the full run but the leak guard found what it left behind (named above), which didn't repeat alone: a real red that blames no file"
+        else
+          say "$f: failed in the full run, passed alone: likely load, not your change (1-minute load $load)"
+          log_flake "$f"
+        fi ;;
       killed) say "$f: killed (exit $frc) when rerun alone after $((SECONDS - began))s, before its ${this}s limit: stopped from outside, so it has no label (an unlabelled file keeps the run red)" ;;
       124 | 137)
         real=1

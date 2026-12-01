@@ -168,10 +168,32 @@ const CTK_INSTALL = [
   'apt-get install -y -q nvidia-container-toolkit',
 ].join('\n');
 
+/** A Windows test box's GPU switch (tools/win-test-box/gpu.ps1): it keeps the card off between jobs, so the host's nvidia-smi can't see it until a job turns it on. */
+const BOX_GPU_SCRIPT = 'C:\\citadel-box\\gpu.ps1';
+
+/** On a test box the card answers through gpu.ps1 (it turns the card on for the command, then off). Its run-gpu task needs no containers, so this is the whole Set up. */
+async function gpuBox(ctx, say, end, script) {
+  await say(0, 'This is a test box: its GPU is switched on only for a job (gpu.ps1), so the check turns it on for a moment', 'running');
+  const r = await ctx.exec('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script, '-Run', 'nvidia-smi -L'], { timeout: 150_000 });
+  const card = String(r.out ?? '')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .find((l) => /^GPU \d+:/.test(l));
+  if (r.code !== 0 || !card) {
+    const why = `No NVIDIA GPU answered through gpu.ps1 (nvidia-smi)${tail(r.out) ? `: ${tail(r.out)}` : ''}`;
+    return say(0, why, 'fail').then(() => end(false, { why }));
+  }
+  const name = card.replace(/\s*\(UUID:.*\)$/, '');
+  await say(0, `The GPU: ${name} (turned on by gpu.ps1 for the check, then off again)`, 'ok');
+  return end(true, { report: `The test box's GPU answered through gpu.ps1: ${name}. Its run-gpu task needs nothing more.` });
+}
+
 async function gpu(ctx, say, end) {
   if (ctx.platform === 'darwin') return end(false, { why: 'GPU jobs need Linux, or Windows with WSL, and an NVIDIA card.' });
   const win = ctx.platform === 'win32';
   let n = 0;
+  const boxScript = ctx.boxGpuScript ?? BOX_GPU_SCRIPT;
+  if (win && existsSync(boxScript)) return gpuBox(ctx, say, end, boxScript);
   // On Windows this is the driver's own nvidia-smi.exe: WSL's distros reach the same card through it.
   const smi = await ctx.exec('nvidia-smi', ['-L'], { timeout: 30_000 });
   if (smi.code !== 0) {

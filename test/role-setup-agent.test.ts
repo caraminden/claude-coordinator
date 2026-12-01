@@ -441,3 +441,29 @@ test("Windows tests' Set up offers the Hyper-V paste alone to a PC that needs no
     assert.equal(q.done().ok, true);
   }
 });
+
+test('GPU Set up on a test box (gpu.ps1 present) passes when the card answers through the script, with no container steps', async () => {
+  const script = join(dir, 'gpu.ps1');
+  writeFileSync(script, '# box');
+  const smi = 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File';
+  const on = pc({ platform: 'win32', role: 'gpu', answers: { [smi]: ok('GPU on. Direct3D adapter: x\nGPU 0: NVIDIA GeForce RTX 5080 (UUID: GPU-9)') } });
+  (on.ctx as { boxGpuScript?: string }).boxGpuScript = script;
+  await on.run();
+  assert.equal(on.done().ok, true);
+  assert.match(on.done().report!, /RTX 5080/);
+  assert.ok(on.ran.some((r) => r.endsWith(`${script} -Run nvidia-smi -L`)));
+  assert.ok(!on.ran.some((r) => /podman|wsl\.exe|^nvidia-smi/.test(r)), 'no host nvidia-smi, no containers');
+  const off = pc({ platform: 'win32', role: 'gpu', answers: { [smi]: { code: 3, out: "The GPU didn't come on in 90 s: x Error." } } });
+  (off.ctx as { boxGpuScript?: string }).boxGpuScript = script;
+  await off.run();
+  assert.equal(off.done().ok, false);
+  assert.match(off.done().why!, /No NVIDIA GPU answered through gpu\.ps1/);
+});
+
+test('GPU Set up without gpu.ps1 is unchanged: the host nvidia-smi decides', async () => {
+  const p = pc({ platform: 'win32', role: 'gpu', answers: {} });
+  (p.ctx as { boxGpuScript?: string }).boxGpuScript = join(dir, 'no-such.ps1');
+  await p.run();
+  assert.match(p.done().why!, /No NVIDIA GPU answered \(nvidia-smi\)/);
+  assert.ok(p.ran[0].startsWith('nvidia-smi -L'));
+});

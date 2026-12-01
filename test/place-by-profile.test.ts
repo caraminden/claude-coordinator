@@ -5,13 +5,13 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { SchedJob } from '../src/books.ts';
 import { CHECK, checkStep, ciOver, type FitJob, type FitPlace, PROFILE, profileOf, riskAt, waitWords, fits } from '../src/job-profile.ts';
-import { fitPlaceOf, modelFree } from '../src/pool-fit.ts';
+import { fitPlaceOf, guestsOf, modelFree } from '../src/pool-fit.ts';
 import { CHECK_KEY, PoolWatch } from '../src/pool-watch.ts';
 import { type PoolPc, place as poolPlace, POOL, RunnerPool } from '../src/runner-pool.ts';
 import { SchedGate, type GateModel } from '../src/sched-gate.ts';
 import { place, type Ask, type Place } from '../src/scheduler.ts';
 import type { WatchPlace } from '../src/sched-watch.ts';
-import { job, MIN, NOW, PEEK, pc, poolWorld } from './pool-fixtures.ts';
+import { deskPc, job, MIN, NOW, PEEK, pc, poolWorld } from './pool-fixtures.ts';
 
 // A build: quiet, a 2-minute burst at 14 threads from 1:30, quiet again (steady 5.33). A lint: half a thread throughout.
 const build: FitJob = { profile: profileOf([[1, 1, 1, 14, 14, 14, 14, 1, 1, 1, 1, 1].map((t) => [t, null] as [number, null])]), spec: 4 };
@@ -359,4 +359,53 @@ test('the pool: "Keep for me" lowers the most new jobs start under on a PC off t
   };
   assert.equal(most(desk7({})), 25);
   assert.equal(most(desk7({ keep: 6 })), 19);
+});
+
+// 2026-12-01 on cara-desktop: Peek's `test` was placed beside jobs running in its test VMs ("0 of 200 draws pass 90%"),
+// and the PC read 93 to 99% a minute later. Cara: "Do what you can to figure out the slowdown", then "Fix it now".
+test("a PC's test VMs: the jobs running in them count ahead on the PC, and a VM running one reads as CI's use, not the PC's own", () => {
+  const vm = (id: number, used: number) => ({ id, host: 1, pc: { threads: 8, used } });
+  const perf = { profile: null, spec: 4, startedAt: NOW - MIN };
+  const g = guestsOf({ id: 1 }, [{ id: 1, pc: { threads: 32, used: 20 } }, vm(2, 3), vm(3, 5), { id: 4, host: 9, pc: { threads: 8, used: 7 } }], (m) => (m === 2 || m === 4 ? [perf] : []));
+  // VM 2 runs a job: its 3 threads are CI's. VM 3 runs none: its 5 stay the PC's own use. VM 4 is on another PC.
+  assert.deepEqual(g, { running: [perf], ci: 3 });
+  assert.equal(fitPlaceOf({ pc: { threads: 32, used: 20 }, limit: 32 }, 1, NOW, 0.8, g.ci)!.ci, 3);
+});
+
+test('the pool: a build that would start on a quiet PC waits while jobs run in its test VMs, and starts once they end', () => {
+  const profile = (_repo: string, name: string) => fitJob({ name })?.profile ?? null;
+  const box = (id: number) => deskPc({ id, name: `box-${id}`, session: true, vm: true, host: 1, hosts: [`BOX${id}`], schemes: [PEEK], pc: { threads: 8, used: 4 } });
+  const w = poolWorld({ limit: 32, model: () => ({ profile, kwin: () => 1, risk: () => PROFILE.risk }), more: [box(2), box(3), box(4)] });
+  // The PC reads 18 threads, 12 of them its three VMs': each runs a desktop job (4 threads by its labels' size, never traced).
+  w.desk.pc = { threads: 32, used: 18 };
+  w.desk.model = true;
+  w.desk.session = false;
+  const inVm = [2, 3, 4].map((m) => w.j(w.peek, 10 + m, { name: 'capture', status: 'in_progress', runner: `BOX${m}-desktop` }));
+  const build1 = w.j(w.peek, 1, { name: 'build' });
+  // Own use 6, the VM jobs 12 flat, the build's burst to 14: 32 of 28.8 threads.
+  const v = w.pool.pass(w.sight([...inVm, build1]));
+  assert.deepEqual(w.starts, []);
+  assert.match(v.line.find((j) => j.id === 1)!.why!, /^cara-desktop would pass 90% if this build bursts beside the 3 running/);
+  // The VM jobs ended and the PC reads its own 6: the build starts.
+  w.desk.pc = { threads: 32, used: 6 };
+  w.tick(MIN);
+  w.pool.pass(w.sight([build1]));
+  assert.deepEqual(
+    w.starts.map((s) => [s.job, s.machine]),
+    [[1, 1]],
+  );
+});
+
+test("the gate: CI jobs the books have in a PC's test VM count ahead on the PC for the scheduler's ask", () => {
+  const pcPlace: WatchPlace = { id: 'm1', type: 'machine', name: 'cara-desktop', owner: 1, os: ['windows', 'linux'], threads: 32, measured: 18, takes: { ci: { schemes: [PEEK], threads: 32 } } };
+  const vmPlace: WatchPlace = { id: 'm2', type: 'machine', name: 'box', owner: 1, os: ['windows'], threads: 8, measured: 4, host: 'm1', takes: { ci: { schemes: [PEEK], threads: 8 } } };
+  const flat: FitJob = { profile: null, spec: 4 };
+  const rows = [3, 4, 5].map((n) => row({ kind: 'ci', key: `o/peek#${n}`, machine_id: 2, started_at: NOW - MIN }));
+  const gate = new SchedGate({ on: () => true, places: () => [pcPlace, vmPlace], open: () => rows, book: () => {}, now: () => NOW });
+  // The pool's place for the PC: 18 threads read, 12 of them its VMs' CI.
+  const model: GateModel = { place: (m) => (m === 1 ? { place: desk({ used: 18, ci: 12 }) } : undefined), job: (k) => (k === 'o/peek#9' ? build : flat) };
+  const ask = { kind: 'ci' as const, key: 'o/peek#9', machine: 1, scheme: PEEK, size: 17, since: NOW - MIN, seq: 3, needs: { os: 'linux' as const }, job: { ...build, name: 'build' } };
+  assert.match(gate.ask([ask], model).get('o/peek#9')!, /would pass 90% if this build bursts beside the 3 running/);
+  rows.length = 0;
+  assert.equal(gate.ask([ask], model).get('o/peek#9'), null);
 });

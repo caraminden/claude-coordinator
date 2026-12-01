@@ -649,6 +649,8 @@ export interface PoolPc extends Omit<PoolMachine, 'free'> {
   peak?: number | null;
   /** Its owner switched its CI onto the profile model (Manners.profile, #2543): the pool gives it `fit`, and fits() decides its CPU room. A VM never is. */
   model?: boolean;
+  /** A test VM: the PC it runs on (machines.vm_of). Its jobs count on that PC where the profile model places (guestsOf). */
+  host?: number;
   /** Its memory at its agent's newest fresh sample, in bytes (#2544): fits() plans CI's memory peaks under it. Null or left out: not read. */
   mem?: { total: number; free: number } | null;
   /** Threads its owner keeps for themselves ("Keep for me" on its CI card, #2544): new jobs plan this many fewer. Left out: none; a VM never has any. */

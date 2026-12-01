@@ -15,13 +15,31 @@ const GB = 1024 ** 3;
 /**
  * A PC as fits() asks of it (spec section 5): its own use is the whole PC's less what its CI runners read, a Windows slot
  * times its correction `k`; `pcShare` where its owner's being busy doesn't narrow it. Its memory (#2544) is its newest
- * reading's, CI's the runners' trees; its owner's kept threads (`keep`) come off both lines. Null with no fresh reading.
+ * reading's, CI's the runners' trees; its owner's kept threads (`keep`) come off both lines. `guests`: the threads its test
+ * VMs' CI reads (guestsOf), CI's too. Null with no fresh reading.
  */
-export function fitPlaceOf(pc: Pick<PoolPc, 'pc' | 'cpu' | 'share' | 'limit' | 'mem' | 'keep'>, k: number, now: number, pcShare: number): FitPlace | null {
+export function fitPlaceOf(pc: Pick<PoolPc, 'pc' | 'cpu' | 'share' | 'limit' | 'mem' | 'keep'>, k: number, now: number, pcShare: number, guests = 0): FitPlace | null {
   if (!pc.pc) return null;
-  const ci = (pc.cpu ?? []).reduce((a, r) => a + r.threads * (r.os === 'windows' ? k : 1), 0);
+  const ci = (pc.cpu ?? []).reduce((a, r) => a + r.threads * (r.os === 'windows' ? k : 1), guests);
   const mem = pc.mem && pc.mem.total > 0 ? { total: pc.mem.total / GB, used: (pc.mem.total - pc.mem.free) / GB, ci: (pc.cpu ?? []).reduce((a, r) => a + (r.mem ?? 0), 0) / GB } : undefined;
   return { threads: pc.pc.threads, share: pc.share ?? pcShare, used: pc.pc.used, ci, limit: pc.limit, now, ...(pc.keep ? { keep: pc.keep } : {}), ...(mem ? { mem } : {}) };
+}
+
+/**
+ * A PC's test VMs as fits() counts them (#2543, 2026-12-01: Peek's `test` started beside three VM jobs the model read
+ * as "0 of 200 draws", and the PC read 99%): the jobs running in them count ahead on the PC like its own, and a VM
+ * running one reads as CI's use, not the PC's own (a VM running none stays the PC's own use, as the spec has it).
+ * shortcut: a VM job's memory guess is counted on top of the VM's own memory (a few GB too careful); upgrade when a VM job is traced.
+ */
+export function guestsOf(pc: Pick<PoolPc, 'id'>, pcs: readonly Pick<PoolPc, 'id' | 'host' | 'pc'>[], on: (machine: number) => readonly FitRunning[]): { running: FitRunning[]; ci: number } {
+  const out = { running: [] as FitRunning[], ci: 0 };
+  for (const vm of pcs) {
+    const jobs = vm.host === pc.id ? on(vm.id) : [];
+    if (!jobs.length) continue;
+    out.running.push(...jobs);
+    out.ci += vm.pc?.used ?? 0;
+  }
+  return out;
 }
 
 /** The room the model's steady line leaves on a PC, for its card: its share less its own use and its jobs' steady levels, within CI's limit, in tenths of a thread. */

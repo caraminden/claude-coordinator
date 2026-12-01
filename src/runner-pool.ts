@@ -15,8 +15,8 @@
 // The pure part (the line, place(), poolRoom, settle) lives in src/pool-place.ts, re-exported here. RunnerPool reads ShipWatch's look (src/ci-ships.ts) and the store.
 import type { ToolId } from './ci-tools.ts';
 import type { SchedGate } from './sched-gate.ts';
-import { type FitJob, type Profile, type TraceSample, traceOf } from './job-profile.ts';
-import { fitPlaceOf, modelFree, osOfRunner } from './pool-fit.ts';
+import { type FitJob, type FitRunning, type Profile, type TraceSample, traceOf } from './job-profile.ts';
+import { fitPlaceOf, guestsOf, modelFree, osOfRunner } from './pool-fit.ts';
 import { type Oversize, oversizeOf, type PoolKind } from './pool-oversize.ts';
 import { heavyKind } from './heavy-place.ts';
 import type { PoolSight } from './ci-ships.ts';
@@ -580,13 +580,17 @@ export class RunnerPool {
       return { profile: model!.profile(repo, name, os), spec: s && labels.length ? needsOf(labels, s.name, s.rust, s.tools).size : size, name };
     };
     const fitFor = (m: PoolPc): PoolMachine['fit'] => {
-      const place = model && m.model && !(m.vm ?? m.session) ? fitPlaceOf(m, model.kwin(m.id), now, POOL.pcShare) : null;
-      if (!place) return undefined;
-      const running = [
-        ...[...open.values()].filter((o) => o.runner && o.ranOn === m.id && !this.gone.has(o.runner.toLowerCase())).map((o) => ({ ...fitJobOf(o.repo, o.name, osOfRunner(o.runner), o.id, o.size), startedAt: o.startedAt ?? now })),
+      if (!model || !m.model || (m.vm ?? m.session)) return undefined;
+      const on = (id: number): FitRunning[] => [
+        ...[...open.values()].filter((o) => o.runner && o.ranOn === id && !this.gone.has(o.runner.toLowerCase())).map((o) => ({ ...fitJobOf(o.repo, o.name, osOfRunner(o.runner), o.id, o.size), startedAt: o.startedAt ?? now })),
         // A runner not on its job yet: the job's whole run is still ahead of it.
-        ...[...this.started.values()].filter((r) => r.machine === m.id && !onJob.has(r.name)).map((r) => ({ ...fitJobOf(r.repo, bookedAs.get(r.name)?.name ?? r.jobName, osOfRunner(r.name), bookedAs.get(r.name)?.id ?? r.job, r.size), startedAt: now })),
+        ...[...this.started.values()].filter((r) => r.machine === id && !onJob.has(r.name)).map((r) => ({ ...fitJobOf(r.repo, bookedAs.get(r.name)?.name ?? r.jobName, osOfRunner(r.name), bookedAs.get(r.name)?.id ?? r.job, r.size), startedAt: now })),
       ];
+      // The jobs in its test VMs run on its CPU: they count ahead beside its own (guestsOf).
+      const guests = guestsOf(m, pcs, on);
+      const place = fitPlaceOf(m, model.kwin(m.id), now, POOL.pcShare, guests.ci);
+      if (!place) return undefined;
+      const running = [...on(m.id), ...guests.running];
       return { place, running, risk: model!.risk(m.id) };
     };
     const fitted = new Map(pcs.flatMap((m) => [[m.id, fitFor(m)] as const]).flatMap(([id, f]) => (f ? [[id, f] as const] : [])));

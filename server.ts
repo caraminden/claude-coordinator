@@ -2812,6 +2812,7 @@ function poolPcs(): PoolPc[] {
         vm: isVm(m),
         // Its owner switched its CI onto the profile model (#2543); a VM's jobs count as its PC's own use.
         model: !isVm(m) && mannersOf(store, m.id).profile,
+        ...(m.vm_of == null ? {} : { host: m.vm_of }),
         schemes: lends,
         // What its Windows runner agent's MSVC probe last said (#2390): a Rust scheme's Windows builds skip a false.
         msvc: machines.runnerMsvc.get(m.id) ?? null,

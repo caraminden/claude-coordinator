@@ -184,25 +184,28 @@ export class SchedGate {
     const owned = new Set([...this.owners.values()].flatMap((c) => [...c.keys()]));
     // A machine switched onto the profile model: the CI jobs the books have there, each with its start, for fits() (spec section 8).
     // One the pool no longer knows is left to the PC's measure, where its use already is.
+    const all = this.d.places();
     const fitOf = (at: string): Pick<Place, 'fit'> => {
       const f = model && /^m\d+$/.test(at) ? model.place(Number(at.slice(1))) : undefined;
       if (!f) return {};
       const running: FitRunning[] = [];
       const there = new Set<string>();
+      // Its test VMs' CI jobs count ahead on it too, as the pool counts them (src/pool-fit.ts guestsOf).
+      const here = new Set([at, ...all.filter((p) => p.host === at).map((p) => p.id)]);
       for (const r of rows) {
-        if (r.kind !== 'ci' || r.started_at === null || r.exempt || placeOf(r) !== at) continue;
+        if (r.kind !== 'ci' || r.started_at === null || r.exempt || !here.has(placeOf(r) ?? '')) continue;
         there.add(r.key);
         const j = model!.job(r.key);
         if (j) running.push({ ...j, startedAt: r.started_at });
       }
       // A booked job not started yet has its whole run ahead of it.
       for (const l of this.leases.values()) {
-        const j = l.kind === 'ci' && l.place === at && !asking.has(id(l.kind, l.key)) && !there.has(l.key) ? model!.job(l.key) : undefined;
+        const j = l.kind === 'ci' && here.has(l.place) && !asking.has(id(l.kind, l.key)) && !there.has(l.key) ? model!.job(l.key) : undefined;
         if (j) running.push({ ...j, startedAt: now });
       }
       return { fit: { ...f, running } };
     };
-    return this.d.places().map((p) => ({ ...p, off: null, ...(owned.has(p.id) ? { ownerTurn: true } : {}), ...fitOf(p.id), jobs: [...(jobs.get(p.id) ?? []), ...(this.d.extra?.(p.id) ?? [])] }));
+    return all.map((p) => ({ ...p, off: null, ...(owned.has(p.id) ? { ownerTurn: true } : {}), ...fitOf(p.id), jobs: [...(jobs.get(p.id) ?? []), ...(this.d.extra?.(p.id) ?? [])] }));
   }
 
   /**

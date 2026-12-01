@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { adminOwned, lendsRole, ownerAsked } from '../src/access.ts';
-import { lendsCi, mayFetch } from '../src/ci-runner.ts';
+import { ciSchemes, lendsCi, mayFetch } from '../src/ci-runner.ts';
 import { type Machine, type Project, Store } from '../src/db.ts';
 import { legacyFromRoles, parseLegacyLend, roleCannot, rolesCannot, rolesFromLegacy, sameLend, setupFailed } from '../src/machine-roles.ts';
 import { patchRoles } from '../src/routes/machines.ts';
@@ -422,4 +422,41 @@ test('a role whose Set up failed gets no work with its box ticked; a CI line abo
     'still running',
   );
   s.db.close();
+});
+
+// #2587: the pool's machine list ran lendsCi for every machine and scheme, up to 3 times a look, and held the server for up to a second.
+test('the schemes a PC lends CI to are read with its roles once and the scheme names once, however many schemes there are', () => {
+  const s = new Store(join(dir, 'ci-schemes.db'));
+  const cara = s.createUser({ name: 'Cara', login: 'cara', admin: true });
+  const schemes = Array.from({ length: 10 }, (_, i) => s.createProject(`Scheme ${i}`, null, cara.id));
+  const boxes = Array.from({ length: 5 }, (_, i) => s.createMachine(`box-${i}`, '', 'Cara', cara.id));
+  const failed = { run: { ok: false, steps: [{ text: 'Scheme 3: no runner', state: 'fail', scheme: schemes[3].id }] } };
+  for (const b of boxes) s.setMachineRole(b.id, 'ci', { on: true, projects: schemes.map((p) => p.id), setup: failed });
+  let reads = 0;
+  let lists = 0;
+  const [roles, list] = [s.machineRoles.bind(s), s.listProjects.bind(s)];
+  s.machineRoles = (id: number) => (reads++, roles(id));
+  s.listProjects = () => (lists++, list());
+  const all = s.listProjects();
+  lists = 0;
+  for (const b of boxes) {
+    const got = ciSchemes(s, s.getMachine(b.id)!, all);
+    assert.deepEqual(
+      got,
+      schemes.filter((p) => p.id !== schemes[3].id).map((p) => p.id),
+      'a failed line keeps only its scheme off',
+    );
+    assert.deepEqual(
+      got,
+      all.filter((p) => lendsCi(s, s.getMachine(b.id)!, p)).map((p) => p.id),
+      'the same answer as lendsCi',
+    );
+  }
+  reads = 0;
+  lists = 0;
+  for (const b of boxes) ciSchemes(s, s.getMachine(b.id)!, all);
+  assert.equal(reads, boxes.length, 'one roles read per machine');
+  assert.equal(lists, 0, 'the names come from the schemes it was given');
+  s.setMachineRole(boxes[0].id, 'ci', { on: false });
+  assert.deepEqual(ciSchemes(s, s.getMachine(boxes[0].id)!, all), []);
 });

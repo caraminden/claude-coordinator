@@ -159,7 +159,7 @@ import { sweepAppCopies } from './src/app-copy.ts';
 import { loadDecisions, memoryLogins } from './src/decisions-load.ts';
 import { GithubLink, schemeGithub } from './src/github-link.ts';
 import { RepoAccess } from './src/repo-access.ts';
-import { lendsCi, RunnerJobs, RunnerTokens, runnerLabel, runnerManifests } from './src/ci-runner.ts';
+import { ciSchemes, lendsCi, RunnerJobs, RunnerTokens, runnerLabel, runnerManifests } from './src/ci-runner.ts';
 import { RunnerSlots } from './src/runner-slots.ts';
 import { POOL } from './src/turn-line.ts';
 import { pressure } from './src/pressure.ts';
@@ -2781,7 +2781,7 @@ function poolPcs(): PoolPc[] {
     const os = (['windows', 'linux'] as const).filter((o) => machines.runnerHost(m.id, o));
     const threads = storedReport(m)?.threads ?? 0;
     // Paused, or its owner busy (P4): the next job's memory need is that of the first waiting job of a scheme it lends to, at the last look.
-    const lends = projects.filter((p) => lendsCi(store, m, p)).map((p) => p.id);
+    const lends = ciSchemes(store, m, projects, roles);
     const next = runnerPool.view().line.find((j) => !j.starting && lends.includes(j.scheme));
     // shortcut: a job new since the last pass is checked against a plain CI job's need for that one pass; a per-job memory fit in place() is the upgrade.
     const look = ownerBusy.look(m.id, memNeedGb(next ?? { size: COST.ci, measured: null }));
@@ -2801,7 +2801,7 @@ function poolPcs(): PoolPc[] {
         vm: isVm(m),
         // Its owner switched its CI onto the profile model (#2543); a VM's jobs count as its PC's own use.
         model: !isVm(m) && mannersOf(store, m.id).profile,
-        schemes: projects.filter((p) => lendsCi(store, m, p)).map((p) => p.id),
+        schemes: lends,
         // What its Windows runner agent's MSVC probe last said (#2390): a Rust scheme's Windows builds skip a false.
         msvc: machines.runnerMsvc.get(m.id) ?? null,
         // Which of the CI tools its scheme can pick it found (#2576), MSVC's word among them: a picked one it lacks keeps that scheme's Windows jobs off.

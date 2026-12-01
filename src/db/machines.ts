@@ -396,7 +396,7 @@ export const machineQueries = {
   /** Whether this role of the machine is switched on, lent to the scheme and not failed its Set up there: new work goes to it (access.ts lendsRole adds who asked). */
   roleGrants(this: Store, machineId: number, role: Role, projectId: number): boolean {
     const r = this.machineRoles(machineId).find((x) => x.role === role)!;
-    return this.roleTicked(machineId, role, projectId) && !setupFailed(r, projectId, () => new Map(this.listProjects().map((p) => [p.id, p.name])));
+    return r.on && r.projects.includes(projectId) && !setupFailed(r, projectId, () => new Map(this.listProjects().map((p) => [p.id, p.name])));
   },
 
   /** Only its box: switched on and lent to the scheme. What ends work already there (a job left, a session, a standing runner), so a failed self-test cuts off nothing running. */

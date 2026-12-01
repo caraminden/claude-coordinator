@@ -11,6 +11,7 @@ import type { Machine, Project, Store } from './db.ts';
 import type { GithubLink } from './github-link.ts';
 import type { MachineRelay } from './machines.ts';
 import { HttpError } from './http.ts';
+import { type RoleRow, setupFailed } from './machine-roles.ts';
 import { repoSlug } from './prlinks.ts';
 import { thrown } from './thrown.ts';
 
@@ -89,6 +90,18 @@ export function mayFetch(store: Store, machine: Machine, project: Project): bool
 /** A PC lends CI to the scheme: its CI role is on and the scheme ticked (and, for a person's own, they're in it). A one-job runner's config needs it (#2269). */
 export function lendsCi(store: Store, machine: Machine, project: Project): boolean {
   return (store.machineRoles(machine.id).find((r) => r.role === 'ci')?.on ?? false) && lendsRole(store, machine, 'ci', project);
+}
+
+/**
+ * The ids of `projects` this machine lends CI to: `lendsCi` for each, but its roles read once and the names setupFailed
+ * reads taken from `projects`, so a pass over many schemes costs one read, not several per scheme (#2587: the pool's
+ * machine list ran `lendsCi` for every machine and scheme, up to 3 times a look, and held the server for up to a second).
+ */
+export function ciSchemes(store: Store, machine: Machine, projects: readonly Project[], roles: readonly RoleRow[] = store.machineRoles(machine.id)): number[] {
+  const ci = roles.find((r) => r.role === 'ci')!;
+  if (!ci.on) return [];
+  const names = () => new Map(projects.map((p) => [p.id, p.name] as const));
+  return projects.filter((p) => ci.projects.includes(p.id) && !setupFailed(ci, p.id, names) && ownerAsked(store, machine.owner_id, [machine.owner_id ?? -1], p.id)).map((p) => p.id);
 }
 
 /**

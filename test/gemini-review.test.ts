@@ -220,3 +220,10 @@ test('savedImage: the newest image in the run’s conversations since it started
   assert.equal(savedImage(b, ['c1', 'c2', 'missing'], 1500 * 1000), join(b, 'c2', 'newer.jpeg'));
   assert.equal(savedImage(b, ['c1'], 1500 * 1000), null);
 });
+
+test("the person's own Gemini ceiling stands in for 80% (#2597)", () => {
+  const usage = { quotas: [{ name: 'Weekly limit', usedPercent: 60, resets: null }], tokens: null, updatedAt: 0 };
+  assert.equal(overLimit(usage), null);
+  assert.equal(overLimit(usage, 60), 'the Weekly limit Gemini quota is 60% used, past the 60% ceiling you set');
+  assert.equal(overLimit({ ...usage, quotas: [{ ...usage.quotas[0], usedPercent: 85 }] }, 90), null, 'a higher ceiling lets it run past 80%');
+});

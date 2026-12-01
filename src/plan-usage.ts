@@ -2,12 +2,16 @@
 // meter, and a lifted limit freeing the turns waiting on it), and each person's Codex switch, windows and thread log.
 // Why a person can't use Codex (codexWhy) stays in runner.ts, which launches turns with it.
 // Moved out of runner.ts (#2045): it takes what it needs from the Runner as `PlanUsageDeps`.
-import type { Project, Store, TicketFields } from './db.ts';
+import type { Project, Store, Ticket, TicketFields } from './db.ts';
 import { accountUsageKey, API_ACCOUNT } from './account-pick.ts';
 import { codexSwitchKey, codexThreadKey, codexUsageKey, HANDOVER_MAX, type CodexThread, type CodexUsage } from './codex.ts';
 import { geminiSwitchKey, geminiThreadKey, geminiUsageKey, type GeminiThread, type GeminiUsage } from './gemini.ts';
 import { parseUsage } from './gemini.ts';
 import type { LimitResume, Resumes } from './resumes.ts';
+import { aiUse, codexPast, geminiPast } from './ai-use.ts';
+import { clockTime } from './pacific.ts';
+import { turnAlt } from './turn-launch.ts';
+import { warmKey } from './turn-keys.ts';
 import { usageWindow, type CodexLimits, type CodexWindow, type QueuedMessage, type RateLimitInfo, type Usage } from './turn-messages.ts';
 import { turnKey } from './turn-keys.ts';
 import type { Broadcast, LiveTurn, TurnState } from './runner.ts';
@@ -82,6 +86,52 @@ export class PlanUsage {
     if (!acc || acc.accounts.length < 2) return api ? { ...(usage ?? { weekly: null, session: null, updatedAt: 0 }), ...onApi, ...api } : usage;
     // `account` is where a new or cold turn goes now, and `why` (#793): it has a 5-hour window with room, its week resets soonest, it's pinned, or every account is near full.
     return { ...(usage ?? { weekly: null, session: null, updatedAt: 0 }), account: acc.inUse ?? 1, ...(acc.why ? { why: acc.why } : {}), ...(acc.pinned ? { pinned: acc.pinned } : {}), accounts: acc.accounts.map((a) => ({ ...a, usage: this.d.store.getSetting<Usage>(accountUsageKey(payer, a.n)) })), ...api };
+  }
+
+  /**
+   * Why `uid`'s new work stays off Codex or Gemini now, or null: their usage there is past a ceiling they set (#2597). Turns,
+   * app chats and image runs fall back to Claude meanwhile. Gemini's quotas have no reset time, so one past it is re-read
+   * (readGemini's own pace) to see it come back.
+   */
+  altPast(ai: 'codex' | 'gemini', uid: number | null): string | null {
+    if (!uid) return null;
+    const use = aiUse(this.d.store, uid);
+    if (ai === 'codex') return codexPast(use, this.d.store.getSetting<CodexUsage>(codexUsageKey(uid)));
+    const why = geminiPast(use, this.d.store.getSetting<GeminiUsage>(geminiUsageKey(uid)));
+    if (why && this.readGemini)
+      void this.readGemini(uid).then(
+        (t) => t && this.updateGeminiUsage(t, uid),
+        () => {},
+      );
+    return why;
+  }
+
+  /** Why new work (a turn, an app chat, an image run) can't start on Codex or Gemini now: codexWhy or geminiWhy, then a usage ceiling the person set. */
+  altStartWhy(ai: 'codex' | 'gemini', person: number | null): string | null {
+    return (ai === 'codex' ? this.d.codexWhy(person) : this.d.geminiWhy(person)) ?? this.altPast(ai, person);
+  }
+
+  /** When `person`'s Claude turn may start, if not now: every account past the ceiling they set and no API key with room (ClaudeLink.ceilingWait); set by server.ts. */
+  claudeCeiling?: (person: number, warm?: string) => number | null;
+
+  /**
+   * A Claude turn held at its person's own ceiling (#2597): every one of their Claude accounts is past it and they have no
+   * API key with room (Cara, 2026-12-01, "API key, as today"). It waits as for a usage limit, its queue kept, and starts
+   * when the first account is back under it; a person's message tries now, as for a limit. A turn that runs on Codex or
+   * Gemini isn't held. Returns the chat's note when it waits, else null.
+   */
+  holdAtCeiling(ticket: Ticket, project: Project, person: number | null): string | null {
+    if (person === null || !this.claudeCeiling) return null;
+    const on = (p: number) => (this.d.store.getSetting<boolean>(codexSwitchKey(p)) ? 'codex' : this.d.store.getSetting<boolean>(geminiSwitchKey(p)) ? 'gemini' : null);
+    const { alt, why } = turnAlt({ ticket, project, person, codexSwitch: (p) => on(p) === 'codex', geminiSwitch: (p) => on(p) === 'gemini', codexWhy: (p) => this.altStartWhy('codex', p), geminiWhy: (p) => this.altStartWhy('gemini', p) });
+    if (alt && !why) return null;
+    const until = this.claudeCeiling(person, warmKey(ticket));
+    if (until === null) return null;
+    // One already waiting on a real limit keeps what it was (its turn stopped part-way); a new one never started.
+    const was = this.d.resumes().limitWait(ticket.id);
+    const at = this.d.resumes().waitForLimit(ticket.id, until, was?.tries ?? 0, was?.accounts, !was || !!was.ceiling);
+    const name = this.d.store.getUser(person)?.name ?? 'This person';
+    return `${alt ? `${alt === 'codex' ? 'Codex' : 'Gemini'} can't take it (${why}), and every` : 'Every'} one of ${name}'s Claude accounts is past the usage ceiling they set (Settings → Your account → Claude), with no API key to go on, so this waits until ${clockTime(at)}. A message from them tries again now.`;
   }
 
   /** What the usage bar shows of a person's Codex: whether they can use it, the switch and its windows. */

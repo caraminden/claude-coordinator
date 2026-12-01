@@ -216,3 +216,43 @@ test('an account whose stored 5-hour window has passed its reset still counts as
   const m = { 1: week(0.2, 24 * H), 2: week(0.2, 48 * H), 3: { weekly: { utilization: 0.1, resetsAt: NOW + 150 * H }, session: { utilization: 0.5, resetsAt: NOW - 30 * H } } };
   assert.equal(pick({ accounts: [{ n: 1 }, { n: 2 }, { n: 3 }], meters: m })?.n, 3);
 });
+
+// #2597: a person's own ceilings (Cara, 2026-12-01: "Session and weekly apart", "API key, as today", "Today's numbers").
+test("a person's weekly ceiling counts an account full below 97%: new work moves to one under it", () => {
+  const meters = { 1: week(0.6, 24 * H), 2: week(0.3, 120 * H) };
+  assert.equal(pick({ meters })?.n, 1, "today's numbers: 1 resets soonest and has room");
+  assert.deepEqual(pick({ meters, ceiling: { week: 0.5 } }), { n: 2, nextUp: 2, why: 'soonest' });
+  assert.equal(pick({ meters, ceiling: { week: 0.5 }, warm: 1 })?.n, 2, 'a warm session moves too: its account is past the ceiling');
+  assert.equal(pick({ meters, ceiling: { week: 0.5 }, pinned: 1 })?.n, 2, 'so does a pin');
+  assert.equal(pick({ meters, ceiling: { week: 0.7 }, pinned: 1 })?.n, 1, 'a pin under the ceiling holds');
+});
+
+test("a person's 5-hour ceiling: each account's window against it, the others' hand-back bar scaled with it", () => {
+  const meters = { 1: week(0.2, 24 * H, 0.5), 2: week(0.1, 120 * H, 0.2) };
+  assert.equal(pick({ meters })?.n, 1);
+  assert.equal(pick({ meters, ceiling: { session: 0.5 } })?.n, 2, 'at the ceiling: full');
+  // Its BACK is 0.7 × 0.6 / 0.9 = 0.4667: account 2 at 0.45 is under it, so new work goes there; at 0.5 it isn't.
+  assert.equal(pick({ meters: { 1: week(0.2, 120 * H, 0.1), 2: week(0.1, 24 * H, 0.45) }, ceiling: { session: 0.6 } })?.n, 2);
+  assert.equal(pick({ meters: { 1: week(0.2, 120 * H, 0.1), 2: week(0.1, 24 * H, 0.5) }, ceiling: { session: 0.6 } })?.n, 1);
+});
+
+test('every account past the ceiling: the API key if added, else the turn waits for the first to be back under it', () => {
+  const meters = { 1: week(0.6, 24 * H, 0.1), 2: week(0.3, 120 * H, 0.55) };
+  const ceiling = { session: 0.5, week: 0.5 };
+  assert.deepEqual(pick({ meters, ceiling, api: true }), { n: API_ACCOUNT, nextUp: 1, why: 'api' });
+  // 1 is back when its week resets (24 h); 2 when its 5-hour window does (2 h): the soonest.
+  assert.deepEqual(pick({ meters, ceiling }), { n: 1, nextUp: 1, why: 'ceiling', until: NOW + 2 * H });
+  assert.deepEqual(pick({ meters, ceiling, warm: 2 }), { n: 1, nextUp: 1, why: 'ceiling', until: NOW + 2 * H }, 'a warm session waits too');
+  assert.equal(pick({ meters })?.why, 'soonest', "with none set, today's numbers: both have room");
+  assert.equal(pick({ meters: { 1: week(0.98, 24 * H), 2: week(0.99, 120 * H) } })?.why, 'full', "today's numbers past: today's try-anyway, no wait");
+  const limited = {
+    accounts: [
+      { n: 1, limitedUntil: NOW + H },
+      { n: 2, limitedUntil: NOW + H },
+    ],
+    meters,
+    ceiling,
+  };
+  assert.equal(pick(limited)?.why, 'full', 'no account ready: a real limit waits on its own, as today');
+  assert.deepEqual(pick({ meters: { 1: { weekly: { utilization: 0.6, resetsAt: null }, session: null }, 2: { weekly: { utilization: 0.6, resetsAt: null }, session: null } }, ceiling }), { n: 1, nextUp: 1, why: 'ceiling', until: NOW + H }, 'no reset known: an hour, then it looks again');
+});

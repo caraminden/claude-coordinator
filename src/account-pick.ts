@@ -36,10 +36,12 @@ export interface PickInput {
   warm?: number | null;
   /** The person's API-key overflow account (#2487) can take a turn: added, under its spend cap, not refused. */
   api?: boolean;
+  /** The person's own ceilings (#2597, src/ai-use.ts claudeCeiling), fractions in place of WEEK_FULL and SESSION_FULL; with one set, a turn that finds no account under them waits (why 'ceiling'). */
+  ceiling?: { session?: number; week?: number };
   now: number;
 }
 
-export type PickWhy = 'warm' | 'pinned' | 'soonest' | 'full' | 'api' | 'session';
+export type PickWhy = 'warm' | 'pinned' | 'soonest' | 'full' | 'api' | 'session' | 'ceiling';
 
 export interface Pick {
   /** The account this turn runs on. */
@@ -47,6 +49,8 @@ export interface Pick {
   /** Where new work goes now, pin aside: written back as AccountSet.inUse. */
   nextUp: number;
   why: PickWhy;
+  /** why 'ceiling': when the first account is back under the person's ceilings, the turn waits till then. */
+  until?: number;
 }
 
 /** A cold session: its last turn ended this long ago or more. Claude Code's prompt cache lives an hour; this leaves a margin. */
@@ -118,13 +122,37 @@ export function windowNow(w: MeterWindow | null | undefined, now: number, period
   return { utilization: 0, resetsAt: w.resetsAt + Math.ceil((now - w.resetsAt + 1) / period) * period };
 }
 
-/** Whether new work fits on account `a`: ready, its week under WEEK_FULL and its 5-hour window under the bar for its role (`back` off: SESSION_FULL for all). */
+/** The bars an account is full at: the person's ceilings where set, else WEEK_FULL and SESSION_FULL, BACK scaled with the 5-hour one. */
+function bars(input: PickInput) {
+  const session = input.ceiling?.session ?? SESSION_FULL;
+  return { week: input.ceiling?.week ?? WEEK_FULL, session, back: (SESSION_BACK * session) / SESSION_FULL };
+}
+
+/** Whether new work fits on account `a`: ready, its week under the weekly bar and its 5-hour window under the bar for its role (`back` off: the full bar for all). */
 function hasRoom(a: PickAccount, input: PickInput, back = true): boolean {
   if (!accountReady(a, input.now)) return false;
   const m = input.meter(a.n);
   const week = windowNow(m?.weekly, input.now, WEEK_MS);
   const five = windowNow(m?.session, input.now, 5 * 3600_000);
-  return (week?.utilization ?? 0) < WEEK_FULL && (five?.utilization ?? 0) < (back && a.n !== input.nextUp ? SESSION_BACK : SESSION_FULL);
+  const bar = bars(input);
+  return (week?.utilization ?? 0) < bar.week && (five?.utilization ?? 0) < (back && a.n !== input.nextUp ? bar.back : bar.session);
+}
+
+/** When the first ready account is back under the person's ceilings: each one's latest reset among its windows at a bar. Null with no reset known. */
+function roomAt(input: PickInput): number | null {
+  const bar = bars(input);
+  const at = input.accounts
+    .filter((a) => accountReady(a, input.now))
+    .map((a) => {
+      const m = input.meter(a.n);
+      const week = windowNow(m?.weekly, input.now, WEEK_MS);
+      const five = windowNow(m?.session, input.now, 5 * 3600_000);
+      const full = [(week?.utilization ?? 0) >= bar.week ? week : null, (five?.utilization ?? 0) >= bar.session ? five : null].filter((w): w is MeterWindow => !!w);
+      if (!full.length) return input.now;
+      return full.some((w) => w.resetsAt === null) ? null : Math.max(...full.map((w) => w.resetsAt!));
+    })
+    .filter((t): t is number => t !== null);
+  return at.length ? Math.min(...at) : null;
 }
 
 /** When `n`'s week resets; an account with no meter yet comes first (a cold turn there reads its meter for free). */
@@ -171,9 +199,14 @@ export function pickAccount(input: PickInput): Pick | null {
   if (!up) return null;
   // Overflow, not a plan (Cara, 2026-11-29, "Overflow when plans run out"): only once no plan has room, warm or pinned ones included.
   if (up.full && input.api) return { n: API_ACCOUNT, nextUp: up.n, why: 'api' };
+  // Past the person's own ceilings everywhere, with no key to overflow to: nothing starts (Cara, 2026-12-01, "API key, as today"), until the first account is back under them.
+  // Only with one set and an account ready: today's numbers keep today's "try anyway", and a real limit already waits on its own.
+  if (up.full && input.ceiling && input.accounts.some((a) => accountReady(a, input.now))) return { n: up.n, nextUp: up.n, why: 'ceiling', until: roomAt(input) ?? input.now + 3600_000 };
   const ready = (n: number | null | undefined) => n != null && input.accounts.some((a) => a.n === n && accountReady(a, input.now));
   const warm = input.accounts.find((a) => a.n === input.warm);
   if (warm && (up.full ? accountReady(warm, input.now) : hasRoom(warm, input, false))) return { n: warm.n, nextUp: up.n, why: 'warm' };
-  if (ready(input.pinned)) return { n: input.pinned!, nextUp: up.n, why: 'pinned' };
+  // A pinned account past the person's own ceiling takes no more: new work goes where there's room under it.
+  const pin = input.accounts.find((a) => a.n === input.pinned);
+  if (ready(input.pinned) && !(input.ceiling && !hasRoom(pin!, input, false))) return { n: input.pinned!, nextUp: up.n, why: 'pinned' };
   return { n: up.n, nextUp: up.n, why: up.full ? 'full' : up.session ? 'session' : 'soonest' };
 }

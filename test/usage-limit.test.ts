@@ -692,3 +692,29 @@ test('"resets 3am" is right on the night the clocks change (ME5)', () => {
   // 6pm PDT on the evening before they fall back: 3am next day is PST, 11:00Z.
   assert.equal(parseResetTime(`resets 3am ${zone}`, Date.parse('2026-10-31T23:00:00Z')), Date.parse('2026-11-01T11:00:00Z'));
 });
+
+// #2597, Cara 2026-12-01: "API key, as today": past the person's own ceiling on every Claude account, with no key, turns wait.
+test("past the person's own Claude ceiling everywhere, the turn waits with its message kept, then starts with it alone (#2597)", async () => {
+  runner.personOf = (author) => (author === 'Cara' ? 1 : null);
+  let asked = 0;
+  runner.planUsage.claudeCeiling = () => (asked++ ? null : Date.now() + 300);
+  try {
+    const id = minion();
+    const before = turnsRun();
+    setRelease('ok');
+    runner.send(id, 'Cara', 'do the thing');
+    assert.equal(runner.isRunning(id), false, 'held, not started past the ceiling');
+    assert.equal(runner.limitWait(id)?.ceiling, true);
+    assert.ok(events(id, 'note').some((n) => /Claude accounts is past the usage ceiling they set .*so this waits until/.test(n)));
+    assert.equal(runner.view(store.getTicket(id)!).queued, 1);
+    await until('the held turn to run', () => turnsRun() === before + 1 && !runner.isRunning(id));
+    const prompt = lines(prompts).at(-1)!;
+    assert.match(prompt, /do the thing/);
+    assert.doesNotMatch(prompt, /usage limit, which has now reset/, 'it never started: nothing to carry on');
+    assert.ok(events(id, 'note').includes('Started: under the ceiling again'));
+    assert.equal(runner.limitWait(id), null);
+  } finally {
+    runner.personOf = undefined;
+    runner.planUsage.claudeCeiling = undefined;
+  }
+});

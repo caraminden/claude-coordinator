@@ -1031,8 +1031,8 @@ export class Runner {
       serverTools: (p, kind) => this.serverTools(p, kind),
       needsOf: (t) => this.needs?.of(t) ?? null,
       refsText: (t) => this.refs.refsText(t),
-      codexWhy: (person) => this.codexWhy(person),
-      geminiWhy: (person) => this.geminiWhy(person),
+      codexWhy: (person) => this.planUsage.altStartWhy('codex', person),
+      geminiWhy: (person) => this.planUsage.altStartWhy('gemini', person),
       codexPlaceFor: (person) => this.codexPlaceFor?.(person),
       githubFor: (person, dir, later) => this.githubFor?.(person, dir, later),
       mediaFor: (person) => this.mediaFor?.(person),
@@ -1817,6 +1817,7 @@ export class Runner {
     const failLine = via === 'fail';
     const paused = !!this.queue.owed(ticketId)?.paused;
     const resumed = awayResume(this.queue.owed(ticketId)?.away, { note: 'Resumed after a server restart', prompt: RESUME_PROMPT });
+    const unstarted = via === 'limit' && !!this.limitWait(ticketId)?.ceiling; // never started, held at its person's own ceiling (#2597): its queue alone
     // One limitResumeNext started: its wait stays saved until the turn takes it (startTurn), or this ends it below.
     const token = this.limitStarting.get(ticketId);
     const ours = () => !!token && this.limitStarting.get(ticketId) === token;
@@ -1857,10 +1858,14 @@ export class Runner {
               this.queue.owe(ticketId, null);
               return;
             }
+            if (via === 'limit' && this.ceilingWait(ticket, project, person)) return;
+            if (unstarted && !this.queue.size(ticketId)) return void this.resumes.cancelLimitWait(ticketId); // nothing queued is left to start
             if (this.startPlace(ticket, person, via) === 'wait') return;
             // An account switch's note went with the turn that stopped (endFailed); a kill resume's with the kill (one line).
             if (via !== 'switch' && !killLine)
-              this.emit(ticketId, 'note', { text: onCodex ? this.altThreads.note(person) : via === 'limit' ? 'Resumed after the usage limit reset' : via === 'net' ? 'Resumed after a network outage' : failed ? 'Retried after the failed turn' : paused ? 'Resumed after the pause' : resumed.note });
+              this.emit(ticketId, 'note', {
+                text: unstarted ? 'Started: under the ceiling again' : onCodex ? this.altThreads.note(person) : via === 'limit' ? 'Resumed after the usage limit reset' : via === 'net' ? 'Resumed after a network outage' : failed ? 'Retried after the failed turn' : paused ? 'Resumed after the pause' : resumed.note,
+              });
             const carriesOn = !this.queue.wakes(ticketId);
             // It carries on the interrupted turn, so it runs for that turn's person.
             return this.ranTurn(
@@ -1874,7 +1879,7 @@ export class Runner {
                     images: [],
                   },
                   ...this.takeQueue(ticketId),
-                ],
+                ].slice(unstarted ? 1 : 0),
                 person,
                 retries,
                 carriesOn,
@@ -1944,6 +1949,13 @@ export class Runner {
     }
     if (gone.length) this.broadcastTicket(ticketId);
     return gone.length;
+  }
+
+  /** Held at its person's own Claude ceiling (PlanUsage.holdAtCeiling, #2597), its queue kept; the chat says till when. */
+  private ceilingWait(ticket: Ticket, project: Project, person: number | null): boolean {
+    const held = this.noTurns ? null : this.planUsage.holdAtCeiling(ticket, project, person);
+    if (held) this.emit(ticket.id, 'note', { text: held }), this.broadcastTicket(ticket.id);
+    return !!held;
   }
 
   /** Whether `person`'s Claude can't run a turn now (Runner.placeFor); the chat says why. Asked before the queue is taken. */
@@ -2275,7 +2287,7 @@ export class Runner {
       this.next(ticketId, true);
       const wait = this.limitWait(ticketId);
       if (wait) {
-        this.emit(ticketId, 'note', { text: `Held for the resume at ${clockTime(wait.at)}, after the usage limit resets.` });
+        this.emit(ticketId, 'note', { text: `Held for the resume at ${clockTime(wait.at)}, ${wait.ceiling ? 'when Claude is back under the usage ceiling' : 'after the usage limit resets'}.` });
         this.broadcastTicket(ticketId);
       }
       return { event: row };
@@ -2716,6 +2728,7 @@ export class Runner {
               this.broadcastTicket(ticketId);
               return;
             }
+            if (this.ceilingWait(ticket, project, person)) return void this.wakeNow.delete(ticketId);
             if (this.startPlace(ticket, person) === 'wait') return;
             const carriesOn = !this.queue.wakes(ticketId);
             return this.ranTurn(this.startTurn(project, ticket, this.takeQueue(ticketId), person, {}, carriesOn));
@@ -3120,6 +3133,7 @@ export class Runner {
     const keepalive = !!batch[0]?.keepalive;
     // Whose Claude it runs on (sender pays, #213): the host's login for its owner, else their own container; on a machine, an account signed in there (#2061).
     const claudePlace = this.placeFor?.(person, warmKey(ticket), ticket.kind === 'coordinator', keepalive || batch[0]?.fresh ? undefined : (this.cloudAccount(ticket.id, person) ?? this.pools?.accountsAt(this.turnLine.placeOf(ticket.id), person)), true) ?? { host: true as const };
+    if (keepalive && person !== null && this.planUsage.claudeCeiling?.(person, warmKey(ticket))) return; // a keepalive only keeps a cache warm: none past the person's own Claude ceiling (#2597)
     if ('refused' in claudePlace) {
       if (keepalive) return;
       this.emit(ticket.id, 'note', { text: claudePlace.refused });
@@ -3155,7 +3169,8 @@ export class Runner {
     const machines = ticket.kind === 'coordinator' ? [] : this.machines(project, askers.length ? [asker!] : []);
     // Codex or Claude, the model and the effort: turnChoice's rules (#337, #951), from these facts and lookups.
     const switched = (p: number) => this.altThreads.switched(p);
-    const lookups = { codexSwitch: (p: number) => switched(p) === 'codex', geminiSwitch: (p: number) => switched(p) === 'gemini', codexWhy: (p: number | null) => this.codexWhy(p), geminiWhy: (p: number | null) => this.geminiWhy(p), codexPlace: (p: number) => this.codexPlaceFor?.(p) ?? null };
+    const why = (ai: 'codex' | 'gemini') => (p: number | null) => this.planUsage.altStartWhy(ai, p); // its readiness, then a ceiling its person set (#2597)
+    const lookups = { codexSwitch: (p: number) => switched(p) === 'codex', geminiSwitch: (p: number) => switched(p) === 'gemini', codexWhy: why('codex'), geminiWhy: why('gemini'), codexPlace: (p: number) => this.codexPlaceFor?.(p) ?? null };
     const keepaliveLight = () => !!this.store.getSetting<KeepaliveSeries>(keepaliveKey(ticket.id))?.light;
     const { place, model, effort, codex, gemini, light, note } = turnChoice({ ticket, project, person, claude: claudePlace, keepalive, resumed, batch, ...lookups, keepaliveLight });
     if (note) this.emit(ticket.id, 'note', { text: note });

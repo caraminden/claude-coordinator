@@ -17,6 +17,7 @@ import type { Credentials } from './credentials.ts';
 import type { Store } from './db.ts';
 import type { ApiSpendKind } from './db/turns.ts';
 import { accountReady, accountUsageKey, API_ACCOUNT, pickAccount, planSize, PLAN_SIZES, WARM_MS, type Meter, type Pick } from './account-pick.ts';
+import { aiUse, claudeCeiling } from './ai-use.ts';
 import { HttpError } from './http.ts';
 import { claudeConfigDir, hostAccountDir, projectSlug, trustHostAccounts } from './sessions.ts';
 import { ensureGradleInit } from './build-cache.ts';
@@ -432,8 +433,19 @@ export class ClaudeLink {
       warm: at && now - at.at < WARM_MS ? at.n : null,
       // A machine signs in with its own logins, and an API turn's key never goes to one.
       api: api && !only && this.apiRoom(uid, now),
+      ceiling: claudeCeiling(aiUse(this.store, uid)),
       now,
     });
+  }
+
+  /**
+   * When `uid`'s Claude turn can start, if not now: every account is past the ceiling they set and they have no API key
+   * with room (#2597). Asked before a turn that runs on Claude takes its queue; a Codex or Gemini one doesn't ask.
+   */
+  ceilingWait(uid: number, warm?: string): number | null {
+    const set = this.accounts(uid);
+    const p = set && this.pick(uid, set, warm, undefined, undefined, true);
+    return p?.why === 'ceiling' ? p.until! : null;
   }
 
   /** The API account's key, for hiding it from a turn's chat (Runner.apiKeyOf); null with none. */

@@ -1139,6 +1139,7 @@ runner.pools = new MachinePools({
 runner.refuseTurn = (ticket, author, from, asker) => turnRefusal(store, ticket, author, (uid) => claudeLink.linked(uid), from, asker);
 runner.placeFor = (person, warm, taskmaster, only, launch) => turnPlace(store, claudeLink, person, warm, taskmaster, only, launch);
 runner.accountFor = (person, warm) => claudeLink.accountFor(person, warm);
+runner.planUsage.claudeCeiling = (person, warm) => claudeLink.ceilingWait(person, warm);
 runner.onAuthFailure = (person, account) => claudeLink.expire(person, account);
 // Several Claude accounts per person (#779): which one turns run on, and moving on from one at its limit.
 runner.claudeAccounts = (person) => claudeLink.accountList(person);
@@ -1177,9 +1178,9 @@ runner.planUsage.readGemini = (uid) => geminiLink.readUsage(uid);
 // Contraptions' turns (the turn API): on the same Claude a person's minion turns use, never anyone else's.
 const contraptionTurns = new ContraptionTurns(store, contraptions, claudeLink, { dataDir: DATA_DIR, claudeBin: config.claudeBin });
 contraptionTurns.noTurns = PREVIEW;
-contraptionTurns.codexWhy = (uid) => runner.codexWhy(uid);
+contraptionTurns.codexWhy = (uid) => runner.planUsage.altStartWhy('codex', uid);
 contraptionTurns.onCodexUsage = (uid, limits) => runner.updateCodexUsage(limits, uid);
-contraptionTurns.geminiWhy = (uid) => runner.geminiWhy(uid);
+contraptionTurns.geminiWhy = (uid) => runner.planUsage.altStartWhy('gemini', uid);
 contraptionTurns.onGeminiUsage = (uid, usage) => runner.planUsage.updateGeminiUsage(null, uid, usage);
 contraptionTurns.onUsage = (info, payer, person, account) => runner.recordUsage(info, payer, person, account);
 services.drain = (row) => contraptionTurns.drain(row.id);

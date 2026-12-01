@@ -739,13 +739,21 @@ export interface TurnChoiceFacts {
  * runs on Claude, a Codex pick on Claude's default, and `note` says why. A minion's turn whose whole batch is
  * machine notices of success runs at low effort (#951); a keepalive replays the effort of the turn it keeps warm.
  */
+/** The AI besides Claude a turn wants (a Codex or Gemini pick wins, then the person's switch: only one is on at once, #2583), and why it can't run there now, or null. */
+export function turnAlt(f: Pick<TurnChoiceFacts, 'ticket' | 'project' | 'person' | 'codexSwitch' | 'geminiSwitch' | 'codexWhy' | 'geminiWhy'>): { alt: 'codex' | 'gemini' | null; why: string | null } {
+  const { person } = f;
+  const { model: picked } = turnSettings(f.ticket, f.project);
+  const alt = isCodexModel(picked) ? 'codex' : isGeminiModel(picked) ? 'gemini' : person === null ? null : f.codexSwitch(person) ? 'codex' : f.geminiSwitch(person) ? 'gemini' : null;
+  return { alt, why: alt === 'codex' ? f.codexWhy(person) : alt === 'gemini' ? f.geminiWhy(person) : null };
+}
+
 export function turnChoice(f: TurnChoiceFacts): { place: TurnPlace; model: string | null; effort: string | null; codex: boolean; gemini: boolean; light: boolean; note: string | null } {
   const { person, claude, ticket } = f;
   const { model: picked, effort: itsEffort } = turnSettings(ticket, f.project);
-  // A Codex or Gemini pick wins; then the person's switch (only one is on at once, #2583); a pick maps by tier.
-  const alt = isCodexModel(picked) ? 'codex' : isGeminiModel(picked) ? 'gemini' : person === null ? null : f.codexSwitch(person) ? 'codex' : f.geminiSwitch(person) ? 'gemini' : null;
+  // A pick maps by tier.
+  const { alt, why: altWhy } = turnAlt(f);
   const label = alt === 'gemini' ? 'Gemini' : 'Codex';
-  let why = alt === 'codex' ? f.codexWhy(person) : alt === 'gemini' ? f.geminiWhy(person) : null;
+  let why = altWhy;
   const altPlace = alt && !why && claude.host && person !== null ? f.codexPlace(person) : null;
   if (alt && !why && claude.host && !altPlace) why = `${label}'s container isn't there yet (sign in to ${label} in Settings → Your account)`;
   const codex = alt === 'codex' && !why;

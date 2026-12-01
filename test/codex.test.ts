@@ -564,6 +564,11 @@ test('Codex usage: a review is skipped past 80% of a window, or when a window is
   assert.match(overPace({ primary: fiveHour(10, 200), secondary: week(80, 3) }, now, false)!, /weekly Codex limit is 80% used$/);
   assert.match(overPace({ primary: fiveHour(80, 200) }, now, false)!, /5-hour Codex limit is 80% used$/);
   assert.equal(usageLine({ primary: fiveHour(12, 100), secondary: week(30, 2) }), '5-hour 12%, weekly 30%');
+  // #2597: the person's own ceilings stand in for 80%, each window its own; the pace rule still holds for reviews.
+  assert.match(overPace({ primary: fiveHour(50, 10), secondary: week(10, 6) }, now, true, { codex: { session: 50 } })!, /5-hour Codex limit is 50% used, past the 50% ceiling you set$/);
+  assert.equal(overPace({ primary: fiveHour(85, 10), secondary: week(10, 6) }, now, true, { codex: { session: 90, week: 50 } }), null, 'a higher 5-hour ceiling lets it run past 80%');
+  assert.match(overPace({ primary: fiveHour(10, 200), secondary: week(30, 3) }, now, false, { codex: { week: 30 } })!, /weekly Codex limit is 30% used, past the 30% ceiling you set$/, 'image runs too');
+  assert.match(overPace({ primary: fiveHour(10, 200), secondary: week(45, 5) }, now, true, { codex: { week: 95 } })!, /on track to run out/, 'pace still counts');
 });
 
 test('a review reads Codex usage first: it skips (exit 4) when over pace, and runs anyway when usage is unknown', async () => {

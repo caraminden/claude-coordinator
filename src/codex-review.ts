@@ -21,7 +21,7 @@
 // never runs unguarded: on the host, or in a container built before it. A host turn (the server login's,
 // #398) has no hook, so when the runner names the login's Codex container (#341) in the turn's Codex
 // config, the review runs there instead (inContainer), and that copy checks the hook for itself.
-import { reviewOff, type AiUse } from './ai-use.ts';
+import { codexWindow, reviewOff, type AiUse } from './ai-use.ts';
 import { spawn, spawnSync } from 'node:child_process';
 import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
@@ -111,13 +111,14 @@ function windowName(w: RateWindow): string {
  * the codex reviewers only run if your codex usage is on track to not be maxed". A window (5-hour,
  * weekly) is over when it's FULL_PERCENT used, or used faster than an even pace to its reset. With pace
  * false (an image run) only FULL_PERCENT counts: Cara (2026-11-14), Codex for images "as long as we arent
- * hitting usage limits"; the pace rule was Josh's for reviewers.
+ * hitting usage limits"; the pace rule was Josh's for reviewers. A ceiling the person set for that window (#2597) stands in for FULL_PERCENT.
  */
-export function overPace(limits: RateLimits | null | undefined, now = Date.now(), pace = true): string | null {
+export function overPace(limits: RateLimits | null | undefined, now = Date.now(), pace = true, use?: AiUse): string | null {
   for (const w of [limits?.primary, limits?.secondary]) {
     if (!w || typeof w.usedPercent !== 'number') continue;
     const name = windowName(w);
-    if (w.usedPercent >= FULL_PERCENT) return `the ${name} Codex limit is ${w.usedPercent}% used`;
+    const mine = use?.codex?.[codexWindow(w)];
+    if (w.usedPercent >= (mine ?? FULL_PERCENT)) return `the ${name} Codex limit is ${w.usedPercent}% used${mine != null ? `, past the ${mine}% ceiling you set` : ''}`;
     if (!pace || !w.resetsAt || !w.windowDurationMins) continue;
     const gone = Math.min(1, Math.max(0, 1 - (w.resetsAt * 1000 - now) / (w.windowDurationMins * 60_000)));
     if (w.usedPercent > gone * 100 + PACE_SLACK) return `the ${name} Codex limit is ${w.usedPercent}% used with ${Math.round(gone * 100)}% of the window gone, on track to run out before it resets`;
@@ -233,6 +234,8 @@ interface ReviewOptions {
   bin?: string;
   env?: Record<string, string | undefined>;
   now?: () => number;
+  /** The turn's person's AI settings: their Codex ceilings replace FULL_PERCENT (#2597). */
+  use?: AiUse;
   /** An --image-gen run (#733): the brief is the prompt, `images` its references, and the picture goes to `out`. */
   imageGen?: { out: string; transparent: boolean; overwrite?: boolean };
 }
@@ -327,7 +330,7 @@ function reviewNow(brief: string, opts: ReviewOptions): Promise<{ code: number; 
             .filter(([id]) => /image/i.test(id))
             .map(([, l]) => l as RateLimits)
         : [];
-      const why = [limits, ...imageLimits].map((l) => overPace(l, opts.now?.(), !gen)).find(Boolean);
+      const why = [limits, ...imageLimits].map((l) => overPace(l, opts.now?.(), !gen, opts.use)).find(Boolean);
       if (why) return finish(4, `Skipped to save your Codex plan: ${why}.`);
       const { thread } = (await call('thread/start', { cwd: opts.cwd, sandbox: 'read-only', approvalPolicy: 'never', ephemeral: true, developerInstructions: gen ? IMAGE_INSTRUCTIONS : DEVELOPER_INSTRUCTIONS }))!;
       // An image run names its references for image_gen to read, rather than attaching them to the chat.
@@ -528,7 +531,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url))
     // For the record of what the lock costs (#636): the tool result keeps this line.
     const onWaited = (ms: number) => ms >= 1000 && process.stderr.write(`citadel-codex-review: waited ${Math.round(ms / 1000)} s for this person's Codex lock.\n`);
     const onWait = () => process.stderr.write("citadel-codex-review: waiting for this person's other Codex run.\n");
-    const r = await review(brief, { cwd: process.cwd(), timeoutMs, images: imgs.paths, bin: process.env.CITADEL_CODEX_BIN, onWait, onWaited, imageGen });
+    const r = await review(brief, { cwd: process.cwd(), timeoutMs, images: imgs.paths, bin: process.env.CITADEL_CODEX_BIN, onWait, onWaited, imageGen, use: turnConfig()?.use });
     (r.code ? process.stderr : process.stdout).write(r.text + '\n');
     if (r.usage) process.stderr.write(`Codex usage: ${r.usage}\n`);
     process.exit(r.code);

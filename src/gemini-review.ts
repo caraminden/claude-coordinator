@@ -72,10 +72,10 @@ export async function check(opts: { bin?: string; env?: Record<string, string | 
   return "This person hasn't signed in to Gemini in their container yet (they sign in from Settings → Your account).";
 }
 
-/** Why a review should be skipped to save the person's Gemini quota, or null: any /usage quota FULL_PERCENT used. */
-export function overLimit(usage: GeminiUsage): string | null {
-  const q = usage.quotas.find((q) => typeof q.usedPercent === 'number' && q.usedPercent >= FULL_PERCENT);
-  return q ? `the ${q.name} Gemini quota is ${q.usedPercent}% used` : null;
+/** Why a review should be skipped to save the person's Gemini quota, or null: any /usage quota at the ceiling the person set (#2597), else FULL_PERCENT. */
+export function overLimit(usage: GeminiUsage, mine?: number): string | null {
+  const q = usage.quotas.find((q) => typeof q.usedPercent === 'number' && q.usedPercent >= (mine ?? FULL_PERCENT));
+  return q ? `the ${q.name} Gemini quota is ${q.usedPercent}% used${mine != null ? `, past the ${mine}% ceiling you set` : ''}` : null;
 }
 
 /** "Neon 40%, Daily requests 25%": the person's Gemini quotas, for the self-review report line. */
@@ -134,7 +134,7 @@ export async function review(brief: string, opts: ReviewOptions): Promise<{ code
 async function readUsage(bin: string, env: Record<string, string | undefined>): Promise<{ line: string; why: string | null }> {
   const read = await agy(bin, ['-p', '/usage'], env, 60_000);
   const usage = read.code === 0 ? parseUsage(usageText(read.out)) : null;
-  return { line: usageLine(usage), why: usage && overLimit(usage) };
+  return { line: usageLine(usage), why: usage && overLimit(usage, turnConfig(env)?.use?.gemini?.quota) };
 }
 
 export const IMAGE_RULES =

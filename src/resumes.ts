@@ -73,6 +73,8 @@ export interface LimitResume {
   codex?: true;
   /** A turn on its plan got through, so the limit is gone: it resumes limitProvenGapMs after the last, not limitGapMs. */
   proven?: true;
+  /** It never started: every Claude account is past its person's own ceiling (#2597), so it resumes with its queue alone, no "your last turn stopped" prompt. */
+  ceiling?: true;
 }
 
 /** Threads waiting for the network to come back. */
@@ -334,12 +336,12 @@ export class Resumes {
   }
 
   /** Wait for the limit to reset, a while after `resetAt` and spaced from the minions already waiting; returns when it resumes. */
-  waitForLimit(ticketId: number, resetAt: number, tries: number, accounts?: LimitedAccount[]): number {
+  waitForLimit(ticketId: number, resetAt: number, tries: number, accounts?: LimitedAccount[], ceiling = false): number {
     this.host.limitStarting.delete(ticketId);
     const list = this.limit.all().filter((w) => w.ticket !== ticketId);
     let at = resetAt + this.host.limitDelayMs;
     for (const w of [...list].sort((a, b) => a.at - b.at)) if (Math.abs(w.at - at) < this.host.limitGapMs) at = w.at + this.host.limitGapMs;
-    list.push({ ticket: ticketId, at, tries, ...(accounts?.length ? { accounts } : {}) });
+    list.push({ ticket: ticketId, at, tries, ...(accounts?.length ? { accounts } : {}), ...(ceiling ? { ceiling: true as const } : {}) });
     this.saveLimits(list);
     return at;
   }

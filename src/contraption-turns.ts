@@ -304,6 +304,8 @@ export interface ClaudePlaces {
   place(uid: number | null, warm?: string, taskmaster?: boolean, only?: number[], api?: boolean): TurnPlace | null;
   /** A turn starts on the person's API key: it holds room under the key's cap until the returned call (ClaudeLink.apiTurn). */
   apiTurn?(uid: number): () => void;
+  /** When the person's Claude has room under the ceiling they set, if not now (ClaudeLink.ceilingWait, #2597). */
+  ceilingWait?(uid: number, warm?: string): number | null;
   /** What a turn on the person's API key cost, counted against its cap (ClaudeLink.keepApiSpend). */
   keepApiSpend?(uid: number, cost: number, kind: ApiSpendKind, projectId: number | null): void;
   /** The person's API key, to hide in what their turns send out; null with none (ClaudeLink.apiKey). */
@@ -522,7 +524,11 @@ export class ContraptionTurns {
     // Once every plan is full, a Claude turn carries on on the person's API key, up to its cap (#2489, Cara 2026-11-29: "Yes, them too").
     // A Codex or Gemini turn never takes the key; one that can't run there runs on Claude, so it may.
     const onClaude = !wantAlt || !!altWhy;
-    const place = this.claude.place(req.person, known ? appWarmKey(c.id, req.session) : undefined, false, undefined, onClaude);
+    const warm = known ? appWarmKey(c.id, req.session) : undefined;
+    // Past the ceiling the person set on every Claude account, with no API key: no turn starts (#2597).
+    const until = onClaude ? this.claude.ceilingWait?.(req.person, warm) : null;
+    if (until) return fail('limit', `${altWhy ? `${ALT_NAME[wantAlt!]} can't take it (${altWhy}), and this` : 'This'} person's Claude accounts are all past the usage ceiling they set (Settings → Your account → Claude); one is back under it at ${clockTime(until, ZONE)}`);
+    const place = this.claude.place(req.person, warm, false, undefined, onClaude);
     if (!place) return fail('no_plan', "This person hasn't linked their Claude in Citadel (Settings → Claude), or it needs linking again");
     const apiKey = this.claude.apiKey?.(req.person);
     const hide = apiKey ? new Map([['ANTHROPIC_API_KEY', apiKey]]) : null;

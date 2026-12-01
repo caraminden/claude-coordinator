@@ -349,8 +349,8 @@ test('same-label jobs sized 17, 9, 6, 4, 4, 4: 30 threads free starts runners fo
   const jobs = swapped([4, 6, 17, 4, 9, 4]);
   const at30 = place({ jobs, machines: [desk(30)], now: NOW, lastStart: new Map(), warm: new Map() });
   assert.deepEqual(started(at30), [17, 9]);
-  assert.equal(at30[2].why, 'room on pc1: needs 6 threads, 4 free', "the 17 waits for the third runner's room: either runner started may take it");
-  assert.match(at30[3].why!, /needs 6 threads, 4 free; starts after "j2" \(job 2\), the biggest of the jobs GitHub may hand its runner/);
+  assert.equal(at30[2].why, 'room on pc1: needs 6 threads, 4 free; starts after "j2" (job 2), the next biggest of the jobs GitHub may hand its runner', "the 17 waits for the third runner's room: either runner started may take it");
+  assert.match(at30[3].why!, /needs 6 threads, 4 free; starts after "j2" \(job 2\), the next biggest of the jobs GitHub may hand its runner/);
   assert.match(at30[5].why!, /needs 6 threads, 4 free; starts after "j2"/, 'a 4 behind the 6 waits for the 6 too, not for 4 free');
   assert.deepEqual(at30[0].after, { id: 3, name: 'j3' }, 'the first runner is booked for the 17 GitHub may hand it');
   assert.deepEqual(started(place({ jobs, machines: [desk(44)], now: NOW, lastStart: new Map(), warm: new Map() })), [17, 9, 6, 4, 4, 4]);

@@ -519,6 +519,7 @@ export function place(i: PlaceIn): Placed[] {
     // Its runner is its set's next on a machine, sized as the next biggest job (swapSets()): runners before it cover bigger ones.
     const after = (m: PoolMachine) => job.swap?.jobs[runners.get(`${m.id}:${job.swap.set}`) ?? 0];
     const size = (m: PoolMachine) => after(m)?.size ?? n.size;
+    const behind = (m: PoolMachine, a = after(m)) => (a && a.size !== n.size ? `; starts after "${a.name}" (job ${a.id}), the next biggest of the jobs GitHub may hand its runner` : '');
     // A job above the PC's share waits for all of it, not for room the share never leaves (it would hold the machine for ever).
     const need = (m: PoolMachine) => Math.min(size(m), m.most ?? Infinity);
     // A proof job runs on the machine it names and nowhere else, whatever room it has: it lasts seconds (F9).
@@ -571,14 +572,13 @@ export function place(i: PlaceIn): Placed[] {
     }
     // Only a machine whose whole limit fits it is waited for (held): holding one it can never fit would starve it.
     const big = open.filter((m) => m.limit >= size(m));
-    if (!big.length) return out(null, `too big for now: needs ${plural(Math.min(...open.map(size)), 'thread')}, and the most CI may use on any machine for it is ${Math.max(...open.map((m) => m.limit))}${away}`);
+    if (!big.length) return out(null, `too big for now: needs ${plural(size(open[0]), 'thread')}, and the most CI may use on any machine for it is ${Math.max(...open.map((m) => m.limit))}${behind(open[0])}${away}`);
     // rank() leaves out machines with nothing free: one more thread each keeps their order and lets a full one be waited for.
     const [best] = rank(
       big.map((m) => ({ ...m, free: Math.max(0, free.get(m.id)!) + 1 })),
       { warm },
     );
-    const a = size(best) > n.size ? after(best) : undefined;
-    const room = `room on ${name(best.id)}: needs ${plural(need(best), 'thread')}, ${Math.max(0, free.get(best.id)!)} free${a ? `; starts after "${a.name}" (job ${a.id}), the biggest of the jobs GitHub may hand its runner` : ''}`;
+    const room = `room on ${name(best.id)}: needs ${plural(need(best), 'thread')}, ${Math.max(0, free.get(best.id)!)} free${behind(best)}`;
     if (i.now - job.since < POOL.bigHoldMs || job.watched) return out(null, room + away);
     // Its owner's own use (a game, say) leaves less than it needs even once CI there ends: holding would only stop the jobs that fit.
     const forgiven = old && best.most !== undefined && best.left !== undefined ? Math.min(best.slack ?? Infinity, slackOf(best.most, need(best)), best.most - best.left) : 0;
@@ -1148,6 +1148,19 @@ export class RunnerPool {
         if (job != null) covered.set(`${r.repo}#${job}`, r);
       }
     }
+    const labelsOf = (repo: string, id: number) => sight.jobs.find((j) => j.repo === repo && j.id === id)?.labels ?? [];
+    // A runner not on a job yet may still be handed any waiting job its labels cover: each look it is booked as its set's
+    // next biggest on its machine, so one handed a smaller job leaves the rest booked for the bigger ones (#2541).
+    const runners = new Map<string, number>();
+    for (const r of this.started.values()) {
+      if (onJob.has(r.name)) continue;
+      const set = `${r.machine}:${swapKey(r.repo, r.labels)}`;
+      const n = runners.get(set) ?? 0;
+      runners.set(set, n + 1);
+      const mine = new Set(r.labels.map((l) => l.toLowerCase()));
+      const may = waiting.filter((j) => j.repo === r.repo && j.needs.only === undefined && labelsOf(j.repo, j.id).every((l) => mine.has(l.toLowerCase())));
+      r.size = may.map((j) => j.needs.size).sort((a, b) => b - a)[n] ?? r.size;
+    }
     // CI's room in use on each machine (#2333): booked, the jobs running there by their size and the
     // pool's runners not on one yet; measured, what its runners used at their newest samples plus the books of the jobs no
     // sample has seen yet (just started, or starting); the larger of the two.
@@ -1198,10 +1211,7 @@ export class RunnerPool {
       ...(minionScreens?.has(m.id) ? { screenHeld: true } : {}),
       ...poolRoom(m.limit, used.get(m.id), share),
     }));
-    const labelsOf = (repo: string, id: number) => sight.jobs.find((j) => j.repo === repo && j.id === id)?.labels ?? [];
     swapSets(waiting, (j) => labelsOf(j.repo, j.id));
-    const runners = new Map<string, number>();
-    for (const r of this.started.values()) if (!onJob.has(r.name)) runners.set(`${r.machine}:${swapKey(r.repo, r.labels)}`, (runners.get(`${r.machine}:${swapKey(r.repo, r.labels)}`) ?? 0) + 1);
     const placed = place({ jobs: waiting.filter((j) => !covered.has(`${j.repo}#${j.id}`)), machines, now, lastStart: this.lastStart, warm: this.warm, runners });
     const nameOf = (id: number | null) => (id === null ? null : (machines.find((m) => m.id === id)?.name ?? `machine ${id}`));
     for (const [k, f] of [...this.failed]) if (f.until <= now || !listed.has(k)) this.failed.delete(k);
@@ -1242,7 +1252,7 @@ export class RunnerPool {
         const set = p.job.swap ? `${p.machine}:${p.job.swap.set}` : '';
         const ahead = stopped.get(set);
         if (ahead) {
-          p.why = `starts after "${ahead.name}" (job ${ahead.id}) on ${nameOf(p.machine)}, the biggest of the jobs GitHub may hand its runner`;
+          p.why = `starts after "${ahead.name}" (job ${ahead.id}) on ${nameOf(p.machine)}, the next biggest of the jobs GitHub may hand its runner`;
           if (booked?.has(key)) gate!.release('ci', key);
           p.machine = null;
           continue;

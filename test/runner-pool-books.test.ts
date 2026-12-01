@@ -768,11 +768,39 @@ test('same-label jobs: a runner still waiting for its job keeps its place next l
   assert.equal(v.line.find((x) => x.id === 2)!.why, 'room on cara-desktop: needs 6 threads, 4 free', 'the check is the next biggest itself: no other job to name');
 });
 
-test("on a machine the scheduler books, a set's smaller runner doesn't start once its bigger one waits (#2541)", () => {
+test("same-label jobs: a waiting runner is booked again each look as its set's next biggest, so one handed a smaller job leaves no room the bigger ones may need (#2541)", () => {
+  const w = poolWorld({ limit: 22, store: books([ranAs(900, 'build', 16), ranAs(901, 'check', 6)]) });
+  const lane = w.j(w.peek, 1, { name: 'lane' });
+  const build = w.j(w.peek, 3, { name: 'build' });
+  const lint = w.j(w.peek, 4, { name: 'lint' });
+  w.pool.pass(w.sight([lane, w.j(w.peek, 2, { name: 'check' }), build, lint]));
+  assert.deepEqual(
+    w.starts.map((s) => s.job),
+    [1, 2],
+    'booked 16 and 6',
+  );
+  // GitHub hands the 16's runner the check: booked at the check's 6 now. The other runner may still take the build.
+  w.tick(POOL.pollMs);
+  const v = w.pool.pass(w.sight([lane, w.j(w.peek, 2, { name: 'check', status: 'in_progress', runner: w.names[0] }), build, lint]));
+  assert.deepEqual(
+    v.machines[0].running.map((r) => [r.name, r.size]),
+    [
+      ['check', 6],
+      ['check', 16],
+    ],
+  );
+  assert.equal(w.starts.length, 2, 'no room for a runner the lint would start: 6 and 16 of 22 taken');
+});
+
+test("on a machine the scheduler books, the gate is asked each runner's place size, and a set's smaller runner doesn't start once its bigger one waits (#2541)", () => {
   const released: string[] = [];
+  const asked: [string, number][] = [];
   const gate = {
     on: () => true,
-    ask: (asks: readonly { key: string }[]) => new Map(asks.map((a, k): [string, string | null] => [a.key, k === 0 ? 'waits for room' : null])),
+    ask: (asks: readonly { key: string; size: number }[]) => {
+      asked.push(...asks.map((a): [string, number] => [a.key, a.size]));
+      return new Map(asks.map((a, k): [string, string | null] => [a.key, k === 0 ? 'waits for room' : null]));
+    },
     release: (_k: string, key: string) => {
       released.push(key);
     },
@@ -780,8 +808,16 @@ test("on a machine the scheduler books, a set's smaller runner doesn't start onc
     screensHeld: () => new Set<number>(),
   };
   const w = poolWorld({ limit: 24, gate, store: books([ranAs(900, 'build', 12), ranAs(901, 'check', 6)]) });
-  const v = w.pool.pass(w.sight([w.j(w.peek, 1, { name: 'build' }), w.j(w.peek, 2, { name: 'check' })]));
-  assert.equal(w.starts.length, 0, "the check's runner, booked for 6, could be handed the build");
+  const v = w.pool.pass(w.sight([w.j(w.peek, 1, { name: 'check' }), w.j(w.peek, 2, { name: 'build' })]));
+  assert.deepEqual(
+    asked,
+    [
+      ['caraminden/peek-auras#1', 12],
+      ['caraminden/peek-auras#2', 6],
+    ],
+    "the check's runner is asked at the build's 12: GitHub may hand it the build",
+  );
+  assert.equal(w.starts.length, 0, "the build's runner, booked for 6, could be handed the build");
   assert.deepEqual(released, ['caraminden/peek-auras#2']);
-  assert.equal(v.line.find((x) => x.id === 2)!.why, 'starts after "build" (job 1) on cara-desktop, the biggest of the jobs GitHub may hand its runner');
+  assert.equal(v.line.find((x) => x.id === 2)!.why, 'starts after "build" (job 2) on cara-desktop, the next biggest of the jobs GitHub may hand its runner');
 });

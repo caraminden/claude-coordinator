@@ -9,9 +9,9 @@
 //   - A row is written when a job's pair of answers changes, so a job waiting an hour with neither moving is one row: a
 //     pair holds from its row's `at` to the job's next row, or to its start in pool_jobs.
 // Pure but for PoolWatch, which reads the store.
-import { type Fit, type FitPlace, type FitRunning, fits, type KwinReading, PROFILE, parseTrace, type Profile, profileOf, type Step, windowsFactor } from './job-profile.ts';
+import { type CheckStep, checkStep, ciOver, type Fit, type FitPlace, type FitRunning, fits, type KwinReading, PROFILE, parseTrace, type Profile, profileOf, riskAt, type Step, windowsFactor } from './job-profile.ts';
 import { links } from './runner-fallback.ts';
-import { lowDisk, needsOf, type Os, POOL, type PoolPc, type PoolView } from './runner-pool.ts';
+import { fitPlaceOf, lowDisk, needsOf, type Os, type PoolPc, type PoolView } from './runner-pool.ts';
 
 /** The watcher's numbers. */
 export const PWATCH = {
@@ -75,6 +75,9 @@ export function profilesOf(rows: readonly TraceRow[], kwin: ReadonlyMap<number, 
   return out;
 }
 
+/** A Windows PC's reading with its threads, for its self-check too. */
+export type PcReading = KwinReading & { threads: number };
+
 /** A sample from runner_load as the correction reads it. */
 interface LoadSample {
   os?: string;
@@ -85,8 +88,8 @@ interface LoadSample {
 }
 
 /** Each Windows PC's readings for its correction, from runner_load rows (oldest first): its own CPU, its Windows slots, the nearest WSL reading's slots. */
-export function kwinReadings(rows: readonly { machine_id: number; at: number; data: string }[], from: number = PROFILE.winFrom): Map<number, KwinReading[]> {
-  const win = new Map<number, { at: number; used: number; slots: number }[]>();
+export function kwinReadings(rows: readonly { machine_id: number; at: number; data: string }[], from: number = PROFILE.winFrom): Map<number, PcReading[]> {
+  const win = new Map<number, { at: number; used: number; slots: number; threads: number }[]>();
   const lin = new Map<number, { at: number; slots: number }[]>();
   for (const r of rows) {
     if (r.at < from) continue;
@@ -98,10 +101,10 @@ export function kwinReadings(rows: readonly { machine_id: number; at: number; da
     }
     const cores = s.cores ?? 0;
     const slots = (s.runners ?? []).reduce((a, x) => a + ((x.cpu ?? 0) / 100) * cores, 0);
-    if (s.os === 'windows') (win.get(r.machine_id) ?? win.set(r.machine_id, []).get(r.machine_id)!).push({ at: r.at, used: (Math.max(s.cpu ?? 0, s.hv?.total ?? 0) / 100) * cores, slots });
+    if (s.os === 'windows') (win.get(r.machine_id) ?? win.set(r.machine_id, []).get(r.machine_id)!).push({ at: r.at, used: (Math.max(s.cpu ?? 0, s.hv?.total ?? 0) / 100) * cores, slots, threads: cores });
     else if (s.os === 'linux') (lin.get(r.machine_id) ?? lin.set(r.machine_id, []).get(r.machine_id)!).push({ at: r.at, slots });
   }
-  const out = new Map<number, KwinReading[]>();
+  const out = new Map<number, PcReading[]>();
   for (const [m, ws] of win) {
     const ls = lin.get(m) ?? [];
     let j = 0;
@@ -110,7 +113,7 @@ export function kwinReadings(rows: readonly { machine_id: number; at: number; da
       ws.map((w) => {
         while (j + 1 < ls.length && Math.abs(ls[j + 1].at - w.at) <= Math.abs(ls[j].at - w.at)) j++;
         const near = ls[j] && Math.abs(ls[j].at - w.at) <= PWATCH.pairMs ? ls[j].slots : 0;
-        return { used: w.used, windows: w.slots, linux: near };
+        return { used: w.used, windows: w.slots, linux: near, threads: w.threads };
       }),
     );
   }
@@ -136,12 +139,10 @@ export function judge(view: PoolView, pcs: readonly PoolPc[], f: JudgeFacts, now
   const places = new Map<number, { pc: PoolPc; place: FitPlace; running: FitRunning[] }>();
   for (const pc of pcs) {
     if (!pc.pc || (pc.vm ?? pc.session)) continue;
-    const k = f.kwin.get(pc.id) ?? 1;
-    const ci = (pc.cpu ?? []).reduce((a, r) => a + r.threads * (r.os === 'windows' ? k : 1), 0);
     const seen = view.machines.find((m) => m.id === pc.id)?.running ?? [];
     places.set(pc.id, {
       pc,
-      place: { threads: pc.pc.threads, share: pc.share ?? POOL.pcShare, used: pc.pc.used, ci, limit: pc.limit, now },
+      place: fitPlaceOf(pc, f.kwin.get(pc.id) ?? 1, now)!,
       running: seen.filter((r) => !(r.starting && r.since >= view.at)).map((r) => ({ profile: profile(r.repo, r.name, osOfRunner(r.runner ?? null)), spec: f.spec?.(r.repo, r.name) ?? r.size, startedAt: r.since })),
     });
   }
@@ -180,13 +181,38 @@ export interface PoolWatchDeps {
     poolTraces(runs: number): TraceRow[];
     poolWouldSave(rows: PoolWould[]): void;
     runnerLoadSince(since: number): { machine_id: number; at: number; data: string }[];
+    /** Where each PC's self-check step is kept (CHECK_KEY); left out, it lasts only as long as the process. */
+    getSetting?<T>(key: string): T | undefined;
+    setSetting?(key: string, value: unknown): void;
   };
+  /** The PCs whose CI the model places (Manners.profile): only there does the self-check halve the allowed chance. Left out: none. */
+  on?(machine: number): boolean;
   scheme: JudgeFacts['scheme'];
   now(): number;
   log(line: string): void;
 }
 
+/** The setting that keeps each PC's self-check step, by machine id. */
+export const CHECK_KEY = 'pool_self_check';
+
+/** A PC's self-check as its card shows it: CI's minutes there in the last day, those CI put it over the burst line, and the chance now allowed. */
+export interface SelfCheck {
+  ran: number;
+  over: number;
+  step: number;
+  /** The allowed share of draws: PROFILE.risk halved `step` times. */
+  risk: number;
+}
+
+/** What the placers ask of the model's facts (#2543): a kind's profile, a PC's Windows correction, and its allowed chance. */
+export interface ModelFacts {
+  profile(repo: string, name: string, os: Os | null): Profile | null;
+  kwin(machine: number): number;
+  risk(machine: number): number;
+}
+
 export class PoolWatch {
+  private checks = new Map<number, SelfCheck>();
   private d: PoolWatchDeps;
   private profiles: { at: number; map: Map<string, Profile> } | null = null;
   private kwin: { at: number; map: Map<number, number> } | null = null;
@@ -212,21 +238,60 @@ export class PoolWatch {
     }
   }
 
-  private look(view: PoolView, pcs: readonly PoolPc[]): PoolWould[] {
-    const now = this.d.now();
+  /** The corrections, self-checks and profiles, read again when due. */
+  private fresh(now: number): { kwin: Map<number, number>; profiles: Map<string, Profile> } {
     if (!this.kwin || now - this.kwin.at >= PWATCH.kwinEveryMs) {
       const map = new Map<number, number>();
-      for (const [m, rs] of kwinReadings(this.d.store.runnerLoadSince(now - PWATCH.kwinBackMs))) map.set(m, windowsFactor(rs));
+      const kept = { ...this.d.store.getSetting?.<Record<string, CheckStep>>(CHECK_KEY) };
+      let moved = false;
+      this.checks = new Map();
+      for (const [m, rs] of kwinReadings(this.d.store.runnerLoadSince(now - PWATCH.kwinBackMs))) {
+        const k = windowsFactor(rs);
+        map.set(m, k);
+        // shortcut: a PC with no Windows agent has no reading here, so no self-check; read its Linux samples' whole-PC CPU when one lends CI under the model.
+        const day = ciOver(rs, k);
+        const was = kept[m];
+        // The self-check judges the model's placing: a PC it doesn't place on keeps no step.
+        const next = this.d.on?.(m) ? checkStep(was, day, now) : undefined;
+        if (next !== was) {
+          moved = true;
+          if (next) kept[m] = next;
+          else delete kept[m];
+        }
+        this.checks.set(m, { ...day, step: next?.step ?? 0, risk: riskAt(next?.step ?? 0) });
+      }
+      if (moved) this.d.store.setSetting?.(CHECK_KEY, kept);
       this.kwin = { at: now, map };
       this.profiles = null;
     }
     if (!this.profiles || now - this.profiles.at >= PWATCH.profilesEveryMs) this.profiles = { at: now, map: profilesOf(this.d.store.poolTraces(PROFILE.runs), this.kwin.map) };
+    return { kwin: this.kwin.map, profiles: this.profiles.map };
+  }
+
+  /** The model's facts for the placers, as fresh as the watcher's own. */
+  model(): ModelFacts {
+    const { kwin, profiles } = this.fresh(this.d.now());
+    return {
+      profile: (repo, name, os) => (os ? (profiles.get(kindOf(repo, name, os)) ?? null) : null),
+      kwin: (m) => kwin.get(m) ?? 1,
+      risk: (m) => this.checks.get(m)?.risk ?? PROFILE.risk,
+    };
+  }
+
+  /** A PC's self-check for its card; null: no reading of it in the last day. */
+  check(machine: number): SelfCheck | null {
+    return this.checks.get(machine) ?? null;
+  }
+
+  private look(view: PoolView, pcs: readonly PoolPc[]): PoolWould[] {
+    const now = this.d.now();
+    const { kwin, profiles } = this.fresh(now);
     for (const j of view.line) {
       const s = this.d.scheme(j.scheme);
       if (s) this.specs.set(`${j.repo.toLowerCase()}\0${j.name}`, needsOf(j.labels, s.name, s.rust).size);
     }
     const spec = (repo: string, name: string) => this.specs.get(`${repo.toLowerCase()}\0${name}`);
-    const rows = judge(view, pcs, { scheme: this.d.scheme, profiles: this.profiles.map, kwin: this.kwin.map, spec }, now);
+    const rows = judge(view, pcs, { scheme: this.d.scheme, profiles, kwin, spec }, now);
     const next = new Map<string, string>();
     const write: PoolWould[] = [];
     for (const r of rows) {

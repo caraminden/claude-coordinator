@@ -440,6 +440,18 @@ const heldLabel = (held) => {
  * GPU jobs); each change shows at once and goes behind, and a failure puts it back with a toast and Retry.
  * @param {MachineRow} m @param {CiPoolMachine | null} c @param {Redraw} redraw @param {string} [host] the PC a VM runs on
  */
+/**
+ * The profile model's self-check (#2543): how often CI put this PC over 90% in the last day, and how cautious that makes it.
+ * @param {Manners} cur
+ */
+function selfCheckLine(cur) {
+  const s = cur.self_check;
+  if (!s || !s.ran) return h('p', { class: 'muted small' }, 'CI over 90%: no CI ran here in the last day.');
+  const pct = Math.round((s.over / s.ran) * 1000) / 10;
+  const chance = s.risk > 0 ? `1 burst in ${Math.round(1 / s.risk)}` : 'no burst';
+  return h('p', { class: 'muted small' }, `CI over 90%: ${Math.round(s.over)} of the ${Math.round(s.ran)} minutes CI ran here in the last day (${pct}%).`, cur.profile ? ` Past 2% it starts jobs more carefully for a day: now ${chance} may pass 90%.` : '');
+}
+
 function mannersPart(m, c, redraw, host = '') {
   const has = m.manners;
   if (!has || !isMine(m) || !SHARED_ROLES.some((k) => roleOf(m, /** @type {MachineRoleKey} */ (k))?.on)) return null;
@@ -457,7 +469,7 @@ function mannersPart(m, c, redraw, host = '') {
       },
       send: () =>
         api(`api/machines/${m.id}/manners`, { method: 'POST', body: change }).then((/** @type {Manners} */ back) => {
-          m.manners = back;
+          m.manners = { ...back, self_check: cur.self_check };
           redraw();
         }),
       undo: () => {
@@ -478,7 +490,7 @@ function mannersPart(m, c, redraw, host = '') {
         if (hours && v) save({ hours: { ...hours, [end]: v } }, 'change the lending hours');
       },
     });
-  const check = (/** @type {'battery' | 'metered' | 'scheduler'} */ k, /** @type {string} */ label) =>
+  const check = (/** @type {'battery' | 'metered' | 'scheduler' | 'profile'} */ k, /** @type {string} */ label) =>
     h('label', { class: 'row small' }, h('input', { type: 'checkbox', checked: cur[k], onchange: (/** @type {Event} */ e) => save({ [k]: /** @type {HTMLInputElement} */ (e.currentTarget).checked }, `change "${label}"`) }), label);
   const upload = h('input', {
     type: 'number',
@@ -533,6 +545,9 @@ function mannersPart(m, c, redraw, host = '') {
       h('label', { class: 'row small' }, 'CI uploads at most', upload, 'Mbit/s'),
       // The one job scheduler, placing (Plot 13 S3, turns S4): off, turns, CI, builds, GPU jobs and screens each keep their own count here.
       check('scheduler', 'Book jobs and turns via the scheduler (new)'),
+      // The profile model placing CI (#2543): off, CI's room here is counted by booked sizes as before.
+      check('profile', 'Start CI jobs by their measured profiles (new)'),
+      selfCheckLine(cur),
       h(
         'p',
         { class: 'muted small' },

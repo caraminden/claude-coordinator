@@ -484,3 +484,7 @@ test('the by-hand refusal names contraption_request as the way out for a step in
   assert.match(out.block ?? '', /contraption_request/);
   assert.match(out.block ?? '', /don't post a card of your own/);
 });
+
+test("contraption_request's waiting answer still says it posted the request card, which the by-hand check reads (#2551)", () => {
+  assert.match(readFileSync(join(import.meta.dirname, '../src/mcp-apps.ts'), 'utf8'), /Citadel already posted a request card for it/);
+});

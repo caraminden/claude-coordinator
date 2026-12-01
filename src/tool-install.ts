@@ -10,8 +10,8 @@ import { cleanFound, type ToolId, type ToolsFound } from './ci-tools.ts';
 /** An install ask its agent never took reads failed after this; a running one whose agent went quiet (it says so every minute), after QUIET_MS. */
 const ASK_MS = 2 * 60_000;
 const QUIET_MS = 5 * 60_000;
-/** Citadel's own ask isn't made again for the same tools this long after one failed: a person reads why on the CI page first. */
-export const RETRY_MS = 6 * 3_600_000;
+/** Citadel's own ask isn't made again for the same tools this long after one failed: long enough for a person to read why on the CI page, short enough that a passing outage doesn't leave a PC bare for long. */
+export const RETRY_MS = 3_600_000;
 const AGAIN_MS = 10 * 60_000;
 const INSTALLABLE = new Set<ToolId>(['msvc', 'dotnet-8', 'godot-4.7.2-mono']);
 

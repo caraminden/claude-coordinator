@@ -383,7 +383,7 @@ starts (the standing runners went in P7, #2426).
   the PC: `install-msvc.ps1` (Microsoft's signed Build Tools installer) and `install-tools.ps1 -Tool dotnet-8 |
   godot-4.7.2-mono` (Microsoft's signed `dotnet-install.ps1` into `%ProgramFiles%\dotnet`, put on the machine PATH; Godot's
   release zip, checked against its SHA-256, into `C:\Godot`). Done means the tools look finds them after. A failure shows
-  on the scheme's CI page with its reason and isn't asked again for 6 hours; the MSVC button on the CI card asks at once.
+  on the scheme's CI page with its reason and is asked again an hour later; the MSVC button on the CI card asks at once.
   The agent also keeps `C:\citadel-pool\@tools.env` (`GODOT=`, `DOTNET_ROOT=` for the tools where Citadel puts them),
   which `launch-slot.ps1` adds to each slot's `.env` before the scheme's own `<repo>.env`, whose lines win. A GPU has
   no installer: a test box gets its partition from `gpu-host.ps1`.

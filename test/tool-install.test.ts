@@ -57,7 +57,7 @@ test("Citadel's own ask: once while one runs, not again soon after a failure the
   assert.deepEqual(i.auto(7, ['dotnet-8', 'godot-4.7.2-mono'], t0), { state: 'asked', since: t0, tools: ['dotnet-8', 'godot-4.7.2-mono'] });
   assert.equal(i.auto(7, ['dotnet-8'], t0 + 1000), null, 'asked already');
   i.note(7, { state: 'failed', since: t0, at: t0 + 60_000, tools: ['dotnet-8', 'godot-4.7.2-mono'], why: 'no network' }, t0 + 60_000);
-  assert.equal(i.auto(7, ['godot-4.7.2-mono'], t0 + 2 * 3_600_000), null, 'the same tools failed lately: a person reads why first');
+  assert.equal(i.auto(7, ['godot-4.7.2-mono'], t0 + 30 * 60_000), null, 'the same tools failed lately: a person reads why first');
   assert.equal(i.auto(7, ['godot-4.7.2-mono'], t0 + 60_000 + RETRY_MS + 1)?.state, 'asked', 'and asked again later');
   // A new tool picked meanwhile is asked for at once.
   i.note(7, { state: 'failed', since: t0, at: t0, tools: ['godot-4.7.2-mono'], why: 'x' }, t0 + RETRY_MS + 120_000);

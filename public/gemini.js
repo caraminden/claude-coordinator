@@ -2,6 +2,7 @@
 // Gemini switch (only one of Gemini's and Codex's is on at once), and Gemini's usage. Google shows a code after the
 // person signs in; they paste it here and it goes to agy in their container (src/gemini-link.ts), nowhere else.
 import { api, h } from './base.js';
+import { reviewBox } from './ai-use.js';
 import { gemini, setGemini } from './core.js';
 import { codexLevel } from './codexusage.js';
 import { meter } from './look.js';
@@ -140,7 +141,16 @@ export function geminiCard() {
       );
     }
     if (st.state === 'linked') {
-      return card.replaceChildren(title(linkedChip(), 'ok'), errLine, h('p', {}, 'Signed in to Antigravity with Google.'), usageBlock(), h('div', { class: 'row' }, act('Sign out', 'DELETE', 'secondary', "Sign out of Gemini? Your turns can't run on it until you sign in again.", 'api/me/gemini?unlink=1')), toggle, note);
+      return card.replaceChildren(
+        title(linkedChip(), 'ok'),
+        errLine,
+        h('p', {}, 'Signed in to Antigravity with Google.'),
+        usageBlock(),
+        h('div', { class: 'row' }, act('Sign out', 'DELETE', 'secondary', "Sign out of Gemini? Your turns can't run on it until you sign in again.", 'api/me/gemini?unlink=1')),
+        toggle,
+        reviewBox('gemini'),
+        note,
+      );
     }
     return card.replaceChildren(
       title('Not linked', 'off'),

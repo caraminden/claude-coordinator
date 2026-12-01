@@ -6,6 +6,7 @@ import { avatarsCard } from './avatar-card.js';
 import { codexToggle, codexWindowsBlock, renderUsage, setCodex } from './core.js';
 import { PLAN_NAMES } from './claudeusage.js';
 import { settingsHelp, settingsRow, settingsTabs, settingsTitle } from './settings.js';
+import { reviewBox } from './ai-use.js';
 import { hideButton } from './hidden.js';
 import { meter } from './look.js';
 import { copyText } from './ui/markdown.js';
@@ -835,6 +836,7 @@ function codexCard() {
         st.override ? codexWindowsBlock() : '',
         h('div', { class: 'row' }, act('Sign out', 'DELETE', 'secondary', "Sign out of Codex? Self-review stops asking it, and your turns can't run on it, until you sign in again.", 'api/me/codex?unlink=1')),
         override,
+        reviewBox('codex'),
         note,
       );
     }

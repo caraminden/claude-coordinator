@@ -168,6 +168,8 @@ export interface FitPlace {
 export interface FitJob {
   profile: Profile | null;
   spec: number;
+  /** Its job's name, for the waiting line's words. */
+  name?: string;
 }
 
 /** A job running there: its kind, and when it started (jobs started together are at the same step). */
@@ -183,7 +185,12 @@ export interface Fit {
   risk: number;
   /** In plain words. */
   why: string;
+  /** The line that refused it: the steady line, the owner's CI limit, or the burst line. Left out: it fits. */
+  line?: 'steady' | 'limit' | 'burst';
 }
+
+/** A job's steady level in threads: its profile's, else its spec size. */
+export const steadyOf = (j: FitJob) => j.profile?.steady ?? j.spec;
 
 /** A seeded draw in [0, 1) (mulberry32), so the same seed draws the same futures. */
 export function seeded(seed: number): () => number {
@@ -222,12 +229,12 @@ export function fits(place: FitPlace, running: readonly FitRunning[], job: FitJo
   const line = r2(share);
   const hardT = r2(hard * place.threads);
   const own = Math.max(0, place.used - place.ci);
-  const level = (j: FitJob) => Math.min(share, j.profile?.steady ?? j.spec);
+  const level = (j: FitJob) => Math.min(share, steadyOf(j));
   const all = [...running.map((r) => ({ j: r as FitJob, step: Math.max(0, Math.floor((place.now - r.startedAt) / PROFILE.stepMs)) })), { j: job, step: 0 }];
   const ciSteady = all.reduce((a, x) => a + level(x.j), 0);
   const steady = r2(own + ciSteady);
-  if (steady > share) return { ok: false, steady, risk: 1, why: `steady use would be ${steady} threads, over the share of ${line}` };
-  if (place.limit !== undefined && ciSteady > place.limit) return { ok: false, steady, risk: 1, why: `CI's steady use would be ${r2(ciSteady)} threads, over the owner's CI limit of ${place.limit}` };
+  if (steady > share) return { ok: false, line: 'steady', steady, risk: 1, why: `steady use would be ${steady} threads, over the share of ${line}` };
+  if (place.limit !== undefined && ciSteady > place.limit) return { ok: false, line: 'limit', steady, risk: 1, why: `CI's steady use would be ${r2(ciSteady)} threads, over the owner's CI limit of ${place.limit}` };
   // In the draws a job counts at most the room the share leaves past the PC's own use: a build bigger than that fills it, no more.
   const room = Math.max(0, share - own);
   const rnd = seeded(o.seed ?? 1);
@@ -247,6 +254,62 @@ export function fits(place: FitPlace, running: readonly FitRunning[], job: FitJo
   const risk = over / draws;
   const mins = (horizon * PROFILE.stepMs) / 60_000;
   const said = `${over} of ${draws} draws pass ${Math.round(hard * 100)}% (${hardT} threads) in the next ${mins} min`;
-  if (risk > allowed) return { ok: false, steady, risk, why: `${said}; at most ${Math.floor(allowed * draws)} may` };
+  if (risk > allowed) return { ok: false, line: 'burst', steady, risk, why: `${said}; at most ${Math.floor(allowed * draws)} may` };
   return { ok: true, steady, risk, why: `fits: steady ${steady} of ${line} threads; ${said}` };
 }
+
+/**
+ * Why a job waits for a PC, in the model's words (#2543): the PC, the line it would pass, and the jobs beside it, with
+ * fits()'s own numbers after. `beside`: the CI jobs running or starting there.
+ */
+export function waitWords(pc: string, job: string, beside: number, fit: Fit, hard: number = PROFILE.hard): string {
+  const by = beside ? `beside the ${beside} running` : "on top of the PC's own use";
+  if (fit.line === 'burst') return `${pc} would pass ${Math.round(hard * 100)}% if this ${job} bursts ${by} (${fit.why})`;
+  if (fit.line === 'limit') return `${pc}'s owner lets CI use less than this ${job} would take ${by} (${fit.why})`;
+  return `${pc} has no steady room for this ${job} ${by} (${fit.why})`;
+}
+
+/** The self-check's numbers (spec section 5, "The model checks itself"). */
+export const CHECK = {
+  /** Over this share of a PC's CI minutes in a day put over the burst line by CI, its allowed chance halves. */
+  over: 0.02,
+  /** One step at most this often: a halving while it is over, a step back while it is not. */
+  everyMs: 86_400_000,
+  /** The most halvings: 1 in 20, 40, 80, 160, then no draw may pass. */
+  steps: 4,
+} as const;
+
+/**
+ * A PC's last day for its self-check, from its readings (each one sample of `minutes`): the minutes CI ran there (its slots
+ * read PROFILE.quiet threads or more, a Windows slot corrected by `k`), and those of them CI put the PC over the burst
+ * line: over it, and its own use alone would not have been.
+ */
+export function ciOver(readings: readonly (KwinReading & { threads: number })[], k: number, minutes = 0.5, hard: number = PROFILE.hard): { ran: number; over: number } {
+  let ran = 0;
+  let over = 0;
+  for (const r of readings) {
+    const ci = r.windows * k + r.linux;
+    if (ci < PROFILE.quiet || !r.threads) continue;
+    ran += minutes;
+    if (r.used > hard * r.threads && r.used - ci <= hard * r.threads) over += minutes;
+  }
+  return { ran, over };
+}
+
+/** A PC's self-check as kept: how many times its allowed chance is halved, and when that last moved. */
+export interface CheckStep {
+  step: number;
+  at: number;
+}
+
+/** The next step: once every CHECK.everyMs, one more halving while CI's minutes over the line pass CHECK.over of its minutes, else one back. */
+export function checkStep(was: CheckStep | undefined, day: { ran: number; over: number }, now: number): CheckStep {
+  const bad = day.ran > 0 && day.over / day.ran > CHECK.over;
+  if (!was) return { step: bad ? 1 : 0, at: now };
+  if (now - was.at < CHECK.everyMs) return was;
+  const step = Math.max(0, Math.min(CHECK.steps, was.step + (bad ? 1 : -1)));
+  return step === was.step ? was : { step, at: now };
+}
+
+/** The allowed chance after `step` halvings. */
+export const riskAt = (step: number) => PROFILE.risk / 2 ** step;

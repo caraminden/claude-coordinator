@@ -121,8 +121,8 @@ test("kwinReadings: each Windows reading with its slots and the nearest WSL read
   const row = (at: number, os: string, cpu: number, slots: number[]) => ({ machine_id: 7, at, data: JSON.stringify({ os, cores: 10, cpu, hv: null, runners: slots.map((c) => ({ cpu: c })) }) });
   const r = kwinReadings([row(PROFILE.winFrom - 1, 'windows', 50, [10]), row(NOW, 'windows', 50, [20, 10]), row(NOW + 10_000, 'linux', 30, [20]), row(NOW + 60_000, 'windows', 10, [])]);
   assert.deepEqual(r.get(7), [
-    { used: 5, windows: 3, linux: 2 },
-    { used: 1, windows: 0, linux: 0 },
+    { used: 5, windows: 3, linux: 2, threads: 10 },
+    { used: 1, windows: 0, linux: 0, threads: 10 },
   ]);
 });
 

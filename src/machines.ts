@@ -587,7 +587,7 @@ export class MachineRelay {
     return {
       ...st,
       // Its owner's manners and what holds new work now (friends' PCs F4, src/owner-busy.ts).
-      manners: { ...mannersOf(this.store, machine.id), held: this.held?.(machine.id) ?? null },
+      manners: { ...mannersOf(this.store, machine.id), held: this.held?.(machine.id) ?? null, self_check: this.selfCheck?.(machine.id) ?? null },
       always_on: !!machine.always_on,
       checked: check,
       checking: this.checks.has(machine.id),
@@ -728,6 +728,8 @@ export class MachineRelay {
   workers: WorkerJoin | null = null;
   /** Which of its owner's manners hold new work there now (src/owner-busy.ts OwnerBusy.held); absent in a test that builds none. */
   held: ((machineId: number) => string | null) | null = null;
+  /** The profile model's self-check of a PC (#2543, src/pool-watch.ts PoolWatch.check): CI's minutes there in the last day and those it put the PC over 90%; absent in a test that builds none. */
+  selfCheck: ((machineId: number) => { ran: number; over: number; step: number; risk: number } | null) | null = null;
   /** On a VM switched on to the scheduler (Plot 13 S3): a minion's tools hold its screen from their first call (take: null) or are told why not; absent in a test, booked as it opens. */
   screens: { on(machineId: number): boolean; take(s: { machineId: number; key: string; projectId: number | null }): string | null } | null = null;
   /** Roles' Set up and self-tests (Build 7 M4, src/role-setup.ts); absent in a test that builds none. */

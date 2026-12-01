@@ -2584,6 +2584,7 @@ const ownerBusy = new OwnerBusy({
   running: (id) => runnerPool.bookedOn(id, 'windows', ciLoad.runnerThreads(id)) + runnerPool.bookedOn(id, 'linux', ciLoad.runnerThreads(id)) > 0 || store.machineJobs({ machine: id, states: ['starting', 'running'] }, 1).length > 0 || runner.turnLine.used(id) > 0,
 });
 machines.held = (id) => ownerBusy.held(id);
+machines.selfCheck = (id) => poolWatch.check(id);
 // Switched on to the scheduler, a minion's Windows tools hold a VM's screen from their first call (Plot 13 S3); a call
 // while a CI desktop job is on it hears which job and for how long so far.
 machines.screens = {
@@ -2778,6 +2779,8 @@ function poolPcs(): PoolPc[] {
         session: isVm(m) && os.includes('windows') && machines.isOnline(m.id) && !setupFailed(roles.find((r) => r.role === 'screen')!, 0, () => new Map()),
         // Run 46252154759 (2026-11-29): a VM whose session read false counted as a PC and took a build it couldn't link.
         vm: isVm(m),
+        // Its owner switched its CI onto the profile model (#2543); a VM's jobs count as its PC's own use.
+        model: !isVm(m) && mannersOf(store, m.id).profile,
         schemes: projects.filter((p) => lendsCi(store, m, p)).map((p) => p.id),
         // What its Windows runner agent's MSVC probe last said (#2390): a Rust scheme's Windows builds skip a false.
         msvc: machines.runnerMsvc.get(m.id) ?? null,
@@ -2824,6 +2827,8 @@ const runnerPool = new RunnerPool({
       }),
   ...(PREVIEW || BOOT_CHECK ? {} : { fallback: poolFallback }),
   gate: schedGate,
+  // The profile model's facts, for the PCs switched onto it (#2543).
+  model: () => poolWatch.model(),
 });
 // The scheduler, watching only (Plot 13 S1): every place as it is now, for place() to say where it would have put each job.
 function schedPlaces(): WatchPlace[] {
@@ -2908,6 +2913,7 @@ if (!BOOT_CHECK && !PREVIEW) every('sched watch', WATCH.everyMs, () => void sche
 // The profile model, watching the pool (#2542): beside each of its looks, where the model would have started each job.
 const poolWatch = new PoolWatch({
   store,
+  on: (id) => mannersOf(store, id).profile,
   scheme: (id) => {
     const p = store.getProject(id);
     return p ? { name: p.name, rust: buildsRust(p) } : null;

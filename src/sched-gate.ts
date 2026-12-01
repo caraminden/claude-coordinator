@@ -15,6 +15,7 @@
 // shortcut: each placer asks only for its own jobs, so the order across kinds is first come as room opens; one line
 // across kinds waits for every caller asking through one call (S4, S7).
 import type { BookRow, SchedJob, SchedKind } from './books.ts';
+import type { FitJob, FitPlace, FitRunning } from './job-profile.ts';
 import { COST } from './machine-balancer.ts';
 import { type Answer, type Ask, type Place, place, SCHED } from './scheduler.ts';
 import { placeOf, type WatchPlace } from './sched-watch.ts';
@@ -37,6 +38,14 @@ export interface GateAsk {
   /** Memory it needs there, in GB. */
   mem?: number;
   seq?: number;
+  /** A CI job's kind as the profile model counts it, for a machine switched onto it (#2543). */
+  job?: FitJob;
+}
+
+/** The profile model's facts from the runner pool (#2543): a machine switched onto it as fits() asks of it, and a CI job there (by its books' key) as it counts. */
+export interface GateModel {
+  place(machine: number): { place: FitPlace; risk?: number } | undefined;
+  job(key: string): FitJob | undefined;
 }
 
 export interface GateDeps {
@@ -93,7 +102,7 @@ export class SchedGate {
    * Book each ask on its machine, or say why it waits: a map from its key to null (booked: start it) or the reason.
    * Asks are judged together, in the scheduler's order, so two in one call never book the same room.
    */
-  ask(asks: readonly GateAsk[]): Map<string, string | null> {
+  ask(asks: readonly GateAsk[], model?: GateModel | false): Map<string, string | null> {
     const out = new Map<string, string | null>();
     if (!asks.length) return out;
     const now = this.d.now();
@@ -106,7 +115,7 @@ export class SchedGate {
     }
     for (const [k] of this.said) if (!byId.has(k)) this.said.delete(k);
     this.sweepOwners(now, byId);
-    const places = this.board(now, rows, new Set(asks.map((a) => id(a.kind, a.key))));
+    const places = this.board(now, rows, new Set(asks.map((a) => id(a.kind, a.key))), model || undefined);
     const ofAsk = (a: GateAsk): Ask => ({
       kind: a.kind,
       key: a.key,
@@ -118,6 +127,7 @@ export class SchedGate {
       where: whereOf(a),
       since: a.since,
       ...(a.seq === undefined ? {} : { seq: a.seq }),
+      ...(a.job ? { job: a.job } : {}),
     });
     const books: BookRow[] = [];
     for (const ans of place({ asks: asks.map(ofAsk), places, now })) {
@@ -160,7 +170,7 @@ export class SchedGate {
   }
 
   /** Every place with the jobs booked there now: the books' started rows and the fresh leases (but the asks' own). */
-  private board(now: number, rows: readonly SchedJob[], asking: ReadonlySet<string>): Place[] {
+  private board(now: number, rows: readonly SchedJob[], asking: ReadonlySet<string>, model?: GateModel): Place[] {
     const jobs = new Map<string, Place['jobs'][number][]>();
     const add = (at: string, j: Place['jobs'][number]) => (jobs.get(at) ?? jobs.set(at, []).get(at)!).push(j);
     for (const r of rows) {
@@ -169,7 +179,27 @@ export class SchedGate {
     }
     for (const l of this.leases.values()) if (!asking.has(id(l.kind, l.key))) add(l.place, { kind: l.kind, size: l.size, scheme: l.scheme, person: l.person, seen: false, starting: true, screen: l.screen });
     const owned = new Set([...this.owners.values()].flatMap((c) => [...c.keys()]));
-    return this.d.places().map((p) => ({ ...p, off: null, ...(owned.has(p.id) ? { ownerTurn: true } : {}), jobs: [...(jobs.get(p.id) ?? []), ...(this.d.extra?.(p.id) ?? [])] }));
+    // A machine switched onto the profile model: the CI jobs the books have there, each with its start, for fits() (spec section 8).
+    // One the pool no longer knows is left to the PC's measure, where its use already is.
+    const fitOf = (at: string): Pick<Place, 'fit'> => {
+      const f = model && /^m\d+$/.test(at) ? model.place(Number(at.slice(1))) : undefined;
+      if (!f) return {};
+      const running: FitRunning[] = [];
+      const there = new Set<string>();
+      for (const r of rows) {
+        if (r.kind !== 'ci' || r.started_at === null || r.exempt || placeOf(r) !== at) continue;
+        there.add(r.key);
+        const j = model!.job(r.key);
+        if (j) running.push({ ...j, startedAt: r.started_at });
+      }
+      // A booked job not started yet has its whole run ahead of it.
+      for (const l of this.leases.values()) {
+        const j = l.kind === 'ci' && l.place === at && !asking.has(id(l.kind, l.key)) && !there.has(l.key) ? model!.job(l.key) : undefined;
+        if (j) running.push({ ...j, startedAt: now });
+      }
+      return { fit: { ...f, running } };
+    };
+    return this.d.places().map((p) => ({ ...p, off: null, ...(owned.has(p.id) ? { ownerTurn: true } : {}), ...fitOf(p.id), jobs: [...(jobs.get(p.id) ?? []), ...(this.d.extra?.(p.id) ?? [])] }));
   }
 
   /**

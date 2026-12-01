@@ -12,6 +12,7 @@
 // For CI jobs on machines it answers as Plot 11's place() in src/runner-pool.ts does, reason for reason
 // (test/scheduler.test.ts holds the two together).
 import type { SchedKind } from './books.ts';
+import { type Fit, type FitJob, type FitPlace, type FitRunning, fits as modelFits, steadyOf, waitWords } from './job-profile.ts';
 import { rank } from './machine-balancer.ts';
 import { SPILL, spillsAt } from './turn-limits.ts';
 import { POOL, reclaimOf, SCREENS_AHEAD, slackOf, type Os } from './runner-pool.ts';
@@ -111,6 +112,8 @@ export interface Ask {
   exempt?: boolean;
   /** Breaks a tie between two asked at the same moment (a CI job's id). */
   seq?: number;
+  /** A CI job's kind as the profile model counts it (#2543): on a place with `fit`, fits() decides its CPU room, not `size`. */
+  job?: FitJob;
 }
 
 /** A job that runs on a place now, as the books have it. */
@@ -181,6 +184,12 @@ export interface Place {
   off?: string | null;
   /** Its owner's turn waits for room here (src/sched-gate.ts keeps the claim): no new CI job starts here meanwhile (#2492). */
   ownerTurn?: boolean;
+  /**
+   * Its owner switched its CI onto the profile model (Manners.profile, #2543): the PC as fits() asks of it, the CI jobs
+   * there with their starts, and its allowed chance. A CI ask with `job` is placed here by fits() alone on CPU room; every
+   * other kind, as before.
+   */
+  fit?: { place: FitPlace; running: readonly FitRunning[]; risk?: number };
   jobs: readonly Booked[];
 }
 
@@ -305,6 +314,8 @@ interface Room {
   turns: Map<number | null, number>;
   /** The books of its CI jobs that have run SCHED.reclaim.afterMs (reclaimOf). */
   old: number;
+  /** On a place the model places on: its CI jobs, this look's starts added. */
+  fitRan: FitRunning[];
 }
 
 /**
@@ -334,6 +345,7 @@ function roomOf(p: Place, n: number): Room {
     session: false,
     turns: new Map(),
     old: 0,
+    fitRan: [...(p.fit?.running ?? [])],
   };
   let seen = 0;
   let unseen = 0;
@@ -434,7 +446,20 @@ export function place(i: PlaceIn): Answer[] {
       return lacking.every(({ l }) => l.never) ? { state: 'refused', why } : { state: 'waiting', why };
     }
     // A test VM takes only jobs that need its screen while a PC could fit the job: a VM has no build tools and shares its host's CPU anyway (#2363).
-    const pcs = window || a.kind === 'screen' ? [] : fits.filter((r) => r.p.type === 'machine' && !vm(r) && limitOf(r, a.kind) >= needOf(r, size));
+    // On a place the model places on (Place.fit), fits() is the one answer on a CI job's CPU room; its limit is asked of the job's steady level.
+    const fj = a.kind === 'ci' && !window ? a.job : undefined;
+    const asked = new Map<Room, Fit>();
+    // The pool's seed: both placers draw the same futures for a job within a look.
+    const seed = ((a.seq ?? 0) ^ Math.floor(i.now / 30_000)) >>> 0;
+    const fitOn = (r: Room): Fit | null => {
+      if (!r.p.fit || !fj) return null;
+      const f = asked.get(r) ?? modelFits(r.p.fit.place, r.fitRan, fj, { seed, risk: r.p.fit.risk });
+      asked.set(r, f);
+      return f;
+    };
+    const roomOn = (r: Room, f: Fit) => Math.max(0.1, r.p.fit!.place.share * r.p.fit!.place.threads - f.steady);
+    const sizeOn = (r: Room) => (r.p.fit && fj ? steadyOf(fj) : size);
+    const pcs = window || a.kind === 'screen' ? [] : fits.filter((r) => r.p.type === 'machine' && !vm(r) && limitOf(r, a.kind) >= needOf(r, sizeOn(r)));
     const can = pcs.length ? pcs : fits;
     const away = can === pcs && pcs.length < fits.length ? ` (test-box VMs take only desktop and perf jobs while ${names(pcs)} can run it)` : '';
     if (!can.length) {
@@ -461,25 +486,33 @@ export function place(i: PlaceIn): Answer[] {
     const forgiven = (r: Room) => (r.most >= r.pc ? slack(r) : 0);
     const ranked = (rs: readonly Room[], more: number) => {
       const [best] = rank(
-        rs.map((r) => ({ id: r.n, priority: r.p.priority ?? null, free: freeOf(r, a.kind, more ? 0 : forgiven(r)) + more })),
+        rs.map((r) => ({ id: r.n, priority: r.p.priority ?? null, free: (fitOn(r) ? roomOn(r, fitOn(r)!) : freeOf(r, a.kind, more ? 0 : forgiven(r))) + more })),
         { warm: rs.find((r) => r.p.id === warm)?.n ?? null },
       );
       return best ? rs.find((r) => r.n === best.id)! : null;
     };
     const mem = (r: Room) => a.mem === undefined || r.mem === null || r.mem >= a.mem;
     const fit = ranked(
-      open.filter((r) => !full(r, a.kind) && mem(r) && freeOf(r, a.kind, forgiven(r)) >= needOf(r, size)),
+      open.filter((r) => !full(r, a.kind) && mem(r) && (fitOn(r)?.ok ?? freeOf(r, a.kind, forgiven(r)) >= needOf(r, size))),
       0,
     );
     if (fit) return { state: 'placed', r: fit };
     // Only a place whose whole limit fits it is waited for (held): holding one it can never fit would starve it.
-    const big = open.filter((r) => limitOf(r, a.kind) >= size);
+    const big = open.filter((r) => limitOf(r, a.kind) >= (r.p.fit && fj ? needOf(r, sizeOn(r)) : size));
     // Never, when no place that runs it has the limit; while the only one that has is held or its screen is busy, it waits.
     if (!big.length) return { state: can.some((r) => limitOf(r, a.kind) >= size) ? 'waiting' : 'refused', why: `too big for now: needs ${plural(size, 'thread')}, and the most ${word} may use on any machine for it is ${Math.max(...open.map((r) => limitOf(r, a.kind)))}${away}` };
     // rank() leaves out places with nothing free: one more thread each keeps their order and lets a full one be waited for.
     const best = ranked(big, 1)!;
     if (full(best, a.kind)) return { state: 'waiting', at: best, why: `room on ${best.p.name}: it runs ${plural(best.kinds.get(a.kind)?.count ?? 0, ONE[a.kind])}, the most it takes${away}` };
     if (!mem(best)) return { state: 'waiting', at: best, why: `memory on ${best.p.name}: needs ${a.mem} GB, ${best.mem} free${away}` };
+    const refused = fitOn(best);
+    if (refused && fj) {
+      // The model's words for the wait; held for only when it would fit once the CI there ends.
+      const words = waitWords(best.p.name, fj.name ?? ONE.ci, best.fitRan.length, refused) + away;
+      if (i.now - a.since < SCHED.bigHoldMs) return { state: 'waiting', at: best, why: words };
+      if (!modelFits(best.p.fit!.place, [], fj, { seed, risk: best.p.fit!.risk }).ok) return { state: 'waiting', at: best, why: `${words}; the PC's own use leaves too little to hold it for` };
+      return { state: 'waiting', at: best, hold: best, why: `${words}; nothing smaller starts there meanwhile` };
+    }
     // A VM short of room only because the PC it runs on is: the reason names the PC.
     const onPc = best.up && upFree(best) < Math.min(limitOf(best, a.kind) - usedOf(best, a.kind), best.most - best.pc) ? `, which runs on ${best.up.p.name}` : '';
     const room = `room on ${best.p.name}${onPc}: needs ${plural(needOf(best, size), 'thread')}, ${freeOf(best, a.kind)} free`;
@@ -516,6 +549,7 @@ export function place(i: PlaceIn): Answer[] {
           r.up.guests += booked;
         }
         if (r.mem !== null && ask.mem !== undefined) r.mem -= ask.mem;
+        if (r.p.fit && ask.job) r.fitRan.push({ ...ask.job, startedAt: i.now });
       }
       return { ...out('placed', r.p.id, null, booked), ...(over ? { over: true as const } : {}) };
     };

@@ -14,7 +14,8 @@
 //     the books by the job each runner really took.
 // Pure but for RunnerPool, which reads ShipWatch's look (src/ci-ships.ts) and the store.
 import type { SchedGate } from './sched-gate.ts';
-import { type TraceSample, traceOf } from './job-profile.ts';
+import { type Fit, type FitJob, type FitPlace, type FitRunning, fits as modelFits, type Profile, steadyOf, type TraceSample, traceOf, waitWords } from './job-profile.ts';
+import { fitPlaceOf, modelFree, osOfRunner } from './pool-fit.ts';
 import type { OwnerUse } from './owner-busy.ts';
 import { runnerLabel } from './ci-runner.ts';
 import { HEAVY_SIZES, heavyKind } from './heavy-place.ts';
@@ -23,6 +24,9 @@ import type { PoolSight } from './ci-ships.ts';
 import type { PoolLook, PoolRow, PoolTries } from './db/runner-pool.ts';
 import { type FallbackLook, links, machineReasons, noMachine } from './runner-fallback.ts';
 import { poolName, slotPrefix, MAX_SLOTS, type SlotReport } from './runner-slots.ts';
+import { type DiskUse, lowDisk } from './pool-disk.ts';
+
+export * from './pool-disk.ts';
 
 /** The pool's numbers, in one place: starting values (#2264), changed only here. */
 export const POOL = {
@@ -106,104 +110,6 @@ export const POOL = {
    */
   reclaim: { afterMs: 3 * 60_000 },
 } as const;
-
-/**
- * Citadel's disk on a lent PC (friends' PCs F3; Cara, 2026-11-29, picked "Good-guest limits"): starting values, changed only
- * here. The runner agent measures its pool folder (every slot, its tool homes, the runner copy) every 30 minutes and deletes
- * slots to these numbers, which Citadel sends it (src/machines.ts sendDisk): a slot unused `unusedDays` goes, and over the cap
- * the coldest go first, never one in use (public/runner-agent.mjs DiskBudget).
- */
-export const DISK = {
-  /**
-   * The owner's `disk_gb` cap on the CI role when they set none (#2528; Cara, 2026-11-30: "how can we increase the default so
-   * this doesnt happen in the future?"): what Citadel needs there, every pool's fullest of the last 14 days (CiLoad.poolPeak:
-   * each scheme's slots at their size) times `headroom`, plus the minion worker's own cap, at least the lesser of `capGb`
-   * and `share` of the drive, but never over `maxShare` of it or past leaving `minFreeGb` free.
-   */
-  capGb: 60,
-  share: 0.15,
-  headroom: 1.25,
-  maxShare: 0.3,
-  /** The pool starts nothing on a PC with less free than this on the drive its runner agent sits on. */
-  minFreeGb: 20,
-  /** A slot folder no job used for this long is deleted. */
-  unusedDays: 14,
-} as const;
-
-const GB = 1e9;
-
-/** Citadel's disk on one PC, for the gate and the CI card: what its agents measured and the cap it is held to. */
-export interface DiskUse {
-  /** Bytes free on the drive the runner agent sits on (Windows' when it has both); null: not measured. */
-  free: number | null;
-  /** Everything Citadel keeps there, in GB: each OS's pool folder and the minion worker's disk; null: nothing measured yet. */
-  used_gb: number | null;
-  /** The owner's disk_gb cap, or diskCap's default; null: the drive's size isn't known yet. */
-  cap_gb: number | null;
-  /** The owner typed cap_gb (on the CI role's "Disk, all of Citadel"); false: diskCap's default. */
-  cap_own?: boolean;
-  /** Slot folders its runner agents deleted in the last day for the cap, newest first (#2528). */
-  cut?: { folder: string; gb: number; at: number }[];
-}
-
-/**
- * The cap Citadel's files are held to: the owner's own, else DISK's default (null: no drive size yet). `fit`: what Citadel
- * needs there (need_gb), keeps (used_gb) and the drive's free bytes; left out, the default is its floor.
- */
-export function diskCap(owner: number | undefined, driveBytes: number | null, fit?: { need_gb: number; used_gb: number; free: number | null }): number | null {
-  if (owner !== undefined) return owner;
-  if (!driveBytes) return null;
-  const floor = Math.min(DISK.capGb, Math.floor((driveBytes * DISK.share) / GB));
-  if (!fit) return floor;
-  const ceiling = Math.min((driveBytes * DISK.maxShare) / GB, fit.free === null ? Infinity : fit.used_gb + fit.free / GB - DISK.minFreeGb);
-  // The ceilings win over the floor too: on a nearly full drive Citadel gives back slot folders until DISK.minFreeGb is free.
-  return Math.max(0, Math.floor(Math.min(Math.max(floor, Math.ceil(fit.need_gb)), ceiling)));
-}
-
-/** Why the pool starts nothing on a PC for its disk, after `${name} `, or null: free space measured under DISK.minFreeGb. */
-export function lowDisk(free: number | null | undefined): string | null {
-  if (free == null || free >= DISK.minFreeGb * GB) return null;
-  return `has only ${Math.floor(free / GB)} GB free on disk (CI starts nothing under ${DISK.minFreeGb} GB)`;
-}
-
-type DiskSample = { disk_free: number | null; disk_total: number | null; pool_bytes?: number | null; pool_cut?: { folder: string; bytes: number; at: number }[] };
-
-/** What one PC's agents last said about disk: each OS's runner agent's newest sample, and its minion worker's own measure. */
-export interface DiskSaid {
-  windows: DiskSample | null;
-  linux: DiskSample | null;
-  worker_gb: number | null;
-  /** The disk cap the worker holds itself to (src/worker-join.ts diskCapGb): it may grow to it, so the default leaves it that. */
-  worker_cap_gb?: number | null;
-  /** Each OS's pool folder at its fullest these 14 days (src/ci-load.ts poolPeak), in bytes. */
-  peaks?: { windows: number | null; linux: number | null };
-}
-
-/** One PC's DiskUse: the drive Windows' agent sits on when it has one (WSL's own disk reads as its virtual size), every pool folder and the worker. */
-export function diskUse(said: DiskSaid, ownerCap: number | undefined): DiskUse {
-  const drive = said.windows ?? said.linux;
-  const parts = [said.windows?.pool_bytes, said.linux?.pool_bytes].filter((b): b is number => typeof b === 'number').map((b) => b / GB);
-  if (said.worker_gb !== null) parts.push(said.worker_gb);
-  const used_gb = parts.length ? Math.round(parts.reduce((a, b) => a + b, 0) * 10) / 10 : null;
-  const pools = (['windows', 'linux'] as const).map((os) => Math.max(said[os]?.pool_bytes ?? 0, said.peaks?.[os] ?? 0) / GB).reduce((a, b) => a + b, 0);
-  const need_gb = pools * DISK.headroom + Math.max(said.worker_gb ?? 0, said.worker_cap_gb ?? 0);
-  const free = drive?.disk_free ?? null;
-  const cut = [said.windows, said.linux].flatMap((s) => s?.pool_cut ?? []).map((c) => ({ folder: c.folder, gb: Math.round(c.bytes / 1e8) / 10, at: c.at }));
-  return {
-    free,
-    used_gb,
-    cap_gb: diskCap(ownerCap, drive?.disk_total ?? null, need_gb > 0 ? { need_gb, used_gb: used_gb ?? 0, free } : undefined),
-    cap_own: ownerCap !== undefined,
-    cut: cut.sort((a, b) => b.at - a.at),
-  };
-}
-
-/** What Citadel tells one OS's runner agent (public/runner-agent.mjs DiskBudget): the cap, the GB everything else of Citadel's there holds, and the unused age. */
-export function diskBudget(said: DiskSaid, ownerCap: number | undefined, os: Os): { cap_gb: number | null; other_gb: number; unused_days: number } {
-  const use = diskUse(said, ownerCap);
-  const own = (said[os]?.pool_bytes ?? 0) / GB;
-  return { cap_gb: use.cap_gb, other_gb: Math.max(0, Math.round(((use.used_gb ?? 0) - own) * 10) / 10), unused_days: DISK.unusedDays };
-}
 
 /** One CI runner's CPU at its agent's newest sample (src/ci-load.ts runnerThreads), the pool's or any other. */
 export interface RunnerCpu {
@@ -385,6 +291,12 @@ export interface PoolMachine {
   msvc?: boolean | null;
   /** Citadel's disk there (friends' PCs F3): free space under DISK.minFreeGb starts nothing; left out: not measured. */
   disk?: DiskUse | null;
+  /**
+   * Its owner switched its CI onto the profile model (Manners.profile, #2543): the PC as fits() asks of it, the CI jobs
+   * there with their starts, and its allowed chance (its self-check's; left out, PROFILE.risk). With it, fits() alone
+   * decides its CPU room: `free`, `aged`, `slack` and `left` are not read.
+   */
+  fit?: { place: FitPlace; running: readonly FitRunning[]; risk?: number };
 }
 
 export interface Placed {
@@ -487,6 +399,8 @@ export interface PlaceIn {
   warm: ReadonlyMap<number, number>;
   /** The pool's runners not on a job yet, by `<machine>:<swap set>`: each holds one of its set's places on that machine. */
   runners?: ReadonlyMap<string, number>;
+  /** A job's kind as fits() counts it, for the machines with `fit`: `as`, the job of its swap set its runner there is sized for. Left out, they place by `free` as the rest. */
+  fitJob?(job: PoolJob, as?: { id: number; name: string; size: number }): FitJob;
 }
 
 /** Why a desktop job waits when this look gave its scheme's earlier desktop jobs the screens: they may be starting, or waiting for room themselves. */
@@ -512,6 +426,9 @@ export function place(i: PlaceIn): Placed[] {
   const running = new Set(i.machines.flatMap((m) => (m.onScreen ?? m.desktop ?? []).map((s) => `${m.id}:${s}`)));
   const name = (id: number) => i.machines.find((m) => m.id === id)?.name ?? `machine ${id}`;
   const runners = new Map(i.runners);
+  // The CI jobs on each machine the model places on, this look's starts added: as `real` and `seen` for the rest.
+  const ranReal = new Map<number, FitRunning[]>(i.machines.flatMap((m) => (m.fit ? [[m.id, [...m.fit.running]] as const] : [])));
+  const ranSeen = new Map<number, FitRunning[]>([...ranReal].map(([id, r]) => [id, [...r]]));
   return line(i.jobs, i.now, i.lastStart).map(({ job, step }, k): Placed => {
     const out = (machine: number | null, why: string | null): Placed => ({ job, place: k + 1, step, machine, why });
     const n = job.needs;
@@ -537,7 +454,26 @@ export function place(i: PlaceIn): Placed[] {
     if (runs.length && !fits.length) return out(null, `it builds Rust, which links with MSVC (Visual Studio Build Tools), and no machine lending its scheme CI has it: ${runs.map((m) => m.name).join(', ')}`);
     // A test-box VM takes only desktop and perf jobs while a PC of the job's OS lending its scheme CI could fit it: a VM has
     // no build tools (Peek's `bench` failed to link on one, 2026-11-29, no MSVC) and shares its host's CPU anyway (#2363).
-    const pcs = n.session ? [] : fits.filter((m) => !(m.vm ?? m.session) && (m.cap ?? m.limit) >= need(m));
+    // On a machine the model places on (PoolMachine.fit), fits() is the one answer on CPU room, asked of the job its runner
+    // there is sized for (`after`); its limit is asked of that job's steady level.
+    const fjs = new Map<number, FitJob>();
+    const fjOn = (m: PoolMachine): FitJob | undefined => {
+      if (!m.fit || n.session || !i.fitJob) return undefined;
+      return fjs.get(m.id) ?? fjs.set(m.id, i.fitJob(job, after(m))).get(m.id);
+    };
+    const ran = job.watched ? ranSeen : ranReal;
+    const asked = new Map<number, Fit>();
+    // Both placers draw the same futures for a job within a look: the seed is the job and the half minute.
+    const seed = (job.id ^ Math.floor(i.now / 30_000)) >>> 0;
+    const fitOn = (m: PoolMachine): Fit | null => {
+      const fj = fjOn(m);
+      if (!fj) return null;
+      const f = asked.get(m.id) ?? modelFits(m.fit!.place, ran.get(m.id)!, fj, { seed, risk: m.fit!.risk });
+      asked.set(m.id, f);
+      return f;
+    };
+    const sizeOn = (m: PoolMachine) => (fjOn(m) ? Math.min(steadyOf(fjOn(m)!), m.most ?? Infinity) : need(m));
+    const pcs = n.session ? [] : fits.filter((m) => !(m.vm ?? m.session) && (m.cap ?? m.limit) >= sizeOn(m));
     const can = pcs.length ? pcs : fits;
     const away = pcs.length < fits.length && pcs.length ? ` (test-box VMs take only desktop and perf jobs while ${pcs.map((m) => m.name).join(', ')} can run it)` : '';
     if (!can.length) return out(null, n.session ? "no test-box VM lending its scheme CI is signed in on Windows (a desktop job never runs on a person's own screen)" : `no machine lending its scheme CI runs ${OS_WORD[n.os]}`);
@@ -557,13 +493,25 @@ export function place(i: PlaceIn): Placed[] {
     // A job that has waited long enough counts a little of the PC's own use as free (POOL.ownSlack).
     const old = i.now - job.since >= POOL.ownSlack.afterMs;
     const avail = (m: PoolMachine) => free.get(m.id)! + (old ? Math.min(slackOf(m.most, need(m)), Math.max(0, (m.aged ?? m.free) - m.free)) : 0);
+    // The model's room for ranking: what the steady line leaves with the job there (at least a little, so rank() keeps it).
+    const roomOn = (m: PoolMachine, f: Fit) => Math.max(0.1, m.fit!.place.share * m.fit!.place.threads - f.steady);
     const [fit] = rank(
-      open.filter((m) => avail(m) >= need(m)).map((m) => ({ ...m, free: avail(m) })),
+      open.flatMap((m) => {
+        const f = fitOn(m);
+        if (f) return f.ok ? [{ ...m, free: roomOn(m, f) }] : [];
+        return avail(m) >= need(m) ? [{ ...m, free: avail(m) }] : [];
+      }),
       { warm },
     );
     if (fit) {
-      seen.set(fit.id, seen.get(fit.id)! - need(fit));
-      if (!job.watched) real.set(fit.id, real.get(fit.id)! - need(fit));
+      const fj = fjOn(fit);
+      if (fj) {
+        ranSeen.get(fit.id)!.push({ ...fj, startedAt: i.now });
+        if (!job.watched) ranReal.get(fit.id)!.push({ ...fj, startedAt: i.now });
+      } else {
+        seen.set(fit.id, seen.get(fit.id)! - need(fit));
+        if (!job.watched) real.set(fit.id, real.get(fit.id)! - need(fit));
+      }
       if (n.session) screens.add(`${fit.id}:${job.scheme}`);
       const a = after(fit)?.id === job.id ? undefined : after(fit);
       const placed = { ...out(fit.id, null), size: size(fit), ...(a ? { after: { id: a.id, name: a.name } } : {}) };
@@ -571,13 +519,24 @@ export function place(i: PlaceIn): Placed[] {
       return placed;
     }
     // Only a machine whose whole limit fits it is waited for (held): holding one it can never fit would starve it.
-    const big = open.filter((m) => m.limit >= size(m));
-    if (!big.length) return out(null, `too big for now: needs ${plural(size(open[0]), 'thread')}, and the most CI may use on any machine for it is ${Math.max(...open.map((m) => m.limit))}${behind(open[0])}${away}`);
+    const big = open.filter((m) => m.limit >= (fjOn(m) ? sizeOn(m) : size(m)));
+    const least = fjOn(open[0]) ? Math.round(sizeOn(open[0]) * 10) / 10 : size(open[0]);
+    if (!big.length) return out(null, `too big for now: needs ${plural(least, 'thread')}, and the most CI may use on any machine for it is ${Math.max(...open.map((m) => m.limit))}${behind(open[0])}${away}`);
     // rank() leaves out machines with nothing free: one more thread each keeps their order and lets a full one be waited for.
     const [best] = rank(
-      big.map((m) => ({ ...m, free: Math.max(0, free.get(m.id)!) + 1 })),
+      big.map((m) => ({ ...m, free: (fitOn(m) ? roomOn(m, fitOn(m)!) : Math.max(0, free.get(m.id)!)) + 1 })),
       { warm },
     );
+    const refused = fitOn(best);
+    if (refused) {
+      const fj = fjOn(best)!;
+      // The model's words for the wait; held for (rule 13) only when it would fit once the CI there ends.
+      const words = waitWords(best.name, after(best)?.name ?? job.name, ran.get(best.id)!.length, refused) + behind(best) + away;
+      if (i.now - job.since < POOL.bigHoldMs || job.watched) return out(null, words);
+      if (!modelFits(best.fit!.place, [], fj, { seed, risk: best.fit!.risk }).ok) return out(null, `${words}; the PC's own use leaves too little to hold it for`);
+      held.set(best.id, job);
+      return out(null, `${words}; nothing smaller starts there meanwhile`);
+    }
     const room = `room on ${name(best.id)}: needs ${plural(need(best), 'thread')}, ${Math.max(0, free.get(best.id)!)} free${behind(best)}`;
     if (i.now - job.since < POOL.bigHoldMs || job.watched) return out(null, room + away);
     // Its owner's own use (a game, say) leaves less than it needs even once CI there ends: holding would only stop the jobs that fit.
@@ -670,6 +629,8 @@ export interface PoolPc extends Omit<PoolMachine, 'free'> {
   share?: number;
   /** The most the whole PC read over POOL.reclaim.afterMs, as `pc` is read; null or left out: no reading, so none of CI's books is reclaimed (#2536). */
   peak?: number | null;
+  /** Its owner switched its CI onto the profile model (Manners.profile, #2543): the pool gives it `fit`, and fits() decides its CPU room. A VM never is. */
+  model?: boolean;
 }
 
 /** A whole PC's CPU at its agent's newest sample: Windows's host counters with its VMs, or a plain Linux PC's (src/ci-load.ts pcThreads). */
@@ -735,6 +696,8 @@ export interface PoolMachineView {
   booked: number;
   /** Threads its CI runners used at their newest samples, plus the books of jobs no sample has seen yet; null: no sample. */
   measured: number | null;
+  /** Its CI is placed by the profile model (#2543): `free` is then what its steady line leaves, in tenths of a thread. */
+  model?: boolean;
   free: number;
   /** The whole PC's threads in use and the most new jobs may take it to (POOL.pcShare, or BUSY.ciShare while its owner is busy); null: not measured. */
   pc: (PcUse & { most: number }) | null;
@@ -795,6 +758,8 @@ export interface PoolDeps {
   fallback?: { look(jobs: FallbackLook[], read: ReadonlySet<string>): void; waits?(jobs: { job: PoolJob; since: number; why: string }[]): void };
   /** The one job scheduler (Plot 13 S3, src/sched-gate.ts): a job placed on a machine switched on to it starts only once booked there. Left out, none is. */
   gate?: Pick<SchedGate, 'on' | 'ask' | 'release' | 'moved' | 'screensHeld'>;
+  /** The profile model's facts (src/pool-watch.ts PoolWatch.model), for the PCs switched onto it (PoolPc.model); left out, none is placed by it. */
+  model?(): { profile(repo: string, name: string, os: Os | null): Profile | null; kwin(machine: number): number; risk(machine: number): number };
 }
 
 /** A job kind: its repo and job name. */
@@ -1152,6 +1117,7 @@ export class RunnerPool {
     // A runner not on a job yet may still be handed any waiting job its labels cover: each look it is booked as its set's
     // next biggest on its machine, so one handed a smaller job leaves the rest booked for the bigger ones (#2541).
     const runners = new Map<string, number>();
+    const bookedAs = new Map<string, PoolJob>();
     for (const r of this.started.values()) {
       if (onJob.has(r.name)) continue;
       const set = `${r.machine}:${swapKey(r.repo, r.labels)}`;
@@ -1159,7 +1125,9 @@ export class RunnerPool {
       runners.set(set, n + 1);
       const mine = new Set(r.labels.map((l) => l.toLowerCase()));
       const may = waiting.filter((j) => j.repo === r.repo && j.needs.only === undefined && labelsOf(j.repo, j.id).every((l) => mine.has(l.toLowerCase())));
-      r.size = may.map((j) => j.needs.size).sort((a, b) => b - a)[n] ?? r.size;
+      const as = may.sort((a, b) => b.needs.size - a.needs.size)[n];
+      r.size = as?.needs.size ?? r.size;
+      if (as) bookedAs.set(r.name, as);
     }
     // CI's room in use on each machine (#2333): booked, the jobs running there by their size and the
     // pool's runners not on one yet; measured, what its runners used at their newest samples plus the books of the jobs no
@@ -1200,8 +1168,28 @@ export class RunnerPool {
     // A machine switched off from the scheduler forgets its per-scheme refusals: switched on again later, it starts clean.
     for (const k of this.slotRefused.keys()) if (!this.d.gate?.on(Number(k.slice(k.indexOf(':') + 1)))) this.slotRefused.delete(k);
     const minionScreens = pcs.some((m) => this.d.gate?.on(m.id)) ? this.d.gate!.screensHeld() : undefined;
-    const machines = pcs.map(({ hosts: _, cpu: __, peak: ___, share, pc, ...m }) => ({
+    // The profile model (#2543): on a PC switched onto it, the PC as fits() asks of it and the CI jobs there, each by its kind.
+    const model = pcs.some((m) => m.model) ? this.d.model?.() : undefined;
+    // A kind never traced counts at its spec size from its labels (spec section 4); `size`, the pool's, when they aren't in sight.
+    const fitJobOf = (repo: string, name: string, os: Os | null, id: number, size: number): FitJob => {
+      const s = this.d.scheme(repo);
+      const labels = labelsOf(repo, id);
+      return { profile: model!.profile(repo, name, os), spec: s && labels.length ? needsOf(labels, s.name, s.rust).size : size, name };
+    };
+    const fitFor = (m: PoolPc): PoolMachine['fit'] => {
+      const place = model && m.model && !(m.vm ?? m.session) ? fitPlaceOf(m, model.kwin(m.id), now, POOL.pcShare) : null;
+      if (!place) return undefined;
+      const running = [
+        ...[...open.values()].filter((o) => o.runner && o.ranOn === m.id && !this.gone.has(o.runner.toLowerCase())).map((o) => ({ ...fitJobOf(o.repo, o.name, osOfRunner(o.runner), o.id, o.size), startedAt: o.startedAt ?? now })),
+        // A runner not on its job yet: the job's whole run is still ahead of it.
+        ...[...this.started.values()].filter((r) => r.machine === m.id && !onJob.has(r.name)).map((r) => ({ ...fitJobOf(r.repo, bookedAs.get(r.name)?.name ?? r.jobName, osOfRunner(r.name), bookedAs.get(r.name)?.id ?? r.job, r.size), startedAt: now })),
+      ];
+      return { place, running, risk: model!.risk(m.id) };
+    };
+    const fitted = new Map(pcs.flatMap((m) => [[m.id, fitFor(m)] as const]).flatMap(([id, f]) => (f ? [[id, f] as const] : [])));
+    const machines = pcs.map(({ hosts: _, cpu: __, peak: ___, model: ____, share, pc, ...m }) => ({
       ...m,
+      ...(fitted.has(m.id) ? { fit: fitted.get(m.id) } : {}),
       // Switched on to the scheduler: a scheme whose starts there keep being refused takes no job there for now (badSlot).
       ...(this.d.gate?.on(m.id) ? { schemes: m.schemes.filter((s) => !this.badSlot(s, m.id)) } : {}),
       off: m.off ?? (pc === null ? 'has sent no fresh load reading (its runner agent sends one every 30 seconds)' : lowDisk(m.disk?.free)),
@@ -1212,7 +1200,9 @@ export class RunnerPool {
       ...poolRoom(m.limit, used.get(m.id), share),
     }));
     swapSets(waiting, (j) => labelsOf(j.repo, j.id));
-    const placed = place({ jobs: waiting.filter((j) => !covered.has(`${j.repo}#${j.id}`)), machines, now, lastStart: this.lastStart, warm: this.warm, runners });
+    // A runner sized for a bigger job of its swap set is drawn as that job: GitHub may hand it that one.
+    const fitJob = (j: PoolJob, as?: { id: number; name: string; size: number }) => fitJobOf(j.repo, as?.name ?? j.name, j.needs.os, as?.id ?? j.id, as?.size ?? j.needs.size);
+    const placed = place({ jobs: waiting.filter((j) => !covered.has(`${j.repo}#${j.id}`)), machines, now, lastStart: this.lastStart, warm: this.warm, runners, ...(model ? { fitJob } : {}) });
     const nameOf = (id: number | null) => (id === null ? null : (machines.find((m) => m.id === id)?.name ?? `machine ${id}`));
     for (const [k, f] of [...this.failed]) if (f.until <= now || !listed.has(k)) this.failed.delete(k);
     // Forgotten only once no runner could still hold one of its names: its job ended, and its newest start is past POOL.namesMs.
@@ -1240,7 +1230,19 @@ export class RunnerPool {
             first: p.job.first,
             seq: p.job.id,
             needs: { os: p.job.needs.os, screen: p.job.needs.session, ...(p.job.needs.msvc ? { msvc: true } : {}), ...(p.job.needs.only === undefined ? {} : { proof: true }) },
+            ...(model && fitted.has(p.machine!) && !p.job.needs.session && p.job.needs.only === undefined ? { job: fitJob(p.job, p.after && { ...p.after, size: p.size! }) } : {}),
           })),
+          // The scheduler asks the same fits() of the same PC, with the CI jobs its own books have there.
+          model && {
+            place: (machine) => fitted.get(machine),
+            job: (key) => {
+              const o = open.get(key);
+              // Booked but on no runner yet: its OS is the waiting job's, so it counts as the pool counts its runner.
+              if (o) return fitJobOf(o.repo, o.name, osOfRunner(o.runner) ?? waiting.find((j) => `${j.repo}#${j.id}` === key)?.needs.os ?? null, o.id, o.size);
+              const r = [...this.started.values()].find((x) => `${x.repo}#${x.job}` === key);
+              return r && fitJobOf(r.repo, r.jobName, osOfRunner(r.name), r.job, r.size);
+            },
+          },
         )
       : undefined;
     // A swap set's runners on a machine start biggest first: once one doesn't, the smaller ones after it wait too (#2541).
@@ -1367,6 +1369,8 @@ export class RunnerPool {
         name: m.name,
         limit: m.limit,
         ...after.get(m.id)!,
+        // Placed by the model: its free room is what the steady line leaves past its own use and its jobs' steady levels.
+        ...(m.fit ? { model: true, free: modelFree(fitFor(pcs.find((p) => p.id === m.id)!)) } : {}),
         off: m.off,
         disk: m.disk ?? null,
         use: m.use ?? null,

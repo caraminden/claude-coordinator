@@ -52,6 +52,7 @@ test('a runner agent told another agent took over says so and does not reconnect
   // A copy in the temp folder: the agent keeps its files (slept.json) beside itself, and one left in public/ dirties the checkout (#2192).
   const agent = tmp.path('runner-agent.mjs');
   copyFileSync(join(REPO, 'public/runner-agent.mjs'), agent);
+  copyFileSync(join(REPO, 'public/tool-install.mjs'), tmp.path('tool-install.mjs'));
   const { connects, out } = await run([agent, '--token-file', tokenFile]);
   assert.equal(connects, 1, out);
   assert.match(out, /another agent connected with this machine's token, from other-pc/);

@@ -301,6 +301,7 @@ test('end to end: a supervised agent takes a new runner-agent.mjs from Citadel, 
   const installed = join(root, 'agent');
   mkdirSync(installed);
   copyFileSync(join(repo, 'public', 'runner-agent.mjs'), join(installed, 'runner-agent.mjs'));
+  copyFileSync(join(repo, 'public', 'tool-install.mjs'), join(installed, 'tool-install.mjs'));
   writeFileSync(join(installed, 'list-runners.ps1'), '');
   writeFileSync(join(root, 'token'), 'ccm_1_test\n');
   // Citadel's copy is the same agent with one line more.

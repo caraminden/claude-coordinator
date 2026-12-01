@@ -376,6 +376,17 @@ starts (the standing runners went in P7, #2426).
   and `C:\Godot`, a GPU from a display adapter that isn't Microsoft's basic one. The pool starts a scheme's Windows job only
   on a machine with every ticked tool (a test-box VM must have said it has each; a PC is passed over only once it said
   it lacks one); with none, the job waits naming what's missing, and never falls back to GitHub's runners.
+- **Installing them by itself** (#2576, #2529; Cara, 2026-12-01: "Yes, every machine, by itself"). Every minute Citadel
+  looks at each Windows PC lending CI: a tool one of its schemes ticked (or MSVC, for a Rust scheme) that its agent said
+  it lacks is asked for (`src/tool-install.ts`, `{ tools_install: [...] }` on the agent's stream). The agent
+  (`public/tool-install.mjs`, beside `runner-agent.mjs`) runs each installer as SYSTEM, so no UAC prompt and nobody at
+  the PC: `install-msvc.ps1` (Microsoft's signed Build Tools installer) and `install-tools.ps1 -Tool dotnet-8 |
+  godot-4.7.2-mono` (Microsoft's signed `dotnet-install.ps1` into `%ProgramFiles%\dotnet`, put on the machine PATH; Godot's
+  release zip, checked against its SHA-256, into `C:\Godot`). Done means the tools look finds them after. A failure shows
+  on the scheme's CI page with its reason and isn't asked again for 6 hours; the MSVC button on the CI card asks at once.
+  The agent also keeps `C:\citadel-pool\@tools.env` (`GODOT=`, `DOTNET_ROOT=` for the tools where Citadel puts them),
+  which `launch-slot.ps1` adds to each slot's `.env` before the scheme's own `<repo>.env`, whose lines win. A GPU has
+  no installer: a test box gets its partition from `gpu-host.ps1`.
 - **One start at a time per agent** (#2360). An agent runs one job at a time and refuses a second ("busy with start for
   scheme 3, slot 5; try again when it ends"), so Citadel sends an agent's next start once the last one answered
   (`src/runner-slots.ts`). A busy or draining answer still reaching the pool is not counted as a refusal: only other

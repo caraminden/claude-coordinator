@@ -1,6 +1,6 @@
 // The tools a scheme's Windows CI jobs need (#2576; Cara, 2026-12-01, on #2576's card: "Pick list on its CI page"): a
 // list Citadel knows how to look for (and, next, install), picked per scheme. Each Windows CI runner agent reports which it
-// found (public/runner-agent.mjs toolsHere), and the pool starts a scheme's Windows job only where every tool it picked is.
+// found (public/tool-install.mjs toolsHere), and the pool starts a scheme's Windows job only where every tool it picked is.
 // Not machine needs (src/machine-needs.ts): those are a minion's turns' commands and paths, any a person types.
 import type { Store } from './db.ts';
 import { HttpError } from './http.ts';

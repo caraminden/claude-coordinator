@@ -6,7 +6,7 @@ import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { type PathLike, chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
 import { linuxProcs, checkJob, clearSliceQuota, dropRetired, RETIRED_FILES, SelfUpdate, SLICE, JobRunner, jobCommand, personIdle, reconnectWait, redact, runCommand, runnerUse, Sampler, SLOT_IDLE_MS, COPY_EVERY_MS, COPY_MAX_MS, COPY_RETRY_MS, SlotWatch, slotStates } from '../public/runner-agent.mjs';
 import { INSTALLING, msvcHere, ToolInstall, TOOLS_ENV, toolsEnvLines, writeToolsEnv } from '../public/tool-install.mjs';
@@ -136,6 +136,7 @@ test("end to end: the agent connects as a runner agent, a member's list runs its
     const installed = join(srv.root, 'agent');
     mkdirSync(installed);
     copyFileSync(agentFile, join(installed, 'runner-agent.mjs'));
+    copyFileSync(join(dirname(agentFile), 'tool-install.mjs'), join(installed, 'tool-install.mjs'));
     for (const n of ['keep-runners.ps1', 'add-runner.ps1', 'caps.json']) writeFileSync(join(installed, n), '');
     const logFile = join(srv.root, 'agent.log');
     agent = spawn(process.execPath, [join(installed, 'runner-agent.mjs'), srv.base, '--token-file', tokenFile, '--os', 'windows', '--sample-ms', '200', '--log', logFile], { env: { ...process.env, SystemRoot: join(srv.root, 'win') }, stdio: 'ignore' });
@@ -865,6 +866,7 @@ test("Citadel's restarting notice (#2430): the runner agent redials at once and 
   const installed = join(root, 'agent');
   mkdirSync(installed);
   copyFileSync(join(import.meta.dirname, '..', 'public', 'runner-agent.mjs'), join(installed, 'runner-agent.mjs'));
+  copyFileSync(join(import.meta.dirname, '..', 'public', 'tool-install.mjs'), join(installed, 'tool-install.mjs'));
   writeFileSync(join(root, 'token'), 'ccm_1_test\n');
   const dials: number[] = [];
   const server = createServer((req, res) => {

@@ -12,7 +12,7 @@
 //     smaller, later jobs stop starting there.
 //   - The one thing GitHub decides: a runner made for job A may take job B of the same repo (P0, #2266). settle() keeps
 //     the books by the job each runner really took.
-// Pure but for RunnerPool, which reads ShipWatch's look (src/ci-ships.ts) and the store.
+// The pure part (the line, place(), poolRoom, settle) lives in src/pool-place.ts, re-exported here. RunnerPool reads ShipWatch's look (src/ci-ships.ts) and the store.
 import type { SchedGate } from './sched-gate.ts';
 import { type FitJob, type Profile, type TraceSample, traceOf } from './job-profile.ts';
 import { fitPlaceOf, modelFree, osOfRunner } from './pool-fit.ts';

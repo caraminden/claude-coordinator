@@ -623,6 +623,7 @@ const NAMESPACED = (() => {
 })();
 
 /** Whether someone holds the lock, by trying it: shared, and let go at once. */
+// shortcut: a job's `flock -n` in the try's few ms is refused and waits one more poll (only past a killed job's leftover .who); if it shows, citadel-heavy tries twice.
 const refused = (file: string) => new Promise<boolean>((done) => execFile('flock', ['-n', '-s', file, 'true'], (e) => done(e?.code === 1)));
 
 /**

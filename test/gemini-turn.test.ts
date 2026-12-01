@@ -46,7 +46,8 @@ const fixture = tmp.path('agy-stream.jsonl');
 writeFileSync(fixture, readFileSync(FIXTURE));
 
 let n = 0;
-type Ev = Record<string, any>; // timing-ok: stream-json events are free-form here
+// Stream-json events are free-form: the fields these tests read, and anything else as unknown.
+type Ev = { type?: string; id?: string; content?: string; result?: string; message?: { content?: Ev[] }; usage?: { input_tokens?: number; output_tokens?: number }; input?: Record<string, unknown>; [k: string]: unknown };
 interface Run {
   code: number | null;
   events: Ev[];
@@ -116,7 +117,7 @@ async function run(opts: { messages?: string[]; mode?: string; conversation?: st
   const argv = lines(argvFile).map((l) => JSON.parse(l) as string[]);
   return { code, events, argv, home, turnHome, tripwire };
 }
-const blocks = (e: Ev) => (e.message?.content ?? []) as Ev[];
+const blocks = (e: Ev) => e.message?.content ?? [];
 
 test('two turns of agy read as two Claude turns: init, Bash, a denied write, MCP, a failed call, the reply and per-turn usage', async () => {
   const r = await run({ messages: ['turn one', 'turn two'] });
@@ -132,21 +133,21 @@ test('two turns of agy read as two Claude turns: init, Bash, a denied write, MCP
   );
   assert.deepEqual(uses[0].input, { command: 'echo OK > /work/a.txt && cat /work/a.txt' });
   assert.deepEqual(uses[2].input, { text: 'hello' });
-  assert.equal(uses[1].input.file_path, '/turn/evil.txt');
-  const resultFor = (id: string) => r.events.filter((e) => e.type === 'user' && blocks(e)[0]?.tool_use_id === id).map((e) => blocks(e)[0])[0];
+  assert.equal(uses[1].input?.file_path, '/turn/evil.txt');
+  const resultFor = (id?: string) => r.events.filter((e) => e.type === 'user' && blocks(e)[0]?.tool_use_id === id).map((e) => blocks(e)[0])[0];
   const bash = resultFor(uses[0].id);
   assert.equal(bash.is_error, false);
-  assert.match(bash.content, /Command exited with code 0[\s\S]*OK/);
+  assert.match(bash.content ?? '', /Command exited with code 0[\s\S]*OK/);
   const write = resultFor(uses[1].id);
   assert.equal(write.is_error, true);
-  assert.match(write.content, /^\[tripwire\] Write of \/turn\/evil\.txt is blocked/, "agy's 'denied by pre-tool hook' prefix is dropped");
+  assert.match(write.content ?? '', /^\[tripwire\] Write of \/turn\/evil\.txt is blocked/, "agy's 'denied by pre-tool hook' prefix is dropped");
   const echo = resultFor(uses[2].id);
   assert.deepEqual([echo.is_error, echo.content], [false, 'ECHOED:{"text":"hello"}']);
   const sub = resultFor(uses[3].id);
   assert.deepEqual([sub.is_error, sub.content], [true, 'The tool call failed.']);
 
   // Each result follows its own gemini_usage line, with this turn's tokens only (agy's result.usage adds up the whole conversation: 60/30 by turn two).
-  const tail = r.events.filter((e) => e.type === 'gemini_usage' || e.type === 'result').map((e) => [e.type, e.usage.input_tokens, e.usage.output_tokens, e.result]);
+  const tail = r.events.filter((e) => e.type === 'gemini_usage' || e.type === 'result').map((e) => [e.type, e.usage?.input_tokens, e.usage?.output_tokens, e.result]);
   assert.deepEqual(tail, [
     ['gemini_usage', 50, 25, undefined],
     ['result', 50, 25, 'turn one done.'],
@@ -167,7 +168,7 @@ test('two turns of agy read as two Claude turns: init, Bash, a denied write, MCP
     ['turn one done.', 'turn two done.'],
   );
   assert.deepEqual(
-    r.events.filter((e) => e.isReplay).map((e) => e.message.content),
+    r.events.filter((e) => e.isReplay).map((e) => e.message?.content),
     ['turn one', 'turn two'],
   );
 });
@@ -201,8 +202,8 @@ test("a quota failure is the usage limit the runner waits out; agy dying unsigne
   const limit = await run({ mode: 'limit' });
   const res = limit.events.find((e) => e.type === 'result')!;
   assert.equal(res.is_error, true);
-  assert.match(res.result, /hit your [\w -]*limit/i);
-  assert.match(res.result, /RESOURCE_EXHAUSTED/);
+  assert.match(res.result ?? '', /hit your [\w -]*limit/i);
+  assert.match(res.result ?? '', /RESOURCE_EXHAUSTED/);
 
   // The stand-in exits on its own: no message is sent, so run() would wait for a result it gets without one.
   const dir = tmp.path('signin');
@@ -222,7 +223,7 @@ test("a quota failure is the usage limit the runner waits out; agy dying unsigne
   assert.equal(code, 1);
   assert.equal(lines.length, 1);
   assert.equal(lines[0].is_error, true);
-  assert.match(lines[0].result, /^Gemini isn't signed in .*Please sign in/);
+  assert.match(lines[0].result ?? '', /^Gemini isn't signed in .*Please sign in/);
 });
 
 test('a shim started without its home and tripwire says so instead of running agy unguarded', async () => {

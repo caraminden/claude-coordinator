@@ -457,7 +457,7 @@ const meterText = (/** @type {PlanUsage | null | undefined} */ u) => [u?.session
 
 /**
  * Your own Claude plan (#213): turns you start run on it, in a container of your own on the server. Up to three
- * accounts (#779): new and cold turns go to one with a 5-hour limit first, else the one whose week resets soonest, or the one pinned (#793).
+ * accounts (#779): new and cold turns go first to one with a 5-hour window running, else the one whose week resets soonest, or the one pinned (#793).
  */
 function claudeCard() {
   const card = h('div', { class: 'account-card' }, loadingLine('Loading Claude…'));
@@ -554,7 +554,7 @@ function claudeCard() {
         {
           type: 'button',
           class: 'secondary small',
-          title: on ? "New minions and cold wakes run on this account while it's ready" : 'Let Citadel pick again: a 5-hour limited account first, then the soonest weekly reset',
+          title: on ? "New minions and cold wakes run on this account while it's ready" : 'Let Citadel pick again: an account with a 5-hour window running first, then the soonest weekly reset',
           onclick: () =>
             optimistic({
               sets: `claude-use:${account?.id}`,
@@ -636,7 +636,7 @@ function claudeCard() {
             { class: 'small' },
             st.pinned
               ? `Pinned to account ${st.pinned}: new minions and cold wakes run on it while it's ready. If it hits a limit they carry on with another, and come back once it resets. `
-              : "New minions and cold wakes go first to an account with a 5-hour limit while it has room, so that allowance isn't lost, then to the account whose week resets soonest. ",
+              : "New minions and cold wakes go first to an account whose 5-hour window is running and has room, so that allowance isn't lost, then to the account whose week resets soonest. ",
             "A minion that ran in the last hour stays on its account while it has room, since moving it rereads its whole conversation; once that account is nearly out for the week, it moves at its next turn. A usage limit moves turns at once, mid-turn included. The usage bar counts each account by its plan size, so a Max 5x counts half of a Max 10x; set it beside an account if Claude doesn't report it.",
           )
         : '',

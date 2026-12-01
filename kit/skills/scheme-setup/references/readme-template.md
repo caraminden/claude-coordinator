@@ -5,7 +5,7 @@
 ## Run it
 
 ```bash
-<the commands to install what it needs and start it, as you ran them in step 1>
+<the commands to install what it needs and start it, as you ran them>
 ```
 
 ## Check it

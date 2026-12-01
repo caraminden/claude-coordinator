@@ -91,7 +91,7 @@ content folder, the deploy scripts) goes in a path-scoped rule instead (step 7, 
    `test/`, set its source folders and file extensions, and list each file already over the line limit at its current size with a
    one-line reason, so files can shrink but grow only `SLACK` (50) lines past it (Citadel's is `test/size-budget.test.ts`). The template skips the files the kit syncs in (`KIT_SYNCED`: land.sh, guard.sh, pre-push, ponytail.md): never list them in ALLOWED.
    A repo with TypeScript also gets the type check: copy `templates/typecheck.ts` to `tools/typecheck.ts`, set its
-   config block (baseline path, tsconfigs, none counting `any` only; and `SCRIPTS`, the front-end `.js` a tsconfig checks with `checkJs`, whose JSDoc `any` and `@ts-` comments then count too), add `typescript` as a devDependency, run
+   config block (baseline path, tsconfigs, none counting the escapes only (`any`, `as unknown as`, `@ts-ignore`), with no tsc; and `SCRIPTS`, the front-end `.js` a tsconfig checks with `checkJs`, whose JSDoc `any` and `@ts-` comments then count too), add `typescript` as a devDependency, run
    `node tools/typecheck.ts --init`, and make `node tools/typecheck.ts` (exit 1 when a file gains a type error, an
    explicit `any`, an `as unknown as` or a `@ts-ignore`) part of the check commands, with a line on fixing it with real types and
    `--update` after lowering counts (Cara, 2026-11-24: "don't cheat and use 'any'"; Citadel's is `test/typecheck.test.ts`).
@@ -137,7 +137,7 @@ content folder, the deploy scripts) goes in a path-scoped rule instead (step 7, 
 
 **Project facts** opens with: *The kit's skills and agents read this repo's paths and commands
 from here. "None" means that skill step is skipped or uses its default.* Then one bullet per
-key, `- **Key:** value`, every key present, "none" written out where it is none. Read `references/project-facts.md` for what each key holds, who reads it and what "none" means. The keys: Check commands, Front end, High risk by file, How a change ships, UI rules, Glossary, Decisions log (ADRs), Retros, Bug classes of its own, Agent instructions, Numbered things, Docs test, and Real-hardware ledger (native-app schemes only, with how to write `docs/unproven.md`).
+key, `- **Key:** value`, every key present, "none" written out where it is none. Read `references/project-facts.md` for what each key holds, who reads it and what "none" means. The keys are the table's rows there (its list is the only one), among them Verifier's copy and Real-hardware ledger (native-app schemes only, with how to write `docs/unproven.md`).
 
 **Check it** before moving on: read each line as a session new to this repo would, against four
 tests.

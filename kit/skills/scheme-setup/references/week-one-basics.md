@@ -3,7 +3,7 @@
 Nearly every scheme spent its first week on follow-up minions for these (onboarding review, 2026-11-19, section 3). The gaps are from Citadel's onboarding review (`reports/scheme-onboarding-review-2026-11.md` in Citadel's shared folder, section 3). Each sub-step ends in a line for the done note: done, or "not this kind of scheme".
 
 **8a. Icon** (closes the review's "icon done again after setup": about 14 minions across 10 schemes). One icon, drawn with code (no image generator), serves as the scheme's icon and the app's.
-1. Draw `assets/icon/icon.svg` (a simple mark in the scheme's accent colour; under 256 KB, no scripts). Citadel takes a scheme's favicon from the first of `assets/icon/icon.svg`, `assets/icon/favicon.svg`, `web/public/icon.svg`, `public/icon.svg`, `public/favicon.svg` or `favicon.svg` in the repo's main (so use the first); commit it to the scheme's main, so shipping step 9 sets the scheme icon.
+1. Draw `assets/icon/icon.svg` (a simple mark in the scheme's accent colour; under 256 KB, no scripts). Citadel takes a scheme's favicon from `citadel-app.json`'s `icon.overrides.scheme` or `icon.source` when it names one, else the first of a short list of usual places in the repo's main, `assets/icon/icon.svg` first (so use it); commit it to the scheme's main, so shipping step 9 sets the scheme icon.
 2. A contraption also uses the same drawing as its `icon.svg`, renders the 192 and 512 PNGs and a maskable PNG from it (`citadel:contraption-ui`, `references/installing.md`), and its `manifest.webmanifest` lists them.
 *Done when* the SVG is committed at that path, and, for a contraption, the manifest's icons are the same drawing. Step 9's ship puts it on main, which is when the scheme's icon shows; check that after step 9.
 

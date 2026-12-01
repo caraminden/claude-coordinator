@@ -2,8 +2,7 @@
 
 **Project facts** opens with: *The kit's skills and agents read this repo's paths and commands
 from here. "None" means that skill step is skipped or uses its default.* Then one bullet per
-key, `- **Key:** value`, every key present, "none" written out where it is none. The one
-exception is Real-hardware ledger: only a native-app scheme has that line.
+key, `- **Key:** value`, every key present, "none" written out where it is none. The exceptions are Real-hardware ledger (only a native-app scheme has that line) and Rule homes (only a scheme with a registry).
 
 | Key | What to write | Read by | When none |
 |---|---|---|---|
@@ -16,8 +15,10 @@ exception is Real-hardware ledger: only a native-app scheme has that line.
 | Decisions log (ADRs) | Path and format. A single file that every minion appends to (not one file per decision) gets `<path> merge=union` in `.gitattributes`, so two appends rebase without a conflict; only for an append-only log, never JSON or code (union would corrupt it) | bug-fixing, domain-modeling, fresh-eyes, retro, improve-codebase-architecture | first ADR goes in `docs/adr/` |
 | Retros | Retro folder | retro | `docs/retros/` |
 | Bug classes of its own | The stack's recurring bug kinds beyond bug-fixing's (a Godot signal wired twice, a stale save version) | bug-fixing | bug-fixing's classes only |
+| Medium risk at least | Files whose edits rate medium risk at least (a contract other code or apps depend on) | self-review (arrive.sh) | nothing rates medium by file |
 | Agent instructions | Prompts, guides and tool descriptions an agent reads beyond the kit, `CLAUDE.md`, `AGENTS.md` and `.claude/` (an app's system prompt, a guides folder) | self-review (Agent instructions lens) | those alone |
-| Numbered things | What minions number in parallel and could both take the same "next" of: migration files, a version, ledger ids. Entries split by `;`: `files <glob with NNNN>`, `ids <glob> "<regex>"`, `version <glob> "<regex>"` (the format is in `land.sh`'s header). Only with `tools/land.sh`, which refuses a change that clashes | land.sh | no check |
+| Numbered things | What minions number in parallel and could both take the same "next" of: migration files, a version, ledger ids. Entries split by `;`: `files <glob with NNNN>`, `ids <glob> "<regex>"`, `version <glob> "<regex>"` (the format is in land.sh's `# Numbered things:` comment, above its check). Only with `tools/land.sh`, which refuses a change that clashes | land.sh | no check |
+| Rule homes | A registry naming each rule's one home and the pointer used everywhere else | self-review (Agent instructions lens: repeating a rule homed elsewhere is Must fix) | no line |
 | Verifier's copy | How to run the app on scratch data away from the live one, and how to make states on it: a second person, a restart, a failed or limited job, the clock | self-review (the opt-in verifier) | it works the run out from the README and Check commands |
 | Docs test | A test that checks the paths docs name, if one exists | retro | skipped |
 | Real-hardware ledger | Native-app schemes only: `docs/unproven.md`, written as below | self-review | no line |

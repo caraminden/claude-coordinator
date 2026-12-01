@@ -7,8 +7,8 @@ file says which of Peek's it came from.
 
 | File | Goes to | What it is |
 |---|---|---|
-| `windows.yml` | `.github/workflows/windows.yml` | Build, lint and the tests that need no desktop, on the build runners (`<scheme-slug>-ci`) |
-| `desktop.yml` | `.github/workflows/desktop.yml` | The screen gate, then the tests that open windows, on the session runner (`<scheme-slug>-desktop`) |
+| `windows.yml` | `.github/workflows/windows.yml` | Build, lint and the tests that need no desktop, on a one-job runner from the runner pool (`<scheme-slug>-ci`) |
+| `desktop.yml` | `.github/workflows/desktop.yml` | The screen gate, then the tests that open windows, on a one-job runner in a signed-in person's session (`<scheme-slug>-desktop`) |
 | `screen-check.ps1` | `tools/ci-win/screen-check.ps1` | Reads the whole screen the way desktop tests do; exit 0 read, 1 refused, 2 broken (Peek's) |
 | `lint-ps1.ps1` | `tools/ci-win/lint-ps1.ps1` | Parse and lint for `.ps1` files (below) |
 
@@ -26,20 +26,18 @@ would push `land/**`: put `branches: [main]` and `pull_request:` back.
 - **One workflow and one concurrency group per runner class.** Peek's desktop runner went offline while its jobs
   shared a concurrency group with the build, and it held main's build verdict. Here `windows.yml` (group `windows-<ref>`) and
   `desktop.yml` (group `desktop-<ref>`) never wait on each other.
-- **Skipped never looks green.** `desktop.yml`'s `screen` job checks the session runner can read its screen. If it
+- **Skipped never looks green.** `desktop.yml`'s `screen` job checks the runner can read its screen. If it
   can't, the desktop jobs are skipped and `screen` warns "desktop tests NOT RUN" with Windows' reason. GitHub still
   calls that run a success, so anything that reads results must count skipped desktop jobs as NOT RUN. A broken check
   exits 2 and goes red, and `windows.yml` runs it too, so a broken check can't hide as NOT RUN forever. Peek shipped
   a version that skipped every desktop job while showing green.
-- **Tool folders per runner.** Citadel's `add-runner.ps1` gives each runner `MISE_DATA_DIR`, `MISE_CACHE_DIR`,
-  `MISE_STATE_DIR`, `RUSTUP_HOME` and `CARGO_HOME` under its own folder (`<runner>\tools\…`, in its `.env`). Every
-  build runner runs as NETWORK SERVICE, so they shared one profile, and two jobs starting at once broke each other's
-  mise (`spawn EBUSY`) and cargo (not found mid-sync).
-- **The session runner.** Jobs that open windows or read the screen can't run in a service (session 0 has no
-  desktop). In Citadel's repo (`caraminden/claude-coordinator`), `tools/ci-runner/add-runner.ps1 -Session` adds one runner that runs as the person who
-  ran it, started by a logon task, on a hidden desktop; with `-Visible`, on their own desktop. A hidden desktop
-  refuses screen reads and capture, so a scheme whose tests read the screen needs `-Visible` and an unlocked
-  session. `tools/ci-runner/README.md` there has the steps.
+- **Tool folders per runner.** Each one-job runner's slot folder holds its own mise, rustup, cargo and sccache homes
+  (`launch-slot.ps1` in Citadel's `tools/ci-runner/` sets them under `<slot>\tools\…`). Before, build runners shared
+  one NETWORK SERVICE profile, and two jobs starting at once broke each other's mise (`spawn EBUSY`) and cargo (not found mid-sync).
+- **Jobs that open windows.** They can't run in a service (session 0 has no desktop). The pool starts a
+  `<scheme-slug>-desktop` job's one-job runner in the signed-in person's own session, which must stay unlocked: a
+  locked or hidden desktop refuses screen reads and capture. Citadel's `tools/ci-runner/README.md`, "Jobs that open
+  windows", has the steps.
 - **A .ps1 lint before the push.** `lint-ps1.ps1` reports syntax errors, type names that exist neither on Windows
   PowerShell 5.1 nor PowerShell 7 for Windows, static members (`[Type]::Name`, enum values too) those types don't
   have, and PSScriptAnalyzer's rules, including its 5.1 and 7 syntax, command and type compatibility checks. It runs

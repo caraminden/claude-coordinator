@@ -88,17 +88,17 @@ echo 'refs/heads/x 0 refs/heads/main 0' | .githooks/pre-push; echo $?   # 1
 branch name, add a self-test line pushing to it first, in `self_test` in `guard.sh`.
 
 **CI runs on Citadel's runner pool.** Every scheme's GitHub Actions jobs run on a one-job runner
-Citadel starts on a computer lending the scheme CI, labelled `<scheme-slug>-ci` (the scheme's name in
-lowercase with dashes: Peek Auras → `peek-auras-ci`); GitHub's hosted runners only when the pool
+Citadel starts on a computer lending the scheme CI, labelled `<scheme-slug>-ci-linux` for a Linux job or `<scheme-slug>-ci` for a Windows one (the scheme's name in
+lowercase with dashes: Peek Auras → `peek-auras-ci-linux`); GitHub's hosted runners only when the pool
 restarts a run no machine could take with the input `route=github` (a public repo's, or a private
 Windows one's under its minutes guard). So every job in a workflow you write, adapt or find in
-`.github/workflows/` gets this `runs-on`, with this scheme's label, its `workflow_dispatch` gets a
-`route` input (keep the name: the pool sends it), and it runs its steps in bash, which works on both. Each job's `runs-on`
+`.github/workflows/` gets this `runs-on`, with this scheme's label for its OS (the example is a Windows job: a Linux job uses `<scheme-slug>-ci-linux` and `ubuntu-latest`), its `workflow_dispatch` gets a
+`route` input (keep the name: the pool sends it), and it runs its steps in bash, which works on both OSes. Each job's `runs-on`
 also names a label of its own, `job-<run id>-<job id>` (`build` below; a matrix job adds `${{ strategy.job-index }}`): GitHub
 hands a runner any waiting job its labels cover, so without one the pool's runner for a ship can be handed another job (#2522):
 
 ```yaml
-    runs-on: ${{ inputs.route == 'github' && 'ubuntu-latest' || fromJSON(format('["self-hosted", "<scheme-slug>-ci", "job-{0}-build"]', github.run_id)) }}
+    runs-on: ${{ inputs.route == 'github' && 'windows-latest' || fromJSON(format('["self-hosted", "<scheme-slug>-ci", "job-{0}-build"]', github.run_id)) }}
     defaults:
       run:
         shell: bash
@@ -124,12 +124,11 @@ is a bare hosted runner.
 
 **A repo with no CI** starts from this skill's `templates/starter-ci/` when the plan gives it CI: the check on the
 scheme's Linux runner after each ship, and a nightly boot check that starts the app and gets its health page. Its
-`README.md` says where each file goes; the one exception to the `runs-on` above is its jobs, which name the Linux runner with no hosted
+`README.md` says where each file goes; `ci.yml` follows the `runs-on` above (with the `-ci-linux` label); only `boot.yml`'s job names the Linux runner with no hosted
 fallback. *Done when* each workflow copied has run green on the default branch.
 
 **A Windows app's CI** starts from this skill's `templates/windows-ci/` when the plan gives the
 scheme Windows CI: its `README.md` says where each file goes, and its lint line joins the check
 commands in Project facts. Its workflows run only as a change ships, so they need land.sh's CI gate
-(above): `windows.yml` in `CI_WORKFLOWS`, `desktop.yml` through `CI_STATUS`. Jobs that open windows need the session runner, which a person adds on
-the PC (`add-runner.ps1 -Session -Visible`; it never registers by itself): name that step in your done note.
+(above): `windows.yml` in `CI_WORKFLOWS`, `desktop.yml` through `CI_STATUS`. Jobs that open windows run as `<scheme-slug>-desktop` on a computer lending the scheme CI with a person signed in and the session unlocked (the pool starts a one-job runner there): name that in your done note.
 

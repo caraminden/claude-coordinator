@@ -17,17 +17,17 @@ check, both on the scheme's own Linux runner. An app with a Windows desktop part
 3. Make `ci.yml`'s steps the repo's check commands (Project facts). Keep each step's failure loud: no `--if-present`,
    no `|| true`.
 4. Run `node tools/boot-check.ts` (with the app's folder, if `citadel-app.json` isn't at the root) and fix what it finds.
-5. Nobody adds a runner: once `ci.yml` asks for `<scheme-slug>-ci-linux`, a computer lending the scheme CI registers one by itself
-   within a few minutes (Citadel, #2064). If none lends it, the scheme's members get one card naming computers they could ask.
+5. Nobody adds a runner: once `ci.yml` asks for `<scheme-slug>-ci-linux`, a computer lending the scheme CI gets a one-job runner for each job
+   within a few minutes (Citadel, #2064, #2426). If none lends it, the scheme's members get one card naming computers they could ask.
    The runner is a small Ubuntu with Node and git, and any lent computer may run it: what a test needs beyond that (a toolchain,
    a browser, a `-dev` library) is a setup step in the workflow (`setup-node` and the like), never a by-hand install.
 6. Ship. Then dispatch both workflows once by hand and read the runs: a nightly nobody has seen green proves nothing.
-   *Done when* both are green on the default branch and the runner shows Idle.
+   *Done when* both are green on the default branch.
 7. Rows for `tools/boot-check.ts` and `tools/ci-numbers.sh` go in the README Layout table when a layout test asks for them.
 
 ## What the boot check does
 
-It reads `citadel-app.json` (`build`, `start`, `workdir`, `env`, `health`) and needs no settings. The app gets the variables
+It reads `citadel-app.json` (`build`, `build_timeout` (default 20 min, the build's one clock), `start`, `workdir`, `env`, `health`) and needs no settings. The app gets the variables
 Citadel sets (`PORT`, `DATA_DIR`, `CITADEL_KEYS`, `CITADEL_URL`, `BASE_PATH`) and its manifest's `env`, with an empty data folder, a
 HOME of its own, a throwaway identity key and a Citadel that doesn't answer. Two 2xx answers within 60 s pass, redirects followed, as at a deploy;
 with no `health`, an open port counts. An app that can't start on a fresh database, or while Citadel is away, fails:
@@ -42,9 +42,8 @@ CI has no real data to start on, and Citadel does restart, so fix the app. A rep
 - **A person comes back in** through that minion's chat.
 - **Two at once:** the `boot` concurrency group.
 
-No `route` input, unlike `references/push-guard.md`'s `runs-on`: on a private repo GitHub's runners cost Actions
-minutes and need a person's yes (`citadel:ci-store`), and a nightly can wait.
-While Cara's PC is off or she is logged off, runs wait in GitHub's queue.
+No `route` input, unlike `references/push-guard.md`'s `runs-on`: a nightly can wait for a computer lending the scheme CI
+(or, for a private repo, the pool's fallback runner).
 
 ## The full suite before the ship go (public repos)
 

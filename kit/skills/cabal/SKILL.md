@@ -83,8 +83,8 @@ Your build is `build/<n>`. In a container, each `tools/land.sh` below is the lan
 2. **Plan the claims** before members start: `build-claims.md` at the top of `build/<n>`, a line `build: #<your
    number>`, then one line per member, `#N: <the files it writes>` (paths separated by spaces; a folder ends in /; no
    path in two claims), and `shared: <paths>` only to open a file inside a claimed folder to everyone.
-   A file every member regenerates (a test map) goes in neither: it is the scheme's `CLAIMS_GENERATED` in
-   `tools/land.local.sh`, which each merge makes again; if it isn't set there, ask the scheme's Taskmaster.
+   A file every member regenerates (a test map) goes in neither: it is the scheme's `CLAIMS_GENERATED` (the files) and
+   `CLAIMS_REGENERATE` (the command that remakes them; set both, or a merge refuses) in `tools/land.local.sh`; if they aren't set there, ask the scheme's Taskmaster.
    Add each member's line as `cabal_start` gives its number, before its first merge.
    Commit it on your branch and merge it in with `tools/land.sh --into build/<n>` (docs only, so no test files).
    `--into` refuses only a file another member claimed, or `build-claims.md`; a shared or unclaimed file is anyone's,
@@ -144,8 +144,7 @@ A Plot gets **one retro**, yours; no separate build retro, and the server starts
   ship, a start that waited), and your Plot card and the starts you still own go when you close. So after the retro, seal
   until every member on your board is dismissed (Citadel wakes you then), and start what is left. The server refuses
   `close_self` while a member is open or unstarted, and your own ship doesn't dismiss you.
-- **Then close:** every open ask answered, the log's last line says how it ended, and your handoffs deleted from the
-  shared folder. The board stays, read-only. A retro that posts a start card keeps you open until it is answered.
+- **Then close:** every open ask answered, the log's last line says how it ended. Citadel files your handoffs when their minions close. The board stays, read-only. A retro that posts a start card keeps you open until it is answered.
 - A member closes as "merged into Plot <n>" in a Plot, as today.
 
 ## In every scheme

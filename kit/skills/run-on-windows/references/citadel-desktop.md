@@ -21,7 +21,8 @@ regions; only a real installed window can. The rig is `scripts/wco/` (`rig.ts`'s
    on the page colour, not white. `rig.ts run hint` checks #890's one-time ⌃ note stays away with the title
    bar hidden. Edge's app window has no ⌃ (the title bar is always hidden), so the side with it showing can't be
    driven here. `rig.ts run contraption-window` checks a contraption's page at top level (an app's own
-   window) keeps a link to its own app.
+   window) keeps a link to its own app. `rig.ts run citadel-modal` is #2287's: Citadel's own modal (the
+   attached-image lightbox) dims the window controls, and closing it restores them.
    - A new check is a file in `checks/`, using `checks/lib.js`'s helpers (`openFixture`, `click`, `drag`,
      `expect`, `snap`).
    - A new fixture page is a file in `fixture/`, opened with `openFixture('<file>')`.

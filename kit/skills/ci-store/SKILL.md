@@ -6,10 +6,13 @@ description: Citadel's CI store (in place of GitHub's artifacts) and how big a C
 # The CI store
 
 A scheme's CI jobs run on its self-hosted runners and upload what they keep to Citadel, over the
-tailnet. Nothing goes to GitHub's artifact storage: its quota is shared by every repo of an
+tailnet. Keep nothing in GitHub's artifact storage: its quota is shared by every repo of an
 account, and when it fills, every scheme's uploads fail and their ship gates go red (2026-11-13).
+The exception is a scheme whose GitHub-runners setting allows GitHub's hosted runners: those can't
+reach the store, so a short-lived hand-off between their jobs may use `upload-artifact` with
+`retention-days: 1`.
 
-CI runs on one-job runners Citadel's runner pool starts on computers members lend it; GitHub-hosted runners only when the pool restarts a run no machine could take with `route=github` (2026-11-29, #2426). Nobody adds a scheme's runners.
+CI runs on one-job runners Citadel's runner pool starts on computers members lend it; GitHub-hosted runners when the pool restarts a run no machine could take with `route=github`, and for a scheme whose GitHub-runners setting allows them (2026-11-29, #2426). Nobody adds a scheme's runners.
 
 ## Size each job to fit beside another
 
@@ -17,7 +20,7 @@ The rule, for every scheme (Cara, 2026-11-30: "Coordinate with citadel to make s
 we can more effectively balance the job load", then "Are we sure we shouldnt be slicing the jobs up into smaller chunks
 so they can fit alongside each other and on smaller machines etc?"): **a CI job books no more than half the CI room of
 the smallest PC lending that kind of job**, so two run side by side on it and more on bigger ones. A PC's CI room is 80%
-of its threads (or of its CI cap). On 2026-11-30 that line is **6 threads for a Windows job** (caras-laptop, 16 threads)
+of its threads (or of its CI cap), rounded down, less what its owner keeps for themselves. On 2026-11-30 that line is **6 threads for a Windows job** (caras-laptop, 16 threads)
 and **12 for a Linux job** (only cara-desktop, 32 threads, runs Linux jobs). A bigger job waits for an emptier machine
 while the others sit idle: that night Peek Auras' 17-thread `build` (clippy plus every test in one job) waited 10
 minutes with the laptop free, and beside a 9-thread job it didn't fit the desktop's 25.6. The desktop placing by
@@ -25,7 +28,7 @@ measured use (profile placing) packs jobs closer to their real use, but a job's 
 in one place, so split anyway.
 
 - **How the pool sizes a job.** A job kind is its repo and job name. It books its labels' size until its runs are
-  measured: 4 threads for a plain job, or the size of a `citadel-heavy-<kind>` label (`suite` 6, `apk` 8). Then it
+  measured: 4 threads for a plain job, or the size of a `citadel-heavy-<kind>` label (`suite` 6, `apk` 8, `desktop` 8; an unknown kind books 8). Then it
   books the 90th percentile of its last 10 measured runs (a Windows job never under its label's size). Renaming a job
   makes a new kind, which starts at the label's size again. A new heavy job takes the nearest
   `citadel-heavy-<kind>` label so its first runs book about what they use; its third or so run sets its real size.

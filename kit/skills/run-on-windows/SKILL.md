@@ -65,7 +65,8 @@ Citadel's `tools/win-test-box/README.md`. The loop below is the same through eit
 **A rig you build stays.** Commit a reusable test rig you build for the box (scripts, a driver, a fixture
 page) under this skill's `scripts/`, with a line here, so the next minion starts from it.
 
-Scripts already here besides the WCO rig:
+Scripts already here besides the WCO rig (the `scripts/electron-app/` drag, keys, reload, strip and stuck-live rigs are in `references/citadel-desktop.md`):
+- `scripts/desktop-launcher/trial.ps1`: the kit desktop launcher's trial rules on the box (`citadel:desktop-app`).
 - `scripts/defender-copy/check.ps1`: does copying in a window raise Defender's SuspClip.B (#1185, #1186). Run it with the `run` task; it installs Electron into `%LOCALAPPDATA%\defender-copy` the first time.
 - `scripts/electron-app/place.mjs`: where the desktop app's window opens (fresh profile, saved place, off-screen place, maximised); no server needed.
 - `scripts/electron-app/saved-login.mjs`: the desktop app's saved password (#1754) end to end on the WCO rig's dev copy: Remember, filled after sign-out and restart, a refused one dropped, Forget.

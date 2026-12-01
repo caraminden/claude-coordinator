@@ -24,7 +24,7 @@ Part of `citadel:self-review`, opened by name from its SKILL.md; section numbers
   with no path named for auth, migration or SQL that rewrites or deletes data; anything it refuses
   takes the High route. The rest is your word: the red run, the review, a revert, and auth files
   only Project facts names. On a pull-request path, the PR description carries the same proof and the line
-  `Shipped as a fix without a go: <test>`. Members get that one line on the shipped line and the
+  `Shipped as a fix without a go: <test> (red on <first 7 of red_on>)` (Releases finds it by that tail). Members get that one line on the shipped line and the
   Releases row, no card. It never applies where every change waits for a person, and a new rule or
   feature is not a fix, even in a high-risk file.
 
@@ -36,8 +36,8 @@ Part of `citadel:self-review`, opened by name from its SKILL.md; section numbers
   and end the turn. Ship only on a go.
 - **Prepare the ship with the card** (#1930): when your change goes to main by `hand_off_land`, commit everything first
   and pass `hand_off` on that card: the arguments you would hand it off with, without `go` (`summary`, `risk`, `risk_reason`,
-  `learned`, `probe`; `fix` only for a rolled-back deploy's). One option is labelled exactly `Ship It`. A refusal comes back
+  `learned`, `probe`, `deploy`, `stay_open`, `waiting_on`; `fix` only for a rolled-back deploy's; anything else is refused). One option is labelled exactly `Ship It`. A refusal comes back
   at once, when the ship would have been refused (a claim the ship needs is read at the press): fix it and post the card again. Then pressing Ship It starts the ship with
   no turn of yours, and the press is the go. Change nothing after the card: a new commit, an uncommitted edit or a person's
   message makes the press come to you as an ordinary answer with a line saying why, and you hand off yourself. Leave
-  `hand_off` out on a feeder's or build card, where ships go by pull request, for an `outage` ship, and when you owe steps between the go and the ship.
+  `hand_off` out on a card for a minion in a Plot, in a pull-request scheme or in a repo with no `tools/land.sh`, for an `outage` ship, and when you owe steps between the go and the ship.

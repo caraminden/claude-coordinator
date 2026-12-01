@@ -9,6 +9,7 @@ import { Readable } from 'node:stream';
 import { after, test } from 'node:test';
 import { accountUsageKey, API_ACCOUNT, pickAccount } from '../src/account-pick.ts';
 import { API_TURN_HOLD_USD, ClaudeLink, type ClaudeAccount } from '../src/claude-link.ts';
+import { setAiUse } from '../src/ai-use.ts';
 import { CodexLink } from '../src/codex-link.ts';
 import { Containers, type RunCmd } from '../src/containers.ts';
 import { Credentials } from '../src/credentials.ts';
@@ -672,4 +673,22 @@ test('the API key never comes back out: not in a reply, the status, the usage vi
   assert.equal((await apiRoute('DELETE', uid, link)).body.api, undefined);
   assert.equal(link.apiView(uid), null);
   assert.equal(pickAccount({ accounts: [{ n: 1 }], meter: () => null, nextUp: 1, now: 0 })?.n, 1);
+});
+
+test("a Claude turn waits at its own person's ceiling only: the same usage under another person's numbers starts (#2597)", () => {
+  const H = 3600_000;
+  const meter = (utilization: number, resetsIn: number) => ({ weekly: { utilization, resetsAt: Date.now() + resetsIn, status: 'allowed' }, session: null, updatedAt: Date.now() });
+  const people = [linkedPerson([acct(1), acct(2)]), linkedPerson([acct(1), acct(2)])];
+  for (const { uid } of people) {
+    store.setSetting(accountUsageKey(uid, 1), meter(0.85, 30 * H));
+    store.setSetting(accountUsageKey(uid, 2), meter(0.82, 10 * H));
+  }
+  const [cara, josh] = people;
+  setAiUse(store, cara.uid, { ai: 'claude', week: 80 });
+  setAiUse(store, josh.uid, { ai: 'claude', week: 90 });
+  const until = cara.link.ceilingWait(cara.uid);
+  assert.ok(until && Math.abs(until - (Date.now() + 10 * H)) < 60_000, 'waits for the first week to reset');
+  assert.equal(josh.link.ceilingWait(josh.uid), null, "Josh's 90% leaves both accounts room");
+  setAiUse(store, cara.uid, { ai: 'claude', week: null });
+  assert.equal(cara.link.ceilingWait(cara.uid), null, "back to today's 97%");
 });

@@ -5,6 +5,9 @@ import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { after, test } from 'node:test';
 import { accountUsageKey, type Meter } from '../src/account-pick.ts';
+import { setAiUse } from '../src/ai-use.ts';
+import { codexUsageKey } from '../src/codex.ts';
+import { geminiUsageKey } from '../src/gemini.ts';
 import { Store, type Ticket } from '../src/db.ts';
 import type { LimitResume } from '../src/resumes.ts';
 import { MAX_LIMIT_RESUMES, nextLimitResume, Runner } from '../src/runner.ts';
@@ -717,4 +720,22 @@ test("past the person's own Claude ceiling everywhere, the turn waits with its m
     runner.personOf = undefined;
     runner.planUsage.claudeCeiling = undefined;
   }
+});
+
+test("past a person's own Codex or Gemini ceiling, their work stays off that AI; the same usage under another's numbers doesn't (#2597)", () => {
+  const [a, b] = [store.createUser({ name: 'Ceil A', login: 'ceil-a' }).id, store.createUser({ name: 'Ceil B', login: 'ceil-b' }).id];
+  const resets = Math.floor(Date.now() / 1000) + 3600;
+  for (const p of [a, b]) {
+    store.setSetting(codexUsageKey(p), { primary: { usedPercent: 20, windowDurationMins: 300, resetsAt: resets }, secondary: { usedPercent: 75, windowDurationMins: 10080, resetsAt: resets }, updatedAt: Date.now() });
+    store.setSetting(geminiUsageKey(p), { quotas: [{ name: 'Gemini Pro', usedPercent: 60, resets: null }], tokens: null, updatedAt: Date.now() });
+  }
+  setAiUse(store, a, { ai: 'codex', week: 70 });
+  setAiUse(store, a, { ai: 'gemini', quota: 50 });
+  setAiUse(store, b, { ai: 'codex', session: 30 });
+  assert.match(runner.planUsage.altPast('codex', a) ?? '', /Codex weekly usage is 75%, past the 70% ceiling you set/);
+  assert.match(runner.planUsage.altPast('gemini', a) ?? '', /your Gemini Pro quota is 60%, past the 50% ceiling/);
+  assert.equal(runner.planUsage.altPast('codex', b), null, "B's 5-hour window is at 20%, under B's 30%");
+  assert.equal(runner.planUsage.altPast('gemini', b), null, "no Gemini ceiling: today's numbers");
+  // The turn-start check (turnAlt's why) reads it: past it, a turn set to Codex runs on Claude.
+  assert.ok(runner.planUsage.altStartWhy('codex', a));
 });

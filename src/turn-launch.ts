@@ -732,13 +732,6 @@ export interface TurnChoiceFacts {
   keepaliveLight: () => boolean;
 }
 
-/**
- * Codex or Claude, the model and the effort a turn starts with (#2323), the rules launchTurn used to hold inline.
- * Codex (#337): a Codex pick, or the person's switch (which maps a Claude pick by tier), once they are signed in
- * to Codex; the server login's Codex turns run in its own container, never on the host (#341). Otherwise the turn
- * runs on Claude, a Codex pick on Claude's default, and `note` says why. A minion's turn whose whole batch is
- * machine notices of success runs at low effort (#951); a keepalive replays the effort of the turn it keeps warm.
- */
 /** The AI besides Claude a turn wants (a Codex or Gemini pick wins, then the person's switch: only one is on at once, #2583), and why it can't run there now, or null. */
 export function turnAlt(f: Pick<TurnChoiceFacts, 'ticket' | 'project' | 'person' | 'codexSwitch' | 'geminiSwitch' | 'codexWhy' | 'geminiWhy'>): { alt: 'codex' | 'gemini' | null; why: string | null } {
   const { person } = f;
@@ -747,6 +740,13 @@ export function turnAlt(f: Pick<TurnChoiceFacts, 'ticket' | 'project' | 'person'
   return { alt, why: alt === 'codex' ? f.codexWhy(person) : alt === 'gemini' ? f.geminiWhy(person) : null };
 }
 
+/**
+ * Codex or Claude, the model and the effort a turn starts with (#2323), the rules launchTurn used to hold inline.
+ * Codex (#337): a Codex pick, or the person's switch (which maps a Claude pick by tier), once they are signed in
+ * to Codex; the server login's Codex turns run in its own container, never on the host (#341). Otherwise the turn
+ * runs on Claude, a Codex pick on Claude's default, and `note` says why. A minion's turn whose whole batch is
+ * machine notices of success runs at low effort (#951); a keepalive replays the effort of the turn it keeps warm.
+ */
 export function turnChoice(f: TurnChoiceFacts): { place: TurnPlace; model: string | null; effort: string | null; codex: boolean; gemini: boolean; light: boolean; note: string | null } {
   const { person, claude, ticket } = f;
   const { model: picked, effort: itsEffort } = turnSettings(ticket, f.project);

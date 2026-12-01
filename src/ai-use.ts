@@ -93,7 +93,7 @@ export function turnUse(use: AiUse | null | undefined, runsOn: ReviewAi | null):
 const WINDOW: Record<Ceiling, string> = { session: '5-hour', week: 'weekly', quota: '' };
 
 /** "your Codex weekly usage is 85%, past the 80% ceiling you set": why this person's work stays off that AI now. */
-const pastText = (ai: Ai, c: Ceiling, used: number, max: number, name?: string) => `your ${NAMES[ai]} ${name ? `${name} quota` : `${WINDOW[c]} usage`} is ${Math.round(used)}%, past the ${max}% ceiling you set (Settings → Your account → ${NAMES[ai]})`;
+const pastText = (ai: Ai, c: Ceiling, used: number, max: number, name?: string) => `your ${name ? `${name.startsWith(NAMES[ai]) ? name : `${NAMES[ai]} ${name}`} quota` : `${NAMES[ai]} ${WINDOW[c]} usage`} is ${Math.round(used)}%, past the ${max}% ceiling you set (Settings → Your account → ${NAMES[ai]})`;
 
 /** One Codex window as Citadel keeps it (src/codex.ts CodexUsage, the turn's rateLimits): resetsAt in seconds. */
 interface CodexWindow {

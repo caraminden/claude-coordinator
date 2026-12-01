@@ -1209,16 +1209,16 @@ test("a green run on another branch clears main's red only when it ran main's co
   const ship = (fields: Partial<Run>) => run({ id: 8102, head_branch: 'land/ticket/12-fix', head_sha: 'f00d002fff', created_at: iso(10 * MIN), updated_at: iso(5 * MIN), ...fields });
   const passed = () => [job({ run_id: 8102, name: 'shard', conclusion: 'success' }), job({ run_id: 8102, name: 'desktop', conclusion: 'skipped' })];
   /** A red on main at bad0001, main since moved on to f00d002, and one green run on another branch; polled twice. */
-  const after = async (green: Run, jobs: Job[] = passed(), failures = [{ file: 'test/a.test.ts', name: '', message: '' }], list = '# the pipeline\ntools/land.sh\ntest/land.test.ts # x\n') => {
+  const after = async (green: Run, jobs: Job[] = passed(), failures = [{ file: 'test/a.test.ts', name: '', message: '' }], tier = 'run-tests: tier product (the 48 left out)', list = '# the pipeline\ntools/land.sh\ntest/land.test.ts # x\n') => {
     const w = outsideWorld();
     w.quietDelve();
     const told: [string, boolean][] = [];
-    const health = new CiHealth(w.store, { ...w.outside, tell: (_p: { name: string }, text: string, wake?: boolean) => (told.push([text, !!wake]), true) });
+    const health = new CiHealth(w.store, { ...w.outside, log: async () => tier, tell: (_p: { name: string }, text: string, wake?: boolean) => (told.push([text, !!wake]), true) });
     w.gh.mainRuns = [run({ id: 8101, event: 'schedule', head_sha: 'bad0001fff', conclusion: 'failure', created_at: iso(40 * MIN), updated_at: iso(30 * MIN) })];
     await health.tick(NOW);
     assert.equal(told.length, 1);
     const key = `ci-health:red:${w.peek.id}`;
-    w.store.setSetting(key, Object.fromEntries(Object.entries(w.store.getSetting<Record<string, any>>(key)!).map(([k, m]) => [k, { ...m, failures }])));
+    w.store.setSetting(key, Object.fromEntries(Object.entries(w.store.getSetting<Record<string, object>>(key)!).map(([k, m]) => [k, { ...m, failures }])));
     w.gh.pipeline = list;
     w.gh.compare.set('bad0001fff', { status: 'ahead', commits: [{ sha: 'f00d001fff' }, { sha: 'f00d002fff' }] });
     w.gh.greens = [green];
@@ -1249,6 +1249,10 @@ test("a green run on another branch clears main's red only when it ran main's co
   // A run that may have left out the pipeline's tests counts only when the red's file wasn't one of them, and is known.
   assert.deepEqual(await after(ship({}), passed(), [{ file: 'test/land.test.ts', name: '', message: '' }]), stays);
   assert.deepEqual(await after(ship({}), passed(), []), stays);
+  // The kit lane ran a few files; all tests ran them all; a log with no such line is another workflow's.
+  assert.deepEqual(await after(ship({}), passed(), undefined, 'run-tests: kit lane: only the 2 test file(s)'), stays);
+  assert.equal((await after(ship({}), passed(), [{ file: 'test/land.test.ts', name: '', message: '' }], 'run-tests: tier all (pipeline test files included)')).marked, false);
+  assert.equal((await after(ship({}), passed(), [], 'ok')).marked, false);
   // An earlier run than the red's.
   assert.deepEqual(await after(ship({ created_at: iso(50 * MIN) })), stays);
 });

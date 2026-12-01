@@ -1001,21 +1001,6 @@ export class CiHealth {
       .filter((r) => r.head_branch !== branch && !r.event?.startsWith('pull_request') && r.status === 'completed' && r.conclusion === 'success' && at(r.created_at) > at(was.at))
       .sort((a, b) => at(a.created_at) - at(b.created_at));
     if (!runs.length) return;
-    // Josh/Cara, 2026-12-01: a ship's run may leave out the pipeline's own tests (tools/run-tests.sh's product tier), so it counts only
-    // when the red's failing files are known and none is one of them.
-    const failed = [...new Set((was.failures ?? []).map((f) => f.file))];
-    if (!failed.length) return;
-    const list = await this.read(`repos/${slug}/contents/tools/pipeline-files.txt?ref=${encodeURIComponent(branch)}`, as, true);
-    if (
-      typeof list?.content === 'string' &&
-      failed.some((f) =>
-        Buffer.from(String(list.content), 'base64')
-          .toString()
-          .split('\n')
-          .some((l) => l.replace(/#.*/, '').trim() === f),
-      )
-    )
-      return;
     const since = await this.read<{ status?: string; commits?: { sha: string }[] }>(`repos/${slug}/compare/${sha}...${encodeURIComponent(branch)}`, as, true);
     // Not `ahead`: the red's commit is no longer in the branch's history.
     if (since?.status !== 'ahead' && since?.status !== 'identical') return;
@@ -1023,8 +1008,30 @@ export class CiHealth {
     for (const r of runs) {
       if (!on.has(r.head_sha)) continue;
       const jobs = await this.jobs(slug, r, as);
-      if (jobs.some((j) => j.conclusion === 'success') && jobs.every((j) => j.conclusion === 'success' || j.conclusion === 'skipped')) return r;
+      if (!jobs.some((j) => j.conclusion === 'success') || !jobs.every((j) => j.conclusion === 'success' || j.conclusion === 'skipped')) continue;
+      if (await this.ranWhatFailed(slug, branch, jobs, was, as)) return r;
     }
+  }
+
+  /**
+   * Whether a passing run ran what the red failed (Cara, 2026-12-01). A ship's job log says which tests ran (tools/run-tests.sh's
+   * `run-tests:` line): kit lane never counts, product tier only when none of the red's known files is a pipeline test, all always.
+   * No such line is another scheme's workflow: every job passing is its whole proof.
+   */
+  private async ranWhatFailed(slug: string, branch: string, jobs: Job[], was: RedMark, as: GithubEnv): Promise<boolean> {
+    let tier: string | undefined;
+    for (const j of jobs.filter((x) => x.conclusion === 'success').slice(0, 6)) {
+      const log = await (this.deps.log ?? ((s: string, id: number, a: GithubEnv) => ghText(a)(`repos/${s}/actions/jobs/${id}/logs`)))(slug, j.id, as);
+      tier = /run-tests: (kit lane|tier product|tier all)/.exec(log ?? '')?.[1];
+      if (tier) break;
+    }
+    if (tier == null || tier === 'tier all') return true;
+    if (tier === 'kit lane') return false;
+    const failed = [...new Set((was.failures ?? []).map((f) => f.file))];
+    if (!failed.length) return false;
+    const list = await this.read(`repos/${slug}/contents/tools/pipeline-files.txt?ref=${encodeURIComponent(branch)}`, as, true);
+    const lines = typeof list?.content === 'string' ? Buffer.from(String(list.content), 'base64').toString().split('\n') : [];
+    return !failed.some((f) => lines.some((l) => l.replace(/#.*/, '').trim() === f));
   }
 
   /**

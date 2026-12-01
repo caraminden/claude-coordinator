@@ -701,6 +701,24 @@ test('a kit sync ship that CI gave no verdict on for no known reason gets a card
   }
 });
 
+test("a kit sync ship CI found red gets a card naming the failed job and its first failing line, read from GitHub's log as the person who said ship it (#2538)", async () => {
+  const { HostJobs } = await import('../src/host-job.ts');
+  const root = mkdtempSync(join(tmpdir(), 'kit-sync-ci-red-'));
+  const jobs = new HostJobs(() => false);
+  const asked: [string, number, string | undefined][] = [];
+  try {
+    const says = `echo "ci.yml: completed failure https://github.com/caraminden/theory-of-crafting/actions/runs/46492170107"; echo "land: CI is red on 367e612e16f4 (above), so main is untouched. Fix it, commit, then run this again" >&2`;
+    const ciLog: KitSyncDeps['ciLog'] = async (repo, run, env) => (asked.push([repo, run, env.KIT_TEST_WHO]), { job: 'test (ubuntu-latest)', text: 'Run npm test\nnot ok 7 - crafting loads' });
+    const t = await failingSync(root, jobs, 1, says, { ciLog });
+    assert.equal(t.state(), 'failed', 'a red CI is no outage: no retry');
+    assert.deepEqual(asked, [['caraminden/theory-of-crafting', 46492170107, '1']], "the red run's log, as Cara's login");
+    const q = t.box.cards[1].card.questions[0].question;
+    assert.match(q, /CI's "test \(ubuntu-latest\)" job failed: the first failing line is "not ok 7 - crafting loads"\. Try again only helps once a fix is pushed/);
+  } finally {
+    await tidy(jobs, root);
+  }
+});
+
 // #2476: Peek Auras, 2026-11-29. A fast-mode ship (smoke only, the full check behind it) left Peek's main red at 18:14 PST;
 // the kit sync's ship rebased onto that main at 18:31 and its smoke check failed on Peek's own red, and Cara got a Try
 // again card saying a GitHub outage might pass on a second try. A red the scheme's main has without the sync is its own:

@@ -645,11 +645,12 @@ export class KitSync {
       // The whole log, not the tail: land.sh says what it runs before 40 to 60 lines of the check's own output.
       const output = job.code === 0 ? job.output : ((await this.d.jobs.look(this.jobDir(x.project, what), 1 << 20))?.output ?? job.output);
       let f: ShipFailure | null = null;
+      let ci: CiLog | null = null;
       if (job.code !== 0) {
         // Passing causes ship again by themselves, a few times, before anyone is asked (#2538).
         // CI red: its log is on GitHub, not in land.sh's output, so the failing test is read from there.
         const red = output.match(/completed failure https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/actions\/runs\/(\d+)/);
-        const ci = red && x.by && this.d.ciLog ? await this.d.ciLog(red[1], Number(red[2]), this.d.env(x.by.id)).catch(() => null) : null;
+        ci = red && x.by && this.d.ciLog ? await this.d.ciLog(red[1], Number(red[2]), this.d.env(x.by.id)).catch(() => null) : null;
         f = shipFailure(job.code, output, (repo, run) => this.d.held?.(repo, run) ?? false, ci);
         if ((f.cause === 'room' || f.cause === 'github') && (x.retry?.n ?? 0) < RETRY_WAITS_MIN.length) {
           await this.retryLater(round, x, f, job.code, tail);
@@ -668,7 +669,8 @@ export class KitSync {
         await this.checkMain(x, main, cmd);
         continue;
       }
-      await this.shipEnded(round, x, job.code, tail, f ? `${whatBroke(output)}. ${f.retry}` : undefined);
+      // A CI red names its job and failing line from GitHub's log; land.sh's own output only says CI is red.
+      await this.shipEnded(round, x, job.code, tail, f ? `${ci ? f.why : `${whatBroke(output)}.`} ${f.retry}` : undefined);
     }
     if (round.schemes.every((x) => x.state !== 'checking') && !round.card && round.schemes.some((x) => x.state === 'green')) {
       const home = this.d.home();

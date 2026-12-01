@@ -134,8 +134,8 @@ export function toolsBlock(s, member, redraw) {
         h('label', { class: 'ci-tool-pick' }, h('input', { type: 'checkbox', checked: t.picked.includes(c.id), disabled: !member, onchange: (/** @type {Event} */ e) => pick(c.id, /** @type {HTMLInputElement} */ (e.target).checked) }), h('span', {}, h('b', {}, c.name), ' ', h('span', { class: 'muted small' }, c.what))),
       ),
     ),
-    t.repo?.filled ? h('p', { class: 'look-prose muted small' }, `Ticked by itself from what the repo shows: ${t.repo.found.map((f) => `${name(f.id)} (${f.why})`).join('; ')}. Change it any time; a pick of yours is never overwritten.`) : '',
-    ...(t.repo?.more ?? []).map((m) => h('div', { class: 'ci-tool-more' }, toneChip('info', 'Repo also uses'), ' ', h('b', {}, name(m.id)), ' ', h('span', { class: 'muted small' }, `(${m.why}) `), member ? h('button', { class: 'btn small', onclick: () => pick(m.id, true) }, 'Add') : '')),
+    t.repo?.filled ? h('p', { class: 'look-prose muted small', title: t.repo.found.map((f) => `${name(f.id)}: ${f.why}`).join('\n') }, `Ticked from the repo: ${t.repo.found.map((f) => name(f.id)).join(', ')}. Your own picks are never overwritten.`) : '',
+    ...(t.repo?.more ?? []).map((m) => h('div', { class: 'ci-tool-more' }, toneChip('neutral', 'Repo also uses'), ' ', h('b', {}, name(m.id)), ' ', h('span', { class: 'muted small' }, `(${m.why}) `), member ? h('button', { class: 'btn small', onclick: () => pick(m.id, true) }, 'Add') : '')),
     rows.size ? h('h4', { class: 'ci-tools-where' }, 'Where each stands') : '',
     rows.size
       ? h(

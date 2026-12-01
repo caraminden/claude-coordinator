@@ -417,8 +417,7 @@ export class RunnerPool {
       if (o.runner && !this.gone.delete(o.runner.toLowerCase()) && o.ranOn !== null) this.endedAt.set(o.ranOn, now);
     }
     // Runs with a job started or finished, by when each began (its first job queued): their waiting jobs go first (#2579).
-    // shortcut: a job on GitHub's own runners counts only while it runs (sight.hosted lists no finished ones); list those too if a run that starts on one waits.
-    const began = new Map<string, number>();
+    const began = new Map<string, number>([...(sight.begun ?? [])].map((k) => [k, Infinity]));
     const runJobs = [...sight.jobs, ...(sight.hosted ?? [])];
     for (const j of runJobs) if (j.status !== 'queued') began.set(`${j.repo}#${j.run}`, Infinity);
     for (const j of runJobs) {

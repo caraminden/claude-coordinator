@@ -18,12 +18,16 @@ Status: accepted, 2026-11-27 (#2264's card); built as Plot 11 (P0 to P7, #2266 t
   3. No PC available: "Public repos go to GitHub", adding "perigee can be a fallback for private repos, just need to
      load balance and make sure we dont overload it".
   4. Her own use of the PC: "Also step back when you're busy".
+- Cara, 2026-12-01, relayed by Peek Auras' Taskmaster after Peek's split test shards waited 19 min behind fresh runs
+  (#2579): "Maybe we just need to give priority to jobs that are split such that we dont have them unnecessarily wait
+  with only half dont which is useless on its own?"
 
 ## Decision
 
 - **A runner lives for one job.** Citadel reads every scheme's queued CI jobs (`src/ci-ships.ts`, ShipWatch) and puts
   them in one line (`src/runner-pool.ts`): Citadel's ships, then other schemes' ships, then the rest, the schemes taking
-  turns. It starts a one-job runner (`src/runner-slots.ts`, the runner agent's SlotWatch, `tools/ci-runner/runner-slot.*`)
+  turns. Within each of those steps, the jobs of a run that already has a started or finished job go first, the oldest
+  run first (#2579): an order, so no room is held for them. The scheduler's line (ADR 0046) orders CI jobs the same. It starts a one-job runner (`src/runner-slots.ts`, the runner agent's SlotWatch, `tools/ci-runner/runner-slot.*`)
   for a job only on a machine that lends that scheme CI, has its OS, isn't paused or its owner busy (`src/owner-busy.ts`),
   and has room for the job's size under the owner's limit. A job with no room **waits**; nothing is throttled to make
   room. With no machine for it, a public repo's job goes to GitHub's runners and a private one's to perigee

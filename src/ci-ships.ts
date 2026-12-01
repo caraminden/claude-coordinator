@@ -88,6 +88,8 @@ export interface PoolSight {
   repos: Set<string>;
   /** Jobs on GitHub's own runners, queued or running, in the runs above (Plot 13 S6, src/sched-outside.ts); a pending run's aren't waiting for a slot yet. */
   hosted?: HostedJob[];
+  /** Runs (`<repo>#<run>`) with a job on GitHub's own runners that finished: begun, so their waiting jobs go first (#2579). */
+  begun?: Set<string>;
 }
 
 export interface ShipWatchDeps {
@@ -161,7 +163,7 @@ export class ShipWatch {
       }
       if (this.deps.queued) {
         const queued = new Map<string, number>();
-        const sight: PoolSight = { jobs: [], runs: new Set(), known: new Set(), repos: new Set(), hosted: [] };
+        const sight: PoolSight = { jobs: [], runs: new Set(), known: new Set(), repos: new Set(), hosted: [], begun: new Set() };
         for (const repo of repos) {
           const as = this.deps.as(repo);
           if (as === null) continue;
@@ -374,6 +376,7 @@ export class ShipWatch {
 
 /** A job on GitHub's own runners (no `self-hosted` label), queued or running, into the look's tally. */
 function hostedJob(repo: string, r: Pick<GhRun, 'id' | 'head_branch'>, j: GhJob, sight: PoolSight) {
+  if (sight.begun && j?.status === 'completed' && Array.isArray(j.labels) && !j.labels.includes('self-hosted')) sight.begun.add(`${repo}#${r.id}`);
   if (!sight.hosted || !Array.isArray(j?.labels) || j.labels.includes('self-hosted') || (j.status !== 'queued' && j.status !== 'in_progress')) return;
   const seen = seenJob(repo, r, j);
   if (seen) sight.hosted.push({ repo, id: seen.id, run: seen.run, name: seen.name, ship: seen.ship, created: seen.created, status: j.status === 'in_progress' ? 'in_progress' : 'queued' });

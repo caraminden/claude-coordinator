@@ -6,6 +6,31 @@ import { books, deskPc, github, job, MIN, NOW, PEEK, poolWorld } from './pool-fi
 
 // ---------- the watcher (P1: watching only) and the poll that feeds it ----------
 
+test("a run whose job on GitHub's own runners finished is in sight as begun, so its self-hosted jobs go first (#2579)", async () => {
+  const repo = 'caraminden/peek-auras';
+  const jobsOf = (id: number) => `repos/${repo}/actions/runs/${id}/jobs?filter=latest&per_page=100`;
+  const gh = github({
+    [`repos/${repo}/actions/runs?status=queued&per_page=20`]: { workflow_runs: [] },
+    [`repos/${repo}/actions/runs?status=in_progress&per_page=50`]: {
+      workflow_runs: [
+        { id: 3, head_branch: 'main', updated_at: 'a' },
+        { id: 4, head_branch: 'main', updated_at: 'a' },
+      ],
+    },
+    [jobsOf(3)]: {
+      jobs: [
+        { id: 31, name: 'lint', status: 'completed', labels: ['ubuntu-latest'] },
+        { id: 32, name: 'test', status: 'queued', labels: ['self-hosted', 'peek-auras-ci'] },
+      ],
+    },
+    [jobsOf(4)]: { jobs: [{ id: 41, name: 'test', status: 'queued', labels: ['self-hosted', 'peek-auras-ci'] }] },
+  });
+  const sights: PoolSight[] = [];
+  const w = new ShipWatch({ repos: () => [repo], as: () => ({}), onShips: () => {}, get: gh.get, log: () => {}, queued: () => {}, pool: (s) => void sights.push(s) });
+  await w.tick(0);
+  assert.deepEqual([...(sights[0].begun ?? [])], [`${repo}#3`]);
+});
+
 test('the job poll asks with ETags: an unchanged answer makes no counted call, and a running run is read again only once it changed', async () => {
   const repo = 'caraminden/peek-auras';
   const queuedRuns = `repos/${repo}/actions/runs?status=queued&per_page=20`;

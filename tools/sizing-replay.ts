@@ -12,12 +12,20 @@ import { DatabaseSync } from 'node:sqlite';
 import { type FitRunning, fits, PROFILE, type Profile, profileOf, type TraceSample, traceOf } from '../src/job-profile.ts';
 import { learnedSize, type Os, percentile, place, POOL, type PoolJob, type PoolMachine, poolRoom } from '../src/runner-pool.ts';
 
-const [file, ...rest] = process.argv.slice(2);
-if (!file) {
-  console.error('usage: node tools/sizing-replay.ts <coordinator.db copy> [--eps 0.05] [--kwin 1.4] [--nov30] [--json]');
+const USAGE = 'usage: node tools/sizing-replay.ts <coordinator.db copy> [--eps 0.05] [--kwin 1.4] [--nov30] [--json]';
+const quit = (why: string): never => {
+  console.error(`sizing-replay: ${why}\n${USAGE}`);
   process.exit(2);
-}
-const opt = (n: string, d: number) => (rest.includes(`--${n}`) ? Number(rest[rest.indexOf(`--${n}`) + 1]) : d);
+};
+const [file, ...rest] = process.argv.slice(2);
+if (!file) quit('no database copy named');
+/** A number option: its value, `d` left out; a value that isn't a number above 0 is refused. */
+const opt = (n: string, d: number) => {
+  const i = rest.indexOf(`--${n}`);
+  if (i < 0) return d;
+  const v = Number(rest[i + 1]);
+  return Number.isFinite(v) && v > 0 ? v : quit(`--${n} takes a number above 0, not ${rest[i + 1] ?? 'nothing'}`);
+};
 
 /** The two PCs the pool lends CI on, as #2537's replay modelled them. */
 const PCS: Record<number, { name: string; threads: number }> = { 7: { name: 'cara-desktop', threads: 32 }, 2: { name: 'caras-laptop', threads: 16 } };
@@ -60,7 +68,13 @@ interface RawSample {
 }
 
 function load(path: string) {
-  const db = new DatabaseSync(path, { readOnly: true });
+  let db: DatabaseSync;
+  try {
+    db = new DatabaseSync(path, { readOnly: true });
+    db.prepare('SELECT 1 FROM pool_jobs LIMIT 1').get();
+  } catch (err) {
+    return quit(`can't read the pool's books in ${path}: ${err instanceof Error ? err.message : String(err)}`);
+  }
   const jobs = (db.prepare('SELECT j.*, p.name scheme FROM pool_jobs j LEFT JOIN projects p ON p.id = j.project_id ORDER BY first_seen').all() as (Omit<BookJob, 'labels'> & { labels: string })[]).map((j) => ({
     ...j,
     labels: (JSON.parse(j.labels) as string[]).map((l) => l.toLowerCase()),

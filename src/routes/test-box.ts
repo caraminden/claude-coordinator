@@ -82,7 +82,7 @@ export function boxTick(app: BoxApp, host: Machine, on: boolean, by: string, now
 }
 
 /** The kit's files the admin step copies to the PC for its SYSTEM task (tools/lend/lend-admin.ps1). */
-export const KIT_FILES = ['box-host.ps1', 'new-test-box.ps1', 'remove-test-box.ps1', 'guest-setup.ps1', 'stay-signed-in.ps1', 'add-scheme.ps1', 'screen-lock.ps1'];
+export const KIT_FILES = ['box-host.ps1', 'new-test-box.ps1', 'remove-test-box.ps1', 'guest-setup.ps1', 'stay-signed-in.ps1', 'add-scheme.ps1', 'screen-lock.ps1', 'gpu-host.ps1', 'gpu.ps1'];
 const KIT = join(import.meta.dirname, '..', '..', 'tools', 'win-test-box');
 
 /** On the machines' address: the kit for anyone (nothing in it is secret), the box's ask with the PC's own token. */

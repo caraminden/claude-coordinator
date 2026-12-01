@@ -100,10 +100,11 @@ export function forgetBox(store: Pick<Store, 'getSetting' | 'deleteSetting' | 'g
 
 /**
  * What a PC leaving Citadel keeps of its test box, as the admin PowerShell that takes it off (Plot 12 ship review): the
- * SYSTEM task and kit the lend paste's admin step installs on every Pro, Enterprise or Education PC, and the box's VM and
- * disk if one was made. Removing the row reaches nothing there (its agent's token goes with it), so the Machines page
- * shows this to its owner. It runs the kit's own box-host.ps1 with an off want, which removes only the VM box.json says it
- * made (a half-built one's disk too), then the task and kit, only once that says none. Null for a PC that can't have
+ * SYSTEM tasks (the box's, and its hourly GPU look, #2581) and kit the lend paste's admin step installs on every Pro,
+ * Enterprise or Education PC, and the box's VM and disk if one was made. Removing the row reaches nothing there (its
+ * agent's token goes with it), so the Machines page shows this to its owner. It runs the kit's own box-host.ps1 with an
+ * off want, which removes only the VM box.json says it made (a half-built one's disk too), then the kit, only once that
+ * says none. Null for a PC that can't have
  * them: a VM, not Windows, Home, or one whose agent says no task.
  */
 export function boxLeftovers(host: Machine): string | null {
@@ -114,6 +115,8 @@ export function boxLeftovers(host: Machine): string | null {
     `$ErrorActionPreference = 'SilentlyContinue'`,
     `Stop-ScheduledTask -TaskName 'Citadel test box'`,
     `Unregister-ScheduledTask -TaskName 'Citadel test box' -Confirm:$false`,
+    `Stop-ScheduledTask -TaskName 'Citadel test box GPU'`,
+    `Unregister-ScheduledTask -TaskName 'Citadel test box GPU' -Confirm:$false`,
     `if (Test-Path "$kit\\box-host.ps1") {`,
     `  $off = "$env:TEMP\\citadel-test-box-off"`,
     `  New-Item -ItemType Directory -Force $off | Out-Null`,

@@ -129,7 +129,7 @@ if (-not $Box) {
       & icacls.exe $kit /grant "*${sid}:RX" | Out-Null
       & icacls.exe (Join-Path $kit 'status') /grant "*${sid}:(OI)(CI)RX" | Out-Null
       if ($LASTEXITCODE) { throw "icacls ended with $LASTEXITCODE" }
-      foreach ($f in 'box-host.ps1', 'new-test-box.ps1', 'remove-test-box.ps1', 'guest-setup.ps1', 'stay-signed-in.ps1', 'add-scheme.ps1', 'screen-lock.ps1') {
+      foreach ($f in 'box-host.ps1', 'new-test-box.ps1', 'remove-test-box.ps1', 'guest-setup.ps1', 'stay-signed-in.ps1', 'add-scheme.ps1', 'screen-lock.ps1', 'gpu-host.ps1', 'gpu.ps1') {
         Invoke-WebRequest "$url/lend/test-box/$f" -UseBasicParsing -OutFile (Join-Path $kit $f)
       }
       $task = 'Citadel test box'
@@ -143,6 +143,17 @@ if (-not $Box) {
       $t = $svc.GetFolder('\').GetTask($task)
       $sd = $t.GetSecurityDescriptor(4)
       if ($sd -notmatch [regex]::Escape(";;;$sid)")) { $t.SetSecurityDescriptor("$sd(A;;GRGX;;;$sid)", 0) }
+      # The hourly look at the box's GPU (#2581): a new GPU driver's files reach the box's partition without a paste or a
+      # restart, and a box that couldn't have one looks again. It does nothing on a PC with no box running. A daily trigger
+      # repeating hourly: Windows PowerShell 5.1 has no plain "every hour, for ever".
+      $gpuTask = 'Citadel test box GPU'
+      $gpuAction = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$kit\box-host.ps1`" -AgentDir `"$AgentDir`" -GpuCheck"
+      $hourly = New-ScheduledTaskTrigger -Daily -At '00:05'
+      $hourly.Repetition = (New-ScheduledTaskTrigger -Once -At '00:05' -RepetitionInterval (New-TimeSpan -Hours 1) -RepetitionDuration (New-TimeSpan -Days 1)).Repetition
+      $gpuSettings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Hours 1) -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
+      Register-ScheduledTask -Force -TaskName $gpuTask -Action $gpuAction -Principal $principal -Settings $gpuSettings -Trigger $hourly | Out-Null
+      # Now as well, so a box that is already running gets its GPU without waiting for the hour.
+      Start-ScheduledTask -TaskName $gpuTask -ErrorAction SilentlyContinue
       & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$kit\box-host.ps1" -AgentDir $AgentDir -Init | Out-Null
       $result.testbox = 'ready'
     }

@@ -321,8 +321,8 @@ test("the leftovers PowerShell takes the task away first, has the kit's own box-
   const done = runLeftovers('none');
   assert.equal(done.r.status, 0, done.r.stderr);
   assert.equal(done.r.stderr.trim(), '');
-  assert.deepEqual(done.lines.slice(0, 2), ['stop Citadel test box', 'unregister Citadel test box'], 'the task goes first, so it cannot start the box again');
-  assert.match(done.lines[2]!, /^box-host .*Citadel\/test-box\/box-host\.ps1 want \{"want":"off"\}/, 'box-host.ps1 removes only the VM its box.json names, a half-built disk too');
+  assert.deepEqual(done.lines.slice(0, 4), ['stop Citadel test box', 'unregister Citadel test box', 'stop Citadel test box GPU', 'unregister Citadel test box GPU'], 'the tasks go first (the hourly GPU look too, #2581), so neither can start the box again');
+  assert.match(done.lines[4]!, /^box-host .*Citadel\/test-box\/box-host\.ps1 want \{"want":"off"\}/, 'box-host.ps1 removes only the VM its box.json names, a half-built disk too');
   assert.equal(existsSync(done.kit), false, 'the kit and its status folder go');
   const stuck = runLeftovers('failed');
   assert.equal(stuck.r.status, 0, stuck.r.stderr);

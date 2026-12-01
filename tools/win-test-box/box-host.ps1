@@ -14,17 +14,24 @@
   - save: Save-VM, which frees its memory (Stop-VM when Hyper-V refuses, as it can for a box with a GPU partition).
   - off: remove-test-box.ps1 -Force: the VM and its disk go.
   It goes over the want file again after each change, so a word that changed while it built is seen before it ends.
+  A running box also gets its share of this PC's GPU when the GPU can be partitioned (#2581, Sync-BoxGpu): gpu-host.ps1,
+  unattended. Its card says so, or why not.
 
 .PARAMETER AgentDir
   The machine agent's folder (%USERPROFILE%\coordinator-agent of the person who lent the PC).
 
 .PARAMETER Init
   Only write the first status (none), as the admin step does once the task is registered.
+
+.PARAMETER GpuCheck
+  The hourly look the admin step registers as the task "Citadel test box GPU": while the box runs, give it its GPU, or
+  copy a new GPU driver's files into it, when this PC's driver has changed since the last copy. Nothing else.
 #>
 [CmdletBinding()]
 param(
   [Parameter(Mandatory)][string]$AgentDir,
-  [switch]$Init
+  [switch]$Init,
+  [switch]$GpuCheck
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -37,6 +44,8 @@ $madeFile = Join-Path $kit 'box.json'
 # The relay to Citadel this PC keeps for the box (Set-BoxRelay): where it listens, and its firewall rule's name.
 $relayFile = Join-Path $kit 'relay.json'
 $relayRule = 'CitadelTestBoxRelay'
+# What Sync-BoxGpu last did, and for which drivers: it runs gpu-host.ps1 again only when they change, or after a while.
+$gpuFile = Join-Path $kit 'gpu.json'
 
 function Write-Status([string]$State, [string]$Text) {
   $s = [ordered]@{ state = $State; text = $Text; at = (Get-Date).ToUniversalTime().ToString('o') } | ConvertTo-Json -Compress
@@ -137,6 +146,45 @@ function Remove-LeftDisk([string]$Name) {
   Write-Host "  removed the disk a stopped build left: $vhd"
 }
 
+# Each of this PC's GPUs with its driver's version: a change means the box's copies of the driver's files are stale.
+function Get-GpuDrivers { (@(Get-CimInstance Win32_VideoController | Where-Object PNPDeviceID -like 'PCI\*' | ForEach-Object { "$($_.PNPDeviceID)=$($_.DriverVersion)" }) | Sort-Object) -join ';' }
+
+# The box's share of this PC's GPU (#2581; Cara, 2026-12-01: "fix our machine setup so it gets everything it needs
+# automatically, without shell commands"): gpu-host.ps1 run unattended gives the box its partition, copies the driver's
+# files and gpu.ps1 in, and sets gpu.ps1 up there, the GPU off until a job asks. Once the box has it, the runner agent in
+# the box reports the GPU to Citadel. It runs again when this PC's GPU driver changes (its files in the box are copies), a
+# day after "can't" (another box may have freed a partition), 6 hours after a failure, and at once after "not now".
+# $State is the status shown while it works. Returns the sentence the box's card adds.
+function Sync-BoxGpu([string]$Name, [string]$State) {
+  $gpuHost = Join-Path $kit 'gpu-host.ps1'
+  if (-not (Test-Path $gpuHost)) { return '' }
+  $drivers = Get-GpuDrivers
+  $was = try { Get-Content $gpuFile -Raw -ErrorAction Stop | ConvertFrom-Json } catch { $null }
+  $hours = if ($was) { try { ((Get-Date).ToUniversalTime() - ([datetime]$was.at).ToUniversalTime()).TotalHours } catch { 1e6 } } else { 1e6 }
+  $fresh = $was -and $was.name -eq $Name -and $was.drivers -eq $drivers -and (
+    $was.state -eq 'on' -or ($was.state -eq 'cannot' -and $hours -lt 24) -or ($was.state -eq 'failed' -and $hours -lt 6))
+  if (-not $fresh) {
+    $pw = Join-Path $kit "$Name.password.txt"
+    Write-Status $State "Giving the box its share of this PC's GPU: a few minutes, and it may restart once."
+    $said = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $gpuHost -Name $Name -PasswordFile $pw 2>&1 | ForEach-Object { "$_" }
+    $code = $LASTEXITCODE
+    $said | Write-Host
+    $why = "$(($said | Where-Object { $_ -match '^Stopped: ' } | Select-Object -Last 1) -replace '^Stopped: ', '')"
+    if ($why.Length -gt 200) { $why = $why.Substring(0, 197) + '...' }
+    $card = "$(($said | Where-Object { $_ -match '^Done: the box has its share of .+\.$' } | Select-Object -Last 1) -replace '^Done: the box has its share of (.+)\.$', '$1')"
+    $state = switch ($code) { 0 { 'on' } 2 { 'cannot' } 3 { 'later' } default { 'failed' } }
+    $was = [pscustomobject]@{ name = $Name; drivers = $drivers; state = $state; card = $card; why = $why; at = (Get-Date).ToUniversalTime().ToString('o') }
+    $was | ConvertTo-Json -Compress | Set-Content -Encoding UTF8 $gpuFile
+  }
+  $why = "$($was.why)".TrimEnd('.')
+  switch ($was.state) {
+    'on' { " It has a share of this PC's $(if ($was.card) { $was.card } else { 'GPU' }) for GPU jobs." }
+    'cannot' { " It has no GPU: $why." }
+    'later' { " A GPU job is running in it, so this PC's new GPU driver reaches it within the hour." }
+    default { " Giving it this PC's GPU failed ($why); it tries again in 6 hours." }
+  }
+}
+
 function Find-Iso {
   $downloads = Join-Path (Split-Path $AgentDir -Parent) 'Downloads'
   Get-ChildItem -Path $kit, $downloads -Filter '*.iso' -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -match 'win.*11|11.*win' } | Sort-Object LastWriteTime -Descending | Select-Object -First 1
@@ -192,7 +240,10 @@ function Invoke-Run($w) {
   }
   # Every start needs it (the switch's address moves when the PC restarts): without it the box can't reach Citadel, even joined.
   if ($w.url -and -not (Set-BoxRelay $name $w.url)) { Write-Status 'failed' "This PC couldn't set up the box's relay to Citadel: its log, $kit\box-host.log, says why. Citadel tries again in 30 minutes."; return }
-  if (Test-Joined $name) { Write-Status 'running' 'The box is running and lent to Citadel.'; return }
+  $joined = Test-Joined $name
+  # Before joining, so a new box's first report has its GPU and no job of its own sees the restart a partition takes.
+  $gpu = Sync-BoxGpu $name $(if ($joined) { 'running' } else { 'joining' })
+  if ($joined) { Write-Status 'running' "The box is running and lent to Citadel.$gpu"; return }
   if (-not $w.code -or -not $w.url) { Write-Status 'joining' 'The box is made: joining it to Citadel.'; return }
   Write-Status 'joining' 'Joining the box to Citadel...'
   $cred = Get-BoxCred $name
@@ -211,7 +262,7 @@ function Invoke-Run($w) {
   }
   # Its agent can take a few minutes to show after the paste (an admin step, a sign-in): look for it before saying it failed.
   foreach ($i in $(if ($stopped) { 1 } else { 1..20 })) {
-    if (Test-Joined $name) { Write-Status 'running' 'The box is running and lent to Citadel.'; return }
+    if (Test-Joined $name) { Write-Status 'running' "The box is running and lent to Citadel.$gpu"; return }
     Start-Sleep -Seconds 15
   }
   $why = if ($stopped) { $stopped } else { "The box did not join Citadel: its log is in the box, C:\Users\citadel\coordinator-agent." }
@@ -237,17 +288,38 @@ function Invoke-Off {
     } else { Remove-LeftDisk $name }
     Remove-Item (Join-Path $kit "$name.password.txt") -ErrorAction SilentlyContinue
   }
-  Remove-Item $madeFile -ErrorAction SilentlyContinue
+  Remove-Item $madeFile, $gpuFile -ErrorAction SilentlyContinue
   Remove-BoxRelay
   Write-Status 'none' 'No test box on this PC.'
 }
 
-try { Start-Transcript -Path (Join-Path $kit 'box-host.log') -Force | Out-Null } catch { Write-Verbose 'no transcript' }
+# The hourly look (-GpuCheck): only a box that is running and lent, as the last status says; the main task does the rest.
+function Invoke-GpuCheck {
+  $name = Get-Made
+  $w = Read-Want
+  if (-not $name -or $w.want -ne 'run') { return }
+  $vm = Get-VM -Name $name -ErrorAction SilentlyContinue
+  $now = try { Get-Content $statusFile -Raw -ErrorAction Stop | ConvertFrom-Json } catch { $null }
+  if (-not $vm -or $vm.State -ne 'Running' -or $now.state -ne 'running') { return }
+  $text = "The box is running and lent to Citadel.$(Sync-BoxGpu $name 'running')"
+  if ($text -ne $now.text) { Write-Status 'running' $text }
+}
+
+# Tests load the functions above on their own: . .\box-host.ps1 -AgentDir <folder>
+if ($MyInvocation.InvocationName -eq '.') { return }
+
+if ($Init) {
+  if (-not (Test-Path $statusFile)) { Write-Status 'none' 'No test box on this PC.' }
+  return
+}
+# One run at a time between this task and the hourly GPU look, which skips its hour rather than wait: a partition takes
+# the box down for a few minutes, and nothing else may start, save or remove it meanwhile.
+$lock = New-Object Threading.Mutex($false, 'Global\CitadelTestBox')
+$got = try { $lock.WaitOne($(if ($GpuCheck) { 0 } else { 30 * 60 * 1000 })) } catch [Threading.AbandonedMutexException] { $true }
+if (-not $got) { Write-Host 'Another run of the test box task is working on the box; this one stops.'; return }
+try { Start-Transcript -Path (Join-Path $kit $(if ($GpuCheck) { 'box-gpu.log' } else { 'box-host.log' })) -Force | Out-Null } catch { Write-Verbose 'no transcript' }
 try {
-  if ($Init) {
-    if (-not (Test-Path $statusFile)) { Write-Status 'none' 'No test box on this PC.' }
-    return
-  }
+  if ($GpuCheck) { Invoke-GpuCheck; return }
   $os = Get-CimInstance Win32_OperatingSystem
   if ($os.Caption -notmatch 'Pro|Enterprise|Education') { Write-Status 'cannot' "$($os.Caption) has no Hyper-V: a test box needs Windows Pro, Enterprise or Education."; return }
   # Each pass does what the want file says; a word that changed meanwhile gets one more pass, a few at most.
@@ -276,4 +348,5 @@ try {
   Write-Status 'failed' "$($_.Exception.Message)"
 } finally {
   try { Stop-Transcript | Out-Null } catch { Write-Verbose 'no transcript' }
+  $lock.ReleaseMutex()
 }

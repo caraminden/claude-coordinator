@@ -19,7 +19,7 @@ import { adminAskRefusal, askedCitadelKey, CITADEL_REPLY_MS, taskmasterTargets }
 import { savePersonTz } from '../machine-notices.ts';
 import { homeBuckets, homeSince, homeView, inboxItems, inboxWaiting, minionCount } from '../inbox.ts';
 import { readScope } from '../read-scope.ts';
-import { isShipping, isWorking } from '../../public/schemecounts.js';
+import { isDeploying, isWorking, releaseTickets } from '../../public/schemecounts.js';
 import { pickFor, pickReason, tierLabel } from '../../public/model-table.js';
 import { FLAG_RULE, findRepeats, flagBlock, flagNote, ownBrief, steppedTier } from '../repeat-bugs.ts';
 import { inOrder } from '../../public/reorder.js';
@@ -687,11 +687,16 @@ export const projectRoutes: Route[] = [
     // coordinator_id: the scheme's Taskmaster, null until its first open makes one.
     // fresh: something waits on this person that wasn't waiting when they last had the scheme open (#498, #539), for the
     // violet badge. A scheme they've never had open since #539 takes today's items as seen, so nothing is marked on day one.
-    handler: async ({ res, app: { store, runner }, session }) => {
+    handler: async ({ res, app: { store, runner, releases }, session }) => {
       const hidden = store.hiddenProjects(session.uid ?? -1);
       const member = store.memberSchemes(session.uid);
       const busy = (t: Ticket) => isWorking({ status: runner.shownStatus(t), approvals: runner.approvals.waiting(t.id), server_work: runner.serverWork(t.id) });
       const seenItems = store.seenItems(session.name);
+      // The green count: the minions its list shows under Deploying (#2553), dismissed ones whose release isn't live yet included.
+      const deploying = (id: number, tickets: Ticket[]) => {
+        const onWay = releaseTickets(releases.view((s) => s === id)[0]);
+        return tickets.filter((t) => t.kind === 'ticket' && isDeploying({ status: runner.shownStatus(t), state: t.state, approvals: runner.approvals.waiting(t.id), server_work: t.status === 'closed' ? null : runner.serverWork(t.id), ship: runner.ship(t.id), release: onWay.has(t.id) })).length;
+      };
       // In the order they dragged the shelf into (#649); one they haven't placed goes at the end.
       const schemes: Project[] = inOrder(visibleSchemes(store, session), (p: Project) => p.id, session.uid === undefined ? [] : store.listOrder(session.uid, 'schemes'));
       // Each scheme's part up to its icon's await runs in one read scope (src/read-scope.ts, #1527): the people, settings and waits it reads per minion come once.
@@ -722,7 +727,7 @@ export const projectRoutes: Route[] = [
                 fresh: !!seen && waiting.some((i) => !seen.has(i.key)),
                 running: !hidden.has(p.id) && tickets.some(busy),
                 working: hidden.has(p.id) ? 0 : tickets.filter((t) => t.kind === 'ticket' && busy(t)).length,
-                shipping: hidden.has(p.id) ? 0 : tickets.filter((t) => t.kind === 'ticket' && isShipping({ status: runner.shownStatus(t), approvals: runner.approvals.waiting(t.id), server_work: runner.serverWork(t.id) })).length,
+                shipping: hidden.has(p.id) ? 0 : deploying(p.id, tickets),
                 icon: await iconVersion(p.repo_dir, { store, projectId: p.id }),
                 // Its Taskmaster, so a scheme switch fetches that chat alongside the scheme (#538): the person's own once split (#919).
                 coordinator_id: store.coordinatorFor(p.id, session.uid ?? null)?.id ?? null,

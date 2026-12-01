@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { answeredItems, putBackCards, withoutCards, cardEvent, countMoved, isShipping, isWorking, itemTicket, minionCount, openPill, otherSchemes, rowTarget, schemePill, seenInScheme, stripItems, syncBadge, turnMoved, wantsBadge } from '../public/schemecounts.js';
+import { answeredItems, putBackCards, withoutCards, cardEvent, countMoved, isDeploying, isShipping, isWorking, itemTicket, minionCount, openPill, otherSchemes, releaseTickets, rowTarget, schemePill, seenInScheme, stripItems, syncBadge, turnMoved, wantsBadge } from '../public/schemecounts.js';
 import { fake } from './typed.ts';
 
 const minion = (over = {}) => ({ id: 7, project_id: 2, state: null, replies: [], status: 'idle', activity: null, ...over });
@@ -70,10 +70,31 @@ test("isWorking: only a turn doing work spins the scheme's spinner and counts be
   assert.equal(isShipping(minion({ server_work: { kind: 'land' }, approvals: 1 })), false, 'a card waits on a person');
   assert.equal(isShipping(minion({ server_work: { kind: 'land' }, status: 'closed' })), false, 'dismissed');
   assert.equal(turnMoved(minion({}), minion({ server_work: { kind: 'land' } })), true, 'a ship entering the line moves the pill');
-  assert.deepEqual(schemePill({ inbox: 2, running: true, working: 3, shipping: 6 }), { need: 2, busy: true, working: 3, shipping: 6, fresh: false, label: '2 need your answer · 3 minions working · 6 waiting to ship' }, 'running, waiting to ship, and needs-you apart');
-  assert.equal(schemePill({ shipping: 1 }).label, '1 waiting to ship', 'waiting alone shows');
+  assert.deepEqual(schemePill({ inbox: 2, running: true, working: 3, shipping: 6 }), { need: 2, busy: true, working: 3, shipping: 6, fresh: false, label: '2 need your answer · 3 minions working · 6 shipping or deploying' }, 'running, waiting to ship, and needs-you apart');
+  assert.equal(schemePill({ shipping: 1 }).label, '1 shipping or deploying', 'waiting alone shows');
   assert.equal(turnMoved(minion({ status: 'running' }), minion({ status: 'running', approvals: 1 })), true, 'an approval card stops the spinner');
   assert.equal(turnMoved(minion({ status: 'running', approvals: 1 }), minion({ status: 'running' })), true, 'answering it starts it again');
+});
+
+test("isDeploying: the green count is the Deploying section, dismissed minions whose release isn't live yet included (#2553)", () => {
+  // Peek Auras, 2026-11-30: four minions dismissed after shipping, listed under Deploying in "Build 2184" while Windows waits for a CI runner.
+  const scheme = { targets: [{ next: { changes: [{ ticketId: 1133 }, { ticketId: 1123 }, { ticketId: 1125 }, { ticketId: 1121 }, { ticketId: 900, idle: true }] } }, { next: null }] };
+  const onWay = releaseTickets(scheme);
+  assert.deepEqual([...onWay], [1133, 1123, 1125, 1121], 'an idle change (nothing runs for it) is not on its way');
+  const closed = (id: number) => minion({ id, status: 'closed', release: onWay.has(id) });
+  for (const id of [1133, 1123, 1125, 1121]) assert.equal(isDeploying(closed(id)), true, `#${id} counts while its release isn't live`);
+  assert.equal(isDeploying(minion({ id: 1133, status: 'closed', release: false })), false, 'live: it stops counting');
+  assert.equal(isDeploying(closed(900)), false, 'idle in a release: not deploying');
+  assert.equal(releaseTickets(undefined).size, 0, 'a scheme with no releases');
+  // Ships that wait, land or deploy count as before; a running turn is working only (#1294).
+  assert.equal(isDeploying(minion({ server_work: { kind: 'land' } })), true, 'in the line or landing');
+  assert.equal(isDeploying(minion({ state: 'pending-deploy' })), true, 'pending-deploy');
+  assert.equal(isDeploying(minion({ server_work: { kind: 'land' }, status: 'running' })), false, 'a running turn is working, not deploying');
+  assert.equal(isDeploying(minion({ status: 'running', state: 'pending-deploy' })), false, 'nor a pending-deploy one whose turn runs');
+  assert.equal(isDeploying(minion({ server_work: { kind: 'job' } })), false, 'a job it waits on is no ship (#1890)');
+  assert.equal(isDeploying(minion({ server_work: { kind: 'land' }, approvals: 1 })), false, 'a card waits on a person');
+  assert.equal(isDeploying(minion({ status: 'closed' })), false, 'dismissed with nothing on its way');
+  assert.equal(isDeploying(undefined), false);
 });
 
 test('forget: after the counts are fetched afresh, a minion the watcher last saw before then refetches on its next change', () => {

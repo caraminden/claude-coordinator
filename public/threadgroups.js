@@ -16,16 +16,13 @@
 // it here; its row's question chip still puts it in the Needs-you strip.
 
 /** @import { CabalCard, ListedTicket as Row } from './types/list.js' */
+import { isDeploying } from './schemecounts.js';
 import { LOOK } from './threadstate.js';
 
 /** @param {Row} t Resting there: a running, stuck or approval-waiting thread shows where it would otherwise, as does one the server is landing (#727). */
 const resting = (t) => !t.approvals && !['running', 'error'].includes(t.status) && !t.server_work;
 /** @param {Row} t */
 const isParked = (t) => t.state === 'parked' && resting(t) && (t.status !== 'new' || !!t.parked_for);
-/** @param {Row} t Deploying: pending-deploy, or dismissed with its change still on its way in a release (#764, `release` from releases.js). */
-const isDeploying = (t) => ((t.state === 'pending-deploy' || (t.status === 'closed' && !!t.release)) && resting(t)) || onMainDeploying(t);
-/** @param {Row} t The server is landing its change (server_work: line, rebase, tests, deploy, restart), nothing of its own is stuck: a failed land, a running turn or a waiting approval keeps it in its type (#1003). */
-const onMainDeploying = (t) => !!t.server_work && t.server_work.kind !== 'job' && t.status !== 'closed' && !t.approvals && !['running', 'error'].includes(t.status) && !['live', 'failed'].includes(String(t.ship?.stage));
 /** Parked until something wakes it by itself (the server's wakes_on; a held start_after chain has none). */
 /** @param {Row} t */
 const wakesItself = (t) => !!t.wakes_on;

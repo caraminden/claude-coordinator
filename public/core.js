@@ -21,7 +21,7 @@ import { appendEvent, jumpToEvent, renderCardJump } from './thread.js';
 import { renderBranch, renderTicketHead } from './thread-head.js';
 import { replaceHash } from './navstack.js';
 import { onPropertiesChanged, onViewsChanged } from './properties.js';
-import { countsIfOwed, holdAnswered, inboxEvent, inboxOtherTicket, inboxTicket, onSeenItems } from './inbox.js';
+import { countsIfOwed, holdAnswered, inboxEvent, inboxOtherTicket, inboxTicket, onSeenItems, otherReleasesMoved } from './inbox.js';
 import { onSchedulesChanged } from './schedules.js';
 import { onReviewsChanged } from './reviews.js';
 import { onHiddenChanged } from './hidden.js';
@@ -508,6 +508,8 @@ function connectStream(catchUp = false) {
         if (rows && view?.kind === 'project') {
           scheduleSidebar();
           schedulePaintRefs();
+          // Another scheme's pill counts its Deploying minions too (#2553); the open scheme's redraws with the sidebar.
+          if (msg.projectId !== view.projectId) otherReleasesMoved();
         }
       });
     if (msg.type === 'presence' && onPresenceMsg(msg)) {

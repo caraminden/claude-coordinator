@@ -45,6 +45,26 @@ export const isWorking = (t) => !!t && !t.approvals && t.status === 'running';
  */
 export const isShipping = (t) => !!t && !t.approvals && t.status !== 'running' && t.status !== 'closed' && !!t.server_work && t.server_work.kind !== 'job';
 
+/** A row as the Deploying section and the pill's green count read it: `release` is truthy while its change is on its way in a release that isn't live (#764). @typedef {TicketBits & { release?: unknown, ship?: { stage?: string } | null }} DeployBits */
+/** @param {DeployBits} t Resting there: a running, stuck or approval-waiting thread shows where it would otherwise, as does one the server is landing (#727). */
+const resting = (t) => !t.approvals && !['running', 'error'].includes(String(t.status)) && !t.server_work;
+/** @param {DeployBits} t The server is landing its change (server_work: line, rebase, tests, deploy, restart), nothing of its own is stuck: a failed land, a running turn or a waiting approval keeps it in its type (#1003). */
+const onMainDeploying = (t) => !!t.server_work && t.server_work.kind !== 'job' && t.status !== 'closed' && !t.approvals && !['running', 'error'].includes(String(t.status)) && !['live', 'failed'].includes(String(t.ship?.stage));
+/**
+ * Deploying: the server ships it, it is pending-deploy, or it was dismissed with its change still on its way in a release
+ * (#764). The minions list's Deploying section and every scheme pill's green count read this one set (#2553; Cara,
+ * 2026-11-30: "Shouldnt those deploying minions be listed as deploying in green next to the 4 working ones?").
+ * @param {DeployBits | null | undefined} t
+ */
+export const isDeploying = (t) => !!t && (((t.state === 'pending-deploy' || (t.status === 'closed' && !!t.release)) && resting(t)) || onMainDeploying(t));
+
+/**
+ * The minions whose change is on its way in one of a scheme's releases, as its releases view lists them (`next.changes`); one
+ * nothing runs or is scheduled for (`idle`, an APK change waiting on a version bump) isn't on its way. The server's twin of releases.js pendingRelease.
+ * @param {{ targets?: { next?: { changes: { ticketId: number, idle?: boolean }[] } | null }[] } | null | undefined} scheme
+ */
+export const releaseTickets = (scheme) => new Set((scheme?.targets ?? []).flatMap((tv) => (tv.next?.changes ?? []).filter((c) => !c.idle).map((c) => c.ticketId)));
+
 /**
  * A minion started or ended work, or began or stopped waiting on the server: the spinner and the waiting dots (#248, #1294).
  * @param {TicketBits | undefined} before
@@ -73,7 +93,7 @@ export function schemePill(p) {
   const parts = [];
   if (need) parts.push(`${need} need${need === 1 ? 's' : ''} your answer${fresh ? ' (something new since you last opened it)' : ''}`);
   if (busy) parts.push(p.working ? `${p.working} minion${p.working === 1 ? '' : 's'} working` : 'Taskmaster working');
-  if (shipping) parts.push(`${shipping} waiting to ship`);
+  if (shipping) parts.push(`${shipping} shipping or deploying`);
   return { need, busy, working: busy && /** @type {number} */ (p.working) > 1 ? /** @type {number} */ (p.working) : 0, shipping, fresh, label: parts.join(' · ') };
 }
 

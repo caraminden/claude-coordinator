@@ -32,13 +32,18 @@ export const POOL = {
   /** A job too big for the room that opens up holds its machine after this long. */
   bigHoldMs: 2 * 60_000,
   /**
-   * The one bound on a job missing its room by a sliver of the PC's own use (#2484; Peek's desktop jobs waited 93 minutes
+   * The one bound on a job missing its room by a little of the PC's own use (#2484; Peek's desktop jobs waited 93 minutes
    * beside two idle VMs, 2026-11-29, at "needs 4 threads, 3.9 free"). A PC's measured use counts in whole threads, rounded,
-   * here and in the scheduler; and for a job that has waited `afterMs`, up to `threads` of the PC's own use (never other
-   * jobs' room, never past CI's limit there) counts as free. So background use under 1.5 threads holds a job that would
-   * otherwise fit for 10 minutes at most.
+   * here and in the scheduler; and for a job that has waited `afterMs`, some of the PC's own use (never other jobs' room,
+   * never past CI's limit there) counts as free: a thread for each `per` of the PC's share and no more than one for each
+   * `ofJob` threads the job needs, both rounded up (slackOf). Sized by the PC and the job, after 3 minutes, not 1 thread
+   * after 10 (#2530): a 32-thread desktop's own use moves by 2 or 3 threads look to look, so Peek's 16-thread build missed
+   * its share by that much run after run, and each waiting run held the next one in its workflow's concurrency group.
+   * Nothing is forgiven while the PC's owner is busy (the narrower share is their ask to run fewer jobs, #2275) or while
+   * the PC is past its share already. So the PC goes at most a tenth past its share (80% to 88% of its threads), and a
+   * small job gets the 1 thread it always did.
    */
-  ownSlack: { afterMs: 10 * 60_000, threads: 1 },
+  ownSlack: { afterMs: 3 * 60_000, per: 10, ofJob: 4 },
   /** A runner the pool started that took no job in this long is stopped and removed (P3 acts on it). */
   reapMs: 2 * 60_000,
   /** A pool runner neither said to have taken a job nor seen on one in this long is forgotten: the agent's reaper stopped it at reapMs. */
@@ -315,8 +320,10 @@ export interface PoolMachine {
   most?: number;
   /** The schemes of `desktop` whose desktop job is on a runner now, not still starting: only those are said to "already run" one (#2484). Left out: all of `desktop`. */
   onScreen?: readonly number[];
-  /** `free` as a job that has waited POOL.ownSlack.afterMs sees it: up to POOL.ownSlack.threads of the PC's own use counted as free (#2484). Left out: `free`. */
+  /** `free` as a job that has waited POOL.ownSlack.afterMs sees it at most: up to `slack` threads of the PC's own use counted as free (#2484). Left out: `free`. */
   aged?: number;
+  /** The most of its own use such a job counts as free: slackOf(most), none while its owner is busy (#2530). Left out: slackOf(most). */
+  slack?: number;
   /** What `most` leaves once every CI job there ends (the owner's own use taken off it); a job needing more isn't held for, so a game can't freeze the small jobs behind it. Left out: not measured. */
   left?: number;
   /** Why it takes no new job now ("is offline", "is paused", P4's "Cara is in a game"); null: it may. */
@@ -340,6 +347,17 @@ export interface Placed {
   /** Where it starts now; null: it waits, and `why` says why. */
   machine: number | null;
   why: string | null;
+}
+
+/**
+ * The most threads of a PC's own use a job needing `need` there, having waited POOL.ownSlack.afterMs, counts as free: one
+ * for each POOL.ownSlack.per of the PC's share `most` (1 where it isn't measured) and for each POOL.ownSlack.ofJob the job
+ * needs, the smaller; none under a share narrower than the usual one (its owner is busy). Left out, `need` doesn't bound it.
+ */
+export function slackOf(most: number | undefined, need = Infinity, share: number = POOL.pcShare): number {
+  if (share < POOL.pcShare) return 0;
+  const pc = most !== undefined && Number.isFinite(most) ? Math.max(1, Math.ceil(most / POOL.ownSlack.per)) : 1;
+  return Math.min(pc, Math.max(1, Math.ceil(need / POOL.ownSlack.ofJob)));
 }
 
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
@@ -450,7 +468,7 @@ export function place(i: PlaceIn): Placed[] {
     const need = (m: PoolMachine) => Math.min(n.size, m.most ?? Infinity);
     // A job that has waited long enough counts a little of the PC's own use as free (POOL.ownSlack).
     const old = i.now - job.since >= POOL.ownSlack.afterMs;
-    const avail = (m: PoolMachine) => free.get(m.id)! + (old ? Math.max(0, (m.aged ?? m.free) - m.free) : 0);
+    const avail = (m: PoolMachine) => free.get(m.id)! + (old ? Math.min(slackOf(m.most, need(m)), Math.max(0, (m.aged ?? m.free) - m.free)) : 0);
     const [fit] = rank(
       open.filter((m) => avail(m) >= need(m)).map((m) => ({ ...m, free: avail(m) })),
       { warm },
@@ -472,18 +490,21 @@ export function place(i: PlaceIn): Placed[] {
     const room = `room on ${name(best.id)}: needs ${plural(need(best), 'thread')}, ${Math.max(0, free.get(best.id)!)} free`;
     if (i.now - job.since < POOL.bigHoldMs || job.watched) return out(null, room + away);
     // Its owner's own use (a game, say) leaves less than it needs even once CI there ends: holding would only stop the jobs that fit.
-    const forgiven = old && best.most !== undefined && best.left !== undefined ? Math.min(POOL.ownSlack.threads, best.most - best.left) : 0;
+    const forgiven = old && best.most !== undefined && best.left !== undefined ? Math.min(best.slack ?? Infinity, slackOf(best.most, need(best)), best.most - best.left) : 0;
     if ((best.left ?? Infinity) + forgiven < need(best)) return out(null, `${room}; the PC's own use leaves too little to hold it for${away}`);
     held.set(best.id, job);
     return out(null, `${room}; nothing smaller starts there meanwhile${away}`);
   });
 }
 
-/** A measured PC's `most`, `left` and `aged` from its use now (the whole PC's, and CI's part of it). */
-export function poolRoom(limit: number, u: { used: number; pc: { used: number; most: number } | null } | undefined): Pick<PoolMachine, 'most' | 'left' | 'aged'> {
+/** A measured PC's `most`, `left`, `aged` and `slack` from its use now (the whole PC's, and CI's part of it) and its share where its owner's being busy narrows it. */
+export function poolRoom(limit: number, u: { used: number; pc: { used: number; most: number } | null } | undefined, share?: number): Pick<PoolMachine, 'most' | 'left' | 'aged' | 'slack'> {
   if (!u?.pc) return {};
   const own = Math.max(0, u.pc.used - u.used);
-  return { most: u.pc.most, left: u.pc.most - own, aged: Math.max(0, Math.min(limit - u.used, u.pc.most - u.pc.used + Math.min(POOL.ownSlack.threads, own))) };
+  const slack = slackOf(u.pc.most, Infinity, share);
+  const room = u.pc.most - u.pc.used;
+  // A PC past its share already forgives nothing: its own use isn't what keeps the job out.
+  return { most: u.pc.most, left: u.pc.most - own, slack, aged: Math.max(0, Math.min(limit - u.used, room + (room < 0 ? 0 : Math.min(slack, own)))) };
 }
 
 /** A runner the pool started (P3): for which job, on which machine. */
@@ -1066,7 +1087,7 @@ export class RunnerPool {
     // A machine switched off from the scheduler forgets its per-scheme refusals: switched on again later, it starts clean.
     for (const k of this.slotRefused.keys()) if (!this.d.gate?.on(Number(k.slice(k.indexOf(':') + 1)))) this.slotRefused.delete(k);
     const minionScreens = pcs.some((m) => this.d.gate?.on(m.id)) ? this.d.gate!.screensHeld() : undefined;
-    const machines = pcs.map(({ hosts: _, cpu: __, share: ___, pc, ...m }) => ({
+    const machines = pcs.map(({ hosts: _, cpu: __, share, pc, ...m }) => ({
       ...m,
       // Switched on to the scheduler: a scheme whose starts there keep being refused takes no job there for now (badSlot).
       ...(this.d.gate?.on(m.id) ? { schemes: m.schemes.filter((s) => !this.badSlot(s, m.id)) } : {}),
@@ -1075,7 +1096,7 @@ export class RunnerPool {
       desktop: [...new Set([...this.started.values()].filter((r) => r.session && r.machine === m.id).map((r) => r.scheme))],
       onScreen: [...new Set([...this.started.values()].filter((r) => r.session && r.machine === m.id && onJob.has(r.name)).map((r) => r.scheme))],
       ...(minionScreens?.has(m.id) ? { screenHeld: true } : {}),
-      ...poolRoom(m.limit, used.get(m.id)),
+      ...poolRoom(m.limit, used.get(m.id), share),
     }));
     const labelsOf = (repo: string, id: number) => sight.jobs.find((j) => j.repo === repo && j.id === id)?.labels ?? [];
     // GitHub hands a runner any waiting job of its repo whose labels its own cover, not the one it was started for (#2522:

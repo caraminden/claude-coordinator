@@ -255,7 +255,7 @@ test("a desktop job starts on the test VM's first quiet reading after the last o
     const load = fresh();
     const w = poolWorld({ limit: 6, at: pst('23:36:00') });
     w.desk.os = ['windows'];
-    // Queued that minute, as it was: a job 10 minutes old would count a thread of the VM's own use as free (POOL.ownSlack).
+    // Queued that minute, as it was: a job 3 minutes old would count a thread of the VM's own use as free (POOL.ownSlack).
     const desktop = (id: number, o: Partial<SeenJob> = {}) => w.j(w.peek, id, { labels: ['self-hosted', 'peek-auras-desktop'], created: pst('23:36:00'), ...o });
     let fed = 0;
     const look = (jobs: SeenJob[]) => {

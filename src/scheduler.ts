@@ -14,7 +14,7 @@
 import type { SchedKind } from './books.ts';
 import { rank } from './machine-balancer.ts';
 import { SPILL, spillsAt } from './turn-limits.ts';
-import { POOL, SCREENS_AHEAD, type Os } from './runner-pool.ts';
+import { POOL, SCREENS_AHEAD, slackOf, type Os } from './runner-pool.ts';
 import { type Has, lacks } from './machine-needs.ts';
 
 /** The scheduler's numbers, in one place: starting values, changed only here. */
@@ -23,7 +23,7 @@ export const SCHED = {
   moveUpMs: POOL.moveUpMs,
   /** A job too big for the room that keeps opening holds its place after this long (Plot 11's). */
   bigHoldMs: POOL.bigHoldMs,
-  /** The bound on a job missing its room by a sliver of the place's own use (Plot 11's, #2484): measures count in whole threads, and a job that has waited `afterMs` counts up to `threads` of the place's own use as free. */
+  /** The bound on a job missing its room by a sliver of the place's own use (Plot 11's, #2484): measures count in whole threads, and a job that has waited `afterMs` counts some of the place's own use as free: slackOf(), sized by the place and the job. */
   ownSlack: POOL.ownSlack,
   /** A running job no sample has shown yet counts by its books on top of the measure this long (Plot 11's). */
   unseenMs: POOL.unseenMs,
@@ -427,7 +427,7 @@ export function place(i: PlaceIn): Answer[] {
     if (!open.length) return { state: 'waiting', why: forOwner.length ? `held for its owner's turn on ${names(forOwner)}` : `held for a bigger job ahead of it on ${names(screen)}` };
     const warm = a.scheme === null ? undefined : i.warm?.get(a.scheme);
     // A job that has waited long enough counts a little of the place's own use as free (SCHED.ownSlack).
-    const forgiven = (r: Room) => (i.now - a.since >= SCHED.ownSlack.afterMs ? Math.min(SCHED.ownSlack.threads, ownOf(r)) : 0);
+    const forgiven = (r: Room) => (i.now - a.since >= SCHED.ownSlack.afterMs && r.most >= r.pc ? Math.min(slackOf(r.most, needOf(r, size), r.p.share), ownOf(r)) : 0);
     const ranked = (rs: readonly Room[], more: number) => {
       const [best] = rank(
         rs.map((r) => ({ id: r.n, priority: r.p.priority ?? null, free: freeOf(r, a.kind, more ? 0 : forgiven(r)) + more })),

@@ -285,7 +285,7 @@ test('the books follow the job each runner really took: a same-repo swap books n
 // each "the PC's own use leaves too little to hold it for", look after look; each run in the workflow's concurrency group
 // paid that wait in turn. One thread after 10 minutes was too little for a PC that size, and too late.
 test("a build at a PC's whole share starts 3 minutes on beside a thread or two of the PC's own use (#2530)", () => {
-  const build = (waited: number, id = 1) => job({ id, scheme: PEEK, since: NOW - waited, needs: { os: 'windows', size: 16 } });
+  const build = (waited: number, id = 1) => job({ id, scheme: PEEK, since: NOW - waited, needs: { os: 'windows', session: false, size: 16 } });
   // As the pool reads a PC (poolRoom): its CI limit, its share of the whole PC, and its own use, with no CI job there.
   const read = (id: number, name: string, limit: number, most: number, own: number) => pc({ id, name, limit, free: Math.min(limit, most - own), ...poolRoom(limit, { used: 0, pc: { used: own, most } }) });
   const laptop = (own: number) => read(2, 'caras-laptop', 16, 12, own);
@@ -298,9 +298,17 @@ test("a build at a PC's whole share starts 3 minutes on beside a thread or two o
   // The allowance is a thread for each 10 of the PC's share (2 of the laptop's 12, 3 of the desktop's 25): past it, it waits as ever.
   assert.deepEqual(at([build(60 * MIN)], laptop(3)), [[null, "room on caras-laptop: needs 12 threads, 9 free; the PC's own use leaves too little to hold it for"]]);
   assert.deepEqual(at([build(60 * MIN)], desktop(13)), [[null, "room on cara-desktop: needs 16 threads, 12 free; the PC's own use leaves too little to hold it for"]]);
+  // A small job gets a thread for each 4 it needs at most, as it always did: a 4-thread job 2 short of the desktop's room waits.
+  const small = job({ id: 3, scheme: PEEK, since: NOW - 60 * MIN, needs: { os: 'windows', session: false, size: 4 } });
+  assert.deepEqual(at([small], desktop(23)), [[null, "room on cara-desktop: needs 4 threads, 2 free; the PC's own use leaves too little to hold it for"]]);
+  assert.deepEqual(at([small], desktop(22)), [[7, null]]);
+  // Nothing is forgiven while its owner is busy (70% of the laptop's 16 is 11) or while the PC is past its share already.
+  const busy70 = pc({ id: 2, name: 'caras-laptop', limit: 16, free: 10, ...poolRoom(16, { used: 0, pc: { used: 1, most: 11 } }, 0.7) });
+  assert.deepEqual(at([build(60 * MIN)], busy70), [[null, "room on caras-laptop: needs 11 threads, 10 free; the PC's own use leaves too little to hold it for"]]);
+  assert.equal(poolRoom(32, { used: 0, pc: { used: 26, most: 25 } }).aged, 0, 'past its share: 26 of 25');
   // Short of the room only by another job's use, it holds the PC from the same 3 minutes: no smaller job takes the room meanwhile.
   const busy = { ...laptop(2), free: 6, ...poolRoom(16, { used: 4, pc: { used: 6, most: 12 } }) };
-  assert.deepEqual(at([build(3 * MIN), job({ id: 2, scheme: PEEK, since: NOW, needs: { os: 'windows', size: 4 } })], busy), [
+  assert.deepEqual(at([build(3 * MIN), job({ id: 2, scheme: PEEK, since: NOW, needs: { os: 'windows', session: false, size: 4 } })], busy), [
     [null, 'room on caras-laptop: needs 12 threads, 6 free; nothing smaller starts there meanwhile'],
     [null, 'held for a bigger job ahead of it on caras-laptop'],
   ]);
@@ -314,7 +322,7 @@ test("a job short only by a sliver of the PC's own use gets the room once it has
   const at = (jobs: PoolJob[], m: PoolMachine) => place({ jobs, machines: [m], now: NOW, lastStart: new Map(), warm: new Map() }).map((p) => [p.machine, p.why]);
   assert.deepEqual(at([desk(POOL.ownSlack.afterMs - 1)], vm()), [[null, "room on citadel-test-vm: needs 4 threads, 3 free; the PC's own use leaves too little to hold it for"]], 'before the bound it waits, as ever');
   assert.deepEqual(at([desk(POOL.ownSlack.afterMs)], vm()), [[1, null]], 'at the bound it starts');
-  assert.equal(POOL.ownSlack.afterMs, 10 * MIN);
+  assert.equal(POOL.ownSlack.afterMs, 3 * MIN);
   // Two threads of own use is past the sliver: it still waits, and says why.
   assert.deepEqual(at([desk(60 * MIN)], vm({ free: 2, left: 2, aged: 3 })), [[null, "room on citadel-test-vm: needs 4 threads, 2 free; the PC's own use leaves too little to hold it for"]]);
   // The forgiven thread is given once: a second old job behind the first finds nothing, and no room reads below 0.

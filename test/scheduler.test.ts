@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import fc from 'fast-check';
 import type { SchedKind } from '../src/books.ts';
-import { place as poolPlace, type Os, type PoolJob, type PoolMachine } from '../src/runner-pool.ts';
+import { place as poolPlace, slackOf, type Os, type PoolJob, type PoolMachine } from '../src/runner-pool.ts';
 import { type Answer, type Ask, line, place, type Place, RUNG, rungOf, SCHED } from '../src/scheduler.ts';
 
 const NOW = 1_800_000_000_000;
@@ -110,7 +110,7 @@ test('no place is ever booked past its room, and every job that does not start s
         const u = use(p, out);
         const w = whole(p, places, out);
         // A job that has waited SCHED.ownSlack.afterMs may count that much of the place's own use as free (#2484): the one way past the share.
-        const slack = out.some((a) => a.place === p.id && a.size > 0 && NOW - a.ask.since >= SCHED.ownSlack.afterMs) ? SCHED.ownSlack.threads : 0;
+        const slack = out.some((a) => a.place === p.id && a.size > 0 && NOW - a.ask.since >= SCHED.ownSlack.afterMs) ? slackOf(Math.floor(p.threads! * (p.share ?? SCHED.share)) - (p.reserve ?? 0), Infinity, p.share) : 0;
         if (w.added && p.threads !== null) assert.ok(w.used <= Math.floor(p.threads * (p.share ?? SCHED.share)) - (p.reserve ?? 0) + slack, `${p.id} past its share: ${w.used}`);
         if (!u.added) continue;
         for (const [k, v] of u.kinds) {
@@ -239,7 +239,7 @@ test("CI jobs on machines are placed exactly as Plot 11's place() places them, r
           ...{ id, name: `pc${id}`, priority: m.priority, os: m.os, session: m.session, schemes: m.schemes, limit, cap: limit, off: m.off, desktop: m.session ? m.desktop : [], msvc: m.msvc },
           ...(m.vm === undefined ? {} : { vm: m.vm }),
           free: Math.max(0, Math.min(limit - used, whole ? most - m.pcUsed! : Infinity)),
-          ...(whole ? { most, left: most - Math.max(0, m.pcUsed! - used), aged: Math.max(0, Math.min(limit - used, most - m.pcUsed! + Math.min(SCHED.ownSlack.threads, Math.max(0, m.pcUsed! - used)))) } : {}),
+          ...(whole ? { most, left: most - Math.max(0, m.pcUsed! - used), aged: Math.max(0, Math.min(limit - used, most - m.pcUsed! + Math.min(slackOf(most), Math.max(0, m.pcUsed! - used)))) } : {}),
         });
         places.push({
           ...{ id: `m${id}`, type: 'machine', name: `pc${id}`, priority: m.priority, os: m.os, session: m.session, msvc: m.msvc, off: m.off, share: m.share },
@@ -401,9 +401,13 @@ test("a build at a PC's whole share starts 3 minutes on beside a thread or two o
   assert.deepEqual(at(build(3 * MIN), desktop(11)), [['placed', null]]);
   assert.deepEqual(at(build(60 * MIN), laptop(3)), [['waiting', "room on caras-laptop: needs 12 threads, 9 free; the PC's own use leaves too little to hold it for"]]);
   assert.deepEqual(at(build(60 * MIN), desktop(13)), [['waiting', "room on cara-desktop: needs 16 threads, 12 free; the PC's own use leaves too little to hold it for"]]);
+  // A small job gets a thread for each 4 it needs at most; and nothing is forgiven while the owner is busy (70% of 16 is 11).
+  assert.deepEqual(at({ ...build(60 * MIN), size: 4 }, desktop(23))[0][0], 'waiting');
+  assert.deepEqual(at({ ...build(60 * MIN), size: 4 }, desktop(22)), [['placed', null]]);
+  assert.deepEqual(at(build(60 * MIN), { ...laptop(1), share: 0.7 }), [['waiting', "room on caras-laptop: needs 11 threads, 10 free; the PC's own use leaves too little to hold it for"]]);
 });
 
-test("an idle VM's fraction of a thread doesn't keep a job that needs all its threads off it, and a thread of its own use holds one 10 minutes at most (#2484)", () => {
+test("an idle VM's fraction of a thread doesn't keep a job that needs all its threads off it, and a thread of its own use holds one 3 minutes at most (#2484, #2530)", () => {
   const vm = (measured: number, jobs: Place['jobs'] = []): Place => ({ id: 'm12', type: 'machine', name: 'citadel-test-vm', os: ['windows'], session: true, vm: true, threads: 4, share: 1, measured, takes: { ci: { schemes: [5], threads: 4, measured: 0.03 } }, jobs });
   const capture = (waited: number, key = 'capture'): Ask => ({ kind: 'ci', key, scheme: 5, asker: {}, since: NOW - waited, size: 4, needs: { os: 'windows', screen: true } });
   const at = (asks: Ask[], p: Place) => place({ asks, places: [p], now: NOW }).map((a) => [a.state, a.why]);

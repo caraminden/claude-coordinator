@@ -236,14 +236,14 @@ function cabalSection({ cabal, rows, mine }, current) {
 /** The resting sections' headings (threadgroups.js threadSections). */
 const REST = { deploying: 'Deploying', waiting: 'Waiting', parked: 'Sealed' };
 
+useReleases(releaseIds); // the pill's green count reads the releases through inbox.js (#2553)
+
 let sidebarFrame = 0;
 /**
  * renderSidebar at most once a frame (#1532): a live message asks for it, a burst of them draws once, and a hidden tab
  * draws nothing until it is shown (a hidden page runs no frames, so the one request waits). Callers that read the list
  * right after a redraw (revealActiveRow) keep the synchronous renderSidebar.
  */
-useReleases(releaseIds);
-
 export function scheduleSidebar() {
   if (sidebarFrame) return;
   const run = () => {

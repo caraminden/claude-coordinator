@@ -682,7 +682,7 @@ export const projectRoutes: Route[] = [
     // hidden: this person hid it (#226); its badge stays at zero.
     // member: they own it or were added to it (#674); false for one only admin reach opens, listed apart from theirs.
     // running: a minion or its Taskmaster has a turn doing work (#248; not one held on an approval card, #373), for the spinner; false when hidden.
-    // shipping: how many minions have no turn but the server works for them: ship in line, landing, deploying (#727, #1294); 0 when hidden.
+    // shipping: the green count, the minions its list shows under Deploying: ship in line, landing, deploying (#727, #1294), pending-deploy, or dismissed with its release not live yet (#2553); 0 when hidden.
     // working: how many minions (not the Taskmaster) have a turn doing work, the number beside the spinner (#278); 0 when hidden.
     // coordinator_id: the scheme's Taskmaster, null until its first open makes one.
     // fresh: something waits on this person that wasn't waiting when they last had the scheme open (#498, #539), for the

@@ -288,8 +288,8 @@ interface Room {
   most: number;
   /** What the whole place uses: its measure (else its books), plus the books of jobs no sample has seen; a PC's holds its VMs' jobs too. */
   pc: number;
-  /** Its books: the sizes of its jobs a sample has seen, and of those none has. */
-  books: { seen: number; unseen: number };
+  /** Its books: the sizes of its jobs a sample has seen (`turns`: its turns' part of that), and of those none has. */
+  books: { seen: number; unseen: number; turns: number };
   /** The PC it runs on, when that is a place too. */
   up: Room | null;
   /** Of `pc`, what its VMs' jobs are booked at: not its own use. */
@@ -308,26 +308,46 @@ interface Room {
 }
 
 /**
- * What a whole place uses of the jobs its samples have seen: its measure, else their books.
- * shortcut: the measure wins even under the books (a seen 6-thread build measured at 1 leaves 7 of 8), where section 6
- * says the larger of the two; taking the larger books a PC's 8 idle turns at 24 threads and leaves its CI none, so which
- * it is waits on Plot 13's Overseer (#2428's board, asked 2026-11-30).
+ * What a whole place uses of the jobs its samples have seen: the larger of its measure and their books (section 6), but a
+ * turn's books, which the measure alone counts (Josh, 2026-11-30, picked "Larger, except turns": a turn waiting on Claude
+ * is booked at 3 threads and uses none, so 8 of them would book a PC's CI out). With no measure, all their books.
  */
-const wholeOf = (seen: number, measured: number | null | undefined) => (measured == null ? seen : Math.round(measured));
+const wholeOf = (b: { seen: number; busy: number }, measured: number | null | undefined) => (measured == null ? b.seen : Math.max(b.busy, Math.round(measured)));
+/** CI's books there that count as free: what the place left idle of its long-running jobs' (reclaimOf, #2536). */
+const idleOf = (r: Room) => (r.p.threads !== null ? reclaimOf(r.old, r.p.peak, r.p.threads, limitOf(r, 'ci'), r.p.share) : 0);
+/** Its books for the whole place's count: `busy` is `seen` less its turns' and what CI left idle. */
+const booksOf = (r: Room) => ({ seen: r.books.seen, busy: r.books.seen - r.books.turns - idleOf(r) });
 
 function roomOf(p: Place, n: number): Room {
-  const r: Room = { p, n, most: p.threads === null ? Infinity : Math.floor(p.threads * (p.share ?? SCHED.share)) - (p.reserve ?? 0), pc: 0, books: { seen: 0, unseen: 0 }, up: null, guests: 0, kinds: new Map(), mem: p.memFree ?? null, screens: new Set(), ran: new Set(), session: false, turns: new Map(), old: 0 };
+  const r: Room = {
+    p,
+    n,
+    most: p.threads === null ? Infinity : Math.floor(p.threads * (p.share ?? SCHED.share)) - (p.reserve ?? 0),
+    pc: 0,
+    books: { seen: 0, unseen: 0, turns: 0 },
+    up: null,
+    guests: 0,
+    kinds: new Map(),
+    mem: p.memFree ?? null,
+    screens: new Set(),
+    ran: new Set(),
+    session: false,
+    turns: new Map(),
+    old: 0,
+  };
   let seen = 0;
   let unseen = 0;
+  let turns = 0;
   for (const j of p.jobs) {
     book(r, j.kind, j.size, j.seen === false, j);
     if (j.kind === 'ci' && j.old) r.old += j.size;
     if (j.seen === false) unseen += j.size;
     else seen += j.size;
+    if (j.kind === 'turn' && j.seen !== false) turns += j.size;
   }
-  r.books = { seen, unseen };
+  r.books = { seen, unseen, turns };
   // Whole threads, as Plot 11 counted them: an idle VM's 0.1 of a thread never kept a 4-thread job off its 4 threads (#2484).
-  r.pc = wholeOf(seen, p.measured) + unseen;
+  r.pc = wholeOf(booksOf(r), p.measured) + unseen;
   r.ran = new Set(p.jobs.filter((j) => j.kind !== 'screen' && j.screen && !j.starting).map((j) => j.scheme ?? null));
   return r;
 }
@@ -346,8 +366,7 @@ const limitOf = (r: Room, kind: SchedKind) => r.p.takes[kind]?.threads ?? r.p.th
 /** A kind's use there: the larger of its books (CI's less what the place left idle of them, reclaimOf) and its measure (with the books of its jobs no sample has seen). */
 function usedOf(r: Room, kind: SchedKind): number {
   const k = r.kinds.get(kind);
-  const idle = kind === 'ci' && r.p.threads !== null ? reclaimOf(r.old, r.p.peak, r.p.threads, limitOf(r, kind), r.p.share) : 0;
-  return Math.max((k?.booked ?? 0) - idle, Math.round(r.p.takes[kind]?.measured ?? 0) + (k?.unseen ?? 0));
+  return Math.max((k?.booked ?? 0) - (kind === 'ci' ? idleOf(r) : 0), Math.round(r.p.takes[kind]?.measured ?? 0) + (k?.unseen ?? 0));
 }
 /** Threads free there for one more job of a kind: within the kind's limit and the whole place's share. */
 const freeOf = (r: Room, kind: SchedKind, forgiven = 0) => Math.max(0, Math.min(limitOf(r, kind) - usedOf(r, kind), r.most - r.pc + forgiven, upFree(r)));
@@ -378,7 +397,7 @@ export function place(i: PlaceIn): Answer[] {
     if (!vms.length) continue;
     const sum = (f: (v: Room) => number) => vms.reduce((n, v) => n + f(v), 0);
     r.guests = sum((v) => v.books.seen + v.books.unseen);
-    r.pc = wholeOf(r.books.seen + sum((v) => v.books.seen), r.p.measured) + r.books.unseen + sum((v) => v.books.unseen);
+    r.pc = wholeOf({ seen: r.books.seen + sum((v) => v.books.seen), busy: booksOf(r).busy + sum((v) => booksOf(v).busy) }, r.p.measured) + r.books.unseen + sum((v) => v.books.unseen);
   }
   const held = new Set<Room>();
   // Its owner's turn goes ahead of CI on their own PC (Cara, 2026-11-29, picked "Owner's turns first"): held from the gate's claims, and from turns this look.

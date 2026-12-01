@@ -242,11 +242,14 @@ test("CI jobs on machines are placed exactly as Plot 11's place() places them, r
         // Of its books, those of jobs that have run SCHED.reclaim.afterMs, as the pool's usedNow() counts them (#2536).
         const old = Math.min(m.old, m.booked);
         const used = Math.max(m.booked - (whole ? reclaimOf(old, m.peak, m.threads, limit, m.share) : 0), m.measured ?? 0);
+        // The one rule the scheduler no longer shares with Plot 11's pool (Josh, 2026-11-30, "Larger, except turns"): the whole PC
+        // counts CI's books where they pass its measure, so the pool is given that count as the PC's use.
+        const pcUsed = whole ? Math.max(m.pcUsed!, m.booked - reclaimOf(old, m.peak, m.threads, limit, m.share)) : 0;
         machines.push({
           ...{ id, name: `pc${id}`, priority: m.priority, os: m.os, session: m.session, schemes: m.schemes, limit, cap: limit, off: m.off, desktop: m.session ? m.desktop : [], msvc: m.msvc },
           ...(m.vm === undefined ? {} : { vm: m.vm }),
-          free: Math.max(0, Math.min(limit - used, whole ? most - m.pcUsed! : Infinity)),
-          ...(whole ? poolRoom(limit, { used, pc: { used: m.pcUsed!, most } }, m.share) : {}),
+          free: Math.max(0, Math.min(limit - used, whole ? most - pcUsed : Infinity)),
+          ...(whole ? poolRoom(limit, { used, pc: { used: pcUsed, most } }, m.share) : {}),
         });
         places.push({
           ...{ id: `m${id}`, type: 'machine', name: `pc${id}`, priority: m.priority, os: m.os, session: m.session, msvc: m.msvc, off: m.off, share: m.share },
@@ -368,6 +371,56 @@ test('CI falls to GitHub, then perigee, only when no machine could ever take it'
 
 // #2484, 2026-11-29 18:52 to 20:25 PST: Peek's capture and windows waited 93 minutes for citadel-test-vm and
 // citadel-test-vm-2, each idle, at "needs 4 threads, 3.874 free; the PC's own use leaves too little to hold it for".
+test('a seen job measured low keeps the room it is booked at and a turn only what the PC measures (section 6; Josh, "Larger, except turns")', () => {
+  // A 6-thread build the agent measures at 1 thread, on 8 threads at a share of 1: 2 threads are left, not 7.
+  const pc = (jobs: Place['jobs'], measured: number | null): Place => ({ id: 'm7', type: 'machine', name: 'pc', threads: 8, share: 1, measured, takes: { build: { schemes: 'all' }, ci: { schemes: 'all' } }, jobs });
+  const ci = (size: number): Ask => ({ kind: 'ci', key: `c${size}`, scheme: 2, asker: {}, since: NOW, size });
+  const at = (size: number, jobs: Place['jobs'], measured: number | null) => place({ asks: [ci(size)], places: [pc(jobs, measured)], now: NOW }).map((a) => a.why ?? a.place)[0];
+  assert.equal(at(4, [{ kind: 'build', size: 6 }], 1), 'room on pc: needs 4 threads, 2 free');
+  assert.equal(at(2, [{ kind: 'build', size: 6 }], 1), 'm7');
+  // The measure still wins when it is the larger (the PC's own use), and an unseen job counts on top of either.
+  assert.equal(at(2, [{ kind: 'build', size: 2 }], 7), 'room on pc: needs 2 threads, 1 free');
+  assert.equal(
+    at(
+      2,
+      [
+        { kind: 'build', size: 6 },
+        { kind: 'ci', size: 1, seen: false },
+      ],
+      1,
+    ),
+    'room on pc: needs 2 threads, 1 free',
+  );
+  // Turns keep the measure: 8 turns booked at 3 threads each, the PC measuring 3, leave CI the room the measure shows.
+  const turns = Array.from({ length: 8 }, (_, i) => ({ kind: 'turn' as const, size: 3, person: i }));
+  assert.equal(place({ asks: [ci(12)], places: [{ ...pc(turns, 3), threads: 24, share: 0.8 }], now: NOW })[0].place, 'm7');
+  // Beside them a build booked at 6 still counts in full: 19 less 6 leaves 13, where the measure alone would leave 16.
+  assert.equal(place({ asks: [ci(14)], places: [{ ...pc([...turns, { kind: 'build', size: 6 }], 3), threads: 24, share: 0.8 }], now: NOW })[0].why, 'room on pc: needs 14 threads, 13 free');
+  // No measure: every job counts at its books, turns too.
+  assert.equal(
+    at(
+      2,
+      [
+        { kind: 'turn', size: 3 },
+        { kind: 'turn', size: 3, person: 2 },
+      ],
+      null,
+    ),
+    'm7',
+  );
+  assert.equal(
+    at(
+      3,
+      [
+        { kind: 'turn', size: 3 },
+        { kind: 'turn', size: 3, person: 2 },
+      ],
+      null,
+    ),
+    'room on pc: needs 3 threads, 2 free',
+  );
+});
+
 test("a VM's jobs count on the PC it runs on: one count for the whole machine, each its own limits and screen", () => {
   // Cara, 2026-11-29, on #2434's card: "Count on the PC". A 16-thread desktop at 80% is 12 threads for it and its two 4-thread VMs together.
   const pc = (jobs: Place['jobs'] = [], more: Partial<Place> = {}): Place => ({ id: 'm7', type: 'machine', name: 'cara-desktop', os: ['windows', 'linux'], threads: 16, takes: { ci: { schemes: 'all' } }, jobs, ...more });
@@ -453,9 +506,10 @@ test("CI's books a PC left idle for SCHED.reclaim.afterMs count as free for the 
   // 20 booked, the PC peaked at 6: 14 idle, of which 7 (32 less its share of 25) count: 24 - 13 = 11 free. Its books with the build: 30 of 32.
   assert.deepEqual(at(desk(ran(true))), [['placed', null]]);
   assert.deepEqual(at(desk(ran(true), { peak: 16 })), [['waiting', 'room on cara-desktop: needs 10 threads, 8 free']], 'the PC peaked at 16: 4 reclaimed');
-  assert.deepEqual(at(desk(ran(true), { share: 0.7 })), [['waiting', 'room on cara-desktop: needs 10 threads, 4 free']], 'none while its owner is busy');
+  assert.deepEqual(at(desk(ran(true), { share: 0.7 })), [['waiting', 'room on cara-desktop: needs 10 threads, 2 free']], 'none while its owner is busy: its 20 booked count whole against the 22 its share leaves (section 6, the larger of books and measure)');
   assert.deepEqual(at(desk(ran(true), { peak: null })), [['waiting', 'room on cara-desktop: needs 10 threads, 4 free']], 'none with no reading');
   // Lending CI all 32 threads (cara-desktop with no CI cap): its books may fill the PC already, so a burst back would pass it.
   const all = desk([{ kind: 'ci', size: 28, scheme: 3, old: true }], { takes: { ci: { schemes: [3], threads: 32, measured: 3 } } });
-  assert.deepEqual(at(all), [['waiting', 'room on cara-desktop: needs 10 threads, 4 free']]);
+  // And its 28 booked pass the 25 its share leaves, so the whole PC has none (the larger of books and measure), where CI's limit alone left 4.
+  assert.deepEqual(at(all), [['waiting', 'room on cara-desktop: needs 10 threads, 0 free']]);
 });

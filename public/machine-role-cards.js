@@ -51,6 +51,8 @@ const hasGpu = (m) => !!m.jobs?.gpu || (m.workspaces ?? []).some((w) => w.tasks?
 
 /** Which machines have their caps editor open, and what is typed there, over redraws. @type {Map<string, Record<string, string>>} */
 const editing = new Map();
+/** Open a role's caps editor on its card, as its "change" does (the CI card's "Raise the cap", #2528). @param {number} machineId @param {string} role */
+export const editCaps = (machineId, role) => void editing.set(`${machineId}:${role}`, {});
 
 /**
  * Change one role at once; the request goes behind, and a failure puts it back with a toast and Retry.

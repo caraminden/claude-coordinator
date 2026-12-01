@@ -6,7 +6,7 @@ import { account, api, h, view } from './base.js';
 import { openMenu } from './ui/menu.js';
 import { optimistic } from './ui/optimistic.js';
 import { hueRow, meter, schemeTag, toneChip } from './look.js';
-import { blocking, cannot, capsLine, changeRole, managesRoles, noMsvc, orderLine, roleNote, roleOf, schemeChips, sizeOfferPart, standing } from './machine-role-cards.js';
+import { blocking, cannot, capsLine, changeRole, editCaps, managesRoles, noMsvc, orderLine, roleNote, roleOf, schemeChips, sizeOfferPart, standing } from './machine-role-cards.js';
 import { heldCaps, signInPart, workerSection, workerState } from './machine-worker-row.js';
 import { meterPart } from './machine-meter.js';
 import { setupPart } from './role-setup-card.js';
@@ -566,9 +566,9 @@ const lendChip = (c) => (c.off && c.off !== 'is offline' && !c.use?.pause && c.u
  * Citadel's disk on the PC (friends' PCs F3): "Citadel keeps 41 of 60 GB here · 210 GB free on the drive", and the low-disk
  * reason when the pool starts nothing for it. Null until its runner agent has measured. Over the cap, or with slot folders
  * deleted for it in the last day, a warning row with the numbers and where to raise the cap (#2528).
- * @param {CiPoolMachine} c
+ * @param {CiPoolMachine} c @param {Redraw} redraw
  */
-export function diskLine(c) {
+export function diskLine(c, redraw) {
   const d = c.disk;
   if (!d || (d.used_gb === null && d.free === null)) return null;
   const parts = [];
@@ -578,12 +578,16 @@ export function diskLine(c) {
   const floor = c.off?.startsWith('has only ') ? c.off.match(/under (\d+) GB/)?.[1] : null;
   const low = floor ? ` New CI jobs wait until ${floor} GB is free.` : '';
   const line = h('div', { class: 'muted small' }, `${parts.join(' · ')}.${low}`);
-  const warn = overCap(d);
+  const warn = overCap(c, d, redraw);
   return warn ? h('div', {}, line, warn) : line;
 }
 
-/** The warning row: over the cap now, or slot folders deleted for it in the last day; null when neither. @param {NonNullable<CiPoolMachine['disk']>} d */
-function overCap(d) {
+/**
+ * The warning row: over the cap now, or slot folders deleted for it in the last day; null when neither. Its button opens the
+ * CI role's caps, whose "Disk, all of Citadel" field raises it.
+ * @param {CiPoolMachine} c @param {NonNullable<CiPoolMachine['disk']>} d @param {Redraw} redraw
+ */
+function overCap(c, d, redraw) {
   const over = d.cap_gb !== null && d.used_gb !== null && d.used_gb > d.cap_gb;
   const cut = d.cut ?? [];
   if (!over && !cut.length) return null;
@@ -594,13 +598,17 @@ function overCap(d) {
     const r = byRepo.get(repo) ?? { n: 0, gb: 0 };
     byRepo.set(repo, { n: r.n + 1, gb: r.gb + x.gb });
   }
-  const what = [...byRepo].map(([repo, r]) => `${repo} ${r.n} folder${r.n === 1 ? '' : 's'}, ${Math.round(r.gb * 10) / 10} GB`).join('; ');
+  const what = [...byRepo].map(([repo, r]) => `${repo} (${r.n} folder${r.n === 1 ? '' : 's'}, ${Math.round(r.gb * 10) / 10} GB)`).join(', ');
   const words = [
-    over ? `Citadel keeps ${Math.round(d.used_gb ?? 0)} GB here, over its ${d.cap_gb} GB disk cap.` : `Citadel went over its ${d.cap_gb} GB disk cap here.`,
-    cut.length ? ` In the last day it deleted build caches to get under it (${what}), so those schemes' next builds here start cold.` : ' Its slot folders in use stay; the coldest others go at its next measure.',
-    d.cap_own ? ' Raise "Disk, all of Citadel" on this PC\'s CI role, or clear it: Citadel\'s default grows with what the schemes here need.' : ' Citadel\'s default grows with what the schemes here need, as far as the drive allows; to give it more, type a bigger number in "Disk, all of Citadel" on this PC\'s CI role.',
+    cut.length ? `${over ? 'Over' : 'Went over'} its ${d.cap_gb} GB disk cap, so in the last day it deleted build caches: ${what}. Their next builds here start cold.` : `Over its ${d.cap_gb} GB disk cap: the coldest slot folders not in use go at its next measure, and their builds start cold.`,
+    d.cap_own ? ' Raise the cap, or clear it for a default that grows with what the schemes here need.' : ` ${d.cap_gb} GB is Citadel's default, which grows with what the schemes here need; set your own to give it more.`,
   ];
-  return hueRow({ hue: 'danger', lead: toneChip('warn', cut.length ? 'Caches deleted' : 'Over disk cap') }, ...words);
+  const raise = () => {
+    openFor(c.id).choose = true;
+    editCaps(c.id, 'ci');
+    redraw();
+  };
+  return hueRow({ hue: 'danger' }, toneChip('warn', cut.length ? 'Caches deleted' : 'Over disk cap'), ' ', ...words, ' ', h('button', { type: 'button', class: 'link small', onclick: raise }, 'Raise the cap'));
 }
 
 /**
@@ -619,7 +627,7 @@ function ciPart(c, redraw) {
     // Used is the larger of what the jobs count as and what the runners really use (#2333): both show, so a gap explains itself.
     c.measured === null ? null : h('div', { class: 'muted small' }, `Booked ${c.booked} · measured ${c.measured}: room counts the larger.`),
     c.pc ? h('div', { class: 'muted small' }, `Whole PC, busiest this last minute: ${c.pc.used} of ${c.pc.threads} threads; new jobs start only under ${c.pc.most}.`) : null,
-    diskLine(c),
+    diskLine(c, redraw),
     ciUsePart(c, redraw),
     ...c.running.map((r) => {
       const scheme = names.get(r.scheme);

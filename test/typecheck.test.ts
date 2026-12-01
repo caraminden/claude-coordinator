@@ -272,7 +272,9 @@ test("every front-end script is in the front end's check, with the page's global
   // The agents are Node programs people download, not pages: the two agents (and the folder module the machine agent fetches, #2373), and the worker's (Build 7) that run beside them on a person's PC.
   const agents = ['public/machine-agent.mjs', 'public/machine-boot-task.mjs', 'public/machine-folders-agent.mjs', 'public/machine-testbox-agent.mjs', 'public/runner-agent.mjs', 'public/machine-sync.mjs', 'public/machine-worker.mjs', 'public/role-setup-agent.mjs', 'public/worker-agent.mjs'];
   const pages = scripts.filter((f) => !agents.includes(f));
-  const ours = (files: Iterable<string>) => [...files].filter((f) => !f.startsWith('node_modules/'));
+  // A linked node_modules (tools/test-deps.sh's store, in every land scratch worktree) is named by its real path,
+  // ../../.git/cc-test-deps/<sha>/node_modules/..., so a package is any path through a node_modules folder (#2563).
+  const ours = (files: Iterable<string>) => [...files].filter((f) => !/(^|\/)node_modules\//.test(f));
   const page = ours(await tscFiles(ROOT, ['tsconfig.public.json']));
   const worker = ours(await tscFiles(ROOT, ['tsconfig.sw.json']));
   assert.deepEqual(

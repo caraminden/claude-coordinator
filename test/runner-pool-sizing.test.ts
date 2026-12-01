@@ -582,3 +582,40 @@ test("a run too short to measure doesn't size its kind: ToC's 30-second flake le
   v = w.pool.pass(w.sight([flake(6)]));
   assert.deepEqual([v.line[0].size, v.line[0].measured], [22, { threads: 21.4, runs: 3 }]);
 });
+
+test("tonight's cara-desktop (#2536): CI's books fill its limit while the whole PC idles; after POOL.reclaim.afterMs the idle part of the books (at most the PC's threads past its share) is free for the next job, never while its owner is busy or the PC peaked near the books", () => {
+  // A 16-thread PC lending CI 12: three 4-thread jobs book all 12, and the whole PC reads 2 threads (Cara, 2026-11-30 17:47
+  // PST: Task Manager at 12% while the pool said "needs 17 threads, 0 free").
+  const w = poolWorld({ limit: 12 });
+  w.desk.pc = { threads: 16, used: 0 };
+  const queued = (id: number) => w.j(w.toc, id);
+  w.pool.pass(w.sight([queued(1), queued(2), queued(3)]));
+  assert.equal(w.starts.length, 3);
+  const running = [1, 2, 3].map((id, k) => w.j(w.toc, id, { status: 'in_progress', runner: w.names[k] }));
+  w.tick(POOL.pollMs);
+  w.pool.pass(w.sight(running));
+  const look = (pc: { used: number; peak: number }, share?: number) => {
+    w.desk.cpu = [1, 2, 3].map((slot) => slotCpu(w.now() - 1, 0.3, slot));
+    w.desk.pc = { threads: 16, used: pc.used };
+    w.desk.peak = pc.peak;
+    if (share === undefined) delete w.desk.share;
+    else w.desk.share = share;
+    return w.pool.pass(w.sight([...running, queued(4)]));
+  };
+  w.tick(POOL.reclaim.afterMs - 1);
+  let v = look({ used: 2, peak: 2 });
+  assert.match(v.line[0].why!, /^room on cara-desktop: needs 4 threads, 0 free/, 'books younger than the window hold their whole size');
+  w.tick(1);
+  v = look({ used: 2, peak: 9 });
+  assert.match(v.line[0].why!, /^room on cara-desktop: needs 4 threads, 3 free/, 'the PC peaked at 9 of the 12 booked: 3 of it is idle');
+  v = look({ used: 2, peak: 2 }, 0.7);
+  assert.match(v.line[0].why!, /^room on cara-desktop: needs 4 threads, 0 free/, 'nothing reclaimed while its owner is busy');
+  v = look({ used: 2, peak: 2 });
+  assert.equal(w.starts.at(-1)!.job, 4, 'booked 12, the PC at 2: 4 threads (16 less its share of 12) count as free');
+  assert.equal(w.starts.length, 4);
+  // The reclaimed room is spent: the new job's own books are young, so a fifth waits however idle the PC stays.
+  w.tick(POOL.pollMs);
+  w.desk.cpu = [1, 2, 3].map((slot) => slotCpu(w.now() - 1, 0.3, slot));
+  v = w.pool.pass(w.sight([...running, w.j(w.toc, 4, { status: 'in_progress', runner: w.names[3] }), queued(5)]));
+  assert.match(v.line[0].why!, /^room on cara-desktop: needs 4 threads, 0 free/);
+});

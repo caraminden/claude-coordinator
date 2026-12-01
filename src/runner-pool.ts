@@ -93,6 +93,16 @@ export const POOL = {
   pcShare: 0.8,
   /** ...by the most it read over this long (the agent samples every 30 s), so one quiet sample in a busy stretch opens no room. */
   pcWindowMs: 60_000,
+  /**
+   * Idle booked room (#2536; Cara, 2026-11-30 17:47 PST, "Are we counting how busy a PC is wrong?": Task Manager read
+   * cara-desktop at 12% while 17- and 4-thread bookings of jobs measuring 1 to 4 threads held CI's room, and Peek's
+   * 17-thread build waited at "0 free"). The books of CI jobs that have run `afterMs` or longer count, for room, at no more
+   * than the most the whole PC read over that time: the gap is free for the next job (reclaimOf). The whole PC's reading,
+   * not the runners', so a runner that reads low on Windows (#2521: its slots 20-30 points under the PC) frees nothing it
+   * really uses. Bounded: at most the PC's threads past its share (7 of a 32-thread PC's), so if every such job bursts
+   * back to its books at once the PC is full, never booked past its threads; none while its owner is busy.
+   */
+  reclaim: { afterMs: 3 * 60_000 },
 } as const;
 
 /**
@@ -395,6 +405,16 @@ export function slackOf(most: number | undefined, need = Infinity, share: number
   return Math.min(pc, Math.max(1, Math.ceil(need / POOL.ownSlack.ofJob)));
 }
 
+/**
+ * Threads of CI's books on a measured PC that count as free (POOL.reclaim, #2536): `old`, the books of its CI jobs that have
+ * run POOL.reclaim.afterMs or longer, less the most the whole PC read over that time (`peak`), at most its threads past its
+ * share; none while its owner is busy (a share under the usual one) or with no reading.
+ */
+export function reclaimOf(old: number, peak: number | null | undefined, threads: number, share: number = POOL.pcShare): number {
+  if (peak == null || share < POOL.pcShare) return 0;
+  return Math.max(0, Math.min(old - Math.ceil(peak), threads - Math.floor(threads * share)));
+}
+
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 
 /** A job's step: its kind's, less one each MOVE_UP_MS it has waited, never past the first. */
@@ -612,6 +632,8 @@ export interface PoolPc extends Omit<PoolMachine, 'free'> {
   pc?: PcUse | null;
   /** The share of the PC new jobs stay under while its owner is busy (src/owner-busy.ts busyShare); left out: POOL.pcShare. */
   share?: number;
+  /** The most the whole PC read over POOL.reclaim.afterMs, as `pc` is read; null or left out: no reading, so none of CI's books is reclaimed (#2536). */
+  peak?: number | null;
 }
 
 /** A whole PC's CPU at its agent's newest sample: Windows's host counters with its VMs, or a plain Linux PC's (src/ci-load.ts pcThreads). */
@@ -1092,10 +1114,13 @@ export class RunnerPool {
     const usedNow = () => {
       const booked = new Map<number, number>();
       const unseen = new Map<number, number>();
+      // The books of jobs that have run POOL.reclaim.afterMs: their part the whole PC didn't use is free (#2536).
+      const old = new Map<number, number>();
       const add = (to: Map<number, number>, m: number, n: number) => to.set(m, (to.get(m) ?? 0) + n);
       for (const [key, o] of open)
         if (o.runner && o.ranOn !== null && !this.gone.has(o.runner.toLowerCase())) {
           add(booked, o.ranOn, o.size);
+          if (o.startedAt !== null && now - o.startedAt >= POOL.reclaim.afterMs) add(old, o.ranOn, o.size);
           // Only while a sample could still be on its way: one never matched (a folder read another way) is in the measure already.
           if (!sampled.has(key) && now - (o.startedAt ?? 0) < POOL.unseenMs) add(unseen, o.ranOn, o.size);
         }
@@ -1109,7 +1134,7 @@ export class RunnerPool {
           const b = booked.get(m.id) ?? 0;
           const u = unseen.get(m.id) ?? 0;
           const measured = m.cpu?.length ? Math.round(m.cpu.reduce((a, r) => a + r.threads, 0)) + u : null;
-          const used = Math.max(b, measured ?? 0);
+          const used = Math.max(b - (m.pc ? reclaimOf(old.get(m.id) ?? 0, m.peak, m.pc.threads, m.share) : 0), measured ?? 0);
           // The whole PC too: Windows can't see a runner's child processes (its runners read about 0 while Peek's builds
           // filled the PC), and the owner's own programs and VMs take room CI's books know nothing of.
           const pc = m.pc ? { ...m.pc, used: Math.round(m.pc.used) + u, most: Math.floor(m.pc.threads * (m.share ?? POOL.pcShare)) } : null;
@@ -1122,7 +1147,7 @@ export class RunnerPool {
     // A machine switched off from the scheduler forgets its per-scheme refusals: switched on again later, it starts clean.
     for (const k of this.slotRefused.keys()) if (!this.d.gate?.on(Number(k.slice(k.indexOf(':') + 1)))) this.slotRefused.delete(k);
     const minionScreens = pcs.some((m) => this.d.gate?.on(m.id)) ? this.d.gate!.screensHeld() : undefined;
-    const machines = pcs.map(({ hosts: _, cpu: __, share, pc, ...m }) => ({
+    const machines = pcs.map(({ hosts: _, cpu: __, peak: ___, share, pc, ...m }) => ({
       ...m,
       // Switched on to the scheduler: a scheme whose starts there keep being refused takes no job there for now (badSlot).
       ...(this.d.gate?.on(m.id) ? { schemes: m.schemes.filter((s) => !this.badSlot(s, m.id)) } : {}),

@@ -292,7 +292,7 @@ function capsEditor(m, r, redraw) {
   const over = own && caps.some(([k]) => (k === 'threads' || k === 'memory_gb') && /** @type {number} */ (capValue(k, typed[k] ?? '').n) > own[k]);
   const hint =
     r.role === 'ci'
-      ? 'Blank: no cap here, every runner registered there may be awake.'
+      ? "Blank: no thread cap here, every runner registered there may be awake; disk gets Citadel's default, which grows with what the schemes here need."
       : r.role === 'builds'
         ? 'Blank: no cap here, a build may take every CPU thread there.'
         : own

@@ -566,9 +566,9 @@ const lendChip = (c) => (c.off && c.off !== 'is offline' && !c.use?.pause && c.u
  * Citadel's disk on the PC (friends' PCs F3): "Citadel keeps 41 of 60 GB here · 210 GB free on the drive", and the low-disk
  * reason when the pool starts nothing for it. Null until its runner agent has measured. Over the cap, or with slot folders
  * deleted for it in the last day, a warning row with the numbers and where to raise the cap (#2528).
- * @param {CiPoolMachine} c @param {Redraw} redraw
+ * @param {CiPoolMachine} c @param {Redraw} redraw @param {boolean} [mine] its owner is looking: Raise the cap shows
  */
-export function diskLine(c, redraw) {
+export function diskLine(c, redraw, mine = false) {
   const d = c.disk;
   if (!d || (d.used_gb === null && d.free === null)) return null;
   const parts = [];
@@ -578,16 +578,16 @@ export function diskLine(c, redraw) {
   const floor = c.off?.startsWith('has only ') ? c.off.match(/under (\d+) GB/)?.[1] : null;
   const low = floor ? ` New CI jobs wait until ${floor} GB is free.` : '';
   const line = h('div', { class: 'muted small' }, `${parts.join(' · ')}.${low}`);
-  const warn = overCap(c, d, redraw);
+  const warn = overCap(c, d, redraw, mine);
   return warn ? h('div', {}, line, warn) : line;
 }
 
 /**
  * The warning row: over the cap now, or slot folders deleted for it in the last day; null when neither. Its button opens the
  * CI role's caps, whose "Disk, all of Citadel" field raises it.
- * @param {CiPoolMachine} c @param {NonNullable<CiPoolMachine['disk']>} d @param {Redraw} redraw
+ * @param {CiPoolMachine} c @param {NonNullable<CiPoolMachine['disk']>} d @param {Redraw} redraw @param {boolean} mine its owner is looking
  */
-function overCap(c, d, redraw) {
+function overCap(c, d, redraw, mine) {
   const over = d.cap_gb !== null && d.used_gb !== null && d.used_gb > d.cap_gb;
   const cut = d.cut ?? [];
   if (!over && !cut.length) return null;
@@ -608,15 +608,16 @@ function overCap(c, d, redraw) {
     editCaps(c.id, 'ci');
     redraw();
   };
-  return hueRow({ hue: 'danger' }, toneChip('warn', cut.length ? 'Caches deleted' : 'Over disk cap'), ' ', ...words, ' ', h('button', { type: 'button', class: 'link small', onclick: raise }, 'Raise the cap'));
+  // Caps are the owner's alone (machine-role-cards.js setsCaps): an admin reads the warning with no button that ends in a refusal.
+  return hueRow({ hue: 'danger' }, toneChip('warn', cut.length ? 'Caches deleted' : 'Over disk cap'), ' ', ...words, ...(mine ? [' ', h('button', { type: 'button', class: 'link small', onclick: raise }, 'Raise the cap')] : []));
 }
 
 /**
  * The CI jobs running on a machine lending CI, and its room in threads, from the runner pool (Build 11 P3, spec section 7):
  * a standing runner's job counts as used room too. Another scheme's job shows by its size only.
- * @param {CiPoolMachine | null} c @param {Redraw} redraw
+ * @param {CiPoolMachine | null} c @param {Redraw} redraw @param {boolean} [mine] its owner is looking
  */
-function ciPart(c, redraw) {
+function ciPart(c, redraw, mine = false) {
   if (!c) return null;
   const names = new Map((view?.projects ?? []).map((p) => [p.id, p.name]));
   const room = `${c.used} of ${c.limit} threads used · ${c.free} free`;
@@ -627,7 +628,7 @@ function ciPart(c, redraw) {
     // Used is the larger of what the jobs count as and what the runners really use (#2333): both show, so a gap explains itself.
     c.measured === null ? null : h('div', { class: 'muted small' }, `Booked ${c.booked} · measured ${c.measured}: room counts the larger.`),
     c.pc ? h('div', { class: 'muted small' }, `Whole PC, busiest this last minute: ${c.pc.used} of ${c.pc.threads} threads; new jobs start only under ${c.pc.most}.`) : null,
-    diskLine(c, redraw),
+    diskLine(c, redraw, mine),
     ciUsePart(c, redraw),
     ...c.running.map((r) => {
       const scheme = names.get(r.scheme);
@@ -680,7 +681,7 @@ export function machineCard(m, { live, redraw, tools, head = null, details, host
     o.choose ? chooseRows(m, redraw, tools) : null,
     !o.choose && !gone && roles.some((r) => r.on) && offs.length ? h('div', { class: 'muted small' }, `${offs.map((r) => r.name).join(', ')} ${offs.length === 1 ? 'is' : 'are'} off. `, h('button', { type: 'button', class: 'link small', onclick: () => ((o.choose = true), redraw()) }, 'Change')) : null,
     splitBar(m, pc),
-    ciPart(live?.ci?.find((x) => x.id === m.id) ?? null, redraw),
+    ciPart(live?.ci?.find((x) => x.id === m.id) ?? null, redraw, isMine(m)),
     mannersPart(m, live?.ci?.find((x) => x.id === m.id) ?? null, redraw, host),
     testBoxPart(m, redraw, { mine: isMine(m), update }),
     meterPart(m.meter),

@@ -76,16 +76,17 @@ test("the default cap counts what Citadel needs there: every pool at its fullest
   assert.equal(diskUse(laptop(peek, peek + 30), undefined).cap_gb, Math.ceil((peek + 30) * DISK.headroom + 100));
 });
 
-test('the default never drops under the old floor, never passes a share of the drive, and keeps the free-space floor', () => {
+test('the default is at least the old floor, but never passes a share of the drive or eats into the free-space floor', () => {
   // Little in use: the old default, the lesser of 60 GB and 15% of the drive.
   assert.equal(diskUse({ ...laptop(2, 2, 3), worker_cap_gb: null }, undefined).cap_gb, DISK.capGb);
   // A huge need on the laptop: held to 30% of the 992 GB drive.
-  assert.equal(diskUse({ ...laptop(2, 400), worker_cap_gb: null }, undefined).cap_gb, Math.ceil(992 * DISK.maxShare));
+  assert.equal(diskUse({ ...laptop(2, 400), worker_cap_gb: null }, undefined).cap_gb, Math.floor(992 * DISK.maxShare), '297, not rounded up past it');
   // A nearly full drive: Citadel grows only as far as leaves DISK.minFreeGb free (90 used + 30 free - 20 = 100).
   const tight = { windows: { disk_free: 30 * GB, disk_total: 1e12, pool_bytes: 20 * GB }, linux: null, worker_gb: 70, worker_cap_gb: 100, peaks: { windows: 20 * GB, linux: null } };
   assert.equal(diskUse(tight, undefined).cap_gb, 100);
-  // ...but never under the old floor.
-  assert.equal(diskUse({ ...tight, windows: { ...tight.windows, disk_free: 25 * GB, pool_bytes: 10 * GB }, worker_gb: 20 }, undefined).cap_gb, DISK.capGb, '30 used + 25 free - 20 is 35: the floor, 60');
+  // The free-space floor wins over the old floor too: 30 used + 25 free - 20 leaves 35, so Citadel gives back slot folders.
+  assert.equal(diskUse({ ...tight, windows: { ...tight.windows, disk_free: 25 * GB, pool_bytes: 10 * GB }, worker_gb: 20 }, undefined).cap_gb, 35);
+  assert.equal(diskUse({ ...tight, windows: { ...tight.windows, disk_free: 1 * GB, pool_bytes: 2 * GB }, worker_gb: 3 }, undefined).cap_gb, 0, 'never under 0');
 });
 
 test("an owner's typed cap stays theirs, whatever the need", () => {
@@ -251,7 +252,7 @@ test('the sweep: measured every 30 minutes, the old slot and then the coldest de
 });
 
 test('over the cap, the coldest go only at the second measure in a row: the first gives Citadel time to raise its default; the card hears of each', async () => {
-  const { w, disk } = world({ 'peek/slot-1': 10 * GB, 'peek/slot-2': 10 * GB }, { 'peek/slot-1': 1, 'peek/slot-2': 2 });
+  const { w, jobs, slots, disk } = world({ 'peek/slot-1': 10 * GB, 'peek/slot-2': 10 * GB }, { 'peek/slot-1': 1, 'peek/slot-2': 2 });
   try {
     disk.set({ cap_gb: 15, other_gb: 0, unused_days: 14 });
     await disk.tick();
@@ -272,8 +273,33 @@ test('over the cap, the coldest go only at the second measure in a row: the firs
     assert.deepEqual(w.ran, [['delete', 'peek', '2']]);
     w.now += 60_000;
     assert.deepEqual(disk.cuts(), [{ folder: 'peek/slot-2', bytes: 10 * GB, ago_s: 60 }]);
+    // They are in the slot watch's file: an agent restarted within the day still reports them.
+    slots.save();
+    assert.deepEqual(new SlotWatch({ jobs, now: () => w.now, post: async () => true }).cut, [{ folder: 'peek/slot-2', bytes: 10 * GB, at: w.now - 60_000 }]);
     w.now += 86_400_000;
     assert.deepEqual(disk.cuts(), [], 'a day later the card no longer hears of it');
+  } finally {
+    rmSync(w.root, { recursive: true, force: true }); // timing-ok: own temp dir
+  }
+});
+
+test('a new cap drops the picks made for the old one still waiting on the job lock', async () => {
+  const { w, jobs, disk } = world({ 'peek/slot-1': 10 * GB, 'peek/slot-2': 10 * GB }, { 'peek/slot-1': 1, 'peek/slot-2': 2 });
+  try {
+    disk.set({ cap_gb: 5, other_gb: 0, unused_days: 14 });
+    await disk.tick();
+    w.now += DISK_EVERY_MS;
+    jobs.busy = 'start for scheme 3';
+    await disk.tick();
+    assert.deepEqual(
+      disk.waiting.map((f: Folder) => f.folder),
+      ['slot-2', 'slot-1'],
+      'over at two measures: both picked, held by the lock',
+    );
+    disk.set({ cap_gb: 100, other_gb: 0, unused_days: 14 });
+    jobs.busy = null;
+    await disk.tick();
+    assert.deepEqual(w.ran, [], 'Citadel raised the cap before the lock let go: nothing deleted');
   } finally {
     rmSync(w.root, { recursive: true, force: true }); // timing-ok: own temp dir
   }

@@ -234,6 +234,8 @@ export class SlotWatch {
     this.outbox = Array.isArray(saved.outbox) ? saved.outbox : [];
     /** When a job last used each slot folder, `<repo>/<slot-n or desktop-n>`: its start and its end (DiskBudget's coldest first). */
     this.used = saved.used && typeof saved.used === 'object' ? saved.used : {};
+    /** Folders DiskBudget deleted for the cap in the last day, for the CI card (#2528): { folder: '<repo>/<slot-n>', bytes, at }; kept over a restart. */
+    this.cut = Array.isArray(saved.cut) ? saved.cut.filter((c) => typeof c?.folder === 'string' && Number.isFinite(c?.bytes) && Number.isFinite(c?.at)) : [];
     /** The last good update of the runner copy, and the last try. */
     this.copied = Number(saved.copied) || 0;
     this.tried = Number(saved.tried) || 0;
@@ -265,7 +267,7 @@ export class SlotWatch {
 
   save() {
     try {
-      writeFileSync(`${this.file}.part`, JSON.stringify({ slots: this.slots, outbox: this.outbox, copied: this.copied, tried: this.tried, used: this.used }));
+      writeFileSync(`${this.file}.part`, JSON.stringify({ slots: this.slots, outbox: this.outbox, copied: this.copied, tried: this.tried, used: this.used, cut: this.cut }));
       renameSync(`${this.file}.part`, this.file);
     } catch (err) {
       this.log(`Couldn't save ${SLOTS_FILE}: ${err.message}`);
@@ -492,23 +494,22 @@ export class DiskBudget {
     this.waiting = [];
     /** The last measure was over the cap: this one may delete for it. */
     this.wasOver = false;
-    /** Folders deleted for the cap in the last day, for the CI card: { folder: '<repo>/<slot-n>', bytes, at }. */
-    // shortcut: kept in memory, so an agent restart forgets them; save them with SlotWatch's file if the card misses one.
-    this.cut = [];
   }
 
   /** Citadel's budget, checked: a bad one is ignored. */
   set(raw) {
     const cap = raw?.cap_gb;
     if ((cap !== null && !(Number.isFinite(cap) && cap >= 0)) || !(Number.isFinite(raw?.other_gb) && raw.other_gb >= 0) || !(Number.isInteger(raw?.unused_days) && raw.unused_days >= 1)) return this.log(`Citadel sent a disk budget this agent won't take: ${JSON.stringify(raw).slice(0, 200)}`);
+    // A new cap drops the picks still waiting for the job lock that were made for the old one: the next measure picks again.
+    if (this.budget && this.budget.cap_gb !== cap) this.waiting = this.waiting.filter((f) => !f.why.startsWith('the coldest'));
     this.budget = { cap_gb: cap, other_gb: raw.other_gb, unused_days: raw.unused_days };
   }
 
   /** The last day's deletions for the cap, as a load sample carries them: each one's age in seconds, not this PC's clock. */
   cuts() {
     const now = this.now();
-    this.cut = this.cut.filter((c) => now - c.at < 86_400_000).slice(-20);
-    return this.cut.map((c) => ({ folder: c.folder, bytes: c.bytes, ago_s: Math.max(0, Math.floor((now - c.at) / 1000)) }));
+    const cut = (this.slots.cut = this.slots.cut.filter((c) => now - c.at < 86_400_000).slice(-20));
+    return cut.map((c) => ({ folder: c.folder, bytes: c.bytes, ago_s: Math.max(0, Math.floor((now - c.at) / 1000)) }));
   }
 
   /** The slot folders under the pool, each with its size and when a job last used it. */
@@ -585,7 +586,7 @@ export class DiskBudget {
           }
           this.bytes -= f.bytes;
           delete this.slots.used[`${f.repo}/${f.folder}`];
-          if (f.why.startsWith('the coldest')) this.cut.push({ folder: `${f.repo}/${f.folder}`, bytes: f.bytes, at: this.now() });
+          if (f.why.startsWith('the coldest')) this.slots.cut.push({ folder: `${f.repo}/${f.folder}`, bytes: f.bytes, at: this.now() });
           this.log(`Deleted ${f.repo}/${f.folder}, ${Math.round(f.bytes / 1e8) / 10} GB: ${f.why}.`);
         }
         this.slots.save();

@@ -105,8 +105,8 @@ export const DISK = {
   /**
    * The owner's `disk_gb` cap on the CI role when they set none (#2528; Cara, 2026-11-30: "how can we increase the default so
    * this doesnt happen in the future?"): what Citadel needs there, every pool's fullest of the last 14 days (CiLoad.poolPeak:
-   * each scheme's slots at their size) times `headroom`, plus the minion worker's own cap, never under the lesser of `capGb`
-   * and `share` of the drive, nor over `maxShare` of it or past leaving `minFreeGb` free.
+   * each scheme's slots at their size) times `headroom`, plus the minion worker's own cap, at least the lesser of `capGb`
+   * and `share` of the drive, but never over `maxShare` of it or past leaving `minFreeGb` free.
    */
   capGb: 60,
   share: 0.15,
@@ -144,7 +144,8 @@ export function diskCap(owner: number | undefined, driveBytes: number | null, fi
   const floor = Math.min(DISK.capGb, Math.floor((driveBytes * DISK.share) / GB));
   if (!fit) return floor;
   const ceiling = Math.min((driveBytes * DISK.maxShare) / GB, fit.free === null ? Infinity : fit.used_gb + fit.free / GB - DISK.minFreeGb);
-  return Math.max(floor, Math.ceil(Math.min(fit.need_gb, ceiling)));
+  // The ceilings win over the floor too: on a nearly full drive Citadel gives back slot folders until DISK.minFreeGb is free.
+  return Math.max(0, Math.floor(Math.min(Math.max(floor, Math.ceil(fit.need_gb)), ceiling)));
 }
 
 /** Why the pool starts nothing on a PC for its disk, after `${name} `, or null: free space measured under DISK.minFreeGb. */

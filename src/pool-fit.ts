@@ -1,8 +1,8 @@
 // The runner pool's side of the profile model (#2543, Z3 of specs/ci-sizing-from-profiles.md): a lent PC as fits()
-// (src/job-profile.ts) asks of it, from the pool's readings. Pure; the placing is src/runner-pool.ts place() and
+// (src/job-profile.ts) asks of it, from the pool's readings. Pure; the placing is src/pool-place.ts place() and
 // src/scheduler.ts tryTier, which each ask fits() once for a PC whose owner switched its CI onto the model (Manners.profile).
 import { type FitPlace, type FitRunning, steadyOf } from './job-profile.ts';
-import type { Os, PoolPc } from './runner-pool.ts';
+import type { Os, PoolPc } from './pool-place.ts';
 
 /** The OS of a pool runner's slot from its name (`pool-m<machine>-w<slot>-` or `-l<slot>-`); null: not a pool runner's. */
 export const osOfRunner = (runner: string | null | undefined): Os | null => {

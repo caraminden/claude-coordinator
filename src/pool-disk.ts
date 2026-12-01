@@ -1,6 +1,6 @@
 // Citadel's disk on a lent PC (friends' PCs F3): its cap, what is used and what the runner agent is told.
 // src/runner-pool.ts exports these too.
-import type { Os } from './runner-pool.ts';
+import type { Os } from './pool-place.ts';
 
 /**
  * Citadel's disk on a lent PC (friends' PCs F3; Cara, 2026-11-29, picked "Good-guest limits"): starting values, changed only

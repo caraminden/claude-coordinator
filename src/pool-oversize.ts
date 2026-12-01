@@ -1,7 +1,7 @@
 // A CI job kind over its line (#2554): too big to run beside another on the smallest PC lending its kind of job. The
 // runner pool keeps the kinds and the OS each machine runs (src/runner-pool.ts oversize); CI health makes the problem
 // (src/ci-problems.ts oversizeProblems); the rule people follow is kit/skills/ci-store, "Size each job to fit beside another".
-import { learnedSize, needsOf, type Os, POOL, type PoolPc } from './runner-pool.ts';
+import { learnedSize, needsOf, type Os, POOL, type PoolPc } from './pool-place.ts';
 import { links } from './runner-fallback.ts';
 
 /**

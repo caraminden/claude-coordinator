@@ -97,7 +97,7 @@ function boxHost(name: string, steps: { driver: string; said: string[]; code: nu
     `$steps = '${JSON.stringify(steps).replace(/'/g, "''")}' | ConvertFrom-Json`,
     `$script:step = $null`,
     `function Get-CimInstance { param($ClassName) [pscustomobject]@{ PNPDeviceID = 'PCI\\VEN_10DE&DEV_2C02'; DriverVersion = $script:step.driver } }`,
-    `function powershell.exe { Add-Content '${log}' ($args -join ' '); $script:step.said; $global:LASTEXITCODE = $script:step.code }`,
+    `function powershell.exe { Add-Content '${log}' ($args -join ' '); if ($script:step.code -eq 99) { throw 'the call itself broke' }; $script:step.said; $global:LASTEXITCODE = $script:step.code }`,
     `$notes = foreach ($s in $steps) {`,
     `  $script:step = $s`,
     // An older stamp: what the PC wrote that many hours ago.
@@ -148,15 +148,21 @@ test('box-host: a GPU job running in the box puts the copy off to the next look;
   const busy = ['Stopped: a job on the box has the GPU on right now, so its driver files are in use. Run this again in a few minutes.'];
   const r = boxHost('box', [
     { driver: '1', said: busy, code: 3 },
-    { driver: '1', said: ['Stopped: the box refused that password: denied'], code: 1 },
+    { driver: '1', said: ['Copy-Item: the box refused that password: denied'], code: 1 },
     { driver: '1', said: ['should not run'], code: 1, age_h: 5 },
     { driver: '1', said: DONE, code: 0, age_h: 7 },
   ]);
   assert.equal(r.calls.length, 3);
   assert.match(r.notes[0]!, /A GPU job is running in it, so this PC's new GPU driver reaches it within the hour/);
-  assert.equal(r.notes[1], " Giving it this PC's GPU failed (the box refused that password: denied); it tries again in 6 hours.");
+  assert.equal(r.notes[1], " Giving it this PC's GPU failed (Copy-Item: the box refused that password: denied); it tries again in 6 hours.");
   assert.equal(r.notes[2], r.notes[1]);
   assert.match(r.notes[3]!, /It has a share of this PC's NVIDIA GeForce RTX 5080/);
+});
+
+test('box-host: a gpu-host.ps1 that dies reads as failed, never as a box-host that stopped before the box joins', { skip: noPwsh }, () => {
+  const r = boxHost('box', [{ driver: '1', said: [], code: 99 }]);
+  assert.equal(r.stamp.state, 'failed');
+  assert.equal(r.notes[0], " Giving it this PC's GPU failed (the call itself broke); it tries again in 6 hours.");
 });
 
 test('box-host: the hourly look touches only a box that is running and lent, and rewrites its card only when the GPU line changed', { skip: noPwsh }, () => {

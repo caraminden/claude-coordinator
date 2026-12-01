@@ -166,8 +166,18 @@ function Sync-BoxGpu([string]$Name, [string]$State) {
   if (-not $fresh) {
     $pw = Join-Path $kit "$Name.password.txt"
     Write-Status $State "Giving the box its share of this PC's GPU: a few minutes, and it may restart once."
-    $said = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $gpuHost -Name $Name -PasswordFile $pw 2>&1 | ForEach-Object { "$_" }
-    $code = $LASTEXITCODE
+    # Continue: under Stop, Windows PowerShell 5.1 throws on the first stderr line 2>&1 merges (lend-admin.ps1 says the
+    # same), so a gpu-host.ps1 that died would take this run down before the box joins, instead of reading as failed.
+    $ErrorActionPreference = 'Continue'
+    try {
+      $said = @(& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $gpuHost -Name $Name -PasswordFile $pw 2>&1 | ForEach-Object { "$_" })
+      $code = $LASTEXITCODE
+    } catch {
+      $said = @("Stopped: $($_.Exception.Message)")
+      $code = 1
+    } finally { $ErrorActionPreference = 'Stop' }
+    # A gpu-host.ps1 that died with an error has no Stopped: line: its error's first line says why.
+    if ($code -and -not ($said -match '^Stopped: ')) { $said += "Stopped: $(@($said | Where-Object { $_.Trim() }) | Select-Object -Last 1)" }
     $said | Write-Host
     $why = "$(($said | Where-Object { $_ -match '^Stopped: ' } | Select-Object -Last 1) -replace '^Stopped: ', '')"
     if ($why.Length -gt 200) { $why = $why.Substring(0, 197) + '...' }

@@ -369,6 +369,13 @@ starts (the standing runners went in P7, #2426).
   One name is the slot's alone (#2305): on Windows each slot gets its own `SCCACHE_SERVER_PORT` (20000 and up, from the
   scheme and slot), which wins over this file's and is never seeded. A job's processes end with it, sccache's server
   too, so slots sharing one port broke each other's builds mid-compile.
+- **The tools a scheme's Windows jobs need** (#2576): a scheme ticks them on its CI page (Releases, Overview, "Tools its
+  Windows jobs need"; Citadel's list is `src/ci-tools.ts`: MSVC, .NET 8, Godot 4.7.2 .NET, a GPU for `<slug>-perf` jobs).
+  A Windows agent looks for each on the MSVC look's clock and sends what it found in its load samples (`tools`): .NET 8
+  from `%ProgramFiles%\dotnet\sdk` or `dotnet --list-sdks`, Godot from the `GODOT=` lines of `C:\citadel-pool\*.env`
+  and `C:\Godot`, a GPU from a display adapter that isn't Microsoft's basic one. The pool starts a scheme's Windows job only
+  on a machine with every ticked tool (a test-box VM must have said it has each; a PC is passed over only once it said
+  it lacks one); with none, the job waits naming what's missing, and never falls back to GitHub's runners.
 - **One start at a time per agent** (#2360). An agent runs one job at a time and refuses a second ("busy with start for
   scheme 3, slot 5; try again when it ends"), so Citadel sends an agent's next start once the last one answered
   (`src/runner-slots.ts`). A busy or draining answer still reaching the pool is not counted as a refusal: only other

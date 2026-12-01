@@ -323,7 +323,7 @@ test('a sweep ends by its deadline: the batches back by then are posted as its n
     noCloud: () => null,
     now: () => now,
     picks: async () => ['test/a.test.ts', 'test/b.test.ts', 'test/c.test.ts'],
-    start: async (p: Plan): Promise<Ran> => (plans.push(p), { batches: [row('test/a.test.ts', 'clean'), row('test/b.test.ts', 'flaky', 2)], cut: true, started: true, minutes: 25, sha: 'a'.repeat(40), error: null }),
+    start: async (p: Plan): Promise<Ran> => (plans.push(p), { batches: readBatches(`${JSON.stringify(row('test/a.test.ts', 'clean'))}\n${JSON.stringify(row('test/b.test.ts', 'flaky', 2))}`), cut: true, started: true, minutes: 25, sha: 'a'.repeat(40), error: null }),
     post: async (night: unknown) => (posted.push(night), { sightings: 1 }),
   });
   try {

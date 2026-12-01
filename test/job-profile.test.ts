@@ -102,6 +102,15 @@ test('fits: a job bigger than the share counts as the share', () => {
   assert.equal(fits(pc({ used: 0 }), [], job(null, 30)).ok, true);
 });
 
+test('fits: in the draws a burst bigger than the room the share leaves fills that room, no more', () => {
+  // Steady 6.75, bursting to 40: 10 own + 6.75 holds the steady line; its burst counts as 15.6, the room past 10 own: 25.6 of 28.8.
+  const spike = profileOf([steps([2, 40, 2, 2, 2, 2, 2, 2])])!;
+  const f = fits(pc(), [], job(spike));
+  assert.deepEqual([f.ok, f.steady, f.risk], [true, 16.75, 0], f.why);
+  // Beside a running build mid-burst there is no room past it: 10 own + 15.6 + 10 > 28.8.
+  assert.equal(fits(pc(), [running(1)], job(spike)).ok, false);
+});
+
 test("fits: the owner's CI limit bounds CI's steady use", () => {
   const f = fits(pc({ limit: 4 }), [running(4)], job(BUILD));
   assert.equal(f.ok, false);
@@ -114,11 +123,13 @@ test('fits: own use is the PC less what CI reads now', () => {
 });
 
 test('fits: draws take a seed, so an uncertain answer is exact', () => {
-  // Half its runs burst to 20: alone on a PC with 10 own, a bursting draw passes 28.8.
+  // Half their runs burst to 20 at step 1. Two started together on a PC with 10 own: only when both draw the burst (1 in 4)
+  // does it pass 28.8 (10 + 15.6 + 15.6, each at most the room past own use); one burst alone is 10 + 15.6 + 1.
   const mixed = profileOf([steps([1, 20, 1]), steps([1, 1, 1])])!;
-  const a = fits(pc(), [], job(mixed), { seed: 7 });
-  assert.deepEqual(fits(pc(), [], job(mixed), { seed: 7 }), a);
-  assert.ok(a.risk > 0.35 && a.risk < 0.65, String(a.risk));
+  const together = [{ profile: mixed, spec: 4, startedAt: T0 }];
+  const a = fits(pc(), together, job(mixed), { seed: 7 });
+  assert.deepEqual(fits(pc(), together, job(mixed), { seed: 7 }), a);
+  assert.ok(a.risk > 0.15 && a.risk < 0.35, String(a.risk));
   assert.equal(a.ok, false);
-  assert.equal(fits(pc(), [], job(mixed), { seed: 7, risk: 0.7 }).ok, true);
+  assert.equal(fits(pc(), together, job(mixed), { seed: 7, risk: 0.4 }).ok, true);
 });

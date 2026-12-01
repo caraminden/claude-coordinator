@@ -209,8 +209,9 @@ export interface FitOptions {
 /**
  * If `job` started on `place` at `place.now`, beside `running`, would the PC hold? Both lines must: the steady line (own use plus
  * every job's steady level within the share, and within the owner's CI limit) and the burst line (at most `risk` of the
- * draws pass `hard` of its threads in any step ahead). Each job counts as at most the share (a job bigger than it needs
- * only the share, rule 12).
+ * draws pass `hard` of its threads in any step ahead). On the steady line each job counts as at most the share (a job
+ * bigger than it needs only the share, rule 12); in the draws, at most the room the share leaves past the PC's own use, as
+ * #2537's replay counted it (with the share, a build bigger than a laptop's room would never start beside any own use).
  */
 export function fits(place: FitPlace, running: readonly FitRunning[], job: FitJob, o: FitOptions = {}): Fit {
   const draws = o.draws ?? PROFILE.draws;
@@ -227,6 +228,8 @@ export function fits(place: FitPlace, running: readonly FitRunning[], job: FitJo
   const steady = r2(own + ciSteady);
   if (steady > share) return { ok: false, steady, risk: 1, why: `steady use would be ${steady} threads, over the share of ${line}` };
   if (place.limit !== undefined && ciSteady > place.limit) return { ok: false, steady, risk: 1, why: `CI's steady use would be ${r2(ciSteady)} threads, over the owner's CI limit of ${place.limit}` };
+  // In the draws a job counts at most the room the share leaves past the PC's own use: a build bigger than that fills it, no more.
+  const room = Math.max(0, share - own);
   const rnd = seeded(o.seed ?? 1);
   let over = 0;
   for (let d = 0; d < draws; d++) {
@@ -234,7 +237,7 @@ export function fits(place: FitPlace, running: readonly FitRunning[], job: FitJo
     const picks = all.map((x) => ({ run: x.j.profile ? x.j.profile.runs[Math.floor(rnd() * x.j.profile.runs.length)] : null, spec: x.j.spec, step: x.step }));
     for (let h = 0; h < horizon; h++) {
       let s = own;
-      for (const p of picks) s += Math.min(share, p.run ? (p.run[p.step + h] ?? 0) : p.spec);
+      for (const p of picks) s += Math.min(room, p.run ? (p.run[p.step + h] ?? 0) : p.spec);
       if (s > hardT) {
         over++;
         break;

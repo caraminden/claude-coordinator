@@ -513,7 +513,7 @@ person's Gemini switch on (only one of Gemini's and Codex's at once), a minion's
 runs `src/gemini-turn.ts` in place of `claude`: it runs `agy` headless with a
 per-turn `HOME` whose `~/.gemini/config/hooks.json` makes
 `/etc/gemini/citadel-hook.mjs` (`deploy/claude-container/gemini/`) the PreToolUse
-hook, failing closed, and whose `mcp_config.json` gives it the turn's MCP servers;
+hook, failing closed, and whose `~/.gemini/config/mcp_config.json` gives it the turn's MCP servers;
 it turns agy's stream into Claude's events, resumes the same conversation on the
 next turn, and reports usage for the bar. Someone with no Gemini login who picks a
 Gemini model gets Claude, with a note saying why. App turns stay on Claude for now.

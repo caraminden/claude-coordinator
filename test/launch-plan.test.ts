@@ -251,6 +251,24 @@ test("a Codex turn runs the shim in claude's place, on its thread when it has on
   assert.deepEqual(tw.mcp, ['thread']);
 });
 
+test("a Gemini turn runs its shim in claude's place, with its own HOME and the tripwire file, on its conversation when it has one", async () => {
+  const claude = await plan();
+  const fresh = await plan({ gemini: { thread: null } });
+  const resumed = await plan({ gemini: { thread: 'conv-1' } });
+  assert.equal((await plan({ claudeBin: '/opt/claude', gemini: { thread: null } })).command, join(dir, 'pin', 'bin', 'citadel-node'));
+  assert.equal(fresh.args[0], join(dir, 'pin', 'gemini-turn.ts'));
+  assert.deepEqual(fresh.args.slice(-claude.args.length), claude.args);
+  assert.equal(flag(fresh, '--gemini-home'), join(dir, 'gemini-home'));
+  assert.equal(flag(fresh, '--gemini-tripwire'), join(dir, 'codex-tripwire.json'));
+  assert.equal(flag(fresh, '--gemini-conversation'), undefined);
+  assert.equal(flag(resumed, '--gemini-conversation'), 'conv-1');
+  assert.equal(flag(fresh, '--codex-mode'), undefined, 'not the Codex shim too');
+  const tw = file(fresh, 'codex-tripwire.json');
+  assert.equal(tw.mode, 'turn');
+  assert.equal(tw.config.turnDir, dir);
+  assert.equal((await plan({ pool: true, gemini: { thread: null } })).pool, undefined, 'no Claude pool');
+});
+
 test("the container a host turn's Codex reviews run in is named in its tripwire file, and only when there is one", async () => {
   assert.equal(file(await plan(), 'codex-tripwire.json').container, undefined);
   const review = { container: 'codex-box', turnsDir: '/c/turns', env: { HOME: '/c' } };

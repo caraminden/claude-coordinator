@@ -18,7 +18,9 @@
 // It reuses this worktree's dev copy (citadel-dev-copy; started here if none runs, and left running for the
 // next shot) and first makes it re-read public/, which the server otherwise keeps as it was at boot, so the
 // shot shows the CSS and JS on disk now. A change to server.ts or src/ still needs `citadel-dev-copy start`
-// again. --url and --cookie (or $DEV_URL and $DEV_COOKIE) point it at another server instead, with no reload.
+// again: it warns when one changed after the copy booted. A scheme route (#/p/<n>/...) the copy has no scheme for,
+// or a Machines page with no machines, is skipped with one line naming the seed that fills it (seedsFor) (#2534).
+// --url and --cookie (or $DEV_URL and $DEV_COOKIE) point it at another server instead, with no reload.
 // One headless browser for every shot, each in its own context. A page is ready once #app is drawn, the
 // route's dim (body.navigating) has cleared and fonts are in, never on network idle (the page keeps an
 // EventSource open). A load or step that hangs fails alone, naming it; the rest go on.
@@ -57,9 +59,10 @@
 //                                                  with display-mode=window-controls-overlay; a Mac is 80,0,28)
 //   --safe-area 47,34                              env(safe-area-inset-top/bottom), as a notched phone
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { findChrome, launch, openPage, reloadPublic, shot } from '../kit/skills/critique/scripts/ui-measure.mjs';
 
@@ -249,6 +252,82 @@ interface Server {
   cookie?: string;
   pid?: number;
   log?: string;
+  /** The dev copy's data folder, and when it finished booting (its state.json's mtime). */
+  data?: string;
+  booted?: number;
+}
+
+type Scenarios = Record<string, { about: string; seed: (...a: never[]) => unknown }>;
+
+/** The scheme a route names ('#/p/7/machines' → 7, 'machines'), or null for a route outside one. */
+export function routeScheme(route: string): { id: number; page: string } | null {
+  const m = /^#\/p\/(\d+)(?:\/([a-z-]+))?/.exec(route);
+  return m ? { id: Number(m[1]), page: m[2] && m[2] !== 't' ? m[2] : '' } : null;
+}
+
+/** The seeds that fill a scheme page: their seed returns a route to it, or their about names it ("the Releases page"). */
+export function seedsFor(page: string, scenarios: Scenarios): string[] {
+  if (!page) return [];
+  const about = new RegExp(`\\b${page}\\b page`, 'i');
+  return Object.entries(scenarios)
+    .filter(([, sc]) => sc.seed.toString().includes(`}/${page}`) || about.test(sc.about))
+    .map(([n]) => n);
+}
+
+/**
+ * Why the dev copy can't show this route, with the command that fixes it, or null: a scheme it has no such scheme
+ * for (a copy of empty data, or of a database without it), or a Machines page with no machine anywhere.
+ */
+export function copyGap(route: string, copy: { schemes: Set<number>; machines: number }, scenarios: Scenarios): string | null {
+  const r = routeScheme(route);
+  if (!r) return null;
+  const seeds = seedsFor(r.page, scenarios);
+  const fix = seeds.length
+    ? `citadel-dev-copy seed ${seeds[0]} (it prints the route to shoot)${seeds.length > 1 ? `; seeds for this page: ${seeds.join(', ')}` : ''}`
+    : r.page
+      ? `no seed fills the ${r.page} page: add one in tools/dev-seeds.ts, or citadel-dev-copy seed --list for the scheme`
+      : 'citadel-dev-copy seed <scenario> (seed --list names them; it prints the route to shoot)';
+  if (!copy.schemes.has(r.id)) return `the dev copy has no scheme ${r.id}, so ${route} would show Home or an error page: ${fix}`;
+  if (r.page === 'machines' && !copy.machines) return `the dev copy has no machines, so ${route} would be empty: ${fix}`;
+  return null;
+}
+
+/** The server files (server.ts, src/) changed after the copy booted, newest first: it still runs the old code. */
+export function changedSince(booted: number, dir = root): string[] {
+  const files = ['server.ts', ...readdirSync(join(dir, 'src'), { recursive: true, encoding: 'utf8' }).map((f) => join('src', f))];
+  return files
+    .map((f) => ({ f, t: statSync(join(dir, f), { throwIfNoEntry: false })?.mtimeMs ?? 0 }))
+    .filter((x) => x.t > booted && /\.(ts|html|json)$/.test(x.f))
+    .sort((a, b) => b.t - a.t)
+    .map((x) => x.f);
+}
+
+/** What the dev copy holds, read from its database read-only. */
+function copyHolds(data: string): { schemes: Set<number>; machines: number } {
+  const db = new DatabaseSync(join(data, 'coordinator.db'), { readOnly: true });
+  try {
+    const schemes = new Set((db.prepare('SELECT id FROM projects').all() as { id: number }[]).map((r) => r.id));
+    const { n } = db.prepare('SELECT count(*) AS n FROM machines').get() as { n: number };
+    return { schemes, machines: n };
+  } finally {
+    db.close();
+  }
+}
+
+/** Routes the copy can't show, each with its one line; the copy's other warnings printed now. */
+async function checkCopy(server: Server, routes: string[]): Promise<Map<string, string>> {
+  const gaps = new Map<string, string>();
+  if (!server.data) return gaps;
+  const stale = changedSince(server.booted ?? 0);
+  if (stale.length) console.log(`warning: ${stale.slice(0, 3).join(', ')}${stale.length > 3 ? ` and ${stale.length - 3} more` : ''} changed after the dev copy booted, so it runs the old server code: restart the copy: citadel-dev-copy stop && citadel-dev-copy start`);
+  if (!routes.some((r) => routeScheme(r))) return gaps;
+  const { SCENARIOS } = await import('./dev-seeds.ts');
+  const holds = copyHolds(server.data);
+  for (const r of routes) {
+    const gap = copyGap(r, holds, SCENARIOS);
+    if (gap) gaps.set(r, gap);
+  }
+  return gaps;
 }
 
 /** This worktree's dev copy: the running one, or one started now (on a copy of the live data when this turn can see it). */
@@ -267,7 +346,7 @@ function devCopy(): Server {
   }
   const s = JSON.parse(readFileSync(join(home, 'state.json'), 'utf8'));
   if (resolve(s.worktree) !== root) throw new Error(`the running dev copy serves ${s.worktree}, not ${root}: run citadel-dev-copy start here`);
-  return { url: s.url, cookie: s.cookie, pid: s.pid, log: join(home, 'server.log') };
+  return { url: s.url, cookie: s.cookie, pid: s.pid, log: join(home, 'server.log'), data: s.data, booted: statSync(join(home, 'state.json')).mtimeMs };
 }
 
 /** Make the server re-read public/ and wait until it says it has; the front end's version. */
@@ -397,6 +476,8 @@ const stepTime = (st: Step, ms: number) => ms + 5000 + (st.verb === 'sleep' ? Nu
 export async function open(route = '/', { width = 1440, args = [] as string[] } = {}) {
   const o = parseArgs([route, ...args]);
   const { server } = await serverFor(o);
+  const gap = (await checkCopy(server, o.routes)).get(o.routes[0]);
+  if (gap) throw new Error(gap);
   mkdirSync(o.out, { recursive: true });
   const browser = browserFor();
   try {
@@ -447,12 +528,16 @@ async function main() {
   const t0 = Date.now();
   const { server, note } = await serverFor(o);
   mkdirSync(o.out, { recursive: true });
-  const browser = browserFor();
   console.log(note);
+  const gaps = await checkCopy(server, o.routes);
   let failed = 0;
+  for (const [route, gap] of gaps) {
+    console.log(`SKIPPED ${route}: ${gap}`);
+  }
+  const browser = browserFor();
   const matched = new Set<number>();
   try {
-    for (const route of o.routes) {
+    for (const route of o.routes.filter((r) => !gaps.has(r))) {
       for (const theme of o.themes) {
         for (const width of o.widths) {
           const label = `${route || '/'} at ${width}${theme === 'dark' ? ' dark' : ''}`;
@@ -490,8 +575,8 @@ async function main() {
     await browser.close();
   }
   for (const [i, st] of o.stubs.entries()) if (!matched.has(i)) console.log(`warning: --stub ${st.path} matched no fetch on any shot (the page's fetches go to its base, like /c/api/..., and the path is checked with or without it)`);
-  console.log(`${failed ? `${failed} failed; ` : ''}done in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
-  if (failed) process.exitCode = 1;
+  console.log(`${failed ? `${failed} failed; ` : ''}${gaps.size ? `${gaps.size} skipped; ` : ''}done in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+  if (failed || gaps.size) process.exitCode = 1;
 }
 
 if (import.meta.main)

@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { emulation, parseArgs, parseSteps, shotName } from '../tools/ui-shot.ts';
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { SCENARIOS } from '../tools/dev-seeds.ts';
+import { changedSince, copyGap, emulation, parseArgs, parseSteps, routeScheme, seedsFor, shotName } from '../tools/ui-shot.ts';
 
 // tools/ui-shot.ts (#639): the arguments, the file names, and the display-mode and title bar rewrite that
 // stands in for the emulation Chromium lacks. The browser half is checked by shooting (its header says how).
@@ -125,4 +129,38 @@ test("--widths and --themes default to the turn's scheme's from the env, and a f
   assert.deepEqual(parseArgs(['--widths', '768'], env).widths, [768]);
   assert.deepEqual(parseArgs([], { COORDINATOR_SHOT_WIDTHS: 'x' }).widths, [1440, 390]);
   assert.deepEqual(parseArgs([], {}).themes, ['light']);
+});
+
+test('a scheme route the dev copy has no scheme for is skipped, naming the seed that fills its page (#2534)', () => {
+  assert.deepEqual([routeScheme('#/p/7/machines/box'), routeScheme('#/p/2/t/12'), routeScheme('#/p/2'), routeScheme('#/home')], [{ id: 7, page: 'machines' }, { id: 2, page: '' }, { id: 2, page: '' }, null]);
+  // The real seeds: Machines and Releases pages name theirs.
+  assert.ok(seedsFor('machines', SCENARIOS).includes('pc-meter') && seedsFor('machines', SCENARIOS).includes('test-box'));
+  assert.ok(seedsFor('releases', SCENARIOS).includes('flow'));
+  const empty = { schemes: new Set<number>(), machines: 0 };
+  assert.match(copyGap('#/p/2/machines', empty, SCENARIOS)!, /no scheme 2.*citadel-dev-copy seed \S+ .*pc-meter/);
+  assert.match(copyGap('#/p/2/releases', empty, SCENARIOS)!, /citadel-dev-copy seed .*flow/);
+  assert.match(copyGap('#/p/2/t/9', empty, SCENARIOS)!, /no scheme 2.*seed --list/);
+  assert.match(copyGap('#/p/2/nopage', empty, SCENARIOS)!, /no seed fills the nopage page/);
+  const has2 = { schemes: new Set([2]), machines: 0 };
+  assert.match(copyGap('#/p/2/machines', has2, SCENARIOS)!, /no machines.*pc-meter/);
+  assert.equal(copyGap('#/p/2/machines', { schemes: new Set([2]), machines: 1 }, SCENARIOS), null);
+  assert.equal(copyGap('#/p/2/t/9', has2, SCENARIOS), null);
+  assert.equal(copyGap('#/home', empty, SCENARIOS), null);
+});
+
+test('server files changed after the copy booted are named, newest first (#2534)', () => {
+  const dir = mkdtempSync(join(process.env.TMPDIR || tmpdir(), 'ui-shot-stale-'));
+  try {
+    mkdirSync(join(dir, 'src/db'), { recursive: true });
+    for (const f of ['server.ts', 'src/a.ts', 'src/db/b.ts', 'src/c.md']) writeFileSync(join(dir, f), '');
+    const at = (f: string, s: number) => utimesSync(join(dir, f), s, s);
+    at('server.ts', 100);
+    at('src/a.ts', 300);
+    at('src/db/b.ts', 400);
+    at('src/c.md', 500);
+    assert.deepEqual(changedSince(200_000, dir), ['src/db/b.ts', 'src/a.ts']);
+    assert.deepEqual(changedSince(500_000, dir), []);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

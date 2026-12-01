@@ -680,6 +680,10 @@ test("a person who unticked Codex for automatic code reviews gets exit 3 and why
   assert.equal(run.status, 3);
   assert.match(run.stderr, /^citadel-codex-review: this person turned off Codex/m);
   assert.deepEqual(podCalls(), [], 'no review ran');
+  // An image run passes the box: it fails further on, here on the missing hook, never on the review setting.
+  const img = cli(['--image-gen', '--out', 'x.png'], 'ok', off, 'a frost rune');
+  assert.doesNotMatch(img.stderr + img.stdout, /turned off/);
+  assert.match(img.stderr, /managed tripwire hook isn't installed/);
   // Gemini's box doesn't touch Codex's reviews.
   const other = join(turnDir, 'codex-tripwire-gemini-off.json');
   writeFileSync(other, JSON.stringify({ script: tripwire, config, container, use: { gemini: { review: false } } }), { mode: 0o444 });

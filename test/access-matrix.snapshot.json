@@ -1959,6 +1959,26 @@
   "m1": "200",
   "m2": "200"
  },
+ "GET /api/me/ai-use": {
+  "anon": "401 Not logged in",
+  "person": "200",
+  "member": "200",
+  "outsider": "200",
+  "tmA": "403 Not available to the Taskmaster",
+  "tmB": "403 Not available to the Taskmaster",
+  "m1": "403 A minion may only update itself",
+  "m2": "403 A minion may only update itself"
+ },
+ "PUT /api/me/ai-use": {
+  "anon": "401 Not logged in",
+  "person": "400 ai must be one of claude, codex, gemini",
+  "member": "400 ai must be one of claude, codex, gemini",
+  "outsider": "400 ai must be one of claude, codex, gemini",
+  "tmA": "403 Not available to the Taskmaster",
+  "tmB": "403 Not available to the Taskmaster",
+  "m1": "403 A minion may only update itself",
+  "m2": "403 A minion may only update itself"
+ },
  "DELETE /api/me/avatar": {
   "anon": "401 Not logged in",
   "person": "200",

@@ -14,6 +14,12 @@ Status: being designed, 2026-12-01 (#2583).
   - Logins: "Plan login only". No Gemini API key.
   - When: "A switch, like Codex", adding "We should also use if for automatic code review like codex".
   - Where: "Everywhere Codex runs".
+- Cara, 2026-12-01, on #2583's second card:
+  - Both switches on: "One at a time". Turning on Gemini turns Codex off, and the other way round.
+  - Second-opinion reviews when someone has both: "Both".
+  - An image tool like Codex's: "Yes, include it".
+  - The build: "Split after the core". #2583 ships sign-in, the switch, minion and Taskmaster turns and the usage bar.
+    Follow-up minions start from its handoffs for app (contraption) turns, the second-opinion review, and the image tool.
 
 ## Why it is allowed now
 

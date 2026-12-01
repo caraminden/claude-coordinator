@@ -751,6 +751,7 @@ const ranAs = (id: number, name: string, cores: number) => ({
   ended_at: NOW - 3_600_000,
   cores,
   mem_gb: null,
+  trace: null,
 });
 
 test('same-label jobs: a runner still waiting for its job keeps its place next look, so the next one is sized as the next biggest (#2541)', () => {

@@ -23,8 +23,10 @@ const kinds = new Map<string, FitJob>([
   ['lint', lint],
 ]);
 const fitJob = (j: { name: string }) => kinds.get(j.name)!;
-// A job that bursts to 14 threads in one run of five: two of them beside 9 threads of own use pass 90% only when both do (1 in 25).
-const rare: FitJob = { profile: profileOf([[1, 1, 14, 14, 1, 1], ...Array.from({ length: 4 }, () => [1, 1, 1, 1, 1, 1])].map((r) => r.map((t) => [t, null] as [number, null]))), spec: 4 };
+// A job that bursts to 14 threads in one run of `n`: two of them beside 9 threads of own use pass 90% only when both do.
+const bursting = (n: number): FitJob => ({ profile: profileOf([[1, 1, 14, 14, 1, 1], ...Array.from({ length: n - 1 }, () => [1, 1, 1, 1, 1, 1])].map((r) => r.map((t) => [t, null] as [number, null]))), spec: 4 });
+// 1 in 49 draws: under the 1 in 20 allowed.
+const rare = bursting(7);
 
 test("the pool: on a PC with `fit`, fits() alone decides CPU room: booked sizes that say 0 free start a job, and free threads don't start a burst the PC can't take", () => {
   // Today's rule 6, Cara's 5:47 PM screenshot: two builds booked at 17 threads each say "0 free" at 12% CPU.
@@ -75,7 +77,7 @@ test("the owner's floor: the steady line at the share (70% while busy), the owne
   assert.match(start(desk({ used: 19, share: 0.7 })).why!, /^cara-desktop has no steady room for this build on top of the PC's own use \(steady use would be 24\.33 threads, over the share of 22\.4\)/);
   // Its owner lets CI use 4 threads: the build's steady 5.33 is past it.
   assert.equal(start(desk({ limit: 4 }), undefined, 4).why, 'too big for now: needs 5.3 threads, and the most CI may use on any machine for it is 4');
-  // A PC whose self-check halved its chance to nothing: a pair that passes 90% in 4% of the draws starts at 1 in 20, and waits at none.
+  // A PC whose self-check halved its chance to nothing: a pair that passes 90% in about 2% of the draws starts at 1 in 20, and waits at none.
   const beside = [{ ...rare, startedAt: NOW }];
   const pair = (risk?: number) =>
     poolPlace({ jobs: [job({ id: 1, scheme: PEEK, name: 'rare' })], machines: [pc({ id: 1, name: 'cara-desktop', limit: 32, fit: { place: desk({ used: 9 }), running: beside, ...(risk === undefined ? {} : { risk }) } })], now: NOW, lastStart: new Map(), warm: new Map(), fitJob: () => rare })[0];
@@ -113,7 +115,8 @@ test('the scheduler: on a place with `fit`, a CI ask with its kind is placed by 
 test('the pool and the scheduler answer the same for the same PC and job: the same seed, the same draws', () => {
   // A PC at the margin, where the draw decides: both placers must agree for every job id.
   const margin = desk({ used: 9 });
-  const mixed = rare;
+  // 1 in 16 draws: just past 1 in 20, so the 200 draws of one seed pass and another's don't.
+  const mixed = bursting(4);
   const running = [{ ...mixed, startedAt: NOW }];
   let starts = 0;
   for (let id = 1; id <= 40; id++) {

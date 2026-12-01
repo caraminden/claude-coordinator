@@ -235,7 +235,9 @@ test("CI's row says plainly when its Windows runner agent found no MSVC, and wha
     /^No MSVC here, so Rust schemes' Windows builds run on other PCs\. (Its owner can add|Install C\+\+ Build Tools adds) Visual Studio Build Tools \(C\+\+\) and the Windows SDK: about \d+ GB to download, \d+ GB on disk, 10 to 30 minutes\. The runner agent installs them itself; nobody needs to be at the PC\.$/,
   );
   // #2529: the install from the card shows its progress, and a failure its reason, with the button back.
-  const at = (msvc_install: unknown) => ({ id: 2, online: true, blocks: [], runner_agents: [{ os: 'windows', host: 'LAPTOP', since: 1, msvc: false, msvc_install }] }) as never;
+  const at = (i: Record<string, unknown>, tools = ['msvc']) => ({ id: 2, online: true, blocks: [], runner_agents: [{ os: 'windows', host: 'LAPTOP', since: 1, msvc: false, tools_install: { tools, ...i } }] }) as never;
+  // #2576: an install of other tools only isn't the C++ Build Tools'.
+  assert.deepEqual(standing(at({ state: 'running', since: Date.now() }, ['dotnet-8']), ci), { text: 'connected · no MSVC', tone: 'warn' });
   assert.deepEqual(standing(at({ state: 'running', since: Date.now() - 7 * 60_000 }), ci), { text: 'installing C++ Build Tools', tone: 'info' });
   assert.match(roleNote(at({ state: 'running', since: Date.now() - 7 * 60_000 }), ci) ?? '', /^Installing the C\+\+ Build Tools: 7 min so far, usually 10 to 30\. Nobody needs to be at the PC/);
   assert.equal(roleNote(at({ state: 'asked', since: Date.now() }), ci), 'Asking the PC to install the C++ Build Tools…');

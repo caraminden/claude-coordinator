@@ -118,8 +118,11 @@ const unset = (m, r) => {
 
 /** Its Windows runner agent found no MSVC (Visual Studio Build Tools' C++ tools), so Rust schemes' Windows builds skip it (#2390). @param {MachineRow} m */
 export const noMsvc = (m) => !!m.runner_agents?.some((a) => a.os === 'windows' && a.msvc === false);
-/** Its Windows runner agent's C++ Build Tools install from this card (#2529), or null. @param {MachineRow} m */
-const msvcInstall = (m) => current(m).runner_agents?.find((a) => a.os === 'windows')?.msvc_install ?? null;
+/** Its Windows runner agent's CI tools install (#2529, #2576) when it has the C++ Build Tools in it, or null. @param {MachineRow} m */
+const msvcInstall = (m) => {
+  const i = current(m).runner_agents?.find((a) => a.os === 'windows')?.tools_install;
+  return i?.tools.includes('msvc') ? i : null;
+};
 /** @param {MachineRow} m */
 const installing = (m) => ['asked', 'running'].includes(msvcInstall(m)?.state ?? '');
 // What the offer says it puts on the PC, measured on the Windows test box (#2529).
@@ -156,18 +159,18 @@ export function msvcButton(m, redraw) {
         class: 'secondary small',
         title: `Install Visual Studio Build Tools (C++) and the Windows SDK on ${m.name}: ${MSVC_SIZE}`,
         onclick: () => {
-          const was = agent()?.msvc_install ?? null;
+          const was = agent()?.tools_install ?? null;
           optimistic({
             key: `msvc-install:${m.id}`,
             apply: () => {
               const a = agent();
-              if (a) a.msvc_install = { state: 'asked', since: Date.now() };
+              if (a) a.tools_install = { state: 'asked', since: Date.now(), tools: ['msvc'] };
               redraw();
             },
             send: () => api(`api/machines/${m.id}/msvc-install`, { method: 'POST' }),
             undo: () => {
               const a = agent();
-              if (a) a.msvc_install = was;
+              if (a) a.tools_install = was;
               redraw();
             },
             label: `install the C++ Build Tools on ${m.name}`,

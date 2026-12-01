@@ -414,7 +414,8 @@ export interface CiProblem {
 export interface CiTools {
   catalog: { id: string; name: string; what: string; perf?: true }[];
   picked: string[];
-  machines: { name: string; vm: boolean; found: Record<string, boolean> | null }[];
+  /** `install`: Citadel's ask that its runner agent install tools there (src/tool-install.ts), or null. */
+  machines: { name: string; vm: boolean; found: Record<string, boolean> | null; install?: { state: 'asked' | 'running' | 'done' | 'failed'; since: number; tools: string[]; at?: number; why?: string } | null }[];
 }
 
 export interface CiScheme {

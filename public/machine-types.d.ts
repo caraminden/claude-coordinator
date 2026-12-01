@@ -201,7 +201,7 @@ export interface MachineRow {
     self_update?: boolean /** Windows: whether MSVC is there (#2390); null: not said yet. */;
     msvc?: boolean | null;
     /** Windows: its C++ Build Tools install from the CI card (#2529), null when none was asked for since Citadel started. */
-    msvc_install?: { state: 'asked' | 'running' | 'done' | 'failed'; since: number; at?: number; why?: string } | null;
+    tools_install?: { state: 'asked' | 'running' | 'done' | 'failed'; since: number; tools: string[]; at?: number; why?: string } | null;
     update?: { version: string; state: 'current' | 'waiting' | 'updating' | 'failed'; why: string; at: number } | null;
     latest?: string | null;
   }[];

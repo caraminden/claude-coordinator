@@ -8,8 +8,8 @@
 // address it was installed with, each checked against the SHA-256 Citadel sent before any is swapped in. It also
 // reports the PC's load every 30 seconds (#534, the samples below): read-only, through sample-load.ps1 on Windows and
 // /proc on Linux. The scripts fetch their own GitHub tokens from Citadel and never keep them; this file never sees one.
-// On Windows, when the PC's owner presses Install C++ Build Tools on the CI card, it runs install-msvc.ps1 (#2529, MsvcInstall
-// below), which fetches and runs only Microsoft's signed Build Tools installer.
+// On Windows it looks for the CI tools a scheme can pick and installs the ones Citadel asks for (#2529, #2576: tool-install.mjs,
+// beside it), each installer fetching only its maker's checked release.
 // It serves no MCP server, no workspace, no shell, and never restarts the PC.
 //
 //   node runner-agent.mjs <machines url> --token-file <file> [--log <file>]
@@ -24,8 +24,9 @@ import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { appendFileSync, closeSync, copyFileSync, existsSync, fstatSync, openSync, readFileSync, readSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, statfsSync, writeFileSync } from 'node:fs';
 import { cpus, freemem, hostname, totalmem } from 'node:os';
-import { dirname, join, win32 } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { INSTALLING, msvcHere, ToolInstall, toolsHere, writeToolsEnv } from './tool-install.mjs';
 
 const JOB_LIMIT_MS = 15 * 60_000;
 const TAIL_LINES = 450; // a logs job (#2443) prints up to 4 logs of 100 lines
@@ -665,8 +666,11 @@ export class SelfUpdate {
    *   exit?: (code: number) => void, get?: (url: URL, init?: RequestInit) => Promise<Response>, now?: () => number, log?: (line: string) => void }} opts
    */
   constructor({ jobs, slots, report, supervised, exit = (code) => process.exit(code), get = globalThis.fetch, now = Date.now, log = () => {} }) {
-    Object.assign(this, { jobs, slots, report, supervised, exit, get, now, log, dir: jobs.dir, target: null, running: false, said: '', waitingSince: 0, retryAt: 0, install: /** @type {{ running: boolean } | null} */ (null) });
+    Object.assign(this, { jobs, slots, report, supervised, exit, get, now, log, dir: jobs.dir, target: null, running: false, said: '', waitingSince: 0, retryAt: 0 });
   }
+
+  /** The CI tools install under way (tool-install.mjs ToolInstall), which a swap waits for. @type {{ running: boolean } | null} */
+  install = null;
 
   /** The SHA-256 of each file the target names, as they are here now; '' for one that isn't here. */
   local(names = Object.keys(this.target?.files ?? {})) {
@@ -722,7 +726,7 @@ export class SelfUpdate {
   busy() {
     if (this.jobs.busy) return this.jobs.busy;
     // A restart mid-install would lose its end (#2529): the installer runs on, but nobody would hear how it went.
-    if (this.install?.running) return INSTALLING_MSVC;
+    if (this.install?.running) return INSTALLING;
     const n = Object.keys(this.slots.slots).length;
     if (n) return `${n} one-job runner${n === 1 ? '' : 's'} to end`;
     if (this.slots.ticking) return "the slots' watch";
@@ -872,161 +876,6 @@ const RESTARTS_EVERY = 60;
 // MSVC is looked for again every this many samples (10 minutes), so Build Tools installed later are seen without a restart (#2390).
 const MSVC_EVERY = 20;
 
-/**
- * Whether MSVC's C++ tools are on this Windows PC (#2390): Rust's Windows builds link with its link.exe, and without it Git's
- * GNU `link` answers instead ("link: extra operand"). vswhere comes with every Visual Studio and Build Tools install since 2017.
- * link.exe alone isn't enough: it also needs the Windows SDK's libs, or the link fails with LNK1181 on dbghelp.lib (caras-laptop, a
- * Build Tools install half done), so a Windows 10/11 SDK with kernel32.lib and dbghelp.lib for x64 is looked for too.
- * Null when vswhere couldn't be run, so Citadel keeps the last word it had.
- * @param {(dir: string) => string[]} [list] the SDK's version folders, for tests
- */
-export async function msvcHere(run = runCommand, env = process.env, exists = existsSync, list = (dir) => readdirSync(dir)) {
-  const programs = env['ProgramFiles(x86)'] ?? 'C:\\Program Files (x86)';
-  const vswhere = join(programs, 'Microsoft Visual Studio', 'Installer', 'vswhere.exe');
-  if (!exists(vswhere)) return false;
-  const { code, output } = await run({ command: vswhere, args: ['-nologo', '-latest', '-products', '*', '-requires', 'Microsoft.VisualStudio.Component.VC.Tools.x86.x64', '-property', 'installationPath'] }, env, SAMPLE_LIMIT_MS);
-  if (code !== 0) return null;
-  if (output.trim() === '') return false;
-  // The SDK can live off its default folder (another drive, a standalone install): its installer records where.
-  const reg = await run({ command: 'reg', args: ['query', 'HKLM\\SOFTWARE\\Microsoft\\Windows Kits\\Installed Roots', '/v', 'KitsRoot10', '/reg:32'] }, env, SAMPLE_LIMIT_MS);
-  const recorded =
-    reg.code === 0
-      ? /KitsRoot10\s+REG_\w+\s+(.+)/
-          .exec(reg.output)?.[1]
-          .trim()
-          .replace(/[\\/]+$/, '')
-      : undefined;
-  // A key left by an SDK since moved or removed mustn't hide one in the default folder.
-  for (const root of new Set([recorded, join(programs, 'Windows Kits', '10')])) {
-    const found = root ? sdkHere(join(root, 'Lib'), exists, list) : false;
-    if (found !== false) return found;
-  }
-  return false;
-}
-
-/** Where the CI tools Citadel installs go (#2576): Godot's folder, named as its release zip is. */
-export const GODOT_EXE = 'C:\\Godot\\Godot_v4.7.2-stable_mono_win64\\Godot_v4.7.2-stable_mono_win64_console.exe';
-
-/**
- * Which of the CI tools a scheme can pick (src/ci-tools.ts, #2576) are on this Windows PC, beside MSVC's own look: the .NET 8
- * SDK (under Program Files, or a `dotnet` on SYSTEM's PATH), Godot 4.7.2 .NET (Citadel's folder, or any scheme's `GODOT=` in its
- * `<repo>.env` that names that release or says it is, #2360), and a GPU (a display device that isn't Microsoft's own, as
- * gpu.ps1 finds a test box's partition). A tool it couldn't look for is left out, so Citadel keeps its last word.
- * @param {(dir: string) => string[]} [list] a folder's names, for tests
- * @param {(file: string) => string} [read] a file's text, for tests
- */
-export async function toolsHere(run = runCommand, env = process.env, exists = existsSync, list = (dir) => readdirSync(dir), read = (file) => readFileSync(file, 'utf8')) {
-  /** @type {Record<string, boolean>} */
-  const found = {};
-  const sdks = (() => {
-    try {
-      return list(win32.join(env.ProgramFiles ?? 'C:\\Program Files', 'dotnet', 'sdk'));
-    } catch {
-      return [];
-    }
-  })();
-  if (sdks.some((v) => v.startsWith('8.'))) found['dotnet-8'] = true;
-  else {
-    const r = await run({ command: 'dotnet', args: ['--list-sdks'] }, env, SAMPLE_LIMIT_MS);
-    found['dotnet-8'] = r.code === 0 && r.output.split('\n').some((l) => l.trim().startsWith('8.'));
-  }
-  const pool = poolDir('windows', env);
-  const named = [GODOT_EXE];
-  try {
-    for (const f of list(pool).filter((n) => n.toLowerCase().endsWith('.env'))) {
-      for (const line of read(win32.join(pool, f)).split(/\r?\n/)) {
-        const m = /^\s*GODOT\s*=\s*"?([^"]+?)"?\s*$/i.exec(line);
-        if (m) named.push(m[1]);
-      }
-    }
-  } catch {}
-  let godot = false;
-  for (const exe of new Set(named.filter((x) => exists(x)))) {
-    if (/Godot_v4\.7\.2-stable_mono_/i.test(exe)) godot = true;
-    else godot = /^4\.7\.2\.stable\.mono/m.test((await run({ command: exe, args: ['--version'] }, env, SAMPLE_LIMIT_MS)).output);
-    if (godot) break;
-  }
-  found['godot-4.7.2-mono'] = godot;
-  const ps = join(env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-  const gpu = await run({ command: ps, args: ['-NoProfile', '-NonInteractive', '-Command', "@(Get-PnpDevice -Class Display -PresentOnly -ErrorAction SilentlyContinue | Where-Object { $_.FriendlyName -notlike 'Microsoft *' }).Count"] }, env, SAMPLE_LIMIT_MS);
-  const count = Number(gpu.output.trim().split('\n').at(-1));
-  if (gpu.code === 0 && Number.isInteger(count)) found.gpu = count > 0;
-  return found;
-}
-
-/** Whether (null: can't tell) a Windows 10/11 SDK under `lib` (Windows Kits\10\Lib) has the x64 libs a Rust link needs (#2390). */
-function sdkHere(lib, exists, list) {
-  let versions;
-  try {
-    versions = list(lib);
-  } catch (e) {
-    // No Kits folder means no SDK; any other error (a locked folder) gives no word, as a vswhere failure does.
-    return /** @type {{ code?: string }} */ (e).code === 'ENOENT' ? false : null;
-  }
-  // x64 libs: Rust's x86_64-pc-windows-msvc target. An arm64-only PC would read as no MSVC, costing only where jobs go.
-  return versions.some((v) => ['kernel32.lib', 'dbghelp.lib'].every((f) => exists(join(lib, v, 'um', 'x64', f))));
-}
-
-// ---- Installing MSVC when asked (#2529; Cara, 2026-11-30: "Why cant this be done automatically like the rest of the setup is supposed to be??") ----
-// The owner's click on the CI card sends { msvc_install: true }; the agent, as SYSTEM, runs install-msvc.ps1 (Microsoft's Build
-// Tools installer, quiet, so no UAC prompt) outside the job lock, as it takes 10 to 30 minutes and CI goes on meanwhile.
-export const MSVC_INSTALL_MS = 90 * 60_000;
-export const MSVC_BEAT_MS = 60_000;
-const INSTALLING_MSVC = 'installing the C++ Build Tools';
-
-export class MsvcInstall {
-  /**
-   * `report(body)` tells Citadel where it stands: { state: running | done | failed, since, why?, msvc? }; `found(msvc)` gives the
-   * sampler the new word.
-   * @param {{ dir: string, os?: string, run?: typeof runCommand, look?: () => Promise<boolean | null>, report: (body: object) => unknown, found?: (msvc: boolean) => void, now?: () => number, log?: (line: string) => void }} opts
-   */
-  constructor({ dir, os = defaultOs(), run = runCommand, look = () => msvcHere(run), report, found = () => {}, now = Date.now, log = () => {} }) {
-    Object.assign(this, { dir, os, run, look, report, found, now, log, last: null, beat: null });
-  }
-
-  get running() {
-    return this.last?.state === 'running';
-  }
-
-  /** Sends the last state again: on each connect (a restarted Citadel forgot it) and every minute while it runs. */
-  say() {
-    if (this.last) void Promise.resolve(this.report(this.last)).catch(() => {});
-  }
-
-  /** Citadel's ask. A second while one runs is the same ask; resolves once the install has ended. */
-  async start() {
-    if (this.running) return this.say();
-    const since = this.now();
-    if (this.os !== 'windows') return this.end({ state: 'failed', since, why: 'only a Windows runner agent installs MSVC' });
-    this.last = { state: 'running', since };
-    this.say();
-    this.beat = setInterval(() => this.say(), MSVC_BEAT_MS);
-    this.beat.unref?.();
-    this.log('Installing the C++ Build Tools, as the owner asked on the Machines page.');
-    try {
-      const ps = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-      const { code, output } = await this.run({ command: ps, args: ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', join(this.dir, 'install-msvc.ps1')] }, process.env, MSVC_INSTALL_MS);
-      const said = /install-msvc: (.+)$/.exec(output.trim().split('\n').at(-1) ?? '')?.[1]?.trim();
-      if (code !== 0 && code !== 3010) return this.end({ state: 'failed', since, why: redact(said ?? (output.trim().split('\n').at(-1) || `exit ${code}`)).slice(0, 300) });
-      // The installer said done: the word that sends Rust builds here is msvcHere's, at once rather than in 10 minutes.
-      const msvc = await this.look();
-      if (msvc !== null) this.found(msvc);
-      if (msvc === true) return this.end({ state: 'done', since, msvc, ...(code === 3010 ? { why: 'a restart of the PC finishes it' } : {}) });
-      return this.end({ state: 'failed', since, ...(msvc === null ? {} : { msvc }), why: code === 3010 ? 'the installer wants the PC restarted before the C++ tools are found' : 'the installer said done, but the C++ tools or the Windows SDK still aren’t found' });
-    } catch (err) {
-      return this.end({ state: 'failed', since, why: err.message });
-    }
-  }
-
-  end(last) {
-    clearInterval(this.beat);
-    this.beat = null;
-    this.last = { ...last, at: this.now() };
-    this.log(`C++ Build Tools install: ${last.state}${last.why ? `: ${last.why}` : ''}`);
-    this.say();
-  }
-}
-
 /** Idle and total CPU time over every core, in ms: two of these give the CPU % between them. */
 export function cpuTimes(list = cpus()) {
   let idle = 0;
@@ -1169,8 +1018,8 @@ function runnerIdentity(dir, read = readFileSync) {
 
 /** Takes samples: it remembers the last look, so each sample's percentages cover the time since the one before. */
 export class Sampler {
-  constructor({ os = defaultOs(), dir, run = runCommand, identity = runnerIdentity, now = Date.now, times = cpuTimes, procs = linuxProcs, msvc = () => msvcHere(run), tools = () => toolsHere(run) } = {}) {
-    Object.assign(this, { os, dir, run, identity, now, times, procs, msvcLook: msvc, msvc: null, toolsLook: tools, tools: null, last: null, count: 0, names: new Map() });
+  constructor({ os = defaultOs(), dir, run = runCommand, identity = runnerIdentity, now = Date.now, times = cpuTimes, procs = linuxProcs, msvc = () => msvcHere(run), tools = () => toolsHere(run), toolsEnv = () => writeToolsEnv() } = {}) {
+    Object.assign(this, { os, dir, run, identity, now, times, procs, msvcLook: msvc, msvc: null, toolsLook: tools, tools: null, toolsEnv, last: null, count: 0, names: new Map() });
   }
 
   /** What only the platform can say: the process list, and on Windows the rest of sample-load.ps1's line. */
@@ -1194,6 +1043,10 @@ export class Sampler {
       // The CI tools' look (#2576) on the same clock; a failed look keeps the last word.
       const got = await this.toolsLook().catch(() => ({}));
       if (Object.keys(got).length) this.tools = { ...this.tools, ...got }; // a failed look keeps the last word rather than sending none
+      // Citadel's lines for the slots' .env (#2576), on the same clock: a tool put where Citadel puts it, by hand too, gets its line.
+      try {
+        this.toolsEnv();
+      } catch {}
     }
     return {
       ...(this.msvc === null ? {} : { msvc: this.msvc }),
@@ -1440,18 +1293,27 @@ async function main() {
   });
   setInterval(() => updater.check().catch((err) => log(`Update check failed: ${err.message}`)), UPDATE_TICK_MS);
   const sampler = new Sampler({ os, dir: jobs.dir });
-  // The C++ Build Tools install its owner asked for (#2529): its state goes to Citadel as it changes, and every minute while it runs.
-  const install = new MsvcInstall({
+  // The CI tools Citadel asks for (#2529, #2576): the state goes to Citadel as it changes, and every minute while it runs.
+  const install = new ToolInstall({
     dir,
     os,
+    run: runCommand,
+    redact,
     log,
-    found: (msvc) => (sampler.msvc = msvc),
+    look: async () => {
+      const msvc = await msvcHere(runCommand);
+      return { ...(await toolsHere(runCommand)), ...(msvc === null ? {} : { msvc }) };
+    },
+    found: ({ msvc, ...tools }) => {
+      if (msvc !== undefined) sampler.msvc = msvc;
+      sampler.tools = { ...sampler.tools, ...tools };
+    },
     report: async (body) => {
       try {
-        const res = await fetch(new URL('/api/machines/runner-msvc', appUrl), { method: 'POST', headers: { ...auth, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-        if (!res.ok) log(`Citadel didn't take the C++ Build Tools install's state: ${res.status}`);
+        const res = await fetch(new URL('/api/machines/runner-install', appUrl), { method: 'POST', headers: { ...auth, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+        if (!res.ok) log(`Citadel didn't take the CI tools install's state: ${res.status}`);
       } catch (err) {
-        log(`Couldn't send the C++ Build Tools install's state: ${err.message}`);
+        log(`Couldn't send the CI tools install's state: ${err.message}`);
       }
     },
   });
@@ -1523,8 +1385,8 @@ async function main() {
           fastUntil = Date.now() + RESTART_FAST_MS;
         } else if (msg.runners) {
           answer(msg.runners);
-        } else if (msg.msvc_install === true) {
-          install.start().catch((err) => log(`C++ Build Tools install failed: ${err.message}`));
+        } else if (msg.tools_install) {
+          install.start(msg.tools_install).catch((err) => log(`CI tools install failed: ${err.message}`));
         } else if (msg.disk) {
           disk.set(msg.disk);
         } else if (typeof msg.pool === 'boolean') {

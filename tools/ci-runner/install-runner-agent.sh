@@ -14,7 +14,7 @@
 #      and turns systemd-timesyncd off where WSL itself keeps the clock, because two keepers skew it (#542);
 #   2. installs what the agent and the runners need from the distro's archive (Node, git, curl, the runner's libicu);
 #      on a Linux without apt it names what to install and stops;
-#   3. downloads runner-agent.mjs, list-runners.sh, runner-slot.sh and launch-slot.sh from Citadel into
+#   3. downloads runner-agent.mjs, tool-install.mjs, list-runners.sh, runner-slot.sh and launch-slot.sh from Citadel into
 #      /opt/citadel-runner-agent, root's alone, and prints their SHA-256 (after a deploy the agent fetches the ones that
 #      changed itself, checks each against the SHA-256 Citadel sends, and swaps them in between jobs: #2310);
 #   4. keeps the machine token in a file there;
@@ -103,7 +103,7 @@ systemctl stop citadel-runner-agent 2>/dev/null || true
 install -d -m 700 -o root -g root "$dir"
 # An update the agent had under way, or one it rolled back, ends with this install (#2310).
 rm -f "$dir/update.json" "$dir/update-failed.json" "$dir"/*.old "$dir"/*.new
-for f in runner-agent.mjs ci-runner/list-runners.sh ci-runner/runner-slot.sh ci-runner/launch-slot.sh; do
+for f in runner-agent.mjs ci-runner/tool-install.mjs ci-runner/list-runners.sh ci-runner/runner-slot.sh ci-runner/launch-slot.sh; do
   to=$dir/${f#ci-runner/}
   curl -fsSL -o "$to" "$url/$f" || die "Couldn't download $url/$f"
   chmod 600 "$to"

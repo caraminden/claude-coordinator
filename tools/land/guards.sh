@@ -242,8 +242,14 @@ burn_new() {
       echo "$i $f"
       break
     done
-  done < <(awk 'match($0, /test at [^ ]+:[0-9]+:[0-9]+/) { f = substr($0, RSTART + 8, RLENGTH - 8); sub(/:[0-9]+:[0-9]+$/, "", f); next }
-    f != "" { if (i = index($0, "✖ ")) { n = substr($0, i + length("✖ ")); sub(/ \([0-9.]+ms\).*$/, "", n); print f "\t" n } f = "" }' <<<"$failed" | sort -u) | sort -u
+  done < <(failing_cases <<<"$failed") | sort -u
+}
+
+# The failing cases a node --test log on stdin names, "<file>\t<case>" a line, sorted: its summary says
+# "test at <file>:<line>:<col>", then "✖ <case> (<ms>)" (CI's lines carry gh's "<job>\t<step>\t<time> " before them).
+failing_cases() {
+  awk 'match($0, /test at [^ ]+:[0-9]+:[0-9]+/) { f = substr($0, RSTART + 8, RLENGTH - 8); sub(/:[0-9]+:[0-9]+$/, "", f); next }
+    f != "" { if (i = index($0, "✖ ")) { n = substr($0, i + length("✖ ")); sub(/ \([0-9.]+ms\).*$/, "", n); print f "\t" n } f = "" }' | sort -u
 }
 
 # <commit> <file> <case>: the file there has the case, named in quotes (a name built at run time is never found, so guessed).

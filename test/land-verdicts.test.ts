@@ -47,6 +47,7 @@ const BENCHED = [
   'train_alone',
   'burn_new',
   'has_case',
+  'failing_cases',
 ];
 // Functions that read $failed but decide nobody's fault themselves: each says why.
 const NOT_VERDICTS: Record<string, string> = {
@@ -83,7 +84,7 @@ writeFileSync(
   `#!/usr/bin/env bash
 case " $* " in *known-flakes.ts*) exec "$NODE_BIN" "$@" ;; esac
 at=$(cat .at)
-for c in $FAILS_AT; do [ "$c" != "$at" ] || { echo "✖ fails at $at"; exit 1; }; done
+for c in $FAILS_AT; do [ "$c" != "$at" ] || { echo "✖ fails at $at"; [ -z "$FAIL_NAMES" ] || { echo '✖ failing tests:'; while IFS= read -r n; do printf '\ntest at %s:1:1\n✖ %s (1.2ms)\n' "\${@: -1}" "$n"; done <<<"$FAIL_NAMES"; }; exit 1; }; done
 echo "✔ passes at $at"
 `,
 );
@@ -112,7 +113,7 @@ guess() { local hits; mapfile -t hits < <(train_suspects_of "$1"); echo "\${hits
 ${BENCHED.map(fn).join('\n')}
 `;
 
-type Case = { script: string; red?: string; failsAt?: string; shared?: string };
+type Case = { script: string; red?: string; failsAt?: string; shared?: string; failNames?: string[] };
 let n = 0;
 function run(c: Case): { out: string; log: string } {
   const out = tmp.path(`run${++n}`);
@@ -131,6 +132,7 @@ function run(c: Case): { out: string; log: string } {
       NODE_BIN: process.execPath,
       RED: c.red ?? '',
       FAILS_AT: c.failsAt ?? '',
+      FAIL_NAMES: (c.failNames ?? []).join('\n'),
       COORDINATOR_SHARED_DIR: c.shared ?? '',
       DEPLOY_DB: join(out, 'none.db'),
     },
@@ -219,6 +221,29 @@ for (const [ci, through] of [
 // Today's guess misses it: one-pacific imports nothing by a relative path, and the walk stops there before it reads the
 // test's text, which names server.ts, which #1415 changed (and #1385 didn't). So no suspects: the bisect.
 const C = `${log('44886957865')}\n${train('96ad1f03', '3db73c29', 1385, 1415)}\ntrain_chg`;
+// B2: #2541 (Dec 1, found by #2563): main failed one test in test/typecheck.test.ts, the ship failed that one and another in
+// the same file, and shipped through main's red, judged by file. Since #2570 the failing test names are compared: a test main
+// doesn't fail is the ship's own red. Here on run 44884401354's log: main fails A, the ship A and B in status-page.
+test("B2: a red main's file the ship fails a new test in is the ship's own red, named (#2541's shape)", () => {
+  const a = 'Investigate (#1273): an app tile goes to its home scheme, and the minion quoting its tag is the one on it';
+  const t = `${log('44884401354')}\ntip=3147c858 old=3147c858 own=own1414 branch=ticket/1414-x label=ticket/1414-x SHIPS=()`;
+  const b = `failed+=$'\\ntest\\tthe full suite\\t2026-11-21T08:25:30.1Z test at test/status-page.test.ts:400:1\\ntest\\tthe full suite\\t2026-11-21T08:25:30.1Z ✖ the B case (2.5ms)'`;
+  const go = { red: 'test/status-page.test.ts', failsAt: '3147c858' };
+  const held = run({ script: `${t}\n${b}\ntrain_main_red && echo through || echo "own red: \${main_red:-none}"`, ...go, failNames: [a] });
+  assert.equal(held.out, 'own red: none\n');
+  assert.doesNotMatch(held.log, /SHIPPING THROUGH/);
+  assert.match(held.log, /test\/status-page\.test\.ts fails on main's tip too, but this ship's CI run fails "the B case" there, which main doesn't/);
+  // The same tests main fails: ships through, as before.
+  const same = run({ script: `${t}\ntrain_main_red && echo through`, ...go, failNames: [a] });
+  assert.equal(same.out, 'through\n');
+  assert.match(same.log, /SHIPPING THROUGH MAIN'S RED: test\/status-page\.test\.ts/);
+  assert.doesNotMatch(same.log, /judged by file/);
+  // No names from main's rerun (here the fake names none): today's by-file rule, said so.
+  const blind = run({ script: `${t}\n${b}\ntrain_main_red && echo through`, ...go });
+  assert.equal(blind.out, 'through\n');
+  assert.match(blind.log, /SHIPPING THROUGH MAIN'S RED: .*judged by file, not by test name: no failing test named in test\/status-page\.test\.ts/);
+});
+
 test('C: a red only on files a rider changed: the walk stops, no suspects', () => {
   assert.equal(run({ script: `${C}\ntrain_real` }).out, 'test/one-pacific.test.ts\n');
   const r = run({ script: `${C}\nguess test/one-pacific.test.ts` });

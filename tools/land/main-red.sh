@@ -27,6 +27,19 @@ train_main_red() {
   git worktree remove --force "$wt" >/dev/null 2>&1 || true
   [ ${#reds[@]} -gt 0 ] || return 1
   behind_red "${reds[@]}" # a quick train's top at main's tip: its red, found by this train's run (tools/land/behind.sh)
+  local who="this train's" more flakes cases main ours new by='' fresh=''
+  [ ${#train_n[@]} -gt 0 ] || who="this ship's"
+  # By test name too (#2570; #2541 shipped a new failure in a file main failed): a case main's rerun doesn't fail is the
+  # run's own red. A file either log names no case in (a hang, a cut-off log) is judged by file, as before, said so.
+  cases=$(failing_cases <<<"$failed") main=$(failing_cases <"$state/main-red.log")
+  for f in "${reds[@]}"; do
+    ours=$(sed -n "s|^$f\t||p" <<<"$cases") new=$(sed -n "s|^$f\t||p" <<<"$main")
+    [ -n "$ours" ] && [ -n "$new" ] || { by+="${by:+, }$f"; continue; }
+    new=$(grep -vxF -f <(echo "$new") <<<"$ours" | sed 's/.*/"&"/' | paste -sd' ' -) || true
+    [ -z "$new" ] || fresh+="${fresh:+; }$f fails on main's tip too, but $who CI run fails $new there, which main doesn't"
+  done
+  [ -z "$fresh" ] || { say "not main's red alone: $fresh: its own red, judged as any red ($ci_url)"; retro_log "own red in main's red file · $label · $fresh · $ci_url"; return 1; }
+  [ -z "$by" ] || by=" (judged by file, not by test name: no failing test named in $by)"
   # Failed files with no verdict (not rerun, or the rerun killed) may be the train's own: they count as its other reds.
   mapfile -t -O "${#other[@]}" other < <(train_labels | sed -n 's/^\(not rerun\|killed (exit [0-9]*) when rerun alone\) //p') || true
   train_chg
@@ -36,8 +49,6 @@ train_main_red() {
     for i in "${hits[@]}"; do [ "$i" = 0 ] || [[ " ${touched[*]} " == *" ${train_br[$((i - 1))]} "* ]] || touched+=("${train_br[$((i - 1))]}"); done
   done
   main_red=$(sed 's/ /, /g' <<<"${reds[*]}") main_red_other=$(sed 's/ /, /g' <<<"${other[*]}") main_red_mine=$(sed 's/ /, /g' <<<"${mine[*]}") main_red_riders=${#train_n[@]}
-  local who="this train's" more flakes
-  [ ${#train_n[@]} -gt 0 ] || who="this ship's"
   # Passed-alone files go by #1419's rule: a known flake no ship changed is excused; a new one may be the train's own, and
   # the leak guard's red is never a flake. Either counts as another red: no ship through.
   flakes=$(train_labels | sed -n 's/^failed in the full run, passed alone //p' | paste -sd, - | sed 's/,/, /g') || true
@@ -59,7 +70,7 @@ train_main_red() {
     through_by[$tip]=$main_red rc=0
     [ -z "$flakes" ] || known_by[$tip]=$known_why
     say "=========================================================================="
-    say "SHIPPING THROUGH MAIN'S RED: $main_red fails run alone on main's tip $(git rev-parse --short "$old") here too, and it is the only real failure of $who CI run ($ci_url): no ship on it changed $main_red or what it imports, and its other failed files, if any, are known flakes (#1419). So it is no worse than main and ships as green$([ ${#train_n[@]} = 0 ] || echo ", all $((${#train_n[@]} + 1)) ships"). Main still needs a fix for $main_red, which ships separately; until then a new break in $main_red goes unseen"
+    say "SHIPPING THROUGH MAIN'S RED: $main_red fails run alone on main's tip $(git rev-parse --short "$old") here too, and it is the only real failure of $who CI run ($ci_url): no ship on it changed $main_red or what it imports, and its other failed files, if any, are known flakes (#1419). So it is no worse than main and ships as green$([ ${#train_n[@]} = 0 ] || echo ", all $((${#train_n[@]} + 1)) ships"). Main still needs a fix for $main_red, which ships separately; until then a test it already fails can break again unseen$by"
     say "=========================================================================="
     retro_log "shipped through main's red · $label · $main_red · $ci_url"
     return 0
@@ -72,7 +83,7 @@ train_main_red() {
     more+=", though the front, $branch, changed $main_red_mine or what it imports and it still fails, so it is refused"
   fi
   [ ${#touched[@]} = 0 ] || more+=" (${touched[*]} changed $main_red or what it imports, so the train doesn't ship through main's red)"
-  say "red on main too: not $who: $main_red fails run alone on main's tip $(git rev-parse --short "$old") here, so $more${main_red_other:+ (its other failures, $main_red_other, cannot be pinned on a ship while every run is red on the main ones, so it does not ship through)}. Main needs a fix for $main_red"
+  say "red on main too: not $who: $main_red fails run alone on main's tip $(git rev-parse --short "$old") here, so $more${main_red_other:+ (its other failures, $main_red_other, cannot be pinned on a ship while every run is red on the main ones, so it does not ship through)}. Main needs a fix for $main_red$by"
   retro_log "red on main too: not $who · $label · $main_red · $ci_url${main_red_other:+ · also red: $main_red_other}"
   train_drop
   return 0

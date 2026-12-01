@@ -104,7 +104,7 @@ export const SHIP_LIMITS = {
     'tools/land/train.sh': 30_000,
     'tools/land/early.sh': 15_000,
     'tools/land/blame.sh': 30_000,
-    'tools/land/main-red.sh': 10_000,
+    'tools/land/main-red.sh': 11_000, // +1,000 for #2570's same red by test name (GO_PENDING)
     'tools/land/rebase.sh': 15_000,
     'tools/land/gate.sh': 20_000,
     'tools/land/settings.sh': 10_000,
@@ -121,7 +121,8 @@ export const SHIP_LIMITS = {
   // +1,000 for #2350's starve check on runners that took a job but ran no step (Cara, 2026-11-28, on its ship card: "Ship it, raise the limit")
   // +1,000 for #2305's runner pool counts in the ship script's checks (Cara, 2026-11-29, on its ship card: "Ship it, raise the limit")
   // +1,000 for #2523's wait while the runner pool holds CI for room (Cara, 2026-11-30, on its ship card: "Ship it, raise the limit")
-  total: 264_000,
+  // +2,000 for #2570's same red by test name, in tools/land/main-red.sh (GO_PENDING)
+  total: 266_000,
   longLines: 176,
 };
 

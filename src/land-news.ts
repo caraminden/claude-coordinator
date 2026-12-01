@@ -120,6 +120,9 @@ export function landNews(output: string, name: (branch: string) => string): News
       news.push({ tone: 'bad', text: `${m[1]} is sent back: the train without it passed ${list(m[2].split(', ').map(short))}, and no pulled ship failed it alone` });
     } else if ((m = s.match(/^(\S+) steps aside: /))) {
       news.push({ tone: 'warn', text: `${name(m[1])} steps aside: the next ship in line runs the train with what is left` });
+    } else if ((m = s.match(/^not main's red alone: (.*): its own red, judged as any red/))) {
+      // #2570: main's red file, but a test in it main doesn't fail: the ship's own red, named
+      news.push({ tone: 'bad', text: `Not just main's red: ${m[1].replace(/\S+\.test\.ts/g, short)}` });
     } else if ((m = s.match(/^red on main too: (not .*?): (.*?) fails run alone on main's tip/))) {
       slow = null;
       done();

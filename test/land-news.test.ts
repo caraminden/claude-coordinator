@@ -153,6 +153,11 @@ test("a red on main too says it isn't the ship's, with what main needs", () => {
   assert.deepEqual(n.at(-1), { tone: 'warn', text: "Red on main too, not this train's: x; main needs a fix" });
 });
 
+test("a ship failing a new test in main's red file is told its own red, naming the test (#2570)", () => {
+  const n = landNews([...front, ...red.slice(0, -1), `land: not main's red alone: test/x.test.ts fails on main's tip too, but this ship's CI run fails "B" there, which main doesn't: its own red, judged as any red (${url}/1)`].join('\n'), name);
+  assert.deepEqual(n.at(-1), { tone: 'bad', text: `Not just main's red: x fails on main's tip too, but this ship's CI run fails "B" there, which main doesn't` });
+});
+
 test('suspects: the ships pulled off the train replace the bisect line, naming each with its failing tests (G2)', () => {
   const sus =
     'land: suspects: #1331 (test/memory.test.ts, test/a.test.ts; failed alone: sent back), #1351 (test/b.test.ts; a guess: waits for the verdict): CI is red on the ship train (' +

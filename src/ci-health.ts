@@ -83,6 +83,7 @@ import {
   DISPATCH_SINCE,
   refusedProblems,
   strandedProblems,
+  oversizeProblems,
   hungProblems,
   starvedProblems,
   ranSince,
@@ -308,6 +309,8 @@ export interface CiHealthDeps {
   poolRefusals?: (p: Project) => { machine: string; why: string }[];
   /** #2385: a pool scheme's queued jobs whose labels no runner serves (src/runner-pool.ts stranded). */
   poolStranded?: (p: Project) => { job: string; labels: string[] }[];
+  /** #2554: a pool scheme's job kinds too big for a machine lending their kind of job (src/runner-pool.ts oversize). */
+  poolOversize?: (p: Project) => { job: string; size: number; take: string[]; smallest: { machine: string; threads: number } }[];
   /** #2231: a scheme's retro-log lines from `since` (its ship script's fallbacks); none, and no fallbacks show or ring. */
   retro?: (project: Project, since: number, now: number) => Promise<RetroLine[]>;
   /** #2231: each poll's ship runs' push-to-verdict, for the Numbers tab (CiNumbers.own); none, and they aren't kept. */
@@ -416,7 +419,7 @@ export class CiHealth {
    */
   private async wakeFor(p: Project, problems: Problem[], key: string, now: number) {
     if (!this.deps.tell) return;
-    const ringing = problems.filter((x) => (!x.quiet || x.held != null) && !x.shared);
+    const ringing = problems.filter((x) => (!x.quiet || x.held != null || x.tell) && !x.shared);
     const woke = (this.store.getSetting<string[]>(key) ?? []).filter((k) => ringing.some((x) => x.key === k));
     if (quietUntil(now) === null) {
       for (const x of ringing.filter((x) => !woke.includes(x.key))) if (this.say(p, x.key, await this.wakeText(p, x), true, (e) => this.wokeAt(`${p.id}:${x.key}`, p.id, e))) woke.push(x.key);
@@ -462,7 +465,11 @@ export class CiHealth {
     const run = x.key.startsWith('red:') ? x.title.match(/run (\d+)/)?.[1] : undefined;
     const facts = x.key === 'land:fallback' ? (await this.parts([{ scheme: p.name, problem: x, id: p.id }], this.store.getSetting<LandWatch>(LAND_WATCH)))[0]?.facts : undefined;
     const steps = WAKE_STEPS.replace('name this problem in its brief', run ? `put run ${run} in its brief` : 'name this problem in its brief');
-    const rings = x.held != null ? steps.replace("People's phones ring for this.", `People's phones ring for this at ${clock(x.held)} if it's still open${x.key.startsWith('red:') ? ' and no minion names the run' : ''}.`) : steps;
+    const rings = x.tell
+      ? "Nobody's phone rings for this: nothing is broken, but it costs the scheme's CI time. Start a minion for the fix below; if it isn't the scheme's to change, ask its people with a card."
+      : x.held != null
+        ? steps.replace("People's phones ring for this.", `People's phones ring for this at ${clock(x.held)} if it's still open${x.key.startsWith('red:') ? ' and no minion names the run' : ''}.`)
+        : steps;
     return `${p.name}: ${itemText(x)}${facts ? `\nRuns: ${facts}` : ''}\n${rings} The CI page: ${ciPage(p.id)}`;
   }
 
@@ -626,6 +633,7 @@ export class CiHealth {
     for (const g of deadGroups(all)) out.push(deadProblem(g, await this.reason(slug, g.dead.at(-1)!, as)));
     if (!this.deps.pool?.(p)?.length) out.push(...refusedProblems(p, this.deps.poolRefusals?.(p) ?? []));
     out.push(...strandedProblems(p, this.deps.poolStranded?.(p) ?? []));
+    out.push(...oversizeProblems(p, this.deps.poolOversize?.(p) ?? []));
     out.push(...hungProblems(all, now, this.deps.longs?.() ?? []));
 
     const branch = (await this.read(`repos/${slug}`, as))?.default_branch ?? 'main';

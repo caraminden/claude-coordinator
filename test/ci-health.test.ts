@@ -328,6 +328,7 @@ function world({ delve = false } = {}) {
     pool: ((p: { id: number }) => able.get(store.getProject(p.id)?.name ?? '') ?? null) as ((p: { id: number }) => string[] | null) | undefined,
     poolRefusals: ((p: { id: number }) => (refused.get(store.getProject(p.id)?.name ?? '') ?? []).map((machine) => ({ machine, why: 'this agent only adds, lists and removes runners' }))) as ((p: { id: number }) => { machine: string; why: string }[]) | undefined,
     poolStranded: undefined as ((p: { id: number }) => { job: string; labels: string[] }[]) | undefined,
+    poolOversize: undefined as ((p: { id: number }) => { job: string; size: number; take: string[]; smallest: { machine: string; threads: number } }[]) | undefined,
   };
   return { store, peek, gh, puts, parts, from, quiet, links, mandateUp, deps, able, refused, health: new CiHealth(store, deps) as CiHealth };
 }
@@ -422,6 +423,33 @@ test('#2385: a queued pool job whose labels no runner serves is a problem naming
   assert.equal(items.length, 1, 'one per job name');
   assert.match(items[0].title, /heavy asks for peek-auras-heavy, which no runner serves/);
   assert.match(items[0].fix!, /peek-auras-ci/);
+});
+
+test("#2554: a job kind too big for a machine lending it is a quiet problem that wakes its scheme's Taskmaster once, never people's phones", async () => {
+  const w = world();
+  const told: [string, string][] = [];
+  w.deps.pool = (p) => (p.id === w.peek.id ? ['cara-desktop', 'caras-laptop'] : null);
+  w.deps.poolOversize = (p) => (p.id === w.peek.id ? [{ job: 'build', size: 20, take: ['cara-desktop'], smallest: { machine: 'caras-laptop', threads: 16 } }] : []);
+  w.health = new CiHealth(w.store, { ...w.deps, tell: (p, text) => (told.push([p.name, text]), true) });
+  w.gh.runners = [desk('online')];
+  const t = NOW + 10 * HOUR; // daytime: no overnight hold
+  await w.health.tick(t);
+  await w.health.tick(t + 10 * MIN);
+  const [peek] = w.health.snapshot(() => true);
+  const item = peek.problems.find((x) => x.key.startsWith('pool-oversize:'));
+  assert.ok(item, 'a problem names it');
+  assert.match(item!.title, /Peek Auras's build books 20 threads, so only cara-desktop can take it/);
+  assert.match(item!.fix!, /16 threads or fewer.*citadel:ci-store/);
+  assert.equal(item!.quiet, true, "people's phones don't ring");
+  assert.deepEqual(
+    told.map(([p, text]) => [p, /build books 20 threads/.test(text), /Nobody's phone rings/.test(text)]),
+    [['Peek Auras', true, true]],
+    'its Taskmaster, once over two polls',
+  );
+  assert.ok(
+    w.puts.filter(([, key]) => key.includes('pool-oversize')).every(([, key]) => w.quiet.includes(key)),
+    'any Mandate item for it is quiet',
+  );
 });
 
 test('a quieted workflow whose last run on main failed keeps its verdict on the page, marked quiet, and makes no problem (TWIReader #990)', async () => {

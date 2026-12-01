@@ -2170,6 +2170,7 @@ const ciHealth = new CiHealth(store, {
   pool: (p) => runnerPool.able(p.id),
   poolRefusals: (p) => runnerPool.refusals(p.id),
   poolStranded: (p) => runnerPool.stranded(p.id),
+  poolOversize: (p) => runnerPool.oversize(p.id),
   get: ghGet,
   as: (p) => (p.repo_dir ? githubOf(p.repo_dir) : undefined),
   // shortcut: compares against the clone's local branch, so a scheme whose clone lags GitHub's main gets its last green late; read origin's ref too if one does.

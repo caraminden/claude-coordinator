@@ -36,6 +36,8 @@ export interface Problem {
   onIt?: string;
   /** Informational: a plain item, never an alarm. */
   quiet?: boolean;
+  /** Quiet for people, but its Taskmaster is woken once as it opens (#2554): worth a minion, not a phone call. */
+  tell?: boolean;
   /**
    * #1662 (Cara's pick, 2026-11-22: "After the wait, if nobody's on it"): quiet while its Taskmaster, woken at once, gets someone
    * on it; it rings at this time if it is still open. Set only while it waits.
@@ -162,6 +164,26 @@ export function strandedProblems(p: { id: number; name: string }, jobs: { job: s
     });
   }
   return out;
+}
+
+/**
+ * #2554: a job kind that books more threads than a PC lending its kind of job (src/runner-pool.ts oversize) waits for the
+ * bigger one while the smaller sits idle. Quiet: nothing is broken, so it wakes the scheme's Taskmaster once (`tell`) to
+ * start a minion that splits it (the rule: kit/skills/ci-store, "Size each job to fit every lender").
+ */
+export function oversizeProblems(p: { id: number; name: string }, jobs: { job: string; size: number; take: string[]; smallest: { machine: string; threads: number } }[]): Problem[] {
+  return jobs.map(({ job, size, take, smallest }) => {
+    const who = take.length ? `only ${take.join(' and ')} can take it` : 'no machine lending it CI can take it at that size';
+    return {
+      key: `pool-oversize:${p.id}:${job}`,
+      quiet: true,
+      tell: true,
+      title: `CI: ${p.name}'s ${job} books ${size} threads, so ${who}`,
+      why: `${smallest.machine} lends ${p.name} CI with ${smallest.threads} threads, so it can never take ${job}, which waits for a bigger machine while it sits idle`,
+      fix: `split ${job} into jobs of ${smallest.threads} threads or fewer each, sharing one build rather than compiling twice (citadel:ci-store, "Size each job to fit every lender"); its next runs relearn the size`,
+      plain: { what: `${p.name}'s ${job} job is too big for ${smallest.machine}, so it waits for ${take.length ? take.join(' and ') : 'a bigger machine'}`, next: `A minion splits it into smaller jobs; this clears once the new jobs have run` },
+    };
+  });
 }
 
 /** The minutes a long job may run: its command's DEADLINE_MIN=<n> when it sets one, else LONG_MINUTES (the run's own time limit, 6 h). */

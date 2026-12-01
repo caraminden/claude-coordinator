@@ -148,7 +148,7 @@ ignored finding as a note, never a blocker.
   card (a shot flow that timed out in 3 of 4 runs). A shot is the window's size, so a view taller than it needs
   `--before` to scroll.
 - `--sweep` really clicks: run the script against a dev copy or preview, never live data, and `--ignore` a control
-  that sends, runs or approves something real (only delete, remove and sign-out labels are skipped for you).
+  that sends, runs or approves something real (only delete, remove, sign-out, log-out, discard, erase and destroy labels are skipped for you).
 - What happens over time can't be seen in a still: a layout shift when a status changes (rule 13),
   motion, focus order. The script's `--click` covers the click; the rest stays with the author's own
   check (`citadel:contraption-ui`, `references/status.md`).

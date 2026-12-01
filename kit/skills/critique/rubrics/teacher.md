@@ -10,7 +10,7 @@ effort: high
 
 A **teacher** judges nothing. A critic's `on_fail` names it ("teacher after 2 fails, person after
 3"), and `citadel:critique` step 5 then briefs `citadel:professor` with this entry's text as the
-scheme's own rules for fixes. It has no `when:`: it runs only when a critic hands off to it. A
+scheme's own rules for fixes. Its `when:` never fires: it runs only when a critic hands off to it. A
 scheme's `teacher` entry `extends:` this and puts what is its own below; the kit's professor
 supplies the method (name the cause, diagnose down to the source, prescribe typed fixes).
 

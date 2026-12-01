@@ -37,6 +37,7 @@ frontmatter) and saves it with every verdict.
 | `system` | the rubric's body, then the output contract (section 3) | |
 | `prompt` | the item, the ask it answered, and its source, each under its own label, the source with locations (`line 41:`, `row 812:`) | |
 | `model` | `haiku` per item; a Codex model for a gate (section 6) | |
+| `blind` | `true` on a Claude grader; left out for a Codex gate | `system` then replaces Claude Code's own system prompt instead of adding to it: fewer tokens, no app context; a blind turn is always fresh, gets no machines, and refuses a Codex model. |
 | `mcp` | `[]` | Blind: the grader sees only the prompt. It can't read the app's data or fetch the source again. |
 | `agents`, `webSearch` | `false` | No Grunts, no web. |
 | `machines` | `false` (the default) | No person's machines: a turn gets them only with `machines: true`. |
@@ -48,7 +49,7 @@ part of the ask, give the evidence for that (the fetch's status and URL) under i
 
 One item a turn, with all its claims. Items that share one source may go up to 6 a turn: then the
 reply is a JSON array of section 3's object, one per item, each with the item's id. Read the cost off the `end` event's `usage`: Claude Code's own system prompt rides
-along on every turn, so measure before trusting the report's ~$0.001 an item on Haiku.
+along on every turn not sent `blind: true`, so measure before trusting the report's ~$0.001 an item on Haiku.
 
 ## 3. The verdict, as JSON
 

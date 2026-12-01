@@ -13,8 +13,8 @@ report, a card and a handoff for each batch picked.
 
 ## 0. Rules
 
-- **One full suite at most, and never while that scheme is shipping.** Better still, take timings from a CI log
-  that already exists.
+- **No full suite on the scheme's host.** Take per-file timings from the latest green CI run's log, or
+  dispatch one (`gh workflow run`).
 - **Raw output stays in the minion's `$TMPDIR`:** logs, per-Grunt reports and timing tables. Only the report and
   the handoffs go in the shared folder.
 - **Don't touch files that sit in a pipeline lane,** if the scheme keeps one. Mark their findings "lane".
@@ -109,7 +109,8 @@ coverage is too slow or not available.
 
 ## 4. Report, card, handoffs (~15 min)
 
-1. **Write one report:** `reports/test-audit-<scheme>-<yyyy-mm>.md`. Keep it short and scannable:
+1. **Write one report:** `reports/test-audit-<yyyy-mm>.md` in the scheme's shared folder. Keep it short and scannable:
+   - the commit it audited (the next audit diffs from it);
    - the numbers;
    - the bucket counts;
    - the 15 slowest files;

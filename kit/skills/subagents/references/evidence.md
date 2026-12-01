@@ -4,7 +4,9 @@ Part of `citadel:subagents`, opened by name from its SKILL.md.
 
 ## Why the rows
 
-- Judging Grunts run on Opus: on Delve's art critic Opus caught about 9 of 13 of Cara's notes,
+- Judgment calls that steer work run on Opus (fresh-eyes, finding-checker, professor, the high-risk
+  review, and taste critics by their rubric's default); the routine reviewer and rule critics run on
+  Sonnet. On Delve's art critic Opus caught about 9 of 13 of Cara's notes,
   Sonnet 5. The stalled-worker row is Cara's (2026-11-14, "Widen to known-shape work"), the same
   tier Citadel's model table gives minions.
 - The high-risk reviewer is Opus at high, not Fable: on 8 past high-risk diffs Opus caught 10 of

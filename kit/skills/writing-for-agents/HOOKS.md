@@ -27,9 +27,9 @@ Prefer a narrow matcher and the end of a turn over every call.
 | `test-first.ts` | PostToolUse on edits, Bash (runs inside `run.ts`) | A source edit before any red test run | reminds, once per session |
 | `any-nudge.ts` | PostToolUse on Write, Edit, MultiEdit to a `.ts`/`.tsx` file (runs inside `run.ts`) | An edit that raises the file's count of explicit `any`, `as unknown as` and `@ts-ignore`-style comments (#1789) | adds context, each time |
 | `flail-brake.ts` | PostToolUse on edits, Bash (runs inside `run.ts`) | Same test red three times with no edit | reminds, once per streak |
-| `batch-nudge.ts` | PostToolUse on Read, Grep, Glob, Bash, edits (runs inside flail-brake.ts) | Third single read-only call in a row, even-numbered minions only; a one-week trial (#1278) | reminds, once per run |
+| `batch-nudge.ts` | PostToolUse on Read, Grep, Glob, Bash, edits (runs inside flail-brake.ts) | Third single read-only call in a row, even-numbered minions only; a trial (#1278, live 2026-11-20, planned for a week; the code sets no end date) | reminds, once per run |
 | `retro-log.ts` | PostToolUse on Bash (inside `run.ts`), Stop, SubagentStop | Writes the retro log the other modes count into | counts |
-| `run.ts` | PostToolUse on Bash, file tools, Read, Grep, Glob | Runs test-first, any-nudge, flail-brake (with batch-nudge), retro-log and seen.ts in one node process, in hooks.json's old order (#1296) | as each check |
+| `run.ts` | PostToolUse on Bash (and PostToolUseFailure on Bash), file tools, Read, Grep, Glob | Runs test-first, any-nudge, flail-brake (with batch-nudge), retro-log and seen.ts in one node process, in hooks.json's old order (#1296) | as each check |
 | `hook-input.ts` | none: not a hook | The types of the hook input and transcript lines the hooks read (#1799) | none |
 | `seen.ts` (inside `run.ts`) | PostToolUse, Bash and Read | File lines already in context, unchanged, aren't printed again | rewrites the output |
 | `after-compact.sh` | SessionStart after a compaction | Puts back the branch, head, what it had read and its notes | reminds |
@@ -49,15 +49,15 @@ Prefer a narrow matcher and the end of a turn over every call.
 
 | Check | Where | What it does |
 | --- | --- | --- |
-| Brief lint | `src/brief-lint.ts`, on create_ticket | Warns when a brief has no person's quoted words or no "Done when" |
+| Brief lint | `src/brief-lint.ts`, on create_ticket | Warns when a brief has no person's quoted words, no "Done when", no "Already shipped on this" or no "Leave alone" |
 | Status line | `src/status-trailer.ts`, at a turn's end | Reads the reply's status line; clips an over-long note, reads `null` as state null |
-| Land preflight | `src/routes/tickets.ts`, on hand_off_land | Refuses a ship land.sh would refuse at once |
+| Land preflight | `src/ship-handoff.ts` (`checkHandoff`), on hand_off_land | Refuses a ship land.sh would refuse at once |
 
 ## A repo's own
 
 | Hook | Where | What it does |
 | --- | --- | --- |
-| Push guard | `tools/guard.sh` (`.claude/settings.json`, PreToolUse on Bash) and `.githooks/pre-push` | Refuses a push to main and a plain force push |
+| Push guard | `tools/guard.sh` (`.claude/settings.json`, PreToolUse on Bash and on the GitHub MCP file writes; installed at SessionStart) and `.githooks/pre-push` | Refuses a push to main, a plain force push, and a GitHub MCP file write to main |
 
 Other schemes add theirs in their own `.claude/settings.json` and `.githooks/` (the `citadel:scheme-setup` push guard
 is one); read the repo's before adding.

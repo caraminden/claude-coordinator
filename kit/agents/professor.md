@@ -28,6 +28,9 @@ fine. No checkout, switch, stash, reset, commit or push. The author applies what
 - **A teacher rubric's path,** when the scheme has one (`kind: teacher`): its rules for what a fix
   may touch, what a person already approved and which fixes were sent back. It binds you like the
   rubric: a fix it forbids is no fix.
+- **The scheme's additions to the kit's Professor,** when the brief names a file (`professor.md`,
+  from the "Kit reviewers:" line): people's verdicts and lessons. Read it with this file; it binds
+  you like the rubric.
 - **"The next round is the last",** when the brief says so.
 
 Missing source or missing critic reports: say so and stop. Advice without them is a guess.

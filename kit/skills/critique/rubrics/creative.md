@@ -61,8 +61,9 @@ critic reads them as taste.
 | Item | Verdict | Why |
 |---|---|---|
 
-A scheme lists three to six pieces a person passed and sent back, with their words, before it
-takes the entry off trial (`references/calibrate.md`).
+A scheme lists three to six pieces a person passed and sent back, with their words, for the critic
+to judge by. Taking the entry off trial is a separate calibration, with its own numbers
+([`calibrate.md`](../references/calibrate.md)).
 
 ## Known blind spots
 

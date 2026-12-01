@@ -15,8 +15,9 @@ so their `subagent_type` is `citadel:<name>` (`citadel:check-runner`, `citadel:f
 Every Grunt gets its model and effort on purpose, from its job (Cara, 2026-11-17: "Why should a
 grunt have the same effort or model as its parent? shouldnt we be making that decision
 intentionally?"). A kit agent pins both in its definition; every other Agent call passes `model`
-and `effort` from its job's row. The kit's grunt-model hook sends back a call that leaves either
-unset. Forks (`subagent_type: "fork"`) are the one exception: they run on the session's model by
+and `effort` from its job's row. The kit's grunt-model hook sends back a call with no model, or with
+no effort from the call, the definition or `CLAUDE_CODE_EFFORT_LEVEL`; on `Explore` and `general-purpose`
+a call with a model but no effort gets its row's effort filled in. Forks (`subagent_type: "fork"`) are the one exception: they run on the session's model by
 design.
 
 The tiers a whole minion gets, read from the table when this skill loaded (the rows below follow them for Grunts; a
@@ -51,12 +52,12 @@ scheme with Fable off gets them without Fable):
   `effort` beat the definition's: a high-risk review passes `opus` and `high` to the reviewer
   and `fable` and `medium` to the finding-checker, over their own pins. The `citadel:critic` gets
   both from its rubric (`citadel:critique`).
-- Effort left unset is an accident either way: a Grunt on the session's model runs at the
+- Effort left unset (where the hook doesn't fill it from a row) is an accident either way: a Grunt on the session's model runs at the
   session's level (high), and one on any other model at that model's default, medium. Nothing
   above high unless a person asks (xhigh only after a Fable run has failed twice; never max).
   Never put `effort` on a skill: it would hold for the rest of a long turn, and a switch
   mid-session may restart the prompt cache.
-- Why the rows are what they are (Opus for judging, the high-risk reviewer's A/B, Haiku's turn
+- Why the rows are what they are (Opus for judgment calls that steer work, the high-risk reviewer's A/B, Haiku's turn
   count) and how the cost works: `references/evidence.md`. A scheme's own agents and retuning a row:
   `references/more.md`.
 

@@ -1,6 +1,6 @@
 # Third-party skills
 
-Some skills in the Citadel kit are copies of two open-source packs, plus one rules file in
+Some skills in the Citadel kit are copies from a few open-source repos (the Copies table), plus one rules file in
 Citadel's repo; others carry ideas mined from more packs ("Mined, not copied" below). They are copied in,
 not installed as the upstream plugins, so every Citadel turn of every scheme loads the same
 set the same way, through the kit (`kit/README.md`).
@@ -21,19 +21,19 @@ next check diffs only what came after. Paths here are from the repo root.
 | DietrichGebert/ponytail | `skills/ponytail-debt/SKILL.md` | `96608e0` | `kit/skills/ponytail-review/DEBT.md` | MIT | moved, otherwise unchanged (#362) | `ebd8654` 2026-12-01 |
 | [mattpocock/skills](https://github.com/mattpocock/skills) | `skills/productivity/grilling/` | `4ae2317` | `kit/skills/grilling/` | MIT | adapted: a round is asked as decision cards where the session has a card tool, numbered questions elsewhere; the description also fires before design-shaped work (#1110's trigger evals); grill-with-docs' pairing with domain-modeling folded in as a record-as-you-go step | `fe3b143` 2026-12-01 |
 | mattpocock/skills | `skills/engineering/domain-modeling/` | `fe3b143` | `kit/skills/domain-modeling/` | MIT | adapted: glossary and decisions log from Project facts; upstream's `fe3b143` `ADR-FORMAT.md` change left out (see "Why the local changes") | `fe3b143` 2026-12-01 |
-| mattpocock/skills | `skills/engineering/codebase-design/` | `4ae2317` | `kit/skills/improve-codebase-architecture/` (`SKILL.md` as `CODEBASE-DESIGN.md`, plus `DEEPENING.md` and `DESIGN-IT-TWICE.md`) | MIT | adapted: "each with a fresh context window" also in `SKILL.md`'s pointer to DESIGN-IT-TWICE (#354); a references file of improve-codebase-architecture, its only caller, not its own skill: frontmatter dropped, and DEEPENING and DESIGN-IT-TWICE link `CODEBASE-DESIGN.md` where upstream links `SKILL.md` (#364) | `fe3b143` 2026-12-01 |
+| mattpocock/skills | `skills/engineering/codebase-design/` | `4ae2317` | `kit/skills/improve-codebase-architecture/` (`SKILL.md` as `CODEBASE-DESIGN.md`, plus `DEEPENING.md` and `DESIGN-IT-TWICE.md`) | MIT | adapted: "each with a fresh context window" also in `CODEBASE-DESIGN.md`'s pointer to DESIGN-IT-TWICE (#354); a references file of improve-codebase-architecture, its only caller, not its own skill: frontmatter dropped, and DEEPENING and DESIGN-IT-TWICE link `CODEBASE-DESIGN.md` where upstream links `SKILL.md` (#364) | `fe3b143` 2026-12-01 |
 | mattpocock/skills | `skills/engineering/diagnosing-bugs/` | `4ae2317` | `kit/skills/diagnosing-bugs/` | MIT | adapted: narrower description (the escalation from `bug-fixing`), glossary from Project facts and optional; three strikes, flaky tests, trigger hypotheses, fix-at-the-source and the perf branch's citadel-callgrind pointer added (see Ideas below) | `fe3b143` 2026-12-01 |
 | mattpocock/skills | `skills/engineering/improve-codebase-architecture/` | `4ae2317` | `kit/skills/improve-codebase-architecture/` | MIT | adapted: model-invoked; headless output; glossary and decisions log from Project facts; asks (candidate pick, ADR offer) are `ask_question` cards, not prose; reads the vocabulary from its own `CODEBASE-DESIGN.md` (the row above) rather than calling a skill (#364) | `fe3b143` 2026-12-01 |
 | mattpocock/skills | `skills/productivity/writing-for-agents/` | `4ae2317` | `kit/skills/writing-for-agents/` | MIT | adapted: testing and importing sections, prose tells, path-scoped rules, `TESTING.md` (ideas mined below) | `fe3b143` 2026-12-01 |
 | [android/skills](https://github.com/android/skills) | `build-system/agp/agp-9-upgrade` | `5815d27` | `kit/skills/android-app/references/agp-9.md` | Apache-2.0 | rewritten in our own words, merged with the next row; IDE steps replaced by commands (#455) | `7f7b217` 2026-12-01 |
 | [Kotlin/kotlin-agent-skills](https://github.com/Kotlin/kotlin-agent-skills) | `skills/kotlin-tooling-agp9-migration` | `087f568` | `kit/skills/android-app/references/agp-9.md` | Apache-2.0 | rewritten in our own words, merged with the row above; KMP parts left out (#455) | `087f568` 2026-12-01 |
-| [fluxxion82/android-emulator-skill](https://github.com/fluxxion82/android-emulator-skill) | `android-emulator-skill/skills/android-emulator-skill/scripts/` (`push_notification.py`, `sms.py`, `common/emu_console.py`), `references/adb_quick.md` | `2adf5cd` | `kit/skills/android-app/SKILL.md` ("Other console and shell traps") | MIT | facts rewritten in our own words; not re-run on the shared emulator in #455 | `5b66f5c` 2026-12-01 |
+| [fluxxion82/android-emulator-skill](https://github.com/fluxxion82/android-emulator-skill) | `android-emulator-skill/skills/android-emulator-skill/scripts/` (`push_notification.py`, `sms.py`, `common/emu_console.py`), `references/adb_quick.md` | `2adf5cd` | `kit/skills/android-app/references/emulator.md` ("Other console and shell traps") | MIT | facts rewritten in our own words; not re-run on the shared emulator in #455 | `5b66f5c` 2026-12-01 |
 
 Every copy drops the Codex-only `agents/openai.yaml`; "unchanged" means every other file matches
 upstream at the pin. Carried over from the Delve repo (`.claude/skills/THIRD_PARTY.md` there,
 2026-10-27, mattpocock `49dd158`, ponytail `2961b52`) with Delve's paths taken back out, moved into
 the kit (Citadel #164, 2026-10-29), where repo paths come from each repo's CLAUDE.md "Project facts",
-and re-synced to the pins above by #354 (2026-11-06). Licence texts are at the end.
+and re-synced to the pins above by #354 (2026-11-06). Licence texts are at the end for the packs whose text we keep; the rows rewritten in our own words (android/skills, Kotlin, fluxxion82) carry none.
 
 ## Why the local changes
 
@@ -52,7 +52,7 @@ and re-synced to the pins above by #354 (2026-11-06). Licence texts are at the e
   pointer line, not those names. `ponytail-review`'s description is rewritten to cover all
   three and to leave "code review" and "review my PR" to `citadel:self-review` (turns switch
   off the built-in `code-review` and `simplify` since #760).
-- **diagnosing-bugs** and the repo's own `bug-fixing` skill both matched every bug
+- **diagnosing-bugs** and the kit's `bug-fixing` skill both matched every bug
   report. Its description now makes it the escalation for hard bugs.
 - **improve-codebase-architecture** was user-invoked (`disable-model-invocation: true`).
   User-invoked skills run only from a `/name` at the very start of a prompt, and a
@@ -126,11 +126,12 @@ copied, so nothing here needs re-syncing; the source is named so the idea can be
 | `self-review/SKILL.md` §4, `.github/pull_request_template.md` | Door and Blast radius | mattpocock/skills `4ae2317`, `skills/engineering/pr` | MIT, Matt Pocock |
 | `kit/schedules/memory-curator.md` (dated, commit-cited claims), `src/prompts.ts` Taskmaster memory line | Write history, not the present: date each claim, cite the commit it was true at, mark old lines superseded | mattpocock/skills `skills/in-progress/chief-of-staff/SKILL.md`, `d653911` | MIT, Matt Pocock |
 | `lenses.md`, "Smells" | The smell baseline, with the repo's standards winning | mattpocock/skills `4ae2317`, `skills/engineering/code-review` | MIT, Matt Pocock |
-| `contraption-ui/references/motion.md`, self-review "UI findings" (motion line) | Should it animate (how often, what for), easing and duration ceilings, no `scale(0)`, origin-aware popovers, transitions over keyframes, `@starting-style`, warm tooltips, the fix order. Left out: springs, gestures, stagger, custom curves per app | [emilkowalski/skills](https://github.com/emilkowalski/skills) `c8a7962`, `skills/emil-design-eng` ("Animation Decision Framework"), `skills/review-animations` (`SKILL.md`, `STANDARDS.md`) | MIT, Emil Kowalski |
+| `contraption-ui/references/motion.md`, `self-review/references/ui-checks.md` (motion line) | Should it animate (how often, what for), easing and duration ceilings, no `scale(0)`, origin-aware popovers, transitions over keyframes, `@starting-style`, warm tooltips, the fix order. Left out: springs, gestures, stagger, custom curves per app | [emilkowalski/skills](https://github.com/emilkowalski/skills) `c8a7962`, `skills/emil-design-eng` ("Animation Decision Framework"), `skills/review-animations` (`SKILL.md`, `STANDARDS.md`) | MIT, Emil Kowalski |
 | `contraption-ui/references/worst-case-data.md`, self-review step 3 | Plausible worst-case values per kind of field, change the data not the component, failure signatures and fixes, cut-or-wrap per field, Broken/Ugly/Fragile. Left out: the in-page demo toggle | emilkowalski/skills `c8a7962`, `skills/break-ui` (`SKILL.md`, `CATALOG.md`) | MIT, Emil Kowalski |
 | `contraption-ui/references/craft-floor.md` | Tabular numerals, every state, browser surfaces, and the "refuse" defaults (nested cards, gradient text, emoji as icons, decorative glass, modal by reflex). Left out: the side-bar ban, type rules, its hooks and binary | [pbakaus/impeccable](https://github.com/pbakaus/impeccable) `c3bb418`, `skill/reference/craft-floor.md` | Apache-2.0 |
 | `contraption-ui/references/component-checks.md` | Acceptance criteria per component (dialog, tooltip, toggletip, live region) as a checklist | [Intopia/intopia-web-accessibility-skill](https://github.com/Intopia/intopia-web-accessibility-skill) `74b3944`, `references/acceptance-criteria/`, `references/topic/` | CC BY-NC-SA 4.0 (the repo's `LICENSE`; the survey read it as NOASSERTION), so the idea only: the criteria are written from WCAG 2.2 and WAI-ARIA, never its text |
 | `contraption-ui/references/dogfood.md`, self-review step 3 | Exploratory QA on a dev copy: map, real jobs end to end, write each finding as found, retry before recording, proof matched to the finding, severity scale, five to ten well-proven findings. Left out: its `agent-browser` CLI and video recording | [vercel-labs/agent-browser](https://github.com/vercel-labs/agent-browser) `71850a0`, `skill-data/dogfood` (`SKILL.md`, `references/issue-taxonomy.md`) | Apache-2.0 |
+| `android-app/SKILL.md` ("Release signing", the manifest checklist) | No `allowBackup`, `usesCleartextTraffic` or `debuggable` set true in the merged release manifest; `allowNavigation` lists only hosts we control | [Cap-go/capgo-skills](https://github.com/Cap-go/capgo-skills) `e82217b` | MIT |
 
 (Citadel #352, #348, #350, #347 and #355, 2026-11-06, from the #346 skills survey; the trailofbits
 rows and the Intopia row are share-alike, so they stay paraphrased.) Mined rows are not re-synced,
@@ -147,8 +148,8 @@ own (`uses.ts`), and writes a report with handoffs instead of offering to delete
 `citadel:upstream-check` runs monthly (a scheduled minion) and says when upstream has something
 worth taking; it never applies an update itself. To take one, copy the files again from the newer
 upstream commit, re-apply the local changes above, set **Pinned commit** and **Checked** to that commit,
-and ship it like any kit change (self-review included). Do not also install either pack as a
-plugin: a session would see every skill twice.
+and ship it like any kit change (self-review included). Do not also install any of these repos as a
+plugin (ponytail and mattpocock/skills ship as plugins): a session would see every skill twice.
 
 ## Ideas from other packs
 

@@ -38,7 +38,7 @@ Open the source that matches the question first; the others only when a line is 
     `sqlite3` open that file, `-safe`, and map #N to `ticket_id` from the main file first). The main file's `events_old`, if any, is a stale copy from before the move (the server drops it at start). `ticket_id` is the internal id, `kind` is `claude`
     (the model's raw messages, tool calls and results as JSON in `data`), `note`, `user_message`,
     `question`, `question_result`, `plan`, `plan_result`, `approval`, `approval_result`, `error`,
-    `replaced`, `fresh`, `strike`. Cut `data` with `substr(data,1,300)`; a `claude` event is
+    `replaced`, `fresh`, `strike` among others (`SELECT DISTINCT kind FROM events` lists them all). Cut `data` with `substr(data,1,300)`; a `claude` event is
     large. Filter by `kind` and a `created_at` range, never `SELECT *`.
   - `turns` (`ticket_id`, `ended_at`, `cost_usd`, `duration_ms`, tokens), `turn_grunts` (a
     turn's Grunts: `agent_type`, `model`, `calls`, `description`), `step_times` (task steps),
@@ -46,7 +46,8 @@ Open the source that matches the question first; the others only when a line is 
     `schedule_runs`, `card_fates`, `releases`.
   - `.schema <table>` (or `SELECT sql FROM sqlite_master WHERE name='x'`) before a table not named here.
 - **Turn transcripts**: the `events` rows above; a turn's own working files are under
-  `~/.local/share/claude-coordinator/run/turns/person-<id>/<ticket id>-<ms>/`.
+  `~/.local/share/claude-coordinator/run/turns/<ticket id>-<ms>/` (a host turn) or
+  `run/turns/person-<id>/<ticket id>-<ms>/` (a turn in a person's container).
 - **Service and ship logs**: `journalctl --user -u claude-coordinator.service --since "<time>" -g "<pattern>"`
   is the server; a ship is a unit `citadel-land-*-<ticket id>-*.service`, and `tools/land.sh`
   prints `queue:` lines that name the holder. Where `journalctl --user` fails, call `host_check`

@@ -10,7 +10,7 @@ max_findings: 2
 
 # Replay: which rerun of a real chat serves the player worse
 
-The critic gets one chat at a time: what a real player typed, turn by turn, and two outcomes of an
+Each chat is one item, and one critic reads them all and gives a verdict per chat. A chat is what a real player typed, turn by turn, and two outcomes of an
 app agent answering them on the same fake tools. One ran on the agent's current prompt and one on a
 change to it; the critic is never told which. Per chat it says `X worse`, `Y worse` or `same`, and
 what makes the worse one worse. "Originally" is what happened with the real tools: context for what

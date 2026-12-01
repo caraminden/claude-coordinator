@@ -750,7 +750,7 @@ export interface PoolDeps {
     poolOpen(): PoolRow[];
     poolLastStarts(): { project_id: number; at: number; machine: number | null }[];
     /** Each job kind's last `runs` measured runs, newest first (#2333); left out, none. */
-    poolMeasured?(runs: number): { repo: string; name: string; cores: number; mem_gb?: number | null; project_id?: number | null; labels?: string; ended_at?: number | null; runner?: string | null }[];
+    poolMeasured?(runs: number): { repo: string; name: string; cores: number; mem_gb?: number | null; project_id?: number | null; labels?: string; ended_at?: number | null; runner?: string | null; ran_on?: number | null }[];
     /** Each job's runner starts so far and the newest one's time, as poolSaveTries last kept them (#2364); left out, none are kept. */
     poolTries?(): Record<string, PoolTries>;
     poolSaveTries?(tries: Record<string, PoolTries>): void;
@@ -1027,7 +1027,7 @@ export class RunnerPool {
     // Each running job's runner sample, once per sample, taken after the job was seen starting (#2333): read before a job
     // that just ended is closed, so the sample this look brings counts for it.
     const sampled = new Set<string>();
-    for (const [key, o] of this.open) {
+    for (const [key, o] of open) {
       if (!o.runner || o.ranOn === null) continue;
       const hit = runnerCpuOf(o.runner, o.repo, pcs.find((m) => m.id === o.ranOn)?.cpu ?? []);
       if (!hit || hit.at <= (o.startedAt ?? Infinity)) continue;
@@ -1053,12 +1053,12 @@ export class RunnerPool {
     // A job that finished between two looks is booked where it ran before it ends below (#2386); one never seen open
     // gets no row, and one already ended stays so.
     for (const j of sight.jobs) {
-      const o = this.open.get(`${j.repo}#${j.id}`);
+      const o = open.get(`${j.repo}#${j.id}`);
       if (j.status === 'completed' && o && j.runner && j.runner !== o.runner) ran(o, j.runner);
     }
     // A job no longer listed ended: its run is gone from the queued and running lists, or its run's jobs were read without
     // it. One whose run is listed but whose jobs weren't read (past the first queued runs) stays open.
-    for (const [key, o] of [...this.open]) {
+    for (const [key, o] of [...open]) {
       if (listed.has(key) || !sight.repos.has(o.repo)) continue;
       const run = `${o.repo}#${o.run}`;
       if (sight.runs.has(run) && !sight.known.has(run)) continue;
@@ -1080,7 +1080,7 @@ export class RunnerPool {
       // Its trace, step by step, for its kind's profile (#2542): kept with its cores, so pruned with them.
       const trace = cores !== null && o.startedAt !== null ? traceOf(o.startedAt, now, t!.seen) : null;
       look.ended.push({ repo: o.repo, job_id: o.id, cores, mem_gb: cores === null ? null : memGb, trace: trace && JSON.stringify(trace) });
-      this.open.delete(key);
+      open.delete(key);
       this.ranOs(o.ranOn, o.runner);
       // Its agent's word, when it came first, is the nearer end.
       if (o.runner && !this.gone.delete(o.runner.toLowerCase()) && o.ranOn !== null) this.endedAt.set(o.ranOn, now);
@@ -1094,10 +1094,10 @@ export class RunnerPool {
       const most = Math.max(0, ...pcs.filter((m) => m.schemes.includes(s.id)).map((m) => m.cap ?? m.limit));
       if (needs.only === undefined) needs.size = learnedSize(needs.size, this.runs.get(kindOf(j.repo, j.name)) ?? [], needs.os, most);
       const ship = j.ship;
-      let o = this.open.get(key);
+      let o = open.get(key);
       if (!o) {
         o = { repo: j.repo, id: j.id, run: j.run, scheme: s.id, name: j.name, size: needs.size, runner: null, ranOn: null, startedAt: null };
-        this.open.set(key, o);
+        open.set(key, o);
         look.seen.push({ repo: j.repo, job_id: j.id, run_id: j.run, project_id: s.id, name: j.name, labels: JSON.stringify(j.labels), size: needs.size, ship: ship ? 1 : 0, first_seen: now });
       }
       if (j.status === 'in_progress' && j.runner && j.runner !== o.runner) ran(o, j.runner);
@@ -1114,20 +1114,20 @@ export class RunnerPool {
       }
     }
     // The pool's own runners: which job each holds now (a same-repo swap included, settle()), and which are done with.
-    const onOpen = new Set([...this.open.values()].flatMap((o) => (o.runner ? [o.runner.toLowerCase()] : [])));
+    const onOpen = new Set([...open.values()].flatMap((o) => (o.runner ? [o.runner.toLowerCase()] : [])));
     for (const g of [...this.gone]) if (!onOpen.has(g)) this.gone.delete(g);
-    const took: Took[] = [...this.open.values()].flatMap((o) => (o.runner ? [{ repo: o.repo, id: o.id, runner: o.runner }] : []));
+    const took: Took[] = [...open.values()].flatMap((o) => (o.runner ? [{ repo: o.repo, id: o.id, runner: o.runner }] : []));
     const onJob = new Set(took.map((t) => t.runner.toLowerCase()));
     const { holds } = settle([...this.started.values()], took, now);
     // A runner the scheduler booked for one job that took another: the booking goes with the job it took.
     for (const r of this.started.values()) {
       const job = holds.get(r.name)?.job;
-      if (job != null && job !== r.job && this.d.gate?.on(r.machine)) this.d.gate.moved('ci', `${r.repo}#${r.job}`, `${r.repo}#${job}`, this.open.get(`${r.repo}#${job}`)?.size);
+      if (job != null && job !== r.job && this.d.gate?.on(r.machine)) this.d.gate.moved('ci', `${r.repo}#${r.job}`, `${r.repo}#${job}`, open.get(`${r.repo}#${job}`)?.size);
       // GitHub handed it another job than its own (#2522): said once, for reading a stall from the journal.
       const ran = took.find((t) => t.runner.toLowerCase() === r.name.toLowerCase());
       if (ran && ran.id !== r.job && !r.told) {
         r.told = true;
-        const other = this.open.get(`${ran.repo}#${ran.id}`)?.name ?? '';
+        const other = open.get(`${ran.repo}#${ran.id}`)?.name ?? '';
         this.d.log(`Runner pool: ${r.name} (started for ${r.repo} "${r.jobName}", job ${r.job}${r.ship ? ', a ship' : ''}) took "${other}" (job ${ran.id}) instead: GitHub hands a runner any waiting job its labels fit, so "${r.jobName}" goes back in line`);
       }
     }

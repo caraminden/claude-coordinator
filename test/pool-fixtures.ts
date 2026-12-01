@@ -82,7 +82,7 @@ export function books(rows: PoolRow[] = []) {
     poolMeasured: (runs: number) => {
       const out: MeasuredRow[] = [];
       for (const r of rows.filter((x) => x.cores !== null && x.ended_at !== null).sort((a, b) => b.ended_at! - a.ended_at!))
-        if (out.filter((o) => o.repo === r.repo && o.name === r.name).length < runs) out.push({ repo: r.repo, name: r.name, cores: r.cores!, mem_gb: r.mem_gb, project_id: r.project_id, labels: r.labels, ended_at: r.ended_at, runner: r.runner });
+        if (out.filter((o) => o.repo === r.repo && o.name === r.name).length < runs) out.push({ repo: r.repo, name: r.name, cores: r.cores!, mem_gb: r.mem_gb, project_id: r.project_id, labels: r.labels, ended_at: r.ended_at, runner: r.runner, ran_on: r.ran_on });
       return out;
     },
   };

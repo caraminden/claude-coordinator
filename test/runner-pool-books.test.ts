@@ -660,8 +660,9 @@ test('#2554: a job kind over half the CI room of the smallest PC lending its kin
   laptop.os = ['windows', 'linux'];
   laptop.hosts = [];
   assert.deepEqual(
-    w.pool.oversize(PEEK).map((x) => x.job),
-    ['build'],
+    w.pool.oversize(PEEK).map((x) => [x.job, x.line, x.machine]),
+    [['build', 6, 'caras-laptop']],
+    'its Windows runs in the books say it lends Windows jobs',
   );
   assert.deepEqual(
     w.pool.oversize(TOC).map((x) => x.line),

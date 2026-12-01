@@ -4,7 +4,7 @@ import { bookRows, poolBooks } from '../books.ts';
 import type { PoolWould, TraceRow } from '../pool-watch.ts';
 
 /** A measured run as poolMeasured reads it back: its size, and its kind's scheme, labels and machine OS for oversize() (#2554). */
-export type MeasuredRow = Pick<PoolRow, 'repo' | 'name' | 'mem_gb' | 'project_id' | 'labels' | 'ended_at' | 'runner'> & { cores: number };
+export type MeasuredRow = Pick<PoolRow, 'repo' | 'name' | 'mem_gb' | 'project_id' | 'labels' | 'ended_at' | 'runner' | 'ran_on'> & { cores: number };
 
 export type PoolRow = {
   repo: string;
@@ -127,8 +127,8 @@ export const poolQueries = {
   poolMeasured(this: Store, runs: number): MeasuredRow[] {
     return this.db
       .prepare(
-        `SELECT repo, name, cores, mem_gb, project_id, labels, ended_at, runner FROM (
-           SELECT repo, name, cores, mem_gb, project_id, labels, ended_at, runner, ROW_NUMBER() OVER (PARTITION BY repo, name ORDER BY ended_at DESC, job_id DESC) AS n
+        `SELECT repo, name, cores, mem_gb, project_id, labels, ended_at, runner, ran_on FROM (
+           SELECT repo, name, cores, mem_gb, project_id, labels, ended_at, runner, ran_on, ROW_NUMBER() OVER (PARTITION BY repo, name ORDER BY ended_at DESC, job_id DESC) AS n
            FROM pool_jobs WHERE cores IS NOT NULL AND ended_at IS NOT NULL)
          WHERE n <= ? ORDER BY repo, name, n`,
       )

@@ -4,6 +4,7 @@
 import { api, h } from './base.js';
 import { gemini, setGemini } from './core.js';
 import { codexLevel } from './codexusage.js';
+import { meter } from './look.js';
 import { geminiLines, geminiTop } from './geminiusage.js';
 import { loadingLine } from './ui/state.js';
 
@@ -51,15 +52,25 @@ function usageBlock() {
   const u = gemini?.usage;
   const top = geminiTop(u);
   const lines = geminiLines(u);
-  if (!lines.length) return h('p', { class: 'muted small' }, 'Gemini usage: none yet. It fills in after your first Gemini turn.');
+  if (!lines.length) return h('p', { class: 'muted small gemini-usage-none' }, 'Gemini usage: none yet. It fills in after your first Gemini turn.');
   return h(
     'div',
     { class: 'gemini-usage-block' },
-    h('dl', { class: 'kv' }, ...(u?.quotas ?? []).flatMap((q) => [h('dt', {}, q.name), h('dd', { 'data-level': q.usedPercent == null ? '' : codexLevel(q.usedPercent) }, `${q.usedPercent == null ? '?' : Math.round(q.usedPercent)}% used${q.resets ? `, resets ${q.resets}` : ''}`)])),
+    h(
+      'dl',
+      { class: 'kv' },
+      ...(u?.quotas ?? []).flatMap((q) => [
+        h('dt', {}, q.name),
+        h('dd', { 'data-level': q.usedPercent == null ? '' : codexLevel(q.usedPercent) }, q.usedPercent == null ? `?% used${q.resets ? `, resets ${q.resets}` : ''}` : meter(q.usedPercent / 100, `${Math.round(q.usedPercent)}% used${q.resets ? `, resets ${q.resets}` : ''}`)),
+      ]),
+    ),
     u?.tokens ? h('p', { class: 'muted small' }, lines.at(-1)) : '',
     top == null && !u?.tokens ? '' : h('p', { class: 'muted small' }, `As of ${new Date(/** @type {number} */ (u?.updatedAt)).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}.`),
   );
 }
+
+/** The linked row's chip: says when the switch has every turn on Gemini, so the closed row tells it. */
+const linkedChip = () => (gemini?.on ? 'Linked · your turns on Gemini' : 'Linked');
 
 /** Your own Gemini: sign in to Antigravity with your Google plan, inside your Claude container. */
 export function geminiCard() {
@@ -131,7 +142,7 @@ export function geminiCard() {
       );
     }
     if (st.state === 'linked') {
-      return card.replaceChildren(title('Linked', 'ok'), errLine, h('p', {}, 'Signed in to Antigravity with Google.'), usageBlock(), h('div', { class: 'row' }, act('Sign out', 'DELETE', 'secondary', "Sign out of Gemini? Your turns can't run on it until you sign in again.", 'api/me/gemini?unlink=1')), toggle, note);
+      return card.replaceChildren(title(linkedChip(), 'ok'), errLine, h('p', {}, 'Signed in to Antigravity with Google.'), usageBlock(), h('div', { class: 'row' }, act('Sign out', 'DELETE', 'secondary', "Sign out of Gemini? Your turns can't run on it until you sign in again.", 'api/me/gemini?unlink=1')), toggle, note);
     }
     return card.replaceChildren(
       title('Not linked', 'off'),
@@ -147,8 +158,10 @@ export function geminiCard() {
     .catch((err) => card.replaceChildren(h('p', { class: 'error' }, err.message)));
   addEventListener('citadel-gemini', function redraw() {
     if (!card.isConnected) return removeEventListener('citadel-gemini', redraw);
-    const block = card.querySelector('.gemini-usage-block');
+    const block = card.querySelector('.gemini-usage-block, .gemini-usage-none');
     if (block) block.replaceWith(usageBlock());
+    const chip = card.querySelector(':scope > h3 .link-chip.ok');
+    if (chip) chip.textContent = linkedChip();
   });
   return card;
 }

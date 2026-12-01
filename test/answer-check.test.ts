@@ -461,7 +461,14 @@ test("by-hand ask with a contraption request (#2551): Peek #1048's request link,
   const other = `${body}**Needs from you:** [Open the request in voice](#/apps/voice?to=%2Fapps%2Fvoice%2F%23%2Ftakes%2F12) and record the line.`;
   assert.deepEqual(answerCheck(readTurn(jsonl(prompt('go'), say(other)), 'p1')), [], "the tool's own link text");
   const peek1047 = `${body}**Needs from you:** open the link above and record the two clips. I wake when you answer.`;
-  assert.deepEqual(answerCheck(readTurn(jsonl(prompt('go'), call('mcp__thread__contraption_request', 1), say(peek1047)), 'p1')), [], 'a contraption_request call this turn');
+  const asked = (result: string) => [
+    { type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: 'r1', name: 'mcp__thread__contraption_request', input: { app: 'peek-auras', request: 'clip' } }] } },
+    { type: 'user', promptId: 'p1', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'r1', content: result }] } },
+  ];
+  const waiting = "peek-auras needs Cara to do something there (rq_1). Citadel already posted a request card for it in this chat and a Needs-you row for Cara, so don't post a card of your own for it.";
+  assert.deepEqual(answerCheck(readTurn(jsonl(prompt('go'), asked(waiting), say(peek1047)), 'p1')), [], 'a contraption_request this turn that posted its card');
+  assert.equal(answerCheck(readTurn(jsonl(prompt('go'), asked('No open requests of yours in peek-auras.'), say(peek1047)), 'p1')).length, 1, 'a listing posts no card');
+  assert.equal(answerCheck(readTurn(jsonl(prompt('go'), say(`${body}**Needs from you:** open [the request](#/apps/peek-auras?to=%2Fapps%2Fpeek-auras%2F%23%2Frequests%2Frq_1 and record it.`)), 'p1')).length, 1, 'an unfinished link');
   const plain = `${body}**Needs from you:** open [Peek Auras](#/apps/peek-auras) and record the clip.`;
   assert.match(answerCheck(readTurn(jsonl(prompt('go'), say(plain)), 'p1')).join('|'), /^by-hand ask without a card/, 'an app link is no request');
   assert.match(answerCheck(readTurn(jsonl(prompt('go'), say(peek1047)), 'p1')).join('|'), /^by-hand ask without a card/, 'no card, no request');

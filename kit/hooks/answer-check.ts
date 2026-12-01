@@ -45,7 +45,7 @@ const ACTIONS = ['ask_question', 'message_coordinator', 'message_taskmaster', 'm
 const isAction = (name: string) => /(^|__)propose_/.test(name) || ACTIONS.some((a) => name === a || name.endsWith(`__${a}`));
 
 /** What one turn did, read from its transcript. */
-export type Turn = { toolCalls: string[]; finalText: string; steered: boolean; cardText?: string; commands?: string[]; prompt?: string; titled?: boolean };
+export type Turn = { toolCalls: string[]; finalText: string; steered: boolean; cardText?: string; commands?: string[]; prompt?: string; titled?: boolean; requested?: boolean };
 // `cardText`: the question and option description text of the turn's ask_question calls, where a command can sit too.
 // `commands` and `prompt`: the turn's Bash commands and its prompt's text, for the live-claim check's reads.
 // `titled`: the turn called set_thread_status with a title, for the title check.
@@ -78,8 +78,15 @@ export function readTurn(transcript: string, promptId?: string): Turn {
   const turn: Turn = { toolCalls: [], finalText: '', steered: false };
   if (start >= 0) turn.prompt = textOf(entries[start]?.message?.content);
   let waiting = 0;
+  const requestCalls = new Set<string>();
   for (const e of entries.slice(Math.max(start, 0) + 1)) {
     if (e?.isSidechain) continue;
+    // A contraption_request whose answer says Citadel posted its request card (#2551): a listing, a cancel or an app's instant answer posts none.
+    if (e?.type === 'user' && Array.isArray(e.message?.content)) {
+      for (const b of e.message.content) {
+        if (b?.type === 'tool_result' && requestCalls.has(String(b.tool_use_id)) && /posted a request card/.test(typeof b.content === 'string' ? b.content : textOf(b.content))) turn.requested = true;
+      }
+    }
     if (e?.type === 'assistant') {
       // A usage-limit or API error, written by Claude Code itself: the turn was cut short, not ended.
       if (e.isApiErrorMessage || e.message?.model === '<synthetic>') {
@@ -89,6 +96,7 @@ export function readTurn(transcript: string, promptId?: string): Turn {
       for (const b of Array.isArray(e.message?.content) ? e.message.content : []) {
         if (b?.type === 'tool_use') {
           turn.toolCalls.push(String(b.name ?? ''));
+          if (/(^|__)contraption_request$/.test(String(b.name ?? ''))) requestCalls.add(String(b.id));
           if (b.name === 'Bash' && typeof b.input?.command === 'string') (turn.commands ??= []).push(b.input.command);
           if (/(^|__)set_thread_status$/.test(String(b.name ?? '')) && typeof b.input?.title === 'string' && b.input.title.trim()) turn.titled = true;
           if (/(^|__)ask_question$/.test(String(b.name ?? ''))) {
@@ -132,7 +140,7 @@ export function proposalLine(text: string): string | null {
 }
 
 /** A markdown link to a contraption request's page: the one contraption_request hands back (`[Open the request in <app>](#/apps/<app>?to=…)`), or any link to an app's `…requests/rq_…` view (`#/` or the `/c/#/` form). */
-const REQUEST_LINK = /\[Open the request in [^\]]+\]\((?:\/c\/)?#\/apps\/[^)\s]*\?to=|\]\((?:\/c\/)?#\/apps\/[\w.-]+\?to=[^)\s]*requests%2Frq_[0-9a-z]+/i;
+const REQUEST_LINK = /\[Open the request in [^\]]+\]\((?:\/c\/)?#\/apps\/[^)\s]*\?to=[^)\s]+\)|\]\((?:\/c\/)?#\/apps\/[\w.-]+\?to=[^)\s]*requests%2Frq_[0-9a-z]+[^)\s]*\)/i;
 
 const BY_HAND = /^(?:you\s+(?:to|must|need to|can)\s+|please\s+|then\s+|and\s+)*(?:do|run|restart|reboot|paste|install|open|click|press|flip|copy|type|sign in|log in|plug|power|enable|disable|toggle|start|stop|upload|download|send me|tell me|hold)\b/i;
 
@@ -168,8 +176,8 @@ export function answerCheck(turn: Turn): string[] {
   // The matched line comes first: the opening alone (120 characters) hides which line fired.
   if (proposed) hits.push(`proposal without a card · matched "${proposed.slice(0, 120)}" · ${quote}`);
   // A by-hand step is a card too (Cara, 2026-11-29, #2474): only a card lands in her Needs-you list.
-  // A contraption_request is one too (#2551): Citadel posts its request card and Needs-you row, so its call this turn, or a link to the request's page it returned, counts.
-  const cardPosted = /\]\(#\/p\/\d+\/t\/\d+\?e=\d+\)/.test(text) || REQUEST_LINK.test(text) || turn.toolCalls.some((n) => /(^|__)(ask_question|propose_[a-z_]+|contraption_request)$/.test(n));
+  // A contraption_request is one too (#2551): Citadel posts its request card and Needs-you row, so a call this turn that posted one, or a link to the request's page it returned, counts.
+  const cardPosted = /\]\(#\/p\/\d+\/t\/\d+\?e=\d+\)/.test(text) || REQUEST_LINK.test(text) || turn.toolCalls.some((n) => /(^|__)(ask_question|propose_[a-z_]+)$/.test(n)) || turn.requested === true;
   const byHand = cardPosted ? null : byHandAsk(text);
   if (byHand) hits.push(`by-hand ask without a card · matched "${byHand.slice(0, 120)}" · ${quote}`);
   const placeholder = placeholderInCommand(text) ?? (turn.cardText ? placeholderInCommand(turn.cardText) : null);

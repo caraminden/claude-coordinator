@@ -54,5 +54,5 @@ export function reviewBox(ai) {
       err.replaceChildren(`Couldn't load this setting (${e.message}). `, h('button', { type: 'button', class: 'small secondary', onclick: () => load().then(show, () => {}) }, 'Try again'));
       err.hidden = false;
     });
-  return h('div', { class: 'codex-override ai-use' }, h('label', { class: 'toggle' }, box, 'Use for automatic code reviews'), err, h('p', { class: 'muted small' }, `Second opinions on your minions' changes and critics' checks. Unticked, skipped from your next turn, except on turns running on ${NAMES[ai]}.`));
+  return h('div', { class: 'codex-override ai-use' }, h('label', { class: 'toggle' }, box, 'Use for automatic code reviews'), err, h('p', { class: 'muted small' }, `Reviews your minions' changes and checks critics' work. Untick to skip ${NAMES[ai]} from your next turn; a turn that runs on ${NAMES[ai]} keeps it.`));
 }

@@ -234,6 +234,9 @@ a.settings-page-link .settings-row-title { display: inline-flex; align-items: ce
 .settings-row-body .toggle input { width: auto; margin: 0; accent-color: var(--accent); flex: none; }
 .settings-row-body .toggle:has(input:disabled) { color: var(--muted); cursor: default; }
 .settings-row-body .hint { color: var(--muted); font-size: 0.9em; }
+/* The cards' AI switches (#2597): a full-height tap row on phones, and a gap before the card's own note under them. */
+@media (max-width: 800px) { .settings-row-body .codex-override .toggle { min-height: var(--citadel-control-h); } }
+.settings-row-body .ai-use { margin-bottom: 0.75rem; }
 .settings-block[hidden] { display: none; }
 
 

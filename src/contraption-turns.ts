@@ -27,7 +27,7 @@ import { API_ACCOUNT } from './account-pick.ts';
 import { AUTH_VARS, isAuthFailure, podmanEnv, resolveClaudeLater, type TurnPlace } from './claude-link.ts';
 import type { Contraptions } from './contraptions.ts';
 import type { ContraptionRow, Store } from './db.ts';
-import { isGeminiModel } from './gemini.ts';
+import { geminiModelFor, geminiSwitchKey, geminiToClaudePreamble, isGeminiModel } from './gemini.ts';
 import { blockText, claudeParts, codexModelFor, codexSwitchKey, fitLog, isCodexModel, readParts, toClaudePreamble, CODEX_WAITING } from './codex.ts';
 import { USAGE_LIMIT, turnEnv, tripwireConfig } from './turn-launch.ts';
 import { ACCOUNT_ERROR } from './turn-outcome.ts';
@@ -53,9 +53,17 @@ const AGENT_CAP = readFileSync(join(import.meta.dirname, 'contraption-agent-cap.
 const MACHINE_MCP = readFileSync(join(import.meta.dirname, 'machine-mcp.ts'), 'utf8');
 // A Codex turn (#337) runs the shim from its own folder in the container, and Codex's managed hook imports the tripwire from there.
 const CODEX_FILES = ['codex-turn.ts', 'codex-lock.ts', 'codex.ts', 'json-lines.ts', 'tripwire.ts', 'tripwire-base.ts', 'tripwire-git.ts'].map((f) => [f, readFileSync(join(import.meta.dirname, f), 'utf8')] as const);
+// A Gemini turn (#2588) likewise: its shim imports Codex's, and Gemini's hook (/etc/gemini) imports the tripwire from here.
+const GEMINI_FILES = [...CODEX_FILES, ...['gemini-turn.ts', 'gemini.ts'].map((f) => [f, readFileSync(join(import.meta.dirname, f), 'utf8')] as const)];
 
 /** A contraption session's Codex thread while its turns run on Codex: dropped on the first Claude turn after, or a fresh session. */
 const codexKey = (c: number, person: number, session: string) => `codex:contraption:${c}:${person}:${session}`;
+/** Its Gemini conversation likewise (#2588). Only one of the two is kept: a turn on one drops the other's, whose thread missed it. */
+const geminiKey = (c: number, person: number, session: string) => `gemini:contraption:${c}:${person}:${session}`;
+/** The runner off Claude an app turn may take: Codex (#337) or Gemini (#2588). */
+type Alt = 'codex' | 'gemini';
+const altKeys = (c: number, person: number, session: string): Record<Alt, string> => ({ codex: codexKey(c, person, session), gemini: geminiKey(c, person, session) });
+const ALT_NAME = { codex: 'Codex', gemini: 'Gemini' } as const;
 /**
  * Set while a session's newest turn ended `interrupted` (#1382): the next cut in a row offers no retry, so an app that
  * retries on its own can't loop (one resume per kill, as #1364's minion turns). A setting, so it outlives the restart that cut it.
@@ -214,7 +222,7 @@ export function parseTurn(raw: unknown, c: Pick<ContraptionRow, 'default_model'>
   if (body.media !== undefined && typeof body.media !== 'boolean') bad('media must be true or false');
   if (body.images !== undefined && (!Array.isArray(body.images) || body.images.some((p: unknown) => typeof p !== 'string'))) bad('images must be a list of paths');
   if (body.blind !== undefined && typeof body.blind !== 'boolean') bad('blind must be true or false');
-  if (body.blind === true && isCodexModel(model)) bad('A blind turn runs on Claude only: pick a Claude model');
+  if (body.blind === true && (isCodexModel(model) || isGeminiModel(model))) bad('A blind turn runs on Claude only: pick a Claude model');
   if (body.keep !== undefined && typeof body.keep !== 'boolean') bad('keep must be true or false');
   if (body.keep === true && body.blind === true) bad('A blind turn has no session to keep: send keep or blind, not both');
   if (body.media === true && mcp.some((s) => s.name === MEDIA_SERVER)) bad(`With media: true, ${MEDIA_SERVER} is Citadel's server: call yours something else`);
@@ -335,6 +343,9 @@ export class ContraptionTurns {
   /** Why a person's turns can't run on Codex, or null (Runner.codexWhy), and where their Codex usage goes: set by server.ts. */
   codexWhy: (person: number) => string | null = () => "Codex isn't set up on this server";
   onCodexUsage: (person: number, limits: unknown) => void = () => {};
+  /** The same for Gemini (#2588): Runner.geminiWhy, and its tokens to PlanUsage.updateGeminiUsage. */
+  geminiWhy: (person: number) => string | null = () => "Gemini isn't set up on this server";
+  onGeminiUsage: (person: number, usage: unknown) => void = () => {};
   /** A Claude turn's `rate_limit_info` on `account` of `payer` (null: the server login), for the account pick's meters (Runner.recordUsage, #793). */
   onUsage: (info: unknown, payer: number | null, person: number, account: number) => void = () => {};
   /** A tool call that came back is_error, for the daily error digest (src/contraption-errors.ts, #835): set by server.ts. */
@@ -455,9 +466,14 @@ export class ContraptionTurns {
     return { onHost: join(place.home, rel), inside: join(homedir(), rel) };
   }
 
-  /** Forget a session's Codex thread and its log. */
-  private async dropCodex(key: string, logFile: string | null) {
-    this.store.deleteSetting(key);
+  /** Why a person's turns can't run on this runner off Claude, or null. */
+  private altWhy(alt: Alt, person: number) {
+    return alt === 'codex' ? this.codexWhy(person) : this.geminiWhy(person);
+  }
+
+  /** Forget a session's Codex and Gemini threads and their log. */
+  private async dropAlt(keys: Record<Alt, string>, logFile: string | null) {
+    for (const key of Object.values(keys)) this.store.deleteSetting(key);
     if (logFile) await rm(logFile, { force: true });
   }
 
@@ -492,13 +508,15 @@ export class ContraptionTurns {
     if (this.names.has(key)) return fail('busy', `A turn is already running in ${req.session}`);
     if (c.turn_cap && this.store.contraptionTurnsSince(c.id, req.person, dayStart()) >= c.turn_cap) return fail('limit', `${c.title}'s cap of ${c.turn_cap} turns a day is used up for this person`);
     const known = !req.fresh && this.store.contraptionSession(c.id, req.person, req.session);
-    // The server login's Codex turns run in its Codex-only container (#341); its Claude turns, and the session's bookkeeping, stay on the host.
-    // A blind turn is Claude's only (Codex's own prompt and folder aren't proven clean), whatever the switch says.
-    const wantCodex = isCodexModel(req.model) || (!req.blind && !!this.store.getSetting<boolean>(codexSwitchKey(req.person)));
-    if (wantCodex && req.imageBlocks?.length) return fail('bad_request', 'images need a Claude turn: this one runs on Codex');
+    // The server login's Codex and Gemini turns run in its Codex-only container (#341); its Claude turns, and the session's bookkeeping, stay on the host.
+    // A blind turn is Claude's only (Codex's and Gemini's own prompts and folders aren't proven clean), whatever the switch says.
+    // A pick wins, then the person's switch (only one of the two is on at once, #2583), as minion turns choose (turnChoice).
+    const wantAlt: Alt | null = isCodexModel(req.model) ? 'codex' : isGeminiModel(req.model) ? 'gemini' : req.blind ? null : this.store.getSetting<boolean>(codexSwitchKey(req.person)) ? 'codex' : this.store.getSetting<boolean>(geminiSwitchKey(req.person)) ? 'gemini' : null;
+    if (wantAlt && req.imageBlocks?.length) return fail('bad_request', `images need a Claude turn: this one runs on ${ALT_NAME[wantAlt]}`);
+    const altWhy = wantAlt && this.altWhy(wantAlt, req.person);
     // Once every plan is full, a Claude turn carries on on the person's API key, up to its cap (#2489, Cara 2026-11-29: "Yes, them too").
-    // A Codex turn never takes the key; one that can't run on Codex runs on Claude, so it may.
-    const onClaude = !wantCodex || !!this.codexWhy(req.person);
+    // A Codex or Gemini turn never takes the key; one that can't run there runs on Claude, so it may.
+    const onClaude = !wantAlt || !!altWhy;
     const place = this.claude.place(req.person, known ? appWarmKey(c.id, req.session) : undefined, false, undefined, onClaude);
     if (!place) return fail('no_plan', "This person hasn't linked their Claude in Citadel (Settings → Claude), or it needs linking again");
     const apiKey = this.claude.apiKey?.(req.person);
@@ -507,7 +525,7 @@ export class ContraptionTurns {
       const raw = emit;
       emit = (event, data) => raw(event, hideSecretsIn(data, hide));
     }
-    const at = (wantCodex && place.host && !this.codexWhy(req.person) && this.claude.codexPlace(req.person)) || place;
+    const at = (wantAlt && place.host && !altWhy && this.claude.codexPlace(req.person)) || place;
 
     // Busy only once the turn is recorded, so a throw here can't leave the name busy until a restart (#468 S04-8).
     const id = this.store.startContraptionTurn(c.id, req.person, req.session);
@@ -566,7 +584,7 @@ export class ContraptionTurns {
     try {
       // Private, and new: mkdir without `recursive` fails on a folder that is already there, as mkdtemp would.
       if (blind?.root) await mkdir(blind.root, { mode: 0o700 });
-      let r = await this.turn(c, req, place, at, wantCodex, live, dir, blind, out, () => !sent);
+      let r = await this.turn(c, req, place, at, wantAlt, live, dir, blind, out, () => !sent);
       if (r.retry) {
         // The limit moved this person's turns to their next account; turn() carries the session's transcript over to it.
         retrying = true;
@@ -577,7 +595,7 @@ export class ContraptionTurns {
         live.replied = false;
         live.steers.clear();
         // Only a Claude turn retries, and its `at` is its place.
-        if (next) r = await this.turn(c, req, next, next, wantCodex, live, dir, blind, out, () => false);
+        if (next) r = await this.turn(c, req, next, next, wantAlt, live, dir, blind, out, () => false);
         else out('error', { code: 'limit', message: 'This person has no Claude account to carry on with' });
       }
       ({ outcome, usage } = r);
@@ -599,31 +617,35 @@ export class ContraptionTurns {
     }
   }
 
-  /** `place` is where the person's Claude turns and the session's files are; `at` is where this one runs (they differ only for the server login on Codex). */
-  private async turn(c: ContraptionRow, req: TurnRequest, place: TurnPlace, at: TurnPlace, wantCodex: boolean, live: Live, dir: { onHost: string; inside: string }, blind: Blind | null, emit: Emit, canRetry: () => boolean): Promise<{ outcome: string; usage: Usage | null; retry?: true }> {
+  /** `place` is where the person's Claude turns and the session's files are; `at` is where this one runs (they differ only for the server login on Codex or Gemini). */
+  private async turn(c: ContraptionRow, req: TurnRequest, place: TurnPlace, at: TurnPlace, wantAlt: Alt | null, live: Live, dir: { onHost: string; inside: string }, blind: Blind | null, emit: Emit, canRetry: () => boolean): Promise<{ outcome: string; usage: Usage | null; retry?: true }> {
     const base = this.scratch(c, req.person, place);
     const where = blind ? { ...base, cwd: blind.cwd, onHost: blind.cwd } : base;
     if (!blind || blind.root) await mkdir(where.onHost, { recursive: true });
-    // Its working folder, inside the container it runs in: Codex's app turns run only their MCP tools, so it holds nothing they need.
+    // Its working folder, inside the container it runs in: Codex's and Gemini's app turns run only their MCP tools, so it holds nothing they need.
     const runIn = at === place ? where : this.scratch(c, req.person, at);
     if (runIn !== where) await mkdir(runIn.onHost, { recursive: true });
-    // Codex (#337): a Codex pick, or the person's "Enable Codex override", once their container has Codex; else Claude's default.
-    const codex = wantCodex && !at.host && !this.codexWhy(req.person);
-    if (isCodexModel(req.model) && !codex) req = { ...req, model: isCodexModel(c.default_model) ? null : c.default_model };
-    // shortcut: app turns don't run on Gemini yet (#2583's follow-up): a Gemini pick runs on the app's Claude default.
-    if (isGeminiModel(req.model)) req = { ...req, model: isGeminiModel(c.default_model) || isCodexModel(c.default_model) ? null : c.default_model };
-    // What runs, for start and end (#409): a Codex pick the person can't run falls back above, and the override turns any pick into Codex.
-    const provider = codex ? 'codex' : 'claude';
-    let model: string | null = codex ? codexModelFor(req.model) : req.model;
-    const ckey = codexKey(c.id, req.person, req.session);
+    // Codex (#337) or Gemini (#2588): its pick, or the person's switch, once their container has it signed in; else Claude's default.
+    const alt = wantAlt && !at.host && !this.altWhy(wantAlt, req.person) ? wantAlt : null;
+    const [codex, gemini] = [alt === 'codex', alt === 'gemini'];
+    if ((isCodexModel(req.model) && !codex) || (isGeminiModel(req.model) && !gemini)) req = { ...req, model: isCodexModel(c.default_model) || isGeminiModel(c.default_model) ? null : c.default_model };
+    // What runs, for start and end (#409): a pick the person can't run falls back above, and a switch turns any pick into its runner's.
+    const provider = alt ?? 'claude';
+    let model: string | null = codex ? codexModelFor(req.model) : gemini ? geminiModelFor(req.model, req.effort) : req.model;
+    const keys = altKeys(c.id, req.person, req.session);
+    // One log for both runners' turns, in the order they ran (the folder keeps Codex's name, so sessions open on Codex carry on).
     const logFile = codexLogFile(where.onHost, req.session);
-    if (req.fresh) await this.dropCodex(ckey, logFile);
-    const codexSession = this.store.getSetting<CodexSession>(ckey);
-    let codexLog = '';
+    if (req.fresh) await this.dropAlt(keys, logFile);
+    // The other runner's thread missed this one's turns: the next turn there starts a new one from the hand-over.
+    if (alt) this.store.deleteSetting(keys[alt === 'codex' ? 'gemini' : 'codex']);
+    const altSession = alt ? this.store.getSetting<CodexSession>(keys[alt]) : null;
+    // The runner of the turns off Claude since its last good turn, if any.
+    const offClaude: Alt | null = this.store.getSetting(keys.codex) ? 'codex' : this.store.getSetting(keys.gemini) ? 'gemini' : null;
+    let altLog = '';
     try {
-      if (codexSession) codexLog = await readFile(logFile, 'utf8');
+      if (offClaude) altLog = await readFile(logFile, 'utf8');
     } catch {
-      // No Codex turn logged anything yet.
+      // No Codex or Gemini turn logged anything yet.
     }
     // Resume the name's session unless asked for a fresh one, or its transcript is gone (a relinked Claude).
     const known = blind ? null : this.store.contraptionSession(c.id, req.person, req.session);
@@ -693,21 +715,21 @@ export class ContraptionTurns {
       ),
     );
     let prompt = req.prompt;
-    if (codex) {
-      for (const [f, text] of CODEX_FILES) await secret(f, text);
-      // The hook reads this (CITADEL_CODEX_TRIPWIRE): only the contraption's own servers and the person's machines.
-      await secret('codex-tripwire.json', JSON.stringify({ script: join(dir.inside, 'tripwire.ts'), config: tripwireConfig(0, at.host ? place.configDir! : at.configDir, false), mode: 'contraption', mcp: Object.keys(config.mcpServers) }));
+    if (alt) {
+      for (const [f, text] of codex ? CODEX_FILES : GEMINI_FILES) await secret(f, text);
+      // The hook reads this (Codex: CITADEL_CODEX_TRIPWIRE; Gemini: its argument): only the contraption's own servers and the person's machines.
+      await secret('codex-tripwire.json', JSON.stringify({ script: join(dir.inside, 'tripwire.ts'), config: tripwireConfig(0, at.host ? place.configDir! : at.configDir, false), mode: 'contraption', mcp: Object.keys(config.mcpServers), ...(gemini ? { web: !!req.webSearch } : {}) }));
       let claudeJsonl = '';
       try {
         if (resume) claudeJsonl = await readFile(transcript!, 'utf8');
       } catch {
-        // No Claude transcript: a new thread starts from the Codex turns alone, if any.
+        // No Claude transcript: a new thread starts from the Codex or Gemini turns alone, if any.
       }
-      await secret('handover.md', fitLog([...claudeParts(claudeJsonl), ...readParts(codexLog)]));
-      if (!codexSession) this.store.setSetting(ckey, { thread: null });
-    } else if (codexSession) {
-      // Back on Claude after Codex turns: they come first, verbatim.
-      prompt = `${toClaudePreamble(fitLog(readParts(codexLog)))}\n\n${prompt}`;
+      await secret('handover.md', fitLog([...claudeParts(claudeJsonl), ...readParts(altLog)]));
+      if (!altSession) this.store.setSetting(keys[alt], { thread: null });
+    } else if (offClaude) {
+      // Back on Claude after Codex or Gemini turns: they come first, verbatim.
+      prompt = `${(offClaude === 'gemini' ? geminiToClaudePreamble : toClaudePreamble)(fitLog(readParts(altLog)))}\n\n${prompt}`;
     }
 
     const tmp = join(dir.inside, 'tmp');
@@ -734,7 +756,11 @@ export class ContraptionTurns {
     if (codex) {
       env.CITADEL_CODEX_TRIPWIRE = join(dir.inside, 'codex-tripwire.json');
       // The shim reads claude's flags; --resume/--session-id are Claude's own session, which the Codex turns leave alone.
-      argv = [join(dir.inside, 'codex-turn.ts'), '--codex-mode', 'contraption', '--codex-log', join(dir.inside, 'codex-log.jsonl'), '--codex-handover', join(dir.inside, 'handover.md'), ...(codexSession?.thread ? ['--codex-thread', codexSession.thread] : []), ...argv];
+      argv = [join(dir.inside, 'codex-turn.ts'), '--codex-mode', 'contraption', '--codex-log', join(dir.inside, 'codex-log.jsonl'), '--codex-handover', join(dir.inside, 'handover.md'), ...(altSession?.thread ? ['--codex-thread', altSession.thread] : []), ...argv];
+    } else if (gemini) {
+      // Gemini's shim (#2588) likewise, with a HOME of its own in the turn's folder whose hooks.json runs the tripwire above.
+      const g = (f: string) => join(dir.inside, f);
+      argv = [g('gemini-turn.ts'), '--gemini-mode', 'contraption', '--gemini-home', g('gemini-home'), '--gemini-tripwire', g('codex-tripwire.json'), '--gemini-log', g('gemini-log.jsonl'), '--gemini-handover', g('handover.md'), ...(altSession?.thread ? ['--gemini-conversation', altSession.thread] : []), ...argv];
     }
     let cmd: string;
     let cmdArgs: string[];
@@ -752,7 +778,7 @@ export class ContraptionTurns {
       await at.ensure();
       // `exec` keeps the pid, written first, so a cancel can signal claude inside the container.
       cmd = this.podman;
-      const exe = codex ? process.execPath : await resolveClaudeLater(this.claudeBin);
+      const exe = alt ? process.execPath : await resolveClaudeLater(this.claudeBin);
       // A blind turn makes its random folder inside the container, and runs there.
       const [wd, script, more] = blind ? [BLIND_ROOT, 'echo $$ > "$0"; mkdir -p "$1" && cd "$1" && shift && exec "$@"', [blind.cwd]] : [runIn.cwd, 'echo $$ > "$0"; exec "$@"', []];
       cmdArgs = ['exec', '-i', '-w', wd, ...podmanEnv(env).flags, at.container, 'sh', '-c', script, join(dir.inside, 'pid'), ...more, exe, ...argv];
@@ -794,11 +820,13 @@ export class ContraptionTurns {
         waited = true;
       } else if (ev.type === 'codex_rate_limits') {
         this.onCodexUsage(req.person, ev.rate_limits);
-      } else if (ev.type === 'rate_limit_event' && !codex) {
+      } else if (ev.type === 'gemini_usage') {
+        this.onGeminiUsage(req.person, ev.usage);
+      } else if (ev.type === 'rate_limit_event' && !alt) {
         this.onUsage(ev.rate_limit_info, place.host ? null : req.person, req.person, place.account ?? 1);
-      } else if (ev.type === 'system' && ev.subtype === 'init' && typeof ev.codex_thread === 'string') {
-        const t = this.store.getSetting<CodexSession>(ckey);
-        if (t) this.store.setSetting(ckey, { ...t, thread: ev.codex_thread });
+      } else if (alt && ev.type === 'system' && ev.subtype === 'init' && typeof (codex ? ev.codex_thread : ev.gemini_conversation) === 'string') {
+        const t = this.store.getSetting<CodexSession>(keys[alt]);
+        if (t) this.store.setSetting(keys[alt], { ...t, thread: String(codex ? ev.codex_thread : ev.gemini_conversation) });
       } else if (!blind && ev.type === 'system' && ev.subtype === 'init' && validSessionId(ev.session_id) && ev.session_id !== claudeSession) {
         this.store.putContraptionSession(c.id, req.person, req.session, ev.session_id);
       } else if (ev.type === 'system' && ev.subtype === 'compact_boundary') {
@@ -844,7 +872,7 @@ export class ContraptionTurns {
             // Claude Code's refusal names no alternative and runs no hook; the note goes in as a message the agent reads next (not a person's steer: no `taken` event).
             const called = unknownToolName(error);
             // Only the main agent's own calls, and not when tool search may have left the app's tools out of init's list (an incomplete list would name the wrong ones).
-            const note = called && !codex && !parent && (!req.toolSearch || initToolNames.some((t) => t.startsWith('mcp__'))) ? suggestTools(called, initToolNames) : null;
+            const note = called && !alt && !parent && (!req.toolSearch || initToolNames.some((t) => t.startsWith('mcp__'))) ? suggestTools(called, initToolNames) : null;
             if (note && !live.replied && !live.stopped && live.child?.stdin?.writable) live.child.stdin.write(userLine(note));
           } else emit('tool_result', { id: b.tool_use_id, ok: true, parent });
         }
@@ -884,13 +912,13 @@ export class ContraptionTurns {
       });
     });
     clearTimeout(timer);
-    if (!codex) this.claude.ran?.(req.person, appWarmKey(c.id, req.session), place.account ?? 1);
-    if (!codex) this.keepCost(c, req.person, place, where, blind, result);
-    if (codex) {
+    if (!alt) this.claude.ran?.(req.person, appWarmKey(c.id, req.session), place.account ?? 1);
+    if (!alt) this.keepCost(c, req.person, place, where, blind, result);
+    if (alt) {
       // This turn's log joins the session's, for the way back to Claude; its folder goes when the turn ends.
       let log = '';
       try {
-        log = await readFile(join(dir.onHost, 'codex-log.jsonl'), 'utf8');
+        log = await readFile(join(dir.onHost, `${alt}-log.jsonl`), 'utf8');
       } catch {
         // It logged nothing.
       }
@@ -898,9 +926,9 @@ export class ContraptionTurns {
         await mkdir(dirname(logFile), { recursive: true, mode: 0o700 });
         await appendFile(logFile, log, { mode: 0o600 });
       }
-    } else if (codexSession && result && !result.is_error) {
-      // Claude has the Codex turns now.
-      await this.dropCodex(ckey, logFile);
+    } else if (offClaude && result && !result.is_error) {
+      // Claude has the Codex or Gemini turns now.
+      await this.dropAlt(keys, logFile);
     }
 
     const usage: Usage | null = metered ? total : null;
@@ -946,22 +974,22 @@ export class ContraptionTurns {
     const why = [typeof result?.result === 'string' ? result.result : '', ...(Array.isArray(result?.errors) ? result.errors.map(String) : []), stderr].join('\n').trim();
     if (USAGE_LIMIT.test(why)) {
       let line = why.split('\n')[0].slice(0, 300);
-      // Mark the account, as the runner does (Settings → Account and the minions' turns see it too); a Codex turn's limit is OpenAI's.
+      // Mark the account, as the runner does (Settings → Account and the minions' turns see it too); a Codex or Gemini turn's limit is OpenAI's or Google's.
       const until = parseResetTime(why) ?? Date.now() + 60 * 60 * 1000;
-      const r = codex ? null : this.claude.limitedView(req.person, place.account ?? 1, until);
+      const r = alt ? null : this.claude.limitedView(req.person, place.account ?? 1, until);
       if (r?.next && canRetry() && !live.stopped) return { outcome: 'retry', usage, retry: true };
       if (r && !r.next && r.resetAt < until) line += ` Another of this person's Claude accounts resets first, at ${clockTime(r.resetAt, ZONE)}.`;
       return error('limit', line);
     }
     // An API key's account problem (its credit used up, a key revoked) is its key's (#2489, as a minion's turn, #2487): the key
     // stops, and the turn goes back to a plan while nothing has gone out.
-    if (!codex && place.account === API_ACCOUNT && (isAuthFailure(why) || ACCOUNT_ERROR.test(why))) {
+    if (!alt && place.account === API_ACCOUNT && (isAuthFailure(why) || ACCOUNT_ERROR.test(why))) {
       this.claude.expire(req.person, API_ACCOUNT);
       if (canRetry() && !live.stopped) return { outcome: 'retry', usage, retry: true };
       return error('no_plan', `This person's API key stopped working (${why.split('\n')[0].slice(0, 200)}): it's off until they add it again in Citadel (Settings → Your account → Claude)`);
     }
-    // A Codex turn's 401 is OpenAI's: it says nothing about the Claude sign-in.
-    if (!codex && isAuthFailure(why)) {
+    // A Codex or Gemini turn's 401 is OpenAI's or Google's: it says nothing about the Claude sign-in.
+    if (!alt && isAuthFailure(why)) {
       if (!place.host || (place.account ?? 1) > 1) this.claude.expire(req.person, place.account);
       return error('no_plan', "This person's Claude sign-in was refused: they need to link it again in Citadel (Settings → Your account → Claude)");
     }
@@ -981,7 +1009,7 @@ export class ContraptionTurns {
       });
       return { outcome: 'interrupted', usage };
     }
-    return error('failed', `${codex ? 'Codex' : 'Claude'} ended without a reply (exit ${code ?? 'unknown'})${why ? `: ${why.split('\n').filter(Boolean).at(-1)!.slice(0, 300)}` : ''}`);
+    return error('failed', `${alt ? ALT_NAME[alt] : 'Claude'} ended without a reply (exit ${code ?? 'unknown'})${why ? `: ${why.split('\n').filter(Boolean).at(-1)!.slice(0, 300)}` : ''}`);
   }
 
   /**
@@ -1077,7 +1105,7 @@ export class ContraptionTurns {
     this.store.deleteContraptionSession(c.id, person, name);
     this.store.deleteSetting(cutKey(c.id, person, name));
     dropKeptSession(keptDir(this.dataDir, c), person, name);
-    const dropping = this.dropCodex(codexKey(c.id, person, name), place ? codexLogFile(this.scratch(c, person, place).onHost, name) : null);
+    const dropping = this.dropAlt(altKeys(c.id, person, name), place ? codexLogFile(this.scratch(c, person, place).onHost, name) : null);
     if (place) await this.dropTranscript(this.scratch(c, person, place), s.claude_session);
     await dropping;
     return 'deleted';

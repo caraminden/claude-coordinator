@@ -72,6 +72,7 @@
   "AGENT_CAP": ["boot",1,"module-level constant read at import"],
   "MACHINE_MCP": ["boot",1,"module-level constant read at import"],
   "CODEX_FILES": ["boot",1,"module-level constant read at import"],
+  "GEMINI_FILES": ["boot",1,"module-level constant read at import"],
   "ContraptionTurns.constructor": ["boot",1,"constructor, once at boot (drops leftover turn folder)"],
   "ContraptionTurns.stop": ["rare",1,"contraption turn timeout or cancel (reads pid file in container)"]
  },

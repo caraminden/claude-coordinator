@@ -11,7 +11,8 @@
 // Claude flags it reads: --model, --effort, --append-system-prompt-file, --mcp-config, --include-partial-messages,
 // --replay-user-messages. Its own: --gemini-home <dir>, --gemini-tripwire <file> (the hook's config),
 // --gemini-conversation <id> (resume it), --gemini-handover <file> (a log to start a new conversation with),
-// --gemini-log <file> (where this turn's parts go, for the way back).
+// --gemini-log <file> (where this turn's parts go, for the way back), --gemini-mode contraption (an app's turn, #2588:
+// its rules say only the app's tools; the tripwire file's mode is what enforces it).
 //
 // Out, besides Claude's events: the init line carries `gemini_conversation` (no session_id: the Claude session stays
 // the minion's). Stopping it (SIGTERM) stops agy. 30 minutes with no word from agy ends it with an error.
@@ -22,7 +23,7 @@ import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { callLine, isTurnNote } from './codex.ts';
 import { parseArgs, QUIET_MS } from './codex-turn.ts';
-import { geminiModelFor, geminiNote, toGeminiPreamble } from './gemini.ts';
+import { geminiAppNote, geminiModelFor, geminiNote, toGeminiPreamble } from './gemini.ts';
 import { jsonLines } from './json-lines.ts';
 import type { ClaudeEvent, ClaudeMessage } from './claude-events.ts';
 
@@ -161,7 +162,10 @@ export async function main(argv: string[], env: Record<string, string | undefine
   const system = one('--append-system-prompt-file');
   const here = dirname(fileURLToPath(import.meta.url));
   const kit = [join(here, 'kit'), join(here, '..', 'kit')].find((d) => existsSync(join(d, 'skills')));
-  const rules = [system && existsSync(system) ? readFileSync(system, 'utf8') : '', geminiNote(kit ? join(kit, 'skills') : null)].filter(Boolean).join('\n\n');
+  // An app's turn (#2588) runs only its own tools: their rules, not a minion's, and the hook's contraption mode.
+  const app = one('--gemini-mode') === 'contraption';
+  const web = (flags.get('--tools') ?? []).join(',').includes('WebSearch');
+  const rules = [system && existsSync(system) ? readFileSync(system, 'utf8') : '', app ? geminiAppNote(web) : geminiNote(kit ? join(kit, 'skills') : null)].filter(Boolean).join('\n\n');
   const mcpFile = one('--mcp-config');
   const mcp = agyMcp(mcpFile && existsSync(mcpFile) ? JSON.parse(readFileSync(mcpFile, 'utf8')) : {}, env);
   const hook = `${env.CITADEL_GEMINI_HOOK || HOOK} ${tripwireFile}`;

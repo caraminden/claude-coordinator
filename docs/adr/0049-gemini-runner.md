@@ -20,6 +20,7 @@ Status: being designed, 2026-12-01 (#2583).
   - An image tool like Codex's: "Yes, include it".
   - The build: "Split after the core". #2583 ships sign-in, the switch, minion and Taskmaster turns and the usage bar.
     Follow-up minions start from its handoffs for app (contraption) turns, the second-opinion review, and the image tool.
+    App turns shipped in #2588, mirroring Codex's: only the app's own tools (the hook's contraption mode), blind turns on Claude.
 
 ## Why it is allowed now
 

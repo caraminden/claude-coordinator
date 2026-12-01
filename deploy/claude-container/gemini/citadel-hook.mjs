@@ -1,6 +1,7 @@
 // Citadel's tripwire for Gemini turns (#2583, ADR 0049): the PreToolUse hook every Gemini turn's ~/.gemini/config/hooks.json
 // runs (src/gemini-turn.ts writes it), as `node /etc/gemini/citadel-hook.mjs <the turn's tripwire file>`. That file is
-// { script: <the turn's pinned src/tripwire.ts>, config: <its TripwireConfig>, mcp: [server names], rules: [approval rules] }.
+// { script: <the turn's pinned src/tripwire.ts>, config: <its TripwireConfig>, mcp: [server names], rules: [approval rules],
+// mode?, web? }. Mode "contraption" is an app's turn (#2588): only its own MCP servers, and search_web when `web`, as Codex's.
 //
 // agy (1.5.21, probed 2026-12-01) blocks a call on {"decision":"deny"}, and on a hook that crashes, exits non-zero,
 // prints garbage, times out or is missing, but runs it on a hook that exits 0 and prints nothing. So this one always
@@ -38,7 +39,7 @@ const pathArgs = (args) =>
 
 /** Check one agy PreToolUse input ({ toolCall: { name, args }, cwd }) against a turn's tripwire file: throws Deny with why, or returns. */
 export async function check(input, cfgFile) {
-  const { script, config, mcp, rules } = cfgFile;
+  const { script, config, mcp, rules, mode, web } = cfgFile;
   const tool = String(input?.toolCall?.name ?? '');
   const args = input?.toolCall?.args && typeof input.toolCall.args === 'object' ? input.toolCall.args : {};
   const cwd = typeof input?.cwd === 'string' ? input.cwd : null;
@@ -55,6 +56,12 @@ export async function check(input, cfgFile) {
   const servers = Array.isArray(mcp) ? mcp : [];
   const self = (s) => SELF.test(s) && deny("Gemini's own config, login and binary are off limits in its turns: the tripwire runs from them.");
 
+  if (mode === 'contraption') {
+    if (tool === 'search_web' && web === true) return;
+    const own = tool === 'call_mcp_tool' ? String(args.ServerName ?? '') : (servers.filter((s) => tool.startsWith(`mcp_${s}_`)).sort((a, b) => b.length - a.length)[0] ?? '');
+    if (own && servers.includes(own)) return;
+    deny(`${tool || 'This tool'} is off: this app's turn runs only its own tools${servers.length ? ` (${servers.map((s) => `mcp__${s}`).join(', ')})` : ''}.`);
+  }
   if (FREE.has(tool)) return;
   if (tool === 'run_command') {
     const command = args.CommandLine;

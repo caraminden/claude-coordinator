@@ -47,6 +47,10 @@ You are running as Gemini (Google's Antigravity CLI) inside Citadel, in place of
 ${skills ? `- Skills ("use the citadel:… skill"): citadel:<name> is the file ${skills}/<name>/SKILL.md. Read it and follow it.\n` : ''}- Citadel's tripwire checks every command, file write and tool call. When it blocks one, it says why: take that as final. Calls that would need a person's Approve / Deny card are blocked here; ask with mcp__thread__ask_question instead, or say what you needed.
 - There is no interactive terminal: run commands to completion, never one that waits for input.`;
 
+/** The rules an app's turn on Gemini gets instead (#2588): only the app's own MCP tools, as Codex's app turns (the hook's contraption mode). */
+export const geminiAppNote = (web: boolean) => `## Running on Gemini
+You are running as Gemini (Google's Antigravity CLI) in place of Claude Code. Your only tools are this app's MCP tools${web ? ' and search_web' : ''}: where these instructions name mcp__<server>__<tool>, call call_mcp_tool with ServerName <server> and ToolName <tool>. There is no shell and no file access.`;
+
 /** A person's Gemini switch (Settings, and the usage bar): true while on. Only one of Gemini's and Codex's is on at once (Cara, 2026-12-01, "One at a time"). */
 export const geminiSwitchKey = (uid: number) => `gemini:on:user:${uid}`;
 /** A person's Gemini usage, as their turns and /usage report it. */

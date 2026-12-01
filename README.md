@@ -516,7 +516,9 @@ per-turn `HOME` whose `~/.gemini/config/hooks.json` makes
 hook, failing closed, and whose `~/.gemini/config/mcp_config.json` gives it the turn's MCP servers;
 it turns agy's stream into Claude's events, resumes the same conversation on the
 next turn, and reports usage for the bar. Someone with no Gemini login who picks a
-Gemini model gets Claude, with a note saying why. App turns stay on Claude for now.
+Gemini model gets Claude, with a note saying why. App turns run on Gemini the same
+way (#2588, as Codex's): the shim's `--gemini-mode contraption` and the hook's
+contraption mode give the agent only the app's own MCP tools, and a blind turn stays on Claude.
 
 **People's own GitHub.** With an OAuth App set up, each person links their GitHub
 in Settings → Your account, and a turn pushes and opens pull requests as the

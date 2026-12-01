@@ -40,7 +40,7 @@ the test on purpose.
   other contraptions.
 - Citadel runs your server as a systemd user service it writes from your repo's
   `citadel-app.json`, and deploys it from GitHub.
-- Agent turns run on the person's own Claude (or Codex) sign-in, never anyone else's.
+- Agent turns run on the person's own Claude (or Codex, or Gemini) sign-in, never anyone else's.
 
 ## The registry entry
 
@@ -310,9 +310,9 @@ Body up to 4,000,000 bytes:
 | `agents` | | `false` (default) or `{ max, model }`: lets the agent start Grunts (the Agent tool), at most `max` (1 to 10, default 1) at once, nested ones included; `model` defaults to the turn's |
 | `webSearch` | | `true` adds WebSearch and WebFetch for the agent and its Grunts; default `false`. WebFetch puts a web page in front of the model, so keep your write tools behind the person's explicit asks on such turns |
 | `machines` | | `true` adds the person's online machines as MCP tools, with a note on them in the system prompt; default `false`. Only for an agent whose job is to work on the person's own computers |
-| `blind` | | `true` makes a turn whose context names no person or app: it runs in a random empty folder under `/tmp`, `system` is the whole system prompt (not an addition), and it is always fresh (no resume), without the person's machines, and on Claude only (a Codex model is refused, and "Enable Codex override" is ignored). **Not fully blind:** Claude Code still puts the person's Claude account email in the model's context (it fetches it from Anthropic with the person's token; no flag or setting turns it off, tested on 2.1.323), besides its own platform, OS and model lines. Your `mcp` server names and tool descriptions are yours: keep them neutral too. Default `false` |
+| `blind` | | `true` makes a turn whose context names no person or app: it runs in a random empty folder under `/tmp`, `system` is the whole system prompt (not an addition), and it is always fresh (no resume), without the person's machines, and on Claude only (a Codex or Gemini model is refused, and the Codex and Gemini switches are ignored). **Not fully blind:** Claude Code still puts the person's Claude account email in the model's context (it fetches it from Anthropic with the person's token; no flag or setting turns it off, tested on 2.1.323), besides its own platform, OS and model lines. Your `mcp` server names and tool descriptions are yours: keep them neutral too. Default `false` |
 | `keep` | | `true` keeps this turn for replay tests (Citadel #836) if it is among its session's first 5: the prompt exactly as you sent it, the agent's tool calls with their results, its reply, a hash of `system`, and the turn's `model`, `effort`, `toolSearch` and other switches (a replay reruns with them), in your home scheme's shared folder under `.replay/<app>/`. That folder is hidden from the Files view and only the scheme's minions read it, through the `citadel:replay` skill, when someone changes your agent's prompt or tools. Files go after 30 days, when you delete the session, and when the person turns "App chats for replay tests" off in Settings → Your account, which also stops keeping theirs. Nothing is kept for an app with no home scheme, and `keep` with `blind` is refused (`400`). The person's switch is a floor, not consent: send `keep` only for players who agreed to their chats being used to improve your app. Default `false` |
-| `images` | | Up to 8 paths of image files inside your own `DATA_DIR` (absolute, or relative to it). Citadel shrinks each to at most 1568 px on the long side (never enlarges), re-encodes it as JPEG and puts it before the prompt in the turn's first message, on any turn including `blind: true`. Symlinks and `..` are resolved first: a path that lands outside `DATA_DIR` is refused with HTTP `400`. Caps, checked before the turn starts: more than 8 images, or more than 40 MB of files in total, is HTTP `413` and the message says whether it was the count or the total size; an unreadable or missing file is `400`. Claude turns only: with a Codex model, or the Codex override, the turn ends with `bad_request`. Nothing is kept beyond what a turn already keeps. Default none |
+| `images` | | Up to 8 paths of image files inside your own `DATA_DIR` (absolute, or relative to it). Citadel shrinks each to at most 1568 px on the long side (never enlarges), re-encodes it as JPEG and puts it before the prompt in the turn's first message, on any turn including `blind: true`. Symlinks and `..` are resolved first: a path that lands outside `DATA_DIR` is refused with HTTP `400`. Caps, checked before the turn starts: more than 8 images, or more than 40 MB of files in total, is HTTP `413` and the message says whether it was the count or the total size; an unreadable or missing file is `400`. Claude turns only: with a Codex or Gemini model, or the Codex or Gemini switch on, the turn ends with `bad_request`. Nothing is kept beyond what a turn already keeps. Default none |
 | `media` | | `true` gives the agent Citadel's image and sound tools, spending the person's own OpenRouter money, or their Codex plan for PNGs ("Media" below); default `false`. Your own `mcp` servers can't be called `citadel` then |
 | `timeoutSec` | | 1 to 900, default 180 |
 
@@ -332,8 +332,14 @@ folder as its working directory.
 Codex in the person's container when they've linked Codex; otherwise the turn falls back to your
 `default_model` (or Claude Code's default if that's a Codex id too). A person who switched on
 "Enable Codex override" in Citadel's settings gets every turn on Codex, a Claude pick mapped by
-tier (Opus/Fable to `gpt-6-astra`, Haiku to `gpt-6-luna`, the rest to `gpt-6.1-sol`). The events
-are the same either way, and a session moves between the two with its history carried over. So
+tier (Opus/Fable to `gpt-6-astra`, Haiku to `gpt-6-luna`, the rest to `gpt-6.1-sol`). Gemini works
+the same way (Citadel #2588): a Gemini model id (`gemini-4-neon`, `gemini-4-carbon`, `gemini-4-hydrogen`)
+runs the turn on Gemini in the person's container when they've signed in to Gemini, else on your
+`default_model`; a person with "Run my turns on Gemini" on gets every turn on Gemini, Opus/Fable as
+Neon, Haiku as Hydrogen, the rest as Carbon, with `effort` as its thinking level (`model` in `start`
+is the full id, such as `gemini-4-carbon-high`). Gemini sees no images. On Codex and Gemini the agent
+gets only your MCP tools (and web search, if asked): no Agent, no tool search. The events
+are the same either way, and a session moves between Claude, Codex and Gemini with its history carried over. So
 the model that runs may not be the one you asked for: `start` and `end` say which ran (tested).
 
 **Sessions.** A name maps to one conversation per (contraption, person) and resumes it on the next
@@ -350,7 +356,7 @@ last event is always `end` or `error`, then the stream closes.
 
 | Event | Data |
 |---|---|
-| `start` | `{ turn, session, claudeSession, provider, model }`. `turn` is the id for cancel and messages. `provider` is `claude` or `codex`, and `model` the one that runs, after any fallback or override: as you asked (`haiku`), or `null` for Claude Code's default |
+| `start` | `{ turn, session, claudeSession, provider, model }`. `turn` is the id for cancel and messages. `provider` is `claude`, `codex` or `gemini`, and `model` the one that runs, after any fallback or override: as you asked (`haiku`), or `null` for Claude Code's default |
 | `text` | `{ delta, parent: null, message }`: the top-level agent's words, streamed. A new `message` id is a new model message (a new paragraph either side of a tool call); never glue two messages' deltas. Grunts' words are never streamed |
 | `tool` | `{ id, name, input, parent }`: `parent` is `null` at the top level, or the `id` of the Agent call whose Grunt made this call |
 | `tool_result` | `{ id, ok, parent }`, never the tool's output (your tool produced it). A failed call (`ok: false`) adds `error`: the error text the agent saw, up to 2000 characters, so a call refused before it reached your tool (a timeout or refusal in the agent's MCP client or Citadel's relay) still says why |
@@ -1254,6 +1260,8 @@ red would hold a real release. So name what your updater gates on.
 
 Newest first.
 
+- **2026-12-01:** Turns can run on Gemini: a Gemini model id, or the person's Gemini switch, as with Codex
+  ("Models and Codex"); `provider` can be `gemini`.
 - **2026-11-29:** Minions can ask your app for data: `GET`/`POST $BASE_PATH/app-api/requests` and the
   `/api/contraptions/requests` callbacks ("Requests from minions"). The fake Citadel sends one with
   `fake.request(...)` and answers the callbacks, recording them in `fake.requests`.

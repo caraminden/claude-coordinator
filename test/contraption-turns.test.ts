@@ -15,6 +15,7 @@ import { Containers } from '../src/containers.ts';
 import { Credentials } from '../src/credentials.ts';
 import type { ClaudePlaces } from '../src/contraption-turns.ts';
 import { codexSwitchKey } from '../src/codex.ts';
+import { geminiSwitchKey } from '../src/gemini.ts';
 import { Contraptions } from '../src/contraptions.ts';
 import { Store } from '../src/db.ts';
 import { realClock } from '../src/clock.ts';
@@ -890,6 +891,7 @@ test("a blind turn runs in a neutral folder with the app's text as the whole sys
 
 test("a blind turn is always fresh, never carries the person's machines, and refuses a Codex model", async () => {
   assert.throws(() => parseTurn({ person: 1, session: 's', prompt: 'x', blind: true, model: 'gpt-6-astra' }, mandate), /Claude only/);
+  assert.throws(() => parseTurn({ person: 1, session: 's', prompt: 'x', blind: true, model: 'gemini-4-neon' }, mandate), /Claude only/, 'nor a Gemini one (#2588)');
   assert.throws(() => parseTurn({ person: 1, session: 's', prompt: 'x', blind: 'yes' }, mandate), /blind must be true or false/);
   const r = parseTurn({ person: 1, session: 's', prompt: 'x', blind: true, machines: true, fresh: false }, mandate);
   assert.deepEqual([r.fresh, r.machines, r.blind], [true, false, true]);
@@ -1353,6 +1355,111 @@ test("the server login's Codex app turns run in its own Codex-only container, ha
     store.deleteSetting(codexSwitchKey(cara.id));
     turns.codexWhy = () => "Codex isn't set up on this server";
     caraCodex = null;
+  }
+});
+
+// A fake agy (Gemini, #2588), run by the real shim (src/gemini-turn.ts) in the fake container: before it replies it puts
+// two calls through the hook the shim wrote into its turn HOME (the real deploy/claude-container/gemini/citadel-hook.mjs),
+// and logs the decisions, its argv and the rules it was given.
+const agyLog = join(root, 'agy.jsonl');
+const agyBin = join(root, 'agy-fake');
+const geminiHome = join(root, 'gemini-real-home');
+writeFileSync(
+  agyBin,
+  `#!${process.execPath}
+const fs = require('node:fs'), { join } = require('node:path'), { execSync } = require('node:child_process');
+const record = (m) => fs.appendFileSync(${JSON.stringify(agyLog)}, JSON.stringify(m) + '\\n');
+const inVol = (f) => f.replace(${JSON.stringify(homedir() + '/.citadel/')}, process.env.FAKE_VOL + '/.citadel/');
+const cfg = join(process.env.HOME, '.gemini', 'config');
+const command = JSON.parse(fs.readFileSync(join(cfg, 'hooks.json'), 'utf8')).citadel.PreToolUse[0].hooks[0].command;
+// The fake podman maps the container's ~/.citadel in argv only: the tripwire file's own paths are mapped here.
+const file = command.split(' ').at(-1);
+const tw = JSON.parse(fs.readFileSync(file, 'utf8'));
+fs.writeFileSync(file + '.mapped', JSON.stringify({ ...tw, script: inVol(tw.script) }));
+const hook = (name, args) => JSON.parse(execSync(command.replace(file, file + '.mapped'), { input: JSON.stringify({ toolCall: { name, args }, cwd: process.cwd() }) }).toString()).decision;
+const say = (e) => process.stdout.write(JSON.stringify(e) + '\\n');
+require('node:readline').createInterface({ input: process.stdin }).on('line', (line) => {
+  const m = JSON.parse(line);
+  if (m.event !== 'user') return;
+  record({ argv: process.argv.slice(2), tripwire: tw, rules: fs.readFileSync(join(process.env.HOME, '.gemini', 'GEMINI.md'), 'utf8'), mcp: JSON.parse(fs.readFileSync(join(cfg, 'mcp_config.json'), 'utf8')), said: m.message.content, shell: hook('run_command', { CommandLine: 'ls' }), read: hook('read_file', { Path: '/etc/hostname' }), own: hook('call_mcp_tool', { ServerName: 'mandate', ToolName: 'list' }) });
+  fs.mkdirSync(join(process.env.HOME, '.gemini', 'antigravity-cli', 'conversations'), { recursive: true });
+  fs.writeFileSync(join(process.env.HOME, '.gemini', 'antigravity-cli', 'conversations', 'gconv.db'), '');
+  say({ event: 'init', conversation_id: 'gconv' });
+  say({ event: 'step_update', step_update: { step_index: 1, state: 'DONE', step_type: 'agent_response', text_delta: 'GEMINI MOVED IT', usage: { input_tokens: 7, output_tokens: 3 } } });
+  say({ event: 'result', result: { conversation_id: 'gconv', status: 'SUCCESS' } });
+});
+`,
+);
+chmodSync(agyBin, 0o755);
+
+test("on Gemini (#2588) an app turn runs agy through the shim and its hook with only the app's tools, and hands its turns back to Claude", async () => {
+  rmSync(agyLog, { force: true });
+  const hookCmd = `${process.execPath} ${join(import.meta.dirname, '..', 'deploy', 'claude-container', 'gemini', 'citadel-hook.mjs')}`;
+  const place = places.place;
+  places.place = (uid, ...rest) => {
+    const p = place(uid, ...rest);
+    return p && !p.host ? { ...p, env: { ...p.env, HOME: geminiHome, CITADEL_GEMINI_BIN: agyBin, CITADEL_GEMINI_HOOK: hookCmd } } : p;
+  };
+  const usage: unknown[] = [];
+  const start = (evs: Ev[]) => [evs[0].data.provider, evs[0].data.model];
+  turns.geminiWhy = () => null;
+  turns.onGeminiUsage = (_uid, u) => usage.push(u);
+  store.setSetting(geminiSwitchKey(josh.id), true);
+  const ask = { person: josh.id, session: 'on-gemini', mcp: [{ name: 'mandate', path: '/mcp' }] };
+  try {
+    const evs = await turn(mandate, { ...ask, prompt: 'GEMINI ASK one' });
+    assert.equal(evs.at(-1)!.event, 'end', JSON.stringify(evs));
+    // The switch turned the app's haiku into Gemini's fast model, and start and end say so.
+    assert.deepEqual([evs[0].data.provider, evs[0].data.model], ['gemini', 'gemini-4-hydrogen-high']);
+    assert.equal(evs.at(-1)!.data.provider, 'gemini');
+    assert.ok(evs.some((e) => e.event === 'text' && e.data.delta!.includes('GEMINI MOVED IT')));
+    assert.equal(usage.length, 1, "its tokens go to the person's Gemini usage");
+    const [one] = jsonLines(agyLog);
+    assert.equal(one.argv[one.argv.indexOf('--model') + 1], 'gemini-4-hydrogen-high');
+    assert.ok(!one.argv.includes('--conversation'), 'a new conversation');
+    assert.deepEqual([one.tripwire.mode, one.tripwire.mcp], ['contraption', ['mandate']]);
+    assert.deepEqual([one.shell, one.read, one.own], ['deny', 'deny', 'allow'], 'no shell or files: only the app own tools');
+    assert.deepEqual(Object.keys(one.mcp.mcpServers), ['mandate']);
+    assert.match(one.rules, /only tools are this app's MCP tools/);
+    assert.doesNotMatch(one.rules, /run_command/, "not a minion's rules");
+    // Again on the same name: the conversation carries on.
+    await turn(mandate, { ...ask, prompt: 'GEMINI ASK two' });
+    const two = jsonLines(agyLog).at(-1);
+    assert.equal(two.argv[two.argv.indexOf('--conversation') + 1], 'gconv');
+
+    // A blind turn stays on Claude whatever the switch says.
+    assert.equal((await turn(mandate, { ...ask, session: 'blind-g', blind: true }))[0].data.provider, 'claude');
+
+    store.deleteSetting(geminiSwitchKey(josh.id));
+    await turn(mandate, { ...ask, prompt: 'back on claude' });
+    assert.match(lastRun().prompt, /<gemini-turns>[\s\S]*GEMINI ASK one[\s\S]*GEMINI MOVED IT[\s\S]*GEMINI ASK two[\s\S]*<\/gemini-turns>[\s\S]*back on claude/);
+    assert.equal(store.getSetting(`gemini:contraption:${mandate.id}:${josh.id}:on-gemini`), null, 'Claude has them now');
+
+    // A Gemini pick runs on Gemini without the switch; with no Gemini sign-in it falls back to the app's Claude default.
+    assert.deepEqual(start(await turn(mandate, { ...ask, session: 'picked', model: 'gemini-4-neon', effort: 'low' })), ['gemini', 'gemini-4-neon-low']);
+    turns.geminiWhy = () => "Gemini isn't signed in";
+    assert.deepEqual(start(await turn(mandate, { ...ask, session: 'picked-2', model: 'gemini-4-neon' })), ['claude', 'haiku']);
+    assert.deepEqual(start(await turn(peek, { ...ask, session: 'picked-2', model: 'gemini-4-neon' })), ['claude', null], 'no app default: Claude Code own');
+    store.setSetting(geminiSwitchKey(josh.id), true);
+    assert.deepEqual(start(await turn(mandate, { ...ask, session: 'switched-unsigned' })), ['claude', 'haiku'], 'the switch with no sign-in runs on Claude');
+  } finally {
+    store.deleteSetting(geminiSwitchKey(josh.id));
+    turns.geminiWhy = () => "Gemini isn't set up on this server";
+    turns.onGeminiUsage = () => {};
+    places.place = place;
+  }
+});
+
+test('Gemini app turns take images only on Claude, as Codex', async () => {
+  turns.geminiWhy = () => null;
+  try {
+    const req = parseTurn({ person: josh.id, session: 'img', prompt: 'x', model: 'gemini-4-carbon' }, mandate);
+    const evs: Ev[] = [];
+    await turns.run(mandate, { ...req, imageBlocks: [{ media_type: 'image/jpeg', data: 'AA' }] }, (event, data) => evs.push({ event, data }));
+    assert.equal(errorOf(evs), 'bad_request');
+    assert.match(String(evs[0].data.message), /runs on Gemini/);
+  } finally {
+    turns.geminiWhy = () => "Gemini isn't set up on this server";
   }
 });
 

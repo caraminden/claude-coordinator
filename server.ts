@@ -1179,6 +1179,8 @@ const contraptionTurns = new ContraptionTurns(store, contraptions, claudeLink, {
 contraptionTurns.noTurns = PREVIEW;
 contraptionTurns.codexWhy = (uid) => runner.codexWhy(uid);
 contraptionTurns.onCodexUsage = (uid, limits) => runner.updateCodexUsage(limits, uid);
+contraptionTurns.geminiWhy = (uid) => runner.geminiWhy(uid);
+contraptionTurns.onGeminiUsage = (uid, usage) => runner.planUsage.updateGeminiUsage(null, uid, usage);
 contraptionTurns.onUsage = (info, payer, person, account) => runner.recordUsage(info, payer, person, account);
 services.drain = (row) => contraptionTurns.drain(row.id);
 // A contraption turn gets its person's own machines that are online (#306), never a shared one.

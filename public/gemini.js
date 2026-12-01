@@ -12,13 +12,13 @@ import { loadingLine } from './ui/state.js';
 
 let hint = '';
 
-/** The Gemini switch: runs the person's minions and Taskmasters on Gemini. */
+/** The Gemini switch: runs the person's minions, Taskmasters and apps on Gemini. */
 export function geminiToggle() {
   const box = h('input', { type: 'checkbox', onchange: () => flip(box) });
   const el = h(
     'span',
     { class: 'codex-toggle gemini-toggle' },
-    h('label', { class: 'toggle', title: 'Run your minions and Taskmasters on Gemini (Google) instead of Claude. A Claude model picked for a minion runs as the Gemini model of the same tier. Turns off the Codex override.' }, box, 'Run my turns on Gemini'),
+    h('label', { class: 'toggle', title: 'Run your minions, Taskmasters and apps on Gemini (Google) instead of Claude. A Claude model picked for a minion runs as the Gemini model of the same tier. Turns off the Codex override.' }, box, 'Run my turns on Gemini'),
     h('span', { class: 'hint', hidden: true }),
   );
   const sync = () => {
@@ -103,9 +103,7 @@ export function geminiCard() {
       );
     const note = h('p', { class: 'muted small' }, 'Gemini runs on your own Google AI plan, counting against its limits. You sign in with Google inside your own container on the server: Citadel never sees your password or token.');
     const toggle =
-      st.override && (st.state === 'linked' || st.override.on)
-        ? h('div', { class: 'codex-override' }, geminiToggle(), h('p', { class: 'muted small' }, 'Runs your minions and Taskmasters on Gemini instead of Claude until you turn it off. Each conversation carries over word for word both ways. Apps stay on Claude for now.'))
-        : '';
+      st.override && (st.state === 'linked' || st.override.on) ? h('div', { class: 'codex-override' }, geminiToggle(), h('p', { class: 'muted small' }, 'Runs your minions, Taskmasters and apps on Gemini instead of Claude until you turn it off. Each conversation carries over word for word both ways.')) : '';
     // Waiting for the code: redraw only when the state moves on, so a half-pasted code stays in its box.
     const key = `${st.state}|${st.url ?? ''}|${st.error ?? ''}`;
     if (st.state === 'waiting' && shown === key) return again();

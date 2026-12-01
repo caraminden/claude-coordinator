@@ -65,6 +65,23 @@ test("an MCP server that isn't the turn's, agy's own ask_question and every othe
   for (const tool of ['invoke_subagent', 'browser_click_element', 'generate_image', '', 'schedule']) await denied(tool, {}, /off in Citadel's Gemini turns/);
 });
 
+test("an app's turn (#2588, mode contraption) gets only its own MCP servers, and web search only when asked: no shell, files or plan", async () => {
+  const app = { script, config, mode: 'contraption', mcp: ['mandate'] };
+  const appRun = (name: string, args: Record<string, unknown> = {}, web = false) => check(call(name, args), { ...app, web });
+  await appRun('call_mcp_tool', { ServerName: 'mandate', ToolName: 'list', Arguments: {} });
+  await appRun('mcp_mandate_list', {});
+  await appRun('search_web', { query: 'x' }, true);
+  for (const [name, args] of [
+    ['run_command', { CommandLine: 'ls' }],
+    ['read_file', { Path: `${worktree}/README.md` }],
+    ['write_file', { Path: `${worktree}/x`, Content: 'x' }],
+    ['update_steps', { steps: [] }],
+    ['search_web', { query: 'x' }],
+    ['call_mcp_tool', { ServerName: 'thread', ToolName: 'ask_question' }],
+  ] as const)
+    await assert.rejects(() => appRun(name, args), /this app's turn runs only its own tools \(mcp__mandate\)/, name);
+});
+
 test('a call the tripwire cannot check is denied: no command, no path, typing into a command, a relative path with no cwd', async () => {
   await denied('run_command', {}, /no command/);
   await denied('read_file', {}, /names no path/);

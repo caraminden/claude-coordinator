@@ -64,7 +64,7 @@ const KEPT: Record<string, Record<string, number>> = {
     'test/contraption-read.test.ts': 1,
     'test/contraption-toolsuggest.test.ts': 1,
     'test/contraption-turn-audit.test.ts': 1,
-    'test/contraption-turns.test.ts': 3,
+    'test/contraption-turns.test.ts': 4, // the fourth is a fake agy (#2588): Gemini's own protocol, which no shared fake speaks
     'test/contraption-usage.test.ts': 1,
     'test/deploy.test.ts': 5,
     'test/disk-budget.test.ts': 2, // an id that says root and a systemctl that answers only is-active for one unit, so runner-slot.sh's root delete runs as a person: fakeSystemd plays `--user show`, not is-active

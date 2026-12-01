@@ -252,6 +252,9 @@ function world({ delve = false } = {}) {
     runs: [] as Run[],
     jobs: new Map<number, Job[]>(),
     mainRuns: [] as Run[],
+    // Workflow 7's green runs on any branch, and by red sha what main holds past it (compare/<sha>...main) (#2550).
+    greens: [] as Run[],
+    compare: new Map<string, { status: string; commits: { sha: string }[] }>(),
     // Workflows listed after desktop's two (#1254: citadel-heavy's).
     workflows: [] as { id: number; name: string; path: string; state: string }[],
     // GitHub's main tip, for the re-run after a red's fix ships (#1074).
@@ -291,6 +294,8 @@ function world({ delve = false } = {}) {
     else if (path.endsWith('/actions/runners?per_page=100')) body = { runners: gh.runners };
     else if (path.includes('/actions/workflows/7/runs?branch=main')) body = { workflow_runs: gh.mainRuns };
     else if (/\/actions\/workflows\/\d+\/runs\?branch=main/.test(path)) body = { workflow_runs: [] };
+    else if (path.endsWith('/actions/workflows/7/runs?status=success&per_page=50')) body = { workflow_runs: gh.greens };
+    else if (gh.compare.has(/\/compare\/(\w+)\.\.\.main/.exec(path)?.[1] ?? '')) body = gh.compare.get(/compare\/(\w+)\./.exec(path)![1]);
     else if (path.endsWith('/branches/main')) body = { name: 'main', commit: { sha: gh.mainHead } };
     else if (path.endsWith('/actions/variables/CI_RUNNER') && gh.ciRunner != null) body = { name: 'CI_RUNNER', value: gh.ciRunner };
     // Peek's own; any other repo has none.
@@ -1195,6 +1200,49 @@ test('every workflow but a quiet one is watched: a red on main from any trigger 
   await health.tick(NOW + 45 * MIN);
   assert.equal(told.length, 4);
   assert.match(told[3][0], /back to green on main: .*runs\/8005 .*after run 8005 failed\.$/);
+});
+
+test("a green run on another branch clears main's red only when it ran main's code at or after the red's commit, every job passing (#2550)", async () => {
+  const run = (fields: Partial<Run>) => runOf({ event: 'push', name: 'Desktop', workflow_id: 7, path: '.github/workflows/desktop.yml', ...fields });
+  const ship = (fields: Partial<Run>) => run({ id: 8102, head_branch: 'land/ticket/12-fix', head_sha: 'f00d002fff', created_at: iso(10 * MIN), updated_at: iso(5 * MIN), ...fields });
+  const passed = () => [job({ run_id: 8102, name: 'shard', conclusion: 'success' }), job({ run_id: 8102, name: 'desktop', conclusion: 'skipped' })];
+  /** A red on main at bad0001, main since moved on to f00d002, and one green run on another branch; polled twice. */
+  const after = async (green: Run, jobs: Job[] = passed()) => {
+    const w = outsideWorld();
+    w.quietDelve();
+    const told: [string, boolean][] = [];
+    const health = new CiHealth(w.store, { ...w.outside, tell: (_p: { name: string }, text: string, wake?: boolean) => (told.push([text, !!wake]), true) });
+    w.gh.mainRuns = [run({ id: 8101, event: 'schedule', head_sha: 'bad0001fff', conclusion: 'failure', created_at: iso(40 * MIN), updated_at: iso(30 * MIN) })];
+    await health.tick(NOW);
+    assert.equal(told.length, 1);
+    w.gh.compare.set('bad0001fff', { status: 'ahead', commits: [{ sha: 'f00d001fff' }, { sha: 'f00d002fff' }] });
+    w.gh.greens = [green];
+    w.gh.jobs.set(green.id, jobs);
+    await health.tick(NOW + 5 * MIN);
+    await health.tick(NOW + 10 * MIN);
+    return { told: told.slice(1), marked: !!w.store.getSetting<Record<string, unknown>>(`ci-health:red:${w.peek.id}`)?.['7'] };
+  };
+
+  // Main's own commit, or one after the red's: back to green, once, and the old red starts no new streak.
+  assert.deepEqual(await after(ship({})), {
+    told: [["Peek Auras's Desktop is back to green on main: https://github.com/caraminden/peek-auras/actions/runs/8102 (f00d002, Nov 5, 11:55 PST, a run on land/ticket/12-fix of main's commit), after run 8101 failed.", false]],
+    marked: false,
+  });
+  // The red's own commit, run again from another branch.
+  assert.equal((await after(ship({ head_sha: 'bad0001fff' }))).marked, false);
+
+  const stays = { told: [], marked: true };
+  // Another branch's own code went green (Cara, 2026-11-18, after #981 on TWIReader).
+  assert.deepEqual(await after(ship({ head_sha: 'd1ff000fff' })), stays);
+  // A commit from before the red's.
+  assert.deepEqual(await after(ship({ head_sha: '01d0000fff' })), stays);
+  // A pull request's run tests a merge, not its head commit.
+  assert.deepEqual(await after(ship({ event: 'pull_request' })), stays);
+  // Not the whole run: a job cancelled, or no job to read.
+  assert.deepEqual(await after(ship({}), [...passed(), job({ run_id: 8102, conclusion: 'cancelled' })]), stays);
+  assert.deepEqual(await after(ship({}), []), stays);
+  // An earlier run than the red's.
+  assert.deepEqual(await after(ship({ created_at: iso(50 * MIN) })), stays);
 });
 
 test("fast mode: a land's push going red on main wakes no one and makes no item; a scheduled red still does (#1017)", async () => {

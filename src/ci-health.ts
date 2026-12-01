@@ -868,6 +868,10 @@ export class CiHealth {
     const watched = (r: Run) => !quieted(r) && (watch.has(workflowFile(r)) || !landed(r));
     // A newest verdict over a week old is a retired or manual workflow's.
     const startsStreak = (r: Run | undefined): r is Run => !!r && redRun(r) && watched(r) && now - at(r.created_at) <= ACTIVE_MS;
+    // Workflow (and run name) → when the green on another branch that cleared its red started: no verdict on `branch` older than it starts a streak (#2550).
+    const clearedKey = `ci-health:cleared:${p.id}`;
+    const cleared = this.store.getSetting<Record<string, string>>(clearedKey) ?? {};
+    const clearedName = (w: string, title: string | null | undefined) => (title == null ? w : `${w}:${title}`);
     const save = () => {
       // Ids GitHub no longer lists are dropped, but only when the list was read, so a bad answer can't forget them.
       this.store.setSetting(key, Array.isArray(dispatched) ? [...told].filter((id) => listed.some((r) => r.id === id)) : [...told]);
@@ -915,23 +919,31 @@ export class CiHealth {
       if (r && quieted(r)) delete red[w];
     }
     save();
-    // Back to green: the first green run on the branch after the red one (or the red one re-run green), a push's or a PR merge's too.
+    // Back to green: the first green run on the branch after the red one (or the red one re-run green), a push's or a PR merge's too;
+    // with none, a green on another branch that ran the branch's own code since (#2550).
     const between = new Map<string, string>();
     for (const [w, was] of Object.entries(red)) {
-      const green = own(w, was, [...(onMain.get(Number(w)) ?? []), ...listed.filter((r) => String(r.workflow_id) === w && r.head_branch === branch)])
+      const here = own(w, was, [...(onMain.get(Number(w)) ?? []), ...listed.filter((r) => String(r.workflow_id) === w && r.head_branch === branch)])
         .filter((r) => r.status === 'completed' && r.conclusion === 'success' && (at(r.created_at) > at(was.at) || r.id === was.run))
         .sort((a, b) => at(a.created_at) - at(b.created_at))[0];
+      const sha = was.sha ?? onMain.get(Number(w))?.find((r) => r.id === was.run)?.head_sha;
+      const green = here ?? (sha ? await this.sameCodeGreen(slug, branch, w, sha, was.at, (rs) => own(w, was, rs), as) : undefined);
       if (!green) continue;
-      const text = `${runUrl(slug, green)} (${short(green.head_sha)}, ${pacific(ended(green))}), after run ${was.run} failed`;
+      const elsewhere = green.head_branch === branch ? '' : `, a run on ${green.head_branch} of ${branch}'s commit`;
+      const text = `${runUrl(slug, green)} (${short(green.head_sha)}, ${pacific(ended(green))}${elsewhere}), after run ${was.run} failed`;
       // Red again since, in the same read: the streak that starts below says so, and "back to green" would be false.
       const last = newest(w);
       const again = startsStreak(last) && at(last.created_at) > at(green.created_at);
       if (again) between.set(w, `It was green in between: ${text}.`);
       else if (!quieted(green) && !this.say(p, green.id, `${p.name}'s ${green.name} is back to green on ${branch}: ${text}.`)) continue;
       // #1074: its fix minion was held open on this; deleted first, so the hold is gone as it closes.
+      if (elsewhere) {
+        cleared[clearedName(w, titleOf(w, was))] = green.created_at;
+        this.store.setSetting(clearedKey, cleared);
+      }
       delete red[w];
       save();
-      this.freeFix(p, was, `${workflowFile(green)} ${again ? 'went green' : 'is green'} on ${branch}${again ? '' : ' again'} (${runUrl(slug, green)}, on ${short(green.head_sha)}), so it dismissed this fix minion.`);
+      this.freeFix(p, was, `${workflowFile(green)} ${again ? 'went green' : 'is green'} on ${branch}${again ? '' : ' again'} (${runUrl(slug, green)}, on ${short(green.head_sha)}${elsewhere}), so it dismissed this fix minion.`);
     }
     // A red with no red mark yet starts a streak.
     for (const w of onMain.keys()) {
@@ -939,12 +951,15 @@ export class CiHealth {
       const rs = onMain.get(w) ?? [];
       // shortcut: one mark a workflow, so a second input's red waits until the first one's clears; key marks by name if two are ever red at once.
       const verdicts = perInput.has(String(w)) ? [...new Set(rs.map((r) => r.display_title))].map((t) => newestOf(rs.filter((r) => r.display_title === t))) : [newestOf(rs)];
-      const r = verdicts.filter(startsStreak).sort((a, b) => at(b.created_at) - at(a.created_at))[0];
+      const r = verdicts
+        .filter(startsStreak)
+        .filter((x) => !(at(x.created_at) <= at(cleared[clearedName(String(w), perInput.has(String(w)) ? x.display_title : null)] ?? '')))
+        .sort((a, b) => at(b.created_at) - at(a.created_at))[0];
       if (!r) continue;
       const text = this.texts.get(r.id) ?? (await this.runText(p, slug, r, as, 'watch'));
       this.texts.set(r.id, text);
       if (this.texts.size > 200) this.texts.delete(this.texts.keys().next().value!);
-      red[String(w)] = { run: r.id, at: r.created_at, told: now, where: await this.failedAt(slug, r, as), ...(perInput.has(String(w)) && { title: r.display_title }) };
+      red[String(w)] = { run: r.id, at: r.created_at, sha: r.head_sha, told: now, where: await this.failedAt(slug, r, as), ...(perInput.has(String(w)) && { title: r.display_title }) };
       save(); // before sending, so a restart can't send it twice
       if (!this.say(p, r.id, between.has(String(w)) ? `${text}\n${between.get(String(w))}` : text, true, (e) => this.wokeAt(`${p.id}:red:${w}`, p.id, e))) {
         delete red[String(w)]; // no Taskmaster yet: the next poll tries again
@@ -972,6 +987,29 @@ export class CiHealth {
       if (x) out.push(x);
     }
     return out;
+  }
+
+  /**
+   * #2550 (Josh, 2026-11-30, "Count same-code greens"): the first green run of workflow `w` on a branch other than `branch` that ran
+   * `branch`'s own code, started after the red: the red's commit `sha`, or one `branch` has gained since. Another branch's own code
+   * never counts (Cara, 2026-11-18). Every job must have passed or been skipped; anything GitHub doesn't say counts for nothing.
+   */
+  private async sameCodeGreen(slug: string, branch: string, w: string, sha: string, after: string, own: (rs: Run[]) => Run[], as: GithubEnv): Promise<Run | undefined> {
+    const listed = (await this.read(`repos/${slug}/actions/workflows/${w}/runs?status=success&per_page=${RUNS}`, as, true))?.workflow_runs;
+    // A pull request's run tests a merge of its head commit, not the commit.
+    const runs = own(Array.isArray(listed) ? (listed as Run[]) : [])
+      .filter((r) => r.head_branch !== branch && !r.event?.startsWith('pull_request') && r.status === 'completed' && r.conclusion === 'success' && at(r.created_at) > at(after))
+      .sort((a, b) => at(a.created_at) - at(b.created_at));
+    if (!runs.length) return;
+    const since = await this.read<{ status?: string; commits?: { sha: string }[] }>(`repos/${slug}/compare/${sha}...${encodeURIComponent(branch)}`, as, true);
+    // Not `ahead`: the red's commit is no longer in the branch's history.
+    if (since?.status !== 'ahead' && since?.status !== 'identical') return;
+    const on = new Set([sha, ...(since.commits ?? []).map((c) => c.sha)]);
+    for (const r of runs) {
+      if (!on.has(r.head_sha)) continue;
+      const jobs = await this.jobs(slug, r, as);
+      if (jobs.some((j) => j.conclusion === 'success') && jobs.every((j) => j.conclusion === 'success' || j.conclusion === 'skipped')) return r;
+    }
   }
 
   /**

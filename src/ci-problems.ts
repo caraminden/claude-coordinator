@@ -290,6 +290,8 @@ export const place = (job: Job) => {
 export interface RedMark {
   run: number;
   at: string;
+  /** The red run's commit, for a green on another branch that ran main's code since (#2550). */
+  sha?: string;
   told?: number;
   where?: string;
   /** The re-run of the workflow on main after its fix minion's fix went live (#1074), once Citadel has one. */

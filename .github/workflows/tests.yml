@@ -69,6 +69,15 @@ jobs:
     # land.sh gives up on the run 9 minutes after a runner starts it (LAND_CI_TIMEOUT, #1361; 6 until #1606), the clock step's up to 2 min included, or 3 more
     # (LAND_CI_RERUN) for a run rerunning its failed files alone (#1374), plus its burn-in's time (up to 2.5 min, #1443); this only stops one nobody waits for. The suite's own limit is run-tests.sh's 10 minutes; a run that isn't a land's is niced, and may wait its turn first (the ask below).
     timeout-minutes: ${{ (startsWith(github.ref, 'refs/heads/land/') || startsWith(github.ref, 'refs/heads/check/') || startsWith(github.ref, 'refs/heads/early/')) && 16 || 45 }}
+    # Two halves of the suite, each 8 files at once (#2565): the whole in one job measured 17 threads, over the Linux line of 12 that
+    # a job may book (citadel:ci-store, "Size each job to fit beside another"), so it waited for an emptier machine than the desktop's.
+    # The halves split the files by name (shard() with no times file: a times file is per runner, and two runners' would split
+    # differently and drop files), so a half's order is the CLI's, not longest first. Capping the whole job instead ran past
+    # run-tests.sh's 600 s limit (the suite step took 400 to 510 s at 16 files at once).
+    strategy:
+      fail-fast: false # a red half leaves the other to finish: land.sh reads the run's verdict and the failed halves' logs
+      matrix:
+        shard: [0, 1]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -131,7 +140,8 @@ jobs:
       # CI limit it gives the run this step's time more, once. With no runner the ship's suite runs on perigee, and the
       # burn-in not at all (land.sh says so).
       - name: burn in new and changed tests
-        if: ${{ startsWith(github.ref, 'refs/heads/land/') || startsWith(github.ref, 'refs/heads/check/') || startsWith(github.ref, 'refs/heads/early/') }}
+        # Once, in the first half (the second half's step is skipped, which land.sh's burn-in reading passes over).
+        if: ${{ matrix.shard == 0 && (startsWith(github.ref, 'refs/heads/land/') || startsWith(github.ref, 'refs/heads/check/') || startsWith(github.ref, 'refs/heads/early/')) }}
         env:
           NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache # each source file compiled once per job, not once per process (#1565)
           BURN_IN_NICE: ${{ (startsWith(github.ref, 'refs/heads/check/') || startsWith(github.ref, 'refs/heads/early/')) && 'nice -n 10' || '' }} # a check or early run yields to a land's run (#1567, #1568)
@@ -155,14 +165,15 @@ jobs:
         # A run that isn't a land's runs niced, so a landing that starts beside it gets the CPU first. A ship's own check
         # runs half as many files at once too (#1567): it shares the 16 processors with a land's run more often than not.
         env:
-          CITADEL_TEST_CONCURRENCY: ${{ startsWith(github.ref, 'refs/heads/check/') && '8' || (vars.CI_RUNNER != 'github' && '16' || '') }}
+          CITADEL_TEST_CONCURRENCY: ${{ vars.CI_RUNNER != 'github' && '8' || '' }} # half the 16 of the whole suite: this is one of two halves (#2565)
+          CITADEL_TEST_SHARD: ${{ matrix.shard }}/2
           NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
           NICENESS: ${{ !startsWith(github.ref, 'refs/heads/land/') && '10' || '0' }}
           LAND_REF: ${{ (startsWith(github.ref, 'refs/heads/land/') || startsWith(github.ref, 'refs/heads/check/') || startsWith(github.ref, 'refs/heads/early/')) && '1' || '' }}
         run: |
           rc=0
           # Each file's seconds in this runner's last run, so the next starts the longest first (tools/suite-runner.ts, #1565).
-          mkdir -p "$HOME/.cache" && export CITADEL_TEST_TIMES=$HOME/.cache/citadel-test-times.tsv
+          # No times file here (#2565): each half's runner keeps its own, and halves split by different times would drop files.
           # Its failed files are rerun alone in the next step, not here (#1374): run-tests.sh leaves them in reruns.
           echo "nproc $(nproc), $([ -n "$CITADEL_TEST_CONCURRENCY" ] && echo "$CITADEL_TEST_CONCURRENCY" || echo $((($(nproc) + 1) / 2))) test files at once"
           # The log streams while the suite runs (#560): a run cancelled at land.sh's cap used to show nothing,
@@ -212,7 +223,8 @@ jobs:
       # Numbers per run for the CI page's Numbers tab (higher is worse; a step up wakes the Taskmaster). Never fails the job.
       # A ship's own check or an early run keeps none: its suite ran niced (and a check's narrower), so its time isn't main's line's.
       - name: Keep the run's numbers
-        if: ${{ success() && !startsWith(github.ref, 'refs/heads/check/') && !startsWith(github.ref, 'refs/heads/early/') }}
+        # One half's time is the series' reading now (#2565): a step down from the whole suite's, no alert; the front end's size once.
+        if: ${{ matrix.shard == 0 && success() && !startsWith(github.ref, 'refs/heads/check/') && !startsWith(github.ref, 'refs/heads/early/') }}
         continue-on-error: true
         run: |
           [ -s "$RUNNER_TEMP/suite-secs" ] || exit 0

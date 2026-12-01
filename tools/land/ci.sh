@@ -204,7 +204,7 @@ ci_gate() {
       if [ -z "$ci_id" ]; then gh_why="GitHub listed no run within ${CI_GH_START}s"
       # "<desktop jobs not skipped> <shards> <shards not started>"
       elif gh_n=$(hub gh api "repos/$ci_slug/actions/runs/$ci_id/jobs?per_page=100" --jq '(.jobs | map(select(.name | startswith("shard ("))))
-        as $s | "\(.jobs | map(select(.name == "test" and .conclusion != "skipped")) | length) \($s | length) \($s | map(select(.status
+        as $s | "\(.jobs | map(select((.name | startswith("test (")) and .conclusion != "skipped")) | length) \($s | length) \($s | map(select(.status
         != "in_progress" and .status != "completed")) | length)"' 2>"$state/ci.err") && [[ $gh_n =~ ^[0-9]+\ [0-9]+\ [0-9]+$ ]]; then
         case $gh_n in
           [1-9]*) ci_gh='' ;; # the desktop's job after all (the repo variable CI_RUNNER=desktop)

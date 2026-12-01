@@ -128,7 +128,7 @@ test("a ship's own check runs only on the check runner, in its own group, and ke
   assert.match(yml, /branches: \['land\/\*\*', 'check\/\*\*', 'early\/\*\*', 'pre\/\*\*'\]/);
   assert.match(yml, /group: .*startsWith\(github\.ref, 'refs\/heads\/check\/'\) && 'citadel-check'/);
   assert.match(runsOn(yml), /runs-on: \$\{\{ startsWith\(github\.ref, 'refs\/heads\/check\/'\) && fromJSON\('\["self-hosted", "citadel-ci-linux-check"\]'\) \|\|/, 'before the hosted-runner switch, so it never goes to GitHub');
-  assert.match(yml, /if: \$\{\{ success\(\) && !startsWith\(github\.ref, 'refs\/heads\/check\/'\) && !startsWith\(github\.ref, 'refs\/heads\/early\/'\) \}\}/);
+  assert.match(yml, /if: \$\{\{ matrix\.shard == 0 && success\(\) && !startsWith\(github\.ref, 'refs\/heads\/check\/'\) && !startsWith\(github\.ref, 'refs\/heads\/early\/'\) \}\}/);
   assert.match(read('tools/own-check.sh'), /^OWN_CHECK_LABEL=citadel-ci-linux-check$/m);
   // #2241: a check runner not running is offline on GitHub; the check job queued for it is what starts one,
   // so the guard counts it registered, not online (the start limit still ends a check no runner takes).
@@ -208,4 +208,15 @@ test('a pre-ship push runs the 19 shards and the burn-in job on GitHub, the newe
   assert.match(yml.slice(yml.indexOf('\n  burn-in:\n')), /startsWith\(github\.ref, 'refs\/heads\/pre\/'\)/, 'the burn-in job runs on pre/');
   assert.doesNotMatch(shard, /burn in new and changed tests|CITADEL_TEST_SHARD_HEAD/, 'no shard burns in or gets a head start');
   assert.match(shard, /shard: \[0(, \d+){18}\]/, '19 shards, the burn-in the 20th job');
+});
+
+// #2565: the desktop's `test` job is two halves of the suite, so no job books more than the Linux line of 12 threads.
+test('the desktop test job is two halves split by name, 8 files at once, with the burn-in in the first only', () => {
+  const yml = read('.github/workflows/tests.yml');
+  assert.match(yml, /matrix:\n\s+shard: \[0, 1\]/);
+  assert.match(yml, /CITADEL_TEST_SHARD: \$\{\{ matrix\.shard \}\}\/2/);
+  assert.match(yml, /CITADEL_TEST_CONCURRENCY: \$\{\{ vars\.CI_RUNNER != 'github' && '8' \|\| '' \}\}/);
+  assert.match(yml, /name: burn in new and changed tests\n\s+#[^\n]*\n\s+if: \$\{\{ matrix\.shard == 0 &&/);
+  assert.doesNotMatch(yml, /export CITADEL_TEST_TIMES=\$HOME\/\.cache\/citadel-test-times\.tsv/, 'a per-runner times file would split the halves differently');
+  assert.match(read('tools/land/ci.sh'), /startswith\("test \("\)/, 'land.sh finds the halves by name');
 });

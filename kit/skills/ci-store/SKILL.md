@@ -41,8 +41,9 @@ in one place, so split anyway.
   - Other stacks: shard the suite (`node --test --test-shard=<i>/<n>`, pytest-xdist or a file list per job), each
     shard on the build the first job stored. Splitting by crate or package works when they build apart; when they
     share most of their dependencies, share one build instead.
-  - A compile that can't be split (one crate, one link) is capped instead: `CARGO_BUILD_JOBS=<line>`, `-j<line>`. It
-    runs longer alone but starts at once beside other jobs. Cap test runners the same way (`--test-threads`,
+  - Split first: the pieces run at once on several PCs, where a capped job runs longer even on an idle one. Cap only
+    a compile that can't be split (one crate, one link), and a job of a few minutes, where each extra job's setup would
+    cost more than the cap: `CARGO_BUILD_JOBS=<line>`, `-j<line>`. It runs longer alone but starts at once beside others. Cap test runners the same way (`--test-threads`,
     `--test-concurrency`), so no job uses more than it books: one that does oversubscribes the PC it lands on.
   - Each extra job costs its setup (about 15 to 20 s for checkout and runner start) and a download of the stored
     build; that is the price of the split, far less than a compile repeated per job.

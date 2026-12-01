@@ -330,6 +330,8 @@ export interface SetupRun {
   by: string;
   done: number | null;
   ok: boolean | null;
+  /** A restart cut it short: red, but not a failed Set up (src/role-setup.ts). */
+  interrupted?: boolean;
   why: string | null;
   admin: SetupAdmin | null;
   worker_install: boolean;

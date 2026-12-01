@@ -51,6 +51,14 @@ const schemeName = (id) => (view?.projects ?? []).find((p) => p.id === id)?.name
 /** @param {MachineRow} m */
 const hasGpu = (m) => !!m.jobs?.gpu || (m.workspaces ?? []).some((w) => w.tasks?.some((t) => t.name === 'run-gpu'));
 
+/** A run-gpu task (a test box's): its Set up goes through gpu.ps1 (#2580), so pressing Set up again is the fix. @param {MachineRow} m */
+const gpuBox = (m) => (m.workspaces ?? []).some((w) => w.tasks?.some((t) => t.name === 'run-gpu'));
+/** Its last Set up failed, as the server's gate reads it (machine-roles.ts setupFailed): a run a restart cut short doesn't count. @param {MachineRole} r */
+const failedRun = (r) => {
+  const run = lastRun(r);
+  return !!run && run.ok === false && !run.interrupted;
+};
+
 /** Which machines have their caps editor open, and what is typed there, over redraws. @type {Map<string, Record<string, string>>} */
 const editing = new Map();
 /** What an empty field holds now, shown as its placeholder, by the editor's key (the CI disk cap's default, #2528). @type {Map<string, Record<string, string>>} */
@@ -206,7 +214,7 @@ export function standing(m, r) {
     if (n) return { text: `✓ runner agent${n > 1 ? 's' : ''} connected`, tone: 'ok' };
     return unset(m, r);
   }
-  if (r.role === 'gpu' && hasGpu(m)) return { text: '✓ GPU jobs ready', tone: 'ok' };
+  if (r.role === 'gpu' && hasGpu(m) && !failedRun(r)) return { text: '✓ GPU jobs ready', tone: 'ok' };
   if (r.role === 'builds' && lastRun(r)?.ok) return { text: '✓ builds ready', tone: 'ok' };
   // After a Set up that failed, the header says so too, not "not set up yet" over the section's red chip.
   return unset(m, r);
@@ -218,7 +226,7 @@ export function roleNote(m, r) {
   if (r.role === 'ci' && noMsvc(m)) return msvcNote(m);
   const run = lastRun(r);
   const n = r.projects.length;
-  if (run?.done && !run.ok && !blocking(m, r)) return r.role === 'gpu' ? 'Setup failed; nothing is waiting for it. Fix: run the Linux connect command in WSL.' : 'Setup failed; nothing is waiting for it. Fix: press Set up again.';
+  if (run?.done && !run.ok && !blocking(m, r)) return r.role === 'gpu' && !gpuBox(m) ? 'Setup failed; nothing is waiting for it. Fix: run the Linux connect command in WSL.' : 'Setup failed; nothing is waiting for it. Fix: press Set up again.';
   if (r.role === 'tools' && !blocking(m, r) && !(m.lend?.server || m.lend?.workspaces?.length)) return 'Tick a server or folder to lend.';
   if (!run?.done && !blocking(m, r) && r.role !== 'tools') return `On for ${n} scheme${n === 1 ? '' : 's'}. Nothing has asked yet; set it up when you want it.`;
   return null;

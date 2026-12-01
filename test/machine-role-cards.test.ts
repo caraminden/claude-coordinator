@@ -225,6 +225,20 @@ test('standing: a role never asked for reads grey Not needed yet; its failed set
   assert.deepEqual(standing(m([]), { ...role('tools', null), role: 'tools' } as never), { text: 'nothing lent yet', tone: 'neutral' });
 });
 
+// #2596: the chip read "✓ GPU jobs ready" over a failed last Set up while the server refused the work.
+test('standing: a GPU box with a run-gpu task and a failed last Set up is not ready; an interrupted run is', async () => {
+  const { standing, roleNote } = await import('../public/machine-role-cards.js');
+  const role = (run: unknown) => ({ role: 'gpu', on: true, name: 'GPU jobs', caps: {}, projects: [1], setup: { run } }) as never;
+  const box = { id: 1, online: true, blocks: ['gpu'], workspaces: [{ tasks: [{ name: 'run-gpu' }] }] } as never;
+  assert.deepEqual(standing(box, role({ done: 1, ok: false })), { text: 'set up failed', tone: 'danger' });
+  assert.deepEqual(standing(box, role({ done: 1, ok: false, interrupted: true })), { text: '✓ GPU jobs ready', tone: 'ok' });
+  assert.deepEqual(standing(box, role({ done: 1, ok: true })), { text: '✓ GPU jobs ready', tone: 'ok' });
+  const quiet = { id: 1, online: true, blocks: [], workspaces: [{ tasks: [{ name: 'run-gpu' }] }] } as never;
+  assert.match(roleNote(quiet, role({ done: 1, ok: false })) ?? '', /press Set up again/);
+  const wsl = { id: 1, online: true, blocks: [], jobs: { gpu: true } } as never;
+  assert.match(roleNote(wsl, role({ done: 1, ok: false })) ?? '', /WSL/);
+});
+
 test("CI's row says plainly when its Windows runner agent found no MSVC, and what to install (#2390)", async () => {
   const { roleNote, standing } = await import('../public/machine-role-cards.js');
   const ci = { role: 'ci', on: true, name: 'CI runners', caps: {}, projects: [1], setup: null } as never;

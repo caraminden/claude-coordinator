@@ -27,7 +27,7 @@ const NAMES = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini' };
 /** The review box for one AI: ticked unless the person turned it off. Saves at once; a failed save puts it back with a Retry toast. @param {ReviewAi} ai */
 export function reviewBox(ai) {
   const box = /** @type {HTMLInputElement} */ (h('input', { type: 'checkbox', disabled: true }));
-  const err = h('p', { class: 'error small', hidden: true });
+  const err = h('p', { class: 'cui-notice', 'data-tone': 'danger', role: 'status', hidden: true });
   const sync = () => {
     box.checked = use?.[ai]?.review !== false;
     box.disabled = !use;
@@ -90,7 +90,7 @@ const PAST = {
  * @param {Ai} ai
  */
 export function ceilingFields(ai) {
-  const err = h('p', { class: 'error small', role: 'status', hidden: true });
+  const err = h('p', { class: 'cui-notice', 'data-tone': 'danger', role: 'status', hidden: true });
   const inputs = FIELDS[ai].map(([c, words]) => {
     const input = /** @type {HTMLInputElement} */ (h('input', { type: 'number', min: 1, max: 100, step: 1, inputmode: 'numeric', disabled: true, 'aria-label': `${NAMES[ai]} ${words.toLowerCase()} ceiling, percent` }));
     const show = () => {

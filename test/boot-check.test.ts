@@ -64,6 +64,8 @@ test('the boot copy uses its stand-in Claude even when the server login has Code
   writeFileSync(join(home, '.codex', 'auth.json'), '{}');
   store.setSetting(`container_home:${admin.id}`, home);
   store.setSetting(`codex:on:user:${admin.id}`, true);
+  // Not a state the switches allow (only one is on), but each alone would take the stand-in's turn off Claude.
+  store.setSetting(`gemini:on:user:${admin.id}`, true);
   store.db.close();
   const run = await promisify(execFile)(process.execPath, [join(repo, 'tools', 'boot-check.ts'), repo, db], { timeout: 190_000 }).then(
     ({ stderr }) => ({ ok: true, out: stderr }),
@@ -75,6 +77,7 @@ test('the boot copy uses its stand-in Claude even when the server login has Code
   const original = new Store(db);
   assert.equal(original.getSetting(`container_home:${admin.id}`), home);
   assert.equal(original.getSetting(`codex:on:user:${admin.id}`), true);
+  assert.equal(original.getSetting(`gemini:on:user:${admin.id}`), true);
   original.db.close();
 });
 

@@ -58,7 +58,7 @@ import { AltThreads } from './alt-threads.ts';
 import { promptHashes, type PromptHashes } from './prompt-hashes.ts';
 import { Holds } from './prompt-hold.ts';
 import { stuckList } from './stuck-list.ts';
-import { COMPACT_COMMAND, freshStartText, LOST_DIGEST_ENTRIES, loadImages, lostSessionText, promptMessage, promptText, RESUME_CODEX_PROMPT, RESUME_PROMPT, TASKMASTER_LOOP_LIMIT, TASKMASTER_LOOP_WINDOW_MS, type TurnMachine } from './prompts.ts';
+import { COMPACT_COMMAND, freshStartText, LOST_DIGEST_ENTRIES, loadImages, lostSessionText, promptMessage, promptText, RESUME_PROMPT, TASKMASTER_LOOP_LIMIT, TASKMASTER_LOOP_WINDOW_MS, type TurnMachine } from './prompts.ts';
 import type { ServerTool } from './server-tools.ts';
 import { fallbacks } from './fallbacks.ts';
 import { ensureSupervisor, handTurn, supervisorSpec, type SupervisorSpec } from './supervisor-client.ts';
@@ -1859,7 +1859,7 @@ export class Runner {
             if (this.startPlace(ticket, person, via) === 'wait') return;
             // An account switch's note went with the turn that stopped (endFailed); a kill resume's with the kill (one line).
             if (via !== 'switch' && !killLine)
-              this.emit(ticketId, 'note', { text: onCodex ? 'Resumed on Codex: its person switched to Codex' : via === 'limit' ? 'Resumed after the usage limit reset' : via === 'net' ? 'Resumed after a network outage' : failed ? 'Retried after the failed turn' : paused ? 'Resumed after the pause' : resumed.note });
+              this.emit(ticketId, 'note', { text: onCodex ? this.altThreads.note(person) : via === 'limit' ? 'Resumed after the usage limit reset' : via === 'net' ? 'Resumed after a network outage' : failed ? 'Retried after the failed turn' : paused ? 'Resumed after the pause' : resumed.note });
             const carriesOn = !this.queue.wakes(ticketId);
             // It carries on the interrupted turn, so it runs for that turn's person.
             return this.ranTurn(
@@ -1869,7 +1869,7 @@ export class Runner {
                 [
                   {
                     author: 'System',
-                    text: onCodex ? RESUME_CODEX_PROMPT : via === 'switch' ? RESUME_ACCOUNT_PROMPT : via === 'limit' ? RESUME_LIMIT_PROMPT : via === 'net' ? RESUME_NET_PROMPT : killLine ? RESUME_KILL_PROMPT : failed ? retryFailPrompt(failed.error) : paused ? RESUME_PAUSE_PROMPT : resumed.prompt,
+                    text: onCodex ? this.altThreads.prompt(person) : via === 'switch' ? RESUME_ACCOUNT_PROMPT : via === 'limit' ? RESUME_LIMIT_PROMPT : via === 'net' ? RESUME_NET_PROMPT : killLine ? RESUME_KILL_PROMPT : failed ? retryFailPrompt(failed.error) : paused ? RESUME_PAUSE_PROMPT : resumed.prompt,
                     images: [],
                   },
                   ...this.takeQueue(ticketId),

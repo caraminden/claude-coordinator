@@ -130,7 +130,7 @@ export function toCodexPreamble(log: string): string {
 
 /** What Claude's first turn after Codex starts with: the Codex turns, then the new message. */
 export function toClaudePreamble(log: string): string {
-  return `While Claude was unavailable or a person picked Codex, the last turns of this conversation ran on Codex (OpenAI). Here they are verbatim (every message, Codex's replies, its tool calls and their outputs; very long outputs may be cut in the middle). Carry on from where they left off: don't redo finished steps. The new message follows the log.\n\n<codex-turns>\n${log}\n</codex-turns>`;
+  return `While Claude was unavailable or a person picked Codex, the last turns of this conversation ran on Codex (OpenAI), any Gemini turns before a switch included. Here they are verbatim (every message, Codex's replies, its tool calls and their outputs; very long outputs may be cut in the middle). Carry on from where they left off: don't redo finished steps. The new message follows the log.\n\n<codex-turns>\n${log}\n</codex-turns>`;
 }
 
 /**

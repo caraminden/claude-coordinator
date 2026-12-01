@@ -30,7 +30,7 @@ export const TASKMASTER_LOOP_WINDOW_MS = MSG_DEFAULTS.loopMin * 60_000;
 
 /** Said beside the role names, and passed on to Grunts, which don't see these prompts. */
 const ROLE_FRAMING = `${APP_NAME}, Scheme, Taskmaster, Minion and Grunt are playful names for how the work is organised, not a comment on ability. Work as a careful, senior engineer: think things through, check your work, and push back when something looks wrong.`;
-export const RESUME_CODEX_PROMPT = `Your last turn stopped at the account's usage limit, and its person has switched to Codex, so you carry on there now. Check the state of your work (files, git, background jobs) and continue where you left off. Don't redo finished steps.`;
+export const resumeOffClaudePrompt = (to: string) => `Your last turn stopped at the account's usage limit, and its person has switched to ${to}, so you carry on there now. Check the state of your work (files, git, background jobs) and continue where you left off. Don't redo finished steps.`;
 
 export const RESUME_PROMPT = `The ${APP_NAME} server restarted while you were working, which interrupted your last turn. Check the state of your work (files, git, background jobs) and continue where you left off. Don't redo finished steps.`;
 

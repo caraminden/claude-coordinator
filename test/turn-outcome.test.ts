@@ -68,6 +68,7 @@ const rows: [string, TurnEnd, Partial<ReturnType<typeof outcome>>][] = [
   ['exited with no result: retried once', end({ turn: {}, exit: { code: 0, signal: null } }), { kind: 'failed', retry: { via: 'fail', retries: { fail: 1 } } }],
   ['failed again after its retry: stops, spent', end({ turn: { result: { error: true, text: 'boom' }, retries: { fail: 1 } } }), { kind: 'failed', retry: undefined, spent: { via: 'fail', tries: 1 } }],
   ["a failed turn's retry carries the kill and restart counts", end({ turn: { result: { error: true, text: 'boom' }, retries: { kill: 1, restart: 1, net: 2 } } }), { retry: { via: 'fail', retries: { fail: 1, kill: 1, restart: 1 } } }],
+  ['a Gemini turn told 401 by Google never expires the Claude login', end({ turn: { gemini: true, person: 7, container: 'citadel-claude-7', result: { error: true, text: 'API Error: 401 authentication_error' } } }), { kind: 'failed', authFailed: false, retry: undefined }],
   ['a failed Codex turn is not retried', end({ turn: { codex: true, result: { error: true, text: 'boom' } } }), { kind: 'failed', retry: undefined, spent: undefined }],
   ['a failed warm-up is not retried', end({ turn: { keepalive: true, result: { error: true, text: 'boom' } } }), { kind: 'failed', retry: undefined, spent: undefined }],
   ['a failed fresh step is not retried', end({ turn: { fresh: 'step', result: { error: true, text: 'boom' } } }), { kind: 'failed', retry: undefined, spent: undefined }],

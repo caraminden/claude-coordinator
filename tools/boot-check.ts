@@ -103,9 +103,9 @@ try {
   arm(); // migrating grows with the database too: moving the chat log into events.db took ~30 s on a copy (#1169)
   // A running ultra review's record names its live working folder, which a server recovering it would delete.
   turnStore.deleteSetting('ultrareview_running');
-  // The stand-in tests Claude's launch, not a real Codex turn or review. Copied volume paths can
+  // The stand-in tests Claude's launch, not a real Codex or Gemini turn or review. Copied volume paths can
   // otherwise select (or wake) the server login's Codex container, bypassing CLAUDE_BIN entirely.
-  turnStore.db.prepare("DELETE FROM settings WHERE key GLOB 'container_home:*' OR key GLOB 'codex:on:user:*'").run();
+  turnStore.db.prepare("DELETE FROM settings WHERE key GLOB 'container_home:*' OR key GLOB 'codex:on:user:*' OR key GLOB 'gemini:on:user:*'").run();
   // A Taskmaster's git rules name each open minion's worktree (#92, #661): counted here from the copy, as the runner does.
   const openIn = (projectId: number) => (turnStore.db.prepare(`select count(*) n from tickets where project_id = ? and kind != 'coordinator' and status != 'closed' and coalesce(cwd, '') != ''`).get(projectId) as { n: number }).n;
   const busiest = (turnStore.db.prepare(`select id, project_id, permission_mode, branch from tickets where kind = 'coordinator'`).all() as Pick<Ticket, 'id' | 'project_id' | 'permission_mode' | 'branch'>[])

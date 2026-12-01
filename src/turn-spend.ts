@@ -34,11 +34,11 @@ export class TurnSpend {
 
   /**
    * Count an assistant message (main thread or Grunt) toward the turn's estimated cost, and post the alert card (and push)
-   * when it passes a stage. Saved in the TurnState, so a restart carries on where it was; Codex turns aren't metered.
+   * when it passes a stage. Saved in the TurnState, so a restart carries on where it was; Codex and Gemini turns aren't metered.
    */
   meterSpend(ticketId: number, ev: ClaudeEvent) {
     const turn = this.d.store.getSetting<TurnState>(turnKey(ticketId));
-    if (!turn?.startedAt || turn.codex) return;
+    if (!turn?.startedAt || turn.codex || turn.gemini) return;
     let spend = this.spends.get(ticketId);
     if (spend?.startedAt !== turn.startedAt) {
       const ticket = this.d.store.getTicket(ticketId);

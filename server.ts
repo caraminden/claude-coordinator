@@ -1173,6 +1173,7 @@ runner.geminiReady = (uid) => {
   return state === 'linked' ? null : state === 'no container' ? 'Gemini runs in your own Claude container, so link your Claude in Settings first' : 'you are not signed in to Gemini (Settings → Your account)';
 };
 runner.geminiSignedOut = (uid) => geminiLink.signedOut(uid);
+runner.planUsage.readGemini = (uid) => geminiLink.readUsage(uid);
 // Contraptions' turns (the turn API): on the same Claude a person's minion turns use, never anyone else's.
 const contraptionTurns = new ContraptionTurns(store, contraptions, claudeLink, { dataDir: DATA_DIR, claudeBin: config.claudeBin });
 contraptionTurns.noTurns = PREVIEW;

@@ -80,6 +80,7 @@ export interface EndedTurn {
   fpParts?: Record<string, string>;
   person?: number | null;
   codex?: true;
+  gemini?: true;
   container?: string;
   account?: number;
   retries?: Retries;
@@ -198,9 +199,9 @@ export function outcome(end: TurnEnd): Outcome {
   const limit = !!reason && USAGE_LIMIT.test(reason);
   // An API key's account problem (its credit used up, a key revoked) is its key's: the key stops and the turn goes back to a plan (#2487).
   const told = `${resultError ?? ''}\n${end.stderr.join('\n')}`;
-  const authFailed = !!turn?.person && !turn.codex && (!!turn.container || (turn.account ?? 1) > 1) && (isAuthFailure(told) || (turn.account === API_ACCOUNT && ACCOUNT_ERROR.test(told)));
+  const authFailed = !!turn?.person && !turn.codex && !turn.gemini && (!!turn.container || (turn.account ?? 1) > 1) && (isAuthFailure(told) || (turn.account === API_ACCOUNT && ACCOUNT_ERROR.test(told)));
   // Another of its person's Claude accounts carries a limited or signed-out turn on, first of all.
-  const switchable = !!turn?.person && !turn.codex && turn.account !== undefined && (limit || authFailed);
+  const switchable = !!turn?.person && !turn.codex && !turn.gemini && turn.account !== undefined && (limit || authFailed);
   if (switchable && end.account === undefined) return { kind: 'switch-account', followUps: [], reason, killed, authFailed, askAccount: true };
   const switches = r.switch ?? 0;
   if (switchable && end.account === 'ready' && switches < RETRIES.switch.cap) return { kind: 'switch-account', followUps: [], reason, killed, authFailed, retry: { via: 'switch', retries: nextRetries(r, 'switch') } };
@@ -213,11 +214,11 @@ export function outcome(end: TurnEnd): Outcome {
   if (reason && ACCOUNT_ERROR.test(reason)) return { kind: 'account-error', ...failed };
   // A resume of a transcript that isn't where claude ran: rerun fresh, unless it was a warm-up, a Codex turn or already a fresh start.
   const gone = NO_CONVERSATION.exec(reason || end.stderr.slice(-10).join('\n'));
-  if (gone && turn && !turn.codex && !turn.keepalive && !turn.fresh) return { kind: 'no-session', ...failed, noSession: gone[1] };
+  if (gone && turn && !turn.codex && !turn.gemini && !turn.keepalive && !turn.fresh) return { kind: 'no-session', ...failed, noSession: gone[1] };
   // Claude's own result words decide when it has them; its last stderr lines only when it has none.
   if (isNetworkFailure(reason || end.stderr.slice(-10).join('\n'))) return { kind: 'net', ...failed, ...retry(r, 'net') };
   // Retried once (#2258), unless a person must act (a lost sign-in), it ran on Codex, was a warm-up, a fresh-start step or set to close.
-  if (turn && !authFailed && !turn.codex && !turn.keepalive && !turn.fresh && turn.closing === undefined) return { kind: 'failed', ...failed, ...retry(r, 'fail') };
+  if (turn && !authFailed && !turn.codex && !turn.gemini && !turn.keepalive && !turn.fresh && turn.closing === undefined) return { kind: 'failed', ...failed, ...retry(r, 'fail') };
   return { kind: 'failed', ...failed };
 }
 

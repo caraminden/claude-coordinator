@@ -33,7 +33,7 @@ export function toGeminiPreamble(log: string): string {
 
 /** What Claude's first turn after Gemini starts with: the Gemini turns, then the new message. */
 export function geminiToClaudePreamble(log: string): string {
-  return `While a person had Gemini switched on or picked a Gemini model, the last turns of this conversation ran on Gemini (Google, in the Antigravity CLI). Here they are verbatim (every message, Gemini's replies, its tool calls and their outputs; very long outputs may be cut in the middle). Carry on from where they left off: don't redo finished steps. The new message follows the log.\n\n<gemini-turns>\n${log}\n</gemini-turns>`;
+  return `While a person had Gemini switched on or picked a Gemini model, the last turns of this conversation ran on Gemini (Google, in the Antigravity CLI), any Codex turns before a switch included. Here they are verbatim (every message, Gemini's replies, its tool calls and their outputs; very long outputs may be cut in the middle). Carry on from where they left off: don't redo finished steps. The new message follows the log.\n\n<gemini-turns>\n${log}\n</gemini-turns>`;
 }
 
 /** The rules every Gemini turn gets after Citadel's system prompt (in the turn's ~/.gemini/GEMINI.md): how the Claude-shaped instructions map onto agy's tools. */

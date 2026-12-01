@@ -38,6 +38,8 @@ export interface PlanUsageDeps {
 }
 
 export class PlanUsage {
+  /** A person's Gemini usage report, when it's due (server.ts sets it: GeminiLink.readUsage). */
+  readGemini?: (uid: number) => Promise<string | null>;
   private d: PlanUsageDeps;
   constructor(d: PlanUsageDeps) {
     this.d = d;
@@ -146,6 +148,13 @@ export class PlanUsage {
   /** Record a person's Gemini usage: a /usage report's quotas (text), and a turn's tokens. Either may be missing; the other is kept. */
   updateGeminiUsage(text: string | null, person: number | null, tokens?: unknown) {
     if (person === null) return;
+    // A turn's tokens also re-read the quotas (`agy -p /usage`, at most every 5 minutes), as Codex's turns bring theirs.
+    // shortcut: it can run beside the turn's own agy, sharing its token file; if that ever signs people out, read after the turn ends.
+    if (tokens && this.readGemini)
+      void this.readGemini(person).then(
+        (t) => t && this.updateGeminiUsage(t, person),
+        () => {},
+      );
     const was = this.d.store.getSetting<GeminiUsage>(geminiUsageKey(person));
     const t = tokens as { input_tokens?: unknown; output_tokens?: unknown; cache_read_input_tokens?: unknown } | undefined;
     const n = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) ? x : 0);

@@ -11,6 +11,7 @@ import { geminiModelFor, geminiSwitchKey, geminiThreadKey, isGeminiModel } from 
 import { GeminiLink, geminiLinkedKey, parseUsage, signInUrl, usageText } from '../src/gemini-link.ts';
 import { Runner } from '../src/runner.ts';
 import { testPins } from './helpers.ts';
+import { until } from './wait.ts';
 
 testPins();
 
@@ -172,32 +173,61 @@ test("a person's Gemini usage keeps the quotas when a turn brings only tokens, a
   assert.equal(r.planUsage.geminiView(amy)?.usage, null);
 });
 
-test('a Gemini turn starts from Claude’s and Codex’s turns, resumes only its own person’s conversation, and hands back to Claude', async () => {
+test("a Gemini turn's tokens also re-read that person's quotas, as Codex's turns bring theirs", async () => {
+  const { r, josh } = runner();
+  const asked: number[] = [];
+  r.planUsage.readGemini = async (uid) => (asked.push(uid), 'Weekly: 55% used, resets Friday');
+  r.planUsage.updateGeminiUsage('Weekly: 40% used, resets Monday', josh);
+  assert.deepEqual(asked, [], 'a usage report alone reads nothing more');
+  r.planUsage.updateGeminiUsage(null, josh, { input_tokens: 10, output_tokens: 3 });
+  await until('the quotas re-read', () => r.planUsage.geminiView(josh)?.usage?.quotas[0]?.usedPercent === 55);
+  assert.deepEqual(asked, [josh]);
+  assert.deepEqual(r.planUsage.geminiView(josh)?.usage?.tokens, { input: 10, output: 3, cacheRead: 0 }, 'the turn’s tokens stay');
+});
+
+test('a Gemini turn starts from Claude’s and Codex’s turns, resumes only its own person’s conversation, switches to Codex keeping its turns, and hands back to Claude', async () => {
   const store = new Store(join(root, 'alt.db'));
   const alt = new AltThreads(store);
   const dir = mkdtempSync(join(root, 'turn-'));
   const part = (text: string) => `${JSON.stringify({ text })}\n`;
+  const handover = () => readFileSync(join(dir, 'handover.md'), 'utf8');
   store.setSetting(codexThreadKey(5), { thread: 'cx', person: 1, log: part('codex said hi') });
-  // Person 1's first Gemini turn: no conversation yet, so a new one from the hand-over, which carries Codex's turns.
+  // Person 1's first Gemini turn: Codex's turns move into the Gemini log, and a new conversation starts from them.
   let s = alt.start(5, 1, 'gemini');
   assert.deepEqual(s, { handBack: [], resume: null });
+  assert.equal(store.getSetting(codexThreadKey(5)), null);
   await alt.handover(dir, 5, 1, 'gemini', null, s.resume);
-  assert.match(readFileSync(join(dir, 'handover.md'), 'utf8'), /codex said hi/);
-  store.setSetting(geminiThreadKey(5), { thread: 'conv-1', person: 1, log: part('gemini said hi') });
+  assert.match(handover(), /codex said hi/);
+  // The turn ran: agy's conversation, and its turn added to the log (keepGeminiLog).
+  const g = store.getSetting<{ log: string }>(geminiThreadKey(5));
+  store.setSetting(geminiThreadKey(5), { thread: 'conv-1', person: 1, log: `${g?.log}${part('gemini said hi')}` });
   assert.equal(alt.start(5, 1, 'gemini').resume, 'conv-1', 'the same person resumes');
   // Person 2 can't resume person 1's conversation (it's in person 1's login): a new one, keeping the log.
   s = alt.start(5, 2, 'gemini');
   assert.equal(s.resume, null);
   await alt.handover(dir, 5, 2, 'gemini', null, s.resume);
-  assert.deepEqual(store.getSetting(geminiThreadKey(5)), { thread: null, person: 2, log: part('gemini said hi') });
-  assert.match(readFileSync(join(dir, 'handover.md'), 'utf8'), /codex said hi[\s\S]*gemini said hi/);
+  assert.equal(store.getSetting<{ thread: string | null; person: number }>(geminiThreadKey(5))?.person, 2);
+  assert.match(handover(), /codex said hi[\s\S]*gemini said hi/);
+  // Switched to Codex: its old thread is gone, so Codex starts over from every turn so far, in order.
+  s = alt.start(5, 2, 'codex');
+  assert.equal(s.resume, null);
+  assert.equal(store.getSetting(geminiThreadKey(5)), null);
+  await alt.handover(dir, 5, 2, 'codex', null, s.resume);
+  assert.match(handover(), /codex said hi[\s\S]*gemini said hi/);
+  const c = store.getSetting<{ log: string }>(codexThreadKey(5));
+  store.setSetting(codexThreadKey(5), { thread: 'cx2', person: 2, log: `${c?.log}${part('codex again')}` });
+  // And back to Gemini: the Codex thread's turns, the Gemini ones among them, follow in order.
+  s = alt.start(5, 2, 'gemini');
+  assert.equal(s.resume, null);
+  await alt.handover(dir, 5, 2, 'gemini', null, s.resume);
+  assert.match(handover(), /codex said hi[\s\S]*gemini said hi[\s\S]*codex again/);
   assert.ok(alt.offClaude(5, 'claude-opus-5-5', null), 'an open thread keeps it off the Claude cache');
-  // Back on Claude: both logs come first; a failed hand-back keeps them, a good one drops them.
+  // Back on Claude: the turns come first; a failed hand-back keeps them, a good one drops them.
   const back = alt.start(5, 2, null).handBack.map((m) => m.text);
-  assert.equal(back.length, 2);
-  assert.match(back[1], /<gemini-turns>[\s\S]*gemini said hi/);
+  assert.equal(back.length, 1);
+  assert.match(back[0], /<gemini-turns>[\s\S]*codex said hi[\s\S]*gemini said hi[\s\S]*codex again/);
   alt.handedBack(5, false);
-  assert.equal(store.getSetting(codexThreadKey(5)) !== null, true, 'a failed hand-back keeps the log');
+  assert.equal(store.getSetting(geminiThreadKey(5)) !== null, true, 'a failed hand-back keeps the log');
   alt.handedBack(5, true);
   assert.equal(store.getSetting(codexThreadKey(5)), null);
   assert.equal(store.getSetting(geminiThreadKey(5)), null);

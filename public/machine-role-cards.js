@@ -111,7 +111,7 @@ const msvcInstall = (m) => current(m).runner_agents?.find((a) => a.os === 'windo
 /** @param {MachineRow} m */
 const installing = (m) => ['asked', 'running'].includes(msvcInstall(m)?.state ?? '');
 // What the offer says it puts on the PC, measured on the Windows test box (#2529).
-const MSVC_SIZE = 'about 2 GB to download and 7 GB on disk, 10 to 30 minutes';
+const MSVC_SIZE = 'about 2 GB to download, 7 GB on disk, 10 to 30 minutes';
 
 /** The CI note while MSVC is missing: the offer, the install's progress, or why it failed (#2529). @param {MachineRow} m */
 function msvcNote(m) {
@@ -121,9 +121,10 @@ function msvcNote(m) {
     const min = Math.max(0, Math.floor((Date.now() - i.since) / 60_000));
     return `Installing the C++ Build Tools: ${min} min so far, usually 10 to 30. Nobody needs to be at the PC; Rust schemes' Windows builds come here once it's done.`;
   }
-  const failed = i?.state === 'failed' ? `The C++ Build Tools install didn't finish: ${i.why ?? 'no reason given'}. ` : i?.state === 'done' && i.why ? `The C++ Build Tools installed; ${i.why}. ` : '';
-  const how = managesRoles(m) ? 'Install C++ Build Tools puts them in' : 'Its owner can install them from here';
-  return `${failed}No MSVC here, so Rust schemes' Windows builds run on other PCs. ${how}: Visual Studio Build Tools with its C++ workload and the Windows SDK, ${MSVC_SIZE}. Its CI runner agent installs them quietly, so nobody needs to be at the PC to click Yes.`;
+  if (i?.state === 'failed') return `The C++ Build Tools install didn't finish: ${i.why ?? 'no reason given'}. Rust schemes' Windows builds run on other PCs until it does.`;
+  if (i?.state === 'done' && i.why) return `The C++ Build Tools installed; ${i.why}.`;
+  const how = managesRoles(m) ? 'Install C++ Build Tools adds' : 'Its owner can add';
+  return `No MSVC here, so Rust schemes' Windows builds run on other PCs. ${how} Visual Studio Build Tools (C++) and the Windows SDK: ${MSVC_SIZE}. The runner agent installs them itself; nobody needs to be at the PC.`;
 }
 
 /**

@@ -84,7 +84,7 @@ export function usageText(out: string): string {
 
 /**
  * The usage report's quota lines: each one with a percentage, its name and when it resets.
- * shortcut: agy's /usage wording is unseen (it needs a plan login); this reads any "<name> … NN% … resets …" line. Check it on Cara's first sign-in.
+ * Seen on Cara's login (2026-12-01): a tab-separated table of name, period and "NN% remaining"; the older "<name>: NN% … resets …" form reads too.
  */
 export function parseUsage(text: string, now = Date.now()): GeminiUsage {
   const quotas = text
@@ -97,7 +97,11 @@ export function parseUsage(text: string, now = Date.now()): GeminiUsage {
         l
           .slice(0, pct.index)
           .replace(/[:\-–—|│┃█░▓▒\s[\]]+$/u, '')
-          .trim() || 'Usage';
+          .replace(/\s+remaining$/i, '')
+          .split('\t')
+          .map((p) => p.trim())
+          .filter(Boolean)
+          .join(' · ') || 'Usage';
       const left = /\b(left|remaining)\b/i.test(l);
       const resets = /resets?\s+(?:in|at|on)?\s*([^|()]+?)\s*(?:[|)]|$)/i.exec(l)?.[1] ?? null;
       return [{ name, usedPercent: left ? Math.max(0, 100 - Number(pct[1])) : Number(pct[1]), resets }];

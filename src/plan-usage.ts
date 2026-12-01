@@ -75,7 +75,7 @@ export class PlanUsage {
     const api = acc?.api ? { api: { cap_usd: acc.api.cap_usd, spent_usd: acc.api.spent_usd, ready: acc.api.ready, last4: acc.api.last4 } } : null;
     const onApi = acc?.inUse === API_ACCOUNT ? { account: API_ACCOUNT, ...(acc.why ? { why: acc.why } : {}) } : {};
     if (!acc || acc.accounts.length < 2) return api ? { ...(usage ?? { weekly: null, session: null, updatedAt: 0 }), ...onApi, ...api } : usage;
-    // `account` is where a new or cold turn goes now, and `why` (#793): its week resets soonest, it's pinned, or every account is near full.
+    // `account` is where a new or cold turn goes now, and `why` (#793): it has a 5-hour window with room, its week resets soonest, it's pinned, or every account is near full.
     return { ...(usage ?? { weekly: null, session: null, updatedAt: 0 }), account: acc.inUse ?? 1, ...(acc.why ? { why: acc.why } : {}), ...(acc.pinned ? { pinned: acc.pinned } : {}), accounts: acc.accounts.map((a) => ({ ...a, usage: this.d.store.getSetting<Usage>(accountUsageKey(payer, a.n)) })), ...api };
   }
 

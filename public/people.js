@@ -554,7 +554,7 @@ function claudeCard() {
         {
           type: 'button',
           class: 'secondary small',
-          title: on ? "New minions and cold wakes run on this account while it's ready" : 'Let Citadel pick again: soonest weekly reset first',
+          title: on ? "New minions and cold wakes run on this account while it's ready" : 'Let Citadel pick again: a 5-hour limited account first, then the soonest weekly reset',
           onclick: () =>
             optimistic({
               sets: `claude-use:${account?.id}`,
@@ -634,7 +634,9 @@ function claudeCard() {
         ? h(
             'p',
             { class: 'small' },
-            st.pinned ? `Pinned to account ${st.pinned}: new minions and cold wakes run on it while it's ready. If it hits a limit they carry on with another, and come back once it resets. ` : "New minions and cold wakes go to the account whose week resets soonest, so its allowance isn't lost at the reset. ",
+            st.pinned
+              ? `Pinned to account ${st.pinned}: new minions and cold wakes run on it while it's ready. If it hits a limit they carry on with another, and come back once it resets. `
+              : "New minions and cold wakes go first to an account with a 5-hour limit while it has room, so that allowance isn't lost, then to the account whose week resets soonest. ",
             "A minion that ran in the last hour stays on its account while it has room, since moving it rereads its whole conversation; once that account is nearly out for the week, it moves at its next turn. A usage limit moves turns at once, mid-turn included. The usage bar counts each account by its plan size, so a Max 5x counts half of a Max 10x; set it beside an account if Claude doesn't report it.",
           )
         : '',

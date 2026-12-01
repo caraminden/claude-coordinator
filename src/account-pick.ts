@@ -3,7 +3,7 @@
 // prompt cache is warm (the cache is the account's: a move rereads the whole context at full
 // price, and again on every move back). So a warm session stays where it is while its account has room, and only cheap
 // moments (a new session, a fresh start, a cold wake, a limit, a nearly spent account) go to the account picked here:
-// the one whose week resets soonest that still has room. Pure: claude-link.ts feeds it.
+// the one with a 5-hour window that still has room, else whose week resets soonest. Pure: claude-link.ts feeds it.
 
 /** One window of an account's meter as a turn last reported it (runner.ts, Usage). */
 export interface MeterWindow {
@@ -39,7 +39,7 @@ export interface PickInput {
   now: number;
 }
 
-export type PickWhy = 'warm' | 'pinned' | 'soonest' | 'full' | 'api';
+export type PickWhy = 'warm' | 'pinned' | 'soonest' | 'full' | 'api' | 'session';
 
 export interface Pick {
   /** The account this turn runs on. */
@@ -59,6 +59,7 @@ export const SESSION_BACK = 0.7;
 /** New work moves to an account with room only when its week resets at least this much sooner than next-up's. */
 export const RESET_MARGIN_MS = 6 * 3600_000;
 const WEEK_MS = 7 * 24 * 3600_000;
+const DAY_MS = 24 * 3600_000;
 /**
  * The API-key overflow account's number (#2487): not a plan login, so never in AccountSet.accounts, but numbered past
  * every plan's so its turns' cost and warm sessions are kept by account as theirs are.
@@ -137,18 +138,22 @@ function resetOf(n: number, input: PickInput): number {
  * else the account with room whose week resets soonest. With none that has room, even without hysteresis, today's order: next-up while
  * ready, then the next ready one after it, then any whose sign-in holds (a turn may still try). Null when every sign-in failed.
  */
-function nextUp(input: PickInput): { n: number; full: boolean } | null {
+function nextUp(input: PickInput): { n: number; full: boolean; session?: boolean } | null {
   const list = input.accounts;
   // Hysteresis only picks between accounts with room: when it would leave none, a 5-hour window under SESSION_FULL will do.
   const strict = list.filter((a) => hasRoom(a, input));
-  const roomy = strict.length ? strict : list.filter((a) => hasRoom(a, input, false));
+  const all = strict.length ? strict : list.filter((a) => hasRoom(a, input, false));
+  // Session-limited accounts first (Cara, 2026-11-30): their 5-hour allowance resets unused, the others keep. A window seen in the last day marks one.
+  const limited = all.filter((a) => (input.meter(a.n)?.session?.resetsAt ?? -Infinity) > input.now - DAY_MS);
+  const narrowed = limited.length > 0 && limited.length < all.length;
+  const roomy = limited.length ? limited : all;
   const cur = roomy.find((a) => a.n === input.nextUp);
   // Soonest reset first; on a tie, more room in plan units (what's left of the week × plan size, #2486), then list order.
   const w = weights(list.map((a) => a.size));
   const room = (a: PickAccount) => (1 - (windowNow(input.meter(a.n)?.weekly, input.now, WEEK_MS)?.utilization ?? 0)) * w[list.indexOf(a)];
   const before = (a: PickAccount, b: PickAccount) => resetOf(a.n, input) < resetOf(b.n, input) || (resetOf(a.n, input) === resetOf(b.n, input) && room(a) > room(b));
   const best = roomy.reduce<PickAccount | null>((b, a) => (!b || before(a, b) ? a : b), null);
-  if (best) return { n: cur && !(resetOf(best.n, input) < resetOf(cur.n, input) - RESET_MARGIN_MS) ? cur.n : best.n, full: false };
+  if (best) return { n: cur && !(resetOf(best.n, input) < resetOf(cur.n, input) - RESET_MARGIN_MS) ? cur.n : best.n, full: false, ...(narrowed ? { session: true } : {}) };
   const at = Math.max(
     0,
     list.findIndex((a) => a.n === input.nextUp),
@@ -171,5 +176,5 @@ export function pickAccount(input: PickInput): Pick | null {
   const warm = input.accounts.find((a) => a.n === input.warm);
   if (warm && (up.full ? accountReady(warm, input.now) : hasRoom(warm, input, false))) return { n: warm.n, nextUp: up.n, why: 'warm' };
   if (ready(input.pinned)) return { n: input.pinned!, nextUp: up.n, why: 'pinned' };
-  return { n: up.n, nextUp: up.n, why: up.full ? 'full' : 'soonest' };
+  return { n: up.n, nextUp: up.n, why: up.full ? 'full' : up.session ? 'session' : 'soonest' };
 }

@@ -186,3 +186,28 @@ test('Max 10x is a plan size: read from its tier, offered in Settings, and weigh
   const { PLAN_NAMES } = await import('../public/claudeusage.js');
   assert.deepEqual(PLAN_NAMES, PLAN_SIZES);
 });
+
+// Cara, 2026-11-30: "When we have an account with a 5 hour session and other accounts without the limit, we should prio the session limited accounts".
+// Her live shape: account 3 (a 5x) reports a 5-hour window; accounts 1 and 2 report none (session: null).
+const three = (s3: number): Parameters<typeof input>[0] => ({
+  accounts: [{ n: 1 }, { n: 2 }, { n: 3, size: 5 }],
+  meters: { 1: week(0.2, 24 * H), 2: week(0.2, 48 * H), 3: week(0.3, 150 * H, s3) },
+});
+
+test('a cold turn goes first to an account with a 5-hour window, even when its week resets later', () => {
+  assert.deepEqual(pick(three(0.2)), { n: 3, nextUp: 3, why: 'session' }, 'next-up is 1 and still gives way');
+  assert.equal(pick({ ...three(0.2), nextUp: 3 })?.n, 3);
+});
+
+test('once the 5-hour account is at its bar, new work falls back to the others as before', () => {
+  assert.deepEqual(pick({ ...three(0.92), nextUp: 3 }), { n: 1, nextUp: 1, why: 'soonest' });
+});
+
+test('a warm session stays on its account, the 5-hour one or not', () => {
+  assert.deepEqual(pick({ ...three(0.2), warm: 1 }), { n: 1, nextUp: 3, why: 'warm' });
+});
+
+test('with no 5-hour window anywhere, or in all of them, the order is the soonest reset', () => {
+  assert.equal(pick(input({ meters: { 1: week(0.4, 120 * H), 2: week(0.1, 24 * H) } }))?.n, 2);
+  assert.equal(pick({ meters: { 1: week(0.4, 120 * H, 0.1), 2: week(0.1, 24 * H, 0.1) } })?.n, 2);
+});

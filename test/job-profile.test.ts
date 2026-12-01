@@ -1,0 +1,124 @@
+// The profile model (#2542): traces from samples, profiles, the Windows correction, and fits()'s two lines.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { type FitPlace, fits, type Profile, PROFILE, parseTrace, profileOf, type Step, traceOf, windowsFactor } from '../src/job-profile.ts';
+
+const S = PROFILE.stepMs;
+const T0 = 1_000_000_000_000;
+const steps = (xs: number[]): Step[] => xs.map((x) => [x, null]);
+// A build: quiet, a 10-thread burst at steps 2 and 3, quiet again. Steady (mean) 2.8.
+const BUILD = profileOf([steps([1, 1, 10, 10, 1, 1, 1, 1, 1, 1])])!;
+// A 32-thread PC with 10 threads of its owner's own use: the share is 25.6, the burst line 28.8.
+const pc = (o: Partial<FitPlace> = {}): FitPlace => ({ threads: 32, share: 0.8, used: 10, ci: 0, now: T0, ...o });
+const job = (profile: Profile | null, spec = 4) => ({ profile, spec });
+const running = (stepsIn: number, profile: Profile | null = BUILD) => ({ profile, spec: 4, startedAt: T0 - stepsIn * S });
+
+test('traceOf: one step per 30 s, the most of its samples, a step with none carrying the one before; under 3 samples none', () => {
+  const t = traceOf(T0, T0 + 4 * S, [
+    { at: T0 + 30_000, threads: 2, mem: 2 * 1024 ** 3 },
+    { at: T0 + 40_000, threads: 5 },
+    { at: T0 + 100_000, threads: 3.333, mem: 1024 ** 3 },
+  ]);
+  assert.deepEqual(t, [
+    [2, 2],
+    [5, 2],
+    [5, 2],
+    [3.33, 1],
+  ]);
+  assert.equal(traceOf(T0, T0 + 4 * S, [{ at: T0 + 30_000, threads: 2 }]), null);
+});
+
+test('parseTrace reads what the books keep and refuses what is not a trace', () => {
+  assert.deepEqual(parseTrace('[[1.5,2],[3,null]]'), [
+    [1.5, 2],
+    [3, null],
+  ]);
+  for (const bad of [null, '', 'x', '[]', '{"a":1}', '[["a",1]]']) assert.equal(parseTrace(bad), null, String(bad));
+});
+
+test('profileOf: the steady level, the peak, how long and when bursts come, its last 10 runs only, a PC correction applied', () => {
+  assert.equal(BUILD.steady, 2.8);
+  assert.equal(BUILD.peak, 10);
+  assert.equal(BUILD.burstSec, 60);
+  assert.equal(BUILD.burstAt, 60);
+  const many = Array.from({ length: 12 }, (_, i) => steps([i]));
+  assert.equal(profileOf(many)!.runs.length, 10);
+  assert.equal(profileOf(many)!.peak, 9);
+  assert.equal(profileOf([steps([2, 4])], 1.5)!.peak, 6);
+  assert.equal(profileOf([]), null);
+});
+
+test('windowsFactor: the PC above its quiet level over its Windows slots, the median, held between 1 and 2', () => {
+  // Quiet at 3 threads; with 10 threads read in Windows slots the PC is 17: a factor of 1.4.
+  const r = [
+    { used: 3, windows: 0, linux: 0 },
+    { used: 3, windows: 0.2, linux: 0 },
+    { used: 17, windows: 10, linux: 0 },
+    { used: 17, windows: 10, linux: 0 },
+    { used: 8, windows: 1, linux: 0 }, // under 2 threads: not read
+  ];
+  assert.equal(windowsFactor(r), 1.4);
+  // WSL's own slots are taken off the PC's use first.
+  assert.equal(windowsFactor([...r.slice(0, 2), { used: 21, windows: 10, linux: 4 }]), 1.4);
+  assert.equal(windowsFactor([{ used: 40, windows: 4, linux: 0 }]), 2);
+  assert.equal(windowsFactor([{ used: 1, windows: 4, linux: 0 }]), 1);
+  assert.equal(windowsFactor([]), 1);
+});
+
+test('fits: a job past its burst frees its room; a job before its burst does not', () => {
+  // Past (step 4): its burst is over, the new build's comes alone: 10 + 1 + 10 = 21.
+  const past = fits(pc(), [running(4)], job(BUILD));
+  assert.equal(past.ok, true, past.why);
+  assert.equal(past.risk, 0);
+  // Before (step 1): its burst at the next two steps meets the new one's at step 2: 10 + 10 + 10 = 30, over 28.8.
+  const before = fits(pc(), [running(1)], job(BUILD));
+  assert.equal(before.ok, false);
+  assert.equal(before.risk, 1);
+  assert.match(before.why, /200 of 200 draws pass 90% \(28\.8 threads\) in the next 8 min/);
+  // The steady line alone would have let it start: 10 + 2.8 + 2.8.
+  assert.equal(before.steady, 15.6);
+});
+
+test('fits: two jobs started together line up their bursts', () => {
+  assert.equal(fits(pc(), [running(0)], job(BUILD)).ok, false);
+  assert.equal(fits(pc(), [running(2)], job(BUILD)).ok, true);
+});
+
+test('fits: a kind never measured counts at its spec size, flat, on both lines', () => {
+  const f = fits(pc(), [], job(null, 8));
+  assert.equal(f.steady, 18);
+  assert.equal(f.ok, true);
+  // 10 own + 16 + 4 = 30: over the share on the steady line.
+  const g = fits(pc(), [running(0, null)], job(null, 16));
+  assert.equal(g.ok, false);
+  assert.match(g.why, /steady use would be 30 threads, over the share of 25\.6/);
+});
+
+test('fits: a job bigger than the share counts as the share', () => {
+  const big = profileOf([steps([40, 40, 40])])!;
+  const f = fits(pc({ used: 0 }), [], job(big));
+  assert.equal(f.steady, 25.6);
+  assert.equal(f.ok, true, f.why);
+  assert.equal(fits(pc({ used: 0 }), [], job(null, 30)).ok, true);
+});
+
+test("fits: the owner's CI limit bounds CI's steady use", () => {
+  const f = fits(pc({ limit: 4 }), [running(4)], job(BUILD));
+  assert.equal(f.ok, false);
+  assert.match(f.why, /over the owner's CI limit of 4/);
+});
+
+test('fits: own use is the PC less what CI reads now', () => {
+  // 20 used with 10 of it CI's: own use is 10, so the steady level is 10 + 2.8 + 2.8.
+  assert.equal(fits(pc({ used: 20, ci: 10 }), [running(4)], job(BUILD)).steady, 15.6);
+});
+
+test('fits: draws take a seed, so an uncertain answer is exact', () => {
+  // Half its runs burst to 20: alone on a PC with 10 own, a bursting draw passes 28.8.
+  const mixed = profileOf([steps([1, 20, 1]), steps([1, 1, 1])])!;
+  const a = fits(pc(), [], job(mixed), { seed: 7 });
+  assert.deepEqual(fits(pc(), [], job(mixed), { seed: 7 }), a);
+  assert.ok(a.risk > 0.35 && a.risk < 0.65, String(a.risk));
+  assert.equal(a.ok, false);
+  assert.equal(fits(pc(), [], job(mixed), { seed: 7, risk: 0.7 }).ok, true);
+});

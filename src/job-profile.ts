@@ -1,0 +1,249 @@
+// A CI job kind's profile from its runs' traces, and "would this job fit on this PC now" from them (#2542, Z1 of
+// specs/ci-sizing-from-profiles.md, sections 4, 5 and 8). Pure. It only answers: the pool's placing is src/runner-pool.ts's,
+// and src/pool-watch.ts writes this module's answer beside the pool's real one.
+//   - A trace is a run's threads and memory per 30 s step from its start, from its runner's samples (the books' pool_jobs.trace).
+//   - A profile is its kind's last 10 traces, nothing fitted: a draw of a job's future is one of them, picked at random.
+//   - fits(): the steady line (the PC's own use plus every job's steady level within its share) and the burst line (in at
+//     most 1 draw in 20 does the PC pass 90% of its threads in any step of the next 8 minutes).
+
+/** The model's numbers. */
+export const PROFILE = {
+  stepMs: 30_000,
+  /** A kind's profile is its last this many traces. */
+  runs: 10,
+  /** A run with fewer samples adds no trace (as POOL.measure.samples). */
+  samples: 3,
+  draws: 200,
+  /** Steps looked ahead: 8 minutes. */
+  horizon: 16,
+  /** The most draws, as a share, that may pass the burst line. */
+  risk: 0.05,
+  /** The burst line: this share of the PC's threads, never planned into. */
+  hard: 0.9,
+  /** The Windows correction is held between these. */
+  kwin: { min: 1, max: 2 },
+  /** Slots reading this many threads or more are read for the Windows correction; under `quiet` all told, the PC is quiet. */
+  kwinSlots: 2,
+  quiet: 0.5,
+  /** Every Windows slot read about 0 before Nov 30 00:00 PST (spec section 4): no older Windows reading counts. */
+  winFrom: Date.UTC(2026, 10, 30, 8, 0),
+} as const;
+
+/** One 30 s step of a run: the most threads its runner read in it, and the most memory in GB (null: none read). */
+export type Step = [threads: number, memGb: number | null];
+
+/** A runner's sample while its job ran: when, its threads, its memory in bytes (0 or left out: none read). */
+export interface TraceSample {
+  at: number;
+  threads: number;
+  mem?: number | null;
+}
+
+const r2 = (n: number) => Math.round(n * 100) / 100;
+
+/**
+ * A run's trace from its runner's samples: one step per 30 s from its start to its end, each the most of the samples in
+ * it, a step with none carrying the one before. Null under PROFILE.samples samples.
+ */
+export function traceOf(startedAt: number, endedAt: number, samples: readonly TraceSample[]): Step[] | null {
+  if (samples.length < PROFILE.samples) return null;
+  const n = Math.max(1, Math.ceil((endedAt - startedAt) / PROFILE.stepMs));
+  const t: number[][] = Array.from({ length: n }, () => []);
+  const m: number[][] = Array.from({ length: n }, () => []);
+  for (const s of samples) {
+    // A sample covers the 30 s before it, so one at exactly 30 s is the first step's.
+    const i = Math.min(n - 1, Math.max(0, Math.floor((s.at - startedAt - 1) / PROFILE.stepMs)));
+    t[i].push(s.threads);
+    if (s.mem) m[i].push(s.mem / 1024 ** 3);
+  }
+  let last: Step = [0, null];
+  return t.map((ts, i) => (last = [ts.length ? r2(Math.max(...ts)) : last[0], m[i].length ? r2(Math.max(...m[i])) : last[1]]));
+}
+
+/** A trace as the books keep it (JSON), or null when it isn't one. */
+export function parseTrace(json: string | null | undefined): Step[] | null {
+  if (!json) return null;
+  try {
+    const v: unknown = JSON.parse(json);
+    if (!Array.isArray(v) || !v.length) return null;
+    const out: Step[] = [];
+    for (const s of v) {
+      if (!Array.isArray(s) || typeof s[0] !== 'number' || !Number.isFinite(s[0])) return null;
+      out.push([s[0], typeof s[1] === 'number' ? s[1] : null]);
+    }
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+/** A kind's profile: its last runs' threads per step (corrected), and what people read off them. */
+export interface Profile {
+  /** Threads per step, one array a run, newest first. */
+  runs: number[][];
+  /** The mean over its runs of each run's mean. */
+  steady: number;
+  /** The highest step of any run. */
+  peak: number;
+  /** Seconds a run's steps sit above half its own peak, the median run. */
+  burstSec: number;
+  /** When a run first passes half its peak, seconds from its start, the median run. */
+  burstAt: number;
+  /** The most memory any run held, GB; null: none read. */
+  memGb: number | null;
+}
+
+const mean = (xs: readonly number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
+const median = (xs: readonly number[]) => {
+  const s = [...xs].sort((a, b) => a - b);
+  return s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2;
+};
+
+/** A kind's profile from its traces, newest first (the first PROFILE.runs count), each step's threads times `k` (a Windows PC's correction); null with none. */
+export function profileOf(traces: readonly (readonly Step[])[], k = 1): Profile | null {
+  const runs = traces
+    .filter((t) => t.length)
+    .slice(0, PROFILE.runs)
+    .map((t) => t.map((s) => s[0] * k));
+  if (!runs.length) return null;
+  const half = runs.map((r) => Math.max(...r) / 2);
+  const mems = traces.slice(0, PROFILE.runs).flatMap((t) => t.flatMap((s) => (s[1] === null ? [] : [s[1]])));
+  return {
+    runs,
+    steady: r2(mean(runs.map(mean))),
+    peak: r2(Math.max(...runs.flat())),
+    burstSec: median(runs.map((r, i) => r.filter((x) => x > half[i]).length)) * (PROFILE.stepMs / 1000),
+    burstAt:
+      median(
+        runs.map((r, i) =>
+          Math.max(
+            0,
+            r.findIndex((x) => x > half[i]),
+          ),
+        ),
+      ) *
+      (PROFILE.stepMs / 1000),
+    memGb: mems.length ? Math.max(...mems) : null,
+  };
+}
+
+/** One reading of a Windows PC for its correction: the whole PC's threads in use, its Windows slots' threads, its Linux slots' (WSL's). */
+export interface KwinReading {
+  used: number;
+  windows: number;
+  linux: number;
+}
+
+/**
+ * A Windows PC's correction (spec section 4): a Windows slot's job object catches only part of a build's CPU (#2521), so
+ * over its last day, at readings where its Windows slots read PROFILE.kwinSlots threads or more, the PC's CPU above its
+ * quiet level (and its Linux slots' own) over its Windows slots' sum, the median, held in PROFILE.kwin. The quiet level is
+ * the median of its readings with every slot under PROFILE.quiet. 1 with no reading to go on.
+ */
+export function windowsFactor(readings: readonly KwinReading[]): number {
+  const quietOnes = readings.filter((r) => r.windows + r.linux < PROFILE.quiet).map((r) => r.used);
+  const quiet = quietOnes.length ? median(quietOnes) : 0;
+  const ratios = readings.filter((r) => r.windows >= PROFILE.kwinSlots).map((r) => (r.used - quiet - r.linux) / r.windows);
+  if (!ratios.length) return 1;
+  return r2(Math.min(PROFILE.kwin.max, Math.max(PROFILE.kwin.min, median(ratios))));
+}
+
+/** A PC as fits() asks of it. */
+export interface FitPlace {
+  /** Its threads. */
+  threads: number;
+  /** The share of it CI may take it to: POOL.pcShare, or less while its owner is busy. */
+  share: number;
+  /** The whole PC's threads in use now (the most of the last minute), everything counted. */
+  used: number;
+  /** What its running CI jobs read now, corrected as their profiles are: the PC's own use is `used` less this. */
+  ci: number;
+  /** The owner's CI limit in threads: every job's steady level together stays within it. Left out: none. */
+  limit?: number;
+  /** The moment asked about: each running job's step is counted from its start to it. */
+  now: number;
+}
+
+/** A job kind as fits() counts it: its profile, else its spec size flat for its whole run. */
+export interface FitJob {
+  profile: Profile | null;
+  spec: number;
+}
+
+/** A job running there: its kind, and when it started (jobs started together are at the same step). */
+export interface FitRunning extends FitJob {
+  startedAt: number;
+}
+
+export interface Fit {
+  ok: boolean;
+  /** The steady line's level with the job: the PC's own use plus every job's steady level, in threads. */
+  steady: number;
+  /** The share of draws in which the PC passed the burst line in the next 8 minutes. */
+  risk: number;
+  /** In plain words. */
+  why: string;
+}
+
+/** A seeded draw in [0, 1) (mulberry32), so the same seed draws the same futures. */
+export function seeded(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+export interface FitOptions {
+  seed?: number;
+  draws?: number;
+  /** The most draws, as a share, that may pass the burst line: PROFILE.risk. */
+  risk?: number;
+  hard?: number;
+  horizon?: number;
+}
+
+/**
+ * If `job` started on `place` at `place.now`, beside `running`, would the PC hold? Both lines must: the steady line (own use plus
+ * every job's steady level within the share, and within the owner's CI limit) and the burst line (at most `risk` of the
+ * draws pass `hard` of its threads in any step ahead). Each job counts as at most the share (a job bigger than it needs
+ * only the share, rule 12).
+ */
+export function fits(place: FitPlace, running: readonly FitRunning[], job: FitJob, o: FitOptions = {}): Fit {
+  const draws = o.draws ?? PROFILE.draws;
+  const allowed = o.risk ?? PROFILE.risk;
+  const hard = o.hard ?? PROFILE.hard;
+  const horizon = o.horizon ?? PROFILE.horizon;
+  const share = place.share * place.threads;
+  const line = r2(share);
+  const hardT = r2(hard * place.threads);
+  const own = Math.max(0, place.used - place.ci);
+  const level = (j: FitJob) => Math.min(share, j.profile?.steady ?? j.spec);
+  const all = [...running.map((r) => ({ j: r as FitJob, step: Math.max(0, Math.floor((place.now - r.startedAt) / PROFILE.stepMs)) })), { j: job, step: 0 }];
+  const ciSteady = all.reduce((a, x) => a + level(x.j), 0);
+  const steady = r2(own + ciSteady);
+  if (steady > share) return { ok: false, steady, risk: 1, why: `steady use would be ${steady} threads, over the share of ${line}` };
+  if (place.limit !== undefined && ciSteady > place.limit) return { ok: false, steady, risk: 1, why: `CI's steady use would be ${r2(ciSteady)} threads, over the owner's CI limit of ${place.limit}` };
+  const rnd = seeded(o.seed ?? 1);
+  let over = 0;
+  for (let d = 0; d < draws; d++) {
+    // One past run each, picked at random; a kind never measured runs flat at its spec size.
+    const picks = all.map((x) => ({ run: x.j.profile ? x.j.profile.runs[Math.floor(rnd() * x.j.profile.runs.length)] : null, spec: x.j.spec, step: x.step }));
+    for (let h = 0; h < horizon; h++) {
+      let s = own;
+      for (const p of picks) s += Math.min(share, p.run ? (p.run[p.step + h] ?? 0) : p.spec);
+      if (s > hardT) {
+        over++;
+        break;
+      }
+    }
+  }
+  const risk = over / draws;
+  const mins = (horizon * PROFILE.stepMs) / 60_000;
+  const said = `${over} of ${draws} draws pass ${Math.round(hard * 100)}% (${hardT} threads) in the next ${mins} min`;
+  if (risk > allowed) return { ok: false, steady, risk, why: `${said}; at most ${Math.floor(allowed * draws)} may` };
+  return { ok: true, steady, risk, why: `fits: steady ${steady} of ${line} threads; ${said}` };
+}

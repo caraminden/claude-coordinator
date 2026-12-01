@@ -58,3 +58,17 @@ export function setAiUse(store: Settings, uid: number, body: unknown): AiUse {
 export function reviewOff(use: AiUse | null | undefined, ai: ReviewAi): string | null {
   return use?.[ai]?.review === false ? `this person turned off ${NAMES[ai]} for automatic code reviews (Settings → Your account → ${NAMES[ai]})` : null;
 }
+
+/**
+ * The `use` a turn's Codex config carries, or nothing: on a turn that itself runs on Codex or Gemini, that AI's review
+ * stays on whatever the box says, as it is the turn's only reviewer (src/review-gate.ts) and not a second opinion.
+ */
+export function turnUse(use: AiUse | null | undefined, runsOn: ReviewAi | null): { use?: AiUse } {
+  const own = { ...use };
+  if (runsOn && own[runsOn]) {
+    const { review: _, ...rest } = own[runsOn];
+    if (Object.keys(rest).length) own[runsOn] = rest;
+    else delete own[runsOn];
+  }
+  return Object.keys(own).length ? { use: own } : {};
+}

@@ -1,7 +1,7 @@
 // Each person's AI use settings (#2597): the review box per AI, each person's own.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { aiUse, aiUseKey, reviewOff, setAiUse } from '../src/ai-use.ts';
+import { aiUse, aiUseKey, reviewOff, setAiUse, turnUse } from '../src/ai-use.ts';
 
 function fakeStore() {
   const rows = new Map<string, unknown>();
@@ -40,4 +40,15 @@ test('a bad body is refused with why, and Claude’s review, the one every ship 
   assert.throws(() => setAiUse(s, 1, { ai: 'claude', review: false }), /every ship needs/);
   assert.throws(() => setAiUse(s, 1, null), /ai must be/);
   assert.equal(s.rows.size, 0);
+});
+
+test("a turn running on Codex or Gemini keeps that AI's review, its only reviewer; the other box still holds", () => {
+  const use = { codex: { review: false }, gemini: { review: false } };
+  assert.deepEqual(turnUse(use, null), { use });
+  assert.deepEqual(turnUse(use, 'codex'), { use: { gemini: { review: false } } });
+  assert.deepEqual(turnUse(use, 'gemini'), { use: { codex: { review: false } } });
+  assert.deepEqual(turnUse({ codex: { review: false } }, 'codex'), {}, 'nothing left: no use key at all');
+  assert.deepEqual(turnUse({}, null), {});
+  assert.deepEqual(turnUse(undefined, 'codex'), {});
+  assert.deepEqual(use, { codex: { review: false }, gemini: { review: false } }, "the person's own settings aren't changed");
 });

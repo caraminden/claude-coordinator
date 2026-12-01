@@ -44,5 +44,10 @@ export function reviewBox(ai) {
   box.addEventListener('change', () => save(box.checked));
   if (use) sync();
   else load().then(sync, () => (box.title = "Couldn't load this setting: reload the page to try again."));
-  return h('div', { class: 'codex-override ai-use' }, h('label', { class: 'toggle' }, box, 'Use for automatic code reviews'), h('p', { class: 'muted small' }, `A second opinion on your minions' changes before they ship. Unticked, self-review skips ${NAMES[ai]} from your next turn on.`));
+  return h(
+    'div',
+    { class: 'codex-override ai-use' },
+    h('label', { class: 'toggle' }, box, 'Use for automatic code reviews'),
+    h('p', { class: 'muted small' }, `A second opinion on your minions' changes before they ship, and on critics' checks. Unticked, they skip ${NAMES[ai]} from your next turn on, except on turns that run on ${NAMES[ai]}, where it is the only reviewer.`),
+  );
 }

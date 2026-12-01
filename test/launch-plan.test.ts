@@ -340,3 +340,11 @@ test('a turn on a lent machine is flagged so its MCP server offers host_check; a
   assert.equal((await plan({ machine: true })).env.COORDINATOR_MACHINE_TURN, '1');
   assert.equal((await plan()).env.COORDINATOR_MACHINE_TURN, undefined);
 });
+
+test("the person's review boxes ride the turn's tripwire file to its second opinions; a turn on Codex keeps Codex's, its only reviewer (#2597)", async () => {
+  const aiUse = { codex: { review: false }, gemini: { review: false } };
+  assert.equal(file(await plan(), 'codex-tripwire.json').use, undefined, 'nothing set: no use key');
+  assert.deepEqual(file(await plan({ aiUse }), 'codex-tripwire.json').use, aiUse);
+  assert.deepEqual(file(await plan({ aiUse, codex: { thread: null } }), 'codex-tripwire.json').use, { gemini: { review: false } });
+  assert.deepEqual(file(await plan({ aiUse, gemini: { thread: null } }), 'codex-tripwire.json').use, { codex: { review: false } });
+});

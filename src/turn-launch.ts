@@ -1,7 +1,7 @@
 // What a turn is launched with: the pinned copies of the server files it runs, its hooks, settings,
 // environment and tool lists. The runner (src/runner.ts) and contraption turns (src/contraption-turns.ts)
 // both build their launches from these.
-import type { AiUse } from './ai-use.ts';
+import { turnUse, type AiUse } from './ai-use.ts';
 import { LIVE_MANIFEST } from './host-tools.ts';
 import { msgEnv, msgSettings } from './msg-settings.ts';
 import { chmodSync, cpSync, statSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -992,7 +992,7 @@ export async function launchPlan(facts: TurnFacts): Promise<LaunchPlan> {
       config: { ...tripwireConfig(project.id, claudeConfigDir(facts.env.server), false, readOnly, envFiles), ...copies, ...(alt ? { turnDir: dir } : {}) },
       ...(alt ? { mode: 'turn', mcp: Object.keys(servers), rules } : {}),
       ...container,
-      ...(facts.aiUse && Object.keys(facts.aiUse).length ? { use: facts.aiUse } : {}),
+      ...turnUse(facts.aiUse, codex ? 'codex' : gemini ? 'gemini' : null),
     }),
     mode: 0o444,
   });

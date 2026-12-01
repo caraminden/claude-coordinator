@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import fc from 'fast-check';
 import type { SchedKind } from '../src/books.ts';
-import { place as poolPlace, slackOf, type Os, type PoolJob, type PoolMachine } from '../src/runner-pool.ts';
+import { place as poolPlace, poolRoom, slackOf, type Os, type PoolJob, type PoolMachine } from '../src/runner-pool.ts';
 import { type Answer, type Ask, line, place, type Place, RUNG, rungOf, SCHED } from '../src/scheduler.ts';
 
 const NOW = 1_800_000_000_000;
@@ -239,7 +239,7 @@ test("CI jobs on machines are placed exactly as Plot 11's place() places them, r
           ...{ id, name: `pc${id}`, priority: m.priority, os: m.os, session: m.session, schemes: m.schemes, limit, cap: limit, off: m.off, desktop: m.session ? m.desktop : [], msvc: m.msvc },
           ...(m.vm === undefined ? {} : { vm: m.vm }),
           free: Math.max(0, Math.min(limit - used, whole ? most - m.pcUsed! : Infinity)),
-          ...(whole ? { most, left: most - Math.max(0, m.pcUsed! - used), aged: Math.max(0, Math.min(limit - used, most - m.pcUsed! + Math.min(slackOf(most), Math.max(0, m.pcUsed! - used)))) } : {}),
+          ...(whole ? poolRoom(limit, { used, pc: { used: m.pcUsed!, most } }, m.share) : {}),
         });
         places.push({
           ...{ id: `m${id}`, type: 'machine', name: `pc${id}`, priority: m.priority, os: m.os, session: m.session, msvc: m.msvc, off: m.off, share: m.share },
@@ -405,6 +405,9 @@ test("a build at a PC's whole share starts 3 minutes on beside a thread or two o
   assert.deepEqual(at({ ...build(60 * MIN), size: 4 }, desktop(23))[0][0], 'waiting');
   assert.deepEqual(at({ ...build(60 * MIN), size: 4 }, desktop(22)), [['placed', null]]);
   assert.deepEqual(at(build(60 * MIN), { ...laptop(1), share: 0.7 }), [['waiting', "room on caras-laptop: needs 11 threads, 10 free; the PC's own use leaves too little to hold it for"]]);
+  // Past its share only by a running job's use (11 of CI and 2 of its own on a share of 12), it is still held for: the job's end leaves it room.
+  const running: Place = { ...laptop(13), takes: { ci: { schemes: 'all', measured: 11 } }, jobs: [{ kind: 'ci', size: 11, scheme: 7 }] };
+  assert.deepEqual(at(build(60 * MIN), running), [['waiting', 'room on caras-laptop: needs 12 threads, 0 free; nothing smaller starts there meanwhile']]);
 });
 
 test("an idle VM's fraction of a thread doesn't keep a job that needs all its threads off it, and a thread of its own use holds one 3 minutes at most (#2484, #2530)", () => {

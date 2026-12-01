@@ -427,7 +427,9 @@ export function place(i: PlaceIn): Answer[] {
     if (!open.length) return { state: 'waiting', why: forOwner.length ? `held for its owner's turn on ${names(forOwner)}` : `held for a bigger job ahead of it on ${names(screen)}` };
     const warm = a.scheme === null ? undefined : i.warm?.get(a.scheme);
     // A job that has waited long enough counts a little of the place's own use as free (SCHED.ownSlack).
-    const forgiven = (r: Room) => (i.now - a.since >= SCHED.ownSlack.afterMs && r.most >= r.pc ? Math.min(slackOf(r.most, needOf(r, size), r.p.share), ownOf(r)) : 0);
+    const slack = (r: Room) => (i.now - a.since >= SCHED.ownSlack.afterMs ? Math.min(slackOf(r.most, needOf(r, size), r.p.share), ownOf(r)) : 0);
+    // To start now, a place past its share already forgives nothing; to be held for, the room its jobs' ending would leave counts (as the pool's `aged` and `slack`).
+    const forgiven = (r: Room) => (r.most >= r.pc ? slack(r) : 0);
     const ranked = (rs: readonly Room[], more: number) => {
       const [best] = rank(
         rs.map((r) => ({ id: r.n, priority: r.p.priority ?? null, free: freeOf(r, a.kind, more ? 0 : forgiven(r)) + more })),
@@ -453,10 +455,10 @@ export function place(i: PlaceIn): Answer[] {
     const onPc = best.up && upFree(best) < Math.min(limitOf(best, a.kind) - usedOf(best, a.kind), best.most - best.pc) ? `, which runs on ${best.up.p.name}` : '';
     const room = `room on ${best.p.name}${onPc}: needs ${plural(needOf(best, size), 'thread')}, ${freeOf(best, a.kind)} free`;
     // An owner's turn on their own PC (lends() lets no one else's there) holds CI off it only for room CI's ending would free: not its own turn limit, nor the PC's own use.
-    const owner = a.kind === 'turn' && best.p.type === 'machine' && limitOf(best, 'turn') - usedOf(best, 'turn') >= needOf(best, size) && leftOf(best) + forgiven(best) >= needOf(best, size) ? { owner: true as const } : {};
+    const owner = a.kind === 'turn' && best.p.type === 'machine' && limitOf(best, 'turn') - usedOf(best, 'turn') >= needOf(best, size) && leftOf(best) + slack(best) >= needOf(best, size) ? { owner: true as const } : {};
     if (i.now - a.since < SCHED.bigHoldMs) return { state: 'waiting', at: best, why: room + away, ...owner };
     // Its place's own use (a game, say) leaves less than it needs even once every job there ends: holding would only stop the jobs that fit.
-    if (leftOf(best) + forgiven(best) < needOf(best, size)) return { state: 'waiting', at: best, why: `${room}; the PC's own use leaves too little to hold it for${away}` };
+    if (leftOf(best) + slack(best) < needOf(best, size)) return { state: 'waiting', at: best, why: `${room}; the PC's own use leaves too little to hold it for${away}` };
     return { state: 'waiting', at: best, hold: best, why: `${room}; nothing smaller starts there meanwhile${away}`, ...owner };
   };
 

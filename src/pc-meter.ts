@@ -139,7 +139,7 @@ function machineAt(m: ReplayMachine, t: number, running: readonly Running[]): Po
   const left = s && most !== undefined ? Math.max(0, most - s[2]) : undefined;
   const free = Math.max(0, Math.min(m.cap - booked, left === undefined ? Infinity : left - booked));
   // As the live pool: a job that has waited POOL.ownSlack.afterMs counts a little of the PC's own use as free (#2484).
-  const aged = most === undefined || left === undefined ? undefined : Math.max(0, Math.min(m.cap - booked, left - booked + (left < booked ? 0 : Math.min(slackOf(most), most - left))));
+  const aged = most === undefined || left === undefined ? undefined : Math.max(0, Math.min(m.cap - booked, left - booked + (left < booked ? 0 : Math.min(slackOf(Math.floor(most)), most - left))));
   return { id: m.id, name: m.name, priority: m.priority, os: m.os, session: m.session, vm: m.vm, schemes: m.schemes, msvc: m.msvc, limit: m.cap, cap: m.cap, free, most, left, aged, off: on ? null : 'is offline' };
 }
 

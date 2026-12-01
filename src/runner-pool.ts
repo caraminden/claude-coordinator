@@ -40,8 +40,8 @@ export const POOL = {
    * after 10 (#2530): a 32-thread desktop's own use moves by 2 or 3 threads look to look, so Peek's 16-thread build missed
    * its share by that much run after run, and each waiting run held the next one in its workflow's concurrency group.
    * Nothing is forgiven while the PC's owner is busy (the narrower share is their ask to run fewer jobs, #2275) or while
-   * the PC is past its share already. So the PC goes at most a tenth past its share (80% to 88% of its threads), and a
-   * small job gets the 1 thread it always did.
+   * the PC is past its share already. So the PC goes at most a tenth of its share past it, rounded up to a whole thread
+   * (14 of a 16-thread laptop's threads, 28 of a 32-thread desktop's), and a small job gets the 1 thread it always did.
    */
   ownSlack: { afterMs: 3 * 60_000, per: 10, ofJob: 4 },
   /** A runner the pool started that took no job in this long is stopped and removed (P3 acts on it). */

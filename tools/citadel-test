@@ -14,8 +14,8 @@
 # Rebase onto main first: the picks and the repo-wide guards then match what the ship's CI will run.
 # --affected [--base <ref>] adds the files your change touched (#1112, narrowed by #1928): the test files you changed since
 # the base (default main, committed or not) and the ones named after a source file you changed (src/x.ts -> test/x.test.ts),
-# each printed with what picked it, plus the repo-wide list. The tests that merely use a changed file are CI's, and one line says
-# how many. You may name files too (they run as named, however many); with --affected none are needed.
+# each printed with what picked it, plus the repo-wide list. The tests that merely use a changed file are CI's, and one line at
+# the end names them, here or with files named by hand (#2532). You may name files too (they run as named, however many); with --affected none are needed.
 # --wide is the whole pick, as before #1928: every test tools/affected-map.txt maps your changed paths to and every test
 # that imports one (format: specs/affected-tests-map.md). The light check on CI's side runner and the ship's gate use it.
 # One shared limit (#1928): the test files running at once across every citadel-test run on the box stay within CITADEL_TEST_FILES

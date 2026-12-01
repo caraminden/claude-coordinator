@@ -93,6 +93,8 @@ const adds: [string, Partial<TurnFacts>, Record<string, string>][] = [
   ['media', { media: true }, { COORDINATOR_MEDIA: '1' }],
   // A minion whose person has a reachable Codex login is offered generate_image_codex (#733).
   ['codex images', { codexImages: true }, { COORDINATOR_CODEX_IMAGES: '1' }],
+  // A minion whose person is signed in to Gemini where a turn can reach it is offered generate_image_gemini (#2590).
+  ['gemini images', { geminiImages: true }, { COORDINATOR_GEMINI_IMAGES: '1' }],
   ['the typer', { typer: { id: 7, login: 'josh' } }, { CITADEL_PERSON_ID: '7', CITADEL_PERSON_LOGIN: 'josh' }],
   ['home contraptions', { homeContraptions: ['a', 'b'] }, { COORDINATOR_HOME_CONTRAPTIONS: 'a,b' }],
   // A minion turn that got machines is offered propose_machine_notes for them (#617).

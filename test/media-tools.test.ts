@@ -28,7 +28,12 @@ process.stderr.write('Codex usage: 5-hour 13%, weekly 30%\\n');
 chmodSync(join(root, 'citadel-codex-review'), 0o755);
 
 const mcp = (env: Record<string, string>, method: string, params: object = {}) =>
-  mcpOnce({ PATH: `${root}:${process.env.PATH}`, COORDINATOR_API: 'http://127.0.0.1:9', COORDINATOR_TOKEN: 't', COORDINATOR_PROJECT: '1', COORDINATOR_TICKET: '2', COORDINATOR_ROLE: 'thread', COORDINATOR_MEDIA: '', COORDINATOR_CODEX_IMAGES: '', COORDINATOR_MEMORY: '', ...env }, method, params, tmp.track);
+  mcpOnce(
+    { PATH: `${root}:${process.env.PATH}`, COORDINATOR_API: 'http://127.0.0.1:9', COORDINATOR_TOKEN: 't', COORDINATOR_PROJECT: '1', COORDINATOR_TICKET: '2', COORDINATOR_ROLE: 'thread', COORDINATOR_MEDIA: '', COORDINATOR_CODEX_IMAGES: '', COORDINATOR_GEMINI_IMAGES: '', COORDINATOR_MEMORY: '', ...env },
+    method,
+    params,
+    tmp.track,
+  );
 const tools = async (env: Record<string, string>) => (await mcp(env, 'tools/list')).tools;
 const both = { COORDINATOR_MEDIA: '1', COORDINATOR_CODEX_IMAGES: '1' };
 
@@ -37,12 +42,19 @@ test('the media tools are listed for a minion that asks for them whatever its pe
   // The tool list is the head of the cache prefix: it mustn't change with who sent the turn.
   assert.equal(await list({ COORDINATOR_MEDIA_TOOLS: '1' }), await list({ ...both, COORDINATOR_MEDIA_TOOLS: '1' }));
   assert.ok((await tools({ COORDINATOR_MEDIA_TOOLS: '1' })).some((t) => t.name === 'generate_image_codex'));
+  // #2590: Gemini's image tool sits next to Codex's, and the routing line says when to pick it.
+  const gen = (await tools({ COORDINATOR_MEDIA_TOOLS: '1' })).find((t) => t.name === 'generate_image');
+  assert.ok((await tools({ COORDINATOR_MEDIA_TOOLS: '1' })).some((t) => t.name === 'generate_image_gemini'));
+  assert.match(gen?.description ?? '', /generate_image_gemini/);
   // Cara, 2026-11-28, "Media tools: only when asked" (#2351): a minion that didn't ask doesn't see them, whatever its person has.
-  assert.ok(!(await tools(both)).some((t) => /^(generate_image|edit_image|generate_audio|generate_speech|generate_image_codex)$/.test(t.name)));
+  assert.ok(!(await tools(both)).some((t) => /^(generate_image|edit_image|generate_audio|generate_speech|generate_image_codex|generate_image_gemini)$/.test(t.name)));
   assert.ok(!(await tools({ ...both, COORDINATOR_ROLE: 'coordinator' })).some((t) => /image|audio|speech/.test(t.name)));
   const codex = await mcp({ COORDINATOR_MEDIA: '1', COORDINATOR_MEDIA_TOOLS: '1' }, 'tools/call', { name: 'generate_image_codex', arguments: { prompt: 'a cat', out: 'cat.png' } });
   assert.ok(codex.isError);
   assert.match(codex.content[0].text, /^Error: Not on this turn: the person it runs for has no Codex login/);
+  const gemini = await mcp({ COORDINATOR_MEDIA_TOOLS: '1' }, 'tools/call', { name: 'generate_image_gemini', arguments: { prompt: 'a cat', out: 'cat.png' } });
+  assert.ok(gemini.isError);
+  assert.match(gemini.content[0].text, /^Error: gemini_not_ready: Not on this turn/);
   const media = await mcp({ COORDINATOR_CODEX_IMAGES: '1', COORDINATOR_MEDIA_TOOLS: '1' }, 'tools/call', { name: 'generate_image', arguments: { prompt: 'a cat', out: 'cat.png' } });
   assert.ok(media.isError);
   assert.match(media.content[0].text, /^Error: Not on this turn: the person it runs for hasn't connected OpenRouter/);

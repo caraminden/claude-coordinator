@@ -219,3 +219,40 @@ test('a review writes nothing and runs nothing else: edits, redirects, writing o
   await reviewDenied('run_command', { CommandLine: 'cat ~/.gemini/config/hooks.json' }, /off limits/);
   await reviewDenied('run_command', { CommandLine: 'cat oauth_creds.json', Cwd: `${home}/.gemini` }, /off limits/);
 });
+
+// mode "image" (#2590): citadel-gemini-review --image-gen's run makes one picture and nothing else.
+const brain = `${home}/.gemini/antigravity-cli/brain`;
+const image = { ...cfg, mode: 'image', mcp: [], rules: [], refs: [`${worktree}/art/ref.png`], brain: [brain, '/tmp/x/home/.gemini/antigravity-cli/brain'] };
+const img = (name: string, args: Record<string, unknown> = {}) => check(call(name, args), image);
+const imgDenied = (name: string, args: Record<string, unknown>, why: RegExp) =>
+  assert.rejects(
+    () => img(name, args),
+    (e: Error) => why.test(e.message),
+  );
+
+test('image mode: generate_image, its subagent, its reference images and its own saved images', async () => {
+  await img('invoke_subagent', { Subagents: [{ TypeName: 'image-generator', Prompt: 'a red cube' }] });
+  await img('generate_image', { Prompt: 'a red cube', ImageName: 'red_cube' });
+  await img('generate_image', { Prompt: 'edit it', ImagePaths: [`${worktree}/art/ref.png`] });
+  await img('generate_image', { Prompt: 'edit it', ImagePaths: ['art/ref.png'] }); // relative, with the call's cwd
+  await img('generate_image', { Prompt: 'again', ImagePaths: [`file://${brain}/c1/red_cube_1.jpg`] });
+  await img('view_file', { AbsolutePath: `${brain}/c1/red_cube_1.jpg` });
+  await img('view_file', { AbsolutePath: '/tmp/x/home/.gemini/antigravity-cli/brain/c1/red_cube_1.jpg' });
+  await img('finish', {});
+});
+
+test('image mode: any other file, the shell, writes, MCP and the web are off', async () => {
+  await imgDenied('generate_image', { Prompt: 'x', ImagePaths: [`${home}/.claude/.credentials.json`] }, /only the reference images/);
+  await imgDenied('generate_image', { Prompt: 'x', ImagePath: `${worktree}/secret.png` }, /only the reference images/);
+  await imgDenied('generate_image', { Prompt: 'x', ImagePaths: [`${brain}/../../config/x.png`] }, /only the reference images/);
+  await imgDenied('view_file', { AbsolutePath: `${worktree}/README.md` }, /images this run made or was given/);
+  await imgDenied('view_file', {}, /names no path/);
+  for (const [name, args] of [
+    ['run_command', { CommandLine: 'ls' }],
+    ['write_to_file', { TargetFile: `${brain}/c1/x.png` }],
+    ['call_mcp_tool', { ServerName: 'thread', ToolName: 'echo_tool' }],
+    ['search_web', { query: 'x' }],
+    ['browser_subagent', {}],
+  ] as const)
+    await imgDenied(name, args, /only makes one image/);
+});

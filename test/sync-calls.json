@@ -65,7 +65,7 @@
  },
  "src/contraption-media.ts": {
   "readPng": ["rare",4,"contraption generate_image_codex tool call"],
-  "codexImage": ["rare",6,"contraption generate_image_codex tool call (spawnSync)"],
+  "containerImage": ["rare",6,"contraption generate_image_codex or generate_image_gemini tool call (spawnSync)"],
   "runMediaTool": ["rare",3,"contraption media MCP tool call (image generation)"]
  },
  "src/contraption-turns.ts": {

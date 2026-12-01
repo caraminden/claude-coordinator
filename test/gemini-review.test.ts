@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { inContainer } from '../src/codex-review.ts';
-import { check, overLimit, review } from '../src/gemini-review.ts';
+import { check, makeImage, overLimit, review, savedImage } from '../src/gemini-review.ts';
 import { parseUsage } from '../src/gemini.ts';
 import { lines } from './helpers.ts';
 
@@ -31,7 +31,26 @@ const log = (m) => fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(m) +
 if (a[0] === 'models') { if (process.env.FAKE_SIGNED) { console.log('gemini-4-neon'); process.exit(0); } console.log('Authentication required. Please sign in.'); process.exit(1); }
 if (a[0] === '-p') { log({ usage: true }); console.log(process.env.FAKE_USAGE || ''); process.exit(0); }
 if (process.env.FAKE_SLOW) setTimeout(() => {}, 60000);
+else if (process.env.FAKE_IMAGE !== undefined) image();
 else review();
+// An --image-gen run (#2590): as agy 1.5.21 did on a real plan, its image-generator subagent saves into the parent conversation's brain folder.
+function image() {
+const input = fs.readFileSync(0, 'utf8');
+const hooks = fs.readFileSync(path.join(process.env.HOME, '.gemini/config/hooks.json'), 'utf8');
+const file = JSON.parse(hooks).citadel.PreToolUse[0].hooks[0].command.split(' ').at(-1);
+log({ args: a, input: JSON.parse(input), tripwire: JSON.parse(fs.readFileSync(file, 'utf8')), rules: fs.readFileSync(path.join(process.env.HOME, '.gemini/GEMINI.md'), 'utf8') });
+const out = (e) => process.stdout.write(JSON.stringify(e) + '\\n');
+out({ event: 'init', conversation_id: 'c-parent', init: {} });
+out({ event: 'step_update', step_update: { step_index: 2, state: 'DONE', step_type: 'subagent', subagent_info: { subagents: [{ type_name: 'image-generator', conversation_id: 'c-sub' }] } } });
+if (process.env.FAKE_IMAGE) {
+  const dir = path.join(process.env.HOME, '.gemini/antigravity-cli/brain/c-parent');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'red_cube_1.' + (process.env.FAKE_IMAGE === 'png' ? 'png' : 'jpg')), process.env.FAKE_IMAGE === 'png' ? Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2]) : 'JPEG');
+}
+out({ event: 'step_update', step_update: { step_index: 3, state: 'DONE', step_type: 'agent_response', text_delta: 'red_cube_1.jpg' } });
+out({ event: 'result', result: { status: process.env.FAKE_STATUS || 'SUCCESS', response: 'red_cube_1.jpg', ...(process.env.FAKE_ERROR ? { error: process.env.FAKE_ERROR } : {}) } });
+setTimeout(() => {}, 60000);
+}
 function review() {
 const input = fs.readFileSync(0, 'utf8');
 const hooks = fs.readFileSync(path.join(process.env.HOME, '.gemini/config/hooks.json'), 'utf8');
@@ -132,4 +151,66 @@ test("a host turn's review runs a copy of this driver in the container the runne
   assert.match(argv.at(-2)!, /\/review-[^/]+\/gemini-review\.ts$/, "the copy is Gemini's driver, not Codex's");
   assert.equal(argv.at(-1), '--check');
   assert.deepEqual(readdirSync(turnsDir), [], 'the copy is removed once it ends');
+});
+
+// --image-gen (#2590): one image on the person's plan, copied to out as a PNG.
+const imageOpts = (out: string, extra: Record<string, string> = {}, toPng?: (from: string, to: string) => string | null) => ({ cwd: root, timeoutMs: 10_000, bin: agy, env: { ...env, FAKE_USAGE: 'Gemini 4 Neon: 40% used', ...extra }, out, refs: [join(root, 'ref.png')], toPng });
+
+test('an image run: a Hydrogen agy run in its own HOME with an image-mode hook, and the JPEG it saved turned into the PNG at out', async () => {
+  rmSync(log, { force: true });
+  rmSync(join(home, '.gemini'), { recursive: true, force: true });
+  const out = join(root, 'cube.png');
+  const converted: string[][] = [];
+  const r = await makeImage(
+    'a red cube',
+    imageOpts(out, { FAKE_IMAGE: 'jpg' }, (from, to) => (converted.push([from, to]), writeFileSync(to, 'PNG'), null)),
+  );
+  assert.equal(r.code, 0, r.text);
+  assert.equal(r.text, `Wrote ${out}`);
+  assert.deepEqual(converted, [[join(home, '.gemini/antigravity-cli/brain/c-parent/red_cube_1.jpg'), out]], "the image from the person's own brain folder, through the HOME's link");
+  assert.equal(readFileSync(out, 'utf8'), 'PNG');
+  const run = logged().find((m) => m.args)!;
+  assert.equal(run.args[run.args.indexOf('--model') + 1], 'gemini-4-hydrogen-low');
+  assert.match(run.input.message.content, /a red cube[\s\S]*Reference images[^\n]*ref\.png/);
+  assert.equal(run.tripwire.mode, 'image');
+  assert.deepEqual(run.tripwire.refs, [join(root, 'ref.png')]);
+  assert.equal(run.tripwire.brain[0], join(home, '.gemini/antigravity-cli/brain'));
+  assert.deepEqual([run.tripwire.mcp, run.tripwire.rules], [[], []]);
+  assert.match(run.rules, /one image/);
+});
+
+test('an image agy saved as PNG is copied as it is; no image, a refusal and a quota are said plainly', async () => {
+  rmSync(join(home, '.gemini'), { recursive: true, force: true });
+  const out = join(root, 'cube2.png');
+  const never = () => assert.fail('a PNG needs no converting') as never;
+  const r = await makeImage('a red cube', imageOpts(out, { FAKE_IMAGE: 'png' }, never));
+  assert.equal(r.code, 0, r.text);
+  assert.deepEqual([...readFileSync(out)].slice(0, 4), [0x89, 0x50, 0x4e, 0x47]);
+
+  rmSync(join(home, '.gemini'), { recursive: true, force: true });
+  const none = await makeImage('a red cube', imageOpts(join(root, 'none.png'), { FAKE_IMAGE: '' }, never));
+  assert.equal(none.code, 1);
+  assert.match(none.text, /saved no image/);
+  assert.ok(!existsSync(join(root, 'none.png')));
+
+  const quota = await makeImage('a red cube', imageOpts(join(root, 'q.png'), { FAKE_IMAGE: 'jpg', FAKE_STATUS: 'ERROR', FAKE_ERROR: 'Your image generation quota has been exceeded. Please try again later.' }, never));
+  assert.equal(quota.code, 4, 'a quota refusal is exit 4, as over pace');
+
+  rmSync(log, { force: true });
+  const over = await makeImage('a red cube', { ...imageOpts(join(root, 'o.png'), { FAKE_IMAGE: 'jpg' }, never), env: { ...env, FAKE_IMAGE: 'jpg', FAKE_USAGE: 'Gemini 4 Neon: 85% used' } });
+  assert.equal(over.code, 4);
+  assert.ok(!logged().some((m) => m.args), 'skipped before agy makes anything');
+});
+
+test('savedImage: the newest image in the run’s conversations since it started, never an older one or another file', () => {
+  const b = join(root, 'brain');
+  mkdirSync(join(b, 'c1'), { recursive: true });
+  mkdirSync(join(b, 'c2'), { recursive: true });
+  const at = (f: string, s: number) => (writeFileSync(f, 'x'), utimesSync(f, s, s));
+  at(join(b, 'c1', 'old.jpg'), 1000);
+  at(join(b, 'c1', 'notes.md'), 3000);
+  at(join(b, 'c2', 'new.webp'), 2000);
+  at(join(b, 'c2', 'newer.jpeg'), 2500);
+  assert.equal(savedImage(b, ['c1', 'c2', 'missing'], 1500 * 1000), join(b, 'c2', 'newer.jpeg'));
+  assert.equal(savedImage(b, ['c1'], 1500 * 1000), null);
 });

@@ -370,7 +370,7 @@ export async function runMediaTool(openrouter: OpenRouter, dataDir: string, turn
       if (!turn.gemini) throw refusal(503, 'gemini_not_ready', "This person isn't signed in to Gemini where a turn can reach it");
       const r = await geminiImage(turn.gemini, dir, args);
       const path = relative(dir, r.path).split(sep).join('/');
-      turn.emit('media', { tool, ok: true, files: [{ path, bytes: statSync(r.path).size, type: 'image/png' }], model: 'gemini generate_image', cost_usd: 0 });
+      turn.emit('media', { tool, ok: true, files: [{ path, bytes: (await stat(r.path)).size, type: 'image/png' }], model: 'gemini generate_image', cost_usd: 0 });
       return { text: `Wrote ${path} with Gemini on this person's Google AI plan, no charge.${r.usage ? ` Gemini usage: ${r.usage}.` : ''}`, isError: false };
     }
     const r = await openrouter.tool(tool, args, { userId: turn.person, ticketId: null, projectId: turn.home, roots: [dir], place: MEDIA_PLACE });

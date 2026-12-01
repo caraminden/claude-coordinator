@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, u
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
-import { CODEX_TOOL, listMedia, mcpMessage, MEDIA_KEEP_MS, MEDIA_TOOL_LIST, mediaDir, mediaFile, mediaTools, runMediaTool, sweepMedia, type CodexAt } from '../src/contraption-media.ts';
+import { CODEX_TOOL, GEMINI_TOOL, listMedia, mcpMessage, MEDIA_KEEP_MS, MEDIA_TOOL_LIST, mediaDir, mediaFile, mediaTools, runMediaTool, sweepMedia, type CodexAt } from '../src/contraption-media.ts';
 import { HttpError } from '../src/http.ts';
 import type { OpenRouter, ToolContext } from '../src/openrouter.ts';
 import { fake } from './typed.ts';
@@ -160,6 +160,11 @@ test("generate_image_codex runs the driver in the person's container and copies 
     ['generate_image', 'edit_image', 'generate_audio', 'generate_speech', CODEX_TOOL],
   );
   assert.deepEqual(
+    mediaTools({ ...turn, gemini: codex }).map((t) => t.name),
+    ['generate_image', 'edit_image', 'generate_audio', 'generate_speech', CODEX_TOOL, GEMINI_TOOL],
+    "#2590: Gemini's image tool when the person is signed in to Gemini in their container",
+  );
+  assert.deepEqual(
     mediaTools({ ...turn, codex: null }).map((t) => t.name),
     ['generate_image', 'edit_image', 'generate_audio', 'generate_speech'],
   );
@@ -228,4 +233,5 @@ test("generate_image_codex runs the driver in the person's container and copies 
     'again',
   );
   assert.match((await runMediaTool(null as any, root, { ...turn, codex: null }, CODEX_TOOL, { prompt: 'a', out: 'y.png' })).text, /^codex_not_ready: /);
+  assert.match((await runMediaTool(null as never, root, turn, GEMINI_TOOL, { prompt: 'a', out: 'y.png' })).text, /^gemini_not_ready: /);
 });

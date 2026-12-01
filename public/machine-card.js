@@ -599,17 +599,18 @@ function overCap(c, d, redraw, mine) {
     byRepo.set(repo, { n: r.n + 1, gb: r.gb + x.gb });
   }
   const what = [...byRepo].map(([repo, r]) => `${repo} (${r.n} folder${r.n === 1 ? '' : 's'}, ${Math.round(r.gb * 10) / 10} GB)`).join(', ');
-  const words = [
-    cut.length ? `${over ? 'Over' : 'Went over'} its ${d.cap_gb} GB disk cap, so in the last day it deleted build caches: ${what}. Their next builds here start cold.` : `Over its ${d.cap_gb} GB disk cap: the coldest slot folders not in use go at its next measure, and their builds start cold.`,
-    d.cap_own ? ' Raise the cap, or clear it for a default that grows with what the schemes here need.' : ` ${d.cap_gb} GB is Citadel's default, which grows with what the schemes here need; set your own to give it more.`,
-  ];
+  const words = cut.length ? `${over ? 'Over' : 'Went over'} its ${d.cap_gb} GB disk cap: deleted ${what} in the last day, so their builds here start cold.` : `Over its ${d.cap_gb} GB disk cap: the coldest slot folders not in use go next, and their builds start cold.`;
+  // The editor's field shows the cap in force as its placeholder, and gets the focus, so the click visibly leads there.
   const raise = () => {
     openFor(c.id).choose = true;
-    editCaps(c.id, 'ci');
+    editCaps(c.id, 'ci', d.cap_own ? {} : { disk_gb: `${d.cap_gb} now` });
     redraw();
+    const field = document.getElementById(`role-cap-${c.id}-disk_gb`);
+    field?.scrollIntoView({ block: 'center' });
+    field?.focus();
   };
   // Caps are the owner's alone (machine-role-cards.js setsCaps): an admin reads the warning with no button that ends in a refusal.
-  return hueRow({ hue: 'danger' }, toneChip('warn', cut.length ? 'Caches deleted' : 'Over disk cap'), ' ', ...words, ...(mine ? [' ', h('button', { type: 'button', class: 'link small', onclick: raise }, 'Raise the cap')] : []));
+  return hueRow({ hue: 'waiting' }, toneChip('warn', cut.length ? 'Caches deleted' : 'Over disk cap'), ' ', words, ' ', mine ? h('button', { type: 'button', class: 'link small', onclick: raise }, 'Raise the cap') : h('span', { class: 'muted' }, 'Its owner can raise the cap.'));
 }
 
 /**

@@ -51,8 +51,16 @@ const hasGpu = (m) => !!m.jobs?.gpu || (m.workspaces ?? []).some((w) => w.tasks?
 
 /** Which machines have their caps editor open, and what is typed there, over redraws. @type {Map<string, Record<string, string>>} */
 const editing = new Map();
-/** Open a role's caps editor on its card, as its "change" does (the CI card's "Raise the cap", #2528). @param {number} machineId @param {string} role */
-export const editCaps = (machineId, role) => void editing.set(`${machineId}:${role}`, {});
+/** What an empty field holds now, shown as its placeholder, by the editor's key (the CI disk cap's default, #2528). @type {Map<string, Record<string, string>>} */
+const capHints = new Map();
+/**
+ * Open a role's caps editor on its card, as its "change" does (the CI card's "Raise the cap", #2528), with `hints` as the empty fields' placeholders.
+ * @param {number} machineId @param {string} role @param {Record<string, string>} [hints]
+ */
+export function editCaps(machineId, role, hints = {}) {
+  editing.set(`${machineId}:${role}`, {});
+  capHints.set(`${machineId}:${role}`, hints);
+}
 
 /**
  * Change one role at once; the request goes behind, and a failure puts it back with a toast and Retry.
@@ -250,7 +258,7 @@ function capsEditor(m, r, redraw) {
   const own = /** @type {Record<string, number> | null} */ (r.role === 'turns' ? (m.worker?.caps ?? null) : null);
   const shown = (/** @type {keyof MachineRoleCaps} */ k) => typed[k] ?? (r.caps[k] != null ? String(r.caps[k]) : '');
   const fields = caps.map(([k, label, unit]) => {
-    const input = /** @type {HTMLInputElement} */ (h('input', { type: 'text', inputmode: 'numeric', id: `role-cap-${m.id}-${k}`, value: shown(k), placeholder: own?.[k] != null ? String(own[k]) : '', 'aria-label': `${label}${unit ? ` (${unit})` : ''}` }));
+    const input = /** @type {HTMLInputElement} */ (h('input', { type: 'text', inputmode: 'numeric', id: `role-cap-${m.id}-${k}`, value: shown(k), placeholder: capHints.get(key)?.[k] ?? (own?.[k] != null ? String(own[k]) : ''), 'aria-label': `${label}${unit ? ` (${unit})` : ''}` }));
     input.oninput = () => {
       typed[k] = input.value;
       input.setAttribute('aria-invalid', String(!capValue(k, input.value).ok));

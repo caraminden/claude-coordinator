@@ -261,6 +261,13 @@ function guessOs() {
 function renderMachineList() {
   const el = document.getElementById('machine-list');
   if (!el) return;
+  // A redraw replaces the card: with the path box or the scheme list in use it waits until they are left, so typing
+  // and an open dropdown aren't cut off by the 30 s refresh or a machine update.
+  const active = document.activeElement;
+  if ((active instanceof HTMLInputElement || active instanceof HTMLSelectElement) && el.contains(active) && active.closest('.machine-folder-add')) {
+    active.addEventListener('blur', () => setTimeout(renderMachineList), { once: true });
+    return;
+  }
   view.machineOpen ??= new Set();
   connectWizardRedraw();
   renderRemovals(document.getElementById('machine-removals'), renderMachineList);
@@ -431,7 +438,8 @@ function machineConfigHelp(open, foldersHere = false, tasksHere = false) {
 /** @typedef {import('./types.js').MachineRow} Row */
 /** @typedef {Row['workspaces'][number]} FolderRow */
 /** @typedef {{ id: number, name: string, repo: string, lent?: boolean }} CloneScheme */
-/** @typedef {{ paths: string[], schemes: CloneScheme[], loading?: boolean, failed?: boolean, at?: number }} FolderHints */
+/** @typedef {{ id: number, name: string, why: string }} SkippedScheme */
+/** @typedef {{ paths: string[], schemes: CloneScheme[], skipped?: SkippedScheme[], loading?: boolean, failed?: boolean, at?: number }} FolderHints */
 
 /** What the agent found to suggest and the schemes to clone, fetched once per machine while the page is open (#2373). */
 /** @type {Map<number, FolderHints>} */
@@ -448,7 +456,7 @@ function hintsFor(m) {
   if (!had || (had.failed && Date.now() - (had.at ?? 0) > 15_000)) {
     folderHints.set(m.id, { paths: [], schemes: [], loading: true });
     api(`api/machines/${m.id}/folders/suggest`)
-      .then((r) => folderHints.set(m.id, { paths: r.paths ?? [], schemes: r.schemes ?? [] }))
+      .then((r) => folderHints.set(m.id, { paths: r.paths ?? [], schemes: r.schemes ?? [], skipped: r.skipped ?? [] }))
       .catch(() => folderHints.set(m.id, { paths: [], schemes: [], failed: true, at: Date.now() }))
       .finally(renderMachineList);
   }
@@ -525,6 +533,7 @@ function folderAdder(m) {
     if (!p) return (toast(`Type the full path of a folder on ${m.name} first`), path.focus());
     folderDrafts.delete(m.id);
     path.value = '';
+    path.blur();
     addFolder(m, p);
   };
   add.onclick = go;
@@ -539,6 +548,7 @@ function folderAdder(m) {
   );
   pick.onchange = () => {
     const s = hints.schemes.find((x) => String(x.id) === pick.value);
+    pick.blur();
     if (s) cloneFolder(m, s);
   };
   return h(
@@ -548,6 +558,7 @@ function folderAdder(m) {
     h('div', { class: 'row' }, path, add),
     h('datalist', { id: list }, ...hints.paths.map((p) => h('option', { value: p }))),
     h('div', { class: 'row' }, pick),
+    hints.skipped?.length ? h('p', { class: 'muted small' }, `Not listed: ${hints.skipped.map((x) => `${x.name} (${x.why})`).join('; ')}.`) : '',
     cloning ? h('p', { class: 'cui-notice small', 'data-tone': 'info', role: 'status' }, h('span', { class: 'cui-spin', 'aria-hidden': 'true' }), ` Cloning ${clone.repo} for ${clone.scheme}… it shows above to tick once it's there.`) : '',
     clone?.state === 'failed' && !clonesSeen.has(clone.since) ? h('p', { class: 'cui-notice small', 'data-tone': 'danger', role: 'alert' }, `Couldn't clone ${clone.repo}: ${clone.error} `, h('button', { type: 'button', class: 'link', onclick: () => (clonesSeen.add(clone.since), renderMachineList()) }, 'Dismiss')) : '',
     h('p', { class: 'muted small' }, `A clone goes in ${m.report?.os === 'windows' ? 'C:\\work' : '~/work'}, using the GitHub login already on that computer; Citadel sends none.`),

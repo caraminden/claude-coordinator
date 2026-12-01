@@ -713,6 +713,10 @@ test('its owner adds, clones and takes out folders from the page; the agent writ
   assert.deepEqual(JSON.parse(readFileSync(config, 'utf8')).workspaces, {});
 
   // A scheme's repo: one already cloned in ~/work is adopted with no network.
+  // A scheme with no repo isn't dropped silently: the picker is told which and why.
+  const before = await call(`/api/machines/${machine.id}/folders/suggest`);
+  assert.deepEqual(before.schemes, []);
+  assert.deepEqual(before.skipped, [{ id: scheme.id, name: 'Peek', why: 'it has no GitHub repo set' }]);
   store.setProjectUpstream(scheme.id, 'https://github.com/caraminden/peek-auras', null);
   const there = join(home, 'work', 'peek-auras');
   mkdirSync(there, { recursive: true });

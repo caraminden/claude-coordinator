@@ -19,16 +19,21 @@ function owned({ app, machine, session }: Ctx): Machine {
   return machine;
 }
 
-/** The schemes its owner is in that have a GitHub repo, those the machine is lent to first. */
+/** The schemes its owner is in that have a GitHub repo, those the machine is lent to first; the others, each with why it isn't one. */
 function cloneable(app: Ctx['app'], uid: number | undefined, machine: Machine) {
   const lent = new Set(app.store.machineProjects(machine.id));
-  return [...app.store.memberSchemes(uid)]
-    .map((id) => app.store.getProject(id))
-    .flatMap((p) => {
-      const repo = p && repoSlug(p.repo_url);
-      return p && repo ? [{ id: p.id, name: p.name, repo, lent: lent.has(p.id) }] : [];
-    })
-    .sort((a, b) => Number(b.lent) - Number(a.lent) || a.name.localeCompare(b.name));
+  const schemes: { id: number; name: string; repo: string; lent: boolean }[] = [];
+  const skipped: { id: number; name: string; why: string }[] = [];
+  for (const id of app.store.memberSchemes(uid)) {
+    const p = app.store.getProject(id);
+    if (!p) continue;
+    const repo = repoSlug(p.repo_url);
+    if (repo) schemes.push({ id: p.id, name: p.name, repo, lent: lent.has(p.id) });
+    else skipped.push({ id: p.id, name: p.name, why: p.repo_url ? `its repo (${p.repo_url}) isn't on GitHub` : 'it has no GitHub repo set' });
+  }
+  schemes.sort((a, b) => Number(b.lent) - Number(a.lent) || a.name.localeCompare(b.name));
+  skipped.sort((a, b) => a.name.localeCompare(b.name));
+  return { schemes, skipped };
 }
 
 /**
@@ -154,7 +159,7 @@ export const machineFolderRoutes: Route[] = [
     async handler(ctx) {
       const machine = owned(ctx);
       const a = await ctx.app.machines.folderEdits.ask(machine.id, { op: 'suggest' });
-      return json(ctx.res, 200, { paths: a.ok ? (a.paths ?? []) : [], schemes: cloneable(ctx.app, ctx.session.uid, machine) });
+      return json(ctx.res, 200, { paths: a.ok ? (a.paths ?? []) : [], ...cloneable(ctx.app, ctx.session.uid, machine) });
     },
   },
   {
@@ -180,7 +185,7 @@ export const machineFolderRoutes: Route[] = [
     async handler(ctx) {
       const machine = owned(ctx);
       const body = await readJson(ctx.req, 10_000);
-      const scheme = cloneable(ctx.app, ctx.session.uid, machine).find((s) => s.id === body.scheme);
+      const scheme = cloneable(ctx.app, ctx.session.uid, machine).schemes.find((s) => s.id === body.scheme);
       if (!scheme) throw new HttpError(400, 'scheme must be one of your schemes with a GitHub repo');
       if (ctx.app.machines.folderEdits.clones.get(machine.id)?.state === 'cloning') throw new HttpError(409, `${machine.name} is already cloning a repo: wait for it`);
       ctx.app.machines.folderEdits.clone(machine.id, scheme.name, scheme.repo);

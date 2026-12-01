@@ -133,7 +133,7 @@ export class GeminiLink {
           if (code === 0) {
             this.set(geminiLinkedKey(uid), true);
             onUsage?.(usageText(login.out));
-          } else login.error ??= signInError(code, login.out, !!login.sent);
+          } else login.error ??= signInError(code, login.out, !!login.sent, !!login.url);
           login.done = true;
           resolve();
         });
@@ -225,10 +225,11 @@ export function parseUsage(text: string, now = Date.now()): GeminiUsage {
   return { quotas, tokens: null, updatedAt: now };
 }
 
-function signInError(code: number | null, out: string, sent: boolean): string {
+export function signInError(code: number | null, out: string, sent: boolean, linked = true): string {
   if (code === 127 || /executable file .*not found|agy: not found/i.test(out)) return 'Your container is from before Gemini was added: it updates once no turns run in it. Try again then.';
   if (sent && /invalid_grant|Malformed auth code/i.test(out)) return "Google didn't accept that code. Start again, sign in, and paste the whole code Google shows.";
-  if (/timed out|interrupted/i.test(out)) return sent ? "Google didn't take that code in time. Start again and paste the code as soon as Google shows it." : 'Google waits only 60 seconds for the code. Start again, and paste the code as soon as Google shows it.';
+  // agy's own refusal ends "authentication failed or timed out" too: only a shown link can have timed out.
+  if (linked && /timed out|interrupted/i.test(out)) return sent ? "Google didn't take that code in time. Start again and paste the code as soon as Google shows it." : 'Google waits only 60 seconds for the code. Start again, and paste the code as soon as Google shows it.';
   return `Gemini's sign-in ended (${code === null ? 'stopped' : `exit ${code}`}) without signing in: ${lastLines(usageText(out))}`;
 }
 

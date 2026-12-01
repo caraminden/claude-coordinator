@@ -9,7 +9,7 @@ import { AltThreads } from '../src/alt-threads.ts';
 import { codexSwitchKey, codexThreadKey } from '../src/codex.ts';
 import { Store } from '../src/db.ts';
 import { geminiModelFor, geminiSwitchKey, geminiThreadKey, isGeminiModel } from '../src/gemini.ts';
-import { GeminiLink, geminiLinkedKey, parseUsage, signInUrl, usageText } from '../src/gemini-link.ts';
+import { GeminiLink, geminiLinkedKey, parseUsage, signInError, signInUrl, usageText } from '../src/gemini-link.ts';
 import { Runner } from '../src/runner.ts';
 import { testPins } from './helpers.ts';
 import { until } from './wait.ts';
@@ -150,6 +150,12 @@ test("signing in runs agy on a terminal, so Google's link shows and the pasted c
   bad.l.code(1, 'WRONGCODE1234');
   await until('the sign-in ended', () => bad.l.status(1).state === 'not linked');
   assert.match(bad.l.status(1).error ?? '', /didn't accept that code/);
+});
+
+test("a sign-in that ends before any link shows says what agy said, not that Google's 60 seconds ran out", () => {
+  const refused = "Error: authentication required. Run 'agy' to log in, then retry.\nerror: authentication failed or timed out";
+  assert.match(signInError(1, refused, false, false), /without signing in: .*authentication required/);
+  assert.match(signInError(1, 'Waiting for authentication (timeout 60s)...\nerror: authentication failed or timed out', false, true), /60 seconds/);
 });
 
 test('a pasted code with no sign-in waiting is refused before agy sees it', () => {

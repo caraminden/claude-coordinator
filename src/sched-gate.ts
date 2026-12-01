@@ -32,6 +32,8 @@ export interface GateAsk {
   /** Threads, as its placer sized it. */
   size: number;
   since: number;
+  /** A CI job whose run has a started or finished job: when the run began (#2579). */
+  runBegan?: number;
   ship?: boolean;
   first?: boolean;
   needs?: Ask['needs'];
@@ -126,6 +128,7 @@ export class SchedGate {
       ...(a.mem === undefined ? {} : { mem: a.mem }),
       where: whereOf(a),
       since: a.since,
+      ...(a.runBegan === undefined ? {} : { runBegan: a.runBegan }),
       ...(a.seq === undefined ? {} : { seq: a.seq }),
       ...(a.job ? { job: a.job } : {}),
     });

@@ -151,6 +151,26 @@ test("traces are kept a kind and OS, read back newest first, and pruned past eac
   store.db.close();
 });
 
+test("a look seats a run's shard whose compile finished before a fresh run's first job, and marks only that run as begun (#2579)", () => {
+  const w = poolWorld({ limit: 4 });
+  const fresh = w.j(w.toc, 21, { created: NOW - 5 * 60_000 });
+  const compile = w.j(w.peek, 31, { run: 30, status: 'completed', created: NOW - 8 * 60_000 });
+  const shard = w.j(w.peek, 32, { run: 30, created: NOW - 60_000 });
+  const v = w.pool.pass(w.sight([fresh, compile, shard]));
+  assert.deepEqual(
+    w.starts.map((s) => s.job),
+    [32],
+    'room for one: the shard of the started run',
+  );
+  assert.deepEqual(
+    v.line.map((x) => [x.id, x.starting]),
+    [
+      [32, true],
+      [21, false],
+    ],
+  );
+});
+
 test("a pool scheme's placed job gets a one-job runner in the lowest free slot, with its exact labels, booked so the next look starts no second (Build 11 P3)", async () => {
   const w = poolWorld();
   let v = w.pool.pass(w.sight([w.j(w.toc, 11), w.j(w.toc, 12), w.j(w.toc, 13)]));

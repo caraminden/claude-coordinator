@@ -416,6 +416,15 @@ export class RunnerPool {
       // Its agent's word, when it came first, is the nearer end.
       if (o.runner && !this.gone.delete(o.runner.toLowerCase()) && o.ranOn !== null) this.endedAt.set(o.ranOn, now);
     }
+    // Runs with a job started or finished, by when each began (its first job queued): their waiting jobs go first (#2579).
+    // shortcut: a job on GitHub's own runners counts only while it runs (sight.hosted lists no finished ones); list those too if a run that starts on one waits.
+    const began = new Map<string, number>();
+    const runJobs = [...sight.jobs, ...(sight.hosted ?? [])];
+    for (const j of runJobs) if (j.status !== 'queued') began.set(`${j.repo}#${j.run}`, Infinity);
+    for (const j of runJobs) {
+      const at = began.get(`${j.repo}#${j.run}`);
+      if (at !== undefined && Number.isFinite(j.created)) began.set(`${j.repo}#${j.run}`, Math.min(at, j.created));
+    }
     for (const j of sight.jobs) {
       const s = schemes.get(j.repo);
       if (!s || j.status === 'completed') continue;
@@ -436,6 +445,8 @@ export class RunnerPool {
       // A waiting job books its kind's newest size when it starts.
       o.size = needs.size;
       const job: PoolJob = { repo: j.repo, id: j.id, run: j.run, name: j.name, scheme: s.id, ship, first: ship && j.repo === first, since: Number.isFinite(j.created) ? j.created : now, needs, watched: !this.d.start };
+      const runAt = began.get(`${j.repo}#${j.run}`);
+      if (runAt !== undefined) job.runBegan = Number.isFinite(runAt) ? runAt : job.since;
       // GitHub hands a pending run's job to no runner, so it stays out of the line's places, taking no room or screen
       // from a job that can run; it is shown and logged with why (#2364).
       if (j.pending) pending.push(job);
@@ -590,6 +601,7 @@ export class RunnerPool {
             scheme: p.job.scheme,
             size: p.size ?? p.job.needs.size,
             since: p.job.since,
+            ...(p.job.runBegan === undefined ? {} : { runBegan: p.job.runBegan }),
             ship: p.job.ship,
             first: p.job.first,
             seq: p.job.id,

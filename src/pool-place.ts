@@ -236,6 +236,11 @@ export interface PoolJob {
   first: boolean;
   /** When it was queued (ms). */
   since: number;
+  /**
+   * Its run already has a started or finished job: when the run's first job was queued (ms). It goes ahead of fresh runs'
+   * jobs in its step, the oldest run first (#2579). Left out: nothing of its run has started.
+   */
+  runBegan?: number;
   needs: Needs;
   /** The pool only watches (no `start`): placed to show where it would start, it takes no room and holds no machine. */
   watched?: boolean;
@@ -355,8 +360,18 @@ export function stepOf(job: Pick<PoolJob, 'ship' | 'first' | 'since'>, now: numb
 }
 
 /**
- * The line: by step; ships (steps 0 and 1) oldest first; the rest taking turns between schemes, the one whose last
- * start is oldest (never: before any) next, each its own oldest job, and a scheme that goes moves to the back.
+ * A started run's jobs first, the oldest run first, then oldest job first (#2579; Cara, 2026-12-01: "give priority to jobs
+ * that are split such that we dont have them unnecessarily wait with only half dont which is useless on its own").
+ */
+export const runFirst =
+  <J extends { runBegan?: number }>(old: (a: J, b: J) => number) =>
+  (a: J, b: J) =>
+    (a.runBegan ?? Infinity) - (b.runBegan ?? Infinity) || old(a, b);
+
+/**
+ * The line: by step; in each step the jobs of runs already started first, the oldest run first (#2579: an order, so no
+ * room is held for them); then ships (steps 0 and 1) oldest first; the rest taking turns between schemes, the one whose
+ * last start is oldest (never: before any) next, each its own oldest job, and a scheme that goes moves to the back.
  */
 export function line(jobs: readonly PoolJob[], now: number, lastStart: ReadonlyMap<number, number>): { job: PoolJob; step: number }[] {
   const old = (a: PoolJob, b: PoolJob) => a.since - b.since || a.id - b.id;
@@ -364,9 +379,11 @@ export function line(jobs: readonly PoolJob[], now: number, lastStart: ReadonlyM
   // A proof job is a few seconds on the one PC it names: ahead of every ship, so it never waits on one (F9).
   const proofs = jobs.filter((j) => j.needs.only !== undefined);
   for (const j of jobs) if (j.needs.only === undefined) by[stepOf(j, now)].push(j);
-  const out = [...proofs.sort(old).map((job) => ({ job, step: 0 })), ...by[0].sort(old).map((job) => ({ job, step: 0 })), ...by[1].sort(old).map((job) => ({ job, step: 1 }))];
+  const first = runFirst(old);
+  const going = by[2].filter((j) => j.runBegan !== undefined).sort(first);
+  const out = [...proofs.sort(old).map((job) => ({ job, step: 0 })), ...[0, 1].flatMap((step) => by[step].sort(first).map((job) => ({ job, step }))), ...going.map((job) => ({ job, step: 2 }))];
   const queues = new Map<number, PoolJob[]>();
-  for (const j of by[2].sort(old)) (queues.get(j.scheme) ?? queues.set(j.scheme, []).get(j.scheme)!).push(j);
+  for (const j of by[2].sort(old)) if (j.runBegan === undefined) (queues.get(j.scheme) ?? queues.set(j.scheme, []).get(j.scheme)!).push(j);
   // Each scheme's turn comes by its last start; its own oldest job breaks a tie (two never started).
   const turn = new Map([...queues.keys()].map((s) => [s, lastStart.get(s) ?? -Infinity]));
   let tick = now;

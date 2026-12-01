@@ -41,6 +41,43 @@ test('the rest take turns: the scheme that has waited longest since its last sta
   assert.deepEqual(ids(line([...peek, ...mandate], NOW, new Map())), [1, 4, 2, 5, 3]);
 });
 
+// Cara, 2026-12-01: "give priority to jobs that are split such that we dont have them unnecessarily wait with only half
+// dont which is useless on its own" (#2579; Peek #1136's shards waited 19 min behind fresh runs' first jobs).
+test("a started run's next job is seated before a fresh run's first job: the shard wins the one free spot (#2579)", () => {
+  // Mandate's fresh run queued 5 minutes ago and Mandate never started: today's turns would seat it first.
+  const fresh = job({ id: 1, scheme: MANDATE, since: NOW - 5 * MIN });
+  // Peek's shard was queued a minute ago, when its run's compile (queued 8 minutes ago) finished.
+  const shard = job({ id: 2, scheme: PEEK, since: NOW - MIN, runBegan: NOW - 8 * MIN });
+  const out = place({ jobs: [fresh, shard], machines: [pc({ id: 1, free: 4 })], now: NOW, lastStart: new Map([[PEEK, NOW - MIN]]), warm: new Map() });
+  assert.deepEqual(
+    out.map((p) => [p.job.id, p.machine]),
+    [
+      [2, 1],
+      [1, null],
+    ],
+  );
+  // An order, not a reservation: with no room for the shard, the fresh run's smaller job still takes what is free.
+  const big = { ...shard, needs: { os: 'linux' as const, session: false, size: 8 } };
+  const small = { ...fresh, needs: { os: 'linux' as const, session: false, size: 2 } };
+  const order = place({ jobs: [small, big], machines: [pc({ id: 1, free: 4 })], now: NOW, lastStart: new Map(), warm: new Map() });
+  assert.deepEqual(
+    order.map((p) => [p.job.id, p.machine]),
+    [
+      [2, null],
+      [1, 1],
+    ],
+  );
+});
+
+test("started runs' jobs go first in each step, the oldest run first; the steps (ships first) stand (#2579)", () => {
+  const freshOld = job({ id: 1, scheme: PEEK, since: NOW - 6 * MIN });
+  const newerRun = job({ id: 2, scheme: MANDATE, since: NOW - 2 * MIN, runBegan: NOW - 4 * MIN });
+  const olderRun = job({ id: 3, scheme: PEEK, since: NOW - MIN, runBegan: NOW - 7 * MIN });
+  const ship = job({ id: 4, scheme: MANDATE, ship: true, since: NOW });
+  const startedShip = job({ id: 5, scheme: MANDATE, ship: true, since: NOW, runBegan: NOW - 3 * MIN });
+  assert.deepEqual(ids(line([freshOld, newerRun, olderRun, ship, startedShip], NOW, new Map())), [5, 4, 3, 2, 1]);
+});
+
 test('a job starts only where its size is free, and room is taken as jobs are placed', () => {
   const jobs = [1, 2, 3].map((id) => job({ id, scheme: PEEK, since: NOW - id }));
   const out = place({ jobs, machines: [pc({ id: 1, free: 9 })], now: NOW, lastStart: new Map(), warm: new Map() });

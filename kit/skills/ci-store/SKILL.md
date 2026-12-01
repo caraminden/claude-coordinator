@@ -48,6 +48,9 @@ in one place, so split anyway.
     a compile that can't be split (one crate, one link), and a job of a few minutes, where each extra job's setup would
     cost more than the cap: `CARGO_BUILD_JOBS=<line>`, `-j<line>`. It runs longer alone but starts at once beside others. Cap test runners the same way (`--test-threads`,
     `--test-concurrency`), so no job uses more than it books: one that does oversubscribes the PC it lands on.
+  - With sccache, rustc's codegen threads come from the sccache server's jobserver, so `CARGO_BUILD_JOBS` alone
+    doesn't cap them (Peek, 2026-12-01: 16.2 threads at 2 jobs). Cap them with `CARGO_PROFILE_DEV_CODEGEN_UNITS`
+    (3 brought it to 4.4 threads) and expect a slower compile (2.3 min to 5.1): split first where you can.
   - Each extra job costs its setup (about 15 to 20 s for checkout and runner start) and a download of the stored
     build; that is the price of the split, far less than a compile repeated per job.
 - **Not by booking less.** Never pin a small label on a big job to get it placed: it lands on a PC it then overloads.

@@ -164,6 +164,14 @@ test('ten minutes of waiting moves a job up one step, never onto urgent', () => 
   );
 });
 
+test("a started run's next CI job goes ahead of fresh runs' on its rung, the oldest run first; rungs stand (#2579)", () => {
+  const ci = (key: string, since: number, runBegan?: number, ship = false): Ask => ({ kind: 'ci', key, scheme: Number(key.length), asker: { ship }, since: NOW - since, ...(runBegan === undefined ? {} : { runBegan: NOW - runBegan }) });
+  assert.deepEqual(
+    line([ci('fresh', 6 * MIN), ci('newerRun', 2 * MIN, 4 * MIN), ci('olderRun', MIN, 7 * MIN), ci('ship', 0, undefined, true), ci('startedShip', 0, 3 * MIN, true)], NOW, new Map([[8, NOW]])).map((x) => x.ask.key),
+    ['startedShip', 'ship', 'olderRun', 'newerRun', 'fresh'],
+  );
+});
+
 test('a place whose cap for a kind is no jobs at all says so (it once threw: CI burn-in, seed -430638278)', () => {
   const pc: Place = { id: 'm2', type: 'machine', name: 'm2', owner: 3, threads: 32, takes: { 'cloud-step': { schemes: 'all', jobs: 0 } }, jobs: [] };
   const [a] = place({ asks: [{ kind: 'cloud-step', key: 'c', scheme: null, asker: {}, since: NOW }], places: [pc], now: NOW });
@@ -227,6 +235,8 @@ const ciJob = fc.record({
   size: fc.integer({ min: 1, max: 20 }),
   msvc: fc.boolean(),
   only: fc.option(fc.integer({ min: 1, max: 5 }), { nil: undefined, freq: 8 }),
+  // Its run already has a started or finished job, begun this long ago (#2579); left out: a fresh run.
+  began: fc.option(fc.integer({ min: 0, max: 40 * MIN }), { nil: undefined, freq: 2 }),
 });
 
 test("CI jobs on machines are placed exactly as Plot 11's place() places them, reason for reason", () => {
@@ -263,10 +273,12 @@ test("CI jobs on machines are placed exactly as Plot 11's place() places them, r
       });
       const jobs: PoolJob[] = js.map((j, k) => ({
         ...{ repo: 'o/r', id: k + 1, run: 1, name: `job ${k}`, scheme: j.scheme, ship: j.ship, first: j.first, since: NOW - j.waited },
+        ...(j.began === undefined ? {} : { runBegan: NOW - j.began }),
         needs: j.only !== undefined ? { os: j.os, session: false, size: 1, only: j.only } : { os: j.session ? 'windows' : j.os, session: j.session, size: j.size, ...(j.msvc ? { msvc: true as const } : {}) },
       }));
       const asks: Ask[] = jobs.map((j) => ({
         ...{ kind: 'ci', key: String(j.id), scheme: j.scheme, asker: { ship: j.ship, first: j.first }, since: j.since, seq: j.id, size: j.needs.size },
+        ...(j.runBegan === undefined ? {} : { runBegan: j.runBegan }),
         needs: { os: j.needs.os, screen: j.needs.session, msvc: !!j.needs.msvc, ...(j.needs.only !== undefined ? { proof: true } : {}) },
         ...(j.needs.only !== undefined ? { where: `m${j.needs.only}` } : {}),
       }));

@@ -16,7 +16,7 @@ import type { SchedKind } from './books.ts';
 import { type Fit, type FitJob, type FitPlace, type FitRunning, fits as modelFits, steadyOf, waitWords } from './job-profile.ts';
 import { rank } from './machine-balancer.ts';
 import { SPILL, spillsAt } from './turn-limits.ts';
-import { POOL, reclaimOf, SCREENS_AHEAD, slackOf, type Os } from './runner-pool.ts';
+import { POOL, reclaimOf, runFirst, SCREENS_AHEAD, slackOf, type Os } from './runner-pool.ts';
 import { type Has, lacks } from './machine-needs.ts';
 
 /** The scheduler's numbers, in one place: starting values, changed only here. */
@@ -109,6 +109,8 @@ export interface Ask {
   where?: string;
   /** When it was asked (ms). */
   since: number;
+  /** A CI job whose run already has a started or finished job: when that run began (ms). Ahead of fresh runs' on its rung, the oldest run first (#2579, Plot 11's line). */
+  runBegan?: number;
   /** Its kind's own gate, in words ("outside its job hours"): it is not in line yet. */
   gate?: string | null;
   /** It takes no worker (a Taskmaster's turn): placed at once, booked nowhere. */
@@ -275,12 +277,15 @@ export function line(asks: readonly Ask[], now: number, lastStart: ReadonlyMap<n
   let tick = now;
   for (const rung of [...by.keys()].sort((a, b) => a - b)) {
     const at = by.get(rung)!.sort(old);
+    // A started run's jobs go first on their rung, the oldest run first (#2579), as Plot 11's line has it.
+    for (const ask of at.filter((a) => a.runBegan !== undefined).sort(runFirst(old))) out.push({ ask, rung });
+    const fresh = at.filter((a) => a.runBegan === undefined);
     if (!TURNS_BETWEEN_SCHEMES.includes(rung)) {
-      for (const ask of at) out.push({ ask, rung });
+      for (const ask of fresh) out.push({ ask, rung });
       continue;
     }
     const queues = new Map<number | null, Ask[]>();
-    for (const a of at) (queues.get(a.scheme) ?? queues.set(a.scheme, []).get(a.scheme)!).push(a);
+    for (const a of fresh) (queues.get(a.scheme) ?? queues.set(a.scheme, []).get(a.scheme)!).push(a);
     const when = (s: number | null) => turn.get(s) ?? (s === null ? undefined : lastStart.get(s)) ?? -Infinity;
     while (queues.size) {
       const [s] = [...queues.keys()].sort((a, b) => when(a) - when(b) || old(queues.get(a)![0], queues.get(b)![0]));

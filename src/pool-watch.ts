@@ -11,7 +11,8 @@
 // Pure but for PoolWatch, which reads the store.
 import { type CheckStep, checkStep, ciOver, type Fit, type FitPlace, type FitRunning, fits, type KwinReading, PROFILE, parseTrace, type Profile, profileOf, riskAt, type Step, windowsFactor } from './job-profile.ts';
 import { links } from './runner-fallback.ts';
-import { fitPlaceOf, lowDisk, needsOf, type Os, type PoolPc, type PoolView } from './runner-pool.ts';
+import { fitPlaceOf, osOfRunner } from './pool-fit.ts';
+import { lowDisk, needsOf, type Os, POOL, type PoolPc, type PoolView } from './runner-pool.ts';
 
 /** The watcher's numbers. */
 export const PWATCH = {
@@ -51,10 +52,6 @@ export type TraceRow = {
 
 // A kind is its repo, job name and OS (spec section 4): a job's Windows and Linux runs are profiled apart.
 const kindOf = (repo: string, name: string, os: Os) => `${repo.toLowerCase()}\0${name}\0${os}`;
-const osOfRunner = (runner: string | null): Os | null => {
-  const m = /^pool-m\d+-([wl])\d+-/i.exec(runner ?? '');
-  return m ? (m[1].toLowerCase() === 'l' ? 'linux' : 'windows') : null;
-};
 
 /** Each kind's profile from its traces (newest first), a Windows run's steps times the correction of the PC it ran on. A run on no pool runner (no OS known) counts for none. */
 export function profilesOf(rows: readonly TraceRow[], kwin: ReadonlyMap<number, number>): Map<string, Profile> {
@@ -142,7 +139,7 @@ export function judge(view: PoolView, pcs: readonly PoolPc[], f: JudgeFacts, now
     const seen = view.machines.find((m) => m.id === pc.id)?.running ?? [];
     places.set(pc.id, {
       pc,
-      place: fitPlaceOf(pc, f.kwin.get(pc.id) ?? 1, now)!,
+      place: fitPlaceOf(pc, f.kwin.get(pc.id) ?? 1, now, POOL.pcShare)!,
       running: seen.filter((r) => !(r.starting && r.since >= view.at)).map((r) => ({ profile: profile(r.repo, r.name, osOfRunner(r.runner ?? null)), spec: f.spec?.(r.repo, r.name) ?? r.size, startedAt: r.since })),
     });
   }
@@ -182,7 +179,7 @@ export interface PoolWatchDeps {
     poolWouldSave(rows: PoolWould[]): void;
     runnerLoadSince(since: number): { machine_id: number; at: number; data: string }[];
     /** Where each PC's self-check step is kept (CHECK_KEY); left out, it lasts only as long as the process. */
-    getSetting?<T>(key: string): T | undefined;
+    getSetting?<T>(key: string): T | null;
     setSetting?(key: string, value: unknown): void;
   };
   /** The PCs whose CI the model places (Manners.profile): only there does the self-check halve the allowed chance. Left out: none. */

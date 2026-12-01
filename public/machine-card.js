@@ -435,12 +435,6 @@ const heldLabel = (held) => {
 };
 
 /**
- * Its owner's manners (friends' PCs F4; Cara, 2026-11-29, "Good-guest limits"): lending hours in their own time zone, wait
- * on battery and on a metered connection, and an upload cap. They hold only new work, for every role it lends (CI, builds,
- * GPU jobs); each change shows at once and goes behind, and a failure puts it back with a toast and Retry.
- * @param {MachineRow} m @param {CiPoolMachine | null} c @param {Redraw} redraw @param {string} [host] the PC a VM runs on
- */
-/**
  * The profile model's self-check (#2543): how often CI put this PC over 90% in the last day, and how cautious that makes it.
  * @param {Manners} cur
  */
@@ -452,6 +446,12 @@ function selfCheckLine(cur) {
   return h('p', { class: 'muted small' }, `CI over 90%: ${Math.round(s.over)} of the ${Math.round(s.ran)} minutes CI ran here in the last day (${pct}%).`, cur.profile ? ` Past 2% it starts jobs more carefully for a day: now ${chance} may pass 90%.` : '');
 }
 
+/**
+ * Its owner's manners (friends' PCs F4; Cara, 2026-11-29, "Good-guest limits"): lending hours in their own time zone, wait
+ * on battery and on a metered connection, and an upload cap. They hold only new work, for every role it lends (CI, builds,
+ * GPU jobs); each change shows at once and goes behind, and a failure puts it back with a toast and Retry.
+ * @param {MachineRow} m @param {CiPoolMachine | null} c @param {Redraw} redraw @param {string} [host] the PC a VM runs on
+ */
 function mannersPart(m, c, redraw, host = '') {
   const has = m.manners;
   if (!has || !isMine(m) || !SHARED_ROLES.some((k) => roleOf(m, /** @type {MachineRoleKey} */ (k))?.on)) return null;

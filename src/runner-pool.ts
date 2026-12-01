@@ -15,6 +15,7 @@
 // Pure but for RunnerPool, which reads ShipWatch's look (src/ci-ships.ts) and the store.
 import type { SchedGate } from './sched-gate.ts';
 import { type Fit, type FitJob, type FitPlace, type FitRunning, fits as modelFits, type Profile, steadyOf, type TraceSample, traceOf, waitWords } from './job-profile.ts';
+import { fitPlaceOf, modelFree, osOfRunner } from './pool-fit.ts';
 import type { OwnerUse } from './owner-busy.ts';
 import { runnerLabel } from './ci-runner.ts';
 import { HEAVY_SIZES, heavyKind } from './heavy-place.ts';
@@ -393,13 +394,6 @@ export interface PoolMachine {
   fit?: { place: FitPlace; running: readonly FitRunning[]; risk?: number };
 }
 
-/** A PC as fits() asks of it (spec section 5): its own use is the whole PC's less what its CI runners read, a Windows slot times its correction `k`. Null with no fresh reading. */
-export function fitPlaceOf(pc: Pick<PoolPc, 'pc' | 'cpu' | 'share' | 'limit'>, k: number, now: number): FitPlace | null {
-  if (!pc.pc) return null;
-  const ci = (pc.cpu ?? []).reduce((a, r) => a + r.threads * (r.os === 'windows' ? k : 1), 0);
-  return { threads: pc.pc.threads, share: pc.share ?? POOL.pcShare, used: pc.pc.used, ci, limit: pc.limit, now };
-}
-
 export interface Placed {
   job: PoolJob;
   /** 1 for the first in line. */
@@ -621,7 +615,8 @@ export function place(i: PlaceIn): Placed[] {
     }
     // Only a machine whose whole limit fits it is waited for (held): holding one it can never fit would starve it.
     const big = open.filter((m) => m.limit >= (fjOn(m) ? sizeOn(m) : size(m)));
-    if (!big.length) return out(null, `too big for now: needs ${plural(size(open[0]), 'thread')}, and the most CI may use on any machine for it is ${Math.max(...open.map((m) => m.limit))}${behind(open[0])}${away}`);
+    const least = fjOn(open[0]) ? Math.round(sizeOn(open[0]) * 10) / 10 : size(open[0]);
+    if (!big.length) return out(null, `too big for now: needs ${plural(least, 'thread')}, and the most CI may use on any machine for it is ${Math.max(...open.map((m) => m.limit))}${behind(open[0])}${away}`);
     // rank() leaves out machines with nothing free: one more thread each keeps their order and lets a full one be waited for.
     const [best] = rank(
       big.map((m) => ({ ...m, free: (fitOn(m) ? roomOn(m, fitOn(m)!) : Math.max(0, free.get(m.id)!)) + 1 })),
@@ -732,12 +727,6 @@ export interface PoolPc extends Omit<PoolMachine, 'free'> {
   /** Its owner switched its CI onto the profile model (Manners.profile, #2543): the pool gives it `fit`, and fits() decides its CPU room. A VM never is. */
   model?: boolean;
 }
-
-/** The OS of a pool runner's slot from its name (`pool-m<machine>-w<slot>-` or `-l<slot>-`); null: not a pool runner's. */
-export const osOfRunner = (runner: string | null | undefined): Os | null => {
-  const m = /^pool-m\d+-([wl])\d+-/i.exec(runner ?? '');
-  return m ? (m[1].toLowerCase() === 'l' ? 'linux' : 'windows') : null;
-};
 
 /** A whole PC's CPU at its agent's newest sample: Windows's host counters with its VMs, or a plain Linux PC's (src/ci-load.ts pcThreads). */
 export interface PcUse {
@@ -1283,7 +1272,7 @@ export class RunnerPool {
       return { profile: model!.profile(repo, name, os), spec: s && labels.length ? needsOf(labels, s.name, s.rust).size : size };
     };
     const fitFor = (m: PoolPc): PoolMachine['fit'] => {
-      const place = model && m.model && !(m.vm ?? m.session) ? fitPlaceOf(m, model.kwin(m.id), now) : null;
+      const place = model && m.model && !(m.vm ?? m.session) ? fitPlaceOf(m, model.kwin(m.id), now, POOL.pcShare) : null;
       if (!place) return undefined;
       const running = [
         ...[...open.values()].filter((o) => o.runner && o.ranOn === m.id && !this.gone.has(o.runner.toLowerCase())).map((o) => ({ ...fitJobOf(o.repo, o.name, osOfRunner(o.runner), o.id, o.size), startedAt: o.startedAt ?? now })),
@@ -1454,13 +1443,6 @@ export class RunnerPool {
       ...o,
     });
     const after = usedNow();
-    const modelFree = (id: number) => {
-      const f = fitFor(pcs.find((m) => m.id === id)!);
-      if (!f) return 0;
-      const share = f.place.share * f.place.threads;
-      const ci = f.running.reduce((a, r) => a + Math.min(share, steadyOf(r)), 0);
-      return Math.round(Math.max(0, Math.min(share - Math.max(0, f.place.used - f.place.ci) - ci, (f.place.limit ?? Infinity) - ci)) * 10) / 10;
-    };
     const startingJobs = waiting.filter((j) => covered.has(`${j.repo}#${j.id}`));
     this.queued = queued;
     const stranded = new Map<number, { job: string; labels: string[] }[]>();
@@ -1482,7 +1464,7 @@ export class RunnerPool {
         limit: m.limit,
         ...after.get(m.id)!,
         // Placed by the model: its free room is what the steady line leaves past its own use and its jobs' steady levels.
-        ...(m.fit ? { model: true, free: modelFree(m.id) } : {}),
+        ...(m.fit ? { model: true, free: modelFree(fitFor(pcs.find((p) => p.id === m.id)!)) } : {}),
         off: m.off,
         disk: m.disk ?? null,
         use: m.use ?? null,

@@ -85,10 +85,10 @@ export function handOffResult(args: Record<string, unknown>, contraptions: strin
   );
 }
 
-/** The host's read-only checks (#621), for a turn in a container: it has no live database or systemd user bus of its own. */
-export const HOST_CHECK = {
+/** The host's read-only checks (#621), for a turn in a container or on a lent machine (#2539): it has no live database or systemd user bus of its own. */
+export const HOST_CHECK = () => ({
   name: 'host_check',
-  description: `The host's read-only checks, since this turn runs in a container that can't reach them itself: wherever instructions or habits say \`sqlite3 -readonly …/coordinator.db\`, \`journalctl --user\`, \`systemctl --user status\` or \`list-units\`, call this instead. what: "db" runs one SQL statement on ${APP_NAME}'s live database, read-only, with login secrets shown as [hidden] (at most 1,000 rows; it holds every scheme's chat, so only a turn a ${APP_NAME} admin or ${APP_NAME} scheme member asked for may run it); "journal" prints a user unit's journal (unit, lines, since, grep); "status" is \`systemctl --user status <unit>\`; "units" lists user units (unit as a pattern); "judge_replay" runs your worktree's \`node tools/judge-replay.ts <judge> --record\` on the host over the live database (read-only; judge, days, scheme; the same people as db), writes the record into your worktree's test/judge-replays.json and returns its report: use it whenever judge-replay needs the live database, such as after changing a judge's pinned code, then read the hits and commit the file. A slow judge's replay can take up to 15 minutes: wait for it. A turn's chat, tool calls and output are in the events table (ticket_id is the minion's internal id, which read_ticket shows). The live checkout (the code ${APP_NAME} runs) is mounted read-only at its own path, so read it with Read, grep and git as usual.`,
+  description: `The host's read-only checks, since this turn runs ${C().IN_CONTAINER ? 'in a container' : 'on a lent machine'} that can't reach them itself: wherever instructions or habits say \`sqlite3 -readonly …/coordinator.db\`, \`journalctl --user\`, \`systemctl --user status\` or \`list-units\`, call this instead. what: "db" runs one SQL statement on ${APP_NAME}'s live database, read-only, with login secrets shown as [hidden] (at most 1,000 rows; it holds every scheme's chat, so only a turn a ${APP_NAME} admin or ${APP_NAME} scheme member asked for may run it); "journal" prints a user unit's journal (unit, lines, since, grep); "status" is \`systemctl --user status <unit>\`; "units" lists user units (unit as a pattern); "judge_replay" runs your worktree's \`node tools/judge-replay.ts <judge> --record\` on the host over the live database (read-only; judge, days, scheme; the same people as db), writes the record into your worktree's test/judge-replays.json and returns its report: use it whenever judge-replay needs the live database, such as after changing a judge's pinned code, then read the hits and commit the file. A slow judge's replay can take up to 15 minutes: wait for it. A turn's chat, tool calls and output are in the events table (ticket_id is the minion's internal id, which read_ticket shows). In Bash, and in a Grunt's, \`citadel-db "<SQL>"\` runs the same db read.${C().IN_CONTAINER ? ` The live checkout (the code ${APP_NAME} runs) is mounted read-only at its own path, so read it with Read, grep and git as usual.` : ''}`,
   inputSchema: {
     type: 'object',
     properties: {
@@ -104,7 +104,7 @@ export const HOST_CHECK = {
     },
     required: ['what'],
   },
-};
+});
 
 /** A scheme's CI runners on the PCs that host CI (#328), through the runner agent on each. */
 export const CI_RUNNERS = {

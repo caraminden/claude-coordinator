@@ -317,3 +317,8 @@ test('a Taskmaster may run exactly what citadel:briefing and citadel:subagents r
   );
   assert.ok(!file(await plan(), 'settings.json').permissions.allow.some((r: string) => r.startsWith('Bash(')), "a minion's rules don't change");
 });
+
+test('a turn on a lent machine is flagged so its MCP server offers host_check; a host turn is not (#2539)', async () => {
+  assert.equal((await plan({ machine: true })).env.COORDINATOR_MACHINE_TURN, '1');
+  assert.equal((await plan()).env.COORDINATOR_MACHINE_TURN, undefined);
+});

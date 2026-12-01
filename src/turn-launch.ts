@@ -156,6 +156,7 @@ export function pinTurnFiles(dataDir: string): TurnPins {
     'citadel-android',
     'citadel-wait',
     'citadel-job',
+    'citadel-db',
     'citadel-job.ts',
     'citadel-job-run.sh',
     'citadel-dev-copy',
@@ -1081,7 +1082,7 @@ export async function launchPlan(facts: TurnFacts): Promise<LaunchPlan> {
   if (facts.jobMachines?.length) env.COORDINATOR_JOB_MACHINES = facts.jobMachines.join(',');
   if (facts.machine && facts.hostReach && ticket.kind !== 'coordinator') env.COORDINATOR_HOST_REACH = facts.hostReach;
   const configDir = place.host ? claudeConfigDir(env) : place.configDir;
-  if (facts.machine) env = machineEnv(env);
+  if (facts.machine) env = { ...machineEnv(env), COORDINATOR_MACHINE_TURN: '1' };
   let command = place.host ? facts.claudeBin : await resolveClaudeLater(facts.claudeBin);
   if (codex) {
     // The shim runs in claude's place (src/codex-turn.ts), from the hand-over the runner writes; it skips that when it resumes the thread.

@@ -23,6 +23,8 @@ function config(env: NodeJS.ProcessEnv) {
     DEPLOYS: env.COORDINATOR_DEPLOYS === '1',
     /** This turn runs in its person's Claude container (#213), where tools/land.sh can't: any scheme's (#574). */
     IN_CONTAINER: env.COORDINATOR_CONTAINER === '1',
+    /** This turn runs on a lent machine (#2539): like a container turn, it reads the live database through host_check. */
+    MACHINE_TURN: env.COORDINATOR_MACHINE_TURN === '1',
     // Set for the Citadel scheme's Taskmaster: it alone edits the Citadel-wide instructions and the contraptions.
     APP_INSTRUCTIONS: env.COORDINATOR_APP_INSTRUCTIONS === '1',
     // The contraptions whose home is this scheme (#266): it may deploy them.

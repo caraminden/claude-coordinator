@@ -242,7 +242,7 @@ function toolList() {
 }
 
 function toolListAll() {
-  const host = C().IN_CONTAINER ? [HOST_CHECK] : [];
+  const host = C().IN_CONTAINER || C().MACHINE_TURN ? [HOST_CHECK()] : [];
   const deploy = [...(C().APP_INSTRUCTIONS || C().HOME_CONTRAPTIONS.length ? [DEPLOY_CONTRAPTION()] : []), ...(C().HOME_CONTRAPTIONS.length ? [PUBLISH_RELEASE(), MAKE_RELEASE_KEY()] : [])];
   const memory = [...(C().MEMORY ? [SEARCH_MEMORY] : []), SEARCH_DECISIONS, SEARCH_MINIONS, IDEAS];
   const audit = C().HOME_CONTRAPTIONS.length && (C().ROLE !== 'thread' || C().APP_TURNS_RUN) ? [CONTRAPTION_TURNS()] : [];

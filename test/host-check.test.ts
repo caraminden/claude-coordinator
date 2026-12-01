@@ -6,6 +6,7 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
+import { spawn } from 'node:child_process';
 import { Store } from '../src/db.ts';
 import { SECRET } from '../src/db-view.ts';
 import { hostCheck } from '../src/host-check.ts';
@@ -14,6 +15,7 @@ import { runShipTool } from '../src/mcp-ship.ts';
 import { turnStore } from '../src/pool-context.ts';
 import { judge } from '../src/judges.ts';
 import { judgeHash } from '../tools/judge-replays/pins.ts';
+import { mcpOnce } from './mcp-agent.ts';
 
 const root = mkdtempSync(join(tmpdir(), 'host-check-'));
 after(() => rmSync(root, { recursive: true, force: true }));
@@ -175,4 +177,54 @@ test('a replay killed by a signal says so under what it had printed, as when a r
   writeFileSync(join(killed, 'tools/judge-replays/flake-counter.ts'), '');
   const out = await hostCheck({ ...opts, worktree: { cwd: killed, env: worktree.env } }, { what: 'judge_replay', judge: 'flake-counter' });
   assert.match(out, /^replay begins\n\(cut off by SIGTERM.*run it again\)$/);
+});
+
+test('host_check is offered on a container turn and a machine turn, not a host turn (#2539)', async () => {
+  const env = { COORDINATOR_API: 'http://127.0.0.1:9', COORDINATOR_TOKEN: '7.sig', COORDINATOR_PROJECT: '1', COORDINATOR_TICKET: '7', COORDINATOR_ROLE: 'thread', TMPDIR: root };
+  const tool = async (extra: Record<string, string>) => (await mcpOnce({ ...env, ...extra }, 'tools/list')).tools.find((t: { name: string }) => t.name === 'host_check') as { description: string } | undefined;
+  assert.equal(await tool({}), undefined);
+  assert.match((await tool({ COORDINATOR_CONTAINER: '1' }))!.description, /runs in a container/);
+  const machine = await tool({ COORDINATOR_MACHINE_TURN: '1' });
+  assert.ok(machine, 'a machine turn is offered host_check');
+  assert.doesNotMatch(machine.description, /runs in a container|mounted read-only/);
+  assert.match(machine.description, /citadel-db/);
+});
+
+test('citadel-db sends its SQL as a db check with the turn token, prints the rows, and fails with the refusal or an unreachable server (#2539)', async (t) => {
+  const asked: { auth?: string; body: unknown }[] = [];
+  const server = createServer(async (req, res) => {
+    let raw = '';
+    for await (const chunk of req) raw += chunk;
+    const body = JSON.parse(raw);
+    asked.push({ auth: req.headers.authorization, body });
+    const send = (status: number, data: object) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
+    if (req.url !== '/api/host-check') return send(404, { error: 'no route' });
+    if (body.sql === 'refuse') return send(403, { error: 'Only a Citadel admin may read the database' });
+    send(200, { output: 'count(*)\n42' });
+  });
+  await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
+  t.after(() => server.close());
+  const api = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
+  const run = (args: string[], env: Record<string, string>) =>
+    new Promise<{ code: number | null; out: string; err: string }>((ok) => {
+      const p = spawn(join(import.meta.dirname, '..', 'tools', 'citadel-db'), args, { env: { PATH: process.env.PATH, ...env } });
+      let out = '';
+      let err = '';
+      p.stdout.on('data', (d) => (out += d));
+      p.stderr.on('data', (d) => (err += d));
+      p.on('close', (code) => ok({ code, out, err }));
+    });
+  const env = { COORDINATOR_API: api, COORDINATOR_TOKEN: '7.sig' };
+  assert.deepEqual(await run(['SELECT count(*) FROM tickets'], env), { code: 0, out: 'count(*)\n42\n', err: '' });
+  assert.deepEqual(asked[0], { auth: 'Bearer 7.sig', body: { what: 'db', sql: 'SELECT count(*) FROM tickets' } });
+  const refused = await run(['refuse'], env);
+  assert.equal(refused.code, 1);
+  assert.match(refused.err, /Only a Citadel admin may read the database/);
+  const down = await run(['SELECT 1'], { ...env, COORDINATOR_API: 'http://127.0.0.1:9' });
+  assert.equal(down.code, 1);
+  assert.match(down.err, /couldn't reach the server/);
+  assert.equal((await run([], env)).code, 2, 'no SQL is a usage error');
+  assert.equal((await run(['SELECT', '1'], env)).code, 2, 'unquoted SQL is a usage error, not half a query');
+  assert.match((await run(['SELECT 1'], {})).err, /no Citadel server here/);
+  assert.equal(asked.length, 2);
 });

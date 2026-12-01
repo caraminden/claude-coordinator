@@ -1,0 +1,28 @@
+#!/usr/bin/env node
+// citadel-db (#2539): one read-only SQL statement on Citadel's live database, from any turn's Bash and its Grunts',
+// on perigee, in a container or on a lent machine. It asks the server's /api/host-check (src/host-check.ts), as the
+// host_check tool does, so secrets come back [hidden], at most 1,000 rows, and events.db is attached as `events`.
+//   citadel-db "SELECT id, number, title FROM tickets ORDER BY id DESC LIMIT 5"
+// Exits 0 with the rows, 1 with the server's refusal or when it can't be reached, 2 on a usage error.
+const { COORDINATOR_API: api, COORDINATOR_TOKEN: token } = process.env;
+const sql = process.argv[2];
+const fail = (code, message) => {
+  console.error(`citadel-db: ${message}`);
+  process.exit(code);
+};
+if (process.argv.length !== 3 || !sql?.trim()) fail(2, 'usage: citadel-db "<one SQL statement>" (quote it as one argument)');
+if (!api || !token) fail(1, "no Citadel server here: run it from a minion's or Taskmaster's turn");
+fetch(`${api.replace(/\/$/, '')}/api/host-check`, {
+  method: 'POST',
+  headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+  body: JSON.stringify({ what: 'db', sql }),
+  signal: AbortSignal.timeout(15 * 60_000),
+})
+  .then(async (res) => {
+    const answer = await res.json().catch(() => ({}));
+    if (!res.ok) fail(1, answer.error ?? `the server said ${res.status}`);
+    // A slow answer's 200 goes out before the query ends (slowJson), so a restart mid-way leaves a body with no output.
+    if (typeof answer.output !== 'string') fail(1, 'the read was cut off before it answered (a restart of the server does that): run it again');
+    process.stdout.write(answer.output.endsWith('\n') ? answer.output : `${answer.output}\n`);
+  })
+  .catch((err) => fail(1, `couldn't reach the server at ${api}: ${err?.cause?.code ?? err?.message ?? err}`));

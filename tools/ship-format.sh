@@ -10,7 +10,7 @@
 #   that commit is still to be tested and merged. --build formats nothing: its branch is the build's tested tip.
 # - Biome missing, failing or hanging leaves the branch as it was, and the ship goes on: the format check
 #   (test/format-own.test.ts) decides.
-# - A feeder's format commit that would change lines another feeder merged into a shared file (build claims) is left out.
+# - A feeder's format commit the claims would refuse is left out; a shared file's lines are anyone's, and named (#2533).
 #   shortcut: in a build with no build-claims.md, formatting over 4 or more unformatted lines another feeder added is left
 #   to the undo guard, which refuses the merge; try the guard on the commit here if that shows up.
 # Sets land.sh's <formatted> to what it did, also on an earlier try, for the smoke check's refusal and size budget test.

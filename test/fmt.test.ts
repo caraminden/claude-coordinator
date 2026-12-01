@@ -221,7 +221,8 @@ test("a merge into a build formats the feeder's own files, never another feeder'
   assert.equal(git(r.source, 'show', 'build/7:mine.ts'), GOOD.trim());
 });
 
-test("a feeder's format commit that would reach lines another feeder merged into a shared file is left out, and the merge goes on", { skip }, () => {
+// #2533: a shared file's lines are anyone's, so the format commit goes in, and the merge names whose lines it changed.
+test("a feeder's format commit that reaches lines another feeder merged into a shared file goes in, naming whose", { skip }, () => {
   const r = fmtRepo();
   writeFileSync(join(r.wt, 'build-claims.md'), '# Build 7\nbuild: #9\nshared: hub.ts\n');
   r.commit(r.wt, 'hub.ts', '');
@@ -232,11 +233,11 @@ test("a feeder's format commit that would reach lines another feeder merged into
   git(r.wt, 'commit', '-q', '--amend', '-m', '#2 hub');
   git(r.source, 'branch', '-f', 'build/7', 'ticket/1-x');
   r.commit(r.wt, 'hub.ts', `${BAD}const b = 2;\n`);
-  const head = git(r.wt, 'rev-parse', 'HEAD');
   const res = r.land({}, ['--into', 'build/7', 'test/ok.test.mjs']);
   assert.equal(res.status, 0, res.stderr);
-  assert.match(res.stderr, /^land: format: left as it is: formatting this ship's files would change lines another feeder merged in/m);
-  assert.equal(git(r.source, 'rev-parse', 'build/7'), head);
+  assert.match(res.stderr, /^land: format: formatted 1 of this ship's files in \S+ \(hub\.ts\)$/m);
+  assert.match(res.stderr, /^land: changed other members' lines: hub\.ts \(shared\) line 1, #2's$/m);
+  assert.equal(git(r.source, 'show', 'build/7:hub.ts'), `${GOOD.trim()}\nconst b = 2;`);
   assert.equal(git(r.wt, 'status', '--porcelain'), '');
 });
 

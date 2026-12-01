@@ -36,6 +36,12 @@ const codexState = async (app: App, uid: number) => {
   return { ...app.codex.status(uid), override: app.runner.codexView(uid) };
 };
 
+/** The Settings card's Gemini (#2583): its sign-in, and the switch it makes possible. */
+const geminiState = async (app: App, uid: number) => {
+  await app.gemini.refresh(uid);
+  return { ...app.gemini.status(uid), override: app.runner.planUsage.geminiView(uid) };
+};
+
 function uidOf(session: { uid?: number }): number {
   if (typeof session.uid !== 'number') throw new HttpError(400, 'Sign in again first');
   return session.uid;
@@ -463,6 +469,80 @@ export const peopleRoutes: Route[] = [
       const why = app.runner.setCodexSwitch(uid, on);
       if (why) throw new HttpError(400, `Can't switch to Codex: ${why}.`);
       return json(res, 200, app.runner.codexView(uid));
+    },
+  },
+  // Signing in to Gemini (src/gemini-link.ts, #2583): agy's own sign-in in the person's container. Google shows a code
+  // after they sign in, which they paste back; it goes to agy's stdin and nowhere else.
+  {
+    method: 'GET',
+    path: '/api/me/gemini',
+    who: ['person'],
+    async handler({ res, app, session }) {
+      const uid = uidOf(session);
+      // Fresh quotas for the card's bar: they arrive as a 'gemini' message.
+      void app.gemini.readUsage(uid).then(
+        (text) => text && app.runner.planUsage.updateGeminiUsage(text, uid),
+        () => {},
+      );
+      return json(res, 200, await geminiState(app, uid));
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/me/gemini',
+    who: ['person'],
+    async handler({ res, app, session }) {
+      const uid = uidOf(session);
+      if (app.gemini.status(uid).state === 'no container') throw new HttpError(400, 'Gemini signs in inside your own Claude container, and you have none: link your Claude first.');
+      // Settings polls GET until the link is out (starting the container can take minutes).
+      void app.gemini.link(uid, (text) => app.runner.planUsage.updateGeminiUsage(text, uid));
+      return json(res, 202, await geminiState(app, uid));
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/me/gemini/code',
+    who: ['person'],
+    async handler({ req, res, app, session }) {
+      const uid = uidOf(session);
+      const { code } = await readJson(req);
+      if (typeof code !== 'string') throw new HttpError(400, 'code must be text');
+      try {
+        app.gemini.code(uid, code.trim());
+      } catch (err) {
+        throw new HttpError(400, (err as Error).message);
+      }
+      return json(res, 200, await geminiState(app, uid));
+    },
+  },
+  {
+    method: 'DELETE',
+    path: '/api/me/gemini',
+    who: ['person'],
+    async handler({ res, app, session, url }) {
+      if (!url.searchParams.has('unlink')) app.gemini.cancel(uidOf(session));
+      else {
+        await app.gemini.unlink(uidOf(session)).catch((err) => {
+          throw new HttpError(400, err.message);
+        });
+        // Signed out, its switch goes too: no turn can run on it.
+        app.runner.planUsage.setGeminiSwitch(uidOf(session), false);
+      }
+      return json(res, 200, await geminiState(app, uidOf(session)));
+    },
+  },
+  // The Gemini switch: Gemini becomes the person's default everywhere their turns run, and Codex's switch goes off (one at a time).
+  {
+    method: 'PUT',
+    path: '/api/me/gemini/switch',
+    who: ['person'],
+    async handler({ req, res, app, session }) {
+      const uid = uidOf(session);
+      const { on } = await readJson(req);
+      if (typeof on !== 'boolean') throw new HttpError(400, 'on must be true or false');
+      const why = app.runner.planUsage.setGeminiSwitch(uid, on);
+      if (why) throw new HttpError(400, `Can't switch to Gemini: ${why}.`);
+      return json(res, 200, app.runner.planUsage.geminiView(uid));
     },
   },
   // Kept app chats (#836): on by default; turning it off deletes what was kept of the person's and keeps no more.

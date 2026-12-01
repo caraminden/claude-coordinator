@@ -11,6 +11,7 @@ import type { ClaudeEvent, ContentBlock, LoadError, ModelUsage } from './claude-
 import { turnOf } from './turn-row.ts';
 import { cloudSpend, type CloudPool } from './cloud-pool.ts';
 import { codexThreadKey, CODEX_WAITING, type CodexThread } from './codex.ts';
+import { geminiThreadKey, type GeminiThread } from './gemini.ts';
 import type { Holds } from './prompt-hold.ts';
 import { hideSecrets, hideSecretsIn } from './secrets.ts';
 import { takeStatus, type StatusFields } from './status-trailer.ts';
@@ -46,6 +47,8 @@ export interface TurnEventsDeps {
   secretsOfTurn: (ticketId: number) => Map<string, string>;
   updateUsage: (info: unknown, ticketId?: number) => void;
   updateCodexUsage: (l: unknown, person: number | null) => void;
+  updateGeminiUsage: (text: string | null, person: number | null, tokens?: unknown) => void;
+  geminiSignedOut: (person: number) => void;
   lendWorker: (ticketId: number) => void;
   quietSince: (ticketId: number, live: LiveTurn, now?: number) => number | null;
   checkQuiet: (ticketId: number, live: LiveTurn, now?: number) => void;
@@ -125,6 +128,16 @@ export class TurnEvents {
     if (ev.type === 'codex_waiting') return this.d.emit(ticketId, 'note', { text: CODEX_WAITING });
     if (ev.type === 'codex_gate') return console.log(`[codex] minion ${ticketId}: login check waited ${Number(ev.waited_ms) || 0} ms${ev.refreshed ? ', refreshed the login' : ''}${ev.serial ? ', runs serial' : ''}`);
     if (ev.type === 'codex_rate_limits') return this.d.updateCodexUsage(ev.rate_limits, this.d.store.getSetting<TurnState>(turnKey(ticketId))?.person ?? null);
+    if (ev.type === 'result' && ev.is_error && typeof ev.result === 'string' && ev.result.startsWith("Gemini isn't signed in")) {
+      const person = this.d.store.getSetting<TurnState>(turnKey(ticketId))?.person;
+      if (person) this.d.geminiSignedOut(person);
+    }
+    if (ev.type === 'gemini_usage') return this.d.updateGeminiUsage(null, this.d.store.getSetting<TurnState>(turnKey(ticketId))?.person ?? null, ev.usage);
+    if (ev.type === 'system' && ev.subtype === 'init' && typeof ev.gemini_conversation === 'string') {
+      const t = this.d.store.getSetting<GeminiThread>(geminiThreadKey(ticketId));
+      if (t && t.thread !== ev.gemini_conversation) this.d.store.setSetting(geminiThreadKey(ticketId), { ...t, thread: ev.gemini_conversation });
+      if (ev.gemini_resume_failed) this.d.emit(ticketId, 'note', { text: `Gemini couldn't pick up its conversation ${ev.gemini_resume_failed}, so this turn starts a new one from the hand-over log.` });
+    }
     if (ev.type === 'system' && ev.subtype === 'init' && typeof ev.codex_thread === 'string') {
       const t = this.d.store.getSetting<CodexThread>(codexThreadKey(ticketId));
       if (t && t.thread !== ev.codex_thread) this.d.store.setSetting(codexThreadKey(ticketId), { ...t, thread: ev.codex_thread });

@@ -203,7 +203,11 @@ export function parseUsage(text: string, now = Date.now()): GeminiUsage {
     .flatMap((l) => {
       const pct = /(\d+(?:\.\d+)?)\s*%/.exec(l);
       if (!pct) return [];
-      const name = l.slice(0, pct.index).replace(/[:\-–—|█░▓▒\s[\]]+$/u, '').trim() || 'Usage';
+      const name =
+        l
+          .slice(0, pct.index)
+          .replace(/[:\-–—|█░▓▒\s[\]]+$/u, '')
+          .trim() || 'Usage';
       const left = /\b(left|remaining)\b/i.test(l);
       const resets = /resets?\s+(?:in|at|on)?\s*([^|()]+?)\s*(?:[|)]|$)/i.exec(l)?.[1] ?? null;
       return [{ name, usedPercent: left ? Math.max(0, 100 - Number(pct[1])) : Number(pct[1]), resets }];

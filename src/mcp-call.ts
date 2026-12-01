@@ -123,7 +123,7 @@ export function needOne(args: Record<string, unknown>, fields: string[], tool: s
 
 // The same lists as MODELS and EFFORTS in db.ts; the server checks them again. Required on create (#698;
 // Cara, 2026-11-14: "we should ALWAYS make an intentional choice about model"): the table is in the Taskmaster's prompt.
-export const MODEL_IDS = ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-sonnet-5-5+opus-advisor', 'claude-haiku-5-5', 'claude-fable-5-1', 'claude-fable-5-2', 'gpt-6-astra', 'gpt-6.1-sol', 'gpt-6-luna'];
+export const MODEL_IDS = ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-sonnet-5-5+opus-advisor', 'claude-haiku-5-5', 'claude-fable-5-1', 'claude-fable-5-2', 'gpt-6-astra', 'gpt-6.1-sol', 'gpt-6-luna', 'gemini-4-neon', 'gemini-4-carbon', 'gemini-4-hydrogen'];
 /** The advisor trial's brief to the Taskmaster (#817; handoff from #813): whom it starts on the advisor. Here, not in public/model-table.js, as turns run a pinned copy of this file that carries only ./ imports. */
 export const ADVISOR_TRIAL = 'claude-sonnet-5-5+opus-advisor: Sonnet runs the turn and consults Opus at hard points; the model table says when. Never a Taskmaster.';
 export const EFFORT_IDS = ['low', 'medium', 'high', 'xhigh', 'max'];

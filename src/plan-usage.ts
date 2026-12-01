@@ -5,6 +5,8 @@
 import type { Project, Store, TicketFields } from './db.ts';
 import { accountUsageKey, API_ACCOUNT } from './account-pick.ts';
 import { codexSwitchKey, codexThreadKey, codexUsageKey, HANDOVER_MAX, type CodexThread, type CodexUsage } from './codex.ts';
+import { geminiSwitchKey, geminiThreadKey, geminiUsageKey, type GeminiThread, type GeminiUsage } from './gemini.ts';
+import { parseUsage } from './gemini-link.ts';
 import type { LimitResume, Resumes } from './resumes.ts';
 import { usageWindow, type CodexLimits, type CodexWindow, type QueuedMessage, type RateLimitInfo, type Usage } from './turn-messages.ts';
 import { turnKey } from './turn-keys.ts';
@@ -28,6 +30,7 @@ export interface PlanUsageDeps {
   resumes: () => Resumes;
   broadcast: Broadcast;
   codexWhy: (person: number | null) => string | null;
+  geminiWhy: (person: number | null) => string | null;
   turnPerson: (ticket: TicketFields, project: Project, waiting: QueuedMessage[], resuming?: boolean) => number | null;
   limitCleared: (payer: number | null) => void;
   claudeAccounts: (person: number) => { inUse: number | null; why?: string; pinned?: number; api?: UsageApi; accounts: { n: number; label: string; same?: string; size?: number | null }[] } | null | undefined;
@@ -95,18 +98,70 @@ export class PlanUsage {
       const why = this.d.codexWhy(uid);
       if (why) return why;
       this.d.store.setSetting(codexSwitchKey(uid), true);
+      // One at a time (Cara, 2026-12-01): Codex on turns Gemini off.
+      if (this.d.store.getSetting<boolean>(geminiSwitchKey(uid))) {
+        this.d.store.deleteSetting(geminiSwitchKey(uid));
+        this.d.broadcast({ type: 'gemini', gemini: this.geminiView(uid), to: uid });
+      }
     } else this.d.store.deleteSetting(codexSwitchKey(uid));
     this.d.broadcast({ type: 'codex', codex: this.codexView(uid), to: uid });
-    if (!on) return null;
+    if (on) this.resumeLimitWaits(uid);
+    return null;
+  }
+
+  /** A person's limit waits, due now on the runner they just switched on (`codex` marks either: off Claude's limit), spaced limitGapMs apart like any limit resume. */
+  private resumeLimitWaits(uid: number) {
     const mine = (w: LimitResume) => {
       const t = this.d.store.getTicket(w.ticket);
       const p = t && this.d.store.getProject(t.project_id);
       return !!p && this.d.turnPerson(t!, p, [], true) === uid;
     };
-    // Due now, on Codex, spaced limitGapMs apart like any limit resume.
     const list = this.d.resumes().limit.all();
     if (list.some(mine)) this.d.resumes().saveLimits(list.map((w) => (mine(w) ? { ...w, at: Date.now(), tries: 0, codex: true as const } : w)));
+  }
+
+  /** What the usage bar shows of a person's Gemini (#2583): whether they can use it, the switch and its quotas. */
+  geminiView(uid: number | null | undefined): { ready: boolean; why: string | null; on: boolean; usage: GeminiUsage | null } | null {
+    if (!uid) return null;
+    const why = this.d.geminiWhy(uid);
+    return { ready: !why, why, on: !!this.d.store.getSetting<boolean>(geminiSwitchKey(uid)), usage: this.d.store.getSetting<GeminiUsage>(geminiUsageKey(uid)) };
+  }
+
+  /** The Gemini switch, as Codex's: on turns Codex's off (one at a time) and resumes the person's limit waits on Gemini; returns why it can't, or null. */
+  setGeminiSwitch(uid: number, on: boolean): string | null {
+    if (on) {
+      const why = this.d.geminiWhy(uid);
+      if (why) return why;
+      this.d.store.setSetting(geminiSwitchKey(uid), true);
+      if (this.d.store.getSetting<boolean>(codexSwitchKey(uid))) {
+        this.d.store.deleteSetting(codexSwitchKey(uid));
+        this.d.broadcast({ type: 'codex', codex: this.codexView(uid), to: uid });
+      }
+    } else this.d.store.deleteSetting(geminiSwitchKey(uid));
+    this.d.broadcast({ type: 'gemini', gemini: this.geminiView(uid), to: uid });
+    if (on) this.resumeLimitWaits(uid);
     return null;
+  }
+
+  /** Record a person's Gemini usage: a /usage report's quotas (text), and a turn's tokens. Either may be missing; the other is kept. */
+  updateGeminiUsage(text: string | null, person: number | null, tokens?: unknown) {
+    if (person === null) return;
+    const was = this.d.store.getSetting<GeminiUsage>(geminiUsageKey(person));
+    const t = tokens as { input_tokens?: unknown; output_tokens?: unknown; cache_read_input_tokens?: unknown } | undefined;
+    const n = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) ? x : 0);
+    const quotas = text ? parseUsage(text).quotas : (was?.quotas ?? []);
+    const tok = t ? { input: n(t.input_tokens), output: n(t.output_tokens), cacheRead: n(t.cache_read_input_tokens) } : (was?.tokens ?? null);
+    this.d.store.setSetting(geminiUsageKey(person), { quotas, tokens: tok, updatedAt: Date.now() });
+    this.d.broadcast({ type: 'gemini', gemini: this.geminiView(person), to: person });
+  }
+
+  /** Add a finished Gemini turn's log to its minion's Gemini thread. */
+  keepGeminiLog(ticketId: number, log: string | null) {
+    const t = this.d.store.getSetting<GeminiThread>(geminiThreadKey(ticketId));
+    if (!t || !log) return;
+    let all = t.log + log;
+    if (all.length > CODEX_LOG_MAX) all = all.slice(all.indexOf('\n', all.length - CODEX_LOG_MAX) + 1);
+    this.d.store.setSetting(geminiThreadKey(ticketId), { ...t, log: all });
   }
 
   /** Record a Codex turn's usage windows (account/rateLimits) as its person's, for their usage bar. */

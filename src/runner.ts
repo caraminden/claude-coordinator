@@ -52,8 +52,9 @@ import { dropTurnDir, sweepDroppedTurnDirs, sweepTmpDirs } from './turn-tmp.ts';
 import { endFiles, STEER_PENDING, steerLater, unsentSteers, unsentSteersAtBoot, type EndFiles, type TurnFiles } from './turn-files.ts';
 import { size } from './build-output.ts';
 import { gradleCacheDir } from './build-cache.ts';
-import { claudeParts, codexResetAt, codexSwitchKey, codexThreadKey, codexUsageKey, fitLog, isCodexModel, readParts, toClaudePreamble, type CodexThread, type CodexUsage } from './codex.ts';
-import { geminiSwitchKey, geminiThreadKey, geminiToClaudePreamble, isGeminiModel, type GeminiThread } from './gemini.ts';
+import { codexResetAt, codexUsageKey, isCodexModel, type CodexUsage } from './codex.ts';
+import { isGeminiModel } from './gemini.ts';
+import { AltThreads } from './alt-threads.ts';
 import { promptHashes, type PromptHashes } from './prompt-hashes.ts';
 import { Holds } from './prompt-hold.ts';
 import { stuckList } from './stuck-list.ts';
@@ -172,9 +173,8 @@ export interface TurnState {
   limitTries?: number;
   netTries?: number;
   killTries?: number;
-  /** It runs on Codex (src/codex-turn.ts), not claude (#337). */
+  /** It runs on Codex (src/codex-turn.ts, #337) or Gemini (src/gemini-turn.ts, #2583), not claude. */
   codex?: true;
-  /** It runs on Gemini (src/gemini-turn.ts, #2583), not claude. */
   gemini?: true;
   /** It runs as a cloud session (src/cloud-turn.mjs, #2153): it holds a cloud place, and its words are sent once, so no steering. */
   cloud?: true;
@@ -529,7 +529,8 @@ export class Runner {
   private refs: TurnRefs;
   private turnProgress: TurnProgress;
   private turnSpend: TurnSpend;
-  private planUsage: PlanUsage;
+  readonly planUsage: PlanUsage;
+  private altThreads: AltThreads;
   private cleanup: DismissedCleanup;
   /** Where a turn for a person runs (#213, src/claude-link.ts): the host, their own container, or why it can't run at all; `only`: on a machine, its accounts signed in there (#2061). */
   placeFor?: (person: number | null, warm?: string, taskmaster?: boolean, only?: number[], launch?: boolean) => TurnPlace | { refused: string };
@@ -545,6 +546,8 @@ export class Runner {
   codexReady?: (person: number) => string | null;
   /** Why a person's turns can't run on Gemini (#2583), or null when they can: their own container, signed in to Gemini. */
   geminiReady?: (person: number) => string | null;
+  /** A Gemini turn found its person signed out (server.ts: Settings shows Sign in again). */
+  geminiSignedOut?: (person: number) => void;
   /** Where the server login's Codex turns run: its own container (#341), or null before there is one. */
   codexPlaceFor?: (person: number) => TurnPlace | null;
   /** Start the server login's Codex container if it isn't running, for its host turns' Codex reviews (#398). */
@@ -947,6 +950,8 @@ export class Runner {
       secretsOfTurn: (id) => this.secretsOfTurn(id),
       updateUsage: (info, id) => this.planUsage.updateUsage(info, id),
       updateCodexUsage: (l, person) => this.updateCodexUsage(l, person),
+      updateGeminiUsage: (text, person, tokens) => this.planUsage.updateGeminiUsage(text, person, tokens),
+      geminiSignedOut: (person) => this.geminiSignedOut?.(person),
       lendWorker: (id) => this.lendWorker(id),
       quietSince: (id, live, now) => this.quietSince(id, live, now),
       checkQuiet: (id, live, now) => this.checkQuiet(id, live, now),
@@ -978,12 +983,14 @@ export class Runner {
       onBudgetWake: (id, text) => this.onBudgetWake(id, text),
       onBudgetCard: (id, question) => this.onBudgetCard(id, question),
     });
+    this.altThreads = new AltThreads(store);
     this.planUsage = new PlanUsage({
       store,
       turns: this.turns,
       resumes: () => this.resumes,
       broadcast: (msg) => this.broadcast(msg),
       codexWhy: (person) => this.codexWhy(person),
+      geminiWhy: (person) => this.geminiWhy(person),
       turnPerson: (t, p, waiting, resuming) => this.turnPerson(t, p, waiting, resuming),
       limitCleared: (payer) => this.limitCleared(payer),
       claudeAccounts: (person) => this.claudeAccounts?.(person),
@@ -2048,7 +2055,7 @@ export class Runner {
       if (!t || !project) return false;
       const person = this.turnPerson(t, project, [], true);
       const its = turnSettings(t, project).model;
-      const codex = isCodexModel(its) || isGeminiModel(its) || (person !== null && (!!this.store.getSetting<boolean>(codexSwitchKey(person)) || !!this.store.getSetting<boolean>(geminiSwitchKey(person))));
+      const codex = isCodexModel(its) || isGeminiModel(its) || !!this.altThreads.switched(person);
       return !codex && this.payerOf(person) === payer && (model === undefined || its === model);
     };
     const now = Date.now();
@@ -2638,11 +2645,9 @@ export class Runner {
     this.keepaliveRun.keepaliveSweep(now);
   }
 
-  /** Whether its turn would run on Codex, which keeps no Claude cache. */
+  /** Whether its turn would run on Codex or Gemini, which keep no Claude cache. */
   private codexTurn(t: Ticket, p: Project, person: number | null): boolean {
-    const model = turnSettings(t, p).model;
-    const switched = person !== null && (!!this.store.getSetting<boolean>(codexSwitchKey(person)) || !!this.store.getSetting<boolean>(geminiSwitchKey(person)));
-    return isCodexModel(model) || isGeminiModel(model) || switched || !!this.store.getSetting(codexThreadKey(t.id)) || !!this.store.getSetting(geminiThreadKey(t.id));
+    return this.altThreads.offClaude(t.id, turnSettings(t, p).model, person);
   }
 
   /** Whose plan and which account a turn of `t` for `person` would run on now (account 0: it couldn't run). */
@@ -2879,10 +2884,8 @@ export class Runner {
   private turnAtHome(ticket: Ticket, project: Project, person: number | null): Block | null {
     if (this.fresh.freshStep(ticket.id)) return { why: 'this turn runs at perigee', never: true };
     const model = turnSettings(ticket, project).model;
-    const codex = isCodexModel(model) || (person !== null && !!this.store.getSetting<boolean>(codexSwitchKey(person)));
-    if (codex && !this.codexWhy(person)) return { why: 'its next turn is on Codex, which runs at perigee only', never: true };
-    const gemini = isGeminiModel(model) || (person !== null && !!this.store.getSetting<boolean>(geminiSwitchKey(person)));
-    return gemini && !this.geminiWhy(person) ? { why: 'its next turn is on Gemini, which runs at perigee only', never: true } : null;
+    const on = isCodexModel(model) ? 'codex' : isGeminiModel(model) ? 'gemini' : this.altThreads.switched(person);
+    return on && !(on === 'codex' ? this.codexWhy(person) : this.geminiWhy(person)) ? { why: `its next turn is on ${on === 'codex' ? 'Codex' : 'Gemini'}, which runs at perigee only`, never: true } : null;
   }
 
   /**
@@ -3150,8 +3153,10 @@ export class Runner {
     // a turn no one asked for gets none, and a ride-along message doesn't bring its sender's machines.
     const machines = ticket.kind === 'coordinator' ? [] : this.machines(project, askers.length ? [asker!] : []);
     // Codex or Claude, the model and the effort: turnChoice's rules (#337, #951), from these facts and lookups.
-    const lookups = { codexSwitch: (p: number) => !!this.store.getSetting<boolean>(codexSwitchKey(p)), codexWhy: (p: number | null) => this.codexWhy(p), codexPlace: (p: number) => this.codexPlaceFor?.(p) ?? null, geminiSwitch: (p: number) => !!this.store.getSetting<boolean>(geminiSwitchKey(p)), geminiWhy: (p: number | null) => this.geminiWhy(p), keepaliveLight: () => !!this.store.getSetting<KeepaliveSeries>(keepaliveKey(ticket.id))?.light };
-    const { place, model, effort, codex, gemini, light, note } = turnChoice({ ticket, project, person, claude: claudePlace, keepalive, resumed, batch, ...lookups });
+    const switched = (p: number) => this.altThreads.switched(p);
+    const lookups = { codexSwitch: (p: number) => switched(p) === 'codex', geminiSwitch: (p: number) => switched(p) === 'gemini', codexWhy: (p: number | null) => this.codexWhy(p), geminiWhy: (p: number | null) => this.geminiWhy(p), codexPlace: (p: number) => this.codexPlaceFor?.(p) ?? null };
+    const keepaliveLight = () => !!this.store.getSetting<KeepaliveSeries>(keepaliveKey(ticket.id))?.light;
+    const { place, model, effort, codex, gemini, light, note } = turnChoice({ ticket, project, person, claude: claudePlace, keepalive, resumed, batch, ...lookups, keepaliveLight });
     if (note) this.emit(ticket.id, 'note', { text: note });
     // Saved secrets as env vars (#838): never in the prompt, so never in the turn's context unless it prints one.
     // A person's own only when they alone sent this turn's messages themselves and it runs as them: never on a
@@ -3160,11 +3165,8 @@ export class Runner {
     const secretPerson = own.size === 1 && [...own][0] === person ? person : null;
     const secrets = this.secretsFor?.(project.id, secretPerson) ?? new Map<string, string>();
     this.turnSecrets.set(ticket.id, withApiKey(secrets, place.env?.ANTHROPIC_API_KEY));
-    // Back on Claude after Codex turns: they come first, verbatim, and their thread goes once this turn succeeds.
-    const codexThread = this.store.getSetting<CodexThread>(codexThreadKey(ticket.id));
-    // Gemini's likewise (#2583). A Gemini turn takes any Codex turns along in its hand-over, so only a Claude turn hands back.
-    const geminiThread = this.store.getSetting<GeminiThread>(geminiThreadKey(ticket.id));
-    const handBack = codex || gemini ? [] : [...(codexThread ? [{ author: 'System', text: toClaudePreamble(fitLog(readParts(codexThread.log))), images: [] }] : []), ...(geminiThread ? [{ author: 'System', text: geminiToClaudePreamble(fitLog(readParts(geminiThread.log))), images: [] }] : [])];
+    // Back on Claude after Codex or Gemini turns, they come first; a Codex or Gemini turn resumes its thread if it's this person's (src/alt-threads.ts).
+    const { handBack, resume } = this.altThreads.start(ticket.id, person, codex ? 'codex' : gemini ? 'gemini' : null);
     // A Taskmaster's fresh-start step (#406): /compact must be the prompt's whole text for Claude Code to run it.
     const step = batch[0]?.fresh;
     // A fresh session's first turn starts from the old session's handoff.
@@ -3180,9 +3182,6 @@ export class Runner {
     const stuckLine = stuck ? [{ author: 'System', text: stuck, images: [] }] : [];
     const typers = new Set(batch.filter((m) => m.typed && !m.from).map((m) => this.personOf?.(m.author) ?? null));
     const typedBy = typers.size === 1 ? [...typers][0] : typers.size ? 0 : null;
-    // A Codex turn resumes its thread when it is this person's; otherwise a new one starts from the hand-over below.
-    const same = codexThread?.person === person && codexThread.thread;
-    const sameGemini = geminiThread?.person === person && geminiThread.thread;
     // The place startPlace found a moment ago; one whose machine went since waits there for it. Codex turns, keepalives and fresh-session steps run here (turnAtHome).
     const at = codex || gemini || keepalive || step ? 0 : this.turnLine.placeOf(ticket.id);
     const worker = at > 0 ? { id: at, name: this.pools!.nameOf(at) } : null;
@@ -3203,8 +3202,8 @@ export class Runner {
         secrets,
         name: `${ticket.id}-${Date.now()}`,
         folders: { files: filesDir, shared: sharedDir, memory: memoryDir },
-        codex: codex ? { thread: same || null } : null,
-        gemini: gemini ? { thread: sameGemini || null } : null,
+        codex: codex ? { thread: resume } : null,
+        gemini: gemini ? { thread: resume } : null,
         worker: worker && { ...worker, github: this.pools!.github(worker.id) },
         reach,
       });
@@ -3341,24 +3340,7 @@ export class Runner {
             );
     await writeFile(join(dir, 'prompt.jsonl'), prompt);
     for (const f of ['stream.jsonl', 'stderr.log', 'steer.jsonl']) await writeFile(join(dir, f), '');
-    if (codex || gemini) {
-      // The Claude conversation from its last compaction, then any Codex turns on another person's Codex, verbatim:
-      // a new thread starts from it (the shim skips it when it resumes the thread).
-      let claudeJsonl = '';
-      try {
-        if (transcript) claudeJsonl = await readFile(transcript, 'utf8');
-      } catch {
-        // No transcript: the hand-over is the Codex turns alone, if any.
-      }
-      if (codex) {
-        await writeFile(join(dir, 'handover.md'), fitLog([...claudeParts(claudeJsonl), ...readParts(codexThread?.log ?? '')]));
-        if (!same) this.store.setSetting(codexThreadKey(ticket.id), { thread: null, person: person!, log: codexThread?.log ?? '' });
-      } else {
-        // A Gemini turn (#2583): Claude's, then Codex turns Claude never had back, then another person's Gemini turns.
-        await writeFile(join(dir, 'handover.md'), fitLog([...claudeParts(claudeJsonl), ...readParts(codexThread?.log ?? ''), ...readParts(geminiThread?.log ?? '')]));
-        if (!sameGemini) this.store.setSetting(geminiThreadKey(ticket.id), { thread: null, person: person!, log: geminiThread?.log ?? '' });
-      }
-    }
+    if (codex || gemini) await this.altThreads.handover(dir, ticket.id, person!, codex ? 'codex' : 'gemini', transcript, resume);
     // Holds the turn's token: private, and the wrapper deletes it once read.
     // A cloud turn (#2153): the turn's wrapper runs the cloud driver in claude's place, on the same login and with the same env.
     const flag = (f: string) => (plan.args.includes(f) ? (plan.args[plan.args.indexOf(f) + 1] ?? null) : null); // the minion's model and effort, as its claude would get them
@@ -3851,16 +3833,7 @@ export class Runner {
       const said = out.killed && !exit ? this.store.eventsOfKinds(ticketId, ['note', 'error']).findLast((e) => JSON.parse(e.data).text?.startsWith(out.killed)) : undefined;
       if (said) this.killWaves.add(live.container, Date.now(), said);
     }
-    // Claude has the Codex turns now.
-    else if (cleared && turn?.handBack) {
-      this.store.deleteSetting(codexThreadKey(ticketId));
-      this.store.deleteSetting(geminiThreadKey(ticketId));
-    }
-    // A hand-back turn that failed or was stopped may still have done work Codex's thread never saw: the next Codex turn starts a new one from the hand-over.
-    const back = turn?.handBack ? this.store.getSetting<CodexThread>(codexThreadKey(ticketId)) : null;
-    if (back?.thread) this.store.setSetting(codexThreadKey(ticketId), { ...back, thread: null });
-    const backGemini = turn?.handBack ? this.store.getSetting<GeminiThread>(geminiThreadKey(ticketId)) : null;
-    if (backGemini?.thread) this.store.setSetting(geminiThreadKey(ticketId), { ...backGemini, thread: null });
+    if (turn?.handBack) this.altThreads.handedBack(ticketId, cleared && status !== 'error');
     // A fresh session's handoff is in its transcript once the session exists (#406); then the fresh start's own step, if any.
     if (turn?.handoff && this.store.getTicket(ticketId)?.session_id) this.store.deleteSetting(handoffKey(ticketId));
     this.fresh.endFresh(ticketId, turn ?? null, cleared, stopped);
@@ -3978,8 +3951,7 @@ export class Runner {
     if (out.authFailed) this.onAuthFailure?.(turn!.person!, turn!.account);
     const payer = this.payerOf(turn?.person);
     const usage = this.store.getSetting<Usage>(accountUsageKey(payer, turn?.account));
-    // A Gemini turn's limit is Gemini's own, and when it resets isn't known yet (#2583): null, as for a Codex turn with no windows.
-    const codexReset = turn?.codex && turn.person ? codexResetAt(this.store.getSetting<CodexUsage>(codexUsageKey(turn.person))) : turn?.gemini ? null : undefined;
+    const codexReset = turn?.codex && turn.person ? codexResetAt(this.store.getSetting<CodexUsage>(codexUsageKey(turn.person))) : turn?.gemini ? null : undefined; // Gemini's reset time isn't known (#2583)
     const limit = !!out.reason && USAGE_LIMIT.test(out.reason);
     let pick: ReturnType<Runner['pickAccount']> = null;
     if (out.askAccount) {
@@ -4220,18 +4192,6 @@ export class Runner {
   geminiWhy(person: number | null): string | null {
     if (!person) return 'Gemini runs only for a person';
     return this.geminiReady ? this.geminiReady(person) : "Gemini isn't set up on this server";
-  }
-
-  geminiView(uid: number | null | undefined) {
-    return this.planUsage.geminiView(uid);
-  }
-
-  setGeminiSwitch(uid: number, on: boolean): string | null {
-    return this.planUsage.setGeminiSwitch(uid, on);
-  }
-
-  updateGeminiUsage(text: string | null, person: number | null, tokens?: unknown) {
-    return this.planUsage.updateGeminiUsage(text, person, tokens);
   }
 
   codexView(uid: number | null | undefined) {

@@ -96,6 +96,9 @@ export interface ClaudeEvent {
   /** The Codex adapter's own lines (src/codex-turn.ts): codex_waiting, codex_gate, codex_rate_limits, and codex_* on init. */
   codex_thread?: string;
   codex_resume_failed?: string;
+  /** The Gemini shim's (src/gemini-turn.ts): gemini_* on init, and gemini_usage lines' usage. */
+  gemini_conversation?: string;
+  gemini_resume_failed?: string;
   waited_ms?: number;
   refreshed?: boolean;
   serial?: boolean;

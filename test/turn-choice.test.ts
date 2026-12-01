@@ -8,6 +8,8 @@ const host: TurnPlace = { host: true };
 const box = (container: string): TurnPlace => ({ host: false, container, configDir: '/c', home: '/h', turnsDir: '/t', env: {}, ensure: async () => {} });
 const ASTRA = 'gpt-6-astra';
 const NOT_LINKED = 'you are not signed in to Codex (Settings → Your account)';
+const NEON = 'gemini-4-neon';
+const NO_GEMINI = 'you are not signed in to Gemini (Settings → Your account)';
 const NO_CONTAINER = "Codex's container isn't there yet (sign in to Codex in Settings → Your account)";
 
 /** A minion's turn for person 7 on the host, with one person's message, signed in to Codex, its Codex container there. */
@@ -22,6 +24,8 @@ function facts(over: Omit<Partial<TurnChoiceFacts>, 'ticket'> & { ticket?: Parti
     codexSwitch: () => false,
     codexWhy: () => null,
     codexPlace: () => box('codex-7'),
+    geminiSwitch: () => false,
+    geminiWhy: () => null,
     keepaliveLight: () => false,
     ...over,
     ticket: { kind: 'ticket', model: 'claude-opus-5-5', effort: null, ...over.ticket },
@@ -30,7 +34,7 @@ function facts(over: Omit<Partial<TurnChoiceFacts>, 'ticket'> & { ticket?: Parti
 
 const rows: [string, TurnChoiceFacts, Omit<Partial<ReturnType<typeof turnChoice>>, 'place'> & { place?: string }][] = [
   // Claude
-  ['a Claude pick runs on Claude at the scheme effort', facts(), { codex: false, model: 'claude-opus-5-5', effort: 'medium', light: false, note: null, place: 'host' }],
+  ['a Claude pick runs on Claude at the scheme effort', facts(), { codex: false, gemini: false, model: 'claude-opus-5-5', effort: 'medium', light: false, note: null, place: 'host' }],
   ['its own effort wins', facts({ ticket: { effort: 'high' } }), { effort: 'high' }],
   ['a Taskmaster with none set runs opus at high', facts({ ticket: { kind: 'coordinator', model: null } }), { model: 'opus', effort: 'high' }],
   ['a person-container turn stays there', facts({ claude: box('claude-7') }), { codex: false, place: 'claude-7' }],
@@ -45,6 +49,21 @@ const rows: [string, TurnChoiceFacts, Omit<Partial<ReturnType<typeof turnChoice>
   ['the switch with no person never asks and stays on Claude', facts({ person: null, codexSwitch: () => assert.fail('asked with no person') }), { codex: false, note: null }],
   ['a Codex pick with no person says why', facts({ person: null, ticket: { model: ASTRA }, codexWhy: (p) => (p === null ? 'Codex runs only for a person' : null) }), { codex: false, note: "This minion is set to GPT-6 Astra, but Codex runs only for a person, so this turn runs on Claude's default model." }],
   ['the switch not signed in says so', facts({ codexSwitch: () => true, codexWhy: () => NOT_LINKED }), { codex: false, model: 'claude-opus-5-5', note: `Codex is switched on, but ${NOT_LINKED}, so this turn runs on Claude.` }],
+  // Gemini (#2583): as Codex, in the same container; one switch at a time, and a pick wins over either switch
+  ['a Gemini pick, signed in, on the host runs in the person’s container', facts({ ticket: { model: NEON } }), { gemini: true, codex: false, model: NEON, note: null, place: 'codex-7' }],
+  ['a Gemini pick in their own container runs there', facts({ ticket: { model: NEON }, claude: box('claude-7') }), { gemini: true, place: 'claude-7' }],
+  ['the Gemini switch puts a Claude pick on Gemini, model unmapped here', facts({ geminiSwitch: () => true }), { gemini: true, codex: false, model: 'claude-opus-5-5', place: 'codex-7' }],
+  ['a Gemini pick wins over the Codex switch', facts({ ticket: { model: NEON }, codexSwitch: () => true }), { gemini: true, codex: false }],
+  ['a Codex pick wins over the Gemini switch', facts({ ticket: { model: ASTRA }, geminiSwitch: () => true }), { codex: true, gemini: false }],
+  ['a Gemini pick not signed in runs on Claude’s default, saying why', facts({ ticket: { model: NEON }, geminiWhy: () => NO_GEMINI }), { gemini: false, codex: false, model: null, place: 'host', note: `This minion is set to Gemini 4 Neon, but ${NO_GEMINI}, so this turn runs on Claude's default model.` }],
+  ['a Gemini Taskmaster with no login falls back to opus', facts({ ticket: { kind: 'coordinator', model: NEON }, geminiWhy: () => NO_GEMINI }), { gemini: false, model: 'opus' }],
+  ['the Gemini switch not signed in says so', facts({ geminiSwitch: () => true, geminiWhy: () => NO_GEMINI }), { gemini: false, model: 'claude-opus-5-5', note: `Gemini is switched on, but ${NO_GEMINI}, so this turn runs on Claude.` }],
+  [
+    'a host Gemini turn with no container falls back',
+    facts({ ticket: { model: NEON }, codexPlace: () => null }),
+    { gemini: false, model: null, place: 'host', note: "This minion is set to Gemini 4 Neon, but Gemini's container isn't there yet (sign in to Gemini in Settings → Your account), so this turn runs on Claude's default model." },
+  ],
+  ['a Gemini turn never runs light', facts({ ticket: { model: NEON }, batch: [{ light: true }] }), { gemini: true, light: false }],
   // Light effort (#951)
   ['a batch of success notices runs light', facts({ batch: [{ light: true }, { light: true }] }), { light: true, effort: 'low' }],
   ['one person’s message among them keeps its effort', facts({ batch: [{ light: true }, {}] }), { light: false, effort: 'medium' }],

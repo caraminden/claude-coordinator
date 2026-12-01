@@ -294,8 +294,8 @@ export interface AppInstructions {
 }
 
 /** Models a thread can be set to (null = Claude Code's default), and effort levels for `claude --effort`. */
-// Codex's (#337) run in the person's own container, signed in to Codex (src/codex.ts CODEX_MODELS).
-export const MODELS = ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-sonnet-5-5+opus-advisor', 'claude-haiku-5-5', 'claude-fable-5-1', 'claude-fable-5-2', 'gpt-6-astra', 'gpt-6.1-sol', 'gpt-6-luna'] as const;
+// Codex's (#337) run in the person's own container, signed in to Codex (src/codex.ts CODEX_MODELS); Gemini's (#2583) likewise, signed in to Antigravity (src/gemini.ts GEMINI_MODELS).
+export const MODELS = ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-sonnet-5-5+opus-advisor', 'claude-haiku-5-5', 'claude-fable-5-1', 'claude-fable-5-2', 'gpt-6-astra', 'gpt-6.1-sol', 'gpt-6-luna', 'gemini-4-neon', 'gemini-4-carbon', 'gemini-4-hydrogen'] as const;
 export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
 
 /** ready: done, ready to merge or pick up · try: ready for people to try · sealed: on hold on purpose ·

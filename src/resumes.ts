@@ -69,7 +69,7 @@ export interface LimitResume {
   tries: number;
   /** Several accounts all limited (#819): each one's reset, so the banner says which limit is which. */
   accounts?: LimitedAccount[];
-  /** Its person switched to Codex: it resumes on Codex now (#337). */
+  /** Its person switched to Codex (#337) or Gemini (#2583): it resumes off Claude now. */
   codex?: true;
   /** A turn on its plan got through, so the limit is gone: it resumes limitProvenGapMs after the last, not limitGapMs. */
   proven?: true;

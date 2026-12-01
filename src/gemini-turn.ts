@@ -139,7 +139,7 @@ export function claudeTool(name: string, p: Record<string, unknown>): { name: st
 
 const outputText = (o: unknown): string => (typeof o === 'string' ? o : o === undefined || o === null ? '' : JSON.stringify(o));
 
-/** Whether agy's failed result is the plan's usage limit, from its words (shortcut: matched on Google's usual quota words; check them on a real limit). */
+/** Whether agy's failed result is the plan's usage limit (worded for turn-launch.ts's USAGE_LIMIT, so the runner waits it out), from its words (shortcut: matched on Google's usual quota words; check them on a real limit). */
 export const isLimit = (why: string) => /quota|rate.?limit|RESOURCE_EXHAUSTED|usage limit|\b429\b/i.test(why);
 
 export async function main(argv: string[], env: Record<string, string | undefined> = process.env) {
@@ -265,7 +265,7 @@ export async function main(argv: string[], env: Record<string, string | undefine
     if (r.status === 'SUCCESS') out({ type: 'result', subtype: 'success', is_error: false, result: lastText || String(r.response ?? '').trim(), ...base });
     else {
       const why = outputText(r.error) || `the turn ended ${r.status ?? 'without a status'}`;
-      out({ type: 'result', subtype: 'error_during_execution', is_error: true, result: isLimit(why) ? `Gemini's usage limit is reached: ${why}` : `Gemini: ${why}`, ...base });
+      out({ type: 'result', subtype: 'error_during_execution', is_error: true, result: isLimit(why) ? `You've hit your Gemini usage limit (${why})` : `Gemini: ${why}`, ...base });
     }
     lastText = '';
     turnStarted = Date.now();

@@ -25,6 +25,7 @@ import { ClaudeLink } from './src/claude-link.ts';
 import { ensureGradleInit, GRADLE_CACHE_CAP, gradleCacheDir, trimCache } from './src/build-cache.ts';
 import { diskUsage, low, size } from './src/build-output.ts';
 import { CodexLink } from './src/codex-link.ts';
+import { GeminiLink } from './src/gemini-link.ts';
 import { LandHandoffs, Landings } from './src/land.ts';
 import { requeueShip } from './src/ship-handoff.ts';
 import { shipPrepKey } from './src/waits-on.ts';
@@ -1164,6 +1165,14 @@ runner.codexReady = codexReady;
 runner.codexPlaceFor = (uid) => claudeLink.codexPlace(uid);
 // Its host turns' Codex reviews run in that container too (#398), so a host turn starts it if it isn't running.
 runner.wakeCodex = (uid) => void claudeLink.wakeCodex(uid).catch((err) => console.error(`Starting the Codex container for a review failed: ${err.message}`));
+// Gemini turns (#2583, ADR 0049): as Codex's, in the person's own container once they've signed in to Antigravity there.
+const geminiLink = new GeminiLink(claudeLink, { get: (k) => store.getSetting(k), set: (k, v) => (v === null ? store.deleteSetting(k) : store.setSetting(k, v)) });
+for (const u of store.listUsers()) void geminiLink.refresh(u.id);
+runner.geminiReady = (uid) => {
+  const state = geminiLink.status(uid).state;
+  return state === 'linked' ? null : state === 'no container' ? 'Gemini runs in your own Claude container, so link your Claude in Settings first' : 'you are not signed in to Gemini (Settings → Your account)';
+};
+runner.geminiSignedOut = (uid) => geminiLink.signedOut(uid);
 // Contraptions' turns (the turn API): on the same Claude a person's minion turns use, never anyone else's.
 const contraptionTurns = new ContraptionTurns(store, contraptions, claudeLink, { dataDir: DATA_DIR, claudeBin: config.claudeBin });
 contraptionTurns.noTurns = PREVIEW;
@@ -3409,6 +3418,7 @@ const app: App = {
   chunked,
   claude: claudeLink,
   codex: codexLink,
+  gemini: geminiLink,
   openrouter,
   outsideSpend,
   secrets,

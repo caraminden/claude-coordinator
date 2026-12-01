@@ -27,6 +27,7 @@ import { API_ACCOUNT } from './account-pick.ts';
 import { AUTH_VARS, isAuthFailure, podmanEnv, resolveClaudeLater, type TurnPlace } from './claude-link.ts';
 import type { Contraptions } from './contraptions.ts';
 import type { ContraptionRow, Store } from './db.ts';
+import { isGeminiModel } from './gemini.ts';
 import { blockText, claudeParts, codexModelFor, codexSwitchKey, fitLog, isCodexModel, readParts, toClaudePreamble, CODEX_WAITING } from './codex.ts';
 import { USAGE_LIMIT, turnEnv, tripwireConfig } from './turn-launch.ts';
 import { ACCOUNT_ERROR } from './turn-outcome.ts';
@@ -609,6 +610,8 @@ export class ContraptionTurns {
     // Codex (#337): a Codex pick, or the person's "Enable Codex override", once their container has Codex; else Claude's default.
     const codex = wantCodex && !at.host && !this.codexWhy(req.person);
     if (isCodexModel(req.model) && !codex) req = { ...req, model: isCodexModel(c.default_model) ? null : c.default_model };
+    // shortcut: app turns don't run on Gemini yet (#2583's follow-up): a Gemini pick runs on the app's Claude default.
+    if (isGeminiModel(req.model)) req = { ...req, model: isGeminiModel(c.default_model) || isCodexModel(c.default_model) ? null : c.default_model };
     // What runs, for start and end (#409): a Codex pick the person can't run falls back above, and the override turns any pick into Codex.
     const provider = codex ? 'codex' : 'claude';
     let model: string | null = codex ? codexModelFor(req.model) : req.model;

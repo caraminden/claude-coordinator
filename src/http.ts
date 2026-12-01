@@ -16,6 +16,7 @@ import type { TestCounts } from './waits.ts';
 import type { Presence } from './presence.ts';
 import type { ClaudeLink } from './claude-link.ts';
 import type { CodexLink } from './codex-link.ts';
+import type { GeminiLink } from './gemini-link.ts';
 import type { Contraptions } from './contraptions.ts';
 import type { Fcm } from './fcm.ts';
 import type { AppServices } from './app-services.ts';
@@ -479,6 +480,8 @@ export interface App {
   secrets: Secrets;
   /** People's own Codex sign-ins, in their Claude container (src/codex-link.ts, #330). */
   codex: CodexLink;
+  /** People's own Gemini (Antigravity) sign-ins, in their container (src/gemini-link.ts, #2583). */
+  gemini: GeminiLink;
   /** Contraptions' keys and who each is enabled for (src/contraptions.ts). */
   contraptions: Contraptions;
   /** Push to contraptions' Android apps through Firebase (src/fcm.ts, #1138). */

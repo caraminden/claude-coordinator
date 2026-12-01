@@ -286,7 +286,7 @@ interface Room {
   n: number;
   /** The most the whole place may use: its share of its threads, less its reserve. */
   most: number;
-  /** What the whole place uses: its measure (else its books), plus the books of jobs no sample has seen; a PC's holds its VMs' jobs too. */
+  /** What the whole place uses: the larger of its measure and its books but its turns' (wholeOf), plus the books of jobs no sample has seen; a PC's holds its VMs' jobs too. */
   pc: number;
   /** Its books: the sizes of its jobs a sample has seen (`turns`: its turns' part of that), and of those none has. */
   books: { seen: number; unseen: number; turns: number };
@@ -316,7 +316,7 @@ const wholeOf = (b: { seen: number; busy: number }, measured: number | null | un
 /** CI's books there that count as free: what the place left idle of its long-running jobs' (reclaimOf, #2536). */
 const idleOf = (r: Room) => (r.p.threads !== null ? reclaimOf(r.old, r.p.peak, r.p.threads, limitOf(r, 'ci'), r.p.share) : 0);
 /** Its books for the whole place's count: `busy` is `seen` less its turns' and what CI left idle. */
-const booksOf = (r: Room) => ({ seen: r.books.seen, busy: r.books.seen - r.books.turns - idleOf(r) });
+const booksOf = (r: Room) => ({ seen: r.books.seen, busy: Math.max(0, r.books.seen - r.books.turns - idleOf(r)) });
 
 function roomOf(p: Place, n: number): Room {
   const r: Room = {
@@ -509,6 +509,7 @@ export function place(i: PlaceIn): Answer[] {
     const take = (r: Room, booked: number, over = false): Answer => {
       if (booked) {
         book(r, ask.kind, booked, true, { scheme: ask.scheme, person: ask.asker.person, screen: !!ask.needs?.screen });
+        // A job placed this look is one no sample has seen: it counts at its books on top, a turn too, until one has.
         r.pc += booked;
         if (r.up) {
           r.up.pc += booked;

@@ -1,0 +1,61 @@
+// A CI job kind over its line (#2554): too big to run beside another on the smallest PC lending its kind of job. The
+// runner pool keeps the kinds and the OS each machine runs (src/runner-pool.ts oversize); CI health makes the problem
+// (src/ci-problems.ts oversizeProblems); the rule people follow is kit/skills/ci-store, "Size each job to fit beside another".
+import { learnedSize, needsOf, type Os, POOL, type PoolPc } from './runner-pool.ts';
+import { links } from './runner-fallback.ts';
+
+/**
+ * How many of a job kind's jobs should fit side by side in the CI room (POOL.pcShare of its threads, or of its CI cap) of
+ * the smallest PC lending it: its line is that room over this, rounded down. Cara, 2026-11-30: "Are we sure we shouldnt
+ * be slicing the jobs up into smaller chunks so they can fit alongside each other and on smaller machines etc?" On that
+ * day: 6 threads for a Windows job (caras-laptop: 16 threads, room 12.8, two side by side; cara-desktop's 25.6 takes
+ * four) and 12 for a Linux one (only cara-desktop runs them). Half the laptop's threads (8) would still run one at a time
+ * there; and Peek's 17- and 9-thread jobs, 26 in all, didn't fit beside each other in the desktop's 25.6 that night.
+ */
+export const BESIDE = 2;
+
+/** A job kind as the pool last saw it: its scheme, newest labels, and when it was last seen or ended. */
+export interface PoolKind {
+  repo: string;
+  name: string;
+  scheme: number;
+  labels: readonly string[];
+  last: number;
+}
+
+/** A job kind over its line: its size, its line, and the smallest lender of its kind, which sets it. */
+export interface Oversize {
+  job: string;
+  size: number;
+  line: number;
+  machine: string;
+  /** The threads it gives CI (its CI cap, else all of them). */
+  threads: number;
+}
+
+/**
+ * The scheme's job kinds seen in POOL.keepMs that book more than their line (BESIDE). Sized as learnedSize without its cap
+ * (`runs`: each kind's measured runs). A kind's lenders are the machines lending the scheme CI that run its OS (read now,
+ * or `ran` before: offline, a machine's OS isn't read) and link it, PCs before VMs as place() has them. A desktop job is
+ * left out: it holds a VM's screen alone whatever its size.
+ */
+export function oversizeOf(scheme: { id: number; name: string; rust?: boolean }, kinds: Iterable<[string, PoolKind]>, runs: ReadonlyMap<string, readonly number[]>, ran: ReadonlyMap<number, ReadonlySet<Os>>, machines: readonly PoolPc[], now: number): Oversize[] {
+  const lent = machines.filter((m) => m.schemes.includes(scheme.id));
+  const out: Oversize[] = [];
+  for (const [k, kind] of kinds) {
+    if (kind.scheme !== scheme.id || now - kind.last > POOL.keepMs) continue;
+    const needs = needsOf(kind.labels, scheme.name, scheme.rust);
+    if (needs.only !== undefined || needs.os === null || needs.session) continue;
+    const os = needs.os;
+    const can = lent.filter((m) => ((m.hosts.length > 0 && m.os.includes(os)) || !!ran.get(m.id)?.has(os)) && links(m, needs));
+    const pcs = can.filter((m) => !(m.vm ?? m.session));
+    const lenders = pcs.length ? pcs : can;
+    if (!lenders.length) continue;
+    const threads = (m: PoolPc) => m.cap ?? m.limit;
+    const small = lenders.reduce((a, b) => (threads(b) < threads(a) ? b : a));
+    const line = Math.max(1, Math.floor((POOL.pcShare * threads(small)) / BESIDE));
+    const size = learnedSize(needs.size, runs.get(k) ?? [], os);
+    if (size > line) out.push({ job: kind.name, size, line, machine: small.name, threads: threads(small) });
+  }
+  return out.sort((a, b) => a.job.localeCompare(b.job));
+}

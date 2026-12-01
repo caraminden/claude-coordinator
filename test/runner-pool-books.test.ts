@@ -605,10 +605,11 @@ test('#2385: a queued job whose labels name no runner is listed as stranded; one
   assert.deepEqual(w.pool.stranded(PEEK), [{ job: 'heavy', labels: ['self-hosted', 'peek-auras-heavy'] }]);
 });
 
-// #2554 (Cara, 2026-11-30: "make sure all schemes follow this pattern so we can more effectively balance the job load"):
-// Peek's build measured 12.6 to 19.3 threads in its last 10 runs (the books, Nov 30), so it learns 20 and only
-// cara-desktop (32) can take it; caras-laptop (16) lends Peek CI too and sits idle beside its wait.
-test('#2554: a job kind bigger than a PC lending its kind of job is flagged, naming the machines that can take it', () => {
+// #2554 (Cara, 2026-11-30: "make sure all schemes follow this pattern so we can more effectively balance the job load";
+// "slicing the jobs up into smaller chunks so they can fit alongside each other and on smaller machines"): Peek's build
+// measured 12.6 to 19.3 threads in its last 10 runs (the books, Nov 30), so it learns 20. Its line is half the CI room of
+// caras-laptop (16 threads, room 12.8): 6. A Linux job's is cara-desktop's (32, room 25.6): 12.
+test('#2554: a job kind over half the CI room of the smallest PC lending its kind of job is flagged, with its line', () => {
   const at = NOW + 3_600_000;
   const peekBuild = [19.2, 19.3, 15.3, 14.8, 14.5, 15.1, 12.6, 14.6, 14.2, 16.9];
   const row = (job_id: number, repo: string, project_id: number, name: string, labels: string[], cores: number, runner: string, ended_at: number): PoolRow => ({
@@ -636,8 +637,12 @@ test('#2554: a job kind bigger than a PC lending its kind of job is flagged, nam
   const store = books([
     ...peekBuild.map((c, i) => peek(i + 1, 'build', c)),
     ...[3, 2.5, 3.1].map((c, i) => peek(20 + i, 'lint', c, 'pool-m2-w1-j1')),
-    // Linux: only the desktop has run Linux jobs, so ToC's 21-thread check has one machine of its kind and nothing to balance.
+    // Linux: only the desktop has run Linux jobs, so ToC's 21-thread check is held to the desktop's line.
     ...[21, 20.3, 19].map((c, i) => toc(30 + i, c)),
+    // 6 threads fit beside another on the laptop: not flagged.
+    ...[6, 5.5, 4].map((c, i) => peek(50 + i, 'build-windows', c, 'pool-m2-w1-j1')),
+    // A desktop job holds a VM's screen alone, whatever its size.
+    ...[7, 7, 7].map((c, i) => ({ ...peek(60 + i, 'e2e', c, 'pool-m12-w1-j1'), labels: JSON.stringify(['self-hosted', 'peek-auras-desktop']) })),
     // A kind not seen in POOL.keepMs (Peek split it away) is not flagged any more.
     ...[18, 18, 18].map((c, i) => ({ ...peek(40 + i, 'old-build', c), ended_at: at - POOL.keepMs - 1 })),
   ]);
@@ -648,8 +653,8 @@ test('#2554: a job kind bigger than a PC lending its kind of job is flagged, nam
   w.desk.session = false;
   w.desk.cap = 32;
   w.pool.pass(w.sight([]));
-  assert.deepEqual(w.pool.oversize(PEEK), [{ job: 'build', size: 20, take: ['cara-desktop'], smallest: { machine: 'caras-laptop', threads: 16 } }], "the 3-thread lint fits both; the VM takes only desktop jobs, so it isn't a lender of build's kind");
-  assert.deepEqual(w.pool.oversize(TOC), [], 'one machine runs Linux jobs');
+  assert.deepEqual(w.pool.oversize(PEEK), [{ job: 'build', size: 20, line: 6, machine: 'caras-laptop', threads: 16 }], 'lint and build-windows are within 6; the VM (6 threads) lends plain jobs only when no PC does');
+  assert.deepEqual(w.pool.oversize(TOC), [{ job: 'check', size: 21, line: 12, machine: 'cara-desktop', threads: 32 }], 'only the desktop runs Linux jobs');
   // Offline, its OS unread, the laptop still lends: the flag doesn't come and go with it (each return would wake the Taskmaster again).
   laptop.off = 'is offline';
   laptop.os = ['windows', 'linux'];
@@ -658,9 +663,13 @@ test('#2554: a job kind bigger than a PC lending its kind of job is flagged, nam
     w.pool.oversize(PEEK).map((x) => x.job),
     ['build'],
   );
-  assert.deepEqual(w.pool.oversize(TOC), [], 'an offline machine is no Linux lender on its unread OS');
-  // Split under 16 (Peek Auras #1136): no longer flagged.
-  const split = poolWorld({ limit: 32, store: books(peekBuild.map((_, i) => peek(i + 1, 'build', 9))), at, more: [laptop] });
+  assert.deepEqual(
+    w.pool.oversize(TOC).map((x) => x.line),
+    [12],
+    'an offline machine is no Linux lender on its unread OS',
+  );
+  // Split to 6 or under (Peek Auras #1136): no longer flagged.
+  const split = poolWorld({ limit: 32, store: books(peekBuild.map((_, i) => peek(i + 1, 'build', 5.5))), at, more: [laptop] });
   split.pool.pass(split.sight([]));
   assert.deepEqual(split.pool.oversize(PEEK), []);
 });

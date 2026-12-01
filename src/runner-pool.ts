@@ -16,6 +16,7 @@
 import type { SchedGate } from './sched-gate.ts';
 import { type Fit, type FitJob, type FitPlace, type FitRunning, fits as modelFits, type Profile, steadyOf, type TraceSample, traceOf, waitWords } from './job-profile.ts';
 import { fitPlaceOf, modelFree, osOfRunner } from './pool-fit.ts';
+import { type Oversize, oversizeOf, type PoolKind } from './pool-oversize.ts';
 import type { OwnerUse } from './owner-busy.ts';
 import { runnerLabel } from './ci-runner.ts';
 import { HEAVY_SIZES, heavyKind } from './heavy-place.ts';
@@ -827,7 +828,7 @@ export class RunnerPool {
   /** Pool runners (lowercase) their agent said ended or stopped, while their job may still read as running. */
   private gone = new Set<string>();
   /** Each job kind's scheme, newest labels and when it was last seen or ended (#2554), for oversize(). */
-  private kinds = new Map<string, { repo: string; name: string; scheme: number; labels: readonly string[]; last: number }>();
+  private kinds = new Map<string, PoolKind>();
   /** The OSes each machine has run pool jobs on, by its runners' names (#2554): an offline machine's OS isn't read, but it still lends. */
   private osRan = new Map<number, Set<Os>>();
 
@@ -991,48 +992,24 @@ export class RunnerPool {
         if (r.mem_gb != null) this.memRuns.set(k, [...(this.memRuns.get(k) ?? []), r.mem_gb]);
         // Newest first, so a kind's first row has its newest labels.
         if (!this.kinds.has(k) && r.project_id != null && r.labels && r.ended_at != null) this.kinds.set(k, { repo: r.repo.toLowerCase(), name: r.name, scheme: r.project_id, labels: JSON.parse(r.labels), last: r.ended_at });
-        if (r.runner) this.ranOs(r.runner);
+        this.ranOs(r.ran_on, r.runner);
       }
     }
     return this.open;
   }
 
-  /** A pool runner's name says its machine and OS (poolName): that machine runs jobs of that OS. */
-  private ranOs(runner: string) {
-    const m = /^pool-m(\d+)-([wl])/i.exec(runner);
-    if (m) this.osRan.set(Number(m[1]), (this.osRan.get(Number(m[1])) ?? new Set<Os>()).add(m[2].toLowerCase() === 'l' ? 'linux' : 'windows'));
+  /** A pool runner's name says its OS (poolName): its machine runs jobs of that OS. */
+  private ranOs(machine: number | null | undefined, runner: string | null | undefined) {
+    const os = osOfRunner(runner);
+    if (os && machine != null) this.osRan.set(machine, (this.osRan.get(machine) ?? new Set<Os>()).add(os));
   }
 
-  /**
-   * The scheme's job kinds seen in POOL.keepMs that book more threads than some PC lending their kind of job can give CI
-   * (`cap`), so they wait for the bigger one while the smaller sits idle (#2554; Cara, 2026-11-30, "make sure all schemes
-   * follow this pattern so we can more effectively balance the job load"; the rule: kit/skills/ci-store, "Size each job
-   * to fit every lender"). Sized as learnedSize without its cap. A kind's lenders are the machines lending the scheme CI that
-   * run its OS (read now, or run before: offline, a machine's OS isn't read) and link it; a desktop job's are the
-   * test-box VMs. One lender leaves nothing to balance, so it is never flagged.
-   */
-  oversize(scheme: number): { job: string; size: number; take: string[]; smallest: { machine: string; threads: number } }[] {
+  /** The scheme's job kinds over their line, half the CI room of the smallest PC lending them (src/pool-oversize.ts, #2554). */
+  oversize(scheme: number): Oversize[] {
     this.load();
-    const now = this.d.now();
-    const lent = this.d.machines().filter((m) => m.schemes.includes(scheme));
-    const out: { job: string; size: number; take: string[]; smallest: { machine: string; threads: number } }[] = [];
-    for (const [k, kind] of this.kinds) {
-      const s = kind.scheme === scheme && now - kind.last <= POOL.keepMs ? this.d.scheme(kind.repo) : null;
-      if (!s) continue;
-      const needs = needsOf(kind.labels, s.name, s.rust);
-      if (needs.only !== undefined || needs.os === null) continue;
-      const os = (m: PoolPc) => (m.hosts.length ? m.os.includes(needs.os!) : false) || !!this.osRan.get(m.id)?.has(needs.os!);
-      const vms = lent.filter((m) => (m.vm ?? m.session) && os(m));
-      const pcs = lent.filter((m) => !(m.vm ?? m.session) && os(m) && links(m, needs));
-      const lenders = needs.session ? vms : pcs.length ? pcs : vms.filter((m) => links(m, needs));
-      if (lenders.length < 2) continue;
-      const size = learnedSize(needs.size, this.runs.get(k) ?? [], needs.os);
-      const room = (m: PoolPc) => m.cap ?? m.limit;
-      const small = lenders.reduce((a, b) => (room(b) < room(a) ? b : a));
-      if (size <= room(small)) continue;
-      out.push({ job: kind.name, size, take: lenders.filter((m) => room(m) >= size).map((m) => m.name), smallest: { machine: small.name, threads: room(small) } });
-    }
-    return out.sort((a, b) => a.job.localeCompare(b.job));
+    const kind = [...this.kinds.values()].find((k) => k.scheme === scheme);
+    const s = kind && this.d.scheme(kind.repo);
+    return s ? oversizeOf(s, this.kinds, this.runs, this.osRan, this.d.machines(), this.d.now()) : [];
   }
 
   pass(sight: PoolSight): PoolView {
@@ -1104,7 +1081,7 @@ export class RunnerPool {
       const trace = cores !== null && o.startedAt !== null ? traceOf(o.startedAt, now, t!.seen) : null;
       look.ended.push({ repo: o.repo, job_id: o.id, cores, mem_gb: cores === null ? null : memGb, trace: trace && JSON.stringify(trace) });
       this.open.delete(key);
-      if (o.runner) this.ranOs(o.runner);
+      this.ranOs(o.ranOn, o.runner);
       // Its agent's word, when it came first, is the nearer end.
       if (o.runner && !this.gone.delete(o.runner.toLowerCase()) && o.ranOn !== null) this.endedAt.set(o.ranOn, now);
     }

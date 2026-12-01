@@ -1,6 +1,6 @@
 ---
 name: ci-store
-description: Citadel's own store for what CI builds, in place of GitHub's artifact storage, and how big a CI job may be on the runner pool. Use when writing or changing a workflow job (adding one, or one that runs a build or a test suite), when CI health says a job books more threads than a machine lending it, when splitting a heavy job, when writing or changing a workflow that keeps a file from a run (actions/upload-artifact, a build, test reports, a release), when a turn needs a file a CI run made (in place of `gh run download`), when an upload fails on GitHub's artifact quota, or to keep bench numbers per run.
+description: Citadel's CI store (in place of GitHub's artifacts) and how big a CI job may be. Use when adding or changing a workflow job, when CI health says a job is over its line, when a workflow keeps a file (upload-artifact, builds, test reports, releases), when a turn needs a file a CI run made (not `gh run download`), when an upload hits GitHub's artifact quota, or for bench numbers per run.
 ---
 
 # The CI store
@@ -11,23 +11,28 @@ account, and when it fills, every scheme's uploads fail and their ship gates go 
 
 CI runs on one-job runners Citadel's runner pool starts on computers members lend it; GitHub-hosted runners only when the pool restarts a run no machine could take with `route=github` (2026-11-29, #2426). Nobody adds a scheme's runners.
 
-## Size each job to fit every lender
+## Size each job to fit beside another
 
-The rule (Cara, 2026-11-30, every scheme: "Coordinate with citadel to make sure all schemes follow this pattern so we
-can more effectively balance the job load"): **a CI job books no more threads than the smallest machine lending that
-kind of job, so any lender can take any job.** Today that is 16 threads (caras-laptop; cara-desktop has 32). A
-bigger job waits for the one machine that fits it while the others sit idle: on 2026-11-30 Peek Auras' 17-thread
-`build` (clippy plus every test in one job) waited 10 minutes on a busy cara-desktop with the laptop free.
+The rule, for every scheme (Cara, 2026-11-30: "Coordinate with citadel to make sure all schemes follow this pattern so
+we can more effectively balance the job load", then "Are we sure we shouldnt be slicing the jobs up into smaller chunks
+so they can fit alongside each other and on smaller machines etc?"): **a CI job books no more than half the CI room of
+the smallest PC lending that kind of job**, so two run side by side on it and more on bigger ones. A PC's CI room is 80%
+of its threads (or of its CI cap). On 2026-11-30 that line is **6 threads for a Windows job** (caras-laptop, 16 threads)
+and **12 for a Linux job** (only cara-desktop, 32 threads, runs Linux jobs). A bigger job waits for an emptier machine
+while the others sit idle: that night Peek Auras' 17-thread `build` (clippy plus every test in one job) waited 10
+minutes with the laptop free, and beside a 9-thread job it didn't fit the desktop's 25.6. The desktop placing by
+measured use (profile placing) packs jobs closer to their real use, but a job's busiest stretch still needs its room
+in one place, so split anyway.
 
 - **How the pool sizes a job.** A job kind is its repo and job name. It books its labels' size until its runs are
   measured: 4 threads for a plain job, or the size of a `citadel-heavy-<kind>` label (`suite` 6, `apk` 8). Then it
   books the 90th percentile of its last 10 measured runs (a Windows job never under its label's size). Renaming a job
   makes a new kind, which starts at the label's size again. A new heavy job takes the nearest
   `citadel-heavy-<kind>` label so its first runs book about what they use; its third or so run sets its real size.
-- **How you find out.** CI health lists a job over the line ("books 20 threads, so only cara-desktop can take it")
-  and wakes the scheme's Taskmaster once. The CI page's pool view shows each waiting job's size. The listing
+- **How you find out.** CI health lists a job over its line ("books 20 threads, over its line of 6") and wakes the
+  scheme's Taskmaster once; nobody's phone rings. The CI page's pool view shows each waiting job's size. The listing
   stays until the old job name has not run for 7 days.
-- **Split it, compiling once.** Build in one job, store the build (kind `build`, see "Uploading from a workflow"),
+- **Split it, compiling once.** Build in one job (its compile capped at the line, below), store the build (kind `build`, see "Uploading from a workflow"),
   and have the jobs that test it download it (`needs:` the build job, "Downloading in a later job"). Each test job
   then only runs, so it books what running uses.
   - Rust: `cargo nextest archive --workspace --archive-file tests.tar.zst` in the build job; each test job runs
@@ -36,10 +41,13 @@ bigger job waits for the one machine that fits it while the others sit idle: on 
   - Other stacks: shard the suite (`node --test --test-shard=<i>/<n>`, pytest-xdist or a file list per job), each
     shard on the build the first job stored. Splitting by crate or package works when they build apart; when they
     share most of their dependencies, share one build instead.
-  - Cap what a job spawns, too (`-j`, `--test-threads`, `CARGO_BUILD_JOBS`, `--test-concurrency`), so it can't use
-    more than it books: a job using more than it books oversubscribes the PC it lands on.
+  - A compile that can't be split (one crate, one link) is capped instead: `CARGO_BUILD_JOBS=<line>`, `-j<line>`. It
+    runs longer alone but starts at once beside other jobs. Cap test runners the same way (`--test-threads`,
+    `--test-concurrency`), so no job uses more than it books: one that does oversubscribes the PC it lands on.
+  - Each extra job costs its setup (about 15 to 20 s for checkout and runner start) and a download of the stored
+    build; that is the price of the split, far less than a compile repeated per job.
 - **Not by booking less.** Never pin a small label on a big job to get it placed: it lands on a PC it then overloads.
-- A job over the line that can't be split (one link step, one big compile) says why in a comment on its `runs-on`.
+- A job left over the line on purpose says why in a comment on its `runs-on`.
 
 ## What a workflow may keep
 

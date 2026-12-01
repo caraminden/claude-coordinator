@@ -7,6 +7,7 @@ import { runnerLabel } from './ci-runner.ts';
 import { quietUntil } from './alert-wakes.ts';
 import type { Job, Run, Runner } from './ci-health.ts';
 import { LONG_MINUTES, type LongJob } from './long-jobs.ts';
+import type { Oversize } from './pool-oversize.ts';
 
 /** A runner on one job this long is probably hung. */
 export const HUNG_MS = 2 * 3600_000;
@@ -167,23 +168,20 @@ export function strandedProblems(p: { id: number; name: string }, jobs: { job: s
 }
 
 /**
- * #2554: a job kind that books more threads than a PC lending its kind of job (src/runner-pool.ts oversize) waits for the
- * bigger one while the smaller sits idle. Quiet: nothing is broken, so it wakes the scheme's Taskmaster once (`tell`) to
- * start a minion that splits it (the rule: kit/skills/ci-store, "Size each job to fit every lender").
+ * #2554: a job kind that books more than its line, half the CI room of the smallest PC lending it (src/runner-pool.ts
+ * oversize), waits for room two smaller jobs would find. Quiet: nothing is broken, so it wakes the scheme's Taskmaster
+ * once (`tell`) to start a minion that splits it (the rule: kit/skills/ci-store, "Size each job to fit beside another").
  */
-export function oversizeProblems(p: { id: number; name: string }, jobs: { job: string; size: number; take: string[]; smallest: { machine: string; threads: number } }[]): Problem[] {
-  return jobs.map(({ job, size, take, smallest }) => {
-    const who = take.length ? `only ${take.join(' and ')} can take it` : 'no machine lending it CI can take it at that size';
-    return {
-      key: `pool-oversize:${p.id}:${job}`,
-      quiet: true,
-      tell: true,
-      title: `CI: ${p.name}'s ${job} books ${size} threads, so ${who}`,
-      why: `${smallest.machine} lends ${p.name} CI with ${smallest.threads} threads, so it can never take ${job}, which waits for a bigger machine while it sits idle`,
-      fix: `split ${job} into jobs of ${smallest.threads} threads or fewer each, sharing one build rather than compiling twice (citadel:ci-store, "Size each job to fit every lender"); its next runs relearn the size`,
-      plain: { what: `${p.name}'s ${job} job is too big for ${smallest.machine}, so it waits for ${take.length ? take.join(' and ') : 'a bigger machine'}`, next: `A minion splits it into smaller jobs; this clears 7 days after the old ${job} job last ran` },
-    };
-  });
+export function oversizeProblems(p: { id: number; name: string }, jobs: Oversize[]): Problem[] {
+  return jobs.map(({ job, size, line, machine, threads }) => ({
+    key: `pool-oversize:${p.id}:${job}`,
+    quiet: true,
+    tell: true,
+    title: `CI: ${p.name}'s ${job} books ${size} threads, over its line of ${line}`,
+    why: `a job of ${p.name}'s should take no more than half the CI room of the smallest machine lending it that kind of job (${machine}, ${threads} threads), so two run side by side there and more on bigger ones; ${job} instead waits for an emptier machine`,
+    fix: `split ${job} into jobs of ${line} threads or fewer each, sharing one build rather than compiling twice, or cap what it runs at once (citadel:ci-store, "Size each job to fit beside another"); its next runs relearn the size`,
+    plain: { what: `${p.name}'s ${job} job is too big to share a machine (${size} threads; the line is ${line})`, next: `A minion splits it into smaller jobs; this clears 7 days after the old ${job} job last ran` },
+  }));
 }
 
 /** The minutes a long job may run: its command's DEADLINE_MIN=<n> when it sets one, else LONG_MINUTES (the run's own time limit, 6 h). */

@@ -61,6 +61,7 @@ import { failuresIn, ghText } from './flake-evidence.ts';
 
 import { thrown } from './thrown.ts';
 import type { LongJob } from './long-jobs.ts';
+import type { Oversize } from './pool-oversize.ts';
 import {
   clock,
   humanText,
@@ -309,8 +310,8 @@ export interface CiHealthDeps {
   poolRefusals?: (p: Project) => { machine: string; why: string }[];
   /** #2385: a pool scheme's queued jobs whose labels no runner serves (src/runner-pool.ts stranded). */
   poolStranded?: (p: Project) => { job: string; labels: string[] }[];
-  /** #2554: a pool scheme's job kinds too big for a machine lending their kind of job (src/runner-pool.ts oversize). */
-  poolOversize?: (p: Project) => { job: string; size: number; take: string[]; smallest: { machine: string; threads: number } }[];
+  /** #2554: a pool scheme's job kinds over their line, half the CI room of the smallest PC lending them (src/runner-pool.ts oversize). */
+  poolOversize?: (p: Project) => Oversize[];
   /** #2231: a scheme's retro-log lines from `since` (its ship script's fallbacks); none, and no fallbacks show or ring. */
   retro?: (project: Project, since: number, now: number) => Promise<RetroLine[]>;
   /** #2231: each poll's ship runs' push-to-verdict, for the Numbers tab (CiNumbers.own); none, and they aren't kept. */

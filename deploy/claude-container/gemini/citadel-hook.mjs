@@ -36,25 +36,158 @@ const READS = new Set(['read_file', 'view_file', 'list_dir', 'find_by_name', 'gr
 const WRITES = new Set(['write_file', 'edit_file', 'write_to_file', 'replace_file_content', 'multi_replace_file_content']);
 /** A review's tools besides the reads and run_command. */
 const REVIEW_FREE = new Set(['update_steps', 'finish', 'wait', 'wait_5_seconds']);
-/** The programs a review's run_command may run: each reads only, once readOnlyReason has taken away its writing options. */
-const READERS = new Set(['cat', 'head', 'tail', 'wc', 'ls', 'nl', 'cut', 'tr', 'diff', 'stat', 'pwd', 'echo', 'printf', 'true', 'basename', 'dirname', 'realpath', 'readlink', 'jq', 'grep', 'egrep', 'fgrep', 'rg', 'cd', 'column', 'comm', 'sort', 'uniq', 'tree', 'find', 'sed', 'git']);
-const GIT_READS = new Set(['diff', 'log', 'show', 'status', 'rev-parse', 'merge-base', 'blame', 'ls-files', 'ls-tree', 'cat-file', 'grep', 'shortlog', 'describe', 'name-rev', 'rev-list', 'branch']);
-const FIND_ACTS = new Set(['-exec', '-execdir', '-ok', '-okdir', '-delete', '-fprint', '-fprint0', '-fprintf', '-fls']);
+/**
+ * The programs a review's run_command may run, and every option each one takes: `s` short letters alone, `v` short
+ * letters with a value, `l` long options alone, `lv` long options with a value, `num` a bare -20 (head, tail). Anything
+ * else is denied, so a bundled, shortened or new spelling of a writing option (sort -uo, git grep --open=) has no way
+ * through, as it had past a list of bad options. git's reading commands share one list; find and sed are below.
+ */
+const SPECS = {
+  cat: { s: 'nAbEsTv' },
+  head: { s: 'qv', v: 'nc', num: true },
+  tail: { s: 'qv', v: 'nc', num: true },
+  wc: { s: 'lwcmL' },
+  ls: { s: 'laAhR1trdFS' },
+  pwd: {},
+  true: {},
+  cd: {},
+  echo: { any: true },
+  rg: {
+    s: 'nNiISswFlcvxHhoUuL',
+    v: 'egtTCABmd',
+    l: ['line-number', 'no-line-number', 'no-heading', 'heading', 'ignore-case', 'smart-case', 'fixed-strings', 'files-with-matches', 'files-without-match', 'files', 'count', 'word-regexp', 'invert-match', 'hidden', 'no-ignore', 'multiline', 'only-matching', 'with-filename', 'no-filename', 'trim', 'vimgrep', 'follow'],
+    lv: ['regexp', 'glob', 'iglob', 'type', 'type-not', 'context', 'after-context', 'before-context', 'max-count', 'max-depth', 'sort', 'max-columns'],
+  },
+  grep: {
+    s: 'niIrRlLwFEcvxhHosP',
+    v: 'eCABm',
+    l: ['recursive', 'line-number', 'ignore-case', 'files-with-matches', 'files-without-match', 'word-regexp', 'fixed-strings', 'extended-regexp', 'count', 'invert-match', 'no-filename', 'with-filename', 'only-matching', 'no-messages'],
+    lv: ['regexp', 'context', 'after-context', 'before-context', 'max-count', 'include', 'exclude', 'exclude-dir'],
+  },
+  git: {
+    s: 'pwsarvltez',
+    num: true,
+    v: 'nULSG',
+    // Some take a value or not (--stat, --abbrev): they're in both lists, so --stat and --stat=200 both pass.
+    l: [
+      'stat',
+      'numstat',
+      'shortstat',
+      'name-only',
+      'name-status',
+      'oneline',
+      'graph',
+      'cached',
+      'staged',
+      'patch',
+      'no-patch',
+      'no-color',
+      'word-diff',
+      'summary',
+      'decorate',
+      'all',
+      'short',
+      'porcelain',
+      'show-current',
+      'list',
+      'remotes',
+      'abbrev-commit',
+      'abbrev',
+      'no-abbrev',
+      'abbrev-ref',
+      'first-parent',
+      'no-merges',
+      'merges',
+      'reverse',
+      'follow',
+      'full-history',
+      'show-toplevel',
+      'show-prefix',
+      'is-inside-work-tree',
+      'verify',
+      'ignore-all-space',
+      'ignore-space-change',
+      'minimal',
+      'histogram',
+      'patience',
+      'no-renames',
+      'find-renames',
+      'root',
+      'raw',
+      'date-order',
+      'topo-order',
+      'left-right',
+      'cherry-pick',
+      'boundary',
+      'others',
+      'exclude-standard',
+      'modified',
+      'deleted',
+      'is-ancestor',
+      'merged',
+      'no-merged',
+      'cc',
+      'name-rev',
+    ],
+    lv: ['format', 'pretty', 'since', 'until', 'after', 'before', 'author', 'committer', 'grep', 'max-count', 'skip', 'diff-filter', 'relative', 'unified', 'stat', 'date', 'abbrev', 'abbrev-ref', 'short', 'contains', 'merged', 'no-merged', 'find-renames', 'color'],
+  },
+};
+/** git's reading commands (git grep is left out: its -O runs a pager command, and rg does the same job). */
+const GIT_READS = new Set(['diff', 'log', 'show', 'status', 'rev-parse', 'merge-base', 'blame', 'ls-files', 'ls-tree', 'cat-file', 'shortlog', 'describe', 'rev-list', 'branch']);
+/** find's tests a review may use, with a value and without; its actions (-exec, -delete, -fprint) are not among them. */
+const FIND_VALUED = new Set(['-name', '-iname', '-path', '-ipath', '-wholename', '-type', '-maxdepth', '-mindepth', '-newer', '-size', '-mtime', '-mmin', '-regex', '-iregex']);
+const FIND_ALONE = new Set(['-print', '-print0', '-not', '!', '-o', '-a', '-or', '-and', '-empty', '-prune', '-L', '-H', '-P']);
 const SED_FLAGS = new Set(['-n', '--quiet', '--silent', '-E', '-r', '--regexp-extended', '-s', '--separate', '-z', '--null-data', '-u', '--unbuffered']);
 /** sed's line prints ('1,20p', '$p', '5,+3p;40p'): its only script a review runs, since sed's w and e commands write and run. */
 const SED_PRINT = /^\s*(\d+|\$)(\s*,\s*(\d+|\$|\+\d+))?\s*p\s*(;\s*(\d+|\$)(\s*,\s*(\d+|\$|\+\d+))?\s*p\s*)*;?\s*$/;
-const REVIEW_HELP = "Citadel's Gemini reviewer is read-only: git diff/log/show/status/blame and the like, rg, grep, cat, head, tail, sed -n 'A,Bp', ls, find, wc, joined by |, && or ;, with no variables, $(…), redirects (but to /dev/null) or background jobs. read_file, list_dir and grep_search work too.";
+/** Bash's brace expansion, which could make an option (`{-delete,}`) after this hook has read the word. */
+const BRACES = /\{[^}]*(,|\.\.)[^}]*\}/;
+const REVIEW_HELP =
+  "Citadel's Gemini reviewer is read-only: git diff, log, show, status, blame and the like, rg, grep, cat, head, tail, sed -n 'A,Bp', ls, find with tests only, wc, each with its common reading options, joined by |, && or ;, with no variables, $(…), brace lists, redirects (but to /dev/null) or background jobs. read_file, list_dir and grep_search work too.";
+
+/** Why `args` hold an option `spec` doesn't list, or null. A detached value may not start with '-', so it can't hide one. */
+function optionsReason(cmd, args, spec) {
+  if (spec.any) return null;
+  const no = (w) => `${cmd} ${w} is not an option the reviewer allows.`;
+  const value = (i) => (args[i] === undefined || /^-(?!\d+$)/.test(args[i]) ? null : i);
+  for (let i = 0; i < args.length; i++) {
+    const w = args[i];
+    if (w === '--') return null;
+    if (w === '-' || !w.startsWith('-')) {
+      if (cmd === 'cd' && i > 0) return 'cd takes one folder.';
+      continue;
+    }
+    if (spec.num && /^-\d+$/.test(w)) continue;
+    if (w.startsWith('--')) {
+      const [name, val] = [w.slice(2).split('=')[0], w.includes('=') ? w.slice(w.indexOf('=') + 1) : null];
+      if (val === null && spec.l?.includes(name)) continue;
+      if (!spec.lv?.includes(name)) return no(w);
+      if (val === null && value(++i) === null) return `${cmd} ${w} needs a value that isn't an option.`;
+      continue;
+    }
+    for (let j = 1; j < w.length; j++) {
+      if (spec.s?.includes(w[j])) continue;
+      if (!spec.v?.includes(w[j])) return no(w);
+      if (j === w.length - 1 && value(++i) === null) return `${cmd} ${w} needs a value that isn't an option.`;
+      break;
+    }
+  }
+  return null;
+}
 
 /** Why one program's words write or run something, or null. */
 function programReason(words) {
   const [cmd, ...args] = words;
-  const has = (re) => args.some((a) => re.test(a));
-  if (!READERS.has(cmd)) return `${cmd} is not one of the reviewer's read-only programs.`;
-  if (cmd === 'sort' && has(/^(-o|--output)/)) return 'sort -o writes a file.';
-  if (cmd === 'tree' && has(/^-o/)) return 'tree -o writes a file.';
-  if (cmd === 'uniq' && args.filter((a) => !a.startsWith('-')).length > 1) return "uniq's second file is its output.";
-  if (cmd === 'rg' && has(/^--pre(=|$)/)) return 'rg --pre runs a program on each file.';
-  if (cmd === 'find' && args.some((a) => FIND_ACTS.has(a))) return 'find may only list files here: no -exec, -delete or -fprint.';
+  const bad = args.find((a) => BRACES.test(a));
+  if (bad) return `Brace lists (${bad}) are off here: write each word out.`;
+  if (cmd === 'find') {
+    for (let i = 0; i < args.length; i++) {
+      const a = args[i];
+      if (FIND_VALUED.has(a)) i++;
+      else if ((a.startsWith('-') || a === '!') && !FIND_ALONE.has(a)) return `find ${a} is off here: find may only list files.`;
+    }
+    return null;
+  }
   if (cmd === 'sed') {
     let script = false;
     for (let i = 0; i < args.length; i++) {
@@ -69,22 +202,23 @@ function programReason(words) {
         script = true;
       }
     }
+    return null;
   }
   if (cmd === 'git') {
     let i = 0;
     while (i < args.length && args[i].startsWith('-')) {
-      if (args[i] === '-C') i += 2;
+      if (args[i] === '-C' && args[i + 1] && !args[i + 1].startsWith('-')) i += 2;
       else if (args[i] === '--no-pager' || args[i] === '-P') i++;
       else return `git ${args[i]} is off here.`;
     }
     const sub = args[i];
+    if (!GIT_READS.has(sub)) return `git ${sub ?? '(no command)'} is not one of the reviewer's read-only git commands.`;
     const rest = args.slice(i + 1);
-    if (!GIT_READS.has(sub)) return `git ${sub ?? ''} is not one of the reviewer's read-only git commands.`.replace('  ', ' ');
-    if (rest.some((a) => /^--output(=|$)/.test(a) || a === '--ext-diff')) return '--output and --ext-diff are off here.';
-    if (sub === 'grep' && rest.some((a) => /^(-O|--open-files-in-pager)/.test(a))) return 'git grep -O runs a pager.';
-    if (sub === 'branch' && rest.some((a) => !a.startsWith('-') || /^(-[dDmMcCfu]|--(delete|move|copy|force|set-upstream|unset-upstream|edit-description))/.test(a))) return 'git branch only lists branches here.';
+    if (sub === 'branch' && rest.some((a) => !a.startsWith('-'))) return 'git branch only lists branches here.';
+    return optionsReason(`git ${sub}`, rest, SPECS.git);
   }
-  return null;
+  if (!Object.hasOwn(SPECS, cmd) || cmd === 'git') return `${cmd} is not one of the reviewer's read-only programs.`;
+  return optionsReason(cmd, args, SPECS[cmd]);
 }
 
 /** Why a review's shell command isn't read-only, from the tripwire's lex() tokens, or null. */

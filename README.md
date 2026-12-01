@@ -526,8 +526,10 @@ on every turn's PATH) gives self-review a second opinion on the person's own Gem
 the hook. It reads their `/usage` first and skips (exit 4) when a quota is 80% used, then
 runs `agy` once with a fresh `HOME` whose hook gets the turn's tripwire config in mode
 `review`. agy has no read-only sandbox, so that hook is the guard: file reads and
-`run_command` with read-only programs only (git's reading commands, rg, grep, cat, `sed -n
-'A,Bp'` and the like, no variables, `$(…)` or redirects), no writes, MCP or web.
+`run_command` with a short list of reading programs (git's reading commands, rg, grep, cat,
+head, tail, `sed -n 'A,Bp'`, ls, find's tests, wc), each with only the options it lists, and
+no variables, `$(…)`, brace lists or redirects; no writes, MCP or web. A host turn's review
+runs in the server login's Codex container, as Codex's does.
 
 **People's own GitHub.** With an OAuth App set up, each person links their GitHub
 in Settings → Your account, and a turn pushes and opens pull requests as the

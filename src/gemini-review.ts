@@ -9,16 +9,17 @@
 // (a /usage line FULL_PERCENT used), 1 when the run fails, 124 on timeout. agy has no read-only sandbox, so the run's
 // own HOME (gemini-turn.ts's turnHome) carries Gemini's tripwire hook with the turn's config in mode "review"
 // (deploy/claude-container/gemini/citadel-hook.mjs): reads and read-only shell commands only, no writes, MCP or web.
-// It refuses to start without that hook, so on the host, or in a container built before Gemini, it is exit 3.
-// shortcut: no hop to a Codex-style container for the server login's host turns (#398), and no per-person lock like
-// codexLock: add them if host turns get Gemini, or if two agy runs at once turn out to sign a person out.
+// It refuses to start without that hook, so it never runs on the host: a host turn (the server login's) goes to the
+// Codex container the runner names in its config, as Codex's review does (#398; codex-review.ts inContainer), where
+// Gemini turns run too; on a container built before Gemini it is exit 3.
+// shortcut: no per-person lock like codexLock; add one if two agy runs at once turn out to sign a person out.
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { stripVTControlCharacters } from 'node:util';
-import { turnConfig } from './codex-review.ts';
+import { inContainer, runnerConfig, turnConfig, type CodexConfig, type ReviewContainer } from './codex-review.ts';
 import { geminiModelFor, parseUsage, usageText, type GeminiUsage } from './gemini.ts';
 import { HOOK, isLimit, turnHome } from './gemini-turn.ts';
 import { jsonLines } from './json-lines.ts';
@@ -150,7 +151,8 @@ function run(brief: string, opts: ReviewOptions & { bin: string; env: Record<str
     };
     const timer = setTimeout(() => finish(124, `Gemini didn't finish the review within ${Math.round(opts.timeoutMs / 1000)} s.${last ? `\nIts last message:\n${last}` : ''}`), opts.timeoutMs);
     child.on('error', (err) => finish(3, `Couldn't start ${opts.bin}: ${err.message}`));
-    child.on('exit', (code) => finish(1, `agy exited (${code}) before the review finished.${tail(stderr)}`));
+    // close, not exit: agy may exit just after writing its result line, before that line has been read.
+    child.on('close', (code) => finish(1, `agy exited (${code}) before the review finished.${tail(stderr)}`));
     child.stdin.on('error', () => {});
     jsonLines<AgyEvent>(child.stdout, (ev) => {
       const s = ev.step_update;
@@ -185,6 +187,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url))
   void (async () => {
     const args = process.argv.slice(2);
     const bin = process.env.CITADEL_GEMINI_BIN || 'agy';
+    // A host turn: no hook here, so the review goes to the container the runner named, never runs here.
+    const cfg = existsSync(HOOK_FILE) ? null : runnerConfig(process.env, fileURLToPath(import.meta.url));
+    if (cfg?.container) process.exit(await inContainer(args, cfg as CodexConfig & { container: ReviewContainer }, process.cwd(), 'podman', fileURLToPath(import.meta.url)));
     const why = await check({ bin });
     if (args.includes('--check')) {
       process.stdout.write(why ? `${why}\n` : 'ready\n');

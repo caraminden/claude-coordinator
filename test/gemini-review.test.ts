@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
+import { inContainer } from '../src/codex-review.ts';
 import { check, overLimit, review } from '../src/gemini-review.ts';
 import { parseUsage } from '../src/gemini.ts';
 import { lines } from './helpers.ts';
@@ -96,4 +97,23 @@ test('an unreadable /usage does not stop the review, and a timeout is exit 124',
   const t = await review('Review.', { cwd: root, timeoutMs: 500, bin: agy, env: { ...env, FAKE_SLOW: '1' } });
   assert.equal(t.code, 124);
   assert.match(t.text, /didn't finish the review/);
+});
+
+test("a host turn's review runs a copy of this driver in the container the runner named, as Codex's does (#398)", async () => {
+  const turnsDir = join(root, 'turns');
+  const script = join(root, 'tripwire.ts');
+  writeFileSync(script, '');
+  const podmanLog = join(root, 'podman.jsonl');
+  const podman = join(root, 'podman');
+  writeFileSync(podman, `#!${process.execPath}\nrequire('node:fs').appendFileSync(${JSON.stringify(podmanLog)}, JSON.stringify(process.argv.slice(2)) + '\\n');\n`);
+  chmodSync(podman, 0o755);
+  const driver = join(import.meta.dirname, '..', 'src', 'gemini-review.ts');
+  const code = await inContainer(['--check'], { script, config: { home }, container: { name: 'citadel-claude-9', turnsDir, env: { HOME: home } } }, root, podman, driver);
+  assert.equal(code, 0);
+  const argv: string[] = JSON.parse(lines(podmanLog)[0]);
+  assert.deepEqual(argv.slice(0, 4), ['exec', '-i', '-w', root]);
+  assert.ok(argv.includes('citadel-claude-9'));
+  assert.match(argv.at(-2)!, /\/review-[^/]+\/gemini-review\.ts$/, "the copy is Gemini's driver, not Codex's");
+  assert.equal(argv.at(-1), '--check');
+  assert.deepEqual(readdirSync(turnsDir), [], 'the copy is removed once it ends');
 });

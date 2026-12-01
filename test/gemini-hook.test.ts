@@ -125,7 +125,20 @@ const reviewDenied = (name: string, args: Record<string, unknown> | undefined, w
   );
 
 test('a review reads: git diff and log, rg, sed line prints, pipes and > /dev/null, and the file read tools', async () => {
-  for (const c of ['git diff main...HEAD -- src/a.ts | head -50', 'git -C src log --oneline -5 && git show HEAD:README.md', "rg -n 'x' src 2>/dev/null", "sed -n '1,40p' README.md", "sed -n -e '5,+3p;40p' a.ts", 'find src -name "*.ts" | wc -l', 'git status; git branch --show-current', 'cd src && ls -la'])
+  for (const c of [
+    'git diff main...HEAD -- src/a.ts | head -50',
+    'git -C src log --oneline -5 && git show HEAD:README.md',
+    'git log -n5 --format=%H --since=2.days',
+    'git diff --stat=200 -U3 HEAD~1',
+    'head -20 a.ts',
+    'rg -n -g "*.ts" -C 2 foo src',
+    "rg -n 'x' src 2>/dev/null",
+    "sed -n '1,40p' README.md",
+    "sed -n -e '5,+3p;40p' a.ts",
+    'find src -name "*.ts" | wc -l',
+    'git status; git branch --show-current',
+    'cd src && ls -la',
+  ])
     await reviewRun('run_command', { CommandLine: c, Cwd: worktree });
   await reviewRun('read_file', { Path: `${worktree}/README.md` });
   await reviewRun('grep_search', { SearchDirectory: worktree, Query: 'x' });
@@ -138,16 +151,25 @@ test('a review writes nothing and runs nothing else: edits, redirects, writing o
     ['git diff >> notes.md', /Redirects write files/],
     ["sed -i 's/a/b/' a.ts", /sed -i/],
     ["sed -n '1w /tmp/x' a.ts", /only line prints/],
-    ['find . -name x -delete', /find may only list/],
-    ['find . -exec rm {} ;', /find may only list/],
-    ['sort -o out a.txt', /sort -o writes/],
-    ['uniq a.txt out.txt', /second file is its output/],
-    ['rg --pre ./run x', /rg --pre/],
+    ['find . -name x -delete', /find -delete is off/],
+    ['find . -exec rm {} ;', /find -exec is off/],
+    ['sort -o out a.txt', /sort is not one/],
+    ['sort -uo src/x.ts a.txt', /sort is not one/],
+    ['tree -ao out.txt .', /tree is not one/],
+    ['uniq a.txt out.txt', /uniq is not one/],
+    ['rg --pre ./run x', /rg --pre is not an option/],
+    ['rg -nz x', /rg -nz is not an option/],
     ['git commit -m x', /git commit is not one/],
     ['git -c core.pager=sh log', /git -c is off/],
-    ['git diff --output=x', /--output/],
+    ['git diff --output=x', /--output=x is not an option/],
+    ['git diff --outp=x', /--outp=x is not an option/],
+    ['git diff --ext-diff', /--ext-diff is not an option/],
+    ["git grep -nO'touch /tmp/p;' x", /git grep is not one/],
+    ['git log -n --output=x', /needs a value that isn't an option/],
     ['git branch new-one', /only lists branches/],
-    ['git grep -O x', /pager/],
+    ['find . {-delete,}', /Brace lists/],
+    ['sed -n -e 1p {-i,} a.ts', /Brace lists/],
+    ['cat {a,b}.ts', /Brace lists/],
     ['node -e "1"', /node is not one/],
     ['touch a', /touch is not one/],
     ['cat $(echo a)', /\$\(…\)|Variables/],
@@ -155,6 +177,7 @@ test('a review writes nothing and runs nothing else: edits, redirects, writing o
     ['FOO=1 git diff', /Setting variables/],
     ['git diff &', /"&" are off/],
     ['(git diff)', /are off/],
+    ['tail -f log.txt', /tail -f is not an option/],
   ];
   for (const [c, why] of cases) await reviewDenied('run_command', { CommandLine: c, Cwd: worktree }, why);
   await reviewDenied('write_file', { Path: `${worktree}/a.ts`, Content: 'x' }, /read-only/);

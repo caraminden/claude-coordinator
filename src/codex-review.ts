@@ -402,12 +402,13 @@ const PODMAN_FAILED = new Set([125, 126, 127]);
  * Run this review in the container `cfg.container` names (#398), for a host turn: its turn folder isn't
  * mounted there, so this driver and the turn's pinned tripwire are copied into the person's turns folder
  * with a review-mode Codex config (the container turns' one: Bash only, read-only), and `podman exec` runs
- * the copy in `cwd` (the worktree, mounted at the same path) with the same arguments and brief. The turn's
+ * the copy in `cwd` (the worktree, mounted at the same path) with the same arguments and brief (`self`: this driver, or
+ * citadel-gemini-review's, #2589, which runs in the same container). The turn's
  * pinned kit is copied too, and the brief's paths into it point at the copy: its `Follow <kit>/agents/reviewer.md`
  * line would otherwise name a folder the container can't see. That copy checks the hook, the config and the sign-in itself, so the exit codes and the `Codex usage:` line are
  * the container's own; a container that isn't there is exit 3. The copy is removed once it ends.
  */
-export function inContainer(args: string[], cfg: CodexConfig & { container: ReviewContainer }, cwd: string, podman = 'podman'): Promise<number> {
+export function inContainer(args: string[], cfg: CodexConfig & { container: ReviewContainer }, cwd: string, podman = 'podman', self = fileURLToPath(import.meta.url)): Promise<number> {
   const c = cfg.container;
   const check = args.includes('--check');
   let dir = '';
@@ -417,7 +418,7 @@ export function inContainer(args: string[], cfg: CodexConfig & { container: Revi
   try {
     mkdirSync(c.turnsDir, { recursive: true });
     dir = mkdtempSync(join(c.turnsDir, 'review-'));
-    copyPinned(fileURLToPath(import.meta.url), dir);
+    copyPinned(self, dir);
     copyPinned(cfg.script, dir);
     writeFileSync(file(), JSON.stringify({ script: join(dir, basename(cfg.script)), config: cfg.config }), { mode: 0o444 });
     if (brief !== null && existsSync(kit)) {
@@ -428,7 +429,7 @@ export function inContainer(args: string[], cfg: CodexConfig & { container: Revi
     if (dir) rmSync(dir, { recursive: true, force: true });
     return Promise.resolve(fail(check, `Couldn't set up the review for Codex's container (${c.name}): ${(err as Error).message}`));
   }
-  const driver = join(dir, basename(fileURLToPath(import.meta.url)));
+  const driver = join(dir, basename(self));
   // The shared folders too, so the copy can check --image paths against them (the container mounts them at the same paths).
   const shared = Object.fromEntries((['COORDINATOR_SHARED_DIR', 'COORDINATOR_FILES_DIR'] as const).flatMap((k) => (process.env[k] ? [[k, process.env[k]!]] : [])));
   const env = { ...c.env, ...shared, CITADEL_CODEX_TRIPWIRE: file() };

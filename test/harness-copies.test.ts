@@ -38,7 +38,7 @@ const KEPT: Record<string, Record<string, number>> = {
     'test/burn-in.test.ts': 3,
     'test/card-links.test.ts': 6,
     'test/gemini-turn.test.ts': 1,
-    'test/gemini-review.test.ts': 1, // agy's own stream-json, `models` and `-p /usage`, not Claude's
+    'test/gemini-review.test.ts': 2, // agy's own stream-json, `models` and `-p /usage`, not Claude's; and a podman that logs its argv
     'test/chained-minions.test.ts': 5,
     'test/ci-failures.test.ts': 1,
     'test/ci-health.test.ts': 1,

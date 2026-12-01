@@ -2941,7 +2941,7 @@ const poolWatch = new PoolWatch({
 const pcMeter = new PcMeter({
   store,
   schemes: () => store.listProjects().map((p) => ({ id: p.id, name: p.name, rust: buildsRust(p), tools: schemeTools(store, p.id), repo: repoSlug(p.repo_url)?.toLowerCase() ?? null })),
-  machines: () => poolPcs().map((m) => ({ id: m.id, name: m.name, priority: m.priority, vm: !!(m.vm ?? m.session), schemes: [...m.schemes], cap: m.cap ?? m.limit, msvc: m.msvc ?? null })),
+  machines: () => poolPcs().map((m) => ({ id: m.id, name: m.name, priority: m.priority, vm: !!(m.vm ?? m.session), schemes: [...m.schemes], cap: m.cap ?? m.limit, msvc: m.msvc ?? null, tools: m.tools ?? null })),
   first: () => liveSlug,
   isPublic: repoPublic,
   db: join(DATA_DIR, 'coordinator.db'),

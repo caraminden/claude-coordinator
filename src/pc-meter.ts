@@ -8,7 +8,7 @@
 //   over every job, not only the PC's own, and is an estimate wherever it shows; the all-machines run against the real
 //   waits says how good the estimate is. It runs nightly in tools/pool-replay.ts, on perigee's heavy slot.
 // Turns on machines are left out (a turn's machine is only in a file, src/machine-turn.ts).
-import type { ToolId } from './ci-tools.ts';
+import { type ToolId, type ToolsFound, toolsOf } from './ci-tools.ts';
 import type { DatabaseSync } from 'node:sqlite';
 import { trueCpu, type Sample } from './ci-load.ts';
 import type { Store } from './db.ts';
@@ -47,7 +47,7 @@ export const METER = {
 const UNDER_GUARD: Minutes = { used: 0, included: 1 };
 
 /** A machine as the replay sees it: its lending, and its spells and the owner's own use from its load samples. */
-export interface ReplayMachine extends Pick<PoolMachine, 'id' | 'name' | 'priority' | 'os' | 'session' | 'vm' | 'schemes' | 'msvc'> {
+export interface ReplayMachine extends Pick<PoolMachine, 'id' | 'name' | 'priority' | 'os' | 'session' | 'vm' | 'schemes' | 'msvc' | 'tools'> {
   /** The owner's CI limit in threads (PoolMachine.cap). */
   cap: number;
   /** [from, to) ms when its agents were sending samples. */
@@ -141,7 +141,7 @@ function machineAt(m: ReplayMachine, t: number, running: readonly Running[]): Po
   const free = Math.max(0, Math.min(m.cap - booked, left === undefined ? Infinity : left - booked));
   // As the live pool: a job that has waited POOL.ownSlack.afterMs counts a little of the PC's own use as free (#2484).
   const aged = most === undefined || left === undefined ? undefined : Math.max(0, Math.min(m.cap - booked, left - booked + (left < booked ? 0 : Math.min(slackOf(Math.floor(most)), most - left))));
-  return { id: m.id, name: m.name, priority: m.priority, os: m.os, session: m.session, vm: m.vm, schemes: m.schemes, msvc: m.msvc, limit: m.cap, cap: m.cap, free, most, left, aged, off: on ? null : 'is offline' };
+  return { id: m.id, name: m.name, priority: m.priority, os: m.os, session: m.session, vm: m.vm, schemes: m.schemes, msvc: m.msvc, tools: m.tools, limit: m.cap, cap: m.cap, free, most, left, aged, off: on ? null : 'is offline' };
 }
 
 const poolJob = (j: ReplayJob): PoolJob => ({ repo: j.repo, id: j.id, run: j.run, name: j.name, scheme: j.scheme, ship: j.ship, first: j.first, since: j.since, needs: j.needs });
@@ -261,7 +261,7 @@ export interface ReplayAsk {
   db: string;
   day: string;
   /** Machines lending CI now: shortcut: a machine's lending isn't kept per day, so a past day is replayed with tonight's; a machine whose CI is off tonight is left out of that day. */
-  machines: { id: number; name: string; priority: number | null; vm: boolean; schemes: number[]; cap: number; msvc: boolean | null }[];
+  machines: { id: number; name: string; priority: number | null; vm: boolean; schemes: number[]; cap: number; msvc: boolean | null; tools?: ToolsFound | null }[];
   schemes: (MeterScheme & { repo: string | null; pub: boolean | null })[];
   /** owner/name of the repo whose ships go first (Citadel's own), lowercase. */
   first: string | null;
@@ -305,7 +305,7 @@ export function replayDay(db: DatabaseSync, ask: ReplayAsk): ReplayResult {
       },
     ];
   });
-  const per = new Map<number, { ats: number[]; os: Set<Os>; load: Map<Os, [number, number, number][]>; msvc: boolean | null }>();
+  const per = new Map<number, { ats: number[]; os: Set<Os>; load: Map<Os, [number, number, number][]>; msvc: boolean | null; tools?: ToolsFound }>();
   for (const x of samples) {
     const s = JSON.parse(x.data) as Sample;
     const p = per.get(x.machine_id) ?? per.set(x.machine_id, { ats: [], os: new Set(), load: new Map(), msvc: null }).get(x.machine_id)!;
@@ -313,6 +313,7 @@ export function replayDay(db: DatabaseSync, ask: ReplayAsk): ReplayResult {
     p.os.add(s.os);
     (p.load.get(s.os) ?? p.load.set(s.os, []).get(s.os)!).push([x.at, ...ownUse(s)]);
     if (typeof s.msvc === 'boolean') p.msvc = s.msvc;
+    if (s.tools) p.tools = { ...p.tools, ...s.tools };
   }
   const spells: Record<number, [number, number][]> = {};
   for (const [id, p] of per) spells[id] = spellsOf(p.ats);
@@ -321,7 +322,7 @@ export function replayDay(db: DatabaseSync, ask: ReplayAsk): ReplayResult {
     const os: Os[] = p ? [...p.os] : ['windows', 'linux'];
     // Windows's host counters take in WSL and the VMs (src/ci-load.ts pcThreads), so its samples are the PC's load when it has them.
     const load = p ? (p.load.get('windows') ?? p.load.get('linux') ?? []) : [];
-    return { id: m.id, name: m.name, priority: m.priority, os, session: m.vm && os.includes('windows'), vm: m.vm, schemes: m.schemes, msvc: p?.msvc ?? m.msvc, cap: m.cap, spells: spells[m.id] ?? [], load };
+    return { id: m.id, name: m.name, priority: m.priority, os, session: m.vm && os.includes('windows'), vm: m.vm, schemes: m.schemes, msvc: p?.msvc ?? m.msvc, tools: toolsOf(p?.tools, p?.msvc ?? undefined) ?? m.tools ?? null, cap: m.cap, spells: spells[m.id] ?? [], load };
   });
   const input: ReplayIn = { start, end, jobs, machines };
   const without: Record<number, Totals> = {};

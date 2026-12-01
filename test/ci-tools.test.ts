@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { cleanFound, jobTools, lacking, schemeTools, setSchemeTools } from '../src/ci-tools.ts';
+import { toolsWords } from '../src/ci-load.ts';
+import { dayBounds, replay } from '../src/pc-meter.ts';
+import { pacificDayStart } from '../src/pacific.ts';
 import { machineReasons, noMachine, routeOf } from '../src/runner-fallback.ts';
 import { needsOf, place, type PoolJob, type PoolMachine } from '../src/runner-pool.ts';
 import { toolsHere } from '../public/runner-agent.mjs';
@@ -112,4 +115,18 @@ test("the agent finds .NET 8, Godot 4.7.2 by a scheme's GODOT line, and a GPU pa
     read,
   );
   assert.deepEqual(bare, { 'dotnet-8': false, 'godot-4.7.2-mono': false, gpu: false });
+});
+
+test("a machine's word on each tool keeps until it says otherwise, so a sample that left one out doesn't wipe it (verifier)", () => {
+  const row = (tools: unknown) => ({ machine_id: 12, data: JSON.stringify({ os: 'windows', tools }) });
+  assert.deepEqual(toolsWords([row({ 'dotnet-8': true, gpu: true }), row({}), row({ gpu: false })]).get(12), { 'dotnet-8': true, gpu: false });
+});
+
+test("the nightly replay places a scheme's Windows jobs by the tools each machine reported, as the live pool does (verifier)", () => {
+  const [start, end] = dayBounds('2026-11-20');
+  const t0 = pacificDayStart('2026-11-20')! + 10 * 3_600_000;
+  const vm = (tools: Partial<PoolMachine>['tools']) => ({ id: 12, name: 'citadel-test-vm', priority: null, os: ['windows' as const], session: true, vm: true, schemes: [DELVE], msvc: null, tools, cap: 8, spells: [[start, end] as [number, number]], load: [] });
+  const desk = { key: 'r#1', repo: 'o/delve', id: 1, run: 1, scheme: DELVE, name: 'desktop', ship: false, first: false, since: t0, needs: { ...needsOf(['self-hosted', 'delve-desktop'], 'Delve', false, DELVE_TOOLS), size: 4 }, pub: true, runMs: 1_800_000, started: t0 };
+  assert.equal(replay({ start, end, jobs: [desk], machines: [vm({ 'dotnet-8': true, 'godot-4.7.2-mono': true })] }, null).wait[1], undefined, 'it starts at once on the VM that has them');
+  assert.ok((replay({ start, end, jobs: [desk], machines: [vm(null)] }, null).wait[1] ?? 0) > 0, 'a VM that said nothing is bare');
 });

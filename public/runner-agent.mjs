@@ -1128,7 +1128,8 @@ export class Sampler {
     if (this.count % MSVC_EVERY === 1) {
       this.msvc = (await this.msvcLook()) ?? this.msvc;
       // The CI tools' look (#2576) on the same clock; a failed look keeps the last word.
-      this.tools = { ...this.tools, ...(await this.toolsLook().catch(() => ({}))) };
+      const got = await this.toolsLook().catch(() => ({}));
+      if (Object.keys(got).length) this.tools = { ...this.tools, ...got }; // a failed look keeps the last word rather than sending none
     }
     return {
       ...(this.msvc === null ? {} : { msvc: this.msvc }),

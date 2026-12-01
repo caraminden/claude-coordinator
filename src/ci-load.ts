@@ -151,7 +151,7 @@ export function toolsWords(rows: readonly { machine_id: number; data: string }[]
   const words = new Map<number, ToolsFound>();
   for (const r of rows) {
     const found = cleanFound((JSON.parse(r.data) as { tools?: unknown }).tools);
-    if (found) words.set(r.machine_id, found);
+    if (found) words.set(r.machine_id, { ...words.get(r.machine_id), ...found });
   }
   return words;
 }
@@ -469,7 +469,7 @@ export class CiLoad {
   add(machineId: number, body: unknown, now = Date.now()) {
     const data = JSON.stringify(cleanSample(body, now));
     const sample = JSON.parse(data) as Sample;
-    if (sample.tools) this.tools.set(machineId, sample.tools);
+    if (sample.tools) this.tools.set(machineId, { ...this.tools.get(machineId), ...sample.tools }); // a tool it didn't say of keeps its last word
     this.latest.set(`${machineId}:${sample.os}`, sample);
     this.pending.push({ machine: machineId, at: now, data });
     if (this.pcSeen) this.notePc(machineId, sample, now);

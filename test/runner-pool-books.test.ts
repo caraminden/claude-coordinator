@@ -7,8 +7,9 @@ import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { Store } from '../src/db.ts';
 import { ciPoolRoutes } from '../src/routes/ci-pool.ts';
-import { agentBusy, line, machineOfRunner, osOfLabel, place, POOL, type PoolPc, RunnerPool, settle } from '../src/runner-pool.ts';
+import { agentBusy, line, machineOfRunner, noConsole, osOfLabel, place, POOL, type PoolPc, RunnerPool, settle } from '../src/runner-pool.ts';
 import { POOL_NAME } from '../src/runner-slots.ts';
+import type { GateAsk } from '../src/sched-gate.ts';
 import { books, CITADEL, deskPc, job, MANDATE, NOW, PEEK, poolWorld, TOC } from './pool-fixtures.ts';
 import type { PoolRow } from '../src/db/runner-pool.ts';
 
@@ -964,4 +965,67 @@ test("on a machine the scheduler books, the gate is asked each runner's place si
   assert.equal(w.starts.length, 0, "the build's runner, booked for 6, could be handed the build");
   assert.deepEqual(released, ['caraminden/peek-auras#2']);
   assert.equal(v.line.find((x) => x.id === 2)!.why, 'starts after "build" (job 2) on cara-desktop, the next biggest of the jobs GitHub may hand its runner');
+});
+
+test("a desktop start refused for nobody signed in at the console frees its booking, keeps the PC's desktop jobs off it, not its others, and checks again every 2 min (#2594)", async () => {
+  const freed: string[] = [];
+  const gate = { on: () => true, ask: (asks: readonly GateAsk[]) => new Map(asks.map((a) => [a.key, null])), release: (_k: string, key: string) => void freed.push(key), moved: () => {}, screensHeld: () => new Set<number>() };
+  const w = poolWorld({ gate });
+  const desk = (id: number) => w.j(w.peek, id, { name: 'e2e', labels: ['self-hosted', 'peek-auras-desktop'] });
+  const settled = () => new Promise((r) => setImmediate(r)); // timing-ok: lets the start's answer settle
+  const refuse = async (words = 'runner-slot: [no-console] nobody is signed in at the console, so a desktop job has no session to run in.') => {
+    w.answers.at(-1)!({ ok: false, output: `${words}\n` });
+    await settled();
+  };
+  w.pool.pass(w.sight([desk(61)]));
+  assert.equal(w.starts.length, 1);
+  await refuse();
+  assert.deepEqual(freed, ['caraminden/peek-auras#61'], 'its booking frees at once');
+  assert.equal(w.pool.signedOut(1), true);
+  // The next looks: the desktop job isn't started there, and says why; a plain job on the same PC still starts.
+  w.tick(POOL.pollMs);
+  let v = w.pool.pass(w.sight([desk(61), w.j(w.toc, 11)]));
+  assert.deepEqual(
+    w.starts.map((s) => s.job),
+    [61, 11],
+    'the plain job starts; the desktop one waits',
+  );
+  const line = v.line.find((j) => j.id === 61)!;
+  assert.equal(line.machine, null);
+  assert.match(line.why!, /nobody is signed in at cara-desktop's console: checked again every 2 min/);
+  assert.deepEqual(w.pool.refusals(PEEK), [], 'not a refusal: no 15 min wait, no CI health red for refusing');
+  assert.deepEqual(w.pool.able(PEEK), [], 'CI health: nothing can take its desktop job now');
+  assert.ok(w.logs.some((l) => /nobody is signed in at its console; its desktop jobs wait 2 min/.test(l)));
+  // Refused three times in a row (the words of a runner-slot.ps1 from before the marker too): never the scheme's 15 min wait.
+  for (let k = 0; k < 3; k++) {
+    w.tick(POOL.consoleRecheckMs);
+    w.pool.pass(w.sight([desk(61)]));
+    assert.equal(w.starts.at(-1)!.job, 61, `checked again after ${POOL.consoleRecheckMs / 60_000} min`);
+    await refuse('runner-slot: nobody is signed in at the console, so a desktop job has no session to run in.');
+  }
+  // Someone signs in: the next check starts, and the PC takes desktop jobs again.
+  w.tick(POOL.consoleRecheckMs);
+  w.pool.pass(w.sight([desk(61)]));
+  assert.equal(w.starts.at(-1)!.job, 61);
+  w.answers.at(-1)!({ ok: true, output: '' });
+  await settled();
+  assert.equal(w.pool.signedOut(1), false);
+  w.tick(POOL.pollMs);
+  w.pool.pass(w.sight([desk(61), desk(62)]));
+  assert.equal(w.pool.able(PEEK).length, 1);
+});
+
+test("a PC refused for nobody signed in stops reading as signed out once no desktop job asked for it in 10 min; a plain job's start doesn't clear it (#2594)", async () => {
+  const w = poolWorld();
+  w.pool.pass(w.sight([w.j(w.peek, 71, { labels: ['self-hosted', 'peek-auras-desktop'] })]));
+  w.answers.at(-1)!({ ok: false, output: 'runner-slot: [no-console] nobody is signed in at the console, so a desktop job has no session to run in.\n' });
+  await new Promise((r) => setImmediate(r)); // timing-ok: lets the start's answer settle
+  w.tick(POOL.pollMs);
+  w.pool.pass(w.sight([w.j(w.toc, 12)]));
+  w.answers.at(-1)!({ ok: true, output: '' });
+  await new Promise((r) => setImmediate(r)); // timing-ok: lets the start's answer settle
+  assert.equal(w.pool.signedOut(1), true, "a plain job's start says nothing of the console");
+  w.tick(POOL.consoleForgetMs);
+  assert.equal(w.pool.signedOut(1), false);
+  assert.equal(noConsole('runner-slot: the runner copy v2.1 is incomplete: run Update.'), false);
 });

@@ -116,6 +116,14 @@ export function agentBusy(why: string): boolean {
 }
 
 /**
+ * runner-slot.ps1's refusal of a desktop start when nobody is signed in at the console (#2594): its `[no-console]` marker,
+ * or the words a copy from before the marker says (agents take the new script by self-update, between jobs).
+ */
+export function noConsole(why: string): boolean {
+  return /\[no-console\]|nobody is signed in at the console/.test(why);
+}
+
+/**
  * The pool. Each ShipWatch look (`pass`) keeps the books of the jobs seen, puts the waiting ones in line and places them.
  * A placed job gets a one-job runner started on its machine, in the lowest free slot of that scheme there; with no `start`
  * the pool only watches, logging "would start X on Y" (P1's watching), and the job takes no room.
@@ -146,6 +154,8 @@ export class RunnerPool {
    * and whether its one retry is out: only a start of that scheme there clears it, not another scheme's (Cara, 2026-11-29).
    */
   private slotRefused = new Map<string, { n: number; why: string; at: number; trying?: true }>();
+  /** Each machine whose last desktop start was refused for no console session (#2594): when that began, and the newest refusal. */
+  private noConsole = new Map<number, { since: number; at: number }>();
   /** Each scheme's queued jobs' needs at the last look, for able(). */
   private queued = new Map<number, Needs[]>();
   /** Each scheme's queued jobs whose labels name no runner the pool serves, at the last look (#2385). */
@@ -224,7 +234,7 @@ export class RunnerPool {
     if (!s) return null;
     const n = needsOf([label], s.name, s.rust, s.tools);
     // As able(): lending it CI, not off or refusing starts (#2320); a plain job counts a test-box VM only when no PC of its OS lends it CI (#2363).
-    const lent = this.d.machines().filter((m) => m.schemes.includes(s.id));
+    const lent = this.withoutSession(this.d.machines(), (id) => this.signedOut(id)).filter((m) => m.schemes.includes(s.id));
     const pcFor = !n.session && lent.some((m) => !(m.vm ?? m.session) && n.os !== null && m.os.includes(n.os) && links(m, n) && (m.cap ?? m.limit) >= n.size);
     const able = lent.filter((m) => !m.off && !this.refusing(s.id, m.id)).filter((m) => n.os !== null && m.os.includes(n.os) && links(m, n) && (n.session ? m.session : !(m.vm ?? m.session) || !pcFor));
     return { able: able.length, free: able.filter((m) => !this.busyOn(m.id)).length };
@@ -235,7 +245,7 @@ export class RunnerPool {
    * such machine (its OS, or a signed-in session for a desktop job). For CI health's "fine" (no standing runner is there to be online).
    */
   able(scheme: number): string[] {
-    const lent = this.d.machines().filter((m) => m.schemes.includes(scheme));
+    const lent = this.withoutSession(this.d.machines(), (id) => this.signedOut(id)).filter((m) => m.schemes.includes(scheme));
     const can = lent.filter((m) => !m.off && !this.refusing(scheme, m.id));
     // As place(): a plain job counts a test-box VM only when no PC of its OS lends the scheme CI (#2363).
     const pcFor = (n: Needs) => !n.session && lent.some((m) => !(m.vm ?? m.session) && m.os.includes(n.os!) && links(m, n) && (m.cap ?? m.limit) >= n.size);
@@ -254,6 +264,24 @@ export class RunnerPool {
       .machines()
       .filter((m) => m.schemes.includes(scheme) && !m.off && this.refusing(scheme, m.id))
       .map((m) => ({ machine: m.name, why: (this.d.gate?.on(m.id) ? this.slotRefused.get(`${scheme}:${m.id}`) : this.refused.get(m.id))!.why }));
+  }
+
+  /**
+   * Nobody is signed in at its console, by the newest refusal of a desktop start there (#2594): since when, or null. Held
+   * until a desktop start there works, or POOL.consoleForgetMs with none refused (no desktop job asked for it).
+   */
+  signedOutSince(machine: number): number | null {
+    const s = this.noConsole.get(machine);
+    return s && this.d.now() - s.at < POOL.consoleForgetMs ? s.since : null;
+  }
+
+  signedOut(machine: number): boolean {
+    return this.signedOutSince(machine) !== null;
+  }
+
+  /** The machines with no desktop session where `out` says so: the pool's own reading on top of the server's. */
+  private withoutSession<M extends { id: number; session: boolean }>(pcs: M[], out: (id: number) => boolean): M[] {
+    return pcs.map((m) => (m.session && out(m.id) ? { ...m, session: false } : m));
   }
 
   /** It refused the scheme's last POOL.refusedAfter starts there: per scheme on a machine switched on to the scheduler, else any scheme's. */
@@ -346,7 +374,8 @@ export class RunnerPool {
   pass(sight: PoolSight): PoolView {
     const now = this.d.now();
     const open = this.load();
-    const pcs = this.d.machines();
+    // A machine refused a desktop start for no console session takes none for POOL.consoleRecheckMs; then one start checks again (#2594).
+    const pcs = this.withoutSession(this.d.machines(), (id) => now - (this.noConsole.get(id)?.at ?? -Infinity) < POOL.consoleRecheckMs);
     const look: PoolLook = { seen: [], ran: [], placed: [], ended: [], at: now };
     const first = this.d.first()?.toLowerCase() ?? null;
     const waiting: PoolJob[] = [];
@@ -587,6 +616,8 @@ export class RunnerPool {
     for (const p of placed) {
       const bad = p.machine === null ? pcs.filter((m) => m.schemes.includes(p.job.scheme) && this.d.gate?.on(m.id) && this.badSlot(p.job.scheme, m.id)) : [];
       if (bad.length) p.why = `${p.why} (${bad.map((m) => m.name).join(', ')} refused its scheme's last ${POOL.refusedAfter} starts: one more try ${POOL.badSlotMs / 60_000} min after the last)`;
+      const out = p.machine === null && p.job.needs.session ? pcs.filter((m) => m.schemes.includes(p.job.scheme) && this.signedOut(m.id)) : [];
+      if (out.length) p.why = `${p.why} (nobody is signed in at ${out.map((m) => m.name).join(' or ')}'s console: checked again every ${POOL.consoleRecheckMs / 60_000} min)`;
     }
     // On a machine switched on to the scheduler, its room is the scheduler's: every kind's jobs there booked (Plot 13 S3).
     const gate = this.d.gate;
@@ -792,6 +823,14 @@ export class RunnerPool {
       this.d.gate?.release('ci', key);
       // An agent that couldn't be reached is offline's business, not a refusal to start. Nor is one busy with another job
       // or draining its slots for an update (its answer ends "try again when it ends"): it starts the next one after.
+      // Nobody signed in at its console (#2594): the machine, not this slot, can't take desktop jobs for now. Its booking is
+      // freed above and the job isn't held, so it goes elsewhere or waits; the machine is checked again by the next start.
+      if (refusal && job.needs.session && noConsole(why)) {
+        const now = this.d.now();
+        this.noConsole.set(machine, { since: this.signedOutSince(machine) ?? now, at: now });
+        this.d.log(`Runner pool: couldn't start ${name} for ${job.repo} "${job.name}" (job ${job.id}): nobody is signed in at its console; its desktop jobs wait ${POOL.consoleRecheckMs / 60_000} min before it is checked again`);
+        return;
+      }
       const slot = `${job.scheme}:${machine}`;
       if (refusal && !agentBusy(why)) {
         if (this.d.gate?.on(machine)) this.slotRefused.set(slot, { n: (this.slotRefused.get(slot)?.n ?? 0) + 1, why: why.slice(0, 200), at: this.d.now() });
@@ -807,6 +846,7 @@ export class RunnerPool {
     this.d.start!({ repo: job.repo, scheme: job.scheme, machine, os, slot, labels, job: job.id, again }).then(
       (r) => {
         if (r.ok) {
+          if (job.needs.session) this.noConsole.delete(machine);
           this.refused.delete(machine);
           this.slotRefused.delete(`${job.scheme}:${machine}`);
         } else fail(r.output.trim().split('\n').at(-1) || 'the agent refused');

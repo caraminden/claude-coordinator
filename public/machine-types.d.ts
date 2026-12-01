@@ -247,7 +247,7 @@ export interface MachineRow {
   /** Its agent updates itself (#2337): the row shows the Agent line from its connect on, Checking until its first report. */
   agent_self_update?: boolean;
   agent_update?: { version: string; state: 'current' | 'waiting' | 'updating' | 'failed'; why: string; at: number } | null;
-  /** Its agent is the copy Windows started at boot (#2416): nobody is signed in, so desktop jobs wait. */
+  /** Nobody is signed in, so desktop jobs wait: its agent is the copy Windows started at boot (#2416), or its desktop CI starts are refused for it (#2594). */
   signed_out?: boolean;
   /** A second copy on its token, kept off (#2416); null: none. */
   copies?: MachineCopies | null;

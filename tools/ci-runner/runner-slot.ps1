@@ -315,7 +315,8 @@ if (-not (Test-Path -LiteralPath (Join-Path $Copies "$version\bin\Runner.Listene
 $person = $null
 if ($Session) {
   $person = [string](Get-CimInstance -ClassName Win32_ComputerSystem).UserName
-  if (-not $person) { Stop-With 'nobody is signed in at the console, so a desktop job has no session to run in.' }
+  # The marker is what Citadel reads (src/runner-pool.ts noConsole, #2594): the machine, not this slot, can't take desktop jobs now.
+  if (-not $person) { Stop-With '[no-console] nobody is signed in at the console, so a desktop job has no session to run in.' }
 }
 
 Lock-Pool

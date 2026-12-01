@@ -19,7 +19,10 @@ import { ROLE_NAMES, type Role } from './machine-roles.ts';
 import { ZONE } from './pacific.ts';
 import type { PushMessage } from './push.ts';
 import { isSetupRole, type Run, type SetupRole, storedRun } from './role-setup.ts';
-import { boxKey, type BoxSetting } from './test-box.ts';
+import { boxKey, type BoxSetting, boxStatus } from './test-box.ts';
+
+/** box-host.ps1's words when the box refuses the PC's saved password (#2581). */
+const BAD_PASSWORD = /saved password for the box doesn't work/;
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -76,6 +79,13 @@ export interface NoticeFacts {
   held: string | null;
   /** Its agent is the copy Windows started at boot (F1): nobody is signed in. */
   signedOut: boolean;
+  /** Its desktop CI starts are refused for nobody signed in at its console (#2594). */
+  desktopOut?: boolean;
+  /**
+   * A test box Citadel made (F10), with its PC's name and the likelier reason nobody is signed in: its PC says the box
+   * refuses its saved password (#2581), or else its autologon broke, as after an update. Null: not one.
+   */
+  box?: { host: string; cause: 'password' | 'autologon' } | null;
   /** runner-pool.ts lowDisk's words, after the name, or null. */
   diskLow: string | null;
   /** The roles whose last run is a daily check that failed. */
@@ -95,6 +105,13 @@ export function clockIn(tz: string, at: number, now = at): string {
   return new Intl.DateTimeFormat('en-US', { timeZone: safeTz(tz), ...day, hour: 'numeric', minute: '2-digit', timeZoneName: 'short' }).format(at);
 }
 
+/** What its owner does when nobody is signed in: a test box's likelier fix (tools/win-test-box/README.md, "If something goes wrong"), or sign in. */
+function signInFix(name: string, box: NoticeFacts['box']): string {
+  if (!box) return 'Sign in on that PC.';
+  if (box.cause === 'password') return `${box.host} says the box refuses its saved password, so someone likely changed citadel's password inside the box. On ${box.host}, in PowerShell as administrator, run the test box README's "The box's password changed" with $box = '${name}'.`;
+  return `Its automatic sign-in likely broke, as after a Windows update. On ${box.host}, in PowerShell as administrator, run fix-autologon.ps1 -Name ${name}, as the test box README's "The box sits at the sign-in screen" shows.`;
+}
+
 /** Every case open on one machine now. Pure. */
 export function casesOf(f: NoticeFacts, tz: string): Case[] {
   const out: Case[] = [];
@@ -102,7 +119,9 @@ export function casesOf(f: NoticeFacts, tz: string): Case[] {
   if (!f.here && f.rolesOn.length && f.lastSeenAt !== null && !f.held && f.now - Math.max(f.lastSeenAt, f.awayOpen ? 0 : f.startedAt) >= NOTICE.awayMs) {
     out.push({ kind: 'away', title: `${f.name} is away`, body: `It has been offline since ${clockIn(tz, f.lastSeenAt, f.now)}, with ${roles} switched on. Turn it on, or check its network.` });
   }
-  if (f.here && f.signedOut && f.rolesOn.includes('screen')) {
+  if (f.here && f.desktopOut) {
+    out.push({ kind: 'signin', title: `${f.name} needs you to sign in`, body: `Nobody is signed in on ${f.name}, so desktop CI jobs can't run there: they wait, or go to another PC. Its other jobs still run. ${signInFix(f.name, f.box ?? null)}` });
+  } else if (f.here && f.signedOut && f.rolesOn.includes('screen')) {
     out.push({ kind: 'signin', title: `${f.name} needs you to sign in`, body: 'Windows restarted it and nobody has signed in since, so its Windows screen jobs wait. CI and builds still run. Sign in on that PC.' });
   }
   if (f.diskLow && f.rolesOn.length) out.push({ kind: 'disk', title: `${f.name} is low on disk`, body: `It ${f.diskLow}. Free some space on that PC, or lower Citadel's disk cap on its card.` });
@@ -217,6 +236,8 @@ export interface NoticeDeps {
   /** What holds a PC so its Windows test box is saved (src/test-box.ts holds: its Pause, manners or owner's use), or null. Left out, none does. */
   hostHold?(machineId: number): string | null;
   signedOut(machineId: number): boolean;
+  /** Its desktop CI starts are refused for nobody signed in at its console (src/runner-pool.ts signedOut, #2594). Left out, never. */
+  desktopOut?(machineId: number): boolean;
   diskLow(machineId: number): string | null;
   /** Its agent's connects since `since`, not counting its first since this server started. */
   reconnects(machineId: number, since: number): number;
@@ -264,6 +285,13 @@ export class MachineNotices {
     return held;
   }
 
+  /** A test box Citadel made (F10): its PC's name, and whether that PC says the box refuses its saved password (#2581). */
+  private boxOf(m: Machine): NoticeFacts['box'] {
+    if (m.vm_of == null || this.d.store.getSetting<BoxSetting>(boxKey(m.vm_of))?.box !== m.id) return null;
+    const host = this.d.store.getMachine(m.vm_of)?.name ?? 'its PC';
+    return { host, cause: BAD_PASSWORD.test(boxStatus(m.vm_of)?.text ?? '') ? 'password' : 'autologon' };
+  }
+
   /** The facts casesOf reads for one machine. */
   facts(m: Machine, now: number, was?: Spells): NoticeFacts {
     const roles = this.d.store.machineRoles(m.id);
@@ -284,6 +312,8 @@ export class MachineNotices {
       rolesOn: on,
       held: this.d.held(m.id) ?? boxHeld,
       signedOut: this.d.signedOut(m.id),
+      desktopOut: this.d.desktopOut?.(m.id) ?? false,
+      box: this.boxOf(m),
       diskLow: this.d.diskLow(m.id),
       failed,
       reconnects: this.d.reconnects(m.id, now - NOTICE.reconnectWindowMs),

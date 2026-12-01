@@ -10,7 +10,7 @@ import { MachineRelay } from '../src/machines.ts';
 import { type Case, CHECK_BY, casesOf, MachineNotices, NOTICE, type NoticeDeps, type NoticeFacts, quietAt, quietEnds, savePersonTz, personTz, step } from '../src/machine-notices.ts';
 import type { PushMessage } from '../src/push.ts';
 import type { Run } from '../src/role-setup.ts';
-import { boxKey } from '../src/test-box.ts';
+import { boxKey, setBoxStatus } from '../src/test-box.ts';
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -370,4 +370,67 @@ test('a VM made by hand is not saved by its PC, so its PC being held keeps its a
     w.pushes.map((p) => p.msg.title),
     ['citadel-test-vm is away'],
   );
+});
+
+test("a PC refusing desktop CI starts for nobody signed in tells its owner once after the grace, names a test box's likelier fix, and settles when a session is back (#2594)", async () => {
+  const w = world();
+  // amy-pc-box, the box Citadel made on amy-pc, takes Peek's desktop jobs; it lends CI only (no Windows screen role).
+  const box = w.store.createMachine('amy-pc-box', '', 'Amy', w.amy.id);
+  w.store.linkMachineVm(box.id, w.m.id);
+  w.store.setMachineRole(box.id, 'ci', { on: true });
+  w.store.setSetting(boxKey(w.m.id), { on: true, box: box.id, by: 'Amy', at: 0 });
+  let out = true;
+  const notices = new MachineNotices({ ...w.deps, here: () => true, desktopOut: (id) => id === box.id && out });
+  const signins = () => w.pushes.filter((p) => p.msg.tag === `machine:${box.id}:signin`);
+  await notices.sweep();
+  assert.deepEqual(signins(), [], 'within its grace: nothing yet');
+  w.s.now += NOTICE.graceMs.signin - MIN;
+  await notices.sweep();
+  assert.deepEqual(signins(), []);
+  w.s.now += MIN;
+  await notices.sweep();
+  assert.equal(signins().length, 1, 'past the grace: one push to its owner');
+  const msg = signins()[0]!.msg;
+  assert.equal(msg.title, 'amy-pc-box needs you to sign in');
+  assert.match(msg.body, /^Nobody is signed in on amy-pc-box, so desktop CI jobs can't run there/);
+  assert.match(msg.body, /automatic sign-in likely broke.*On amy-pc, .*fix-autologon\.ps1 -Name amy-pc-box.*"The box sits at the sign-in screen"/, 'no word of a bad password from its PC: the autologon fix');
+  assert.equal(w.pushes[0]!.name, 'Amy');
+  assert.equal(notices.lines({ name: 'Amy', uid: w.amy.id }).filter((l) => l.machine === 'amy-pc-box').length, 1, 'one Home line');
+  for (let k = 0; k < 3; k++) {
+    w.s.now += 10 * MIN;
+    await notices.sweep();
+  }
+  assert.equal(signins().length, 1, 'never again while it stays open');
+  out = false;
+  w.s.now += MIN;
+  await notices.sweep();
+  assert.deepEqual(
+    notices.lines({ name: 'Amy', uid: w.amy.id }).filter((l) => l.machine === 'amy-pc-box'),
+    [],
+    'a session back: settled',
+  );
+  assert.equal(signins().length, 1);
+});
+
+test("a box whose PC says it refuses its saved password names the password fix; a PC that's no box just says to sign in (#2594)", () => {
+  const base = { desktopOut: true, rolesOn: ['ci' as const] };
+  const [pw] = casesOf(facts({ ...base, name: 'cara-desktop-box', box: { host: 'cara-desktop', cause: 'password' } }), LA);
+  assert.equal(pw!.kind, 'signin');
+  assert.match(pw!.body, /cara-desktop says the box refuses its saved password.*On cara-desktop, in PowerShell as administrator, run the test box README's "The box's password changed" with \$box = 'cara-desktop-box'\./);
+  const [pc] = casesOf(facts(base), LA);
+  assert.match(pc!.body, /^Nobody is signed in on amy-pc, so desktop CI jobs can't run there: they wait, or go to another PC\. Its other jobs still run\. Sign in on that PC\.$/);
+  assert.deepEqual(kinds(casesOf(facts({ ...base, signedOut: true, rolesOn: ['screen'] }), LA)), ['signin'], 'both at once: still one case');
+  assert.deepEqual(casesOf(facts({ ...base, here: false, lastSeenAt: null }), LA), [], 'offline: nothing to sign in to');
+});
+
+test("a box's cause is read from its PC's box status: the saved-password refusal box-host.ps1 reports, else the autologon (#2594)", () => {
+  const w = world();
+  const box = w.store.createMachine('amy-pc-box', '', 'Amy', w.amy.id);
+  w.store.linkMachineVm(box.id, w.m.id);
+  w.store.setSetting(boxKey(w.m.id), { on: true, box: box.id, by: 'Amy', at: 0 });
+  const factsOf = () => w.notices.facts(w.store.getMachine(box.id)!, AFTERNOON);
+  assert.deepEqual(factsOf().box, { host: 'amy-pc', cause: 'autologon' });
+  setBoxStatus(w.m.id, { state: 'failed', text: "This PC's saved password for the box doesn't work in it: was it changed inside the box?", at: AFTERNOON });
+  assert.deepEqual(factsOf().box, { host: 'amy-pc', cause: 'password' });
+  assert.equal(w.notices.facts(w.m, AFTERNOON).box, null, 'its PC is no box');
 });

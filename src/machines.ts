@@ -657,8 +657,8 @@ export class MachineRelay {
       /** Where a self-updating agent's update stands (#2337), as it last said; null for one from before or offline. */
       agent_update: agent?.update ?? null,
       agent_self_update: !!agent?.selfUpdate,
-      /** Its agent is the copy Windows started at boot (#2416): nobody is signed in, so desktop jobs wait for its owner. */
-      signed_out: !!agent?.boot,
+      /** Nobody is signed in, so desktop jobs wait for its owner: its agent is the copy Windows started at boot (#2416), or its desktop CI starts are refused for it (#2594). */
+      signed_out: !!agent?.boot || this.desktopOut(machine.id),
       /** A second copy on its token, kept off (#2416): the card shows both, with Keep this one on each. Null: none. */
       copies: this.copies(machine.id, agent),
       /** Its roles for the row's cards (Build 7 M3): each switched on or off, with its schemes and caps (the Tools ticks are lend's). */
@@ -737,6 +737,7 @@ export class MachineRelay {
   roleSetups: RoleSetups | null = null;
   /** What tells each machine's owner it needs them (friends' PCs F2, src/machine-notices.ts); absent in a test that builds none. */
   notices: MachineNotices | null = null;
+  desktopOut: (machineId: number) => boolean = () => false; // its desktop CI starts refused for no console session (runner-pool.ts signedOut, #2594)
   /** When each machine's agent connected again since this server started (F2's restarts case): its first connect isn't one. */
   private redials = new Map<number, number[]>();
 

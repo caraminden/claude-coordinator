@@ -2769,6 +2769,7 @@ machines.notices = new MachineNotices({
   // A test box is saved while its PC is held, as its ask reads it (routes/test-box.ts boxAsk): no away push for that.
   hostHold: (id) => holds(ownerBusy.use(id)),
   signedOut: (id) => machines.signedOut(id),
+  desktopOut: (id) => runnerPool.signedOut(id),
   // As the machine's status reads it (machines.ts statusFacts): a worker alone never moves last_seen_at.
   lastSeen: (m) => ((seen) => (seen ? Math.max(seen, m.last_seen_at ?? 0) : (m.last_seen_at ?? null)))(workers.view(m).seen),
   diskLow: (id) => (store.machineRoles(id).some((r) => r.role === 'ci' && r.on) ? lowDisk(diskUse(diskSaid(id), undefined).free) : null),
@@ -2867,6 +2868,8 @@ const runnerPool = new RunnerPool({
   // The profile model's facts, for the PCs switched onto it (#2543).
   model: () => poolWatch.model(),
 });
+// A PC whose desktop CI starts are refused for nobody signed in reads "Needs you to sign in" on its card (#2594).
+machines.desktopOut = (id) => runnerPool.signedOut(id);
 // The scheduler, watching only (Plot 13 S1): every place as it is now, for place() to say where it would have put each job.
 function schedPlaces(): WatchPlace[] {
   const projects = store.listProjects();

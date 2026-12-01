@@ -52,6 +52,14 @@ export const POOL = {
    * sends none there for this long, then tries one (Cara, 2026-11-29, "Yes, per scheme and machine", #2440).
    */
   badSlotMs: 15 * 60_000,
+  /**
+   * A machine whose desktop start was refused because nobody is signed in at its console (#2594) takes no desktop job for
+   * this long, then one start of a waiting desktop job checks it again. It isn't a refusal: its other jobs go on, and no
+   * badSlotMs wait.
+   */
+  consoleRecheckMs: 2 * 60_000,
+  /** It reads as signed out (Machines page, its owner's notice, CI health) until a desktop start there works, or this long passes with none refused. */
+  consoleForgetMs: 10 * 60_000,
   /** A running run's jobs are read again at least this often when GitHub says the run didn't change (API budget, P0). */
   runningMs: 60_000,
   /** An ended job's row is kept this long, then pruned (once a day). */

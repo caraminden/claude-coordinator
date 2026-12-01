@@ -599,7 +599,7 @@ export interface HeavyJob {
 /**
  * The inodes holding a flock(1) lock, from the kernel's list (/proc/locks: "1: FLOCK  ADVISORY  WRITE <pid> <maj>:<min>:<inode> 0 EOF");
  * a waiter's line ("1: -> FLOCK …") holds nothing. Null when there's no list to read. Read in the server, so the `waits` job
- * starts no process (#1562; it ran `flock -n` per held slot every 2 s). Only the inode is matched: btrfs names a
+ * starts no process outside a PID namespace (#1562; it ran `flock -n` per held slot every 2 s). Only the inode is matched: btrfs names a
  * different device here than stat does, and a stale .who on a slot whose inode another filesystem has locked is all a clash costs.
  */
 export function flockedInodes(text: string | null): Set<number> | null {

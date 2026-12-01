@@ -21,27 +21,34 @@ export function toolState(m, id) {
   return m.found?.[id] === false ? 'lacks' : 'unsaid';
 }
 
+/** Each state's chip and its row's hue, worst first: a failed install needs a person, a missing tool waits, an install fixes itself. */
+const STATES = /** @type {const} */ ([
+  ['failed', 'danger', 'danger', 'Install failed'],
+  ['lacks', 'warn', 'waiting', 'Missing'],
+  ['installing', 'info', 'running', 'Installing'],
+  ['unsaid', 'neutral', 'waiting', 'Not reported'],
+  ['has', 'ok', 'done', 'Has it'],
+]);
+
 /**
- * Where each machine stands on one tool (toolState). Each name stays whole on one line, so a hyphenated one doesn't read as
- * two; a failed install says why after its machine's name.
+ * Where the machines stand on one tool (toolState): one line per state, worst first, a toned chip and the machine names,
+ * a failed install's why after its machine's name. `worst` gives the row its hue and the closed line its chip.
  * @param {CiTools['machines']} machines
  * @param {string} id
+ * @param {string} name the tool's name: in its own box, its part of a why that names several tools, without the name
  */
-export function toolLine(machines, id) {
-  /** @type {Record<ReturnType<typeof toolState>, CiTools['machines']>} */
-  const by = { has: [], installing: [], failed: [], lacks: [], unsaid: [] };
-  for (const m of machines) by[toolState(m, id)].push(m);
-  const names = (/** @type {CiTools['machines']} */ ms) => ms.flatMap((m, i) => [i ? ', ' : '', h('span', { class: 'ci-tool-machine' }, m.name), m.install?.why && toolState(m, id) === 'failed' ? ` (${m.install.why})` : '']);
-  /** @type {[string, CiTools['machines']][]} */
-  const parts = [
-    ['on ', by.has],
-    ['installing on ', by.installing],
-    ['install failed on ', by.failed],
-    ['missing on ', by.lacks],
-    ['not reported by ', by.unsaid],
-  ];
-  const said = parts.filter(([, ns]) => ns.length).map(([w, ns]) => [w, ...names(ns)]);
-  return (by.has.length ? said : [['on no machine yet'], ...said]).flatMap((p, i) => [i ? ' · ' : '', ...p]);
+export function toolLines(machines, id, name) {
+  const why = (/** @type {string} */ w) => {
+    const own = w.split('; ').find((p) => p.startsWith(`${name}: `));
+    return own ? own.slice(name.length + 2) : w;
+  };
+  const lines = STATES.map(([state, tone, hue, word]) => {
+    const ms = machines.filter((m) => toolState(m, id) === state);
+    if (!ms.length) return null;
+    const names = ms.flatMap((m, i) => [i ? ', ' : '', h('span', { class: 'ci-tool-machine' }, m.name), state === 'failed' && m.install?.why ? h('span', { class: 'muted' }, ` (${why(m.install.why)})`) : '']);
+    return { state, hue, el: h('div', { class: 'ci-tool-state' }, toneChip(tone, word), ' ', ...names) };
+  }).filter((l) => l !== null);
+  return { worst: lines[0] ?? null, els: lines.length ? lines.map((l) => l.el) : [h('div', { class: 'ci-tool-state' }, toneChip('neutral', 'No machine yet'))] };
 }
 
 /**
@@ -89,9 +96,11 @@ export function toolsBlock(s, member, redraw) {
       })
       .catch(() => {});
   };
-  const missing = t.picked.some((id) => t.machines.some((m) => m.found?.[id] === false));
-  // A machine's agent installing one (#2576): the closed row says so rather than "missing".
-  const installing = t.picked.some((id) => t.machines.some((m) => toolState(m, id) === 'installing'));
+  // The closed line carries the worst state (#2576): a failed install, then a tool missing somewhere, then one installing.
+  const count = (/** @type {string} */ state) => t.picked.filter((id) => t.machines.some((m) => toolState(m, id) === state)).length;
+  const failed = count('failed');
+  const missing = count('lacks');
+  const installing = count('installing');
   // A picked tool no machine has said it has: a box won't take its jobs, so the closed row says so.
   const nowhere = t.picked.filter((id) => !t.machines.some((m) => m.found?.[id] === true)).length;
   // Tools on the same machines share one row, so a list of machine names isn't said twice.
@@ -106,9 +115,12 @@ export function toolsBlock(s, member, redraw) {
       key: `ci-tools-${s.id}`,
       part: 'ci-tools',
       icon: 'box',
-      hue: missing || nowhere ? 'waiting' : 'accent',
+      hue: failed ? 'danger' : missing || nowhere || installing ? 'waiting' : 'accent',
       title: 'Tools its Windows jobs need',
-      summary: [!t.picked.length ? toneChip('neutral', 'None picked') : installing ? toneChip('info', 'Installing') : toneChip(missing || nowhere ? 'warn' : 'ok', nowhere ? `${nowhere} on no machine` : missing ? 'Some missing' : 'Picked'), t.picked.map(name).join(', ') || 'jobs go to any machine lending CI'],
+      summary: [
+        !t.picked.length ? toneChip('neutral', 'None picked') : failed ? toneChip('danger', `${failed} install failed`) : nowhere ? toneChip('warn', `${nowhere} on no machine`) : missing ? toneChip('warn', 'Some missing') : installing ? toneChip('info', 'Installing') : toneChip('ok', 'Picked'),
+        t.picked.length ? `${t.picked.length} picked: ${t.picked.map(name).join(', ')}` : 'jobs go to any machine lending CI',
+      ],
     },
     h('p', { class: 'look-prose' }, "Windows jobs start only on a machine that has every tool ticked here, and wait (saying what's missing) where none does. A machine missing one installs it by itself, a GPU aside, which counts for perf jobs only."),
     h(
@@ -118,7 +130,17 @@ export function toolsBlock(s, member, redraw) {
         h('label', { class: 'ci-tool-pick' }, h('input', { type: 'checkbox', checked: t.picked.includes(c.id), disabled: !member, onchange: (/** @type {Event} */ e) => pick(c.id, /** @type {HTMLInputElement} */ (e.target).checked) }), h('span', {}, h('b', {}, c.name), ' ', h('span', { class: 'muted small' }, c.what))),
       ),
     ),
-    rows.size ? h('div', { class: 'hue-rows' }, ...[...rows.values()].map((ids) => hueRow({ hue: t.machines.some((m) => m.found?.[ids[0]] === true) ? 'done' : 'waiting' }, h('strong', {}, ids.map(name).join(', ')), ' ', h('span', { class: 'muted' }, ...toolLine(t.machines, ids[0]))))) : '',
+    rows.size ? h('h4', { class: 'ci-tools-where' }, 'Where each stands') : '',
+    rows.size
+      ? h(
+          'div',
+          { class: 'hue-rows' },
+          ...[...rows.values()].map((ids) => {
+            const l = toolLines(t.machines, ids[0], name(ids[0]));
+            return hueRow({ hue: l.worst?.hue ?? 'waiting' }, h('strong', {}, ids.map(name).join(', ')), ...l.els);
+          }),
+        )
+      : '',
   );
   return h('section', { class: 'ci-block ci-tools ci-bare' }, h('div', { class: 'settings-rows' }, row));
 }

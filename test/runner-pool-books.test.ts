@@ -731,3 +731,57 @@ test("a job waiting for a bigger same-label job's room is judged by its own size
     [{ job: 2, none: false }],
   );
 });
+
+// #2541: a swap set's runners on a machine start biggest first, the n-th sized as the n-th biggest job GitHub may hand it.
+const ranAs = (id: number, name: string, cores: number) => ({
+  repo: 'caraminden/peek-auras',
+  job_id: id,
+  run_id: id,
+  project_id: PEEK,
+  name,
+  labels: '[]',
+  size: 4,
+  ship: 0,
+  first_seen: NOW - 7_200_000,
+  placed_machine: 1,
+  placed_at: NOW - 7_200_000,
+  runner: `DESK-${id}`,
+  ran_on: 1,
+  started_at: NOW - 7_200_000,
+  ended_at: NOW - 3_600_000,
+  cores,
+  mem_gb: null,
+});
+
+test('same-label jobs: a runner still waiting for its job keeps its place next look, so the next one is sized as the next biggest (#2541)', () => {
+  const w = poolWorld({ limit: 16, store: books([ranAs(900, 'build', 12), ranAs(901, 'check', 6)]) });
+  const jobs = [w.j(w.peek, 1, { name: 'lane' }), w.j(w.peek, 2, { name: 'check' }), w.j(w.peek, 3, { name: 'build' })];
+  let v = w.pool.pass(w.sight(jobs));
+  assert.deepEqual(
+    v.machines[0].running.map((r) => [r.name, r.size]),
+    [['lane', 12]],
+    "the first in line starts, booked for the build GitHub may hand it; the next needs the check's 6 and 4 are left",
+  );
+  w.tick(POOL.pollMs);
+  v = w.pool.pass(w.sight(jobs));
+  assert.equal(w.starts.length, 1);
+  assert.equal(v.line.find((x) => x.id === 2)!.why, 'room on cara-desktop: needs 6 threads, 4 free', 'the check is the next biggest itself: no other job to name');
+});
+
+test("on a machine the scheduler books, a set's smaller runner doesn't start once its bigger one waits (#2541)", () => {
+  const released: string[] = [];
+  const gate = {
+    on: () => true,
+    ask: (asks: readonly { key: string }[]) => new Map(asks.map((a, k): [string, string | null] => [a.key, k === 0 ? 'waits for room' : null])),
+    release: (_k: string, key: string) => {
+      released.push(key);
+    },
+    moved: () => {},
+    screensHeld: () => new Set<number>(),
+  };
+  const w = poolWorld({ limit: 24, gate, store: books([ranAs(900, 'build', 12), ranAs(901, 'check', 6)]) });
+  const v = w.pool.pass(w.sight([w.j(w.peek, 1, { name: 'build' }), w.j(w.peek, 2, { name: 'check' })]));
+  assert.equal(w.starts.length, 0, "the check's runner, booked for 6, could be handed the build");
+  assert.deepEqual(released, ['caraminden/peek-auras#2']);
+  assert.equal(v.line.find((x) => x.id === 2)!.why, 'starts after "build" (job 1) on cara-desktop, the biggest of the jobs GitHub may hand its runner');
+});

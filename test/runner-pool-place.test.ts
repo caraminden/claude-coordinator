@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { line, needsOf, place, POOL, poolRoom, type PoolJob, type PoolMachine, settle, stepOf } from '../src/runner-pool.ts';
+import fc from 'fast-check';
+import { line, needsOf, place, POOL, poolRoom, type PoolJob, type PoolMachine, settle, stepOf, swapSets } from '../src/runner-pool.ts';
 import { CITADEL, job, MANDATE, MIN, NOW, PEEK, pc } from './pool-fixtures.ts';
 
 // The pool's line and placing rule (Build 11 P1, specs/one-runner-pool.md sections 3 and 4). Cara, 2026-11-27, #2264's
@@ -331,4 +332,66 @@ test("a job short only by a sliver of the PC's own use gets the room once it has
     [1, null],
     [null, 'room on citadel-test-vm: needs 1 thread, 0 free; nothing smaller starts there meanwhile'],
   ]);
+});
+
+// #2541 (specs/ci-sizing-from-profiles.md section 6): GitHub hands a runner any waiting job its labels cover, so a swap set's
+// runners on a machine are sized biggest first, the n-th as the n-th biggest job, and stop at the first that doesn't fit.
+const swapped = (sizes: number[], labels: (k: number) => string[] = () => ['self-hosted', 'peek-auras-ci']) => {
+  const jobs = sizes.map((size, k) => job({ id: k + 1, scheme: PEEK, name: `j${k + 1}`, since: NOW - (10 - k) * 1000, needs: { os: 'windows', session: false, size } }));
+  swapSets(jobs, (j) => labels(j.id - 1));
+  return jobs;
+};
+const desk = (free: number) => pc({ id: 1, schemes: [PEEK], os: ['windows'], session: false, limit: 64, free });
+const started = (ps: { machine: number | null; size?: number }[]) => ps.filter((p) => p.machine !== null).map((p) => p.size);
+
+test('same-label jobs sized 17, 9, 6, 4, 4, 4: 30 threads free starts runners for the 17 and the 9 and no more; 44 free starts all six', () => {
+  // Line order is the jobs' own (oldest first), not their size: the runners are sized by how many of the set start before them.
+  const jobs = swapped([4, 6, 17, 4, 9, 4]);
+  const at30 = place({ jobs, machines: [desk(30)], now: NOW, lastStart: new Map(), warm: new Map() });
+  assert.deepEqual(started(at30), [17, 9]);
+  assert.equal(at30[2].why, 'room on pc1: needs 6 threads, 4 free', "the 17 waits for the third runner's room: either runner started may take it");
+  assert.match(at30[3].why!, /needs 6 threads, 4 free; starts after "j2" \(job 2\), the biggest of the jobs GitHub may hand its runner/);
+  assert.match(at30[5].why!, /needs 6 threads, 4 free; starts after "j2"/, 'a 4 behind the 6 waits for the 6 too, not for 4 free');
+  assert.deepEqual(at30[0].after, { id: 3, name: 'j3' }, 'the first runner is booked for the 17 GitHub may hand it');
+  assert.deepEqual(started(place({ jobs, machines: [desk(44)], now: NOW, lastStart: new Map(), warm: new Map() })), [17, 9, 6, 4, 4, 4]);
+  // A runner of the set already waiting for its job holds the first place: the next one is the 9.
+  assert.deepEqual(started(place({ jobs, machines: [desk(9)], now: NOW, lastStart: new Map(), warm: new Map(), runners: new Map([[`1:${jobs[0].swap!.set}`, 1]]) })), [9]);
+});
+
+test('a job with a label of its own is a set of one and is placed as itself; one whose labels cover a smaller set still counts it', () => {
+  const own = swapped([4, 6, 17], (k) => ['self-hosted', 'peek-auras-ci', `job-${k}`]);
+  assert.deepEqual(
+    own.map((j) => j.swap),
+    [undefined, undefined, undefined],
+  );
+  assert.deepEqual(started(place({ jobs: own, machines: [desk(10)], now: NOW, lastStart: new Map(), warm: new Map() })), [4, 6]);
+  // The bench's own label binds nothing: its runner still covers the build's labels, so the build's 17 sizes it.
+  const [bench, build] = swapped([4, 17], (k) => (k === 0 ? ['self-hosted', 'peek-auras-ci', 'job-0'] : ['self-hosted', 'peek-auras-ci']));
+  assert.deepEqual(
+    bench.swap?.jobs.map((j) => j.size),
+    [17, 4],
+  );
+  assert.equal(build.swap, undefined, "the build's runner can't take the bench");
+});
+
+test('property: whichever jobs GitHub hands the runners a look starts, each machine runs no more than the room checked there', () => {
+  const labelSets = [['a'], ['a', 'b'], ['a', 'c'], ['a', 'b', 'c']];
+  fc.assert(
+    fc.property(fc.array(fc.record({ size: fc.integer({ min: 1, max: 20 }), set: fc.integer({ min: 0, max: 3 }) }), { minLength: 1, maxLength: 6 }), fc.array(fc.integer({ min: 0, max: 40 }), { minLength: 1, maxLength: 2 }), (specs, frees) => {
+      const jobs = swapped(
+        specs.map((s) => s.size),
+        (k) => labelSets[specs[k].set],
+      );
+      const machines = frees.map((free, k) => pc({ id: k + 1, schemes: [PEEK], os: ['windows'], session: false, limit: 64, free }));
+      const placed = place({ jobs, machines, now: NOW, lastStart: new Map(), warm: new Map() });
+      for (const m of machines) {
+        const runners = placed.filter((p) => p.machine === m.id);
+        assert.ok(runners.reduce((a, p) => a + p.size!, 0) <= m.free, 'booked within the room checked');
+        // The worst handout: distinct waiting jobs, each one its runner's labels cover.
+        const covers = (r: PoolJob, j: PoolJob) => labelSets[specs[j.id - 1].set].every((l) => labelSets[specs[r.id - 1].set].includes(l));
+        const worst = (k: number, used: Set<PoolJob>): number => (k === runners.length ? 0 : Math.max(0, ...jobs.filter((j) => !used.has(j) && covers(runners[k].job, j)).map((j) => j.needs.size + worst(k + 1, new Set([...used, j])))));
+        assert.ok(worst(0, new Set()) <= m.free, `handed jobs fit ${m.name}'s ${m.free} free`);
+      }
+    }),
+  );
 });

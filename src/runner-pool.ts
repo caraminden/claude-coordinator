@@ -342,6 +342,8 @@ export interface PoolJob {
   needs: Needs;
   /** The pool only watches (no `start`): placed to show where it would start, it takes no room and holds no machine. */
   watched?: boolean;
+  /** The waiting jobs GitHub may hand its runner (swapSets()), biggest first, when there are others; `set` is its labels'. */
+  swap?: { set: string; jobs: readonly { id: number; name: string; size: number }[] };
 }
 
 /** A machine that lends CI, as the placer sees it. */
@@ -394,6 +396,26 @@ export interface Placed {
   /** Where it starts now; null: it waits, and `why` says why. */
   machine: number | null;
   why: string | null;
+  /** The room checked where it starts, which its runner books; `after`: the other job of its swap set that is for. */
+  size?: number;
+  after?: { id: number; name: string };
+}
+
+/** A runner's or job's swap set: its repo and labels. */
+export const swapKey = (repo: string, labels: readonly string[]) => `${repo}|${labels.map((l) => l.toLowerCase()).sort()}`;
+
+/**
+ * GitHub hands a runner any waiting job of its repo its labels cover, not only its own (#2522), so place() sizes the n-th
+ * runner of a label set on a machine as the n-th biggest of those jobs (#2541): whichever n GitHub hands them fit the room
+ * checked. A job with a label of its own (the kit's per-job label) gets no set.
+ */
+export function swapSets(jobs: readonly PoolJob[], labelsOf: (j: PoolJob) => readonly string[]): void {
+  const lower = new Map(jobs.map((j) => [j, labelsOf(j).map((l) => l.toLowerCase())]));
+  for (const j of jobs) {
+    const mine = new Set(lower.get(j));
+    const may = j.needs.only === undefined ? jobs.filter((k) => k.repo === j.repo && k.needs.only === undefined && lower.get(k)!.every((l) => mine.has(l))) : [];
+    if (may.length > 1) j.swap = { set: swapKey(j.repo, lower.get(j)!), jobs: may.map((k) => ({ id: k.id, name: k.name, size: k.needs.size })).sort((a, b) => b.size - a.size || a.id - b.id) };
+  }
 }
 
 /**
@@ -463,6 +485,8 @@ export interface PlaceIn {
   lastStart: ReadonlyMap<number, number>;
   /** Each scheme's machine where its last job ran: its warm folder. */
   warm: ReadonlyMap<number, number>;
+  /** The pool's runners not on a job yet, by `<machine>:<swap set>`: each holds one of its set's places on that machine. */
+  runners?: ReadonlyMap<string, number>;
 }
 
 /** Why a desktop job waits when this look gave its scheme's earlier desktop jobs the screens: they may be starting, or waiting for room themselves. */
@@ -487,10 +511,16 @@ export function place(i: PlaceIn): Placed[] {
   // The ones really on a screen now; the rest of `screens` is this look's own placing, which may yet not start (#2484).
   const running = new Set(i.machines.flatMap((m) => (m.onScreen ?? m.desktop ?? []).map((s) => `${m.id}:${s}`)));
   const name = (id: number) => i.machines.find((m) => m.id === id)?.name ?? `machine ${id}`;
+  const runners = new Map(i.runners);
   return line(i.jobs, i.now, i.lastStart).map(({ job, step }, k): Placed => {
     const out = (machine: number | null, why: string | null): Placed => ({ job, place: k + 1, step, machine, why });
     const n = job.needs;
     const free = job.watched ? seen : real;
+    // Its runner is its set's next on a machine, sized as the next biggest job (swapSets()): runners before it cover bigger ones.
+    const after = (m: PoolMachine) => job.swap?.jobs[runners.get(`${m.id}:${job.swap.set}`) ?? 0];
+    const size = (m: PoolMachine) => after(m)?.size ?? n.size;
+    // A job above the PC's share waits for all of it, not for room the share never leaves (it would hold the machine for ever).
+    const need = (m: PoolMachine) => Math.min(size(m), m.most ?? Infinity);
     // A proof job runs on the machine it names and nowhere else, whatever room it has: it lasts seconds (F9).
     if (n.only !== undefined) {
       const m = i.machines.find((x) => x.id === n.only);
@@ -506,7 +536,7 @@ export function place(i: PlaceIn): Placed[] {
     if (runs.length && !fits.length) return out(null, `it builds Rust, which links with MSVC (Visual Studio Build Tools), and no machine lending its scheme CI has it: ${runs.map((m) => m.name).join(', ')}`);
     // A test-box VM takes only desktop and perf jobs while a PC of the job's OS lending its scheme CI could fit it: a VM has
     // no build tools (Peek's `bench` failed to link on one, 2026-11-29, no MSVC) and shares its host's CPU anyway (#2363).
-    const pcs = n.session ? [] : fits.filter((m) => !(m.vm ?? m.session) && (m.cap ?? m.limit) >= Math.min(n.size, m.most ?? Infinity));
+    const pcs = n.session ? [] : fits.filter((m) => !(m.vm ?? m.session) && (m.cap ?? m.limit) >= need(m));
     const can = pcs.length ? pcs : fits;
     const away = pcs.length < fits.length && pcs.length ? ` (test-box VMs take only desktop and perf jobs while ${pcs.map((m) => m.name).join(', ')} can run it)` : '';
     if (!can.length) return out(null, n.session ? "no test-box VM lending its scheme CI is signed in on Windows (a desktop job never runs on a person's own screen)" : `no machine lending its scheme CI runs ${OS_WORD[n.os]}`);
@@ -523,8 +553,6 @@ export function place(i: PlaceIn): Placed[] {
     // The held job isn't named: it may be another scheme's, which this job's people can't see.
     if (!open.length) return out(null, `held for a bigger job ahead of it on ${screen.map((m) => m.name).join(', ')}`);
     const warm = i.warm.get(job.scheme) ?? null;
-    // A job above the PC's share waits for all of it, not for room the share never leaves (it would hold the machine for ever).
-    const need = (m: PoolMachine) => Math.min(n.size, m.most ?? Infinity);
     // A job that has waited long enough counts a little of the PC's own use as free (POOL.ownSlack).
     const old = i.now - job.since >= POOL.ownSlack.afterMs;
     const avail = (m: PoolMachine) => free.get(m.id)! + (old ? Math.min(slackOf(m.most, need(m)), Math.max(0, (m.aged ?? m.free) - m.free)) : 0);
@@ -536,17 +564,21 @@ export function place(i: PlaceIn): Placed[] {
       seen.set(fit.id, seen.get(fit.id)! - need(fit));
       if (!job.watched) real.set(fit.id, real.get(fit.id)! - need(fit));
       if (n.session) screens.add(`${fit.id}:${job.scheme}`);
-      return out(fit.id, null);
+      const a = after(fit)?.id === job.id ? undefined : after(fit);
+      const placed = { ...out(fit.id, null), size: size(fit), ...(a ? { after: { id: a.id, name: a.name } } : {}) };
+      if (job.swap) runners.set(`${fit.id}:${job.swap.set}`, (runners.get(`${fit.id}:${job.swap.set}`) ?? 0) + 1);
+      return placed;
     }
     // Only a machine whose whole limit fits it is waited for (held): holding one it can never fit would starve it.
-    const big = open.filter((m) => m.limit >= n.size);
-    if (!big.length) return out(null, `too big for now: needs ${plural(n.size, 'thread')}, and the most CI may use on any machine for it is ${Math.max(...open.map((m) => m.limit))}${away}`);
+    const big = open.filter((m) => m.limit >= size(m));
+    if (!big.length) return out(null, `too big for now: needs ${plural(Math.min(...open.map(size)), 'thread')}, and the most CI may use on any machine for it is ${Math.max(...open.map((m) => m.limit))}${away}`);
     // rank() leaves out machines with nothing free: one more thread each keeps their order and lets a full one be waited for.
     const [best] = rank(
       big.map((m) => ({ ...m, free: Math.max(0, free.get(m.id)!) + 1 })),
       { warm },
     );
-    const room = `room on ${name(best.id)}: needs ${plural(need(best), 'thread')}, ${Math.max(0, free.get(best.id)!)} free`;
+    const a = size(best) > n.size ? after(best) : undefined;
+    const room = `room on ${name(best.id)}: needs ${plural(need(best), 'thread')}, ${Math.max(0, free.get(best.id)!)} free${a ? `; starts after "${a.name}" (job ${a.id}), the biggest of the jobs GitHub may hand its runner` : ''}`;
     if (i.now - job.since < POOL.bigHoldMs || job.watched) return out(null, room + away);
     // Its owner's own use (a game, say) leaves less than it needs even once CI there ends: holding would only stop the jobs that fit.
     const forgiven = old && best.most !== undefined && best.left !== undefined ? Math.min(best.slack ?? Infinity, slackOf(best.most, need(best)), best.most - best.left) : 0;
@@ -1167,25 +1199,10 @@ export class RunnerPool {
       ...poolRoom(m.limit, used.get(m.id), share),
     }));
     const labelsOf = (repo: string, id: number) => sight.jobs.find((j) => j.repo === repo && j.id === id)?.labels ?? [];
-    // GitHub hands a runner any waiting job of its repo whose labels its own cover, not the one it was started for (#2522:
-    // Peek's ship's 4-thread bench runner was handed a 12-thread build). So a job's runner waits for room for the biggest
-    // such job; a job whose labels include one of its own (the kit's per-job label) is bound, and counts as itself.
-    const lower = new Map(waiting.map((j) => [j, labelsOf(j.repo, j.id).map((l) => l.toLowerCase())]));
-    const handed = new Map<PoolJob, { big: PoolJob; job: PoolJob }>();
-    const sized = waiting.map((j) => {
-      if (j.needs.only !== undefined) return j;
-      const mine = new Set(lower.get(j));
-      const big = waiting.filter((k) => k.repo === j.repo && k.needs.only === undefined && lower.get(k)!.every((l) => mine.has(l))).reduce((a, k) => (k.needs.size > a.needs.size ? k : a), j);
-      if (big === j) return j;
-      const s = { ...j, needs: { ...j.needs, size: big.needs.size } };
-      handed.set(s, { big, job: j });
-      return s;
-    });
-    const placed = place({ jobs: sized.filter((j) => !covered.has(`${j.repo}#${j.id}`)), machines, now, lastStart: this.lastStart, warm: this.warm });
-    for (const p of placed) {
-      const big = handed.get(p.job)?.big;
-      if (big && p.why) p.why += ` (GitHub may hand its runner "${big.name}", job ${big.id}, which waits with the same labels)`;
-    }
+    swapSets(waiting, (j) => labelsOf(j.repo, j.id));
+    const runners = new Map<string, number>();
+    for (const r of this.started.values()) if (!onJob.has(r.name)) runners.set(`${r.machine}:${swapKey(r.repo, r.labels)}`, (runners.get(`${r.machine}:${swapKey(r.repo, r.labels)}`) ?? 0) + 1);
+    const placed = place({ jobs: waiting.filter((j) => !covered.has(`${j.repo}#${j.id}`)), machines, now, lastStart: this.lastStart, warm: this.warm, runners });
     const nameOf = (id: number | null) => (id === null ? null : (machines.find((m) => m.id === id)?.name ?? `machine ${id}`));
     for (const [k, f] of [...this.failed]) if (f.until <= now || !listed.has(k)) this.failed.delete(k);
     // Forgotten only once no runner could still hold one of its names: its job ended, and its newest start is past POOL.namesMs.
@@ -1207,7 +1224,7 @@ export class RunnerPool {
             key: `${p.job.repo}#${p.job.id}`,
             machine: p.machine!,
             scheme: p.job.scheme,
-            size: p.job.needs.size,
+            size: p.size ?? p.job.needs.size,
             since: p.job.since,
             ship: p.job.ship,
             first: p.job.first,
@@ -1216,10 +1233,21 @@ export class RunnerPool {
           })),
         )
       : undefined;
+    // A swap set's runners on a machine start biggest first: once one doesn't, the smaller ones after it wait too (#2541).
+    const stopped = new Map<string, { id: number; name: string }>();
     for (const p of placed) {
       const key = `${p.job.repo}#${p.job.id}`;
       if (p.machine === null) continue;
       if (!p.job.watched) {
+        const set = p.job.swap ? `${p.machine}:${p.job.swap.set}` : '';
+        const ahead = stopped.get(set);
+        if (ahead) {
+          p.why = `starts after "${ahead.name}" (job ${ahead.id}) on ${nameOf(p.machine)}, the biggest of the jobs GitHub may hand its runner`;
+          if (booked?.has(key)) gate!.release('ci', key);
+          p.machine = null;
+          continue;
+        }
+        if (set) stopped.set(set, p.after ?? p.job);
         const f = this.failed.get(key);
         if (f) {
           p.machine = null;
@@ -1239,10 +1267,11 @@ export class RunnerPool {
           p.machine = null;
           continue;
         }
-        const r = this.begin(p.job, p.machine, labelsOf(p.job.repo, p.job.id), now);
+        const r = this.begin(p.job, p.machine, labelsOf(p.job.repo, p.job.id), now, p.size);
         if (typeof r !== 'string') {
           look.placed.push({ repo: p.job.repo, job_id: p.job.id, machine: p.machine });
           covered.set(key, r);
+          stopped.delete(set);
         } else {
           p.why = `${r} on ${nameOf(p.machine)}`;
           if (booked?.has(key)) gate!.release('ci', key);
@@ -1279,16 +1308,13 @@ export class RunnerPool {
     // A job waiting FALLBACK.longWaitMs for a machine is told to its Taskmaster (#2484): from when GitHub queued it, or
     // from when its run stopped being pending (its workflow's own queueing is no wait for a machine).
     for (const k of this.pendingAt.keys()) if (!open.has(k)) this.pendingAt.delete(k);
-    // The fallback judges each job by its own needs, not a bigger same-label job's room it waits for.
-    const ownJob = (j: PoolJob) => handed.get(j)?.job ?? j;
-    this.d.fallback?.waits?.(placed.filter((p) => p.machine === null && p.why && !p.job.watched && !covered.has(`${p.job.repo}#${p.job.id}`)).map((p) => ({ job: ownJob(p.job), since: Math.max(p.job.since, this.pendingAt.get(`${p.job.repo}#${p.job.id}`) ?? 0), why: p.why! })));
+    this.d.fallback?.waits?.(placed.filter((p) => p.machine === null && p.why && !p.job.watched && !covered.has(`${p.job.repo}#${p.job.id}`)).map((p) => ({ job: p.job, since: Math.max(p.job.since, this.pendingAt.get(`${p.job.repo}#${p.job.id}`) ?? 0), why: p.why! })));
     // P5: a pool job no machine could take (not one waiting for room there) moves on after FALLBACK.afterMs. Citadel's own
     // ships keep their own fallback (tools/land/ci.sh). A heavy job waits for a machine, as it did for the label handout
     // (src/heavy-place.ts), never sent to GitHub's minutes or perigee.
     const fallen = placed.filter((p) => p.machine === null && !p.job.watched && p.job.needs.only === undefined && !(p.job.ship && p.job.first) && !heavyKind(labelsOf(p.job.repo, p.job.id).map((l) => l.toLowerCase())));
     this.d.fallback?.look(
-      fallen.map((p) => {
-        const job = ownJob(p.job);
+      fallen.map(({ job }) => {
         const none = !covered.has(`${job.repo}#${job.id}`) && noMachine(job, machines);
         return { job, labels: labelsOf(job.repo, job.id), none, reasons: none ? machineReasons(job, machines) : [] };
       }),
@@ -1305,7 +1331,7 @@ export class RunnerPool {
       ship: j.ship,
       since: j.since,
       // Its own size: one waiting for a bigger same-label job's room says so in its why.
-      size: (handed.get(j)?.job ?? j).needs.size,
+      size: j.needs.size,
       measured: this.measuredOf(j.repo, j.name),
       pool: !j.watched,
       ...o,
@@ -1348,7 +1374,7 @@ export class RunnerPool {
   }
 
   /** Start the job's runner in its scheme's lowest free slot, booked at once so the next look doesn't start a second, or say why none (the machine's name follows). */
-  private begin(job: PoolJob, machine: number, labels: string[], now: number): Started | string {
+  private begin(job: PoolJob, machine: number, labels: string[], now: number, size = job.needs.size): Started | string {
     const os = job.needs.os!;
     const prefix = (n: number) => slotPrefix(machine, os, n);
     const busy = new Set<number>();
@@ -1368,7 +1394,7 @@ export class RunnerPool {
     this.tries.set(key, { n: again + 1, at: now });
     this.saveTries();
     const name = poolName(machine, os, slot, job.id, again);
-    const rec: Started = { name, repo: job.repo, machine, job: job.id, labels, at: now, scheme: job.scheme, os, slot, size: job.needs.size, jobName: job.name, took: false, ran: false, session: job.needs.session, ship: job.ship };
+    const rec: Started = { name, repo: job.repo, machine, job: job.id, labels, at: now, scheme: job.scheme, os, slot, size, jobName: job.name, took: false, ran: false, session: job.needs.session, ship: job.ship };
     this.started.set(name, rec);
     this.lastStart.set(job.scheme, now);
     const fail = (why: string, refusal = true) => {

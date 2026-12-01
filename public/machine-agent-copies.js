@@ -14,7 +14,7 @@ const current = (m) => /** @type {MachineRow[] | undefined} */ (view?.machines)?
 /** The sign-in line, while nobody is signed in: its agent is the boot copy, or its desktop CI starts are refused for it (#2594). @param {MachineRow} m */
 export function signInLine(m) {
   if (!m.signed_out) return null;
-  return h('p', { class: 'cui-notice small mcard-signin', 'data-tone': 'info' }, 'Needs you to sign in: nobody is signed in on this PC, so CI and builds run, but desktop jobs wait until someone signs in.');
+  return h('p', { class: 'cui-notice small mcard-signin', 'data-tone': 'info' }, 'Needs you to sign in: nobody is signed in to Windows on this PC. CI and builds still run here, but desktop jobs wait until someone signs in.');
 }
 
 /** @param {MachineAgentCopy} c @param {MachineAgentCopy} k */

@@ -129,11 +129,31 @@ test('an old run over half again everything the five or more runs since it measu
   assert.equal(learnedSize(4, [...capped.slice(3), ...quiet, 20.0, 19.0], 'linux'), 21, 'four lower runs are not enough yet');
   assert.equal(learnedSize(4, [1, 12, 12, 12, 12], 'linux'), 12, 'one low run alone (cancelled, or failed fast) moves nothing');
   assert.equal(learnedSize(4, [2, 2, 2, 2, 2, ...quiet], 'windows'), 4, "a Windows kind's floor still holds");
-  // Runs a little under an old one are noise, and a step up counts at once, as before.
-  assert.equal(learnedSize(4, [10, 9, 11, 10, 9, 14], 'linux'), 14);
+  // An old run a little over the newest three no longer waits five (#2569: three runs are enough for a step down of up to a
+  // third), and a step up counts at once, as before.
+  assert.equal(learnedSize(4, [10, 9, 11, 10, 9, 14], 'linux'), 11);
   assert.equal(learnedSize(4, [20, 8, 8, 8, 8, 8], 'linux'), 20);
   // Only the stale peak goes: the runs older than it that the newer ones bear out still count.
   assert.deepEqual(countedRuns([5, 6, 5, 6, 5, 20, 6]), [5, 6, 5, 6, 5, 6]);
+});
+
+test('a kind capped under its old name steps down within three runs, by at most a third; a cliff still waits five (#2569)', () => {
+  // Cantrips' check, 2026-12-01: its uncapped runs, newest first as pool_jobs.cores has them, booked 15 threads. Capped to
+  // 12 (Cantrips #34), its runs read about 11 to 12, and p90 over ten runs held 15 until the old ones aged out: ~9 runs.
+  const old = [14, 13.5, 0.4, 12.6, 14.2];
+  const capped = [11.6, 12.1, 11.3];
+  // Uncapped it booked 15 by p90 over ten runs; now the 14.2 four back, a hair over every newer run, is a step down too.
+  assert.equal(learnedSize(4, old, 'linux'), 14);
+  assert.equal(learnedSize(4, [...capped.slice(2), ...old], 'linux'), 14, 'one capped run moves nothing');
+  assert.equal(learnedSize(4, [...capped.slice(1), ...old], 'linux'), 14, 'nor two');
+  assert.equal(learnedSize(4, [...capped, ...old], 'linux'), 12, 'three do');
+  assert.deepEqual(countedRuns([...capped, ...old]), [...capped, 0.4], 'the old runs over every newer one go; one they bear out stays');
+  // Three cancelled or failed-fast runs are not a step down: an old run over half again the newest three still waits five.
+  assert.equal(learnedSize(4, [0.4, 0.5, 0.3, ...old], 'linux'), 15);
+  assert.equal(learnedSize(4, [0.4, 0.5, 0.3, 8, ...old], 'linux'), 15, 'nor four, with a partly measured one');
+  assert.equal(learnedSize(4, [0.4, 0.5, 0.3, 0.4, 0.4, ...old], 'linux'), 1, 'five do, as since #2406');
+  // A step up counts at once.
+  assert.equal(learnedSize(4, [14.2, ...capped, ...old], 'linux'), 15);
 });
 
 test("the books' measured runs: each kind's newest first, at most the number asked for, only those measured (#2333)", () => {

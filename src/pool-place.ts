@@ -59,13 +59,13 @@ export const POOL = {
   sizes: { ci: COST.ci, heavy: HEAVY_SIZES as Readonly<Record<string, number>>, heavyUnknown: HEAVY_SIZES.apk },
   /**
    * A job kind's (repo and job name) learned size (#2333): this percentile of what its last `runs` runs used (less its stale
-   * peaks, `stale`: countedRuns, #2406), each run's
+   * peaks, `stale`: countedRuns, #2406, #2569), each run's
    * own figure the same percentile of its runner's samples (learnedSize). The books keep each kind's last `runs` past keepMs.
    * A run with fewer than `samples` samples is not measured (its books' cores stay empty): on 2026-11-30 a 30-second ToC
    * flake, one 0.8-thread sample and its kind's only run, booked the next three at 1 thread and one ran at 21.4 (#2526).
    * Counted by samples, not time, so a long job a restart caught near its end isn't sized by its last one or two.
    */
-  measure: { runs: 10, pct: 0.9, stale: { after: 5, over: 1.5 }, samples: 3 },
+  measure: { runs: 10, pct: 0.9, stale: { step: 3, after: 5, over: 1.5 }, samples: 3 },
   /** A run no GitHub list has named this long is no longer read on its own (src/ci-ships.ts dropped(), #2386): the lists' gap lasts a look. */
   droppedMs: 10 * 60_000,
   /** A running job no runner sample has shown yet counts by its books on top of the measure this long: 3 of the agent's 30 s samples. */
@@ -131,16 +131,20 @@ export function percentile(xs: readonly number[], p: number): number | null {
 }
 
 /**
- * The runs (newest first) a kind's size counts: all but the stale peaks, each a run over POOL.measure.stale.over times
- * everything the POOL.measure.stale.after or more runs since it measured (#2406, ToC's check): the kind takes fewer workers
- * now, and a size read from a quiet PC's whole room may never find that room again to be measured down. A few low runs
- * (cancelled, failed fast) are not enough, and neither is a cliff: ToC's capped runs read 2.2 to 12.2 threads, never
- * half of its old 20, which is how the first rule (twice every newer run) missed it.
+ * The runs (newest first) a kind's size counts: all but the stale peaks (#2406, ToC's check; #2569, Cantrips' check). A run
+ * POOL.measure.stale.step or more back that is over every newer run is stale when it is within POOL.measure.stale.over
+ * times the newest `step` runs: the kind now takes fewer workers (capped under its old name), and p90 over `runs` runs
+ * held its old size until the old runs aged out, about nine runs. A cliff, a run over `over` times them, waits until it is
+ * POOL.measure.stale.after back and over `over` times every newer run: a few low runs (cancelled, failed fast) are not
+ * enough, while ToC's capped runs read 2.2 to 12.2 threads, never half of its old 20. So three low runs shrink a size by
+ * at most a third, and one short run never does.
  */
 export function countedRuns(runs: readonly number[]): readonly number[] {
+  const { step, after, over } = POOL.measure.stale;
+  const recent = Math.max(0, ...runs.slice(0, step));
   let newer = 0;
   return runs.filter((r, i) => {
-    const stale = i >= POOL.measure.stale.after && r > POOL.measure.stale.over * newer;
+    const stale = (i >= step && r > newer && r <= over * recent) || (i >= after && r > over * newer);
     if (!stale) newer = Math.max(newer, r);
     return !stale;
   });

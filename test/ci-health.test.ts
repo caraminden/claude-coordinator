@@ -2663,15 +2663,25 @@ test("a ship's push-to-verdict is handed over with its tier from a shard's log, 
     logs.set(j.id, r.id === 101 ? 'x\nrun-tests: tier all (pipeline test files included): tools/land.sh is a pipeline file\n' : r.id === 103 ? null : r.id === 104 ? 'a log with no tier line' : 'run-tests: tier product (the 48 pipeline test files left out): this change touches nothing in tools/pipeline-files.txt\n');
   }
   const read: number[] = [];
-  const got: Record<number, boolean | undefined> = {};
+  const got = new Map<number, boolean | undefined>();
   const health = new CiHealth(w.store, {
     ...w.deps,
     log: async (_s: string, id: number) => (read.push(id), logs.get(id) ?? null),
     shipKept: () => [105],
-    shipTimes: (_p: unknown, times: { runId: number; pipeline?: boolean }[]) => void times.forEach((t) => (got[t.runId] = t.pipeline)),
+    shipTimes: (_p: unknown, times: { runId: number; pipeline?: boolean }[]) => void times.forEach((t) => got.set(t.runId, t.pipeline)),
   });
   await health.tick(NOW);
   // 101 pipeline, 102 product, 103 (log never came) held back for the next poll, 104 no tier line (plain), 105 kept already (no log read).
-  assert.deepEqual(got, { 101: true, 102: undefined, 104: undefined, 105: undefined });
+  assert.deepEqual(Object.fromEntries(got), { 101: true, 102: undefined, 104: undefined, 105: undefined });
   assert.equal(read.length, 4);
+  // 103 is still unread past the hold: filed plain. A GitHub run with no shard job (another scheme's workflow) is filed plain at once.
+  w.gh.runs = [land(103, 3), land(106, 6)].map((r) => ({ ...r, created_at: iso(3 * HOUR), updated_at: iso(3 * HOUR - 3 * MIN) }));
+  w.gh.jobs.set(106, [{ ...ghJob(106, 'build'), created_at: iso(3 * HOUR), completed_at: iso(3 * HOUR - 3 * MIN) }]);
+  w.gh.jobs.set(
+    103,
+    w.gh.jobs.get(103)!.map((j) => ({ ...j, created_at: iso(3 * HOUR), completed_at: iso(3 * HOUR - 3 * MIN) })),
+  );
+  got.clear();
+  await health.tick(NOW + 5 * HOUR);
+  assert.deepEqual(Object.fromEntries(got), { 103: undefined, 106: undefined });
 });

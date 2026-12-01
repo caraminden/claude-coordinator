@@ -234,16 +234,18 @@ export function shipTimes(runs: Run[], jobs: Job[], fallbacks: Fallback[], now: 
 /**
  * #2578: each new GitHub ship run with its tier ("tier all" = pipeline-tier) from a shard's `run-tests: tier` log line, the one
  * signal a run on GitHub's runners still has (they can't upload a suite-time row). A run whose logs didn't come waits for the next
- * poll (the window is a day, so it is bounded); one whose logs came with no tier line is plain, as a no-suite-row run always was.
+ * poll for UNREAD_HOLD_MS after its verdict (the runs list holds only the last 50, so a longer wait could lose it), then is filed plain,
+ * as is a run with no shard jobs (another scheme's workflow) or logs with no tier line.
  */
-export async function shipTiers(times: ShipTime[], all: Job[], kept: number[], readLog: (jobId: number) => Promise<string | null>): Promise<ShipTime[]> {
+const UNREAD_HOLD_MS = 30 * 60_000;
+export async function shipTiers(times: ShipTime[], all: Job[], kept: number[], readLog: (jobId: number) => Promise<string | null>, now: number): Promise<ShipTime[]> {
   const out: ShipTime[] = [];
   for (const t of times) {
-    if (kept.includes(t.runId) || !t.workflow.endsWith(' on GitHub')) {
+    const shards = all.filter((j) => j.run_id === t.runId && j.conclusion !== 'skipped' && /^shard\b/.test(j.name)).slice(0, 3);
+    if (kept.includes(t.runId) || !t.workflow.endsWith(' on GitHub') || !shards.length) {
       out.push(t);
       continue;
     }
-    const shards = all.filter((j) => j.run_id === t.runId && j.conclusion !== 'skipped' && /^shard\b/.test(j.name)).slice(0, 3);
     let tier: string | undefined;
     let unread = false;
     for (const j of shards) {
@@ -252,7 +254,7 @@ export async function shipTiers(times: ShipTime[], all: Job[], kept: number[], r
       else tier = /run-tests: tier (all|product)\b/.exec(log)?.[1];
       if (tier) break;
     }
-    if (!tier && (unread || !shards.length)) continue;
+    if (!tier && unread && now - t.at < UNREAD_HOLD_MS) continue;
     out.push(tier === 'all' ? { ...t, pipeline: true } : t);
   }
   return out;

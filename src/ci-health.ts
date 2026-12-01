@@ -664,7 +664,7 @@ export class CiHealth {
         p,
         times.map((t) => t.runId),
       ) ?? [];
-    if (times.length) this.deps.shipTimes?.(p, await shipTiers(times, all, kept, (id) => this.logOf(slug, id, as)));
+    if (times.length) this.deps.shipTimes?.(p, await shipTiers(times, all, kept, (id) => this.logOf(slug, id, as), now));
     const shown: CiView['workflows'] = [];
     for (const w of workflows) {
       if (String(w.path ?? '').endsWith(`/${HEAVY_WORKFLOW}`)) continue; // minions' own commands: no verdict on main to show

@@ -41,7 +41,7 @@ if (!hasRail) { /* nothing enabled besides you: drop the slot and the swipe page
 
 ## Either way
 
-- The script asks Citadel for the person's contraptions (`GET /apps/_citadel/api/mine` on your own host, their own login: `{ name, citadel, apps: [{ name, title, icon, up }] }`) and draws nothing if there are none.
+- The script asks Citadel for the person's contraptions (`GET /apps/_citadel/api/mine` on your own host, their own login: `{ name, citadel, apps: [{ name, title, icon, up, url?, clipboard?, deployed?, requests? }] }`; `MyContraption` in `rail.d.ts`) and draws nothing if there are none.
 - It brings its own styles (classes `citadel-rail*`, as a constructed stylesheet, so a strict `style-src` CSP doesn't block it). It needs nothing else from you.
 - Your `icon` in Citadel's registry (Settings → Contraptions) is a path you serve, relative to your base: `/icon.svg` means `/apps/<name>/icon.svg`. Make it square and at least 72 px; it's shown at 34–36 px with rounded corners. With no icon you get a letter tile.
 - Picking an app opens it inside Citadel's window (next section); picking the one you're in does nothing (in the default mode it closes the switcher).
@@ -114,5 +114,5 @@ const drawers = initDrawers({
 
 ## Not here yet (the rail)
 
-- The list is fetched once per page load: someone newly enabled for a contraption sees it on their next load. Only a greyed-out app (down when the page loaded, say mid-restart) or an icon that failed to load is asked about again, every 15 s while the page is showing, and drawn again once it's back (#311).
-- No unread badges or per-app state on the icons.
+- The list is fetched once per page load: someone newly enabled for a contraption sees it on their next load. A greyed-out app (down when the page loaded, say mid-restart) is asked about again every 15 s while the page is showing, and drawn again once it's back (#311). An icon that failed to load is tried again every 15 s, up to eight times (about two minutes).
+- The only per-app state on an icon is its request count: the app's requests waiting on the person, shown as "9+" above nine. There are no unread badges.

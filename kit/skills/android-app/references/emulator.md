@@ -23,7 +23,7 @@ citadel-android down               # when you're done
   covers only `citadel-android`'s own calls, so a raw install can land mid-way through someone
   else's test. `install` is `-r -t`, an upgrade in place. On `INSTALL_FAILED_UPDATE_INCOMPATIBLE` it
   prints a hint: uninstall only a build that is yours.
-- `install`, `open`, `offline` and `sms` boot it first if needed.
+- `install`, `open`, `offline`, `sms` and `mic` boot it first if needed.
 - **Fake texts with `sms`, never `adb emu sms send`.** The console wants a token turns can't read, so
   plain `adb emu` answers "KO: unknown command". `sms` hands the text to the emulator's service on the
   host, which sends it. The sender is digits with an optional leading `+` (up to 20); the text is one
@@ -64,7 +64,7 @@ citadel-android down               # when you're done
   `adb -s emulator-5554 reverse tcp:<port> tcp:<port>`, then `http://127.0.0.1:<port>` in the phone.
   `10.0.2.2` inside the phone is the desktop, not perigee.
 - **The rail hides itself in a wrapper** (#935). A shell that loads the contraption (`server.url`) needs
-  nothing set: the kit's rail.js sees `window.Capacitor.isNativePlatform()` and draws no switcher rail, swipe
+  nothing set: Citadel's rail.js (`/apps/_citadel/rail.js`) sees `window.Capacitor.isNativePlatform()` and draws no switcher rail, swipe
   handle or Alt+` there. Only a non-Capacitor shell sets `CitadelApp` in its WebView's user agent
   (Capacitor's own option is `appendUserAgent`). Check it on the emulator: the page shows no left panel.
 - **A Capacitor shell's WebView.** The page's console is in logcat under the tags `Capacitor` and

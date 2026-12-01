@@ -28,7 +28,7 @@ _Avoid_: project, workspace
 
 **Member**:
 A person assigned to a scheme. Every member decides with the same authority.
-Code: `project_users`
+Code: `project_members`
 
 **Taskmaster**:
 The Claude a scheme's people talk to first. It starts, steers and closes minions and keeps track of them.

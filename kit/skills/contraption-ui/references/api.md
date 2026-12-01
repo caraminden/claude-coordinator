@@ -63,7 +63,7 @@ repo that isn't the scheme's.
 
 | Field | What | Rules |
 |---|---|---|
-| `name` | Slug in every path and the key folder; never changes | `^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$`; not `mine`, `turns`, `sessions`, `asks`, `relay` or `scheme-<n>` |
+| `name` | Slug in every path and the key folder; never changes | `^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$`; not `mine`, `turns`, `sessions`, `asks`, `relay`, `home`, `minions`, `media`, `openrouter`, `push`, `requests` (Citadel's own `/api/contraptions/` route words) or `scheme-<n>` |
 | `title` | Shown in the rail and in Citadel's messages | 1 to 60 characters |
 | `port` | Your server's port on 127.0.0.1 | 1024 to 65535 |
 | `icon` | A path for the rail's tile, from your base, like `/icon.svg` | Starts with `/`. Every contraption has one: left empty, a deploy fills it from your manifest's first PNG icon |
@@ -92,6 +92,7 @@ Citadel sets these on your service and its timers; `citadel-app.json` can't over
 | `PATH` | mise's shims, `~/.local/bin`, then the system's |
 | `CITADEL_HEAVY` | The command that runs a heavy step in a shared slot: `"$CITADEL_HEAVY" <command> [args...]` ("Heavy steps and disk use"). Set from your next install or deploy |
 | `MISE_TRUSTED_CONFIG_PATHS` | Your app's folder, then any paths your manifest adds |
+| `MISE_CEILING_PATHS` | Your app folder's parent, so mise stops there and never reads a `mise.toml` above it; set after your manifest's `env`, so a manifest value is overridden |
 
 The key folder (0700) holds two files (0600), rewritten whenever an admin rotates the keys:
 
@@ -800,8 +801,9 @@ A job: `{ id, machine, state, waits, kind, inputs, limit_s, when, reason, go, go
 run_s, gpu_busy_s, gpu_pct, vram_mb, log_tail, exit_code, error, outputs: [{ path, size, uploaded }],
 upload_bytes, created_at, started_at, ended_at }`. `state` is one of `needs-go`, `queued`,
 `starting`, `running`, `paused`, `uploading`, `done`, `failed`, `stopped`, `refused`; `waits` says
-why a queued one hasn't started ("machine offline", "outside job hours (opens 23:00 PST)",
-"behind job #N", "machine paused"). Poll `GET` for the end; there is no callback yet.
+why a queued one hasn't started ("machine is offline", "machine has its jobs paused", "machine is
+being removed", "machine failed its GPU Set up", "waiting for room", "outside job hours (opens 23:00
+PST)", "behind job #N"). Poll `GET` for the end; there is no callback yet.
 
 What the job writes to `/out` lands in your `DATA_DIR/jobs/<id>/` (2 GB per job, 20 GB of results
 per scheme; results older than 14 days are deleted). Another app's job answers 404. No home scheme
@@ -994,17 +996,25 @@ deploy:
 | Path | Exports |
 |---|---|
 | `theme.css` | The `--citadel-*` tokens, light and dark |
-| `rail.js`, `rail.d.ts` | `mountRail`, `hideRail`, `showRail`, `openRail`, `closeRail`, `leaveEdge`, `hasRail`, `railItems`, `opensApart`, `installMode`, `chromeIntent` |
+| `rail.js`, `rail.d.ts` | `mountRail`, `hideRail`, `showRail`, `refreshRail`, `openRail`, `closeRail`, `leaveEdge`, `hasRail`, `railItems`, `opensApart`, `installMode`, `chromeIntent`, `inNativeApp`, `FRAME`, `menu` |
 | `drawers.js`, `drawers.d.ts` | `initDrawers`, `NARROW`, `EDGE`, `classify`, `settleOpen`, `edgeSide` |
 | `appswitch.js` | Loaded by the rail (the Alt+` switcher) |
 | `reorder.js` | Loaded by the rail: drag (or Alt+Up and Alt+Down) to put your apps in your own order, saved to `PUT /api/me/order/apps` |
+| `extlinks.js`, `app-menu.js`, `pick-crop.js` | Loaded by the rail: links that open in Citadel's app view, the right-click menu, and its part picker |
 | `ui/base.css` | The `cui-*` parts |
-| `ui/markdown.js` | `renderMarkdown`, `markdownElement`, `updateMarkdown`, `markdownLine`, `slug`, `copyText` |
-| `ui/chat.js` | `mountChat`, `renderChat`, `chatModel`, `stepMark`, `gruntName`, `duration` |
+| `ui/markdown.js` | `renderMarkdown`, `markdownElement`, `updateMarkdown`, `markdownLine`, `slug`, `copyText`, `copyPayload`, `linkify`, `linkifyHtml` |
+| `ui/marks.js` | `COLOURS`, `lineWidth`, `drawMark`, `markSvg`, `MAX_MARKS`, `MAX_LABEL`, `parseMarks`, `marksTitle`, `marksOverlay` |
+| `ui/chat.js` | `mountChat`, `renderChat`, `chatModel`, `stepMark`, `gruntName`, `duration`, `RETRY_SAY` |
 | `ui/composer.js` | `mountComposer`, `fitHeight`, `listEnter`, `continueList` |
 | `ui/tip.js` | `mountTips`, `placeTip`, `TipCache` |
 | `ui/status.js` | `statusSlot`, `steadyLabel`, `toast`, `statusSlotHtml`, `statusTextHtml`, `statusWorkingHtml`, `steadyLabelHtml` |
-| `ui/dialog.js` | `mountDialogs` |
+| `ui/dialog.js` | `mountDialogs`, `openDialog` |
+| `ui/menu.js` | `mountMenus`, `openMenu`, `closeMenu`, `menuOpen`, `placeMenu` |
+| `ui/media.js` | `lightbox`, `scrubber`, `panner`, `clock` |
+| `ui/state.js` | `loadingLine`, `failedLine`, `emptyState`, `tabs` |
+| `ui/request.js` | `requestFrame`, `requestList` |
+| `ui/update.js` | `mountUpdate`, `checkUpdate` |
+| `ui/visible.js` | `pollWhileVisible` |
 | `ui/optimistic.js` | `optimistic` |
 | `ui/upload.js` | `mountUpload`, `startUpload`, `droppedFiles`, `formatBytes` |
 
@@ -1013,9 +1023,11 @@ contract test holds them. How to use each one is in this skill's SKILL.md table 
 it links. `ui/chat.js` takes the turn API's events above as they come.
 
 The rail draws from `GET /apps/_citadel/api/mine` on your own host (the browser's own login, not
-your key): `{ name, citadel, apps: [{ name, title, icon, up }] }`, the person's name, Citadel's
-address (null when you're on Citadel's host), and the apps enabled for them, `up` false when its
-service doesn't answer. Their icons come from `/apps/_citadel/icon/<name>`, fetched by Citadel.
+your key): `{ name, citadel, apps: [{ name, title, icon, up, url?, clipboard?, deployed?, requests? }] }`,
+the person's name, Citadel's address (null when you're on Citadel's host), and the apps enabled for
+them, `up` false when its service doesn't answer; `url` is the app's own address when apps have a
+domain, `deployed` its last deploy's time, `requests` its requests waiting on the person
+(`MyContraption` in `rail.d.ts`). Their icons come from `/apps/_citadel/icon/<name>`, fetched by Citadel.
 
 ## Heavy steps and disk use
 

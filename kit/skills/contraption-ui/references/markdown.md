@@ -15,7 +15,8 @@ cell.innerHTML = linkify(record.source);          // plain text, escaped, its UR
 Options (each optional): `breaks` (keep single line breaks: chat true, documents false),
 `streaming` (holds back a half table row and a header without its separator, a bare list marker;
 closes a half `**`, `` ` `` or `[link`), `headingBase` (the level `#` draws as: 3 by default so a
-reply sits under your page's headings; a document passes 1), and hooks `link(href, html)`,
+reply sits under your page's headings; a document passes 1), `drawMarks` (a "Draw on it" button,
+`button.cui-marks-draw`, on a marked image; false by default), and hooks `link(href, html)`,
 `image(href, alt, title)`, `text(html)` returning HTML.
 
 Marked pictures (#960): an image whose title is a marks title draws its marks over the picture, with a
@@ -34,11 +35,12 @@ the picture plain. Tell your app's agent this in its prompt if it should point a
   else is an inert `span.cui-link`. A `link` hook for your own paths should still never use `target="_top"`:
   inside Citadel's frame that takes the person out of Citadel.
 - Fenced code blocks drawn by `markdownElement`/`updateMarkdown` get a Copy button
-  (`.cui-copy`, top right, shown on hover; always on a phone) that copies the code exactly. For
+  (`.cui-copy`, top right, shown on hover; always on a phone) that copies the code exactly (a shell-tagged block without its
+  trailing newlines, so a paste doesn't run on Enter twice). For
   your own Copy buttons, `copyText(text)` resolves whether it worked and also works on plain http and in Citadel's
   frame, which gives an app no clipboard rights of its own (#1086): call it from the click itself, never on load.
-- A fence tagged with where it runs gets a coloured header saying so (#898): `powershell-admin` (amber, "Run as
-  administrator"), `powershell` (`ps1`, `pwsh`), `wsl`, `fish` (perigee), `bash` (`sh`, `zsh`, `shell`, `console`), `cmd`.
+- A fence tagged with where it runs gets a coloured header saying so (#898): `powershell-admin` (`pwsh-admin`, `ps1-admin`, `admin-powershell`; amber, "Run as
+  administrator"), `powershell` (`ps1`, `pwsh`), `wsl`, `fish` (perigee), `bash` (`sh`, `zsh`, `shell`, `console`), `cmd` (`bat`).
   Any other tag draws plain. **Rule for agents: every command a person runs by hand goes in its own fenced block
   tagged with where it runs (`powershell-admin`, `powershell`, `wsl`, `fish` on perigee, `bash`, `cmd`), one shell per block.**
 - Styles come only through `markdownElement`/`updateMarkdown`; `renderMarkdown` alone is a string,

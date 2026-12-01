@@ -43,9 +43,10 @@ reaches you on Citadel's next deploy. Dev copies fetch them from the live Citade
 | `ui/status.js` (+ `.d.ts`) | A status line that's always there, a button label that keeps its width, a toast (with a Retry, or an Undo that Ctrl-Z presses too), and the headless check that nothing moved | ES module import, needs base.css; [references/status.md](references/status.md) |
 | `ui/state.js` (+ `.d.ts`) | The four states a page draws: `loadingLine`, `failedLine` (with Retry), `emptyState`, and `tabs` (a tablist with arrow keys) | ES module import, needs base.css |
 | `ui/media.js` (+ `.d.ts`) | Pictures and clips: `lightbox()` (one at a time, ‹ › and ←/→, a filmstrip; a dialog or inside your own box), `scrubber()` (a clip's frame strip, seek bar and Start/End pins) and `panner()` (a panorama that pans, with a mini-map). The lightbox shows every picture whole unless you opt in to panning: `lightbox(items, { pan: true })`, or `pan`/`onPan` on an item; only real panoramas should. They store nothing: pins and pan directions come in as options and go out through callbacks, and `update()` rolls a failed save back. `scrubber` options: `order: 'refuse'` + `onRefuse` (a crossing pin is turned down, not dropping the other), `stopAtEnd: false`, `pinKeys` (move or drop S/E, the tooltip follows), `onUser(play\|pause\|seek)` (a person's, not the app's own calls). `panner` options: `once` + `onLeg`/`onProgress`, `onPause(paused)` (a person's), `onFit(fits)` and `.fits`, and `.overlay` (`.cui-pan-over`, over the picture above the bar, presses pass through). Use these, never a second viewer | ES module import, needs base.css; types and options in `media.d.ts`; live demo in the design-system home |
-| `ui/optimistic.js` (+ `.d.ts`) | `optimistic()`: a click shows its result at once and sends behind it; a failure rolls back that item with a Retry toast (rule 23) | ES module import, needs base.css; [references/status.md](references/status.md#optimistic-actions) |
+| `ui/optimistic.js` (+ `.d.ts`) | `optimistic()`: a click shows its result at once and sends behind it; a failure rolls back that item with a Retry toast (rule 23) | ES module import, needs base.css; [references/status.md](references/status.md#optimistic-actions-uioptimisticjs) |
 | `ui/upload.js` (+ `.d.ts`) | `mountUpload()`: big files and folders into your `DATA_DIR`, any size, in resumable chunks, with progress, pause and resume; `startUpload()` for one file | ES module import, needs base.css; [references/upload.md](references/upload.md) |
 | `ui/request.js` (+ `.d.ts`) | The request frame: `requestFrame()` is the one frame every page a minion's request links to wears (who asks and why, your line and steps, your middle in its `slot`, Can't do it and Send, then the sent, answered-in-Citadel and cancelled states); `requestList()` your requests list and its empty state. Use it, never a request page of your own | ES module import, needs base.css; [references/request.md](references/request.md) |
+| `ui/marks.js` (+ `.d.ts`) | Marks on a picture: boxes, arrows, pens, pins and labels (`drawMark`, `markSvg`, `parseMarks`); `renderMarkdown` draws them by itself | ES module import, only to draw or read marks yourself |
 | `ui/visible.js` (+ `.d.ts`) | `pollWhileVisible(fn, ms)`: `setInterval` that rests while the tab is hidden and refreshes once at once when it is shown (rule 26) | ES module import |
 | `ui/update.js` (+ `.d.ts`) | `mountUpdate()`: a Capacitor app's "Update the app" banner when Citadel has published a newer APK | ES module import, needs base.css; the `citadel:android-app` skill, Delivery |
 | Not a file: a section that opens and shuts, a number that changes | `<details>`/`<summary>`; `font-variant-numeric: tabular-nums` and a `min-width` in `ch` | [references/component-checks.md](references/component-checks.md#disclosure-a-section-that-opens-and-shuts); [references/status.md](references/status.md) |
@@ -165,7 +166,7 @@ The check: squint at the phone and desktop shots in both modes. Name the view's 
 should see the accent, the cards and where each status sits, and count at least three hues besides
 the status tones (the accent, accent-2, a category hue) on any view with a list or two cards. Fewer
 is the bland default this section exists to stop: add the tints, icon tiles, tags and stat tiles
-above until it passes. The critic's `ui-screenshots` rubric fails both (`citadel:critique`).
+above until it passes. The critic's `ui-screenshots` rubric fails the hue count (`citadel:critique`).
 
 ## The rules
 
@@ -276,7 +277,7 @@ above until it passes. The critic's `ui-screenshots` rubric fails both (`citadel
     not a poll. Citadel also gzips your plain static files and gives them an ETag with `no-cache` (answered by your
     server with no `Cache-Control` or `ETag` of its own: set yours and Citadel leaves them alone).
 
-26. **Live updates: a plain `EventSource`.** #1376, 2026-11-20. Citadel's proxy keeps it alive
+27. **Live updates: a plain `EventSource`.** #1376, 2026-11-20. Citadel's proxy keeps it alive
     across your app's restarts and Citadel's (it never answers a stream with a 502), so write no
     reconnect code; catch up on what was missed in `onopen`.
     [references/api.md](references/api.md#requests-from-browsers-the-appsname-proxy).

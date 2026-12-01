@@ -70,7 +70,7 @@ mock.picks({ collection: 'questions', options: ['yes', 'no'], root: document.get
 - Each person's pick is saved under their own `by`, so to pick between takes per person, build one
   row (one `data-pick` item) per person in the same collection.
 - One collection per question set; two sets on a page need two collections or separate roots.
-- The item gets `.picked` and `data-mk-v` when chosen, for styling.
+- The item gets `data-mk-v` when chosen, and `.picked` unless the choice is `cut` or `no`, for styling.
 - The buttons are one segmented control, and each choice wears its tone: `go`, `yes`, `keep` and
   `pick` are good with a drawn tick, `later`, `maybe` and `rework` warn with a ring, `skip`, `no`
   and `cut` bad with a cross. Use those values where they fit; any other value gets the accent, on
@@ -83,13 +83,11 @@ Comes with the first picks set: counts picks and notes, and **Send picks** posts
 line per pick straight into your chat as the person who pressed it, which wakes you (`citadel.send`,
 only from a click). A shared-folder page's Send goes to the minion that last linked it, else the
 Taskmaster. Send also settles that minion's choices card for the page (`ask_question` with `doc`:
-the card that opens it). The dock shows Sent at once; a failure takes it back with a toast and Retry, which sends the picks as they are by then. A Send takes at most 10,000 characters. It sticks to In Citadel's viewer a successful Send closes the viewer on the chat (`citadel.send(text, { keepOpen: true })` keeps it open).
-the bottom once anything is picked.
+the card that opens it). The dock shows Sent at once; a failure takes it back with a toast and Retry, which sends the picks as they are by then. A Send takes at most 10,000 characters. It sticks to the bottom once anything is picked. In Citadel's viewer a successful Send closes the viewer on the chat (`citadel.send(text, { keepOpen: true })` keeps it open).
 
-In Citadel's viewer, a page with a dock also lets people draw on its pictures (#946): a click on any
-`<img>` (also one linked to its own file; not one in a button, or a link to another page) opens it in a
-modal over the page (dimmed behind, X, click outside or Esc to close). In Citadel's viewer the modal has a
-"Draw on it" button: a pen, arrow and box in red or yellow, and Done puts the marked copy in its place. Send then carries the marked copies as pictures in
+On every kit page, a click on any `<img>` (also one linked to its own file; not one in a button, or a
+link to another page) opens it in a modal over the page (dimmed behind, X, click outside or Esc to close).
+In Citadel's viewer, on a page with a dock, the modal also has a "Draw on it" button (#946): a pen, arrow and box in red or yellow, and Done puts the marked copy in its place. Send then carries the marked copies as pictures in
 your chat (at most 6), with a "Marked pictures (attached)" line naming each by its `alt`, else its file
 name. So give screenshots a short `alt`, and keep them in the page's own files (another site's picture
 can't be drawn on).
@@ -125,5 +123,6 @@ section to choose its hue yourself; a page with no `<section>`s gets none.
 | `mk-figure` > `mk-frame` or `img`, `figcaption` | A picture or a live mini screen |
 | `mk-table-wrap` > `mk-table`; `mk-yes` `mk-no` `mk-meh`; `.num` | Tables that scroll on a phone |
 | `mk-log` > `li` with `time`, `q` | Decisions log |
+| `mk-item` (on a `data-pick` element) | A pickable option or question: places its pick bar |
 | `mk-swatches` > `mk-swatch` > `mk-chipcolor`; `mk-specimen` > `mk-show` + `mk-about`; `mk-lives` | Design-system home |
 | `mk-btn` (`.primary`), `mk-muted`, `pixel` | Buttons, quiet text, pixel art |

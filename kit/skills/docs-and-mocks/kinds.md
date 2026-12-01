@@ -1,4 +1,6 @@
-# The three kinds and their shapes
+# The kinds and their shapes
+
+The review page, design doc and design-system home are below. Prototype: `prototypes.md`.
 
 Every kind opens with the same header (`starter/doc.html` has it): a kicker (scheme · kind · minion),
 the title as the question or the thing, a meta line with the status chip, the date and what it builds

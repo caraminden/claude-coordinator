@@ -201,7 +201,7 @@ Keep the order `sm` < `radius` < `lg`, and the square tags of rule 5 stay 4 px:
 :root {
   --citadel-radius-sm: 3px; --citadel-radius: 4px; --citadel-radius-lg: 6px;
 }
-h1, h2, h3, .cui-topbar-title { font-family: "Fraunces", var(--citadel-font); }
+h1, h2, h3 { font-family: "Fraunces", var(--citadel-font); }
 ```
 
 Load a face from your own app (never a CDN), with a fallback to `--citadel-font`. Body text, sizes

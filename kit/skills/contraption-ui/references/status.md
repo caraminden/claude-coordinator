@@ -20,7 +20,7 @@ save.current;                                  // 'saving'
 
 toast('Copied the link');                      // in passing: the top layer, bottom centre, 4 s or a tap
 toast('Couldn\'t copy', { tone: 'danger', ms: 6000 });
-toast('Couldn\'t save', { action: { label: 'Retry', run: save } });  // a button after the text; it sends the toast away
+toast('Couldn\'t save', { action: { label: 'Retry', run: () => saveAgain() } });  // a button after the text; it sends the toast away
 toast('Deleted 3 todos', { undo: { run: restore } });  // Undo, and Ctrl-Z (Cmd-Z) presses it too: see below
 toast('Saved', { onHide: () => {} });          // called once when this toast goes, however it goes
 const t = toast('Uploading…', { ms: 60000 }); t.hide();  // hides it, if it's still the one showing

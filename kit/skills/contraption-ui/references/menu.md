@@ -7,8 +7,9 @@ it for their right-click menu (#1663); its look is `.cui-menu` in base.css.
 
 A page that loads `/apps/_citadel/rail.js` gets Citadel's right-click menu with nothing else to do (#1665): Point at
 this and Point and draw… (inside Citadel's frame: the chip lands in Citadel's chat box, with a crop), Copy for a
-selection, Open and Copy link address on a link, and Copy link and Reload for the page. In the desktop app it ends
-with Inspect (Ctrl+Shift+I). Add your own items for your own things; they sit under a "From <your app>" line:
+selection, Open, Open in a new tab (browser only) and Copy link address on a link, Copy text on your own item's
+element, a Part menu for any other part of the page, and Copy link and Reload for the page. In the desktop app it
+ends with Reload and Inspect (Ctrl+Shift+I). Add your own items for your own things; they sit under a "From <your app>" line:
 
 ```js
 // After rail.js has loaded (it sets window.citadel.menu), or: import { menu } from '/apps/_citadel/rail.js';
@@ -32,7 +33,7 @@ mountMenus({                      // once per page; returns an unmount function
     const row = target.closest('.build-row');
     if (!row) return null;        // null: the browser's own menu
     return {
-      kind: 'Build', hue: 'var(--cat-2)', name: row.dataset.name,  // the header: a hued chip and a name
+      kind: 'Build', hue: 'var(--citadel-cat-2)', name: row.dataset.name,  // the header: a hued chip and a name
       items: [
         { label: 'Open', icon: '↗', run: () => open(row.dataset.id) },
         { label: 'Copy link', icon: '🔗', run: () => copy(row.href) },

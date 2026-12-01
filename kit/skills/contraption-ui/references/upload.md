@@ -31,7 +31,7 @@ It draws (base.css's `cui-upload`):
   `accept` doesn't take.
 
 Files go one at a time. A dropped connection or a server error retries on its own with backoff from the
-server's offset; after 8 failures in a row, or a refusal (507: the server is near its disk floor), the
+server's offset; after 8 retries (the 9th failure in a row), or a refusal (507: the server is near its disk floor), the
 row pauses with the reason under it and **Resume** carries on. A reload loses the queue, but the same
 file picked again within 3 days resumes where it got to.
 

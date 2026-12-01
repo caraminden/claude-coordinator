@@ -97,7 +97,7 @@ when look variants belong in the real app instead, in [`prototypes.md`](prototyp
    page saves them through `window.claude.use('db')` (as on claude.ai), `localStorage` or
    `citadel.storage`; the kit's Send dock is the only answer button ([`mockkit.md`](mockkit.md)).
 9. **Write the decision back into the page:** status `decided`, the person's words quoted with the
-   date in its decisions log, the losing takes left in place. A page replaced by a newer one gets
+   date in its decisions log (a review page adds one: `<ol class="mk-log">`, as in `starter/doc.html`), the losing takes left in place. A page replaced by a newer one gets
    status `superseded` and a banner linking it. Where pages live and how a living home stays true:
    [`homes.md`](homes.md).
 

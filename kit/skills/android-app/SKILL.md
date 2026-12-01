@@ -68,8 +68,9 @@ an app with its own copies of these moves onto it (deletes them; MainActivity go
 
 ## Pinned versions
 
-Installed: `platforms;android-36`, `build-tools` 36.1.0 and 35.0.0 (the Android Gradle Plugin
-8.13's default, which Capacitor 8 uses), and `platform-tools`.
+Installed (named as `PACKAGES` in `tools/android/install-sdk.sh` writes them): `platform-tools`,
+`build-tools/36.1.0`, `build-tools/35.0.0` (the Android Gradle Plugin 8.13's default, which Capacitor 8 uses),
+`platforms/android-36`, `emulator` and `system-images/android-36/google_apis/x86_64`.
 
 - Keep `compileSdk` at 36. Don't bump compileSdk, the Android Gradle Plugin or `buildToolsVersion`
   to a version that isn't installed.

@@ -1450,6 +1450,46 @@ test("on Gemini (#2588) an app turn runs agy through the shim and its hook with 
   }
 });
 
+test("a session that moves straight between Codex and Gemini hands each the other one's turns (#2588)", async () => {
+  rmSync(agyLog, { force: true });
+  rmSync(codexLog, { force: true });
+  const hookCmd = `${process.execPath} ${join(import.meta.dirname, '..', 'deploy', 'claude-container', 'gemini', 'citadel-hook.mjs')}`;
+  const place = places.place;
+  places.place = (uid, ...rest) => {
+    const p = place(uid, ...rest);
+    return p && !p.host ? { ...p, env: { ...p.env, HOME: geminiHome, CITADEL_GEMINI_BIN: agyBin, CITADEL_GEMINI_HOOK: hookCmd, CITADEL_CODEX_BIN: codexBin, CODEX_HOME: join(root, 'codex-home') } } : p;
+  };
+  turns.codexWhy = () => null;
+  turns.geminiWhy = () => null;
+  const ask = { person: josh.id, session: 'swap', mcp: [{ name: 'mandate', path: '/mcp' }] };
+  const codexSaid = () =>
+    jsonLines(codexLog)
+      .filter((c) => c.method === 'turn/start')
+      .at(-1)
+      .params.input.map((i: { text: string }) => i.text)
+      .join('\n');
+  try {
+    store.setSetting(codexSwitchKey(josh.id), true);
+    assert.equal((await turn(mandate, { ...ask, prompt: 'SWAP CODEX one' }))[0].data.provider, 'codex');
+    store.deleteSetting(codexSwitchKey(josh.id));
+    store.setSetting(geminiSwitchKey(josh.id), true);
+    assert.equal((await turn(mandate, { ...ask, prompt: 'SWAP GEMINI two' }))[0].data.provider, 'gemini');
+    assert.match(jsonLines(agyLog).at(-1).said, /SWAP CODEX one[\s\S]*CODEX MOVED IT[\s\S]*SWAP GEMINI two/, "Gemini starts from Codex's turns");
+    assert.equal(store.getSetting(`codex:contraption:${mandate.id}:${josh.id}:swap`), null, "Codex's thread missed Gemini's turn, so it goes");
+    store.deleteSetting(geminiSwitchKey(josh.id));
+    store.setSetting(codexSwitchKey(josh.id), true);
+    await turn(mandate, { ...ask, prompt: 'SWAP CODEX three' });
+    assert.ok(readFileSync(codexLog, 'utf8').split('"thread/start"').length === 3, 'a new Codex thread, not the stale one');
+    assert.match(codexSaid(), /SWAP CODEX one[\s\S]*SWAP GEMINI two[\s\S]*GEMINI MOVED IT/, "and it has both runners' turns, in order");
+  } finally {
+    store.deleteSetting(codexSwitchKey(josh.id));
+    store.deleteSetting(geminiSwitchKey(josh.id));
+    turns.codexWhy = () => "Codex isn't set up on this server";
+    turns.geminiWhy = () => "Gemini isn't set up on this server";
+    places.place = place;
+  }
+});
+
 test('Gemini app turns take images only on Claude, as Codex', async () => {
   turns.geminiWhy = () => null;
   try {

@@ -636,10 +636,7 @@ export class ContraptionTurns {
     // One log for both runners' turns, in the order they ran (the folder keeps Codex's name, so sessions open on Codex carry on).
     const logFile = codexLogFile(where.onHost, req.session);
     if (req.fresh) await this.dropAlt(keys, logFile);
-    // The other runner's thread missed this one's turns: the next turn there starts a new one from the hand-over.
-    if (alt) this.store.deleteSetting(keys[alt === 'codex' ? 'gemini' : 'codex']);
-    const altSession = alt ? this.store.getSetting<CodexSession>(keys[alt]) : null;
-    // The runner of the turns off Claude since its last good turn, if any.
+    // The runner of the turns off Claude since its last good turn, if any: their log goes to Claude, or to the other runner.
     const offClaude: Alt | null = this.store.getSetting(keys.codex) ? 'codex' : this.store.getSetting(keys.gemini) ? 'gemini' : null;
     let altLog = '';
     try {
@@ -647,6 +644,9 @@ export class ContraptionTurns {
     } catch {
       // No Codex or Gemini turn logged anything yet.
     }
+    // The other runner's thread missed this one's turns: the next turn there starts a new one from the hand-over.
+    if (alt) this.store.deleteSetting(keys[alt === 'codex' ? 'gemini' : 'codex']);
+    const altSession = alt ? this.store.getSetting<CodexSession>(keys[alt]) : null;
     // Resume the name's session unless asked for a fresh one, or its transcript is gone (a relinked Claude).
     const known = blind ? null : this.store.contraptionSession(c.id, req.person, req.session);
     const transcript = known ? transcriptPath(where.configDir, where.cwd, known.claude_session) : null;
@@ -697,7 +697,8 @@ export class ContraptionTurns {
     // Citadel's own media server (#732), over HTTP on the address machine proxies use, with the turn's token.
     if (req.media) config.mcpServers[MEDIA_SERVER] = { type: 'http', url: `${this.apiUrl()}/api/contraption-media/mcp`, headers: { Authorization: `Bearer ${live.token}` } };
     await secret('mcp.json', JSON.stringify(config));
-    const system = [req.system, codex ? '' : toolNamesPrompt(Object.keys(config.mcpServers)), machinesPrompt(machines)].filter(Boolean).join('\n\n');
+    // Claude Code's own rule for tool names: Codex and Gemini call MCP tools their own way (geminiAppNote).
+    const system = [req.system, alt ? '' : toolNamesPrompt(Object.keys(config.mcpServers)), machinesPrompt(machines)].filter(Boolean).join('\n\n');
     if (system) await secret('system.md', system);
     let hook = null;
     if (req.agents) {

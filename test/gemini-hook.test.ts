@@ -71,6 +71,7 @@ test("an app's turn (#2588, mode contraption) gets only its own MCP servers, and
   await appRun('call_mcp_tool', { ServerName: 'mandate', ToolName: 'list', Arguments: {} });
   await appRun('mcp_mandate_list', {});
   await appRun('search_web', { query: 'x' }, true);
+  await appRun('finish', {});
   for (const [name, args] of [
     ['run_command', { CommandLine: 'ls' }],
     ['read_file', { Path: `${worktree}/README.md` }],

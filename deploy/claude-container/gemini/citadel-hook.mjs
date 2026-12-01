@@ -58,6 +58,8 @@ export async function check(input, cfgFile) {
 
   if (mode === 'contraption') {
     if (tool === 'search_web' && web === true) return;
+    // agy's own turn-flow tools touch nothing.
+    if (tool === 'finish' || tool === 'wait' || tool === 'wait_5_seconds') return;
     const own = tool === 'call_mcp_tool' ? String(args.ServerName ?? '') : (servers.filter((s) => tool.startsWith(`mcp_${s}_`)).sort((a, b) => b.length - a.length)[0] ?? '');
     if (own && servers.includes(own)) return;
     deny(`${tool || 'This tool'} is off: this app's turn runs only its own tools${servers.length ? ` (${servers.map((s) => `mcp__${s}`).join(', ')})` : ''}.`);

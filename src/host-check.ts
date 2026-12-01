@@ -27,10 +27,16 @@ const JUDGE = /^[a-z0-9][a-z0-9-]{0,40}$/;
 /** The flake counter's 3 days take about 600 s (#2075). The answer beats past the MCP server's 5-minute fetch (slowJson). */
 export const REPLAY_TIMEOUT = 900_000;
 
-const run = (bin: string, args: string[], input: string | null = null, timeout = 30_000, where: { cwd?: string; env?: Record<string, string> } = {}) =>
+/** What a check says about itself beside its text: `failed` when its command exited non-zero, as on a SQL error (citadel-db's exit, #2539). */
+export interface CheckEnd {
+  failed?: boolean;
+}
+
+const run = (bin: string, args: string[], input: string | null = null, timeout = 30_000, where: { cwd?: string; env?: Record<string, string> } = {}, end: CheckEnd = {}) =>
   new Promise<string>((ok) => {
     const child = execFile(bin, args, { timeout, killSignal: 'SIGKILL', maxBuffer: 8 * 1024 * 1024, ...where }, (err, out, errText) => {
       const text = `${out}${errText ? `${out ? '\n' : ''}${errText}` : ''}`.trimEnd();
+      if (err) end.failed = true;
       // 124: coreutils timeout stopped it (judge_replay). A signal from anyone else (a restart) must not read as a whole report.
       const why = err?.killed ? `(stopped after ${timeout / 1000} s)` : bin === 'timeout' && err?.code === 124 ? `(stopped after ${args[2]} s)` : err?.signal ? `(cut off by ${err.signal}, as by a restart of the server: run it again)` : err && !text ? String(err.message) : '';
       const all = [text, why].filter(Boolean).join('\n') || '(no output)';
@@ -40,13 +46,13 @@ const run = (bin: string, args: string[], input: string | null = null, timeout =
   });
 
 /** Run one check from a tool call's arguments; a bad argument is a 400 that says what to send. */
-export function hostCheck(opts: HostCheckOptions, body: Record<string, unknown>): Promise<string> {
+export function hostCheck(opts: HostCheckOptions, body: Record<string, unknown>, end: CheckEnd = {}): Promise<string> {
   const unit = body?.unit === undefined ? null : String(body.unit);
   if (unit !== null && !UNIT.test(unit)) throw new HttpError(400, 'unit must be a systemd unit name, like claude-coordinator.service');
   switch (body?.what) {
     case 'db': {
       if (typeof body.sql !== 'string' || !body.sql.trim() || body.sql.length > 20_000) throw new HttpError(400, 'sql must be one SQL statement (at most 20,000 characters)');
-      return run(process.execPath, [join(import.meta.dirname, 'db-view.ts'), opts.db], body.sql);
+      return run(process.execPath, [join(import.meta.dirname, 'db-view.ts'), opts.db], body.sql, undefined, {}, end);
     }
     case 'journal': {
       const lines = body.lines === undefined ? 100 : Number(body.lines);
@@ -66,6 +72,12 @@ export function hostCheck(opts: HostCheckOptions, body: Record<string, unknown>)
     default:
       throw new HttpError(400, 'what must be db, journal, status, units or judge_replay');
   }
+}
+
+/** The route's answer: the check's text, and `failed` when its command exited non-zero, as on a SQL error, for citadel-db's exit (#2539). */
+export async function hostCheckAnswer(opts: HostCheckOptions, body: Record<string, unknown>): Promise<{ output: string } & CheckEnd> {
+  const end: CheckEnd = {};
+  return { output: await hostCheck(opts, body, end), ...end };
 }
 
 const exists = (path: string) =>

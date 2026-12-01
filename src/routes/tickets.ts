@@ -26,7 +26,7 @@ import { unsealedBy } from '../held-mail.ts';
 import { buildBranchLater } from '../workspace.ts';
 import { historyPage } from '../history.ts';
 import { factsText, liveFacts } from '../live-facts.ts';
-import { hostCheck } from '../host-check.ts';
+import { hostCheckAnswer } from '../host-check.ts';
 import { shipRisk, shipRiskText } from '../ship-risk.ts';
 import { GLOBAL_OWNER } from '../properties.ts';
 import { landArgs } from '../land.ts';
@@ -1672,10 +1672,7 @@ export const ticketRoutes: Route[] = [
       const own = body?.what === 'judge_replay' && caller!.kind === 'ticket' && caller!.cwd ? caller! : null;
       const worktree = own ? { cwd: own.cwd!, env: app.runner.hostEnv(own, bearer(req)) } : null;
       // A slow judge's replay outlasts the MCP server's fetch unless the answer beats (#2100).
-      return slowJson(
-        res,
-        hostCheck({ db: join(app.dataDir, 'coordinator.db'), systemctl, journalctl, worktree }, body).then((output) => ({ output })),
-      );
+      return slowJson(res, hostCheckAnswer({ db: join(app.dataDir, 'coordinator.db'), systemctl, journalctl, worktree }, body));
     },
   },
   {

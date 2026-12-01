@@ -23,6 +23,9 @@ fetch(`${api.replace(/\/$/, '')}/api/host-check`, {
     if (!res.ok) fail(1, answer.error ?? `the server said ${res.status}`);
     // A slow answer's 200 goes out before the query ends (slowJson), so a restart mid-way leaves a body with no output.
     if (typeof answer.output !== 'string') fail(1, 'the read was cut off before it answered (a restart of the server does that): run it again');
-    process.stdout.write(answer.output.endsWith('\n') ? answer.output : `${answer.output}\n`);
+    const text = answer.output.endsWith('\n') ? answer.output : `${answer.output}\n`;
+    // A statement sqlite refused (a typo, a masked table): its message on stderr and a failing exit, as sqlite3 does.
+    (answer.failed ? process.stderr : process.stdout).write(text);
+    if (answer.failed) process.exitCode = 1;
   })
   .catch((err) => fail(1, `couldn't reach the server at ${api}: ${err?.cause?.code ?? err?.message ?? err}`));

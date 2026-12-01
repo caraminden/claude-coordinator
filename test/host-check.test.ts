@@ -9,7 +9,7 @@ import { after, test } from 'node:test';
 import { spawn } from 'node:child_process';
 import { Store } from '../src/db.ts';
 import { SECRET } from '../src/db-view.ts';
-import { hostCheck } from '../src/host-check.ts';
+import { hostCheck, hostCheckAnswer } from '../src/host-check.ts';
 import { slowJson } from '../src/http.ts';
 import { runShipTool } from '../src/mcp-ship.ts';
 import { turnStore } from '../src/pool-context.ts';
@@ -50,6 +50,15 @@ test('the database reads as sqlite3 prints it, with every secret [hidden]', asyn
   assert.equal(await sql('SELECT name, identity_public, identity_private, key_hash FROM contraptions'), 'name|identity_public|identity_private|key_hash\nmandate|PUB|[hidden]|[hidden]');
   assert.match(await sql('PRAGMA table_info(users)'), /password_hash/);
   assert.equal(await sql('SELECT 1 WHERE 0'), '(no rows)');
+  // A statement sqlite refuses says so beside its text, so citadel-db can exit non-zero (#2539).
+  const bad = { failed: false };
+  assert.match(await hostCheck(opts, { what: 'db', sql: 'SELECT * FROM no_such_table' }, bad), /no such table/);
+  assert.equal(bad.failed, true);
+  const good: { failed?: boolean } = {};
+  await hostCheck(opts, { what: 'db', sql: 'SELECT 1' }, good);
+  assert.equal(good.failed, undefined);
+  assert.deepEqual(await hostCheckAnswer(opts, { what: 'db', sql: 'SELECT 1 AS one' }), { output: 'one\n1' }, 'the route answers without failed');
+  assert.equal((await hostCheckAnswer(opts, { what: 'db', sql: 'SELEC 1' })).failed, true);
 });
 
 test('the real tables, writes, ATTACH and setting pragmas are refused', async () => {
@@ -188,6 +197,8 @@ test('host_check is offered on a container turn and a machine turn, not a host t
   assert.ok(machine, 'a machine turn is offered host_check');
   assert.doesNotMatch(machine.description, /runs in a container|mounted read-only/);
   assert.match(machine.description, /citadel-db/);
+  // A person's own login can put a container on a lent machine: the machine wins, as nothing is mounted there.
+  assert.doesNotMatch((await tool({ COORDINATOR_CONTAINER: '1', COORDINATOR_MACHINE_TURN: '1' }))!.description, /runs in a container|mounted read-only/);
 });
 
 test('citadel-db sends its SQL as a db check with the turn token, prints the rows, and fails with the refusal or an unreachable server (#2539)', async (t) => {
@@ -200,6 +211,7 @@ test('citadel-db sends its SQL as a db check with the turn token, prints the row
     const send = (status: number, data: object) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
     if (req.url !== '/api/host-check') return send(404, { error: 'no route' });
     if (body.sql === 'refuse') return send(403, { error: 'Only a Citadel admin may read the database' });
+    if (body.sql === 'typo') return send(200, { output: 'no such table: tickts', failed: true });
     send(200, { output: 'count(*)\n42' });
   });
   await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
@@ -220,11 +232,12 @@ test('citadel-db sends its SQL as a db check with the turn token, prints the row
   const refused = await run(['refuse'], env);
   assert.equal(refused.code, 1);
   assert.match(refused.err, /Only a Citadel admin may read the database/);
+  assert.deepEqual(await run(['typo'], env), { code: 1, out: '', err: 'no such table: tickts\n' }, 'a statement sqlite refused fails, its message on stderr');
   const down = await run(['SELECT 1'], { ...env, COORDINATOR_API: 'http://127.0.0.1:9' });
   assert.equal(down.code, 1);
   assert.match(down.err, /couldn't reach the server/);
   assert.equal((await run([], env)).code, 2, 'no SQL is a usage error');
   assert.equal((await run(['SELECT', '1'], env)).code, 2, 'unquoted SQL is a usage error, not half a query');
   assert.match((await run(['SELECT 1'], {})).err, /no Citadel server here/);
-  assert.equal(asked.length, 2);
+  assert.equal(asked.length, 3);
 });

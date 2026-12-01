@@ -52,8 +52,9 @@ export function oversizeOf(scheme: { id: number; name: string; rust?: boolean },
     const lenders = pcs.length ? pcs : can;
     if (!lenders.length) continue;
     const threads = (m: PoolPc) => m.cap ?? m.limit;
-    // Its CI room as the placer counts a PC's (most): its share, less what its owner keeps for themselves.
-    const room = (m: PoolPc) => Math.floor(threads(m) * (m.share ?? POOL.pcShare)) - (m.keep ?? 0);
+    // Its CI room as the placer counts a PC's (most), less what its owner keeps; the steady share, not a busy owner's
+    // (m.share), which comes and goes and would open the problem again, and wake the Taskmaster, each time.
+    const room = (m: PoolPc) => Math.floor(threads(m) * POOL.pcShare) - (m.keep ?? 0);
     const small = lenders.reduce((a, b) => (room(b) < room(a) ? b : a));
     const line = Math.max(1, Math.floor(room(small) / BESIDE));
     const size = learnedSize(needs.size, runs.get(k) ?? [], os);

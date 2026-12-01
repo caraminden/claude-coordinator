@@ -675,6 +675,16 @@ test('#2554: a job kind over half the CI room of the smallest PC lending its kin
     ],
   );
   laptop.keep = undefined;
+  // Its owner busy (share 0.7 for now) is no new line: the problem would close and open, waking the Taskmaster each time.
+  laptop.share = 0.7;
+  assert.deepEqual(
+    w.pool.oversize(PEEK).map((x) => [x.job, x.line]),
+    [
+      ['apk', 6],
+      ['build', 6],
+    ],
+  );
+  laptop.share = undefined;
   // Offline, its OS unread, the laptop still lends: the flag doesn't come and go with it (each return would wake the Taskmaster again).
   laptop.off = 'is offline';
   laptop.os = ['windows', 'linux'];

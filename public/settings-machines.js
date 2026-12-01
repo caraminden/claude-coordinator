@@ -790,7 +790,8 @@ const showsKit = (m) => !!(m.test_box?.kit || (m.test_box?.status && m.test_box.
  * @param {NonNullable<NonNullable<import('./types.js').MachineRow['test_box']>['kit']> | null} k */
 function kitVersion(k) {
   if (!k) return updateLine(toneChip('warn', 'Can’t update itself'), '', 'Its kit is from before it could: Update this PC once, and it updates itself after every deploy from then on.');
-  return updateLine(UPDATE_CHIP[k.state](), k.version, k.why ? `${k.why}.` : 'It updates itself after every deploy.');
+  const next = { current: 'It updates itself after every deploy.', waiting: '', failed: 'It tries again within the hour.' }[k.state];
+  return updateLine(UPDATE_CHIP[k.state](), k.version, [k.why && `${k.why}.`, next].filter(Boolean).join(' '));
 }
 
 /** Each CI runner agent's version and where its own update stands (#2310), as a toned chip and its why.

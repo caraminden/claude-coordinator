@@ -414,8 +414,9 @@ export class SlotWatch {
 // ---- Disk budget (friends' PCs F3; Cara, 2026-11-29, picked "Good-guest limits": "Disk and cache caps and cleanup on lent PCs") ----
 // Every DISK_EVERY_MS the agent measures its pool folder (each slot's checkout, build output and tool homes, and the runner
 // copy) and puts the total in its next load sample. Citadel sends it a budget (src/runner-pool.ts diskBudget): the owner's
-// disk_gb cap on CI (or the lesser of 60 GB and 15% of the drive), what the rest of Citadel's holds on this PC, and the
-// unused age. A slot folder no job used for that age is deleted; while everything is over the cap the coldest goes next.
+// disk_gb cap on CI (or a default sized from what its pools and worker need, #2528), what the rest of Citadel's holds on
+// this PC, and the unused age. A slot folder no job used for that age is deleted; while everything is over the cap at two
+// measures in a row the coldest goes next: the first gives Citadel's default the time to grow with a pool that just grew.
 // Never a slot in use: the sweep holds the job lock (no start runs), skips every slot SlotWatch watches or is starting, and
 // the slot script's Delete op refuses a slot whose task or unit runs. Only folders under the pool folder, by the script.
 export const DISK_EVERY_MS = 30 * 60_000;
@@ -489,6 +490,11 @@ export class DiskBudget {
     this.sweeping = false;
     /** The last measure's picks, waiting for the job lock (a job or the copy's update had it). */
     this.waiting = [];
+    /** The last measure was over the cap: this one may delete for it. */
+    this.wasOver = false;
+    /** Folders deleted for the cap in the last day, for the CI card: { folder: '<repo>/<slot-n>', bytes, at }. */
+    // shortcut: kept in memory, so an agent restart forgets them; save them with SlotWatch's file if the card misses one.
+    this.cut = [];
   }
 
   /** Citadel's budget, checked: a bad one is ignored. */
@@ -496,6 +502,13 @@ export class DiskBudget {
     const cap = raw?.cap_gb;
     if ((cap !== null && !(Number.isFinite(cap) && cap >= 0)) || !(Number.isFinite(raw?.other_gb) && raw.other_gb >= 0) || !(Number.isInteger(raw?.unused_days) && raw.unused_days >= 1)) return this.log(`Citadel sent a disk budget this agent won't take: ${JSON.stringify(raw).slice(0, 200)}`);
     this.budget = { cap_gb: cap, other_gb: raw.other_gb, unused_days: raw.unused_days };
+  }
+
+  /** The last day's deletions for the cap, as a load sample carries them: each one's age in seconds, not this PC's clock. */
+  cuts() {
+    const now = this.now();
+    this.cut = this.cut.filter((c) => now - c.at < 86_400_000).slice(-20);
+    return this.cut.map((c) => ({ folder: c.folder, bytes: c.bytes, ago_s: Math.max(0, Math.floor((now - c.at) / 1000)) }));
   }
 
   /** The slot folders under the pool, each with its size and when a job last used it. */
@@ -549,8 +562,12 @@ export class DiskBudget {
         const b = this.budget;
         if (!b || !out.length) return;
         const over = b.cap_gb === null ? 0 : total + b.other_gb * GB - b.cap_gb * GB;
-        this.waiting = pickDeletes({ folders: out, inUse: (f) => this.slots.inUse(f.repo, f.slot), now: this.now(), unusedMs: b.unused_days * 86_400_000, overBytes: over });
-        if (over > 0 && !this.waiting.length) this.log(`Citadel's files here are ${Math.round((total / GB + b.other_gb) * 10) / 10} GB, over the ${b.cap_gb} GB cap, and every slot folder is in use.`);
+        const again = this.wasOver;
+        this.wasOver = over > 0;
+        this.waiting = pickDeletes({ folders: out, inUse: (f) => this.slots.inUse(f.repo, f.slot), now: this.now(), unusedMs: b.unused_days * 86_400_000, overBytes: again ? over : 0 });
+        const words = `Citadel's files here are ${Math.round((total / GB + b.other_gb) * 10) / 10} GB, over the ${b.cap_gb} GB cap`;
+        if (over > 0 && !again) this.log(`${words}: the next measure deletes the coldest slot folders if it still is.`);
+        else if (over > 0 && !this.waiting.some((f) => f.why.startsWith('the coldest'))) this.log(`${words}, and every ${this.os} slot folder not deleted for age is in use now: none deleted for the cap this time.`);
       }
       // Under the job lock, so no start runs into a folder being deleted; another job or the copy's update goes first.
       if (!this.waiting.length || this.jobs.busy) return;
@@ -568,6 +585,7 @@ export class DiskBudget {
           }
           this.bytes -= f.bytes;
           delete this.slots.used[`${f.repo}/${f.folder}`];
+          if (f.why.startsWith('the coldest')) this.cut.push({ folder: `${f.repo}/${f.folder}`, bytes: f.bytes, at: this.now() });
           this.log(`Deleted ${f.repo}/${f.folder}, ${Math.round(f.bytes / 1e8) / 10} GB: ${f.why}.`);
         }
         this.slots.save();
@@ -1308,6 +1326,8 @@ async function main() {
       if (body) {
         // What its pool folder held at the last measure (friends' PCs F3): Citadel's disk total on the CI card counts it.
         if (disk.bytes !== null) body.pool_bytes = disk.bytes;
+        const cut = disk.cuts();
+        if (cut.length) body.pool_cut = cut;
         const res = await fetch(new URL('/api/machines/runner-load', appUrl), { method: 'POST', headers: { ...auth, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
         if (!res.ok) throw new Error(`Citadel answered ${res.status}`);
       }

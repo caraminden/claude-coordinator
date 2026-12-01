@@ -468,3 +468,23 @@ test("fresh: a stopped agent's last sample stops speaking for its PC after STALE
   assert.equal(load.fresh(desk.id, 'linux', NOW), null);
   assert.equal(load.newest(desk.id, 'windows')?.disk_free, 14e9);
 });
+
+test("poolPeak: the most an agent's pool folder held over the last 14 days, read from the books once, then kept as samples come in (#2528)", () => {
+  const store = new Store(join(root, 'peak.db'));
+  const desk = store.createMachine('desk', '', 'Cara', owner(store));
+  const DAY = 24 * 60 * MIN;
+  const first = new CiLoad(store, { jobs: () => [], hosts: () => [], mandate: async () => true });
+  first.add(desk.id, sample(0, { pool_bytes: 30e9 }), NOW - 15 * DAY);
+  first.add(desk.id, sample(0, { pool_bytes: 22e9 }), NOW - 3 * DAY);
+  first.add(desk.id, sample(0, { pool_bytes: 0.3e9 }), NOW - DAY);
+  first.stop();
+  const load = new CiLoad(store, { jobs: () => [], hosts: () => [], mandate: async () => true });
+  assert.equal(load.poolPeak(desk.id, 'windows', NOW), 22e9, 'the 15-day-old 30 GB is past the window');
+  assert.equal(load.poolPeak(desk.id, 'linux', NOW), null);
+  load.add(desk.id, sample(0, { pool_bytes: 25e9 }), NOW);
+  assert.equal(load.poolPeak(desk.id, 'windows', NOW), 25e9, 'a new high counts at once');
+  assert.equal(load.poolPeak(desk.id, 'windows', NOW + 13 * DAY), 25e9);
+  assert.equal(load.poolPeak(desk.id, 'windows', NOW + 15 * DAY), null, 'nothing measured in the last 14 days');
+  load.stop();
+  store.db.close();
+});

@@ -478,7 +478,15 @@ export interface CiPoolMachine {
   pc: { threads: number; used: number; most: number } | null;
   off: string | null;
   /** Citadel's disk there (src/runner-pool.ts DiskUse, friends' PCs F3): bytes free on its drive, GB Citadel keeps, the cap; null: not measured. */
-  disk?: { free: number | null; used_gb: number | null; cap_gb: number | null } | null;
+  disk?: {
+    free: number | null;
+    used_gb: number | null;
+    cap_gb: number | null;
+    /** The owner typed the cap; false or absent: Citadel's default (#2528). */
+    cap_own?: boolean;
+    /** Slot folders deleted for the cap in the last day, newest first: `<repo>/<slot-n>`, GB, when (#2528). */
+    cut?: { folder: string; gb: number; at: number }[];
+  } | null;
   /** Its pause and its owner's busy spell (src/owner-busy.ts OwnerUse, Build 11 P4). */
   use?: {
     pause: { until: number | null; by: string; at: number; words: string } | null;

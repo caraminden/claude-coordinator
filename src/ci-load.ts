@@ -63,6 +63,8 @@ export interface Sample {
   disk_free: number | null;
   /** Bytes its pool folder holds (every slot, their tool homes, the runner copy), at the agent's last measure (friends' PCs F3); null: not measured yet. */
   pool_bytes?: number | null;
+  /** Slot folders its agent deleted in the last day for Citadel's disk cap (#2528): `<repo>/<slot-n>`, its bytes, when (the server's clock). */
+  pool_cut?: { folder: string; bytes: number; at: number }[];
   /** Threads waiting for a core (Windows). */
   queue: number | null;
   /** Linux's CPU pressure, the share of the last minute some task waited for a core. */
@@ -116,6 +118,7 @@ export function cleanSample(raw: unknown, now: number): Sample {
     disk_total: maybe(body.disk_total, 'disk_total', 1e18),
     disk_free: maybe(body.disk_free, 'disk_free', 1e18),
     ...(body.pool_bytes === undefined ? {} : { pool_bytes: maybe(body.pool_bytes, 'pool_bytes', 1e18) }),
+    ...(Array.isArray(body.pool_cut) ? { pool_cut: body.pool_cut.slice(0, 20).map((c: Record<string, unknown>) => ({ folder: text(c?.folder, 120), bytes: num(c?.bytes, "a cut folder's bytes", 1e18), at: now - num(c?.ago_s, "a cut folder's ago_s", 86_400) * 1000 })) } : {}),
     queue: maybe(body.queue, 'queue', 1e6),
     pressure: maybe(body.pressure, 'pressure', 100),
     idle_sec: maybe(body.idle_sec, 'idle_sec', 1e9),
@@ -411,6 +414,8 @@ export class CiLoad {
   // Each agent's newest sample since the server started, by `<machine id>:<os>` (one PC's row can have a Windows and a Linux
   // runner agent, Build 7 M2b): which repos have runners on its PC (runnerRepos).
   private latest = new Map<string, Sample>();
+  /** The most each agent's pool folder held each day, by `<machine id>:<os>` then day: poolPeak; null until its first call. */
+  private peaks: Map<string, Map<number, number>> | null = null;
 
   constructor(store: Store, deps: CiLoadDeps) {
     this.store = store;
@@ -449,6 +454,7 @@ export class CiLoad {
     this.latest.set(`${machineId}:${sample.os}`, sample);
     this.pending.push({ machine: machineId, at: now, data });
     if (this.pcSeen) this.notePc(machineId, sample, now);
+    if (this.peaks && sample.pool_bytes != null) this.notePeak(`${machineId}:${sample.os}`, Math.floor(now / DAY_MS), sample.pool_bytes);
     if (this.recent) {
       this.recent.push({ machine: machineId, at: now, s: JSON.parse(data) });
       if (this.recent.length > 1 && this.recent.at(-2)!.at > now) this.recent.sort((a, b) => a.at - b.at);
@@ -512,6 +518,29 @@ export class CiLoad {
     if (!newest) return null;
     const window = mine.filter((r) => newest.at - r.at <= windowMs && r.at >= since);
     return { threads: newest.threads, used: Math.max(...(window.length ? window : [newest]).map((r) => r.used)) };
+  }
+
+  /**
+   * The most one agent's pool folder held over the last KEEP_MS (#2528): every slot its schemes kept warm there, each at its
+   * fullest, which a slot deleted for the cap still counts in; a slot unused that long is gone by DISK.unusedDays anyway.
+   * Read from the books on first use; null: never measured.
+   */
+  poolPeak(machineId: number, os: 'windows' | 'linux', now = Date.now()): number | null {
+    if (!this.peaks) {
+      this.flush();
+      this.peaks = new Map();
+      for (const r of this.store.runnerPoolPeaks(now - KEEP_MS)) this.notePeak(`${r.machine_id}:${r.os}`, r.day, r.bytes);
+    }
+    const from = Math.floor((now - KEEP_MS) / DAY_MS);
+    const days = [...(this.peaks.get(`${machineId}:${os}`) ?? [])].filter(([d]) => d >= from).map(([, b]) => b);
+    return days.length ? Math.max(...days) : null;
+  }
+
+  private notePeak(key: string, day: number, bytes: number) {
+    const days = this.peaks!.get(key) ?? new Map<number, number>();
+    days.set(day, Math.max(days.get(day) ?? 0, bytes));
+    for (const d of days.keys()) if (d < day - KEEP_MS / DAY_MS) days.delete(d);
+    this.peaks!.set(key, days);
   }
 
   private notePc(machineId: number, s: Sample, at: number) {

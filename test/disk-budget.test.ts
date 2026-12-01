@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import type { PoolSight, SeenJob } from '../src/ci-ships.ts';
+import { cleanSample } from '../src/ci-load.ts';
 import { DISK, diskBudget, diskCap, diskUse, lowDisk, RunnerPool } from '../src/runner-pool.ts';
 import { checkJob, DISK_EVERY_MS, DiskBudget, folderBytes, jobCommand, JobRunner, pickDeletes, SlotWatch } from '../public/runner-agent.mjs';
 import { books, deskPc, NOW, PEEK } from './pool-fixtures.ts';
@@ -42,11 +43,86 @@ test("the cap: the owner's, else the lesser of 60 GB and 15% of the drive; the t
   assert.equal(diskCap(undefined, null), null);
   const said = { windows: { disk_free: 300 * GB, disk_total: 1e12, pool_bytes: 30 * GB }, linux: { disk_free: 900 * GB, disk_total: 1.1e12, pool_bytes: 8 * GB }, worker_gb: 3 };
   // Windows' drive is the one free space is read from: WSL's own disk reads as its virtual size.
-  assert.deepEqual(diskUse(said, undefined), { free: 300 * GB, used_gb: 41, cap_gb: 60 });
+  assert.deepEqual(diskUse(said, undefined), { free: 300 * GB, used_gb: 41, cap_gb: 60, cap_own: false, cut: [] });
   // Each agent is told what the rest of Citadel's holds, so the two pools and the worker share one cap.
   assert.deepEqual(diskBudget(said, undefined, 'windows'), { cap_gb: 60, other_gb: 11, unused_days: DISK.unusedDays });
   assert.deepEqual(diskBudget(said, 40, 'linux'), { cap_gb: 40, other_gb: 33, unused_days: DISK.unusedDays });
-  assert.deepEqual(diskUse({ windows: null, linux: null, worker_gb: null }, undefined), { free: null, used_gb: null, cap_gb: null });
+  assert.deepEqual(diskUse({ windows: null, linux: null, worker_gb: null }, undefined), { free: null, used_gb: null, cap_gb: null, cap_own: false, cut: [] });
+});
+
+// caras-laptop on 2026-11-30 (#2528): a 992 GB drive with 491 GB free, the minion worker at 69 GB of its own 100 GB cap, and
+// Peek's 3 slots at ~7.5 GB each plus a 0.3 GB runner copy. The old 60 GB default sat under the 84.1 GB in use, so every sweep
+// deleted Peek's slots ("Deleted peek-auras/slot-N, 7.5 GB: the coldest while Citadel is over its disk cap").
+const laptop = (poolGb: number, peakGb: number, workerGb = 69) => ({
+  windows: { disk_free: 491 * GB, disk_total: 992e9, pool_bytes: poolGb * GB },
+  linux: null,
+  worker_gb: workerGb,
+  worker_cap_gb: 100,
+  peaks: { windows: peakGb * GB, linux: null },
+});
+
+test("the default cap counts what Citadel needs there: every pool at its fullest these 14 days, with headroom, and the worker's own cap", () => {
+  const peek = 3 * 7.5 + 0.3;
+  // Right after the slots were deleted: the peak still remembers them.
+  const after = diskUse(laptop(0.3, peek), undefined);
+  assert.equal(after.cap_gb, Math.ceil(peek * DISK.headroom + 100), "22.8 GB of pool × 1.25 + the worker's 100 GB: 129");
+  // With all 3 slots warm and the worker grown to its own cap, it is still under: nothing of Peek's is deleted.
+  const full = diskUse(laptop(peek, peek, 100), undefined);
+  assert.ok(full.used_gb! <= full.cap_gb!, `${full.used_gb} GB in use fits under ${full.cap_gb}`);
+  assert.equal(diskBudget(laptop(peek, peek, 100), undefined, 'windows').cap_gb! * GB - (100 + peek) * GB > 0, true, 'the agent sees itself under the cap');
+  // A pool bigger now than its recorded peak (a slot just made) counts as it is.
+  assert.equal(diskUse(laptop(40, peek), undefined).cap_gb, Math.ceil(40 * DISK.headroom + 100));
+  // A 4th scheme's slots raise it the same way: the formula has no fixed size to outgrow.
+  assert.equal(diskUse(laptop(peek, peek + 30), undefined).cap_gb, Math.ceil((peek + 30) * DISK.headroom + 100));
+});
+
+test('the default never drops under the old floor, never passes a share of the drive, and keeps the free-space floor', () => {
+  // Little in use: the old default, the lesser of 60 GB and 15% of the drive.
+  assert.equal(diskUse({ ...laptop(2, 2, 3), worker_cap_gb: null }, undefined).cap_gb, DISK.capGb);
+  // A huge need on the laptop: held to 30% of the 992 GB drive.
+  assert.equal(diskUse({ ...laptop(2, 400), worker_cap_gb: null }, undefined).cap_gb, Math.ceil(992 * DISK.maxShare));
+  // A nearly full drive: Citadel grows only as far as leaves DISK.minFreeGb free (90 used + 30 free - 20 = 100).
+  const tight = { windows: { disk_free: 30 * GB, disk_total: 1e12, pool_bytes: 20 * GB }, linux: null, worker_gb: 70, worker_cap_gb: 100, peaks: { windows: 20 * GB, linux: null } };
+  assert.equal(diskUse(tight, undefined).cap_gb, 100);
+  // ...but never under the old floor.
+  assert.equal(diskUse({ ...tight, windows: { ...tight.windows, disk_free: 25 * GB, pool_bytes: 10 * GB }, worker_gb: 20 }, undefined).cap_gb, DISK.capGb, '30 used + 25 free - 20 is 35: the floor, 60');
+});
+
+test("an owner's typed cap stays theirs, whatever the need", () => {
+  const use = diskUse(laptop(0.3, 22.8), 40);
+  assert.deepEqual([use.cap_gb, use.cap_own], [40, true]);
+  assert.equal(diskBudget(laptop(0.3, 22.8), 40, 'windows').cap_gb, 40);
+});
+
+test("the slot folders an agent deleted for the cap reach the card, newest first, in GB, at the server's clock", () => {
+  const s = cleanSample(
+    {
+      os: 'windows',
+      host: 'LAPTOP',
+      cores: 16,
+      cpu: 5,
+      mem_total: 32e9,
+      mem_free: 16e9,
+      disk_total: 992e9,
+      disk_free: 491e9,
+      runners: [],
+      pool_bytes: 0.3e9,
+      pool_cut: [
+        { folder: 'peek-auras/slot-1', bytes: 7.5e9, ago_s: 600 },
+        { folder: 'peek-auras/slot-2', bytes: 7.46e9, ago_s: 60 },
+      ],
+    },
+    NOW,
+  );
+  assert.deepEqual(s.pool_cut, [
+    { folder: 'peek-auras/slot-1', bytes: 7.5e9, at: NOW - 600_000 },
+    { folder: 'peek-auras/slot-2', bytes: 7.46e9, at: NOW - 60_000 },
+  ]);
+  assert.throws(() => cleanSample({ ...s, pool_cut: [{ folder: 'x/slot-1', bytes: 1, ago_s: 2 * 86_400 }] }, NOW), /ago_s/, 'only the last day');
+  assert.deepEqual(diskUse({ windows: s, linux: null, worker_gb: 69 }, undefined).cut, [
+    { folder: 'peek-auras/slot-2', gb: 7.5, at: NOW - 60_000 },
+    { folder: 'peek-auras/slot-1', gb: 7.5, at: NOW - 600_000 },
+  ]);
 });
 
 test('the gate: under 20 GB free, the pool places nothing on the PC and the line says why', () => {
@@ -169,6 +245,35 @@ test('the sweep: measured every 30 minutes, the old slot and then the coldest de
     ]);
     assert.equal(jobs.busy, null, 'the lock is let go');
     assert.ok(slots.inUse('peek', 1));
+  } finally {
+    rmSync(w.root, { recursive: true, force: true }); // timing-ok: own temp dir
+  }
+});
+
+test('over the cap, the coldest go only at the second measure in a row: the first gives Citadel time to raise its default; the card hears of each', async () => {
+  const { w, disk } = world({ 'peek/slot-1': 10 * GB, 'peek/slot-2': 10 * GB }, { 'peek/slot-1': 1, 'peek/slot-2': 2 });
+  try {
+    disk.set({ cap_gb: 15, other_gb: 0, unused_days: 14 });
+    await disk.tick();
+    assert.deepEqual(w.ran, [], 'over at its first measure: nothing deleted yet');
+    assert.match(w.logs.at(-1)!, /^Citadel's files here are 21 GB, over the 15 GB cap: the next measure deletes the coldest slot folders if it still is\.$/);
+    // Citadel raised the cap in between: under it at the next measure, nothing goes.
+    disk.set({ cap_gb: 30, other_gb: 0, unused_days: 14 });
+    w.now += DISK_EVERY_MS;
+    await disk.tick();
+    assert.deepEqual(w.ran, []);
+    // Over again: a first measure over once more, then the second deletes the coldest.
+    disk.set({ cap_gb: 15, other_gb: 0, unused_days: 14 });
+    w.now += DISK_EVERY_MS;
+    await disk.tick();
+    assert.deepEqual(w.ran, []);
+    w.now += DISK_EVERY_MS;
+    await disk.tick();
+    assert.deepEqual(w.ran, [['delete', 'peek', '2']]);
+    w.now += 60_000;
+    assert.deepEqual(disk.cuts(), [{ folder: 'peek/slot-2', bytes: 10 * GB, ago_s: 60 }]);
+    w.now += 86_400_000;
+    assert.deepEqual(disk.cuts(), [], 'a day later the card no longer hears of it');
   } finally {
     rmSync(w.root, { recursive: true, force: true }); // timing-ok: own temp dir
   }

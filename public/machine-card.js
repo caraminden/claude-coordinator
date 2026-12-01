@@ -564,7 +564,8 @@ const lendChip = (c) => (c.off && c.off !== 'is offline' && !c.use?.pause && c.u
 
 /**
  * Citadel's disk on the PC (friends' PCs F3): "Citadel keeps 41 of 60 GB here · 210 GB free on the drive", and the low-disk
- * reason when the pool starts nothing for it. Null until its runner agent has measured.
+ * reason when the pool starts nothing for it. Null until its runner agent has measured. Over the cap, or with slot folders
+ * deleted for it in the last day, a warning row with the numbers and where to raise the cap (#2528).
  * @param {CiPoolMachine} c
  */
 export function diskLine(c) {
@@ -576,7 +577,30 @@ export function diskLine(c) {
   // The floor comes from the server's reason (src/runner-pool.ts lowDisk), so its figure lives in one place.
   const floor = c.off?.startsWith('has only ') ? c.off.match(/under (\d+) GB/)?.[1] : null;
   const low = floor ? ` New CI jobs wait until ${floor} GB is free.` : '';
-  return h('div', { class: 'muted small' }, `${parts.join(' · ')}.${low}`);
+  const line = h('div', { class: 'muted small' }, `${parts.join(' · ')}.${low}`);
+  const warn = overCap(d);
+  return warn ? h('div', {}, line, warn) : line;
+}
+
+/** The warning row: over the cap now, or slot folders deleted for it in the last day; null when neither. @param {NonNullable<CiPoolMachine['disk']>} d */
+function overCap(d) {
+  const over = d.cap_gb !== null && d.used_gb !== null && d.used_gb > d.cap_gb;
+  const cut = d.cut ?? [];
+  if (!over && !cut.length) return null;
+  /** @type {Map<string, { n: number, gb: number }>} */
+  const byRepo = new Map();
+  for (const x of cut) {
+    const repo = x.folder.split('/')[0];
+    const r = byRepo.get(repo) ?? { n: 0, gb: 0 };
+    byRepo.set(repo, { n: r.n + 1, gb: r.gb + x.gb });
+  }
+  const what = [...byRepo].map(([repo, r]) => `${repo} ${r.n} folder${r.n === 1 ? '' : 's'}, ${Math.round(r.gb * 10) / 10} GB`).join('; ');
+  const words = [
+    over ? `Citadel keeps ${Math.round(d.used_gb ?? 0)} GB here, over its ${d.cap_gb} GB disk cap.` : `Citadel went over its ${d.cap_gb} GB disk cap here.`,
+    cut.length ? ` In the last day it deleted build caches to get under it (${what}), so those schemes' next builds here start cold.` : ' Its slot folders in use stay; the coldest others go at its next measure.',
+    d.cap_own ? ' Raise "Disk, all of Citadel" on this PC\'s CI role, or clear it: Citadel\'s default grows with what the schemes here need.' : ' Citadel\'s default grows with what the schemes here need, as far as the drive allows; to give it more, type a bigger number in "Disk, all of Citadel" on this PC\'s CI role.',
+  ];
+  return hueRow({ hue: 'danger', lead: toneChip('warn', cut.length ? 'Caches deleted' : 'Over disk cap') }, ...words);
 }
 
 /**

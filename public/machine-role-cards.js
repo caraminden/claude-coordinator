@@ -23,7 +23,7 @@ const CAPS = {
     ['memory_gb', 'Memory', 'GB'],
     ['disk_gb', 'Disk', 'GB'],
   ],
-  // Disk: everything Citadel keeps on the PC (friends' PCs F3); left empty, the lesser of 60 GB and 15% of the drive.
+  // Disk: everything Citadel keeps on the PC (friends' PCs F3); left empty, src/runner-pool.ts DISK's default, sized from what its pools and worker need (#2528).
   ci: [
     ['threads', 'CPU threads', ''],
     ['disk_gb', 'Disk, all of Citadel', 'GB'],

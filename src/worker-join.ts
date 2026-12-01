@@ -206,6 +206,12 @@ export class WorkerJoin {
     return this.here(machineId) ? (this.facts.get(machineId)?.disk_gb ?? null) : null;
   }
 
+  /** The disk cap its worker holds itself to while here (#2250's, or the page's), in GB; null while away or not said: CI's default disk cap leaves it room (#2528). */
+  diskCapGb(machineId: number): number | null {
+    const facts = this.here(machineId) ? this.facts.get(machineId) : undefined;
+    return (facts?.held ?? facts?.caps)?.disk_gb ?? null;
+  }
+
   /** Why its worker takes no turns now, or null. Green means it can: a worker whose self-test has not passed, or last failed, takes none. One set up by hand has none. */
   hold(machineId: number): string | null {
     const facts = this.facts.get(machineId);

@@ -94,6 +94,16 @@ export const machineQueries = {
     return this.db.prepare('SELECT machine_id, at, data FROM runner_load WHERE at >= ? ORDER BY at').all(since) as { machine_id: number; at: number; data: string }[];
   },
 
+  /** The most each agent's pool folder held each day from `since` on (friends' PCs F3's default disk cap, #2528). */
+  runnerPoolPeaks(this: Store, since: number): { machine_id: number; os: string; day: number; bytes: number }[] {
+    return this.db.prepare("SELECT machine_id, json_extract(data, '$.os') AS os, at / 86400000 AS day, max(json_extract(data, '$.pool_bytes')) AS bytes FROM runner_load WHERE at >= ? AND json_extract(data, '$.pool_bytes') IS NOT NULL GROUP BY 1, 2, 3").all(since) as {
+      machine_id: number;
+      os: string;
+      day: number;
+      bytes: number;
+    }[];
+  },
+
   /** Two rows that were one PC merged (Build 7 M2b): the one that goes keeps its CI load history on the kept one. */
   moveRunnerLoad(this: Store, from: number, into: number) {
     this.db.prepare('UPDATE runner_load SET machine_id = ? WHERE machine_id = ?').run(into, from);

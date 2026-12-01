@@ -211,3 +211,8 @@ test('with no 5-hour window anywhere, or in all of them, the order is the soones
   assert.equal(pick(input({ meters: { 1: week(0.4, 120 * H), 2: week(0.1, 24 * H) } }))?.n, 2);
   assert.equal(pick({ meters: { 1: week(0.4, 120 * H, 0.1), 2: week(0.1, 24 * H, 0.1) } })?.n, 2);
 });
+
+test('an account whose stored 5-hour window has passed its reset still counts as session-limited', () => {
+  const m = { 1: week(0.2, 24 * H), 2: week(0.2, 48 * H), 3: { weekly: { utilization: 0.1, resetsAt: NOW + 150 * H }, session: { utilization: 0.5, resetsAt: NOW - 30 * H } } };
+  assert.equal(pick({ accounts: [{ n: 1 }, { n: 2 }, { n: 3 }], meters: m })?.n, 3);
+});

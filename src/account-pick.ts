@@ -59,7 +59,6 @@ export const SESSION_BACK = 0.7;
 /** New work moves to an account with room only when its week resets at least this much sooner than next-up's. */
 export const RESET_MARGIN_MS = 6 * 3600_000;
 const WEEK_MS = 7 * 24 * 3600_000;
-const DAY_MS = 24 * 3600_000;
 /**
  * The API-key overflow account's number (#2487): not a plan login, so never in AccountSet.accounts, but numbered past
  * every plan's so its turns' cost and warm sessions are kept by account as theirs are.
@@ -134,7 +133,7 @@ function resetOf(n: number, input: PickInput): number {
 }
 
 /**
- * Where new work goes, pin aside: next-up while it has room and no account with room resets RESET_MARGIN_MS sooner,
+ * Where new work goes, pin aside: among accounts with room, those with a 5-hour window only if any (then:) next-up while it has room and no account with room resets RESET_MARGIN_MS sooner,
  * else the account with room whose week resets soonest. With none that has room, even without hysteresis, today's order: next-up while
  * ready, then the next ready one after it, then any whose sign-in holds (a turn may still try). Null when every sign-in failed.
  */
@@ -143,8 +142,8 @@ function nextUp(input: PickInput): { n: number; full: boolean; session?: boolean
   // Hysteresis only picks between accounts with room: when it would leave none, a 5-hour window under SESSION_FULL will do.
   const strict = list.filter((a) => hasRoom(a, input));
   const all = strict.length ? strict : list.filter((a) => hasRoom(a, input, false));
-  // Session-limited accounts first (Cara, 2026-11-30): their 5-hour allowance resets unused, the others keep. A window seen in the last day marks one.
-  const limited = all.filter((a) => (input.meter(a.n)?.session?.resetsAt ?? -Infinity) > input.now - DAY_MS);
+  // Session-limited accounts first (Cara, 2026-11-30): their 5-hour allowance resets unused, the others keep. A stored window marks one: turns keep it fresh (plan-usage.ts drops it when a turn stops reporting it), so an idle account is still one.
+  const limited = all.filter((a) => input.meter(a.n)?.session != null);
   const narrowed = limited.length > 0 && limited.length < all.length;
   const roomy = limited.length ? limited : all;
   const cur = roomy.find((a) => a.n === input.nextUp);

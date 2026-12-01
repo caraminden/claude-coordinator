@@ -457,7 +457,7 @@ const meterText = (/** @type {PlanUsage | null | undefined} */ u) => [u?.session
 
 /**
  * Your own Claude plan (#213): turns you start run on it, in a container of your own on the server. Up to three
- * accounts (#779): new and cold turns go to the one whose week resets soonest, or the one pinned (#793).
+ * accounts (#779): new and cold turns go to one with a 5-hour limit first, else the one whose week resets soonest, or the one pinned (#793).
  */
 function claudeCard() {
   const card = h('div', { class: 'account-card' }, loadingLine('Loading Claude…'));

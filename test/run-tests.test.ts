@@ -434,7 +434,7 @@ test('leaves a process', () => {
     assert.equal(r.code, 1, r.log);
     // The file's own count (test/leak-file.ts, #1763) catches it before the run's guard, and kills it.
     assert.match(r.log, /leak guard: \S*leak\.test\.mjs left these behind[^]*1 process\(es\) still running/);
-    assert.match(r.log, /test\/leak\.test\.mjs: failed again alone: a real failure/, 'a leak is no flake');
+    assert.match(r.log, /test\/leak\.test\.mjs: not rerun: the leak guard found what it left behind in the full run/, 'a leak is no flake');
     assert.doesNotMatch(r.log, /passed alone/);
   } finally {
     try {
@@ -442,6 +442,52 @@ test('leaves a process', () => {
     } catch {} // the guard killed it
   }
 });
+
+// Dec 1 (#2593): every test passed, but the file was charged with rootless podman's one pause process, which only the
+// first file to start podman makes; alone, the process was already there, so the file was clean and was logged a flake.
+// A file the leak guard named in the full run is labelled by that, never rerun into "passed alone", in both of CI's steps.
+for (const ci of [false, true]) {
+  test(`a file whose tests all pass but leaks only in the full run is no flake: no "passed alone", no flake line, the run red${ci ? " (CI's two steps)" : ''}`, async () => {
+    const pidFile = join(root, `leaked-once-pid-${ci}`);
+    const gone = join(tmpdir(), 'run-tests-leak-gone', 'y');
+    const leakOnce = `import test from 'node:test';
+import { spawn } from 'node:child_process';
+import { existsSync, writeFileSync } from 'node:fs';
+test('passes, and leaves a process the first time only', () => {
+  if (existsSync('ran-leak-once')) return;
+  writeFileSync('ran-leak-once', '');
+  const p = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 120000)', ${JSON.stringify(gone)}], { detached: true, stdio: 'ignore' });
+  p.unref();
+  writeFileSync(${JSON.stringify(pidFile)}, String(p.pid));
+});
+`;
+    try {
+      const later = ci ? { DEPLOY_RERUN_LATER: 'reruns', DEPLOY_RERUN_DEADLINE: inSeconds(-1) } : {};
+      const full = await run(['ok.test.mjs', 'once.test.mjs', 'leak-once.test.mjs'], later, (dir) => {
+        writeFileSync(join(dir, 'test', 'leak-once.test.mjs'), leakOnce);
+        writeFileSync(join(dir, 'test', 'leak-guard.ts'), `export * from ${JSON.stringify(join(import.meta.dirname, 'leak-guard.ts'))};\n`);
+      });
+      const r = ci ? await again(full.dir, { DEPLOY_RERUN_FROM: 'reruns', DEPLOY_RERUN_DEADLINE: inSeconds(150) }, 'reruns.log') : full;
+      assert.equal(r.code, 1, r.log);
+      assert.match(full.log, /✔ passes, and leaves a process the first time only/);
+      assert.match(full.log, /leak guard: \S*leak-once\.test\.mjs left these behind/, 'the run still names the leak');
+      assert.match(r.log, /run-tests: 2 test file\(s\) failed; rerunning each alone/);
+      assert.match(r.log, /run-tests: test\/leak-once\.test\.mjs: not rerun: the leak guard found what it left behind in the full run/);
+      assert.doesNotMatch(r.log, /leak-once\.test\.mjs: failed in the full run, passed alone/, "src/flakes.ts's parseFlakes would log it");
+      // A real "failed, then passed alone" beside it is labelled and logged as before.
+      assert.match(r.log, /run-tests: test\/once\.test\.mjs: failed in the full run, passed alone: likely load/);
+      assert.deepEqual(
+        flakeLines(r.retro).map((l) => l.split(' · ')[2]),
+        ['test/once.test.mjs'],
+        r.retro,
+      );
+    } finally {
+      try {
+        process.kill(Number(readFileSync(pidFile, 'utf8')), 'SIGKILL');
+      } catch {} // the guard killed it
+    }
+  });
+}
 
 // The tiers (#581): a repo whose tools/pipeline-files.txt names test/pipe.test.mjs, on a branch off main (one entry
 // with spaces round it and a CRLF, which count for nothing). Each test

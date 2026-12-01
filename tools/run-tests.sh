@@ -67,7 +67,9 @@ tools=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 weight=${DEPLOY_TEST_CPU_WEIGHT-500}
 # npm test's leak guard: green tests that leave processes running are a red run (a rerun only labels). Each file also
 # counts what it leaves behind (test/leak-file.ts, #1763), so a rerun alone runs it too: a leak red there is a real one,
-# never a flake that passed alone.
+# never a flake that passed alone. A file the guard named in the full run isn't rerun either (#2593): a leak need not
+# repeat alone (Dec 1: rootless podman's one pause process is charged to whichever file starts it first), so it is
+# labelled "not rerun", which keeps the run red, blames no file and logs no flake.
 guard=() rerun_guard=()
 [ -r test/leak-guard.ts ] && guard=(--global-setup test/leak-guard.ts) rerun_guard=(--test-global-setup=test/leak-guard.ts)
 cgroup=$(sed -n 's|^0::||p' /proc/self/cgroup 2>/dev/null)
@@ -85,11 +87,25 @@ rerun_counts() {
     mv -f "$progress.tmp" "$progress" 2>/dev/null
   return 0
 }
-# "<file><tab><seconds the file took in the full run>" lines (the reporter's, or DEPLOY_RERUN_FROM's) into files and took.
+# "<file><tab><seconds the file took in the full run>" lines (the reporter's, or DEPLOY_RERUN_FROM's, which add
+# "<tab>leak" for a file the leak guard named) into files, took and leaked.
 parse_failed() {
-  local l
-  files=() took=()
-  for l in "${lines[@]}"; do [ -n "$l" ] || continue; files+=("${l%%$'\t'*}"); took+=("${l#*$'\t'}"); done
+  local l f t k
+  files=() took=() leaked=()
+  for l in "${lines[@]}"; do
+    [ -n "$l" ] || continue
+    IFS=$'\t' read -r f t k <<<"$l"
+    files+=("$f") took+=("${t:-0}") leaked+=("$k")
+  done
+}
+# Marks each failed file test/leak-file.ts named in <log> ("leak guard: <file> left these behind", its path relative to test/).
+mark_leaks() {
+  local i n
+  while IFS= read -r n; do
+    for i in "${!files[@]}"; do
+      { [ "${files[$i]}" = "test/$n" ] || [[ $n == */"${files[$i]}" ]]; } && leaked[i]=leak
+    done
+  done < <(sed -n 's/^leak guard: \(.*\) left these behind after its teardown.*/\1/p' "$1" 2>/dev/null)
 }
 # Best effort, as land.sh's conflict lines (the header as land.sh writes it: test/land.test.ts pins it): no shared folder or a failed write never changes the run's result.
 log_flake() { (
@@ -119,6 +135,10 @@ rerun_alone() {
   for i in "${!files[@]}"; do
     f=${files[$i]}
     rerun_counts "$i" "$f"
+    if [ "${leaked[i]}" = leak ]; then
+      say "$f: not rerun: the leak guard found what it left behind in the full run (named above), a real red that a clean rerun alone wouldn't clear: no flake"
+      continue
+    fi
     left=$((budget - SECONDS)) due=
     [ -z "$deadline" ] || due=$((deadline - $(date +%s)))
     if [ -n "$due" ] && [ -n "$real" ]; then
@@ -300,13 +320,14 @@ fi
 
 mapfile -t lines <"$failed"
 parse_failed
+mark_leaks "$log"
 [ "${#files[@]}" -gt 0 ] || exit "$rc"
 if [ "${#files[@]}" -gt "$max_reruns" ]; then
   say "${#files[@]} test files failed: too many for load, so none is rerun"
   exit "$rc"
 fi
 if [ -n "$later" ]; then
-  { echo "$rc $load"; for i in "${!files[@]}"; do printf '%s\t%s\n' "${files[$i]}" "${took[$i]}"; done; } >"$later"
+  { echo "$rc $load"; for i in "${!files[@]}"; do printf '%s\t%s%s\n' "${files[$i]}" "${took[$i]}" "${leaked[i]:+$'\t'leak}"; done; } >"$later"
   say "${#files[@]} test file(s) failed; CI reruns each alone in its next step, with a deadline of its own"
   exit "$rc"
 fi

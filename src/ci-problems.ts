@@ -181,7 +181,7 @@ export function oversizeProblems(p: { id: number; name: string }, jobs: { job: s
       title: `CI: ${p.name}'s ${job} books ${size} threads, so ${who}`,
       why: `${smallest.machine} lends ${p.name} CI with ${smallest.threads} threads, so it can never take ${job}, which waits for a bigger machine while it sits idle`,
       fix: `split ${job} into jobs of ${smallest.threads} threads or fewer each, sharing one build rather than compiling twice (citadel:ci-store, "Size each job to fit every lender"); its next runs relearn the size`,
-      plain: { what: `${p.name}'s ${job} job is too big for ${smallest.machine}, so it waits for ${take.length ? take.join(' and ') : 'a bigger machine'}`, next: `A minion splits it into smaller jobs; this clears once the new jobs have run` },
+      plain: { what: `${p.name}'s ${job} job is too big for ${smallest.machine}, so it waits for ${take.length ? take.join(' and ') : 'a bigger machine'}`, next: `A minion splits it into smaller jobs; this clears 7 days after the old ${job} job last ran` },
     };
   });
 }

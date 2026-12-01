@@ -199,7 +199,7 @@ test("generate_image_codex runs the driver in the person's container and copies 
 
   events.length = 0;
   const call = (prompt: string, more = {}) => runMediaTool(null as any, root, turn, CODEX_TOOL, { prompt, out: 'x.png', ...more });
-  assert.match((await call('pace please')).text, /^codex_over_pace: Skipped: your Codex use is over pace \(5-hour 90%\)\. Use generate_image for this one\.$/);
+  assert.match((await call('pace please')).text, /^codex_over_pace: Skipped: your Codex use is over pace \(5-hour 90%\)\. Use generate_image_gemini if it's offered, else generate_image, for this one\.$/);
   assert.match((await call('unsigned')).text, /^codex_not_ready: This person hasn't signed in/);
   assert.match((await call('gone')).text, /^failed: The call didn't finish: Couldn't run Codex in this person's container \(citadel-claude-3\): Error: no container/);
   assert.match((await call('broke')).text, /^failed: The call didn't finish: Codex couldn't make the image \(exit 124\): Codex timed out$/);

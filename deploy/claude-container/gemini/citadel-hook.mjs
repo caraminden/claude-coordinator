@@ -377,10 +377,15 @@ export async function check(input, cfgFile) {
 }
 
 /**
- * Every string in a call that could name a file, at any depth and under any key but the prompt's: one with a slash or
- * an image extension (agy's argument names were never seen, so no key list can be trusted). A bare ImageName passes.
+ * Every string in a call that could name a file, at any depth (agy's argument names were never seen, so no key list can
+ * be trusted): every string under a path-like key (Path, ImagePaths, References, Uri), and elsewhere one with a slash or
+ * an image extension. The prompt and a bare name (ImageName: "red_cube.png") are not paths.
  */
-const pathValues = (v, key = '') => (typeof v === 'string' ? (/prompt/i.test(key) || !(/[/\\]/.test(v) || /\.(png|jpe?g|webp|gif)$/i.test(v)) ? [] : [v]) : v && typeof v === 'object' ? Object.entries(v).flatMap(([k, x]) => pathValues(x, Array.isArray(v) ? key : k)) : []);
+const pathValues = (v, key = '') =>
+  typeof v === 'string' ? (/prompt|name$/i.test(key) || !(/path|file|dir|image|ref|ur[il]/i.test(key) || /[/\\]/.test(v) || /\.(png|jpe?g|webp|gif)$/i.test(v)) ? [] : [v]) : v && typeof v === 'object' ? Object.entries(v).flatMap(([k, x]) => pathValues(x, Array.isArray(v) ? key : k)) : [];
+
+/** Every subagent type a call names (TypeName, type_name), at any depth. */
+const typeNames = (v) => (v && typeof v === 'object' ? Object.entries(v).flatMap(([k, x]) => (/^type_?name$/i.test(k) ? [x] : typeNames(x))) : []);
 
 /**
  * mode "image" (#2590): citadel-gemini-review --image-gen's run, which only makes one picture. generate_image and the
@@ -389,7 +394,12 @@ const pathValues = (v, key = '') => (typeof v === 'string' ? (/prompt/i.test(key
  * can look at what it made; never their transcripts or notes. Nothing else: no shell, writes, MCP or web.
  */
 function image(tool, args, cfgFile, at) {
-  if (tool === 'finish' || tool === 'wait' || tool === 'wait_5_seconds' || tool === 'update_steps' || tool === 'invoke_subagent') return;
+  if (tool === 'finish' || tool === 'wait' || tool === 'wait_5_seconds' || tool === 'update_steps') return;
+  if (tool === 'invoke_subagent') {
+    const types = typeNames(args);
+    if (!types.length || types.some((t) => t !== 'image-generator')) deny('Only the image-generator subagent runs here.');
+    return;
+  }
   const refs = new Set((Array.isArray(cfgFile.refs) ? cfgFile.refs : []).map((r) => resolve(String(r))));
   const brains = (Array.isArray(cfgFile.brain) ? cfgFile.brain : []).map((b) => resolve(String(b)));
   const inBrain = (p) => brains.some((b) => p.startsWith(`${b}/`)) && !p.split('/').includes('..') && /\.(png|jpe?g|webp)$/i.test(p);

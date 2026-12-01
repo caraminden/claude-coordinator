@@ -84,7 +84,7 @@ export const MEDIA_TOOL_LIST = [
 /** A PNG through Codex's built-in image_gen on the person's own ChatGPT login (#733): listed for every minion, refused on a turn whose person has no Codex login it can reach (#878, mcp.ts). */
 export const CODEX_IMAGE_TOOL = {
   name: 'generate_image_codex',
-  description: `${NOT_DEFAULT} Then: make or edit a PNG with Codex's built-in image generation (OpenAI gpt-image) on the ChatGPT plan of the person this turn runs for, with no per-image charge. For a raster image this is the generative tool to use; SVG and sound go to OpenRouter's generate_image and generate_audio, and so does a PNG when this one refuses because a Codex limit is near (it reads their 5-hour and weekly limits first and refuses at 80% of either, leaving the rest for their own work). To edit, pass the image in refs and say what to change. No size or aspect setting: say the shape you want in the prompt. Writes the .png and returns its absolute path: link it as ![caption](/abs/path). Takes a minute or two. One take first; more only when asked or when it misses.`,
+  description: `${NOT_DEFAULT} Then: make or edit a PNG with Codex's built-in image generation (OpenAI gpt-image) on the ChatGPT plan of the person this turn runs for, with no per-image charge. For a raster image this is the generative tool to use; SVG and sound go to OpenRouter's generate_image and generate_audio, and so does a PNG when this one refuses because a Codex limit is near and generate_image_gemini refuses too (it reads their 5-hour and weekly limits first and refuses at 80% of either, leaving the rest for their own work). To edit, pass the image in refs and say what to change. No size or aspect setting: say the shape you want in the prompt. Writes the .png and returns its absolute path: link it as ![caption](/abs/path). Takes a minute or two. One take first; more only when asked or when it misses.`,
   inputSchema: {
     type: 'object',
     properties: {
@@ -112,7 +112,7 @@ export async function codexImage(args: Record<string, unknown>, env: NodeJS.Proc
     .replace(/^citadel-codex-review: /gm, '')
     .trim();
   if (r.code === 0) return `${r.out.trim()} with Codex on this person's ChatGPT plan.${usage ? ` ${usage}.` : ''}`;
-  if (r.code === 4) throw new Error(`${why} Use generate_image (OpenRouter) for this one; it refuses too when the person has no OpenRouter key.`);
+  if (r.code === 4) throw new Error(`${why} Use generate_image_gemini for this one, or generate_image (OpenRouter) when that refuses; it refuses too when the person has no OpenRouter key.`);
   throw new Error(`Codex couldn't make the image${r.code === null ? '' : ` (exit ${r.code})`}: ${why || 'no reason given'}`);
 }
 

@@ -203,9 +203,10 @@ export async function makeImage(prompt: string, opts: ImageOptions): Promise<{ c
   const since = Date.now() - 1000;
   const ask = `Make this image with generate_image:\n\n${prompt}${opts.refs.length ? `\n\nReference images (pass them to generate_image): ${opts.refs.join(', ')}` : ''}`;
   try {
-    const r = await run(ask, { ...opts, bin, env: { ...env, HOME: home }, model: geminiModelFor('gemini-4-hydrogen', 'low'), ids });
-    if (r.code !== 0) return { code: r.code, text: r.code === 4 ? r.text : r.text.replace('The Gemini review failed', "Gemini couldn't make the image"), usage: line };
+    const r = await run(ask, { ...opts, bin, env: { ...env, HOME: home }, model: geminiModelFor('gemini-4-hydrogen', 'low'), ids, what: 'the image' });
     const made = savedImage(brain, ids, since);
+    // A run that saved its image and then failed (no closing text, say) still made it: only a timeout or a limit loses it.
+    if (r.code !== 0 && !(r.code === 1 && made)) return { code: r.code, text: r.code === 4 ? r.text : r.text.replace('The Gemini review failed', "Gemini couldn't make the image"), usage: line };
     if (!made) return { code: 1, text: `Gemini said it was done but saved no image.${r.text ? `\nIts last message:\n${r.text}` : ''}`, usage: line };
     const head = Buffer.alloc(8);
     const fd = openSync(made, 'r');
@@ -223,7 +224,7 @@ export async function makeImage(prompt: string, opts: ImageOptions): Promise<{ c
 }
 
 /** One agy run of `brief`: its exit code and last message, and every conversation it made (its subagents' too) in `ids`. */
-function run(brief: string, opts: ReviewOptions & { bin: string; env: Record<string, string | undefined>; model?: string; ids?: Set<string> }): Promise<{ code: number; text: string }> {
+function run(brief: string, opts: ReviewOptions & { bin: string; env: Record<string, string | undefined>; model?: string; ids?: Set<string>; what?: string }): Promise<{ code: number; text: string }> {
   const args = ['--input-format', 'stream-json', '--output-format', 'stream-json', '--dangerously-skip-permissions', '--disable-slash-commands', '--model', opts.model ?? geminiModelFor('gemini-4-neon', 'high')];
   const child = spawn(opts.bin, args, { cwd: opts.cwd, env: opts.env, stdio: ['pipe', 'pipe', 'pipe'] });
   let stderr = '';
@@ -242,10 +243,10 @@ function run(brief: string, opts: ReviewOptions & { bin: string; env: Record<str
       child.once('exit', () => clearTimeout(hard));
       resolve({ code, text });
     };
-    const timer = setTimeout(() => finish(124, `Gemini didn't finish the review within ${Math.round(opts.timeoutMs / 1000)} s.${last ? `\nIts last message:\n${last}` : ''}`), opts.timeoutMs);
+    const timer = setTimeout(() => finish(124, `Gemini didn't finish ${opts.what ?? 'the review'} within ${Math.round(opts.timeoutMs / 1000)} s.${last ? `\nIts last message:\n${last}` : ''}`), opts.timeoutMs);
     child.on('error', (err) => finish(3, `Couldn't start ${opts.bin}: ${err.message}`));
     // close, not exit: agy may exit just after writing its result line, before that line has been read.
-    child.on('close', (code) => finish(1, `agy exited (${code}) before the review finished.${tail(stderr)}`));
+    child.on('close', (code) => finish(1, `agy exited (${code}) before ${opts.what ?? 'the review'} was done.${tail(stderr)}`));
     child.stdin.on('error', () => {});
     jsonLines<AgyEvent>(child.stdout, (ev) => {
       const s = ev.step_update;

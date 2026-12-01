@@ -196,6 +196,12 @@ test('an image agy saved as PNG is copied as it is; no image, a refusal and a qu
   const quota = await makeImage('a red cube', imageOpts(join(root, 'q.png'), { FAKE_IMAGE: 'jpg', FAKE_STATUS: 'ERROR', FAKE_ERROR: 'Your image generation quota has been exceeded. Please try again later.' }, never));
   assert.equal(quota.code, 4, 'a quota refusal is exit 4, as over pace');
 
+  // A run that saved its image and then ended badly (no closing text, say) still made it.
+  rmSync(join(home, '.gemini'), { recursive: true, force: true });
+  const late = await makeImage('a red cube', imageOpts(join(root, 'late.png'), { FAKE_IMAGE: 'png', FAKE_STATUS: 'ERROR', FAKE_ERROR: 'stream closed' }, never));
+  assert.equal(late.code, 0, late.text);
+  assert.ok(existsSync(join(root, 'late.png')));
+
   rmSync(log, { force: true });
   const over = await makeImage('a red cube', { ...imageOpts(join(root, 'o.png'), { FAKE_IMAGE: 'jpg' }, never), env: { ...env, FAKE_IMAGE: 'jpg', FAKE_USAGE: 'Gemini 4 Neon: 85% used' } });
   assert.equal(over.code, 4);

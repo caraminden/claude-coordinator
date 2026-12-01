@@ -232,6 +232,7 @@ const imgDenied = (name: string, args: Record<string, unknown>, why: RegExp) =>
 
 test('image mode: generate_image, its subagent, its reference images and its own saved images', async () => {
   await img('invoke_subagent', { Subagents: [{ TypeName: 'image-generator', Prompt: 'a red cube' }] });
+  await img('generate_image', { Prompt: 'a red cube at /tmp', ImageName: 'red_cube.png' });
   await img('generate_image', { Prompt: 'a red cube', ImageName: 'red_cube' });
   await img('generate_image', { Prompt: 'edit it', ImagePaths: [`${worktree}/art/ref.png`] });
   await img('generate_image', { Prompt: 'edit it', ImagePaths: ['art/ref.png'] }); // relative, with the call's cwd
@@ -249,6 +250,11 @@ test('image mode: any other file, the shell, writes, MCP and the web are off', a
   await imgDenied('generate_image', { Prompt: 'x', References: [`${home}/.claude/.credentials.json`] }, /only the reference images/);
   await imgDenied('generate_image', { Prompt: 'x', Images: [{ Uri: `file://${worktree}/a.png` }] }, /only the reference images/);
   await imgDenied('view_file', { AbsolutePath: `${worktree}/README.md` }, /images this run made or was given/);
+  await imgDenied('generate_image', { Prompt: 'x', ImagePaths: ['.env'] }, /only the reference images/);
+  // Only the image-generator subagent: another kind could run the shell or copy the worktree.
+  await imgDenied('invoke_subagent', { Subagents: [{ TypeName: 'general', Prompt: 'run rm -rf' }] }, /Only the image-generator/);
+  await imgDenied('invoke_subagent', { Subagents: [{ TypeName: 'image-generator' }, { TypeName: 'self' }] }, /Only the image-generator/);
+  await imgDenied('invoke_subagent', {}, /Only the image-generator/);
   // Another conversation's transcript in the brain folder is not an image.
   await imgDenied('view_file', { AbsolutePath: `${brain}/c1/.system_generated/logs/transcript.jsonl` }, /images this run made or was given/);
   await imgDenied('view_file', {}, /names no path/);

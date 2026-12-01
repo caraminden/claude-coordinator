@@ -169,7 +169,7 @@ export const CODEX_TOOL = 'generate_image_codex';
 export const CODEX_TOOL_DEF = {
   name: CODEX_TOOL,
   description:
-    "Make or edit a PNG with Codex's built-in image generation (OpenAI gpt-image) on the ChatGPT plan of the person this turn is for, with no per-image charge. For a PNG use this one first; SVG, WebP and sound go to generate_image and generate_audio, and so does a PNG when this refuses with codex_over_pace (it reads their 5-hour and weekly Codex limits first and leaves the rest for their own work). To edit, pass the image in refs and say what to change. No size or aspect setting: say the shape you want in the prompt. Writes to your media folder with a `<file>.json` note; the app shows it from there. Takes a minute or two. A refusal starts with its code (codex_over_pace, codex_not_ready, …): say what it means to the person rather than retrying. One take first; more only when asked or when it misses.",
+    "Make or edit a PNG with Codex's built-in image generation (OpenAI gpt-image) on the ChatGPT plan of the person this turn is for, with no per-image charge. For a PNG use this one first; SVG, WebP and sound go to generate_image and generate_audio, and so does a PNG when this refuses with codex_over_pace and generate_image_gemini isn't offered or refuses (it reads their 5-hour and weekly Codex limits first and leaves the rest for their own work). To edit, pass the image in refs and say what to change. No size or aspect setting: say the shape you want in the prompt. Writes to your media folder with a `<file>.json` note; the app shows it from there. Takes a minute or two. A refusal starts with its code (codex_over_pace, codex_not_ready, …): say what it means to the person rather than retrying. One take first; more only when asked or when it misses.",
   inputSchema: {
     type: 'object',
     properties: {
@@ -343,7 +343,7 @@ async function containerImage(kind: keyof typeof DRIVERS, at: CodexAt, dir: stri
     });
     const usage = d.usage.exec(r.err)?.[1] ?? null;
     const why = r.err.replace(d.usage, '').replace(d.prefix, '').trim() || 'no reason given';
-    if (r.code === 4) throw refusal(429, `${kind}_over_pace`, `${why} Use generate_image for this one.`);
+    if (r.code === 4) throw refusal(429, `${kind}_over_pace`, `${why} Use ${kind === 'codex' ? "generate_image_gemini if it's offered, else generate_image," : 'generate_image'} for this one.`);
     if (r.code === 3) throw refusal(503, `${kind}_not_ready`, why);
     if (r.code === null || PODMAN_FAILED.has(r.code)) throw new Error(`Couldn't run ${d.label} in this person's container (${at.container}): ${why}`);
     if (r.code !== 0) throw new Error(`${d.label} couldn't make the image (exit ${r.code}): ${why}`);

@@ -11,7 +11,7 @@
     1. checks it's elevated and that Node 18+ and Git for Windows are here;
     2. makes C:\ProgramData\citadel-runner-agent, readable and writable only by Administrators and SYSTEM, so no
        unelevated program can change what the agent runs;
-    3. downloads runner-agent.mjs, list-runners.ps1, sample-load.ps1, runner-slot.ps1 and launch-slot.ps1 from
+    3. downloads runner-agent.mjs, list-runners.ps1, sample-load.ps1, runner-slot.ps1, launch-slot.ps1 and install-msvc.ps1 from
        Citadel into it, and prints their SHA-256. After a deploy the agent fetches the ones that changed itself, from the same address, checks each
        against the SHA-256 Citadel sends, and swaps them in between jobs (#2310, tools/ci-runner/README.md);
     4. keeps the machine token in a file there;
@@ -89,6 +89,8 @@ $files = [ordered]@{
   # into the pool for the slot's NETWORK SERVICE task.
   'runner-slot.ps1'   = "$url/ci-runner/runner-slot.ps1"
   'launch-slot.ps1'   = "$url/ci-runner/launch-slot.ps1"
+  # The C++ Build Tools install its owner can ask for on the CI card (#2529): Microsoft's signed installer, run as SYSTEM.
+  'install-msvc.ps1'  = "$url/ci-runner/install-msvc.ps1"
 }
 foreach ($name in $files.Keys) {
   $to = Join-Path $dir $name

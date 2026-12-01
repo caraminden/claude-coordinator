@@ -8,6 +8,8 @@
 // address it was installed with, each checked against the SHA-256 Citadel sent before any is swapped in. It also
 // reports the PC's load every 30 seconds (#534, the samples below): read-only, through sample-load.ps1 on Windows and
 // /proc on Linux. The scripts fetch their own GitHub tokens from Citadel and never keep them; this file never sees one.
+// On Windows, when the PC's owner presses Install C++ Build Tools on the CI card, it runs install-msvc.ps1 (#2529, MsvcInstall
+// below), which fetches and runs only Microsoft's signed Build Tools installer.
 // It serves no MCP server, no workspace, no shell, and never restarts the PC.
 //
 //   node runner-agent.mjs <machines url> --token-file <file> [--log <file>]
@@ -663,7 +665,7 @@ export class SelfUpdate {
    *   exit?: (code: number) => void, get?: (url: URL, init?: RequestInit) => Promise<Response>, now?: () => number, log?: (line: string) => void }} opts
    */
   constructor({ jobs, slots, report, supervised, exit = (code) => process.exit(code), get = globalThis.fetch, now = Date.now, log = () => {} }) {
-    Object.assign(this, { jobs, slots, report, supervised, exit, get, now, log, dir: jobs.dir, target: null, running: false, said: '', waitingSince: 0, retryAt: 0 });
+    Object.assign(this, { jobs, slots, report, supervised, exit, get, now, log, dir: jobs.dir, target: null, running: false, said: '', waitingSince: 0, retryAt: 0, install: /** @type {{ running: boolean } | null} */ (null) });
   }
 
   /** The SHA-256 of each file the target names, as they are here now; '' for one that isn't here. */
@@ -719,6 +721,8 @@ export class SelfUpdate {
   /** What a swap now would cut into, or null when nothing would. */
   busy() {
     if (this.jobs.busy) return this.jobs.busy;
+    // A restart mid-install would lose its end (#2529): the installer runs on, but nobody would hear how it went.
+    if (this.install?.running) return INSTALLING_MSVC;
     const n = Object.keys(this.slots.slots).length;
     if (n) return `${n} one-job runner${n === 1 ? '' : 's'} to end`;
     if (this.slots.ticking) return "the slots' watch";
@@ -961,6 +965,66 @@ function sdkHere(lib, exists, list) {
   }
   // x64 libs: Rust's x86_64-pc-windows-msvc target. An arm64-only PC would read as no MSVC, costing only where jobs go.
   return versions.some((v) => ['kernel32.lib', 'dbghelp.lib'].every((f) => exists(join(lib, v, 'um', 'x64', f))));
+}
+
+// ---- Installing MSVC when asked (#2529; Cara, 2026-11-30: "Why cant this be done automatically like the rest of the setup is supposed to be??") ----
+// The owner's click on the CI card sends { msvc_install: true }; the agent, as SYSTEM, runs install-msvc.ps1 (Microsoft's Build
+// Tools installer, quiet, so no UAC prompt) outside the job lock, as it takes 10 to 30 minutes and CI goes on meanwhile.
+export const MSVC_INSTALL_MS = 90 * 60_000;
+export const MSVC_BEAT_MS = 60_000;
+const INSTALLING_MSVC = 'installing the C++ Build Tools';
+
+export class MsvcInstall {
+  /**
+   * `report(body)` tells Citadel where it stands: { state: running | done | failed, since, why?, msvc? }; `found(msvc)` gives the
+   * sampler the new word.
+   * @param {{ dir: string, os?: string, run?: typeof runCommand, look?: () => Promise<boolean | null>, report: (body: object) => unknown, found?: (msvc: boolean) => void, now?: () => number, log?: (line: string) => void }} opts
+   */
+  constructor({ dir, os = defaultOs(), run = runCommand, look = () => msvcHere(run), report, found = () => {}, now = Date.now, log = () => {} }) {
+    Object.assign(this, { dir, os, run, look, report, found, now, log, last: null, beat: null });
+  }
+
+  get running() {
+    return this.last?.state === 'running';
+  }
+
+  /** Sends the last state again: on each connect (a restarted Citadel forgot it) and every minute while it runs. */
+  say() {
+    if (this.last) void Promise.resolve(this.report(this.last)).catch(() => {});
+  }
+
+  /** Citadel's ask. A second while one runs is the same ask; resolves once the install has ended. */
+  async start() {
+    if (this.running) return this.say();
+    const since = this.now();
+    if (this.os !== 'windows') return this.end({ state: 'failed', since, why: 'only a Windows runner agent installs MSVC' });
+    this.last = { state: 'running', since };
+    this.say();
+    this.beat = setInterval(() => this.say(), MSVC_BEAT_MS);
+    this.beat.unref?.();
+    this.log('Installing the C++ Build Tools, as the owner asked on the Machines page.');
+    try {
+      const ps = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+      const { code, output } = await this.run({ command: ps, args: ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', join(this.dir, 'install-msvc.ps1')] }, process.env, MSVC_INSTALL_MS);
+      const said = /install-msvc: (.+)$/.exec(output.trim().split('\n').at(-1) ?? '')?.[1]?.trim();
+      if (code !== 0 && code !== 3010) return this.end({ state: 'failed', since, why: redact(said ?? (output.trim().split('\n').at(-1) || `exit ${code}`)).slice(0, 300) });
+      // The installer said done: the word that sends Rust builds here is msvcHere's, at once rather than in 10 minutes.
+      const msvc = await this.look();
+      if (msvc !== null) this.found(msvc);
+      if (msvc === true) return this.end({ state: 'done', since, msvc, ...(code === 3010 ? { why: 'a restart of the PC finishes it' } : {}) });
+      return this.end({ state: 'failed', since, ...(msvc === null ? {} : { msvc }), why: code === 3010 ? 'the installer wants the PC restarted before the C++ tools are found' : 'the installer said done, but the C++ tools or the Windows SDK still aren’t found' });
+    } catch (err) {
+      return this.end({ state: 'failed', since, why: err.message });
+    }
+  }
+
+  end(last) {
+    clearInterval(this.beat);
+    this.beat = null;
+    this.last = { ...last, at: this.now() };
+    this.log(`C++ Build Tools install: ${last.state}${last.why ? `: ${last.why}` : ''}`);
+    this.say();
+  }
 }
 
 /** Idle and total CPU time over every core, in ms: two of these give the CPU % between them. */
@@ -1376,6 +1440,22 @@ async function main() {
   });
   setInterval(() => updater.check().catch((err) => log(`Update check failed: ${err.message}`)), UPDATE_TICK_MS);
   const sampler = new Sampler({ os, dir: jobs.dir });
+  // The C++ Build Tools install its owner asked for (#2529): its state goes to Citadel as it changes, and every minute while it runs.
+  const install = new MsvcInstall({
+    dir,
+    os,
+    log,
+    found: (msvc) => (sampler.msvc = msvc),
+    report: async (body) => {
+      try {
+        const res = await fetch(new URL('/api/machines/runner-msvc', appUrl), { method: 'POST', headers: { ...auth, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+        if (!res.ok) log(`Citadel didn't take the C++ Build Tools install's state: ${res.status}`);
+      } catch (err) {
+        log(`Couldn't send the C++ Build Tools install's state: ${err.message}`);
+      }
+    },
+  });
+  updater.install = install;
   let sampleError = '';
   const sample = async () => {
     try {
@@ -1428,6 +1508,7 @@ async function main() {
           log(`Connected to ${new URL(appUrl).host} as "${msg.hello}": lists ${os === 'linux' ? 'Linux ' : ''}CI runners and starts one-job ones when Citadel asks.`);
           retry = 0;
           updater.connected();
+          install.say();
           if (os === 'linux' && !sliceCleared) {
             sliceCleared = true;
             clearSliceQuota({ log }).catch((err) => log(`Couldn't lift the retired CPU cap: ${err.message}`));
@@ -1442,6 +1523,8 @@ async function main() {
           fastUntil = Date.now() + RESTART_FAST_MS;
         } else if (msg.runners) {
           answer(msg.runners);
+        } else if (msg.msvc_install === true) {
+          install.start().catch((err) => log(`C++ Build Tools install failed: ${err.message}`));
         } else if (msg.disk) {
           disk.set(msg.disk);
         } else if (typeof msg.pool === 'boolean') {

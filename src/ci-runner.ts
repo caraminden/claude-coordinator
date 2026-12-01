@@ -254,7 +254,7 @@ export type RunnerOs = 'windows' | 'linux';
 
 /** What each OS's agent keeps in its folder: install-runner-agent.ps1's and .sh's download lists, which test/runner-self-update.test.ts pins. */
 export const AGENT_FILES: Record<RunnerOs, readonly string[]> = {
-  windows: ['runner-agent.mjs', 'list-runners.ps1', 'sample-load.ps1', 'runner-slot.ps1', 'launch-slot.ps1'],
+  windows: ['runner-agent.mjs', 'list-runners.ps1', 'sample-load.ps1', 'runner-slot.ps1', 'launch-slot.ps1', 'install-msvc.ps1'],
   linux: ['runner-agent.mjs', 'list-runners.sh', 'runner-slot.sh', 'launch-slot.sh'],
 };
 

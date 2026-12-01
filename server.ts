@@ -301,6 +301,8 @@ const RUNNER_FILES = new Set([
   // One-job runners in slot folders (runner pool P2, #2269).
   'runner-slot.ps1',
   'launch-slot.ps1',
+  // The C++ Build Tools install its owner can ask for on the CI card (#2529).
+  'install-msvc.ps1',
   'runner-slot.sh',
   'launch-slot.sh',
 ]);

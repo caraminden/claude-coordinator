@@ -495,6 +495,12 @@ export const agentRoutes: Route[] = [
     if (!app.machines.runnerResult(machine, await readJson(req, 100_000))) throw new HttpError(410, 'No such runner job');
     return json(res, 202, {});
   }),
+  // A Windows runner agent's word on the C++ Build Tools install its owner asked for (#2529, public/runner-agent.mjs MsvcInstall).
+  agent('POST', '/api/machines/runner-msvc', async ({ req, res, app }, machine) => {
+    if (!app.machines.runnersOn(machine.id).some((r) => r.os === 'windows')) throw new HttpError(403, 'Only a Windows CI runner agent installs MSVC');
+    if (!app.machines.msvcInstalls.note(machine.id, (await readJson(req, 10_000)) as Record<string, unknown>)) throw new HttpError(400, 'state must be running, done or failed, with since a time');
+    return json(res, 202, {});
+  }),
   // A CI runner agent's load sample, every 30 seconds (#534, src/ci-load.ts).
   agent('POST', '/api/machines/runner-load', async ({ req, res, app }, machine) => {
     if (!app.machines.runnersOn(machine.id).length) throw new HttpError(403, 'Only a CI runner agent sends load samples');
@@ -1014,6 +1020,17 @@ export const machineRoutes: Route[] = [
     path: '/api/machines/:machine/pause',
     ...people,
     handler: managed(async ({ req, res, app, machine, session }) => json(res, 200, await pauseMachine(app, session, machine, await readJson(req)))),
+  },
+  {
+    // Install C++ Build Tools (#2529): its CI card's one click; the PC's Windows runner agent installs them as SYSTEM.
+    method: 'POST',
+    path: '/api/machines/:machine/msvc-install',
+    ...people,
+    handler: managed(({ res, app, machine }) => {
+      const r = app.machines.msvcInstalls.ask(machine.id);
+      if (typeof r === 'string') throw new HttpError(409, r);
+      return json(res, 202, { msvc_install: r });
+    }),
   },
   {
     // Two copies on its token (#2416): its owner keeps one, { host, instance } as the card shows it; the other stays off.

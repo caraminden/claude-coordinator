@@ -22,7 +22,7 @@ import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { appendFileSync, closeSync, copyFileSync, existsSync, fstatSync, openSync, readFileSync, readSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, statfsSync, writeFileSync } from 'node:fs';
 import { cpus, freemem, hostname, totalmem } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const JOB_LIMIT_MS = 15 * 60_000;
@@ -900,6 +900,56 @@ export async function msvcHere(run = runCommand, env = process.env, exists = exi
   return false;
 }
 
+/** Where the CI tools Citadel installs go (#2576): Godot's folder, named as its release zip is. */
+export const GODOT_EXE = 'C:\\Godot\\Godot_v4.7.2-stable_mono_win64\\Godot_v4.7.2-stable_mono_win64_console.exe';
+
+/**
+ * Which of the CI tools a scheme can pick (src/ci-tools.ts, #2576) are on this Windows PC, beside MSVC's own look: the .NET 8
+ * SDK (under Program Files, or a `dotnet` on SYSTEM's PATH), Godot 4.7.2 .NET (Citadel's folder, or any scheme's `GODOT=` in its
+ * `<repo>.env` that names that release or says it is, #2360), and a GPU (a display device that isn't Microsoft's own, as
+ * gpu.ps1 finds a test box's partition). A tool it couldn't look for is left out, so Citadel keeps its last word.
+ * @param {(dir: string) => string[]} [list] a folder's names, for tests
+ * @param {(file: string) => string} [read] a file's text, for tests
+ */
+export async function toolsHere(run = runCommand, env = process.env, exists = existsSync, list = (dir) => readdirSync(dir), read = (file) => readFileSync(file, 'utf8')) {
+  /** @type {Record<string, boolean>} */
+  const found = {};
+  const sdks = (() => {
+    try {
+      return list(win32.join(env.ProgramFiles ?? 'C:\\Program Files', 'dotnet', 'sdk'));
+    } catch {
+      return [];
+    }
+  })();
+  if (sdks.some((v) => v.startsWith('8.'))) found['dotnet-8'] = true;
+  else {
+    const r = await run({ command: 'dotnet', args: ['--list-sdks'] }, env, SAMPLE_LIMIT_MS);
+    found['dotnet-8'] = r.code === 0 && r.output.split('\n').some((l) => l.trim().startsWith('8.'));
+  }
+  const pool = poolDir('windows', env);
+  const named = [GODOT_EXE];
+  try {
+    for (const f of list(pool).filter((n) => n.toLowerCase().endsWith('.env'))) {
+      for (const line of read(win32.join(pool, f)).split(/\r?\n/)) {
+        const m = /^\s*GODOT\s*=\s*"?([^"]+?)"?\s*$/i.exec(line);
+        if (m) named.push(m[1]);
+      }
+    }
+  } catch {}
+  let godot = false;
+  for (const exe of new Set(named.filter((x) => exists(x)))) {
+    if (/Godot_v4\.7\.2-stable_mono_/i.test(exe)) godot = true;
+    else godot = /^4\.7\.2\.stable\.mono/m.test((await run({ command: exe, args: ['--version'] }, env, SAMPLE_LIMIT_MS)).output);
+    if (godot) break;
+  }
+  found['godot-4.7.2-mono'] = godot;
+  const ps = join(env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const gpu = await run({ command: ps, args: ['-NoProfile', '-NonInteractive', '-Command', "@(Get-PnpDevice -Class Display -PresentOnly -ErrorAction SilentlyContinue | Where-Object { $_.FriendlyName -notlike 'Microsoft *' }).Count"] }, env, SAMPLE_LIMIT_MS);
+  const count = Number(gpu.output.trim().split('\n').at(-1));
+  if (gpu.code === 0 && Number.isInteger(count)) found.gpu = count > 0;
+  return found;
+}
+
 /** Whether (null: can't tell) a Windows 10/11 SDK under `lib` (Windows Kits\10\Lib) has the x64 libs a Rust link needs (#2390). */
 function sdkHere(lib, exists, list) {
   let versions;
@@ -1055,8 +1105,8 @@ function runnerIdentity(dir, read = readFileSync) {
 
 /** Takes samples: it remembers the last look, so each sample's percentages cover the time since the one before. */
 export class Sampler {
-  constructor({ os = defaultOs(), dir, run = runCommand, identity = runnerIdentity, now = Date.now, times = cpuTimes, procs = linuxProcs, msvc = () => msvcHere(run) } = {}) {
-    Object.assign(this, { os, dir, run, identity, now, times, procs, msvcLook: msvc, msvc: null, last: null, count: 0, names: new Map() });
+  constructor({ os = defaultOs(), dir, run = runCommand, identity = runnerIdentity, now = Date.now, times = cpuTimes, procs = linuxProcs, msvc = () => msvcHere(run), tools = () => toolsHere(run) } = {}) {
+    Object.assign(this, { os, dir, run, identity, now, times, procs, msvcLook: msvc, msvc: null, toolsLook: tools, tools: null, last: null, count: 0, names: new Map() });
   }
 
   /** What only the platform can say: the process list, and on Windows the rest of sample-load.ps1's line. */
@@ -1075,9 +1125,14 @@ export class Sampler {
     if (code !== 0) throw new Error(`sample-load.ps1 ended with exit ${code}: ${output.split('\n').at(-1)}`);
     const raw = JSON.parse(output.split('\n').at(-1));
     const jobs = new Map((raw.jobs ?? []).filter(Array.isArray));
-    if (this.count % MSVC_EVERY === 1) this.msvc = (await this.msvcLook()) ?? this.msvc;
+    if (this.count % MSVC_EVERY === 1) {
+      this.msvc = (await this.msvcLook()) ?? this.msvc;
+      // The CI tools' look (#2576) on the same clock; a failed look keeps the last word.
+      this.tools = { ...this.tools, ...(await this.toolsLook().catch(() => ({}))) };
+    }
     return {
       ...(this.msvc === null ? {} : { msvc: this.msvc }),
+      ...(this.tools === null ? {} : { tools: this.tools }),
       procs: (raw.procs ?? []).map(([pid, ppid, path, cpu, mem, cmd]) => ({ pid, ppid, path, cpu, mem, ...(cmd ? { cmd } : {}), ...(jobs.has(pid) ? { job: jobs.get(pid) } : {}) })),
       queue: raw.queue ?? null,
       idle_sec: personIdle(raw.quser),

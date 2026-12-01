@@ -6,6 +6,7 @@
 // with its queue, and a verdict: fine, could do more (add a runner), overloading (take one away), crashed under
 // load, or full. A verdict that holds becomes one quiet Mandate item per admin, never an alarm, cleared when it ends.
 // Nothing here changes a runner: it advises.
+import { cleanFound, type ToolsFound } from './ci-tools.ts';
 import { clock, type Job as CiJob } from './ci-health.ts';
 import type { Project, Store, User } from './db.ts';
 import { HttpError } from './http.ts';
@@ -81,6 +82,8 @@ export interface Sample {
   restarts: number[];
   /** Windows: whether its agent found MSVC there (#2390); absent from older agents, or when it couldn't tell. */
   msvc?: boolean;
+  /** Windows: which CI tools (src/ci-tools.ts) its agent looked for and found (#2576); absent from older agents. */
+  tools?: ToolsFound;
 }
 
 const num = (v: unknown, what: string, max: number, min = 0): number => {
@@ -129,6 +132,7 @@ export function cleanSample(raw: unknown, now: number): Sample {
     runners: body.runners.map((r: Record<string, unknown>) => ({ name: text(r?.name, 100), repo: text(r?.repo, 200).toLowerCase(), dir: text(r?.dir, 300), cpu: num(r?.cpu, "a runner's cpu", 100), mem: num(r?.mem, "a runner's mem", 1e15) })),
     restarts,
     ...(body.os === 'windows' && typeof body.msvc === 'boolean' ? { msvc: body.msvc } : {}),
+    ...(body.os === 'windows' && cleanFound(body.tools) ? { tools: cleanFound(body.tools)! } : {}),
   };
 }
 
@@ -138,6 +142,16 @@ export function msvcWords(rows: readonly { machine_id: number; data: string }[])
   for (const r of rows) {
     const s = JSON.parse(r.data) as { msvc?: unknown };
     if (typeof s.msvc === 'boolean') words.set(r.machine_id, s.msvc);
+  }
+  return words;
+}
+
+/** Each machine's newest word on its CI tools among stored samples, oldest first (#2576), as msvcWords. */
+export function toolsWords(rows: readonly { machine_id: number; data: string }[]): Map<number, ToolsFound> {
+  const words = new Map<number, ToolsFound>();
+  for (const r of rows) {
+    const found = cleanFound((JSON.parse(r.data) as { tools?: unknown }).tools);
+    if (found) words.set(r.machine_id, found);
   }
   return words;
 }
@@ -410,6 +424,8 @@ export class CiLoad {
   private pcSeen: Map<number, { at: number; os: 'windows' | 'linux'; threads: number; used: number }[]> | null = null;
   // Samples not yet in runner_load: written together every FLUSH_MS, not one commit per agent's request (#791).
   private pending: { machine: number; at: number; data: string }[] = [];
+  /** Which CI tools (src/ci-tools.ts) each Windows runner agent found, by machine id, from its newest sample that said (#2576). */
+  readonly tools = new Map<number, ToolsFound>();
   private timer: Job | null = null;
   private flusher: Job | null = null;
   private busy = false;
@@ -453,6 +469,7 @@ export class CiLoad {
   add(machineId: number, body: unknown, now = Date.now()) {
     const data = JSON.stringify(cleanSample(body, now));
     const sample = JSON.parse(data) as Sample;
+    if (sample.tools) this.tools.set(machineId, sample.tools);
     this.latest.set(`${machineId}:${sample.os}`, sample);
     this.pending.push({ machine: machineId, at: now, data });
     if (this.pcSeen) this.notePc(machineId, sample, now);

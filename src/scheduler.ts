@@ -11,6 +11,7 @@
 //   - Nothing running is ever stopped, slowed or moved: no room means the job waits (Cara, 2026-11-27).
 // For CI jobs on machines it answers as Plot 11's place() in src/runner-pool.ts does, reason for reason
 // (test/scheduler.test.ts holds the two together).
+import { lacking, type ToolId, type ToolsFound, toolName } from './ci-tools.ts';
 import type { SchedKind } from './books.ts';
 import { type Fit, type FitJob, type FitPlace, type FitRunning, fits as modelFits, steadyOf, waitWords } from './job-profile.ts';
 import { rank } from './machine-balancer.ts';
@@ -88,6 +89,8 @@ export interface Ask {
     gpu?: boolean;
     /** A Windows build that links with MSVC. */
     msvc?: boolean;
+    /** The CI tools its scheme picked (src/ci-tools.ts, #2576). */
+    tools?: readonly ToolId[];
     /** With `where`: a few-second proof that the named place runs a job. First in line, and it takes no room. */
     proof?: boolean;
     /** Machine needs (specs/machine-needs.md): commands on its PATH and paths there, every one met where it runs. */
@@ -165,6 +168,8 @@ export interface Place {
   gpu?: boolean;
   /** What its agent said of MSVC; null or left out: nothing. */
   msvc?: boolean | null;
+  /** Which CI tools its agent found (#2576); null or left out: nothing. */
+  tools?: ToolsFound | null;
   /** What it said of the needs asked of it, each with its time (src/machine-needs.ts); null or left out: nothing yet. */
   has?: Has | null;
   takes: Partial<Record<SchedKind, Take>>;
@@ -433,8 +438,9 @@ export function place(i: PlaceIn): Answer[] {
     const os = cands.filter((r) => !n.os || !r.p.os || r.p.os.includes(n.os));
     const runs = os.filter((r) => (!window || r.p.session) && (!n.gpu || r.p.gpu));
     const vm = (r: Room) => r.p.vm ?? !!r.p.session;
-    const built = runs.filter((r) => !n.msvc || (vm(r) ? r.p.msvc === true : r.p.msvc !== false));
-    if (runs.length && !built.length) return { state: 'refused', why: `it builds Rust, which links with MSVC (Visual Studio Build Tools), and no machine lending its scheme ${word} has it: ${names(runs)}` };
+    const built = runs.filter((r) => (!n.msvc || (vm(r) ? r.p.msvc === true : r.p.msvc !== false)) && !lacking(r.p.tools, vm(r), n.tools ?? []).length);
+    if (runs.length && !built.length && !n.tools?.length) return { state: 'refused', why: `it builds Rust, which links with MSVC (Visual Studio Build Tools), and no machine lending its scheme ${word} has it: ${names(runs)}` };
+    if (runs.length && !built.length) return { state: 'refused', why: `it needs ${n.tools!.map(toolName).join(', ')} (its scheme's CI tools), and no machine lending its scheme ${word} has them: ${names(runs)}` };
     // Its machine needs, by the one matcher (lacks): perigee's unsaid ones pass, its turn's start check answers them.
     const tools = [...(n.cmds ?? []), ...(n.paths ?? []), ...(n.windowsTools === undefined ? [] : ['windows'])];
     const lack = (r: Room) => (tools.length ? lacks(tools, r.p.has ?? null, { windows: n.windowsTools === true, unsaidOk: r.p.type === 'perigee' }) : null);

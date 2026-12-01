@@ -1,5 +1,6 @@
 // Machines: people list and manage them; a machine's agent connects with its own token; a minion's
 // turn opens sessions to one and sends them messages.
+import { CI_TOOLS, schemeTools, setSchemeTools, toolsOf } from '../ci-tools.ts';
 import { boxCapacity } from '../box-capacity.ts';
 import { HOST_SAMPLE_KEEP_MS } from '../db-rows.ts';
 import { appOwners, hostLoad } from '../host-load.ts';
@@ -9,10 +10,10 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { lendsRole, lendsToEveryone, machinesFor, managesMachine, taskmasterSeesMachine } from '../access.ts';
 import { readLongJobsA } from '../long-jobs.ts';
-import { runnerAsk, runnerUpdate } from '../ci-runner.ts';
+import { lendsCi, runnerAsk, runnerUpdate } from '../ci-runner.ts';
 import { readHeavyA, testCounts } from '../waits.ts';
 import { ciJobReadRoutes, ciNumbersRoute, ciUploadRoute } from './ci-store.ts';
-import { MACHINE_NAME, RESERVED_NAMES, WS_SUFFIX, cleanLend, forgetKept } from '../machines.ts';
+import { MACHINE_NAME, RESERVED_NAMES, WS_SUFFIX, cleanLend, forgetKept, isVm } from '../machines.ts';
 import { forgetNotices } from '../machine-notices.ts';
 import { mannersKey } from '../owner-busy.ts';
 import { machineOff } from '../machine-fit.ts';
@@ -533,6 +534,13 @@ export const agentRoutes: Route[] = [
 // Anyone signed in adds machines; each manages their own, and admins manage all (#306).
 const people = { who: ['person'], refuse: 'Only people manage machines' } as const;
 
+/** A scheme's CI tools for its CI page: what it picked, and what each machine lending it CI found (#2576). */
+function toolsView(app: App, projectId: number) {
+  const p = app.store.getProject(projectId);
+  const machines = p ? app.store.listMachines().filter((m) => lendsCi(app.store, m, p)) : [];
+  return { catalog: CI_TOOLS, picked: schemeTools(app.store, projectId), machines: machines.map((m) => ({ name: m.name, vm: isVm(m), found: toolsOf(app.ciLoad.tools.get(m.id), app.machines.runnerMsvc.get(m.id)) })) };
+}
+
 const ctxToken = (req: Ctx['req']) => (req.headers.authorization ?? '').match(/^Bearer (cmt_[\w-]+)$/)?.[1] ?? '';
 
 /** The running contraption turn a machine proxy's token belongs to. */
@@ -749,7 +757,19 @@ export const machineRoutes: Route[] = [
           };
         }),
       }));
-      json(res, 200, { schemes, pcs: app.ciLoad.views(), now: Date.now() });
+      json(res, 200, { schemes: schemes.map((s) => ({ ...s, tools: toolsView(app, s.id) })), pcs: app.ciLoad.views(), now: Date.now() });
+    },
+  },
+  // A scheme's CI tools (#2576; Cara, 2026-12-01, "Pick list on its CI page"): the pool reads the pick at its next look.
+  {
+    method: 'PUT',
+    path: '/api/projects/:project/ci-tools',
+    who: ['person'],
+    refuse: "Only people pick a scheme's CI tools",
+    async handler({ req, res, app, project }) {
+      const body = (await readJson(req)) as { tools?: unknown };
+      const tools = setSchemeTools(app.store, project.id, body.tools);
+      return json(res, 200, { tools, ...toolsView(app, project.id) });
     },
   },
   // Investigate on a CI red (#1491; Cara, 2026-11-21, picked "Investigate button"): starts a fix minion for the red in its own

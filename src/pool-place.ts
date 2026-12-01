@@ -6,7 +6,8 @@ import type { OwnerUse } from './owner-busy.ts';
 import { runnerLabel } from './ci-runner.ts';
 import { HEAVY_SIZES, heavyKind } from './heavy-place.ts';
 import { COST, rank } from './machine-balancer.ts';
-import { links } from './runner-fallback.ts';
+import { type ToolId, type ToolsFound, jobTools } from './ci-tools.ts';
+import { links, toolsWhy } from './runner-fallback.ts';
 import type { DiskUse } from './pool-disk.ts';
 /** The pool's numbers, in one place: starting values (#2264), changed only here. */
 export const POOL = {
@@ -185,6 +186,8 @@ export interface Needs {
    * runner agent didn't report it missing (#2390). Left out: it needn't.
    */
   msvc?: true;
+  /** The tools its scheme picked for its Windows jobs (src/ci-tools.ts, #2576), the GPU on a perf job only. Left out: none. */
+  tools?: readonly ToolId[];
   /**
    * A `proof-pc-<machine id>` label (F9: .github/workflows/machine-proof.yml): a few-second proof that a PC just set up runs a
    * job. It runs only on that machine, first in line, and takes no room (it lasts seconds). Left out: an ordinary job.
@@ -195,8 +198,11 @@ export interface Needs {
 /** The label a proof job names its machine by. */
 export const proofLabel = (machine: number) => `proof-pc-${machine}`;
 
-/** A job's needs from its labels and its scheme's name (`self-hosted` and case ignored); `rust`: its scheme builds Rust (server.ts: a Cargo.toml at its repo's root). */
-export function needsOf(labels: readonly string[], schemeName: string, rust = false): Needs {
+/**
+ * A job's needs from its labels and its scheme's name (`self-hosted` and case ignored); `rust`: its scheme builds Rust (server.ts:
+ * a Cargo.toml at its repo's root); `picked`: the CI tools its scheme picked (src/ci-tools.ts).
+ */
+export function needsOf(labels: readonly string[], schemeName: string, rust = false, picked: readonly ToolId[] = []): Needs {
   const ls = labels.map((l) => l.toLowerCase()).filter((l) => l !== 'self-hosted');
   const kind = heavyKind(ls);
   const size = kind ? (POOL.sizes.heavy[kind.kind] ?? POOL.sizes.heavyUnknown) : POOL.sizes.ci;
@@ -211,7 +217,8 @@ export function needsOf(labels: readonly string[], schemeName: string, rust = fa
   const proof = ls.map((l) => /^proof-pc-(\d+)$/.exec(l)).find(Boolean);
   if (proof) return { os, session: false, size: 1, only: Number(proof[1]) };
   // A desktop or perf job runs on a test-box VM, which builds nothing (#2363), so only plain jobs are held to it.
-  return { os, session, size, ...(rust && os === 'windows' && !session ? { msvc: true as const } : {}) };
+  const tools = jobTools(picked, os, !!slug && ls.includes(`${slug}-perf`));
+  return { os, session, size, ...(rust && os === 'windows' && !session ? { msvc: true as const } : {}), ...(tools.length ? { tools } : {}) };
 }
 
 /** A job waiting for a runner, as the line sees it. */
@@ -273,6 +280,8 @@ export interface PoolMachine {
   screenHeld?: boolean;
   /** Its Windows runner agent found MSVC (Visual Studio Build Tools' C++ tools) there; null or left out: it didn't say (#2390). */
   msvc?: boolean | null;
+  /** Which of the CI tools (src/ci-tools.ts) its Windows runner agent found there, MSVC's word included; null or left out: it didn't say. */
+  tools?: ToolsFound | null;
   /** Citadel's disk there (friends' PCs F3): free space under DISK.minFreeGb starts nothing; left out: not measured. */
   disk?: DiskUse | null;
   /**
@@ -435,7 +444,7 @@ export function place(i: PlaceIn): Placed[] {
     if (!n.os) return out(null, 'its labels name no Windows or Linux runner (a `<scheme>-ci` or `<scheme>-ci-linux` label)');
     const runs = lent.filter((m) => m.os.includes(n.os!) && (!n.session || m.session));
     const fits = runs.filter((m) => links(m, n));
-    if (runs.length && !fits.length) return out(null, `it builds Rust, which links with MSVC (Visual Studio Build Tools), and no machine lending its scheme CI has it: ${runs.map((m) => m.name).join(', ')}`);
+    if (runs.length && !fits.length) return out(null, toolsWhy(runs, n));
     // A test-box VM takes only desktop and perf jobs while a PC of the job's OS lending its scheme CI could fit it: a VM has
     // no build tools (Peek's `bench` failed to link on one, 2026-11-29, no MSVC) and shares its host's CPU anyway (#2363).
     // On a machine the model places on (PoolMachine.fit), fits() is the one answer on CPU room, asked of the job its runner

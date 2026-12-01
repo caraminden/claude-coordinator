@@ -9,6 +9,7 @@
 //   - A row is written when a job's pair of answers changes, so a job waiting an hour with neither moving is one row: a
 //     pair holds from its row's `at` to the job's next row, or to its start in pool_jobs.
 // Pure but for PoolWatch, which reads the store.
+import type { ToolId } from './ci-tools.ts';
 import { type CheckStep, checkStep, ciOver, type Fit, type FitPlace, type FitRunning, fits, type KwinReading, PROFILE, parseTrace, type Profile, profileOf, riskAt, type Step, windowsFactor } from './job-profile.ts';
 import { links } from './runner-fallback.ts';
 import { fitPlaceOf, osOfRunner } from './pool-fit.ts';
@@ -119,7 +120,7 @@ export function kwinReadings(rows: readonly { machine_id: number; at: number; da
 
 export interface JudgeFacts {
   /** The scheme's name and whether it builds Rust, for a job's needs from its labels; null: unknown. */
-  scheme(id: number): { name: string; rust: boolean } | null;
+  scheme(id: number): { name: string; rust: boolean; tools?: readonly ToolId[] } | null;
   profiles: ReadonlyMap<string, Profile>;
   /** Each PC's Windows correction; left out, 1. */
   kwin: ReadonlyMap<number, number>;
@@ -147,7 +148,7 @@ export function judge(view: PoolView, pcs: readonly PoolPc[], f: JudgeFacts, now
   for (const j of view.line) {
     const s = f.scheme(j.scheme);
     if (!s) continue;
-    const n = needsOf(j.labels, s.name, s.rust);
+    const n = needsOf(j.labels, s.name, s.rust, s.tools);
     if (n.os === null || n.session || n.only !== undefined) continue;
     const pool = j.starting && j.machine !== null ? (byName.get(j.machine) ?? null) : null;
     // A runner the pool started in an earlier look is that job's last answer, already written: it is one of the jobs there now.
@@ -285,7 +286,7 @@ export class PoolWatch {
     const { kwin, profiles } = this.fresh(now);
     for (const j of view.line) {
       const s = this.d.scheme(j.scheme);
-      if (s) this.specs.set(`${j.repo.toLowerCase()}\0${j.name}`, needsOf(j.labels, s.name, s.rust).size);
+      if (s) this.specs.set(`${j.repo.toLowerCase()}\0${j.name}`, needsOf(j.labels, s.name, s.rust, s.tools).size);
     }
     const spec = (repo: string, name: string) => this.specs.get(`${repo.toLowerCase()}\0${name}`);
     const rows = judge(view, pcs, { scheme: this.d.scheme, profiles, kwin, spec }, now);

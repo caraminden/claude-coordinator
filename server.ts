@@ -173,7 +173,8 @@ import { git as preGit, PreShip, TICK_MS as PRE_TICK_MS, yieldingIn } from './sr
 import { Incidents, readCiRuns, readDeploys, readJournal, writeReport } from './src/incidents.ts';
 import { GhQuotaWatch, ghGet, ghHelpers, ghPost, ghRate, ghTally } from './src/gh-api.ts';
 import { ciEvidence } from './src/flake-evidence.ts';
-import { CiLoad, msvcWords } from './src/ci-load.ts';
+import { CiLoad, msvcWords, toolsWords } from './src/ci-load.ts';
+import { schemeTools, toolsOf } from './src/ci-tools.ts';
 import { callMandate } from './src/mandate-items.ts';
 import { adminAlert, adminClear, fallbacks } from './src/fallbacks.ts';
 import { TimerAlerts } from './src/timer-alerts.ts';
@@ -2502,6 +2503,9 @@ const ciLoad = new CiLoad(store, {
   hosts: () => machines.runnerHosts(),
   mandate: (project, person, key, title) => mandateAlert('CI load', project, person, key, title, undefined, true),
 });
+// Each Windows runner agent's last word on its CI tools from its stored samples (#2576), as MSVC's above: a scheme's job
+// mustn't reach a bare box in the pool's first looks after a restart.
+for (const [id, found] of toolsWords(store.runnerLoadSince(Date.now() - 15 * 60_000))) ciLoad.tools.set(id, found);
 if (!BOOT_CHECK) ciLoad.start();
 // Every 15 s, ShipWatch reads every repo's CI jobs for the runner pool, and the runners on a ship run's job, so a PC
 // running one makes room for it in its minion workers (src/ci-ships.ts, machines.shipsThere).
@@ -2790,6 +2794,8 @@ function poolPcs(): PoolPc[] {
         schemes: projects.filter((p) => lendsCi(store, m, p)).map((p) => p.id),
         // What its Windows runner agent's MSVC probe last said (#2390): a Rust scheme's Windows builds skip a false.
         msvc: machines.runnerMsvc.get(m.id) ?? null,
+        // Which of the CI tools its scheme can pick it found (#2576), MSVC's word among them: a picked one it lacks keeps that scheme's Windows jobs off.
+        tools: toolsOf(ciLoad.tools.get(m.id), machines.runnerMsvc.get(m.id)),
         limit: ciLimit(ci.caps.threads ?? null, threads, runner.turnLine.used(m.id), schedGate.on(m.id)),
         cap: Math.min(ci.caps.threads ?? threads, threads),
         // Citadel's disk there (friends' PCs F3): under DISK.minFreeGb free, nothing starts; the card shows "41 of 60 GB".
@@ -2817,7 +2823,7 @@ function poolPcs(): PoolPc[] {
 const runnerPool = new RunnerPool({
   scheme: (repo) => {
     const p = schemeOf(repo);
-    return p ? { id: p.id, name: p.name, rust: buildsRust(p) } : null;
+    return p ? { id: p.id, name: p.name, rust: buildsRust(p), tools: schemeTools(store, p.id) } : null;
   },
   first: () => liveSlug,
   machines: poolPcs,
@@ -2893,7 +2899,7 @@ function schedPlaces(): WatchPlace[] {
       ...{ id: `m${m.id}`, type: 'machine', name: m.name, owner: m.owner_id, priority: m.priority ?? null, vm: isVm(m), gpu: !!role('gpu'), has: machineHas(m.id), takes },
       // A VM's jobs count on the PC it runs on (Cara, 2026-11-29, "Count on the PC").
       ...(m.vm_of == null ? {} : { host: `m${m.vm_of}` }),
-      ...(ci ? { os: ci.os, session: ci.session, msvc: ci.msvc ?? null } : {}),
+      ...(ci ? { os: ci.os, session: ci.session, msvc: ci.msvc ?? null, tools: ci.tools ?? null } : {}),
       threads: pc?.threads ?? storedReport(m)?.threads ?? null,
       measured: pc?.used ?? null,
       // CI's books the PC left idle over this window count as free (#2536): read as the pool reads it.
@@ -2913,8 +2919,8 @@ const schedWatch = new SchedWatch({
     const p = row.kind === 'ci' && row.project_id !== null ? store.getProject(row.project_id) : null;
     const labels = p && store.poolLabels(row.key);
     if (!p || !labels) return null;
-    const n = needsOf(JSON.parse(labels) as string[], p.name, buildsRust(p));
-    return { os: n.os, screen: n.session, msvc: !!n.msvc };
+    const n = needsOf(JSON.parse(labels) as string[], p.name, buildsRust(p), schemeTools(store, p.id));
+    return { os: n.os, screen: n.session, msvc: !!n.msvc, ...(n.tools ? { tools: n.tools } : {}) };
   },
   now: Date.now,
   log: (line) => console.log(line),
@@ -2926,7 +2932,7 @@ const poolWatch = new PoolWatch({
   on: (id) => mannersOf(store, id).profile,
   scheme: (id) => {
     const p = store.getProject(id);
-    return p ? { name: p.name, rust: buildsRust(p) } : null;
+    return p ? { name: p.name, rust: buildsRust(p), tools: schemeTools(store, p.id) } : null;
   },
   now: Date.now,
   log: (line) => console.log(line),
@@ -2934,7 +2940,7 @@ const poolWatch = new PoolWatch({
 // What each lent PC adds (friends' PCs F6): the nightly day books and the replay, on perigee's heavy slot.
 const pcMeter = new PcMeter({
   store,
-  schemes: () => store.listProjects().map((p) => ({ id: p.id, name: p.name, rust: buildsRust(p), repo: repoSlug(p.repo_url)?.toLowerCase() ?? null })),
+  schemes: () => store.listProjects().map((p) => ({ id: p.id, name: p.name, rust: buildsRust(p), tools: schemeTools(store, p.id), repo: repoSlug(p.repo_url)?.toLowerCase() ?? null })),
   machines: () => poolPcs().map((m) => ({ id: m.id, name: m.name, priority: m.priority, vm: !!(m.vm ?? m.session), schemes: [...m.schemes], cap: m.cap ?? m.limit, msvc: m.msvc ?? null })),
   first: () => liveSlug,
   isPublic: repoPublic,

@@ -13,6 +13,7 @@
 //   - The one thing GitHub decides: a runner made for job A may take job B of the same repo (P0, #2266). settle() keeps
 //     the books by the job each runner really took.
 // The pure part (the line, place(), poolRoom, settle) lives in src/pool-place.ts, re-exported here. RunnerPool reads ShipWatch's look (src/ci-ships.ts) and the store.
+import type { ToolId } from './ci-tools.ts';
 import type { SchedGate } from './sched-gate.ts';
 import { type FitJob, type Profile, type TraceSample, traceOf } from './job-profile.ts';
 import { fitPlaceOf, modelFree, osOfRunner } from './pool-fit.ts';
@@ -72,7 +73,7 @@ export function machineOfRunner(runner: string, pcs: readonly Pick<PoolPc, 'id' 
 export interface PoolDeps {
   /** The scheme that has the repo (id and name, for its labels); null: none, so its jobs aren't the pool's. */
   /** `rust`: it builds Rust, so its plain Windows jobs need MSVC (#2390). */
-  scheme(repo: string): { id: number; name: string; rust?: boolean } | null;
+  scheme(repo: string): { id: number; name: string; rust?: boolean; tools?: readonly ToolId[] } | null;
   /** owner/name of the repo whose ships go first (Citadel's own), lowercase; null when unknown. */
   first(): string | null;
   machines(): PoolPc[];
@@ -221,7 +222,7 @@ export class RunnerPool {
   room(repo: string, label: string): { able: number; free: number } | null {
     const s = this.d.scheme(repo.toLowerCase());
     if (!s) return null;
-    const n = needsOf([label], s.name, s.rust);
+    const n = needsOf([label], s.name, s.rust, s.tools);
     // As able(): lending it CI, not off or refusing starts (#2320); a plain job counts a test-box VM only when no PC of its OS lends it CI (#2363).
     const lent = this.d.machines().filter((m) => m.schemes.includes(s.id));
     const pcFor = !n.session && lent.some((m) => !(m.vm ?? m.session) && n.os !== null && m.os.includes(n.os) && links(m, n) && (m.cap ?? m.limit) >= n.size);
@@ -419,7 +420,7 @@ export class RunnerPool {
       const s = schemes.get(j.repo);
       if (!s || j.status === 'completed') continue;
       const key = `${j.repo}#${j.id}`;
-      const needs = needsOf(j.labels, s.name, s.rust);
+      const needs = needsOf(j.labels, s.name, s.rust, s.tools);
       this.kinds.set(kindOf(j.repo, j.name), { repo: j.repo.toLowerCase(), name: j.name, scheme: s.id, labels: j.labels, last: now });
       const most = Math.max(0, ...pcs.filter((m) => m.schemes.includes(s.id)).map((m) => m.cap ?? m.limit));
       if (needs.only === undefined) needs.size = learnedSize(needs.size, this.runs.get(kindOf(j.repo, j.name)) ?? [], needs.os, most);
@@ -537,7 +538,7 @@ export class RunnerPool {
     const fitJobOf = (repo: string, name: string, os: Os | null, id: number, size: number): FitJob => {
       const s = this.d.scheme(repo);
       const labels = labelsOf(repo, id);
-      return { profile: model!.profile(repo, name, os), spec: s && labels.length ? needsOf(labels, s.name, s.rust).size : size, name };
+      return { profile: model!.profile(repo, name, os), spec: s && labels.length ? needsOf(labels, s.name, s.rust, s.tools).size : size, name };
     };
     const fitFor = (m: PoolPc): PoolMachine['fit'] => {
       const place = model && m.model && !(m.vm ?? m.session) ? fitPlaceOf(m, model.kwin(m.id), now, POOL.pcShare) : null;

@@ -1,6 +1,7 @@
 // A CI job kind over its line (#2554): too big to run beside another on the smallest PC lending its kind of job. The
 // runner pool keeps the kinds and the OS each machine runs (src/runner-pool.ts oversize); CI health makes the problem
 // (src/ci-problems.ts oversizeProblems); the rule people follow is kit/skills/ci-store, "Size each job to fit beside another".
+import type { ToolId } from './ci-tools.ts';
 import { learnedSize, needsOf, type Os, POOL, type PoolPc } from './pool-place.ts';
 import { links } from './runner-fallback.ts';
 
@@ -39,12 +40,12 @@ export interface Oversize {
  * or offline, when its OS isn't read, `ran`: what it ran before) and link it, PCs before VMs as place() has them. A desktop job is
  * left out: it holds a VM's screen alone whatever its size.
  */
-export function oversizeOf(scheme: { id: number; name: string; rust?: boolean }, kinds: Iterable<[string, PoolKind]>, runs: ReadonlyMap<string, readonly number[]>, ran: ReadonlyMap<number, ReadonlySet<Os>>, machines: readonly PoolPc[], now: number): Oversize[] {
+export function oversizeOf(scheme: { id: number; name: string; rust?: boolean; tools?: readonly ToolId[] }, kinds: Iterable<[string, PoolKind]>, runs: ReadonlyMap<string, readonly number[]>, ran: ReadonlyMap<number, ReadonlySet<Os>>, machines: readonly PoolPc[], now: number): Oversize[] {
   const lent = machines.filter((m) => m.schemes.includes(scheme.id));
   const out: Oversize[] = [];
   for (const [k, kind] of kinds) {
     if (kind.scheme !== scheme.id || now - kind.last > POOL.keepMs) continue;
-    const needs = needsOf(kind.labels, scheme.name, scheme.rust);
+    const needs = needsOf(kind.labels, scheme.name, scheme.rust, scheme.tools);
     if (needs.only !== undefined || needs.os === null || needs.session) continue;
     const os = needs.os;
     const can = lent.filter((m) => (m.hosts.length > 0 ? m.os.includes(os) : !!ran.get(m.id)?.has(os)) && links(m, needs));

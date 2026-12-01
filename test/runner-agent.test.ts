@@ -407,7 +407,7 @@ test('a Windows agent asks for the hard restarts on its second look, the first t
     asked.push(args.includes('-Restarts'));
     return { code: 0, output: JSON.stringify({ procs: [], queue: 1, quser: null, hv: null, temp: null, ...(args.includes('-Restarts') ? { restarts: ['2026-11-11T13:29:00.0000000Z'] } : {}) }) };
   };
-  const sampler = new Sampler({ os: 'windows', dir: '/', run, now: () => t, times: () => ({ idle: t / 2, total: t }) });
+  const sampler = new Sampler({ os: 'windows', dir: '/', run, now: () => t, times: () => ({ idle: t / 2, total: t }), tools: async () => ({}) });
   assert.equal(await sampler.take(), null);
   t += 30_000;
   assert.deepEqual((await sampler.take()).restarts, ['2026-11-11T13:29:00.0000000Z']);

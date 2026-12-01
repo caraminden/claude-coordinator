@@ -410,11 +410,20 @@ export interface CiProblem {
   link?: { kind: 'minion' | 'taskmaster'; href: string; label: string; closed?: boolean };
 }
 
+/** A scheme's CI tools (src/ci-tools.ts, #2576): the catalog, its pick, and what each machine lending it CI found. */
+export interface CiTools {
+  catalog: { id: string; name: string; what: string; perf?: true }[];
+  picked: string[];
+  machines: { name: string; vm: boolean; found: Record<string, boolean> | null }[];
+}
+
 export interface CiScheme {
   id: number;
   name: string;
   view: CiViewData;
   problems: CiProblem[];
+  /** Absent from a server before #2576. */
+  tools?: CiTools;
 }
 
 export interface CiRead {

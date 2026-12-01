@@ -8,6 +8,7 @@
 //   over every job, not only the PC's own, and is an estimate wherever it shows; the all-machines run against the real
 //   waits says how good the estimate is. It runs nightly in tools/pool-replay.ts, on perigee's heavy slot.
 // Turns on machines are left out (a turn's machine is only in a file, src/machine-turn.ts).
+import type { ToolId } from './ci-tools.ts';
 import type { DatabaseSync } from 'node:sqlite';
 import { trueCpu, type Sample } from './ci-load.ts';
 import type { Store } from './db.ts';
@@ -229,7 +230,7 @@ export function dayBounds(day: string): [number, number] {
 }
 
 /** The schemes the books know: for a job's needs (its labels read by its scheme's name) and its repo's fallback. */
-export type MeterScheme = { id: number; name: string; rust: boolean };
+export type MeterScheme = { id: number; name: string; rust: boolean; tools?: readonly ToolId[] };
 
 /** A job's threads for the books: what its runner measured, but never under its booked size on Windows (which misses short-lived processes) or when unmeasured. */
 export function threadsOf(r: Pick<PoolRow, 'size' | 'cores'>, os: Os | null): number {
@@ -245,7 +246,7 @@ export function factsOf(rows: readonly PoolRow[], schemes: readonly MeterScheme[
     if (r.ran_on === null || r.project_id === null || r.started_at === null || r.started_at < start || r.started_at >= end) continue;
     const s = byId.get(r.project_id);
     const ms = Math.max(0, (r.ended_at ?? Math.min(Date.now(), end)) - r.started_at);
-    const os = s ? needsOf(JSON.parse(r.labels) as string[], s.name, s.rust).os : null;
+    const os = s ? needsOf(JSON.parse(r.labels) as string[], s.name, s.rust, s.tools).os : null;
     const k = `${r.ran_on}:${r.project_id}`;
     const f = out.get(k) ?? out.set(k, { machine: r.ran_on, scheme: r.project_id, jobs: 0, jobMs: 0, threadMs: 0 }).get(k)!;
     f.jobs++;
@@ -297,7 +298,7 @@ export function replayDay(db: DatabaseSync, ask: ReplayAsk): ReplayResult {
         ship: !!r.ship,
         first: repo === ask.first,
         since: r.first_seen,
-        needs: { ...needsOf(JSON.parse(r.labels) as string[], s.name, s.rust), size: r.size },
+        needs: { ...needsOf(JSON.parse(r.labels) as string[], s.name, s.rust, s.tools), size: r.size },
         pub: s.pub,
         runMs: r.ended_at! - r.started_at!,
         started: r.started_at!,

@@ -14,6 +14,7 @@
 // this commit" (the kit's land.sh ci_read, Citadel's tools/land/ci.sh ci_run), so they never see the cancelled run as the
 // newest, which the kit's script would read as a run with no verdict and start again itself.
 import { setTimeout as sleep } from 'node:timers/promises';
+import { lacking, toolName } from './ci-tools.ts';
 import type { Needs, PoolJob, PoolMachine } from './runner-pool.ts';
 
 /** P5's numbers, starting values (#2264), changed only here. */
@@ -59,14 +60,30 @@ export function routeOf(n: Needs, pub: boolean | null, minutes: Minutes | null):
 }
 
 /**
- * Whether a job can link on the machine (#2390): one that needs MSVC goes to no PC whose runner agent reported none (an agent
+ * Whether a job can build on the machine. One that needs MSVC (#2390) goes to no PC whose runner agent reported none (an agent
  * from before the probe, null, isn't refused), and to a test-box VM only once it reported MSVC there, since one has no build
- * tools (#2363). Here, not in runner-pool.ts, which imports this file.
+ * tools (#2363). The CI tools its scheme picked (#2576) go by the same rule (src/ci-tools.ts lacking). Here, not in
+ * runner-pool.ts, which imports this file.
  */
-export const links = (m: Pick<PoolMachine, 'msvc' | 'session' | 'vm'>, n: Pick<Needs, 'msvc'>) => !n.msvc || ((m.vm ?? m.session) ? m.msvc === true : m.msvc !== false);
+const linksMsvc = (m: Pick<PoolMachine, 'msvc' | 'session' | 'vm'>, n: Pick<Needs, 'msvc'>) => !n.msvc || ((m.vm ?? m.session) ? m.msvc === true : m.msvc !== false);
+const lacks = (m: Pick<PoolMachine, 'tools' | 'session' | 'vm'>, n: Pick<Needs, 'tools'>) => lacking(m.tools, !!(m.vm ?? m.session), n.tools ?? []);
+export const links = (m: Pick<PoolMachine, 'msvc' | 'tools' | 'session' | 'vm'>, n: Pick<Needs, 'msvc' | 'tools'>) => linksMsvc(m, n) && !lacks(m, n).length;
+
+/** Why a machine can't build the job, or null when it can: the Rust link's MSVC, then its scheme's tools it lacks. */
+export function toolsMissing(m: Pick<PoolMachine, 'name' | 'msvc' | 'tools' | 'session' | 'vm'>, n: Pick<Needs, 'msvc' | 'tools'>): string | null {
+  if (!linksMsvc(m, n)) return `${m.name} has no MSVC (Visual Studio Build Tools) to link its Rust build`;
+  const l = lacks(m, n);
+  return l.length ? `${m.name} lacks ${l.map(toolName).join(', ')}` : null;
+}
+
+/** Why no machine that runs its OS can take the job: what each one lacks (Peek's Rust link keeps its own words). */
+export function toolsWhy(runs: readonly Pick<PoolMachine, 'name' | 'msvc' | 'tools' | 'session' | 'vm'>[], n: Pick<Needs, 'msvc' | 'tools'>): string {
+  if (!n.tools?.length) return `it builds Rust, which links with MSVC (Visual Studio Build Tools), and no machine lending its scheme CI has it: ${runs.map((m) => m.name).join(', ')}`;
+  return `it needs ${n.tools.map(toolName).join(', ')} (its scheme's CI tools), and no machine lending its scheme CI has them: ${runs.map((m) => toolsMissing(m, n)).join('; ')}`;
+}
 
 /** Why each machine couldn't take the job, one line each ("cara-desktop is offline"). */
-type Lender = Pick<PoolMachine, 'name' | 'os' | 'session' | 'vm' | 'schemes' | 'limit' | 'cap' | 'off' | 'msvc'>;
+type Lender = Pick<PoolMachine, 'name' | 'os' | 'session' | 'vm' | 'schemes' | 'limit' | 'cap' | 'off' | 'msvc' | 'tools'>;
 
 /**
  * No machine could take the job at all, as against waiting for room on one that could (Cara: "if a machine doesnt have
@@ -85,7 +102,8 @@ export function machineReasons(job: Pick<PoolJob, 'scheme' | 'needs'>, machines:
   return lent.map((m) => {
     if (n.os && !m.os.includes(n.os)) return `${m.name} doesn't run ${OS_WORD[n.os]}`;
     if (n.session && !m.session) return `${m.name} has nobody signed in`;
-    if (!links(m, n)) return `${m.name} has no MSVC (Visual Studio Build Tools) to link its Rust build`;
+    const missing = toolsMissing(m, n);
+    if (missing) return missing;
     if (m.off) return `${m.name} ${m.off}`;
     if ((m.cap ?? m.limit) < n.size) return `${m.name} lets CI use ${m.cap ?? m.limit} threads at most, and it needs ${n.size}`;
     return `${m.name} could take it`;

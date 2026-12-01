@@ -23,6 +23,7 @@ import { flowTab, readFlow } from './work-flow.js';
 import { shortSpan } from './releasemath.js';
 import { waitsChip } from './waits-on.js';
 import { freesIn, whyCounts } from './ci-why.js';
+import { toolsBlock } from './ci-tools.js';
 import { LAST_SCHEME } from './sidebar.js';
 import { scopedPageHash } from './page-scope.js';
 import { usage } from './core.js';
@@ -775,7 +776,7 @@ function historyTab(s) {
 function overview(s, pcs, now, ui) {
   // What needs a person is in the strip above; each part here is one closed line (#2354, Citadel's look). Ship CI keeps its own
   // row (Cara, 2026-11-27, "Its own block").
-  return [ciMainBlock(s), shipBlock(s, now), runningBlock(s, now, ui, pcs), healthBlock(ui.health, ui, s.id), fallbacksBlock(s), waitingBlock(s, now, ui), poolBlock(s, ui.pool), referenceBlock(s, ui), pcs.length ? '' : hostLoadBlock(ui.host)];
+  return [ciMainBlock(s), shipBlock(s, now), runningBlock(s, now, ui, pcs), healthBlock(ui.health, ui, s.id), fallbacksBlock(s), waitingBlock(s, now, ui), poolBlock(s, ui.pool), toolsBlock(s, isMember(s.id), ui.redraw), referenceBlock(s, ui), pcs.length ? '' : hostLoadBlock(ui.host)];
 }
 
 // ---------- the Releases page (#1423) ----------

@@ -208,7 +208,7 @@ uses the built-in `node:sqlite`. Nothing in `src/` imports a package: the devDep
 | `src/server-tools.ts` | Tools the server itself runs for some schemes' minions (#2179), behind the machine proxies under their own names: `SERVER_TOOLS` says which schemes get each (perigee-godot: Delve and Peek Auras) |
 | `public/machine-agent.mjs` | Agent people run on their own computers to connect them |
 | `public/machine-boot-task.mjs` | Adds the machine agent's twin task at boot on Windows (#2416), run by the setup paste from an admin PowerShell |
-| `src/cloud-pool.ts`, `src/cloud-turn.mjs` | Cloud sessions as the worker pool's first place for the jobs they may take (#2153): which minions go (research and ideation unless kept home, marked test sweeps; no step over 25 minutes, no cap on sessions; a card start carries its handoff's text), their kept session, and the driver a cloud turn runs in claude's place (pty start, follow-ups, the result read off its `cloud/` branch) |
+| `src/cloud-pool.ts`, `src/cloud-turn.mjs` | Cloud sessions as the worker pool's first place for the jobs they may take (#2153): which minions go (research and ideation unless kept home, marked test sweeps; no step over 110 minutes (`CLOUD.stepMinutes`), no cap on sessions; a card start carries its handoff's text), their kept session, and the driver a cloud turn runs in claude's place (pty start, follow-ups, the result read off its `cloud/` branch) |
 | `src/cloud-flakes.ts`, `tools/cloud-flake.ts`, `tools/cloud-flake-vm.sh` | Flaky tests' repeat runs in a cloud session (#2187): a minion's flake proof off perigee's CPU (home fallback: the burn-in), the nightly sweep of the flakiest files on main, its nights and costs on the Test health tab, and cloud sightings that start no fix minion and refuse no ship |
 | `src/cloud-helper.ts`, `src/cloud-run-vm.mjs`, `tools/citadel-cloud` | Cloud helpers (#2200, ADR 0042): `citadel-cloud`, one step of a home minion's turn in a cloud session on the turn's own login (a command on its last commit, or a brief), its progress lines, the result back, and exit 69 to run it at home; the runner the session runs, which beats every 2 minutes and pushes the result itself; off behind the cloud helpers switch |
 | `src/cloud-pick.ts` | citadel-cloud's pick of where a step runs (#2200, ADR 0042): a machine, GitHub's runners, a cloud session or home; pure, so the server's pick (Plot 13 S6) uses the same one |
@@ -310,7 +310,7 @@ uses the built-in `node:sqlite`. Nothing in `src/` imports a package: the devDep
 
 ## Running
 
-Configuration comes from the environment; `src/config.ts` reads it once for `server.ts`, with each setting's type and default:
+Configuration comes from the environment; `src/config.ts` reads it once for `server.ts`, with each setting's type and default (a row that names another file is read there):
 
 | Variable | Default | |
 | --- | --- | --- |
@@ -453,7 +453,8 @@ Turns for the server login's owner run as the service's user on that user's
 Claude Code login. Everyone else's run in a Claude container of their own.
 
 **People's own Claude.** Each person links their Claude plan in Settings → Your
-account (`src/claude-link.ts`). Linking starts a rootless podman container,
+account (`src/claude-link.ts`); one person may link up to three accounts (#779), each in its own
+config folder, and `src/account-pick.ts` picks which one a turn uses. Linking starts a rootless podman container,
 `citadel-claude-<user id>`, from `deploy/claude-container/Containerfile`, with a
 named volume as its HOME. `claude auth login` runs inside it; the person opens the
 link, signs in with Anthropic and pastes the one-time code back into the card, and
@@ -470,8 +471,8 @@ Claude Code's versions folder and the tool folders (read-only), and never `~/.ss
 `~/.config/gh`, the server's `~/.claude`, the database or the user bus. A turn goes
 in with `podman exec -d … node src/turn-wrapper.mjs`; its liveness is a heartbeat
 file. Usage is kept per person (`usage:user:<id>`). If Anthropic turns the login
-down mid-turn, the link is marked expired and the turn says so. Unlink signs out,
-stops both containers and deletes the volume. A turn in a container lands with the
+down mid-turn, the link is marked expired and the turn says so. Unlinking an account signs
+it out and removes its folder; unlinking the last one also stops both containers and deletes the volume. A turn in a container lands with the
 `land` tool (mcp__thread), which runs `tools/land.sh` on the host for it, since
 podman and systemd aren't reachable from inside, and a land.sh in the container can't see
 the host's landings in line. That goes for every scheme, so landing is the one thing a
@@ -568,10 +569,11 @@ leaves every link needing linking again. Deploys still push `main` with the box'
 A minion lands its branch with `tools/land.sh`, run from its worktree. Under
 the deploy lock it rebases the branch onto the local `main`, waits for the full
 suite to pass on that exact commit, fast-forwards `main` in the scheme repo, then
-runs `tools/deploy.sh`. The suite runs on Cara's desktop
-(`.github/workflows/tests.yml`, on a scratch branch `land/<branch>`); when no
-runner is registered, none wakes or CI doesn't answer in time, `land.sh` prints `CI FALLBACK` and
-runs it on perigee instead (`LAND_CI=0` forces that). A conflict
+runs `tools/deploy.sh`. The suite runs on GitHub's own runners, 19 shards and a burn-in job
+(`.github/workflows/tests.yml`, on a scratch branch `land/<branch>`; ADR 0043). When a shard hasn't
+started within `LAND_CI_GH_START` or fails before its tests, it goes to Cara's desktop instead; when no
+desktop runner is registered, none wakes or CI doesn't answer in time, `land.sh` prints `CI FALLBACK` and
+runs it on perigee (`LAND_CI=0` forces that). A conflict
 or a red test stops it before `main` moves; a deploy whose checks fail puts
 `main` back too.
 
@@ -641,9 +643,14 @@ interrupt turns:
    the longest open chat and the scheme instructions, and no launch argument
    passes 100 KiB, with the busiest scheme's worktree folders mirrored). If any
    of that fails it puts the checkout back and exits non-zero; nothing restarts.
-2. If everything changed since the commit the server booted from is under
-   `public/`, it sends `SIGHUP`. The server re-reads `public/` and tells open
-   tabs, which reload once nobody is typing. No restart, no interrupted turns.
+2. It sorts what changed since the commit the server booted from (`change_kind`):
+   - all under `public/`: it sends `SIGHUP`. The server re-reads `public/` and tells
+     open tabs, which reload once nobody is typing. No restart, no interrupted turns.
+   - only `public/`, `kit/` and `tools/`, none of them in `SERVER_HELD`: after the
+     tests and boot check it sends `SIGHUP`, and the server re-pins the kit and tools
+     for new turns (running turns keep theirs).
+   - only docs and config no code reads (the light lane) and `test/`: no restart and
+     no boot check; a change with no `test/` files skips step 1's tests too.
 3. Otherwise it queues the fixed-name `cc-restart-when-idle` unit (a second
    deploy joins the one already queued), which restarts straight away. Turns
    in units of their own carry on and the new server re-attaches to them; it
@@ -686,6 +693,7 @@ a run (the defaults are set for perigee; each script's comments say more):
 
 | Variable | Default | What it limits |
 |---|---|---|
+| `LAND_CI_GH_START` | 60 s | `land.sh`: a ship's run on GitHub with a shard not started by then goes to the desktop (#2209) |
 | `LAND_CI_START` | 90 s | `land.sh`: wait for a runner to take the CI job while none is online or asleep, then fall back |
 | `LAND_CI_WAKE` | 180 s | `land.sh`: the same wait while the label's runners are all asleep under Citadel's runner plan (offline on GitHub; the queued job wakes one, #2299) |
 | `LAND_CI_START_ONLINE` | 900 s | `land.sh`: the same wait while a runner is online but busy |
@@ -723,13 +731,13 @@ are denied (`--permission-prompts none`).
 **Needs approval (Minion rules).** A scheme can list Claude Code permission rules, such as
 `Bash(gh pr merge:*)` or `mcp__*__merge_pull_request`, in the "Needs approval" list on the "Minion rules"
 tab of the scheme's Settings page (or the Taskmaster's `set_project_settings` tool). Every
-minion runs with (the `ask` rules only when the scheme has some):
+minion runs with (its `ask` rules are the two merge asks, `MERGE_ASKS` in `src/turn-launch.ts`, plus the scheme's list):
 
 ```
 --permission-mode bypassPermissions
 --permission-prompts host
 --permission-prompt-tool mcp__thread__approve
---settings '{"permissions":{"ask":[<the rules>]},"hooks":{…}}'
+--settings <turn folder>/settings.json   # {"permissions":{"ask":[<the rules>]},"hooks":{…}}
 ```
 
 `ask` rules are still checked in `bypassPermissions`, so only matching calls
@@ -740,7 +748,7 @@ until someone signed in clicks; the chat records who. Only a person's Approve
 allows the call. Cards live in memory with the turn that asked: Stop, a failed
 turn or a server restart expires them, and an expired card denies. The turn runs
 with `MCP_TOOL_TIMEOUT` raised to a week so a card can wait overnight; a timeout
-also denies. With rules set, anything else that would prompt in
+also denies. Anything else that would prompt in
 `bypassPermissions` gets a card too, instead of being denied.
 
 Rules are guardrails against mistakes, not a sandbox: a Bash rule matches how a
@@ -751,8 +759,7 @@ another way. The Taskmaster is never affected.
 hook (`src/tripwire.ts`) in its `--settings`, alongside the repo's own hooks. It
 blocks known accidents and says why and what to do instead: writes to the live data
 dir (the database, its backups, other schemes' folders under `projects/`), the live
-checkout (except a fast-forward `git pull` there until `tools/deploy.sh` exists, and
-that script itself), `~/.config/claude-coordinator/` and the systemd and Quadlet
+checkout (except `tools/deploy.sh` itself), `~/.config/claude-coordinator/` and the systemd and Quadlet
 unit folders; `systemctl --user restart|stop|kill` of the app's or Godot's units;
 reading `~/.ssh` or the Claude login; people's Claude containers and podman's
 storage; and running `server.ts` without `DATA_DIR`
@@ -778,8 +785,9 @@ asks are blocks.
 **Plugin folders.** Every turn of every scheme, the Taskmaster's too, loads the
 Citadel kit (`kit/`, see its README) from a copy pinned when the server started. A
 scheme can also list folders relative to the repo root (e.g. `tools/mods/delve`) or
-absolute ones; each minion turn gets `--plugin-dir <worktree>/<folder>` (or the
-absolute path) for every one that exists. Turns also get `COORDINATOR_SHARED_DIR` (the
+absolute ones, plus an optional list a minion picks from in the composer's Tools menu; each minion turn gets
+`--plugin-dir <worktree>/<folder>` (or the absolute path) for every one that exists, the scheme's and its own picks
+(`turnPluginDirs` in `src/approvals.ts`). Turns also get `COORDINATOR_SHARED_DIR` (the
 scheme's shared folder) and `COORDINATOR_FILES_DIR` (the minion's own) in their environment,
 for plugins and hooks that write files people should see. A turn answering one person's
 own typed message also gets `CITADEL_PERSON_ID` (their user id, the `sub` of a contraption
@@ -795,4 +803,4 @@ commands; it hands the real work to minions.
 
 ## stale-docs (#1164)
 
-`tools/stale-docs` (on every turn's PATH, plain JS, any scheme's repo): `stale-docs refs` fails when a backticked path in CLAUDE.md, README.md, `.claude/skills/*/SKILL.md` or `.claude/rules/*.md` isn't in the repo (a repo's `.stale-docs-allow` lists the on-purpose ones, each with a reason; nested CLAUDE.md/AGENTS.md and a copied skill's other `.md` files count, `template/` folders don't). `stale-docs refs --new-since <rev>` reports only pairs not already dead at `<rev>`: land.sh's smoke check runs it in every scheme's repo (#1395), so a plain ship that adds a dead path is refused before the line and old debt never blocks one; `stale-docs shared --dir <shared folder> --refs <repo> <memory folder> --pins <file>` lists which `handoffs/` and `specs/` files nothing points at, and `stale-docs archive --list <approved list> --refs <the same paths>` moves only those to `archive/`, never deleting.
+`tools/stale-docs` (on every turn's PATH, plain JS, any scheme's repo): `stale-docs refs` fails when a backticked path in CLAUDE.md, README.md, `.claude/skills/*/SKILL.md` or `.claude/rules/*.md` isn't in the repo (a repo's `.stale-docs-allow` lists the on-purpose ones, each with a reason; nested CLAUDE.md/AGENTS.md and a copied skill's other `.md` files count, `template/` folders don't). `stale-docs refs --new-since <rev>` reports only pairs not already dead at `<rev>`: Citadel's land.sh smoke check runs it (#1395; the kit's template land.sh doesn't), so a plain ship that adds a dead path is refused before the line and old debt never blocks one; `stale-docs shared --dir <shared folder> --refs <repo> <memory folder> --pins <file>` lists which `handoffs/` and `specs/` files nothing points at, and `stale-docs archive --dir <shared folder> --list <approved list> --refs <the same paths>` moves only those to `archive/`, never deleting.

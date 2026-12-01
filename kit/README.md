@@ -1,7 +1,8 @@
 # The Citadel kit
 
 A Claude Code plugin that every turn of every scheme loads: minions and Taskmasters alike
-(`src/turn-launch.ts`, `KIT`). The server copies this folder when the server starts and each turn loads
+(`src/turn-launch.ts`, `KIT`). The server copies this folder when the server starts, and again on a deploy that changes `kit/` or `tools/`
+(a SIGHUP re-pin, #1416; running turns keep their copy), and each turn loads
 its own copy with `--plugin-dir`, so the kit only changes through `tools/land.sh` and
 `tools/deploy.sh`, and a branch's edits never reach other schemes' turns.
 
@@ -13,9 +14,10 @@ its own copy with `--plugin-dir`, so the kit only changes through `tools/land.sh
     background Bash job runs, at most twice per prompt. A running Grunt doesn't block it:
     `claude -p` holds the turn for the Grunt and wakes it with the result (#1031).
   - `answer-check.ts` (Stop, minions and Taskmasters; job-check.ts runs it on each stop it lets
-    through): it sends back, once per prompt, a proposal with no card (#1106) and a claim of
-    another minion's state ("#N is shipped") with no read of it in the turn (#1113); the other
-    shapes only count. It writes a
+    through): it sends back, once per prompt, a proposal with no card (#1106), a claim of
+    another minion's state ("#N is shipped") with no read of it in the turn (#1113), and a
+    `**Needs from you:**` line asking a person to do something by hand with no card posted (#2474); the
+    other shapes only count, among them a `<placeholder>` in a tagged command block (#900). It writes a
     `would refuse` retro-log line when a turn of five or more tool calls ends on a thin last
     message (under 200 characters, or ending in a colon), or when its final text proposes work
     and it made no ask_question, propose_plan or message to the Taskmaster or a minion, or when
@@ -26,7 +28,7 @@ its own copy with `--plugin-dir`, so the kit only changes through `tools/land.sh
     which the runner sets), and a hand-off to ship in a session with no self-review in it. A turn a
     steer reached is skipped. The weekly process digest counts the lines to decide on refusal.
   - `retro-log.ts`: one line per tripwire or guard.sh refusal, red test (a test runner the command
-    runs, counted from that runner's own summary), failed push, refused stop, would-refuse stop (answer-check.ts) or `process` line (a self-review's `Process:` line, also answer-check.ts) in `$COORDINATOR_SHARED_DIR/retro-log/<date>/<session>.md`, for the retro skill. `tools/land.sh` adds `land conflict` lines (the rebase's conflicted files) and `smoke` lines (a land its quick checks refused before the line) to `<date>/land.md`.
+    runs, counted from that runner's own summary), failed push, refused stop, would-refuse stop (answer-check.ts) or `process` line (a self-review's `Process:` line, also answer-check.ts) in `$COORDINATOR_SHARED_DIR/retro-log/<date>/<session>.md`, for the retro skill. `tools/land.sh`, `tools/run-tests.sh` and `tools/deploy.sh` add their own lines to `<date>/land.md` (conflicts, smoke refusals, timing, flakes, trains, restarts and more: its header, written by `tools/land/common.sh`, lists them). seen.ts adds `re-read` lines to the session's file.
   - `test-first.ts` (PostToolUse on edits and Bash, never blocks): the first time a session edits
     a source file (not a test, doc, config or UI file) before any red test run, it adds one line
     saying to write the failing test first. Once per session; a red run first keeps it quiet.
@@ -58,8 +60,10 @@ its own copy with `--plugin-dir`, so the kit only changes through `tools/land.sh
     commands already wrapped in citadel-heavy. Never blocks.
   - `grunt-model.ts` (PreToolUse on Agent, every session, Grunts included): sends back an Agent
     call whose Grunt would get no chosen model or effort (neither the call nor the agent's
-    definition sets it, or the definition says `inherit`). The reason quotes the job table in
-    `skills/subagents/SKILL.md`, the one place its rows live. Built-ins need both on the call; forks
+    definition sets it, or the definition says `inherit`; effort may also come from
+    `CLAUDE_CODE_EFFORT_LEVEL`). The reason quotes the job table in
+    `skills/subagents/SKILL.md`, the one place its rows live. Built-ins need both on the call, except that
+    Explore or general-purpose with a model but no effort gets the job table's default effort (#1820); forks
     and agents it can't read (another plugin's) go through.
     A call it lets through without `run_in_background` gets `false`, so Grunts run in the
     foreground unless a call asks otherwise (#1031).
@@ -79,11 +83,16 @@ its own copy with `--plugin-dir`, so the kit only changes through `tools/land.sh
 - `android-shell/` is Citadel's shared Android shell (#1138), a Capacitor plugin every contraption's Android app
   pins as a packed copy: Citadel links, the offline page, the update prompt and push. Not a skill: the
   `citadel:android-app` skill's "Shared shell" section and its `scripts/android-shell.mjs` pin it.
+- `desktop-launcher/` is the source of the Windows desktop launcher, built by Citadel's `src/desktop-launcher.ts`
+  (the `citadel:desktop-app` skill).
+- `model-tiers.ts` prints the model table's tiers when `citadel:subagents` or `citadel:briefing` loads; each turn's
+  kit copy gets `model-table.js` beside it (`src/turn-launch.ts`).
 - A plugin can't carry `.claude/rules`: per-repo rules stay in each repo.
 - A kit skill or agent names no repo's paths or commands. It reads them from the repo's CLAUDE.md
   "Project facts" section (check commands, glossary, decisions log, retro folder, high-risk files,
   how a change ships), and names other kit skills and agents as `citadel:<name>`. Every scheme's
   CLAUDE.md needs that section; Citadel's own is the example.
 
-Shared Claude Code settings (compact window, Bash output cap, the merge asks) live in the runner's
-per-turn `--settings` (`TURN_SETTINGS`), not here.
+Shared Claude Code settings live in the per-turn `--settings` file `src/turn-launch.ts` writes, not here:
+`TURN_SETTINGS` (compact window, Bash output cap, skill overrides) and, for minions only, `MERGE_ASKS` in
+`permissions.ask`.

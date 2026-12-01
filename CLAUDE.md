@@ -3,7 +3,7 @@
 Citadel: a shared web UI that runs headless Claude Code sessions as minions.
 What it does, its layout and how to run it: `README.md`. Where does X live: the "## Layout" table there (read on
 demand; `test/layout-map.test.ts` fails when a module under `src/`, `src/routes/`, `src/db/`, `public/` or `tools/` has no row). Node 24+ runs the TypeScript
-directly; the only dependencies are dev-only (fast-check, and typescript for the type check) and there is no build step.
+directly; the only dependencies are dev-only (`package.json`: fast-check, typescript for the type check, Biome for formatting, and @types/node) and there is no build step.
 
 ## Working rules
 
@@ -38,10 +38,10 @@ The kit's skills and agents read this repo's paths and commands from here. "None
 skill step is skipped or uses its default.
 
 - **Check commands:** `npm test` (`node --test test/` through `tools/citadel-node`, so it escapes ananicy's idle `node` rule: `deploy/priority.md`; failing if it leaves processes running, and each file failing on the processes, units, ports and temp entries it leaves: `test/leak-guard.ts`, `test/leak-file.ts`; it also lints the `.ps1` files with pwsh, `test/ps1-lint.test.ts`, and type-checks, `test/typecheck.test.ts`, the front end too with JSDoc types (`tsconfig.public.json`): red means a file gained a tsc error, an explicit `any`, an `as unknown as` or a `@ts-ignore`; `node tools/typecheck.ts <file>` lists them, fix with real types (`unknown` and a narrowing), and after lowering counts run `node tools/typecheck.ts --update`, or `--update --moved` after moving code between files; `node tools/typecheck.ts` is the few-second pre-ship check, run before every hand-off that touches `.ts` or `public/` `.js`, and `citadel-test --affected` runs the tests you changed and the same-named ones for any `.ts` or `.mjs` change; the rest is CI's). The full suite's home is CI, not perigee: `tools/land.sh` waits for
-  `.github/workflows/tests.yml` on the commit it lands (a ship's run: 20 shards on GitHub's runners, Cara's desktop when they can't, ADR 0043), and runs the suite on perigee only as a loud fallback (`CI FALLBACK`;
+  `.github/workflows/tests.yml` on the commit it lands (a ship's run: 19 shards and a burn-in job on GitHub's runners, Cara's desktop when they can't, ADR 0043), and runs the suite on perigee only as a loud fallback (`CI FALLBACK`;
   `LAND_CI=0` forces it when CI itself is broken). A change that adds a table or column also runs `test/host-check.test.ts` (every hash or secret column is listed in `src/db-view.ts`), `test/db-setup.test.ts` (a new database's setup is at most 15 commits: create new tables in one transaction) and `test/schema-compat.test.ts` (take the next free `SCHEMA_HISTORY` number from main's tip), and one that adds a test reading a fake's log runs `test/raw-log-read.test.ts`: a feeder's land skips them, and they refuse the build's full land (Build 1 retro). A red CI run: `tools/ci-failures` (on every turn's PATH, `--help`) prints its failing tests. Before landing, a minion runs only the test files its change touches, with `citadel-test --affected` (only the tests you changed since main, the ones named after a source file you changed, and the repo-wide list; the tests that merely use a changed file are CI's, and one line says how many; `--wide` is the whole pick, `tools/affected-map.txt`'s rules and importers too, format: the shared folder's `specs/affected-tests-map.md`) or `citadel-test test/<name>.test.ts ...` (leak guard, a time limit sized by the file count: 300 s up to 10 files, then 30 s a file, at most 1500 s, and a run stopped there reruns only its unfinished files once (`--timeout` sets a limit with no rerun); only the failures shown, the full output in `$TMPDIR/citadel-test.log`), never the full suite on perigee. No build step. A UI change is
   also checked in a dev copy (`tools/citadel-dev-copy`, never `server.ts` by hand: `.claude/rules/dev-copy.md`) or preview (scheme instructions, "UI checks"), with `node tools/ui-shot.ts`:
-  `.claude/rules/ui-checks.md` (loads when a session reads a file in `public/` or `docs/design-system/`).
+  `.claude/rules/ui-checks.md` (loads when a session reads a file in `public/` or `docs/design-system/`, or `tools/ui-shot.ts` or `tools/dev-copy.ts`).
 - **Verifier's copy:** `node tools/review-escapes/verifier-copy.ts <scratch folder>`; it prints how to boot the copy and make states (scripted turns, restart, a second person, the clock).
 - **Front end:** `public/`, plain JS with no build step.
 - **High risk by file (self-review):** auth (`src/auth.ts`); deploy and restart code
@@ -72,11 +72,11 @@ skill step is skipped or uses its default.
   people read and the name code keeps for it, and the retired words. `test/citadel-words.test.ts` ties
   `public/help-words.js` and `src/wording.ts` to it.
 - **Decisions log (ADRs):** `docs/adr/`.
-- **Retros:** none yet; the first goes in `docs/retros/`.
+- **Retros:** `docs/retros/`.
 - **Bug classes of its own:** none beyond the bug-fixing skill's.
-- **Numbered things:** none: `MIGRATIONS` in `src/db.ts` is keyed by table and column, and the
-  version in `package.json` never moves. `tools/land.sh` has no collision check; the kit's
-  template does.
+- **Numbered things:** `SCHEMA_HISTORY` in `src/db.ts` and the ADR numbers in `docs/adr/`, renumbered at
+  ship time by `tools/ship-numbers.ts` (the merge driver `tools/land.sh` runs, #1221). `MIGRATIONS` is keyed by
+  table and column, and the version in `package.json` never moves.
 
 ## Skills, subagents (Grunts) and rules
 

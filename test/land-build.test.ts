@@ -441,7 +441,7 @@ test("claims: a feeder that writes a file another feeder claimed is refused with
   assert.match(into(r, [OK]).stderr, /c\.txt is #2's in the claims; x\.txt is #2's in the claims\./);
 });
 
-test('claims: its own and unclaimed new files merge in; one another feeder already merged in, or the claims file, do not', () => {
+test("claims: its own and unclaimed new files, and changes to another feeder's unclaimed lines, merge in; the claims file does not", () => {
   const r = setup();
   claimed(r);
   r.commit(r.wt, 'b.txt', 'mine\n');
@@ -453,32 +453,33 @@ test('claims: its own and unclaimed new files merge in; one another feeder alrea
   const before = tipOf(r, 'build/3');
   res = into(r, [OK]);
   assert.equal(res.status, 1);
-  assert.match(res.stderr, /build-claims\.md is the build minion's plan, so only it changes a claim; u\.txt \(unclaimed\) changes or removes lines #2 merged in \(line 1\): only add to an unclaimed file\./);
+  // Only the claims file: u.txt, unclaimed, is anyone's (#2533).
+  assert.match(res.stderr, /so nothing merged: build-claims\.md is the build minion's plan, so only it changes a claim\. A late need/);
   assert.equal(tipOf(r, 'build/3'), before);
 });
 
 // Plot 12's retro (#2467): hub files nobody claimed went to the first feeder in, and every later one was refused.
-test('claims (#2467): an unclaimed file another feeder merged in first takes added lines, not changes to its lines', () => {
+test("claims (#2533): a change to an unclaimed file's line another feeder merged in merges when git does, and names whose line it was", () => {
   const r = setup();
   claimed(r);
   writeFileSync(join(r.wt, 'u.txt'), 'two took it\none adds\n');
   git(r.wt, 'add', '-A');
   git(r.wt, 'commit', '-qm', 'u: add');
-  const early = r.run({}, ['--check', '--into', 'build/3', OK]);
-  assert.equal(early.status, 0, early.stderr);
   let res = into(r, [OK]);
   assert.equal(res.status, 0, res.stderr);
-  assert.equal(git(r.source, 'show', 'build/3:u.txt'), 'two took it\none adds');
+  assert.doesNotMatch(res.stderr, /changed other members' lines/, "an added line is nobody else's");
   writeFileSync(join(r.wt, 'u.txt'), 'one rewrote it\none adds\n');
   git(r.wt, 'commit', '-qam', 'u: edit');
-  const before = tipOf(r, 'build/3');
+  const early = r.run({}, ['--check', '--into', 'build/3', OK]);
+  assert.equal(early.status, 0, early.stderr);
   res = into(r, [OK]);
-  assert.equal(res.status, 1);
-  assert.match(res.stderr, /u\.txt \(unclaimed\) changes or removes lines #2 merged in \(line 1\): only add to an unclaimed file/);
-  assert.equal(tipOf(r, 'build/3'), before);
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal(git(r.source, 'show', 'build/3:u.txt'), 'one rewrote it\none adds');
+  // Said once, after the rebase, for the server to pass on (src/land.ts).
+  assert.deepEqual(res.stderr.match(/^land: changed other members' lines: .*$/gm), ["land: changed other members' lines: u.txt (unclaimed) line 1, #2's"]);
 });
 
-test('claims (#2467): a binary unclaimed file has no lines to add to, so a change to one another feeder merged in refuses; a new one merges', () => {
+test('claims (#2533): a binary unclaimed file another feeder merged in can be replaced, naming whose it was; a new one merges unnamed', () => {
   const r = setup();
   const { two } = claimed(r);
   writeFileSync(join(two, 'pic.bin'), Buffer.from([0, 1, 2, 0]));
@@ -491,13 +492,12 @@ test('claims (#2467): a binary unclaimed file has no lines to add to, so a chang
   git(r.wt, 'commit', '-qm', 'mine.bin');
   let res = into(r, [OK]);
   assert.equal(res.status, 0, res.stderr);
+  assert.doesNotMatch(res.stderr, /changed other members' lines/);
   writeFileSync(join(r.wt, 'pic.bin'), Buffer.from([0, 7, 7, 0]));
   git(r.wt, 'commit', '-qam', 'pic: replace');
-  const before = tipOf(r, 'build/3');
   res = into(r, [OK]);
-  assert.equal(res.status, 1);
-  assert.match(res.stderr, /pic\.bin \(unclaimed\) is binary and #2 merged it in, so only #2 changes it/);
-  assert.equal(tipOf(r, 'build/3'), before);
+  assert.equal(res.status, 0, res.stderr);
+  assert.match(res.stderr, /^land: changed other members' lines: pic\.bin \(unclaimed, binary\), #2's$/m);
 });
 
 // Generated files (#2234, as the kit's: test/scheme-setup-land-build.test.ts). map.txt lists the [bc].txt files; #2
@@ -557,7 +557,7 @@ test('claims (#2234): with CLAIMS_GENERATED unset a generated file is refused as
   assert.match(alone.stderr, /CLAIMS_GENERATED is set but CLAIMS_REGENERATE, the command making its files, is not, so nothing merged/);
 });
 
-test("claims: a shared file takes added lines, not changes to lines another feeder merged in; the build minion isn't checked", () => {
+test("claims (#2533): a shared file takes changes to lines another feeder merged in, naming them; the build minion isn't checked", () => {
   const r = setup();
   const { boss } = claimed(r);
   writeFileSync(join(r.wt, 'hub.txt'), 'top\nfrom one\nfrom two\n');
@@ -566,16 +566,33 @@ test("claims: a shared file takes added lines, not changes to lines another feed
   assert.equal(res.status, 0, res.stderr);
   writeFileSync(join(r.wt, 'hub.txt'), 'top\nfrom one\nfrom two, edited by one\n');
   git(r.wt, 'commit', '-qam', 'hub: edit');
-  const before = tipOf(r, 'build/3');
   res = into(r, [OK]);
-  assert.equal(res.status, 1);
-  assert.match(res.stderr, /hub\.txt \(shared\) changes or removes lines #2 merged in \(line 3\): only add to a shared file/);
-  assert.equal(tipOf(r, 'build/3'), before);
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal(git(r.source, 'show', 'build/3:hub.txt'), 'top\nfrom one\nfrom two, edited by one');
+  assert.match(res.stderr, /^land: changed other members' lines: hub\.txt \(shared\) line 3, #2's$/m);
   // The build minion edits anything, the claims included.
   git(boss, 'merge', '-q', '--ff-only', 'build/3');
   r.commit(boss, 'c.txt', 'the build minion fixed it\n');
   res = into(r, [OK], {}, boss);
   assert.equal(res.status, 0, res.stderr);
+});
+
+// #2533: the same edit when another feeder changed that line first is a real conflict: git refuses it, naming the file.
+test('claims (#2533): a change to a shared line another feeder changed meanwhile is refused by the rebase, naming the file', () => {
+  const r = setup();
+  const { two, before } = claimed(r);
+  writeFileSync(join(r.wt, 'hub.txt'), 'top\nfrom two, edited by one\n');
+  git(r.wt, 'commit', '-qam', 'hub: one edits');
+  writeFileSync(join(two, 'hub.txt'), 'top\nfrom two, rewritten by two\n');
+  git(two, 'commit', '-qam', '#2: hub');
+  assert.equal(into(r, [OK], {}, two).status, 0);
+  const theirs = tipOf(r, 'build/3');
+  assert.notEqual(theirs, before);
+  const res = into(r, [OK]);
+  assert.equal(res.status, 1);
+  assert.match(res.stderr, /the rebase onto build\/3 failed .*conflicted files: hub\.txt/);
+  assert.equal(tipOf(r, 'build/3'), theirs);
+  assert.equal(git(r.source, 'show', 'build/3:hub.txt'), 'top\nfrom two, rewritten by two');
 });
 
 test("claims: a feeder that hands off while the build minion's claims merge waits is checked against the new claims (#1864, as #1684)", async () => {

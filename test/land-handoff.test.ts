@@ -1332,6 +1332,19 @@ test("a feeder's merge into a build wakes the build's parked owner with one mess
   assert.deepEqual([none.owned.length, self.owned.length, main.owned.length], [0, 0, 0]);
 });
 
+// #2533: a member's merge that changed lines a sibling merged into a shared file says whose, in its note and the owner's wake.
+test("a merge into a build that changed other members' lines names them in its note and the build owner's message", async () => {
+  const into = ['--into', 'build/3', 'test/a.test.ts'];
+  const s = setup('owner-lines', { ownerState: 'parked' });
+  mkdirSync(join(s.cwd, 'test'), { recursive: true });
+  writeFileSync(join(s.cwd, 'test', 'a.test.ts'), '');
+  await s.land("land: changed other members' lines: hub.txt (shared) line 3, #2's; pic.bin (unclaimed, binary), #4's\nland: merged into build/3\n", 0, H, into);
+  await s.handoffs.poll();
+  const said = "It changed lines other members merged in: hub.txt (shared) line 3, #2's; pic.bin (unclaimed, binary), #4's.";
+  assert.ok(s.notes[0].includes(said), s.notes[0]);
+  assert.equal(s.owned[0].text, "#7 Wake the owner merged into build/3: Usage bar in the top bar. Risk low: front end only. It changed lines other members merged in (tell them if it matters): hub.txt (shared) line 3, #2's; pic.bin (unclaimed, binary), #4's.");
+});
+
 // #962: while a handed-off land runs, the minions list shows it landing (state outside), whatever cleared the state
 // meanwhile (the minion's own closing status line, a turn a person started, a restart), with the phase it is in; each
 // way the land ends replaces that with its own end state, so none is left in outside.

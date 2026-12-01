@@ -390,8 +390,9 @@ test('claims (#2234): with CLAIMS_GENERATED unset a generated file is refused as
   assert.match(b.run(1, '--into', 'build/1', 'f1.txt').stderr, /the rebase onto build\/1 failed/);
 });
 
-// Plot 12's retro (#2467): an unclaimed hub file went to the first feeder in, so every later one was refused.
-test('claims (#2467): an unclaimed file another feeder merged in first takes added lines, not changes to its lines', () => {
+// Plot 12's retro (#2467): an unclaimed hub file went to the first feeder in, so every later one was refused; #2533
+// lets them change its lines too.
+test('claims (#2533): an unclaimed file another feeder merged in first takes changes to its lines when git merges them, naming whose; a real conflict refuses', () => {
   const b = buildSetup({});
   git(b.wts[2], 'reset', '-q', '--hard', 'build/1');
   b.commit(b.wts[2], 'build-claims.md', 'build: #3\n#1: f1.txt\n#2: f2.txt\n');
@@ -406,21 +407,32 @@ test('claims (#2467): an unclaimed file another feeder merged in first takes add
   const res = b.run(1, '--into', 'build/1', 'f1.txt');
   assert.equal(res.status, 0, res.stderr);
   assert.equal(git(b.main, 'show', 'build/1:hub.txt'), 'two\none');
+  assert.doesNotMatch(res.stderr, /changed other members' lines/, "an added line is nobody else's");
   writeFileSync(join(b.wts[0], 'hub.txt'), 'one rewrote it\none\n');
   b.commit(b.wts[0], 'f1.txt', 'one more\n');
-  const build = b.at('build/1');
   const edit = b.run(1, '--into', 'build/1', 'f1.txt');
-  assert.equal(edit.status, 1);
-  assert.match(edit.stderr, /hub\.txt \(unclaimed\) changes or removes lines #2 merged in \(line 1\): only add to an unclaimed file/);
-  assert.equal(b.at('build/1'), build);
-  // A binary has no lines to add to: replacing #2's refuses too.
-  git(b.wts[0], 'reset', '-q', '--hard', 'HEAD~1');
+  assert.equal(edit.status, 0, edit.stderr);
+  assert.equal(git(b.main, 'show', 'build/1:hub.txt'), 'one rewrote it\none');
+  assert.deepEqual(edit.stderr.match(/^land: changed other members' lines: .*$/gm), ["land: changed other members' lines: hub.txt (unclaimed) line 1, #2's"]);
+  // A binary has no lines: replacing #2's names the file.
   writeFileSync(join(b.wts[0], 'pic.bin'), Buffer.from([0, 7, 7, 0]));
-  b.commit(b.wts[0], 'f1.txt', 'one more\n');
+  b.commit(b.wts[0], 'f1.txt', 'and more\n');
   const bin = b.run(1, '--into', 'build/1', 'f1.txt');
-  assert.equal(bin.status, 1);
-  assert.match(bin.stderr, /pic\.bin \(unclaimed\) is binary and #2 merged it in, so only #2 changes it/);
-  assert.equal(b.at('build/1'), build);
+  assert.equal(bin.status, 0, bin.stderr);
+  assert.match(bin.stderr, /^land: changed other members' lines: pic\.bin \(unclaimed, binary\), #2's$/m);
+  // #2 changes the line #1 is changing too: a real conflict, which the rebase refuses.
+  git(b.wts[1], 'rebase', '-q', 'build/1');
+  writeFileSync(join(b.wts[1], 'hub.txt'), 'two rewrote it\none\n');
+  b.commit(b.wts[1], 'f2.txt', 'two more\n');
+  assert.equal(b.run(2, '--into', 'build/1', 'f2.txt').status, 0);
+  writeFileSync(join(b.wts[0], 'hub.txt'), 'one again\none\n');
+  b.commit(b.wts[0], 'f1.txt', 'one again\n');
+  const theirs = b.at('build/1');
+  const clash = b.run(1, '--into', 'build/1', 'f1.txt');
+  assert.equal(clash.status, 1);
+  assert.match(clash.stderr, /hub\.txt/);
+  assert.match(clash.stderr, /the rebase onto build\/1 failed/);
+  assert.equal(b.at('build/1'), theirs);
 });
 
 test("land_rebased runs in a feeder's --into, and its commit goes into the build; --into --full and --build never call it", () => {

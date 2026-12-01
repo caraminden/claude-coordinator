@@ -82,14 +82,15 @@ Your build is `build/<n>`. In a container, each `tools/land.sh` below is the lan
    the build on, and members start from it.
 2. **Plan the claims** before members start: `build-claims.md` at the top of `build/<n>`, a line `build: #<your
    number>`, then one line per member, `#N: <the files it writes>` (paths separated by spaces; a folder ends in /; no
-   path in two claims), and `shared: <hub files>` for files several members add to, which take only added lines.
+   path in two claims), and `shared: <paths>` only to open a file inside a claimed folder to everyone.
    A file every member regenerates (a test map) goes in neither: it is the scheme's `CLAIMS_GENERATED` in
    `tools/land.local.sh`, which each merge makes again; if it isn't set there, ask the scheme's Taskmaster.
    Add each member's line as `cabal_start` gives its number, before its first merge.
    Commit it on your branch and merge it in with `tools/land.sh --into build/<n>` (docs only, so no test files).
-   A file no line names takes only added lines too, like a shared one.
-   `--into` refuses a member's merge that writes outside its claim; a member that needs another's file asks you on
-   the board, and you move the claim the same way.
+   `--into` refuses only a file another member claimed, or `build-claims.md`; a shared or unclaimed file is anyone's,
+   a sibling's lines in it too (git's own conflicts still refuse, and your wake names whose lines a merge changed),
+   so leave hub files unclaimed rather than listing them. A member that needs a claimed file asks you on the board,
+   and you move the claim the same way.
 3. **A full run, once no member is still merging.** Each time members merge in and none is still landing into
    `build/<n>` (a full run queued behind one is refused at rebase): commit, `git merge --ff-only build/<n>`, then
    `tools/land.sh --into build/<n> --full` (a member's own merge runs only the test files it touched, so a red in any

@@ -66,7 +66,7 @@ land_rebase() {
         numbers_git ours rebase -q "$base" ||
           conflict "refs/heads/$build" rebase "the rebase onto $build failed (see git's output above), so $build is untouched"
       fi
-      claims_check main ;; # again under the lock: a feeder that merged while this waited may own a file now
+      claims_check main names ;; # again under the lock: a feeder that merged meanwhile may own a file now
     build)
       # The same commit under a build sits below its merges of main and can't be left behind, so it is reverted by hand.
       while read -r t b; do

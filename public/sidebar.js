@@ -19,7 +19,7 @@ import { byUrgency, cardChip, cardsYours, rowBar, rowState, rowUnread, rowWhy, S
 import { progressTrack, waitBar, waitClock, waitLine, waitWords } from './wait.js';
 import { renderInbox, useReleases } from './inbox.js';
 import { CLOSED_PAGE, closedCount, closedState, loadAllClosed, loadMoreClosed, loadedClosed, searchClosed } from './closedlist.js';
-import { pendingRelease, releaseOrder } from './releases.js';
+import { pendingRelease, releaseIds, releaseOrder } from './releases.js';
 import { replaceHash } from './navstack.js';
 import { openDialog } from './ui/dialog.js';
 import { mountTips } from './ui/tip.js';
@@ -242,7 +242,7 @@ let sidebarFrame = 0;
  * draws nothing until it is shown (a hidden page runs no frames, so the one request waits). Callers that read the list
  * right after a redraw (revealActiveRow) keep the synchronous renderSidebar.
  */
-useReleases(pendingRelease);
+useReleases(releaseIds);
 
 export function scheduleSidebar() {
   if (sidebarFrame) return;

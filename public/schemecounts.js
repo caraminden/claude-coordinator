@@ -59,6 +59,24 @@ const onMainDeploying = (t) => !!t.server_work && t.server_work.kind !== 'job' &
 export const isDeploying = (t) => !!t && (((t.state === 'pending-deploy' || (t.status === 'closed' && !!t.release)) && resting(t)) || onMainDeploying(t));
 
 /**
+ * A scheme pill's green count (#2553): its minions `isDeploying` says, with `onWay` the ones whose change is on its way in a
+ * release (releaseTickets). A page holds dismissed minions only once its Dismissed list is read, so an id on its way that
+ * isn't among `tickets` is a dismissed one (every open minion is listed) and counts too. The server's pill and the open scheme's read this one count.
+ * @param {Iterable<DeployBits & { id: number }>} tickets the scheme's minions, its Taskmaster sessions left out
+ * @param {Set<number>} onWay
+ */
+export function deployingCount(tickets, onWay) {
+  const seen = new Set();
+  let n = 0;
+  for (const t of tickets) {
+    seen.add(t.id);
+    if (isDeploying({ ...t, release: onWay.has(t.id) })) n++;
+  }
+  for (const id of onWay) if (!seen.has(id)) n++;
+  return n;
+}
+
+/**
  * The minions whose change is on its way in one of a scheme's releases, as its releases view lists them (`next.changes`); one
  * nothing runs or is scheduled for (`idle`, an APK change waiting on a version bump) isn't on its way. The server's twin of releases.js pendingRelease.
  * @param {{ targets?: { next?: { changes: { ticketId: number, idle?: boolean }[] } | null }[] } | null | undefined} scheme

@@ -19,6 +19,7 @@ import { waitsChip, waitsNext, yoursToGive } from './waits-on.js';
 import { showFirst, toneChip } from './look.js';
 import { QUICK_TIP, quickBlock, quickTag, quickTip } from './release-quick.js';
 import { settingsRow } from './settings.js';
+import { releaseTickets } from './schemecounts.js';
 /** @import { Release, ReleaseChange, ReleaseNext, ReleaseProgress, SchemeReleases, TargetView, TestCopy, LineEntry, Placed, EarlyTest, Pin, LastTry } from './types/releases.js' */
 /** @import { Ticket, View } from './types.js' */
 /** @typedef {{ scope: string | number, hl: number | null, target: string | null, shown?: boolean }} PageWant */
@@ -1475,6 +1476,7 @@ export function pendingRelease(t) {
   return null;
 }
 
+/** The minions whose change is on its way in scheme `projectId`'s releases, as pendingRelease finds them (none before the first read): the pill's green count (#2553). @param {number} projectId */ export const releaseIds = (projectId) => (loaded ? releaseTickets(schemes.get(projectId)) : new Set());
 /** Each minion's pending release as rows show it, so a releases event redraws the list only when one changed. */
 let rowsKey = '';
 function rowsChanged() {

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { answeredItems, putBackCards, withoutCards, cardEvent, countMoved, isDeploying, isShipping, isWorking, itemTicket, minionCount, openPill, otherSchemes, releaseTickets, rowTarget, schemePill, seenInScheme, stripItems, syncBadge, turnMoved, wantsBadge } from '../public/schemecounts.js';
+import { answeredItems, putBackCards, withoutCards, cardEvent, countMoved, deployingCount, isDeploying, isShipping, isWorking, itemTicket, minionCount, openPill, otherSchemes, releaseTickets, rowTarget, schemePill, seenInScheme, stripItems, syncBadge, turnMoved, wantsBadge } from '../public/schemecounts.js';
 import { fake } from './typed.ts';
 
 const minion = (over = {}) => ({ id: 7, project_id: 2, state: null, replies: [], status: 'idle', activity: null, ...over });
@@ -95,6 +95,23 @@ test("isDeploying: the green count is the Deploying section, dismissed minions w
   assert.equal(isDeploying(minion({ server_work: { kind: 'land' }, approvals: 1 })), false, 'a card waits on a person');
   assert.equal(isDeploying(minion({ status: 'closed' })), false, 'dismissed with nothing on its way');
   assert.equal(isDeploying(undefined), false);
+});
+
+test('deployingCount: the server and the open scheme count the same, dismissed minions the page never loaded included (#2553)', () => {
+  const onWay = new Set([1133, 1123, 1125, 1121, 40]);
+  // The server lists every minion: the four dismissed in Build 2184, a running one, one in the ship line, one pending-deploy.
+  const everyone = [...[1133, 1123, 1125, 1121].map((id) => minion({ id, status: 'closed' })), minion({ id: 40, status: 'running' }), minion({ id: 41, server_work: { kind: 'land' } }), minion({ id: 42, state: 'pending-deploy' }), minion({ id: 43 })];
+  assert.equal(deployingCount(everyone, onWay), 6, 'four dismissed, one shipping, one pending-deploy; the running one is working only');
+  // A page holds dismissed minions only once its Dismissed list is read: the same six.
+  assert.equal(
+    deployingCount(
+      everyone.filter((t) => t.status !== 'closed'),
+      onWay,
+    ),
+    6,
+    'the open scheme before its Dismissed list loads',
+  );
+  assert.equal(deployingCount(everyone, new Set([40])), 2, 'live: the four stop counting');
 });
 
 test('forget: after the counts are fetched afresh, a minion the watcher last saw before then refetches on its next change', () => {

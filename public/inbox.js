@@ -1,7 +1,7 @@
 // The Needs-you inbox: everything in the scheme waiting on a person, as a strip at the top of the
 // minions list, minimized to a count until you open it.
 import { ago, api, h, heldWhilePressed, phase, isCoordinator, isSeen, jumpHref, schemeIcon, taskmasterLabel, threadHref, view } from './base.js';
-import { answeredItems, putBackCards, withoutCards, cardEvent, countMoved, isDeploying, isWorking, itemTicket, minionCount, openPill, otherSchemes, rowTarget, schemePill, seenInScheme, stripItems, syncBadge, turnMoved, wantsBadge } from './schemecounts.js';
+import { answeredItems, putBackCards, withoutCards, cardEvent, countMoved, deployingCount, isWorking, itemTicket, minionCount, openPill, otherSchemes, rowTarget, schemePill, seenInScheme, stripItems, syncBadge, turnMoved, wantsBadge } from './schemecounts.js';
 import { TM_VIEW } from './mine.js';
 import { refreshRail } from './rail.js';
 import { iconSrc } from './schemes.js';
@@ -173,11 +173,11 @@ function countsSoon(badge = true) {
     refreshSchemeCounts();
   }, 2000);
 }
-/** @typedef {(t: Ticket) => unknown} ReleaseOf */
-/** @type {ReleaseOf} */
-let pendingRelease = () => null;
-/** Where a minion's change on its way in a release comes from (releases.js pendingRelease, handed over by sidebar.js): this file stays loadable in a node test without the releases page. @param {ReleaseOf} fn */
-export const useReleases = (fn) => void (pendingRelease = fn);
+/** @typedef {(projectId: number) => Set<number>} ReleaseIds */
+/** @type {ReleaseIds} */
+let onWay = () => new Set();
+/** Which minions' changes are on their way in a scheme's releases (releases.js releaseIds, handed over by sidebar.js): this file stays loadable in a node test without the releases page. @param {ReleaseIds} fn */
+export const useReleases = (fn) => void (onWay = fn);
 /** Another scheme's release moved (core.js): its pill's green count may have, as a dismissed minion's change goes live (#2553). */
 export const otherReleasesMoved = () => countsSoon(false);
 /** The tab is back (core.js): fetch the counts a hidden spell put off. */
@@ -340,7 +340,12 @@ export function renderInbox() {
   const running = !hidden && [view.coordinator, ...view.tickets.values(), ...(view.taskmasters ?? []).map((tm) => itemTicket(view, tm.id))].some(isWorking);
   const working = hidden ? 0 : [...view.tickets.values()].filter((t) => t.kind !== 'coordinator' && isWorking(t)).length;
   // The minions its list shows under Deploying, dismissed ones whose release isn't live yet too (#2553): the sidebar's set.
-  const shipping = hidden ? 0 : [...view.tickets.values()].filter((t) => t.kind !== 'coordinator' && isDeploying({ ...t, release: pendingRelease(t) })).length;
+  const shipping = hidden
+    ? 0
+    : deployingCount(
+        [...view.tickets.values()].filter((t) => t.kind !== 'coordinator'),
+        onWay(view.projectId),
+      );
   // Settings or Artifacts (no chat open) isn't moving minions: coming back to the same chat sees nothing more.
   const moved = seenHere.projectId !== view.projectId || (view.id != null && seenHere.chatId !== view.id);
   const keys = seenInScheme(seenHere.keys, waiting, view.id, moved);

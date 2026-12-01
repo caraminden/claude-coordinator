@@ -19,7 +19,7 @@ import { adminAskRefusal, askedCitadelKey, CITADEL_REPLY_MS, taskmasterTargets }
 import { savePersonTz } from '../machine-notices.ts';
 import { homeBuckets, homeSince, homeView, inboxItems, inboxWaiting, minionCount } from '../inbox.ts';
 import { readScope } from '../read-scope.ts';
-import { isDeploying, isWorking, releaseTickets } from '../../public/schemecounts.js';
+import { deployingCount, isWorking, releaseTickets } from '../../public/schemecounts.js';
 import { pickFor, pickReason, tierLabel } from '../../public/model-table.js';
 import { FLAG_RULE, findRepeats, flagBlock, flagNote, ownBrief, steppedTier } from '../repeat-bugs.ts';
 import { inOrder } from '../../public/reorder.js';
@@ -693,10 +693,11 @@ export const projectRoutes: Route[] = [
       const busy = (t: Ticket) => isWorking({ status: runner.shownStatus(t), approvals: runner.approvals.waiting(t.id), server_work: runner.serverWork(t.id) });
       const seenItems = store.seenItems(session.name);
       // The green count: the minions its list shows under Deploying (#2553), dismissed ones whose release isn't live yet included.
-      const deploying = (id: number, tickets: Ticket[]) => {
-        const onWay = releaseTickets(releases.view((s) => s === id)[0]);
-        return tickets.filter((t) => t.kind === 'ticket' && isDeploying({ status: runner.shownStatus(t), state: t.state, approvals: runner.approvals.waiting(t.id), server_work: t.status === 'closed' ? null : runner.serverWork(t.id), ship: runner.ship(t.id), release: onWay.has(t.id) })).length;
-      };
+      const deploying = (id: number, tickets: Ticket[]) =>
+        deployingCount(
+          tickets.filter((t) => t.kind === 'ticket').map((t) => ({ id: t.id, status: runner.shownStatus(t), state: t.state, approvals: runner.approvals.waiting(t.id), server_work: t.status === 'closed' ? null : runner.serverWork(t.id), ship: runner.ship(t.id) })),
+          releaseTickets(releases.view((s) => s === id)[0]),
+        );
       // In the order they dragged the shelf into (#649); one they haven't placed goes at the end.
       const schemes: Project[] = inOrder(visibleSchemes(store, session), (p: Project) => p.id, session.uid === undefined ? [] : store.listOrder(session.uid, 'schemes'));
       // Each scheme's part up to its icon's await runs in one read scope (src/read-scope.ts, #1527): the people, settings and waits it reads per minion come once.

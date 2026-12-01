@@ -571,7 +571,7 @@ the deploy lock it rebases the branch onto the local `main`, waits for the full
 suite to pass on that exact commit, fast-forwards `main` in the scheme repo, then
 runs `tools/deploy.sh`. The suite runs on GitHub's own runners, 19 shards and a burn-in job
 (`.github/workflows/tests.yml`, on a scratch branch `land/<branch>`; ADR 0043). When a shard hasn't
-started within `LAND_CI_GH_START` or fails before its tests, it goes to Cara's desktop instead; when no
+started within `LAND_CI_GH_START` or one fails before its tests, `land.sh` cancels the run and starts it on Cara's desktop; when no
 desktop runner is registered, none wakes or CI doesn't answer in time, `land.sh` prints `CI FALLBACK` and
 runs it on perigee (`LAND_CI=0` forces that). A conflict
 or a red test stops it before `main` moves; a deploy whose checks fail puts
@@ -731,7 +731,8 @@ are denied (`--permission-prompts none`).
 **Needs approval (Minion rules).** A scheme can list Claude Code permission rules, such as
 `Bash(gh pr merge:*)` or `mcp__*__merge_pull_request`, in the "Needs approval" list on the "Minion rules"
 tab of the scheme's Settings page (or the Taskmaster's `set_project_settings` tool). Every
-minion runs with (its `ask` rules are the two merge asks, `MERGE_ASKS` in `src/turn-launch.ts`, plus the scheme's list):
+minion runs with (its `ask` rules are the two merge asks, `MERGE_ASKS` in `src/turn-launch.ts`, plus the scheme's list;
+in a scheme with an empty list nobody can answer, so a matching call is refused, not carded):
 
 ```
 --permission-mode bypassPermissions
@@ -748,7 +749,7 @@ until someone signed in clicks; the chat records who. Only a person's Approve
 allows the call. Cards live in memory with the turn that asked: Stop, a failed
 turn or a server restart expires them, and an expired card denies. The turn runs
 with `MCP_TOOL_TIMEOUT` raised to a week so a card can wait overnight; a timeout
-also denies. Anything else that would prompt in
+also denies. With the scheme's rules set, anything else that would prompt in
 `bypassPermissions` gets a card too, instead of being denied.
 
 Rules are guardrails against mistakes, not a sandbox: a Bash rule matches how a
@@ -759,7 +760,8 @@ another way. The Taskmaster is never affected.
 hook (`src/tripwire.ts`) in its `--settings`, alongside the repo's own hooks. It
 blocks known accidents and says why and what to do instead: writes to the live data
 dir (the database, its backups, other schemes' folders under `projects/`), the live
-checkout (except `tools/deploy.sh` itself), `~/.config/claude-coordinator/` and the systemd and Quadlet
+checkout (except `tools/deploy.sh` itself, and in a scheme with no `tools/deploy.sh` a
+fast-forward `git pull` there), `~/.config/claude-coordinator/` and the systemd and Quadlet
 unit folders; `systemctl --user restart|stop|kill` of the app's or Godot's units;
 reading `~/.ssh` or the Claude login; people's Claude containers and podman's
 storage; and running `server.ts` without `DATA_DIR`

@@ -75,7 +75,8 @@ skill step is skipped or uses its default.
 - **Retros:** `docs/retros/`.
 - **Bug classes of its own:** none beyond the bug-fixing skill's.
 - **Numbered things:** `SCHEMA_HISTORY` in `src/db.ts` and the ADR numbers in `docs/adr/`, renumbered at
-  ship time by `tools/ship-numbers.ts` (the merge driver `tools/land.sh` runs, #1221). `MIGRATIONS` is keyed by
+  ship time by `tools/ship-numbers.ts` (#1221): its merge driver for `SCHEMA_HISTORY`, its `adr` step after the
+  rebase for the ADRs, both run by `tools/land.sh`. `MIGRATIONS` is keyed by
   table and column, and the version in `package.json` never moves.
 
 ## Skills, subagents (Grunts) and rules

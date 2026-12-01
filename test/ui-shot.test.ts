@@ -137,12 +137,18 @@ test('a scheme route the dev copy has no scheme for is skipped, naming the seed 
   assert.ok(seedsFor('machines', SCENARIOS).includes('pc-meter') && seedsFor('machines', SCENARIOS).includes('test-box'));
   assert.ok(seedsFor('releases', SCENARIOS).includes('flow'));
   const empty = { schemes: new Set<number>(), machines: 0 };
-  assert.match(copyGap('#/p/2/machines', empty, SCENARIOS)!, /no scheme 2.*citadel-dev-copy seed \S+ .*pc-meter/);
-  assert.match(copyGap('#/p/2/releases', empty, SCENARIOS)!, /citadel-dev-copy seed .*flow/);
-  assert.match(copyGap('#/p/2/t/9', empty, SCENARIOS)!, /no scheme 2.*seed --list/);
-  assert.match(copyGap('#/p/2/nopage', empty, SCENARIOS)!, /no seed fills the nopage page/);
+  // The first named lands on the page itself, not a minion chat that links it.
+  assert.deepEqual(seedsFor('machines', SCENARIOS).slice(0, 3), ['role-blocks', 'pc-meter', 'test-box']);
+  const line = (r: string, c: typeof empty) => copyGap(r, c, SCENARIOS)!.line;
+  assert.match(line('#/p/2/machines', empty), /no scheme 2.*citadel-dev-copy seed role-blocks .*pc-meter/);
+  assert.equal(copyGap('#/p/2/machines', empty, SCENARIOS)!.skip, true);
+  assert.match(line('#/p/2/releases', empty), /citadel-dev-copy seed land-line .*flow/);
+  assert.match(line('#/p/2/t/9', empty), /no scheme 2.*seed --list/);
+  assert.match(line('#/p/2/nopage', empty), /no seed fills the nopage page/);
+  // An empty Machines page is a real scene: warned about, still shot.
   const has2 = { schemes: new Set([2]), machines: 0 };
-  assert.match(copyGap('#/p/2/machines', has2, SCENARIOS)!, /no machines.*pc-meter/);
+  assert.deepEqual(copyGap('#/p/2/machines', has2, SCENARIOS), { skip: false, line: copyGap('#/p/2/machines', has2, SCENARIOS)!.line });
+  assert.match(line('#/p/2/machines', has2), /no machines.*empty scene.*pc-meter/);
   assert.equal(copyGap('#/p/2/machines', { schemes: new Set([2]), machines: 1 }, SCENARIOS), null);
   assert.equal(copyGap('#/p/2/t/9', has2, SCENARIOS), null);
   assert.equal(copyGap('#/home', empty, SCENARIOS), null);
@@ -152,13 +158,14 @@ test('server files changed after the copy booted are named, newest first (#2534)
   const dir = mkdtempSync(join(process.env.TMPDIR || tmpdir(), 'ui-shot-stale-'));
   try {
     mkdirSync(join(dir, 'src/db'), { recursive: true });
-    for (const f of ['server.ts', 'src/a.ts', 'src/db/b.ts', 'src/c.md']) writeFileSync(join(dir, f), '');
+    for (const f of ['server.ts', 'src/a.ts', 'src/db/b.ts', 'src/c.md', 'src/d.mjs']) writeFileSync(join(dir, f), '');
     const at = (f: string, s: number) => utimesSync(join(dir, f), s, s);
     at('server.ts', 100);
     at('src/a.ts', 300);
     at('src/db/b.ts', 400);
     at('src/c.md', 500);
-    assert.deepEqual(changedSince(200_000, dir), ['src/db/b.ts', 'src/a.ts']);
+    at('src/d.mjs', 350);
+    assert.deepEqual(changedSince(200_000, dir), ['src/db/b.ts', 'src/d.mjs', 'src/a.ts']);
     assert.deepEqual(changedSince(500_000, dir), []);
   } finally {
     rmSync(dir, { recursive: true, force: true });

@@ -19,7 +19,7 @@
 // next shot) and first makes it re-read public/, which the server otherwise keeps as it was at boot, so the
 // shot shows the CSS and JS on disk now. A change to server.ts or src/ still needs `citadel-dev-copy start`
 // again: it warns when one changed after the copy booted. A scheme route (#/p/<n>/...) the copy has no scheme for,
-// or a Machines page with no machines, is skipped with one line naming the seed that fills it (seedsFor) (#2534).
+// is skipped with one line naming the seed that fills it (seedsFor), and a Machines page with no machines warns so (#2534).
 // --url and --cookie (or $DEV_URL and $DEV_COOKIE) point it at another server instead, with no reload.
 // One headless browser for every shot, each in its own context. A page is ready once #app is drawn, the
 // route's dim (body.navigating) has cleared and fonts are in, never on network idle (the page keeps an
@@ -265,20 +265,24 @@ export function routeScheme(route: string): { id: number; page: string } | null 
   return m ? { id: Number(m[1]), page: m[2] && m[2] !== 't' ? m[2] : '' } : null;
 }
 
-/** The seeds that fill a scheme page: their seed returns a route to it, or their about names it ("the Releases page"). */
+/**
+ * The seeds that fill a scheme page: first those whose seed returns a route to it, then those that only link it or
+ * whose about names it ("the Releases page").
+ */
 export function seedsFor(page: string, scenarios: Scenarios): string[] {
   if (!page) return [];
+  const lands = new RegExp(`return \`#/p/\\$\\{[^}]+\\}/${page}\\b`);
   const about = new RegExp(`\\b${page}\\b page`, 'i');
-  return Object.entries(scenarios)
-    .filter(([, sc]) => sc.seed.toString().includes(`}/${page}`) || about.test(sc.about))
-    .map(([n]) => n);
+  const all = Object.entries(scenarios).filter(([, sc]) => sc.seed.toString().includes(`}/${page}`) || about.test(sc.about));
+  return [...all.filter(([, sc]) => lands.test(sc.seed.toString())), ...all.filter(([, sc]) => !lands.test(sc.seed.toString()))].map(([n]) => n);
 }
 
 /**
- * Why the dev copy can't show this route, with the command that fixes it, or null: a scheme it has no such scheme
- * for (a copy of empty data, or of a database without it), or a Machines page with no machine anywhere.
+ * What the dev copy can't show of this route, with the command that fixes it, or null: a scheme it has no such scheme
+ * for (a copy of empty data, or of a database without it) is skipped; a Machines page with no machine anywhere is shot,
+ * its empty scene being a real one, with a warning.
  */
-export function copyGap(route: string, copy: { schemes: Set<number>; machines: number }, scenarios: Scenarios): string | null {
+export function copyGap(route: string, copy: { schemes: Set<number>; machines: number }, scenarios: Scenarios): { skip: boolean; line: string } | null {
   const r = routeScheme(route);
   if (!r) return null;
   const seeds = seedsFor(r.page, scenarios);
@@ -287,8 +291,8 @@ export function copyGap(route: string, copy: { schemes: Set<number>; machines: n
     : r.page
       ? `no seed fills the ${r.page} page: add one in tools/dev-seeds.ts, or citadel-dev-copy seed --list for the scheme`
       : 'citadel-dev-copy seed <scenario> (seed --list names them; it prints the route to shoot)';
-  if (!copy.schemes.has(r.id)) return `the dev copy has no scheme ${r.id}, so ${route} would show Home or an error page: ${fix}`;
-  if (r.page === 'machines' && !copy.machines) return `the dev copy has no machines, so ${route} would be empty: ${fix}`;
+  if (!copy.schemes.has(r.id)) return { skip: true, line: `the dev copy has no scheme ${r.id}, so ${route} would show Home or an error page: ${fix}` };
+  if (r.page === 'machines' && !copy.machines) return { skip: false, line: `the dev copy has no machines, so ${route} shows its empty scene; for machines: ${fix}` };
   return null;
 }
 
@@ -297,7 +301,7 @@ export function changedSince(booted: number, dir = root): string[] {
   const files = ['server.ts', ...readdirSync(join(dir, 'src'), { recursive: true, encoding: 'utf8' }).map((f) => join('src', f))];
   return files
     .map((f) => ({ f, t: statSync(join(dir, f), { throwIfNoEntry: false })?.mtimeMs ?? 0 }))
-    .filter((x) => x.t > booted && /\.(ts|html|json)$/.test(x.f))
+    .filter((x) => x.t > booted && /\.(ts|mjs|html|json)$/.test(x.f))
     .sort((a, b) => b.t - a.t)
     .map((x) => x.f);
 }
@@ -314,18 +318,22 @@ function copyHolds(data: string): { schemes: Set<number>; machines: number } {
   }
 }
 
-/** Routes the copy can't show, each with its one line; the copy's other warnings printed now. */
+/** Routes the copy can't show, each with its one line; the copy's warnings printed now. */
 async function checkCopy(server: Server, routes: string[]): Promise<Map<string, string>> {
   const gaps = new Map<string, string>();
   if (!server.data) return gaps;
   const stale = changedSince(server.booted ?? 0);
-  if (stale.length) console.log(`warning: ${stale.slice(0, 3).join(', ')}${stale.length > 3 ? ` and ${stale.length - 3} more` : ''} changed after the dev copy booted, so it runs the old server code: restart the copy: citadel-dev-copy stop && citadel-dev-copy start`);
+  if (stale.length)
+    console.log(
+      `warning: ${stale.slice(0, 3).join(', ')}${stale.length > 3 ? ` and ${stale.length - 3} more` : ''} changed after the dev copy booted, so it runs the old server code: restart the copy: citadel-dev-copy stop && citadel-dev-copy start (with the --data you started it with; stop removes its data, so seed again after)`,
+    );
   if (!routes.some((r) => routeScheme(r))) return gaps;
   const { SCENARIOS } = await import('./dev-seeds.ts');
   const holds = copyHolds(server.data);
   for (const r of routes) {
     const gap = copyGap(r, holds, SCENARIOS);
-    if (gap) gaps.set(r, gap);
+    if (gap?.skip) gaps.set(r, gap.line);
+    else if (gap) console.log(`warning: ${gap.line}`);
   }
   return gaps;
 }

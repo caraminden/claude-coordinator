@@ -225,6 +225,23 @@ test('a heavy slot reads as held only while someone holds its lock', async () =>
   }
 });
 
+test('in a PID namespace, whose lock list drops a lock once its taker exits, a held slot still reads as held (#2548)', async () => {
+  const slot = join(root, 'slot-1');
+  writeFileSync(slot, '');
+  const held = () => heldSlotsA(async () => '', true)(slot); // the list as WSL2 or a container gives it: the lock left out
+  assert.equal(await held(), false);
+  // citadel-heavy's way: the shell keeps the fd, the `flock` that locked it is gone.
+  const holder = tmp.spawn('bash', ['-c', 'exec 8<>"$1"; flock -n 8; echo held; read -r _', 'bash', slot], { stdio: ['pipe', 'pipe', 'ignore'] });
+  try {
+    await new Promise((r) => holder.stdout!.once('data', r));
+    assert.equal(await held(), true);
+  } finally {
+    holder.stdin!.end();
+    await once(holder, 'exit');
+  }
+  assert.equal(await held(), false);
+});
+
 test("a test run's counts (#545): the landing's run and a heavy Node suite show files done of total; other runs show none", async () => {
   const { state, heavy, waits, ticket } = setup();
   const a = minion(),

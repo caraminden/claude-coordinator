@@ -148,8 +148,7 @@ const listening = tmp.serve(api);
 async function mcpServer(approvals: boolean) {
   await listening;
   const env = agentEnv(`http://127.0.0.1:${(api.address() as AddressInfo).port}`, `${TICKET}.sig`, { id: TICKET, project_id: 1 }, 'thread', approvals ? { COORDINATOR_APPROVALS: '1' } : {});
-  const agent = mcpAgent(env, tmp.track);
-  after(() => agent.close());
+  const agent = mcpAgent(env, tmp.track); // stopped by the file's teardown: an after() here would end it with the test that first asked (Node 26.14)
   return (method: string, params: object): Promise<McpResult> => agent.call(method, params);
 }
 let server: ReturnType<typeof mcpServer> | null = null;

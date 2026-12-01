@@ -342,6 +342,7 @@
   "sweepTmpDirs": ["boot",1,"Runner.recover once at boot"]
  },
  "src/waits.ts": {
+  "NAMESPACED": ["boot",1,"readlink of /proc/self/ns/pid at module load, once (#2548)"],
   "read": ["rare",1,"a person's action only since #2135 (the 2 s poll, the Releases timer and auto-deploy's check read the line async): moving a ship or setting its order (setOrder's pollNow), stopping one (stopInLine, stopMinionShip), a fresh Releases read on a ship-line action"],
   "stat": ["rare",1,"a person's action only since #2135 (the 2 s poll, the Releases timer and auto-deploy's check read the line async): moving a ship or setting its order (setOrder's pollNow), stopping one (stopInLine, stopMinionShip), a fresh Releases read on a ship-line action"],
   "procStat": ["proc",1,"/proc/<pid>/stat: whether a ship line holder still runs, on each read of the line"],

@@ -5,8 +5,8 @@
 // a test run's file counts (#545, tools/progress-reporter.ts) fill in done and total.
 import { readTail } from './wait-tail.ts';
 import { median as statsMedian } from './stats.ts';
-import { execFileSync } from 'node:child_process';
-import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { execFile, execFileSync } from 'node:child_process';
+import { readdirSync, readFileSync, readlinkSync, statSync, writeFileSync } from 'node:fs';
 import { readdir, readFile, stat as statFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Store } from './db.ts';
@@ -610,10 +610,32 @@ export function flockedInodes(text: string | null): Set<number> | null {
 /** Whether a heavy slot's lock is held: a holder killed past its trap leaves its .who behind, but not the lock. */
 export const heldIn = (locked: Set<number> | null, ino: number | undefined) => !locked || (ino !== undefined && locked.has(ino)); // no lock list at all: trust the file; no lock file: nobody holds its lock
 
-/** heldIn for one look at the heavy folder, off the server's thread (#1807): the lock list is read once, and only if a slot has a .who. */
-export function heldSlotsA(): (file: string) => Promise<boolean> {
+/**
+ * Whether this process is in a PID namespace of its own (WSL2, a container; the machine's first has this fixed number).
+ * There /proc/locks leaves out a lock whose taker has exited, as citadel-heavy's `flock -n 8` has (#2548).
+ */
+const NAMESPACED = (() => {
+  try {
+    return readlinkSync('/proc/self/ns/pid') !== 'pid:[4026531836]';
+  } catch {
+    return false;
+  }
+})();
+
+/** Whether someone holds the lock, by trying it: shared, and let go at once. */
+const refused = (file: string) => new Promise<boolean>((done) => execFile('flock', ['-n', '-s', file, 'true'], (e) => done(e?.code === 1)));
+
+/**
+ * heldIn for one look at the heavy folder, off the server's thread (#1807): the lock list is read once, and only if a slot has a .who.
+ * In a PID namespace a lock the list lacks is tried too: that starts a process, which perigee never needs (#1562).
+ */
+export function heldSlotsA(list: () => Promise<string | null> = () => readA('/proc/locks'), namespaced = NAMESPACED): (file: string) => Promise<boolean> {
   let locked: Promise<Set<number> | null> | undefined;
-  return async (file) => heldIn(await (locked ??= readA('/proc/locks').then((t) => flockedInodes(t))), (await statA(file))?.ino);
+  return async (file) => {
+    const set = await (locked ??= list().then(flockedInodes));
+    const ino = (await statA(file))?.ino;
+    return heldIn(set, ino) || (namespaced && ino !== undefined && (await refused(file)));
+  };
 }
 
 const STALE_WAITER_MS = 60_000; // citadel-heavy freshens a waiter's file at least every 20 s

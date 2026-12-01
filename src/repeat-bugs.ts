@@ -11,7 +11,11 @@
  */
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { DatabaseSync } from 'node:sqlite';
+import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
 import type { Project, Store } from './db.ts';
+import { type BugBrief as BugRow, releaseQueries } from './db/releases.ts';
+import { attachEventsIfThere } from './events-db.ts';
 import { subjectTicket } from './deploy-watch.ts';
 import { nextStep } from '../public/model-table.js';
 
@@ -176,12 +180,37 @@ async function recentCommits(repoDir: string | null, now: number): Promise<Commi
 }
 
 /**
+ * store.bugBriefs on a worker thread with its own read-only connection: each of the ~1,300 briefs is a read from events.db,
+ * too big for the warmer to keep in memory, and on the server's thread they held everyone up to 5.5 s when the disk stalled (#2564).
+ */
+function bugBriefsOff(store: Store, since: number): Promise<BugRow[]> {
+  if (store.path === ':memory:') return Promise.resolve(store.bugBriefs(since));
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(new URL(import.meta.url), { workerData: { bugBriefs: { path: store.path, since } } });
+    worker.once('message', resolve);
+    worker.once('error', reject);
+    worker.once('exit', (code) => reject(new Error(`the bug briefs worker stopped (exit code ${code}) before it finished`)));
+  });
+}
+
+if (!isMainThread && workerData?.bugBriefs) {
+  const { path, since } = workerData.bugBriefs as { path: string; since: number };
+  const db = new DatabaseSync(path, { readOnly: true, timeout: 5000 });
+  attachEventsIfThere(db, path);
+  try {
+    parentPort!.postMessage(releaseQueries.bugBriefs.call({ db }, since));
+  } finally {
+    db.close();
+  }
+}
+
+/**
  * The third-fix check for a new bug minion of `project`, before it exists: the earlier bug minions of the scheme from
  * the last 14 days that look like fixes for the same thing, or [] below the flag. Rarity is judged against every scheme's
  * bug briefs of the last 28 days, so one scheme's quiet fortnight doesn't make its everyday words look rare.
  */
 export async function findRepeats(store: Store, project: Project, now: { title: string; brief: string; at: number }): Promise<RepeatMatch[]> {
-  const pool = store.bugBriefs(now.at - 2 * REPEAT_WINDOW_MS).map((b) => ({ ...b, brief: ownBrief(b.brief) }));
+  const pool = (await bugBriefsOff(store, now.at - 2 * REPEAT_WINDOW_MS)).map((b) => ({ ...b, brief: ownBrief(b.brief) }));
   const mine = pool.filter((b) => b.project_id === project.id && b.at >= now.at - REPEAT_WINDOW_MS);
   if (mine.length < REPEAT_FLAG_AT) return [];
   const commits = await recentCommits(project.repo_dir, now.at);

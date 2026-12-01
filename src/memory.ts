@@ -3,6 +3,7 @@
 // Indexed: each person's message with the minion's final reply for that turn, and minion titles and
 // notes. Never: person_notes, tool calls or their output, contraption turns.
 import type { DatabaseSync } from 'node:sqlite';
+import { setImmediate as yieldLoop } from 'node:timers/promises';
 import type { Store } from './db.ts';
 import { inLine } from './turn-line.ts';
 import { thrown } from './thrown.ts';
@@ -170,7 +171,7 @@ export class Memory {
           .slice(0, max - todo.length),
       );
     if (todo.length < max) todo.push(...this.staleRows(projectId, model, max - todo.length));
-    if (todo.length < max) todo.push(...this.lateReplies(projectId, max - todo.length, now));
+    if (todo.length < max) todo.push(...(await this.lateReplies(projectId, max - todo.length, now)));
     // Two texts a request: 8 full chunks took ~85 s of a whole core (#525), too near llamaEmbed's 120 s timeout on a busy box.
     let written = 0;
     for (let i = 0; i < todo.length; i += PER_REQUEST) {
@@ -336,13 +337,15 @@ export class Memory {
    * Messages indexed without a reply (held over STUCK_MS before their turn ran: a brief chained on start_after, a message to a sealed
    * minion) whose turn has a reply now: indexed again with it (2ME5). A scan every LATE_SCAN_MS at most, over the last LATE_DAYS.
    */
-  private lateReplies(projectId: number, max: number, now: number): Pending[] {
+  private async lateReplies(projectId: number, max: number, now: number): Promise<Pending[]> {
     if (now - (this.lateScanAt.get(projectId) ?? 0) < LATE_SCAN_MS) return [];
     this.lateScanAt.set(projectId, now);
     const rows = this.db.prepare("SELECT source_id, text FROM memory_chunks WHERE project_id = ? AND source_kind = 'turn' AND ts > ? AND instr(text, char(10) || char(10) || 'Reply: ') = 0 ORDER BY ts DESC LIMIT 200").all(projectId, now - LATE_DAYS * 86_400_000) as { source_id: number; text: string }[];
     const get = this.db.prepare("SELECT id, ticket_id, data, created_at FROM events WHERE id = ? AND kind = 'user_message'");
     const out: Pending[] = [];
     for (const r of rows) {
+      // One message's reads at a time: its events are cold reads from events.db, and 200 in one go held the server 2 s on a slow disk (#2564).
+      await yieldLoop();
       const m = get.get(r.source_id) as { id: number; ticket_id: number; data: string; created_at: number } | undefined;
       const turn = m && this.turnOf(m, now);
       if (turn && typeof turn === 'object' && turn.text !== r.text) out.push({ project_id: projectId, ...turn });

@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { BY_TYPE, nextStep, tierLabel } from '../public/model-table.js';
 import { Store } from '../src/db.ts';
-import { flagBlock, ownBrief, repeats, steppedTier, termCounts, type BugBrief, type EarlierBug } from '../src/repeat-bugs.ts';
+import { findRepeats, flagBlock, ownBrief, repeats, steppedTier, termCounts, type BugBrief, type EarlierBug } from '../src/repeat-bugs.ts';
 import { bootServer, stopProcs, stopTurns } from './helpers.ts';
 
 const HOUR = 3_600_000;
@@ -100,4 +100,14 @@ test('a third bug minion in a plain scheme starts flagged, one tier up', async (
 
   const other = await call(`/api/projects/${p.id}/tickets`, { title: 'Same words, a chore', message: slamNow.brief, properties: { type: 'chore' } });
   assert.deepEqual([other.data.model, other.data.effort], [BY_TYPE.chore.model, BY_TYPE.chore.effort], 'only bug minions are checked');
+});
+
+test("the check reads earlier briefs on a worker's own connection, never the server's thread (#2564)", async () => {
+  const store = new Store(join(root, 'off-thread.db'));
+  const p = store.createProject('Off Thread', null);
+  store.bugBriefs = () => {
+    throw new Error('read on the main thread');
+  };
+  assert.deepEqual(await findRepeats(store, p, { title: 'Slam glow', brief: 'The glow', at: Date.now() }), []);
+  store.db.close();
 });

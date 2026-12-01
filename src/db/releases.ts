@@ -1,7 +1,10 @@
 // Releases, app deploys and what shipped (#1313: src/db.ts by area).
 import type { ContraptionDeployRow, ReleaseRow, TicketKind } from '../db-rows.ts';
 import type { Store } from '../db.ts';
+import type { DatabaseSync } from 'node:sqlite';
 import { parseShipNote } from '../ship-risk.ts';
+
+export type BugBrief = { project_id: number; number: number; title: string; at: number; brief: string };
 
 export const releaseQueries = {
   /** A scheme's releases of one target started or live since `since`, oldest first (#1123). */
@@ -29,14 +32,17 @@ export const releaseQueries = {
     return this.db.prepare('SELECT started_at, finished_at, outcome, to_sha, by FROM contraption_deploys WHERE name = ? AND started_at >= ? ORDER BY started_at, id').all(name, since) as unknown as { started_at: number; finished_at: number | null; outcome: string; to_sha: string | null; by: string }[];
   },
 
-  /** Bug minions of every scheme created since `since`, with their brief's first 4,000 characters: the third-fix flag's pool (#1157). */
-  bugBriefs(this: Store, since: number): { project_id: number; number: number; title: string; at: number; brief: string }[] {
+  /**
+   * Bug minions of every scheme created since `since`, with their brief's first 4,000 characters: the third-fix flag's pool (#1157).
+   * `this` is any connection: a worker's read-only one runs it off the server's thread (#2564), each row's brief a cold read from events.db.
+   */
+  bugBriefs(this: { db: DatabaseSync }, since: number): BugBrief[] {
     return this.db
       .prepare(`SELECT k.project_id, k.number, k.title, k.created_at AS at,
           coalesce((SELECT substr(json_extract(e.data, '$.text'), 1, 4000) FROM events e WHERE e.ticket_id = k.id AND e.kind = 'user_message' ORDER BY e.id LIMIT 1), '') AS brief
         FROM tickets k JOIN properties p ON p.target_type = 'minion' AND p.target_id = k.id JOIN property_keys pk ON pk.id = p.key_id AND pk.key = 'type'
         WHERE k.created_at >= ? AND k.kind != 'coordinator' AND k.number IS NOT NULL AND p.value = 'bug'`)
-      .all(since) as unknown as { project_id: number; number: number; title: string; at: number; brief: string }[];
+      .all(since) as unknown as BugBrief[];
   },
 
   /** The "Shipped …" notes posted at or after `since`, newest first, each with its minion's scheme, number and title: Home's "Shipped since your last visit" (#1140). A push that failed isn't one; one waiting for the restart is (main has it).

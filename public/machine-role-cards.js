@@ -24,16 +24,18 @@ const CAPS = {
     ['disk_gb', 'Disk', 'GB'],
   ],
   // Disk: everything Citadel keeps on the PC (friends' PCs F3); left empty, src/runner-pool.ts DISK's default, sized from what its pools and worker need (#2528).
+  // Keep for me (#2544): threads CI never plans into, both of its lines lower by that many; a test-box VM has none (#2362).
   ci: [
     ['threads', 'CPU threads', ''],
     ['disk_gb', 'Disk, all of Citadel', 'GB'],
+    ['keep_threads', 'Keep for me', 'threads'],
   ],
   // The most CPU threads a build there may take (H2 sizes each build job to fit under it).
   builds: [['threads', 'CPU threads', '']],
 };
 /** Bounds of each cap on the page; workers may be 0 (none at once). */
 /** @type {Record<string, number[]>} */
-const LIMITS = { ...WORKER_LIMITS, workers: [0, WORKER_LIMITS.workers[1]] };
+const LIMITS = { ...WORKER_LIMITS, workers: [0, WORKER_LIMITS.workers[1]], keep_threads: [0, WORKER_LIMITS.threads[1]] };
 
 /** Its owner, or an admin (access.ts managesMachine). @param {MachineRow} m */
 export const managesRoles = (m) => !!account?.admin || (m.owner_id !== null && m.owner_id === account?.id);
@@ -193,8 +195,10 @@ export function schemeChips(m, r, redraw) {
 export function capsLine(m, r, redraw) {
   const key = `${m.id}:${r.role}`;
   let words;
-  if (r.role === 'ci') words = r.caps.threads != null ? `CI jobs take up to ${r.caps.threads} CPU thread${r.caps.threads === 1 ? '' : 's'}` : 'CI jobs may take every CPU thread there';
-  else if (r.role === 'builds') words = r.caps.threads != null ? `builds take up to ${r.caps.threads} CPU thread${r.caps.threads === 1 ? '' : 's'}` : 'builds may take every CPU thread there';
+  if (r.role === 'ci') {
+    words = r.caps.threads != null ? `CI jobs take up to ${r.caps.threads} CPU thread${r.caps.threads === 1 ? '' : 's'}` : 'CI jobs may take every CPU thread there';
+    if (r.caps.keep_threads && m.vm_of == null) words += ` · ${r.caps.keep_threads} kept for ${setsCaps(m) ? 'you' : 'its owner'}`;
+  } else if (r.role === 'builds') words = r.caps.threads != null ? `builds take up to ${r.caps.threads} CPU thread${r.caps.threads === 1 ? '' : 's'}` : 'builds may take every CPU thread there';
   else {
     const held = heldCaps(m);
     words = held ? [`up to ${held.workers ?? '?'} minions at once`, held.threads != null ? `${held.threads} threads` : '', held.memory_gb != null ? `${held.memory_gb} GB memory` : '', held.disk_gb != null ? `${held.disk_gb} GB disk` : ''].filter(Boolean).join(' · ') : 'caps from that PC once it is set up';
@@ -254,7 +258,8 @@ const capValue = (key, text) => {
 function capsEditor(m, r, redraw) {
   const key = `${m.id}:${r.role}`;
   const typed = /** @type {Record<string, string>} */ (editing.get(key));
-  const caps = CAPS[r.role];
+  // A test-box VM never steps back for its owner (#2362): "Keep for me" is the PC's.
+  const caps = CAPS[r.role].filter(([k]) => k !== 'keep_threads' || m.vm_of == null);
   const own = /** @type {Record<string, number> | null} */ (r.role === 'turns' ? (m.worker?.caps ?? null) : null);
   const shown = (/** @type {keyof MachineRoleCaps} */ k) => typed[k] ?? (r.caps[k] != null ? String(r.caps[k]) : '');
   const fields = caps.map(([k, label, unit]) => {
@@ -272,7 +277,7 @@ function capsEditor(m, r, redraw) {
     const next = {};
     for (const [k, label] of caps) {
       const v = capValue(k, shown(k));
-      if (!v.ok) return toast(`${label}: a whole number from ${LIMITS[k][0]} to ${LIMITS[k][1]}, or blank for ${r.role === 'ci' || r.role === 'builds' ? 'no cap' : "that PC's own"}`, { tone: 'danger' });
+      if (!v.ok) return toast(`${label}: a whole number from ${LIMITS[k][0]} to ${LIMITS[k][1]}, or blank for ${k === 'keep_threads' ? 'none kept' : r.role === 'ci' || r.role === 'builds' ? 'no cap' : "that PC's own"}`, { tone: 'danger' });
       next[k] = v.n;
     }
     editing.delete(key);
@@ -300,7 +305,7 @@ function capsEditor(m, r, redraw) {
   const over = own && caps.some(([k]) => (k === 'threads' || k === 'memory_gb') && /** @type {number} */ (capValue(k, typed[k] ?? '').n) > own[k]);
   const hint =
     r.role === 'ci'
-      ? "Blank: no thread cap here, every runner registered there may be awake; disk gets Citadel's default, which grows with what the schemes here need."
+      ? `Blank: no thread cap here, every runner registered there may be awake; disk gets Citadel's default, which grows with what the schemes here need.${m.vm_of == null ? ' Keep for me: threads CI never plans into, kept for your own use; blank keeps none.' : ''}`
       : r.role === 'builds'
         ? 'Blank: no cap here, a build may take every CPU thread there.'
         : own

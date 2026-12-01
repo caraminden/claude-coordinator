@@ -14,8 +14,11 @@ export const ROLE_NAMES: Record<Role, string> = { tools: 'Tools and folders', sc
  * null: none ticked yet (an agent from before #439, or one that hasn't reported), which the agent's first report fills.
  */
 export type Ticks = { server: string | null; workspaces: string[]; before_ticks?: true } | null;
-/** The caps an owner sets on the page (M3): workers, threads, memory and disk; whole numbers from 0. CI's runners cap retired in Build 11 P7 (#2426): CI's threads are its one limit. */
-export const CAP_KEYS = ['workers', 'threads', 'memory_gb', 'disk_gb'] as const;
+/**
+ * The caps an owner sets on the page (M3): workers, threads, memory and disk; whole numbers from 0. CI's runners cap retired in Build 11 P7 (#2426): CI's threads are its one limit.
+ * `keep_threads` (CI's, #2544): the threads its owner keeps for themselves, which CI never plans into.
+ */
+export const CAP_KEYS = ['workers', 'threads', 'memory_gb', 'disk_gb', 'keep_threads'] as const;
 // everyone: its owner lent the role to every turn in its schemes, not only theirs (Build 10 H1, access.ts lendsToEveryone).
 // every_scheme: lent to every scheme its owner sees, so one made or joined later is added (#2387, Store.lendToJoined); a
 // hand-picked list has none and never widens. Kept in caps so a rollback's rewrite of the roles keeps it.

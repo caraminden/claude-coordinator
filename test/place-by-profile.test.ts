@@ -7,7 +7,7 @@ import type { SchedJob } from '../src/books.ts';
 import { CHECK, checkStep, ciOver, type FitJob, type FitPlace, PROFILE, profileOf, riskAt, waitWords, fits } from '../src/job-profile.ts';
 import { fitPlaceOf, modelFree } from '../src/pool-fit.ts';
 import { CHECK_KEY, PoolWatch } from '../src/pool-watch.ts';
-import { place as poolPlace, POOL } from '../src/runner-pool.ts';
+import { type PoolPc, place as poolPlace, POOL, RunnerPool } from '../src/runner-pool.ts';
 import { SchedGate, type GateModel } from '../src/sched-gate.ts';
 import { place, type Ask, type Place } from '../src/scheduler.ts';
 import type { WatchPlace } from '../src/sched-watch.ts';
@@ -295,4 +295,68 @@ test("the watcher keeps each switched-on PC's step in the settings and shows eve
     log: () => {},
   });
   assert.equal(w2.model().risk(7), PROFILE.risk / 4);
+});
+
+const GB = 1024 ** 3;
+
+test("fitPlaceOf: a PC's memory in GB, CI's the runners' trees, and its owner's kept threads (#2544)", () => {
+  const p = fitPlaceOf(
+    {
+      pc: { threads: 16, used: 4 },
+      cpu: [
+        { runner: 'a', threads: 1, os: 'windows', mem: 5 * GB },
+        { runner: 'b', threads: 1, os: 'linux' },
+      ] as never,
+      limit: 16,
+      mem: { total: 31.5 * GB, free: 21.5 * GB },
+      keep: 4,
+    },
+    1,
+    NOW,
+    0.8,
+  )!;
+  assert.deepEqual([p.mem, p.keep], [{ total: 31.5, used: 10, ci: 5 }, 4]);
+  // No reading, no memory check; no floor kept, none on the place.
+  const q = fitPlaceOf({ pc: { threads: 16, used: 4 }, limit: 16, mem: null }, 1, NOW, 0.8)!;
+  assert.deepEqual([q.mem, q.keep], [undefined, undefined]);
+  // The card's free room: the steady line's 12.8 less 4 kept and 2 own (4 used, 2 of it the runners') = 6.8.
+  assert.equal(modelFree({ place: p, running: [] }), 6.8);
+});
+
+test("the scheduler: a switched-on PC's memory is checked on its path too, in the model's words (#2544)", () => {
+  const peak = (gb: number): FitJob => ({
+    profile: profileOf([
+      [
+        [1, gb],
+        [1, gb],
+        [1, gb],
+      ],
+    ]),
+    spec: 1,
+  });
+  const laptop = (used: number) => schedDesk({ place: desk({ threads: 16, used: 2, ci: 2, mem: { total: 31.5, used, ci: 2 } }), running: [0, 1].map(() => ({ ...peak(5.1), startedAt: NOW - 6 * MIN })) });
+  const a = place({ asks: [ciAsk('1', peak(12.5))], places: [laptop(8)], now: NOW })[0];
+  assert.equal(a.state, 'waiting');
+  assert.match(a.why!, /^cara-desktop has no memory for this CI job beside the 2 running \(its own memory and every job's peak would be 28\.7 GB/);
+  assert.equal(place({ asks: [ciAsk('1', peak(12.5))], places: [laptop(6)], now: NOW })[0].state, 'placed');
+});
+
+test('the pool: "Keep for me" lowers the most new jobs start under on a PC off the model too, and a PC keeping none is as before (#2544)', () => {
+  const peek = 'caraminden/peek-auras';
+  const desk7 = (o: Partial<PoolPc>): PoolPc => ({ id: 1, name: 'cara-desktop', priority: null, os: ['windows', 'linux'], session: false, schemes: [PEEK], limit: 32, off: null, hosts: ['DESK'], pc: { threads: 32, used: 6 }, ...o });
+  const most = (m: PoolPc) => {
+    const pool = new RunnerPool({
+      scheme: (r) => (r === peek ? { id: PEEK, name: 'Peek Auras' } : null),
+      first: () => 'caraminden/claude-coordinator',
+      machines: () => [m],
+      store: { poolLook: () => {}, poolOpen: () => [], poolLastStarts: () => [] },
+      log: () => {},
+      now: () => NOW,
+      start: async () => ({ name: '', ok: true, output: '' }),
+    });
+    pool.pass({ jobs: [], runs: new Set(), known: new Set(), repos: new Set([peek]) });
+    return pool.view().machines[0].pc?.most;
+  };
+  assert.equal(most(desk7({})), 25);
+  assert.equal(most(desk7({ keep: 6 })), 19);
 });

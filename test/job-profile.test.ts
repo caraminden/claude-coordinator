@@ -133,3 +133,53 @@ test('fits: draws take a seed, so an uncertain answer is exact', () => {
   assert.equal(a.ok, false);
   assert.equal(fits(pc(), together, job(mixed), { seed: 7, risk: 0.4 }).ok, true);
 });
+
+// Memory (#2544): a kind's run peaks, as profileOf reads them from its traces.
+const memKind = (gb: number): Profile =>
+  profileOf([
+    [
+      [1, gb],
+      [1, gb],
+      [1, gb],
+    ],
+  ])!;
+// caras-laptop: 16 threads, 31.5 GB. CI may plan into 27.5 GB of it (the floor is 4 GB, more than a tenth).
+const laptop = (o: Partial<FitPlace> = {}): FitPlace => ({ threads: 16, share: 0.8, used: 2, ci: 2, now: T0, mem: { total: 31.5, used: 8, ci: 2 }, ...o });
+const peekBuilds = [0, 1].map(() => ({ profile: memKind(5.1), spec: 1, startedAt: T0 - 4 * S }));
+
+test("fits: memory, ToC's check (12.5 GB) beside two Peek builds on a 31.5 GB laptop: own memory plus every job's peak stays under all of it less 4 GB", () => {
+  // 6 own (8 in use, 2 of it the builds') + 5.1 + 5.1 + 12.5 = 28.7, over 27.5.
+  const f = fits(laptop(), peekBuilds, job(memKind(12.5), 1));
+  assert.deepEqual([f.ok, f.line], [false, 'memory'], f.why);
+  assert.match(f.why, /would be 28\.7 GB, over the 27\.5 GB CI may plan into of 31\.5 GB/);
+  // 4 own: 26.7 fits.
+  assert.equal(fits(laptop({ mem: { total: 31.5, used: 6, ci: 2 } }), peekBuilds, job(memKind(12.5), 1)).ok, true);
+  // The CPU lines alone would have started it.
+  assert.equal(fits(laptop({ mem: undefined }), peekBuilds, job(memKind(12.5), 1)).ok, true);
+});
+
+test('fits: memory, the floor is a tenth on a big PC, and a kind never measured counts 1 GB a thread, at most 3/4 of the PC', () => {
+  const big = (used: number): FitPlace => ({ threads: 32, share: 0.8, used: 0, ci: 0, now: T0, mem: { total: 64, used, ci: 0 } });
+  // 64 less 6.4: 57.6. A 4-thread kind never measured (no profile) counts 4 GB.
+  assert.equal(fits(big(53.6), [], job(null, 4)).ok, true);
+  assert.equal(fits(big(53.7), [], job(null, 4)).line, 'memory');
+  // A profile with no memory sample is a kind never measured for memory: its spec size counts too.
+  assert.equal(fits(big(53.7), [], job(profileOf([steps([1, 1, 1])]), 4)).line, 'memory');
+  // On an 8 GB PC a 12-thread kind never measured counts 6 GB (3/4 of it), not 12; CI may plan into 4 of the 8.
+  const small: FitPlace = { threads: 16, share: 0.8, used: 0, ci: 0, now: T0, mem: { total: 8, used: 0, ci: 0 } };
+  assert.match(fits(small, [], job(null, 12)).why, /would be 6 GB, over the 4 GB/);
+});
+
+test('fits: "Keep for me" lowers both lines by its threads', () => {
+  // The steady line: 10 own + 8 is under 25.6, over 25.6 - 10.
+  assert.equal(fits(pc(), [], job(null, 8)).ok, true);
+  const steady = fits(pc({ keep: 10 }), [], job(null, 8));
+  assert.deepEqual([steady.ok, steady.line], [false, 'steady']);
+  assert.match(steady.why, /over the share of 15\.6/);
+  // The burst line: two builds started together beside 4 own burst to 24, under 28.8 and 28.8 - 4, over 28.8 - 8; the steady line holds at 9.6.
+  assert.equal(fits(pc({ used: 4 }), [running(0)], job(BUILD)).ok, true);
+  assert.equal(fits(pc({ used: 4, keep: 4 }), [running(0)], job(BUILD)).ok, true);
+  const burst = fits(pc({ used: 4, keep: 8 }), [running(0)], job(BUILD));
+  assert.deepEqual([burst.ok, burst.line], [false, 'burst'], burst.why);
+  assert.match(burst.why, /pass 90% \(20\.8 threads\)/);
+});

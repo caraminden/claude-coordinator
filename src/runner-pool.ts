@@ -631,6 +631,10 @@ export interface PoolPc extends Omit<PoolMachine, 'free'> {
   peak?: number | null;
   /** Its owner switched its CI onto the profile model (Manners.profile, #2543): the pool gives it `fit`, and fits() decides its CPU room. A VM never is. */
   model?: boolean;
+  /** Its memory at its agent's newest fresh sample, in bytes (#2544): fits() plans CI's memory peaks under it. Null or left out: not read. */
+  mem?: { total: number; free: number } | null;
+  /** Threads its owner keeps for themselves ("Keep for me" on its CI card, #2544): new jobs plan this many fewer. Left out: none; a VM never has any. */
+  keep?: number;
 }
 
 /** A whole PC's CPU at its agent's newest sample: Windows's host counters with its VMs, or a plain Linux PC's (src/ci-load.ts pcThreads). */
@@ -1158,7 +1162,7 @@ export class RunnerPool {
           const used = Math.max(b - (m.pc ? reclaimOf(old.get(m.id) ?? 0, m.peak, m.pc.threads, m.limit, m.share) : 0), measured ?? 0);
           // The whole PC too: Windows can't see a runner's child processes (its runners read about 0 while Peek's builds
           // filled the PC), and the owner's own programs and VMs take room CI's books know nothing of.
-          const pc = m.pc ? { ...m.pc, used: Math.round(m.pc.used) + u, most: Math.floor(m.pc.threads * (m.share ?? POOL.pcShare)) } : null;
+          const pc = m.pc ? { ...m.pc, used: Math.round(m.pc.used) + u, most: Math.max(0, Math.floor(m.pc.threads * (m.share ?? POOL.pcShare)) - (m.keep ?? 0)) } : null;
           return [m.id, { booked: b, measured, used, pc, free: Math.max(0, Math.min(m.limit - used, pc ? pc.most - pc.used : Infinity)) }];
         }),
       );

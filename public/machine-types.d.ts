@@ -38,6 +38,8 @@ export interface MachineRoleCaps {
   threads?: number;
   memory_gb?: number;
   disk_gb?: number;
+  /** CI's "Keep for me" (#2544): threads its owner keeps for themselves, which CI never plans into. */
+  keep_threads?: number;
   /** Its owner lent the role to every turn in its schemes, not only theirs (Build 10 H1, src/access.ts lendsToEveryone). */
   everyone?: true;
   /** Lent to every scheme its owner sees, so a new one is added (#2387); none: a fixed list. */

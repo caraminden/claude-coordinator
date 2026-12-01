@@ -4,7 +4,9 @@
 //   - A trace is a run's threads and memory per 30 s step from its start, from its runner's samples (the books' pool_jobs.trace).
 //   - A profile is its kind's last 10 traces, nothing fitted: a draw of a job's future is one of them, picked at random.
 //   - fits(): the steady line (the PC's own use plus every job's steady level within its share) and the burst line (in at
-//     most 1 draw in 20 does the PC pass 90% of its threads in any step of the next 8 minutes).
+//     most 1 draw in 20 does the PC pass 90% of its threads in any step of the next 8 minutes), and memory (its own memory
+//     in use plus every job's peak leaves it at least the larger of 4 GB and a tenth, #2544).
+import { BUSY, memNeedGb } from './owner-busy.ts';
 
 /** The model's numbers. */
 export const PROFILE = {
@@ -160,6 +162,10 @@ export interface FitPlace {
   ci: number;
   /** The owner's CI limit in threads: every job's steady level together stays within it. Left out: none. */
   limit?: number;
+  /** Threads its owner keeps for themselves ("Keep for me", #2544): both lines are lower by this many. Left out: none. */
+  keep?: number;
+  /** Its memory in GB (#2544): all of it, in use now, and what its CI runners hold now. Left out: memory isn't checked. */
+  mem?: { total: number; used: number; ci: number };
   /** The moment asked about: each running job's step is counted from its start to it. */
   now: number;
 }
@@ -185,12 +191,18 @@ export interface Fit {
   risk: number;
   /** In plain words. */
   why: string;
-  /** The line that refused it: the steady line, the owner's CI limit, or the burst line. Left out: it fits. */
-  line?: 'steady' | 'limit' | 'burst';
+  /** The line that refused it: the steady line, the owner's CI limit, memory, or the burst line. Left out: it fits. */
+  line?: 'steady' | 'limit' | 'memory' | 'burst';
 }
 
 /** A job's steady level in threads: its profile's, else its spec size. */
 export const steadyOf = (j: FitJob) => j.profile?.steady ?? j.spec;
+
+/** The memory a PC keeps free of CI's peaks (spec section 5): the larger of 4 GB and a tenth of it. */
+export const memFloorGb = (totalGb: number) => Math.max(4, totalGb / 10);
+
+/** A job's memory peak in GB on a PC of `totalGb`: its kind's measured peak, else memNeedGb's guess for a kind never measured, at most BUSY.memNeedMaxShare of the PC. */
+export const memOf = (j: FitJob, totalGb: number) => j.profile?.memGb ?? Math.min(memNeedGb({ size: j.spec, measured: null }), totalGb * BUSY.memNeedMaxShare);
 
 /** A seeded draw in [0, 1) (mulberry32), so the same seed draws the same futures. */
 export function seeded(seed: number): () => number {
@@ -225,9 +237,11 @@ export function fits(place: FitPlace, running: readonly FitRunning[], job: FitJo
   const allowed = o.risk ?? PROFILE.risk;
   const hard = o.hard ?? PROFILE.hard;
   const horizon = o.horizon ?? PROFILE.horizon;
-  const share = place.share * place.threads;
+  // The owner's kept threads come off both lines ("Keep for me", #2544).
+  const keep = place.keep ?? 0;
+  const share = Math.max(0, place.share * place.threads - keep);
   const line = r2(share);
-  const hardT = r2(hard * place.threads);
+  const hardT = r2(Math.max(0, hard * place.threads - keep));
   const own = Math.max(0, place.used - place.ci);
   const level = (j: FitJob) => Math.min(share, steadyOf(j));
   const all = [...running.map((r) => ({ j: r as FitJob, step: Math.max(0, Math.floor((place.now - r.startedAt) / PROFILE.stepMs)) })), { j: job, step: 0 }];
@@ -235,6 +249,13 @@ export function fits(place: FitPlace, running: readonly FitRunning[], job: FitJo
   const steady = r2(own + ciSteady);
   if (steady > share) return { ok: false, line: 'steady', steady, risk: 1, why: `steady use would be ${steady} threads, over the share of ${line}` };
   if (place.limit !== undefined && ciSteady > place.limit) return { ok: false, line: 'limit', steady, risk: 1, why: `CI's steady use would be ${r2(ciSteady)} threads, over the owner's CI limit of ${place.limit}` };
+  // Memory (#2544): the PC's own memory in use plus every job's peak, the new one's included, stays under all of it less its floor.
+  if (place.mem) {
+    const { total } = place.mem;
+    const want = r2(Math.max(0, place.mem.used - place.mem.ci) + all.reduce((a, x) => a + memOf(x.j, total), 0));
+    const most = r2(total - memFloorGb(total));
+    if (want > most) return { ok: false, line: 'memory', steady, risk: 1, why: `its own memory and every job's peak would be ${want} GB, over the ${most} GB CI may plan into of ${r2(total)} GB` };
+  }
   // In the draws a job counts at most the room the share leaves past the PC's own use: a build bigger than that fills it, no more.
   const room = Math.max(0, share - own);
   const rnd = seeded(o.seed ?? 1);
@@ -265,6 +286,7 @@ export function fits(place: FitPlace, running: readonly FitRunning[], job: FitJo
 export function waitWords(pc: string, job: string, beside: number, fit: Fit, hard: number = PROFILE.hard): string {
   const by = beside ? `beside the ${beside} running` : "on top of the PC's own use";
   if (fit.line === 'burst') return `${pc} would pass ${Math.round(hard * 100)}% if this ${job} bursts ${by} (${fit.why})`;
+  if (fit.line === 'memory') return `${pc} has no memory for this ${job} ${by} (${fit.why})`;
   if (fit.line === 'limit') return `${pc}'s owner lets CI use less than this ${job} would take ${by} (${fit.why})`;
   return `${pc} has no steady room for this ${job} ${by} (${fit.why})`;
 }

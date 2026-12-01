@@ -245,7 +245,12 @@ test('image mode: any other file, the shell, writes, MCP and the web are off', a
   await imgDenied('generate_image', { Prompt: 'x', ImagePaths: [`${home}/.claude/.credentials.json`] }, /only the reference images/);
   await imgDenied('generate_image', { Prompt: 'x', ImagePath: `${worktree}/secret.png` }, /only the reference images/);
   await imgDenied('generate_image', { Prompt: 'x', ImagePaths: [`${brain}/../../config/x.png`] }, /only the reference images/);
+  // Under any key and at any depth: agy's real argument names were never seen (#2590 review).
+  await imgDenied('generate_image', { Prompt: 'x', References: [`${home}/.claude/.credentials.json`] }, /only the reference images/);
+  await imgDenied('generate_image', { Prompt: 'x', Images: [{ Uri: `file://${worktree}/a.png` }] }, /only the reference images/);
   await imgDenied('view_file', { AbsolutePath: `${worktree}/README.md` }, /images this run made or was given/);
+  // Another conversation's transcript in the brain folder is not an image.
+  await imgDenied('view_file', { AbsolutePath: `${brain}/c1/.system_generated/logs/transcript.jsonl` }, /images this run made or was given/);
   await imgDenied('view_file', {}, /names no path/);
   for (const [name, args] of [
     ['run_command', { CommandLine: 'ls' }],

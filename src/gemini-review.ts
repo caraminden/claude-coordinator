@@ -175,7 +175,7 @@ function convert(from: string, to: string): string | null {
 /**
  * One --image-gen run (#2590): read the person's /usage and skip (code 4) when overLimit says so, else run agy once on
  * Hydrogen (every plan has it, and it only hands the prompt to generate_image) with a HOME whose hook runs the tripwire
- * in mode "image": generate_image (refs only), its subagent and reads of its own conversation folders, nothing else.
+ * in mode "image": generate_image (refs only), its subagent and reads of image files in agy's conversation folders, nothing else.
  * generate_image takes no path or format and saves a JPEG in the conversation's brain folder, so the newest image there
  * is copied to `out`, as PNG. Exits as review() does, with `Wrote <out>` on success.
  */

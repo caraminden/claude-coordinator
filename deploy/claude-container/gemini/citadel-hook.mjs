@@ -376,24 +376,23 @@ export async function check(input, cfgFile) {
   deny(`${tool || 'This tool'} is off in Citadel's Gemini turns: use run_command, read_file, write_file, edit_file, search_web, update_steps and this turn's MCP tools (call_mcp_tool).`);
 }
 
-/** Every file named in a call's path-like arguments (Path, ImagePaths: ["a", "b"], and the like), lists too; not a bare name like ImageName: "red_cube". */
-const pathValues = (args) =>
-  Object.entries(args ?? {})
-    .filter(([k]) => /path|file|dir|image/i.test(k))
-    .flatMap(([, v]) => (Array.isArray(v) ? v : [v]))
-    .filter((v) => typeof v === 'string' && (/[/\\]/.test(v) || /\.(png|jpe?g|webp|gif)$/i.test(v)));
+/**
+ * Every string in a call that could name a file, at any depth and under any key but the prompt's: one with a slash or
+ * an image extension (agy's argument names were never seen, so no key list can be trusted). A bare ImageName passes.
+ */
+const pathValues = (v, key = '') => (typeof v === 'string' ? (/prompt/i.test(key) || !(/[/\\]/.test(v) || /\.(png|jpe?g|webp|gif)$/i.test(v)) ? [] : [v]) : v && typeof v === 'object' ? Object.entries(v).flatMap(([k, x]) => pathValues(x, Array.isArray(v) ? key : k)) : []);
 
 /**
  * mode "image" (#2590): citadel-gemini-review --image-gen's run, which only makes one picture. generate_image and the
  * image-generator subagent that calls it, the file `refs` (the run's reference images, checked by the driver) as its
- * only inputs, and reads inside `brain` (the run's own conversation folders, where generate_image saves) so it can look
- * at what it made. Nothing else: no shell, writes, MCP or web.
+ * only inputs, and reads of image files inside `brain` (agy's conversation folders, where generate_image saves) so it
+ * can look at what it made; never their transcripts or notes. Nothing else: no shell, writes, MCP or web.
  */
 function image(tool, args, cfgFile, at) {
   if (tool === 'finish' || tool === 'wait' || tool === 'wait_5_seconds' || tool === 'update_steps' || tool === 'invoke_subagent') return;
   const refs = new Set((Array.isArray(cfgFile.refs) ? cfgFile.refs : []).map((r) => resolve(String(r))));
   const brains = (Array.isArray(cfgFile.brain) ? cfgFile.brain : []).map((b) => resolve(String(b)));
-  const inBrain = (p) => brains.some((b) => p.startsWith(`${b}/`)) && !p.split('/').includes('..');
+  const inBrain = (p) => brains.some((b) => p.startsWith(`${b}/`)) && !p.split('/').includes('..') && /\.(png|jpe?g|webp)$/i.test(p);
   if (tool === 'generate_image') {
     for (const v of pathValues(args)) {
       const p = resolve(at(v.replace(/^file:\/\//, '')));

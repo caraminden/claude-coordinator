@@ -122,25 +122,27 @@ test('the MCP server answers the handshake, lists its tools, ignores notificatio
   assert.equal(calls.length, 1);
 });
 
-// A stand-in for podman: it records how it was run, and plays citadel-codex-review --image-gen from the prompt's first word.
+// A stand-in for podman: it records how it was run, and plays citadel-codex-review --image-gen (or citadel-gemini-review's, #2590) from the prompt's first word.
 const FAKE_PODMAN = `#!/usr/bin/env node
 const fs = require('node:fs');
 const path = require('node:path');
 const argv = process.argv.slice(2);
 const job = argv[argv.indexOf('-w') + 1];
 const prompt = fs.readFileSync(0, 'utf8');
+const g = argv.some((a) => a.endsWith('gemini-review.ts'));
+const [who, Who] = g ? ['gemini', 'Gemini'] : ['codex', 'Codex'];
 const env = argv.flatMap((a, i) => (argv[i - 1] === '-e' ? [a] : []));
 const cfg = JSON.parse(fs.readFileSync(env.find((e) => e.startsWith('CITADEL_CODEX_TRIPWIRE=')).split('=')[1], 'utf8'));
 fs.writeFileSync(process.env.FAKE_PODMAN_LOG, JSON.stringify({ argv, prompt, env, cfg, files: fs.readdirSync(job).sort(), refs: fs.readdirSync(job).filter((f) => f.startsWith('ref-')).map((f) => fs.readFileSync(path.join(job, f), 'utf8')) }));
-if (prompt.startsWith('pace')) { process.stderr.write('citadel-codex-review: Skipped: your Codex use is over pace (5-hour 90%).\\n'); process.exit(4); }
-if (prompt.startsWith('unsigned')) { process.stderr.write("citadel-codex-review: This person hasn't signed in to Codex in their container yet.\\n"); process.exit(3); }
+if (prompt.startsWith('pace')) { process.stderr.write(\`citadel-\${who}-review: Skipped: your \${Who} use is over pace (5-hour 90%).\\n\`); process.exit(4); }
+if (prompt.startsWith('unsigned')) { process.stderr.write(\`citadel-\${who}-review: This person hasn't signed in to \${Who} in their container yet.\\n\`); process.exit(3); }
 if (prompt.startsWith('gone')) { process.stderr.write('Error: no container with name or ID found\\n'); process.exit(125); }
 if (prompt.startsWith('broke')) { process.stderr.write('citadel-codex-review: Codex timed out\\n'); process.exit(124); }
 const out = path.join(job, argv[argv.indexOf('--out') + 1]);
 if (prompt.startsWith('link')) fs.symlinkSync(process.env.FAKE_PODMAN_SECRET, out);
 else if (prompt.startsWith('text')) fs.writeFileSync(out, 'not a png');
-else if (!prompt.startsWith('blank')) fs.writeFileSync(out, Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from(prompt.startsWith('again') ? 'again' : 'codex png')]));
-process.stderr.write('Codex usage: 5-hour 12%, weekly 30%\\n');
+else if (!prompt.startsWith('blank')) fs.writeFileSync(out, Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from(prompt.startsWith('again') ? 'again' : \`\${who} png\`)]));
+process.stderr.write(\`\${Who} usage: 5-hour 12%, weekly 30%\\n\`);
 `;
 
 test("generate_image_codex runs the driver in the person's container and copies its PNG to the media folder; refusals come back as codes", async () => {
@@ -234,4 +236,21 @@ test("generate_image_codex runs the driver in the person's container and copies 
   );
   assert.match((await runMediaTool(null as any, root, { ...turn, codex: null }, CODEX_TOOL, { prompt: 'a', out: 'y.png' })).text, /^codex_not_ready: /);
   assert.match((await runMediaTool(null as never, root, turn, GEMINI_TOOL, { prompt: 'a', out: 'y.png' })).text, /^gemini_not_ready: /);
+
+  // #2590: generate_image_gemini runs Gemini's driver the same way, and its refusals carry Gemini's codes.
+  const gem = { ...turn, codex: null, gemini: codex };
+  events.length = 0;
+  const g = await runMediaTool(null as never, root, gem, GEMINI_TOOL, { prompt: 'a moon rune', out: 'moon.png' });
+  assert.deepEqual(g, { text: "Wrote moon.png with Gemini on this person's Google AI plan, no charge. Gemini usage: 5-hour 12%, weekly 30%.", isError: false });
+  assert.equal(readFileSync(join(dir, 'moon.png')).subarray(8).toString(), 'gemini png');
+  assert.equal(JSON.parse(readFileSync(join(dir, 'moon.png.json'), 'utf8')).model, 'gemini generate_image');
+  const gran = JSON.parse(readFileSync(log, 'utf8'));
+  const gjob = gran.argv[gran.argv.indexOf('-w') + 1];
+  assert.ok(gjob.startsWith(join(turnsDir, 'media-gemini-')));
+  assert.deepEqual(gran.argv.slice(gran.argv.indexOf('citadel-claude-3') + 2), [join(gjob, 'gemini-review.ts'), '--image-gen', '--timeout', '600', '--out', 'out.png']);
+  assert.ok(gran.files.includes('gemini.ts'), 'the Gemini driver and what it imports');
+  assert.match((await runMediaTool(null as never, root, gem, GEMINI_TOOL, { prompt: 'pace', out: 'p.png' })).text, /^gemini_over_pace: Skipped: your Gemini use is over pace/);
+  assert.match((await runMediaTool(null as never, root, gem, GEMINI_TOOL, { prompt: 'unsigned', out: 'p.png' })).text, /^gemini_not_ready: This person hasn't signed in to Gemini/);
+  assert.match((await runMediaTool(null as never, root, gem, CODEX_TOOL, { prompt: 'a', out: 'p.png' })).text, /^codex_not_ready: /, "Gemini's container doesn't stand in for Codex's");
+  assert.deepEqual(readdirSync(turnsDir), []);
 });

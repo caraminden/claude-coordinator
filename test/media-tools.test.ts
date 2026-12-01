@@ -10,22 +10,36 @@ const tmp = tempRoot('media-tools-');
 const root = tmp.dir;
 after(() => tmp.teardown());
 
-// A stand-in for the pinned citadel-codex-review: logs its argv and stdin, and answers as FAKE_REVIEW says.
+// Stand-ins for the pinned citadel-codex-review and citadel-gemini-review (#2590): each logs its argv and stdin, and answers as FAKE_REVIEW says.
 const fakeLog = join(root, 'review.json');
-writeFileSync(
-  join(root, 'citadel-codex-review'),
-  `#!${process.execPath}
+const fakeReview = (name: string, answers: string) => {
+  writeFileSync(
+    join(root, name),
+    `#!${process.execPath}
 const { writeFileSync, readFileSync } = require('node:fs');
 const stdin = readFileSync(0, 'utf8');
 writeFileSync(${JSON.stringify(fakeLog)}, JSON.stringify({ argv: process.argv.slice(2), stdin }));
 const mode = process.env.FAKE_REVIEW;
-if (mode === 'over') { process.stderr.write('Skipped to save your Codex plan: the 5-hour window is 85% used.\\nCodex usage: 5-hour 85%, weekly 30%\\n'); process.exit(4); }
+${answers}`,
+  );
+  chmodSync(join(root, name), 0o755);
+};
+fakeReview(
+  'citadel-codex-review',
+  `if (mode === 'over') { process.stderr.write('Skipped to save your Codex plan: the 5-hour window is 85% used.\\nCodex usage: 5-hour 85%, weekly 30%\\n'); process.exit(4); }
 if (mode === 'fail') { process.stderr.write("citadel-codex-review: Codex made no image: Codex's image generation limit is used up\\n"); process.exit(1); }
 process.stdout.write('Wrote /w/art/cat.png\\n');
 process.stderr.write('Codex usage: 5-hour 13%, weekly 30%\\n');
 `,
 );
-chmodSync(join(root, 'citadel-codex-review'), 0o755);
+fakeReview(
+  'citadel-gemini-review',
+  `if (mode === 'over') { process.stderr.write('citadel-gemini-review: Skipped to save your Gemini plan: gemini-pro is 85% used.\\nGemini usage: gemini-pro 85%\\n'); process.exit(4); }
+if (mode === 'unsigned') { process.stderr.write("citadel-gemini-review: This person hasn't signed in to Gemini in their container yet.\\n"); process.exit(3); }
+process.stdout.write('Wrote /w/art/moon.png\\n');
+process.stderr.write('Gemini usage: gemini-pro 12%\\n');
+`,
+);
 
 const mcp = (env: Record<string, string>, method: string, params: object = {}) =>
   mcpOnce(
@@ -83,4 +97,15 @@ test('generate_image_codex runs citadel-codex-review --image-gen with the prompt
   assert.match((await call({ out: 'cat.png' })).content[0].text, /prompt is required/);
   assert.match((await call({ prompt: 'x', out: 'cat.png', refs: 'a.png' })).content[0].text, /refs must be a list/);
   assert.throws(() => readFileSync(fakeLog), 'a bad call never starts Codex');
+});
+
+test('generate_image_gemini runs citadel-gemini-review --image-gen and maps its refusals to codes (#2590)', async () => {
+  const call = (args: object, env: Record<string, string> = {}) => mcp({ COORDINATOR_GEMINI_IMAGES: '1', COORDINATOR_MEDIA_TOOLS: '1', ...env }, 'tools/call', { name: 'generate_image_gemini', arguments: args });
+  const made = await call({ prompt: 'a moon', out: 'art/moon.png', refs: ['ref/a.png'] });
+  assert.equal(made.isError, undefined);
+  assert.equal(made.content[0].text, "Wrote /w/art/moon.png with Gemini on this person's Google AI plan. Gemini usage: gemini-pro 12%.");
+  const ran = JSON.parse(readFileSync(fakeLog, 'utf8'));
+  assert.deepEqual(ran, { argv: ['--image-gen', '--timeout', '600', '--out', 'art/moon.png', '--image', 'ref/a.png'], stdin: 'a moon' });
+  assert.match((await call({ prompt: 'a', out: 'm.png' }, { FAKE_REVIEW: 'over' })).content[0].text, /^Error: gemini_over_pace: Skipped to save your Gemini plan: gemini-pro is 85% used\. Use generate_image/);
+  assert.match((await call({ prompt: 'a', out: 'm.png' }, { FAKE_REVIEW: 'unsigned' })).content[0].text, /^Error: gemini_not_ready: This person hasn't signed in to Gemini/);
 });

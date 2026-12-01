@@ -324,7 +324,7 @@ there: Citadel passes it through and never reads it.
 **What the agent can use** (tested): your MCP servers' tools (`mcp__<name>__<tool>`), the person's
 own machines that are online if `machines` is `true` (their MCP servers, as `mcp__<machine>`;
 a server of yours with the same name wins and the machine is left out), Agent if `agents` is set, WebSearch and WebFetch
-if `webSearch` is `true`, ToolSearch if `toolSearch` is `true` (on Claude; Codex has no tool search), and `mcp__citadel__generate_image`, `edit_image`, `generate_audio` and `generate_speech` if `media` is `true` (and `generate_image_codex` when the person has Codex). Nothing else: no shell, no files, no Citadel or scheme tools, no user
+if `webSearch` is `true`, ToolSearch if `toolSearch` is `true` (on Claude; Codex has no tool search), and `mcp__citadel__generate_image`, `edit_image`, `generate_audio` and `generate_speech` if `media` is `true` (and `generate_image_codex` when the person has Codex, `generate_image_gemini` when they're signed in to Gemini). Nothing else: no shell, no files, no Citadel or scheme tools, no user
 settings, CLAUDE.md, memory, skills or plugins. Each (contraption, person) gets an empty scratch
 folder as its working directory.
 
@@ -469,6 +469,14 @@ refused with `codex_over_pace`. It writes to the same folder with a note and sen
 event, with `"model": "codex image_gen"`, `"cost_usd": 0` and no `left_usd` (tested with a stand-in
 for Codex; no real Codex run was made).
 
+When the person is signed in to Gemini in their container, the turn also gets `generate_image_gemini`
+(#2590): a PNG from Gemini's own image generation (agy's `generate_image`, about 1024 px) on their
+Google AI plan, with no per-image charge. It takes `prompt`, `out` (`.png`), `refs` and `overwrite`;
+no transparent background, so ask for that with `generate_image_codex`. Its description puts it after
+Codex for a PNG, and it's refused with `gemini_over_pace` once any of their Gemini quotas is 80% used.
+Same folder, note and `media` event, with `"model": "gemini generate_image"` and `"cost_usd": 0`
+(tested with a stand-in for Gemini's driver).
+
 Only turn it on where the person asked for generated art or sound (a spell-alert maker, say): it's
 their money, and drawing in code is the default everywhere else.
 
@@ -511,6 +519,8 @@ starts with the same `code`.
 | `bad_request` | A bad argument; the agent usually fixes it and retries |
 | `codex_over_pace` | `generate_image_codex` only: the person's Codex use is ahead of pace for their 5-hour or weekly limit, so it's left for their own work; the agent uses `generate_image` instead |
 | `codex_not_ready` | `generate_image_codex` only: Codex can't run for them right now (not signed in, or their container isn't set up for it) |
+| `gemini_over_pace` | `generate_image_gemini` only: one of the person's Gemini quotas is 80% used, so it's left for their own work; the agent uses `generate_image_codex` or `generate_image` instead |
+| `gemini_not_ready` | `generate_image_gemini` only: Gemini can't run for them right now (not signed in, or their container isn't set up for it) |
 | `failed` | OpenRouter or Codex didn't answer, or the call broke |
 
 **Before a turn:** `GET /api/contraptions/openrouter?person=3` → `{ connected: false, account_url }`
@@ -1260,6 +1270,8 @@ red would hold a real release. So name what your updater gates on.
 
 Newest first.
 
+- **2026-12-01:** A person signed in to Gemini also gets `generate_image_gemini` on media turns, PNGs on
+  their Google AI plan, refused with `gemini_over_pace` or `gemini_not_ready` ("Media").
 - **2026-12-01:** Turns can run on Gemini: a Gemini model id, or the person's Gemini switch, as with Codex
   ("Models and Codex"); `provider` can be `gemini`.
 - **2026-11-29:** Minions can ask your app for data: `GET`/`POST $BASE_PATH/app-api/requests` and the

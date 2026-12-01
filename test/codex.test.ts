@@ -590,7 +590,7 @@ const unhooked = source.replace(`export const REQUIREMENTS = '${REQUIREMENTS}';`
 assert.notEqual(unhooked, source, "the pinned driver's REQUIREMENTS line moved: update the test's rewrite");
 writeFileSync(driver, unhooked);
 // With what it imports, as pinnedCopy lays them beside it.
-for (const dep of ['codex-lock.ts', 'codex.ts', 'json-lines.ts']) writeFileSync(join(turnDir, 'pin', dep), readFileSync(join(import.meta.dirname, '..', 'src', dep)));
+for (const dep of ['ai-use.ts', 'codex-lock.ts', 'codex.ts', 'json-lines.ts']) writeFileSync(join(turnDir, 'pin', dep), readFileSync(join(import.meta.dirname, '..', 'src', dep)));
 mkdirSync(join(turnDir, 'pin', 'kit', 'agents'), { recursive: true });
 writeFileSync(join(turnDir, 'pin', 'kit', 'agents', 'reviewer.md'), 'the reviewer rules');
 const podBin = join(root, 'podbin');
@@ -664,10 +664,27 @@ test("a host turn's review runs in the Codex container the runner named, read-on
   assert.equal(call.env.FAKE_PODMAN, undefined);
   // Its files sit in the person's mounted turns folder: the driver with its lock and image helper, the tripwire, and a review-mode config.
   assert.ok(call.script.startsWith(personTurns + '/review-'), call.script);
-  assert.deepEqual(call.files, ['codex-lock.ts', 'codex-review.ts', 'codex-tripwire.json', 'codex.ts', 'json-lines.ts', 'kit', 'tripwire-base.ts', 'tripwire-git.ts', 'tripwire.ts']);
+  assert.deepEqual(call.files, ['ai-use.ts', 'codex-lock.ts', 'codex-review.ts', 'codex-tripwire.json', 'codex.ts', 'json-lines.ts', 'kit', 'tripwire-base.ts', 'tripwire-git.ts', 'tripwire.ts']);
   assert.deepEqual(call.cfg, { script: join(dirname(call.script), 'tripwire.ts'), config }, "the container turns' review mode: no container, no turn mode");
   assert.equal(call.writable, false, 'read-only, as the runner writes it');
   assert.deepEqual(readdirSync(personTurns), [], 'the copy goes once the review ends');
+});
+
+test("a person who unticked Codex for automatic code reviews gets exit 3 and why, before any hop to the container; image runs aren't gated (#2597)", () => {
+  const off = join(turnDir, 'codex-tripwire-off.json');
+  writeFileSync(off, JSON.stringify({ script: tripwire, config, container, use: { codex: { review: false } } }), { mode: 0o444 });
+  const check = cli(['--check'], 'ok', off);
+  assert.equal(check.status, 3);
+  assert.match(check.stdout, /turned off Codex for automatic code reviews/);
+  const run = cli(['--timeout', '60'], 'ok', off, 'review the diff');
+  assert.equal(run.status, 3);
+  assert.match(run.stderr, /^citadel-codex-review: this person turned off Codex/m);
+  assert.deepEqual(podCalls(), [], 'no review ran');
+  // Gemini's box doesn't touch Codex's reviews.
+  const other = join(turnDir, 'codex-tripwire-gemini-off.json');
+  writeFileSync(other, JSON.stringify({ script: tripwire, config, container, use: { gemini: { review: false } } }), { mode: 0o444 });
+  // (Not at the turn's own config path, so the host hop doesn't run: it's only that Codex's box isn't read as off.)
+  assert.doesNotMatch(cli(['--check'], 'ok', other).stdout, /turned off/);
 });
 
 test("a host turn's review is exit 3 with the reason when the container isn't signed in, isn't running, or has no hook; never Codex on the host (#398)", () => {

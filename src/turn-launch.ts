@@ -1,6 +1,7 @@
 // What a turn is launched with: the pinned copies of the server files it runs, its hooks, settings,
 // environment and tool lists. The runner (src/runner.ts) and contraption turns (src/contraption-turns.ts)
 // both build their launches from these.
+import type { AiUse } from './ai-use.ts';
 import { LIVE_MANIFEST } from './host-tools.ts';
 import { msgEnv, msgSettings } from './msg-settings.ts';
 import { chmodSync, cpSync, statSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -787,6 +788,8 @@ export interface TurnFacts {
   gemini?: { thread: string | null } | null;
   /** The container a host turn's Codex reviews run in (#398). */
   codexReview: { container: string; turnsDir: string; env: Record<string, string> } | null;
+  /** How the person it runs for lets Citadel use each AI (#2597): its review boxes ride the Codex config to the second opinions. */
+  aiUse?: AiUse;
   /** Its environment's sources: the server's own (filtered by turnEnv), how its MCP server reaches the API, citadel-heavy's, and the person's GitHub login. */
   env: { server: NodeJS.ProcessEnv; coordinator: Record<string, string>; heavy: Record<string, string>; github: Record<string, string> | null; secrets?: Record<string, string> };
   /** It is in the scheme whose code this server runs, so deploys mean something. */
@@ -984,7 +987,13 @@ export async function launchPlan(facts: TurnFacts): Promise<LaunchPlan> {
   const codexTripwire = join(dir, 'codex-tripwire.json');
   files.push({
     name: 'codex-tripwire.json',
-    text: JSON.stringify({ script: pinned(pins.TRIPWIRE), config: { ...tripwireConfig(project.id, claudeConfigDir(facts.env.server), false, readOnly, envFiles), ...copies, ...(alt ? { turnDir: dir } : {}) }, ...(alt ? { mode: 'turn', mcp: Object.keys(servers), rules } : {}), ...container }),
+    text: JSON.stringify({
+      script: pinned(pins.TRIPWIRE),
+      config: { ...tripwireConfig(project.id, claudeConfigDir(facts.env.server), false, readOnly, envFiles), ...copies, ...(alt ? { turnDir: dir } : {}) },
+      ...(alt ? { mode: 'turn', mcp: Object.keys(servers), rules } : {}),
+      ...container,
+      ...(facts.aiUse && Object.keys(facts.aiUse).length ? { use: facts.aiUse } : {}),
+    }),
     mode: 0o444,
   });
   const settings: { permissions: { deny: string[]; ask?: string[]; allow?: string[] }; autoMemoryDirectory?: string; hooks: object } & typeof LEAN_CONTEXT & typeof TURN_SETTINGS = {

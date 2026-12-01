@@ -3,6 +3,7 @@
 // src/side-ask.ts) is built here too, so its tools and prompt, the cached prefix, are its minion's turn's.
 // Starting the turn, and what it means for the minion, stays in runner.ts (launchTurn).
 // Moved out of runner.ts (#2045): it takes what it needs from the Runner as `TurnLaunchesDeps`.
+import { aiUse } from './ai-use.ts';
 import { jobMachinesFor } from './machine-jobs.ts';
 import { handedTools, namedTools, WINDOWS_POOL } from './turn-tools.ts';
 import { access, mkdir, rm, writeFile } from 'node:fs/promises';
@@ -321,6 +322,7 @@ export class TurnLaunches {
         codex,
         gemini,
         codexReview: reviewAt ? { container: reviewAt.container, turnsDir: reviewAt.turnsDir, env: reviewAt.env } : null,
+        aiUse: aiUse(this.d.store, person),
         env: { server: process.env, coordinator, heavy, github: github?.env ?? null, secrets: secretEnv(f.secrets) },
         memory: this.d.memoryScheme(project.id),
         media: !!this.d.mediaFor(person),

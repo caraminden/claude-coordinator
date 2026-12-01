@@ -63,6 +63,20 @@ test('the CLI prints why on --check and exits 3 when it cannot run here', () => 
   assert.match(r.stdout, /tripwire hook isn't installed|no tripwire config|signed in/);
 });
 
+test('a person who unticked Gemini for automatic code reviews gets exit 3 and why on --check and on a run, before agy is asked (#2597)', () => {
+  const off = join(root, 'codex-tripwire-off.json');
+  writeFileSync(off, JSON.stringify({ script: '/pin/tripwire.ts', config: { home }, mode: 'turn', use: { gemini: { review: false } } }));
+  rmSync(log, { force: true });
+  const cli = (args: string[]) => spawnSync(process.execPath, [join(import.meta.dirname, '..', 'src', 'gemini-review.ts'), ...args], { encoding: 'utf8', input: 'review it', env: { ...env, CITADEL_CODEX_TRIPWIRE: off, CITADEL_GEMINI_BIN: agy, FAKE_SIGNED: '1' } });
+  const c = cli(['--check']);
+  assert.equal(c.status, 3);
+  assert.equal(c.stdout, 'this person turned off Gemini for automatic code reviews (Settings → Your account → Gemini)\n');
+  const r = cli(['--timeout', '30']);
+  assert.equal(r.status, 3);
+  assert.match(r.stderr, /^citadel-gemini-review: this person turned off Gemini/m);
+  assert.equal(existsSync(log), false, 'agy never ran');
+});
+
 test('a quota at 80% or more skips the review with exit 4, before agy runs a review', async () => {
   rmSync(log, { force: true });
   const r = await review('Review branch x.', { cwd: root, timeoutMs: 10_000, bin: agy, env: { ...env, FAKE_USAGE: 'Gemini 4 Neon: 85% used, resets in 3 days\nDaily requests: 10% used' } });

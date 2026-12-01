@@ -13,6 +13,7 @@
 // Codex container the runner names in its config, as Codex's review does (#398; codex-review.ts inContainer), where
 // Gemini turns run too; on a container built before Gemini it is exit 3.
 // shortcut: no per-person lock like codexLock; add one if two agy runs at once turn out to sign a person out.
+import { reviewOff } from './ai-use.ts';
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
@@ -187,6 +188,13 @@ if (process.argv[1] === fileURLToPath(import.meta.url))
   void (async () => {
     const args = process.argv.slice(2);
     const bin = process.env.CITADEL_GEMINI_BIN || 'agy';
+    // The person's review box (#2597), before the hop to a container.
+    const off = reviewOff(turnConfig()?.use, 'gemini');
+    if (off) {
+      process.stdout.write(args.includes('--check') ? `${off}\n` : '');
+      if (!args.includes('--check')) process.stderr.write(`citadel-gemini-review: ${off}\n`);
+      process.exit(3);
+    }
     // A host turn: no hook here, so the review goes to the container the runner named, never runs here.
     const cfg = existsSync(HOOK_FILE) ? null : runnerConfig(process.env, fileURLToPath(import.meta.url));
     if (cfg?.container) process.exit(await inContainer(args, cfg as CodexConfig & { container: ReviewContainer }, process.cwd(), 'podman', fileURLToPath(import.meta.url)));

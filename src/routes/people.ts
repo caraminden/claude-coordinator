@@ -8,6 +8,7 @@ import { secretName, secretValue, type SecretScope } from '../secrets.ts';
 import { CONTRAPTION_NAME } from '../contraptions.ts';
 import { dropKeptPerson, keptDirs, optOutKey } from '../replay-keep.ts';
 import { thrown } from '../thrown.ts';
+import { aiUse, setAiUse } from '../ai-use.ts';
 import { AVATAR_MAX_BYTES, avatarsOnKey, avatarsView, dropAvatar, readAvatar, saveAvatar } from '../avatar.ts';
 
 /** A person as Settings → People shows them: never a hash or a token. */
@@ -543,6 +544,28 @@ export const peopleRoutes: Route[] = [
       const why = app.runner.planUsage.setGeminiSwitch(uid, on);
       if (why) throw new HttpError(400, `Can't switch to Gemini: ${why}.`);
       return json(res, 200, app.runner.planUsage.geminiView(uid));
+    },
+  },
+  // How Citadel may use each of the person's AIs (#2597): the review box per AI, read by their turns' second opinions.
+  {
+    method: 'GET',
+    path: '/api/me/ai-use',
+    who: ['person'],
+    async handler({ res, app, session }) {
+      return json(res, 200, aiUse(app.store, uidOf(session)));
+    },
+  },
+  {
+    method: 'PUT',
+    path: '/api/me/ai-use',
+    who: ['person'],
+    async handler({ req, res, app, session }) {
+      const body = await readJson(req);
+      try {
+        return json(res, 200, setAiUse(app.store, uidOf(session), body));
+      } catch (err) {
+        throw new HttpError(400, (err as Error).message);
+      }
     },
   },
   // Kept app chats (#836): on by default; turning it off deletes what was kept of the person's and keeps no more.

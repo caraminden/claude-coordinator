@@ -21,6 +21,7 @@
 // never runs unguarded: on the host, or in a container built before it. A host turn (the server login's,
 // #398) has no hook, so when the runner names the login's Codex container (#341) in the turn's Codex
 // config, the review runs there instead (inContainer), and that copy checks the hook for itself.
+import { reviewOff, type AiUse } from './ai-use.ts';
 import { spawn, spawnSync } from 'node:child_process';
 import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
@@ -359,6 +360,8 @@ export interface CodexConfig {
   script: string;
   config: unknown;
   container?: ReviewContainer;
+  /** The person's AI settings (#2597), as the runner wrote them for this turn. */
+  use?: AiUse;
 }
 
 /** The turn's Codex config (CITADEL_CODEX_TRIPWIRE, written read-only by the runner), or null. */
@@ -490,6 +493,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url))
       process.stderr.write(`citadel-codex-review: ${imgs.error}\n`);
       process.exit(2);
     }
+    // The person's review box (#2597), before the hop to a container: a review only, never an image run.
+    const off = args.includes('--image-gen') ? null : reviewOff(turnConfig()?.use, 'codex');
+    if (off) process.exit(fail(args.includes('--check'), off));
     // A host turn (#398): no hook here, so the review goes to the Codex container the runner named, never runs here.
     const cfg = hooked() ? null : runnerConfig();
     if (cfg?.container) process.exit(await inContainer(args, cfg as CodexConfig & { container: ReviewContainer }, process.cwd()));

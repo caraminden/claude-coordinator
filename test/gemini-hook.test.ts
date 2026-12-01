@@ -60,7 +60,7 @@ test("the scheme's approval rules wait for a person, so they are blocks", async 
 test("an MCP server that isn't the turn's, agy's own ask_question and every other tool are denied", async () => {
   await denied('call_mcp_tool', { ServerName: 'evil', ToolName: 'x' }, /not one of this turn's MCP servers/);
   await denied('mcp_evil_x', {}, /not one of this turn's MCP servers/);
-  await denied('call_mcp_tool', { ServerName: 'thread', ToolName: '' }, /not one of this turn's MCP servers/);
+  await denied('call_mcp_tool', { ServerName: 'thread', ToolName: '' }, /This thread call names no tool/);
   await denied('ask_question', { question: 'q' }, /mcp__thread__ask_question/);
   for (const tool of ['invoke_subagent', 'browser_click_element', 'generate_image', '', 'schedule']) await denied(tool, {}, /off in Citadel's Gemini turns/);
 });

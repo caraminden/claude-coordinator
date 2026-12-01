@@ -26,7 +26,8 @@
 .PARAMETER GpuCheck
   The hourly look the admin step registers as the task "Citadel test box GPU": while the box runs, give it its GPU, or
   copy a new GPU driver's files into it, when this PC's driver has changed since the last copy. Before that, it brings
-  the kit up to date with Citadel (#2584, Update-Kit) and puts back either kit task that is missing.
+  the kit up to date with Citadel (#2584, Update-Kit) and registers again a kit task that is missing or from an older
+  kit. Its person's agent starts it early too, when Citadel's kit is newer than this PC's.
 
 .PARAMETER CitadelUrl
   With -Init, from the admin step: the address this PC was lent with, kept in the kit's own kit.json for the updates.
@@ -385,8 +386,8 @@ function Update-Kit([switch]$Busy) {
   }
 }
 
-# Its person may start the box's task (the agent does when Citadel's word changes), on top of what Windows gives
-# administrators and SYSTEM: read and run, not change.
+# Its person may start the kit's tasks, on top of what Windows gives administrators and SYSTEM: read and run, not change.
+# The agent starts the box's when Citadel's word changes, and the hourly look when Citadel's kit is newer than this one.
 function Grant-TaskStart([string]$Task, [string]$Sid) {
   $svc = New-Object -ComObject Schedule.Service
   $svc.Connect()
@@ -396,27 +397,34 @@ function Grant-TaskStart([string]$Task, [string]$Sid) {
 }
 
 # The kit's two SYSTEM tasks: the box's, which the agent starts, and the hourly look (the GPU and this kit's update).
-# -Force (the admin step) registers both again; otherwise only one that is missing comes back. Returns what it registered.
-# shortcut: a task that is there but changed in a newer kit is left as it is; compare its action once one needs to change.
+# Each carries this definition number in its description: a kit that changes a task (its action, trigger, limits or who
+# may start it) raises the number, and the next run of either task registers it again, so that needs no paste either.
+# -Force (the admin step) registers both whatever they say. Returns what it registered.
+$kitTasksDef = 'Citadel test box kit task, definition 1'
 function Register-KitTasks([switch]$Force) {
-  $have = @(Get-ScheduledTask -TaskName 'Citadel test box*' -ErrorAction SilentlyContinue | ForEach-Object { $_.TaskName })
+  $have = @{}
+  Get-ScheduledTask -TaskName 'Citadel test box*' -ErrorAction SilentlyContinue | ForEach-Object { $have[$_.TaskName] = "$($_.Description)" }
+  $stale = { param($t) $Force -or $have[$t] -ne $kitTasksDef }
+  $done = @()
+  if (-not ((& $stale $boxTask) -or (& $stale $gpuTask))) { return $done }
+  $sid = (Read-KitConf).sid
+  if (-not $sid) { throw "kit.json names no person to start the kit's tasks: Update this PC once (on its card)" }
   $principal = New-ScheduledTaskPrincipal -UserId 'S-1-5-18' -LogonType ServiceAccount -RunLevel Highest
   $run = "-NoProfile -ExecutionPolicy Bypass -File `"$kit\box-host.ps1`" -AgentDir `"$AgentDir`""
-  $done = @()
-  if ($Force -or $boxTask -notin $have) {
-    $sid = (Read-KitConf).sid
-    if (-not $sid) { throw "kit.json names no person to start the box's task: Update this PC once (on its card)" }
+  if (& $stale $boxTask) {
     $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Hours 3) -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
-    Register-ScheduledTask -Force -TaskName $boxTask -Action (New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $run) -Principal $principal -Settings $settings -Trigger (New-ScheduledTaskTrigger -AtStartup) | Out-Null
+    Register-ScheduledTask -Force -TaskName $boxTask -Description $kitTasksDef -Action (New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $run) -Principal $principal -Settings $settings -Trigger (New-ScheduledTaskTrigger -AtStartup) | Out-Null
     Grant-TaskStart $boxTask $sid
     $done += $boxTask
   }
-  if ($Force -or $gpuTask -notin $have) {
+  if (& $stale $gpuTask) {
     # A daily trigger repeating hourly: Windows PowerShell 5.1 has no plain "every hour, for ever".
     $hourly = New-ScheduledTaskTrigger -Daily -At '00:05'
     $hourly.Repetition = (New-ScheduledTaskTrigger -Once -At '00:05' -RepetitionInterval (New-TimeSpan -Hours 1) -RepetitionDuration (New-TimeSpan -Days 1)).Repetition
     $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Hours 1) -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
-    Register-ScheduledTask -Force -TaskName $gpuTask -Action (New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "$run -GpuCheck") -Principal $principal -Settings $settings -Trigger $hourly | Out-Null
+    # Registered again while this very task may be running, as the admin step always has done: that run carries on.
+    Register-ScheduledTask -Force -TaskName $gpuTask -Description $kitTasksDef -Action (New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "$run -GpuCheck") -Principal $principal -Settings $settings -Trigger $hourly | Out-Null
+    Grant-TaskStart $gpuTask $sid
     $done += $gpuTask
   }
   if ($done) { Write-Host "Registered $($done -join ' and ')" }
@@ -466,7 +474,7 @@ if (-not $got) {
 }
 try { Start-Transcript -Path (Join-Path $kit $(if ($GpuCheck) { 'box-gpu.log' } else { 'box-host.log' })) -Force | Out-Null } catch { Write-Verbose 'no transcript' }
 try {
-  # A missing kit task comes back from the other one: the hourly look puts the box's back, and the box's the hourly look.
+  # A kit task that is missing or from an older kit comes back: the hourly look puts the box's back, and the box's the hourly look.
   try { Register-KitTasks | Out-Null } catch { Write-Host "  the kit's tasks: $_" }
   if ($GpuCheck) {
     # This run already holds the old box-host.ps1 in memory; the new one runs from the next hour.

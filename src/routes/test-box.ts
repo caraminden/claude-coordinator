@@ -27,7 +27,8 @@ export async function boxAsk(app: BoxApp, host: Machine, body: Record<string, un
   const status = cleanStatus(body.status, now);
   const was = boxStatus(host.id);
   setBoxStatus(host.id, status);
-  const kitMoved = setKitStatus(host.id, cleanKit(body.kit, now));
+  // No kit line at all: the agent couldn't read it this minute (mid-swap), so the last word stands.
+  const kitMoved = 'kit' in body && setKitStatus(host.id, cleanKit(body.kit, now));
   const key = boxKey(host.id);
   let s = app.store.getSetting<BoxSetting>(key);
   let box = s?.box != null ? app.store.getMachine(s.box) : undefined;
@@ -92,14 +93,20 @@ const KIT = join(import.meta.dirname, '..', '..', 'tools', 'win-test-box');
 const kitBody = async (file: string) => Buffer.from((await readFile(join(KIT, file), 'utf8')).replace(/\r?\n/g, '\r\n'), 'utf8');
 
 /** Each kit file's SHA-256 as served, and their version: box-host.ps1's Update-Kit fetches those that differ (#2584). */
-export async function kitManifest(): Promise<RunnerManifest> {
+export async function kitManifest(keepMs = 0, now = Date.now()): Promise<RunnerManifest> {
+  if (memo && now - memo.at < keepMs) return memo.manifest;
   const files: Record<string, string> = {};
   for (const f of KIT_FILES)
     files[f] = createHash('sha256')
       .update(await kitBody(f))
       .digest('hex');
-  return { version: filesVersion(files), files };
+  memo = { manifest: { version: filesVersion(files), files }, at: now };
+  return memo.manifest;
 }
+let memo: { manifest: RunnerManifest; at: number } | null = null;
+/** Every lent PC's agent asks each minute, so its answer's kit version is hashed at most this often; the manifest the
+ * updater fetches is always fresh. Never once at start: a deploy that changes only tools/ reloads without a restart. */
+const ASK_MANIFEST_KEEP_MS = 10_000;
 
 /** On the machines' address: the kit for anyone (nothing in it is secret), the box's ask with the PC's own token. */
 export const testBoxAgentRoutes: Route[] = [
@@ -123,7 +130,9 @@ export const testBoxAgentRoutes: Route[] = [
     async handler({ req, res, app }) {
       const host = app.machines.authenticate(req);
       if (!host) throw new HttpError(401, 'Unknown machine token; make a new one in the Machines panel');
-      return json(res, 200, await boxAsk(app, host, await readJson(req, 4_000), Date.now(), async (m) => (await import('./machines.ts')).dropMachine(app, m)));
+      const said = await boxAsk(app, host, await readJson(req, 4_000), Date.now(), async (m) => (await import('./machines.ts')).dropMachine(app, m));
+      // The kit's version as Citadel serves it: the agent starts the hourly look early when its PC's kit differs (#2584).
+      return json(res, 200, { ...said, kit: (await kitManifest(ASK_MANIFEST_KEEP_MS)).version });
     },
   },
 ];

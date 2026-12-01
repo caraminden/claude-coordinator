@@ -8,8 +8,9 @@ import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Readable } from 'node:stream';
 import { after, test } from 'node:test';
-import { readKit } from '../public/machine-testbox-agent.mjs';
+import { KIT_AGAIN_MS, KIT_TASK, readKit, watchTestBox } from '../public/machine-testbox-agent.mjs';
 import { filesVersion } from '../src/ci-runner.ts';
 import { Store } from '../src/db.ts';
 import { boxAsk, KIT_FILES, kitManifest, testBoxAgentRoutes, type BoxApp } from '../src/routes/test-box.ts';
@@ -28,7 +29,7 @@ const q = (s: string) => s.replace(/'/g, "''");
  * (or `hashes` when given), and a download writes `serve`'s body. Runs `call` after loading box-host; returns the kit's
  * files, its kit status, and the downloads and registrations it made.
  */
-function kit(o: { have: Record<string, string>; serve: Record<string, string>; hashes?: Record<string, string>; conf?: boolean; call: string; tasks?: string[] }) {
+function kit(o: { have: Record<string, string>; serve: Record<string, string>; hashes?: Record<string, string>; conf?: boolean; call: string; tasks?: Record<string, string> }) {
   const k = join(dir, `kit-${Math.random().toString(36).slice(2)}`);
   mkdirSync(join(k, 'status'), { recursive: true });
   copyFileSync(join(root, 'tools', 'win-test-box', 'box-host.ps1'), join(k, 'box-host.ps1'));
@@ -47,12 +48,12 @@ function kit(o: { have: Record<string, string>; serve: Record<string, string>; h
         `$serve = '${q(JSON.stringify(o.serve))}' | ConvertFrom-Json -AsHashtable`,
         `function Invoke-RestMethod { param($Uri) Add-Content '${log}' "manifest $Uri"; '${q(JSON.stringify({ version: filesVersion(files), files }))}' | ConvertFrom-Json }`,
         `function Invoke-WebRequest { param($Uri, $OutFile) Add-Content '${log}' "get $Uri"; [IO.File]::WriteAllText($OutFile, $serve[($Uri -split '/')[-1]]) }`,
-        `function Get-ScheduledTask { param($TaskName) '${(o.tasks ?? []).join(',')}' -split ',' | Where-Object { $_ } | ForEach-Object { [pscustomobject]@{ TaskName = $_ } } }`,
+        `function Get-ScheduledTask { param($TaskName) ('${q(JSON.stringify(o.tasks ?? {}))}' | ConvertFrom-Json).PSObject.Properties | ForEach-Object { [pscustomobject]@{ TaskName = $_.Name; Description = $_.Value } } }`,
         'function New-ScheduledTaskPrincipal { param($UserId) "principal $UserId" }',
         'function New-ScheduledTaskAction { param($Execute, $Argument) $Argument }',
         'function New-ScheduledTaskSettingsSet { "settings" }',
         'function New-ScheduledTaskTrigger { [pscustomobject]@{ Repetition = $null } }',
-        `function Register-ScheduledTask { param($TaskName, $Action, $Principal, $Settings, $Trigger, [switch]$Force) Add-Content '${log}' "register $TaskName :: $Action" }`,
+        `function Register-ScheduledTask { param($TaskName, $Description, $Action, $Principal, $Settings, $Trigger, [switch]$Force) Add-Content '${log}' "register $TaskName ($Description) :: $Action" }`,
         `function Grant-TaskStart { param($Task, $Sid) Add-Content '${log}' "grant $Task $Sid" }`,
         `$said = ${o.call}`,
         `"RESULT $said"`,
@@ -123,21 +124,26 @@ test('kit update: a manifest naming a path, a busy box and a kit with no address
   assert.deepEqual(none.calls, [], "the want file's address, its person's to write, is never used");
 });
 
-test('kit tasks: a missing one is registered again as it was installed; the admin step registers both, the box task startable by its person', { skip: noPwsh }, () => {
-  const gone = kit({ have: {}, serve: {}, tasks: ['Citadel test box'], call: 'Register-KitTasks' });
-  assert.equal(gone.result, 'Citadel test box GPU');
-  assert.equal(gone.calls.length, 1);
-  assert.match(gone.calls[0]!, /^register Citadel test box GPU :: -NoProfile -ExecutionPolicy Bypass -File ".+[\\/]box-host\.ps1" -AgentDir ".+" -GpuCheck$/);
-  const both = kit({ have: {}, serve: {}, tasks: ['Citadel test box', 'Citadel test box GPU'], call: 'Register-KitTasks' });
-  assert.deepEqual(both.calls, [], 'nothing when both are there');
-  const box = kit({ have: {}, serve: {}, tasks: ['Citadel test box GPU'], call: 'Register-KitTasks' });
-  assert.match(box.calls[0]!, /^register Citadel test box :: .+box-host\.ps1" -AgentDir "[^"]+"$/);
-  assert.equal(box.calls[1], 'grant Citadel test box S-1-5-21-1-2-3-1001');
-  const forced = kit({ have: {}, serve: {}, tasks: ['Citadel test box', 'Citadel test box GPU'], call: 'Register-KitTasks -Force' });
-  assert.deepEqual(
-    forced.calls.map((c) => c.split(' :: ')[0]),
-    ['register Citadel test box', 'grant Citadel test box S-1-5-21-1-2-3-1001', 'register Citadel test box GPU'],
-  );
+const DEF = 'Citadel test box kit task, definition 1';
+const BOX = 'Citadel test box';
+const GPU = 'Citadel test box GPU';
+const heads = (calls: string[]) => calls.map((c) => c.split(' :: ')[0]);
+
+test('kit tasks: one missing or from an older kit is registered again, startable by its person; the admin step registers both', { skip: noPwsh }, () => {
+  const gone = kit({ have: {}, serve: {}, tasks: { [BOX]: DEF }, call: 'Register-KitTasks' });
+  assert.equal(gone.result, GPU);
+  assert.deepEqual(heads(gone.calls), [`register ${GPU} (${DEF})`, `grant ${GPU} S-1-5-21-1-2-3-1001`]);
+  assert.match(gone.calls[0]!, / :: -NoProfile -ExecutionPolicy Bypass -File ".+[\\/]box-host\.ps1" -AgentDir ".+" -GpuCheck$/);
+  const both = kit({ have: {}, serve: {}, tasks: { [BOX]: DEF, [GPU]: DEF }, call: 'Register-KitTasks' });
+  assert.deepEqual(both.calls, [], 'nothing when both are there and current');
+  const old = kit({ have: {}, serve: {}, tasks: { [BOX]: '', [GPU]: DEF }, call: 'Register-KitTasks' });
+  assert.deepEqual(heads(old.calls), [`register ${BOX} (${DEF})`, `grant ${BOX} S-1-5-21-1-2-3-1001`], "a task from an older kit's definition comes back as this kit has it");
+  assert.match(old.calls[0]!, / :: .+box-host\.ps1" -AgentDir "[^"]+"$/);
+  const forced = kit({ have: {}, serve: {}, tasks: { [BOX]: DEF, [GPU]: DEF }, call: 'Register-KitTasks -Force' });
+  assert.deepEqual(heads(forced.calls), [`register ${BOX} (${DEF})`, `grant ${BOX} S-1-5-21-1-2-3-1001`, `register ${GPU} (${DEF})`, `grant ${GPU} S-1-5-21-1-2-3-1001`]);
+  const noSid = kit({ have: {}, serve: {}, conf: false, tasks: { [BOX]: DEF }, call: "& { try { Register-KitTasks } catch { 'refused' } }" });
+  assert.equal(noSid.result, 'refused', 'no person to grant the start to: nothing registered half-way');
+  assert.deepEqual(noSid.calls, []);
 });
 
 test('the admin step keeps the lend address in the kit, brings the kit in through box-host, and refuses an address with a path', { skip: noPwsh }, () => {
@@ -145,10 +151,7 @@ test('the admin step keeps the lend address in the kit, brings the kit in throug
   const r = kit({ have: {}, serve, conf: false, call: "& { $CitadelUrl = 'http://citadel.zip:8573/'; $PersonSid = 'S-1-5-21-1-2-3-1001'; Initialize-Kit $true }" });
   assert.deepEqual(JSON.parse(r.file('kit.json')!), { url: 'http://citadel.zip:8573', sid: 'S-1-5-21-1-2-3-1001' });
   assert.equal(r.file('gpu.ps1'), 'gpu');
-  assert.deepEqual(
-    r.calls.filter((c) => c.startsWith('register') || c.startsWith('grant')).map((c) => c.split(' :: ')[0]),
-    ['register Citadel test box', 'grant Citadel test box S-1-5-21-1-2-3-1001', 'register Citadel test box GPU'],
-  );
+  assert.deepEqual(heads(r.calls.filter((c) => c.startsWith('register') || c.startsWith('grant'))), [`register ${BOX} (${DEF})`, `grant ${BOX} S-1-5-21-1-2-3-1001`, `register ${GPU} (${DEF})`, `grant ${GPU} S-1-5-21-1-2-3-1001`]);
   assert.equal(JSON.parse(r.file('status/test-box-status.json')!.replace(/^﻿/, '')).state, 'none');
   const bad = kit({ have: {}, serve, conf: false, call: "& { $CitadelUrl = 'http://evil/x'; $PersonSid = 'S-1-5-21-1'; try { Initialize-Kit $true } catch { 'refused' } }" });
   assert.equal(bad.result, 'refused');
@@ -201,6 +204,8 @@ test('the kit line travels with the box ask, is checked at the door, and shows o
   assert.equal(sent.length, before, 'the same word moves nothing');
   await ask({ version: '0123456789ab', state: 'failed', why: 'no route' });
   assert.equal(sent.length, before + 1, 'a new state redraws the card');
+  await boxAsk(app, store.getMachine(pc.id)!, { status: { state: 'none', text: '' } }, 2, async () => {});
+  assert.equal(boxView(store, store.getMachine(pc.id)!)?.kit?.why, 'no route', 'no kit line (the agent read it mid-swap): the last word stands');
   await ask('garbage');
   assert.equal(boxView(store, store.getMachine(pc.id)!)?.kit, null, 'a bad kit line costs the box nothing, and shows as none');
   await ask({ version: '0123456789ab', state: 'current', why: '' });
@@ -208,10 +213,80 @@ test('the kit line travels with the box ask, is checked at the door, and shows o
   assert.equal(boxView(store, store.getMachine(pc.id)!)?.kit, null, 'a removed PC leaves no kit line for the next one with its id');
 });
 
-test("the agent reads the kit's status as the SYSTEM task writes it, BOM and all; none from a kit that can't update itself", () => {
+test("the agent reads the kit's status as the SYSTEM task writes it, BOM and all; none from a kit that can't update itself, no word mid-swap", () => {
   const d = join(dir, 'agent');
   mkdirSync(d);
   assert.equal(readKit(d), null);
-  writeFileSync(join(d, 'kit-status.json'), '﻿{"version":"0123456789ab","state":"current","why":"","at":"x"}');
+  writeFileSync(join(d, 'kit-status.json'), '\uFEFF{"version":"0123456789ab","state":"current","why":"","at":"x"}');
   assert.deepEqual(readKit(d), { version: '0123456789ab', state: 'current', why: '' });
+  assert.equal(
+    readKit(d, () => {
+      throw Object.assign(new Error('in use'), { code: 'EBUSY' });
+    }),
+    undefined,
+  );
+  assert.equal(JSON.stringify({ kit: undefined }), '{}', 'so the ask carries no kit line at all');
+});
+
+test("the agent starts the kit's task when Citadel's kit is newer, once a version and again only after a while; never for a kit that can't update itself", async () => {
+  const d = join(dir, 'agent-kit');
+  mkdirSync(d);
+  writeFileSync(join(d, 'test-box-status.json'), '{"state":"running","text":"ok"}');
+  let answer: Record<string, unknown> = { want: 'run', name: 'sams-pc-box', code: null, kit: 'bbbbbbbbbbbb' };
+  let clock = 1_000_000;
+  const runs: string[] = [];
+  const posts: string[] = [];
+  const w = watchTestBox({
+    appUrl: 'http://c',
+    auth: {},
+    dir: d,
+    statusDir: d,
+    log: () => {},
+    every: 3_600_000,
+    now: () => clock,
+    run: ((_cmd: string, args: string[]) => void runs.push(args.at(-1)!)) as never,
+    post: async (body) => (posts.push(body), { ok: true, json: async () => answer }),
+  });
+  w.stop();
+  await w.tick();
+  assert.deepEqual(
+    runs.filter((r) => r === KIT_TASK),
+    [],
+    'no kit-status.json: a kit from before, whose person may not start that task',
+  );
+  writeFileSync(join(d, 'kit-status.json'), '{"version":"aaaaaaaaaaaa","state":"current","why":""}');
+  await w.tick();
+  await w.tick();
+  assert.deepEqual(
+    runs.filter((r) => r === KIT_TASK),
+    [KIT_TASK],
+    'once for this version',
+  );
+  clock += KIT_AGAIN_MS;
+  await w.tick();
+  assert.equal(runs.filter((r) => r === KIT_TASK).length, 2, 'again after a while: its update waited or failed');
+  answer = { ...answer, kit: 'cccccccccccc' };
+  await w.tick();
+  assert.equal(runs.filter((r) => r === KIT_TASK).length, 3, 'a newer deploy starts it at once');
+  writeFileSync(join(d, 'kit-status.json'), '{"version":"cccccccccccc","state":"current","why":""}');
+  clock += KIT_AGAIN_MS;
+  answer = { ...answer, kit: 'cccccccccccc' };
+  await w.tick();
+  answer = { ...answer, kit: '$(evil)' };
+  await w.tick();
+  assert.equal(runs.filter((r) => r === KIT_TASK).length, 3, 'up to date, or no version from Citadel: nothing');
+  assert.equal(JSON.parse(posts.at(-1)!).kit.version, 'cccccccccccc');
+});
+
+test("Citadel's answer to the box ask names its kit's version", async () => {
+  const store = new Store(':memory:');
+  const sam = store.createUser({ name: 'Sam', login: 'sam' });
+  const pc = store.createMachine('sams-pc', 'x', 'Sam', sam.id);
+  const route = testBoxAgentRoutes.find((r) => r.path === '/api/machines/test-box')!;
+  let out = '';
+  const req = Object.assign(Readable.from([Buffer.from(JSON.stringify({ status: { state: 'none', text: '' } }))]), { headers: { 'content-type': 'application/json' } });
+  const res = { writeHead: () => {}, setHeader: () => {}, end: (b: string) => void (out = String(b)) };
+  const app = { store, machines: { list: () => [], authenticate: () => store.getMachine(pc.id) }, broadcast: () => {} };
+  await route.handler({ req, res, app } as never);
+  assert.equal(JSON.parse(out).kit, (await kitManifest()).version);
 });

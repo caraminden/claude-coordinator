@@ -8,6 +8,11 @@ import { readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 export const BOX_TASK = 'Citadel test box';
+/** The hourly look, which also brings the kit up to date: started early when Citadel's kit is newer than this PC's (#2584). */
+export const KIT_TASK = 'Citadel test box GPU';
+/** How long a start of it for one kit version is given before another: its update may wait on a box run, or fail. */
+export const KIT_AGAIN_MS = 15 * 60_000;
+const VERSION = /^[0-9a-f]{12}$/;
 export const BOX_EVERY_MS = 60_000;
 /** A failed build is tried again this often, not every minute: a change of want tries at once. */
 export const RETRY_FAILED_MS = 30 * 60_000;
@@ -28,13 +33,16 @@ export function readStatus(dir, read = (f) => readFileSync(f, 'utf8')) {
   }
 }
 
-/** Where the kit's own update stands (box-host.ps1 Write-KitStatus, #2584), or null from a kit that doesn't update itself. */
+/**
+ * Where the kit's own update stands (box-host.ps1 Write-KitStatus, #2584): null from a kit that doesn't update itself
+ * (no file), undefined when it couldn't be read this minute (the task swapping it in), which Citadel takes as no word.
+ */
 export function readKit(dir, read = (f) => readFileSync(f, 'utf8')) {
   try {
     const k = JSON.parse(read(join(dir, 'kit-status.json')).replace(/^\uFEFF/, ''));
     return { version: String(k?.version ?? ''), state: String(k?.state ?? ''), why: String(k?.why ?? '').slice(0, 300) };
-  } catch {
-    return null;
+  } catch (err) {
+    return /** @type {NodeJS.ErrnoException} */ (err).code === 'ENOENT' ? null : undefined;
   }
 }
 
@@ -71,12 +79,23 @@ export function watchTestBox({ appUrl, auth, dir, statusDir = STATUS_DIR, log, r
   // Written fresh once each start, so the task knows the want is newer than the PC's boot (box-host.ps1 skips older ones).
   let wrote = '';
   let said = '';
+  let kitStarted = { version: '', at: 0 };
   const tick = async () => {
     const status = readStatus(statusDir);
-    const res = await send(JSON.stringify({ status, kit: readKit(statusDir) }));
+    const kit = readKit(statusDir);
+    const res = await send(JSON.stringify({ status, kit }));
     // A Citadel from before F10 has no such route.
     if (!res.ok || status.state === 'no-task') return;
-    const want = wantFile(await res.json(), appUrl);
+    const answer = await res.json();
+    // Citadel's kit is newer than this PC's: the kit's SYSTEM task fetches it now rather than at the hour, as the agents
+    // update after a deploy. Only a kit that updates itself: an older one's task can't, and its person can't start it.
+    const latest = String(/** @type {{ kit?: unknown }} */ (answer ?? {}).kit ?? '');
+    if (kit && VERSION.test(latest) && kit.version !== latest && (kitStarted.version !== latest || now() - kitStarted.at >= KIT_AGAIN_MS)) {
+      kitStarted = { version: latest, at: now() };
+      log(`Test box: Citadel's kit is ${latest}, this PC's ${kit.version || 'unknown'}; starting the task that updates it.`);
+      run('schtasks.exe', ['/run', '/tn', KIT_TASK], { windowsHide: true, timeout: 30_000 }, (err) => err && log(`Test box: could not start its kit task: ${err.message}`));
+    }
+    const want = wantFile(answer, appUrl);
     if (!want) return;
     const changed = !wrote || word(want) !== word(wrote);
     if (want !== wrote) {

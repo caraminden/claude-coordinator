@@ -786,11 +786,11 @@ function updateLine(chip, version, why) {
  * @param {import('./types.js').MachineRow} m */
 const showsKit = (m) => !!(m.test_box?.kit || (m.test_box?.status && m.test_box.status.state !== 'no-task'));
 
-/** The admin-only test box kit's own update (#2584): the hourly task brings it up to date with Citadel.
+/** The admin-only test box kit's own update (#2584): its SYSTEM task brings it up to date with Citadel after a deploy.
  * @param {NonNullable<NonNullable<import('./types.js').MachineRow['test_box']>['kit']> | null} k */
 function kitVersion(k) {
-  if (!k) return updateLine(toneChip('warn', 'Can’t update itself'), '', 'Its kit is from before it could: Update this PC once, and it keeps itself up to date hourly after that.');
-  return updateLine(UPDATE_CHIP[k.state](), k.version, k.why ? `${k.why}.` : 'It updates itself hourly.');
+  if (!k) return updateLine(toneChip('warn', 'Can’t update itself'), '', 'Its kit is from before it could: Update this PC once, and it updates itself after every deploy from then on.');
+  return updateLine(UPDATE_CHIP[k.state](), k.version, k.why ? `${k.why}.` : 'It updates itself after every deploy.');
 }
 
 /** Each CI runner agent's version and where its own update stands (#2310), as a toned chip and its why.

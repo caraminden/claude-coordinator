@@ -96,6 +96,7 @@ export function lendsCi(store: Store, machine: Machine, project: Project): boole
  * The ids of `projects` this machine lends CI to: `lendsCi` for each, but its roles read once and the names setupFailed
  * reads taken from `projects`, so a pass over many schemes costs one read, not several per scheme (#2587: the pool's
  * machine list ran `lendsCi` for every machine and scheme, up to 3 times a look, and held the server for up to a second).
+ * `projects` must be every scheme: a failed line from before lines named their scheme is read by name against it.
  */
 export function ciSchemes(store: Store, machine: Machine, projects: readonly Project[], roles: readonly RoleRow[] = store.machineRoles(machine.id)): number[] {
   const ci = roles.find((r) => r.role === 'ci')!;

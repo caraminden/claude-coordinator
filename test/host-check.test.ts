@@ -197,6 +197,9 @@ test('host_check is offered on a container turn and a machine turn, not a host t
   assert.ok(machine, 'a machine turn is offered host_check');
   assert.doesNotMatch(machine.description, /runs in a container|mounted read-only/);
   assert.match(machine.description, /citadel-db/);
+  // judge_replay runs in perigee's copy of the worktree (ADR 0039), not the one a machine turn commits from.
+  assert.doesNotMatch(machine.description, /judge_replay/);
+  assert.match((await tool({ COORDINATOR_CONTAINER: '1' }))!.description, /judge_replay/);
   // A person's own login can put a container on a lent machine: the machine wins, as nothing is mounted there.
   assert.doesNotMatch((await tool({ COORDINATOR_CONTAINER: '1', COORDINATOR_MACHINE_TURN: '1' }))!.description, /runs in a container|mounted read-only/);
 });

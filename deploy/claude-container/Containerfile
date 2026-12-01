@@ -29,3 +29,17 @@ RUN npm install -g --no-audit --no-fund @openai/codex@0.166.0 && npm cache clean
 COPY codex/ /etc/codex/
 RUN chmod 0755 /etc/codex && chmod 0644 /etc/codex/* \
  && runuser -u nobody -- cat /etc/codex/requirements.toml /etc/codex/citadel-hook.mjs > /dev/null
+# Antigravity CLI (agy, #2583, ADR 0049), pinned by its sha512 from Google's manifest: Gemini turns (src/gemini-turn.ts)
+# run it on the person's own Google login, which they sign in to from Settings (~/.gemini, in their volume). Root's
+# and read-only, so its self-updater can't move a turn off the pinned version. Its tripwire hook is gemini/, which
+# each turn's hooks.json names; changing a file there rebuilds the image too.
+RUN curl -fsSL -o /tmp/agy.tar.gz https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.21-6662629461196800/linux-x64/cli_linux_x64.tar.gz \
+ && echo 'bc704c0539f15dcf6f9b0661a68a2a5c18d63ef5e87061b677200e0c2f44cb93ab8920fd3db609cd54b061559620734955112fdc64900ddaa7c48ad621dc06ae  /tmp/agy.tar.gz' | sha512sum -c - \
+ && tar -xzf /tmp/agy.tar.gz -C /usr/local/bin antigravity \
+ && mv /usr/local/bin/antigravity /usr/local/bin/agy && chown root:root /usr/local/bin/agy && chmod 0755 /usr/local/bin/agy \
+ && rm /tmp/agy.tar.gz
+# Its login is a file in the person's volume (a container has no keyring), and it never updates itself.
+ENV AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 AGY_CLI_DISABLE_AUTO_UPDATE=1
+COPY gemini/ /etc/gemini/
+RUN chmod 0755 /etc/gemini && chmod 0644 /etc/gemini/* \
+ && runuser -u nobody -- cat /etc/gemini/citadel-hook.mjs > /dev/null

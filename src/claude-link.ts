@@ -745,6 +745,8 @@ export class ClaudeLink {
     // (a busy one is never replaced) still gets the deployed hook, not the one it was built with (#748). A folder, not a file:
     // a deploy replaces the file's inode, which a file mount would keep showing the old one of.
     mounts.push({ src: join(CONTAINERFILE_DIR, 'codex'), dst: '/etc/codex', ro: true });
+    // Gemini's tripwire hook likewise (#2583); it imports Codex's rule matcher from /etc/codex.
+    mounts.push({ src: join(CONTAINERFILE_DIR, 'gemini'), dst: '/etc/gemini', ro: true });
     for (const d of TOOL_DIRS) if (await there(join(this.home, d))) mounts.push({ src: join(this.home, d), dst: join(this.home, d), ro: true });
     // The code this server runs, read-only, so a member's turn checks the live checkout as a host turn does (#621). A dev
     // copy runs from a worktree, already mounted writable under projects/.

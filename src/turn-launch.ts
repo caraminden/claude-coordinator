@@ -13,6 +13,7 @@ import { thrown } from './thrown.ts';
 import { cp, rm } from 'node:fs/promises';
 import { APPROVAL_TIMEOUT_MS, lines, permissionArgs, pluginDirArgs, turnPluginDirs } from './approvals.ts';
 import { CODEX_MODELS, isCodexModel } from './codex.ts';
+import { GEMINI_MODELS, isGeminiModel } from './gemini.ts';
 import { androidEnvLater, AUTH_VARS, resolveClaudeLater, type TurnPlace } from './claude-link.ts';
 import type { Project, Ticket } from './db.ts';
 import { GLOBAL_OWNER } from './properties.ts';
@@ -74,6 +75,8 @@ export interface TurnPins {
   CODEX_REVIEW: string;
   /** Codex turns (#337): the shim a turn runs in place of claude when it runs on Codex. */
   CODEX_TURN: string;
+  /** Gemini turns (#2583): the shim a turn runs in place of claude when it runs on Gemini (agy). */
+  GEMINI_TURN: string;
   /** The shared tool server (#1259, src/mcp-pool.ts), and a hash of its code: turns of one version share one pool per place. */
   POOL: string;
   POOL_VERSION: string;
@@ -210,6 +213,7 @@ export function pinTurnFiles(dataDir: string): TurnPins {
   pinnedCopy('cloud-run-vm.mjs');
   const CODEX_REVIEW = pinnedCopy('codex-review.ts');
   const CODEX_TURN = pinnedCopy('codex-turn.ts');
+  const GEMINI_TURN = pinnedCopy('gemini-turn.ts');
   const CODEX_REVIEW_BIN = join(import.meta.dirname, '..', 'tools', 'citadel-codex-review');
   if (existsSync(CODEX_REVIEW_BIN)) cpSync(CODEX_REVIEW_BIN, join(MCP_DIR, 'bin', 'citadel-codex-review'));
   // A turn's pin copy is hard links to these files (copyPinned), so they are read-only: a write into a turn's copy must fail, not reach the server's.
@@ -244,6 +248,7 @@ export function pinTurnFiles(dataDir: string): TurnPins {
     HEAVY,
     CODEX_REVIEW,
     CODEX_TURN,
+    GEMINI_TURN,
     POOL,
     POOL_VERSION,
   });
@@ -715,6 +720,9 @@ export interface TurnChoiceFacts {
   codexSwitch: (person: number) => boolean;
   codexWhy: (person: number | null) => string | null;
   codexPlace: (person: number) => TurnPlace | null;
+  /** The person's Gemini switch, and why their turns can't run on Gemini (null: they can). Gemini runs in the same container as Codex (#2583). */
+  geminiSwitch: (person: number) => boolean;
+  geminiWhy: (person: number | null) => string | null;
   /** A keepalive's series: whether the turn it keeps warm ran light. */
   keepaliveLight: () => boolean;
 }
@@ -726,23 +734,27 @@ export interface TurnChoiceFacts {
  * runs on Claude, a Codex pick on Claude's default, and `note` says why. A minion's turn whose whole batch is
  * machine notices of success runs at low effort (#951); a keepalive replays the effort of the turn it keeps warm.
  */
-export function turnChoice(f: TurnChoiceFacts): { place: TurnPlace; model: string | null; effort: string | null; codex: boolean; light: boolean; note: string | null } {
+export function turnChoice(f: TurnChoiceFacts): { place: TurnPlace; model: string | null; effort: string | null; codex: boolean; gemini: boolean; light: boolean; note: string | null } {
   const { person, claude, ticket } = f;
   const { model: picked, effort: itsEffort } = turnSettings(ticket, f.project);
-  const switched = person !== null && f.codexSwitch(person);
-  const wantsCodex = isCodexModel(picked) || switched;
-  let why = wantsCodex ? f.codexWhy(person) : null;
-  const codexPlace = wantsCodex && !why && claude.host && person !== null ? f.codexPlace(person) : null;
-  if (wantsCodex && !why && claude.host && !codexPlace) why = "Codex's container isn't there yet (sign in to Codex in Settings → Your account)";
-  const codex = wantsCodex && !why;
-  const name = CODEX_MODELS.find(([id]) => id === picked)?.[1];
-  const note = !why ? null : name ? `This minion is set to ${name}, but ${why}, so this turn runs on Claude's default model.` : `Codex is switched on, but ${why}, so this turn runs on Claude.`;
-  const light = !codex && ticket.kind !== 'coordinator' && (f.keepalive ? f.keepaliveLight() : !f.resumed && f.batch.length > 0 && f.batch.every((m) => m.light));
+  // A Codex or Gemini pick wins; then the person's switch (only one is on at once, #2583); a pick maps by tier.
+  const alt = isCodexModel(picked) ? 'codex' : isGeminiModel(picked) ? 'gemini' : person === null ? null : f.codexSwitch(person) ? 'codex' : f.geminiSwitch(person) ? 'gemini' : null;
+  const label = alt === 'gemini' ? 'Gemini' : 'Codex';
+  let why = alt === 'codex' ? f.codexWhy(person) : alt === 'gemini' ? f.geminiWhy(person) : null;
+  const altPlace = alt && !why && claude.host && person !== null ? f.codexPlace(person) : null;
+  if (alt && !why && claude.host && !altPlace) why = `${label}'s container isn't there yet (sign in to ${label} in Settings → Your account)`;
+  const codex = alt === 'codex' && !why;
+  const gemini = alt === 'gemini' && !why;
+  const name = [...CODEX_MODELS, ...GEMINI_MODELS].find(([id]) => id === picked)?.[1];
+  const note = !why ? null : name ? `This minion is set to ${name}, but ${why}, so this turn runs on Claude's default model.` : `${label} is switched on, but ${why}, so this turn runs on Claude.`;
+  const light = !codex && !gemini && ticket.kind !== 'coordinator' && (f.keepalive ? f.keepaliveLight() : !f.resumed && f.batch.length > 0 && f.batch.every((m) => m.light));
+  const offClaude = (isCodexModel(picked) && !codex) || (isGeminiModel(picked) && !gemini);
   return {
-    place: codexPlace ?? claude,
-    model: isCodexModel(picked) && !codex ? turnSettings({ ...ticket, model: null }, f.project).model : picked,
+    place: altPlace ?? claude,
+    model: offClaude ? turnSettings({ ...ticket, model: null }, f.project).model : picked,
     effort: light ? 'low' : itsEffort,
     codex,
+    gemini,
     light,
     note,
   };
@@ -767,6 +779,8 @@ export interface TurnFacts {
   effort: string | null;
   /** Set when it runs on Codex: the thread it resumes, or null for a new one. */
   codex: { thread: string | null } | null;
+  /** Set when it runs on Gemini (#2583): the agy conversation it resumes, or null for a new one. */
+  gemini?: { thread: string | null } | null;
   /** The container a host turn's Codex reviews run in (#398). */
   codexReview: { container: string; turnsDir: string; env: Record<string, string> } | null;
   /** Its environment's sources: the server's own (filtered by turnEnv), how its MCP server reaches the API, citadel-heavy's, and the person's GitHub login. */
@@ -861,6 +875,9 @@ export const EXCLUDE_DYNAMIC_PROMPT_SCHEMES: readonly number[] = [];
 /** What a turn is launched with, from its facts. It writes nothing and reads no store. From disk it only looks: is the kit in the turn's pin folder, a Taskmaster's minion folders (coordinatorAccess), this machine's Android toolchain (androidEnvLater) and, for a container turn, where claude is (resolveClaudeLater, which throws when it isn't on the server's PATH). */
 export async function launchPlan(facts: TurnFacts): Promise<LaunchPlan> {
   const { project, ticket, dir, pins, place, machines, model, effort, codex } = facts;
+  const gemini = facts.gemini ?? null;
+  /** It runs on Codex or Gemini, not claude: the same tripwire file in turn mode, no pool, no advisor. */
+  const alt = !!codex || !!gemini;
   const { files: filesDir, shared: sharedDir, memory: memoryDir, tmp } = facts.folders;
   const pin = join(dir, 'pin');
   const pinned = (file: string) => join(pin, basename(file));
@@ -925,7 +942,7 @@ export async function launchPlan(facts: TurnFacts): Promise<LaunchPlan> {
   // Files, like the prompt: machine names (perigee-godot) in claude's argv would let a turn's `pkill -f godot` hit claude.
   // Pooled (#1259): the same servers by name, over HTTP to the place's shared tool server; Claude Code fills in the port
   // the wrapper found and the turn's own token from the env. The stdio config stays beside it for when the pool won't start.
-  const pooled = facts.pool && !codex;
+  const pooled = facts.pool && !alt;
   if (pooled) {
     const pool = (path: string, extra: object = {}) => ({ type: 'http', url: `http://127.0.0.1:\${CITADEL_POOL_PORT}${path}`, headers: { Authorization: 'Bearer ${COORDINATOR_TOKEN}' }, ...extra });
     const http: Record<string, object> = { [role]: pool('/mcp', role === 'thread' ? { timeout: APPROVAL_TIMEOUT_MS } : {}) };
@@ -963,7 +980,7 @@ export async function launchPlan(facts: TurnFacts): Promise<LaunchPlan> {
   const codexTripwire = join(dir, 'codex-tripwire.json');
   files.push({
     name: 'codex-tripwire.json',
-    text: JSON.stringify({ script: pinned(pins.TRIPWIRE), config: { ...tripwireConfig(project.id, claudeConfigDir(facts.env.server), false, readOnly, envFiles), ...copies, ...(codex ? { turnDir: dir } : {}) }, ...(codex ? { mode: 'turn', mcp: Object.keys(servers), rules } : {}), ...container }),
+    text: JSON.stringify({ script: pinned(pins.TRIPWIRE), config: { ...tripwireConfig(project.id, claudeConfigDir(facts.env.server), false, readOnly, envFiles), ...copies, ...(alt ? { turnDir: dir } : {}) }, ...(alt ? { mode: 'turn', mcp: Object.keys(servers), rules } : {}), ...container }),
     mode: 0o444,
   });
   const settings: { permissions: { deny: string[]; ask?: string[]; allow?: string[] }; autoMemoryDirectory?: string; hooks: object } & typeof LEAN_CONTEXT & typeof TURN_SETTINGS = {
@@ -1006,7 +1023,7 @@ export async function launchPlan(facts: TurnFacts): Promise<LaunchPlan> {
   // Claude Code's CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1, in the service's env, switches the tool off for every turn.
   const advised = advisedModel(model);
   if (advised.model) args.push('--model', advised.model);
-  if (advised.advisor && ticket.kind !== 'coordinator' && !codex) args.push('--advisor', advised.advisor);
+  if (advised.advisor && ticket.kind !== 'coordinator' && !alt) args.push('--advisor', advised.advisor);
   if (effort) args.push('--effort', effort);
   // The task-list tools (TaskCreate/TaskUpdate) are off by default in headless mode. A Taskmaster's drive its progress readout; a
   // minion plans with the always-loaded `plan` tool instead (#1275), so it never spends a ToolSearch on them nor is nudged to.
@@ -1089,6 +1106,11 @@ export async function launchPlan(facts: TurnFacts): Promise<LaunchPlan> {
     // The shim runs in claude's place (src/codex-turn.ts), from the hand-over the runner writes; it skips that when it resumes the thread.
     command = node;
     args.unshift(pinned(pins.CODEX_TURN), '--codex-mode', 'turn', '--codex-log', join(dir, 'codex-log.jsonl'), '--codex-handover', join(dir, 'handover.md'), ...(codex.thread ? ['--codex-thread', codex.thread] : []));
+  }
+  if (gemini) {
+    // Gemini's shim (src/gemini-turn.ts) likewise: it builds the turn's own HOME in gemini-home, whose hooks.json runs the tripwire from codex-tripwire.json.
+    command = node;
+    args.unshift(pinned(pins.GEMINI_TURN), '--gemini-home', join(dir, 'gemini-home'), '--gemini-tripwire', codexTripwire, '--gemini-log', join(dir, 'gemini-log.jsonl'), '--gemini-handover', join(dir, 'handover.md'), ...(gemini.thread ? ['--gemini-conversation', gemini.thread] : []));
   }
   const wrapper = [node, pinned(pins.TURN_WRAPPER), dir];
   // The turn's own memory group, a unit for the wrapper or a scope from the supervisor: its slice and oomd's mark on it.

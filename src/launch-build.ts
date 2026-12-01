@@ -18,6 +18,7 @@ import { type TurnPlace } from './claude-link.ts';
 import { runsRepoLater } from './wake.ts';
 import { makeTmpDir } from './turn-tmp.ts';
 import { codexThreadKey, isCodexModel, type CodexThread } from './codex.ts';
+import { geminiThreadKey, isGeminiModel, type GeminiThread } from './gemini.ts';
 import { decideHold, type HoldDecision, type Holds } from './prompt-hold.ts';
 import { cabalName, overseerOf } from './cabal-board.ts';
 import { helpersOn } from './cloud-flakes.ts';
@@ -128,6 +129,8 @@ export class TurnLaunches {
       name: string;
       folders: { files: string | null; shared: string | null; memory: string | null };
       codex: { thread: string | null } | null;
+      /** On Gemini (#2583): the agy conversation it resumes, or null for a new one. */
+      gemini?: { thread: string | null } | null;
       github?: number | null;
       side?: boolean;
       /** The machine it is placed on (startPlace), and whether a GitHub login is signed in on its worker (null: not known). */
@@ -137,6 +140,7 @@ export class TurnLaunches {
     },
   ) {
     const { place, person, asker, model, effort, codex } = f;
+    const gemini = f.gemini ?? null;
     // Only what the minion names (#2351; Cara, 2026-11-28, "Off unless the minion names them"): the rest is named in its prompt, for it to ask.
     const handed = handedTools([...new Set([...namedTools(ticket.machines), ...(this.d.needsOf?.(ticket)?.includes(WINDOWS_POOL) ? [WINDOWS_POOL] : [])])], f.machines, this.d.serverTools?.(project.id, ticket.kind) ?? []);
     const { machines, serverTools } = handed;
@@ -221,7 +225,7 @@ export class TurnLaunches {
       // A warm session keeps the prompt it last ran with (#1276): a changed byte would re-write its whole cached conversation.
       // Codex has no such cache to keep.
       const current = parts.system;
-      const hold = codex ? null : this.holdFor(ticket, current);
+      const hold = codex || gemini ? null : this.holdFor(ticket, current);
       if (hold) parts.system = hold.system;
       const system = promptText(parts.system);
       await writeFile(join(dir, 'system-prompt.md'), system);
@@ -295,7 +299,7 @@ export class TurnLaunches {
         effort,
         deploys,
         unit,
-        pool: this.d.pool() && !codex && (!!f.worker || !(place.host && !unit && this.d.units())),
+        pool: this.d.pool() && !codex && !gemini && (!!f.worker || !(place.host && !unit && this.d.units())),
         machine: !!f.worker,
         ...(f.worker && f.reach ? { hostReach: f.reach } : {}),
         folders: {
@@ -315,13 +319,14 @@ export class TurnLaunches {
               : undefined,
         },
         codex,
+        gemini,
         codexReview: reviewAt ? { container: reviewAt.container, turnsDir: reviewAt.turnsDir, env: reviewAt.env } : null,
         env: { server: process.env, coordinator, heavy, github: github?.env ?? null, secrets: secretEnv(f.secrets) },
         memory: this.d.memoryScheme(project.id),
         media: !!this.d.mediaFor(person),
         mediaTools: ticket.kind !== 'coordinator' && ticket.media === 1,
         // A Codex turn has image_gen itself; a host turn reaches Codex only through the person's Codex container.
-        codexImages: !codex && ticket.kind !== 'coordinator' && !this.d.codexWhy(person) && (!place.host || !!reviewAt),
+        codexImages: !codex && !gemini && ticket.kind !== 'coordinator' && !this.d.codexWhy(person) && (!place.host || !!reviewAt),
         // A minion on a cabal board or leading one (#2090) is offered cabal_board; no other turn pays for its text.
         cabal: ticket.kind !== 'coordinator' && (this.d.store.getCabal(ticket.id) ? 'lead' : this.d.store.inCabal(ticket.id)),
         typer: typer && !typer.disabled_at ? { id: typer.id, login: typer.login } : null,
@@ -355,6 +360,7 @@ export class TurnLaunches {
     if ('refused' in place) throw new Error(place.refused);
     const { model, effort } = turnSettings(ticket, project);
     if (isCodexModel(model) || this.d.store.getSetting<CodexThread>(codexThreadKey(ticket.id))) throw new Error('This minion runs on Codex, so it has no Claude session to ask on the side.');
+    if (isGeminiModel(model) || this.d.store.getSetting<GeminiThread>(geminiThreadKey(ticket.id))) throw new Error('This minion runs on Gemini, so it has no Claude session to ask on the side.');
     // The tools come from the minion's own turn's people (its person and asker), so the fork's cached prefix is the turn's.
     const person = ticket.person_id;
     const turnAsker = this.d.store.turnAsker(ticket.id) ?? person;

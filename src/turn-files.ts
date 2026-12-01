@@ -41,14 +41,16 @@ export interface EndFiles {
   sent: string | null;
   stderr: string | null;
   codexLog: string | null;
+  /** A Gemini turn's log parts (src/gemini-turn.ts, #2583). */
+  geminiLog: string | null;
 }
 
 /** Read them once every steer on its way is in the file. Never rejects. */
 export async function endFiles(live: TurnFiles): Promise<EndFiles> {
   await live.steerTail;
   const text = (name: string) => readFile(join(live.dir, name), 'utf8').catch(() => null);
-  const [sent, stderr, codexLog] = await Promise.all([text('steer.sent'), text('stderr.log'), text('codex-log.jsonl')]);
-  return { sent, stderr, codexLog };
+  const [sent, stderr, codexLog, geminiLog] = await Promise.all([text('steer.sent'), text('stderr.log'), text('codex-log.jsonl'), text('gemini-log.jsonl')]);
+  return { sent, stderr, codexLog, geminiLog };
 }
 
 /** A turn's steers its wrapper never passed to claude (see src/turn-wrapper.mjs), from its steer.sent's text (null: none passed on). */

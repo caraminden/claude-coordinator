@@ -384,7 +384,7 @@ test('the pool: a build that would start on a quiet PC waits while jobs run in i
   const build1 = w.j(w.peek, 1, { name: 'build' });
   // Own use 6, the VM jobs 12 flat, the build's burst to 14: 32 of 28.8 threads.
   const v = w.pool.pass(w.sight([...inVm, build1]));
-  assert.deepEqual(w.starts, []);
+  assert.equal(w.starts.length, 0);
   assert.match(v.line.find((j) => j.id === 1)!.why!, /^cara-desktop would pass 90% if this build bursts beside the 3 running/);
   // The VM jobs ended and the PC reads its own 6: the build starts.
   w.desk.pc = { threads: 32, used: 6 };

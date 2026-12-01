@@ -24,6 +24,9 @@ permissions:
 # proofs on both runners sent every land for three hours to the suite on perigee. The other runner stays the lands'.
 jobs:
   proof:
+    # 12 threads, the Linux line (citadel:ci-store, "Size each job to fit beside another"; #2565): 10 copies at once and 2
+    # burners, a load of 12, the low end of where these flakes failed (12 to 26). Its burners were nproc/2, 8 on the 16-thread
+    # VM, and it measured 17. Its 5 batches stay one after another: each must be clean, and a red one stops the run.
     runs-on: ${{ fromJSON('["self-hosted", "citadel-ci-linux", "citadel-ci-linux-side"]') }}
     timeout-minutes: 120
     steps:
@@ -87,19 +90,19 @@ jobs:
       # Each batch is a window in the machine's log, so a ship's suite beside it keeps no suite time (#2082).
       - name: 10 clean runs (1 of 5)
         env: { FILE: '${{ inputs.file }}' }
-        run: tools/ci-window.sh tools/flake-proof.sh "$FILE" 10
+        run: tools/ci-window.sh tools/flake-proof.sh "$FILE" 10 2
       - name: 10 clean runs (2 of 5)
         env: { FILE: '${{ inputs.file }}' }
-        run: tools/ci-window.sh tools/flake-proof.sh "$FILE" 10
+        run: tools/ci-window.sh tools/flake-proof.sh "$FILE" 10 2
       - name: 10 clean runs (3 of 5)
         env: { FILE: '${{ inputs.file }}' }
-        run: tools/ci-window.sh tools/flake-proof.sh "$FILE" 10
+        run: tools/ci-window.sh tools/flake-proof.sh "$FILE" 10 2
       - name: 10 clean runs (4 of 5)
         env: { FILE: '${{ inputs.file }}' }
-        run: tools/ci-window.sh tools/flake-proof.sh "$FILE" 10
+        run: tools/ci-window.sh tools/flake-proof.sh "$FILE" 10 2
       - name: 10 clean runs (5 of 5)
         env: { FILE: '${{ inputs.file }}' }
-        run: tools/ci-window.sh tools/flake-proof.sh "$FILE" 10
+        run: tools/ci-window.sh tools/flake-proof.sh "$FILE" 10 2
       # A cancel leaves a window open (tools/ci-window.sh --close).
       - name: close this job's window
         if: always()

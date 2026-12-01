@@ -61,6 +61,7 @@ import { ciLimit, SchedGate } from './src/sched-gate.ts';
 import { cloudPlaces, GithubTally, githubPlace, outsideOn } from './src/sched-outside.ts';
 import { helpersOn } from './src/cloud-flakes.ts';
 import { SchedWatch, WATCH, type WatchPlace } from './src/sched-watch.ts';
+import { PoolWatch } from './src/pool-watch.ts';
 import { MachinePools } from './src/machine-pools.ts';
 import { MachineNeeds, needKind, newer, ownNeeds, PerigeeNeeds, RepoNeedsCache, type Has } from './src/machine-needs.ts';
 import { MachineCopies, wireCopies } from './src/machine-away.ts';
@@ -2904,6 +2905,16 @@ const schedWatch = new SchedWatch({
   log: (line) => console.log(line),
 });
 if (!BOOT_CHECK && !PREVIEW) every('sched watch', WATCH.everyMs, () => void schedWatch.tick(), 45_000);
+// The profile model, watching the pool (#2542): beside each of its looks, where the model would have started each job.
+const poolWatch = new PoolWatch({
+  store,
+  scheme: (id) => {
+    const p = store.getProject(id);
+    return p ? { name: p.name, rust: buildsRust(p) } : null;
+  },
+  now: Date.now,
+  log: (line) => console.log(line),
+});
 // What each lent PC adds (friends' PCs F6): the nightly day books and the replay, on perigee's heavy slot.
 const pcMeter = new PcMeter({
   store,
@@ -2957,6 +2968,7 @@ const shipWatch = new ShipWatch({
     } catch (err) {
       console.error(`Runner pool: ${thrown(err).message ?? err}`);
     }
+    if (!BOOT_CHECK && !PREVIEW) poolWatch.tick(runnerPool.view(), poolPcs());
   },
   queued: (byRepo) => {
     ciQueued = byRepo;

@@ -64,11 +64,11 @@ export function books(rows: PoolRow[] = []) {
       for (const r of l.seen) {
         const had = rows.find((x) => x.repo === r.repo && x.job_id === r.job_id);
         if (had) had.ended_at = null;
-        else rows.push({ ...r, placed_machine: null, placed_at: null, runner: null, ran_on: null, started_at: null, ended_at: null, cores: null, mem_gb: null });
+        else rows.push({ ...r, placed_machine: null, placed_at: null, runner: null, ran_on: null, started_at: null, ended_at: null, cores: null, mem_gb: null, trace: null });
       }
       for (const r of l.placed) Object.assign(rows.find((x) => x.repo === r.repo && x.job_id === r.job_id)!, { placed_machine: r.machine, placed_at: l.at });
       for (const r of l.ran) Object.assign(rows.find((x) => x.repo === r.repo && x.job_id === r.job_id)!, { runner: r.runner, ran_on: r.ran_on, started_at: r.started_at, ...(r.size === undefined ? {} : { size: r.size }) });
-      for (const r of l.ended) Object.assign(rows.find((x) => x.repo === r.repo && x.job_id === r.job_id)!, { ended_at: l.at, ...(r.cores == null ? {} : { cores: r.cores }), ...(r.mem_gb == null ? {} : { mem_gb: r.mem_gb }) });
+      for (const r of l.ended) Object.assign(rows.find((x) => x.repo === r.repo && x.job_id === r.job_id)!, { ended_at: l.at, ...(r.cores == null ? {} : { cores: r.cores }), ...(r.mem_gb == null ? {} : { mem_gb: r.mem_gb }), ...(r.trace == null ? {} : { trace: r.trace }) });
     },
     tries: {} as Record<string, PoolTries>,
     poolTries() {

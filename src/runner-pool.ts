@@ -14,6 +14,7 @@
 //     the books by the job each runner really took.
 // Pure but for RunnerPool, which reads ShipWatch's look (src/ci-ships.ts) and the store.
 import type { SchedGate } from './sched-gate.ts';
+import { type TraceSample, traceOf } from './job-profile.ts';
 import type { OwnerUse } from './owner-busy.ts';
 import { runnerLabel } from './ci-runner.ts';
 import { HEAVY_SIZES, heavyKind } from './heavy-place.ts';
@@ -816,7 +817,7 @@ export class RunnerPool {
   /** Each job kind's runs' memory peaks in GB, newest first, at most POOL.measure.runs (friends' PCs F5). */
   private memRuns = new Map<string, number[]>();
   /** A running job's runner samples so far (threads), and the newest one's time. */
-  private taking = new Map<string, { at: number; threads: number[]; mem: number }>();
+  private taking = new Map<string, { at: number; threads: number[]; mem: number; seen: TraceSample[] }>();
   private current: PoolView = { at: 0, line: [], machines: [], watching: true };
   /** Each machine's last end of a CI job there (ms), by its agent's word or the job leaving GitHub's lists (#2363). */
   private endedAt = new Map<number, number>();
@@ -1001,10 +1002,10 @@ export class RunnerPool {
       const hit = runnerCpuOf(o.runner, o.repo, pcs.find((m) => m.id === o.ranOn)?.cpu ?? []);
       if (!hit || hit.at <= (o.startedAt ?? Infinity)) continue;
       sampled.add(key);
-      const t = this.taking.get(key) ?? { at: 0, threads: [], mem: 0 };
+      const t = this.taking.get(key) ?? { at: 0, threads: [], mem: 0, seen: [] };
       if (hit.at > t.at) {
         const threads = [...t.threads, hit.threads];
-        this.taking.set(key, { at: hit.at, threads, mem: Math.max(t.mem, hit.mem ?? 0) });
+        this.taking.set(key, { at: hit.at, threads, mem: Math.max(t.mem, hit.mem ?? 0), seen: [...t.seen, { at: hit.at, threads: hit.threads, mem: hit.mem }] });
         // A job using more than it was booked for is booked for what it uses (#2526): the room adds up each job's own
         // booking, so another job's quiet spell can't hide this one's overrun. In memory only: after a restart the next sample regrows it.
         o.size = Math.max(o.size, Math.ceil(percentile(threads, POOL.measure.pct)! - 0.1));
@@ -1046,7 +1047,9 @@ export class RunnerPool {
         const k = kindOf(o.repo, o.name);
         this.memRuns.set(k, [memGb, ...(this.memRuns.get(k) ?? [])].slice(0, POOL.measure.runs));
       }
-      look.ended.push({ repo: o.repo, job_id: o.id, cores, mem_gb: cores === null ? null : memGb });
+      // Its trace, step by step, for its kind's profile (#2542): kept with its cores, so pruned with them.
+      const trace = cores !== null && o.startedAt !== null ? traceOf(o.startedAt, now, t!.seen) : null;
+      look.ended.push({ repo: o.repo, job_id: o.id, cores, mem_gb: cores === null ? null : memGb, trace: trace && JSON.stringify(trace) });
       this.open.delete(key);
       // Its agent's word, when it came first, is the nearer end.
       if (o.runner && !this.gone.delete(o.runner.toLowerCase()) && o.ranOn !== null) this.endedAt.set(o.ranOn, now);

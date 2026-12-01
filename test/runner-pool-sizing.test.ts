@@ -63,6 +63,8 @@ test("a job kind's size is learned from its runners' samples while it ran, kept 
   w.desk.cpu = [slotCpu(w.now() - 1, 15)];
   v = w.pool.pass(w.sight([suite(12)]));
   assert.equal(w.store.rows.find((r) => r.job_id === 11)!.cores, 15, "the run's 90th percentile of 9, 14, 15");
+  // Its trace too, step by step from its start, for its kind's profile (#2542).
+  assert.equal(w.store.rows.find((r) => r.job_id === 11)!.trace, '[[14,null],[15,null]]', 'samples 9 and 14 fall in its first 30 s, 15 in its second');
   assert.deepEqual([v.line[0].size, v.line[0].measured], [15, { threads: 15, runs: 1 }]);
   w.tick(POOL.pollMs);
   w.desk.cpu = [];
@@ -305,8 +307,8 @@ test("a game on a quiet PC, rebuilt: one or two small jobs run, and ToC's big jo
   const load = fresh();
   // ToC's check measured 13 threads over its runs (today's slots read 12.6 to 14.7 under it), its lint 1.6.
   const rows: PoolRow[] = [1, 2, 3].flatMap((n) => [
-    { repo: 'caraminden/theory-of-crafting', job_id: 900 + n, run_id: 900 + n, project_id: TOC, name: 'check', labels: '[]', size: 4, ship: 0, first_seen: 0, placed_machine: null, placed_at: null, runner: null, ran_on: null, started_at: null, ended_at: n, cores: 13, mem_gb: null },
-    { repo: 'caraminden/theory-of-crafting', job_id: 910 + n, run_id: 910 + n, project_id: TOC, name: 'lint', labels: '[]', size: 4, ship: 0, first_seen: 0, placed_machine: null, placed_at: null, runner: null, ran_on: null, started_at: null, ended_at: n, cores: 1.6, mem_gb: null },
+    { repo: 'caraminden/theory-of-crafting', job_id: 900 + n, run_id: 900 + n, project_id: TOC, name: 'check', labels: '[]', size: 4, ship: 0, first_seen: 0, placed_machine: null, placed_at: null, runner: null, ran_on: null, started_at: null, ended_at: n, cores: 13, mem_gb: null, trace: null },
+    { repo: 'caraminden/theory-of-crafting', job_id: 910 + n, run_id: 910 + n, project_id: TOC, name: 'lint', labels: '[]', size: 4, ship: 0, first_seen: 0, placed_machine: null, placed_at: null, runner: null, ran_on: null, started_at: null, ended_at: n, cores: 1.6, mem_gb: null, trace: null },
   ]);
   const w = poolWorld({ limit: 32, store: books(rows) });
   // Rebuilt, not read: no stored sample is known to be her game alone. Windowed (a full-screen game steps the PC back
@@ -374,6 +376,7 @@ test("a job bigger than the PC's share waits for all of the share, not for room 
     ended_at: n,
     cores: 8,
     mem_gb: null,
+    trace: null,
   }));
   const w = poolWorld({ store: books(rows) });
   w.desk.pc = { threads: 8, used: 2 };
@@ -424,7 +427,26 @@ test("a machine's booked CI threads on one OS: what its owner's own use is recko
 test('Done line (#2275, Cara: "run a few at a time while I am playing a game"): while a windowed game keeps her busy, the pool runs fewer CI jobs, not zero and not all', () => {
   const { db, desk, fresh } = replayWorld();
   const load = fresh();
-  const lint = (n: number): PoolRow => ({ repo: 'caraminden/theory-of-crafting', job_id: 910 + n, run_id: 910 + n, project_id: TOC, name: 'lint', labels: '[]', size: 4, ship: 0, first_seen: 0, placed_machine: null, placed_at: null, runner: null, ran_on: null, started_at: null, ended_at: n, cores: 1.6, mem_gb: null });
+  const lint = (n: number): PoolRow => ({
+    repo: 'caraminden/theory-of-crafting',
+    job_id: 910 + n,
+    run_id: 910 + n,
+    project_id: TOC,
+    name: 'lint',
+    labels: '[]',
+    size: 4,
+    ship: 0,
+    first_seen: 0,
+    placed_machine: null,
+    placed_at: null,
+    runner: null,
+    ran_on: null,
+    started_at: null,
+    ended_at: n,
+    cores: 1.6,
+    mem_gb: null,
+    trace: null,
+  });
   const w = poolWorld({ limit: 32, store: books([1, 2, 3].map(lint)) });
   // Rebuilt: a windowed game (no full-screen signal) at 55% of 32 threads, over owner-busy's half-the-CPU line; each
   // running lint adds its 1.6 threads (5%). The pool's passes feed the owner's busy watch, as server.ts does.

@@ -102,6 +102,37 @@ test("the prune keeps each kind's newest measured runs, however old: a weekly jo
   store.db.close();
 });
 
+test("traces are kept with their run's cores, read back newest first a kind, and pruned with them; the model's rows go after keepMs (#2542)", () => {
+  const store = new Store(':memory:');
+  const job = (job_id: number, name: string) => ({ repo: 'o/peek', job_id, run_id: job_id, project_id: PEEK, name, labels: '[]', size: 4, ship: 0, first_seen: NOW });
+  store.poolLook({ seen: [job(1, 'build'), job(2, 'build'), job(3, 'build')], ran: [{ repo: 'o/peek', job_id: 2, runner: 'pool-m7-w1-2-0', ran_on: 7, started_at: NOW }], placed: [], ended: [], at: NOW });
+  store.poolLook({ seen: [], ran: [], placed: [], ended: [{ repo: 'o/peek', job_id: 1, cores: 5, trace: '[[5,null]]' }], at: NOW + 1 });
+  store.poolLook({ seen: [], ran: [], placed: [], ended: [{ repo: 'o/peek', job_id: 2, cores: 6, trace: '[[1,2],[6,3]]' }], at: NOW + 2 });
+  store.poolLook({ seen: [], ran: [], placed: [], ended: [{ repo: 'o/peek', job_id: 3 }], at: NOW + 3 });
+  assert.deepEqual(
+    store.poolTraces(10).map((r) => [r.name, r.runner, r.ran_on, r.trace]),
+    [
+      ['build', 'pool-m7-w1-2-0', 7, '[[1,2],[6,3]]'],
+      ['build', null, null, '[[5,null]]'],
+    ],
+  );
+  assert.equal(store.poolTraces(1).length, 1);
+  const would = (job_id: number, at: number) => ({ repo: 'o/peek', job_id, at, pool: null, pool_why: 'waits', would: 7, steady: 12.5, risk: 0.02, why: 'cara-desktop: fits' });
+  store.poolWouldSave([would(1, NOW), would(1, NOW + POOL.keepMs + 5), would(1, NOW)]);
+  assert.equal((store.db.prepare('SELECT count(*) AS n FROM pool_would').get() as { n: number }).n, 2, 'one row a job and moment');
+  store.poolPrune(NOW + POOL.keepMs, 1);
+  assert.deepEqual(
+    store.poolTraces(10).map((r) => r.trace),
+    ['[[1,2],[6,3]]'],
+    'the kind keeps its newest measured run, trace and all',
+  );
+  assert.deepEqual(
+    (store.db.prepare('SELECT at FROM pool_would').all() as { at: number }[]).map((r) => r.at),
+    [NOW + POOL.keepMs + 5],
+  );
+  store.db.close();
+});
+
 test("a pool scheme's placed job gets a one-job runner in the lowest free slot, with its exact labels, booked so the next look starts no second (Build 11 P3)", async () => {
   const w = poolWorld();
   let v = w.pool.pass(w.sight([w.j(w.toc, 11), w.j(w.toc, 12), w.j(w.toc, 13)]));
@@ -349,7 +380,7 @@ test("the pool's books in the real table: seen, placed, ran, ended, seen again, 
     at: NOW + 3,
   });
   const row = (id: number) => store.poolOpen().find((r) => r.job_id === id);
-  assert.deepEqual({ ...row(1)!, labels: JSON.parse(row(1)!.labels) }, { ...seen(1, PEEK), labels: ['self-hosted'], placed_machine: 4, placed_at: NOW, runner: 'DESK-1', ran_on: 4, started_at: NOW + 1, ended_at: null, cores: null, mem_gb: null });
+  assert.deepEqual({ ...row(1)!, labels: JSON.parse(row(1)!.labels) }, { ...seen(1, PEEK), labels: ['self-hosted'], placed_machine: 4, placed_at: NOW, runner: 'DESK-1', ran_on: 4, started_at: NOW + 1, ended_at: null, cores: null, mem_gb: null, trace: null });
   assert.equal(row(3), undefined, 'ended');
   // A second start doesn't move started_at; a job seen again after it ended opens again, the rest of its row kept.
   store.poolLook({ seen: [seen(3, MANDATE)], ran: [{ repo: 'o/peek', job_id: 1, runner: 'DESK-9', ran_on: 4, started_at: NOW + 50 }], placed: [], ended: [], at: NOW + 4 });
@@ -586,6 +617,7 @@ test('a runner GitHub may hand a bigger waiting job of the same labels is starte
     ended_at: NOW - 3_600_000,
     cores: 7,
     mem_gb: null,
+    trace: null,
   };
   const w = poolWorld({ store: books([ranBuild]) });
   // ToC runs 4 threads on the desk; main's `build` (7 threads, learned) waits; the ship's `bench` (4) is queued after it.
@@ -668,6 +700,7 @@ test("a job waiting for a bigger same-label job's room is judged by its own size
     ended_at: NOW - 3_600_000,
     cores: 12,
     mem_gb: null,
+    trace: null,
   };
   const looked: { job: number; none: boolean }[] = [];
   // The desk (16 threads) is paused; the laptop (8) is on: it can run the 4-thread bench, never the 12-thread build.

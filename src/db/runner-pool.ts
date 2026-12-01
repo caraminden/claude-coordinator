@@ -1,6 +1,7 @@
 // The runner pool's books (Build 11 P1, src/runner-pool.ts): every CI job it has seen, where it ran and when it ended.
 import type { Store } from '../db.ts';
 import { bookRows, poolBooks } from '../books.ts';
+import type { PoolWould, TraceRow } from '../pool-watch.ts';
 
 export type PoolRow = {
   repo: string;
@@ -23,6 +24,8 @@ export type PoolRow = {
   cores: number | null;
   /** The most memory its runner's tree held at a sample while it ran, in GB (friends' PCs F5); null: none read. */
   mem_gb: number | null;
+  /** Its runner's threads and memory (GB) per 30 s step from its start, JSON (#2542, src/job-profile.ts traceOf); null: under 3 samples, or ended before #2542. */
+  trace: string | null;
 };
 
 /** A job's runner starts so far and the newest one's time (src/runner-pool.ts, #2364). */
@@ -37,7 +40,7 @@ export type PoolLook = {
   /** Jobs the pool would start (P1) or started on a machine at `at`: the newest place each. */
   placed: { repo: string; job_id: number; machine: number }[];
   /** Jobs that ended (or went) at `at`, with what their runner's samples measured (threads, #2333) when any did. */
-  ended: { repo: string; job_id: number; cores?: number | null; mem_gb?: number | null }[];
+  ended: { repo: string; job_id: number; cores?: number | null; mem_gb?: number | null; trace?: string | null }[];
   /** Waiting jobs whose reason changed this look, for the books' wait_why (#2406). */
   waits?: { repo: string; job_id: number; why: string }[];
   at: number;
@@ -55,8 +58,8 @@ export const poolQueries = {
       for (const r of look.ran) ran.run(r.runner, r.ran_on, r.started_at, r.size ?? null, r.repo, r.job_id);
       const placed = this.db.prepare('UPDATE pool_jobs SET placed_machine = ?, placed_at = ? WHERE repo = ? AND job_id = ?');
       for (const r of look.placed) placed.run(r.machine, look.at, r.repo, r.job_id);
-      const ended = this.db.prepare('UPDATE pool_jobs SET ended_at = ?, cores = COALESCE(?, cores), mem_gb = COALESCE(?, mem_gb) WHERE repo = ? AND job_id = ? AND ended_at IS NULL');
-      for (const r of look.ended) ended.run(look.at, r.cores ?? null, r.mem_gb ?? null, r.repo, r.job_id);
+      const ended = this.db.prepare('UPDATE pool_jobs SET ended_at = ?, cores = COALESCE(?, cores), mem_gb = COALESCE(?, mem_gb), trace = COALESCE(?, trace) WHERE repo = ? AND job_id = ? AND ended_at IS NULL');
+      for (const r of look.ended) ended.run(look.at, r.cores ?? null, r.mem_gb ?? null, r.trace ?? null, r.repo, r.job_id);
       bookRows(this.db, poolBooks(look), look.at);
       if (!nested) this.db.exec('COMMIT');
     } catch (err) {
@@ -83,6 +86,30 @@ export const poolQueries = {
            WHERE n <= ?)`,
       )
       .run(before, keep);
+    this.db.prepare('DELETE FROM pool_would WHERE at < ?').run(before);
+  },
+  /** Each job kind's last `runs` kept traces, newest first: its profile (#2542, src/pool-watch.ts). */
+  poolTraces(this: Store, runs: number): TraceRow[] {
+    return this.db
+      .prepare(
+        `SELECT repo, name, runner, ran_on, trace FROM (
+           SELECT repo, name, runner, ran_on, trace, ended_at, ROW_NUMBER() OVER (PARTITION BY repo, name ORDER BY ended_at DESC, job_id DESC) AS n
+           FROM pool_jobs WHERE trace IS NOT NULL AND ended_at IS NOT NULL)
+         WHERE n <= ? ORDER BY repo, name, n`,
+      )
+      .all(runs) as TraceRow[];
+  },
+  /** The profile model's answers beside the pool's (#2542), on the writer. */
+  poolWouldSave(this: Store, rows: PoolWould[]) {
+    const stmt = this.db.prepare('INSERT OR IGNORE INTO pool_would (repo, job_id, at, pool, pool_why, would, steady, risk, why) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
+    this.db.exec('BEGIN');
+    try {
+      for (const r of rows) stmt.run(r.repo, r.job_id, r.at, r.pool, r.pool_why, r.would, r.steady, r.risk, r.why);
+      this.db.exec('COMMIT');
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
   },
   /** Each job kind's (repo and name) last `runs` measured runs, newest first: what its learned size comes from (#2333). */
   poolMeasured(this: Store, runs: number): { repo: string; name: string; cores: number; mem_gb: number | null }[] {

@@ -1033,6 +1033,21 @@ CREATE TABLE IF NOT EXISTS sched_would (
   measured INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (kind, key)
 ) WITHOUT ROWID;
+-- The profile model watching the runner pool (#2542, src/pool-watch.ts): at a look, the pool's answer for a job (the
+-- machine it started it on, or null and why it waited) beside the model's (would). A row only when either changes.
+CREATE TABLE IF NOT EXISTS pool_would (
+  repo TEXT NOT NULL,
+  job_id INTEGER NOT NULL,
+  at INTEGER NOT NULL,
+  pool INTEGER,
+  pool_why TEXT,
+  would INTEGER,
+  steady REAL,
+  risk REAL,
+  why TEXT NOT NULL,
+  PRIMARY KEY (repo, job_id, at)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS pool_would_at ON pool_would(at);
 -- Requests (#2459, src/app-requests.ts): a minion asking a contraption for data. Open until the app (or a person in
 -- Citadel) answers or declines it, or it is cancelled; the one move out of 'open' decides who wakes the minion.
 CREATE TABLE IF NOT EXISTS app_requests (

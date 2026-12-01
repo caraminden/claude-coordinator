@@ -1,0 +1,238 @@
+// The profile model, watching only (#2542, Z1 of specs/ci-sizing-from-profiles.md): after each look of the runner pool
+// (src/runner-pool.ts), it asks src/job-profile.ts fits() where each job in the pool's line would start, and writes the
+// answer in `pool_would` beside what the pool really did. It places nothing and changes nothing on any PC.
+//   - The pool's answer: a job it started (a runner starting for it) on that machine, else it waited, with the pool's why.
+//   - The model's: the line in order, each job on the PC with the most room both lines leave, each start counted for the
+//     jobs after it. Plain jobs on PCs only: desktop and proof jobs, and test-box VMs, are the pool's alone (spec section 7).
+//     Same-label jobs are taken one by one in line order (biggest first is Z2's), and nothing is held for a waited job.
+//   - A row is written when a job's pair of answers changes, so a job waiting an hour with neither moving is one row; its
+//     first start is the last row the pool's side writes.
+// Pure but for PoolWatch, which reads the store.
+import { type Fit, type FitPlace, type FitRunning, fits, type KwinReading, PROFILE, parseTrace, type Profile, profileOf, type Step, windowsFactor } from './job-profile.ts';
+import { links } from './runner-fallback.ts';
+import { needsOf, type Os, POOL, type PoolPc, type PoolView } from './runner-pool.ts';
+
+/** The watcher's numbers. */
+export const PWATCH = {
+  /** Profiles are read from the books again this often. */
+  profilesEveryMs: 5 * 60_000,
+  /** Each PC's Windows correction is worked out again this often, over its last kwinBackMs of readings. */
+  kwinEveryMs: 3_600_000,
+  kwinBackMs: 86_400_000,
+  /** A Linux reading this near a Windows one of the same PC is read with it. */
+  pairMs: 45_000,
+} as const;
+
+/** One row of `pool_would`: the pool's answer and the model's for a job at one look. */
+export interface PoolWould {
+  repo: string;
+  job_id: number;
+  at: number;
+  /** The machine the pool started it on; null: it waited. */
+  pool: number | null;
+  pool_why: string | null;
+  /** The machine the model would start it on; null: it would wait. */
+  would: number | null;
+  /** The model's steady level and burst risk there (the PC it would start on, else the one nearest to fitting); null: no PC could take it. */
+  steady: number | null;
+  risk: number | null;
+  why: string;
+}
+
+/** A trace from the books with where it ran. */
+export type TraceRow = {
+  repo: string;
+  name: string;
+  runner: string | null;
+  ran_on: number | null;
+  trace: string | null;
+};
+
+const kindOf = (repo: string, name: string) => `${repo.toLowerCase()}\0${name}`;
+const osOfRunner = (runner: string | null): Os | null => {
+  const m = /^pool-m\d+-([wl])\d+-/i.exec(runner ?? '');
+  return m ? (m[1].toLowerCase() === 'l' ? 'linux' : 'windows') : null;
+};
+
+/** Each kind's profile from its traces (newest first), a Windows run's steps times the correction of the PC it ran on. */
+export function profilesOf(rows: readonly TraceRow[], kwin: ReadonlyMap<number, number>): Map<string, Profile> {
+  const by = new Map<string, Step[][]>();
+  for (const r of rows) {
+    const t = parseTrace(r.trace);
+    if (!t) continue;
+    const k = osOfRunner(r.runner) === 'windows' && r.ran_on !== null ? (kwin.get(r.ran_on) ?? 1) : 1;
+    const key = kindOf(r.repo, r.name);
+    (by.get(key) ?? by.set(key, []).get(key)!).push(t.map(([th, mem]) => [th * k, mem]));
+  }
+  const out = new Map<string, Profile>();
+  for (const [k, ts] of by) {
+    const p = profileOf(ts);
+    if (p) out.set(k, p);
+  }
+  return out;
+}
+
+/** A sample from runner_load as the correction reads it. */
+interface LoadSample {
+  os?: string;
+  cores?: number;
+  cpu?: number;
+  hv?: { total?: number } | null;
+  runners?: { cpu?: number }[];
+}
+
+/** Each Windows PC's readings for its correction, from runner_load rows (oldest first): its own CPU, its Windows slots, the nearest WSL reading's slots. */
+export function kwinReadings(rows: readonly { machine_id: number; at: number; data: string }[], from: number = PROFILE.winFrom): Map<number, KwinReading[]> {
+  const win = new Map<number, { at: number; used: number; slots: number }[]>();
+  const lin = new Map<number, { at: number; slots: number }[]>();
+  for (const r of rows) {
+    if (r.at < from) continue;
+    let s: LoadSample;
+    try {
+      s = JSON.parse(r.data) as LoadSample;
+    } catch {
+      continue;
+    }
+    const cores = s.cores ?? 0;
+    const slots = (s.runners ?? []).reduce((a, x) => a + ((x.cpu ?? 0) / 100) * cores, 0);
+    if (s.os === 'windows') (win.get(r.machine_id) ?? win.set(r.machine_id, []).get(r.machine_id)!).push({ at: r.at, used: (Math.max(s.cpu ?? 0, s.hv?.total ?? 0) / 100) * cores, slots });
+    else if (s.os === 'linux') (lin.get(r.machine_id) ?? lin.set(r.machine_id, []).get(r.machine_id)!).push({ at: r.at, slots });
+  }
+  const out = new Map<number, KwinReading[]>();
+  for (const [m, ws] of win) {
+    const ls = lin.get(m) ?? [];
+    let j = 0;
+    out.set(
+      m,
+      ws.map((w) => {
+        while (j + 1 < ls.length && Math.abs(ls[j + 1].at - w.at) <= Math.abs(ls[j].at - w.at)) j++;
+        const near = ls[j] && Math.abs(ls[j].at - w.at) <= PWATCH.pairMs ? ls[j].slots : 0;
+        return { used: w.used, windows: w.slots, linux: near };
+      }),
+    );
+  }
+  return out;
+}
+
+export interface JudgeFacts {
+  /** The scheme's name and whether it builds Rust, for a job's needs from its labels; null: unknown. */
+  scheme(id: number): { name: string; rust: boolean } | null;
+  profiles: ReadonlyMap<string, Profile>;
+  /** Each PC's Windows correction; left out, 1. */
+  kwin: ReadonlyMap<number, number>;
+}
+
+/** The model's answer for every job in `view`'s line beside the pool's, at `now`. */
+export function judge(view: PoolView, pcs: readonly PoolPc[], f: JudgeFacts, now: number): PoolWould[] {
+  const byName = new Map(view.machines.map((m) => [m.name, m.id]));
+  const profile = (repo: string, name: string) => f.profiles.get(kindOf(repo, name)) ?? null;
+  // Each PC as fits() asks of it: its own use the whole PC less what its CI runners read (a Windows slot corrected).
+  const places = new Map<number, { pc: PoolPc; place: FitPlace; running: (FitRunning & { repo: string; name: string; starting: boolean })[] }>();
+  for (const pc of pcs) {
+    if (!pc.pc || (pc.vm ?? pc.session)) continue;
+    const k = f.kwin.get(pc.id) ?? 1;
+    const ci = (pc.cpu ?? []).reduce((a, r) => a + r.threads * (r.os === 'windows' ? k : 1), 0);
+    const seen = view.machines.find((m) => m.id === pc.id)?.running ?? [];
+    places.set(pc.id, {
+      pc,
+      place: { threads: pc.pc.threads, share: pc.share ?? POOL.pcShare, used: pc.pc.used, ci, limit: pc.limit, now },
+      running: seen.map((r) => ({ repo: r.repo, name: r.name, starting: r.starting, profile: profile(r.repo, r.name), spec: r.size, startedAt: r.since })),
+    });
+  }
+  const out: PoolWould[] = [];
+  for (const j of view.line) {
+    const s = f.scheme(j.scheme);
+    if (!s) continue;
+    const n = needsOf(j.labels, s.name, s.rust);
+    if (n.os === null || n.session || n.only !== undefined) continue;
+    const pool = j.starting && j.machine !== null ? (byName.get(j.machine) ?? null) : null;
+    const job = { profile: profile(j.repo, j.name), spec: j.size };
+    let best: { id: number; name: string; fit: Fit; room: number } | null = null;
+    let near: { id: number; name: string; fit: Fit } | null = null;
+    for (const [id, p] of places) {
+      if (p.pc.off || !p.pc.schemes.includes(j.scheme) || !p.pc.os.includes(n.os) || !links(p.pc, n)) continue;
+      // A job the pool is starting is among the jobs there already: it is judged without itself.
+      let mine = p.running;
+      if (pool === id) {
+        const i = mine.findIndex((r) => r.starting && r.repo === j.repo && r.name === j.name);
+        if (i >= 0) mine = mine.filter((_, x) => x !== i);
+      }
+      const fit = fits(p.place, mine, job, { seed: (now ^ j.id) >>> 0 });
+      const room = p.place.share * p.place.threads - fit.steady;
+      if (fit.ok && (!best || room > best.room)) best = { id, name: p.pc.name, fit, room };
+      if (!near || fit.risk < near.fit.risk || (fit.risk === near.fit.risk && fit.steady < near.fit.steady)) near = { id, name: p.pc.name, fit };
+    }
+    const shown = best ?? near;
+    const why = best ? `${best.name}: ${best.fit.why}` : near ? `waits: nearest ${near.name}: ${near.fit.why}` : 'waits: no PC lends it CI now';
+    out.push({ repo: j.repo, job_id: j.id, at: now, pool, pool_why: pool === null ? j.why : null, would: best?.id ?? null, steady: shown?.fit.steady ?? null, risk: shown?.fit.risk ?? null, why });
+    // A start the model would make counts for the jobs after it, as the pool's own starts do.
+    if (best && pool === null) places.get(best.id)!.running.push({ repo: j.repo, name: j.name, starting: false, ...job, startedAt: now });
+  }
+  return out;
+}
+
+export interface PoolWatchDeps {
+  store: {
+    /** Each kind's last `runs` kept traces, newest first. */
+    poolTraces(runs: number): TraceRow[];
+    poolWouldSave(rows: PoolWould[]): void;
+    runnerLoadSince(since: number): { machine_id: number; at: number; data: string }[];
+  };
+  scheme: JudgeFacts['scheme'];
+  now(): number;
+  log(line: string): void;
+}
+
+export class PoolWatch {
+  private d: PoolWatchDeps;
+  private profiles: { at: number; map: Map<string, Profile> } | null = null;
+  private kwin: { at: number; map: Map<number, number> } | null = null;
+  /** Each job's last pair of answers written (`pool would`), so a row is written only when one moves. */
+  private last = new Map<string, string>();
+  private said = '';
+
+  constructor(d: PoolWatchDeps) {
+    this.d = d;
+  }
+
+  /** One look, after the pool's: never throws (a watcher's trouble is one log line, said once). */
+  tick(view: PoolView, pcs: readonly PoolPc[]): PoolWould[] {
+    try {
+      return this.look(view, pcs);
+    } catch (err) {
+      const line = `[pool watch] ${err instanceof Error ? err.message : String(err)}`;
+      if (line !== this.said) this.d.log(line);
+      this.said = line;
+      return [];
+    }
+  }
+
+  private look(view: PoolView, pcs: readonly PoolPc[]): PoolWould[] {
+    const now = this.d.now();
+    if (!this.kwin || now - this.kwin.at >= PWATCH.kwinEveryMs) {
+      const map = new Map<number, number>();
+      for (const [m, rs] of kwinReadings(this.d.store.runnerLoadSince(now - PWATCH.kwinBackMs))) map.set(m, windowsFactor(rs));
+      this.kwin = { at: now, map };
+      this.profiles = null;
+    }
+    if (!this.profiles || now - this.profiles.at >= PWATCH.profilesEveryMs) this.profiles = { at: now, map: profilesOf(this.d.store.poolTraces(PROFILE.runs), this.kwin.map) };
+    const rows = judge(view, pcs, { scheme: this.d.scheme, profiles: this.profiles.map, kwin: this.kwin.map }, now);
+    const next = new Map<string, string>();
+    const write: PoolWould[] = [];
+    for (const r of rows) {
+      const key = `${r.repo}#${r.job_id}`;
+      const pair = `${r.pool} ${r.would}`;
+      const was = this.last.get(key);
+      // Once the pool started it, the job's watching is done.
+      if (was && !was.startsWith('null ')) {
+        next.set(key, was);
+        continue;
+      }
+      next.set(key, pair);
+      if (was !== pair) write.push(r);
+    }
+    this.last = next;
+    if (write.length) this.d.store.poolWouldSave(write);
+    return write;
+  }
+}

@@ -240,6 +240,8 @@ const MIGRATIONS: [table: string, column: string, ddl: string][] = [
   ['pool_jobs', 'cores', 'ALTER TABLE pool_jobs ADD COLUMN cores REAL'],
   // The most memory a job's runner held while it ran, in GB: its kind's memory size comes from these (friends' PCs F5).
   ['pool_jobs', 'mem_gb', 'ALTER TABLE pool_jobs ADD COLUMN mem_gb REAL'],
+  // A job's runner's threads and memory per 30 s step from its start, JSON: its kind's profile comes from these (#2542).
+  ['pool_jobs', 'trace', 'ALTER TABLE pool_jobs ADD COLUMN trace TEXT'],
   ['sched_jobs', 'booked_at', 'ALTER TABLE sched_jobs ADD COLUMN booked_at INTEGER'],
 ];
 
@@ -389,6 +391,7 @@ export const SCHEMA_HISTORY = [
   [139, 'sched_jobs.booked_at: when the scheduler booked a job on a machine switched on to place through it (Plot 13 S3, #2434)'],
   [140, "api_spend: app chats' and reviews' turns on a person's API key, counted against its cap (#2489)"],
   [141, "pool_jobs.mem_gb: each job's runner's memory peak, for its kind's measured memory size (friends' PCs F5, #2415)"],
+  [142, "pool_jobs.trace and pool_would: each job's run step by step, and where the profile model, watching only, would have started each pool job (#2542)"],
 ] as const;
 export const SCHEMA_VERSION = SCHEMA_HISTORY.at(-1)![0];
 

@@ -1,0 +1,140 @@
+// The profile model watching the pool (#2542): the model's answer beside the pool's, written only when one moves.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { PROFILE } from '../src/job-profile.ts';
+import { judge, kwinReadings, type PoolWould, PoolWatch, profilesOf, type TraceRow } from '../src/pool-watch.ts';
+import type { PoolLineJob, PoolMachineView, PoolPc, PoolView } from '../src/runner-pool.ts';
+
+const NOW = PROFILE.winFrom + 86_400_000;
+const PEEK = 5;
+const REPO = 'o/peek';
+// Peek's build on a Linux slot: a 10-thread burst at its steps 2 and 3, else 1 (steady 2.8).
+const BUILD = JSON.stringify([1, 1, 10, 10, 1, 1, 1, 1, 1, 1].map((t) => [t, null]));
+const traces: TraceRow[] = [{ repo: REPO, name: 'build', runner: 'pool-m7-l1-1-0', ran_on: 7, trace: BUILD }];
+
+const pc = (o: Partial<PoolPc> = {}): PoolPc => ({ id: 7, name: 'cara-desktop', priority: null, os: ['windows', 'linux'], session: false, schemes: [PEEK], limit: 32, off: null, hosts: ['DESK'], pc: { threads: 32, used: 10 }, cpu: [], ...o });
+const lineJob = (id: number, o: Partial<PoolLineJob> = {}): PoolLineJob => ({
+  repo: REPO,
+  scheme: PEEK,
+  id,
+  run: 1,
+  name: 'build',
+  labels: ['self-hosted', 'peek-ci-linux'],
+  ship: false,
+  since: NOW,
+  size: 4,
+  measured: null,
+  place: 1,
+  step: 0,
+  machine: null,
+  why: 'needs 4 threads, 0 free',
+  pool: true,
+  starting: false,
+  ...o,
+});
+const machineView = (running: PoolMachineView['running'] = []): PoolMachineView => ({ id: 7, name: 'cara-desktop', limit: 32, used: 0, booked: 0, measured: null, free: 32, pc: null, off: null, disk: null, use: null, running });
+const view = (line: PoolLineJob[], running: PoolMachineView['running'] = []): PoolView => ({ at: NOW, line, machines: [machineView(running)], watching: false });
+const facts = { scheme: () => ({ name: 'Peek', rust: false }), profiles: profilesOf(traces, new Map()), kwin: new Map<number, number>() };
+
+test('judge: the line in order, each start the model would make counted for the jobs after it', () => {
+  const rows = judge(view([lineJob(1), lineJob(2)]), [pc()], facts, NOW);
+  assert.deepEqual(
+    rows.map((r) => [r.job_id, r.pool, r.would]),
+    [
+      [1, null, 7],
+      [2, null, null],
+    ],
+    'the second build would start beside the first: their bursts line up, so it waits',
+  );
+  assert.match(rows[0].why, /^cara-desktop: fits: steady 12\.8 of 25\.6 threads/);
+  assert.match(rows[1].why, /^waits: nearest cara-desktop: 200 of 200 draws pass 90%/);
+  assert.equal(rows[1].pool_why, 'needs 4 threads, 0 free');
+});
+
+test('judge: a running job past its burst leaves room; a job the pool is starting is judged without itself', () => {
+  const past = [{ repo: REPO, scheme: PEEK, name: 'build', size: 4, measured: null, since: NOW - 4 * PROFILE.stepMs, pool: true, starting: false }];
+  assert.equal(judge(view([lineJob(2)], past), [pc()], facts, NOW)[0].would, 7);
+  const starting = [{ repo: REPO, scheme: PEEK, name: 'build', size: 4, measured: null, since: NOW, pool: true, starting: true }];
+  const [r] = judge(view([lineJob(3, { starting: true, machine: 'cara-desktop', place: 0, why: null })], starting), [pc()], facts, NOW);
+  assert.deepEqual([r.pool, r.would, r.pool_why], [7, 7, null]);
+});
+
+test('judge: only plain jobs on PCs that lend the scheme CI and run their OS', () => {
+  const desktopJob = lineJob(4, { labels: ['self-hosted', 'peek-desktop'] });
+  const winJob = lineJob(5, { labels: ['self-hosted', 'peek-ci'] });
+  assert.deepEqual(judge(view([desktopJob]), [pc()], facts, NOW), [], 'desktop jobs are the pool alone');
+  assert.equal(judge(view([winJob]), [pc({ os: ['linux'] })], facts, NOW)[0].why, 'waits: no PC lends it CI now');
+  assert.equal(judge(view([lineJob(6)]), [pc({ off: 'is paused' })], facts, NOW)[0].would, null);
+  assert.equal(judge(view([lineJob(6)]), [pc({ vm: true })], facts, NOW)[0].why, 'waits: no PC lends it CI now');
+  assert.equal(judge(view([lineJob(6)]), [pc({ pc: null })], facts, NOW)[0].why, 'waits: no PC lends it CI now');
+});
+
+test("judge: the PC's own use is its CPU less what its runners read, a Windows slot's reading corrected", () => {
+  const cpu = [{ os: 'windows' as const, repo: REPO, name: 'r', dir: 'peek/slot-1', threads: 10, at: NOW }];
+  // 30 used, 10 of it a Windows slot read as 10 and corrected to 15: own use is 15, plus 2.8 for the build.
+  const [r] = judge(view([lineJob(1)]), [pc({ pc: { threads: 32, used: 30 }, cpu })], { ...facts, kwin: new Map([[7, 1.5]]) }, NOW);
+  assert.equal(r.steady, 17.8);
+});
+
+test("profilesOf: a Windows run's trace times the correction of the PC it ran on; a Linux one's as read", () => {
+  const rows: TraceRow[] = [
+    { repo: 'O/Peek', name: 'build', runner: 'pool-m7-w1-1-0', ran_on: 7, trace: '[[10,null]]' },
+    { repo: REPO, name: 'build', runner: 'pool-m7-l1-1-0', ran_on: 7, trace: '[[10,null]]' },
+    { repo: REPO, name: 'lint', runner: null, ran_on: null, trace: 'not json' },
+  ];
+  const p = profilesOf(rows, new Map([[7, 1.5]]));
+  assert.deepEqual(p.get(`${REPO}\0build`)!.runs, [[15], [10]]);
+  assert.equal(p.has(`${REPO}\0lint`), false);
+});
+
+test("kwinReadings: each Windows reading with its slots and the nearest WSL reading's, none before Nov 30", () => {
+  const row = (at: number, os: string, cpu: number, slots: number[]) => ({ machine_id: 7, at, data: JSON.stringify({ os, cores: 10, cpu, hv: null, runners: slots.map((c) => ({ cpu: c })) }) });
+  const r = kwinReadings([row(PROFILE.winFrom - 1, 'windows', 50, [10]), row(NOW, 'windows', 50, [20, 10]), row(NOW + 10_000, 'linux', 30, [20]), row(NOW + 60_000, 'windows', 10, [])]);
+  assert.deepEqual(r.get(7), [
+    { used: 5, windows: 3, linux: 2 },
+    { used: 1, windows: 0, linux: 0 },
+  ]);
+});
+
+test('PoolWatch: a row when a pair of answers moves, none while they hold, and none after the pool started the job', () => {
+  const saved: PoolWould[] = [];
+  let now = NOW;
+  const w = new PoolWatch({ store: { poolTraces: () => traces, poolWouldSave: (r) => saved.push(...r), runnerLoadSince: () => [] }, scheme: () => ({ name: 'Peek', rust: false }), now: () => now, log: () => {} });
+  w.tick(view([lineJob(1)]), [pc({ pc: { threads: 32, used: 30 } })]);
+  now += 15_000;
+  w.tick(view([lineJob(1)]), [pc({ pc: { threads: 32, used: 30 } })]);
+  now += 15_000;
+  w.tick(view([lineJob(1)]), [pc()]);
+  now += 15_000;
+  const starting = [{ repo: REPO, scheme: PEEK, name: 'build', size: 4, measured: null, since: now, pool: true, starting: true }];
+  w.tick(view([lineJob(1, { starting: true, machine: 'cara-desktop', why: null })], starting), [pc()]);
+  now += 15_000;
+  w.tick(view([lineJob(1, { starting: true, machine: 'cara-desktop', why: null })], starting), [pc({ pc: { threads: 32, used: 30 } })]);
+  assert.deepEqual(
+    saved.map((r) => [r.at - NOW, r.pool, r.would]),
+    [
+      [0, null, null],
+      [30_000, null, 7],
+      [45_000, 7, 7],
+    ],
+  );
+});
+
+test('PoolWatch: trouble is one log line, said once, and no throw', () => {
+  const lines: string[] = [];
+  const w = new PoolWatch({
+    store: {
+      poolTraces: () => {
+        throw new Error('no table');
+      },
+      poolWouldSave: () => {},
+      runnerLoadSince: () => [],
+    },
+    scheme: () => null,
+    now: () => NOW,
+    log: (l) => lines.push(l),
+  });
+  assert.deepEqual(w.tick(view([]), []), []);
+  w.tick(view([]), []);
+  assert.deepEqual(lines, ['[pool watch] no table']);
+});

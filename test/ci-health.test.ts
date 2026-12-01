@@ -1213,7 +1213,7 @@ test("a green run on another branch clears main's red only when it ran main's co
     const w = outsideWorld();
     w.quietDelve();
     const told: [string, boolean][] = [];
-    const health = new CiHealth(w.store, { ...w.outside, log: async () => tier, tell: (_p: { name: string }, text: string, wake?: boolean) => (told.push([text, !!wake]), true) });
+    const health = new CiHealth(w.store, { ...w.outside, log: async () => (tier === 'unread' ? null : tier), tell: (_p: { name: string }, text: string, wake?: boolean) => (told.push([text, !!wake]), true) });
     w.gh.mainRuns = [run({ id: 8101, event: 'schedule', head_sha: 'bad0001fff', conclusion: 'failure', created_at: iso(40 * MIN), updated_at: iso(30 * MIN) })];
     await health.tick(NOW);
     assert.equal(told.length, 1);
@@ -1253,6 +1253,8 @@ test("a green run on another branch clears main's red only when it ran main's co
   assert.deepEqual(await after(ship({}), passed(), undefined, 'run-tests: kit lane: only the 2 test file(s)'), stays);
   assert.equal((await after(ship({}), passed(), [{ file: 'test/land.test.ts', name: '', message: '' }], 'run-tests: tier all (pipeline test files included)')).marked, false);
   assert.equal((await after(ship({}), passed(), [], 'ok')).marked, false);
+  // A log GitHub didn't give proves nothing.
+  assert.deepEqual(await after(ship({}), passed(), undefined, 'unread'), stays);
   // An earlier run than the red's.
   assert.deepEqual(await after(ship({ created_at: iso(50 * MIN) })), stays);
 });

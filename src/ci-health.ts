@@ -929,6 +929,8 @@ export class CiHealth {
       const sha = was.sha ?? onMain.get(Number(w))?.find((r) => r.id === was.run)?.head_sha;
       const green = here ?? (sha ? await this.sameCodeGreen(slug, branch, w, sha, was, (rs) => own(w, was, rs), as) : undefined);
       if (!green) continue;
+      const tip = newest(w);
+      if (!here && tip && redRun(tip) && tip.head_sha !== sha && tip.head_sha !== green.head_sha) continue;
       const elsewhere = green.head_branch === branch ? '' : `, a run on ${green.head_branch} of ${branch}'s commit`;
       const text = `${runUrl(slug, green)} (${short(green.head_sha)}, ${pacific(ended(green))}${elsewhere}), after run ${was.run} failed`;
       // Red again since, in the same read: the streak that starts below says so, and "back to green" would be false.
@@ -989,20 +991,14 @@ export class CiHealth {
     return out;
   }
 
-  /**
-   * #2550 (Josh, 2026-11-30, "Count same-code greens"): the first green run of workflow `w` on a branch other than `branch` that ran
-   * `branch`'s own code, started after the red: the red's commit `sha`, or one `branch` has gained since. Another branch's own code
-   * never counts (Cara, 2026-11-18). Every job must have passed or been skipped; anything GitHub doesn't say counts for nothing.
-   */
+  /** #2550 (Josh, 2026-11-30): the first green run on another branch, started after the red, of the red's commit or a later one on `branch`: its code, jobs all passed or skipped, and it ran what failed. */
   private async sameCodeGreen(slug: string, branch: string, w: string, sha: string, was: RedMark, own: (rs: Run[]) => Run[], as: GithubEnv): Promise<Run | undefined> {
     const listed = (await this.read(`repos/${slug}/actions/workflows/${w}/runs?status=success&per_page=${RUNS}`, as, true))?.workflow_runs;
-    // A pull request's run tests a merge of its head commit, not the commit.
     const runs = own(Array.isArray(listed) ? (listed as Run[]) : [])
       .filter((r) => r.head_branch !== branch && !r.event?.startsWith('pull_request') && r.status === 'completed' && r.conclusion === 'success' && at(r.created_at) > at(was.at))
       .sort((a, b) => at(a.created_at) - at(b.created_at));
     if (!runs.length) return;
-    const since = await this.read<{ status?: string; commits?: { sha: string }[] }>(`repos/${slug}/compare/${sha}...${encodeURIComponent(branch)}`, as, true);
-    // Not `ahead`: the red's commit is no longer in the branch's history.
+    const since = await this.read<{ status?: string; commits?: { sha: string }[] }>(`repos/${slug}/compare/${sha}...${encodeURIComponent(branch)}?per_page=100`, as, true);
     if (since?.status !== 'ahead' && since?.status !== 'identical') return;
     const on = new Set([sha, ...(since.commits ?? []).map((c) => c.sha)]);
     for (const r of runs) {
@@ -1013,16 +1009,13 @@ export class CiHealth {
     }
   }
 
-  /**
-   * Whether a passing run ran what the red failed (Cara, 2026-12-01). A ship's job log says which tests ran (tools/run-tests.sh's
-   * `run-tests:` line): kit lane never counts, product tier only when none of the red's known files is a pipeline test, all always.
-   * No such line is another scheme's workflow: every job passing is its whole proof.
-   */
+  /** Whether a passing run ran what the red failed (Cara, 2026-12-01): its log's `run-tests:` line (tools/run-tests.sh) says; none is another scheme's workflow, where passing jobs are the proof. */
   private async ranWhatFailed(slug: string, branch: string, jobs: Job[], was: RedMark, as: GithubEnv): Promise<boolean> {
     let tier: string | undefined;
     for (const j of jobs.filter((x) => x.conclusion === 'success').slice(0, 6)) {
-      const log = await (this.deps.log ?? ((s: string, id: number, a: GithubEnv) => ghText(a)(`repos/${s}/actions/jobs/${id}/logs`)))(slug, j.id, as);
-      tier = /run-tests: (kit lane|tier product|tier all)/.exec(log ?? '')?.[1];
+      const log = await this.logOf(slug, j.id, as);
+      if (log == null) return false; // a log GitHub didn't give says nothing of what ran
+      tier = /run-tests: (kit lane|tier product|tier all)/.exec(log)?.[1];
       if (tier) break;
     }
     if (tier == null || tier === 'tier all') return true;
@@ -1135,6 +1128,10 @@ export class CiHealth {
     }
   }
 
+  private logOf(slug: string, id: number, as: GithubEnv): Promise<string | null> {
+    return (this.deps.log ?? ((s: string, i: number, a: GithubEnv) => ghText(a)(`repos/${s}/actions/jobs/${i}/logs`)))(slug, id, as);
+  }
+
   /** #1491: a failed run's failing tests from its failed jobs' logs (at most 10), with the test files its run name gives (flake-proof's input) when no log names one; null when GitHub didn't answer. */
   private async failuresOf(slug: string, r: Run, as: GithubEnv): Promise<RedMark['failures'] | null> {
     let jobs: Job[];
@@ -1146,7 +1143,7 @@ export class CiHealth {
     }
     const out: NonNullable<RedMark['failures']> = [];
     for (const j of jobs.slice(0, 5)) {
-      const log = await (this.deps.log ?? ((s: string, id: number, a: GithubEnv) => ghText(a)(`repos/${s}/actions/jobs/${id}/logs`)))(slug, j.id, as);
+      const log = await this.logOf(slug, j.id, as);
       if (log) out.push(...failuresIn(log));
     }
     // shortcut: only node's test runner's failures are read; another runner's red names its files only through its run name.

@@ -148,7 +148,7 @@ test('no files runs --affected, the same as asking for it', async () => {
 // #1621: the guards that read every file are picked by no map, so they ride on every run. The last six (#1983; harness-copies, #2446: #2439, #2426 and #2443 each waited ~8 min for CI to refuse a faked program) reddened ships only after their place in line.
 test('the repo-wide list holds the guards that read every file', () => {
   const always = readFileSync(join(repo, 'tools', 'always-tests.txt'), 'utf8').split('\n');
-  for (const t of ['sync-calls', 'judges', 'one-until', 'script-env', 'host-signals-guards', 'format-own', 'size-budget', 'ui-contract', 'one-home', 'config', 'raw-log-read', 'ship-core-parity', 'harness-copies', 'ci-runner-choice'])
+  for (const t of ['sync-calls', 'judges', 'one-until', 'script-env', 'host-signals-guards', 'format-own', 'size-budget', 'ui-contract', 'one-home', 'config', 'raw-log-read', 'ship-core-parity', 'harness-copies', 'ci-runner-choice', 'layout-map', 'relative-urls'])
     assert.ok(always.includes(`test/${t}.test.ts`), `${t} runs on every citadel-test run`);
 });
 
@@ -191,6 +191,30 @@ test('--affected with nothing changed is not a failure: it says so and runs only
   assert.equal(r.code, 0, r.out);
   assert.match(r.out, /affected: nothing has changed from HEAD/);
   assert.match(r.out, /affected: nothing to run/);
+});
+
+// #2532: files named by hand skip the map, so a new route met test/access-matrix only in the smoke check or CI. The run
+// names what the wide pick would add, @pinned first, and how to run them; land.sh's own runs (CITADEL_TEST_FILES=0) don't.
+test('files named by hand: one line names the tests the wide pick adds for the change, @pinned first', async () => {
+  const dir = makeRepo(join(tmp, 'skipped-repo'));
+  for (const f of ['citadel-node', 'citadel-node.cjs', 'citadel-test-reporter.ts', 'affected.ts', 'affected-map.txt']) cpSync(join(repo, 'tools', f), join(dir, 'tools', f));
+  for (const f of ['leak-guard.ts', 'leak-file.ts']) cpSync(join(repo, 'test', f), join(dir, 'test', f));
+  writeFileSync(join(dir, 'test', 'mine.test.ts'), "import { test } from 'node:test';\ntest('mine', () => {});\n");
+  git(dir, 'add', '.');
+  git(dir, 'commit', '-qm', 'tools');
+  mkdirSync(join(dir, 'src', 'routes'), { recursive: true });
+  writeFileSync(join(dir, 'src', 'routes', 'new-thing.ts'), 'export const x = 1;\n');
+  const env = { CITADEL_TEST_FILES: '4', CITADEL_HEAVY_HELD: '1' }; // the gate off, the line on
+  const r = await run(['test/mine.test.ts', '--base', 'HEAD'], noList, env, dir);
+  assert.equal(r.code, 0, r.out);
+  const line = r.out.match(/^skipped: (\d+) test file\(s\) the ship's CI runs for your change: (.*)\. Run them here: citadel-test --affected --wide --base HEAD$/m);
+  assert.ok(line, r.out);
+  assert.match(line[2], /^test\/access-matrix\.test\.ts, /, 'the @pinned route test comes first');
+  assert.ok(!line[2].includes('test/mine.test.ts'), 'a file this run ran is not skipped');
+  const landRun = await run(['test/mine.test.ts', '--base', 'HEAD'], noList, {}, dir);
+  assert.doesNotMatch(landRun.out, /^skipped:/m, "land.sh's own runs leave it out");
+  const wide = await run(['--wide', '--base', 'HEAD', '--name', 'none-such'], noList, env, dir);
+  assert.doesNotMatch(wide.out, /^skipped:/m, '--wide runs them, so it says nothing');
 });
 
 test('workers follow the memory room: a short room says so and runs fewer files at once (#1340)', async () => {

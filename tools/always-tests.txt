@@ -44,3 +44,7 @@ test/pinned-tests.test.ts
 test/settings-pages.test.js
 test/harness-copies.test.ts
 test/ci-runner-choice.test.ts
+# layout-map (every module has a README row) and relative-urls (public/'s links), each ~0.15 CPU-s, read the tree (#2532: layout-map
+# reddened #1978, #1973 and #1886, relative-urls #1937, in CI after their place in line).
+test/layout-map.test.ts
+test/relative-urls.test.ts

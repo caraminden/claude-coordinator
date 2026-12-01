@@ -333,6 +333,28 @@ test("Citadel's map: a change to runner.ts or db.ts runs the slow pinning tests 
   assert.ok(!narrow('src/wording.ts').some((t) => map.pinned.includes(t)), 'a file no rule ties to them runs none');
 });
 
+// #2532: lessons 1988, 1958, 1967, 1798 and 2057 said a new route met test/access-matrix only at smoke or CI. Their runs named
+// files by hand (citadel-test then skips the map); --affected does pick it, for a route file not yet added to git too.
+test('a new route file, untracked, makes the narrow pick run test/access-matrix.test.ts', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'affected-route-'));
+  try {
+    for (const c of [
+      ['init', '-q', '-b', 'main'],
+      ['commit', '-q', '--allow-empty', '-m', 'base'],
+    ])
+      spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...c], { cwd: dir });
+    mkdirSync(join(dir, 'tools'));
+    mkdirSync(join(dir, 'src', 'routes'), { recursive: true });
+    writeFileSync(join(dir, 'tools', 'affected-map.txt'), readFileSync(join(repo, 'tools', 'affected-map.txt')));
+    writeFileSync(join(dir, 'src', 'routes', 'new-thing.ts'), 'export const x = 1;\n');
+    const r = spawnSync('node', [join(repo, 'tools', 'affected.ts'), '--root', dir, '--narrow'], { encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /^run\ttest\/access-matrix\.test\.ts\tmap:\d+ src\/routes\/\*\*/m);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('the command with --narrow says how many more tests the wide pick would run', () => {
   const r = spawnSync('node', ['tools/affected.ts', '--narrow', '--paths', 'src/db.ts', 'NOTES.txt'], { cwd: repo, encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);

@@ -57,7 +57,7 @@ if [ -n "$affected" ]; then
   while IFS=$'\t' read -r kind a b; do
     case $kind in
       run) say "affected: $a  <- $b"; case " ${files[*]-} " in *" $a "*) ;; *) files+=("$a") ;; esac ;;
-      wide) [ "$a" -eq 0 ] || say "affected: $a more test file(s) use what you changed; CI runs them (citadel-test --wide runs them here)" ;;
+      wide) ;; # said by name below, with the files named by hand (#2532)
       unmapped) say "affected: no rule covers $a (run the tests that guard it by name)" ;;
       empty) say "affected: nothing has changed from $base" ;;
     esac
@@ -77,6 +77,28 @@ while IFS= read -r line; do
   [ -n "$dup" ] || extra+=("$root/$line")
 done <"${CITADEL_TEST_ALWAYS:-$root/tools/always-tests.txt}"
 [ ${#files[@]} -gt 0 ] || [ ${#extra[@]} -gt 0 ] || { say "affected: nothing to run"; exit 0; }
+# The tests the wide pick (what the ship's CI runs) ties to your change that this run leaves out, by name, @pinned first (#2532:
+# a new route's access-matrix snapshot and a README layout row met minions only in the smoke check or CI). Printed, not run:
+# some take minutes. Not with --wide (it runs them), nor in land.sh's own runs (CITADEL_TEST_FILES=0) or on CI.
+skipped=
+if [ -z "$wide" ] && [ "${CITADEL_TEST_FILES:-4}" != 0 ] && [ -z "${RUNNER_TEMP:-}${GITHUB_ACTIONS:-}" ] &&
+  wlist=$("$root/tools/citadel-node" "$root/tools/affected.ts" --root "$root" --base "$base" 2>/dev/null); then
+  have=" "; for f in "${files[@]}" "${extra[@]}"; do have+="$(realpath -m "$f") "; done
+  pinned=" $(sed -n 's/^@pinned[[:space:]]//p' "$root/tools/affected-map.txt" 2>/dev/null | tr '\n' ' ') "
+  first=() rest=()
+  while IFS=$'\t' read -r kind t _; do
+    [ "$kind" = run ] || continue
+    case $have in *" $(realpath -m "$root/$t") "*) continue ;; esac
+    case $pinned in *" $t "*) first+=("$t") ;; *) rest+=("$t") ;; esac
+  done <<<"$wlist"
+  all=("${first[@]}" "${rest[@]}")
+  if [ ${#all[@]} -gt 0 ]; then
+    shown=$(printf '%s, ' "${all[@]:0:12}"); shown=${shown%, }
+    [ ${#all[@]} -gt 12 ] && shown+=" and $((${#all[@]} - 12)) more"
+    skipped="skipped: ${#all[@]} test file(s) the ship's CI runs for your change: $shown. Run them here: citadel-test --affected --wide$([ "$base" = main ] || echo " --base $base")"
+  fi
+fi
+
 # With --name the pattern would skip the repo-wide files' tests, so they run apart; otherwise they join the run.
 second=(); export CITADEL_TEST_EXTRA=0
 if [ ${#opts[@]} -gt 0 ]; then second=("${extra[@]}"); else files+=("${extra[@]}"); export CITADEL_TEST_EXTRA=${#extra[@]}; fi
@@ -193,6 +215,7 @@ fi
 [ -n "$unfinished_note" ] && echo "✖ $unfinished_note"
 [ $status -eq 124 ] || [ $status -eq 137 ] && echo "✖ stopped at the time limit, ${limit1} s (--timeout <seconds> to change it), after $((SECONDS - start)) s"
 echo "full output: $log"
+[ -z "$skipped" ] || echo "$skipped"
 
 # On a red, one line per failed file when it applies (#1650; Cara, 2026-11-22: "On a red, says if the file is a known flake or the
 # box is overloaded, and to rerun it alone once"): tools/known-flakes.ts's answer and the load during the run. Text only: the exit

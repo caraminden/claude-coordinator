@@ -199,6 +199,8 @@ export function standing(m, r) {
     return { text: st.word, tone: st.tone };
   }
   if (/** @type {MachineRoleKey} */ (r.role) !== 'turns' && !m.online && r.role !== 'ci') return { text: 'offline', tone: 'neutral' };
+  // The server's gate refuses a role's work after a failed Set up, whichever role (machine-roles.ts setupFailed), so none reads ready over one (#2596). CI's gate is per scheme: left to its own section.
+  if (['tools', 'screen'].includes(r.role) && failedRun(r)) return unset(m, r);
   if (r.role === 'tools') {
     const lend = m.lend;
     const parts = [lend?.server, lend?.workspaces?.length ? `${lend.workspaces.length} folder${lend.workspaces.length === 1 ? '' : 's'}` : ''].filter(Boolean);

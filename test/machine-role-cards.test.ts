@@ -235,6 +235,10 @@ test('standing: a GPU box with a run-gpu task and a failed last Set up is not re
   assert.deepEqual(standing(box, role({ done: 1, ok: true })), { text: '✓ GPU jobs ready', tone: 'ok' });
   const quiet = { id: 1, online: true, blocks: [], workspaces: [{ tasks: [{ name: 'run-gpu' }] }] } as never;
   assert.match(roleNote(quiet, role({ done: 1, ok: false })) ?? '', /press Set up again/);
+  for (const name of ['tools', 'screen']) {
+    const r = { role: name, on: true, name, caps: {}, projects: [1], setup: { run: { done: 1, ok: false } } } as never;
+    assert.equal(standing({ id: 1, online: true, blocks: [], screen: {}, lend: { server: 's' } } as never, r).text, 'set up failed · blocks nothing', name);
+  }
   const wsl = { id: 1, online: true, blocks: [], jobs: { gpu: true } } as never;
   assert.match(roleNote(wsl, role({ done: 1, ok: false })) ?? '', /WSL/);
 });

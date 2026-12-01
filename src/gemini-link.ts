@@ -80,6 +80,11 @@ export class GeminiLink {
     else if (/sign in|authenticat/i.test(out)) this.set(geminiLinkedKey(uid), null);
   }
 
+  /** At boot: re-check only people already signed in (to catch a sign-out), so a server with none never runs podman. */
+  recheck(uids: number[]) {
+    for (const uid of uids) if (this.status(uid).state === 'linked') void this.refresh(uid);
+  }
+
   /** A Gemini turn found them signed out (src/gemini-turn.ts says so): Settings shows Sign in again. */
   signedOut(uid: number) {
     this.set(geminiLinkedKey(uid), null);

@@ -65,9 +65,13 @@ test('the usage report reads each line with a percent, "left" as the rest of 100
 function link(opts: { container?: boolean; running?: boolean; models?: { code: number; out: string } }) {
   const settings = new Map<string, unknown>();
   const calls: string[][] = [];
+  const looked: string[] = [];
   const claude = { volumeHome: () => (opts.container === false ? null : '/h'), serverLogin: () => false, name: (uid: number) => `citadel-claude-${uid}`, ensure: async () => {} };
   const containers = {
-    status: async () => ({ state: opts.running === false ? ('stopped' as const) : ('running' as const), spec: null }),
+    status: async (name: string) => {
+      looked.push(name);
+      return { state: opts.running === false ? ('stopped' as const) : ('running' as const), spec: null };
+    },
     exec: async (_name: string, cmd: string[]) => {
       calls.push(cmd);
       if (cmd.join(' ') === 'agy models') return { code: opts.models?.code ?? 0, stdout: opts.models?.out ?? 'gemini-4-neon', stderr: '' };
@@ -75,7 +79,7 @@ function link(opts: { container?: boolean; running?: boolean; models?: { code: n
     },
   };
   const l = new GeminiLink(claude, { get: (k) => settings.get(k), set: (k, v) => (v === null ? settings.delete(k) : settings.set(k, v)) }, containers);
-  return { l, settings, calls };
+  return { l, settings, calls, looked };
 }
 
 test('whether a person is signed in is what their agy says, and only in their own running container', async () => {
@@ -106,6 +110,14 @@ test('whether a person is signed in is what their agy says, and only in their ow
 
   yes.l.signedOut(1);
   assert.equal(yes.l.status(1).state, 'not linked', 'a turn that found them signed out');
+});
+
+test('at boot only people already signed in are re-checked, so a server with none never runs podman', async () => {
+  const boot = link({});
+  boot.settings.set(geminiLinkedKey(2), true);
+  boot.l.recheck([1, 2, 3]);
+  await until('the signed-in person checked', () => boot.calls.length === 1);
+  assert.deepEqual(boot.looked, ['citadel-claude-2'], 'only person 2 is looked up in podman');
 });
 
 test('a pasted code with no sign-in waiting is refused before agy sees it', () => {

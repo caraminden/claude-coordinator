@@ -1120,14 +1120,14 @@ test('a transfer cut short, or a file that changed while it was read, replaces n
 
 test('the tools that read the worktree here wait for it; the chatty ones do not', () => {
   for (const p of ['land', 'land/handoff', 'preview', 'mark-image']) assert.equal(readsDisk(`api/tickets/7/${p}`), 'must', p);
-  for (const p of ['questions', 'openrouter', 'jobs']) assert.equal(readsDisk(`api/tickets/7/${p}`), 'may', p);
+  for (const p of ['questions', 'openrouter', 'jobs', 'coordinator', 'minion-message', 'messages']) assert.equal(readsDisk(`api/tickets/7/${p}`), 'may', p);
   assert.equal(readsDisk('api/contraptions/x/deploy'), 'may');
   // A Plot's Overseer on a machine (#2417): cabal_start starts a member from the build/<n> it just made and the handoff it
   // just wrote, and a board row or a Taskmaster relay checks or sends that handoff, so they come home first.
   assert.equal(readsDisk('api/tickets/7/cabal/start'), 'must');
   for (const p of ['cabal', 'cabal/taskmaster']) assert.equal(readsDisk(`api/tickets/7/${p}`), 'may', p);
   assert.ok(!readsDisk('api/tickets/7/cabal/member'), 'cabal/member');
-  for (const p of ['api/tickets/7/status', 'api/tickets/7/plan', 'api/tickets/7', 'api/tickets/7/minion-message']) assert.ok(!readsDisk(p), p);
+  for (const p of ['api/tickets/7/status', 'api/tickets/7/plan', 'api/tickets/7', 'api/tickets/7/messages/3', 'api/tickets/7/coordinators']) assert.ok(!readsDisk(p), p);
 });
 
 test("a closed minion's machine marks go with its worktree; what was kept or sent aside goes only once its branch has it", async () => {

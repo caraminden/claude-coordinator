@@ -53,6 +53,31 @@ test('pinned, open-named and part-started files stay', async () => {
   assert.ok(existsSync(join(shared, 'handoffs/pin.md')));
 });
 
+// Lesson 1897: #2417's brief quoted #2412's complaint naming handoffs/friends-pcs-fixer.md; when #2417 closed, the
+// tidy filed that handoff as shipped while Plot 12's FX row still waited to start from it, so cabal_start refused.
+test('a handoff an unstarted Plot row waits to start from stays, wherever else it is named', async () => {
+  const { dir, store, project, shared, file, minion } = setup();
+  file('fixer.md');
+  file('abs.md');
+  file('started.md');
+  const lead = minion('Plot lead', 'lead the Plot');
+  store.ensureCabal(lead.id, project);
+  store.addCabalRow(lead.id, { label: 'FX', handoff: 'handoffs/fixer.md' });
+  store.addCabalRow(lead.id, { label: 'FY', handoff: join(shared, 'handoffs/abs.md') });
+  const member = minion('member', 'Your brief is the handoff handoffs/started.md');
+  store.addCabalRow(lead.id, { label: 'FZ', handoff: 'handoffs/started.md', ticket_id: member.id });
+  const quoted = 'The Overseer said: "cabal_board refused my new handoff handoffs/fixer.md as missing"';
+  assert.equal(await tidyForClosed(store, dir, project, quoted), null);
+  assert.equal(await tidyForClosed(store, dir, project, `see ${shared}/handoffs/abs.md`), null);
+  assert.ok(existsSync(join(shared, 'handoffs/fixer.md')) && existsSync(join(shared, 'handoffs/abs.md')));
+  // A started row's member closing still files its handoff.
+  store.updateTicket(member.id, { status: 'closed' });
+  assert.equal(await tidyForClosed(store, dir, project, 'Your brief is the handoff handoffs/started.md'), 'handoffs/shipped/started.md');
+  // Once the Plot's lead has closed, its unstarted rows hold nothing.
+  store.updateTicket(lead.id, { status: 'closed' });
+  assert.equal(await tidyForClosed(store, dir, project, quoted), 'handoffs/shipped/fixer.md');
+});
+
 test('the sweep plans by closed and open minions and lists old unmatched files', () => {
   const { store, project, shared, file, minion } = setup();
   file('done.md');

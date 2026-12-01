@@ -44,6 +44,8 @@ export async function whyKeep(store: Store, projectId: number, shared: string, r
     FROM tickets t WHERE t.project_id = ? AND t.kind = 'ticket' AND t.status != 'closed'`)
     .all(projectId) as { number: number; first: string | null }[];
   for (const o of open) if (o.first?.includes(rel)) return `named by open #${o.number}'s brief`;
+  // A closed brief that only mentioned it (lesson 1897) must not file a handoff a Plot's row is still to start from.
+  if (store.waitingRowHandoffs(projectId).some((h) => h === rel || h === join(shared, rel))) return 'an unstarted Plot row starts from it';
   if (extraText.some((t) => t.includes(rel) || t.includes(basename(rel)))) return 'named in memory';
   let src = '';
   try {

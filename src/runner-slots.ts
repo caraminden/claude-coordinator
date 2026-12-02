@@ -211,6 +211,23 @@ export class RunnerSlots {
   }
 
   /**
+   * Take off GitHub every idle standby runner (#2639) started before `before`: after a restart the pool no longer knows
+   * them, and would place others beside them. A standby's name carries its start time (standbyTag()). Never throws.
+   */
+  async dropStandbys(project: Project, before: number): Promise<void> {
+    try {
+      for (const x of await this.tokens.listed(project)) {
+        const m = /^pool-m\d+-[wl]\d+-i\d{1,2}s([0-9a-z]{1,12})$/.exec(x.name);
+        if (!m || x.busy || parseInt(m[1], 36) >= before) continue;
+        await this.tokens.removeById(project, x.id);
+        this.log(`took ${x.name} off ${project.name}: a standby from before a restart`);
+      }
+    } catch (err) {
+      this.log(`couldn't take ${project.name}'s standbys from before a restart off: ${thrown(err).message}`);
+    }
+  }
+
+  /**
    * Take runner `name` off GitHub if it is still there: a one-job runner that ended its job is gone already, one that never
    * took a job stays listed (P0, #2266). One GitHub still calls busy (it hasn't seen a killed runner go), or a list that
    * failed, is tried again, up to CLEAN_TRIES times; true once it's gone.

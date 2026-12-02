@@ -102,6 +102,7 @@ export function poolWorld(o: { limit?: number; store?: ReturnType<typeof books>;
   const logs: string[] = [];
   const starts: { repo: string; slot: number; labels: string[]; job: number; machine: number; os: string; standby?: string }[] = [];
   const stops: string[] = [];
+  const sweeps: string[] = [];
   const names: string[] = [];
   const answers: ((r: { ok: boolean; output: string } | Error) => void)[] = [];
   const store = o.store ?? books();
@@ -119,6 +120,7 @@ export function poolWorld(o: { limit?: number; store?: ReturnType<typeof books>;
       return new Promise((resolve, reject) => answers.push((r) => (r instanceof Error ? reject(r) : resolve({ name: '', ...r }))));
     },
     stop: (r) => void stops.push(r.name),
+    sweep: (r) => void sweeps.push(r.repo),
     ...(o.gate ? { gate: o.gate } : {}),
     ...(o.fallback ? { fallback: o.fallback } : {}),
     ...(o.model ? { model: o.model } : {}),
@@ -129,5 +131,5 @@ export function poolWorld(o: { limit?: number; store?: ReturnType<typeof books>;
     const runs = new Set(jobs.map((x) => `${x.repo}#${x.run}`));
     return { jobs, runs, known: new Set(runs), repos: new Set([toc, peek]) };
   };
-  return { toc, peek, pool, starts, stops, names, answers, logs, j, sight, tick: (ms: number) => (now += ms), now: () => now, desk, store };
+  return { toc, peek, pool, starts, stops, sweeps, names, answers, logs, j, sight, tick: (ms: number) => (now += ms), now: () => now, desk, store };
 }

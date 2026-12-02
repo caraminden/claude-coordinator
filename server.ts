@@ -2916,6 +2916,11 @@ const runnerPool = new RunnerPool({
           const project = store.getProject(r.scheme);
           if (project) void runnerSlots.cleanUp(project, r.name);
         },
+        // The first look the backup is on after a restart: the standbys the last run left.
+        sweep: (r: { scheme: number; before: number }) => {
+          const project = store.getProject(r.scheme);
+          if (project) void runnerSlots.dropStandbys(project, r.before);
+        },
       }),
   ...(PREVIEW || BOOT_CHECK ? {} : { fallback: poolFallback }),
   gate: schedGate,

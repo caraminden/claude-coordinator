@@ -133,6 +133,7 @@ test('with GitHub fine, no standby ever exists, starts, is booked or holds room,
     w.tick(15_000);
   }
   assert.ok(w.starts.length > 0, 'the real jobs started');
+  assert.deepEqual(w.sweeps, [], 'nothing asks GitHub for old standbys');
   assert.ok(w.starts.every((s) => s.standby === undefined && s.job > 0));
   assert.ok(!w.asks.some(isStandby), 'nothing booked for a standby');
   assert.deepEqual(w.stops, []);
@@ -160,6 +161,7 @@ test('backup on: a standby per active set, booked through the gate; it gives way
     'each name its own time',
   );
   assert.equal(w.asks.filter(isStandby).length, 2, 'booked through the gate');
+  assert.deepEqual(w.sweeps.sort(), [w.peek, w.toc].sort(), "a restart's standbys are swept once per repo, the first look the backup is on");
   for (const a of w.answers.splice(0)) a({ ok: true, output: 'started' });
   const [peekStandby, tocStandby] = w.names;
   // The same look again: they stand, nothing new starts.
@@ -221,6 +223,7 @@ test('backup on: a standby per active set, booked through the gate; it gives way
   }
   assert.equal(w.starts.length, 5);
   assert.equal(w.stops.length, stopsBefore + 1);
+  assert.equal(w.sweeps.length, 2, 'swept once only');
 });
 
 test('a standby stopped before its start answered comes off GitHub again once it does; its slot stays busy till its runner stops, and its books row ends', async () => {

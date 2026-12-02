@@ -97,6 +97,8 @@ export interface PoolDeps {
   start?(ask: { repo: string; scheme: number; machine: number; os: Os; slot: number; labels: string[]; job: number; again: number; standby?: string }): Promise<{ name: string; ok: boolean; output: string }>;
   /** Take a pool runner off GitHub while it's idle, which stops it (a standby giving way, or the backup off: src/pool-standby.ts). */
   stop?(r: { repo: string; scheme: number; name: string }): void;
+  /** Take off GitHub the idle standbys started before `before` (a restart's: this pool doesn't know them). */
+  sweep?(r: { repo: string; scheme: number; before: number }): void;
   /** P5: each look's pool jobs, whether any machine could take each, and the repos whose jobs were read (src/runner-fallback.ts); left out, none falls back. */
   fallback?: { look(jobs: FallbackLook[], read: ReadonlySet<string>): void; waits?(jobs: { job: PoolJob; since: number; why: string }[]): void };
   /** The one job scheduler (Plot 13 S3, src/sched-gate.ts): a job placed on a machine switched on to it starts only once booked there. Left out, none is. */
@@ -190,8 +192,14 @@ export class RunnerPool {
   /** The OSes each machine has run pool jobs on, by its runners' names (#2554): an offline machine's OS isn't read, but it still lends. */
   private osRan = new Map<number, Set<Os>>();
 
+  /** When this pool began: a standby named before it is a restart's, which it doesn't know (sweep). */
+  private born: number;
+  /** The repos whose standbys from before a restart were swept: once each, the first look the backup is on. */
+  private swept = new Set<string>();
+
   constructor(d: PoolDeps) {
     this.d = d;
+    this.born = d.now();
   }
 
   view(): PoolView {
@@ -543,6 +551,11 @@ export class RunnerPool {
     // Standbys (#2639): only while GitHub's lists look wrong; the first look they don't, every idle one is stopped.
     const lying = !!this.d.start && !!this.d.backup?.listsWrong();
     const sets = lying ? standbySets(this.kinds.values(), now) : [];
+    for (const s of sets) {
+      if (this.swept.has(s.repo)) continue;
+      this.swept.add(s.repo);
+      this.d.sweep?.({ repo: s.repo, scheme: s.scheme, before: this.born });
+    }
     for (const r of [...this.started.values()]) {
       if (!r.standby) continue;
       // One that took a job is that job's runner now: its standby row ends, and its set gets another.

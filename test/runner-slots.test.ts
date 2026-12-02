@@ -200,6 +200,20 @@ test("a standby start (#2639) is named for its tag, which carries its idle limit
   await assert.rejects(w.rs.start(w.project, w.machine, { os: 'linux', slot: 2, labels: ['peek-auras-ci-linux'], standby: 'i15s1', job: 5 }), { status: 400 });
 });
 
+test('after a restart, idle standbys named before it come off GitHub; busy, newer and other runners stay (#2639)', async () => {
+  const w = slots();
+  const m = w.machine.id;
+  const at = (t: number) => t.toString(36);
+  const names = [`pool-m${m}-l1-i15s${at(1000)}`, `pool-m${m}-w1-i15s${at(2000)}`, `pool-m${m}-l2-i15s${at(5000)}`, `pool-m${m}-l3-j77`, 'cara-desktop'];
+  names.forEach((name, i) => w.listed.push({ id: i + 1, name, status: 'online', busy: false, labels: [] }));
+  w.listed[1].busy = true;
+  await w.rs.dropStandbys(w.project, 3000);
+  assert.deepEqual(
+    w.listed.map((x) => x.name),
+    names.slice(1),
+  );
+});
+
 test("a later start for the same job takes the pool's `again` into its name, which every agent still takes (#2305)", async () => {
   const w = slots();
   const r = await w.rs.start(w.project, w.machine, { os: 'windows', slot: 1, labels: ['peek-auras-ci'], job: 141233986962, again: 1 });

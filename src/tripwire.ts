@@ -76,7 +76,7 @@ function readReason(p: string, cfg: TripwireConfig): string | null {
   if (basename(p) === '.credentials.json' && (/^\.claude-\d+$/.test(basename(dirname(p))) || under(p, join(cfg.data, 'claude-accounts')))) return 'That file is a Claude login; nothing here needs to read it.';
   if (p === join(cfg.home, CODEX_LOGIN)) return "That file is this person's Codex login (ChatGPT); codex uses it on its own, and nothing here needs to read it.";
   // Any path ending so: a Gemini turn's own HOME (src/gemini-turn.ts turnHome) links its .gemini/antigravity-cli to the person's.
-  if (p === join(cfg.home, GEMINI_LOGIN) || p.endsWith(`/${GEMINI_LOGIN}`)) return "That file is this person's Gemini login (Google); agy uses it on its own, and nothing here needs to read it.";
+  if (p.endsWith(`/${GEMINI_LOGIN}`)) return "That file is this person's Gemini login (Google); agy uses it on its own, and nothing here needs to read it.";
   if (under(p, join(cfg.home, '.config/claude-coordinator'))) return `${join(cfg.home, '.config/claude-coordinator')} holds the live service's password and session secret, which let anyone act as a person. To try the API, log in to a dev copy or a preview with its own password; ask Cara to change the env file.`;
   if (ENVIRON.test(p)) return ENVIRON_WHY;
   if (ENV_FILE.test(basename(p)) && cfg.envFiles?.some((r) => under(p, r))) return ENV_FILE_WHY;
@@ -327,6 +327,8 @@ function secretInside(root: string, cfg: TripwireConfig): string | null {
   const homes = dirname(cfg.home);
   if (homes !== '/' && under(homes, root)) return `other people's home folders in ${homes}`;
   if (under(root, join(cfg.data, 'claude-accounts'))) return "the Claude logins of the server login's extra accounts";
+  // A Gemini turn's own .gemini is a real folder whose antigravity-cli links to the person's, so a search that follows links reaches the login.
+  if (root.endsWith('/.gemini')) return 'the Gemini login';
   return secrets.find((x) => x !== root && under(x, root)) ?? null;
 }
 /** The end of a search's secrets refusal: the folders inside its root to search instead (#1718), or a plain "search elsewhere". */

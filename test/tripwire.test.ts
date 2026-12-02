@@ -1157,6 +1157,8 @@ test("file tools: the Gemini login through a Gemini turn HOME's links (#2609)", 
     symlinkSync(join(real, 'antigravity-oauth-token'), join(tmp, 'renamed'));
     assert.match(at('Grep', { pattern: 'token', path: join(turn, 'antigravity-cli') }) ?? '', /would read .*antigravity-oauth-token/);
     assert.match(at('Read', { file_path: join(tmp, 'renamed') }) ?? '', /Gemini login/);
+    assert.match(at('Bash', { command: `grep -R token ${turn}` }) ?? '', /Gemini login/);
+    assert.match(at('Grep', { pattern: 'token', path: turn }) ?? '', /Gemini login/);
     assert.equal(at('Grep', { pattern: 'x', path: join(turn, 'antigravity-cli/conversations') }), null);
   } finally {
     rmSync(tmp, { recursive: true, force: true }); // timing-ok: own temp dir

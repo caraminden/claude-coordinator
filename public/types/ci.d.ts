@@ -522,6 +522,8 @@ export interface CiPool {
   machines: CiPoolMachine[];
   /** Nothing can be started: the line only says what would be. */
   watching: boolean;
+  /** Since when (ms) GitHub's run lists are behind or its job queue is down, and its own word on Actions (#2638); null or absent while it's fine. */
+  github?: { lists: number | null; queue: number | null; says: string | null } | null;
 }
 
 /** A scheme's one dot (src/attention.ts Verdict, #2352): every list row and pill reads it. */

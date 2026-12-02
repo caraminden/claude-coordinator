@@ -24,6 +24,7 @@ import type { PoolLook, PoolRow, PoolTries } from './db/runner-pool.ts';
 import { type FallbackLook, links, machineReasons, noMachine } from './runner-fallback.ts';
 import { poolName, slotPrefix, MAX_SLOTS, type SlotReport } from './runner-slots.ts';
 import { lowDisk } from './pool-disk.ts';
+import type { PoolBackup } from './pool-backup.ts';
 import {
   countedRuns,
   learnedSize,
@@ -99,6 +100,8 @@ export interface PoolDeps {
   gate?: Pick<SchedGate, 'on' | 'ask' | 'release' | 'moved' | 'screensHeld'>;
   /** The profile model's facts (src/pool-watch.ts PoolWatch.model), for the PCs switched onto it (PoolPc.model); left out, none is placed by it. */
   model?(): { profile(repo: string, name: string, os: Os | null): Profile | null; kwin(machine: number): number; risk(machine: number): number };
+  /** The backup for when GitHub's lists lie (#2638): hears which runners took a job and which stopped idle, and holds starts while GitHub's queue is down. */
+  backup?: Pick<PoolBackup, 'idle' | 'took' | 'mayStart'>;
 }
 
 /** A job kind: its repo and job name. */
@@ -314,8 +317,11 @@ export class RunnerPool {
   onSlot(r: Pick<SlotReport, 'runner' | 'event'>) {
     const rec = this.started.get(r.runner);
     if (!rec) return;
-    if (r.event === 'took') rec.took = true;
-    else if (r.event === 'ended' || r.event === 'stopped') {
+    if (r.event === 'took') {
+      rec.took = true;
+      this.d.backup?.took(this.d.now());
+    } else if (r.event === 'ended' || r.event === 'stopped') {
+      if (r.event === 'stopped' && !rec.took) this.d.backup?.idle(rec.repo, this.d.now());
       this.started.delete(r.runner);
       this.gone.add(r.runner.toLowerCase());
       this.endedAt.set(rec.machine, this.d.now());
@@ -687,6 +693,13 @@ export class RunnerPool {
         if (gate?.on(p.machine) && this.badSlot(p.job.scheme, p.machine)) {
           p.why = `waiting on its scheme's one more try on ${nameOf(p.machine)}, which refused its last ${POOL.refusedAfter} starts`;
           if (booked?.has(key)) gate.release('ci', key);
+          p.machine = null;
+          continue;
+        }
+        const held = this.d.backup?.mayStart(p.job.scheme, now);
+        if (held) {
+          p.why = held;
+          if (booked?.has(key)) gate!.release('ci', key);
           p.machine = null;
           continue;
         }

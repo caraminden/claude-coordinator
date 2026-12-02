@@ -1,0 +1,222 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { ShipWatch, type PoolSight } from '../src/ci-ships.ts';
+import { BACKUP, type KnownRef, PoolBackup } from '../src/pool-backup.ts';
+import { github, NOW, PEEK, poolWorld, TOC } from './pool-fixtures.ts';
+
+// The runner pool's backup for when GitHub's run lists lie (#2638): Peek's ship's run is left out of every list, and found
+// through the Checks API; with the lists right, it asks nothing more.
+const peek = 'caraminden/peek-auras';
+const toc = 'caraminden/theory-of-crafting';
+const REF = 'land/2700-peek-fix';
+const checksOf = (repo: string, ref: string) => `repos/${repo}/commits/${encodeURIComponent(ref)}/check-runs?filter=latest&per_page=100`;
+const jobsOf = (repo: string, id: number) => `repos/${repo}/actions/runs/${id}/jobs?filter=latest&per_page=100`;
+const lists = (repo: string, runs: { queued?: unknown[]; in_progress?: unknown[] } = {}) => ({
+  [`repos/${repo}/actions/runs?status=queued&per_page=20`]: { workflow_runs: runs.queued ?? [] },
+  [`repos/${repo}/actions/runs?status=in_progress&per_page=50`]: { workflow_runs: runs.in_progress ?? [] },
+});
+const check = (run: number, status = 'queued') => ({ status, app: { slug: 'github-actions' }, details_url: `https://github.com/${peek}/actions/runs/${run}/job/${run * 10 + 1}` });
+const peekJob = { id: 771, name: 'test', status: 'queued', labels: ['self-hosted', 'peek-auras-ci', 'job-77-test'], created_at: new Date(NOW).toISOString() };
+
+/** A backup with a known ref list, a counted status page and its told lines. */
+function backupOf(known: KnownRef[], says: string | null = 'operational') {
+  const status: number[] = [];
+  const told: { what: string; refs: KnownRef[]; line: string }[] = [];
+  const logs: string[] = [];
+  const b = new PoolBackup({
+    known: () => known,
+    status: async () => {
+      status.push(1);
+      return says;
+    },
+    told: (what, refs, line) => void told.push({ what, refs, line }),
+    log: (l) => void logs.push(l),
+  });
+  return { b, status, told, logs, known };
+}
+
+function watchOf(gh: ReturnType<typeof github>, b: PoolBackup | undefined, repos: string[], on: (s: PoolSight) => void) {
+  return new ShipWatch({ repos: () => repos, as: () => ({}), onShips: () => {}, get: gh.get, log: () => {}, queued: () => {}, pool: on, ...(b ? { backup: b } : {}) });
+}
+
+test("a ship's run every list leaves out is found through the Checks API after 60 s, and the pool starts its job with its own label", async () => {
+  const gh = github({ ...lists(peek), [checksOf(peek, REF)]: { check_runs: [check(77)] }, [jobsOf(peek, 77)]: { jobs: [peekJob] } });
+  const { b, status, logs } = backupOf([{ repo: peek, ref: REF, since: NOW, minion: 2700 }]);
+  const w = poolWorld({ limit: 16 });
+  const sw = watchOf(gh, b, [peek], (s) => void w.pool.pass(s));
+  for (let t = 0; t < BACKUP.missingMs; t += 15_000) {
+    await sw.tick(NOW + t);
+    assert.equal(b.view().lists, null, `still off ${t / 1000} s in`);
+  }
+  assert.ok(!gh.asked.some((p) => p.includes('check-runs')), 'Checks is asked only once the run has been missing 60 s');
+  assert.equal(status.length, 0);
+  w.tick(BACKUP.missingMs);
+  await sw.tick(NOW + BACKUP.missingMs);
+  assert.equal(b.view().lists, NOW + BACKUP.missingMs, 'on at 60 s');
+  assert.equal(status.length, 1, "GitHub's status page is read once the ref has gone missing");
+  assert.ok(gh.asked.includes(jobsOf(peek, 77)), 'the run is read by id');
+  assert.deepEqual(
+    w.starts.map((s) => ({ repo: s.repo, job: s.job, labels: s.labels })),
+    [{ repo: peek, job: 771, labels: ['self-hosted', 'peek-auras-ci', 'job-77-test'] }],
+  );
+  assert.ok(logs.some((l) => /Runner pool backup: on; .*run 77 of land\/2700-peek-fix/.test(l)));
+});
+
+test("while GitHub's status page says Actions isn't operational, a missing ref is asked of Checks after 15 s", async () => {
+  const gh = github({ ...lists(peek), ...lists(toc), [checksOf(peek, REF)]: { check_runs: [] }, [checksOf(toc, 'land/2701')]: { check_runs: [check(88)] }, [jobsOf(toc, 88)]: { jobs: [] } });
+  const known: KnownRef[] = [{ repo: peek, ref: REF, since: NOW }];
+  const { b } = backupOf(known, 'major_outage');
+  const sw = watchOf(gh, b, [peek, toc], () => {});
+  // Peek's ship has waited 60 s with no run anywhere (GitHub is slow to make it): the status page is read, and says so.
+  await sw.tick(NOW + BACKUP.missingMs);
+  assert.equal(b.view().lists, null, 'no run in Checks either: nothing to say the lists lie');
+  assert.equal(b.view().says, 'major_outage');
+  known.push({ repo: toc, ref: 'land/2701', since: NOW + BACKUP.missingMs });
+  await sw.tick(NOW + BACKUP.missingMs + BACKUP.missingFastMs);
+  assert.equal(b.view().lists, NOW + BACKUP.missingMs + BACKUP.missingFastMs, 'on at 15 s');
+});
+
+test('the backup goes off after 10 min with the lists right, not before, and then reads Checks no more', async () => {
+  const pages: Record<string, unknown> = { ...lists(peek), [checksOf(peek, REF)]: { check_runs: [check(77)] }, [jobsOf(peek, 77)]: { jobs: [peekJob] } };
+  const gh = github(pages);
+  const known: KnownRef[] = [{ repo: peek, ref: REF, since: NOW }];
+  const { b, logs } = backupOf(known);
+  const sw = watchOf(gh, b, [peek], () => {});
+  await sw.tick(NOW + BACKUP.missingMs);
+  const on = b.view().lists;
+  assert.equal(on, NOW + BACKUP.missingMs);
+  // The lists catch up: the run is listed, and 5 min on the next ship's run is listed on time.
+  Object.assign(pages, lists(peek, { queued: [{ id: 77, head_branch: REF }] }));
+  let t = on! + 15_000;
+  for (; t < on! + BACKUP.offMs; t += 15_000) {
+    if (t === on! + 5 * 60_000) {
+      known.push({ repo: peek, ref: 'land/2702', since: t });
+      Object.assign(
+        pages,
+        lists(peek, {
+          queued: [
+            { id: 77, head_branch: REF },
+            { id: 78, head_branch: 'land/2702' },
+          ],
+        }),
+      );
+    }
+    await sw.tick(t);
+    assert.equal(b.view().lists, on, `still on ${(t - on!) / 60_000} min in`);
+  }
+  await sw.tick(t);
+  assert.equal(b.view().lists, null, `off once 10 min have passed with the lists right: ${logs.join(' / ')}`);
+  assert.ok(logs.some((l) => l.startsWith('Runner pool backup: off;')));
+  const asked = gh.asked.length;
+  await sw.tick(t + 15_000);
+  assert.ok(!gh.asked.slice(asked).some((p) => p.includes('check-runs')));
+});
+
+test("S1: GitHub's status lists leaving out runs its plain list has, on two repos for two looks, turns the backup on", async () => {
+  const { b } = backupOf([]);
+  b.missed(peek);
+  await b.endLook(NOW);
+  b.missed(peek);
+  b.missed(toc);
+  await b.endLook(NOW + 15_000);
+  assert.equal(b.view().lists, null, 'one repo two looks, the other one: not yet');
+  b.missed(peek);
+  b.missed(toc);
+  await b.endLook(NOW + 30_000);
+  assert.equal(b.view().lists, NOW + 30_000);
+});
+
+test('with GitHub fine, the backup asks GitHub and its status page nothing more, over many looks, and sets no timer', async () => {
+  const pages = (): Record<string, unknown> => ({
+    ...lists(peek, { in_progress: [{ id: 77, head_branch: REF, updated_at: 'a' }] }),
+    ...lists(toc, { queued: [{ id: 90, head_branch: 'main' }] }),
+    [jobsOf(peek, 77)]: { jobs: [{ ...peekJob, status: 'in_progress', runner_name: 'pool-m1-l-1-771' }] },
+    [jobsOf(toc, 90)]: { jobs: [{ id: 901, name: 'build', status: 'queued', labels: ['self-hosted', 'theory-of-crafting-ci-linux'] }] },
+  });
+  const plain = github(pages());
+  const backed = github(pages());
+  // A ship listed on time, one whose run CiRuns found (it ran between looks), and one pushed just now.
+  const known: KnownRef[] = [
+    { repo: peek, ref: REF, since: NOW },
+    { repo: toc, ref: 'land/2703', since: NOW, runs: [91] },
+  ];
+  const { b, status } = backupOf(known);
+  const a = watchOf(plain, undefined, [peek, toc], () => {});
+  const c = watchOf(backed, b, [peek, toc], () => {});
+  for (let n = 0; n < 60; n++) {
+    if (n === 30) known.push({ repo: toc, ref: 'land/2704', since: NOW + n * 15_000 });
+    if (n === 31)
+      Object.assign(
+        backed.pages,
+        lists(toc, {
+          queued: [
+            { id: 90, head_branch: 'main' },
+            { id: 92, head_branch: 'land/2704' },
+          ],
+        }),
+      );
+    if (n === 31)
+      Object.assign(
+        plain.pages,
+        lists(toc, {
+          queued: [
+            { id: 90, head_branch: 'main' },
+            { id: 92, head_branch: 'land/2704' },
+          ],
+        }),
+      );
+    await a.tick(NOW + n * 15_000);
+    await c.tick(NOW + n * 15_000);
+  }
+  assert.deepEqual(backed.asked, plain.asked, 'every GitHub call is one the pool makes without the backup');
+  assert.equal(status.length, 0, "GitHub's status page is never read");
+  assert.equal(b.view().lists, null);
+  assert.equal(b.view().queue, null);
+  assert.equal(b.mayStart(PEEK, NOW), null);
+});
+
+test("GitHub's queue down: runners taking nothing in two repos tell people once, starts drop to one canary per scheme every 5 min, and a take ends it", async () => {
+  const known: KnownRef[] = [{ repo: peek, ref: REF, since: NOW, minion: 2700 }];
+  const { b, told } = backupOf(known, 'major_outage');
+  b.idle(peek, NOW);
+  b.idle(peek, NOW + 1000);
+  await b.endLook(NOW + 2000);
+  assert.equal(b.view().queue, null, 'two runners in one repo: not yet');
+  b.idle(toc, NOW + 3000);
+  await b.endLook(NOW + 4000);
+  assert.equal(b.view().queue, NOW + 4000);
+  await b.endLook(NOW + 19_000);
+  assert.deepEqual(
+    told.map((t) => t.what),
+    ['down'],
+    'told once',
+  );
+  assert.deepEqual(told[0].refs, known);
+  assert.match(told[0].line, /^GitHub isn't handing out CI jobs .*GitHub says: Actions, major outage\. Jobs wait; nothing is lost\.$/);
+  // The pool's starts: one per scheme, then held for 5 min.
+  const w = poolWorld({ limit: 16, backup: b });
+  w.pool.pass(w.sight([w.j(peek, 1), w.j(peek, 2), w.j(toc, 3)]));
+  assert.deepEqual(w.starts.map((s) => s.job).sort(), [1, 3], "one canary each for Peek's and Theory of Crafting's");
+  assert.ok(w.pool.view().line.some((j) => j.id === 2 && /one test runner per scheme every 5 min/.test(String(j.why))));
+  assert.equal(b.mayStart(PEEK, NOW + BACKUP.canaryMs - 1), "GitHub isn't handing out CI jobs: one test runner per scheme every 5 min until it does");
+  assert.equal(b.mayStart(PEEK, NOW + BACKUP.canaryMs + 1), null);
+  b.took(NOW + 6 * 60_000);
+  await b.endLook(NOW + 6 * 60_000);
+  assert.deepEqual(
+    told.map((t) => t.what),
+    ['down', 'up'],
+  );
+  assert.equal(b.view().queue, null);
+  assert.equal(b.mayStart(TOC, NOW + 6 * 60_000), null, 'starts are free again');
+});
+
+test('a ship with no run in the lists or the Checks API 5 min after its push is the queue down', async () => {
+  const gh = github({ ...lists(peek), [checksOf(peek, REF)]: { check_runs: [] } });
+  const { b, told } = backupOf([{ repo: peek, ref: REF, since: NOW, minion: 2700 }]);
+  const sw = watchOf(gh, b, [peek], () => {});
+  for (let t = BACKUP.missingMs; t < BACKUP.noSuiteMs; t += 15_000) await sw.tick(NOW + t);
+  assert.equal(told.length, 0);
+  await sw.tick(NOW + BACKUP.noSuiteMs);
+  assert.equal(b.view().queue, NOW + BACKUP.noSuiteMs);
+  assert.match(told[0].line, /land\/2700-peek-fix has no CI run 5 min after its push/);
+});

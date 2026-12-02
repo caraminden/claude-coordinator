@@ -72,6 +72,7 @@ import { awayTick, machineAsks, machineLink, workerInfo } from './src/machine-tu
 import { imageFile, WorkerJoin } from './src/worker-join.ts';
 import { RoleSetups, shippedImages } from './src/role-setup.ts';
 import { queuedOn, shipsOn, ShipWatch } from './src/ci-ships.ts';
+import { actionsStatus, PoolBackup } from './src/pool-backup.ts';
 import { COST, MachineBalancer } from './src/machine-balancer.ts';
 import { agentManifest, storedReport } from './src/machine-join.ts';
 import { DEFAULT_SETTINGS, MachineJobs, buildThreads, storedSettings } from './src/machine-jobs.ts';
@@ -2875,6 +2876,20 @@ function poolPcs(): PoolPc[] {
     ];
   });
 }
+// The runner pool's backup for when GitHub's run lists lie (#2638): idle while they're right. A queue down is one note in
+// each waiting ship's chat (no turn) and a wake for each of their schemes' Taskmasters at its start and its end.
+const poolBackup =
+  PREVIEW || BOOT_CHECK
+    ? undefined
+    : new PoolBackup({
+        known: () => ciRuns.known(),
+        status: actionsStatus,
+        told: (what, refs, line) => {
+          if (what === 'down') for (const r of refs) if (r.minion) runner.emit(r.minion, 'note', { text: line });
+          for (const repo of new Set(refs.map((r) => r.repo))) tellHeld(repo, `Runner pool: ${line}`);
+        },
+        log: (line) => console.log(line),
+      });
 const runnerPool = new RunnerPool({
   scheme: (repo) => {
     const p = schemeOf(repo);
@@ -2901,6 +2916,7 @@ const runnerPool = new RunnerPool({
   gate: schedGate,
   // The profile model's facts, for the PCs switched onto it (#2543).
   model: () => poolWatch.model(),
+  ...(poolBackup ? { backup: poolBackup } : {}),
 });
 // A PC whose desktop CI starts are refused for nobody signed in reads "Needs you to sign in" on its card (#2594).
 machines.desktopOut = (id) => runnerPool.signedOut(id);
@@ -3052,6 +3068,7 @@ const shipWatch = new ShipWatch({
   onShips: (ships) => machines.setShips((host) => shipsOn(host, ships, ciLoad.runnersByPc())),
   first: () => liveSlug,
   openRuns: (repo) => runnerPool.openRuns(repo),
+  ...(poolBackup ? { backup: poolBackup } : {}),
   pool: (sight) => {
     try {
       // Off, nothing is booked: the jobs it had open end, so the books and the Jobs page are as before S6.
@@ -3436,6 +3453,7 @@ const app: App = {
     look: (ask) => schedGate.look(ask),
   },
   pool: runnerPool,
+  ...(poolBackup ? { poolBackup } : {}),
   meter: pcMeter,
   ownerBusy,
   buildPlacer,

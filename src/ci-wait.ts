@@ -15,6 +15,7 @@ import { thrown } from './thrown.ts';
 import { rateLimited } from './gh-api.ts';
 import type { GhRun, GhRunsBody } from './gh-bodies.ts';
 import { shipJobs, workedUsuals, type PoolWhy, type ShipCi } from './ship-jobs.ts';
+import type { KnownRef } from './pool-backup.ts';
 
 export const POLL_MS = 20_000;
 /** Past this many runs in flight, each is looked at every SLOW_MS instead. */
@@ -500,7 +501,17 @@ export class CiRuns {
       const n = now.get(id);
       if (!n || n.ref !== w.ref || n.sha !== w.sha || n.slug !== w.slug) this.shipWatches.delete(id);
     }
-    for (const [id, s] of now) if (!this.shipWatches.has(id)) this.shipWatches.set(id, { slug: s.slug, as: s.as, what: '', runs: [], ref: s.ref, sha: s.sha, usual: new Map(), jobs: new Map(), lastAt: 0 });
+    for (const [id, s] of now) if (!this.shipWatches.has(id)) this.shipWatches.set(id, { slug: s.slug, as: s.as, what: '', runs: [], ref: s.ref, sha: s.sha, since: this.now(), usual: new Map(), jobs: new Map(), lastAt: 0 });
+  }
+
+  /** The refs ships wait on CI for, with when each wait began and the runs found for it so far: the runner pool's backup's known refs (#2638). */
+  known(): KnownRef[] {
+    const out: KnownRef[] = [];
+    for (const [minion, w] of [...this.watches, ...this.shipWatches]) {
+      const ref = w.ref ?? (w.branch ? `${w.early ? 'early' : 'land'}/${w.branch}` : null);
+      if (ref && w.since !== undefined && w.ended === undefined) out.push({ repo: w.slug.toLowerCase(), ref, since: w.since, minion, runs: [...w.runs] });
+    }
+    return out;
   }
 
   /** A ship's CI for its Releases card (#2600): another scheme's ship's runs, or Citadel's own landing's; null before its run is found. */

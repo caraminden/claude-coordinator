@@ -11,6 +11,7 @@ import type { GhJob, GhJobsBody, GhRun, GhRunsBody } from './gh-bodies.ts';
 import { heavyKind } from './heavy-place.ts';
 import { POOL } from './runner-pool.ts';
 import type { HostedJob } from './sched-outside.ts';
+import type { PoolBackup } from './pool-backup.ts';
 
 export const SHIP_POLL_MS = POOL.pollMs;
 const RATE_LIMITED_MS = 5 * 60_000;
@@ -109,6 +110,8 @@ export interface ShipWatchDeps {
   pool?: (sight: PoolSight) => void;
   /** The runs the pool's books hold open jobs in, followed from the first look after a restart (#2386). */
   openRuns?: (repo: string) => number[];
+  /** The backup for when GitHub's run lists lie (#2638, src/pool-backup.ts); left out, only the lists are read. */
+  backup?: Pick<PoolBackup, 'repo' | 'endLook' | 'missed'>;
   get?: GhGet;
   log?: (line: string) => void;
 }
@@ -177,6 +180,7 @@ export class ShipWatch {
             if (this.deps.pool) {
               await this.running(repo, as, used, sight, now);
               await this.pending(repo, as, used, sight);
+              if (this.deps.backup) await this.known(repo, as, used, now);
               await this.dropped(repo, as, used, sight, now);
             }
             // A repo off the pool is read as having no jobs: any the pool still had open for it end, never stay open for good.
@@ -186,6 +190,7 @@ export class ShipWatch {
             this.say(`Ship watch: ${repo}'s queued jobs: ${thrown(err).message ?? err}`);
           }
         }
+        await this.deps.backup?.endLook(now);
         this.deps.queued(queued);
         this.deps.pool?.(sight);
       }
@@ -326,7 +331,7 @@ export class ShipWatch {
     const named = new Map(lists.filter(({ r }) => Number.isInteger(r?.id)).map(({ r, pending }) => [Number(r.id), { head: r.head_branch ?? null, pending }]));
     const listed = [...sight.runs].filter((k) => k.startsWith(`${repo}#`)).map((k) => Number(k.slice(repo.length + 1)));
     const next = new Map(listed.map((id) => [id, { head: named.get(id)?.head ?? null, listed: now, pending: named.get(id)?.pending ?? false }]));
-    const had = this.follow.get(repo) ?? new Map((this.deps.openRuns?.(repo) ?? []).map((id) => [id, { head: null, listed: now, pending: false }]));
+    const had = this.followed(repo, now);
     for (const [id, f] of had) {
       if (next.has(id) || now - f.listed >= POOL.droppedMs) continue;
       let jobs: GhJob[];
@@ -365,8 +370,36 @@ export class ShipWatch {
     const missed = (((await this.read(plainRuns(repo), as, used)) as GhRunsBody | null)?.workflow_runs ?? []).filter((r) => r?.status === status && Number.isInteger(r?.id) && !ids.has(r.id));
     const line = `Ship watch: ${repo}: GitHub's ${status} list leaves out run ${missed.map((r) => r.id).join(', ')}; read from its plain list (#2629).`;
     if (missed.length && !this.missSaid.has(line)) (this.deps.log ?? console.error)(line);
-    if (missed.length) this.missNow.add(line);
+    if (missed.length) {
+      this.missNow.add(line);
+      this.deps.backup?.missed(repo);
+    }
     return runs.concat(missed);
+  }
+
+  /** The runs followed in the repo (#2386): after a restart, those the pool's books hold open jobs in. */
+  private followed(repo: string, now: number) {
+    return this.follow.get(repo) ?? new Map((this.deps.openRuns?.(repo) ?? []).map((id) => [id, { head: null as string | null, listed: now, pending: false }]));
+  }
+
+  /**
+   * The backup's runs (#2638, src/pool-backup.ts): runs of refs Citadel waits on that no list this look has, which it
+   * finds through GitHub's Checks API, are followed, so dropped() reads them by id and the pool places their jobs.
+   */
+  private async known(repo: string, as: GithubEnv, used: Set<string>, now: number) {
+    // The status lists and the plain one (#2629): a ref the plain list has, its runs read by status, is on GitHub's lists.
+    const pages = [plainRuns(repo), ...['queued&per_page=20', 'in_progress&per_page=50', 'pending&per_page=20'].map((q) => `repos/${repo}/actions/runs?status=${q}`)];
+    const heads = new Set(pages.flatMap((p) => ((this.cache.get(p)?.body as GhRunsBody | null)?.workflow_runs ?? []).map((r) => String(r?.head_branch ?? ''))));
+    const runs = await this.deps.backup!.repo(
+      repo,
+      (ref) => heads.has(ref),
+      (path) => this.read(path, as, used),
+      now,
+    );
+    if (!runs.length) return;
+    const follow = this.followed(repo, now);
+    for (const { id, head } of runs) follow.set(id, { head, listed: now, pending: false });
+    this.follow.set(repo, follow);
   }
 
   private async read(path: string, as: GithubEnv, used: Set<string>): Promise<unknown> {

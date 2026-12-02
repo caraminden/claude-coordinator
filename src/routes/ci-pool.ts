@@ -19,6 +19,8 @@ export const ciPoolRoutes: Route[] = [
       const sees = (id: number) => app.store.canSee(session, id);
       json(res, 200, {
         ...pool,
+        // GitHub's lists behind, or its queue down, for the CI page's banner (#2638).
+        github: app.poolBackup?.view() ?? null,
         line: pool.line.filter((j) => sees(j.scheme)),
         total: pool.line.length,
         machines: pool.machines

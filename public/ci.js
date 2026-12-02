@@ -10,7 +10,7 @@
 /** @import { View, Scheme } from './types.js' */
 /** @import { StatusData } from './types/status.js' */
 /** @import { Child } from './base.js' */
-import { ago, api, h, icon, keepView, view, pacificClockBare, pacificStamp, poller } from './base.js';
+import { ago, api, h, icon, keepView, view, pacificClock, pacificClockBare, pacificStamp, poller } from './base.js';
 import { hostLoadBlock } from './ci-host.js';
 import { attentionStrip, emptyCard, hueRow, meter, showFirst, statTiles, stripCount, toneChip } from './look.js';
 import { settingsRow } from './settings.js';
@@ -569,6 +569,21 @@ function waitingBlock(s, now, ui) {
   return sec;
 }
 
+/**
+ * GitHub's run lists behind, or its job queue down (#2638, src/pool-backup.ts): one row on top while it lasts, nothing otherwise.
+ * @param {CiPool | null} pool
+ */
+function githubBlock(pool) {
+  const g = pool?.github;
+  if (!g || (g.queue === null && g.lists === null)) return '';
+  const says = g.says ? ` GitHub says: Actions, ${g.says.replace(/_/g, ' ')}.` : '';
+  const row =
+    g.queue !== null
+      ? hueRow({ hue: 'held', lead: 'GitHub' }, `GitHub isn't handing out CI jobs since ${pacificClock(g.queue)}.${says} Jobs wait; nothing is lost.`)
+      : hueRow({ hue: 'waiting', lead: 'GitHub' }, `GitHub's run lists are behind; finding jobs another way since ${pacificClock(/** @type {number} */ (g.lists))}.${says}`);
+  return block(null, g.queue !== null ? 'held' : 'waiting', 'ci-github', row);
+}
+
 // ---------- the runner pool (Build 11, specs/one-runner-pool.md section 7; P3: the per-scheme switch) ----------
 
 /** @param {CiPoolJob} j */
@@ -845,7 +860,7 @@ function historyTab(s) {
 function overview(s, pcs, now, ui) {
   // What needs a person is in the strip above; each part here is one closed line (#2354, Citadel's look). Ship CI keeps its own
   // row (Cara, 2026-11-27, "Its own block").
-  return [ciMainBlock(s), shipBlock(s, now), runningBlock(s, now, ui, pcs), healthBlock(ui.health, ui, s.id), fallbacksBlock(s), waitingBlock(s, now, ui), poolBlock(s, ui.pool), toolsBlock(s, isMember(s.id), ui.redraw), referenceBlock(s, ui), pcs.length ? '' : hostLoadBlock(ui.host)];
+  return [githubBlock(ui.pool), ciMainBlock(s), shipBlock(s, now), runningBlock(s, now, ui, pcs), healthBlock(ui.health, ui, s.id), fallbacksBlock(s), waitingBlock(s, now, ui), poolBlock(s, ui.pool), toolsBlock(s, isMember(s.id), ui.redraw), referenceBlock(s, ui), pcs.length ? '' : hostLoadBlock(ui.host)];
 }
 
 // ---------- the Releases page (#1423) ----------

@@ -2,6 +2,7 @@
 import type { RepoToolsReader } from './ci-tools-repo.ts';
 import type { HeavyPlacer } from './heavy-place.ts';
 import type { RunnerPool } from './runner-pool.ts';
+import type { PoolBackup } from './pool-backup.ts';
 import type { Answer, Ask } from './scheduler.ts';
 import type { OwnerCount } from './sched-outside.ts';
 import type { PcMeter } from './pc-meter.ts';
@@ -448,6 +449,8 @@ export interface App {
   outside?: { busy(repo: string): string | null; counts(): Map<string, OwnerCount>; isPublic(repo: string): Promise<boolean | null>; look(ask: Ask): Answer };
   /** The runner pool's line (src/runner-pool.ts, Build 11 P1: watching only); absent in tests that don't need it. */
   pool?: Pick<RunnerPool, 'view' | 'holds' | 'room'>;
+  /** The runner pool's backup for when GitHub's run lists lie (#2638): the CI page's banner; absent in tests and previews. */
+  poolBackup?: Pick<PoolBackup, 'view'>;
   /** What each lent PC adds, for its card (friends' PCs F6, src/pc-meter.ts); absent in a test that builds none. */
   meter?: Pick<PcMeter, 'views'>;
   /** Each CI machine's pause and its owner's busy spells (src/owner-busy.ts, Build 11 P4); absent in tests that don't need it. */

@@ -7,6 +7,7 @@ import { CODEX_MODELS } from '../src/codex.ts';
 import { Store } from '../src/db.ts';
 import { geminiModelFor } from '../src/gemini.ts';
 import { reviewsSinceShip, reviewRefusal } from '../src/review-gate.ts';
+import { slimEvent } from '../src/stream-events.ts';
 import { addReview } from './helpers.ts';
 
 const root = mkdtempSync(join(tmpdir(), 'review-gate-'));
@@ -18,11 +19,13 @@ after(() => {
 const scheme = store.createProject('Elsewhere', null);
 const minion = () => store.createTicket({ project_id: scheme.id, title: 'M', permission_mode: 'default', created_by: 'Josh' });
 let n = 0;
-const call = (ticket: number, name: string, input: object, result: object | null, model?: string) => {
+const call = (ticket: number, name: string, input: object, result: object | null) => {
   const id = `toolu_${++n}`;
-  store.addEvent(ticket, 'claude', { type: 'assistant', message: { role: 'assistant', model, content: [{ type: 'tool_use', id, name, input }] } });
+  store.addEvent(ticket, 'claude', { type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id, name, input }] } });
   if (result) store.addEvent(ticket, 'claude', { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'x', ...result }] } });
 };
+/** A turn starting, stored as the runner stores it (slimEvent): its model is on this row alone, never on its messages. */
+const turn = (ticket: number, model: string) => store.addEvent(ticket, 'claude', slimEvent({ type: 'system', subtype: 'init', session_id: 's', model, cwd: '/w', tools: [] })!);
 
 test('a ship with no reviewer is refused in any scheme, whatever else ran; a review that came back lets it through', () => {
   const t = minion();
@@ -55,31 +58,42 @@ test('a ship or a merge into a build uses the review up; a failed ship and other
   }
 });
 
-test('on a Codex turn, which has no Grunts, citadel-codex-review is the review; its --check is not, nor a Claude turn running it', () => {
-  const codex = CODEX_MODELS[0][0];
+test('on a Codex turn, which has no Grunts, citadel-codex-review is the review, by the model its turn started on; its --check is not, nor a Claude turn running it', () => {
   const t = minion();
-  call(t.id, 'Bash', { command: 'citadel-codex-review --check' }, {}, codex);
-  call(t.id, 'Bash', { command: 'citadel-codex-review < b.md' }, { is_error: true }, codex);
-  call(t.id, 'Bash', { command: 'citadel-codex-review < b.md' }, {}, 'claude-opus-5-5');
+  turn(t.id, CODEX_MODELS[0][0]);
+  call(t.id, 'Bash', { command: 'citadel-codex-review --check' }, {});
+  call(t.id, 'Bash', { command: 'citadel-codex-review < b.md' }, { is_error: true });
+  turn(t.id, 'claude-opus-5-5');
+  call(t.id, 'Bash', { command: 'citadel-codex-review < b.md' }, {});
   assert.ok(reviewRefusal(store, t, []));
   assert.equal(reviewRefusal(store, t, [], true), null, "its review can't run, so a person's go ships it");
-  call(t.id, 'Bash', { command: 'citadel-codex-review < b.md' }, {}, codex);
+  turn(t.id, CODEX_MODELS[0][0]);
+  call(t.id, 'Bash', { command: 'citadel-codex-review < b.md' }, {});
   assert.equal(reviewRefusal(store, t, []), null);
 });
 
-test('on a Gemini turn, citadel-gemini-review is the review, under the model id its turn reports; not its --check, a search naming it, one side-check.sh says exited non-zero, nor a Codex or Claude turn running it', () => {
-  const gemini = geminiModelFor('gemini-4-neon', 'high');
+test("on a Gemini turn, citadel-gemini-review is the review once agy's output says it exited 0; not its --check, a search naming it, a non-zero exit (side-check.sh's too), nor another turn running it", () => {
+  const ran = (code: number, out = '') => ({ is_error: false, content: `Created At: 2026-12-01T21:08:36Z\nCompleted At: 2026-12-01T21:13:36Z\nCommand exited with code ${code}.\n\nCommand output:\n${out}` });
   const t = minion();
-  call(t.id, 'Bash', { command: 'citadel-gemini-review --check' }, {}, gemini);
-  call(t.id, 'Bash', { command: 'citadel-gemini-review --timeout 540 < b.md' }, { is_error: true }, gemini);
-  call(t.id, 'Bash', { command: 'citadel-gemini-review < b.md' }, {}, 'claude-opus-5-5');
-  call(t.id, 'Bash', { command: 'citadel-gemini-review < b.md' }, {}, CODEX_MODELS[0][0]);
-  call(t.id, 'Bash', { command: 'rg -n citadel-gemini-review kit && cat kit/skills/self-review/SKILL.md' }, {}, gemini);
-  call(t.id, 'Bash', { command: '$S gemini citadel-gemini-review --timeout 540 < b.md' }, { content: 'side-check gemini: exit 4; output in /tmp/side-checks/gemini.out, .err' }, gemini);
+  turn(t.id, geminiModelFor('gemini-4-neon', 'high'));
+  call(t.id, 'Bash', { command: 'citadel-gemini-review --check' }, ran(0, 'ready'));
+  call(t.id, 'Bash', { command: 'citadel-gemini-review --timeout 540 < b.md' }, ran(4, 'skipped to save your Gemini quota'));
+  call(t.id, 'Bash', { command: 'citadel-gemini-review --timeout 540 < b.md' }, { is_error: false, content: 'Command is running in the background.' });
+  call(t.id, 'Bash', { command: 'rg -n citadel-gemini-review kit && cat kit/skills/self-review/SKILL.md' }, ran(0, 'kit/x.md:1: citadel-gemini-review'));
+  call(t.id, 'Bash', { command: '$S gemini citadel-gemini-review --timeout 540 < b.md' }, ran(0, 'side-check gemini: exit 4; output in /tmp/side-checks/gemini.out, .err'));
+  turn(t.id, CODEX_MODELS[0][0]);
+  call(t.id, 'Bash', { command: 'citadel-gemini-review < b.md' }, {});
+  turn(t.id, 'claude-opus-5-5');
+  call(t.id, 'Bash', { command: 'citadel-gemini-review < b.md' }, {});
   assert.ok(reviewRefusal(store, t, []));
   assert.equal(reviewRefusal(store, t, [], true), null, "its review can't run, so a person's go ships it");
-  call(t.id, 'Bash', { command: '"$S" gemini citadel-gemini-review --timeout 540 < "$TMPDIR/review-brief.md"' }, {}, gemini);
+  turn(t.id, geminiModelFor('gemini-4-carbon', 'low'));
+  call(t.id, 'Bash', { command: '"$S" gemini citadel-gemini-review --timeout 540 < "$TMPDIR/review-brief.md"' }, ran(0, 'side-check gemini: exit 0; output in /tmp/side-checks/gemini.out, .err'));
   assert.equal(reviewRefusal(store, t, []), null);
+  store.addEvent(t.id, 'note', { text: 'Shipped abc1234: x. Risk low: docs. Live now.' });
+  assert.ok(reviewRefusal(store, t, []), 'a ship uses the review up');
+  call(t.id, 'Bash', { command: 'citadel-gemini-review < b.md' }, ran(0, 'No findings.'));
+  assert.equal(reviewRefusal(store, t, []), null, "a review later in the turn that shipped runs on that turn's model");
 });
 
 test("a scheme whose people switched its pre-ship review off is not refused: each ship waits for a person's go there", () => {

@@ -4559,6 +4559,16 @@
   "m1": "403 A minion may only update itself",
   "m2": "403 A minion may only update itself"
  },
+ "POST /api/tickets/:minion1/runner-probe": {
+  "anon": "401 Not logged in",
+  "person": "403 Only the minion itself can check its own person's runner",
+  "member": "403 Only the minion itself can check its own person's runner",
+  "outsider": "403 Only the minion itself can check its own person's runner",
+  "tmA": "403 Only the minion itself can check its own person's runner",
+  "tmB": "403 Only the minion itself can check its own person's runner",
+  "m1": "400 runner must be agy or codex",
+  "m2": "403 A minion may only update itself"
+ },
  "GET /api/tickets/:minion1/runs-on": {
   "anon": "401 Not logged in",
   "person": "200",
@@ -5686,6 +5696,16 @@
   "outsider": "404 No such minion",
   "tmA": "403 Only people answer a request's card",
   "tmB": "403 Only people answer a request's card",
+  "m1": "403 A minion may only update itself",
+  "m2": "403 A minion may only update itself"
+ },
+ "POST /api/tickets/:taskmasterA/runner-probe": {
+  "anon": "401 Not logged in",
+  "person": "403 Only the minion itself can check its own person's runner",
+  "member": "403 Only the minion itself can check its own person's runner",
+  "outsider": "403 Only the minion itself can check its own person's runner",
+  "tmA": "403 Only the minion itself can check its own person's runner",
+  "tmB": "403 Only the minion itself can check its own person's runner",
   "m1": "403 A minion may only update itself",
   "m2": "403 A minion may only update itself"
  },

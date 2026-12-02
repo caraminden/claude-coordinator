@@ -288,6 +288,13 @@ test('a landing waiting for CI shows its run on land/<branch>; a fallback says s
   await ci.tick();
   assert.deepEqual([waits.wait(m.id)!.chip, waits.wait(m.id)!.text], ['ship · CI 5/8', 'waiting for CI: test step 5 of 8: step 5 (cara-desktop)']);
   assert.equal(waits.wait(m.id)!.brief, 'CI: step 5', "the line's short form: one counter (the landing's stage), the step by name, no runner (#630)");
+  // #2600: Citadel's own card lists the same run's jobs (Releases' CitadelServer reads shipCi), its link with them.
+  const own = ci.shipCi(m.id)!;
+  assert.deepEqual(own.runs, [{ id: 9, url: 'https://github.com/o/r/actions/runs/9' }]);
+  assert.deepEqual(
+    own.jobs.map((j) => [j.name, j.state, j.step && `${j.step.n}/${j.step.of}`, j.machine]),
+    [['test', 'running', '5/8', 'cara-desktop']],
+  );
   // No runner took it in time: land.sh cancels the run and tests on perigee.
   phase('running the tests since 12:03');
   await waits.poll();

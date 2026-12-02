@@ -86,9 +86,9 @@ export function shipJobs(repo: string, jobs: Job[], usual: (job: Job) => number 
     if (j.status === 'completed') {
       const ok = j.conclusion === 'success' || j.conclusion === 'neutral';
       out.push({ ...base, state: ok ? 'passed' : 'failed', since: at(j.started_at) || at(j.created_at), ...(at(j.completed_at) ? { ended: at(j.completed_at) } : {}) });
-    } else if (j.status === 'in_progress' && j.started_at) {
+    } else if (j.status === 'in_progress') {
       const s = stepNow(j);
-      const since = at(j.started_at);
+      const since = at(j.started_at) || at(j.created_at);
       const p = pace(now - since, u, s, now);
       out.push({ ...base, state: 'running', since, step: { n: s.n, of: s.of, name: s.name }, ...(j.runner_name ? { machine: machineOf?.(j.runner_name) ?? j.runner_name } : {}), pace: p.pace, ...(p.why ? { why: p.why } : {}) });
     } else {

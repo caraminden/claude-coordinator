@@ -107,6 +107,9 @@ function errorLines(f) {
   return lines;
 }
 
+/** Schemes whose "flaked only before their latest fix" list is open, kept across the tab's 30 s redraws. */
+const beforeOpen = new Set();
+
 /**
  * @param {{ id: number }} s
  * @param {FlakeFile[]} flakes
@@ -159,7 +162,11 @@ function flakeBlock(s, flakes, beforeFix, refresh) {
     beforeFix?.length
       ? h(
           'details',
-          { class: 'flake-before' },
+          {
+            class: 'flake-before',
+            open: beforeOpen.has(s.id) || null,
+            ontoggle: (/** @type {Event} */ e) => (/** @type {HTMLDetailsElement} */ (e.currentTarget).open ? beforeOpen.add(s.id) : beforeOpen.delete(s.id)),
+          },
           h('summary', {}, `${beforeFix.length} file${beforeFix.length === 1 ? '' : 's'} flaked only before ${beforeFix.length === 1 ? 'its' : 'their'} latest fix`),
           h(
             'div',

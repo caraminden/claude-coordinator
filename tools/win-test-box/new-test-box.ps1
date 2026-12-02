@@ -106,17 +106,25 @@ if (-not $existing) {
     Say "Making $vhdPath ($DiskGB GB, grows as it fills)"
     $vhd = New-VHD -Path $vhdPath -SizeBytes ($DiskGB * 1GB) -Dynamic
     $disk = $vhd | Mount-VHD -PassThru | Get-Disk
+    $mnt = $null
     try {
       Initialize-Disk -Number $disk.Number -PartitionStyle GPT
-      $efi = New-Partition -DiskNumber $disk.Number -Size 260MB -GptType '{c12a7328-f81f-11d2-ba4b-00a0c93ec93b}' -AssignDriveLetter
+      # Partitions get folder paths, not drive letters, so Explorer never sees a new drive (no "I:\ is not accessible" popups).
+      $mnt = Join-Path $env:TEMP "citadel-box-mnt-$PID"
+      $w = "$mnt\win"; $s = "$mnt\efi"
+      New-Item -ItemType Directory -Force $w, $s | Out-Null
+      $efi = New-Partition -DiskNumber $disk.Number -Size 260MB -GptType '{c12a7328-f81f-11d2-ba4b-00a0c93ec93b}'
       Format-Volume -Partition $efi -FileSystem FAT32 -NewFileSystemLabel System -Confirm:$false | Out-Null
       New-Partition -DiskNumber $disk.Number -Size 16MB -GptType '{e3c9e316-0b5c-4db8-817d-f92df00215ae}' | Out-Null
-      $win = New-Partition -DiskNumber $disk.Number -UseMaximumSize -AssignDriveLetter
+      $win = New-Partition -DiskNumber $disk.Number -UseMaximumSize
       Format-Volume -Partition $win -FileSystem NTFS -NewFileSystemLabel Windows -Confirm:$false | Out-Null
-      # Re-read: the objects New-Partition returns don't always carry the letter yet.
-      $w = "$((Get-Partition -DiskNumber $disk.Number -PartitionNumber $win.PartitionNumber).DriveLetter):"
-      $s = "$((Get-Partition -DiskNumber $disk.Number -PartitionNumber $efi.PartitionNumber).DriveLetter):"
-      if ($w -eq ':' -or $s -eq ':') { throw 'Windows gave the new disk no drive letters' }
+      foreach ($m in @(@($win, $w), @($efi, $s))) {
+        $part = Get-Partition -DiskNumber $disk.Number -PartitionNumber $m[0].PartitionNumber
+        # Automount may still hand out a letter after the format; drop it so only the folder path remains.
+        if ($part.DriveLetter) { Remove-PartitionAccessPath -DiskNumber $disk.Number -PartitionNumber $part.PartitionNumber -AccessPath "$($part.DriveLetter):\" }
+        Add-PartitionAccessPath -DiskNumber $disk.Number -PartitionNumber $part.PartitionNumber -AccessPath $m[1]
+      }
+      if (-not (Test-Path "$w\") -or -not (Test-Path "$s\")) { throw 'the new disk would not mount at its folders' }
 
       Say "Applying $Edition (about 10 minutes)"
       Expand-WindowsImage -ImagePath $image -Index $index -ApplyPath "$w\" | Out-Null
@@ -206,7 +214,15 @@ if (-not $existing) {
       if ($Bare) { Set-Content -Path "$w\citadel-box\bare.flag" -Value 'bare' -Encoding ASCII }
       if ($NoTailscale) { Set-Content -Path "$w\citadel-box\notailscale.flag" -Value 'relay' -Encoding ASCII }
     } finally {
+      # Remove each folder access path before the dismount, on failure too, then the folders themselves.
+      if ($mnt) {
+        foreach ($f in $w, $s) {
+          Get-Partition -DiskNumber $disk.Number -ErrorAction SilentlyContinue | Where-Object { $_.AccessPaths -contains "$f\" } |
+            ForEach-Object { Remove-PartitionAccessPath -DiskNumber $disk.Number -PartitionNumber $_.PartitionNumber -AccessPath $f -ErrorAction SilentlyContinue }
+        }
+      }
       Dismount-VHD -Path $vhdPath
+      if ($mnt) { Remove-Item $mnt -Recurse -Force -ErrorAction SilentlyContinue }
     }
   } finally {
     Dismount-DiskImage -ImagePath (Resolve-Path $IsoPath) | Out-Null

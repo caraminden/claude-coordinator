@@ -29,6 +29,7 @@ import { GLOBAL_OWNER, type Actor } from '../properties.ts';
 import { checkFolder, citadelOwner, cloneFolder, errorText, GITHUB_OWNER, githubRepoExists, githubUrl, initRepo, pushToGithub, repoName, SOURCES, validOwner, type GithubEnv, type Source } from '../scheme-repo.ts';
 import { personGithub } from '../github-link.ts';
 import { CLOUD_SWITCH, newMark } from '../cloud-pool.ts';
+import { schemeAsks } from '../contraption-asks.ts';
 import { claimName, type Claim } from '../claims.ts';
 import { postCard } from '../ci-armed.ts';
 import { pacific } from '../pacific.ts';
@@ -385,7 +386,10 @@ export async function createMinion(app: App, project: Project, body: Awaited<Ret
   const cloudOff = !app.runner.cloud.on(); // the admin switch (#2193): off, a mark it can't keep is no refusal, the minion runs here
   if (typeof asked === 'string' && !cloudOff) throw new HttpError(400, asked);
   const cloud = typeof asked === 'string' ? null : asked;
+  // The contraption asks it is for (#2604): checked before it is made, linked once it is.
+  const asks = schemeAsks(body.asks, project.id, (a) => store.contraptionAsk(a));
   const { id, notes } = await app.newMinion(project, { title, props, model, effort, build }, session.name);
+  for (const a of asks) store.linkContraptionAsk(a, id);
   if (runsOn) app.runner.runsOn.set(id, runsOn, session.name);
   if (cloud) app.runner.cloud.made(id, cloud, session.name);
   if (cloudOff && asked) notes.push(`Cloud sessions are off for every scheme right now (an admin switch), so it runs at perigee${typeof asked === 'string' ? `; its cloud mark wasn't kept (${asked})` : ''}.`);

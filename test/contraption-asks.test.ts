@@ -11,15 +11,16 @@ import { after, test } from 'node:test';
 import { ASK_UPLOAD_TTL_MS, askSummary, askUploadsDir, README_INBOX_LINE, safeName, saveAskFiles, stageAskUpload, sweepAskUploads } from '../src/contraption-asks.ts';
 import { askHeader } from '../public/askcard.js';
 import { messagePerson } from '../src/access.ts';
+import { Auth } from '../src/auth.ts';
 import { Contraptions } from '../src/contraptions.ts';
 import { Store } from '../src/db.ts';
 import { READ_WAIT_MS } from '../src/db-writer.ts';
 import { projectSharedDir } from '../src/workspace.ts';
-import { bootServer, SECRET, stopTurns, until } from './helpers.ts';
+import { bootServer, PASSWORD, SECRET, stopTurns, until } from './helpers.ts';
 import { json } from './typed.ts';
 
 /** The parts of the asks API's answers these tests read. */
-type AskBody = { error: string; scheme: string; member: boolean; proposal: boolean; files: string[]; sidecar: string };
+type AskBody = { error: string; scheme: string; member: boolean; proposal: boolean; files: string[]; sidecar: string; ask: string };
 
 const root = mkdtempSync(join(tmpdir(), 'contraption-asks-'));
 const data = join(root, 'data');
@@ -155,7 +156,8 @@ test('POST /api/contraptions/asks: key, person, inbox, labels and the Caddy path
   // Josh isn't a Peek Auras member: his feature ask lands, as a proposal only, his clip in his inbox.
   let r = await ask(good);
   assert.equal(r.status, 202);
-  assert.deepEqual(r.body, { scheme: 'Peek Auras', member: false, proposal: true, files: ['inbox/peek-auras/josh/clip.peekclip'] });
+  assert.deepEqual(r.body, { scheme: 'Peek Auras', member: false, proposal: true, files: ['inbox/peek-auras/josh/clip.peekclip'], ask: r.body.ask });
+  assert.match(r.body.ask, /^a[\w-]{12}$/);
   assert.equal(readFileSync(join(shared, 'inbox', 'peek-auras', 'josh', 'clip.peekclip'), 'utf8'), 'CLIP');
   assert.equal(existsSync(join(projectSharedDir(data, Peek.id), '..', 'escape')), false);
   let m = await heard(1);
@@ -173,7 +175,7 @@ test('POST /api/contraptions/asks: key, person, inbox, labels and the Caddy path
 
   // The same name again doesn't overwrite; a non-member's bug is worked as usual.
   r = await ask({ ...good, kind: 'bug', text: 'Clips stop at 3 seconds' });
-  assert.deepEqual(r.body, { scheme: 'Peek Auras', member: false, proposal: false, files: ['inbox/peek-auras/josh/clip-2.peekclip'] });
+  assert.deepEqual(r.body, { scheme: 'Peek Auras', member: false, proposal: false, files: ['inbox/peek-auras/josh/clip-2.peekclip'], ask: r.body.ask });
   m = await heard(2);
   assert.match(m.text, /^A bug report/);
   assert.match(m.text, /a bug .* you may work as usual/);
@@ -182,7 +184,7 @@ test('POST /api/contraptions/asks: key, person, inbox, labels and the Caddy path
 
   // Rachel is a member: labelled as one, no proposal, and no files is fine.
   r = await ask({ person: Rachel.id, kind: 'feature', text: 'A dark theme.\n\nThe aura so far:\n{"a": 1}', summary: '  Dark\ntheme,  please ', item: 'Frost"bite\n' });
-  assert.deepEqual(r.body, { scheme: 'Peek Auras', member: true, proposal: false, files: [] });
+  assert.deepEqual(r.body, { scheme: 'Peek Auras', member: true, proposal: false, files: [], ask: r.body.ask });
   m = await heard(3);
   assert.equal(m.author, 'Contraption Peek Auras, for Rachel, a Peek Auras member');
   assert.doesNotMatch(m.text, /isn't a Peek Auras member|Files they sent/);
@@ -281,7 +283,8 @@ test('POST /api/contraptions/asks with minion (#416): straight to that minion, m
   const brief = { person: Rachel.id, kind: 'feature', minion: acolyte.number, text: 'Brief: rune tooltips.\n\nShow the rune cost.', files: [{ name: 'brief.md', data: b64('# Brief') }] };
   let r = await ask(brief);
   assert.equal(r.status, 202, JSON.stringify(r.body));
-  assert.deepEqual(r.body, { scheme: 'Theory of Crafting', minion: 1, member: true, proposal: false, files: ['inbox/toc/rachel/brief.md'] });
+  assert.deepEqual(r.body, { scheme: 'Theory of Crafting', minion: 1, member: true, proposal: false, files: ['inbox/toc/rachel/brief.md'], ask: r.body.ask });
+  const brief1 = r.body.ask;
   assert.equal(readFileSync(join(projectSharedDir(data, ToC.id), 'inbox', 'toc', 'rachel', 'brief.md'), 'utf8'), '# Brief');
   const m = (await until('the brief in #1', () => said(acolyte.id)[0]))!;
   // Her own name, so the turn runs as her (runner.turnPerson goes by author), on her Claude and GitHub.
@@ -322,6 +325,76 @@ test('POST /api/contraptions/asks with minion (#416): straight to that minion, m
   await until('the eight more asks in #1', () => said(acolyte.id).length >= 9);
   assert.equal(said(acolyte.id).filter((e) => e.text.includes('one too many')).length, 0);
   assert.equal(said(acolyte.id).length, 9);
+  // Each ask straight to a minion is linked to it already (#2604), and its message says nothing about linking.
+  const linked = await fetch(`${srv.base}/api/contraptions/asks?person=${Rachel.id}&ids=${brief1}`, { headers: { Authorization: `Bearer ${tocKey}` } });
+  assert.deepEqual(await linked.json(), { asks: [{ id: brief1, minions: [acolyte.number] }] });
+  assert.doesNotMatch(m.text, /Ask id/);
+});
+
+test('ask ids (#2604): a Taskmaster starts or links minions for an ask, and only its own contraption reads them', { timeout: 60_000 }, async () => {
+  const Lairs = store.createProject('Lairs', null, Cara.id);
+  store.addMember(Lairs.id, Rachel.id);
+  const lairs = keys.register({ name: 'lairs', title: 'Lairs', port: 9105, icon: null, home_scheme: Lairs.id, open_paths: '[]', default_model: null, turn_cap: null });
+  const other = keys.register({ name: 'lairs-two', title: 'Lairs Two', port: 9106, icon: null, home_scheme: Lairs.id, open_paths: '[]', default_model: null, turn_cap: null });
+  for (const c of [lairs, other]) for (const u of [Josh, Rachel]) store.setContraptionUser(c.id, u.id, true, Cara.id);
+  const keyOf = (name: string) => readFileSync(join(data, 'contraptions', name, 'contraption.key'), 'utf8');
+  const tm = store.createTicket({ project_id: Lairs.id, kind: 'coordinator', title: 'Taskmaster', permission_mode: 'default', created_by: 'Cara' });
+  const onIt = store.createTicket({ project_id: Lairs.id, title: 'Already on it', permission_mode: 'bypassPermissions', created_by: 'Cara' });
+  // Peek Auras' Taskmaster, to show an ask sent to Lairs isn't another scheme's to link.
+  const peekTm = store.getCoordinator(Peek.id) ?? store.createTicket({ project_id: Peek.id, kind: 'coordinator', title: 'Taskmaster', permission_mode: 'default', created_by: 'Cara' });
+  const srv = await server();
+  const tokens = new Auth(PASSWORD, SECRET);
+  const call = async (path: string, init: { key?: string; token?: string; body?: object } = {}) => {
+    const res = await fetch(srv.base + path, {
+      method: init.body ? 'POST' : 'GET',
+      headers: { Authorization: `Bearer ${init.key ?? init.token}`, 'Content-Type': 'application/json' },
+      body: init.body && JSON.stringify(init.body),
+    });
+    return { status: res.status, body: await json<AskBody & { asks: { id: string; minions: number[] }[]; number: number; minions: number[]; changed: boolean }>(res) };
+  };
+  const read = (ids: string, key = keyOf('lairs'), person = Rachel.id) => call(`/api/contraptions/asks?person=${person}&ids=${ids}`, { key });
+
+  // A feature ask answers its id, and the Taskmaster's message quotes it with how to link it.
+  const sent = await call('/api/contraptions/asks', { key: keyOf('lairs'), body: { person: Rachel.id, kind: 'feature', text: 'Show who has my ask.' } });
+  assert.equal(sent.status, 202, JSON.stringify(sent.body));
+  const id = sent.body.ask;
+  assert.match(id, /^a[\w-]{12}$/);
+  const msg = (await until('the ask in the Taskmaster', () => store.listEvents(tm.id).find((e) => e.kind === 'user_message')))!;
+  assert.match(JSON.parse(msg.data).text, new RegExp(`Ask id: ${id}\\. Pass asks: \\["${id}"\\] to create_ticket`));
+  assert.deepEqual((await read(id)).body, { asks: [{ id, minions: [] }] });
+
+  // The Taskmaster starts a minion with it, and links one already on it; a repeat link changes nothing.
+  const tmToken = tokens.agentToken(tm.id);
+  const made = await call(`/api/projects/${Lairs.id}/tickets`, { token: tmToken, body: { title: 'Ask list', message: 'build it', model: 'claude-sonnet-5-5', effort: 'low', properties: { type: 'feature' }, asks: [id] } });
+  assert.equal(made.status, 201, JSON.stringify(made.body));
+  let link = await call(`/api/projects/${Lairs.id}/contraption-asks`, { token: tmToken, body: { ask: id, minion: onIt.number } });
+  assert.equal(link.status, 200, JSON.stringify(link.body));
+  assert.deepEqual(link.body.minions, [made.body.number, onIt.number]);
+  link = await call(`/api/projects/${Lairs.id}/contraption-asks`, { token: tmToken, body: { ask: id, minion: onIt.number } });
+  assert.equal(link.body.changed, false);
+  assert.deepEqual((await read(id)).body, { asks: [{ id, minions: [made.body.number, onIt.number] }] });
+
+  // An unknown id is left out, repeats are dropped; a bad id is a 400 and a non-member a 403, as the minions read.
+  assert.deepEqual((await read(`${id},aAAAAAAAAAAAA,${id}`)).body, { asks: [{ id, minions: [made.body.number, onIt.number] }] });
+  assert.equal((await read('12')).status, 400);
+  assert.equal((await read(id, keyOf('lairs'), Josh.id)).status, 403);
+  // Another contraption with the same home scheme reads nothing of it.
+  assert.deepEqual((await read(id, keyOf('lairs-two'))).body, { asks: [] });
+
+  // Another scheme's Taskmaster can't link it, nor start a minion with it; nothing is made.
+  const peekToken = tokens.agentToken(peekTm.id);
+  assert.equal((await call(`/api/projects/${Peek.id}/contraption-asks`, { token: peekToken, body: { ask: id, minion: 1 } })).status, 404);
+  const before = store.listTickets(Peek.id).length;
+  const refused = await call(`/api/projects/${Peek.id}/tickets`, { token: peekToken, body: { title: 'x', message: 'x', model: 'claude-sonnet-5-5', effort: 'low', properties: { type: 'feature' }, asks: [id] } });
+  assert.equal(refused.status, 404, JSON.stringify(refused.body));
+  assert.equal(store.listTickets(Peek.id).length, before);
+  // A minion isn't a Taskmaster; a minion number from another scheme is none.
+  assert.equal((await call(`/api/projects/${Lairs.id}/contraption-asks`, { token: tokens.agentToken(onIt.id), body: { ask: id, minion: onIt.number } })).status, 403);
+  assert.equal((await call(`/api/projects/${Lairs.id}/contraption-asks`, { token: tmToken, body: { ask: id, minion: 99 } })).status, 404);
+
+  // Unlinking takes it off the read.
+  link = await call(`/api/projects/${Lairs.id}/contraption-asks`, { token: tmToken, body: { ask: id, minion: onIt.number, remove: true } });
+  assert.deepEqual([link.body.changed, link.body.minions], [true, [made.body.number]]);
 });
 
 test("an ask to the Taskmaster runs on its asker's login, split or not (#1449 P1)", { timeout: 60_000 }, async () => {

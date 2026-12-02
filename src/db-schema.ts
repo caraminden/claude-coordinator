@@ -1074,6 +1074,23 @@ CREATE TABLE IF NOT EXISTS app_requests (
 );
 CREATE INDEX IF NOT EXISTS app_requests_ticket ON app_requests(ticket_id, status);
 CREATE INDEX IF NOT EXISTS app_requests_app ON app_requests(contraption, status);
+-- Contraption asks (#2604): each bug or feature ask a contraption sends its home scheme (src/routes/contraptions.ts) gets an
+-- id, and the minions a Taskmaster starts with it (create_ticket's asks) or links later (link_ask). Data asks get none.
+CREATE TABLE IF NOT EXISTS contraption_asks (
+  id TEXT PRIMARY KEY,
+  contraption_id INTEGER NOT NULL,
+  project_id INTEGER NOT NULL,
+  person_id INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS contraption_asks_app ON contraption_asks(contraption_id);
+CREATE TABLE IF NOT EXISTS contraption_ask_minions (
+  ask_id TEXT NOT NULL,
+  ticket_id INTEGER NOT NULL,
+  linked_at INTEGER NOT NULL,
+  PRIMARY KEY (ask_id, ticket_id)
+);
 -- App chats' and reviews' turns on a person's API key (#2489): they have no minion, so no turns row, yet count against the key's cap
 -- (ClaudeLink.apiSpent sums these with the turns rows on the API account). payer is null for the server login, as on turns.
 CREATE TABLE IF NOT EXISTS api_spend (

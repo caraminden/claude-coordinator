@@ -174,6 +174,7 @@ export const CREATE_TICKET = {
         description:
           'What the brief expects this minion to cost, in dollars (its "Expected cost: ~$N" line, citadel:briefing part 8; left out, that line is read). Its budget alarms count from the larger of this and the usual cost; over $50 no turn runs until a person answers its start card (Start, or Split first): it isn\'t sealed but shows as waiting on a person, and messages to it are held until it starts.',
       },
+      asks: { type: 'array', items: { type: 'string' }, maxItems: 20, description: "The ids of the contraption asks it works on (an ask's message gives its id): the app then shows this minion for them. Link one later with link_ask." },
       not_duplicate: { type: 'boolean', description: 'true when create_ticket refused because open minions looked like the same work, or one open or closed in the last 3 days started from the same handoff file, and you checked it is not the same work' },
     },
     // properties is asked for but not required, so a client holding an older schema isn't refused before the fallback below.
@@ -664,6 +665,7 @@ export async function runMinionsTool(name: string, args: Record<string, unknown>
         media: args.media ?? undefined,
         expected_cost: args.expected_cost ?? null,
         not_duplicate: args.not_duplicate === true || undefined,
+        asks: args.asks ?? undefined,
       });
       const fallback = untyped ? [`No type was given, so it is type: other for now. Set the right one with set_properties (ticket_id ${t.number}), and pass properties: { type: … } to create_ticket next time.`] : [];
       const absent = args.start_after == null ? [] : missingShared(args.message).map((path) => `Warning: the brief names ${path}, which does not exist. Unless a minion ahead of #${t.number} writes it, send it the right path (message_ticket).`);

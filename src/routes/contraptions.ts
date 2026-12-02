@@ -12,7 +12,7 @@ import { APP_NAME } from '../appname.ts';
 import { adminAskRefusal } from '../access.ts';
 import { AGENT_NAME } from '../auth.ts';
 import { checkFileWakes } from '../file-wake.ts';
-import { ASK_FILES_MAX, ASK_ITEM_MAX, ASK_SUMMARY_MAX, ASK_UPLOAD_MAX, ASK_UPLOAD_PENDING_MAX, askFiles, askLine, askMessage, askSummary, askUploadsDir, findAskUpload, pendingUploadBytes, saveAskFiles, stageAskUpload, sweepAskUploads } from '../contraption-asks.ts';
+import { ASK_FILES_MAX, ASK_ID, ASK_ITEM_MAX, ASK_SUMMARY_MAX, ASK_UPLOAD_MAX, ASK_UPLOAD_PENDING_MAX, askFiles, askLine, askMessage, askSummary, askUploadsDir, findAskUpload, newAskId, pendingUploadBytes, saveAskFiles, schemeAsks, stageAskUpload, sweepAskUploads } from '../contraption-asks.ts';
 import { AUDIT_DAYS, parseTurn, TurnError } from '../contraption-turns.ts';
 import { loadImages } from '../turn-images.ts';
 import { listMedia, mcpMessage, mediaDir, mediaFile, mediaTools, MEDIA_TYPE, runMediaTool } from '../contraption-media.ts';
@@ -26,7 +26,7 @@ import { mandateItem, SCHEME_CALLER } from '../mandate-items.ts';
 import { relay } from '../relay.ts';
 import { adoptApp, makeApp } from '../make-app.ts';
 import { pushToPeople } from '../fcm.ts';
-import type { ContraptionRow, Ticket } from '../db.ts';
+import type { ContraptionRow, Project, Ticket, User } from '../db.ts';
 import { HttpError, isInt, json, oneOf, ownWrites, readJson, send, SECURITY_HEADERS, str, type App, type Ctx, type Route } from '../http.ts';
 import { GLOBAL_OWNER } from '../properties.ts';
 import { projectSharedDir } from '../workspace.ts';
@@ -292,6 +292,11 @@ function memberHome(app: App, c: ContraptionRow, url: URL) {
   return scheme;
 }
 
+/** A bug or feature ask's row (#2604), and its id for the answer and the Taskmaster's message. */
+function fileAsk(app: App, c: ContraptionRow, scheme: Project, person: User, kind: 'bug' | 'feature') {
+  return app.store.addContraptionAsk({ id: newAskId(), contraption_id: c.id, project_id: scheme.id, person_id: person.id, kind });
+}
+
 /** A minion as a contraption sees it (#421): what the minions list shows, never chat text. */
 function minionProgress(app: App, t: Ticket) {
   const card = t.status === 'closed' ? null : app.store.openCardAt(t.id);
@@ -348,6 +353,25 @@ export const contraptionRoutes: Route[] = [
     who: ['taskmaster'],
     refuse: "Only a scheme's Taskmaster makes an app",
     handler: async ({ req, res, app, project, caller, session }) => json(res, 201, await makeApp(app, project, caller!, session.name, await readJson(req))),
+  },
+  // link_ask (#2604): a scheme's Taskmaster links one of its contraption asks to a minion it didn't start with it, or unlinks it.
+  {
+    method: 'POST',
+    path: '/api/projects/:project/contraption-asks',
+    who: ['taskmaster'],
+    refuse: "Only a scheme's Taskmaster links asks",
+    async handler({ req, res, app, project }) {
+      const body = (await readJson(req)) ?? {};
+      if (typeof body.ask !== 'string' || !ASK_ID.test(body.ask)) throw new HttpError(400, "ask must be an ask id, as an ask's message gives it");
+      const [ask] = schemeAsks([body.ask], project.id, (a) => app.store.contraptionAsk(a));
+      if (!isInt(body.minion) || body.minion < 1) throw new HttpError(400, 'minion must be a minion number');
+      const t = app.store.getTicketByNumber(project.id, body.minion);
+      if (!t || t.kind === 'coordinator') throw new HttpError(404, `No minion #${body.minion} in ${project.name}`);
+      const remove = body.remove === true;
+      const changed = app.store.linkContraptionAsk(ask, t.id, remove);
+      const minions = app.store.contraptionAskMinions(app.store.contraptionAsk(ask)!.contraption_id, [ask])[0].minions;
+      return json(res, 200, { ask, minion: t.number, linked: !remove, changed, minions });
+    },
   },
   // adopt_app (#1624): the same Taskmaster, on a member's turn, registers an app already on its repo's main and starts its deploy.
   {
@@ -451,6 +475,14 @@ export const contraptionRoutes: Route[] = [
       return t && t.kind !== 'coordinator' ? [minionProgress(app, t)] : [];
     });
     return jsonTagged(req, res, { minions });
+  }),
+  // Which minions have this app's asks (#2604): the ones a Taskmaster started with or linked to each id. Members only, as minions are.
+  fromContraption('GET', '/api/contraptions/asks', ({ req, res, app, url }, c) => {
+    memberHome(app, c, url);
+    const raw = url.searchParams.get('ids') ?? '';
+    const ids = raw.split(',');
+    if (!raw || ids.length > MINIONS_MAX || ids.some((id) => !ASK_ID.test(id))) throw new HttpError(400, `ids must be 1 to ${MINIONS_MAX} ask ids, comma-separated`);
+    return jsonTagged(req, res, { asks: app.store.contraptionAskMinions(c.id, [...new Set(ids)]) });
   }),
   fromContraption('GET', '/api/contraptions/minions/:number', ({ req, res, app, url, params }, c) => {
     const scheme = memberHome(app, c, url);
@@ -891,21 +923,24 @@ export const contraptionRoutes: Route[] = [
         askTimes.set(key, [...recent, Date.now()]);
         const paths = await saveAskFiles(shared, c.name, person.login, files);
         if (app.outbox) void checkFileWakes(app.store, app.outbox, app.dataDir, scheme.id); // wake_when_file
+        const id = fileAsk(app, c, scheme, person, kind);
+        app.store.linkContraptionAsk(id, t.id);
         const ask = askMessage(c, scheme, person, member, kind, text!, paths, item);
         // Under the person's own name, so the turn runs as them (runner.turnPerson goes by author); never typed, so never a go to merge.
         app.runner.send(t.id, person.name, ask.text, [], { asker: person.id, hold: true, ask: { kind, contraption: c.title, person: person.name, member, summary, ...(item ? { item } : {}) } });
-        return json(res, 202, { scheme: scheme.name, minion: t.number, member, proposal: false, files: paths });
+        return json(res, 202, { scheme: scheme.name, minion: t.number, member, proposal: false, files: paths, ask: id });
       }
       // The asker's own Taskmaster there once split (#919), else the Overlord: an ask never splits a scheme.
       const taskmaster = app.store.coordinatorFor(scheme.id, person.id) ?? (await ensureCoordinator(app, scheme));
       askTimes.set(key, [...recent, Date.now()]);
       const paths = await saveAskFiles(shared, c.name, person.login, files);
       if (app.outbox) void checkFileWakes(app.store, app.outbox, app.dataDir, scheme.id); // wake_when_file
-      const ask = askMessage(c, scheme, person, member, kind, text!, paths, item);
+      const id = fileAsk(app, c, scheme, person, kind);
+      const ask = askMessage(c, scheme, person, member, kind, text!, paths, item, id);
       // The chat shows the ask collapsed to a header and its summary (public/askcard.js); the turn reads the whole text.
       const shown = { kind, contraption: c.title, person: person.name, member, summary, ...(item ? { item } : {}) };
       app.runner.send(taskmaster.id, ask.author, ask.text, [], { asker: person.id, ask: shown });
-      return json(res, 202, { scheme: scheme.name, member, proposal: !member && kind === 'feature', files: paths });
+      return json(res, 202, { scheme: scheme.name, member, proposal: !member && kind === 'feature', files: paths, ask: id });
     },
   },
 ];

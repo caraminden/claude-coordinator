@@ -2,6 +2,9 @@
 import type { ContraptionErrorRow, ContraptionRow, ContraptionSession, ContraptionTurnRow, NewContraption, TurnAuditRow } from '../db-rows.ts';
 import type { Store } from '../db.ts';
 
+/** A contraption's bug or feature ask (#2604), sent to its home scheme `project_id`. */
+export type ContraptionAsk = { id: string; contraption_id: number; project_id: number; person_id: number; kind: string; created_at: number };
+
 export const contraptionQueries = {
   listContraptions(this: Store): ContraptionRow[] {
     return this.db.prepare('SELECT * FROM contraptions ORDER BY title COLLATE NOCASE').all() as unknown as ContraptionRow[];
@@ -164,5 +167,38 @@ export const contraptionQueries = {
       .prepare(`SELECT t.started_at, u.name AS person, t.outcome, coalesce(t.input_tokens, 0) + coalesce(t.output_tokens, 0) + coalesce(t.cache_read_tokens, 0) + coalesce(t.cache_write_tokens, 0) AS tokens
       FROM contraption_turns t JOIN users u ON u.id = t.user_id WHERE t.contraption_id = ? AND t.started_at >= ? ORDER BY t.started_at`)
       .all(contraptionId, since) as unknown as { started_at: number; person: string; outcome: string | null; tokens: number }[];
+  },
+
+  /** A bug or feature ask a contraption sent (#2604): its id, for the minions a Taskmaster starts or links for it. */
+  addContraptionAsk(this: Store, a: Omit<ContraptionAsk, 'created_at'>): string {
+    this.db.prepare('INSERT INTO contraption_asks (id, contraption_id, project_id, person_id, kind, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(a.id, a.contraption_id, a.project_id, a.person_id, a.kind, Date.now());
+    return a.id; // on the server's thread (VALUE_WRITES), so the link and the asks read right after see it
+  },
+
+  contraptionAsk(this: Store, id: string): ContraptionAsk | undefined {
+    return this.db.prepare('SELECT * FROM contraption_asks WHERE id = ?').get(id) as ContraptionAsk | undefined;
+  },
+
+  /** Link an ask to a minion, or with `remove` unlink it; false when nothing changed. */
+  linkContraptionAsk(this: Store, ask: string, ticketId: number, remove = false): boolean {
+    const sql = remove ? 'DELETE FROM contraption_ask_minions WHERE ask_id = ? AND ticket_id = ?' : 'INSERT OR IGNORE INTO contraption_ask_minions (ask_id, ticket_id, linked_at) VALUES (?, ?, ?)';
+    return (remove ? this.db.prepare(sql).run(ask, ticketId) : this.db.prepare(sql).run(ask, ticketId, Date.now())).changes === 1;
+  },
+
+  /** One contraption's asks among `ids`, each with its minions' numbers in link order; ids it didn't send are left out. */
+  contraptionAskMinions(this: Store, contraptionId: number, ids: string[]): { id: string; minions: number[] }[] {
+    if (!ids.length) return [];
+    const rows = this.db
+      .prepare(
+        `SELECT a.id, t.number FROM contraption_asks a LEFT JOIN contraption_ask_minions l ON l.ask_id = a.id LEFT JOIN tickets t ON t.id = l.ticket_id
+         WHERE a.contraption_id = ? AND a.id IN (${ids.map(() => '?').join(',')}) ORDER BY l.linked_at, t.number`,
+      )
+      .all(contraptionId, ...ids) as { id: string; number: number | null }[];
+    const by = new Map<string, number[]>();
+    for (const r of rows) {
+      if (!by.has(r.id)) by.set(r.id, []);
+      if (r.number !== null) by.get(r.id)!.push(r.number);
+    }
+    return ids.flatMap((id) => (by.has(id) ? [{ id, minions: by.get(id)! }] : []));
   },
 };

@@ -339,6 +339,16 @@
   "m1": "403 A minion may only update itself",
   "m2": "403 A minion may only update itself"
  },
+ "GET /api/contraptions/asks": {
+  "anon": "401 Unknown contraption key: send the one in its key folder (contraption.key) as Authorization: Bearer",
+  "person": "403 Only a contraption's own server may call this, on Citadel's machine, not through the web",
+  "member": "403 Only a contraption's own server may call this, on Citadel's machine, not through the web",
+  "outsider": "403 Only a contraption's own server may call this, on Citadel's machine, not through the web",
+  "tmA": "401 Unknown contraption key: send the one in its key folder (contraption.key) as Authorization: Bearer",
+  "tmB": "401 Unknown contraption key: send the one in its key folder (contraption.key) as Authorization: Bearer",
+  "m1": "401 Unknown contraption key: send the one in its key folder (contraption.key) as Authorization: Bearer",
+  "m2": "401 Unknown contraption key: send the one in its key folder (contraption.key) as Authorization: Bearer"
+ },
  "POST /api/contraptions/asks": {
   "anon": "401 Unknown contraption key: send the one in its key folder (contraption.key) as Authorization: Bearer",
   "person": "403 Only a contraption's own server may call this, on Citadel's machine, not through the web",
@@ -2619,6 +2629,16 @@
   "tmB": "403 Outside this Taskmaster's scheme",
   "m1": "200",
   "m2": "200"
+ },
+ "POST /api/projects/:p/contraption-asks": {
+  "anon": "401 Not logged in",
+  "person": "403 Only a scheme's Taskmaster links asks",
+  "member": "403 Only a scheme's Taskmaster links asks",
+  "outsider": "403 Only a scheme's Taskmaster links asks",
+  "tmA": "400 ask must be an ask id, as an ask's message gives it",
+  "tmB": "403 Outside this Taskmaster's scheme",
+  "m1": "403 A minion may only update itself",
+  "m2": "403 A minion may only update itself"
  },
  "GET /api/projects/:p/contraption-turns": {
   "anon": "401 Not logged in",

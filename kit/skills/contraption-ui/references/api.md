@@ -630,7 +630,8 @@ Authorization: Bearer <contraption.key>
 - **Bug and feature** go into the home scheme Taskmaster's chat, waking it, labelled with your app,
   the person and whether they're a member of that scheme. A non-member's feature ask is a proposal
   only, built once a member says go; their bug reports are worked as usual. Answers `202 { scheme,
-  member, proposal, files }`. Your app never sees the Taskmaster's reply.
+  member, proposal, files, ask }`. Your app never sees the Taskmaster's reply, but `ask` (an id like
+  `aZ3k9q_Lm2xY`) tells you which minions take it on (below).
 - **Straight to a minion** (`minion: N`): the ask goes into minion #N's chat under the person's
   name, with the same header and summary, and wakes it as their message would: the turn runs as
   them; if a turn is running it waits for the next one. The Taskmaster isn't told or woken. `kind` stays required and only labels it
@@ -638,7 +639,7 @@ Authorization: Bearer <contraption.key>
   403, since their feature ask is only a proposal. 404 when the home scheme has no minion #N (a
   number from another scheme counts as none); 409 when #N is dismissed, which stays dismissed until
   a person reopens it. A minion sealed on `start_after` answers the ask but keeps its brief held.
-  Answers `202 { scheme, minion, member: true, proposal: false, files }`. It shares the bug and
+  Answers `202 { scheme, minion, member: true, proposal: false, files, ask }`, the ask already linked to #N. It shares the bug and
   feature rate limit, and isn't a go to ship: only words a person types in Citadel are.
 - **Data** only files: no message, no wake. It writes a `<time>-ask.json` beside the files holding
   `{ contraption, person, item, summary, text, files, at }`. It needs at least one of files, text,
@@ -674,6 +675,23 @@ Authorization: Bearer <contraption.key>
   not yet sent with an ask (429 past any of them, also when a body without a Content-Length runs
   past the room mid-stream; nothing of it is kept). Held in memory, so a Citadel restart resets the counts.
 - `409` when your app has no home scheme.
+
+### Which minions have an ask: `GET /api/contraptions/asks?person=<sub>&ids=<id>,<id>`
+
+Each bug or feature ask's `ask` id rides in the Taskmaster's message, which tells it to pass the id
+when it starts a minion for the ask, or to link a minion already on it; an ask sent straight to a
+minion is linked to that minion. One ask can end up with several minions. This read answers
+`200 { asks: [{ id, minions: [12, 14] }] }` (tested): each id in the order asked, repeats dropped,
+with its minions' numbers in the order they were linked (`[]` until the Taskmaster starts one).
+Follow each with `GET /api/contraptions/minions` (below) for working, sealed or shipped.
+
+- Only your app's own asks: an id another app sent, or none sent, is left out.
+- **Members only**, as the minions read: 403 for a person who isn't a member of your home scheme
+  or your app isn't enabled for, 409 with no home scheme.
+- 1 to 50 ids, each as the ask answered it, else 400. `ETag` and `304` as below.
+- Data asks have no id. Asks sent before 2026-12-01 have none either and stay unlinked: there is
+  nothing to look them up by.
+- A Taskmaster links by hand, so the list can lag the work, or miss a minion it forgot to link.
 
 ## Your home scheme and its minions
 
@@ -1270,6 +1288,9 @@ red would hold a real release. So name what your updater gates on.
 
 Newest first.
 
+- **2026-12-01:** A bug or feature ask answers an `ask` id, and `GET /api/contraptions/asks?person=&ids=` says
+  which minions of your home scheme took each one ("Which minions have an ask"). The fake Citadel answers both;
+  `fake.linkAsk(ask, minion)` plays the Taskmaster linking one, and `fake.askMinions` holds the links.
 - **2026-12-01:** A person signed in to Gemini also gets `generate_image_gemini` on media turns, PNGs on
   their Google AI plan, refused with `gemini_over_pace` or `gemini_not_ready` ("Media").
 - **2026-12-01:** Turns can run on Gemini: a Gemini model id, or the person's Gemini switch, as with Codex

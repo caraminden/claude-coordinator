@@ -392,6 +392,7 @@ export const SCHEMA_HISTORY = [
   [140, "api_spend: app chats' and reviews' turns on a person's API key, counted against its cap (#2489)"],
   [141, "pool_jobs.mem_gb: each job's runner's memory peak, for its kind's measured memory size (friends' PCs F5, #2415)"],
   [142, "pool_jobs.trace and pool_would: each job's run step by step, and where the profile model, watching only, would have started each pool job (#2542)"],
+  [143, 'contraption_asks and contraption_ask_minions: an id for each bug or feature ask from a contraption, and the minions started or linked for it (#2604)'],
 ] as const;
 export const SCHEMA_VERSION = SCHEMA_HISTORY.at(-1)![0];
 

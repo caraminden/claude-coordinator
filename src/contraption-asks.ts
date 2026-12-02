@@ -231,6 +231,19 @@ function noteInbox(shared: string) {
   writeFileSync(path, lines.join('\n'));
 }
 
+/** A new ask's id (#2604): 12 URL-safe characters, never a number, so it can't pass for a minion's. */
+export const newAskId = () => `a${randomBytes(9).toString('base64url')}`;
+/** What an ask id looks like, for reads and links. */
+export const ASK_ID = /^a[\w-]{12}$/;
+
+/** create_ticket's `asks` (#2604): up to 20 ask ids this scheme was sent, each checked by `find`. */
+export function schemeAsks(v: unknown, project: number, find: (id: string) => { project_id: number } | undefined): string[] {
+  if (v === undefined || v === null) return [];
+  if (!Array.isArray(v) || v.length > 20 || v.some((id) => typeof id !== 'string' || !ASK_ID.test(id))) throw new HttpError(400, "asks must be up to 20 ask ids, as an ask's message gives them");
+  for (const id of v) if (find(id)?.project_id !== project) throw new HttpError(404, `No ask ${id} was sent to this scheme`);
+  return [...new Set(v as string[])];
+}
+
 /** The most an ask's summary may be, and its item (the aura or thing it's about). */
 export const ASK_SUMMARY_MAX = 200;
 export const ASK_ITEM_MAX = 100;
@@ -258,7 +271,7 @@ const label = (s: string) => (/[,"[\]\n]/.test(s) ? JSON.stringify(s) : s);
  * The ask as it reaches the home scheme's Taskmaster: who sent it (the label) and what to do with it.
  * The person's words come quoted as data; the handling note is outside the quote, so it can't be forged.
  */
-export function askMessage(c: ContraptionRow, scheme: Project, person: User, member: boolean, kind: 'bug' | 'feature', text: string, files: string[], item: string | null = null) {
+export function askMessage(c: ContraptionRow, scheme: Project, person: User, member: boolean, kind: 'bug' | 'feature', text: string, files: string[], item: string | null = null, ask: string | null = null) {
   const who = `${person.name} (${person.login})`;
   // The item is the contraption's word (an aura's name, say), quoted so it can't pass for the label.
   const about = item ? ` about ${JSON.stringify(item)}` : '';
@@ -271,6 +284,8 @@ export function askMessage(c: ContraptionRow, scheme: Project, person: User, mem
         : `${person.name} isn't a ${scheme.name} member: a bug (${c.title} broken, or doing what its own rules or docs say it shouldn't) you may work as usual, but if this is really new or changed behaviour, it is a proposal only, built once a ${scheme.name} member says go.`,
     );
   }
+  // Only the Taskmaster's copy says how to link: an ask sent straight to a minion is linked to it already.
+  if (ask) lines.push(`Ask id: ${ask}. Pass asks: ["${ask}"] to create_ticket for each minion you start for it, or link_ask it to a minion already on it, so ${c.title} can show which minions have it.`);
   lines.push(`The contraption doesn't see your reply here.`);
   return {
     author: `Contraption ${label(c.title)}, for ${label(person.name)}, ${member ? 'a' : 'not a'} ${scheme.name} member`,

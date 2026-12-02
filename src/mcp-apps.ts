@@ -75,6 +75,15 @@ export const APP_TOOLS = [
       required: ['name', 'login', 'enabled'],
     },
   },
+  {
+    name: 'link_ask',
+    description: "Link a contraption's ask (its message gives the id) to a minion of this scheme already working on it, so the app shows that minion for it; one ask can have several. For a minion you start for it, pass asks to create_ticket instead. remove: true unlinks a wrong one.",
+    inputSchema: {
+      type: 'object',
+      properties: { ask: { type: 'string', description: 'The ask id, like aZ3k9q_Lm2xY.' }, minion: { type: 'integer', description: 'The minion number.' }, remove: { type: 'boolean' } },
+      required: ['ask', 'minion'],
+    },
+  },
 ];
 
 // Settings → Contraptions as tools (#246): the same admin routes, for this Taskmaster on a turn an admin asked for (#255).
@@ -286,6 +295,11 @@ export async function runAppsTool(name: string, args: Record<string, unknown>): 
     case 'make_app': {
       const m = await call('POST', `/api/projects/${C().PROJECT}/apps`, { name: args.name, title: args.title, idea: args.idea });
       return `Made ${m.name}: #${m.minion} ships it and builds the idea (its branch already holds the app, ${m.files} files${m.workflow ? ', its CI workflow included' : ', no CI workflow: this scheme has no runner'}). It is registered on port ${m.port}, deploys from apps/${m.name}/, and is on for this scheme's members. Name the minion as #${m.minion} in your reply.`;
+    }
+    case 'link_ask': {
+      const r = await call<{ ask: string; minion: number; linked: boolean; changed: boolean; minions: number[] }>('POST', `/api/projects/${C().PROJECT}/contraption-asks`, { ask: args.ask, minion: args.minion, ...(args.remove === true ? { remove: true } : {}) });
+      const did = r.changed ? (r.linked ? 'Linked' : 'Unlinked') : r.linked ? 'Already linked:' : 'Was not linked:';
+      return `${did} ask ${r.ask} and #${r.minion}. Its minions now: ${r.minions.length ? r.minions.map((n) => `#${n}`).join(', ') : 'none'}.`;
     }
     case 'adopt_app': {
       const a = await call<{ name: string; port: number; subdir?: string; icon?: string; deployError?: string }>('POST', `/api/projects/${C().PROJECT}/apps/adopt`, { name: args.name, title: args.title, folder: args.folder ?? '', repo: args.repo });

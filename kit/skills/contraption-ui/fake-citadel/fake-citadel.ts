@@ -3,8 +3,8 @@
 // X-Citadel-Identity header a page request would carry. Node 24+, no dependencies.
 //
 // It answers the calls `references/api.md` describes, with the same statuses and body shapes:
-//   turns (SSE, scripted), cancel, messages, verdict, sessions, media + openrouter, spend, asks (and asks/files uploads), home,
-//   minions, relay, push (each enabled person has one phone, and every send reaches it), and requests from minions:
+//   turns (SSE, scripted), cancel, messages, verdict, sessions, media + openrouter, spend, asks (and asks/files uploads, and which
+//   minions have them: `fake.linkAsk` plays the Taskmaster linking one), home, minions, relay, push (each enabled person has one phone, and every send reaches it), and requests from minions:
 //   `fake.request(origin, …)` sends your app one as Citadel would, and the /api/contraptions/requests callbacks end it.
 // Citadel's own repo runs it against the real API (test/fake-citadel-contract.test.ts), so the two can't
 // drift. What it leaves out: the audit, caps, containers, jobs, embeddings and secrets; a call to one of
@@ -126,6 +126,10 @@ export interface FakeCitadel {
   messages: { turn: string; person: number; text: string }[];
   verdicts: { turn: string; verdict: string; reason?: string }[];
   asks: Record<string, unknown>[];
+  /** Each bug or feature ask's id (from its 202) to the minions linked to it, as GET /api/contraptions/asks reads them. */
+  askMinions: Record<string, number[]>;
+  /** A Taskmaster starting minion `minion` for an ask, or linking it with link_ask: the asks read then lists it. */
+  linkAsk(ask: string, minion: number): void;
   spend: Record<string, unknown>[];
   /** POST /api/contraptions/push bodies that passed its checks, with the logins it skipped. */
   pushes: { to: string[]; title?: string; body?: string; open?: string; tag?: string; data?: Record<string, string>; skipped: string[] }[];
@@ -225,6 +229,12 @@ export async function startFakeCitadel(opts: FakeOptions): Promise<FakeCitadel> 
     messages: [],
     verdicts: [],
     asks: [],
+    askMinions: {},
+    linkAsk: (ask, minion) => {
+      const linked = f.askMinions[ask];
+      if (!linked) throw new Error(`fake Citadel: no ask ${ask}`);
+      if (!linked.includes(minion)) linked.push(minion);
+    },
     spend: [],
     pushes: [],
     relayed: [],
@@ -449,8 +459,19 @@ export async function startFakeCitadel(opts: FakeOptions): Promise<FakeCitadel> 
         f.asks.push(b);
         const files = named.map((name) => `inbox/${opts.app}/${p.login}/${name}`);
         if (b.kind === 'data') return json(res, 202, { scheme: home.id, member: !!p.member, proposal: false, files, sidecar: `inbox/${opts.app}/${p.login}/${Date.now()}-ask.json` });
-        if (b.minion != null) return json(res, 202, { scheme: home.id, minion: b.minion, member: true, proposal: false, files });
-        return json(res, 202, { scheme: home.id, member: !!p.member, proposal: b.kind === 'feature' && !p.member, files });
+        const ask = `a${randomBytes(9).toString('base64url')}`;
+        f.askMinions[ask] = b.minion != null ? [b.minion as number] : [];
+        if (b.minion != null) return json(res, 202, { scheme: home.id, minion: b.minion, member: true, proposal: false, files, ask });
+        return json(res, 202, { scheme: home.id, member: !!p.member, proposal: b.kind === 'feature' && !p.member, files, ask });
+      }
+      if (path === '/api/contraptions/asks' && m === 'GET') {
+        const p = enabled(res, q.get('person'));
+        if (!p) return;
+        if (!home) return fail(res, 409, 'No home scheme');
+        if (!p.member) return fail(res, 403, 'Members only');
+        const ids = (q.get('ids') ?? '').split(',');
+        if (!q.get('ids') || ids.length > 50 || !ids.every((id) => /^a[\w-]{12}$/.test(id))) return fail(res, 400, 'ids is 1 to 50 ask ids');
+        return json(res, 200, { asks: [...new Set(ids)].filter((id) => f.askMinions[id]).map((id) => ({ id, minions: f.askMinions[id] })) });
       }
       if (path === '/api/contraptions/home' && m === 'GET') {
         const p = enabled(res, q.get('person'));

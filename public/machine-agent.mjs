@@ -52,6 +52,8 @@ class ToolError extends Error {}
 export const NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/;
 // An MCP server's name as the app takes it (src/machines.ts SERVER_NAME).
 const SERVER_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,59}$/;
+/** An environment variable's name, as a server's "env" list names them (#2628): never a value. */
+const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,99}$/;
 // A branch name as git allows it, minus anything that could read as an option or a range.
 const REF = /^(?!-)(?!.*\.\.)(?!.*\/\/)(?!.*@\{)[A-Za-z0-9._/-]{1,200}(?<![./])$/;
 const SHA = /^[0-9a-f]{7,40}$/;
@@ -101,10 +103,12 @@ function within(root, target) {
 }
 
 /**
- * Reads machine-agent.json: { screen_lock?: <file>, screenshots?: true, servers?: { <name>: { run: [argv] } },
+ * Reads machine-agent.json: { screen_lock?: <file>, screenshots?: true, servers?: { <name>: { run: [argv], env?: [NAMES] } },
  * workspaces: { <name>: { path, read?: [folders], git_sync?: false,
  * tasks: { <name>: { run: [argv], about?, hints?, args?: true, screen?: false } } } } }.
  * servers are MCP servers this computer's owner offers besides Claude Code's (#439): a program and its arguments, no shell.
+ * A server's env lists the names of the variables it needs (#2628), never values: it runs with this agent's own environment,
+ * and while one is unset here it isn't started and the check says which.
  * A bad workspace or task is left out with a problem saying why, so one typo doesn't take the rest down.
  * screen_lock and screenshots are for a test box (tools/win-test-box/): one lock file its CI desktop jobs take too.
  * programs (Build 7 T8): { <name>: { path, about?, args?: true } }, what minions marked for this PC may start (run_on_host).
@@ -136,7 +140,8 @@ export function loadConfig(file, env = process.env) {
   for (const [name, v] of Object.entries(raw?.servers ?? {})) {
     if (!SERVER_NAME.test(name)) problems.push(`server "${name}": names use letters, digits, -, _ and .`);
     else if (!Array.isArray(v?.run) || !v.run.length || !v.run.every((a) => typeof a === 'string' && a)) problems.push(`server ${name}: "run" must be a list of the program and its arguments`);
-    else servers.set(name, { run: v.run });
+    else if (v.env !== undefined && !(Array.isArray(v.env) && v.env.every((n) => typeof n === 'string' && ENV_NAME.test(n)))) problems.push(`server ${name}: "env" must be a list of variable names (letters, digits and _, not starting with a digit), never values`);
+    else servers.set(name, { run: v.run, env: [...new Set(v.env ?? [])] });
   }
   for (const [name, w] of Object.entries(raw?.workspaces ?? {})) {
     if (!NAME.test(name)) {
@@ -3275,7 +3280,11 @@ async function main() {
       // Only a name this agent found itself, looked up afresh: the app never names a command.
       if (!lentServer || !found().some((f) => f.name === lentServer)) throw new Error('no MCP server found on this computer is ticked for this machine on the Machines page');
       const own = host.servers.get(lentServer);
-      if (own) return { command: own.run[0], args: own.run.slice(1), env: {}, shell: process.platform === 'win32' };
+      if (own) {
+        const unset = own.env.filter((n) => !process.env[n]);
+        if (unset.length) throw new Error(`MCP server ${lentServer} needs ${unset.join(', ')} in this PC's environment, and ${unset.length > 1 ? 'they are' : 'it is'} not set, so it was not started`);
+        return { command: own.run[0], args: own.run.slice(1), env: {}, shell: process.platform === 'win32' };
+      }
     }
     if (claudeMcp || managed) {
       const s = claudeServer(claudeMcp ?? lentServer);
@@ -3550,7 +3559,10 @@ async function main() {
       spec = serverCommand();
     } catch (err) {
       log(`Session ${id.slice(0, 6)} could not start: ${err.message}`);
-      spec = { command: process.execPath, args: ['-e', 'process.exit(1)'], env: {}, shell: false };
+      // The session stays, and answers each request with the reason, so the app's check and a turn read it (#2628).
+      const s = { chain: Promise.resolve(), refused: err.message };
+      sessions.set(id, s);
+      return s;
     }
     const opts = { stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, ...spec.env }, shell: spec.shell };
     const proc = spec.shell ? spawn(cmdLine(spec.command, spec.args), [], opts) : spawn(spec.command, spec.args, opts);
@@ -3790,6 +3802,10 @@ async function main() {
         onWorkspaceMessage(msg.session, s, msg.message);
       } else if (msg.session && (lends || managed)) {
         const s = sessions.get(msg.session) ?? startServer(msg.session);
+        if (s.refused) {
+          if (msg.message?.id !== undefined) send(s, msg.session, { message: { jsonrpc: '2.0', id: msg.message.id, error: { code: -32000, message: s.refused } } });
+          continue;
+        }
         s.proc.stdin.write(`${JSON.stringify(msg.message)}\n`);
       }
     }

@@ -880,3 +880,39 @@ test("a person's own machine lists the schemes on its list as the ones their tur
   const lent = await lend(machine.id, one);
   assert.deepEqual([lent.projects, lent.gets], [[one.id], [one.id]]);
 });
+
+test('a server that names a variable missing on its PC is not started, and the check says which (#2628)', async () => {
+  const { mkdirSync } = await import('node:fs');
+  const dir = join(root, 'envnames');
+  mkdirSync(dir, { recursive: true });
+  const config = join(dir, 'machine-agent.json');
+  writeFileSync(config, JSON.stringify({ servers: { own: { run: [process.execPath, mcpServer], env: ['CITADEL_TEST_NEEDED_2628'] } } }));
+  const { machine, token } = await call('/api/machines', { method: 'POST', body: { name: 'envnames' } });
+  const [project] = await call('/api/projects');
+  await lend(machine.id, project);
+  const find = async () => (await call('/api/machines')).find((m: Machine) => m.name === 'envnames');
+  const missing = startAgent(token, ['--config', config], { CITADEL_TEST_NEEDED_2628: '' });
+  await until('envnames to report what it found', async () => (await find()).found?.length);
+  await call(`/api/machines/${machine.id}`, { method: 'PATCH', body: { lend: { server: 'own', workspaces: [] } } });
+  const failed = await until('its check', async () => {
+    const m = await find();
+    return !m.checking && m.checked?.results.length && m;
+  });
+  const [r] = failed.checked.results as { server: string; ok: boolean; error: string }[];
+  assert.equal(r.ok, false);
+  assert.match(r.error, /needs CITADEL_TEST_NEEDED_2628 in this PC's environment/);
+  missing.agent.kill();
+  await until('it to go offline', async () => !(await find()).online);
+  // The same file with the variable set: it starts.
+  startAgent(token, ['--config', config], { CITADEL_TEST_NEEDED_2628: 'set-on-this-pc' });
+  const ready = await until('its check passing', async () => {
+    const m = await find();
+    return m.online && !m.checking && m.checked?.results.every((x: Check) => x.ok) && m;
+  });
+  assert.deepEqual(
+    ready.checked.results.map((x: Check) => [x.server, x.ok]),
+    [['mcp', true]],
+  );
+  assert.doesNotMatch(JSON.stringify(ready), /set-on-this-pc/);
+  await call(`/api/machines/${machine.id}`, { method: 'DELETE' });
+});

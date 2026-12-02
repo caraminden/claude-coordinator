@@ -269,7 +269,7 @@ export const machineTaskRoutes: Route[] = [
     },
   },
   {
-    // { run: [argv], was? }: adds or changes MCP server :server (renamed from was). No env: a server gets the agent's own.
+    // { run: [argv], env?: [NAMES], was? }: adds or changes MCP server :server (renamed from was). env is variable names only, never values: a server gets the agent's own environment.
     method: 'PUT',
     path: '/api/machines/:machine/servers/:server',
     ...editors,
@@ -281,7 +281,9 @@ export const machineTaskRoutes: Route[] = [
       if (!Array.isArray(run) || !run.length || run.length > 50 || !run.every((a): a is string => typeof a === 'string' && a.length > 0 && a.length <= 1000 && !a.includes('\0'))) throw new HttpError(400, 'run must be the program and its arguments, each a string, 1 to 50 of them');
       if (body.was !== undefined && (typeof body.was !== 'string' || !SERVER_NAME.test(body.was))) throw new HttpError(400, "was must be the server's old name");
       const was = typeof body.was === 'string' ? body.was : undefined;
-      return edit(ctx, { op: 'server', server, run, ...(was ? { was } : {}) }, (m) => was && was !== server && moveTick(ctx, m, was, server));
+      const env = body.env;
+      if (env !== undefined && (!Array.isArray(env) || env.length > 50 || !env.every((n): n is string => typeof n === 'string' && /^[A-Za-z_][A-Za-z0-9_]{0,99}$/.test(n)))) throw new HttpError(400, 'env must be the names of environment variables (letters, digits and _), never their values');
+      return edit(ctx, { op: 'server', server, run, ...(env !== undefined ? { env } : {}), ...(was ? { was } : {}) }, (m) => was && was !== server && moveTick(ctx, m, was, server));
     },
   },
   {

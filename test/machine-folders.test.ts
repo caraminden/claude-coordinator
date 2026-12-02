@@ -249,6 +249,32 @@ test('spliceAt keeps a one-line file one line and a CRLF file CRLF, and a value 
   assert.equal(spliceAt('[1]', ['a'], 1), null);
 });
 
+// #2628: a server names the environment variables it needs, never their values.
+test("a server's env names are read, edited through the server op, shown to the page, and a bad one is refused", () => {
+  const d = dir();
+  const config = join(d, 'machine-agent.json');
+  writeFileSync(config, SERVERS.replace('"attach"] }', '"attach"], "note": "mine" }'));
+  editFolders(config, { op: 'server', server: 'godot', run: ['uvx', 'godot-ai'], env: ['GODOT_TOKEN', 'API_KEY', 'API_KEY'] });
+  const written = JSON.parse(readFileSync(config, 'utf8')).servers.godot;
+  assert.deepEqual(written, { run: ['uvx', 'godot-ai'], note: 'mine', env: ['GODOT_TOKEN', 'API_KEY'] }, 'names once each, every other key kept');
+  assert.deepEqual(loadConfig(config).servers.get('godot'), { run: ['uvx', 'godot-ai'], env: ['GODOT_TOKEN', 'API_KEY'] });
+  assert.deepEqual(shownConfig(JSON.parse(readFileSync(config, 'utf8'))).servers, [{ name: 'godot', run: ['uvx', 'godot-ai'], env: ['GODOT_TOKEN', 'API_KEY'] }]);
+  // Left out, env stays; an empty list takes the key out.
+  editFolders(config, { op: 'server', server: 'godot', run: ['uvx', 'godot-ai'] });
+  assert.deepEqual(JSON.parse(readFileSync(config, 'utf8')).servers.godot.env, ['GODOT_TOKEN', 'API_KEY']);
+  editFolders(config, { op: 'server', server: 'godot', run: ['uvx', 'godot-ai'], env: [] });
+  assert.deepEqual(JSON.parse(readFileSync(config, 'utf8')).servers.godot, { run: ['uvx', 'godot-ai'], note: 'mine' });
+  // Something that is not a name (a value, say) is refused by the agent and by loadConfig, and nothing is written.
+  const before = readFileSync(config, 'utf8');
+  for (const env of [['TOKEN=sk-secret'], ['1BAD'], ['a b'], 'TOKEN', [5]]) assert.throws(() => editFolders(config, { op: 'server', server: 'godot', run: ['x'], env }), /names of the variables/);
+  assert.equal(readFileSync(config, 'utf8'), before);
+  writeFileSync(config, '{ "servers": { "s": { "run": ["x"], "env": ["TOKEN=sk-secret"] } } }');
+  const loaded = loadConfig(config);
+  assert.equal(loaded.servers.size, 0, 'a server whose env holds a value is not started');
+  assert.match(loaded.problems.join('\n'), /server s: "env" must be a list of variable names/);
+  assert.doesNotMatch(loaded.problems.join('\n'), /sk-secret/, 'a value is never repeated in a problem');
+});
+
 // #2472: servers, a task's hints and screen, and the jobs block, each from the page.
 const SERVERS = `{
     "servers": {
@@ -282,7 +308,7 @@ test('a server is added, changed, renamed and taken out as one entry: the rest o
   // A file with no servers yet gets the block; the agent reads what it wrote.
   writeFileSync(config, '{}');
   editFolders(config, { op: 'server', server: 'tool', run: ['node', 'tool.mjs'] });
-  assert.deepEqual([...loadConfig(config).servers], [['tool', { run: ['node', 'tool.mjs'] }]]);
+  assert.deepEqual([...loadConfig(config).servers], [['tool', { run: ['node', 'tool.mjs'], env: [] }]]);
   // What the agent couldn't run as asked is refused, and nothing is written.
   writeFileSync(config, SERVERS);
   const bad = (ask: Record<string, unknown>, why: RegExp) => assert.throws(() => editFolders(config, { op: 'server', server: 'x', run: ['x'], ...ask }), why);

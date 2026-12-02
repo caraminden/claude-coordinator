@@ -107,7 +107,7 @@ export interface TaskHint {
 
 /** What the page shows of machine-agent.json past the row (#2472; src/machine-folders.ts MachineConfig). */
 export interface MachineConfig {
-  servers: { name: string; run: string[] }[];
+  servers: { name: string; run: string[]; env?: string[] }[];
   tasks: Record<string, Record<string, { hints: TaskHint[]; screen: boolean }>>;
   jobs: { dir: string; distro?: string; folders: Record<string, string>; max_limit_h: number | null; max_disk_gb: number | null; gpu: boolean } | null;
   /** The programs block as written (#2475); absent from an agent's module from before. */

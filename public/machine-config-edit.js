@@ -1,8 +1,9 @@
 // The rest of machine-agent.json on a machine's card (#2472): the MCP servers it offers and the jobs block's limits and
 // folders, and since #2475 the programs minions may start (run_on_host) and a test box's screen lock file. Cara, 2026-11-29: "We should make it able to do everything via the UI". As with folders and tasks
 // (public/machine-folder-edit.js), each change goes to the machine's agent, which writes only that key; only its owner
-// or an admin edits here (src/routes/machine-folders.ts). A server is a fixed command with no shell, and no env: it gets
-// the agent's own environment there, so a key or token never travels through Citadel.
+// or an admin edits here (src/routes/machine-folders.ts). A server is a fixed command with no shell, and the names of the
+// environment variables it needs (#2628), never values: it gets the agent's own environment, so a key or token never
+// travels through Citadel.
 import { api, h } from './base.js';
 import { breakable, changeConfig, configFor, joinCommand, splitCommand, took } from './machine-folder-edit.js';
 import { optimistic } from './ui/optimistic.js';
@@ -11,12 +12,13 @@ import { toast } from './ui/status.js';
 /** @typedef {import('./types.js').MachineRow} Row */
 /** @typedef {{ change: (m: Row, edit: (row: Row) => void) => void, put: (row: Row | undefined) => void }} RowHooks */
 /** @typedef {{ name: string, from?: string, gone?: boolean }} FoundServer */
-/** @typedef {{ was: string | null, name: string, command: string, run?: string[] }} ServerDraft */
+/** @typedef {{ was: string | null, name: string, command: string, run?: string[], env?: string }} ServerDraft */
 /** @typedef {{ limit: string, disk: string, gpu: boolean }} JobsDraft */
 /** @typedef {import('./machine-types.d.ts').MachineProgram} Program */
 /** @typedef {{ was: string | null, name: string, path: string, about: string, args: boolean }} ProgramDraft */
 
 const SERVER_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,59}$/;
+const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,99}$/;
 const PROGRAM_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}$/;
 
 /** The server form open per machine, as typed, kept over redraws. @type {Map<number, ServerDraft>} */
@@ -44,6 +46,10 @@ function saveServer(hooks, m, d) {
   if (!SERVER_NAME.test(name)) return toast("A server's name is letters, digits, -, _ and ., at most 60");
   if (open) return toast('A quote in the command is never closed');
   if (!argv.length) return toast('Type the command: the program, then its arguments');
+  const envNames = (d.env ?? '').split(/[\s,]+/).filter(Boolean);
+  const badEnv = envNames.find((n) => !ENV_NAME.test(n));
+  if (badEnv) return toast(`"${badEnv}" isn't a variable name: letters, digits and _, not starting with a digit. Names only, never a value`);
+  const env = [...new Set(envNames)];
   const servers = configFor(m, () => {}).config?.servers ?? [];
   if (name !== d.was && servers.some((x) => x.name === name)) return toast(`${m.name} already has a server called ${name}`);
   serverDrafts.delete(m.id);
@@ -56,8 +62,9 @@ function saveServer(hooks, m, d) {
     apply: () => {
       undoConfig = changeConfig(m, (c) => {
         const at = c.servers.findIndex((x) => x.name === d.was);
-        if (at >= 0) c.servers[at] = { name, run: argv };
-        else c.servers.push({ name, run: argv });
+        const entry = { name, run: argv, ...(env.length ? { env } : {}) };
+        if (at >= 0) c.servers[at] = entry;
+        else c.servers.push(entry);
       });
       hooks.change(m, (x) => {
         was = structuredClone(x);
@@ -65,7 +72,7 @@ function saveServer(hooks, m, d) {
         else if (!d.was) /** @type {{ found?: FoundServer[] }} */ (x).found = [{ name, from: 'file' }, .../** @type {FoundServer[]} */ (/** @type {{ found?: FoundServer[] }} */ (x).found ?? [])];
       });
     },
-    send: () => api(`api/machines/${m.id}/servers/${encodeURIComponent(name)}`, { method: 'PUT', body: { run: argv, ...(d.was && d.was !== name ? { was: d.was } : {}) } }).then(took(hooks, m)),
+    send: () => api(`api/machines/${m.id}/servers/${encodeURIComponent(name)}`, { method: 'PUT', body: { run: argv, env, ...(d.was && d.was !== name ? { was: d.was } : {}) } }).then(took(hooks, m)),
     undo: () => {
       undoConfig();
       if (was) hooks.put(was);
@@ -106,17 +113,18 @@ function serverForm(hooks, m, d, redraw) {
   const id = `machine-${m.id}-server`;
   const name = h('input', { id: `${id}-name`, value: d.name, placeholder: 'godot', autocomplete: 'off', maxlength: 60 });
   const command = h('input', { id: `${id}-run`, value: d.command, placeholder: 'uvx godot-ai attach', autocomplete: 'off', spellcheck: 'false' });
+  const env = h('input', { id: `${id}-env`, value: d.env ?? '', placeholder: 'GODOT_TOKEN, API_KEY', autocomplete: 'off', spellcheck: 'false' });
   const parts = h('div', { class: 'machine-task-argv small' });
   const showParts = () => {
     const { argv, open } = splitCommand(command.value);
     parts.replaceChildren(...(argv.length ? [h('span', { class: 'muted' }, 'Runs '), ...argv.map((a) => h('code', {}, a))] : [h('span', { class: 'muted' }, 'The program, then its arguments. Quote a part with spaces in it.')]), open ? h('span', { class: 'error' }, ' a quote is never closed') : '');
   };
   showParts();
-  const keep = () => serverDrafts.set(m.id, { ...d, name: name.value, command: command.value });
-  for (const el of [name, command]) el.addEventListener('input', keep);
+  const keep = () => serverDrafts.set(m.id, { ...d, name: name.value, command: command.value, env: env.value });
+  for (const el of [name, command, env]) el.addEventListener('input', keep);
   command.addEventListener('input', showParts);
   const save = () => (keep(), saveServer(hooks, m, /** @type {ServerDraft} */ (serverDrafts.get(m.id))));
-  for (const el of [name, command]) el.addEventListener('keydown', (e) => /** @type {KeyboardEvent} */ (e).key === 'Enter' && save());
+  for (const el of [name, command, env]) el.addEventListener('keydown', (e) => /** @type {KeyboardEvent} */ (e).key === 'Enter' && save());
   return h(
     'div',
     { class: 'machine-task-form' },
@@ -124,7 +132,9 @@ function serverForm(hooks, m, d, redraw) {
     name,
     h('label', { for: `${id}-run` }, 'Command'),
     h('div', {}, command, parts),
-    h('p', { class: 'muted small machine-task-note' }, 'No shell, and no keys: the command shows on this page, so a token it needs goes in an environment variable on that computer.'),
+    h('label', { for: `${id}-env` }, 'Needs these variables'),
+    env,
+    h('p', { class: 'muted small machine-task-note' }, "No shell, and no keys: the command shows on this page, so a token it needs goes in an environment variable on that computer. List the variables' names here (never a value) and the check says which one is missing there."),
     h(
       'div',
       { class: 'row machine-task-buttons' },
@@ -157,7 +167,7 @@ export function serverActs(hooks, m, f, redraw) {
   return h(
     'div',
     { class: 'machine-task machine-server' },
-    h('div', { class: 'small' }, breakable(joinCommand(s.run))),
+    h('div', { class: 'small' }, breakable(joinCommand(s.run)), ...(s.env?.length ? [h('span', { class: 'muted' }, ` needs ${s.env.join(', ')}`)] : [])),
     h(
       'span',
       { class: 'machine-task-acts' },
@@ -167,7 +177,7 @@ export function serverActs(hooks, m, f, redraw) {
           type: 'button',
           class: 'link small',
           onclick: () => {
-            serverDrafts.set(m.id, { was: s.name, name: s.name, command: joinCommand(s.run), run: s.run });
+            serverDrafts.set(m.id, { was: s.name, name: s.name, command: joinCommand(s.run), run: s.run, env: (s.env ?? []).join(', ') });
             redraw();
           },
         },

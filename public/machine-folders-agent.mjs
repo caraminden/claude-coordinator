@@ -216,15 +216,17 @@ const JOB_LIMIT_H = 12;
 
 const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 /** A command the agent runs as it is: the program, then each argument on its own. */
+/** A server's env: the names of variables it needs, never values (#2628). */
+const goodEnv = (env) => Array.isArray(env) && env.length <= 50 && env.every((n) => typeof n === 'string' && /^[A-Za-z_][A-Za-z0-9_]{0,99}$/.test(n));
 const goodRun = (run) => Array.isArray(run) && run.length > 0 && run.length <= 50 && run.every((a) => typeof a === 'string' && a && a.length <= 1000 && !a.includes('\0'));
 
 /**
  * What the page shows of the file besides the row's summary, as written: each server's command, each task's hints and
- * screen switch, the jobs block, and the top-level keys only a hand edit changes. Never an env value (servers have none:
- * they get the agent's own environment).
+ * screen switch, the jobs block, and the top-level keys only a hand edit changes. A server's env is its variables' names
+ * (#2628), never a value: it runs with the agent's own environment.
  */
 export function shownConfig(raw) {
-  const servers = Object.entries(isObject(raw.servers) ? raw.servers : {}).flatMap(([name, v]) => (SERVER_NAME.test(name) && isObject(v) && goodRun(v.run) ? [{ name, run: v.run }] : []));
+  const servers = Object.entries(isObject(raw.servers) ? raw.servers : {}).flatMap(([name, v]) => (SERVER_NAME.test(name) && isObject(v) && goodRun(v.run) ? [{ name, run: v.run, ...(goodEnv(v.env) && v.env.length ? { env: v.env } : {}) }] : []));
   /** @type {Record<string, Record<string, { hints: { say: string, exit?: number, match?: string }[], screen: boolean }>>} */
   const tasks = {};
   for (const [folder, w] of Object.entries(isObject(raw.workspaces) ? raw.workspaces : {})) {
@@ -305,7 +307,7 @@ function cleanTask(ask) {
  * - untask { name, task }; read { name, path, remove? }: a folder minions may read too; git_sync { name, on };
  *   screenshots { on }.
  * - task also takes hints ([{ say, exit?, match? }], [] takes them out) and screen (false: it doesn't wait for the screen).
- * - server { server, was?, run }: an MCP server this computer offers (#439), added, changed or renamed; unserver { server }.
+ * - server { server, was?, run, env? }: an MCP server this computer offers (#439), added, changed or renamed; unserver { server }.
  * - jobs { max_limit_h?, max_disk_gb?, gpu?, folders? }: the jobs block's limits (editJobs).
  * - program { program, was?, path, about?, args? }: a program minions marked for this PC may start (run_on_host), added,
  *   changed or renamed (editProgram); unprogram { program }.
@@ -421,8 +423,13 @@ function editOne(file, ask, env) {
     if (was !== server && !Object.hasOwn(servers, was)) throw new Error(`There is no server "${was}" in ${file}`);
     if (was !== server && Object.hasOwn(servers, server)) throw new Error(`There is already a server called ${server}`);
     if (!goodRun(ask.run)) throw new Error("A server's command is the program and then its arguments, each one on its own (no shell): at least the program, at most 50 parts");
-    // Keys of its own the page doesn't edit stay.
+    if (ask.env !== undefined && !goodEnv(ask.env)) throw new Error("A server's env is the names of the variables it needs (letters, digits and _, not starting with a digit), at most 50, never their values");
+    // Keys of its own the page doesn't edit stay; env is the names only, and an empty list takes the key out.
     const value = { ...(isObject(servers[was]) ? servers[was] : {}), run: ask.run };
+    if (ask.env !== undefined) {
+      if (ask.env.length) value.env = [...new Set(ask.env)];
+      else delete value.env;
+    }
     const what = `${Object.hasOwn(servers, was) ? 'change' : 'add'} server ${server}`;
     const out = was === server ? text : spliced(file, text, at(was), null, what);
     save(file, text, spliced(file, out, at(server), value, what));

@@ -47,7 +47,7 @@ export type FolderAsk = {
 };
 /** What the page shows of machine-agent.json past the row's summary (#2472; machine-folders-agent.mjs shownConfig). */
 export interface MachineConfig {
-  servers: { name: string; run: string[] }[];
+  servers: { name: string; run: string[]; env?: string[] }[];
   tasks: Record<string, Record<string, { hints: TaskHint[]; screen: boolean }>>;
   jobs: { dir: string; distro?: string; folders: Record<string, string>; max_limit_h: number | null; max_disk_gb: number | null; gpu: boolean } | null;
   /** The programs block as written (#2475): absent from an agent's module from before. */
@@ -80,9 +80,16 @@ const strings = (v: unknown, n: number, max: number) =>
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 
 /** The config an agent sent, cut to the shape the page reads; null when it sent none (an agent's module from before). */
+/** A server's env as the page keeps it (#2628): variable names only, so a value an agent sent by mistake is dropped. */
+const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,99}$/;
+function envNames(v: unknown): { env?: string[] } {
+  const names = (Array.isArray(v) ? v : []).filter((n): n is string => typeof n === 'string' && ENV_NAME.test(n)).slice(0, 50);
+  return names.length ? { env: names } : {};
+}
+
 export function cleanConfig(v: unknown): MachineConfig | null {
   if (!isObject(v)) return null;
-  const servers = (Array.isArray(v.servers) ? v.servers : []).slice(0, 100).flatMap((x) => (isObject(x) && typeof x.name === 'string' ? [{ name: x.name.slice(0, 60), run: strings(x.run, 50, 1000) }] : []));
+  const servers = (Array.isArray(v.servers) ? v.servers : []).slice(0, 100).flatMap((x) => (isObject(x) && typeof x.name === 'string' ? [{ name: x.name.slice(0, 60), run: strings(x.run, 50, 1000), ...envNames(x.env) }] : []));
   const tasks: MachineConfig['tasks'] = {};
   for (const [folder, ts] of Object.entries(isObject(v.tasks) ? v.tasks : {}).slice(0, 200)) {
     if (!isObject(ts)) continue;

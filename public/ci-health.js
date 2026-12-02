@@ -137,14 +137,8 @@ function flakeBlock(s, flakes, beforeFix, refresh) {
       },
       h('span', {}, h('strong', { title: f.file }, f.file), f.cloud && f.cloud === f.count ? [' ', toneChip('violet', 'cloud only')] : null),
       f.cloud && f.cloud === f.count ? h('span', { class: 'ci-detail-line muted' }, 'Seen only by the nightly cloud sweep, on a 4-vCPU VM: it starts no fix minion by itself and refuses no ship.') : null,
-      h(
-        'span',
-        { class: 'ci-detail-line muted' },
-        `last ${when(f.last)}`,
-        f.cloud && f.cloud < f.count ? ` · ${f.cloud} in the cloud sweep` : '',
-        f.before ? ` · ${f.before} more before its latest fix, not counted` : '',
-        f.lastMinion ? [' · ', h('a', { href: `#/p/${s.id}/t/${f.lastMinion}` }, `#${f.lastMinion}'s ${f.cloud === f.count ? 'sweep' : 'land'}`)] : ' · fast mode',
-      ),
+      h('span', { class: 'ci-detail-line muted' }, `last ${when(f.last)}`, f.cloud && f.cloud < f.count ? ` · ${f.cloud} in the cloud sweep` : '', f.lastMinion ? [' · ', h('a', { href: `#/p/${s.id}/t/${f.lastMinion}` }, `#${f.lastMinion}'s ${f.cloud === f.count ? 'sweep' : 'land'}`)] : ' · fast mode'),
+      f.before ? h('span', { class: 'ci-detail-line muted' }, `${f.before} more before its latest fix, not counted`) : null,
       ...errorLines(f),
       f.fix ? h('span', { class: 'ci-detail-line muted flake-fix' }, fixLine(f.fix)) : null,
     );
@@ -167,7 +161,7 @@ function flakeBlock(s, flakes, beforeFix, refresh) {
             open: beforeOpen.has(s.id) || null,
             ontoggle: (/** @type {Event} */ e) => (/** @type {HTMLDetailsElement} */ (e.currentTarget).open ? beforeOpen.add(s.id) : beforeOpen.delete(s.id)),
           },
-          h('summary', {}, `${beforeFix.length} file${beforeFix.length === 1 ? '' : 's'} flaked only before ${beforeFix.length === 1 ? 'its' : 'their'} latest fix`),
+          h('summary', {}, toneChip('ok', String(beforeFix.length)), ` file${beforeFix.length === 1 ? '' : 's'} flaked only before ${beforeFix.length === 1 ? 'its' : 'their'} latest fix`),
           h(
             'div',
             { class: 'hue-rows' },

@@ -226,9 +226,14 @@ export function briefNeeds(text: string): string[] | undefined {
   const items = m[1]
     .replace(/[`*]/g, '')
     .split(',')
-    .map((n) => n.trim())
+    .map((n) =>
+      n
+        .trim()
+        .replace(/[.;:!)]+$/, '')
+        .trim(),
+    )
     .filter(Boolean);
-  return items.length === 1 && /^(none|nothing)\.?$/i.test(items[0]!) ? [] : items;
+  return items.length === 1 && /^(none|nothing)$/i.test(items[0]!) ? [] : items;
 }
 
 /** Set a minion's own needs (checked first, needsPick): `windows` switches its scheme's lent Windows tools on for it (spec section 5). */

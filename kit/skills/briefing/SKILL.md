@@ -43,6 +43,12 @@ goes on working out what was meant. Eight parts, in this order, cut that down.
    cited by file; one that isn't there is called new, with where it goes. TripPresenter's "Settings →
    Update", "Edit's Slide menu" and a code-made album named in "Done when" were none of them on main,
    and each builder designed around the gap alone (2026-11-29).
+   **A proof on real hardware** (a Windows PC, a VM, a person's desktop) starts after the change it
+   proves: `start_after` on its minion or Plot. Its Done when names the machine and each capability
+   the step needs (Hyper-V, admin, a clean PC, a console), checked against that machine's notes, and
+   lists every by-hand step, which its first turn posts as one card. Four proof minions took 76 of an
+   effort's 153 turns: one proved an agent before it was live, one was sent to a pooled box with no
+   Hyper-V or admin (Nov 29 to Dec 2).
 4. **Already shipped on this**: what git (`git log main --grep`, the paths in play) and the minions
    list show today, with main's sha each claim was checked against (`git log -1 --format=%h main`) and
    the date, and the commits or minions found, or "nothing found (main 4c6376dac, 2026-11-19)". A claim
@@ -186,6 +192,9 @@ create_ticket, and a person's Start on a handoff, warn when the brief (with any 
 names) has no quoted words from a person, no "Done when", no "Already shipped on this" or no "Leave alone". The minion is still created: add the
 missing part with message_ticket in the same turn, or say in the brief why there is none. create_ticket
 also notes a missing "Expected cost" line; that minion starts anyway, its alarms counted from the usual cost.
+A proof brief (its title or Goal says prove, or its machine needs name a machine) also warns when it
+names an open minion without starting after it, when a machine it names doesn't show a capability its
+Done when names, and when another open minion names the same machine: tell those two of each other.
 
 ## Done lines (features)
 

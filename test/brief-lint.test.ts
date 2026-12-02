@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
-import { briefWarning, handoffSetWarning, namedFiles } from '../src/brief-lint.ts';
+import { briefWarning, handoffSetWarning, namedFiles, type ProofContext, proofWarnings } from '../src/brief-lint.ts';
 import { agentToken, bootServer } from './helpers.ts';
 import { json } from './typed.ts';
 
@@ -115,4 +115,87 @@ test('a handoff set warns on a Done when naming a route or button that no rg -n 
   const quiet = at('q.md', '## Done when\n- `public/look.js` draws it and `npm test` passes; the tool output reads fine.\n');
   assert.equal(handoffSetWarning([quiet, at('b.md', plain)]), null, 'a file path, a plain command and the word tool name nothing to back');
   assert.match(handoffSetWarning([at('a.md', '## Done when\n- `tools/x --dry` prints it.'), at('c.md', 'Done when: the Retry button shows.\n\n## Notes\n`public/x.js`'), at('d.md', 'Done when `hand_off_land` says so.')])!, /handoffs\/a\.md, handoffs\/c\.md, handoffs\/d\.md name/);
+});
+
+// A proof brief (#2626): gated on the change it proves, on a machine that can do the step, and told of others on that machine.
+const desktop = { name: 'cara-desktop', notes: '', report: JSON.stringify({ os: 'windows', admin: true, hyperv: { present: true }, screen: true }) };
+const box = { name: 'test-box', notes: 'shared VM, no snapshots', report: JSON.stringify({ os: 'windows', admin: false, hyperv: { present: false }, screen: true }) };
+const ctx = (over: Partial<ProofContext>): ProofContext => ({ title: 'Prove the boot agent', leader: null, open: [], machines: [], needs: [], ...over });
+const proof = '## Goal\nProve #41 boots on a clean PC.\n\n## Done when\n- On a clean VM with Hyper-V and admin, the agent starts.\n\n## Leave alone\n#7 and #8.';
+
+test('a brief that is not a proof gets no proof warning', () => {
+  const open = [{ number: 41, build: null, needs: ['windows'], runsOn: null }];
+  assert.deepEqual(proofWarnings('## Goal\nA retry button for #41.\n\n## Done when\nRetry shows.', ctx({ title: 'Retry', open })), []);
+  assert.deepEqual(proofWarnings('Fix the crash; proof before fix.', ctx({ title: 'Crash', open })), [], 'the title or Goal says prove, not any line');
+  assert.match(proofWarnings('Goal: check it boots.', ctx({ title: 'Boot', open, needs: ['windows'], machines: [{ name: 'windows', notes: '', report: null }] }))[0]!, /#41 already names windows/, 'a machine need makes it a proof');
+});
+
+test('a proof naming an open minion warns until it starts after that minion or its Plot', () => {
+  const open = [
+    { number: 41, build: 12, needs: [], runsOn: null },
+    { number: 7, build: null, needs: [], runsOn: null },
+  ];
+  const w = proofWarnings(proof, ctx({ open }));
+  assert.equal(w.length, 1, w.join('\n'));
+  assert.match(w[0]!, /^Proof check \(citadel:briefing\): it names open #41 but doesn't start after it/);
+  assert.doesNotMatch(w[0]!, /#7/, 'only the Goal and Done when count, not Leave alone');
+  assert.deepEqual(proofWarnings(proof, ctx({ open, leader: { number: 41, build: 12 } })), []);
+  assert.deepEqual(proofWarnings(proof, ctx({ open, leader: { number: 50, build: 12 } })), [], "after #41's Plot (its Overseer) counts");
+  assert.equal(proofWarnings(proof, ctx({ open, leader: { number: 50, build: 9 } })).length, 1);
+  assert.deepEqual(proofWarnings(proof, ctx({ open: [] })), [], 'a closed (shipped) one needs no gate');
+});
+
+test('a proof warns for each machine missing a capability its Done when names, with its notes', () => {
+  const w = proofWarnings(proof, ctx({ machines: [desktop, box, { name: 'windows', notes: 'the pooled Windows test machines', report: null }] }));
+  assert.equal(w.length, 3, w.join('\n'));
+  assert.match(w[0]!, /cara-desktop doesn't show clean,.*Its notes: \(none\)\./, 'the report shows Hyper-V and admin; clean comes only from notes');
+  assert.match(w[1]!, /test-box doesn't show hyper-v, admin, clean.*Its notes: shared VM, no snapshots\./);
+  assert.match(w[2]!, /windows doesn't show hyper-v, admin, clean.*it has no agent report/);
+  const noted = { ...box, notes: 'Clean VM, reset nightly; Hyper-V nested; admin via the box account' };
+  assert.deepEqual(proofWarnings(proof, ctx({ machines: [noted] })), [], 'notes saying the words count');
+  assert.deepEqual(proofWarnings('## Goal\nProve it.\n\n## Done when\nThe app opens.', ctx({ machines: [box] })), [], 'no capability named, nothing to miss');
+  assert.match(proofWarnings('## Goal\nProve it.\n\n## Done when\nThe app opens.\nMachine needs: windows, admin', ctx({ machines: [box] }))[0]!, /test-box doesn't show admin/, 'the Machine needs line counts');
+  assert.deepEqual(proofWarnings('## Goal\nProve it.\n\n## Done when\nIt reads its console.', ctx({ machines: [desktop] })), [], 'a screen is a console');
+});
+
+test('a proof warns when another open minion names the same machine', () => {
+  const open = [
+    { number: 30, build: null, needs: ['cara-desktop', 'cargo'], runsOn: null },
+    { number: 31, build: null, needs: [], runsOn: 'Cara-Desktop' },
+    { number: 32, build: null, needs: ['windows'], runsOn: null },
+  ];
+  const w = proofWarnings('## Goal\nProve it.', ctx({ open, machines: [desktop] }));
+  assert.deepEqual(w, ["Proof check (citadel:briefing): #30, #31 already name cara-desktop in its machine needs or runs_on. Tell them and this minion of each other (message_minion), so they don't step on one box."]);
+});
+
+test('create_ticket from the Taskmaster gets the proof warnings in its notes', async () => {
+  const s = await bootServer();
+  try {
+    const { data: p } = await s.call('/api/projects', { name: 'Scheme' });
+    const tm = (await s.call(`/api/projects/${p.id}`)).data.coordinator;
+    const asTaskmaster = (body: object) =>
+      fetch(`${s.base}/api/projects/${p.id}/tickets`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${agentToken(s.data, tm.id)}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: 'claude-sonnet-5-5', effort: 'medium', properties: { type: 'feature' }, ...body }),
+      }).then(async (r) => ({ status: r.status, data: await json<{ number: number; notes: string[] }>(r) }));
+    const first = await asTaskmaster({ title: 'Boot agent', message: `${complete}\nMachine needs: windows` });
+    assert.equal(first.status, 201, JSON.stringify(first.data));
+    const brief = `## Goal\nProve #${first.data.number}'s boot agent.\n\n${complete}\nMachine needs: windows`;
+    const second = await asTaskmaster({ title: 'Prove the boot agent', message: brief });
+    assert.equal(second.status, 201, JSON.stringify(second.data));
+    const proofs = second.data.notes.filter((n) => n.startsWith('Proof check'));
+    assert.equal(proofs.length, 2, second.data.notes.join('\n'));
+    assert.match(proofs[0]!, new RegExp(`names open #${first.data.number} but doesn't start after it`));
+    assert.match(proofs[1]!, new RegExp(`#${first.data.number} already names windows`));
+    const gated = await asTaskmaster({ title: 'Prove it again', message: brief.replace('Machine needs: windows', ''), start_after: first.data.number });
+    assert.equal(gated.status, 201, JSON.stringify(gated.data));
+    assert.deepEqual(
+      gated.data.notes.filter((n) => n.startsWith('Proof check')),
+      [],
+      gated.data.notes.join('\n'),
+    );
+  } finally {
+    await s.stop();
+  }
 });

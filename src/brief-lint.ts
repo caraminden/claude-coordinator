@@ -69,3 +69,78 @@ export function handoffSetWarning(files: { path: string; text: string }[]): stri
   if (!bare.length) return null;
   return `Handoff check (citadel:briefing): ${bare.join(', ')} ${bare.length === 1 ? 'names' : 'name'} a button, route, tool or flag in Done when with no \`rg -n\` line that finds it and no "new: built here" mark. The card was still posted: add the line (or the mark) to each before you end the turn; a start reads its handoff when it is picked.`;
 }
+
+/** A machine a proof brief can name: its row's notes and agent report (src/machine-join.ts MachineReport), or the pooled `windows` tools (no row). */
+export interface ProofMachine {
+  name: string;
+  notes: string;
+  report: string | null;
+}
+
+/** What create_ticket knows when it checks a proof brief (#2626): who it starts after, the machines it names, the scheme's other open minions. */
+export interface ProofContext {
+  title: string;
+  /** Its start_after leader, if any. */
+  leader: { number: number; build: number | null } | null;
+  /** The scheme's open minions but itself and its Taskmaster: their machine needs and runs_on place. */
+  open: { number: number; build: number | null; needs: string[]; runsOn: string | null }[];
+  /** The machines its needs, runs_on or handed machines name (`windows` as a pooled one). */
+  machines: ProofMachine[];
+  /** Its own machine needs. */
+  needs: string[];
+}
+
+/** A section under a `## <name>` heading, or '' with none. */
+function section(text: string, name: string): string {
+  const head = new RegExp(`^#+\\s*${name}\\b.*$`, 'im').exec(text);
+  if (!head) return '';
+  const rest = text.slice(head.index + head[0].length);
+  const next = /^#+\s/m.exec(rest);
+  return next ? rest.slice(0, next.index) : rest;
+}
+
+const PROVES = /\bprov(?:e|es|ing|en)\b|\bproof\b/i;
+/** The capabilities a real-hardware step names, and how a machine's report shows each (notes saying the word count too). */
+const CAPS: { cap: string; said: RegExp; has: (r: Record<string, unknown>) => boolean }[] = [
+  { cap: 'hyper-v', said: /\bhyper[\s-]?v\b/i, has: (r) => (r.hyperv as { present?: unknown } | undefined)?.present === true },
+  { cap: 'admin', said: /\badmin(?:istrator)?\b/i, has: (r) => r.admin === true },
+  { cap: 'console', said: /\bconsole\b/i, has: (r) => r.screen === true },
+  { cap: 'clean', said: /\bclean\s+(?:pc|vm|windows|machine|box|install)\b/i, has: () => false },
+];
+
+/**
+ * A proof brief's warnings (#2626, citadel:briefing part 3), one line each: an open minion it names but doesn't start after,
+ * a machine it names that lacks a capability its Done when needs, and another open minion naming the same machine.
+ * A brief is a proof when its title or Goal says prove or proof, or its machine needs name a machine or `windows`.
+ */
+export function proofWarnings(text: string, ctx: ProofContext): string[] {
+  const goal = section(text, 'goal') || text.split(/\n\s*\n/)[0];
+  const names = new Set(ctx.machines.map((m) => m.name.toLowerCase()));
+  if (!PROVES.test(`${ctx.title}\n${goal}`) && !ctx.needs.some((n) => names.has(n.toLowerCase()))) return [];
+  const out: string[] = [];
+  // 1. The change it proves: an open minion its Goal or Done when names, with no start_after on it or its Plot.
+  const said = `${ctx.title}\n${goal}\n${doneWhen(text)}`;
+  const named = new Set([...said.matchAll(/#(\d+)\b/g)].map(([, n]) => Number(n)));
+  const gated = (o: { number: number; build: number | null }) => ctx.leader != null && (ctx.leader.number === o.number || (o.build != null && ctx.leader.build === o.build));
+  const ungated = ctx.open.filter((o) => named.has(o.number) && !gated(o)).map((o) => `#${o.number}`);
+  if (ungated.length) out.push(`Proof check (citadel:briefing): it names open ${ungated.join(', ')} but doesn't start after ${ungated.length === 1 ? 'it' : 'them'} (or its Plot), so it may prove the change before it is live. Recreate it with start_after if it proves that change.`);
+  // 2. Each capability its Done when or Machine needs line names, on each machine it names.
+  const asks = `${doneWhen(text)}\n${/^.*machine needs.*$/im.exec(text)?.[0] ?? ''}`;
+  for (const m of ctx.machines) {
+    let report: Record<string, unknown> = {};
+    try {
+      const r = m.report ? (JSON.parse(m.report) as unknown) : null;
+      if (r && typeof r === 'object') report = r as Record<string, unknown>;
+    } catch {}
+    const lacks = CAPS.filter((c) => c.said.test(asks) && !c.has(report) && !c.said.test(m.notes)).map((c) => c.cap);
+    if (lacks.length)
+      out.push(`Proof check (citadel:briefing): ${m.name} doesn't show ${lacks.join(', ')}, which its Done when names. Its notes: ${m.notes.trim().replace(/\s+/g, ' ').slice(0, 200) || '(none)'}${m.report ? '' : '; it has no agent report'}. Name a machine that can, or fix its notes with propose_machine_notes.`);
+  }
+  // 3. Another open minion already names one of the same machines.
+  for (const m of ctx.machines) {
+    const key = m.name.toLowerCase();
+    const others = ctx.open.filter((o) => o.runsOn?.toLowerCase() === key || o.needs.some((n) => n.toLowerCase() === key)).map((o) => `#${o.number}`);
+    if (others.length) out.push(`Proof check (citadel:briefing): ${others.join(', ')} already ${others.length === 1 ? 'names' : 'name'} ${m.name} in its machine needs or runs_on. Tell ${others.length === 1 ? 'it' : 'them'} and this minion of each other (message_minion), so they don't step on one box.`);
+  }
+  return out;
+}

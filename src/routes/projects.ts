@@ -57,7 +57,10 @@ import { chainIs, type Chain } from '../wake.ts';
 import { EFFORT_KEY, effortFor } from '../effort-retros.ts';
 import { chainsOf, type Chain as ChainView, type WaitLink } from '../chains.ts';
 import { cloneProject, projectDir, projectSharedDir, removeProjectDir } from '../workspace.ts';
-import { briefWarning, namedFiles } from '../brief-lint.ts';
+import { briefWarning, namedFiles, type ProofContext, proofWarnings } from '../brief-lint.ts';
+import { POOLED_WINDOWS } from '../machine-pick.ts';
+import { ownNeeds } from '../machine-needs.ts';
+import { namedTools } from '../turn-tools.ts';
 import { budgetKey, type BudgetState, expectedCost, money, START_CARD_USD, startCard, startHoldKey, startNote } from '../minion-budget.ts';
 import { relayFile } from '../taskmaster-files.ts';
 import { mergedAfter, mergedPage } from '../history.ts';
@@ -460,11 +463,29 @@ export async function createMinion(app: App, project: Project, body: Awaited<Ret
   if (caller) {
     const warning = briefWarning(briefText);
     if (warning) notes.push(warning);
+    notes.push(...proofWarnings(briefText, proofContext(app, project.id, id, title, leader, needs ?? [], [runsOn?.name, ...namedTools(named)])));
     if (estimate == null) notes.push(`Cost check: the brief has no "Expected cost: $N" line (citadel:briefing, part 8), so its budget marks use the usual cost for its type. Put one in your next brief.`);
   }
   // The Taskmaster's create_ticket checks for look-alikes before it creates (#488); startChecks covers the rest.
   void startChecks(app, project.id, id, session.name, caller, `${title}\n${message}`);
   return { ...ticketView(app, id), notes };
+}
+
+/** What a proof brief's check reads (#2626): its leader, the scheme's other open minions, and the machines its needs, runs_on or handed tools name. */
+function proofContext(app: App, projectId: number, id: number, title: string, leader: Ticket | undefined, needs: string[], places: (string | undefined)[]): ProofContext {
+  const { store } = app;
+  const rows = store.listMachines();
+  const wanted = [...new Set([...needs, ...places].filter((n): n is string => !!n).map((n) => n.toLowerCase()))];
+  const machines = wanted.flatMap((n) => {
+    if (n === POOLED_WINDOWS) return [{ name: POOLED_WINDOWS, notes: 'the pooled Windows test machines', report: null }];
+    const m = rows.find((r) => r.name.toLowerCase() === n);
+    return m ? [{ name: m.name, notes: m.notes, report: m.report ?? null }] : [];
+  });
+  const open = store
+    .listTickets(projectId)
+    .filter((t) => t.kind !== 'coordinator' && t.status !== 'closed' && t.id !== id && t.number != null)
+    .map((t) => ({ number: t.number!, build: t.build, needs: ownNeeds(store, t.id), runsOn: app.runner.runsOn.get(t.id)?.name ?? null }));
+  return { title, leader: leader?.number == null ? null : { number: leader.number, build: leader.build }, open, machines, needs };
 }
 
 /**

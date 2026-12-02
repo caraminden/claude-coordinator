@@ -125,7 +125,8 @@ export function proofWarnings(text: string, ctx: ProofContext): string[] {
   const ungated = ctx.open.filter((o) => named.has(o.number) && !gated(o)).map((o) => `#${o.number}`);
   if (ungated.length) out.push(`Proof check (citadel:briefing): it names open ${ungated.join(', ')} but doesn't start after ${ungated.length === 1 ? 'it' : 'them'} (or its Plot), so it may prove the change before it is live. Recreate it with start_after if it proves that change.`);
   // 2. Each capability its Done when or Machine needs line names, on each machine it names.
-  const asks = `${doneWhen(text)}\n${/^.*machine needs.*$/im.exec(text)?.[0] ?? ''}`;
+  // "no admin" or "without Hyper-V" asks for nothing.
+  const asks = `${doneWhen(text)}\n${/^.*machine needs.*$/im.exec(text)?.[0] ?? ''}`.replace(/\b(?:no|not|without)\s+(?:an?\s+|the\s+)?[\w-]+(?:\s+(?:pc|vm|windows|machine|box|install))?/gi, '');
   for (const m of ctx.machines) {
     let report: Record<string, unknown> = {};
     try {
@@ -136,8 +137,8 @@ export function proofWarnings(text: string, ctx: ProofContext): string[] {
     if (lacks.length)
       out.push(`Proof check (citadel:briefing): ${m.name} doesn't show ${lacks.join(', ')}, which its Done when names. Its notes: ${m.notes.trim().replace(/\s+/g, ' ').slice(0, 200) || '(none)'}${m.report ? '' : '; it has no agent report'}. Name a machine that can, or fix its notes with propose_machine_notes.`);
   }
-  // 3. Another open minion already names one of the same machines.
-  for (const m of ctx.machines) {
+  // 3. Another open minion already names one of the same machines; the pooled `windows` is many boxes, shared by design.
+  for (const m of ctx.machines.filter((x) => x.name !== 'windows')) {
     const key = m.name.toLowerCase();
     const others = ctx.open.filter((o) => o.runsOn?.toLowerCase() === key || o.needs.some((n) => n.toLowerCase() === key)).map((o) => `#${o.number}`);
     if (others.length) out.push(`Proof check (citadel:briefing): ${others.join(', ')} already ${others.length === 1 ? 'names' : 'name'} ${m.name} in its machine needs or runs_on. Tell ${others.length === 1 ? 'it' : 'them'} and this minion of each other (message_minion), so they don't step on one box.`);

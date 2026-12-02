@@ -124,10 +124,11 @@ const ctx = (over: Partial<ProofContext>): ProofContext => ({ title: 'Prove the 
 const proof = '## Goal\nProve #41 boots on a clean PC.\n\n## Done when\n- On a clean VM with Hyper-V and admin, the agent starts.\n\n## Leave alone\n#7 and #8.';
 
 test('a brief that is not a proof gets no proof warning', () => {
-  const open = [{ number: 41, build: null, needs: ['windows'], runsOn: null }];
+  const open = [{ number: 41, build: null, needs: ['test-box'], runsOn: null }];
   assert.deepEqual(proofWarnings('## Goal\nA retry button for #41.\n\n## Done when\nRetry shows.', ctx({ title: 'Retry', open })), []);
   assert.deepEqual(proofWarnings('Fix the crash; proof before fix.', ctx({ title: 'Crash', open })), [], 'the title or Goal says prove, not any line');
-  assert.match(proofWarnings('Goal: check it boots.', ctx({ title: 'Boot', open, needs: ['windows'], machines: [{ name: 'windows', notes: '', report: null }] }))[0]!, /#41 already names windows/, 'a machine need makes it a proof');
+  assert.match(proofWarnings('Goal: check it boots.', ctx({ title: 'Boot', open, needs: ['test-box'], machines: [box] }))[0]!, /#41 already names test-box/, 'a machine need makes it a proof');
+  assert.deepEqual(proofWarnings('Goal: check it boots.', ctx({ title: 'Boot', open, needs: ['cargo'], machines: [] })), [], 'a command need does not');
 });
 
 test('a proof naming an open minion warns until it starts after that minion or its Plot', () => {
@@ -156,6 +157,7 @@ test('a proof warns for each machine missing a capability its Done when names, w
   assert.deepEqual(proofWarnings('## Goal\nProve it.\n\n## Done when\nThe app opens.', ctx({ machines: [box] })), [], 'no capability named, nothing to miss');
   assert.match(proofWarnings('## Goal\nProve it.\n\n## Done when\nThe app opens.\nMachine needs: windows, admin', ctx({ machines: [box] }))[0]!, /test-box doesn't show admin/, 'the Machine needs line counts');
   assert.deepEqual(proofWarnings('## Goal\nProve it.\n\n## Done when\nIt reads its console.', ctx({ machines: [desktop] })), [], 'a screen is a console');
+  assert.deepEqual(proofWarnings('## Goal\nProve it.\n\n## Done when\nThe app opens; no admin, without Hyper-V, not a clean PC.', ctx({ machines: [box] })), [], 'a capability said with no, not or without is not asked for');
 });
 
 test('a proof warns when another open minion names the same machine', () => {
@@ -164,7 +166,7 @@ test('a proof warns when another open minion names the same machine', () => {
     { number: 31, build: null, needs: [], runsOn: 'Cara-Desktop' },
     { number: 32, build: null, needs: ['windows'], runsOn: null },
   ];
-  const w = proofWarnings('## Goal\nProve it.', ctx({ open, machines: [desktop] }));
+  const w = proofWarnings('## Goal\nProve it.', ctx({ open, machines: [desktop, { name: 'windows', notes: '', report: null }] }));
   assert.deepEqual(w, ["Proof check (citadel:briefing): #30, #31 already name cara-desktop in its machine needs or runs_on. Tell them and this minion of each other (message_minion), so they don't step on one box."]);
 });
 
@@ -185,9 +187,8 @@ test('create_ticket from the Taskmaster gets the proof warnings in its notes', a
     const second = await asTaskmaster({ title: 'Prove the boot agent', message: brief });
     assert.equal(second.status, 201, JSON.stringify(second.data));
     const proofs = second.data.notes.filter((n) => n.startsWith('Proof check'));
-    assert.equal(proofs.length, 2, second.data.notes.join('\n'));
+    assert.equal(proofs.length, 1, second.data.notes.join('\n'));
     assert.match(proofs[0]!, new RegExp(`names open #${first.data.number} but doesn't start after it`));
-    assert.match(proofs[1]!, new RegExp(`#${first.data.number} already names windows`));
     const gated = await asTaskmaster({ title: 'Prove it again', message: brief.replace('Machine needs: windows', ''), start_after: first.data.number });
     assert.equal(gated.status, 201, JSON.stringify(gated.data));
     assert.deepEqual(

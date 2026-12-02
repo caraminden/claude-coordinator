@@ -8,7 +8,7 @@ import { GEMINI_MODELS } from './gemini.ts';
 import { parseShipNote } from './ship-risk.ts';
 import { offSkills } from './skills.ts';
 
-type Block = { type?: string; id?: string; name?: string; tool_use_id?: string; is_error?: boolean; input?: { subagent_type?: unknown; command?: unknown; run_in_background?: unknown } };
+type Block = { type?: string; id?: string; name?: string; tool_use_id?: string; is_error?: boolean; content?: unknown; input?: { subagent_type?: unknown; command?: unknown; run_in_background?: unknown } };
 type ClaudeRow = { type?: string; parent_tool_use_id?: string | null; message?: { model?: string; content?: unknown } };
 
 /**
@@ -23,7 +23,15 @@ function isReview(b: Block, model?: string): boolean {
   if (b.name !== 'Bash' || /--(?:check|help|image-gen)\b/.test(cmd)) return false;
   // A Gemini turn reports agy's id, its thinking level on the end (gemini-4-neon-high).
   const gemini = GEMINI_MODELS.some(([id]) => model?.startsWith(id));
-  return isCodexModel(model) ? /\bcitadel-codex-review\b/.test(cmd) : gemini && /\bcitadel-gemini-review\b/.test(cmd);
+  const which = isCodexModel(model) ? 'codex' : gemini ? 'gemini' : null;
+  // Run as a command (bare, by its path, or through self-review's side-check.sh), not named in a search or a read.
+  return !!which && new RegExp(`(?:^|[;&|(\\n]\\s*)(?:"?[^\\s"]*(?:side-check\\.sh|\\$\\{?\\w+\\}?)"? [\\w-]+ )?"?[^\\s"]*\\bcitadel-${which}-review\\b`).test(cmd);
+}
+
+/** A result that failed: an error, or self-review's side-check.sh saying the command it ran exited non-zero (it exits 0 itself). */
+function failed(b: Block): boolean {
+  const text = typeof b.content === 'string' ? b.content : Array.isArray(b.content) ? b.content.map((c: { text?: unknown }) => String(c?.text ?? '')).join('\n') : '';
+  return !!b.is_error || /^side-check \S+: exit [1-9]/m.test(text);
 }
 
 /**
@@ -46,7 +54,7 @@ export function reviewsSinceShip(store: Store, ticketId: number): { done: boolea
     for (const b of (Array.isArray(e.message?.content) ? e.message.content : []) as Block[]) {
       if (e.type === 'assistant' && b?.id && isReview(b, e.message?.model)) open.set(b.id, b.name === 'Bash');
       else if (e.type === 'user' && b?.type === 'tool_result' && b.tool_use_id && open.has(b.tool_use_id)) {
-        if (!b.is_error) return { done: true, codexFailed };
+        if (!failed(b)) return { done: true, codexFailed };
         if (open.get(b.tool_use_id)) codexFailed = true;
       }
     }

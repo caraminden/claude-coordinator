@@ -67,13 +67,15 @@ test('on a Codex turn, which has no Grunts, citadel-codex-review is the review; 
   assert.equal(reviewRefusal(store, t, []), null);
 });
 
-test('on a Gemini turn, citadel-gemini-review is the review, under the model id its turn reports; not its --check, nor a Codex or Claude turn running it', () => {
+test('on a Gemini turn, citadel-gemini-review is the review, under the model id its turn reports; not its --check, a search naming it, one side-check.sh says exited non-zero, nor a Codex or Claude turn running it', () => {
   const gemini = geminiModelFor('gemini-4-neon', 'high');
   const t = minion();
   call(t.id, 'Bash', { command: 'citadel-gemini-review --check' }, {}, gemini);
   call(t.id, 'Bash', { command: 'citadel-gemini-review --timeout 540 < b.md' }, { is_error: true }, gemini);
   call(t.id, 'Bash', { command: 'citadel-gemini-review < b.md' }, {}, 'claude-opus-5-5');
   call(t.id, 'Bash', { command: 'citadel-gemini-review < b.md' }, {}, CODEX_MODELS[0][0]);
+  call(t.id, 'Bash', { command: 'rg -n citadel-gemini-review kit && cat kit/skills/self-review/SKILL.md' }, {}, gemini);
+  call(t.id, 'Bash', { command: '$S gemini citadel-gemini-review --timeout 540 < b.md' }, { content: 'side-check gemini: exit 4; output in /tmp/side-checks/gemini.out, .err' }, gemini);
   assert.ok(reviewRefusal(store, t, []));
   assert.equal(reviewRefusal(store, t, [], true), null, "its review can't run, so a person's go ships it");
   call(t.id, 'Bash', { command: '"$S" gemini citadel-gemini-review --timeout 540 < "$TMPDIR/review-brief.md"' }, {}, gemini);

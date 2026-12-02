@@ -308,9 +308,12 @@ function Invoke-Run($w) {
 function Invoke-Save($w) {
   $vm = Get-VM -Name $w.name -ErrorAction SilentlyContinue
   if (-not $vm) { return }
+  $shutDown = $false
   if ($vm.State -eq 'Running') {
-    try { Save-VM -VM $vm } catch { Stop-VM -VM $vm -Force }
+    # A box with a GPU partition refuses Save-VM: it is shut down instead, and starts fresh.
+    try { Save-VM -VM $vm -ErrorAction Stop } catch { Stop-VM -VM $vm -Force; $shutDown = $true }
   }
+  if ($shutDown) { Write-Status 'saved' 'Shut down while this PC is held (this box cannot be saved): its memory is free, and it starts fresh, not where it was.'; return }
   Write-Status 'saved' 'Saved while this PC is held: its memory is free, and it starts again where it was.'
 }
 

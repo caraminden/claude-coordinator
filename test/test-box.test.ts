@@ -4,7 +4,7 @@
 // goes too. The agent's side writes what Citadel wants and starts the PC's SYSTEM task only when there is something to do.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -363,4 +363,43 @@ test('a box waiting on a restart is settled, and one waiting on its ISO looks ag
   } finally {
     w.stop();
   }
+});
+
+/** Pause on box-host.ps1: Save-VM refused (a GPU-partitioned box) or not; returns the status it wrote and whether it stopped the VM. */
+function pause(saveRefused: boolean) {
+  const k = join(dir, `pause-${Math.random().toString(36).slice(2)}`);
+  mkdirSync(join(k, 'status'), { recursive: true });
+  const log = join(k, 'calls.log');
+  copyFileSync(join(import.meta.dirname, '..', 'tools', 'win-test-box', 'box-host.ps1'), join(k, 'box-host.ps1'));
+  const r = spawnSync(
+    'pwsh',
+    [
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      [
+        `. '${join(k, 'box-host.ps1')}' -AgentDir '${k}'`,
+        '$vm = [pscustomobject]@{ State = "Running" }',
+        'function Get-VM { $vm }',
+        saveRefused ? `function Save-VM { throw "GPU partition" }` : `function Save-VM { Add-Content '${log}' save }`,
+        `function Stop-VM { Add-Content '${log}' stop }`,
+        'Invoke-Save @{ name = "box" }',
+      ].join('\n'),
+    ],
+    { encoding: 'utf8' },
+  );
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  const status = JSON.parse(readFileSync(join(k, 'status', 'test-box-status.json'), 'utf8')) as { state: string; text: string };
+  return { status, calls: existsSync(log) ? readFileSync(log, 'utf8').trim().split(/\r?\n/) : [] };
+}
+
+test('Pause says the box was shut down and starts fresh when Save-VM is refused, and says saved when it worked', { skip: noPwsh }, () => {
+  const refused = pause(true);
+  assert.deepEqual(refused.calls, ['stop']);
+  assert.match(refused.status.text, /Shut down/);
+  assert.match(refused.status.text, /starts fresh/);
+  assert.doesNotMatch(refused.status.text, /starts again where it was/);
+  const ok = pause(false);
+  assert.deepEqual(ok.calls, ['save']);
+  assert.match(ok.status.text, /^Saved .*starts again where it was/);
 });

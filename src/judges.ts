@@ -276,7 +276,7 @@ export const JUDGES: Judge[] = [
   {
     id: 'app-shots',
     name: 'Nightly contraption screenshots (#1783)',
-    mode: 'log-only', // Josh, 2026-11-25: "Watch only for a week"
+    mode: 'act', // Josh, 2026-11-25: "Watch only for a week"; it woke nobody Nov 25 to Dec 2 (8 held mails, each after a ship or a Citadel UI change)
     replay: true,
     acts: "wakes a contraption's home scheme's Taskmaster when a page of it newly broke overnight; a layout change after a ship is held mail (log-only still mails Citadel's own Taskmaster when the run itself failed)",
     pins: [

@@ -229,6 +229,22 @@ test('any public/ change picks the boot-check test', () => {
     );
 });
 
+// #2615: ship lessons named tests that CI caught and the pick missed; each path below now picks the test it broke.
+test("Citadel's map picks the tests the named misses broke (#2615)", () => {
+  const picks = (p: string) => affected(map, [p], tracked, repo).run.map((r) => r.test);
+  const cases: [string, string][] = [
+    ['tools/land/format.sh', 'test/fmt.test.ts'],
+    ['tools/run-tests.sh', 'test/run-tests-scope.test.ts'],
+    ['src/routes/ci-pool.ts', 'test/lending-lists.test.ts'],
+    ['src/routes/ci-pool.ts', 'test/scheme-sources.test.ts'],
+    ['src/runner-pool.ts', 'test/scheme-sources.test.ts'],
+    ['public/new-agent.mjs', 'test/typecheck.test.ts'],
+    ['public/settings-machines.js', 'test/machine-setup-browser.test.ts'],
+    ['src/new-module.ts', 'test/layout-map.test.ts'],
+  ];
+  for (const [p, t] of cases) assert.ok(picks(p).includes(t), `${p} picks ${t}`);
+});
+
 // #1912: the two cheap guards that #1910 found red on low ships whose own pick missed them.
 test('a public/ change picks the show-parts guard, and a lens change the review-set one', () => {
   const picks = (p: string, t: string) => lines([p]).run.some((r) => r.test === t);

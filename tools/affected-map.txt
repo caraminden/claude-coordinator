@@ -137,6 +137,12 @@ biome.json: test/format.test.ts
 package.json: test/format.test.ts
 tools/fmt: test/format.test.ts test/fmt.test.ts
 tools/ship-format.sh: test/fmt.test.ts
+# The ship script's parts call the formatter (#2533: a tools/land/*.sh edit broke fmt's pin and only CI saw it); run-tests.sh's scope test (#2593).
+tools/land/*.sh: test/fmt.test.ts
+tools/run-tests.sh: test/run-tests-scope.test.ts
+# The CI pool's route and runner pool feed the lending lists and the scheme sources page (#2387, #2426: a removed /api/ci/pool field).
+src/routes/ci-pool.ts: test/lending-lists.test.ts test/scheme-sources.test.ts
+src/runner-pool.ts: test/lending-lists.test.ts test/scheme-sources.test.ts
 test/format-own.test.ts: test/fmt.test.ts
 
 # PowerShell scripts are linted with pwsh.

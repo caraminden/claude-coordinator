@@ -893,7 +893,8 @@ export class Runner {
     // Messages that arrived while a step ran start a turn once the minion's lane is free.
     this.lanes.onIdle = (ticketId) => {
       this.next(ticketId);
-      this.turnLine.pump();
+      // Only a minion in the line can change what the line does (#2632); `next` enters it itself when it starts something.
+      if (this.turnLine.has(ticketId)) this.turnLine.pump();
     };
     this.turnsDir = join(dirname(store.path), 'run', 'turns');
     this.dataDir = resolve(dirname(store.path));
@@ -1517,6 +1518,9 @@ export class Runner {
    */
   saveIdleSession(ticketId: number, configDir: string): Promise<void> | null {
     if (this.lanes.busy(ticketId)) return null;
+    // A dismissed minion or a missing project has nothing to save: no lane, so no idle pump (#2632). The step re-checks, since it can close while it waits.
+    const now = this.store.getTicket(ticketId);
+    if (!now?.session_id || now.status === 'closed' || !this.store.getProject(now.project_id)) return null;
     return track(
       'session saves',
       this.lanes.run(ticketId, 'session sweep', () => {
@@ -1525,6 +1529,18 @@ export class Runner {
         if (ticket?.session_id && ticket.status !== 'closed' && project) return this.saveSession(this.store, ticket, project, configDir, null);
       }),
     );
+  }
+
+  /** The boot's session pass (#2632): each idle minion's session saved on its lane, yielding to the event loop between minions so no run of cheap steps holds it. */
+  async sweepIdleSessions(configDir: string, ids: number[], before?: (ticketId: number) => Promise<void> | void) {
+    for (const id of ids) {
+      await new Promise((r) => setImmediate(r));
+      if (this.isRunning(id)) continue;
+      const t = this.store.getTicket(id);
+      if (!t?.session_id || t.status === 'closed') continue;
+      await before?.(id);
+      await this.saveIdleSession(id, configDir);
+    }
   }
 
   /**

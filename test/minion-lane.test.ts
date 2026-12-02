@@ -442,3 +442,30 @@ test("a restart's sweep removes only turn folders, never a running Codex review'
   assert.ok(existsSync(other));
   assert.ok(!existsSync(dead), "a container turn's dead folder still goes");
 });
+
+test('the boot sweep takes no lane and pumps no line for a dismissed minion, and yields to the event loop (#2632)', async () => {
+  const r = makeRunner();
+  const closed = Array.from({ length: 200 }, () => minion());
+  for (const m of closed) store.updateTicket(m.id, { session_id: 'old', status: 'closed' });
+  const open = minion();
+  store.updateTicket(open.id, { session_id: 'live' });
+  let pumps = 0;
+  let laneRuns = 0;
+  const pump = r.turnLine.pump.bind(r.turnLine);
+  r.turnLine.pump = () => (pumps++, pump());
+  const run = Lanes.prototype.run;
+  Lanes.prototype.run = function (this: Lanes, ...a: Parameters<typeof run>) {
+    laneRuns++;
+    return run.apply(this, a);
+  } as typeof run;
+  let timerFired = false;
+  setTimeout(() => (timerFired = true), 0);
+  try {
+    await r.sweepIdleSessions(config, [...closed.map((m) => m.id), open.id]);
+  } finally {
+    Lanes.prototype.run = run;
+  }
+  assert.equal(laneRuns, 1, 'only the open minion takes a lane');
+  assert.ok(pumps <= 1, `closed minions pump nothing (pumped ${pumps})`);
+  assert.ok(timerFired, 'a timer set before the sweep fires before it ends');
+});

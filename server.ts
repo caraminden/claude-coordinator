@@ -2114,22 +2114,24 @@ if (!PREVIEW)
     // threads from before this existed are covered too; dismissed ones are skipped (#1486). Nothing is pruned here: this config dir may be
     // a fresh one that hasn't had the sessions restored into it yet.
     const configDir = claudeConfigDir(process.env);
-    for (const p of store.listProjects()) {
-      for (const t of store.listTickets(p.id)) {
-        if (!t.session_id || runner.isRunning(t.id)) continue;
-        // Threads from before the model picker: fill in what they last ran with.
-        if (!t.last_effort || !t.last_model) {
-          const init = store
-            .listEvents(t.id)
-            .reverse()
-            .find((e) => e.kind === 'claude' && e.data.includes('"subtype":"init"'));
-          const model = t.last_model ?? (init ? (JSON.parse(init.data).model ?? null) : null);
-          store.updateTicketQuietly(t.id, { last_model: model, last_effort: t.last_effort ?? (await lastEffortLater(t, configDir)) });
-        }
-        // On its lane, so a turn a message starts meanwhile waits for it (#259); errors are logged there.
-        await runner.saveIdleSession(t.id, configDir);
+    const ids = store.listProjects().flatMap((p) =>
+      store
+        .listTickets(p.id)
+        .filter((t) => t.session_id && t.status !== 'closed')
+        .map((t) => t.id),
+    );
+    await runner.sweepIdleSessions(configDir, ids, async (id) => {
+      const t = store.getTicket(id);
+      // Threads from before the model picker: fill in what they last ran with.
+      if (t && (!t.last_effort || !t.last_model)) {
+        const init = store
+          .listEvents(t.id)
+          .reverse()
+          .find((e) => e.kind === 'claude' && e.data.includes('"subtype":"init"'));
+        const model = t.last_model ?? (init ? (JSON.parse(init.data).model ?? null) : null);
+        store.updateTicketQuietly(t.id, { last_model: model, last_effort: t.last_effort ?? (await lastEffortLater(t, configDir)) });
       }
-    }
+    });
   });
 
 // Deploys happen in other minions' turns, so merged work that isn't live yet is looked at again every

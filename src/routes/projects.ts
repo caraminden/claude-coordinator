@@ -1472,7 +1472,7 @@ export const projectRoutes: Route[] = [
         const ft = fx?.ticket_id == null ? undefined : store.getTicket(fx.ticket_id);
         // The fix (#1120): its minion's number and person, its age, and the clean runs of the 50 the desktop proof needs.
         const fix = fx && { state: fx.state, minion: ft && (ft.status !== 'closed' || fx.held_at) ? ft.number : null, owner: ft?.person_id == null ? null : (store.getUser(ft.person_id)?.name ?? null), startedAt: fx.started_at, heldAt: fx.held_at, cleanRuns: fx.clean_runs, need: PROOF_RUNS, reopened: fx.reopened };
-        return { ...f, ...app.store.flakeMessages(project.id, f.file, flakeSince), fix: fix ?? null, minion: open.find((t) => t.title === title)?.number ?? fix?.minion ?? null, lastMinion: f.ticketId == null ? null : (store.getTicket(f.ticketId)?.number ?? null) };
+        return { ...f, ...app.store.flakeMessages(project.id, f.file, Math.max(flakeSince, (f.fixAt ?? 0) + 1)), fix: fix ?? null, minion: open.find((t) => t.title === title)?.number ?? fix?.minion ?? null, lastMinion: f.ticketId == null ? null : (store.getTicket(f.ticketId)?.number ?? null) };
       });
       // The last day's land runs, each red one under its cause (#1607); null when GitHub can't be read.
       const since = Date.now() - LAND_REDS_MS;
@@ -1490,10 +1490,12 @@ export const projectRoutes: Route[] = [
     who: ['person'],
     async handler({ res, url, app, project }) {
       const file = url.searchParams.get('file') ?? '';
-      const { kept } = await countedSightings(app.store, project, file, Date.now() - FLAKE_WINDOW_MS);
+      const since = Date.now() - FLAKE_WINDOW_MS;
+      const { kept, fixAt } = await countedSightings(app.store, project, file, since);
+      const after = Math.max(since, (fixAt ?? 0) + 1); // its errors and outputs from after its latest fix too
       if (!kept.length) throw new HttpError(404, 'No flake of that file in the last 14 days');
       const cloud = kept.filter((r) => r.cloud).length;
-      json(res, 200, flakeBrief(file, kept.length - cloud, app.store.flakeDetails(project.id, file), app.store.flakeMessages(project.id, file, Date.now() - FLAKE_WINDOW_MS).messages, cloud, helpersOn(app.store)));
+      json(res, 200, flakeBrief(file, kept.length - cloud, app.store.flakeDetails(project.id, file, 3, after - 1), app.store.flakeMessages(project.id, file, after).messages, cloud, helpersOn(app.store)));
     },
   },
 

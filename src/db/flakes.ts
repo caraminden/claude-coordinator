@@ -68,8 +68,8 @@ export const flakeQueries = {
     this.db.prepare(`UPDATE flake_fixes SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`).run(...keys.map((k) => patch[k] as SQLInputValue), id);
   },
 
-  /** The newest `n` failing outputs kept for a file. */
-  flakeDetails(this: Store, projectId: number, file: string, n = 3): { at: number; detail: string }[] {
-    return this.db.prepare("SELECT at, detail FROM flake_events WHERE project_id = ? AND file = ? AND detail != '' ORDER BY at DESC, id DESC LIMIT ?").all(projectId, file, n) as { at: number; detail: string }[];
+  /** The newest `n` failing outputs kept for a file, none older than `since` (its latest fix, #2640). */
+  flakeDetails(this: Store, projectId: number, file: string, n = 3, since = 0): { at: number; detail: string }[] {
+    return this.db.prepare("SELECT at, detail FROM flake_events WHERE project_id = ? AND file = ? AND detail != '' AND at > ? ORDER BY at DESC, id DESC LIMIT ?").all(projectId, file, since, n) as { at: number; detail: string }[];
   },
 };

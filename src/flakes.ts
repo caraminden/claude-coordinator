@@ -27,18 +27,19 @@ export interface FixCut {
   at: number;
 }
 
-const fixes = new Map<string, { read: number; cut: Promise<FixCut | null> }>();
-/** How long a file's latest fix is kept: the Test health tab reads every flaky file's (a hundred or so) on each load, the escalation each held one's every pass, and main moves only on a ship. */
-const FIX_TTL_MS = 60_000;
+const fixes = new Map<string, Promise<FixCut | null>>();
 
-/** The file's latest fix: its newest commit on main, or its flake-fix minion's shipped branch tip when that is newer (a fix in the code under test only); null when git can't say. */
-export function latestFix(repoDir: string, file: string, fixBranch?: string | null, now = Date.now()): Promise<FixCut | null> {
-  const key = `${repoDir}\0${file}\0${fixBranch ?? ''}`;
-  const kept = fixes.get(key);
-  if (kept && now - kept.read < FIX_TTL_MS) return kept.cut;
-  const cut = readFix(repoDir, file, fixBranch);
-  if (fixes.size > 5_000) fixes.clear();
-  fixes.set(key, { read: now, cut });
+/** The file's latest fix: its newest commit on main, or its flake-fix minion's shipped branch tip when that is newer (a fix in the code under test only); null when git can't say. Kept per main tip: the Test health tab reads every flaky file's on each load, the escalation each one's every pass, and a fix shipping moves main. */
+export async function latestFix(repoDir: string, file: string, fixBranch?: string | null): Promise<FixCut | null> {
+  const main = await gitOut(['rev-parse', '-q', '--verify', 'refs/heads/main'], repoDir);
+  if (!main) return null;
+  const key = `${repoDir}\0${main}\0${file}\0${fixBranch ?? ''}`;
+  let cut = fixes.get(key);
+  if (!cut) {
+    if (fixes.size > 5_000) fixes.clear();
+    cut = readFix(repoDir, file, fixBranch);
+    fixes.set(key, cut);
+  }
   return cut;
 }
 

@@ -267,7 +267,7 @@ export class FlakeFixes {
       if (fix && owner) continue;
       if (!fix && store.flakeSightings(project.id, file, now - FLAKE_REPEAT_MS, true).length < FLAKE_REPEAT) continue; // no git for a file that can't start one
       // Only sightings on code holding the file's latest fix count (#2640, #1189): older ones were of the file as it was.
-      const { kept } = await countedSightings(store, project, file, now - FLAKE_WINDOW_MS, true, this.d.fixOf ?? repoFix(store));
+      const { kept, fixAt } = await countedSightings(store, project, file, now - FLAKE_WINDOW_MS, true, this.d.fixOf ?? repoFix(store));
       const sights = kept.filter((r) => r.at >= now - FLAKE_REPEAT_MS).map((r) => r.at);
       if (!fix) {
         if (sights.length < FLAKE_REPEAT) continue;
@@ -297,7 +297,7 @@ export class FlakeFixes {
         id = fix.id;
       }
       try {
-        const m = await this.d.start(project, { ...flakeBrief(file, kept.length, store.flakeDetails(project.id, file)), ...intermittentTier() });
+        const m = await this.d.start(project, { ...flakeBrief(file, kept.length, store.flakeDetails(project.id, file, 3, fixAt ?? 0)), ...intermittentTier() });
         store.updateFlakeFix(id, { ticket_id: m.id });
         started++;
       } catch (err) {

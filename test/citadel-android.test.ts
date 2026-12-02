@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync, type ChildProcess } from 'node:child_process';
-import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer, type AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
@@ -99,7 +99,7 @@ test('another caller waits for the holder, says who it is, and goes once the hol
   b.stderr!.on('data', (d) => (err += d));
   const done = new Promise<number | null>((r) => b.on('close', r));
   try {
-    await until('the stderr to say it has it', async () => /has it/.test(err), 5000);
+    await until('the stderr to say it has it', async () => /has it/.test(err));
     assert.match(err, /waiting for the screen: Peek #1 \(josh\) has it/);
     assert.ok(!existsSync(png), 'it waits');
   } finally {
@@ -142,19 +142,26 @@ const alive = (pid: number) => {
     return false;
   }
 };
-async function emulatorPid() {
+async function emulatorPid(file = 'emu.pid') {
   // The pid, not the file: the stub's `>` makes it empty a moment before it writes, and Number('') is 0, the whole group (#1586).
-  const read = () => (existsSync(join(sdk, 'emu.pid')) ? Number(readFileSync(join(sdk, 'emu.pid'), 'utf8')) : 0);
-  await until('emu.pid', async () => read() > 0);
+  const read = () => (existsSync(join(sdk, file)) ? Number(readFileSync(join(sdk, file), 'utf8')) : 0);
+  await until(file, async () => read() > 0);
   return read();
 }
+// The stub console's `kill`. A real console is the emulator's own, so it can't hear one before the emulator is there;
+// the stub's can, when serve's idle time is up before the stub emulator has written its pid (#2605): wait for the pid.
+const killStub =
+  (file = 'emu.pid') =>
+  (line: string) => {
+    if (line === 'kill') void emulatorPid(file).then((pid) => alive(pid) && process.kill(pid));
+  };
 
 test('serve stops the emulator once nobody has used it for the idle time, and ends with it', async () => {
   const locks = join(root, 'serve-1');
   const s = serve(locks);
   const pid = await emulatorPid();
   try {
-    await until('the emu kill call', async () => /emu kill/.test(existsSync(calls) ? readFileSync(calls, 'utf8') : ''), 2000);
+    await until('the emu kill call', async () => /emu kill/.test(existsSync(calls) ? readFileSync(calls, 'utf8') : ''));
     // While it stops, the screen stays taken: a step arriving now waits instead of meeting a dying emulator.
     assert.equal(spawnSync('flock', ['-n', join(locks, 'android.lock'), 'true']).status, 1);
     assert.equal(await s.done, 0);
@@ -179,7 +186,7 @@ test('serve waits for a step that holds the screen before it stops the emulator'
   const release = join(root, 'release');
   const step: ChildProcess = tmp.spawn('flock', [join(locks, 'android.lock'), 'sh', '-c', `touch '${held}'; while [ ! -e '${release}' ]; do sleep 0.1; done`], { stdio: 'ignore' });
   const stepDone = new Promise((r) => step.on('close', r));
-  await until('the held file', async () => existsSync(held), 5000);
+  await until('the held file', async () => existsSync(held));
   const s = serve(locks);
   const pid = await emulatorPid();
   try {
@@ -250,8 +257,13 @@ test('sms goes through serve to the console with the host token, and serve refus
   writeFileSync(join(home, '.emulator_console_auth_token'), 'sekrit\n');
   const { got, consoleServer, port } = await stubConsole();
   for (const f of [join(sdk, 'emu.pid'), join(sdk, 'killed'), calls]) rmSync(f, { force: true });
-  const s = tmp.spawn(helper, ['serve'], { env: { ...env, HOME: home, CITADEL_HEAVY_DIR: locks, CITADEL_ANDROID_IDLE: '60', CITADEL_ANDROID_CONSOLE_PORT: port }, stdio: 'ignore' });
+  const s = tmp.spawn(helper, ['serve'], { env: { ...env, HOME: home, CITADEL_HEAVY_DIR: locks, CITADEL_ANDROID_IDLE: '60', CITADEL_ANDROID_CONSOLE_PORT: port }, stdio: ['ignore', 'pipe', 'pipe'] });
+  let said = '';
+  for (const o of [s.stdout!, s.stderr!]) o.on('data', (d) => (said += d));
   const done = new Promise((r) => s.on('close', r));
+  // The waits below have the default deadline, which means serve hung, not that it was slow: a 5 s one failed when
+  // a runner stalled serve's file writes for seconds (#2605). If one does run out, this says what serve was doing.
+  const serveState = () => `serve ${s.exitCode === null ? 'is running' : `exited ${s.exitCode}`}, said: ${said.trim()}; in its folder: ${readdirSync(locks).join(' ')}`;
   const pid = await emulatorPid();
   try {
     // Not spawnSync: the stub console answers from this process.
@@ -267,10 +279,10 @@ test('sms goes through serve to the console with the host token, and serve refus
     // Anything running as this account can write a request; serve checks it again and the console never sees it.
     got.length = 0;
     writeFileSync(join(locks, 'android.req.forged'), 'sms\n555\nhi\rkill\n');
-    await until('the forged answer file', async () => existsSync(join(locks, 'android.out.forged')), 5000);
+    await until('the forged answer file', async () => existsSync(join(locks, 'android.out.forged')), undefined, serveState);
     assert.match(readFileSync(join(locks, 'android.out.forged'), 'utf8'), /^KO: .*control character/);
     writeFileSync(join(locks, 'android.req.other'), 'avd name\n\n\n');
-    await until('the other answer file', async () => existsSync(join(locks, 'android.out.other')), 5000);
+    await until('the other answer file', async () => existsSync(join(locks, 'android.out.other')), undefined, serveState);
     assert.equal(readFileSync(join(locks, 'android.out.other'), 'utf8'), 'KO: unknown step\n');
 
     // serve can read what turns can't: a request that links to the token (or a hard link to it) is refused
@@ -284,7 +296,7 @@ test('sms goes through serve to the console with the host token, and serve refus
           return false;
         }
       };
-      await until('the answer', async () => isAnswer(), 5000);
+      await until(`the answer to ${id}`, async () => isAnswer(), undefined, serveState);
       return readFileSync(join(locks, `android.out.${id}`), 'utf8');
     };
     symlinkSync(join(home, '.emulator_console_auth_token'), join(locks, 'android.req.link'));
@@ -303,7 +315,7 @@ test('sms goes through serve to the console with the host token, and serve refus
     // down from a turn that can't read the token (its own adb emu kill is refused) goes through serve too.
     got.length = 0;
     const d = tmp.spawn(helper, ['down'], { env: { ...env, CITADEL_HEAVY_DIR: locks, CITADEL_HEAVY_WHO: 'a', ADB_STUB_NO_TOKEN: '1' }, stdio: 'ignore' });
-    await until('the kill call', async () => got.includes('kill'), 10000);
+    await until('the kill call', async () => got.includes('kill'), undefined, serveState);
     assert.deepEqual(got.slice(0, 2), ['auth sekrit', 'kill']);
     // The stub console stops nothing, so down would wait on; the stub emulator going ends it.
     spawnSync(join(sdk, 'platform-tools', 'adb'), ['emu', 'kill'], { env });
@@ -402,7 +414,7 @@ test('up starts the far emulator through the starter and points the adb server h
     assert.match(r.stderr, /up after \d+s \(emulator-5554\)/);
     assert.match(told, /0012host:emulator:5555/);
     // The finished step marks the emulator used too: that is all its idle stop on the desktop can see.
-    await until('two asks', async () => asked >= 2, 2500);
+    await until('two asks', async () => asked >= 2);
     assert.ok(asked >= 2, `the starter heard ${asked} time(s)`);
   } finally {
     rmSync(join(sdk, 'far-up'), { force: true });
@@ -415,9 +427,7 @@ test('on the desktop serve starts no adb server and stops the idle emulator thro
   const home = join(root, 'home-desktop');
   mkdirSync(home, { recursive: true });
   writeFileSync(join(home, '.emulator_console_auth_token'), 'sekrit\n');
-  const { got, consoleServer, port } = await stubConsole((line) => {
-    if (line === 'kill') process.kill(Number(readFileSync(join(sdk, 'emu.pid'), 'utf8')));
-  });
+  const { got, consoleServer, port } = await stubConsole(killStub());
   for (const f of [join(sdk, 'emu.pid'), join(sdk, 'killed'), calls]) rmSync(f, { force: true });
   const s = tmp.spawn(helper, ['serve'], { env: { ...env, HOME: home, CITADEL_HEAVY_DIR: join(root, 'serve-desktop'), CITADEL_ANDROID_IDLE: '1', CITADEL_ANDROID_ROLE: 'desktop', CITADEL_ANDROID_CONSOLE_PORT: port }, stdio: 'ignore' });
   const done = new Promise<number | null>((r) => s.on('close', r));
@@ -441,14 +451,11 @@ test('serve makes the clean snapshot once, on a port turns cannot reach, then bo
   // The AVD's folder is there before serve runs, as a real one is (config.ini).
   mkdirSync(join(avd, 'citadel.avd'), { recursive: true });
   writeFileSync(join(home, '.emulator_console_auth_token'), 'sekrit\n');
-  const killer = (f: string) => (line: string) => {
-    if (line === 'kill') process.kill(Number(readFileSync(join(sdk, f), 'utf8')));
-  };
   const maker = await stubConsole((line) => {
     if (line === 'avd snapshot save clean') mkdirSync(join(avd, 'citadel.avd', 'snapshots', 'clean'), { recursive: true });
-    killer('emu.make.pid')(line);
+    killStub('emu.make.pid')(line);
   });
-  const phone = await stubConsole(killer('emu.pid'));
+  const phone = await stubConsole(killStub());
   const start = () => {
     for (const f of [join(sdk, 'emu.pid'), join(sdk, 'emu.make.args'), calls]) rmSync(f, { force: true });
     const s = tmp.spawn(helper, ['serve'], { env: { ...env, HOME: home, ANDROID_AVD_HOME: avd, CITADEL_HEAVY_DIR: join(root, 'serve-clean'), CITADEL_ANDROID_IDLE: '1', CITADEL_ANDROID_ROLE: 'desktop', CITADEL_ANDROID_CONSOLE_PORT: phone.port, CITADEL_ANDROID_CLEAN_PORT: maker.port }, stdio: 'ignore' });
@@ -532,7 +539,7 @@ test('a lease keeps the screen from another caller until it is released, then th
   let err = '';
   b.stderr!.on('data', (d) => (err += d));
   const done = new Promise<number | null>((r) => b.on('close', r));
-  await until('B to say who has it', async () => /A #1 \(josh\) has it leased for "checking the login page"/.test(err), 5000).catch((e) => {
+  await until('B to say who has it', async () => /A #1 \(josh\) has it leased for "checking the login page"/.test(err)).catch((e) => {
     throw new Error(`${e.message}: ${err}`);
   });
   // Someone else's release does nothing; the holder's frees it.

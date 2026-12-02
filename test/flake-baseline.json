@@ -100,10 +100,6 @@
   }
  },
  "citadel-android.test.ts": {
-  "shortUntil": {
-   "n": 7,
-   "ok": 0
-  },
   "elapsed": {
    "n": 2,
    "ok": 0

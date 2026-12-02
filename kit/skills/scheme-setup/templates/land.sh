@@ -2279,41 +2279,40 @@ titles() {
   fi
 }
 
-# fast_recheck <commit>: a fast land's smoke checks (SMOKE_CMD, then FAST_CHECK) again, on this rebase onto <commit>,
-# when <commit> isn't the one the smoke check saw: its rebase's (early_on), else $BRANCH's tip as it began (smoke_on).
-# Two ships that
-# each pass alone can fail together: Peek Auras #1177 and #1179 each added the same key, shipped 8 s apart, and main
-# failed tsc until a fix (2026-12-01, Peek #1189). Unmoved, nothing runs again. Under SMOKE_TIMEOUT, as the smoke;
-# 1 (blocked set) on a red, naming the commits that moved $BRANCH.
+# fast_recheck <commit>: a fast land's smoke checks again, each in its own shell, on this rebase onto <commit>: SMOKE_CMD
+# when <commit> isn't $BRANCH's tip as the smoke check began (smoke_on), FAST_CHECK when it isn't the one its rebase
+# was on (early_on, else smoke_on). Two ships that each pass alone can fail together: Peek Auras #1177 and #1179 each
+# added the same key, shipped 8 s apart, and main failed tsc until a fix (2026-12-01, Peek #1189). Unmoved, nothing
+# runs again. Each under SMOKE_TIMEOUT, as in the smoke check; 1 (blocked set) on a red, naming what moved $BRANCH.
 fast_recheck() {
-  local want=$1 on=${early_on:-$smoke_on} cmd='' log rc=0 t1=$SECONDS moved n
-  [ -n "$FAST" ] && [ -n "$on" ] && [ "$want" != "$on" ] || return 0
-  [ -z "$SMOKE_CMD" ] || cmd="{ $SMOKE_CMD"$'\n}'
-  [ -z "$FAST_CHECK" ] || [ "$FAST_CHECK" = "$SMOKE_CMD" ] || cmd+="${cmd:+ && }{ $FAST_CHECK"$'\n}'
-  [ -n "$cmd" ] || return 0
+  local want=$1 on=${early_on:-$smoke_on} log c rc t1=$SECONDS moved n waived='' cmds=()
+  [ -n "$FAST" ] && [ -n "$smoke_on" ] || return 0
+  [ -z "$FAST_CHECK" ] || [ "$want" = "$on" ] || cmds+=("$FAST_CHECK")
+  if [ -n "$SMOKE_CMD" ] && [ "$SMOKE_CMD" != "$FAST_CHECK" ] && [ "$want" != "$smoke_on" ]; then cmds=("$SMOKE_CMD" "${cmds[@]}") on=$smoke_on; fi
+  [ "${#cmds[@]}" != 0 ] || return 0
   n=$(git rev-list --no-merges --count "$on..$want")
   moved=$(git log --no-merges --format='%h "%s"' -n 3 "$on..$want" | sed ':a;N;$!ba;s/\n/, /g')
   [ "$n" -le 3 ] || moved+=" and $((n - 3)) more"
-  if [ "$Q_AHEAD" = 0 ]; then moved="$BRANCH moved since the smoke check (on ${on:0:12}), by $moved"
-  else moved="$Q_PREDNAME's commit, which it sits on in line, adds $moved since the smoke check (on ${on:0:12})"; fi
+  if [ "$n" = 0 ]; then moved="$BRANCH went back since the smoke check (on ${on:0:12}), to ${want:0:12}"
+  else moved="$BRANCH moved since the smoke check (on ${on:0:12}), by $moved"; fi
   queue_phase "re-running the smoke check: $BRANCH moved"
   say "smoke again: $moved, so the smoke check runs on this rebase onto ${want:0:12}"
   log="$state/land-smoke-${branch//\//-}.log"
-  timeout -k 10 "$SMOKE_TIMEOUT" bash -c "$cmd" >"$log" 2>&1 9>&- 7>&- 6>&- || rc=$?
-  if [ "$rc" = 0 ]; then
-    say "smoke again: passed in $((SECONDS - t1)) s"
-    return 0
-  fi
-  if [ "$rc" = 124 ] || [ "$rc" = 137 ]; then
-    echo "land: the smoke check ran past ${SMOKE_TIMEOUT}s and was stopped: something in it hung" >>"$log"
-  elif known_red "smoke again: the smoke check" <"$log"; then
-    return 0
-  fi
-  tail -n 40 "$log" >&2
-  keep=${bare:-$(git rev-parse HEAD)}
-  blocked_log="smoke again · $branch · on ${want:0:12} · $(first_error <"$log")"
-  blocked="smoke: $moved, and the smoke check fails on this branch rebased onto it (full log: $log), though it passed alone, so $BRANCH is untouched. The two changes clash: rebase onto $BRANCH, fix it, re-test, commit, then run this again"
-  return 1
+  for c in "${cmds[@]}"; do
+    rc=0
+    timeout -k 10 "$SMOKE_TIMEOUT" bash -c "$c" >"$log" 2>&1 9>&- 7>&- 6>&- || rc=$?
+    if [ "$rc" = 124 ] || [ "$rc" = 137 ]; then
+      echo "land: $c ran past ${SMOKE_TIMEOUT}s and was stopped: something in it hung" >>"$log"
+    elif [ "$rc" = 0 ] || { known_red "smoke again: $c" <"$log" && waived=1; }; then
+      continue
+    fi
+    tail -n 40 "$log" >&2
+    keep=${bare:-$(git rev-parse HEAD)}
+    blocked_log="smoke again · $branch · on ${want:0:12} · $(first_error <"$log")"
+    blocked="smoke: $moved, and $c fails on this branch rebased onto it (full log: $log), though the smoke check passed before, so $BRANCH is untouched. Rebase onto $BRANCH, fix the clash, re-test, commit, then run this again"
+    return 1
+  done
+  [ -n "$waived" ] || say "smoke again: passed in $((SECONDS - t1)) s"
 }
 
 # The branch as it was, rebased onto <commit> and checked: sets base, and tip when it passed (with the

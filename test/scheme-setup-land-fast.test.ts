@@ -371,11 +371,12 @@ test('fast mode: the kit type check a fresh scheme has runs on the rebase and re
 });
 
 // #2621 (Peek Auras #1189): #1177 and #1179 each passed the smoke check alone and shipped 8 s apart; together they broke
-// tsc on main. A second fast ship lands from inside this one's FAST_CHECK (the mover), so main moves between the smoke
-// check's rebase and this ship's turn at the head: the smoke check runs again on the final rebase and refuses there.
-function moverSetup(check: string) {
-  const local = `FAST_CHECK='echo run >>"$RUNS"; bash "$MOVER"; ${check}'\n`;
-  const r = setup('false', { SMOKE_CMD: 'true' }, local);
+// tsc on main. A second fast ship lands from inside this one's smoke check (the mover, in FAST_CHECK, or with `in:
+// 'smoke'` in SMOKE_CMD), so main moves under it: the smoke check runs again on the final rebase and refuses there.
+// MOVED_SHA: main as the other ship left it, read as it landed.
+function moverSetup(check: string, { in: where = 'fast', fast = '' } = {}) {
+  const moving = `echo run >>"$RUNS"; bash "$MOVER"; ${check}`;
+  const r = where === 'fast' ? setup('false', { SMOKE_CMD: 'true' }, `FAST_CHECK='${moving}'\n`) : setup('false', { SMOKE_CMD: moving }, `FAST_CHECK='${fast}'\n`);
   const wt2 = join(r.dir, 'wt2');
   git(r.main, 'worktree', 'add', '-q', '-b', 'ticket/7-other', wt2);
   writeFileSync(join(wt2, 'x1.txt'), 'one\n');
@@ -383,27 +384,59 @@ function moverSetup(check: string) {
   git(wt2, 'commit', '-qm', '#7: x1');
   const mover = join(r.dir, 'mover.sh');
   // Only the first run moves main, by landing ticket/7-other; its own smoke check runs this again and does nothing.
-  writeFileSync(mover, `[ -e "$MOVED" ] && exit 0\ntouch "$MOVED"\ncd "${wt2}/tools" && bash "${wt2}/tools/land.sh" >"$MOVE_LOG" 2>&1 6>&- 7>&- 8>&- 9>&-\necho "the other ship: exit $?" >>"$MOVE_LOG"\n`);
-  const extra = { LAND_FAST: '1', MOVER: mover, MOVED: join(r.dir, 'moved'), MOVE_LOG: join(r.dir, 'move.log'), RUNS: join(r.dir, 'runs') };
+  writeFileSync(mover, `[ -e "$MOVED" ] && exit 0\ntouch "$MOVED"\ncd "${wt2}/tools" && bash "${wt2}/tools/land.sh" >"$MOVE_LOG" 2>&1 6>&- 7>&- 8>&- 9>&-\necho "the other ship: exit $?" >>"$MOVE_LOG"\ngit -C "${r.main}" rev-parse main >"$MOVED_SHA"\n`);
+  const extra = { LAND_FAST: '1', MOVER: mover, MOVED: join(r.dir, 'moved'), MOVED_SHA: join(r.dir, 'moved-sha'), MOVE_LOG: join(r.dir, 'move.log'), RUNS: join(r.dir, 'runs') };
   const runs = () => readFileSync(extra.RUNS, 'utf8').split('\n').filter(Boolean).length;
   const moveLog = () => readFileSync(extra.MOVE_LOG, 'utf8');
-  return { ...r, extra, runs, moveLog };
+  const movedTo = () => readFileSync(extra.MOVED_SHA, 'utf8').trim();
+  return { ...r, extra, runs, moveLog, movedTo };
 }
+// Red only with both x1.txt (the other ship's) and x2.txt (this one's).
+const clash = '! { [ -e x1.txt ] && [ -e x2.txt ]; }';
 
 test('fast mode: two ships that each pass the smoke check alone but fail together: the second is refused before main moves, naming the first', () => {
-  // Red only with both x1.txt (the other ship's) and x2.txt (this one's).
-  const r = moverSetup('! { [ -e x1.txt ] && [ -e x2.txt ]; }');
+  const r = moverSetup(clash);
   r.commit(r.wt, 'x2.txt', 'two\n');
   const res = r.run(r.extra);
   assert.match(r.moveLog(), /the other ship: exit 0/, r.moveLog());
-  const moved = git(r.main, 'rev-parse', 'main');
-  assert.equal(git(r.main, 'log', '-1', '--format=%s', 'main'), '#7: x1', 'the other ship landed while this one smoked');
+  assert.equal(git(r.main, 'log', '-1', '--format=%s', r.movedTo()), '#7: x1', 'the other ship landed while this one smoked');
   assert.equal(res.status, 1, res.stderr);
   assert.match(res.stderr, /smoke: the check passed on the rebased branch/, 'alone, it passed');
   assert.match(res.stderr, /smoke again: main moved since the smoke check \(on [0-9a-f]{12}\), by [0-9a-f]+ "#7: x1", so the smoke check runs on this rebase/);
-  assert.match(res.stderr, /smoke: main moved since the smoke check \(on [0-9a-f]{12}\), by [0-9a-f]+ "#7: x1", and the smoke check fails on this branch rebased onto it/);
-  assert.equal(git(r.main, 'rev-parse', 'main'), moved, 'main is where the other ship left it');
+  assert.match(res.stderr, /smoke: main moved since the smoke check \(on [0-9a-f]{12}\), by [0-9a-f]+ "#7: x1", and .* fails on this branch rebased onto it/);
+  assert.equal(git(r.main, 'rev-parse', 'main'), r.movedTo(), 'main is where the other ship left it');
   assert.equal(r.runs(), 3, "its smoke, the other ship's, and its own again");
+});
+
+test('fast mode: main moved during SMOKE_CMD, so the early check saw the new main: SMOKE_CMD still runs again, with FAST_CHECK or without', () => {
+  for (const fast of ['true', '']) {
+    const r = moverSetup(clash, { in: 'smoke', fast });
+    r.commit(r.wt, 'x2.txt', 'two\n');
+    const res = r.run(r.extra);
+    assert.match(r.moveLog(), /the other ship: exit 0/, r.moveLog());
+    assert.equal(res.status, 1, `FAST_CHECK='${fast}': ${res.stderr}`);
+    assert.match(res.stderr, /smoke again: main moved since the smoke check \(on [0-9a-f]{12}\), by [0-9a-f]+ "#7: x1"/);
+    assert.match(res.stderr, /and echo run >>"\$RUNS"; bash "\$MOVER"; ! \{ \[ -e x1\.txt \] && \[ -e x2\.txt \]; \} fails on this branch rebased onto it/);
+    assert.equal(git(r.main, 'rev-parse', 'main'), r.movedTo(), 'nothing shipped after the other ship');
+  }
+});
+
+test('fast mode: the smoke checks run again each in its own shell and judged alone: an exit 0 or a known red in SMOKE_CMD does not skip FAST_CHECK', () => {
+  const known = { LAND_KNOWN_RED: 'test/x.test.ts\t#41 is fixing it' };
+  for (const smoke of ['true; exit 0', red('test/x.test.ts')]) {
+    const r = moverSetup(clash);
+    const land = join(r.main, 'tools', 'land.sh');
+    writeFileSync(
+      land,
+      readFileSync(land, 'utf8').replace(/^SMOKE_CMD=.*$/m, () => `SMOKE_CMD='${smoke}'`),
+    );
+    git(r.main, 'commit', '-qam', 'another smoke check');
+    git(r.wt, 'rebase', '-q', 'main');
+    r.commit(r.wt, 'x2.txt', 'two\n');
+    const res = r.run({ ...r.extra, ...known });
+    assert.equal(res.status, 1, `${smoke}: ${res.stderr}`);
+    assert.match(res.stderr, /\$MOVER"; ! \{ \[ -e x1\.txt \] && \[ -e x2\.txt \]; \} fails on this branch rebased onto it/, smoke);
+  }
 });
 
 test('fast mode: main moved but the two pass together: the smoke check runs again and it ships', () => {

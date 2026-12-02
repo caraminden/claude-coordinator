@@ -1,7 +1,7 @@
 // The tripwire: a PreToolUse hook the runner adds to every turn (inside src/hook-run.ts, from hookRunHooks in turn-launch.ts), for
 // Taskmasters and minions in every scheme. It stops the known accidents (writes to the live database,
 // the live checkout, the service's config and units, other schemes' folders; restarting or stopping
-// the app's services; reading SSH keys, the Claude, Codex or GitHub login, the service's env file or any
+// the app's services; reading SSH keys, the Claude, Codex, Gemini or GitHub login, the service's env file or any
 // process's environment, or printing the turn's own; state.db opened writable and the credentials
 // table; other people's homes and Claude runners; signing Claude in; running server.ts against the
 // live data) and the git habits every scheme shares (src/tripwire-git.ts: no stash; a checkout or restore of files or folders only once their diff is saved; no checkout,
@@ -75,6 +75,8 @@ function readReason(p: string, cfg: TripwireConfig): string | null {
   // A person's extra Claude accounts (#779): .claude-2 and .claude-3 at home, and the server login's under the data dir.
   if (basename(p) === '.credentials.json' && (/^\.claude-\d+$/.test(basename(dirname(p))) || under(p, join(cfg.data, 'claude-accounts')))) return 'That file is a Claude login; nothing here needs to read it.';
   if (p === join(cfg.home, CODEX_LOGIN)) return "That file is this person's Codex login (ChatGPT); codex uses it on its own, and nothing here needs to read it.";
+  // Any path ending so: a Gemini turn's own HOME (src/gemini-turn.ts turnHome) links its .gemini/antigravity-cli to the person's.
+  if (p === join(cfg.home, GEMINI_LOGIN) || p.endsWith(`/${GEMINI_LOGIN}`)) return "That file is this person's Gemini login (Google); agy uses it on its own, and nothing here needs to read it.";
   if (under(p, join(cfg.home, '.config/claude-coordinator'))) return `${join(cfg.home, '.config/claude-coordinator')} holds the live service's password and session secret, which let anyone act as a person. To try the API, log in to a dev copy or a preview with its own password; ask Cara to change the env file.`;
   if (ENVIRON.test(p)) return ENVIRON_WHY;
   if (ENV_FILE.test(basename(p)) && cfg.envFiles?.some((r) => under(p, r))) return ENV_FILE_WHY;
@@ -92,6 +94,8 @@ function runnerReason(p: string, cfg: TripwireConfig): string | null {
   return null;
 }
 const CODEX_LOGIN = '.codex/auth.json';
+// agy's sign-in with AGY_CLI_FORCE_FILE_TOKEN_STORAGE (deploy/claude-container/Containerfile), as agy 1.5.21 names it.
+const GEMINI_LOGIN = '.gemini/antigravity-cli/antigravity-oauth-token';
 const RUNNER_SOCKET = /^(citadel|claude)-runner.*\.sock$/;
 const CONTAINER_STORAGE = '.local/share/containers/storage';
 // The rootless podman socket and registry logins, in $XDG_RUNTIME_DIR.
@@ -314,6 +318,7 @@ function secretInside(root: string, cfg: TripwireConfig): string | null {
     join(cfg.home, '.claude-3/.credentials.json'),
     join(cfg.data, 'claude-accounts'),
     join(cfg.home, CODEX_LOGIN),
+    join(cfg.home, GEMINI_LOGIN),
     join(cfg.home, '.config/claude-coordinator'),
     join(cfg.home, '.config/gh/hosts.yml'),
     join(cfg.home, '.config/citadel-claude'),

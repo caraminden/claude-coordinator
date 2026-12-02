@@ -207,6 +207,11 @@ const BLOCKED: [string, string?][] = [
   ['cat ~/.codex/auth.json'],
   ['jq .tokens $HOME/.codex/auth.json'],
   ['grep -r token ~/.codex'],
+  // the person's Gemini login (#2609): agy 1.5.21's file token storage
+  ['cat ~/.gemini/antigravity-cli/antigravity-oauth-token'],
+  ['grep -r token ~/.gemini'],
+  ['grep -r token ~/.gemini/antigravity-cli'],
+  ['cat /tmp/t/gemini-home/.gemini/antigravity-cli/antigravity-oauth-token'],
   ['echo $(cat ~/.ssh/id_rsa)'],
   // the service's env file, any process's environment, the GitHub login (#115)
   ['cat ~/.config/claude-coordinator/env'],
@@ -403,6 +408,8 @@ const BLOCKED: [string, string?][] = [
 const ALLOWED = [
   // normal work in the worktree
   'cat ~/.codex/config.toml && codex --version',
+  // the rest of ~/.gemini is agy's to use (#2609)
+  'ls ~/.gemini/antigravity-cli/conversations && cat ~/.gemini/GEMINI.md ~/.gemini/config/mcp_config.json',
   'git status && git diff --stat',
   'git add -A && git commit -m "Tripwire: block writes to ~/.ssh and ~/claude-coordinator"',
   'git commit -F - <<EOF\nBlocks cat ~/.ssh/id_rsa and rm -rf ~/claude-coordinator\nEOF',
@@ -845,6 +852,12 @@ test('file tools: writes, edits and reads', () => {
   assert.ok(t('Read', { file_path: `${data}/claude-accounts/1/2/.credentials.json` }));
   assert.ok(t('Grep', { pattern: 'token', path: `${data}/claude-accounts/1/2` }));
   assert.ok(t('Grep', { pattern: 'token', path: data }));
+  // The Gemini login (#2609), at home and through a Gemini turn's own HOME, whose .gemini links to it.
+  assert.ok(t('Read', { file_path: '~/.gemini/antigravity-cli/antigravity-oauth-token' }));
+  assert.ok(t('Read', { file_path: `${data}/run/turns/9-1/gemini-home/.gemini/antigravity-cli/antigravity-oauth-token` }));
+  assert.ok(t('Grep', { pattern: 'token', path: `${home}/.gemini` }));
+  assert.equal(t('Read', { file_path: `${home}/.gemini/antigravity-cli/conversations/x.db` }), null);
+  assert.equal(t('Grep', { pattern: 'x', path: `${home}/.gemini/antigravity-cli/conversations` }), null);
   assert.equal(t('Read', { file_path: `${data}/claude-accounts/1/2/projects/x/s.jsonl` }), null);
   assert.ok(t('Grep', { pattern: 'x', path: `${home}/.ssh` }));
   assert.ok(t('Read', { file_path: `${home}/.config/claude-coordinator/env` }));

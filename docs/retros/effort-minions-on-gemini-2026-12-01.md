@@ -38,7 +38,7 @@ ceiling) came from an ask Cara made in #2583's chat. Times are Pacific.
      `Agent`/`reviewer`.
    - So I expect a Gemini minion's hand-off to be refused for "no reviewer". That is a guess from the code: no Gemini
      minion has shipped yet, and #2595 never tried.
-   - Also unchecked: `public/progress.js` treats only `citadel-codex-review` as a side check, and
+   - Also unchecked: `public/progress.js` treats only `side-check.sh` and `citadel-codex-review` as side checks, and
      `src/stall-signals.ts` knows only Claude's and Codex's edit tools[^readers].
    - `.claude/rules/turn-places.md` holds the reader list, but it loads only on turn-launch and CI files. #2583's core
      work (`src/gemini-turn.ts`, `src/plan-usage.ts`) never loaded it.

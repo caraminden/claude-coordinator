@@ -20,6 +20,7 @@ import { ciPoolRoutes } from './ci-pool.ts';
 import { schedJobsRoutes } from './sched-jobs.ts';
 import { attentionRoutes } from './attention.ts';
 import { ownerBusyRoutes } from './owner-busy.ts';
+import { runnerProbeRoutes } from './runner-probe.ts';
 import { desktopRoutes } from './desktop.ts';
 import { pushRoutes } from './push.ts';
 import { timeLogRoutes } from './time-log.ts';
@@ -58,6 +59,7 @@ export const apiRoutes = [
   ...schedAskRoutes,
   ...attentionRoutes,
   ...ownerBusyRoutes,
+  ...runnerProbeRoutes,
   ...desktopRoutes,
   ...pushRoutes,
   ...unitRoutes,

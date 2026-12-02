@@ -98,7 +98,7 @@ const CONTAINER_STORAGE = '.local/share/containers/storage';
 const PODMAN_RUNTIME = /^\/run\/user\/\d+\/(podman|containers)(\/|$)/;
 // Podman subcommands that take or remove every container or volume at once, people's Claude ones included.
 const PODMAN_ALL = /^(stop|rm|kill|pause|restart)$/;
-const CLAUDE_CONTAINERS_WHY = "Each person's Claude container (citadel-claude-*) holds their sign-in and runs their turns; only Citadel's server drives them. Use podman for your own containers by name.";
+const CLAUDE_CONTAINERS_WHY = "Each person's Claude container (citadel-claude-*) holds their sign-in and runs their turns; only Citadel's server drives them. Use podman for your own containers by name; for the agy or codex version, sign-in or usage in the person's own container, call the runner_probe tool.";
 // A runner's endpoints in Citadel's API (pairing, connecting): only the runner itself calls them.
 const RUNNER_API = /\/api\/(claude-)?runners?\b/;
 const NETWORK = new Set(['curl', 'wget', 'http', 'https', 'xh', 'websocat', 'socat', 'nc', 'ncat']);

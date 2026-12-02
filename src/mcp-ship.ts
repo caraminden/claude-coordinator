@@ -1,10 +1,17 @@
 // The MCP tools for shipping and CI (hand_off_land, wakes, the ship line, runners, CI files, ship lessons): definitions and handlers. mcp.ts keeps the tool lists and their order.
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { APP_NAME } from './appname.ts';
 import { thrown } from './thrown.ts';
 import { pacificDay } from './pacific.ts';
 import type { UltraBatch, CiFile, CiJob, ShipLesson } from './mcp-types.ts';
 import { C, TICKET_ID, call, id, NOT_HERE } from './mcp-call.ts';
+import { codexImage, geminiImage } from './mcp-media.ts';
+import { callCwd, callEnv } from './pool-context.ts';
+
+/** runner_probe's one test image: small, plain and the same each time, so a failure is the CLI's and not the prompt's. */
+const PROBE_IMAGE_PROMPT = 'A plain red circle centred on a white background, flat, no text.';
 
 const WAKE_DESCRIPTION = `Seal until a deploy is live: ${APP_NAME} messages the minion once the server runs a commit that contains \`commit\` (it must be on main, as shipped: a rebase gives it a new hash), or after the next deploy if no commit is given. In a scheme whose code this server doesn't run, it wakes once \`commit\` is on that scheme's main instead (checked at each deploy and each minion dismissal, so not the moment it lands), and a commit from that scheme is required. Woken once, then forgotten; a dismissed minion is skipped.`;
 const WAKE_PROPS = {
@@ -105,6 +112,21 @@ export const HOST_CHECK = () => ({
     required: ['what'],
   },
 });
+
+/** One allow-listed agy or codex check in the person's own Claude container (#2608): the server runs it, never the turn. */
+export const RUNNER_PROBE = {
+  name: 'runner_probe',
+  description:
+    'Run one fixed check of a coding CLI (agy, the Gemini CLI, or codex) in the Claude container of the person this turn runs for, for a live fact you\'d otherwise ask them to fetch by hand: check "version" (`--version`), "signin" (whether they\'re signed in: `agy models`, `codex login status`), "usage" (`agy -p /usage`; codex\'s usage windows) or "image" (one test PNG through the same driver as generate_image_codex or generate_image_gemini, written to your TMPDIR). Nothing else runs: there\'s no free command, the CLI gets no terminal and no input, as in turns, and it never reads their login files. Your own podman call into a person\'s container stays refused. The first check of each CLI asks that person on a card: the tool returns its link, nothing runs, and their answer reaches you; then call again. Their Allow covers that CLI for all their minions from then on.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      runner: { type: 'string', enum: ['agy', 'codex'], description: 'Which CLI' },
+      check: { type: 'string', enum: ['version', 'signin', 'usage', 'image'], description: 'Which check' },
+    },
+    required: ['runner', 'check'],
+  },
+};
 
 /** A scheme's CI runners on the PCs that host CI (#328), through the runner agent on each. */
 export const CI_RUNNERS = {
@@ -399,6 +421,16 @@ export async function runShipTool(name: string, args: Record<string, unknown>): 
     case 'start_preview': {
       const { url } = await call('POST', `/api/tickets/${C().TICKET}/preview`, {});
       return `The preview is up at ${url}. Post that link in your reply (the minion's view also shows an Open preview button) and set state try.`;
+    }
+    case 'runner_probe': {
+      const r = await call<{ output: string; go?: true }>('POST', `/api/tickets/${C().TICKET}/runner-probe`, { runner: args.runner, check: args.check });
+      if (!r.go) return r.output;
+      // image: allowed, so the turn's own image driver makes one PNG, as generate_image_codex or generate_image_gemini do.
+      const codex = args.runner === 'codex';
+      if (!(codex ? C().CODEX_IMAGES : C().GEMINI_IMAGES)) return `Not on this turn: the person it runs for isn't signed in to ${codex ? 'Codex' : 'Gemini'} where a turn can reach it, so no image ran (check signin to see why).`;
+      const out = join(callEnv().TMPDIR || tmpdir(), `runner-probe-${args.runner}.png`);
+      const make = codex ? codexImage : geminiImage;
+      return make({ prompt: PROBE_IMAGE_PROMPT, out, overwrite: true }, callEnv(), callCwd());
     }
     case 'host_check': {
       const body: Record<string, unknown> = {};

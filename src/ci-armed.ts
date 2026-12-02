@@ -53,6 +53,8 @@ export interface Card {
   handoff?: Prepared;
   /** A cabal's forming card (#2091): the rows its go approves, each with the fields the card showed. */
   cabalForm?: { lead: number; width: number; rows: { id: number; sig: string }[] };
+  /** A runner_probe card (#2608): whose container and which runner its Allow is for; only that person's pick counts. */
+  probe?: { uid: number; runner: string };
 }
 export interface Armed {
   sha: string;
@@ -71,7 +73,7 @@ const short = (sha: string) => sha.slice(0, 7);
 /** Post a question card in a minion's chat, as ask_question does; returns its id and link. */
 export function postCard(app: App, ticket: TicketFields, card: Card): { id: string; href: string } {
   const { runner } = app;
-  const { questions, kind, into, to, notice, doc, secret, asker, job, recipe, mergeable, kitSync, budget, startCost, runsOn, handoff, cabalForm } = card;
+  const { questions, kind, into, to, notice, doc, secret, asker, job, recipe, mergeable, kitSync, budget, startCost, runsOn, handoff, cabalForm, probe } = card;
   const id = randomBytes(6).toString('hex');
   const event = runner.emit(ticket.id, 'question', {
     id,
@@ -85,6 +87,7 @@ export function postCard(app: App, ticket: TicketFields, card: Card): { id: stri
     ...(runsOn ? { runsOn } : {}),
     ...(handoff ? { handoff } : {}),
     ...(cabalForm ? { cabalForm } : {}),
+    ...(probe ? { probe } : {}),
     ...(to ? { to } : {}),
     ...(mergeable ? { mergeable } : {}),
     ...(notice ? { notice } : {}),

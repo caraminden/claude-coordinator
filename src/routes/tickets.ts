@@ -19,6 +19,7 @@ import { checkNeed } from '../needs.ts';
 import { armForCi, type Card, mergeCard, postCard, replyToKey, tellTaskmaster } from '../ci-armed.ts';
 import { addRunnerWaiter } from '../ci-health.ts';
 import { runnerLabel, schemeLabels } from '../ci-runner.ts';
+import { probeCardAnswered } from './runner-probe.ts';
 import { CLAUDE_MODELS, pickReason } from '../../public/model-table.js';
 import { buildOwnerKey, EFFORTS, MODELS, PERSON_NOTE_MAX, TICKET_STATES, type Ticket, type TicketState } from '../db.ts';
 import { moveEffort } from '../effort-retros.ts';
@@ -1235,6 +1236,7 @@ export const ticketRoutes: Route[] = [
         runner.recordAnswer(id, session.name, `My answer to your budget card: ${CARD_STOP}. I stopped your turn.`, { answer: { questionId: body.questionId, answers } });
         return json(res, 202, ticketView(app, id));
       }
+      if (data.probe) probeCardAnswered(app, id, data.probe, session, answers[0]?.selected[0]); // runner_probe's card (#2608): only its person's Allow counts
       // A pick on the card of a turn that waits for its computer (Build 7 T4): recorded, as the turn it is about is the one that waits. Words or files added to it go in as a message too.
       const added = !!answers[0]?.other || (Array.isArray(body.images) && body.images.length > 0) || (Array.isArray(body.files) && body.files.length > 0);
       // The card of a turn whose needs no place has (machine needs N3) shares Runs on's flag; its own pick is tried first.

@@ -1,0 +1,128 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { HttpError } from '../src/http.ts';
+import { PROBE_ALLOW, PROBE_NOT_NOW, probeAnswered, probeArgs, probeAskedKey, probeOkKey, runProbe, type ProbeDeps } from '../src/runner-probe.ts';
+import { tripwire, type TripwireConfig } from '../src/tripwire.ts';
+
+// runner_probe (#2608): a fixed list of agy and codex checks in the turn's person's own container, the person's Allow
+// on a card first, and nothing else: no other command, no other person's container, no podman call of the turn's own.
+const cara = { id: 3, name: 'Cara', login: 'cara' };
+
+function deps(over: Partial<ProbeDeps> = {}) {
+  const settings = new Map<string, unknown>();
+  const ran: { name: string; argv: string[] }[] = [];
+  const limits: string[][] = [];
+  const cards: Parameters<ProbeDeps['ask']>[0][] = [];
+  let clock = 1_000;
+  const d: ProbeDeps = {
+    get: <T>(k: string) => settings.get(k) as T | undefined,
+    set: (k, v) => void settings.set(k, v),
+    del: (k) => void settings.delete(k),
+    now: () => clock,
+    container: (uid) => (uid === cara.id ? 'citadel-claude-3' : null),
+    ensure: async () => {},
+    exec: async (name, argv) => {
+      ran.push({ name, argv });
+      return { code: 0, stdout: `${argv[0]} 1.5.21\ntoken eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefgh`, stderr: '' };
+    },
+    limits: async (argv) => {
+      limits.push(argv);
+      return { primary: { usedPercent: 12 } };
+    },
+    ask: (card) => {
+      cards.push(card);
+      return `#/p/2/t/9?e=${cards.length}`;
+    },
+    ...over,
+  };
+  return { d, settings, ran, limits, cards, tick: (ms: number) => (clock += ms) };
+}
+
+test('only the listed runners and checks are accepted', () => {
+  assert.deepEqual(probeArgs({ runner: 'agy', check: 'usage' }), { runner: 'agy', check: 'usage' });
+  for (const body of [{ runner: 'bash', check: 'version' }, { runner: 'agy', check: 'exec' }, { runner: 'codex', check: 'login' }, { runner: 'agy', check: 'version; cat ~/.gemini' }, {}, null]) {
+    assert.throws(
+      () => probeArgs(body as Record<string, unknown>),
+      (e: unknown) => e instanceof HttpError && e.status === 400,
+      JSON.stringify(body),
+    );
+  }
+});
+
+test('the first check asks the person on a card and runs nothing; a second call points at the same card', async () => {
+  const t = deps();
+  const first = await runProbe(t.d, cara, '#9', 'agy', 'version');
+  assert.match(first.output, /asks them first: #\/p\/2\/t\/9\?e=1\. Nothing ran/);
+  assert.equal(t.ran.length, 0);
+  assert.equal(t.cards.length, 1);
+  const card = t.cards[0];
+  assert.equal(card.to, 'cara');
+  assert.deepEqual(card.probe, { uid: 3, runner: 'agy' });
+  assert.deepEqual(
+    card.questions[0].options.map((o) => o.label),
+    [PROBE_ALLOW, PROBE_NOT_NOW],
+  );
+  const again = await runProbe(t.d, cara, '#9', 'agy', 'signin');
+  assert.match(again.output, /Waiting on Cara's answer .*e=1\. Nothing ran/);
+  assert.equal(t.cards.length, 1);
+  // Codex is asked for on its own: an Allow is per runner.
+  await runProbe(t.d, cara, '#9', 'codex', 'version');
+  assert.equal(t.cards.length, 2);
+  // A card left a day unanswered is asked again.
+  t.tick(25 * 3600_000);
+  await runProbe(t.d, cara, '#9', 'agy', 'version');
+  assert.equal(t.cards.length, 3);
+});
+
+test("only the person's own Allow counts; Not now and someone else's pick leave nothing allowed", () => {
+  const t = deps();
+  const probe = { uid: 3, runner: 'agy' as const };
+  t.settings.set(probeAskedKey(3, 'agy'), { href: 'x', at: 0 });
+  assert.match(probeAnswered(t.d, probe, { uid: 4, name: 'Josh' }, PROBE_ALLOW) ?? '', /Josh's answer allows nothing/);
+  assert.equal(t.settings.has(probeOkKey(3, 'agy')), false);
+  assert.equal(t.settings.has(probeAskedKey(3, 'agy')), false, 'the next check asks the person again');
+  assert.equal(probeAnswered(t.d, probe, { uid: 3, name: 'Cara' }, PROBE_NOT_NOW), null);
+  assert.equal(t.settings.has(probeOkKey(3, 'agy')), false);
+  assert.equal(probeAnswered(t.d, probe, { uid: 3, name: 'Cara' }, PROBE_ALLOW), null);
+  assert.equal(t.settings.has(probeOkKey(3, 'agy')), true);
+  assert.equal(t.settings.has(probeOkKey(3, 'codex')), false);
+});
+
+test('once allowed, each check runs its one fixed command in the person’s container, tokens hidden', async () => {
+  const t = deps();
+  t.settings.set(probeOkKey(3, 'agy'), { at: 0 });
+  t.settings.set(probeOkKey(3, 'codex'), { at: 0 });
+  const out: Record<string, string> = {};
+  for (const runner of ['agy', 'codex'] as const) for (const check of ['version', 'signin', 'usage'] as const) out[`${runner} ${check}`] = (await runProbe(t.d, cara, '#9', runner, check)).output;
+  assert.deepEqual(t.ran, [
+    { name: 'citadel-claude-3', argv: ['agy', '--version'] },
+    { name: 'citadel-claude-3', argv: ['agy', 'models'] },
+    { name: 'citadel-claude-3', argv: ['agy', '-p', '/usage'] },
+    { name: 'citadel-claude-3', argv: ['codex', '--version'] },
+    { name: 'citadel-claude-3', argv: ['codex', 'login', 'status', '-c', 'cli_auth_credentials_store="file"'] },
+  ]);
+  assert.deepEqual(t.limits, [['podman', 'exec', '-i', 'citadel-claude-3', 'codex', 'app-server', '-c', 'cli_auth_credentials_store="file"', '-c', 'history.persistence="none"']]);
+  assert.match(out['agy version'], /^\$ agy --version\n\(exit 0\)\nagy 1\.5\.21\ntoken \[hidden\]$/);
+  assert.doesNotMatch(Object.values(out).join('\n'), /eyJ/);
+  assert.match(out['codex usage'], /"usedPercent": 12/);
+  // image runs on the turn's own image driver once allowed; nothing runs here.
+  assert.deepEqual(await runProbe(t.d, cara, '#9', 'agy', 'image'), { output: 'allowed', go: true });
+  assert.equal(t.ran.length, 5);
+});
+
+test('a person with no container of their own gets a refusal, not someone else’s container', async () => {
+  const t = deps();
+  await assert.rejects(runProbe(t.d, { id: 4, name: 'Josh', login: 'josh' }, '#9', 'agy', 'version'), (e: unknown) => e instanceof HttpError && e.status === 409);
+  assert.equal(t.cards.length + t.ran.length, 0);
+});
+
+test("a turn's own podman call into a person's container stays refused, allow-listed commands included", () => {
+  const home = '/home/u';
+  const data = `${home}/.local/share/claude-coordinator`;
+  const cfg: TripwireConfig = { home, data, checkout: `${home}/claude-coordinator`, project: 2, claudeConfig: `${home}/.claude`, deployScript: false, env: { TMPDIR: `${data}/projects/2/tmp/9`, PATH: '/usr/bin:/bin' } };
+  for (const command of ['podman exec citadel-claude-3 agy --version', 'podman exec -i citadel-claude-3 codex login status', 'docker exec citadel-claude-3 agy -p /usage']) {
+    const v = tripwire({ tool_name: 'Bash', tool_input: { command, description: 'check agy' }, cwd: `${data}/projects/2/tickets/9` }, { ...cfg, ask: true });
+    assert.ok(v && !v.ask, command);
+    assert.match(v.reason, /runner_probe/);
+  }
+});

@@ -10,6 +10,7 @@ import { Contraptions } from '../src/contraptions.ts';
 import { Store } from '../src/db.ts';
 import { startFakeCitadel } from '../kit/skills/contraption-ui/fake-citadel/fake-citadel.ts';
 import { bootServer, SECRET, stopTurns } from './helpers.ts';
+import { json } from './typed.ts';
 
 const root = mkdtempSync(join(tmpdir(), 'fake-contract-'));
 const data = join(root, 'data');
@@ -259,4 +260,17 @@ test('fake.request sends the app a request; its callbacks end it once, and an an
   assert.equal(await fake.cancelRequest(origin, waiting.id), 200);
   assert.equal(got.at(-1)!.path, `/apps/peek/app-api/requests/clips/${waiting.id}/cancel`);
   assert.equal(fake.requests[waiting.id].status, 'cancelled');
+});
+
+test("the fake's asks read lists the minions fake.linkAsk links, as a Taskmaster's would (#2604)", async () => {
+  const fake = await startFakeCitadel({ app: 'peek-auras', people: [{ id: 3, login: 'rachel', name: 'Rachel', apps: ['peek-auras'], member: true }], home: { id: 1, name: 'Peek Auras' } });
+  after(() => fake.close());
+  const call = (path: string, body?: object) => fetch(fake.url + path, { method: body ? 'POST' : 'GET', headers: { Authorization: `Bearer ${fake.key}`, 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) }).then((r) => json<{ ask: string; asks: { id: string; minions: number[] }[] }>(r));
+  const { ask } = await call('/api/contraptions/asks', { person: 3, kind: 'feature', text: 'Show who has it' });
+  assert.match(ask, /^a[\w-]{12}$/);
+  assert.deepEqual(await call(`/api/contraptions/asks?person=3&ids=${ask}`), { asks: [{ id: ask, minions: [] }] });
+  fake.linkAsk(ask, 7);
+  fake.linkAsk(ask, 9);
+  assert.deepEqual(await call(`/api/contraptions/asks?person=3&ids=${ask}`), { asks: [{ id: ask, minions: [7, 9] }] });
+  assert.throws(() => fake.linkAsk('aNeverSent123', 1), /no ask/);
 });

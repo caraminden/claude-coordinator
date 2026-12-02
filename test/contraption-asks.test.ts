@@ -529,3 +529,13 @@ test('POST /api/contraptions/asks/files (#1841): a 100 MB file streamed, then na
   for (let i = 1; i < 20; i++) assert.equal((await upload(Josh.id, `${i}.txt`, Buffer.from('x'))).status, 201, `upload ${i}`);
   assert.equal((await upload(Josh.id, 'one too many.txt', Buffer.from('x'))).status, 429);
 });
+
+test("a deleted minion's ask links go with it, so a minion that reuses its id inherits none (#2604)", () => {
+  const ask = 'aDeletedLink1';
+  store.addContraptionAsk({ id: ask, contraption_id: peek.id, project_id: Peek.id, person_id: Rachel.id, kind: 'bug' });
+  const t = store.createTicket({ project_id: Peek.id, title: 'Gone soon', permission_mode: 'bypassPermissions', created_by: 'Cara' });
+  store.linkContraptionAsk(ask, t.id);
+  assert.deepEqual(store.contraptionAskMinions(peek.id, [ask]), [{ id: ask, minions: [t.number] }]);
+  store.deleteTicket(t.id);
+  assert.deepEqual(store.contraptionAskMinions(peek.id, [ask]), [{ id: ask, minions: [] }]);
+});

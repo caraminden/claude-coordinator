@@ -1790,11 +1790,13 @@ export function tripwire(input: HookCall | null, cfg: TripwireConfig, saves?: Sa
   const file = ti.file_path ?? ti.notebook_path ?? ti.path ?? (tool === 'Glob' && /^[/~]/.test(String(ti.pattern)) ? String(ti.pattern).replace(/\/[^/]*[*?[{].*$/, '') || '/' : undefined);
   if (typeof file !== 'string' || !file) return null;
   const st = { cwd, vars: new Set<string>(), values: new Map<string, string[]>() };
-  const [p] = pathsOf({ text: file, unknown: false }, st, cfg);
+  const all = pathsOf({ text: file, unknown: false }, st, cfg);
+  const p = all[0];
   if (!p) return null;
-  const read = readReason(p, cfg);
+  // Where it really is counts too (#2609): a Gemini turn's HOME links its folders to the person's.
+  const read = all.map((x) => readReason(x, cfg)).find(Boolean);
   if (read) return hard(`${tool} of ${p} is blocked. ${read}`);
-  const secret = tool === 'Grep' ? secretInside(p, cfg) : null;
+  const secret = tool === 'Grep' ? all.map((x) => secretInside(x, cfg)).find(Boolean) : null;
   if (secret) return hard(`Grep of ${p} would read ${secret}.${searchInstead(p, cfg)}`);
   // The Grep tool searches hidden files; a `glob` that can't match .env keeps them out.
   const env = tool === 'Grep' && (typeof ti.glob !== 'string' || globCovers([ti.glob.replace(/^\*\*\//, '')], '.env') || globCovers([ti.glob.replace(/^\*\*\//, '')], '.env.local')) ? envBelow([p], cfg, false) : null;

@@ -1142,6 +1142,27 @@ test("git: --ours and --theirs mid-merge, and any checkout in a clone under the 
   }
 });
 
+test("file tools: the Gemini login through a Gemini turn HOME's links (#2609)", () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'tripwire-2609-'));
+  const c = { ...cfg, home: join(tmp, 'home/me'), data: join(tmp, 'data') };
+  const at = (tool_name: string, tool_input: object) => tripwire({ tool_name, tool_input, cwd: worktree }, c)?.reason ?? null;
+  try {
+    const real = join(c.home, '.gemini/antigravity-cli');
+    mkdirSync(join(real, 'conversations'), { recursive: true });
+    writeFileSync(join(real, 'antigravity-oauth-token'), 'x');
+    // As src/gemini-turn.ts turnHome does: the turn's .gemini is its own, its antigravity-cli a link to the person's.
+    const turn = join(tmp, 'turn/gemini-home/.gemini');
+    mkdirSync(turn, { recursive: true });
+    symlinkSync(real, join(turn, 'antigravity-cli'));
+    symlinkSync(join(real, 'antigravity-oauth-token'), join(tmp, 'renamed'));
+    assert.match(at('Grep', { pattern: 'token', path: join(turn, 'antigravity-cli') }) ?? '', /would read .*antigravity-oauth-token/);
+    assert.match(at('Read', { file_path: join(tmp, 'renamed') }) ?? '', /Gemini login/);
+    assert.equal(at('Grep', { pattern: 'x', path: join(turn, 'antigravity-cli/conversations') }), null);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true }); // timing-ok: own temp dir
+  }
+});
+
 test("git clean: only a dry run passes, except in a clone under the turn's TMPDIR (#2063)", () => {
   const tmp = mkdtempSync(join(tmpdir(), 'tripwire-2063-'));
   const c = { ...cfg, home: join(tmp, 'home/me'), data: tmp, env: { TMPDIR: join(tmp, 'projects/2/tmp/9') } };

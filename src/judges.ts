@@ -46,8 +46,8 @@ export const JUDGES: Judge[] = [
     replay: true,
     acts: 'wakes the Taskmaster on the same flake on 3 branches in 30 minutes, and starts a fix minion on a third sighting in 7 days',
     pins: [
-      { path: 'src/flakes.ts', symbols: ['ALARM_BRANCHES', 'ALARM_WINDOW_MS', 'ALARM_QUIET_MS', 'sameFlake', 'FLAKE_WINDOW_MS', 'FLAKE_REPEAT', 'FLAKE_REPEAT_MS', 'parseRetroFlakes'] },
-      { path: 'src/flake-fixes.ts', symbols: ['MAX_STARTS_PER_PASS', 'SAME_SIGHTING_MS', 'FlakeFixes.ingest', 'FlakeFixes.alarm', 'FlakeFixes.escalate'] },
+      { path: 'src/flakes.ts', symbols: ['ALARM_BRANCHES', 'ALARM_WINDOW_MS', 'ALARM_QUIET_MS', 'sameFlake', 'FLAKE_WINDOW_MS', 'FLAKE_REPEAT', 'FLAKE_REPEAT_MS', 'parseRetroFlakes', 'afterFix'] },
+      { path: 'src/flake-fixes.ts', symbols: ['MAX_STARTS_PER_PASS', 'SAME_SIGHTING_MS', 'FlakeFixes.ingest', 'FlakeFixes.alarm', 'FlakeFixes.escalate', 'countedSightings'] },
     ],
     callers: ['src/flake-fixes.ts'],
   },

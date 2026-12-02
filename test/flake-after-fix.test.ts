@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { Store } from '../src/db.ts';
 import { FlakeFixes } from '../src/flake-fixes.ts';
+import { latestFix } from '../src/flakes.ts';
 import { projectRoutes } from '../src/routes/projects.ts';
 
 // A sighting counts against a test file only if it ran on code holding the file's latest fix (#2640): twice (Nov 25, Dec 2)
@@ -132,4 +133,20 @@ test('a held fix reopens only on a sighting from code holding its fix', async ()
   sight(p.id, r.fix, now - 0.5 * HOUR);
   await fx.escalate(p, now);
   assert.equal(started.length, 1, 'one on the fixed code reopens it');
+});
+
+test("a fix minion's shipped branch is the file's latest fix when it is newer than the file's own last commit (a fix in the code under test)", async () => {
+  const now = Date.now();
+  const r = repo('branch', now - 4 * HOUR);
+  const git = (args: string[], at: number) => execFileSync('git', args, { cwd: r.dir, encoding: 'utf8', env: { ...process.env, GIT_AUTHOR_DATE: `@${Math.floor(at / 1000)}`, GIT_COMMITTER_DATE: `@${Math.floor(at / 1000)}` } }).trim();
+  git(['checkout', '-qb', 'ticket/9-fix', 'main'], now);
+  writeFileSync(join(r.dir, 'src.txt'), 'the code under test, fixed\n');
+  git(['add', '.'], now);
+  git(['commit', '-qm', 'fix the code under test'], now - HOUR);
+  const tip = git(['rev-parse', 'HEAD'], now);
+  git(['checkout', '-q', 'main'], now);
+  assert.equal((await latestFix(r.dir, FILE, 'ticket/9-fix'))?.sha, r.fix, "not on main yet: the file's own commit");
+  git(['merge', '-q', '--ff-only', 'ticket/9-fix'], now);
+  assert.deepEqual(await latestFix(r.dir, FILE, 'ticket/9-fix'), { sha: tip, at: Math.floor((now - HOUR) / 1000) * 1000 }, 'shipped: its tip');
+  assert.equal((await latestFix(r.dir, FILE, null))?.sha, r.fix, "no fix minion: the file's own commit");
 });

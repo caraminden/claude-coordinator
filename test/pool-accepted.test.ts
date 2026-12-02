@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { accept, acceptedOf, seedPeekTest, stillOk, unaccept } from '../src/pool-accepted.ts';
 
@@ -43,11 +46,16 @@ test("Peek Auras' test is marked once from Cara's quote, and an Undo is not redo
 });
 
 test("ci_accept_oversize is on a Taskmaster's tool list and not a minion's", () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'accept-'));
   const tools = (role: string): string[] => {
     const input = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) + '\n';
-    const r = spawnSync(process.execPath, ['src/mcp.ts'], { input, encoding: 'utf8', env: { ...process.env, COORDINATOR_ROLE: role, COORDINATOR_PROJECT: '1', COORDINATOR_TICKET: '1', COORDINATOR_APP_INSTRUCTIONS: '' } });
+    const r = spawnSync(process.execPath, ['src/mcp.ts'], { input, encoding: 'utf8', env: { ...process.env, COORDINATOR_ROLE: role, COORDINATOR_PROJECT: '1', COORDINATOR_TICKET: '1', COORDINATOR_APP_INSTRUCTIONS: '', TMPDIR: tmp } });
     return JSON.parse(r.stdout.split('\n')[0]).result.tools.map((t: { name: string }) => t.name);
   };
-  assert.ok(tools('coordinator').includes('ci_accept_oversize'));
-  assert.ok(!tools('thread').includes('ci_accept_oversize'));
+  try {
+    assert.ok(tools('coordinator').includes('ci_accept_oversize'));
+    assert.ok(!tools('thread').includes('ci_accept_oversize'));
+  } finally {
+    rmSync(tmp, { recursive: true, force: true }); // timing-ok: own temp dir
+  }
 });

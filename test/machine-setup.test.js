@@ -40,7 +40,7 @@ test("machine-agent.json lists the owner's own servers as a program and its argu
   const file = join(mkdtempSync(join(root, 'servers-')), 'machine-agent.json');
   writeFileSync(file, JSON.stringify({ servers: { godot: { run: ['uvx', 'godot-ai', 'attach'] }, shelly: { run: 'uvx godot-ai' }, 'no good': { run: ['x'] }, empty: { run: [] } } }));
   const { servers, problems } = loadConfig(file);
-  assert.deepEqual([...servers], [['godot', { run: ['uvx', 'godot-ai', 'attach'] }]]);
+  assert.deepEqual([...servers], [['godot', { run: ['uvx', 'godot-ai', 'attach'], env: [] }]]);
   assert.equal(problems.length, 3, 'a string to run through a shell, a bad name and an empty list are each left out with a problem');
   assert.match(problems.join('\n'), /server shelly: "run" must be a list/);
 });

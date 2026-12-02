@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { CODEX_MODELS } from '../src/codex.ts';
 import { Store } from '../src/db.ts';
+import { geminiModelFor } from '../src/gemini.ts';
 import { reviewsSinceShip, reviewRefusal } from '../src/review-gate.ts';
 import { addReview } from './helpers.ts';
 
@@ -63,6 +64,19 @@ test('on a Codex turn, which has no Grunts, citadel-codex-review is the review; 
   assert.ok(reviewRefusal(store, t, []));
   assert.equal(reviewRefusal(store, t, [], true), null, "its review can't run, so a person's go ships it");
   call(t.id, 'Bash', { command: 'citadel-codex-review < b.md' }, {}, codex);
+  assert.equal(reviewRefusal(store, t, []), null);
+});
+
+test('on a Gemini turn, citadel-gemini-review is the review, under the model id its turn reports; not its --check, nor a Codex or Claude turn running it', () => {
+  const gemini = geminiModelFor('gemini-4-neon', 'high');
+  const t = minion();
+  call(t.id, 'Bash', { command: 'citadel-gemini-review --check' }, {}, gemini);
+  call(t.id, 'Bash', { command: 'citadel-gemini-review --timeout 540 < b.md' }, { is_error: true }, gemini);
+  call(t.id, 'Bash', { command: 'citadel-gemini-review < b.md' }, {}, 'claude-opus-5-5');
+  call(t.id, 'Bash', { command: 'citadel-gemini-review < b.md' }, {}, CODEX_MODELS[0][0]);
+  assert.ok(reviewRefusal(store, t, []));
+  assert.equal(reviewRefusal(store, t, [], true), null, "its review can't run, so a person's go ships it");
+  call(t.id, 'Bash', { command: '"$S" gemini citadel-gemini-review --timeout 540 < "$TMPDIR/review-brief.md"' }, {}, gemini);
   assert.equal(reviewRefusal(store, t, []), null);
 });
 

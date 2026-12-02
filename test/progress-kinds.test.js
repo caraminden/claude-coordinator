@@ -483,6 +483,7 @@ test('what a call shows: writes outside scratch folders build, named runners tes
   for (const cmd of ["cat > src/a.ts <<'E'\nx\nE", "sed -i 's/a/b/' src/a.ts", "python3 - <<'E'\np='src/a.ts'; open(p,'w').write(s)\nE", 'git apply fix.patch', 'echo x >> docs/a.md']) assert.equal(bash(cmd), 'build', cmd);
   for (const cmd of ['npm test', 'cd app && timeout 300 npx vitest run', 'citadel-test test/a.test.ts | tail -5', 'node tools/ui-shot.ts "#/p/1"', 'tools/burn-in.sh test/a.test.ts', 'dotnet test --filter X', 'node --test test/', 'tools/citadel-node --test test/a.test.ts']) assert.equal(bash(cmd), 'test', cmd);
   for (const cmd of ['tools/land.sh', 'gh pr create --fill', 'gh pr merge 5']) assert.equal(bash(cmd), 'ship', cmd);
+  for (const cmd of ['citadel-codex-review --timeout 540 < b.md', 'citadel-gemini-review --timeout 540 < b.md', 'kit/skills/self-review/scripts/side-check.sh gemini citadel-gemini-review < b.md']) assert.equal(bash(cmd), 'review', cmd);
   for (const cmd of ['gh workflow run flake-proof.yml', 'bash scripts/run_tests.sh', 'node x/screenshot.mjs', 'node tools/shake-check.ts', 'python3 selftest.py']) assert.equal(bash(cmd), 'test', cmd);
   for (const cmd of ['gh pr create --draft --fill', 'gh workflow run deploy.yml', 'bash scripts/checkout.sh', 'node tools/latest-release.ts']) assert.equal(bash(cmd), '', cmd);
   for (const cmd of [

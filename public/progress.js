@@ -257,8 +257,8 @@ const TESTS_RE =
   /^(?:(?:npm|pnpm|yarn|bun)(?: run)? test|(?:npx |uv run |python3? -m )?(?:pytest|unittest|jest|vitest|playwright test)\b|(?:cargo|go|dotnet|make|mix|swift|flutter) (?:\S+ )?test\b|ctest\b|(?:\S*-)?node (?:-\S+ )*--test\b|citadel-test\b|(?:\.\/)?gradlew\b.*test|node \S*ui-shot\.ts|gh workflow run \S*(?:test|check|proof|ci\b))/i;
 // A repo's own check script: tools/burn-in.sh, node tools/shake-check.ts.
 const CHECKER_RE = /^(?:(?:node|bash|sh|python3?|npx tsx|bun|deno run)(?: -\S+)* )?(?:[^\s"'=]*[/_.-])?(?:screen|type|self|run|unit)?(?:test|check|shot|burn-in|smoke|e2e)s?\d*(?:[_.-][^\s"'/]*)?\.(?:sh|m?[jt]s|py)\b/i;
-// The kit's checks beside a review (self-review's side-check.sh, the Codex second opinion).
-const SIDE_RE = /^"?[^\s"]*(?:side-check\.sh|citadel-codex-review)\b/;
+// The kit's checks beside a review (self-review's side-check.sh, the Codex and Gemini second opinions).
+const SIDE_RE = /^"?[^\s"]*(?:side-check\.sh|citadel-(?:codex|gemini)-review)\b/;
 // Programs that only run another: timeout 300 npm test, mise exec -- cargo test.
 const WRAPPER_RE = /^(?:(?:sudo|time|nice(?: -n ?\S+)?|setsid|xvfb-run(?: -a)?|env|timeout(?: -\S+)* \S+|mise exec --|\w+=(?:"[^"]*"|\S*))\s+)+/;
 

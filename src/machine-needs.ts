@@ -272,7 +272,7 @@ export function perigeeLack(n: RunnerNeeds, ticket: Pick<Ticket, 'id' | 'project
   // No needs, or its scheme's repo still being read (milliseconds): perigee as before; the start check still asks.
   if (!needs?.length) return null;
   const who = person();
-  const lack = lacks(needs, n.home(who).has, { windows: n.windows(ticket.project_id, who), unsaidOk: true });
+  const lack = lacks(needs, n.home(who).has, { windows: needs.includes('windows') && n.windows(ticket.project_id, who), unsaidOk: true });
   return lack && { why: `perigee: ${lack.why}`, ...(lack.never ? { never: true as const } : {}) };
 }
 
@@ -281,7 +281,8 @@ export function metWhere(n: RunnerNeeds, ticket: Pick<Ticket, 'id' | 'project_id
   const needs = n.of(ticket);
   if (!needs) return null;
   const places: PlaceSaid[] = [...(perigee ? [{ name: 'perigee', needs: n.atPerigee(ticket) ?? needs, has: n.home(person).has, off: null, unsaidOk: true }] : []), ...machines.map((m) => ({ name: m.name, has: n.has(m.id), off: m.block?.why ?? null, mise: null }))];
-  return whereMet(needs, places, n.windows(ticket.project_id, person));
+  // windows() reads every machine's lend: only a minion that needs Windows pays for it.
+  return whereMet(needs, places, needs.includes('windows') && n.windows(ticket.project_id, person));
 }
 
 /** The note a turn's start-check miss leaves in its chat. */

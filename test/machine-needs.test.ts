@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
-import { ASKED_MS, checkNeeds, type Has, lackedNote, lacks, MachineNeeds, MINION_NEEDS, NEEDS_MS, needKind, newer, ownNeeds, PerigeeNeeds, RepoNeedsCache, repoNeeds, SCHEME_NEEDS, setOwnNeeds, setSchemeNeeds, setWaivedNeeds, whereMet } from '../src/machine-needs.ts';
+import { ASKED_MS, checkNeeds, type Has, lackedNote, lacks, MachineNeeds, metWhere, perigeeLack, type RunnerNeeds, MINION_NEEDS, NEEDS_MS, needKind, newer, ownNeeds, PerigeeNeeds, RepoNeedsCache, repoNeeds, SCHEME_NEEDS, setOwnNeeds, setSchemeNeeds, setWaivedNeeds, whereMet } from '../src/machine-needs.ts';
 import { missingAtStart, NEEDS_SH, needsHere } from '../src/needs-probe.mjs';
 import { SUPERVISOR_FILES } from '../src/supervisor-client.ts';
 import { hostTurnEnv } from '../src/turn-launch.ts';
@@ -311,4 +311,36 @@ test('the repo cache: a mise.toml or a mise config folder means mise, read off t
   failing.get(1);
   await new Promise((r) => setImmediate(r));
   assert.deepEqual(failing.get(1), { mise: true }, 'unreadable: held to the stricter rule');
+});
+
+function fakeNeeds(needs: string[], has: Has | null) {
+  const calls = { windows: 0 };
+  const n: Pick<RunnerNeeds, 'atPerigee' | 'of' | 'home' | 'has' | 'windows'> = {
+    atPerigee: () => needs,
+    of: () => needs,
+    home: () => ({ box: 'host', has }),
+    has: () => null,
+    windows: () => {
+      calls.windows++;
+      return true;
+    },
+  };
+  return { n: n as RunnerNeeds, calls };
+}
+
+test('perigeeLack and metWhere read the Windows lend only for a minion that needs windows', () => {
+  const t = { id: 1, project_id: 1 };
+  const no = fakeNeeds(['cargo', 'citadel-test-vm'], { cargo: { ok: false, at: 1 }, 'citadel-test-vm': { ok: true, at: 1 } });
+  assert.ok(perigeeLack(no.n, t, () => 1));
+  assert.equal(no.calls.windows, 0);
+  metWhere(no.n, t, 1, []);
+  assert.equal(no.calls.windows, 0);
+  const yes = fakeNeeds(['windows'], {});
+  assert.equal(
+    perigeeLack(yes.n, t, () => 1),
+    null,
+  );
+  assert.equal(yes.calls.windows, 1);
+  metWhere(yes.n, t, 1, []);
+  assert.equal(yes.calls.windows, 2);
 });

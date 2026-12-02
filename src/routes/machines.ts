@@ -814,6 +814,7 @@ export const machineRoutes: Route[] = [
       if (!job) throw new HttpError(400, 'job is the job name');
       if (body.on !== undefined && typeof body.on !== 'boolean') throw new HttpError(400, 'on is true or false');
       if (body.on === false) {
+        if (session.agent != null && !(typeof body.person === 'string' && body.person.trim())) throw new HttpError(400, 'A Taskmaster takes a mark off for the person who decided: person is their name');
         app.ciHealth!.undoOversize(project, job);
         return json(res, 200, { ok: true });
       }

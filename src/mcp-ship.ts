@@ -180,7 +180,7 @@ export const CI_ACCEPT_OVERSIZE = {
     type: 'object',
     properties: {
       job: { type: 'string', description: "The job's name, as the problem shows it (like test)" },
-      person: { type: 'string', description: 'Who decided (needed to mark one)' },
+      person: { type: 'string', description: 'Who decided (needed, to mark one or to take it off)' },
       why: { type: 'string', description: 'Their words or the reason, one line, at most 400 characters (needed to mark one): shown beside the mark' },
       on: { type: 'boolean', description: 'false takes the mark off; default true.' },
     },

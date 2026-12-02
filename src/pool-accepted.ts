@@ -43,6 +43,6 @@ export function seedPeekTest(store: Pick<Store, 'getSetting' | 'setSetting' | 'l
   if (store.getSetting<boolean>(`${KEY}seeded-peek-test`)) return;
   const peek = store.listProjects().find((p) => p.name === 'Peek Auras');
   if (!peek) return;
-  accept(store, peek.id, 'test', 14, "Cara (quoted by Peek Auras' Taskmaster, #2602)", 'Cara, 2026-12-01: "only worth doing if we can make the overall (including waits) faster ... if we really cant, then we can go back": the split (Peek #1136) took push-to-green from ~10 to ~28 min', now);
+  accept(store, peek.id, 'test', 14, 'Cara', 'only worth doing if we can make the overall (including waits) faster ... if we really cant, then we can go back', now);
   store.setSetting(`${KEY}seeded-peek-test`, true);
 }

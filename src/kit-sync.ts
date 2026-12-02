@@ -373,7 +373,7 @@ export const NOT_NOW = 'Not now';
 export const TRY_AGAIN = 'Try again';
 
 /**
- * The pre-card check: syntax, the guard's self-test when it changed, then the scheme's quick check (its SMOKE_CMD, else
+ * The pre-card check: syntax, the guard's self-test when it changed, then the scheme's own tools/land-test.sh when land.sh changed (KIT_SYNC_LAND, if it has one), then the scheme's quick check (its SMOKE_CMD, else
  * its CHECK, land.sh's default when land.local.sh sets neither), in a fresh worktree, so packages are installed first.
  * KIT_SYNC_CMD, when set, is the command instead: the one a failed ship's land.sh ran, rerun on main (#2476).
  */
@@ -403,6 +403,11 @@ set +u
 if [ -f package-lock.json ] && [ ! -d node_modules ]; then
   echo "kit sync: installing packages (npm ci)"
   timeout -k 10 ${CHECK_TIMEOUT} npm ci --no-audit --no-fund --loglevel=error || exit
+fi
+# The scheme's own ship-script test, when the sync changed land.sh (#2642): a hung or red one must fail here, not at the ship.
+if [ "\${KIT_SYNC_LAND:-}" = 1 ] && [ -f tools/land-test.sh ]; then
+  echo "kit sync: running: bash tools/land-test.sh"
+  timeout -k 10 ${CHECK_TIMEOUT} bash tools/land-test.sh || { echo "kit sync: the scheme's tools/land-test.sh failed with the synced land.sh"; exit 1; }
 fi
 cmd=\${KIT_SYNC_CMD:-\${SMOKE_CMD:-$CHECK}}
 echo "kit sync: running: $cmd"
@@ -514,7 +519,14 @@ export class KitSync {
       }
       sync.state = 'checking';
       const guard = merged.some((f) => f.path === KIT_FILES[1].path);
-      this.check(sync, 'check', this.worktree(project), guard);
+      this.check(
+        sync,
+        'check',
+        this.worktree(project),
+        guard,
+        '',
+        merged.some((f) => f.path === KIT_FILES[0].path),
+      );
       // Saved the moment its check runs, still with the old blobs (the round isn't whole yet): a restart now finds this check in
       // its round and waits for it, instead of starting every check again over the first (ME2).
       this.d.save({ blobs: prevBlobs, round });
@@ -523,7 +535,7 @@ export class KitSync {
   }
 
   /** The quick check (CHECK_SCRIPT) in `cwd`: the sync's worktree before the card, or main's after a failed ship (#2476). */
-  private check(x: SchemeSync, what: 'check' | 'main', cwd: string, guard = false, cmd = '') {
+  private check(x: SchemeSync, what: 'check' | 'main', cwd: string, guard = false, cmd = '', land = false) {
     this.d.jobs.start({
       dir: this.jobDir(x.project, what),
       cwd,
@@ -531,7 +543,7 @@ export class KitSync {
       // is inside the script, so it times the run and not the wait; the card shows 'checking' while it waits. --here: it needs
       // this worktree. A ship isn't wrapped: land.sh refuses under citadel-heavy and takes its own slot for its suite.
       argv: [join(import.meta.dirname, '../tools/citadel-heavy'), '--here', '--heavy', 'bash', '-c', CHECK_SCRIPT],
-      env: { ...this.d.env(null), CITADEL_HEAVY_WHO: `kit sync ${x.name}`, KIT_SYNC_GUARD: guard ? '1' : '0', ...(cmd ? { KIT_SYNC_CMD: cmd } : {}) },
+      env: { ...this.d.env(null), CITADEL_HEAVY_WHO: `kit sync ${x.name}`, KIT_SYNC_GUARD: guard ? '1' : '0', KIT_SYNC_LAND: land ? '1' : '0', ...(cmd ? { KIT_SYNC_CMD: cmd } : {}) },
       unit: `citadel-kit-sync-${what}-${x.project}-${Date.now()}`,
       description: what === 'check' ? `Kit sync check for ${x.name}` : `Kit sync check of ${x.name}'s main`,
       ticketId: 0,

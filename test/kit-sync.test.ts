@@ -385,6 +385,36 @@ test('a guard self-test that fails only on the sync does not say main fails it',
   assert.doesNotMatch(r.out, /main fails it too/);
 });
 
+// The pre-card check runs the scheme's own tools/land-test.sh when the sync changed land.sh (#2642): Peek's hung one got past a
+// smoke-only check and failed the ship.
+function checkLand(landTest: string | null, landChanged: boolean) {
+  const root = mkdtempSync(join(tmpdir(), 'kit-sync-check-'));
+  try {
+    const dir = repo(root, 'scheme');
+    commit(dir, { 'tools/land.sh': 'CHECK=true\n', ...(landTest === null ? {} : { 'tools/land-test.sh': landTest }) }, 'main');
+    const r = spawnSync('bash', ['-c', CHECK_SCRIPT], { cwd: dir, env: { ...process.env, KIT_SYNC_GUARD: '0', KIT_SYNC_LAND: landChanged ? '1' : '0' }, encoding: 'utf8' });
+    return { code: r.status, out: r.stdout + r.stderr };
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+test("a sync that changes land.sh runs the scheme's land test, and a red one fails the check", () => {
+  const r = checkLand('echo LAND-TEST-RAN\nexit 3\n', true);
+  assert.notEqual(r.code, 0);
+  assert.match(r.out, /LAND-TEST-RAN/);
+});
+test('a passing land test lets the check go on to the smoke command', () => {
+  const r = checkLand('echo LAND-TEST-RAN\n', true);
+  assert.equal(r.code, 0);
+  assert.match(r.out, /kit sync: running:/);
+});
+test("a sync that leaves land.sh alone doesn't run the land test; a scheme with none behaves as before", () => {
+  const r = checkLand('echo LAND-TEST-RAN\nexit 3\n', false);
+  assert.equal(r.code, 0);
+  assert.doesNotMatch(r.out, /LAND-TEST-RAN/);
+  assert.equal(checkLand(null, true).code, 0);
+});
+
 test('a byte copy of the newest kit version is its own base, though only an older trailer is in the log (#1730)', async () => {
   const f = fixture();
   try {

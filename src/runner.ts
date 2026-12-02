@@ -1831,7 +1831,7 @@ export class Runner {
       this.liveTurn(ticketId, () =>
         this.afterRestore(
           ticketId,
-          (ticket, project) => this.turnPerson(ticket, project, this.waiting(ticketId), true),
+          (ticket, project) => this.turnPerson(ticket, project, this.waiting(ticketId), !unstarted),
           () => {
             const ticket = this.store.getTicket(ticketId);
             const project = ticket && this.store.getProject(ticket.project_id);
@@ -1850,7 +1850,7 @@ export class Runner {
             // So does a limit resume: a stop or a person's message (which tries now) ended it meanwhile.
             if (token && !ours()) return;
             this.dropDisabled(ticketId);
-            const person = this.turnPerson(ticket, project, this.waiting(ticketId), true);
+            const person = this.turnPerson(ticket, project, this.waiting(ticketId), !unstarted); // held unstarted: its sender pays, as at send
             if (this.refused(ticketId, person)) {
               // Nothing it would have carried is dropped: the queue and held mail wait for the next turn (#468 S03-6).
               // A kill wait ends here, as the turn that would have taken it; a retry's too, which tells its Taskmaster (failRetryLost).
@@ -2072,7 +2072,7 @@ export class Runner {
       return !codex && this.payerOf(person) === payer && (model === undefined || its === model);
     };
     const now = Date.now();
-    const early = list.filter((w) => w.at > now && !w.codex && onPlan(w.ticket));
+    const early = list.filter((w) => w.at > now && !w.codex && !w.ceiling && onPlan(w.ticket)); // a ceiling hold waits on its own reset
     for (const w of early) {
       w.at = now;
       w.proven = true;
@@ -2899,7 +2899,7 @@ export class Runner {
     if (this.fresh.freshStep(ticket.id)) return { why: 'this turn runs at perigee', never: true };
     const model = turnSettings(ticket, project).model;
     const on = isCodexModel(model) ? 'codex' : isGeminiModel(model) ? 'gemini' : this.altThreads.switched(person);
-    return on && !(on === 'codex' ? this.codexWhy(person) : this.geminiWhy(person)) ? { why: `its next turn is on ${on === 'codex' ? 'Codex' : 'Gemini'}, which runs at perigee only`, never: true } : null;
+    return on && !this.planUsage.altStartWhy(on, person) ? { why: `its next turn is on ${on === 'codex' ? 'Codex' : 'Gemini'}, which runs at perigee only`, never: true } : null;
   }
 
   /**

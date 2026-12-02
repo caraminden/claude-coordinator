@@ -675,6 +675,23 @@ test("a host turn's review runs in the Codex container the runner named, read-on
   assert.deepEqual(readdirSync(personTurns), [], 'the copy goes once the review ends');
 });
 
+test("a host turn's review carries the person's ceilings into the container, where the driver reads them (#2597)", () => {
+  // The driver only hops for the turn's own config (runnerConfig): this turn's, with the ceilings, then back.
+  const use = { codex: { week: 70 }, gemini: { quota: 50 } };
+  const plain = readFileSync(hostTurn, 'utf8');
+  chmodSync(hostTurn, 0o644);
+  writeFileSync(hostTurn, JSON.stringify({ script: tripwire, config, container, use }));
+  try {
+    const r = cli(['--timeout', '60'], 'ok', hostTurn, 'review the diff\n');
+    assert.equal(r.status, 0, r.stderr);
+    const [call] = podCalls();
+    assert.deepEqual(call.cfg, { script: join(dirname(call.script), 'tripwire.ts'), config, use });
+  } finally {
+    writeFileSync(hostTurn, plain);
+    chmodSync(hostTurn, 0o444);
+  }
+});
+
 test("a person who unticked Codex for automatic code reviews gets exit 3 and why, before any hop to the container; image runs aren't gated (#2597)", () => {
   const off = join(turnDir, 'codex-tripwire-off.json');
   writeFileSync(off, JSON.stringify({ script: tripwire, config, container, use: { codex: { review: false } } }), { mode: 0o444 });

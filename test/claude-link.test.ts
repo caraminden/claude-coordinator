@@ -691,4 +691,8 @@ test("a Claude turn waits at its own person's ceiling only: the same usage under
   assert.equal(josh.link.ceilingWait(josh.uid), null, "Josh's 90% leaves both accounts room");
   setAiUse(store, cara.uid, { ai: 'claude', week: null });
   assert.equal(cara.link.ceilingWait(cara.uid), null, "back to today's 97%");
+  // A real limit on account 1 doesn't move the turn onto account 2 past her ceiling: it waits (Gemini's review, #2597).
+  setAiUse(store, cara.uid, { ai: 'claude', week: 80 });
+  assert.equal(cara.link.limitedView(cara.uid, 1, Date.now() + 60_000)?.next, null);
+  assert.equal(josh.link.limitedView(josh.uid, 1, Date.now() + 60_000)?.next?.n, 2, 'under his own ceiling, it moves');
 });

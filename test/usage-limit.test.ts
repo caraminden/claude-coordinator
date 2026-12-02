@@ -739,3 +739,44 @@ test("past a person's own Codex or Gemini ceiling, their work stays off that AI;
   // The turn-start check (turnAlt's why) reads it: past it, a turn set to Codex runs on Claude.
   assert.ok(runner.planUsage.altStartWhy('codex', a));
 });
+
+test("a turn getting through on the same plan leaves a minion held at its person's own ceiling waiting: that's its own reset (#2597)", async () => {
+  runner.personOf = (author) => (author === 'Cara' ? 1 : null);
+  let asked = 0;
+  runner.planUsage.claudeCeiling = () => (asked++ ? null : Date.now() + 3600_000);
+  const held = minion();
+  try {
+    runner.send(held, 'Cara', 'wait for room');
+    assert.equal(runner.limitWait(held)?.ceiling, true);
+    const notes = events(held, 'note').length;
+    await turn(minion(), 'ok');
+    await until('the other turn to be done with', () => asked === 2 && !runner.isRunning(held));
+    assert.ok(runner.limitWait(held)!.at > Date.now() + 30 * 60_000, 'still waiting for its own reset, not woken now');
+    assert.equal(events(held, 'note').length, notes, 'no second ceiling note');
+  } finally {
+    runner.stop(held);
+    runner.personOf = undefined;
+    runner.planUsage.claudeCeiling = undefined;
+  }
+});
+
+test("a turn held at its sender's own ceiling starts as theirs when it resumes, never on whoever ran the minion last (#2597)", async () => {
+  const [cara, josh] = [store.findUser('name', 'Cara')!, store.findUser('name', 'Josh')!];
+  runner.personOf = (author) => store.findUser('name', author)?.id ?? null;
+  const seen: number[] = [];
+  try {
+    const id = minion();
+    await turn(id, 'ok');
+    assert.equal(store.getTicket(id)!.person_id, cara.id);
+    runner.planUsage.claudeCeiling = (p) => (seen.push(p) === 1 ? Date.now() + 300 : null);
+    const before = turnsRun();
+    runner.send(id, 'Josh', 'josh here');
+    assert.equal(runner.limitWait(id)?.ceiling, true);
+    await until("Josh's held turn to run", () => turnsRun() === before + 1 && !runner.isRunning(id));
+    assert.deepEqual(seen, [josh.id, josh.id], "the resume checks Josh's ceiling, as the send did");
+    assert.equal(store.getTicket(id)!.person_id, josh.id);
+  } finally {
+    runner.personOf = undefined;
+    runner.planUsage.claudeCeiling = undefined;
+  }
+});

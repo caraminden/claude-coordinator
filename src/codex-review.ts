@@ -426,7 +426,7 @@ export function inContainer(args: string[], cfg: CodexConfig & { container: Revi
     dir = mkdtempSync(join(c.turnsDir, 'review-'));
     copyPinned(self, dir);
     copyPinned(cfg.script, dir);
-    writeFileSync(file(), JSON.stringify({ script: join(dir, basename(cfg.script)), config: cfg.config }), { mode: 0o444 });
+    writeFileSync(file(), JSON.stringify({ script: join(dir, basename(cfg.script)), config: cfg.config, ...(cfg.use ? { use: cfg.use } : {}) }), { mode: 0o444 }); // use: the person's ceilings, read inside (#2597)
     if (brief !== null && existsSync(kit)) {
       cpSync(kit, join(dir, 'kit'), { recursive: true });
       brief = brief.replaceAll(kit, join(dir, 'kit'));

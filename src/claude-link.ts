@@ -605,7 +605,8 @@ export class ClaudeLink {
         return { n: API_ACCOUNT, linkedAt: api?.meta.since ?? 0 };
       }
       const next = p && set.accounts.find((x) => x.n === p.n);
-      if (!p || !next || !accountReady(next)) return null;
+      // Past the person's own ceiling (#2597) is no room to move to: the turn waits, and its limit resume holds it there.
+      if (!p || p.why === 'ceiling' || !next || !accountReady(next)) return null;
       set.inUse = p.nextUp;
       return next;
     });

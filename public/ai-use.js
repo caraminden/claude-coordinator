@@ -111,7 +111,8 @@ export function ceilingFields(ai) {
       const raw = input.value.trim();
       const v = raw === '' ? null : Number(raw);
       const was = use?.[ai]?.[c] ?? null;
-      if (v !== null && !(Number.isInteger(v) && v >= 1 && v <= 100)) {
+      // badInput: text a number field can't read ("80.", "-") reads as '', which would clear the ceiling.
+      if (input.validity.badInput || (v !== null && !(Number.isInteger(v) && v >= 1 && v <= 100))) {
         err.textContent = 'A ceiling is a whole percent from 1 to 100, or empty for today’s numbers.';
         err.hidden = false;
         return show();
@@ -138,7 +139,7 @@ export function ceilingFields(ai) {
   return h(
     'div',
     { class: 'ai-ceiling' },
-    h('p', { class: 'ai-ceiling-head' }, h('strong', {}, 'Usage ceiling'), ' Citadel starts nothing more on ', NAMES[ai], ' for you past:'),
+    h('p', { class: 'ai-ceiling-head' }, h('strong', {}, 'Usage ceiling:'), ' Citadel starts nothing more on ', NAMES[ai], ' for you past:'),
     h(
       'div',
       { class: 'ai-ceiling-fields' },

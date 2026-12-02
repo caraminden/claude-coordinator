@@ -153,7 +153,14 @@ async function emulatorPid(file = 'emu.pid') {
 const killStub =
   (file = 'emu.pid') =>
   (line: string) => {
-    if (line === 'kill') void emulatorPid(file).then((pid) => alive(pid) && process.kill(pid));
+    if (line === 'kill')
+      void emulatorPid(file).then((pid) => {
+        try {
+          process.kill(pid);
+        } catch {
+          // Already gone: serve's own stop, or the test's, got there first.
+        }
+      });
   };
 
 test('serve stops the emulator once nobody has used it for the idle time, and ends with it', async () => {
@@ -263,7 +270,7 @@ test('sms goes through serve to the console with the host token, and serve refus
   const done = new Promise((r) => s.on('close', r));
   // The waits below have the default deadline, which means serve hung, not that it was slow: a 5 s one failed when
   // a runner stalled serve's file writes for seconds (#2605). If one does run out, this says what serve was doing.
-  const serveState = () => `serve ${s.exitCode === null ? 'is running' : `exited ${s.exitCode}`}, said: ${said.trim()}; in its folder: ${readdirSync(locks).join(' ')}`;
+  const serveState = () => `serve ${s.exitCode === null && s.signalCode === null ? 'is running' : `exited ${s.exitCode ?? s.signalCode}`}, said: ${said.trim()}; in its folder: ${readdirSync(locks).join(' ')}`;
   const pid = await emulatorPid();
   try {
     // Not spawnSync: the stub console answers from this process.

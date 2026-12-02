@@ -34,6 +34,8 @@ export function poolName(machineId: number, os: RunnerOs, slot: number, job?: nu
   return `${slotPrefix(machineId, os, slot)}${job ? `j${job}${again ? `r${again}` : ''}` : randomBytes(3).toString('hex')}`;
 }
 export const slotPrefix = (machineId: number, os: RunnerOs, slot: number) => `pool-m${machineId}-${os === 'linux' ? 'l' : 'w'}${slot}-`;
+/** A standby runner's tag after its slot prefix: its idle minutes, then its start time (src/pool-standby.ts standbyTag). */
+export const STANDBY_TAG = /^i\d{1,2}s[0-9a-z]{1,12}$/;
 /** A one-job runner's name as poolName makes it (the agent checks the same shape). */
 export const POOL_NAME = /^pool-m\d{1,9}-[wl](?:[1-9]|1[0-6])-[0-9a-z]{1,20}$/;
 
@@ -130,7 +132,7 @@ export class RunnerSlots {
    * runs-on labels) and a name for `job` when the pool knows it. Throws an HttpError when the machine doesn't run CI for
    * the scheme or GitHub won't mint; otherwise the agent's answer.
    */
-  async start(project: Project, machine: Machine, ask: { os: RunnerOs; slot: number; labels: string[]; job?: number; again?: number }): Promise<{ name: string; ok: boolean; output: string }> {
+  async start(project: Project, machine: Machine, ask: { os: RunnerOs; slot: number; labels: string[]; job?: number; again?: number; standby?: string }): Promise<{ name: string; ok: boolean; output: string }> {
     const { os, slot, labels, job } = ask;
     if (!Number.isInteger(slot) || slot < 1 || slot > MAX_SLOTS) throw new HttpError(400, `slot must be 1 to ${MAX_SLOTS}`);
     if (!Array.isArray(labels) || !labels.length || labels.length > 10 || !labels.every((l) => typeof l === 'string' && /^[\w.-]{1,100}$/.test(l))) throw new HttpError(400, 'labels must be 1 to 10 runner labels');
@@ -143,7 +145,9 @@ export class RunnerSlots {
     if (session && !isVm(machine)) throw new HttpError(409, `a desktop job runs only in a test-box VM's session, never on ${machine.name}'s own screen`);
     const again = ask.again ?? 0;
     if (!Number.isSafeInteger(again) || again < 0 || again > 999) throw new HttpError(400, 'again must be a whole number from 0 to 999');
-    const name = poolName(machine.id, os, slot, job, again);
+    // A standby runner (#2639, src/pool-standby.ts standbyTag): its tag carries its idle limit, which the agent reads from the name.
+    if (ask.standby !== undefined && (job !== undefined || !STANDBY_TAG.test(ask.standby))) throw new HttpError(400, "a standby is no job's runner, and its tag is i<minutes>s<time>");
+    const name = ask.standby ? `${slotPrefix(machine.id, os, slot)}${ask.standby}` : poolName(machine.id, os, slot, job, again);
     // shortcut: a start that waits here keeps the pool's `at` from when it was placed, so a line of starts on one agent
     // longer than POOL.forgetMs (3 min, about a dozen) could have the pool forget one and start its job again; it stops idle.
     const key = `${machine.id}:${os}`;

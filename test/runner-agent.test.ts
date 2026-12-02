@@ -711,6 +711,25 @@ test("a desktop job's runner, in the slot's own desktop folder, is stopped by it
   }
 });
 
+test("a standby runner (#2639) is stopped idle at its name's limit, 15 minutes, not 2", async () => {
+  const { f, jobs, watch } = slotWorld();
+  try {
+    await watch.tick();
+    await jobs.handle(start(4, 'pool-m7-w4-i15smf2k1a'));
+    f.states = [{ repo: 'peek', slot: 4, running: true }];
+    f.now += SLOT_IDLE_MS + 1;
+    f.ran.length = 0;
+    await watch.tick();
+    assert.deepEqual(f.ran, ['state'], 'past 2 minutes: still standing');
+    f.now += 15 * 60_000 - SLOT_IDLE_MS;
+    await watch.tick();
+    assert.deepEqual(f.args.at(-1), ['-Op', 'Stop', '-Repo', 'peek', '-Slot', '4']);
+    assert.ok(f.posted.some((p) => p.event === 'stopped' && p.runner === 'pool-m7-w4-i15smf2k1a'));
+  } finally {
+    rmSync(f.dir, { recursive: true, force: true }); // timing-ok: own temp dir
+  }
+});
+
 test('a runner with no job after 2 minutes is stopped by its repo, and an agent started again carries on its watch and its unsent reports', async () => {
   const { f, jobs, watch, make } = slotWorld();
   try {

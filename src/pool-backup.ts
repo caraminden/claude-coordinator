@@ -125,6 +125,11 @@ export class PoolBackup {
     this.d = d;
   }
 
+  /** The lists look wrong: the backup is on, so the pool keeps standby runners (src/pool-standby.ts). */
+  listsWrong(): boolean {
+    return this.onSince !== null;
+  }
+
   view(): BackupView {
     // GitHub's word only while it is this incident's: a read from an earlier one isn't shown.
     const says = this.said?.says && this.said.says !== 'operational' && (this.onSince !== null || this.down) && this.said.at >= Math.min(this.onSince ?? Infinity, this.down?.since ?? Infinity) - BACKUP.statusMs ? this.said.says : null;

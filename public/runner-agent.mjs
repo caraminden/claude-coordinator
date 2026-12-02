@@ -199,6 +199,14 @@ export class JobRunner {
 // COPY_MAX_MS old holds the lock while slots run too, so they drain and it updates before it is 30 days old.
 export const SLOT_TICK_MS = 15_000;
 export const SLOT_IDLE_MS = 2 * 60_000;
+/**
+ * A slot's idle limit: a standby runner (#2639, src/pool-standby.ts) carries its own in its name (`…-i15s<time>`, minutes,
+ * 2 to 30), waiting for a job GitHub's lists don't show; every other one stops at SLOT_IDLE_MS.
+ */
+export function idleOf(runner) {
+  const m = /-i(\d{1,2})s[0-9a-z]+$/.exec(runner ?? '');
+  return m ? Math.min(30, Math.max(2, Number(m[1]))) * 60_000 : SLOT_IDLE_MS;
+}
 export const COPY_EVERY_MS = 24 * 3_600_000;
 export const COPY_MAX_MS = 25 * 24 * 3_600_000;
 export const COPY_RETRY_MS = 10 * 60_000;
@@ -325,7 +333,7 @@ export class SlotWatch {
     return this.jobs.run(jobCommand({ op, ...extra }, this.jobs.dir, this.jobs.appUrl, undefined, this.jobs.os), { ...process.env, CC_MACHINE_TOKEN: this.jobs.token });
   }
 
-  /** One look at every slot: took, ended, the 2-minute stop, then the copy's update when it's due and no slot runs. */
+  /** One look at every slot: took, ended, the idle stop (idleOf), then the copy's update when it's due and no slot runs. */
   async tick() {
     // Not while the agent swaps its own files (SelfUpdate): the state op runs one of them.
     if (this.ticking || this.jobs.busy === UPDATING) return;
@@ -351,13 +359,13 @@ export class SlotWatch {
           this.report(e, 'ended', s?.exit === undefined ? {} : { code: s.exit });
           continue;
         }
-        if (!e.took && this.now() - e.at > SLOT_IDLE_MS) {
+        if (!e.took && this.now() - e.at > idleOf(e.runner)) {
           const stop = await this.run('stop', { repo: e.repo, slot: e.slot });
           if (stop.code !== 0) {
             this.log(`Couldn't stop idle slot ${e.slot} of ${e.repo}: ${redact(stop.output).slice(-300)}`);
             continue;
           }
-          this.log(`Stopped slot ${e.slot} of ${e.repo}: no job in ${SLOT_IDLE_MS / 60_000} minutes.`);
+          this.log(`Stopped slot ${e.slot} of ${e.repo}: no job in ${idleOf(e.runner) / 60_000} minutes.`);
           delete this.slots[key];
           this.report(e, 'stopped');
         }

@@ -2905,11 +2905,16 @@ const runnerPool = new RunnerPool({
   ...(PREVIEW || BOOT_CHECK
     ? {}
     : {
-        start: async (ask: { scheme: number; machine: number; os: 'windows' | 'linux'; slot: number; labels: string[]; job: number; again: number }) => {
+        start: async (ask: { scheme: number; machine: number; os: 'windows' | 'linux'; slot: number; labels: string[]; job: number; again: number; standby?: string }) => {
           const project = store.getProject(ask.scheme);
           const machine = store.getMachine(ask.machine);
           if (!project || !machine) throw new Error('its scheme or machine is gone');
-          return runnerSlots.start(project, machine, { os: ask.os, slot: ask.slot, labels: ask.labels, job: ask.job, again: ask.again });
+          return runnerSlots.start(project, machine, { os: ask.os, slot: ask.slot, labels: ask.labels, ...(ask.standby ? { standby: ask.standby } : { job: ask.job, again: ask.again }) });
+        },
+        // A standby giving way or the backup off (#2639): off GitHub while idle, which ends its runner.
+        stop: (r: { scheme: number; name: string }) => {
+          const project = store.getProject(r.scheme);
+          if (project) void runnerSlots.cleanUp(project, r.name);
         },
       }),
   ...(PREVIEW || BOOT_CHECK ? {} : { fallback: poolFallback }),

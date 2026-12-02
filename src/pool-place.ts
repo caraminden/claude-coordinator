@@ -254,6 +254,8 @@ export interface PoolJob {
   watched?: boolean;
   /** The waiting jobs GitHub may hand its runner (swapSets()), biggest first, when there are others; `set` is its labels'. */
   swap?: { set: string; jobs: readonly { id: number; name: string; size: number }[] };
+  /** A standby runner for this swap set while GitHub's lists are wrong (src/pool-standby.ts): last in line, after every job seen. */
+  standby?: string;
 }
 
 /** A machine that lends CI, as the placer sees it. */
@@ -385,8 +387,8 @@ export function line(jobs: readonly PoolJob[], now: number, lastStart: ReadonlyM
   const old = (a: PoolJob, b: PoolJob) => a.since - b.since || a.id - b.id;
   const by = [0, 1, 2].map(() => [] as PoolJob[]);
   // A proof job is a few seconds on the one PC it names: ahead of every ship, so it never waits on one (F9).
-  const proofs = jobs.filter((j) => j.needs.only !== undefined);
-  for (const j of jobs) if (j.needs.only === undefined) by[stepOf(j, now)].push(j);
+  const proofs = jobs.filter((j) => j.needs.only !== undefined && !j.standby);
+  for (const j of jobs) if (j.needs.only === undefined && !j.standby) by[stepOf(j, now)].push(j);
   const first = runFirst(old);
   const going = by[2].filter((j) => j.runBegan !== undefined).sort(first);
   const out = [...proofs.sort(old).map((job) => ({ job, step: 0 })), ...[0, 1].flatMap((step) => by[step].sort(first).map((job) => ({ job, step }))), ...going.map((job) => ({ job, step: 2 }))];
@@ -402,6 +404,7 @@ export function line(jobs: readonly PoolJob[], now: number, lastStart: ReadonlyM
     if (!q.length) queues.delete(s);
     turn.set(s, ++tick);
   }
+  for (const job of jobs) if (job.standby) out.push({ job, step: 2 });
   return out;
 }
 
@@ -550,13 +553,13 @@ export function place(i: PlaceIn): Placed[] {
       const fj = fjOn(best)!;
       // The model's words for the wait; held for (rule 13) only when it would fit once the CI there ends.
       const words = waitWords(best.name, after(best)?.name ?? job.name, ran.get(best.id)!.length, refused) + behind(best) + away;
-      if (i.now - job.since < POOL.bigHoldMs || job.watched) return out(null, words);
+      if (i.now - job.since < POOL.bigHoldMs || job.watched || job.standby) return out(null, words);
       if (!modelFits(best.fit!.place, [], fj, { seed, risk: best.fit!.risk }).ok) return out(null, `${words}; the PC's own use leaves too little to hold it for`);
       held.set(best.id, job);
       return out(null, `${words}; nothing smaller starts there meanwhile`);
     }
     const room = `room on ${name(best.id)}: needs ${plural(need(best), 'thread')}, ${Math.max(0, free.get(best.id)!)} free${behind(best)}`;
-    if (i.now - job.since < POOL.bigHoldMs || job.watched) return out(null, room + away);
+    if (i.now - job.since < POOL.bigHoldMs || job.watched || job.standby) return out(null, room + away);
     // Its owner's own use (a game, say) leaves less than it needs even once CI there ends: holding would only stop the jobs that fit.
     const forgiven = old && best.most !== undefined && best.left !== undefined ? Math.min(best.slack ?? Infinity, slackOf(best.most, need(best)), best.most - best.left) : 0;
     if ((best.left ?? Infinity) + forgiven < need(best)) return out(null, `${room}; the PC's own use leaves too little to hold it for${away}`);

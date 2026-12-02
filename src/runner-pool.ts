@@ -25,6 +25,7 @@ import { type FallbackLook, links, machineReasons, noMachine } from './runner-fa
 import { poolName, slotPrefix, MAX_SLOTS, type SlotReport } from './runner-slots.ts';
 import { lowDisk } from './pool-disk.ts';
 import type { PoolBackup } from './pool-backup.ts';
+import { giveWay, STANDBY, standbyJob, standbySets, standbyTag } from './pool-standby.ts';
 import {
   countedRuns,
   learnedSize,
@@ -59,7 +60,7 @@ export * from './pool-place.ts';
 type Open = { repo: string; id: number; run: number; scheme: number; name: string; size: number; runner: string | null; ranOn: number | null; startedAt: number | null };
 
 /** A one-job runner the pool started, until its agent says it ended or stopped, its job ends, or it is forgotten. */
-type Started = PoolRunner & { scheme: number; os: Os; slot: number; size: number; jobName: string; took: boolean; ran: boolean; session: boolean; ship: boolean; told?: boolean };
+type Started = PoolRunner & { scheme: number; os: Os; slot: number; size: number; jobName: string; took: boolean; ran: boolean; session: boolean; ship: boolean; told?: boolean; standby?: string };
 
 /** Which machine a runner is on: a pool slot's `pool-m<id>-` (P2's src/runner-slots.ts), else the hostname its name starts with (the longest that fits). */
 export function machineOfRunner(runner: string, pcs: readonly Pick<PoolPc, 'id' | 'hosts'>[]): number | null {
@@ -93,7 +94,9 @@ export interface PoolDeps {
   log(line: string): void;
   now(): number;
   /** Start one one-job runner (src/runner-slots.ts RunnerSlots.start); rejects, or answers ok false, when it didn't start. Left out, the pool only watches. */
-  start?(ask: { repo: string; scheme: number; machine: number; os: Os; slot: number; labels: string[]; job: number; again: number }): Promise<{ name: string; ok: boolean; output: string }>;
+  start?(ask: { repo: string; scheme: number; machine: number; os: Os; slot: number; labels: string[]; job: number; again: number; standby?: string }): Promise<{ name: string; ok: boolean; output: string }>;
+  /** Take a pool runner off GitHub while it's idle, which stops it (a standby giving way, or the backup off: src/pool-standby.ts). */
+  stop?(r: { repo: string; scheme: number; name: string }): void;
   /** P5: each look's pool jobs, whether any machine could take each, and the repos whose jobs were read (src/runner-fallback.ts); left out, none falls back. */
   fallback?: { look(jobs: FallbackLook[], read: ReadonlySet<string>): void; waits?(jobs: { job: PoolJob; since: number; why: string }[]): void };
   /** The one job scheduler (Plot 13 S3, src/sched-gate.ts): a job placed on a machine switched on to it starts only once booked there. Left out, none is. */
@@ -101,7 +104,7 @@ export interface PoolDeps {
   /** The profile model's facts (src/pool-watch.ts PoolWatch.model), for the PCs switched onto it (PoolPc.model); left out, none is placed by it. */
   model?(): { profile(repo: string, name: string, os: Os | null): Profile | null; kwin(machine: number): number; risk(machine: number): number };
   /** The backup for when GitHub's lists lie (#2638): hears which runners took a job and which stopped idle, and holds starts while GitHub's queue is down. */
-  backup?: Pick<PoolBackup, 'idle' | 'took' | 'mayStart' | 'started'>;
+  backup?: Pick<PoolBackup, 'idle' | 'took' | 'mayStart' | 'started' | 'listsWrong'>;
 }
 
 /** A job kind: its repo and job name. */
@@ -321,7 +324,9 @@ export class RunnerPool {
       rec.took = true;
       this.d.backup?.took(this.d.now());
     } else if (r.event === 'ended' || r.event === 'stopped') {
-      if (r.event === 'stopped' && !rec.took) this.d.backup?.idle(rec.repo, this.d.now());
+      // A standby stopped idle is its own idle limit, not a sign that GitHub's queue hands out nothing.
+      if (r.event === 'stopped' && !rec.took && !rec.standby) this.d.backup?.idle(rec.repo, this.d.now());
+      if (rec.standby && !rec.took) this.d.gate?.release('ci', `${rec.repo}#${rec.job}`);
       this.started.delete(r.runner);
       this.gone.add(r.runner.toLowerCase());
       this.endedAt.set(rec.machine, this.d.now());
@@ -512,7 +517,8 @@ export class RunnerPool {
       const running = onJob.has(r.name);
       // Seen on a job that has since ended; or never on one long after the agent's own reaper would have stopped it, or (it
       // took one) after the running jobs' re-reads would have shown it, as for a job too short to be seen or a lost `ended`.
-      if ((r.ran && !running) || (!running && now - r.at >= (r.took ? POOL.tookMs : POOL.forgetMs))) {
+      const forget = r.took ? POOL.tookMs : r.standby ? (STANDBY.idleMin + 1) * 60_000 : POOL.forgetMs;
+      if ((r.ran && !running) || (!running && now - r.at >= forget)) {
         this.started.delete(r.name);
         continue;
       }
@@ -522,7 +528,12 @@ export class RunnerPool {
         if (job != null) covered.set(`${r.repo}#${job}`, r);
       }
     }
-    const labelsOf = (repo: string, id: number) => sight.jobs.find((j) => j.repo === repo && j.id === id)?.labels ?? [];
+    // Standbys (#2639): only while GitHub's lists look wrong; the first look they don't, every idle one is stopped.
+    const lying = !!this.d.start && !!this.d.backup?.listsWrong();
+    for (const r of [...this.started.values()]) if (r.standby && !r.took && !r.ran && !lying) this.drop(r, "GitHub's run lists look right again");
+    const spares = lying ? this.spares(now, pcs) : [];
+    const spareLabels = new Map(spares.map((s) => [s.job.id, s.labels]));
+    const labelsOf = (repo: string, id: number) => sight.jobs.find((j) => j.repo === repo && j.id === id)?.labels ?? spareLabels.get(id) ?? [];
     // A runner not on a job yet may still be handed any waiting job its labels cover: each look it is booked as its set's
     // next biggest on its machine, so one handed a smaller job leaves the rest booked for the bigger ones (#2541).
     const runners = new Map<string, number>();
@@ -537,10 +548,14 @@ export class RunnerPool {
       const as = may.sort((a, b) => b.needs.size - a.needs.size)[n];
       r.size = as?.needs.size ?? r.size;
       if (as) bookedAs.set(r.name, as);
+      // GitHub hands an idle standby the waiting job of its set: no second runner is started for it.
+      if (as && r.standby) covered.set(`${as.repo}#${as.id}`, r);
     }
     // CI's room in use on each machine (#2333): booked, the jobs running there by their size and the
     // pool's runners not on one yet; measured, what its runners used at their newest samples plus the books of the jobs no
     // sample has seen yet (just started, or starting); the larger of the two.
+    // The idle standbys left out of the room, for asking which waiting jobs their room would start (giveWay()).
+    let skip: ReadonlySet<string> = new Set();
     const usedNow = () => {
       const booked = new Map<number, number>();
       const unseen = new Map<number, number>();
@@ -555,7 +570,7 @@ export class RunnerPool {
           if (!sampled.has(key) && now - (o.startedAt ?? 0) < POOL.unseenMs) add(unseen, o.ranOn, o.size);
         }
       for (const r of this.started.values())
-        if (!onJob.has(r.name)) {
+        if (!onJob.has(r.name) && !skip.has(r.name)) {
           add(booked, r.machine, r.size);
           add(unseen, r.machine, r.size);
         }
@@ -572,7 +587,6 @@ export class RunnerPool {
         }),
       );
     };
-    const used = usedNow();
     // A machine whose agent has sent no fresh sample (Citadel just restarted, or the agent stopped) starts nothing until one comes: it can't tell a quiet PC from a full one.
     // A machine switched off from the scheduler forgets its per-scheme refusals: switched on again later, it starts clean.
     for (const k of this.slotRefused.keys()) if (!this.d.gate?.on(Number(k.slice(k.indexOf(':') + 1)))) this.slotRefused.delete(k);
@@ -590,7 +604,7 @@ export class RunnerPool {
       const on = (id: number): FitRunning[] => [
         ...[...open.values()].filter((o) => o.runner && o.ranOn === id && !this.gone.has(o.runner.toLowerCase())).map((o) => ({ ...fitJobOf(o.repo, o.name, osOfRunner(o.runner), o.id, o.size), startedAt: o.startedAt ?? now })),
         // A runner not on its job yet: the job's whole run is still ahead of it.
-        ...[...this.started.values()].filter((r) => r.machine === id && !onJob.has(r.name)).map((r) => ({ ...fitJobOf(r.repo, bookedAs.get(r.name)?.name ?? r.jobName, osOfRunner(r.name), bookedAs.get(r.name)?.id ?? r.job, r.size), startedAt: now })),
+        ...[...this.started.values()].filter((r) => r.machine === id && !onJob.has(r.name) && !skip.has(r.name)).map((r) => ({ ...fitJobOf(r.repo, bookedAs.get(r.name)?.name ?? r.jobName, osOfRunner(r.name), bookedAs.get(r.name)?.id ?? r.job, r.size), startedAt: now })),
       ];
       // The jobs in its test VMs run on its CPU: they count ahead beside its own (guestsOf).
       const vms = vmsOf(m, pcs);
@@ -600,25 +614,39 @@ export class RunnerPool {
       const running = [...on(m.id), ...guests.running];
       return { place, running, risk: model.risk(m.id), ...(vms.length ? { guests: { ci: guests.ci, vms } } : {}) };
     };
-    const fitted = new Map(pcs.flatMap((m) => [[m.id, fitFor(m)] as const]).flatMap(([id, f]) => (f ? [[id, f] as const] : [])));
-    const machines = pcs.map(({ hosts: _, cpu: __, peak: ___, model: ____, share, pc, ...m }) => ({
-      ...m,
-      ...(fitted.has(m.id) ? { fit: fitted.get(m.id) } : {}),
-      // Switched on to the scheduler: a scheme whose starts there keep being refused takes no job there for now (badSlot).
-      ...(this.d.gate?.on(m.id) ? { schemes: m.schemes.filter((s) => !this.badSlot(s, m.id)) } : {}),
-      off: m.off ?? (pc === null ? 'has sent no fresh load reading (its runner agent sends one every 30 seconds)' : lowDisk(m.disk?.free)),
-      free: used.get(m.id)?.free ?? m.limit,
-      desktop: [...new Set([...this.started.values()].filter((r) => r.session && r.machine === m.id).map((r) => r.scheme))],
-      onScreen: [...new Set([...this.started.values()].filter((r) => r.session && r.machine === m.id && onJob.has(r.name)).map((r) => r.scheme))],
-      ...(minionScreens?.has(m.id) ? { screenHeld: true } : {}),
-      ...poolRoom(m.limit, used.get(m.id), share),
-    }));
+    const machinesNow = () => {
+      const used = usedNow();
+      const fitted = new Map(pcs.flatMap((m) => [[m.id, fitFor(m)] as const]).flatMap(([id, f]) => (f ? [[id, f] as const] : [])));
+      const machines = pcs.map(({ hosts: _, cpu: __, peak: ___, model: ____, share, pc, ...m }) => ({
+        ...m,
+        ...(fitted.has(m.id) ? { fit: fitted.get(m.id) } : {}),
+        // Switched on to the scheduler: a scheme whose starts there keep being refused takes no job there for now (badSlot).
+        ...(this.d.gate?.on(m.id) ? { schemes: m.schemes.filter((s) => !this.badSlot(s, m.id)) } : {}),
+        off: m.off ?? (pc === null ? 'has sent no fresh load reading (its runner agent sends one every 30 seconds)' : lowDisk(m.disk?.free)),
+        free: used.get(m.id)?.free ?? m.limit,
+        desktop: [...new Set([...this.started.values()].filter((r) => r.session && r.machine === m.id && !skip.has(r.name)).map((r) => r.scheme))],
+        onScreen: [...new Set([...this.started.values()].filter((r) => r.session && r.machine === m.id && onJob.has(r.name) && !skip.has(r.name)).map((r) => r.scheme))],
+        ...(minionScreens?.has(m.id) ? { screenHeld: true } : {}),
+        ...poolRoom(m.limit, used.get(m.id), share),
+      }));
+      return { fitted, machines };
+    };
+    const { fitted, machines } = machinesNow();
     swapSets(waiting, (j) => labelsOf(j.repo, j.id));
     // A runner sized for a bigger job of its swap set is drawn as that job: GitHub may hand it that one.
     const fitJob = (j: PoolJob, as?: { id: number; name: string; size: number }) => fitJobOf(j.repo, as?.name ?? j.name, j.needs.os, as?.id ?? j.id, as?.size ?? j.needs.size);
-    const placed = place({ jobs: waiting.filter((j) => !covered.has(`${j.repo}#${j.id}`)), machines, now, lastStart: this.lastStart, warm: this.warm, runners, ...(model ? { fitJob } : {}) });
+    const lineJobs = waiting.filter((j) => !covered.has(`${j.repo}#${j.id}`));
+    let placed = place({ jobs: [...lineJobs, ...spares.map((x) => x.job)], machines, now, lastStart: this.lastStart, warm: this.warm, runners, ...(model ? { fitJob } : {}) });
+    // A seen job that would start in an idle standby's room stops the standby (#2639): it starts the next look.
+    const idle = [...this.started.values()].filter((r) => r.standby && !r.took && !r.ran);
+    if (idle.length && placed.some((p) => p.machine === null && !p.job.standby)) {
+      skip = new Set(idle.map((r) => r.name));
+      const freed = place({ jobs: lineJobs, machines: machinesNow().machines, now, lastStart: this.lastStart, warm: this.warm, runners, ...(model ? { fitJob } : {}) });
+      skip = new Set();
+      for (const name of giveWay(placed, freed, idle)) this.drop(this.started.get(name)!, 'a job the pool sees needs its room');
+    }
     const nameOf = (id: number | null) => (id === null ? null : (machines.find((m) => m.id === id)?.name ?? `machine ${id}`));
-    for (const [k, f] of [...this.failed]) if (f.until <= now || !listed.has(k)) this.failed.delete(k);
+    for (const [k, f] of [...this.failed]) if (f.until <= now || (!listed.has(k) && !spares.some((x) => `${x.job.repo}#${x.job.id}` === k))) this.failed.delete(k);
     // Forgotten only once no runner could still hold one of its names: its job ended, and its newest start is past POOL.namesMs.
     let pruned = false;
     for (const [k, t] of [...this.tries]) if (!open.has(k) && now - t.at >= POOL.namesMs) pruned = this.tries.delete(k);
@@ -706,7 +734,7 @@ export class RunnerPool {
         const r = this.begin(p.job, p.machine, labelsOf(p.job.repo, p.job.id), now, p.size);
         if (typeof r !== 'string') {
           this.d.backup?.started(p.job.scheme, now);
-          look.placed.push({ repo: p.job.repo, job_id: p.job.id, machine: p.machine });
+          if (!p.job.standby) look.placed.push({ repo: p.job.repo, job_id: p.job.id, machine: p.machine });
           covered.set(key, r);
           stopped.delete(set);
         } else {
@@ -722,6 +750,7 @@ export class RunnerPool {
       this.d.log(`Runner pool (watching): would start ${p.job.repo} "${p.job.name}" (job ${p.job.id}${p.job.ship ? ', a ship' : ''}) on ${nameOf(p.machine)}, place ${p.place} of ${placed.length}`);
     }
     this.said = said;
+    placed = placed.filter((p) => !p.job.standby);
     // Each waiting pool job's reason, logged when it changes (numbers aside, so a room count moving every look stays
     // quiet): the line is only in memory, and a stall must be readable from the journal afterwards (#2362).
     const waits = new Map<string, string>();
@@ -813,6 +842,27 @@ export class RunnerPool {
   }
 
   /** Start the job's runner in its scheme's lowest free slot, booked at once so the next look doesn't start a second, or say why none (the machine's name follows). */
+  /** Stop an idle standby (#2639): taken off GitHub, which ends its runner, out of the books, and its booking freed. */
+  private drop(r: Started, why: string) {
+    this.started.delete(r.name);
+    this.d.gate?.release('ci', `${r.repo}#${r.job}`);
+    this.d.stop?.({ repo: r.repo, scheme: r.scheme, name: r.name });
+    this.d.log(`Runner pool: stopping standby ${r.name} (${r.repo}): ${why}`);
+  }
+
+  /** A standby job for each active shared-label set with no idle standby now, sized as the set's biggest usual job (#2639). */
+  private spares(now: number, pcs: readonly PoolPc[]): { job: PoolJob; labels: string[] }[] {
+    const have = new Set([...this.started.values()].flatMap((r) => (r.standby && !r.took && !r.ran ? [r.standby] : [])));
+    return standbySets(this.kinds.values(), now).flatMap((set) => {
+      const s = this.d.scheme(set.repo);
+      if (have.has(set.key) || !s) return [];
+      const needs = needsOf(set.labels, s.name, s.rust, s.tools);
+      const most = Math.max(0, ...pcs.filter((m) => m.schemes.includes(s.id)).map((m) => m.cap ?? m.limit));
+      needs.size = Math.max(...set.names.map((n) => learnedSize(needs.size, this.runs.get(kindOf(set.repo, n)) ?? [], needs.os, most)));
+      return [{ job: standbyJob({ ...set, scheme: s.id }, needs, now), labels: set.labels }];
+    });
+  }
+
   private begin(job: PoolJob, machine: number, labels: string[], now: number, size = job.needs.size): Started | string {
     const os = job.needs.os!;
     const prefix = (n: number) => slotPrefix(machine, os, n);
@@ -830,12 +880,16 @@ export class RunnerPool {
     if (slot === null) return 'every slot of its scheme is busy';
     const key = `${job.repo}#${job.id}`;
     const again = this.tries.get(key)?.n ?? 0;
-    this.tries.set(key, { n: again + 1, at: now });
-    this.saveTries();
-    const name = poolName(machine, os, slot, job.id, again);
-    const rec: Started = { name, repo: job.repo, machine, job: job.id, labels, at: now, scheme: job.scheme, os, slot, size, jobName: job.name, took: false, ran: false, session: job.needs.session, ship: job.ship };
+    // A standby's name carries its idle limit (src/pool-standby.ts): it is no job's runner, so it counts no try.
+    const tag = job.standby ? standbyTag(now) : undefined;
+    if (!tag) {
+      this.tries.set(key, { n: again + 1, at: now });
+      this.saveTries();
+      this.lastStart.set(job.scheme, now);
+    }
+    const name = tag ? `${prefix(slot)}${tag}` : poolName(machine, os, slot, job.id, again);
+    const rec: Started = { name, repo: job.repo, machine, job: job.id, labels, at: now, scheme: job.scheme, os, slot, size, jobName: job.name, took: false, ran: false, session: job.needs.session, ship: job.ship, ...(job.standby ? { standby: job.standby } : {}) };
     this.started.set(name, rec);
-    this.lastStart.set(job.scheme, now);
     const fail = (why: string, refusal = true) => {
       this.started.delete(name);
       // Its booking on a machine switched on to the scheduler frees with it (Plot 13 S3).
@@ -862,7 +916,7 @@ export class RunnerPool {
     const slotWas = this.slotRefused.get(`${job.scheme}:${machine}`);
     if (slotWas && slotWas.n >= POOL.refusedAfter) slotWas.trying = true;
     this.d.log(`Runner pool: starting ${name} for ${job.repo} "${job.name}" (job ${job.id}${job.ship ? ', a ship' : ''})`);
-    this.d.start!({ repo: job.repo, scheme: job.scheme, machine, os, slot, labels, job: job.id, again }).then(
+    this.d.start!({ repo: job.repo, scheme: job.scheme, machine, os, slot, labels, job: job.id, again, ...(tag ? { standby: tag } : {}) }).then(
       (r) => {
         if (r.ok) {
           if (job.needs.session) this.noConsole.delete(machine);

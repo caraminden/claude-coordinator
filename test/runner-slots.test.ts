@@ -191,6 +191,15 @@ function slots() {
   return w;
 }
 
+test("a standby start (#2639) is named for its tag, which carries its idle limit, and is no job's runner", async () => {
+  const w = slots();
+  const r = await w.rs.start(w.project, w.machine, { os: 'linux', slot: 2, labels: ['peek-auras-ci-linux'], standby: 'i15smf2k1a' });
+  assert.equal(r.name, `pool-m${w.machine.id}-l2-i15smf2k1a`);
+  assert.match(r.name, POOL_NAME);
+  await assert.rejects(w.rs.start(w.project, w.machine, { os: 'linux', slot: 2, labels: ['peek-auras-ci-linux'], standby: 'x; rm' }), { status: 400 });
+  await assert.rejects(w.rs.start(w.project, w.machine, { os: 'linux', slot: 2, labels: ['peek-auras-ci-linux'], standby: 'i15s1', job: 5 }), { status: 400 });
+});
+
 test("a later start for the same job takes the pool's `again` into its name, which every agent still takes (#2305)", async () => {
   const w = slots();
   const r = await w.rs.start(w.project, w.machine, { os: 'windows', slot: 1, labels: ['peek-auras-ci'], job: 141233986962, again: 1 });

@@ -1,0 +1,226 @@
+// Standby runners while GitHub's run lists look wrong (#2639, src/pool-standby.ts).
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { needsOf, place } from '../src/pool-place.ts';
+import { giveWay, STANDBY, standbyId, standbyJob, standbySets, standbyTag } from '../src/pool-standby.ts';
+import type { GateAsk } from '../src/sched-gate.ts';
+import { idleOf, SLOT_IDLE_MS } from '../public/runner-agent.mjs';
+import { POOL_NAME } from '../src/runner-slots.ts';
+import { job, MIN, NOW, PEEK, pc, poolWorld, TOC } from './pool-fixtures.ts';
+
+const HOUR = 60 * MIN;
+const kind = (repo: string, name: string, labels: string[], last = NOW, scheme = PEEK) => ({ repo, name, scheme, labels, last });
+
+test('the active sets: shared labels that ran a job in the last day, one per label set, newest first, at most 8', () => {
+  const sets = standbySets(
+    [
+      kind('o/peek', 'build', ['self-hosted', 'peek-auras-ci']),
+      kind('o/peek', 'test', ['self-hosted', 'peek-auras-ci'], NOW - HOUR),
+      kind('o/peek', 'lint', ['self-hosted', 'peek-auras-ci', 'job-99-lint']),
+      kind('o/peek', 'proof', ['self-hosted', 'proof-pc-3']),
+      kind('o/peek', 'old', ['self-hosted', 'peek-auras-ci-linux'], NOW - 25 * HOUR),
+      kind('o/toc', 'suite', ['self-hosted', 'theory-of-crafting-ci-linux'], NOW - 2 * HOUR, TOC),
+    ],
+    NOW,
+  );
+  assert.deepEqual(
+    sets.map((s) => [s.repo, s.labels, s.names, s.scheme]),
+    [
+      ['o/peek', ['self-hosted', 'peek-auras-ci'], ['build', 'test'], PEEK],
+      ['o/toc', ['self-hosted', 'theory-of-crafting-ci-linux'], ['suite'], TOC],
+    ],
+  );
+  const many = standbySets(
+    Array.from({ length: 12 }, (_, i) => kind('o/peek', `j${i}`, ['self-hosted', `set-${i}`], NOW - i * MIN)),
+    NOW,
+  );
+  assert.equal(many.length, STANDBY.most);
+  assert.deepEqual(
+    many.map((s) => s.names[0]),
+    ['j0', 'j1', 'j2', 'j3', 'j4', 'j5', 'j6', 'j7'],
+  );
+  assert.ok(standbyId(sets[0].key) < 0 && standbyId(sets[0].key) === standbyId(sets[0].key));
+  assert.match(`pool-m12-w3-${standbyTag(NOW)}`, POOL_NAME);
+});
+
+test('a standby goes last in line, sized as its set, only where room is free, and is never held for', () => {
+  const [set] = standbySets([kind('o/peek', 'build', ['self-hosted', 'peek-auras-ci'])], NOW);
+  const needs = { ...needsOf(set.labels, 'Peek Auras'), size: 6 };
+  const spare = standbyJob(set, needs, NOW);
+  const real = (id: number) => job({ scheme: PEEK, id, repo: 'o/peek', since: NOW - 30 * MIN, needs: { os: 'windows', session: false, size: 4 } });
+  const desk = pc({ id: 1, os: ['windows'], schemes: [PEEK], limit: 16, free: 8 });
+  // Listed first, placed last: the real jobs take the room, so the standby waits, holding nothing.
+  let out = place({ jobs: [spare, real(1), real(2)], machines: [desk], now: NOW, lastStart: new Map(), warm: new Map() });
+  assert.deepEqual(
+    out.map((p) => [p.job.id, p.machine]),
+    [
+      [1, 1],
+      [2, 1],
+      [spare.id, null],
+    ],
+  );
+  assert.match(out[2].why!, /needs 6 threads, 0 free$/);
+  // Room for the real jobs and the standby's whole size: it starts.
+  out = place({ jobs: [spare, real(1)], machines: [{ ...desk, free: 10 }], now: NOW, lastStart: new Map(), warm: new Map() });
+  assert.deepEqual(
+    out.map((p) => [p.job.id, p.machine, p.size]),
+    [
+      [1, 1, 4],
+      [spare.id, 1, 6],
+    ],
+  );
+  // Short of its size: it waits, and a real job behind it in time still fits what is left.
+  out = place({ jobs: [spare, real(1)], machines: [{ ...desk, free: 9 }], now: NOW + 10 * MIN, lastStart: new Map(), warm: new Map() });
+  assert.equal(out.find((p) => p.job.standby)!.machine, null);
+  assert.doesNotMatch(out.find((p) => p.job.standby)!.why!, /nothing smaller starts/);
+});
+
+test("give way: a job that starts only in idle standbys' room stops them, biggest first, as many as it needs", () => {
+  const real = job({ scheme: PEEK, id: 7, needs: { os: 'windows', session: false, size: 6 } });
+  const other = job({ scheme: PEEK, id: 8, needs: { os: 'windows', session: false, size: 2 } });
+  const waits = [
+    { job: real, place: 1, step: 2, machine: null, why: 'room' },
+    { job: other, place: 2, step: 2, machine: 1, why: null },
+  ];
+  const freed = [
+    { job: real, place: 1, step: 2, machine: 1, why: null, size: 6 },
+    { job: other, place: 2, step: 2, machine: 1, why: null },
+  ];
+  const idle = [
+    { name: 'a', machine: 1, size: 2 },
+    { name: 'b', machine: 1, size: 4 },
+    { name: 'c', machine: 1, size: 1 },
+    { name: 'd', machine: 2, size: 8 },
+  ];
+  assert.deepEqual(giveWay(waits, freed, idle), ['b', 'a']);
+  assert.deepEqual(giveWay(freed, freed, idle), [], 'nothing waits: nothing gives way');
+});
+
+function world() {
+  let on = false;
+  const idles: string[] = [];
+  const asks: string[] = [];
+  const freed: string[] = [];
+  const moved: [string, string][] = [];
+  const gate = {
+    on: () => true,
+    ask: (a: readonly GateAsk[]) => {
+      asks.push(...a.map((x) => x.key));
+      return new Map(a.map((x) => [x.key, null]));
+    },
+    release: (_k: string, key: string) => void freed.push(key),
+    moved: (_k: string, from: string, to: string) => void moved.push([from, to]),
+    screensHeld: () => new Set<number>(),
+  };
+  const backup = { idle: (repo: string) => void idles.push(repo), took: () => {}, mayStart: () => null, started: () => {}, listsWrong: () => on };
+  const w = poolWorld({ gate, backup });
+  return { ...w, idles, asks, freed, moved, set: (v: boolean) => (on = v) };
+}
+
+const isStandby = (key: string) => Number(key.slice(key.lastIndexOf('#') + 1)) < 0;
+
+test('with GitHub fine, no standby ever exists, starts, is booked or holds room, over many looks', () => {
+  const w = world();
+  for (let i = 0; i < 60; i++) {
+    const jobs = [w.j(w.toc, 1, { status: 'in_progress', runner: 'elsewhere-1' }), w.j(w.peek, 2, { status: 'in_progress', runner: 'elsewhere-2' })];
+    // Now and then a real job waits: it starts, as it always did.
+    if (i % 10 === 5) jobs.push(w.j(w.peek, 100 + i));
+    const v = w.pool.pass(w.sight(jobs));
+    assert.ok(v.machines.every((m) => m.running.every((r) => !/-i\d+s/.test(r.runner ?? ''))));
+    w.tick(15_000);
+  }
+  assert.ok(w.starts.length > 0, 'the real jobs started');
+  assert.ok(w.starts.every((s) => s.standby === undefined && s.job > 0));
+  assert.ok(!w.asks.some(isStandby), 'nothing booked for a standby');
+  assert.deepEqual(w.stops, []);
+  assert.ok(!w.logs.some((l) => /standby/.test(l)));
+});
+
+test('backup on: a standby per active set, booked through the gate; it gives way to a seen job, is booked to the job it takes, is placed again, and all go the look the backup is off', () => {
+  const w = world();
+  // The sets ran jobs today (on runners not the pool's).
+  w.pool.pass(w.sight([w.j(w.toc, 1, { status: 'in_progress', runner: 'elsewhere-1' }), w.j(w.peek, 2, { status: 'in_progress', runner: 'elsewhere-2' })]));
+  w.tick(15_000);
+  w.set(true);
+  // The lists now show nothing: one standby per set, each 4 threads, filling the desk's 8.
+  w.pool.pass(w.sight([]));
+  assert.deepEqual(
+    w.starts.map((s) => [s.repo, s.os, s.labels]),
+    [
+      [w.peek, 'windows', ['self-hosted', 'peek-auras-ci']],
+      [w.toc, 'linux', ['self-hosted', 'theory-of-crafting-ci-linux']],
+    ],
+  );
+  assert.ok(w.starts.every((s) => s.standby === standbyTag(w.now())));
+  assert.equal(w.asks.filter(isStandby).length, 2, 'booked through the gate');
+  for (const a of w.answers.splice(0)) a({ ok: true, output: 'started' });
+  const [peekStandby, tocStandby] = w.names;
+  // The same look again: they stand, nothing new starts.
+  w.tick(15_000);
+  w.pool.pass(w.sight([]));
+  assert.equal(w.starts.length, 2);
+  // A waiting job of the toc set goes to its standby: no second runner.
+  w.tick(15_000);
+  w.pool.pass(w.sight([w.j(w.toc, 3)]));
+  assert.equal(w.starts.length, 2);
+  assert.deepEqual(w.stops, []);
+  // A seen job of another set needs a standby's room: one standby stops and comes off GitHub, its booking freed.
+  w.tick(15_000);
+  const big = w.j(w.toc, 4, { labels: ['self-hosted', 'theory-of-crafting-ci-linux', 'gpu'] });
+  w.pool.pass(w.sight([big]));
+  assert.deepEqual(w.stops, [peekStandby]);
+  assert.ok(w.freed.some(isStandby));
+  assert.ok(w.logs.some((l) => l.includes(`stopping standby ${peekStandby}`) && l.includes('needs its room')));
+  // Next look: the seen job starts in that room; the peek set's new standby, last in line, finds none.
+  w.tick(15_000);
+  w.pool.pass(w.sight([big]));
+  assert.deepEqual(
+    w.starts.slice(2).map((s) => [s.job, s.standby]),
+    [[4, undefined]],
+  );
+  const bigRunner = w.names[2];
+  for (const a of w.answers.splice(0)) a({ ok: true, output: 'started' });
+  // The toc standby takes a job no list showed: booked to that job, as a swap is.
+  w.tick(15_000);
+  w.pool.onSlot({ runner: tocStandby, event: 'took' });
+  w.pool.pass(w.sight([w.j(w.toc, 4, { ...big, status: 'in_progress', runner: bigRunner }), w.j(w.toc, 5, { status: 'in_progress', runner: tocStandby })]));
+  assert.deepEqual(w.moved.at(-1), [`${w.toc}#${standbyId(`${w.toc}|self-hosted,theory-of-crafting-ci-linux`)}`, `${w.toc}#5`]);
+  assert.equal(w.starts.length, 3, 'no room for a new standby yet');
+  // Job 4 ends: a new standby starts in its room while the backup is on.
+  w.tick(15_000);
+  w.pool.pass(w.sight([w.j(w.toc, 5, { status: 'in_progress', runner: tocStandby })]));
+  assert.equal(w.starts.length, 4);
+  assert.equal(w.starts[3].repo, w.toc, 'the set that ran a job most recently first');
+  assert.ok(w.starts[3].standby);
+  const fresh = w.names[3];
+  for (const a of w.answers.splice(0)) a({ ok: true, output: 'started' });
+  // An older agent reaps it at 2 minutes: no "queue down" sign, and the pool places another.
+  w.tick(2 * MIN);
+  w.pool.onSlot({ runner: fresh, event: 'stopped' });
+  assert.deepEqual(w.idles, []);
+  w.tick(15_000);
+  w.pool.pass(w.sight([w.j(w.toc, 5, { status: 'in_progress', runner: tocStandby })]));
+  assert.equal(w.starts.length, 5);
+  for (const a of w.answers.splice(0)) a({ ok: true, output: 'started' });
+  // Backup off: every idle standby stops and comes off GitHub within one look, and none starts again.
+  w.set(false);
+  const stopsBefore = w.stops.length;
+  w.tick(15_000);
+  w.pool.pass(w.sight([w.j(w.toc, 5, { status: 'in_progress', runner: tocStandby })]));
+  assert.deepEqual(w.stops.slice(stopsBefore), [w.names[4]]);
+  for (let i = 0; i < 20; i++) {
+    w.tick(15_000);
+    w.pool.pass(w.sight([]));
+  }
+  assert.equal(w.starts.length, 5);
+  assert.equal(w.stops.length, stopsBefore + 1);
+});
+
+test('the runner agent keeps a standby 15 minutes idle; every other runner 2', () => {
+  assert.equal(idleOf('pool-m7-w1-j123'), SLOT_IDLE_MS);
+  assert.equal(idleOf('pool-m7-w1-3fa9c1'), SLOT_IDLE_MS);
+  assert.equal(idleOf(`pool-m7-w1-${standbyTag(NOW)}`), 15 * MIN);
+  assert.equal(idleOf('pool-m7-w1-i99s1'), 30 * MIN, 'at most 30');
+  assert.equal(idleOf('pool-m7-w1-i0s1'), 2 * MIN, 'at least 2');
+  assert.equal(idleOf(undefined), SLOT_IDLE_MS);
+});

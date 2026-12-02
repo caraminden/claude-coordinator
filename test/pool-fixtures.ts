@@ -1,6 +1,6 @@
 import type { KindRow, PoolLook, PoolRow, PoolTries } from '../src/db/runner-pool.ts';
 import type { PoolSight, SeenJob } from '../src/ci-ships.ts';
-import { poolName } from '../src/runner-slots.ts';
+import { poolName, slotPrefix } from '../src/runner-slots.ts';
 import { RunnerPool, type PoolDeps, type PoolJob, type PoolMachine, type PoolPc } from '../src/runner-pool.ts';
 
 // What the pool's tests share: job and machine builders, the scheme ids, a fake GitHub, an in-memory pool_jobs and a
@@ -99,7 +99,8 @@ export function poolWorld(o: { limit?: number; store?: ReturnType<typeof books>;
   const peek = 'caraminden/peek-auras';
   let now = o.at ?? NOW;
   const logs: string[] = [];
-  const starts: { repo: string; slot: number; labels: string[]; job: number; machine: number; os: string }[] = [];
+  const starts: { repo: string; slot: number; labels: string[]; job: number; machine: number; os: string; standby?: string }[] = [];
+  const stops: string[] = [];
   const names: string[] = [];
   const answers: ((r: { ok: boolean; output: string } | Error) => void)[] = [];
   const store = o.store ?? books();
@@ -112,10 +113,11 @@ export function poolWorld(o: { limit?: number; store?: ReturnType<typeof books>;
     log: (l) => logs.push(l),
     now: () => now,
     start: (ask) => {
-      starts.push({ repo: ask.repo, slot: ask.slot, labels: ask.labels, job: ask.job, machine: ask.machine, os: ask.os });
-      names.push(poolName(ask.machine, ask.os, ask.slot, ask.job, ask.again));
+      starts.push({ repo: ask.repo, slot: ask.slot, labels: ask.labels, job: ask.job, machine: ask.machine, os: ask.os, ...(ask.standby ? { standby: ask.standby } : {}) });
+      names.push(ask.standby ? `${slotPrefix(ask.machine, ask.os, ask.slot)}${ask.standby}` : poolName(ask.machine, ask.os, ask.slot, ask.job, ask.again));
       return new Promise((resolve, reject) => answers.push((r) => (r instanceof Error ? reject(r) : resolve({ name: '', ...r }))));
     },
+    stop: (r) => void stops.push(r.name),
     ...(o.gate ? { gate: o.gate } : {}),
     ...(o.fallback ? { fallback: o.fallback } : {}),
     ...(o.model ? { model: o.model } : {}),
@@ -126,5 +128,5 @@ export function poolWorld(o: { limit?: number; store?: ReturnType<typeof books>;
     const runs = new Set(jobs.map((x) => `${x.repo}#${x.run}`));
     return { jobs, runs, known: new Set(runs), repos: new Set([toc, peek]) };
   };
-  return { toc, peek, pool, starts, names, answers, logs, j, sight, tick: (ms: number) => (now += ms), now: () => now, desk, store };
+  return { toc, peek, pool, starts, stops, names, answers, logs, j, sight, tick: (ms: number) => (now += ms), now: () => now, desk, store };
 }

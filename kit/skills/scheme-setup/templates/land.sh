@@ -2287,8 +2287,8 @@ titles() {
 fast_recheck() {
   local want=$1 on=${early_on:-$smoke_on} log c rc t1=$SECONDS moved n waived='' cmds=()
   [ -n "$FAST" ] && [ -n "$smoke_on" ] || return 0
-  [ -z "$FAST_CHECK" ] || [ "$want" = "$on" ] || cmds+=("$FAST_CHECK")
-  if [ -n "$SMOKE_CMD" ] && [ "$SMOKE_CMD" != "$FAST_CHECK" ] && [ "$want" != "$smoke_on" ]; then cmds=("$SMOKE_CMD" "${cmds[@]}") on=$smoke_on; fi
+  [ -z "$FAST_CHECK" ] || [ "$want" = "$on" ] || cmds+=(FAST_CHECK)
+  if [ -n "$SMOKE_CMD" ] && [ "$SMOKE_CMD" != "$FAST_CHECK" ] && [ "$want" != "$smoke_on" ]; then cmds=(SMOKE_CMD "${cmds[@]}") on=$smoke_on; fi
   [ "${#cmds[@]}" != 0 ] || return 0
   n=$(git rev-list --no-merges --count "$on..$want")
   moved=$(git log --no-merges --format='%h "%s"' -n 3 "$on..$want" | sed ':a;N;$!ba;s/\n/, /g')
@@ -2300,7 +2300,7 @@ fast_recheck() {
   log="$state/land-smoke-${branch//\//-}.log"
   for c in "${cmds[@]}"; do
     rc=0
-    timeout -k 10 "$SMOKE_TIMEOUT" bash -c "$c" >"$log" 2>&1 9>&- 7>&- 6>&- || rc=$?
+    timeout -k 10 "$SMOKE_TIMEOUT" bash -c "${!c}" >"$log" 2>&1 9>&- 7>&- 6>&- || rc=$?
     if [ "$rc" = 124 ] || [ "$rc" = 137 ]; then
       echo "land: $c ran past ${SMOKE_TIMEOUT}s and was stopped: something in it hung" >>"$log"
     elif [ "$rc" = 0 ] || { known_red "smoke again: $c" <"$log" && waived=1; }; then

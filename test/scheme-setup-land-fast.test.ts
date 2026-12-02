@@ -403,7 +403,7 @@ test('fast mode: two ships that each pass the smoke check alone but fail togethe
   assert.equal(res.status, 1, res.stderr);
   assert.match(res.stderr, /smoke: the check passed on the rebased branch/, 'alone, it passed');
   assert.match(res.stderr, /smoke again: main moved since the smoke check \(on [0-9a-f]{12}\), by [0-9a-f]+ "#7: x1", so the smoke check runs on this rebase/);
-  assert.match(res.stderr, /smoke: main moved since the smoke check \(on [0-9a-f]{12}\), by [0-9a-f]+ "#7: x1", and .* fails on this branch rebased onto it/);
+  assert.match(res.stderr, /smoke: main moved since the smoke check \(on [0-9a-f]{12}\), by [0-9a-f]+ "#7: x1", and FAST_CHECK fails on this branch rebased onto it/);
   assert.equal(git(r.main, 'rev-parse', 'main'), r.movedTo(), 'main is where the other ship left it');
   assert.equal(r.runs(), 3, "its smoke, the other ship's, and its own again");
 });
@@ -416,7 +416,7 @@ test('fast mode: main moved during SMOKE_CMD, so the early check saw the new mai
     assert.match(r.moveLog(), /the other ship: exit 0/, r.moveLog());
     assert.equal(res.status, 1, `FAST_CHECK='${fast}': ${res.stderr}`);
     assert.match(res.stderr, /smoke again: main moved since the smoke check \(on [0-9a-f]{12}\), by [0-9a-f]+ "#7: x1"/);
-    assert.match(res.stderr, /and echo run >>"\$RUNS"; bash "\$MOVER"; ! \{ \[ -e x1\.txt \] && \[ -e x2\.txt \]; \} fails on this branch rebased onto it/);
+    assert.match(res.stderr, /and SMOKE_CMD fails on this branch rebased onto it/);
     assert.equal(git(r.main, 'rev-parse', 'main'), r.movedTo(), 'nothing shipped after the other ship');
   }
 });
@@ -435,7 +435,7 @@ test('fast mode: the smoke checks run again each in its own shell and judged alo
     r.commit(r.wt, 'x2.txt', 'two\n');
     const res = r.run({ ...r.extra, ...known });
     assert.equal(res.status, 1, `${smoke}: ${res.stderr}`);
-    assert.match(res.stderr, /\$MOVER"; ! \{ \[ -e x1\.txt \] && \[ -e x2\.txt \]; \} fails on this branch rebased onto it/, smoke);
+    assert.match(res.stderr, /and FAST_CHECK fails on this branch rebased onto it/, smoke);
   }
 });
 

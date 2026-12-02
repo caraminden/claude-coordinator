@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
 import { test } from 'node:test';
+import { runShipTool } from '../src/mcp-ship.ts';
+import { turnStore } from '../src/pool-context.ts';
 import { HttpError } from '../src/http.ts';
 import { PROBE_ALLOW, PROBE_NOT_NOW, probeAnswered, probeArgs, probeAskedKey, probeOkKey, runProbe, type ProbeDeps } from '../src/runner-probe.ts';
 import { tripwire, type TripwireConfig } from '../src/tripwire.ts';
@@ -125,4 +130,24 @@ test("a turn's own podman call into a person's container stays refused, allow-li
     assert.ok(v && !v.ask, command);
     assert.match(v.reason, /runner_probe/);
   }
+});
+
+test("image, once allowed, needs the turn's own image driver; not allowed, the card's answer comes back and nothing runs", async (t) => {
+  // The driver run itself is in test/media-tools.test.ts, beside its stand-in drivers.
+  let answer: object = { output: 'allowed', go: true };
+  const asked: string[] = [];
+  const server = createServer((req, res) => {
+    asked.push(`${req.method} ${req.url}`);
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(answer));
+  });
+  await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
+  t.after(() => server.close());
+  const env = { COORDINATOR_API: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, COORDINATOR_TOKEN: '7.sig', COORDINATOR_TICKET: '7', COORDINATOR_FILES_DIR: tmpdir() };
+  const probe = (extra: Record<string, string>) => turnStore.run({ env: { ...env, ...extra }, cwd: tmpdir() }, () => runShipTool('runner_probe', { runner: 'agy', check: 'image' }));
+  assert.match(String(await probe({})), /No Gemini image driver on this turn/);
+  assert.deepEqual(asked, ['POST /api/tickets/7/runner-probe']);
+  answer = { output: 'asks them first: #/p/2/t/9?e=1' };
+  // With the driver flag on, a not-allowed answer still comes back as it is: no driver runs (none is on PATH here to run).
+  assert.equal(await probe({ COORDINATOR_GEMINI_IMAGES: '1' }), 'asks them first: #/p/2/t/9?e=1');
 });

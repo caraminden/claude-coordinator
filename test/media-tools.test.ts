@@ -1,6 +1,8 @@
 // The generative media tools a minion is offered (#717 OpenRouter, #733 Codex): what they say first, and generate_image_codex's run.
 import assert from 'node:assert/strict';
 import { chmodSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { tempRoot } from './helpers.ts';
@@ -108,4 +110,22 @@ test('generate_image_gemini runs citadel-gemini-review --image-gen and maps its 
   assert.deepEqual(ran, { argv: ['--image-gen', '--timeout', '600', '--out', 'art/moon.png', '--image', 'ref/a.png'], stdin: 'a moon' });
   assert.match((await call({ prompt: 'a', out: 'm.png' }, { FAKE_REVIEW: 'over' })).content[0].text, /^Error: gemini_over_pace: Skipped to save your Gemini plan: gemini-pro is 85% used\. Use generate_image/);
   assert.match((await call({ prompt: 'a', out: 'm.png' }, { FAKE_REVIEW: 'unsigned' })).content[0].text, /^Error: gemini_not_ready: This person hasn't signed in to Gemini/);
+});
+
+test("runner_probe's image check, once allowed, runs Gemini's driver into the minion's files folder (#2608)", async (t) => {
+  const asked: string[] = [];
+  const server = createServer((req, res) => {
+    asked.push(`${req.method} ${req.url}`);
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ output: 'allowed', go: true }));
+  });
+  await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
+  t.after(() => server.close());
+  const api = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const r = await mcp({ COORDINATOR_API: api, COORDINATOR_GEMINI_IMAGES: '1', COORDINATOR_FILES_DIR: root }, 'tools/call', { name: 'runner_probe', arguments: { runner: 'agy', check: 'image' } });
+  assert.match(r.content[0].text, /Wrote \/w\/art\/moon\.png/);
+  assert.deepEqual(asked, ['POST /api/tickets/2/runner-probe']);
+  const ran = JSON.parse(readFileSync(fakeLog, 'utf8'));
+  assert.deepEqual(ran.argv, ['--image-gen', '--timeout', '600', '--out', join(root, 'runner-probe-agy.png'), '--overwrite']);
+  assert.match(ran.stdin, /red circle/);
 });

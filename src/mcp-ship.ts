@@ -1,5 +1,4 @@
 // The MCP tools for shipping and CI (hand_off_land, wakes, the ship line, runners, CI files, ship lessons): definitions and handlers. mcp.ts keeps the tool lists and their order.
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { APP_NAME } from './appname.ts';
@@ -117,7 +116,7 @@ export const HOST_CHECK = () => ({
 export const RUNNER_PROBE = {
   name: 'runner_probe',
   description:
-    'Run one fixed check of a coding CLI (agy, the Gemini CLI, or codex) in the Claude container of the person this turn runs for, for a live fact you\'d otherwise ask them to fetch by hand: check "version" (`--version`), "signin" (whether they\'re signed in: `agy models`, `codex login status`), "usage" (`agy -p /usage`; codex\'s usage windows) or "image" (one test PNG through the same driver as generate_image_codex or generate_image_gemini, written to your TMPDIR). Nothing else runs: there\'s no free command, the CLI gets no terminal and no input, as in turns, and it never reads their login files. Your own podman call into a person\'s container stays refused. The first check of each CLI asks that person on a card: the tool returns its link, nothing runs, and their answer reaches you; then call again. Their Allow covers that CLI for all their minions from then on.',
+    'Run one fixed check of a coding CLI (agy, the Gemini CLI, or codex) in the Claude container of the person this turn runs for, for a live fact you\'d otherwise ask them to fetch by hand: check "version" (`--version`), "signin" (whether they\'re signed in: `agy models`, `codex login status`), "usage" (`agy -p /usage`; codex\'s usage windows) or "image" (one test PNG through the same driver as generate_image_codex or generate_image_gemini, written to your files folder). Nothing else runs: there\'s no free command, the CLI gets no terminal and no input, as in turns, and it never reads their login files. Your own podman call into a person\'s container stays refused. The first check of each CLI asks that person on a card: the tool returns its link, nothing runs, and their answer reaches you; then call again. Their Allow covers that CLI for all their minions from then on.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -427,8 +426,11 @@ export async function runShipTool(name: string, args: Record<string, unknown>): 
       if (!r.go) return r.output;
       // image: allowed, so the turn's own image driver makes one PNG, as generate_image_codex or generate_image_gemini do.
       const codex = args.runner === 'codex';
-      if (!(codex ? C().CODEX_IMAGES : C().GEMINI_IMAGES)) return `Not on this turn: the person it runs for isn't signed in to ${codex ? 'Codex' : 'Gemini'} where a turn can reach it, so no image ran (check signin to see why).`;
-      const out = join(callEnv().TMPDIR || tmpdir(), `runner-probe-${args.runner}.png`);
+      if (!(codex ? C().CODEX_IMAGES : C().GEMINI_IMAGES)) return `No ${codex ? 'Codex' : 'Gemini'} image driver on this turn, so no image ran: either the person isn't signed in where a turn can reach it (check signin), or this turn runs on Codex or Gemini itself, which makes images its own way.`;
+      // The drivers write only inside the worktree or the shared folders: the minion's files folder keeps it out of a commit.
+      const dir = callEnv().COORDINATOR_FILES_DIR;
+      if (!dir) return 'This turn has no files folder to write the test image to, so no image ran.';
+      const out = join(dir, `runner-probe-${args.runner}.png`);
       const make = codex ? codexImage : geminiImage;
       return make({ prompt: PROBE_IMAGE_PROMPT, out, overwrite: true }, callEnv(), callCwd());
     }

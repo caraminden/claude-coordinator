@@ -22,7 +22,7 @@ test('the Gemini set: src/gemini-link.ts and the two other shared files, none or
       '  deploy/claude-container/gemini/citadel-hook.mjs: gemini-app-turns.md, gemini-second-opinion-review.md',
       '  src/gemini-link.ts: gemini-app-turns.md, gemini-second-opinion-review.md, gemini-image-tool.md',
       '  src/gemini-turn.ts: gemini-app-turns.md, gemini-second-opinion-review.md',
-      'Order them: in the one that ships second, a line naming the path (or the other handoff) that says it ships second and rebases; or move the edit into one handoff.',
+      'Order them: in the one that ships second, a line naming the other handoff (or the path, when only two share it) that says it ships second and rebases on it; or move the edit into one handoff.',
       '',
     ].join('\n'),
   );
@@ -67,6 +67,19 @@ test('a line naming the path or the other handoff with "ships second" orders the
   assert.match(r.stdout, /no unordered shared paths across 2 handoffs/);
 });
 
+test('a path-only line orders only a pair; three sharing a file need lines naming each other, as whole words', () => {
+  const second = (n: string) => hand(n, 'Edit src/c.ts.\n- src/c.ts: this one ships second and rebases.\n');
+  let r = run(repo, hand('first-ui', 'Edit src/c.ts.\n'), second('second-ui'), second('third-ui'));
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /^ {2}src\/c\.ts: first-ui\.md, second-ui\.md, third-ui\.md$/m);
+  r = run(repo, hand('first-ui', 'Edit src/c.ts.\n'), hand('second-ui', 'Edit src/c.ts. Ships after first-ui.\n'), hand('third-ui', 'Edit src/c.ts. Ships after second-ui and rebases on it.\n'));
+  assert.equal(r.status, 1, 'first-ui and third-ui still have no order between them');
+  assert.match(r.stdout, /^ {2}src\/c\.ts: first-ui\.md, third-ui\.md$/m);
+  // src/c.tsx is not src/c.ts, and "start once it ships" is not an order.
+  r = run(repo, hand('ab-ui', 'Edit src/c.ts.\n'), hand('cd-ui', 'Edit src/c.ts.\nsrc/c.tsx ships second.\nStart once ab-ui ships.\n'));
+  assert.equal(r.status, 1);
+});
+
 test("--leader reads the leader's branch, committed and still open, by #N or branch name", () => {
   const one = hand('lead-one', 'Edit src/a.ts, src/b.ts and src/c.ts.\n');
   let r = run(repo, one, '--leader', '#7');
@@ -76,6 +89,8 @@ test("--leader reads the leader's branch, committed and still open, by #N or bra
   assert.doesNotMatch(r.stdout, /src\/c\.ts/);
   r = run(repo, hand('lead-two', 'Edit src/a.ts and src/b.ts. Ships after #7 and rebases on it.\n'), '--leader', 'ticket/7-core');
   assert.equal(r.status, 0, r.stdout);
+  r = run(repo, hand('lead-three', 'Edit src/a.ts.\nShips after #71 and rebases on it.\nStart once #7 ships.\n'), '--leader', '#7');
+  assert.equal(r.status, 1, 'neither #71 nor a start line orders it after #7');
   r = run(repo, one, '--leader', '#9');
   assert.equal(r.status, 2);
   assert.match(r.stderr, /no branch ticket\/9-/);

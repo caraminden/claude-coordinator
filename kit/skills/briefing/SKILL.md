@@ -135,7 +135,8 @@ A handoff is a brief kept in a file so a fresh minion can begin from it.
   Then run `handoff-overlap <the set's files> [--leader <your branch or #N>]` from the repo, before the card: it
   prints each repo file two of them name (or one names while the leader's branch still changes it) with no "ships
   second" line between them, and exits 1. Fix each line it prints: in the one that ships second, a line naming the
-  file that says it ships second and rebases, or move the edit into one handoff. Text alone missed this three times
+  other handoff (or the file, when only two share it) that says it ships second and rebases on it, or move the edit
+  into one handoff. "Start once #N ships" doesn't count: a leader goes on editing after its first ship. Text alone missed this three times
   (the Minions on Gemini retro: three siblings and their leader all edited one file).
 - A handoff in the set for another scheme's repo, waiting on this scheme's pieces, isn't left as held mail ("pass it on
   once 2–4 are live" fires nothing). Once the pieces are started and have numbers, queue it yourself:

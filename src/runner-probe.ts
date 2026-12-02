@@ -14,7 +14,7 @@ export type ProbeCheck = (typeof PROBE_CHECKS)[number];
 /** codex keeps its login in a file in the person's volume, as src/codex-link.ts signs them in. */
 const CODEX_FILE_STORE = 'cli_auth_credentials_store="file"';
 
-/** The whole allow-list: the argv each check runs in the container. image runs the image tool's own driver instead (src/mcp-media.ts). */
+/** The whole allow-list: the argv each check runs in the container. image runs the image tool's own driver instead (src/mcp-media.ts), into the minion's files folder. */
 export const PROBE_COMMANDS: Record<ProbeRunner, Record<Exclude<ProbeCheck, 'image' | 'usage'>, string[]> & { usage: string[] | 'app-server' }> = {
   agy: { version: ['agy', '--version'], signin: ['agy', 'models'], usage: ['agy', '-p', '/usage'] },
   // codex has no usage command: its app-server answers account/rateLimits/read (appServerLimits), as Settings reads it.

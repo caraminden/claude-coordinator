@@ -77,6 +77,10 @@ test('shipJobs: running jobs with step, machine and usual, stalled first; queued
     ],
   );
   assert.equal(shipCiText({ runs: [], jobs: early }), 'CI: 1 of 4 jobs done · test 1 step 5/10, test 2 step 6/10 · 1 waiting');
+  // Just taken by a runner, its steps not listed yet: no "step 1/0".
+  const fresh = shipJobs('o/peek', [job('e2e', { status: 'in_progress', started_at: iso(0) })], usual, T0 + M);
+  assert.deepEqual([fresh[0].state, fresh[0].step], ['running', undefined]);
+  assert.equal(shipCiText({ runs: [], jobs: fresh }), 'CI: 0 of 1 jobs done · e2e starting');
   assert.equal(shipCiText({ runs: [], jobs: [{ name: 'a', state: 'passed', since: 0, usual: null }] }), 'CI passed: going onto main');
   assert.equal(shipCiText({ runs: [], jobs: [{ name: 'a', state: 'failed', since: 0, usual: null }] }), 'CI failed in a');
 });

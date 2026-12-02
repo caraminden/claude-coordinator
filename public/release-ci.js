@@ -45,12 +45,12 @@ export function ciJobs(n, key) {
     const time = j.state === 'queued' ? h('span', {}, `waiting ${shortSpan(took)}`) : usual != null ? meter(took / usual, `${shortSpan(took)} of ~${shortSpan(usual)}`) : h('span', {}, shortSpan(took));
     const what =
       j.state === 'running'
-        ? [` · step ${j.step?.n}/${j.step?.of}`, j.step?.name ? h('span', { class: 'muted' }, ` ${j.step.name}`) : '', j.machine ? h('span', { class: 'muted' }, ` · on ${j.machine}`) : '']
+        ? [j.step ? ` · step ${j.step.n}/${j.step.of}` : ' · starting', j.step?.name ? h('span', { class: 'muted' }, ` ${j.step.name}`) : '', j.machine ? h('span', { class: 'muted' }, ` · on ${j.machine}`) : '']
         : j.state === 'queued'
           ? [h('span', { class: 'muted' }, ` · ${j.why ?? 'waiting for a runner'}`)]
           : [h('span', { class: 'muted' }, j.state === 'passed' ? ' · passed' : ' · failed')];
     const pace = j.pace === 'stalled' ? h('span', { class: 'rel-ci-why stalled' }, `Looks stalled: ${j.why}`) : j.pace === 'slow' ? h('span', { class: 'rel-ci-why slow' }, `Slow: ${j.why}`) : '';
-    return hueRow({ hue, meta: time }, h('b', {}, j.name), ...what, pace);
+    return hueRow({ hue, meta: time }, h('b', {}, j.url ? h('a', { href: j.url, target: '_blank', rel: 'noopener' }, j.name) : j.name), ...what, pace);
   };
   return h('div', { class: 'rel-ci' }, head, showFirst({ key: `ci:${key}`, items: jobs.map(row), noun: 'jobs' }));
 }

@@ -164,6 +164,9 @@ test("a private repo's Windows job at 80% of the included minutes waits, and the
   assert.equal(at.restarts.length, 0, 'no minutes spent');
   assert.match(at.told[0].text, /2400 of the account's 3000 included Actions minutes are used this month \(80% or more\), so it waits for a machine/);
   assert.equal(at.fb.waiting('caraminden/peek-auras', 1), true, "its ship's line reads waiting for a machine");
+  // #2600: the Releases card's job list names that job, not the run's other jobs.
+  assert.equal(at.fb.jobWaiting('caraminden/peek-auras', job().id), true);
+  assert.equal(at.fb.jobWaiting('caraminden/peek-auras', job().id + 1), false, "another job of the run isn't called machineless");
   const under = world({ pub: false, minutes: { used: 600, included: 3000 } });
   under.fb.look([look(job(), true)]);
   under.tick(FALLBACK.afterMs);

@@ -438,14 +438,19 @@ export class Fallbacks {
     return this.stuck(repo, (t) => t.run === run);
   }
 
+  /** This one job has had no machine for FALLBACK.afterMs (#2600: a row of a ship's job list), as `waiting` says of its run. */
+  jobWaiting(repo: string, id: number): boolean {
+    return this.stuck(repo, (_t, key) => key.endsWith(`#${id}`));
+  }
+
   /** A ship job of the repo is waiting for a machine: the ship's line reads so (a repo ships one change at a time). */
   shipWaiting(repo: string): boolean {
     return this.stuck(repo, (t) => t.ship);
   }
 
-  private stuck(repo: string, which: (t: Track) => boolean): boolean {
+  private stuck(repo: string, which: (t: Track, key: string) => boolean): boolean {
     const r = repo.toLowerCase();
-    return [...this.track].some(([k, t]) => t.told && t.route !== 'github' && k !== this.perigeeRunning && t.repo === r && which(t));
+    return [...this.track].some(([k, t]) => t.told && t.route !== 'github' && k !== this.perigeeRunning && t.repo === r && which(t, k));
   }
 
   private async cached<T>(key: string, get: () => Promise<T>): Promise<T> {

@@ -1110,7 +1110,7 @@ export class ApkReader implements Reader {
         // Changes to the app on main with the version unchanged: no release run builds them until it is bumped (#764).
         const what = ahead.commits.size === 1 ? '1 change to the app on main waits' : `${ahead.commits.size} changes to the app on main wait`;
         const text = `${what} on a version bump: a release needs a higher versionCode`;
-        const since = this.cache.reached(t) ?? Math.min(...ahead.commits.values());
+        const since = Math.min(...ahead.commits.values());
         lead = { stage: 'sign', since, usual: null, ...waiting({ on: 'person', who: null, since, chip: 'Waits on a version bump', why: text, next: 'A minion or member raises its versionCode on main' }), text };
       }
       const changes: Change[] = lead ? (ahead?.tickets ?? []).map((x) => ({ ...asChange(x), ...lead, ...(!bumped ? { idle: true } : {}) })) : [];

@@ -90,7 +90,7 @@ export function shipJobs(repo: string, jobs: Job[], usual: (job: Job) => number 
       const s = stepNow(j);
       const since = at(j.started_at) || at(j.created_at);
       const p = pace(now - since, u, s, now);
-      out.push({ ...base, state: 'running', since, step: { n: s.n, of: s.of, name: s.name }, ...(j.runner_name ? { machine: machineOf?.(j.runner_name) ?? j.runner_name } : {}), pace: p.pace, ...(p.why ? { why: p.why } : {}) });
+      out.push({ ...base, state: 'running', since, ...(s.of ? { step: { n: s.n, of: s.of, name: s.name } } : {}), ...(j.runner_name ? { machine: machineOf?.(j.runner_name) ?? j.runner_name } : {}), pace: p.pace, ...(p.why ? { why: p.why } : {}) });
     } else {
       const pool = poolWhy?.(repo, { id: j.id, run: j.run_id }) ?? null;
       const why = pool?.none ? 'no machine can take it' : pool?.starting && pool.machine ? `a runner is starting on ${pool.machine}` : pool?.why ? `waiting for ${pool.why.replace(/^waiting (for )?/, '')}` : j.status === 'waiting' ? 'held for an approval' : 'waiting for a runner';
@@ -118,7 +118,7 @@ export function shipCiText(ci: ShipCi): string {
   const stalled = running.filter((j) => j.pace === 'stalled');
   if (stalled.length) parts.push(`${stalled.map((j) => j.name).join(', ')} ${stalled.length === 1 ? 'looks' : 'look'} stalled`);
   const moving = running.filter((j) => j.pace !== 'stalled');
-  if (moving.length) parts.push(moving.map((j) => `${j.name} step ${j.step!.n}/${j.step!.of}`).join(', '));
+  if (moving.length) parts.push(moving.map((j) => (j.step ? `${j.name} step ${j.step.n}/${j.step.of}` : `${j.name} starting`)).join(', '));
   const none = queued.filter((j) => j.none).length;
   if (none) parts.push(`${none} with no machine`);
   if (queued.length > none) parts.push(`${queued.length - none} waiting`);

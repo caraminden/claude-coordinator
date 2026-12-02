@@ -1745,6 +1745,7 @@ const deployState = (() => {
 // CI runs in flight (#546): a minion's PR (the PR watcher below names its runs) and a landing's CI gate, every 20 s.
 // Build 11 P5: a ship's run whose job no machine could take reads "waiting for a machine" (set once the pool's fallback is made).
 let poolWaiting: (slug: string, run: number) => boolean = () => false;
+let poolJobWaiting: (slug: string, id: number) => boolean = () => false;
 let poolShipWaiting: (slug: string) => boolean = () => false;
 const ciRuns = new CiRuns({
   changed: (id) => waits.check(id),
@@ -1752,7 +1753,7 @@ const ciRuns = new CiRuns({
   // A ship's queued job on the Releases card (#2600): why the runner pool keeps it waiting, from its line.
   poolWhy: (repo, job) => {
     const l = runnerPool.view()?.line.find((x) => x.id === job.id && x.repo.toLowerCase() === repo.toLowerCase());
-    const none = poolWaiting(repo, job.run);
+    const none = poolJobWaiting(repo, job.id);
     return l || none ? { why: l?.why ?? null, machine: l?.machine ?? null, starting: !!l?.starting, none } : null;
   },
   machineOf: (runner) => poolMachineName(runner, (id) => store.getMachine(id)?.name),
@@ -2744,6 +2745,7 @@ const poolFallback = new Fallbacks({
   told: { load: () => store.poolFallbackTold(), save: (all) => store.poolFallbackSaveTold(all) },
 });
 poolWaiting = (slug, run) => poolFallback.waiting(slug, run);
+poolJobWaiting = (slug, id) => poolFallback.jobWaiting(slug, id);
 poolShipWaiting = (slug) => poolFallback.shipWaiting(slug);
 // The runner pool, watching only (Build 11 P1, src/runner-pool.ts): each look's self-hosted jobs go in its books
 // (pool_jobs) and its line, and it logs where it would start each. Nothing on any PC changes until P3 turns it on.

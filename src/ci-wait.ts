@@ -395,7 +395,7 @@ export class CiRuns {
       const body: { jobs?: Job[] } | null = await this.read(`repos/${w.slug}/actions/runs/${id}/jobs?per_page=100`, w.as);
       if (Array.isArray(body?.jobs)) w.jobs.set(id, body.jobs);
       const jobs = w.jobs.get(id) ?? [];
-      if (!w.usual.has(id)) w.usual.set(id, await this.usual(w, id));
+      if (!w.ref && !w.usual.has(id)) w.usual.set(id, await this.usual(w, id));
       if (w.ref || (w.branch && !w.early)) await this.readJobUsuals(w, id);
       // Jobs that wait on others may not be listed yet, so the run itself says when it's over.
       if (!jobs.length || jobs.some((j) => j.status !== 'completed')) complete = false;
@@ -459,7 +459,9 @@ export class CiRuns {
   /** The run's workflow's jobs' usual lengths (s, by job name), from its last five green ship runs' jobs, read at most hourly. */
   private async readJobUsuals(w: Watch, runId: number): Promise<void> {
     try {
-      const workflow = (await this.read<GhRun>(`repos/${w.slug}/actions/runs/${runId}`, w.as))?.workflow_id;
+      const path = `repos/${w.slug}/actions/runs/${runId}`;
+      // The run's workflow never changes: once read, no call per poll.
+      const workflow = ((this.cache.get(path)?.body as GhRun | null | undefined) ?? (await this.read<GhRun>(path, w.as)))?.workflow_id;
       if (!workflow) return;
       const key = `${w.slug}:${workflow}`;
       const had = this.jobUsuals.get(key);

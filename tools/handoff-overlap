@@ -1,0 +1,134 @@
+#!/usr/bin/env node
+// handoff-overlap (#2608): before a set of handoffs written together goes to its start card, which repo files two or
+// more of them name, or that one names while the leader's open branch still changes it, with no order between them.
+//   handoff-overlap <handoff.md>... [--leader <branch|#N>] [--base <ref>]
+// A path counts when it starts with one of the repository's top-level folders (src/…, deploy/…) or is a tracked file
+// at its top (README.md); a `:line` suffix is dropped. Shared-folder paths (reports/…) and folders (tools/) don't count.
+// A pair is ordered when either handoff has a line that says which ships second (ships second, ships after, rebases on,
+// ...) and names the path itself, the other handoff (by file name, .md optional), or for the leader its #N or branch.
+// --leader adds the leader's branch: what it changes against its merge-base with the base (main by default), committed
+// or not, in whichever worktree has it out. Prints each unordered path with the handoffs that name it and exits 1;
+// prints a line and exits 0 when there are none. Read-only.
+// Plain JavaScript in one file, so the copy on a turn's PATH runs without the repo; ESM by syntax, wherever it sits.
+import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
+import { basename, join } from 'node:path';
+
+const usage = 'usage: handoff-overlap <handoff.md>... [--leader <branch|#N>] [--base <ref>]';
+function die(msg, code = 2) {
+  process.stderr.write(`handoff-overlap: ${msg}\n`);
+  process.exit(code);
+}
+
+const files = [];
+let leader = '';
+let base = '';
+const argv = process.argv.slice(2);
+for (let i = 0; i < argv.length; i++) {
+  const a = argv[i];
+  if (a === '--leader') leader = argv[++i] ?? die(usage);
+  else if (a.startsWith('--leader=')) leader = a.slice(9);
+  else if (a === '--base') base = argv[++i] ?? die(usage);
+  else if (a.startsWith('--base=')) base = a.slice(7);
+  else if (a === '-h' || a === '--help') {
+    console.log(usage);
+    process.exit(0);
+  } else if (a.startsWith('-')) die(`unknown option ${a}\n${usage}`);
+  else files.push(a);
+}
+if (files.length + (leader ? 1 : 0) < 2) die(`two handoffs at least, or one and --leader\n${usage}`);
+
+/** git in the repository; stdout, or null when it fails. */
+function git(args, cwd = top) {
+  try {
+    return execFileSync('git', ['-c', 'core.quotePath=false', ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 64 << 20 });
+  } catch {
+    return null;
+  }
+}
+const top = (() => {
+  try {
+    return execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  } catch {
+    return die('run it inside the repository the handoffs are for');
+  }
+})();
+const lines = (s) => (s ?? '').split('\n').filter(Boolean);
+const heads = git(['ls-tree', '--name-only', 'HEAD']);
+const dirs = new Set(lines(git(['ls-tree', '-d', '--name-only', 'HEAD'])));
+const rootFiles = new Set(lines(heads).filter((n) => !dirs.has(n)));
+
+/** The repo paths a handoff's text names, each once. */
+function repoPaths(text) {
+  const found = new Set();
+  for (const m of text.matchAll(/(?<![\w/.:-])[\w@.-]+(?:\/[\w@.-]+)*\/?/g)) {
+    let p = m[0].replace(/[.,;]+$/, '');
+    const end = m.index + m[0].length;
+    if (text.startsWith('://', end) || p.endsWith('/')) continue;
+    const first = p.split('/')[0];
+    if (p.includes('/') ? dirs.has(first) && /\.\w+$|\/[\w-]+$/.test(p) : rootFiles.has(p)) found.add(p);
+  }
+  return found;
+}
+
+/** The lines that say which ships second. */
+const ORDER = /\bships? (second|after|last)\b|\brebases? (on|onto|after)\b|\bafter\b.*\b(ships|shipped|lands|landed|closes|closed)\b/i;
+
+const sets = files.map((f) => {
+  let text;
+  try {
+    text = readFileSync(f, 'utf8');
+  } catch {
+    die(`can't read ${f}`);
+  }
+  const name = basename(f);
+  return { name, stem: name.replace(/\.md$/, ''), paths: repoPaths(text), order: text.split('\n').filter((l) => ORDER.test(l)) };
+});
+
+let lead = null;
+if (leader) {
+  let branch = leader;
+  const n = /^#?(\d+)$/.exec(leader)?.[1];
+  if (n) {
+    const found = lines(git(['for-each-ref', '--format=%(refname:short)', `refs/heads/ticket/${n}-*`]));
+    if (!found.length) die(`no branch ticket/${n}-… for #${n}`);
+    branch = found[0];
+  }
+  if (git(['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`]) === null) die(`no such branch: ${branch}`);
+  if (!base) base = ['main', 'master'].find((b) => git(['rev-parse', '--verify', '--quiet', `refs/heads/${b}`]) !== null) ?? die('no local main branch: say which with --base <ref>');
+  const from = git(['merge-base', base, branch])?.trim() ?? die(`${branch} shares no history with ${base}`);
+  const changed = new Set(lines(git(['diff', '--name-only', from, branch])));
+  // Its worktree's uncommitted and untracked files count too: the leader is still building.
+  const tree = (git(['worktree', 'list', '--porcelain']) ?? '').split('\n\n').find((b) => b.includes(`\nbranch refs/heads/${branch}`));
+  const wt = tree ? /^worktree (.*)$/m.exec(tree)?.[1] : null;
+  if (wt && existsSync(wt)) {
+    for (const p of lines(git(['diff', '--name-only', 'HEAD'], wt))) changed.add(p);
+    for (const p of lines(git(['ls-files', '--others', '--exclude-standard'], wt))) changed.add(p);
+  }
+  lead = { name: `${branch} (leader)`, stem: branch, num: n ?? /^ticket\/(\d+)-/.exec(branch)?.[1] ?? null, paths: changed, order: [] };
+}
+
+/** Whether a's or b's order lines settle the pair on path p. */
+function ordered(a, b, p) {
+  const names = (x) => [x.name, x.stem, ...(x.num ? [`#${x.num}`] : [])];
+  const says = (x, y) => x.order.some((l) => l.includes(p) || names(y).some((n) => l.includes(n)));
+  return says(a, b) || says(b, a);
+}
+
+const all = lead ? [...sets, lead] : sets;
+const out = [];
+for (const p of [...new Set(all.flatMap((s) => [...s.paths]))].sort()) {
+  const by = all.filter((s) => s.paths.has(p));
+  if (by.length < 2) continue;
+  const loose = new Set();
+  for (let i = 0; i < by.length; i++) for (let j = i + 1; j < by.length; j++) if (!ordered(by[i], by[j], p)) loose.add(by[i]).add(by[j]);
+  if (loose.size) out.push(`${p}: ${[...loose].map((s) => s.name).join(', ')}`);
+}
+if (!out.length) {
+  console.log(`handoff-overlap: no unordered shared paths across ${all.length} ${lead ? 'handoffs and the leader' : 'handoffs'}`);
+  process.exit(0);
+}
+console.log(`handoff-overlap: ${out.length} path${out.length === 1 ? '' : 's'} named by two or more with no order between them`);
+for (const l of out) console.log(`  ${l}`);
+console.log('Order them: in the one that ships second, a line naming the path (or the other handoff) that says it ships second and rebases; or move the edit into one handoff.');
+process.exit(1);

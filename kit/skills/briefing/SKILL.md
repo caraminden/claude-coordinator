@@ -67,7 +67,8 @@ goes on working out what was meant. Eight parts, in this order, cut that down.
    hand-off. Name each file with under ~200 lines (~1,000 bytes for a ship script) of room and say:
    new code goes in a new module, or budget a limit-raise card (a ship script's needs a person's quoted go).
    Minions sealed on the same leader can't show up in `who-touches` yet. When two will edit the same
-   files (README.md's Layout table, a design-system page), say which ships second and rebases.
+   files (README.md's Layout table, a design-system page), say which ships second and rebases, naming the
+   file: `handoff-overlap` (below) finds the pairs that don't.
 6. **Ruled out or tried**: decisions already made (quoted, dated), what was tried and failed and
    why, what is out of scope. Write "Nothing yet" when that's true, so the minion doesn't go looking.
    A change to how saved things are stored, read or applied (records, settings, saved files, a person's
@@ -131,6 +132,11 @@ A handoff is a brief kept in a file so a fresh minion can begin from it.
   ways before the card is posted: X is in piece N's own What to build too, or neither builds it (#2460's missing event;
   `rg -n 'piece [0-9]+ adds' <the set's files>`, then `rg -n` X in piece N). The piece that turns the feature
   on has a Done when line that starts it as a person or Taskmaster would, with no hand-set rows.
+  Then run `handoff-overlap <the set's files> [--leader <your branch or #N>]` from the repo, before the card: it
+  prints each repo file two of them name (or one names while the leader's branch still changes it) with no "ships
+  second" line between them, and exits 1. Fix each line it prints: in the one that ships second, a line naming the
+  file that says it ships second and rebases, or move the edit into one handoff. Text alone missed this three times
+  (the Minions on Gemini retro: three siblings and their leader all edited one file).
 - A handoff in the set for another scheme's repo, waiting on this scheme's pieces, isn't left as held mail ("pass it on
   once 2–4 are live" fires nothing). Once the pieces are started and have numbers, queue it yourself:
   `relay_when_live` with `to` (that scheme), `after` (the pieces' #N) and the handoff's path; it goes when they're all live.

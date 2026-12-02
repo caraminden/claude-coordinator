@@ -56,7 +56,8 @@ follow-ups (#2465, #2467, #2610).
   smoke, then the machine-setup-browser checkbox count), #2472 (layout-map) and #2475 (a burn-in red that was main's
   own) were each refused once.[^land] Replayed against today's map, ci-runner-choice and layout-map now run on every
   check (#2446 at 3:20 PM PST Nov 29, #2532 at 5:14 PM PST Nov 30). ci-load and access-matrix are in the narrow pick,
-  so #2415 simply didn't run `--affected`. Only the machine-setup-browser count is still a narrow miss. That's one
+  and #2415's own report says it ran only the pool, owner-busy and schema test files, not
+  `--affected` (read_minion #2415). Only the machine-setup-browser count is still a narrow miss. That's one
   case, a slow browser test, and it got no fix.[^affected]
 - **Plot 12's claims row.** #2467 shipped the unclaimed-file rule at 5:10 PM PST Nov 29. I updated the ledger's guard.
 

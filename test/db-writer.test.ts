@@ -42,15 +42,12 @@ test('a write on a stalled disk never holds the event loop; reads go on, stale, 
   // Not getTicket, which lays queued writes over the file (#2404): any other read, as this one.
   const title = () => (store.db.prepare('SELECT title FROM tickets WHERE id = ?').get(t.id) as { title: string }).title;
   w.drain();
-  let worst = 0,
-    last = performance.now();
-  const tick = setInterval(() => {
-    worst = Math.max(worst, performance.now() - last);
-    last = performance.now();
-  }, 10);
+  // The server's thread is held only while it waits on the worker; a timer's gaps would count a loaded box too (#2634).
+  const waited0 = w.waited();
   const t0 = performance.now();
   for (let i = 0; i < 4; i++) store.updateTicket(t.id, { title: `new ${i}` }); // 1.6 s of writes on the worker
-  // Sending didn't wait for the worker: the writes are still queued (and `worst` below shows no send held the loop).
+  // Sending didn't wait for the worker: the writes are still queued, and no time went to waiting.
+  assert.ok(w.waited() - waited0 < 1, `sending them waited ${Math.round(w.waited() - waited0)} ms for the worker`);
   assert.ok(w.queued(), 'sending writes is instant: they are still queued');
   // The first read waits READ_WAIT_MS for them, then reads without (stale, the queue still there); the next don't wait again.
   assert.equal(title(), 'a minion');
@@ -58,10 +55,10 @@ test('a write on a stalled disk never holds the event loop; reads go on, stale, 
   // Waiting READ_WAIT_MS on every read would let the 1.6 s of writes land within ~32 reads and the title flip to 'new 3'.
   for (let i = 0; i < 60; i++) assert.equal(title(), 'a minion', 'later reads skip the wait while the disk is stalled');
   await until('the queued writes to land', () => !w.queued(), 15_000);
-  clearInterval(tick);
   assert.ok(performance.now() - t0 >= 1500, 'the writes really were slow');
-  // timing-ok: a true speed bound (the loop is never held), listed for a bench in #1444
-  assert.ok(worst < 200, `the event loop was held ${Math.round(worst)} ms`);
+  // Held only by the first read's READ_WAIT_MS, never for one stalled write (400 ms), let alone the 1.6 s of them.
+  const held = w.waited() - waited0;
+  assert.ok(held >= READ_WAIT_MS - 2 && held < 400, `the event loop was held ${Math.round(held)} ms waiting for the worker`);
   assert.equal(title(), 'new 3', 'they landed in order');
 });
 
@@ -281,23 +278,17 @@ test('recordTurn, markSeen and syncArtifacts on a stalled disk never hold the ev
   const { store, w } = open(600);
   const t = ticket(store);
   w.drain();
-  let worst = 0,
-    last = performance.now();
-  const tick = setInterval(() => {
-    worst = Math.max(worst, performance.now() - last);
-    last = performance.now();
-  }, 10);
+  const waited0 = w.waited();
   store.setSetting('before', 1); // queued ahead of them: 600 ms of "disk"
-  const t0 = performance.now();
   const turn = store.recordTurn(t.id, { session_id: 's', ended_at: Date.now(), session_cost_usd: 2 });
   const seen = store.markSeen('cara', t.id);
   const synced = store.syncArtifacts(t, [{ path: 'a.html', size: 1, mtime: 1 }]);
-  const sent = performance.now() - t0;
-  // timing-ok: a true speed bound (they are sent, not run, here); on main each waited out the 600 ms queue on this thread
-  assert.ok(sent < 200, `sending them held the server's thread ${Math.round(sent)} ms`);
+  // They are sent, not run, here; before #1877 each waited out the 600 ms queue on this thread.
+  assert.ok(w.waited() - waited0 < 1, `sending them held the server's thread ${Math.round(w.waited() - waited0)} ms`);
   assert.ok(w.queued() >= 3, 'they are queued on the worker, behind the setting');
   const [row, at, changed] = await Promise.all([turn, seen, synced]);
-  clearInterval(tick);
+  // Awaited off the event loop: no time on the server's thread went to waiting for them (#2634: not a timer's gaps).
+  const held = w.waited() - waited0;
   assert.equal(row.ticket_id, t.id);
   assert.equal(row.cost_usd, 2);
   assert.ok(at > 0);
@@ -310,8 +301,7 @@ test('recordTurn, markSeen and syncArtifacts on a stalled disk never hold the ev
     store.listArtifacts(t.project_id).map((a) => a.path),
     ['a.html'],
   );
-  // timing-ok: a true speed bound (the loop is never held), listed for a bench in #1444
-  assert.ok(worst < 300, `the event loop was held ${Math.round(worst)} ms`);
+  assert.ok(held < 1, `the event loop was held ${Math.round(held)} ms waiting for the worker`);
 });
 
 test('a value write sent to the worker that fails rejects at its caller, and the writes after it still land (#1877)', async () => {
@@ -328,11 +318,10 @@ test("the usage ledger's flush never waits for the queue on the server's thread:
   const { store, w } = open(SLOW_DRAIN_MS * 2);
   store.setSetting('k', 'queued'); // 1 s of "disk" ahead of the flush
   store.usage.used('page', 'home', 1);
-  const t0 = performance.now();
+  const waited0 = w.waited();
   store.usage.flush();
-  const took = performance.now() - t0;
-  // timing-ok: a true speed bound; on main the flush's BEGIN waited out the queue here
-  assert.ok(took < 200, `the flush held the server's thread ${Math.round(took)} ms`);
+  // Before #1877 the flush's BEGIN waited out the queue here.
+  assert.ok(w.waited() - waited0 < 1, `the flush held the server's thread ${Math.round(w.waited() - waited0)} ms`);
   assert.ok(w.drain(5000));
   assert.deepEqual(
     store.usage.rows().map((r) => [r.kind, r.name, r.n]),
@@ -441,17 +430,12 @@ test("a response waits for its own request's writes, however slow, off the event
   );
   await writes.request.run({ seq: 0 }, async () => {
     store.setSetting('seen', 'yes');
-    let worst = 0,
-      last = performance.now();
-    const tick = setInterval(() => {
-      worst = Math.max(worst, performance.now() - last);
-      last = performance.now();
-    }, 10);
+    const waited0 = w.waited();
     await writes.landed!();
-    clearInterval(tick);
+    // Off the event loop: no time on the server's thread went to waiting (#2634: not a timer's gaps, which count a loaded box).
+    const held = w.waited() - waited0;
     assert.equal(seen(), '"yes"', 'a client reading the file sees it');
-    // timing-ok: a true speed bound (the loop is never held), listed for a bench in #1444
-    assert.ok(worst < 100, `the event loop was held ${Math.round(worst)} ms`);
+    assert.ok(held < 1, `the event loop was held ${Math.round(held)} ms waiting for the worker`);
     assert.equal(writes.landed!(), null, 'once they have landed, nothing to wait for');
   });
   w.drain();

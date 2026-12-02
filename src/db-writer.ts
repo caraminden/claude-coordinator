@@ -251,6 +251,8 @@ export type Writer = {
   drain(ms?: number, what?: string): boolean;
   /** Writes sent and not yet run. */
   queued(): number;
+  /** Ms the server's thread has spent blocked waiting for the worker, all told: the one way a stalled write holds it. */
+  waited(): number;
   /** Stop the worker: writes run on the store's connection again. */
   stop(): Promise<number>;
   /** [0]: the last write run, [1]: the worker's state, [2]: the last write sent, [3]: steps closed, [4]: steps opened,
@@ -313,7 +315,16 @@ export function writeOffThread(store: Store, { delayMs = 0, readyMs = 30_000, dr
   };
   const unlist = busySource(() => (alive && seq > applied() ? [`${seq - applied()} queued DB writes`] : []));
 
+  let waitedMs = 0;
   const waitFor = (target: number, ms: number) => {
+    const t0 = performance.now();
+    try {
+      return waitUntil(target, ms);
+    } finally {
+      waitedMs += performance.now() - t0;
+    }
+  };
+  const waitUntil = (target: number, ms: number) => {
     const until = Date.now() + ms;
     for (let done = applied(); done < target; done = applied()) {
       const left = until - Date.now();
@@ -554,7 +565,7 @@ export function writeOffThread(store: Store, { delayMs = 0, readyMs = 30_000, dr
   store.allWritten = () => writes.landed?.(true) ?? null;
   worker.unref(); // after the listeners: adding one refs the worker again
   console.log(`DB writes run on a worker thread (started in ${readyMs - (until - Date.now())} ms).`);
-  return { drain, queued: () => seq - applied(), stop: () => worker.terminate(), shared };
+  return { drain, queued: () => seq - applied(), waited: () => waitedMs, stop: () => worker.terminate(), shared };
 }
 
 if (!isMainThread && workerData?.writer) {

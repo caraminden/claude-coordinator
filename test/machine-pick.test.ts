@@ -72,17 +72,19 @@ before(async () => {
 
 /** A machine whose agent offers workspace `w`, ticked, with its Windows screen role lent to these schemes, to every turn there (a person's own machine opens only to the turns that got it at their start: the old minion's token, after its turn ended, still has to reach the next PC). */
 /** toolsLent false: only its screen role is lent. boot: its agent is the copy Windows started at boot (#2416), so nobody is signed in; a copy of the agent, which keeps its install id beside it. */
-async function windowsMachine(name: string, schemes: number[], toolsLent = true, boot = false) {
+async function windowsMachine(name: string, schemes: number[], toolsLent = true, boot = false, managed = false) {
   const dir = join(root, name);
-  mkdirSync(join(dir, 'w'), { recursive: true });
-  writeFileSync(join(dir, 'machine-agent.json'), JSON.stringify({ workspaces: { w: { path: join(dir, 'w'), tasks: { hi: { run: [process.execPath, '-e', 'console.log(1)'] } } } } }));
+  // A folder of each scheme's, named for it: only a PC with one is picked for that scheme (#2599).
+  const folders = (await call('/api/projects')).filter((p: { id: number }) => schemes.includes(p.id)).map((p: { name: string }) => p.name.toLowerCase());
+  for (const f of folders) mkdirSync(join(dir, f), { recursive: true });
+  writeFileSync(join(dir, 'machine-agent.json'), JSON.stringify({ workspaces: Object.fromEntries(folders.map((f: string) => [f, { path: join(dir, f), tasks: { hi: { run: [process.execPath, '-e', 'console.log(1)'] } } }])) }));
   const { machine, token } = await call('/api/machines', { name }, 'POST');
   const file = join(dir, 'machine-agent.mjs');
   copyFileSync(join(REPO, 'public/machine-agent.mjs'), file);
-  const run = [...(boot ? ['--boot'] : []), '--config', join(dir, 'machine-agent.json'), '--', process.execPath, mcpServer];
+  const run = [...(boot ? ['--boot'] : []), '--config', join(dir, 'machine-agent.json'), ...(managed ? [] : ['--', process.execPath, mcpServer])];
   const started = startMachineAgent({ base: srv.base, token, os: { os: 'windows', name: 'Windows 11' }, run, file });
   await until(`${name} to report its workspace`, async () => (await call('/api/machines')).find((m: { name: string; workspaces: unknown[] }) => m.name === name && m.workspaces.length));
-  await call(`/api/machines/${machine.id}`, { workspace_tools: true, lend: { server: null, workspaces: ['w'] } }, 'PATCH');
+  await call(`/api/machines/${machine.id}`, { workspace_tools: true, lend: { server: null, workspaces: folders } }, 'PATCH');
   await call(`/api/machines/${machine.id}/roles`, { role: 'screen', on: true, projects: schemes, everyone: true }, 'PATCH');
   // Its Tools role (its folders and tasks, which the pooled tools run) is what list_machines reads as "minions get it".
   if (toolsLent) await call(`/api/machines/${machine.id}/roles`, { role: 'tools', on: true, projects: schemes, everyone: true }, 'PATCH');
@@ -213,4 +215,27 @@ test('a GPU job with no machine named goes to a machine whose GPU jobs role is l
   const refused = await queue(other);
   assert.equal(refused.status, 404);
   assert.match(await refused.text(), /No machine runs GPU jobs for NoGpu/);
+});
+
+test("a scheme with no folder on the PC gets one card to the PC's owner and the minion is told it's pending; a second ask adds no card (#2599)", async () => {
+  const has = await call('/api/projects', { name: 'HasFolder' }, 'POST');
+  const none = await call('/api/projects', { name: 'Folderless' }, 'POST');
+  await call(`/api/projects/${none.id}`, { repo_url: 'https://github.com/caraminden/folderless' }, 'PATCH');
+  // Managed (its config file, no command line): an agent that adds folders and their tasks when asked.
+  const pc = await windowsMachine('win-folderless', [has.id], true, false, true);
+  for (const role of ['screen', 'tools']) await call(`/api/machines/${pc.id}/roles`, { role, on: true, projects: [has.id, none.id], everyone: true }, 'PATCH');
+  const machine = (await call('/api/machines')).find((m: { name: string }) => m.name === 'win-folderless');
+  assert.deepEqual(machine.no_folder, [none.id], 'the role card names the scheme with no folder');
+  const before = turns().length;
+  const minion = await call(`/api/projects/${none.id}/tickets`, { message: 'windows please', machines: ['windows'] }, 'POST');
+  const turn = (await until('a turn', () => turns().length > before && turns())).at(-1);
+  const first = await pooled(turn.token);
+  assert.equal(first.status, 409, JSON.stringify(first));
+  assert.match(first.text, /win-folderless has no folder for Folderless yet/);
+  assert.match(first.text, /a card to clone caraminden\/folderless there/);
+  await pooled(turn.token);
+  const cards = (await call(`/api/tickets/${minion.id}/events?after=0`)).filter((e: { kind: string }) => e.kind === 'plan').map((e: { data: string }) => JSON.parse(e.data));
+  assert.equal(cards.length, 1, 'one card, however often it asks');
+  assert.equal(cards[0].folderAdd.repo, 'caraminden/folderless');
+  assert.equal(cards[0].status, 'pending');
 });

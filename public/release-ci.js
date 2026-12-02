@@ -36,7 +36,7 @@ export function ciJobs(n, key) {
               ? toneChip('ok', 'Moving')
               : toneChip('info', 'Waiting');
   const runs = ci.runs.map((r, i) => h('a', { href: r.url, target: '_blank', rel: 'noopener' }, ci.runs.length > 1 ? `run ${i + 1}` : 'open the run'));
-  const head = h('p', { class: 'rel-ci-head' }, chip, ' ', h('b', {}, `${done} of ${jobs.length} jobs done`), queued ? h('span', { class: 'muted' }, ` · ${queued} waiting`) : '', ' · ', ...runs.flatMap((a, i) => (i ? [', ', a] : [a])));
+  const head = h('p', { class: 'rel-ci-head' }, chip, ' ', h('b', {}, `${done} of ${jobs.length} jobs done`), queued > none ? h('span', { class: 'muted' }, ` · ${queued - none} waiting`) : '', ' · ', ...runs.flatMap((a, i) => (i ? [', ', a] : [a])));
   /** @param {ShipJob} j */
   const row = (j) => {
     const hue = j.state === 'failed' || j.pace === 'stalled' || j.none ? 'danger' : j.pace === 'slow' ? 'waiting' : j.state === 'running' ? 'running' : j.state === 'passed' ? 'done' : 'held';

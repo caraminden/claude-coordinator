@@ -167,7 +167,7 @@ export function serverActs(hooks, m, f, redraw) {
   return h(
     'div',
     { class: 'machine-task machine-server' },
-    h('div', { class: 'small' }, breakable(joinCommand(s.run)), ...(s.env?.length ? [h('span', { class: 'muted' }, ` needs ${s.env.join(', ')}`)] : [])),
+    h('div', {}, h('div', { class: 'small' }, breakable(joinCommand(s.run))), ...(s.env?.length ? [h('div', { class: 'small muted' }, 'Needs ', ...s.env.flatMap((n, i) => (i ? [', ', h('code', {}, n)] : [h('code', {}, n)])))] : [])),
     h(
       'span',
       { class: 'machine-task-acts' },

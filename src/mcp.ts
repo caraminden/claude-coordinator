@@ -21,6 +21,7 @@ import {
   WAKE_WHEN_LIVE,
   ORDER_SHIP_LINE,
   MARK_URGENT,
+  CI_ACCEPT_OVERSIZE,
   SHIP_LESSONS,
   RELAY_WHEN_LIVE,
   MINION_WAKE_WHEN_LIVE,
@@ -251,8 +252,30 @@ function toolListAll() {
   const audit = C().HOME_CONTRAPTIONS.length && (C().ROLE !== 'thread' || C().APP_TURNS_RUN) ? [CONTRAPTION_TURNS()] : [];
   if (C().ROLE !== 'thread')
     return C().APP_INSTRUCTIONS
-      ? [...TOOLS().map(withScheme), SHIP_LESSONS, WAKE_AT, WAKE_WHEN_FILE, CI_RUNNERS, CI_FILES, PUBLISH_DESKTOP, ORDER_SHIP_LINE, MARK_URGENT, ...APP_INSTRUCTION_TOOLS, ...CONTRAPTION_TOOLS, ...APP_TOOLS, ...deploy, MANDATE_ITEM, REVIEW_SET, RECORD_VERDICT, CONTRAPTION_READ, ...audit, ...memory, ...host]
-      : [...TOOLS(), WAKE_AT, WAKE_WHEN_FILE, CI_RUNNERS, CI_FILES, PUBLISH_DESKTOP, ORDER_SHIP_LINE, MARK_URGENT, ...APP_TOOLS, ...deploy, MANDATE_ITEM, REVIEW_SET, RECORD_VERDICT, CONTRAPTION_READ, ...audit, ...memory, ...host];
+      ? [
+          ...TOOLS().map(withScheme),
+          SHIP_LESSONS,
+          WAKE_AT,
+          WAKE_WHEN_FILE,
+          CI_RUNNERS,
+          CI_FILES,
+          CI_ACCEPT_OVERSIZE,
+          PUBLISH_DESKTOP,
+          ORDER_SHIP_LINE,
+          MARK_URGENT,
+          ...APP_INSTRUCTION_TOOLS,
+          ...CONTRAPTION_TOOLS,
+          ...APP_TOOLS,
+          ...deploy,
+          MANDATE_ITEM,
+          REVIEW_SET,
+          RECORD_VERDICT,
+          CONTRAPTION_READ,
+          ...audit,
+          ...memory,
+          ...host,
+        ]
+      : [...TOOLS(), WAKE_AT, WAKE_WHEN_FILE, CI_RUNNERS, CI_FILES, CI_ACCEPT_OVERSIZE, PUBLISH_DESKTOP, ORDER_SHIP_LINE, MARK_URGENT, ...APP_TOOLS, ...deploy, MANDATE_ITEM, REVIEW_SET, RECORD_VERDICT, CONTRAPTION_READ, ...audit, ...memory, ...host];
   return [
     ...THREAD_TOOLS(),
     SHIP_LESSONS,

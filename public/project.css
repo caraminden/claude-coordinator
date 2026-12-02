@@ -567,6 +567,8 @@ dialog.viewer .composer :is(.picker, .plugin-picker, .settings-picker) { display
 .ci-quiet { color: var(--muted); }
 /* The CI page's overview and Test health in Citadel's look (#1068). */
 .ci-block .ci-detail-line { display: block; margin-top: 0.15rem; font-size: 0.85em; overflow-wrap: anywhere; }
+.ci-block .ci-accept { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; }
+.ci-block .ci-accept-why { flex: 1 1 14rem; min-width: 0; }
 .ci-block .ci-problem-link { min-height: 1.4em; }
 .ci-fix-part { display: grid; gap: 0.35rem; }
 .ci-investigate { display: flex; align-items: center; flex-wrap: wrap; gap: 0.3rem 0.6rem; font-size: 0.85em; }

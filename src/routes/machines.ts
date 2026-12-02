@@ -802,6 +802,31 @@ export const machineRoutes: Route[] = [
       return json(res, 200, { tools, ...toolsView(app, project.id) });
     },
   },
+  // A job over its line accepted on purpose (#2602), or taken back: a person from the problem on the CI page, or the scheme's
+  // Taskmaster (ci_accept_oversize) quoting the person who decided. { job, on?: false, why?, person? }
+  {
+    method: 'POST',
+    path: '/api/projects/:project/ci/oversize-ok',
+    who: ['person', 'taskmaster'],
+    async handler({ req, res, app, project, session }) {
+      const body = (await readJson(req)) ?? {};
+      const job = typeof body.job === 'string' ? body.job.trim() : '';
+      if (!job) throw new HttpError(400, 'job is the job name');
+      if (body.on === false) {
+        app.ciHealth!.undoOversize(project, job);
+        return json(res, 200, { ok: true });
+      }
+      const why = typeof body.why === 'string' ? body.why.replace(/\s+/g, ' ').trim().slice(0, 400) : '';
+      let by = session.name;
+      if (session.agent != null) {
+        const person = typeof body.person === 'string' ? body.person.trim().slice(0, 60) : '';
+        if (!person || !why) throw new HttpError(400, 'A Taskmaster accepts a job for the person who decided: person is their name and why quotes them');
+        by = `${person} (quoted by ${project.name}'s Taskmaster)`;
+      }
+      const accepted = app.ciHealth!.acceptOversize(project, job, by, why || undefined);
+      return json(res, 200, { ok: true, accepted });
+    },
+  },
   // Investigate on a CI red (#1491; Cara, 2026-11-21, picked "Investigate button"): starts a fix minion for the red in its own
   // scheme at once (not a message to the Taskmaster, as a Status tile's does), a bug on the model table's tier, its turns on the
   // presser's login; its brief is the red's run, link, failing tests and error lines, and the red names it at once.

@@ -469,6 +469,62 @@ test("#2554: a job kind over its line is a quiet problem that wakes its scheme's
   );
 });
 
+test('#2602: a job accepted over its line raises no problem or tell; an unmarked one still does; one grown past 1.5 times what was accepted comes back; Undo too', async () => {
+  const w = world();
+  const told: string[] = [];
+  let size = 14;
+  w.deps.pool = (p) => (p.id === w.peek.id ? ['cara-desktop', 'caras-laptop'] : null);
+  w.deps.poolOversize = (p) =>
+    p.id === w.peek.id
+      ? [
+          { job: 'test', size, line: 6, machine: 'caras-laptop', threads: 16 },
+          { job: 'lint', size: 12, line: 6, machine: 'caras-laptop', threads: 16 },
+        ]
+      : [];
+  w.health = new CiHealth(w.store, { ...w.deps, tell: (_p, text) => (told.push(text), true) });
+  w.gh.runners = [desk('online')];
+  const t = NOW + 10 * HOUR;
+  const keys = () =>
+    w.health
+      .snapshot(() => true)
+      .find((s) => s.id === w.peek.id)!
+      .problems.filter((x) => x.key.startsWith('pool-oversize:'))
+      .map((x) => x.key.split(':')[2])
+      .sort();
+  await w.health.tick(t);
+  assert.deepEqual(keys(), ['lint', 'test'], 'both unmarked: both are problems');
+  const a = w.health.acceptOversize(w.store.getProject(w.peek.id)!, 'test', 'Cara', 'one job again');
+  assert.deepEqual([a.size, a.by, a.why], [14, 'Cara', 'one job again']);
+  assert.deepEqual(keys(), ['lint'], 'the mark takes effect at once, before the next poll');
+  const told0 = told.length;
+  await w.health.tick(t + 10 * MIN);
+  assert.deepEqual(keys(), ['lint'], 'and stays after it');
+  assert.ok(
+    told.slice(told0).every((x) => !/test books/.test(x)),
+    'no tell for the marked job',
+  );
+  assert.deepEqual(
+    w.health
+      .snapshot(() => true)
+      .find((s) => s.id === w.peek.id)!
+      .accepted?.map((x) => [x.job, x.size, x.by]),
+    [['test', 14, 'Cara']],
+    'listed as accepted',
+  );
+  size = 21;
+  await w.health.tick(t + 20 * MIN);
+  assert.deepEqual(keys(), ['lint'], '1.5 times what was accepted is still inside it');
+  size = 22;
+  await w.health.tick(t + 30 * MIN);
+  assert.deepEqual(keys(), ['lint', 'test'], 'clearly past it: a problem again');
+  size = 14;
+  await w.health.tick(t + 40 * MIN);
+  w.health.undoOversize(w.store.getProject(w.peek.id)!, 'test');
+  await w.health.tick(t + 50 * MIN);
+  assert.deepEqual(keys(), ['lint', 'test'], 'Undo brings it back at the next poll');
+  assert.throws(() => w.health.acceptOversize(w.store.getProject(w.peek.id)!, 'nope', 'Cara', undefined), /not over its line/);
+});
+
 test('a quieted workflow whose last run on main failed keeps its verdict on the page, marked quiet, and makes no problem (TWIReader #990)', async () => {
   const w = world();
   w.store.setProjectSettings(w.peek.id, { ci_quiet: 'desktop.yml' });

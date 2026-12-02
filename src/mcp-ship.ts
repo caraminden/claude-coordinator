@@ -171,6 +171,23 @@ export const ORDER_SHIP_LINE = {
   },
 };
 
+/** A Taskmaster marks one of its scheme's CI jobs over its line on purpose (#2602, src/pool-accepted.ts), quoting the person who decided. */
+export const CI_ACCEPT_OVERSIZE = {
+  name: 'ci_accept_oversize',
+  description:
+    'Mark one of this scheme\'s CI jobs as over its line on purpose, when a person has decided to keep it that size (the CI health problem "books N threads, over its line of M"; a person can also press Accept on it on the CI page). Quote them: person is who decided and why their words. A marked job raises no problem and no Taskmaster tell, and shows on the CI page as accepted with an Undo; it comes back as a problem if it books more than 1.5 times the size accepted. The job must be over its line now. on: false takes the mark off.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      job: { type: 'string', description: "The job's name, as the problem shows it (like test)" },
+      person: { type: 'string', description: 'Who decided (needed to mark one)' },
+      why: { type: 'string', description: 'Their words or the reason, one line, at most 400 characters (needed to mark one): shown beside the mark' },
+      on: { type: 'boolean', description: 'false takes the mark off; default true.' },
+    },
+    required: ['job'],
+  },
+};
+
 /** A Taskmaster marks a minion of its scheme Urgent (#1888, src/urgent.ts), with a reason. */
 export const MARK_URGENT = {
   name: 'mark_urgent',
@@ -346,6 +363,10 @@ export async function runShipTool(name: string, args: Record<string, unknown>): 
       return (await call<{ said: string }>('POST', `/api/projects/${C().PROJECT}/releases/ship-line`, { ship: args.ship, before: args.before, reason: args.reason })).said;
     case 'mark_urgent':
       return (await call<{ said: string }>('POST', `/api/projects/${C().PROJECT}/urgent`, { minion: args.minion, on: args.on, reason: args.reason, before: args.before, first: args.first })).said;
+    case 'ci_accept_oversize': {
+      await call('POST', `/api/projects/${C().PROJECT}/ci/oversize-ok`, { job: args.job, person: args.person, why: args.why, on: args.on });
+      return args.on === false ? `${args.job} is no longer marked over its line on purpose.` : `${args.job} is marked over its line on purpose: no problem or tell until it books more than 1.5 times what it books now.`;
+    }
     case 'ci_files': {
       const q = new URLSearchParams();
       for (const k of ['workflow', 'kind', 'target', 'name', 'run', 'commit']) if (args[k] !== undefined && args[k] !== '') q.set(k, String(args[k]));

@@ -207,10 +207,69 @@ function fixPart(s, x) {
  * CI on the branch (#2354, from #2344's board B; Cara, 2026-11-28: "keep the rest minimized with summaries"): its open problems,
  * each with why, the fix and Investigate, then each workflow's verdict, in one row that opens. A problem that rings is also an item
  * in the strip on top, so the row stays closed.
- * @param {Pick<CiScheme, 'id' | 'problems' | 'view'>} s
+ * @param {Pick<CiScheme, 'id' | 'problems' | 'view' | 'accepted'>} s
  */
 function ciMainBlock(s) {
   const v = s.view;
+  /** @type {HTMLElement} */
+  let root;
+  const redo = () => root?.isConnected && root.replaceWith(ciMainBlock(s));
+  // A job over its line accepted on purpose (#2602): the click moves it to the accepted rows at once, the server's mark follows; a refused one moves it back.
+  /** @param {CiProblem} x @param {string} why */
+  const accept = (x, why) => {
+    const over = /** @type {NonNullable<CiProblem['over']>} */ (x.over);
+    const was = { problems: s.problems, accepted: s.accepted ?? [] };
+    optimistic({
+      label: `accept ${over.job} over its line`,
+      key: `ci-accept:${s.id}:${over.job}`,
+      apply: () => {
+        s.problems = s.problems.filter((y) => y !== x);
+        s.accepted = [...was.accepted.filter((a) => a.job !== over.job), { job: over.job, size: over.size, by: 'you', at: Date.now(), ...(why ? { why } : {}) }];
+        redo();
+      },
+      send: () => api(`api/projects/${s.id}/ci/oversize-ok`, { method: 'POST', body: { job: over.job, why } }),
+      undo: () => {
+        s.problems = was.problems;
+        s.accepted = was.accepted;
+        redo();
+      },
+    }).catch(() => {});
+  };
+  /** @param {NonNullable<CiScheme['accepted']>[number]} a */
+  const undoAccept = (a) => {
+    const was = { problems: s.problems, accepted: s.accepted ?? [] };
+    optimistic({
+      label: `take the mark off ${a.job}`,
+      key: `ci-accept:${s.id}:${a.job}`,
+      apply: () => {
+        s.accepted = was.accepted.filter((y) => y !== a);
+        redo();
+      },
+      send: () => api(`api/projects/${s.id}/ci/oversize-ok`, { method: 'POST', body: { job: a.job, on: false } }),
+      undo: () => {
+        s.accepted = was.accepted;
+        redo();
+      },
+    }).catch(() => {});
+  };
+  const acceptedRow = (/** @type {NonNullable<CiScheme['accepted']>[number]} */ a) => {
+    const undoBtn = h('button', { type: 'button', class: 'secondary' }, 'Undo');
+    undoBtn.onclick = () => undoAccept(a);
+    return hueRow(
+      { hue: 'done', lead: 'accepted' },
+      h('strong', {}, `${a.job} books ${a.size} threads, over its line on purpose`),
+      h('span', { class: 'ci-detail-line' }, h('span', { class: 'muted' }, 'By: '), `${a.by}, ${ago(a.at)}${a.why ? `: ${a.why}` : ''}`),
+      h('span', { class: 'ci-detail-line muted' }, 'No problem and no Taskmaster tell until it books clearly more (over 1.5 times this).'),
+      h('span', { class: 'ci-detail-line' }, undoBtn),
+    );
+  };
+  const acceptPart = (/** @type {CiProblem} */ x) => {
+    if (!x.over) return '';
+    const why = h('input', { type: 'text', class: 'ci-accept-why', placeholder: 'Why (optional)', maxlength: '400', 'aria-label': 'Why you accept it over its line' });
+    const btn = h('button', { type: 'button', class: 'secondary' }, 'Accept it over its line');
+    btn.onclick = () => accept(x, /** @type {HTMLInputElement} */ (why).value.trim());
+    return h('span', { class: 'ci-detail-line ci-accept' }, why, ' ', btn);
+  };
   const ring = s.problems.filter((x) => !x.quiet).length,
     quiet = s.problems.length - ring;
   const ws = v.workflows;
@@ -237,6 +296,7 @@ function ciMainBlock(s) {
       { hue: x.quiet ? 'held' : 'danger', lead: x.quiet ? 'quiet' : 'rings' },
       h('strong', {}, x.title.replace(/^CI(, [^:]+)?: /, '')),
       fixPart(s, x),
+      acceptPart(x),
       x.why ? h('span', { class: 'ci-detail-line' }, h('span', { class: 'muted' }, 'Why: '), x.why) : '',
       x.fix ? h('span', { class: 'ci-detail-line' }, h('span', { class: 'muted' }, 'Fix: '), x.fix) : '',
       // The line is always there, so a link arriving moves nothing (#992).
@@ -248,11 +308,13 @@ function ciMainBlock(s) {
     { key: `ci-main-${s.id}`, part: 'ci-main', icon: 'check', hue, title: `CI on ${v.branch}`, summary: [toneChip(tone, word), `${ok} of ${ws.length} workflows green${quiet ? ` · ${quiet} quiet` : ''}`] },
     statTiles([String(ok), 'green', 'done'], bad && [String(bad), 'failing', 'danger'], going && [String(going), 'running', 'running'], s.problems.length && [String(ring), 'problems ring', ring ? 'danger' : 'done'], quiet && [String(quiet), 'being handled', 'held']),
     s.problems.length ? h('div', { class: 'hue-rows ci-problems' }, ...s.problems.map(problem)) : null,
+    s.accepted?.length ? h('div', { class: 'hue-rows ci-problems' }, ...s.accepted.map(acceptedRow)) : null,
     // Failing ones first, so the closed line's count matches the first lines (Array sort is stable: the rest keep their order).
     ws.length ? showFirst({ key: `ci-verdicts-${v.slug}`, items: [...ws].sort((x, y) => (state(y) === 'bad' && !y.quiet ? 1 : 0) - (state(x) === 'bad' && !x.quiet ? 1 : 0)).map(item), n: 6, noun: 'workflows' }) : emptyCard('No workflows', 'This repo has none that report here.', { mark: '·', hue: 'muted' }),
     h('p', { class: 'look-prose' }, s.problems.length ? 'A problem that rings is on top too, with its Investigate.' : bad ? 'A failing workflow nobody is on shows on top too, with its Investigate.' : 'No open problems: a red run or a stuck runner shows here and on top, with why and the fix.'),
   );
-  return block(null, hue, 'ci-main', row);
+  root = block(null, hue, 'ci-main', row);
+  return root;
 }
 
 /**

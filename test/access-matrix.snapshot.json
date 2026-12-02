@@ -2560,6 +2560,16 @@
   "m1": "403 A minion may only update itself",
   "m2": "403 A minion may only update itself"
  },
+ "POST /api/projects/:p/ci/oversize-ok": {
+  "anon": "401 Not logged in",
+  "person": "400 job is the job name",
+  "member": "400 job is the job name",
+  "outsider": "404 No such scheme",
+  "tmA": "400 job is the job name",
+  "tmB": "403 Outside this Taskmaster's scheme",
+  "m1": "403 A minion may only update itself",
+  "m2": "403 A minion may only update itself"
+ },
  "GET /api/projects/:p/claims": {
   "anon": "401 Not logged in",
   "person": "200",

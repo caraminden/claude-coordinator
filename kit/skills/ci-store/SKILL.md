@@ -34,7 +34,9 @@ in one place, so split anyway.
   `citadel-heavy-<kind>` label so its first runs book about what they use; its third or so run sets its real size.
 - **How you find out.** CI health lists a job over its line ("books 20 threads, over its line of 6") and wakes the
   scheme's Taskmaster once; nobody's phone rings. The CI page's pool view shows each waiting job's size. The listing
-  stays until the old job name has not run for 7 days.
+  stays until the old job name has not run for 7 days. A job a person decided to keep that size stays marked: they press
+  Accept on the problem (CI page) or the Taskmaster calls `ci_accept_oversize` quoting them; it raises no problem or tell
+  until it books more than 1.5 times the size accepted, and Undo on the CI page takes the mark off.
 - **Split it, compiling once.** Build in one job (its compile capped at the line, below), store the build (kind `build`, see "Uploading from a workflow"),
   and have the jobs that test it download it (`needs:` the build job, "Downloading in a later job"). Each test job
   then only runs, so it books what running uses.

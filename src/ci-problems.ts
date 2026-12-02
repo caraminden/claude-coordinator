@@ -8,6 +8,7 @@ import { quietUntil } from './alert-wakes.ts';
 import type { Job, Run, Runner } from './ci-health.ts';
 import { LONG_MINUTES, type LongJob } from './long-jobs.ts';
 import type { Oversize } from './pool-oversize.ts';
+import { type Accepted, stillOk } from './pool-accepted.ts';
 
 /** A runner on one job this long is probably hung. */
 export const HUNG_MS = 2 * 3600_000;
@@ -48,6 +49,8 @@ export interface Problem {
   since?: number;
   /** What it's shared by (`billing`): a problem touching several schemes wakes Citadel's Taskmaster once; one scheme's alone wakes that scheme's (#983). */
   shared?: string;
+  /** An oversize problem's job and size (#2602): what the Accept button marks, and what a mark is compared with. */
+  over?: { job: string; size: number };
   /** The fix minion on it, once one names the run (#992). */
   fixMinion?: { number: number; closed: boolean };
   /** A red with no fix minion yet (#1078): when it starts ringing, and whether it already does. */
@@ -172,16 +175,20 @@ export function strandedProblems(p: { id: number; name: string }, jobs: { job: s
  * oversize), waits for room two smaller jobs would find. Quiet: nothing is broken, so it wakes the scheme's Taskmaster
  * once (`tell`) to start a minion that splits it (the rule: kit/skills/ci-store, "Size each job to fit beside another").
  */
-export function oversizeProblems(p: { id: number; name: string }, jobs: Oversize[]): Problem[] {
-  return jobs.map(({ job, size, line, machine, threads }) => ({
-    key: `pool-oversize:${p.id}:${job}`,
-    quiet: true,
-    tell: true,
-    title: `CI: ${p.name}'s ${job} books ${size} threads, over its line of ${line}`,
-    why: `a job of ${p.name}'s should take no more than half the CI room of the smallest machine lending it that kind of job (${machine}, ${threads} threads), so two run side by side there and more on bigger ones; ${job} instead waits for an emptier machine`,
-    fix: `split ${job} into jobs of ${line} threads or fewer each, sharing one build rather than compiling twice, or cap what it runs at once (citadel:ci-store, "Size each job to fit beside another"); its next runs relearn the size`,
-    plain: { what: `${p.name}'s ${job} job is too big to share a machine (${size} threads; the line is ${line})`, next: `A minion splits it into smaller jobs; this clears 7 days after the old ${job} job last ran` },
-  }));
+export function oversizeProblems(p: { id: number; name: string }, jobs: Oversize[], accepted: Record<string, Accepted> = {}): Problem[] {
+  // A job a person accepted over its line (#2602) is no problem until it grows clearly past what they accepted.
+  return jobs
+    .filter((j) => !stillOk(accepted[j.job], j.size))
+    .map(({ job, size, line, machine, threads }) => ({
+      key: `pool-oversize:${p.id}:${job}`,
+      over: { job, size },
+      quiet: true,
+      tell: true,
+      title: `CI: ${p.name}'s ${job} books ${size} threads, over its line of ${line}`,
+      why: `a job of ${p.name}'s should take no more than half the CI room of the smallest machine lending it that kind of job (${machine}, ${threads} threads), so two run side by side there and more on bigger ones; ${job} instead waits for an emptier machine`,
+      fix: `split ${job} into jobs of ${line} threads or fewer each, sharing one build rather than compiling twice, or cap what it runs at once (citadel:ci-store, "Size each job to fit beside another"); its next runs relearn the size`,
+      plain: { what: `${p.name}'s ${job} job is too big to share a machine (${size} threads; the line is ${line})`, next: `A minion splits it into smaller jobs, or a person accepts it as it is (Accept on the CI page); this clears 7 days after the old ${job} job last ran` },
+    }));
 }
 
 /** The minutes a long job may run: its command's DEADLINE_MIN=<n> when it sets one, else LONG_MINUTES (the run's own time limit, 6 h). */

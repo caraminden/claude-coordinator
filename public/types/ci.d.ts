@@ -406,6 +406,8 @@ export interface CiProblem {
   fixMinion?: { number: number; closed: boolean };
   noFix?: { ringsAt: number; late: boolean };
   rerun?: { sha: string; url?: string; state: 'running' | 'failed' | 'manual' };
+  /** An oversize problem's job and size (#2602): what Accept marks. */
+  over?: { job: string; size: number };
   fixTicket?: CiFixTicket;
   link?: { kind: 'minion' | 'taskmaster'; href: string; label: string; closed?: boolean };
 }
@@ -425,6 +427,8 @@ export interface CiScheme {
   name: string;
   view: CiViewData;
   problems: CiProblem[];
+  /** Jobs accepted over their line on purpose (#2602, src/pool-accepted.ts); absent from an older server. */
+  accepted?: { job: string; size: number; by: string; at: number; why?: string }[];
   /** Absent from a server before #2576. */
   tools?: CiTools;
 }

@@ -433,7 +433,7 @@ export interface App {
   /** Reads each scheme's repo for the CI tools it needs (src/ci-tools-repo.ts); absent in tests that don't need it. */
   repoTools?: Pick<RepoToolsReader, 'look'>;
   /** The CI page's snapshot (#968); absent in tests that don't need it. */
-  ciHealth?: Pick<CiHealth, 'snapshot' | 'redBrief' | 'named' | 'runsSince' | 'broken'>;
+  ciHealth?: Pick<CiHealth, 'snapshot' | 'redBrief' | 'named' | 'runsSince' | 'broken' | 'acceptOversize' | 'undoOversize'>;
   /** The Status page's data and perigee's memory and disk sampler (#1123); absent in tests that don't need it. */
   status?: StatusPage;
   /** Big uploads in chunks, for the shared folder and contraptions (src/chunked-uploads.ts, #832). */

@@ -60,9 +60,11 @@ import { pacific, pacificDay } from './pacific.ts';
 import { failuresIn, ghText } from './flake-evidence.ts';
 
 import { thrown } from './thrown.ts';
+import { HttpError } from './http.ts';
 import { unstickScheme } from './ci-unstick.ts';
 import type { LongJob } from './long-jobs.ts';
 import type { Oversize } from './pool-oversize.ts';
+import { accept, acceptedOf, stillOk, unaccept } from './pool-accepted.ts';
 import {
   clock,
   humanText,
@@ -639,7 +641,7 @@ export class CiHealth {
     for (const g of deadGroups(all)) out.push(deadProblem(g, await this.reason(slug, g.dead.at(-1)!, as)));
     if (!this.deps.pool?.(p)?.length) out.push(...refusedProblems(p, this.deps.poolRefusals?.(p) ?? []));
     out.push(...strandedProblems(p, this.deps.poolStranded?.(p) ?? []));
-    out.push(...oversizeProblems(p, this.deps.poolOversize?.(p) ?? []));
+    out.push(...oversizeProblems(p, this.deps.poolOversize?.(p) ?? [], acceptedOf(this.store, p.id)));
     out.push(...hungProblems(all, now, this.deps.longs?.() ?? []));
 
     const branch = (await this.read(`repos/${slug}`, as))?.default_branch ?? 'main';
@@ -714,6 +716,18 @@ export class CiHealth {
     return out;
   }
 
+  /** Marks a job over its line as accepted (#2602) at the size it books now; refused when it isn't over its line. */
+  acceptOversize(p: Project, job: string, by: string, why: string | undefined) {
+    const now = this.deps.poolOversize?.(p).find((o) => o.job === job);
+    if (!now) throw new HttpError(404, `${job} is not over its line in ${p.name}`);
+    return accept(this.store, p.id, job, now.size, by, why, Date.now());
+  }
+
+  /** Takes the mark off a job (#2602). */
+  undoOversize(p: Project, job: string) {
+    unaccept(this.store, p.id, job);
+  }
+
   /** Every scheme with CI that `canSee` allows, with its last view and its open problems (the land gate's in the live checkout's scheme), for GET /api/ci. */
   snapshot(canSee: (projectId: number) => boolean) {
     const land = this.store.getSetting<LandWatch>(LAND_WATCH);
@@ -722,7 +736,11 @@ export class CiHealth {
       const view = repoSlug(p.repo_url) && canSee(p.id) ? this.store.getSetting<CiView>(`ci-health:view:${p.id}`) : undefined;
       if (!view) return [];
       const wakes = this.store.getSetting<WakeAt>(WAKE_AT) ?? {};
-      const problems = [...(this.store.getSetting<Saved>(`ci-health:${p.id}`)?.problems ?? []), ...(land?.project === p.id ? land.problems : [])].map((x) => ({ ...x, link: problemLink(x, p.id, wakes, (n) => this.store.getTicketByNumber(p.id, n)?.title) }));
+      const marks = acceptedOf(this.store, p.id);
+      // A mark takes effect at once: the saved problem stays until the next poll, so it is left out here too (#2602).
+      const problems = [...(this.store.getSetting<Saved>(`ci-health:${p.id}`)?.problems ?? []), ...(land?.project === p.id ? land.problems : [])]
+        .filter((x) => !(x.over && stillOk(marks[x.over.job], x.over.size)))
+        .map((x) => ({ ...x, link: problemLink(x, p.id, wakes, (n) => this.store.getTicketByNumber(p.id, n)?.title) }));
       // Each run's and queued job's minion (#1019), its title read now so a renamed minion reads right: a link, else what the run is.
       const who = (r: { minion?: number | null; branch?: string; event?: string }) => (r.minion ? { href: `#/p/${p.id}/t/${r.minion}`, label: `#${r.minion} ${this.store.getTicketByNumber(p.id, r.minion)?.title ?? ''}`.trim() } : { label: runKind(r, view.branch) });
       const quiet = new Set(lines(p.ci_quiet)),
@@ -737,7 +755,7 @@ export class CiHealth {
         workflows: view.workflows.map((w) => ({ ...w, quiet: quiet.has(w.file) && !watch.has(w.file), verdict: w.verdict && { ...w.verdict, who: who(w.verdict) } })),
         runs: view.runs.map((r) => ({ ...r, who: who(r) })),
       };
-      return [{ id: p.id, name: p.name, view: shown, problems }];
+      return [{ id: p.id, name: p.name, view: shown, problems, accepted: Object.entries(marks).map(([job, a]) => ({ job, ...a })) }];
     });
   }
 

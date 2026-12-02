@@ -170,6 +170,7 @@ import { publishRooms, ROOM_EVERY_MS } from './src/container-room.ts';
 import { GrowthStop } from './src/growth-stop.ts';
 import { ArtifactSweep } from './src/artifact-sweep.ts';
 import { registerFileWake } from './src/file-wake.ts';
+import { seedPeekTest } from './src/pool-accepted.ts';
 import { addRunnerWaiter, CiHealth, taskmastersFor, registerRunnersBack, runnerWaiters, type Run } from './src/ci-health.ts';
 import { poolMachineName } from './src/ci-view.ts';
 import { repoSlug } from './src/prlinks.ts';
@@ -2282,6 +2283,7 @@ runner.ciHold = (id) => {
   return held;
 };
 if (!BOOT_CHECK) ciHealth.start();
+if (!BOOT_CHECK) seedPeekTest(store, Date.now()); // #2602: one-off, Cara 2026-12-01
 // Handed-off lands (#706): the server reports each once its land.sh ends, with no turn on a clean land (src/land.ts).
 // Fast mode's testing behind (#1017, src/fast-mode.ts): the full suite on main after fast lands, in each fast scheme.
 const recordFlakes = (projectId: number, ticketId: number | null, commit: string | null, output: string) => {

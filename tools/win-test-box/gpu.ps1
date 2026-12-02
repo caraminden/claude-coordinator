@@ -20,6 +20,8 @@
   hours old counts as gone too.
   The off switch is Citadel's (the Machines page's GPU jobs switch): Citadel refuses a run-gpu task
   while it is off and stops a running one, whose ask then goes the same way.
+  The host's copy of this file reaches each lent PC by the kit's own hourly update (box-host.ps1's
+  Update-Kit, #2584), so a change here needs no Update this PC.
 
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File C:\citadel-box\gpu.ps1 -Run 'cargo test --test gpu_timing'

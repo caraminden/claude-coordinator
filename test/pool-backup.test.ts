@@ -157,6 +157,18 @@ test("S1: GitHub's status lists leaving out runs its plain list has, on two repo
   assert.equal(b.view().lists, NOW + 30_000);
 });
 
+test("S1 through the ship watch: both repos' queued lists leave out a run their plain lists have, two looks running, and the backup turns on", async () => {
+  const plain = (repo: string, id: number) => ({ [`repos/${repo}/actions/runs?per_page=50`]: { workflow_runs: [{ id, status: 'queued', head_branch: 'main' }] } });
+  const gh = github({ ...lists(peek), ...lists(toc), ...plain(peek, 5), ...plain(toc, 6), [jobsOf(peek, 5)]: { jobs: [] }, [jobsOf(toc, 6)]: { jobs: [] } });
+  const { b, status } = backupOf([]);
+  const sw = watchOf(gh, b, [peek, toc], () => {});
+  await sw.tick(NOW);
+  assert.equal(b.view().lists, null, 'one look: not yet');
+  await sw.tick(NOW + 15_000);
+  assert.equal(b.view().lists, NOW + 15_000, 'on at the second look');
+  assert.equal(status.length, 0, 'S1 needs no status page read');
+});
+
 test('with GitHub fine, the backup asks GitHub and its status page nothing more, over many looks, and sets no timer', async () => {
   const pages = (): Record<string, unknown> => ({
     ...lists(peek, { in_progress: [{ id: 77, head_branch: REF, updated_at: 'a' }] }),

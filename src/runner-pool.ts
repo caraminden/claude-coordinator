@@ -25,7 +25,7 @@ import { type FallbackLook, links, machineReasons, noMachine } from './runner-fa
 import { poolName, slotPrefix, MAX_SLOTS, type SlotReport } from './runner-slots.ts';
 import { lowDisk } from './pool-disk.ts';
 import type { PoolBackup } from './pool-backup.ts';
-import { giveWay, STANDBY, standbyJob, standbySets, standbyTag } from './pool-standby.ts';
+import { giveWay, STANDBY, standbyJob, type StandbySet, standbySets, standbyTag } from './pool-standby.ts';
 import {
   countedRuns,
   learnedSize,
@@ -60,7 +60,7 @@ export * from './pool-place.ts';
 type Open = { repo: string; id: number; run: number; scheme: number; name: string; size: number; runner: string | null; ranOn: number | null; startedAt: number | null };
 
 /** A one-job runner the pool started, until its agent says it ended or stopped, its job ends, or it is forgotten. */
-type Started = PoolRunner & { scheme: number; os: Os; slot: number; size: number; jobName: string; took: boolean; ran: boolean; session: boolean; ship: boolean; told?: boolean; standby?: string };
+type Started = PoolRunner & { scheme: number; os: Os; slot: number; size: number; jobName: string; took: boolean; ran: boolean; session: boolean; ship: boolean; told?: boolean; standby?: string; booked?: boolean; done?: boolean; dropped?: boolean };
 
 /** Which machine a runner is on: a pool slot's `pool-m<id>-` (P2's src/runner-slots.ts), else the hostname its name starts with (the longest that fits). */
 export function machineOfRunner(runner: string, pcs: readonly Pick<PoolPc, 'id' | 'hosts'>[]): number | null {
@@ -177,6 +177,12 @@ export class RunnerPool {
   private endedAt = new Map<number, number>();
   /** Pool runners (lowercase) their agent said ended or stopped, while their job may still read as running. */
   private gone = new Set<string>();
+  /** Each set's standbys that have ended (#2639): the next one's id, so its books row is its own (standbyJob). */
+  private spareGen = new Map<string, number>();
+  /** Standbys taken off GitHub whose agent hasn't said their runner stopped: their slot stays busy till it does. */
+  private leaving = new Map<string, { scheme: number; machine: number; os: Os; slot: number; at: number }>();
+  /** Standbys done with since the last look, booked by the gate: their books rows end in the next look. */
+  private spareEnded: { repo: string; job_id: number }[] = [];
   /** Each job kind's scheme, newest labels and when it was last seen or ended (#2554), for oversize(). */
   private kinds = new Map<string, PoolKind>();
   /** The OSes each machine has run pool jobs on, by its runners' names (#2554): an offline machine's OS isn't read, but it still lends. */
@@ -318,6 +324,7 @@ export class RunnerPool {
 
   /** An agent's word on a slot (src/runner-slots.ts onReport): a runner that took its job keeps its room until it is seen running; one that ended or stopped is gone. */
   onSlot(r: Pick<SlotReport, 'runner' | 'event'>) {
+    if (r.event === 'ended' || r.event === 'stopped') this.leaving.delete(r.runner);
     const rec = this.started.get(r.runner);
     if (!rec) return;
     if (r.event === 'took') {
@@ -326,7 +333,7 @@ export class RunnerPool {
     } else if (r.event === 'ended' || r.event === 'stopped') {
       // A standby stopped idle is its own idle limit, not a sign that GitHub's queue hands out nothing.
       if (r.event === 'stopped' && !rec.took && !rec.standby) this.d.backup?.idle(rec.repo, this.d.now());
-      if (rec.standby && !rec.took) this.d.gate?.release('ci', `${rec.repo}#${rec.job}`);
+      if (rec.standby) this.spareDone(rec);
       this.started.delete(r.runner);
       this.gone.add(r.runner.toLowerCase());
       this.endedAt.set(rec.machine, this.d.now());
@@ -520,6 +527,7 @@ export class RunnerPool {
       const forget = r.took ? POOL.tookMs : r.standby ? (STANDBY.idleMin + 1) * 60_000 : POOL.forgetMs;
       if ((r.ran && !running) || (!running && now - r.at >= forget)) {
         this.started.delete(r.name);
+        if (r.standby) this.spareDone(r);
         continue;
       }
       if (running) r.ran = true;
@@ -530,8 +538,17 @@ export class RunnerPool {
     }
     // Standbys (#2639): only while GitHub's lists look wrong; the first look they don't, every idle one is stopped.
     const lying = !!this.d.start && !!this.d.backup?.listsWrong();
-    for (const r of [...this.started.values()]) if (r.standby && !r.took && !r.ran && !lying) this.drop(r, "GitHub's run lists look right again");
-    const spares = lying ? this.spares(now, pcs) : [];
+    const sets = lying ? standbySets(this.kinds.values(), now) : [];
+    for (const r of [...this.started.values()]) {
+      if (!r.standby) continue;
+      // One that took a job is that job's runner now: its standby row ends, and its set gets another.
+      if (r.took || r.ran) this.spareDone(r);
+      else if (!lying) this.drop(r, "GitHub's run lists look right again");
+      else if (!sets.some((x) => x.key === r.standby)) this.drop(r, `its set is no longer among the ${STANDBY.most} most recently active`);
+    }
+    for (const [name, l] of this.leaving) if (now - l.at > (STANDBY.idleMin + 1) * 60_000) this.leaving.delete(name);
+    const spares = lying ? this.spares(now, pcs, sets) : [];
+    look.ended.push(...this.spareEnded.splice(0));
     const spareLabels = new Map(spares.map((s) => [s.job.id, s.labels]));
     const labelsOf = (repo: string, id: number) => sight.jobs.find((j) => j.repo === repo && j.id === id)?.labels ?? spareLabels.get(id) ?? [];
     // A runner not on a job yet may still be handed any waiting job its labels cover: each look it is booked as its set's
@@ -546,7 +563,8 @@ export class RunnerPool {
       const mine = new Set(r.labels.map((l) => l.toLowerCase()));
       const may = waiting.filter((j) => j.repo === r.repo && j.needs.only === undefined && labelsOf(j.repo, j.id).every((l) => mine.has(l.toLowerCase())));
       const as = may.sort((a, b) => b.needs.size - a.needs.size)[n];
-      r.size = as?.needs.size ?? r.size;
+      // A standby keeps its set's biggest size: GitHub may hand it a bigger job of its set that no list shows.
+      if (!r.standby) r.size = as?.needs.size ?? r.size;
       if (as) bookedAs.set(r.name, as);
       // GitHub hands an idle standby the waiting job of its set: no second runner is started for it.
       if (as && r.standby) covered.set(`${as.repo}#${as.id}`, r);
@@ -735,6 +753,7 @@ export class RunnerPool {
         if (typeof r !== 'string') {
           this.d.backup?.started(p.job.scheme, now);
           if (!p.job.standby) look.placed.push({ repo: p.job.repo, job_id: p.job.id, machine: p.machine });
+          else if (booked?.has(key)) r.booked = true;
           covered.set(key, r);
           stopped.delete(set);
         } else {
@@ -842,24 +861,39 @@ export class RunnerPool {
   }
 
   /** Start the job's runner in its scheme's lowest free slot, booked at once so the next look doesn't start a second, or say why none (the machine's name follows). */
-  /** Stop an idle standby (#2639): taken off GitHub, which ends its runner, out of the books, and its booking freed. */
+  /**
+   * Stop an idle standby (#2639): taken off GitHub, which ends its runner, and out of the books, its room and booking
+   * freed. Its slot stays busy until its agent says the runner stopped; one whose start hasn't answered yet is taken off
+   * again once it has.
+   */
   private drop(r: Started, why: string) {
     this.started.delete(r.name);
-    this.d.gate?.release('ci', `${r.repo}#${r.job}`);
+    r.dropped = true;
+    this.leaving.set(r.name, { scheme: r.scheme, machine: r.machine, os: r.os, slot: r.slot, at: this.d.now() });
+    this.spareDone(r);
     this.d.stop?.({ repo: r.repo, scheme: r.scheme, name: r.name });
     this.d.log(`Runner pool: stopping standby ${r.name} (${r.repo}): ${why}`);
   }
 
-  /** A standby job for each active shared-label set with no idle standby now, sized as the set's biggest usual job (#2639). */
-  private spares(now: number, pcs: readonly PoolPc[]): { job: PoolJob; labels: string[] }[] {
+  /** A standby done with (it took a job, stopped or was dropped): its booking freed, its books row ended next look, and its set's next standby a new id. */
+  private spareDone(r: Started) {
+    if (r.done || !r.standby) return;
+    r.done = true;
+    this.d.gate?.release('ci', `${r.repo}#${r.job}`);
+    if (r.booked) this.spareEnded.push({ repo: r.repo, job_id: r.job });
+    this.spareGen.set(r.standby, (this.spareGen.get(r.standby) ?? 0) + 1);
+  }
+
+  /** A standby job for each of `sets` with no idle standby now, sized as the set's biggest usual job (#2639). */
+  private spares(now: number, pcs: readonly PoolPc[], sets: readonly StandbySet[]): { job: PoolJob; labels: string[] }[] {
     const have = new Set([...this.started.values()].flatMap((r) => (r.standby && !r.took && !r.ran ? [r.standby] : [])));
-    return standbySets(this.kinds.values(), now).flatMap((set) => {
+    return sets.flatMap((set) => {
       const s = this.d.scheme(set.repo);
       if (have.has(set.key) || !s) return [];
       const needs = needsOf(set.labels, s.name, s.rust, s.tools);
       const most = Math.max(0, ...pcs.filter((m) => m.schemes.includes(s.id)).map((m) => m.cap ?? m.limit));
       needs.size = Math.max(...set.names.map((n) => learnedSize(needs.size, this.runs.get(kindOf(set.repo, n)) ?? [], needs.os, most)));
-      return [{ job: standbyJob({ ...set, scheme: s.id }, needs, now), labels: set.labels }];
+      return [{ job: standbyJob({ ...set, scheme: s.id }, needs, now, this.spareGen.get(set.key)), labels: set.labels }];
     });
   }
 
@@ -868,6 +902,7 @@ export class RunnerPool {
     const prefix = (n: number) => slotPrefix(machine, os, n);
     const busy = new Set<number>();
     for (const r of this.started.values()) if (r.scheme === job.scheme && r.machine === machine && r.os === os) busy.add(r.slot);
+    for (const l of this.leaving.values()) if (l.scheme === job.scheme && l.machine === machine && l.os === os) busy.add(l.slot);
     // One desktop job of a scheme at a time on a machine, as its one session runner was: two would draw on one screen.
     // shortcut: a desktop runner started before a server restart isn't in `started`, so one more can start beside it; track open jobs' labels if that bites.
     if (job.needs.session && [...this.started.values()].some((r) => r.scheme === job.scheme && r.machine === machine && r.session)) return 'its scheme already runs a desktop job';
@@ -919,6 +954,8 @@ export class RunnerPool {
     this.d.start!({ repo: job.repo, scheme: job.scheme, machine, os, slot, labels, job: job.id, again, ...(tag ? { standby: tag } : {}) }).then(
       (r) => {
         if (r.ok) {
+          // A standby stopped before its start answered: its runner is on GitHub only now, so it comes off again.
+          if (rec.dropped) this.d.stop?.({ repo: rec.repo, scheme: rec.scheme, name: rec.name });
           if (job.needs.session) this.noConsole.delete(machine);
           this.refused.delete(machine);
           this.slotRefused.delete(`${job.scheme}:${machine}`);

@@ -90,7 +90,10 @@ export function giveWay(placed: readonly Placed[], freed: readonly Placed[], idl
   return stop;
 }
 
-/** A set's standby as a job in the line: last, and never held for (its `since` is the look's). */
-export function standbyJob(set: StandbySet, needs: PoolJob['needs'], now: number): PoolJob {
-  return { repo: set.repo, id: standbyId(set.key), run: 0, name: `standby for ${set.labels.join(', ')}`, scheme: set.scheme, ship: false, first: false, since: now, needs, standby: set.key };
+/**
+ * A set's standby as a job in the line: last, and never held for (its `since` is the look's). `gen` counts the set's
+ * standbys that have ended, so each gets its own id and the scheduler's books a row of its own, ended with it.
+ */
+export function standbyJob(set: StandbySet, needs: PoolJob['needs'], now: number, gen = 0): PoolJob {
+  return { repo: set.repo, id: standbyId(gen ? `${set.key}#${gen}` : set.key), run: 0, name: `standby for ${set.labels.join(', ')}`, scheme: set.scheme, ship: false, first: false, since: now, needs, standby: set.key };
 }

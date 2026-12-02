@@ -68,7 +68,8 @@ export function books(rows: PoolRow[] = []) {
       }
       for (const r of l.placed) Object.assign(rows.find((x) => x.repo === r.repo && x.job_id === r.job_id)!, { placed_machine: r.machine, placed_at: l.at });
       for (const r of l.ran) Object.assign(rows.find((x) => x.repo === r.repo && x.job_id === r.job_id)!, { runner: r.runner, ran_on: r.ran_on, started_at: r.started_at, ...(r.size === undefined ? {} : { size: r.size }) });
-      for (const r of l.ended) Object.assign(rows.find((x) => x.repo === r.repo && x.job_id === r.job_id)!, { ended_at: l.at, ...(r.cores == null ? {} : { cores: r.cores }), ...(r.mem_gb == null ? {} : { mem_gb: r.mem_gb }), ...(r.trace == null ? {} : { trace: r.trace }) });
+      // As the store's UPDATE: a standby's ended booking (#2639) has no pool_jobs row.
+      for (const r of l.ended) Object.assign(rows.find((x) => x.repo === r.repo && x.job_id === r.job_id && x.ended_at === null) ?? {}, { ended_at: l.at, ...(r.cores == null ? {} : { cores: r.cores }), ...(r.mem_gb == null ? {} : { mem_gb: r.mem_gb }), ...(r.trace == null ? {} : { trace: r.trace }) });
     },
     tries: {} as Record<string, PoolTries>,
     poolTries() {

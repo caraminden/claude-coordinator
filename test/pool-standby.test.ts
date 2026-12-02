@@ -7,6 +7,7 @@ import type { GateAsk } from '../src/sched-gate.ts';
 import { idleOf, SLOT_IDLE_MS } from '../public/runner-agent.mjs';
 import { POOL_NAME } from '../src/runner-slots.ts';
 import { job, MIN, NOW, PEEK, pc, poolWorld, TOC } from './pool-fixtures.ts';
+import { until } from './wait.ts';
 
 const HOUR = 60 * MIN;
 const kind = (repo: string, name: string, labels: string[], last = NOW, scheme = PEEK) => ({ repo, name, scheme, labels, last });
@@ -214,6 +215,87 @@ test('backup on: a standby per active set, booked through the gate; it gives way
   }
   assert.equal(w.starts.length, 5);
   assert.equal(w.stops.length, stopsBefore + 1);
+});
+
+test('a standby stopped before its start answered comes off GitHub again once it does; its slot stays busy till its runner stops, and its books row ends', async () => {
+  const w = world();
+  w.pool.pass(w.sight([w.j(w.toc, 1, { status: 'in_progress', runner: 'elsewhere-1' }), w.j(w.peek, 2, { status: 'in_progress', runner: 'elsewhere-2' })]));
+  w.tick(15_000);
+  w.set(true);
+  w.pool.pass(w.sight([]));
+  assert.equal(w.starts.length, 2);
+  const first = [...w.names];
+  const firstKeys = w.asks.filter(isStandby);
+  // The backup goes off before the agent answered either start.
+  w.set(false);
+  w.tick(15_000);
+  w.pool.pass(w.sight([]));
+  assert.deepEqual(w.stops, first);
+  for (const a of w.answers.splice(0)) a({ ok: true, output: 'started' });
+  await until('both taken off again', () => w.stops.length === 4);
+  assert.deepEqual(w.stops, [...first, ...first], 'taken off again once they are on GitHub');
+  // Their books rows end with them.
+  const ended = w.store.looks.flatMap((l) => l.ended.map((e) => `${e.repo}#${e.job_id}`));
+  assert.deepEqual(ended.filter(isStandby).sort(), [...firstKeys].sort());
+  // On again: their runners haven't stopped yet, so the new standbys take the next slot, with ids of their own.
+  w.set(true);
+  w.tick(15_000);
+  w.pool.pass(w.sight([]));
+  assert.equal(w.starts.length, 4);
+  assert.deepEqual(
+    w.starts.slice(2).map((s) => s.slot),
+    [2, 2],
+  );
+  const secondKeys = w.asks.filter(isStandby).slice(2);
+  assert.equal(secondKeys.length, 2);
+  assert.ok(
+    secondKeys.every((k) => !firstKeys.includes(k)),
+    'a new standby is booked under its own key',
+  );
+  for (const a of w.answers.splice(0)) a({ ok: true, output: 'started' });
+  // The old runners stop: their slots are free again (shown by a third round after these two are taken off).
+  for (const n of first) w.pool.onSlot({ runner: n, event: 'stopped' });
+  w.set(false);
+  w.tick(15_000);
+  w.pool.pass(w.sight([]));
+  for (const n of w.names.slice(2)) w.pool.onSlot({ runner: n, event: 'stopped' });
+  w.set(true);
+  w.tick(15_000);
+  w.pool.pass(w.sight([]));
+  assert.deepEqual(
+    w.starts.slice(4).map((s) => s.slot),
+    [1, 1],
+  );
+});
+
+test(`only the ${STANDBY.most} most recently active sets keep a standby: one whose set falls out stops`, () => {
+  const most = STANDBY.most;
+  STANDBY.most = 1;
+  try {
+    const w = world();
+    w.pool.pass(w.sight([w.j(w.toc, 1, { status: 'in_progress', runner: 'elsewhere-1' })]));
+    w.tick(15_000);
+    w.pool.pass(w.sight([w.j(w.peek, 2, { status: 'in_progress', runner: 'elsewhere-2' })]));
+    w.tick(15_000);
+    w.set(true);
+    w.pool.pass(w.sight([]));
+    assert.deepEqual(
+      w.starts.map((s) => s.repo),
+      [w.peek],
+    );
+    for (const a of w.answers.splice(0)) a({ ok: true, output: 'started' });
+    // The toc set runs a job: it is the newest now, so the peek standby makes way for its.
+    w.tick(15_000);
+    w.pool.pass(w.sight([w.j(w.toc, 3, { status: 'in_progress', runner: 'elsewhere-3' })]));
+    assert.deepEqual(w.stops, [w.names[0]]);
+    assert.ok(w.logs.some((l) => l.includes('no longer among the 1 most recently active')));
+    assert.deepEqual(
+      w.starts.slice(1).map((s) => s.repo),
+      [w.toc],
+    );
+  } finally {
+    STANDBY.most = most;
+  }
 });
 
 test('the runner agent keeps a standby 15 minutes idle; every other runner 2', () => {

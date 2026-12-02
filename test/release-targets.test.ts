@@ -2704,6 +2704,12 @@ test("#2603: main's own CI run in flight lists its jobs on the card as the Ship 
     v.next?.changes.every((c) => !('ci' in c)),
     'the list goes on the release, not on each of its changes',
   );
+  // Every run main kept skipped test 1's work: a test 1 in flight that is testing has no usual, not the 14 s of one that skipped it.
+  const lightOnly = [run(7, 'in_progress', null, now - 7 * m), run(6, 'completed', 'success', now - 60 * m, now - 50 * m)];
+  const onlyLight = new CiPackageReader({ store, finder: finderOf([t]), actions: fakeActions(lightOnly, jobs).actions, now: () => now });
+  await onlyLight.refresh();
+  const t1Light = onlyLight.read()[0].next?.ci?.jobs.find((j) => j.name === 'test 1');
+  assert.deepEqual([t1Light?.usual, t1Light?.pace], [null, 'ok'], 'no usual from runs that skipped the step it is on');
   // Once the run has ended (or before it lists a job), no list.
   jobs[7] = [];
   const bare = new CiPackageReader({ store, finder: finderOf([t]), actions, now: () => now });

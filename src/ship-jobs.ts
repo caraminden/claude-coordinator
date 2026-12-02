@@ -139,9 +139,10 @@ type RunWithJobs = { run: Pick<Run, 'id' | 'status'>; all?: Job[] };
  * Each job's usual length on a branch, s, by name (#2603): the median of its newest green runs that did their work. A
  * repo's job may skip its work on main when its commit already passed as a ship (Peek's test jobs take 14 s there): such
  * a run skipped a step that another green run of the same job ran, so it is left out. A job with no green run in the
- * newest WORKED_SCAN finished runs has no usual.
+ * newest WORKED_SCAN finished runs has no usual. `did`: the steps those runs did, so a job in flight doing a step none of
+ * them did (every run in the window skipped its work) is judged by no usual, not by the light runs' seconds.
  */
-export function workedUsuals(runs: RunWithJobs[]): Map<string, number> {
+export function workedUsuals(runs: RunWithJobs[]): Map<string, { usual: number; did: Set<string> }> {
   const took = new Map<string, { s: number; skipped: string[] }[]>();
   const ran = new Map<string, Set<string>>();
   for (const r of runs.filter((x) => x.run.status === 'completed' && x.all).slice(0, WORKED_SCAN)) {
@@ -155,7 +156,7 @@ export function workedUsuals(runs: RunWithJobs[]): Map<string, number> {
       took.set(j.name, [...(took.get(j.name) ?? []), { s, skipped: steps.flatMap((x) => (x.conclusion === 'skipped' ? [x.name] : [])) }]);
     }
   }
-  const out = new Map<string, number>();
+  const out = new Map<string, { usual: number; did: Set<string> }>();
   for (const [name, list] of took) {
     const did = ran.get(name)!;
     const u = median(
@@ -164,7 +165,7 @@ export function workedUsuals(runs: RunWithJobs[]): Map<string, number> {
         .slice(0, WORKED_TAKE)
         .map((t) => t.s),
     );
-    if (u != null) out.set(name, Math.round(u));
+    if (u != null) out.set(name, { usual: Math.round(u), did });
   }
   return out;
 }
@@ -172,7 +173,12 @@ export function workedUsuals(runs: RunWithJobs[]): Map<string, number> {
 /** A branch's run in flight as its Releases card's job list (#2603, the Ship stage's list): null before the run lists a job. `runs`: the branch's newest runs, for usuals. */
 export function mainCi(slug: string, r: RunWithJobs, runs: RunWithJobs[], now: number, poolWhy?: PoolWhy, machineOf?: (runner: string) => string | undefined): ShipCi | null {
   if (!r.all?.length) return null;
-  const usual = workedUsuals(runs);
-  const jobs = shipJobs(slug, r.all, (j) => usual.get(j.name) ?? null, now, poolWhy, machineOf);
+  const worked = workedUsuals(runs);
+  const usual = (j: Job) => {
+    const w = worked.get(j.name);
+    const doing = ((j.steps ?? []) as Step[]).filter((x) => x.status === 'in_progress' || x.conclusion === 'success');
+    return w && !doing.some((x) => !w.did.has(x.name)) ? w.usual : null;
+  };
+  const jobs = shipJobs(slug, r.all, usual, now, poolWhy, machineOf);
   return jobs.length ? { runs: [{ id: r.run.id, url: `https://github.com/${slug}/actions/runs/${r.run.id}` }], jobs } : null;
 }

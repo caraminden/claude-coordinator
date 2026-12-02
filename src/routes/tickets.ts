@@ -17,7 +17,7 @@ import { cardLabel } from '../card-links.ts';
 import { cardTwin } from '../card-twins.ts';
 import { checkNeed } from '../needs.ts';
 import { armForCi, type Card, mergeCard, postCard, replyToKey, tellTaskmaster } from '../ci-armed.ts';
-import { addRunnerWaiter } from '../ci-health.ts';
+import { addRunnerWaiter } from '../runners-back.ts';
 import { runnerLabel, schemeLabels } from '../ci-runner.ts';
 import { probeCardAnswered } from './runner-probe.ts';
 import { CLAUDE_MODELS, pickReason } from '../../public/model-table.js';

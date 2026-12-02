@@ -3,7 +3,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { Auth } from '../src/auth.ts';
-import { runnerWaiters } from '../src/ci-health.ts';
+import { runnerWaiters } from '../src/runners-back.ts';
 import { Store } from '../src/db.ts';
 import { deliveriesOf } from '../src/outbox.ts';
 import { bootServer, PASSWORD, SECRET, type Booted, tempRoot } from './helpers.ts';

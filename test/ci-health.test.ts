@@ -13,8 +13,6 @@ import {
   CiHealth,
   humanText,
   taskmastersFor,
-  addRunnerWaiter,
-  runnerWaiters,
   HUNG_MS,
   bundleTitle,
   deadGroups,
@@ -44,8 +42,8 @@ import {
   RED_FIX_MS,
   type LandState,
   runMinion,
-  registerRunnersBack,
 } from '../src/ci-health.ts';
+import { addRunnerWaiter, registerRunnersBack, runnerWaiters } from '../src/runners-back.ts';
 import { deliveriesOf, Outbox, type OutboxRunner } from '../src/outbox.ts';
 import { fake } from './typed.ts';
 import { Contraptions } from '../src/contraptions.ts';

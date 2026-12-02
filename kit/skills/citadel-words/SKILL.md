@@ -67,7 +67,7 @@ Code: `machine`, `mcp__<name>-ws`
 
 **Lend**:
 A person letting a scheme use their Machine: for its turns, its CI jobs or its tools. The owner sets the limits and can take it back.
-Code: `lent`, `propose_machine_lend`, `runs_on`
+Code: `propose_machine_lend`, `src/machine-lend.ts`
 
 **Need**:
 One thing a minion's turns can't do their work without where they run: a command on PATH, a path, or `windows` (its scheme's lent Windows tools). Its turns go only where every need is met; the scheme has needs of its own too ("Machine needs" in its settings).
@@ -148,8 +148,8 @@ Code: `pending-deploy`, `deploy`
 A build people install (an APK, a desktop app) that its people can now get. Shipped is not released.
 
 **Releases**:
-The one page for a scheme's ship line, CI and status, opened on the scheme you're in. Not the same as Released, which is about a build people install.
-Code: `releases` page, `public/project.js`
+The one page for a scheme's ship line, CI, test health and status, opened on the scheme you're in. Not the same as Released, which is about a build people install.
+Code: `public/ci.js`, `public/releases.js`
 
 **Merge**:
 Only a Plot member's work going into the Plot's branch ("merged into Plot 3"), or a raw git step. Onto main is ship.
@@ -289,7 +289,7 @@ A Grunt that judges finished work blind against a scheme's rubric.
 
 **Rubric**:
 What a critic or reviewer judges work against, one per kind of work. The scheme's rubrics are switched on and off on its Reviewers and critics page.
-Code: `review_set`, `review-set/`
+Code: `review_set`, `src/review-set.ts`
 
 **Reviewers and critics**:
 The scheme settings page listing the rubrics and reviewers that judge its work.

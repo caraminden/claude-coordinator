@@ -369,3 +369,67 @@ test('fast mode: the kit type check a fresh scheme has runs on the rebase and re
   assert.equal(own.status, 1, own.stderr);
   assert.match(own.stderr, /smoke: running test ! -e red on ticket\/1-x rebased onto main/);
 });
+
+// #2621 (Peek Auras #1189): #1177 and #1179 each passed the smoke check alone and shipped 8 s apart; together they broke
+// tsc on main. A second fast ship lands from inside this one's FAST_CHECK (the mover), so main moves between the smoke
+// check's rebase and this ship's turn at the head: the smoke check runs again on the final rebase and refuses there.
+function moverSetup(check: string) {
+  const local = `FAST_CHECK='echo run >>"$RUNS"; bash "$MOVER"; ${check}'\n`;
+  const r = setup('false', { SMOKE_CMD: 'true' }, local);
+  const wt2 = join(r.dir, 'wt2');
+  git(r.main, 'worktree', 'add', '-q', '-b', 'ticket/7-other', wt2);
+  writeFileSync(join(wt2, 'x1.txt'), 'one\n');
+  git(wt2, 'add', '-A');
+  git(wt2, 'commit', '-qm', '#7: x1');
+  const mover = join(r.dir, 'mover.sh');
+  // Only the first run moves main, by landing ticket/7-other; its own smoke check runs this again and does nothing.
+  writeFileSync(mover, `[ -e "$MOVED" ] && exit 0\ntouch "$MOVED"\ncd "${wt2}/tools" && bash "${wt2}/tools/land.sh" >"$MOVE_LOG" 2>&1 6>&- 7>&- 8>&- 9>&-\necho "the other ship: exit $?" >>"$MOVE_LOG"\n`);
+  const extra = { LAND_FAST: '1', MOVER: mover, MOVED: join(r.dir, 'moved'), MOVE_LOG: join(r.dir, 'move.log'), RUNS: join(r.dir, 'runs') };
+  const runs = () => readFileSync(extra.RUNS, 'utf8').split('\n').filter(Boolean).length;
+  const moveLog = () => readFileSync(extra.MOVE_LOG, 'utf8');
+  return { ...r, extra, runs, moveLog };
+}
+
+test('fast mode: two ships that each pass the smoke check alone but fail together: the second is refused before main moves, naming the first', () => {
+  // Red only with both x1.txt (the other ship's) and x2.txt (this one's).
+  const r = moverSetup('! { [ -e x1.txt ] && [ -e x2.txt ]; }');
+  r.commit(r.wt, 'x2.txt', 'two\n');
+  const res = r.run(r.extra);
+  assert.match(r.moveLog(), /the other ship: exit 0/, r.moveLog());
+  const moved = git(r.main, 'rev-parse', 'main');
+  assert.equal(git(r.main, 'log', '-1', '--format=%s', 'main'), '#7: x1', 'the other ship landed while this one smoked');
+  assert.equal(res.status, 1, res.stderr);
+  assert.match(res.stderr, /smoke: the check passed on the rebased branch/, 'alone, it passed');
+  assert.match(res.stderr, /smoke again: main moved since the smoke check \(on [0-9a-f]{12}\), by [0-9a-f]+ "#7: x1", so the smoke check runs on this rebase/);
+  assert.match(res.stderr, /smoke: main moved since the smoke check \(on [0-9a-f]{12}\), by [0-9a-f]+ "#7: x1", and the smoke check fails on this branch rebased onto it/);
+  assert.equal(git(r.main, 'rev-parse', 'main'), moved, 'main is where the other ship left it');
+  assert.equal(r.runs(), 3, "its smoke, the other ship's, and its own again");
+});
+
+test('fast mode: main moved but the two pass together: the smoke check runs again and it ships', () => {
+  const r = moverSetup('! { [ -e x1.txt ] && [ -e never.txt ]; }');
+  r.commit(r.wt, 'x2.txt', 'two\n');
+  const res = r.run(r.extra);
+  assert.equal(res.status, 0, res.stderr);
+  assert.match(res.stderr, /smoke again: passed in \d+ s/);
+  assert.equal(git(r.main, 'log', '-2', '--format=%s', 'main'), 'x2.txt: two\n#7: x1');
+});
+
+test('fast mode: when main did not move since the smoke check, nothing runs again, with FAST_CHECK or SMOKE_CMD alone', () => {
+  const r = moverSetup('true');
+  writeFileSync(r.extra.MOVED, ''); // the mover does nothing: main stays put
+  r.commit(r.wt, 'x2.txt', 'two\n');
+  const res = r.run(r.extra);
+  assert.equal(res.status, 0, res.stderr);
+  assert.doesNotMatch(res.stderr, /smoke again/);
+  assert.equal(r.runs(), 1, 'FAST_CHECK ran once, in the smoke check');
+
+  // No FAST_CHECK: no early check either, so what the smoke saw is main's tip as it began.
+  const s = setup('false', { SMOKE_CMD: 'echo run >>"$RUNS"' }, "FAST_CHECK=''\n");
+  s.commit(s.wt, 'b.txt', 'b\n');
+  const runs = join(s.dir, 'runs');
+  const plain = s.run({ LAND_FAST: '1', RUNS: runs });
+  assert.equal(plain.status, 0, plain.stderr);
+  assert.doesNotMatch(plain.stderr, /smoke again/);
+  assert.equal(readFileSync(runs, 'utf8'), 'run\n');
+});

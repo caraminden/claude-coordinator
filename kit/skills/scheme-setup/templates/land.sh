@@ -44,6 +44,8 @@
 #    doesn't refuse; a file's id stands for every test in it. A check that timed out, or a CI workflow still running,
 #    is never waived. With no SMOKE_CMD (or LAND_SMOKE=0) fast mode is off: a land with no check at all takes the gate.
 #    A fast land still runs FAST_CHECK, the quick gates (the type check, the size budget), on its rebase, in step 0.
+#    When $BRANCH has moved since its smoke check, SMOKE_CMD and FAST_CHECK run again on the final rebase before it ships,
+#    and a red there is refused naming what moved $BRANCH: two ships can each pass alone and fail together (#2621).
 # 0. The smoke check, before it gets in line, so what fails in seconds never holds the line: whether the rebase onto
 #    main would conflict (git merge-tree), commit titles, then SMOKE_CMD, the scheme's quick check, if it sets one, then (EARLY_CHECK)
 #    CHECK_LIGHT on the branch rebased onto main, so a red light check is refused before the line too. A fail says
@@ -2277,6 +2279,43 @@ titles() {
   fi
 }
 
+# fast_recheck <commit>: a fast land's smoke checks (SMOKE_CMD, then FAST_CHECK) again, on this rebase onto <commit>,
+# when <commit> isn't the one the smoke check saw: its rebase's (early_on), else $BRANCH's tip as it began (smoke_on).
+# Two ships that
+# each pass alone can fail together: Peek Auras #1177 and #1179 each added the same key, shipped 8 s apart, and main
+# failed tsc until a fix (2026-12-01, Peek #1189). Unmoved, nothing runs again. Under SMOKE_TIMEOUT, as the smoke;
+# 1 (blocked set) on a red, naming the commits that moved $BRANCH.
+fast_recheck() {
+  local want=$1 on=${early_on:-$smoke_on} cmd='' log rc=0 t1=$SECONDS moved n
+  [ -n "$FAST" ] && [ -n "$on" ] && [ "$want" != "$on" ] || return 0
+  [ -z "$SMOKE_CMD" ] || cmd="{ $SMOKE_CMD"$'\n}'
+  [ -z "$FAST_CHECK" ] || [ "$FAST_CHECK" = "$SMOKE_CMD" ] || cmd+="${cmd:+ && }{ $FAST_CHECK"$'\n}'
+  [ -n "$cmd" ] || return 0
+  n=$(git rev-list --no-merges --count "$on..$want")
+  moved=$(git log --no-merges --format='%h "%s"' -n 3 "$on..$want" | sed ':a;N;$!ba;s/\n/, /g')
+  [ "$n" -le 3 ] || moved+=" and $((n - 3)) more"
+  if [ "$Q_AHEAD" = 0 ]; then moved="$BRANCH moved since the smoke check (on ${on:0:12}), by $moved"
+  else moved="$Q_PREDNAME's commit, which it sits on in line, adds $moved since the smoke check (on ${on:0:12})"; fi
+  queue_phase "re-running the smoke check: $BRANCH moved"
+  say "smoke again: $moved, so the smoke check runs on this rebase onto ${want:0:12}"
+  log="$state/land-smoke-${branch//\//-}.log"
+  timeout -k 10 "$SMOKE_TIMEOUT" bash -c "$cmd" >"$log" 2>&1 9>&- 7>&- 6>&- || rc=$?
+  if [ "$rc" = 0 ]; then
+    say "smoke again: passed in $((SECONDS - t1)) s"
+    return 0
+  fi
+  if [ "$rc" = 124 ] || [ "$rc" = 137 ]; then
+    echo "land: the smoke check ran past ${SMOKE_TIMEOUT}s and was stopped: something in it hung" >>"$log"
+  elif known_red "smoke again: the smoke check" <"$log"; then
+    return 0
+  fi
+  tail -n 40 "$log" >&2
+  keep=${bare:-$(git rev-parse HEAD)}
+  blocked_log="smoke again · $branch · on ${want:0:12} · $(first_error <"$log")"
+  blocked="smoke: $moved, and the smoke check fails on this branch rebased onto it (full log: $log), though it passed alone, so $BRANCH is untouched. The two changes clash: rebase onto $BRANCH, fix it, re-test, commit, then run this again"
+  return 1
+}
+
 # The branch as it was, rebased onto <commit> and checked: sets base, and tip when it passed (with the
 # CI gate on, CI then runs on it), or blocked when it can't sit on that commit.
 build() {
@@ -2366,6 +2405,7 @@ build() {
   guards || return 0
   if [ -z "$chk" ]; then
     [ -n "$FAST" ] || say "lane $lane runs no check"
+    fast_recheck "$want" || return 0
   elif [ -n "$reuse" ]; then
     say "the check passed on this same rebase before the line and $BRANCH hasn't moved since, so it doesn't run again"
   else
@@ -2766,7 +2806,7 @@ leave() {
 # The early check (EARLY_CHECK, the header's step 0): CHECK_LIGHT as early_cmd, or '' none: off, not a plain land, a
 # fast land, no CHECK_LIGHT, or a lane whose check is neither CHECK nor CHECK_LIGHT (none, or a CHECK_<LANE> of its
 # own). A merge into a build and a build itself never run it. A fast land runs FAST_CHECK there instead, EARLY_CHECK or not.
-early_cmd='' early_on='' early_tree='' early_tip='' early_bare=''
+early_cmd='' early_on='' early_tree='' early_tip='' early_bare='' smoke_on=''
 early_plan() {
   local lane=full why v chk=$CHECK
   if [ -n "$FAST" ]; then early_cmd=$FAST_CHECK && return 0; fi
@@ -2850,6 +2890,7 @@ smoke_red() { retro_log "smoke · $branch · $1 · $((SECONDS - t0))s"; }
 # The smoke check (step 0): before the line, so what fails in seconds never waits in it.
 smoke() {
   local t0=$SECONDS out rc=0 passed=1
+  smoke_on=$(git rev-parse "refs/heads/$BRANCH") # what it saw, unless the early check's rebase sees a newer one (fast_recheck)
   say "smoke: checking $branch before it queues"
   early_conflict "$pre" "before the line" || refuse "smoke: it conflicts with $BRANCH, before the line ($((SECONDS - t0)) s), so nothing landed and nobody waited on it. Fix it, re-test, commit, then run this again"
   # Commit titles, again on the rebased commit: here without the same patches on main, and land_under's (#1983); one the rebase would empty is named.

@@ -233,7 +233,7 @@ test('any public/ change picks the boot-check test', () => {
 test("Citadel's map picks the tests the named misses broke (#2615)", () => {
   const picks = (p: string) => affected(map, [p], tracked, repo).run.map((r) => r.test);
   const cases: [string, string][] = [
-    ['tools/land/format.sh', 'test/fmt.test.ts'],
+    ['tools/land/ci.sh', 'test/fmt.test.ts'],
     ['tools/run-tests.sh', 'test/run-tests-scope.test.ts'],
     ['src/routes/ci-pool.ts', 'test/lending-lists.test.ts'],
     ['src/routes/ci-pool.ts', 'test/scheme-sources.test.ts'],

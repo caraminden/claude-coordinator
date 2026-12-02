@@ -14,7 +14,7 @@ import type { Job, Run } from './ci-health.ts';
 import type { FlakeFix, Project, Store } from './db.ts';
 import { classifyFlake } from './flake-evidence.ts';
 import { thrown } from './thrown.ts';
-import { ALARM_QUIET_MS, ALARM_WINDOW_MS, branchShippedAt, FLAKE_REPEAT, sameFlake, suspectCommits, fileChangedAt, FLAKE_REPEAT_MS, FLAKE_WINDOW_MS, cleanRuns, flakeBrief, parseRetroFlakes } from './flakes.ts';
+import { ALARM_QUIET_MS, ALARM_WINDOW_MS, afterFix, branchShippedAt, FLAKE_REPEAT, type FixCut, sameFlake, suspectCommits, fileChangedAt, FLAKE_REPEAT_MS, FLAKE_WINDOW_MS, cleanRuns, flakeBrief, holdsFix, latestFix, parseRetroFlakes } from './flakes.ts';
 
 /** A log line within this of a counted sighting of the same file is that sighting: a land counts at its end, the log at the flake. */
 /** Minions one scheme's pass starts at most. */
@@ -32,6 +32,22 @@ export function intermittentTier(): { model: string; effort: string } {
   return { model: row.model, effort: row.effort };
 }
 
+/** A file's latest fix from the scheme's repo (src/flakes.ts latestFix), its flake-fix minion's branch included; null with no repo. */
+export function repoFix(store: Store): (project: Project, file: string, fix: FlakeFix | undefined) => Promise<FixCut | null> {
+  return (p, file, fix) => (p.repo_dir ? latestFix(p.repo_dir, file, fix?.ticket_id == null ? null : store.getTicket(fix.ticket_id)?.branch) : Promise.resolve(null));
+}
+
+/**
+ * The sightings of `file` since `since` that count against it (#2640): only those on code holding its latest fix. The Test
+ * health tab's counts and the auto-start and reopen below all read this; the older rows are kept, as `before`.
+ */
+export async function countedSightings(store: Store, project: Project, file: string, since: number, land = false, fixOf = repoFix(store)) {
+  const rows = store.flakeSightings(project.id, file, since, land);
+  const cut = rows.length ? await fixOf(project, file, store.flakeFix(project.id, file)) : null;
+  const kept = await afterFix(rows, cut, (fix, commit) => (project.repo_dir ? holdsFix(project.repo_dir, fix, commit) : Promise.resolve(null)));
+  return { kept, before: rows.length - kept.length, fixAt: cut?.at ?? null };
+}
+
 export interface FlakeFixDeps {
   store: Store;
   /** The scheme's shared folder, where retro-log/ is; null for a scheme with none. */
@@ -41,8 +57,10 @@ export interface FlakeFixDeps {
   /** The flake-proof workflow's runs on a branch, and a run's jobs (CiHealth.workflowRuns and runJobs); null when GitHub won't say. */
   runs: (project: Project, branch: string) => Promise<Run[] | null>;
   jobs: (project: Project, run: Run) => Promise<Job[] | null>;
-  /** When the test file last changed on main (ms; default: git log in the scheme's repo). Sightings before it don't count toward a new fix (#1219). */
+  /** When the test file last changed on main (ms; default: git log in the scheme's repo): the same-flake alarm counts only sightings after it (#1219). */
   changedAt?: (project: Project, file: string) => Promise<number | null>;
+  /** The file's latest fix (default: repoFix): the auto-start and the reopen count only sightings on code holding it (#2640). */
+  fixOf?: (project: Project, file: string, fix: FlakeFix | undefined) => Promise<FixCut | null>;
   /** Wake the scheme's Taskmaster with the same-flake alarm (#1245); true once the send went through. */
   wake?: (project: Project, text: string) => boolean;
   /** When main first held a fix minion's branch tip (ms); null when it isn't on main, undefined when it can't tell (default: git in the scheme's repo, #1521). */
@@ -226,15 +244,15 @@ export class FlakeFixes {
     for (const file of store.flakeFiles(project.id, now - FLAKE_REPEAT_MS, true)) {
       if (started >= MAX_STARTS_PER_PASS) break; // the first pass after a deploy reads 14 days of log: the rest start on the next passes
       const fix = store.flakeFix(project.id, file);
-      const sights = store.flakeSightings(project.id, file, now - FLAKE_REPEAT_MS, true);
       let id: number | null = null;
       const owner = this.owner(project, file, fix);
       if (fix && owner) continue;
+      if (!fix && store.flakeSightings(project.id, file, now - FLAKE_REPEAT_MS, true).length < FLAKE_REPEAT) continue; // no git for a file that can't start one
+      // Only sightings on code holding the file's latest fix count (#2640, #1189): older ones were of the file as it was.
+      const { kept } = await countedSightings(store, project, file, now - FLAKE_WINDOW_MS, true, this.d.fixOf ?? repoFix(store));
+      const sights = kept.filter((r) => r.at >= now - FLAKE_REPEAT_MS).map((r) => r.at);
       if (!fix) {
         if (sights.length < FLAKE_REPEAT) continue;
-        // Sightings from before the file's newest commit were of the file as it was: a fix may already have shipped (#1189). Only newer ones count.
-        const changed = await (this.d.changedAt ?? ((p, f) => (p.repo_dir ? fileChangedAt(p.repo_dir, f) : Promise.resolve(null))))(project, file);
-        if (changed != null && sights.filter((t) => t > changed).length < FLAKE_REPEAT) continue;
         // A minion a person already started from the tab's button owns it: record the fix on that one, start no second.
         if (owner) {
           store.addFlakeFix(project.id, file, owner.id, now);
@@ -261,8 +279,7 @@ export class FlakeFixes {
         id = fix.id;
       }
       try {
-        const count = store.flakeCounts(project.id, now - FLAKE_WINDOW_MS, 1000, true).find((f) => f.file === file)?.count ?? sights.length;
-        const m = await this.d.start(project, { ...flakeBrief(file, count, store.flakeDetails(project.id, file)), ...intermittentTier() });
+        const m = await this.d.start(project, { ...flakeBrief(file, kept.length, store.flakeDetails(project.id, file)), ...intermittentTier() });
         store.updateFlakeFix(id, { ticket_id: m.id });
         started++;
       } catch (err) {

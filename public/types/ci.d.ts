@@ -32,8 +32,10 @@ export interface FlakeFile {
   ticketId: number | null;
   messages: { message: string; test: string; cls: string; count: number }[];
   none: number;
+  /** Sightings from code older than the file's latest fix (#2640): kept, not counted. */
   before: number;
-  changedAt: number | null;
+  /** When its latest fix was committed; null when the scheme's repo can't say. */
+  fixAt: number | null;
   fix: FlakeFix | null;
   minion: number | null;
   lastMinion: number | null;
@@ -70,6 +72,8 @@ export interface LandReds {
 export interface TestHealth {
   fast: FastModeView | null;
   flakes: FlakeFile[];
+  /** Files whose every sighting in 14 days came from code older than their latest fix (#2640): shown behind a toggle, counted nowhere. */
+  beforeFix: { file: string; before: number; fixAt: number | null; last: number }[];
   landReds: LandReds | null;
   sweeps?: SweepNight[];
   now: number;

@@ -38,9 +38,9 @@ export const flakeQueries = {
     return !!this.db.prepare(`SELECT 1 FROM flake_events WHERE project_id = ? AND file = ? AND at BETWEEN ? AND ? ${NOT_CLOUD} LIMIT 1`).get(projectId, file, at - tolMs, at + tolMs);
   },
 
-  /** Sighting times of `file` since `since`, oldest first; `land`: only those made off the cloud (a fix minion's count, #2187). */
-  flakeSightings(this: Store, projectId: number, file: string, since: number, land = false): number[] {
-    return (this.db.prepare(`SELECT at FROM flake_events WHERE project_id = ? AND file = ? AND at >= ? ${land ? NOT_CLOUD : ''} ORDER BY at`).all(projectId, file, since) as { at: number }[]).map((r) => r.at);
+  /** Sightings of `file` since `since`, oldest first, with the commit each ran on (most have none: the retro log's) and whether a cloud sweep made it; `land`: only those made off the cloud (a fix minion's count, #2187). */
+  flakeSightings(this: Store, projectId: number, file: string, since: number, land = false): { at: number; commit: string | null; cloud: number }[] {
+    return this.db.prepare(`SELECT at, commit_sha AS 'commit', source = '${CLOUD_SOURCE}' AS cloud FROM flake_events WHERE project_id = ? AND file = ? AND at >= ? ${land ? NOT_CLOUD : ''} ORDER BY at, id`).all(projectId, file, since) as { at: number; commit: string | null; cloud: number }[];
   },
 
   /** Files with a sighting since `since`; `land`: one made off the cloud. */

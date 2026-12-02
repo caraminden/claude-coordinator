@@ -41,6 +41,13 @@ function repo(name: string, fixAt: number) {
   return { dir, old, fix, stale };
 }
 
+/** A scheme whose repo is `dir`. */
+function scheme(name: string, dir: string) {
+  const p = store.createProject(name, null);
+  store.setProjectRepoDir(p.id, dir);
+  return store.getProject(p.id)!;
+}
+
 const sight = (projectId: number, commit: string | null, at: number) => store.addFlakeEvents(projectId, null, commit, at, [{ file: FILE, source: 'in CI', detail: '' }]);
 
 async function health(projectId: number, repoDir: string) {
@@ -49,14 +56,14 @@ async function health(projectId: number, repoDir: string) {
   const res = { destroyed: false, writeHead() {}, end: (b: Buffer | string) => (body += b), setHeader() {}, on() {} };
   const app = { store, dataDir: root, ciHealth: null, fastMode: null };
   const project = { ...store.getProject(projectId)!, repo_dir: repoDir, land_mode: 'land' };
-  await route.handler({ res, app, project } as Parameters<typeof route.handler>[0]);
+  await route.handler({ res, app, project } as never);
   return JSON.parse(body) as { flakes: { file: string; count: number; before: number }[]; beforeFix: { file: string; before: number }[] };
 }
 
 test("the Test health tab counts a file's sightings only on code holding its latest fix; the older ones are counted apart", async () => {
   const now = Date.now();
   const r = repo('tab', now - 2 * HOUR);
-  const p = store.createProject('Tab', r.dir);
+  const p = scheme('Tab', r.dir);
   for (const h of [1.5, 1, 0.5]) sight(p.id, r.stale, now - h * HOUR); // after the fix in time, but on a branch without it
   sight(p.id, null, now - 3 * HOUR); // no commit, before the fix's time
   sight(p.id, r.old, now - 4 * HOUR);
@@ -81,7 +88,7 @@ test("the Test health tab counts a file's sightings only on code holding its lat
 test('the auto-start counts only sightings on code holding the fix: pre-fix ones start no minion, three after it start one', async () => {
   const now = Date.now();
   const r = repo('start', now - 2 * HOUR);
-  const p = store.createProject('Start', r.dir);
+  const p = scheme('Start', r.dir);
   for (const h of [1.5, 1, 0.5]) sight(p.id, r.stale, now - h * HOUR);
   sight(p.id, null, now - 3 * HOUR);
   const started: string[] = [];
@@ -105,7 +112,7 @@ test('the auto-start counts only sightings on code holding the fix: pre-fix ones
 test('a held fix reopens only on a sighting from code holding its fix', async () => {
   const now = Date.now();
   const r = repo('held', now - 2 * HOUR);
-  const p = store.createProject('Held', r.dir);
+  const p = scheme('Held', r.dir);
   const done = store.createTicket({ project_id: p.id, title: 'old fix', permission_mode: 'x', created_by: 'T' });
   store.updateTicket(done.id, { status: 'closed' });
   store.addFlakeFix(p.id, FILE, done.id, now - 6 * HOUR, { state: 'held', held_at: now - 3 * HOUR });

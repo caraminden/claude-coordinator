@@ -17,6 +17,68 @@ export function fileChangedAt(repoDir: string, file: string): Promise<number | n
 }
 
 /**
+ * A file's latest fix (#2640): a commit on main and its commit time. A sighting counts against the file only if it ran on
+ * code holding it: twice (Nov 25, Dec 2) fix minions started on files whose every red came from code older than a fix
+ * already on main. The time is the commit's, not when main took it: land.sh rebases a ship just before, and main's reflog
+ * here is too short to date older fixes.
+ */
+export interface FixCut {
+  sha: string | null;
+  at: number;
+}
+
+const fileFixes = new Map<string, { read: number; cut: FixCut | null }>();
+/** How long a file's newest commit is kept: the Test health tab reads every flaky file's (a hundred or so) on each load, and main moves only on a ship. */
+const FILE_FIX_TTL_MS = 60_000;
+/** `file`'s newest commit on main, or null when git can't say. */
+export async function fileFix(repoDir: string, file: string, now = Date.now()): Promise<FixCut | null> {
+  const key = `${repoDir}\0${file}`;
+  const kept = fileFixes.get(key);
+  if (kept && now - kept.read < FILE_FIX_TTL_MS) return kept.cut;
+  const [sha, sec] = ((await gitOut(['log', '-1', '--format=%H %ct', 'main', '--', file], repoDir)) ?? '').split(' ');
+  const cut = sha && Number(sec) > 0 ? { sha, at: Number(sec) * 1000 } : null;
+  if (fileFixes.size > 5_000) fileFixes.clear();
+  fileFixes.set(key, { read: now, cut });
+  return cut;
+}
+
+/** The file's latest fix: its newest commit on main, or its flake-fix minion's shipped branch tip when that is newer (a fix in the code under test only). */
+export async function latestFix(repoDir: string, file: string, fixBranch?: string | null): Promise<FixCut | null> {
+  const own = await fileFix(repoDir, file);
+  const tip = fixBranch ? await gitOut(['rev-parse', '-q', '--verify', `refs/heads/${fixBranch}^{commit}`], repoDir) : null;
+  if (!tip || !(await holdsFix(repoDir, tip, 'main'))) return own;
+  const sec = Number(await gitOut(['log', '-1', '--format=%ct', tip], repoDir));
+  return sec > 0 && (!own || sec * 1000 > own.at) ? { sha: tip, at: sec * 1000 } : own;
+}
+
+const holding = new Map<string, boolean>();
+/** Whether `commit` holds `fix` (git merge-base --is-ancestor); null when git can't tell (a commit this clone lacks). Commits never change, so each answer is kept. */
+export function holdsFix(repoDir: string, fix: string, commit: string): Promise<boolean | null> {
+  const key = `${repoDir}\0${fix}\0${commit}`;
+  const known = commit === 'main' ? undefined : holding.get(key);
+  if (known !== undefined) return Promise.resolve(known);
+  return new Promise((done) =>
+    execFile('git', ['merge-base', '--is-ancestor', fix, commit], { cwd: repoDir, timeout: 15_000 }, (err) => {
+      const holds = !err ? true : err.code === 1 ? false : null;
+      if (holds != null && commit !== 'main') {
+        if (holding.size > 20_000) holding.clear();
+        holding.set(key, holds);
+      }
+      done(holds);
+    }),
+  );
+}
+
+/** The sightings that count against a file: with no fix known, all; a row with its commit, by git; one without (the retro log's, most rows) or that git can't place, by its time against the fix's. Oldest first in, oldest first out. */
+export async function afterFix<T extends { at: number; commit: string | null }>(rows: T[], cut: FixCut | null, holds: (fix: string, commit: string) => Promise<boolean | null>): Promise<T[]> {
+  if (!cut) return rows;
+  const kept: T[] = [];
+  // One at a time: the first read after a fix spawns a git per new commit, the rest are cached.
+  for (const r of rows) if ((r.commit && cut.sha ? await holds(cut.sha, r.commit) : null) ?? r.at > cut.at) kept.push(r);
+  return kept;
+}
+
+/**
  * When the default branch first held `branch`'s tip (ms), from main's reflog (#1521, CA1): land.sh fast-forwards main onto the
  * rebased branch, so a shipped fix's tip is on main. null: not on main (never shipped); undefined: can't tell (no such branch,
  * git failed). With the reflog gone it falls back to the tip's commit time, which a rebase at ship time keeps close.

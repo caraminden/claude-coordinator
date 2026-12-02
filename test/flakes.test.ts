@@ -324,7 +324,7 @@ test("three sightings from before the file's newest commit start no minion; thre
     sharedDir: () => null,
     runs: async () => [],
     jobs: async () => [],
-    changedAt: async () => changed,
+    fixOf: async () => (changed == null ? null : { sha: null, at: changed }),
     start: async (_p, b) => {
       started.push(b.title);
       return { id: st.createTicket({ project_id: project.id, title: b.title, permission_mode: 'x', created_by: 'T' }).id };

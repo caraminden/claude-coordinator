@@ -110,9 +110,10 @@ function errorLines(f) {
 /**
  * @param {{ id: number }} s
  * @param {FlakeFile[]} flakes
+ * @param {TestHealth['beforeFix']} beforeFix
  * @param {() => void} refresh
  */
-function flakeBlock(s, flakes, refresh) {
+function flakeBlock(s, flakes, beforeFix, refresh) {
   const total = flakes.reduce((n, f) => n + f.count, 0);
   // The fix (#1120): owner and age, and the clean runs of the 50 (5 batches of 10 copies at once, #1443) the desktop needs before it counts as held.
   /** @param {FlakeFix} fx */
@@ -138,7 +139,7 @@ function flakeBlock(s, flakes, refresh) {
         { class: 'ci-detail-line muted' },
         `last ${when(f.last)}`,
         f.cloud && f.cloud < f.count ? ` · ${f.cloud} in the cloud sweep` : '',
-        f.before ? ` · ${f.before} before the file's last change` : '',
+        f.before ? ` · ${f.before} more before its latest fix, not counted` : '',
         f.lastMinion ? [' · ', h('a', { href: `#/p/${s.id}/t/${f.lastMinion}` }, `#${f.lastMinion}'s ${f.cloud === f.count ? 'sweep' : 'land'}`)] : ' · fast mode',
       ),
       ...errorLines(f),
@@ -154,6 +155,19 @@ function flakeBlock(s, flakes, refresh) {
     },
     flakes.length ? statTiles([String(flakes.length), 'flaky files', 'waiting'], [String(total), 'flakes in 14 days', 'waiting']) : null,
     flakes.length ? showFirst({ key: `health-flakes-${s.id}`, items: flakes.map(item), n: 5, noun: 'files' }) : emptyCard('No flaky test file', 'Only schemes whose land script prints flake lines report them.'),
+    // #2640: a file whose every sighting ran on code older than its latest fix counts nowhere; its rows are kept and listed here.
+    beforeFix?.length
+      ? h(
+          'details',
+          { class: 'flake-before' },
+          h('summary', {}, `${beforeFix.length} file${beforeFix.length === 1 ? '' : 's'} flaked only before ${beforeFix.length === 1 ? 'its' : 'their'} latest fix`),
+          h(
+            'div',
+            { class: 'hue-rows' },
+            ...beforeFix.map((f) => hueRow({ hue: 'done', lead: `${f.before}×` }, h('strong', { title: f.file }, f.file), h('span', { class: 'ci-detail-line muted' }, `last ${when(f.last)}`, f.fixAt ? ` · fixed ${when(f.fixAt)}` : '', ' · not counted: every sighting ran on code without the fix'))),
+          ),
+        )
+      : null,
   );
   return block('Flaky tests', flakes.length ? 'waiting' : 'done', row);
 }
@@ -294,7 +308,7 @@ function landRedsBlock(s, lr) {
 export function testHealth(s, data, refresh) {
   if (data?.error) return [h('p', { class: 'muted' }, "Couldn't read test health. ", h('button', { type: 'button', class: 'secondary small', onclick: () => refresh() }, 'Try again'))];
   if (!data) return [h('p', { class: 'muted' }, 'Reading test health…')];
-  return [fastBlock(s, data.fast, data.now), landRedsBlock(s, data.landReds), flakeBlock(s, data.flakes, refresh), ...(data.sweeps ? [sweepBlock(s, data.sweeps)] : [])];
+  return [fastBlock(s, data.fast, data.now), landRedsBlock(s, data.landReds), flakeBlock(s, data.flakes, data.beforeFix, refresh), ...(data.sweeps ? [sweepBlock(s, data.sweeps)] : [])];
 }
 
 /**

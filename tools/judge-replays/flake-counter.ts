@@ -105,6 +105,13 @@ export async function replay(ctx: ReplayCtx): Promise<ReplayResult> {
       commitsOf(p)
         .get(file)
         ?.find((t) => t <= now) ?? null,
+    // The auto-start's fix (#2640): the same commit, by time only (commitsOf keeps each file's commit times, not their shas).
+    fixOf: async (p, file) => {
+      const at = commitsOf(p)
+        .get(file)
+        ?.find((t) => t <= now);
+      return at == null ? null : { sha: null, at };
+    },
     suspect: async () => null,
     runs: async () => null,
     jobs: async () => null,

@@ -34,7 +34,8 @@ import { claimName, type Claim } from '../claims.ts';
 import { postCard } from '../ci-armed.ts';
 import { pacific } from '../pacific.ts';
 import { checkAudits } from '../standard-audits.ts';
-import { FLAKE_WINDOW_MS, PROOF_RUNS, fileChangedAt, flakeBrief } from '../flakes.ts';
+import { FLAKE_WINDOW_MS, PROOF_RUNS, flakeBrief } from '../flakes.ts';
+import { countedSightings } from '../flake-fixes.ts';
 import { HELPERS_SWITCH, helpersOn, type SweepNight, sweepsKey } from '../cloud-flakes.ts';
 import { OUTSIDE_SWITCH, outsideOn } from '../sched-outside.ts';
 import { LAND_REDS_MS, landReds, readRetro } from '../land-reds.ts';
@@ -1463,18 +1464,29 @@ export const projectRoutes: Route[] = [
     async handler({ res, app, project }) {
       const { store } = app;
       const open = store.listTickets(project.id).filter((t) => t.kind !== 'coordinator' && t.status !== 'closed');
-      const counts = store.flakeCounts(project.id, Date.now() - FLAKE_WINDOW_MS);
-      // Sightings from before the file's newest commit on main (#1219): shown as such, and not counted toward a new fix.
-      const changed = new Map(await Promise.all(counts.map(async (f) => [f.file, project.repo_dir ? await fileChangedAt(project.repo_dir, f.file) : null] as const)));
-      const flakes = counts.map((f) => {
-        const at = changed.get(f.file) ?? null;
-        const before = at == null ? 0 : store.flakeSightings(project.id, f.file, Date.now() - FLAKE_WINDOW_MS).filter((t) => t <= at).length;
+      const flakeSince = Date.now() - FLAKE_WINDOW_MS;
+      // Only sightings on code holding the file's latest fix count and rank (#2640); the older ones are counted apart, as `before`,
+      // and a file with none after its fix moves to `beforeFix`, behind a toggle.
+      const all = store.flakeCounts(project.id, flakeSince, 1000);
+      const split: ({ f: (typeof all)[number] } & Awaited<ReturnType<typeof countedSightings>>)[] = [];
+      for (let i = 0; i < all.length; i += 10) split.push(...(await Promise.all(all.slice(i, i + 10).map(async (f) => ({ f, ...(await countedSightings(store, project, f.file, flakeSince)) }))))); // a git log each: 10 at a time
+      const counted = split
+        .filter((x) => x.kept.length)
+        .map(({ f, kept, before, fixAt }) => ({ ...f, count: kept.length, cloud: kept.filter((r) => r.cloud).length, last: kept[kept.length - 1].at, before, fixAt }))
+        .sort((a, b) => b.count - a.count || b.last - a.last)
+        .slice(0, 10);
+      const beforeFix = split
+        .filter((x) => !x.kept.length)
+        .map(({ f, before, fixAt }) => ({ file: f.file, before, fixAt, last: f.last }))
+        .sort((a, b) => b.before - a.before || b.last - a.last)
+        .slice(0, 20);
+      const flakes = counted.map((f) => {
         const title = flakeBrief(f.file, 0, []).title;
         const fx = store.flakeFix(project.id, f.file);
         const ft = fx?.ticket_id == null ? undefined : store.getTicket(fx.ticket_id);
         // The fix (#1120): its minion's number and person, its age, and the clean runs of the 50 the desktop proof needs.
         const fix = fx && { state: fx.state, minion: ft && (ft.status !== 'closed' || fx.held_at) ? ft.number : null, owner: ft?.person_id == null ? null : (store.getUser(ft.person_id)?.name ?? null), startedAt: fx.started_at, heldAt: fx.held_at, cleanRuns: fx.clean_runs, need: PROOF_RUNS, reopened: fx.reopened };
-        return { ...f, ...app.store.flakeMessages(project.id, f.file, Date.now() - FLAKE_WINDOW_MS), before, changedAt: at, fix: fix ?? null, minion: open.find((t) => t.title === title)?.number ?? fix?.minion ?? null, lastMinion: f.ticketId == null ? null : (store.getTicket(f.ticketId)?.number ?? null) };
+        return { ...f, ...app.store.flakeMessages(project.id, f.file, flakeSince), fix: fix ?? null, minion: open.find((t) => t.title === title)?.number ?? fix?.minion ?? null, lastMinion: f.ticketId == null ? null : (store.getTicket(f.ticketId)?.number ?? null) };
       });
       // The last day's land runs, each red one under its cause (#1607); null when GitHub can't be read.
       const since = Date.now() - LAND_REDS_MS;
@@ -1482,7 +1494,7 @@ export const projectRoutes: Route[] = [
       const landRed = read && { ...landReds(read.runs, await readRetro(projectSharedDir(app.dataDir, project.id), since, Date.now()), since), partial: read.partial };
       // The cloud helpers switch off (#2187, the default): no sweep section, as before cloud helpers.
       const sweeps = helpersOn(store) ? (store.getSetting<SweepNight[]>(sweepsKey(project.id)) ?? []).slice(0, 7) : undefined;
-      json(res, 200, { fast: project.land_mode === 'fast' ? (app.fastMode?.view(project.id) ?? null) : null, flakes, landReds: landRed, sweeps, now: Date.now() });
+      json(res, 200, { fast: project.land_mode === 'fast' ? (app.fastMode?.view(project.id) ?? null) : null, flakes, beforeFix, landReds: landRed, sweeps, now: Date.now() });
     },
   },
   // The first message "Start a minion to fix it" shows for a flaky file, for the person to read and confirm (#1063).
@@ -1490,11 +1502,12 @@ export const projectRoutes: Route[] = [
     method: 'GET',
     path: '/api/projects/:project/flake-brief',
     who: ['person'],
-    handler({ res, url, app, project }) {
+    async handler({ res, url, app, project }) {
       const file = url.searchParams.get('file') ?? '';
-      const row = app.store.flakeCounts(project.id, Date.now() - FLAKE_WINDOW_MS, 1000).find((f) => f.file === file);
-      if (!row) throw new HttpError(404, 'No flake of that file in the last 14 days');
-      json(res, 200, flakeBrief(file, row.count - row.cloud, app.store.flakeDetails(project.id, file), app.store.flakeMessages(project.id, file, Date.now() - FLAKE_WINDOW_MS).messages, row.cloud, helpersOn(app.store)));
+      const { kept } = await countedSightings(app.store, project, file, Date.now() - FLAKE_WINDOW_MS);
+      if (!kept.length) throw new HttpError(404, 'No flake of that file in the last 14 days since its latest fix');
+      const cloud = kept.filter((r) => r.cloud).length;
+      json(res, 200, flakeBrief(file, kept.length - cloud, app.store.flakeDetails(project.id, file), app.store.flakeMessages(project.id, file, Date.now() - FLAKE_WINDOW_MS).messages, cloud, helpersOn(app.store)));
     },
   },
 

@@ -35,14 +35,14 @@ export function deskPc(o: Partial<PoolPc> = {}): PoolPc {
 
 /**
  * A fake GitHub that answers a number as that status, 304 to a path asked again with the ETag it gave, and counts the calls GitHub would count. A
- * repo's pending runs list is empty unless a test gives one, as it mostly is on GitHub.
+ * repo's pending runs list, and its plain list of runs (#2629), are empty unless a test gives one.
  */
 export function github(pages: Record<string, unknown>) {
   const counted: string[] = [];
   const asked: string[] = [];
   const get = async (path: string, etag: string | null) => {
     asked.push(path);
-    const body = pages[path] ?? (/^repos\/[^/]+\/[^/]+\/actions\/runs\?status=pending&per_page=20$/.test(path) ? { workflow_runs: [] } : undefined);
+    const body = pages[path] ?? (/^repos\/[^/]+\/[^/]+\/actions\/runs\?(status=pending&)?per_page=(20|50)$/.test(path) ? { workflow_runs: [] } : undefined);
     if (body === undefined) return { status: 404, etag: null, body: { message: 'Not Found' } };
     if (typeof body === 'number') return { status: body, etag: null, body: { message: body === 403 ? 'API rate limit exceeded' : '' } };
     const tag = `"${JSON.stringify(body)}"`;

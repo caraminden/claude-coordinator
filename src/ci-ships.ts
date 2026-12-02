@@ -18,6 +18,8 @@ const RATE_LIMITED_MS = 5 * 60_000;
 const KEEP_FAILED_MS = 2 * 60_000;
 /** Queued runs read for their jobs each look, the newest first: the rest wait behind them anyway. */
 const QUEUED_RUNS = 5;
+/** A repo's newest runs, unfiltered: GitHub's status lists can leave out runs this one has (#2629). */
+const plainRuns = (repo: string) => `repos/${repo}/actions/runs?per_page=50`;
 /** A ship run's branch: what every scheme's land.sh pushes (Cara, 2026-11-20: "No, ship branches only"). */
 export const SHIP_BRANCH = /^land\//;
 /** An early next train's run (#1568, tools/land.sh's early_next): a ship's own only while no land/ run is going. */
@@ -125,6 +127,9 @@ export class ShipWatch {
   private busy = false;
   private timer: Job | null = null;
   private said = '';
+  // The miss lines (listed) said this look and the last: each is said once while it holds, not every look.
+  private missSaid = new Set<string>();
+  private missNow = new Set<string>();
 
   constructor(deps: ShipWatchDeps) {
     this.deps = deps;
@@ -202,12 +207,13 @@ export class ShipWatch {
       this.say('Ship watch: GitHub says to slow down; looking again in 5 minutes.');
       return null;
     } finally {
+      [this.missSaid, this.missNow] = [this.missNow, new Set()];
       this.busy = false;
     }
   }
 
   private async ships(repo: string, as: GithubEnv, used: Set<string>): Promise<Ship[]> {
-    const runs = ((await this.read(`repos/${repo}/actions/runs?status=in_progress&per_page=50`, as, used)) as GhRunsBody | null)?.workflow_runs ?? [];
+    const runs = await this.listed(repo, 'in_progress', 50, as, used);
     const out: Ship[] = [];
     const on = (re: RegExp) => runs.filter((r) => re.test(String(r?.head_branch ?? '')) && Number.isInteger(r?.id));
     // With no land/ run going, the oldest early one is a train's own CI (its early run counted): the next train's is younger.
@@ -225,7 +231,7 @@ export class ShipWatch {
   /** Jobs waiting for a self-hosted runner in the repo's queued runs. shortcut: a queued job inside a run already going isn't counted; read in_progress runs' jobs too if workers grow over waiting CI. */
   // Heavy jobs (#2120) aren't counted as waiting CI: the pool places them by their size.
   private async waiting(repo: string, as: GithubEnv, used: Set<string>, sight: PoolSight): Promise<number> {
-    const runs = ((await this.read(`repos/${repo}/actions/runs?status=queued&per_page=20`, as, used)) as GhRunsBody | null)?.workflow_runs ?? [];
+    const runs = await this.listed(repo, 'queued', 20, as, used);
     let n = 0;
     const pooled = !!this.deps.pool;
     if (pooled) for (const r of runs) if (Number.isInteger(r?.id)) sight.runs.add(`${repo}#${r.id}`);
@@ -259,7 +265,7 @@ export class ShipWatch {
    * only when GitHub's run list says the run changed, or POOL.runningMs has gone by: its steps move its ETag on every look.
    */
   private async running(repo: string, as: GithubEnv, used: Set<string>, sight: PoolSight, now: number) {
-    const runs = ((await this.read(`repos/${repo}/actions/runs?status=in_progress&per_page=50`, as, used)) as GhRunsBody | null)?.workflow_runs ?? [];
+    const runs = await this.listed(repo, 'in_progress', 50, as, used);
     for (const r of runs.filter((r) => Number.isInteger(r?.id))) {
       sight.runs.add(`${repo}#${r.id}`);
       // Read as queued a moment ago (it started between the two lists): its jobs are in sight once already.
@@ -291,7 +297,7 @@ export class ShipWatch {
    * holds is pending, and has no jobs; one GitHub made a job for but kept pending is listed by neither list above.
    */
   private async pending(repo: string, as: GithubEnv, used: Set<string>, sight: PoolSight) {
-    const runs = ((await this.read(`repos/${repo}/actions/runs?status=pending&per_page=20`, as, used)) as GhRunsBody | null)?.workflow_runs ?? [];
+    const runs = await this.listed(repo, 'pending', 20, as, used);
     for (const r of runs.filter((r) => Number.isInteger(r?.id))) {
       sight.runs.add(`${repo}#${r.id}`);
       // Read as queued or running a moment ago (it moved between the lists): its jobs are in sight once already.
@@ -315,7 +321,8 @@ export class ShipWatch {
   private async dropped(repo: string, as: GithubEnv, used: Set<string>, sight: PoolSight, now: number) {
     // The lists this look read (each in the cache), for each listed run's branch and hold: a ship's run stays a ship's
     // once dropped, and a pending one's jobs stay held.
-    const lists = ['queued&per_page=20', 'in_progress&per_page=50', 'pending&per_page=20'].flatMap((q) => ((this.cache.get(`repos/${repo}/actions/runs?status=${q}`)?.body as GhRunsBody | null)?.workflow_runs ?? []).map((r) => ({ r, pending: q.startsWith('pending') })));
+    const plain = ((this.cache.get(plainRuns(repo))?.body as GhRunsBody | null)?.workflow_runs ?? []).filter((r) => r?.status !== 'completed').map((r) => ({ r, pending: r?.status === 'pending' }));
+    const lists = plain.concat(['queued&per_page=20', 'in_progress&per_page=50', 'pending&per_page=20'].flatMap((q) => ((this.cache.get(`repos/${repo}/actions/runs?status=${q}`)?.body as GhRunsBody | null)?.workflow_runs ?? []).map((r) => ({ r, pending: q.startsWith('pending') }))));
     const named = new Map(lists.filter(({ r }) => Number.isInteger(r?.id)).map(({ r, pending }) => [Number(r.id), { head: r.head_branch ?? null, pending }]));
     const listed = [...sight.runs].filter((k) => k.startsWith(`${repo}#`)).map((k) => Number(k.slice(repo.length + 1)));
     const next = new Map(listed.map((id) => [id, { head: named.get(id)?.head ?? null, listed: now, pending: named.get(id)?.pending ?? false }]));
@@ -345,6 +352,21 @@ export class ShipWatch {
       if (open) next.set(id, f);
     }
     this.follow.set(repo, next);
+  }
+
+  /**
+   * The repo's runs in `status`: GitHub's list filtered by it, and the runs in it on the plain list of its newest, which
+   * the filtered list can miss for hours (#2629: Dec 2, 2026, every self-hosted job sat unseen from 4:38 AM PST). The
+   * plain list is read once a look, and a miss is logged.
+   */
+  private async listed(repo: string, status: 'queued' | 'in_progress' | 'pending', per: number, as: GithubEnv, used: Set<string>): Promise<GhRun[]> {
+    const runs = ((await this.read(`repos/${repo}/actions/runs?status=${status}&per_page=${per}`, as, used)) as GhRunsBody | null)?.workflow_runs ?? [];
+    const ids = new Set(runs.map((r) => r?.id));
+    const missed = (((await this.read(plainRuns(repo), as, used)) as GhRunsBody | null)?.workflow_runs ?? []).filter((r) => r?.status === status && Number.isInteger(r?.id) && !ids.has(r.id));
+    const line = `Ship watch: ${repo}: GitHub's ${status} list leaves out run ${missed.map((r) => r.id).join(', ')}; read from its plain list (#2629).`;
+    if (missed.length && !this.missSaid.has(line)) (this.deps.log ?? console.error)(line);
+    if (missed.length) this.missNow.add(line);
+    return runs.concat(missed);
   }
 
   private async read(path: string, as: GithubEnv, used: Set<string>): Promise<unknown> {

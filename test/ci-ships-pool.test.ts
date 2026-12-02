@@ -51,7 +51,7 @@ test('the job poll asks with ETags: an unchanged answer makes no counted call, a
   const sights: PoolSight[] = [];
   const w = new ShipWatch({ repos: () => [repo], as: () => ({}), onShips: () => {}, get: gh.get, log: () => {}, queued: () => {}, pool: (s) => void sights.push(s) });
   await w.tick(0);
-  assert.equal(gh.counted.length, 5, 'the first look reads each path once (the pending list too, #2364): the in-progress list serves the ships and the pool');
+  assert.equal(gh.counted.length, 6, 'the first look reads each path once (the pending list and the plain list too, #2364, #2629): the in-progress list serves the ships and the pool');
   assert.deepEqual(
     sights[0].jobs.map((j: SeenJob) => [j.id, j.status, j.runner, j.ship]),
     [
@@ -375,4 +375,46 @@ test("a failed read isn't passed off as new: the repo isn't counted as read, so 
   delete gh.pages[runningRuns];
   await w.tick(POOL.pollMs);
   assert.ok(!sights[1].repos.has(repo), 'the in-progress list failed: none of its jobs can be called ended');
+});
+
+test("runs GitHub's status lists leave out but its plain list has are read: their self-hosted jobs reach the pool, and the miss is said once (#2629)", async () => {
+  const repo = 'caraminden/peek-auras';
+  const jobsOf = (id: number) => `repos/${repo}/actions/runs/${id}/jobs?filter=latest&per_page=100`;
+  const asks = ['self-hosted', 'peek-auras-ci'];
+  // Dec 2, 2026: ?status=queued and ?status=pending listed nothing for hours while these sat queued and pending.
+  const gh = github({
+    [`repos/${repo}/actions/runs?status=queued&per_page=20`]: { workflow_runs: [] },
+    [`repos/${repo}/actions/runs?status=in_progress&per_page=50`]: { workflow_runs: [] },
+    [`repos/${repo}/actions/runs?per_page=50`]: {
+      workflow_runs: [
+        { id: 8, status: 'pending', head_branch: 'land/full/ticket/1172-x' },
+        { id: 7, status: 'queued', head_branch: 'land/full/ticket/1172-x' },
+        { id: 6, status: 'completed', head_branch: 'main' },
+      ],
+    },
+    [jobsOf(7)]: { jobs: [{ id: 71, name: 'windows', status: 'queued', labels: asks }] },
+    [jobsOf(8)]: { jobs: [{ id: 81, name: 'windows', status: 'queued', labels: asks }] },
+  });
+  const sights: PoolSight[] = [];
+  const counts: Map<string, number>[] = [];
+  const logs: string[] = [];
+  const w = new ShipWatch({ repos: () => [repo], as: () => ({}), onShips: () => {}, get: gh.get, log: (l) => void logs.push(l), queued: (m) => void counts.push(m), pool: (s) => void sights.push(s) });
+  await w.tick(0);
+  assert.deepEqual(
+    sights[0].jobs.map((j: SeenJob) => [j.id, j.status, j.ship, !!j.pending]),
+    [
+      [71, 'queued', true, false],
+      [81, 'queued', true, true],
+    ],
+  );
+  assert.deepEqual([...counts[0]], [[repo, 1]]);
+  assert.ok(!gh.asked.includes(jobsOf(6)), 'a finished run on the plain list is not read');
+  assert.equal(logs.length, 2, `one line for each list that left a run out: ${logs.join(' | ')}`);
+  assert.match(logs[0], /queued list leaves out run 7/);
+  await w.tick(POOL.pollMs);
+  assert.equal(logs.length, 2, 'still left out a look later: not said again');
+  assert.deepEqual(
+    sights[1].jobs.map((j: SeenJob) => j.id),
+    [71, 81],
+  );
 });

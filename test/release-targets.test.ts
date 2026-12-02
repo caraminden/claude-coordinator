@@ -2639,3 +2639,74 @@ test('a queued job behind a running job of its own run waits its turn on the one
   await other.refresh();
   assert.equal(other.read()[0].next?.waitsOn?.chip, 'Waits for a runner');
 });
+
+test("#2603: main's own CI run in flight lists its jobs on the card as the Ship stage does, usuals from the runs where each job did its work", async () => {
+  const store = new Store(join(root, `c-${++n}.db`));
+  const p = store.createProject('Peek Auras', 'https://github.com/o/peek');
+  const t: Found = { id: 'ci:windows:release', projectId: p.id, name: 'Windows', kind: 'ci', link: null, branch: 'main', workflow: '.github/workflows/windows.yml', job: 'release' };
+  const now = Date.now(),
+    m = 60_000,
+    s = 1000;
+  const step = (name: string, status: string, conclusion: string | null, started?: number) => ({ name, status, conclusion, started_at: started == null ? null : iso(started) });
+  // test 1 on main: a full run tests (its crash-dump step only runs on a failure); a commit that already passed skips its Test step and takes seconds.
+  const full = (r: number, at: number, took: number) => ({
+    ...job(r, 'test 1', 'completed', 'success', at, at + took),
+    id: r * 10 + 1,
+    steps: [step('Set up job', 'completed', 'success'), step('Already passed', 'completed', 'success'), step('Test', 'completed', 'success'), step('Collect crash dumps', 'completed', 'skipped')],
+  });
+  const light = (r: number, at: number) => ({ ...job(r, 'test 1', 'completed', 'success', at, at + 14 * s), id: r * 10 + 1, steps: [step('Set up job', 'completed', 'success'), step('Already passed', 'completed', 'success'), step('Test', 'completed', 'skipped'), step('Collect crash dumps', 'completed', 'skipped')] });
+  const release = (r: number, at: number) => ({ ...job(r, 'release', 'completed', 'success', at, at + 5 * m), id: r * 10 + 2 });
+  const runs = [run(7, 'in_progress', null, now - 7 * m), run(6, 'completed', 'success', now - 60 * m, now - 50 * m), run(5, 'completed', 'success', now - 120 * m, now - 100 * m), run(4, 'completed', 'success', now - 180 * m, now - 160 * m)];
+  const jobs: Record<number, Job[]> = {
+    7: [
+      { ...job(7, 'lint', 'completed', 'success', now - 7 * m, now - 6 * m), id: 70 },
+      { ...job(7, 'test 1', 'in_progress', null, now - 6 * m, null), id: 71, runner_name: 'cc-desktop-3', steps: [step('Set up job', 'completed', 'success'), step('Already passed', 'completed', 'success'), step('Test', 'in_progress', null, now - 5 * m), step('Collect crash dumps', 'queued', null)] },
+      { ...job(7, 'release', 'queued', null, now - 7 * m, null), id: 72 },
+      { ...job(7, 'bench', 'completed', 'skipped', null, null), id: 73 },
+    ],
+    6: [light(6, now - 60 * m), release(6, now - 59 * m)],
+    5: [full(5, now - 120 * m, 6 * m), release(5, now - 110 * m)],
+    4: [full(4, now - 180 * m, 8 * m), release(4, now - 170 * m)],
+  };
+  const { actions } = fakeActions(runs, jobs);
+  const asked: unknown[] = [];
+  const reader = new CiPackageReader({
+    store,
+    finder: finderOf([t]),
+    actions,
+    now: () => now,
+    poolWhy: (repo, j) => (asked.push([repo, j]), j.id === 72 ? { why: 'a machine lent for it', machine: null, starting: false, none: false } : null),
+    machineOf: (runner) => (runner === 'cc-desktop-3' ? 'cara-desktop' : undefined),
+  });
+  await reader.refresh();
+  const [v] = reader.read();
+  const ci = v.next?.ci;
+  assert.equal(v.next?.stage, 'ci', "the release job hasn't started: the CI stage");
+  assert.ok(ci, "the CI stage carries main's run's job list");
+  assert.deepEqual(ci.runs, [{ id: 7, url: 'https://github.com/o/peek/actions/runs/7' }]);
+  assert.deepEqual(
+    ci.jobs.map((j) => [j.name, j.state]),
+    [
+      ['test 1', 'running'],
+      ['release', 'queued'],
+      ['lint', 'passed'],
+    ],
+    'running first, then waiting, then done; a skipped job never ran so it is left out',
+  );
+  const t1 = ci.jobs[0];
+  assert.equal(t1.usual, 7 * 60, "test 1's usual is the median of the runs that tested (6m, 8m), not the 14 s one that skipped its Test step");
+  assert.deepEqual([t1.step, t1.machine, t1.pace], [{ n: 3, of: 4, name: 'Test' }, 'cara-desktop', 'ok']);
+  assert.equal(ci.jobs[1].why, 'waiting for a machine lent for it', "the runner pool's reason, as the Ship stage says it");
+  assert.deepEqual(asked, [['o/peek', { id: 72, run: 7 }]], 'asked by the repo and the queued job');
+  assert.equal(ci.jobs[2].usual, null, 'lint never ran on main before: no usual');
+  assert.match(v.next?.text ?? '', /1 of 3 jobs done/, "the now line's count stays");
+  assert.ok(
+    v.next?.changes.every((c) => !('ci' in c)),
+    'the list goes on the release, not on each of its changes',
+  );
+  // Once the run has ended (or before it lists a job), no list.
+  jobs[7] = [];
+  const bare = new CiPackageReader({ store, finder: finderOf([t]), actions, now: () => now });
+  await bare.refresh();
+  assert.equal(bare.read()[0].next?.ci, undefined, 'no job yet: no list');
+});

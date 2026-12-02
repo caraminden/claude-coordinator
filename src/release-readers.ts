@@ -16,7 +16,7 @@ import { holds, shipsTo, type BuildFile, type Found, type TargetFinder } from '.
 import { repoSlug } from './prlinks.ts';
 import type { CiRuns } from './ci-wait.ts';
 import type { GithubEnv } from './scheme-repo.ts';
-import { shipCiText } from './ship-jobs.ts';
+import { mainCi, shipCiText, type PoolWhy } from './ship-jobs.ts';
 import { frozenChip, frozenWords, type Frozen } from './frozen-ships.ts';
 import { behindOld, median, ordinal, readQueue, readQueueA, type HeavyJobs, type LandTicket } from './waits.ts';
 import { ciState, ciVerdict } from './ci-verdict.ts';
@@ -712,6 +712,9 @@ export interface CiPackageDeps extends ActionsDeps {
   desktop?: ((t: Found & { desktop: DesktopTarget }, run: { id: number; sha: string }) => unknown) & { failed?: (projectId: number, app: string, run: number) => string | null };
   /** A desktop app's feed (src/desktop-feed.ts DesktopFeeds): a desktop target's run is live only once the feed has it. */
   feeds?: { index: (projectId: number, app: string) => Promise<DesktopIndex | null> };
+  /** Why a queued job of a run in flight waits, from the runner pool, and a runner's machine (as CiRuns has them, #2603). */
+  poolWhy?: PoolWhy;
+  machineOf?: (runner: string) => string | undefined;
 }
 
 /** A CI package (Peek Auras' Windows build): a release is the newest run on main whose shipping job passed; the next is a run in flight. */
@@ -847,7 +850,11 @@ export class CiPackageReader implements Reader {
       const top = runs.find((r) => this.cache.released(t, r));
       const toPublish = gated && top && top !== cur && this.cache.followed(t) !== top.run.id ? top : null;
       const moving = runs.slice(0, top ? runs.indexOf(top) + 1 : undefined).find((r) => newer(r) && (r.run.status !== 'completed' || (r === top ? r === toPublish && !publishFailed(r) : !!t.needs?.length && shipped(r))));
-      const running = !moving ? null : moving.run.status !== 'completed' ? runProgress(moving, usual, now, runs, t.projectId) : moving === toPublish ? publishing(span(moving).end ?? now, '') : this.cache.needProgress(t, moving, now);
+      const inFlight = moving && moving.run.status !== 'completed' ? runProgress(moving, usual, now, runs, t.projectId) : null;
+      // Its run's jobs, steps, machines and times against their usual (#2603), as the Ship stage lists a ship's.
+      const slug = inFlight && repoSlug(this.d.store.getProject(t.projectId)?.repo_url ?? null);
+      const ci = slug ? mainCi(slug, moving!, runs, now, this.d.poolWhy, this.d.machineOf) : null;
+      const running = !moving ? null : (inFlight ?? (moving === toPublish ? publishing(span(moving).end ?? now, '') : this.cache.needProgress(t, moving, now)));
       // On main past the current release and not in a run in flight (#764): waiting for CI to build it, or for a fix
       // when the newest run after the current release failed.
       const ahead = this.pending.get(tkey(t));
@@ -864,7 +871,8 @@ export class CiPackageReader implements Reader {
         // Past the run in flight: not in its build, so not under its number.
         ...(onMain ? (ahead?.tickets ?? []).filter((x) => !inRun.has(x.id)).map((x) => ({ ...asChange(x), ...onMain, ...(moving ? { later: true } : {}) })) : []),
       ];
-      const lead = running ?? onMain;
+      // The job list goes on the next release alone, not on each of its changes.
+      const lead = running && ci ? { ...running, ci } : (running ?? onMain);
       // A target numbered by run knows its number once its run exists.
       const number = t.numbering?.number === 'run' ? (moving?.run.run_number ?? null) : num.total + 1;
       return { target: targetOf(t), current, next: lead ? nextOf(track, usual, lead, changes, number) : null, line: [], recent };

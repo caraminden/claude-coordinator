@@ -1,8 +1,10 @@
 // A ship's CI run as the Releases card's Ship stage shows it (#2600): each job with its step underway, the machine it
 // runs on, how long it has run against its usual, and a job waiting for a machine said as such. A stalled job (well past
 // its usual, or stuck on one step) reads apart from a slow one that still moves. Pure: CiRuns (src/ci-wait.ts) reads
-// the jobs from GitHub, this says what they mean.
-import type { Job } from './ci-health.ts';
+// the jobs from GitHub, this says what they mean. A branch's own run in flight (main's, a CI package's CI stage, #2603)
+// lists its jobs the same way (mainCi).
+import type { Job, Run } from './ci-health.ts';
+import { median } from './stats.ts';
 
 /** Past its usual by this much and twice its usual: stalled, not slow. */
 export const STALL_OVER_MS = 10 * 60_000;
@@ -44,6 +46,7 @@ export interface ShipCi {
 interface Step {
   name: string;
   status?: string;
+  conclusion?: string | null;
   started_at?: string | null;
   completed_at?: string | null;
 }
@@ -123,4 +126,53 @@ export function shipCiText(ci: ShipCi): string {
   if (none) parts.push(`${none} with no machine`);
   if (queued.length > none) parts.push(`${queued.length - none} waiting`);
   return `CI: ${parts.join(' · ')}`;
+}
+
+/** How many of a branch's newest finished runs `workedUsuals` looks through, and how many runs that did their work it takes. */
+const WORKED_SCAN = 20;
+const WORKED_TAKE = 5;
+
+/** A run with every job it has, as the Releases readers keep them (src/release-readers.ts RunJobs). */
+type RunWithJobs = { run: Pick<Run, 'id' | 'status'>; all?: Job[] };
+
+/**
+ * Each job's usual length on a branch, s, by name (#2603): the median of its newest green runs that did their work. A
+ * repo's job may skip its work on main when its commit already passed as a ship (Peek's test jobs take 14 s there): such
+ * a run skipped a step that another green run of the same job ran, so it is left out. A job with no green run in the
+ * newest WORKED_SCAN finished runs has no usual.
+ */
+export function workedUsuals(runs: RunWithJobs[]): Map<string, number> {
+  const took = new Map<string, { s: number; skipped: string[] }[]>();
+  const ran = new Map<string, Set<string>>();
+  for (const r of runs.filter((x) => x.run.status === 'completed' && x.all).slice(0, WORKED_SCAN)) {
+    for (const j of r.all!) {
+      const s = (at(j.completed_at) - at(j.started_at)) / 1000;
+      if (j.conclusion !== 'success' || !(s > 0)) continue;
+      const steps = (j.steps ?? []) as Step[];
+      const did = ran.get(j.name) ?? new Set<string>();
+      for (const x of steps) if (x.conclusion === 'success') did.add(x.name);
+      ran.set(j.name, did);
+      took.set(j.name, [...(took.get(j.name) ?? []), { s, skipped: steps.flatMap((x) => (x.conclusion === 'skipped' ? [x.name] : [])) }]);
+    }
+  }
+  const out = new Map<string, number>();
+  for (const [name, list] of took) {
+    const did = ran.get(name)!;
+    const u = median(
+      list
+        .filter((t) => !t.skipped.some((x) => did.has(x)))
+        .slice(0, WORKED_TAKE)
+        .map((t) => t.s),
+    );
+    if (u != null) out.set(name, Math.round(u));
+  }
+  return out;
+}
+
+/** A branch's run in flight as its Releases card's job list (#2603, the Ship stage's list): null before the run lists a job. `runs`: the branch's newest runs, for usuals. */
+export function mainCi(slug: string, r: RunWithJobs, runs: RunWithJobs[], now: number, poolWhy?: PoolWhy, machineOf?: (runner: string) => string | undefined): ShipCi | null {
+  if (!r.all?.length) return null;
+  const usual = workedUsuals(runs);
+  const jobs = shipJobs(slug, r.all, (j) => usual.get(j.name) ?? null, now, poolWhy, machineOf);
+  return jobs.length ? { runs: [{ id: r.run.id, url: `https://github.com/${slug}/actions/runs/${r.run.id}` }], jobs } : null;
 }

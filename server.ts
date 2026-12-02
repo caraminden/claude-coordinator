@@ -173,6 +173,7 @@ import { registerFileWake } from './src/file-wake.ts';
 import { seedPeekTest } from './src/pool-accepted.ts';
 import { addRunnerWaiter, CiHealth, taskmastersFor, registerRunnersBack, runnerWaiters, type Run } from './src/ci-health.ts';
 import { poolMachineName } from './src/ci-view.ts';
+import type { PoolWhy } from './src/ship-jobs.ts';
 import { repoSlug } from './src/prlinks.ts';
 import { git as preGit, PreShip, TICK_MS as PRE_TICK_MS, yieldingIn } from './src/pre-ship.ts';
 import { Incidents, readCiRuns, readDeploys, readJournal, writeReport } from './src/incidents.ts';
@@ -1748,17 +1749,14 @@ const deployState = (() => {
 let poolWaiting: (slug: string, run: number) => boolean = () => false;
 let poolJobWaiting: (slug: string, id: number) => boolean = () => false;
 let poolShipWaiting: (slug: string) => boolean = () => false;
-const ciRuns = new CiRuns({
-  changed: (id) => waits.check(id),
-  machineWait: (slug, run) => poolWaiting(slug, run),
-  // A ship's queued job on the Releases card (#2600): why the runner pool keeps it waiting, from its line.
-  poolWhy: (repo, job) => {
-    const l = runnerPool.view()?.line.find((x) => x.id === job.id && x.repo.toLowerCase() === repo.toLowerCase());
-    const none = poolJobWaiting(repo, job.id);
-    return l || none ? { why: l?.why ?? null, machine: l?.machine ?? null, starting: !!l?.starting, none } : null;
-  },
-  machineOf: (runner) => poolMachineName(runner, (id) => store.getMachine(id)?.name),
-});
+// A queued job on the Releases card, a ship's (#2600) or main's own run's (#2603): why the runner pool keeps it waiting, from its line.
+const jobPoolWhy: PoolWhy = (repo, job) => {
+  const l = runnerPool.view()?.line.find((x) => x.id === job.id && x.repo.toLowerCase() === repo.toLowerCase());
+  const none = poolJobWaiting(repo, job.id);
+  return l || none ? { why: l?.why ?? null, machine: l?.machine ?? null, starting: !!l?.starting, none } : null;
+};
+const jobMachineOf = (runner: string) => poolMachineName(runner, (id) => store.getMachine(id)?.name);
+const ciRuns = new CiRuns({ changed: (id) => waits.check(id), machineWait: (slug, run) => poolWaiting(slug, run), poolWhy: jobPoolWhy, machineOf: jobMachineOf });
 let liveSlug: string | null = null;
 void originRepo(import.meta.dirname).then((slug) => (liveSlug = slug));
 const waits = new Waits({
@@ -1904,7 +1902,7 @@ const desktopFromCi =
           return f ? ciStore.plain(f).catch(() => null) : null;
         },
       });
-const ciPackageReader = new CiPackageReader({ store, finder: targetFinder, actions, mirror: ciMirror, contains: gitContains, lastGreen: { get: (id) => lastGreen.get(id), pinned: (id, t) => lastGreen.pinned(id, t) }, desktop: desktopFromCi, feeds: desktop.feeds });
+const ciPackageReader = new CiPackageReader({ store, finder: targetFinder, actions, mirror: ciMirror, contains: gitContains, lastGreen: { get: (id) => lastGreen.get(id), pinned: (id, t) => lastGreen.pinned(id, t) }, desktop: desktopFromCi, feeds: desktop.feeds, poolWhy: jobPoolWhy, machineOf: jobMachineOf });
 ciStore.keep = () => ciPackageReader.keeps();
 const apkReader = new ApkReader({
   store,

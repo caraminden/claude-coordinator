@@ -771,8 +771,9 @@ test("a turn held at its sender's own ceiling starts as theirs when it resumes, 
     runner.planUsage.claudeCeiling = (p) => (seen.push(p) === 1 ? Date.now() + 60_000 : null);
     const before = turnsRun();
     runner.send(id, 'Josh', 'josh here');
+    // The send starts once the minion's lane is free, which on a loaded runner is a moment after send() returns.
+    await until('the send to be held at its ceiling', () => runner.limitWait(id)?.ceiling === true);
     const held = runner.limitWait(id);
-    assert.equal(held?.ceiling, true);
     // Due now, not after a window a slow runner could outrun: the hold is checked above, the resume below.
     runner['resumes'].saveLimits([{ ...held!, at: Date.now() }]);
     await until("Josh's held turn to run", () => turnsRun() === before + 1 && !runner.isRunning(id));

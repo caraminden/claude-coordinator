@@ -825,7 +825,7 @@ test('a runner GitHub may hand a bigger waiting job of the same labels is starte
 
 test("on a machine the scheduler books, a runner that took another job than its own moves its booking at that job's own size, as the pool books it (#2536)", () => {
   const moved: [string, string, number | undefined][] = [];
-  const gate = { on: () => true, ask: () => new Map<string, string | null>(), release: () => {}, moved: (_k: string, from: string, to: string, size?: number) => void moved.push([from, to, size]), screensHeld: () => new Set<number>() };
+  const gate = { on: () => true, ask: () => new Map<string, string | null>(), release: () => {}, moved: (_k: string, from: string, to: string, size?: number) => void moved.push([from, to, size]), held: () => {}, screensHeld: () => new Set<number>() };
   const w = poolWorld({ limit: 16, gate });
   // A 6-thread suite's runner started; GitHub hands it the 4-thread lane, whose labels its own cover.
   const suite = w.j(w.peek, 1, { run: 100, name: 'suite', labels: ['self-hosted', 'peek-auras-ci', 'citadel-heavy-suite'] });
@@ -950,6 +950,7 @@ test("on a machine the scheduler books, the gate is asked each runner's place si
       released.push(key);
     },
     moved: () => {},
+    held: () => {},
     screensHeld: () => new Set<number>(),
   };
   const w = poolWorld({ limit: 24, gate, store: books([ranAs(900, 'build', 12), ranAs(901, 'check', 6)]) });
@@ -969,7 +970,7 @@ test("on a machine the scheduler books, the gate is asked each runner's place si
 
 test("a desktop start refused for nobody signed in at the console frees its booking, keeps the PC's desktop jobs off it, not its others, and checks again every 2 min (#2594)", async () => {
   const freed: string[] = [];
-  const gate = { on: () => true, ask: (asks: readonly GateAsk[]) => new Map(asks.map((a) => [a.key, null])), release: (_k: string, key: string) => void freed.push(key), moved: () => {}, screensHeld: () => new Set<number>() };
+  const gate = { on: () => true, ask: (asks: readonly GateAsk[]) => new Map(asks.map((a) => [a.key, null])), release: (_k: string, key: string) => void freed.push(key), moved: () => {}, held: () => {}, screensHeld: () => new Set<number>() };
   const w = poolWorld({ gate });
   const desk = (id: number) => w.j(w.peek, id, { name: 'e2e', labels: ['self-hosted', 'peek-auras-desktop'] });
   const settled = () => new Promise((r) => setImmediate(r)); // timing-ok: lets the start's answer settle

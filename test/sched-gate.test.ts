@@ -71,6 +71,18 @@ test('a lease frees its room once it runs out, and at once when its start is rel
   assert.equal(w.gate.ask([ci('peek#3', { size: 8 })]).get('peek#3'), null, 'a lease never seen running frees after SCHED.leaseMs');
 });
 
+test("a booking held each look keeps its room past SCHED.leaseMs: an idle standby runner's (#2639)", () => {
+  const w = world();
+  assert.equal(w.gate.ask([ci('peek#-5', { size: 12 })]).get('peek#-5'), null);
+  for (let t = 0; t < SCHED.leaseMs * 2; t += 15_000) {
+    w.tick(15_000);
+    w.gate.held('ci', 'peek#-5');
+  }
+  assert.match(w.gate.ask([ci('peek#3', { size: 8 })]).get('peek#3')!, /^room on cara-desktop/, 'still booked');
+  w.tick(SCHED.leaseMs);
+  assert.equal(w.gate.ask([ci('peek#3', { size: 8 })]).get('peek#3'), null, 'no longer held: it runs out as any lease does');
+});
+
 test('a lease gives way to its books row once the job runs there, so it counts once', () => {
   const w = world();
   assert.equal(w.gate.ask([ci('peek#1', { size: 6 })]).get('peek#1'), null);
@@ -118,6 +130,7 @@ test("the runner pool asks the gate only for a switched-on machine, starts a job
     ask: (asks: readonly GateAsk[]) => (asked.push([...asks]), new Map(asks.map((a) => [a.key, answer]))),
     release: (_kind: string, key: string) => void freed.push(key),
     moved: () => {},
+    held: () => {},
     screensHeld: () => new Set<number>(),
   };
   const w = poolWorld({ gate });
@@ -166,7 +179,7 @@ test("a build or GPU job on a switched-on machine books under its job's id and i
 });
 
 test("bad slots on a switched-on machine (Cara, 2026-11-29): 3 refused starts in a row skip that scheme's jobs there for 15 min, then one retry; CI health is red for that scheme only, and only its own start clears it", async () => {
-  const gate = { on: () => true, ask: (asks: readonly GateAsk[]) => new Map(asks.map((a) => [a.key, null])), release: () => {}, moved: () => {}, screensHeld: () => new Set<number>() };
+  const gate = { on: () => true, ask: (asks: readonly GateAsk[]) => new Map(asks.map((a) => [a.key, null])), release: () => {}, moved: () => {}, held: () => {}, screensHeld: () => new Set<number>() };
   const w = poolWorld({ gate });
   const refuse = async (id: number) => {
     w.pool.pass(w.sight([w.j(w.peek, id)]));
@@ -204,7 +217,7 @@ test("bad slots on a switched-on machine (Cara, 2026-11-29): 3 refused starts in
 
 test('a machine switched off from the scheduler forgets its per-scheme refusals, so switching it on days later starts clean', async () => {
   let on = true;
-  const gate = { on: () => on, ask: (asks: readonly GateAsk[]) => new Map(asks.map((a) => [a.key, null])), release: () => {}, moved: () => {}, screensHeld: () => new Set<number>() };
+  const gate = { on: () => on, ask: (asks: readonly GateAsk[]) => new Map(asks.map((a) => [a.key, null])), release: () => {}, moved: () => {}, held: () => {}, screensHeld: () => new Set<number>() };
   const w = poolWorld({ gate });
   for (const id of [81, 82, 83]) {
     w.pool.pass(w.sight([w.j(w.peek, id)]));

@@ -262,6 +262,12 @@ export class SchedGate {
     return new Set([...this.leases.values()].filter((l) => this.d.now() - l.at < SCHED.leaseMs).map((l) => id(l.kind, l.key)));
   }
 
+  /** A booking still wanted though its job hasn't started: an idle standby runner's (#2639). Its lease runs from now. */
+  held(kind: SchedKind, key: string) {
+    const l = this.leases.get(id(kind, key));
+    if (l) l.at = this.d.now();
+  }
+
   /** A booked job that didn't start after all (its runner or agent refused): its lease frees at once. */
   release(kind: SchedKind, key: string) {
     this.leases.delete(id(kind, key));

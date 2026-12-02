@@ -27,28 +27,28 @@ export interface FixCut {
   at: number;
 }
 
-const fileFixes = new Map<string, { read: number; cut: FixCut | null }>();
-/** How long a file's newest commit is kept: the Test health tab reads every flaky file's (a hundred or so) on each load, and main moves only on a ship. */
-const FILE_FIX_TTL_MS = 60_000;
-/** `file`'s newest commit on main, or null when git can't say. */
-export async function fileFix(repoDir: string, file: string, now = Date.now()): Promise<FixCut | null> {
-  const key = `${repoDir}\0${file}`;
-  const kept = fileFixes.get(key);
-  if (kept && now - kept.read < FILE_FIX_TTL_MS) return kept.cut;
-  const [sha, sec] = ((await gitOut(['log', '-1', '--format=%H %ct', 'main', '--', file], repoDir)) ?? '').split(' ');
-  const cut = sha && Number(sec) > 0 ? { sha, at: Number(sec) * 1000 } : null;
-  if (fileFixes.size > 5_000) fileFixes.clear();
-  fileFixes.set(key, { read: now, cut });
+const fixes = new Map<string, { read: number; cut: Promise<FixCut | null> }>();
+/** How long a file's latest fix is kept: the Test health tab reads every flaky file's (a hundred or so) on each load, the escalation each held one's every pass, and main moves only on a ship. */
+const FIX_TTL_MS = 60_000;
+
+/** The file's latest fix: its newest commit on main, or its flake-fix minion's shipped branch tip when that is newer (a fix in the code under test only); null when git can't say. */
+export function latestFix(repoDir: string, file: string, fixBranch?: string | null, now = Date.now()): Promise<FixCut | null> {
+  const key = `${repoDir}\0${file}\0${fixBranch ?? ''}`;
+  const kept = fixes.get(key);
+  if (kept && now - kept.read < FIX_TTL_MS) return kept.cut;
+  const cut = readFix(repoDir, file, fixBranch);
+  if (fixes.size > 5_000) fixes.clear();
+  fixes.set(key, { read: now, cut });
   return cut;
 }
 
-/** The file's latest fix: its newest commit on main, or its flake-fix minion's shipped branch tip when that is newer (a fix in the code under test only). */
-export async function latestFix(repoDir: string, file: string, fixBranch?: string | null): Promise<FixCut | null> {
-  const own = await fileFix(repoDir, file);
+async function readFix(repoDir: string, file: string, fixBranch?: string | null): Promise<FixCut | null> {
+  const [sha, sec] = ((await gitOut(['log', '-1', '--format=%H %ct', 'main', '--', file], repoDir)) ?? '').split(' ');
+  const own = sha && Number(sec) > 0 ? { sha, at: Number(sec) * 1000 } : null;
   const tip = fixBranch ? await gitOut(['rev-parse', '-q', '--verify', `refs/heads/${fixBranch}^{commit}`], repoDir) : null;
   if (!tip || !(await holdsFix(repoDir, tip, 'main'))) return own;
-  const sec = Number(await gitOut(['log', '-1', '--format=%ct', tip], repoDir));
-  return sec > 0 && (!own || sec * 1000 > own.at) ? { sha: tip, at: sec * 1000 } : own;
+  const tipSec = Number(await gitOut(['log', '-1', '--format=%ct', tip], repoDir));
+  return tipSec > 0 && (!own || tipSec * 1000 > own.at) ? { sha: tip, at: tipSec * 1000 } : own;
 }
 
 const holding = new Map<string, boolean>();

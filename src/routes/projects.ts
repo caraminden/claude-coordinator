@@ -35,7 +35,7 @@ import { postCard } from '../ci-armed.ts';
 import { pacific } from '../pacific.ts';
 import { checkAudits } from '../standard-audits.ts';
 import { FLAKE_WINDOW_MS, PROOF_RUNS, flakeBrief } from '../flakes.ts';
-import { countedSightings } from '../flake-fixes.ts';
+import { countedSightings, flakeTable } from '../flake-fixes.ts';
 import { HELPERS_SWITCH, helpersOn, type SweepNight, sweepsKey } from '../cloud-flakes.ts';
 import { OUTSIDE_SWITCH, outsideOn } from '../sched-outside.ts';
 import { LAND_REDS_MS, landReds, readRetro } from '../land-reds.ts';
@@ -1465,21 +1465,7 @@ export const projectRoutes: Route[] = [
       const { store } = app;
       const open = store.listTickets(project.id).filter((t) => t.kind !== 'coordinator' && t.status !== 'closed');
       const flakeSince = Date.now() - FLAKE_WINDOW_MS;
-      // Only sightings on code holding the file's latest fix count and rank (#2640); the older ones are counted apart, as `before`,
-      // and a file with none after its fix moves to `beforeFix`, behind a toggle.
-      const all = store.flakeCounts(project.id, flakeSince, 1000);
-      const split: ({ f: (typeof all)[number] } & Awaited<ReturnType<typeof countedSightings>>)[] = [];
-      for (let i = 0; i < all.length; i += 10) split.push(...(await Promise.all(all.slice(i, i + 10).map(async (f) => ({ f, ...(await countedSightings(store, project, f.file, flakeSince)) }))))); // a git log each: 10 at a time
-      const counted = split
-        .filter((x) => x.kept.length)
-        .map(({ f, kept, before, fixAt }) => ({ ...f, count: kept.length, cloud: kept.filter((r) => r.cloud).length, last: kept[kept.length - 1].at, before, fixAt }))
-        .sort((a, b) => b.count - a.count || b.last - a.last)
-        .slice(0, 10);
-      const beforeFix = split
-        .filter((x) => !x.kept.length)
-        .map(({ f, before, fixAt }) => ({ file: f.file, before, fixAt, last: f.last }))
-        .sort((a, b) => b.before - a.before || b.last - a.last)
-        .slice(0, 20);
+      const { counted, beforeFix } = await flakeTable(store, project, flakeSince); // #2640: only sightings after each file's latest fix count
       const flakes = counted.map((f) => {
         const title = flakeBrief(f.file, 0, []).title;
         const fx = store.flakeFix(project.id, f.file);

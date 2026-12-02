@@ -48,6 +48,24 @@ export async function countedSightings(store: Store, project: Project, file: str
   return { kept, before: rows.length - kept.length, fixAt: cut?.at ?? null };
 }
 
+/** The Test health tab's flaky files since `since` (#2640): `counted`, ranked by their sightings after each file's latest fix (`before` the older ones), and `beforeFix`, the files with none after it, kept and shown behind a toggle. */
+export async function flakeTable(store: Store, project: Project, since: number) {
+  const all = store.flakeCounts(project.id, since, 1000);
+  const split: ({ f: (typeof all)[number] } & Awaited<ReturnType<typeof countedSightings>>)[] = [];
+  for (let i = 0; i < all.length; i += 10) split.push(...(await Promise.all(all.slice(i, i + 10).map(async (f) => ({ f, ...(await countedSightings(store, project, f.file, since)) }))))); // a git log each: 10 at a time
+  const counted = split
+    .filter((x) => x.kept.length)
+    .map(({ f, kept, before, fixAt }) => ({ ...f, count: kept.length, cloud: kept.filter((r) => r.cloud).length, last: kept[kept.length - 1].at, before, fixAt }))
+    .sort((a, b) => b.count - a.count || b.last - a.last)
+    .slice(0, 10);
+  const beforeFix = split
+    .filter((x) => !x.kept.length)
+    .map(({ f, before, fixAt }) => ({ file: f.file, before, fixAt, last: f.last }))
+    .sort((a, b) => b.before - a.before || b.last - a.last)
+    .slice(0, 20);
+  return { counted, beforeFix };
+}
+
 export interface FlakeFixDeps {
   store: Store;
   /** The scheme's shared folder, where retro-log/ is; null for a scheme with none. */

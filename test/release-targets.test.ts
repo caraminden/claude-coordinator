@@ -1594,6 +1594,43 @@ test("a batch member's ship counts by its refs/shipping name until its own branc
   assert.deepEqual(got!.ticketFiles.get(later), ['c.txt']);
 });
 
+test("#2600: a ship's CI stage counts from when it reached main, not from its commit's time; main's run is read early by the same", async () => {
+  // Cara, 2026-12-01: "that 40m makes it look like its been on that new step for 40m". land.sh writes the commit at its
+  // rebase, CI runs on land/<branch> for half an hour, then main moves to it: the stage starts at the move.
+  const store = new Store(join(root, `c-${++n}.db`));
+  const repo = join(root, `reach-repo-${n}`);
+  mkdirSync(repo);
+  git(repo, 'init', '-q', '-b', 'main');
+  const now = Date.now(),
+    m = 60_000;
+  const base = landOne(repo, now - 90 * m, 'README.md');
+  git(repo, 'checkout', '-q', '-b', 'land');
+  const head = landOne(repo, now - 41 * m, 'crates/overlay/lib.rs');
+  git(repo, 'checkout', '-q', 'main');
+  gitAt(now - 2 * m, repo, 'merge', '-q', '--ff-only', 'land');
+  const p = store.createProject('Peek Auras', 'https://github.com/o/peek');
+  store.setProjectRepoDir(p.id, repo);
+  const t: Found = { id: 'ci:windows:release', projectId: p.id, name: 'Windows', kind: 'ci', link: null, branch: 'main', workflow: '.github/workflows/windows.yml', job: 'release', numbering: { name: 'Build {n}', number: 'run' } };
+  const runs: Run[] = [{ ...run(996, 'completed', 'success', now - 88 * m, now - 80 * m), head_sha: base }];
+  const jobs: Record<number, Job[]> = { 996: [job(996, 'release', 'completed', 'success', now - 85 * m, now - 80 * m)] };
+  const { actions, reads } = fakeActions(runs, jobs);
+  let clock = now;
+  const reader = new CiPackageReader({ store, finder: finderOf([t]), actions, now: () => clock });
+  await reader.refresh();
+  let [v] = reader.read();
+  assert.equal(v.next?.stage, 'ci');
+  assert.ok(Math.abs(v.next!.since - (now - 2 * m)) < 2000, `since main took it 2 min ago, not its commit 41 min ago: ${Math.round((now - v.next!.since) / m)}m`);
+  // Main's run for it shows up: its commit is 41 min old, but it reached main 2 min ago, so it's read 30 s on, not 5 min.
+  runs.unshift({ ...run(997, 'queued', null, now), head_sha: head });
+  jobs[997] = [job(997, 'release', 'queued', null, now, null)];
+  clock += 35_000;
+  await reader.refresh();
+  assert.equal(reads.runs, 2, 'read early: main moved to it within FRESH_MS');
+  [v] = reader.read();
+  assert.deepEqual([v.next?.stage, v.next?.number], ['ci', 997]);
+  assert.ok(Math.abs(v.next!.since - now) < 2000, "since main's run started");
+});
+
 test('a CI package numbered by run: what is on main for it waits for CI, a run carries it as "Build <run>", a red run waits on a fix; the app\'s folder stays off it (#764)', async () => {
   const store = new Store(join(root, `c-${++n}.db`));
   const repo = join(root, `peek-repo-${n}`);

@@ -557,7 +557,9 @@ class RunsCache {
     if (had && !moving && age < IDLE_MS) {
       const [head, ct] = (p.repo_dir ? (await git(['log', '-1', '--format=%H %ct', t.branch], p.repo_dir))?.trim().split(' ') : null) ?? [];
       // Early only for a push-built CI job whose filter takes the new commit: an APK's runs are Citadel's to start (it forgets them then).
-      if (t.kind !== 'ci' || age < EARLY_MS || !head || had.some((r) => r.run.head_sha === head) || now - Number(ct) * 1000 > FRESH_MS) return;
+      if (t.kind !== 'ci' || age < EARLY_MS || !head || had.some((r) => r.run.head_sha === head)) return;
+      // Fresh by when it reached the branch (#2600): land.sh's commit is written at its rebase, often long before CI let it onto main.
+      if (now - Number(ct) * 1000 > FRESH_MS && now - (await reachedMain(p.repo_dir!, t.branch, head, Number(ct) * 1000)) > FRESH_MS) return;
       if (t.paths?.length && !(await this.touches(t, head, p.repo_dir!))) return;
     }
     const runs = await this.d.actions.workflowRuns(p, t.workflow.replace(/^.*\//, ''), t.branch);
@@ -676,10 +678,17 @@ class RunsCache {
     if (had?.key === key) return had.landed;
     const all = head === from ? { commits: new Map(), tickets: [], files: new Map(), ticketFiles: new Map() } : await landedIn(this.d.store, p, from, head);
     const landed = all && landedOn(all, shipsOnTarget(t, this.d.finder.list()));
-    this.ahead.set(tkey(t), { key, landed });
+    // When the oldest of them reached the branch, not when it was written (#2600): land.sh rebases before CI and pushes after.
+    const [oldSha, oldAt] = landed ? ([...landed.commits].sort((a, b) => a[1] - b[1])[0] ?? []) : [];
+    const reached = oldSha ? await reachedMain(p.repo_dir!, t.branch, oldSha, oldAt!) : null;
+    this.ahead.set(tkey(t), { key, landed, reached });
     return landed;
   }
-  private ahead = new Map<string, { key: string; landed: Landed | null }>();
+  private ahead = new Map<string, { key: string; landed: Landed | null; reached: number | null }>();
+  /** When what `since` last found first reached `t`'s branch, ms: a waiting-for-CI stage's start. */
+  reached(t: Found): number | null {
+    return this.ahead.get(tkey(t))?.reached ?? null;
+  }
 
   /** The release number of each recorded run, and how many there are: the newest's number; by GitHub's run number for a target numbered so. */
   numbers(t: Found): { of: (r: RunJobs) => number | null; total: number } {
@@ -844,7 +853,8 @@ export class CiPackageReader implements Reader {
       const ahead = this.pending.get(tkey(t));
       const failed = runs.find((r) => r.run.status === 'completed' && newer(r));
       const text = failed && failedShip(failed) ? 'CI failed on main: it waits on a fix' : failed && publishFailed(failed) ? refusal(failed.run.id, 'its build') : 'on main: it goes out with the next build CI ships';
-      const at = ahead?.commits.size ? Math.min(...ahead.commits.values()) : now;
+      // The stage started when it reached main, not when its commit was written (#2600, "that 40m").
+      const at = ahead?.commits.size ? (this.cache.reached(t) ?? Math.min(...ahead.commits.values())) : now;
       const hold =
         failed && (failedShip(failed) || publishFailed(failed)) ? blocked(text, at, failedShip(failed) ? 'CI failed on main' : 'Its build was refused', 'A fix on main lets it go out', ciPage(t.projectId)) : itself(text, at, 'Goes out with the next build', 'the next CI build on main takes it', ciPage(t.projectId));
       const onMain: Progress | null = ahead?.commits.size ? { stage: 'ci', since: at, usual: null, ...waiting(hold), text } : null;
@@ -1100,7 +1110,7 @@ export class ApkReader implements Reader {
         // Changes to the app on main with the version unchanged: no release run builds them until it is bumped (#764).
         const what = ahead.commits.size === 1 ? '1 change to the app on main waits' : `${ahead.commits.size} changes to the app on main wait`;
         const text = `${what} on a version bump: a release needs a higher versionCode`;
-        const since = Math.min(...ahead.commits.values());
+        const since = this.cache.reached(t) ?? Math.min(...ahead.commits.values());
         lead = { stage: 'sign', since, usual: null, ...waiting({ on: 'person', who: null, since, chip: 'Waits on a version bump', why: text, next: 'A minion or member raises its versionCode on main' }), text };
       }
       const changes: Change[] = lead ? (ahead?.tickets ?? []).map((x) => ({ ...asChange(x), ...lead, ...(!bumped ? { idle: true } : {}) })) : [];

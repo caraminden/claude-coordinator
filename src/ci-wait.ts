@@ -193,7 +193,7 @@ export class CiRuns {
   private watches = new Map<number, Watch>();
   private cache = new Map<string, { etag: string | null; body: unknown }>();
   private usuals = new Map<string, { at: number; usual: number | null }>();
-  /** Each workflow's jobs' usual lengths in s, by job name: the median over its last five green runs, read at most hourly (#2600). */
+  /** Each workflow's jobs' usual lengths in s, by job name: the median over its last five green ship runs, read at most hourly (#2600). */
   private jobUsuals = new Map<string, { at: number; by: Map<string, number> }>();
   /** Other schemes' ships' CI (#2600), by minion: kept apart from `watches`, which drive minion rows and Citadel's own land line. */
   private shipWatches = new Map<number, Watch>();
@@ -456,7 +456,7 @@ export class CiRuns {
     return usual;
   }
 
-  /** The run's workflow's jobs' usual lengths (s, by job name), from its last five green runs' jobs, read at most hourly. */
+  /** The run's workflow's jobs' usual lengths (s, by job name), from its last five green ship runs' jobs, read at most hourly. */
   private async readJobUsuals(w: Watch, runId: number): Promise<void> {
     try {
       const workflow = (await this.read<GhRun>(`repos/${w.slug}/actions/runs/${runId}`, w.as))?.workflow_id;
@@ -465,9 +465,13 @@ export class CiRuns {
       const had = this.jobUsuals.get(key);
       if (had && this.now() - had.at < USUAL_MS) return;
       this.jobUsuals.set(key, { at: this.now(), by: had?.by ?? new Map() }); // one read an hour, even when it fails
-      const body: GhRunsBody | null = await this.read(`repos/${w.slug}/actions/workflows/${workflow}/runs?status=success&per_page=5`, w.as);
+      // A ship's own green runs (land/**): on main a repo's jobs may skip their work on a commit that already passed (Peek's
+      // test jobs take 14 s there), which would make every ship's job look stalled. Any green run when no ship's is listed.
+      const body: GhRunsBody | null = await this.read(`repos/${w.slug}/actions/workflows/${workflow}/runs?status=success&per_page=30`, w.as);
+      const all = body?.workflow_runs ?? [];
+      const ships = all.filter((r) => r.head_branch?.startsWith('land/'));
       const took = new Map<string, number[]>();
-      for (const r of body?.workflow_runs ?? []) {
+      for (const r of (ships.length ? ships : all).slice(0, 5)) {
         const jobs = (await this.read<{ jobs?: Job[] }>(`repos/${w.slug}/actions/runs/${r.id}/jobs?per_page=100`, w.as))?.jobs ?? [];
         for (const j of jobs) {
           const s = (at(j.completed_at) - at(j.started_at)) / 1000;

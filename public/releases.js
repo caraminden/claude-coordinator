@@ -18,6 +18,7 @@ import { loadingLine } from './ui/state.js';
 import { waitsChip, waitsNext, yoursToGive } from './waits-on.js';
 import { showFirst, toneChip } from './look.js';
 import { QUICK_TIP, quickBlock, quickTag, quickTip } from './release-quick.js';
+import { ciJobs, newsList } from './release-ci.js';
 import { settingsRow } from './settings.js';
 import { releaseTickets } from './schemecounts.js';
 /** @import { Release, ReleaseChange, ReleaseNext, ReleaseProgress, SchemeReleases, TargetView, TestCopy, LineEntry, Placed, EarlyTest, Pin, LastTry } from './types/releases.js' */
@@ -597,22 +598,10 @@ function nextBlock(projectId, tv, key) {
     ),
     stageTrack(n.stages, n, { labels: true }),
     nowLine(projectId, n),
+    ciJobs(n, key),
     newsList(n),
     list,
     deploy,
-  );
-}
-
-/** What happened so far in the ship under way (#1368): its land.sh lines, oldest first, each #N a link to its minion. */
-/** @param {ReleaseNext} n */
-function newsList(n) {
-  if (!n.news?.length) return '';
-  /** @param {{ text: string, refs?: Record<string, number> }} x */
-  const words = (x) => x.text.split(/(#\d+)/).map((t) => (x.refs?.[t] != null ? h('a', { href: `#/t/${x.refs[t]}` }, t) : t));
-  return h(
-    'ul',
-    { class: 'rel-news' },
-    n.news.map((x) => h('li', { class: x.tone }, words(x))),
   );
 }
 

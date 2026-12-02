@@ -469,15 +469,18 @@ test("#2600: another scheme's ship: its runs on land.sh's ref and commit, each j
       { id: 5, path: '.github/workflows/windows.yml', head_sha: 'ffff0000', created_at: iso(0) },
     ],
   });
+  const green = (s: number) => ({ jobs: [job('test 2', { status: 'completed', conclusion: 'success', started_at: iso(0), completed_at: iso(s) })] });
   for (const id of [9, 8]) gh.answers.set(`repos/o/peek/actions/runs/${id}`, { id, workflow_id: id === 9 ? 3 : 4, status: 'in_progress' });
+  // Its usual is from green ship runs (land/**): main's green run 100 skipped its work in 14 s, so it doesn't count.
   gh.answers.set('repos/o/peek/actions/workflows/3/runs', {
     workflow_runs: [
-      { id: 101, created_at: iso(0) },
-      { id: 102, created_at: iso(0) },
+      { id: 100, head_branch: 'main', created_at: iso(0) },
+      { id: 101, head_branch: 'land/full/ticket/1100-a', created_at: iso(0) },
+      { id: 102, head_branch: 'land/ticket/1101-b', created_at: iso(0) },
     ],
   });
+  gh.answers.set('repos/o/peek/actions/runs/100/jobs', green(14));
   gh.answers.set('repos/o/peek/actions/workflows/4/runs', { workflow_runs: [] });
-  const green = (s: number) => ({ jobs: [job('test 2', { status: 'completed', conclusion: 'success', started_at: iso(0), completed_at: iso(s) })] });
   gh.answers.set('repos/o/peek/actions/runs/101/jobs', green(600));
   gh.answers.set('repos/o/peek/actions/runs/102/jobs', green(800));
   gh.answers.set('repos/o/peek/actions/runs/9/jobs', {

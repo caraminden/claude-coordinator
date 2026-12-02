@@ -303,3 +303,14 @@ a.rel-next-name:hover { text-decoration: underline; }
   .rel-hist-took { grid-column: 1 / -1; text-align: left; font-size: 0.88em; }
 }
 .thaw-cmd { display: inline-block; max-width: 100%; overflow-x: auto; white-space: nowrap; vertical-align: bottom; } /* a class, not a style attribute: the page's CSP blocks one */
+
+/* A ship's CI jobs under the card's now line (#2600): rows from look.js, a head with the worst job's chip. */
+.rel-ci { margin: 0.35rem 0 0.5rem; font-size: 0.92em; }
+.rel-ci-head { margin: 0 0 0.35rem; display: flex; flex-wrap: wrap; align-items: center; gap: 0 0.3rem; }
+.rel-ci-head a { color: var(--accent); }
+.rel-ci .hue-row { flex-wrap: wrap; }
+.rel-ci .hue-row-meta { min-width: 9rem; }
+.rel-ci-why { display: block; font-size: 0.92em; }
+.rel-ci-why.stalled { color: var(--error); }
+.rel-ci-why.slow { color: var(--waiting); }
+@media (max-width: 600px) { .rel-ci .hue-row-meta { flex-basis: 100%; min-width: 0; } }

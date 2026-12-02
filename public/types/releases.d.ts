@@ -77,6 +77,29 @@ export interface ReleaseProgress {
   total?: number;
   early?: EarlyTest;
   train?: { role: 'front' | 'rider' | 'waiting'; label: string; size?: number; front?: string; members?: string[]; quick?: true };
+  /** Its ship's CI run in flight (src/ship-jobs.ts ShipCi, #2600). */
+  ci?: ShipCi;
+}
+
+/** One job of a ship's CI run (src/ship-jobs.ts ShipJob). */
+export interface ShipJob {
+  name: string;
+  state: 'running' | 'queued' | 'passed' | 'failed';
+  step?: { n: number; of: number; name: string };
+  machine?: string;
+  since: number;
+  ended?: number;
+  usual: number | null;
+  pace?: 'ok' | 'slow' | 'stalled';
+  why?: string;
+  none?: boolean;
+  url?: string;
+}
+
+/** A ship's CI run in flight: its runs' links and their jobs (src/ship-jobs.ts ShipCi). */
+export interface ShipCi {
+  runs: { id: number; url: string }[];
+  jobs: ShipJob[];
 }
 
 /** One minion's change in the release under way (src/releases.ts Change). */

@@ -17,6 +17,7 @@ export const RUNNER_FILES = [
   'src/turn-progress.ts',
   'src/turn-spend.ts',
   'src/plan-usage.ts',
+  'src/turn-folder.ts',
 ];
 
 export const runnerSource = () => RUNNER_FILES.map((f) => readFileSync(new URL(`../${f}`, import.meta.url), 'utf8')).join('\n');

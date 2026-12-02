@@ -77,7 +77,7 @@ import type { StatusFields } from './status-trailer.ts';
 import { appFolder, slotsOf } from './app-services.ts';
 import { DEFAULT_CONTRAPTIONS_DIR } from './contraptions.ts';
 import { GLOBAL_OWNER } from './properties.ts';
-import { KEEPALIVE_TEXT, fingerprint, keepaliveKey, type KeepaliveSeries } from './keepalive.ts';
+import { KEEPALIVE_TEXT, keepaliveKey, type KeepaliveSeries } from './keepalive.ts';
 import { homedir } from 'node:os';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { answerPrompt, callOf, CARD_HOLD_MS, cardHeld, cardWait, keptCards, newCalls, noteCalls, repliedPrompt, sameCall, type CardPass, type KeptCard, type TurnCalls } from './card-wait.ts';

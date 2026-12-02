@@ -52,7 +52,9 @@ export function ciJobs(n, key) {
     const pace = j.pace === 'stalled' ? h('span', { class: 'rel-ci-why stalled' }, `Looks stalled: ${j.why}`) : j.pace === 'slow' ? h('span', { class: 'rel-ci-why slow' }, `Slow: ${j.why}`) : '';
     return hueRow({ hue, meta: time }, h('b', {}, j.url ? h('a', { href: j.url, target: '_blank', rel: 'noopener' }, j.name) : j.name), ...what, pace);
   };
-  return h('div', { class: 'rel-ci' }, head, showFirst({ key: `ci:${key}`, items: jobs.map(row), noun: 'jobs' }));
+  // Passed jobs are counted in the head and get no row (#2612); all passed leaves the head alone.
+  const open = jobs.filter((j) => j.state !== 'passed');
+  return h('div', { class: 'rel-ci' }, head, open.length ? showFirst({ key: `ci:${key}`, items: open.map(row), noun: 'jobs' }) : '');
 }
 
 /** What happened so far in the ship under way (#1368): its land.sh lines, oldest first, each #N a link to its minion. */

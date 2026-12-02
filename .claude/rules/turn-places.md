@@ -8,6 +8,10 @@ paths:
   - "src/ci-runner.ts"
   - "tools/land/ci.sh"
   - ".github/workflows/tests.yml"
+  - "src/*-turn.ts"
+  - "src/codex*.ts"
+  - "src/gemini*.ts"
+  - "src/plan-usage.ts"
 ---
 
 # A new place for turns or CI to run
@@ -29,6 +33,9 @@ go in the same ship, not in follow-ups:
   in your brief's Done when. For CI: the CI page (`src/ci-view.ts`), the runner pool's
   books (`src/runner-pool.ts`), land reds and fallbacks. A reader you leave as it is goes in a handoff in this ship,
   not only in the risk reason, which nobody picks up.
+- **A new runner** (a model other than Claude's, like Codex or Gemini): its readers are the files that already name
+  an existing runner and not the new one. `comm -23 <(rg -l -i codex src public | sort) <(rg -l -i <new> src public | sort)`
+  prints them; check each (the review gate, the progress bar's side checks, stall signals, budgets, keepalives).
 
 **Why:** #2153 put cloud sessions live with none of the first three, at 22:25 PST on 2026-11-26. Within 20 minutes a cloud
 session's question had stranded on claude.ai, and Cara asked: "Lets turn off cloud sessions until we figure this out".
@@ -36,3 +43,5 @@ session's question had stranded on claude.ai, and Cara asked: "Lets turn off clo
 On 2026-11-27 #2209 moved ship CI to GitHub; the CI page still drew the desktop until Cara asked "should the CI page have
 useful info on it?" (#2231), and the hold's desktop-shaped rules, named in #2209's risk reason, went to no one
 (`docs/retros/effort-github-ship-ci-2026-11-27.md`, fix 1).
+On 2026-12-01 Gemini (#2583) shipped as a runner while `src/review-gate.ts` still counted only Codex's review, and this
+rule never loaded on its files (`docs/retros/effort-minions-on-gemini-2026-12-01.md`, fix 2).

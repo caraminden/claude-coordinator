@@ -73,7 +73,6 @@ Everything is on her PC. Nothing here restarts it except step 1's restart, which
    - **Citadel's own box** (the Windows test box opt-in) is sized from its PC: a fifth of the memory (8 to 32 GB) and a quarter of the threads (4 to 8 vCPUs).
    - **`-Bare`:** a clean box for proving the Connect-a-computer paste (#2442): the guest gets sign-in, scaling and Tailscale only, with no Git, Node or mise. Steps 6 and 7 don't apply to it (`add-scheme.ps1` needs Git): it joins Citadel by the Connect paste alone. It applies only when the VM is first made.
    - **If it stops:** run it again. Once the VM exists it picks up where it was. If it stopped before that, it says which half-made disk to delete first.
-   - **"I:\ is not accessible" popups** while it makes the disk are Explorer noticing a partition before it's formatted. Click OK; the script carries on.
 
 4. **Open the box's window:** Hyper-V Manager, `citadel-test-vm`, **Connect**. If it offers a size or "enhanced session", close that dialog: it's a basic session, the only kind that never locks the box.
 

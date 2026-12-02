@@ -768,10 +768,13 @@ test("a turn held at its sender's own ceiling starts as theirs when it resumes, 
     const id = minion();
     await turn(id, 'ok');
     assert.equal(store.getTicket(id)!.person_id, cara.id);
-    runner.planUsage.claudeCeiling = (p) => (seen.push(p) === 1 ? Date.now() + 300 : null);
+    runner.planUsage.claudeCeiling = (p) => (seen.push(p) === 1 ? Date.now() + 60_000 : null);
     const before = turnsRun();
     runner.send(id, 'Josh', 'josh here');
-    assert.equal(runner.limitWait(id)?.ceiling, true);
+    const held = runner.limitWait(id);
+    assert.equal(held?.ceiling, true);
+    // Due now, not after a window a slow runner could outrun: the hold is checked above, the resume below.
+    runner['resumes'].saveLimits([{ ...held!, at: Date.now() }]);
     await until("Josh's held turn to run", () => turnsRun() === before + 1 && !runner.isRunning(id));
     assert.deepEqual(seen, [josh.id, josh.id], "the resume checks Josh's ceiling, as the send did");
     assert.equal(store.getTicket(id)!.person_id, josh.id);

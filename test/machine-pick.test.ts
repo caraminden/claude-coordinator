@@ -264,9 +264,12 @@ test('a PC with no folder at all is still offered for the pooled tools, so the f
   assert.equal(josh.status, 403);
   assert.match(await josh.text(), /Only Cara clones onto win-bare/);
   // Its owner turns it down: the card is rejected, and the next ask makes a new one.
+  const told = turns().length;
   await call(`/api/tickets/${minion.id}/verdict`, { planId: card.id, verdict: 'revise', notes: '' }, 'POST');
   assert.equal((await plans())[0].status, 'rejected');
-  assert.match((await pooled(turn.token)).text, /sent Cara \(its owner\) a card/);
+  // The answer starts the minion's next turn, whose token is the live one; that turn's own start may have asked first.
+  const next = (await until('the turn the answer starts', () => turns().length > told && turns())).at(-1);
+  assert.match((await pooled(next.token)).text, /card to clone caraminden\/bare/);
   assert.deepEqual(
     (await plans()).map((c: { status: string }) => c.status),
     ['rejected', 'pending'],

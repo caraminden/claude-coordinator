@@ -20,6 +20,7 @@ import { behindOld, landPhase, ordinal, ridingOf, TRACK, type EarlyTest, type La
 import type { QuickInfo } from './quick-view.ts';
 import { blocked, ciHold, itself, shipPrepRow, waiting, type WaitsOn } from './waits-on.ts';
 import { chatHref } from './card-links.ts';
+import type { ShipCi } from './ship-jobs.ts';
 
 export interface Target {
   /** Unique within its scheme: "citadel-server". */
@@ -80,6 +81,8 @@ export interface Progress {
   early?: EarlyTest;
   /** Its ship train (Citadel's land line): the front with its riders, a rider, or a waiter's train ("Releasing next"). */
   train?: { role: 'front' | 'rider' | 'waiting'; label: string; size?: number; front?: string; members?: string[]; quick?: true };
+  /** Its ship's CI run in flight (#2600): each job's step, machine and time against its usual, the run's links. */
+  ci?: ShipCi;
 }
 
 export interface Change extends Progress {
@@ -389,6 +392,8 @@ export interface CitadelDeps {
   interruptible: () => number;
   /** Whether a minion's landing waits for a CI runner to take its run. */
   ciQueued?: (ticketId: number) => boolean;
+  /** A landing's CI run's jobs, for the card (#2600, CiRuns.shipCi). */
+  shipCi?: (ticketId: number) => ShipCi | null;
   /** What happened so far in a minion's ship, from its land.sh output (src/land-news.ts, #1368); `name`: a branch's #N. */
   news?: (ticketId: number, name: (branch: string) => string) => NewsItem[];
   now?: () => number;
@@ -439,6 +444,8 @@ export class CitadelServer implements Reader {
       const on = !waits ? null : ci ? ciHold(w.text, 'queued', w.since, projectId, 'its tests', true) : itself(w.text, w.since, w.brief ? `In the ship line · ${w.brief}` : 'In the ship line', 'it ships in its turn');
       const p: Progress = { stage: w.stage, since: w.since, usual: waits ? null : w.usual, ...(on ? waiting(on) : { waitingOn: null }), text: w.text, ...(w.brief && { brief: w.brief }), ...(w.label && { label: w.label }), ...(w.train && { train: w.train }), ...(w.early && { early: w.early }) };
       if (w.total) Object.assign(p, { done: w.done, total: w.total });
+      const run = w.stage === 'test' ? this.d.shipCi?.(id) : null;
+      if (run?.jobs.length) p.ci = run;
       return p;
     }
     if (!ship) return null;

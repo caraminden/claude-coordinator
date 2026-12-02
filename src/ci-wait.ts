@@ -14,6 +14,7 @@ import { every } from './every.ts';
 import { thrown } from './thrown.ts';
 import { rateLimited } from './gh-api.ts';
 import type { GhRun, GhRunsBody } from './gh-bodies.ts';
+import { shipJobs, type PoolWhy, type ShipCi } from './ship-jobs.ts';
 
 export const POLL_MS = 20_000;
 /** Past this many runs in flight, each is looked at every SLOW_MS instead. */
@@ -159,6 +160,8 @@ interface Watch {
   early?: boolean;
   /** While its run is queued: how many of the repo's queued runs are older (Josh, 2026-11-11: "Count from GitHub"). */
   ahead?: number;
+  /** A scheme ship's (#2600): the ref land.sh pushed (land/<branch>, land/<lane>/<branch>) and the commit it waits on there (sha, short). */
+  ref?: string;
 }
 
 export interface CiRunsDeps {
@@ -170,6 +173,10 @@ export interface CiRunsDeps {
   head?: (cwd: string) => Promise<string | null>;
   /** The run has a job no machine could take for 10 minutes that hasn't gone to GitHub (the runner pool's fallback, Build 11 P5). */
   machineWait?: (slug: string, runId: number) => boolean;
+  /** A queued job's wait in Citadel's runner pool, for a ship's card (#2600). */
+  poolWhy?: PoolWhy;
+  /** A runner's machine by name (pool-m7-… is machine 7's), for a ship's card. */
+  machineOf?: (runner: string) => string | undefined;
 }
 
 const run = promisify(execFile);
@@ -186,6 +193,10 @@ export class CiRuns {
   private watches = new Map<number, Watch>();
   private cache = new Map<string, { etag: string | null; body: unknown }>();
   private usuals = new Map<string, { at: number; usual: number | null }>();
+  /** Each workflow's jobs' usual lengths in s, by job name: the median over its last five green runs, read at most hourly (#2600). */
+  private jobUsuals = new Map<string, { at: number; by: Map<string, number> }>();
+  /** Other schemes' ships' CI (#2600), by minion: kept apart from `watches`, which drive minion rows and Citadel's own land line. */
+  private shipWatches = new Map<number, Watch>();
   /** Each repo's queued runs, read once a poll while one of its watched runs is queued. */
   private queues = new Map<string, { id: number; created_at: string }[] | null>();
   private shown = new Map<number, string>();
@@ -301,7 +312,12 @@ export class CiRuns {
     this.busy = true;
     this.queues.clear();
     try {
-      const inFlight = [...this.watches.values()].reduce((n, w) => n + (w.ended ? 0 : Math.max(1, w.runs.length)), 0);
+      const inFlight = [...this.watches.values(), ...this.shipWatches.values()].reduce((n, w) => n + (w.ended ? 0 : Math.max(1, w.runs.length)), 0);
+      for (const w of [...this.shipWatches.values()]) {
+        if (inFlight > BUSY && now - w.lastAt < SLOW_MS) continue;
+        w.lastAt = now;
+        if (!(await this.pollOne(w))) return;
+      }
       for (const [id, w] of [...this.watches]) {
         if (w.ended) {
           if (now - w.ended >= KEEP_MS && !w.early) this.drop(id);
@@ -310,21 +326,27 @@ export class CiRuns {
         }
         if (inFlight > BUSY && now - w.lastAt < SLOW_MS) continue;
         w.lastAt = now;
-        try {
-          await this.poll(w);
-        } catch (err) {
-          if (isRateLimited(err)) {
-            this.pausedUntil = now + RATE_LIMITED_MS;
-            console.error('GitHub rate limit reached; pausing CI waits.');
-            return;
-          }
-          this.sayOnce(`${w.slug}:${thrown(err).message}`, `CI wait poll of ${w.slug} failed (said once until a restart): ${thrown(err).message ?? err}`);
-        }
+        if (!(await this.pollOne(w))) return;
         if (this.watches.get(id) === w) this.check(id);
       }
     } finally {
       this.busy = false;
     }
+  }
+
+  /** One watch's poll; false when GitHub's rate limit paused every wait. */
+  private async pollOne(w: Watch): Promise<boolean> {
+    try {
+      await this.poll(w);
+    } catch (err) {
+      if (isRateLimited(err)) {
+        this.pausedUntil = this.now() + RATE_LIMITED_MS;
+        console.error('GitHub rate limit reached; pausing CI waits.');
+        return false;
+      }
+      this.sayOnce(`${w.slug}:${thrown(err).message}`, `CI wait poll of ${w.slug} failed (said once until a restart): ${thrown(err).message ?? err}`);
+    }
+    return true;
   }
 
   /** A landing's red run, replaced by a newer one on land/<branch> (a train re-formed after the red): take it up afresh. */
@@ -339,7 +361,15 @@ export class CiRuns {
   }
 
   private async poll(w: Watch) {
-    if (w.branch && !w.runs.length) {
+    if (w.ref) {
+      // Every poll (an ETag'd 304 while nothing moves): the newest run of each workflow on the commit land.sh waits on,
+      // so a second workflow starting later, or land.sh's fresh run of the same commit, replaces what was there.
+      const body: GhRunsBody | null = await this.read(`repos/${w.slug}/actions/runs?branch=${encodeURIComponent(w.ref)}&per_page=20`, w.as);
+      const newest = new Map<string, number>();
+      for (const r of body?.workflow_runs ?? []) if (r.head_sha?.startsWith(w.sha!) && !newest.has(r.path ?? r.name ?? '')) newest.set(r.path ?? r.name ?? '', r.id);
+      w.runs = [...newest.values()];
+      for (const id of w.jobs.keys()) if (!w.runs.includes(id)) w.jobs.delete(id);
+    } else if (w.branch && !w.runs.length) {
       // As land.sh finds it: the newest run of the commit it lands (its worktree's head once past the rebase), which may
       // be an earlier try's. Without the commit, the newest run of the land/<branch> it pushes, since this wait began.
       if (w.sha === undefined) w.sha = (w.cwd && (await (this.d.head ?? gitHead)(w.cwd))) || '';
@@ -366,11 +396,13 @@ export class CiRuns {
       if (Array.isArray(body?.jobs)) w.jobs.set(id, body.jobs);
       const jobs = w.jobs.get(id) ?? [];
       if (!w.usual.has(id)) w.usual.set(id, await this.usual(w, id));
+      if (w.ref || (w.branch && !w.early)) await this.readJobUsuals(w, id);
       // Jobs that wait on others may not be listed yet, so the run itself says when it's over.
       if (!jobs.length || jobs.some((j) => j.status !== 'completed')) complete = false;
       else if ((await this.read<GhRun>(`repos/${w.slug}/actions/runs/${id}`, w.as))?.status !== 'completed') complete = false;
     }
     const c = ciNow([...w.jobs.values()].flat(), false);
+    if (w.ref) return; // a ship's watch lasts as long as its landing waits on CI: ships() lets it go
     w.ahead = c?.stage === 'queued' ? await this.ahead(w, c.since) : undefined;
     if (complete) {
       w.ended = this.now();
@@ -422,6 +454,59 @@ export class CiRuns {
     const usual = median(took.map(Math.round));
     this.usuals.set(key, { at: this.now(), usual });
     return usual;
+  }
+
+  /** The run's workflow's jobs' usual lengths (s, by job name), from its last five green runs' jobs, read at most hourly. */
+  private async readJobUsuals(w: Watch, runId: number): Promise<void> {
+    try {
+      const workflow = (await this.read<GhRun>(`repos/${w.slug}/actions/runs/${runId}`, w.as))?.workflow_id;
+      if (!workflow) return;
+      const key = `${w.slug}:${workflow}`;
+      const had = this.jobUsuals.get(key);
+      if (had && this.now() - had.at < USUAL_MS) return;
+      this.jobUsuals.set(key, { at: this.now(), by: had?.by ?? new Map() }); // one read an hour, even when it fails
+      const body: GhRunsBody | null = await this.read(`repos/${w.slug}/actions/workflows/${workflow}/runs?status=success&per_page=5`, w.as);
+      const took = new Map<string, number[]>();
+      for (const r of body?.workflow_runs ?? []) {
+        const jobs = (await this.read<{ jobs?: Job[] }>(`repos/${w.slug}/actions/runs/${r.id}/jobs?per_page=100`, w.as))?.jobs ?? [];
+        for (const j of jobs) {
+          const s = (at(j.completed_at) - at(j.started_at)) / 1000;
+          if (j.conclusion === 'success' && s > 0) took.set(j.name, [...(took.get(j.name) ?? []), Math.round(s)]);
+        }
+      }
+      this.jobUsuals.set(key, { at: this.now(), by: new Map([...took].map(([n, xs]) => [n, median(xs)!])) });
+    } catch (err) {
+      if (isRateLimited(err)) throw err; // the jobs still show, with elapsed alone
+    }
+  }
+
+  /** A job's usual length in s, by its run's workflow (null while unknown). */
+  private jobUsual(w: Watch, job: Job): number | null {
+    const workflow = (this.cache.get(`repos/${w.slug}/actions/runs/${job.run_id}`)?.body as GhRun | null | undefined)?.workflow_id;
+    return (workflow && this.jobUsuals.get(`${w.slug}:${workflow}`)?.by.get(job.name)) ?? null;
+  }
+
+  /**
+   * Which ships of other schemes wait on CI (#2600), by minion: the repo, the ref land.sh pushed and the commit it named
+   * ("waiting for CI on <sha> (origin's <ref>)"). One watch each, let go once it isn't listed (its landing moved on).
+   */
+  ships(now: Map<number, { slug: string; as: GithubEnv; ref: string; sha: string }>) {
+    for (const [id, w] of this.shipWatches) {
+      const n = now.get(id);
+      if (!n || n.ref !== w.ref || n.sha !== w.sha || n.slug !== w.slug) this.shipWatches.delete(id);
+    }
+    for (const [id, s] of now) if (!this.shipWatches.has(id)) this.shipWatches.set(id, { slug: s.slug, as: s.as, what: '', runs: [], ref: s.ref, sha: s.sha, usual: new Map(), jobs: new Map(), lastAt: 0 });
+  }
+
+  /** A ship's CI for its Releases card (#2600): another scheme's ship's runs, or Citadel's own landing's; null before its run is found. */
+  shipCi(ticketId: number): ShipCi | null {
+    const w = this.shipWatches.get(ticketId) ?? this.watches.get(ticketId);
+    if (!w || (!w.ref && (!w.branch || w.early)) || !w.runs.length) return null;
+    const jobs = w.runs.flatMap((r) => w.jobs.get(r) ?? []);
+    return {
+      runs: w.runs.map((id) => ({ id, url: `https://github.com/${w.slug}/actions/runs/${id}` })),
+      jobs: shipJobs(w.slug, jobs, (j) => this.jobUsual(w, j), this.now(), this.d.poolWhy, this.d.machineOf),
+    };
   }
 
   /** A GitHub answer's body, from cache on a 304; anything but a 200 or 304 throws. */

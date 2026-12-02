@@ -14,6 +14,9 @@ import { PrsInFlight, type PrDeps } from './release-prs.ts';
 import { BEHIND_OLD, CITADEL_TARGET, HOLDS_LINE, git, landedIn, OLD_LAND, reachedMain, releaseOf, type Change, type LineEntry, type Landed, type Next, type Progress, type Reader, type Release, type TargetView, type TestCopy } from './releases.ts';
 import { holds, shipsTo, type BuildFile, type Found, type TargetFinder } from './release-targets.ts';
 import { repoSlug } from './prlinks.ts';
+import type { CiRuns } from './ci-wait.ts';
+import type { GithubEnv } from './scheme-repo.ts';
+import { shipCiText } from './ship-jobs.ts';
 import { frozenChip, frozenWords, type Frozen } from './frozen-ships.ts';
 import { behindOld, median, ordinal, readQueue, readQueueA, type HeavyJobs, type LandTicket } from './waits.ts';
 import { ciState, ciVerdict } from './ci-verdict.ts';
@@ -1122,6 +1125,16 @@ export interface LandDeps {
   now?: () => number;
   /** P5: one of the repo's ship jobs has had no machine for 10 minutes and waits for one (src/runner-fallback.ts). */
   machineWait?: (repo: string) => boolean;
+  /** The CI poller (src/ci-wait.ts CiRuns): told which ships wait on CI, it reads their runs' jobs for the card (#2600). */
+  ci?: Pick<CiRuns, 'ships' | 'shipCi'>;
+  /** The GitHub login a scheme's repo is read as (land.sh's own). */
+  as?: (repoDir: string) => GithubEnv;
+}
+
+/** The commit and ref a land.sh ship waits on CI for, from its newest "waiting for CI on <sha> (origin's <ref>)" line (the kit's land.sh); null before it pushes. */
+export function shipCiRef(output: string): { sha: string; ref: string } | null {
+  const m = [...output.matchAll(/^(?:land: )?waiting for CI on ([0-9a-f]{7,40}) \(origin's ([^\s)]+)\)/gm)].at(-1);
+  return m ? { sha: m[1], ref: m[2] } : null;
 }
 
 /** A land's place in the line as a number: landing (no place) is 0, "next" 1, "2nd" 2, and so on. */
@@ -1211,6 +1224,16 @@ export class LandsInFlight {
       }),
     );
     if (at === this.reads) this.lines = new Map(read);
+    // Each ship that pushed for CI: its runs are followed by the CI poller, whose jobs attach() puts on the card (#2600).
+    const ships = new Map<number, { slug: string; as: GithubEnv; ref: string; sha: string }>();
+    for (const [i, id] of ids.entries()) {
+      const pushed = runs[i]?.code === null ? shipCiRef(runs[i]!.output) : null;
+      const t = pushed && this.d.store.getTicket(id);
+      const p = t ? this.d.store.getProject(t.project_id) : null;
+      const slug = repoSlug(p?.repo_url ?? null);
+      if (pushed && slug && p?.repo_dir) ships.set(id, { slug, as: this.d.as?.(p.repo_dir), ...pushed });
+    }
+    this.d.ci?.ships(ships);
   }
 
   /** `fresh` reads each line in the thread, for a person's or a Taskmaster's own move; else the line is refresh()'s. */
@@ -1264,6 +1287,9 @@ export class LandsInFlight {
       // A repo's one ship holds its land lock, so a ship job of the repo waiting for a machine is this one's CI.
       if (!lead.waitingOn && this.d.machineWait?.(repoSlug(p.repo_url) ?? ''))
         lead = { ...lead, ...waiting({ on: 'machine', who: null, since: lead.since, chip: 'Waits for a machine', why: 'waiting for a machine', next: 'Its CI starts once a machine lent for it is on and has room', page: ciPage(t.project_id) }), text: 'shipping: its CI is waiting for a machine', brief: 'no machine' };
+      // Its CI run's jobs, steps, machines and times (#2600), once land.sh has pushed and its run is found.
+      const ci = !lead.waitingOn || lead.brief === 'no machine' ? this.d.ci?.shipCi(id) : null;
+      if (ci) lead = { ...lead, text: shipCiText(ci), ci };
       const change: Change = { ...asChange(t), ...lead, ...(q && at >= 0 && q.line[at]?.frozen && frozenLead(lead, q.line[at].frozen!)) };
       const l = q && at >= 0 ? q.line[at] : null;
       const waits = l?.got === 0;

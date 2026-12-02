@@ -14,11 +14,12 @@ import { LastGreen, type Pin } from '../src/last-green.ts';
 import { Rollback } from '../src/rollback.ts';
 import { PrsInFlight } from '../src/release-prs.ts';
 import { shipPrepKey } from '../src/waits-on.ts';
-import { ApkReader, buildWait, shipsOnTarget, ROLLBACK_BRANCH, CiPackageReader, ContraptionReader, FileReader, gradleVersion, landProgress, landQueue, LandsInFlight, schemeLine, placeRank, lengths, MainReader, TestCopyReader, type Actions, type Artifact } from '../src/release-readers.ts';
+import { ApkReader, buildWait, shipCiRef, shipsOnTarget, ROLLBACK_BRANCH, CiPackageReader, ContraptionReader, FileReader, gradleVersion, landProgress, landQueue, LandsInFlight, schemeLine, placeRank, lengths, MainReader, TestCopyReader, type Actions, type Artifact } from '../src/release-readers.ts';
 import { BEHIND_OLD, CITADEL_TARGET, landedIn, named, OLD_LAND, Releases, type TargetView } from '../src/releases.ts';
 import { buildOf, copySources, detect, jobName, pushPaths, shipsOn, shipsTo, TargetFinder, workdirOf, zipNames, type BuildFile, type Found, type SchemeFacts } from '../src/release-targets.ts';
 import { git, gitAt } from './git.ts';
 import { until } from './wait.ts';
+import type { ShipCi } from '../src/ship-jobs.ts';
 import { writeOrder } from '../src/waits.ts';
 import { releaseName } from '../public/releasemath.js';
 
@@ -1886,6 +1887,50 @@ test("a scheme's ship whose CI job has had no machine for 10 minutes reads waiti
     asked.every((s) => s === 'o/peek'),
     JSON.stringify(asked),
   );
+});
+
+test("#2600: a scheme's land.sh ship shows its CI run's jobs on the card, found by the commit and ref land.sh names", async () => {
+  // Peek Auras #1131, 2026-12-01: its run was on land/full/<branch> (a lane), and the card read only "shipping: tests, then onto main".
+  const out = "queue: got the land lock\nland: rebased onto main\nland: waiting for CI on 81c66f6a28ba (origin's land/full/ticket/1-overlay). GitHub calls left this hour: 4800\n";
+  assert.deepEqual(shipCiRef(out), { sha: '81c66f6a28ba', ref: 'land/full/ticket/1-overlay' });
+  assert.equal(shipCiRef('queue: got the land lock\n'), null, 'before the push: nothing to follow');
+  assert.deepEqual(shipCiRef("land: waiting for CI on aaaaaaaaaaaa (origin's land/ticket/1-overlay)\nland: waiting for CI on bbbbbbbbbbbb (origin's land/ticket/1-overlay)\n")?.sha, 'bbbbbbbbbbbb', 'a fresh push: the newest');
+  const store = new Store(join(root, `c-${++n}.db`));
+  const repo = join(root, `land-repo-${n}`);
+  mkdirSync(repo);
+  git(repo, 'init', '-q', '-b', 'main');
+  landOne(repo, Date.now(), 'README.md');
+  const p = store.createProject('Peek Auras', 'https://github.com/o/peek');
+  store.setProjectRepoDir(p.id, repo);
+  const a = store.createTicket({ project_id: p.id, title: 'Overlay fix', permission_mode: 'default', created_by: 'Cara' });
+  store.setTicketDir(a.id, root, 'ticket/1-overlay');
+  const told: Map<number, { slug: string; ref: string; sha: string }>[] = [];
+  const run: ShipCi = {
+    runs: [{ id: 46784279785, url: 'https://github.com/o/peek/actions/runs/46784279785' }],
+    jobs: [
+      { name: 'test 2', state: 'running', since: 1, step: { n: 6, of: 10, name: 'Run tests' }, machine: 'pool-m7', usual: 540, pace: 'ok' },
+      { name: 'lint', state: 'passed', since: 1, usual: 60 },
+    ],
+  };
+  const lands = new LandsInFlight({
+    store,
+    finder: finderOf([{ id: 'ci:windows:release', projectId: p.id, name: 'Windows', kind: 'ci', link: null, branch: 'main' }]),
+    landings: { handoffs: () => [a.id], look: async () => ({ output: out, code: null }), lastLook: () => ({ output: out, code: null }) },
+    now: () => 1000,
+    ci: { ships: (m) => void told.push(new Map(m)), shipCi: (id) => (id === a.id ? run : null) },
+  });
+  await lands.refresh();
+  assert.deepEqual(
+    [...told.at(-1)!].map(([id, s]) => [id, s.slug, s.ref, s.sha]),
+    [[a.id, 'o/peek', 'land/full/ticket/1-overlay', '81c66f6a28ba']],
+    'the poller follows the run land.sh waits on',
+  );
+  const vs: TargetView[] = [{ target: { id: 'ci:windows:release', projectId: p.id, name: 'Windows', kind: 'ci', link: null }, current: null, next: null, line: [], recent: [] }] as never;
+  lands.attach(vs);
+  const next = vs[0].next!;
+  assert.equal(next.text, 'CI: 1 of 2 jobs done · test 2 step 6/10');
+  assert.equal(next.ci, run, 'the card has the jobs');
+  assert.equal(next.changes[0].ci, run);
 });
 
 test("a minion's second ship waits in the line while its first waits to go out, and shows once (2RE5)", async () => {

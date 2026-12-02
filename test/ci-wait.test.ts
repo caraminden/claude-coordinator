@@ -455,3 +455,54 @@ test("a train front's CI run, on the train's top commit, is found by land/<branc
   await ci.tick();
   assert.equal(waits.wait(m.id)!.chip, 'ship · CI 3/3');
 });
+
+test("#2600: another scheme's ship: its runs on land.sh's ref and commit, each job with its step, machine and usual, until it isn't listed", async () => {
+  const { gh, ci, at } = setup();
+  const ref = 'land/full/ticket/1131-x';
+  const runsPath = `repos/o/peek/actions/runs?branch=${encodeURIComponent(ref)}&per_page=20`;
+  // Newest first: windows on the commit, an older windows run of an earlier try, ci.yml on the commit, a run of another commit.
+  gh.answers.set(runsPath, {
+    workflow_runs: [
+      { id: 9, path: '.github/workflows/windows.yml', head_sha: '81c66f6a28bad9aa', created_at: iso(30) },
+      { id: 8, path: '.github/workflows/ci.yml', head_sha: '81c66f6a28bad9aa', created_at: iso(20) },
+      { id: 6, path: '.github/workflows/windows.yml', head_sha: '81c66f6a28bad9aa', created_at: iso(10) },
+      { id: 5, path: '.github/workflows/windows.yml', head_sha: 'ffff0000', created_at: iso(0) },
+    ],
+  });
+  for (const id of [9, 8]) gh.answers.set(`repos/o/peek/actions/runs/${id}`, { id, workflow_id: id === 9 ? 3 : 4, status: 'in_progress' });
+  gh.answers.set('repos/o/peek/actions/workflows/3/runs', {
+    workflow_runs: [
+      { id: 101, created_at: iso(0) },
+      { id: 102, created_at: iso(0) },
+    ],
+  });
+  gh.answers.set('repos/o/peek/actions/workflows/4/runs', { workflow_runs: [] });
+  const green = (s: number) => ({ jobs: [job('test 2', { status: 'completed', conclusion: 'success', started_at: iso(0), completed_at: iso(s) })] });
+  gh.answers.set('repos/o/peek/actions/runs/101/jobs', green(600));
+  gh.answers.set('repos/o/peek/actions/runs/102/jobs', green(800));
+  gh.answers.set('repos/o/peek/actions/runs/9/jobs', {
+    jobs: [job('test 2', { id: 21, run_id: 9, status: 'in_progress', started_at: iso(40), runner_name: 'pool-m7-w1-j2', steps: steps(5, 10) }), job('lint', { id: 22, run_id: 9, status: 'completed', conclusion: 'success', started_at: iso(30), completed_at: iso(90) })],
+  });
+  gh.answers.set('repos/o/peek/actions/runs/8/jobs', { jobs: [job('build', { id: 23, run_id: 8 })] });
+  ci.ships(new Map([[4, { slug: 'o/peek', as: undefined, ref, sha: '81c66f6a28ba' }]]));
+  assert.equal(ci.shipCi(4), null, 'before a poll: nothing found yet');
+  at(300);
+  await ci.tick();
+  const got = ci.shipCi(4)!;
+  assert.deepEqual(
+    got.runs.map((r) => r.url),
+    ['https://github.com/o/peek/actions/runs/9', 'https://github.com/o/peek/actions/runs/8'],
+    "each workflow's newest run on that commit: not the earlier try's, nor another commit's",
+  );
+  assert.deepEqual(
+    got.jobs.map((j) => [j.name, j.state, j.step && `${j.step.n}/${j.step.of}`, j.machine ?? null, j.usual, j.pace ?? null]),
+    [
+      ['test 2', 'running', '6/10', 'pool-m7-w1-j2', 700, 'ok'],
+      ['build', 'queued', undefined, null, null, null],
+      ['lint', 'passed', undefined, null, null, null],
+    ],
+  );
+  assert.equal(ci.view(4), null, "a ship's watch drives no minion row");
+  ci.ships(new Map());
+  assert.equal(ci.shipCi(4), null, 'its landing moved on: let go');
+});

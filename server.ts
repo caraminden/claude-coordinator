@@ -171,6 +171,7 @@ import { GrowthStop } from './src/growth-stop.ts';
 import { ArtifactSweep } from './src/artifact-sweep.ts';
 import { registerFileWake } from './src/file-wake.ts';
 import { addRunnerWaiter, CiHealth, taskmastersFor, registerRunnersBack, runnerWaiters, type Run } from './src/ci-health.ts';
+import { poolMachineName } from './src/ci-view.ts';
 import { repoSlug } from './src/prlinks.ts';
 import { git as preGit, PreShip, TICK_MS as PRE_TICK_MS, yieldingIn } from './src/pre-ship.ts';
 import { Incidents, readCiRuns, readDeploys, readJournal, writeReport } from './src/incidents.ts';
@@ -1745,7 +1746,17 @@ const deployState = (() => {
 // Build 11 P5: a ship's run whose job no machine could take reads "waiting for a machine" (set once the pool's fallback is made).
 let poolWaiting: (slug: string, run: number) => boolean = () => false;
 let poolShipWaiting: (slug: string) => boolean = () => false;
-const ciRuns = new CiRuns({ changed: (id) => waits.check(id), machineWait: (slug, run) => poolWaiting(slug, run) });
+const ciRuns = new CiRuns({
+  changed: (id) => waits.check(id),
+  machineWait: (slug, run) => poolWaiting(slug, run),
+  // A ship's queued job on the Releases card (#2600): why the runner pool keeps it waiting, from its line.
+  poolWhy: (repo, job) => {
+    const l = runnerPool.view()?.line.find((x) => x.id === job.id && x.repo.toLowerCase() === repo.toLowerCase());
+    const none = poolWaiting(repo, job.run);
+    return l || none ? { why: l?.why ?? null, machine: l?.machine ?? null, starting: !!l?.starting, none } : null;
+  },
+  machineOf: (runner) => poolMachineName(runner, (id) => store.getMachine(id)?.name),
+});
 let liveSlug: string | null = null;
 void originRepo(import.meta.dirname).then((slug) => (liveSlug = slug));
 const waits = new Waits({
@@ -1779,6 +1790,7 @@ const citadelServer = new CitadelServer({
   usual: waits.usual,
   interruptible: () => runner.interruptible(),
   ciQueued: (id) => ciRuns.view(id)?.stage === 'queued',
+  shipCi: (id) => ciRuns.shipCi(id),
   news: (id, name) => landNews(tailNow(landings.log(id)), name),
 });
 // Every other scheme's targets, found from what it has (#627, src/release-targets.ts), and a reader per kind.
@@ -1938,7 +1950,7 @@ const prDeps = {
 const mainReader = new MainReader({ ...prDeps, finder: targetFinder });
 // Every other scheme's open PRs, on its first target (#655).
 const prsInFlight = new PrsInFlight(prDeps);
-const landsInFlight = new LandsInFlight({ store, finder: targetFinder, landings, machineWait: (slug) => poolShipWaiting(slug) });
+const landsInFlight = new LandsInFlight({ store, finder: targetFinder, landings, machineWait: (slug) => poolShipWaiting(slug), ci: ciRuns, as: githubOf });
 // The other test copies (#627): minions' downloads, preview sites and debug APKs, read with the targets on the slow poll.
 const testCopyReader = new TestCopyReader({
   store,

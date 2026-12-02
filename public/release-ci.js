@@ -39,7 +39,7 @@ export function ciJobs(n, key) {
   const head = h('p', { class: 'rel-ci-head' }, chip, ' ', h('b', {}, `${done} of ${jobs.length} jobs done`), queued > none ? h('span', { class: 'muted' }, ` · ${queued - none} waiting`) : '', ' · ', ...runs.flatMap((a, i) => (i ? [', ', a] : [a])));
   /** @param {ShipJob} j */
   const row = (j) => {
-    const hue = j.state === 'failed' || j.pace === 'stalled' || j.none ? 'danger' : j.pace === 'slow' ? 'waiting' : j.state === 'running' ? 'running' : j.state === 'passed' ? 'done' : 'held';
+    const hue = j.state === 'failed' || j.pace === 'stalled' || j.none ? 'danger' : j.pace === 'slow' ? 'waiting' : j.state === 'running' ? 'running' : 'held';
     const took = (j.ended ?? now) - j.since;
     const usual = j.usual != null ? j.usual * 1000 : null;
     const time = j.state === 'queued' ? h('span', {}, `waiting ${shortSpan(took)}`) : usual != null ? meter(took / usual, `${shortSpan(took)} of ~${shortSpan(usual)}`) : h('span', {}, shortSpan(took));
@@ -48,7 +48,7 @@ export function ciJobs(n, key) {
         ? [j.step ? ` · step ${j.step.n}/${j.step.of}` : ' · starting', j.step?.name ? h('span', { class: 'muted' }, ` ${j.step.name}`) : '', j.machine ? h('span', { class: 'muted' }, ` · on ${j.machine}`) : '']
         : j.state === 'queued'
           ? [h('span', { class: 'muted' }, ` · ${j.why ?? 'waiting for a runner'}`)]
-          : [h('span', { class: 'muted' }, j.state === 'passed' ? ' · passed' : ' · failed')];
+          : [h('span', { class: 'muted' }, ' · failed')];
     const pace = j.pace === 'stalled' ? h('span', { class: 'rel-ci-why stalled' }, `Looks stalled: ${j.why}`) : j.pace === 'slow' ? h('span', { class: 'rel-ci-why slow' }, `Slow: ${j.why}`) : '';
     return hueRow({ hue, meta: time }, h('b', {}, j.url ? h('a', { href: j.url, target: '_blank', rel: 'noopener' }, j.name) : j.name), ...what, pace);
   };

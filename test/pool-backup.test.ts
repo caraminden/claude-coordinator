@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ShipWatch, type PoolSight } from '../src/ci-ships.ts';
 import { BACKUP, type KnownRef, PoolBackup } from '../src/pool-backup.ts';
-import { github, NOW, PEEK, poolWorld, TOC } from './pool-fixtures.ts';
+import { github, MIN, NOW, PEEK, poolWorld, TOC } from './pool-fixtures.ts';
 
 // The runner pool's backup for when GitHub's run lists lie (#2638): Peek's ship's run is left out of every list, and found
 // through the Checks API; with the lists right, it asks nothing more.
@@ -167,6 +167,19 @@ test("S1 through the ship watch: both repos' queued lists leave out a run their 
   await sw.tick(NOW + 15_000);
   assert.equal(b.view().lists, NOW + 15_000, 'on at the second look');
   assert.equal(status.length, 0, 'S1 needs no status page read');
+});
+
+test('a ship whose push started no workflow, with GitHub fine, costs a Checks call and a status read every 2 min, not every look, and holds nothing', async () => {
+  const gh = github({ ...lists(peek), [checksOf(peek, REF)]: { check_runs: [] } });
+  const { b, status, told } = backupOf([{ repo: peek, ref: REF, since: NOW, minion: 2700 }]);
+  const sw = watchOf(gh, b, [peek], () => {});
+  for (let t = 0; t < 30 * MIN; t += 15_000) await sw.tick(NOW + t);
+  const checks = gh.asked.filter((p) => p.includes('check-runs')).length;
+  assert.ok(checks <= 15, `${checks} Checks calls in 30 min`);
+  assert.ok(status.length <= 15, `${status.length} status page reads in 30 min`);
+  assert.deepEqual(b.view(), { lists: null, queue: null, says: null });
+  assert.equal(told.length, 0);
+  assert.equal(b.mayStart(PEEK, NOW + 30 * MIN), null);
 });
 
 test('with GitHub fine, the backup asks GitHub and its status page nothing more, over many looks, and sets no timer', async () => {

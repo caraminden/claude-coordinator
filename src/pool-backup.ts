@@ -39,6 +39,9 @@ export const BACKUP = {
   idleMs: 10 * 60_000,
   /** Queue down: a known ref with no check run of GitHub Actions this long after its wait began. */
   noSuiteMs: 5 * 60_000,
+  /** A known ref the Checks API had no run for is asked again this often, and one sign alone reads the status page so often:
+   *  a ship whose push starts no workflow costs a call every 2 min, not every look. */
+  emptyMs: 2 * 60_000,
   /** While the queue is down: one runner start per scheme this often. */
   canaryMs: 5 * 60_000,
 } as const;
@@ -105,8 +108,8 @@ export class PoolBackup {
   private onTime = -Infinity;
   /** Known refs a list has had (or whose run CiRuns found): on time, done. */
   private seen = new Set<string>();
-  /** Known refs the Checks API was asked about and had none for. */
-  private empty = new Set<string>();
+  /** Known refs the Checks API was asked about and had no run for, with when. */
+  private empty = new Map<string, number>();
   /** Refs whose open runs (CiRuns') no list has, since when. */
   private hidden = new Map<string, number>();
   /** S1: each repo's looks in a row with a miss line, and the repos with one this look. */
@@ -188,6 +191,7 @@ export class PoolBackup {
       }
       // While on, a ref no list has is read through Checks each look, so its runs keep being read by id until they end.
       if (this.onSince === null && this.seen.has(key)) continue;
+      if (now - (this.empty.get(key) ?? -Infinity) < BACKUP.emptyMs) continue;
       if (this.onSince === null) {
         const age = now - k.since;
         // The status page shortens the wait only once read for an earlier ref: it is never read for a ref missing < missingMs.
@@ -198,7 +202,7 @@ export class PoolBackup {
       const runs = await this.checks(k, read);
       if (runs === null) continue;
       if (runs.all.length) this.empty.delete(key);
-      else this.empty.add(key);
+      else this.empty.set(key, now);
       if (!runs.open.length) {
         // Every run of it ended between looks: done, though only a list's word counts toward the off rule.
         if (runs.all.length) this.seen.add(key);
@@ -221,7 +225,8 @@ export class PoolBackup {
     if (s1.length >= BACKUP.missRepos) this.fire(now, `GitHub's status lists leave out runs its plain list has in ${s1.join(', ')}`);
     const known = this.d.known();
     const live = new Set(known.map(keyOf));
-    for (const set of [this.seen, this.empty]) for (const k of set) if (!live.has(k)) set.delete(k);
+    for (const k of this.seen) if (!live.has(k)) this.seen.delete(k);
+    for (const k of this.empty.keys()) if (!live.has(k)) this.empty.delete(k);
     for (const k of this.hidden.keys()) if (!live.has(k)) this.hidden.delete(k);
     if (this.onSince !== null && now - this.fired >= BACKUP.offMs) {
       const right = this.onTime > this.fired || (!known.length && (await this.says(now)) === 'operational');
@@ -243,11 +248,12 @@ export class PoolBackup {
   private async queue(now: number, known: KnownRef[]) {
     this.idles = this.idles.filter((i) => now - i.at < BACKUP.idleMs);
     const idle = this.idles.length >= BACKUP.idleRunners && new Set(this.idles.map((i) => i.repo)).size >= BACKUP.idleRepos && now - this.tookAt >= BACKUP.idleMs;
-    const noSuite = known.filter((k) => this.empty.has(keyOf(k)) && !this.seen.has(keyOf(k)) && now - k.since >= BACKUP.noSuiteMs);
+    // Checks' empty answer itself came noSuiteMs or more after the push.
+    const noSuite = known.filter((k) => (this.empty.get(keyOf(k)) ?? -Infinity) - k.since >= BACKUP.noSuiteMs && !this.seen.has(keyOf(k)));
     // Any two signs (spec section 6), GitHub's own word one of them: one of ours alone never holds every scheme's starts.
     // The status page is read only once one of ours holds.
     const ours = Number(idle) + Number(noSuite.length > 0);
-    const isDown = ours >= 2 || (ours === 1 && (await this.says(now)) === 'major_outage');
+    const isDown = ours >= 2 || (ours === 1 && (await this.says(now, BACKUP.emptyMs)) === 'major_outage');
     if (isDown && !this.down) {
       const says = await this.says(now);
       // Every ship waiting on CI now: each gets a line, and its scheme's Taskmaster a wake.
@@ -268,9 +274,9 @@ export class PoolBackup {
     }
   }
 
-  /** GitHub's status page's word on Actions, read at most every BACKUP.statusMs. */
-  private async says(now: number): Promise<string | null> {
-    if (this.said && now - this.said.at < BACKUP.statusMs) return this.said.says;
+  /** GitHub's status page's word on Actions, read at most every maxAge. */
+  private async says(now: number, maxAge: number = BACKUP.statusMs): Promise<string | null> {
+    if (this.said && now - this.said.at < maxAge) return this.said.says;
     let says: string | null = null;
     try {
       says = await this.d.status();

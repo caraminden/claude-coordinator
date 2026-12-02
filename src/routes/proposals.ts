@@ -20,6 +20,7 @@ import { deciding, postPlan } from '../plan-cards.ts';
 import { saveInstructions, type HeldEdit } from '../instructions-save.ts';
 import { machineNotes, patchMachine } from './machines.ts';
 import { lendAfter, lendLines, lendPatch, parseLendChange } from '../machine-lend.ts';
+import { addFolder, folderRejected, type FolderCard } from '../folder-asks.ts';
 import { installCommand, LIVE_MANIFEST, listed, parseHostTool, readManifest, sourceName, toolLabel } from '../host-tools.ts';
 import { approveHostTool } from '../host-tool-ship.ts';
 import { addressee, deliverAnswer, personWrote } from './tickets.ts';
@@ -205,11 +206,14 @@ export const proposalRoutes: Route[] = [
       // A machine's notes card (#617) or a release key card (#837): a reason to reject is optional, and a reject is final.
       // A host tool card (#1147) too.
       // A machine lending card (#1638) too, and a memory tidy card (#1803).
-      const fixed = card.machine || card.releaseKey || card.hostTool || card.machineLend || card.memory;
+      // A folder card (#2599) too: its owner's Approve clones the scheme's repo onto their PC.
+      const fixed = card.machine || card.releaseKey || card.hostTool || card.machineLend || card.memory || card.folderAdd;
       const ml = card.machineLend;
+      const fa = card.folderAdd as FolderCard | undefined;
       const notes = body.verdict === 'approve' ? null : (fixed || ins) && !String(body.notes ?? '').trim() ? '' : str(body.notes, 'Notes', 10_000);
       if (card.status === 'withdrawn') throw new HttpError(409, 'Its minion withdrew this card: nothing to answer');
       if (card.status === 'dismissed') throw new HttpError(409, `${card.by} dismissed this card`);
+      if (card.status === 'settled') throw new HttpError(409, 'Nothing to answer: the folder is there now');
       if (card.status === 'superseded')
         throw new HttpError(
           409,
@@ -217,18 +221,20 @@ export const proposalRoutes: Route[] = [
             ? `A newer proposal for ${card.machine.name}'s notes replaced this one`
             : ml
               ? `A newer proposal for ${ml.name}'s lending replaced this one`
-              : card.releaseKey
-                ? 'A newer card for this key replaced this one'
-                : card.hostTool
-                  ? `A newer proposal for ${card.hostTool.package} replaced this one`
-                  : 'A newer plan replaced this one',
+              : fa
+                ? `A newer card for ${fa.scheme.name}'s folder on ${fa.name} replaced this one`
+                : card.releaseKey
+                  ? 'A newer card for this key replaced this one'
+                  : card.hostTool
+                    ? `A newer proposal for ${card.hostTool.package} replaced this one`
+                    : 'A newer plan replaced this one',
         );
       if (ins && card.status !== 'pending') throw new HttpError(409, `${card.by} already ${card.status === 'approved' ? 'saved' : card.status === 'rejected' ? 'cancelled' : 'sent back'} this edit`);
       if (card.status !== 'pending')
         throw new HttpError(
           409,
           fixed
-            ? `${card.by} already ${card.status === 'approved' ? 'approved' : 'rejected'} ${card.machine ? 'these notes' : ml ? 'this change' : card.hostTool ? 'this tool' : card.memory ? 'this memory tidy' : 'this key'}`
+            ? `${card.by} already ${card.status === 'approved' ? 'approved' : 'rejected'} ${card.machine ? 'these notes' : ml ? 'this change' : fa ? 'this clone' : card.hostTool ? 'this tool' : card.memory ? 'this memory tidy' : 'this key'}`
             : `${card.by} already ${card.status === 'approved' ? 'approved this plan' : 'asked for changes'}`,
         );
       // One answer per card: the key, the notes and the install each take time (keytool, a write) before the card says "approved",
@@ -243,6 +249,15 @@ export const proposalRoutes: Route[] = [
           // Approve writes what the card showed, or nothing: notes changed since (on the Machines page) aren't overwritten unseen.
           if (machine.name !== card.machine.name || machine.notes !== card.old) throw new HttpError(409, `${card.machine.name}'s notes changed since this was proposed; ask the minion to propose them again`);
           await patchMachine(app, session, machine, { notes: card.plan });
+        }
+        if (fa && notes === null) {
+          const machine = store.getMachine(fa.id);
+          if (!machine || machine.name !== fa.name) throw new HttpError(409, `${fa.name} was removed or renamed`);
+          // As the page's clone (routes/machine-folders.ts): only its owner, since it's their computer and their GitHub login.
+          if (machine.owner_id !== session.uid) throw new HttpError(403, `Only ${fa.owner ?? 'its owner'} clones onto ${fa.name}: it's their computer`);
+          if (!app.machines.isOnline(machine.id)) throw new HttpError(409, `${fa.name} is offline: approve once it's back`);
+          if (!app.machines.view(machine).tasks_here) throw new HttpError(409, `${fa.name}'s agent is too old to add a folder's tasks: update it, then approve`);
+          if (app.machines.folderEdits.clones.get(machine.id)?.state === 'cloning') throw new HttpError(409, `${fa.name} is already cloning a repo: approve once it's done`);
         }
         let lendResult = '';
         if (ml && notes === null) {
@@ -305,25 +320,33 @@ export const proposalRoutes: Route[] = [
                 ? notes === null
                   ? `Approved: ${card.releaseKey.title}'s release key is made on the server, and its APK is building now. The key and its password stay out of chats and repos.`
                   : `Rejected the release key card for ${card.releaseKey.title}; no key was made.${notes ? `\n\n${notes}` : ''}`
-                : ml
+                : fa
                   ? notes === null
-                    ? `Approved: ${ml.name}'s lending is saved as the card showed${lendResult}. Its agent has it now, and minion turns that start from now get it: a minion that needs it ends its turn and carries on in the next.`
-                    : `Rejected your proposed lending for ${ml.name}; nothing changed.${notes ? `\n\n${notes}` : ''}`
-                  : card.memory
+                    ? `Approved: ${fa.name} is cloning ${fa.repo} now and adds its tasks. You get a message here when the folder is ready (a big repo can take minutes): do what doesn't need Windows meanwhile, or end your turn.`
+                    : `${session.name} turned down cloning ${fa.scheme.name} onto ${fa.name}, so the Windows tools have no folder of this scheme's there.${notes ? `\n\n${notes}` : ''} Ask the Taskmaster if you still need it.`
+                  : ml
                     ? notes === null
-                      ? `Approved: ${session.name} approved your memory tidy (${card.memory.counts}). Call apply_memory now: it applies every change, deletes too, and says what changed. Then report that in a few lines and close yourself with close_self.`
-                      : `${session.name} turned the memory tidy down; nothing changed.${notes ? `\n\n${notes}` : ''} Close yourself with close_self.`
-                    : card.machine
+                      ? `Approved: ${ml.name}'s lending is saved as the card showed${lendResult}. Its agent has it now, and minion turns that start from now get it: a minion that needs it ends its turn and carries on in the next.`
+                      : `Rejected your proposed lending for ${ml.name}; nothing changed.${notes ? `\n\n${notes}` : ''}`
+                    : card.memory
                       ? notes === null
-                        ? `Approved: ${card.machine.name}'s new notes are saved, and turns read them from their next start.`
-                        : `Rejected your proposed notes for ${card.machine.name}; they are unchanged.${notes ? `\n\n${notes}` : ''}`
-                      : notes === null
-                        ? `Plan approved: build it this way. ("${card.summary}")`
-                        : `Revise the plan ("${card.summary}") before building:\n\n${notes}\n\nPost the revised plan with propose_plan, and write no code until it is approved.`,
+                        ? `Approved: ${session.name} approved your memory tidy (${card.memory.counts}). Call apply_memory now: it applies every change, deletes too, and says what changed. Then report that in a few lines and close yourself with close_self.`
+                        : `${session.name} turned the memory tidy down; nothing changed.${notes ? `\n\n${notes}` : ''} Close yourself with close_self.`
+                      : card.machine
+                        ? notes === null
+                          ? `Approved: ${card.machine.name}'s new notes are saved, and turns read them from their next start.`
+                          : `Rejected your proposed notes for ${card.machine.name}; they are unchanged.${notes ? `\n\n${notes}` : ''}`
+                        : notes === null
+                          ? `Plan approved: build it this way. ("${card.summary}")`
+                          : `Revise the plan ("${card.summary}") before building:\n\n${notes}\n\nPost the revised plan with propose_plan, and write no code until it is approved.`,
           { plan: { planId: card.id, verdict: body.verdict } },
         );
         // After the answer, so its message comes first; it runs behind the click (an install can take minutes).
         if (card.hostTool && notes === null) void approveHostTool(app, id, card.hostTool, session.name);
+        if (fa) {
+          if (notes === null) void addFolder(app, fa);
+          else folderRejected(app, fa, session.name);
+        }
         personWrote(ctx);
         return json(res, 202, ticketView(app, id));
       } finally {

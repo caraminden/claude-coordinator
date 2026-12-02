@@ -33,6 +33,7 @@ import { cleanReport, agentIsOld, type MachineReport, storedReport } from './mac
 import { pausedRoles, setPaused } from './machine-pause.ts';
 import { legacyFromRoles, ROLE_NAMES, rolesCannot, type Role } from './machine-roles.ts';
 import { POOLED_WINDOWS, WindowsPool, WS_SUFFIX } from './machine-pick.ts';
+import { noFolder } from './folder-asks.ts';
 import type { RunnerManifest, RunnerUpdate } from './ci-runner.ts';
 import { mannersOf } from './owner-busy.ts';
 import { ToolInstalls } from './tool-install.ts';
@@ -663,6 +664,8 @@ export class MachineRelay {
       copies: this.copies(machine.id, agent),
       /** Its roles for the row's cards (Build 7 M3): each switched on or off, with its schemes and caps (the Tools ticks are lend's). */
       roles: this.store.machineRoles(machine.id).map(({ caps: { ticks: _, ...caps }, ...r }) => ({ ...r, name: ROLE_NAMES[r.role], caps })),
+      /** The schemes its Windows screen role is lent to with no folder of theirs here yet (#2599, src/folder-asks.ts): the role's card names them. Null while offline. */
+      no_folder: noFolder(this.store.machineRoles(machine.id), agent ? agent.workspaces : null, storedLend(this.store, machine)?.workspaces ?? [], (id) => this.store.getProject(id)),
       /** The roles Pause all switched off, to come back on one click; null when it isn't paused. */
       paused: pausedRoles(this.store, machine.id),
       /** Each role its PC can't do, with why (One kind of machine H2): the page greys it and PATCH roles won't switch it on. */
@@ -1333,6 +1336,11 @@ export class MachineRelay {
       if (r?.error) throw new Error(r.error.message ?? JSON.stringify(r.error));
       return [];
     }).then((r) => r.ok || console.error(`[machines] couldn't stop job ${job} on machine ${machineId} for ${who}: ${r.error}`));
+  }
+
+  /** A message to a minion's chat that wakes it, as a test-box job's news does (#2599's folder asks use it too). */
+  tellMinion(ticketId: number, text: string) {
+    this.wake?.(ticketId, text);
   }
 
   /** Start following test-box jobs for minions (#1425), with how a message reaches a minion's chat; carries on with the ones a restart left. */

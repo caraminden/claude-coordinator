@@ -7,6 +7,7 @@ import { account, api, h, view } from './base.js';
 import { WORKER_CAPS, WORKER_LIMITS, workerSize } from './machine-setup.js';
 import { removing } from './machine-remove.js';
 import { heldCaps, workerState } from './machine-worker-row.js';
+import { toneChip } from './look.js';
 import { lastRun } from './role-setup.js';
 import { optimistic } from './ui/optimistic.js';
 import { toast } from './ui/status.js';
@@ -261,7 +262,20 @@ export function schemeChips(m, r, redraw) {
   if (!r.on) return list;
   // #2387: every scheme its owner is in follows new ones; anything less stays as picked.
   const follows = r.caps.every_scheme ? "Every scheme its owner sees, and each new one as it's made." : 'Only these: a new scheme is not added. Tick every scheme to have new ones added.';
-  return h('div', {}, list, h('p', { class: 'muted small role-follows' }, follows));
+  return h('div', {}, list, h('p', { class: 'muted small role-follows' }, follows), noFolderLine(m, r));
+}
+
+/**
+ * The schemes a Windows screen role is lent to with no folder of theirs on the PC (#2599; Cara, 2026-12-01, "When first
+ * needed"): nothing is cloned until a minion asks, then its owner gets a card. Null with none, or while offline.
+ * @param {MachineRow} m @param {MachineRole} r
+ */
+export function noFolderLine(m, r) {
+  const ids = r.role === 'screen' ? (m.no_folder ?? []).filter((id) => r.projects.includes(id)) : [];
+  if (!ids.length) return null;
+  const names = ids.map(schemeName).sort((a, b) => a.localeCompare(b));
+  const who = m.owner_id === account?.id ? 'you get' : 'its owner gets';
+  return h('p', { class: 'small role-no-folder' }, toneChip('warn', `no folder yet · ${ids.length}`), ' ', `${names.join(', ')}. Nothing is cloned until a minion needs one: then ${who} a card that clones the repo here in one click.`);
 }
 
 /** A role's caps: the numbers it holds, and "change" for whoever sets them. @param {MachineRow} m @param {MachineRole} r @param {Redraw} redraw */

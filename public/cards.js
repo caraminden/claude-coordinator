@@ -9,7 +9,7 @@
  * @typedef {{ state: string, by?: string, reason?: string, via?: { scheme: number, message?: number, ticket?: number | null, to?: number | null, text?: string } }} ApprovalResult
  * @typedef {{ id: string, kind?: string, job?: number, kitSync?: string, notice?: string, memory?: unknown }} DismissCard
  * @typedef {{ name: string, owner?: string | null }} Owned
- * @typedef {{ id: string, status: string, to?: string, plan?: string, summary?: string, machine?: Owned, releaseKey?: { title: string }, hostTool?: { source?: string, package?: string }, memory?: { project: number }, instructions?: { scope?: string }, machineLend?: Owned & { after?: { server: string | null, workspaces: string[] }, lines: string[], why?: string, page: string }, diff?: { op: string, text?: string }[], by?: string, at?: number }} PlanCard
+ * @typedef {{ id: string, status: string, to?: string, plan?: string, summary?: string, machine?: Owned, releaseKey?: { title: string }, hostTool?: { source?: string, package?: string }, memory?: { project: number }, instructions?: { scope?: string }, machineLend?: Owned & { after?: { server: string | null, workspaces: string[] }, lines: string[], why?: string, page: string }, folderAdd?: Owned & { repo: string }, diff?: { op: string, text?: string }[], by?: string, at?: number }} PlanCard
  * @typedef {{ by?: string, dismissed?: boolean, saved?: boolean, sent?: boolean }} Settled
  * @typedef {{ label: string, description?: string, recommended?: boolean, image?: string }} Opt
  * @typedef {{ what: string, cost?: string, when: string, tier?: string, scheme?: string }} RosterRow
@@ -288,6 +288,7 @@ function planOutcome(r, machine) {
   if (r.status === 'rejected') return `✗ Rejected by ${r.by}${when}`;
   if (r.status === 'withdrawn') return `Withdrawn by its minion${when}`;
   if (r.status === 'dismissed') return `Dismissed by ${r.by}${when}`;
+  if (r.status === 'settled') return `✓ Done: the folder is there now${when}`;
   return machine ? 'Superseded by a newer proposal' : 'Superseded by a newer plan';
 }
 
@@ -364,14 +365,24 @@ export function planCard(ticketId, card, opts = {}) {
   const ins = card.instructions;
   // A machine lending card (#1638): approved by who can save that machine on the Machines page, as a notes card.
   const ml = card.machineLend;
-  const fixed = m || k || t || mem || ml;
-  const owned = m ?? ml;
-  const mayApprove = t ? !!account?.admin : ins ? ins.scope !== 'citadel' || !!account?.admin : !owned || !!account?.admin || (owned.owner != null && owned.owner === me);
+  // A folder card (#2599): its machine's owner clones a scheme's repo onto their PC, so only they approve (anyone may reject).
+  const fa = card.folderAdd;
+  const fixed = m || k || t || mem || ml || fa;
+  const owned = m ?? ml ?? fa;
+  const mayApprove = fa ? fa.owner != null && fa.owner === me : t ? !!account?.admin : ins ? ins.scope !== 'citadel' || !!account?.admin : !owned || !!account?.admin || (owned.owner != null && owned.owner === me);
   // Said beside the greyed-out Approve, not only in its tooltip, so a phone or keyboard shows why.
-  const hint = mayApprove ? '' : t ? 'Only a member of the Citadel scheme can approve' : ins ? 'Only an admin or a Citadel scheme member can save the Citadel-wide text' : `Only ${owned?.owner ? `${owned.owner} (its owner)` : 'an admin'}${owned?.owner ? ' or an admin' : ''} can approve`;
+  const hint = mayApprove
+    ? ''
+    : t
+      ? 'Only a member of the Citadel scheme can approve'
+      : ins
+        ? 'Only an admin or a Citadel scheme member can save the Citadel-wide text'
+        : fa
+          ? `Only ${fa.owner ?? 'its owner'} can clone onto ${fa.name}`
+          : `Only ${owned?.owner ? `${owned.owner} (its owner)` : 'an admin'}${owned?.owner ? ' or an admin' : ''} can approve`;
   const status = h('span', { class: 'muted', role: 'status' });
   const why = h('div', { class: 'muted small', hidden: !hint }, hint);
-  const approve = h('button', { type: 'button', class: 'small', disabled: !mayApprove, title: hint || null }, ins ? 'Save anyway' : mem ? 'Approve all' : 'Approve');
+  const approve = h('button', { type: 'button', class: 'small', disabled: !mayApprove, title: hint || null }, ins ? 'Save anyway' : mem ? 'Approve all' : fa ? 'Clone it' : 'Approve');
   const revise = h('button', { type: 'button', class: 'small secondary' }, ins ? 'Work it in' : fixed ? 'Reject' : 'Revise');
   const drop = h('button', { type: 'button', class: 'small secondary', hidden: !ins }, 'Cancel edit');
   const notes = h('textarea', { class: 'pnotes', rows: 3, maxlength: 10000, placeholder: ins ? 'Where should it go? (optional)' : fixed ? 'Why? (optional)' : 'What should change?', hidden: true });
@@ -384,7 +395,25 @@ export function planCard(ticketId, card, opts = {}) {
   const mine = { plan: card.plan ?? '', summary: card.summary ?? '', handle: null };
   if (!fixed && !ins) openView().lastPlan = mine;
   const head = whoLine(
-    m ? 'proposes machine notes' : ml ? 'asks to change machine lending' : k ? 'asks for a release key' : t ? 'asks for a host tool' : mem ? 'proposes a memory tidy' : ins ? (card.to ? 'held an instructions edit for' : 'held an instructions edit') : card.to ? 'proposes a plan to' : 'proposes a plan',
+    m
+      ? 'proposes machine notes'
+      : ml
+        ? 'asks to change machine lending'
+        : fa
+          ? 'needs a folder from'
+          : k
+            ? 'asks for a release key'
+            : t
+              ? 'asks for a host tool'
+              : mem
+                ? 'proposes a memory tidy'
+                : ins
+                  ? card.to
+                    ? 'held an instructions edit for'
+                    : 'held an instructions edit'
+                  : card.to
+                    ? 'proposes a plan to'
+                    : 'proposes a plan',
     card,
     opts,
   );
@@ -414,7 +443,7 @@ export function planCard(ticketId, card, opts = {}) {
     'div',
     { class: 'qcard pcard' },
     head.el,
-    h('div', { class: 'qtitle' }, h('span', { class: 'chip' }, m ? 'Machine notes' : ml ? 'Machine lending' : k ? 'Release key' : t ? 'Host tool' : mem ? 'Memory' : ins ? 'Instructions' : 'Plan'), card.summary),
+    h('div', { class: 'qtitle' }, h('span', { class: 'chip' }, m ? 'Machine notes' : ml ? 'Machine lending' : fa ? 'Machine folder' : k ? 'Release key' : t ? 'Host tool' : mem ? 'Memory' : ins ? 'Instructions' : 'Plan'), card.summary),
     h('div', { class: 'pbody' }, m ? notesBody(card) : ml ? lendBody(card) : mem ? memoryBody(card, ticketId) : prev ? revisionBody(card, prev, ticketId) : markdown(/** @type {string} */ (card.plan), ticketId)),
     notes,
     why,
@@ -475,15 +504,17 @@ export function planCard(ticketId, card, opts = {}) {
           ? `${verdict === 'approve' ? 'approve' : 'reject'} the notes for ${m.name}`
           : ml
             ? `${verdict === 'approve' ? 'approve' : 'reject'} the lending change for ${ml.name}`
-            : t
-              ? `${verdict === 'approve' ? 'approve' : 'reject'} installing ${t.package}`
-              : mem
-                ? `${verdict === 'approve' ? 'approve' : 'reject'} the memory tidy`
-                : k
-                  ? `${verdict === 'approve' ? 'make' : 'reject'} ${k.title}'s release key`
-                  : verdict === 'approve'
-                    ? `approve the plan "${card.summary}"`
-                    : `send the revision notes`,
+            : fa
+              ? `${verdict === 'approve' ? 'clone' : 'turn down'} ${fa.repo} onto ${fa.name}`
+              : t
+                ? `${verdict === 'approve' ? 'approve' : 'reject'} installing ${t.package}`
+                : mem
+                  ? `${verdict === 'approve' ? 'approve' : 'reject'} the memory tidy`
+                  : k
+                    ? `${verdict === 'approve' ? 'make' : 'reject'} ${k.title}'s release key`
+                    : verdict === 'approve'
+                      ? `approve the plan "${card.summary}"`
+                      : `send the revision notes`,
     }).then(
       (ticket) => adoptTicket(ticketId, ticket),
       () => {},

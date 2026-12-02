@@ -138,17 +138,18 @@ export class FolderEdits {
     this.changed = changed;
   }
 
-  /** Clone a scheme's GitHub repo there and add it as a folder: its row shows it cloning, then the folder or why not. */
-  clone(machineId: number, scheme: string, slug: string) {
+  /** Clone a scheme's GitHub repo there and add it as a folder: its row shows it cloning, then the folder or why not. Resolves with the agent's answer. */
+  clone(machineId: number, scheme: string, slug: string): Promise<FolderAnswer> {
     const at: FolderClone = { scheme, repo: slug, state: 'cloning', error: null, since: Date.now() };
     this.clones.set(machineId, at);
     this.changed();
-    void this.ask(machineId, { op: 'clone', url: `https://github.com/${slug}.git` }).then((a) => {
+    return this.ask(machineId, { op: 'clone', url: `https://github.com/${slug}.git` }).then((a) => {
       // A newer try took its place.
-      if (this.clones.get(machineId) !== at) return;
+      if (this.clones.get(machineId) !== at) return a;
       if (a.ok) this.clones.delete(machineId);
       else this.clones.set(machineId, { ...at, state: 'failed', error: a.error });
       this.changed();
+      return a;
     });
   }
 

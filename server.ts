@@ -56,6 +56,7 @@ import { ciFinished, postCard, registerCiArmed, tellTaskmaster } from './src/ci-
 import { claudeConfigDir, lastEffortLater } from './src/sessions.ts';
 import { buildOwnerKey, SCHEMA_VERSION, Store, type Artifact, type CiNumberStep, type Project, type User } from './src/db.ts';
 import { moveEventsOffThread } from './src/events-db.ts';
+import { folderCheck } from './src/folder-asks.ts';
 import { isVm, MachineRelay } from './src/machines.ts';
 import { SERVER_TOOLS, ServerToolSessions, serverToolsFor } from './src/server-tools.ts';
 import { type Role, setupFailed } from './src/machine-roles.ts';
@@ -773,7 +774,16 @@ function liveOn(head: string | null, booted = false) {
     await releases.pollA();
   })().catch((err) => console.error('Checking waiters after a deploy failed:', err));
 }
-const machines = new MachineRelay(store, () => broadcast({ type: 'machines', machines: machines.list() }));
+// A minion waiting on a scheme's folder hears once it is there (#2599, src/folder-asks.ts); set once the app is.
+let folderWatch: (() => void) | null = null;
+const machines = new MachineRelay(store, () => {
+  broadcast({ type: 'machines', machines: machines.list() });
+  try {
+    folderWatch?.();
+  } catch (err) {
+    console.error('[folder-asks] checking waiting folders failed:', err);
+  }
+});
 // Each Windows runner agent's last MSVC word from its stored samples (#2390): the pool's first looks after a restart read the
 // stored load too, so without this a Rust build could go to a PC without MSVC before its next sample. Oldest first, the newest wins.
 for (const [id, msvc] of msvcWords(store.runnerLoadSince(Date.now() - 15 * 60_000))) machines.runnerMsvc.set(id, msvc);
@@ -3465,6 +3475,7 @@ const app: App = {
   sharedDir,
   registryChanged,
 };
+folderWatch = () => folderCheck(app);
 // A machine being removed goes once its agent has deleted what it held of each minion (Build 7 T6).
 if (!BOOT_CHECK && !PREVIEW) every('machine removals', 10_000, () => dropRemoved(app));
 // A claim that passes to a minion with an armed hand-off ships it with no turn (#2046).

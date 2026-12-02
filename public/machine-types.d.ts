@@ -230,6 +230,8 @@ export interface MachineRow {
   folders_here?: boolean;
   /** It also edits a folder's tasks, read folders, git_sync and screenshots when the page asks (#2468). */
   tasks_here?: boolean;
+  /** The schemes its Windows screen role is lent to with no folder of theirs here yet (#2599); null while offline. */
+  no_folder?: number[] | null;
   /** A scheme's repo being cloned there from the page, or the clone that failed. */
   folder_clone?: { scheme: string; repo: string; state: 'cloning' | 'failed'; error: string | null; since: number } | null;
   removing?: unknown;

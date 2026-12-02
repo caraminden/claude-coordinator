@@ -17,7 +17,22 @@ export function postPlan(
   card: Record<string, unknown> & { summary: string; plan: string; machine?: { id: number; name?: string; owner?: string | null }; releaseKey?: { app: string; title?: string }; hostTool?: { source: string; package: string; command?: string }; memory?: object; instructions?: object },
 ) {
   const { store, runner } = app;
-  const kind = (c: typeof card) => (c.machine ? `machine:${c.machine.id}` : c.machineLend ? `lend:${(c.machineLend as { id: number }).id}` : c.releaseKey ? `key:${c.releaseKey.app}` : c.hostTool ? `tool:${c.hostTool.source}:${c.hostTool.package}` : c.memory ? 'memory' : c.instructions ? 'instructions' : 'plan');
+  const kind = (c: typeof card) =>
+    c.machine
+      ? `machine:${c.machine.id}`
+      : c.machineLend
+        ? `lend:${(c.machineLend as { id: number }).id}`
+        : c.folderAdd
+          ? `folder:${(c.folderAdd as { id: number; scheme: { id: number } }).id}:${(c.folderAdd as { scheme: { id: number } }).scheme.id}`
+          : c.releaseKey
+            ? `key:${c.releaseKey.app}`
+            : c.hostTool
+              ? `tool:${c.hostTool.source}:${c.hostTool.package}`
+              : c.memory
+                ? 'memory'
+                : c.instructions
+                  ? 'instructions'
+                  : 'plan';
   for (const e of store.eventsOfKinds(id, ['plan'])) {
     const old = JSON.parse(e.data);
     if (old?.status !== 'pending' && old?.status !== 'revising') continue;

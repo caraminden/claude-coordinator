@@ -19,6 +19,7 @@ import { forgetNotices } from '../machine-notices.ts';
 import { mannersKey } from '../owner-busy.ts';
 import { machineOff } from '../machine-fit.ts';
 import { POOLED_WINDOWS } from '../machine-pick.ts';
+import { askedMachine, folderNeeded, schemeFolder } from '../folder-asks.ts';
 import { SERVER_TOOLS, serverToolKey, type ServerTool } from '../server-tools.ts';
 import type { Machine, Project, Ticket } from '../db.ts';
 import { hostReach, startedLine } from '../host-reach.ts';
@@ -623,7 +624,26 @@ function pickWindows(app: App, caller: Ticket, project: Project | undefined, ser
     .map((m) => ({ id: m.id, name: m.name, busy: app.machines.screenBusy(m.id, caller.id), priority: m.priority ?? null }));
   // One at the sign-in screen (started at boot, #2416) has no desktop to drive: its desktop jobs wait for someone to sign in.
   const signedIn = eligible.filter((m) => !app.machines.signedOut(m.id));
-  const got = app.machines.windows.pick(caller.id, signedIn);
+  // Only a PC with a folder of this scheme's has anything of it to run (#2599): none has one, so its owner gets a card to clone it.
+  const ready = signedIn.filter((m) => {
+    const v = app.machines.view(app.store.getMachine(m.id)!);
+    return schemeFolder(v.workspaces, v.lend?.workspaces ?? [], project);
+  });
+  if (signedIn.length && !ready.length)
+    throw new HttpError(
+      409,
+      folderNeeded(
+        app,
+        askedMachine(
+          app,
+          project.id,
+          signedIn.map((m) => m.id),
+        )!,
+        project.id,
+        caller.id,
+      ),
+    );
+  const got = app.machines.windows.pick(caller.id, ready);
   if (!got && eligible.length) throw new HttpError(503, `${eligible.map((m) => m.name).join(', ')} ${eligible.length === 1 ? 'is' : 'are'} at the Windows sign-in screen: desktop jobs wait until someone signs in`, true);
   if (!got) throw new HttpError(503, `No Windows machine lent to ${project.name} is online with its workspace tools on`, true);
   return { machine: app.store.getMachine(got.machine.id)!, movedFrom: got.movedFrom === null ? null : (app.store.getMachine(got.movedFrom)?.name ?? 'a machine that was removed') };

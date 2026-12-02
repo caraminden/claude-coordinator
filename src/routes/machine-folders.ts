@@ -188,7 +188,7 @@ export const machineFolderRoutes: Route[] = [
       const scheme = cloneable(ctx.app, ctx.session.uid, machine).schemes.find((s) => s.id === body.scheme);
       if (!scheme) throw new HttpError(400, 'scheme must be one of your schemes with a GitHub repo');
       if (ctx.app.machines.folderEdits.clones.get(machine.id)?.state === 'cloning') throw new HttpError(409, `${machine.name} is already cloning a repo: wait for it`);
-      ctx.app.machines.folderEdits.clone(machine.id, scheme.name, scheme.repo);
+      void ctx.app.machines.folderEdits.clone(machine.id, scheme.name, scheme.repo);
       return json(ctx.res, 202, { machine: ctx.app.machines.view(ctx.app.store.getMachine(machine.id)!) });
     },
   },

@@ -476,7 +476,7 @@ test("#2600: another scheme's ship: its runs on land.sh's ref and commit, each j
       { id: 5, path: '.github/workflows/windows.yml', head_sha: 'ffff0000', created_at: iso(0) },
     ],
   });
-  const green = (s: number) => ({ jobs: [job('test 2', { status: 'completed', conclusion: 'success', started_at: iso(0), completed_at: iso(s) })] });
+  const green = (s: number) => ({ jobs: [job('test 2', { status: 'completed', conclusion: 'success', started_at: iso(0), completed_at: iso(s), steps: steps(10, 10, false) })] });
   for (const id of [9, 8]) gh.answers.set(`repos/o/peek/actions/runs/${id}`, { id, workflow_id: id === 9 ? 3 : 4, status: 'in_progress' });
   // Its usual is from green ship runs (land/**): main's green run 100 skipped its work in 14 s, so it doesn't count.
   gh.answers.set('repos/o/peek/actions/workflows/3/runs', {
@@ -515,4 +515,28 @@ test("#2600: another scheme's ship: its runs on land.sh's ref and commit, each j
   assert.equal(ci.view(4), null, "a ship's watch drives no minion row");
   ci.ships(new Map());
   assert.equal(ci.shipCi(4), null, 'its landing moved on: let go');
+});
+
+test('#2623: no land/* run listed, only main runs that skipped their work step: the job in flight has no usual, not the light seconds', async () => {
+  const { gh, ci, at } = setup();
+  const ref = 'land/full/ticket/1131-x';
+  gh.answers.set(`repos/o/peek/actions/runs?branch=${encodeURIComponent(ref)}&per_page=20`, {
+    workflow_runs: [{ id: 9, path: '.github/workflows/windows.yml', head_sha: '81c66f6a28bad9aa', created_at: iso(30) }],
+  });
+  gh.answers.set('repos/o/peek/actions/runs/9', { id: 9, workflow_id: 3, status: 'in_progress' });
+  gh.answers.set('repos/o/peek/actions/workflows/3/runs', { workflow_runs: [{ id: 100, head_branch: 'main', created_at: iso(0) }] });
+  // main's run: the test job took 14 s, its work step skipped.
+  const light = steps(5, 10).map((s, i) => (i < 5 ? s : { ...s, status: 'completed', conclusion: 'skipped' }));
+  gh.answers.set('repos/o/peek/actions/runs/100/jobs', {
+    jobs: [job('test 2', { status: 'completed', conclusion: 'success', started_at: iso(0), completed_at: iso(14), steps: light })],
+  });
+  gh.answers.set('repos/o/peek/actions/runs/9/jobs', {
+    jobs: [job('test 2', { id: 21, run_id: 9, status: 'in_progress', started_at: iso(0), runner_name: 'pool-m7-w1-j2', steps: steps(7, 10) })],
+  });
+  ci.ships(new Map([[4, { slug: 'o/peek', as: undefined, ref, sha: '81c66f6a28ba' }]]));
+  at(1500);
+  await ci.tick();
+  const j = ci.shipCi(4)!.jobs[0];
+  assert.equal(j.usual, null);
+  assert.notEqual(j.pace, 'stalled');
 });

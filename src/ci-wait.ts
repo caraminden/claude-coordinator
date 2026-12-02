@@ -14,7 +14,7 @@ import { every } from './every.ts';
 import { thrown } from './thrown.ts';
 import { rateLimited } from './gh-api.ts';
 import type { GhRun, GhRunsBody } from './gh-bodies.ts';
-import { shipJobs, type PoolWhy, type ShipCi } from './ship-jobs.ts';
+import { shipJobs, workedUsuals, type PoolWhy, type ShipCi } from './ship-jobs.ts';
 
 export const POLL_MS = 20_000;
 /** Past this many runs in flight, each is looked at every SLOW_MS instead. */
@@ -194,7 +194,7 @@ export class CiRuns {
   private cache = new Map<string, { etag: string | null; body: unknown }>();
   private usuals = new Map<string, { at: number; usual: number | null }>();
   /** Each workflow's jobs' usual lengths in s, by job name: the median over its last five green ship runs, read at most hourly (#2600). */
-  private jobUsuals = new Map<string, { at: number; by: Map<string, number> }>();
+  private jobUsuals = new Map<string, { at: number; by: Map<string, { usual: number; did: Set<string> }> }>();
   /** Other schemes' ships' CI (#2600), by minion: kept apart from `watches`, which drive minion rows and Citadel's own land line. */
   private shipWatches = new Map<number, Watch>();
   /** Each repo's queued runs, read once a poll while one of its watched runs is queued. */
@@ -456,7 +456,7 @@ export class CiRuns {
     return usual;
   }
 
-  /** The run's workflow's jobs' usual lengths (s, by job name), from its last five green ship runs' jobs, read at most hourly. */
+  /** The run's workflow's jobs' usual lengths (s, by job name), from its last five green ship runs' jobs, by `workedUsuals`, read at most hourly. */
   private async readJobUsuals(w: Watch, runId: number): Promise<void> {
     try {
       const path = `repos/${w.slug}/actions/runs/${runId}`;
@@ -472,15 +472,12 @@ export class CiRuns {
       const body: GhRunsBody | null = await this.read(`repos/${w.slug}/actions/workflows/${workflow}/runs?status=success&per_page=30`, w.as);
       const all = body?.workflow_runs ?? [];
       const ships = all.filter((r) => r.head_branch?.startsWith('land/'));
-      const took = new Map<string, number[]>();
+      const runs: { run: { id: number; status: string }; all: Job[] }[] = [];
       for (const r of (ships.length ? ships : all).slice(0, 5)) {
         const jobs = (await this.read<{ jobs?: Job[] }>(`repos/${w.slug}/actions/runs/${r.id}/jobs?per_page=100`, w.as))?.jobs ?? [];
-        for (const j of jobs) {
-          const s = (at(j.completed_at) - at(j.started_at)) / 1000;
-          if (j.conclusion === 'success' && s > 0) took.set(j.name, [...(took.get(j.name) ?? []), Math.round(s)]);
-        }
+        runs.push({ run: { id: r.id, status: 'completed' }, all: jobs });
       }
-      this.jobUsuals.set(key, { at: this.now(), by: new Map([...took].map(([n, xs]) => [n, median(xs)!])) });
+      this.jobUsuals.set(key, { at: this.now(), by: workedUsuals(runs) });
     } catch (err) {
       if (isRateLimited(err)) throw err; // the jobs still show, with elapsed alone
     }
@@ -489,7 +486,9 @@ export class CiRuns {
   /** A job's usual length in s, by its run's workflow (null while unknown). */
   private jobUsual(w: Watch, job: Job): number | null {
     const workflow = (this.cache.get(`repos/${w.slug}/actions/runs/${job.run_id}`)?.body as GhRun | null | undefined)?.workflow_id;
-    return (workflow && this.jobUsuals.get(`${w.slug}:${workflow}`)?.by.get(job.name)) ?? null;
+    const u = workflow ? this.jobUsuals.get(`${w.slug}:${workflow}`)?.by.get(job.name) : undefined;
+    const doing = ((job.steps ?? []) as { name: string; status?: string; conclusion?: string | null }[]).filter((x) => x.status === 'in_progress' || x.conclusion === 'success');
+    return u && !doing.some((x) => !u.did.has(x.name)) ? u.usual : null; // a step no kept run did: no usual
   }
 
   /**

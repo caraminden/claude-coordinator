@@ -186,7 +186,7 @@ export function oversizeProblems(p: { id: number; name: string }, jobs: Oversize
       tell: true,
       title: `CI: ${p.name}'s ${job} books ${size} threads, over its line of ${line}`,
       why: `a job of ${p.name}'s should take no more than half the CI room of the smallest machine lending it that kind of job (${machine}, ${threads} threads), so two run side by side there and more on bigger ones; ${job} instead waits for an emptier machine`,
-      fix: `split ${job} into jobs of ${line} threads or fewer each, sharing one build rather than compiling twice, or cap what it runs at once (citadel:ci-store, "Size each job to fit beside another"); its next runs relearn the size`,
+      fix: `split ${job} into jobs of ${line} threads or fewer each, sharing one build rather than compiling twice, or cap what it runs at once (citadel:ci-store, "Size each job to fit beside another"); its next runs relearn the size; if a person decides to keep it this size, press "Accept it over its line" below`,
       plain: { what: `${p.name}'s ${job} job is too big to share a machine (${size} threads; the line is ${line})`, next: `A minion splits it into smaller jobs, or a person accepts it as it is (Accept on the CI page); this clears 7 days after the old ${job} job last ran` },
     }));
 }

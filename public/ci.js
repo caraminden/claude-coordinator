@@ -257,8 +257,9 @@ function ciMainBlock(s) {
     undoBtn.onclick = () => undoAccept(a);
     return hueRow(
       { hue: 'done', lead: 'accepted' },
-      h('strong', {}, `${a.job} books ${a.size} threads, over its line on purpose`),
-      h('span', { class: 'ci-detail-line' }, h('span', { class: 'muted' }, 'By: '), `${a.by}, ${ago(a.at)}${a.why ? `: ${a.why}` : ''}`),
+      h('strong', {}, `${a.job} books ${a.size} threads, accepted over its line on purpose`),
+      h('span', { class: 'ci-detail-line' }, h('span', { class: 'muted' }, 'By: '), `${a.by}, ${ago(a.at)}`),
+      a.why ? h('span', { class: 'ci-detail-line' }, h('span', { class: 'muted' }, 'Why: '), a.why) : '',
       h('span', { class: 'ci-detail-line muted' }, 'No problem and no Taskmaster tell until it books clearly more (over 1.5 times this).'),
       h('span', { class: 'ci-detail-line' }, undoBtn),
     );
@@ -296,9 +297,9 @@ function ciMainBlock(s) {
       { hue: x.quiet ? 'held' : 'danger', lead: x.quiet ? 'quiet' : 'rings' },
       h('strong', {}, x.title.replace(/^CI(, [^:]+)?: /, '')),
       fixPart(s, x),
-      acceptPart(x),
       x.why ? h('span', { class: 'ci-detail-line' }, h('span', { class: 'muted' }, 'Why: '), x.why) : '',
       x.fix ? h('span', { class: 'ci-detail-line' }, h('span', { class: 'muted' }, 'Fix: '), x.fix) : '',
+      acceptPart(x),
       // The line is always there, so a link arriving moves nothing (#992).
       x.fixTicket || x.noFix ? '' : h('span', { class: 'ci-detail-line ci-problem-link' }, x.link ? [h('span', { class: 'muted' }, x.link.kind === 'minion' ? 'Fix minion: ' : 'Heard by: '), h('a', { href: x.link.href }, x.link.label), x.link.closed ? h('span', { class: 'muted' }, ' (closed)') : ''] : ''),
     );

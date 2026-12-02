@@ -101,7 +101,7 @@ export interface PoolDeps {
   /** The profile model's facts (src/pool-watch.ts PoolWatch.model), for the PCs switched onto it (PoolPc.model); left out, none is placed by it. */
   model?(): { profile(repo: string, name: string, os: Os | null): Profile | null; kwin(machine: number): number; risk(machine: number): number };
   /** The backup for when GitHub's lists lie (#2638): hears which runners took a job and which stopped idle, and holds starts while GitHub's queue is down. */
-  backup?: Pick<PoolBackup, 'idle' | 'took' | 'mayStart'>;
+  backup?: Pick<PoolBackup, 'idle' | 'took' | 'mayStart' | 'started'>;
 }
 
 /** A job kind: its repo and job name. */
@@ -705,6 +705,7 @@ export class RunnerPool {
         }
         const r = this.begin(p.job, p.machine, labelsOf(p.job.repo, p.job.id), now, p.size);
         if (typeof r !== 'string') {
+          this.d.backup?.started(p.job.scheme, now);
           look.placed.push({ repo: p.job.repo, job_id: p.job.id, machine: p.machine });
           covered.set(key, r);
           stopped.delete(set);

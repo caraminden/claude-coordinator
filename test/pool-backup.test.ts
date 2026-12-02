@@ -143,6 +143,8 @@ test('with GitHub fine, the backup asks GitHub and its status page nothing more,
   const { b, status } = backupOf(known);
   const a = watchOf(plain, undefined, [peek, toc], () => {});
   const c = watchOf(backed, b, [peek, toc], () => {});
+  const timers: string[] = [];
+  const { setTimeout: st, setInterval: si } = globalThis;
   for (let n = 0; n < 60; n++) {
     if (n === 30) known.push({ repo: toc, ref: 'land/2704', since: NOW + n * 15_000 });
     if (n === 31)
@@ -166,8 +168,16 @@ test('with GitHub fine, the backup asks GitHub and its status page nothing more,
         }),
       );
     await a.tick(NOW + n * 15_000);
-    await c.tick(NOW + n * 15_000);
+    // Only the backed watch's look is counted: any timer it sets is one the backup added.
+    globalThis.setTimeout = ((...args: Parameters<typeof st>) => (timers.push('setTimeout'), st(...args))) as typeof st;
+    globalThis.setInterval = ((...args: Parameters<typeof si>) => (timers.push('setInterval'), si(...args))) as typeof si;
+    try {
+      await c.tick(NOW + n * 15_000);
+    } finally {
+      Object.assign(globalThis, { setTimeout: st, setInterval: si });
+    }
   }
+  assert.deepEqual(timers, [], 'no timer is set');
   assert.deepEqual(backed.asked, plain.asked, 'every GitHub call is one the pool makes without the backup');
   assert.equal(status.length, 0, "GitHub's status page is never read");
   assert.equal(b.view().lists, null);
@@ -175,9 +185,30 @@ test('with GitHub fine, the backup asks GitHub and its status page nothing more,
   assert.equal(b.mayStart(PEEK, NOW), null);
 });
 
-test("GitHub's queue down: runners taking nothing in two repos tell people once, starts drop to one canary per scheme every 5 min, and a take ends it", async () => {
+test("one sign of ours alone, with GitHub's status page saying Actions is fine, is no queue down", async () => {
+  const { b, told } = backupOf([], 'operational');
+  for (const [repo, at] of [
+    [peek, 0],
+    [peek, 1000],
+    [toc, 2000],
+  ] as const)
+    b.idle(repo, NOW + at);
+  await b.endLook(NOW + 3000);
+  assert.equal(b.view().queue, null);
+  assert.equal(told.length, 0);
+  assert.equal(b.mayStart(PEEK, NOW + 3000), null);
+});
+
+test("GitHub's queue down: runners taking nothing in two repos, with GitHub saying major outage, tell people once, starts drop to one canary per scheme every 5 min, and a take ends it", async () => {
   const known: KnownRef[] = [{ repo: peek, ref: REF, since: NOW, minion: 2700 }];
   const { b, told } = backupOf(known, 'major_outage');
+  // Its ship's run was listed: it still waits on CI, so it is told.
+  await b.repo(
+    peek,
+    () => true,
+    async () => null,
+    NOW,
+  );
   b.idle(peek, NOW);
   b.idle(peek, NOW + 1000);
   await b.endLook(NOW + 2000);
@@ -210,13 +241,32 @@ test("GitHub's queue down: runners taking nothing in two repos tell people once,
   assert.equal(b.mayStart(TOC, NOW + 6 * 60_000), null, 'starts are free again');
 });
 
-test('a ship with no run in the lists or the Checks API 5 min after its push is the queue down', async () => {
+test('a ship with no run in the lists or the Checks API 5 min after its push, with GitHub saying major outage, is the queue down', async () => {
   const gh = github({ ...lists(peek), [checksOf(peek, REF)]: { check_runs: [] } });
-  const { b, told } = backupOf([{ repo: peek, ref: REF, since: NOW, minion: 2700 }]);
+  const { b, told } = backupOf([{ repo: peek, ref: REF, since: NOW, minion: 2700 }], 'major_outage');
   const sw = watchOf(gh, b, [peek], () => {});
   for (let t = BACKUP.missingMs; t < BACKUP.noSuiteMs; t += 15_000) await sw.tick(NOW + t);
   assert.equal(told.length, 0);
   await sw.tick(NOW + BACKUP.noSuiteMs);
   assert.equal(b.view().queue, NOW + BACKUP.noSuiteMs);
   assert.match(told[0].line, /land\/2700-peek-fix has no CI run 5 min after its push/);
+});
+
+test("a Checks read GitHub rate-limits pauses the ship watch as its lists' would, never asked again each look", async () => {
+  const gh = github({ ...lists(peek), [checksOf(peek, REF)]: 403 });
+  const { b } = backupOf([{ repo: peek, ref: REF, since: NOW }]);
+  const sw = watchOf(gh, b, [peek], () => {});
+  assert.equal(await sw.tick(NOW + BACKUP.missingMs), null, 'paused');
+  const asked = gh.asked.length;
+  await sw.tick(NOW + BACKUP.missingMs + 15_000);
+  assert.equal(gh.asked.length, asked, 'nothing is asked while paused');
+});
+
+test("while GitHub's queue is down, a start that found no free slot doesn't use up its scheme's canary", () => {
+  const { b } = backupOf([]);
+  Object.assign(b, { down: { since: NOW, refs: [] } });
+  assert.equal(b.mayStart(PEEK, NOW), null);
+  assert.equal(b.mayStart(PEEK, NOW + 1000), null, 'asked again: nothing started, so still free');
+  b.started(PEEK, NOW + 1000);
+  assert.match(String(b.mayStart(PEEK, NOW + 2000)), /one test runner per scheme/);
 });

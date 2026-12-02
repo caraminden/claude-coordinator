@@ -13,10 +13,13 @@
 //     S1 or S2 and a known ref listed on time (or none known and GitHub's status page says Actions is operational).
 //   - GitHub's status page (S4) is read only once a known ref has gone missing, or while the backup is on; never alone a
 //     trigger. While it says Actions isn't operational, a ref is asked of Checks after BACKUP.missingFastMs.
-//   - Queue down (section 6): minted runners stopped having taken nothing in two repos with no runner taking a job, or a
-//     known ref with no check run after BACKUP.noSuiteMs. People are told once (`told`), the CI page shows it (view()),
-//     and each scheme gets one canary runner start every BACKUP.canaryMs (mayStart).
+//   - Queue down (section 6), on any two signs: minted runners stopped having taken nothing in two repos with no runner
+//     taking a job; a known ref with no check run after BACKUP.noSuiteMs; GitHub's status page saying major_outage (read
+//     only once one of the other two holds). People are told once (`told`), the CI page shows it (view()), and each
+//     scheme gets one canary runner start every BACKUP.canaryMs (mayStart, started).
 // view().lists is the on/off signal the standby runners (piece 2, handoffs/runner-pool-standby-runners.md) read.
+
+import { RateLimited } from './gh-api.ts';
 
 export const BACKUP = {
   /** A known ref no list has this long is asked of the Checks API. */
@@ -136,12 +139,15 @@ export class PoolBackup {
     this.tookAt = now;
   }
 
-  /** Why a runner of this scheme doesn't start now (the queue is down and its canary went lately); null: it may. A start it allows counts as the canary. */
+  /** Why a runner of this scheme doesn't start now (the queue is down and its canary went lately); null: it may. */
   mayStart(scheme: number, now: number): string | null {
-    if (!this.down) return null;
-    if (now - (this.canary.get(scheme) ?? -Infinity) < BACKUP.canaryMs) return `GitHub isn't handing out CI jobs: one test runner per scheme every ${BACKUP.canaryMs / 60_000} min until it does`;
-    this.canary.set(scheme, now);
-    return null;
+    if (!this.down || now - (this.canary.get(scheme) ?? -Infinity) >= BACKUP.canaryMs) return null;
+    return `GitHub isn't handing out CI jobs: one test runner per scheme every ${BACKUP.canaryMs / 60_000} min until it does`;
+  }
+
+  /** A runner of this scheme started: while the queue is down, that is its canary. */
+  started(scheme: number, now: number) {
+    if (this.down) this.canary.set(scheme, now);
   }
 
   /**
@@ -157,6 +163,7 @@ export class PoolBackup {
       if (inList || k.runs?.length) {
         if (!this.seen.has(key)) this.onTime = now;
         this.seen.add(key);
+        this.empty.delete(key);
       }
       // While on, a ref no list has is read through Checks each look, so its runs keep being read by id until they end.
       if (inList || (this.onSince === null && this.seen.has(key))) continue;
@@ -172,8 +179,7 @@ export class PoolBackup {
       if (runs.all.length) this.empty.delete(key);
       else this.empty.add(key);
       if (!runs.open.length) {
-        // Every run of it ended: it ran between looks, on time.
-        if (runs.all.length && !this.seen.has(key)) this.onTime = now;
+        // Every run of it ended between looks: done, though only a list's word counts toward the off rule.
         if (runs.all.length) this.seen.add(key);
         continue;
       }
@@ -215,11 +221,15 @@ export class PoolBackup {
   private async queue(now: number, known: KnownRef[]) {
     this.idles = this.idles.filter((i) => now - i.at < BACKUP.idleMs);
     const idle = this.idles.length >= BACKUP.idleRunners && new Set(this.idles.map((i) => i.repo)).size >= BACKUP.idleRepos && now - this.tookAt >= BACKUP.idleMs;
-    const noSuite = known.filter((k) => this.empty.has(keyOf(k)) && now - k.since >= BACKUP.noSuiteMs);
-    const isDown = idle || noSuite.length > 0;
+    const noSuite = known.filter((k) => this.empty.has(keyOf(k)) && !this.seen.has(keyOf(k)) && now - k.since >= BACKUP.noSuiteMs);
+    // Any two signs (spec section 6), GitHub's own word one of them: one of ours alone never holds every scheme's starts.
+    // The status page is read only once one of ours holds.
+    const ours = Number(idle) + Number(noSuite.length > 0);
+    const isDown = ours >= 2 || (ours === 1 && (await this.says(now)) === 'major_outage');
     if (isDown && !this.down) {
       const says = await this.says(now);
-      const refs = known.filter((k) => !this.seen.has(keyOf(k)));
+      // Every ship waiting on CI now: each gets a line, and its scheme's Taskmaster a wake.
+      const refs = known;
       this.down = { since: now, refs };
       const why = idle ? `${this.idles.length} runners started for its jobs took none` : `${noSuite.map((k) => k.ref).join(', ')} has no CI run ${BACKUP.noSuiteMs / 60_000} min after its push`;
       const line = `GitHub isn't handing out CI jobs (${why}).${says && says !== 'operational' ? ` GitHub says: Actions, ${words(says)}.` : ''} Jobs wait; nothing is lost.`;
@@ -253,6 +263,7 @@ export class PoolBackup {
     try {
       body = await read(`repos/${k.repo}/commits/${encodeURIComponent(k.ref)}/check-runs?filter=latest&per_page=100`);
     } catch (err) {
+      if (err instanceof RateLimited) throw err;
       this.d.log(`Runner pool backup: ${k.repo} ${k.ref}'s check runs: ${err instanceof Error ? err.message : String(err)}`);
       return null;
     }

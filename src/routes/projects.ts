@@ -1505,7 +1505,7 @@ export const projectRoutes: Route[] = [
     async handler({ res, url, app, project }) {
       const file = url.searchParams.get('file') ?? '';
       const { kept } = await countedSightings(app.store, project, file, Date.now() - FLAKE_WINDOW_MS);
-      if (!kept.length) throw new HttpError(404, 'No flake of that file in the last 14 days since its latest fix');
+      if (!kept.length) throw new HttpError(404, 'No flake of that file in the last 14 days');
       const cloud = kept.filter((r) => r.cloud).length;
       json(res, 200, flakeBrief(file, kept.length - cloud, app.store.flakeDetails(project.id, file), app.store.flakeMessages(project.id, file, Date.now() - FLAKE_WINDOW_MS).messages, cloud, helpersOn(app.store)));
     },

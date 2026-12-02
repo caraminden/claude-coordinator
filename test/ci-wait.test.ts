@@ -496,8 +496,11 @@ test("#2600: another scheme's ship: its runs on land.sh's ref and commit, each j
   gh.answers.set('repos/o/peek/actions/runs/8/jobs', { jobs: [job('build', { id: 23, run_id: 8 })] });
   ci.ships(new Map([[4, { slug: 'o/peek', as: undefined, ref, sha: '81c66f6a28ba' }]]));
   assert.equal(ci.shipCi(4), null, 'before a poll: nothing found yet');
+  const since = ci.known()[0]?.since;
+  assert.deepEqual(ci.known(), [{ repo: 'o/peek', ref, since, minion: 4, runs: [], open: [] }], "the runner pool's backup knows the ref from the start (#2638)");
   at(300);
   await ci.tick();
+  assert.deepEqual(ci.known(), [{ repo: 'o/peek', ref, since, minion: 4, runs: [9, 8], open: [9, 8] }], 'both runs have a job not ended');
   const got = ci.shipCi(4)!;
   assert.deepEqual(
     got.runs.map((r) => r.url),
@@ -515,6 +518,7 @@ test("#2600: another scheme's ship: its runs on land.sh's ref and commit, each j
   assert.equal(ci.view(4), null, "a ship's watch drives no minion row");
   ci.ships(new Map());
   assert.equal(ci.shipCi(4), null, 'its landing moved on: let go');
+  assert.deepEqual(ci.known(), []);
 });
 
 test('#2623: no land/* run listed, only main runs that skipped their work step: the job in flight has no usual, not the light seconds', async () => {

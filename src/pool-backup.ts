@@ -52,8 +52,10 @@ export interface KnownRef {
   since: number;
   /** The minion whose ship it is. */
   minion?: number;
-  /** Its runs CiRuns found, from its own reads: it is on GitHub's lists. */
+  /** Its runs CiRuns found by its branch (GitHub's plain list, not the pool's status lists). */
   runs?: number[];
+  /** Those of them whose jobs CiRuns hasn't seen all end. */
+  open?: number[];
 }
 
 /** One read of GitHub's API through ShipWatch's cache (ETag'd); throws on a failure. */
@@ -105,6 +107,8 @@ export class PoolBackup {
   private seen = new Set<string>();
   /** Known refs the Checks API was asked about and had none for. */
   private empty = new Set<string>();
+  /** Refs whose open runs (CiRuns') no list has, since when. */
+  private hidden = new Map<string, number>();
   /** S1: each repo's looks in a row with a miss line, and the repos with one this look. */
   private misses = new Map<string, number>();
   private missNow = new Set<string>();
@@ -119,7 +123,8 @@ export class PoolBackup {
   }
 
   view(): BackupView {
-    const says = this.said?.says && this.said.says !== 'operational' ? this.said.says : null;
+    // GitHub's word only while it is this incident's: a read from an earlier one isn't shown.
+    const says = this.said?.says && this.said.says !== 'operational' && (this.onSince !== null || this.down) && this.said.at >= Math.min(this.onSince ?? Infinity, this.down?.since ?? Infinity) - BACKUP.statusMs ? this.said.says : null;
     return { lists: this.onSince, queue: this.down?.since ?? null, says };
   }
 
@@ -159,14 +164,30 @@ export class PoolBackup {
     for (const k of this.d.known()) {
       if (k.repo !== repo) continue;
       const key = keyOf(k);
-      const inList = listed(k.ref);
-      if (inList || k.runs?.length) {
+      if (listed(k.ref)) {
         if (!this.seen.has(key)) this.onTime = now;
         this.seen.add(key);
         this.empty.delete(key);
+        this.hidden.delete(key);
+        continue;
+      }
+      if (k.runs?.length) {
+        // CiRuns found its runs by branch, so no Checks read: an open one the lists leave out 60 s running is followed by id.
+        this.empty.delete(key);
+        const open = k.open ?? [];
+        if (!open.length) {
+          this.hidden.delete(key);
+          continue;
+        }
+        const at = this.hidden.get(key) ?? now;
+        this.hidden.set(key, at);
+        if (this.onSince === null && now - at < BACKUP.missingMs) continue;
+        this.fire(now, `GitHub's run lists leave out run ${open.join(', ')} of ${k.ref} in ${repo}, which Citadel found by its branch`);
+        for (const id of open) out.push({ id, head: k.ref });
+        continue;
       }
       // While on, a ref no list has is read through Checks each look, so its runs keep being read by id until they end.
-      if (inList || (this.onSince === null && this.seen.has(key))) continue;
+      if (this.onSince === null && this.seen.has(key)) continue;
       if (this.onSince === null) {
         const age = now - k.since;
         // The status page shortens the wait only once read for an earlier ref: it is never read for a ref missing < missingMs.
@@ -201,6 +222,7 @@ export class PoolBackup {
     const known = this.d.known();
     const live = new Set(known.map(keyOf));
     for (const set of [this.seen, this.empty]) for (const k of set) if (!live.has(k)) set.delete(k);
+    for (const k of this.hidden.keys()) if (!live.has(k)) this.hidden.delete(k);
     if (this.onSince !== null && now - this.fired >= BACKUP.offMs) {
       const right = this.onTime > this.fired || (!known.length && (await this.says(now)) === 'operational');
       if (right) {
@@ -235,7 +257,9 @@ export class PoolBackup {
       const line = `GitHub isn't handing out CI jobs (${why}).${says && says !== 'operational' ? ` GitHub says: Actions, ${words(says)}.` : ''} Jobs wait; nothing is lost.`;
       this.d.log(`Runner pool backup: queue down; ${line}`);
       this.d.told('down', refs, line);
-    } else if (!isDown && this.down) {
+    } else if (this.down && (this.tookAt > this.down.since || !known.length || (!isDown && this.onTime > this.down.since))) {
+      // Up only on GitHub's word in deed (a runner took a job, a list showed a new ship's run) or nothing left waiting:
+      // the signs alone fade as the canaries mint fewer runners, and that isn't the queue coming back.
       const line = `GitHub is handing out CI jobs again (down for ${Math.round((now - this.down.since) / 60_000)} min).`;
       this.d.log(`Runner pool backup: queue up; ${line}`);
       this.d.told('up', this.down.refs, line);

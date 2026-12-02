@@ -509,7 +509,7 @@ export class CiRuns {
     const out: KnownRef[] = [];
     for (const [minion, w] of [...this.watches, ...this.shipWatches]) {
       const ref = w.ref ?? (w.branch ? `${w.early ? 'early' : 'land'}/${w.branch}` : null);
-      if (ref && w.since !== undefined && w.ended === undefined) out.push({ repo: w.slug.toLowerCase(), ref, since: w.since, minion, runs: [...w.runs] });
+      if (ref && w.since !== undefined && w.ended === undefined) out.push({ repo: w.slug.toLowerCase(), ref, since: w.since, minion, runs: [...w.runs], open: w.runs.filter((r) => !w.jobs.get(r)?.every((j) => j.status === 'completed')) });
     }
     return out;
   }

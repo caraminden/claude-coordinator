@@ -62,18 +62,49 @@ test("a ship's run every list leaves out is found through the Checks API after 6
   assert.ok(logs.some((l) => /Runner pool backup: on; .*run 77 of land\/2700-peek-fix/.test(l)));
 });
 
+test("a ship's run CiRuns found by its branch that the pool's lists leave out 60 s is followed by id, with no Checks read; an ended one is let be", async () => {
+  const gh = github({ ...lists(peek), [jobsOf(peek, 77)]: { jobs: [peekJob] } });
+  const known: KnownRef[] = [{ repo: peek, ref: REF, since: NOW, minion: 2700, runs: [77], open: [77] }];
+  const { b, status } = backupOf(known);
+  const w = poolWorld({ limit: 16 });
+  const sw = watchOf(gh, b, [peek], (s) => void w.pool.pass(s));
+  for (let t = 0; t < BACKUP.missingMs; t += 15_000) await sw.tick(NOW + t);
+  assert.equal(b.view().lists, null, 'off while hidden under 60 s');
+  w.tick(BACKUP.missingMs);
+  await sw.tick(NOW + BACKUP.missingMs);
+  assert.equal(b.view().lists, NOW + BACKUP.missingMs, 'on at 60 s');
+  assert.ok(!gh.asked.some((p) => p.includes('check-runs')), 'CiRuns had the run: Checks is never asked');
+  assert.equal(status.length, 0);
+  assert.deepEqual(
+    w.starts.map((s) => s.job),
+    [771],
+  );
+  // Its jobs ended (CiRuns read them): a later ship of the same ref with nothing open adds nothing.
+  known[0] = { ...known[0]!, open: [] };
+  const asked = gh.asked.length;
+  await b.repo(
+    peek,
+    () => false,
+    async () => assert.fail('nothing to read'),
+    NOW + BACKUP.missingMs + 15_000,
+  );
+  assert.equal(gh.asked.length, asked);
+});
+
 test("while GitHub's status page says Actions isn't operational, a missing ref is asked of Checks after 15 s", async () => {
   const gh = github({ ...lists(peek), ...lists(toc), [checksOf(peek, REF)]: { check_runs: [] }, [checksOf(toc, 'land/2701')]: { check_runs: [check(88)] }, [jobsOf(toc, 88)]: { jobs: [] } });
   const known: KnownRef[] = [{ repo: peek, ref: REF, since: NOW }];
-  const { b } = backupOf(known, 'major_outage');
+  const { b, status } = backupOf(known, 'major_outage');
   const sw = watchOf(gh, b, [peek, toc], () => {});
   // Peek's ship has waited 60 s with no run anywhere (GitHub is slow to make it): the status page is read, and says so.
   await sw.tick(NOW + BACKUP.missingMs);
   assert.equal(b.view().lists, null, 'no run in Checks either: nothing to say the lists lie');
-  assert.equal(b.view().says, 'major_outage');
+  assert.equal(status.length, 1, 'the status page was read');
+  assert.equal(b.view().says, null, 'nor shown while the backup is off');
   known.push({ repo: toc, ref: 'land/2701', since: NOW + BACKUP.missingMs });
   await sw.tick(NOW + BACKUP.missingMs + BACKUP.missingFastMs);
   assert.equal(b.view().lists, NOW + BACKUP.missingMs + BACKUP.missingFastMs, 'on at 15 s');
+  assert.equal(b.view().says, 'major_outage', "on: GitHub's word is this incident's, shown");
 });
 
 test('the backup goes off after 10 min with the lists right, not before, and then reads Checks no more', async () => {
@@ -241,6 +272,32 @@ test("GitHub's queue down: runners taking nothing in two repos, with GitHub sayi
   assert.equal(b.mayStart(TOC, NOW + 6 * 60_000), null, 'starts are free again');
 });
 
+test("while GitHub's queue is down, its signs fading as the canaries mint fewer runners doesn't call it back up", async () => {
+  const known: KnownRef[] = [{ repo: peek, ref: REF, since: NOW, minion: 2700 }];
+  const { b, told } = backupOf(known, 'major_outage');
+  for (const [repo, at] of [
+    [peek, 0],
+    [peek, 1000],
+    [toc, 2000],
+  ] as const)
+    b.idle(repo, NOW + at);
+  await b.endLook(NOW + 3000);
+  assert.notEqual(b.view().queue, null);
+  await b.endLook(NOW + 3000 + BACKUP.idleMs);
+  assert.notEqual(b.view().queue, null, 'still down: no runner took a job');
+  assert.deepEqual(
+    told.map((t) => t.what),
+    ['down'],
+  );
+  b.took(NOW + BACKUP.idleMs + 5000);
+  await b.endLook(NOW + BACKUP.idleMs + 5000);
+  assert.equal(b.view().queue, null, 'a take ends it');
+  assert.deepEqual(
+    told.map((t) => t.what),
+    ['down', 'up'],
+  );
+});
+
 test('a ship with no run in the lists or the Checks API 5 min after its push, with GitHub saying major outage, is the queue down', async () => {
   const gh = github({ ...lists(peek), [checksOf(peek, REF)]: { check_runs: [] } });
   const { b, told } = backupOf([{ repo: peek, ref: REF, since: NOW, minion: 2700 }], 'major_outage');
@@ -262,9 +319,16 @@ test("a Checks read GitHub rate-limits pauses the ship watch as its lists' would
   assert.equal(gh.asked.length, asked, 'nothing is asked while paused');
 });
 
-test("while GitHub's queue is down, a start that found no free slot doesn't use up its scheme's canary", () => {
-  const { b } = backupOf([]);
-  Object.assign(b, { down: { since: NOW, refs: [] } });
+test("while GitHub's queue is down, a start that found no free slot doesn't use up its scheme's canary", async () => {
+  const { b } = backupOf([{ repo: peek, ref: REF, since: NOW }], 'major_outage');
+  for (const [repo, at] of [
+    [peek, 0],
+    [peek, 1],
+    [toc, 2],
+  ] as const)
+    b.idle(repo, NOW - 10 + at);
+  await b.endLook(NOW);
+  assert.notEqual(b.view().queue, null);
   assert.equal(b.mayStart(PEEK, NOW), null);
   assert.equal(b.mayStart(PEEK, NOW + 1000), null, 'asked again: nothing started, so still free');
   b.started(PEEK, NOW + 1000);

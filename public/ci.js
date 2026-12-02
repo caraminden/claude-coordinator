@@ -581,7 +581,8 @@ function githubBlock(pool) {
     g.queue !== null
       ? hueRow({ hue: 'held', lead: 'GitHub' }, `GitHub isn't handing out CI jobs since ${pacificClock(g.queue)}.${says} Jobs wait; nothing is lost.`)
       : hueRow({ hue: 'waiting', lead: 'GitHub' }, `GitHub's run lists are behind; finding jobs another way since ${pacificClock(/** @type {number} */ (g.lists))}.${says}`);
-  return block(null, g.queue !== null ? 'held' : 'waiting', 'ci-github', row);
+  // No block card around it: a hue row's own stripe and tint are its frame.
+  return h('section', { class: 'ci-block ci-github ci-bare' }, h('div', { class: 'hue-rows' }, row));
 }
 
 // ---------- the runner pool (Build 11, specs/one-runner-pool.md section 7; P3: the per-scheme switch) ----------

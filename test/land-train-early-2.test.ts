@@ -82,6 +82,15 @@ test('own check: green on the check runner, it joins the line and that run is it
   l.done();
 });
 
+test("own check: a check run GitHub's head_sha list misses but its newest runs list has is read: it goes green, not unchecked (#2629)", async () => {
+  const l = await line([{}, {}], (d) => ({ ...own(d), FAKE_LIST_LAG: '99', LAND_OWN_CHECK_START: '5' }));
+  const done = await l.go();
+  done.forEach((d, i) => assert.equal(d.status, 0, `ship ${i + 1}: ${d.stderr}`));
+  assert.match(done[1].stderr, /land: own check: green in \d+ s \(https:\/\/ci\/\d+\), so it joins the line/);
+  assert.doesNotMatch(done[1].stderr, /no check runner started it/);
+  l.done();
+});
+
 // An earlier red check run of the same commit (handed off again unchanged) is no verdict on this one: the check waits
 // for the run its own push starts, which GitHub lists a poll or two later.
 test("own check: an earlier check run of the same commit is not taken for this one's (#1567)", async () => {

@@ -115,7 +115,8 @@ own_check_run() {
   { tail -n 49 "$state/own-checked" 2>/dev/null || true; echo "$m $(git rev-parse HEAD) $c"; } >"$state/own-checked.tmp$$" && mv -f "$state/own-checked.tmp$$" "$state/own-checked"
   # Runs GitHub already has on this commit (an earlier check or land of the same commit) are older than this one's: the
   # poll takes only a check/ run past the newest of them.
-  floor=$(own_hub gh api "repos/$slug/actions/runs?head_sha=$c&per_page=20" --jq '[.workflow_runs[].id] | max // 0' 2>/dev/null) || floor=0
+  # Through ci_runs_of (tools/land/ci.sh): GitHub's head_sha list can miss new runs for an hour (#2629).
+  floor=$(CI_WORKFLOW=$OWN_CHECK_WORKFLOW ci_runs_of "$slug" "$c" '[.[].id] | max // empty' 2>/dev/null 5>&-) || floor=0
   [[ $floor =~ ^[0-9]+$ ]] || floor=0
   # A stop (a person's, or systemd's) mid-check still cancels its run and takes its worktree and branches away.
   trap 'own_check_done; rm -f "$state/own-check-run"; exit 143' TERM INT HUP
@@ -128,7 +129,7 @@ own_check_run() {
   fi
   say "own check: its CI runs now on the check runner, on $(git rev-parse --short "$c") (rebased onto main $(git rev-parse --short "$m")), before it joins the line: up to $((start_limit / 60)) min to start and $((limit / 60)) min to run"
   while :; do
-    run=$(own_hub gh api "repos/$slug/actions/runs?head_sha=$c&per_page=20" --jq "[.workflow_runs[] | select((.path | startswith(\"$OWN_CHECK_WORKFLOW\")) and .head_branch == \"check/$branch\" and .id > $floor)][0] // empty | [.id, .status, .conclusion // \"-\", .html_url] | @tsv" 2>/dev/null) && pfail='' || { run=''; pfail=${pfail:-$(date +%H:%M)}; }
+    run=$(CI_WORKFLOW=$OWN_CHECK_WORKFLOW ci_runs_of "$slug" "$c" "[.[] | select(.head_branch == \"check/$branch\" and .id > $floor)][0] // empty | [.id, .status, .conclusion // \"-\", .html_url] | @tsv" 2>/dev/null 5>&-) && pfail='' || { run=''; pfail=${pfail:-$(date +%H:%M)}; }
     [[ $run =~ ^[0-9]+$'\t' ]] && read -r id st res link <<<"$run" || true
     [ "$st" != completed ] || break
     [ -n "$taken" ] || [ "$st" != in_progress ] || taken=$SECONDS

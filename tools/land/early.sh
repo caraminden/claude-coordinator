@@ -58,7 +58,7 @@ early_next() {
   # Not before this train's own run has a runner, which it must not lose; only on a free one.
   while [ -z "${1:-}" ]; do
     [ ! -e "$state/early-stop.$$" ] || return 0 # this train's gate ended without a green, or the landing is ending
-    st=$(hub gh api "repos/$slug/actions/runs?head_sha=$tip&per_page=20" --jq "[.workflow_runs[] | select(.path | startswith(\"$CI_WORKFLOW\"))][0] // empty | [.id, .status] | @tsv" 2>/dev/null) || st=''
+    st=$(ci_runs_of "$slug" "$tip" '.[0] // empty | [.id, .status] | @tsv' 2>/dev/null) || st=''
     read -r _ st _ <<<"$st" || true
     [[ $st != in_progress && $st != completed ]] || break
     [ $((SECONDS - waited)) -lt "${LAND_EARLY_WAIT:-600}" ] || { say "early next train: this train's run had no runner within ${LAND_EARLY_WAIT:-600} s, so $nb's CI waits for its turn"; return 0; }
@@ -85,7 +85,7 @@ early_look() {
 }
 
 # <slug> <commit>: the workflow's newest run, "<id> <status> <conclusion or ->"; nothing when GitHub has none or is silent.
-early_run() { hub gh api "repos/$1/actions/runs?head_sha=$2&per_page=20" --jq "[.workflow_runs[] | select(.path | startswith(\"$CI_WORKFLOW\"))][0] // empty | [.id, .status, .conclusion // \"-\"] | @tsv" 2>/dev/null || true; }
+early_run() { ci_runs_of "$1" "$2" '.[0] // empty | [.id, .status, .conclusion // "-"] | @tsv' 2>/dev/null || true; }
 
 # <top> <id> <its branch> <why>: an early run nobody will count is cancelled and its scratch branches go (a later push starts a fresh run).
 early_cancel() {
@@ -100,7 +100,7 @@ early_drop() {
   local top b at fb onto riders id
   read -r top b at fb onto riders 2>/dev/null <"$state/early" && [ "$fb" = "$branch" ] && [ "$onto" != "$1" ] || return 0
   rm -f "$state/early"
-  id=$(hub gh api "repos/$(early_slug)/actions/runs?head_sha=$top&per_page=20" --jq "[.workflow_runs[] | select(.path | startswith(\"$CI_WORKFLOW\"))][0] // empty | select(.status != \"completed\") | .id" 2>/dev/null) || id=''
+  id=$(ci_runs_of "$(early_slug)" "$top" '.[0] // empty | select(.status != "completed") | .id' 2>/dev/null) || id=''
   early_cancel "$top" "$id" "$b" "$2"
 }
 

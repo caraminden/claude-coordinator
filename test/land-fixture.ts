@@ -226,12 +226,18 @@ jsonrunners() {
 }
 echo "$*" >>"${calls}"
 case "$*" in
-  *"/actions/runs?head_sha="*)
-    sha=\${2#*head_sha=} sha=\${sha%%&*}
-    # FAKE_CHECK_OLD="<branch> <polls>": an earlier red check run of <branch> on every commit, and the run of a land/ or
-    # check/ branch at the commit only after <polls> questions about that commit (#1567). It answers the callers' three
-    # --jq shapes (the newest run, own-check's floor, own-check's run of its branch above the floor) in bash, since CI's
-    # runners have no jq.
+  *"/actions/runs?head_sha="* | *"/actions/workflows/"*"/runs?per_page="*)
+    # The workflow's plain list of newest runs (#2629) is empty but with FAKE_LIST_LAG=N: then it has the commit's runs,
+    # and the commit's head_sha list misses them for its first N asks (GitHub's index lag), showing only FAKE_OLD_RUN.
+    case "$2" in
+      *head_sha=*) sha=\${2#*head_sha=} sha=\${sha%%&*}
+        if [ -n "\${FAKE_LIST_LAG:-}" ] && [ "$(grep -c "head_sha=$sha" "${calls}")" -le "\$FAKE_LIST_LAG" ]; then
+          [ "\${FAKE_OLD_RUN%% *}" != "$sha" ] || { set -- \$FAKE_OLD_RUN; printf '3\\t%s\\t%s\\thttps://ci/3\\n' "$2" "$3"; }
+          exit 0
+        fi ;;
+      *) [ -n "\${FAKE_LIST_LAG:-}" ] || exit 0
+        sha=\${4#*.head_sha == \\\"} sha=\${sha%%\\\"*} ;;
+    esac
     if [ -n "\${FAKE_CHECK_OLD:-}" ]; then
       q=\$4; read -r ob ol <<<"\$FAKE_CHECK_OLD"
       b=$(git -C "${hub}" for-each-ref --points-at "$sha" --format='%(refname:lstrip=2)' refs/heads/land/ refs/heads/check/ | head -n 1)
@@ -239,7 +245,7 @@ case "$*" in
       [ -z "$b" ] || [ "$(grep -c "head_sha=$sha" "${calls}")" -le "$ol" ] || runs=$(printf '99\\tcompleted\\tsuccess\\thttps://ci/99\\t%s\\n' "$b")
       runs=$(printf '%s\\n3\\tcompleted\\tfailure\\thttps://ci/3\\tcheck/%s' "$runs" "$ob" | sed '/^$/d')
       case $q in
-        *'max // 0'*) cut -f1 <<<"$runs" | sort -n | tail -n 1 ;;
+        *'max // '*) cut -f1 <<<"$runs" | sort -n | tail -n 1 ;;
         *'.head_branch == "'*)
           hb=$(sed 's/.*\\.head_branch == "\\([^"]*\\)".*/\\1/' <<<"$q") fl=$(sed 's/.*\\.id > \\([0-9]*\\).*/\\1/' <<<"$q")
           awk -F '\\t' -v hb="$hb" -v fl="$fl" '$5 == hb && $1 > fl { print $1 "\\t" $2 "\\t" $3 "\\t" $4; exit }' <<<"$runs" ;;
@@ -263,7 +269,7 @@ case "$*" in
     if [ -n "\${FAKE_CI_FAIL_AFTER:-}" ]; then echo x >>"${calls}.asks"; [ "$(wc -l <"${calls}.asks")" -le "\$FAKE_CI_FAIL_AFTER" ] || { echo 'gh: API rate limit exceeded for user ID 1. (HTTP 403)' >&2; exit 1; }; fi
     [ "\${FAKE_CI:-}" != garbage ] || { echo '<html><body>Bad gateway</body></html>'; exit 0; }
     lag=0
-    if [ -n "\${FAKE_LAG:-}" ] && [ "$(grep -c head_sha "${calls}")" -le "\$((FAKE_LAG + 1))" ]; then lag=1; fi
+    if [ -n "\${FAKE_LAG:-}" ] && [ "$(grep -c head_sha= "${calls}")" -le "\$((FAKE_LAG + 1))" ]; then lag=1; fi
     n=$(($(grep -c -e '/actions/runners ' -e citadel-ci-linux-check -e '/dispatches ' "${calls}") - $(cat "${calls}.gone" 2>/dev/null | wc -l))) id=$((6 + n)) st=\${FAKE_CI:-green}
     if [ -n "\${FAKE_CI_DOWN_AT:-}" ] && [ ! -e "\$FAKE_CI_UP" ]; then
       grep -qx "$sha" "${calls}.shas" 2>/dev/null || echo "$sha" >>"${calls}.shas"

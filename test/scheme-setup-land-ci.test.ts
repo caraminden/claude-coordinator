@@ -577,6 +577,23 @@ test('CI gate: a run that failed before any job started runs once more, and is r
   }
 });
 
+// Citadel #2629: GitHub's runs list filtered by head_sha can miss a commit's new runs for an hour while its plain list of
+// newest runs has them (its Actions incident, 2026-12-02). The reader takes the plain list's runs first, so a new green
+// beats the filtered list's older red of the same workflow, and the filtered list still adds a workflow the plain one lacks.
+test("CI gate: runs GitHub's head_sha list misses but its plain list has are read, and the ship lands on them", async () => {
+  const c = ciSetup(1, { builtin: true });
+  try {
+    writeFileSync(join(c.ci, 'runs.plain.tsv'), '.github/workflows/ci.yml\t5\tcompleted\tsuccess\thttps://ci.test/5\n');
+    writeFileSync(join(c.ci, 'runs.tsv'), '.github/workflows/ci.yml\t2\tcompleted\tfailure\thttps://ci.test/2\n.github/workflows/slow.yml\t3\tcompleted\tsuccess\thttps://ci.test/3\n');
+    const a = c.land(1, { LAND_CI_START: '1' });
+    assert.equal(await a.exit, 0, a.stderr());
+    assert.deepEqual(c.landed(), ['f1.txt: 1']);
+    assert.match(readFileSync(join(c.ci, 'gh.log'), 'utf8'), /actions\/runs\?per_page=100 .*select\(\.head_sha == "[0-9a-f]{40}"\)/);
+  } finally {
+    c.stop();
+  }
+});
+
 // #2378: the fresh run of one GitHub failed before any job started passes, so the ship lands.
 test('CI gate: a run that failed before any job started, then passes on its fresh run, lands', async () => {
   const c = ciSetup(1, { builtin: true });
@@ -671,6 +688,22 @@ test('CI gate: an old red run of the same commit is not believed just after the 
     assert.equal(await c.tip(b), next);
     assert.equal(await b.exit, 75, b.stderr());
     assert.match(b.stderr(), /CI gave no answer about [0-9a-f]{12} for 1 min \(exit 5 from "\$CI_FAKE"; above\)/);
+  } finally {
+    c.stop();
+  }
+});
+
+// Dec 2, 2026: GitHub's head_sha list missed runs for hours, so a held run was unseen and its ship parked (#2629).
+test("CI gate: a run the runner pool holds that only GitHub's plain list names still waits past CI_START, and lands", async () => {
+  const c = ciSetup(4, { stack: '1' });
+  try {
+    writeFileSync(join(c.ci, 'plain.other'), '77 .github/workflows/ci.yml\n');
+    writeFileSync(join(c.ci, 'pool-held'), '77\n');
+    const a = c.land(1, { LAND_CI_START: '1' });
+    const sa = await c.tip(a);
+    await until('it to hear the pool holds the run', () => /Citadel's runner pool holds its run for room/.test(a.stderr()));
+    c.verdict(sa, GREEN);
+    assert.equal(await a.exit, 0, a.stderr());
   } finally {
     c.stop();
   }
@@ -1341,6 +1374,23 @@ test("batches: the head runs land.local.sh's land_after for itself and each memb
       .split('\n')
       .map((l) => l.replace(/^(.{12})\S*/, '$1'));
     assert.deepEqual(lines, [`${ta} ticket/1-x`, `${tb} ticket/2-x`, `${td} ticket/3-x`]);
+  } finally {
+    c.stop();
+  }
+});
+
+// Dec 2, 2026: GitHub's status and head_sha lists missed running runs for hours (#2629).
+test("CI gate: a starved job's run that only GitHub's plain list names still parks as runners starved", async () => {
+  const c = ciSetup(1, { stack: '1' });
+  const ago = (s: number) => new Date(Date.now() - s * 1000).toISOString().replace(/\.\d+Z$/, 'Z');
+  try {
+    writeFileSync(join(c.ci, 'plain.other'), '77 .github/workflows/ci.yml\n');
+    writeFileSync(join(c.ci, 'starved-jobs'), `build\t${ago(700)}\tpeek-ci-1\t0\n`);
+    const a = c.land(1, { LAND_CI_STARVE: '1' });
+    c.verdict(await c.tip(a), 2);
+    assert.equal(await a.exit, 75, a.stderr());
+    assert.match(a.stderr(), /runners starved: CI on [0-9a-f]{12} started, but its job "build" on runner peek-ci-1 has run no step/);
+    assert.match(readFileSync(join(c.ci, 'gh.log'), 'utf8'), /actions\/runs\?per_page=100 --jq \.workflow_runs\[\] \| select\(\.status == "in_progress" and \.head_sha == "[0-9a-f]{40}"\)/);
   } finally {
     c.stop();
   }

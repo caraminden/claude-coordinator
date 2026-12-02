@@ -1778,7 +1778,11 @@ ci_runs() {
 ci_read() {
   local sha=$1 runs w path id status result url one failed skipped j rank worst=0 worst_rank=0 open_rank=0
   ci_open=0 ci_seen='' # ci_seen: the workflows with a run on the commit, a queued one too
-  runs=$(hub gh api "repos/$slug/actions/runs?head_sha=$sha&per_page=100" --jq '.workflow_runs | sort_by(.created_at) | reverse | .[] | [.path, .id, .status, .conclusion // "-", .html_url] | @tsv' 2>>"$cilog") || return 5
+  # GitHub's filtered lists can miss new runs for an hour (Citadel #2629): its newest runs first, then the commit's older ones.
+  local q='[.path, .id, .status, .conclusion // "-", .html_url] | @tsv' more
+  runs=$(hub gh api "repos/$slug/actions/runs?per_page=100" --jq "[.workflow_runs[] | select(.head_sha == \"$sha\")] | sort_by(.created_at) | reverse | .[] | $q" 2>>"$cilog") || runs=''
+  more=$(hub gh api "repos/$slug/actions/runs?head_sha=$sha&per_page=100" --jq ".workflow_runs | sort_by(.created_at) | reverse | .[] | $q" 2>>"$cilog") || return 5
+  while IFS=$'\t' read -r path id one; do [ -z "$id" ] || grep -qF $'\t'"$id"$'\t' <<<"$runs" || runs+=${runs:+$'\n'}$path$'\t'$id$'\t'$one; done <<<"$more"
   for w in $LW; do
     one=3
     while IFS=$'\t' read -r path id status result url; do
@@ -1886,6 +1890,10 @@ ci_push() {
   say "waiting for CI on ${tip:0:12} (origin's $CI_REF). GitHub calls left this hour: $(gh_quota)"
 }
 
+# <query> <select> <jq>: <jq> for each run GitHub's list filtered by <query> names, and each on its plain list of newest
+# runs that <select> matches: filtered lists can miss new runs for an hour (Citadel #2629).
+ci_runs_any() { { hub gh api "repos/$slug/actions/runs?per_page=100" --jq ".workflow_runs[] | select($2) | $3"; hub gh api "repos/$slug/actions/runs?$1&per_page=20" --jq ".workflow_runs[] | select($2) | $3"; } 2>/dev/null | awk '!seen[$0]++'; }
+
 # Stops the scratch branch's runs nobody waits for now, so they don't hold a runner. Best effort. A run of a
 # commit already on main is left to finish: main's CI may reuse what it passes.
 ci_cancel() {
@@ -1893,7 +1901,7 @@ ci_cancel() {
   while read -r id sha; do
     [ -z "$id" ] || [ "$sha" != "$late_sha" ] || [[ " $late_seen" = *" $id "* ]] || late_seen+="$id "
     [ -z "$id" ] || git merge-base --is-ancestor "$sha" "refs/heads/$BRANCH" 2>/dev/null || hub gh api -X POST "repos/$slug/actions/runs/$id/cancel" >/dev/null 2>&1 || true
-  done < <(hub gh api "repos/$slug/actions/runs?branch=$CI_REF&per_page=20" --jq '.workflow_runs[] | select(.status != "completed") | [.id, .head_sha] | @tsv' 2>/dev/null)
+  done < <(ci_runs_any "branch=$CI_REF" ".head_branch == \"$CI_REF\" and .status != \"completed\"" '[.id, .head_sha] | @tsv')
 }
 
 # A CI outage is paid once: a landing that waited out a limit leaves <state>/ci-down ("<when> <why>"), so the ones of
@@ -1974,7 +1982,7 @@ ci_starved() {
       starved="its job \"$name\" on runner $runner has run no step for $((age / 60)) min"
       return 0
     done < <(hub gh api "repos/$slug/actions/runs/$id/jobs?filter=latest&per_page=100" --jq '.jobs[] | select(.status == "in_progress" and .started_at != null) | [.name, .started_at, (.runner_name // "-"), ([.steps[]? | select(.name != "Set up job" and (.status == "in_progress" or .status == "completed"))] | length)] | @tsv' 2>/dev/null)
-  done < <(hub gh api "repos/$slug/actions/runs?status=in_progress&head_sha=$tip&per_page=20" --jq '.workflow_runs[] | "\(.id) \(.path)"' 2>/dev/null)
+  done < <(ci_runs_any "status=in_progress&head_sha=$tip" ".status == \"in_progress\" and .head_sha == \"$tip\"" '"\(.id) \(.path)"')
   return 1
 }
 
@@ -1995,7 +2003,7 @@ pool_waits() {
       [[ $(curl -fsS --max-time 5 -G "$CITADEL_POOL/api/heavy/held" --data-urlencode "repo=$slug" --data-urlencode "run=$id" 2>/dev/null) == *'"held":true'* ]] || continue
       room_held=$id
       break
-    done < <(hub gh api "repos/$slug/actions/runs?head_sha=$tip&exclude_pull_requests=true&per_page=20" --jq '.workflow_runs[] | select(.status != "completed") | "\(.id) \(.path)"' 2>/dev/null)
+    done < <(ci_runs_any "head_sha=$tip&exclude_pull_requests=true" ".head_sha == \"$tip\" and .status != \"completed\"" '"\(.id) \(.path)"')
   fi
   [ -n "$room_held" ] || return 1
   room_at=${room_at:-$SECONDS}
@@ -2081,7 +2089,7 @@ ci_ask() {
     [ "$rc" = 3 ] || { ci_none "CI gave no answer about ${tip:0:12} for $(((CI_START + 59) / 60)) min (exit $rc from ${CI_STATUS:-gh}; above), so nothing landed. That is GitHub or this box's gh login, not the runners or the branch: a person needs to look. Park, and run this again after"; return 0; }
     # Runs going elsewhere in the repo mean the runners are there and busy (the ones stacked behind this, say): the
     # run is waiting its turn. CI_LIMIT still ends the wait.
-    busy=$(hub gh api "repos/$slug/actions/runs?status=in_progress&per_page=1" --jq .total_count 2>/dev/null) || busy=0
+    busy=$(ci_runs_any status=in_progress '.status == "in_progress"' .id | grep -c .) || busy=0
     if [ "$busy" -gt 0 ] 2>/dev/null; then
       say "CI hasn't started on ${tip:0:12} yet, but the runners are busy with other runs: still waiting"
       ci_begun=1

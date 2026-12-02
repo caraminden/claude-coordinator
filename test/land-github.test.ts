@@ -52,6 +52,47 @@ test("a ship's run on GitHub with shards not started, or failed before any test,
   }
 });
 
+// #2629: on 2026-12-02 GitHub's runs list filtered by head_sha missed two ships' runs for over an hour (its Actions
+// incident) while its plain list had them; each ship called its run missing at 60s and sent CI to the desktop.
+test("a ship's run GitHub's head_sha list misses but its plain list has is found: it stays on GitHub", () => {
+  const r = setup();
+  const c = ci(r);
+  onGitHub(r);
+  r.commit(r.wt, 'b.txt', 'mine\n');
+  const res = c.run({ FAKE_LIST_LAG: '99', LAND_CI_GH_START: '0', FAKE_CI_SLOW: '1' });
+  assert.equal(res.status, 0, res.stderr);
+  assert.doesNotMatch(res.stderr, /listed no run|goes to Cara's desktop/);
+  assert.match(res.stderr, /CI passed on \w+ in \d+s \(https:\/\/ci\/7\)/);
+  assert.doesNotMatch(c.calls(), /dispatches/);
+});
+
+// The case a non-empty filtered list hid (#2629's review): it shows only an older red run of the same commit, so the
+// new run had to come from the plain list, or the ship called it missing and its desktop run was left queued.
+test("a ship's new run is found though GitHub's head_sha list shows only an older red run of the same commit", () => {
+  const r = setup();
+  const c = ci(r);
+  onGitHub(r);
+  r.commit(r.wt, 'b.txt', 'mine\n');
+  git(r.wt, 'rebase', '-q', 'main');
+  const res = c.run({ FAKE_LIST_LAG: '99', FAKE_OLD_RUN: `${git(r.wt, 'rev-parse', 'HEAD')} completed failure`, LAND_CI_GH_START: '0', FAKE_CI_SLOW: '1' });
+  assert.equal(res.status, 0, res.stderr);
+  assert.doesNotMatch(res.stderr, /listed no run|goes to Cara's desktop/);
+  assert.match(res.stderr, /CI passed on \w+ in \d+s \(https:\/\/ci\/7\)/);
+  assert.doesNotMatch(c.calls(), /dispatches/);
+});
+
+test("the desktop's run GitHub's head_sha list misses is still cancelled once the suite runs on perigee instead", () => {
+  const r = setup();
+  const c = ci(r);
+  onGitHub(r);
+  r.commit(r.wt, 'b.txt', 'mine\n');
+  const res = c.run({ FAKE_LIST_LAG: '99', FAKE_CI: 'queued', FAKE_GH_JOBS: '0 20 5', LAND_CI_GH_START: '0', LAND_CI_START: '1', LAND_CI_START_ONLINE: '2' });
+  assert.equal(res.status, 0, res.stderr);
+  assert.match(res.stderr, /so the run goes to Cara's desktop instead.*CI FALLBACK: no runner started the job within 2s/s);
+  assert.match(c.calls(), /runs\/7\/cancel/);
+  assert.match(c.calls(), /runs\/8\/cancel/, 'the queued desktop run nobody waits on is cancelled');
+});
+
 test('a red on GitHub in the full suite is a verdict: refused, and the desktop is not asked', () => {
   const r = setup();
   const c = ci(r);

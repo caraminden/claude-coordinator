@@ -80,10 +80,20 @@ ci_said() {
   [ -z "$s" ] || echo " ($s)"
 }
 
+# <slug> <commit> <jq>: <jq> over the commit's runs of the workflow, newest first; fails on no answer. Filtered lists
+# can miss new runs for an hour (#2629): the workflow's newest runs first, the filtered one for older.
+ci_runs_of() {
+  local out plain=''
+  out=$(hub gh api "repos/$1/actions/workflows/${CI_WORKFLOW##*/}/runs?per_page=20" --jq "[.workflow_runs[] | select(.head_sha == \"$2\")] | $3") && plain=1 || out=''
+  [ -n "$out" ] || out=$(hub gh api "repos/$1/actions/runs?head_sha=$2&per_page=20" --jq "[.workflow_runs[] | select(.path | startswith(\"$CI_WORKFLOW\"))] | $3") || return 1
+  [ -n "$out$plain" ] || return 1 # neither said none
+  [ -z "$out" ] || echo "$out"
+}
+
 # The newest run of the workflow on this commit, into ci_*; nothing when none. Fails when GitHub gives no answer.
 ci_run() {
   local run
-  run=$(hub gh api "repos/$ci_slug/actions/runs?head_sha=$tip&per_page=20" --jq "[.workflow_runs[] | select(.path | startswith(\"$CI_WORKFLOW\"))][0] // empty | [.id, .status, .conclusion // \"-\", .html_url] | @tsv" 2>"$state/ci.err") || return 1
+  run=$(ci_runs_of "$ci_slug" "$tip" '.[0] // empty | [.id, .status, .conclusion // "-", .html_url] | @tsv' 2>"$state/ci.err") || return 1
   [ -z "$run" ] || [[ $run =~ ^[0-9]+$'\t' ]] || { echo "it sent something that isn't a run: $(head -c 100 <<<"$run")" >"$state/ci.err"; return 1; }
   read -r ci_id ci_status ci_result ci_url <<<"$run" || true
 }
@@ -442,7 +452,7 @@ flake_free() {
 ci_late() {
   local run
   while :; do
-    run=$(hub gh api "repos/$ci_slug/actions/runs?head_sha=$ci_pushed&per_page=20" --jq "[.workflow_runs[] | select((.path | startswith(\"$CI_WORKFLOW\")) and .head_branch == \"$CI_REF\")][0] // empty | [.id, .status] | @tsv" 2>/dev/null) || run=''
+    run=$(ci_runs_of "$ci_slug" "$ci_pushed" "[.[] | select(.head_branch == \"$CI_REF\")][0] // empty | [.id, .status] | @tsv" 2>/dev/null) || run=''
     if [[ $run =~ ^([0-9]+)$'\t'([a-z_]+) ]] && [ "${BASH_REMATCH[1]}" -gt "${ci_stale:-0}" ]; then ci_id=${BASH_REMATCH[1]} ci_status=${BASH_REMATCH[2]}; return 0; fi
     [ -n "$ci_pushed_at" ] && [ $((SECONDS - ci_pushed_at)) -lt "$CI_LATE" ] || return 0
     sleep "$CI_LATE_POLL"

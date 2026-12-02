@@ -135,7 +135,7 @@ export const rebasedCalls = (main: string) => {
 // The CI gate and the stack (#537), for scheme-setup-land-ci.test.ts and the hooks' tests. CI is faked two ways: a CI_STATUS command that answers from a file named after
 // the commit (its exit code; no file: not started; "<code> once": that answer one time, then not started), and for
 // the built-in reader a gh that prints what the test wrote (runs.once.tsv one time, then runs.tsv; branch-runs for
-// the scratch branch's unfinished runs, "<id>\t<commit>" a line).
+// the scratch branch's unfinished runs, "<id>\t<commit>" a line; runs.plain.tsv for GitHub's plain list of newest runs as the reader asks it, plain.other as the rest do, #2629).
 // The starve check (#2350) asks gh too, whatever CI_STATUS is: going for the ids of the commit's runs going, and starved-jobs
 // for each one's running jobs, "<name>\t<started_at>\t<runner>\t<steps run past Set up job>" a line.
 // Either way a gh stands first in PATH, so no test reaches GitHub.
@@ -148,7 +148,7 @@ export function ciSetup(branches: number, { stack = '', batch = '', check = 'tru
   mkdirSync(bin);
   writeFileSync(
     join(bin, 'gh'),
-    '#!/bin/bash\necho "$*" >>"$CI_DIR/gh.log"\ncase "$*" in "api rate_limit "*) echo "${FAKE_QUOTA:-4321 5000 $(($(date +%s) + 1500))}" ;; *exclude_pull_requests*) cat "$CI_DIR/open-runs" 2>/dev/null ;; *"status=in_progress&head_sha="*) cat "$CI_DIR/going" 2>/dev/null ;; *"Set up job"*) cat "$CI_DIR/starved-jobs" 2>/dev/null ;; *head_sha=*) if [ -e "$CI_DIR/runs.once.tsv" ]; then cat "$CI_DIR/runs.once.tsv"; rm "$CI_DIR/runs.once.tsv"; else cat "$CI_DIR/runs.tsv" 2>/dev/null; fi ;; *status=in_progress*) cat "$CI_DIR/busy" 2>/dev/null ;; *skipped*) cat "$CI_DIR/skipped-jobs" 2>/dev/null || echo 0 ;; */jobs*) id=$(sed -n "s|.*/runs/\\([0-9]*\\)/jobs.*|\\1|p" <<<"$*"); cat "$CI_DIR/failed-steps.$id" 2>/dev/null || cat "$CI_DIR/failed-steps" 2>/dev/null ;; *branch=*) cat "$CI_DIR/branch-runs" 2>/dev/null ;; esac\nexit 0\n',
+    '#!/bin/bash\necho "$*" >>"$CI_DIR/gh.log"\ncase "$*" in *"runs?per_page=100 --jq ["*) cat "$CI_DIR/runs.plain.tsv" 2>/dev/null ;; *"runs?per_page=100 "*) cat "$CI_DIR/plain.other" 2>/dev/null ;; "api rate_limit "*) echo "${FAKE_QUOTA:-4321 5000 $(($(date +%s) + 1500))}" ;; *exclude_pull_requests*) cat "$CI_DIR/open-runs" 2>/dev/null ;; *"status=in_progress&head_sha="*) cat "$CI_DIR/going" 2>/dev/null ;; *"Set up job"*) cat "$CI_DIR/starved-jobs" 2>/dev/null ;; *head_sha=*) if [ -e "$CI_DIR/runs.once.tsv" ]; then cat "$CI_DIR/runs.once.tsv"; rm "$CI_DIR/runs.once.tsv"; else cat "$CI_DIR/runs.tsv" 2>/dev/null; fi ;; *status=in_progress*) cat "$CI_DIR/busy" 2>/dev/null ;; *skipped*) cat "$CI_DIR/skipped-jobs" 2>/dev/null || echo 0 ;; */jobs*) id=$(sed -n "s|.*/runs/\\([0-9]*\\)/jobs.*|\\1|p" <<<"$*"); cat "$CI_DIR/failed-steps.$id" 2>/dev/null || cat "$CI_DIR/failed-steps" 2>/dev/null ;; *branch=*) cat "$CI_DIR/branch-runs" 2>/dev/null ;; esac\nexit 0\n',
     { mode: 0o755 },
   );
   // Citadel's runner pool (#2523): a run whose id is a line of pool-held is held for room; with pool-down, no answer.

@@ -203,6 +203,9 @@ function fixPart(s, x) {
   return el;
 }
 
+/** @type {Map<number, HTMLElement>} */
+const mainRoots = new Map();
+
 /**
  * CI on the branch (#2354, from #2344's board B; Cara, 2026-11-28: "keep the rest minimized with summaries"): its open problems,
  * each with why, the fix and Investigate, then each workflow's verdict, in one row that opens. A problem that rings is also an item
@@ -211,9 +214,11 @@ function fixPart(s, x) {
  */
 function ciMainBlock(s) {
   const v = s.view;
-  /** @type {HTMLElement} */
-  let root;
-  const redo = () => root?.isConnected && root.replaceWith(ciMainBlock(s));
+  // The block now on the page, by scheme: a redraw makes a new one, so the clicks' closures find the live one here.
+  const redo = () => {
+    const live = mainRoots.get(s.id);
+    if (live?.isConnected) live.replaceWith(ciMainBlock(s));
+  };
   // A job over its line accepted on purpose (#2602): the click moves it to the accepted rows at once, the server's mark follows; a refused one moves it back.
   /** @param {CiProblem} x @param {string} why */
   const accept = (x, why) => {
@@ -314,7 +319,8 @@ function ciMainBlock(s) {
     ws.length ? showFirst({ key: `ci-verdicts-${v.slug}`, items: [...ws].sort((x, y) => (state(y) === 'bad' && !y.quiet ? 1 : 0) - (state(x) === 'bad' && !x.quiet ? 1 : 0)).map(item), n: 6, noun: 'workflows' }) : emptyCard('No workflows', 'This repo has none that report here.', { mark: '·', hue: 'muted' }),
     h('p', { class: 'look-prose' }, s.problems.length ? 'A problem that rings is on top too, with its Investigate.' : bad ? 'A failing workflow nobody is on shows on top too, with its Investigate.' : 'No open problems: a red run or a stuck runner shows here and on top, with why and the fix.'),
   );
-  root = block(null, hue, 'ci-main', row);
+  const root = block(null, hue, 'ci-main', row);
+  mainRoots.set(s.id, root);
   return root;
 }
 

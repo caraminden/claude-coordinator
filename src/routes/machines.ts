@@ -625,9 +625,10 @@ function pickWindows(app: App, caller: Ticket, project: Project | undefined, ser
   // One at the sign-in screen (started at boot, #2416) has no desktop to drive: its desktop jobs wait for someone to sign in.
   const signedIn = eligible.filter((m) => !app.machines.signedOut(m.id));
   // Only a PC with a folder of this scheme's has anything of it to run (#2599): none has one, so its owner gets a card to clone it.
+  const schemes = app.store.listProjects();
   const ready = signedIn.filter((m) => {
     const v = app.machines.view(app.store.getMachine(m.id)!);
-    return schemeFolder(v.workspaces, v.lend?.workspaces ?? [], project);
+    return schemeFolder(v.workspaces, v.lend?.workspaces ?? [], project, schemes);
   });
   if (signedIn.length && !ready.length)
     throw new HttpError(

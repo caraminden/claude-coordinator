@@ -665,7 +665,7 @@ export class MachineRelay {
       /** Its roles for the row's cards (Build 7 M3): each switched on or off, with its schemes and caps (the Tools ticks are lend's). */
       roles: this.store.machineRoles(machine.id).map(({ caps: { ticks: _, ...caps }, ...r }) => ({ ...r, name: ROLE_NAMES[r.role], caps })),
       /** The schemes its Windows screen role is lent to with no folder of theirs here yet (#2599, src/folder-asks.ts): the role's card names them. Null while offline. */
-      no_folder: noFolder(this.store.machineRoles(machine.id), agent ? agent.workspaces : null, storedLend(this.store, machine)?.workspaces ?? [], (id) => this.store.getProject(id)),
+      no_folder: noFolder(this.store.machineRoles(machine.id), agent ? agent.workspaces : null, storedLend(this.store, machine)?.workspaces ?? [], (id) => this.store.getProject(id), this.store.listProjects()),
       /** The roles Pause all switched off, to come back on one click; null when it isn't paused. */
       paused: pausedRoles(this.store, machine.id),
       /** Each role its PC can't do, with why (One kind of machine H2): the page greys it and PATCH roles won't switch it on. */

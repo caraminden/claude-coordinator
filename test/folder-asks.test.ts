@@ -25,6 +25,21 @@ test("a scheme's folder is a ticked one named for its repo or itself, whatever t
   assert.equal(schemeFolder([f('x')], ['x'], { name: '', repo_url: null }), null);
 });
 
+test("a ticked folder named for no scheme may be any scheme's (added by hand under another name), so it still counts; one named for another scheme never does", () => {
+  const f = (name: string) => ({ name, path: `C:\\src\\${name}` });
+  const citadel = { name: 'Citadel', repo_url: 'https://github.com/caraminden/claude-coordinator' };
+  const all = [peek, citadel];
+  assert.equal(schemeFolder([f('proj-win')], ['proj-win'], peek, all), 'proj-win');
+  assert.equal(schemeFolder([f('proj-win')], ['proj-win'], peek), null, 'without the schemes, only a name match');
+  assert.equal(schemeFolder([f('claude-coordinator')], ['claude-coordinator'], peek, all), null);
+  assert.equal(schemeFolder([f('claude-coordinator'), f('peek-auras')], ['claude-coordinator', 'peek-auras'], peek, all), 'peek-auras');
+  assert.equal(schemeFolder([f('proj-win')], [], peek, all), null, 'not ticked');
+  assert.deepEqual(
+    noFolder([{ role: 'screen', on: true, projects: [1] }], [f('proj-win')], ['proj-win'], () => peek, all),
+    [],
+  );
+});
+
 test('no folder yet: the schemes on a switched-on Windows screen role with no folder there, none while offline', () => {
   const schemes: Record<number, { name: string; repo_url: string | null }> = { 1: peek, 2: { name: 'Citadel', repo_url: 'https://github.com/caraminden/claude-coordinator' }, 3: { name: 'Delve', repo_url: null } };
   const roles = [
@@ -64,6 +79,8 @@ function world(repoUrl: string | null = peek.repo_url) {
   const store = new Store(join(tmp.dir, `db-${Math.random().toString(36).slice(2)}.sqlite`));
   const cara = store.createUser({ name: 'Cara', login: 'cara' });
   const project = store.createProject(peek.name, repoUrl, cara.id);
+  // The PC's folder already there is another scheme's, so it can't be Peek Auras's under another name.
+  store.createProject('Other', 'https://github.com/caraminden/other', cara.id);
   const machine = store.createMachine('cara-desktop', 'hash', 'Cara', cara.id);
   const a = store.createTicket({ project_id: project.id, title: 'a', permission_mode: 'default', created_by: 'Cara' });
   const b = store.createTicket({ project_id: project.id, title: 'b', permission_mode: 'default', created_by: 'Cara' });

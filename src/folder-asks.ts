@@ -24,30 +24,38 @@ export const repoName = (repoUrl: string | null) => repoSlug(repoUrl)?.split('/'
 /** A name with only its letters and digits, lowercase: "peekauras", "Peek Auras" and "peek-auras" are one. */
 const plain = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
 
-/**
- * The ticked folder that is this scheme's: its name or its path's last part is the repo's name or the scheme's, whatever
- * the dashes and spaces (dragonbox's peekauras is Peek Auras'). shortcut: by name, not by the folder's git origin (the agent doesn't report it); report origins if a hand-named folder is missed.
- */
-export function schemeFolder(folders: readonly Folder[], ticked: readonly string[], scheme: { name: string; repo_url: string | null }): string | null {
+type Scheme = { name: string; repo_url: string | null };
+const base = (p: string) =>
+  p
+    .replace(/[\\/]+$/, '')
+    .split(/[\\/]/)
+    .pop() ?? '';
+/** Whether a folder's name or its path's last part is the scheme's repo name or its own, whatever the dashes and spaces. */
+const named = (f: Folder, scheme: Scheme) => {
   const want = [repoName(scheme.repo_url), scheme.name]
     .filter((n): n is string => !!n)
     .map(plain)
     .filter(Boolean);
-  const base = (p: string) =>
-    p
-      .replace(/[\\/]+$/, '')
-      .split(/[\\/]/)
-      .pop() ?? '';
-  return folders.find((f) => ticked.includes(f.name) && [f.name, base(f.path)].some((n) => want.includes(plain(n))))?.name ?? null;
+  return [f.name, base(f.path)].some((n) => want.includes(plain(n)));
+};
+
+/**
+ * The ticked folder that is this scheme's: one named for it (dragonbox's peekauras is Peek Auras'), else, given `all` the
+ * schemes, a ticked folder named for none of them, which may be its own under another name (one added by hand before
+ * #2599 keeps working). shortcut: by name, not by the folder's git origin (the agent doesn't report it); report origins if a hand-named folder is missed.
+ */
+export function schemeFolder(folders: readonly Folder[], ticked: readonly string[], scheme: Scheme, all?: readonly Scheme[]): string | null {
+  const lent = folders.filter((f) => ticked.includes(f.name));
+  return (lent.find((f) => named(f, scheme)) ?? (all ? lent.find((f) => !all.some((s) => named(f, s))) : undefined))?.name ?? null;
 }
 
 /** The schemes a folder role is lent to with no folder of theirs on the machine, for the role's card; null while its folders aren't known (offline). */
-export function noFolder(roles: readonly { role: Role; on: boolean; projects: number[] }[], folders: readonly Folder[] | null, ticked: readonly string[], schemeOf: (id: number) => { name: string; repo_url: string | null } | undefined): number[] | null {
+export function noFolder(roles: readonly { role: Role; on: boolean; projects: number[] }[], folders: readonly Folder[] | null, ticked: readonly string[], schemeOf: (id: number) => Scheme | undefined, all?: readonly Scheme[]): number[] | null {
   if (!folders) return null;
   const ids = new Set(roles.filter((r) => r.on && FOLDER_ROLES.includes(r.role)).flatMap((r) => r.projects));
   return [...ids].filter((id) => {
     const p = schemeOf(id);
-    return !!p && !schemeFolder(folders, ticked, p);
+    return !!p && !schemeFolder(folders, ticked, p, all);
   });
 }
 
@@ -195,7 +203,7 @@ export function folderCheck(app: App) {
     }
     if (!app.machines.isOnline(machine.id)) continue;
     const v = app.machines.view(machine);
-    const name = schemeFolder(v.workspaces, v.lend?.workspaces ?? [], project);
+    const name = schemeFolder(v.workspaces, v.lend?.workspaces ?? [], project, app.store.listProjects());
     if (!name) continue;
     const ev = app.store.eventsOfKinds(ask.ticket, ['plan']).find((e) => JSON.parse(e.data).id === ask.card);
     const card = ev && JSON.parse(ev.data);

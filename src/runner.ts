@@ -6,7 +6,7 @@ import { oomKilled } from './host-job.ts';
 import { createHash } from 'node:crypto';
 import { appendFileSync, close, closeSync, existsSync, fstat, open, mkdirSync, openSync, read, readdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync, type Stats } from 'node:fs';
 import { access, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
-import { basename, dirname, join, resolve, sep } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { AGENT_NAME } from './auth.ts';
 import { MSG_DEFAULTS, msgSettings } from './msg-settings.ts';
 import { Relay, loopHolds, LOOP_LIMIT, LOOP_WINDOW_MS } from './minion-relay.ts';
@@ -23,13 +23,14 @@ import type { Wait } from './waits.ts';
 import { shipPrepKey, shipPrepRow } from './waits-on.ts';
 import { releaseEmulatorLease } from './emulator-lease.ts';
 import { track } from './settled.ts';
-import { claudeConfigDir, lastEffortLater, mergeTaskmasterMemory, projectSlug, restoreAhead, restoreSession, saveSession, storedPaths, transcriptPath, validSessionId } from './sessions.ts';
+import { claudeConfigDir, lastEffortLater, projectSlug, restoreAhead, saveSession, validSessionId } from './sessions.ts';
 import { Fresh, roleWord, type FreshState } from './fresh.ts';
 import { HeldMail } from './held-mail.ts';
 import { KeepaliveRun } from './keepalive-run.ts';
 import { Closing, DeployWaits } from './closing.ts';
 import { TurnEvents } from './turn-events.ts';
-import { containerFiles, TurnLaunches } from './launch-build.ts';
+import { TurnLaunches } from './launch-build.ts';
+import { type TurnFolderDeps, writeTurnFolder } from './turn-folder.ts';
 import { TurnRefs } from './turn-refs.ts';
 import { TurnProgress } from './turn-progress.ts';
 import { TurnSpend } from './turn-spend.ts';
@@ -45,7 +46,7 @@ import { killedSpend } from './turn-row.ts';
 import { previewKey } from './previews.ts';
 import { readScope } from './read-scope.ts';
 import { accountUsageKey, API_ACCOUNT, usageKey } from './account-pick.ts';
-import { accountDir, type TurnPlace } from './claude-link.ts';
+import { type TurnPlace } from './claude-link.ts';
 import { asData } from './quote.ts';
 import { type Chain } from './wake.ts';
 import { dropTurnDir, sweepDroppedTurnDirs, sweepTmpDirs } from './turn-tmp.ts';
@@ -55,28 +56,28 @@ import { gradleCacheDir } from './build-cache.ts';
 import { codexResetAt, codexUsageKey, isCodexModel, type CodexUsage } from './codex.ts';
 import { isGeminiModel } from './gemini.ts';
 import { AltThreads } from './alt-threads.ts';
-import { promptHashes, type PromptHashes } from './prompt-hashes.ts';
+import type { PromptHashes } from './prompt-hashes.ts';
 import { Holds } from './prompt-hold.ts';
 import { stuckList } from './stuck-list.ts';
-import { COMPACT_COMMAND, freshStartText, LOST_DIGEST_ENTRIES, loadImages, lostSessionText, promptMessage, promptText, RESUME_PROMPT, TASKMASTER_LOOP_LIMIT, TASKMASTER_LOOP_WINDOW_MS, type TurnMachine } from './prompts.ts';
+import { loadImages, promptMessage, RESUME_PROMPT, TASKMASTER_LOOP_LIMIT, TASKMASTER_LOOP_WINDOW_MS, type TurnMachine } from './prompts.ts';
 import type { ServerTool } from './server-tools.ts';
 import { fallbacks } from './fallbacks.ts';
 import { ensureSupervisor, handTurn, supervisorSpec, type SupervisorSpec } from './supervisor-client.ts';
 import { awayLine, awayResume, nextMark } from './machine-away.ts';
-import { type AwayEnd, MachineTurn, placedAt, placeTurn } from './machine-turn.ts';
+import { type AwayEnd, MachineTurn, placedAt } from './machine-turn.ts';
 import { lackedNote, type Met, metWhere, ownNeeds, perigeeLack, type RunnerNeeds, setOwnNeeds, setWaivedNeeds, waivedNeeds } from './machine-needs.ts';
 import { hostReach, writesLine } from './host-reach.ts';
 import type { Block, MachineHost, MachinePools } from './machine-pools.ts';
 import { RunsOn, type runsOnCard } from './runs-on.ts';
 import { NeedsWait, type needsCard } from './needs-wait.ts';
-import { alive, type EveryScheme, type LaunchPlan, TASKMASTER_SLICE, TURN_BUILD_JOBS, TURN_SLICE, turnEnv, turnPins, turnChoice, turnSettings, USAGE_LIMIT, TURN_NODE, wrapperSpec } from './turn-launch.ts';
+import { alive, type EveryScheme, type LaunchPlan, TASKMASTER_SLICE, TURN_BUILD_JOBS, TURN_SLICE, turnEnv, turnPins, turnChoice, turnSettings, USAGE_LIMIT } from './turn-launch.ts';
 import { hideTokens } from './hide-tokens.ts';
 import { hideSecrets, withApiKey } from './secrets.ts';
 import type { StatusFields } from './status-trailer.ts';
 import { appFolder, slotsOf } from './app-services.ts';
 import { DEFAULT_CONTRAPTIONS_DIR } from './contraptions.ts';
 import { GLOBAL_OWNER } from './properties.ts';
-import { KEEPALIVE_TEXT, changedParts, claudeStamp, contextText, fingerprint, keepaliveKey, prefixParts, treeHash, turnDate, type KeepaliveSeries } from './keepalive.ts';
+import { KEEPALIVE_TEXT, fingerprint, keepaliveKey, type KeepaliveSeries } from './keepalive.ts';
 import { homedir } from 'node:os';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { answerPrompt, callOf, CARD_HOLD_MS, cardHeld, cardWait, keptCards, newCalls, noteCalls, repliedPrompt, sameCall, type CardPass, type KeptCard, type TurnCalls } from './card-wait.ts';
@@ -526,6 +527,8 @@ export class Runner {
   private closer: Closing;
   private turnEvents: TurnEvents;
   private launches: TurnLaunches;
+  /** What filling a turn's folder takes from the Runner (src/turn-folder.ts). */
+  private folderDeps: TurnFolderDeps;
   private refs: TurnRefs;
   private turnProgress: TurnProgress;
   private turnSpend: TurnSpend;
@@ -1002,6 +1005,20 @@ export class Runner {
       clock: () => this.clock,
       approvals: () => this.approvals,
     });
+    this.folderDeps = {
+      store,
+      emit: (id, kind, data) => this.emit(id, kind, data),
+      now: () => this.now(),
+      payerOf: (uid) => this.payerOf(uid),
+      turnSecrets: this.turnSecrets,
+      keepaliveRun: () => this.keepaliveRun,
+      fresh: () => this.fresh,
+      promptHolds: () => this.promptHolds,
+      altThreads: () => this.altThreads,
+      cloud: () => this.cloud,
+      needs: () => this.needs,
+      needsWait: () => this.needsWait,
+    };
     this.launches = new TurnLaunches({
       store,
       dataDir: this.dataDir,
@@ -1481,28 +1498,6 @@ export class Runner {
   /** Clear dismissed minions' build output (src/dismissed-cleanup.ts): at boot and daily. */
   sweepBuildOutput() {
     return this.cleanup.sweepBuildOutput();
-  }
-
-  /**
-   * The chat's last few entries before this turn's messages, oldest first, for a fresh session that lost its old one
-   * (#899): people's messages and the minion's replies, each as `[author]: text`.
-   */
-  private chatDigest(ticketId: number, batch: QueuedMessage[]): string[] {
-    const asked = new Set(batch.map((m) => m.text));
-    const out: string[] = [];
-    for (const e of this.store.chatTextEvents(ticketId, 0, LOST_DIGEST_ENTRIES + batch.length + 20).reverse()) {
-      const d: ClaudeEvent & { text?: string; author?: string } = JSON.parse(e.data);
-      if (e.kind === 'user_message' && typeof d.text === 'string' && !asked.has(d.text)) out.push(`[${d.author}]: ${d.text}`);
-      else if (e.kind === 'claude') {
-        const text = ((d.message?.content ?? []) as ContentBlock[])
-          .filter((b) => b?.type === 'text' && typeof b.text === 'string')
-          .map((b) => b.text)
-          .join('\n');
-        if (text.trim()) out.push(`[You]: ${text}`);
-      }
-      if (out.length === LOST_DIGEST_ENTRIES) break;
-    }
-    return out.reverse();
   }
 
   private restoreDir(ticket: Ticket, project: Project) {
@@ -3234,143 +3229,13 @@ export class Runner {
       if (retries.fail) this.onRetryFailed(ticket.id, retryFailedText("it was retried once, but the retry's launch couldn't be built", thrown(err).message ?? ''));
       return;
     }
-    const { plan, dir, system, parts, pins, github, unit, reviewAt, hold } = built;
-    let { context } = built;
+    const { plan, dir, github, unit, reviewAt } = built;
     if (reviewAt && !keepalive) this.wakeCodex?.(person!);
-    const { command, args, env, configDir } = plan;
-    // What its cached prefix is built from (#862), before --resume joins the arguments: a keepalive runs only while it is the
-    // one its last real turn cached. A minion's alone: Taskmasters and Codex get no keepalives.
-    const fpParts =
-      ticket.kind === 'coordinator' || codex || gemini || !ticket.cwd
-        ? null
-        : prefixParts({
-            dir,
-            systemPrompt: system,
-            args,
-            files: plan.files,
-            env,
-            pinned: await treeHash(pins.MCP_DIR),
-            claude: await claudeStamp(command, env.PATH),
-            context: await contextText(
-              ticket.cwd,
-              configDir,
-              [ticket.cwd, project.repo_dir].filter((d): d is string => !!d).map((d) => join(configDir, 'projects', projectSlug(d), 'memory', 'MEMORY.md')),
-            ),
-            date: turnDate(Date.now(), env.TZ),
-          });
-    const fp = fpParts && fingerprint(fpParts);
-    if (keepalive) {
-      const s = this.store.getSetting<KeepaliveSeries>(keepaliveKey(ticket.id));
-      if (!fp || s?.fp !== fp) {
-        console.log(`[keepalive] minion ${ticket.id}: its prompt changed since its last turn (${changedParts(s?.parts ?? {}, fpParts ?? {}).join(', ')}), so its keepalives stop`);
-        this.keepaliveRun.stopSeries(ticket.id, 'dirty');
-        await rm(dir, { recursive: true, force: true });
-        this.turnSecrets.delete(ticket.id);
-        return;
-      }
-    }
-    const hashes = promptHashes(parts, plan.env, model, effort, this.payerOf(person), !!hold?.decision.held);
-    // Written before anything of the minion's changes below, so a launch that can't be written leaves who it runs for as it was.
-    for (const f of plan.files) await writeFile(join(dir, f.name), f.text, f.mode === undefined ? {} : { mode: f.mode });
-
-    // The session's transcript, task list and memory live in the database too; put back anything this
-    // config dir lacks (another account, a fresh machine) before resuming.
-    let restoreFailed = false;
-    let had: Set<string> | null = null;
-    // A session that is gone for good: the fresh one starts from a short digest of the chat (#899).
-    let lost: { text: string; entries: number } | null = null;
-    try {
-      const restored = await restoreSession(this.store, ticket, project, configDir);
-      // Everything stored is back now, but for notes deleted since, so the end-of-turn save may prune what the turn deletes.
-      had = storedPaths(this.store, ticket, project);
-      if (restored) console.log(`Ticket ${ticket.id}: restored the Claude session from the database (${restored} file${restored === 1 ? '' : 's'}).`);
-    } catch (err) {
-      this.emit(ticket.id, 'note', { text: `Could not restore the session from the database: ${thrown(err).message}` });
-      restoreFailed = true;
-    }
-    // With no copy of its transcript on this login or in the database, --resume would fail every turn from now on.
-    // A restore that failed (disk full, say) still resumes and fails loudly: the database's copy may be fine.
-    const transcript = ticket.session_id ? transcriptPath(configDir, ticket.cwd, ticket.session_id) : null;
-    // One claude couldn't open where its last turn ran, though it looked to be there (#2252), isn't tried again.
-    const unreached = !!ticket.session_id && this.store.getSetting<string>(unreachedKey(ticket.id)) === ticket.session_id;
-    if (ticket.session_id && transcript && !unreached && (restoreFailed || (await exists(transcript)))) {
-      if (!codex && !gemini) args.push('--resume', ticket.session_id);
-    } else if (keepalive) {
-      // No session to keep warm: its next real turn says so.
-      this.keepaliveRun.stopSeries(ticket.id, 'failed');
-      await rm(dir, { recursive: true, force: true });
-      this.turnSecrets.delete(ticket.id);
-      return;
-    } else if (ticket.session_id) {
-      lost = lostSessionText(ticket.session_id, ticket.note, this.chatDigest(ticket.id, batch));
-      this.emit(ticket.id, 'note', {
-        text: `This minion's conversation (session ${ticket.session_id}) ${unreached ? "couldn't be opened where its last turn ran" : "isn't on this Claude login or in the database"}, so this turn starts a fresh session. Its branch, worktree and chat are all still here; Claude doesn't remember the earlier turns, so it starts from ${lost.entries ? `its status note and its last ${lost.entries} chat entries` : 'its status note'}.`,
-      });
-      this.store.updateTicket(ticket.id, { session_id: null });
-      this.store.deleteSetting(unreachedKey(ticket.id));
-    }
-    // The Taskmaster's auto-memory moved to the repo memory (#98); bring its old notes along once.
-    // shortcut: mergeMemory's own calls are sync, but a merge renames the old folder away, so after the first turn this off-thread look is all that runs.
-    const oldMemory = memoryDir && join(configDir, 'projects', projectSlug(ticket.cwd), 'memory');
-    if (memoryDir && oldMemory && (await exists(oldMemory))) {
-      try {
-        mergeTaskmasterMemory(this.store, ticket, oldMemory, memoryDir);
-      } catch (err) {
-        this.emit(ticket.id, 'note', { text: `Could not move the Taskmaster's old memory into ${memoryDir}: ${thrown(err).message}` });
-      }
-    }
-
-    if (hold && !keepalive) {
-      let d = hold.decision;
-      // A session that turned out lost starts a new one. The held prompt and its note together are the current rules,
-      // so it keeps both and the new session adopts the hold (ran fills in its id); only a note about going back is moot.
-      if (lost) {
-        d = { ...d, record: { ...d.record, session: null } };
-        if (d.note && !d.held) {
-          delete parts.turn.rulesChanged;
-          context = promptText(parts.turn);
-        }
-      }
-      // A /compact step carries no note, so it has delivered none.
-      this.promptHolds.save(ticket.id, step ? { ...d, record: { ...d.record, pending: undefined } } : d);
-      if (d.reload) console.log(`[prompt-hold] minion ${ticket.id}: takes the current prompt (${d.reload})`);
-    }
-    const prompt =
-      step === 'compact'
-        ? JSON.stringify({ type: 'user', message: { role: 'user', content: COMPACT_COMMAND } }) + '\n'
-        : keepalive
-          ? promptMessage(batch, await loadImages(batch))
-          : promptMessage(
-              [
-                ...(context ? [{ author: 'System', text: context, images: [] }] : []),
-                ...(github ? [{ author: 'System', text: github.line, images: [] }] : []),
-                ...(handoff ? [{ author: 'System', text: freshStartText(await this.fresh.opening(ticket, handoff)), images: [] }] : []),
-                ...(lost ? [{ author: 'System', text: lost.text, images: [] }] : []),
-                ...handBack,
-                ...cancelledLine,
-                ...digestLine,
-                ...stuckLine,
-                ...batch,
-              ],
-              await loadImages(batch),
-            );
-    await writeFile(join(dir, 'prompt.jsonl'), prompt);
-    for (const f of ['stream.jsonl', 'stderr.log', 'steer.jsonl']) await writeFile(join(dir, f), '');
-    if (codex || gemini) await this.altThreads.handover(dir, ticket.id, person!, codex ? 'codex' : 'gemini', transcript, resume);
-    // Holds the turn's token: private, and the wrapper deletes it once read.
-    // A cloud turn (#2153): the turn's wrapper runs the cloud driver in claude's place, on the same login and with the same env.
-    const flag = (f: string) => (plan.args.includes(f) ? (plan.args[plan.args.indexOf(f) + 1] ?? null) : null); // the minion's model and effort, as its claude would get them
-    const cloudJob = at === CLOUD_PLACE && ticket.cwd ? this.cloud.job({ ...ticket, cwd: ticket.cwd }, batch, plan.command, filesDir, this.now(), { model: flag('--model'), effort: flag('--effort') }) : null;
-    if (cloudJob) await writeFile(join(dir, 'cloud.json'), JSON.stringify(cloudJob));
-    const spec = cloudJob ? { ...plan, command: join(dir, 'pin', 'bin', TURN_NODE), args: [join(dir, 'pin', 'cloud-turn.mjs'), join(dir, 'cloud.json')] } : plan;
-    // Its needs go with it, for the start check in its box; not a cloud job's: the cloud takes no minion with needs of its own.
-    await writeFile(join(dir, 'spec.json'), JSON.stringify(wrapperSpec(spec, ticket.cwd, cloudJob ? [] : ((at > 0 ? this.needs?.of(ticket) : this.needsWait.take(ticket.id) ? [] : this.needs?.atPerigee(ticket)) ?? []))), { mode: 0o600 });
-    if (plan.spawn.how === 'container') await containerFiles(dir, place as Extract<TurnPlace, { host: false }>);
-    // Its `machine` file and first beat: the machine's agent fetches the folder and starts it (src/machine-turn.ts), from its account's own folder there (#2061).
-    const projects = join(dirname(this.store.path), 'projects');
-    const roots = [dirname(dir), projects, ...(project.repo_dir && !project.repo_dir.startsWith(projects + sep) ? [project.repo_dir] : [])];
-    const state = { ticket: ticket.id, config: { here: configDir, there: join(env.HOME ?? '', accountDir(place.account ?? 1)) } };
-    if (plan.spawn.how === 'machine') await placeTurn(dir, worker!, { wrapper: plan.spawn.wrapper, cwd: ticket.cwd, home: env.HOME ?? '', roots, state, account: place.account ?? 1, ...(env.COORDINATOR_HOST_REACH ? { host: true as const } : {}) });
+    const { env, configDir } = plan;
+    const lines = [...handBack, ...cancelledLine, ...digestLine, ...stuckLine];
+    const folder = await writeTurnFolder(this.folderDeps, { project, ticket, batch, built, person, model, effort, keepalive, step, codex, gemini, handoff, lines, memoryDir, filesDir, resume, at, worker, place });
+    if (!folder) return; // a keepalive with nothing to keep warm
+    const { fp, fpParts, hashes, restoreFailed, had, cloudJob } = folder;
     // Nothing more to await: a stop or a dismissal meanwhile means no turn, and nothing of the minion's changed. A message
     // to a minion already dismissed does run its turn (it reopens it).
     const still = this.store.getTicket(ticket.id);

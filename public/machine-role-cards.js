@@ -239,16 +239,18 @@ export function roleNote(m, r) {
 export function schemeChips(m, r, redraw) {
   const can = managesRoles(m);
   const ids = [...new Set([...(view?.projects ?? []).map((p) => p.id), ...r.projects])];
+  const bare = noFolderIds(m, r);
   const chips = ids.map((id) => {
     const on = r.projects.includes(id);
+    const none = bare.includes(id) ? ` · no folder of its own there yet` : '';
     return h(
       'button',
       {
         type: 'button',
-        class: `chip${on ? ' on' : ''}`,
+        class: `chip${on ? ' on' : ''}${none ? ' no-folder' : ''}`,
         'aria-pressed': String(on),
         disabled: !can,
-        title: can ? (on ? `Take ${r.name} on ${m.name} from ${schemeName(id)}: nothing new starts there for it` : `Lend ${r.name} on ${m.name} to ${schemeName(id)}`) : 'Only its owner or an admin changes this',
+        title: (can ? (on ? `Take ${r.name} on ${m.name} from ${schemeName(id)}: nothing new starts there for it` : `Lend ${r.name} on ${m.name} to ${schemeName(id)}`) : 'Only its owner or an admin changes this') + none,
         onclick: () => {
           const list = roleOf(m, r.role)?.projects ?? r.projects;
           const projects = list.includes(id) ? list.filter((/** @type {number} */ x) => x !== id) : [...list, id];
@@ -271,12 +273,14 @@ export function schemeChips(m, r, redraw) {
  * @param {MachineRow} m @param {MachineRole} r
  */
 export function noFolderLine(m, r) {
-  const ids = r.role === 'screen' ? (m.no_folder ?? []).filter((id) => r.projects.includes(id)) : [];
+  const ids = noFolderIds(m, r);
   if (!ids.length) return null;
-  const names = ids.map(schemeName).sort((a, b) => a.localeCompare(b));
   const who = m.owner_id === account?.id ? 'you get' : 'its owner gets';
-  return h('p', { class: 'small role-no-folder' }, toneChip('warn', `no folder yet · ${ids.length}`), ' ', `${names.join(', ')}. Nothing is cloned until a minion needs one: then ${who} a card that clones the repo here in one click.`);
+  return h('div', { class: 'small role-no-folder' }, h('p', {}, toneChip('warn', `no folder yet · ${ids.length}`), ' ', 'the dashed schemes above have no folder of their own here.'), h('p', { class: 'muted' }, `Nothing is cloned until a minion needs one: then ${who} a card that clones the repo here in one click.`));
 }
+
+/** Of a screen role's schemes, those with no folder on the PC (none while offline). @param {MachineRow} m @param {MachineRole} r @returns {number[]} */
+const noFolderIds = (m, r) => (r.role === 'screen' ? (m.no_folder ?? []).filter((id) => r.projects.includes(id)) : []);
 
 /** A role's caps: the numbers it holds, and "change" for whoever sets them. @param {MachineRow} m @param {MachineRole} r @param {Redraw} redraw */
 export function capsLine(m, r, redraw) {

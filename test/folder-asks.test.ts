@@ -192,6 +192,15 @@ test('a failed clone tells the minions why, and the next ask makes a new card', 
   assert.match(folderNeeded(w.app, w.machine.id, w.project.id, w.b.id), /sent Cara \(its owner\) a card/);
 });
 
+test('a dismissed card makes way: the next ask posts a new one instead of pointing at it', () => {
+  const w = world();
+  folderNeeded(w.app, w.machine.id, w.project.id, w.a.id);
+  const ev = w.store.eventsOfKinds(w.a.id, ['plan'])[0]!;
+  w.store.setEventData(ev.id, { ...JSON.parse(ev.data), status: 'dismissed' });
+  assert.match(folderNeeded(w.app, w.machine.id, w.project.id, w.b.id), /sent Cara \(its owner\) a card/);
+  assert.equal(w.cards(w.b).length, 1);
+});
+
 test("a turned-down card tells the other waiting minions (the card's own hears its answer) and nothing is cloned", () => {
   const w = world();
   folderNeeded(w.app, w.machine.id, w.project.id, w.a.id);

@@ -8,6 +8,7 @@
 import { cardHref } from './card-links.ts';
 import type { App } from './http.ts';
 import type { Role } from './machine-roles.ts';
+import { CLONE_MS } from './machine-folders.ts';
 import { postPlan } from './plan-cards.ts';
 import { repoSlug } from './repo-slug.ts';
 import { thrown } from './thrown.ts';
@@ -60,10 +61,14 @@ export function noFolder(roles: readonly { role: Role; on: boolean; projects: nu
 }
 
 /** Of the PCs a scheme's Windows tools could use, the one its owner is already asked about, else the first. */
-export function askedMachine(app: Pick<App, 'store'>, projectId: number, ids: readonly number[]): number | undefined {
+export function askedMachine(app: Pick<App, 'store' | 'machines'>, projectId: number, ids: readonly number[]): number | undefined {
   const asks = Object.values(read(app));
-  return ids.find((id) => asks.some((a) => a.machine === id && a.scheme === projectId)) ?? ids[0];
+  const adds = (id: number) => !!app.machines.addsFolders().some((m) => m.id === id);
+  return ids.find((id) => asks.some((a) => a.machine === id && a.scheme === projectId)) ?? ids.find(adds) ?? ids[0];
 }
+
+/** What each standard task lets minions do, in the card's words. */
+const CARD_WORDS: Record<string, string> = { run: 'tests and apps that need the screen', build: 'builds and tests with no screen', 'run-gpu': 'like run, with the GPU on' };
 
 /** The test box's tasks (add-scheme.ps1), without its mise wrapper (a friend's PC may have no mise): a PowerShell command line in the clone. */
 const POWERSHELL = ['powershell.exe', '-NoProfile', '-NonInteractive', '-Command'];
@@ -109,7 +114,7 @@ export function folderNeeded(app: App, machineId: number, projectId: number, tic
   const k = askKey(machineId, projectId);
   const told = "You get a message in this chat when the folder is ready: do what doesn't need Windows meanwhile, or end your turn.";
   const open = all[k];
-  if (open && store.getTicket(open.ticket)) {
+  if (open && cardOpen(app, open)) {
     if (!open.waiting.includes(ticketId)) write(app, { ...all, [k]: { ...open, waiting: [...open.waiting, ticketId] } });
     const t = store.getTicket(open.ticket)!;
     return `${head} ${who} already has a card to clone ${slug} there (${cardHref(t, open.event)}). ${told}`;
@@ -121,8 +126,8 @@ export function folderNeeded(app: App, machineId: number, projectId: number, tic
     plan: [
       `#${minion.number} in ${project.name} asked for the Windows tools, and ${machine.name} has no folder for ${project.name} yet.`,
       '',
-      `Approve and ${machine.name} clones ${slug} into C:\\work with its own GitHub login, adds it as a folder with the standard tasks, and lends it to minions here:`,
-      ...standardTasks(machines.view(machine).workspaces).map((t) => `- ${t.task}: ${t.about}`),
+      `Approve and ${machine.name} clones [${slug}](https://github.com/${slug}) into \`C:\\work\` with its own GitHub login, adds it as a folder with the standard tasks, and lends it to minions here:`,
+      ...standardTasks(machines.view(machine).workspaces).map((t) => `- **${t.task}**: ${CARD_WORDS[t.task]}`),
       '',
       `Nothing is cloned until you approve. A clone of it already there is added as it is.`,
       '',
@@ -133,6 +138,14 @@ export function folderNeeded(app: App, machineId: number, projectId: number, tic
   });
   write(app, { ...all, [k]: { machine: machineId, scheme: projectId, ticket: ticketId, event: event.id, card: JSON.parse(event.data).id, waiting: [ticketId] } });
   return `${head} Citadel sent ${who} a card to clone ${slug} there: ${cardHref(minion, event.id)}. ${told}`;
+}
+
+/** Its card is still waiting on its owner, or approved within a clone's time: one dismissed, withdrawn or gone (or a clone a restart lost) makes way for a new card. */
+function cardOpen(app: Pick<App, 'store'>, ask: FolderAsk): boolean {
+  if (!app.store.getTicket(ask.ticket)) return false;
+  const ev = app.store.eventsOfKinds(ask.ticket, ['plan']).find((e) => JSON.parse(e.data).id === ask.card);
+  const card = ev && (JSON.parse(ev.data) as { status: string; at?: number });
+  return !!card && (card.status === 'pending' || (card.status === 'approved' && Date.now() - (card.at ?? 0) < 2 * CLONE_MS));
 }
 
 /** Forget an ask; the ask it was, if any. */

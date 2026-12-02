@@ -265,7 +265,7 @@ function dismissButton(ticketId, card, shut, reopen) {
 
 // A plan only moves forward: pending, then sent back, then superseded; approved (and a machine's notes rejected) is final.
 /** @type {Record<string, number>} */
-const PLAN_RANK = { pending: 0, revising: 1, approved: 2, rejected: 2, superseded: 2, withdrawn: 2, dismissed: 2 };
+const PLAN_RANK = { pending: 0, revising: 1, approved: 2, rejected: 2, superseded: 2, withdrawn: 2, dismissed: 2, settled: 2 };
 
 /** "✓ Approved by Cara · Tue 14:05", "✎ Cara asked for changes", "✗ Rejected by Cara", "Superseded by a newer plan". */
 /** A held instructions edit's outcome (#1162). */

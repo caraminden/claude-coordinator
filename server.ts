@@ -1018,13 +1018,16 @@ if (serverTools) runner.serverTools = (projectId, kind) => serverToolsFor(projec
 // A machine whose Windows screen role is lent comes too, for the pooled mcp__windows__ tools (Build 7 M5), but only with its Tools role lent as well:
 // the pooled tools run its folders and tasks, and list_machines reads the same Tools lend (#2427).
 // A machine named like a tool the server runs (src/server-tools.ts) is left out: perigee-godot's old row (#2179).
-runner.machines = (project, askers) =>
-  machines.online().flatMap((m) => {
+// One with no folder yet whose agent can add one counts for the screen too: its first ask sends its owner the clone card (#2599).
+runner.machines = (project, askers) => {
+  const adds = machines.addsFolders();
+  return [...machines.online(), ...adds.filter((m) => !m.servers.length)].flatMap((m) => {
     if (SERVER_TOOLS.some((t) => t.name === m.name) || !ownerBusy.lendsNow(m, askers)) return [];
     const tools = lendsRole(store, m, 'tools', project, askers);
-    const screen = tools && m.servers.includes('ws') && lendsRole(store, m, 'screen', project, askers);
-    return tools ? [{ ...m, servers: m.servers, ...(screen ? { screen: true as const } : {}) }] : [];
+    const screen = tools && (m.servers.includes('ws') || adds.some((a) => a.id === m.id)) && lendsRole(store, m, 'screen', project, askers);
+    return tools && (m.servers.length || screen) ? [{ ...m, servers: m.servers, ...(screen ? { screen: true as const } : {}) }] : [];
   });
+};
 // Turns on connected machines (Build 7, src/machine-turn.ts) and the machines as places for them (src/machine-pools.ts).
 const serverClaude = () => new Promise<string | null>((done) => execFile(config.claudeBin, ['--version'], { timeout: 30_000 }, (err, out) => done(err ? null : out.trim().split('\n')[0])));
 // What each minion needs of the place its turn runs (specs/machine-needs.md, N1): its scheme's (found in its repo, as

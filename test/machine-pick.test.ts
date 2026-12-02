@@ -76,6 +76,7 @@ async function windowsMachine(name: string, schemes: number[], toolsLent = true,
   const dir = join(root, name);
   // A folder of each scheme's, named for it: only a PC with one is picked for that scheme (#2599).
   const folders = (await call('/api/projects')).filter((p: { id: number }) => schemes.includes(p.id)).map((p: { name: string }) => p.name.toLowerCase());
+  mkdirSync(dir, { recursive: true });
   for (const f of folders) mkdirSync(join(dir, f), { recursive: true });
   writeFileSync(join(dir, 'machine-agent.json'), JSON.stringify({ workspaces: Object.fromEntries(folders.map((f: string) => [f, { path: join(dir, f), tasks: { hi: { run: [process.execPath, '-e', 'console.log(1)'] } } }])) }));
   const { machine, token } = await call('/api/machines', { name }, 'POST');
@@ -83,7 +84,7 @@ async function windowsMachine(name: string, schemes: number[], toolsLent = true,
   copyFileSync(join(REPO, 'public/machine-agent.mjs'), file);
   const run = [...(boot ? ['--boot'] : []), '--config', join(dir, 'machine-agent.json'), ...(managed ? [] : ['--', process.execPath, mcpServer])];
   const started = startMachineAgent({ base: srv.base, token, os: { os: 'windows', name: 'Windows 11' }, run, file });
-  await until(`${name} to report its workspace`, async () => (await call('/api/machines')).find((m: { name: string; workspaces: unknown[] }) => m.name === name && m.workspaces.length));
+  await until(`${name} to report its workspace`, async () => (await call('/api/machines')).find((m: { name: string; online: boolean; workspaces: unknown[] }) => m.name === name && (folders.length ? m.workspaces.length : m.online)));
   await call(`/api/machines/${machine.id}`, { workspace_tools: true, lend: { server: null, workspaces: folders } }, 'PATCH');
   await call(`/api/machines/${machine.id}/roles`, { role: 'screen', on: true, projects: schemes, everyone: true }, 'PATCH');
   // Its Tools role (its folders and tasks, which the pooled tools run) is what list_machines reads as "minions get it".
@@ -238,4 +239,36 @@ test("a scheme with no folder on the PC gets one card to the PC's owner and the 
   assert.equal(cards.length, 1, 'one card, however often it asks');
   assert.equal(cards[0].folderAdd.repo, 'caraminden/folderless');
   assert.equal(cards[0].status, 'pending');
+});
+
+test('a PC with no folder at all is still offered for the pooled tools, so the first ask sends its owner the card; turned down on the card, the next ask sends a new one (#2599)', async () => {
+  const bare = await call('/api/projects', { name: 'Bare' }, 'POST');
+  await call(`/api/projects/${bare.id}`, { repo_url: 'https://github.com/caraminden/bare' }, 'PATCH');
+  // Managed, with nothing lent at all: no workspace tools until a folder is ticked.
+  const pc = await windowsMachine('win-bare', [], true, false, true);
+  for (const role of ['screen', 'tools']) await call(`/api/machines/${pc.id}/roles`, { role, on: true, projects: [bare.id], everyone: true }, 'PATCH');
+  assert.deepEqual((await call('/api/machines')).find((m: { name: string }) => m.name === 'win-bare').no_folder, [bare.id]);
+  const before = turns().length;
+  const minion = await call(`/api/projects/${bare.id}/tickets`, { message: 'windows please', machines: ['windows'] }, 'POST');
+  const turn = (await until('a turn', () => turns().length > before && turns())).at(-1);
+  const first = await pooled(turn.token);
+  assert.equal(first.status, 409, JSON.stringify(first));
+  assert.match(first.text, /win-bare has no folder for Bare yet/);
+  const plans = async () => (await call(`/api/tickets/${minion.id}/events?after=0`)).filter((e: { kind: string }) => e.kind === 'plan').map((e: { data: string }) => JSON.parse(e.data));
+  const [card] = await plans();
+  // Another member of the scheme can't clone onto Cara's PC: it's her computer and her GitHub login.
+  const made = await call('/api/people', { name: 'Josh' }, 'POST');
+  const joined = await fetch(`${srv.base}/api/invite/${made.token}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: 'Josh-password-1' }) });
+  await call(`/api/projects/${bare.id}/members`, { person: made.person.id }, 'POST');
+  const josh = await fetch(`${srv.base}/api/tickets/${minion.id}/verdict`, { method: 'POST', headers: { 'Content-Type': 'application/json', Cookie: joined.headers.get('set-cookie')!.split(';')[0]! }, body: JSON.stringify({ planId: card.id, verdict: 'approve' }) });
+  assert.equal(josh.status, 403);
+  assert.match(await josh.text(), /Only Cara clones onto win-bare/);
+  // Its owner turns it down: the card is rejected, and the next ask makes a new one.
+  await call(`/api/tickets/${minion.id}/verdict`, { planId: card.id, verdict: 'revise', notes: '' }, 'POST');
+  assert.equal((await plans())[0].status, 'rejected');
+  assert.match((await pooled(turn.token)).text, /sent Cara \(its owner\) a card/);
+  assert.deepEqual(
+    (await plans()).map((c: { status: string }) => c.status),
+    ['rejected', 'pending'],
+  );
 });

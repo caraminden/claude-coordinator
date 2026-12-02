@@ -609,13 +609,13 @@ function pickWindows(app: App, caller: Ticket, project: Project | undefined, ser
   const owned = app.runner.ownedMachines(caller.id);
   const askers = asker === null ? [] : [asker];
   // Its Tools role too (the folders and tasks the pooled tools run): the same lend list_machines reads as "minions get it".
-  const eligible = app.machines
-    .online()
+  // A PC with no folder yet whose agent adds one is a candidate too: the ready filter below sends its owner the card (#2599).
+  const adds = app.machines.addsFolders();
+  const eligible = [...app.machines.online().filter((m) => m.servers.includes('ws')), ...adds]
     // online() is connected machines only; being removed takes no new screen session (src/machine-fit.ts).
     .filter(
       (m) =>
         !machineOff({ removing: !!app.machineCopies?.removing(m.id), links: { agent: true } }, 'screen') &&
-        m.servers.includes('ws') &&
         lendsRole(app.store, m, 'screen', project, askers) &&
         lendsRole(app.store, m, 'tools', project, askers) &&
         (lendsToEveryone(app.store, m, 'screen') || owned.includes(m.id)) &&

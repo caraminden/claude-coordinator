@@ -728,6 +728,15 @@ export class MachineRelay {
     });
   }
 
+  /** Connected machines with no folder lent (so no workspace tools, and maybe not online()) whose agent adds one when asked: the pooled Windows tools still offer them, for the card that clones one (#2599). */
+  addsFolders(): OnlineMachine[] {
+    return this.store.listMachines().flatMap((m) => {
+      const agent = this.agents.get(m.id);
+      const servers = agent ? lentServers(this.store, m, agent) : [];
+      return agent && tasksHere(agent) && !servers.includes('ws') ? [{ ...m, servers, lent: lentName(this.store, m, agent, servers) }] : [];
+    });
+  }
+
   /** Workers' own programs and self-tests (src/worker-join.ts); absent in a test that builds none. */
   workers: WorkerJoin | null = null;
   /** Which of its owner's manners hold new work there now (src/owner-busy.ts OwnerBusy.held); absent in a test that builds none. */

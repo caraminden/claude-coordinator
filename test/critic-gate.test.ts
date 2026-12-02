@@ -92,6 +92,7 @@ test('the hand-off refusal over a real branch: names the critic and its files, l
   const why = await criticRefusal(set, ticket, [], false);
   assert.match(why ?? '', /^Not handed off: this change matches UI critic \(`ui`, 12 lines in public\/app\.css\)/);
   assert.match(why ?? '', /citadel:critique/);
+  assert.match(why ?? '', /even a one-sentence text change/);
   assert.match(why ?? '', /needs a pass/, 'a blocking critic says it needs a pass');
   assert.equal(await criticRefusal(set, ticket, ['--build'], false), null, "a build's own ship: its feeders ran theirs");
   assert.equal(await criticRefusal(set, ticket, [], true), null, "a rolled-back deploy's fix doesn't wait");

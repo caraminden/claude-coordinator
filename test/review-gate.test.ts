@@ -35,6 +35,7 @@ test('a ship with no reviewer is refused in any scheme, whatever else ran; a rev
   call(t.id, 'Agent', { subagent_type: 'citadel:reviewer' }, null);
   call(t.id, 'Agent', { subagent_type: 'citadel:reviewer' }, { is_error: true });
   call(t.id, 'Agent', { subagent_type: 'citadel:reviewer', run_in_background: true }, {});
+  assert.match(reviewRefusal(store, t, []) ?? '', /no `run_in_background`.*never counts.*turn of yours after that disarms it/s, 'it names the foreground rule and the disarm');
   assert.ok(reviewRefusal(store, t, [], true), "a person's go is no review");
   assert.ok(reviewRefusal(store, t, []), 'the skill alone, another Grunt, an unfinished review, a failed one and one only launched are no review');
   assert.ok(reviewRefusal(store, t, ['--into', 'build/2']), "a feeder's merge too");

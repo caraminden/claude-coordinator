@@ -52,13 +52,15 @@ test('a write on a stalled disk never holds the event loop; reads go on, stale, 
   // The first read waits READ_WAIT_MS for them, then reads without (stale, the queue still there); the next don't wait again.
   assert.equal(title(), 'a minion');
   assert.ok(w.queued(), 'the read gave up waiting instead of waiting out the queue');
+  const first = w.waited() - waited0;
+  assert.ok(first >= READ_WAIT_MS - 2, `the first read waited ${Math.round(first)} ms, not its READ_WAIT_MS`);
   // Waiting READ_WAIT_MS on every read would let the 1.6 s of writes land within ~32 reads and the title flip to 'new 3'.
   for (let i = 0; i < 60; i++) assert.equal(title(), 'a minion', 'later reads skip the wait while the disk is stalled');
+  // Held only by that first wait: the reads after it didn't wait at all (counted, so a descheduled runner can't trip it).
+  const later = w.waited() - waited0 - first;
+  assert.ok(later < 1, `the event loop was held ${Math.round(later)} ms more by later reads waiting for the worker`);
   await until('the queued writes to land', () => !w.queued(), 15_000);
   assert.ok(performance.now() - t0 >= 1500, 'the writes really were slow');
-  // Held only by the first read's READ_WAIT_MS, never for one stalled write (400 ms), let alone the 1.6 s of them.
-  const held = w.waited() - waited0;
-  assert.ok(held >= READ_WAIT_MS - 2 && held < 400, `the event loop was held ${Math.round(held)} ms waiting for the worker`);
   assert.equal(title(), 'new 3', 'they landed in order');
 });
 
@@ -431,7 +433,10 @@ test("a response waits for its own request's writes, however slow, off the event
   await writes.request.run({ seq: 0 }, async () => {
     store.setSetting('seen', 'yes');
     const waited0 = w.waited();
-    await writes.landed!();
+    const landed = writes.landed!();
+    // A wait that blocks some other way than the counted one would return only once the write had landed.
+    assert.ok(w.queued(), 'it returns while the write is still queued: the response waits off the event loop');
+    await landed;
     // Off the event loop: no time on the server's thread went to waiting (#2634: not a timer's gaps, which count a loaded box).
     const held = w.waited() - waited0;
     assert.equal(seen(), '"yes"', 'a client reading the file sees it');

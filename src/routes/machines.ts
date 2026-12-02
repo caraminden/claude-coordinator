@@ -812,6 +812,7 @@ export const machineRoutes: Route[] = [
       const body = (await readJson(req)) ?? {};
       const job = typeof body.job === 'string' ? body.job.trim() : '';
       if (!job) throw new HttpError(400, 'job is the job name');
+      if (body.on !== undefined && typeof body.on !== 'boolean') throw new HttpError(400, 'on is true or false');
       if (body.on === false) {
         app.ciHealth!.undoOversize(project, job);
         return json(res, 200, { ok: true });

@@ -63,7 +63,7 @@
     "summary": "20 as before, 0 new, 0 gone"
   },
   "flake-counter": {
-    "hash": "61c8d224a0d6de7c",
+    "hash": "515cb531934ff9ec",
     "at": "2026-12-02",
     "days": 3,
     "inputs": "288 passes over 15 schemes: their retro logs, land-recorded flakes and minions",

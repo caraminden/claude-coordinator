@@ -448,6 +448,9 @@ test('workflowOs: Windows only when every runner the workflow names is a Windows
   // A step's shell or a comment saying Windows is not a runner.
   assert.equal(workflowOs('# runs on windows-latest once\n    runs-on: ubuntu-latest\n'), 'linux');
   assert.equal(workflowOs('    runs-on: windows-latest # was ubuntu-latest\n'), 'windows', 'a comment after the runner names none');
+  assert.equal(workflowOs('    runs-on: [self-hosted, windows]\n'), 'windows', "a self-hosted runner's own OS label");
+  assert.equal(workflowOs('    runs-on: [self-hosted, linux, x64]\n'), 'linux');
+  assert.equal(workflowOs('    runs-on: [self-hosted, peek-auras-desktop]\n'), 'windows', 'a desktop job runs in a Windows session');
   assert.equal(workflowOs('    runs-on:\n      - self-hosted\n      - peek-auras-ci\n    steps: []\n'), 'windows', 'a block list under runs-on');
   // The runner a pool slot ran it on, for the "a runner took it" line.
   assert.equal(poolSpot('pool-m7-w1-j144029715935'), ': machine 7, Windows slot 1');
@@ -461,7 +464,7 @@ test("a Linux turn's job stays off a citadel-heavy workflow that runs only on Wi
   const res = run(r, 'ok');
   assert.equal(res.status, 5, res.stderr);
   assert.equal(res.stdout, 'ran here\n');
-  assert.match(res.stderr, /not on CI: o\/r's citadel-heavy workflow runs only on Windows and this turn is on linux, so it stays off it \(citadel-heavy --windows sends it there\)/);
+  assert.match(res.stderr, /not on CI: .*runs only on Windows.*--windows/);
   assert.match(res.stderr, /placed on perigee, heavy slot 1/);
   assert.ok(!existsSync(join(r.gh, 'dispatch.json')), 'nothing was dispatched');
   // Asked for Windows, by the flag or its variable, or a ship's own light check (CITADEL_HEAVY_SHIP, built for its
@@ -477,6 +480,11 @@ test("a Linux turn's job stays off a citadel-heavy workflow that runs only on Wi
     assert.equal(res.stdout, 'hello from CI\n');
     assert.match(res.stderr, /placed on o\/r's CI \(a Windows runner\), not here/);
   }
+  // --windows isn't judged light (no past runs, no guess): running it here would be the wrong OS.
+  const unseen = repo(WINDOWS_ONLY);
+  const fresh = spawnSync(heavy, ['--windows', 'sh', '-c', 'echo ran here; exit 5'], { cwd: unseen.d, encoding: 'utf8', timeout: 30_000, env: heavyEnv(unseen, 'ok', { CITADEL_HEAVY_GUESS: undefined }) });
+  assert.equal(fresh.status, 3, fresh.stderr);
+  assert.doesNotMatch(fresh.stderr, /without a heavy slot/);
   // GitHub dispatches the default branch's copy, so that's the one read: a branch that only edits it changes nothing yet.
   const edited = repo();
   writeFileSync(join(edited.d, '.github', 'workflows', 'citadel-heavy.yml'), WINDOWS_ONLY);

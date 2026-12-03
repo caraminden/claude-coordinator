@@ -257,7 +257,8 @@ trim_history() {
 }
 # A light job runs here and now, at nice 19, and writes its own history line. CITADEL_HEAVY_JUDGE=0 sends every job to the
 # line, as before #1629 (the line's own tests; an off switch). A ship script is light whatever the switch or priority say.
-if ships "$@" || { [ -z "$first" ] && [ "${CITADEL_HEAVY_JUDGE:-}" != 0 ]; }; then
+# A job asked for Windows (--windows, #2643) isn't judged: running it here would be the wrong OS, so it goes to CI.
+if ships "$@" || { [ -z "$first" ] && [ "${CITADEL_HEAVY_JUDGE:-}" != 0 ] && { [ "${CITADEL_HEAVY_WINDOWS:-}" != 1 ] || [ -n "$here" ]; }; }; then
   read -r weight why < <(judge "$@")
   if [ "$weight" = light ]; then
     say "placed on perigee, at once, without a heavy slot: $why"

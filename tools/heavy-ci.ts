@@ -122,8 +122,10 @@ export function workflowOs(yml: string): CiOs | null {
       .replace(/(^|\s)#.*$/gm, '')
       .toLowerCase()
       .split(/[\s"'`,()[\]{}$|&=!]+/)) {
-      if (/^windows-/.test(word) || POOL_WINDOWS.test(word)) windows = true;
-      else if (/^ubuntu-/.test(word) || POOL_LINUX.test(word)) linux = true;
+      // As src/pool-place.ts reads a job's labels: a `<slug>-desktop` or `-perf` job runs in a Windows session, and a
+      // self-hosted runner's own `windows` or `linux` label names its OS.
+      if (word === 'windows' || /^windows-/.test(word) || POOL_WINDOWS.test(word) || /-(?:desktop|perf)$/.test(word)) windows = true;
+      else if (word === 'linux' || /^ubuntu-/.test(word) || POOL_LINUX.test(word)) linux = true;
     }
   }
   return windows === linux ? null : windows ? 'windows' : 'linux';

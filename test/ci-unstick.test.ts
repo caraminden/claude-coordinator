@@ -1,10 +1,11 @@
-// #2582: a run GitHub leaves pending with its concurrency group free is cancelled and started again once
-// (src/ci-unstick.ts); runs a group legitimately holds, young runs and ships' runs are never touched.
+// #2582: a run GitHub leaves pending with its concurrency group free is cancelled and started again, up to PER_HOUR
+// times an hour per workflow and branch (src/ci-unstick.ts); runs a group legitimately holds, young runs and ships'
+// runs are never touched.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { AGAIN_MS, FREE_MS, groupPerRef, STUCK_MS, stuckRuns, type Unstuck, unstick, unstuckProblems } from '../src/ci-unstick.ts';
+import { AGAIN_MS, FREE_MS, groupPerRef, PER_HOUR, STUCK_MS, stuckRuns, type Unstuck, unstick, unstuckProblems } from '../src/ci-unstick.ts';
 import type { Run } from '../src/ci-view.ts';
 
 const NOW = Date.parse('2026-12-01T20:00:00Z');
@@ -149,18 +150,36 @@ test('a refused re-run falls back to a dispatch on the branch; both refused is t
   assert.deepEqual(unstuckProblems('Peek Auras', kept, [run({ created_at: iso(MIN), status: 'queued' }), t]), []);
 });
 
-test('a second run stuck on the same workflow and branch within AGAIN_MS is told, not cancelled', async () => {
-  const before: Unstuck[] = [{ run: 1, workflow: 7, name: 'desktop', branch: 'main', sha: 'x', at: NOW - 20 * MIN, step: 'dispatched' }];
+test('up to PER_HOUR runs stuck on one workflow and branch within AGAIN_MS are restarted; the next is told, not cancelled', async () => {
+  let kept: Unstuck[] = [];
+  // The 1st, 2nd and 3rd stick of the hour, each a new run.
+  for (let i = 0; i < PER_HOUR; i++) {
+    const s = stuck();
+    const g = gh([s]);
+    kept = await unstick(SLUG, [s], kept, NOW + i * 15 * MIN, g.deps);
+    assert.deepEqual(g.posts, [`repos/${SLUG}/actions/runs/${s.id}/cancel`, `repos/${SLUG}/actions/runs/${s.id}/rerun`], `stick ${i + 1}`);
+    assert.deepEqual(unstuckProblems('Peek Auras', kept, [s]), []);
+  }
   const s = stuck();
   const g = gh([s]);
-  const kept = await unstick(SLUG, [s], before, NOW, g.deps);
+  kept = await unstick(SLUG, [s], kept, NOW + 50 * MIN, g.deps);
   assert.deepEqual(g.posts, []);
   assert.equal(kept.at(-1)?.step, 'failed');
-  // Past the hour it's a fresh case again.
-  const later = stuck();
-  const h = gh([later]);
-  await unstick(SLUG, [later], before, NOW + AGAIN_MS, h.deps);
-  assert.equal(h.posts.length, 2);
+  assert.match(kept.at(-1)?.why ?? '', /limit of 3 restarts an hour/);
+  assert.deepEqual(
+    unstuckProblems('Peek Auras', kept, [s]).map((p) => p.key),
+    [`unstick:${s.id}`],
+  );
+});
+
+test('only this workflow and branch within AGAIN_MS count toward the limit, and a run GitHub moved itself does not', async () => {
+  const rec = (f: Partial<Unstuck> = {}): Unstuck => ({ run: 1, workflow: 7, name: 'desktop', branch: 'main', sha: 'x', at: NOW - 20 * MIN, step: 'dispatched', ...f });
+  for (const other of [rec({ at: NOW - AGAIN_MS }), rec({ step: 'moved' }), rec({ workflow: 8 }), rec({ branch: 'feature' })]) {
+    const s = stuck();
+    const g = gh([s]);
+    await unstick(SLUG, [s], [rec({ run: 2 }), rec({ run: 3 }), other], NOW, g.deps);
+    assert.equal(g.posts.length, 2, JSON.stringify(other));
+  }
 });
 
 test('a re-run held again by a run legitimately going in its group is not told as stuck', async () => {

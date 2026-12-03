@@ -1,12 +1,16 @@
 // #2582: a run GitHub leaves `pending` though nothing holds its concurrency group (Peek's main desktop run 46726867362
-// sat so 35+ min on Dec 1, holding a PC release) is cancelled and started again, once. Peek Auras' Taskmaster, for Cara
+// sat so 35+ min on Dec 1, holding a PC release) is cancelled and started again. Peek Auras' Taskmaster, for Cara
 // (2026-12-01): "When a run has stayed GitHub-pending for ~10 min and no run in its concurrency group is in progress, cancel
 // it and re-dispatch the workflow on the same ref (or card the scheme if it can't)". Peek #1159 proved the by-hand fix:
 // cancel, then a fresh run left pending at once. CI health (src/ci-health.ts) calls this each poll, for every scheme.
 //
 // Started again by a re-run of the same run (its commit, event and id kept, so a release page waiting on that commit
 // still finds it); a re-run GitHub refuses falls back to a workflow_dispatch on its branch. A run that can't be started
-// again, or sticks again, becomes a CI problem that rings the scheme's people and wakes its Taskmaster once.
+// again, or whose re-run sits pending again, becomes a CI problem that rings the scheme's people and wakes its Taskmaster once.
+//
+// Each new run that sticks is restarted too, up to PER_HOUR an hour per workflow and branch (#2655; Peek Auras'
+// Taskmaster, for Cara, 2026-12-03: "say up to 3 per workflow per hour, and only ring people when one fails or the limit
+// is hit"). The next one in that hour is told, not cancelled, so nothing loops.
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { Problem } from './ci-problems.ts';
 import type { GhBody, Run } from './ci-view.ts';
@@ -17,7 +21,8 @@ import { thrown } from './thrown.ts';
 export const STUCK_MS = 10 * 60_000;
 /** How long its group must have been free: GitHub starts a held run seconds after the run before it ends, so a fresher end is GitHub about to. */
 export const FREE_MS = 3 * 60_000;
-/** One recovery per workflow and branch in this long: a second stuck run there is told, not cancelled, so nothing loops. */
+/** Stuck runs restarted per workflow and branch within AGAIN_MS; one more is told instead. */
+export const PER_HOUR = 3;
 export const AGAIN_MS = 60 * 60_000;
 /** A cancel GitHub hasn't finished in this long is given up on. */
 const CANCEL_MS = 10 * 60_000;
@@ -117,9 +122,9 @@ export async function unstick(slug: string, runs: Run[], had: Unstuck[], now: nu
     }
     if (busy) continue;
     records.push(rec);
-    // A second stuck run on the same workflow and branch within the hour: something GitHub-side keeps doing it.
-    if (records.some((x) => x !== rec && x.workflow === rec.workflow && x.branch === rec.branch && x.step !== 'moved' && now - x.at < AGAIN_MS)) {
-      fail(rec, `a second run of ${rec.name} on ${rec.branch} stuck within the hour after Citadel restarted one`, deps, save);
+    // PER_HOUR already this hour on this workflow and branch: something GitHub-side keeps doing it.
+    if (records.filter((x) => x !== rec && x.workflow === rec.workflow && x.branch === rec.branch && x.step !== 'moved' && now - x.at < AGAIN_MS).length >= PER_HOUR) {
+      fail(rec, `the limit of ${PER_HOUR} restarts an hour was hit: another run of ${rec.name} on ${rec.branch} stuck`, deps, save);
       continue;
     }
     save(); // before the cancel, so a restart can't cancel twice
@@ -197,7 +202,7 @@ export function unstuckProblems(scheme: string, records: Unstuck[], runs: Run[])
         title: `CI: run ${rec.run} (${rec.name} on ${rec.branch}) sat pending on GitHub with its concurrency group free, and Citadel couldn't start it again`,
         why: rec.why,
         fix: `start it by hand: \`gh run rerun ${rec.run}\`, or cancel it and \`gh workflow run\` ${rec.name} on ${rec.branch}`,
-        plain: { what: `${scheme}'s ${rec.name} run on ${rec.branch} is stuck waiting on GitHub, and Citadel's restart didn't take`, next: `Re-run it on GitHub; this clears once it runs or a newer run on ${rec.branch} starts` },
+        plain: { what: `${scheme}'s ${rec.name} run on ${rec.branch} is stuck waiting on GitHub and needs a restart by hand`, next: `Re-run it on GitHub; this clears once it runs or a newer run on ${rec.branch} starts` },
       },
     ];
   });

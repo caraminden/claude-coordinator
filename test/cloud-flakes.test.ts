@@ -13,7 +13,7 @@ import { FlakeFixes } from '../src/flake-fixes.ts';
 import { cloudHelperRoutes } from '../src/routes/cloud-helpers.ts';
 import { projectRoutes } from '../src/routes/projects.ts';
 import { flakeBrief } from '../src/flakes.ts';
-import { batchStep, collect, fits, flag, helpersOff, io, judge, type Plan, proof, type Ran, readBatches, sessionText, sweep } from '../tools/cloud-flake.ts';
+import { batchStep, collect, fits, flag, helpersOff, io, judge, type Plan, proof, type Ran, readBatches, replyBatches, sessionText, sweep } from '../tools/cloud-flake.ts';
 
 // Flake repeat-runs in cloud sessions (#2187): a night's results as a minion posts them, the cloud sightings they make, which
 // the Test health tab shows as cloud-only and the fix-minion count never sees, and the VM script's verdicts.
@@ -266,6 +266,20 @@ test("a session's clone with no origin remote still fetches the ref and can push
   assert.equal(git(origin, 'rev-parse', 'cloud/t1-y'), git(work, 'rev-parse', 'HEAD'), 'the push the VM script makes now lands');
   assert.equal(run().status, 0, 'a clone that has its origin keeps it');
   assert.equal(git(work, 'remote'), 'origin');
+});
+
+test("a session that can't push still sends its night home: the batches are read from the result it printed", () => {
+  // 2026-12-03: the VM's pushes got a 403, and its printed result was the only way home.
+  const reply = 'Cloud flake run at 39b637bd6d59ffa96b51fad26ea36282fe2cc9e1:\n- test/a.test.ts: clean, 0 of 10 failed, 14 s\n- test/b.test.ts: flaky, 3 of 10 failed, 335 s\n- test/c.test.ts: stopped, 0 of 10 failed, 1440 s';
+  assert.deepEqual(replyBatches(reply), [
+    { file: 'test/a.test.ts', copies: 10, failed: 0, verdict: 'clean', seconds: 14, detail: '' },
+    { file: 'test/b.test.ts', copies: 10, failed: 3, verdict: 'flaky', seconds: 335, detail: '' },
+    { file: 'test/c.test.ts', copies: 10, failed: 0, verdict: 'stopped', seconds: 1440, detail: '' },
+  ]);
+  assert.equal(replyBatches('Cloud flake run at abc:\n- test/a.test.ts: clean, 0 of 10 failed,14s')?.length, 1, 'a space the screen dropped at a wrap is no loss');
+  assert.equal(replyBatches('Cloud flake run at abc:\nNo batch ran.'), null, 'no batch is no result');
+  assert.equal(replyBatches('No result from the cloud session after 40 minutes\n- test/a.test.ts: clean, 0 of 10 failed, 14 s'), null, "only the VM script's own reply is read");
+  assert.equal(replyBatches('Cloud flake run at abc:\n- test/a.test.ts: odd, 0 of 10 failed, 14 s'), null, 'a verdict it never gives is not a batch');
 });
 
 test('the VM script gives each batch its verdict, then commits and pushes its results', () => {

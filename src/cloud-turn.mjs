@@ -112,10 +112,19 @@ export function questionsIn(screen) {
 
 /** The result a session printed between the markers (the teleport read-back), or null. @param {string} screen */
 export function printedResult(screen) {
-  const text = plain(screen);
+  // Claude Code draws a space as a cursor move (to a column, or forward) and wraps a long line with a carriage return: both read
+  // as one space, or the JSON comes back with its words run together and a control character inside a string (#2645).
+  // shortcut: a line wrapped inside a word gains a space there; a result's own fields are short, upgrade if a long token breaks.
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: terminal escapes are what it reads
+  const text = plain(screen.replace(/\x1b\[\d*[GC]/g, ' '));
   const at = text.lastIndexOf(BEGIN);
   const end = at < 0 ? -1 : text.indexOf(END, at);
-  return end < 0 ? null : text.slice(at + BEGIN.length, end).trim();
+  return end < 0
+    ? null
+    : text
+        .slice(at + BEGIN.length, end)
+        .replace(/\s*[\r\n]\s*/g, ' ')
+        .trim();
 }
 
 /**
@@ -313,7 +322,7 @@ async function shown(job, result) {
 }
 
 /** The result (and the screen) read back through `claude --teleport`, in a throwaway clone so the minion's checkout is never touched. @param {CloudJob} job @param {string} session */
-async function teleport(job, session) {
+export async function teleport(job, session) {
   const dir = mkdtempSync(join(tmpdir(), 'cloud-teleport-'));
   try {
     const url = (await run('git', ['-C', job.cwd, 'remote', 'get-url', 'origin'])).trim();

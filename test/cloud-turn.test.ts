@@ -210,6 +210,10 @@ test('the result from outside is checked before anything is done with it', () =>
   assert.deepEqual(readResult('{"reply":"x","card":{"questions":"no"}}').card, null);
   assert.equal(printedResult('a CITADEL-RESULT-BEGIN {"reply":1} CITADEL-RESULT-END'), '{"reply":1}');
   assert.equal(printedResult('CITADEL-RESULT-BEGIN half'), null);
+  // A screen as Claude Code 2.1 drew it on 2026-12-03: words set apart by cursor moves, a long line wrapped by a carriage return.
+  const drawn =
+    'pushed.\r\x1b[2C\x1b[2BCITADEL-RESULT-BEGIN\r\x1b[2C\x1b[1B{"reply":"Cloud\x1b[19Gflake\x1b[25Grun\x1b[29Gat\x1b[32G39b637bd:\\n-\x1b[77Gtest/a.test.ts:\x1b[107Gclean,\x1b[114G0\x1b[116Gof\x1b[119G10\x1b[122Gfailed,\x1b[191G28\r\x1b[2C\x1b[1Bs","card":null,"files":[".citadel/out/flake.jsonl"]}\r\x1b[2C\x1b[1BCITADEL-RESULT-END';
+  assert.equal(readResult(printedResult(drawn) ?? '').reply, 'Cloud flake run at 39b637bd:\n- test/a.test.ts: clean, 0 of 10 failed, 28 s', 'its words keep their spaces, and the wrap reads as one');
   assert.deepEqual(sessionIn('\x1b[32mhttps://claude.ai/code/session_01Ab-c_d\x1b[0m'), { session: 'session_01Ab-c_d', url: 'https://claude.ai/code/session_01Ab-c_d' });
   assert.equal(sessionIn('nothing yet'), null);
   assert.equal(keyFor('Yes, I trust this folder'), '\x1b[B\r');

@@ -43,6 +43,9 @@ const STEP_S = STEP_MIN * 60;
  * for the last push; whatever came back by then is the night, cut short. CLOUD_FLAKE_MINUTES sets it, for a try. */
 const SWEEP_MIN = 25;
 const VM_MARGIN_S = 150;
+/** How often the driver reads a session with no push yet for a printed result, and how long one read may take (the screen takes about 100 s to draw). */
+const IDLE_MIN = 8;
+const READ_S = 150;
 /** When the VM stops starting batches (epoch seconds): the deadline less the margin. */
 const vmUntil = (deadline: number) => Math.floor(deadline / 1000) - VM_MARGIN_S;
 
@@ -102,10 +105,24 @@ export function readBatches(text: string): SweepFile[] {
   return night.files;
 }
 
+/**
+ * The batches in the VM script's printed reply (`finish`'s "Cloud flake run at <sha>:" and a line a file), for a session whose
+ * pushes failed: its result then comes home only as text, read off the session (src/cloud-turn.mjs's teleport read-back), with
+ * no flake.jsonl, so a batch has no detail. Null when the text is not that reply or names no batch.
+ */
+export function replyBatches(reply: string): SweepFile[] | null {
+  if (!/^Cloud flake run at /.test(reply)) return null;
+  const rows = [...reply.matchAll(/^-\s*(\S+?):\s*([a-z]+),\s*(\d+)\s*of\s*(\d+)\s*failed,\s*(\d+)\s*s\s*$/gm)].map((m) => ({ file: m[1], verdict: m[2], failed: +m[3], copies: +m[4], seconds: +m[5], detail: '' }));
+  const night = readNight({ sessions: 1, minutes: 0, files: rows }, null, 0);
+  return typeof night === 'string' || !night.files.length ? null : night.files;
+}
+
 export interface Ran {
   batches: SweepFile[] | null;
   /** Cut short at the deadline: `batches` are the ones pushed to the progress branch by then. */
   cut?: boolean;
+  /** The batches were read off the session's printed result: none of its pushes arrived. */
+  readBack?: boolean;
   started: boolean;
   minutes: number;
   error: string | null;
@@ -130,15 +147,21 @@ async function session(p: Plan): Promise<Ran> {
     pollMs: CLOUD.pollMs,
     startMs: CLOUD.startMs,
     beat: p.beat ?? null,
+    // A session whose pushes fail has only its printed result: the driver looks for one every IDLE_MIN, and at its end below.
+    idleMs: IDLE_MIN * 60_000,
+    teleportMs: READ_S * 1000,
+    cards: false,
   };
   writeFileSync(join(dir, 'job.json'), JSON.stringify(job));
   const began = Date.now();
   let started = false;
+  let id: string | null = null;
   let result: { is_error?: boolean; result?: string } | null = null;
   const child = spawn(process.execPath, [join(repo, 'src', 'cloud-turn.mjs'), join(dir, 'job.json')], { cwd: repo, stdio: ['ignore', 'pipe', 'inherit'] });
   jsonLines<{ type?: string; subtype?: string; session?: string; url?: string; is_error?: boolean; result?: string; message?: { content?: { text?: string }[] } }>(child.stdout, (ev) => {
     if (ev.type === 'system' && ev.subtype === 'cloud' && ev.session && !started) {
       started = true;
+      id = ev.session;
       console.log(`cloud-flake: session ${ev.url ?? ev.session}, results on ${p.branch}`);
     } else if (ev.type === 'system' && ev.subtype === 'cloud_progress' && typeof (ev as { text?: unknown }).text === 'string') {
       console.log(`cloud-flake: batch back at ${((Date.now() - began) / 60_000).toFixed(1)} min: ${(ev as { text: string }).text.split('\n')[0]}`);
@@ -172,8 +195,16 @@ async function session(p: Plan): Promise<Ran> {
       const got = io.collect(p.beat);
       if (got) [batches, sha] = [readBatches(got.text), got.sha];
     }
-    if (cut) return { batches, started: started || !!batches, minutes, sha, cut, error: batches ? null : 'no batch came back before the deadline' };
-    return { batches, started: started || !!batches, minutes, sha, error: batches ? null : (r?.result ?? 'the session ended with no result').slice(0, 600) };
+    // No push arrived: the result the session printed, which the driver read (its reply) or, cut off at the deadline, is read here.
+    let readBack = false;
+    if (!batches) {
+      const reply = r && !r.is_error ? (r.result ?? '') : cut && id ? await io.readBack(job, id) : '';
+      batches = replyBatches(reply);
+      readBack = !!batches;
+      sha = /^Cloud flake run at ([0-9a-f]{40})/.exec(reply)?.[1] ?? sha;
+    }
+    if (cut) return { batches, started: started || !!batches, minutes, sha, cut, readBack, error: batches ? null : 'no batch came back before the deadline' };
+    return { batches, started: started || !!batches, minutes, sha, readBack, error: batches ? null : (r?.result ?? 'the session ended with no result').slice(0, 600) };
   } finally {
     rmSync(dir, { recursive: true, force: true }); // timing-ok: own temp dir
   }
@@ -238,6 +269,12 @@ export const io = {
   drop: (src: string) => git('push', '-q', 'origin', '--delete', src),
   start: (p: Plan) => session(p),
   collect: (beat: string) => collect(beat),
+  /** The reply a session printed, read off it (teleport, in a throwaway clone); '' when it printed none. */
+  readBack: async (job: import('../src/cloud-turn.mjs').CloudJob, id: string) => {
+    console.log(`cloud-flake: no push arrived from the session: reading the result it printed (up to ${READ_S} s)`);
+    const { teleport } = await import('../src/cloud-turn.mjs');
+    return (await teleport(job, id).catch(() => null))?.result?.reply ?? '';
+  },
   /** The files to sweep: the scheme's flakiest (or CLOUD_FLAKE_PICKS, comma-separated, for a try), those on the ref's tip. */
   picks: async (n: number, ref: string) => {
     git('fetch', '-q', 'origin', ref);
@@ -348,6 +385,7 @@ export async function sweep(n: number, copies: number, post: boolean): Promise<n
   console.log(`cloud-flake: sweeping ${picks.length} files × ${copies} copies on ${ref}, a line as each batch comes back, until ${new Date(deadline).toISOString()}: ${picks.join(', ')}`);
   const ran = await io.start({ repo: io.repo(), ref, branch, beat: beat.branch, deadline, steps: picks.map((f) => batchStep(f, copies, beat)) });
   for (const b of ran.batches ?? []) console.log(line(b));
+  if (ran.readBack) console.log("cloud-flake: read off the session's printed result, with no failure detail: its pushes to GitHub didn't arrive (the VM script's 'push failed' lines say why)");
   console.log(costLine(ran.minutes));
   const missing = ran.batches ? picks.filter((f) => !ran.batches!.some((b) => b.file === f)) : [];
   // The VM's own stop counts too: its skipped batches can reach home before the deadline, as a whole result with files missing.

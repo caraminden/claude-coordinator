@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { nextStep, TIERS } from '../public/model-table.js';
 import { NO_CODE } from '../src/land.ts';
 import { checkCommand, editedFiles, failingTests, refusalKind, testCommand } from '../src/stall-signals.ts';
 
-// The parsers the retired stall suggestions (#1139; retired by Cara, 2026-12-03) read a minion's turns with.
+// The parsers the retired stall suggestions (#1139; retired by Cara, 2026-12-03) read a minion's turns with, and the
+// model table's step-up (nextStep), which the third-fix flag uses.
 const RED = 'Exit code 1\n✖ 24 passed, 1 failed in 3 s\n\n✖ test/land.test.ts:91 › keeps the queue\n  expected 1';
 const GREEN = '✔ 25 passed in 3 s';
 
@@ -61,4 +63,28 @@ test('a run that gave no exit code or no CI verdict has its own kind', () => {
   const own = 'tools/land.sh exited 1 (read its output: main only moved if it says so).';
   assert.equal(refusalKind(`${own}\nCONFLICT (content): Merge conflict in src/a.ts`), 'conflict');
   assert.equal(refusalKind(`${own}\n\n✖ test/a.test.ts › b${NO_CODE}`), 'cut-off');
+});
+
+test('nextStep follows the tiers: Sonnet up to Opus medium, then high, then Fable; Fable off stops at Opus high', () => {
+  const after = '2026-12-15';
+  assert.deepEqual(nextStep('claude-sonnet-5-5', 'medium', true, after), { model: 'claude-opus-5-5', effort: 'medium' });
+  assert.deepEqual(nextStep('claude-sonnet-5-5', 'medium', true, '2026-11-20'), { model: 'claude-sonnet-5-5+opus-advisor', effort: 'medium' }, 'the advisor trial comes first while it runs');
+  assert.deepEqual(nextStep('claude-opus-5-5', 'medium'), { model: 'claude-opus-5-5', effort: 'high' });
+  assert.deepEqual(nextStep('claude-opus-5-5', 'high'), { model: 'claude-fable-5-2', effort: 'medium' });
+  assert.equal(nextStep('claude-opus-5-5', 'high', false), null);
+  assert.deepEqual(nextStep('claude-fable-5-2', 'medium'), { model: 'claude-fable-5-2', effort: 'xhigh' });
+  assert.equal(nextStep('claude-fable-5-2', 'xhigh'), null);
+  assert.equal(nextStep(null, null), null);
+  assert.equal(nextStep('gpt-6-astra', 'high'), null);
+  // Every step it names is a model the table uses, so renaming one in TIERS fails here.
+  const models = new Set(TIERS.map((t) => t.model));
+  for (const [m, e] of TIERS.map((t) => [t.model, t.effort]).concat([
+    ['claude-haiku-5-5', 'low'],
+    ['claude-opus-5-5', 'high'],
+    ['claude-fable-5-2', 'medium'],
+  ]))
+    for (const day of ['2026-11-20', '2026-12-01']) {
+      const next = nextStep(m, e, true, day);
+      if (next) assert.ok(models.has(next.model), `${m} ${e} → ${next.model}`);
+    }
 });

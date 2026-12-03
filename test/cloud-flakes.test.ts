@@ -232,14 +232,40 @@ test('with the cloud helpers switch off, no cloud run starts: a proof runs at ho
 test("the tool's session text runs only checked test paths, one batch a step, and a batch that won't fit a step stays home", () => {
   assert.throws(() => batchStep('test/a.test.ts; rm -rf /', 10), /not a test file/);
   assert.throws(() => batchStep('test/../../x.test.ts', 10), /not a test file/);
-  const text = sessionText({ ref: 'cloud/src-t1-x', branch: 'cloud/t1-y', steps: [batchStep('test/a.test.ts', 10)] }, '26');
-  assert.match(text, /1\. `git fetch -q --depth=1 origin cloud\/src-t1-x/);
+  const text = sessionText({ repo: 'o/r', ref: 'cloud/src-t1-x', branch: 'cloud/t1-y', steps: [batchStep('test/a.test.ts', 10)] }, '26');
+  assert.match(text, /1\. `.*git fetch -q --depth=1 origin cloud\/src-t1-x/);
+  assert.throws(() => sessionText({ repo: 'o/r; rm -rf /', ref: 'main', branch: 'cloud/t1-y', steps: [] }, '26'), /not a GitHub repo/);
   assert.match(text, /3\. `bash tools\/cloud-flake-vm.sh run test\/a.test.ts 10`\n4\. `bash tools\/cloud-flake-vm.sh finish cloud\/t1-y`/);
   assert.equal(fits(null, 10), true, 'no time given: the VM step limit decides');
   assert.equal(fits(200, 10), true);
   assert.equal(fits(400, 10), false, '10 copies of a 400 s file run ~33 minutes');
   assert.throws(() => readBatches(`${JSON.stringify(row('test/a.test.ts', 'odd'))}\n`), /don't read/);
   assert.equal(readBatches(`${JSON.stringify(row('test/a.test.ts', 'clean'))}\nnot json\n`).length, 1);
+});
+
+test("a session's clone with no origin remote still fetches the ref and can push: its first step adds the remote", () => {
+  // 2026-12-03: the cloud VM's clone had no remote at all, so the fetch and every push failed and two nights checked nothing.
+  const dir = mkdtempSync(join(root, 'bare-'));
+  const git = (cwd: string, ...a: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd, encoding: 'utf8' }).trim();
+  const [origin, work] = [join(dir, 'origin.git'), join(dir, 'work')];
+  git(dir, 'init', '-q', '--bare', origin);
+  git(dir, 'init', '-q', '-b', 'main', work);
+  writeFileSync(join(work, 'a'), '1');
+  git(work, 'add', '.');
+  git(work, 'commit', '-qm', 'base');
+  git(work, 'push', '-q', origin, 'HEAD:refs/heads/main');
+  assert.equal(git(work, 'remote'), '', 'the clone as the VM had it: no remote');
+  // The VM reaches GitHub by its URL; here that URL is the bare repo.
+  git(work, 'config', `url.${origin}.insteadOf`, 'https://github.com/o/r.git');
+  const first = /^1\. `(.*)`$/m.exec(sessionText({ repo: 'o/r', ref: 'main', branch: 'cloud/t1-y', steps: [] }, '26'))?.[1];
+  assert.ok(first);
+  const run = () => spawnSync('bash', ['-c', first], { cwd: work, encoding: 'utf8' });
+  const r = run();
+  assert.equal(r.status, 0, r.stderr);
+  git(work, 'push', '-q', 'origin', 'HEAD:refs/heads/cloud/t1-y');
+  assert.equal(git(origin, 'rev-parse', 'cloud/t1-y'), git(work, 'rev-parse', 'HEAD'), 'the push the VM script makes now lands');
+  assert.equal(run().status, 0, 'a clone that has its origin keeps it');
+  assert.equal(git(work, 'remote'), 'origin');
 });
 
 test('the VM script gives each batch its verdict, then commits and pushes its results', () => {
@@ -348,8 +374,14 @@ test('a sweep ends by its deadline: the batches back by then are posted as its n
     assert.equal(night.sessions, 1);
     assert.match(night.error, /^cut short at the sweep's 25-minute deadline: 1 of 3 files came back with no result: test\/c\.test\.ts$/);
     Object.assign(io, { start: async (): Promise<Ran> => ({ batches: null, cut: true, started: true, minutes: 25, sha: null, error: 'no batch came back before the deadline' }) });
-    await sweep(10, 10, true);
+    const said = mock.method(console, 'log', () => {});
+    assert.equal(await sweep(10, 10, true), 1);
+    const lines = said.mock.calls.map((c) => String(c.arguments[0]));
+    said.mock.restore();
     assert.match((posted[1] as { error: string }).error, /^cut short .*: no batch came back before the deadline$/, 'nothing back: still a night, saying so');
+    // 2026-12-02: a night with no batch back was filed as "nothing to report". It is the sweep failing, and its last line says so.
+    assert.match(lines.at(-1) ?? '', /^cloud-flake: SWEEP FAILED: none of the 3 files was checked tonight \(cut short .*no batch came back before the deadline\)\. That is the sweep failing, not a quiet night/);
+    assert.ok(!lines.some((l) => /0 cloud sighting/.test(l)), 'no line that reads as a quiet night');
     // The VM stopped starting batches and its result came home whole, just before the deadline: still cut short, by the clock.
     let clock = now;
     Object.assign(io, {

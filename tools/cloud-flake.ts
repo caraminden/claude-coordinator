@@ -47,6 +47,8 @@ const VM_MARGIN_S = 150;
 const vmUntil = (deadline: number) => Math.floor(deadline / 1000) - VM_MARGIN_S;
 
 export interface Plan {
+  /** The scheme's repo on GitHub, `owner/name`: the session's clone gets it as `origin` when it has none. */
+  repo: string;
   ref: string;
   steps: string[];
   branch: string;
@@ -56,9 +58,15 @@ export interface Plan {
   deadline?: number;
 }
 
-/** What the session is told to run: fetch the ref, set up, one batch a step, push. */
+/**
+ * What the session is told to run: fetch the ref, set up, one batch a step, push. The first step names `origin` when the VM's
+ * clone has none (#2645: from 2026-12-02 it had no remote at all, so the fetch and every push failed and two nights' batches
+ * ran and never came home); the VM reaches GitHub by URL with its own token.
+ */
 export function sessionText(p: Plan, nodeMajor: string): string {
-  const cmds = [`git fetch -q --depth=1 origin ${p.ref} && git checkout -q --detach FETCH_HEAD`, `bash tools/cloud-flake-vm.sh setup ${nodeMajor}`, ...p.steps, `bash tools/cloud-flake-vm.sh finish ${p.branch}${p.deadline ? ` ${vmUntil(p.deadline)}` : ''}`];
+  if (!/^[\w.-]+\/[\w.-]+$/.test(p.repo)) throw new Error(`not a GitHub repo (owner/name): ${p.repo}`);
+  const origin = `git remote get-url origin >/dev/null 2>&1 || git remote add origin https://github.com/${p.repo}.git`;
+  const cmds = [`${origin}; git fetch -q --depth=1 origin ${p.ref} && git checkout -q --detach FETCH_HEAD`, `bash tools/cloud-flake-vm.sh setup ${nodeMajor}`, ...p.steps, `bash tools/cloud-flake-vm.sh finish ${p.branch}${p.deadline ? ` ${vmUntil(p.deadline)}` : ''}`];
   return [
     "You are a test runner for Citadel, a web app that runs Claude Code sessions. Run these shell commands from the repo's root, one at a time, in order, and nothing else. Don't read, fix or investigate code or a failure: a failing test run is the result being measured, so go on to the next command.",
     `Run each in the foreground with a 10-minute timeout; one still running then, wait for in the background (none takes over ${STEP_MIN} minutes).`,
@@ -223,6 +231,7 @@ export async function helpersOff(read = () => api('cloud-helpers/switch')): Prom
 /** What starts or touches a cloud run, swapped out by tests (test/cloud-flakes.test.ts: none of it may run while the switch is off). */
 export const io = {
   noCloud: () => noCloud(),
+  repo: () => githubRepo(git('remote', 'get-url', 'origin')) ?? '',
   helpersOff: () => helpersOff(),
   home: (files: string[], copies: number, why: string) => home(files, copies, why),
   push: (src: string) => git('push', '-q', 'origin', `HEAD:refs/heads/${src}`),
@@ -277,7 +286,7 @@ export async function proof(files: string[], copies: number, batches: number, se
   const src = `cloud/src-t${id}-${Date.now().toString(36)}`;
   io.push(src);
   try {
-    const ran = await io.start({ ref: src, branch: cloudBranch(id, Date.now()), steps: cloud.flatMap((f) => Array.from({ length: batches }, () => batchStep(f, copies))) });
+    const ran = await io.start({ repo: io.repo(), ref: src, branch: cloudBranch(id, Date.now()), steps: cloud.flatMap((f) => Array.from({ length: batches }, () => batchStep(f, copies))) });
     if (!ran.batches) {
       console.log(`cloud-flake: no results from the cloud: ${ran.error}`);
       if (ran.started) console.log(costLine(ran.minutes));
@@ -312,6 +321,9 @@ async function api(path: string, body?: unknown): Promise<unknown> {
   return data;
 }
 
+/** A night no batch came home from, said so it can't be filed as a quiet one (#2645: Dec 2's was, as "nothing to report"). */
+const failed = (picks: number, why: string | null) => `cloud-flake: SWEEP FAILED: none of the ${picks} files was checked tonight (${why}). That is the sweep failing, not a quiet night: report it as a failure, with this log.`;
+
 /** `post` false: print the night instead of posting it. CLOUD_FLAKE_REF: sweep another branch on origin (a try of a change to the VM script before it reaches main). */
 export async function sweep(n: number, copies: number, post: boolean): Promise<number> {
   const switched = await io.helpersOff();
@@ -334,7 +346,7 @@ export async function sweep(n: number, copies: number, post: boolean): Promise<n
   const branch = cloudBranch(id, Date.now());
   const beat = { branch: `${branch}-beat`, deadline };
   console.log(`cloud-flake: sweeping ${picks.length} files × ${copies} copies on ${ref}, a line as each batch comes back, until ${new Date(deadline).toISOString()}: ${picks.join(', ')}`);
-  const ran = await io.start({ ref, branch, beat: beat.branch, deadline, steps: picks.map((f) => batchStep(f, copies, beat)) });
+  const ran = await io.start({ repo: io.repo(), ref, branch, beat: beat.branch, deadline, steps: picks.map((f) => batchStep(f, copies, beat)) });
   for (const b of ran.batches ?? []) console.log(line(b));
   console.log(costLine(ran.minutes));
   const missing = ran.batches ? picks.filter((f) => !ran.batches!.some((b) => b.file === f)) : [];
@@ -345,10 +357,12 @@ export async function sweep(n: number, copies: number, post: boolean): Promise<n
   const night = { sha: ran.sha, sessions: ran.started ? 1 : 0, minutes: ran.started ? ran.minutes : 0, files: ran.batches ?? [], error };
   if (!post) {
     console.log(`cloud-flake: not posted (--no-post): ${JSON.stringify(night)}`);
+    if (!ran.batches) console.log(failed(picks.length, error));
     return error ? 1 : 0;
   }
   const saved = await io.post(night);
-  console.log(`cloud-flake: the night is on the Test health tab; ${saved.sightings} cloud sighting(s) recorded${error ? `; ${error}` : ''}`);
+  if (ran.batches) console.log(`cloud-flake: the night is on the Test health tab; ${saved.sightings} cloud sighting(s) recorded${error ? `; ${error}` : ''}`);
+  else console.log(failed(picks.length, error));
   return error ? 1 : 0;
 }
 

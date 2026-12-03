@@ -131,8 +131,8 @@ function pickLine(by, type, model, effort) {
 }
 
 /**
- * The step-up for a stalled minion (#1139), following the tiers' `then` and the advisor row (test/stall-signals.test.ts
- * checks each step it names is a TIERS model): Sonnet → (the advisor, during its
+ * One tier up, for the third-fix flag (src/repeat-bugs.ts), following the tiers' `then` and the advisor row
+ * (test/repeat-bugs.test.ts checks each step it names is a TIERS model): Sonnet → (the advisor, during its
  * trial) → Opus medium → Opus high → Fable medium → Fable xhigh ("xhigh stays for a Fable run that failed twice"). Null at the
  * top, with no model set, or a model outside the Claude families. `fable` false: the scheme has Fable off, so Opus high is the top.
  * @param {string | null | undefined} model

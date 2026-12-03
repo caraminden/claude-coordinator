@@ -35,7 +35,7 @@ go in the same ship, not in follow-ups:
   not only in the risk reason, which nobody picks up.
 - **A new runner** (a model other than Claude's, like Codex or Gemini): its readers are the files that already name
   an existing runner and not the new one. `comm -23 <(rg -l -i codex src public | sort) <(rg -l -i <new> src public | sort)`
-  prints them; check each (the review gate, the progress bar's side checks, stall signals, budgets, keepalives).
+  prints them; check each (the review gate, the progress bar's side checks, budgets, keepalives).
 
 **Why:** #2153 put cloud sessions live with none of the first three, at 22:25 PST on 2026-11-26. Within 20 minutes a cloud
 session's question had stranded on claude.ai, and Cara asked: "Lets turn off cloud sessions until we figure this out".

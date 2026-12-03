@@ -502,8 +502,6 @@ export class Runner {
   serverWork: (ticketId: number, fresh?: boolean) => { kind: string; text?: string; since?: number } | null = () => null;
   /** The jobs it runs on the server past its turns (#1890, src/minion-jobs.ts), set by the server. */
   jobs: Pick<MinionJobs, 'stop' | 'running' | 'turnLine'> | null = null;
-  /** Each stored stream event of a turn, after it is saved (the stall signals, #1139). */
-  onStreamEvent: (ticketId: number, ev: ClaudeEvent) => void = () => {};
   /** Each stream event of a turn as it arrived, the ones not stored too (the cut-off commands, #1992); never throws. */
   onRawEvent: (ticketId: number, ev: ClaudeEvent) => void = () => {};
   /** Called when a turn's process has exited, however the turn ended. */
@@ -970,7 +968,6 @@ export class Runner {
       settleSpend: (id) => this.turnSpend.spends.get(id)?.meter.settle(),
       setFailNote: (id, fields) => this.setFailNote(id, fields),
       onStatusTrailer: (id, fields) => this.onStatusTrailer(id, fields),
-      onStreamEvent: (id, ev) => this.onStreamEvent(id, ev),
       onRawEvent: (id, ev) => this.onRawEvent(id, ev),
       onFilesMayChange: (id, soon) => this.onFilesMayChange(id, soon),
       onTurnError: (id, text, eventId) => this.onTurnError(id, text, eventId),

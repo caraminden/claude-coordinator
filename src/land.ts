@@ -802,8 +802,8 @@ export interface HandoffDeps {
   deployOps?: DeployOps;
   /** A clean land on main moved it to `commit` (fast mode's testing behind, src/fast-mode.ts, #1017). */
   landed?(id: number, commit: string): void;
-  /** A handed-off land that didn't go through, with classifyLandFailure's kind (the stall signals, #1139). */
-  failed?(id: number, kind: string | null): void;
+  /** A handed-off land that didn't go through. */
+  failed?(id: number): void;
   /** A clean land, wherever it went (main or a build): queue the minion's lines (#1119). Its errors are caught. */
   learned?(id: number, h: Handoff): void;
   /** Put a refused hand-off back in line with no turn (#2030): null once it is, else why not, said in the wake. */
@@ -935,7 +935,7 @@ export class LandHandoffs {
     if (r.kind === 'failed' || (r.kind === 'no-ci' && !(await once('runners', () => this.d.runnersBack(id, `Your handed-off land sealed because ${sealed}. Hand it off again with hand_off_land.`, r.starved))))) {
       const cls = classifyLandFailure(run.output);
       try {
-        await once('failed', () => this.d.failed?.(id, cls?.kind ?? null));
+        await once('failed', () => this.d.failed?.(id));
       } catch (err) {
         console.error(`Counting minion ${id}'s failed ship failed: ${thrown(err).message ?? err}`);
       }

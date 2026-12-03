@@ -121,15 +121,6 @@ export const JUDGES: Judge[] = [
     pins: [{ path: 'src/compactions.ts', symbols: ['BURST_MS', 'filesRead', 'CompactWatch.observe', 'CompactWatch.compacted'] }],
   },
   {
-    id: 'stall-signals',
-    name: 'Stall signals (#1139)',
-    mode: 'act',
-    replay: { notYet: 'a replay would read turn transcripts; their tool calls are kept, so this is next after the three' },
-    acts: "messages the minion's Taskmaster with a model step-up",
-    pins: [{ path: 'src/stall-signals.ts', symbols: ['RED_TIMES', 'CHURN_ROUNDS', 'SHIP_FAILS', 'failingTests'] }],
-    callers: ['src/stall-signals.ts'],
-  },
-  {
     id: 'repeat-bugs',
     name: 'Third-fix flag (B4)',
     mode: 'act',

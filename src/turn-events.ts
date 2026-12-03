@@ -64,7 +64,6 @@ export interface TurnEventsDeps {
   settleSpend: (ticketId: number) => void;
   setFailNote: (ticketId: number, fields: { note: string; state?: TicketState }) => void;
   onStatusTrailer: (ticketId: number, fields: StatusFields) => void;
-  onStreamEvent: (ticketId: number, ev: ClaudeEvent) => void;
   onRawEvent: (ticketId: number, ev: ClaudeEvent) => void;
   onFilesMayChange: (ticketId: number, soon: boolean) => void;
   onTurnError: (ticketId: number, text: string, eventId?: number) => void;
@@ -221,11 +220,6 @@ export class TurnEvents {
     if (!slim) return;
     const progress = this.d.progressFor(ticketId);
     const row = this.d.emit(ticketId, 'claude', slim);
-    try {
-      this.d.onStreamEvent(ticketId, slim);
-    } catch (err) {
-      console.error(`[stall] minion ${ticketId}: counting failed:`, thrown(err).message);
-    }
     // The stored event's own time, so a step's start matches what a replay of the events (history, the backfill) finds.
     applyEvent(progress, 'claude', slim, row.created_at);
     this.d.recordSteps(ticketId, progress);

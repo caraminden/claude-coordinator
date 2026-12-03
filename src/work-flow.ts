@@ -2,7 +2,8 @@
 // started in a range, from its kind, through how it got to main, to how it ended. Worked out at each read from what is kept:
 // - releases and app deploys that went live, and merged pull requests (src/db/flow.ts);
 // - its own chat: its ship notes, its merges into a build, each "didn't go through" a refused hand-off left (src/land.ts),
-//   two-failed-ships stall notes (#1139, which also see ships a minion ran itself), and the note its close left;
+//   the two-failed-ships stall notes written until 2026-12-03 (#1139, retired in #2651; they also saw ships a minion ran
+//   itself, so older minions' are still read), and the note its close left;
 // - the commits on the scheme's main branch that name it.
 // Chats are read and git is run by tools/work-flow.ts, a low-priority process: cold chat reads have held the server for
 // seconds (#1251, #1974). What a chat said is kept per minion in <data dir>/work-flow/<scheme id>.json and read again only
@@ -29,7 +30,7 @@ export interface ChatFacts {
   id: number;
   /** Hand-offs that didn't go through. */
   refused: number;
-  /** A "2 failed ships" stall note. */
+  /** A "2 failed ships" stall note (written until 2026-12-03). */
   stalled: boolean;
   /** A hand-off of its own put it on main. */
   shipped: boolean;

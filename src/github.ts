@@ -450,7 +450,7 @@ export class GithubWatcher {
   private timer: Job | null = null;
   /** A ticket's PR was seen merged (or already merged at first look): its scheme's main can catch up (#208). */
   onMerged: (repoDir: string, ticket: Ticket, base: string | undefined) => void = () => {};
-  /** Red CI on a minion's PR, once per head (new, not the first look's baseline): a failed ship in a PR scheme (#1139). */
+  /** Red CI on a minion's PR, once per head (new, not the first look's baseline): a failed ship in a PR scheme. */
   onCiFailed: (ticket: Ticket) => void = () => {};
   /** The GitHub login a scheme's PRs are read as (#321: its owner's, for a private repo); undefined is the box's. */
   as: (repoDir: string) => GithubEnv = () => undefined;

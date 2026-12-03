@@ -221,7 +221,6 @@ import { FlakeFixes, type FlakeFixDeps } from './src/flake-fixes.ts';
 import { shipFirst } from './src/ship-line.ts';
 import { shipDeploys } from './src/ship-deploys.ts';
 import { SHIP_LANE, ShipLane } from './src/ship-lane.ts';
-import { StallWatch, refusalKind } from './src/stall-signals.ts';
 import { apkDeployer, publisher } from './src/apk-deploy.ts';
 import { ghApi, PROOF_REPO, proveMachine } from './src/machine-proof.ts';
 import { ApkBuilds } from './src/apk-build.ts';
@@ -554,19 +553,6 @@ setInterval(
       .catch((e) => console.error('worker pool:', e)),
   POOL.everyMs,
 ).unref();
-// The server notices a stall (#1139): counts each minion's red tests, file churn and failed ships, and suggests a step-up to its Taskmaster.
-const stallWatch = new StallWatch({
-  store,
-  tell: (t, text) => {
-    const tm = store.ownerCoordinator(t);
-    if (!tm) return false;
-    // A loop-held relay still reaches the Taskmaster once a person continues it, so it counts as told.
-    runner.relay(t.id, tm.id, APP_NAME, text, false, true, 'decision');
-    return true;
-  },
-  note: (id, text) => runner.emit(id, 'note', { text }),
-});
-if (!PREVIEW) runner.onStreamEvent = (id, ev) => stallWatch.observe(id, ev);
 const cutOffs = new CutOffs((id, cut) => store.addWaitRecord(id, 'cut', cut));
 runner.onRawEvent = (id, ev) => {
   try {
@@ -2418,10 +2404,9 @@ const landHandoffs = new LandHandoffs({
     const t = store.getTicket(id);
     if (t) recordFlakes(t.project_id, id, /main is now at ([0-9a-f]{7,40})/.exec(output)?.[1] ?? null, output);
   },
-  failed: (id, kind) => {
+  failed: (id) => {
     runner.places.refused(id, true);
     const run = landings.lastLook(id);
-    stallWatch.shipFailed(id, run ? refusalKind(run.output, run.code) : kind);
     if (run) recordFailure(store, id, run.output, run.code);
   },
   landed: (id, commit) => {
@@ -3560,10 +3545,9 @@ github.onCi = (ticket, pr, result) => {
   if (result === 'passed' && store.getProject(ticket.project_id)?.ship_path !== 'citadel') runner.places.refused(ticket.id, false);
   return ciFinished(app, ticket, pr, result);
 };
-// A scheme that ships by pull request fails a ship when CI goes red on the PR; land.sh schemes count theirs in LandHandoffs.
+// A scheme that ships by pull request fails a ship when CI goes red on the PR; land.sh schemes' failed ships come from LandHandoffs.
 github.onCiFailed = (t) => {
   if (store.getProject(t.project_id)?.ship_path === 'citadel') return;
-  stallWatch.shipFailed(t.id, 'red CI on its PR');
   runner.places.refused(t.id, true);
 };
 // A minion past four times its budget (#1114): its Taskmaster hears, waking unless cold (no one's around to act on it then).

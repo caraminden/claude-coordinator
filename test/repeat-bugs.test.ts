@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
-import { BY_TYPE, nextStep, tierLabel } from '../public/model-table.js';
+import { BY_TYPE, nextStep, TIERS, tierLabel } from '../public/model-table.js';
 import { Store } from '../src/db.ts';
 import { findRepeats, flagBlock, ownBrief, repeats, steppedTier, termCounts, type BugBrief, type EarlierBug } from '../src/repeat-bugs.ts';
 import { bootServer, stopProcs, stopTurns } from './helpers.ts';
@@ -110,4 +110,28 @@ test("the check reads earlier briefs on a worker's own connection, never the ser
   };
   assert.deepEqual(await findRepeats(store, p, { title: 'Slam glow', brief: 'The glow', at: Date.now() }), []);
   store.db.close();
+});
+
+test('nextStep follows the tiers: Sonnet up to Opus medium, then high, then Fable; Fable off stops at Opus high', () => {
+  const after = '2026-12-15';
+  assert.deepEqual(nextStep('claude-sonnet-5-5', 'medium', true, after), { model: 'claude-opus-5-5', effort: 'medium' });
+  assert.deepEqual(nextStep('claude-sonnet-5-5', 'medium', true, '2026-11-20'), { model: 'claude-sonnet-5-5+opus-advisor', effort: 'medium' }, 'the advisor trial comes first while it runs');
+  assert.deepEqual(nextStep('claude-opus-5-5', 'medium'), { model: 'claude-opus-5-5', effort: 'high' });
+  assert.deepEqual(nextStep('claude-opus-5-5', 'high'), { model: 'claude-fable-5-2', effort: 'medium' });
+  assert.equal(nextStep('claude-opus-5-5', 'high', false), null);
+  assert.deepEqual(nextStep('claude-fable-5-2', 'medium'), { model: 'claude-fable-5-2', effort: 'xhigh' });
+  assert.equal(nextStep('claude-fable-5-2', 'xhigh'), null);
+  assert.equal(nextStep(null, null), null);
+  assert.equal(nextStep('gpt-6-astra', 'high'), null);
+  // Every step it names is a model the table uses, so renaming one in TIERS fails here.
+  const models = new Set(TIERS.map((t) => t.model));
+  for (const [m, e] of TIERS.map((t) => [t.model, t.effort]).concat([
+    ['claude-haiku-5-5', 'low'],
+    ['claude-opus-5-5', 'high'],
+    ['claude-fable-5-2', 'medium'],
+  ]))
+    for (const day of ['2026-11-20', '2026-12-01']) {
+      const next = nextStep(m, e, true, day);
+      if (next) assert.ok(models.has(next.model), `${m} ${e} → ${next.model}`);
+    }
 });

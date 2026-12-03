@@ -101,15 +101,43 @@ function ghText(path: string, what: string): string {
   return retried(what, 3, () => execFileSync('gh', ['api', '--allow-escape-sequences', path], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 120_000, maxBuffer: 256 << 20 }));
 }
 
-/** The repo's slug when it can take heavy jobs on CI; a Fallback says why not. */
-function repo(): string {
+export type CiOs = 'windows' | 'linux';
+/** The pool's labels for a scheme's runners (src/pool-place.ts osOfLabel): `<slug>-ci` Windows, `<slug>-ci-linux` Linux, either with a role suffix. */
+const POOL_WINDOWS = /^[a-z0-9][a-z0-9-]*-ci(?:-(?:land|side|long|check))?$/;
+const POOL_LINUX = /^[a-z0-9][a-z0-9-]*-ci-linux(?:-(?:land|side|long|check))?$/;
+
+/**
+ * Which OS a citadel-heavy workflow's runners run (#2643): windows when every runner its `runs-on` lines name is a
+ * Windows one (GitHub's windows-*, the pool's `<slug>-ci`), linux when every one is Linux (ubuntu-*, `<slug>-ci-linux`),
+ * null when they name both or neither (the kit template's placeholder). Stricter than src/cloud-helper.ts's windowsCi,
+ * which asks whether a workflow may run on Windows at all: this one asks whether it can run anything else.
+ */
+export function workflowOs(yml: string): CiOs | null {
+  let windows = false;
+  let linux = false;
+  // The line and a block list under it (`runs-on:` then `- label` lines indented deeper).
+  for (const m of yml.matchAll(/^([ \t]*)runs-on:(.*(?:\n\1[ \t]+-[ \t].*)*)/gm)) {
+    for (const word of m[2].toLowerCase().split(/[\s"'`,()[\]{}$|&=!]+/)) {
+      if (/^windows-/.test(word) || POOL_WINDOWS.test(word)) windows = true;
+      else if (/^ubuntu-/.test(word) || POOL_LINUX.test(word)) linux = true;
+    }
+  }
+  return windows === linux ? null : windows ? 'windows' : 'linux';
+}
+
+/** Whether this job may go to a Windows-only workflow: the turn asked for Windows (citadel-heavy --windows), or runs on Windows itself. */
+const wantsWindows = () => process.env.CITADEL_HEAVY_WINDOWS === '1' || process.platform === 'win32';
+
+/** The repo's slug and its workflow's runner OS when it can take this heavy job on CI; a Fallback says why not. */
+function checkout(): { slug: string; os: CiOs | null } {
   let root: string;
   try {
     root = git('rev-parse', '--show-toplevel');
   } catch {
     throw new Fallback('this is not a git checkout');
   }
-  if (!existsSync(join(root, '.github', 'workflows', WORKFLOW))) throw new Fallback(`this repo has no .github/workflows/${WORKFLOW} (the kit's scheme-setup template citadel-heavy.yml shows how to add one)`);
+  const file = join(root, '.github', 'workflows', WORKFLOW);
+  if (!existsSync(file)) throw new Fallback(`this repo has no .github/workflows/${WORKFLOW} (the kit's scheme-setup template citadel-heavy.yml shows how to add one)`);
   let url = '';
   try {
     url = git('config', '--get', 'remote.origin.url');
@@ -118,7 +146,23 @@ function repo(): string {
   }
   const slug = slugOf(url);
   if (!slug) throw new Fallback(`its origin (${url || 'none'}) is not on github.com`);
-  return slug;
+  // A Linux turn's job on a Windows-only workflow (Peek #1207, 2026-12-02: a plain `npm test` failed 20 path-shaped tests
+  // on a Windows pool runner): it stays off CI, so a Linux machine or perigee runs it, unless the turn asked for Windows.
+  let os: CiOs | null = null;
+  try {
+    os = workflowOs(readFileSync(file, 'utf8'));
+  } catch {
+    /* unreadable: as before, it goes */
+  }
+  if (os === 'windows' && !wantsWindows()) throw new Fallback(`${slug}'s ${WORKFLOW.replace('.yml', '')} workflow runs only on Windows and this turn is on ${process.platform}, so it stays off it (citadel-heavy --windows sends it there)`);
+  return { slug, os };
+}
+const repo = () => checkout().slug;
+
+/** "machine 7, Windows slot 1" for a runner-pool runner's name (`pool-m7-w1-j…`, src/runner-slots.ts slotPrefix), else nothing. */
+export function poolSpot(runner: string): string {
+  const m = /^pool-m(\d+)-([wl])(\d+)-/.exec(runner);
+  return m ? `: machine ${m[1]}, ${m[2] === 'w' ? 'Windows' : 'Linux'} slot ${m[3]}` : '';
 }
 
 // Files a snapshot leaves out: an untracked secret pushed to GitHub would outlive the scratch ref.
@@ -272,7 +316,7 @@ async function main(argv: string[]): Promise<number> {
   const poll = pollSeconds();
   const findLimit = Number(process.env.CITADEL_HEAVY_CI_FIND) || 60;
   const queueLimit = Number(process.env.CITADEL_HEAVY_CI_QUEUE) || 600;
-  const slug = repo();
+  const { slug, os } = checkout();
   const command = remoteCommand(argv);
   const ship = process.env.CITADEL_HEAVY_SHIP === '1'; // a ship's own light check (#1620): stopped only, never handed over
   // GitHub's own runners (#2200, citadel-cloud's pick on a public repo): the PCs' ships and holds don't touch them.
@@ -369,7 +413,7 @@ async function main(argv: string[]): Promise<number> {
     // A blip in GitHub's answers is waited out: three misses in a row end it (gh tries three times).
     const read = async () => gh<RunBody>([`repos/${slug}/actions/runs/${runId}`], 'reading the run');
     let run = await read();
-    say(`running on ${slug}'s CI, not here: ${run.html_url}`);
+    say(`placed on ${slug}'s CI${os ? ` (a ${os === 'windows' ? 'Windows' : 'Linux'} runner)` : ''}, not here: ${run.html_url}`);
     let told = 0;
     for (;;) {
       if (run.status === 'completed') {
@@ -385,7 +429,7 @@ async function main(argv: string[]): Promise<number> {
         } catch {
           /* named nowhere, that's all */
         }
-        say(`a runner took it${job?.runner_name ? ` (${job.runner_name})` : ''}; its output comes when it ends`);
+        say(`a runner took it${job?.runner_name ? ` (${job.runner_name}${poolSpot(job.runner_name)})` : ''}; its output comes when it ends`);
       }
       if (!started && run.status !== 'completed' && Date.now() - queued >= queueLimit * 1000) {
         // Busy runners mean wait (Josh: "things slow down, but perigee is fine"); only a CI running nothing at all,

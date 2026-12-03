@@ -237,10 +237,10 @@ test('it goes by slots alone below the limit and without a pressure file, and th
   const { env } = folder(1, 49);
   let r = spawnSync(heavy, ['true'], { env, encoding: 'utf8', timeout: 10_000 });
   assert.equal(r.status, 0);
-  assert.equal(r.stderr, '', 'below the limit it starts straight away, quietly');
+  assert.equal(r.stderr, 'citadel-heavy: placed on perigee, heavy slot 1\n', 'below the limit it starts straight away, saying only where (#2643)');
   r = spawnSync(heavy, ['true'], { env: { ...env, CITADEL_HEAVY_PRESSURE: join(root, 'no-such-pressure') }, encoding: 'utf8', timeout: 10_000 });
   assert.equal(r.status, 0);
-  assert.equal(r.stderr, '', 'no PSI on the host: slots alone');
+  assert.equal(r.stderr, 'citadel-heavy: placed on perigee, heavy slot 1\n', 'no PSI on the host: slots alone');
   r = spawnSync(heavy, ['true'], { env: { ...env, CITADEL_HEAVY_MAX_PRESSURE: '40', CITADEL_HEAVY_LOAD_WAIT: '0' }, encoding: 'utf8', timeout: 10_000 });
   assert.match(r.stderr, /CPU pressure 49% .*it waits at 40%/);
 });
@@ -405,7 +405,7 @@ test('a history file that cannot be written changes nothing about the run, its o
   const r = spawnSync(heavy, ['sh', '-c', 'echo ran; exit 7'], { env, encoding: 'utf8', timeout: 10_000 });
   assert.equal(r.status, 7);
   assert.equal(r.stdout, 'ran\n');
-  assert.equal(r.stderr, '', 'quietly');
+  assert.equal(r.stderr, 'citadel-heavy: placed on perigee, heavy slot 1\n', 'quietly, but for where it ran (#2643)');
 });
 
 test('nested calls write no line of their own, and a history past its limit keeps its newest half, whole lines only', () => {
@@ -550,7 +550,7 @@ test('a job whose past runs were short runs at once while the slot is held, and 
     const r = spawnSync(heavy, ['sh', '-c', 'echo quick'], { env: { ...judged(env), CITADEL_HEAVY_WHO: 'Tiny #6 (cara)' }, encoding: 'utf8', timeout: 10_000 });
     assert.equal(r.status, 0, r.stderr);
     assert.equal(r.stdout, 'quick\n');
-    assert.match(r.stderr, /runs at once, without a heavy slot: its last 2 run\(s\) took 1 s/);
+    assert.match(r.stderr, /placed on perigee, at once, without a heavy slot: its last 2 run\(s\) took 1 s/);
     assert.deepEqual([...lastLine(dir).slice(1, 5), lastLine(dir)[9]], ['Tiny #6 (cara)', 'sh -c echo quick', 'here', '0', 'light']);
     assert.equal(lastLine(dir).length, 10, 'with its CPU seconds and what it waited on');
   } finally {

@@ -209,7 +209,7 @@ async function runOnce(kind: string, argv: string[], back: string[], top: string
 /** Follows a started job to its end: its log, its files back, its status. */
 async function follow(started: { job: number; machine: string }, kind: string, back: string[], top: string, scratch: string): Promise<number | 'away'> {
   const { job: id, machine } = started;
-  say(`runs on ${machine} (job #${id}), in Citadel's build image for ${kind === 'other' ? 'any command' : kind} jobs`);
+  say(`placed on ${machine} (job #${id}), in Citadel's build image for ${kind === 'other' ? 'any command' : kind} jobs`);
   if (env.CITADEL_HEAVY_ON_FILE) writeFileSync(env.CITADEL_HEAVY_ON_FILE, machine);
   const stop = async (sig: NodeJS.Signals) => {
     await call('POST', '', { do: 'stop', job: id }).catch(() => {});

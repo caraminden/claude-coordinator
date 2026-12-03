@@ -48,6 +48,10 @@
 # reason ci:<owner>/<repo>. `citadel-heavy --here <command...>` (or CITADEL_HEAVY_HERE=1) keeps a job on perigee:
 # one that reads data only perigee has or uses its Android emulator (a job that runs Claude is light: below). Priority
 # jobs always run here.
+# A workflow whose runners are all Windows ones (Peek's) takes a job only when the turn asks for Windows (#2643, Peek #1207:
+# a Linux turn's `npm test` failed 20 path-shaped tests on a Windows pool runner): `citadel-heavy --windows <command...>`
+# (or CITADEL_HEAVY_WINDOWS=1), or a turn on Windows itself. Without it the job goes on as if the repo had no workflow:
+# a Linux machine with the Builds role, else perigee's line. Every job prints one "placed on" line naming where it runs.
 #
 # Four cores (#1928, Josh 2026-11-25, "Limit it to 4 cores"): a slot limits how many jobs start, not the CPU each takes, and
 # Chrome raises its own priority past our nice 19 (a burn-in's 4 browsers took the box). So a plain job's command runs under
@@ -113,9 +117,11 @@ guess=${CITADEL_HEAVY_GUESS:-light}
 orig=("$@") back=()
 usage() {
   cat <<'U'
-usage: citadel-heavy [--here] [--heavy] [--back <path>]... <command> [args...]
-       citadel-heavy --long <command> [args...]
+usage: citadel-heavy [--here] [--heavy] [--windows] [--back <path>]... <command> [args...]
+       citadel-heavy [--windows] --long <command> [args...]
   --here   run the command on this machine, never on the scheme's CI or another machine.
+  --windows  the command is for Windows: a scheme whose citadel-heavy workflow runs only on Windows takes it. Without it a
+           Linux turn's job stays off that workflow and runs on a Linux machine or here (#2643).
   --back <path>  a file or folder the command makes that you need here (an APK, a binary), from this folder
            (it must be inside the working copy); repeat it for more. The job then runs on a machine with the Builds role when one has room, and
            these come back into your working copy.
@@ -131,7 +137,7 @@ for a in "$@"; do
   if [ -n "$skip" ]; then skip=; continue; fi
   case $a in
     -h|--help) usage; exit 0 ;;
-    --here|--heavy|--long) ;;
+    --here|--heavy|--long|--windows) ;;
     --back) skip=1 ;;
     -*) say "unknown option $a"; usage >&2; exit 2 ;;
     *) break ;;
@@ -141,6 +147,7 @@ while :; do
   case ${1:-} in
     --here) here=1; shift ;;
     --heavy) guess=heavy; shift ;;
+    --windows) export CITADEL_HEAVY_WINDOWS=1; shift ;;
     --back) [ $# -ge 2 ] || { say "--back takes a path"; exit 2; }; back+=("$2"); shift 2 ;;
     *) break ;;
   esac
@@ -148,7 +155,7 @@ done
 if [ "${1:-}" = --long ]; then
   [ -z "$here" ] || { say "a long job runs on the scheme's CI only, so --long and --here (or CITADEL_HEAVY_HERE) don't go together"; exit 2; }
   shift
-  case ${1:-} in --here|--heavy|--long|--back) say "--long takes the command next, not $1"; exit 2 ;; esac
+  case ${1:-} in --here|--heavy|--long|--back|--windows) say "--long takes the command next, not $1"; exit 2 ;; esac
   ! ships "$@" || { say "a ship script runs in its own worktree, which CI's snapshot is not: run it without --long"; exit 2; }
   exec "$(command -v citadel-node || echo node)" "$(dirname "$0")/heavy-ci.ts" --long "$@"
 fi
@@ -253,7 +260,7 @@ trim_history() {
 if ships "$@" || { [ -z "$first" ] && [ "${CITADEL_HEAVY_JUDGE:-}" != 0 ]; }; then
   read -r weight why < <(judge "$@")
   if [ "$weight" = light ]; then
-    say "runs at once, without a heavy slot: $why"
+    say "placed on perigee, at once, without a heavy slot: $why"
     started=$(date +%s) t1=$(us) c0=$(cpu_ticks)
     nicer=(nice -n 19)
     ! command -v ionice >/dev/null || nicer+=(ionice -c 3)
@@ -358,7 +365,7 @@ if [ -n "$hasci" ] && [ ${#back[@]} -eq 0 ]; then
 fi
 
 if ! command -v flock >/dev/null || ! mkdir -p "$dir" 2>/dev/null || ! : 2>/dev/null >>"$dir/queue"; then
-  say "no lock folder at $dir (or no flock), so this runs without waiting for a slot"
+  say "placed on perigee: no lock folder at $dir (or no flock), so this runs without waiting for a slot"
   exec "$@"
 fi
 psi=${CITADEL_HEAVY_PRESSURE:-/proc/pressure/cpu}
@@ -705,6 +712,7 @@ if [ -n "$booked" ]; then
   ) 8>&- </dev/null >/dev/null &
   renewer=$!
 fi
+say "placed on perigee, heavy slot $((slot + 1))${first:+ (a priority job)}"
 t1=$(us) c0=$(cpu_ticks)
 nicer=()
 [ -n "$first" ] || { nicer=(nice -n 19); ! command -v ionice >/dev/null || nicer+=(ionice -c 3); }

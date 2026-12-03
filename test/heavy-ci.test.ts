@@ -6,7 +6,7 @@ import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { offlineEnv } from './script-env.ts';
 import { after, test } from 'node:test';
-import { BEGIN, END, commandLine, commandOutput, slugOf } from '../tools/heavy-ci.ts';
+import { BEGIN, END, commandLine, commandOutput, poolSpot, slugOf, workflowOs } from '../tools/heavy-ci.ts';
 
 // citadel-heavy on the scheme's CI (#1160): tools/heavy-ci.ts's parsers, then the whole path through tools/citadel-heavy
 // against a fake `gh` and a local bare repo standing in for GitHub.
@@ -131,7 +131,7 @@ writeFileSync(join(bin, 'gh'), fakeGh);
 chmodSync(join(bin, 'gh'), 0o755);
 
 let n = 0;
-function repo(workflow = true) {
+function repo(workflow: boolean | string = true) {
   const d = join(root, `r${n++}`);
   const bare = `${d}-github.git`;
   spawnSync('git', ['init', '-q', '--bare', bare]);
@@ -139,7 +139,7 @@ function repo(workflow = true) {
   git(d, 'init', '-q', '-b', 'main');
   git(d, 'config', 'user.email', 't@t');
   git(d, 'config', 'user.name', 't');
-  if (workflow) writeFileSync(join(d, '.github', 'workflows', 'citadel-heavy.yml'), 'name: citadel-heavy\n');
+  if (workflow) writeFileSync(join(d, '.github', 'workflows', 'citadel-heavy.yml'), typeof workflow === 'string' ? workflow : 'name: citadel-heavy\n');
   writeFileSync(join(d, 'a.txt'), 'committed\n');
   git(d, 'add', '-A');
   git(d, 'commit', '-qm', 'one');
@@ -168,6 +168,7 @@ const heavyEnv = (r: ReturnType<typeof repo>, mode: string, extra: NodeJS.Proces
     CITADEL_HEAVY_HELD: undefined,
     CITADEL_HEAVY_HERE: undefined,
     CITADEL_HEAVY_PRIORITY: undefined,
+    CITADEL_HEAVY_WINDOWS: undefined,
     CITADEL_HEAVY_CI_POLL: '0.05',
     CITADEL_HEAVY_PRESSURE: join(root, 'no-psi'),
     CITADEL_HEAVY_JUDGE: undefined,
@@ -184,7 +185,7 @@ test('a job runs the working copy on CI, prints its output, exits with its statu
   assert.equal(res.status, 3, res.stderr);
   assert.equal(res.stdout, 'hello from CI\n');
   assert.doesNotMatch(res.stdout, /ran here/);
-  assert.match(res.stderr, /running on o\/r's CI, not here: https:\/\/github.com\/o\/r\/actions\/runs\/7/);
+  assert.match(res.stderr, /placed on o\/r's CI, not here: https:\/\/github.com\/o\/r\/actions\/runs\/7/);
   const sent = JSON.parse(readFileSync(join(r.gh, 'dispatch.json'), 'utf8'));
   assert.equal(sent.ref, 'main');
   assert.equal(sent['inputs[command]'], `sh -c 'echo ran here; exit 5'`);
@@ -207,7 +208,7 @@ test("the repo's own pre-push hook doesn't stop the snapshot push or its clean-u
   chmodSync(join(hooks, 'pre-push'), 0o755);
   const res = run(r, 'ok');
   assert.equal(res.status, 3, res.stderr);
-  assert.match(res.stderr, /running on o\/r's CI, not here/);
+  assert.match(res.stderr, /placed on o\/r's CI, not here/);
   assert.doesNotMatch(res.stdout, /ran here/);
   assert.equal(git(r.bare, 'for-each-ref'), '', 'the scratch ref is gone again');
 });
@@ -420,6 +421,64 @@ test('a dispatched run found only after the fallback is cancelled before it runs
   assert.equal(lost.status, 1, lost.stderr);
   assert.doesNotMatch(lost.stdout, /ran here/);
   assert.match(lost.stderr, /or it couldn't be found yet; nothing runs here: look for "heavy /);
+});
+
+// Peek Auras' citadel-heavy.yml as it was on 2026-12-02: Windows runners only (GitHub's or the pool's `<slug>-ci`).
+const WINDOWS_ONLY = `name: citadel-heavy
+jobs:
+  heavy:
+    runs-on: \${{ vars.CI_RUNNER == 'github' && 'windows-latest' || fromJSON(format('["self-hosted", "peek-auras-ci", "citadel-heavy-suite", "job-{0}-heavy"]', github.run_id)) }}
+    steps:
+      - name: lower priority
+        shell: powershell
+        run: echo low
+`;
+
+test('workflowOs: Windows only when every runner the workflow names is a Windows one; Linux, mixed or unknown is not (#2643)', () => {
+  assert.equal(workflowOs(WINDOWS_ONLY), 'windows');
+  assert.equal(workflowOs('jobs:\n  heavy:\n    runs-on: [self-hosted, peek-auras-ci-side, citadel-heavy-suite]\n'), 'windows', 'a role suffix on the Windows label');
+  assert.equal(workflowOs('jobs:\n  heavy:\n    runs-on: windows-2025\n'), 'windows');
+  // Citadel's own: GitHub's Ubuntu or the Linux pool labels, with role suffixes.
+  const citadel = `    runs-on: \${{ (vars.CI_RUNNER == 'github' || inputs.runner == 'github') && 'ubuntu-latest' || (inputs.long == 'true' && fromJSON('["self-hosted", "citadel-ci-linux", "citadel-ci-linux-long", "citadel-heavy-suite"]') || fromJSON('["self-hosted", "citadel-ci-linux", "citadel-ci-linux-side", "citadel-heavy-suite"]')) }}\n`;
+  assert.equal(workflowOs(citadel), 'linux');
+  assert.equal(workflowOs(`    runs-on: \${{ vars.CI_RUNNER == 'github' && 'ubuntu-latest' || fromJSON('["self-hosted", "twireader-ci-linux", "citadel-heavy-suite"]') }}\n`), 'linux');
+  assert.equal(workflowOs('    runs-on: [self-hosted, peek-auras-ci, citadel-heavy-suite]\n  linux:\n    runs-on: [self-hosted, peek-auras-ci-linux]\n'), null, 'a Windows leg and a Linux leg');
+  assert.equal(workflowOs('    runs-on: [self-hosted, <runner-label>, citadel-heavy-suite, "job-${{ github.run_id }}-heavy"]\n'), null, "the kit template's placeholder names no OS");
+  assert.equal(workflowOs('name: citadel-heavy\n'), null);
+  // A step's shell or a comment saying Windows is not a runner.
+  assert.equal(workflowOs('# runs on windows-latest once\n    runs-on: ubuntu-latest\n'), 'linux');
+  assert.equal(workflowOs('    runs-on:\n      - self-hosted\n      - peek-auras-ci\n    steps: []\n'), 'windows', 'a block list under runs-on');
+  // The runner a pool slot ran it on, for the "a runner took it" line.
+  assert.equal(poolSpot('pool-m7-w1-j144029715935'), ': machine 7, Windows slot 1');
+  assert.equal(poolSpot('pool-m2-l3-j1'), ': machine 2, Linux slot 3');
+  assert.equal(poolSpot('ci-r-1'), '');
+});
+
+test("a Linux turn's job stays off a citadel-heavy workflow that runs only on Windows unless it asks for Windows, and says where it went (#2643)", () => {
+  // Peek #1207, 2026-12-02: a plain `citadel-heavy npm test` went to Peek's Windows pool runner and 20 path-shaped tests failed there.
+  const r = repo(WINDOWS_ONLY);
+  const res = run(r, 'ok');
+  assert.equal(res.status, 5, res.stderr);
+  assert.equal(res.stdout, 'ran here\n');
+  assert.match(res.stderr, /not on CI: o\/r's citadel-heavy workflow runs only on Windows and this turn is on linux, so it stays off it \(citadel-heavy --windows sends it there\)/);
+  assert.match(res.stderr, /placed on perigee, heavy slot 1/);
+  assert.ok(!existsSync(join(r.gh, 'dispatch.json')), 'nothing was dispatched');
+  // Asked for Windows, by the flag or its variable: it goes to CI as before, and says it's a Windows runner.
+  for (const [args, extra] of [
+    [['--windows'], {}],
+    [[], { CITADEL_HEAVY_WINDOWS: '1' }],
+  ] as const) {
+    const w = repo(WINDOWS_ONLY);
+    const res = spawnSync(heavy, [...args, 'sh', '-c', 'echo ran here; exit 5'], { cwd: w.d, encoding: 'utf8', timeout: 30_000, env: heavyEnv(w, 'ok', extra) });
+    assert.equal(res.status, 3, res.stderr);
+    assert.equal(res.stdout, 'hello from CI\n');
+    assert.match(res.stderr, /placed on o\/r's CI \(a Windows runner\), not here/);
+  }
+  // A --long job from a Linux turn is refused the same way, and runs nothing.
+  const long = spawnSync(heavy, ['--long', 'sh', '-c', 'echo ran here'], { cwd: repo(WINDOWS_ONLY).d, encoding: 'utf8', timeout: 30_000, env: heavyEnv(r, 'ok', { COORDINATOR_TICKET: '42' }) });
+  assert.equal(long.status, 2, long.stderr);
+  assert.doesNotMatch(long.stdout, /ran here/);
+  assert.match(long.stderr, /runs only on Windows/);
 });
 
 test("a job for GitHub's own runners (citadel-cloud's pick, #2200) asks for them", () => {

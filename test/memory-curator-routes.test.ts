@@ -247,3 +247,35 @@ test('approved on the card, then turned down on the page: the card says so and t
   assert.doesNotMatch(read('c.md')!, /never/);
   await idle();
 });
+
+test("a tidy moves a note to the Taskmaster's notes, which the Memory page shows as their own folder, and Put back moves it home (#2652)", async () => {
+  const tm = join(dir, 'taskmaster');
+  assert.equal(existsSync(tm), false, 'no Taskmaster turn has made its folder yet');
+  const before = read('b.md');
+  const r = await propose([{ action: 'move', file: 'b.md', reason: 'only the Taskmaster uses it' }]);
+  assert.equal(r.counts, '1 move');
+  assert.ok(existsSync(tm), 'the proposal makes the folder its apply writes, since the apply cannot await');
+  const card = await cardOf(r.proposal);
+  assert.match(card.plan, /\*\*move\*\* `b\.md` to the Taskmaster's notes: only the Taskmaster uses it/);
+  const { open } = await proposals();
+  assert.deepEqual([open.changes[0].to, open.changes[0].diff], ["the Taskmaster's notes", []]);
+  await answered(() => call('Cara', `/api/projects/${project.id}/memory-proposals/${open.id}/decide`, { method: 'POST', body: { apply: [1] } }));
+  assert.equal(read('b.md'), null);
+  assert.equal(readFileSync(join(tm, 'b.md'), 'utf8'), before);
+  assert.match(readFileSync(join(tm, 'MEMORY.md'), 'utf8'), /\]\(b\.md\)/);
+  assert.doesNotMatch(read('MEMORY.md')!, /b\.md/);
+  const { folders } = await call('Cara', `/api/projects/${project.id}/memory-files`);
+  const shown = folders.map((f: { label: string; kind: string; notes: { file: string }[] }) => [f.label, f.kind, f.notes.map((n) => n.file).includes('b.md')]);
+  assert.deepEqual(shown[0], ["Minions' notes", 'minions', false]);
+  assert.deepEqual(shown[1], ["The Taskmaster's notes", 'taskmaster', true]);
+  // A note in the Taskmaster's folder is edited from the page by that folder's id, like any other.
+  const tmFolder = folders[1];
+  await call('Cara', `/api/projects/${project.id}/memory-files`, { method: 'PUT', body: { folder: tmFolder.id, file: 'b.md', text: 'edited on the page\n' } });
+  assert.equal(readFileSync(join(tm, 'b.md'), 'utf8'), 'edited on the page\n');
+  writeFileSync(join(tm, 'b.md'), before!);
+  await call('Cara', `/api/projects/${project.id}/memory-proposals/${open.id}/restore`, { method: 'POST' });
+  assert.equal(read('b.md'), before);
+  assert.match(read('MEMORY.md')!, /\]\(b\.md\)/);
+  assert.equal(existsSync(join(tm, 'b.md')), false);
+  await idle();
+});

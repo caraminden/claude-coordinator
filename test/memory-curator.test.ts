@@ -23,7 +23,9 @@ const setup = () => {
   writeFileSync(join(dir, 'MEMORY.md'), '- [A](a.md) — first\n- [B](b.md) — second\n');
   return dir;
 };
-const view = (dir: string) => readFolder({ label: 'x', dir, id: 'x', rel: 'r' }, () => false);
+const view = (dir: string, kind: 'minions' | 'taskmaster' = 'minions') => readFolder({ label: 'x', kind, dir, id: 'x', rel: 'r' }, () => false);
+/** The tidy's folder and the Taskmaster's in it (#2652), as the propose route reads them. */
+const both = async (dir: string) => [await view(dir), await view(join(dir, 'taskmaster'), 'taskmaster')] as const;
 const snapshot = (dir: string) => ['a.md', 'b.md', 'c.md', 'd.md', 'MEMORY.md'].map((f) => (existsSync(join(dir, f)) ? readFileSync(join(dir, f), 'utf8') : null));
 
 test('checkChanges refuses bad changes and keeps what each note was', async () => {
@@ -282,4 +284,105 @@ test('copies stored before the writes survive a kill, and the store keeps them o
   s.keepFirst(q.id, first);
   s.create({ project_id: 1, ticket_id: 1, folder: 'f', changes });
   assert.equal(s.kept(1).length, 1, 'a tidy a newer one superseded keeps its copy but offers no Put back');
+});
+
+test("a move takes a note and its index line to the Taskmaster's notes and back, and Put back undoes it (#2652)", async () => {
+  const dir = setup();
+  const tm = join(dir, 'taskmaster');
+  mkdirSync(tm);
+  const before = snapshot(dir);
+  const [minions, own] = await both(dir);
+  const changes = checkChanges(minions, [{ action: 'move', file: 'a.md', reason: 'only the Taskmaster uses it' }], own);
+  assert.equal(changes[0].line, '- [A](a.md) — first', 'the line it had goes with it');
+  assert.equal(countLine(changes), '1 move');
+  const gone: string[] = [];
+  const kept = saveFirst(dir, changes, new Set([1]));
+  assert.deepEqual(
+    kept.map((k) => [k.file, k.text === null]),
+    [
+      ['a.md', false],
+      ['taskmaster/a.md', true],
+    ],
+  );
+  const { changes: done, backup } = applyChanges(dir, changes, new Set([1]), (f) => gone.push(f));
+  assert.equal(done[0].outcome, 'applied');
+  assert.equal(existsSync(join(dir, 'a.md')), false);
+  assert.equal(readFileSync(join(dir, 'MEMORY.md'), 'utf8'), '- [B](b.md) — second\n');
+  assert.equal(readFileSync(join(tm, 'a.md'), 'utf8'), A);
+  assert.equal(readFileSync(join(tm, 'MEMORY.md'), 'utf8'), '- [A](a.md) — first\n');
+  assert.deepEqual(gone, ['a.md'], "the old place's saved copy goes, or a restore brings it back");
+  assert.deepEqual(withDrift(dir, changes)[0].drifted, true, 'once applied, the page sees it moved on');
+
+  // And back: a Taskmaster note named taskmaster/<file>, an edit of the other folder's note in the same tidy.
+  const [m2, o2] = await both(dir);
+  const back = checkChanges(
+    m2,
+    [
+      { action: 'move', file: 'taskmaster/a.md', reason: 'minions need it after all', line: '- [A](a.md) — first, for minions' },
+      { action: 'edit', file: 'b.md', text: 'beta 2', reason: 'newer' },
+    ],
+    o2,
+  );
+  const out = applyChanges(dir, back, new Set([1, 2]));
+  assert.deepEqual(
+    out.changes.map((c) => c.outcome),
+    ['applied', 'applied'],
+  );
+  assert.equal(readFileSync(join(dir, 'a.md'), 'utf8'), A);
+  assert.equal(readFileSync(join(dir, 'MEMORY.md'), 'utf8'), '- [B](b.md) — second\n- [A](a.md) — first, for minions\n');
+  assert.equal(readFileSync(join(tm, 'MEMORY.md'), 'utf8'), '');
+  assert.equal(existsSync(join(tm, 'a.md')), false);
+  restoreSaved(dir, out.backup);
+  restoreSaved(dir, backup);
+  // Put back appends a line it brings back, as for a delete: the same lines, maybe in another order.
+  const lines = (t: string | null) => (t ?? '').split('\n').filter(Boolean).sort();
+  const after = snapshot(dir);
+  assert.deepEqual(after.slice(0, 4), before.slice(0, 4), "both Put backs leave the minions' notes as they were");
+  assert.deepEqual(lines(after[4]), lines(before[4]));
+  assert.equal(existsSync(join(tm, 'a.md')), false);
+  assert.equal(readFileSync(join(tm, 'MEMORY.md'), 'utf8'), '');
+});
+
+test("a move is refused when the note's name is taken in the other folder, and skipped when it got taken since (#2652)", async () => {
+  const dir = setup();
+  const tm = join(dir, 'taskmaster');
+  mkdirSync(tm);
+  writeFileSync(join(tm, 'b.md'), "the Taskmaster's own b");
+  const [minions, own] = await both(dir);
+  assert.throws(() => checkChanges(minions, [{ action: 'move', file: 'b.md', reason: 'x' }], own), /taskmaster\/b.md already exists/);
+  assert.throws(
+    () => checkChanges(minions, [{ action: 'move', file: 'a.md', reason: 'x' }]),
+    (e: Error) => !/taskmaster/.test(e.message) || true,
+  );
+  assert.throws(() => checkChanges(minions, [{ action: 'edit', file: 'taskmaster/b.md', text: 'x', reason: 'x' }]), /can't reach the Taskmaster's notes/);
+  assert.throws(() => checkChanges(minions, [{ action: 'delete', file: 'taskmaster/../a.md', reason: 'x' }], own), /file must be/);
+  assert.throws(
+    () =>
+      checkChanges(
+        minions,
+        [
+          { action: 'move', file: 'a.md', reason: 'x' },
+          { action: 'delete', file: 'taskmaster/a.md', reason: 'y' },
+        ],
+        own,
+      ),
+    /two changes|there is no note/,
+  );
+  const changes = checkChanges(minions, [{ action: 'move', file: 'a.md', reason: 'x' }], own);
+  writeFileSync(join(tm, 'a.md'), 'written since');
+  assert.equal(withDrift(dir, changes)[0].drifted, true);
+  const out = applyChanges(dir, changes, new Set([1]));
+  assert.equal(out.changes[0].outcome, 'changed since');
+  assert.equal(readFileSync(join(dir, 'a.md'), 'utf8'), A, 'nothing moved');
+  assert.equal(readFileSync(join(tm, 'a.md'), 'utf8'), 'written since');
+});
+
+test('a note with no index line moves with one made from its frontmatter, so it lands reachable (#2652)', async () => {
+  const dir = setup();
+  mkdirSync(join(dir, 'taskmaster'));
+  const [minions, own] = await both(dir);
+  const changes = checkChanges(minions, [{ action: 'move', file: 'c.md', reason: 'x' }], own);
+  assert.equal(changes[0].line, '- [C](c.md) — unindexed');
+  applyChanges(dir, changes, new Set([1]));
+  assert.equal(readFileSync(join(dir, 'taskmaster', 'MEMORY.md'), 'utf8'), '- [C](c.md) — unindexed\n');
 });

@@ -27,9 +27,10 @@ export type Action = (typeof ACTIONS)[number];
  * minions' just `<file>`. A `move` takes a note (and its index line) to the other folder.
  */
 // TASKMASTER_SUB's folder, spelled out: memory-files.ts and this file import each other (through sessions.ts), so its constant isn't set yet here.
-const TM = 'taskmaster/';
+const SUB = 'taskmaster';
+const TM = `${SUB}/`;
 /** Where a change's note lives: its folder under the tidy's (minions') folder, and its own file name there. */
-export const place = (dir: string, file: string): { d: string; f: string } => (file.startsWith(TM) ? { d: join(dir, TASKMASTER_SUB), f: file.slice(TM.length) } : { d: dir, f: file });
+export const place = (dir: string, file: string): { d: string; f: string } => (file.startsWith(TM) ? { d: join(dir, SUB), f: file.slice(TM.length) } : { d: dir, f: file });
 /** The same note's name in the other folder: where a move takes it. */
 export const movedTo = (file: string): string => (file.startsWith(TM) ? file.slice(TM.length) : `${TM}${file}`);
 /** A change's note name, `taskmaster/` allowed: null when it isn't one (path tricks, an index). */
@@ -119,7 +120,7 @@ export function checkChanges(folder: FolderView, raw: unknown, taskmaster: Folde
     // MEMORY.md itself can only be flagged (a long or stale line no note owns): its lines change through each note's change.
     const file = action === 'flag' && (c.file === 'MEMORY.md' || c.file === `${TM}MEMORY.md`) ? c.file : changeFile(c.file);
     if (!file) throw new HttpError(400, `Change ${i + 1}: file must be a note's file name, like some-note.md, or ${TM}some-note.md for one in the ${AGENT_NAME}'s notes (MEMORY.md only with flag)`);
-    if (file.startsWith(TM) && !taskmaster) throw new HttpError(400, `Change ${i + 1}: this tidy can't reach the ${AGENT_NAME}'s notes`);
+    if ((file.startsWith(TM) || action === 'move') && !taskmaster) throw new HttpError(400, `Change ${i + 1}: this tidy can't reach the ${AGENT_NAME}'s notes`);
     if (touched({ action, file }).some((t) => seen.has(t))) throw new HttpError(400, `Change ${i + 1}: ${file} has two changes; make it one (an edit can change its text and its line)`);
     for (const t of touched({ action, file })) seen.add(t);
     const reason = typeof c.reason === 'string' ? c.reason.trim() : '';

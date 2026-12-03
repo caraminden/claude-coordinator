@@ -121,7 +121,8 @@ beforeEach(() => {
     heavy: fakeHeavy,
     heavyDir: () => heavyDir,
     line: async (text: string, _: string, event: number | null) => (lines.push([text, event]), event ?? 41),
-    lineMs: 200,
+    // The home step's "N min" rewrite stays at its real 2 minutes: turned down, it added a line to the exact lists below
+    // whenever the fake citadel-heavy took longer than it to boot (#2654). The one test of it turns it down itself.
   });
   rmSync(join(root, 'claude.log'), { force: true });
   rmSync(join(root, 'heavy.log'), { force: true });
@@ -416,6 +417,20 @@ test('at home --minutes still holds (exit 124) and --files come to --out, as fro
   const j = job('make it', { files: ['made.txt', 'nope.txt'] });
   assert.equal(await helper(j), 0);
   assert.equal(readFileSync(join(j.out, 'made.txt'), 'utf8'), 'made here');
+});
+
+test("at home the chat line is rewritten while the step runs: its minutes and the output's last line", async () => {
+  io.place = async () => ({ on: false, machine: false });
+  io.lineMs = 50;
+  process.env.FAKE_HEAVY_MS = '600000';
+  // The step ends (as at its limit) only once the rewrite is seen, however slow the box.
+  io.limit = (_, end) => {
+    void until('the running line', () => lines.some(([t]) => / · 0 min: ran$/.test(t))).then(end, end);
+    return () => {};
+  };
+  assert.equal(await helper(job('npm test', { minutes: 1 })), 124);
+  const running = lines.find(([t]) => / · 0 min: ran$/.test(t));
+  assert.deepEqual(running, ["citadel-cloud: “npm test” here, in perigee's heavy-job slot · 0 min: ran", 41]);
 });
 
 test('at home a stop or the limit ends the command citadel-heavy runs too, not only citadel-heavy', async () => {

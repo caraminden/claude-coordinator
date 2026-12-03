@@ -76,7 +76,7 @@
   "The live checkout, the code this server runs right now, is a": 155,
   "To see what a running minion is doing (hung or busy, and on ": 413,
   "Read-only shell commands (grep, ls, find, cat, head, wc, `gi": 560,
-  "You can read and write files (Read, Write, Edit) in the sche": 675,
+  "You can read and write files (Read, Write, Edit) in the sche": 468,
   "Cards follow the Citadel-wide card rule (Asking and picking)": 235,
   "When a plan needs a person's go before you act on it (a setu": 287,
   "Minions can message you with their `message_coordinator` too": 312,

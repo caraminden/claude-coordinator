@@ -638,9 +638,11 @@ const modelTierRules = (kit: string) => ['briefing', 'subagents'].map((skill) =>
  * since `*` in a rule would also match `git -C x commit -m "fix log"`. Anything else that would ask
  * for approval is denied (test/coordinator-access.test.ts replays the calls that used to be).
  * Two more folders are added with no deny rule: the project's shared folder, which acceptEdits then
- * lets the coordinator write, and the repo's Claude Code memory. Claude Code treats files under its
- * config dir as sensitive, so neither allow rules nor a hook's allow let it write there (tried with
- * real runs); making that folder its auto-memory does, so its memory is the one minions load too.
+ * lets the coordinator write, and the repo's Claude Code memory. `memoryDir` is the Taskmaster's own
+ * folder, its auto-memory, nested in the minions' one (#2652, memory-files.ts). Claude Code treats files
+ * under its config dir as sensitive: the auto-memory folder is writable as it is, and the minions' folder
+ * around it only with an Edit allow rule as well as the added dir (Claude Code 2.1.335, tried with real
+ * runs, 2026-12-03; the added dir alone asks, which a Taskmaster's turn can't answer).
  */
 export function coordinatorAccess(
   repoDir: string | null,
@@ -667,7 +669,8 @@ export function coordinatorAccess(
   // included, outgrew Claude Code's 2 MiB cap on a settings file (Citadel had 661 folders, 10 open). The repo reads every branch.
   const ticketGit = openTickets ?? subdirs(ticketsDir);
   const gitDirs = [repoDir, ...(repoDir ? ticketGit : []), liveDir].filter((d): d is string => !!d);
-  const writable = [sharedDir, memoryDir].filter((d): d is string => !!d);
+  const minionsMemory = memoryDir && dirname(memoryDir);
+  const writable = [sharedDir, minionsMemory].filter((d): d is string => !!d);
   // Other schemes' folders sit in the data folder, already in readDirs; the contraptions' are read here (#656).
   const apps = everyScheme?.apps ?? [];
   const readGit = [...gitDirs, ...(everyScheme?.gitDirs ?? []), ...apps];
@@ -688,6 +691,7 @@ export function coordinatorAccess(
             .concat(HEALTH_FILES)
             .map((p) => `Read(/${p})`),
           ...READ_ONLY_COMMANDS,
+          ...(minionsMemory ? [`Edit(/${minionsMemory}/**)`] : []),
           ...(kit ? modelTierRules(kit) : []),
           ...readGit.flatMap((d) => READ_ONLY_GIT.map((c) => `Bash(git -C ${d} ${c})`)),
           ...(repoDir ? GIT_FETCH.map((c) => `Bash(git -C ${repoDir} ${c})`) : []),

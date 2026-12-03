@@ -8,9 +8,17 @@ import { join } from 'node:path';
 import { projectSlug } from './sessions.ts';
 import { pacificDay } from './pacific.ts';
 
-/** One login's memory folder for a scheme. `label` names the login, never an email. */
+/** Whose notes a folder holds: every turn of the scheme loads the minions' index; only the Taskmaster loads its own (#2652). */
+export type MemoryKind = 'minions' | 'taskmaster';
+/** The people's name for each kind of folder (Orders → Memory, the curator's card). */
+export const KIND_LABEL: Record<MemoryKind, string> = { minions: "Minions' notes", taskmaster: "The Taskmaster's notes" };
+/** The Taskmaster's folder, nested in the minions' one: the sync, backups and container mounts of the scheme's memory cover it as they are. */
+export const TASKMASTER_SUB = 'taskmaster';
+
+/** One login's memory folder for a scheme. `label` is for people: the kind, with the login when a scheme has several, never an email. */
 export interface MemoryFolder {
   label: string;
+  kind: MemoryKind;
   dir: string /** Stable across logins coming and going: what a write names. */;
   id: string /** The folder under a config dir, which is how claude_state rows name its files. */;
   rel: string;
@@ -23,11 +31,14 @@ export interface MemoryLogin {
 
 /** The memory folder inside one config dir, for a repo path. */
 export const memoryDir = (configDir: string, repoDir: string): string => join(configDir, 'projects', projectSlug(repoDir), 'memory');
+/** The Taskmaster's own memory folder inside one config dir: its auto-memory, which minions never load (#2652). */
+export const taskmasterMemoryDir = (configDir: string, repoDir: string): string => join(memoryDir(configDir, repoDir), TASKMASTER_SUB);
 
 /**
- * Every login's memory folder for a scheme: the one mapping (the decisions page reuses it). Logins that share a
- * config dir (a container's accounts mount the server's copy, claude-link.ts) give one folder, labelled by the first.
- * Only projects/<slug>/memory/ is ever named: nothing else in a config dir (credentials) is reachable from here.
+ * Every login's memory folders for a scheme, the minions' and the Taskmaster's (#2652): the one mapping (the decisions
+ * page reuses it). Logins that share a config dir (a container's accounts mount the server's copy, claude-link.ts) give
+ * one pair, labelled by the first. Only projects/<slug>/memory/ and its taskmaster/ are ever named: nothing else in a
+ * config dir (credentials) is reachable from here.
  */
 export function memoryFolders(repoDir: string | null, logins: MemoryLogin[], real: (dir: string) => string = realpathSync): MemoryFolder[] {
   if (!repoDir) return [];
@@ -45,9 +56,16 @@ export function memoryFolders(repoDir: string | null, logins: MemoryLogin[], rea
     }
     if (seen.has(key)) continue;
     seen.add(key);
-    out.push({ label: l.label, dir, id: createHash('sha1').update(dir).digest('hex').slice(0, 12), rel: join('projects', projectSlug(repoDir), 'memory') });
+    const rel = join('projects', projectSlug(repoDir), 'memory');
+    for (const [kind, d, r] of [
+      ['minions', dir, rel],
+      ['taskmaster', join(dir, TASKMASTER_SUB), join(rel, TASKMASTER_SUB)],
+    ] as const)
+      out.push({ label: l.label, kind, dir: d, id: createHash('sha1').update(d).digest('hex').slice(0, 12), rel: r });
   }
-  return out;
+  // The login only when there are several pairs: one scheme on one login reads just "Minions' notes".
+  const several = out.length > 2;
+  return out.map((f) => ({ ...f, label: several ? `${KIND_LABEL[f.kind]} · ${f.label}` : KIND_LABEL[f.kind] }));
 }
 
 /** memoryFolders with the links followed off the server's thread (#1980). */
@@ -114,6 +132,7 @@ export function staleFlags(text: string, isClosed: (n: number) => boolean, now =
 export interface FolderView {
   id?: string;
   label: string;
+  kind?: MemoryKind;
   reachable: boolean;
   bytes: number;
   notes: MemoryNote[];
@@ -122,12 +141,14 @@ export interface FolderView {
 
 /** A folder's notes, in the index's order first, then the rest by newest. An unreadable or missing folder is "not reachable". */
 export async function readFolder(f: MemoryFolder, isClosed: (n: number) => boolean, now = Date.now()): Promise<FolderView> {
-  if (!(await lstat(f.dir).catch(() => null))) return { label: f.label, reachable: false, bytes: 0, notes: [], index: '' };
+  // The Taskmaster's folder is made by its first turn: until then it reads as empty, not unreachable, when the minions' one is there.
+  const none = { id: f.id, label: f.label, kind: f.kind, reachable: false, bytes: 0, notes: [], index: '' };
+  if (!(await lstat(f.dir).catch(() => null))) return f.kind === 'taskmaster' && (await lstat(join(f.dir, '..')).catch(() => null)) ? { ...none, reachable: true } : none;
   let names: string[];
   try {
     names = await readdir(f.dir);
   } catch {
-    return { label: f.label, reachable: false, bytes: 0, notes: [], index: '' };
+    return none;
   }
   let index = '';
   try {
@@ -161,7 +182,7 @@ export async function readFolder(f: MemoryFolder, isClosed: (n: number) => boole
     return i < 0 ? Infinity : i;
   };
   notes.sort((a, b) => at(a) - at(b) || b.modified - a.modified);
-  return { id: f.id, label: f.label, reachable: true, bytes: notes.reduce((s, n) => s + n.bytes, 0), notes, index };
+  return { id: f.id, label: f.label, kind: f.kind, reachable: true, bytes: notes.reduce((s, n) => s + n.bytes, 0), notes, index };
 }
 
 /** Write a whole file in one step (a new temp file made exclusively, then a rename), so a session reading it never sees half. */

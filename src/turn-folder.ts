@@ -151,7 +151,8 @@ export async function writeTurnFolder(d: TurnFolderDeps, i: TurnFolderInput) {
   // The Taskmaster's auto-memory moved to the repo memory (#98); bring its old notes along once.
   // shortcut: mergeMemory's own calls are sync, but a merge renames the old folder away, so after the first turn this off-thread look is all that runs.
   const oldMemory = memoryDir && join(configDir, 'projects', projectSlug(ticket.cwd), 'memory');
-  if (memoryDir && oldMemory && (await exists(oldMemory))) {
+  // Never the minions' folder the Taskmaster's own sits in (#2652): a Taskmaster working in the repo itself would move every minion note.
+  if (memoryDir && oldMemory && oldMemory !== dirname(memoryDir) && (await exists(oldMemory))) {
     try {
       mergeTaskmasterMemory(d.store, ticket, oldMemory, memoryDir);
     } catch (err) {

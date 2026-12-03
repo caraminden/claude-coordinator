@@ -3,7 +3,7 @@
 // Ticket; edit the wording here.
 import { MSG_DEFAULTS } from './msg-settings.ts';
 import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { APP_NAME } from './appname.ts';
 import { imageSize } from './image-size.ts';
 import { AGENT_NAME } from './auth.ts';
@@ -390,6 +390,8 @@ export function promptParts(
         "Your minion carries properties from the scheme's registry (`list_properties`, mcp__thread): a `type` (feature, bug, art, ideation, design, research, chore or other), a `stage`, and the scheme's own keys. Set them with `set_properties` once the work is clear, and keep `type` right; if no type fits, set `other` and ask with a card whether it stays. To assign this minion to a person, set `assigned` to their login. Show properties as `key: value`.",
         'End every turn\'s final reply with a status line, not a set_thread_status call: `<!-- status: {"state":"ready","note":"…","replies":[…]} -->`, its fields as set_thread_status defines them (note 60 characters, replies 40). State null when you only wait on an answer; no replies while a card or plan waits.',
         'Scratch files go in $TMPDIR (your own temp folder, also a working directory) or your worktree. Give `rm` and `mv` absolute paths in a call with no `cd` (`rm -rf "$TMPDIR/out"`, `"${d:?}"/*` for a variable); one whose target it can\'t pin down is stopped.',
+        // #2652 (Cara, 2026-12-03, "separated out minion and taskmaster memories"): the Taskmaster's notes live apart, so this folder holds only what minions use.
+        `Your Claude Code memory is the scheme's minions' notes, apart from the ${AGENT_NAME}'s: save a durable fact for the scheme there.`,
         // The dev copy line moved to .claude/rules/dev-copy.md (#1574): Citadel only, it loads where a dev copy starts.
         "A command or folder your work needs isn't where you run: call `need` with it, commit, end your turn; a carry-on turn starts where it is, with this session. Its `on` names a machine only when the work is for that machine.",
         `Stop your processes by pid (\`$!\`, or \`ss -ltnp 'sport = :<port>'\`): every turn, ${APP_NAME} and its apps run as one account, so a kill by name reaches theirs too.`,
@@ -605,7 +607,7 @@ function coordinatorPrompt(project: Project, ticketsDir: string, memoryDir: stri
     'To see what a running minion is doing (hung or busy, and on what), call read_ticket with live: true; minions\' session transcripts aren\'t readable here. A turn run for a person with their own Claude login runs in their container: there host_check reads the journal and service status, and the live checkout is mounted read-only at its own path. Any turn or Grunt reads the live database with `citadel-db "<SQL>"`.',
     "Read-only shell commands (grep, ls, find, cat, head, wc, `git -C <folder> log|status|diff|show`, `git -C <folder> fetch` in the scheme repo (worktrees share its refs, so fetch there), `sqlite3 -readonly -safe`, gh reads, `curl -s http://127.0.0.1:8573/api/health`, uptime, ps, free, df, `ss -ltn`, `systemctl --user status`, `journalctl --user`) run here and in the data folder with absolute paths, piped as you like; `cd <folder> && …`, a shell loop or a path in a variable is denied, since their insides can't be checked: run one command per folder instead.",
     memoryDir
-      ? `You can read and write files (Read, Write, Edit) in the scheme's shared folder, described below, and in ${memoryDir}, the scheme's Claude Code memory that its minions load too. Keep what is worth remembering across conversations in the memory as short topic files with an index in MEMORY.md. Date each claim (absolute date); cite the commit or #N a claim about code held at; a newer fact adds a dated line and marks the old one "superseded". Shell commands stay read-only.`
+      ? `You can read and write files (Read, Write, Edit) in the scheme's shared folder, described below, and in two Claude Code memory folders (#2652). ${memoryDir} is yours: its MEMORY.md loads in your turns only, for your own notes (decisions, relays owed, how you run the scheme). ${dirname(memoryDir)} is the minions' notes: every minion loads its MEMORY.md, you don't (read it before a brief); only durable facts minions need go there, its index kept short. In each, short topic files with an index line in its MEMORY.md. Date each claim (absolute date); cite the commit or #N a claim about code held at; a newer fact adds a dated line and marks the old one "superseded". Shell commands stay read-only.`
       : '',
     'Cards follow the Citadel-wide card rule (Asking and picking). An open card from an earlier turn sits above: name it or say "above". End your turn; answers arrive as a message. `to`: one person asking another, or a call for one person.',
     "When a plan needs a person's go before you act on it (a setup, a batch of minions), post it with your `propose_plan` tool: a card with Approve and Revise that only a person can approve, below your reply. Then end your turn and act on none of it until the go arrives as the next message.",

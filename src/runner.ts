@@ -23,7 +23,8 @@ import type { Wait } from './waits.ts';
 import { shipPrepKey, shipPrepRow } from './waits-on.ts';
 import { releaseEmulatorLease } from './emulator-lease.ts';
 import { track } from './settled.ts';
-import { claudeConfigDir, lastEffortLater, projectSlug, restoreAhead, saveSession, validSessionId } from './sessions.ts';
+import { claudeConfigDir, lastEffortLater, restoreAhead, saveSession, validSessionId } from './sessions.ts';
+import { taskmasterMemoryDir } from './memory-files.ts';
 import { Fresh, roleWord, type FreshState } from './fresh.ts';
 import { HeldMail } from './held-mail.ts';
 import { KeepaliveRun } from './keepalive-run.ts';
@@ -3164,8 +3165,9 @@ export class Runner {
       );
     const filesDir = await made(this.filesDir(ticket));
     const sharedDir = await made(this.sharedDir(project));
-    // Claude Code keeps auto-memory under the main checkout's folder, shared by the project's worktrees.
-    const memoryDir = await made(project.repo_dir && ticket.kind === 'coordinator' ? join(claudeConfigDir(process.env), 'projects', projectSlug(project.repo_dir), 'memory') : null);
+    // Claude Code keeps minions' auto-memory under the main checkout's folder, shared by the project's worktrees; the
+    // Taskmaster's is its own folder nested in it, which minions never load (#2652, memory-files.ts).
+    const memoryDir = await made(project.repo_dir && ticket.kind === 'coordinator' ? taskmasterMemoryDir(claudeConfigDir(process.env), project.repo_dir) : null);
     // Who asked for it (#255): its messages' askers, any non-admin of them if several, since a ride-along
     // ask is in the turn too; with none (GitHub, a notice), and on a resume, the last turn's carries on.
     const before = this.store.turnAsker(ticket.id);

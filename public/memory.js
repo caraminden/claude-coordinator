@@ -52,7 +52,7 @@ export const tidyReason = (n) => (!n.inIndex ? 'Not in MEMORY.md, so sessions ne
 const ACTION = { edit: ['info', 'Edit'], add: ['ok', 'New note'], delete: ['danger', 'Delete'], index: ['violet', 'Index line'], flag: ['warn', 'Flag'], move: ['neutral', 'Move'] };
 /** Who loads each folder (#2652): the minions' index loads in every minion, the Taskmaster's only in its own turns. */
 /** @type {Record<string, string>} */
-const LOADS_AT = { minions: "MEMORY.md loads at every minion's start", taskmaster: "The Taskmaster's MEMORY.md loads at each of its turns" };
+const LOADS_AT = { minions: "MEMORY.md loads at every minion's start", taskmaster: 'MEMORY.md loads at each Taskmaster turn' };
 const WHO_LOADS = { minions: 'Every minion of the scheme loads this index (MEMORY.md) at its start: keep it to facts minions use.', taskmaster: "Only the Taskmaster's turns load these notes; minions never see them." };
 
 /**
@@ -379,7 +379,7 @@ export function memoryPage() {
     }
     const ns = live(f);
     if (!ns.length && !f.index) {
-      meta.textContent = 'No memory notes yet. The Taskmaster and minions add them as they work.';
+      meta.textContent = 'No memory notes in this folder yet.';
       return;
     }
     const lines = f.index ? f.index.replace(/\n$/, '').split('\n').length : 0;

@@ -278,7 +278,8 @@ export const io = {
   readBack: async (job: import('../src/cloud-turn.mjs').CloudJob, id: string) => {
     console.log(`cloud-flake: no push arrived from the session: reading the result it printed (up to ${READ_S} s)`);
     const { teleport } = await import('../src/cloud-turn.mjs');
-    return (await teleport(job, id).catch(() => null))?.result?.reply ?? '';
+    const back = await teleport(job, id).catch((err: unknown) => console.log(`cloud-flake: the read failed: ${err instanceof Error ? err.message : String(err)}`));
+    return back?.result?.reply ?? '';
   },
   /** The files to sweep: the scheme's flakiest (or CLOUD_FLAKE_PICKS, comma-separated, for a try), those on the ref's tip. */
   picks: async (n: number, ref: string) => {

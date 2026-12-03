@@ -117,14 +117,20 @@ export function printedResult(screen) {
   // shortcut: a line wrapped inside a word gains a space there; a result's own fields are short, upgrade if a long token breaks.
   // biome-ignore lint/suspicious/noControlCharactersInRegex: terminal escapes are what it reads
   const text = plain(screen.replace(/\x1b\[\d*[GC]/g, ' '));
-  const at = text.lastIndexOf(BEGIN);
-  const end = at < 0 ? -1 : text.indexOf(END, at);
-  return end < 0
-    ? null
-    : text
-        .slice(at + BEGIN.length, end)
-        .replace(/\s*[\r\n]\s*/g, ' ')
-        .trim();
+  // The last block that is a JSON object: the prompt names both markers too ("repeat everything from that line to ..."), and
+  // taking its words for the result ended the read before the real one was drawn (#2645).
+  for (let at = text.lastIndexOf(BEGIN); at >= 0; at = at ? text.lastIndexOf(BEGIN, at - 1) : -1) {
+    const end = text.indexOf(END, at);
+    if (end < 0) continue;
+    const found = text
+      .slice(at + BEGIN.length, end)
+      .replace(/\s*[\r\n]\s*/g, ' ')
+      .trim();
+    try {
+      if (found.startsWith('{') && JSON.parse(found)) return found;
+    } catch {}
+  }
+  return null;
 }
 
 /**

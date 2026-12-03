@@ -210,6 +210,10 @@ test('the result from outside is checked before anything is done with it', () =>
   assert.deepEqual(readResult('{"reply":"x","card":{"questions":"no"}}').card, null);
   assert.equal(printedResult('a CITADEL-RESULT-BEGIN {"reply":1} CITADEL-RESULT-END'), '{"reply":1}');
   assert.equal(printedResult('CITADEL-RESULT-BEGIN half'), null);
+  const told = 'If it printed a CITADEL-RESULT-BEGIN line, repeat everything from that line to CITADEL-RESULT-END as your last message.';
+  assert.equal(printedResult(told), null, "the prompt's own mention of the markers is no result: the read goes on until the real one is drawn");
+  assert.equal(printedResult(`${told}\nCITADEL-RESULT-BEGIN\n{"reply":"x"}\nCITADEL-RESULT-END`), '{"reply":"x"}');
+  assert.equal(printedResult(`CITADEL-RESULT-BEGIN\n{"reply":"x"}\nCITADEL-RESULT-END\n${told}`), '{"reply":"x"}', 'nor does a later mention hide it');
   // A screen as Claude Code 2.1 drew it on 2026-12-03: words set apart by cursor moves, a long line wrapped by a carriage return.
   const drawn =
     'pushed.\r\x1b[2C\x1b[2BCITADEL-RESULT-BEGIN\r\x1b[2C\x1b[1B{"reply":"Cloud\x1b[19Gflake\x1b[25Grun\x1b[29Gat\x1b[32G39b637bd:\\n-\x1b[77Gtest/a.test.ts:\x1b[107Gclean,\x1b[114G0\x1b[116Gof\x1b[119G10\x1b[122Gfailed,\x1b[191G28\r\x1b[2C\x1b[1Bs","card":null,"files":[".citadel/out/flake.jsonl"]}\r\x1b[2C\x1b[1BCITADEL-RESULT-END';

@@ -173,7 +173,7 @@ export const PROPOSE_MACHINE_NOTES = {
 export const PROPOSE_MEMORY = () => ({
   name: 'propose_memory',
   description:
-    "For a memory curator run: propose a tidy of this scheme's Claude Code memory (MEMORY.md and its notes) as a card in this chat. Nothing is written until a member approves it all on the card (then you apply it with apply_memory) or ticks changes on the Memory page; the decision comes as a message. One change per note file: edit (whole new text, and optionally a new index line), add (new note with its index line), delete (the card's Approve all covers it; on the page a member ticks each), index (only its MEMORY.md line), or flag (no change, just the reason, for a person to judge). Every change needs a reason people decide from. A newer proposal replaces an open one. Never edit memory files yourself in a curator run.",
+    "For a memory curator run: propose a tidy of this scheme's Claude Code memory as a card in this chat: the minions' notes (MEMORY.md and its notes, which every minion loads) and the Taskmaster's notes in its taskmaster/ folder (only the Taskmaster loads them), named `taskmaster/<file>`. Nothing is written until a member approves it all on the card (then you apply it with apply_memory) or ticks changes on the Memory page; the decision comes as a message. One change per note file: edit (whole new text, and optionally a new index line), add (new note with its index line), delete (the card's Approve all covers it; on the page a member ticks each), index (only its MEMORY.md line), move (to the other folder, with its index line, or a new one in `line`), or flag (no change, just the reason, for a person to judge). Every change needs a reason people decide from. A newer proposal replaces an open one. Never edit memory files yourself in a curator run.",
   inputSchema: {
     type: 'object',
     properties: {
@@ -183,10 +183,10 @@ export const PROPOSE_MEMORY = () => ({
         items: {
           type: 'object',
           properties: {
-            action: { type: 'string', enum: ['edit', 'add', 'delete', 'index', 'flag'] },
-            file: { type: 'string', description: 'The note file name, like some-note.md (never MEMORY.md)' },
+            action: { type: 'string', enum: ['edit', 'add', 'delete', 'index', 'flag', 'move'] },
+            file: { type: 'string', description: "The note file name, like some-note.md, or taskmaster/some-note.md for one in the Taskmaster's notes (MEMORY.md only with flag)" },
             text: { type: 'string', description: 'edit, add: the whole new note, frontmatter included' },
-            line: { type: 'string', description: 'add, index (optional on edit): its whole MEMORY.md line, "- [Name](file.md) — hook", under about 150 characters' },
+            line: { type: 'string', description: "add, index (optional on edit and move: a move's goes in the other folder's index): its whole MEMORY.md line, '- [Name](file.md) — hook', under about 150 characters" },
             reason: { type: 'string', maxLength: 500, description: 'Why, in one plain sentence' },
           },
           required: ['action', 'file', 'reason'],

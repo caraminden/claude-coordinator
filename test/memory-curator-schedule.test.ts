@@ -73,5 +73,6 @@ test('a run is skipped free with no notes or an open tidy, and otherwise its bri
   due();
   await runs.runDue();
   assert.equal(made.length, 1, 'notes and nothing waiting: it runs');
-  assert.match(sent[0], /The folder is \/home\/x\/\.claude\/projects\/-repo\/memory\./);
+  assert.match(sent[0], /The folder is \/home\/x\/\.claude\/projects\/-repo\/memory: the minions' notes/);
+  assert.match(sent[0], /The Taskmaster's own notes are in its taskmaster\/ folder inside it/, 'the run sorts both folders (#2652)');
 });

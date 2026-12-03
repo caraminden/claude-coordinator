@@ -11,8 +11,8 @@ import { loadingLine, tabs } from './ui/state.js';
 
 /** @typedef {{ datesPast: string[], datesSoon: string[], closed: (number | string)[] }} NoteFlags */
 /** @typedef {{ file: string, name: string, description?: string, type?: string, text: string, bytes: number, modified: number | string, inIndex: boolean, gone?: boolean, flags: NoteFlags }} MemNote */
-/** @typedef {{ id: string, label: string, reachable: boolean, index?: string, notes: MemNote[] }} MemFolder */
-/** @typedef {{ id: string, action: 'edit' | 'add' | 'delete' | 'index' | 'flag', file: string, reason: string, drifted?: boolean, diff: { op: string, text?: string }[] }} TidyChange */
+/** @typedef {{ id: string, label: string, kind?: 'minions' | 'taskmaster', reachable: boolean, index?: string, notes: MemNote[] }} MemFolder */
+/** @typedef {{ id: string, action: 'edit' | 'add' | 'delete' | 'index' | 'flag' | 'move', file: string, reason: string, to?: string, drifted?: boolean, diff: { op: string, text?: string }[] }} TidyChange */
 /** @typedef {{ id: string, ticket?: number | null, created_at: number | string, approved_by?: string | null, changes: TidyChange[] }} TidyOpen */
 /** @typedef {{ id: string, decided_by: string, decided_at: number | string, until: number | string, counts?: string }} TidyKept */
 /** @typedef {{ open?: TidyOpen | null, kept: TidyKept[] }} TidyView */
@@ -49,7 +49,9 @@ export const tidyReason = (n) => (!n.inIndex ? 'Not in MEMORY.md, so sessions ne
 
 // The curator's changes (#1111): each kind's chip tone and word.
 /** @type {Record<string, [string, string]>} */
-const ACTION = { edit: ['info', 'Edit'], add: ['ok', 'New note'], delete: ['danger', 'Delete'], index: ['violet', 'Index line'], flag: ['warn', 'Flag'] };
+const ACTION = { edit: ['info', 'Edit'], add: ['ok', 'New note'], delete: ['danger', 'Delete'], index: ['violet', 'Index line'], flag: ['warn', 'Flag'], move: ['neutral', 'Move'] };
+/** Who loads each folder (#2652): the minions' index loads in every minion, the Taskmaster's only in its own turns. */
+const WHO_LOADS = { minions: 'Every minion of the scheme loads this index (MEMORY.md) at its start: keep it to facts minions use.', taskmaster: "Only the Taskmaster's turns load these notes; minions never see them." };
 
 /**
  * The memory curator's proposed tidy (#1111; Josh, 2026-11-19): a tick per change, deletes unticked until a person
@@ -84,7 +86,7 @@ function tidyReview(p, changed) {
         return h(
           'div',
           { class: 'memory-change', 'data-hue': c.action === 'delete' ? 'danger' : c.action === 'flag' ? 'waiting' : 'running' },
-          h('label', { class: 'memory-change-head' }, tick ?? h('span', { class: 'memory-change-notick', 'aria-hidden': 'true' }, '!'), toneChip(tone, word), h('code', {}, c.file), c.drifted ? toneChip('neutral', 'Changed since') : null),
+          h('label', { class: 'memory-change-head' }, tick ?? h('span', { class: 'memory-change-notick', 'aria-hidden': 'true' }, '!'), toneChip(tone, word), h('code', {}, c.file), c.to ? h('span', { class: 'muted' }, `to ${c.to}`) : null, c.drifted ? toneChip('neutral', 'Changed since') : null),
           h('div', { class: 'memory-change-why' }, c.reason),
           diff,
         );
@@ -474,6 +476,7 @@ export function memoryPage() {
         const el = h(
           'div',
           { class: 'memory-folder' },
+          f.kind && f.reachable ? h('p', { class: 'muted small' }, WHO_LOADS[f.kind]) : null,
           !f.reachable
             ? emptyCard('Not reachable', 'This login has no memory folder for the scheme yet.', { mark: '!', hue: 'held' })
             : !f.notes.length

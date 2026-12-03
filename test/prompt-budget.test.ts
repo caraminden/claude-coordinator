@@ -158,7 +158,6 @@ function listedFiles(): URL[] {
       .map((f) => new URL(`agents/${f}`, kit)),
   ].filter((f) => existsSync(f));
 }
-const listed = (): number => listedFiles().reduce((s, f) => s + listing(f.pathname).length, 0);
 
 test("the skills list's descriptions, the kit's and the repo's own, stay within their budget", () => {
   const sizes = listedFiles()

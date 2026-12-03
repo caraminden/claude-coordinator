@@ -18,6 +18,7 @@ import { HttpError, isRecord, json, ownWrites, readJson, str, ticketView, type R
 import { homeApp, makeKey } from './app.ts';
 import { deciding, postPlan } from '../plan-cards.ts';
 import { saveInstructions, type HeldEdit } from '../instructions-save.ts';
+import { APP_TEXT_BUDGET, overBudget, SCHEME_TEXT_BUDGET } from '../prompt-cost.ts';
 import { machineNotes, patchMachine } from './machines.ts';
 import { lendAfter, lendLines, lendPatch, parseLendChange } from '../machine-lend.ts';
 import { addFolder, folderRejected, type FolderCard } from '../folder-asks.ts';
@@ -306,7 +307,7 @@ export const proposalRoutes: Route[] = [
           session.name,
           ins
             ? notes === null
-              ? 'Saved anyway: your instructions edit is saved as it was, beside what already said it.'
+              ? `Saved anyway: your instructions edit is saved as it was, beside what already said it.${overBudget(ins.text.length, ins.scope === 'citadel' ? APP_TEXT_BUDGET : SCHEME_TEXT_BUDGET)}`
               : body.verdict === 'reject'
                 ? `Cancelled: your instructions edit is dropped and nothing was saved. Don't make it again unless asked.${notes ? `\n\n${notes}` : ''}`
                 : `Work it in: nothing was saved. Put your change where the card shows it is already said, or reword it to point there in a few words, then call edit_instructions again.${notes ? `\n\n${notes}` : ''}`

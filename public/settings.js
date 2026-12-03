@@ -1250,6 +1250,19 @@ function renderAppInstructionsHead() {
 }
 
 /** A refused save's status: the server's words when someone saved first. */
+/** The amber notice a save shows when the text is past its starting-prompt budget (#2650), hidden otherwise. */
+function budgetNotice() {
+  const el = h('p', { class: 'cui-notice instructions-budget', 'data-tone': 'warn', role: 'status', hidden: true });
+  return {
+    el,
+    /** @param {string | null} text the saved text, or null to hide it @param {number} budget */
+    show: (text, budget) => {
+      const n = text?.trim().length ?? 0;
+      el.hidden = n <= budget;
+      el.textContent = el.hidden ? '' : `Past the budget: ${count(n)} characters, ${count(n - budget)} over the ${count(budget)} a minion's starting prompt allows for these instructions. Trim them, or have a minion raise the budget with the reason.`;
+    },
+  };
+}
 const notSaved = (/** @type {unknown} */ err) => (/** @type {{ status?: number, message?: string } | null} */ (err)?.status === 409 ? `Not saved: ${/** @type {Error} */ (err).message}.` : 'Not saved.');
 
 /** Main panel: edit the instructions every scheme shares. */
@@ -1265,6 +1278,7 @@ export function appInstructionsEditor() {
   const counter = h('span', { class: 'muted counter' });
   const aids = instructionAids(textarea, MAX_INSTRUCTIONS);
   const status = h('span', { class: 'muted', role: 'status' }, 'Loading…');
+  const budget = budgetNotice();
   const save = h('button', { type: 'button', disabled: true }, 'Save');
   const discard = h('button', { type: 'button', class: 'secondary', disabled: true }, 'Discard');
   const saved = () => appInstructions?.text ?? '';
@@ -1281,6 +1295,7 @@ export function appInstructionsEditor() {
   };
   textarea.addEventListener('input', () => {
     status.textContent = '';
+    budget.show(null, APP_TEXT_BUDGET);
     sync();
   });
   textarea.addEventListener('settings-refresh', sync);
@@ -1315,12 +1330,14 @@ export function appInstructionsEditor() {
       apply: () => {
         was = appInstructions;
         sending.sent();
-        show(mine, `Saved. Every scheme picks this up on its next turn. ${instructionCost(mine.text, APP_TEXT_BUDGET)}`);
+        show(mine, `Saved. Every scheme picks this up on its next turn. ${instructionCost(mine.text)}`);
+        budget.show(mine.text, APP_TEXT_BUDGET);
       },
       send: () => api('api/app/instructions', { method: 'PUT', body: { text: mine.text, was: sending.from } }).finally(sending.answered),
       undo: (err) => {
         sending.refused();
         show(/** @type {AppInstructions} */ (appInstructions === mine ? was : appInstructions), notSaved(err)); // someone's update, or a later save, stays
+        budget.show(null, APP_TEXT_BUDGET);
         loadHistory();
         const seen = appInstructions;
         if (/** @type {{ status?: number } | null} */ (err)?.status === 409)
@@ -1343,6 +1360,7 @@ export function appInstructionsEditor() {
   discard.onclick = () => {
     textarea.value = saved();
     status.textContent = '';
+    budget.show(null, APP_TEXT_BUDGET);
     sync();
   };
   const section = h(
@@ -1362,6 +1380,7 @@ export function appInstructionsEditor() {
     aids.el,
     textarea,
     h('div', { class: 'row instructions-actions' }, save, discard, status, h('span', { class: 'spacer' }), counter),
+    budget.el,
     repeats,
     h('div', { id: 'app-instructions-recent', class: 'settings-anchor' }, history),
     githubOwnerField(),
@@ -1452,6 +1471,7 @@ export function instructionsEditor() {
   const counter = h('span', { class: 'muted counter' });
   const aids = instructionAids(textarea, MAX_INSTRUCTIONS);
   const status = h('span', { class: 'muted', role: 'status' });
+  const budget = budgetNotice();
   const save = h('button', { type: 'button' }, 'Save');
   const discard = h('button', { type: 'button', class: 'secondary' }, 'Discard');
   const now = () => (/** @type {View} */ (view).project?.id === p.id ? /** @type {View} */ (view).project : p); // a save can outlast the page
@@ -1467,6 +1487,7 @@ export function instructionsEditor() {
   };
   textarea.addEventListener('input', () => {
     status.textContent = '';
+    budget.show(null, SCHEME_TEXT_BUDGET);
     sync();
   });
   textarea.addEventListener('settings-refresh', sync);
@@ -1481,7 +1502,8 @@ export function instructionsEditor() {
     const instructions = textarea.value;
     const sending = draft.begin();
     const shown = (/** @type {boolean} */ saved, /** @type {unknown} */ err) => {
-      status.textContent = saved ? `Saved. Minions pick this up on their next turn. ${instructionCost(instructions, SCHEME_TEXT_BUDGET)}` : notSaved(err);
+      status.textContent = saved ? `Saved. Minions pick this up on their next turn. ${instructionCost(instructions)}` : notSaved(err);
+      budget.show(saved ? instructions : null, SCHEME_TEXT_BUDGET);
       renderInstructionsHead();
       sync();
       if (!saved) loadHistory();
@@ -1494,6 +1516,7 @@ export function instructionsEditor() {
   discard.onclick = () => {
     textarea.value = now().instructions ?? '';
     status.textContent = '';
+    budget.show(null, SCHEME_TEXT_BUDGET);
     sync();
   };
 
@@ -1548,6 +1571,7 @@ export function instructionsEditor() {
     aids.el,
     textarea,
     h('div', { class: 'row instructions-actions' }, save, discard, status, h('span', { class: 'spacer' }), counter),
+    budget.el,
     repeats,
     h('div', { id: 'instructions-recent', class: 'settings-anchor' }, history),
     repoSetupCard(),

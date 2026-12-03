@@ -16,5 +16,14 @@ export function instructionCost(text, budget) {
   const tokens = Math.round(n / CHARS_PER_TOKEN);
   if (!tokens) return '';
   const cost = `These instructions are about ${tokens < 1000 ? tokens : `${(tokens / 1000).toFixed(1)}k`} tokens; each 1k costs about $27 a week across minions.`;
-  return budget && n > budget ? `${cost} They are past the ${budget.toLocaleString('en-US')} characters a minion's starting-prompt budget allows for them: trim them, or have a minion raise the budget with the reason.` : cost;
+  return budget ? `${cost}${overBudget(n, budget)}` : cost;
+}
+
+/**
+ * " They are past the 13,500 characters …" when n characters are past the budget, else ''.
+ * @param {number} n
+ * @param {number} budget
+ */
+export function overBudget(n, budget) {
+  return n > budget ? ` They are past the ${budget.toLocaleString('en-US')} characters a minion's starting-prompt budget allows for them: trim them, or have a minion raise the budget with the reason.` : '';
 }

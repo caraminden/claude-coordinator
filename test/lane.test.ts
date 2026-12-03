@@ -42,8 +42,8 @@ test('the affected map picks every test that reads a light path', () => {
     return [...r.stdout.matchAll(/^run\t(\S+)/gm)].map((m) => m[1]).sort();
   };
   assert.deepEqual(picked('README.md'), ['test/layout-map.test.ts']);
-  assert.deepEqual(picked('CLAUDE.md'), ['test/affected.test.ts', 'test/rule-homes.test.ts']);
-  assert.deepEqual(picked('.claude/rules/x.md'), ['test/frontmatter-strict.test.ts', 'test/rule-homes.test.ts']);
+  assert.deepEqual(picked('CLAUDE.md'), ['test/affected.test.ts', 'test/prompt-budget.test.ts', 'test/rule-homes.test.ts']);
+  assert.deepEqual(picked('.claude/rules/x.md'), ['test/frontmatter-strict.test.ts', 'test/prompt-budget.test.ts', 'test/rule-homes.test.ts']);
 });
 
 test('kit/ is the kit lane, with light paths beside it, but its land template is full', () => {

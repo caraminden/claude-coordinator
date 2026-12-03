@@ -19,6 +19,7 @@ import { androidEnvLater, AUTH_VARS, resolveClaudeLater, type TurnPlace } from '
 import type { Project, Ticket } from './db.ts';
 import { GLOBAL_OWNER } from './properties.ts';
 import { claudeConfigDir } from './sessions.ts';
+import { isTaskmasterOwn } from './memory-files.ts';
 import type { TripwireConfig } from './tripwire.ts';
 import { COPIES } from './tripwire-base.ts';
 import { hookRunMatchers, type HookRunConfig } from './hook-run.ts';
@@ -638,8 +639,8 @@ const modelTierRules = (kit: string) => ['briefing', 'subagents'].map((skill) =>
  * since `*` in a rule would also match `git -C x commit -m "fix log"`. Anything else that would ask
  * for approval is denied (test/coordinator-access.test.ts replays the calls that used to be).
  * Two more folders are added with no deny rule: the project's shared folder, which acceptEdits then
- * lets the coordinator write, and the repo's Claude Code memory. `memoryDir` is the Taskmaster's own
- * folder, its auto-memory, nested in the minions' one (#2652, memory-files.ts). Claude Code treats files
+ * lets the coordinator write, and the repo's Claude Code memory. `memoryDir` is the Taskmaster's auto-memory: its own
+ * folder nested in the minions' one once the scheme's notes are split, else the minions' (#2652, memory-files.ts). Claude Code treats files
  * under its config dir as sensitive: the auto-memory folder is writable as it is, and the minions' folder
  * around it only with an Edit allow rule as well as the added dir (Claude Code 2.1.335, tried with real
  * runs, 2026-12-03; the added dir alone asks, which a Taskmaster's turn can't answer).
@@ -669,7 +670,8 @@ export function coordinatorAccess(
   // included, outgrew Claude Code's 2 MiB cap on a settings file (Citadel had 661 folders, 10 open). The repo reads every branch.
   const ticketGit = openTickets ?? subdirs(ticketsDir);
   const gitDirs = [repoDir, ...(repoDir ? ticketGit : []), liveDir].filter((d): d is string => !!d);
-  const minionsMemory = memoryDir && dirname(memoryDir);
+  // Its own folder once the scheme's notes are split; until then the scheme's (memory-files.ts taskmasterMemory).
+  const minionsMemory = memoryDir && (isTaskmasterOwn(memoryDir) ? dirname(memoryDir) : memoryDir);
   const writable = [sharedDir, minionsMemory].filter((d): d is string => !!d);
   // Other schemes' folders sit in the data folder, already in readDirs; the contraptions' are read here (#656).
   const apps = everyScheme?.apps ?? [];

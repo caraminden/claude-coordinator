@@ -7,6 +7,7 @@
 // diff is what to review.
 import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { memoryDir } from '../src/memory-files.ts';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import type { TurnMachine } from '../src/prompts.ts';
@@ -103,6 +104,7 @@ type Launched = {
   notes: string[];
   spec: { args: string[]; env: Record<string, string>; pool: { script: string; systemdRun: string[] } };
   mcp: { mcpServers: { thread: { url: string } } };
+  settings: { autoMemoryDirectory?: string; autoMemoryEnabled?: boolean; permissions: { allow: string[] } };
 };
 interface Case {
   kind?: 'ticket' | 'coordinator';
@@ -263,25 +265,35 @@ test('every kind of turn is launched with exactly what the snapshot says', async
   for (const name of Object.keys(want)) assert.deepEqual(got[name], want[name], name);
 });
 
-// Claude Code's date line is in the turn's zone: UTC flips it at 4 PM PST, mid keepalive hours (#862). The server stays UTC.
-test("a Taskmaster's auto-memory is its own folder and a minion loads the scheme's, in a scheme that isn't Citadel (#2652)", async () => {
+test("a Taskmaster's auto-memory is the scheme's until its notes are split, then its own, and a minion loads the scheme's, in a scheme that isn't Citadel (#2652)", async () => {
   const project = store.createProject(`P${store.listProjects().length + 1}`, null);
   assert.notEqual(project.id, GLOBAL_OWNER);
-  store.setProjectRepoDir(project.id, join(root, 'repo-2652'));
-  const tm = await launch({ kind: 'coordinator', project: project.id });
+  const repo = join(root, 'repo-2652');
+  store.setProjectRepoDir(project.id, repo);
   const minions = '<ROOT>/host-claude/projects/<ROOT-AS-SLUG>-repo-2652/memory';
-  assert.equal(tm.settings.autoMemoryDirectory, `${minions}/taskmaster`, "the Taskmaster's MEMORY.md is its own, not the one every minion loads");
-  // It still writes the minions' notes: the folder added, and an Edit allow rule, which Claude Code needs under its config dir.
-  assert.ok(tm.settings.permissions.allow.includes(`Edit(/${minions}/**)`));
-  const args: string[] = tm.spec.args;
-  assert.ok(args.slice(args.indexOf('--add-dir') + 1).includes(minions), "the minions' folder is one of the added dirs");
   // A minion keeps Claude Code's own folder for its worktree, the scheme's (projects/<repo slug>/memory), with memory on.
   const minion = await launch({ project: project.id });
   assert.equal(minion.settings.autoMemoryDirectory, undefined);
   assert.notEqual(minion.settings.autoMemoryEnabled, false);
   assert.ok(!JSON.stringify(minion).includes('/memory/taskmaster'), "a minion's turn never names the Taskmaster's folder");
+  // Not split yet (another such scheme: one Taskmaster each): it keeps the notes it has, in the scheme's folder, as before.
+  const unsplit = store.createProject(`P${store.listProjects().length + 1}`, null);
+  store.setProjectRepoDir(unsplit.id, join(root, 'repo-2652-unsplit'));
+  const before = await launch({ kind: 'coordinator', project: unsplit.id });
+  assert.equal(before.settings.autoMemoryDirectory, '<ROOT>/host-claude/projects/<ROOT-AS-SLUG>-repo-2652-unsplit/memory', 'an unsplit scheme starts its Taskmaster on the notes it already has');
+  // The first approved move gives its own folder a MEMORY.md.
+  const own = join(memoryDir(process.env.CLAUDE_CONFIG_DIR!, repo), 'taskmaster');
+  mkdirSync(own, { recursive: true });
+  writeFileSync(join(own, 'MEMORY.md'), '- [Start limit](start-limit.md) - one at a time\n');
+  const tm = await launch({ kind: 'coordinator', project: project.id });
+  assert.equal(tm.settings.autoMemoryDirectory, `${minions}/taskmaster`, "the Taskmaster's MEMORY.md is its own, not the one every minion loads");
+  // It still writes the minions' notes: the folder added, and an Edit allow rule, which Claude Code needs under its config dir.
+  assert.ok(tm.settings.permissions.allow.includes(`Edit(/${minions}/**)`));
+  const args: string[] = tm.spec.args;
+  assert.ok(args.slice(args.indexOf('--add-dir') + 1).includes(minions), "the minions' folder is one of the added dirs");
 });
 
+// Claude Code's date line is in the turn's zone: UTC flips it at 4 PM PST, mid keepalive hours (#862). The server stays UTC.
 test("every turn runs on Pacific time, whatever the server's TZ is", () => {
   for (const tz of [undefined, 'UTC', 'Asia/Tokyo']) assert.equal(turnEnv({ ...process.env, TZ: tz }).TZ, 'America/Los_Angeles', String(tz));
 });

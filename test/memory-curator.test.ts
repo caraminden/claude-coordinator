@@ -350,10 +350,7 @@ test("a move is refused when the note's name is taken in the other folder, and s
   writeFileSync(join(tm, 'b.md'), "the Taskmaster's own b");
   const [minions, own] = await both(dir);
   assert.throws(() => checkChanges(minions, [{ action: 'move', file: 'b.md', reason: 'x' }], own), /taskmaster\/b.md already exists/);
-  assert.throws(
-    () => checkChanges(minions, [{ action: 'move', file: 'a.md', reason: 'x' }]),
-    (e: Error) => !/taskmaster/.test(e.message) || true,
-  );
+  assert.throws(() => checkChanges(minions, [{ action: 'move', file: 'a.md', reason: 'x' }]), /can't reach the Taskmaster's notes/);
   assert.throws(() => checkChanges(minions, [{ action: 'edit', file: 'taskmaster/b.md', text: 'x', reason: 'x' }]), /can't reach the Taskmaster's notes/);
   assert.throws(() => checkChanges(minions, [{ action: 'delete', file: 'taskmaster/../a.md', reason: 'x' }], own), /file must be/);
   assert.throws(
@@ -375,6 +372,26 @@ test("a move is refused when the note's name is taken in the other folder, and s
   assert.equal(out.changes[0].outcome, 'changed since');
   assert.equal(readFileSync(join(dir, 'a.md'), 'utf8'), A, 'nothing moved');
   assert.equal(readFileSync(join(tm, 'a.md'), 'utf8'), 'written since');
+});
+
+test('a move a killed run left half done (the new copy in, the old one still there) finishes on the next apply, and Put back still undoes it (#2652)', async () => {
+  const dir = setup();
+  const tm = join(dir, 'taskmaster');
+  mkdirSync(tm);
+  const [minions, own] = await both(dir);
+  const changes = checkChanges(minions, [{ action: 'move', file: 'a.md', reason: 'x' }], own);
+  const saved = saveFirst(dir, changes, new Set([1]));
+  // The killed run: its line and note went in, the old copy didn't go.
+  writeFileSync(join(tm, 'MEMORY.md'), `${changes[0].line}\n`);
+  writeFileSync(join(tm, 'a.md'), A);
+  const out = applyChanges(dir, changes, new Set([1]));
+  assert.equal(out.changes[0].outcome, 'applied');
+  assert.ok(!existsSync(join(dir, 'a.md')), 'the old copy went');
+  assert.equal(readFileSync(join(tm, 'a.md'), 'utf8'), A);
+  assert.equal(readFileSync(join(tm, 'MEMORY.md'), 'utf8').split('\n').filter(Boolean).length, 1, 'its line is not written twice');
+  restoreSaved(dir, saved);
+  assert.equal(readFileSync(join(dir, 'a.md'), 'utf8'), A, 'Put back brings it home');
+  assert.ok(!existsSync(join(tm, 'a.md')));
 });
 
 test('a note with no index line moves with one made from its frontmatter, so it lands reachable (#2652)', async () => {

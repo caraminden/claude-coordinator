@@ -3,8 +3,8 @@
 // read, edit and delete them here. Not src/memory.ts, which is search by meaning over chats.
 import { createHash, randomBytes } from 'node:crypto';
 import { closeSync, existsSync, lstatSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeSync } from 'node:fs';
-import { lstat, open, readdir, readFile, realpath, rename, rm } from 'node:fs/promises';
-import { join } from 'node:path';
+import { access, lstat, open, readdir, readFile, realpath, rename, rm } from 'node:fs/promises';
+import { basename, join } from 'node:path';
 import { projectSlug } from './sessions.ts';
 import { pacificDay } from './pacific.ts';
 
@@ -33,6 +33,20 @@ export interface MemoryLogin {
 export const memoryDir = (configDir: string, repoDir: string): string => join(configDir, 'projects', projectSlug(repoDir), 'memory');
 /** The Taskmaster's own memory folder inside one config dir: its auto-memory, which minions never load (#2652). */
 export const taskmasterMemoryDir = (configDir: string, repoDir: string): string => join(memoryDir(configDir, repoDir), TASKMASTER_SUB);
+/**
+ * The folder a Taskmaster's turn takes as its auto-memory: its own once the scheme's notes are split, which the first
+ * approved move gives a MEMORY.md (the memory curator's tidy), else the scheme's, as before #2652, so it never starts
+ * a turn without the notes it already has.
+ */
+export async function taskmasterMemory(configDir: string, repoDir: string): Promise<string> {
+  const own = taskmasterMemoryDir(configDir, repoDir);
+  return access(join(own, 'MEMORY.md')).then(
+    () => own,
+    () => memoryDir(configDir, repoDir),
+  );
+}
+/** Whether a Taskmaster's memory folder is its own (split) one rather than the scheme's. */
+export const isTaskmasterOwn = (dir: string): boolean => basename(dir) === TASKMASTER_SUB;
 
 /**
  * Every login's memory folders for a scheme, the minions' and the Taskmaster's (#2652): the one mapping (the decisions

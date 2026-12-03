@@ -799,7 +799,7 @@
      "mcp__coordinator"
     ]
    },
-   "autoMemoryDirectory": "<ROOT>/host-claude/projects/<ROOT-AS-SLUG>-repo/memory/taskmaster"
+   "autoMemoryDirectory": "<ROOT>/host-claude/projects/<ROOT-AS-SLUG>-repo/memory"
   },
   "mcp": {
    "mcpServers": {

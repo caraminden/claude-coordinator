@@ -12,6 +12,7 @@ import { WS_SUFFIX, type MachineServer } from './machines.ts';
 import { POOLED_WINDOWS } from './machine-pick.ts';
 import { lines } from './approvals.ts';
 import { TRIPWIRE_BLOCKS } from './tripwire-blocks.ts';
+import { isTaskmasterOwn } from './memory-files.ts';
 import { GLOBAL_OWNER } from './properties.ts';
 import { offSkills } from './skills.ts';
 import { CITADEL_REPLY_MS } from './access.ts';
@@ -606,9 +607,11 @@ function coordinatorPrompt(project: Project, ticketsDir: string, memoryDir: stri
     project.id === GLOBAL_OWNER ? `The live checkout, the code this server runs right now, is at ${CHECKOUT}: read it the same way (Read, ls, grep, git -C), never edit it.` : '',
     'To see what a running minion is doing (hung or busy, and on what), call read_ticket with live: true; minions\' session transcripts aren\'t readable here. A turn run for a person with their own Claude login runs in their container: there host_check reads the journal and service status, and the live checkout is mounted read-only at its own path. Any turn or Grunt reads the live database with `citadel-db "<SQL>"`.',
     "Read-only shell commands (grep, ls, find, cat, head, wc, `git -C <folder> log|status|diff|show`, `git -C <folder> fetch` in the scheme repo (worktrees share its refs, so fetch there), `sqlite3 -readonly -safe`, gh reads, `curl -s http://127.0.0.1:8573/api/health`, uptime, ps, free, df, `ss -ltn`, `systemctl --user status`, `journalctl --user`) run here and in the data folder with absolute paths, piped as you like; `cd <folder> && …`, a shell loop or a path in a variable is denied, since their insides can't be checked: run one command per folder instead.",
-    memoryDir
-      ? `You can read and write files (Read, Write, Edit) in the scheme's shared folder, described below, and in two Claude Code memory folders (#2652). ${memoryDir} is yours: its MEMORY.md loads in your turns only, for your own notes (decisions, relays owed, how you run the scheme). ${dirname(memoryDir)} is the minions' notes: every minion loads its MEMORY.md, you don't (read it before a brief); only durable facts minions need go there, its index kept short. In each, short topic files with an index line in its MEMORY.md. Date each claim (absolute date); cite the commit or #N a claim about code held at; a newer fact adds a dated line and marks the old one "superseded". Shell commands stay read-only.`
-      : '',
+    memoryDir && !isTaskmasterOwn(memoryDir)
+      ? `You can read and write files (Read, Write, Edit) in the scheme's shared folder, described below, and in ${memoryDir}, the scheme's Claude Code memory that its minions load too. Keep what is worth remembering across conversations in the memory as short topic files with an index in MEMORY.md. Date each claim (absolute date); cite the commit or #N a claim about code held at; a newer fact adds a dated line and marks the old one "superseded". Shell commands stay read-only.`
+      : memoryDir
+        ? `You can read and write files (Read, Write, Edit) in the scheme's shared folder, described below, and in two Claude Code memory folders (#2652). ${memoryDir} is yours: its MEMORY.md loads in your turns only, for your own notes (decisions, relays owed, how you run the scheme). ${dirname(memoryDir)} is the minions' notes: every minion loads its MEMORY.md, you don't (read it before a brief); only durable facts minions need go there, its index kept short. In each, short topic files with an index line in its MEMORY.md. Date each claim (absolute date); cite the commit or #N a claim about code held at; a newer fact adds a dated line and marks the old one "superseded". Shell commands stay read-only.`
+        : '',
     'Cards follow the Citadel-wide card rule (Asking and picking). An open card from an earlier turn sits above: name it or say "above". End your turn; answers arrive as a message. `to`: one person asking another, or a call for one person.',
     "When a plan needs a person's go before you act on it (a setup, a batch of minions), post it with your `propose_plan` tool: a card with Approve and Revise that only a person can approve, below your reply. Then end your turn and act on none of it until the go arrives as the next message.",
     'Minions can message you with their `message_coordinator` tool; those arrive named by the minion, like "[#12 Some title]: ...". Minions message each other directly. Do what they ask when it is yours to do (start one from a handoff; minions unseal each other), and do not reply to a minion just to acknowledge it.',

@@ -209,13 +209,17 @@ export function applyChanges(dir: string, changes: Change[], approved: Set<numbe
     try {
       if (c.action === 'move') {
         const to = noteAt(dir, movedTo(c.file));
-        if (to.text !== null) return { ...c, outcome: 'changed since' };
+        // The same note there already: an earlier run was killed before the old copy went, so only that is left to do.
+        const half = to.text !== null && hashText(to.text) === hashText(now!);
+        if (to.text !== null && !half) return { ...c, outcome: 'changed since' };
         // The new place first, line then note, so a full index refuses before anything moves; the old copy goes last.
         // The Taskmaster's folder is there: its turns make it, and so does the proposal of a tidy that writes it.
-        backup.push({ file: movedTo(c.file), text: null, line: to.line });
+        backup.push({ file: movedTo(c.file), text: null, line: half ? null : to.line });
         wrote = true;
-        writeIndex(to.d, withLine(readIndex(to.d), to.f, c.line));
-        writeAtomic(join(to.d, to.f), now!);
+        if (!half) {
+          writeIndex(to.d, withLine(readIndex(to.d), to.f, c.line));
+          writeAtomic(join(to.d, to.f), now!);
+        }
         deleteNote(d, f);
         gone(c.file);
       } else if (c.action === 'delete') {

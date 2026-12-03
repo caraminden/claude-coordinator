@@ -43,6 +43,10 @@ test("the coordinator adds the shared and minions' memory folders without denyin
   assert.ok(bash.every((r: string) => (r.startsWith('Bash(') || r.startsWith('Read(')) && !/\b(commit|push|checkout)\b/.test(r)));
   // Under ~/.claude, Claude Code writes its auto-memory folder as it is, and the minions' folder around it only with that Edit rule (#98, #2652).
   assert.equal(settings.autoMemoryDirectory, own);
+  // Before the scheme's notes are split it is the minions' folder, added once, as before #2652.
+  const unsplit = coordinatorAccess(repo, tickets, shared, memory);
+  assert.deepEqual(unsplit.addDirs, [repo, tickets, shared, memory]);
+  assert.equal(unsplit.settings.autoMemoryDirectory, memory);
 });
 
 test("the Taskmaster's old memory folds into the repo memory once, keeping what is there", () => {
@@ -80,6 +84,9 @@ test("only the coordinator is told about its memory folders; a minion is told it
   const minion = systemPrompt(project, ticket, null, shared, tickets, null);
   assert.ok(!minion.includes(memory));
   assert.match(minion, /Your Claude Code memory is the scheme's minions' notes, apart from the Taskmaster's: save a durable fact for the scheme there\./);
+  // Unsplit, its one memory is the scheme's, which minions load too.
+  const unsplit = systemPrompt(project, coordinator, null, shared, tickets, memory);
+  assert.ok(unsplit.includes(`${memory}, the scheme's Claude Code memory that its minions load too`) && !unsplit.includes('two Claude Code memory folders'));
 });
 
 test('the Shared group lists documents and pages only', async () => {

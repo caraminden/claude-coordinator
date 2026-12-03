@@ -656,7 +656,7 @@ test('memory notes are listed, saved and indexed, with no synchronous file call 
   const calls = await syncCallsUnder(dir, async () => {
     await saveNote(dir, 'a.md', '---\nname: A\n---\nnew');
     await indexNote(dir, 'a.md');
-    notes = (await readFolder({ label: 'x', dir, id: 'x', rel: 'x' }, () => false)).notes.length;
+    notes = (await readFolder({ label: 'x', kind: 'minions', dir, id: 'x', rel: 'x' }, () => false)).notes.length;
   });
   assert.deepEqual(calls, []);
   assert.equal(notes, 1);

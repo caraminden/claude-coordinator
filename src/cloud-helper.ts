@@ -407,7 +407,8 @@ function remember(cmd: string, seconds: number, code: number, book: string | nul
 /** A command through citadel-heavy: a PC's CI, GitHub's runners or perigee's slot. Its exit code (75: the server has it). */
 async function heavy(place: Exclude<Place, 'cloud'>, job: Job, on: (state: string, detail?: string) => void): Promise<number> {
   const args = place === 'home' ? ['--here', 'bash', '-c', job.cmd] : ['bash', '-c', job.cmd];
-  const env = { ...process.env, CITADEL_HEAVY_WHAT: whatOf(job.cmd), ...(place === 'github' ? { CITADEL_HEAVY_GITHUB: '1' } : {}) };
+  // --windows goes along (#2643): citadel-heavy keeps a job off a Windows-only workflow unless it was asked for.
+  const env = { ...process.env, CITADEL_HEAVY_WHAT: whatOf(job.cmd), ...(place === 'github' ? { CITADEL_HEAVY_GITHUB: '1' } : {}), ...(job.windows ? { CITADEL_HEAVY_WINDOWS: '1' } : {}) };
   // Its own process group, so a stop or the limit ends the command too, not only citadel-heavy: an orphan would hold
   // the pipe open and the step past its limit.
   const child = spawn(io.heavy, args, { cwd: io.cwd(), stdio: ['inherit', 'pipe', 'pipe'], env, detached: true });

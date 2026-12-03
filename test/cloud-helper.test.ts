@@ -75,7 +75,7 @@ const fakeHeavy = join(root, 'citadel-heavy');
 writeFileSync(
   fakeHeavy,
   `#!${process.execPath}
-require('node:fs').appendFileSync(${JSON.stringify(join(root, 'heavy.log'))}, JSON.stringify({ args: process.argv.slice(2), github: process.env.CITADEL_HEAVY_GITHUB ?? null, what: process.env.CITADEL_HEAVY_WHAT }) + '\\n');
+require('node:fs').appendFileSync(${JSON.stringify(join(root, 'heavy.log'))}, JSON.stringify({ args: process.argv.slice(2), github: process.env.CITADEL_HEAVY_GITHUB ?? null, windows: process.env.CITADEL_HEAVY_WINDOWS ?? null, what: process.env.CITADEL_HEAVY_WHAT }) + '\\n');
 if (process.env.FAKE_HEAVY_CHILD) require('node:child_process').spawn(process.execPath, [${JSON.stringify(join(root, 'grandchild.js'))}], { stdio: 'inherit' });
 if (process.env.FAKE_HEAVY_OUT !== '') process.stdout.write((process.env.FAKE_HEAVY_OUT ?? 'ran') + '\\n');
 setTimeout(() => process.exit(Number(process.env.FAKE_HEAVY_CODE || 0)), Number(process.env.FAKE_HEAVY_MS || 0));
@@ -90,7 +90,7 @@ fs.writeFileSync(${JSON.stringify(join(root, 'grandchild.pid'))}, String(process
 setTimeout(() => fs.writeFileSync(${JSON.stringify(join(root, 'grandchild.finished'))}, 'finished'), Number(process.env.FAKE_HEAVY_MS));
 `,
 );
-function heavyCalls(): { args: string[]; github: string | null; what: string }[] {
+function heavyCalls(): { args: string[]; github: string | null; windows: string | null; what: string }[] {
   if (!existsSync(join(root, 'heavy.log'))) return [];
   const text = readFileSync(join(root, 'heavy.log'), 'utf8'); // raw-read-ok: read only after the fake citadel-heavy has exited
   return text
@@ -348,6 +348,11 @@ test("a repo's .sh script or a bare bash command never goes to a scheme's Window
     asks.map((a) => a.workflow),
     [false, false, false, false, true, true],
     "the server's pick is told there's no CI place for it either",
+  );
+  assert.deepEqual(
+    heavyCalls().map((c) => c.windows),
+    [null, null, null, null, null, '1'],
+    'only the --windows job tells citadel-heavy it may go to a Windows-only workflow (#2643)',
   );
   assert.match(said.join('\n'), /its citadel-heavy workflow runs on Windows/);
   // Picked here (the server unread), with room on a Windows PC and the cloud on: a cloud session (Linux), else perigee.

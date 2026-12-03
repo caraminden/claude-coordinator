@@ -117,7 +117,11 @@ export function workflowOs(yml: string): CiOs | null {
   let linux = false;
   // The line and a block list under it (`runs-on:` then `- label` lines indented deeper).
   for (const m of yml.matchAll(/^([ \t]*)runs-on:(.*(?:\n\1[ \t]+-[ \t].*)*)/gm)) {
-    for (const word of m[2].toLowerCase().split(/[\s"'`,()[\]{}$|&=!]+/)) {
+    // A YAML comment (` #` to the line's end) names no runner.
+    for (const word of m[2]
+      .replace(/(^|\s)#.*$/gm, '')
+      .toLowerCase()
+      .split(/[\s"'`,()[\]{}$|&=!]+/)) {
       if (/^windows-/.test(word) || POOL_WINDOWS.test(word)) windows = true;
       else if (/^ubuntu-/.test(word) || POOL_LINUX.test(word)) linux = true;
     }
@@ -125,8 +129,25 @@ export function workflowOs(yml: string): CiOs | null {
   return windows === linux ? null : windows ? 'windows' : 'linux';
 }
 
-/** Whether this job may go to a Windows-only workflow: the turn asked for Windows (citadel-heavy --windows), or runs on Windows itself. */
-const wantsWindows = () => process.env.CITADEL_HEAVY_WINDOWS === '1' || process.platform === 'win32';
+/**
+ * Whether this job may go to a Windows-only workflow: the turn asked for Windows (citadel-heavy --windows, citadel-cloud
+ * run --windows), runs on Windows itself, or it is a ship's own light check (CITADEL_HEAVY_SHIP), which is built for its
+ * scheme's CI whatever it runs. A minion's lent machines don't count: Peek's minions get the Windows test box for
+ * screenshots and still run Linux suites.
+ */
+const wantsWindows = () => process.env.CITADEL_HEAVY_WINDOWS === '1' || process.env.CITADEL_HEAVY_SHIP === '1' || process.platform === 'win32';
+
+/** The workflow GitHub dispatches: the default branch's copy (origin's, else the local main), else the working copy's. */
+function dispatchedWorkflow(file: string): string {
+  for (const ref of ['origin/HEAD', 'origin/main', 'origin/master', 'main', 'master']) {
+    try {
+      return git('show', `${ref}:.github/workflows/${WORKFLOW}`);
+    } catch {
+      /* not on that ref */
+    }
+  }
+  return readFileSync(file, 'utf8');
+}
 
 /** The repo's slug and its workflow's runner OS when it can take this heavy job on CI; a Fallback says why not. */
 function checkout(): { slug: string; os: CiOs | null } {
@@ -150,7 +171,7 @@ function checkout(): { slug: string; os: CiOs | null } {
   // on a Windows pool runner): it stays off CI, so a Linux machine or perigee runs it, unless the turn asked for Windows.
   let os: CiOs | null = null;
   try {
-    os = workflowOs(readFileSync(file, 'utf8'));
+    os = workflowOs(dispatchedWorkflow(file));
   } catch {
     /* unreadable: as before, it goes */
   }
@@ -469,6 +490,8 @@ async function main(argv: string[]): Promise<number> {
       // Cancelled before any runner had it (by a person on GitHub): nothing ran, so it runs here.
       throw new Fallback(`the CI run ended ${run.conclusion} before a runner took it`);
     }
+    // A short job can start and end between two looks: it still says where it ran.
+    if (!started && job?.runner_name) say(`a runner took it (${job.runner_name}${poolSpot(job.runner_name)}) and it has ended`);
     started = true;
     const took = Math.round((Date.parse(job?.completed_at ?? '') - Date.parse(job?.started_at ?? '')) / 1000);
     // For the history line (#2109): a minute or more from the run's dispatch to a runner starting it is a wait for one.

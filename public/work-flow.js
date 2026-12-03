@@ -601,6 +601,6 @@ const how = (/** @type {FlowOk} */ data) =>
     h(
       'p',
       { class: 'look-prose muted small' },
-      'A refused ship is a hand-off that did not go through, kept in its chat since Nov 14, or a note of two failed ships, since Nov 19. A ship from before then, or one the minion ran itself, has none on record, so it reads "refusals not recorded" rather than as a first try. Why a minion closed is one word it or the Taskmaster says as it closes it, since Nov 25, or a person says in the list: done, replaced by another, or dropped on purpose. One with no word reads "not recorded", never guessed.',
+      'A refused ship is a hand-off that did not go through, kept in its chat since Nov 14, or a note of two failed ships, written from Nov 19 to Dec 3. A ship from before then, or one the minion ran itself, has none on record, so it reads "refusals not recorded" rather than as a first try. Why a minion closed is one word it or the Taskmaster says as it closes it, since Nov 25, or a person says in the list: done, replaced by another, or dropped on purpose. One with no word reads "not recorded", never guessed.',
     ),
   );

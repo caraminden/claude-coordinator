@@ -111,8 +111,13 @@ export function readBatches(text: string): SweepFile[] {
  * no flake.jsonl, so a batch has no detail. Null when the text is not that reply or names no batch.
  */
 export function replyBatches(reply: string): SweepFile[] | null {
-  if (!/^Cloud flake run at /.test(reply)) return null;
-  const rows = [...reply.matchAll(/^-\s*(\S+?):\s*([a-z]+),\s*(\d+)\s*of\s*(\d+)\s*failed,\s*(\d+)\s*s\s*$/gm)].map((m) => ({ file: m[1], verdict: m[2], failed: +m[3], copies: +m[4], seconds: +m[5], detail: '' }));
+  // Read with every space gone: the screen it is read off can wrap a line anywhere, and nothing in a line has a space of its own.
+  const lines = reply.split('\n').map((l) => l.replace(/\s+/g, ''));
+  if (!/^Cloudflakerunat/.test(lines[0])) return null;
+  const rows = lines.flatMap((l) => {
+    const m = /^-(.+?):([a-z]+),(\d+)of(\d+)failed,(\d+)s$/.exec(l);
+    return m ? [{ file: m[1], verdict: m[2], failed: +m[3], copies: +m[4], seconds: +m[5], detail: '' }] : [];
+  });
   const night = readNight({ sessions: 1, minutes: 0, files: rows }, null, 0);
   return typeof night === 'string' || !night.files.length ? null : night.files;
 }
@@ -201,7 +206,7 @@ async function session(p: Plan): Promise<Ran> {
       const reply = r && !r.is_error ? (r.result ?? '') : cut && id ? await io.readBack(job, id) : '';
       batches = replyBatches(reply);
       readBack = !!batches;
-      sha = /^Cloud flake run at ([0-9a-f]{40})/.exec(reply)?.[1] ?? sha;
+      sha = /^Cloudflakerunat([0-9a-f]{40}):/.exec(reply.split('\n')[0].replace(/\s+/g, ''))?.[1] ?? sha;
     }
     if (cut) return { batches, started: started || !!batches, minutes, sha, cut, readBack, error: batches ? null : 'no batch came back before the deadline' };
     return { batches, started: started || !!batches, minutes, sha, readBack, error: batches ? null : (r?.result ?? 'the session ended with no result').slice(0, 600) };
@@ -395,11 +400,11 @@ export async function sweep(n: number, copies: number, post: boolean): Promise<n
   const night = { sha: ran.sha, sessions: ran.started ? 1 : 0, minutes: ran.started ? ran.minutes : 0, files: ran.batches ?? [], error };
   if (!post) {
     console.log(`cloud-flake: not posted (--no-post): ${JSON.stringify(night)}`);
-    if (!ran.batches) console.log(failed(picks.length, error));
+    if (!ran.batches?.length) console.log(failed(picks.length, error));
     return error ? 1 : 0;
   }
   const saved = await io.post(night);
-  if (ran.batches) console.log(`cloud-flake: the night is on the Test health tab; ${saved.sightings} cloud sighting(s) recorded${error ? `; ${error}` : ''}`);
+  if (ran.batches?.length) console.log(`cloud-flake: the night is on the Test health tab; ${saved.sightings} cloud sighting(s) recorded${error ? `; ${error}` : ''}`);
   else console.log(failed(picks.length, error));
   return error ? 1 : 0;
 }

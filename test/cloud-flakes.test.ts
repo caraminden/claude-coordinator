@@ -10,6 +10,7 @@ import { Store } from '../src/db.ts';
 import { OUTSIDE_SWITCH } from '../src/sched-outside.ts';
 import { turnKey } from '../src/turn-keys.ts';
 import { FlakeFixes } from '../src/flake-fixes.ts';
+import { printedResult } from '../src/cloud-turn.mjs';
 import { cloudHelperRoutes } from '../src/routes/cloud-helpers.ts';
 import { projectRoutes } from '../src/routes/projects.ts';
 import { flakeBrief } from '../src/flakes.ts';
@@ -277,6 +278,8 @@ test("a session that can't push still sends its night home: the batches are read
     { file: 'test/c.test.ts', copies: 10, failed: 0, verdict: 'stopped', seconds: 1440, detail: '' },
   ]);
   assert.equal(replyBatches('Cloud flake run at abc:\n- test/a.test.ts: clean, 0 of 10 failed,14s')?.length, 1, 'a space the screen dropped at a wrap is no loss');
+  const wrapped = replyBatches('Cloud flake run at 39b637bd6d59ffa96b51 fad26ea36282fe2cc9e1:\n- test/instant-open -browser.test.ts: cle an, 0 of 1 0 failed, 24 4 s');
+  assert.deepEqual([wrapped?.[0].file, wrapped?.[0].copies, wrapped?.[0].seconds], ['test/instant-open-browser.test.ts', 10, 244], 'nor is a wrap inside a path or a number: nothing in a line has a space of its own');
   assert.equal(replyBatches('Cloud flake run at abc:\nNo batch ran.'), null, 'no batch is no result');
   assert.equal(replyBatches('No result from the cloud session after 40 minutes\n- test/a.test.ts: clean, 0 of 10 failed, 14 s'), null, "only the VM script's own reply is read");
   assert.equal(replyBatches('Cloud flake run at abc:\n- test/a.test.ts: odd, 0 of 10 failed, 14 s'), null, 'a verdict it never gives is not a batch');
@@ -339,6 +342,7 @@ esac
   const past = spawnSync('bash', ['tools/cloud-flake-vm.sh', 'finish', 'cloud/t1-late', String(Math.floor(Date.now() / 1000) - 1)], { cwd: work, env, encoding: 'utf8' });
   assert.equal(past.status, 0, past.stderr);
   assert.equal(git(origin, 'branch', '--list', 'cloud/t1-late'), '', 'past the deadline the tool has gone: no result branch left behind');
+  assert.equal(replyBatches(JSON.parse(printedResult(past.stdout) ?? '{}').reply ?? '')?.length, 7, 'but its result is printed: with its pushes failing, that is the only way home');
   const r = spawnSync('bash', ['tools/cloud-flake-vm.sh', 'finish', 'cloud/t1-z'], { cwd: work, env, encoding: 'utf8' });
   assert.equal(r.status, 0, r.stdout + r.stderr);
   const pushed = readBatches(git(origin, 'show', 'cloud/t1-z:.citadel/out/flake.jsonl'));
@@ -396,6 +400,12 @@ test('a sweep ends by its deadline: the batches back by then are posted as its n
     // 2026-12-02: a night with no batch back was filed as "nothing to report". It is the sweep failing, and its last line says so.
     assert.match(lines.at(-1) ?? '', /^cloud-flake: SWEEP FAILED: none of the 3 files was checked tonight \(cut short .*no batch came back before the deadline\)\. That is the sweep failing, not a quiet night/);
     assert.ok(!lines.some((l) => /0 cloud sighting/.test(l)), 'no line that reads as a quiet night');
+    Object.assign(io, { start: async (): Promise<Ran> => ({ batches: [], started: true, minutes: 9, sha: null, error: null }) });
+    const empty = mock.method(console, 'log', () => {});
+    assert.equal(await sweep(10, 10, true), 1);
+    const last = String(empty.mock.calls.at(-1)?.arguments[0]);
+    empty.mock.restore();
+    assert.match(last, /^cloud-flake: SWEEP FAILED: none of the 3 files was checked tonight/, 'a result that came home with no batch in it is the same failure');
     // The VM stopped starting batches and its result came home whole, just before the deadline: still cut short, by the clock.
     let clock = now;
     Object.assign(io, {
@@ -403,7 +413,7 @@ test('a sweep ends by its deadline: the batches back by then are posted as its n
       start: async (): Promise<Ran> => ((clock = now + 23 * 60_000), { batches: readBatches(`${JSON.stringify(row('test/a.test.ts', 'clean'))}\n`), started: true, minutes: 23, sha: null, error: null }),
     });
     await sweep(10, 10, true);
-    assert.match((posted[2] as { error: string }).error, /^cut short at the sweep's 25-minute deadline: 2 of 3 files/);
+    assert.match((posted.at(-1) as { error: string }).error, /^cut short at the sweep's 25-minute deadline: 2 of 3 files/);
   } finally {
     Object.assign(io, saved);
     env === undefined ? delete process.env.COORDINATOR_TOKEN : (process.env.COORDINATOR_TOKEN = env);

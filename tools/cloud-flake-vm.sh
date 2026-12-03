@@ -13,7 +13,7 @@
 #                                                      and no batch runs past <until> (epoch seconds): the tool collects then
 #   tools/cloud-flake-vm.sh finish <result branch> [<until>]
 #                                                      commit and push the results; past <until> nothing is pushed, as
-#                                                      the tool has collected the progress branch and gone
+#                                                      the tool has collected the progress branch and gone: they are printed
 #
 # Verdicts: clean (every copy passed), flaky (some failed, or all did and the file then passed alone), red (it failed alone too:
 # a plain red or the VM's own environment, no race), skipped (a test skipped here, so it proves nothing), stopped (over the limit).
@@ -99,7 +99,6 @@ case ${1:-} in
     ;;
   finish)
     branch=${2:?usage: cloud-flake-vm.sh finish <result branch> [<until>]}
-    if [ -n "${3:-}" ] && [ "$(date +%s)" -ge "$3" ]; then echo "cloud-flake-vm: past the sweep's deadline: the tool read the progress branch; nothing to push"; exit 0; fi
     touch "$results"
     SHA=$(git rev-parse HEAD) node -e '
       const fs = require("node:fs");
@@ -107,6 +106,9 @@ case ${1:-} in
       const reply = rows.length ? rows.map((r) => `- ${r.file}: ${r.verdict}, ${r.failed} of ${r.copies} failed, ${r.seconds} s`).join("\n") : "No batch ran.";
       fs.writeFileSync(".citadel/result.json", JSON.stringify({ reply: `Cloud flake run at ${process.env.SHA}:\n${reply}`, card: null, files: [process.argv[1]] }));
     ' "$results"
+    # Past the deadline the tool has read the progress branch and gone, so nothing is pushed; the result is still printed, for
+    # a session whose progress pushes never arrived: the tool reads it off the session (#2645).
+    if [ -n "${3:-}" ] && [ "$(date +%s)" -ge "$3" ]; then echo "cloud-flake-vm: past the sweep's deadline: nothing pushed; the result follows"; echo CITADEL-RESULT-BEGIN; cat .citadel/result.json; echo; echo CITADEL-RESULT-END; exit 0; fi
     git add -f .citadel/result.json "$results"
     git commit -qm "cloud flake results" --no-verify
     git push -q origin "HEAD:refs/heads/$branch" || { echo 'cloud-flake-vm: the push failed; the result follows'; echo CITADEL-RESULT-BEGIN; cat .citadel/result.json; echo; echo CITADEL-RESULT-END; exit 1; }

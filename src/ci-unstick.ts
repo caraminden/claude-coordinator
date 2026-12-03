@@ -45,6 +45,8 @@ export interface Unstuck {
   /** cancelled: waiting for GitHub to finish the cancel; rerun / dispatched: started again; failed: told to people; moved: GitHub started it first. */
   step: 'cancelled' | 'rerun' | 'dispatched' | 'failed' | 'moved';
   why?: string;
+  /** Told because PER_HOUR was hit: never cancelled, so it doesn't count toward it. */
+  limited?: true;
 }
 
 export interface UnstickDeps {
@@ -123,7 +125,8 @@ export async function unstick(slug: string, runs: Run[], had: Unstuck[], now: nu
     if (busy) continue;
     records.push(rec);
     // PER_HOUR already this hour on this workflow and branch: something GitHub-side keeps doing it.
-    if (records.filter((x) => x !== rec && x.workflow === rec.workflow && x.branch === rec.branch && x.step !== 'moved' && now - x.at < AGAIN_MS).length >= PER_HOUR) {
+    if (records.filter((x) => x !== rec && x.workflow === rec.workflow && x.branch === rec.branch && x.step !== 'moved' && !x.limited && now - x.at < AGAIN_MS).length >= PER_HOUR) {
+      rec.limited = true;
       fail(rec, `the limit of ${PER_HOUR} restarts an hour was hit: another run of ${rec.name} on ${rec.branch} stuck`, deps, save);
       continue;
     }
@@ -201,8 +204,8 @@ export function unstuckProblems(scheme: string, records: Unstuck[], runs: Run[])
         key: `unstick:${rec.run}`,
         title: `CI: run ${rec.run} (${rec.name} on ${rec.branch}) sat pending on GitHub with its concurrency group free, and Citadel couldn't start it again`,
         why: rec.why,
-        fix: `start it by hand: \`gh run rerun ${rec.run}\`, or cancel it and \`gh workflow run\` ${rec.name} on ${rec.branch}`,
-        plain: { what: `${scheme}'s ${rec.name} run on ${rec.branch} is stuck waiting on GitHub and needs a restart by hand`, next: `Re-run it on GitHub; this clears once it runs or a newer run on ${rec.branch} starts` },
+        fix: `start it by hand: \`gh run rerun ${rec.run}\` (cancel it first if it still waits), or cancel it and \`gh workflow run\` ${rec.name} on ${rec.branch}`,
+        plain: { what: `${scheme}'s ${rec.name} run on ${rec.branch} is stuck waiting on GitHub and needs a restart by hand`, next: `${r.status === 'pending' ? 'Cancel it, then re-run' : 'Re-run'} it on GitHub; this clears once it runs or a newer run on ${rec.branch} starts` },
       },
     ];
   });

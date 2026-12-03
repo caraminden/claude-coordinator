@@ -1,7 +1,7 @@
 // The MCP tools for a scheme's settings, instructions, properties, schedules and review set: definitions and handlers. mcp.ts keeps the tool lists and their order.
 import { APP_NAME } from './appname.ts';
 import { thrown } from './thrown.ts';
-import { instructionCost } from './prompt-cost.ts';
+import { APP_TEXT_BUDGET, instructionCost, SCHEME_TEXT_BUDGET } from './prompt-cost.ts';
 import { DONE_LINES } from './done-lines.ts';
 import { pacificDay } from './pacific.ts';
 import type { PropertyKey, RegistryReply, ProjectView, Counted, ReviewEntry } from './mcp-types.ts';
@@ -546,7 +546,7 @@ export async function runSchemeTool(name: string, args: Record<string, unknown>)
     case 'set_app_instructions': {
       const unchecked = await repeatsFirst('citadel', args);
       const app = await call<{ text: string }>('PUT', '/api/app/instructions', { text: wholeText(args) });
-      return (app.text ? `Saved (${app.text.length} characters). ${instructionCost(app.text)}` : `Cleared the ${APP_NAME}-wide instructions.`) + unchecked;
+      return (app.text ? `Saved (${app.text.length} characters). ${instructionCost(app.text, APP_TEXT_BUDGET)}` : `Cleared the ${APP_NAME}-wide instructions.`) + unchecked;
     }
     case 'review_set': {
       if (args.add) {
@@ -599,7 +599,7 @@ export async function runSchemeTool(name: string, args: Record<string, unknown>)
     case 'set_project_instructions': {
       const unchecked = await repeatsFirst('scheme', args);
       const project = await call<{ instructions: string }>('PATCH', `/api/projects/${C().PROJECT}`, { instructions: wholeText(args) });
-      return (project.instructions ? `Saved (${project.instructions.length} characters). ${instructionCost(project.instructions)}` : 'Cleared the scheme instructions.') + unchecked;
+      return (project.instructions ? `Saved (${project.instructions.length} characters). ${instructionCost(project.instructions, SCHEME_TEXT_BUDGET)}` : 'Cleared the scheme instructions.') + unchecked;
     }
     case 'edit_instructions': {
       const r = await call<{ held?: number; found?: string[]; href: string; id: number; saved: string; edits: number; length: number }>('POST', `/api/tickets/${C().TICKET}/edit-instructions`, { scope: args.scope, edits: args.edits, overlaps: Array.isArray(args.overlaps) ? args.overlaps : [] });

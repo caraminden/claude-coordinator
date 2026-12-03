@@ -8,7 +8,7 @@ import { openHash } from './core.js';
 import { renderSidebar } from './sidebar.js';
 import { optimistic } from './ui/optimistic.js';
 import { toast } from './ui/status.js';
-import { instructionCost } from './prompt-cost.js';
+import { APP_TEXT_BUDGET, instructionCost, SCHEME_TEXT_BUDGET } from './prompt-cost.js';
 import { hueRow, meter, pips, statTiles, toneChip } from './look.js';
 import { elsewhereRows, pickers } from './minion-rules.js';
 import { gloss } from './help-words.js';
@@ -1315,7 +1315,7 @@ export function appInstructionsEditor() {
       apply: () => {
         was = appInstructions;
         sending.sent();
-        show(mine, `Saved. Every scheme picks this up on its next turn. ${instructionCost(mine.text)}`);
+        show(mine, `Saved. Every scheme picks this up on its next turn. ${instructionCost(mine.text, APP_TEXT_BUDGET)}`);
       },
       send: () => api('api/app/instructions', { method: 'PUT', body: { text: mine.text, was: sending.from } }).finally(sending.answered),
       undo: (err) => {
@@ -1481,7 +1481,7 @@ export function instructionsEditor() {
     const instructions = textarea.value;
     const sending = draft.begin();
     const shown = (/** @type {boolean} */ saved, /** @type {unknown} */ err) => {
-      status.textContent = saved ? `Saved. Minions pick this up on their next turn. ${instructionCost(instructions)}` : notSaved(err);
+      status.textContent = saved ? `Saved. Minions pick this up on their next turn. ${instructionCost(instructions, SCHEME_TEXT_BUDGET)}` : notSaved(err);
       renderInstructionsHead();
       sync();
       if (!saved) loadHistory();

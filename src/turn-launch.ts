@@ -475,9 +475,10 @@ export const LEAN_CONTEXT = { syncClaudeAiSkills: false, disableClaudeAiConnecto
  * #760 adds four with no use in a week of turns, each with a Citadel twin: simplify (citadel:self-review),
  * fewer-permission-prompts (turns run without prompts), run (citadel-dev-copy) and security-review; then code-review
  * (2 uses, by Grunts; Cara's pick, 2026-11-15), whose reviews citadel:self-review does.
+ * #2650 adds claude-approvals (Claude Approvals policy files: no use in two weeks of every scheme's turns, ~0.2k tokens).
  * plugin-authoring (Delve's mods) and the rest stay on.
  */
-export const UNUSED_BUNDLED_SKILLS = Object.fromEntries(['update-config', 'schedule', 'loop', 'keybindings-help', 'workflow-authoring', 'init', 'simplify', 'fewer-permission-prompts', 'run', 'security-review', 'code-review'].map((n) => [n, 'off'])) as Record<string, 'off'>;
+export const UNUSED_BUNDLED_SKILLS = Object.fromEntries(['update-config', 'schedule', 'loop', 'keybindings-help', 'workflow-authoring', 'init', 'simplify', 'fewer-permission-prompts', 'run', 'security-review', 'code-review', 'claude-approvals'].map((n) => [n, 'off'])) as Record<string, 'off'>;
 export const TURN_SETTINGS = { autoCompactWindow: 250_000, bashOutputMaxChars: 12_000, skillOverrides: UNUSED_BUNDLED_SKILLS };
 /** A Taskmaster's compact window (#423): about 147k; #1920's 220k is minions' only. It hands off past FRESH_CONTEXT_TOKENS (turn end) or FRESH_IDLE_CONTEXT_TOKENS (idle) anyway. */
 export const TASKMASTER_COMPACT_WINDOW = 180_000;

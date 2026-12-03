@@ -3,9 +3,25 @@
 // tokens); #699 (2026-11-14) added the cache rewrites, about $20-25 a week per 1k in all, so the figure was $22; #1263 (2026-11-20) measured $27 for minions over two weeks of transcripts ($29 to $31 with Taskmasters). public/prompt-cost.js is the settings page's copy: mcp.ts runs from
 // a pinned copy that only follows './' imports. test/prompt-budget.test.ts keeps the two the same.
 
-/** "These instructions are about 2.9k tokens; …", or '' for empty text. Tokens guessed at 4 characters each. */
-export function instructionCost(text: string): string {
-  const tokens = Math.round(text.trim().length / 4);
+/**
+ * The longest Citadel-wide and scheme instructions the starting-prompt budget allows (#2650), in characters:
+ * test/prompt-budget.test.ts measures a minion's prompt with text this long, and a save past one says so.
+ * Citadel-wide: the live text on 2026-12-03 (18,157). Scheme: the longest scheme's, Delve's 10,123 (#415).
+ * Raising one is a one-line edit here with the reason in the commit message.
+ */
+export const APP_TEXT_BUDGET = 18_200;
+export const SCHEME_TEXT_BUDGET = 10_123;
+/** Characters per token in Citadel's prompt text: 2.5, measured on 2026-12-03 (#2650: the repo CLAUDE.md, 10,354 characters, was 4,152 tokens). */
+export const CHARS_PER_TOKEN = 2.5;
+
+/**
+ * "These instructions are about 7.3k tokens; …", or '' for empty text; with a budget, a line more when the text is past it.
+ * Tokens at CHARS_PER_TOKEN.
+ */
+export function instructionCost(text: string, budget?: number): string {
+  const n = text.trim().length;
+  const tokens = Math.round(n / CHARS_PER_TOKEN);
   if (!tokens) return '';
-  return `These instructions are about ${tokens < 1000 ? tokens : `${(tokens / 1000).toFixed(1)}k`} tokens; each 1k costs about $27 a week across minions.`;
+  const cost = `These instructions are about ${tokens < 1000 ? tokens : `${(tokens / 1000).toFixed(1)}k`} tokens; each 1k costs about $27 a week across minions.`;
+  return budget && n > budget ? `${cost} They are past the ${budget.toLocaleString('en-US')} characters a minion's starting-prompt budget allows for them: trim them, or have a minion raise the budget with the reason.` : cost;
 }

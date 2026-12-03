@@ -6,20 +6,28 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import type { Project, Ticket } from '../src/db-rows.ts';
 import { CHECKOUT, systemPrompt, turnContext, type TurnMachine } from '../src/prompts.ts';
+import { APP_TEXT_BUDGET, CHARS_PER_TOKEN, SCHEME_TEXT_BUDGET } from '../src/prompt-cost.ts';
 import { fake } from './typed.ts';
 
 // The starting prompt's size budget (#415): every API call re-reads it, so it only grows by decision.
 // Budgets are characters (minion 36,400 on 2026-11-18: #975 added the finishing-work lines, AG-01; Taskmaster 39,500 on 2026-11-19: #1030 added the .env grep habit; 39,700 the same day: #1056 added the design-brief ambition line; minion 37,000 and Taskmaster 40,100 the same day: #1043 added the Shipping line both read, path, go threshold and try-first, in place of each scheme's own shipping paragraph; Taskmaster 40,800 on 2026-11-19: #1154 added the rule-to-hook trigger) (about 4 per token), today's size plus 10% on 2026-11-08, lowered by each cut since (#760; Build 2, 2026-11-17). Raising one is a
 // one-line edit here with the reason in the commit message; then refresh the baseline with
 // PROMPT_BASELINE=write node --test test/prompt-budget.test.ts
+// #2650: each budget is Citadel's own prompt text (the old totals less the 11,664 and 10,123 they faked) plus the
+// Citadel-wide and scheme texts' own budgets (src/prompt-cost.ts), which the prompts below are measured with.
+const TEXTS = APP_TEXT_BUDGET + SCHEME_TEXT_BUDGET;
 const BUDGET = {
-  minion: 35_600 /* +100 on 2026-12-03 for the memory line, a durable fact for the scheme goes in the minions' notes (#2652; Cara, 2026-12-03, "separated out minion and taskmaster memories"); +200 on 2026-11-29 for the need line, a minion moving its next turns to where its command or folder is (machine needs N2, #2479; Cara, 2026-11-29); +200 on 2026-11-29 for the citadel-shot line, marked shots for click steps (#2449; Cara, 2026-11-29); +40 on 2026-11-25 for a whole /host/<name> in the tripwire line (#2070, Build 7 T8); +160 on 2026-11-25 for citadel-job and a wait the server takes over (#1890); +250 on 2026-11-22 for the callers-and-twins and no-multi-file-dump lines (#1644);  -1,096 on 2026-11-22: the citadel-heavy line moved to the kit's heavy-nudge hook (#1577); +450 on 2026-11-19 for the done-lines rule (#1115); +50 for the citadel-where line (#1122, Build 5); -1,750 on 2026-11-22: seven lines moved to their homes (#1574) */,
-  taskmaster: 42_950 /* +250 on 2026-12-03 for the two memory folders, which notes go where (#2652; Cara, 2026-12-03, "separated out minion and taskmaster memories"); +250 on 2026-11-29 for the needs line, create_ticket's and update_ticket's needs and runs_on (machine needs N2, #2479); +450 on 2026-11-26 for the cabals line, when to suggest a goal cabal and create its Overseer (#2095); +150 on 2026-11-24 for the mark_urgent line (#1888); +150 on 2026-11-24 for the dated, commit-cited memory line (#1806); +200 on 2026-11-24 for the effortName line, which marks a multi-minion goal for its retro (#1751); +100 for the ship-lessons line (#1119), +300 for the rule-to-hook trigger (#1154), +400 for the ship-line ordering rule (#1358), +100 for the proven-fix clause in the Shipping line (#1398), +200 for the start-everything line (#1488) */,
+  minion:
+    TEXTS +
+    13_813 /* +100 on 2026-12-03 for the memory line, a durable fact for the scheme goes in the minions' notes (#2652; Cara, 2026-12-03, "separated out minion and taskmaster memories"); +200 on 2026-11-29 for the need line, a minion moving its next turns to where its command or folder is (machine needs N2, #2479; Cara, 2026-11-29); +200 on 2026-11-29 for the citadel-shot line, marked shots for click steps (#2449; Cara, 2026-11-29); +40 on 2026-11-25 for a whole /host/<name> in the tripwire line (#2070, Build 7 T8); +160 on 2026-11-25 for citadel-job and a wait the server takes over (#1890); +250 on 2026-11-22 for the callers-and-twins and no-multi-file-dump lines (#1644);  -1,096 on 2026-11-22: the citadel-heavy line moved to the kit's heavy-nudge hook (#1577); +450 on 2026-11-19 for the done-lines rule (#1115); +50 for the citadel-where line (#1122, Build 5); -1,750 on 2026-11-22: seven lines moved to their homes (#1574) */,
+  taskmaster:
+    TEXTS +
+    21_163 /* +250 on 2026-12-03 for the two memory folders, which notes go where (#2652; Cara, 2026-12-03, "separated out minion and taskmaster memories"); +250 on 2026-11-29 for the needs line, create_ticket's and update_ticket's needs and runs_on (machine needs N2, #2479); +450 on 2026-11-26 for the cabals line, when to suggest a goal cabal and create its Overseer (#2095); +150 on 2026-11-24 for the mark_urgent line (#1888); +150 on 2026-11-24 for the dated, commit-cited memory line (#1806); +200 on 2026-11-24 for the effortName line, which marks a multi-minion goal for its retro (#1751); +100 for the ship-lessons line (#1119), +300 for the rule-to-hook trigger (#1154), +400 for the ship-line ordering rule (#1358), +100 for the proven-fix clause in the Shipping line (#1398), +200 for the start-everything line (#1488) */,
 };
 
-// Today's longest instructions: the Citadel-wide text (11,664) and Delve's scheme text (10,123).
-const app = 'x'.repeat(11_664);
-const project = fake<Project>({ id: 2, name: 'Citadel', instructions: 'y'.repeat(10_123), approval_rules: '', onboarding: 'done', repo_dir: '/repo' });
+// The longest instructions the budgets allow: the Citadel-wide text and a scheme's (#2650: the real Citadel-wide text, 18,157 on 2026-12-03, not 11,664).
+const app = 'x'.repeat(APP_TEXT_BUDGET);
+const project = fake<Project>({ id: 2, name: 'Citadel', instructions: 'y'.repeat(SCHEME_TEXT_BUDGET), approval_rules: '', onboarding: 'done', repo_dir: '/repo' });
 const minion = fake<Ticket>({ id: 929, number: 415, title: 'Prompt size budget check', kind: 'ticket', branch: 'ticket/415-prompt-size-budget-check' });
 // The Citadel scheme's Taskmaster prompt names the live checkout's path (prompts.ts CHECKOUT), so its length depended on where the
 // tests ran: a worktree's path and a CI runner's differ (#2172; #2158 passed here and ran 16 characters over in CI). Every length is
@@ -63,7 +71,7 @@ for (const role of ['minion', 'taskmaster'] as const) {
     assert.ok(
       size <= BUDGET[role],
       [
-        `A ${role}'s starting prompt is ${size} characters, over its budget of ${BUDGET[role]} (about ${Math.round((size - BUDGET[role]) / 4)} tokens over).`,
+        `A ${role}'s starting prompt is ${size} characters, over its budget of ${BUDGET[role]} (about ${Math.round((size - BUDGET[role]) / CHARS_PER_TOKEN)} tokens over).`,
         'Each 1k tokens in it costs about $27 a week. Trim it, or raise the budget in this file with the reason in the commit message.',
         'What grew since test/prompt-baseline.json:',
         ...growth(baseline[role], lineSizes(prompts[role])),
@@ -110,17 +118,22 @@ console.log(JSON.stringify({ checkout: CHECKOUT, prompt: systemPrompt(project, m
 test('saving instructions says what they cost, the same in the settings page and the Taskmaster tools', async () => {
   const { instructionCost } = await import('../src/prompt-cost.ts');
   const page = (await import('../public/prompt-cost.js')).instructionCost;
-  assert.equal(instructionCost('x'.repeat(11_664)), 'These instructions are about 2.9k tokens; each 1k costs about $27 a week across minions.');
-  assert.equal(instructionCost('x'.repeat(400)), 'These instructions are about 100 tokens; each 1k costs about $27 a week across minions.');
+  assert.equal(instructionCost('x'.repeat(11_664)), 'These instructions are about 4.7k tokens; each 1k costs about $27 a week across minions.');
+  assert.equal(instructionCost('x'.repeat(400)), 'These instructions are about 160 tokens; each 1k costs about $27 a week across minions.');
+  // #2650: past its budget, a save says so; at it, nothing more.
+  assert.equal(instructionCost('x'.repeat(APP_TEXT_BUDGET), APP_TEXT_BUDGET), instructionCost('x'.repeat(APP_TEXT_BUDGET)));
+  assert.match(instructionCost('x'.repeat(APP_TEXT_BUDGET + 1), APP_TEXT_BUDGET), /past the 18,200 characters a minion's starting-prompt budget allows/);
   assert.equal(instructionCost('  '), '');
-  for (const n of [0, 400, 11_664, 32_000]) assert.equal(page('x'.repeat(n)), instructionCost('x'.repeat(n)));
+  for (const n of [0, 400, 11_664, 32_000]) for (const b of [undefined, SCHEME_TEXT_BUDGET]) assert.equal(page('x'.repeat(n), b), instructionCost('x'.repeat(n), b));
+  const pageCopy = await import('../public/prompt-cost.js');
+  assert.deepEqual([pageCopy.APP_TEXT_BUDGET, pageCopy.SCHEME_TEXT_BUDGET, pageCopy.CHARS_PER_TOKEN], [APP_TEXT_BUDGET, SCHEME_TEXT_BUDGET, CHARS_PER_TOKEN]);
 });
 
 // The kit's skill and agent descriptions (#708): Claude Code lists every one in the prefix each call re-reads,
 // next to the built-in prompt, so they get a budget too. Characters of name + description, today's size
 // plus about 5% on 2026-11-14. This never asks for shorter text: a skill with a longer description is a
 // deliberate decision, made by raising the number with the reason in the commit message.
-const KIT_BUDGET = 11_000; // +150 on 2026-11-26 for citadel:cabal, the Overseer's steps, which replace the build minion's steps in prompts (#2095); +200 on 2026-11-24 for citadel:citadel-words, Citadel's glossary every scheme reads (#1773); +200 for the desktop-app skill (#1148, Build 6); +250 on 2026-11-19 for citadel:briefing (#1108); +300 for the trigger-eval descriptions (#1110); +200 on 2026-11-20 for the citadel:scout agent (#1156); +100 on 2026-11-23 for measured trigger fixes (#1744: research 55->85%, critique 60->87%)
+const KIT_BUDGET = 11_450; // +450 on 2026-12-03 for the repo's own every-scheme skill (413 characters), which Citadel's minions list too and the budget now counts (#2650); +150 on 2026-11-26 for citadel:cabal, the Overseer's steps, which replace the build minion's steps in prompts (#2095); +200 on 2026-11-24 for citadel:citadel-words, Citadel's glossary every scheme reads (#1773); +200 for the desktop-app skill (#1148, Build 6); +250 on 2026-11-19 for citadel:briefing (#1108); +300 for the trigger-eval descriptions (#1110); +200 on 2026-11-20 for the citadel:scout agent (#1156); +100 on 2026-11-23 for measured trigger fixes (#1744: research 55->85%, critique 60->87%)
 
 /** A skill's or agent's `name` and `description` frontmatter, a folded or plain description joined on one line. */
 function listing(file: string): string {
@@ -130,20 +143,29 @@ function listing(file: string): string {
   return `${name}: ${desc.replace(/\s*\n\s*/g, ' ').trim()}`;
 }
 
-test("the kit's skill and agent descriptions stay within their budget", () => {
+/** Every skill and agent a Citadel minion's skills list names: the kit's, and the repo's own (#2650: every-scheme). */
+function listedFiles(): URL[] {
   const kit = new URL('../kit/', import.meta.url);
-  const files = [
+  const own = new URL('../.claude/skills/', import.meta.url);
+  return [
     ...readdirSync(new URL('skills/', kit)).map((d) => new URL(`skills/${d}/SKILL.md`, kit)),
+    ...readdirSync(own).map((d) => new URL(`${d}/SKILL.md`, own)),
     ...readdirSync(new URL('agents/', kit))
       .filter((f) => f.endsWith('.md'))
       .map((f) => new URL(`agents/${f}`, kit)),
   ].filter((f) => existsSync(f));
-  const sizes = files.map((f) => ({ f: f.pathname.split('/kit/')[1], n: listing(f.pathname).length })).sort((a, b) => b.n - a.n);
+}
+const listed = (): number => listedFiles().reduce((s, f) => s + listing(f.pathname).length, 0);
+
+test("the skills list's descriptions, the kit's and the repo's own, stay within their budget", () => {
+  const sizes = listedFiles()
+    .map((f) => ({ f: f.pathname.replace(/^.*\/(kit|\.claude)\//, '$1/'), n: listing(f.pathname).length }))
+    .sort((a, b) => b.n - a.n);
   const total = sizes.reduce((s, x) => s + x.n, 0);
   assert.ok(
     total <= KIT_BUDGET,
     [
-      `The kit's skill and agent descriptions are ${total} characters, over their budget of ${KIT_BUDGET} (about ${Math.round((total - KIT_BUDGET) / 4)} tokens over).`,
+      `The skills list's descriptions (the kit's and the repo's own) are ${total} characters, over their budget of ${KIT_BUDGET} (about ${Math.round((total - KIT_BUDGET) / CHARS_PER_TOKEN)} tokens over).`,
       'Every minion API call re-reads them; each 1k tokens costs about $27 a week (#699: reads plus rewrites, measured by #1263). A longer description is a deliberate choice: raise KIT_BUDGET in this file with the reason in the commit message.',
       'Longest now:',
       ...sizes.slice(0, 5).map((x) => `  ${x.n} ${x.f}`),
@@ -187,4 +209,26 @@ test('the PR line says more only with an open PR', () => {
   for (const p of [without, withPr]) assert.equal(p.split('"[GitHub]: ..."').length, 2);
   assert.doesNotMatch(without, /ci-failures/);
   assert.match(withPr, /ci-failures/);
+});
+
+// The repo's CLAUDE.md (#2650): Claude Code puts it in every turn's first message, so every call re-reads it. 10,354
+// characters (4.2k tokens, measured) until #2650 moved Project facts' detail to .claude/rules/checks.md, which loads only
+// once a session opens code; 5,918 then, plus about 5%. Detail goes in a path-scoped rule or the doc that owns it
+// (.claude/rules/agent-docs.md); raising this is a one-line edit with the reason in the commit message.
+const CLAUDE_MD_BUDGET = 6_200;
+
+test("the repo's CLAUDE.md stays within its budget", () => {
+  const text = readFileSync(new URL('../CLAUDE.md', import.meta.url), 'utf8');
+  const sections = text
+    .split(/\n(?=## )/)
+    .map((s) => `  ${s.length} ${s.split('\n')[0]}`)
+    .sort((a, b) => Number(b.trim().split(' ')[0]) - Number(a.trim().split(' ')[0]));
+  assert.ok(
+    text.length <= CLAUDE_MD_BUDGET,
+    [
+      `CLAUDE.md is ${text.length} characters, over its budget of ${CLAUDE_MD_BUDGET} (about ${Math.round((text.length - CLAUDE_MD_BUDGET) / CHARS_PER_TOKEN)} tokens over).`,
+      'Every turn loads it. Move detail into a path-scoped rule (.claude/rules/) or the doc that owns it, or raise CLAUDE_MD_BUDGET with the reason in the commit message.',
+      ...sections,
+    ].join('\n'),
+  );
 });

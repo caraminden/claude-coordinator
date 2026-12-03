@@ -483,7 +483,7 @@ function build(id, name, data, retry, redraw) {
     );
     if (at) /** @type {HTMLElement | null} */ (legend.querySelector(`[data-hue="${at}"]`))?.focus({ preventScroll: true });
   };
-  const sum = h('p', { class: 'flow-words' }, ...summary(ms, shown.early));
+  const sum = h('p', { class: 'flow-words' }, ...summary(ms));
   const stage = h('div', { class: 'flow-stage' });
   if (st.table) {
     stage.append(
@@ -515,7 +515,7 @@ function build(id, name, data, retry, redraw) {
     /** @type {NonNullable<typeof map>} */ (map).draw();
     drawLegend();
     drawList();
-    sum.replaceChildren(...summary(ms, shown.early));
+    sum.replaceChildren(...summary(ms));
   };
   tab.show = () => show();
   drawLegend();
@@ -569,9 +569,8 @@ function whyOf(m) {
 /**
  * The sentence over the river.
  * @param {FlowMinion[]} ms
- * @param {boolean} early
  */
-function summary(ms, early) {
+function summary(ms) {
   const refused = ms.filter((m) => m.path === 'refused'),
     there = refused.filter((m) => m.end === 'late'),
     nothing = ms.filter((m) => m.end === 'nothing' || m.end === 'norepo'),
@@ -580,9 +579,7 @@ function summary(ms, early) {
   return [
     h('b', {}, num(ms.length)),
     ` ${ms.length === 1 ? 'minion' : 'minions'}, ${money(value(ms, 'cost'))}. `,
-    ...(refused.length
-      ? [h('b', {}, num(refused.length)), ` had two or more refused ships${there.length === refused.length ? ', and all of them still got there. ' : `, and ${num(there.length)} of those still got there. `}`]
-      : [early ? 'None is on record with two or more refused ships. ' : 'None had two or more refused ships. ']),
+    ...(refused.length ? [h('b', {}, num(refused.length)), ` had two or more refused ships${there.length === refused.length ? ', and all of them still got there. ' : `, and ${num(there.length)} of those still got there. `}`] : ['None is on record with two or more refused ships. ']),
     ...(nothing.length ? [h('b', {}, num(nothing.length)), ` ${nothing.length === 1 ? 'feature, fix or chore' : 'features, fixes and chores'} ${where}: ${money(value(nothing, 'cost'))}.`] : ['No feature, fix or chore closed with nothing on main and no word why.']),
     ...(why.length ? [' ', h('b', {}, num(why.length)), ` more ${why.length === 1 ? 'was' : 'were'} closed as ${listWords(wordsOf(why).filter((w) => why.some((m) => m.why === w)))}: ${money(value(why, 'cost'))}.`] : []),
   ];

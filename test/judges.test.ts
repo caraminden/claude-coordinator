@@ -78,7 +78,7 @@ const NOT_JUDGES: Record<string, { why: string; calls: number }> = {
 };
 
 /** The judges as they were at #1503: any other id starts log-only, until a recorded replay says it judges well. */
-const AT_1503 = ['deploy-watch', 'flake-counter', 'ci-red', 'ci-runners', 'ci-land-gate', 'ci-numbers', 'land-verdicts', 'tripwire', 'standing-checks', 'stall-signals', 'repeat-bugs', 'decision-copies', 'turn-placement', 'reaper', 'link-check', 'job-check', 'flail-brake', 'grunt-model', 'test-first', 'big-read'];
+const AT_1503 = ['deploy-watch', 'flake-counter', 'ci-red', 'ci-runners', 'ci-land-gate', 'ci-numbers', 'land-verdicts', 'tripwire', 'standing-checks', 'repeat-bugs', 'decision-copies', 'turn-placement', 'reaper', 'link-check', 'job-check', 'flail-brake', 'grunt-model', 'test-first', 'big-read'];
 
 function codeFiles(dir: string, out: string[] = []): string[] {
   for (const name of readdirSync(join(ROOT, dir))) {

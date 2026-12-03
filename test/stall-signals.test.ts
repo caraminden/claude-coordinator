@@ -59,7 +59,7 @@ test('a run that gave no exit code or no CI verdict has its own kind', () => {
   // A conflict the recorded fix resolved did not refuse the ship: what came after it did.
   const resolved = "CONFLICT (content): Merge conflict in a.ts\nland: the fix recorded ahead of time (git rerere, conflict prep) resolved the rebase's conflicts";
   assert.equal(refusalKind(`${resolved}\n${red}`, 1), 'own-test');
-  // Nor does a minion's own run that hits a conflict, or is cut off.
+  // A run the minion made itself is read from its text alone: a conflict, a cut-off.
   const own = 'tools/land.sh exited 1 (read its output: main only moved if it says so).';
   assert.equal(refusalKind(`${own}\nCONFLICT (content): Merge conflict in src/a.ts`), 'conflict');
   assert.equal(refusalKind(`${own}\n\n✖ test/a.test.ts › b${NO_CODE}`), 'cut-off');

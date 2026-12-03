@@ -25,7 +25,7 @@ const BUDGET = {
     21_163 /* +250 on 2026-12-03 for the two memory folders, which notes go where (#2652; Cara, 2026-12-03, "separated out minion and taskmaster memories"); +250 on 2026-11-29 for the needs line, create_ticket's and update_ticket's needs and runs_on (machine needs N2, #2479); +450 on 2026-11-26 for the cabals line, when to suggest a goal cabal and create its Overseer (#2095); +150 on 2026-11-24 for the mark_urgent line (#1888); +150 on 2026-11-24 for the dated, commit-cited memory line (#1806); +200 on 2026-11-24 for the effortName line, which marks a multi-minion goal for its retro (#1751); +100 for the ship-lessons line (#1119), +300 for the rule-to-hook trigger (#1154), +400 for the ship-line ordering rule (#1358), +100 for the proven-fix clause in the Shipping line (#1398), +200 for the start-everything line (#1488) */,
 };
 
-// The longest instructions the budgets allow: the Citadel-wide text and a scheme's (#2650: the real Citadel-wide text, 18,157 on 2026-12-03, not 11,664).
+// The longest instructions the budgets allow: the Citadel-wide text and a scheme's (#2650: the real Citadel-wide text's, 12,134 after its cut on 2026-12-03).
 const app = 'x'.repeat(APP_TEXT_BUDGET);
 const project = fake<Project>({ id: 2, name: 'Citadel', instructions: 'y'.repeat(SCHEME_TEXT_BUDGET), approval_rules: '', onboarding: 'done', repo_dir: '/repo' });
 const minion = fake<Ticket>({ id: 929, number: 415, title: 'Prompt size budget check', kind: 'ticket', branch: 'ticket/415-prompt-size-budget-check' });
@@ -122,7 +122,7 @@ test('saving instructions says what they cost, the same in the settings page and
   assert.equal(instructionCost('x'.repeat(400)), 'These instructions are about 160 tokens; each 1k costs about $27 a week across minions.');
   // #2650: past its budget, a save says so; at it, nothing more.
   assert.equal(instructionCost('x'.repeat(APP_TEXT_BUDGET), APP_TEXT_BUDGET), instructionCost('x'.repeat(APP_TEXT_BUDGET)));
-  assert.match(instructionCost('x'.repeat(APP_TEXT_BUDGET + 1), APP_TEXT_BUDGET), /past the 18,200 characters a minion's starting-prompt budget allows/);
+  assert.match(instructionCost('x'.repeat(APP_TEXT_BUDGET + 1), APP_TEXT_BUDGET), /past the 12,600 characters a minion's starting-prompt budget allows/);
   assert.equal(instructionCost('  '), '');
   for (const n of [0, 400, 11_664, 32_000]) for (const b of [undefined, SCHEME_TEXT_BUDGET]) assert.equal(page('x'.repeat(n), b), instructionCost('x'.repeat(n), b));
   const pageCopy = await import('../public/prompt-cost.js');

@@ -6,10 +6,11 @@
 /**
  * The longest Citadel-wide and scheme instructions the starting-prompt budget allows (#2650), in characters:
  * test/prompt-budget.test.ts measures a minion's prompt with text this long, and a save past one says so.
- * Citadel-wide: the live text on 2026-12-03 (18,157). Scheme: the longest scheme's, Delve's 10,123 (#415).
+ * Citadel-wide: 12,134 on 2026-12-03 plus about 4%, after #2650's cut from 17,909 (Cara picked "Apply it" on #2650's card).
+ * Scheme: the longest scheme's, Delve's 10,123 (#415).
  * Raising one is a one-line edit here with the reason in the commit message.
  */
-export const APP_TEXT_BUDGET = 18_200;
+export const APP_TEXT_BUDGET = 12_600;
 export const SCHEME_TEXT_BUDGET = 10_123;
 /** Characters per token in Citadel's prompt text: 2.5, measured on 2026-12-03 (#2650: the repo CLAUDE.md, 10,354 characters, was 4,152 tokens). */
 export const CHARS_PER_TOKEN = 2.5;

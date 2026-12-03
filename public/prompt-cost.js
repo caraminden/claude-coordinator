@@ -1,7 +1,7 @@
 // The settings page's copy of src/prompt-cost.ts (what standing instructions cost, #415); keep the two the same.
 
 /** The longest Citadel-wide and scheme instructions the starting-prompt budget allows (#2650; src/prompt-cost.ts says why). */
-export const APP_TEXT_BUDGET = 18_200;
+export const APP_TEXT_BUDGET = 12_600;
 export const SCHEME_TEXT_BUDGET = 10_123;
 /** Characters per token in Citadel's prompt text (#2650). */
 export const CHARS_PER_TOKEN = 2.5;

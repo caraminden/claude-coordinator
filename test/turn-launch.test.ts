@@ -264,6 +264,24 @@ test('every kind of turn is launched with exactly what the snapshot says', async
 });
 
 // Claude Code's date line is in the turn's zone: UTC flips it at 4 PM PST, mid keepalive hours (#862). The server stays UTC.
+test("a Taskmaster's auto-memory is its own folder and a minion loads the scheme's, in a scheme that isn't Citadel (#2652)", async () => {
+  const project = store.createProject(`P${store.listProjects().length + 1}`, null);
+  assert.notEqual(project.id, GLOBAL_OWNER);
+  store.setProjectRepoDir(project.id, join(root, 'repo-2652'));
+  const tm = await launch({ kind: 'coordinator', project: project.id });
+  const minions = '<ROOT>/host-claude/projects/<ROOT-AS-SLUG>-repo-2652/memory';
+  assert.equal(tm.settings.autoMemoryDirectory, `${minions}/taskmaster`, "the Taskmaster's MEMORY.md is its own, not the one every minion loads");
+  // It still writes the minions' notes: the folder added, and an Edit allow rule, which Claude Code needs under its config dir.
+  assert.ok(tm.settings.permissions.allow.includes(`Edit(/${minions}/**)`));
+  const args: string[] = tm.spec.args;
+  assert.ok(args.slice(args.indexOf('--add-dir') + 1).includes(minions), "the minions' folder is one of the added dirs");
+  // A minion keeps Claude Code's own folder for its worktree, the scheme's (projects/<repo slug>/memory), with memory on.
+  const minion = await launch({ project: project.id });
+  assert.equal(minion.settings.autoMemoryDirectory, undefined);
+  assert.notEqual(minion.settings.autoMemoryEnabled, false);
+  assert.ok(!JSON.stringify(minion).includes('/memory/taskmaster'), "a minion's turn never names the Taskmaster's folder");
+});
+
 test("every turn runs on Pacific time, whatever the server's TZ is", () => {
   for (const tz of [undefined, 'UTC', 'Asia/Tokyo']) assert.equal(turnEnv({ ...process.env, TZ: tz }).TZ, 'America/Los_Angeles', String(tz));
 });

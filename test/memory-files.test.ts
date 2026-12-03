@@ -3,26 +3,54 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { deleteNote, indexNote, memoryDir, noteWriteOn, memoryFolders, noteFile, readFolder, saveNote, staleFlags, type MemoryFolder } from '../src/memory-files.ts';
+import { deleteNote, indexNote, memoryDir, noteWriteOn, memoryFolders, taskmasterMemoryDir, noteFile, readFolder, saveNote, staleFlags, type MemoryFolder } from '../src/memory-files.ts';
 import { fake } from './typed.ts';
 
-test("memoryFolders maps a repo path to each login's projects/<slug>/memory, once per distinct dir", () => {
+test("memoryFolders maps a repo path to each login's projects/<slug>/memory and the Taskmaster's folder in it, once per distinct dir (#2652)", () => {
   const repo = '/home/cara/.local/share/claude-coordinator/projects/7/repo';
   const got = memoryFolders(repo, [
     { label: "The server's own login", configDir: '/h/.claude' },
     { label: 'Dev account 2', configDir: '/d/claude-accounts/1/2' },
     { label: 'same as first', configDir: '/h/.claude' },
   ]);
+  const rel = 'projects/-home-cara--local-share-claude-coordinator-projects-7-repo/memory';
   assert.deepEqual(
     got.map(({ id, ...f }) => f),
     [
-      { label: "The server's own login", rel: 'projects/-home-cara--local-share-claude-coordinator-projects-7-repo/memory', dir: '/h/.claude/projects/-home-cara--local-share-claude-coordinator-projects-7-repo/memory' },
-      { label: 'Dev account 2', rel: 'projects/-home-cara--local-share-claude-coordinator-projects-7-repo/memory', dir: '/d/claude-accounts/1/2/projects/-home-cara--local-share-claude-coordinator-projects-7-repo/memory' },
+      { label: "Minions' notes · The server's own login", kind: 'minions', rel, dir: `/h/.claude/${rel}` },
+      { label: "The Taskmaster's notes · The server's own login", kind: 'taskmaster', rel: `${rel}/taskmaster`, dir: `/h/.claude/${rel}/taskmaster` },
+      { label: "Minions' notes · Dev account 2", kind: 'minions', rel, dir: `/d/claude-accounts/1/2/${rel}` },
+      { label: "The Taskmaster's notes · Dev account 2", kind: 'taskmaster', rel: `${rel}/taskmaster`, dir: `/d/claude-accounts/1/2/${rel}/taskmaster` },
     ],
   );
-  assert.notEqual(got[0].id, got[1].id);
+  assert.equal(new Set(got.map((f) => f.id)).size, 4, 'every folder has its own id');
   assert.equal(memoryDir('/c', '/a/b'), '/c/projects/-a-b/memory');
+  assert.equal(taskmasterMemoryDir('/c', '/a/b'), '/c/projects/-a-b/memory/taskmaster');
   assert.deepEqual(memoryFolders(null, [{ label: 'x', configDir: '/c' }]), []);
+  // One login: the folders are named for people, with no login.
+  assert.deepEqual(
+    memoryFolders(repo, [{ label: 'only', configDir: '/h/.claude' }]).map((f) => f.label),
+    ["Minions' notes", "The Taskmaster's notes"],
+  );
+});
+
+test("the Taskmaster's folder reads as empty before its first turn makes it, and its notes stay out of the minions' folder (#2652)", async () => {
+  const root = mkdtempSync(join(tmpdir(), 'memfiles-'));
+  roots.push(root);
+  const [minions, tm] = memoryFolders('/some/repo', [{ label: 'one', configDir: root }]);
+  assert.equal((await readFolder(tm, () => false)).reachable, false, 'no scheme folder at all: not reachable');
+  mkdirSync(minions.dir, { recursive: true });
+  writeFileSync(join(minions.dir, 'a.md'), '---\nname: a\n---\nfor minions\n');
+  assert.deepEqual(await readFolder(tm, () => false), { id: tm.id, label: tm.label, kind: 'taskmaster', reachable: true, bytes: 0, notes: [], index: '' });
+  mkdirSync(tm.dir);
+  writeFileSync(join(tm.dir, 'b.md'), '---\nname: b\n---\nfor the Taskmaster\n');
+  writeFileSync(join(tm.dir, 'MEMORY.md'), '- [b](b.md)\n');
+  assert.deepEqual(
+    (await readFolder(minions, () => false)).notes.map((n) => n.file),
+    ['a.md'],
+  );
+  const own = await readFolder(tm, () => false);
+  assert.deepEqual([own.kind, own.notes.map((n) => [n.file, n.inIndex])], ['taskmaster', [['b.md', true]]]);
 });
 
 test('two accounts whose projects folder is one symlinked folder list it once (2ME9)', () => {
@@ -39,7 +67,7 @@ test('two accounts whose projects folder is one symlinked folder list it once (2
   ]);
   assert.deepEqual(
     got.map((f) => f.label),
-    ['one'],
+    ["Minions' notes", "The Taskmaster's notes"],
   );
   assert.equal(got[0].dir, memoryDir(join(root, 'one'), repo), "the path and id stay the first login's");
 });

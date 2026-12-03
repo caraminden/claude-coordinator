@@ -56,17 +56,21 @@ export function memoryFolders(repoDir: string | null, logins: MemoryLogin[], rea
     }
     if (seen.has(key)) continue;
     seen.add(key);
-    const rel = join('projects', projectSlug(repoDir), 'memory');
-    for (const [kind, d, r] of [
-      ['minions', dir, rel],
-      ['taskmaster', join(dir, TASKMASTER_SUB), join(rel, TASKMASTER_SUB)],
-    ] as const)
-      out.push({ label: l.label, kind, dir: d, id: createHash('sha1').update(d).digest('hex').slice(0, 12), rel: r });
+    const minions: MemoryFolder = { label: l.label, kind: 'minions', dir, id: folderId(dir), rel: join('projects', projectSlug(repoDir), 'memory') };
+    out.push(minions, taskmasterOf(minions));
   }
   // The login only when there are several pairs: one scheme on one login reads just "Minions' notes".
   const several = out.length > 2;
   return out.map((f) => ({ ...f, label: several ? `${KIND_LABEL[f.kind]} · ${f.label}` : KIND_LABEL[f.kind] }));
 }
+
+const folderId = (dir: string) => createHash('sha1').update(dir).digest('hex').slice(0, 12);
+
+/** The Taskmaster's folder of the same login, nested in a minions' folder (the curator's tidy reaches both through it). */
+export const taskmasterOf = (f: MemoryFolder): MemoryFolder => {
+  const dir = join(f.dir, TASKMASTER_SUB);
+  return { label: f.label, kind: 'taskmaster', dir, id: folderId(dir), rel: join(f.rel, TASKMASTER_SUB) };
+};
 
 /** memoryFolders with the links followed off the server's thread (#1980). */
 export async function memoryFoldersA(repoDir: string | null, logins: MemoryLogin[]): Promise<MemoryFolder[]> {

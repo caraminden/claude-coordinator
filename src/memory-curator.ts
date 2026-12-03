@@ -8,8 +8,9 @@ import { createHash } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
+import { AGENT_NAME } from './auth.ts';
 import { HttpError } from './http.ts';
-import { deleteNote, memoryFolders, noteFile, plain, readFolder, withoutLink, writeAtomic, type FolderView, type MemoryFolder, type MemoryLogin } from './memory-files.ts';
+import { deleteNote, frontmatter, memoryFolders, noteFile, plain, readFolder, taskmasterOf, withoutLink, writeAtomic, type FolderView, type MemoryFolder, type MemoryLogin } from './memory-files.ts';
 import { thrown } from './thrown.ts';
 
 /** How long an applied proposal's old notes are kept for Put back (Josh, 2026-11-19: "30 days"). */
@@ -18,8 +19,23 @@ export const KEEP_MS = 30 * 86_400_000;
 const INDEX_LINES = 200;
 const INDEX_BYTES = 25 * 1024;
 
-export const ACTIONS = ['edit', 'add', 'delete', 'index', 'flag'] as const;
+export const ACTIONS = ['edit', 'add', 'delete', 'index', 'flag', 'move'] as const;
 export type Action = (typeof ACTIONS)[number];
+
+/**
+ * A tidy covers both of a login's folders (#2652): a note in the Taskmaster's is named `taskmaster/<file>`, one in the
+ * minions' just `<file>`. A `move` takes a note (and its index line) to the other folder.
+ */
+// TASKMASTER_SUB's folder, spelled out: memory-files.ts and this file import each other (through sessions.ts), so its constant isn't set yet here.
+const TM = 'taskmaster/';
+/** Where a change's note lives: its folder under the tidy's (minions') folder, and its own file name there. */
+export const place = (dir: string, file: string): { d: string; f: string } => (file.startsWith(TM) ? { d: join(dir, TASKMASTER_SUB), f: file.slice(TM.length) } : { d: dir, f: file });
+/** The same note's name in the other folder: where a move takes it. */
+export const movedTo = (file: string): string => (file.startsWith(TM) ? file.slice(TM.length) : `${TM}${file}`);
+/** A change's note name, `taskmaster/` allowed: null when it isn't one (path tricks, an index). */
+const changeFile = (raw: unknown): string | null => (typeof raw === 'string' && raw.startsWith(TM) ? noteFile(raw.slice(TM.length)) && raw : noteFile(raw));
+/** The files a change writes: a move writes its note's new place too. */
+const touched = (c: Pick<Change, 'action' | 'file'>): string[] => (c.action === 'move' ? [c.file, movedTo(c.file)] : [c.file]);
 
 /** One change as a run proposes it. */
 export interface ProposedChange {
@@ -37,7 +53,7 @@ export interface Change {
   file: string;
   /** The new text (edit, add). */
   text: string | null;
-  /** The new MEMORY.md line (add, index, and optionally edit). */
+  /** The new MEMORY.md line (add, index, and optionally edit or move: a move's line goes in the other folder's index). */
   line: string | null;
   reason: string;
   /** The note's text and index line when proposed (null for an add, or a note with no line). */
@@ -76,50 +92,66 @@ export const hashText = (text: string): string => createHash('sha256').update(te
 /** The index line that links a note, or null. */
 export const lineFor = (index: string, file: string): string | null => index.split('\n').find((l) => l.includes(`](${file})`)) ?? null;
 
-/** A MEMORY.md line for `file`: one line, a markdown list item that links it. */
-function cleanLine(raw: unknown, file: string, i: number): string {
+/** A MEMORY.md line for `file`: one line, a markdown list item that links it (by its name in its own folder). */
+function cleanLine(raw: unknown, file: string, i: number, f = place('', file).f): string {
   if (typeof raw !== 'string') throw new HttpError(400, `Change ${i + 1} (${file}) needs line: its MEMORY.md line`);
   const line = raw.trim();
   if (line.includes('\n')) throw new HttpError(400, `Change ${i + 1} (${file}): line must be one line`);
-  if (!line.startsWith('- ') || !line.includes(`](${file})`)) throw new HttpError(400, `Change ${i + 1} (${file}): line must be a list item that links the note, like "- [Name](${file}) — what it holds"`);
+  if (!line.startsWith('- ') || !line.includes(`](${f})`)) throw new HttpError(400, `Change ${i + 1} (${file}): line must be a list item that links the note, like "- [Name](${f}) — what it holds"`);
   if (line.length > 300) throw new HttpError(400, `Change ${i + 1} (${file}): line is ${line.length} characters; keep it under about 150`);
   return line;
 }
 
 /**
- * A run's changes, checked against the folder as it is now: one change per note, notes that exist for everything but
- * an add, and only real changes. Throws a 400 naming the first bad change.
+ * A run's changes, checked against the folders as they are now (the minions' and, when given, the Taskmaster's, whose
+ * notes are named `taskmaster/<file>`): one change per note, notes that exist for everything but an add, a move's new
+ * place free, and only real changes. Throws a 400 naming the first bad change.
  */
-export function checkChanges(folder: FolderView, raw: unknown): Change[] {
+export function checkChanges(folder: FolderView, raw: unknown, taskmaster: FolderView | null = null): Change[] {
   if (!Array.isArray(raw) || !raw.length) throw new HttpError(400, 'changes must be a list of at least one change');
   if (raw.length > 300) throw new HttpError(400, 'At most 300 changes in one proposal');
-  const notes = new Map(folder.notes.map((n) => [n.file, n.text]));
+  const notes = new Map([...folder.notes.map((n) => [n.file, n.text] as const), ...(taskmaster?.notes ?? []).map((n) => [`${TM}${n.file}`, n.text] as const)]);
+  const indexOf = (file: string) => (file.startsWith(TM) ? (taskmaster?.index ?? '') : folder.index);
   const seen = new Set<string>();
   return raw.map((c: Record<string, unknown>, i): Change => {
     const action = c?.action as Action;
     if (!ACTIONS.includes(action)) throw new HttpError(400, `Change ${i + 1}: action must be one of ${ACTIONS.join(', ')}`);
     // MEMORY.md itself can only be flagged (a long or stale line no note owns): its lines change through each note's change.
-    const file = action === 'flag' && c.file === 'MEMORY.md' ? c.file : noteFile(c.file);
-    if (!file) throw new HttpError(400, `Change ${i + 1}: file must be a note's file name, like some-note.md (MEMORY.md only with flag)`);
-    if (seen.has(file)) throw new HttpError(400, `Change ${i + 1}: ${file} has two changes; make it one (an edit can change its text and its line)`);
-    seen.add(file);
+    const file = action === 'flag' && (c.file === 'MEMORY.md' || c.file === `${TM}MEMORY.md`) ? c.file : changeFile(c.file);
+    if (!file) throw new HttpError(400, `Change ${i + 1}: file must be a note's file name, like some-note.md, or ${TM}some-note.md for one in the ${AGENT_NAME}'s notes (MEMORY.md only with flag)`);
+    if (file.startsWith(TM) && !taskmaster) throw new HttpError(400, `Change ${i + 1}: this tidy can't reach the ${AGENT_NAME}'s notes`);
+    if (touched({ action, file }).some((t) => seen.has(t))) throw new HttpError(400, `Change ${i + 1}: ${file} has two changes; make it one (an edit can change its text and its line)`);
+    for (const t of touched({ action, file })) seen.add(t);
     const reason = typeof c.reason === 'string' ? c.reason.trim() : '';
     if (!reason || reason.length > 500) throw new HttpError(400, `Change ${i + 1} (${file}) needs a reason under 500 characters: people decide from it`);
-    const was = file === 'MEMORY.md' ? folder.index : (notes.get(file) ?? null);
+    const index = indexOf(file);
+    const was = place('', file).f === 'MEMORY.md' ? index : (notes.get(file) ?? null);
     if (action === 'add' ? was !== null : was === null) throw new HttpError(400, action === 'add' ? `Change ${i + 1}: ${file} already exists; edit it instead` : `Change ${i + 1}: there is no note ${file}`);
-    const wasLine = lineFor(folder.index, file);
+    if (action === 'move' && notes.has(movedTo(file))) throw new HttpError(400, `Change ${i + 1}: ${movedTo(file)} already exists, so ${file} can't move there; merge them with an edit and a delete instead`);
+    const wasLine = lineFor(index, place('', file).f);
     let text: string | null = null;
     let line: string | null = null;
     if (action === 'edit' || action === 'add') {
       if (typeof c.text !== 'string' || !c.text.trim() || c.text.length > 200_000) throw new HttpError(400, `Change ${i + 1} (${file}) needs text: the note's whole new text, under 200 KB`);
       text = c.text.endsWith('\n') ? c.text : `${c.text}\n`;
     }
-    if (action === 'add' || action === 'index' || (action === 'edit' && c.line !== undefined && c.line !== null && c.line !== '')) line = cleanLine(c.line, file, i);
+    const given = c.line !== undefined && c.line !== null && c.line !== '';
+    if (action === 'add' || action === 'index' || ((action === 'edit' || action === 'move') && given)) line = cleanLine(c.line, file, i);
     if (action === 'edit' && line === wasLine) line = null;
+    // A move keeps its index line unless it brings a new one; a note with none gets one made from its frontmatter, or it would land unreachable.
+    if (action === 'move' && line === null) line = wasLine ?? madeLine(file, was ?? '');
     if (action === 'edit' && text === was && line === null) throw new HttpError(400, `Change ${i + 1}: that is ${file} as it is now`);
     if (action === 'index' && line === wasLine) throw new HttpError(400, `Change ${i + 1}: that is ${file}'s line as it is now`);
     return { id: i + 1, action, file, text, line, reason, was, wasLine };
   });
+}
+
+/** An index line for a note that has none, from its frontmatter, as indexNote writes one. */
+function madeLine(file: string, text: string): string {
+  const f = place('', file).f;
+  const fm = frontmatter(text);
+  const name = (fm.name || f.replace(/\.md$/, '')).replace(/[[\]\n]/g, ' ');
+  return `- [${name}](${f})${fm.description ? ` — ${fm.description.replace(/\n/g, ' ')}` : ''}`;
 }
 
 /** MEMORY.md with `file`'s line set (replacing the first that links it, dropping any others) or, for null, removed. */
@@ -152,6 +184,11 @@ function writeIndex(dir: string, next: string) {
 
 const readIndex = (dir: string) => (plain(join(dir, 'MEMORY.md')) ? readFileSync(join(dir, 'MEMORY.md'), 'utf8') : '');
 const readNote = (dir: string, file: string) => (plain(join(dir, file)) ? readFileSync(join(dir, file), 'utf8') : null);
+/** A change's note and its index line, wherever it lives (`taskmaster/` or not), read from the tidy's folder. */
+const noteAt = (dir: string, file: string) => {
+  const { d, f } = place(dir, file);
+  return { d, f, text: readNote(d, f), line: lineFor(readIndex(d), f) };
+};
 
 /**
  * Apply the approved changes to the folder, in order. A change whose note moved on since it was proposed is skipped
@@ -163,23 +200,32 @@ export function applyChanges(dir: string, changes: Change[], approved: Set<numbe
   const out = changes.map((c): Change => {
     if (c.action === 'flag') return { ...c, outcome: 'noted' };
     if (!approved.has(c.id)) return { ...c, outcome: 'turned down' };
-    const now = readNote(dir, c.file);
-    const index = readIndex(dir);
-    const nowLine = lineFor(index, c.file);
+    const { d, f, text: now, line: nowLine } = noteAt(dir, c.file);
     if (c.action === 'add' ? now !== null : now === null || hashText(now) !== hashText(c.was ?? '')) return { ...c, outcome: 'changed since' };
-    // A line moved on too (someone added it to the index by hand): the line part would undo theirs.
-    if (c.line !== null && c.action !== 'add' && nowLine !== c.wasLine) return { ...c, outcome: 'changed since' };
+    // A line moved on too (someone added it to the index by hand): the line part would undo theirs. A move's line is for the other index.
+    if (c.line !== null && c.action !== 'add' && c.action !== 'move' && nowLine !== c.wasLine) return { ...c, outcome: 'changed since' };
     let wrote = false;
     try {
-      if (c.action === 'delete') {
-        deleteNote(dir, c.file);
+      if (c.action === 'move') {
+        const to = noteAt(dir, movedTo(c.file));
+        if (to.text !== null) return { ...c, outcome: 'changed since' };
+        // The new place first, line then note, so a full index refuses before anything moves; the old copy goes last.
+        // The Taskmaster's folder is there: its turns make it, and so does the proposal of a tidy that writes it.
+        backup.push({ file: movedTo(c.file), text: null, line: to.line });
+        wrote = true;
+        writeIndex(to.d, withLine(readIndex(to.d), to.f, c.line));
+        writeAtomic(join(to.d, to.f), now!);
+        deleteNote(d, f);
+        gone(c.file);
+      } else if (c.action === 'delete') {
+        deleteNote(d, f);
         wrote = true;
         gone(c.file);
       } else {
         // The line first: a full MEMORY.md refuses the change before its note is touched.
-        if (c.line !== null) writeIndex(dir, withLine(index, c.file, c.line));
+        if (c.line !== null) writeIndex(d, withLine(readIndex(d), f, c.line));
         wrote = c.line !== null;
-        if (c.text !== null) writeAtomic(join(dir, c.file), c.text);
+        if (c.text !== null) writeAtomic(join(d, f), c.text);
       }
       backup.push({ file: c.file, text: now, line: nowLine });
       return { ...c, outcome: 'applied' };
@@ -194,15 +240,22 @@ export function applyChanges(dir: string, changes: Change[], approved: Set<numbe
 
 /** What each approved change is about to replace, taken before any write so a kill mid-write still leaves Put back its copy (2ME7). */
 export function saveFirst(dir: string, changes: Change[], approved: Set<number>): Saved[] {
-  const index = readIndex(dir);
-  return changes.filter((c) => c.action !== 'flag' && approved.has(c.id)).map((c) => ({ file: c.file, text: readNote(dir, c.file), line: lineFor(index, c.file) }));
+  return changes
+    .filter((c) => c.action !== 'flag' && approved.has(c.id))
+    .flatMap(touched)
+    .map((file) => {
+      const { text, line } = noteAt(dir, file);
+      return { file, text, line };
+    });
 }
 
 /** Whether a change's write is on disk now: how a re-applied tidy tells a note an earlier, killed run wrote from one a person edited since. */
 function landed(dir: string, c: Change): boolean {
-  if (c.action === 'delete') return readNote(dir, c.file) === null;
-  if (c.text !== null && readNote(dir, c.file) !== c.text) return false;
-  return c.line === null || lineFor(readIndex(dir), c.file) === c.line;
+  const at = noteAt(dir, c.file);
+  if (c.action === 'delete') return at.text === null;
+  if (c.action === 'move') return at.text === null && noteAt(dir, movedTo(c.file)).text === c.was;
+  if (c.text !== null && at.text !== c.text) return false;
+  return c.line === null || at.line === c.line;
 }
 
 /**
@@ -214,12 +267,12 @@ export function mergeBackup(dir: string, changes: Change[], mine: Saved[], earli
   const first = new Map((earlier ?? []).map((s) => [s.file, s]));
   const keep = (s: Saved) => {
     const e = first.get(s.file);
-    const c = changes.find((x) => x.file === s.file);
+    const c = changes.find((x) => touched(x).includes(s.file));
     return e && !(c && c.outcome === 'changed since' && !landed(dir, c)) ? e : s;
   };
   const out = mine.map(keep);
   const have = new Set(out.map((s) => s.file));
-  for (const e of first.values()) if (!have.has(e.file) && changes.some((c) => c.file === e.file && (c.outcome === undefined || landed(dir, c)))) out.push(e);
+  for (const e of first.values()) if (!have.has(e.file) && changes.some((c) => touched(c).includes(e.file) && (c.outcome === undefined || landed(dir, c)))) out.push(e);
   return out;
 }
 
@@ -231,11 +284,12 @@ export function restoreSaved(dir: string, saved: Saved[], gone: (file: string) =
   let restored = 0;
   const failed: string[] = [];
   for (const s of saved) {
-    const path = join(dir, s.file);
+    const { d, f } = place(dir, s.file);
+    const path = join(d, f);
     try {
       if (existsSync(path) && !plain(path)) throw new Error('not a plain file');
       // The line first, as in applyChanges: a full MEMORY.md refuses before the note is touched.
-      writeIndex(dir, withLine(readIndex(dir), s.file, s.text === null ? null : s.line));
+      writeIndex(d, withLine(readIndex(d), f, s.text === null ? null : s.line));
       if (s.text === null) {
         if (existsSync(path)) {
           rmSync(path);
@@ -252,17 +306,16 @@ export function restoreSaved(dir: string, saved: Saved[], gone: (file: string) =
 
 /** The changes as the Memory page shows them: whether each note has moved on since, so a person sees it before approving. */
 export function withDrift(dir: string, changes: Change[]): (Change & { drifted: boolean })[] {
-  const index = readIndex(dir);
   return changes.map((c) => {
-    const now = readNote(dir, c.file);
-    const drifted = c.action === 'add' ? now !== null : now === null || hashText(now) !== hashText(c.was ?? '') || (c.line !== null && lineFor(index, c.file) !== c.wasLine);
+    const { text: now, line } = noteAt(dir, c.file);
+    const drifted = c.action === 'add' ? now !== null : now === null || hashText(now) !== hashText(c.was ?? '') || (c.action === 'move' ? noteAt(dir, movedTo(c.file)).text !== null : c.line !== null && line !== c.wasLine);
     return { ...c, drifted };
   });
 }
 
 /** A short count of a proposal's changes by kind, for the card and the page: "3 edits, 11 index lines, 2 deletes, 8 flags". */
 export function countLine(changes: Pick<Change, 'action'>[]): string {
-  const names: Record<Action, [string, string]> = { edit: ['edit', 'edits'], add: ['new note', 'new notes'], delete: ['delete', 'deletes'], index: ['index line', 'index lines'], flag: ['flag', 'flags'] };
+  const names: Record<Action, [string, string]> = { edit: ['edit', 'edits'], add: ['new note', 'new notes'], delete: ['delete', 'deletes'], index: ['index line', 'index lines'], flag: ['flag', 'flags'], move: ['move', 'moves'] };
   return ACTIONS.map((a) => [a, changes.filter((c) => c.action === a).length] as const)
     .filter(([, n]) => n)
     .map(([a, n]) => `${n} ${names[a][n === 1 ? 0 : 1]}`)
@@ -346,13 +399,21 @@ export class MemoryProposals {
   }
 }
 
-/** The folder a tidy works on: the scheme's reachable memory folder with the most notes (one per scheme in practice). */
+/**
+ * The folder a tidy works on: the scheme's reachable minions' folder with the most notes (one per scheme in practice).
+ * Its tidy reaches the Taskmaster's folder nested in it too (#2652), whose notes count here as well.
+ */
 export async function curatorTarget(repoDir: string | null, logins: MemoryLogin[]): Promise<{ folder: MemoryFolder; notes: number } | null> {
-  const views = await Promise.all(memoryFolders(repoDir, logins).map(async (folder) => ({ folder, view: await readFolder(folder, () => false) })));
+  const all = memoryFolders(repoDir, logins);
+  const count = async (f: MemoryFolder) => {
+    const view = await readFolder(f, () => false);
+    return view.reachable ? view.notes.length : null;
+  };
+  const counted = await Promise.all(all.filter((f) => f.kind === 'minions').map(async (folder) => ({ folder, mine: await count(folder), theirs: (await count(taskmasterOf(folder))) ?? 0 })));
   return (
-    views
-      .filter((f) => f.view.reachable)
-      .sort((a, b) => b.view.notes.length - a.view.notes.length)
-      .map(({ folder, view }) => ({ folder, notes: view.notes.length }))[0] ?? null
+    counted
+      .filter((c) => c.mine !== null)
+      .map(({ folder, mine, theirs }) => ({ folder, notes: mine! + theirs }))
+      .sort((a, b) => b.notes - a.notes)[0] ?? null
   );
 }

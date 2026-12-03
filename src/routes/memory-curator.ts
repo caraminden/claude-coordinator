@@ -1,12 +1,13 @@
 // The memory curator's routes (#1111): a run proposes with propose_memory, and a member either approves it all on the
 // card, which the run then applies with apply_memory (#1803), or picks change by change on the Memory page. Both write
 // through decideTidy, and Put back undoes an applied tidy for 30 days.
+import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { cardHref } from '../card-links.ts';
 import { memoryLogins } from '../decisions-load.ts';
 import { lineDiff } from '../instructions.ts';
-import { memoryFolders, noteWriteOn, readFolder } from '../memory-files.ts';
-import { applyChanges, checkChanges, curatorTarget, countLine, KEEP_MS, mergeBackup, restoreSaved, saveFirst, withDrift, type Change, type Proposal } from '../memory-curator.ts';
+import { KIND_LABEL, memoryFolders, noteWriteOn, readFolder, TASKMASTER_SUB, taskmasterOf } from '../memory-files.ts';
+import { applyChanges, checkChanges, curatorTarget, countLine, KEEP_MS, mergeBackup, movedTo, restoreSaved, saveFirst, withDrift, type Change, type Proposal } from '../memory-curator.ts';
 import { HttpError, json, readJson, type App, type Route } from '../http.ts';
 import type { Project } from '../db.ts';
 import { deliverAnswer, postPlan } from './tickets.ts';
@@ -21,6 +22,10 @@ export function tidyCard(app: App, p: Proposal): { id: number; card: { id?: stri
 }
 
 const NOTE_SAVING = 'A memory note is being saved right now. Try again in a moment.';
+/** A tidy writes the minions' folder and the Taskmaster's nested in it (#2652): a page save in either holds it off. */
+const saving = (dir: string) => noteWriteOn(dir) || noteWriteOn(join(dir, TASKMASTER_SUB));
+/** Which folder a moved note goes to, for people. */
+const moveTo = (file: string) => (movedTo(file).includes('/') ? KIND_LABEL.taskmaster : KIND_LABEL.minions).replace(/^The /, 'the ');
 
 /** Settle the proposal's card in the run's chat and tell the run, which then closes itself. */
 function settleCard(app: App, p: Proposal, status: 'approved' | 'rejected' | 'superseded', by: string, text: string | null) {
@@ -48,7 +53,7 @@ export function decideTidy(app: App, project: Project, p: Proposal, apply: numbe
   if (p.status !== 'open') throw new HttpError(409, p.status === 'superseded' ? 'A newer tidy replaced this one' : `${p.decided_by} already decided this tidy`);
   const folder = folderOf(app, project, p.folder);
   if (!folder && apply.length) throw new HttpError(409, 'The memory folder this tidy was for is gone');
-  if (folder && apply.length && noteWriteOn(folder.dir)) throw new HttpError(409, NOTE_SAVING);
+  if (folder && apply.length && saving(folder.dir)) throw new HttpError(409, NOTE_SAVING);
   // The old notes are stored before the first write: a kill between the writes and decide() still leaves Put back its copy (2ME7).
   if (folder && apply.length) app.store.memoryProposals.keepFirst(p.id, mergeBackup(folder.dir, p.changes, saveFirst(folder.dir, p.changes, new Set(apply)), p.backup));
   const done = folder ? applyChanges(folder.dir, p.changes, new Set(apply), (file) => app.store.deleteClaudeState(join(folder.rel, file))) : { changes: p.changes.map((c) => ({ ...c, outcome: c.action === 'flag' ? 'noted' : 'turned down' })), backup: [] };
@@ -65,7 +70,8 @@ export function decideTidy(app: App, project: Project, p: Proposal, apply: numbe
 /** One change as the page shows it: its diff, and whether its note moved on since. */
 const shown = (c: Change & { drifted?: boolean }) => ({
   ...c,
-  diff: c.action === 'index' ? lineDiff(c.wasLine ?? '', c.line ?? '') : c.action === 'flag' ? [] : lineDiff(c.was ?? '', c.action === 'delete' ? '' : (c.text ?? '')),
+  ...(c.action === 'move' ? { to: moveTo(c.file) } : {}),
+  diff: c.action === 'index' ? lineDiff(c.wasLine ?? '', c.line ?? '') : c.action === 'flag' || c.action === 'move' ? [] : lineDiff(c.was ?? '', c.action === 'delete' ? '' : (c.text ?? '')),
 });
 
 function view(app: App, project: Project) {
@@ -107,14 +113,17 @@ export const memoryCuratorRoutes: Route[] = [
       if (!t) throw new HttpError(404, 'This scheme has no memory folder Citadel can reach, so there is nothing to tidy: say so in one line and close yourself');
       const body = await readJson(req);
       if (Array.isArray(body.changes) && !body.changes.length) throw new HttpError(400, 'Nothing to propose: say so in one line and close yourself with close_self');
-      const changes = checkChanges(await readFolder(t.folder, () => false), body.changes);
+      const tm = taskmasterOf(t.folder);
+      const changes = checkChanges(await readFolder(t.folder, () => false), body.changes, await readFolder(tm, () => false));
+      // A tidy that writes the Taskmaster's folder finds it there when applied, before its first turn has made it (the apply can't await).
+      if (changes.some((c) => c.action === 'move' || c.file.startsWith(`${TASKMASTER_SUB}/`))) await mkdir(tm.dir, { recursive: true });
       const { proposal, superseded } = app.store.memoryProposals.create({ project_id: project.id, ticket_id: ticket.id, folder: t.folder.id, changes });
       // The run's own earlier proposal is settled but not told: "close yourself" would withdraw the card it just made (2ME2).
       for (const old of superseded) settleCard(app, old, 'superseded', 'Citadel', old.ticket_id === ticket.id ? null : `A newer memory tidy (from #${ticket.number}) replaced this one; nothing of yours was applied. Close yourself with close_self.`);
       const counts = countLine(changes);
       const event = postPlan(app, ticket.id, {
         summary: `Memory tidy: ${counts}`,
-        plan: changes.map((c) => `- **${c.action}** \`${c.file}\`: ${c.reason}`).join('\n'),
+        plan: changes.map((c) => `- **${c.action}** \`${c.file}\`${c.action === 'move' ? ` to ${moveTo(c.file)}` : ''}: ${c.reason}`).join('\n'),
         memory: { proposal: proposal.id, project: project.id, counts },
       });
       return json(res, 201, { proposal: proposal.id, href: cardHref(ticket, event.id), folder: t.folder.dir, counts });
@@ -174,7 +183,7 @@ export const memoryCuratorRoutes: Route[] = [
       if (!p.backup) throw new HttpError(409, p.restored_by ? `${p.restored_by} already put it back` : 'Its old notes are no longer kept (30 days)');
       const folder = folderOf(app, project, p.folder);
       if (!folder) throw new HttpError(409, 'The memory folder this tidy was for is gone');
-      if (noteWriteOn(folder.dir)) throw new HttpError(409, NOTE_SAVING);
+      if (saving(folder.dir)) throw new HttpError(409, NOTE_SAVING);
       const { restored, failed } = restoreSaved(folder.dir, p.backup, (file) => app.store.deleteClaudeState(join(folder.rel, file)));
       // Its copy stays until every note is back: putting one back twice writes the same text, so a retry is safe.
       if (failed.length) throw new HttpError(409, `Put back ${restored} of ${p.backup.length}; not ${failed.join(', ')}. Fix that and press Put back again.`);

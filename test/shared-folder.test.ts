@@ -18,6 +18,8 @@ const repo = join(root, 'projects', '2', 'repo');
 const tickets = join(root, 'projects', '2', 'tickets');
 const shared = projectSharedDir(root, 2);
 const memory = join(root, '.claude', 'projects', projectSlug(repo), 'memory');
+// The Taskmaster's own auto-memory, nested in the minions' folder (#2652).
+const own = join(memory, 'taskmaster');
 const project = fake<Project>({ id: 2, name: 'Demo', repo_dir: repo, instructions: '' });
 const ticket = fake<Ticket>({ id: 9, kind: 'ticket', number: 3, title: 'Try it', branch: 'ticket/3-try-it' });
 const coordinator = { ...ticket, kind: 'coordinator' as const };
@@ -26,8 +28,8 @@ test('Claude Code names the memory folder by turning every non-alphanumeric char
   assert.equal(projectSlug('/home/cara/.local/share/claude-coordinator/projects/2/repo'), '-home-cara--local-share-claude-coordinator-projects-2-repo');
 });
 
-test('the coordinator adds the shared and memory folders without denying edits there', () => {
-  const { addDirs, settings } = coordinatorAccess(repo, tickets, shared, memory);
+test("the coordinator adds the shared and minions' memory folders without denying edits there, and its own memory is its auto-memory (#2652)", () => {
+  const { addDirs, settings } = coordinatorAccess(repo, tickets, shared, own);
   assert.deepEqual(addDirs, [repo, tickets, shared, memory]);
   const { deny, allow } = settings.permissions;
   assert.deepEqual(
@@ -35,12 +37,12 @@ test('the coordinator adds the shared and memory folders without denying edits t
     [`Edit(/${repo}/**)`, `Edit(/${tickets}/**)`],
   );
   assert.ok(!deny.some((r: string) => r.includes(shared) || r.includes(memory)));
-  // Still no writing shell: besides the web tools (#210), the only rules are read-only Bash and Read ones (#483).
-  const bash = allow.filter((r: string) => r !== 'WebSearch' && r !== 'WebFetch');
-  assert.equal(bash.length, allow.length - 2);
+  // Still no writing shell: besides the web tools (#210) and the minions' notes, the only rules are read-only Bash and Read ones (#483).
+  const bash = allow.filter((r: string) => r !== 'WebSearch' && r !== 'WebFetch' && r !== `Edit(/${memory}/**)`);
+  assert.equal(bash.length, allow.length - 3);
   assert.ok(bash.every((r: string) => (r.startsWith('Bash(') || r.startsWith('Read(')) && !/\b(commit|push|checkout)\b/.test(r)));
-  // Claude Code refuses allow rules for files under ~/.claude; only its auto-memory folder is writable (#98).
-  assert.equal(settings.autoMemoryDirectory, memory);
+  // Under ~/.claude, Claude Code writes its auto-memory folder as it is, and the minions' folder around it only with that Edit rule (#98, #2652).
+  assert.equal(settings.autoMemoryDirectory, own);
 });
 
 test("the Taskmaster's old memory folds into the repo memory once, keeping what is there", () => {
@@ -72,9 +74,12 @@ test('without a repo there is no memory folder to add', () => {
   assert.deepEqual(addDirs, [tickets, shared]);
 });
 
-test('only the coordinator is told about its memory folder', () => {
-  assert.ok(systemPrompt(project, coordinator, null, shared, tickets, memory).includes(memory));
-  assert.ok(!systemPrompt(project, ticket, null, shared, tickets, null).includes('Claude Code memory'));
+test("only the coordinator is told about its memory folders; a minion is told its memory is the minions' notes (#2652)", () => {
+  const tm = systemPrompt(project, coordinator, null, shared, tickets, own);
+  assert.ok(tm.includes(`${own} is yours`) && tm.includes(`${memory} is the minions' notes`));
+  const minion = systemPrompt(project, ticket, null, shared, tickets, null);
+  assert.ok(!minion.includes(memory));
+  assert.match(minion, /Your Claude Code memory is the scheme's minions' notes, apart from the Taskmaster's: save a durable fact for the scheme there\./);
 });
 
 test('the Shared group lists documents and pages only', async () => {

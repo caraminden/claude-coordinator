@@ -51,6 +51,8 @@ export const tidyReason = (n) => (!n.inIndex ? 'Not in MEMORY.md, so sessions ne
 /** @type {Record<string, [string, string]>} */
 const ACTION = { edit: ['info', 'Edit'], add: ['ok', 'New note'], delete: ['danger', 'Delete'], index: ['violet', 'Index line'], flag: ['warn', 'Flag'], move: ['neutral', 'Move'] };
 /** Who loads each folder (#2652): the minions' index loads in every minion, the Taskmaster's only in its own turns. */
+/** @type {Record<string, string>} */
+const LOADS_AT = { minions: "MEMORY.md loads at every minion's start", taskmaster: "The Taskmaster's MEMORY.md loads at each of its turns" };
 const WHO_LOADS = { minions: 'Every minion of the scheme loads this index (MEMORY.md) at its start: keep it to facts minions use.', taskmaster: "Only the Taskmaster's turns load these notes; minions never see them." };
 
 /**
@@ -384,7 +386,7 @@ export function memoryPage() {
     const bytes = new TextEncoder().encode(f.index).length;
     const used = Math.max(lines / INDEX_LINES, bytes / INDEX_BYTES);
     meta.replaceChildren(
-      h('b', {}, 'MEMORY.md loads at every start'),
+      h('b', {}, LOADS_AT[f.kind ?? ''] ?? 'MEMORY.md loads at every start'),
       h('span', { class: 'memory-meter', 'data-hue': used > 0.8 ? 'waiting' : 'running' }, meter(used, `${lines} of ${INDEX_LINES} lines · ${kb(bytes)} of 25 KB`)),
       h('span', { class: 'memory-rest' }, h('b', {}, plural(ns.length, 'note')), ` (${kb(ns.reduce((/** @type {number} */ s, n) => s + n.bytes, 0))}) are read when needed`),
     );
@@ -476,11 +478,11 @@ export function memoryPage() {
         const el = h(
           'div',
           { class: 'memory-folder' },
-          f.kind && f.reachable ? h('p', { class: 'muted small' }, WHO_LOADS[f.kind]) : null,
+          f.kind && f.reachable ? h('p', { class: 'muted memory-who' }, WHO_LOADS[f.kind]) : null,
           !f.reachable
             ? emptyCard('Not reachable', 'This login has no memory folder for the scheme yet.', { mark: '!', hue: 'held' })
             : !f.notes.length
-              ? emptyCard('No notes in this folder', 'The Taskmaster and minions add them as they work.', { mark: '∅', hue: 'accent' })
+              ? emptyCard('No notes in this folder', f.kind === 'taskmaster' ? "Until a member approves a memory tidy that moves its notes here, the Taskmaster keeps using the minions' folder." : 'The Taskmaster and minions add them as they work.', { mark: '∅', hue: 'accent' })
               : KINDS.map(([k, label, hue, blurb]) => {
                   const ns = f.notes.filter((n) => kindOf(n) === k);
                   return ns.length ? group(f, k, label, hue, blurb, ns) : '';

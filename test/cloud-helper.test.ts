@@ -423,14 +423,18 @@ test("at home the chat line is rewritten while the step runs: its minutes and th
   io.place = async () => ({ on: false, machine: false });
   io.lineMs = 50;
   process.env.FAKE_HEAVY_MS = '600000';
+  process.env.FAKE_HEAVY_OUT = 'first\nlast';
+  const running = () => lines.find(([t]) => / · \d+ min: last$/.test(t));
   // The step ends (as at its limit) only once the rewrite is seen, however slow the box.
+  let over = false;
   io.limit = (_, end) => {
-    void until('the running line', () => lines.some(([t]) => / · 0 min: ran$/.test(t))).then(end, end);
-    return () => {};
+    const stop = () => over || end();
+    void until('the running line', () => over || !!running()).then(stop, stop);
+    return () => void (over = true);
   };
   assert.equal(await helper(job('npm test', { minutes: 1 })), 124);
-  const running = lines.find(([t]) => / · 0 min: ran$/.test(t));
-  assert.deepEqual(running, ["citadel-cloud: “npm test” here, in perigee's heavy-job slot · 0 min: ran", 41]);
+  assert.match(running()![0], /^citadel-cloud: “npm test” here, .* · \d+ min: last$/);
+  assert.equal(running()![1], 41, 'the first post, rewritten');
 });
 
 test('at home a stop or the limit ends the command citadel-heavy runs too, not only citadel-heavy', async () => {

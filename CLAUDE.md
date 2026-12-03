@@ -3,7 +3,7 @@
 Citadel: a shared web UI that runs headless Claude Code sessions as minions.
 What it does, its layout and how to run it: `README.md`. Where does X live: the "## Layout" table there (read on
 demand; `test/layout-map.test.ts` fails when a module under `src/`, `src/routes/`, `src/db/`, `public/` or `tools/` has no row). Node 24+ runs the TypeScript
-directly: no build step, and only dev dependencies.
+directly: no build step, and only dev dependencies (`package.json`).
 
 ## Working rules
 
@@ -73,8 +73,9 @@ skill step is skipped or uses its default. The detail behind these lines is in `
 
 The shared skills and agents are the Citadel kit (`kit/`, see its `README.md`), loaded in every turn of every
 scheme as `citadel:<name>`; third-party copies are listed in `kit/skills/THIRD_PARTY.md`. A fix to one lands here
-and reaches every scheme. This repo's one own skill is `.claude/skills/every-scheme`.
+and reaches every scheme. This repo's one own skill is `.claude/skills/every-scheme` (Citadel's minions only); it has no agents of its own.
+`.claude/rules/ponytail.md` loads whenever a session reads a code file (plugins can't carry rules).
 
 Rules for one area of the repo are path-scoped in `.claude/rules/` and load only when a session reads
 a matching file; editing this file or a rule: `.claude/rules/agent-docs.md`. `tools/doc-map.sh <doc>` prints
-a long doc's sections with their line ranges.
+a long doc's sections with their line ranges, for reading only the part you need.

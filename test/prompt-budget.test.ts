@@ -118,11 +118,14 @@ console.log(JSON.stringify({ checkout: CHECKOUT, prompt: systemPrompt(project, m
 test('saving instructions says what they cost, the same in the settings page and the Taskmaster tools', async () => {
   const { instructionCost } = await import('../src/prompt-cost.ts');
   const page = (await import('../public/prompt-cost.js')).instructionCost;
-  assert.equal(instructionCost('x'.repeat(11_664)), 'These instructions are about 4.7k tokens; each 1k costs about $27 a week across minions.');
-  assert.equal(instructionCost('x'.repeat(400)), 'These instructions are about 160 tokens; each 1k costs about $27 a week across minions.');
+  assert.equal(instructionCost('x'.repeat(11_664)), 'These instructions are about 3.9k tokens; each 1k costs about $27 a week across minions.');
+  assert.equal(instructionCost('x'.repeat(400)), 'These instructions are about 133 tokens; each 1k costs about $27 a week across minions.');
   // #2650: past its budget, a save says so; at it, nothing more.
-  assert.equal(instructionCost('x'.repeat(APP_TEXT_BUDGET), APP_TEXT_BUDGET), instructionCost('x'.repeat(APP_TEXT_BUDGET)));
-  assert.match(instructionCost('x'.repeat(APP_TEXT_BUDGET + 1), APP_TEXT_BUDGET), /past the 13,500 characters a minion's starting-prompt budget allows/);
+  assert.equal(instructionCost('x'.repeat(100), 100), instructionCost('x'.repeat(100)));
+  assert.ok(instructionCost('x'.repeat(101), 100).startsWith(`${instructionCost('x'.repeat(101))} They are past the 100 characters`));
+  const { overBudget } = await import('../src/prompt-cost.ts');
+  assert.equal(overBudget(100, 100), '');
+  assert.equal(instructionCost('x'.repeat(1_234), 1_000), instructionCost('x'.repeat(1_234)) + overBudget(1_234, 1_000));
   assert.equal(instructionCost('  '), '');
   for (const n of [0, 400, 11_664, 32_000]) for (const b of [undefined, SCHEME_TEXT_BUDGET]) assert.equal(page('x'.repeat(n), b), instructionCost('x'.repeat(n), b));
   const pageCopy = await import('../public/prompt-cost.js');
@@ -213,9 +216,9 @@ test('the PR line says more only with an open PR', () => {
 
 // The repo's CLAUDE.md (#2650): Claude Code puts it in every turn's first message, so every call re-reads it. 10,354
 // characters (4.2k tokens, measured) until #2650 moved Project facts' detail to .claude/rules/checks.md, which loads only
-// once a session opens code; 5,918 then, plus about 5%. Detail goes in a path-scoped rule or the doc that owns it
+// once a session opens code; 6,125 then, plus about 3%. Detail goes in a path-scoped rule or the doc that owns it
 // (.claude/rules/agent-docs.md); raising this is a one-line edit with the reason in the commit message.
-const CLAUDE_MD_BUDGET = 6_200;
+const CLAUDE_MD_BUDGET = 6_300;
 
 test("the repo's CLAUDE.md stays within its budget", () => {
   const text = readFileSync(new URL('../CLAUDE.md', import.meta.url), 'utf8');

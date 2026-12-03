@@ -1,7 +1,7 @@
 // The MCP tools for a scheme's settings, instructions, properties, schedules and review set: definitions and handlers. mcp.ts keeps the tool lists and their order.
 import { APP_NAME } from './appname.ts';
 import { thrown } from './thrown.ts';
-import { APP_TEXT_BUDGET, instructionCost, SCHEME_TEXT_BUDGET } from './prompt-cost.ts';
+import { APP_TEXT_BUDGET, instructionCost, overBudget, SCHEME_TEXT_BUDGET } from './prompt-cost.ts';
 import { DONE_LINES } from './done-lines.ts';
 import { pacificDay } from './pacific.ts';
 import type { PropertyKey, RegistryReply, ProjectView, Counted, ReviewEntry } from './mcp-types.ts';
@@ -605,7 +605,7 @@ export async function runSchemeTool(name: string, args: Record<string, unknown>)
       const r = await call<{ held?: number; found?: string[]; href: string; id: number; saved: string; edits: number; length: number }>('POST', `/api/tickets/${C().TICKET}/edit-instructions`, { scope: args.scope, edits: args.edits, overlaps: Array.isArray(args.overlaps) ? args.overlaps : [] });
       if (r.held)
         return `Nothing saved yet: the edit repeats what ${r.held === 1 ? 'one place already says' : `${r.held} places already say`}${r.found?.length ? ` (${r.found.join('; ')})` : ''}. A card asks the person to save anyway, work it in or cancel; its link is ${r.href}. Link every mention of it, e.g. [the card below](${r.href}). Its id is ${r.id}: if the edit is no longer wanted (you work it in another way, or a later edit replaces it), withdraw the card with settle_question question_id ${r.id}, or a person may still save it. End your turn; the answer comes as a message.`;
-      return `Saved the ${r.saved} Settings text (${r.edits} edit${r.edits === 1 ? '' : 's'}, ${r.length} characters). It shows in Settings and its history, and applies from each minion's next turn. Self-review it and label its risk like any instruction change.`;
+      return `Saved the ${r.saved} Settings text (${r.edits} edit${r.edits === 1 ? '' : 's'}, ${r.length} characters).${overBudget(r.length, args.scope === 'citadel' ? APP_TEXT_BUDGET : SCHEME_TEXT_BUDGET)} It shows in Settings and its history, and applies from each minion's next turn. Self-review it and label its risk like any instruction change.`;
     }
     case 'list_schedules': {
       const { schedules } = await call<{ schedules: ScheduleInfo[] }>('GET', `/api/projects/${C().PROJECT}/schedules`);

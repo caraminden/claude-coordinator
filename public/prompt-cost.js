@@ -3,8 +3,8 @@
 /** The longest Citadel-wide and scheme instructions the starting-prompt budget allows (#2650; src/prompt-cost.ts says why). */
 export const APP_TEXT_BUDGET = 13_500;
 export const SCHEME_TEXT_BUDGET = 10_123;
-/** Characters per token in Citadel's prompt text (#2650). */
-export const CHARS_PER_TOKEN = 2.5;
+/** Characters per token in instruction prose (#2650). */
+export const CHARS_PER_TOKEN = 3;
 
 /**
  * "These instructions are about 7.3k tokens; …", or '' for empty text; with a budget, a line more when the text is past it.

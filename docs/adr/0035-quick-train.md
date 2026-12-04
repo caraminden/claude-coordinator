@@ -33,3 +33,14 @@ Status: accepted, 2026-11-24; the gap train built and off, 2026-11-27 (#2243). M
   culprit, whose minion is told with the failing files, tagged urgent so its fix goes first, and the Taskmaster hears
   after 30 minutes. Red on the base is main's own: the Taskmaster's. Passing alone everywhere blames nobody. Reuses fast
   mode's pin, ledger and escalation (ADR 0011), not a second hold. Off, no line is written and nothing runs.
+- **The quick check burns in, before switching on (#2664):** the recount (#2661, `reports/quick-train-recount-2026-12-04.md`
+  in the shared folder) found 3 reds in a week the quick check would have let through, all burn-in (a new or changed
+  test failing as copies at once). Cara, 2026-12-04, on #2661's card, picked "Add that check first": "Stays off for now.
+  A minion makes the short check also run new and changed tests many times at once (a ship-pipeline change, so you'd
+  approve its ship), then you're asked to switch on. Who qualifies stays the same." So the quick check
+  (`tools/light-check-run.sh --burn-in`) runs `tools/burn-in.sh --ship <full top>` over every rider's change once its
+  affected run is green, the same pick full CI burns in. A failed copy is red on that file and pins the ship that changed
+  it, as any red; a file skipped, not started or stopped at its limit, or a burn-in past 240 s, is no verdict, so the
+  front goes on as a full train's front (#2661's pick, not Cara's). Its limit, `LAND_QUICK_LIMIT`, went from 720 s to
+  900 s for the burn-in's time. The light check runs without it. Switching on is still a person's
+  `touch` above.

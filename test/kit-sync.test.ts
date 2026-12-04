@@ -1060,7 +1060,7 @@ test('a held scheme is left out of a kit sync round: no check, no mail, and the 
     t.bump(2);
     await ks.poll();
     assert.equal(t.box.started, 0, 'no check starts for the held scheme');
-    assert.deepEqual(t.box.saved!.round!.schemes, [], 'it is not in the round at all');
+    assert.equal(t.box.saved!.round!.schemes.length, 0, 'it is not in the round at all');
     assert.deepEqual(t.box.mails, []);
     assert.equal(t.box.cards, 0);
     // The hold lifts; the next kit change merges from its last trailer, which it never got, so it takes v2's and v3's both.

@@ -1156,7 +1156,7 @@ test('a scheme paused while its only check runs is dropped with no card, note or
   }
 });
 
-test("pausing leaves a card someone already answered alone, and a ship in flight ends with one line in Citadel's chat (#2665)", async () => {
+test("pausing after a go leaves the answered card alone: nothing more is shipped to it, and Citadel's chat gets one line (#2665)", async () => {
   const { HostJobs } = await import('../src/host-job.ts');
   const root = mkdtempSync(join(tmpdir(), 'kit-sync-held-answered-'));
   const jobs = new HostJobs(() => false);
@@ -1169,7 +1169,7 @@ test("pausing leaves a card someone already answered alone, and a ship in flight
     await until('the check ends and the card is posted', async () => (await ks.poll(), t.box.cards === 1));
     await ks.decide({ ticket: 102, question: 'q1' }, 'Ship it', { id: 1, name: 'A' });
     held.on = true;
-    await until('the held ship ends', async () => (await ks.poll(), !['queued', 'shipping'].includes(t.box.saved!.round!.schemes[0].state)));
+    await until('the held ship is let go', async () => (await ks.poll(), !['queued', 'shipping'].includes(t.box.saved!.round!.schemes[0].state)));
     assert.deepEqual(t.box.settled, [], 'the answered card is not settled again');
     assert.equal(t.box.notes.filter((n) => /paused/.test(n)).length, 1);
     assert.deepEqual(t.box.mails, []);

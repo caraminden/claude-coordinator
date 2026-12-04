@@ -313,6 +313,8 @@ export interface Round {
   schemes: SchemeSync[];
   /** Citadel's card, once every check ended and one is green. */
   card?: Card;
+  /** A person answered Citadel's card, so a later pause (#2665) leaves it as they answered it. */
+  answered?: true;
   /** With nothing green, Citadel's chat was told where each stands instead. */
   told?: true;
 }
@@ -735,8 +737,8 @@ export class KitSync {
       await this.shipEnded(round, x, job.code, tail, f ? `${ci ? f.why : `${whatBroke(output)}.`} ${f.retry}` : undefined);
     }
     // Citadel's card with nothing left to ship because its schemes were paused: no one has anything to answer.
-    // Only an unanswered one: once someone said go, some entry carries who.
-    if (pulled && round.card && !round.schemes.some((x) => x.by || x.state === 'green' || x.state === 'checking')) {
+    // Only an unanswered one.
+    if (pulled && round.card && !round.answered && !round.schemes.some((x) => x.state === 'green' || x.state === 'checking')) {
       this.d.settle(round.card, 'Dropped: kit sync was paused for every scheme on it');
       round.card = undefined;
       round.told = true;
@@ -916,7 +918,9 @@ export class KitSync {
       let mine = isHome ? round!.schemes.filter((x) => x.state === 'green') : (round?.schemes.filter((x) => x.card?.question === card.question && (x.state === 'elsewhere' || x.state === 'failed')) ?? []);
       const held = this.held();
       // A scheme paused since the card went up (#2665) isn't shipped, whichever card is answered.
+      const paused = mine.filter((x) => held.has(x.project));
       mine = mine.filter((x) => !held.has(x.project));
+      if (!mine.length && paused.length) throw new Error(`Kit sync is paused for ${list(paused.map((x) => x.name))}, so nothing ships`);
       if (!round || !mine.length) throw new Error('This kit sync is no longer waiting: a newer kit change replaced it, or it already shipped');
       for (const x of mine) {
         if (choice === SHIP || choice === TRY_AGAIN) Object.assign(x, { state: 'queued', by, retry: undefined });
@@ -925,6 +929,7 @@ export class KitSync {
           await this.drop(x);
         }
       }
+      if (isHome) round.answered = true;
       this.d.save(s!);
       if (choice === TRY_AGAIN) {
         await this.advance(s!);

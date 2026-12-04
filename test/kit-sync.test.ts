@@ -1015,11 +1015,12 @@ test('a kit sync ship that parked while the runner pool held its CI ships again 
 // projects.kit_sync_hold set is left out of every round, and lifting it catches it up on the next kit change.
 function heldSync(root: string, jobs: KitSyncDeps['jobs'], held: { on: boolean }) {
   const kit = repo(root, 'kit');
-  const land1 = `${RECORDING_LAND}CHECK='true'\n`;
-  commit(kit, { [LAND.template]: land1 }, 'v1');
+  const land1 = `${RECORDING_LAND}CHECK='true'\n${lines(20).replaceAll('line', '# line')}`;
+  const first = commit(kit, { [LAND.template]: land1 }, 'v1');
   const projectsDir = join(root, 'projects');
-  commit(repo(projectsDir, '3/repo'), { [LAND.path]: land1 }, 'setup');
-  const box = { saved: undefined as KitSyncState | undefined, started: 0, mails: [] as string[], settled: [] as string[], cards: 0 };
+  // The scheme took v1 by an earlier sync (its trailer) and keeps an edit of its own.
+  commit(repo(projectsDir, '3/repo'), { [LAND.path]: edit(land1, 22, "# the scheme's own line") }, `Kit sync\n\n${TRAILER}: ${first}`);
+  const box = { saved: undefined as KitSyncState | undefined, started: 0, mails: [] as string[], settled: [] as string[], notes: [] as string[], cards: 0 };
   const watching = { start: (o: Parameters<typeof jobs.start>[0]) => (box.started++, jobs.start(o)), look: jobs.look.bind(jobs) };
   const mk = async () => {
     const { KitSync } = await import('../src/kit-sync.ts');
@@ -1040,11 +1041,13 @@ function heldSync(root: string, jobs: KitSyncDeps['jobs'], held: { on: boolean }
       canPush: async () => true,
       postCard: () => (box.cards++, `q${box.cards}`),
       settle: (_c: unknown, line: string) => box.settled.push(line),
-      note: () => {},
+      note: (_t: number, text: string) => box.notes.push(text),
       mail: (_t: number, text: string) => box.mails.push(text),
     } as never);
   };
-  const bump = (n: number) => commit(kit, { [LAND.template]: land1.replace('# v1', `# v${n}`) }, `v${n}`);
+  // Each version changes a line of its own and keeps the earlier ones'.
+  let now = land1;
+  const bump = (n: number) => commit(kit, { [LAND.template]: (now = edit(now, n * 4, `# kit v${n}`)) }, `v${n}`);
   return { kit, projectsDir, box, mk, bump };
 }
 
@@ -1073,7 +1076,8 @@ test('a held scheme is left out of a kit sync round: no check, no mail, and the 
       [['One', 'checking']],
     );
     const wt = join(t.projectsDir, '3', 'kit-sync');
-    assert.match(readFileSync(join(wt, LAND.path), 'utf8'), /^# v3$/m, "its file has the kit's newest, so what the hold skipped came with it");
+    const merged = readFileSync(join(wt, LAND.path), 'utf8');
+    for (const line of [/^# kit v2$/m, /^# kit v3$/m, /^# the scheme's own line$/m]) assert.match(merged, line, 'what the hold skipped came with the newest, over the trailer, and its own edit stays');
   } finally {
     await tidy(jobs, root);
   }
@@ -1120,7 +1124,7 @@ test('a scheme paused with its own card open has it settled, and its answer ship
     // As when Citadel's go couldn't push there: the scheme waits on a card of its own.
     Object.assign(t.box.saved!.round!.schemes[0], { state: 'elsewhere', by: { id: 1, name: 'A' }, card: { ticket: 103, question: 'own' } });
     held.on = true;
-    await assert.rejects(ks.decide({ ticket: 103, question: 'own' }, 'Ship it', { id: 1, name: 'A' }), /no longer waiting/);
+    await assert.rejects(ks.decide({ ticket: 103, question: 'own' }, 'Ship it', { id: 1, name: 'A' }), /paused for One/);
     await ks.poll();
     assert.equal(t.box.saved!.round!.schemes[0].state, 'dropped');
     assert.ok(t.box.settled.some((l) => /paused for One/.test(l)));
@@ -1146,6 +1150,28 @@ test('a scheme paused while its only check runs is dropped with no card, note or
     held.on = true;
     await until('the held check is dropped', async () => (await ks.poll(), t.box.saved!.round!.schemes[0].state === 'dropped'));
     assert.equal(t.box.cards, 0);
+    assert.deepEqual(t.box.mails, []);
+  } finally {
+    await tidy(jobs, root);
+  }
+});
+
+test("pausing leaves a card someone already answered alone, and a ship in flight ends with one line in Citadel's chat (#2665)", async () => {
+  const { HostJobs } = await import('../src/host-job.ts');
+  const root = mkdtempSync(join(tmpdir(), 'kit-sync-held-answered-'));
+  const jobs = new HostJobs(() => false);
+  try {
+    const held = { on: false };
+    const t = heldSync(root, jobs, held);
+    const ks = await t.mk();
+    await ks.poll();
+    t.bump(2);
+    await until('the check ends and the card is posted', async () => (await ks.poll(), t.box.cards === 1));
+    await ks.decide({ ticket: 102, question: 'q1' }, 'Ship it', { id: 1, name: 'A' });
+    held.on = true;
+    await until('the held ship ends', async () => (await ks.poll(), !['queued', 'shipping'].includes(t.box.saved!.round!.schemes[0].state)));
+    assert.deepEqual(t.box.settled, [], 'the answered card is not settled again');
+    assert.equal(t.box.notes.filter((n) => /paused/.test(n)).length, 1);
     assert.deepEqual(t.box.mails, []);
   } finally {
     await tidy(jobs, root);

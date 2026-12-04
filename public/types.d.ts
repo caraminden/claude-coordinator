@@ -217,7 +217,6 @@ export interface Scheme {
   msg_cold_min: number;
   msg_hold_h: number;
   msg_never_hold: string;
-  kit_sync_hold: number;
   rules_review: number;
   skills_off: string;
   onboarding: string;

@@ -30,8 +30,8 @@ function repo() {
   writeFileSync(join(dir, 'fake-ct'), '#!/usr/bin/env bash\necho "args $*"\nprintf \'%b\\n\' "$FAKE_CT_OUT"\nexit "$FAKE_CT_RC"\n', { mode: 0o755 });
   // Without NODE_TEST_CONTEXT, which would have the files' own `node --test` report to this runner instead of exiting red.
   const { NODE_TEST_CONTEXT: _, ...env } = process.env;
-  const run = (rc: number, out: string, extra: Record<string, string> = {}) => {
-    const r = spawnSync('bash', [script, base], { cwd: dir, encoding: 'utf8', env: { ...env, LIGHT_CHECK_TEST: join(dir, 'fake-ct'), LIGHT_CHECK_NODE: process.execPath, FAKE_CT_OUT: out, FAKE_CT_RC: String(rc), ...extra } });
+  const run = (rc: number, out: string, extra: Record<string, string> = {}, args: string[] = []) => {
+    const r = spawnSync('bash', [script, base, ...args], { cwd: dir, encoding: 'utf8', env: { ...env, LIGHT_CHECK_TEST: join(dir, 'fake-ct'), LIGHT_CHECK_NODE: process.execPath, FAKE_CT_OUT: out, FAKE_CT_RC: String(rc), ...extra } });
     assert.equal(r.status, 0, r.stderr);
     return { out: r.stdout, verdict: r.stdout.trim().split('\n').pop() };
   };
@@ -130,6 +130,46 @@ test("light-check-run: main's checkout reads the ship's packages, so a red needi
     writeFileSync(join(r.dir, 'node_modules', 'fakepkg', 'index.js'), 'module.exports = 1;\n');
     assert.equal(r.run(1, '✖ test/d.test.mjs:3 › pkg').verdict, 'light check: red: test/d.test.mjs');
     assert.ok(existsSync(join(r.dir, 'node_modules', 'fakepkg', 'index.js')), "removing main's checkout leaves the packages alone");
+  } finally {
+    r.done();
+  }
+});
+
+// #2664 (Cara, 2026-12-04, "Add that check first" on #2661's card): the quick train's check (--burn-in) burns in the
+// riders' tests once its run is green, as full CI does; a failed copy is red on that file, and a burn-in that skipped,
+// didn't start or stopped a file, or ran out of time, is no verdict, never green (#2661's pick). Without --burn-in (the
+// light check) it never runs. burn-in.sh is faked: it logs its args and prints FAKE_BURN_OUT, exiting FAKE_BURN_RC.
+test('light-check-run --burn-in: burns in after a green run, red on a failed copy, never green on a skip or a stop (#2664)', () => {
+  const r = repo();
+  try {
+    const log = join(r.dir, 'burn.log');
+    writeFileSync(join(r.dir, 'fake-burn'), `#!/usr/bin/env bash\necho "$* times=$BURN_IN_TIMES" >>${JSON.stringify(log)}\nsleep "\${FAKE_BURN_SLEEP:-0}"\nprintf '%b\\n' "$FAKE_BURN_OUT"\nexit "\${FAKE_BURN_RC:-0}"\n`, { mode: 0o755 });
+    const calls = () => (existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : []);
+    const burn = (out: string, rc = 0, extra: Record<string, string> = {}) => r.run(0, '✔ 3 passed', { LIGHT_CHECK_BURN: join(r.dir, 'fake-burn'), HOME: r.dir, FAKE_BURN_OUT: out, FAKE_BURN_RC: String(rc), ...extra }, ['--burn-in']);
+    // The light check: no burn-in, as before.
+    assert.equal(r.run(0, '✔ 3 passed', { LIGHT_CHECK_BURN: join(r.dir, 'fake-burn'), HOME: r.dir }).verdict, 'light check: green');
+    assert.deepEqual(calls(), [], 'without --burn-in it never runs');
+    // A red run: its verdict stands, and nothing is burned in.
+    assert.equal(r.run(1, '✖ test/c.test.mjs:2 › breaks', { LIGHT_CHECK_BURN: join(r.dir, 'fake-burn'), HOME: r.dir }, ['--burn-in']).verdict, 'light check: red: test/c.test.mjs');
+    assert.deepEqual(calls(), [], 'a red run is not burned in');
+
+    const green = burn('burn-in: 1 file(s), 10 copies of each at once\nburn-in: done in 12 s');
+    assert.equal(green.verdict, 'light check: green');
+    assert.deepEqual(calls(), [`--ship ${r.base} times=${join(r.dir, '.cache', 'citadel-burn-in-times.tsv')}`], "against main, keeping times where tests.yml's burn-in does");
+    assert.match(green.out, /^--- burn-in:\nburn-in: 1 file/m, 'its lines are shown');
+    assert.equal(burn('burn-in: this change adds or changes no test file, and no test is mapped to it or imports it: nothing to burn in').verdict, 'light check: green', 'nothing to burn in');
+
+    const red = burn(
+      'burn-in: test/b.test.mjs: failed in 4 of 10 copies at once (copies 1 2 5 9), in 20 s\nburn-in: test/c.test.mjs: failed in 10 of 10 copies at once (copies 1 2 3 4 5 6 7 8 9 10), in 3 s\nburn-in: NO VERDICT on test/a.test.mjs: stopped at the 135 s limit\nburn-in: refused: a copy of test/b.test.mjs failed',
+      1,
+    );
+    assert.equal(red.verdict, 'light check: red: test/b.test.mjs, test/c.test.mjs', 'a failed copy is red, past a file with no verdict');
+
+    assert.equal(burn('burn-in: NO VERDICT on test/a.test.mjs: stopped at the 135 s limit').verdict, 'light check: no verdict: the burn-in skipped or stopped a file (its lines above say which)');
+    assert.equal(burn('burn-in: SKIPPED test/a.test.mjs: the 135 s limit ran out before they could start').verdict, 'light check: no verdict: the burn-in skipped or stopped a file (its lines above say which)');
+    assert.equal(burn('burn-in: SKIPPED: no commit abc to compare with, so nothing was burned in').verdict, 'light check: no verdict: the burn-in skipped or stopped a file (its lines above say which)');
+    assert.equal(burn('burn-in: BURN_IN_CPUS must be a whole number, not x', 1).verdict, 'light check: no verdict: the burn-in failed (status 1) with no test file named');
+    assert.equal(burn('', 0, { FAKE_BURN_SLEEP: '5', LIGHT_CHECK_BURN_LIMIT: '1' }).verdict, 'light check: no verdict: the burn-in ran past 1s');
   } finally {
     r.done();
   }

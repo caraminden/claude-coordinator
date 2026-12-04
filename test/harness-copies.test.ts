@@ -105,7 +105,7 @@ const KEPT: Record<string, Record<string, number>> = {
     'test/land-verdicts.test.ts': 1,
     'test/land.test.ts': 2,
     'test/launch-plan.test.ts': 1,
-    'test/light-check-run.test.ts': 4,
+    'test/light-check-run.test.ts': 5, // fake citadel-test, npm and burn-in.sh: bash stand-ins for tools, not Claude
     'test/light-check-stop.test.ts': 2,
     'test/light-effort.test.ts': 1,
     'test/machine-agent-jobs.test.ts': 1, // a wsl.exe that hands the worker's podman calls on to the file's fake podman: no shared helper plays wsl.exe

@@ -25,7 +25,7 @@ test('gap train: the qualifying ships waiting behind a full train ship right aft
   // The check ran once, on the quick train's top, against the full train's top.
   const calls = quickCalls(l.r.dir);
   assert.equal(calls.length, 1, calls.join('\n'));
-  assert.match(calls[0], new RegExp(`^head f6.txt: 6 [0-9a-f]{40} args bash tools/light-check-run.sh ${top2()}$`));
+  assert.match(calls[0], new RegExp(`^head f6.txt: 6 [0-9a-f]{40} args bash tools/light-check-run.sh ${top2()} --burn-in$`), 'the quick check burns in (#2664)');
   // No CI run for the quick train; 4's train was stacked early on its top, and that run counted.
   assert.doesNotMatch(l.c.calls(), new RegExp(`head_sha=${git(l.r.source, 'rev-parse', 'ticket/6-x')}`), 'CI was never asked about the quick top');
   assert.match(l.c.calls(), new RegExp(`head_sha=${git(l.r.source, 'rev-parse', 'ticket/3-x')}`), 'CI ran on the full train');

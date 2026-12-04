@@ -11,7 +11,7 @@
 # <state>/quick/<branch> as "<its head> <answer>".
 #
 # On, while a full train's CI runs (top_gate), its front plans the gap train before any early next train (quick_plan):
-# the first qualifying ship waiting in line and qualifying ones behind it, up to LAND_QUICK_MAX (6) ships, in line order,
+# the first qualifying ship in line and qualifying ones behind it, up to LAND_QUICK_MAX (6) ships, in line order,
 # stacked on the full train's top. Not while a ship a person placed waits (it keeps its spot), with an early run already
 # stacked on this train (that full run is never thrown away), on a pipeline train, or with no side runner registered.
 #   <state>/quick-train: "<the full top> <the quick top> <its front's ticket> <its front's branch> <riders' tickets, or ->
@@ -19,8 +19,8 @@
 #   <state>/quick-stacked: the stacks, as <state>/stacked's lines ("<onto> <commit> <result>"), for stacked_of.
 # Its riders read "riding <its front>"; its front takes the line's "quick" place (tools/deploy-queue.sh: right behind
 # the ships a person placed, as a Regenerate ship's hold), so it goes right after the full train. While it waits, its
-# front runs the quick check (quick_check_run: tools/light-check-run.sh through heavy-ci.ts on CI's side runner, as the
-# light check does, on the quick top against the full top: the always tests and every ship's affected tests, once).
+# front runs the quick check (quick_check_run: tools/light-check-run.sh --burn-in through heavy-ci.ts on CI's side
+# runner, on the quick top against the full top: the always tests and every ship's affected tests, once, then a burn-in).
 # The full train skips its early next train (early_next): the quick train's own deploy stacks the next full one on the
 # quick top, so that early run counts.
 # At the lock (quick_at_lock): main at the full top and the check green, the front rebuilds the same train from the stacks
@@ -172,7 +172,7 @@ quick_ready() {
 # <top> <base>: the quick check, in a subshell of its own: a stop (quick_kill) leaves no worktree behind, as the light
 # check's trap does. Prints "green", "red: <files>" or "none: <why>".
 quick_check_run() (
-  top=$1 base=$2 rc=0 limit=${LAND_QUICK_LIMIT:-720} t1=$SECONDS pid=''
+  top=$1 base=$2 rc=0 limit=${LAND_QUICK_LIMIT:-900} t1=$SECONDS pid=''
   n=$(quick_side) || n=''
   [[ $n =~ ^[1-9][0-9]*$ ]] || { echo "none: CI's side runner isn't registered"; exit 0; }
   wt=$(mktemp -d "${TMPDIR:-/tmp}/land-quick-check.XXXXXX") || { echo "none: no scratch folder"; exit 0; }
@@ -195,7 +195,7 @@ quick_check_run() (
   (cd "$wt" && exec env -u GH_TOKEN -u GITHUB_TOKEN GH_CONFIG_DIR="$HOME/.config/gh" GH_PROMPT_DISABLED=1 GIT_TERMINAL_PROMPT=0 \
     CITADEL_HEAVY_SHIP=1 CITADEL_HEAVY_CI_QUEUE="$queue" CITADEL_HEAVY_FALLBACK_FILE="$wt.why" \
     CITADEL_HEAVY_WHAT="quick check of $branch's quick train" CITADEL_HEAVY_WHO=land.sh \
-    timeout -k 30 "$limit" "${heavy[@]}" bash tools/light-check-run.sh "$base") >"$wt.out" 2>&1 9>&- 7>&- 6>&- 5>&- 4>&- </dev/null &
+    timeout -k 30 "$limit" "${heavy[@]}" bash tools/light-check-run.sh "$base" --burn-in) >"$wt.out" 2>&1 9>&- 7>&- 6>&- 5>&- 4>&- </dev/null &
   pid=$!
   wait "$pid" || rc=$?
   pid=''
@@ -244,7 +244,7 @@ quick_stop() {
   quick_pid=''
 }
 
-# <pid>: it and everything under it (the check's heavy-ci.ts, which cancels its CI run on TERM).
+# <pid>: it and everything under it (the check's heavy-ci.ts cancels its CI run on TERM).
 quick_kill() {
   local c
   for c in $(ps -o pid= --ppid "$1" 2>/dev/null); do quick_kill "$c"; done

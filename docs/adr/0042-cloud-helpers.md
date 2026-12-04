@@ -67,12 +67,18 @@ citadel-job; and the skills that run long steps never named it.
   (`kit/hooks/heavy-nudge.ts`, `CLOUD_NUDGE`; the turn's `cloud` hook setting from `src/launch-build.ts`) names
   `citadel-cloud run` instead of citadel-heavy, the turn note's line says long steps go there rather than citadel-job or
   citadel-heavy, and self-review, bug-fixing and diagnosing-bugs name it for a step of minutes "when your turn note names
-  it", so they read right in every scheme with the switch either way. Quick checks stay on the local test command.
+  it", so they read right in every scheme with the switch either way. A burn-in typed by hand (`tools/burn-in.sh`) gets
+  the cloud line too, and Citadel's tests rule sends a minion's pre-ship burn-ins there as one step. Quick checks stay on
+  the local test command. The prompt eval's case for it (`cloud01-full-suite-unprompted`) passed on main too, since the
+  old line already named citadel-cloud and the eval runs no hooks: what the audit saw was the nudge at the command, which
+  only the hook tests cover.
+- **Picked away, run away.** A step picked for a machine or GitHub goes to citadel-heavy with `CITADEL_HEAVY_JUDGE=0`:
+  citadel-heavy calls an unseen command light and would run it on perigee at once, under a record saying GitHub.
 - **Every run is a books row.** Each run ends with one `ended` news carrying the run's record (`ran`: where it ran, the
   place it fell back from, seconds, a plan-usage estimate, the command) to `POST /api/tickets/:ticket/cloud-helpers/step`,
   under the server's books key when it booked the step as it asked, else the turn's own `<minion id>:<started ms>`. Its
-  `cloud-step` row in `sched_jobs` is reopened and filled: place (perigee for home), outcome, started and ended, and the
-  label says the fallback and the estimate in words (the books have no column for them). A run on a machine, GitHub or
+  `cloud-step` row in `sched_jobs` is reopened and filled: place (perigee for home, other for a brief left to a Grunt), outcome, started and ended, and the
+  label says the fallback and the estimate (the cloud session's minutes only) in words (the books have no column for them). A run on a machine, GitHub or
   perigee is booked there too, so citadel-heavy's own row and this one both exist: count citadel-cloud runs by
   `kind = 'cloud-step'`. Through the server, a run from a turn on another machine is recorded as well; the history file
   on perigee would miss it. A record the server didn't take falls back to the cloud-history line, as before.

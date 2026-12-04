@@ -48,6 +48,7 @@ tail -n 60 "$out"
 burn_in() {
   local b=0 bad=()
   mkdir -p "$HOME/.cache" 2>/dev/null && export BURN_IN_TIMES=$HOME/.cache/citadel-burn-in-times.tsv
+  export NODE_COMPILE_CACHE=${NODE_COMPILE_CACHE:-${RUNNER_TEMP:-${TMPDIR:-/tmp}}/node-compile-cache} # one for all copies, as tests.yml's
   timeout -k 10 "${LIGHT_CHECK_BURN_LIMIT:-240}" nice -n 10 "${LIGHT_CHECK_BURN:-tools/burn-in.sh}" --ship "$base" >"$out.burn" 2>&1 </dev/null || b=$?
   echo "--- burn-in:"; tail -n 80 "$out.burn"
   [ "$b" != 124 ] && [ "$b" != 137 ] || verdict "no verdict: the burn-in ran past ${LIGHT_CHECK_BURN_LIMIT:-240}s"

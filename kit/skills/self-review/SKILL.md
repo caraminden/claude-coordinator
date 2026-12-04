@@ -39,6 +39,7 @@ missing, show the stat or file list cut (more than about 40 files), name a base 
 
 Commit first (the facts above already cover it when nothing says UNCOMMITTED), then
 `git diff --stat main...HEAD` (three dots: only what this branch changed) when you need it again.
+A branch started on a sibling's unshipped branch: unless its brief says it waited for that base's review, read what the base gained since you branched (`git log -p HEAD..<base>`) first.
 Before your final test run, rebase onto your base once (the one "take a newer base at the end" step): then the tests you ran saw the files other ships added, which is what the ship's CI sees. A repo with `tools/size-room.ts` (Citadel's): run `node tools/size-room.ts` then too; it says whether each file you grow still fits its size limit after main and the ships in line, which the hand-off checks before the line.
 A ship that is all a command's output (a reformat, a regenerated baseline or generated files, and nothing else) goes with the trailers `Regenerate: <command>` and `Regenerate-files: <patterns>` on one of its commits: tools/land.sh then makes those files again on the newest main instead of refusing on their conflicts, and the ship holds the line, first and alone (behind only ships a person placed), until it ships (#1827). A feature that also moves a baseline doesn't declare: it would jump the line. Ships by pull request ignore the trailers.
 
@@ -57,9 +58,6 @@ The review always comes before the hand-off; nothing ships first and is reviewed
 prints `ready`, open `references/review-extras.md`, "Codex and Gemini second opinions", even when Codex's isn't ready.
 
 ## 2. Review in a Grunt
-
-A branch started on a sibling's unshipped branch: read that base's review-fix commits first
-(`git log <base>..` and its review's diff) and rebase onto them before briefing the Grunt, unless its brief says it waited for that review.
 
 Start a `citadel:reviewer` Grunt with `run_in_background: false` on the Agent call (the kit's
 grunt-model hook fills that in when a call leaves it out), so its findings come back before you
@@ -159,9 +157,10 @@ nothing"). At the label, list each Done when line of your brief (and the handoff
 not met ends one of two ways: a handoff (`citadel:briefing`) plus an `ask_question` card offering it as a start
 option, or a person's quoted OK to drop it. Write it in the ship's risk_reason as `Not done: <line> <the card's link>`
 (`hand_off_land` refuses a "Not done" with no card link). It never ends in "Needs from you: nothing".
-**A piece that parks, drops or reshapes its promise** (a lock parked, a pick changed): before the hand-off it has
-rewritten each open or sealed later piece's handoff (Done when and inputs), and that "Not done" card is the asker's
-one card: build the rest as rewritten, or seal them until the core is proven.
+**A piece that parks, drops or reshapes its promise** (a lock parked, a pick changed, with or without a "Not done"):
+before the hand-off it has rewritten each open or sealed later piece's handoff (Done when and inputs), messaged each
+open one, and posted the asker one card (the "Not done" card when there is one): build the rest as rewritten, or seal
+them until the core is proven.
 
 Beside the label, set two words for the people who ship changes, taking the Grunt's as a start:
 **Door** is one-way when reverting the commit can't undo it (rows rewritten or deleted, a

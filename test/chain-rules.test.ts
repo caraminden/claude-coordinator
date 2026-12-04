@@ -18,6 +18,7 @@ test('briefing part 4: a piece that parks or reshapes rewrites later handoffs an
   const part = between(skill('briefing'), '4. **Already shipped on this**', '5. **Leave alone**');
   assert.match(part, /parks, drops or reshapes/);
   assert.match(part, /edits each open or sealed later handoff's Done when and inputs/);
+  assert.match(part, /messages each open later minion/);
   assert.match(part, /one card: build the rest as rewritten, or seal them/);
 });
 
@@ -27,10 +28,10 @@ test('briefing part 4: a stacked start says it waits for the base review or re-r
   assert.match(part, /waits for #N's review" or "re-reads #N's review diff first/);
 });
 
-test("self-review: the Done-when step carries the rewrite rule, the Grunt step the base's review", () => {
+test("self-review: the Done-when step carries the rewrite rule, step 1 the base's review", () => {
   const sr = skill('self-review');
-  assert.match(between(sr, '**Done when, line by line**', '## 5.'), /parks, drops or reshapes its promise.*rewritten each open or sealed later piece's handoff.*one card/);
-  assert.match(between(sr, '## 2. Review in a Grunt', '## 3.'), /unshipped branch: read that base's review-fix commits/);
+  assert.match(between(sr, '**Done when, line by line**', '## 5.'), /parks, drops or reshapes its promise.*rewritten each open or sealed later piece's handoff.*messaged each open one.*one card/);
+  assert.match(between(sr, '## 1. Size the diff', '## 2.'), /unshipped branch: unless its brief says it waited for that base's review, read what the base gained/);
 });
 
 test('cabal: a member started on a sibling branch waits for its review or re-reads its diff', () => {

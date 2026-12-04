@@ -136,6 +136,8 @@ export async function render(dir: string, s: Spec): Promise<{ system: string; tu
   }
   const parts = m.promptParts(...args),
     list = (await tools(dir, s.role)) as { name: string; description?: string }[];
+  // A minion's turn note has citadel-cloud's guide while the Cloud helpers switch is on (src/launch-build.ts), as it is live since 2026-11-27 (#2667).
+  if (s.role === 'minion' && typeof m.CLOUD_HELPER_LINE === 'string') parts.turn.cloudHelpers = [m.CLOUD_HELPER_LINE];
   if (s.drop) ablate(parts, list, s.drop);
   return { system: text(parts.system), turn: text(parts.turn), tools: list };
 }

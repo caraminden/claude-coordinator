@@ -144,3 +144,27 @@ test("a step's books rows: a cloud step stays open until its news, any other pla
   assert.deepEqual(stepNews('7:100', { state: 'ended', code: 3 }, 300), { kind: 'cloud-step', key: '7:100', ended_at: 300, outcome: 'exit 3' });
   for (const bad of [null, { state: 'gone' }, { state: 'ended' }, { state: 'ended', code: 256 }, { state: 'ended', code: '0' }]) assert.equal(typeof stepNews('k', bad, 0), 'string', JSON.stringify(bad));
 });
+
+test("a run's record (#2667) reopens its row and fills where it ran, how long, and its fallback and estimate in the label", () => {
+  const ran = { place: 'home', from: 'cloud', seconds: 120, cost: 0.4, what: 'npm test' };
+  assert.deepEqual(stepNews('7:100', { state: 'ended', code: 1, ran }, 300_000), {
+    kind: 'cloud-step',
+    key: '7:100',
+    ended_at: 300_000,
+    outcome: 'exit 1',
+    reopen: true,
+    place: 'perigee',
+    started_at: 180_000,
+    label: 'npm test · fell back from a cloud session · about $0.40 of plan usage',
+  });
+  const github = stepNews('7:100', { state: 'ended', code: 0, ran: { place: 'github', from: null, seconds: 300, cost: null, what: 'npm test' } }, 400_000);
+  assert.ok(typeof github !== 'string');
+  assert.deepEqual([github.place, github.outcome, github.label], ['github', 'done', 'npm test']);
+  const brief = stepNews('7:100', { state: 'ended', code: 69, ran: { place: null, from: null, seconds: 1, cost: null, what: 'a brief' } }, 1000);
+  assert.ok(typeof brief !== 'string');
+  assert.deepEqual([brief.place, brief.label], [null, 'a brief · not run: a Grunt takes it']);
+  const minionJob = stepNews('7:100', { state: 'ended', code: 75, ran: { place: 'machine', from: null, seconds: 1, cost: null, what: 'cargo test' } }, 1000);
+  assert.ok(typeof minionJob !== 'string');
+  assert.equal(minionJob.label, 'cargo test · finished as a minion job');
+  for (const bad of [{ ...ran, place: 'moon' }, { ...ran, from: 'x' }, { ...ran, seconds: -1 }, { ...ran, seconds: 1.5 }, { ...ran, cost: 'free' }, { ...ran, what: '' }, { ...ran, what: 'x'.repeat(201) }, null]) assert.equal(typeof stepNews('k', { state: 'ended', code: 0, ran: bad }, 0), 'string', JSON.stringify(bad));
+});

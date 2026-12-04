@@ -36,6 +36,8 @@ export interface HookRunConfig {
   schemeRefs: object;
   /** The turn's pinned kit folder, when the turn loads the kit: its big-read guard runs here too. */
   kit?: string;
+  /** The Cloud helpers switch is on for this minion's turn: the heavy nudge names citadel-cloud (#2667). */
+  cloud?: boolean;
 }
 
 /** A check and the tools it reads. A hard one's `run` lets a load failure throw, so the runner dies and the hook's onFailure blocks the call; a soft one's catches it. */
@@ -100,7 +102,7 @@ function checks(stdin: string, cfg: HookRunConfig, softUntil: number): Check[] {
       run: () =>
         soft(async () => {
           const { heavyNudgeHook } = await import(pathToFileURL(join(kit, 'hooks', 'heavy-nudge.ts')).href);
-          const out = heavyNudgeHook(JSON.parse(stdin));
+          const out = heavyNudgeHook(JSON.parse(stdin), { cloud: cfg.cloud === true });
           return out ? { stdout: out } : {};
         }),
     });

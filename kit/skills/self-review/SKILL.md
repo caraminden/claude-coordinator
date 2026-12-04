@@ -106,7 +106,9 @@ Don't re-review after fixes unless a fix grew past a few lines of high-row code.
 ## 3. Fix what's real
 
 Fix Must-fix and in-scope Should-fix findings, add the test a finding asks for, re-run the tests
-(the files you touched, plus the repo's affected-tests command if its Project facts name one) and commit. When the repo
+(the files you touched, plus the repo's affected-tests command if its Project facts name one) and commit.
+Those quick checks stay on the repo's local test command; a step of minutes (a whole suite, a workspace or release
+build, a many-copy burn-in) goes through `citadel-cloud run -- <command>` when your turn note names it. When the repo
 has the kit's type check (`tools/typecheck.ts`), run `node tools/typecheck.ts` before every hand-off: a raised count is
 fixed with real types, not found by a red ship. Its baseline conflicted in a rebase? `--update`, then `git add` it. You own the call: a finding you judge wrong or out of scope goes in the "not fixed"
 list with a reason, not silently away. Comments from a person, a GitHub review or Codex go

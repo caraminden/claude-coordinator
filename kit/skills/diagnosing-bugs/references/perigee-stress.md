@@ -1,8 +1,9 @@
 # Heavy and stress runs on perigee (Citadel's repo)
 
 **Heavy runs go to a runner.** One repro run on perigee is fine. Loops, stress, parallel
-runs and flake hunts run on a CI or desktop runner (the scheme's stress or flake workflow;
-`citadel:run-on-windows` for Windows), because perigee carries every agent and the Citadel
+runs and flake hunts run on a CI or desktop runner (`citadel-cloud run -- <command>` when your turn note
+offers it: it picks a machine with room or GitHub's free runners before perigee; else the scheme's stress or
+flake workflow; `citadel:run-on-windows` for Windows), because perigee carries every agent and the Citadel
 server: a Peek minion's 100-run loop there helped push its load to 88.
 A CI burn-in that failed (copies of one test file at once) is reproduced on perigee with one copy, the
 scheme's queued local burn-in where it has one (Citadel's `tools/burn-in.sh <file>`: 4 copies, one heavy

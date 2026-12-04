@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { hookCommand, hookRunHooks, schemeRefsHooks, sideGuardHook, wordingHooks } from '../src/turn-launch.ts';
 import { BIG_READ_MATCHER, TRIPWIRE_MATCHER } from '../src/hook-matchers.ts';
-import { hookRun, hookRunMatcher, mergeResults } from '../src/hook-run.ts';
+import { type HookRunConfig, hookRun, hookRunMatcher, mergeResults } from '../src/hook-run.ts';
 import type { TripwireConfig } from '../src/tripwire-base.ts';
 import { testPins } from './helpers.ts';
 
@@ -199,6 +199,14 @@ test('a runner already past its soft deadline lets the soft checks pass unrun, a
   assert.deepEqual(await hookRun(read, cfg, 0), {});
   const kill = JSON.stringify({ hook_event_name: 'PreToolUse', cwd: worktree, tool_name: 'Bash', tool_input: { command: 'pkill -x node' } });
   assert.equal((await hookRun(kill, cfg, 0)).code, 2);
+});
+
+test('the heavy nudge names citadel-cloud only in a turn whose config says the Cloud helpers switch is on (#2667)', async () => {
+  const cfg = { tripwire: tripwireCfg, wording: { shared: [otherShared], sent: join(root, 'nudge-sent') }, schemeRefs: { refs: refsFile, sent: join(root, 'nudge-refs-sent') }, kit: pins.KIT };
+  const suite = JSON.stringify({ hook_event_name: 'PreToolUse', cwd: worktree, tool_name: 'Bash', tool_input: { command: 'npm test' } });
+  const context = async (c: HookRunConfig) => String(JSON.parse((await hookRun(suite, c, Infinity)).stdout ?? '{}').hookSpecificOutput?.additionalContext ?? '');
+  assert.match(await context(cfg), /^\[citadel heavy\]/);
+  assert.match(await context({ ...cfg, cloud: true }), /^\[citadel cloud\][\s\S]*citadel-cloud run/);
 });
 
 test('merging: a refusal wins, a deny beats an ask, one answer goes out as it is', () => {

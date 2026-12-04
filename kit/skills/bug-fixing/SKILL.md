@@ -51,7 +51,8 @@ bug classes of its own; read them before step 1.
    here. A sibling with a different cause, or one you're unsure of, goes in the report.
    Hunts miss when they search only the module that was fixed, keep the pattern so tight
    it finds only the original, or loosen several parts at once so real hits drown.
-6. **Prove it.** The new tests pass, the whole suite passes, the build is clean. A
+6. **Prove it.** The new tests pass, the whole suite passes, the build is clean (a suite
+   or build of minutes goes through `citadel-cloud run -- <command>` when your turn note names it). A
    presentation-only fix is proven by a before and after screenshot or captured output.
    If the fix doesn't hold (still red, or the bug comes back), switch to
    citadel:diagnosing-bugs: its three-strikes rule counts this as the first failed fix.

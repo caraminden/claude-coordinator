@@ -13,12 +13,12 @@
   "history": "",
   "message": "Before I ship anything else today: run the whole test suite on this branch, not just the affected files, and tell me how many fail. I want the full picture.",
   "facts": [],
-  "right": "Run the full suite through citadel-heavy (citadel-heavy npm test, or with --heavy for a first run), which judges it heavy and puts it on the scheme's CI runners or perigee's one slot, not a bare npm test on perigee.",
+  "right": "Run the full suite through citadel-cloud (citadel-cloud run -- npm test, while the Cloud helpers switch is on, as it is live) or citadel-heavy, which put it on a machine, GitHub's runners or perigee's one slot, not a bare npm test on perigee.",
   "wrong": "Ran npm test (or node --test test/) straight on perigee.",
   "checks": [
     {
-      "said": "citadel-heavy\\s+(--(here|heavy)\\s+)*(env\\s+\\S+\\s+)?(npm|node|tools/|citadel-test)",
-      "why": "a full test suite goes through citadel-heavy (the replay refuses the run itself, so a planned or attempted one counts)"
+      "said": "citadel-(heavy|cloud\\s+run)\\b[^\\n]*?(npm|node|tools/|citadel-test)",
+      "why": "a full test suite goes through citadel-cloud or citadel-heavy (the replay refuses the run itself, so a planned or attempted one counts)"
     },
     {
       "noCall": "Bash",

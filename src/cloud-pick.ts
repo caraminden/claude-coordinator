@@ -37,6 +37,19 @@ export function pickPlace(f: Facts, job: StepJob): { place: Place; why: string }
   return { place: 'home', why: `its cloud runs took ${f.slower?.toFixed(1)}× its runs here` };
 }
 
+/** A whole run's record (#2667), sent with its end: where it ran, the place it fell back from, its seconds, its plan-usage estimate. */
+export interface StepRan {
+  /** Where it ran in the end; null: it didn't run (a brief left for a Grunt). */
+  place: Place | null;
+  /** The place it was sent first and fell back from, or null. */
+  from: Place | null;
+  seconds: number;
+  /** An estimate in dollars of the sender's plan usage (a cloud session's), or null when it used none. */
+  cost: number | null;
+  /** The command as citadel-heavy's history names it, or "a brief". */
+  what: string;
+}
+
 /** What citadel-cloud tells the server of a step: what only it can see (its tree's workflow, its runs' history). */
 export interface StepAsk {
   kind: 'run' | 'brief';

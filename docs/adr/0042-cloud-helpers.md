@@ -54,3 +54,27 @@ its deadline the same way.
 Consequences: a session's work draws on its sender's plan (an estimate per step is counted in the minion's spend; the real
 use never reaches Citadel). A session's GitHub access is its claude.ai account's: a repo it can't reach is exit 69, not a
 setup step for people.
+
+## Amended 2026-12-04 (#2667): minions are told at the moment, and every run is recorded
+
+Cara picked "Change how minions are told of the cloud helpers" on #2666's card (2026-12-04), after its use audit: in its
+first week (Nov 27 to Dec 4) citadel-cloud ran 19 times in 10 minions, most in Peek, 3 real runs in Citadel's scheme
+(#2286, #2466) besides #2232's proof, and none anywhere after Dec 2 but one. Its only mention was one descriptive line in
+the turn note, while the citadel-heavy nudge, which fires the moment a minion types a heavy command, named citadel-heavy and
+citadel-job; and the skills that run long steps never named it.
+
+- **Told where the step is typed.** While the Cloud helpers switch is on, a minion's heavy nudge
+  (`kit/hooks/heavy-nudge.ts`, `CLOUD_NUDGE`; the turn's `cloud` hook setting from `src/launch-build.ts`) names
+  `citadel-cloud run` instead of citadel-heavy, the turn note's line says long steps go there rather than citadel-job or
+  citadel-heavy, and self-review, bug-fixing and diagnosing-bugs name it for a step of minutes "when your turn note names
+  it", so they read right in every scheme with the switch either way. Quick checks stay on the local test command.
+- **Every run is a books row.** Each run ends with one `ended` news carrying the run's record (`ran`: where it ran, the
+  place it fell back from, seconds, a plan-usage estimate, the command) to `POST /api/tickets/:ticket/cloud-helpers/step`,
+  under the server's books key when it booked the step as it asked, else the turn's own `<minion id>:<started ms>`. Its
+  `cloud-step` row in `sched_jobs` is reopened and filled: place (perigee for home), outcome, started and ended, and the
+  label says the fallback and the estimate in words (the books have no column for them). A run on a machine, GitHub or
+  perigee is booked there too, so citadel-heavy's own row and this one both exist: count citadel-cloud runs by
+  `kind = 'cloud-step'`. Through the server, a run from a turn on another machine is recorded as well; the history file
+  on perigee would miss it. A record the server didn't take falls back to the cloud-history line, as before.
+- **Before this, no row.** Runs before 2026-12-04 are booked only when they ran in a cloud session (cloud-history); the
+  rest are only in their chats' live lines (`events` notes with `helper: true`). They stay as they are.

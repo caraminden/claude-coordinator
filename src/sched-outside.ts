@@ -14,7 +14,7 @@
 // shortcut: GitHub's count is what Citadel sees in the repos the ship watch reads (repos with runners on a PC); the
 // account's other use, and repos no runner serves, are invisible (spec section 12).
 import type { BookRow, SchedJob } from './books.ts';
-import { type Facts, pickPlace, type Place as StepPlace, type StepAsk, type StepJob } from './cloud-pick.ts';
+import { type Facts, pickPlace, type Place as StepPlace, type StepAsk, type StepJob, type StepRan } from './cloud-pick.ts';
 import type { WatchPlace } from './sched-watch.ts';
 
 /** The switch: off (the default), GitHub's overflow and the cloud picker behave as before S6. */
@@ -226,11 +226,35 @@ export function stepRow(a: { key: string; scheme: number; ticket: number; number
   return place === 'cloud' ? { ...row, wait_why: wait ?? 'starting a cloud session' } : { ...row, wait_why: wait, ended_at: a.at, outcome: 'left' };
 }
 
-/** A step's news from citadel-cloud, as its row's: it started, or it ended with a code (0 done, else `exit N`, as the history's). */
+const PLACES = new Set<unknown>(['machine', 'github', 'cloud', 'home']);
+const FROM_WORDS: Record<StepPlace, string> = { cloud: 'a cloud session', machine: 'a machine', github: "GitHub's runners", home: "perigee's slot" };
+
+/** A run's record from the request, or why it can't be read. */
+function readRan(r: unknown): StepRan | string {
+  const o = (r ?? {}) as Record<string, unknown>;
+  if (o.place !== null && !PLACES.has(o.place)) return 'ran.place is machine, github, cloud, home or null';
+  if (o.from !== null && !PLACES.has(o.from)) return 'ran.from is a place or null';
+  if (!Number.isInteger(o.seconds) || (o.seconds as number) < 0 || (o.seconds as number) > 86_400) return 'ran.seconds is whole seconds, at most a day';
+  if (o.cost !== null && (typeof o.cost !== 'number' || !Number.isFinite(o.cost) || o.cost < 0 || o.cost > 1000)) return 'ran.cost is dollars or null';
+  if (typeof o.what !== 'string' || !o.what.trim() || o.what.length > 200) return 'ran.what is the command, at most 200 characters';
+  return { place: o.place as StepPlace | null, from: o.from as StepPlace | null, seconds: o.seconds as number, cost: o.cost as number | null, what: o.what };
+}
+
+/**
+ * A step's news from citadel-cloud, as its row's: it started, or it ended with a code (0 done, else `exit N`, as the
+ * history's). An end with `ran` is the whole run's record (#2667), which every run sends wherever it ran: its row is
+ * reopened first, so a step's row the ask ended at once as `left` (handed to citadel-heavy) says how the run went.
+ * The fallback and the usage estimate ride in its label, in words; the books have no column for them.
+ */
 export function stepNews(key: string, b: unknown, now: number): BookRow | string {
   const o = (b ?? {}) as Record<string, unknown>;
   if (o.state === 'started') return { kind: 'cloud-step', key, started_at: now };
   if (o.state !== 'ended') return 'state is started or ended';
   if (!Number.isInteger(o.code) || (o.code as number) < 0 || (o.code as number) > 255) return 'code is its exit code';
-  return { kind: 'cloud-step', key, ended_at: now, outcome: o.code === 0 ? 'done' : `exit ${o.code}` };
+  const end: BookRow = { kind: 'cloud-step', key, ended_at: now, outcome: o.code === 0 ? 'done' : `exit ${o.code}` };
+  if (o.ran === undefined) return end;
+  const ran = readRan(o.ran);
+  if (typeof ran === 'string') return ran;
+  const label = [ran.what, ran.from ? `fell back from ${FROM_WORDS[ran.from]}` : null, ran.place === null ? 'not run: a Grunt takes it' : null, o.code === 75 ? 'finished as a minion job' : null, ran.cost !== null ? `about $${ran.cost.toFixed(2)} of plan usage` : null];
+  return { ...end, reopen: true, place: ran.place === null ? null : STEP_PLACE[ran.place], started_at: now - ran.seconds * 1000, label: label.filter(Boolean).join(' · ') };
 }

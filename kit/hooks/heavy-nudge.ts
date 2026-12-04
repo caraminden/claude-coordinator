@@ -13,6 +13,13 @@ import type { HookInput } from './hook-input.ts';
 export const HEAVY_NUDGE =
   "[citadel heavy] Long CPU work (a whole-workspace `cargo build`, `test`, `check` or `clippy`, a cross-target or release build, a full `npm test`) goes through `citadel-heavy <command...>`, as in `citadel-heavy cargo test --workspace`. It judges each job by its past runs: minutes of busy CPU take a heavy slot (a lent machine's Builds role or the scheme's CI runners, perigee's one small slot last) and may queue; shorter or idle jobs, Claude-bound ones and unseen ones run here at once, so add `--heavy` to a first run you expect to be long. A heavy job may run elsewhere: its build outputs stay there and the variables you set in your shell do not go along (put them in the command: `citadel-heavy env FOO=1 cargo test`), so name the files you need back (an APK to install, a binary to run) with `--back <path>` (`citadel-heavy --back target/release/app cargo build --release`), and use `--here` for a job that reads data only perigee has. For one past about two minutes use `citadel-job <command...>`, which goes through citadel-heavy by itself: it outlives your turn and you are woken with how it went. Otherwise give it a long timeout. For CI jobs of an hour or more, `citadel-heavy --long <command...>` runs it at night and wakes you with the result: end your turn (state outside). Leave quick single-crate checks, evals, dev servers and watchers out, and don't wrap a script that takes its own lock (tools/land.sh) in it.";
 
+/**
+ * The same nudge while Citadel's Cloud helpers switch is on (#2667): the turn's message then offers `citadel-cloud`, and
+ * this names it at the moment a long step is typed, where the citadel-heavy line used to steer every one away from it.
+ */
+export const CLOUD_NUDGE =
+  "[citadel cloud] A long step (a whole test suite, a workspace, release or cross-target build, a many-copy burn-in) goes through `citadel-cloud run [--minutes N] [--files a,b] -- <command>`, as in `citadel-cloud run -- npm test`, not a bare run here, citadel-job or citadel-heavy: it picks the cheapest place with room (a machine lending this scheme CI, GitHub's free runners on a public repo, a cloud session on your own login, perigee's heavy-job slot last), keeps one live line in your chat and records the run. Commit first: away from perigee it runs your last commit, and only the files you name in `--files` come back. Run it as a background command and wait with `citadel-wait pid`; on exit 76 type the `citadel-wait cmd` it printed. A step that reads data only perigee has goes through `citadel-heavy --here`. Quick checks (one crate, the test files you touched, citadel-test) stay where they are.";
+
 /** Words of each segment of a command (split at ; & | and newlines, quotes kept simple). */
 function segments(command: string): string[][] {
   return command
@@ -61,13 +68,13 @@ function heavy(words: string[]): boolean {
   return false;
 }
 
-/** One hook call; returns what to print (a context line), or null. */
-export function heavyNudgeHook(input: HookInput): string | null {
+/** One hook call; returns what to print (a context line), or null. `cloud`: the Cloud helpers switch is on for this turn. */
+export function heavyNudgeHook(input: HookInput, o: { cloud?: boolean } = {}): string | null {
   if (input?.tool_name !== 'Bash') return null;
   const command = String(input?.tool_input?.command ?? '');
-  if (!command || /^\s*(?:\S+=\S*\s+)*(?:env\s+)?citadel-heavy\b/.test(command)) return null;
+  if (!command || /^\s*(?:\S+=\S*\s+)*(?:env\s+)?citadel-(heavy|cloud)\b/.test(command)) return null;
   if (!segments(command).some(heavy)) return null;
-  return JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: HEAVY_NUDGE } });
+  return JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: o.cloud ? CLOUD_NUDGE : HEAVY_NUDGE } });
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

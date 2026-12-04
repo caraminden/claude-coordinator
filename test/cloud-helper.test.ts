@@ -477,7 +477,14 @@ test('at home a stop or the limit ends the command citadel-heavy runs too, not o
 test("a cloud session that goes quiet falls back to perigee's slot by itself; a brief the cloud can't take comes back 69 for a Grunt", async () => {
   process.env.FAKE_MODE = 'quiet';
   io.quietMs = 1500;
+  const ends: unknown[] = [];
+  io.step = async (_key, n) => (n.state === 'ended' && ends.push(n.ran), true);
   assert.equal(await helper(job('echo hi', { minutes: 60 })), 0, "the home run's exit code");
+  assert.deepEqual(
+    ends.map((r) => [(r as { place: string }).place, (r as { from: string }).from]),
+    [['home', 'cloud']],
+    'its record (#2667) says it ran here after the cloud',
+  );
   assert.deepEqual(claudeCalls(), ['--cloud', '--teleport']);
   assert.deepEqual(
     heavyCalls().map((c) => c.args.join(' ')),
@@ -491,25 +498,26 @@ test("a cloud session that goes quiet falls back to perigee's slot by itself; a 
   assert.deepEqual(claudeCalls(), [], 'nor to a session with helpers off');
 });
 
-test("switched on (S6), the server's answer picks: its place and its wait reason, and a cloud step's started and ended go to its books row", async () => {
+test("switched on (S6), the server's answer picks: its place and its wait reason, and a cloud step's started and its record go to its books row", async () => {
   const asks: unknown[] = [];
   const news: [string, unknown][] = [];
   io.place = async () => ({ on: true, machine: true });
   io.ask = async (a) => (asks.push(a), { place: 'cloud', why: 'a cloud session on your own login', wait: "a ship's tests wait for a slot on GitHub's runners", key: '7:123' });
-  io.step = async (key, n) => void news.push([key, n]);
+  // Its seconds depend on the box's load: the record is compared without them.
+  io.step = async (key, n) => (news.push([key, 'ran' in n && n.ran ? { ...n, ran: { ...n.ran, seconds: 0 } } : n]), true);
   assert.equal(await helper(job('echo asked')), 0);
   assert.deepEqual(asks, [{ kind: 'run', files: 0, workflow: false, runnerInput: false, slower: null, what: 'echo asked' }]);
   assert.equal(heavyCalls().length, 0, 'the server said cloud, though io.place says a machine has room');
   assert.match(said.join('\n'), /waits there: a ship's tests wait/);
   assert.deepEqual(news, [
     ['7:123', { state: 'started' }],
-    ['7:123', { state: 'ended', code: 0 }],
+    ['7:123', { state: 'ended', code: 0, ran: { place: 'cloud', from: null, seconds: 0, cost: 0.4, what: 'echo asked' } }],
   ]);
   const last = readFileSync(join(heavyDir, 'cloud-history'), 'utf8').trim().split('\n').at(-1)!.split('\t');
   assert.equal(last[7], 'k:7:123', 'the history line names its booked row, so the books skip it');
   const vm = readFileSync(join(root, 'vm-dir'), 'utf8');
   await until('the VM saw DONE and ended', () => existsSync(join(vm, 'said')) && /DONE/.test(readFileSync(join(vm, 'said'), 'utf8')));
-  // The server's home: perigee's slot, with no step news (citadel-heavy books its own row).
+  // The server's home: perigee's slot; the run's record goes to the row the ask ended as left (#2667).
   news.length = 0;
   io.ask = async () => ({ place: 'home', why: "this turn runs on no person's own Claude login", wait: null, key: '7:124' });
   assert.equal(await helper(job('npm test')), 0);
@@ -517,7 +525,35 @@ test("switched on (S6), the server's answer picks: its place and its wait reason
     heavyCalls().map((c) => c.args.join(' ')),
     ['--here bash -c npm test'],
   );
-  assert.deepEqual(news, []);
+  assert.deepEqual(news, [['7:124', { state: 'ended', code: 0, ran: { place: 'home', from: null, seconds: 0, cost: null, what: 'npm test' } }]]);
+});
+
+test('every run sends its record (#2667): unbooked under its own key, wherever it ran, a fallback and a brief left for a Grunt too; a cloud line names the row only when the server took it', async () => {
+  const news: [string, { state: string; code?: number; ran?: { place: string | null; from: string | null; cost: number | null } }][] = [];
+  let take = true;
+  io.step = async (key, n) => (news.push([key, n as (typeof news)[number][1]]), take);
+  const sent = () => news.filter(([, n]) => n.state === 'ended').map(([k, n]) => [/^7:\d+$/.test(k), n.code, n.ran?.place, n.ran?.from, n.ran?.cost === null ? null : 'cost']);
+  io.place = async () => ({ on: false, machine: false });
+  assert.equal(await helper(job('echo here')), 0);
+  assert.equal(await helper(job('', { kind: 'brief', brief: 'Look into X.' })), AT_HOME);
+  assert.deepEqual(sent(), [
+    [true, 0, 'home', null, null],
+    [true, AT_HOME, null, null, null],
+  ]);
+  assert.ok(
+    news.every(([, n]) => n.state === 'ended'),
+    'perigee and a brief left for a Grunt send only the end',
+  );
+  // A cloud run the server didn't take: its history line books it, so it names no row.
+  news.length = 0;
+  take = false;
+  io.place = async () => ({ on: true, machine: false });
+  assert.equal(await helper(job('echo untaken')), 0);
+  assert.deepEqual(sent().at(-1), [true, 0, 'cloud', null, 'cost']);
+  const last = readFileSync(join(heavyDir, 'cloud-history'), 'utf8').trim().split('\n').at(-1)!.split('\t');
+  assert.deepEqual([last[2], last[7]], ['echo untaken', '-']);
+  const vm = readFileSync(join(root, 'vm-dir'), 'utf8');
+  await until('the VM saw DONE and ended', () => existsSync(join(vm, 'said')) && /DONE/.test(readFileSync(join(vm, 'said'), 'utf8')));
 });
 
 test('a cloud run is remembered for the next pick\'s "WAY slower" check', async () => {

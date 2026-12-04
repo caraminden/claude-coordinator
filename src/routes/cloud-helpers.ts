@@ -63,6 +63,8 @@ export const cloudHelperRoutes: Route[] = [
       if (!new RegExp(`^${ticket.id}:\\d{1,15}$`).test(key)) throw new HttpError(404, "No such step of this minion's");
       const row = stepNews(key, await readJson(req), Date.now());
       if (typeof row === 'string') throw new HttpError(400, row);
+      // A run's record (#2667) may be the first the books hear of it (the server didn't place it): whose it is comes from here.
+      if (row.reopen) Object.assign(row, { project_id: ticket.project_id, ticket_id: ticket.id, asker: `#${ticket.number}`, person_id: app.store.getSetting<TurnState>(turnKey(ticket.id))?.person ?? null });
       app.store.bookJobs([row]);
       json(res, 200, { ok: true });
     },

@@ -175,6 +175,16 @@ test('a minion posts its night; the tab shows it beside the flakes, with its cos
   const of = (key: string) => rows.find((r) => r.key === key)!;
   assert.deepEqual([of(home.body.key).place, of(home.body.key).outcome, of(home.body.key).ended_at !== null], ['perigee', 'left', true]);
   assert.deepEqual([of(cloud.body.key).place, of(cloud.body.key).person_id, of(cloud.body.key).started_at !== null, of(cloud.body.key).ended_at], ['cloud', user.id, true, null], 'booked as it asked, open while it runs');
+  // #2667: every run's record. One the ask ended as `left` says how it went; one the server never booked gets a row with whose it is.
+  const ran = (place: string) => ({ place, from: null, seconds: 60, cost: null, what: 'npm test' });
+  assert.equal((await news(home.body.key, { state: 'ended', code: 0, ran: ran('home') })).status, 200);
+  assert.equal((await news(`${t.id}:42`, { state: 'ended', code: 2, ran: ran('github') })).status, 200);
+  assert.equal((await news(`${t.id}:43`, { state: 'ended', code: 0, ran: { ...ran('home'), seconds: -5 } })).status, 400);
+  const after2667 = store.schedJobs({ kind: 'cloud-step' });
+  const left = after2667.find((r) => r.key === home.body.key)!;
+  assert.deepEqual([left.place, left.outcome, left.ended_at! - left.started_at!], ['perigee', 'done', 60_000]);
+  const own = after2667.find((r) => r.key === `${t.id}:42`)!;
+  assert.deepEqual([own.place, own.outcome, own.project_id, own.ticket_id, own.asker, own.person_id, own.label], ['github', 'exit 2', t.project_id, t.id, `#${t.number}`, user.id, 'npm test']);
   store.setSetting(turnKey(t.id), null);
   const req = body(night);
   const posted = await call('POST', '/api/tickets/:ticket/cloud-sweep', { req, ticket: store.getTicket(t.id) });

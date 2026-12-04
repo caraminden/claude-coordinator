@@ -838,6 +838,8 @@ export interface TurnFacts {
    * so the tools and prompt (the cached prefix) stay the minion's own.
    */
   side?: boolean;
+  /** A minion's turn while the Cloud helpers switch is on (#2667): its heavy nudge names citadel-cloud. */
+  cloudHelpers?: boolean;
   /** The systemd unit it runs in, or null for a plain child (and in a container). */
   unit: string | null;
   /** Its Citadel tools and machine links come from its place's shared tool server (#1259), not helpers of its own. Never a Codex turn's. */
@@ -994,6 +996,7 @@ export async function launchPlan(facts: TurnFacts): Promise<LaunchPlan> {
       wording: { shared: [filesDir, sharedDir].filter((d): d is string => !!d), sent: join(dir, 'wording-sent') },
       schemeRefs: { refs: refsFile, sent: join(dir, 'scheme-refs-sent') },
       ...(kit ? { kit } : {}),
+      ...(facts.cloudHelpers ? { cloud: true } : {}),
     },
     pinned(pins.HOOK_RUN),
   );

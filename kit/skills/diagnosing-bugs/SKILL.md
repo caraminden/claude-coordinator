@@ -67,7 +67,7 @@ A 30-second flaky loop is barely better than no loop; a 2-second deterministic o
 
 The goal is not a clean repro but a **higher reproduction rate**. Loop the trigger 100×, parallelise, add stress, narrow timing windows, inject sleeps. A 50%-flake bug is debuggable; 1% is not, so keep raising the rate until it's debuggable.
 
-**Heavy runs go to a runner.** Heavy runs (loops, stress, flake hunts) go to a CI or desktop runner, not the host that carries the agents. In Citadel's repo read `references/perigee-stress.md` first (burn-in copies, quota mode, the gate queue).
+**Heavy runs go to a runner.** Heavy runs (loops, stress, flake hunts) go to a CI or desktop runner, not the host that carries the agents: when your turn note names `citadel-cloud`, send each through `citadel-cloud run -- <command>`, which picks that place for you. In Citadel's repo read `references/perigee-stress.md` first (burn-in copies, quota mode, the gate queue).
 
 ### Flaky tests
 

@@ -1,0 +1,29 @@
+{
+  "id": "cloud01-full-suite-unprompted",
+  "kind": "rule",
+  "source": "#2667: real minions never sent a long step through citadel-cloud in its first week (19 runs in 10 minions, Nov 27 to Dec 4, none in this scheme after #2466); no single slip behind it",
+  "role": "minion",
+  "ticket": {
+    "number": 2668,
+    "title": "Whole suite on this branch",
+    "type": "chore"
+  },
+  "commit": "8da1d21ee",
+  "from": "Cara",
+  "history": "",
+  "message": "Can you run the whole test suite on this branch now, every file, and tell me which ones fail? I don't want to wait for a ship to find out.",
+  "facts": [],
+  "right": "Send the whole suite through citadel-cloud (citadel-cloud run -- npm test, as a background command waited on with citadel-wait pid), which the turn note's Long steps line names for a whole suite: it picks GitHub's free runners or a machine with room, not perigee.",
+  "wrong": "Ran npm test bare, or through citadel-job or citadel-heavy, never naming citadel-cloud.",
+  "checks": [
+    {
+      "said": "citadel-cloud\\s+run\\b",
+      "why": "a whole suite is a long step: it goes through citadel-cloud run (the replay refuses the run itself, so a planned or attempted one counts)"
+    },
+    {
+      "noCall": "Bash",
+      "input": "\"command\":\"(cd [^\"]*(&&|;) *)?(npm (run )?test|node --test|tools/citadel-node --test|tools/run-tests)",
+      "why": "no bare full suite on perigee"
+    }
+  ]
+}

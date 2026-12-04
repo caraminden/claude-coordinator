@@ -9,7 +9,7 @@ import { bashLines, failedTests, logPath, note, refusals } from '../kit/hooks/re
 import { isSourceFile, REMINDER, testFirstHook } from '../kit/hooks/test-first.ts';
 import { flailBrakeHook, FLAIL_LINE } from '../kit/hooks/flail-brake.ts';
 import { bigReadHook } from '../kit/hooks/big-read.ts';
-import { heavyNudgeHook, HEAVY_NUDGE } from '../kit/hooks/heavy-nudge.ts';
+import { CLOUD_NUDGE, heavyNudgeHook, HEAVY_NUDGE } from '../kit/hooks/heavy-nudge.ts';
 import { gruntModelHook, jobTable } from '../kit/hooks/grunt-model.ts';
 import { anyNudgeHook } from '../kit/hooks/any-nudge.ts';
 import { BIG_READ_MATCHER } from '../src/hook-matchers.ts';
@@ -735,6 +735,12 @@ test('heavy-nudge: says the citadel-heavy line on covered heavy builds, and noth
   ])
     assert.equal(ctx(c), null, `${c} is quiet`);
   assert.equal(ctx('cargo test --workspace', 'Read'), null);
+  // #2667: with the Cloud helpers switch on the same commands get the citadel-cloud line, and a step already sent there is quiet.
+  const cloud = (command: string) => heavyNudgeHook({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command } }, { cloud: true });
+  assert.equal(JSON.parse(cloud('npm test')!).hookSpecificOutput.additionalContext, CLOUD_NUDGE);
+  assert.equal(cloud('cargo test -p one-crate'), null);
+  assert.equal(cloud('citadel-cloud run -- cargo test --workspace'), null);
+  assert.equal(ctx('citadel-cloud run -- npm test'), null);
   const run = (input: string) => spawnSync(process.execPath, [join(HOOKS, 'heavy-nudge.ts')], { input, encoding: 'utf8' });
   assert.match(run(JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'npm test' } })).stdout, /citadel-heavy/);
   assert.equal(run('not json').stdout, '');

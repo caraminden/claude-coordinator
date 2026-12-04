@@ -340,6 +340,7 @@ export class TurnLaunches {
         jobMachines,
         appTurnsRun: ticket.kind !== 'coordinator' && homeOf.length > 0 && isAppTurnsRun(this.d.store, ticket),
         everyScheme,
+        cloudHelpers: !!parts.turn.cloudHelpers,
         claudeBin: this.d.claudeBin,
         ...(f.side ? { side: true } : {}),
       });

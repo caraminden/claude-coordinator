@@ -58,6 +58,9 @@ prints `ready`, open `references/review-extras.md`, "Codex and Gemini second opi
 
 ## 2. Review in a Grunt
 
+A branch started on a sibling's unshipped branch: read that base's review-fix commits first
+(`git log <base>..` and its review's diff) and rebase onto them before briefing the Grunt, unless its brief says it waited for that review.
+
 Start a `citadel:reviewer` Grunt with `run_in_background: false` on the Agent call (the kit's
 grunt-model hook fills that in when a call leaves it out), so its findings come back before you
 reply. It runs read-only on its
@@ -156,6 +159,9 @@ nothing"). At the label, list each Done when line of your brief (and the handoff
 not met ends one of two ways: a handoff (`citadel:briefing`) plus an `ask_question` card offering it as a start
 option, or a person's quoted OK to drop it. Write it in the ship's risk_reason as `Not done: <line> <the card's link>`
 (`hand_off_land` refuses a "Not done" with no card link). It never ends in "Needs from you: nothing".
+**A piece that parks, drops or reshapes its promise** (a lock parked, a pick changed): before the hand-off it has
+rewritten each open or sealed later piece's handoff (Done when and inputs), and that "Not done" card is the asker's
+one card: build the rest as rewritten, or seal them until the core is proven.
 
 Beside the label, set two words for the people who ship changes, taking the Grunt's as a start:
 **Door** is one-way when reverting the commit can't undo it (rows rewritten or deleted, a

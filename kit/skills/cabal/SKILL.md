@@ -45,6 +45,8 @@ asks, merges since your last wake, then every other open ask, answered together.
 - Start each approved row with `cabal_start` (`message_taskmaster` for a row in another scheme: that scheme's
   Taskmaster starts it on its own people's go). Start every row whose `after` is met; past your width it waits as
   next up and starts by itself. Members chained on another's work start when it is in.
+  A member started on a sibling's unshipped branch waits for that base's self-review, or its brief says it
+  re-reads that review's diff first.
 - A feature piece people didn't approve (a new row, a changed handoff, model or cost) goes on a new forming card. Never
   start around one. A fixer row in your own scheme (a red run, a failing test or a bug in the Plot's work) is the exception: add it and
   start it at once, no card; the start card's budget threshold still applies.

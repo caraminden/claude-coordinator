@@ -62,6 +62,12 @@ goes on working out what was meant. Eight parts, in this order, cut that down.
    sibling has settled that touch the work, each with who and the date; picks still open say "read
    <the scheme's decisions log: `search_decisions`, or its decisions file> for #N's entry on unseal". #96's "Name + home zone" for a new trip missed the
    handoff written while it built, and #101 built a quiet "My trip" and redid it after a card.
+   The other direction: a piece that parks, drops or reshapes what later pieces were promised edits each open or
+   sealed later handoff's Done when and inputs in that same turn, and sends the asker one card: build the rest as
+   rewritten, or seal them until the core is proven (Peek's #917 parked its lock; #930 shipped an arrow that never
+   shows). A piece started on a sibling's unshipped branch (`start_after` with `when: merged` waits for the ship,
+   so only a brief that stacks it earlier) says in its brief either "waits for #N's review" or "re-reads #N's
+   review diff first"; a brief that stacks without one of them isn't ready (#934 redid four bugs a review fixed).
 5. **Leave alone**: what the minion must not touch (files, lanes, another minion's branch, live
    data). "Nothing in particular" when true.
    Run `who-touches <the files it will edit>` (on every turn's PATH) and name each open minion

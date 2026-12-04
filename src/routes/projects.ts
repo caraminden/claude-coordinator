@@ -1704,7 +1704,7 @@ export const projectRoutes: Route[] = [
     method: 'GET',
     path: '/api/projects/:project/schedules',
     who: PEOPLE_AND_TASKMASTER,
-    handler: ({ res, app, project }) => json(res, 200, { schedules: app.store.schedules.list(project.id).map((s) => scheduleView(app, s)) }),
+    handler: async ({ res, app, project }) => json(res, 200, { schedules: await Promise.all(app.store.schedules.list(project.id).map((s) => scheduleView(app, s))) }),
   },
   // Who waits on whom (#1679), for the Chains page and the chat head's chain link: waits on another minion, claim queues,
   // build feeders. Read from what the minions list already holds; cached a few seconds, as every chat open asks.
@@ -1745,7 +1745,7 @@ export const projectRoutes: Route[] = [
       const fields = scheduleFields(app, project.id, body, true, !!caller);
       const s = app.store.schedules.create({ project_id: project.id, ...(fields as Required<typeof fields>), ...extra, created_by: session.name });
       app.broadcast({ type: 'schedules', projectId: project.id });
-      return json(res, 201, scheduleView(app, s));
+      return json(res, 201, await scheduleView(app, s));
     },
   },
   // The post-deploy watch's checks per deploy (#1060): this server's own deploys, so Citadel's Releases page only.
@@ -1880,7 +1880,7 @@ export const projectRoutes: Route[] = [
       }
       const updated = app.store.schedules.update(s.id, patch);
       app.broadcast({ type: 'schedules', projectId: s.project_id });
-      return json(res, 200, scheduleView(app, updated));
+      return json(res, 200, await scheduleView(app, updated));
     },
   },
   {

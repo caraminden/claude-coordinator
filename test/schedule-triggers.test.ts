@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Store } from '../src/db.ts';
+import { scheduleView } from '../src/routes/schedule-api.ts';
 import { loadTemplates, nextRun, runWindow, ScheduledRuns, Schedules, templateFields, templateVars } from '../src/schedules.ts';
 
 const HOUR = 3_600_000;
@@ -226,4 +227,27 @@ test('standard audits carry their template trigger, and opening a database from 
   assert.equal(reopened.get(custom.id)!.trigger_count, null, 'a custom schedule keeps none');
   reopened.update(old.id, { trigger_count: null });
   assert.equal(new Schedules(store.db).get(old.id)!.trigger_count, null, 'once only: a person clearing it sticks');
+});
+
+test("a schedule paused while its ships are being counted doesn't run, and the API's count is a number (#2663)", async () => {
+  const { store, project, runs, made } = setup();
+  const s = monthly(store, project.id);
+  ships(store, project.id, 3);
+  const view = await scheduleView({ store, dataDir: '/data', runner: { shownStatus: () => 'idle' } } as never, s);
+  assert.equal(view.trigger_so_far, 3);
+  const checking = runs.runTriggered(Date.now() + 1000);
+  store.schedules.update(s.id, { paused: true });
+  await checking;
+  assert.deepEqual(made, []);
+});
+
+test("one schedule's failed count doesn't stop the others being checked (#2663)", async () => {
+  const { store, project, runs, made } = setup();
+  const broken = monthly(store, project.id);
+  monthly(store, project.id, { name: 'Code health' });
+  ships(store, project.id, 3);
+  const count = store.schedules.shipsSince.bind(store.schedules);
+  store.schedules.shipsSince = (s) => (s.id === broken.id ? Promise.reject(new Error('no worker')) : count(s));
+  await runs.runTriggered(Date.now() + 1000);
+  assert.deepEqual(made, ['Code health']);
 });

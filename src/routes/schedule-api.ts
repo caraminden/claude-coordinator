@@ -101,7 +101,7 @@ export function scheduleTemplate(app: App, project: Pick<Project, 'id' | 'name'>
 }
 
 /** A schedule for the API: its cron in words and its last run's minion number. */
-export function scheduleView(app: App, s: Schedule) {
+export async function scheduleView(app: App, s: Schedule) {
   // What each run found and cost is read from the minion and the turns by id, never copied (H1, #1057).
   const run = (id: number | null) => {
     const t = id ? app.store.getTicket(id) : null;
@@ -125,6 +125,6 @@ export function scheduleView(app: App, s: Schedule) {
     skips14: app.store.schedules.skipsSince(s.id, Date.now() - 14 * 864e5),
     // Its trigger's count since the last real run (#1798), what the hourly check compares with trigger_count.
     trigger_text: describeTrigger(s),
-    trigger_so_far: s.trigger_count == null ? null : s.trigger_kind === 'ships' ? app.store.schedules.shipsSince(s) : app.store.schedules.minionsSince(s, APP_NAME),
+    trigger_so_far: s.trigger_count == null ? null : s.trigger_kind === 'ships' ? await app.store.schedules.shipsSince(s) : app.store.schedules.minionsSince(s, APP_NAME),
   };
 }

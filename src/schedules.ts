@@ -750,11 +750,15 @@ export class ScheduledRuns {
   async runTriggered(now = Date.now()) {
     const { store, by } = this.d;
     for (const s of store.schedules.triggerable(now)) {
-      const count = s.trigger_kind === 'ships' ? await store.schedules.shipsSince(s) : store.schedules.minionsSince(s, by);
-      if (count < s.trigger_count!) continue;
-      // Looked at again: it may have been paused, edited or run while the count was read.
-      const still = store.schedules.triggerable(now).find((x) => x.id === s.id);
-      if (still && isDeepStrictEqual(still, s)) await this.run(s, now, true);
+      try {
+        const count = s.trigger_kind === 'ships' ? await store.schedules.shipsSince(s) : store.schedules.minionsSince(s, by);
+        if (count < s.trigger_count!) continue;
+        // Looked at again: it may have been paused, edited or run while the count was read.
+        const still = store.schedules.triggerable(now).find((x) => x.id === s.id);
+        if (still && isDeepStrictEqual(still, s)) await this.run(s, now, true);
+      } catch (err) {
+        console.error(`Schedule ${s.id} "${s.name}": its trigger check failed:`, err); // the rest are still checked
+      }
     }
   }
 
@@ -766,7 +770,7 @@ export class ScheduledRuns {
     // A kill after this slot's minion was made and before its ran mark (C3, #1406): finish that start, not a second one.
     const cut = triggered ? null : store.schedules.cutOff(s, by);
     if (cut?.status === 'closed') return store.schedules.ran(s.id, { ticketId: cut.id }, now);
-    if (cut) return this.begin(s, project, cut, last, store.schedules.minionsSince(s, by), now, false);
+    if (cut) return this.begin(s, project, cut, last, { minions: store.schedules.minionsSince(s, by), ships: await store.schedules.shipsSince(s) }, now, false);
     // Two runs at once would step on each other (and double the cost), so a slot is skipped while the last run works (its own job running on past its turn, #1890, included),
     // or waits to resume after a usage limit, an outage, a kill or a failed turn (#2258). Not state 'limited': a run that gave up keeps it for good.
     // A trigger just waits for the next hourly check, quietly: no slot of the calendar's was missed.
@@ -821,8 +825,10 @@ export class ScheduledRuns {
       }
       // Its turns run for whoever made the schedule (their GitHub), or the scheme's owner once they're gone; it's theirs.
       const maker = store.findUser('name', s.created_by);
+      // Counted before the minion exists: it is read on a worker, and a restart or failure then leaves no minion without its brief.
+      const ships = await store.schedules.shipsSince(s);
       const made = await this.d.newMinion(project, runMinion(s, maker), by);
-      await this.begin(s, project, made, last, minions, now, triggered);
+      await this.begin(s, project, made, last, { minions, ships }, now, triggered);
     } catch (err) {
       console.error(`Schedule ${s.id} "${s.name}" didn't start:`, err);
       store.schedules.ran(s.id, { error: thrown(err).message ?? String(err) }, now);
@@ -830,7 +836,7 @@ export class ScheduledRuns {
   }
 
   /** A run's minion exists: give it to the maker, pin it, mark the slot ran and send its brief. Safe to repeat up to the ran mark. */
-  private async begin(s: Schedule, project: Project, { id, number }: { id: number; number: number }, last: Ticket | null | undefined, minions: number, now: number, triggered: boolean) {
+  private async begin(s: Schedule, project: Project, { id, number }: { id: number; number: number }, last: Ticket | null | undefined, { minions, ships }: { minions: number; ships: number }, now: number, triggered: boolean) {
     const { store, runner, by } = this.d;
     let marked = false;
     try {
@@ -840,7 +846,6 @@ export class ScheduledRuns {
       const pinnedFor = pinForOwner(store, id);
       if (pinnedFor) this.d.broadcast({ type: 'ticket_pin', name: pinnedFor, projectId: project.id, ticketId: id, pinned: true });
       await faultPoint('schedule-started'); // a drill's kill between the minion's start and the slot's ran mark (C3)
-      const ships = await store.schedules.shipsSince(s); // counted from `s`, the row as it was before this run
       store.schedules.ran(s.id, { ticketId: id, triggered }, now);
       marked = true;
       store.usage.used('schedule', s.name);

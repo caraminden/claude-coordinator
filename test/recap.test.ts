@@ -76,3 +76,16 @@ test("the recap's counts and a schedule's ship count read events on a worker's o
   store.db.prepare = prepare;
   store.db.close();
 });
+
+test('acting while the recap is still counting means you are back: no counts, the new time (#2663)', async () => {
+  const store = new Store(join(root, 'meanwhile.db'));
+  const p = store.createProject('Meanwhile', null).id;
+  const t = store.createTicket({ project_id: p, title: 't', permission_mode: 'bypassPermissions', created_by: 'Cara' }).id;
+  store.addEvent(t, 'user_message', { author: 'Cara', text: 'go' });
+  store.db.prepare('UPDATE last_actions SET at = at - ?').run(RECAP_AWAY_MS + 60_000);
+  store.addEvent(t, 'claude', { type: 'result', is_error: false });
+  const counting = store.recap('Cara', p);
+  const back = store.addEvent(t, 'user_message', { author: 'Cara', text: 'back' });
+  assert.deepEqual(await counting, { since: back.created_at, turns: {} });
+  store.db.close();
+});

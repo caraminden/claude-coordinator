@@ -68,6 +68,8 @@ export const seenQueries = {
     // The page shows the recap only after RECAP_AWAY_MS without an action, so the count isn't read before then:
     // it reads every Claude event in the scheme since (5 s cold for Citadel, so on a worker, #2663).
     if (since == null || Date.now() - since < RECAP_AWAY_MS) return { since, turns: {} };
-    return { since, turns: await readOff(this.db, 'turnsSince', { projectId, since }) };
+    const turns = await readOff(this.db, 'turnsSince', { projectId, since });
+    const now = kept()!.at;
+    return now === row.at ? { since, turns } : { since: now, turns: {} }; // they acted while it counted, so they're back
   },
 };

@@ -1105,3 +1105,49 @@ test("a scheme paused while its round is open has its entry dropped and its card
     await tidy(jobs, root);
   }
 });
+
+test('a scheme paused with its own card open has it settled, and its answer ships nothing (#2665)', async () => {
+  const { HostJobs } = await import('../src/host-job.ts');
+  const root = mkdtempSync(join(tmpdir(), 'kit-sync-held-own-'));
+  const jobs = new HostJobs(() => false);
+  try {
+    const held = { on: false };
+    const t = heldSync(root, jobs, held);
+    const ks = await t.mk();
+    await ks.poll();
+    t.bump(2);
+    await until('the check ends and the card is posted', async () => (await ks.poll(), t.box.cards === 1));
+    // As when Citadel's go couldn't push there: the scheme waits on a card of its own.
+    Object.assign(t.box.saved!.round!.schemes[0], { state: 'elsewhere', by: { id: 1, name: 'A' }, card: { ticket: 103, question: 'own' } });
+    held.on = true;
+    await assert.rejects(ks.decide({ ticket: 103, question: 'own' }, 'Ship it', { id: 1, name: 'A' }), /no longer waiting/);
+    await ks.poll();
+    assert.equal(t.box.saved!.round!.schemes[0].state, 'dropped');
+    assert.ok(t.box.settled.some((l) => /paused for One/.test(l)));
+    assert.equal(t.box.started, 1, 'no ship started');
+    assert.deepEqual(t.box.mails, []);
+  } finally {
+    await tidy(jobs, root);
+  }
+});
+
+test('a scheme paused while its only check runs is dropped with no card, note or mail (#2665)', async () => {
+  const { HostJobs } = await import('../src/host-job.ts');
+  const root = mkdtempSync(join(tmpdir(), 'kit-sync-held-check-'));
+  const jobs = new HostJobs(() => false);
+  try {
+    const held = { on: false };
+    const t = heldSync(root, jobs, held);
+    const ks = await t.mk();
+    await ks.poll();
+    t.bump(2);
+    await ks.poll();
+    assert.equal(t.box.saved!.round!.schemes[0].state, 'checking');
+    held.on = true;
+    await until('the held check is dropped', async () => (await ks.poll(), t.box.saved!.round!.schemes[0].state === 'dropped'));
+    assert.equal(t.box.cards, 0);
+    assert.deepEqual(t.box.mails, []);
+  } finally {
+    await tidy(jobs, root);
+  }
+});

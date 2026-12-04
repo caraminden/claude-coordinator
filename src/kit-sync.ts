@@ -620,18 +620,32 @@ export class KitSync {
   }
 
   /**
-   * A scheme paused while a round was open (#2665): its entry leaves the round. A check or ship that runs is let finish first
-   * (its worktree is in use, and a ship had a person's go); everything else settles its card and drops its branch now.
+   * A scheme paused while a round was open (#2665): its entry leaves the round, its own card settles and its branch goes. A
+   * ship someone already said go to is told where it ends in Citadel's chat; nothing goes to the paused scheme's.
    */
-  private async holdEntry(x: SchemeSync): Promise<boolean> {
-    if (x.state === 'shipping' || x.state === 'checking' || x.state === 'rechecking') return false;
-    if (x.state === 'dropped' || x.state === 'shipped' || x.state === 'none' || x.state === 'elsewhere') return false;
+  private async holdEntry(round: Round, x: SchemeSync): Promise<boolean> {
+    if (x.state === 'dropped' || x.state === 'shipped' || x.state === 'none') return false;
+    let ended = '';
+    if (x.state === 'checking' || x.state === 'rechecking' || x.state === 'shipping') {
+      // Its job runs in the scheme's worktree, so it ends on its own first; nothing is retried or rechecked after it.
+      const job = await this.d.jobs.look(this.jobDir(x.project, x.state === 'checking' ? 'check' : x.state === 'shipping' ? 'ship' : 'main'), 6000);
+      if (!job || job.code === null) return false;
+      if (x.state === 'shipping') ended = job.code === 0 ? 'shipped' : 'failed';
+    }
+    // Queued, retrying or waiting after a go: that person is told it won't ship.
+    if (!ended && x.by) ended = 'stopped';
     if (x.card) this.d.settle(x.card, `Dropped: kit sync is paused for ${x.name}`);
     x.card = undefined;
-    x.state = 'dropped';
+    x.state = ended === 'shipped' ? 'shipped' : 'dropped';
     x.wait = undefined;
     x.retry = undefined;
     if (x.commit) await this.drop(x);
+    const home = this.d.home();
+    const chat = ended && home !== null ? await this.d.chat(home) : null;
+    if (chat) {
+      const what = ended === 'shipped' ? `${x.name} shipped ${list(x.files)}` : ended === 'failed' ? `${x.name}'s ship failed (round ${short(round.kit)})` : `${x.name}'s ship won't run`;
+      this.d.note(chat, `Kit sync: ${what}. Kit sync is paused for it, so nothing more happens there.`);
+    }
     return true;
   }
 
@@ -643,18 +657,8 @@ export class KitSync {
     let pulled = false;
     for (const x of round.schemes) {
       if (held.has(x.project)) {
-        if (await this.holdEntry(x)) changed = pulled = true;
-        else if (x.state === 'checking' || x.state === 'rechecking') {
-          // Its job ends on its own; the result isn't acted on (no red mail, no card line, no ship).
-          const job = await this.d.jobs.look(this.jobDir(x.project, x.state === 'checking' ? 'check' : 'main'), 6000);
-          if (job && job.code !== null) {
-            x.state = 'dropped';
-            x.wait = undefined;
-            if (x.commit) await this.drop(x);
-            changed = pulled = true;
-          }
-        }
-        if (x.state !== 'shipping') continue;
+        if (await this.holdEntry(round, x)) changed = pulled = true;
+        continue;
       }
       // Shipped by hand after a failed ship (#2378): its main has the sync's trailer, so its Try again goes.
       if ((x.state === 'failed' || x.state === 'waiting' || x.state === 'retrying') && x.commit && (await this.onMain(round, x))) {
@@ -731,7 +735,8 @@ export class KitSync {
       await this.shipEnded(round, x, job.code, tail, f ? `${ci ? f.why : `${whatBroke(output)}.`} ${f.retry}` : undefined);
     }
     // Citadel's card with nothing left to ship because its schemes were paused: no one has anything to answer.
-    if (pulled && round.card && !round.schemes.some((x) => x.state === 'green' || x.state === 'checking')) {
+    // Only an unanswered one: once someone said go, some entry carries who.
+    if (pulled && round.card && !round.schemes.some((x) => x.by || x.state === 'green' || x.state === 'checking')) {
       this.d.settle(round.card, 'Dropped: kit sync was paused for every scheme on it');
       round.card = undefined;
       round.told = true;
@@ -743,7 +748,7 @@ export class KitSync {
         round.card = { ticket: chat, question: this.d.postCard(chat, { questions: [cardQuestion(round)], kind: 'merge', kitSync: round.kit }) };
         changed = true;
       }
-    } else if (round.schemes.every((x) => x.state !== 'checking') && !round.card && !round.schemes.every((x) => x.state === 'none') && !round.told) {
+    } else if (round.schemes.every((x) => x.state !== 'checking') && !round.card && !round.schemes.every((x) => x.state === 'none' || x.state === 'dropped') && !round.told) {
       // Nothing green: no card, one line in Citadel's chat saying where each stands.
       const home = this.d.home();
       const chat = home === null ? null : await this.d.chat(home);
@@ -908,7 +913,10 @@ export class KitSync {
       const s = this.d.load();
       const round = s?.round;
       const isHome = round?.card?.ticket === card.ticket && round.card.question === card.question;
-      const mine = isHome ? round!.schemes.filter((x) => x.state === 'green' && !this.held().has(x.project)) : (round?.schemes.filter((x) => x.card?.question === card.question && (x.state === 'elsewhere' || x.state === 'failed')) ?? []);
+      let mine = isHome ? round!.schemes.filter((x) => x.state === 'green') : (round?.schemes.filter((x) => x.card?.question === card.question && (x.state === 'elsewhere' || x.state === 'failed')) ?? []);
+      const held = this.held();
+      // A scheme paused since the card went up (#2665) isn't shipped, whichever card is answered.
+      mine = mine.filter((x) => !held.has(x.project));
       if (!round || !mine.length) throw new Error('This kit sync is no longer waiting: a newer kit change replaced it, or it already shipped');
       for (const x of mine) {
         if (choice === SHIP || choice === TRY_AGAIN) Object.assign(x, { state: 'queued', by, retry: undefined });

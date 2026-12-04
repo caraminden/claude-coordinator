@@ -127,9 +127,9 @@ export interface Project {
   /** Kinds of held mail this scheme never holds (#1067), comma-separated: src/msg-settings.ts neverHold. */
   msg_never_hold: string;
   /** 1 while the members' pass on Minion rules after setup is open (#1046): onboarding done sets it, "Looks right" clears it. */
+  rules_review: number;
   /** 1 while the scheme's members have paused Citadel's kit syncs for it (#2665): kit sync leaves it out of every round. */
   kit_sync_hold: number;
-  rules_review: number;
   /** Kit skills this scheme turned off on its Skills page (#1062), space-separated folder names under kit/skills ('' = every kit skill on, the default). */
   skills_off: string;
   /** Where its setup stands (#172): the Taskmaster gets its onboarding prompt section until it is done or skipped. */

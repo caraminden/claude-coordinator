@@ -156,7 +156,7 @@ export const VALUE_WRITES = [
   'createTicket',
   'putCiFile',
   'setPersonNote',
-  'recap',
+  'keepLastAction',
   'rewriteClaudeEvents',
   'backfillTurns',
   'addRelease',

@@ -50,6 +50,11 @@ export const seenQueries = {
     return !!this.db.prepare('SELECT 1 FROM last_actions WHERE name = ? AND at > 0 LIMIT 1').get(name);
   },
 
+  /** The recap's first read of when `name` last acted, kept; a newer one already there wins. */
+  keepLastAction(this: Store, name: string, projectId: number, at: number) {
+    this.db.prepare('INSERT INTO last_actions (name, project_id, at) VALUES (?, ?, ?) ON CONFLICT (name, project_id) DO UPDATE SET at = MAX(at, excluded.at)').run(name, projectId, at);
+  },
+
   /**
    * For the scheme recap: when `name` last acted anywhere in the scheme (a message, a card answer or
    * plan verdict, which are messages too, or an approval click), and how many turns each thread
@@ -61,7 +66,7 @@ export const seenQueries = {
     if (!row) {
       // Once per person and scheme: from before last_actions, read from the events (1.5 s cold for Citadel, #538). 0: never acted.
       const at = await readOff(this.db, 'lastActed', { name, projectId });
-      this.db.prepare('INSERT INTO last_actions (name, project_id, at) VALUES (?, ?, ?) ON CONFLICT (name, project_id) DO UPDATE SET at = MAX(at, excluded.at)').run(name, projectId, at);
+      this.keepLastAction(name, projectId, at);
       row = kept()!; // an action while the worker read wins
     }
     const since = row.at || null;

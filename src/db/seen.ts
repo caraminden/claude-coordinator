@@ -1,5 +1,6 @@
 // What a person has seen and pinned, and the recap of what they missed (#1313: src/db.ts by area).
 import { RECAP_AWAY_MS } from '../db-rows.ts';
+import { readOff } from '../off-thread-reads.ts';
 import { inScope, scoped } from '../read-scope.ts';
 import type { Store } from '../db.ts';
 
@@ -54,32 +55,19 @@ export const seenQueries = {
    * plan verdict, which are messages too, or an approval click), and how many turns each thread
    * has finished since. `since` is null if they never have.
    */
-  recap(this: Store, name: string, projectId: number): { since: number | null; turns: Record<number, number> } {
-    let row = this.db.prepare('SELECT at FROM last_actions WHERE name = ? AND project_id = ?').get(name, projectId) as { at: number } | undefined;
+  async recap(this: Store, name: string, projectId: number): Promise<{ since: number | null; turns: Record<number, number> }> {
+    const kept = () => this.db.prepare('SELECT at FROM last_actions WHERE name = ? AND project_id = ?').get(name, projectId) as { at: number } | undefined;
+    let row = kept();
     if (!row) {
       // Once per person and scheme: from before last_actions, read from the events (1.5 s cold for Citadel, #538). 0: never acted.
-      const { since } = this.db
-        .prepare(`
-        SELECT MAX(e.created_at) AS since FROM events e INDEXED BY events_ticket_kind JOIN tickets t ON t.id = e.ticket_id
-        WHERE t.project_id = ? AND e.kind IN ('user_message', 'approval_result') AND (
-          (e.kind = 'user_message' AND json_extract(e.data, '$.author') = ?)
-          OR (e.kind = 'approval_result' AND json_extract(e.data, '$.by') = ?))`)
-        .get(projectId, name, name) as { since: number | null };
-      row = { at: since ?? 0 };
-      this.db.prepare('INSERT INTO last_actions (name, project_id, at) VALUES (?, ?, ?) ON CONFLICT (name, project_id) DO UPDATE SET at = MAX(at, excluded.at)').run(name, projectId, row.at);
+      const at = await readOff(this.db, 'lastActed', { name, projectId });
+      this.db.prepare('INSERT INTO last_actions (name, project_id, at) VALUES (?, ?, ?) ON CONFLICT (name, project_id) DO UPDATE SET at = MAX(at, excluded.at)').run(name, projectId, at);
+      row = kept()!; // an action while the worker read wins
     }
     const since = row.at || null;
     // The page shows the recap only after RECAP_AWAY_MS without an action, so the count isn't read before then:
-    // it reads every Claude event in the scheme since (0.3 s warm for Citadel, #538).
+    // it reads every Claude event in the scheme since (5 s cold for Citadel, so on a worker, #2663).
     if (since == null || Date.now() - since < RECAP_AWAY_MS) return { since, turns: {} };
-    // Event ids grow with time, so start after the last turn that ended by `since` (turns_ended finds it): the index skips everything older.
-    const before = this.db.prepare('SELECT event_id FROM turns WHERE ended_at <= ? AND event_id IS NOT NULL ORDER BY ended_at DESC LIMIT 1').get(since) as { event_id: number } | undefined;
-    const rows = this.db
-      .prepare(`
-      SELECT e.ticket_id, COUNT(*) AS n FROM events e INDEXED BY events_ticket_kind JOIN tickets t ON t.id = e.ticket_id
-      WHERE t.project_id = ? AND e.kind = 'claude' AND e.id > ? AND e.created_at > ? AND json_extract(e.data, '$.type') = 'result'
-      GROUP BY e.ticket_id`)
-      .all(projectId, before?.event_id ?? 0, since) as { ticket_id: number; n: number }[];
-    return { since, turns: Object.fromEntries(rows.map((r) => [r.ticket_id, r.n])) };
+    return { since, turns: await readOff(this.db, 'turnsSince', { projectId, since }) };
   },
 };

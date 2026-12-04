@@ -18,13 +18,13 @@ const p = store.createProject('Scheme', null);
 const chat = store.createTicket({ project_id: p.id, title: 'Taskmaster', permission_mode: 'default', created_by: 'Cara' });
 const say = (name: string) => store.addEvent(chat.id, 'user_message', { author: name, text: 'hi' });
 
-test('someone who has written before never gets it, even after a scheme recap counted them as never', () => {
+test('someone who has written before never gets it, even after a scheme recap counted them as never', async () => {
   const old = store.createUser({ name: 'Old', login: 'old' });
   say('Old');
   assert.equal(welcomeView(store, old, true), null);
   // recap writes at = 0 for a person who never acted in a scheme: that is not having written.
   const quiet = store.createUser({ name: 'Quiet', login: 'quiet' });
-  store.recap('Quiet', p.id);
+  await store.recap('Quiet', p.id);
   assert.ok(welcomeView(store, quiet, false));
 });
 

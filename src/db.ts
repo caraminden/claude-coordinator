@@ -442,7 +442,7 @@ export class Store {
       this.db.exec(`PRAGMA ${CHAT}.synchronous = NORMAL; PRAGMA ${CHAT}.journal_size_limit = 16777216;`);
       if (!opts.reader && eventsHome(this.db) === CHAT) this.db.exec(cardFatesTrigger(CHAT)); // a TEMP trigger is this connection's own
       this.props = new Registry(this.db);
-      this.schedules = new Schedules(this.db, (at) => this.eventIdAt(at));
+      this.schedules = new Schedules(this.db);
       this.reviews = new ReviewSet(this.db);
       this.claims = new Claims(this.db);
       this.lessons = new ShipLessons(this.db);
@@ -474,7 +474,7 @@ export class Store {
     this.props = new Registry(this.db);
     this.props.seed();
     this.settleBuilds();
-    this.schedules = new Schedules(this.db, (at) => this.eventIdAt(at));
+    this.schedules = new Schedules(this.db);
     this.reviews = new ReviewSet(this.db);
     this.claims = new Claims(this.db);
     this.lessons = new ShipLessons(this.db);

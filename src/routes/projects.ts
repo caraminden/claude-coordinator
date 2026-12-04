@@ -1652,7 +1652,7 @@ export const projectRoutes: Route[] = [
       }),
   },
   // What happened in the scheme since this person last did something there, for the Taskmaster chat.
-  { method: 'GET', path: '/api/projects/:project/recap', who: ['person'], handler: ({ res, app, session, project }) => json(res, 200, app.store.recap(session.name, project.id)) },
+  { method: 'GET', path: '/api/projects/:project/recap', who: ['person'], handler: async ({ res, app, session, project }) => json(res, 200, await app.store.recap(session.name, project.id)) },
   {
     method: 'GET',
     path: '/api/projects/:project/search',

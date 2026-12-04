@@ -4,6 +4,7 @@ import type { HeldStarts } from './held-starts.ts';
 import type { DatabaseSync } from 'node:sqlite';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import type { Project, Store, Ticket, User } from './db.ts';
 import type { Runner } from './runner.ts';
 import { HttpError } from './http.ts';
@@ -12,6 +13,7 @@ import { pacific } from './pacific.ts';
 import { projectSharedDir } from './workspace.ts';
 import { faultPoint } from './fault-points.ts';
 import { inLine } from './turn-line.ts';
+import { readOff } from './off-thread-reads.ts';
 import { thrown } from './thrown.ts';
 import { cardHeld } from './card-wait.ts';
 
@@ -411,12 +413,9 @@ export function guessCategory(s: Pick<Schedule, 'name'> & { template?: string | 
 
 export class Schedules {
   private db: DatabaseSync;
-  /** The first event id at or after a time (Store.eventIdAt), so a ship count reads only its window's notes. */
-  private eventIdAt: (at: number) => number;
 
-  constructor(db: DatabaseSync, eventIdAt: (at: number) => number = () => 0) {
+  constructor(db: DatabaseSync) {
     this.db = db;
-    this.eventIdAt = eventIdAt;
     db.exec(SCHEDULES_SCHEMA);
     // Columns added after the table (#387, #745, #799, #1083, #1798), for databases created before them.
     const cols = (db.prepare('PRAGMA table_info(schedules)').all() as { name: string }[]).map((c) => c.name);
@@ -651,23 +650,9 @@ export class Schedules {
     return Number((this.db.prepare(`SELECT COUNT(*) AS n FROM tickets WHERE kind != 'coordinator' AND created_by != ? AND created_at > ? ${scope}`).get(by, this.since(s), ...args) as { n: number }).n);
   }
 
-  /**
-   * Ships to main since the last real run, in the schedule's scheme or every scheme: the minions with a "Shipped <commit>"
-   * note (Store.shippedNotes), each once, since a busy minion's follow-ups post several. A merge into a build branch
-   * ("Merged …") and a ship whose push failed don't count.
-   */
-  shipsSince(s: Schedule): number {
-    const since = this.since(s);
-    const scope = s.gate_scope === 'all' ? '' : 'AND t.project_id = ?';
-    const args = s.gate_scope === 'all' ? [] : [s.project_id];
-    return Number(
-      (
-        this.db
-          .prepare(`SELECT COUNT(DISTINCT e.ticket_id) AS n FROM events e JOIN tickets t ON t.id = e.ticket_id WHERE e.id >= ? AND e.created_at > ? AND e.kind = 'note'
-      AND e.data LIKE '{"text":"Shipped %' AND e.data NOT LIKE '%not pushed to origin: the push failed.%' ${scope}`)
-          .get(this.eventIdAt(since), since, ...args) as { n: number }
-      ).n,
-    );
+  /** Ships to main since the last real run, in the schedule's scheme or every scheme (src/off-thread-reads.ts shipCount), read on a worker. */
+  shipsSince(s: Schedule): Promise<number> {
+    return readOff(this.db, 'shipCount', { since: this.since(s), projectId: s.gate_scope === 'all' ? null : s.project_id });
   }
 }
 
@@ -765,8 +750,11 @@ export class ScheduledRuns {
   async runTriggered(now = Date.now()) {
     const { store, by } = this.d;
     for (const s of store.schedules.triggerable(now)) {
-      const count = s.trigger_kind === 'ships' ? store.schedules.shipsSince(s) : store.schedules.minionsSince(s, by);
-      if (count >= s.trigger_count!) await this.run(s, now, true);
+      const count = s.trigger_kind === 'ships' ? await store.schedules.shipsSince(s) : store.schedules.minionsSince(s, by);
+      if (count < s.trigger_count!) continue;
+      // Looked at again: it may have been paused, edited or run while the count was read.
+      const still = store.schedules.triggerable(now).find((x) => x.id === s.id);
+      if (still && isDeepStrictEqual(still, s)) await this.run(s, now, true);
     }
   }
 
@@ -852,7 +840,7 @@ export class ScheduledRuns {
       const pinnedFor = pinForOwner(store, id);
       if (pinnedFor) this.d.broadcast({ type: 'ticket_pin', name: pinnedFor, projectId: project.id, ticketId: id, pinned: true });
       await faultPoint('schedule-started'); // a drill's kill between the minion's start and the slot's ran mark (C3)
-      const ships = store.schedules.shipsSince(s); // counted from `s`, the row as it was before this run
+      const ships = await store.schedules.shipsSince(s); // counted from `s`, the row as it was before this run
       store.schedules.ran(s.id, { ticketId: id, triggered }, now);
       marked = true;
       store.usage.used('schedule', s.name);

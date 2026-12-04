@@ -3,7 +3,8 @@
  * `citadel-heavy` that used to sit in every minion prompt (#1577; the tokens lens T3, #1277, Cara 2026-11-22: "Moving").
  * Covered: a whole-workspace cargo build, test, check or clippy (--workspace or --all), any cargo build, test, check
  * or clippy with --release or --target, and a full `npm test` (no file arguments). Silent for single-crate checks, dev
- * servers, watchers, tools/land.sh, citadel-test and anything already wrapped in citadel-heavy. Never blocks (the line
+ * servers, watchers, tools/land.sh, citadel-test and anything already wrapped in citadel-heavy or citadel-cloud. With the Cloud
+ * helpers switch on, a burn-in typed by hand (`tools/burn-in.sh <file>`) gets the cloud line too. Never blocks (the line
  * itself says to leave quick checks out); a command it can't read says nothing.
  */
 import { readFileSync } from 'node:fs';
@@ -18,7 +19,7 @@ export const HEAVY_NUDGE =
  * this names it at the moment a long step is typed, where the citadel-heavy line used to steer every one away from it.
  */
 export const CLOUD_NUDGE =
-  "[citadel cloud] A long step (a whole test suite, a workspace, release or cross-target build, a many-copy burn-in) goes through `citadel-cloud run [--minutes N] [--files a,b] -- <command>`, as in `citadel-cloud run -- npm test`, not a bare run here, citadel-job or citadel-heavy: it picks the cheapest place with room (a machine lending this scheme CI, GitHub's free runners on a public repo, a cloud session on your own login, perigee's heavy-job slot last), keeps one live line in your chat and records the run. Commit first: away from perigee it runs your last commit, and only the files you name in `--files` come back. Run it as a background command and wait with `citadel-wait pid`; on exit 76 type the `citadel-wait cmd` it printed. A step that reads data only perigee has goes through `citadel-heavy --here`. Quick checks (one crate, the test files you touched, citadel-test) stay where they are.";
+  "[citadel cloud] A long step (a whole test suite, a workspace, release or cross-target build, a burn-in such as `tools/burn-in.sh <file>`) goes through `citadel-cloud run [--minutes N] [--files a,b] -- <command>`, as in `citadel-cloud run -- npm test`, not a bare run here, citadel-job or citadel-heavy: it picks the cheapest place with room (a machine lending this scheme CI, GitHub's free runners on a public repo, a cloud session on your own login, perigee's heavy-job slot last), keeps one live line in your chat and records the run. Commit first: away from perigee it runs your last commit, and only the files you name in `--files` come back. Run it as a background command and wait with `citadel-wait pid`; on exit 76 type the `citadel-wait cmd` it printed. A step that reads data only perigee has goes through `citadel-heavy --here`. Quick checks (one crate, the test files you touched, citadel-test) stay where they are.";
 
 /** Words of each segment of a command (split at ; & | and newlines, quotes kept simple). */
 function segments(command: string): string[][] {
@@ -68,12 +69,20 @@ function heavy(words: string[]): boolean {
   return false;
 }
 
+/** A burn-in typed by hand (`tools/burn-in.sh <file>`, not CI's `--ship`): a long step only the cloud line names (#2667). */
+function burnIn(words: string[]): boolean {
+  const w = strip(words);
+  const at = w[0] === 'bash' || w[0] === 'sh' ? 1 : 0;
+  return /(^|\/)burn-in\.sh$/.test(w[at] ?? '') && !w.includes('--ship');
+}
+
 /** One hook call; returns what to print (a context line), or null. `cloud`: the Cloud helpers switch is on for this turn. */
 export function heavyNudgeHook(input: HookInput, o: { cloud?: boolean } = {}): string | null {
   if (input?.tool_name !== 'Bash') return null;
   const command = String(input?.tool_input?.command ?? '');
   if (!command || /^\s*(?:\S+=\S*\s+)*(?:env\s+)?citadel-(heavy|cloud)\b/.test(command)) return null;
-  if (!segments(command).some(heavy)) return null;
+  const parts = segments(command);
+  if (!parts.some(heavy) && !(o.cloud && parts.some(burnIn))) return null;
   return JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: o.cloud ? CLOUD_NUDGE : HEAVY_NUDGE } });
 }
 

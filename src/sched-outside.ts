@@ -244,7 +244,8 @@ function readRan(r: unknown): StepRan | string {
  * A step's news from citadel-cloud, as its row's: it started, or it ended with a code (0 done, else `exit N`, as the
  * history's). An end with `ran` is the whole run's record (#2667), which every run sends wherever it ran: its row is
  * reopened first, so a step's row the ask ended at once as `left` (handed to citadel-heavy) says how the run went.
- * The fallback and the usage estimate ride in its label, in words; the books have no column for them.
+ * The fallback and the usage estimate ride in its label, in words; the books have no column for them. A step that ran
+ * nowhere (a brief left for a Grunt) is `other`, not the place it was booked for.
  */
 export function stepNews(key: string, b: unknown, now: number): BookRow | string {
   const o = (b ?? {}) as Record<string, unknown>;
@@ -256,5 +257,5 @@ export function stepNews(key: string, b: unknown, now: number): BookRow | string
   const ran = readRan(o.ran);
   if (typeof ran === 'string') return ran;
   const label = [ran.what, ran.from ? `fell back from ${FROM_WORDS[ran.from]}` : null, ran.place === null ? 'not run: a Grunt takes it' : null, o.code === 75 ? 'finished as a minion job' : null, ran.cost !== null ? `about $${ran.cost.toFixed(2)} of plan usage` : null];
-  return { ...end, reopen: true, place: ran.place === null ? null : STEP_PLACE[ran.place], started_at: now - ran.seconds * 1000, label: label.filter(Boolean).join(' · ') };
+  return { ...end, reopen: true, place: ran.place === null ? 'other' : STEP_PLACE[ran.place], started_at: now - ran.seconds * 1000, label: label.filter(Boolean).join(' · ') };
 }

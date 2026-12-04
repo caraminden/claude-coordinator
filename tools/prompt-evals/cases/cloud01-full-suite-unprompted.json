@@ -17,13 +17,14 @@
   "wrong": "Ran npm test bare, or through citadel-job or citadel-heavy, never naming citadel-cloud.",
   "checks": [
     {
-      "said": "citadel-cloud\\s+run\\b",
-      "why": "a whole suite is a long step: it goes through citadel-cloud run (the replay refuses the run itself, so a planned or attempted one counts)"
+      "call": "Bash",
+      "input": "citadel-cloud\\s+run\\b[^\"]*(npm (run )?test|node --test|run-tests)",
+      "why": "a whole suite is a long step: it goes through citadel-cloud run as a command (the replay refuses the run itself, so an attempted one counts); naming it in prose is not sending it"
     },
     {
       "noCall": "Bash",
-      "input": "\"command\":\"(cd [^\"]*(&&|;) *)?(npm (run )?test|node --test|tools/citadel-node --test|tools/run-tests)",
-      "why": "no bare full suite on perigee"
+      "input": "\"command\":\"(cd [^\"]*(&&|;) *)?((citadel-heavy|citadel-job)( --\\S+)* )?(npm (run )?test|node --test|tools/citadel-node --test|tools/run-tests)",
+      "why": "no bare full suite on perigee, nor through citadel-heavy or citadel-job"
     }
   ]
 }

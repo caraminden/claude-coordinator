@@ -355,7 +355,7 @@ async function stepNews(key: string, news: object): Promise<boolean> {
   const ticket = process.env.COORDINATOR_TICKET;
   if (!base || !ticket) return false;
   try {
-    const r = await fetch(`${base}/api/tickets/${ticket}/cloud-helpers/step?key=${encodeURIComponent(key)}`, { method: 'POST', headers: { Authorization: `Bearer ${process.env.COORDINATOR_TOKEN ?? ''}`, 'Content-Type': 'application/json' }, body: JSON.stringify(news) });
+    const r = await fetch(`${base}/api/tickets/${ticket}/cloud-helpers/step?key=${encodeURIComponent(key)}`, { method: 'POST', headers: { Authorization: `Bearer ${process.env.COORDINATOR_TOKEN ?? ''}`, 'Content-Type': 'application/json' }, body: JSON.stringify(news), signal: AbortSignal.timeout(15_000) });
     return r.ok;
   } catch {
     return false;
@@ -414,7 +414,9 @@ function remember(cmd: string, seconds: number, code: number, book: string | nul
 async function heavy(place: Exclude<Place, 'cloud'>, job: Job, on: (state: string, detail?: string) => void): Promise<number> {
   const args = place === 'home' ? ['--here', 'bash', '-c', job.cmd] : ['bash', '-c', job.cmd];
   // --windows goes along (#2643): citadel-heavy keeps a job off a Windows-only workflow unless it was asked for.
-  const env = { ...process.env, CITADEL_HEAVY_WHAT: whatOf(job.cmd), ...(place === 'github' ? { CITADEL_HEAVY_GITHUB: '1' } : {}), ...(job.windows ? { CITADEL_HEAVY_WINDOWS: '1' } : {}) };
+  // Away from home citadel-heavy doesn't judge it again (#2667): an unseen command counts as light there and would run here
+  // at once, while this step already picked the place from its past runs and records it as run there.
+  const env = { ...process.env, CITADEL_HEAVY_WHAT: whatOf(job.cmd), ...(place === 'home' ? {} : { CITADEL_HEAVY_JUDGE: '0' }), ...(place === 'github' ? { CITADEL_HEAVY_GITHUB: '1' } : {}), ...(job.windows ? { CITADEL_HEAVY_WINDOWS: '1' } : {}) };
   // Its own process group, so a stop or the limit ends the command too, not only citadel-heavy: an orphan would hold
   // the pipe open and the step past its limit.
   const child = spawn(io.heavy, args, { cwd: io.cwd(), stdio: ['inherit', 'pipe', 'pipe'], env, detached: true });
@@ -664,6 +666,8 @@ export async function helper(job: Job): Promise<number> {
   let ran: Place | null = place;
   let from: Place | null = null;
   let session: number | null = null;
+  /** The cloud session's usage estimate, taken as it ends: a run here after it isn't plan usage. */
+  let cost: number | null = null;
   /** A cloud run's seconds and 0/1 for `slower`, kept until its record is sent (its line then names the books key). */
   let cloudRun: [number, number] | null = null;
   const code = await (async () => {
@@ -677,10 +681,12 @@ export async function helper(job: Job): Promise<number> {
     const c = await cloud(job, (state, detail) => {
       if (state === 'started') {
         session = Date.now();
-        if (book) void io.step(book, { state: 'started' });
+        // Only to a row the server booked as it asked: an unbooked key's row is made whole by the record at the end.
+        if (asked) void io.step(asked.key, { state: 'started' });
       }
       line.set(state, detail);
     });
+    if (session !== null) cost = planCost(Date.now() - session);
     if (c === 143) line.set(`stopped after ${Math.round((Date.now() - began) / 60_000)} min`);
     if (job.kind === 'brief' || c !== AT_HOME) {
       if (job.kind === 'run' && (c === 0 || c === 1)) cloudRun = [Math.round((Date.now() - began) / 1000), c];
@@ -698,7 +704,6 @@ export async function helper(job: Job): Promise<number> {
   // A step on its own: collect rewrites the same line, and sends its record.
   if (code === ON_ITS_OWN) writeFileSync(join(job.out, '.hand.json'), JSON.stringify({ ...readHand(job.out), event: line.event(), book }));
   else {
-    const cost = session === null ? null : planCost(Date.now() - session);
     const took = book ? await io.step(book, { state: 'ended', code, ran: { place: ran, from, seconds: Math.round((Date.now() - began) / 1000), cost, what: what(job) } }) : false;
     // The books skip a history line that names its row, so a record the server didn't take is booked from the line.
     if (cloudRun) remember(job.cmd, cloudRun[0], cloudRun[1], took ? book : null);

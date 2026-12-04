@@ -7,7 +7,7 @@ flake workflow; `citadel:run-on-windows` for Windows), because perigee carries e
 server: a Peek minion's 100-run loop there helped push its load to 88.
 A CI burn-in that failed (copies of one test file at once) is reproduced on perigee with one copy, the
 scheme's queued local burn-in where it has one (Citadel's `tools/burn-in.sh <file>`: 4 copies, one heavy
-job), or a CI re-run; never 10 copies at once by hand or in a loop (Citadel #1702's seven 10-copy rounds
+job), a CI re-run, or all its copies through `citadel-cloud run -- <burn-in command>` when your turn note offers it; never 10 copies at once by hand or in a loop (Citadel #1702's seven 10-copy rounds
 stalled the server, Nov 23).
 
 **On perigee, starve the test, not the box** (Josh, 2026-11-12, "Cap it: quota mode"). When a stress

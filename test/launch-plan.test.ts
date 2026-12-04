@@ -78,6 +78,12 @@ test("the environment is the server's filtered one plus the turn's own, and noth
   assert.equal(p.configDir, '/srv/claude');
 });
 
+test("the turn's PreToolUse hooks get the Cloud helpers switch only when the turn has it, so the heavy nudge names citadel-cloud (#2667)", async () => {
+  const hookRun = async (over: Partial<TurnFacts>) => JSON.parse((await plan(over)).files.find((f) => f.name === 'settings.json')!.text).hooks.PreToolUse.find((m: { hooks: { onFailure: string }[] }) => m.hooks[0].onFailure === 'block').hooks[0].command as string;
+  assert.match(await hookRun({ cloudHelpers: true }), /"cloud":true/);
+  assert.doesNotMatch(await hookRun({}), /"cloud"/);
+});
+
 test("a minion's tripwire lets it change its copies of its scheme's apps' data, and only in a scheme with an app (#1884)", async () => {
   const settings = async (over: Partial<TurnFacts>) => (await plan(over)).files.map((f) => f.text).join('\n');
   const copies = JSON.stringify(join(dir, 'app-copy'));

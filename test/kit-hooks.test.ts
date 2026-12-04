@@ -739,6 +739,11 @@ test('heavy-nudge: says the citadel-heavy line on covered heavy builds, and noth
   const cloud = (command: string) => heavyNudgeHook({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command } }, { cloud: true });
   assert.equal(JSON.parse(cloud('npm test')!).hookSpecificOutput.additionalContext, CLOUD_NUDGE);
   assert.equal(cloud('cargo test -p one-crate'), null);
+  // A burn-in by hand is a long step too, named only by the cloud line; CI's --ship run is not typed by a minion.
+  for (const c of ['tools/burn-in.sh test/a.test.ts', 'bash tools/burn-in.sh test/a.test.ts 4', 'cd /w && ./tools/burn-in.sh test/a.test.ts']) assert.equal(JSON.parse(cloud(c)!).hookSpecificOutput.additionalContext, CLOUD_NUDGE, c);
+  assert.equal(cloud('tools/burn-in.sh --ship main'), null);
+  assert.equal(ctx('tools/burn-in.sh test/a.test.ts'), null, 'helpers off: burn-in.sh queues its own heavy job');
+  assert.equal(cloud('citadel-cloud run -- tools/burn-in.sh test/a.test.ts'), null);
   assert.equal(cloud('citadel-cloud run -- cargo test --workspace'), null);
   assert.equal(ctx('citadel-cloud run -- npm test'), null);
   const run = (input: string) => spawnSync(process.execPath, [join(HOOKS, 'heavy-nudge.ts')], { input, encoding: 'utf8' });

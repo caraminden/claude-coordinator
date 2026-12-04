@@ -162,7 +162,7 @@ test("a run's record (#2667) reopens its row and fills where it ran, how long, a
   assert.deepEqual([github.place, github.outcome, github.label], ['github', 'done', 'npm test']);
   const brief = stepNews('7:100', { state: 'ended', code: 69, ran: { place: null, from: null, seconds: 1, cost: null, what: 'a brief' } }, 1000);
   assert.ok(typeof brief !== 'string');
-  assert.deepEqual([brief.place, brief.label], [null, 'a brief · not run: a Grunt takes it']);
+  assert.deepEqual([brief.place, brief.label], ['other', 'a brief · not run: a Grunt takes it'], 'not where it was booked to run');
   const minionJob = stepNews('7:100', { state: 'ended', code: 75, ran: { place: 'machine', from: null, seconds: 1, cost: null, what: 'cargo test' } }, 1000);
   assert.ok(typeof minionJob !== 'string');
   assert.equal(minionJob.label, 'cargo test · finished as a minion job');

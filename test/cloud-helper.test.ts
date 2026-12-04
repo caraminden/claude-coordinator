@@ -75,7 +75,7 @@ const fakeHeavy = join(root, 'citadel-heavy');
 writeFileSync(
   fakeHeavy,
   `#!${process.execPath}
-require('node:fs').appendFileSync(${JSON.stringify(join(root, 'heavy.log'))}, JSON.stringify({ args: process.argv.slice(2), github: process.env.CITADEL_HEAVY_GITHUB ?? null, windows: process.env.CITADEL_HEAVY_WINDOWS ?? null, what: process.env.CITADEL_HEAVY_WHAT }) + '\\n');
+require('node:fs').appendFileSync(${JSON.stringify(join(root, 'heavy.log'))}, JSON.stringify({ args: process.argv.slice(2), github: process.env.CITADEL_HEAVY_GITHUB ?? null, windows: process.env.CITADEL_HEAVY_WINDOWS ?? null, judge: process.env.CITADEL_HEAVY_JUDGE ?? null, what: process.env.CITADEL_HEAVY_WHAT }) + '\\n');
 if (process.env.FAKE_HEAVY_CHILD) require('node:child_process').spawn(process.execPath, [${JSON.stringify(join(root, 'grandchild.js'))}], { stdio: 'inherit' });
 if (process.env.FAKE_HEAVY_OUT !== '') process.stdout.write((process.env.FAKE_HEAVY_OUT ?? 'ran') + '\\n');
 setTimeout(() => process.exit(Number(process.env.FAKE_HEAVY_CODE || 0)), Number(process.env.FAKE_HEAVY_MS || 0));
@@ -90,7 +90,7 @@ fs.writeFileSync(${JSON.stringify(join(root, 'grandchild.pid'))}, String(process
 setTimeout(() => fs.writeFileSync(${JSON.stringify(join(root, 'grandchild.finished'))}, 'finished'), Number(process.env.FAKE_HEAVY_MS));
 `,
 );
-function heavyCalls(): { args: string[]; github: string | null; windows: string | null; what: string }[] {
+function heavyCalls(): { args: string[]; github: string | null; windows: string | null; judge: string | null; what: string }[] {
   if (!existsSync(join(root, 'heavy.log'))) return [];
   const text = readFileSync(join(root, 'heavy.log'), 'utf8'); // raw-read-ok: read only after the fake citadel-heavy has exited
   return text
@@ -301,11 +301,12 @@ test('a command goes through citadel-heavy to a PC with room, to GitHub on a pub
   delete process.env.FAKE_HEAVY_CODE;
   assert.equal(await helper(job('npm test')), 0, 'helpers off: neither a PC nor GitHub');
   assert.deepEqual(
-    heavyCalls().map((c) => [c.args.join(' '), c.github, c.what]),
+    heavyCalls().map((c) => [c.args.join(' '), c.github, c.judge, c.what]),
+    // Away from home citadel-heavy doesn't judge it again (#2667): an unseen command would count as light and run here.
     [
-      ['bash -c npm test', null, 'npm test'],
-      ['bash -c npm test', '1', 'npm test'],
-      ['--here bash -c npm test', null, 'npm test'],
+      ['bash -c npm test', null, '0', 'npm test'],
+      ['bash -c npm test', '1', '0', 'npm test'],
+      ['--here bash -c npm test', null, null, 'npm test'],
     ],
   );
   assert.match(said.join('\n'), /runs on a machine lending this scheme CI[\s\S]*runs on GitHub's own runners[\s\S]*runs here, in perigee's heavy-job slot: cloud helpers are off/);

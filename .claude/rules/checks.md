@@ -45,8 +45,9 @@ changed file are CI's, and one line says how many; `--wide` is the whole pick, `
 importers too, format: the shared folder's `specs/affected-tests-map.md`) or `citadel-test test/<name>.test.ts ...` (leak
 guard, a time limit sized by the file count: 300 s up to 10 files, then 30 s a file, at most 1500 s, and a run stopped
 there reruns only its unfinished files once (`--timeout` sets a limit with no rerun); only the failures shown, the full
-output in `$TMPDIR/citadel-test.log`), never the full suite on perigee. A whole suite you need before a ship, or a
-many-copy burn-in, goes through `citadel-cloud run -- <command>` (GitHub's free runners take it: the repo is public).
+output in `$TMPDIR/citadel-test.log`), never the full suite on perigee. When your turn note names `citadel-cloud`, a whole
+suite you need before a ship, or a burn-in, goes through `citadel-cloud run -- <command>` (GitHub's free runners take it: the
+repo is public).
 
 A UI change is also checked in a dev copy (`tools/citadel-dev-copy`, never `server.ts` by hand: `.claude/rules/dev-copy.md`)
 or preview (scheme instructions, "UI checks"), with `node tools/ui-shot.ts`: `.claude/rules/ui-checks.md` (loads when a

@@ -39,6 +39,7 @@ export const SETTING_FIELDS = [
   'go_from',
   'try_first',
   'rules_review',
+  'kit_sync_hold',
   'msg_loop_limit',
   'msg_loop_min',
   'msg_cold_min',
@@ -80,6 +81,7 @@ export type SettingsPatch = Partial<
     | 'msg_hold_h'
     | 'msg_never_hold'
     | 'rules_review'
+    | 'kit_sync_hold'
     | 'skills_off'
   >
 >;
@@ -125,6 +127,10 @@ export async function planSettings(body: Body, project: Project, store: Store, s
   if (body.shots_required !== undefined) {
     if (typeof body.shots_required !== 'boolean') throw new HttpError(400, 'shots_required must be true or false');
     settings.shots_required = body.shots_required ? 1 : 0;
+  }
+  if (body.kit_sync_hold !== undefined) {
+    if (typeof body.kit_sync_hold !== 'boolean') throw new HttpError(400, 'kit_sync_hold must be true or false');
+    settings.kit_sync_hold = body.kit_sync_hold ? 1 : 0;
   }
   if (body.ship_path !== undefined) settings.ship_path = required(body.ship_path, values(SHIP_PATHS), 'ship_path') as Project['ship_path'];
   if (body.go_from !== undefined) settings.go_from = required(body.go_from, values(GO_FROM), 'go_from') as Project['go_from'];
@@ -208,6 +214,9 @@ export function settingsNotes(project: Project, settings: SettingsPatch, who: st
   if (settings.approval_rules !== undefined) say(`${who} set the approval rules to: ${shown(settings.approval_rules)}. ${next}`);
   if (settings.plugin_dirs !== undefined) say(`${who} set the plugin folders to: ${shown(settings.plugin_dirs)}. ${next}`);
   if (settings.optional_plugin_dirs !== undefined) say(`${who} set the optional plugin folders to: ${shown(settings.optional_plugin_dirs)}. Minions load them only when they pick them, from their next turn.`);
+  if (settings.kit_sync_hold !== undefined && settings.kit_sync_hold !== project.kit_sync_hold) {
+    say(settings.kit_sync_hold ? `${who} paused kit sync for this scheme. It gets no kit sync rounds, cards or mail until it is switched back on; the next kit change after that catches it up.` : `${who} resumed kit sync for this scheme. The next kit change brings it up to date.`);
+  }
   if (settings.ci_quiet !== undefined) say(`${who} set the quiet CI workflows to: ${shown(settings.ci_quiet)}. Their red scheduled and dispatched runs no longer tell you.`);
   if (settings.ci_watch !== undefined) say(`${who} set the watched CI workflows to: ${shown(settings.ci_watch)}. When one goes red on main, you're woken once per red streak and told when it's back to green.`);
   if (settings.land_mode !== undefined) {

@@ -24,6 +24,7 @@ test('refusals', async () => {
   await refused({ onboarding: 'nope' }, 400, /onboarding must be one of/);
   await refused({ land_mode: '' }, 400, /land_mode must be one of/);
   await refused({ shots_required: 'yes' }, 400, /true or false/);
+  await refused({ kit_sync_hold: 'yes' }, 400, /true or false/);
   await refused({ rules_review: 1 }, 400, /true or false/);
   await refused({ instructions: 5 }, 400, /instructions must be text/);
   await refused({ instructions: 'x'.repeat(200_000) }, 400, /Instructions are/);
@@ -35,9 +36,10 @@ test('refusals', async () => {
 });
 
 test('accepted values', async () => {
-  const ok = await plan({ name: ' New ', shots_required: true, rules_review: false, instructions: 'a\r\nb ' });
+  const ok = await plan({ name: ' New ', shots_required: true, rules_review: false, kit_sync_hold: true, instructions: 'a\r\nb ' });
   assert.equal(ok.name, 'New');
   assert.equal(ok.settings.shots_required, 1);
+  assert.equal(ok.settings.kit_sync_hold, 1);
   assert.equal(ok.settings.rules_review, 0);
   assert.equal(ok.instructions, 'a\nb');
   assert.equal(ok.repoUrl, null);

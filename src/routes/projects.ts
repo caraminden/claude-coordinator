@@ -1124,7 +1124,7 @@ export const projectRoutes: Route[] = [
     who: PEOPLE_AND_TASKMASTER,
     async handler({ req, res, app, session, caller, project }) {
       const { store, runner } = app;
-      // Any of name, instructions, approval_rules, plugin_dirs, optional_plugin_dirs, default_effort, onboarding, onboarding_mode, list_groups, ci_quiet, ci_watch, land_mode, fable_ok, builds, grill, gh_runners, the shot_* settings, ship_path, go_from, try_first, the msg_* settings and msg_never_hold; what is left out stays.
+      // Any of name, instructions, approval_rules, plugin_dirs, optional_plugin_dirs, default_effort, onboarding, onboarding_mode, list_groups, ci_quiet, ci_watch, land_mode, fable_ok, builds, grill, gh_runners, the shot_* settings, ship_path, go_from, try_first, the msg_* settings, kit_sync_hold and msg_never_hold; what is left out stays.
       const body = await readJson(req);
       if (SETTING_FIELDS.every((k) => body[k] === undefined)) throw new HttpError(400, 'Nothing to change');
       for (const k of SETTING_FIELDS) if (body[k] !== undefined) store.usage.used('setting', `scheme.${k}`, session.uid ?? session.name); // the usage ledger (#1306)

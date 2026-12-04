@@ -181,6 +181,7 @@ export interface ProjectView {
   gh_runners: unknown;
   shot_widths: unknown;
   shot_themes: unknown;
+  kit_sync_hold?: boolean | number;
   shots_required?: boolean;
   shot_note?: string;
   onboarding?: unknown;

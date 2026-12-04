@@ -192,6 +192,7 @@ const MIGRATIONS: [table: string, column: string, ddl: string][] = [
   ['projects', 'ship_path', "ALTER TABLE projects ADD COLUMN ship_path TEXT NOT NULL DEFAULT 'citadel'"],
   ['projects', 'go_from', "ALTER TABLE projects ADD COLUMN go_from TEXT NOT NULL DEFAULT 'high'"],
   ['projects', 'try_first', "ALTER TABLE projects ADD COLUMN try_first TEXT NOT NULL DEFAULT 'never'"],
+  ['projects', 'kit_sync_hold', 'ALTER TABLE projects ADD COLUMN kit_sync_hold INTEGER NOT NULL DEFAULT 0'],
   ['projects', 'rules_review', 'ALTER TABLE projects ADD COLUMN rules_review INTEGER NOT NULL DEFAULT 0'],
   ['projects', 'skills_off', "ALTER TABLE projects ADD COLUMN skills_off TEXT NOT NULL DEFAULT ''"],
   ['tickets', 'person_id', 'ALTER TABLE tickets ADD COLUMN person_id INTEGER REFERENCES users(id) ON DELETE SET NULL'],
@@ -393,6 +394,7 @@ export const SCHEMA_HISTORY = [
   [141, "pool_jobs.mem_gb: each job's runner's memory peak, for its kind's measured memory size (friends' PCs F5, #2415)"],
   [142, "pool_jobs.trace and pool_would: each job's run step by step, and where the profile model, watching only, would have started each pool job (#2542)"],
   [143, 'contraption_asks and contraption_ask_minions: an id for each bug or feature ask from a contraption, and the minions started or linked for it (#2604)'],
+  [144, "projects.kit_sync_hold: a scheme whose members paused Citadel's kit syncs for it (#2665)"],
 ] as const;
 export const SCHEMA_VERSION = SCHEMA_HISTORY.at(-1)![0];
 

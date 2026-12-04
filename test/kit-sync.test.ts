@@ -1010,3 +1010,98 @@ test('a kit sync ship that parked while the runner pool held its CI ships again 
     await tidy(jobs, root);
   }
 });
+
+// #2665: Genesis Tree's only member paused it, and its Taskmaster still got kit sync cards and mail. A scheme with
+// projects.kit_sync_hold set is left out of every round, and lifting it catches it up on the next kit change.
+function heldSync(root: string, jobs: KitSyncDeps['jobs'], held: { on: boolean }) {
+  const kit = repo(root, 'kit');
+  const land1 = `${RECORDING_LAND}CHECK='true'\n`;
+  commit(kit, { [LAND.template]: land1 }, 'v1');
+  const projectsDir = join(root, 'projects');
+  commit(repo(projectsDir, '3/repo'), { [LAND.path]: land1 }, 'setup');
+  const box = { saved: undefined as KitSyncState | undefined, started: 0, mails: [] as string[], settled: [] as string[], cards: 0 };
+  const watching = { start: (o: Parameters<typeof jobs.start>[0]) => (box.started++, jobs.start(o)), look: jobs.look.bind(jobs) };
+  const mk = async () => {
+    const { KitSync } = await import('../src/kit-sync.ts');
+    return new KitSync({
+      kitDir: kit,
+      projectsDir,
+      runDir: join(root, 'run'),
+      jobs: watching,
+      load: () => box.saved && JSON.parse(JSON.stringify(box.saved)),
+      save: (s: KitSyncState) => (box.saved = JSON.parse(JSON.stringify(s))),
+      projects: () => [
+        { id: 2, name: 'Citadel' },
+        { id: 3, name: 'One', kit_sync_hold: held.on ? 1 : 0 },
+      ],
+      home: () => 2,
+      chat: async (p: number) => 100 + p,
+      env: () => jobEnv(root),
+      canPush: async () => true,
+      postCard: () => (box.cards++, `q${box.cards}`),
+      settle: (_c: unknown, line: string) => box.settled.push(line),
+      note: () => {},
+      mail: (_t: number, text: string) => box.mails.push(text),
+    } as never);
+  };
+  const bump = (n: number) => commit(kit, { [LAND.template]: land1.replace('# v1', `# v${n}`) }, `v${n}`);
+  return { kit, projectsDir, box, mk, bump };
+}
+
+test('a held scheme is left out of a kit sync round: no check, no mail, and the next round after the hold catches it up (#2665)', async () => {
+  const { HostJobs } = await import('../src/host-job.ts');
+  const root = mkdtempSync(join(tmpdir(), 'kit-sync-held-'));
+  const jobs = new HostJobs(() => false);
+  try {
+    const held = { on: true };
+    const t = heldSync(root, jobs, held);
+    const ks = await t.mk();
+    await ks.poll(); // the first look: nothing behind
+    t.bump(2);
+    await ks.poll();
+    assert.equal(t.box.started, 0, 'no check starts for the held scheme');
+    assert.deepEqual(t.box.saved!.round!.schemes, [], 'it is not in the round at all');
+    assert.deepEqual(t.box.mails, []);
+    assert.equal(t.box.cards, 0);
+    // The hold lifts; the next kit change merges from its last trailer, which it never got, so it takes v2's and v3's both.
+    held.on = false;
+    t.bump(3);
+    await ks.poll();
+    assert.equal(t.box.started, 1, 'unheld, it is checked as before');
+    assert.deepEqual(
+      t.box.saved!.round!.schemes.map((x) => [x.name, x.state]),
+      [['One', 'checking']],
+    );
+    const wt = join(t.projectsDir, '3', 'kit-sync');
+    assert.match(readFileSync(join(wt, LAND.path), 'utf8'), /^# v3$/m, "its file has the kit's newest, so what the hold skipped came with it");
+  } finally {
+    await tidy(jobs, root);
+  }
+});
+
+test("a scheme paused while its round is open has its entry dropped and its card settled, and a green one isn't shipped (#2665)", async () => {
+  const { HostJobs } = await import('../src/host-job.ts');
+  const root = mkdtempSync(join(tmpdir(), 'kit-sync-held-mid-'));
+  const jobs = new HostJobs(() => false);
+  try {
+    const held = { on: false };
+    const t = heldSync(root, jobs, held);
+    const ks = await t.mk();
+    await ks.poll();
+    t.bump(2);
+    await until('the check ends and the card is posted', async () => (await ks.poll(), t.box.cards === 1));
+    assert.equal(t.box.saved!.round!.schemes[0].state, 'green');
+    held.on = true;
+    await ks.poll();
+    assert.equal(t.box.saved!.round!.schemes[0].state, 'dropped');
+    assert.ok(
+      t.box.settled.some((l) => /paused/.test(l)),
+      "Citadel's card for the round settles, as nothing is left on it",
+    );
+    assert.ok(!existsSync(join(t.projectsDir, '3', 'kit-sync')), 'its sync worktree is gone');
+    await assert.rejects(ks.decide({ ticket: 102, question: 'q1' }, 'Ship it', { id: 1, name: 'A' }), /no longer waiting/, 'a late Ship it ships nothing for it');
+    assert.deepEqual(t.box.mails, []);
+  } finally {
+    await tidy(jobs, root);
+  }
+});

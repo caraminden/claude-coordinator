@@ -140,6 +140,7 @@ export const schemeQueries = {
         | 'msg_hold_h'
         | 'msg_never_hold'
         | 'rules_review'
+        | 'kit_sync_hold'
         | 'skills_off'
       >
     >,

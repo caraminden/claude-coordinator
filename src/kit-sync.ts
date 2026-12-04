@@ -333,7 +333,8 @@ export interface KitSyncDeps {
   jobs: Pick<HostJobs, 'start' | 'look'>;
   load(): KitSyncState | undefined;
   save(state: KitSyncState): void;
-  projects(): { id: number; name: string }[];
+  /** `kit_sync_hold` (#2665): 1 while the scheme's members paused kit sync for it. */
+  projects(): { id: number; name: string; kit_sync_hold?: number }[];
   /** The scheme whose repo holds the templates (Citadel): its Taskmaster chat gets the card. */
   home(): number | null;
   /** A scheme's Taskmaster chat (made if it has none yet). */
@@ -478,9 +479,12 @@ export class KitSync {
     const histories = Object.fromEntries(await Promise.all(KIT_FILES.map(async (f) => [f.template, await templateHistory(this.d.kitDir, kit, f.template)] as const)));
     const names = new Map(this.d.projects().map((p) => [p.id, p.name]));
     const round: Round = { kit, blobs, at: Date.now(), schemes: [] };
+    // A held scheme (#2665) is left out whole: no plan, no check, no card line and no mail. Its next round after the hold
+    // lifts merges from its last Kit-Sync trailer, so what it missed comes with that one.
+    const held = this.held();
     for (const { project, dir } of await schemeRepos(
       this.d.projectsDir,
-      [...names.keys()].filter((id) => id !== this.d.home()),
+      [...names.keys()].filter((id) => id !== this.d.home() && !held.has(id)),
     )) {
       const name = names.get(project)!;
       let plan: FileSync[];
@@ -605,11 +609,53 @@ export class KitSync {
     }
   }
 
+  /** The schemes whose members paused kit sync (#2665). */
+  private held(): Set<number> {
+    return new Set(
+      this.d
+        .projects()
+        .filter((p) => p.kit_sync_hold)
+        .map((p) => p.id),
+    );
+  }
+
+  /**
+   * A scheme paused while a round was open (#2665): its entry leaves the round. A check or ship that runs is let finish first
+   * (its worktree is in use, and a ship had a person's go); everything else settles its card and drops its branch now.
+   */
+  private async holdEntry(x: SchemeSync): Promise<boolean> {
+    if (x.state === 'shipping' || x.state === 'checking' || x.state === 'rechecking') return false;
+    if (x.state === 'dropped' || x.state === 'shipped' || x.state === 'none' || x.state === 'elsewhere') return false;
+    if (x.card) this.d.settle(x.card, `Dropped: kit sync is paused for ${x.name}`);
+    x.card = undefined;
+    x.state = 'dropped';
+    x.wait = undefined;
+    x.retry = undefined;
+    if (x.commit) await this.drop(x);
+    return true;
+  }
+
   /** Move checks and ships on, post the card once every check ended, and start the next ship in line. */
   private async advance(s: KitSyncState) {
     const round = s.round!;
     let changed = false;
+    const held = this.held();
+    let pulled = false;
     for (const x of round.schemes) {
+      if (held.has(x.project)) {
+        if (await this.holdEntry(x)) changed = pulled = true;
+        else if (x.state === 'checking' || x.state === 'rechecking') {
+          // Its job ends on its own; the result isn't acted on (no red mail, no card line, no ship).
+          const job = await this.d.jobs.look(this.jobDir(x.project, x.state === 'checking' ? 'check' : 'main'), 6000);
+          if (job && job.code !== null) {
+            x.state = 'dropped';
+            x.wait = undefined;
+            if (x.commit) await this.drop(x);
+            changed = pulled = true;
+          }
+        }
+        if (x.state !== 'shipping') continue;
+      }
       // Shipped by hand after a failed ship (#2378): its main has the sync's trailer, so its Try again goes.
       if ((x.state === 'failed' || x.state === 'waiting' || x.state === 'retrying') && x.commit && (await this.onMain(round, x))) {
         x.state = 'shipped';
@@ -683,6 +729,12 @@ export class KitSync {
       }
       // A CI red names its job and failing line from GitHub's log; land.sh's own output only says CI is red.
       await this.shipEnded(round, x, job.code, tail, f ? `${ci ? f.why : `${whatBroke(output)}.`} ${f.retry}` : undefined);
+    }
+    // Citadel's card with nothing left to ship because its schemes were paused: no one has anything to answer.
+    if (pulled && round.card && !round.schemes.some((x) => x.state === 'green' || x.state === 'checking')) {
+      this.d.settle(round.card, 'Dropped: kit sync was paused for every scheme on it');
+      round.card = undefined;
+      round.told = true;
     }
     if (round.schemes.every((x) => x.state !== 'checking') && !round.card && round.schemes.some((x) => x.state === 'green')) {
       const home = this.d.home();
@@ -856,7 +908,7 @@ export class KitSync {
       const s = this.d.load();
       const round = s?.round;
       const isHome = round?.card?.ticket === card.ticket && round.card.question === card.question;
-      const mine = isHome ? round!.schemes.filter((x) => x.state === 'green') : (round?.schemes.filter((x) => x.card?.question === card.question && (x.state === 'elsewhere' || x.state === 'failed')) ?? []);
+      const mine = isHome ? round!.schemes.filter((x) => x.state === 'green' && !this.held().has(x.project)) : (round?.schemes.filter((x) => x.card?.question === card.question && (x.state === 'elsewhere' || x.state === 'failed')) ?? []);
       if (!round || !mine.length) throw new Error('This kit sync is no longer waiting: a newer kit change replaced it, or it already shipped');
       for (const x of mine) {
         if (choice === SHIP || choice === TRY_AGAIN) Object.assign(x, { state: 'queued', by, retry: undefined });

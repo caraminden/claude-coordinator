@@ -42,5 +42,5 @@ Status: accepted, 2026-11-24; the gap train built and off, 2026-11-27 (#2243). M
   affected run is green, the same pick full CI burns in. A failed copy is red on that file and pins the ship that changed
   it, as any red; a file skipped, not started or stopped at its limit, or a burn-in past 240 s, is no verdict, so the
   front goes on as a full train's front (#2661's pick, not Cara's). Its limit, `LAND_QUICK_LIMIT`, went from 720 s to
-  900 s for the burn-in's time. The light check runs without it. Switching on is still a person's
+  900 s, and it waits for a runner only while 360 s are left for the run, for the burn-in. The light check runs without it. Switching on is still a person's
   `touch` above.

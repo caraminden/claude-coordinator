@@ -188,7 +188,7 @@ quick_check_run() (
   fi
   limit=$((limit - SECONDS + t1))
   [ "$limit" -ge 60 ] || limit=60
-  queue=$((limit - 150 < ${LAND_LIGHT_CHECK_QUEUE:-360} ? limit - 150 : ${LAND_LIGHT_CHECK_QUEUE:-360}))
+  queue=$((limit - 360 < ${LAND_LIGHT_CHECK_QUEUE:-360} ? limit - 360 : ${LAND_LIGHT_CHECK_QUEUE:-360}))
   [ "$queue" -ge 30 ] || queue=30
   heavy=("$tools/citadel-node" "$tools/heavy-ci.ts")
   [ -z "${LAND_QUICK_HEAVY:-}" ] || read -ra heavy <<<"$LAND_QUICK_HEAVY"

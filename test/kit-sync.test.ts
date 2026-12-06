@@ -1173,6 +1173,55 @@ test("pausing after a go leaves the answered card alone: nothing more is shipped
     assert.deepEqual(t.box.settled, [], 'the answered card is not settled again');
     assert.equal(t.box.notes.filter((n) => /paused/.test(n)).length, 1);
     assert.deepEqual(t.box.mails, []);
+
+test('a scheme whose sync stays elsewhere across kit changes is mailed once, and each old card is settled (#2568)', async () => {
+  const { HostJobs } = await import('../src/host-job.ts');
+  const { KitSync, SHIP } = await import('../src/kit-sync.ts');
+  const root = mkdtempSync(join(tmpdir(), 'kit-sync-else-'));
+  const jobs = new HostJobs(() => false);
+  try {
+    const kit = repo(root, 'kit');
+    commit(kit, { [LAND.template]: RECORDING_LAND }, 'v1');
+    const projectsDir = join(root, 'projects');
+    const s = repo(projectsDir, '5/repo');
+    commit(s, { [LAND.path]: RECORDING_LAND, 'tools/land.local.sh': "SMOKE_CMD='true'\n" }, 'setup');
+    let saved: KitSyncState | undefined;
+    const cards: number[] = [];
+    const settled: string[] = [];
+    const mails: [number, string][] = [];
+    const ks = new KitSync({
+      kitDir: kit,
+      projectsDir,
+      runDir: join(root, 'run'),
+      jobs,
+      load: () => saved && JSON.parse(JSON.stringify(saved)),
+      save: (st) => (saved = st),
+      projects: () => [
+        { id: 2, name: 'Citadel' },
+        { id: 5, name: 'Elsewhere' },
+      ],
+      home: () => 2,
+      chat: async (p) => 100 + p,
+      env: () => jobEnv(root),
+      canPush: async () => false,
+      postCard: (ticket) => (cards.push(ticket), `q${cards.length}`),
+      settle: (card) => void settled.push(card.question),
+      note: () => {},
+      mail: (t, text) => mails.push([t, text]),
+    });
+    const round = async (n: number) => {
+      commit(kit, { [LAND.template]: RECORDING_LAND.replace('# v1', `# v${n}`) }, `v${n}`);
+      const before = cards.length;
+      await until('the round card', async () => (await ks.poll(), cards.length > before));
+      const home = `q${cards.length}`;
+      await ks.decide({ ticket: 102, question: home }, SHIP, { id: 7, name: 'cara' });
+      await until('the scheme card', async () => (await ks.poll(), saved!.round!.schemes[0].state === 'elsewhere' && cards.length > before + 1));
+    };
+    await round(2);
+    await round(3);
+    assert.equal(cards.filter((t) => t === 105).length, 2, 'each round posts its own card');
+    assert.equal(mails.filter(([t]) => t === 105).length, 1, "the scheme's Taskmaster is mailed once");
+    assert.ok(settled.includes('q2'), "the first round's scheme card is settled when the second replaces it");
   } finally {
     await tidy(jobs, root);
   }

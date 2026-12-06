@@ -293,6 +293,8 @@ export interface SchemeSync {
   by?: { id: number; name: string };
   /** Its own card, when the go's login couldn't push to it. */
   card?: Card;
+  /** Its Taskmaster was mailed about an 'elsewhere' card; carried to the next round while that card is open, so it hears once (#2568). */
+  told?: true;
   /**
    * After a failed ship (#2476): `main` the scheme's commit the check ran (or runs) on, `cmd` the command that failed in
    * land.sh ('' its quick check); `checks` and `tries` count the checks on main and the ships kit sync started by itself;
@@ -453,7 +455,7 @@ export class KitSync {
       const shipping = s?.round?.schemes.some((x) => RUNNING.includes(x.state));
       if (JSON.stringify(blobs) !== JSON.stringify(s?.blobs) && !shipping) {
         if (s?.round) await this.supersede(s.round);
-        s = { blobs, round: await this.start(head, blobs, s?.blobs ?? {}) };
+        s = { blobs, round: await this.start(head, blobs, s?.blobs ?? {}, s?.round) };
         this.d.save(s);
       }
       if (s?.round) await this.advance(s);
@@ -477,7 +479,7 @@ export class KitSync {
   }
 
   /** Sync every scheme that is behind: merge, commit on its branch in its worktree, start its check. */
-  private async start(kit: string, blobs: Record<string, string | null>, prevBlobs: Record<string, string | null>): Promise<Round> {
+  private async start(kit: string, blobs: Record<string, string | null>, prevBlobs: Record<string, string | null>, last?: Round): Promise<Round> {
     const histories = Object.fromEntries(await Promise.all(KIT_FILES.map(async (f) => [f.template, await templateHistory(this.d.kitDir, kit, f.template)] as const)));
     const names = new Map(this.d.projects().map((p) => [p.id, p.name]));
     const round: Round = { kit, blobs, at: Date.now(), schemes: [] };
@@ -501,6 +503,8 @@ export class KitSync {
       const clashPlan = plan.filter((f) => f.status === 'conflict');
       const clashes = clashPlan.map((f) => f.path);
       const sync: SchemeSync = { project, name, state: 'none', files: merged.map((f) => f.path), repo: dir };
+      // Still waiting on its own card in the last round: that card was replaced, but its Taskmaster was told already (#2568).
+      if (last?.schemes.some((o) => o.project === project && o.state === 'elsewhere' && o.told)) sync.told = true;
       round.schemes.push(sync);
       if (!merged.length && !clashes.length) continue;
       // A scheme with no land.sh ships by pull request: listed only (opening PRs there is out of scope).
@@ -886,11 +890,13 @@ export class KitSync {
       if (!chat) return;
       // Its own card's go couldn't push either: the card goes up again for a member whose login can.
       if (x.card) this.d.note(chat, `Kit sync: ${x.by!.name}'s GitHub login can't push to this repo either, so nothing shipped. The card is up again for a member whose login can.`);
-      else
+      else if (!x.told) {
+        x.told = true;
         this.d.mail(
           chat,
-          `Kit sync (kit ${short(round.kit)}): the sync of ${list(x.files)} is ready and its check passed. Citadel's go (${x.by!.name}) couldn't push to this repo, so it waits on this scheme's own card: any member can ship it, and the push goes out as them. Nothing for you to do but point a member at it.`,
+          `Kit sync (kit ${short(round.kit)}): the sync of ${list(x.files)} is ready and its check passed. Citadel's go (${x.by!.name}) couldn't push to this repo, so it waits on this scheme's own card: any member can ship it, and the push goes out as them. Nothing for you to do but point a member at it. Newer kit changes move that card to the newest kit; you won't be mailed again while it waits.`,
         );
+      }
       x.card = { ticket: chat, question: this.d.postCard(chat, { questions: [schemeQuestion(round, x)], kind: 'merge', kitSync: round.kit }) };
       return;
     }

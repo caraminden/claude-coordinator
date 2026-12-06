@@ -173,22 +173,15 @@ test("the gate: with the pool's model, a switched-on machine's CI jobs come from
   assert.match(gate.ask([ask('o/peek#5', build)], model).get('o/peek#5')!, /would pass 90%/);
 });
 
-test('the pool, end to end: switched off nothing changes; switched on, a job the booked sizes kept waiting starts, and the line says why another waits', () => {
+test("the pool, end to end: with no switch (#2672), a PC the old booked sizes filled with three jobs starts one build and the other repo's lint, and the line says why the second build waits", () => {
   const profile = (_repo: string, name: string) => fitJob({ name })?.profile ?? null;
   const model = () => ({ profile, kwin: () => 1, risk: () => PROFILE.risk });
-  const w = poolWorld({ limit: 32, model });
-  const peekJob = (id: number, name: string) => w.j(w.peek, id, { name });
-  w.desk.pc = { threads: 32, used: 6 };
-  w.desk.session = false;
-  // Off: three 4-thread jobs start (12 of the 19 threads the share leaves), as before the model.
-  const jobs = [peekJob(1, 'build'), peekJob(2, 'build'), peekJob(3, 'lint')];
-  w.pool.pass(w.sight(jobs));
-  assert.equal(w.starts.length, 3);
-  // On: a fresh pool on the same PC starts one build (two bursts would pass 90%) and the other repo's lint; the second build's line says why.
+  // Before #2672 a PC whose owner hadn't switched it on started three 4-thread jobs here (12 of the 19 threads the share
+  // left, by booked sizes); every PC is on the model now, so the same pool and PC start what fits() allows.
+  // A fresh pool on the PC starts one build (two bursts would pass 90%) and the other repo's lint; the second build's line says why.
   // (A lint with the builds' labels would wait behind the build: GitHub may hand its runner that one, #2541.)
   const w2 = poolWorld({ limit: 32, model });
   w2.desk.pc = { threads: 32, used: 6 };
-  w2.desk.model = true;
   w2.desk.session = false;
   const v = w2.pool.pass(w2.sight([w2.j(w2.peek, 1, { name: 'build' }), w2.j(w2.peek, 2, { name: 'build' }), w2.j(w2.toc, 3, { name: 'lint' })]));
   assert.deepEqual(w2.starts.map((s) => s.job).sort(), [1, 3]);
@@ -202,7 +195,6 @@ test('the pool, end to end: switched off nothing changes; switched on, a job the
   // Same labels (#2541): the lint's runner may be handed the second build, so it is drawn as that build and waits behind it.
   const w3 = poolWorld({ limit: 32, model });
   w3.desk.pc = { threads: 32, used: 6 };
-  w3.desk.model = true;
   w3.desk.session = false;
   const v3 = w3.pool.pass(w3.sight([w3.j(w3.peek, 1, { name: 'build' }), w3.j(w3.peek, 2, { name: 'build' }), w3.j(w3.peek, 3, { name: 'lint' })]));
   assert.deepEqual(
@@ -399,7 +391,6 @@ test('the pool: a build that would start on a quiet PC waits while jobs run in i
   const w = poolWorld({ limit: 32, model: () => ({ profile, kwin: () => 1, risk: () => PROFILE.risk }), more: [box(2), box(3), box(4)] });
   // The PC reads 18 threads, 12 of them its three VMs': each runs a desktop job (4 threads by its labels' size, never traced).
   w.desk.pc = { threads: 32, used: 18 };
-  w.desk.model = true;
   w.desk.session = false;
   const inVm = [2, 3, 4].map((m) => w.j(w.peek, 10 + m, { name: 'capture', status: 'in_progress', runner: `BOX${m}-desktop` }));
   const build1 = w.j(w.peek, 1, { name: 'build' });
@@ -414,6 +405,17 @@ test('the pool: a build that would start on a quiet PC waits while jobs run in i
   assert.deepEqual(
     w.starts.map((s) => [s.job, s.machine]),
     [[1, 1]],
+  );
+  // Every PC is on the model with no switch (#2672); its test VMs never are.
+  const cards = w.pool.pass(w.sight([build1])).machines;
+  assert.deepEqual(
+    cards.map((m) => [m.id, m.model === true]),
+    [
+      [1, true],
+      [2, false],
+      [3, false],
+      [4, false],
+    ],
   );
 });
 

@@ -2,6 +2,9 @@ import type { KindRow, PoolLook, PoolRow, PoolTries } from '../src/db/runner-poo
 import type { PoolSight, SeenJob } from '../src/ci-ships.ts';
 import { poolName, slotPrefix } from '../src/runner-slots.ts';
 import { RunnerPool, type PoolDeps, type PoolJob, type PoolMachine, type PoolPc } from '../src/runner-pool.ts';
+import { PROFILE } from '../src/job-profile.ts';
+import { osOfRunner } from '../src/pool-fit.ts';
+import { kindOf, type ModelFacts, profilesOf, type TraceRow } from '../src/pool-watch.ts';
 
 // What the pool's tests share: job and machine builders, the scheme ids, a fake GitHub, an in-memory pool_jobs and a
 // pool world. One home, so a pool test file doesn't carry its own copy (the #2394 code-health run's split of
@@ -86,6 +89,14 @@ export function books(rows: PoolRow[] = []) {
       for (const r of done) if (r.project_id !== null && !kinds.has(`${r.repo}#${r.name}`)) kinds.set(`${r.repo}#${r.name}`, { repo: r.repo, name: r.name, project_id: r.project_id, labels: r.labels, ended_at: r.ended_at! });
       return { kinds: [...kinds.values()], ran: done.flatMap((r) => (r.ran_on !== null && r.runner !== null ? [{ ran_on: r.ran_on, runner: r.runner.replace(/\d+$/, '') }] : [])) };
     },
+    // As the store's: each kind's (repo, name, OS) newest traced runs (pool-wide only: these tests' kinds run on one PC).
+    poolTraces: (runs: number): TraceRow[] => {
+      const out: TraceRow[] = [];
+      const kind = (x: TraceRow) => `${x.repo}#${x.name}#${osOfRunner(x.runner)}`;
+      for (const r of rows.filter((x) => x.trace !== null && x.ended_at !== null && osOfRunner(x.runner)).sort((a, b) => b.ended_at! - a.ended_at!))
+        if (out.filter((o) => kind(o) === kind(r)).length < runs) out.push({ repo: r.repo, name: r.name, runner: r.runner, ran_on: r.ran_on, trace: r.trace, ended_at: r.ended_at });
+      return out;
+    },
     poolMeasured: (runs: number) => {
       const out: { repo: string; name: string; cores: number; mem_gb: number | null }[] = [];
       for (const r of rows.filter((x) => x.cores !== null && x.ended_at !== null).sort((a, b) => b.ended_at! - a.ended_at!)) if (out.filter((o) => o.repo === r.repo && o.name === r.name).length < runs) out.push({ repo: r.repo, name: r.name, cores: r.cores!, mem_gb: r.mem_gb });
@@ -93,6 +104,14 @@ export function books(rows: PoolRow[] = []) {
     },
   };
 }
+
+/** The model's facts as the live PoolWatch gives them (#2672): each kind's profile from the books' traces, read fresh each pass. */
+export const tracedModel =
+  (store: { poolTraces(runs: number): TraceRow[] }): (() => ModelFacts) =>
+  () => {
+    const profiles = profilesOf(store.poolTraces(PROFILE.runs), new Map());
+    return { profile: (repo, name, os) => (os ? (profiles.get(kindOf(repo, name, os)) ?? null) : null), kwin: () => 1, risk: () => PROFILE.risk };
+  };
 
 // P3 (#2275): the pool starts one-job runners for every scheme's jobs (no switch since P7, #2426).
 export function poolWorld(o: { limit?: number; store?: ReturnType<typeof books>; at?: number; more?: PoolPc[]; gate?: PoolDeps['gate']; fallback?: PoolDeps['fallback']; model?: PoolDeps['model']; backup?: PoolDeps['backup'] } = {}) {
@@ -123,7 +142,8 @@ export function poolWorld(o: { limit?: number; store?: ReturnType<typeof books>;
     sweep: (r) => void sweeps.push(r.repo),
     ...(o.gate ? { gate: o.gate } : {}),
     ...(o.fallback ? { fallback: o.fallback } : {}),
-    ...(o.model ? { model: o.model } : {}),
+    // Every PC is on the model (#2672), as the live server's pool is: the books' traces size each kind.
+    model: o.model ?? tracedModel(store),
     ...(o.backup ? { backup: o.backup } : {}),
   });
   const j = (repo: string, id: number, o2: Partial<SeenJob> = {}): SeenJob => ({ repo, id, run: id, name: `job ${id}`, labels: repo === toc ? ['self-hosted', 'theory-of-crafting-ci-linux'] : ['self-hosted', 'peek-auras-ci'], ship: false, created: NOW - 60_000, status: 'queued', runner: null, ...o2 });

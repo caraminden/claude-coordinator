@@ -13,6 +13,9 @@ import type { GateAsk } from '../src/sched-gate.ts';
 import { books, CITADEL, deskPc, job, MANDATE, NOW, PEEK, poolWorld, TOC } from './pool-fixtures.ts';
 import type { PoolRow } from '../src/db/runner-pool.ts';
 
+// A 10-minute run's trace at `threads` throughout: its kind's profile, whose steady level sizes the kind since #2672.
+const flat = (threads: number | null) => (threads === null ? null : JSON.stringify(Array.from({ length: 20 }, () => [threads, null])));
+
 test('the watcher keeps the books, counts running jobs as used room, and logs each would-start once', () => {
   const repo = 'caraminden/peek-auras';
   let now = NOW;
@@ -639,7 +642,8 @@ test('#2385: a queued job whose labels name no runner is listed as stranded; one
 
 // #2554 (Cara, 2026-11-30: "make sure all schemes follow this pattern so we can more effectively balance the job load";
 // "slicing the jobs up into smaller chunks so they can fit alongside each other and on smaller machines"): Peek's build
-// measured 12.6 to 19.3 threads in its last 10 runs (the books, Nov 30), so it learns 20. Its line is half the CI room of
+// measured 12.6 to 19.3 threads in its last 10 runs (the books, Nov 30): its profile's steady level, 15.7 since #2672
+// (the old p90 rule said 20), is still over the line. Its line is half the CI room of
 // caras-laptop (16 threads, room 12.8): 6. A Linux job's is cara-desktop's (32, room 25.6): 12.
 test('#2554: a job kind over half the CI room of the smallest PC lending its kind of job is flagged, with its line', () => {
   const at = NOW + 3_600_000;
@@ -662,7 +666,7 @@ test('#2554: a job kind over half the CI room of the smallest PC lending its kin
     ended_at,
     cores,
     mem_gb: null,
-    trace: null,
+    trace: flat(cores),
   });
   const peek = (id: number, name: string, cores: number, runner = 'pool-m7-w1-j1') => row(id, 'caraminden/peek-auras', PEEK, name, ['self-hosted', 'peek-auras-ci'], cores, runner, NOW - id * 60_000);
   const toc = (id: number, cores: number) => row(id, 'caraminden/theory-of-crafting', TOC, 'check', ['self-hosted', 'theory-of-crafting-ci-linux'], cores, 'pool-m7-l1-j1', NOW - id * 60_000);
@@ -676,7 +680,7 @@ test('#2554: a job kind over half the CI room of the smallest PC lending its kin
     // A desktop job holds a VM's screen alone, whatever its size.
     ...[7, 7, 7].map((c, i) => ({ ...peek(60 + i, 'e2e', c, 'pool-m12-w1-j1'), labels: JSON.stringify(['self-hosted', 'peek-auras-desktop']) })),
     // Never measured (each run too short for enough samples): its spec, 8 for an apk build, is over the line too.
-    ...[1, 2].map((i) => ({ ...peek(70 + i, 'apk', 0), cores: null, labels: JSON.stringify(['self-hosted', 'peek-auras-ci', 'citadel-heavy-apk']) })),
+    ...[1, 2].map((i) => ({ ...peek(70 + i, 'apk', 0), cores: null, trace: null, labels: JSON.stringify(['self-hosted', 'peek-auras-ci', 'citadel-heavy-apk']) })),
     // A kind not seen in POOL.keepMs (Peek split it away) is not flagged any more.
     ...[18, 18, 18].map((c, i) => ({ ...peek(40 + i, 'old-build', c), ended_at: at - POOL.keepMs - 1 })),
   ]);
@@ -691,11 +695,11 @@ test('#2554: a job kind over half the CI room of the smallest PC lending its kin
     w.pool.oversize(PEEK),
     [
       { job: 'apk', size: 8, line: 6, machine: 'caras-laptop', threads: 16 },
-      { job: 'build', size: 20, line: 6, machine: 'caras-laptop', threads: 16 },
+      { job: 'build', size: 15.7, line: 6, machine: 'caras-laptop', threads: 16 },
     ],
     'lint and build-windows are within 6; the VM (6 threads) lends plain jobs only when no PC does',
   );
-  assert.deepEqual(w.pool.oversize(TOC), [{ job: 'check', size: 21, line: 12, machine: 'cara-desktop', threads: 32 }], 'only the desktop runs Linux jobs');
+  assert.deepEqual(w.pool.oversize(TOC), [{ job: 'check', size: 20.1, line: 12, machine: 'cara-desktop', threads: 32 }], 'only the desktop runs Linux jobs');
   // Its owner keeps 4 threads for themselves: room 12 - 4, so two jobs fit beside each other at 4.
   laptop.keep = 4;
   assert.deepEqual(
@@ -772,13 +776,13 @@ test('a runner GitHub may hand a bigger waiting job of the same labels is starte
     first_seen: NOW - 7_200_000,
     placed_machine: 1,
     placed_at: NOW - 7_200_000,
-    runner: 'DESK-9',
+    runner: 'pool-m1-w1-j900',
     ran_on: 1,
     started_at: NOW - 7_200_000,
     ended_at: NOW - 3_600_000,
     cores: 7,
     mem_gb: null,
-    trace: null,
+    trace: flat(7),
   };
   const w = poolWorld({ store: books([ranBuild]) });
   // ToC runs 4 threads on the desk; main's `build` (7 threads, learned) waits; the ship's `bench` (4) is queued after it.
@@ -889,13 +893,13 @@ const ranAs = (id: number, name: string, cores: number) => ({
   first_seen: NOW - 7_200_000,
   placed_machine: 1,
   placed_at: NOW - 7_200_000,
-  runner: `DESK-${id}`,
+  runner: `pool-m1-w1-j${id}`,
   ran_on: 1,
   started_at: NOW - 7_200_000,
   ended_at: NOW - 3_600_000,
   cores,
   mem_gb: null,
-  trace: null,
+  trace: flat(cores),
 });
 
 test('same-label jobs: a runner still waiting for its job keeps its place next look, so the next one is sized as the next biggest (#2541)', () => {

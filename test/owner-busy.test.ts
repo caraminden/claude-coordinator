@@ -360,14 +360,15 @@ test('the agent is told to keep the PC awake only while a job of Citadel runs th
 
 test("the card's manners change only the fields sent, and a bad one is refused in plain words", () => {
   assert.deepEqual(cleanManners(DEFAULT_MANNERS, { upload_mbps: 10 }), { ...DEFAULT_MANNERS, upload_mbps: 10 });
-  assert.deepEqual(cleanManners(manners({ upload_mbps: 10 }), { battery: false, hours: { from: '22:00', to: '07:30', zone: 'Europe/Berlin' } }), { hours: { from: '22:00', to: '07:30', zone: 'Europe/Berlin' }, battery: false, metered: true, upload_mbps: 10, scheduler: false, profile: false });
+  assert.deepEqual(cleanManners(manners({ upload_mbps: 10 }), { battery: false, hours: { from: '22:00', to: '07:30', zone: 'Europe/Berlin' } }), { hours: { from: '22:00', to: '07:30', zone: 'Europe/Berlin' }, battery: false, metered: true, upload_mbps: 10, scheduler: false });
   assert.deepEqual(cleanManners(manners({ upload_mbps: 10 }), { upload_mbps: null }).valueOf(), DEFAULT_MANNERS);
   // The one job scheduler's switch per machine (Plot 13 S3): off unless its owner turns it on.
   assert.equal(DEFAULT_MANNERS.scheduler, false);
   assert.deepEqual(cleanManners(DEFAULT_MANNERS, { scheduler: true }), { ...DEFAULT_MANNERS, scheduler: true });
-  // #2543: the profile model's switch, off unless set.
-  assert.deepEqual(cleanManners(DEFAULT_MANNERS, { profile: true }), { ...DEFAULT_MANNERS, profile: true });
-  assert.equal(cleanManners(DEFAULT_MANNERS, { profile: 'yes' }), 'profile must be true or false');
+  // #2672: the profile model's switch is gone (every PC is on it): a card from before sends `profile`, and it changes nothing.
+  assert.deepEqual(cleanManners(DEFAULT_MANNERS, { profile: true }), DEFAULT_MANNERS);
+  assert.deepEqual(cleanManners(DEFAULT_MANNERS, { profile: 'yes' }), DEFAULT_MANNERS);
+  assert.equal('profile' in DEFAULT_MANNERS, false);
   for (const bad of [{ upload_mbps: 0 }, { upload_mbps: 2.5 }, { upload_mbps: '5' }, { battery: 'yes' }, { scheduler: 1 }, { hours: { from: '25:00', to: '08:00', zone: 'UTC' } }, { hours: { from: '22:00', to: '08:00', zone: 'Mars/Olympus' } }, { hours: '22-08' }])
     assert.equal(typeof cleanManners(DEFAULT_MANNERS, bad), 'string', JSON.stringify(bad));
 });

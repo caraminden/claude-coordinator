@@ -322,7 +322,7 @@ export interface Placed {
   /** Where it starts now; null: it waits, and `why` says why. */
   machine: number | null;
   why: string | null;
-  /** The room checked where it starts, which its runner books; `after`: the other job of its swap set that is for. */
+  /** The room checked where it starts, which its runner books, or waits for by the books; `after`: the other job of its swap set that is for. */
   size?: number;
   after?: { id: number; name: string };
 }
@@ -445,7 +445,7 @@ export function place(i: PlaceIn): Placed[] {
   const ranReal = new Map<number, FitRunning[]>(i.machines.flatMap((m) => (m.fit ? [[m.id, [...m.fit.running]] as const] : [])));
   const ranSeen = new Map<number, FitRunning[]>([...ranReal].map(([id, r]) => [id, [...r]]));
   return line(i.jobs, i.now, i.lastStart).map(({ job, step }, k): Placed => {
-    const out = (machine: number | null, why: string | null): Placed => ({ job, place: k + 1, step, machine, why });
+    const out = (machine: number | null, why: string | null, sized?: number): Placed => ({ job, place: k + 1, step, machine, why, ...(sized === undefined ? {} : { size: sized }) });
     const n = job.needs;
     const free = job.watched ? seen : real;
     // Its runner is its set's next on a machine, sized as the next biggest job (swapSets()): runners before it cover bigger ones.
@@ -557,12 +557,13 @@ export function place(i: PlaceIn): Placed[] {
       return out(null, `${words}; nothing smaller starts there meanwhile`);
     }
     const room = `room on ${name(best.id)}: needs ${plural(need(best), 'thread')}, ${Math.max(0, free.get(best.id)!)} free${behind(best)}`;
-    if (i.now - job.since < POOL.bigHoldMs || job.watched || job.standby) return out(null, room + away);
+    // Waiting for room by the books (a test-box VM's): the size its why names.
+    if (i.now - job.since < POOL.bigHoldMs || job.watched || job.standby) return out(null, room + away, size(best));
     // Its owner's own use (a game, say) leaves less than it needs even once CI there ends: holding would only stop the jobs that fit.
     const forgiven = old && best.most !== undefined && best.left !== undefined ? Math.min(best.slack ?? Infinity, slackOf(best.most, need(best)), best.most - best.left) : 0;
-    if ((best.left ?? Infinity) + forgiven < need(best)) return out(null, `${room}; the PC's own use leaves too little to hold it for${away}`);
+    if ((best.left ?? Infinity) + forgiven < need(best)) return out(null, `${room}; the PC's own use leaves too little to hold it for${away}`, size(best));
     held.set(best.id, job);
-    return out(null, `${room}; nothing smaller starts there meanwhile${away}`);
+    return out(null, `${room}; nothing smaller starts there meanwhile${away}`, size(best));
   });
 }
 

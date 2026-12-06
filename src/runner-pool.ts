@@ -597,9 +597,12 @@ export class RunnerPool {
       runners.set(set, n + 1);
       const mine = new Set(r.labels.map((l) => l.toLowerCase()));
       const may = waiting.filter((j) => j.repo === r.repo && j.needs.only === undefined && labelsOf(j.repo, j.id).every((l) => mine.has(l.toLowerCase())));
-      const as = may.sort((a, b) => b.needs.size - a.needs.size)[n];
+      // A test-box VM books the old rules' size (Needs.books, #2672).
+      const on = pcs.find((m) => m.id === r.machine);
+      const sizeOf = (j: PoolJob) => (on && (on.vm ?? on.session) ? (j.needs.books ?? j.needs.size) : j.needs.size);
+      const as = may.sort((a, b) => sizeOf(b) - sizeOf(a))[n];
       // A standby keeps its set's biggest size: GitHub may hand it a bigger job of its set that no list shows.
-      if (!r.standby) r.size = as?.needs.size ?? r.size;
+      if (!r.standby) r.size = as ? sizeOf(as) : r.size;
       if (as) bookedAs.set(r.name, as);
       // GitHub hands an idle standby the waiting job of its set: no second runner is started for it.
       if (as && r.standby && !r.took) covered.set(`${as.repo}#${as.id}`, r);
@@ -840,7 +843,7 @@ export class RunnerPool {
       sight.repos,
     );
     if (look.seen.length || look.ran.length || look.placed.length || look.ended.length || look.waits?.length) this.d.store.poolLook(look);
-    const lineJob = (j: PoolJob, o: { place: number; step: number; machine: string | null; why: string | null; starting: boolean }): PoolLineJob => ({
+    const lineJob = (j: PoolJob, o: { place: number; step: number; machine: string | null; why: string | null; starting: boolean }, at?: number): PoolLineJob => ({
       repo: j.repo,
       scheme: j.scheme,
       id: j.id,
@@ -849,8 +852,9 @@ export class RunnerPool {
       labels: labelsOf(j.repo, j.id),
       ship: j.ship,
       since: j.since,
-      // Its own size: one waiting for a bigger same-label job's room says so in its why.
-      size: j.needs.size,
+      // Its own size: one waiting for a bigger same-label job's room says so in its why. Where it starts or waits for room
+      // (`at`, a test-box VM's books: Needs.books), that size, so the line and its why agree.
+      size: at ?? j.needs.size,
       measured: this.measuredOf(j.repo, j.name, profileOf(j.repo, j.name, j.needs.os)),
       pool: !j.watched,
       ...o,
@@ -866,8 +870,11 @@ export class RunnerPool {
       at: now,
       watching: !this.d.start,
       line: [
-        ...startingJobs.map((j) => lineJob(j, { place: 0, step: stepOf(j, now), machine: nameOf(covered.get(`${j.repo}#${j.id}`)!.machine), why: null, starting: true })),
-        ...inLine.map((p, k) => lineJob(p.job, { place: k + 1, step: p.step, machine: nameOf(p.machine), why: p.why, starting: false })),
+        ...startingJobs.map((j) => {
+          const r = covered.get(`${j.repo}#${j.id}`)!;
+          return lineJob(j, { place: 0, step: stepOf(j, now), machine: nameOf(r.machine), why: null, starting: true }, r.size);
+        }),
+        ...inLine.map((p, k) => lineJob(p.job, { place: k + 1, step: p.step, machine: nameOf(p.machine), why: p.why, starting: false }, p.size)),
         // Last in line: GitHub hasn't started their runs.
         ...pending.map((j, k) => lineJob(j, { place: inLine.length + k + 1, step: stepOf(j, now), machine: null, why: PENDING_WHY, starting: false })),
       ],

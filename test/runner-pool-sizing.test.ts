@@ -72,6 +72,8 @@ test("a job kind's size is its profile's steady level, from the trace its runner
   assert.equal(w.store.rows.find((r) => r.job_id === 11)!.trace, '[[14,null],[15,null]]', 'samples 9 and 14 fall in its first 30 s, 15 in its second');
   w.tick(POOL.pollMs);
   w.desk.cpu = [];
+  // A quiet PC's reading: the model places it (a PC with no reading starts nothing live; here it would book the old rules' size).
+  w.desk.pc = { threads: 32, used: 0 };
   v = w.pool.pass(w.sight([suite(12)]));
   assert.deepEqual([v.line[0].size, v.line[0].measured], [14.5, { threads: 14.5, runs: 1 }], 'the mean of its steps, 14 and 15');
   assert.equal(w.starts.at(-1)!.job, 12, '14.5 of 16 free');
@@ -80,6 +82,8 @@ test("a job kind's size is its profile's steady level, from the trace its runner
   assert.equal(w.store.rows.find((r) => r.job_id === 12)!.size, 14.5, 'the size it started at is kept for a restart');
   // Another kind of the same repo keeps the spec's number; after a restart the books give the learned size again.
   const again = poolWorld({ limit: 16, store: w.store });
+  again.desk.vm = false;
+  again.desk.pc = { threads: 32, used: 0 };
   v = again.pool.pass(again.sight([again.j(again.toc, 13, { name: 'test' }), again.j(again.toc, 14, { name: 'lint' })]));
   assert.deepEqual(
     v.line.map((x) => [x.name, x.size]),
@@ -650,9 +654,11 @@ test("a run too short to measure doesn't size its kind: ToC's 30-second flake le
     [4, 4, 22],
   );
   assert.deepEqual([v.machines[0].booked, v.machines[0].measured, v.machines[0].used, v.machines[0].free], [30, 25, 30, 2]);
-  // Runs sampled three times are traced: the three end, and from the next look the kind is sized by its profile (#2672).
+  // Runs sampled three times are traced: the three end, and from the next look the kind is sized by its profile (#2672)
+  // on a PC; the fixture's PC has been a test-box VM until now, which keeps the old rules.
   sample();
   sample();
+  w.desk.vm = false;
   w.tick(POOL.pollMs);
   w.desk.cpu = [];
   w.pool.pass(w.sight([flake(6)]));
@@ -721,10 +727,15 @@ test('a test-box VM keeps the old rules: a kind booked there at its runs\' 90th 
   // The fixture's PC is a test-box VM (session, no vm: false): the model never places there.
   const test = (o = {}) => w.j(w.toc, 11, { name: 'test', ...o });
   let v = w.pool.pass(w.sight([test()]));
-  assert.deepEqual([v.line[0].size, v.line[0].measured], [3, { threads: 3, runs: 3, mem: { gb: 2.5, runs: 3 } }], "its profile's steady level is the size people read");
+  assert.deepEqual([v.line[0].size, v.line[0].measured], [7, { threads: 3, runs: 3, mem: { gb: 2.5, runs: 3 } }], "the line says what it books on the VM; measured, its profile's steady level");
   assert.equal(w.starts.at(-1)!.job, 11);
+  // A second waits there for the room it books, and its line says that size, as its why does.
+  w.desk.cpu = [slotCpu(w.now() - 1, 12)];
   w.tick(POOL.pollMs);
-  w.pool.pass(w.sight([test({ status: 'in_progress', runner: 'pool-m1-l1-j11' })]));
+  v = w.pool.pass(w.sight([test({ status: 'in_progress', runner: 'pool-m1-l1-j11' }), w.j(w.toc, 15, { name: 'test' })]));
+  const waits = v.line.find((l) => l.id === 15)!;
+  assert.match(waits.why!, /needs 7 threads/);
+  assert.equal(waits.size, 7);
   assert.equal(w.store.rows.find((r) => r.job_id === 11)!.size, 7, "the VM books its runs' 90th percentile, as before #2672");
   // A desktop job of a kind never traced: its learned size, and its runs and memory, read from the runs alone.
   w.tick(POOL.pollMs);

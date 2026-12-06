@@ -67,9 +67,10 @@ export const POOL = {
   /** Threads a job counts as: a plain CI job, and a heavy kind by its `citadel-heavy-<kind>` label (an unknown kind as a build). */
   sizes: { ci: COST.ci, heavy: HEAVY_SIZES as Readonly<Record<string, number>>, heavyUnknown: HEAVY_SIZES.apk },
   /**
-   * A job kind's (repo and job name) learned size (#2333): this percentile of what its last `runs` runs used (less its stale
-   * peaks, `stale`: countedRuns, #2406, #2569), each run's
-   * own figure the same percentile of its runner's samples (learnedSize). The books keep each kind's last `runs` past keepMs.
+   * A job kind's (repo and job name) measured runs (#2333): each run's figure is this percentile of its runner's samples,
+   * and the books keep each kind's last `runs` past keepMs. The pool sizes a CI job by its profile (sizeOfKind); these
+   * figures size a running job's booking as it grows (#2526), the card's "measured", and the scheduler's kinds the profile
+   * model doesn't place (turns, builds, GPU jobs: src/sched-watch.ts learnedSize, less its stale peaks, `stale`, #2406).
    * A run with fewer than `samples` samples is not measured (its books' cores stay empty): on 2026-11-30 a 30-second ToC
    * flake, one 0.8-thread sample and its kind's only run, booked the next three at 1 thread and one ran at 21.4 (#2526).
    * Counted by samples, not time, so a long job a restart caught near its end isn't sized by its last one or two.
@@ -87,17 +88,6 @@ export const POOL = {
   pcShare: 0.8,
   /** ...by the most it read over this long (the agent samples every 30 s), so one quiet sample in a busy stretch opens no room. */
   pcWindowMs: 60_000,
-  /**
-   * Idle booked room (#2536; Cara, 2026-11-30 17:47 PST, "Are we counting how busy a PC is wrong?": Task Manager read
-   * cara-desktop at 12% while 17- and 4-thread bookings of jobs measuring 1 to 4 threads held CI's room, and Peek's
-   * 17-thread build waited at "0 free"). The books of CI jobs that have run `afterMs` or longer count, for room, at no more
-   * than the most the whole PC read over that time: the gap is free for the next job (reclaimOf). The whole PC's reading,
-   * not the runners', so a runner that reads low on Windows (#2521: its slots 20-30 points under the PC) frees nothing it
-   * really uses. Bounded: at most the PC's threads past its share (7 of a 32-thread PC's) and past CI's limit there, so if
-   * every such job bursts back to its books at once with the new one, CI's books are within the PC's threads; none while
-   * its owner is busy. A PC lending CI all its threads (cara-desktop with no CI cap) reclaims nothing: its books may fill it already.
-   */
-  reclaim: { afterMs: 3 * 60_000 },
 } as const;
 
 /** One CI runner's CPU at its agent's newest sample (src/ci-load.ts runnerThreads), the pool's or any other. */
@@ -140,7 +130,7 @@ export function percentile(xs: readonly number[], p: number): number | null {
 }
 
 /**
- * The runs (newest first) a kind's size counts: all but the stale peaks (#2406, ToC's check; #2569, Cantrips' check). A run
+ * The runs (newest first) a kind's learned size (src/sched-watch.ts learnedSize) and its memory (RunnerPool's measuredOf) count: all but the stale peaks (#2406, ToC's check; #2569, Cantrips' check). A run
  * POOL.measure.stale.step or more back that is over every newer run is stale when it is within POOL.measure.stale.over
  * times the newest `step` runs: the kind now takes fewer workers (capped under its old name), and p90 over `runs` runs
  * held its old size until the old runs aged out, about nine runs. A cliff, a run over `over` times them, waits until it is
@@ -160,16 +150,15 @@ export function countedRuns(runs: readonly number[]): readonly number[] {
 }
 
 /**
- * A job kind's size from its runs' figures (threads): the spec's number until one is measured. A Windows job never counts
- * under it (Windows misses short-lived processes, so a build reads low); none counts over the most CI may use on a machine
- * lending its scheme (`most`), since a size no machine fits would wait for ever and never be measured again.
+ * A CI job kind's size, in threads (spec section 3, rules 1, 2 and 12): its profile's steady level (src/job-profile.ts,
+ * the pool-wide one, a Windows run already corrected), rounded up to a tenth; the spec's number from its labels before
+ * any trace. A desktop or perf job (`session`) keeps the spec's: it runs on a test-box VM, which the model never places.
+ * None counts over the most CI may use on a machine lending its scheme (`most`), since a size no machine fits would wait
+ * for ever and never be measured again.
  */
-export function learnedSize(spec: number, runs: readonly number[], os: Os | null, most = Infinity): number {
-  const p = percentile(countedRuns(runs), POOL.measure.pct);
-  if (p === null) return spec;
-  // A tenth over a whole thread is noise, not one more thread.
-  const size = Math.max(os === 'windows' ? spec : 1, Math.ceil(p - 0.1));
-  return Math.min(size, Math.max(spec, most));
+export function sizeOfKind(spec: number, steady: number | null | undefined, session: boolean, most = Infinity): number {
+  if (session || steady == null) return spec;
+  return Math.min(Math.max(0.1, Math.ceil(steady * 10 - 1e-9) / 10), Math.max(spec, most));
 }
 
 export type Os = 'windows' | 'linux';
@@ -273,7 +262,7 @@ export interface PoolMachine {
   schemes: readonly number[];
   /** Threads CI may use there at most: the owner's CI limit, less the minion turns running there. */
   limit: number;
-  /** Threads free for CI now: `limit` less what CI uses there, booked (less what the PC left idle of it, reclaimOf) or measured, whichever is more. */
+  /** Threads free for CI now: `limit` less what CI uses there, booked or measured, whichever is more (a test-box VM's room: a PC's is fits()'s). */
   free: number;
   /** P5: the owner's CI limit before minion turns take their share; a job within it waits for room there, never falls back. Left out: `limit`. */
   cap?: number;
@@ -300,9 +289,9 @@ export interface PoolMachine {
   /** Citadel's disk there (friends' PCs F3): free space under DISK.minFreeGb starts nothing; left out: not measured. */
   disk?: DiskUse | null;
   /**
-   * Its owner switched its CI onto the profile model (Manners.profile, #2543): the PC as fits() asks of it, the CI jobs
-   * there with their starts, and its allowed chance (its self-check's; left out, PROFILE.risk). With it, fits() alone
-   * decides its CPU room: `free`, `aged`, `slack` and `left` are not read.
+   * A PC's CI is placed by the profile model (#2543; every PC since #2672): the PC as fits() asks of it, the CI jobs there
+   * with their starts, and its allowed chance (its self-check's; left out, PROFILE.risk). With it, fits() alone decides its
+   * CPU room: `free`, `aged`, `slack` and `left` are not read. Left out: a test-box VM, or a PC with no fresh reading.
    */
   fit?: { place: FitPlace; running: readonly FitRunning[]; risk?: number; guests?: { ci: number; vms: readonly { id: number; used: number }[] } };
 }
@@ -347,18 +336,6 @@ export function slackOf(most: number | undefined, need = Infinity, share: number
   if (share < POOL.pcShare) return 0;
   const pc = most !== undefined && Number.isFinite(most) ? Math.max(1, Math.ceil(most / POOL.ownSlack.per)) : 1;
   return Math.min(pc, Math.max(1, Math.ceil(need / POOL.ownSlack.ofJob)));
-}
-
-/**
- * Threads of CI's books on a measured PC that count as free (POOL.reclaim, #2536): `old`, the books of its CI jobs that have
- * run POOL.reclaim.afterMs or longer, less the most the whole PC read over that time (`peak`), at most its threads past its
- * share and past CI's `limit` there, so CI's books with the next job counted in full stay within the PC's threads (and
- * within `limit` and the share's headroom): a PC lending CI all its threads reclaims nothing. None while its owner is busy
- * (a share under the usual one) or with no reading.
- */
-export function reclaimOf(old: number, peak: number | null | undefined, threads: number, limit: number, share: number = POOL.pcShare): number {
-  if (peak == null || share < POOL.pcShare) return 0;
-  return Math.max(0, Math.min(old - Math.ceil(peak), threads - Math.max(limit, Math.floor(threads * share))));
 }
 
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
@@ -648,10 +625,6 @@ export interface PoolPc extends Omit<PoolMachine, 'free'> {
   pc?: PcUse | null;
   /** The share of the PC new jobs stay under while its owner is busy (src/owner-busy.ts busyShare); left out: POOL.pcShare. */
   share?: number;
-  /** The most the whole PC read over POOL.reclaim.afterMs, as `pc` is read; null or left out: no reading, so none of CI's books is reclaimed (#2536). */
-  peak?: number | null;
-  /** Its owner switched its CI onto the profile model (Manners.profile, #2543): the pool gives it `fit`, and fits() decides its CPU room. A VM never is. */
-  model?: boolean;
   /** A test VM: the PC it runs on (machines.vm_of). Its jobs count on that PC where the profile model places (guestsOf). */
   host?: number;
   /** Its memory at its agent's newest fresh sample, in bytes (#2544): fits() plans CI's memory peaks under it. Null or left out: not read. */
@@ -667,8 +640,9 @@ export interface PcUse {
 }
 
 /**
- * What a job kind's runs measured: its percentile in threads, over how many runs; null before any. `mem`: the same for the
- * memory a run peaked at, in GB (friends' PCs F5); left out until a run with a memory sample ended.
+ * What a job kind's runs measured: its profile's steady level in threads, over how many traced runs (#2672); null before
+ * any. `mem`: the percentile of the memory its runs peaked at, in GB (friends' PCs F5); left out until a run with a memory
+ * sample ended.
  */
 export type Measured = { threads: number; runs: number; mem?: { gb: number; runs: number } } | null;
 
@@ -683,7 +657,7 @@ export interface PoolLineJob {
   ship: boolean;
   since: number;
   size: number;
-  /** What its kind's runs measured, which its size comes from once there is one (#2333). */
+  /** What its kind's profile measured: its steady level, which its size comes from once there is one (#2333, #2672). */
   measured: Measured;
   place: number;
   step: number;
@@ -717,7 +691,7 @@ export interface PoolMachineView {
   id: number;
   name: string;
   limit: number;
-  /** The larger of `booked` (less what the PC left idle of it, reclaimOf) and `measured`, which `free` is the limit less. */
+  /** The larger of `booked` and `measured`, which `free` is the limit less. */
   used: number;
   /** Threads the jobs there count as. */
   booked: number;

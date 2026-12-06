@@ -28,7 +28,6 @@ import type { PoolBackup } from './pool-backup.ts';
 import { giveWay, STANDBY, standbyJob, type StandbySet, standbySets, standbyTag } from './pool-standby.ts';
 import {
   countedRuns,
-  learnedSize,
   type Measured,
   type Needs,
   needsOf,
@@ -44,10 +43,10 @@ import {
   poolRoom,
   type PoolRunner,
   type PoolView,
-  reclaimOf,
   type RunnerCpu,
   runnerCpuOf,
   settle,
+  sizeOfKind,
   stepOf,
   swapKey,
   swapSets,
@@ -103,7 +102,7 @@ export interface PoolDeps {
   fallback?: { look(jobs: FallbackLook[], read: ReadonlySet<string>): void; waits?(jobs: { job: PoolJob; since: number; why: string }[]): void };
   /** The one job scheduler (Plot 13 S3, src/sched-gate.ts): a job placed on a machine switched on to it starts only once booked there. Left out, none is. */
   gate?: Pick<SchedGate, 'on' | 'ask' | 'release' | 'moved' | 'held' | 'screensHeld'>;
-  /** The profile model's facts (src/pool-watch.ts PoolWatch.model), for the PCs switched onto it (PoolPc.model); left out, none is placed by it. */
+  /** The profile model's facts (src/pool-watch.ts PoolWatch.model): it sizes CI jobs and places them on every PC lending CI (#2672); left out, none is placed by it and jobs count at their spec sizes. */
   model?(): { profile(repo: string, name: string, os: Os | null): Profile | null; kwin(machine: number): number; risk(machine: number): number };
   /** The backup for when GitHub's lists lie (#2638): hears which runners took a job and which stopped idle, and holds starts while GitHub's queue is down. */
   backup?: Pick<PoolBackup, 'idle' | 'took' | 'mayStart' | 'started' | 'listsWrong'>;
@@ -168,8 +167,6 @@ export class RunnerPool {
   private queued = new Map<number, Needs[]>();
   /** Each scheme's queued jobs whose labels name no runner the pool serves, at the last look (#2385). */
   private strandedJobs = new Map<number, { job: string; labels: string[] }[]>();
-  /** Each job kind's measured runs (threads), newest first, at most POOL.measure.runs (#2333). */
-  private runs = new Map<string, number[]>();
   /** Each job kind's runs' memory peaks in GB, newest first, at most POOL.measure.runs (friends' PCs F5). */
   private memRuns = new Map<string, number[]>();
   /** A running job's runner samples so far (threads), and the newest one's time. */
@@ -351,15 +348,12 @@ export class RunnerPool {
     }
   }
 
-  /** What a job kind's runs measured. */
-  private measuredOf(repo: string, name: string): Measured {
-    const k = kindOf(repo, name);
-    const runs = countedRuns(this.runs.get(k) ?? []);
-    const p = percentile(runs, POOL.measure.pct);
-    if (p === null) return null;
-    const mem = countedRuns(this.memRuns.get(k) ?? []);
+  /** What a job kind's runs measured: its profile's steady level (#2672), and its runs' memory peaks. */
+  private measuredOf(repo: string, name: string, profile: Profile | null): Measured {
+    if (!profile) return null;
+    const mem = countedRuns(this.memRuns.get(kindOf(repo, name)) ?? []);
     const m = percentile(mem, POOL.measure.pct);
-    return { threads: Math.round(p * 10) / 10, runs: runs.length, ...(m === null ? {} : { mem: { gb: Math.round(m * 10) / 10, runs: mem.length } }) };
+    return { threads: Math.round(profile.steady * 10) / 10, runs: profile.runs.length, ...(m === null ? {} : { mem: { gb: Math.round(m * 10) / 10, runs: mem.length } }) };
   }
 
   /** The books read back once, on the first pass or oversize() after a start. */
@@ -375,9 +369,7 @@ export class RunnerPool {
       // hold any name up to its count, so its next one starts past any count a run reaches.
       if (this.d.store.poolTries) for (const r of this.d.store.poolOpen()) if (r.placed_at !== null && !this.tries.has(`${r.repo}#${r.job_id}`)) this.tries.set(`${r.repo}#${r.job_id}`, { n: POOL.unkeptTries, at: r.placed_at });
       for (const r of this.d.store.poolMeasured?.(POOL.measure.runs) ?? []) {
-        const k = kindOf(r.repo, r.name);
-        this.runs.set(k, [...(this.runs.get(k) ?? []), r.cores]);
-        if (r.mem_gb != null) this.memRuns.set(k, [...(this.memRuns.get(k) ?? []), r.mem_gb]);
+        if (r.mem_gb != null) this.memRuns.set(kindOf(r.repo, r.name), [...(this.memRuns.get(kindOf(r.repo, r.name)) ?? []), r.mem_gb]);
       }
       const seen = this.d.store.poolKinds?.(this.d.now() - POOL.keepMs);
       for (const r of seen?.kinds ?? []) this.kinds.set(kindOf(r.repo, r.name), { repo: r.repo.toLowerCase(), name: r.name, scheme: r.project_id, labels: JSON.parse(r.labels), last: r.ended_at });
@@ -397,7 +389,8 @@ export class RunnerPool {
     this.load();
     const kind = [...this.kinds.values()].find((k) => k.scheme === scheme);
     const s = kind && this.d.scheme(kind.repo);
-    return s ? oversizeOf(s, this.kinds, this.runs, this.osRan, this.d.machines(), this.d.now()) : [];
+    const model = this.d.model?.();
+    return s ? oversizeOf(s, this.kinds, (repo, name, os) => model?.profile(repo, name, os)?.steady, this.osRan, this.d.machines(), this.d.now()) : [];
   }
 
   pass(sight: PoolSight): PoolView {
@@ -407,6 +400,9 @@ export class RunnerPool {
     const pcs = this.withoutSession(this.d.machines(), (id) => now - (this.noConsole.get(id)?.at ?? -Infinity) < POOL.consoleRecheckMs);
     const look: PoolLook = { seen: [], ran: [], placed: [], ended: [], at: now };
     const first = this.d.first()?.toLowerCase() ?? null;
+    // The profile model (#2543; every PC since #2672): it sizes each CI job by its kind and places it on every PC.
+    const model = this.d.model?.();
+    const profileOf = (repo: string, name: string, os: Os | null) => model?.profile(repo, name, os) ?? null;
     const waiting: PoolJob[] = [];
     const pending: PoolJob[] = [];
     const listed = new Set<string>();
@@ -451,15 +447,11 @@ export class RunnerPool {
       if (listed.has(key) || !sight.repos.has(o.repo)) continue;
       const run = `${o.repo}#${o.run}`;
       if (sight.runs.has(run) && !sight.known.has(run)) continue;
-      // Its runner's samples give its kind's next run figure, which the jobs of this look are sized by.
+      // Its runner's samples give its run's figure in the books and its trace, which its kind's profile is read from.
       const t = this.taking.get(key);
       this.taking.delete(key);
       const p = t && t.threads.length >= POOL.measure.samples ? percentile(t.threads, POOL.measure.pct) : null;
       const cores = p === null ? null : Math.round(p * 10) / 10;
-      if (cores !== null) {
-        const k = kindOf(o.repo, o.name);
-        this.runs.set(k, [cores, ...(this.runs.get(k) ?? [])].slice(0, POOL.measure.runs));
-      }
       // The most its tree held at any sample: what a start of its kind must leave free (friends' PCs F5).
       const memGb = t && t.mem > 0 ? Math.round((t.mem / 1024 ** 3) * 10) / 10 : null;
       if (cores !== null && memGb !== null) {
@@ -489,7 +481,7 @@ export class RunnerPool {
       const needs = needsOf(j.labels, s.name, s.rust, s.tools);
       this.kinds.set(kindOf(j.repo, j.name), { repo: j.repo.toLowerCase(), name: j.name, scheme: s.id, labels: j.labels, last: now });
       const most = Math.max(0, ...pcs.filter((m) => m.schemes.includes(s.id)).map((m) => m.cap ?? m.limit));
-      if (needs.only === undefined) needs.size = learnedSize(needs.size, this.runs.get(kindOf(j.repo, j.name)) ?? [], needs.os, most);
+      if (needs.only === undefined) needs.size = sizeOfKind(needs.size, profileOf(j.repo, j.name, needs.os)?.steady, needs.session, most);
       const ship = j.ship;
       let o = open.get(key);
       if (!o) {
@@ -566,7 +558,7 @@ export class RunnerPool {
       else if (r.booked) this.d.gate?.held('ci', `${r.repo}#${r.job}`);
     }
     for (const [name, l] of this.leaving) if (now - l.at > (STANDBY.idleMin + 1) * 60_000) this.leaving.delete(name);
-    const spares = lying ? this.spares(now, pcs, sets) : [];
+    const spares = lying ? this.spares(now, pcs, sets, profileOf) : [];
     look.ended.push(...this.spareEnded.splice(0));
     const spareLabels = new Map(spares.map((s) => [s.job.id, s.labels]));
     const labelsOf = (repo: string, id: number) => sight.jobs.find((j) => j.repo === repo && j.id === id)?.labels ?? spareLabels.get(id) ?? [];
@@ -590,19 +582,17 @@ export class RunnerPool {
     }
     // CI's room in use on each machine (#2333): booked, the jobs running there by their size and the
     // pool's runners not on one yet; measured, what its runners used at their newest samples plus the books of the jobs no
-    // sample has seen yet (just started, or starting); the larger of the two.
+    // sample has seen yet (just started, or starting); the larger of the two. It places only on a test-box VM (spec rules
+    // 6, 10 and 11, kept there: the model never places a VM's jobs); a PC's room is fits()'s, and this is its card's.
     // The idle standbys left out of the room, for asking which waiting jobs their room would start (giveWay()).
     let skip: ReadonlySet<string> = new Set();
     const usedNow = () => {
       const booked = new Map<number, number>();
       const unseen = new Map<number, number>();
-      // The books of jobs that have run POOL.reclaim.afterMs: their part the whole PC didn't use is free (#2536).
-      const old = new Map<number, number>();
       const add = (to: Map<number, number>, m: number, n: number) => to.set(m, (to.get(m) ?? 0) + n);
       for (const [key, o] of open)
         if (o.runner && o.ranOn !== null && !this.gone.has(o.runner.toLowerCase())) {
           add(booked, o.ranOn, o.size);
-          if (o.startedAt !== null && now - o.startedAt >= POOL.reclaim.afterMs) add(old, o.ranOn, o.size);
           // Only while a sample could still be on its way: one never matched (a folder read another way) is in the measure already.
           if (!sampled.has(key) && now - (o.startedAt ?? 0) < POOL.unseenMs) add(unseen, o.ranOn, o.size);
         }
@@ -616,7 +606,7 @@ export class RunnerPool {
           const b = booked.get(m.id) ?? 0;
           const u = unseen.get(m.id) ?? 0;
           const measured = m.cpu?.length ? Math.round(m.cpu.reduce((a, r) => a + r.threads, 0)) + u : null;
-          const used = Math.max(b - (m.pc ? reclaimOf(old.get(m.id) ?? 0, m.peak, m.pc.threads, m.limit, m.share) : 0), measured ?? 0);
+          const used = Math.max(b, measured ?? 0);
           // The whole PC too: Windows can't see a runner's child processes (its runners read about 0 while Peek's builds
           // filled the PC), and the owner's own programs and VMs take room CI's books know nothing of.
           const pc = m.pc ? { ...m.pc, used: Math.round(m.pc.used) + u, most: Math.max(0, Math.floor(m.pc.threads * (m.share ?? POOL.pcShare)) - (m.keep ?? 0)) } : null;
@@ -628,8 +618,6 @@ export class RunnerPool {
     // A machine switched off from the scheduler forgets its per-scheme refusals: switched on again later, it starts clean.
     for (const k of this.slotRefused.keys()) if (!this.d.gate?.on(Number(k.slice(k.indexOf(':') + 1)))) this.slotRefused.delete(k);
     const minionScreens = pcs.some((m) => this.d.gate?.on(m.id)) ? this.d.gate!.screensHeld() : undefined;
-    // The profile model (#2543): on a PC switched onto it, the PC as fits() asks of it and the CI jobs there, each by its kind.
-    const model = pcs.some((m) => m.model) ? this.d.model?.() : undefined;
     // A kind never traced counts at its spec size from its labels (spec section 4); `size`, the pool's, when they aren't in sight.
     const fitJobOf = (repo: string, name: string, os: Os | null, id: number, size: number): FitJob => {
       const s = this.d.scheme(repo);
@@ -638,7 +626,8 @@ export class RunnerPool {
       return { profile: model!.profile(repo, name, os), spec: s && labels.length && id > 0 ? needsOf(labels, s.name, s.rust, s.tools).size : size, name };
     };
     const fitFor = (m: PoolPc): PoolMachine['fit'] => {
-      if (!model || !m.model || (m.vm ?? m.session)) return undefined;
+      // Every PC lending CI; a test-box VM never (its jobs count on its PC, guestsOf).
+      if (!model || (m.vm ?? m.session)) return undefined;
       const on = (id: number): FitRunning[] => [
         ...[...open.values()].filter((o) => o.runner && o.ranOn === id && !this.gone.has(o.runner.toLowerCase())).map((o) => ({ ...fitJobOf(o.repo, o.name, osOfRunner(o.runner), o.id, o.size), startedAt: o.startedAt ?? now })),
         // A runner not on its job yet: the job's whole run is still ahead of it.
@@ -655,7 +644,7 @@ export class RunnerPool {
     const machinesNow = () => {
       const used = usedNow();
       const fitted = new Map(pcs.flatMap((m) => [[m.id, fitFor(m)] as const]).flatMap(([id, f]) => (f ? [[id, f] as const] : [])));
-      const machines = pcs.map(({ hosts: _, cpu: __, peak: ___, model: ____, share, pc, ...m }) => ({
+      const machines = pcs.map(({ hosts: _, cpu: __, share, pc, ...m }) => ({
         ...m,
         ...(fitted.has(m.id) ? { fit: fitted.get(m.id) } : {}),
         // Switched on to the scheduler: a scheme whose starts there keep being refused takes no job there for now (badSlot).
@@ -837,7 +826,7 @@ export class RunnerPool {
       since: j.since,
       // Its own size: one waiting for a bigger same-label job's room says so in its why.
       size: j.needs.size,
-      measured: this.measuredOf(j.repo, j.name),
+      measured: this.measuredOf(j.repo, j.name, profileOf(j.repo, j.name, j.needs.os)),
       pool: !j.watched,
       ...o,
     });
@@ -868,8 +857,10 @@ export class RunnerPool {
         disk: m.disk ?? null,
         use: m.use ?? null,
         running: [
-          ...[...open.values()].filter((o) => o.runner && o.ranOn === m.id).map((o) => ({ repo: o.repo, scheme: o.scheme, name: o.name, size: o.size, measured: this.measuredOf(o.repo, o.name), runner: o.runner, since: o.startedAt ?? now, pool: o.runner!.toLowerCase().startsWith('pool-'), starting: false })),
-          ...[...this.started.values()].filter((r) => r.machine === m.id && !onJob.has(r.name)).map((r) => ({ repo: r.repo, scheme: r.scheme, name: r.jobName, size: r.size, measured: this.measuredOf(r.repo, r.jobName), runner: r.name, since: r.at, pool: true, starting: true })),
+          ...[...open.values()]
+            .filter((o) => o.runner && o.ranOn === m.id)
+            .map((o) => ({ repo: o.repo, scheme: o.scheme, name: o.name, size: o.size, measured: this.measuredOf(o.repo, o.name, profileOf(o.repo, o.name, osOfRunner(o.runner))), runner: o.runner, since: o.startedAt ?? now, pool: o.runner!.toLowerCase().startsWith('pool-'), starting: false })),
+          ...[...this.started.values()].filter((r) => r.machine === m.id && !onJob.has(r.name)).map((r) => ({ repo: r.repo, scheme: r.scheme, name: r.jobName, size: r.size, measured: this.measuredOf(r.repo, r.jobName, profileOf(r.repo, r.jobName, r.os)), runner: r.name, since: r.at, pool: true, starting: true })),
         ],
       })),
     };
@@ -904,14 +895,14 @@ export class RunnerPool {
   }
 
   /** A standby job for each of `sets` with no idle standby now, sized as the set's biggest usual job (#2639). */
-  private spares(now: number, pcs: readonly PoolPc[], sets: readonly StandbySet[]): { job: PoolJob; labels: string[] }[] {
+  private spares(now: number, pcs: readonly PoolPc[], sets: readonly StandbySet[], profileOf: (repo: string, name: string, os: Os | null) => Profile | null): { job: PoolJob; labels: string[] }[] {
     const have = new Set([...this.started.values()].flatMap((r) => (r.standby && !r.took && !r.ran ? [r.standby] : [])));
     return sets.flatMap((set) => {
       const s = this.d.scheme(set.repo);
       if (have.has(set.key) || !s) return [];
       const needs = needsOf(set.labels, s.name, s.rust, s.tools);
       const most = Math.max(0, ...pcs.filter((m) => m.schemes.includes(s.id)).map((m) => m.cap ?? m.limit));
-      needs.size = Math.max(...set.names.map((n) => learnedSize(needs.size, this.runs.get(kindOf(set.repo, n)) ?? [], needs.os, most)));
+      needs.size = Math.max(...set.names.map((n) => sizeOfKind(needs.size, profileOf(set.repo, n, needs.os)?.steady, needs.session, most)));
       return [{ job: standbyJob({ ...set, scheme: s.id }, needs, now, this.spareGen.get(set.key)), labels: set.labels }];
     });
   }

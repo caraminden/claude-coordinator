@@ -16,7 +16,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { type FitRunning, fits, PROFILE, type Profile, profileOf, type TraceSample, traceOf, windowsFactor } from '../src/job-profile.ts';
 import { fitPlaceOf, osOfRunner } from '../src/pool-fit.ts';
 import { kindOf as watchKind, kwinReadings, PWATCH, profilesOf, type TraceRow } from '../src/pool-watch.ts';
-import { learnedSize, type Os, percentile, place, POOL, type PoolJob, type PoolMachine, poolRoom, type RunnerCpu } from '../src/runner-pool.ts';
+import { type Os, percentile, place, POOL, type PoolJob, type PoolMachine, poolRoom, type RunnerCpu } from '../src/runner-pool.ts';
+import { learnedSize } from '../src/sched-watch.ts';
 
 const USAGE = 'usage: node tools/sizing-replay.ts <coordinator.db copy> [--eps 0.05] [--kwin 1.4] [--nov30] [--json] [--whole-pc]';
 const quit = (why: string): never => {
@@ -392,7 +393,8 @@ function simulate(model: 'old' | 'new', o: { eps?: number; topk?: boolean } = {}
     const started: { job: Job; m: number; size: number }[] = [];
 
     if (model === 'old') {
-      const sized = waiting.map((j) => ({ j, size: learnedSize(j.spec, figs.get(j.kind) ?? [], j.os, 32) }));
+      // The old rules as they were (rules 2, 3 and 5, deleted from the pool by #2672): a Windows kind never under its spec, none over the PC's 32.
+      const sized = waiting.map((j) => ({ j, size: Math.min(Math.max(j.os === 'windows' ? j.spec : 1, learnedSize(j.spec, figs.get(j.kind) ?? [])), Math.max(j.spec, 32)) }));
       // #2522: a runner may be handed any waiting job of its repo whose labels its own cover, so it waits for the biggest's room.
       const handed = sized.map(({ j, size }) => {
         const mine = new Set(j.labels);

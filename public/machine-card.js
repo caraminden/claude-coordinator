@@ -491,7 +491,7 @@ function mannersPart(m, c, redraw, host = '') {
         if (hours && v) save({ hours: { ...hours, [end]: v } }, 'change the lending hours');
       },
     });
-  const check = (/** @type {'battery' | 'metered' | 'scheduler' | 'profile'} */ k, /** @type {string} */ label) =>
+  const check = (/** @type {'battery' | 'metered' | 'scheduler'} */ k, /** @type {string} */ label) =>
     h('label', { class: 'row small' }, h('input', { type: 'checkbox', checked: cur[k], onchange: (/** @type {Event} */ e) => save({ [k]: /** @type {HTMLInputElement} */ (e.currentTarget).checked }, `change "${label}"`) }), label);
   const upload = h('input', {
     type: 'number',
@@ -546,13 +546,12 @@ function mannersPart(m, c, redraw, host = '') {
       h('label', { class: 'row small' }, 'CI uploads at most', upload, 'Mbit/s'),
       // The one job scheduler, placing (Plot 13 S3, turns S4): off, turns, CI, builds, GPU jobs and screens each keep their own count here.
       check('scheduler', 'Book jobs and turns via the scheduler (new)'),
-      // The profile model placing CI (#2543): off, CI's room here is counted by booked sizes as before.
-      check('profile', 'Start CI jobs by their measured profiles (new)'),
-      cur.profile ? selfCheckLine(cur) : null,
+      // The profile model places every PC's CI (#2543, #2672): its self-check; a VM's jobs count on its PC.
+      host ? null : selfCheckLine(cur),
       h(
         'p',
         { class: 'muted small' },
-        'Only new work waits; running jobs finish, and the PC stays awake only while one runs. A GPU job also keeps its own job hours; "Run now" skips both. Booking through the scheduler makes your turns, CI, builds, GPU jobs and Windows screens here share one count, and starts your turns here first once perigee fills up; off, each keeps its own. Starting CI jobs by their measured profiles starts one when the measured use of this PC, plus what the jobs running here may still do, stays under 80% of it (90% for a short burst); off, each job counts as a fixed number of threads.',
+        'Only new work waits; running jobs finish, and the PC stays awake only while one runs. A GPU job also keeps its own job hours; "Run now" skips both. Booking through the scheduler makes your turns, CI, builds, GPU jobs and Windows screens here share one count, and starts your turns here first once perigee fills up; off, each keeps its own. A CI job starts here when the measured use of this PC, plus what the jobs running here may still do, stays under 80% of it (90% for a short burst).',
       ),
     ),
   );

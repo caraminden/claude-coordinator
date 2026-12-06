@@ -2,7 +2,7 @@
 // runner pool keeps the kinds and the OS each machine runs (src/runner-pool.ts oversize); CI health makes the problem
 // (src/ci-problems.ts oversizeProblems); the rule people follow is kit/skills/ci-store, "Size each job to fit beside another".
 import type { ToolId } from './ci-tools.ts';
-import { learnedSize, needsOf, type Os, POOL, type PoolPc } from './pool-place.ts';
+import { needsOf, type Os, POOL, type PoolPc, sizeOfKind } from './pool-place.ts';
 import { links } from './runner-fallback.ts';
 
 /**
@@ -35,15 +35,15 @@ export interface Oversize {
 }
 
 /**
- * The scheme's job kinds seen in POOL.keepMs that book more than their line (BESIDE). Sized as learnedSize without its cap
- * (`runs`: each kind's measured runs). A kind's lenders are the machines lending the scheme CI that run its OS (read now from its agents,
+ * The scheme's job kinds seen in POOL.keepMs that book more than their line (BESIDE). Sized as sizeOfKind without its cap
+ * (`steady`: each kind's profile's steady level on that OS, #2672). A kind's lenders are the machines lending the scheme CI that run its OS (read now from its agents,
  * or offline, when its OS isn't read, `ran`: what it ran before) and link it, PCs before VMs as place() has them. A desktop job is
  * left out: it holds a VM's screen alone whatever its size.
  */
-export function oversizeOf(scheme: { id: number; name: string; rust?: boolean; tools?: readonly ToolId[] }, kinds: Iterable<[string, PoolKind]>, runs: ReadonlyMap<string, readonly number[]>, ran: ReadonlyMap<number, ReadonlySet<Os>>, machines: readonly PoolPc[], now: number): Oversize[] {
+export function oversizeOf(scheme: { id: number; name: string; rust?: boolean; tools?: readonly ToolId[] }, kinds: Iterable<[string, PoolKind]>, steady: (repo: string, name: string, os: Os) => number | null | undefined, ran: ReadonlyMap<number, ReadonlySet<Os>>, machines: readonly PoolPc[], now: number): Oversize[] {
   const lent = machines.filter((m) => m.schemes.includes(scheme.id));
   const out: Oversize[] = [];
-  for (const [k, kind] of kinds) {
+  for (const [, kind] of kinds) {
     if (kind.scheme !== scheme.id || now - kind.last > POOL.keepMs) continue;
     const needs = needsOf(kind.labels, scheme.name, scheme.rust, scheme.tools);
     if (needs.only !== undefined || needs.os === null || needs.session) continue;
@@ -58,7 +58,7 @@ export function oversizeOf(scheme: { id: number; name: string; rust?: boolean; t
     const room = (m: PoolPc) => Math.floor(threads(m) * POOL.pcShare) - (m.keep ?? 0);
     const small = lenders.reduce((a, b) => (room(b) < room(a) ? b : a));
     const line = Math.max(1, Math.floor(room(small) / BESIDE));
-    const size = learnedSize(needs.size, runs.get(k) ?? [], os);
+    const size = sizeOfKind(needs.size, steady(kind.repo, kind.name, os), false);
     if (size > line) out.push({ job: kind.name, size, line, machine: small.name, threads: threads(small) });
   }
   return out.sort((a, b) => a.job.localeCompare(b.job));

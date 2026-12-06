@@ -7,7 +7,8 @@ import { join } from 'node:path';
 import { CiLoad } from '../src/ci-load.ts';
 import { Store } from '../src/db.ts';
 import { BusyWatch, busyShare, memNeedGb, offWords } from '../src/owner-busy.ts';
-import { countedRuns, learnedSize, percentile, POOL, runnerCpuOf, type RunnerCpu } from '../src/runner-pool.ts';
+import { countedRuns, percentile, POOL, runnerCpuOf, type RunnerCpu, sizeOfKind } from '../src/runner-pool.ts';
+import { learnedSize } from '../src/sched-watch.ts';
 import { books, job, MIN, NOW, PEEK, poolWorld, TOC } from './pool-fixtures.ts';
 
 // #2333 (Cara, 2026-11-28, #2275's card: "Shouldnt the idea with a single pool be that we can better manage resources on the
@@ -102,19 +103,29 @@ test("a runner's sample: a pool slot's by its folder, on Windows too; a standing
   assert.equal(runnerCpuOf('DESKTOP-G248IJ8-2', 'caraminden/peek-auras', cpu), null);
 });
 
-test("a learned size is the 90th percentile of its runs, rounded up to a whole thread; a Windows job's never under the spec's number, none over the most a machine lends (#2333)", () => {
+test("a scheduler kind's learned size is the 90th percentile of its runs, rounded up to a whole thread (#2333): turns, builds and GPU jobs, which the profile model doesn't size", () => {
   assert.equal(percentile([], 0.9), null);
   assert.equal(percentile([3, 1, 2], 0.9), 3);
   assert.equal(percentile([1, 2, 3, 4, 5, 6, 7, 8, 9, 30], 0.9), 9, 'one outlier in ten runs is left out');
-  assert.equal(learnedSize(4, [], 'linux'), 4);
-  assert.equal(learnedSize(4, [13.2, 8], 'linux'), 14);
-  assert.equal(learnedSize(4, [14.05], 'linux'), 14, 'a tenth over is noise');
-  assert.equal(learnedSize(4, [1.5], 'linux'), 2, 'a light Linux kind shrinks');
-  assert.equal(learnedSize(4, [0.05], null), 1, 'never under one thread');
-  assert.equal(learnedSize(4, [1.5], 'windows'), 4, 'Windows misses short-lived processes: never under the spec');
-  assert.equal(learnedSize(8, [20], 'linux'), 20, 'a heavy kind grows too');
-  assert.equal(learnedSize(4, [30], 'linux', 16), 16, 'no more than any machine lending its scheme lets CI use');
-  assert.equal(learnedSize(4, [30], 'linux', 2), 4, "a cap under the spec's number leaves the spec's number");
+  assert.equal(learnedSize(4, []), 4);
+  assert.equal(learnedSize(4, [13.2, 8]), 14);
+  assert.equal(learnedSize(4, [14.05]), 14, 'a tenth over is noise');
+  assert.equal(learnedSize(4, [1.5]), 2, 'a light kind shrinks');
+  assert.equal(learnedSize(4, [0.05]), 1, 'never under one thread');
+  assert.equal(learnedSize(8, [20]), 20, 'a heavy kind grows too');
+});
+
+test("a CI job counts its profile's steady level, in tenths, the spec's number before any trace; a Windows job's under the spec too, a desktop job's always the spec's, none over the most a machine lends (#2672)", () => {
+  assert.equal(sizeOfKind(4, null, false), 4, 'never traced: the spec size from its labels (rule 1)');
+  assert.equal(sizeOfKind(4, 13.21, false), 13.3, 'rounded up to a tenth, not a whole thread (rule 11 gone)');
+  assert.equal(sizeOfKind(4, 6.3, false), 6.3);
+  assert.equal(sizeOfKind(4, 0.01, false), 0.1, 'never under a tenth of a thread');
+  // Rule 5 gone: a Windows kind's profile is already corrected by its PC's measured factor, so a light one counts light.
+  assert.equal(sizeOfKind(4, 1.5, false), 1.5, 'a light Windows kind counts 1.5, not the old floor of 4');
+  assert.equal(sizeOfKind(4, 0.2, true), 4, 'a desktop job runs on a test-box VM, which the model never places: the spec size');
+  assert.equal(sizeOfKind(8, 20, false), 20, 'a heavy kind grows');
+  assert.equal(sizeOfKind(4, 30, false, 16), 16, 'no more than any machine lending its scheme lets CI use');
+  assert.equal(sizeOfKind(4, 30, false, 2), 4, "a cap under the spec's number leaves the spec's number");
 });
 
 test('an old run over half again everything the five or more runs since it measured stops counting, so a kind that takes fewer workers shrinks though its new runs vary (#2406)', () => {
@@ -124,15 +135,14 @@ test('an old run over half again everything the five or more runs since it measu
   // first rule), and at 00:30 PST on Nov 30 it still asked for 20 threads and its ship got no CI verdict.
   const quiet = [20.0, 20.1, 20.3];
   const capped = [2.2, 6.1, 2.5, 12.2, 5.2, 4.8, 10.9];
-  assert.equal(learnedSize(4, [...capped, ...quiet], 'linux'), 13, 'the capped runs alone: 12.2 is their 90th percentile');
-  assert.equal(learnedSize(4, [...capped.slice(2), ...quiet, 20.0, 19.0], 'linux'), 13, 'from the fifth capped run on (16:14 PST, Nov 29)');
-  assert.equal(learnedSize(4, [...capped.slice(3), ...quiet, 20.0, 19.0], 'linux'), 21, 'four lower runs are not enough yet');
-  assert.equal(learnedSize(4, [1, 12, 12, 12, 12], 'linux'), 12, 'one low run alone (cancelled, or failed fast) moves nothing');
-  assert.equal(learnedSize(4, [2, 2, 2, 2, 2, ...quiet], 'windows'), 4, "a Windows kind's floor still holds");
+  assert.equal(learnedSize(4, [...capped, ...quiet]), 13, 'the capped runs alone: 12.2 is their 90th percentile');
+  assert.equal(learnedSize(4, [...capped.slice(2), ...quiet, 20.0, 19.0]), 13, 'from the fifth capped run on (16:14 PST, Nov 29)');
+  assert.equal(learnedSize(4, [...capped.slice(3), ...quiet, 20.0, 19.0]), 21, 'four lower runs are not enough yet');
+  assert.equal(learnedSize(4, [1, 12, 12, 12, 12]), 12, 'one low run alone (cancelled, or failed fast) moves nothing');
   // An old run a little over the newest three no longer waits five (#2569: three runs are enough for a step down of up to a
   // third), and a step up counts at once, as before.
-  assert.equal(learnedSize(4, [10, 9, 11, 10, 9, 14], 'linux'), 11);
-  assert.equal(learnedSize(4, [20, 8, 8, 8, 8, 8], 'linux'), 20);
+  assert.equal(learnedSize(4, [10, 9, 11, 10, 9, 14]), 11);
+  assert.equal(learnedSize(4, [20, 8, 8, 8, 8, 8]), 20);
   // Only the stale peak goes: the runs older than it that the newer ones bear out still count.
   assert.deepEqual(countedRuns([5, 6, 5, 6, 5, 20, 6]), [5, 6, 5, 6, 5, 6]);
 });
@@ -143,17 +153,17 @@ test('a kind capped under its old name steps down within three runs, by at most 
   const old = [14, 13.5, 0.4, 12.6, 14.2];
   const capped = [11.6, 12.1, 11.3];
   // Uncapped it booked 15 by p90 over ten runs; now the 14.2 four back, a hair over every newer run, is a step down too.
-  assert.equal(learnedSize(4, old, 'linux'), 14);
-  assert.equal(learnedSize(4, [...capped.slice(2), ...old], 'linux'), 14, 'one capped run moves nothing');
-  assert.equal(learnedSize(4, [...capped.slice(1), ...old], 'linux'), 14, 'nor two');
-  assert.equal(learnedSize(4, [...capped, ...old], 'linux'), 12, 'three do');
+  assert.equal(learnedSize(4, old), 14);
+  assert.equal(learnedSize(4, [...capped.slice(2), ...old]), 14, 'one capped run moves nothing');
+  assert.equal(learnedSize(4, [...capped.slice(1), ...old]), 14, 'nor two');
+  assert.equal(learnedSize(4, [...capped, ...old]), 12, 'three do');
   assert.deepEqual(countedRuns([...capped, ...old]), [...capped, 0.4], 'the old runs over every newer one go; one they bear out stays');
   // Three cancelled or failed-fast runs are not a step down: an old run over half again the newest three still waits five.
-  assert.equal(learnedSize(4, [0.4, 0.5, 0.3, ...old], 'linux'), 15);
-  assert.equal(learnedSize(4, [0.4, 0.5, 0.3, 8, ...old], 'linux'), 15, 'nor four, with a partly measured one');
-  assert.equal(learnedSize(4, [0.4, 0.5, 0.3, 0.4, 0.4, ...old], 'linux'), 1, 'five do, as since #2406');
+  assert.equal(learnedSize(4, [0.4, 0.5, 0.3, ...old]), 15);
+  assert.equal(learnedSize(4, [0.4, 0.5, 0.3, 8, ...old]), 15, 'nor four, with a partly measured one');
+  assert.equal(learnedSize(4, [0.4, 0.5, 0.3, 0.4, 0.4, ...old]), 1, 'five do, as since #2406');
   // A step up counts at once.
-  assert.equal(learnedSize(4, [14.2, ...capped, ...old], 'linux'), 15);
+  assert.equal(learnedSize(4, [14.2, ...capped, ...old]), 15);
 });
 
 test("the books' measured runs: each kind's newest first, at most the number asked for, only those measured (#2333)", () => {

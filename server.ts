@@ -2829,8 +2829,6 @@ function poolPcs(): PoolPc[] {
         session: isVm(m) && os.includes('windows') && machines.isOnline(m.id) && !setupFailed(roles.find((r) => r.role === 'screen')!, 0, () => new Map()),
         // Run 46252154759 (2026-11-29): a VM whose session read false counted as a PC and took a build it couldn't link.
         vm: isVm(m),
-        // Its owner switched its CI onto the profile model (#2543); a VM's jobs count as its PC's own use.
-        model: !isVm(m) && mannersOf(store, m.id).profile,
         ...(m.vm_of == null ? {} : { host: m.vm_of }),
         schemes: lends,
         // What its Windows runner agent's MSVC probe last said (#2390): a Rust scheme's Windows builds skip a false.
@@ -2851,8 +2849,6 @@ function poolPcs(): PoolPc[] {
         // The whole PC's (#2333): new jobs start only while it is under POOL.pcShare (BUSY.ciShare while its owner is busy); none before its first fresh sample.
         // On a test-box VM nobody sits at, running no turn or build of Citadel's, readings from before its CI went quiet are the ended job's own (#2363).
         pc: os.length ? withBuilds(m.id, ciLoad.pcThreads(m.id, Date.now(), RUNNER_POOL.pcWindowMs, os.includes('windows'), isVm(m) && !store.machineJobs({ machine: m.id, states: ['starting', 'running'] }, 1).length ? runnerPool.quietSince(m.id) : 0)) : undefined,
-        // The most the whole PC read over the reclaim window (#2536): CI's books it left idle that long count as free.
-        peak: os.length ? ciLoad.pcPeak(m.id, Date.now(), RUNNER_POOL.reclaim.afterMs, os.includes('windows')) : null,
         // Its memory, for the model's memory line (#2544): the Windows agent's reading where it has one, as `pc` is read.
         mem: pcMemory(m.id, os.includes('windows')),
         // "Keep for me" (#2544): its owner's threads CI never plans into; the floor is the PC's, so a test-box VM keeps none (#2362).
@@ -2909,7 +2905,7 @@ const runnerPool = new RunnerPool({
       }),
   ...(PREVIEW || BOOT_CHECK ? {} : { fallback: poolFallback }),
   gate: schedGate,
-  // The profile model's facts, for the PCs switched onto it (#2543).
+  // The profile model's facts: it sizes CI jobs and places them on every PC (#2543, #2672).
   model: () => poolWatch.model(),
   ...(poolBackup ? { backup: poolBackup } : {}),
 });
@@ -2971,8 +2967,6 @@ function schedPlaces(): WatchPlace[] {
       ...(ci ? { os: ci.os, session: ci.session, msvc: ci.msvc ?? null, tools: ci.tools ?? null } : {}),
       threads: pc?.threads ?? storedReport(m)?.threads ?? null,
       measured: pc?.used ?? null,
-      // CI's books the PC left idle over this window count as free (#2536): read as the pool reads it.
-      ...(ci ? { peak: ci.peak ?? null } : {}),
       ...(ci?.share === undefined ? {} : { share: ci.share }),
       off: ci?.off ?? machineOff({ removing: machineCopies.removing(m.id), links: { agent: machines.isOnline(m.id) } }),
     });
@@ -3015,7 +3009,11 @@ if (!BOOT_CHECK && !PREVIEW)
 // The profile model, watching the pool (#2542): beside each of its looks, where the model would have started each job.
 const poolWatch = new PoolWatch({
   store,
-  on: (id) => mannersOf(store, id).profile,
+  // Every PC lending CI is placed by the model since #2672; a test-box VM never is.
+  on: (id) => {
+    const m = store.getMachine(id);
+    return !!m && !isVm(m);
+  },
   scheme: (id) => {
     const p = store.getProject(id);
     return p ? { name: p.name, rust: buildsRust(p), tools: schemeTools(store, p.id) } : null;

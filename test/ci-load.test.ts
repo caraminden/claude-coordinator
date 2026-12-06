@@ -458,23 +458,6 @@ test("a machine's whole CPU: Windows's with its VMs over WSL's, the most of the 
   store.db.close();
 });
 
-test("a PC's peak over the reclaim window only when its readings cover it: a quiet reading after the agent's silence vouches for nothing (#2536)", () => {
-  const store = new Store(join(root, 'peak.db'));
-  const load = new CiLoad(store, { jobs: () => [], hosts: () => [], mandate: async () => true });
-  const desk = store.createMachine('peak-desk', '', 'Cara', owner(store));
-  const at = (s: number, cpu: number) => load.add(desk.id, sample(0, { cpu }), NOW + s * 1000);
-  for (let s = 0; s <= 180; s += 30) at(s, s === 60 ? 25 : 10);
-  assert.equal(load.pcPeak(desk.id, NOW + 180_000, 3 * MIN), 8, 'every 30 s for 3 minutes: the most it read, 25% of 32');
-  assert.equal(load.pcPeak(desk.id, NOW + 90_000, 3 * MIN), null, 'readings for only the last 90 s');
-  at(400, 5);
-  assert.equal(load.pcPeak(desk.id, NOW + 400_000, 3 * MIN), null, 'one quiet reading after 3.7 silent minutes');
-  for (let s = 430; s <= 580; s += 30) at(s, 5);
-  assert.equal(load.pcPeak(desk.id, NOW + 580_000, 3 * MIN), 1.6, 'measured all through again');
-  assert.equal(load.pcPeak(desk.id, NOW + 700_000, 3 * MIN), null, 'nothing for two minutes');
-  load.stop();
-  store.db.close();
-});
-
 test("fresh: a stopped agent's last sample stops speaking for its PC after STALE_MS, newest keeps it (friends' PCs F3's disk gate)", () => {
   const store = new Store(join(root, 'fresh.db'));
   const load = new CiLoad(store, { jobs: () => [], hosts: () => [], mandate: async () => true });

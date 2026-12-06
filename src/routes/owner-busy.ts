@@ -49,7 +49,7 @@ export const ownerBusyRoutes: Route[] = [
     },
   },
   {
-    // Its owner's manners (F4): { hours?, battery?, metered?, upload_mbps?, scheduler?, profile? }, only the fields given change. New work only.
+    // Its owner's manners (F4): { hours?, battery?, metered?, upload_mbps?, scheduler? }, only the fields given change. New work only.
     method: 'POST',
     path: '/api/machines/:machine/manners',
     who: ['person'],

@@ -16,7 +16,7 @@ import type { SchedKind } from './books.ts';
 import { type Fit, type FitJob, type FitPlace, type FitRunning, fits as modelFits, steadyOn, waitWords } from './job-profile.ts';
 import { rank } from './machine-balancer.ts';
 import { SPILL, spillsAt } from './turn-limits.ts';
-import { POOL, reclaimOf, runFirst, SCREENS_AHEAD, slackOf, type Os } from './runner-pool.ts';
+import { POOL, runFirst, SCREENS_AHEAD, slackOf, type Os } from './runner-pool.ts';
 import { type Has, lacks } from './machine-needs.ts';
 
 /** The scheduler's numbers, in one place: starting values, changed only here. */
@@ -29,8 +29,6 @@ export const SCHED = {
   ownSlack: POOL.ownSlack,
   /** A running job no sample has shown yet counts by its books on top of the measure this long (Plot 11's). */
   unseenMs: POOL.unseenMs,
-  /** CI's books of jobs that have run `afterMs` count at no more than the whole place's peak over it, within a bound (Plot 11's, #2536: reclaimOf). */
-  reclaim: POOL.reclaim,
   /** New jobs start only while the whole place stays under this share of its threads (the caller passes 0.7 while its owner is busy). */
   share: POOL.pcShare,
   /** Threads a job counts as until its kind key is measured: a turn's 3 is Plot 7's guess, a GPU job's 4 the spec's. */
@@ -131,8 +129,6 @@ export interface Booked {
   seen?: boolean;
   /** Booked but not started yet (a lease): it holds its room and screen, and isn't said to "already run" (#2484). */
   starting?: boolean;
-  /** It has run SCHED.reclaim.afterMs or longer: a CI job's books the place didn't use count as free (#2536). */
-  old?: boolean;
   /** A CI job that draws on the place's screen: one per scheme at a time (#2362). */
   screen?: boolean;
 }
@@ -183,8 +179,6 @@ export interface Place {
   reserve?: number;
   /** Threads the whole place used at its newest sample, everything on it counted; null or left out: its books stand in. */
   measured?: number | null;
-  /** The most the whole place used over SCHED.reclaim.afterMs; null or left out: none of CI's books is reclaimed (#2536). */
-  peak?: number | null;
   /** Free memory in GB at its newest sample; null or left out: not checked. */
   memFree?: number | null;
   /** Why it takes no new job now ("is offline", "is paused"); null: it may. */
@@ -192,9 +186,9 @@ export interface Place {
   /** Its owner's turn waits for room here (src/sched-gate.ts keeps the claim): no new CI job starts here meanwhile (#2492). */
   ownerTurn?: boolean;
   /**
-   * Its owner switched its CI onto the profile model (Manners.profile, #2543): the PC as fits() asks of it, the CI jobs
-   * there with their starts, and its allowed chance. A CI ask with `job` is placed here by fits() alone on CPU room; every
-   * other kind, as before.
+   * A PC's CI is placed by the profile model (#2543; every PC since #2672): the PC as fits() asks of it, the CI jobs there
+   * with their starts, and its allowed chance. A CI ask with `job` is placed here by fits() alone on CPU room; every other
+   * kind, and a test-box VM's CI, by the books-or-measure room below.
    */
   fit?: { place: FitPlace; running: readonly FitRunning[]; risk?: number };
   jobs: readonly Booked[];
@@ -322,8 +316,6 @@ interface Room {
   session: boolean;
   /** Turns there by person. */
   turns: Map<number | null, number>;
-  /** The books of its CI jobs that have run SCHED.reclaim.afterMs (reclaimOf). */
-  old: number;
   /** On a place the model places on: its CI jobs, this look's starts added. */
   fitRan: FitRunning[];
 }
@@ -334,10 +326,8 @@ interface Room {
  * is booked at 3 threads and uses none, so 8 of them would book a PC's CI out). With no measure, all their books.
  */
 const wholeOf = (b: { seen: number; busy: number }, measured: number | null | undefined) => (measured == null ? b.seen : Math.max(b.busy, Math.round(measured)));
-/** CI's books there that count as free: what the place left idle of its long-running jobs' (reclaimOf, #2536). */
-const idleOf = (r: Room) => (r.p.threads !== null ? reclaimOf(r.old, r.p.peak, r.p.threads, limitOf(r, 'ci'), r.p.share) : 0);
-/** Its books for the whole place's count: `busy` is `seen` less its turns' and what CI left idle. */
-const booksOf = (r: Room) => ({ seen: r.books.seen, busy: Math.max(0, r.books.seen - r.books.turns - idleOf(r)) });
+/** Its books for the whole place's count: `busy` is `seen` less its turns'. */
+const booksOf = (r: Room) => ({ seen: r.books.seen, busy: Math.max(0, r.books.seen - r.books.turns) });
 
 function roomOf(p: Place, n: number): Room {
   const r: Room = {
@@ -354,7 +344,6 @@ function roomOf(p: Place, n: number): Room {
     ran: new Set(),
     session: false,
     turns: new Map(),
-    old: 0,
     fitRan: [...(p.fit?.running ?? [])],
   };
   let seen = 0;
@@ -362,7 +351,6 @@ function roomOf(p: Place, n: number): Room {
   let turns = 0;
   for (const j of p.jobs) {
     book(r, j.kind, j.size, j.seen === false, j);
-    if (j.kind === 'ci' && j.old) r.old += j.size;
     if (j.seen === false) unseen += j.size;
     else seen += j.size;
     if (j.kind === 'turn' && j.seen !== false) turns += j.size;
@@ -385,10 +373,14 @@ function book(r: Room, kind: SchedKind, size: number, unseen: boolean, j: Pick<B
 }
 
 const limitOf = (r: Room, kind: SchedKind) => r.p.takes[kind]?.threads ?? r.p.threads ?? Infinity;
-/** A kind's use there: the larger of its books (CI's less what the place left idle of them, reclaimOf) and its measure (with the books of its jobs no sample has seen). */
+/**
+ * A kind's use there: the larger of its books and its measure (with the books of its jobs no sample has seen). Spec rules 6
+ * and 11 of specs/ci-sizing-from-profiles.md, kept where the profile model doesn't place: turns, builds, GPU jobs, and a
+ * test-box VM's CI (#2672).
+ */
 function usedOf(r: Room, kind: SchedKind): number {
   const k = r.kinds.get(kind);
-  return Math.max((k?.booked ?? 0) - (kind === 'ci' ? idleOf(r) : 0), Math.round(r.p.takes[kind]?.measured ?? 0) + (k?.unseen ?? 0));
+  return Math.max(k?.booked ?? 0, Math.round(r.p.takes[kind]?.measured ?? 0) + (k?.unseen ?? 0));
 }
 /** Threads free there for one more job of a kind: within the kind's limit and the whole place's share. */
 const freeOf = (r: Room, kind: SchedKind, forgiven = 0) => Math.max(0, Math.min(limitOf(r, kind) - usedOf(r, kind), r.most - r.pc + forgiven, upFree(r)));

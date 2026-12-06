@@ -8,7 +8,7 @@
 //   - simulate() is the other use: a day's jobs replayed through place() from start to end (tools/sched-replay.ts).
 // Pure but for SchedWatch, which reads the store and the server's places.
 import type { SchedJob, SchedKind } from './books.ts';
-import { learnedSize, POOL } from './runner-pool.ts';
+import { countedRuns, percentile, POOL } from './runner-pool.ts';
 import { type Answer, type Ask, place, type Place, SCHED } from './scheduler.ts';
 
 /** The watcher's numbers. */
@@ -60,8 +60,19 @@ export function runsOf(rows: readonly Pick<SchedJob, 'kind' | 'project_id' | 'la
   return out;
 }
 
+/**
+ * A kind's learned size from its runs' figures (threads, newest first; Plot 11's rule, #2333): POOL.measure.pct of them,
+ * less their stale peaks (countedRuns), a tenth over a whole thread being noise, never under 1; the spec's number until
+ * one is measured. The scheduler's turns, builds and GPU jobs, which the profile model doesn't place (a CI job is sized
+ * by its profile since #2672: src/pool-place.ts sizeOfKind).
+ */
+export function learnedSize(spec: number, runs: readonly number[]): number {
+  const p = percentile(countedRuns(runs), POOL.measure.pct);
+  return p === null ? spec : Math.max(1, Math.ceil(p - 0.1));
+}
+
 /** A row's size as the scheduler counts it: its kind key's learned size (Plot 11's rule), else the spec's number. */
-export const sizeOf = (r: Pick<SchedJob, 'kind' | 'project_id' | 'label'>, runs: ReadonlyMap<string, number[]>) => learnedSize(SCHED.sizes[r.kind], runs.get(kindKey(r)) ?? [], null);
+export const sizeOf = (r: Pick<SchedJob, 'kind' | 'project_id' | 'label'>, runs: ReadonlyMap<string, number[]>) => learnedSize(SCHED.sizes[r.kind], runs.get(kindKey(r)) ?? []);
 
 /** The place a books' row names; null: none the scheduler knows (a runner of somebody else's, or not placed yet). */
 export function placeOf(r: Pick<SchedJob, 'place' | 'machine_id' | 'person_id'>): string | null {
@@ -109,7 +120,7 @@ export function lookAt(t: number, key: SchedJob, rows: readonly SchedJob[], plac
     // A row that never started and never ended is not a job still waiting a day on.
     if (r.started_at === null && t - r.asked_at > WATCH.backMs) continue;
     if (r.started_at !== null && r.started_at <= t) {
-      if (!r.exempt) jobs.get(placeOf(r) ?? '')?.push({ kind: r.kind, size: sizeOf(r, f.runs), scheme: r.project_id, person: r.person_id, seen: t - r.started_at >= SCHED.unseenMs, old: t - r.started_at >= SCHED.reclaim.afterMs });
+      if (!r.exempt) jobs.get(placeOf(r) ?? '')?.push({ kind: r.kind, size: sizeOf(r, f.runs), scheme: r.project_id, person: r.person_id, seen: t - r.started_at >= SCHED.unseenMs });
     } else asks.push(askOf(r, f));
   }
   const out = place({ asks, places: places.map((p) => ({ ...p, jobs: jobs.get(p.id)! })), now: t });

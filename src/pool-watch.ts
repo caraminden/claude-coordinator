@@ -200,7 +200,7 @@ export interface PoolWatchDeps {
     getSetting?<T>(key: string): T | null;
     setSetting?(key: string, value: unknown): void;
   };
-  /** The PCs whose CI the model places (Manners.profile): only there does the self-check halve the allowed chance. Left out: none. */
+  /** The PCs whose CI the model places (every PC, not a test-box VM, since #2672): only there does the self-check halve the allowed chance. Left out: none. */
   on?(machine: number): boolean;
   scheme: JudgeFacts['scheme'];
   now(): number;

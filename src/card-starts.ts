@@ -14,7 +14,7 @@ import { gitOut } from './git.ts';
 import { buildOwnerKey, EFFORTS, MODELS, type Ticket } from './db.ts';
 import { buildNumber, HttpError, oneOf, str, type App } from './http.ts';
 import { money, START_CARD_USD, startHoldKey } from './minion-budget.ts';
-import { createMinion } from './routes/projects.ts';
+import { createMinion } from './minion-create.ts';
 import { thrown } from './thrown.ts';
 import { projectSharedDir } from './workspace.ts';
 import { TIERS, tierLabel } from '../public/model-table.js';

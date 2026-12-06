@@ -503,8 +503,8 @@ export class KitSync {
       const clashPlan = plan.filter((f) => f.status === 'conflict');
       const clashes = clashPlan.map((f) => f.path);
       const sync: SchemeSync = { project, name, state: 'none', files: merged.map((f) => f.path), repo: dir };
-      // Still waiting on its own card in the last round: that card was replaced, but its Taskmaster was told already (#2568).
-      if (last?.schemes.some((o) => o.project === project && o.state === 'elsewhere' && o.told)) sync.told = true;
+      // Told about its own card in the last round and not dropped or shipped since: that card was replaced, but its Taskmaster was told already (#2568).
+      if (last?.schemes.some((o) => o.project === project && o.told && o.state !== 'dropped' && o.state !== 'shipped')) sync.told = true;
       round.schemes.push(sync);
       if (!merged.length && !clashes.length) continue;
       // A scheme with no land.sh ships by pull request: listed only (opening PRs there is out of scope).
@@ -894,7 +894,7 @@ export class KitSync {
         x.told = true;
         this.d.mail(
           chat,
-          `Kit sync (kit ${short(round.kit)}): the sync of ${list(x.files)} is ready and its check passed. Citadel's go (${x.by!.name}) couldn't push to this repo, so it waits on this scheme's own card: any member can ship it, and the push goes out as them. Nothing for you to do but point a member at it. Newer kit changes move that card to the newest kit; you won't be mailed again while it waits.`,
+          `Kit sync (kit ${short(round.kit)}): the sync of ${list(x.files)} is ready and its check passed. Citadel's go (${x.by!.name}) couldn't push to this repo, so it waits on this scheme's own card: any member can ship it, and the push goes out as them. Nothing for you to do but point a member at it. Newer kit changes replace that card with one for the newest kit; you won't be mailed again until it ships or is dropped.`,
         );
       }
       x.card = { ticket: chat, question: this.d.postCard(chat, { questions: [schemeQuestion(round, x)], kind: 'merge', kitSync: round.kit }) };

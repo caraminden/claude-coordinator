@@ -25,7 +25,7 @@ The model shipped switched off per PC in #2543 (Z3's first ship), with its parts
 - **A job kind's profile** is its last runs' traces: one step per 30 s, each the most threads its runner read in that
   step. They are kept in `pool_jobs.trace`. A Windows trace is multiplied by its PC's correction. Its **steady level**
   is the mean of its runs' means. Since this ship that level, rounded up to a tenth, is the kind's size wherever a size
-  is still shown or booked (`sizeOfKind`). A kind never traced uses its spec size from its labels.
+  is still shown or booked on a PC (`sizeOfKind`). A kind never traced uses its spec size from its labels.
 - **The steady line.** The PC's own use (the whole PC less what its CI runners read now), plus what is left of each
   running job's level, plus the new job's level, stays within the PC's share: 80% of its threads, or 70% while its
   owner is busy. The owner's CI limit caps the jobs' whole-run levels.
@@ -38,16 +38,18 @@ The model shipped switched off per PC in #2543 (Z3's first ship), with its parts
   against the minutes CI ran. Above 2% over a day, that PC's allowed chance halves, at most four times, and steps
   back a day at a time once it is under. The step is kept in `pool_self_check`.
 - **Test VMs are never on the model.** A test-box VM (`vm`, `session`, or with a `host`) keeps the books-or-measure
-  room. The jobs running in its VMs count on the host PC like its own (`guestsOf`): their steady levels count ahead,
+  room, and books each job at the old rules' size (`learnedSize`, `Needs.books`), as before. A desktop or perf job, which
+  the model never judges, is sized that way wherever it runs. The jobs running in its VMs count on the host PC like its own (`guestsOf`): their steady levels count ahead,
   and the VM's reading counts as CI's use up to those levels.
 
 ## The rules deleted (spec section 3)
 
 - **2 and 3** (a kind's size is the 90th percentile of its last runs, and peaks older than a week drop out) are gone
-  for CI: the profile's steady level sizes it. The scheduler still uses them for turns, builds and GPU jobs, which have
-  no traces (spec section 8). `learnedSize` moved to `src/sched-watch.ts`. `countedRuns` stays for that and for a
-  kind's memory figure.
-- **5** (a Windows job never counts under 4 threads) is gone. The Windows correction does its job.
+  for CI on a PC: the profile's steady level sizes it. They stay where the model doesn't judge (`learnedSize`): a
+  test-box VM's bookings, desktop and perf jobs, the scheduler's turns, builds and GPU jobs (no traces, spec section 8),
+  and the size and threads a kind with no trace yet shows. `countedRuns` stays for those and for a kind's memory figure.
+- **5** (a Windows job never counts under 4 threads) is gone on a PC: the Windows correction does its job. It stays
+  inside `learnedSize`, for the places above.
 - **6** (used room is the larger of the books and the measure), **10** (a job that has waited counts a little of the PC's own use as free)
   and **11** (whole-thread rounding) are no longer read on a PC. They stay where the model doesn't place: a test-box
   VM's CI, and the scheduler's turns, builds and GPU jobs (`usedNow`, `usedOf`, `wholeOf`, `slackOf`, `ownSlack`).
@@ -70,6 +72,6 @@ The model shipped switched off per PC in #2543 (Z3's first ship), with its parts
 ## Consequences
 
 - One rule places CI on a PC, and a job's wait gives the model's words: which line, and by how much.
-- A PC that has never sent a load reading has no `fit`. Until it does, it places on the books, at spec sizes.
-- The books-or-measure rules live on only for VMs and the scheduler's non-CI kinds. Deleting them there is a separate
+- A PC with no fresh load reading starts nothing (rule 18, unchanged): it waits for one, as before.
+- The books-or-measure rules live on only for VMs, desktop and perf jobs, and the scheduler's non-CI kinds. Deleting them there is a separate
   piece of work, once those kinds have traces.

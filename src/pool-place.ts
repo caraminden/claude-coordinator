@@ -69,8 +69,8 @@ export const POOL = {
   /**
    * A job kind's (repo and job name) measured runs (#2333): each run's figure is this percentile of its runner's samples,
    * and the books keep each kind's last `runs` past keepMs. The pool sizes a CI job by its profile (sizeOfKind); these
-   * figures size a running job's booking as it grows (#2526), the card's "measured", and the scheduler's kinds the profile
-   * model doesn't place (turns, builds, GPU jobs: src/sched-watch.ts learnedSize, less its stale peaks, `stale`, #2406).
+   * figures size a running job's booking as it grows (#2526), and, by learnedSize, a job where the model doesn't judge (a
+   * test-box VM, a desktop or perf job: Needs.books) and the scheduler's turns, builds and GPU jobs (less stale peaks, #2406).
    * A run with fewer than `samples` samples is not measured (its books' cores stay empty): on 2026-11-30 a 30-second ToC
    * flake, one 0.8-thread sample and its kind's only run, booked the next three at 1 thread and one ran at 21.4 (#2526).
    * Counted by samples, not time, so a long job a restart caught near its end isn't sized by its last one or two.
@@ -150,14 +150,26 @@ export function countedRuns(runs: readonly number[]): readonly number[] {
 }
 
 /**
+ * A job kind's size from its runs' figures (threads): the spec's number until one is measured. A Windows job never counts
+ * under it (Windows misses short-lived processes, so a build reads low); none counts over the most CI may use on a machine
+ * lending its scheme (`most`), since a size no machine fits would wait for ever and never be measured again.
+ */
+export function learnedSize(spec: number, runs: readonly number[], os: Os | null, most = Infinity): number {
+  const p = percentile(countedRuns(runs), POOL.measure.pct);
+  if (p === null) return spec;
+  // A tenth over a whole thread is noise, not one more thread.
+  const size = Math.max(os === 'windows' ? spec : 1, Math.ceil(p - 0.1));
+  return Math.min(size, Math.max(spec, most));
+}
+
+/**
  * A CI job kind's size, in threads (spec section 3, rules 1, 2 and 12): its profile's steady level (src/job-profile.ts,
  * the pool-wide one, a Windows run already corrected), rounded up to a tenth; the spec's number from its labels before
- * any trace. A desktop or perf job (`session`) keeps the spec's: it runs on a test-box VM, which the model never places.
- * None counts over the most CI may use on a machine lending its scheme (`most`), since a size no machine fits would wait
+ * any trace. Where the model doesn't judge, a job keeps learnedSize's (Needs.books). None counts over the most CI may use on a machine lending its scheme (`most`), since a size no machine fits would wait
  * for ever and never be measured again.
  */
-export function sizeOfKind(spec: number, steady: number | null | undefined, session: boolean, most = Infinity): number {
-  if (session || steady == null) return spec;
+export function sizeOfKind(spec: number, steady: number | null | undefined, most = Infinity): number {
+  if (steady == null) return spec;
   return Math.min(Math.max(0.1, Math.ceil(steady * 10 - 1e-9) / 10), Math.max(spec, most));
 }
 
@@ -178,6 +190,11 @@ export interface Needs {
   /** A `<slug>-desktop` or `<slug>-perf` job runs inside a signed-in logon session (a test-box VM's). */
   session: boolean;
   size: number;
+  /**
+   * Its size where the profile model doesn't judge it (a test-box VM; a desktop or perf job anywhere): learnedSize, the
+   * old rules 2, 3 and 5 kept for those places (#2672: "Test VMs stay as they are"). Left out: `size`.
+   */
+  books?: number;
   /**
    * A plain Windows job of a scheme that builds Rust links with MSVC (Visual Studio Build Tools): it goes only where the
    * runner agent didn't report it missing (#2390). Left out: it needn't.
@@ -242,7 +259,7 @@ export interface PoolJob {
   /** The pool only watches (no `start`): placed to show where it would start, it takes no room and holds no machine. */
   watched?: boolean;
   /** The waiting jobs GitHub may hand its runner (swapSets()), biggest first, when there are others; `set` is its labels'. */
-  swap?: { set: string; jobs: readonly { id: number; name: string; size: number }[] };
+  swap?: { set: string; jobs: readonly { id: number; name: string; size: number; books?: number }[] };
   /** A standby runner for this swap set while GitHub's lists are wrong (src/pool-standby.ts): last in line, after every job seen. */
   standby?: string;
 }
@@ -323,7 +340,7 @@ export function swapSets(jobs: readonly PoolJob[], labelsOf: (j: PoolJob) => rea
   for (const j of jobs) {
     const mine = new Set(lower.get(j));
     const may = j.needs.only === undefined ? jobs.filter((k) => k.repo === j.repo && k.needs.only === undefined && lower.get(k)!.every((l) => mine.has(l))) : [];
-    if (may.length > 1) j.swap = { set: swapKey(j.repo, lower.get(j)!), jobs: may.map((k) => ({ id: k.id, name: k.name, size: k.needs.size })).sort((a, b) => b.size - a.size || a.id - b.id) };
+    if (may.length > 1) j.swap = { set: swapKey(j.repo, lower.get(j)!), jobs: may.map((k) => ({ id: k.id, name: k.name, size: k.needs.size, ...(k.needs.books === undefined ? {} : { books: k.needs.books }) })).sort((a, b) => b.size - a.size || a.id - b.id) };
   }
 }
 
@@ -433,7 +450,11 @@ export function place(i: PlaceIn): Placed[] {
     const free = job.watched ? seen : real;
     // Its runner is its set's next on a machine, sized as the next biggest job (swapSets()): runners before it cover bigger ones.
     const after = (m: PoolMachine) => job.swap?.jobs[runners.get(`${m.id}:${job.swap.set}`) ?? 0];
-    const size = (m: PoolMachine) => after(m)?.size ?? n.size;
+    // Where the model doesn't judge the job (no `fit`, or a desktop or perf job) it keeps the old rules' size (Needs.books).
+    const size = (m: PoolMachine) => {
+      const a = after(m);
+      return !m.fit || n.session ? (a ? (a.books ?? a.size) : (n.books ?? n.size)) : (a?.size ?? n.size);
+    };
     const behind = (m: PoolMachine, a = after(m)) => (a && a.size !== n.size ? `; starts after "${a.name}" (job ${a.id}), the next biggest of the jobs GitHub may hand its runner` : '');
     // A job above the PC's share waits for all of it, not for room the share never leaves (it would hold the machine for ever).
     const need = (m: PoolMachine) => Math.min(size(m), m.most ?? Infinity);

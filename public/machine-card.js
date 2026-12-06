@@ -546,8 +546,8 @@ function mannersPart(m, c, redraw, host = '') {
       h('label', { class: 'row small' }, 'CI uploads at most', upload, 'Mbit/s'),
       // The one job scheduler, placing (Plot 13 S3, turns S4): off, turns, CI, builds, GPU jobs and screens each keep their own count here.
       check('scheduler', 'Book jobs and turns via the scheduler (new)'),
-      // The profile model places every PC's CI (#2543, #2672): its self-check; a VM's jobs count on its PC.
-      host ? null : selfCheckLine(cur),
+      // The profile model places every PC's CI (#2543, #2672): its self-check, where it lends CI (a VM's card returned above).
+      roleOf(m, 'ci')?.on ? selfCheckLine(cur) : null,
       h(
         'p',
         { class: 'muted small' },

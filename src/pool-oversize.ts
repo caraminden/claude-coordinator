@@ -58,7 +58,7 @@ export function oversizeOf(scheme: { id: number; name: string; rust?: boolean; t
     const room = (m: PoolPc) => Math.floor(threads(m) * POOL.pcShare) - (m.keep ?? 0);
     const small = lenders.reduce((a, b) => (room(b) < room(a) ? b : a));
     const line = Math.max(1, Math.floor(room(small) / BESIDE));
-    const size = sizeOfKind(needs.size, steady(kind.repo, kind.name, os), false);
+    const size = sizeOfKind(needs.size, steady(kind.repo, kind.name, os));
     if (size > line) out.push({ job: kind.name, size, line, machine: small.name, threads: threads(small) });
   }
   return out.sort((a, b) => a.job.localeCompare(b.job));

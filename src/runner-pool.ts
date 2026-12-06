@@ -28,6 +28,7 @@ import type { PoolBackup } from './pool-backup.ts';
 import { giveWay, STANDBY, standbyJob, type StandbySet, standbySets, standbyTag } from './pool-standby.ts';
 import {
   countedRuns,
+  learnedSize,
   type Measured,
   type Needs,
   needsOf,
@@ -56,7 +57,7 @@ import {
 export * from './pool-disk.ts';
 export * from './pool-place.ts';
 
-type Open = { repo: string; id: number; run: number; scheme: number; name: string; size: number; runner: string | null; ranOn: number | null; startedAt: number | null };
+type Open = { repo: string; id: number; run: number; scheme: number; name: string; size: number; books?: number; runner: string | null; ranOn: number | null; startedAt: number | null };
 
 /** A one-job runner the pool started, until its agent says it ended or stopped, its job ends, or it is forgotten. */
 type Started = PoolRunner & { scheme: number; os: Os; slot: number; size: number; jobName: string; took: boolean; ran: boolean; session: boolean; ship: boolean; told?: boolean; standby?: string; tookAt?: number; booked?: boolean; done?: boolean; dropped?: boolean };
@@ -131,6 +132,17 @@ export function noConsole(why: string): boolean {
 }
 
 /**
+ * A job's sizes from its kinds' (one, or a standby set's) runs and profiles, the biggest of them (#2672): `books`, the old
+ * rules' learnedSize, where the model doesn't judge it (a test-box VM; a desktop or perf job, whose `size` it is too); `size`
+ * otherwise, its profile's steady level (sizeOfKind).
+ */
+function sizeNeeds(needs: Needs, runs: readonly (readonly number[])[], steady: readonly (number | null | undefined)[], most: number): void {
+  const spec = needs.size;
+  needs.books = Math.max(...runs.map((r) => learnedSize(spec, r, needs.os, most)));
+  needs.size = needs.session ? needs.books : Math.max(...steady.map((t) => sizeOfKind(spec, t, most)));
+}
+
+/**
  * The pool. Each ShipWatch look (`pass`) keeps the books of the jobs seen, puts the waiting ones in line and places them.
  * A placed job gets a one-job runner started on its machine, in the lowest free slot of that scheme there; with no `start`
  * the pool only watches, logging "would start X on Y" (P1's watching), and the job takes no room.
@@ -167,6 +179,8 @@ export class RunnerPool {
   private queued = new Map<number, Needs[]>();
   /** Each scheme's queued jobs whose labels name no runner the pool serves, at the last look (#2385). */
   private strandedJobs = new Map<number, { job: string; labels: string[] }[]>();
+  /** Each job kind's measured runs (threads), newest first, at most POOL.measure.runs (#2333): its size where the model doesn't judge (Needs.books). */
+  private runs = new Map<string, number[]>();
   /** Each job kind's runs' memory peaks in GB, newest first, at most POOL.measure.runs (friends' PCs F5). */
   private memRuns = new Map<string, number[]>();
   /** A running job's runner samples so far (threads), and the newest one's time. */
@@ -348,12 +362,15 @@ export class RunnerPool {
     }
   }
 
-  /** What a job kind's runs measured: its profile's steady level (#2672), and its runs' memory peaks. */
+  /** What a job kind's runs measured: its profile's steady level (#2672), else its runs' 90th percentile; and its runs' memory peaks. */
   private measuredOf(repo: string, name: string, profile: Profile | null): Measured {
-    if (!profile) return null;
-    const mem = countedRuns(this.memRuns.get(kindOf(repo, name)) ?? []);
+    const k = kindOf(repo, name);
+    const runs = countedRuns(this.runs.get(k) ?? []);
+    const p = profile ? profile.steady : percentile(runs, POOL.measure.pct);
+    if (p === null) return null;
+    const mem = countedRuns(this.memRuns.get(k) ?? []);
     const m = percentile(mem, POOL.measure.pct);
-    return { threads: Math.round(profile.steady * 10) / 10, runs: profile.runs.length, ...(m === null ? {} : { mem: { gb: Math.round(m * 10) / 10, runs: mem.length } }) };
+    return { threads: Math.round(p * 10) / 10, runs: profile ? profile.runs.length : runs.length, ...(m === null ? {} : { mem: { gb: Math.round(m * 10) / 10, runs: mem.length } }) };
   }
 
   /** The books read back once, on the first pass or oversize() after a start. */
@@ -369,7 +386,9 @@ export class RunnerPool {
       // hold any name up to its count, so its next one starts past any count a run reaches.
       if (this.d.store.poolTries) for (const r of this.d.store.poolOpen()) if (r.placed_at !== null && !this.tries.has(`${r.repo}#${r.job_id}`)) this.tries.set(`${r.repo}#${r.job_id}`, { n: POOL.unkeptTries, at: r.placed_at });
       for (const r of this.d.store.poolMeasured?.(POOL.measure.runs) ?? []) {
-        if (r.mem_gb != null) this.memRuns.set(kindOf(r.repo, r.name), [...(this.memRuns.get(kindOf(r.repo, r.name)) ?? []), r.mem_gb]);
+        const k = kindOf(r.repo, r.name);
+        this.runs.set(k, [...(this.runs.get(k) ?? []), r.cores]);
+        if (r.mem_gb != null) this.memRuns.set(k, [...(this.memRuns.get(k) ?? []), r.mem_gb]);
       }
       const seen = this.d.store.poolKinds?.(this.d.now() - POOL.keepMs);
       for (const r of seen?.kinds ?? []) this.kinds.set(kindOf(r.repo, r.name), { repo: r.repo.toLowerCase(), name: r.name, scheme: r.project_id, labels: JSON.parse(r.labels), last: r.ended_at });
@@ -431,6 +450,9 @@ export class RunnerPool {
       o.runner = runner;
       o.ranOn = machineOfRunner(runner, pcs);
       o.startedAt = now;
+      // A test-box VM books the old rules' size (Needs.books, #2672: "Test VMs stay as they are").
+      const on = pcs.find((m) => m.id === o.ranOn);
+      if (o.books !== undefined && on && (on.vm ?? on.session)) o.size = Math.max(o.size, o.books);
       look.ran.push({ repo: o.repo, job_id: o.id, runner, ran_on: o.ranOn, started_at: now, size: o.size });
       this.lastStart.set(o.scheme, now);
       if (o.ranOn !== null) this.warm.set(o.scheme, o.ranOn);
@@ -454,9 +476,10 @@ export class RunnerPool {
       const cores = p === null ? null : Math.round(p * 10) / 10;
       // The most its tree held at any sample: what a start of its kind must leave free (friends' PCs F5).
       const memGb = t && t.mem > 0 ? Math.round((t.mem / 1024 ** 3) * 10) / 10 : null;
-      if (cores !== null && memGb !== null) {
+      if (cores !== null) {
         const k = kindOf(o.repo, o.name);
-        this.memRuns.set(k, [memGb, ...(this.memRuns.get(k) ?? [])].slice(0, POOL.measure.runs));
+        this.runs.set(k, [cores, ...(this.runs.get(k) ?? [])].slice(0, POOL.measure.runs));
+        if (memGb !== null) this.memRuns.set(k, [memGb, ...(this.memRuns.get(k) ?? [])].slice(0, POOL.measure.runs));
       }
       // Its trace, step by step, for its kind's profile (#2542): kept with its cores, so pruned with them.
       const trace = cores !== null && o.startedAt !== null ? traceOf(o.startedAt, now, t!.seen) : null;
@@ -481,7 +504,7 @@ export class RunnerPool {
       const needs = needsOf(j.labels, s.name, s.rust, s.tools);
       this.kinds.set(kindOf(j.repo, j.name), { repo: j.repo.toLowerCase(), name: j.name, scheme: s.id, labels: j.labels, last: now });
       const most = Math.max(0, ...pcs.filter((m) => m.schemes.includes(s.id)).map((m) => m.cap ?? m.limit));
-      if (needs.only === undefined) needs.size = sizeOfKind(needs.size, profileOf(j.repo, j.name, needs.os)?.steady, needs.session, most);
+      if (needs.only === undefined) sizeNeeds(needs, [this.runs.get(kindOf(j.repo, j.name)) ?? []], [profileOf(j.repo, j.name, needs.os)?.steady], most);
       const ship = j.ship;
       let o = open.get(key);
       if (!o) {
@@ -493,6 +516,7 @@ export class RunnerPool {
       if (j.status !== 'queued') continue;
       // A waiting job books its kind's newest size when it starts.
       o.size = needs.size;
+      o.books = needs.books;
       const job: PoolJob = { repo: j.repo, id: j.id, run: j.run, name: j.name, scheme: s.id, ship, first: ship && j.repo === first, since: Number.isFinite(j.created) ? j.created : now, needs, watched: !this.d.start };
       const runAt = began.get(`${j.repo}#${j.run}`);
       if (runAt !== undefined) job.runBegan = Number.isFinite(runAt) ? runAt : job.since;
@@ -603,8 +627,9 @@ export class RunnerPool {
         }
       return new Map(
         pcs.map((m) => {
-          const b = booked.get(m.id) ?? 0;
-          const u = unseen.get(m.id) ?? 0;
+          // Sizes are tenths of a thread since #2672: summed, they're rounded back to a tenth.
+          const b = Math.round((booked.get(m.id) ?? 0) * 10) / 10;
+          const u = Math.round((unseen.get(m.id) ?? 0) * 10) / 10;
           const measured = m.cpu?.length ? Math.round(m.cpu.reduce((a, r) => a + r.threads, 0)) + u : null;
           const used = Math.max(b, measured ?? 0);
           // The whole PC too: Windows can't see a runner's child processes (its runners read about 0 while Peek's builds
@@ -902,7 +927,12 @@ export class RunnerPool {
       if (have.has(set.key) || !s) return [];
       const needs = needsOf(set.labels, s.name, s.rust, s.tools);
       const most = Math.max(0, ...pcs.filter((m) => m.schemes.includes(s.id)).map((m) => m.cap ?? m.limit));
-      needs.size = Math.max(...set.names.map((n) => sizeOfKind(needs.size, profileOf(set.repo, n, needs.os)?.steady, needs.session, most)));
+      sizeNeeds(
+        needs,
+        set.names.map((n) => this.runs.get(kindOf(set.repo, n)) ?? []),
+        set.names.map((n) => profileOf(set.repo, n, needs.os)?.steady),
+        most,
+      );
       return [{ job: standbyJob({ ...set, scheme: s.id }, needs, now, this.spareGen.get(set.key)), labels: set.labels }];
     });
   }

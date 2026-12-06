@@ -8,7 +8,7 @@
 //   - simulate() is the other use: a day's jobs replayed through place() from start to end (tools/sched-replay.ts).
 // Pure but for SchedWatch, which reads the store and the server's places.
 import type { SchedJob, SchedKind } from './books.ts';
-import { countedRuns, percentile, POOL } from './runner-pool.ts';
+import { learnedSize, POOL } from './runner-pool.ts';
 import { type Answer, type Ask, place, type Place, SCHED } from './scheduler.ts';
 
 /** The watcher's numbers. */
@@ -60,19 +60,8 @@ export function runsOf(rows: readonly Pick<SchedJob, 'kind' | 'project_id' | 'la
   return out;
 }
 
-/**
- * A kind's learned size from its runs' figures (threads, newest first; Plot 11's rule, #2333): POOL.measure.pct of them,
- * less their stale peaks (countedRuns), a tenth over a whole thread being noise, never under 1; the spec's number until
- * one is measured. The scheduler's turns, builds and GPU jobs, which the profile model doesn't place (a CI job is sized
- * by its profile since #2672: src/pool-place.ts sizeOfKind).
- */
-export function learnedSize(spec: number, runs: readonly number[]): number {
-  const p = percentile(countedRuns(runs), POOL.measure.pct);
-  return p === null ? spec : Math.max(1, Math.ceil(p - 0.1));
-}
-
 /** A row's size as the scheduler counts it: its kind key's learned size (Plot 11's rule), else the spec's number. */
-export const sizeOf = (r: Pick<SchedJob, 'kind' | 'project_id' | 'label'>, runs: ReadonlyMap<string, number[]>) => learnedSize(SCHED.sizes[r.kind], runs.get(kindKey(r)) ?? []);
+export const sizeOf = (r: Pick<SchedJob, 'kind' | 'project_id' | 'label'>, runs: ReadonlyMap<string, number[]>) => learnedSize(SCHED.sizes[r.kind], runs.get(kindKey(r)) ?? [], null);
 
 /** The place a books' row names; null: none the scheduler knows (a runner of somebody else's, or not placed yet). */
 export function placeOf(r: Pick<SchedJob, 'place' | 'machine_id' | 'person_id'>): string | null {
@@ -179,7 +168,7 @@ export class SchedWatch {
       const t = r.asked_at;
       // The places as last seen before the job was asked; from before the ring (or its first minute), as now with no measure.
       const seen = this.ring.findLast((s) => s.at <= t && t - s.at <= 2 * WATCH.everyMs);
-      const places = seen?.places ?? live.map((p) => ({ ...p, measured: null, peak: null, memFree: null, off: null, takes: Object.fromEntries(Object.entries(p.takes).map(([k, v]) => [k, { ...v, measured: null }])) }));
+      const places = seen?.places ?? live.map((p) => ({ ...p, measured: null, memFree: null, off: null, takes: Object.fromEntries(Object.entries(p.takes).map(([k, v]) => [k, { ...v, measured: null }])) }));
       const a = lookAt(t, r, this.d.store.schedAt(t), places, f);
       if (a) out.push({ kind: r.kind, key: r.key, at: t, state: a.state, place: a.place, why: a.why, rung: a.rung, line: a.line, size: a.ask.exempt ? 0 : (a.ask.size ?? 0), measured: seen ? 1 : 0 });
     }

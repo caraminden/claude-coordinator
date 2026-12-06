@@ -364,9 +364,10 @@ function roomOf(p: Place, n: number): Room {
 
 function book(r: Room, kind: SchedKind, size: number, unseen: boolean, j: Pick<Booked, 'scheme' | 'person' | 'screen'>) {
   const k = r.kinds.get(kind) ?? r.kinds.set(kind, { booked: 0, unseen: 0, count: 0 }).get(kind)!;
-  k.booked += size;
+  // CI sizes are tenths of a thread since #2672: summed, they're rounded back to a tenth.
+  k.booked = Math.round((k.booked + size) * 10) / 10;
   k.count++;
-  if (unseen) k.unseen += size;
+  if (unseen) k.unseen = Math.round((k.unseen + size) * 10) / 10;
   if (kind === 'screen') r.session = true;
   else if (j.screen) r.screens.add(j.scheme ?? null);
   if (kind === 'turn') r.turns.set(j.person ?? null, (r.turns.get(j.person ?? null) ?? 0) + 1);

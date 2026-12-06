@@ -170,8 +170,16 @@ function wholePc() {
     const used = Math.max(...rows.slice(lower(rows, t - 60_000), lower(rows, t + 1)).map((r) => r.used));
     // shortcut: a test VM's jobs (guestsOf) aren't counted; they were few on cara-desktop. Count them if VM jobs grow.
     const placeAt = fitPlaceOf({ id: m, pc: { threads: PCS[m].threads, used }, cpu, limit: PCS[m].threads }, k, t, POOL.pcShare)!;
-    const as = (x: (typeof data.jobs)[number]) => ({ profile: profiles.get(watchKind(x.repo, x.name, osOfRunner(x.runner) ?? 'linux')) ?? null, spec: 4 });
-    const running: FitRunning[] = data.jobs.filter((x) => x !== j && x.ran_on === m && x.started_at !== null && x.started_at <= j.started_at! && (x.ended_at ?? Infinity) > t).map((x) => ({ ...as(x), startedAt: x.started_at! }));
+    // A kind never traced counts at its labels' size, as the rest of this replay sizes it (templates below).
+    const specOf = (x: BookJob) => {
+      const heavy = x.labels.find((l) => l.startsWith('citadel-heavy-'));
+      return heavy ? (heavy.endsWith('suite') ? 6 : 8) : 4;
+    };
+    const as = (x: BookJob) => ({ profile: profiles.get(watchKind(x.repo, x.name, osOfRunner(x.runner) ?? 'linux')) ?? null, spec: specOf(x) });
+    // Running as the decision saw it: started by then, or placed in the same look ahead of this job (the watcher counts the
+    // starts it would make for the jobs after them), and not yet ended.
+    const seen = (x: BookJob) => x.started_at! <= t || (x.started_at! <= j.started_at! && lastFit.get(`${x.repo}#${x.job_id}`)?.at === t);
+    const running: FitRunning[] = data.jobs.filter((x) => x !== j && x.ran_on === m && x.started_at !== null && seen(x) && (x.ended_at ?? Infinity) > t).map((x) => ({ ...as(x), startedAt: x.started_at! }));
     const f = fits(placeAt, running, as(j), { seed: (t ^ j.job_id) >>> 0 });
     const pct = (x: number) => (100 * x) / PCS[m].threads;
     (out[PCS[m].name] ??= []).push([pct(w.steady), pct(f.steady), pct(avg(after.map((r) => r.used)))]);

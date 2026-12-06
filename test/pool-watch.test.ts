@@ -46,7 +46,7 @@ test('judge: the line in order, each start the model would make counted for the 
     ],
     'the second build would start beside the first: their bursts line up, so it waits',
   );
-  assert.match(rows[0].why, /^cara-desktop: fits: steady 11\.75 of 25\.6 threads/);
+  assert.match(rows[0].why, /^cara-desktop: fits: steady 12\.8 of 25\.6 threads/);
   assert.match(rows[1].why, /^waits: nearest cara-desktop: 200 of 200 draws pass 90%/);
   assert.equal(rows[1].pool_why, 'needs 4 threads, 0 free');
 });
@@ -89,10 +89,9 @@ test('judge: only plain jobs on PCs that lend the scheme CI and run their OS', (
 
 test("judge: the PC's own use is its CPU less what its runners read, a Windows slot's reading corrected", () => {
   const cpu = [{ os: 'windows' as const, repo: REPO, name: 'r', dir: 'peek/slot-1', threads: 10, at: NOW }];
-  // 30 used, 10 of it a Windows slot read as 10 and corrected to 15: own use is 15, plus 1.75 for the build (its 10 steps'
-  // 28 threads over the 16-step horizon, levelAt).
+  // 30 used, 10 of it a Windows slot read as 10 and corrected to 15: own use is 15, plus 2.8 for the build.
   const [r] = judge(view([lineJob(1)]), [pc({ pc: { threads: 32, used: 30 }, cpu })], { ...facts, kwin: new Map([[7, 1.5]]) }, NOW);
-  assert.equal(r.steady, 16.75);
+  assert.equal(r.steady, 17.8);
 });
 
 test("profilesOf: a kind a repo, job and OS; a Windows run's trace times the correction of the PC it ran on, a Linux one's as read", () => {
@@ -114,8 +113,8 @@ test("judge: a kind never traced on the job's OS counts at its labels' spec size
   assert.equal(win.steady, 10 + POOL.sizes.ci);
   // A running job with no profile counts at the spec size the watcher saw in line, else the size the pool counts it as.
   const running = [{ repo: REPO, scheme: PEEK, name: 'lint', size: 15, measured: null, since: NOW - 60_000, pool: true, starting: false, runner: 'pool-m7-l1-2-0' }];
-  assert.equal(judge(view([lineJob(2)], running), [pc()], facts, NOW)[0].steady, 10 + 15 + 1.75);
-  assert.equal(judge(view([lineJob(2)], running), [pc()], { ...facts, spec: () => 4 }, NOW)[0].steady, 10 + 4 + 1.75);
+  assert.equal(judge(view([lineJob(2)], running), [pc()], facts, NOW)[0].steady, 10 + 15 + 2.8);
+  assert.equal(judge(view([lineJob(2)], running), [pc()], { ...facts, spec: () => 4 }, NOW)[0].steady, 10 + 4 + 2.8);
 });
 
 test("kwinReadings: each Windows reading with its slots and the nearest WSL reading's, none before Nov 30", () => {

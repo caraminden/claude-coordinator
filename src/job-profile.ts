@@ -3,7 +3,8 @@
 // and src/pool-watch.ts writes this module's answer beside the pool's real one.
 //   - A trace is a run's threads and memory per 30 s step from its start, from its runner's samples (the books' pool_jobs.trace).
 //   - A profile is its kind's last 10 traces, nothing fitted: a draw of a job's future is one of them, picked at random.
-//   - fits(): the steady line (the PC's own use plus every job's level within its share, levelAt) and the burst line (in at
+//   - fits(): the steady line (the PC's own use, the new job's steady level and each running job's rest, levelAt, within its
+//     share) and the burst line (in at
 //     most 1 draw in 20 does the PC pass 90% of its threads in any step of the next 8 minutes), and memory (its own memory
 //     in use plus every job's peak leaves it at least the larger of 4 GB and a tenth, #2544).
 import { BUSY, memNeedGb } from './owner-busy.ts';
@@ -211,10 +212,10 @@ export const profileOn = (j: FitJob, id?: number): Profile | null => (id === und
 export const steadyOn = (j: FitJob, id?: number) => profileOn(j, id)?.steady ?? j.spec;
 
 /**
- * A job's level on the steady line at `step` of its run, on the PC `id` (#2671): over its kind's runs still going at that
- * step, each one's mean over the rest of it, but a run ending within `horizon` steps counts its rest spread over the
- * horizon, as it frees its room inside it (counting it whole for 8 minutes was a third of the model's over-count). A kind
- * never measured counts its spec size; a job past every run's end, its kind's steady level.
+ * A running job's level on the steady line at `step` of its run, on the PC `id` (#2671): over its kind's runs still going at
+ * that step, each one's mean over the rest of it, but a run ending within `horizon` steps counts its rest spread over the
+ * horizon, as it frees its room inside it (counting it whole for 8 minutes was a large part of the model's over-count). A
+ * kind never measured counts its spec size; a job past every run's end, its kind's steady level.
  */
 export function levelAt(j: FitJob, step: number, id?: number, horizon: number = PROFILE.horizon): number {
   const p = profileOn(j, id);
@@ -262,8 +263,9 @@ export interface FitOptions {
 }
 
 /**
- * If `job` started on `place` at `place.now`, beside `running`, would the PC hold? Both lines must: the steady line (own use plus
- * every job's level at its step, levelAt, within the share, and within the owner's CI limit) and the burst line (at most `risk` of the
+ * If `job` started on `place` at `place.now`, beside `running`, would the PC hold? Both lines must: the steady line (own use, the
+ * job's steady level and each running job's rest at its step, levelAt, within the share; every job's steady level within
+ * the owner's CI limit) and the burst line (at most `risk` of the
  * draws pass `hard` of its threads in any step ahead). On the steady line each job counts as at most the share (a job
  * bigger than it needs only the share, rule 12); in the draws, at most the room the share leaves past the PC's own use, as
  * #2537's replay counted it (with the share, a build bigger than a laptop's room would never start beside any own use).
@@ -280,7 +282,9 @@ export function fits(place: FitPlace, running: readonly FitRunning[], job: FitJo
   const hardT = r2(Math.max(0, hard * place.threads - keep));
   const own = Math.max(0, place.used - place.ci);
   const all = [...running.map((r) => ({ j: r as FitJob, step: Math.max(0, Math.floor((place.now - r.startedAt) / PROFILE.stepMs)) })), { j: job, step: 0 }];
-  const ciSteady = all.reduce((a, x) => a + Math.min(share, levelAt(x.j, x.step, place.id, horizon)), 0);
+  // A running job counts what is left of its run (levelAt); the new one its whole level, so a short burst beside own use still
+  // has to fit the share at its start: the draws below cap each job at the room past own use, so they can't catch it.
+  const ciSteady = all.reduce((a, x) => a + Math.min(share, x.j === job ? steadyOn(job, place.id) : levelAt(x.j, x.step, place.id, horizon)), 0);
   // The owner's CI limit caps what CI uses while it runs, so it counts each job's whole-run level, not one spread over the horizon.
   const ciRunning = all.reduce((a, x) => a + Math.min(share, steadyOn(x.j, place.id)), 0);
   const steady = r2(own + ciSteady);

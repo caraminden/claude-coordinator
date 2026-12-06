@@ -75,8 +75,9 @@ test('fits: a job past its burst frees its room; a job before its burst does not
   assert.equal(before.ok, false);
   assert.equal(before.risk, 1);
   assert.match(before.why, /200 of 200 draws pass 90% \(28\.8 threads\) in the next 8 min/);
-  // The steady line alone would have let it start: 10 plus both builds' rest over the 16-step horizon (levelAt), 1.69 + 1.75.
-  assert.equal(before.steady, 13.44);
+  // The steady line alone would have let it start: 10 + the running build's rest over the 16-step horizon (27 / 16, levelAt)
+  // + the new one's 2.8.
+  assert.equal(before.steady, 14.49);
 });
 
 test('fits: two jobs started together line up their bursts', () => {
@@ -95,8 +96,7 @@ test('fits: a kind never measured counts at its spec size, flat, on both lines',
 });
 
 test('fits: a job bigger than the share counts as the share', () => {
-  // Longer than the horizon, so it counts its whole level (levelAt), not one spread over 8 minutes.
-  const big = profileOf([steps(Array(20).fill(40))])!;
+  const big = profileOf([steps([40, 40, 40])])!;
   const f = fits(pc({ used: 0 }), [], job(big));
   assert.equal(f.steady, 25.6);
   assert.equal(f.ok, true, f.why);
@@ -104,11 +104,10 @@ test('fits: a job bigger than the share counts as the share', () => {
 });
 
 test('fits: in the draws a burst bigger than the room the share leaves fills that room, no more', () => {
-  // Steady 6.75 over 8 steps, bursting to 40: 10 own + its 54 threads over the 16-step horizon (3.38) holds the steady line;
-  // its burst counts as 15.6, the room past 10 own: 25.6 of 28.8.
+  // Steady 6.75, bursting to 40: 10 own + 6.75 holds the steady line; its burst counts as 15.6, the room past 10 own: 25.6 of 28.8.
   const spike = profileOf([steps([2, 40, 2, 2, 2, 2, 2, 2])])!;
   const f = fits(pc(), [], job(spike));
-  assert.deepEqual([f.ok, f.steady, f.risk], [true, 13.38, 0], f.why);
+  assert.deepEqual([f.ok, f.steady, f.risk], [true, 16.75, 0], f.why);
   // Beside a running build mid-burst there is no room past it: 10 own + 15.6 + 10 > 28.8.
   assert.equal(fits(pc(), [running(1)], job(spike)).ok, false);
 });
@@ -120,9 +119,9 @@ test("fits: the owner's CI limit bounds CI's steady use", () => {
 });
 
 test('fits: own use is the PC less what CI reads now', () => {
-  // 20 used with 10 of it CI's: own use is 10. Both builds end inside the 16-step horizon, so each counts its rest spread
-  // over it (levelAt): the running one's last 6 steps (6 threads) and the new one's whole 28, 10 + 0.375 + 1.75.
-  assert.equal(fits(pc({ used: 20, ci: 10 }), [running(4)], job(BUILD)).steady, 12.13);
+  // 20 used with 10 of it CI's: own use is 10. The running build ends inside the 16-step horizon, so it counts its last 6
+  // steps (6 threads) spread over it (levelAt); the new one its steady 2.8: 10 + 0.38 + 2.8.
+  assert.equal(fits(pc({ used: 20, ci: 10 }), [running(4)], job(BUILD)).steady, 13.18);
 });
 
 test('fits: draws take a seed, so an uncertain answer is exact', () => {
@@ -205,6 +204,10 @@ test('fits: a running job that ends inside the next 8 minutes frees its room on 
   const longRunning = profileOf([steps(Array(40).fill(14))])!;
   const g = fits(pc(), [{ profile: longRunning, spec: 4, startedAt: T0 - 2 * S }], job(long));
   assert.deepEqual([g.ok, g.line, g.steady], [false, 'steady', 28]);
+  // The new job counts its whole level, not its run spread over the horizon: a 2-minute 12-thread job beside 20 threads of own
+  // use would take the PC to 32, and the draws cap it at the room past own use, so only the steady line can refuse it.
+  const burst = profileOf([steps([12, 12, 12, 12])])!;
+  assert.deepEqual([fits(pc({ used: 20 }), [], job(burst)).line, fits(pc({ used: 20 }), [], job(burst)).steady], ['steady', 32]);
   // The owner's CI limit caps CI while it runs, so there the short job counts whole: 14 + 4 is over 16.
   assert.equal(fits(pc({ limit: 16 }), [{ profile: short, spec: 4, startedAt: T0 - 2 * S }], job(long)).line, 'limit');
 });

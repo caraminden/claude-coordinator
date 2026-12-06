@@ -1,7 +1,7 @@
 // The runner pool's pure placer (split from src/runner-pool.ts, #2566): its numbers, the line, place(), poolRoom, settle,
 // the CPU-learning helpers and the view's types. No state and no store; RunnerPool (src/runner-pool.ts) drives it and
 // re-exports all of it.
-import { type Fit, type FitJob, type FitPlace, type FitRunning, fits as modelFits, steadyOf, waitWords } from './job-profile.ts';
+import { type Fit, type FitJob, type FitPlace, type FitRunning, fits as modelFits, steadyOn, waitWords } from './job-profile.ts';
 import type { OwnerUse } from './owner-busy.ts';
 import { runnerLabel } from './ci-runner.ts';
 import { HEAVY_SIZES, heavyKind } from './heavy-place.ts';
@@ -493,7 +493,7 @@ export function place(i: PlaceIn): Placed[] {
       asked.set(m.id, f);
       return f;
     };
-    const sizeOn = (m: PoolMachine) => (fjOn(m) ? Math.min(steadyOf(fjOn(m)!), m.most ?? Infinity) : need(m));
+    const sizeOn = (m: PoolMachine) => (fjOn(m) ? Math.min(steadyOn(fjOn(m)!, m.fit?.place.id), m.most ?? Infinity) : need(m));
     const pcs = n.session ? [] : fits.filter((m) => !(m.vm ?? m.session) && (m.cap ?? m.limit) >= sizeOn(m));
     const can = pcs.length ? pcs : fits;
     const away = pcs.length < fits.length && pcs.length ? ` (test-box VMs take only desktop and perf jobs while ${pcs.map((m) => m.name).join(', ')} can run it)` : '';

@@ -72,10 +72,9 @@ test('the pool: each start in a look counts for the jobs after it, and a job wai
 
 test("the owner's floor: the steady line at the share (70% while busy), the owner's CI limit, and the self-check's halved chance all refuse through fits()", () => {
   const start = (place: FitPlace, risk?: number, limit = 32) => poolPlace({ jobs: [job({ id: 1, scheme: PEEK, name: 'build' })], machines: [pc({ id: 1, name: 'cara-desktop', limit, fit: { place, running: [], ...(risk === undefined ? {} : { risk }) } })], now: NOW, lastStart: new Map(), warm: new Map(), fitJob })[0];
-  // Own use 19: with the build's level 4 (its 12 steps' 64 threads over the 16-step horizon, levelAt) that is 23 of 25.6
-  // threads at 80%, and over the 22.4 of 70%.
+  // Own use 19: with the build's steady 5.33 that is 24.33 of 25.6 threads at 80%, and over the 22.4 of 70%.
   assert.equal(start(desk({ used: 19 })).machine, 1);
-  assert.match(start(desk({ used: 19, share: 0.7 })).why!, /^cara-desktop has no steady room for this build on top of the PC's own use \(steady use would be 23 threads, over the share of 22\.4\)/);
+  assert.match(start(desk({ used: 19, share: 0.7 })).why!, /^cara-desktop has no steady room for this build on top of the PC's own use \(steady use would be 24\.33 threads, over the share of 22\.4\)/);
   // Its owner lets CI use 4 threads: the build's steady 5.33 is past it.
   assert.equal(start(desk({ limit: 4 }), undefined, 4).why, 'too big for now: needs 5.3 threads, and the most CI may use on any machine for it is 4');
   // A PC whose self-check halved its chance to nothing: a pair that passes 90% in about 2% of the draws starts at 1 in 20, and waits at none.

@@ -13,7 +13,7 @@
 // (test/scheduler.test.ts holds the two together).
 import { lacking, type ToolId, type ToolsFound, toolName } from './ci-tools.ts';
 import type { SchedKind } from './books.ts';
-import { type Fit, type FitJob, type FitPlace, type FitRunning, fits as modelFits, steadyOf, waitWords } from './job-profile.ts';
+import { type Fit, type FitJob, type FitPlace, type FitRunning, fits as modelFits, steadyOn, waitWords } from './job-profile.ts';
 import { rank } from './machine-balancer.ts';
 import { SPILL, spillsAt } from './turn-limits.ts';
 import { POOL, reclaimOf, runFirst, SCREENS_AHEAD, slackOf, type Os } from './runner-pool.ts';
@@ -469,7 +469,7 @@ export function place(i: PlaceIn): Answer[] {
       return f;
     };
     const roomOn = (r: Room, f: Fit) => Math.max(0.1, r.p.fit!.place.share * r.p.fit!.place.threads - f.steady);
-    const sizeOn = (r: Room) => (r.p.fit && fj ? steadyOf(fj) : size);
+    const sizeOn = (r: Room) => (r.p.fit && fj ? steadyOn(fj, r.p.fit.place.id) : size);
     const pcs = window || a.kind === 'screen' ? [] : fits.filter((r) => r.p.type === 'machine' && !vm(r) && limitOf(r, a.kind) >= needOf(r, sizeOn(r)));
     const can = pcs.length ? pcs : fits;
     const away = can === pcs && pcs.length < fits.length ? ` (test-box VMs take only desktop and perf jobs while ${names(pcs)} can run it)` : '';

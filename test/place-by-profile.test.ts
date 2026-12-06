@@ -231,6 +231,13 @@ test('fitPlaceOf and modelFree: own use is the whole PC less its CI slots, a Win
   // 25.6 less own use 10 and the lint's 4 steps of 0.5 over the 16-step horizon (levelAt), as fits() counts it.
   assert.equal(modelFree({ place: p, running: [{ ...lint, startedAt: NOW }] }), 15.5);
   assert.equal(modelFree(undefined), 0);
+  // The PC's id comes through, so a kind counts by that PC's own runs (Profile.on): 25.6 less own use 15 less the lint's 4
+  // steps of 4 threads there over the 16-step horizon (1); on another PC the pool-wide 4 steps of 0.5 (0.13).
+  const on = fitPlaceOf({ id: 7, pc: { threads: 32, used: 20 }, cpu: [{ runner: 'a', threads: 5, os: 'windows' }] as never, limit: 24 }, 1, NOW, 0.8)!;
+  const here = { ...lint, profile: { ...lint.profile!, on: new Map([[7, profileOf([[4, 4, 4, 4].map((t) => [t, null] as [number, null])])!]]) } };
+  assert.equal(on.id, 7);
+  assert.equal(modelFree({ place: on, running: [{ ...here, startedAt: NOW }] }), 9.6);
+  assert.equal(modelFree({ place: { ...on, id: 2 }, running: [{ ...here, startedAt: NOW }] }), 10.5);
 });
 
 test("the wait in the model's words names the PC, the line and the jobs beside it", () => {

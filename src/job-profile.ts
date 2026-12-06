@@ -239,7 +239,7 @@ export const memFloorGb = (totalGb: number) => Math.max(4, totalGb / 10);
  * A job's memory peak in GB on a PC of `totalGb`: its kind's measured peak, else memNeedGb's guess for a kind never measured;
  * either at most BUSY.memNeedMaxShare of the PC, so a kind that peaked on a bigger PC doesn't wait on a smaller one for ever.
  */
-export const memOf = (j: FitJob, totalGb: number) => Math.min(j.profile?.memGb ?? memNeedGb({ size: j.spec, measured: null }), totalGb * BUSY.memNeedMaxShare);
+export const memOf = (j: FitJob, totalGb: number, id?: number) => Math.min(profileOn(j, id)?.memGb ?? j.profile?.memGb ?? memNeedGb({ size: j.spec, measured: null }), totalGb * BUSY.memNeedMaxShare);
 
 /** A seeded draw in [0, 1) (mulberry32), so the same seed draws the same futures. */
 export function seeded(seed: number): () => number {
@@ -293,7 +293,7 @@ export function fits(place: FitPlace, running: readonly FitRunning[], job: FitJo
   // Memory (#2544): the PC's own memory in use plus every job's peak, the new one's included, stays under all of it less its floor.
   if (place.mem) {
     const { total } = place.mem;
-    const want = r2(Math.max(0, place.mem.used - place.mem.ci) + all.reduce((a, x) => a + memOf(x.j, total), 0));
+    const want = r2(Math.max(0, place.mem.used - place.mem.ci) + all.reduce((a, x) => a + memOf(x.j, total, place.id), 0));
     const most = r2(total - memFloorGb(total));
     if (want > most) return { ok: false, line: 'memory', steady, risk: 1, why: `its own memory and every job's peak would be ${want} GB, over the ${most} GB CI may plan into of ${r2(total)} GB` };
   }

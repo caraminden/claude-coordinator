@@ -160,6 +160,14 @@ test("fits: memory, ToC's check (12.5 GB) beside two Peek builds on a 31.5 GB la
   assert.equal(fits(laptop({ mem: undefined }), peekBuilds, job(memKind(12.5), 1)).ok, true);
 });
 
+test("fits: memory counts a kind by the PC's own runs too: a build that peaked at 16 GB on a bigger PC and 6 GB here (#2671)", () => {
+  const kind = { ...memKind(16)!, on: new Map([[2, memKind(6)!]]) };
+  // 6 own + 16 is 22 of 27.5 alone; with a 10 GB job beside it, 32 is over, but 6 + 6 + 10 = 22 fits on the laptop's own runs.
+  const beside = [{ profile: memKind(10), spec: 1, startedAt: T0 }];
+  assert.equal(fits(laptop(), beside, job(kind, 1)).line, 'memory');
+  assert.equal(fits(laptop({ id: 2 }), beside, job(kind, 1)).ok, true);
+});
+
 test('fits: memory, the floor is a tenth on a big PC, and a kind never measured counts 1 GB a thread, at most 3/4 of the PC', () => {
   const big = (used: number): FitPlace => ({ threads: 32, share: 0.8, used: 0, ci: 0, now: T0, mem: { total: 64, used, ci: 0 } });
   // 64 less 6.4: 57.6. A 4-thread kind never measured (no profile) counts 4 GB.

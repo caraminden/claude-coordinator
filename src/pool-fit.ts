@@ -1,7 +1,7 @@
 // The runner pool's side of the profile model (#2543, Z3 of specs/ci-sizing-from-profiles.md): a lent PC as fits()
 // (src/job-profile.ts) asks of it, from the pool's readings. Pure; the placing is src/pool-place.ts place() and
 // src/scheduler.ts tryTier, which each ask fits() once for a PC whose owner switched its CI onto the model (Manners.profile).
-import { type FitPlace, type FitRunning, steadyOf } from './job-profile.ts';
+import { type FitPlace, type FitRunning, levelAt, PROFILE, steadyOf, steadyOn } from './job-profile.ts';
 import type { Os, PoolPc } from './pool-place.ts';
 
 /** The OS of a pool runner's slot from its name (`pool-m<machine>-w<slot>-` or `-l<slot>-`); null: not a pool runner's. */
@@ -18,11 +18,11 @@ const GB = 1024 ** 3;
  * reading's, CI's the runners' trees; its owner's kept threads (`keep`) come off both lines. `guests`: the threads its test
  * VMs' CI reads (guestsOf), CI's too. Null with no fresh reading.
  */
-export function fitPlaceOf(pc: Pick<PoolPc, 'pc' | 'cpu' | 'share' | 'limit' | 'mem' | 'keep'>, k: number, now: number, pcShare: number, guests = 0): FitPlace | null {
+export function fitPlaceOf(pc: Pick<PoolPc, 'pc' | 'cpu' | 'share' | 'limit' | 'mem' | 'keep'> & Partial<Pick<PoolPc, 'id'>>, k: number, now: number, pcShare: number, guests = 0): FitPlace | null {
   if (!pc.pc) return null;
   const ci = (pc.cpu ?? []).reduce((a, r) => a + r.threads * (r.os === 'windows' ? k : 1), guests);
   const mem = pc.mem && pc.mem.total > 0 ? { total: pc.mem.total / GB, used: (pc.mem.total - pc.mem.free) / GB, ci: (pc.cpu ?? []).reduce((a, r) => a + (r.mem ?? 0), 0) / GB } : undefined;
-  return { threads: pc.pc.threads, share: pc.share ?? pcShare, used: pc.pc.used, ci, limit: pc.limit, now, ...(pc.keep ? { keep: pc.keep } : {}), ...(mem ? { mem } : {}) };
+  return { ...(pc.id === undefined ? {} : { id: pc.id }), threads: pc.pc.threads, share: pc.share ?? pcShare, used: pc.pc.used, ci, limit: pc.limit, now, ...(pc.keep ? { keep: pc.keep } : {}), ...(mem ? { mem } : {}) };
 }
 
 /** A PC's test VMs for guestsOf: each one's id and the threads the whole VM reads now. */
@@ -49,10 +49,12 @@ export function guestsOf(vms: readonly GuestVm[], on: (machine: number) => reado
   return out;
 }
 
-/** The room the model's steady line leaves on a PC, for its card: its share less its own use and its jobs' steady levels, within CI's limit, in tenths of a thread. */
+/** The room the model's steady line leaves on a PC, for its card: its share less its own use and its jobs' levels (levelAt, as fits() counts them), within CI's limit, in tenths of a thread. */
 export function modelFree(f: { place: FitPlace; running: readonly FitRunning[] } | undefined): number {
   if (!f) return 0;
   const share = Math.max(0, f.place.share * f.place.threads - (f.place.keep ?? 0));
-  const ci = f.running.reduce((a, r) => a + Math.min(share, steadyOf(r)), 0);
-  return Math.round(Math.max(0, Math.min(share - Math.max(0, f.place.used - f.place.ci) - ci, (f.place.limit ?? Infinity) - ci)) * 10) / 10;
+  const ci = f.running.reduce((a, r) => a + Math.min(share, levelAt(r, Math.max(0, Math.floor((f.place.now - r.startedAt) / PROFILE.stepMs)), f.place.id)), 0);
+  // The owner's CI limit counts each job's whole-run level, as fits() does.
+  const running = f.running.reduce((a, r) => a + Math.min(share, steadyOn(r, f.place.id)), 0);
+  return Math.round(Math.max(0, Math.min(share - Math.max(0, f.place.used - f.place.ci) - ci, (f.place.limit ?? Infinity) - running)) * 10) / 10;
 }

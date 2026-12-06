@@ -72,9 +72,10 @@ test('the pool: each start in a look counts for the jobs after it, and a job wai
 
 test("the owner's floor: the steady line at the share (70% while busy), the owner's CI limit, and the self-check's halved chance all refuse through fits()", () => {
   const start = (place: FitPlace, risk?: number, limit = 32) => poolPlace({ jobs: [job({ id: 1, scheme: PEEK, name: 'build' })], machines: [pc({ id: 1, name: 'cara-desktop', limit, fit: { place, running: [], ...(risk === undefined ? {} : { risk }) } })], now: NOW, lastStart: new Map(), warm: new Map(), fitJob })[0];
-  // Own use 19: with the build's steady 5.33 that is 24.33 of 25.6 threads at 80%, and over the 22.4 of 70%.
+  // Own use 19: with the build's level 4 (its 12 steps' 64 threads over the 16-step horizon, levelAt) that is 23 of 25.6
+  // threads at 80%, and over the 22.4 of 70%.
   assert.equal(start(desk({ used: 19 })).machine, 1);
-  assert.match(start(desk({ used: 19, share: 0.7 })).why!, /^cara-desktop has no steady room for this build on top of the PC's own use \(steady use would be 24\.33 threads, over the share of 22\.4\)/);
+  assert.match(start(desk({ used: 19, share: 0.7 })).why!, /^cara-desktop has no steady room for this build on top of the PC's own use \(steady use would be 23 threads, over the share of 22\.4\)/);
   // Its owner lets CI use 4 threads: the build's steady 5.33 is past it.
   assert.equal(start(desk({ limit: 4 }), undefined, 4).why, 'too big for now: needs 5.3 threads, and the most CI may use on any machine for it is 4');
   // A PC whose self-check halved its chance to nothing: a pair that passes 90% in about 2% of the draws starts at 1 in 20, and waits at none.
@@ -196,8 +197,9 @@ test('the pool, end to end: switched off nothing changes; switched on, a job the
   assert.match(waits.why!, /^cara-desktop would pass 90% if this build bursts beside the 2 running/);
   const card = v.machines.find((m) => m.id === 1)!;
   assert.equal(card.model, true);
-  // Its free room is the steady line's: 25.6 less the owner's 6, the build's 5.33 and the lint's 0.5.
-  assert.equal(card.free, 13.8);
+  // Its free room is the steady line's: 25.6 less the owner's 6, the build's 4 and the lint's 0.125 (each run ends inside
+  // the 16-step horizon, so its threads are spread over it: levelAt).
+  assert.equal(card.free, 15.5);
   // Same labels (#2541): the lint's runner may be handed the second build, so it is drawn as that build and waits behind it.
   const w3 = poolWorld({ limit: 32, model });
   w3.desk.pc = { threads: 32, used: 6 };
@@ -227,7 +229,8 @@ test('fitPlaceOf and modelFree: own use is the whole PC less its CI slots, a Win
   )!;
   assert.deepEqual([p.used, p.ci, p.share, p.limit], [20, 10, 0.8, 24]);
   assert.equal(fitPlaceOf({ pc: null, limit: 8 }, 1, NOW, 0.8), null);
-  assert.equal(modelFree({ place: p, running: [{ ...lint, startedAt: NOW }] }), 15.1);
+  // 25.6 less own use 10 and the lint's 4 steps of 0.5 over the 16-step horizon (levelAt), as fits() counts it.
+  assert.equal(modelFree({ place: p, running: [{ ...lint, startedAt: NOW }] }), 15.5);
   assert.equal(modelFree(undefined), 0);
 });
 

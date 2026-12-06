@@ -3,7 +3,7 @@
 // and src/pool-watch.ts writes this module's answer beside the pool's real one.
 //   - A trace is a run's threads and memory per 30 s step from its start, from its runner's samples (the books' pool_jobs.trace).
 //   - A profile is its kind's last 10 traces, nothing fitted: a draw of a job's future is one of them, picked at random.
-//   - fits(): the steady line (the PC's own use plus every job's steady level within its share) and the burst line (in at
+//   - fits(): the steady line (the PC's own use plus every job's level within its share, levelAt) and the burst line (in at
 //     most 1 draw in 20 does the PC pass 90% of its threads in any step of the next 8 minutes), and memory (its own memory
 //     in use plus every job's peak leaves it at least the larger of 4 GB and a tenth, #2544).
 import { BUSY, memNeedGb } from './owner-busy.ts';
@@ -13,6 +13,8 @@ export const PROFILE = {
   stepMs: 30_000,
   /** A kind's profile is its last this many traces. */
   runs: 10,
+  /** A PC with this many of a kind's traces of its own counts the kind by them alone (#2671): a build reads more threads on a bigger PC. */
+  ownRuns: 3,
   /** A run with fewer samples adds no trace (as POOL.measure.samples). */
   samples: 3,
   draws: 200,
@@ -93,6 +95,8 @@ export interface Profile {
   burstAt: number;
   /** The most memory any run held, GB; null: none read. */
   memGb: number | null;
+  /** The kind on each PC with PROFILE.ownRuns of its traces or more, from those alone (#2671); fits() counts it there. */
+  on?: ReadonlyMap<number, Profile>;
 }
 
 const mean = (xs: readonly number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
@@ -152,6 +156,8 @@ export function windowsFactor(readings: readonly KwinReading[]): number {
 
 /** A PC as fits() asks of it. */
 export interface FitPlace {
+  /** Its machine id, for a kind's profile from its own runs (Profile.on). Left out: the pool-wide one. */
+  id?: number;
   /** Its threads. */
   threads: number;
   /** The share of it CI may take it to: POOL.pcShare, or less while its owner is busy. */
@@ -198,6 +204,33 @@ export interface Fit {
 /** A job's steady level in threads: its profile's, else its spec size. */
 export const steadyOf = (j: FitJob) => j.profile?.steady ?? j.spec;
 
+/** A job's profile on the PC `id`: its kind's from that PC's own runs when it has them (Profile.on), else the pool-wide one. */
+export const profileOn = (j: FitJob, id?: number): Profile | null => (id === undefined ? undefined : j.profile?.on?.get(id)) ?? j.profile;
+
+/** A job's steady level on the PC `id`, as steadyOf with its kind's profile there (profileOn). */
+export const steadyOn = (j: FitJob, id?: number) => profileOn(j, id)?.steady ?? j.spec;
+
+/**
+ * A job's level on the steady line at `step` of its run, on the PC `id` (#2671): over its kind's runs still going at that
+ * step, each one's mean over the rest of it, but a run ending within `horizon` steps counts its rest spread over the
+ * horizon, as it frees its room inside it (counting it whole for 8 minutes was a third of the model's over-count). A kind
+ * never measured counts its spec size; a job past every run's end, its kind's steady level.
+ */
+export function levelAt(j: FitJob, step: number, id?: number, horizon: number = PROFILE.horizon): number {
+  const p = profileOn(j, id);
+  if (!p) return j.spec;
+  const live = p.runs.filter((r) => r.length > step);
+  if (!live.length) return p.steady;
+  return r2(
+    mean(
+      live.map((r) => {
+        const rest = r.slice(step);
+        return rest.length > horizon ? mean(rest) : rest.reduce((a, b) => a + b, 0) / horizon;
+      }),
+    ),
+  );
+}
+
 /** The memory a PC keeps free of CI's peaks (spec section 5): the larger of 4 GB and a tenth of it. */
 export const memFloorGb = (totalGb: number) => Math.max(4, totalGb / 10);
 
@@ -230,7 +263,7 @@ export interface FitOptions {
 
 /**
  * If `job` started on `place` at `place.now`, beside `running`, would the PC hold? Both lines must: the steady line (own use plus
- * every job's steady level within the share, and within the owner's CI limit) and the burst line (at most `risk` of the
+ * every job's level at its step, levelAt, within the share, and within the owner's CI limit) and the burst line (at most `risk` of the
  * draws pass `hard` of its threads in any step ahead). On the steady line each job counts as at most the share (a job
  * bigger than it needs only the share, rule 12); in the draws, at most the room the share leaves past the PC's own use, as
  * #2537's replay counted it (with the share, a build bigger than a laptop's room would never start beside any own use).
@@ -246,12 +279,13 @@ export function fits(place: FitPlace, running: readonly FitRunning[], job: FitJo
   const line = r2(share);
   const hardT = r2(Math.max(0, hard * place.threads - keep));
   const own = Math.max(0, place.used - place.ci);
-  const level = (j: FitJob) => Math.min(share, steadyOf(j));
   const all = [...running.map((r) => ({ j: r as FitJob, step: Math.max(0, Math.floor((place.now - r.startedAt) / PROFILE.stepMs)) })), { j: job, step: 0 }];
-  const ciSteady = all.reduce((a, x) => a + level(x.j), 0);
+  const ciSteady = all.reduce((a, x) => a + Math.min(share, levelAt(x.j, x.step, place.id, horizon)), 0);
+  // The owner's CI limit caps what CI uses while it runs, so it counts each job's whole-run level, not one spread over the horizon.
+  const ciRunning = all.reduce((a, x) => a + Math.min(share, steadyOn(x.j, place.id)), 0);
   const steady = r2(own + ciSteady);
   if (steady > share) return { ok: false, line: 'steady', steady, risk: 1, why: `steady use would be ${steady} threads, over the share of ${line}` };
-  if (place.limit !== undefined && ciSteady > place.limit) return { ok: false, line: 'limit', steady, risk: 1, why: `CI's steady use would be ${r2(ciSteady)} threads, over the owner's CI limit of ${place.limit}` };
+  if (place.limit !== undefined && ciRunning > place.limit) return { ok: false, line: 'limit', steady, risk: 1, why: `CI's steady use would be ${r2(ciRunning)} threads, over the owner's CI limit of ${place.limit}` };
   // Memory (#2544): the PC's own memory in use plus every job's peak, the new one's included, stays under all of it less its floor.
   if (place.mem) {
     const { total } = place.mem;
@@ -265,7 +299,10 @@ export function fits(place: FitPlace, running: readonly FitRunning[], job: FitJo
   let over = 0;
   for (let d = 0; d < draws; d++) {
     // One past run each, picked at random; a kind never measured runs flat at its spec size.
-    const picks = all.map((x) => ({ run: x.j.profile ? x.j.profile.runs[Math.floor(rnd() * x.j.profile.runs.length)] : null, spec: x.j.spec, step: x.step }));
+    const picks = all.map((x) => {
+      const p = profileOn(x.j, place.id);
+      return { run: p ? p.runs[Math.floor(rnd() * p.runs.length)] : null, spec: x.j.spec, step: x.step };
+    });
     for (let h = 0; h < horizon; h++) {
       let s = own;
       for (const p of picks) s += Math.min(room, p.run ? (p.run[p.step + h] ?? 0) : p.spec);

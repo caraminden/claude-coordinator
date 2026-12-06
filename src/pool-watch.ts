@@ -49,26 +49,41 @@ export type TraceRow = {
   runner: string | null;
   ran_on: number | null;
   trace: string | null;
+  /** When it ended: a kind's rows from several PCs are put newest first by it. Left out: as given. */
+  ended_at?: number | null;
 };
 
 // A kind is its repo, job name and OS (spec section 4): a job's Windows and Linux runs are profiled apart.
 const kindOf = (repo: string, name: string, os: Os) => `${repo.toLowerCase()}\0${name}\0${os}`;
 
-/** Each kind's profile from its traces (newest first), a Windows run's steps times the correction of the PC it ran on. A run on no pool runner (no OS known) counts for none. */
+/**
+ * Each kind's profile from its traces (newest first), a Windows run's steps times the correction of the PC it ran on. A run on
+ * no pool runner (no OS known) counts for none. A PC with PROFILE.ownRuns of a kind's traces or more also gets the kind from
+ * those alone (Profile.on, #2671): the pool-wide one is its last PROFILE.runs traces on any PC.
+ */
 export function profilesOf(rows: readonly TraceRow[], kwin: ReadonlyMap<number, number>): Map<string, Profile> {
-  const by = new Map<string, Step[][]>();
+  const by = new Map<string, { on: number | null; at: number; t: Step[] }[]>();
   for (const r of rows) {
     const t = parseTrace(r.trace);
     const os = osOfRunner(r.runner);
     if (!t || !os) continue;
     const k = os === 'windows' && r.ran_on !== null ? (kwin.get(r.ran_on) ?? 1) : 1;
     const key = kindOf(r.repo, r.name, os);
-    (by.get(key) ?? by.set(key, []).get(key)!).push(t.map(([th, mem]) => [th * k, mem]));
+    (by.get(key) ?? by.set(key, []).get(key)!).push({ on: r.ran_on, at: r.ended_at ?? 0, t: t.map(([th, mem]) => [th * k, mem]) });
   }
   const out = new Map<string, Profile>();
   for (const [k, ts] of by) {
-    const p = profileOf(ts);
-    if (p) out.set(k, p);
+    // Stable: rows with no end keep the order they came in.
+    ts.sort((a, b) => b.at - a.at);
+    const p = profileOf(ts.map((x) => x.t));
+    if (!p) continue;
+    const on = new Map<number, Profile>();
+    for (const m of new Set(ts.flatMap((x) => (x.on === null ? [] : [x.on])))) {
+      const mine = ts.filter((x) => x.on === m);
+      const q = mine.length >= PROFILE.ownRuns ? profileOf(mine.map((x) => x.t)) : null;
+      if (q) on.set(m, q);
+    }
+    out.set(k, on.size ? { ...p, on } : p);
   }
   return out;
 }

@@ -7,12 +7,18 @@
 //     samples, else another run of its kind's (Windows before Nov 30 read about 0: spec section 4).
 //   - Each PC's own use is its sampled CPU less the plain jobs really on it. Desktop and perf jobs stay where they ran.
 //   - It overstates today's rules (no cancelled runs, plain jobs never on a VM, 15 s steps): read columns against each other.
-// Usage: node tools/sizing-replay.ts <coordinator.db copy> [--eps 0.05] [--kwin 1.4] [--nov30] [--json]
+//   - --whole-pc (#2671): no simulation. For each job the model really started, fits() is fed what the live path fed it from
+//     the books (the whole PC's most of its last minute, its slots' readings, its Windows correction and the profiles as they
+//     stood, through src/pool-fit.ts and src/pool-watch.ts), and its steady level is set against the PC's mean over the 8
+//     minutes after. A model that over-counts shows it here; the simulation can't, as it replays each job's own trace.
+// Usage: node tools/sizing-replay.ts <coordinator.db copy> [--eps 0.05] [--kwin 1.4] [--nov30] [--json] [--whole-pc]
 import { DatabaseSync } from 'node:sqlite';
-import { type FitRunning, fits, PROFILE, type Profile, profileOf, type TraceSample, traceOf } from '../src/job-profile.ts';
-import { learnedSize, type Os, percentile, place, POOL, type PoolJob, type PoolMachine, poolRoom } from '../src/runner-pool.ts';
+import { type FitRunning, fits, PROFILE, type Profile, profileOf, type TraceSample, traceOf, windowsFactor } from '../src/job-profile.ts';
+import { fitPlaceOf, osOfRunner } from '../src/pool-fit.ts';
+import { kindOf as watchKind, kwinReadings, PWATCH, profilesOf, type TraceRow } from '../src/pool-watch.ts';
+import { learnedSize, type Os, percentile, place, POOL, type PoolJob, type PoolMachine, poolRoom, type RunnerCpu } from '../src/runner-pool.ts';
 
-const USAGE = 'usage: node tools/sizing-replay.ts <coordinator.db copy> [--eps 0.05] [--kwin 1.4] [--nov30] [--json]';
+const USAGE = 'usage: node tools/sizing-replay.ts <coordinator.db copy> [--eps 0.05] [--kwin 1.4] [--nov30] [--json] [--whole-pc]';
 const quit = (why: string): never => {
   console.error(`sizing-replay: ${why}\n${USAGE}`);
   process.exit(2);
@@ -51,6 +57,7 @@ interface BookJob {
   ended_at: number | null;
   cores: number | null;
   scheme: string | null;
+  trace: string | null;
 }
 interface Reading {
   at: number;
@@ -81,7 +88,12 @@ function load(path: string) {
   }));
   const pc = new Map<number, Reading[]>();
   const wsl = new Map<number, Reading[]>();
+  // --whole-pc reads each PC's Windows correction as the watcher does, from the rows themselves.
+  const rows: { machine_id: number; at: number; data: string }[] = [];
+  const wholePc = rest.includes('--whole-pc');
+  const would = wholePc ? (db.prepare("SELECT repo, job_id, at, steady, why FROM pool_would WHERE why LIKE '%: fits: steady %' ORDER BY at").all() as { repo: string; job_id: number; at: number; steady: number; why: string }[]) : [];
   for (const r of db.prepare('SELECT machine_id m, at, data FROM runner_load ORDER BY at').iterate() as Iterable<{ m: number; at: number; data: string }>) {
+    if (wholePc && MACH.includes(r.m) && r.at >= PROFILE.winFrom) rows.push({ machine_id: r.m, at: r.at, data: r.data });
     const s = JSON.parse(r.data) as RawSample;
     const cores = s.cores || 1;
     const slots = new Map<string, { threads: number; mem: number | null }>();
@@ -90,12 +102,99 @@ function load(path: string) {
     (to.get(r.m) ?? to.set(r.m, []).get(r.m)!).push({ at: r.at, used: (Math.max(s.cpu ?? 0, s.hv?.total ?? 0) / 100) * cores, slots });
   }
   db.close();
-  return { jobs, pc, wsl };
+  return { jobs, pc, wsl, rows, would };
 }
 const data = load(file);
+if (rest.includes('--whole-pc')) {
+  wholePc();
+  process.exit(0);
+}
+
+/** --whole-pc: each start the model made, its steady level as fits() would give it now from the live path's inputs, against the 8 minutes after. */
+function wholePc() {
+  const avg = (xs: readonly number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : Number.NaN);
+  const slotSum = (r: Reading) => [...r.slots.values()].reduce((a, s) => a + s.threads, 0);
+  const near = (rows: readonly Reading[], t: number) => {
+    const i = lower(rows, t + 1) - 1;
+    return i >= 0 && t - rows[i].at <= PWATCH.pairMs ? rows[i] : null;
+  };
+  // The watcher's corrections and profiles, read again when due (PWATCH): cached by its period.
+  const kwins = new Map<number, Map<number, number>>();
+  const kwinAt = (t: number) => {
+    const at = Math.floor(t / PWATCH.kwinEveryMs);
+    if (!kwins.has(at)) {
+      const back = data.rows.slice(lower(data.rows, t - PWATCH.kwinBackMs), lower(data.rows, t + 1));
+      kwins.set(at, new Map([...kwinReadings(back)].map(([m, rs]) => [m, windowsFactor(rs)])));
+    }
+    return kwins.get(at)!;
+  };
+  const traced = data.jobs.filter((j) => j.trace && j.ended_at !== null).sort((a, b) => b.ended_at! - a.ended_at!);
+  const profs = new Map<number, Map<string, Profile>>();
+  const profilesAt = (t: number) => {
+    const at = Math.floor(t / PWATCH.profilesEveryMs);
+    if (!profs.has(at)) {
+      // As poolTraces reads them: each kind's last PROFILE.runs on each PC, ended by then.
+      const seen = new Map<string, number>();
+      const rows: TraceRow[] = [];
+      for (const j of traced) {
+        if (j.ended_at! >= t) continue;
+        const k = `${j.repo}\0${j.name}\0${osOfRunner(j.runner)}\0${j.ran_on}`;
+        if ((seen.get(k) ?? 0) >= PROFILE.runs) continue;
+        seen.set(k, (seen.get(k) ?? 0) + 1);
+        rows.push({ repo: j.repo, name: j.name, runner: j.runner, ran_on: j.ran_on, trace: j.trace, ended_at: j.ended_at });
+      }
+      profs.set(at, profilesOf(rows, kwinAt(t)));
+    }
+    return profs.get(at)!;
+  };
+  const byKey = new Map(data.jobs.map((j) => [`${j.repo}#${j.job_id}`, j]));
+  const lastFit = new Map<string, (typeof data.would)[number]>();
+  for (const w of data.would) {
+    const j = byKey.get(`${w.repo}#${w.job_id}`);
+    if (j?.started_at && w.at <= j.started_at && j.started_at - w.at <= 120_000 && j.ran_on !== null && w.why.startsWith(`${PCS[j.ran_on]?.name}: fits:`)) lastFit.set(`${w.repo}#${w.job_id}`, w);
+  }
+  const out: Record<string, number[][]> = {};
+  for (const [key, w] of lastFit) {
+    const j = byKey.get(key)!;
+    const m = j.ran_on!;
+    const t = w.at;
+    const rows = data.pc.get(m) ?? [];
+    const now = near(rows, t);
+    const after = rows.slice(lower(rows, j.started_at! + 1), lower(rows, j.started_at! + 8 * 60_000 + 1));
+    if (!now || after.length < 8) continue;
+    const k = kwinAt(t).get(m) ?? 1;
+    const profiles = profilesAt(t);
+    const lin = near(data.wsl.get(m) ?? [], t);
+    // As the pool sees the PC (src/ci-load.ts pcThreads and runnerThreads): the most of its last minute, its slots now.
+    const cpu: RunnerCpu[] = [{ os: 'windows', repo: '', name: 'w', dir: 'w', threads: slotSum(now), at: now.at }, ...(lin ? [{ os: 'linux' as const, repo: '', name: 'l', dir: 'l', threads: slotSum(lin), at: lin.at }] : [])];
+    const used = Math.max(...rows.slice(lower(rows, t - 60_000), lower(rows, t + 1)).map((r) => r.used));
+    // shortcut: a test VM's jobs (guestsOf) aren't counted; they were few on cara-desktop. Count them if VM jobs grow.
+    const placeAt = fitPlaceOf({ id: m, pc: { threads: PCS[m].threads, used }, cpu, limit: PCS[m].threads }, k, t, POOL.pcShare)!;
+    const as = (x: (typeof data.jobs)[number]) => ({ profile: profiles.get(watchKind(x.repo, x.name, osOfRunner(x.runner) ?? 'linux')) ?? null, spec: 4 });
+    const running: FitRunning[] = data.jobs.filter((x) => x !== j && x.ran_on === m && x.started_at !== null && x.started_at <= j.started_at! && (x.ended_at ?? Infinity) > t).map((x) => ({ ...as(x), startedAt: x.started_at! }));
+    const f = fits(placeAt, running, as(j), { seed: (t ^ j.job_id) >>> 0 });
+    const pct = (x: number) => (100 * x) / PCS[m].threads;
+    (out[PCS[m].name] ??= []).push([pct(w.steady), pct(f.steady), pct(avg(after.map((r) => r.used)))]);
+  }
+  const r1 = (x: number) => Math.round(x * 10) / 10;
+  const rowsOut = Object.entries(out).map(([pc, xs]) => {
+    const err = xs.map((x) => x[1] - x[2]);
+    return { pc, starts: xs.length, 'logged %': r1(avg(xs.map((x) => x[0]))), 'fits() now %': r1(avg(xs.map((x) => x[1]))), '8 min after %': r1(avg(xs.map((x) => x[2]))), 'over-count pts': r1(avg(err)), 'under by 10+ pts %': r1((100 * err.filter((e) => e < -10).length) / err.length) };
+  });
+  if (rest.includes('--json')) console.log(JSON.stringify(rowsOut, null, 1));
+  else {
+    console.log("Each start the model made: its logged steady level, fits()'s now from the live path's inputs, and the PC's mean over the 8 minutes after (% of its threads).");
+    for (const r of rowsOut)
+      console.log(
+        Object.entries(r)
+          .map(([k, v]) => `${k} ${v}`)
+          .join(' | '),
+      );
+  }
+}
 
 /** Index of the first reading at or after `t`. */
-function lower(rows: readonly Reading[], t: number): number {
+function lower(rows: readonly { at: number }[], t: number): number {
   let a = 0;
   let b = rows.length;
   while (a < b) {

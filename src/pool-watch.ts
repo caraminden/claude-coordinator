@@ -54,7 +54,7 @@ export type TraceRow = {
 };
 
 // A kind is its repo, job name and OS (spec section 4): a job's Windows and Linux runs are profiled apart.
-const kindOf = (repo: string, name: string, os: Os) => `${repo.toLowerCase()}\0${name}\0${os}`;
+export const kindOf = (repo: string, name: string, os: Os) => `${repo.toLowerCase()}\0${name}\0${os}`;
 
 /**
  * Each kind's profile from its traces (newest first), a Windows run's steps times the correction of the PC it ran on. A run on

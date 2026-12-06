@@ -188,3 +188,12 @@ test('PoolWatch: trouble is one log line, said once, and no throw', () => {
   w.tick(view([]), []);
   assert.deepEqual(lines, ['[pool watch] no table']);
 });
+
+test("profilesOf: a PC with PROFILE.ownRuns of a kind's traces gets the kind from them alone; the pool-wide one is the newest of all (#2671)", () => {
+  const row = (on: number, at: number, t: number): TraceRow => ({ repo: REPO, name: 'build', runner: `pool-m${on}-l1-${at}-0`, ran_on: on, ended_at: at, trace: `[[${t},null]]` });
+  const rows = [row(7, 1, 12), row(7, 2, 12), row(7, 3, 12), row(2, 4, 3), row(2, 5, 3), row(2, 6, 3), row(4, 7, 20)];
+  const p = profilesOf(rows, new Map())!.get(`${REPO}\0build\0linux`)!;
+  assert.deepEqual(p.runs[0], [20], 'newest first across PCs, by when each ended');
+  assert.deepEqual([p.on?.get(7)?.steady, p.on?.get(2)?.steady, p.on?.has(4)], [12, 3, false], 'machine 4 has one run: the pool-wide profile');
+  assert.equal(p.runs.length, 7);
+});

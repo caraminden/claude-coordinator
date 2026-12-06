@@ -1030,3 +1030,26 @@ test("a PC refused for nobody signed in stops reading as signed out once no desk
   assert.equal(w.pool.signedOut(1), false);
   assert.equal(noConsole('runner-slot: the runner copy v2.1 is incomplete: run Update.'), false);
 });
+
+test("traces are kept and read back on each PC: a busier PC's newer runs don't push out another PC's own (#2671)", () => {
+  const store = new Store(':memory:');
+  const job = (job_id: number) => ({ repo: 'o/peek', job_id, run_id: job_id, project_id: PEEK, name: 'build', labels: '[]', size: 4, ship: 0, first_seen: NOW });
+  const ran = (job_id: number, on: number) => ({ repo: 'o/peek', job_id, runner: `pool-m${on}-l1-${job_id}-0`, ran_on: on, started_at: NOW });
+  store.poolLook({ seen: [1, 2, 3].map(job), ran: [ran(1, 2), ran(2, 7), ran(3, 7)], placed: [], ended: [], at: NOW });
+  for (const id of [1, 2, 3]) store.poolLook({ seen: [], ran: [], placed: [], ended: [{ repo: 'o/peek', job_id: id, cores: id, trace: `[[${id},null]]` }], at: NOW + id });
+  assert.deepEqual(
+    store.poolTraces(1).map((r) => [r.ran_on, r.ended_at]),
+    [
+      [7, NOW + 3],
+      [2, NOW + 1],
+    ],
+    "each PC's newest, newest first",
+  );
+  store.poolPrune(NOW + POOL.keepMs + 10, 1);
+  assert.deepEqual(
+    (store.db.prepare('SELECT job_id FROM pool_jobs ORDER BY job_id').all() as { job_id: number }[]).map((r) => r.job_id),
+    [1, 3],
+    "the laptop's one run stays beside the desktop's newest",
+  );
+  store.db.close();
+});

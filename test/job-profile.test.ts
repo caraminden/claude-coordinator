@@ -193,3 +193,37 @@ test('fits: "Keep for me" lowers both lines by its threads', () => {
   assert.deepEqual([burst.ok, burst.line], [false, 'burst'], burst.why);
   assert.match(burst.why, /pass 90% \(20\.8 threads\)/);
 });
+
+test('fits: a running job that ends inside the next 8 minutes frees its room on the steady line (#2671)', () => {
+  // A 4-step job at 14 threads, 2 steps in: it ends in a minute. Its whole-run level (14) beside 10 own and a long 4-thread
+  // job passed the 25.6 share; its rest spread over the 16-step horizon is 28 / 16 = 1.75: 10 + 1.75 + 4.
+  const short = profileOf([steps([14, 14, 14, 14])])!;
+  const long = profileOf([steps(Array(40).fill(4))])!;
+  const f = fits(pc(), [{ profile: short, spec: 4, startedAt: T0 - 2 * S }], job(long));
+  assert.deepEqual([f.ok, f.steady], [true, 15.75], f.why);
+  // A job that runs on past the horizon still counts its whole rest: 10 + 14 + 4 is over the share.
+  const longRunning = profileOf([steps(Array(40).fill(14))])!;
+  const g = fits(pc(), [{ profile: longRunning, spec: 4, startedAt: T0 - 2 * S }], job(long));
+  assert.deepEqual([g.ok, g.line, g.steady], [false, 'steady', 28]);
+  // The owner's CI limit caps CI while it runs, so there the short job counts whole: 14 + 4 is over 16.
+  assert.equal(fits(pc({ limit: 16 }), [{ profile: short, spec: 4, startedAt: T0 - 2 * S }], job(long)).line, 'limit');
+});
+
+test("fits: a PC counts a kind by its own runs where it has them, not a bigger PC's (#2671)", () => {
+  // The build reads 12 threads on the 32-thread desktop and 3 on the 16-thread laptop; the pool-wide profile mixes them (7.5).
+  const desk = profileOf([steps(Array(20).fill(12))])!;
+  const lap = profileOf([steps(Array(20).fill(3))])!;
+  const build = {
+    ...profileOf([steps(Array(20).fill(12)), steps(Array(20).fill(3))])!,
+    on: new Map([
+      [2, lap],
+      [7, desk],
+    ]),
+  };
+  const laptop = (id?: number): FitPlace => ({ ...(id === undefined ? {} : { id }), threads: 16, share: 0.8, used: 5, ci: 0, now: T0 });
+  // On the laptop: 5 own + 3 + 3 fits its 12.8; counted at the mix it would be 5 + 7.5 + 7.5, over it.
+  const running = [{ profile: build, spec: 4, startedAt: T0 }];
+  assert.deepEqual([fits(laptop(2), running, job(build)).ok, fits(laptop(2), running, job(build)).steady], [true, 11]);
+  assert.equal(fits(laptop(), running, job(build)).ok, false, 'a place with no id counts the pool-wide profile');
+  assert.equal(fits(laptop(9), running, job(build)).ok, false, 'a PC with none of its own runs counts the pool-wide profile');
+});

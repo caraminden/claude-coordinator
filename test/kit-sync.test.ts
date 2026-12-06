@@ -1173,6 +1173,10 @@ test("pausing after a go leaves the answered card alone: nothing more is shipped
     assert.deepEqual(t.box.settled, [], 'the answered card is not settled again');
     assert.equal(t.box.notes.filter((n) => /paused/.test(n)).length, 1);
     assert.deepEqual(t.box.mails, []);
+  } finally {
+    await tidy(jobs, root);
+  }
+});
 
 test('a scheme whose sync stays elsewhere across kit changes is mailed once, and each old card is settled (#2568)', async () => {
   const { HostJobs } = await import('../src/host-job.ts');

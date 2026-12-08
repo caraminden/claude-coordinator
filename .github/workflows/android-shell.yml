@@ -8,7 +8,7 @@ name: android-shell
 
 on:
   push:
-    branches-ignore: ['land/**', 'check/**', 'early/**', 'pre/**', 'pre-base/**']
+    branches-ignore: ['land/**', 'land-base/**', 'check/**', 'check-base/**', 'early/**', 'early-base/**', 'pre/**', 'pre-base/**']
     paths:
       - 'kit/android-shell/**'
       - '.github/workflows/android-shell.yml'

@@ -38,9 +38,9 @@ runs `android-shell.mjs install` again and ships the build; nothing moves an app
 
 ## Testing a change
 
-The JVM tests (`android/src/test/`) aren't in the packed copy. CI runs them on every push that changes this folder
-(`.github/workflows/android-shell.yml`, on GitHub's runner), a minion's branch as it works and main once it ships; a
-red run on main wakes Citadel's Taskmaster. They need no app clone: `test-harness/` is a small Gradle project that
+The JVM tests (`android/src/test/`) aren't in the packed copy. CI runs them when a push changes this folder
+(`.github/workflows/android-shell.yml`, on GitHub's runner): a minion's branch as it works, and main once it ships (the
+ship pipeline's own branches don't run it, so the ship isn't held for it); a red run on main wakes Citadel's Taskmaster. They need no app clone: `test-harness/` is a small Gradle project that
 puts the shell beside Capacitor's Android library at the apps' version (`test-harness/package.json`; move it with the
 apps). The same run by hand, with the shared toolchain (the `citadel:android-app` skill):
 

@@ -1,0 +1,6 @@
+{
+  "name": "citadel-android-shell-test-harness",
+  "private": true,
+  "description": "Runs the shell's JVM tests without an app clone: Capacitor's Android library at the version the apps pin, for settings.gradle. CI: .github/workflows/android-shell.yml.",
+  "devDependencies": { "@capacitor/android": "8.6.0", "@capacitor/core": "8.6.0" }
+}

@@ -1,0 +1,7 @@
+// The shell's JVM tests without an app clone (#2690): the shell beside Capacitor's Android library, as an app's
+// capacitor.settings.gradle wires them. `npm ci` here first puts @capacitor/android in node_modules/.
+include ':capacitor-android'
+project(':capacitor-android').projectDir = new File('node_modules/@capacitor/android/capacitor')
+
+include ':citadel-android-shell'
+project(':citadel-android-shell').projectDir = new File('../android')

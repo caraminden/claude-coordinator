@@ -38,8 +38,20 @@ runs `android-shell.mjs install` again and ships the build; nothing moves an app
 
 ## Testing a change
 
-The JVM tests (`android/src/test/`) aren't in the packed copy. Run them from an app clone whose Gradle points at this
-folder, with the shared toolchain (the `citadel:android-app` skill):
+The JVM tests (`android/src/test/`) aren't in the packed copy. CI runs them on every push that changes this folder
+(`.github/workflows/android-shell.yml`, on GitHub's runner), a minion's branch as it works and main once it ships; a
+red run on main wakes Citadel's Taskmaster. They need no app clone: `test-harness/` is a small Gradle project that
+puts the shell beside Capacitor's Android library at the apps' version (`test-harness/package.json`; move it with the
+apps). The same run by hand, with the shared toolchain (the `citadel:android-app` skill):
+
+```bash
+cd kit/android-shell/test-harness
+npm install --no-audit --no-fund
+citadel-heavy --here --heavy ./gradlew --no-daemon :citadel-android-shell:testDebugUnitTest
+```
+
+Then delete `android/build/`, `test-harness/build/` and `test-harness/.gradle/` here. To also build an app on your
+change, point an app clone's Gradle at this folder:
 
 ```bash
 # in a clone of an app that pins the shell, from its Android project:

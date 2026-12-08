@@ -1,0 +1,3 @@
+node_modules/
+# Not tracked on purpose: a tracked lockfile makes every Citadel worktree npm ci this folder (src/worktree-deps.ts).
+package-lock.json

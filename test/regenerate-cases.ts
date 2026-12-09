@@ -124,6 +124,27 @@ export function regenerateCases(side: Side) {
     }
   });
 
+  // A repo's own .gitattributes outranks land.sh's attributes file (Peek, Dec 9: ships refused on a declared
+  // tools/affected-map.txt with merge=affected-map in its .gitattributes): its declared files take main's side all the
+  // same, unregistered driver or not, and an undeclared file keeps its driver, registered or built in.
+  test(`${side.name}: a declared file the repo's .gitattributes gives a merge driver still takes main's side, in the hand-off check and the ship; other files keep theirs`, () => {
+    const r = side.setup();
+    git(r.main, 'config', 'merge.both.driver', 'test %P = notes.md && cat %B >>%A');
+    const base = { 'a.txt': 'one\n', 'b.txt': 'bee\n', 'notes.md': 'note\n', 'log.md': 'a\n' };
+    write(git, r.main, { ...base, '.gitattributes': '*.txt merge=gen.map\nnotes.md merge=both\nlog.md merge=union\n' }, 'base files');
+    git(r.wt, 'merge', '-q', '--ff-only', 'main');
+    write(git, r.wt, { 'a.txt': 'ONE\n', 'b.txt': 'BEE\n', 'notes.md': 'note\nbranch\n', 'log.md': 'a\nb\n' }, '#1: format the txt files', declare(FMT, '*.txt'));
+    write(git, r.main, { 'a.txt': 'one\ntwo\n', 'notes.md': 'note\nmain\n', 'log.md': 'a\nc\n' }, 'main: two, a note and a log line');
+    const check = r.check();
+    assert.equal(check.status, 0, check.stderr);
+    const res = r.run();
+    assert.equal(res.status, 0, res.stderr);
+    assert.equal(show(r, 'a.txt'), 'ONE\nTWO', "main's new line, formatted");
+    assert.equal(show(r, 'notes.md'), 'note\nmain\nnote\nbranch', 'the repo-registered driver merged the undeclared file');
+    assert.equal(show(r, 'log.md'), 'a\nc\nb', 'the built-in union driver merged the undeclared file');
+    assert.equal(git(r.wt, 'status', '--porcelain'), '');
+  });
+
   // Made again on main with no conflict at all, and an unchanged result adds no commit.
   test(`${side.name}: a declared generated file with no conflict is made again on main all the same, and an unchanged result adds no commit`, () => {
     const r = side.setup();

@@ -581,7 +581,7 @@ if [ "${1:-}" = --merge ]; then
 fi
 # land_git <side> <git args>: git with the driver on (side as above). The worktree's own land.sh and land.local.sh
 # change under a rebase, so git runs a copy of both as they were when this landing started.
-merge_dir=''
+merge_dir='' regen_over=() # regen_over: a Regenerate ship's stand-ins for the repo's own merge drivers
 if [ -n "$MERGES" ]; then
   merge_dir=$(git rev-parse --absolute-git-dir)/land-merge
   mkdir -p "$merge_dir"
@@ -600,7 +600,8 @@ land_git() {
   if [ -z "$merge_dir" ]; then git "$@"; return; fi
   git -c "core.attributesFile=$merge_dir/attributes" -c "merge.land-ship.name=land.sh's ship-time merges" \
     -c "merge.land-ship.driver=bash '$merge_dir/land.sh' --merge $side %O %A %B %P %L" \
-    -c "merge.land-regen.name=land.sh: a Regenerate file, made again after the rebase" -c merge.land-regen.driver=true "$@"
+    -c "merge.land-regen.name=land.sh: a Regenerate file, made again after the rebase" -c merge.land-regen.driver=true \
+    "${regen_over[@]}" "$@"
 }
 
 # Lanes (the header at LANES). lane_of <base> <commit> <map's revision> [<path to leave out>]: prints "<lane> <the path
@@ -1448,9 +1449,38 @@ fi
 # land-regen driver keeps %A, the side being rebased onto, in a rebase and in merge-tree), so the early check passes it
 # too; after the rebase each command runs again and what it wrote is committed (regen_run, in rebased_hook). A conflict
 # in any other file stops as before. Such a ship holds the line (Q_HOLD) and ships alone. Land and --into only; the same
-# as Citadel's tools/land.sh. shortcut: a modify/delete conflict in a declared file, or a .gitattributes merge= on one,
-# still stops, and a hand edit to a declared file is lost when $BRANCH changed it too: declare only what the command writes.
+# as Citadel's tools/land.sh. A repo's own .gitattributes (or info/attributes) outranks the attributes file land_git
+# hands git, so a merge=<driver> there on a declared file would win over land-regen (Peek, Dec 9): every driver one names
+# gets a stand-in for this ship (regen_overrides). shortcut: a modify/delete conflict in a declared file, or a plain
+# merge or -merge on one (the binary macro too: git picks those by no name), still stops, and a hand edit to a declared
+# file is lost when $BRANCH changed it too: declare only what the command writes.
 regen_cmds=() regen_pats=()
+# regen_overrides <attribute> <trees...>: regen_over's git -c settings, one per merge driver the .gitattributes files in
+# those trees and info/attributes name. git expands each as it would the driver: it keeps %A for a file <attribute> is
+# set on and runs the driver as configured on any other (git's own text, union or binary merge when none is). Twin:
+# Citadel's tools/land/rebase.sh.
+regen_overrides() {
+  local attr=$1 t m o p d c
+  shift
+  while read -r d; do
+    c=$(git config --get "merge.$d.driver") || case $d in
+      binary) c=false ;;
+      union) c='git merge-file --union --marker-size=%L %A %O %B' ;;
+      *) c='git merge-file --marker-size=%L %A %O %B' ;;
+    esac
+    regen_over+=(-c "merge.$d.driver=[ \"\$(git check-attr -z $attr -- %P | tr '\\0' '\\n' | sed -n 3p)\" = set ] || {
+$c
+}")
+  done < <({
+    for t in "$@"; do
+      while IFS=$'\t' read -r -d '' m p; do
+        read -r m _ o <<<"$m"
+        case $m:/$p in 1006??:*/.gitattributes) git cat-file blob "$o" && echo ;; esac # echo: a last line with no newline
+      done < <(git ls-tree -r -z "$t")
+    done
+    cat "$(git rev-parse --path-format=absolute --git-common-dir)/info/attributes" 2>/dev/null
+  } | grep -oE '(^|[[:space:]])merge=[^[:space:]]+' | sed 's/.*merge=//' | grep -xE '[A-Za-z0-9._-]+' | sort -u | grep -vxE 'land-regen|land-ship|citadel-regen|citadel-numbers')
+}
 if [[ $mode = land || $mode = into ]] && [ -z "$verify" ]; then
   regen_from=$BRANCH
   [ "$mode" = land ] || regen_from=refs/heads/$build
@@ -1476,6 +1506,7 @@ if [[ $mode = land || $mode = into ]] && [ -z "$verify" ]; then
       { [ ! -f "${m_attr/#\~/$HOME}" ] || cat "${m_attr/#\~/$HOME}"; } >"$merge_dir/attributes"
     fi
     printf '%s land-regen merge=land-regen\n' "${regen_pats[@]}" >>"$merge_dir/attributes"
+    regen_overrides land-regen "$regen_from" HEAD
     [ "$mode" != land ] || Q_HOLD=1
   fi
 fi

@@ -20,11 +20,12 @@ under_of() {
 # commit only lowered it. The rest conflicts as before. <main side>: ours for merge-tree and a rebase, theirs for --build's
 # merge of main. A tools/ without the core (mid-rebase) renumbers only.
 numbers_git() {
-  local side=$1
+  local side=$1 over=()
   shift
+  [ -z "${regen_attrs-}" ] || over=("${regen_over[@]}") # a Regenerate ship's stand-ins for the repo's own drivers
   git -c "core.attributesFile=${regen_attrs:-$tools/ship-numbers.attributes}" -c "merge.citadel-regen.name=land.sh: a Regenerate file, made again after the rebase" -c merge.citadel-regen.driver=true \
     -c "merge.citadel-numbers.name=land.sh's ship-time merges" \
-    -c "merge.citadel-numbers.driver=if [ -f '$tools/land-core.sh' ]; then CITADEL_TOOLS='$tools' bash '$tools/land-core.sh' --merge $side %O %A %B %P %L; elif [ -f '$tools/ship-numbers.ts' ]; then '$tools/citadel-node' --no-warnings '$tools/ship-numbers.ts' merge $side %O %A %B; else git merge-file %A %O %B; fi" "$@"
+    -c "merge.citadel-numbers.driver=if [ -f '$tools/land-core.sh' ]; then CITADEL_TOOLS='$tools' bash '$tools/land-core.sh' --merge $side %O %A %B %P %L; elif [ -f '$tools/ship-numbers.ts' ]; then '$tools/citadel-node' --no-warnings '$tools/ship-numbers.ts' merge $side %O %A %B; else git merge-file %A %O %B; fi" "${over[@]}" "$@"
 }
 
 # A src/db.ts conflict the driver couldn't sort out: the number to take, from <onto>'s history.

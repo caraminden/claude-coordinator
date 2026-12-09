@@ -1,7 +1,7 @@
 // A new token on the Machines page (newMachineToken) must also drop CI's Set up cached install lines, as it does the
 // worker row's link: otherwise Set up keeps showing the revoked token until a reload.
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { mock, test } from 'node:test';
 
 // The card builds DOM through h(); a bare element that keeps its text is all this test reads.
 class FakeNode {
@@ -24,8 +24,8 @@ test('forgetRunnerInstall: the next Set up asks again, not from the cache the ol
   let asked = 0;
   // Every answer is a refusal so the card draws plain text (a ready card renders markdown, which needs a real DOM); the
   // cache holds a refusal exactly as it holds a token, and forgetRunnerInstall clears either.
-  (globalThis as any).fetch = async () => (asked++, new Response(JSON.stringify({ error: `answer ${asked}` }), { status: 400, headers: { 'content-type': 'application/json' } }));
-  const m = { id: 7, report: { os: 'linux' } } as any;
+  mock.method(globalThis, 'fetch', async () => (asked++, new Response(JSON.stringify({ error: `answer ${asked}` }), { status: 400, headers: { 'content-type': 'application/json' } })));
+  const m = { id: 7, report: { os: 'linux' } } as Parameters<typeof runnerInstall>[0];
   const tick = () => new Promise((r) => setTimeout(r, 20)); // timing-ok: lets the stubbed fetch settle
   runnerInstall(m, () => {});
   await tick();

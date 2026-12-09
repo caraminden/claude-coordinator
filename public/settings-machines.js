@@ -284,6 +284,8 @@ function renderMachineList() {
     }
     return;
   }
+  // Past the guard: nothing is held any more, even if the held box left without a blur.
+  redrawWaits = false;
   view.machineOpen ??= new Set();
   connectWizardRedraw();
   renderRemovals(document.getElementById('machine-removals'), renderMachineList);

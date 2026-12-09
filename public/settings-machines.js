@@ -10,6 +10,7 @@ import { editableFolder, screenshotsSwitch } from './machine-folder-edit.js';
 import { removing, renderRemovals, sendRemoval } from './machine-remove.js';
 import { pauseButton } from './machine-role-cards.js';
 import { forgetWorkerLink, workerReason } from './machine-worker-row.js';
+import { forgetRunnerInstall } from './role-setup-card.js';
 import { isMember } from './releases.js';
 import { attentionStrip, emptyCard, toneChip } from './look.js';
 import { settingsHelp, settingsTabs, settingsTitle } from './settings.js';
@@ -335,6 +336,7 @@ async function newMachineToken(m) {
   if (!token) return;
   shownTokens.delete(m.id); // the old one stopped working
   forgetWorkerLink(m.id);
+  forgetRunnerInstall(m.id);
   view.machineToken = setupFor(machine, token, agent_url, runner_os);
   renderMachineSetup();
   document.getElementById('machine-setup')?.scrollIntoView({ block: 'nearest' });

@@ -28,8 +28,13 @@ const ABOUT = {
 /** The row's token and address for the runner agent's install, by machine id: asked once a Set up shows it. @type {Map<number, { token?: string, url?: string, failed?: string }>} */
 const installs = new Map();
 
+/** Its token was replaced: the install lines are asked for again with the new one. @param {number} id */
+export function forgetRunnerInstall(id) {
+  installs.delete(id);
+}
+
 /** CI's Set up: the runner agent's install lines with this row's token (one per OS this PC runs CI for), until it connects. @param {MachineRow} m @param {() => void} redraw */
-function runnerInstall(m, redraw) {
+export function runnerInstall(m, redraw) {
   const got = installs.get(m.id);
   if (!got) {
     installs.set(m.id, {});

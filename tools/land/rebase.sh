@@ -7,10 +7,38 @@
 #   Regenerate-files: <the files it writes, as .gitattributes patterns, space-separated>
 # numbers_git's merges take main's side of them (the citadel-regen driver), early checks too; after the rebase each
 # command runs again, its output committed (regen_run). Another file's conflict stops as before. It holds the
-# line (QUEUE_HOLD). Land and --into only; the prompt baseline is built in. shortcut: a modify/delete conflict
-# in a declared file, or a merge= attribute on one, still stops; a hand edit to one is lost if main changed it.
+# line (QUEUE_HOLD). Land and --into only; the prompt baseline is built in. A repo .gitattributes merge=<driver> on a
+# declared file outranks citadel-regen, so each driver one names gets a stand-in (regen_overrides): the
+# declared file keeps main's side, any other gets that driver. shortcut: a modify/delete conflict in a declared file, or a
+# plain merge or -merge on one, still stops; a hand edit to one is lost if main changed it.
+# regen_overrides <attribute> <trees...>: regen_over's git -c settings, one per merge driver the .gitattributes files in
+# those trees and info/attributes name. git expands each as it would the driver: it keeps %A for a file <attribute> is
+# set on and runs the driver as configured on any other (git's own text, union or binary merge when none is). Twin:
+# the kit's template land.sh.
+regen_overrides() {
+  local attr=$1 t m o p d c
+  shift
+  while read -r d; do
+    c=$(git config --get "merge.$d.driver") || case $d in
+      binary) c=false ;;
+      union) c='git merge-file --union --marker-size=%L %A %O %B' ;;
+      *) c='git merge-file --marker-size=%L %A %O %B' ;;
+    esac
+    regen_over+=(-c "merge.$d.driver=[ \"\$(git check-attr -z $attr -- %P | tr '\\0' '\\n' | sed -n 3p)\" = set ] || {
+$c
+}")
+  done < <({
+    for t in "$@"; do
+      while IFS=$'\t' read -r -d '' m p; do
+        read -r m _ o <<<"$m"
+        case $m:/$p in 1006??:*/.gitattributes) git cat-file blob "$o" ;; esac
+      done < <(git ls-tree -r -z "$t")
+    done
+    cat "$(git rev-parse --path-format=absolute --git-common-dir)/info/attributes" 2>/dev/null
+  } | grep -oE '(^|[[:space:]])merge=[A-Za-z0-9_-]+' | sed 's/.*merge=//' | sort -u | grep -vxE 'land-regen|land-ship|citadel-regen|citadel-numbers')
+}
 regen_setup() {
-  regen_cmds=() regen_pats=() regen_attrs=''
+  regen_cmds=() regen_pats=() regen_attrs='' regen_over=()
   if [[ $mode = land || $mode = into ]]; then
     regen_from=main
     [ "$mode" = land ] || regen_from=refs/heads/$build
@@ -31,6 +59,7 @@ regen_setup() {
       regen_attrs=$(git rev-parse --absolute-git-dir)/land-regen.attributes
       { cat "$tools/ship-numbers.attributes"; printf '%s citadel-regen merge=citadel-regen\n' "${regen_pats[@]}"; } >"$regen_attrs.$$"
       mv -f "$regen_attrs.$$" "$regen_attrs"
+      regen_overrides citadel-regen main HEAD
     fi
   fi
   # What to do about a conflict: a stopped rebase or merge, and the early check below.

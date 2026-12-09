@@ -524,6 +524,12 @@ async function main(argv: string[]): Promise<number> {
       say(`the CI run ended ${run.conclusion} before the command finished (${run.html_url}); nothing more runs here`);
       return 1;
     }
+    if (out.code !== 0) {
+      // Peek #1203: a script that died at once (a merge-base with main in a one-commit checkout) exited 1 with no word of why.
+      const where = `${job?.runner_name ?? 'its runner'}${os === 'windows' ? ' (Windows, under Git Bash)' : ''}`;
+      if (out.lines.some((l) => l.trim())) say(`the command exited ${out.code} on ${where}: ${run.html_url}`);
+      else say(`the command exited ${out.code} on ${where} and printed nothing: ${run.html_url} has the runner's setup. The runner has only the snapshot commit and the history the workflow's checkout fetched (all of it with fetch-depth: 0) and none of the caller's environment`);
+    }
     return out.code;
   } catch (e) {
     // Once the run completed it never runs here: a read that failed after that can't tell whether the command ran on

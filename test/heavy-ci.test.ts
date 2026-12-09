@@ -122,6 +122,7 @@ else if (url.endsWith('/runs/7')) {
   process.stderr.write('HTTP 502: Bad Gateway\\n'); process.exit(1);
 } else if (url.endsWith('/runs/7/jobs')) out({ jobs: [{ id: 9, runner_name: mode === 'queued' ? null : 'ci-r-1', started_at: '2026-11-20T10:00:00Z', completed_at: '2026-11-20T10:00:' + (process.env.FAKE_GH_TOOK || '00') + 'Z' }] });
 else if (url.endsWith('/jobs/9/logs') && !escapes) { process.stderr.write('the response contains terminal escape sequences; pass --allow-escape-sequences to output it anyway\\n'); process.exit(1); }
+else if (url.endsWith('/jobs/9/logs') && mode === 'silent') out(['2026-11-20T10:00:01Z ${BEGIN}', '2026-11-20T10:00:02Z ', '2026-11-20T10:00:03Z ${END}1 ==='].join('\\n'));
 else if (url.endsWith('/jobs/9/logs')) out(['2026-11-20T10:00:00Z \x1b[36;1mset -e\x1b[0m', '2026-11-20T10:00:01Z ${BEGIN}', '2026-11-20T10:00:02Z hello from CI', '2026-11-20T10:00:03Z ${END}3 ==='].join('\\n'));
 else { process.stderr.write('fake gh: no ' + url + '\\n'); process.exit(1); }
 `;
@@ -604,4 +605,16 @@ test("a killed citadel-heavy frees the repo's CI turn at once, and its heavy-ci.
       }
     }
   }
+});
+
+test("a command that fails on CI and prints nothing says where it ran, with the run's log, and what a CI checkout lacks (Peek #1203)", () => {
+  // Peek #1203, Dec 2: tools/test-touched.sh exited 1 in 0.3 s on a Windows pool runner, its checkout one commit deep, and the minion saw no word.
+  const r = repo();
+  const res = run(r, 'silent');
+  assert.equal(res.status, 1, res.stderr);
+  assert.equal(res.stdout, '');
+  assert.match(res.stderr, /the command exited 1 on ci-r-1 and printed nothing: https:\/\/github.com\/o\/r\/actions\/runs\/7/);
+  assert.match(res.stderr, /fetch-depth: 0/);
+  const loud = run(r, 'ok');
+  assert.match(loud.stderr, /the command exited 3 on ci-r-1: https:\/\/github.com\/o\/r\/actions\/runs\/7\n/, 'a failure with output names its run too');
 });

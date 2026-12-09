@@ -109,12 +109,19 @@ export function roomOn(paths: string[], mainRef = 'main') {
     console.error(`size room: ${mainRef} is not a commit here`);
     return 2;
   }
-  if (show(mainRef, LIST) === null) return 0;
+  if (show(mainRef, LIST) === null) {
+    console.log(`size room: ${mainRef} has no ${LIST}, so no file has a size limit`);
+    return 0;
+  }
   const at = sizesAt(mainRef);
   for (const p of paths) {
     const text = show(mainRef, p);
     if (text === null) {
       console.log(`size room: ${p}: not on ${mainRef}`);
+      continue;
+    }
+    if (!at.roots.some((r) => p.startsWith(`${r}/`)) || !at.code.test(p.slice(p.lastIndexOf('/') + 1))) {
+      console.log(`size room: ${p}: not size-checked (outside the budget's folders or file types)`);
       continue;
     }
     const lines = text.split('\n').length - 1;

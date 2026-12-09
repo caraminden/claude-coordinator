@@ -228,7 +228,7 @@ const RAW = ['--binary', '--no-color', '--no-ext-diff', '--no-textconv', '--no-r
 /** What a checkout or restore that writes the index throws away (staged, then unstaged), or one that writes only the worktree (unstaged only). */
 const parts = (head: boolean) => (head ? [['staged', '--cached'], ['unstaged']] : [['unstaged']]);
 /** An unknown word as the command wrote it: `$F/a.txt`, or `$(…)` for a substitution. */
-const shownWord = (w: Word) => (w.tmpl ?? w.text).replace(/\0([A-Za-z_]\w*)?\0/g, (_, n) => (n ? `$${n}` : '$(…)'));
+const shownWord = (w: Word) => (w.tmpl ?? w.text).replace(/\0([A-Za-z_]\w*)?\0/g, (_, n) => (n && !n.startsWith('__cut') ? `$${n}` : '$(…)')); // a ${f%.x} cut (#2695) shows as before
 const shq = (p: string) => (/^[\w./@:+=-]+$/.test(p) ? p : `'${p.replace(/'/g, "'\\''")}'`);
 
 /** Each listed path with its mode, from `git ls-files -s -z` or `git ls-tree -r -z`: a NUL-ended `<mode> ...\t<path>` per entry. */

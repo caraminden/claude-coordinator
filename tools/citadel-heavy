@@ -323,10 +323,24 @@ if [ -n "$hasci" ] && [ ${#back[@]} -eq 0 ]; then
   # shortcut: this wait writes no wait-* file, so Citadel shows the minion as running, not waiting; add one if people ask.
   key=${slug//\//-} n=${CITADEL_HEAVY_CI_SLOTS:-1} cislot= ciwaited=none
   # CITADEL_HEAVY_GITHUB=1 (#2200): on GitHub's own runners, which hold none of the scheme's PCs, so no turn to wait for.
-  if [ "${CITADEL_HEAVY_GITHUB:-}" != 1 ] && command -v flock >/dev/null && mkdir -p "$dir" 2>/dev/null; then
+  # The line (Peek #1249: ~25 jobs each polling the lock, so whoever looked first went next and some waited 2 h): each
+  # waiter leaves a ticket named by when it came, in ci-<key>.line, and only the first $n tickets try for a turn. A ticket
+  # is freshened at every look; one CITADEL_HEAVY_HEAD_STALE s (60) old is a waiter killed past its trap, and goes.
+  # shortcut: a copy pinned in a turn from before the line polls without a ticket and can go ahead of it; gone once those turns end.
+  if [ "${CITADEL_HEAVY_GITHUB:-}" != 1 ] && command -v flock >/dev/null && mkdir -p "$dir/ci-$key.line" 2>/dev/null; then
+    line=$dir/ci-$key.line
+    ticket=$line/$t0.$$.$RANDOM
+    trap 'rm -f "$ticket"' EXIT
     told=-60
     until [ -n "$cislot" ]; do
-      for ((i = 0; i < n; i++)); do
+      touch "$ticket" 2>/dev/null
+      now=$(date +%s) ahead=0
+      for f in "$line"/*; do
+        m=$(stat -c %Y "$f" 2>/dev/null) || continue
+        if [ $((now - m)) -ge "${CITADEL_HEAVY_HEAD_STALE:-60}" ]; then rm -f "$f"; continue; fi
+        [[ ${f##*/} < ${ticket##*/} ]] && ahead=$((ahead + 1))
+      done
+      for ((i = 0; ahead < n && i < n; i++)); do
         exec 5<>"$dir/ci-$key-$i"
         if flock -n 5; then cislot=$i; break; fi
         exec 5>&-
@@ -334,11 +348,13 @@ if [ -n "$hasci" ] && [ ${#back[@]} -eq 0 ]; then
       [ -z "$cislot" ] || break
       ciwaited=turn
       if [ $((SECONDS - told)) -ge 60 ]; then
-        say "$slug already has $n heavy job(s) on CI, so this waits here for its turn (it costs perigee nothing): $(cat "$dir/ci-$key-"*.who 2>/dev/null | head -n 3 | tr '\n' ';')"
+        say "$slug already has $n heavy job(s) on CI, so this waits here for its turn, $ahead ahead of it in line (it costs perigee nothing): $(cat "$dir/ci-$key-"*.who 2>/dev/null | head -n 3 | tr '\n' ';')"
         told=$SECONDS
       fi
       sleep "$poll"
     done
+    rm -f "$ticket"
+    trap - EXIT
     printf '%s: %s (since %s, pid %s)\n' "$who" "$what" "$(date +%H:%M)" "$$" >"$dir/ci-$key-$cislot.who" 2>/dev/null
   fi
   t1=$(us) fell=$(mktemp) ran=$(mktemp) held=$(mktemp)

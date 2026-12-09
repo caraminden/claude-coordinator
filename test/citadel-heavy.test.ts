@@ -849,13 +849,15 @@ function elsewhere(env: NodeJS.ProcessEnv) {
     room = join(root, `builds-room-${n}`),
     ci = join(root, `ci-on-${n}`),
     ciRan = join(root, `ci-ran-${n}`),
-    ciBack = join(root, `ci-back-${n}`);
+    ciBack = join(root, `ci-back-${n}`),
+    ciOrder = join(root, `ci-order-${n}`),
+    ciHold = join(root, `ci-hold-${n}`);
   mkdirSync(bin);
   writeFileSync(
     join(bin, 'citadel-node'),
     `#!/bin/sh
 case "$1" in
-  *heavy-ci.ts) [ -e '${ci}' ] || exit 1; [ "$2" = --repo ] && { echo o/r; exit 0; }; touch '${ciRan}'; [ -e '${ciBack}' ] && { echo none >"$CITADEL_HEAVY_FALLBACK_FILE"; exit 120; }; exit 0 ;;
+  *heavy-ci.ts) [ -e '${ci}' ] || exit 1; [ "$2" = --repo ] && { echo o/r; exit 0; }; touch '${ciRan}'; echo "$CITADEL_HEAVY_WHO" >>'${ciOrder}'; i=0; while [ -e '${ciHold}' ] && [ $i -lt 600 ]; do sleep 0.05; i=$((i + 1)); done; [ -e '${ciBack}' ] && { echo none >"$CITADEL_HEAVY_FALLBACK_FILE"; exit 120; }; exit 0 ;;
   *heavy-builds.ts) shift; echo "$*" >>'${log}'
     case " $* " in *" --place-only "*) [ -e '${room}' ]; exit $? ;; esac
     if [ -e '${room}' ]; then printf "Josh's PC" >"$CITADEL_HEAVY_ON_FILE"; echo 3 >"$CITADEL_HEAVY_RAN_FILE"; echo remote-out; exit 7; fi
@@ -866,7 +868,8 @@ exec node "$@"
     { mode: 0o755 },
   );
   const asked = () => (existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : []);
-  return { env: { ...env, CITADEL_HEAVY_HERE: undefined, COORDINATOR_API: 'http://citadel.invalid', CITADEL_HEAVY_REPLACE_S: '0', PATH: `${bin}:${process.env.PATH}` }, asked, room, ci, ciRan, ciBack };
+  const ciRuns = () => (existsSync(ciOrder) ? readFileSync(ciOrder, 'utf8').trim().split('\n') : []);
+  return { env: { ...env, CITADEL_HEAVY_HERE: undefined, COORDINATOR_API: 'http://citadel.invalid', CITADEL_HEAVY_REPLACE_S: '0', PATH: `${bin}:${process.env.PATH}` }, asked, room, ci, ciRan, ciBack, ciRuns, ciHold };
 }
 
 test("with a machine's Builds role free it runs there: its output and status come back, and the history says on:<machine>", () => {
@@ -1178,5 +1181,31 @@ test("a stale switch file, a priority job or no minion's token never asks the se
     for (const f of [stale, first, none, off]) assert.equal(historyOf(f.dir)[0]!.length, 10, 'a plain history line');
   } finally {
     await s.stop();
+  }
+});
+
+// Peek #1249 (Dec 4): with about 25 jobs waiting for one repo's CI turn, each polled the turn's lock on its own clock, so
+// whoever looked first after it freed went next and some waited over 2 h. They go in the order they came.
+test("jobs waiting for a repo's CI turn take it in the order they came, not whoever looks first", async () => {
+  const { env } = folder(1);
+  const e = elsewhere(env);
+  writeFileSync(e.ci, '');
+  writeFileSync(e.ciHold, ''); // the first job holds the turn until the test lets go
+  const jobs = [job(e.env, 'first', 'true')];
+  try {
+    await until('the first job holding the CI turn', () => e.ciRuns().length === 1);
+    for (let i = 1; i <= 5; i++) {
+      const j = job(e.env, `waiter ${i}`, 'true');
+      jobs.push(j);
+      await until(`waiter ${i} in line`, () => /waits here for its turn/.test(j.err()));
+    }
+    assert.match(jobs[5].err(), /4 ahead of it in line/);
+    rmSync(e.ciHold);
+    for (const j of jobs) assert.equal(await j.done, 0, j.err());
+    assert.deepEqual(e.ciRuns(), ['first', 'waiter 1', 'waiter 2', 'waiter 3', 'waiter 4', 'waiter 5']);
+    assert.deepEqual(readdirSync(join(env.CITADEL_HEAVY_DIR, 'ci-o-r.line')), [], 'no ticket left behind');
+  } finally {
+    rmSync(e.ciHold, { force: true });
+    for (const j of jobs) await j.done;
   }
 });

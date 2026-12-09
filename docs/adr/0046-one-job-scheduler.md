@@ -59,9 +59,10 @@ shared folder. Widens ADR 0045 (one runner pool) from CI jobs to every kind of j
   GPU jobs, screen sessions and its owner's turns book there, and a scheme's refused starts are counted per scheme on
   each machine. The balancer no longer cuts a machine's turn workers for CI, and CI's limit on a PC no longer falls 3
   threads a turn: both draw on the PC's measured room. A saved `scheduler` key in a machine's manners is ignored.
-  The first week's 112 turn starts past perigee's count were a counting gap, not over-starts: 61 were quick-lane turns
-  (#1986, up to 2 past the size by design), 39 started beside one (the line keeps lane turns out of its count), 11
-  while a schedule's turn sat 55 hours on an approval card (its worker lent back, #1916), and 1 in S1's known clock skew.
+  The first week's 112 turn starts past perigee's count were none of them unplanned: 61 were quick-lane turns, which
+  go up to 2 past the size by design (#1986; Cara, 2026-11-29, "Keep them"), and 51 were a counting gap: 39 started
+  beside a quick-lane turn (the line keeps lane turns out of its count), 11 while a schedule's turn sat 55 hours on an
+  approval card (its worker lent back, #1916), and 1 in S1's known clock skew.
 - **Perigee's turns go by its turn count.** On perigee a turn starts while its turn line has a worker free, not by
   threads; builds and CI there keep the room rule. A quick-lane turn in its first minutes is beside that count.
 - **A build is judged where its turn runs.** A build's ask names its turn's place, so the watcher no longer sends a

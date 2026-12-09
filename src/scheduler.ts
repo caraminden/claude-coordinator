@@ -532,13 +532,8 @@ export function place(i: PlaceIn): Answer[] {
     return { state: 'waiting', at: best, hold: best, why: `${room}; nothing smaller starts there meanwhile${away}`, ...owner };
   };
 
-  /** A turn's own PC goes before perigee once perigee is down to its last share of turn room, or other people's turns hold more than half of it. */
-  const spills = (a: Ask, perigee: readonly Room[]) =>
-    perigee.every((r) => {
-      const limit = limitOf(r, 'turn');
-      const count = r.kinds.get('turn')?.count ?? 0;
-      return spillsAt({ jobs: r.p.takes.turn!.jobs, count, mine: r.turns.get(a.asker.person ?? null) ?? 0, ...(limit > 0 && limit < Infinity ? { free: freeOf(r, 'turn'), limit } : {}) });
-    });
+  /** A turn's own PC goes before perigee once perigee is down to its last share of turns, or other people's turns hold more than half of it: by its turn count, not its threads, as the turn line (Cara, 2026-12-08, "Turn line's count decides"). */
+  const spills = (a: Ask, perigee: readonly Room[]) => perigee.every((r) => spillsAt({ jobs: r.p.takes.turn!.jobs, count: r.kinds.get('turn')?.count ?? 0, mine: r.turns.get(a.asker.person ?? null) ?? 0 }));
 
   let k = 0;
   const one = (ask: Ask, rung: number): Answer => {

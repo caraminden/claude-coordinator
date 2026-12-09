@@ -224,7 +224,10 @@ export class SchedGate {
     if (!mj) return false;
     const build = job.key.startsWith('build:');
     const key = String(mj.id);
-    return this.ask([{ kind: build ? 'build' : 'gpu', key, machine, scheme: mj.project_id, size: job.size, since: mj.created_at, first: !!job.first, needs: build ? {} : { gpu: true }, seq: mj.id }]).get(key) === null;
+    // A build over the machine's builds cap starts there only alone (src/heavy-builds.ts buildRoom): it books the cap, or the scheduler refuses it forever.
+    const most = build ? this.d.places().find((p) => p.id === `m${machine}`)?.takes.build?.threads : undefined;
+    const size = most ? Math.min(job.size, most) : job.size;
+    return this.ask([{ kind: build ? 'build' : 'gpu', key, machine, scheme: mj.project_id, size, since: mj.created_at, first: !!job.first, needs: build ? {} : { gpu: true }, seq: mj.id }]).get(key) === null;
   }
 
   /**

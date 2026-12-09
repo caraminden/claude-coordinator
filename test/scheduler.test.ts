@@ -304,6 +304,8 @@ test('a turn starts on perigee while it has clear room, and on its own PC once p
   assert.deepEqual(where(place({ asks: [turnOf(1), turnOf(2)], places: [perigee(8, running(6, 1)), desktop()], now: NOW })), { t1: 'm7', t2: 'perigee' });
   // Other people's turns hold more than half of it (5 of 8): hers moves to her PC first.
   assert.deepEqual(where(place({ asks: [turnOf(1)], places: [perigee(8, running(5, 2)), desktop()], now: NOW })), { t1: 'm7' });
+  // Its threads don't decide, its turn count does (Cara, 2026-12-08, "Turn line's count decides"): CI filling perigee's threads keeps hers there, as the turn line does.
+  assert.deepEqual(where(place({ asks: [turnOf(1)], places: [perigee(8, [...running(1, 2), { kind: 'ci', size: 26 }]), desktop()], now: NOW })), { t1: 'perigee' });
   // Her own five do not.
   assert.deepEqual(where(place({ asks: [turnOf(1)], places: [perigee(8, running(5, 1)), desktop()], now: NOW })), { t1: 'perigee' });
   // A machine runs only its owner's turns: at perigee's size Josh's waits, and says why; it never goes past.

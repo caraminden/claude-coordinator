@@ -173,6 +173,16 @@ test("a build or GPU job on a machine books under its job's id and its kind, the
   assert.equal(w.gate.machineJob(1, { key: 'build:16', size: 4 }, undefined), false, 'a job gone from the store never starts');
 });
 
+test("a build over the machine's builds cap, which the builds lane lets start only alone, books the cap rather than waiting forever", () => {
+  // The desktop's builds may use 8 threads; the lane has already checked no other build runs there.
+  const w = world();
+  assert.equal(w.gate.machineJob(1, { key: 'build:17', size: 12 }, { id: 17, project_id: PEEK, created_at: NOW - MIN }), true);
+  assert.deepEqual(
+    w.booked.map((b) => [b.key, b.size]),
+    [['17', 8]],
+  );
+});
+
 test("bad slots on a machine (Cara, 2026-11-29): 3 refused starts in a row skip that scheme's jobs there for 15 min, then one retry; CI health is red for that scheme only, and only its own start clears it", async () => {
   const gate = { ask: (asks: readonly GateAsk[]) => new Map(asks.map((a) => [a.key, null])), release: () => {}, moved: () => {}, held: () => {}, screensHeld: () => new Set<number>() };
   const w = poolWorld({ gate });

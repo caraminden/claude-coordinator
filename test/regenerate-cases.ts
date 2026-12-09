@@ -131,7 +131,7 @@ export function regenerateCases(side: Side) {
     const r = side.setup();
     git(r.main, 'config', 'merge.both.driver', 'test %P = notes.md && cat %B >>%A');
     const base = { 'a.txt': 'one\n', 'b.txt': 'bee\n', 'notes.md': 'note\n', 'log.md': 'a\n' };
-    write(git, r.main, { ...base, '.gitattributes': '*.txt merge=gen\nnotes.md merge=both\nlog.md merge=union\n' }, 'base files');
+    write(git, r.main, { ...base, '.gitattributes': '*.txt merge=gen.map\nnotes.md merge=both\nlog.md merge=union\n' }, 'base files');
     git(r.wt, 'merge', '-q', '--ff-only', 'main');
     write(git, r.wt, { 'a.txt': 'ONE\n', 'b.txt': 'BEE\n', 'notes.md': 'note\nbranch\n', 'log.md': 'a\nb\n' }, '#1: format the txt files', declare(FMT, '*.txt'));
     write(git, r.main, { 'a.txt': 'one\ntwo\n', 'notes.md': 'note\nmain\n', 'log.md': 'a\nc\n' }, 'main: two, a note and a log line');

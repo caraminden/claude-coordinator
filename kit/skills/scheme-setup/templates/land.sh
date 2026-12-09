@@ -1479,7 +1479,7 @@ $c
       done < <(git ls-tree -r -z "$t")
     done
     cat "$(git rev-parse --path-format=absolute --git-common-dir)/info/attributes" 2>/dev/null
-  } | grep -oE '(^|[[:space:]])merge=[A-Za-z0-9_-]+' | sed 's/.*merge=//' | sort -u | grep -vxE 'land-regen|land-ship|citadel-regen|citadel-numbers')
+  } | grep -oE '(^|[[:space:]])merge=[^[:space:]]+' | sed 's/.*merge=//' | grep -xE '[A-Za-z0-9._-]+' | sort -u | grep -vxE 'land-regen|land-ship|citadel-regen|citadel-numbers')
 }
 if [[ $mode = land || $mode = into ]] && [ -z "$verify" ]; then
   regen_from=$BRANCH

@@ -1475,7 +1475,7 @@ $c
     for t in "$@"; do
       while IFS=$'\t' read -r -d '' m p; do
         read -r m _ o <<<"$m"
-        case $m:/$p in 1006??:*/.gitattributes) git cat-file blob "$o" ;; esac
+        case $m:/$p in 1006??:*/.gitattributes) git cat-file blob "$o" && echo ;; esac # echo: a last line with no newline
       done < <(git ls-tree -r -z "$t")
     done
     cat "$(git rev-parse --path-format=absolute --git-common-dir)/info/attributes" 2>/dev/null

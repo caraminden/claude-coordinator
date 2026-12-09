@@ -55,6 +55,9 @@ test('judging inits records the last good version and marks a bad one, whose err
   assert.match(text ?? '', /back to [^.]*2\.1\.339/);
   const seen = store.getSetting<ClaudeVersions>(CLAUDE_VERSIONS_KEY)!;
   assert.equal(seen.good, '2.1.339');
+  store.setSetting(CLAUDE_VERSIONS_KEY, {});
+  assert.match(judgeInit(store, bare('2.1.360'), true) ?? '', /newest older one/, 'with no good version yet it says turns go back to an older one, as turnClaude does');
+  store.setSetting(CLAUDE_VERSIONS_KEY, seen);
   const machine = judgeInit(store, bare('2.1.350'), false);
   assert.match(machine ?? '', /2\.1\.350/);
   assert.match(machine ?? '', /on a machine/);

@@ -49,7 +49,10 @@ export function judgeInit(store: Store, ev: ClaudeEvent, perigee: boolean): stri
   const what = `This turn started without ${missing.join(', ')}: Claude Code ${version} looks to run \`claude -p\` in bare mode, so its hooks (the tripwire), CLAUDE.md and the person's login may be off too.`;
   if (!perigee) return `${what} It ran on a machine, whose own Claude Code needs going back by hand.`;
   if (!seen.bad?.[version]) store.setSetting(CLAUDE_VERSIONS_KEY, { ...seen, bad: { ...seen.bad, [version]: { at: Date.now(), missing } } });
-  const back = seen.good && seen.good !== version ? `New turns go back to Claude Code ${seen.good}, the last version whose turns started whole, until a newer one does.` : 'No earlier version has started a whole turn here yet, so turns stay on it: tell the Citadel Taskmaster.';
+  const back =
+    seen.good && seen.good !== version
+      ? `New turns go back to Claude Code ${seen.good}, the last version whose turns started whole, until a newer one does.`
+      : 'No version has started a whole turn here yet, so new turns go back to the newest older one installed, untried; with none, they stay on it: tell the Citadel Taskmaster.';
   return `${what} ${back}`;
 }
 

@@ -37,10 +37,13 @@ export function forgetRunnerInstall(id) {
 export function runnerInstall(m, redraw) {
   const got = installs.get(m.id);
   if (!got) {
-    installs.set(m.id, {});
+    const mine = {};
+    installs.set(m.id, mine);
+    // A token replaced meanwhile took this entry out: its late answer is the old token and is dropped.
+    const keep = (/** @type {{ token?: string, url?: string, failed?: string }} */ v) => installs.get(m.id) === mine && installs.set(m.id, v);
     api(`api/machines/${m.id}/token`)
-      .then((/** @type {{ token: string, agent_url: string }} */ r) => installs.set(m.id, { token: r.token, url: r.agent_url }))
-      .catch((/** @type {Error} */ err) => installs.set(m.id, { failed: err.message }))
+      .then((/** @type {{ token: string, agent_url: string }} */ r) => keep({ token: r.token, url: r.agent_url }))
+      .catch((/** @type {Error} */ err) => keep({ failed: err.message }))
       .finally(redraw);
   }
   if (got?.failed) return h('p', { class: 'cui-notice', 'data-tone': 'danger' }, `Couldn't get the install command: ${got.failed} `, h('button', { type: 'button', class: 'secondary small', onclick: () => (installs.delete(m.id), redraw()) }, 'Try again'));

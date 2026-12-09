@@ -337,6 +337,7 @@ async function newMachineToken(m) {
   shownTokens.delete(m.id); // the old one stopped working
   forgetWorkerLink(m.id);
   forgetRunnerInstall(m.id);
+  renderMachineList(); // a machines broadcast may have redrawn Set up with the old token before this reply came
   view.machineToken = setupFor(machine, token, agent_url, runner_os);
   renderMachineSetup();
   document.getElementById('machine-setup')?.scrollIntoView({ block: 'nearest' });

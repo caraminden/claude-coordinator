@@ -133,7 +133,7 @@ import { acceptsGzip, connection, framedWithApps, front, HttpError, isSecure, js
 import { publishLive } from './src/reader-live.ts';
 import { KIT_FILE, listenThroughFront, readyFile, staticAnswer, stampServerTime, upgrades, type Statics } from './src/front.ts';
 import { shellOff } from './src/shell.ts';
-import { agentRoutes, dropRemoved } from './src/routes/machines.ts';
+import { agentRoutes, dropRemoved, withMeter } from './src/routes/machines.ts';
 import { CiNumbers } from './src/ci-numbers.ts';
 import { readRetro } from './src/land-reds.ts';
 import { CodeCounts, countApart } from './src/code-counts.ts';
@@ -500,14 +500,14 @@ function broadcast(msg: object) {
   const data = `data: ${JSON.stringify(msg)}\n\n`;
   const scope = messageScope(store, msg);
   // The machines list goes to everyone, each person's cut to the machines they manage (#306).
-  const machineList = (msg as { type?: string }).type === 'machines' ? (msg as { machines: ReturnType<MachineRelay['list']> }).machines : null;
+  const machineList = (msg as { type?: string }).type === 'machines' ? withMeter((msg as { machines: ReturnType<MachineRelay['list']> }).machines, pcMeter.views()) : null;
   for (const [res, who] of clients) {
     // Drop clients that stopped reading rather than buffering for them forever.
     if (res.writableLength > MAX_CLIENT_BACKLOG) {
       clients.delete(res);
       res.destroy();
     } else if (mayReceive(store, who, scope) && (!('payer' in msg) || runner.payerOf(who.uid) === (msg as { payer: number | null }).payer) && (!('to' in msg) || who.uid === (msg as { to: number }).to)) {
-      res.write(machineList && !who.admin ? `data: ${JSON.stringify({ ...msg, machines: machinesFor(who, machineList) })}\n\n` : data);
+      res.write(machineList ? `data: ${JSON.stringify({ ...msg, machines: machinesFor(who, machineList) })}\n\n` : data);
     }
   }
 }

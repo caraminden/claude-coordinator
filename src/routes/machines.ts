@@ -22,6 +22,7 @@ import { POOLED_WINDOWS } from '../machine-pick.ts';
 import { askedMachine, folderNeeded, schemeFolder } from '../folder-asks.ts';
 import { SERVER_TOOLS, serverToolKey, type ServerTool } from '../server-tools.ts';
 import type { Machine, Project, Ticket } from '../db.ts';
+import type { Session } from '../auth.ts';
 import { hostReach, startedLine } from '../host-reach.ts';
 import { cleanCaps, isRole, ROLE_NAMES, ROLES, type Role, type RoleRow, roleCannot } from '../machine-roles.ts';
 import { pausedRoles, setPaused, unpause } from '../machine-pause.ts';
@@ -702,6 +703,35 @@ async function postToolSession({ req, res, app, caller, params }: Ctx) {
   return json(res, 202, {});
 }
 
+/** A machine row as the Machines page gets it, everywhere it sends one: GET and every stream send share this, so the meter part never drops. */
+export function withMeter<T extends { id: number }, V>(rows: T[], meter: Map<number, V> | undefined): (T & { meter: V | null })[] {
+  return rows.map((m) => ({ ...m, meter: meter?.get(m.id) ?? null }));
+}
+
+/**
+ * Others' computers lent to schemes this person can see, for the "Lent to your schemes by others" line: names, owner,
+ * role names and scheme ids only, because machinesFor keeps the full rows to their owners and admins (#306).
+ */
+export function lentRows(
+  who: Pick<Session, 'uid' | 'admin'>,
+  rows: { id: number; name: string; owner_id: number | null; created_by?: string | null; roles?: { name: string; on: boolean; projects: number[] }[] }[],
+  canSee: (projectId: number) => boolean,
+  ownerName: (id: number) => string | undefined,
+): { id: number; name: string; owner: string; roles: { name: string; projects: number[] }[] }[] {
+  return rows
+    .filter((m) => m.owner_id !== who.uid)
+    .map((m) => ({
+      id: m.id,
+      name: m.name,
+      owner: (m.owner_id !== null ? ownerName(m.owner_id) : undefined) ?? m.created_by ?? 'someone',
+      roles: (m.roles ?? [])
+        .filter((r) => r.on)
+        .map((r) => ({ name: r.name, projects: r.projects.filter(canSee) }))
+        .filter((r) => r.projects.length),
+    }))
+    .filter((m) => m.roles.length);
+}
+
 export const machineRoutes: Route[] = [
   {
     method: 'POST',
@@ -940,13 +970,25 @@ export const machineRoutes: Route[] = [
     ...people,
     handler: ({ res, app, session }) => {
       // Each PC's card carries what it adds (friends' PCs F6): its week's jobs and hours, and the replay's estimates.
-      const meter = app.meter?.views();
+      json(res, 200, withMeter(machinesFor(session, app.machines.list()), app.meter?.views()));
+    },
+  },
+  // Others' computers lent to the schemes this person is in: a narrow view, since a member's /api/machines holds only their own.
+  {
+    method: 'GET',
+    path: '/api/machines/lent',
+    ...people,
+    handler: ({ res, app, session }) =>
       json(
         res,
         200,
-        machinesFor(session, app.machines.list()).map((m) => ({ ...m, meter: meter?.get(m.id) ?? null })),
-      );
-    },
+        lentRows(
+          session,
+          app.machines.list(),
+          (id) => app.store.canSee(session, id),
+          (id) => app.store.getUser(id)?.name,
+        ),
+      ),
   },
   {
     method: 'POST',

@@ -19,7 +19,8 @@ import { testBoxPart } from './test-box-part.js';
 /** @typedef {() => void} Redraw */
 /** @typedef {{ cores: number, cpu: number, runners: number, wsl: number | null, vms: Record<string, number> }} PcNow one PC's load now (src/ci-load.ts PcView.now) */
 /** @typedef {import('./types/ci.js').CiPoolMachine} CiPoolMachine */
-/** @typedef {{ pcs: { host: string, now: PcNow | null }[], pool: WorkerMachine[], ci?: CiPoolMachine[] }} Live what api/ci-desktop, api/workers and api/ci/pool last said */
+/** @typedef {{ pcs: { host: string, now: PcNow | null }[], pool: WorkerMachine[], ci?: CiPoolMachine[], lent?: LentMachine[] }} Live what api/ci-desktop, api/workers, api/ci/pool and api/machines/lent last said */
+/** @typedef {{ id: number, name: string, owner: string, roles: { name: string, projects: number[] }[] }} LentMachine another person's computer lent to schemes the viewer is in (GET /api/machines/lent) */
 
 /** The roles a PC lends to its owner's schemes, in the page's order (spec section 3). @type {MachineRoleKey[]} */
 export const SHARED_ROLES = ['ci', 'builds', 'screen', 'gpu', 'tools'];
@@ -300,6 +301,20 @@ function chooseRows(m, redraw, tools) {
   return h('div', { class: 'mcard-choose', role: 'group', 'aria-label': `What ${m.name} shares` }, ...rows);
 }
 
+/**
+ * The CPU percent each of me and schemes has on a PC now. WSL's utility VM (the bare-GUID guest) is WSL itself, where
+ * turns run: it counts as me, not as a scheme's VM. Both views of WSL are one thing, so me takes the larger.
+ * @param {PcNow | null} pc @param {boolean} screenOn
+ * @returns {{ me: number | null, us: number | null }}
+ */
+export function splitShares(pc, screenOn) {
+  if (!pc) return { me: null, us: null };
+  const vms = Object.entries(pc.vms ?? {});
+  const guest = vms.filter(([n]) => GUID.test(n)).reduce((a, [, x]) => a + x, 0);
+  const own = vms.filter(([n]) => !GUID.test(n)).reduce((a, [, x]) => a + x, 0);
+  return { me: pc.wsl != null || guest ? Math.max(pc.wsl ?? 0, guest) : null, us: pc.runners + (screenOn ? own : 0) };
+}
+
 /** How its threads split now: me (turns' threads), schemes (CI runners and VMs, from its samples) and free. @param {MachineRow} m @param {PcNow | null} pc */
 function splitBar(m, pc) {
   if (away(m)) return null; // nothing live to split
@@ -311,10 +326,10 @@ function splitBar(m, pc) {
   const screenOn = !!roleOf(m, 'screen')?.on;
   /** Its share of the PC now, in threads. @param {number | null | undefined} pct */
   const threads = (pct) => (pc && total && pct != null ? Math.round((pct / 100) * total) : null);
-  const usPct = pc ? pc.runners + (screenOn ? Object.values(pc.vms).reduce((a, x) => a + x, 0) : 0) : null;
+  const { me, us } = splitShares(pc, screenOn);
   // Me is WSL's CPU, where turns run; a PC whose turns don't run in WSL has no live number for them, so they count as other.
   // shortcut: Linux CI runners inside WSL count in both WSL and runners (schemes take theirs first); split them once the runner agent reports WSL's own.
-  const parts = threadParts({ total, busy: threads(pc?.cpu), me: threads(pc?.wsl), us: threads(usPct), meOn, usOn });
+  const parts = threadParts({ total, busy: threads(pc?.cpu), me: threads(me), us: threads(us), meOn, usOn });
   if (!parts.length || !total) return null;
   const word = { me: 'me', us: 'schemes', other: 'other', free: 'free' };
   const bar = h(
@@ -712,24 +727,24 @@ export const ownerName = (m, live) => live?.pool.find((p) => p.id === m.id)?.own
  */
 export function lentLine(machines, live = null) {
   const names = new Map((view?.projects ?? []).map((p) => [p.id, p.name]));
-  const lent = machines
-    .filter((m) => !isMine(m))
-    .map((m) => ({ m, on: (m.roles ?? []).filter((r) => r.on && r.projects.some((id) => names.has(id))) }))
-    .filter((x) => x.on.length);
+  // The server's narrow view (a member's own rows hold no one else's computers); the rows themselves before it has answered.
+  /** @type {LentMachine[]} */
+  const lent = (live?.lent ?? machines.filter((m) => !isMine(m)).map((m) => ({ id: m.id, name: m.name, owner: ownerName(m, live), roles: (m.roles ?? []).filter((r) => r.on).map((r) => ({ name: r.name, projects: r.projects })) })))
+    .map((m) => ({ ...m, roles: m.roles.map((r) => ({ ...r, projects: r.projects.filter((id) => names.has(id)) })).filter((r) => r.projects.length) }))
+    .filter((m) => m.roles.length);
   if (!lent.length) return null;
-  const owner = (/** @type {MachineRow} */ m) => ownerName(m, live);
   return h(
     'p',
     { class: 'muted small mcard-lent' },
     'Lent to your schemes by others: ',
-    ...lent.flatMap(({ m, on }, i) => [
+    ...lent.flatMap((m, i) => [
       i ? ', ' : '',
       h(
         'span',
         {
           class: 'mcard-lent-one',
           tabindex: '0',
-          title: on
+          title: m.roles
             .map(
               (r) =>
                 `${r.name}, for ${r.projects
@@ -740,7 +755,7 @@ export function lentLine(machines, live = null) {
             .join('; '),
         },
         h('b', {}, m.name),
-        ` (${owner(m)})`,
+        ` (${m.owner})`,
       ),
     ]),
   );

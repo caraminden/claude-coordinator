@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { GUID, measuredWords, sharedFlip, threadParts } from '../public/machine-card.js';
+import { GUID, measuredWords, sharedFlip, splitShares, threadParts } from '../public/machine-card.js';
 import { pickRoles } from '../public/machine-connect.js';
 
 // The Machines page, take B (Build 10 H3, specs/one-kind-of-machine.md section 4): the For my schemes switch, the
@@ -129,4 +129,16 @@ test("a job kind's measured line says its memory beside its threads, only once a
   assert.equal(measuredWords(null), 'not measured yet');
   assert.equal(measuredWords({ threads: 13.2, runs: 5 }), 'measured 13.2 over 5 runs');
   assert.equal(measuredWords({ threads: 4.8, runs: 8, mem: { gb: 3.1, runs: 1 } }), 'measured 4.8 over 8 runs; 3.1 GB of memory over 1 run');
+});
+
+test("WSL's utility VM (the bare-GUID guest) is me in the split bar, not a scheme's VM, even with the screen role on", () => {
+  const guid = '8f0a1b2c-1111-2222-3333-444455556666';
+  const pc = { cpu: 50, cores: 16, runners: 5, wsl: null, vms: { [guid]: 30, 'test-box': 10 } } as never;
+  assert.deepEqual(splitShares(pc, true), { me: 30, us: 15 });
+  assert.deepEqual(splitShares(pc, false), { me: 30, us: 5 });
+  // WSL's own sample and the guest are one thing seen twice: me takes the larger, never the sum.
+  assert.deepEqual(splitShares({ cpu: 50, cores: 16, runners: 0, wsl: 40, vms: { [guid]: 30 } } as never, true), { me: 40, us: 0 });
+  // Nothing about WSL: no number for me, as before.
+  assert.deepEqual(splitShares({ cpu: 10, cores: 16, runners: 2, wsl: null, vms: {} } as never, true), { me: null, us: 2 });
+  assert.deepEqual(splitShares(null, true), { me: null, us: null });
 });

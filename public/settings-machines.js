@@ -120,8 +120,8 @@ let liveTimer = 0;
 function watchLive() {
   clearInterval(liveTimer);
   const read = () =>
-    Promise.all([api('api/ci-desktop').catch(() => null), api('api/workers').catch(() => null), api('api/ci/pool').catch(() => null)]).then(([d, w, c]) => {
-      live = { pcs: d?.pcs ?? [], pool: w?.machines ?? [], ci: c?.machines ?? [] };
+    Promise.all([api('api/ci-desktop').catch(() => null), api('api/workers').catch(() => null), api('api/ci/pool').catch(() => null), api('api/machines/lent').catch(() => null)]).then(([d, w, c, l]) => {
+      live = { pcs: d?.pcs ?? [], pool: w?.machines ?? [], ci: c?.machines ?? [], lent: l ?? undefined };
       renderMachineList();
       readStrip();
     });
@@ -492,7 +492,7 @@ function updateRow(m, change) {
   renderMachineList();
 }
 /** @param {Row | undefined} row */
-const putRow = (row) => row && view?.machines && onMachinesUpdate(/** @type {Row[]} */ (view.machines).map((x) => (x.id === row.id ? row : x)));
+const putRow = (row) => row && view?.machines && onMachinesUpdate(/** @type {Row[]} */ (view.machines).map((x) => (x.id === row.id ? { meter: x.meter, ...row } : x)));
 
 /** Adds a folder by its path: it shows at once as adding, and goes again with a toast if the agent refuses it. */
 /** @param {Row} m @param {string} path */

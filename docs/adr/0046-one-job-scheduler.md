@@ -21,6 +21,13 @@ shared folder. Widens ADR 0045 (one runner pool) from CI jobs to every kind of j
 - Cara, 2026-11-29, ~1:25 PM PST: "Spill before it's full", adding "Turns should start to prio your own PC if/when other
   users are filling up Perigee".
 - Cara, 2026-11-29, ~1:50 PM PST, on Plot 13's ship card: "Piece by piece, switched off".
+- Cara, 2026-12-08, on #2516's card after the books' first week:
+  1. Perigee's turns: "Turn line's count decides".
+  2. Builds: "Fix it in ship 2" (a build asks for the place its turn runs on; builds move onto the scheduler only after
+     a day of watching shows they agree).
+  3. The per-machine switch: "Delete once 84 explained" (the card said it turns the scheduler on for every machine,
+     other people's too).
+  4. GitHub and cloud (`sched-outside`): "Keep it off for now".
 
 ## Decision
 
@@ -48,13 +55,27 @@ shared folder. Widens ADR 0045 (one runner pool) from CI jobs to every kind of j
 - **Switched off, piece by piece.** Each piece shipped live behind a switch that stays off until someone turns it on:
   per machine ("Book jobs and turns via the scheduler") and Citadel-wide (`sched-perigee`, `sched-outside`). While a
   kind's switch is off the call answers `off`, and the old placer still decides.
+- **Every machine places through it (Dec 8, ship 2).** The per-machine switch is gone: every machine's CI jobs, builds,
+  GPU jobs, screen sessions and its owner's turns book there, and a scheme's refused starts are counted per scheme on
+  each machine. The balancer no longer cuts a machine's turn workers for CI, and CI's limit on a PC no longer falls 3
+  threads a turn: both draw on the PC's measured room. A saved `scheduler` key in a machine's manners is ignored.
+  The first week's 112 turn starts past perigee's count were a counting gap, not over-starts: 61 were quick-lane turns
+  (#1986, up to 2 past the size by design), 39 started beside one (the line keeps lane turns out of its count), 11
+  while a schedule's turn sat 55 hours on an approval card (its worker lent back, #1916), and 1 in S1's known clock skew.
+- **Perigee's turns go by its turn count.** On perigee a turn starts while its turn line has a worker free, not by
+  threads; builds and CI there keep the room rule. A quick-lane turn in its first minutes is beside that count.
+- **A build is judged where its turn runs.** A build's ask names its turn's place, so the watcher no longer sends a
+  perigee build to a PC.
 - **Saved rows stay.** No setting, switch or machine row is rewritten (spec section 11).
 
 ## Not yet
 
-- Deleting the switches, the balancer's own thread counts, the turn line's and the builds lane's room maths, and moving
-  the Workers tile's and CI page's waiting lines to the Jobs page: a second ship, after Cara's go on the books' first
-  week (S1's report, about Dec 2; S4's week of turns, to Dec 6).
+- `sched-perigee` (builds and the turn line on perigee) stays off until a day of watching shows the watcher agrees with
+  the builds lane now that builds name their place. Then the builds lane's room maths, the balancer's build counts,
+  the turn line's own size and the Workers tile's turn line can go, and `COST.turn` leaves the turn line. `sched-outside`
+  stays off (Cara's pick 4).
+- The CI page's runner pool shows a count and a link to the Jobs page; the Workers tile keeps its turn line while
+  perigee's line still decides.
 - Deploys keep citadel-heavy's file locks on purpose: a deploy restarts the server it would ask. The ship script's
   checks, the CI fallback runner and apps' builds through citadel-heavy still take the file locks too, and count as
   builds on perigee; moving them onto the ask call needs citadel-heavy (a pipeline file) to ask without a minion's token.

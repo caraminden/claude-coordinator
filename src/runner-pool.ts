@@ -972,7 +972,7 @@ export class RunnerPool {
     this.started.set(name, rec);
     const fail = (why: string, refusal = true) => {
       this.started.delete(name);
-      // Its booking on a machine switched on to the scheduler frees with it (Plot 13 S3).
+      // Its booking with the scheduler frees with it (Plot 13 S3).
       this.d.gate?.release('ci', key);
       // An agent that couldn't be reached is offline's business, not a refusal to start. Nor is one busy with another job
       // or draining its slots for an update (its answer ends "try again when it ends"): it starts the next one after.

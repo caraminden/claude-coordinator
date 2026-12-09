@@ -48,7 +48,7 @@ export const POOL = {
   /** A machine that refused this many starts in a row no longer counts as able for CI health (#2320). */
   refusedAfter: 3,
   /**
-   * On a machine switched on to the scheduler, a scheme whose starts there were refused POOL.refusedAfter times in a row
+   * On a machine, a scheme whose starts there were refused POOL.refusedAfter times in a row
    * sends none there for this long, then tries one (Cara, 2026-11-29, "Yes, per scheme and machine", #2440).
    */
   badSlotMs: 15 * 60_000,
@@ -297,7 +297,7 @@ export interface PoolMachine {
   off: string | null;
   /** The schemes with a desktop job on its screen: one each at a time (#2362). Left out, none. */
   desktop?: readonly number[];
-  /** A minion's Windows tools hold its screen (a machine switched on to the scheduler, Plot 13 S3): no desktop job goes there. */
+  /** A minion's Windows tools hold its screen (through the scheduler, Plot 13 S3): no desktop job goes there. */
   screenHeld?: boolean;
   /** Its Windows runner agent found MSVC (Visual Studio Build Tools' C++ tools) there; null or left out: it didn't say (#2390). */
   msvc?: boolean | null;

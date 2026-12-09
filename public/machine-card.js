@@ -491,8 +491,7 @@ function mannersPart(m, c, redraw, host = '') {
         if (hours && v) save({ hours: { ...hours, [end]: v } }, 'change the lending hours');
       },
     });
-  const check = (/** @type {'battery' | 'metered' | 'scheduler'} */ k, /** @type {string} */ label) =>
-    h('label', { class: 'row small' }, h('input', { type: 'checkbox', checked: cur[k], onchange: (/** @type {Event} */ e) => save({ [k]: /** @type {HTMLInputElement} */ (e.currentTarget).checked }, `change "${label}"`) }), label);
+  const check = (/** @type {'battery' | 'metered'} */ k, /** @type {string} */ label) => h('label', { class: 'row small' }, h('input', { type: 'checkbox', checked: cur[k], onchange: (/** @type {Event} */ e) => save({ [k]: /** @type {HTMLInputElement} */ (e.currentTarget).checked }, `change "${label}"`) }), label);
   const upload = h('input', {
     type: 'number',
     min: '1',
@@ -510,14 +509,7 @@ function mannersPart(m, c, redraw, host = '') {
       save({ upload_mbps: n }, 'set the upload cap');
     },
   });
-  const sum = [
-    hours ? `lends ${hours.from}–${hours.to}` : 'lends any time',
-    cur.battery || cur.metered ? `waits ${[cur.battery ? 'on battery' : '', cur.metered ? 'on metered' : ''].filter(Boolean).join(' and ')}` : '',
-    cur.upload_mbps ? `uploads up to ${cur.upload_mbps} Mbit/s` : '',
-    cur.scheduler ? 'books through the scheduler' : '',
-  ]
-    .filter(Boolean)
-    .join(' · ');
+  const sum = [hours ? `lends ${hours.from}–${hours.to}` : 'lends any time', cur.battery || cur.metered ? `waits ${[cur.battery ? 'on battery' : '', cur.metered ? 'on metered' : ''].filter(Boolean).join(' and ')}` : '', cur.upload_mbps ? `uploads up to ${cur.upload_mbps} Mbit/s` : ''].filter(Boolean).join(' · ');
   // A VM follows its PC's (Cara, 2026-11-29, "Follow its PC"): the PC's card sets them.
   if (m.vm_of != null) return h('div', { class: 'mcard-manners mcard-manners-vm small' }, h('b', {}, 'Lending hours and manners'), ' ', h('span', { class: 'muted' }, `follow ${host || 'the PC it runs on'}: ${sum}`), held ? [' ', toneChip('warn', heldLabel(held))] : null);
   const box = h(
@@ -546,14 +538,12 @@ function mannersPart(m, c, redraw, host = '') {
       check('battery', 'Wait while it runs on battery'),
       check('metered', 'Wait on a metered connection'),
       h('label', { class: 'row small' }, 'CI uploads at most', upload, 'Mbit/s'),
-      // The one job scheduler, placing (Plot 13 S3, turns S4): off, turns, CI, builds, GPU jobs and screens each keep their own count here.
-      check('scheduler', 'Book jobs and turns via the scheduler (new)'),
       // The profile model places every PC's CI (#2543, #2672): its self-check, where it lends CI (a VM's card returned above).
       roleOf(m, 'ci')?.on ? selfCheckLine(cur) : null,
       h(
         'p',
         { class: 'muted small' },
-        'Only new work waits; running jobs finish, and the PC stays awake only while one runs. A GPU job also keeps its own job hours; "Run now" skips both. Booking through the scheduler makes your turns, CI, builds, GPU jobs and Windows screens here share one count, and starts your turns here first once perigee fills up; off, each keeps its own. A CI job starts here when the measured use of this PC, plus what the jobs running here may still do, stays under 80% of it (90% for a short burst).',
+        'Only new work waits; running jobs finish, and the PC stays awake only while one runs. A GPU job also keeps its own job hours; "Run now" skips both. Your turns, CI, builds, GPU jobs and Windows screens here share one count through the scheduler, and your turns start here first once perigee fills up. A CI job starts here when the measured use of this PC, plus what the jobs running here may still do, stays under 80% of it (90% for a short burst).',
       ),
     ),
   );

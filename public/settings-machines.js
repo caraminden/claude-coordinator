@@ -264,10 +264,10 @@ let redrawWaits = false;
 function renderMachineList() {
   const el = document.getElementById('machine-list');
   if (!el) return;
-  // A redraw replaces the card: with the path box or the scheme list in use it waits until they are left, so typing
-  // and an open dropdown aren't cut off by the 30 s refresh or a machine update.
+  // A redraw replaces the card: with the path box or any dropdown in use it waits until they are left, so an open
+  // dropdown isn't cut off by the 30 s refresh or a machine update (text fields instead come back by id, below).
   const active = document.activeElement;
-  if ((active instanceof HTMLInputElement || active instanceof HTMLSelectElement) && el.contains(active) && active.closest('.machine-folder-add')) {
+  if ((active instanceof HTMLInputElement || active instanceof HTMLSelectElement) && el.contains(active) && (active.closest('.machine-folder-add') || active instanceof HTMLSelectElement)) {
     if (!redrawWaits) {
       redrawWaits = true;
       // A beat after the blur, so a click that blurred the box (Add folder) still lands before the card is replaced.

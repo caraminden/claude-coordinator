@@ -270,8 +270,8 @@ export function jobsBlockLimits(hooks, m, redraw) {
   };
   const folders = Object.entries(j.folders);
   const fd = jobFolderDrafts.get(m.id) ?? { name: '', path: '' };
-  const fname = h('input', { value: fd.name, placeholder: 'assets', autocomplete: 'off', maxlength: 40, 'aria-label': 'A name for the folder, as jobs ask for it', class: 'machine-jobs-fname' });
-  const fpath = h('input', { value: fd.path, placeholder: m.report?.os === 'windows' ? 'D:\\art\\renders' : '/home/you/renders', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Its full path on that computer' });
+  const fname = h('input', { id: `machine-jobs-fname-${m.id}`, value: fd.name, placeholder: 'assets', autocomplete: 'off', maxlength: 40, 'aria-label': 'A name for the folder, as jobs ask for it', class: 'machine-jobs-fname' });
+  const fpath = h('input', { id: `machine-jobs-fpath-${m.id}`, value: fd.path, placeholder: m.report?.os === 'windows' ? 'D:\\art\\renders' : '/home/you/renders', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Its full path on that computer' });
   const keepFolder = () => jobFolderDrafts.set(m.id, { name: fname.value, path: fpath.value });
   for (const el of [fname, fpath]) el.addEventListener('input', keepFolder);
   const addFolder = () => {
@@ -467,7 +467,7 @@ export function screenLockEdit(hooks, m, redraw) {
   const c = configFor(m, redraw).config;
   if (!c || c.screen_lock === undefined) return h('span', { class: 'muted small' }, 'Reading machine-agent.json…');
   const had = c.screen_lock ?? '';
-  const input = h('input', { value: lockDrafts.get(m.id) ?? had, placeholder: m.report?.os === 'windows' ? 'C:\\citadel\\screen.lock' : '/var/lock/citadel-screen.lock', autocomplete: 'off', spellcheck: 'false', maxlength: 500, 'aria-label': 'The screen lock file' });
+  const input = h('input', { id: `machine-lock-${m.id}`, value: lockDrafts.get(m.id) ?? had, placeholder: m.report?.os === 'windows' ? 'C:\\citadel\\screen.lock' : '/var/lock/citadel-screen.lock', autocomplete: 'off', spellcheck: 'false', maxlength: 500, 'aria-label': 'The screen lock file' });
   input.addEventListener('input', () => lockDrafts.set(m.id, input.value));
   /** @param {string} path */
   const send = (path) => {

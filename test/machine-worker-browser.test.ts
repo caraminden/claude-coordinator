@@ -1,9 +1,11 @@
 // Minion turns on a computer's card (Build 7 T5, public/machine-worker-row.js; Build 10 H3: the For me tile) in a real browser against the real server,
 // in a scheme of its own, with a worker that says what the real one says (test/worker-join.test.ts runs that one).
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { after, before, test } from 'node:test';
 import { bootServer, ok, type Booted } from './helpers.ts';
 import { until } from './wait.ts';
+import { holds } from './holds.ts';
 import { chromium, launch, waitFor, type Browser, type Page } from './browser.ts';
 
 const bin = chromium();
@@ -103,6 +105,26 @@ test('a redraw while a cap is being typed keeps the cursor there, and what was h
   await srv.call(`/api/machines/${id}`, { always_on: false }, 'PATCH');
   await wait('a redraw', `!document.contains(window.was)`);
   assert.deepEqual(await page.eval('[document.activeElement.id, document.activeElement.selectionStart, document.activeElement.value, document.activeElement.getAttribute("aria-invalid")]'), [`worker-cap-${id}-disk_gb`, 1, '6x', 'true']);
+});
+
+test('a redraw keeps a half-typed upload cap and its focus, and waits while a dropdown is open (#2693)', { skip }, async () => {
+  await page.eval(`(() => { const d = ${row('my-pc')}.querySelector('details.mcard-manners'); d.open = true; d.dispatchEvent(new Event('toggle')); })()`);
+  await page.eval(`(() => { const i = document.getElementById('machine-upload-${id}'); i.focus(); i.value = '12'; window.was = i; })()`);
+  await srv.call(`/api/machines/${id}`, { always_on: true }, 'PATCH');
+  await wait('a redraw', `!document.contains(window.was)`);
+  assert.deepEqual(await page.eval('[document.activeElement.id, document.activeElement.value]'), [`machine-upload-${id}`, '12']);
+  // A focused dropdown holds the redraw until it is left.
+  await page.eval(`(() => { const s = document.getElementById('machine-lend-${id}'); s.focus(); window.sel = s; })()`);
+  await srv.call(`/api/machines/${id}`, { always_on: false }, 'PATCH');
+  await holds('the open dropdown is not redrawn', () => page.eval('document.contains(window.sel)'), { ms: 800 });
+  await page.eval('window.sel.blur()');
+  await wait('the held redraw', `!document.contains(window.sel)`);
+});
+
+test('no id repeats on a card with two caps editors open: each cap id carries its role (#2693)', () => {
+  const src = readFileSync(new URL('../public/machine-role-cards.js', import.meta.url), 'utf8');
+  assert.match(src, /id: `role-cap-\$\{m\.id\}-\$\{r\.role\}-\$\{k\}`/);
+  assert.match(readFileSync(new URL('../public/machine-card.js', import.meta.url), 'utf8'), /role-cap-\$\{c\.id\}-ci-disk_gb/);
 });
 
 test('connected, it asks for the sign-ins that are missing and shows the ones that are there', { skip }, async () => {

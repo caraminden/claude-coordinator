@@ -317,6 +317,7 @@ export function orderLine(m, redraw) {
       'select',
       {
         'aria-label': `Order of ${m.name} among your computers`,
+        id: `machine-order-${m.id}`,
         onchange: () => {
           const was = current(m).priority ?? null;
           const to = pick.value === '' ? null : Number(pick.value);
@@ -355,7 +356,7 @@ function capsEditor(m, r, redraw) {
   const own = /** @type {Record<string, number> | null} */ (r.role === 'turns' ? (m.worker?.caps ?? null) : null);
   const shown = (/** @type {keyof MachineRoleCaps} */ k) => typed[k] ?? (r.caps[k] != null ? String(r.caps[k]) : '');
   const fields = caps.map(([k, label, unit]) => {
-    const input = /** @type {HTMLInputElement} */ (h('input', { type: 'text', inputmode: 'numeric', id: `role-cap-${m.id}-${k}`, value: shown(k), placeholder: capHints.get(key)?.[k] ?? (own?.[k] != null ? String(own[k]) : ''), 'aria-label': `${label}${unit ? ` (${unit})` : ''}` }));
+    const input = /** @type {HTMLInputElement} */ (h('input', { type: 'text', inputmode: 'numeric', id: `role-cap-${m.id}-${r.role}-${k}`, value: shown(k), placeholder: capHints.get(key)?.[k] ?? (own?.[k] != null ? String(own[k]) : ''), 'aria-label': `${label}${unit ? ` (${unit})` : ''}` }));
     input.oninput = () => {
       typed[k] = input.value;
       input.setAttribute('aria-invalid', String(!capValue(k, input.value).ok));

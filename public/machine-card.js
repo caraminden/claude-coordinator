@@ -486,6 +486,7 @@ function mannersPart(m, c, redraw, host = '') {
       type: 'time',
       value: hours?.[end] ?? '',
       'aria-label': label,
+      id: `machine-lend-${end}-${m.id}`,
       onchange: (/** @type {Event} */ e) => {
         const v = /** @type {HTMLInputElement} */ (e.currentTarget).value;
         if (hours && v) save({ hours: { ...hours, [end]: v } }, 'change the lending hours');
@@ -502,6 +503,7 @@ function mannersPart(m, c, redraw, host = '') {
     value: cur.upload_mbps === null ? '' : String(cur.upload_mbps),
     'aria-label': 'Upload cap in Mbit/s',
     class: 'mcard-manners-num',
+    id: `machine-upload-${m.id}`,
     onchange: (/** @type {Event} */ e) => {
       const raw = /** @type {HTMLInputElement} */ (e.currentTarget).value.trim();
       const n = raw === '' ? null : Number(raw);
@@ -534,6 +536,7 @@ function mannersPart(m, c, redraw, host = '') {
           'select',
           {
             'aria-label': 'Lending hours',
+            id: `machine-lend-${m.id}`,
             onchange: (/** @type {Event} */ e) => save({ hours: /** @type {HTMLSelectElement} */ (e.currentTarget).value === 'any' ? null : { from: '22:00', to: '08:00', zone } }, 'change the lending hours'),
           },
           h('option', { value: 'any', selected: !hours }, 'any time'),
@@ -620,7 +623,7 @@ function overCap(c, d, redraw, mine) {
     openFor(c.id).choose = true;
     editCaps(c.id, 'ci', d.cap_own ? {} : { disk_gb: `${d.cap_gb} now` });
     redraw();
-    const field = document.getElementById(`role-cap-${c.id}-disk_gb`);
+    const field = document.getElementById(`role-cap-${c.id}-ci-disk_gb`);
     field?.scrollIntoView({ block: 'center' });
     field?.focus();
   };

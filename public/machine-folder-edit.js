@@ -338,7 +338,7 @@ export function editableFolder(hooks, m, w, redraw) {
   const draft = drafts.get(key);
   const sync = h('input', { type: 'checkbox', checked: w.git_sync !== false });
   sync.onchange = () => setGitSync(hooks, m, w, sync.checked);
-  const read = h('input', { value: readDrafts.get(key) ?? '', placeholder: m.report?.os === 'windows' ? '%APPDATA%\\Godot\\app_userdata\\Game' : '/home/you/shared-assets', autocomplete: 'off', 'aria-label': `A folder minions may also read in ${w.name}: its full path` });
+  const read = h('input', { id: `machine-read-${key}`, value: readDrafts.get(key) ?? '', placeholder: m.report?.os === 'windows' ? '%APPDATA%\\Godot\\app_userdata\\Game' : '/home/you/shared-assets', autocomplete: 'off', 'aria-label': `A folder minions may also read in ${w.name}: its full path` });
   read.oninput = () => readDrafts.set(key, read.value);
   const addRead = () => {
     const p = read.value.trim();

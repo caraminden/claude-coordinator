@@ -494,13 +494,15 @@ delete process.env.SESSION_SECRET;
 delete process.env.GITHUB_CLIENT_SECRET;
 delete process.env.GITHUB_APP_CLIENT_SECRET;
 
+/** The PC meter once it is built (below the broadcast's first calls). */
+let meterReady: PcMeter | undefined;
 const MAX_CLIENT_BACKLOG = 4 * 1024 * 1024;
 const clients = new Map<ServerResponse, Session>();
 function broadcast(msg: object) {
   const data = `data: ${JSON.stringify(msg)}\n\n`;
   const scope = messageScope(store, msg);
   // The machines list goes to everyone, each person's cut to the machines they manage (#306).
-  const machineList = (msg as { type?: string }).type === 'machines' ? withMeter((msg as { machines: ReturnType<MachineRelay['list']> }).machines, pcMeter.views()) : null;
+  const machineList = (msg as { type?: string }).type === 'machines' ? withMeter((msg as { machines: ReturnType<MachineRelay['list']> }).machines, meterReady?.views()) : null;
   for (const [res, who] of clients) {
     // Drop clients that stopped reading rather than buffering for them forever.
     if (res.writableLength > MAX_CLIENT_BACKLOG) {
@@ -3007,6 +3009,7 @@ const pcMeter = new PcMeter({
   now: Date.now,
   log: (line) => console.log(line),
 });
+meterReady = pcMeter;
 if (!BOOT_CHECK && !PREVIEW) every('pc meter', 3600_000, () => pcMeter.tick(), 20 * 60_000);
 runnerSlots.onReport = (r) => runnerPool.onSlot(r);
 // Citadel's jobs on GitHub's runners, per account, booked as they're seen (Plot 13 S6): the Jobs page's "n of 20 jobs".

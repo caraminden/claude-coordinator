@@ -127,3 +127,23 @@ test('a replayed day: a job starts when the room it waits for opens, and runs as
   assert.deepEqual([out.peaks.perigee.turn, out.peaks.m7.turn], [1, 1]);
   assert.ok(WATCH.lagMs >= 0);
 });
+
+// S1's report, kinds 1-3 (Cara, 2026-12-08, on #2516's card): perigee's turns go by its turn line's count, a quick-lane
+// turn sits beside that count for its first minutes, and a build is judged where it was asked.
+test("perigee's turns go by its turn count, as the line counts them; a build is judged where it was asked", () => {
+  const busy = { ...desktop, takes: { ...desktop.takes, build: { schemes: 'all' as const } } };
+  const x = watcher(() => [perigee(2, { takes: { turn: { schemes: 'all', jobs: 2 }, build: { schemes: 'all' }, ci: { schemes: 'all' } } }), busy]);
+  // Perigee's threads all taken by CI: a turn under its count still starts there.
+  x.book({ kind: 'ci', key: 'c1', project_id: 2, place: 'perigee', asked_at: T0, started_at: T0, size: 16 }, turn('t1', T0 + 1000));
+  // A quick-lane turn a minute old isn't one of the line's turns yet; one past LINE.laneMs is.
+  x.book(turn('lane', T0 + 2000, { over: 'lane' }), turn('t2', T0 + 60_000));
+  x.book(turn('t3', T0 + 2000 + 3 * MIN));
+  // citadel-heavy's build ran on perigee: it is judged there, not sent to the PC that lends builds.
+  x.book({ kind: 'build', key: 'b1', project_id: 2, place: 'perigee', asked_at: T0 + 1000, started_at: T0 + 1000, size: 1 });
+  x.clock.now = T0 + 10 * MIN;
+  x.watch.tick();
+  assert.equal(x.would('t1')!.state, 'placed');
+  assert.deepEqual([x.would('t2')!.state, x.would('t2')!.place], ['placed', 'perigee'], 'the lane turn is beside the count');
+  assert.deepEqual([x.would('t3')!.state, x.would('t3')!.why], ['waiting', 'room on perigee: it runs 3 turns, the most it takes'], 'past its first minutes it counts');
+  assert.equal(x.would('b1')!.place, 'perigee');
+});

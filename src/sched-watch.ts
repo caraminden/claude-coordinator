@@ -10,6 +10,7 @@
 import type { SchedJob, SchedKind } from './books.ts';
 import { learnedSize, POOL } from './runner-pool.ts';
 import { type Answer, type Ask, place, type Place, SCHED } from './scheduler.ts';
+import { POOL as LINE } from './turn-line.ts';
 
 /** The watcher's numbers. */
 export const WATCH = {
@@ -93,6 +94,8 @@ export function askOf(r: SchedJob, f: AskFacts): Ask {
     exempt: !!r.exempt,
     // A minion's tools are lent on a named machine (its screen, its GPU): the ask named it, so the answer is for that one.
     ...((r.kind === 'screen' || r.kind === 'gpu') && r.machine_id !== null ? { where: `m${r.machine_id}` } : {}),
+    // A build runs where it was asked: citadel-heavy's beside its turn's files on perigee, the builds lane's on the PC it was queued on (S1's report, kind 3).
+    ...(r.kind === 'build' ? { where: r.place === 'machine' && r.machine_id !== null ? `m${r.machine_id}` : 'perigee' } : {}),
   };
 }
 
@@ -109,7 +112,9 @@ export function lookAt(t: number, key: SchedJob, rows: readonly SchedJob[], plac
     // A row that never started and never ended is not a job still waiting a day on.
     if (r.started_at === null && t - r.asked_at > WATCH.backMs) continue;
     if (r.started_at !== null && r.started_at <= t) {
-      if (!r.exempt) jobs.get(placeOf(r) ?? '')?.push({ kind: r.kind, size: sizeOf(r, f.runs), scheme: r.project_id, person: r.person_id, seen: t - r.started_at >= SCHED.unseenMs });
+      // A quick-lane turn runs beside perigee's line until it has run LINE.laneMs (the line counts it from then), as the line's used() has it.
+      const beside = r.kind === 'turn' && r.over === 'lane' && t - r.started_at < LINE.laneMs;
+      if (!r.exempt) jobs.get(placeOf(r) ?? '')?.push({ kind: r.kind, size: sizeOf(r, f.runs), scheme: r.project_id, person: r.person_id, seen: t - r.started_at >= SCHED.unseenMs, ...(beside ? { beside } : {}) });
     } else asks.push(askOf(r, f));
   }
   const out = place({ asks, places: places.map((p) => ({ ...p, jobs: jobs.get(p.id)! })), now: t });

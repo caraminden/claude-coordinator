@@ -129,6 +129,8 @@ export interface Booked {
   seen?: boolean;
   /** Booked but not started yet (a lease): it holds its room and screen, and isn't said to "already run" (#2484). */
   starting?: boolean;
+  /** A turn beside perigee's line (its quick lane's first minutes, src/turn-line.ts): it uses threads, but isn't one of the turns its count takes. */
+  beside?: boolean;
   /** A CI job that draws on the place's screen: one per scheme at a time (#2362). */
   screen?: boolean;
 }
@@ -362,11 +364,11 @@ function roomOf(p: Place, n: number): Room {
   return r;
 }
 
-function book(r: Room, kind: SchedKind, size: number, unseen: boolean, j: Pick<Booked, 'scheme' | 'person' | 'screen'>) {
+function book(r: Room, kind: SchedKind, size: number, unseen: boolean, j: Pick<Booked, 'scheme' | 'person' | 'screen' | 'beside'>) {
   const k = r.kinds.get(kind) ?? r.kinds.set(kind, { booked: 0, unseen: 0, count: 0 }).get(kind)!;
   // CI sizes are tenths of a thread since #2672: summed, they're rounded back to a tenth.
   k.booked = Math.round((k.booked + size) * 10) / 10;
-  k.count++;
+  if (!j.beside) k.count++;
   if (unseen) k.unseen = Math.round((k.unseen + size) * 10) / 10;
   if (kind === 'screen') r.session = true;
   else if (j.screen) r.screens.add(j.scheme ?? null);
@@ -488,21 +490,23 @@ export function place(i: PlaceIn): Answer[] {
     const slack = (r: Room) => (i.now - a.since >= SCHED.ownSlack.afterMs ? Math.min(slackOf(r.most, needOf(r, size), r.p.share), ownOf(r)) : 0);
     // To start now, a place past its share already forgives nothing; to be held for, the room its jobs' ending would leave counts (as the pool's `aged` and `slack`).
     const forgiven = (r: Room) => (r.most >= r.pc ? slack(r) : 0);
+    // Perigee's turns: its turn line's count decides, not its threads (Cara, 2026-12-08, "Turn line's count decides").
+    const counted = (r: Room) => a.kind === 'turn' && r.p.type === 'perigee';
     const ranked = (rs: readonly Room[], more: number) => {
       const [best] = rank(
-        rs.map((r) => ({ id: r.n, priority: r.p.priority ?? null, free: (fitOn(r) ? roomOn(r, fitOn(r)!) : freeOf(r, a.kind, more ? 0 : forgiven(r))) + more })),
+        rs.map((r) => ({ id: r.n, priority: r.p.priority ?? null, free: Math.max(counted(r) ? 1 : 0, (fitOn(r) ? roomOn(r, fitOn(r)!) : freeOf(r, a.kind, more ? 0 : forgiven(r))) + more) })),
         { warm: rs.find((r) => r.p.id === warm)?.n ?? null },
       );
       return best ? rs.find((r) => r.n === best.id)! : null;
     };
     const mem = (r: Room) => a.mem === undefined || r.mem === null || r.mem >= a.mem;
     const fit = ranked(
-      open.filter((r) => !full(r, a.kind) && mem(r) && (fitOn(r)?.ok ?? freeOf(r, a.kind, forgiven(r)) >= needOf(r, size))),
+      open.filter((r) => !full(r, a.kind) && mem(r) && (counted(r) || (fitOn(r)?.ok ?? freeOf(r, a.kind, forgiven(r)) >= needOf(r, size)))),
       0,
     );
     if (fit) return { state: 'placed', r: fit };
     // Only a place whose whole limit fits it is waited for (held): holding one it can never fit would starve it.
-    const big = open.filter((r) => limitOf(r, a.kind) >= (r.p.fit && fj ? needOf(r, sizeOn(r)) : size));
+    const big = open.filter((r) => counted(r) || limitOf(r, a.kind) >= (r.p.fit && fj ? needOf(r, sizeOn(r)) : size));
     // Never, when no place that runs it has the limit; while the only one that has is held or its screen is busy, it waits.
     if (!big.length) return { state: can.some((r) => limitOf(r, a.kind) >= size) ? 'waiting' : 'refused', why: `too big for now: needs ${plural(size, 'thread')}, and the most ${word} may use on any machine for it is ${Math.max(...open.map((r) => limitOf(r, a.kind)))}${away}` };
     // rank() leaves out places with nothing free: one more thread each keeps their order and lets a full one be waited for.

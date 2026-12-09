@@ -193,12 +193,14 @@ test("the order holds across kinds: ships, then people's turns, then the rest", 
         ships,
         [...ships].sort((a, b) => Number(b) - Number(a)),
       );
-      // Room for one job only, every kind welcome: the one that starts is the first in the order.
-      const one: Place = { id: 'perigee', type: 'perigee', name: 'perigee', threads: 10, share: 1, takes: Object.fromEntries(KINDS.map((k) => [k, { schemes: 'all' as const }])), jobs: [] };
+      // Room for one job only, every kind welcome: the one that starts is the first in the order. Perigee's turns go by its
+      // turn count alone (Cara, 2026-12-08), so one turn may start beside it, never a second job of any other kind.
+      const one: Place = { id: 'perigee', type: 'perigee', name: 'perigee', threads: 10, share: 1, takes: Object.fromEntries(KINDS.map((k) => [k, { schemes: 'all' as const, ...(k === 'turn' ? { jobs: 1 } : {}) }])), jobs: [] };
       // (GPU jobs and screen sessions go only to machines: left out of this one.)
       const here = asks.filter((a) => a.kind !== 'gpu' && a.kind !== 'screen').map((a) => ({ ...a, size: 10, mem: undefined, notAfter: undefined, asker: { ...a.asker, urgent: false } }));
       const placed = place({ asks: here, places: [one], now: NOW }).filter((a) => a.state === 'placed');
-      assert.equal(placed.length, Math.min(1, here.length));
+      assert.equal(Math.min(1, placed.length), Math.min(1, here.length));
+      assert.ok(placed.filter((a) => a.ask.kind !== 'turn').length <= 1 && placed.filter((a) => a.ask.kind === 'turn').length <= 1);
       if (placed.length) assert.equal(specStep(placed[0].ask), Math.min(...here.map(specStep)));
     }),
   );

@@ -1,9 +1,9 @@
-// The scheduler placing (Plot 13 S3, src/sched-gate.ts): on a switched-on machine, CI jobs, builds, GPU jobs and screen
+// The scheduler placing (Plot 13 S3, src/sched-gate.ts): on a machine, CI jobs, builds, GPU jobs and screen
 // sessions book one room, and a job that doesn't fit waits with place()'s reason in the books.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { BookRow, SchedJob } from '../src/books.ts';
-import { ciLimit, SchedGate, type GateAsk } from '../src/sched-gate.ts';
+import { SchedGate, type GateAsk } from '../src/sched-gate.ts';
 import { SCHED } from '../src/scheduler.ts';
 import type { WatchPlace } from '../src/sched-watch.ts';
 import { CITADEL, job, PEEK, pc, poolWorld, TOC } from './pool-fixtures.ts';
@@ -21,11 +21,10 @@ function row(o: Partial<SchedJob> & Pick<SchedJob, 'kind' | 'key'>): SchedJob {
   return { id: 0, project_id: PEEK, ticket_id: null, person_id: null, asker: null, label: null, place: 'machine', machine_id: 1, asked_at: NOW - 5 * MIN, started_at: NOW - 5 * MIN, ended_at: null, wait_why: null, over: null, size: 4, cores: null, outcome: null, rank: null, booked_at: null, exempt: 0, ...o };
 }
 
-function world(rows: SchedJob[] = [], o: { on?: number[]; screenKeys?: string[]; places?: WatchPlace[] } = {}) {
+function world(rows: SchedJob[] = [], o: { screenKeys?: string[]; places?: WatchPlace[] } = {}) {
   let now = NOW;
   const booked: BookRow[] = [];
   const gate = new SchedGate({
-    on: (m) => (o.on ?? [1, 3]).includes(m),
     places: () => o.places ?? [desk, vm],
     open: () => rows,
     screen: (r) => (o.screenKeys ?? []).includes(r.key),
@@ -41,7 +40,7 @@ function world(rows: SchedJob[] = [], o: { on?: number[]; screenKeys?: string[];
 
 const ci = (key: string, o: Partial<GateAsk> = {}): GateAsk => ({ kind: 'ci', key, machine: 1, scheme: PEEK, size: 4, since: NOW - MIN, ...o });
 
-test('every kind on a switched-on machine draws on one count: a build running there leaves CI only what is left', () => {
+test('every kind on a machine draws on one count: a build running there leaves CI only what is left', () => {
   // A build of 8 runs on the desktop; its 20 threads at the 80% share leave 16, so 8 are free for anything else.
   const w = world([row({ kind: 'build', key: '41', size: 8 })]);
   const got = w.gate.ask([ci('peek#1', { size: 4 }), ci('peek#2', { size: 4 }), ci('peek#3', { size: 4 })]);
@@ -120,27 +119,23 @@ test("a waiting job's reason goes in its books row once, and again only when it 
   );
 });
 
-test("the runner pool asks the gate only for a switched-on machine, starts a job only once booked, and frees a refused start's booking", async () => {
+test("the runner pool asks the gate for every machine, starts a job only once booked, and frees a refused start's booking", async () => {
   const asked: GateAsk[][] = [];
   const freed: string[] = [];
   let answer: string | null = 'room on cara-desktop: needs 4 threads, 2 free';
-  let on = false;
   const gate = {
-    on: () => on,
     ask: (asks: readonly GateAsk[]) => (asked.push([...asks]), new Map(asks.map((a) => [a.key, answer]))),
     release: (_kind: string, key: string) => void freed.push(key),
     moved: () => {},
     held: () => {},
     screensHeld: () => new Set<number>(),
   };
-  const w = poolWorld({ gate });
-  const job = w.j(w.peek, 61, { name: 'test' });
-  // Off: the pool places and starts as before, and never asks.
-  w.pool.pass(w.sight([job]));
+  // No scheduler (a test's pool): it places and starts by its own room.
+  const w = poolWorld({});
+  w.pool.pass(w.sight([w.j(w.peek, 61, { name: 'test' })]));
   assert.deepEqual([w.starts.length, asked.length], [1, 0]);
-  // On, and the scheduler says wait: no runner, and the line says why.
+  // The scheduler says wait: no runner, and the line says why.
   const w2 = poolWorld({ gate });
-  on = true;
   const v = w2.pool.pass(w2.sight([w2.j(w2.peek, 62, { name: 'test' })]));
   assert.equal(w2.starts.length, 0);
   assert.equal(v.line[0].why, 'room on cara-desktop: needs 4 threads, 2 free (the scheduler books cara-desktop)');
@@ -161,7 +156,7 @@ test("the runner pool asks the gate only for a switched-on machine, starts a job
   assert.deepEqual(freed, ['caraminden/peek-auras#62']);
 });
 
-test("a build or GPU job on a switched-on machine books under its job's id and its kind, the GPU job needing the machine's GPU", () => {
+test("a build or GPU job on a machine books under its job's id and its kind, the GPU job needing the machine's GPU", () => {
   const w = world();
   assert.equal(w.gate.machineJob(1, { key: 'build:12', size: 8 }, { id: 12, project_id: PEEK, created_at: NOW - MIN }), true);
   assert.equal(w.gate.machineJob(1, { key: 'gpu:13', size: 4 }, { id: 13, project_id: PEEK, created_at: NOW - MIN }), true);
@@ -178,8 +173,8 @@ test("a build or GPU job on a switched-on machine books under its job's id and i
   assert.equal(w.gate.machineJob(1, { key: 'build:16', size: 4 }, undefined), false, 'a job gone from the store never starts');
 });
 
-test("bad slots on a switched-on machine (Cara, 2026-11-29): 3 refused starts in a row skip that scheme's jobs there for 15 min, then one retry; CI health is red for that scheme only, and only its own start clears it", async () => {
-  const gate = { on: () => true, ask: (asks: readonly GateAsk[]) => new Map(asks.map((a) => [a.key, null])), release: () => {}, moved: () => {}, held: () => {}, screensHeld: () => new Set<number>() };
+test("bad slots on a machine (Cara, 2026-11-29): 3 refused starts in a row skip that scheme's jobs there for 15 min, then one retry; CI health is red for that scheme only, and only its own start clears it", async () => {
+  const gate = { ask: (asks: readonly GateAsk[]) => new Map(asks.map((a) => [a.key, null])), release: () => {}, moved: () => {}, held: () => {}, screensHeld: () => new Set<number>() };
   const w = poolWorld({ gate });
   const refuse = async (id: number) => {
     w.pool.pass(w.sight([w.j(w.peek, id)]));
@@ -213,23 +208,6 @@ test("bad slots on a switched-on machine (Cara, 2026-11-29): 3 refused starts in
   );
   w.answers.at(-1)!({ ok: true, output: '' });
   await until("Peek's red clears", () => w.pool.refusals(PEEK).length === 0);
-});
-
-test('a machine switched off from the scheduler forgets its per-scheme refusals, so switching it on days later starts clean', async () => {
-  let on = true;
-  const gate = { on: () => on, ask: (asks: readonly GateAsk[]) => new Map(asks.map((a) => [a.key, null])), release: () => {}, moved: () => {}, held: () => {}, screensHeld: () => new Set<number>() };
-  const w = poolWorld({ gate });
-  for (const id of [81, 82, 83]) {
-    w.pool.pass(w.sight([w.j(w.peek, id)]));
-    w.answers.at(-1)!({ ok: false, output: 'Runner registration failed: 404' });
-    await until(`peek job ${id} refused`, () => w.logs.some((l) => l.includes(`couldn't start`) && l.includes(`job ${id})`)));
-    w.tick(POOL.startAgainMs);
-  }
-  assert.equal(w.pool.refusals(PEEK).length, 1, 'three in a row: red');
-  on = false;
-  w.pool.pass(w.sight([]));
-  on = true;
-  assert.deepEqual(w.pool.refusals(PEEK), [], 'switched on again: no old red');
 });
 
 test("a lease frees as soon as its job's row has ended, so a short job never holds its room or screen for minutes", () => {
@@ -289,12 +267,9 @@ test("a minion's screen held on a VM: the gate names it, and the pool's placer s
   assert.deepEqual(at([pc({ id: 3, name: 'citadel-test-vm', screenHeld: true })]), [[null, "a minion's tools hold the screen on citadel-test-vm"]]);
 });
 
-// Plot 13 S4: turns and CI on a switched-on PC share its measured room; CI's limit no longer falls 3 threads a turn.
-test("eight turns on cara-desktop: off, CI's limit is gone; switched on, CI keeps the room the measurements show", () => {
-  assert.equal(ciLimit(null, 24, 8, false), 0, 'as before: 24 threads less 3 for each of 8 turns');
-  assert.equal(ciLimit(null, 24, 8, true), 24);
-  assert.equal(ciLimit(18, 24, 8, true), 18, "the owner's cap still holds, as at most");
-  const big: WatchPlace = { ...desk, threads: 24, measured: 3, takes: { ci: { schemes: [PEEK], threads: ciLimit(null, 24, 8, true) }, turn: { schemes: [PEEK], jobs: 8 } } };
+// Plot 13 S4: turns and CI on a PC share its measured room; CI's limit no longer falls 3 threads a turn.
+test('eight turns on cara-desktop: CI keeps the room the measurements show', () => {
+  const big: WatchPlace = { ...desk, threads: 24, measured: 3, takes: { ci: { schemes: [PEEK], threads: 24 }, turn: { schemes: [PEEK], jobs: 8 } } };
   // Eight turns waiting on Claude, seen by the samples: the PC measures 3 threads used in all.
   const turns = Array.from({ length: 8 }, (_, i) => row({ kind: 'turn', key: `${100 + i}:1`, size: 3, person_id: 1 }));
   const w = world(turns, { places: [big] });
@@ -309,7 +284,7 @@ test("eight turns on cara-desktop: off, CI's limit is gone; switched on, CI keep
   );
 });
 
-test("a turn on a switched-on PC books its room there, and waits with the scheduler's words while the PC is busy", () => {
+test("a turn on a PC books its room there, and waits with the scheduler's words while the PC is busy", () => {
   const turnAsk = (key: string): GateAsk => ({ kind: 'turn', key, machine: 1, scheme: PEEK, person: 1, size: 3, since: NOW - MIN });
   const at = (measured: number): WatchPlace => ({ ...desk, threads: 20, measured, takes: { ...desk.takes, turn: { schemes: [PEEK], jobs: 4 } } });
   const calm = world([], { places: [at(2)] });
@@ -327,7 +302,7 @@ const ownTurn = (key: string, o: Partial<GateAsk> = {}): GateAsk => ({ kind: 'tu
 function at2235() {
   const rows = [1, 2, 3, 4].map((n) => row({ kind: 'ci', key: `peek#${n}`, size: 4 }));
   rows.push(row({ kind: 'turn', key: '4681:1', project_id: CITADEL, person_id: 1, size: 3, started_at: null, machine_id: null, place: null }));
-  return world(rows, { places: [lent], on: [1] });
+  return world(rows, { places: [lent] });
 }
 const end = (w: ReturnType<typeof at2235>, key: string) =>
   w.rows.splice(
@@ -374,11 +349,11 @@ test("an owner's turn holds CI off only for room CI's ending would free: not its
   // Its turn count is at the most the PC takes: holding CI back would free nothing for it.
   const capped: WatchPlace = { ...lent, takes: { ...lent.takes, turn: { schemes: [CITADEL], jobs: 1 } } };
   const rows = [row({ kind: 'turn', key: '1:1', project_id: CITADEL, person_id: 1, size: 3 }), row({ kind: 'turn', key: '4681:1', project_id: CITADEL, person_id: 1, size: 3, started_at: null, machine_id: null, place: null })];
-  const w = world(rows, { places: [capped], on: [1] });
+  const w = world(rows, { places: [capped] });
   assert.match(w.gate.ask([ownTurn('4681:1')]).get('4681:1')!, /the most it takes/);
   assert.equal(w.gate.ask([ci('peek#5')]).get('peek#5'), null);
   // A game takes 15 of the 16 threads the share leaves: even with every job there ended the turn wouldn't fit.
-  const game = world([row({ kind: 'turn', key: '4681:1', project_id: CITADEL, person_id: 1, size: 3, started_at: null, machine_id: null, place: null })], { places: [{ ...lent, measured: 15 }], on: [1] });
+  const game = world([row({ kind: 'turn', key: '4681:1', project_id: CITADEL, person_id: 1, size: 3, started_at: null, machine_id: null, place: null })], { places: [{ ...lent, measured: 15 }] });
   assert.match(game.gate.ask([ownTurn('4681:1', { since: NOW - 30 * MIN })]).get('4681:1')!, /^room on cara-desktop/);
   assert.match(game.gate.ask([ci('peek#5', { size: 1 })]).get('peek#5') ?? '', /^(?!held)/, 'a CI job is never held for a turn that can never fit');
 });

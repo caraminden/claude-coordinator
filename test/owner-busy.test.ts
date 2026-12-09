@@ -360,16 +360,16 @@ test('the agent is told to keep the PC awake only while a job of Citadel runs th
 
 test("the card's manners change only the fields sent, and a bad one is refused in plain words", () => {
   assert.deepEqual(cleanManners(DEFAULT_MANNERS, { upload_mbps: 10 }), { ...DEFAULT_MANNERS, upload_mbps: 10 });
-  assert.deepEqual(cleanManners(manners({ upload_mbps: 10 }), { battery: false, hours: { from: '22:00', to: '07:30', zone: 'Europe/Berlin' } }), { hours: { from: '22:00', to: '07:30', zone: 'Europe/Berlin' }, battery: false, metered: true, upload_mbps: 10, scheduler: false });
+  assert.deepEqual(cleanManners(manners({ upload_mbps: 10 }), { battery: false, hours: { from: '22:00', to: '07:30', zone: 'Europe/Berlin' } }), { hours: { from: '22:00', to: '07:30', zone: 'Europe/Berlin' }, battery: false, metered: true, upload_mbps: 10 });
   assert.deepEqual(cleanManners(manners({ upload_mbps: 10 }), { upload_mbps: null }).valueOf(), DEFAULT_MANNERS);
-  // The one job scheduler's switch per machine (Plot 13 S3): off unless its owner turns it on.
-  assert.equal(DEFAULT_MANNERS.scheduler, false);
-  assert.deepEqual(cleanManners(DEFAULT_MANNERS, { scheduler: true }), { ...DEFAULT_MANNERS, scheduler: true });
+  // The one job scheduler's switch per machine is gone (Cara, 2026-12-08, "Delete once 84 explained"): a card from before sends `scheduler`, and it changes nothing.
+  assert.deepEqual(cleanManners(DEFAULT_MANNERS, { scheduler: true }), DEFAULT_MANNERS);
+  assert.equal('scheduler' in DEFAULT_MANNERS, false);
   // #2672: the profile model's switch is gone (every PC is on it): a card from before sends `profile`, and it changes nothing.
   assert.deepEqual(cleanManners(DEFAULT_MANNERS, { profile: true }), DEFAULT_MANNERS);
   assert.deepEqual(cleanManners(DEFAULT_MANNERS, { profile: 'yes' }), DEFAULT_MANNERS);
   assert.equal('profile' in DEFAULT_MANNERS, false);
-  for (const bad of [{ upload_mbps: 0 }, { upload_mbps: 2.5 }, { upload_mbps: '5' }, { battery: 'yes' }, { scheduler: 1 }, { hours: { from: '25:00', to: '08:00', zone: 'UTC' } }, { hours: { from: '22:00', to: '08:00', zone: 'Mars/Olympus' } }, { hours: '22-08' }])
+  for (const bad of [{ upload_mbps: 0 }, { upload_mbps: 2.5 }, { upload_mbps: '5' }, { battery: 'yes' }, { hours: { from: '25:00', to: '08:00', zone: 'UTC' } }, { hours: { from: '22:00', to: '08:00', zone: 'Mars/Olympus' } }, { hours: '22-08' }])
     assert.equal(typeof cleanManners(DEFAULT_MANNERS, bad), 'string', JSON.stringify(bad));
 });
 
@@ -405,16 +405,16 @@ test("the routes: the agent's report takes power and network and answers awake; 
   assert.equal((await call('/api/machines/:machine/manners', { battery: true }, { ...owner, session: { uid: 2, name: 'Someone', admin: false } })).status, 404, "only the PC's owner");
   // A VM follows its PC's (Cara, 2026-11-29, "Follow its PC"): a save on the VM is refused, naming the PC to set them on.
   const vmOwner = { ...owner, app: { ...owner.app, store: { ...store, getMachine: () => machine } }, machine: { id: 12, name: 'citadel-test-vm', owner_id: 1, vm_of: 7 } };
-  assert.deepEqual(await call('/api/machines/:machine/manners', { scheduler: true }, vmOwner), { status: 400, body: "citadel-test-vm follows pip-laptop's lending hours and manners: set them on pip-laptop" });
+  assert.deepEqual(await call('/api/machines/:machine/manners', { battery: false }, vmOwner), { status: 400, body: "citadel-test-vm follows pip-laptop's lending hours and manners: set them on pip-laptop" });
   assert.equal(w.settings.has(mannersKey(12)), false, 'nothing saved for the VM');
 });
 
-test('a VM follows its PC\'s lending hours and manners, scheduler switch included, and its PC\'s battery and network (Cara, 2026-11-29, "Follow its PC")', () => {
-  const settings = new Map<string, unknown>([[mannersKey(7), { battery: true, scheduler: true, hours: { from: '22:00', to: '08:00', ...EST } }]]);
+test('a VM follows its PC\'s lending hours and manners, and its PC\'s battery and network (Cara, 2026-11-29, "Follow its PC")', () => {
+  const settings = new Map<string, unknown>([[mannersKey(7), { battery: true, metered: false, hours: { from: '22:00', to: '08:00', ...EST } }]]);
   const store = { getSetting: <T>(k: string) => (settings.get(k) as T) ?? null, setSetting: (k: string, v: unknown) => settings.set(k, v), deleteSetting: (k: string) => settings.delete(k), getMachine: (id: number) => (id === 12 ? { vm_of: 7 } : { vm_of: null }) };
   assert.deepEqual(mannersOf(store, 12), mannersOf(store, 7), "the VM reads its PC's row");
-  assert.equal(mannersOf(store, 12).scheduler, true, "ticking the PC's switch covers its VMs");
-  assert.equal(mannersOf({ getSetting: store.getSetting }, 12).scheduler, false, 'a store that names no PC reads the machine itself');
+  assert.equal(mannersOf(store, 12).metered, false, "the PC's manners cover its VMs");
+  assert.equal(mannersOf({ getSetting: store.getSetting }, 12).metered, true, 'a store that names no PC reads the machine itself');
   const busy = new OwnerBusy({ store, now: () => T0 + 12 * 3_600_000, sample: () => null, owner: () => 'Cara', vm: (id) => id === 12, ci: () => 0, running: () => false });
   busy.front(7, null, { power: 'battery', metered: false });
   assert.equal(busy.held(12), busy.held(7), "the VM is held whenever its PC is: its PC's hours, or its PC's battery");

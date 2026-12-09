@@ -158,7 +158,7 @@ test("the gate: with the pool's model, a switched-on machine's CI jobs come from
   const book = (rs: { kind: SchedJob['kind']; key: string }[]) => {
     for (const b of rs) if (!rows.some((r) => r.key === b.key)) rows.push(row({ kind: b.kind, key: b.key, started_at: null }));
   };
-  const gate = new SchedGate({ on: () => true, places: () => [place1], open: () => rows, book, now: () => NOW });
+  const gate = new SchedGate({ places: () => [place1], open: () => rows, book, now: () => NOW });
   const model: GateModel = { place: (m) => (m === 1 ? { place: desk() } : undefined), job: () => build };
   const ask = (key: string, j: FitJob) => ({ kind: 'ci' as const, key, machine: 1, scheme: PEEK, size: 17, since: NOW - MIN, seq: 3, needs: { os: 'linux' as const }, job: j });
   // Two builds just started, by the books: a third waits for their bursts; without the model the books' 34 threads say the same in the old words.
@@ -424,7 +424,7 @@ test("the gate: CI jobs the books have in a PC's test VM count ahead on the PC f
   const vmPlace: WatchPlace = { id: 'm2', type: 'machine', name: 'box', owner: 1, os: ['windows'], threads: 8, measured: 4, host: 'm1', takes: { ci: { schemes: [PEEK], threads: 8 } } };
   const flat: FitJob = { profile: null, spec: 4 };
   const rows = [3, 4, 5].map((n) => row({ kind: 'ci', key: `o/peek#${n}`, machine_id: 2, started_at: NOW - MIN }));
-  const gate = new SchedGate({ on: () => true, places: () => [pcPlace, vmPlace], open: () => rows, book: () => {}, now: () => NOW });
+  const gate = new SchedGate({ places: () => [pcPlace, vmPlace], open: () => rows, book: () => {}, now: () => NOW });
   // The pool's place for the PC: 22 threads read, 12 of them its VMs' CI.
   const model: GateModel = { place: (m) => (m === 1 ? { place: desk({ used: 22, ci: 12 }), guests: { ci: 12, vms: [{ id: 2, used: 12 }] } } : undefined), job: (k) => (k === 'o/peek#9' ? build : flat) };
   const ask = { kind: 'ci' as const, key: 'o/peek#9', machine: 1, scheme: PEEK, size: 17, since: NOW - MIN, seq: 3, needs: { os: 'linux' as const }, job: { ...build, name: 'build' } };

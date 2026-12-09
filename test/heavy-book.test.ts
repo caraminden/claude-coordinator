@@ -21,7 +21,6 @@ function world(o: { threads?: number; measured?: number | null; reserve?: number
   let now = NOW;
   const perigee = (): WatchPlace => ({ id: 'perigee', type: 'perigee', name: 'perigee', os: ['linux'], threads: o.threads ?? 16, measured: o.measured ?? null, reserve: o.reserve ?? 2, takes: { build: { schemes: 'all', threads: o.buildThreads ?? perigeeBuildThreads(o.threads ?? 16, o.reserve ?? 2) } } });
   const gate = new SchedGate({
-    on: () => true,
     places: () => [perigee()],
     open: () => store.schedJobs({ open: true }, 5000),
     book: (rows) => store.bookJobs(rows),

@@ -109,7 +109,9 @@ test('no place is ever booked past its room, and every job that does not start s
       }
       for (const p of places) {
         const u = use(p, out);
-        const w = whole(p, places, out);
+        // Perigee's turns go by its turn count, not its threads (Cara, 2026-12-08, "Turn line's count decides"): the share and thread limits judge the rest.
+        const byCount = p.type === 'perigee';
+        const w = whole(p, places, byCount ? out.filter((a) => a.ask.kind !== 'turn') : out);
         // A job that has waited SCHED.ownSlack.afterMs may count that much of the place's own use as free (#2484): the one way past the share.
         const slack = out.some((a) => a.place === p.id && a.size > 0 && NOW - a.ask.since >= SCHED.ownSlack.afterMs) ? slackOf(Math.floor(p.threads! * (p.share ?? SCHED.share)) - (p.reserve ?? 0), Infinity, p.share) : 0;
         if (w.added && p.threads !== null) assert.ok(w.used <= Math.floor(p.threads * (p.share ?? SCHED.share)) - (p.reserve ?? 0) + slack, `${p.id} past its share: ${w.used}`);
@@ -119,7 +121,7 @@ test('no place is ever booked past its room, and every job that does not start s
           const t = p.takes[k]!;
           const placedHere = out.filter((a) => a.place === p.id && a.ask.kind === k && !a.over && !a.ask.exempt && !a.ask.needs?.proof);
           if (!placedHere.length) continue;
-          assert.ok(v.used <= (t.threads ?? p.threads ?? Infinity), `${p.id} past its ${k} limit: ${v.used}`);
+          if (!(byCount && k === 'turn')) assert.ok(v.used <= (t.threads ?? p.threads ?? Infinity), `${p.id} past its ${k} limit: ${v.used}`);
           assert.ok(v.count <= (t.jobs ?? Infinity), `${p.id} past its ${k} count: ${v.count}`);
         }
       }

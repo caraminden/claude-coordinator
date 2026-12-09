@@ -1,6 +1,6 @@
-// Plot 13 S4: turns ask the scheduler for room on machines switched on to it (specs/one-job-scheduler.md section 6).
+// Plot 13 S4: turns ask the scheduler for room on machines (specs/one-job-scheduler.md section 6).
 // Cara, 2026-11-29, picked "Spill before it's full", adding "Turns should start to prio your own PC if/when other users
-// are filling up Perigee". Off (no machine switched on), the line is as before: test/worker-pool.test.ts holds that.
+// are filling up Perigee". With no scheduler set (a test), the line goes by pool sizes: test/worker-pool.test.ts holds that.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { TurnLine, type LinePlace, type TurnSched } from '../src/turn-line.ts';
@@ -9,12 +9,12 @@ import { until } from './wait.ts';
 
 const DESK = 7;
 /** Cara (person 1) owns the desk; Josh (2) has no PC. `size`: perigee's workers. */
-function world(size: number, o: { on?: boolean; room?: (id: number) => string | null; exempt?: number[]; refuses?: number[] } = {}) {
+function world(size: number, o: { sched?: false; room?: (id: number) => string | null; exempt?: number[]; refuses?: number[] } = {}) {
   const saved: Record<string, unknown> = {};
   const person = new Map<number, number>();
   const asked: { machine: number; key: string; person: number }[] = [];
   const released: string[] = [];
-  const desk: MachinePlace = { id: DESK, name: 'cara-desktop', owner: 1, cap: 8, block: null, away: null, load: { reading: { cpu: 10, mem: 0 }, box: { freeGb: 16, level: 'ok' }, at: Date.now() }, priority: null, room: null };
+  const desk: MachinePlace = { id: DESK, name: 'cara-desktop', owner: 1, cap: 8, block: null, away: null, load: { reading: { cpu: 10, mem: 0 }, box: { freeGb: 16, level: 'ok' }, at: Date.now() }, priority: null };
   const turns: TurnLine = new TurnLine({
     store: { getSetting: <T>(k: string) => saved[k] as T, setSetting: (k: string, v: unknown) => void (saved[k] = v), deleteSetting: (k: string) => void delete saved[k], addHealthEvent: () => {} },
     exempt: (id) => (o.exempt ?? []).includes(id),
@@ -37,14 +37,13 @@ function world(size: number, o: { on?: boolean; room?: (id: number) => string | 
     },
   });
   const sched: TurnSched = {
-    on: (m) => (o.on ?? true) && m === DESK,
     room: (machine, t) => {
       asked.push({ machine, key: t.key, person: t.person });
       return o.room?.(t.ticket) ?? null;
     },
     release: (key) => void released.push(key),
   };
-  turns.sched = sched;
+  if (o.sched !== false) turns.sched = sched;
   turns.setSize(size, 'Cara');
   /** Start `n` turns at perigee for `who`, numbered from `from`. */
   const fill = (from: number, n: number, who: number) => {
@@ -57,7 +56,7 @@ function world(size: number, o: { on?: boolean; room?: (id: number) => string | 
   return { turns, person, asked, released, fill, desk, at: (id: number) => turns.placeOf(id) };
 }
 
-test("perigee down to its last quarter: Cara's turn starts on her own switched-on PC, booked there; off, at perigee as before", () => {
+test("perigee down to its last quarter: Cara's turn starts on her own PC, booked there; with no scheduler, at perigee", () => {
   const w = world(4);
   w.fill(1, 2, 1);
   assert.equal(w.turns.enter(3), true);
@@ -65,10 +64,10 @@ test("perigee down to its last quarter: Cara's turn starts on her own switched-o
   assert.equal(w.turns.enter(4), true);
   assert.equal(w.at(4), DESK, 'one worker of four left: her PC first');
   assert.deepEqual(w.asked.at(-1), { machine: DESK, key: w.turns.bookKey(4), person: 1 }, 'its room booked under its books key');
-  const off = world(4, { on: false });
+  const off = world(4, { sched: false });
   off.fill(1, 3, 1);
   assert.equal(off.turns.enter(4), true);
-  assert.equal(off.at(4), 0, 'switched off: the line as before');
+  assert.equal(off.at(4), 0, 'no scheduler: the line by pool sizes');
   assert.equal(off.asked.length, 0, 'and the scheduler is never asked');
   w.turns.stop();
   off.turns.stop();
@@ -99,18 +98,18 @@ test("no room on her PC: a spilled turn takes perigee's free worker; perigee ful
   w.turns.stop();
 });
 
-test("a turn its switched-on PC refuses as it launches waits while perigee is full, not past perigee's size; off, it comes home over", () => {
+test("a turn its PC refuses as it launches waits while perigee is full, not past perigee's size; with no scheduler, it comes home over", () => {
   const w = world(1);
   w.fill(1, 1, 1);
   assert.equal(w.turns.enter(2), true);
   assert.equal(w.at(2), DESK);
   assert.equal(w.turns.comeHome(2), false, 'perigee is full: it waits (its caller puts it back in the line)');
   assert.equal(w.at(2), DESK);
-  const off = world(1, { on: false });
+  const off = world(1, { sched: false });
   off.fill(1, 1, 1);
   off.turns.enter(2);
   assert.equal(off.turns.comeHome(2), true);
-  assert.deepEqual([off.at(2), off.turns.summary().over?.home], [0, 1], 'as before: home, over the size');
+  assert.deepEqual([off.at(2), off.turns.summary().over?.home], [0, 1], 'no scheduler: home, over the size');
   w.turns.stop();
   off.turns.stop();
 });
@@ -138,7 +137,7 @@ test("#2456's mise check holds: a PC the machine pools refuse is never asked, no
   w.turns.stop();
 });
 
-test('a waiting turn the line admits to a switched-on PC is booked there first', async () => {
+test('a waiting turn the line admits to a PC is booked there first', async () => {
   let room: string | null = 'no room yet';
   const w = world(1, { room: () => room });
   w.fill(1, 1, 1);

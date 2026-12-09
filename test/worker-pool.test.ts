@@ -346,7 +346,7 @@ test('a most under the size, or a fewest over it, pulls the size in on the next 
 // machines"; Cara the same day: a minion marked as needing one machine.
 const DESK = 7;
 function places(saved: Record<string, unknown> = {}, asks?: (id: number) => LinePlace, not: number[] = []) {
-  const desk: MachinePlace = { id: DESK, name: 'desk', owner: 1, cap: 3, block: null, away: null, load: { reading: { cpu: 10, mem: 0 }, box: ok, at: Date.now() }, priority: null, room: null };
+  const desk: MachinePlace = { id: DESK, name: 'desk', owner: 1, cap: 3, block: null, away: null, load: { reading: { cpu: 10, mem: 0 }, box: ok, at: Date.now() }, priority: null };
   const marks = new Map<number, number>();
   const never = new Set(not);
   const stuck: { ticket: number; block: Block }[] = [];
@@ -785,7 +785,7 @@ test('pick: with no machine first, after Urgent and Start now, the shares unchan
 // before using machine 2"; the Taskmaster's pick the same day: the order beats the warm cache.
 function fleet(priority: [number | null, number | null]) {
   const at = Date.now();
-  const mk = (id: number, name: string, prio: number | null): MachinePlace => ({ id, name, owner: 1, cap: 3, block: null, away: null, load: { reading: { cpu: 10, mem: 0 }, box: ok, at }, priority: prio, room: null });
+  const mk = (id: number, name: string, prio: number | null): MachinePlace => ({ id, name, owner: 1, cap: 3, block: null, away: null, load: { reading: { cpu: 10, mem: 0 }, box: ok, at }, priority: prio });
   const [one, two] = [mk(7, 'one', priority[0]), mk(8, 'two', priority[1])];
   const l = line({}, { machines: () => [two, one], mark: () => null, nameOf: (id) => (id === 7 ? 'one' : 'two'), takes: () => null, stuck: () => {} });
   l.turns.setSize(0, 'Cara');
@@ -832,32 +832,6 @@ test('equal order: a minion goes back to the machine it last ran on while it has
   f.turns.stop();
 });
 
-test("the balancer's target holds a machine under its cap, and the tile's row says why", () => {
-  const f = fleet([1, 2]);
-  f.one.room = { workers: 0, why: '2 CI jobs waiting' };
-  f.turns.enter(1);
-  assert.equal(f.at(1), 8, 'CI waits on one: the turn goes to two');
-  assert.equal(f.turns.size(7), 0);
-  const row = f.turns.summary().machines.find((m) => m.id === 7)!;
-  assert.equal(row.balanced, '2 CI jobs waiting');
-  f.one.room = { workers: 2, why: null };
-  assert.equal(f.turns.summary().machines.find((m) => m.id === 7)!.balanced, null);
-  f.turns.stop();
-});
-
-test("Auto's size follows the balancer's target down, then grows back on Auto's own clock", () => {
-  const f = fleet([1, 2]);
-  const now = Date.now();
-  f.one.room = { workers: 0, why: '2 CI jobs waiting' };
-  f.turns.tick(calm, [], now, ok);
-  assert.deepEqual([f.turns.pool(7).size, f.turns.pool(7).why], [0, '2 CI jobs waiting']);
-  f.one.room = { workers: 3, why: null };
-  for (const id of [1, 2, 3, 4, 5, 6]) f.turns.join(id);
-  f.turns.tick(calm, [], now + POOL.everyMs, ok);
-  assert.ok(f.turns.pool(7).size < 3, `not back at once: ${f.turns.pool(7).size}`);
-  f.turns.stop();
-});
-
 test("a machine's row carries what it reads now: fresh, starved, and none once the sample is old or missing (#2257)", () => {
   const p = places();
   const row = () => p.turns.summary().machines[0];
@@ -885,7 +859,7 @@ test("perigee's own summary carries its last reading, and what holds it down whe
 // and with none, waits saying why; a turn with no needs places as before.
 test("perigee lacking a minion's need: its turn takes a machine; with none it waits, saying why", async () => {
   const at = Date.now();
-  const one: MachinePlace = { id: 7, name: 'one', owner: 1, cap: 3, block: null, away: null, load: { reading: { cpu: 10, mem: 0 }, box: ok, at }, priority: null, room: null };
+  const one: MachinePlace = { id: 7, name: 'one', owner: 1, cap: 3, block: null, away: null, load: { reading: { cpu: 10, mem: 0 }, box: ok, at }, priority: null };
   const why = 'perigee: it has no cargo, which this minion needs';
   const home = (id: number) => (id === 5 ? { why, never: true as const } : null);
   const l = line({}, { machines: () => [one], mark: () => null, nameOf: () => 'one', takes: () => null, stuck: () => {}, home });

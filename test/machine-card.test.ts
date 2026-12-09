@@ -89,7 +89,7 @@ test("a bare GUID guest (WSL's utility VM) gets no VM chip, a named one does", (
 type Pool = Parameters<typeof import('../public/machine-card.js').poolHeld>[0];
 const poolOf = (over: Partial<Pool> & { why?: string }): Pool => {
   const { why, ...rest } = over;
-  return { id: 7, name: 'desk', owner: 'Cara', mine: true, used: 1, size: 1, cap: 6, pool: { size: 1, at: 1, why }, min: 1, max: 12, waiting: 2, block: null, priority: null, balanced: null, away: null, pressed: null, limits: [], ...rest } as Pool;
+  return { id: 7, name: 'desk', owner: 'Cara', mine: true, used: 1, size: 1, cap: 6, pool: { size: 1, at: 1, why }, min: 1, max: 12, waiting: 2, block: null, priority: null, away: null, pressed: null, limits: [], ...rest } as Pool;
 };
 
 test("the For me tile says in plain words why a PC's pool runs fewer minions than its caps, and nothing when it doesn't", async () => {
@@ -100,9 +100,7 @@ test("the For me tile says in plain words why a PC's pool runs fewer minions tha
   assert.match(poolHeld(poolOf({ why: 'CPU pressure 50% there', pressed: 'CPU pressure 61%' }))!, /61% pressure/);
   assert.match(poolHeld(poolOf({ why: 'memory is tight there' }))!, /memory was tight/);
   assert.match(poolHeld(poolOf({ why: '1.5 GB free there' }))!, /1\.5 GB/);
-  assert.match(poolHeld(poolOf({ balanced: '2 CI jobs waiting' }))!, /2 CI jobs waiting/);
   assert.match(poolHeld(poolOf({ size: 2, pool: { size: 2, at: 1, fixed: { size: 2, by: 'Josh' } } }))!, /set to 2 by Josh/);
-  assert.equal(poolHeld(poolOf({ size: 2, balanced: '1 CI job waiting', pool: { size: 4, at: 1, fixed: { size: 4, by: 'Josh' } } })), '2 now, of its 6: 1 CI job waiting', 'what holds it under the fixed size wins');
   assert.match(poolHeld(poolOf({ size: 3, max: 3 }))!, /most is set to 3/);
   assert.match(poolHeld(poolOf({ size: 2, why: 'desk is calm and turns wait' }))!, /calm/);
 });

@@ -347,14 +347,14 @@ test("screen sessions: the pooled Windows tools' session is booked on its machin
   relay.disconnect(box.id);
 });
 
-test("screen sessions on a machine switched on to the scheduler: booked at the tools' first call, a busy screen refuses the call with why, and held to the turn's end", () => {
+test("screen sessions through the scheduler: booked at the tools' first call, a busy screen refuses the call with why, and held to the turn's end", () => {
   const store = new Store(':memory:');
   const relay = new MachineRelay(store, () => {});
   const box = store.createMachine('test-vm', 'x', 'Cara', store.createUser({ name: 'Cara', login: 'cara' }).id);
   relay.connectAgent(box, stream(), { host: 'h', command: 'fake-mcp' });
   let busy: string | null = 'The screen on test-vm is busy: a CI desktop job (peek#9) has been on it for 4 min.';
   const took: string[] = [];
-  relay.screens = { on: (id) => id === box.id, take: (s) => (took.push(s.key), busy) };
+  relay.screens = { take: (s) => (took.push(s.key), busy) };
   const said: string[] = [];
   const pooled = Object.assign(stream(), { write: (d: string) => (said.push(d), true) });
   assert.equal(relay.openSession(box.id, { ticketId: 2, projectId: 1 }, 'mcp', '#2', pooled, true), true);

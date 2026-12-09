@@ -308,7 +308,8 @@ test('a machine that refuses its last 3 starts in a row stops counting as able, 
   assert.deepEqual(w.pool.able(TOC), [], 'three in a row: not able');
   assert.match(w.pool.refusals(TOC)[0].why, /this agent only adds, lists and removes runners/);
   assert.equal(w.pool.refusals(TOC)[0].machine, 'cara-desktop');
-  // The pool keeps trying; one start that works clears it at once.
+  // One retry after POOL.badSlotMs (its scheme's bad slot, Cara, 2026-11-29); a start that works clears it at once.
+  w.tick(POOL.badSlotMs);
   w.pool.pass(w.sight([w.j(w.toc, 11)]));
   w.answers.at(-1)!({ ok: true, output: '' });
   await new Promise((r) => setImmediate(r)); // timing-ok: lets the start's answer settle

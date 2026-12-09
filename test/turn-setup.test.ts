@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, linkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
@@ -89,7 +89,7 @@ db = require('node:child_process').spawnSync('citadel-db', [], { encoding: 'utf8
 }
 // The kit's skills as this turn sees them, read while its folder still exists (#1062).
 const kitSkills = args.includes('--plugin-dir') ? require('node:fs').readdirSync(require('node:path').join(args[args.indexOf('--plugin-dir') + 1], 'skills')) : null;
-writeFileSync(${JSON.stringify(join(root, 'turn'))}, JSON.stringify({ args, env: process.env, settings, system, message, mcp, heavy, wait, devCopy, ciFailures, cargo, kitSkills, replay: replay && { status: replay.status, stderr: replay.stderr }, where: where && { status: where.status, stdout: where.stdout }, cloudHelper: cloudHelper && { status: cloudHelper.status, stderr: cloudHelper.stderr }, cloudVm, db: db && { status: db.status, stderr: db.stderr } }));
+writeFileSync(${JSON.stringify(join(root, 'turn'))}, JSON.stringify({ bin: process.argv[1], args, env: process.env, settings, system, message, mcp, heavy, wait, devCopy, ciFailures, cargo, kitSkills, replay: replay && { status: replay.status, stderr: replay.stderr }, where: where && { status: where.status, stdout: where.stdout }, cloudHelper: cloudHelper && { status: cloudHelper.status, stderr: cloudHelper.stderr }, cloudVm, db: db && { status: db.status, stderr: db.stderr } }));
 const status = readFileSync(${JSON.stringify(join(root, 'mcp-status'))}, 'utf8');
 const role = process.env.COORDINATOR_ROLE;
 const initErrors = require('node:fs').existsSync(${JSON.stringify(join(root, 'init-errors'))}) ? JSON.parse(readFileSync(${JSON.stringify(join(root, 'init-errors'))}, 'utf8')) : {};
@@ -574,11 +574,44 @@ test('a turn whose init looks like a bare-mode start says so in the chat and on 
     writeFileSync(file, JSON.stringify({ claude_code_version: '2.1.340', tools: ['Bash', 'Edit', 'Read'], agents: ['general-purpose'] }));
     const t = await turn('ticket', 'connected');
     assert.equal(t.events.length, 1, 'one error a turn');
-    assert.match(t.events[0], /Claude Code 2\.1\.340 looks to run `claude -p` in bare mode/);
-    assert.match(t.events[0], /go back to Claude Code 2\.1\.339/);
+    assert.match(t.events[0], /2\.1\.340\b[^]*\bbare\b/);
+    assert.match(t.events[0], /back to [^.]*2\.1\.339/);
     assert.equal(errors.length, 1, 'it reaches onTurnError');
   } finally {
     rmSync(file, { force: true });
+    store.deleteSetting('claude_versions');
+  }
+});
+
+test('after a bare-mode start, the next turn launches the last good Claude Code beside it, not the version the link points at', async () => {
+  // Two "versions", each the fake claude under a version's name; the link points at the bad one, as the auto-updater leaves it.
+  const versions = join(root, 'claude-versions');
+  mkdirSync(versions, { recursive: true });
+  for (const v of ['2.1.339', '2.1.340']) linkSync(fake, join(versions, v));
+  const link = join(root, 'claude-link');
+  symlinkSync(join(versions, '2.1.340'), link);
+  const linked = new Runner(
+    store,
+    () => {},
+    (t) => ({ COORDINATOR_API: 'http://127.0.0.1:8573', COORDINATOR_TOKEN: `token-${t.id}` }),
+    link,
+  );
+  const run = async () => {
+    const project = store.createProject(`P${Math.random()}`, null);
+    const t = store.createTicket({ project_id: project.id, title: 'T', permission_mode: 'bypassPermissions', created_by: 'Cara', kind: 'ticket' });
+    mkdirSync(join(root, `ticket-${t.id}`), { recursive: true });
+    store.setTicketDir(t.id, join(root, `ticket-${t.id}`), null);
+    linked.send(t.id, 'Cara', 'go');
+    while (linked.isRunning(t.id)) await wait(20);
+    return basename(JSON.parse(readFileSync(join(root, 'turn'), 'utf8')).bin);
+  };
+  writeFileSync(join(root, 'mcp-status'), 'connected');
+  try {
+    store.setSetting('claude_versions', { good: '2.1.339' });
+    assert.equal(await run(), 'claude-link', 'nothing marked bad: the link as it is');
+    store.setSetting('claude_versions', { good: '2.1.339', bad: { '2.1.340': { at: 1, missing: [] } } });
+    assert.equal(await run(), '2.1.339');
+  } finally {
     store.deleteSetting('claude_versions');
   }
 });

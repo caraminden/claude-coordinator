@@ -42,21 +42,27 @@ test("a bare-mode init names what it lacks; today's init and a shim's or test's 
   const { memory_paths: _, ...noMemory } = today();
   assert.deepEqual(bareSigns(noMemory as ClaudeEvent), [], "one sign alone (a person's own settings turning auto memory off) isn't bare");
   assert.deepEqual(bareSigns({ type: 'system', subtype: 'init', claude_code_version: '9.9.9' } as ClaudeEvent), []);
+  const { agents: _a, ...noAgents } = bare('2.1.340');
+  assert.deepEqual(bareSigns(noAgents as ClaudeEvent), ["the citadel kit's agents", 'the Skill tool', 'auto memory'], 'no agents list at all counts as none');
   assert.deepEqual(bareSigns({ type: 'system', subtype: 'init', codex_thread: 't', tools: [] } as ClaudeEvent), []);
 });
 
 test('judging inits records the last good version and marks a bad one, whose error names the version turns go back to', () => {
-  assert.equal(judgeInit(store, today('2.1.339')), null);
+  assert.equal(judgeInit(store, today('2.1.339'), true), null);
   assert.equal(store.getSetting<ClaudeVersions>(CLAUDE_VERSIONS_KEY)?.good, '2.1.339');
-  const text = judgeInit(store, bare('2.1.340'));
-  assert.match(text ?? '', /Claude Code 2\.1\.340 looks to run `claude -p` in bare mode/);
-  assert.match(text ?? '', /go back to Claude Code 2\.1\.339/);
+  const text = judgeInit(store, bare('2.1.340'), true);
+  assert.match(text ?? '', /2\.1\.340\b[^]*\bbare\b/);
+  assert.match(text ?? '', /back to [^.]*2\.1\.339/);
   const seen = store.getSetting<ClaudeVersions>(CLAUDE_VERSIONS_KEY)!;
   assert.equal(seen.good, '2.1.339');
+  const machine = judgeInit(store, bare('2.1.350'), false);
+  assert.match(machine ?? '', /2\.1\.350/);
+  assert.match(machine ?? '', /on a machine/);
+  assert.equal(store.getSetting<ClaudeVersions>(CLAUDE_VERSIONS_KEY)?.bad?.['2.1.350'], undefined, "a machine's claude isn't perigee's: not marked");
   assert.deepEqual(seen.bad?.['2.1.340']?.missing, ["the citadel kit's agents", 'the Skill tool', 'auto memory']);
 });
 
-test('a turn whose claude points at a bad version runs the last good one beside it, else the newest one not bad', async () => {
+test('a turn whose claude points at a bad version runs the last good one beside it, else the newest older one not bad', async () => {
   const versions = tmp.path('versions');
   mkdirSync(versions);
   for (const v of ['2.1.9', '2.1.339', '2.1.340', '2.1.341']) writeFileSync(tmp.path('versions', v), '');
@@ -66,8 +72,10 @@ test('a turn whose claude points at a bad version runs the last good one beside 
   assert.equal(await turnClaude(store, link), link, 'nothing marked bad: the link as it is');
   store.setSetting(CLAUDE_VERSIONS_KEY, { good: '2.1.339', bad: { '2.1.340': { at: 1, missing: [] } } });
   assert.equal(await turnClaude(store, link), tmp.path('versions', '2.1.339'));
-  store.setSetting(CLAUDE_VERSIONS_KEY, { good: '2.1.338', bad: { '2.1.340': { at: 1, missing: [] }, '2.1.341': { at: 1, missing: [] } } });
-  assert.equal(await turnClaude(store, link), tmp.path('versions', '2.1.339'), 'the good one is gone: the newest left, by number not by text');
+  store.setSetting(CLAUDE_VERSIONS_KEY, { good: '2.1.338', bad: { '2.1.340': { at: 1, missing: [] } } });
+  assert.equal(await turnClaude(store, link), tmp.path('versions', '2.1.339'), 'the good one is gone: the newest older one, by number not by text, never the untried 2.1.341');
+  store.setSetting(CLAUDE_VERSIONS_KEY, { bad: { '2.1.9': { at: 1, missing: [] }, '2.1.339': { at: 1, missing: [] }, '2.1.340': { at: 1, missing: [] } } });
+  assert.equal(await turnClaude(store, link), link, 'nothing older left: the link itself, whose turns keep saying so');
   store.setSetting(CLAUDE_VERSIONS_KEY, { good: '2.1.339', bad: { '2.1.339': { at: 1, missing: [] } } });
   assert.equal(await turnClaude(store, link), link, "a link to a version that isn't bad stays");
 });

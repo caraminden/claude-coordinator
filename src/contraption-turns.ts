@@ -25,6 +25,7 @@ import { dirname, join } from 'node:path';
 import type { ClaudeEvent } from './claude-events.ts';
 import { API_ACCOUNT } from './account-pick.ts';
 import { AUTH_VARS, isAuthFailure, podmanEnv, resolveClaudeLater, type TurnPlace } from './claude-link.ts';
+import { turnClaude } from './claude-bare.ts';
 import type { Contraptions } from './contraptions.ts';
 import type { ContraptionRow, Store } from './db.ts';
 import { geminiModelFor, geminiSwitchKey, geminiToClaudePreamble, isGeminiModel } from './gemini.ts';
@@ -782,7 +783,8 @@ export class ContraptionTurns {
         for (const v of AUTH_VARS) delete env[v];
         env = { ...env, ...at.env };
       }
-      [cmd, cmdArgs] = [this.claudeBin, argv];
+      // A version whose minion turns started as if bare is skipped here too (#2691).
+      [cmd, cmdArgs] = [await turnClaude(this.store, this.claudeBin), argv];
     } else {
       // The person's own sign-in, so nothing of the server's may win over it.
       for (const v of AUTH_VARS) delete env[v];
@@ -790,7 +792,7 @@ export class ContraptionTurns {
       await at.ensure();
       // `exec` keeps the pid, written first, so a cancel can signal claude inside the container.
       cmd = this.podman;
-      const exe = alt ? process.execPath : await resolveClaudeLater(this.claudeBin);
+      const exe = alt ? process.execPath : await turnClaude(this.store, await resolveClaudeLater(this.claudeBin));
       // A blind turn makes its random folder inside the container, and runs there.
       const [wd, script, more] = blind ? [BLIND_ROOT, 'echo $$ > "$0"; mkdir -p "$1" && cd "$1" && shift && exec "$@"', [blind.cwd]] : [runIn.cwd, 'echo $$ > "$0"; exec "$@"', []];
       cmdArgs = ['exec', '-i', '-w', wd, ...podmanEnv(env).flags, at.container, 'sh', '-c', script, join(dir.inside, 'pid'), ...more, exe, ...argv];

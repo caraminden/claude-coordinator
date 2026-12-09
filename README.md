@@ -179,6 +179,7 @@ uses the built-in `node:sqlite`. Nothing in `src/` imports a package: the devDep
 | `src/runner.ts` | Spawns `claude` turns, parses stream-json, queues messages |
 | `src/wrapper-alive.ts` | Whether a turn's wrapper still runs, from its folder and `/proc`: on the thread at boot, off it for a followed turn's poll |
 | `src/claude-events.ts`, `src/stream-events.ts` | Types for the Claude CLI's stream-json events and content blocks, and reading one event (what is stored, what it says the minion is doing) |
+| `src/claude-bare.ts` | A turn whose init looks like a bare-mode start (#2691): its error, the Claude Code version marked bad, and new perigee turns sent back to the last good version |
 | `src/thrown.ts` | `thrown(err)`: a caught value's error fields (message, code, stderr), typed |
 | `src/gh-bodies.ts` | Types for the fields Citadel reads from GitHub's REST answers (runs, jobs, errors) |
 | `src/turn-launch.ts` | What a turn is launched with: pinned copies of the server files, hooks, settings, env and tool lists |

@@ -564,6 +564,25 @@ test("a turn whose init lists plugin or MCP server load errors says so in the ch
   assert.deepEqual((await turn('ticket', 'connected')).events, [], 'no errors, no note');
 });
 
+// AG-05 (#2691): a turn that starts as if in bare mode (no kit agents, tools cut to three, no auto memory) says so with its version.
+test('a turn whose init looks like a bare-mode start says so in the chat and on its note, naming the Claude Code version', async () => {
+  const file = join(root, 'init-errors');
+  const whole = { tools: ['Bash', 'Read', 'Skill', 'Task'], agents: ['citadel:reviewer'], memory_paths: { auto: '/m' } };
+  try {
+    writeFileSync(file, JSON.stringify({ claude_code_version: '2.1.339', ...whole }));
+    assert.deepEqual((await turn('ticket', 'connected')).events, [], "today's start is no error");
+    writeFileSync(file, JSON.stringify({ claude_code_version: '2.1.340', tools: ['Bash', 'Edit', 'Read'], agents: ['general-purpose'] }));
+    const t = await turn('ticket', 'connected');
+    assert.equal(t.events.length, 1, 'one error a turn');
+    assert.match(t.events[0], /Claude Code 2\.1\.340 looks to run `claude -p` in bare mode/);
+    assert.match(t.events[0], /go back to Claude Code 2\.1\.339/);
+    assert.equal(errors.length, 1, 'it reaches onTurnError');
+  } finally {
+    rmSync(file, { force: true });
+    store.deleteSetting('claude_versions');
+  }
+});
+
 // The runtime guard (#2351; Cara, 2026-11-28, "Check: both"): a turn that starts with an MCP server its launch didn't build says so, as a
 // load error does: a machine it wasn't given, a person's own config, a claude.ai connector. A Taskmaster's turn too.
 test("a turn that starts with an MCP server Citadel didn't give it says so in the chat and on its note", async () => {

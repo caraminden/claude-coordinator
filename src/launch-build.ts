@@ -16,6 +16,7 @@ import { thrown } from './thrown.ts';
 import { publicAddress } from './http.ts';
 import { buildPreviewPath } from './previews.ts';
 import { type TurnPlace } from './claude-link.ts';
+import { turnClaude } from './claude-bare.ts';
 import { runsRepoLater } from './wake.ts';
 import { makeTmpDir } from './turn-tmp.ts';
 import { codexThreadKey, isCodexModel, type CodexThread } from './codex.ts';
@@ -341,7 +342,8 @@ export class TurnLaunches {
         appTurnsRun: ticket.kind !== 'coordinator' && homeOf.length > 0 && isAppTurnsRun(this.d.store, ticket),
         everyScheme,
         cloudHelpers: !!parts.turn.cloudHelpers,
-        claudeBin: this.d.claudeBin,
+        // A version whose turns started as if bare is skipped on perigee (#2691); a machine runs its own claude.
+        claudeBin: f.worker ? this.d.claudeBin : await turnClaude(this.d.store, this.d.claudeBin),
         ...(f.side ? { side: true } : {}),
       });
       return { plan, dir, system, parts, context, pins, github, unit, reviewAt, refsSeq, hold: hold && { decision: hold, current } };

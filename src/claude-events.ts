@@ -87,6 +87,9 @@ export interface ClaudeEvent {
   terminal_slash_commands?: string[];
   plugins?: { name: string; path: string }[];
   claude_code_version?: string;
+  agents?: string[];
+  /** Where auto memory lives; absent when it is off (a bare-mode start, #2691). */
+  memory_paths?: Record<string, string>;
   plugin_errors?: LoadError[];
   mcp_server_errors?: LoadError[];
   /** system background_tasks_changed: every one that runs now */

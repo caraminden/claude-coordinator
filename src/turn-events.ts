@@ -22,6 +22,7 @@ import { describeActivity, DROPPED_TYPES, pushKind, slimEvent } from './stream-e
 import type { LoadedCommands } from './turn-messages.ts';
 import { contextKey, windowKey, turnKey, commandsKey, schemeCommandsKey } from './turn-keys.ts';
 import { unbuiltServers } from './turn-tools.ts';
+import { judgeInit } from './claude-bare.ts';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Broadcast, LiveTurn, TurnState } from './runner.ts';
@@ -207,6 +208,7 @@ export class TurnEvents {
     if (ev.type === 'system' && ev.subtype === 'init' && Array.isArray(ev.mcp_servers)) this.checkMcp(ticketId, ev.mcp_servers);
     if (ev.type === 'system' && ev.subtype === 'init' && Array.isArray(ev.mcp_servers)) this.checkBuilt(ticketId, ev.mcp_servers).catch((err) => console.error(`Ticket ${ticketId}: checking its MCP servers failed:`, err));
     if (ev.type === 'system' && ev.subtype === 'init') this.checkLoadErrors(ticketId, ev);
+    if (ev.type === 'system' && ev.subtype === 'init' && !this.d.turns.get(ticketId)?.machine) this.checkBare(ticketId, ev);
     if (ev.type === 'system' && ev.subtype === 'init' && Array.isArray(ev.slash_commands)) this.saveCommands(ticketId, ev);
     if (ev.type === 'system' && ev.subtype === 'init' && typeof ev.claude_code_version === 'string') {
       const hashes = this.d.store.getSetting<TurnState>(turnKey(ticketId))?.hashes;
@@ -409,6 +411,16 @@ export class TurnEvents {
     console.error(`Ticket ${ticketId}: ${text}`);
     const event = this.d.emit(ticketId, 'error', { text });
     this.d.setFailNote(ticketId, { note: `Unlisted tools: ${extra.join(', ')}`.slice(0, 60) });
+    this.d.onTurnError(ticketId, text, event.id);
+  }
+
+  /** A perigee turn that started as if in bare mode (AG-05, #2691): its error and note, and its version marked bad (claude-bare.ts). */
+  private checkBare(ticketId: number, ev: ClaudeEvent) {
+    const text = judgeInit(this.d.store, ev);
+    if (!text) return;
+    console.error(`Ticket ${ticketId}: ${text}`);
+    const event = this.d.emit(ticketId, 'error', { text });
+    this.d.setFailNote(ticketId, { note: `Bare-mode start on Claude Code ${ev.claude_code_version}`.slice(0, 60) });
     this.d.onTurnError(ticketId, text, event.id);
   }
 

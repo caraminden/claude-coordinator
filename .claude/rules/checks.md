@@ -37,6 +37,8 @@ transaction) and `test/schema-compat.test.ts` (take the next free `SCHEMA_HISTOR
 adds a test reading a fake's log runs `test/raw-log-read.test.ts`: a feeder's land skips them, and they refuse the build's
 full land (Build 1 retro).
 
+`citadel-test --affected` skips some guard tests that CI's full suite runs and a ship goes red on (ship lessons, Dec 7): `test/harness-copies.test.ts` (a new fake executable string in a test file: build on a stand-in the file already has), `test/db-areas.test.ts` and `test/db-writer-lists` (a `src/db/` file exports only Store methods; a new Store write joins WRITES or VALUE_WRITES), stale-docs refs (README paths in a person's HOME need `~/`; none point into the shared folder: `tools/stale-docs refs`), `test/typecheck.test.ts` (a new `public/*.mjs` an agent imports joins its agents list), and `test/prompt-budget.test.ts` (tool and agent descriptions). When a change touches one of these areas, run that test by name. Before briefing or planning a change to a big file, `node tools/size-room.ts --room <files>` prints main's room (several files sit within a few lines of their cap).
+
 A red CI run: `tools/ci-failures` (on every turn's PATH, `--help`) prints its failing tests.
 
 Before landing, a minion runs only the test files its change touches, with `citadel-test --affected` (only the tests you

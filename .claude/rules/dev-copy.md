@@ -15,3 +15,5 @@ server.ts by hand, which opens the live database, and drive a page with
 `node tools/ui-shot.ts <#route> --step '<verb> <selector>'` (its header lists the steps).
 
 Limits that cost minions time: a dev copy refuses service reads (409) and has no sample data or deploy target, so rows that need them can't be shot (stub a fetch with `ui-shot --step 'eval <js>'`, then re-navigate the hash); it has no shared folder (copy the retro log in); and it caches `public/` until restarted, so restart it between edits. Status and CI first draw the answers kept from your last visit and re-read every 30 s (`REFRESH_MS`), so after stubbing a fetch, leave the tab and come back or wait out that re-read before the shot (#2354 chased a stub that was right).
+
+Two shot traps that cost 6 minions time (ship lessons, Dec 7): `ui-measure` needs `--cookie` from `citadel-dev-copy status --json`, or it silently measures the sign-in page; and `ui-shot` run under `timeout` kills the dev copy it started, so start `citadel-dev-copy` first, then shoot. Strip the trailing slash from state.json's url before handing it to `ui-measure`, and spawn it async (spawnSync blocks an in-process server).

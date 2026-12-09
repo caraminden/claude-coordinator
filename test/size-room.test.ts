@@ -164,3 +164,17 @@ test("a ship ahead that retires a file's entry (it shrank under the limit) leave
     r.done();
   }
 });
+
+test("--room prints main's room in each file before any branch exists", () => {
+  const r = repo();
+  try {
+    const out = r.room('--room', 'src/big.ts', 'src/small.ts', 'src/none.ts');
+    assert.equal(out.status, 0, out.out);
+    assert.match(out.out, /src\/big\.ts: 1600 of 1650 lines \(ALLOWED 1600 \+ 50 slack\): 50 left/);
+    assert.match(out.out, /src\/small\.ts: 1490 of 1500 lines \(unlisted, the general limit\): 10 left/);
+    assert.match(out.out, /src\/none\.ts: not on main/);
+    assert.equal(r.room('--room').status, 2);
+  } finally {
+    r.done();
+  }
+});

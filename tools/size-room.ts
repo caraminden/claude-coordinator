@@ -10,6 +10,7 @@
 //   --self [<label>=]<ref | from..to>       the ship checked (default HEAD)
 //   --ahead [<label>=]<ref | from..to>      a ship ahead (repeatable); with none, the live line's (--queue)
 //   --queue <dir>                           the line's tickets (default <live checkout's git dir>/cc-deploy/queue)
+//   --room <path>...                        main's room left in each file, before any branch exists (for a brief)
 // A bare <ref> counts what it changed since its merge base with main, or since the tip of another ship it sits on;
 // from..to counts exactly that range (a ship train's steps). Exit 0: it fits (each file it grows and how much room is
 // left), 1: a file it grows would be over (the file, how far, and which ships ahead used the room), 2: usage (a
@@ -102,7 +103,30 @@ function ships(specs: string[], main: string): Ship[] {
   });
 }
 
+/** `--room <path>...`: how many lines each file has left on main, for a brief or a plan before any branch exists. */
+export function roomOn(paths: string[], mainRef = 'main') {
+  if (!has(mainRef)) {
+    console.error(`size room: ${mainRef} is not a commit here`);
+    return 2;
+  }
+  if (show(mainRef, LIST) === null) return 0;
+  const at = sizesAt(mainRef);
+  for (const p of paths) {
+    const text = show(mainRef, p);
+    if (text === null) {
+      console.log(`size room: ${p}: not on ${mainRef}`);
+      continue;
+    }
+    const lines = text.split('\n').length - 1;
+    const listed = at.allowed.has(p);
+    const cap = listed ? at.allowed.get(p)! + at.slack : at.limit;
+    console.log(`size room: ${p}: ${lines} of ${cap} lines (${listed ? `ALLOWED ${at.allowed.get(p)} + ${at.slack} slack` : 'unlisted, the general limit'}): ${cap - lines} left`);
+  }
+  return 0;
+}
+
 export function main(argv: string[]) {
+  if (argv[0] === '--room') return argv.length > 1 ? roomOn(argv.slice(1)) : 2;
   let mainRef = 'main';
   let self = 'HEAD';
   let queue = '';

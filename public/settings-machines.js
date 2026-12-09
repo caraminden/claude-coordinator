@@ -267,11 +267,20 @@ function renderMachineList() {
   // A redraw replaces the card: with the path box or any dropdown in use it waits until they are left, so an open
   // dropdown isn't cut off by the 30 s refresh or a machine update (text fields instead come back by id, below).
   const active = document.activeElement;
-  if ((active instanceof HTMLInputElement || active instanceof HTMLSelectElement) && el.contains(active) && (active.closest('.machine-folder-add') || active instanceof HTMLSelectElement)) {
+  if (document.hasFocus() && (active instanceof HTMLInputElement || active instanceof HTMLSelectElement) && el.contains(active) && (active.closest('.machine-folder-add') || active instanceof HTMLSelectElement)) {
     if (!redrawWaits) {
       redrawWaits = true;
       // A beat after the blur, so a click that blurred the box (Add folder) still lands before the card is replaced.
-      active.addEventListener('blur', () => setTimeout(() => ((redrawWaits = false), renderMachineList()), 300), { once: true });
+      const release = () => {
+        active.removeEventListener('blur', release);
+        active.removeEventListener('change', release);
+        // The pick is made: let go of the focus so the redraw is not held again by the same select.
+        if (active instanceof HTMLSelectElement) active.blur();
+        setTimeout(() => ((redrawWaits = false), renderMachineList()), 300);
+      };
+      active.addEventListener('blur', release);
+      // A dropdown keeps the focus after a pick, and its own change redraws the card: that redraw must not wait for a click elsewhere.
+      if (active instanceof HTMLSelectElement) active.addEventListener('change', release);
     }
     return;
   }

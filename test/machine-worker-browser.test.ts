@@ -117,8 +117,9 @@ test('a redraw keeps a half-typed upload cap and its focus, and waits while a dr
   await page.eval(`(() => { const s = document.getElementById('machine-lend-${id}'); s.focus(); window.sel = s; })()`);
   await srv.call(`/api/machines/${id}`, { always_on: false }, 'PATCH');
   await holds('the open dropdown is not redrawn', () => page.eval('document.contains(window.sel)'), { ms: 800 });
-  await page.eval('window.sel.blur()');
-  await wait('the held redraw', `!document.contains(window.sel)`);
+  await page.eval(`window.sel.value = 'hours'; window.sel.dispatchEvent(new Event('change'))`);
+  await wait('the redraw after a pick', `!document.contains(window.sel)`);
+  assert.equal(await page.eval(`document.querySelectorAll('#machine-list [id]').length === new Set([...document.querySelectorAll('#machine-list [id]')].map((e) => e.id)).size`), true);
 });
 
 test('no id repeats on a card with two caps editors open: each cap id carries its role (#2693)', () => {

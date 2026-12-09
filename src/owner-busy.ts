@@ -211,11 +211,10 @@ export interface Manners {
   metered: boolean;
   /** Its CI jobs' uploads to Citadel stay under this many Mbit/s (tools/ci-upload.sh --limit-rate); null: no cap. */
   upload_mbps: number | null;
-  /** Its CI jobs, builds, GPU jobs, screen sessions and (For me on) its owner's turns book through the one job scheduler (Plot 13 S3, S4: src/sched-gate.ts, src/turn-line.ts); off, each placer keeps its own count. */
-  scheduler: boolean;
+  // Its switch onto the one job scheduler is gone (Cara, 2026-12-08, "Delete once 84 explained"): every machine books through it. A kept setting's `scheduler` key is ignored.
   // Its CI's switch onto the profile model (#2543) is gone: every PC is on it since #2672. A kept setting's `profile` key is ignored.
 }
-export const DEFAULT_MANNERS: Manners = { hours: null, battery: true, metered: true, upload_mbps: null, scheduler: false };
+export const DEFAULT_MANNERS: Manners = { hours: null, battery: true, metered: true, upload_mbps: null };
 export const mannersKey = (machine: number) => `machine_manners:${machine}`;
 /** Where manners are read from: a store that can also name a machine's PC. */
 export type MannersStore = Pick<Settings, 'getSetting'> & { getMachine?(id: number): { vm_of?: number | null } | undefined };
@@ -243,7 +242,7 @@ export function cleanManners(was: Manners, body: Record<string, unknown>): Manne
     else if (typeof h.zone !== 'string' || h.zone.length > 64 || !isZone(h.zone)) return 'hours.zone must be a time zone such as Europe/Berlin';
     else next.hours = { from: h.from, to: h.to, zone: h.zone };
   }
-  for (const k of ['battery', 'metered', 'scheduler'] as const) {
+  for (const k of ['battery', 'metered'] as const) {
     if (!(k in body)) continue;
     if (typeof body[k] !== 'boolean') return `${k} must be true or false`;
     next[k] = body[k];

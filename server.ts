@@ -60,7 +60,7 @@ import { folderCheck } from './src/folder-asks.ts';
 import { isVm, MachineRelay } from './src/machines.ts';
 import { SERVER_TOOLS, ServerToolSessions, serverToolsFor } from './src/server-tools.ts';
 import { type Role, setupFailed } from './src/machine-roles.ts';
-import { ciLimit, SchedGate } from './src/sched-gate.ts';
+import { SchedGate } from './src/sched-gate.ts';
 import { cloudPlaces, GithubTally, githubPlace, outsideOn } from './src/sched-outside.ts';
 import { helpersOn } from './src/cloud-flakes.ts';
 import { SchedWatch, WATCH, type WatchPlace } from './src/sched-watch.ts';
@@ -865,10 +865,8 @@ const buildPlacer = new BuildPlacer({
   free: (id) => balancer.free(id, buildsRole(id)?.caps.threads ?? null, 'build:'),
   warm: (projectId, kind) => store.machineJobs({ project: projectId, kindName: kind, states: ['done'] }, 1)[0]?.machine_id ?? null,
 });
-// The one job scheduler, placing (Plot 13 S3): a machine whose owner switched it on in its manners books its CI jobs,
-// builds, GPU jobs and screen sessions here first; off, nobody asks it.
+// The one job scheduler, placing (Plot 13 S3): every machine books its CI jobs, builds, GPU jobs and screen sessions here first.
 const schedGate = new SchedGate({
-  on: (id) => mannersOf(store, id).scheduler,
   places: () => schedPlaces(),
   // Open jobs asked in the last 3 days: a GPU job runs up to 48 h, and a turn's screen session never a day.
   open: () => store.schedJobs({ since: Date.now() - 3 * 86_400_000, open: true }, 5000),
@@ -915,9 +913,8 @@ if (!BOOT_CHECK && !PREVIEW)
     },
     5_000,
   );
-// Turns on a machine switched on to the scheduler (Plot 13 S4; one switch for every kind, Cara 2026-11-29: "there shouldnt be two systems") start there only once they fit beside its CI, builds and the rest.
+// Turns on a machine (Plot 13 S4; Cara 2026-11-29: "there shouldnt be two systems") start there only once they fit beside its CI, builds and the rest.
 runner.turnLine.sched = {
-  on: (id) => schedGate.on(id),
   room: (machine, t) => {
     const ticket = store.getTicket(t.ticket);
     return schedGate.ask([{ kind: 'turn', key: t.key, machine, scheme: ticket?.project_id ?? null, person: t.person, size: COST.turn, since: t.since, needs: ticket ? turnNeeds(ticket, t.person) : {} }]).get(t.key) ?? null;
@@ -940,7 +937,7 @@ function schedScreen(row: { key: string; project_id: number | null }): boolean {
   return !!(p && labels && needsOf(JSON.parse(labels) as string[], p.name).session);
 }
 /**
- * A build or GPU job's start on a switched-on machine: the lane's own checks first, as when off (owner busy, the
+ * A build or GPU job's start on a machine: the lane's own checks first, as when off (owner busy, the
  * balancer, its threads cap), then the scheduler's booking; one it refuses stays held as waiting in the balancer.
  */
 function schedRoom(id: number, job: { key: string; label: string; size: number; first?: boolean }, lane: 'start' | 'late' | 'wait'): 'start' | 'late' | 'wait' {
@@ -953,7 +950,7 @@ const jobs = new MachineJobs({
   broadcast,
   room: (id, job) => {
     const lane = job.key.startsWith('build:') ? buildRoom(balancer, id, job, buildsRole(id)?.caps.threads ?? null, buildPc(id, job.size)) : buildRoom(balancer, id, job, null);
-    return schedGate.on(id) ? schedRoom(id, job, lane) : lane;
+    return schedRoom(id, job, lane);
   },
   heavyDone: (key) => {
     balancer.done(key);
@@ -1129,12 +1126,6 @@ runner.pools = new MachinePools({
   ships: (id) => machines.shipsAtWorker(id),
   hold: (id) => workers.hold(id),
   github: (id) => workers.github(id),
-  room: (id) => {
-    // Its turns booking through the scheduler (Plot 13 S4), turns and CI share its measured room: the balancer no longer cuts its turn workers for CI.
-    if (schedGate.on(id)) return null;
-    const plan = balancer.current(id);
-    return plan && { workers: plan.workers, why: plan.why };
-  },
   accountsThere: (person, slots) => claudeLink.accountsThere(person, slots),
   claude: serverClaude,
   changed: () => runner.turnLine.pump(),
@@ -2633,10 +2624,9 @@ const ownerBusy = new OwnerBusy({
 });
 machines.held = (id) => ownerBusy.held(id);
 machines.selfCheck = (id) => poolWatch.check(id);
-// Switched on to the scheduler, a minion's Windows tools hold a VM's screen from their first call (Plot 13 S3); a call
+// Through the scheduler, a minion's Windows tools hold a VM's screen from their first call (Plot 13 S3); a call
 // while a CI desktop job is on it hears which job and for how long so far.
 machines.screens = {
-  on: (id) => schedGate.on(id),
   take: ({ machineId, key, projectId }) => {
     const why = schedGate.ask([{ kind: 'screen', key, machine: machineId, scheme: projectId, size: 1, since: Date.now() }]).get(key) ?? null;
     if (!why) return null;
@@ -2835,7 +2825,7 @@ function poolPcs(): PoolPc[] {
         msvc: machines.runnerMsvc.get(m.id) ?? null,
         // Which of the CI tools its scheme can pick it found (#2576), MSVC's word among them: a picked one it lacks keeps that scheme's Windows jobs off.
         tools: toolsOf(ciLoad.tools.get(m.id), machines.runnerMsvc.get(m.id)),
-        limit: ciLimit(ci.caps.threads ?? null, threads, runner.turnLine.used(m.id), schedGate.on(m.id)),
+        limit: Math.min(ci.caps.threads ?? threads, threads),
         cap: Math.min(ci.caps.threads ?? threads, threads),
         // Citadel's disk there (friends' PCs F3): under DISK.minFreeGb free, nothing starts; the card shows "41 of 60 GB".
         disk: diskUse(diskSaid(m.id), ci.caps.disk_gb),

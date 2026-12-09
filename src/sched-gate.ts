@@ -1,9 +1,8 @@
-// The scheduler placing (Plot 13 S3, specs/one-job-scheduler.md section 14): on a machine whose owner switched it on
-// (the card's "Lending hours and manners", Manners.scheduler), the runner pool, the builds lane, GPU jobs and a minion's
-// screen ask here before they start a job, and start it only once it is booked. Off, nobody asks and every placer
-// behaves as before (Cara, 2026-11-29, "Piece by piece, switched off").
+// The scheduler placing (Plot 13 S3, specs/one-job-scheduler.md section 14): on every machine (its per-machine switch
+// went once its first week's over-starts were explained, Cara, 2026-12-08, "Delete once 84 explained"), the runner pool,
+// the builds lane, GPU jobs and a minion's screen ask here before they start a job, and start it only once it is booked.
 //   - Each placer keeps choosing its own job and machine, and its own rules (one-job runners, job hours and the owner's
-//     go, one job per screen). What changes on a switched-on machine is the room: place() (src/scheduler.ts) judges it
+//     go, one job per screen). What the gate decides is the room: place() (src/scheduler.ts) judges it
 //     with every kind's jobs there booked, from the books' open rows and this gate's fresh leases, so a CI job, a build,
 //     a GPU job and a screen session draw on one count, and a CI desktop job and a minion's Windows tools never share a
 //     screen.
@@ -16,7 +15,6 @@
 // across kinds waits for every caller asking through one call (S4, S7).
 import type { BookRow, SchedJob, SchedKind } from './books.ts';
 import type { FitJob, FitPlace, FitRunning } from './job-profile.ts';
-import { COST } from './machine-balancer.ts';
 import { type GuestVm, guestsOf } from './pool-fit.ts';
 import { type Answer, type Ask, type Place, place, SCHED } from './scheduler.ts';
 import { placeOf, type WatchPlace } from './sched-watch.ts';
@@ -52,8 +50,6 @@ export interface GateModel {
 }
 
 export interface GateDeps {
-  /** Its owner switched the scheduler on for this machine. */
-  on(machine: number): boolean;
   /** Every place as it is now (server.ts schedPlaces). */
   places(): WatchPlace[];
   /** The books' rows not ended. */
@@ -95,10 +91,6 @@ export class SchedGate {
 
   constructor(deps: GateDeps) {
     this.d = deps;
-  }
-
-  on(machine: number): boolean {
-    return this.d.on(machine);
   }
 
   /**
@@ -272,13 +264,4 @@ export class SchedGate {
   release(kind: SchedKind, key: string) {
     this.leases.delete(id(kind, key));
   }
-}
-
-/**
- * CI's thread limit on a machine for the runner pool: its owner's cap, else its threads. Its turns booking through the
- * scheduler (Plot 13 S4, `on`), turns no longer take 3 threads each off it: both draw on the PC's measured room (spec section 6). Off,
- * as before.
- */
-export function ciLimit(cap: number | null, threads: number, turns: number, on: boolean): number {
-  return Math.max(0, Math.min(cap ?? threads, on ? threads : threads - turns * COST.turn));
 }

@@ -102,7 +102,7 @@ export interface PoolDeps {
   /** P5: each look's pool jobs, whether any machine could take each, and the repos whose jobs were read (src/runner-fallback.ts); left out, none falls back. */
   fallback?: { look(jobs: FallbackLook[], read: ReadonlySet<string>): void; waits?(jobs: { job: PoolJob; since: number; why: string }[]): void };
   /** The one job scheduler (Plot 13 S3, src/sched-gate.ts): a job placed on a machine switched on to it starts only once booked there. Left out, none is. */
-  gate?: Pick<SchedGate, 'on' | 'ask' | 'release' | 'moved' | 'held' | 'screensHeld'>;
+  gate?: Pick<SchedGate, 'ask' | 'release' | 'moved' | 'held' | 'screensHeld'>;
   /** The profile model's facts (src/pool-watch.ts PoolWatch.model): it sizes CI jobs and places them on every PC lending CI (#2672); left out, none is placed by it and jobs count at their spec sizes. */
   model?(): { profile(repo: string, name: string, os: Os | null): Profile | null; kwin(machine: number): number; risk(machine: number): number };
   /** The backup for when GitHub's lists lie (#2638): hears which runners took a job and which stopped idle, and holds starts while GitHub's queue is down. */
@@ -166,11 +166,9 @@ export class RunnerPool {
    * restarted, and the job's next runner got the first one's name back, which the first one's cleanup then took off GitHub.
    */
   private tries = new Map<string, { n: number; at: number }>();
-  /** Each machine's starts refused in a row, and the last refusal's words; one start that works clears it. */
-  private refused = new Map<number, { n: number; why: string }>();
   /**
-   * On a machine switched on to the scheduler, the same per scheme there (`<scheme>:<machine>`), when the last was refused,
-   * and whether its one retry is out: only a start of that scheme there clears it, not another scheme's (Cara, 2026-11-29).
+   * Each scheme's starts refused in a row on a machine (`<scheme>:<machine>`), the last refusal's words, when it was, and
+   * whether its one retry is out: only a start of that scheme there clears it, not another scheme's (Cara, 2026-11-29).
    */
   private slotRefused = new Map<string, { n: number; why: string; at: number; trying?: true }>();
   /** Each machine whose last desktop start was refused for no console session (#2594): when that began, and the newest refusal. */
@@ -291,12 +289,12 @@ export class RunnerPool {
     return this.strandedJobs.get(scheme) ?? [];
   }
 
-  /** The machines lending the scheme CI that refused their last POOL.refusedAfter starts in a row (its own, on a machine switched on to the scheduler), with the last refusal (#2320): CI health goes red on them. */
+  /** The machines lending the scheme CI that refused their last POOL.refusedAfter starts in a row (its own), with the last refusal (#2320): CI health goes red on them. */
   refusals(scheme: number): { machine: string; why: string }[] {
     return this.d
       .machines()
       .filter((m) => m.schemes.includes(scheme) && !m.off && this.refusing(scheme, m.id))
-      .map((m) => ({ machine: m.name, why: (this.d.gate?.on(m.id) ? this.slotRefused.get(`${scheme}:${m.id}`) : this.refused.get(m.id))!.why }));
+      .map((m) => ({ machine: m.name, why: this.slotRefused.get(`${scheme}:${m.id}`)!.why }));
   }
 
   /**
@@ -317,9 +315,9 @@ export class RunnerPool {
     return pcs.map((m) => (m.session && out(m.id) ? { ...m, session: false } : m));
   }
 
-  /** It refused the scheme's last POOL.refusedAfter starts there: per scheme on a machine switched on to the scheduler, else any scheme's. */
+  /** It refused the scheme's last POOL.refusedAfter starts there. */
   private refusing(scheme: number, machine: number): boolean {
-    return ((this.d.gate?.on(machine) ? this.slotRefused.get(`${scheme}:${machine}`) : this.refused.get(machine))?.n ?? 0) >= POOL.refusedAfter;
+    return (this.slotRefused.get(`${scheme}:${machine}`)?.n ?? 0) >= POOL.refusedAfter;
   }
 
   /** A scheme's slot there takes none of its jobs: refusing, and within POOL.badSlotMs of its last refusal or its one retry still out. */
@@ -537,7 +535,7 @@ export class RunnerPool {
     // A runner the scheduler booked for one job that took another: the booking goes with the job it took.
     for (const r of this.started.values()) {
       const job = holds.get(r.name)?.job;
-      if (job != null && job !== r.job && this.d.gate?.on(r.machine)) this.d.gate.moved('ci', `${r.repo}#${r.job}`, `${r.repo}#${job}`, open.get(`${r.repo}#${job}`)?.size);
+      if (job != null && job !== r.job) this.d.gate?.moved('ci', `${r.repo}#${r.job}`, `${r.repo}#${job}`, open.get(`${r.repo}#${job}`)?.size);
       // GitHub handed it another job than its own (#2522): said once, for reading a stall from the journal.
       const ran = took.find((t) => t.runner.toLowerCase() === r.name.toLowerCase());
       if (ran && ran.id !== r.job && !r.told) {
@@ -643,9 +641,7 @@ export class RunnerPool {
       );
     };
     // A machine whose agent has sent no fresh sample (Citadel just restarted, or the agent stopped) starts nothing until one comes: it can't tell a quiet PC from a full one.
-    // A machine switched off from the scheduler forgets its per-scheme refusals: switched on again later, it starts clean.
-    for (const k of this.slotRefused.keys()) if (!this.d.gate?.on(Number(k.slice(k.indexOf(':') + 1)))) this.slotRefused.delete(k);
-    const minionScreens = pcs.some((m) => this.d.gate?.on(m.id)) ? this.d.gate!.screensHeld() : undefined;
+    const minionScreens = this.d.gate?.screensHeld();
     // A kind never traced counts at its spec size from its labels (spec section 4); `size`, the pool's, when they aren't in sight.
     const fitJobOf = (repo: string, name: string, os: Os | null, id: number, size: number): FitJob => {
       const s = this.d.scheme(repo);
@@ -675,8 +671,8 @@ export class RunnerPool {
       const machines = pcs.map(({ hosts: _, cpu: __, share, pc, ...m }) => ({
         ...m,
         ...(fitted.has(m.id) ? { fit: fitted.get(m.id) } : {}),
-        // Switched on to the scheduler: a scheme whose starts there keep being refused takes no job there for now (badSlot).
-        ...(this.d.gate?.on(m.id) ? { schemes: m.schemes.filter((s) => !this.badSlot(s, m.id)) } : {}),
+        // A scheme whose starts there keep being refused takes no job there for now (badSlot).
+        schemes: m.schemes.filter((s) => !this.badSlot(s, m.id)),
         off: m.off ?? (pc === null ? 'has sent no fresh load reading (its runner agent sends one every 30 seconds)' : lowDisk(m.disk?.free)),
         free: used.get(m.id)?.free ?? m.limit,
         desktop: [...new Set([...this.started.values()].filter((r) => r.session && r.machine === m.id && !skip.has(r.name)).map((r) => r.scheme))],
@@ -708,14 +704,14 @@ export class RunnerPool {
     if (pruned) this.saveTries();
     const said = new Map<string, number>();
     for (const p of placed) {
-      const bad = p.machine === null ? pcs.filter((m) => m.schemes.includes(p.job.scheme) && this.d.gate?.on(m.id) && this.badSlot(p.job.scheme, m.id)) : [];
+      const bad = p.machine === null ? pcs.filter((m) => m.schemes.includes(p.job.scheme) && this.badSlot(p.job.scheme, m.id)) : [];
       if (bad.length) p.why = `${p.why} (${bad.map((m) => m.name).join(', ')} refused its scheme's last ${POOL.refusedAfter} starts: one more try ${POOL.badSlotMs / 60_000} min after the last)`;
       const out = p.machine === null && p.job.needs.session ? pcs.filter((m) => m.schemes.includes(p.job.scheme) && this.signedOut(m.id)) : [];
       if (out.length) p.why = `${p.why} (nobody is signed in at ${out.map((m) => m.name).join(' or ')}'s console: checked again every ${POOL.consoleRecheckMs / 60_000} min)`;
     }
-    // On a machine switched on to the scheduler, its room is the scheduler's: every kind's jobs there booked (Plot 13 S3).
+    // A machine's room is the scheduler's: every kind's jobs there booked (Plot 13 S3).
     const gate = this.d.gate;
-    const gated = gate ? placed.filter((p) => p.machine !== null && !p.job.watched && !this.failed.has(`${p.job.repo}#${p.job.id}`) && gate.on(p.machine)) : [];
+    const gated = gate ? placed.filter((p) => p.machine !== null && !p.job.watched && !this.failed.has(`${p.job.repo}#${p.job.id}`)) : [];
     const booked = gated.length
       ? gate!.ask(
           gated.map((p) => ({
@@ -773,9 +769,9 @@ export class RunnerPool {
           continue;
         }
         // A slot that kept refusing gets one retry, not one per job placed there this look.
-        if (gate?.on(p.machine) && this.badSlot(p.job.scheme, p.machine)) {
+        if (this.badSlot(p.job.scheme, p.machine)) {
           p.why = `waiting on its scheme's one more try on ${nameOf(p.machine)}, which refused its last ${POOL.refusedAfter} starts`;
-          if (booked?.has(key)) gate.release('ci', key);
+          if (booked?.has(key)) gate!.release('ci', key);
           p.machine = null;
           continue;
         }
@@ -990,8 +986,7 @@ export class RunnerPool {
       }
       const slot = `${job.scheme}:${machine}`;
       if (refusal && !agentBusy(why)) {
-        if (this.d.gate?.on(machine)) this.slotRefused.set(slot, { n: (this.slotRefused.get(slot)?.n ?? 0) + 1, why: why.slice(0, 200), at: this.d.now() });
-        else this.refused.set(machine, { n: (this.refused.get(machine)?.n ?? 0) + 1, why: why.slice(0, 200) });
+        this.slotRefused.set(slot, { n: (this.slotRefused.get(slot)?.n ?? 0) + 1, why: why.slice(0, 200), at: this.d.now() });
       } else if (this.slotRefused.get(slot)) delete this.slotRefused.get(slot)!.trying; // not an answer: its retry may go again
       this.failed.set(key, { until: this.d.now() + POOL.startAgainMs, why: `its runner didn't start (${why.slice(0, 200)}); trying again shortly` });
       this.d.log(`Runner pool: couldn't start ${name} for ${job.repo} "${job.name}" (job ${job.id}): ${why}`);
@@ -1006,7 +1001,6 @@ export class RunnerPool {
           // A standby stopped before its start answered: its runner is on GitHub only now, so it comes off again.
           if (rec.dropped) this.d.stop?.({ repo: rec.repo, scheme: rec.scheme, name: rec.name });
           if (job.needs.session) this.noConsole.delete(machine);
-          this.refused.delete(machine);
           this.slotRefused.delete(`${job.scheme}:${machine}`);
         } else fail(r.output.trim().split('\n').at(-1) || 'the agent refused');
       },

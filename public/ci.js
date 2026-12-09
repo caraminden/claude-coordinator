@@ -5,7 +5,7 @@
 // (src/ci-health.ts snapshot) and changes nothing. The CI chip beside Releases (and the top bar's) opens it, its dot the worst it shows.
 /** @import { WaitsOn } from './types/releases.js' */
 /** @import { StripPage } from './look.js' */
-/** @import { CiPool, CiPoolJob, CiRead, CiScheme, CiProblem, CiRun, CiFallback, CiViewData, CiWho, CiWaitingJob, CiRunningJob, CiPendingRun, CiQueue, CiWorkflow, PcView, HostLoad, ReadFailed, TestHealth, CiNumbersView, AttentionRead, AttentionItem } from './types/ci.js' */
+/** @import { CiPool, CiRead, CiScheme, CiProblem, CiRun, CiFallback, CiViewData, CiWho, CiWaitingJob, CiRunningJob, CiPendingRun, CiQueue, CiWorkflow, PcView, HostLoad, ReadFailed, TestHealth, CiNumbersView, AttentionRead, AttentionItem } from './types/ci.js' */
 /** @import { ListedTicket } from './types/list.js' */
 /** @import { View, Scheme } from './types.js' */
 /** @import { StatusData } from './types/status.js' */
@@ -14,7 +14,6 @@ import { ago, api, h, icon, keepView, view, pacificClock, pacificClockBare, paci
 import { hostLoadBlock } from './ci-host.js';
 import { attentionStrip, emptyCard, hueRow, meter, showFirst, statTiles, stripCount, toneChip } from './look.js';
 import { settingsRow } from './settings.js';
-import { measuredWords } from './machine-card.js';
 import { pcCard, pcWord, trouble, troubleLine } from './ci-desktop.js';
 import { readHealth, testHealth } from './ci-health.js';
 import { numbersTab, readNumbers } from './ci-numbers.js';
@@ -587,19 +586,9 @@ function githubBlock(pool) {
 
 // ---------- the runner pool (Build 11, specs/one-runner-pool.md section 7; P3: the per-scheme switch) ----------
 
-/** @param {CiPoolJob} j */
-const poolItem = (j) =>
-  hueRow(
-    { hue: j.starting ? 'running' : j.machine ? 'accent' : 'waiting', lead: j.starting ? 'now' : `${j.place}`, meta: ago(j.since) },
-    h('span', { title: `${j.name}: on ${j.labels.filter((l) => l !== 'self-hosted').join(', ')}${j.ship ? ', a ship' : ''}` }, ext(`https://github.com/${j.repo}/actions/runs/${j.run}`, j.name)),
-    j.ship ? h('span', { class: 'muted' }, ' · ship') : '',
-    h('span', { class: 'muted' }, ` · counts ${j.size} threads, ${measuredWords(j.measured)}`),
-    ' · ',
-    j.starting ? `its runner is starting on ${j.machine}` : j.machine ? (j.pool ? `starts on ${j.machine}` : `would start on ${j.machine}; a standing runner takes it`) : h('span', { class: 'muted' }, j.why ?? 'waiting'),
-  );
-
 /**
- * The scheme's jobs in the pool's one line across every scheme, each with its place and where it starts or why it waits.
+ * The pool's one line across every scheme, as a count and a link: the Jobs page shows each job, where it starts or why it
+ * waits, beside every other kind (Plot 13 S7; spec section 10, "It replaces ... the CI page's waiting line").
  * @param {CiScheme} s
  * @param {CiPool | null} pool
  */
@@ -607,7 +596,7 @@ function poolBlock(s, pool) {
   if (!pool) return '';
   const mine = pool.line.filter((j) => j.scheme === s.id);
   const hue = mine.some((j) => !j.starting && !j.machine) ? 'waiting' : 'done';
-  const prose = pool.watching ? 'Watching only here: the pool shows where it would start each job and why the rest wait, and starts none.' : "The pool starts a one-job runner for each of this scheme's jobs on a machine with room, and the runner is gone once its job ends.";
+  const prose = pool.watching ? 'Watching only here: the pool works out where it would start each job, and starts none.' : "The pool starts a one-job runner for each of this scheme's jobs on a machine with room, and the runner is gone once its job ends.";
   const [row] = settingsRow(
     {
       key: `ci-pool-${s.id}`,
@@ -617,9 +606,6 @@ function poolBlock(s, pool) {
       summary: [`${mine.length || 'nothing'} in line · ${pool.total} in all`],
     },
     h('p', { class: 'look-prose' }, prose, ' ', h('a', { href: `#/p/${s.id}/jobs` }, 'See every job, by machine →')),
-    mine.length
-      ? showFirst({ key: `ci-pool-${s.id}`, items: mine.map(poolItem), n: 6, noun: 'jobs', wrap: (rows) => h('div', { class: 'hue-rows' }, ...rows) })
-      : emptyCard('Nothing of this scheme in line', pool.total ? `${pool.total} jobs of other schemes are in line.` : 'Jobs show here while they wait for a machine.'),
   );
   return block(null, hue, 'ci-pool', row);
 }

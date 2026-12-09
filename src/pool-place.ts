@@ -277,11 +277,11 @@ export interface PoolMachine {
   vm?: boolean;
   /** The schemes its CI switch lends to. */
   schemes: readonly number[];
-  /** Threads CI may use there at most: the owner's CI limit, less the minion turns running there. */
+  /** Threads CI may use there at most: the owner's CI limit, else its threads (turns there book their room through the scheduler, so they no longer take a share off it). */
   limit: number;
   /** Threads free for CI now: `limit` less what CI uses there, booked or measured, whichever is more (a test-box VM's room: a PC's is fits()'s). */
   free: number;
-  /** P5: the owner's CI limit before minion turns take their share; a job within it waits for room there, never falls back. Left out: `limit`. */
+  /** P5: the owner's CI limit; a job within it waits for room there, never falls back. Left out: `limit` (the server sends both the same since turns stopped taking a share). */
   cap?: number;
   /** The whole PC's share new jobs stay under (POOL.pcShare of its threads); a job bigger than it needs only this much free, as a build does. Left out: not measured. */
   most?: number;

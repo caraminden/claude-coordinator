@@ -199,14 +199,13 @@ export interface LineHost {
 }
 
 /**
- * The scheduler's side of the line (Plot 13 S4, specs/one-job-scheduler.md section 6). On a machine whose owner switched
- * the scheduler on, a turn starts there only once its room is booked (turns and CI draw on the same measured room), a
- * person's turn goes to that PC before perigee once perigee is filling (SCHED.spill), and a turn that PC refuses as it
- * launches waits rather than run past perigee's size. Off, the line is as before.
+ * The scheduler's side of the line (Plot 13 S4, specs/one-job-scheduler.md section 6). On a machine, a turn starts there
+ * only once its room is booked (turns and CI draw on the same measured room), a person's turn goes to their PC before
+ * perigee once perigee is filling (SCHED.spill), and a turn that PC refuses as it launches waits rather than run past
+ * perigee's size. Without it (a test that sets none), machines take turns by their pool sizes alone.
  */
 export interface TurnSched {
-  on(machine: number): boolean;
-  /** Book a turn's room on a switched-on machine: null booked (start it now), else why it waits. */
+  /** Book a turn's room on a machine: null booked (start it now), else why it waits. */
   room(machine: number, turn: { key: string; ticket: number; person: number; since: number }): string | null;
   /** A booking whose turn didn't start there after all. */
   release(key: string): void;
@@ -259,9 +258,9 @@ export class TurnLine {
   private heldThere = '';
   /** The machine each minion's last turn ran on, so its next goes back while there is room (warm caches, Build 7 M6). shortcut: kept in memory, so a restart forgets it; save it if cold starts after a deploy cost. */
   private warm = new Map<number, number>();
-  /** The one job scheduler (Plot 13 S4) on the machines whose owner switched it on, set by server.ts; null: none is. */
+  /** The one job scheduler (Plot 13 S4) on the machines, set by server.ts; null: none (a test). */
   sched: TurnSched | null = null;
-  /** Why its own switched-on machine last said no room, for its wait's words (S4). */
+  /** Why its own machine last said no room, for its wait's words (S4). */
   private roomWhy = new Map<number, string>();
 
   constructor(host: LineHost) {
@@ -281,7 +280,7 @@ export class TurnLine {
 
   /**
    * Its machine can't take the turn it was given a worker for there: unless marked for it, it runs at perigee, over the size if need be.
-   * false: that machine is switched on to the scheduler and perigee is full, so it doesn't (S4: no turn starts past perigee's size); its caller puts it back in the line.
+   * false: the scheduler places on that machine and perigee is full, so it doesn't (S4: no turn starts past perigee's size); its caller puts it back in the line.
    */
   comeHome(ticketId: number): boolean {
     const held = this.granted.get(ticketId);
@@ -293,12 +292,12 @@ export class TurnLine {
     return true;
   }
 
-  /** Its owner switched the scheduler on for that machine. */
+  /** The scheduler books turns on that machine (every machine, once one is set). */
   private onAt(place: number): boolean {
-    return place > 0 && !!this.sched?.on(place);
+    return place > 0 && !!this.sched;
   }
 
-  /** Perigee is filling for this turn's person (SCHED.spill): their own switched-on PC goes first. */
+  /** Perigee is filling for this turn's person (SCHED.spill): their own PC goes first. */
   private spills(me: LineEntry, via = me.via): boolean {
     if (!this.sched) return false;
     return spillsAt({ jobs: this.size(), count: this.used(), mine: this.byPerson().get(this.host.asks(me.ticket, via).person) ?? 0 });
@@ -498,7 +497,7 @@ export class TurnLine {
   /** On Auto with no word of its load (an agent from before it said it), it holds at its fewest. */
   private sizeOf(m: MachinePlace): number {
     const p = this.pool(m.id);
-    return Math.min(p.fixed?.size ?? (this.loadOf(m) ? p.size : this.limits(m.id).min), m.cap, m.room?.workers ?? Infinity);
+    return Math.min(p.fixed?.size ?? (this.loadOf(m) ? p.size : this.limits(m.id).min), m.cap);
   }
 
   /** The limits Auto steers a place by: the saved changes over the defaults. */
@@ -602,9 +601,7 @@ export class TurnLine {
         max: Math.min(L.max, m.cap),
         waiting: this.entries.filter((e) => this.need(e.ticket) === m.id).length,
         block: m.block?.why ?? null,
-        // Why the balancer holds it under the owner's cap: "2 CI jobs waiting".
         priority: m.priority,
-        balanced: m.room && m.room.workers < Math.min(this.pool(m.id).fixed?.size ?? Infinity, m.cap) ? m.room.why : null,
         away: m.away,
         pressed,
         // What the machine reads now (whole percents of CPU and memory pressure), or null with no sample in the last minute: the row shows it live, the last resize's reason only in a tooltip.
@@ -679,11 +676,8 @@ export class TurnLine {
               .machines()
               .filter((x) => x.owner === m.owner && (x.priority ?? Infinity) > m.priority!)
               .reduce((n, x) => n + this.used(x.id), 0);
-      const auto = nextSize({ ...p, used: this.used(m.id), waiting: this.ready(m).length + later }, load.reading, load.box, capped, now);
-      // The balancer's target pulls Auto's size down with it, so the workers grow back on Auto's clock once CI is quiet.
-      const size = m.room ? Math.min(auto, m.room.workers) : auto;
-      if (size !== p.size)
-        this.host.store.setSetting(keyOf(SIZE, m.id), { size, at: now, why: size < auto ? (m.room?.why ?? 'the balancer') : starvedBy(load.reading, load.box, L) ? `${starveWhy(load.reading, load.box, L)} there` : size < p.size ? 'its most was lowered' : `${m.name} is calm and turns wait` } satisfies PoolSize);
+      const size = nextSize({ ...p, used: this.used(m.id), waiting: this.ready(m).length + later }, load.reading, load.box, capped, now);
+      if (size !== p.size) this.host.store.setSetting(keyOf(SIZE, m.id), { size, at: now, why: starvedBy(load.reading, load.box, L) ? `${starveWhy(load.reading, load.box, L)} there` : size < p.size ? 'its most was lowered' : `${m.name} is calm and turns wait` } satisfies PoolSize);
     }
     const held = this.entries.flatMap((e) => {
       const need = this.need(e.ticket);
@@ -750,7 +744,7 @@ export class TurnLine {
     if (!mark && home && !full && this.forcedFor(me.ticket) !== null) return 0;
     if (mark || !home || this.used() >= this.size()) return this.machineFor(me, via);
     const ready = this.ready();
-    const there = this.needed(ready.filter((e) => e.ticket !== me.ticket)) ? this.machineFor(me, via) : this.spills(me, via) ? this.machineFor(me, via, true) : null;
+    const there = this.needed(ready.filter((e) => e.ticket !== me.ticket)) ? this.machineFor(me, via) : this.spills(me, via) ? this.machineFor(me, via) : null;
     return there ?? (!full && this.isFirst(me, ready, true) ? 0 : null);
   }
 
@@ -767,11 +761,11 @@ export class TurnLine {
     return !rest.length || this.best([me, ...rest], home)?.ticket === me.ticket;
   }
 
-  /** The machine a turn can start on now, or null; `spill`: only one switched on to the scheduler. One switched on books its room as it is picked. */
-  private machineFor(me: LineEntry, via = me.via, spill = false): number | null {
+  /** The machine a turn can start on now, or null; it books its room there as it is picked. */
+  private machineFor(me: LineEntry, via = me.via): number | null {
     const mark = this.host.pools?.mark(me.ticket) ?? null;
     if (mark === 0) return null;
-    return this.ranked(me, via).find((m) => (!spill || this.onAt(m.id)) && this.isFirst(me, this.ready(m)) && this.booked(me, m.id, via))?.id ?? null;
+    return this.ranked(me, via).find((m) => this.isFirst(me, this.ready(m)) && this.booked(me, m.id, via))?.id ?? null;
   }
 
   /** It may start in the cloud now: bound there, or a job the cloud may take; first among those. */
@@ -932,7 +926,7 @@ export class TurnLine {
     const forced = (e: LineEntry) => this.forcedFor(e.ticket) !== null;
     const entry = this.best(this.used() < this.size() ? ready : ready.filter(forced), true);
     // Urgent or a long wait puts it first; its own machine is still its place while perigee is needed.
-    if (entry) return this.admit(entry, (!forced(entry) && (this.needed(ready) ? this.machineFor(entry) : this.spills(entry) && this.machineFor(entry, entry.via, true))) || 0);
+    if (entry) return this.admit(entry, (!forced(entry) && (this.needed(ready) ? this.machineFor(entry) : this.spills(entry) && this.machineFor(entry, entry.via))) || 0);
     // Each machine, its owner's order first, takes the best of the turns that would rather go there than anywhere else.
     for (const m of rank(this.machines().map((x) => ({ ...x, free: this.sizeOf(x) - this.used(x.id) })))) {
       const there = this.best(this.ready(m).filter((e) => this.ranked(e)[0]?.id === m.id));

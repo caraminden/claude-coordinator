@@ -137,8 +137,7 @@ const plainPress = (why) => {
 export function poolHeld(p) {
   if (p.size >= p.cap || p.block) return null;
   const lead = `${p.size} now, of its ${p.cap}`;
-  if (p.pool.fixed && !(p.balanced && p.size < p.pool.fixed.size)) return `${lead}: set to ${p.pool.fixed.size} by ${p.pool.fixed.by} on the Workers tile`;
-  if (p.balanced) return `${lead}: ${p.balanced}`;
+  if (p.pool.fixed) return `${lead}: set to ${p.pool.fixed.size} by ${p.pool.fixed.by} on the Workers tile`;
   if (p.max < p.cap && p.size >= p.max) return `${lead}: its most is set to ${p.max} on the Workers tile`;
   const now = p.pressed && plainPress(p.pressed);
   if (now) return `${lead}: ${now}, from anything running on that PC, CI included`;

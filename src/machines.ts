@@ -337,7 +337,7 @@ interface Session {
   jobAsks?: Set<unknown>;
   /** The pooled Windows tools' session on a screen machine: a screen job in the books (Plot 13 S0). */
   screen?: true;
-  /** Its screen job is in the books: from its opening, or on a machine switched on to the scheduler from its first call (Plot 13 S3). */
+  /** Its screen job is in the books: from its first call, through the scheduler (Plot 13 S3); from its opening in a test with no scheduler. */
   booked?: true;
 }
 
@@ -743,8 +743,8 @@ export class MachineRelay {
   held: ((machineId: number) => string | null) | null = null;
   /** The profile model's self-check of a PC (#2543, src/pool-watch.ts PoolWatch.check): CI's minutes there in the last day and those it put the PC over 90%; absent in a test that builds none. */
   selfCheck: ((machineId: number) => { ran: number; over: number; step: number; risk: number } | null) | null = null;
-  /** On a VM switched on to the scheduler (Plot 13 S3): a minion's tools hold its screen from their first call (take: null) or are told why not; absent in a test, booked as it opens. */
-  screens: { on(machineId: number): boolean; take(s: { machineId: number; key: string; projectId: number | null }): string | null } | null = null;
+  /** Through the scheduler (Plot 13 S3): a minion's tools hold its screen from their first call (take: null) or are told why not; absent in a test, booked as it opens. */
+  screens: { take(s: { machineId: number; key: string; projectId: number | null }): string | null } | null = null;
   /** Roles' Set up and self-tests (Build 7 M4, src/role-setup.ts); absent in a test that builds none. */
   roleSetups: RoleSetups | null = null;
   /** What tells each machine's owner it needs them (friends' PCs F2, src/machine-notices.ts); absent in a test that builds none. */
@@ -1619,8 +1619,8 @@ export class MachineRelay {
     const minion = 'ticketId' in holder ? holder : null;
     this.sessions.set(id, { machineId, holder: holderKey(holder), ticketId: minion?.ticketId ?? null, projectId: minion?.projectId ?? null, server, who, res, ...(screen ? { screen: true as const } : {}) });
     agent.sessions.add(id);
-    // Switched on to the scheduler, its screen is booked at its first call instead (fromSession).
-    if (screen && !this.screens?.on(machineId)) this.bookScreen(this.sessions.get(id)!, id);
+    // Through the scheduler, its screen is booked at its first call instead (fromSession).
+    if (screen && !this.screens) this.bookScreen(this.sessions.get(id)!, id);
     res.writeHead(200, SSE_HEADERS);
     res.write(`data: ${JSON.stringify({ session: id, ...(server === 'mcp' && machine.lent ? { lent: machine.lent } : {}) })}\n\n`);
     const ping = setInterval(() => res.write(': ping\n\n'), PING_MS);
@@ -1653,7 +1653,7 @@ export class MachineRelay {
       (s.gpuAsks ??= new Set()).add(call.id);
     }
     if (s.screen && !s.booked && call?.method === 'tools/call') {
-      const text = this.screens?.on(s.machineId) ? this.screens.take({ machineId: s.machineId, key: sessionId, projectId: s.projectId }) : null;
+      const text = this.screens ? this.screens.take({ machineId: s.machineId, key: sessionId, projectId: s.projectId }) : null;
       if (text) {
         s.res.write(`data: ${JSON.stringify({ message: { jsonrpc: '2.0', id: call.id, result: { content: [{ type: 'text', text }], isError: true } } })}\n\n`);
         return true;

@@ -723,21 +723,36 @@ function varShown(n: string): string {
   return `$${n.replace(/^__(?=[1-9]$)/, '')}`;
 }
 
+/** Whether all of s matches the glob (only * and ?): two pointers, no backtracking regex, so a long value can't stall the hook. */
+function globMatch(s: string, p: string): boolean {
+  let i = 0;
+  let j = 0;
+  let star = -1;
+  let from = 0;
+  while (i < s.length) {
+    if (p[j] === '*') {
+      star = j++;
+      from = i;
+    } else if (j < p.length && (p[j] === '?' || p[j] === s[i])) {
+      i++;
+      j++;
+    } else if (star >= 0) {
+      j = star + 1;
+      i = ++from;
+    } else return false;
+  }
+  while (p[j] === '*') j++;
+  return j === p.length;
+}
+
 /** What ${v<op><pattern>} leaves of v: the shortest (# %) or longest (## %%) match of the glob taken off its start (#) or end (%). */
 function cutValue(v: string, op: number, pattern: string): string {
-  const glob = new RegExp(
-    `^${pattern
-      .replace(/[.+^${}()|[\]\\/-]/g, '\\$&')
-      .replaceAll('*', '.*')
-      .replaceAll('?', '.')}$`,
-    's',
-  );
   const ks = Array.from({ length: v.length + 1 }, (_, k) => k);
   // # takes the shortest start, ## the longest; % the shortest end, %% the longest.
   const order = op === 0 || op === 3 ? ks : ks.reverse();
   for (const k of order) {
-    if (op < 2 && glob.test(v.slice(0, k))) return v.slice(k);
-    if (op >= 2 && glob.test(v.slice(k))) return v.slice(0, k);
+    if (op < 2 && globMatch(v.slice(0, k), pattern)) return v.slice(k);
+    if (op >= 2 && globMatch(v.slice(k), pattern)) return v.slice(0, k);
   }
   return v;
 }
@@ -856,7 +871,7 @@ function valueOf(name: string, st: State, cfg: TripwireConfig): string[] | undef
   if (c) {
     const vals = valueOf(c[3], st, cfg);
     // A value with an unknown part in it (a template) can't be cut: the part may hold what the pattern matches.
-    return vals?.some((v) => v.includes('\0')) ? undefined : vals?.map((v) => cutValue(v, Number(c[1]), Buffer.from(c[2], 'hex').toString()));
+    return vals?.some((v) => v.includes('\0') || v.length > 1000) ? undefined : vals?.map((v) => cutValue(v, Number(c[1]), Buffer.from(c[2], 'hex').toString()));
   }
   if (st.values.has(name)) return st.values.get(name);
   if (st.vars.has(name) || name === ONE_NAME) return undefined;
@@ -1054,9 +1069,9 @@ function assignment(w: Word, st: State, cfg: TripwireConfig): [string, string[] 
   if (eq < 0) return [w.text, undefined];
   const ws = expand({ text: w.text.slice(eq + 1), unknown: w.unknown, tmpl: w.tmpl?.slice(eq + 1) }, st, cfg);
   // #2695: a value known up to an unknown end (`D=$TMPDIR/$n`) is kept as a template, so `$D/x` is still under
-  // $TMPDIR; one that starts unknown (`$(…)/x`, `$S/x`) stays unknown, and the refusal names the variable.
+  // $TMPDIR; one that starts unknown (`$S/x`) or holds a $(…) (`$TMPDIR/$(cat x)`) stays unknown, and the refusal names the variable.
   const tmpl = (x: Word) => tildeHome(x.tmpl!, cfg).replace(/\0([A-Za-z_]\w*)\0/g, (m, n) => (n === ONE_NAME || n.startsWith(WAS) ? m : `\0${WAS}${n}\0`));
-  return [w.text.slice(0, eq), ws.some((x) => x.unknown && x.tmpl!.startsWith('\0')) ? undefined : ws.map((x) => (x.unknown ? tmpl(x) : tildeHome(x.text, cfg).replace(/\0/g, '')))];
+  return [w.text.slice(0, eq), ws.some((x) => x.unknown && (x.tmpl!.startsWith('\0') || /\0(__name)?\0/.test(x.tmpl!))) ? undefined : ws.map((x) => (x.unknown ? tmpl(x) : tildeHome(x.text, cfg).replace(/\0/g, '')))];
 }
 
 /** The words' texts, when none is unknown; a ~ after the = of an assignment expands too. */

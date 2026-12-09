@@ -1858,15 +1858,21 @@ test('a variable with no visible value, or one from $(…), read or a sourced fi
     assert.match(why, new RegExp(`can't tell what \\$${v} holds`), command);
     assert.match(why, /bind it first/, command);
   }
-  // Followed into the live data dir, they're caught on the path itself.
-  for (const command of [
-    'for p in state.db:1; do rm ~/.local/share/claude-coordinator/${p%%:*}; done',
-    'for p in x/coordinator.db; do f=~/.local/share/claude-coordinator/${p##*/}; rm $f; done',
-    'D=~/.local/share/claude-coordinator/$n; rm -rf $D',
-    'mk() { d=~/.local/share/claude-coordinator/$1; rm -rf $d; }; mk projects',
-    'mk() { f=$1; rm $f; }; mk ~/.local/share/claude-coordinator/state.db',
-    `for p in ${data}:x; do rm -rf \${p%:*}/coordinator.db; done`,
-  ])
-    assert.match(bash(command) ?? '', /claude-coordinator/, command);
-  for (const command of ['for p in state.db:1; do rm ~/.local/share/claude-coordinator/${p%%:*}; done', 'for p in x/coordinator.db; do f=~/.local/share/claude-coordinator/${p##*/}; rm $f; done']) assert.doesNotMatch(bash(command) ?? '', /can't tell/, command);
+  // Followed into the live data dir, each is caught on the path it names, not as a variable it can't read.
+  for (const [command, path] of [
+    ['for p in state.db:1; do rm ~/.local/share/claude-coordinator/${p%%:*}; done', 'state.db'],
+    ['for p in x/coordinator.db; do f=~/.local/share/claude-coordinator/${p##*/}; rm $f; done', 'coordinator.db'],
+    ['for p in a.b.state.db; do rm ~/.local/share/claude-coordinator/${p#*.*.}; done', 'state.db'],
+    ['mk() { d=~/.local/share/claude-coordinator/$1; rm -rf $d; }; mk projects', 'projects'],
+    ['mk() { f=$1; rm $f; }; mk ~/.local/share/claude-coordinator/state.db', 'state.db'],
+    [`for p in ${data}:x; do rm -rf \${p%:*}/coordinator.db; done`, 'coordinator.db'],
+  ]) {
+    const why = bash(command) ?? '';
+    assert.match(why, new RegExp(`would change ${data}/${path}`), command);
+    assert.doesNotMatch(why, /can't tell/, command);
+  }
+  // Known up to an unknown end in the live data dir: refused, naming the part it can't read.
+  assert.match(bash('D=~/.local/share/claude-coordinator/$n; rm -rf $D') ?? '', /can't tell what \$n holds, so this could reach/);
+  // An end from a $(…) stays unknown, as the brief asks: the variable is refused whole.
+  assert.match(bash('D=$TMPDIR/$(cat x); rm -rf $D') ?? '', /can't tell what \$D holds/);
 });

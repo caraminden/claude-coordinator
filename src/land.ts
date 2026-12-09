@@ -17,7 +17,6 @@ import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { faultPoint } from './fault-points.ts';
 import { HostJobs } from './host-job.ts';
-import type { Probe } from './live-probe.ts';
 import { pacificStamp } from './pacific.ts';
 import { thrown } from './thrown.ts';
 
@@ -56,8 +55,7 @@ export interface Handoff {
   learned?: string;
   /** The files its branch touched, for the lines' row. */
   touched?: string[];
-  /** Its live probe (#1741, src/live-probe.ts): run once the ship is live, with no model. */
-  probe?: Probe;
+
   /** The branch's commit when it was handed off, before land.sh's rebase: a re-queue (#2030) needs the same change. */
   head?: string;
   /** hand_off_land's fix and outage, kept for a re-queue's land.sh (LAND_FIX, LAND_URGENT). */
@@ -808,8 +806,6 @@ export interface HandoffDeps {
   learned?(id: number, h: Handoff): void;
   /** Put a refused hand-off back in line with no turn (#2030): null once it is, else why not, said in the wake. */
   requeue?(id: number, h: Handoff & { args: string[] }, output: string): Promise<string | null>;
-  /** A ship on main with a live probe (#1741, LiveProbes.shipped): true when it failed and woke the minion. */
-  probe?(id: number, probe: Probe, commit: string | null, when: 'live' | 'later' | 'nowhere'): Promise<boolean>;
 }
 
 /**
@@ -1036,11 +1032,6 @@ export class LandHandoffs {
         ),
       );
       return;
-    }
-    // Its live probe (#1741): live now runs it now, a restart keeps it for the live; a fail woke the minion, so it stays open.
-    if (!into && h.probe && this.d.probe) {
-      const when = r.kind === 'live' || (r.kind === 'landed' && deploys.length) ? 'live' : r.kind === 'restart' ? 'later' : 'nowhere';
-      if (await once('probe', () => this.d.probe!(id, h.probe!, r.commit ?? null, when))) return;
     }
     // Someone wrote while it was in line (a person, a relay): the minion answers them before it goes.
     if (await this.d.landings.wasTalked(id)) {

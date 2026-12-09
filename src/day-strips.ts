@@ -32,7 +32,7 @@ export interface DayStrips {
   strips: Strip[];
 }
 
-/** The notes that dismiss a minion because its ship went through (src/land.ts, src/closing.ts, src/live-probe.ts). */
+/** The notes that dismiss a minion because its ship went through (src/land.ts, src/closing.ts). */
 const SHIPPED = /^(Shipped and live|Shipped), so the server dismissed|^The deploy is live\b/;
 /** A ship's stages (src/waits.ts TRACK) as the strip's parts. */
 const STAGE_PART: Record<string, Part> = { line: 'line', rebase: 'line', test: 'ci', build: 'ci', deploy: 'deploy', restart: 'deploy' };

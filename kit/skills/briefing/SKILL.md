@@ -37,7 +37,7 @@ goes on working out what was meant. Eight parts, in this order, cut that down.
    test goes green, a file exists in a folder), not process steps. One to five lines.
    A line that needs the live data (a timing, a count over real chats) or a pipeline-lane file names
    how the minion meets it: `host_check` db (Citadel's database only), `copy_app_data` (a home app's),
-   the ship's live `probe`, or a place in the lane. A turn in a container can't open the live data
+   or a place in the lane. A turn in a container can't open the live data
    itself.
    A screen, menu, fixture or helper a line names as already there is checked with `rg` on main and
    cited by file; one that isn't there is called new, with where it goes. TripPresenter's "Settings →

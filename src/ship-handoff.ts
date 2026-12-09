@@ -13,7 +13,6 @@ import { fixLine, fixProofProblem, parseFixProof } from './fix-proof.ts';
 import { gitOut } from './git.ts';
 import { HANDOFF_FIX, HttpError, oneOf, str, type App } from './http.ts';
 import { landArgs, landConflict, landPhase, type Handoff } from './land.ts';
-import { changedLines, parseProbe, PROBE_HELP, PROBE_LINES } from './live-probe.ts';
 import { pacificStamp } from './pacific.ts';
 import { reviewRefusal } from './review-gate.ts';
 import type { ChangeBy } from './db/wait-records.ts';
@@ -103,22 +102,6 @@ export async function checkHandoff(app: App, ticket: Ticket, body: Record<string
   if (body.stay_open === true) {
     h.stayOpen = true;
     if (body.waiting_on !== undefined) h.waitingOn = str(body.waiting_on, 'waiting_on', 120);
-  }
-  // The live probe (#1741): a ship to main of PROBE_LINES or more names one check the server runs once it's live, where something of the scheme is served here.
-  if (body.probe !== undefined) {
-    if (body.into !== undefined) throw new HttpError(400, 'A probe goes with a ship to main, not a merge into a build');
-    try {
-      h.probe = parseProbe(body.probe);
-    } catch (err) {
-      throw new HttpError(400, `${thrown(err).message}. ${PROBE_HELP}`);
-    }
-    if (h.probe.kind === 'sql' && (await app.waiters.elsewhere(ticket.id))) throw new HttpError(400, "A sql probe reads this server's own database, so only the scheme it runs uses one: pick http or timing");
-  } else if (body.into === undefined) {
-    // As the ship's own app deploys pick them (server.ts, LandHandoffs' apps): a home app on main.
-    const served = !(await app.waiters.elsewhere(ticket.id)) || (body.deploy !== false && app.store.listContraptions().some((c) => c.home_scheme === ticket.project_id && !!c.repo && (c.branch ?? 'main') === 'main'));
-    const lines = served ? await changedLines(ticket.cwd) : 0;
-    if (lines >= PROBE_LINES)
-      throw new HttpError(400, `Not handed off: this change is ${lines} changed lines, moves left out (${PROBE_LINES} or more), so it names one check the server runs once it's live, with no model: a pass is a line in your chat, a fail wakes you. Pick what would show it broken live. ${PROBE_HELP}`);
   }
   let args: string[];
   try {
@@ -274,7 +257,7 @@ export interface Prepared {
 }
 
 /** What a prepared hand-off takes: hand_off_land's arguments for a plain ship to main, less the go, which is the click. */
-const PREPARED_KEYS = ['summary', 'learned', 'risk', 'risk_reason', 'probe', 'fix', 'deploy', 'stay_open', 'waiting_on'];
+const PREPARED_KEYS = ['summary', 'learned', 'risk', 'risk_reason', 'fix', 'deploy', 'stay_open', 'waiting_on'];
 export const isShipOption = (label: unknown) => /^ship it$/i.test(String(label ?? '').trim());
 /** Whether a ship card here is one the server could ship: a minion on a tools/land.sh ship path, outside a build (a build's cards go to its minions). A pull-request scheme's card stays the minion's. */
 const serverShips = async (app: App, ticket: Ticket) => ticket.kind === 'ticket' && !!ticket.cwd && (app.store.getProject(ticket.project_id)?.ship_path ?? 'citadel') === 'citadel' && (await hasLand(ticket.cwd)) && !inBuild(app.store, ticket);

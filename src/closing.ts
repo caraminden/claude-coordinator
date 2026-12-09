@@ -83,7 +83,6 @@ export interface ClosingDeps {
   restoreDir: (ticket: Ticket, project: Project) => void;
   cardLinks: (ticket: Ticket) => CardLink[];
   ciHold: (ticketId: number) => string | null | undefined;
-  probeHold: (ticketId: number) => boolean | undefined;
   /** A claim passed to `ticketId`: ship its armed hand-off (#2046, fireArmed); true when it had one, and `fallback` wakes it if that is ruled out. */
   armed: (ticketId: number, claim: string, fallback: (why: string) => void) => boolean;
 }
@@ -304,8 +303,6 @@ export class Closing {
       this.d.emit(ticketId, 'note', { text: `The deploy is live, but ${held}, so this minion stays open.` });
       return false;
     }
-    // #1741: a live probe still to run holds the dismissal; LiveProbes dismisses it on a pass, or wakes it on a fail.
-    if (this.d.probeHold(ticketId)) return false;
     this.d.store.updateTicket(ticketId, { state: null });
     this.close(ticketId, 'The deploy is live, so it dismissed this minion.');
     return true;

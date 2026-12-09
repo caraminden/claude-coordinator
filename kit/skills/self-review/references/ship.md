@@ -36,7 +36,7 @@ Part of `citadel:self-review`, opened by name from its SKILL.md; section numbers
   and end the turn. Ship only on a go.
 - **Prepare the ship with the card** (#1930): when your change goes to main by `hand_off_land`, commit everything first
   and pass `hand_off` on that card: the arguments you would hand it off with, without `go` (`summary`, `risk`, `risk_reason`,
-  `learned`, `probe`, `deploy`, `stay_open`, `waiting_on`; `fix` only for a rolled-back deploy's; anything else is refused). One option is labelled exactly `Ship It`. A refusal comes back
+  `learned`, `deploy`, `stay_open`, `waiting_on`; `fix` only for a rolled-back deploy's; anything else is refused). One option is labelled exactly `Ship It`. A refusal comes back
   at once, when the ship would have been refused (a claim the ship needs is read at the press): fix it and post the card again. Then pressing Ship It starts the ship with
   no turn of yours, and the press is the go. Change nothing after the card: a new commit, an uncommitted edit or a person's
   message makes the press come to you as an ordinary answer with a line saying why, and you hand off yourself. Leave

@@ -30,7 +30,6 @@ import { LandHandoffs, Landings } from './src/land.ts';
 import { requeueShip } from './src/ship-handoff.ts';
 import { shipPrepKey } from './src/waits-on.ts';
 import { everyLine, ShipTrail } from './src/ship-trail.ts';
-import { LiveProbes, probeLog, runProbe } from './src/live-probe.ts';
 import { watchLoopLag } from './src/loop-lag.ts';
 import { AnswerProbe } from './src/answer-time.ts';
 import { StatusPage, recordBoot, recordLive } from './src/status-page.ts';
@@ -759,7 +758,6 @@ function liveOn(head: string | null, booted = false) {
     await waiters.check(head);
     for (const id of await waiters.pendingLive()) runner.deployLive(id);
     await passLiveClaims();
-    void liveProbes.sweep().catch((err) => console.error(`The live probe sweep failed: ${err?.message ?? err}`)); // #1741: a kept probe whose ship this head has; never holds up what follows
     // Last, so nothing above waits on it; after waiters.check, which moves the head that says whose code is live.
     await citadelServer.live(head);
     await releases.pollA();
@@ -2340,32 +2338,6 @@ const flakeFixes = new FlakeFixes({
   },
 });
 if (!BOOT_CHECK && !PREVIEW) every('flake fixes', 5 * 60_000, () => flakeFixes.tick(store.listProjects().filter((p) => p.repo_dir)));
-// The live probe (#1741): a big ship's own check of itself, run by the server once it is live (src/live-probe.ts).
-const liveProbes = new LiveProbes({
-  store: store as ConstructorParameters<typeof LiveProbes>[0]['store'],
-  runner,
-  from: APP_NAME,
-  log: probeLog(DATA_DIR),
-  run: (id, p) => {
-    const t = store.getTicket(id);
-    const person = t?.person_id != null ? store.getUser(t.person_id) : null;
-    // GETs signed in as the minion's own person, from this process to its own loopback only; what they answer never reaches the chat.
-    // An app's path goes to the app's own host when apps have one (src/apps.ts moves them off Citadel's host).
-    const headers = (path: string): Record<string, string> | null => {
-      if (!person || person.disabled_at) return null;
-      const app = APPS_DOMAIN ? /^\/apps\/([^/?#]+)/.exec(path)?.[1] : undefined;
-      return app ? { 'x-forwarded-host': `${app}.${APPS_DOMAIN}`, cookie: auth.issueAppCookie(app, person, false).split(';')[0] } : { cookie: auth.issueCookie(person, false).split(';')[0] };
-    };
-    return runProbe(p, { base: `http://${LOCAL_HOST.includes(':') ? `[${LOCAL_HOST}]` : LOCAL_HOST}:${boundPort}`, headers, dbPath: join(DATA_DIR, 'coordinator.db') });
-  },
-  isLive: async (id, commit) => {
-    const dir = store.getProject(store.getTicket(id)?.project_id ?? 0)?.repo_dir;
-    const head = waiters.proven;
-    if (!commit || !dir || !head) return false;
-    return new Promise((done) => execFile('git', ['merge-base', '--is-ancestor', commit, head], { cwd: dir }, (err) => done(!err)));
-  },
-});
-runner.probeHold = (id) => liveProbes.hold(id);
 const shipApps = shipDeploys({ store, services, autoDeploy, startDeploy: (row, by, uid) => startDeploy(app, row, by, null, uid) });
 const shipLane = new ShipLane({
   store,
@@ -2389,7 +2361,6 @@ const landHandoffs = new LandHandoffs({
   store,
   runner,
   from: APP_NAME,
-  probe: (id, probe, commit, when) => liveProbes.shipped(id, probe, commit, when),
   requeue: (id, h, output) => requeueShip(app, id, h, output), // app is set by the time a land ends
   flakes: (id, output) => {
     const t = store.getTicket(id);

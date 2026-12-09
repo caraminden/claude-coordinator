@@ -930,7 +930,6 @@ export class Runner {
       restoreDir: (t, p) => this.restoreDir(t, p),
       cardLinks: (t) => this.cardLinks(t),
       ciHold: (id) => this.ciHold?.(id),
-      probeHold: (id) => this.probeHold?.(id),
       armed: (id, claim, fallback) => this.armed?.(id, claim, fallback) ?? false,
     });
     this.turnEvents = new TurnEvents({
@@ -1548,8 +1547,6 @@ export class Runner {
   ciHold?: (ticketId: number) => string | null;
 
   armed?: (ticketId: number, claim: string, fallback: (why: string) => void) => boolean; // a claim passed: ship its armed hand-off (#2046, fireArmed); set in server.ts
-  /** #1741: true when this minion's live probe still has to run (LiveProbes.hold, which runs it and holds its dismissal). Set by the server. */
-  probeHold?: (ticketId: number) => boolean;
 
   /**
    * After a server restart: re-attach to turns still running in their units (or that ended while the

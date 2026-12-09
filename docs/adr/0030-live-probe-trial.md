@@ -1,6 +1,6 @@
 # 0030: a big ship names a live probe, as a two-week trial
 
-Status: accepted as a trial, 2026-11-23. Minion #1741, fix 4 of the rework deep dive (shared folder,
+Status: ended 2026-12-08 (the stop rule tripped; see "Ended" below). Was: accepted as a trial, 2026-11-23. Minion #1741, fix 4 of the rework deep dive (shared folder,
 `reports/rework-deep-dive-2026-11-21.md`), handoff `handoffs/rework-4-live-probe-after-deploy.md`.
 
 - **Cara, 2026-11-23**, on #1737's card ("Missing Loop" video report), after holding it on #1493's card on Nov 21.
@@ -71,3 +71,12 @@ ones.** If it stays, the next step is the line at 200 changed lines, not 600.
 
 `test/judges.test.ts` lists `src/live-probe.ts` as not a judge: the check is the minion's own, run on its own ship, and
 the wake goes back to that minion. This stop rule is what judges the trial.
+
+## Ended (2026-12-08, #2696)
+
+The two weeks were up and the stop rule had tripped: 145 of 269 ships (54%) reported `none`, nothing live to check, and
+73% did in December. On the Taskmaster's card asking whether to pull it out, **Cara, 2026-12-08: "Pull it out"**. The
+module (`src/live-probe.ts`), its tests, the hand-off's `probe` field and 600-line refusal, the post-ship run and its
+hold on dismissal, and the self-review and briefing lines are gone. A minion that still passes `probe` (an old prompt in
+its context) is not refused: the field is ignored. The trial's record stays on purpose: the rows in
+`$DATA_DIR/live-probes.jsonl` are left as they are, and the columns the trial added are left (no migration).

@@ -55,7 +55,6 @@ export interface Handoff {
   learned?: string;
   /** The files its branch touched, for the lines' row. */
   touched?: string[];
-
   /** The branch's commit when it was handed off, before land.sh's rebase: a re-queue (#2030) needs the same change. */
   head?: string;
   /** hand_off_land's fix and outage, kept for a re-queue's land.sh (LAND_FIX, LAND_URGENT). */

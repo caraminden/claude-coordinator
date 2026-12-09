@@ -267,6 +267,8 @@ export async function prepareHandoff(app: App, ticket: Ticket, raw: unknown, que
   const bad = (why: string) => new HttpError(400, `Card not posted: ${why}`);
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw bad("hand_off is an object: hand_off_land's arguments, without go");
   if (!(await serverShips(app, ticket))) throw bad("hand_off is for a minion's own ship to main with hand_off_land, not a build's card or a pull request: leave it out and the answer comes to you");
+  // The ended live-probe trial's field (ADR 0030): an old prompt may still send it; it is ignored.
+  delete (raw as Record<string, unknown>).probe;
   const unknown = Object.keys(raw).filter((k) => !PREPARED_KEYS.includes(k));
   if (unknown.length) throw bad(`hand_off takes no ${unknown.join(', ')} (it takes ${PREPARED_KEYS.join(', ')}; the click is the go)`);
   const ships = questions[0]?.options.filter((o) => isShipOption(o.label)).length;

@@ -342,7 +342,9 @@ if [ -n "$hasci" ] && [ ${#back[@]} -eq 0 ]; then
     printf '%s: %s (since %s, pid %s)\n' "$who" "$what" "$(date +%H:%M)" "$$" >"$dir/ci-$key-$cislot.who" 2>/dev/null
   fi
   t1=$(us) fell=$(mktemp) ran=$(mktemp) held=$(mktemp)
-  CITADEL_HEAVY_FALLBACK_FILE=$fell CITADEL_HEAVY_RAN_FILE=$ran CITADEL_HEAVY_WAITED_FILE=$held "${ci[@]}" "$@"
+  # 5>&-: the child never holds the repo's CI turn, so a wrapper killed past its traps frees it at once (Peek #1261);
+  # heavy-ci.ts cancels its run when it finds its caller gone.
+  CITADEL_HEAVY_FALLBACK_FILE=$fell CITADEL_HEAVY_RAN_FILE=$ran CITADEL_HEAVY_WAITED_FILE=$held "${ci[@]}" "$@" 5>&-
   status=$?
   # The file, not the status, says nothing ran there: a command may exit 120 itself.
   [ -s "$fell" ] && status=fallback

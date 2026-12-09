@@ -417,6 +417,13 @@ async function main(argv: string[]): Promise<number> {
   };
   process.on('SIGINT', () => stop(2));
   process.on('SIGTERM', () => stop(15));
+  // A caller killed past its traps (Peek #1261) leaves this an orphan: the run it waits on is no one's, so it is cancelled.
+  const parent = process.ppid;
+  setInterval(() => {
+    if (process.ppid === parent) return;
+    say('its caller is gone');
+    stop(15);
+  }, 1000).unref();
   try {
     if (!ship && !github) {
       await waitForShips(slug, poll); // the repo's own ships

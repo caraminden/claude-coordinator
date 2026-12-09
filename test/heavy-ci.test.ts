@@ -572,3 +572,36 @@ test("onRunner: the command runs with a local main at origin's main: made, broug
   // No main anywhere (another default branch): the command still runs, as it is.
   assert.equal(sh(d, onRunner('echo still')).stdout, 'still\n');
 });
+
+test("a killed citadel-heavy frees the repo's CI turn at once, and its heavy-ci.ts child cancels the run (Peek #1261)", async () => {
+  const { until } = await import('./wait.ts');
+  const r = repo();
+  // queued, with no queue limit to speak of: the child would wait for a runner as long as the test lets it.
+  // Its own TMPDIR: a wrapper killed this way can't remove its mktemp files, and root goes at the end.
+  const tmp = join(r.gh, 'tmp');
+  mkdirSync(tmp);
+  const wrapper = spawn(heavy, ['sh', '-c', 'echo ran here; exit 5'], { cwd: r.d, env: heavyEnv(r, 'queued', { CITADEL_HEAVY_CI_QUEUE: '3600', TMPDIR: tmp }), stdio: 'ignore' });
+  const slot = join(r.gh, 'locks', 'ci-o-r-0');
+  const free = () => spawnSync('flock', ['-n', slot, 'true']).status === 0;
+  let kids: number[] = [];
+  try {
+    await until('the run dispatched and found', () => existsSync(join(r.gh, 'polls')));
+    assert.ok(!free(), 'the job holds the CI turn while it runs');
+    kids = spawnSync('ps', ['-o', 'pid=', '--ppid', String(wrapper.pid)], { encoding: 'utf8' })
+      .stdout.split('\n')
+      .map(Number)
+      .filter(Boolean);
+    assert.ok(kids.length, 'heavy-ci.ts runs as a child of the wrapper');
+    wrapper.kill('SIGKILL'); // a stopped turn, a timeout: no trap of the wrapper's runs
+    await until('the CI turn free again', () => free());
+    await until('the orphaned run cancelled on GitHub', () => existsSync(join(r.gh, 'cancelled')));
+  } finally {
+    for (const k of kids) {
+      try {
+        process.kill(k, 'SIGKILL');
+      } catch {
+        /* gone already, as it should be */
+      }
+    }
+  }
+});

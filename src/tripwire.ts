@@ -513,6 +513,9 @@ export function lex(s: string, home: string): Tok[] {
       const m = /^([A-Za-z_]\w*|[1-9])(:?[-=?].*)?$/.exec(s.slice(j + 1, end));
       // A function's ${1:-…} takes its default for an empty word too: left unknown.
       name = m && !(/^[1-9]$/.test(m[1]) && /^:?[-=]/.test(m[2] ?? '')) ? positional(m[1]) : '';
+      // ${p%%:*}, ${f#*/} and the like with a plain pattern: a name valueOf works out from p's values (#2695).
+      const c = !m && /^([A-Za-z_]\w*|[1-9])(##?|%%?)([^[\]\\'"`$(){}~!@+|]*)$/.exec(s.slice(j + 1, end));
+      if (c) name = `${CUT}${CUT_OPS.indexOf(c[2])}_${Buffer.from(c[3]).toString('hex')}_${positional(c[1])}`;
       j = end + 1;
     } else {
       const m = /^([A-Za-z_]\w*|[0-9@*#?$!-])/.exec(s.slice(j));
@@ -705,8 +708,54 @@ const MKTEMP_DIR = '__mktemp_dir';
 const ONE_NAME = '__name';
 /** $1 to $9 as the variables a function call binds (__1); a name stays itself. */
 const positional = (n: string) => (/^[1-9]$/.test(n) ? `__${n}` : n);
-/** A variable as the command wrote it: $1 for __1, $(…) for a basename. */
-const varShown = (n: string) => (n === ONE_NAME ? '$(…)' : `$${n.replace(/^__(?=[1-9]$)/, '')}`);
+/** ${NAME<op><pattern>} as one name: __cut<op's index>_<pattern in hex>_NAME (#2695). */
+const CUT = '__cut';
+const CUT_OPS = ['#', '##', '%', '%%'];
+const CUT_NAME = /^__cut([0-3])_([0-9a-f]*)_(\w+)$/;
+/** A variable's unknown value kept inside another's (`D=$TMPDIR/$n`): the value n had then, which a later n=… doesn't change. */
+const WAS = '__was_';
+/** A variable as the command wrote it: $1 for __1, $(…) for a basename, ${p%%:*} for a cut. */
+function varShown(n: string): string {
+  if (n === ONE_NAME) return '$(…)';
+  if (n.startsWith(WAS)) return varShown(n.slice(WAS.length));
+  const c = CUT_NAME.exec(n);
+  if (c) return `\${${varShown(c[3]).slice(1)}${CUT_OPS[Number(c[1])]}${Buffer.from(c[2], 'hex').toString()}}`;
+  return `$${n.replace(/^__(?=[1-9]$)/, '')}`;
+}
+
+/** Whether all of s matches the glob (only * and ?): two pointers, no backtracking regex, so a long value can't stall the hook. */
+function globMatch(s: string, p: string): boolean {
+  let i = 0;
+  let j = 0;
+  let star = -1;
+  let from = 0;
+  while (i < s.length) {
+    if (p[j] === '*') {
+      star = j++;
+      from = i;
+    } else if (j < p.length && (p[j] === '?' || p[j] === s[i])) {
+      i++;
+      j++;
+    } else if (star >= 0) {
+      j = star + 1;
+      i = ++from;
+    } else return false;
+  }
+  while (p[j] === '*') j++;
+  return j === p.length;
+}
+
+/** What ${v<op><pattern>} leaves of v: the shortest (# %) or longest (## %%) match of the glob taken off its start (#) or end (%). */
+function cutValue(v: string, op: number, pattern: string): string {
+  const ks = Array.from({ length: v.length + 1 }, (_, k) => k);
+  // # takes the shortest start, ## the longest; % the shortest end, %% the longest.
+  const order = op === 0 || op === 3 ? ks : ks.reverse();
+  for (const k of order) {
+    if (op < 2 && globMatch(v.slice(0, k), pattern)) return v.slice(k);
+    if (op >= 2 && globMatch(v.slice(k), pattern)) return v.slice(0, k);
+  }
+  return v;
+}
 
 /**
  * What `$(pwd)`, `$(basename …)` or `$(mktemp …)` prints, as a word template: for mktemp, the folder it
@@ -817,6 +866,13 @@ const SECRET_VAR = /TOKEN|SECRET|PASSW|KEY|COOKIE|CREDENTIAL/i;
 
 /** A variable's values: set earlier in the command, else (unless the command set it to something unknown) the turn's environment. */
 function valueOf(name: string, st: State, cfg: TripwireConfig): string[] | undefined {
+  if (name.startsWith(WAS)) return undefined;
+  const c = CUT_NAME.exec(name);
+  if (c) {
+    const vals = valueOf(c[3], st, cfg);
+    // A value with an unknown part in it (a template) can't be cut: the part may hold what the pattern matches.
+    return vals?.some((v) => v.includes('\0') || v.length > 1000) ? undefined : vals?.map((v) => cutValue(v, Number(c[1]), Buffer.from(c[2], 'hex').toString()));
+  }
   if (st.values.has(name)) return st.values.get(name);
   if (st.vars.has(name) || name === ONE_NAME) return undefined;
   const env = cfg.env ?? process.env;
@@ -824,7 +880,7 @@ function valueOf(name: string, st: State, cfg: TripwireConfig): string[] | undef
   // Where a bare mktemp puts its file (see mktempPath).
   if (name === MKTEMP_DIR) return [env.TMPDIR || '/tmp'];
   const v = SECRET_VAR.test(name) ? undefined : env[name];
-  return v === undefined ? undefined : [v];
+  return v === undefined ? undefined : [v.replace(/\0/g, '')];
 }
 
 /** The word with the variables it can fill in filled in, once per value they take; a word that stays unknown keeps the rest marked. */
@@ -833,7 +889,8 @@ function expand(w: Word, st: State, cfg: TripwireConfig): Word[] {
   let alts = [''];
   for (const part of w.tmpl.split(/(\0[A-Za-z_]\w*\0)/)) {
     const known = part.length > 2 && part.startsWith('\0') ? valueOf(part.slice(1, -1), st, cfg) : undefined;
-    const vals = known ? known.map((v) => v.replace(/\0/g, '')) : [part];
+    // A known value may be a template with its unknown parts still marked (see assignment): the word stays unknown there.
+    const vals = known ?? [part];
     alts = alts.flatMap((x) => vals.map((v) => x + v)).slice(0, 64);
   }
   return alts.map((t) => (t.includes('\0') ? { text: w.text, unknown: true, tmpl: t } : { text: t, unknown: false }));
@@ -1010,13 +1067,17 @@ const SCRATCH =
 function assignment(w: Word, st: State, cfg: TripwireConfig): [string, string[] | undefined] {
   const eq = w.text.indexOf('=');
   if (eq < 0) return [w.text, undefined];
-  return [w.text.slice(0, eq), known(expand({ text: w.text.slice(eq + 1), unknown: w.unknown, tmpl: w.tmpl?.slice(eq + 1) }, st, cfg), cfg)];
+  const ws = expand({ text: w.text.slice(eq + 1), unknown: w.unknown, tmpl: w.tmpl?.slice(eq + 1) }, st, cfg);
+  // #2695: a value known up to an unknown end (`D=$TMPDIR/$n`) is kept as a template, so `$D/x` is still under
+  // $TMPDIR; one that starts unknown (`$S/x`) or holds a $(…) (`$TMPDIR/$(cat x)`) stays unknown, and the refusal names the variable.
+  const tmpl = (x: Word) => tildeHome(x.tmpl!, cfg).replace(/\0([A-Za-z_]\w*)\0/g, (m, n) => (n === ONE_NAME || n.startsWith(WAS) ? m : `\0${WAS}${n}\0`));
+  return [w.text.slice(0, eq), ws.some((x) => x.unknown && (x.tmpl!.startsWith('\0') || /\0(__name)?\0/.test(x.tmpl!))) ? undefined : ws.map((x) => (x.unknown ? tmpl(x) : tildeHome(x.text, cfg).replace(/\0/g, '')))];
 }
 
 /** The words' texts, when none is unknown; a ~ after the = of an assignment expands too. */
 function known(ws: Word[], cfg: TripwireConfig): string[] | undefined {
   if (ws.some((w) => w.unknown)) return undefined;
-  return ws.map((w) => tildeHome(w.text, cfg));
+  return ws.map((w) => tildeHome(w.text, cfg).replace(/\0/g, ''));
 }
 
 function setVar(st: State, name: string, values: string[] | undefined) {
@@ -1063,7 +1124,7 @@ function blindReason(w: Word, st: State, cfg: TripwireConfig, name: string): Ver
   if (!dirs.length || dirs.some((d) => under(cfg.data, d))) {
     // #1030: lead with what passes. Shell variables don't carry between Bash calls, so one set in an earlier call is empty here.
     return hard(
-      `${shown(w)}: the tripwire can't tell what ${unknowns} holds, so this could reach ${cfg.data}, the live data dir (the database, its backups and every scheme's folders). Write the path out in full, or set the variable in this same command (\`d=/abs/path; rm -rf "$d/out"\`: a variable from an earlier call is empty here), or keep scratch under $TMPDIR, which the tripwire knows.${/db\b|sqlite/i.test(w.text) || /^(cp|rsync|sqlite3)$/.test(name) ? ` ${SCRATCH}` : ''}`,
+      `${shown(w)}: the tripwire can't tell what ${unknowns} holds, so this could reach ${cfg.data}, the live data dir (the database, its backups and every scheme's folders). Write the path out (\`$TMPDIR/x\`: the tripwire knows $TMPDIR), or bind it first in this same command: \`f=$TMPDIR/x\` or \`for f in a b\` (a variable from an earlier call is empty here, and one from $(…), read or a sourced file can't be followed).${/db\b|sqlite/i.test(w.text) || /^(cp|rsync|sqlite3)$/.test(name) ? ` ${SCRATCH}` : ''}`,
     );
   }
   for (const d of dirs) {
@@ -1571,7 +1632,8 @@ function traceableFunctions(toks: Tok[]): Set<string> {
       const c = commandOf({ words, redirects: [] });
       const at = words.length - c.args.length - 1;
       // A sourced file can call any function unseen.
-      if (words[at]?.unknown || c.name === '.' || c.name === 'source') blind = true;
+      // `f=$1` alone is an assignment with no command, not an unknown command (#2695).
+      if ((words[at]?.unknown && !(at === words.length - 1 && /^[A-Za-z_]\w*=/.test(words[at].text))) || c.name === '.' || c.name === 'source') blind = true;
       else if (c.name) called.add(c.name);
       named.push(...words.filter((w, j) => j !== at && !w.text.startsWith('-')).map((w) => w.tmpl ?? w.text));
     }

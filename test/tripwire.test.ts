@@ -1413,7 +1413,9 @@ test("a Taskmaster's search of a glob root expands it and checks each match, ref
 
 test('the path-in-a-variable and piped-SQL refusals name a command that passes (#1030)', () => {
   const blind = bash('rm -rf $DIR/build') ?? '';
-  assert.match(blind, /set the variable in this same command \(`d=\/abs\/path; rm -rf "\$d\/out"`/);
+  // #2695: the hint is the brief's rewrite, and the command it names passes.
+  assert.match(blind, /bind it first in this same command: `f=\$TMPDIR\/x`/);
+  assert.equal(bash('f=$TMPDIR/x; rm -rf "$f"'), null);
   assert.doesNotMatch(blind, /VACUUM INTO/, 'the database-copy advice is only for a copy or a sqlite3 call');
   assert.match(bash('cp $DB $OUT/') ?? '', /VACUUM INTO/);
   assert.equal(bash(`d=${worktree}/x; rm -rf "$d/out"`), null);
@@ -1818,4 +1820,59 @@ test("a whole /host/<name> folder of a machine's owner can't be removed, moved o
     assert.ok(!v?.ask, `${command}: a hard block, no card`);
   }
   for (const command of ['rm /host/docs/notes.txt', 'rm -rf /host/docs/build', 'mv /host/docs/a.txt /host/docs/b.txt', 'find /host/docs -name "*.tmp" -type f', 'ls /host']) assert.equal(bash(command), null, command);
+});
+
+// #2695: the "can't tell what $f holds" shapes the Dec 2-7 digests counted (14 refusals in 14 sessions), each
+// boiled down from a refused command. Every value is in the command, so each passes.
+test('a variable cut from a loop value, built on one with an unknown end, or set in a traced function is followed (#2695)', () => {
+  for (const command of [
+    // ${p%%:*} and friends on a loop variable whose words are listed (#4620, #4625, #4599, #5120, #5166)
+    'for p in boss-stun:1 charms:2; do f=poe2-1.0-${p%%:*}.md; sed -i "s/^Order [0-9]* of/Order ${p##*:} of/" $f; done',
+    'for c in a:clip-1 b:clip-2; do k=${c%%:*}; rm -f ${k}s-*.png; done',
+    'cd $TMPDIR && for side in old:/a new:/b; do n=${side%%:*}; r=${side#*:}; node t.ts $r > $n.md; done',
+    'for loc in crates/a/frames.rs:710 crates/a/bars.rs:843; do f=${loc%:*}; sed -i "1d" $f; done',
+    'for p in a:1 b:2; do d=${p%%:*}; rm -f $d/check.truth.json; done',
+    // a folder that's known up to a counter (#5201, #5215)
+    'n=0; for c in a b; do n=$((n+1)); D=$TMPDIR/$n; mkdir -p $D; echo x > $D/manifest.json; done',
+    // set from $1 in a function every call of which shows (#4912, #5022, #5123)
+    'mk() { d=$TMPDIR/mf/$1; cat > $d/status-page.test.ts; }; mk a; mk b',
+    `d=${data}/projects/2/shared/project/handoffs; mk() { f=$d/flake-fix-$1.md; cat > $f; }; mk a`,
+    `C=${data}/projects/2/tmp/9/app; mk() { d=$C/$1; rm -rf $d; }; mk peek-auras`,
+    'mk() { f=$1; rm $f; }; mk a',
+    // a body with local is checked where it stands, $2 unknown, the folder known (#4562)
+    'try() { local f=$TMPDIR/$2; printf x > "$f"; rm -f "$f"; }; try a b',
+  ])
+    assert.equal(bash(command), null, command);
+});
+
+test('a variable with no visible value, or one from $(…), read or a sourced file, is still refused, with the rewrite (#2695)', () => {
+  for (const [command, v] of [
+    ['f=$(grep -l x a/*); sed -i s/a/b/ $f', 'f'],
+    ['for f in $(git diff --name-only); do cp x "$f"; done', 'f'],
+    ['. ./lib.sh; D=$S/f6; rm -rf $D/shared', 'D'],
+    ['read R P < $TMPDIR/m.env; rm -rf "${R:?}"', 'R'],
+    ['f=${x%%:*}; rm -rf $f', 'f'],
+    ['for p in a; do f=${p%[ab]}; rm -rf $f; done', 'f'],
+  ]) {
+    const why = bash(command) ?? '';
+    assert.match(why, new RegExp(`can't tell what \\$${v} holds`), command);
+    assert.match(why, /bind it first/, command);
+  }
+  // Followed into the live data dir, each is caught on the path it names, not as a variable it can't read.
+  for (const [command, path] of [
+    ['for p in state.db:1; do rm ~/.local/share/claude-coordinator/${p%%:*}; done', 'state.db'],
+    ['for p in x/coordinator.db; do f=~/.local/share/claude-coordinator/${p##*/}; rm $f; done', 'coordinator.db'],
+    ['for p in a.b.state.db; do rm ~/.local/share/claude-coordinator/${p#*.*.}; done', 'state.db'],
+    ['mk() { d=~/.local/share/claude-coordinator/$1; rm -rf $d; }; mk projects', 'projects'],
+    ['mk() { f=$1; rm $f; }; mk ~/.local/share/claude-coordinator/state.db', 'state.db'],
+    [`for p in ${data}:x; do rm -rf \${p%:*}/coordinator.db; done`, 'coordinator.db'],
+  ]) {
+    const why = bash(command) ?? '';
+    assert.match(why, new RegExp(`would change ${data}/${path}`), command);
+    assert.doesNotMatch(why, /can't tell/, command);
+  }
+  // Known up to an unknown end in the live data dir: refused, naming the part it can't read.
+  assert.match(bash('D=~/.local/share/claude-coordinator/$n; rm -rf $D') ?? '', /can't tell what \$n holds, so this could reach/);
+  // An end from a $(…) stays unknown, as the brief asks: the variable is refused whole.
+  assert.match(bash('D=$TMPDIR/$(cat x); rm -rf $D') ?? '', /can't tell what \$D holds/);
 });

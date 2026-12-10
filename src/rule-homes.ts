@@ -85,6 +85,13 @@ export const RULE_HOMES: RuleHome[] = [
     phrases: ['before any code write 3 to 7', 'a report not a card', 'naming any not met', 'bugs chores and research write none'],
   },
   {
+    id: 'main-red-owned',
+    title: 'A refused ship on a red on main another minion owns',
+    home: { kind: 'repo', file: 'src/urgent-fixes.ts', anchor: 'export const MAIN_RED_OWNED' },
+    pointer: "the refusal's main-red owner line (it names the minion fixing it)",
+    phrases: ['its fix is theirs', 'a second fix of the same red', 'fix only your own failures', 'if that red is all that stopped this ship'],
+  },
+  {
     id: 'dev-copy',
     title: 'Running a dev copy of Citadel',
     home: { kind: 'repo', file: '.claude/rules/dev-copy.md', section: 'A dev copy of Citadel' },

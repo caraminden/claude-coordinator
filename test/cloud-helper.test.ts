@@ -732,13 +732,16 @@ test('noTests: every test summary in the output counts 0 (node, cargo, go); any 
   assert.equal(none('# tests 1\n# suites 0\n# pass 0\n# fail 0\n# skipped 1\n'), true, "node's tests line counts a skipped test; none ran");
   assert.equal(none('test result: \x1b[32mok\x1b[0m. 0 passed; 0 failed; 0 ignored\n\x1b[34mℹ pass 0\x1b[39m\n'), true, 'colour codes are read through');
   assert.equal(none('built it\nall fine\n'), false, 'no summary: not a test run, nothing to judge');
+  // Another runner's tests beside a 0-test cargo step count (the verifier's case: unittest, then a cargo filter).
+  for (const other of ['Ran 2 tests in 0.001s', '============ 5 passed in 0.12s ============', 'Tests:       3 passed, 3 total', '      Tests  4 passed (4)']) assert.equal(none(`${other}\ntest result: ok. 0 passed; 0 failed; 0 ignored\n`), false, other);
+  assert.equal(none('Ran 0 tests in 0.000s\n'), true);
 });
 
 test('a step whose test summaries count 0 tests fails at home and in the cloud, saying why; one that ran tests stays a pass', async () => {
   io.place = async () => ({ on: false, machine: false });
   process.env.FAKE_HEAVY_OUT = 'running 0 tests\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 12 filtered out';
   assert.equal(await helper(job('cargo test nope')), 1);
-  assert.match(said.join('\n'), /citadel-cloud: ⚠ ran no tests\? exit 0, but every test summary in its output counts 0 tests/);
+  assert.match(said.join('\n'), /citadel-cloud: ⚠ ran no tests\? exit 0, but every test summary in its output says 0 tests ran/);
   assert.match(lines.at(-1)![0], /⚠ ran no tests\?/);
   process.env.FAKE_HEAVY_OUT = 'test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out';
   said.length = 0;

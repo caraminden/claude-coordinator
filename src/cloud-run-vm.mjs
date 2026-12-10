@@ -166,13 +166,17 @@ async function child(job) {
   writeFileSync(CODE, String(final));
 }
 
-/** Test summaries a test runner prints, each with the count of tests that ran: node's, cargo's and go's. @type {[RegExp, (m: RegExpExecArray) => number][]} */
+/** Test summaries a test runner prints, each with the count of tests that ran: node's, cargo's and go's, and those of others
+ * a command may run beside them (pytest, unittest, jest, vitest), so their tests count. An exit 0 only matters, so passed is enough there. @type {[RegExp, (m: RegExpExecArray) => number][]} */
 const SUMMARIES = [
   [/^\s*(?:ℹ|#)\s*(?:pass|fail)\s+(\d+)\s*$/, (m) => Number(m[1])], // node --test, spec or tap: its tests line counts skipped ones too
   [/^test result: \w+\. (\d+) passed; (\d+) failed;/, (m) => Number(m[1]) + Number(m[2])], // cargo test, one per test binary
   [/^ok\s+\S+\s+.*\[no tests to run\]/, () => 0], // go test -run that matched nothing in a package
   [/^\?\s+\S+\s+\[no test files\]/, () => 0], // go test, a package with none
   [/^ok\s+\S+\s+(?:[\d.]+s\b|\(cached\))/, () => 1], // go test, a package that ran some, now or cached
+  [/^=+ .*?\b(\d+) passed\b/, (m) => Number(m[1])], // pytest
+  [/^Ran (\d+) tests? in /, (m) => Number(m[1])], // python unittest
+  [/^\s*Tests:?\s+.*?\b(\d+) passed\b/, (m) => Number(m[1])], // jest, vitest
 ];
 
 /**
@@ -216,7 +220,7 @@ export function testCount() {
 }
 
 /** What a run that ran no tests says, at the end of its output and on its chat line. */
-export const NO_TESTS = "citadel-cloud: ⚠ ran no tests? exit 0, but every test summary in its output counts 0 tests, so it counts as a failure (exit 1): check the command's filter, glob or folder";
+export const NO_TESTS = "citadel-cloud: ⚠ ran no tests? exit 0, but every test summary in its output says 0 tests ran, so it counts as a failure (exit 1): check the command's filter, glob or folder";
 
 /** A log file's verdict, read in pieces. @param {string} file */
 function ranNoTests(file) {

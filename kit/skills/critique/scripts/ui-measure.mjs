@@ -724,7 +724,7 @@ export function cleanUrl(url) {
 export async function wrongPage(evaluate) {
   const kind = await evaluate(
     `(() => {
-        if (document.querySelector('#login-form, form.login input[type=password]')) return 'signin';
+        if (document.querySelector('#login-form')) return 'signin';
         if (document.contentType === 'application/json') return 'json';
         return '';
       })()`,

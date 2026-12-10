@@ -250,6 +250,7 @@ async function main() {
         widths: s.widths ?? [1440, 390],
         settle: 700,
         cookies: s.anon ? [] : [cookie],
+        signInOk: s.anon,
         headers: [],
         ignore: [],
         dark: false,

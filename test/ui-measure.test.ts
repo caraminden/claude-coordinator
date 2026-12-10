@@ -68,6 +68,8 @@ document.getElementById('leave').onclick = () => { location.href = '/clean'; };
   // Citadel's front page without a session: the app renders the sign-in form after its first request fails.
   '/signin': `${STYLE}<main id="app"></main><template id="login-tpl"><form id="login-form" class="card login"><h1>Sign in</h1><input name="password" type="password"></form></template>
 <script>setTimeout(() => { document.getElementById('app').append(document.getElementById('login-tpl').content.cloneNode(true)); }, 150)</script>`,
+  // The invite page shares the login form's class and has password inputs: it is not the sign-in page.
+  '/invite': `${STYLE}<main id="app"><form id="invite-form" class="card login"><h1>Set a password</h1><input name="password" type="password"><button class="btn">Save</button></form></main>`,
   // A directory-style route: its relative asset needs the trailing slash kept.
   '/dir/': `${STYLE}<main><button class="btn" id="b1">in a directory</button></main>`,
   // The same template on a page that is signed in: nothing renders it, so it is not the sign-in page.
@@ -245,6 +247,7 @@ test('a sign-in page is refused with the way out, with or without --wait; a temp
   await assert.rejects(measure(opts('/signin')), SIGN_IN);
   await assert.rejects(measure(opts('/signin', { wait: '#never-there' })), SIGN_IN);
   assert.equal((await measure(opts('/signed-in'))).ok, true);
+  assert.equal((await measure(opts('/invite'))).pages.length, 2);
   const r = await measure(opts('/signin', { signInOk: true }));
   assert.equal(r.pages.length, 2);
 });

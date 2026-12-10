@@ -168,11 +168,11 @@ async function child(job) {
 
 /** Test summaries a test runner prints, each with the count of tests that ran: node's, cargo's and go's. @type {[RegExp, (m: RegExpExecArray) => number][]} */
 const SUMMARIES = [
-  [/^\s*(?:ℹ|#)\s*tests\s+(\d+)\s*$/, (m) => Number(m[1])], // node --test, spec or tap
+  [/^\s*(?:ℹ|#)\s*(?:pass|fail)\s+(\d+)\s*$/, (m) => Number(m[1])], // node --test, spec or tap: its tests line counts skipped ones too
   [/^test result: \w+\. (\d+) passed; (\d+) failed;/, (m) => Number(m[1]) + Number(m[2])], // cargo test, one per test binary
   [/^ok\s+\S+\s+.*\[no tests to run\]/, () => 0], // go test -run that matched nothing in a package
   [/^\?\s+\S+\s+\[no test files\]/, () => 0], // go test, a package with none
-  [/^ok\s+\S+\s+[\d.]+s\b/, () => 1], // go test, a package that ran some
+  [/^ok\s+\S+\s+(?:[\d.]+s\b|\(cached\))/, () => 1], // go test, a package that ran some, now or cached
 ];
 
 /**
@@ -201,10 +201,15 @@ export function testCount() {
       rest = lines.pop() ?? '';
       for (const l of lines) read(l.replace(/\r$/, ''));
     },
-    none() {
+    /** What the output said once it has all come: whether it had test summaries, and whether any counted a test. */
+    end() {
       if (rest) read(rest);
       rest = '';
-      return seen && !ran;
+      return { seen, ran };
+    },
+    none() {
+      const e = this.end();
+      return e.seen && !e.ran;
     },
   };
 }
@@ -232,7 +237,9 @@ async function waiter(job) {
   mkdirSync(DIR, { recursive: true });
   if (!existsSync(join(DIR, 'started'))) {
     // Whole history, and a local main at origin's (#2706; Peek #1255, #1288): a --depth=1 fetch cut the commit off from
-    // main, so `git merge-base HEAD main` failed. Main may be missing on the remote (another default branch): the job runs anyway.
+    // main, so `git merge-base HEAD main` failed. A shallow clone is deepened first, else a fetch keeps its cut. Main may be
+    // missing on the remote (another default branch): the job runs anyway.
+    if (git(['rev-parse', '--is-shallow-repository']) === 'true') spawnSync('git', ['fetch', '-q', '--unshallow', 'origin'], { stdio: 'ignore' });
     git(['fetch', '-q', 'origin', job.ref]);
     git(['checkout', '-q', '--detach', 'FETCH_HEAD']);
     spawnSync('git', ['fetch', '-q', 'origin', '+refs/heads/main:refs/heads/main'], { stdio: 'ignore' });

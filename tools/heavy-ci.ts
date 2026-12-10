@@ -269,10 +269,11 @@ function writeJob(job: Record<string, unknown> & { id: string }) {
 /**
  * A command line with a local `main` at origin's made first (#2706; Peek #1255, #1288): actions/checkout of the snapshot
  * leaves origin/main but no local main, and a runner that keeps its folder between jobs keeps an old one, so a script's
- * `git merge-base HEAD main` failed there. It sits in the command, not the workflow, so every scheme's copy of the kit's
+ * `git merge-base HEAD main` failed there; the kit's template checks out one commit deep, so a shallow checkout is deepened
+ * first. It sits in the command, not the workflow, so every scheme's copy of the kit's
  * workflow gets it. Quiet and never fatal: the command's own output and status are all that shows.
  */
-export const onRunner = (line: string) => `{ git branch -f main origin/main || git fetch -q origin +refs/heads/main:refs/heads/main; } >/dev/null 2>&1; ${line}`;
+export const onRunner = (line: string) => `{ [ "$(git rev-parse --is-shallow-repository)" != true ] || git fetch -q --unshallow origin; git branch -f main origin/main || git fetch -q origin +refs/heads/main:refs/heads/main; } >/dev/null 2>&1; ${line}`;
 
 /** The command line the workflow runs: in the same folder of the repo as here. */
 function remoteCommand(argv: string[]): string {

@@ -79,6 +79,7 @@ writeFileSync(
 require('node:fs').appendFileSync(${JSON.stringify(join(root, 'heavy.log'))}, JSON.stringify({ args: process.argv.slice(2), github: process.env.CITADEL_HEAVY_GITHUB ?? null, windows: process.env.CITADEL_HEAVY_WINDOWS ?? null, judge: process.env.CITADEL_HEAVY_JUDGE ?? null, what: process.env.CITADEL_HEAVY_WHAT }) + '\\n');
 if (process.env.FAKE_HEAVY_CHILD) require('node:child_process').spawn(process.execPath, [${JSON.stringify(join(root, 'grandchild.js'))}], { stdio: 'inherit' });
 if (process.env.FAKE_HEAVY_OUT !== '') process.stdout.write((process.env.FAKE_HEAVY_OUT ?? 'ran') + '\\n');
+if (process.env.FAKE_HEAVY_ERR) process.stderr.write(process.env.FAKE_HEAVY_ERR + '\\n');
 setTimeout(() => process.exit(Number(process.env.FAKE_HEAVY_CODE || 0)), Number(process.env.FAKE_HEAVY_MS || 0));
 `,
 );
@@ -132,6 +133,7 @@ beforeEach(() => {
   delete process.env.FAKE_HEAVY_CODE;
   delete process.env.FAKE_HEAVY_MS;
   delete process.env.FAKE_HEAVY_OUT;
+  delete process.env.FAKE_HEAVY_ERR;
   rmSync(join(root, 'vm-dir'), { force: true });
   delete process.env.CITADEL_JOB;
   delete process.env.CITADEL_CLOUD;
@@ -723,6 +725,8 @@ test('noTests: every test summary in the output counts 0 (node, cargo, go); any 
   assert.equal(none('test result: FAILED. 0 passed; 2 failed; 0 ignored\n'), false);
   assert.equal(none('ℹ tests 12\n'), false);
   assert.equal(none('ok  \tpeek/x\t0.31s\n'), false);
+  assert.equal(none('ok  \tpeek/x\t(cached)\n?   \tpeek/cmd\t[no test files]\n'), false, "go's cached packages ran their tests");
+  assert.equal(none('# tests 1\n# suites 0\n# pass 0\n# fail 0\n# skipped 1\n'), true, "node's tests line counts a skipped test; none ran");
   assert.equal(none('built it\nall fine\n'), false, 'no summary: not a test run, nothing to judge');
 });
 
@@ -736,6 +740,12 @@ test('a step whose test summaries count 0 tests fails at home and in the cloud, 
   said.length = 0;
   assert.equal(await helper(job('cargo test yes')), 0);
   assert.doesNotMatch(said.join('\n'), /ran no tests/);
+  process.env.FAKE_HEAVY_OUT = '';
+  process.env.FAKE_HEAVY_ERR = 'ℹ pass 0\nℹ fail 0';
+  said.length = 0;
+  assert.equal(await helper(job('node --test --test-reporter-destination=stderr nope')), 1, 'a summary on stderr counts too');
+  assert.match(said.join('\n'), /ran no tests\?/);
+  delete process.env.FAKE_HEAVY_ERR;
   said.length = 0;
   assert.equal(await cloud(job(`printf 'ℹ tests 0\\nℹ pass 0\\n'`)), 1);
   assert.match(said.join('\n'), /ran no tests\?/);

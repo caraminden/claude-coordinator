@@ -437,13 +437,15 @@ async function heavy(place: Exclude<Place, 'cloud'>, job: Job, on: (state: strin
   };
   // The output still streams to the turn; its end is kept for the chat line.
   let out = '';
-  // Stdout, where test runners print their summaries, is read whole for them as it streams (the kept end may have lost early ones).
-  const tests = testCount();
-  const decode = new TextDecoder();
+  // Each stream is read whole for test summaries as it comes (the kept end may have lost early ones), on its own so lines
+  // from the two never run together.
+  const tests = { out: testCount(), err: testCount() };
+  const decode = { out: new TextDecoder(), err: new TextDecoder() };
   const keep = (to: NodeJS.WriteStream) => (b: Buffer) => {
     to.write(b);
     out = (out + b.toString()).slice(-16_384);
-    if (to === process.stdout) tests.feed(decode.decode(b, { stream: true }));
+    const k = to === process.stdout ? 'out' : 'err';
+    tests[k].feed(decode[k].decode(b, { stream: true }));
   };
   child.stdout.on('data', keep(process.stdout));
   child.stderr.on('data', keep(process.stderr));
@@ -471,7 +473,8 @@ async function heavy(place: Exclude<Place, 'cloud'>, job: Job, on: (state: strin
     on(`⚠ ${why}`, tail(30));
     return 1;
   }
-  if (code === 0 && tests.none()) {
+  const said = [tests.out.end(), tests.err.end()];
+  if (code === 0 && said.some((t) => t.seen) && !said.some((t) => t.ran)) {
     io.log(NO_TESTS);
     on(NO_TESTS.replace(/^citadel-cloud: /, ''), tail(30));
     return 1;

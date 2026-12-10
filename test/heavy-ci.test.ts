@@ -564,6 +564,11 @@ test("onRunner: the command runs with a local main at origin's main: made, broug
   // A checkout that fetched only the snapshot (fetch-depth 1, no origin/*) fetches main.
   const bare = checkout('bare', snap);
   assert.equal(sh(bare, onRunner('git rev-parse main')).stdout.trim(), main);
+  // The kit's template checks out one commit deep (fetch-depth 1): main alone isn't enough, merge-base needs the history.
+  const shallow = join(d, 'shallow');
+  sh(d, `git init -q shallow && cd shallow && git remote add origin file://${origin} && git fetch -q --depth=1 origin mine && git checkout -q --detach ${snap}`);
+  assert.equal(sh(shallow, 'git rev-parse --is-shallow-repository').stdout.trim(), 'true');
+  assert.equal(sh(shallow, onRunner('git merge-base HEAD main')).stdout.trim(), main);
   // No main anywhere (another default branch): the command still runs, as it is.
   assert.equal(sh(d, onRunner('echo still')).stdout, 'still\n');
 });

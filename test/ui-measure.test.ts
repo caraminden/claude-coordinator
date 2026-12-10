@@ -65,6 +65,11 @@ document.getElementById('leave').onclick = () => { location.href = '/clean'; };
 <script>document.getElementById('open').onclick = () => document.getElementById('dlg').show();</script>`,
   // A 36 px chip on a 40 px phone control height: the loop stops before a critic is spent.
   '/chip': `${STYLE}<button class="chip" id="chip36" style="height:36px;border:0">filter</button>`,
+  // Citadel's front page without a session: the app renders the sign-in form after its first request fails.
+  '/signin': `${STYLE}<main id="app"></main><template id="login-tpl"><form id="login-form" class="card login"><h1>Sign in</h1><input name="password" type="password"></form></template>
+<script>setTimeout(() => { document.getElementById('app').append(document.getElementById('login-tpl').content.cloneNode(true)); }, 150)</script>`,
+  // The same template on a page that is signed in: nothing renders it, so it is not the sign-in page.
+  '/signed-in': `${STYLE}<main id="app"><button class="btn">Save</button></main><template id="login-tpl"><form id="login-form" class="card login"><h1>Sign in</h1><input name="password" type="password"></form></template>`,
   // A modal dialog (position: fixed, scrolling itself) whose head scrolls away, rebuilt from Peek's before #175.
   ...Object.fromEntries(
     ['static', 'sticky'].map((pos) => [
@@ -82,6 +87,10 @@ let base = '';
 before(async () => {
   server = createServer((req, res) => {
     const page = PAGES[req.url ?? ''];
+    if (req.url === '/json') {
+      res.writeHead(401, { 'content-type': 'application/json' });
+      return void res.end('{"error":"not signed in"}');
+    }
     res.writeHead(page ? 200 : req.url === '/slow' ? 204 : 404, { 'content-type': 'text/html' });
     res.end(page ?? '');
   });
@@ -225,4 +234,38 @@ test('a wrong browser path is a setup error (exit 2), not a findings exit', asyn
   const r = spawnSync(process.execPath, [script, '--chrome', '/nonexistent/chrome', 'http://127.0.0.1:1/'], { encoding: 'utf8' });
   assert.equal(r.status, 2, r.stdout + r.stderr);
   assert.match(r.stderr, /^ui-measure: no browser at \/nonexistent\/chrome/m);
+});
+
+const SIGN_IN = /this is the sign-in page: pass --cookie from `citadel-dev-copy status --json`/;
+
+test('a sign-in page is refused with the way out, with or without --wait; a template alone is not one', async (t) => {
+  if (skip) return t.skip(skip);
+  await assert.rejects(measure(opts('/signin')), SIGN_IN);
+  await assert.rejects(measure(opts('/signin', { wait: '#never-there' })), SIGN_IN);
+  assert.equal((await measure(opts('/signed-in'))).ok, true);
+  const r = await measure(opts('/signin', { signInOk: true }));
+  assert.equal(r.pages.length, 2);
+});
+
+test('a JSON error page is refused, not measured as an empty page', async (t) => {
+  if (skip) return t.skip(skip);
+  await assert.rejects(measure(opts('/json')), /JSON response, not a page/);
+});
+
+test('a stray slash on the url (trailing, or doubled) still loads the route', async (t) => {
+  if (skip) return t.skip(skip);
+  for (const url of ['/clean/', '//clean']) {
+    const r = await measure(opts(url));
+    assert.equal(r.pages[0].truncated[0]?.full_text_in, 'data-tip-overflow', `${url}: the clean page did not load`);
+  }
+});
+
+test('the command line exits 2 with the sign-in message', async (t) => {
+  if (skip) return t.skip(skip);
+  // Async, not spawnSync: this process serves the page the child loads.
+  const { execFile } = await import('node:child_process');
+  const script = join(import.meta.dirname, '..', 'kit', 'skills', 'critique', 'scripts', 'ui-measure.mjs');
+  const r = await new Promise<{ code: number | null; stderr: string }>((done) => execFile(process.execPath, [script, '--chrome', bin!, '--settle', '100', base + '/signin'], { encoding: 'utf8' }, (e, _out, stderr) => done({ code: e ? ((e as { code?: number }).code ?? null) : 0, stderr })));
+  assert.equal(r.code, 2, r.stderr);
+  assert.match(r.stderr, SIGN_IN);
 });

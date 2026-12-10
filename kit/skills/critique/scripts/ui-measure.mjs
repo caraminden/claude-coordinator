@@ -37,6 +37,7 @@ const HELP = `node ui-measure.mjs <url> [<url>...] [options]
                          list each one you ignore under "Not fixed" with its reason
   --min-tap <px>         phone tap height (default: the page's --citadel-control-h, else --control-h, else 40)
   --dark                 prefers-color-scheme: dark
+  --sign-in-ok           measure a sign-in page on purpose (by default one is refused: pass --cookie instead)
   --chrome <path>        the browser (default: newest chrome-headless-shell in $PLAYWRIGHT_BROWSERS_PATH or ~/.cache/ms-playwright)
   --out <file>           write the JSON there instead of stdout`;
 
@@ -61,6 +62,7 @@ function args(argv) {
     else if (a === '--scope') o.scope = val();
     else if (a === '--min-tap') o.minTap = Number(val());
     else if (a === '--dark') o.dark = true;
+    else if (a === '--sign-in-ok') o.signInOk = true;
     else if (a === '--chrome') o.chrome = val();
     else if (a === '--out') o.out = resolve(val());
     else if (a.startsWith('--')) throw new Error(`unknown option ${a}`);
@@ -201,6 +203,8 @@ export async function openPage(send, url, width, o) {
   if (nav.errorText) throw new Error(`${url}: ${nav.errorText}`);
   const until = async (expr, what) => {
     for (const end = Date.now() + 15_000; !(await evaluate(expr).catch(() => false)); await sleep(50)) {
+      const wrong = await o.guard?.(evaluate);
+      if (wrong) throw new Error(`${url} at ${width}: ${wrong}`);
       if (Date.now() > end) throw new Error(`${url} at ${width}: ${what} never came`);
     }
   };
@@ -210,6 +214,8 @@ export async function openPage(send, url, width, o) {
   if (o.wait) await until(`!!document.querySelector(${JSON.stringify(o.wait)})`, o.wait);
   if (o.before) await evaluate(`(async () => { ${o.before} })()`);
   await sleep(o.settle);
+  const wrong = await o.guard?.(evaluate);
+  if (wrong) throw new Error(`${url} at ${width}: ${wrong}`);
   // Settle before a shot: pointer off the page's controls (a tooltip the click opened fades), finite animations
   // done, images in, no request in flight for 300 ms. Spinners that never end are frozen at their first frame so
   // a shot never catches one mid-draw. Never throws: a page that never goes idle (SSE, long-poll) is shot after
@@ -684,7 +690,7 @@ const SWEEP_CAP = 10;
 async function sweep(browser, url, width, o, slug, rec, list, args) {
   rec.sweep = { controls: list.length, clicked: 0, over_cap: Math.max(0, list.length - SWEEP_CAP), skipped_changed: 0 };
   for (const [i, name] of list.slice(0, SWEEP_CAP).entries()) {
-    const page = await openPage(browser.send, url, width, o);
+    const page = await openPage(browser.send, cleanUrl(url), width, guarded(o));
     try {
       const now = await page.evaluate(`(${sweepList})(${args}).map((x) => x.name)`);
       if (now[i] !== name) {
@@ -703,6 +709,36 @@ async function sweep(browser, url, width, o, slug, rec, list, args) {
 
 // --- main --------------------------------------------------------------------------------------------
 
+/** A url as a person types it with a stray slash: `http://h:1/route/` and `http://h:1//route` both mean `/route`. */
+export function cleanUrl(url) {
+  try {
+    const u = new URL(url);
+    u.pathname = u.pathname.replace(/\/{2,}/g, '/').replace(/(.)\/$/, '$1');
+    return u.pathname === '/' && !u.search && !u.hash ? u.origin : u.href;
+  } catch {
+    return url;
+  }
+}
+
+/** Why the loaded page is not the page asked for, or '' when it is: the sign-in form (no --cookie) or a JSON error body. */
+export async function wrongPage(evaluate) {
+  const kind = await evaluate(
+    `(() => {
+        if (document.querySelector('#login-form, form.login input[type=password]')) return 'signin';
+        if (document.contentType === 'application/json') return 'json';
+        return '';
+      })()`,
+  ).catch(() => '');
+  if (kind === 'signin') return 'this is the sign-in page: pass --cookie from `citadel-dev-copy status --json`';
+  if (kind === 'json') return 'this is a JSON response, not a page: check the url (a trailing slash or a wrong route)';
+  return '';
+}
+
+/** `o` with the wrong-page check on, unless --sign-in-ok. Only measure() asks for it: ui-shot and the others share openPage. */
+function guarded(o) {
+  return o.signInOk ? o : { ...o, guard: wrongPage };
+}
+
 export async function measure(o) {
   const bin = o.chrome || process.env.CHROME || findChrome();
   if (!bin) throw new Error("no browser: install Playwright's chrome-headless-shell (npx playwright install chromium-headless-shell) or pass --chrome");
@@ -718,8 +754,14 @@ export async function measure(o) {
     for (const [i, url] of o.urls.entries()) {
       const slug = `${o.urls.length > 1 ? `${i + 1}-` : ''}${(new URL(url).pathname.replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '') || 'index').slice(0, 40)}`;
       for (const width of o.widths) {
-        const page = await openPage(browser.send, url, width, o);
+        const page = await openPage(browser.send, cleanUrl(url), width, guarded(o));
         try {
+          // The sign-in form is drawn once the app's first request fails: look again when the network has gone quiet.
+          if (!o.signInOk) {
+            await page.settle();
+            const wrong = await wrongPage(page.evaluate);
+            if (wrong) throw new Error(`${url} at ${width}: ${wrong}`);
+          }
           const minTap = o.minTap || (await page.evaluate(`(() => { const s = getComputedStyle(document.documentElement); return parseFloat(s.getPropertyValue('--citadel-control-h')) || parseFloat(s.getPropertyValue('--control-h')) || 40; })()`));
           const m = await page.evaluate(`(${inPage})(${JSON.stringify({ phone: page.phone, minTap, scope: o.scope })})`);
           const rec = { url, width, phone: page.phone, min_tap: page.phone ? minTap : 24, ...m };

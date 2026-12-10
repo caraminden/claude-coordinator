@@ -558,8 +558,8 @@ test("onRunner: the command runs with a local main at origin's main: made, broug
   assert.equal(r.stdout, `${main}\nout\n`);
   assert.equal(r.stderr, '');
   assert.equal(r.status, 4);
-  // An old main left by an earlier job on the same runner is moved to origin's.
-  sh(full, 'git branch -f main HEAD');
+  // An old main and origin/main left by an earlier job on the same runner are moved to origin's.
+  sh(full, 'git branch -f main HEAD && git update-ref refs/remotes/origin/main HEAD');
   assert.equal(sh(full, onRunner('git rev-parse main')).stdout.trim(), main);
   // A checkout that fetched only the snapshot (fetch-depth 1, no origin/*) fetches main.
   const bare = checkout('bare', snap);

@@ -38,7 +38,10 @@ const { join } = require('node:path');
 const [text] = process.argv.slice(2);
 const vm = mkdtempSync(join(${JSON.stringify(root)}, 'vm-'));
 writeFileSync(join(${JSON.stringify(root)}, 'vm-dir'), vm);
-execFileSync('git', ['clone', '-q', ${JSON.stringify(origin)}, join(vm, 'repo')]);
+// As a cloud session's may be: one commit deep, with no local main (#2706).
+execFileSync('git', ['clone', '-q', '--depth=1', 'file://' + ${JSON.stringify(origin)}, join(vm, 'repo')]);
+execFileSync('git', ['-C', join(vm, 'repo'), 'checkout', '-q', '--detach']);
+execFileSync('git', ['-C', join(vm, 'repo'), 'branch', '-q', '-D', 'main']);
 writeFileSync(join(vm, 'run.mjs'), Buffer.from(/echo (\\S+) \\| base64 -d/.exec(text)[1], 'base64'));
 const arg = /node \\/tmp\\/citadel-run\\.mjs (\\S+)/.exec(text)[1];
 for (;;) {
@@ -727,6 +730,7 @@ test('noTests: every test summary in the output counts 0 (node, cargo, go); any 
   assert.equal(none('ok  \tpeek/x\t0.31s\n'), false);
   assert.equal(none('ok  \tpeek/x\t(cached)\n?   \tpeek/cmd\t[no test files]\n'), false, "go's cached packages ran their tests");
   assert.equal(none('# tests 1\n# suites 0\n# pass 0\n# fail 0\n# skipped 1\n'), true, "node's tests line counts a skipped test; none ran");
+  assert.equal(none('test result: \x1b[32mok\x1b[0m. 0 passed; 0 failed; 0 ignored\n\x1b[34mℹ pass 0\x1b[39m\n'), true, 'colour codes are read through');
   assert.equal(none('built it\nall fine\n'), false, 'no summary: not a test run, nothing to judge');
 });
 

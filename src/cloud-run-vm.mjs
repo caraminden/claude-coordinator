@@ -199,7 +199,8 @@ export function testCount() {
     feed(text) {
       const lines = (rest + text).split('\n');
       rest = lines.pop() ?? '';
-      for (const l of lines) read(l.replace(/\r$/, ''));
+      // Colour codes out (CARGO_TERM_COLOR, FORCE_COLOR): `test result: \x1b[32mok\x1b[0m.` is still a summary.
+      for (const l of lines) read(l.replace(/\r$/, '').replace(/\x1b\[[0-9;]*m/g, ''));
     },
     /** What the output said once it has all come: whether it had test summaries, and whether any counted a test. */
     end() {

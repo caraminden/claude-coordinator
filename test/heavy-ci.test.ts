@@ -6,7 +6,7 @@ import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { offlineEnv } from './script-env.ts';
 import { after, test } from 'node:test';
-import { BEGIN, END, commandLine, commandOutput, poolSpot, slugOf, workflowOs } from '../tools/heavy-ci.ts';
+import { BEGIN, END, commandLine, commandOutput, onRunner, poolSpot, slugOf, workflowOs } from '../tools/heavy-ci.ts';
 
 // citadel-heavy on the scheme's CI (#1160): tools/heavy-ci.ts's parsers, then the whole path through tools/citadel-heavy
 // against a fake `gh` and a local bare repo standing in for GitHub.
@@ -533,4 +533,37 @@ test('a job Citadel holds for room on a PC (#2120) keeps waiting on CI past the 
   } finally {
     citadel.close();
   }
+});
+
+// Peek #1255, #1288 (Citadel #2706): actions/checkout of the snapshot leaves origin/main but no local main, and a runner that
+// keeps its folder between jobs (clean: false) keeps an old one, so `git merge-base HEAD main` failed or read a stale main.
+test("onRunner: the command runs with a local main at origin's main: made, brought up to date, or fetched; its own output and status untouched", () => {
+  const d = mkdtempSync(join(root, 'runner-'));
+  const env = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
+  const sh = (cwd: string, line: string) => spawnSync('bash', ['-c', line], { cwd, encoding: 'utf8', env });
+  const origin = join(d, 'origin.git');
+  const src = join(d, 'src');
+  spawnSync('git', ['init', '-q', '--bare', '-b', 'main', origin]);
+  sh(d, `git init -q -b main src && cd src && git commit -q --allow-empty -m one && git push -q ${origin} main && git checkout -q -b mine && git commit -q --allow-empty -m mine && git push -q ${origin} mine`);
+  const main = git(origin, 'rev-parse', 'main');
+  const snap = git(origin, 'rev-parse', 'mine');
+  // As actions/checkout does: fetch-depth 0 brings every branch as origin/*, then the snapshot detached.
+  const checkout = (name: string, refspec: string) => {
+    const w = join(d, name);
+    sh(d, `git init -q ${name} && cd ${name} && git remote add origin ${origin} && git fetch -q origin '${refspec}' && git checkout -q --detach ${snap}`);
+    return w;
+  };
+  const full = checkout('full', '+refs/heads/*:refs/remotes/origin/*');
+  const r = sh(full, onRunner(commandLine(['sh', '-c', 'git merge-base HEAD main; echo out; exit 4'])));
+  assert.equal(r.stdout, `${main}\nout\n`);
+  assert.equal(r.stderr, '');
+  assert.equal(r.status, 4);
+  // An old main left by an earlier job on the same runner is moved to origin's.
+  sh(full, 'git branch -f main HEAD');
+  assert.equal(sh(full, onRunner('git rev-parse main')).stdout.trim(), main);
+  // A checkout that fetched only the snapshot (fetch-depth 1, no origin/*) fetches main.
+  const bare = checkout('bare', snap);
+  assert.equal(sh(bare, onRunner('git rev-parse main')).stdout.trim(), main);
+  // No main anywhere (another default branch): the command still runs, as it is.
+  assert.equal(sh(d, onRunner('echo still')).stdout, 'still\n');
 });

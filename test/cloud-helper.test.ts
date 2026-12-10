@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, beforeEach, test } from 'node:test';
 import { AT_HOME, cloud, collect, due, type Facts, HAND_MINUTES, helper, io, ON_ITS_OWN, type Job, MAX_MINUTES, parse, pickPlace, ranNothing, bashScript, SLOWER, sessionText, slower, stop } from '../src/cloud-helper.ts';
+import { testCount } from '../src/cloud-run-vm.mjs';
 import type { StepAsk } from '../src/cloud-pick.ts';
 import { stepPick } from '../src/sched-outside.ts';
 import { until } from './wait.ts';
@@ -693,4 +694,57 @@ test('collect keeps a finished result: one file over the cap is left on its bran
   assert.ok(!existsSync(join(out, 'big.bin')));
   assert.match(cloudBranches(), /cloud\/t7-big/, 'the branch stays while a file is missing');
   assert.match(lines.at(-1)![0], /done/);
+});
+
+// Peek #1252 and #1256 (Citadel #2706): `citadel-cloud run -- sh -c '<a && b>'` reached the runner joined with plain spaces, so
+// `sh -c` ran only its first word, the rest ran outside it, and a glob in the wrong folder "passed" having run nothing.
+test('parse: a command given as several words reaches bash as that argv, quotes and all; one word is a shell line as it is', () => {
+  const argv = ['node', '-e', 'console.log(JSON.stringify(process.argv.slice(1)))', 'a b', "it's", 'x && y', '$HOME', '*.ts'];
+  const cmd = (parse(['run', '--', ...argv]) as Job).cmd;
+  assert.deepEqual(JSON.parse(execFileSync('bash', ['-c', cmd], { encoding: 'utf8' })), argv.slice(3));
+  const sh = (parse(['run', '--', 'sh', '-c', `cd "$1" && printf '%s' "it's here"`, 'sh', root]) as Job).cmd;
+  assert.equal(execFileSync('bash', ['-c', sh], { encoding: 'utf8' }), "it's here");
+  assert.equal((parse(['run', '--', 'npm test && echo "a b"']) as Job).cmd, 'npm test && echo "a b"');
+  assert.equal((parse(['run', '--', 'tools/test-crate.sh', 'peek-core', '--test', 'suite', '--', 'break_cooldown::']) as Job).cmd, 'tools/test-crate.sh peek-core --test suite -- break_cooldown::');
+});
+
+// Peek #1252: a test run whose every summary counts 0 tests exited 0 and read as a pass.
+test('noTests: every test summary in the output counts 0 (node, cargo, go); any summary with a test, or none at all, is not', () => {
+  const none = (text: string) => {
+    const c = testCount();
+    for (const part of text.match(/[\s\S]{1,7}/g) ?? []) c.feed(part); // in pieces, as a stream comes: a line may split anywhere
+    return c.none();
+  };
+  assert.equal(none('ℹ tests 0\nℹ suites 0\nℹ pass 0\n'), true);
+  assert.equal(none('# tests 0\n# pass 0\n'), true);
+  assert.equal(none('running 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 41 filtered out; finished in 0.00s\n'), true);
+  assert.equal(none('ok  \tpeek/x\t0.01s [no tests to run]\n?   \tpeek/y\t[no test files]\n'), true);
+  assert.equal(none('test result: ok. 3 passed; 0 failed; 0 ignored\n\n   Doc-tests peek\nrunning 0 tests\ntest result: ok. 0 passed; 0 failed; 0 ignored\n'), false);
+  assert.equal(none('test result: FAILED. 0 passed; 2 failed; 0 ignored\n'), false);
+  assert.equal(none('ℹ tests 12\n'), false);
+  assert.equal(none('ok  \tpeek/x\t0.31s\n'), false);
+  assert.equal(none('built it\nall fine\n'), false, 'no summary: not a test run, nothing to judge');
+});
+
+test('a step whose test summaries count 0 tests fails at home and in the cloud, saying why; one that ran tests stays a pass', async () => {
+  io.place = async () => ({ on: false, machine: false });
+  process.env.FAKE_HEAVY_OUT = 'running 0 tests\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 12 filtered out';
+  assert.equal(await helper(job('cargo test nope')), 1);
+  assert.match(said.join('\n'), /citadel-cloud: ⚠ ran no tests\? exit 0, but every test summary in its output counts 0 tests/);
+  assert.match(lines.at(-1)![0], /⚠ ran no tests\?/);
+  process.env.FAKE_HEAVY_OUT = 'test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out';
+  said.length = 0;
+  assert.equal(await helper(job('cargo test yes')), 0);
+  assert.doesNotMatch(said.join('\n'), /ran no tests/);
+  said.length = 0;
+  assert.equal(await cloud(job(`printf 'ℹ tests 0\\nℹ pass 0\\n'`)), 1);
+  assert.match(said.join('\n'), /ran no tests\?/);
+  assert.equal(cloudBranches(), '');
+});
+
+// Peek #1255, #1288: the runner's clone had no `main`, so `git merge-base HEAD main` and `git diff main...` failed there.
+test("in the cloud the minion commit's history and main are both there: merge-base HEAD main works", async () => {
+  assert.equal(await cloud(job('git merge-base HEAD main && git rev-parse main && git diff --stat main... && echo based')), 0, said.join('\n'));
+  const reply = said.find((l) => l.includes('in the cloud.')) ?? '';
+  assert.match(reply, new RegExp(`${git(origin, 'rev-parse', 'main')}[\\s\\S]*based`));
 });

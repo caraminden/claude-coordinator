@@ -189,3 +189,7 @@ if (import.meta.url === pathToFileURL(String(process.argv[1])).href) {
     process.exit(1);
   });
 }
+
+export function testCount() {
+  return { feed(/** @type {string} */ _s) {}, none: () => false };
+}

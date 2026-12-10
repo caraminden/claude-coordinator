@@ -52,7 +52,10 @@ goes on working out what was meant. Eight parts, in this order, cut that down.
 4. **Already shipped on this**: what git (`git log main --grep`, the paths in play) and the minions
    list show today, with main's sha each claim was checked against (`git log -1 --format=%h main`) and
    the date, and the commits or minions found, or "nothing found (main 4c6376dac, 2026-11-19)". A claim
-   with no sha can't be told from a stale one. A minion that starts on work already shipped repeats it. For anything
+   with no sha can't be told from a stale one. A claim about another minion's work names its commit on
+   main (or file:line on main); work not yet on main is no claim: set `start_after` on that minion
+   (`start_when` merged when nothing deploys). Seven Peek briefs rested on a sibling's work that wasn't
+   on main yet (#1252 to #1323, Dec 2026). A minion that starts on work already shipped repeats it. For anything
    bigger than a one-file fix, first send a `citadel:scout` Grunt the area or your draft: its
    "Touched" lines go here, its "Tried or ruled out" and "Reusable" lines in part 6.
    Look in the minions list for an open minion deciding or building the same mechanism too (a design

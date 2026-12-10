@@ -2,6 +2,7 @@
 // whose deploy failed. At most two at a time (src/urgent.ts), each with its reason, and a person's choice wins. A CI alert, a
 // "bug" label or a red nobody is fixing tags nothing.
 import type { RedMark } from './ci-problems.ts';
+import { UNNAMED } from './fast-mode.ts';
 import type { Project, Store, Ticket } from './db.ts';
 import { SERVER_FULL, type Urgent, type UrgentBy } from './urgent.ts';
 import type { Chain } from './wake.ts';
@@ -46,8 +47,9 @@ export interface RedOwner {
  * the one owner to wait for, or null when there are several.
  * This is the rule's one home (src/rule-homes.ts, main-red-owned): other text points here rather than repeat it.
  */
-export const MAIN_RED_OWNED = (owners: string, sure: boolean, n: number | null) =>
-  `${sure ? `Main's red, not yours: ${owners}.` : `Main has a red another minion is fixing: ${owners}. If what failed here is that red, it is not yours either.`} Don't fix it here: its fix is theirs, and a second fix of the same red only collides with it. Fix only your own failures, if any. If that red is all that stopped this ship, hand it off again now with hand_off_land's \`when: {"live": "#${n ?? '<its owner>'}"}\`: it ships once their fix is live (or, with more work to do first, seal with wake_when_live on their fix's commit once it is on main).`;
+export const MAIN_RED_OWNED = (owners: string, sure: boolean, n: number | null) => {
+  return `${sure ? `Main's red, not yours: ${owners}.` : `Main has a red another minion is fixing: ${owners}. If what failed here is that red, it is not yours either.`} Don't fix it here: its fix is theirs, and a second fix of the same red only collides with it. Fix only your own failures, if any. If that red is all that stopped this ship, hand it off again now with hand_off_land's \`when: {"live": "#${n ?? '<its owner>'}"}\`: it ships once their fix is live (or, with more work to do first, seal with wake_when_live on their fix's commit once it is on main).`;
+};
 
 /** The owners of the reds on main in `ticketId`'s scheme, as its refusal names them: not itself, nor a minion with no #N. */
 export function redOwners(store: Pick<Store, 'getTicket'>, reds: RedFix[], ticketId: number): RedOwner[] {
@@ -65,9 +67,9 @@ const TEST_RED = /✖ |tests? failed|failed (in CI|again alone)|red on main|main
 export function mainRedOwnedLine(output: string, owners: RedOwner[]): string | null {
   // An id names a file or a test ("<file>::<test>"): it failed here when the output prints it whole, or prints both its
   // file and its test ("✖ <file> › <test>"); a file alone may be another test of it. A workflow-wide id ("CI",
-  // "ci:<workflow>") would match every output, so it only ever makes the unsure line.
+  // "ci:<workflow>", "the check") would match every output, so it only ever makes the unsure line.
   const named = (id: string) => {
-    if (/^ci(:|$)/i.test(id)) return false;
+    if (UNNAMED.includes(id) || /^ci:/i.test(id)) return false;
     const [file, test] = id.split('::', 2);
     return output.includes(id) || (!!test && output.includes(file) && output.includes(test));
   };

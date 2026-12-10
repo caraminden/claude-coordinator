@@ -128,7 +128,7 @@ export const QUICK_WAIT_MS = 30 * 60_000;
 // shortcut: every scheme's branch is main, as land.sh's BRANCH default; read land.local.sh's BRANCH if one moves.
 const BRANCH = 'main';
 /** The ids land.sh --verify gives a failure it can't name: a red only on one of these says nothing of the other ids. */
-const UNNAMED = ['the check', 'CI'];
+export const UNNAMED = ['the check', 'CI'];
 
 /** What --verify printed: green, red with its failing ids, or no verdict. */
 export function verifyResult(output: string): { verdict: 'green' } | { verdict: 'red'; ids: string[] } | { verdict: 'none' } {

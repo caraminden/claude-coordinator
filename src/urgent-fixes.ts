@@ -48,7 +48,7 @@ export interface RedOwner {
  * This is the rule's one home (src/rule-homes.ts, main-red-owned): other text points here rather than repeat it.
  */
 export const MAIN_RED_OWNED = (owners: string, sure: boolean, n: number | null) => {
-  return `${sure ? `Main's red, not yours: ${owners}.` : `Main has a red another minion is fixing: ${owners}. If what failed here is that red, it is not yours either.`} Don't fix it here: its fix is theirs, and a second fix of the same red only collides with it. Fix only your own failures, if any. If that red is all that stopped this ship, hand it off again now with hand_off_land's \`when: {"live": "#${n ?? '<its owner>'}"}\`: it ships once their fix is live (or, with more work to do first, seal with wake_when_live on their fix's commit once it is on main).`;
+  return `${sure ? `Main's red, not yours: ${owners}.` : `Main has a red another minion is fixing: ${owners}. If what failed here is that red, it is not yours either.`} Don't fix it here, whatever the Kind line below says of it: its fix is theirs, and a second fix of the same red only collides with it. Fix only your own failures, if any. If that red is all that stopped this ship, hand it off again now with hand_off_land's \`when: {"live": "#${n ?? '<its owner>'}"}\`: it ships once their fix is live (or, with more work to do first, seal with wake_when_live on their fix's commit once it is on main).`;
 };
 
 /** The owners of the reds on main in `ticketId`'s scheme, as its refusal names them: not itself, nor a minion with no #N. */

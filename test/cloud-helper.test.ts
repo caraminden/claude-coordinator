@@ -739,7 +739,8 @@ test('a step whose test summaries count 0 tests fails at home and in the cloud, 
   said.length = 0;
   assert.equal(await cloud(job(`printf 'ℹ tests 0\\nℹ pass 0\\n'`)), 1);
   assert.match(said.join('\n'), /ran no tests\?/);
-  assert.equal(cloudBranches(), '');
+  const vm = readFileSync(join(root, 'vm-dir'), 'utf8');
+  await until('the VM saw DONE and ended', () => existsSync(join(vm, 'said')) && /DONE/.test(readFileSync(join(vm, 'said'), 'utf8')));
 });
 
 // Peek #1255, #1288: the runner's clone had no `main`, so `git merge-base HEAD main` and `git diff main...` failed there.
@@ -747,4 +748,6 @@ test("in the cloud the minion commit's history and main are both there: merge-ba
   assert.equal(await cloud(job('git merge-base HEAD main && git rev-parse main && git diff --stat main... && echo based')), 0, said.join('\n'));
   const reply = said.find((l) => l.includes('in the cloud.')) ?? '';
   assert.match(reply, new RegExp(`${git(origin, 'rev-parse', 'main')}[\\s\\S]*based`));
+  const vm = readFileSync(join(root, 'vm-dir'), 'utf8');
+  await until('the VM saw DONE and ended', () => existsSync(join(vm, 'said')) && /DONE/.test(readFileSync(join(vm, 'said'), 'utf8')));
 });

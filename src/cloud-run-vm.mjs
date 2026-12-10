@@ -13,7 +13,7 @@
 //   job: { ref: the branch with the minion's commit, branch: the result branch, beat: the progress branch, cmd: the command
 //   (bash), minutes: its time limit, files: paths it makes that come home (each at most 5 MB, at most 19) }.
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, statSync, writeFileSync } from 'node:fs';
 import { constants } from 'node:os';
 import { basename, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -146,7 +146,11 @@ async function child(job) {
   const c = await ended;
   clearTimeout(limit);
   clearInterval(timer);
-  const final = timedOut ? 124 : c;
+  let final = timedOut ? 124 : c;
+  if (final === 0 && ranNoTests(LOG)) {
+    appendFileSync(LOG, `\n${NO_TESTS}\n`);
+    final = 1;
+  }
   if (stopped) return writeFileSync(CODE, 'stopped');
   // The result is pushed before `code` is written: DONE means it went (or its push failed, said in `push-error`).
   for (let i = 0; i < 3; i++) {
@@ -162,12 +166,76 @@ async function child(job) {
   writeFileSync(CODE, String(final));
 }
 
+/** Test summaries a test runner prints, each with the count of tests that ran: node's, cargo's and go's. @type {[RegExp, (m: RegExpExecArray) => number][]} */
+const SUMMARIES = [
+  [/^\s*(?:ℹ|#)\s*tests\s+(\d+)\s*$/, (m) => Number(m[1])], // node --test, spec or tap
+  [/^test result: \w+\. (\d+) passed; (\d+) failed;/, (m) => Number(m[1]) + Number(m[2])], // cargo test, one per test binary
+  [/^ok\s+\S+\s+.*\[no tests to run\]/, () => 0], // go test -run that matched nothing in a package
+  [/^\?\s+\S+\s+\[no test files\]/, () => 0], // go test, a package with none
+  [/^ok\s+\S+\s+[\d.]+s\b/, () => 1], // go test, a package that ran some
+];
+
+/**
+ * Whether a run's output says it ran no tests (#2706; Peek #1252: a glob that matched nothing "passed"): it printed test
+ * summaries and every one counts 0. Output with no summary isn't a test run, so it is never judged. Fed in pieces as the
+ * output streams, so a long log is read once and never held whole.
+ */
+export function testCount() {
+  let seen = false;
+  let ran = false;
+  let rest = '';
+  /** @param {string} line */
+  const read = (line) => {
+    for (const [re, count] of SUMMARIES) {
+      const m = re.exec(line);
+      if (!m) continue;
+      seen = true;
+      if (count(m) > 0) ran = true;
+      return;
+    }
+  };
+  return {
+    /** @param {string} text */
+    feed(text) {
+      const lines = (rest + text).split('\n');
+      rest = lines.pop() ?? '';
+      for (const l of lines) read(l.replace(/\r$/, ''));
+    },
+    none() {
+      if (rest) read(rest);
+      rest = '';
+      return seen && !ran;
+    },
+  };
+}
+
+/** What a run that ran no tests says, at the end of its output and on its chat line. */
+export const NO_TESTS = "citadel-cloud: ⚠ ran no tests? exit 0, but every test summary in its output counts 0 tests, so it counts as a failure (exit 1): check the command's filter, glob or folder";
+
+/** A log file's verdict, read in pieces. @param {string} file */
+function ranNoTests(file) {
+  if (!existsSync(file)) return false;
+  const c = testCount();
+  const fd = openSync(file, 'r');
+  try {
+    const buf = Buffer.alloc(1 << 20);
+    const dec = new TextDecoder();
+    for (let n; (n = readSync(fd, buf, 0, buf.length, null)) > 0; ) c.feed(dec.decode(buf.subarray(0, n), { stream: true }));
+  } finally {
+    closeSync(fd);
+  }
+  return c.none();
+}
+
 /** Each call of the model's: start the job once, then wait for it up to WAIT_MS. @param {VmJob} job */
 async function waiter(job) {
   mkdirSync(DIR, { recursive: true });
   if (!existsSync(join(DIR, 'started'))) {
-    git(['fetch', '-q', '--depth=1', 'origin', job.ref]);
+    // Whole history, and a local main at origin's (#2706; Peek #1255, #1288): a --depth=1 fetch cut the commit off from
+    // main, so `git merge-base HEAD main` failed. Main may be missing on the remote (another default branch): the job runs anyway.
+    git(['fetch', '-q', 'origin', job.ref]);
     git(['checkout', '-q', '--detach', 'FETCH_HEAD']);
+    spawnSync('git', ['fetch', '-q', 'origin', '+refs/heads/main:refs/heads/main'], { stdio: 'ignore' });
     writeFileSync(join(DIR, 'started'), String(Date.now()));
     spawn(process.execPath, [process.argv[1], '--child', process.argv[2]], { detached: true, stdio: 'ignore' }).unref();
   }
@@ -188,8 +256,4 @@ if (import.meta.url === pathToFileURL(String(process.argv[1])).href) {
     console.log(`FAILED: ${err instanceof Error ? err.message : String(err)}`);
     process.exit(1);
   });
-}
-
-export function testCount() {
-  return { feed(/** @type {string} */ _s) {}, none: () => false };
 }

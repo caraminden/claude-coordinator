@@ -28,6 +28,7 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
+import { NO_TESTS, testCount } from './cloud-run-vm.mjs';
 import { readResult, RESULT } from './cloud-turn.mjs';
 import { type Facts, pickPlace, type Place, type StepAsk, type StepRan } from './cloud-pick.ts';
 import { jsonLines } from './json-lines.ts';
@@ -100,6 +101,13 @@ export const io = {
 /** The usage line for a bad call. */
 const USAGE = 'usage: citadel-cloud run [--minutes N] [--files a,b] [--out <dir>] [--windows] -- <command> | citadel-cloud brief <file> [--minutes N] [--model sonnet|opus] [--out <dir>] | citadel-cloud check|collect <out>';
 
+/**
+ * The command after `--` as one bash line (#2706; Peek #1252, #1256): one word is a shell line already (`-- 'npm test && x'`);
+ * several are an argv, quoted for bash, so `-- sh -c 'cd a && b'` runs as written. Joined with plain spaces, `sh -c` ran
+ * only `cd` and the rest ran outside it, in the wrong folder, where a test glob matched nothing and "passed".
+ */
+export const shellLine = (argv: string[]) => (argv.length === 1 ? argv[0] : argv.map((a) => (/^[\w./:=+,@%-]+$/.test(a) ? a : `'${a.replace(/'/g, `'\\''`)}'`)).join(' '));
+
 /** The job a command line asks for, or a usage error. */
 export function parse(args: string[], now = Date.now()): Job | string {
   const [kind, ...rest] = args;
@@ -118,7 +126,7 @@ export function parse(args: string[], now = Date.now()): Job | string {
   if (files.length > 19) return '--files: at most 19 (with the output, 20 come home)';
   const out = val('out') ?? join(process.env.TMPDIR || tmpdir(), `citadel-cloud-${now.toString(36)}`);
   if (kind === 'run') {
-    const cmd = dash < 0 ? '' : rest.slice(dash + 1).join(' ');
+    const cmd = dash < 0 ? '' : shellLine(rest.slice(dash + 1));
     return cmd.trim() ? { kind, cmd, brief: '', minutes, files, out, model: 'sonnet', ...(opts.includes('--windows') ? { windows: true } : {}) } : `run: the command goes after --\n${USAGE}`;
   }
   const file = rest[0];
@@ -429,9 +437,13 @@ async function heavy(place: Exclude<Place, 'cloud'>, job: Job, on: (state: strin
   };
   // The output still streams to the turn; its end is kept for the chat line.
   let out = '';
+  // Stdout, where test runners print their summaries, is read whole for them as it streams (the kept end may have lost early ones).
+  const tests = testCount();
+  const decode = new TextDecoder();
   const keep = (to: NodeJS.WriteStream) => (b: Buffer) => {
     to.write(b);
     out = (out + b.toString()).slice(-16_384);
+    if (to === process.stdout) tests.feed(decode.decode(b, { stream: true }));
   };
   child.stdout.on('data', keep(process.stdout));
   child.stderr.on('data', keep(process.stderr));
@@ -457,6 +469,11 @@ async function heavy(place: Exclude<Place, 'cloud'>, job: Job, on: (state: strin
     const why = `ran nothing? exit 0 in ${(ms / 1000).toFixed(1)} s with no output, so it counts as a failure (exit 1): the command itself exited 0, so read that as a pass only if a quick silent run is right for it; else ${next}`;
     io.log(`citadel-cloud: ⚠ ${why}`);
     on(`⚠ ${why}`, tail(30));
+    return 1;
+  }
+  if (code === 0 && tests.none()) {
+    io.log(NO_TESTS);
+    on(NO_TESTS.replace(/^citadel-cloud: /, ''), tail(30));
     return 1;
   }
   // --files come to --out as they do from the cloud, so the minion reads them in one place wherever it ran.

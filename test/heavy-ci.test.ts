@@ -188,7 +188,7 @@ test('a job runs the working copy on CI, prints its output, exits with its statu
   assert.match(res.stderr, /placed on o\/r's CI, not here: https:\/\/github.com\/o\/r\/actions\/runs\/7/);
   const sent = JSON.parse(readFileSync(join(r.gh, 'dispatch.json'), 'utf8'));
   assert.equal(sent.ref, 'main');
-  assert.equal(sent['inputs[command]'], `sh -c 'echo ran here; exit 5'`);
+  assert.equal(sent['inputs[command]'], onRunner(`sh -c 'echo ran here; exit 5'`));
   assert.equal(git(r.bare, 'show', `${sent['inputs[sha]']}:a.txt`), 'edited, not committed', 'the snapshot has the uncommitted edit');
   assert.equal(git(r.bare, 'show', `${sent['inputs[sha]']}:new.txt`), 'untracked');
   assert.equal(git(r.bare, 'for-each-ref'), '', 'the scratch ref is gone again');
@@ -355,7 +355,7 @@ test('from a subfolder it runs there on CI, with every edit in the repo and no u
   const res = run(r, 'ok', {}, join(r.d, 'sub dir'));
   assert.equal(res.status, 3, res.stderr);
   const sent = JSON.parse(readFileSync(join(r.gh, 'dispatch.json'), 'utf8'));
-  assert.equal(sent['inputs[command]'], `cd 'sub dir/' && sh -c 'echo ran here; exit 5'`);
+  assert.equal(sent['inputs[command]'], onRunner(`cd 'sub dir/' && sh -c 'echo ran here; exit 5'`));
   assert.equal(git(r.bare, 'show', `${sent['inputs[sha]']}:a.txt`), 'edited, not committed', 'an edit outside the folder goes too');
   assert.equal(git(r.bare, 'show', `${sent['inputs[sha]']}:sub dir/b.txt`), 'b');
   assert.equal(
@@ -378,7 +378,7 @@ test('--long pushes the snapshot, writes the job for the server and returns at o
   assert.match(res.stderr, /end your turn/);
   assert.ok(!existsSync(join(r.gh, 'dispatch.json')), 'nothing is dispatched yet');
   const job = JSON.parse(readFileSync(join(r.gh, 'locks', 'long', `${id}.json`), 'utf8'));
-  assert.deepEqual([job.ticket, job.slug, job.state, job.who, job.command], [42, 'o/r', 'queued', 'Peek #9 (cara)', `sh -c 'echo ran here; exit 5'`]);
+  assert.deepEqual([job.ticket, job.slug, job.state, job.who, job.command], [42, 'o/r', 'queued', 'Peek #9 (cara)', onRunner(`sh -c 'echo ran here; exit 5'`)]);
   assert.equal(git(r.bare, 'show', `refs/citadel-heavy/${id}:a.txt`), 'edited, not committed', 'the snapshot stays on GitHub for the run');
   assert.equal(git(r.bare, 'rev-parse', `refs/citadel-heavy/${id}`), job.sha);
   assert.doesNotMatch(res.stdout, /ran here/);
@@ -539,7 +539,7 @@ test('a job Citadel holds for room on a PC (#2120) keeps waiting on CI past the 
 // keeps its folder between jobs (clean: false) keeps an old one, so `git merge-base HEAD main` failed or read a stale main.
 test("onRunner: the command runs with a local main at origin's main: made, brought up to date, or fetched; its own output and status untouched", () => {
   const d = mkdtempSync(join(root, 'runner-'));
-  const env = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
+  const env = offlineEnv({ GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' });
   const sh = (cwd: string, line: string) => spawnSync('bash', ['-c', line], { cwd, encoding: 'utf8', env });
   const origin = join(d, 'origin.git');
   const src = join(d, 'src');

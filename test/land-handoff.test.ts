@@ -292,14 +292,14 @@ test('a refusal on a red on main another minion owns says so in its wake, after 
   const outputs: string[] = [];
   const owner: HandoffDeps['redOwner'] = (_id, output) => (outputs.push(output), /recipes-4/.test(output) ? "Main's red, not yours: #1269 owns its fix." : null);
   const s = setup('red-owner', { redOwner: owner });
-  await s.land('✖ test/recipes.test.ts › recipes-4\nland: smoke: a .ts file does not parse, before the line (2 s), so nothing landed\n', 1);
+  await s.land('land: smoke: guard: ✖ test/recipes.test.ts › recipes-4\nland: smoke: a .ts file does not parse, before the line (2 s), so nothing landed\n', 1);
   await s.handoffs.poll();
-  assert.match(s.sent[0], /^Kind: parse error.*\n\nMain's red, not yours: #1269 owns its fix\.\n\nYour handed-off land didn't go through/s);
+  assert.match(s.sent[0], /^Kind: parse error.*\n\nMain's red, not yours: #1269 owns its fix\.\n\nYour handed-off land didn't go through: .*Fix what is yours \(the line above says what is not\), re-test, and hand it off again/s);
   assert.match(outputs[0], /recipes-4/, "it is asked with land.sh's output");
   const none = setup('red-owner-none', { redOwner: owner });
   await none.land('land: something odd\n', 1);
   await none.handoffs.poll();
-  assert.match(none.sent[0], /^Your handed-off land didn't go through/, 'no owner, no line');
+  assert.match(none.sent[0], /^Your handed-off land didn't go through: .*Fix the cause, re-test/s, 'no owner, no line');
   const broken = setup('red-owner-throws', {
     redOwner: () => {
       throw new Error('boom');

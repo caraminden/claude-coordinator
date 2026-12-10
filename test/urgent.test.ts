@@ -227,7 +227,8 @@ test('a refusal that hits a red pinned on another minion names that minion, its 
   store.setProjectSettings(peek.id, { land_mode: 'fast' });
   const fast = () => [{ ids: ['test/recipes.test.ts::recipes-4'], sha: 'abc', n, at: 3 }];
   const reds = redFixes(store, () => null, fast);
-  const refused = '✖ test/recipes.test.ts › recipes-4\nland: the check failed on the rebased branch, so main is untouched\n';
+  // A fast scheme lets a ship through on known reds alone, so a refusal that hits one has a failure of its own too.
+  const refused = '✖ test/recipes.test.ts › recipes-4\n✖ test/mine.test.ts › its own\nland: the check failed on the rebased branch, so main is untouched\n';
   for (const who of [first, second]) {
     const line = mainRedOwnedLine(refused, redOwners(store, reds, who));
     assert.match(line ?? '', new RegExp(`^Main's red, not yours: \`test/recipes.test.ts::recipes-4\` failed here and fails on main, and #${n} \\(Boss health holds through poison\\) owns its fix\\.`));
@@ -239,8 +240,18 @@ test('a refusal that hits a red pinned on another minion names that minion, its 
   // A failure the ledger doesn't name: the owner still shows, as a red that may be this one.
   const unsure = mainRedOwnedLine('✖ test/other.test.ts › its own\n', redOwners(store, reds, first));
   assert.match(unsure ?? '', new RegExp(`^Main has a red another minion is fixing: test/recipes.test.ts::recipes-4 is red, #${n} \\(Boss health holds through poison\\) is fixing it\\. If what failed here is that red`));
-  // A workflow-wide id ("CI") matches every output, so it is never sure.
-  assert.match(mainRedOwnedLine('CI went red\n', [{ n: 5, title: 'T', what: 'CI is red', ids: ['CI'] }]) ?? '', /^Main has a red another minion is fixing/);
+  // Another test of the same file is not the pinned one.
+  assert.match(mainRedOwnedLine('✖ test/recipes.test.ts › recipes-5\n', redOwners(store, reds, first)) ?? '', /^Main has a red another minion is fixing/);
+  // A refusal on no failing test (a conflict, a parse error) gets no unsure line.
+  assert.equal(mainRedOwnedLine('land: smoke: a .ts file does not parse, before the line (2 s), so nothing landed\n', redOwners(store, reds, first)), null);
+  // A workflow-wide id ("CI") matches every output, so it is never sure; with two owners, no one #N to wait for.
+  const two =
+    mainRedOwnedLine('land: tests failed in CI (https://x/1)\n', [
+      { n: 5, title: 'T', what: 'CI is red', ids: ['CI'] },
+      { n: 6, title: 'U', what: 'windows.yml is red' },
+    ]) ?? '';
+  assert.match(two, /^Main has a red another minion is fixing: CI is red, #5 \(T\) is fixing it; windows\.yml is red, #6 \(U\) is fixing it\./);
+  assert.ok(two.includes('when: {"live": "#<its owner>"}'));
   assert.equal(mainRedOwnedLine(refused, []), null);
 });
 

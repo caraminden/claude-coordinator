@@ -42,11 +42,12 @@ export interface RedOwner {
 /**
  * The refusal mail's line on a red on main that another minion owns (#2704, from Peek Auras' Reliability 1.0 retro: the same
  * red was fixed two or three times over, as each refused minion fixed what it saw). `sure`: a failing id of this refusal is
- * one pinned on that owner; else the owner is only fixing some red on main, which may be the one that failed here.
+ * one pinned on that owner; else the owner is only fixing some red on main, which may be the one that failed here. `n`:
+ * the one owner to wait for, or null when there are several.
  * This is the rule's one home (src/rule-homes.ts, main-red-owned): other text points here rather than repeat it.
  */
-export const MAIN_RED_OWNED = (owners: string, sure: boolean, n: number) =>
-  `${sure ? `Main's red, not yours: ${owners}.` : `Main has a red another minion is fixing: ${owners}. If what failed here is that red, it is not yours either.`} Don't fix it here: its fix is theirs, and a second fix of the same red only collides with it. Fix only your own failures, if any. If that red is all that stopped this ship, hand it off again now with hand_off_land's \`when: {"live": "#${n}"}\`: it ships once their fix is live (or, with more work to do first, seal with wake_when_live on their fix's commit once it is on main).`;
+export const MAIN_RED_OWNED = (owners: string, sure: boolean, n: number | null) =>
+  `${sure ? `Main's red, not yours: ${owners}.` : `Main has a red another minion is fixing: ${owners}. If what failed here is that red, it is not yours either.`} Don't fix it here: its fix is theirs, and a second fix of the same red only collides with it. Fix only your own failures, if any. If that red is all that stopped this ship, hand it off again now with hand_off_land's \`when: {"live": "#${n ?? '<its owner>'}"}\`: it ships once their fix is live (or, with more work to do first, seal with wake_when_live on their fix's commit once it is on main).`;
 
 /** The owners of the reds on main in `ticketId`'s scheme, as its refusal names them: not itself, nor a minion with no #N. */
 export function redOwners(store: Pick<Store, 'getTicket'>, reds: RedFix[], ticketId: number): RedOwner[] {
@@ -57,22 +58,31 @@ export function redOwners(store: Pick<Store, 'getTicket'>, reds: RedFix[], ticke
   });
 }
 
+/** A refusal on failing tests, or one saying main is red: what an unsure owner line is for (not a conflict or a parse error). */
+const TEST_RED = /✖ |tests? failed|failed (in CI|again alone)|red on main|main's own tip|fails on main|red on \S+'s tip too/i;
+
 /** The owner line for a refusal's `output`, from the owners of its scheme's reds on main (not the refused minion's own); null when none. */
 export function mainRedOwnedLine(output: string, owners: RedOwner[]): string | null {
-  // An id names a file or a test ("<file>::<test>"): one the output prints, or its file, failed here. A workflow-wide
-  // id ("CI", "ci:<workflow>") would match every output, so it only ever makes the unsure line.
-  const named = (id: string) => !/^ci(:|$)/i.test(id) && (output.includes(id) || (id.includes('::') && output.includes(id.slice(0, id.indexOf('::')))));
+  // An id names a file or a test ("<file>::<test>"): it failed here when the output prints it whole, or prints both its
+  // file and its test ("✖ <file> › <test>"); a file alone may be another test of it. A workflow-wide id ("CI",
+  // "ci:<workflow>") would match every output, so it only ever makes the unsure line.
+  const named = (id: string) => {
+    if (/^ci(:|$)/i.test(id)) return false;
+    const [file, test] = id.split('::', 2);
+    return output.includes(id) || (!!test && output.includes(file) && output.includes(test));
+  };
   const byN = new Map<number, { o: RedOwner; hit: string[] }>();
   for (const o of owners) {
     const e = byN.get(o.n) ?? byN.set(o.n, { o, hit: [] }).get(o.n)!;
     e.hit.push(...(o.ids ?? []).filter(named));
   }
-  if (!byN.size) return null;
   const sure = [...byN.values()].filter((e) => e.hit.length);
   const who = (e: { o: RedOwner }) => `#${e.o.n} (${e.o.title})`;
-  if (sure.length) return MAIN_RED_OWNED(sure.map((e) => `${[...new Set(e.hit)].map((id) => `\`${id}\``).join(', ')} failed here and fails on main, and ${who(e)} owns its fix`).join('; '), true, sure[0].o.n);
+  const one = (es: { o: RedOwner }[]) => (es.length === 1 ? es[0].o.n : null);
+  if (sure.length) return MAIN_RED_OWNED(sure.map((e) => `${[...new Set(e.hit)].map((id) => `\`${id}\``).join(', ')} failed here and fails on main, and ${who(e)} owns its fix`).join('; '), true, one(sure));
+  if (!byN.size || !TEST_RED.test(output)) return null;
   const all = [...byN.values()];
-  return MAIN_RED_OWNED(all.map((e) => `${e.o.what}, ${who(e)} is fixing it`).join('; '), false, all[0].o.n);
+  return MAIN_RED_OWNED(all.map((e) => `${e.o.what}, ${who(e)} is fixing it`).join('; '), false, one(all));
 }
 
 export interface UrgentFixesDeps {

@@ -954,7 +954,7 @@ export class LandHandoffs {
         console.error(`Naming main's red's owner for minion ${id} failed: ${thrown(err).message ?? err}`);
       }
       const lead = [`${cls?.line ?? ''}${kept}`.trim(), owned].filter(Boolean).join('\n\n');
-      await once('told', () => runner.send(id, from, `${lead ? `${lead}\n\n` : ''}Your handed-off land didn't go through: ${why}. Fix the cause, re-test, and hand it off again with hand_off_land.\n\n${tail()}`, [], { quick: false }));
+      await once('told', () => runner.send(id, from, `${lead ? `${lead}\n\n` : ''}Your handed-off land didn't go through: ${why}. ${owned ? 'Fix what is yours (the line above says what is not), re-test' : 'Fix the cause, re-test'}, and hand it off again with hand_off_land.\n\n${tail()}`, [], { quick: false }));
       return;
     }
     // It landed (on main or a build, pushed or not): its lines go in the queue, and nothing here can stop the ship (#1119).

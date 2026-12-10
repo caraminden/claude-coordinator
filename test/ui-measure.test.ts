@@ -68,6 +68,8 @@ document.getElementById('leave').onclick = () => { location.href = '/clean'; };
   // Citadel's front page without a session: the app renders the sign-in form after its first request fails.
   '/signin': `${STYLE}<main id="app"></main><template id="login-tpl"><form id="login-form" class="card login"><h1>Sign in</h1><input name="password" type="password"></form></template>
 <script>setTimeout(() => { document.getElementById('app').append(document.getElementById('login-tpl').content.cloneNode(true)); }, 150)</script>`,
+  // A directory-style route: its relative asset needs the trailing slash kept.
+  '/dir/': `${STYLE}<main><button class="btn" id="b1">in a directory</button></main>`,
   // The same template on a page that is signed in: nothing renders it, so it is not the sign-in page.
   '/signed-in': `${STYLE}<main id="app"><button class="btn">Save</button></main><template id="login-tpl"><form id="login-form" class="card login"><h1>Sign in</h1><input name="password" type="password"></form></template>`,
   // A modal dialog (position: fixed, scrolling itself) whose head scrolls away, rebuilt from Peek's before #175.
@@ -249,15 +251,16 @@ test('a sign-in page is refused with the way out, with or without --wait; a temp
 
 test('a JSON error page is refused, not measured as an empty page', async (t) => {
   if (skip) return t.skip(skip);
-  await assert.rejects(measure(opts('/json')), /JSON response, not a page/);
+  await assert.rejects(measure(opts('/json')), /JSON response, not a page: pass --cookie from `citadel-dev-copy status --json`/);
 });
 
-test('a stray slash on the url (trailing, or doubled) still loads the route', async (t) => {
+test('a base url with its slash plus a route (a doubled slash) loads the route; a path keeps its own trailing slash', async (t) => {
   if (skip) return t.skip(skip);
-  for (const url of ['/clean/', '//clean']) {
-    const r = await measure(opts(url));
-    assert.equal(r.pages[0].truncated[0]?.full_text_in, 'data-tip-overflow', `${url}: the clean page did not load`);
-  }
+  const r = await measure(opts('//clean'));
+  assert.equal(r.pages[0].truncated[0]?.full_text_in, 'data-tip-overflow', 'the clean page did not load');
+  const d = await measure(opts('/dir/', { shots: undefined }));
+  assert.equal(d.pages[0].url, `${base}/dir/`);
+  assert.equal(d.ok, true);
 });
 
 test('the command line exits 2 with the sign-in message', async (t) => {

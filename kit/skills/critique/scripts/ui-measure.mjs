@@ -709,11 +709,11 @@ async function sweep(browser, url, width, o, slug, rec, list, args) {
 
 // --- main --------------------------------------------------------------------------------------------
 
-/** A url as a person types it with a stray slash: `http://h:1/route/` and `http://h:1//route` both mean `/route`. */
+/** A base url with its trailing slash plus `/route` gives `http://h:1//route`: the doubled slash is one. A path's own trailing slash stays (`/apps/x/` resolves its relative assets against it). */
 export function cleanUrl(url) {
   try {
     const u = new URL(url);
-    u.pathname = u.pathname.replace(/\/{2,}/g, '/').replace(/(.)\/$/, '$1');
+    u.pathname = u.pathname.replace(/\/{2,}/g, '/');
     return u.pathname === '/' && !u.search && !u.hash ? u.origin : u.href;
   } catch {
     return url;
@@ -730,7 +730,7 @@ export async function wrongPage(evaluate) {
       })()`,
   ).catch(() => '');
   if (kind === 'signin') return 'this is the sign-in page: pass --cookie from `citadel-dev-copy status --json`';
-  if (kind === 'json') return 'this is a JSON response, not a page: check the url (a trailing slash or a wrong route)';
+  if (kind === 'json') return 'this is a JSON response, not a page: pass --cookie from `citadel-dev-copy status --json` if it is a sign-in error, else check the route in the url';
   return '';
 }
 

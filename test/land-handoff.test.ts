@@ -25,7 +25,7 @@ const LIVE = 'land: main is now at abc1234 "#9: usage bar"\ndeploy: live now: th
 const RESTART = 'land: main is now at def5678 "#9: server bit"\ndeploy: restart queued as citadel-restart: running turns carry on through it, and it reports here\ndeploy: not live yet after 75 s; the restart reports here when it is\n';
 
 /** A Landings in a data dir of its own, a minion worktree whose land.sh prints `out` and exits `code`, and fake deps that record what the server did. */
-function setup(name: string, opts: { owner?: number | null; ownerState?: string | null; running?: boolean; kept?: string | null; runners?: boolean; liveAlready?: boolean; liveAtWait?: boolean; apps?: string[]; deployOps?: DeployOps; requeue?: HandoffDeps['requeue'] } = {}) {
+function setup(name: string, opts: { owner?: number | null; ownerState?: string | null; running?: boolean; kept?: string | null; runners?: boolean; liveAlready?: boolean; liveAtWait?: boolean; apps?: string[]; deployOps?: DeployOps; requeue?: HandoffDeps['requeue']; redOwner?: HandoffDeps['redOwner'] } = {}) {
   const data = join(root, name, 'data');
   const cwd = join(root, name, 'wt');
   mkdirSync(join(cwd, 'tools'), { recursive: true });
@@ -101,6 +101,7 @@ function setup(name: string, opts: { owner?: number | null; ownerState?: string 
     },
     ...(opts.deployOps ? { apps: () => opts.apps ?? [], deployOps: opts.deployOps } : {}),
     ...(opts.requeue ? { requeue: opts.requeue } : {}),
+    ...(opts.redOwner ? { redOwner: opts.redOwner } : {}),
   };
   const land = async (out: string, code = 0, h: object = H, args: string[] = []) => {
     writeFileSync(join(cwd, 'tools', 'land.sh'), `printf '%b' ${JSON.stringify(out)}\nexit ${code}\n`);
@@ -285,6 +286,28 @@ test('a failed land leads its wake with the kind of red (#1013), and an unknown 
   await b.land('land: something odd\n', 1);
   await b.handoffs.poll();
   assert.match(b.sent[0], /^Your handed-off land didn't go through/);
+});
+
+test('a refusal on a red on main another minion owns says so in its wake, after the kind line, before what to do (#2704)', async () => {
+  const outputs: string[] = [];
+  const owner: HandoffDeps['redOwner'] = (_id, output) => (outputs.push(output), /recipes-4/.test(output) ? "Main's red, not yours: #1269 owns its fix." : null);
+  const s = setup('red-owner', { redOwner: owner });
+  await s.land('✖ test/recipes.test.ts › recipes-4\nland: smoke: a .ts file does not parse, before the line (2 s), so nothing landed\n', 1);
+  await s.handoffs.poll();
+  assert.match(s.sent[0], /^Kind: parse error.*\n\nMain's red, not yours: #1269 owns its fix\.\n\nYour handed-off land didn't go through/s);
+  assert.match(outputs[0], /recipes-4/, "it is asked with land.sh's output");
+  const none = setup('red-owner-none', { redOwner: owner });
+  await none.land('land: something odd\n', 1);
+  await none.handoffs.poll();
+  assert.match(none.sent[0], /^Your handed-off land didn't go through/, 'no owner, no line');
+  const broken = setup('red-owner-throws', {
+    redOwner: () => {
+      throw new Error('boom');
+    },
+  });
+  await broken.land('land: something odd\n', 1);
+  await broken.handoffs.poll();
+  assert.match(broken.sent[0], /^Your handed-off land didn't go through/, 'a failed lookup still wakes the minion');
 });
 
 // #2030 (Josh, 2026-11-25, "Yes, re-queue it"): a refusal on load alone goes back in line with no turn, once a hand-off.

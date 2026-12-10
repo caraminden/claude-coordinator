@@ -801,6 +801,8 @@ export interface HandoffDeps {
   landed?(id: number, commit: string): void;
   /** A handed-off land that didn't go through. */
   failed?(id: number): void;
+  /** The line naming who owns the fix of a red on main this refusal may have hit (#2704, src/urgent-fixes.ts mainRedOwnedLine); null: none. */
+  redOwner?(id: number, output: string): string | null;
   /** A clean land, wherever it went (main or a build): queue the minion's lines (#1119). Its errors are caught. */
   learned?(id: number, h: Handoff): void;
   /** Put a refused hand-off back in line with no turn (#2030): null once it is, else why not, said in the wake. */
@@ -945,7 +947,14 @@ export class LandHandoffs {
       runner.broadcastTicket(id);
       const why = r.smoke ? `its smoke check refused it before it got in line (nothing landed, and it never waited on the line or CI)` : `tools/land.sh exited ${run.code} (main only moved if its output says so)`;
       const kept = notAgain ? ` It wasn't put back in line by itself: ${notAgain}.` : '';
-      await once('told', () => runner.send(id, from, `${cls || kept ? `${`${cls?.line ?? ''}${kept}`.trim()}\n\n` : ''}Your handed-off land didn't go through: ${why}. Fix the cause, re-test, and hand it off again with hand_off_land.\n\n${tail()}`, [], { quick: false }));
+      let owned: string | null = null; // #2704: a red on main another minion owns, so this one waits rather than fix it too
+      try {
+        owned = this.d.redOwner?.(id, run.output) ?? null;
+      } catch (err) {
+        console.error(`Naming main's red's owner for minion ${id} failed: ${thrown(err).message ?? err}`);
+      }
+      const lead = [`${cls?.line ?? ''}${kept}`.trim(), owned].filter(Boolean).join('\n\n');
+      await once('told', () => runner.send(id, from, `${lead ? `${lead}\n\n` : ''}Your handed-off land didn't go through: ${why}. Fix the cause, re-test, and hand it off again with hand_off_land.\n\n${tail()}`, [], { quick: false }));
       return;
     }
     // It landed (on main or a build, pushed or not): its lines go in the queue, and nothing here can stop the ship (#1119).

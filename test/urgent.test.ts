@@ -14,7 +14,7 @@ import { heatOf, LinePlaces, sameAccount, waitedOn } from '../src/line-place.ts'
 import { urgentRoutes } from '../src/routes/urgent.ts';
 import { StartNow } from '../src/start-now.ts';
 import { Urgent, type UrgentBy } from '../src/urgent.ts';
-import { redFixes, UrgentFixes, type RedFix } from '../src/urgent-fixes.ts';
+import { mainRedOwnedLine, redFixes, redOwners, UrgentFixes, type RedFix } from '../src/urgent-fixes.ts';
 import type { Chain } from '../src/wake.ts';
 
 const root = mkdtempSync(join(tmpdir(), 'urgent-'));
@@ -108,7 +108,7 @@ function fixes() {
   const reds: RedFix[] = [];
   const chains: Chain[] = [];
   const f = new UrgentFixes({ store: w.store, urgent: w.urgent, from: 'Citadel', reds: () => reds, chains: () => chains });
-  const red = (ticket: number, key = `${w.peek.id}:7`, run = '100') => ({ key, ticket, run, what: 'tests.yml is red' });
+  const red = (ticket: number, key = `${w.peek.id}:7`, run = '100') => ({ key, ticket, run, what: 'tests.yml is red', project: w.peek.id });
   const chain = (ticket: number, leader: number, held = false) => ({ ticket, after: leader, when: 'live', message: '', from: '', base: null, held }) as Chain;
   return { ...w, reds, chains, f, red, chain };
 }
@@ -208,13 +208,40 @@ test("the reds read are each scheme's red workflows and, in fast mode, the chang
   const fixTicket = (_: unknown, m: RedMark) => (m.run === 99 ? store.getTicket(a)! : null);
   const fast = () => [b, shut].map((id) => ({ ids: ['x.test.ts'], sha: `s${id}`, n: num(id), at: 3 }));
   const key = `${peek.id}:7`;
-  assert.deepEqual(redFixes(store, fixTicket, fast), [{ key, run: '101', what: 'tests.yml is red', ticket: a }], 'no fix minion, or not in fast mode: nothing');
+  assert.deepEqual(redFixes(store, fixTicket, fast), [{ key, project: peek.id, run: '101', what: 'tests.yml is red', ticket: a }], 'no fix minion, or not in fast mode: nothing');
   store.setProjectSettings(peek.id, { land_mode: 'fast' });
-  assert.deepEqual(redFixes(store, fixTicket, fast).slice(1), [{ key: `${peek.id}:s${b}`, run: '3', what: 'x.test.ts is red', ticket: b }]);
+  assert.deepEqual(redFixes(store, fixTicket, fast).slice(1), [{ key: `${peek.id}:s${b}`, project: peek.id, ids: ['x.test.ts'], run: '3', what: 'x.test.ts is red', ticket: b }]);
   // #2244: a red behind a quick train, in the quick scheme whatever its land mode, puts its culprit first too.
   store.setProjectSettings(peek.id, { land_mode: 'off' });
-  assert.deepEqual(redFixes(store, fixTicket, fast, (id) => id === peek.id).slice(1), [{ key: `${peek.id}:s${b}`, run: '3', what: 'x.test.ts is red', ticket: b }]);
+  assert.deepEqual(redFixes(store, fixTicket, fast, (id) => id === peek.id).slice(1), [{ key: `${peek.id}:s${b}`, project: peek.id, ids: ['x.test.ts'], run: '3', what: 'x.test.ts is red', ticket: b }]);
   assert.deepEqual(redFixes(store, fixTicket, fast, () => false).slice(1), [], 'not the quick scheme: nothing');
+});
+
+// #2704 (Peek Auras' Reliability 1.0 retro): two minions refused on #1269's recipes-4 red both fixed it, as neither refusal named its owner.
+test('a refusal that hits a red pinned on another minion names that minion, its title and when-live; one in another scheme or its own names nobody', () => {
+  const { store, peek, minion } = world();
+  const other = store.createProject('Delve', null);
+  const [culprit, first, second, elsewhere] = [minion(), minion(), minion(), minion(other.id)];
+  store.updateTicket(culprit, { title: 'Boss health holds through poison' });
+  const n = store.getTicket(culprit)!.number!;
+  store.setProjectSettings(peek.id, { land_mode: 'fast' });
+  const fast = () => [{ ids: ['test/recipes.test.ts::recipes-4'], sha: 'abc', n, at: 3 }];
+  const reds = redFixes(store, () => null, fast);
+  const refused = '✖ test/recipes.test.ts › recipes-4\nland: the check failed on the rebased branch, so main is untouched\n';
+  for (const who of [first, second]) {
+    const line = mainRedOwnedLine(refused, redOwners(store, reds, who));
+    assert.match(line ?? '', new RegExp(`^Main's red, not yours: \`test/recipes.test.ts::recipes-4\` failed here and fails on main, and #${n} \\(Boss health holds through poison\\) owns its fix\\.`));
+    assert.match(line ?? '', /Don't fix it here/);
+    assert.ok(line?.includes(`when: {"live": "#${n}"}`), 'it says to hand off again once the fix is live');
+  }
+  assert.equal(mainRedOwnedLine(refused, redOwners(store, reds, culprit)), null, 'the owner itself is told nothing new');
+  assert.equal(mainRedOwnedLine(refused, redOwners(store, reds, elsewhere)), null, "another scheme's red is not this one's");
+  // A failure the ledger doesn't name: the owner still shows, as a red that may be this one.
+  const unsure = mainRedOwnedLine('✖ test/other.test.ts › its own\n', redOwners(store, reds, first));
+  assert.match(unsure ?? '', new RegExp(`^Main has a red another minion is fixing: test/recipes.test.ts::recipes-4 is red, #${n} \\(Boss health holds through poison\\) is fixing it\\. If what failed here is that red`));
+  // A workflow-wide id ("CI") matches every output, so it is never sure.
+  assert.match(mainRedOwnedLine('CI went red\n', [{ n: 5, title: 'T', what: 'CI is red', ids: ['CI'] }]) ?? '', /^Main has a red another minion is fixing/);
+  assert.equal(mainRedOwnedLine(refused, []), null);
 });
 
 test('a failed deploy tags the minion that ran it, and the next good one takes it off', () => {

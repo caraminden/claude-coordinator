@@ -196,7 +196,7 @@ import { KitSync, type KitSyncState } from './src/kit-sync.ts';
 import { llamaEmbed, MemoryIndexer } from './src/memory.ts';
 import { MinionIndexer } from './src/minion-index.ts';
 import { setLabels } from './src/routes/tickets.ts';
-import { redFixes, UrgentFixes } from './src/urgent-fixes.ts';
+import { mainRedOwnedLine, redFixes, redOwners, UrgentFixes } from './src/urgent-fixes.ts';
 import { usageName } from './src/usage-ledger.ts';
 import { ArtifactScanner } from './src/artifact-scan.ts';
 import { ShipStatus } from './src/ship-status.ts';
@@ -1802,19 +1802,21 @@ const apkBuilds = new ApkBuilds({
   },
   tell: (row, text) => row.home_scheme != null && tellHome(row.home_scheme, text),
 });
+// Each scheme's reds on main with the minion fixing each: tagged Urgent (#1888), and named in a refusal that may hit one (#2704).
+const mainRedFixes = () =>
+  redFixes(
+    store,
+    (p, mark) => ciHealth.fixTicket(p, mark),
+    (id) => fastMode.view(id).reds,
+    (id) => fastMode.quick(id),
+  );
 // A red main's fix and a failed deploy's minion go Urgent by themselves (#1888).
 const urgentFixes = new UrgentFixes({
   store,
   urgent: runner.urgent,
   from: APP_NAME,
   chains: () => waiters.chains(),
-  reds: () =>
-    redFixes(
-      store,
-      (p, mark) => ciHealth.fixTicket(p, mark),
-      (id) => fastMode.view(id).reds,
-      (id) => fastMode.quick(id),
-    ),
+  reds: () => mainRedFixes(),
 });
 services.onDeploy = (view) => {
   if (view.finished_at === null) return showReleases();
@@ -2368,6 +2370,7 @@ const landHandoffs = new LandHandoffs({
     const t = store.getTicket(id);
     if (t) recordFlakes(t.project_id, id, /main is now at ([0-9a-f]{7,40})/.exec(output)?.[1] ?? null, output);
   },
+  redOwner: (id, output) => mainRedOwnedLine(output, redOwners(store, mainRedFixes(), id)),
   failed: (id) => {
     runner.places.refused(id, true);
     const run = landings.lastLook(id);

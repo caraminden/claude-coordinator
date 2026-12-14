@@ -83,11 +83,16 @@ tokenize() {
       # (shortcut: the whole line, not just the heredoc'\''s own pipeline).
       b = tolower(tok); sub(/[<>].*$/, "", b); sub(/.*[\/\\]/, "", b); sub(/\.exe$/, "", b)
       cmdpos = (nw == 0 || prevw ~ /^(env|sudo|exec|command|builtin|nohup|time|nice|citadel-heavy|citadel-job|--minutes|--here|--heavy|setsid|xargs|busybox|do|then|else|if|while|until|!|\{)$/ || prevw ~ /^[a-z_][a-z0-9_]*=/)
+      # wrapped: still among the options of a wrapper. Any other word that is not an option, its value or an
+      # assignment is the wrapped command, and a -- after that is its own argument (env grep -- bash).
       if (cmdpos && b ~ /^(env|sudo|exec|command|builtin|nohup|time|nice|citadel-heavy|citadel-job|setsid|xargs|busybox)$/) wrapped = 1
+      else if (tok !~ /^-/ && prevtok !~ /^-/ && tok !~ /^[A-Za-z_][A-Za-z0-9_]*=/ && tok !~ /[<>]/) wrapped = 0
       if (cmdpos &&
           (b ~ /^(sh|bash|zsh|dash|ash|ksh|mksh|rbash|csh|tcsh|fish|pwsh|powershell|cmd|source|\.|eval)$/ || (tok ~ /\035\$/ && b !~ /^[a-z_][a-z0-9_]*=/))) shellline = 1
       # After a wrapper, -- ends its options (env -i -- bash): the next word is the command.
-      nw++; if (b == "--" && wrapped) prevw = "env"; else if (prevw != "--minutes" || b !~ /^[0-9.]+$/) prevw = b; tail = ""
+      nw++; prevtok = tok; tail = ""
+      if (b == "--" && wrapped) { prevw = "env"; wrapped = 0 }
+      else if (prevw != "--minutes" || b !~ /^[0-9.]+$/) prevw = b
       print tok; tok = ""; intok = 0
     }
     function emit(t) { gsub(/\n/, "\037", t); print "\036" t; print "\034" }
@@ -208,7 +213,7 @@ tokenize() {
         }
         if (c == "(" || (c == "`" && ps == "0")) { tok = tok "\035"; intok = 1 }
         if (c == "\n" || c == ";" || c == "&" || c == "|" || c == "(" || c == ")" || (c == "`" && ps == "0")) {
-          flush(); print "\034"; nw = 0; prevw = ""; wrapped = 0; emitpend()
+          flush(); print "\034"; nw = 0; prevw = ""; prevtok = ""; wrapped = 0; emitpend()
           if (c != "\n") tail = c
           else {
             # A line ending in | or && goes on after the bodies: its next command may run them.
@@ -499,6 +504,10 @@ self_test() {
   # A `--` after any other command is just its argument: the heredoc stays data.
   t 0 Bash topic $'git add -- . && git commit -F - <<EOF\ngit push origin main\nEOF'
   t 0 Bash topic $'git log -- "$f"; cat <<EOF\ngit push origin main\nEOF'
+  t 0 Bash topic $'env grep -- bash <<EOF\ngit push origin main\nEOF'
+  t 0 Bash topic $'env -- grep -- bash <<EOF\ngit push origin main\nEOF'
+  t 0 Bash topic $'sudo git log -- sh <<EOF\ngit push origin main\nEOF'
+  t 2 Bash topic $'env -- citadel-job -- bash <<EOF\ngit push origin main\nEOF'
   t 2 Bash topic $'setsid bash <<EOF\ngit push origin main\nEOF'
   t 0 Bash topic $'citadel-heavy bash <<EOF\ngit push origin topic\nEOF'
   t 2 Bash topic $'cat <<A; bash <<\'B\'\nit\'s\nA\ngit push origin main\nB'

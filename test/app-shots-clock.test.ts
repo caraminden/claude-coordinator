@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { createServer } from 'node:net';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { promisify } from 'node:util';
 import { findChrome } from '../kit/skills/critique/scripts/ui-measure.mjs';
+import { freePort } from '../src/ports.ts';
 
 // Every page a nightly screenshot run loads sees one fixed date (#2725), so an app that shows today's date alerts only
 // on a real change. The run's own inner.ts shoots a tiny app whose page prints what each clock says.
@@ -30,15 +30,6 @@ document.body.textContent = [
 ].join(' | ');
 </script>`;
 
-/** A port nothing has, for the job inner.ts takes it in. */
-const port = () =>
-  new Promise<number>((ok) => {
-    const s = createServer().listen(0, '127.0.0.1', () => {
-      const a = s.address();
-      s.close(() => ok(typeof a === 'object' && a ? a.port : 0));
-    });
-  });
-
 const skip = !findChrome() && 'no headless Chromium';
 
 test('a page the run loads sees the fixed date, whatever today is', { skip }, async () => {
@@ -48,7 +39,14 @@ test('a page the run loads sees the fixed date, whatever today is', { skip }, as
   mkdirSync(out);
   writeFileSync(join(app, 'server.mjs'), `import { createServer } from 'node:http';\ncreateServer((q, r) => r.writeHead(200, { 'content-type': 'text/html' }).end(${JSON.stringify(PAGE)}.replace('SERVER', new Date().toISOString().slice(0, 10)))).listen(process.env.PORT, '127.0.0.1');\n`);
   writeFileSync(join(app, 'citadel-app.json'), JSON.stringify({ start: [process.execPath, 'server.mjs'], env: {} }));
-  const job = { app: 'clockdemo', folder: app, port: await port(), widths: [390], pages: 1, out };
+  const job = {
+    app: 'clockdemo',
+    folder: app,
+    port: await freePort(), // timing-ok: inner.ts takes the port in its job
+    widths: [390],
+    pages: 1,
+    out,
+  };
   // A home of its own for the app's data; the browser stays where it is.
   const env = { ...process.env, HOME: join(root, 'home'), TZ: 'America/Los_Angeles', PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH || join(homedir(), '.cache', 'ms-playwright') };
   await promisify(execFile)(process.execPath, [join(import.meta.dirname, '..', 'tools', 'app-shots', 'inner.ts'), JSON.stringify(job)], { env, timeout: 90_000 });

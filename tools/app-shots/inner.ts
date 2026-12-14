@@ -3,7 +3,7 @@
 // Citadel does, and shoot its front page and the main pages it leads to at both widths. No model, no network, no real data.
 import { spawn } from 'node:child_process';
 import { createServer, request } from 'node:http';
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { extname, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -148,7 +148,10 @@ async function run(job: Job): Promise<Inner> {
     MISE_CEILING_PATHS: [join(job.folder, '..'), join(real, '..')].join(':'),
   };
   // A Node app's own "today" is pinned too (another runtime's stays real).
-  env.NODE_OPTIONS = `${env.NODE_OPTIONS ?? ''} --import=data:text/javascript,${encodeURIComponent(PIN_CLOCK)}`.trim();
+  // --require of a file, which every Node takes in NODE_OPTIONS; --import is newer.
+  const preload = join(job.out, 'clock.cjs');
+  writeFileSync(preload, PIN_CLOCK);
+  env.NODE_OPTIONS = `${env.NODE_OPTIONS ?? ''} --require=${JSON.stringify(preload)}`.trim();
   // As the live one exists already.
   mkdirSync(env.DATA_DIR!, { recursive: true });
   const child = spawn(tilde(manifest.start[0]), manifest.start.slice(1), { cwd: join(job.folder, manifest.workdir), env, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -256,6 +259,7 @@ async function run(job: Job): Promise<Inner> {
     await within(5000, browser.close()).catch(() => {});
     await within(5000, proxy.close()).catch(() => {});
     child.kill('SIGKILL');
+    rmSync(preload, { force: true });
     await within(5000, fake.close()).catch(() => {});
   }
 }

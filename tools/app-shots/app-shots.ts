@@ -111,7 +111,8 @@ export function compare(outDir: string, day: string, dir: string, a: AppNight) {
       break;
     }
   }
-  const last = nights.find(([, was]) => was.boot === null && was.found.length);
+  // Under another clock a date's own link or button is another one, not a lost one.
+  const last = nights.find(([, was]) => was.clock === a.clock && was.boot === null && was.found.length);
   if (!last || a.boot !== null) return;
   a.gone = last[1].found.filter((k) => !a.found.includes(k));
   a.goneSince = since(last[1], a);

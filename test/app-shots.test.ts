@@ -326,6 +326,8 @@ test('a main page is gone when the newest night that started had it', () => {
   const a = nights('g1', { 20: { ...was, head: 'old' }, 21: { boot: 'no module x', shots: [], found: [] } });
   assert.deepEqual([a.gone, a.goneSince], [['/plan'], 'ship']);
   assert.deepEqual(nights('g2', { 20: was, 21: {} }).gone, [], 'gone is said once');
+  // A button named by the date is another one under another clock, not a lost one.
+  assert.deepEqual(nights('g4', { 20: was }, { clock: 1 }).gone, []);
   assert.deepEqual(nights('g3', { 20: was }, { boot: 'no module x', shots: [], found: [] }).gone, []);
 });
 

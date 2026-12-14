@@ -156,9 +156,12 @@ tokenize() {
       # A shell, eval or a run-time command word anywhere on the line makes its heredocs code
       # (shortcut: the whole line, not just the heredoc'\''s own pipeline).
       b = tolower(tok); sub(/[<>].*$/, "", b); sub(/.*[\/\\]/, "", b); sub(/\.exe$/, "", b)
-      if ((nw == 0 || prevw ~ /^(env|sudo|exec|command|builtin|nohup|time|nice|citadel-heavy|citadel-job|--minutes|--here|--heavy|setsid|xargs|busybox|do|then|else|if|while|until|!|\{)$/ || prevw ~ /^[a-z_][a-z0-9_]*=/) &&
+      cmdpos = (nw == 0 || prevw ~ /^(env|sudo|exec|command|builtin|nohup|time|nice|citadel-heavy|citadel-job|--minutes|--here|--heavy|setsid|xargs|busybox|do|then|else|if|while|until|!|\{)$/ || prevw ~ /^[a-z_][a-z0-9_]*=/)
+      if (cmdpos && b ~ /^(env|sudo|exec|command|builtin|nohup|time|nice|citadel-heavy|citadel-job|setsid|xargs|busybox)$/) wrapped = 1
+      if (cmdpos &&
           (b ~ /^(sh|bash|zsh|dash|ash|ksh|mksh|rbash|csh|tcsh|fish|pwsh|powershell|cmd|source|\.|eval)$/ || (tok ~ /\035\$/ && b !~ /^[a-z_][a-z0-9_]*=/))) shellline = 1
-      nw++; if (prevw != "--minutes" || b !~ /^[0-9.]+$/) prevw = b; tail = ""
+      # After a wrapper, -- ends its options (env -i -- bash): the next word is the command.
+      nw++; if (b == "--" && wrapped) prevw = "env"; else if (prevw != "--minutes" || b !~ /^[0-9.]+$/) prevw = b; tail = ""
       print tok; tok = ""; intok = 0
     }
     function emit(t) { gsub(/\n/, "\037", t); print "\036" t; print "\034" }
@@ -279,7 +282,7 @@ tokenize() {
         }
         if (c == "(" || (c == "`" && ps == "0")) { tok = tok "\035"; intok = 1 }
         if (c == "\n" || c == ";" || c == "&" || c == "|" || c == "(" || c == ")" || (c == "`" && ps == "0")) {
-          flush(); print "\034"; nw = 0; prevw = ""; emitpend()
+          flush(); print "\034"; nw = 0; prevw = ""; wrapped = 0; emitpend()
           if (c != "\n") tail = c
           else {
             # A line ending in | or && goes on after the bodies: its next command may run them.
@@ -558,6 +561,23 @@ self_test() {
   t 2 Bash topic $'citadel-heavy --here bash <<EOF\ngit push origin main\nEOF'
   t 2 Bash topic $'citadel-job bash <<EOF\ngit push origin main\nEOF'
   t 2 Bash topic $'citadel-job --minutes 30 bash <<EOF\ngit push origin main\nEOF'
+  # A `--` between the wrapper and its shell, with the wrapper's own options before it or not.
+  t 2 Bash topic $'citadel-job -- bash <<EOF\ngit push origin main\nEOF'
+  t 2 Bash topic $'citadel-job --minutes 30 -- bash <<EOF\ngit push origin main\nEOF'
+  t 2 Bash topic $'citadel-heavy -- bash <<EOF\ngit push origin main\nEOF'
+  t 2 Bash topic $'citadel-heavy --here -- bash <<EOF\ngit push origin main\nEOF'
+  t 2 Bash topic $'env -- bash <<EOF\ngit push origin main\nEOF'
+  t 2 Bash topic $'env FOO=1 -- bash <<EOF\ngit push origin main\nEOF'
+  t 2 Bash topic $'env -i -- bash <<EOF\ngit push origin main\nEOF'
+  t 2 Bash topic $'true && /usr/bin/env -u FOO -- bash <<EOF\ngit push origin main\nEOF'
+  t 2 Bash topic $'sudo -u x -- bash <<EOF\ngit push origin main\nEOF'
+  t 2 Bash topic "citadel-job -- bash -c 'git push origin main'"
+  t 2 Bash topic "citadel-heavy -- bash -c 'git push origin main'"
+  t 2 Bash topic "env -- bash -c 'git push origin main'"
+  t 0 Bash topic $'citadel-job -- bash <<EOF\ngit push origin topic\nEOF'
+  # A `--` after any other command is just its argument: the heredoc stays data.
+  t 0 Bash topic $'git add -- . && git commit -F - <<EOF\ngit push origin main\nEOF'
+  t 0 Bash topic $'git log -- "$f"; cat <<EOF\ngit push origin main\nEOF'
   t 2 Bash topic $'setsid bash <<EOF\ngit push origin main\nEOF'
   t 0 Bash topic $'citadel-heavy bash <<EOF\ngit push origin topic\nEOF'
   t 2 Bash topic $'cat <<A; bash <<\'B\'\nit\'s\nA\ngit push origin main\nB'

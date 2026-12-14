@@ -147,6 +147,8 @@ async function run(job: Job): Promise<Inner> {
     // mise reads the real path of a deploy slot's link.
     MISE_CEILING_PATHS: [join(job.folder, '..'), join(real, '..')].join(':'),
   };
+  // A Node app's own "today" is pinned too (another runtime's stays real).
+  env.NODE_OPTIONS = `${env.NODE_OPTIONS ?? ''} --import=data:text/javascript,${encodeURIComponent(PIN_CLOCK)}`.trim();
   // As the live one exists already.
   mkdirSync(env.DATA_DIR!, { recursive: true });
   const child = spawn(tilde(manifest.start[0]), manifest.start.slice(1), { cwd: join(job.folder, manifest.workdir), env, stdio: ['ignore', 'pipe', 'pipe'] });

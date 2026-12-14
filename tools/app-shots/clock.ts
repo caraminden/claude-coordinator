@@ -1,11 +1,11 @@
 // The one date every page of a nightly screenshot run sees (#2725), so an app that shows "today", relative times or a
 // week grid only alerts on a real change. A Wednesday at noon Pacific, mid-month and outside daylight saving, so no day,
-// week or month edge is near in any zone. In the past on purpose: what a server stamps on the real clock then reads as
-// "in the future", which most relative times show as "just now".
+// week or month edge is near in any zone. In the past on purpose: the fake Citadel signs on the real clock, and a sign-in
+// that expires in the pinned clock's past would be refused.
 export const PINNED_AT = Date.parse('2026-01-14T12:00:00-08:00');
 
-// Run in each page before its own scripts. The clock ticks on from PINNED_AT, so a page that waits on elapsed time still
-// finishes. A server's own dates and a page's workers stay on the real clock.
+// Run in each page before its own scripts, and in a Node app's server before its own. The clock ticks on from
+// PINNED_AT, so code that waits on elapsed time still finishes. Page workers, SQLite's 'now' and other runtimes stay real.
 export const PIN_CLOCK = `(() => {
   const Real = Date, realNow = Real.now.bind(Real), skew = ${PINNED_AT} - realNow();
   const now = () => realNow() + skew;

@@ -159,8 +159,10 @@ tokenize() {
       cmdpos = (nw == 0 || prevw ~ /^(env|sudo|exec|command|builtin|nohup|time|nice|citadel-heavy|citadel-job|--minutes|--here|--heavy|setsid|xargs|busybox|do|then|else|if|while|until|!|\{)$/ || prevw ~ /^[a-z_][a-z0-9_]*=/)
       # wrapped: still among the options of a wrapper. Any other word that is not an option, its value or an
       # assignment is the wrapped command, and a -- after that is its own argument (env grep -- bash).
+      # shortcut: only these flags are known to take no value; after another (sudo -n grep -- bash) the command
+      # reads as its value, which only blocks too much. Add a flag here when one bites.
       if (cmdpos && b ~ /^(env|sudo|exec|command|builtin|nohup|time|nice|citadel-heavy|citadel-job|setsid|xargs|busybox)$/) wrapped = 1
-      else if (tok !~ /^-/ && prevtok !~ /^-/ && tok !~ /^[A-Za-z_][A-Za-z0-9_]*=/ && tok !~ /[<>]/) wrapped = 0
+      else if (tok !~ /^-/ && (prevtok !~ /^-/ || prevtok ~ /^(-i|-0|--here|--heavy|--windows|--long)$/) && tok !~ /^[A-Za-z_][A-Za-z0-9_]*=/ && tok !~ /[<>]/) wrapped = 0
       if (cmdpos &&
           (b ~ /^(sh|bash|zsh|dash|ash|ksh|mksh|rbash|csh|tcsh|fish|pwsh|powershell|cmd|source|\.|eval)$/ || (tok ~ /\035\$/ && b !~ /^[a-z_][a-z0-9_]*=/))) shellline = 1
       # After a wrapper, -- ends its options (env -i -- bash): the next word is the command.
@@ -584,6 +586,9 @@ self_test() {
   t 0 Bash topic $'git add -- . && git commit -F - <<EOF\ngit push origin main\nEOF'
   t 0 Bash topic $'git log -- "$f"; cat <<EOF\ngit push origin main\nEOF'
   t 0 Bash topic $'env grep -- bash <<EOF\ngit push origin main\nEOF'
+  t 0 Bash topic $'env -i grep -- bash <<EOF\ngit push origin main\nEOF'
+  t 0 Bash topic $'xargs -0 rm -- . && cat <<EOF\ngit push origin main\nEOF'
+  t 0 Bash topic $'citadel-heavy --here grep -- bash; cat <<EOF\ngit push origin main\nEOF'
   t 0 Bash topic $'env -- grep -- bash <<EOF\ngit push origin main\nEOF'
   t 0 Bash topic $'sudo git log -- sh <<EOF\ngit push origin main\nEOF'
   t 2 Bash topic $'env -- citadel-job -- bash <<EOF\ngit push origin main\nEOF'

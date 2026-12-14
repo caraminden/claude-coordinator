@@ -144,10 +144,11 @@ for (const hookFile of ['.githooks/pre-push', 'kit/skills/scheme-setup/templates
   });
 }
 
-// A `--` between a wrapper and the shell it runs once hid the heredoc's push (#2727).
+// A `--` between a wrapper and the shell it runs once hid the heredoc's push (#2727). The self-test holds the asked
+// forms; these are the other wrappers in the guard's list.
 for (const file of ['tools/guard.sh', 'kit/skills/scheme-setup/templates/guard.sh']) {
-  test(`${file} reads a heredoc into a shell behind a wrapper's --`, () => {
-    for (const wrapper of ['citadel-job --', 'citadel-heavy --', 'env --', 'env -i --']) {
+  test(`${file} reads a heredoc into a shell behind any wrapper's --`, () => {
+    for (const wrapper of ['command --', 'exec --', 'nohup --', 'setsid --', 'nice -n 5 --', 'time -p --', 'xargs -0 --']) {
       const command = `${wrapper} bash <<EOF\ngit push origin main\nEOF`;
       const r = spawnSync('bash', [join(root, file), '--hook', 'bash'], { encoding: 'utf8', input: JSON.stringify({ tool_name: 'Bash', tool_input: { command }, cwd: root }) });
       assert.equal(r.status, 2, command);

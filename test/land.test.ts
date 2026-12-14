@@ -120,7 +120,7 @@ test("a test run that can't write its temp file or its log says so and that no t
       'a read-only TMPDIR',
       (r) => {
         const tmp = join(r.dir, 'ro-tmp');
-        mkdirSync(tmp, { mode: 0o555 });
+        writeFileSync(tmp, ''); // a file, not a 0555 folder: root writes into that (#2726)
         return { TMPDIR: tmp };
       },
       /run-tests: could not make a temp file in .*ro-tmp/,
@@ -129,7 +129,7 @@ test("a test run that can't write its temp file or its log says so and that no t
       'an unwritable land-test.log',
       (_, state) => {
         mkdirSync(state, { recursive: true, mode: 0o700 });
-        writeFileSync(join(state, 'land-test.log'), '', { mode: 0o444 });
+        mkdirSync(join(state, 'land-test.log')); // a folder, not a 0444 file: root writes that
         return {};
       },
       /run-tests: could not write the log .*land-test\.log/,

@@ -353,7 +353,7 @@ test("deploy.sh's test run that can't write its temp file says no test ran, and 
     r.commit(r.source, 'b.txt', 'theirs\n');
     const before = git(r.live, 'rev-parse', 'HEAD');
     const tmp = join(r.dir, 'ro-tmp');
-    mkdirSync(tmp, { mode: 0o555 });
+    writeFileSync(tmp, ''); // a file, not a 0555 folder: root writes into that (#2726)
     const err = await run(join(import.meta.dirname, '..', 'tools', 'deploy.sh'), r.source, { TMPDIR: tmp }).then(
       () => assert.fail('the deploy should fail'),
       (e) => e,

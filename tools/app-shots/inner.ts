@@ -3,7 +3,7 @@
 // Citadel does, and shoot its front page and the main pages it leads to at both widths. No model, no network, no real data.
 import { spawn } from 'node:child_process';
 import { createServer, request } from 'node:http';
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { extname, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -259,7 +259,6 @@ async function run(job: Job): Promise<Inner> {
     await within(5000, browser.close()).catch(() => {});
     await within(5000, proxy.close()).catch(() => {});
     child.kill('SIGKILL');
-    rmSync(preload, { force: true });
     await within(5000, fake.close()).catch(() => {});
   }
 }

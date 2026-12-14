@@ -172,7 +172,7 @@ async function shootApp(spec: AppSpec, outDir: string, day: string, pages: numbe
     rmSync(dir, { recursive: true, force: true });
     mkdirSync(dirname(dir), { recursive: true });
     renameSync(keep.out, dir);
-    rmSync(join(dir, 'inner.json'), { force: true });
+    for (const f of ['inner.json', 'clock.cjs']) rmSync(join(dir, f), { force: true });
     kept.called = problems(kept);
     writeFileSync(join(dir, 'night.json'), JSON.stringify(kept));
     return kept;

@@ -10,6 +10,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { parseManifest } from '../../src/app-services.ts';
 import { KIT_FILE } from '../../src/front.ts';
 import type { Shot } from '../../src/shot-judge.ts';
+import { PIN_CLOCK } from './clock.ts';
 import { flatShare, readPng } from './picture.ts';
 import { themeCss } from '../../src/theme.ts';
 import { startFakeCitadel } from '../../kit/skills/contraption-ui/fake-citadel/fake-citadel.ts';
@@ -211,7 +212,7 @@ async function run(job: Job): Promise<Inner> {
           const drawn = await within(
             PAGE_MS,
             (async () => {
-              page = await openPage(browser.send, url(p.path ?? '/'), width, { headers: [], cookies: [], dark: false, media: [{ name: 'prefers-reduced-motion', value: 'reduce' }], settle: 1500 });
+              page = await openPage(browser.send, url(p.path ?? '/'), width, { headers: [], cookies: [], dark: false, media: [{ name: 'prefers-reduced-motion', value: 'reduce' }], settle: 1500, init: PIN_CLOCK });
               if (p.click) {
                 // A tab the other width alone has.
                 if (!(await page!.evaluate(CLICK(p.click)))) return false;

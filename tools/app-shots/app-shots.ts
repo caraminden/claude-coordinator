@@ -17,6 +17,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { KIT_FILE } from '../../src/front.ts';
 import { pacificDay } from '../../src/pacific.ts';
 import { problems, type AppNight, type Night, type Since } from '../../src/shot-judge.ts';
+import { PINNED_AT } from './clock.ts';
 import { changed, readPng } from './picture.ts';
 import type { Apps, AppSpec } from '../../src/app-shots.ts';
 import { writePages } from './page.ts';
@@ -99,6 +100,8 @@ export function compare(outDir: string, day: string, dir: string, a: AppNight) {
   for (const s of a.shots) {
     if (!s.file) continue;
     for (const [d, was] of nights) {
+      // Shot under another clock, every date on it differs: that night is no baseline (#2725).
+      if (was.clock !== a.clock) continue;
       const old = was.shots.find((x) => x.page === s.page && x.width === s.width && x.file);
       // A broken picture is nothing to compare with: its fix would look like a change.
       if (!old?.file || problems({ ...was, once: [], gone: [], shots: [{ ...old, errors: [], moved: null }] }).length || !existsSync(join(outDir, d, a.app, old.file))) continue;
@@ -136,7 +139,7 @@ async function calm(): Promise<boolean> {
 }
 
 async function shootApp(spec: AppSpec, outDir: string, day: string, pages: number, kit: string | null): Promise<AppNight> {
-  const a: AppNight = { app: spec.app, title: spec.title, scheme: spec.scheme, head: null, kit, skipped: null, unshot: null, boot: null, once: [], shots: [], found: [], gone: [], goneSince: null, called: [] };
+  const a: AppNight = { app: spec.app, title: spec.title, scheme: spec.scheme, head: null, kit, clock: PINNED_AT, skipped: null, unshot: null, boot: null, once: [], shots: [], found: [], gone: [], goneSince: null, called: [] };
   if (!existsSync(join(spec.folder, spec.subdir ?? '', 'citadel-app.json'))) return { ...a, skipped: existsSync(spec.folder) ? "its deployed checkout has no citadel-app.json, so Citadel can't start a copy" : 'not deployed yet' };
   try {
     a.head = execFileSync('git', ['-C', spec.folder, 'rev-parse', 'HEAD'], { encoding: 'utf8', timeout: 10_000, stdio: ['ignore', 'pipe', 'ignore'] }).trim();

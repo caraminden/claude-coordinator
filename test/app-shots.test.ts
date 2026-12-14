@@ -317,6 +317,8 @@ test('a page is compared with the newest good picture of it, and laid to what ch
   // A page that lost its link leaves the pictures of that night good.
   assert.equal(nights('b5', { 20: {}, 21: { gone: ['/plan'] } }).shots[0].was, '2026-11-21/demo/a.png');
   assert.equal(nights('b6', {}).shots[0].was, null);
+  // A night shot under another clock (or the real one) is no baseline: the first pinned night is a new one, not a change.
+  assert.deepEqual([nights('b8', { 21: {} }, { clock: 1 }).shots[0].was, nights('b9', { 21: { clock: 1 } }, { clock: 1 }).shots[0].was], [null, '2026-11-21/demo/a.png']);
 });
 
 test('a main page is gone when the newest night that started had it', () => {

@@ -41,6 +41,8 @@ export interface AppNight {
   /** The deployed commit, and Citadel UI's files that night, so a change of layout can be laid to them. */
   head: string | null;
   kit: string | null;
+  /** The fixed time its pages were shown (tools/app-shots/clock.ts); none on a night before there was one. */
+  clock?: number;
   /** Why the app has no shots tonight and that isn't its fault (not deployed, no manifest), or null. */
   skipped: string | null;
   /** The screenshot run itself failed on it, which says nothing about the app: why, or null. */

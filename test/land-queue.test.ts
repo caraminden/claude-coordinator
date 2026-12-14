@@ -279,7 +279,7 @@ test('the stall is timed in real seconds: a 1 s stall gives up no sooner than 1 
 // Citadel's only: the template has no restart lock.
 test("a restart lock that can't be opened gives up at once and says so", () => {
   const state = queueState();
-  writeFileSync(join(state, 'restart.lock'), '', { mode: 0o444 });
+  mkdirSync(join(state, 'restart.lock')); // a folder, not a 0444 file: root opens that (#2726)
   const res = spawnSync('bash', ['-c', `. '${queueLib}'; restart_lock "$1"`, 'x', state], { encoding: 'utf8', timeout: 20_000, env: { ...env, DEPLOY_RESTART_WAIT: '3' } });
   assert.equal(res.status, 1, res.stderr);
   assert.match(res.stderr, /queue: can't open the restart lock \S+\/restart\.lock for writing, so nothing landed or deployed: a person needs to look at it/);

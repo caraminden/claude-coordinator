@@ -299,11 +299,11 @@ export function queueCases(side: QueueSide) {
   test(`${side.name}: a lock that can't be opened gives up at once and says so, not a flock error a second`, async () => {
     const { l, start, stop } = setup(1);
     try {
-      writeFileSync(l.lock, '', { mode: 0o444 });
+      mkdirSync(l.lock); // a folder, not a 0444 file: root opens that (#2726)
       const a = start(1, { env: side.stall });
       assert.equal(await a.exit, 1, a.stderr());
       assert.match(a.stderr(), new RegExp(`queue: can't open the ${lock} \\S+/${basename(l.lock).replace('.', '\\.')} for writing, so ${side.nothing}: a person needs to look at it`));
-      assert.doesNotMatch(a.stderr(), side.quietOpen ? /Bad file descriptor|Permission denied|nothing has moved/ : /Bad file descriptor|nothing has moved/);
+      assert.doesNotMatch(a.stderr(), side.quietOpen ? /Bad file descriptor|Permission denied|Is a directory|nothing has moved/ : /Bad file descriptor|nothing has moved/);
       assert.deepEqual(l.tickets(), []);
       assert.deepEqual(l.served(), []);
     } finally {

@@ -596,7 +596,7 @@ test("a queued restart that can't open the restart lock tells the minions, and r
   const srv = await standIn(() => 201);
   try {
     mkdirSync(join(live, '.git', 'cc-deploy'), { mode: 0o700 });
-    writeFileSync(join(live, '.git', 'cc-deploy', 'restart.lock'), '', { mode: 0o444 });
+    mkdirSync(join(live, '.git', 'cc-deploy', 'restart.lock')); // a folder, not a 0444 file: root opens that (#2726)
     writeFileSync(join(live, '.git', 'cc-deploy', 'reporters'), `${srv.url} tok 7\n`);
     const copy = join(root, 'rlock-deploy.sh');
     cpSync(join(repo, 'tools', 'deploy.sh'), copy);

@@ -27,3 +27,13 @@ test('once a month the run also has the ship pipeline read by a different model'
   assert.match(body, /Model:/, 'the report records its model');
   assert.match(body, /not (for )?pages or templates/i, 'only pipeline files');
 });
+
+test('the monthly read is wired into the rest of the run', () => {
+  const body = loadTemplates().get('area-review')!.body;
+  assert.doesNotMatch(body, /review that area\./, 'the whole-area wording is gone');
+  assert.match(body, /do step 5 first if it is due/, 'a quiet week still does the monthly read');
+  assert.match(body, /step 7 card for those findings alone/, 'a quiet week still files the pipeline findings');
+  assert.match(body, /Reviewed commit: <current main sha>`, `Model:/, 'the pipeline report dates itself and names its model');
+  assert.match(body, /pass `model`/, 'the reviewer gets a model');
+  assert.match(body, /write the report anyway so it dates the next one/, 'no changed pipeline file still writes the report');
+});

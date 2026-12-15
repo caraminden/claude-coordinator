@@ -1064,7 +1064,7 @@ test('switched on, a job waits for its booking on the server, says why, runs in 
     const a = job(env, 'Citadel #9 (cara)', `${touch(join(root, 'book-up'))}; ${waitFor(go)}`);
     await until('it to say why it waits', () => /waiting for room on perigee: no room on perigee: 9 of 9 threads in use/.test(a.err()));
     assert.ok(!existsSync(join(root, 'book-up')), 'it waits for the booking');
-    const wait = readdirSync(dir).find((f) => f.startsWith('wait-'));
+    const wait = readdirSync(dir).find((f) => /^wait-\d+-\d+$/.test(f));
     assert.ok(wait, 'a wait file says it waits');
     assert.equal(readFileSync(join(dir, wait!), 'utf8').split('\n')[3], 'sched');
     await until('it to run once booked', () => existsSync(join(root, 'book-up')));
@@ -1127,7 +1127,7 @@ test("switched on, a job in the file line counts a booked job's slot as taken, a
     await until('the booked job to run', () => existsSync(join(root, 'held-up')));
     // A ship's check or the CI fallback runner: no minion's token, so the file line, with its one slot.
     const b = job({ ...env, COORDINATOR_TOKEN: undefined }, 'CI fallback', touch(bUp));
-    const waitOf = () => readdirSync(dir).find((f) => f.startsWith('wait-'));
+    const waitOf = () => readdirSync(dir).find((f) => /^wait-\d+-\d+$/.test(f));
     await until('the file-line job to wait for a slot', () => {
       const w = waitOf();
       return !!w && readFileSync(join(dir, w), 'utf8').split('\n')[3] === 'slots';

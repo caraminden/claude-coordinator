@@ -1,0 +1,1 @@
+{"file":"test/cloud-helper.test.ts","copies":10,"failed":0,"verdict":"clean","seconds":177,"detail":"burn-in: test/cloud-helper.test.ts: 10 of 10 copies at once passed, in 91 s\nflake-proof: test/cloud-helper.test.ts: 10 clean runs at once under load"}

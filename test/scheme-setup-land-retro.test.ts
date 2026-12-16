@@ -42,8 +42,9 @@ test('a conflict the smoke check finds before the line is one land conflict line
   assert.deepEqual(reasons(join(shared, 'retro-log')), [`land conflict · ticket/1-x onto ${short(r.main, 'main')}: a.txt · before the line`]);
 });
 
-test("a red SMOKE_CMD names its first error line, not a passing summary above it, and the seconds; with no shared folder it goes in .git's land-log", () => {
-  const r = setup('true', { SMOKE_CMD: 'echo "tests: 0 failed so far"; echo "Error: the widget broke" >&2; echo "more noise"; exit 3' });
+// A passing test's name can hold "error" or "fail" (Peek, Dec 5-9): node:test's ✔ lines and TAP's ok lines are skipped.
+test("a red SMOKE_CMD names its first error line, not a passing summary or test above it, and the seconds; with no shared folder it goes in .git's land-log", () => {
+  const r = setup('true', { SMOKE_CMD: 'echo "  ✔ a note written as the error ended a turn (12ms)"; echo "ok 2 - fails fast"; echo "tests: 0 failed so far"; echo "Error: the widget broke" >&2; echo "more noise"; exit 3' });
   r.commit(r.wt, 'b.txt', 'mine\n');
   const res = r.run();
   assert.equal(res.status, 1, res.stderr);
@@ -51,6 +52,11 @@ test("a red SMOKE_CMD names its first error line, not a passing summary above it
   const [line, ...more] = reasons(join(git(r.main, 'rev-parse', '--absolute-git-dir'), 'land-log'));
   assert.match(line, /^smoke · ticket\/1-x · SMOKE_CMD \(exit 3\): Error: the widget broke · \d+s$/);
   assert.deepEqual(more, []);
+  // With no error line, the last line that isn't a pass.
+  const q = setup('true', { SMOKE_CMD: 'echo "it broke"; echo "  ✔ handles errors (3ms)"; exit 3' });
+  q.commit(q.wt, 'b.txt', 'mine\n');
+  assert.equal(q.run().status, 1);
+  assert.match(reasons(join(git(q.main, 'rev-parse', '--absolute-git-dir'), 'land-log'))[0], /SMOKE_CMD \(exit 3\): it broke · \d+s$/);
 });
 
 test('a red check in line names its first error line; one with no output says so', () => {

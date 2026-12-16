@@ -14,19 +14,20 @@ under_of() {
   echo "$u"
 }
 
-# Ship-time merges (#1221, #1418): git with the kit core's driver (tools/land-core.sh --merge, MERGES in land.local.sh) for
-# the files tools/ship-numbers.attributes names: a taken SCHEMA_HISTORY number moves on, MIGRATIONS lines and Layout rows
-# both added stay, counts add up, the prompt baseline is main's, and the type baseline too when a
-# commit only lowered it. The rest conflicts as before. <main side>: ours for merge-tree and a rebase, theirs for --build's
-# merge of main. A tools/ without the core (mid-rebase) renumbers only.
+# Ship-time merges (#1221, #1418): git with the kit core's driver (tools/land-core.sh --merge, MERGES in land.local.sh) on
+# tools/ship-numbers.attributes's files: a taken SCHEMA_HISTORY number moves on, both sides' MIGRATIONS lines and Layout
+# rows stay, counts add up, the prompt baseline (and a lowered type baseline) is main's; the rest conflicts as before.
+# <main side>: ours for merge-tree and a rebase, theirs for --build's merge of main. No core (mid-rebase): renumbers only.
 numbers_git() {
   local side=$1 over=()
   shift
   [ -z "${regen_attrs-}" ] || over=("${regen_over[@]}") # a Regenerate ship's stand-ins for the repo's own drivers
   git -c "core.attributesFile=${regen_attrs:-$tools/ship-numbers.attributes}" -c "merge.citadel-regen.name=land.sh: a Regenerate file, made again after the rebase" -c merge.citadel-regen.driver=true \
     -c "merge.citadel-numbers.name=land.sh's ship-time merges" \
-    -c "merge.citadel-numbers.driver=if [ -f '$tools/land-core.sh' ]; then CITADEL_TOOLS='$tools' bash '$tools/land-core.sh' --merge $side %O %A %B %P %L; elif [ -f '$tools/ship-numbers.ts' ]; then '$tools/citadel-node' --no-warnings '$tools/ship-numbers.ts' merge $side %O %A %B; else git merge-file %A %O %B; fi" "${over[@]}" "$@"
+    -c "merge.citadel-numbers.driver=if [ -f '$tools/land-core.sh' ]; then CITADEL_TOOLS='$tools' bash '$tools/land-core.sh' --merge $side %O %A %B %P %L; elif [ -f '$tools/ship-numbers.ts' ]; then '$tools/citadel-node' --no-warnings '$tools/ship-numbers.ts' merge $side %O %A %B; else git merge-file %A %O %B; fi" "${top_over[@]}" "${over[@]}" "$@"
 }
+# drv_top <driver command>: it run from $LAND_TOP, %O %A %B whole (trial()'s scratch folder hid a relative one: Peek, Dec 9)
+drv_top() { local c=$1 p; for p in O A B; do c=${c//\'%$p\'/%$p} c=${c//\"%$p\"/%$p} c=${c//%$p/\"\$land_d\"/%$p}; done; printf '%s' "land_d=\$PWD; [ -z \"\${LAND_TOP:-}\" ] || { unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE; cd \"\$LAND_TOP\"; } && $c"; }
 
 # A src/db.ts conflict the driver couldn't sort out: the number to take, from <onto>'s history.
 number_hint() {
@@ -46,9 +47,10 @@ conflict_fix() {
 
 # <onto>: git merge-tree's trial of that rebase. 1 on a conflict, its files in $mt_files.
 trial() {
-  local out rc=0 at gd
+  local out rc=0 at gd k top_over=()
   mt_files=''
   gd=$(git rev-parse --absolute-git-dir) && at=$(attrs_of "$1") || return 0
+  while read -r k; do top_over+=(-c "$k=$(drv_top "$(git config --get "$k")")"); done < <(git config --name-only --get-regexp '^merge\..*\.driver$')
   out=$(top=$(git rev-parse --show-toplevel) && cd "$at" && LAND_TOP=$top GIT_INDEX_FILE=$at/.index numbers_git ours --git-dir="$gd" --work-tree="$at" merge-tree --write-tree --name-only --no-messages ${under:+"--merge-base=$under"} "$1" HEAD 2>/dev/null) || rc=$?
   rm -rf "$at"
   [ "$rc" = 1 ] || return 0

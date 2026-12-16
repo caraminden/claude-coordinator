@@ -10,7 +10,7 @@
 # is stopped loses its place).
 #   tools/land.sh --check   only says whether the rebase onto main would conflict (exit 3, naming the files), changing
 #       nothing; Citadel's hand_off_land runs it first. While others are ahead in line, each move of main is checked
-#       the same way, and a conflict leaves the line at once.
+#       the same way, and a conflict leaves the line at once. A repo's merge drivers run from its top, as in a rebase.
 #   tools/land.sh --verify  the full check and CI on HEAD, a commit already on main, out of line and without the land
 #       lock: Citadel's fast mode runs it behind the lands. It prints "verify: green", or "verify: failing <id>" for
 #       each failure land_failures finds (below) and "verify: red"; exit 0 green, 1 red, 75 CI gave no verdict.
@@ -239,13 +239,13 @@ retro_log() { (
   [ -e "$dir/land.md" ] || printf '%s\n\n' '# Retro log: land.sh' "Written by the scheme's tools/land.sh (no session id, so one file per day). A line per refusal naming why, before the timing line: land conflict (the conflicted files, and where: at hand-off, before the line or in line), smoke (what the quick checks before the line caught: its first error line, in seconds), check (the check or the guards red in line: its first error line), ci red (the commit and CI's first error line), else refused (the refusal's first words). A timing line per landing that got in line, landed or not. Phase times in whole seconds, - for a phase never reached: line (waiting in line for the lock, or for its batch to reach the front), rebase (the rebase and the check), ci-queue (until a runner took the job), ci-run (until CI's verdict; for a batch member riding another's run, from its batch reaching the front until the batch was green)." >>"$dir/land.md"
   printf -- '- %sZ · %s\n' "$(date -u +%T)" "$1" >>"$dir/land.md"
 ) >/dev/null 2>&1 || true; } # || true inside: a full disk under set -e mustn't stop the refusal it explains
-# first_error: the first line on stdin that reads as an error (not a "0 failed" summary), else its last non-empty line,
-# trimmed to 200 characters ("no output" for none): what a refusal's retro line names.
+# first_error: the first line on stdin that reads as an error (not a "0 failed" summary, nor a test's ✔ or ok pass line),
+# else its last non-empty line, trimmed to 200 characters ("no output" for none): what a refusal's retro line names.
 first_error() {
   local all l
   all=$(cat) || true
-  l=$(grep -aEi 'error|fail|not ok|panic|exception|traceback|✖' <<<"$all" | grep -avEi '(fail|error)[a-z]*[: ]+0([^0-9]|$)|(^|[^0-9])0 (fail|error)' | head -n 1) || true
-  [ -n "$l" ] || l=$(grep -a '[^[:space:]]' <<<"$all" | tail -n 1) || true
+  l=$(grep -aEi 'error|fail|not ok|panic|exception|traceback|✖' <<<"$all" | grep -avEi '(fail|error)[a-z]*[: ]+0([^0-9]|$)|(^|[^0-9])0 (fail|error)|^[[:space:]]*(✔|ok )' | head -n 1) || true
+  [ -n "$l" ] || l=$(grep -a '[^[:space:]]' <<<"$all" | grep -avE '^[[:space:]]*(✔|ok )' | tail -n 1) || true
   l=${l#land: } l=${l#"${l%%[![:space:]]*}"}
   l=${l:-no output}
   echo "${l:0:200}"
@@ -570,9 +570,7 @@ merge_driver() {
 if [ "${1:-}" = --merge ]; then
   [ $# = 6 ] || [ $# = 7 ] || exit 2 # a 7th: git's %L, the path's conflict-marker-size
   shift
-  # trial()'s merge-tree runs in a scratch folder (attrs_of): its files made whole, the hook runs from the repo's top and
-  # finds the repo as it does in the rebase.
-  if [ -n "${LAND_TOP:-}" ]; then
+  if [ -n "${LAND_TOP:-}" ]; then # trial()'s merge-tree, as drv_top's
     for p in 2 3 4; do [[ ${!p} == /* ]] || set -- "${@:1:p-1}" "$PWD/${!p}" "${@:p+1}"; done
     unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
     cd "$LAND_TOP" || exit 1
@@ -581,7 +579,10 @@ if [ "${1:-}" = --merge ]; then
 fi
 # land_git <side> <git args>: git with the driver on (side as above). The worktree's own land.sh and land.local.sh
 # change under a rebase, so git runs a copy of both as they were when this landing started.
-merge_dir='' regen_over=() # regen_over: a Regenerate ship's stand-ins for the repo's own merge drivers
+merge_dir='' regen_over=() top_over=() # a Regenerate ship's stand-ins for the repo's own merge drivers; trial()'s for all
+# drv_top <a driver's command>: it, run from the repo's top when LAND_TOP is set (trial()'s merge-tree runs drivers in its
+# scratch folder, where a relative one isn't found: Peek, Dec 9), the files git names it (%O %A %B, relative) made whole.
+drv_top() { local c=$1 p; for p in O A B; do c=${c//\'%$p\'/%$p} c=${c//\"%$p\"/%$p} c=${c//%$p/\"\$land_d\"/%$p}; done; printf '%s' "land_d=\$PWD; [ -z \"\${LAND_TOP:-}\" ] || { unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE; cd \"\$LAND_TOP\"; } && $c"; }
 if [ -n "$MERGES" ]; then
   merge_dir=$(git rev-parse --absolute-git-dir)/land-merge
   mkdir -p "$merge_dir"
@@ -597,11 +598,11 @@ fi
 land_git() {
   local side=$1
   shift
-  if [ -z "$merge_dir" ]; then git "$@"; return; fi
+  if [ -z "$merge_dir" ]; then git "${top_over[@]}" "$@"; return; fi
   git -c "core.attributesFile=$merge_dir/attributes" -c "merge.land-ship.name=land.sh's ship-time merges" \
     -c "merge.land-ship.driver=bash '$merge_dir/land.sh' --merge $side %O %A %B %P %L" \
     -c "merge.land-regen.name=land.sh: a Regenerate file, made again after the rebase" -c merge.land-regen.driver=true \
-    "${regen_over[@]}" "$@"
+    "${top_over[@]}" "${regen_over[@]}" "$@"
 }
 
 # Lanes (the header at LANES). lane_of <base> <commit> <map's revision> [<path to leave out>]: prints "<lane> <the path
@@ -1347,9 +1348,8 @@ prep_say() {
   say "prep: $branch will conflict with $Q_PREDNAME once $Q_PREDNAME ships; conflicted files: ${files:-none named}; record the fix against $1 from $base to $pre"
 }
 # <onto>: a scratch folder holding <onto>'s .gitattributes files (nested ones too), printed, for trial()'s merge-tree to
-# run in. git reads attributes from the worktree it runs in, then its index, and git before 2.40 ignores attr.tree, which
-# read the branch's there (#2071): so trial() runs it in this folder with an empty index, and every git reads <onto>'s
-# as the rebase onto it will. Removed after the trial.
+# run in with an empty index, so git reads <onto>'s as the rebase onto it will: git reads attributes from its worktree,
+# then its index, and git before 2.40 ignores attr.tree (#2071). Removed after the trial.
 attrs_of() {
   local d m o p
   d=$(mktemp -d "${TMPDIR:-/tmp}/land-attrs.XXXXXX") && d=$(cd "$d" && pwd -P) || return 1
@@ -1364,9 +1364,10 @@ attrs_of() {
 # trial <onto> <commit>: git merge-tree's trial of that commit's rebase onto <onto> (from $under, with land_under). 1 on a
 # conflict, its files (comma-separated) in $mt_files; a git that can't tell (exit 2 and up) counts as clean.
 trial() {
-  local out rc=0 at gd
+  local out rc=0 at gd k top_over=()
   mt_files=''
   gd=$(git rev-parse --absolute-git-dir) && at=$(attrs_of "$1") || return 0
+  while read -r k; do top_over+=(-c "$k=$(drv_top "$(git config --get "$k")")"); done < <(git config --name-only --get-regexp '^merge\..*\.driver$')
   out=$(top=$(git rev-parse --show-toplevel) && cd "$at" && LAND_TOP=$top GIT_INDEX_FILE=$at/.index land_git ours --git-dir="$gd" --work-tree="$at" merge-tree --write-tree --name-only --no-messages ${under:+"--merge-base=$under"} "$1" "$2" 2>/dev/null) || rc=$?
   rm -rf "$at"
   [ "$rc" = 1 ] || return 0
@@ -1455,15 +1456,14 @@ fi
 # merge or -merge on one (the binary macro too: git picks those by no name), still stops, and a hand edit to a declared
 # file is lost when $BRANCH changed it too: declare only what the command writes.
 regen_cmds=() regen_pats=()
-# regen_overrides <attribute> <trees...>: regen_over's git -c settings, one per merge driver the .gitattributes files in
-# those trees and info/attributes name. git expands each as it would the driver: it keeps %A for a file <attribute> is
-# set on and runs the driver as configured on any other (git's own text, union or binary merge when none is). Twin:
-# Citadel's tools/land/rebase.sh.
+# regen_overrides <attribute> <trees...>: regen_over's git -c settings, one per merge driver those trees' .gitattributes
+# and info/attributes name: it keeps %A for a file <attribute> is set on, else runs the driver as configured (git's own
+# text, union or binary merge when none is; a repo's by drv_top). Twin: Citadel's tools/land/rebase.sh.
 regen_overrides() {
   local attr=$1 t m o p d c
   shift
   while read -r d; do
-    c=$(git config --get "merge.$d.driver") || case $d in
+    c=$(git config --get "merge.$d.driver") && c=$(drv_top "$c") || case $d in
       binary) c=false ;;
       union) c='git merge-file --union --marker-size=%L %A %O %B' ;;
       *) c='git merge-file --marker-size=%L %A %O %B' ;;

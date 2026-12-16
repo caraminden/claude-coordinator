@@ -19,7 +19,7 @@ Read these, one Sonnet Grunt per source. Each Grunt returns counts and minion nu
 2. Citadel's process digests since then that cover this scheme, and their "Fix scoreboard" tables: {citadel_shared}/reports/process-digest-*.md (read them in place).
 3. The last retro and the ledger, in the retro folder CLAUDE.md's Project facts name (docs/retros/ if none). Its fixes are what this retro checks.
 4. People's corrections in this scheme's chats over the window (strikes, "no", "I said", "again").
-5. This scheme's ship lessons over the window (`ship_lessons` with `days` covering it, `taken: true`): the lines each minion wrote at hand-off on what its brief or the docs missed. Since hand-offs carry them, most friction lands here and few self-reviews write a `Process:` line (Citadel, Nov 30 to Dec 16: 169 lessons against 10 process lines). Count the repeats: a tool, file or limit three or more lessons name.
+5. This scheme's ship lessons over the window (`ship_lessons` with `days` covering it, `taken: true`): the lines each minion wrote at hand-off on what its brief or the docs missed. Since hand-offs carry them, most friction lands here and few self-reviews write a `Process:` line (Citadel, Nov 30 to Dec 16: 147 lessons against 10 process lines). It returns at most 200, newest first: when you get 200, the window is cut, so say so and give the oldest date it reached. Count the repeats: a tool, file or limit three or more lessons name.
 
 Then follow citadel:retro's steps:
 1. Write <YYYY-MM>.md in that retro folder.

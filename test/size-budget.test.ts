@@ -157,7 +157,12 @@ export function overShipLimits(sizes: Record<string, { bytes: number; long: numb
 const shipHere = existsSync(join(root, 'tools/land.sh'));
 
 test('the ship script and its parts are within their byte limits, in total, and in lines past 160 characters', () => {
-  if (shipHere) assert.deepEqual(overShipLimits(shipSizes()), [], 'move code into a part, or cut it; raising a limit needs the decision quoted beside it');
+  if (shipHere)
+    assert.deepEqual(
+      overShipLimits(shipSizes()),
+      [],
+      'over a limit: ask to raise it by what you add on the go card a ship-script change needs anyway (high risk by file), and quote the go beside it; move code into a part only when it reads better there, not trimming working code to fit (docs/retros/2026-11-30-12-16.md, fix 2)',
+    );
 });
 
 test('the ship limits fail a file, a new part, the total and long lines past their limits, and pass at them', () => {

@@ -81,7 +81,8 @@ goes on working out what was meant. Eight parts, in this order, cut that down.
    (SHIP_LIMITS in the same test: each file, total, long lines); `node tools/size-room.ts` shows line room only, so
    check a ship script's byte room with `wc -c tools/land.sh tools/land/*.sh`. The minion runs both before its
    hand-off. Name each file with under ~200 lines (~1,000 bytes for a ship script) of room and say:
-   new code goes in a new module, or budget a limit-raise card (a ship script's needs a person's quoted go).
+   new code goes in a new module, or budget a limit-raise card (a ship script's needs a person's quoted go; ask it on
+   the ship card the change needs anyway, rather than trimming working code to fit).
    Minions sealed on the same leader can't show up in `who-touches` yet. When two will edit the same
    files (README.md's Layout table, a design-system page), say which ships second and rebases, naming the
    file: `handoff-overlap` (below) finds the pairs that don't.

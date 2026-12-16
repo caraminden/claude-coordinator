@@ -47,7 +47,9 @@ Create either file when it is first needed.
    own land.sh also writes likely flakes there (`flake` lines: a test file that failed in the
    ship or deploy run and passed alone, with the load average); a scheme's (the kit's template)
    writes instead a `check` or `ci red` line with the first error line of a red check or CI,
-   or `refused` with the refusal's first words. Each finding cites one of these,
+   or `refused` with the refusal's first words. The lines minions write at hand-off (`hand_off_land`'s
+   `learned`) are the ship lessons queue, read with the `ship_lessons` tool: since hand-offs carry them, most
+   friction is there, not in `process` lines. Each finding cites one of these,
    so it reads "the citadel:check-runner was briefed without the test filter and ran the slow
    suite three times", never "checks felt slow". In the gathering, use a subagent and keep
    only what it concludes.

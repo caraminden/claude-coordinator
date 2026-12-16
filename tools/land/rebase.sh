@@ -15,7 +15,7 @@ regen_overrides() {
   local attr=$1 t m o p d c
   shift
   while read -r d; do
-    c=$(git config --get "merge.$d.driver") || case $d in
+    c=$(git config --get "merge.$d.driver") && c=$(drv_top "$c") || case $d in
       binary) c=false ;;
       union) c='git merge-file --union --marker-size=%L %A %O %B' ;;
       *) c='git merge-file --marker-size=%L %A %O %B' ;;

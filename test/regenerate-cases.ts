@@ -7,7 +7,7 @@
 // has stays in that side's file.
 import assert from 'node:assert/strict';
 import type { SpawnSyncReturns } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
@@ -143,6 +143,25 @@ export function regenerateCases(side: Side) {
     assert.equal(show(r, 'notes.md'), 'note\nmain\nnote\nbranch', 'the repo-registered driver merged the undeclared file');
     assert.equal(show(r, 'log.md'), 'a\nc\nb', 'the built-in union driver merged the undeclared file');
     assert.equal(git(r.wt, 'status', '--porcelain'), '');
+  });
+
+  // git runs a driver from the folder it merges in, and the early check's is a scratch one (Peek, Dec 9: a driver given
+  // as tools/<script> counted every clash in its file as a conflict there): it runs from the repo's top, as in the rebase.
+  test(`${side.name}: a repo driver given as a relative command merges in the hand-off check and the ship`, () => {
+    const r = side.setup();
+    git(r.main, 'config', 'merge.rel.driver', 'tools/both.sh %O %A %B');
+    write(git, r.main, { 'notes.md': 'note\n', 'tools/both.sh': 'cat "$3" >>"$2"\n', '.gitattributes': 'notes.md merge=rel\n' }, 'base files');
+    chmodSync(join(r.main, 'tools/both.sh'), 0o755);
+    git(r.main, 'commit', '-qam', 'the driver runs');
+    git(r.wt, 'merge', '-q', '--ff-only', 'main');
+    write(git, r.wt, { 'notes.md': 'note\nbranch\n' }, '#1: a note');
+    write(git, r.main, { 'notes.md': 'note\nmain\n' }, 'main: a note');
+    const check = r.check();
+    assert.equal(check.status, 0, check.stderr);
+    assert.doesNotMatch(check.stdout + check.stderr, /conflict/, 'merge-tree merged it, with no rebase to fall back on');
+    const res = r.run();
+    assert.equal(res.status, 0, res.stderr);
+    assert.equal(show(r, 'notes.md'), 'note\nmain\nnote\nbranch', 'the driver merged it');
   });
 
   // Made again on main with no conflict at all, and an unchanged result adds no commit.

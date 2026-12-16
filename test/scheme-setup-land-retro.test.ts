@@ -42,8 +42,9 @@ test('a conflict the smoke check finds before the line is one land conflict line
   assert.deepEqual(reasons(join(shared, 'retro-log')), [`land conflict · ticket/1-x onto ${short(r.main, 'main')}: a.txt · before the line`]);
 });
 
-test("a red SMOKE_CMD names its first error line, not a passing summary above it, and the seconds; with no shared folder it goes in .git's land-log", () => {
-  const r = setup('true', { SMOKE_CMD: 'echo "tests: 0 failed so far"; echo "Error: the widget broke" >&2; echo "more noise"; exit 3' });
+// A passing test's name can hold "error" or "fail" (Peek, Dec 5-9): node:test's ✔ lines and TAP's ok lines are skipped.
+test("a red SMOKE_CMD names its first error line, not a passing summary or test above it, and the seconds; with no shared folder it goes in .git's land-log", () => {
+  const r = setup('true', { SMOKE_CMD: 'echo "  ✔ a note written as the error ended a turn (12ms)"; echo "ok 2 - fails fast"; echo "tests: 0 failed so far"; echo "Error: the widget broke" >&2; echo "more noise"; exit 3' });
   r.commit(r.wt, 'b.txt', 'mine\n');
   const res = r.run();
   assert.equal(res.status, 1, res.stderr);

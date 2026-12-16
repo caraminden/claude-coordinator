@@ -245,7 +245,7 @@ first_error() {
   local all l
   all=$(cat) || true
   l=$(grep -aEi 'error|fail|not ok|panic|exception|traceback|✖' <<<"$all" | grep -avEi '(fail|error)[a-z]*[: ]+0([^0-9]|$)|(^|[^0-9])0 (fail|error)|^[[:space:]]*(✔|ok )' | head -n 1) || true
-  [ -n "$l" ] || l=$(grep -a '[^[:space:]]' <<<"$all" | tail -n 1) || true
+  [ -n "$l" ] || l=$(grep -a '[^[:space:]]' <<<"$all" | grep -avE '^[[:space:]]*(✔|ok )' | tail -n 1) || true
   l=${l#land: } l=${l#"${l%%[![:space:]]*}"}
   l=${l:-no output}
   echo "${l:0:200}"
@@ -582,7 +582,7 @@ fi
 merge_dir='' regen_over=() top_over=() # a Regenerate ship's stand-ins for the repo's own merge drivers; trial()'s for all
 # drv_top <a driver's command>: it, run from the repo's top when LAND_TOP is set (trial()'s merge-tree runs drivers in its
 # scratch folder, where a relative one isn't found: Peek, Dec 9), the files git names it (%O %A %B, relative) made whole.
-drv_top() { local c=${1//%O/\"\$land_d\"/%O}; c=${c//%A/\"\$land_d\"/%A}; printf '%s' "land_d=\$PWD; [ -z \"\${LAND_TOP:-}\" ] || { unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE; cd \"\$LAND_TOP\"; } && ${c//%B/\"\$land_d\"/%B}"; }
+drv_top() { local c=$1 p; for p in O A B; do c=${c//\'%$p\'/%$p} c=${c//%$p/\"\$land_d\"/%$p}; done; printf '%s' "land_d=\$PWD; [ -z \"\${LAND_TOP:-}\" ] || { unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE; cd \"\$LAND_TOP\"; } && $c"; }
 if [ -n "$MERGES" ]; then
   merge_dir=$(git rev-parse --absolute-git-dir)/land-merge
   mkdir -p "$merge_dir"

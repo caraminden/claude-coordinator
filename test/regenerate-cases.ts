@@ -146,10 +146,11 @@ export function regenerateCases(side: Side) {
   });
 
   // git runs a driver from the folder it merges in, and the early check's is a scratch one (Peek, Dec 9: a driver given
-  // as tools/<script> counted every clash in its file as a conflict there): it runs from the repo's top, as in the rebase.
+  // as tools/<script> counted every clash in its file as a conflict there): it runs from the repo's top, as in the rebase,
+  // quoted placeholders and all.
   test(`${side.name}: a repo driver given as a relative command merges in the hand-off check and the ship`, () => {
     const r = side.setup();
-    git(r.main, 'config', 'merge.rel.driver', 'tools/both.sh %O %A %B');
+    git(r.main, 'config', 'merge.rel.driver', `tools/both.sh '%O' %A "%B"`);
     write(git, r.main, { 'notes.md': 'note\n', 'tools/both.sh': 'cat "$3" >>"$2"\n', '.gitattributes': 'notes.md merge=rel\n' }, 'base files');
     chmodSync(join(r.main, 'tools/both.sh'), 0o755);
     git(r.main, 'commit', '-qam', 'the driver runs');

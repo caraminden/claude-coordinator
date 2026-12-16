@@ -52,6 +52,11 @@ test("a red SMOKE_CMD names its first error line, not a passing summary or test 
   const [line, ...more] = reasons(join(git(r.main, 'rev-parse', '--absolute-git-dir'), 'land-log'));
   assert.match(line, /^smoke · ticket\/1-x · SMOKE_CMD \(exit 3\): Error: the widget broke · \d+s$/);
   assert.deepEqual(more, []);
+  // With no error line, the last line that isn't a pass.
+  const q = setup('true', { SMOKE_CMD: 'echo "it broke"; echo "  ✔ handles errors (3ms)"; exit 3' });
+  q.commit(q.wt, 'b.txt', 'mine\n');
+  assert.equal(q.run().status, 1);
+  assert.match(reasons(join(git(q.main, 'rev-parse', '--absolute-git-dir'), 'land-log'))[0], /SMOKE_CMD \(exit 3\): it broke · \d+s$/);
 });
 
 test('a red check in line names its first error line; one with no output says so', () => {

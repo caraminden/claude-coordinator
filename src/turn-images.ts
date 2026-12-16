@@ -46,6 +46,18 @@ export async function loadImages(paths: unknown, dataDir: string, caps: { maxByt
   return out;
 }
 
+/** Whether a file starts like a png, jpeg or webp: a media ref from the app's data folder must be one (#2737). */
+export async function isImage(path: string): Promise<boolean> {
+  const f = await fs.open(path, 'r');
+  try {
+    const b = Buffer.alloc(12);
+    await f.read(b, 0, 12, 0);
+    return ['png', 'jpeg', 'webp'].includes(sniff(b) ?? '');
+  } finally {
+    await f.close();
+  }
+}
+
 /** The decoder to force, by the file's first bytes: magick otherwise picks one from the content (SVG and MVG can read other files). */
 function sniff(b: Buffer): string | null {
   if (b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return 'png';

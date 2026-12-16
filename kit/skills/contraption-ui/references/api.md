@@ -489,12 +489,16 @@ their money, and drawing in code is the default everywhere else.
 **Where files go.** Each (contraption, person) has a media folder on the Citadel server. A tool's
 `out` is a path inside it (`frost-alert.png`, `auras/frost-2.png`), and `image` and `refs` name files
 already there, so a later turn in any session can edit an earlier take. They can also name an image
-of your own: an absolute path inside your `DATA_DIR` (png, jpg or webp by its ending, like
-`$DATA_DIR/uploads/cara/arm.jpg` with `DATA_DIR` filled in; a relative path is always the media folder's).
-Symlinks and `..` are resolved first, and a path that lands outside both is refused (`bad_request`),
-as `images` are. Put the path in the prompt and tell the agent to pass it in `refs` (or `image`): the
-Codex and Gemini tools copy it into their run like a media-folder file, at most 5 refs and 40 MB in
-all; OpenRouter's take 8, each at most 20 MB. Results still go only to the media folder (tested, #2737). Each file gets a
+of your own: an absolute path inside your `DATA_DIR`, like `$DATA_DIR/uploads/cara/arm.jpg` with
+`DATA_DIR` filled in (unlike `images`, a relative path is always the media folder's, and never climbs
+out of it). Its name must end in .png, .jpg, .jpeg or .webp and its bytes must be one of those.
+Symlinks and `..` are resolved first, and a path that lands outside both folders is refused
+(`bad_request`), as `images` are. Put the path in the prompt and tell the agent to pass it in `refs` (or
+`image`): the Codex and Gemini tools copy it into their run like a media-folder file (at most 5 refs),
+OpenRouter's send it (at most 8, each up to 20 MB), and either way 40 MB in all, `images`' cap. Any
+person's turn of your app can read any image in your `DATA_DIR` this way, as any `images` path can:
+keep files one person mustn't see another use outside it. Results still go only to the media folder
+(tested, #2737). Each file gets a
 `<file>.json` note beside it (prompt, model, cost). With your key, for a person your app is enabled
 for (`400` bad `person`, `403` not enabled):
 

@@ -4,13 +4,14 @@
 // the request goes out, so a call that could pass the person's cap is refused before any money moves.
 import { existsSync, lstatSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { basename, dirname, extname, join, resolve, sep } from 'node:path';
+import { basename, dirname, extname, isAbsolute, join, resolve, sep } from 'node:path';
 import { fileType, resolveFile } from './artifacts.ts';
 import type { Credentials } from './credentials.ts';
 import type { OpenrouterCallKind, Store } from './db.ts';
 import { HttpError } from './http.ts';
 import { matteBlackOff } from './png-matte.ts';
 import { pacific } from './pacific.ts';
+import { isImage, MAX_IMAGE_BYTES } from './turn-images.ts';
 
 type Fetch = typeof fetch;
 
@@ -427,7 +428,12 @@ export class OpenRouter {
     const inputs = [...(name === 'edit_image' ? [args.image] : []), ...(Array.isArray(args.refs) ? args.refs : args.refs === undefined ? [] : [args.refs])];
     if (name === 'edit_image' && typeof args.image !== 'string') throw new HttpError(400, 'image is the file to edit');
     if (inputs.length > 8) throw new HttpError(400, 'At most 8 reference images');
-    const refs = await Promise.all(inputs.map((p) => inputImage(p, ctx.inputRoots ?? ctx.roots, place)));
+    // inputRoots (a contraption turn's): a relative path stays in roots, only an absolute one reaches the others, and those
+    // files must really be images, within a turn's images cap in all (src/turn-images.ts).
+    const read = await Promise.all(inputs.map((p) => inputImage(p, ctx.inputRoots && typeof p === 'string' && isAbsolute(p) ? ctx.inputRoots : ctx.roots, place, !!ctx.inputRoots)));
+    const bytes = read.reduce((n, r) => n + r.bytes, 0);
+    if (ctx.inputRoots && bytes > MAX_IMAGE_BYTES) throw new HttpError(413, `Reference images too big: the total size cap is ${MAX_IMAGE_BYTES} bytes, these are ${bytes}`);
+    const refs = read.map((r) => r.url);
     const svg = extname(out).toLowerCase() === '.svg';
     const model = args.model ?? (svg ? MODELS.vector : MODELS.image);
     const endpoints = await this.imageEndpoints(model);
@@ -679,13 +685,14 @@ export function writeOutput(file: string, bytes: Buffer, note: object) {
 }
 
 /** An input image as a data URL: a png, jpeg or webp inside the roots. */
-async function inputImage(path: unknown, roots: string[], place: string): Promise<string> {
+async function inputImage(path: unknown, roots: string[], place: string, sniff = false): Promise<{ url: string; bytes: number }> {
   if (typeof path !== 'string') throw new HttpError(400, 'Images to read are file paths');
   const found = await resolveFile(path, roots[0], roots, INPUT_IMAGE);
   if (!found) throw new HttpError(400, `${path}: no png, jpeg or webp there inside ${place}`);
   if (found.size > MAX_INPUT_BYTES) throw new HttpError(400, `${path} is over 20 MB`);
+  if (sniff && !(await isImage(found.file))) throw new HttpError(400, `${path} isn't a png, jpeg or webp image`);
   const ext = extname(found.file).slice(1).toLowerCase();
-  return `data:image/${ext === 'jpg' ? 'jpeg' : ext};base64,${(await readFile(found.file)).toString('base64')}`;
+  return { url: `data:image/${ext === 'jpg' ? 'jpeg' : ext};base64,${(await readFile(found.file)).toString('base64')}`, bytes: found.size };
 }
 
 export const _test = { outPath, target };

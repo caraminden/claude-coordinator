@@ -38,6 +38,7 @@ export interface TurnRequest {
   keep?: boolean;
   images?: string[];
   media?: boolean;
+  mediaTools?: string[];
   timeoutSec?: number;
 }
 
@@ -571,6 +572,10 @@ export async function startFakeCitadel(opts: FakeOptions): Promise<FakeCitadel> 
   async function turn(req: IncomingMessage, res: ServerResponse) {
     const b = (await body(req, res, 4_000_000)) as TurnRequest | undefined;
     if (b === undefined) return;
+    // Like Citadel, an unknown media tool is a plain 400 before the stream opens.
+    const tools = ['generate_image', 'edit_image', 'generate_audio', 'generate_speech', 'generate_image_codex', 'generate_image_gemini'];
+    const m = b?.mediaTools;
+    if (m !== undefined && (!Array.isArray(m) || !m.length || m.length > tools.length || m.some((t) => !tools.includes(t)))) return fail(res, 400, `mediaTools is a list of 1 to ${tools.length} of ${tools.join(', ')}`);
     // From here on, like Citadel, every outcome is an event on a 200 stream.
     res.writeHead(200, { 'content-type': 'text/event-stream' });
     const send = (event: string, data: unknown) => void res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
@@ -690,8 +695,7 @@ export async function startFakeCitadel(opts: FakeOptions): Promise<FakeCitadel> 
     if (b.agents !== undefined && b.agents !== false && !(b.agents && typeof b.agents === 'object')) return 'agents is false or { max, model }';
     if (b.blind && b.keep) return 'keep cannot be used with blind';
     if (b.images !== undefined && (!Array.isArray(b.images) || b.images.length > 8)) return 'images is at most 8 paths';
-    const tools = ['generate_image', 'edit_image', 'generate_audio', 'generate_speech', 'generate_image_codex', 'generate_image_gemini'];
-    if (b.mediaTools !== undefined && (b.media !== true || !Array.isArray(b.mediaTools) || !b.mediaTools.length || b.mediaTools.some((t) => !tools.includes(t as string)))) return `mediaTools is a list of ${tools.join(', ')}, with media: true`;
+    if (b.mediaTools !== undefined && b.media !== true) return 'mediaTools needs media: true';
     return null;
   }
 

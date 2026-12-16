@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { chmodSync, mkdirSync, symlinkSync, unlinkSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { after, test } from 'node:test';
 import { CODEX_TOOL, GEMINI_TOOL, listMedia, mcpMessage, mediaAllow, MEDIA_KEEP_MS, MEDIA_TOOL_LIST, mediaDir, mediaFile, mediaTools, runMediaTool, sweepMedia, type CodexAt } from '../src/contraption-media.ts';
 import { HttpError } from '../src/http.ts';
@@ -266,7 +266,10 @@ test("#2737: a turn's mediaTools offers only those tools; another is refused bef
   // generate_image alone, not the codex and gemini tools' own names.
   const openRouterImage = /\bgenerate_image(?!_)/;
   assert.doesNotMatch(mediaTools(turn)[0].description, openRouterImage, 'no fallback the turn was not given');
-  assert.doesNotMatch(mediaTools({ ...turn, allow: [GEMINI_TOOL] })[0].description, openRouterImage);
+  assert.doesNotMatch(mediaTools({ ...turn, allow: [GEMINI_TOOL] })[0].description, /\bgenerate_image(?!_gemini)/, 'nor Codex for transparency');
+  assert.match(mediaTools({ ...turn, allow: [GEMINI_TOOL, CODEX_TOOL] })[1].description, /use generate_image_codex for one/);
+  assert.doesNotMatch(mediaTools({ ...turn, allow: ['generate_image', CODEX_TOOL] })[1].description, /generate_audio/, 'sound only when it is offered');
+  assert.match(mediaTools({ ...turn, allow: ['generate_audio', 'generate_image', CODEX_TOOL, GEMINI_TOOL] })[2].description, /sound to generate_audio.*use generate_image_gemini, else generate_image\./);
   assert.deepEqual(
     mediaTools({ ...turn, allow: [GEMINI_TOOL, 'generate_image', CODEX_TOOL] }).map((t) => t.name),
     ['generate_image', CODEX_TOOL, GEMINI_TOOL],
@@ -309,7 +312,8 @@ test("#2737: refs and edit_image's image take an image from the app's own DATA_D
   const codex: CodexAt = { container: 'citadel-claude-4', turnsDir, env: {}, tripwire: {}, ensure: async () => {}, podman: join(bin, 'podman') };
   const appData = join(root, 'apps', 'tattoo');
   mkdirSync(join(appData, 'uploads', 'cara'), { recursive: true });
-  writeFileSync(join(appData, 'uploads', 'cara', 'arm.jpg'), 'ARM PHOTO');
+  writeFileSync(join(appData, 'uploads', 'cara', 'arm.jpg'), Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.from('ARM PHOTO')]));
+  writeFileSync(join(appData, 'fake.png'), 'not an image at all');
   writeFileSync(join(appData, 'notes.txt'), 'not an image');
   const outside = join(root, 'apps', 'other.png');
   writeFileSync(outside, 'OTHER APP');
@@ -321,9 +325,11 @@ test("#2737: refs and edit_image's image take an image from the app's own DATA_D
   const r = await runMediaTool(null as never, root, turn, CODEX_TOOL, { prompt: 'make it real', out: 'real.png', refs: [photo] });
   assert.equal(r.isError, false, r.text);
   const ran = JSON.parse(readFileSync(log, 'utf8'));
-  assert.deepEqual(ran.refs, ['ARM PHOTO'], "the app's file is copied into the job like a media-folder ref");
+  assert.ok(ran.refs.length === 1 && ran.refs[0].endsWith('ARM PHOTO'), "the app's file is copied into the job like a media-folder ref");
   assert.deepEqual(ran.argv.slice(-2), ['--image', 'ref-0.jpg']);
   assert.ok(existsSync(join(dir, 'real.png')), 'the result still goes to the media folder');
+  assert.equal((await runMediaTool(null as never, root, { ...turn, codex: null, gemini: codex }, GEMINI_TOOL, { prompt: 'make it real', out: 'g.png', refs: [photo] })).isError, false);
+  assert.ok(JSON.parse(readFileSync(log, 'utf8')).refs[0].endsWith('ARM PHOTO'), "Gemini's run gets it the same way");
   // Over pace, the refusal sends the agent only to a tool its mediaTools gave it.
   const pace = (allow: string[]) => runMediaTool(null as never, root, { ...turn, allow }, CODEX_TOOL, { prompt: 'pace', out: 'p.png' });
   assert.match((await pace([CODEX_TOOL])).text, /over pace \(5-hour 90%\)\. No other image tool is offered on this turn: tell the person\.$/);
@@ -337,6 +343,8 @@ test("#2737: refs and edit_image's image take an image from the app's own DATA_D
   await refused([join(appData, '..', 'other.png')]);
   await refused([join(appData, 'link.png')]);
   await refused([join(appData, 'notes.txt')]);
+  await refused([join(appData, 'fake.png')]); // named like an image, but isn't one
+  await refused([relative(dir, photo)]); // a relative path never climbs out of the media folder
   await refused(['uploads/cara/arm.jpg'], {}); // a relative path is the media folder's, as before
   await refused([photo], { appData: undefined });
   assert.ok(!existsSync(log), 'nothing refused reached the container');

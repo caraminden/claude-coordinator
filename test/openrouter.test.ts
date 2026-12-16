@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { after, test } from 'node:test';
 import { Credentials } from '../src/credentials.ts';
 import { Store } from '../src/db.ts';
@@ -275,11 +275,14 @@ test("outputs and inputs stay inside the minion's folders", async () => {
   // #2737: inputRoots adds places to read from (an app's DATA_DIR), never to write to.
   const appData = join(cwd, '..', `app-data-${n}`);
   mkdirSync(appData);
-  writeFileSync(join(appData, 'photo.png'), PNG);
+  writeFileSync(join(appData, 'photo.png'), Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), PNG])); // a real PNG's start: these are checked
   const wide = { ...ctx, inputRoots: [cwd, appData] };
   await assert.rejects(or.tool('edit_image', { prompt: 'x', out: 'e2.png', image: join(appData, 'photo.png') }, ctx), /no png, jpeg or webp/);
   assert.ok(existsSync((await or.tool('edit_image', { prompt: 'x', out: 'e2.png', image: join(appData, 'photo.png') }, wide)).paths[0]));
   await assert.rejects(or.tool('generate_image', { prompt: 'x', out: join(appData, 'out.png') }, wide), /inside your working directory/);
+  await assert.rejects(or.tool('edit_image', { prompt: 'x', out: 'e3.png', image: relative(cwd, join(appData, 'photo.png')) }, wide), /no png, jpeg or webp/, 'only an absolute path reaches inputRoots');
+  writeFileSync(join(appData, 'text.png'), 'just text');
+  await assert.rejects(or.tool('edit_image', { prompt: 'x', out: 'e3.png', image: join(appData, 'text.png') }, wide), /isn't a png, jpeg or webp image/);
 });
 
 test("worst-case prices: per image by resolution, per token, per clip; an MP3's length from its frames", () => {

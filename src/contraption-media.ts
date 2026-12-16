@@ -8,12 +8,12 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { closeSync, constants, copyFileSync, fstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { readdir, rm, stat } from 'node:fs/promises';
-import { extname, join, relative, resolve, sep } from 'node:path';
+import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { resolveFile } from './artifacts.ts';
 import { copyPinned } from './codex-review.ts';
 import { HttpError } from './http.ts';
 import { INPUT_IMAGE, MEDIA_TOOLS, mediaCode, outPath, refusal, target, writeOutput, type MediaTool, type OpenRouter } from './openrouter.ts';
-import { MAX_IMAGE_BYTES } from './turn-images.ts';
+import { isImage, MAX_IMAGE_BYTES } from './turn-images.ts';
 
 /** The MCP server's name on the turn: its tools show as mcp__citadel__<tool>. */
 import { MEDIA_SERVER } from './contraption-args.ts';
@@ -170,11 +170,11 @@ export const MEDIA_TOOL_LIST = [
 
 export const CODEX_TOOL = 'generate_image_codex';
 export const GEMINI_TOOL = 'generate_image_gemini';
-// Each plan tool's line on falling back to generate_image, and the line that replaces it on a turn whose mediaTools leaves generate_image out (#2737).
+// Each plan tool's lines naming other tools, which planLine and NO_ALPHA_ALONE replace on a turn with mediaTools (#2737).
 const CODEX_FALLBACK = "For a PNG use this one first; SVG, WebP and sound go to generate_image and generate_audio, and so does a PNG when this refuses with codex_over_pace and generate_image_gemini isn't offered or refuses (it reads their 5-hour and weekly Codex limits first and leaves the rest for their own work).";
-const CODEX_ALONE = "PNG only on this turn: when this refuses with codex_over_pace (it reads their 5-hour and weekly Codex limits first and leaves the rest for their own work), use generate_image_gemini if it's offered, else tell the person.";
+const NO_ALPHA = 'no transparent background: use generate_image_codex for one';
+const NO_ALPHA_ALONE = 'no transparent background';
 const GEMINI_FALLBACK = "For a PNG when generate_image_codex isn't offered or refuses; SVG, WebP and sound go to generate_image and generate_audio, and so does a PNG when this refuses with gemini_over_pace (it reads their Gemini quotas first and leaves the rest for their own work).";
-const GEMINI_ALONE = "For a PNG when generate_image_codex isn't offered or refuses, and PNG only on this turn: when this refuses with gemini_over_pace (it reads their Gemini quotas first and leaves the rest for their own work), tell the person.";
 /** Offered only to a turn whose person has Codex (MediaTurn.codex), after the three above. */
 export const CODEX_TOOL_DEF = {
   name: CODEX_TOOL,
@@ -195,7 +195,7 @@ export const CODEX_TOOL_DEF = {
 /** Offered only to a turn whose person is signed in to Gemini (MediaTurn.gemini), after Codex's (#2590). */
 export const GEMINI_TOOL_DEF = {
   name: GEMINI_TOOL,
-  description: `Make or edit a PNG with Gemini's own image generation on the Google AI plan of the person this turn is for, with no per-image charge. ${GEMINI_FALLBACK} To edit, pass the image in refs and say what to change. No size or aspect setting: say the shape you want in the prompt (about 1024 px), and no transparent background: use generate_image_codex for one. Writes to your media folder with a \`<file>.json\` note; the app shows it from there. Takes a minute or two. A refusal starts with its code (gemini_over_pace, gemini_not_ready, …): say what it means to the person rather than retrying. One take first; more only when asked or when it misses.`,
+  description: `Make or edit a PNG with Gemini's own image generation on the Google AI plan of the person this turn is for, with no per-image charge. ${GEMINI_FALLBACK} To edit, pass the image in refs and say what to change. No size or aspect setting: say the shape you want in the prompt (about 1024 px), and ${NO_ALPHA}. Writes to your media folder with a \`<file>.json\` note; the app shows it from there. Takes a minute or two. A refusal starts with its code (gemini_over_pace, gemini_not_ready, …): say what it means to the person rather than retrying. One take first; more only when asked or when it misses.`,
   inputSchema: {
     type: 'object',
     properties: {
@@ -251,8 +251,23 @@ export function mediaTools(turn: MediaTurn) {
   const all = [...MEDIA_TOOL_LIST, ...(turn.codex ? [CODEX_TOOL_DEF] : []), ...(turn.gemini ? [GEMINI_TOOL_DEF] : [])];
   if (!turn.allow) return all;
   const offered = all.filter((t) => turn.allow!.includes(t.name));
-  if (offered.some((t) => t.name === 'generate_image')) return offered;
-  return offered.map((t) => ({ ...t, description: t.description.replace(CODEX_FALLBACK, CODEX_ALONE).replace(GEMINI_FALLBACK, GEMINI_ALONE) }));
+  const has = (name: string) => offered.some((t) => t.name === name);
+  return offered.map((t) => ({
+    ...t,
+    description: t.description
+      .replace(CODEX_FALLBACK, planLine('codex', has))
+      .replace(GEMINI_FALLBACK, planLine('gemini', has))
+      .replace(NO_ALPHA, has(CODEX_TOOL) ? NO_ALPHA : NO_ALPHA_ALONE),
+  }));
+}
+
+/** A plan tool's line on where else to go, built from the tools its turn was offered. */
+function planLine(kind: keyof typeof DRIVERS, has: (name: string) => boolean): string {
+  const pace = kind === 'codex' ? 'it reads their 5-hour and weekly Codex limits first' : 'it reads their Gemini quotas first';
+  const first = kind === 'codex' ? 'For a PNG use this one first' : has(CODEX_TOOL) ? 'For a PNG when generate_image_codex refuses' : 'For a PNG';
+  const elsewhere = [has('generate_image') ? 'SVG and WebP go to generate_image' : '', has('generate_audio') ? 'sound to generate_audio' : ''].filter(Boolean);
+  const next = [kind === 'codex' && has(GEMINI_TOOL) ? GEMINI_TOOL : '', has('generate_image') ? 'generate_image' : ''].filter(Boolean);
+  return `${first}; ${elsewhere.length ? elsewhere.join(', ') : 'no other tool on this turn makes images'}. When this refuses with ${kind}_over_pace (${pace} and leaves the rest for their own work), ${next.length ? `use ${next.join(', else ')}` : 'tell the person: no other image tool is offered on this turn'}.`;
 }
 
 const PNG = new Set(['.png']);
@@ -332,8 +347,9 @@ async function containerImage(kind: keyof typeof DRIVERS, at: CodexAt, dir: stri
   const found = [];
   let bytes = 0;
   for (const r of refs as string[]) {
-    const f = await resolveFile(r, dir, from.inputRoots ?? [dir], INPUT_IMAGE);
+    const f = await resolveFile(r, dir, from.inputRoots && isAbsolute(r) ? from.inputRoots : [dir], INPUT_IMAGE);
     if (!f) throw new HttpError(400, `${r}: no png, jpeg or webp there inside ${place}`);
+    if (from.inputRoots && !(await isImage(f.file))) throw new HttpError(400, `${r} isn't a png, jpeg or webp image`);
     found.push(f.file);
     bytes += f.size;
   }

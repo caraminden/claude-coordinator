@@ -434,7 +434,7 @@ export async function runMediaTool(openrouter: OpenRouter, dataDir: string, turn
       turn.emit('media', { tool, ok: true, files: [{ path, bytes: (await stat(r.path)).size, type: 'image/png' }], model: 'gemini generate_image', cost_usd: 0 });
       return { text: `Wrote ${path} with Gemini on this person's Google AI plan, no charge.${r.usage ? ` Gemini usage: ${r.usage}.` : ''}`, isError: false };
     }
-    const r = await openrouter.tool(tool, args, { userId: turn.person, ticketId: null, projectId: turn.home, roots: [dir], place: MEDIA_PLACE, ...(from.inputRoots ? { inputRoots: from.inputRoots } : {}) });
+    const r = await openrouter.tool(tool, args, { userId: turn.person, ticketId: null, projectId: turn.home, roots: [dir], place: MEDIA_PLACE, ...(from.inputRoots ? { inputRoots: from.inputRoots, inputPlace: REF_PLACE } : {}) });
     const files = r.paths.map((p) => ({ path: relative(dir, p).split(sep).join('/'), bytes: statSync(p).size, type: MEDIA_TYPE[extname(p).toLowerCase()] ?? 'application/octet-stream' }));
     turn.emit('media', { tool, ok: true, files, model: r.model, cost_usd: r.cost_usd, left_usd: r.left_usd, ...(r.warnings ? { warnings: r.warnings } : {}) });
     const warn = r.warnings ? `\n${r.warnings.join('\n')}` : '';

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { chmodSync, mkdirSync, symlinkSync, unlinkSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync, existsSync } from 'node:fs';
+import { chmodSync, mkdirSync, symlinkSync, truncateSync, unlinkSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { after, test } from 'node:test';
@@ -347,6 +347,16 @@ test("#2737: refs and edit_image's image take an image from the app's own DATA_D
   await refused([relative(dir, photo)]); // a relative path never climbs out of the media folder
   await refused(['uploads/cara/arm.jpg'], {}); // a relative path is the media folder's, as before
   await refused([photo], { appData: undefined });
+  // A turn's images cap, 40 MB in all (sparse files: only their size counts here).
+  const big = [1, 2, 3].map((i) => join(appData, `big-${i}.png`));
+  for (const b of big) {
+    writeFileSync(b, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+    truncateSync(b, 15 * 1024 * 1024);
+  }
+  assert.match((await runMediaTool(null as never, root, turn, CODEX_TOOL, { prompt: 'a', out: 'no.png', refs: big })).text, /^bad_request: refs too big: the total size cap is 41943040 bytes/);
+  assert.equal((await runMediaTool(null as never, root, turn, CODEX_TOOL, { prompt: 'a', out: 'two.png', refs: big.slice(0, 2) })).isError, false, '30 MB is fine');
+  unlinkSync(log);
+  await refused(big);
   assert.ok(!existsSync(log), 'nothing refused reached the container');
 
   let ctx: ToolContext | undefined;
@@ -359,6 +369,7 @@ test("#2737: refs and edit_image's image take an image from the app's own DATA_D
   await runMediaTool(or, root, turn, 'edit_image', { image: photo, prompt: 'x', out: 'e.png' });
   assert.deepEqual(ctx!.roots, [dir], 'outputs only in the media folder');
   assert.deepEqual(ctx!.inputRoots, [dir, appData], "inputs from the media folder or the app's data folder");
+  assert.match(ctx!.inputPlace!, /app's data folder/, 'and a refusal says so');
   await runMediaTool(or, root, { ...turn, appData: undefined }, 'edit_image', { image: photo, prompt: 'x', out: 'e.png' });
   assert.equal(ctx!.inputRoots, undefined);
 });

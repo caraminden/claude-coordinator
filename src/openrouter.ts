@@ -196,6 +196,8 @@ export interface ToolContext {
   place?: string;
   /** Where input images may also come from, never outputs (default `roots`): a contraption turn's media folder and its app's DATA_DIR (#2737). */
   inputRoots?: string[];
+  /** What refusals of an input call inputRoots (default `place`). */
+  inputPlace?: string;
 }
 const MINION_PLACE = 'your working directory or a shared folder';
 
@@ -430,7 +432,7 @@ export class OpenRouter {
     if (inputs.length > 8) throw new HttpError(400, 'At most 8 reference images');
     // inputRoots (a contraption turn's): a relative path stays in roots, only an absolute one reaches the others, and those
     // files must really be images, within a turn's images cap in all (src/turn-images.ts).
-    const read = await Promise.all(inputs.map((p) => inputImage(p, ctx.inputRoots && typeof p === 'string' && isAbsolute(p) ? ctx.inputRoots : ctx.roots, place, !!ctx.inputRoots)));
+    const read = await Promise.all(inputs.map((p) => inputImage(p, ctx.inputRoots && typeof p === 'string' && isAbsolute(p) ? ctx.inputRoots : ctx.roots, ctx.inputPlace ?? place, !!ctx.inputRoots)));
     const bytes = read.reduce((n, r) => n + r.bytes, 0);
     if (ctx.inputRoots && bytes > MAX_IMAGE_BYTES) throw new HttpError(413, `Reference images too big: the total size cap is ${MAX_IMAGE_BYTES} bytes, these are ${bytes}`);
     const refs = read.map((r) => r.url);

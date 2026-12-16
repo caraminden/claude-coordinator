@@ -122,7 +122,8 @@ export const SHIP_LIMITS = {
   // +1,000 for #2305's runner pool counts in the ship script's checks (Cara, 2026-11-29, on its ship card: "Ship it, raise the limit")
   // +1,000 for #2523's wait while the runner pool holds CI for room (Cara, 2026-11-30, on its ship card: "Ship it, raise the limit")
   // +2,000 for #2570's same red by test name, in tools/land/main-red.sh (Cara, 2026-12-01, on its ship card: "Ship it, raise the limit")
-  total: 266_000,
+  // +1,100 for #2697's stand-ins for a repo's own merge drivers on Regenerate ships (Cara, 2026-12-15, on its ship card: "Ship it, raise the limit")
+  total: 267_100,
   longLines: 176,
 };
 

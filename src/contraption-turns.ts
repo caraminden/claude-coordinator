@@ -37,7 +37,7 @@ import type { ApiSpendKind } from './db/turns.ts';
 import { clockTime, parseResetTime, ZONE } from './pacific.ts';
 import { realClock, type Clock } from './clock.ts';
 import type { ImageBlock } from './turn-images.ts';
-import { type CodexAt, type MediaTurn } from './contraption-media.ts';
+import { mediaAllow, type CodexAt, type MediaTurn } from './contraption-media.ts';
 import { suggestTools, unknownToolName } from './tool-suggest.ts';
 import { args, mcpConfig, settings, toolNamesPrompt, userLine, MEDIA_SERVER } from './contraption-args.ts';
 import { jsonLines } from './json-lines.ts';
@@ -133,6 +133,8 @@ export interface TurnRequest {
   machines: boolean;
   /** generate_image, edit_image, generate_audio and generate_speech from Citadel's `citadel` server, on the person's own OpenRouter key (#732). */
   media: boolean;
+  /** Only these media tools, when set (#2737): a ChatGPT-plan run never reaches OpenRouter's. */
+  mediaTools: string[] | null;
   /** A turn whose context names no person or app (VoiceAnalyzer #26): a neutral empty folder, `system` as the whole system prompt, no machines, always fresh, never Codex. */
   blind: boolean;
   /** Keep this turn for replay tests if it is among its session's first few (#836, src/replay-keep.ts). */
@@ -227,6 +229,15 @@ export function parseTurn(raw: unknown, c: Pick<ContraptionRow, 'default_model'>
   if (body.keep !== undefined && typeof body.keep !== 'boolean') bad('keep must be true or false');
   if (body.keep === true && body.blind === true) bad('A blind turn has no session to keep: send keep or blind, not both');
   if (body.media === true && mcp.some((s) => s.name === MEDIA_SERVER)) bad(`With media: true, ${MEDIA_SERVER} is Citadel's server: call yours something else`);
+  if (body.mediaTools !== undefined && body.media !== true) bad('mediaTools picks among the media tools: send media: true with it');
+  let mediaTools: string[] | null = null;
+  if (body.mediaTools !== undefined) {
+    try {
+      mediaTools = mediaAllow(body.mediaTools);
+    } catch (e) {
+      bad((e as Error).message);
+    }
+  }
   return {
     person: body.person,
     session: body.session,
@@ -242,6 +253,7 @@ export function parseTurn(raw: unknown, c: Pick<ContraptionRow, 'default_model'>
     webSearch: body.webSearch === true,
     machines: body.machines === true && body.blind !== true,
     media: body.media === true,
+    mediaTools,
     blind: body.blind === true,
     keep: body.keep === true,
     images: (body.images ?? []) as string[],
@@ -561,7 +573,7 @@ export class ContraptionTurns {
       steers: new Set(),
       audit: null,
       hide,
-      media: req.media ? { person: req.person, name: c.name, home: c.home_scheme, emit, codex: this.codexAt(req.person, place), gemini: this.geminiWhy(req.person) ? null : this.containerAt(req.person, place) } : null,
+      media: req.media ? { person: req.person, name: c.name, home: c.home_scheme, emit, allow: req.mediaTools, codex: this.codexAt(req.person, place), gemini: this.geminiWhy(req.person) ? null : this.containerAt(req.person, place) } : null,
     };
     this.names.add(key);
     this.live.set(id, live);

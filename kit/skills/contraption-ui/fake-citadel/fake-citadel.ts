@@ -690,6 +690,8 @@ export async function startFakeCitadel(opts: FakeOptions): Promise<FakeCitadel> 
     if (b.agents !== undefined && b.agents !== false && !(b.agents && typeof b.agents === 'object')) return 'agents is false or { max, model }';
     if (b.blind && b.keep) return 'keep cannot be used with blind';
     if (b.images !== undefined && (!Array.isArray(b.images) || b.images.length > 8)) return 'images is at most 8 paths';
+    const tools = ['generate_image', 'edit_image', 'generate_audio', 'generate_speech', 'generate_image_codex', 'generate_image_gemini'];
+    if (b.mediaTools !== undefined && (b.media !== true || !Array.isArray(b.mediaTools) || !b.mediaTools.length || b.mediaTools.some((t) => !tools.includes(t as string)))) return `mediaTools is a list of ${tools.join(', ')}, with media: true`;
     return null;
   }
 

@@ -157,8 +157,10 @@ take().then((m) => {
     return rpc({ method: 'notifications/initialized' })
       .then((r) => rpc({ id: 1, method: 'tools/call', params: { name: 'generate_image', arguments: { prompt: 'a frost glow', out: 'frost.png' } } }).then((c) => c.json()).then((c) => [r.status, c]))
       .then(([note, c]) => {
-        out({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'img1', is_error: c.result.isError, content: c.result.content }] } });
-        out({ type: 'assistant', message: { id: 'm1', content: [{ type: 'text', text: note + ' ' + c.result.content[0].text }] } });
+        // A tool the turn wasn't offered (#2737) comes back as a JSON-RPC error.
+        const r = c.result ?? { isError: true, content: [{ type: 'text', text: 'rpc ' + c.error.code }] };
+        out({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'img1', is_error: r.isError, content: r.content }] } });
+        out({ type: 'assistant', message: { id: 'm1', content: [{ type: 'text', text: note + ' ' + r.content[0].text }] } });
         out({ type: 'result', subtype: 'success', is_error: false, stop_reason: 'end_turn', result: '', usage: {} });
       });
   }
@@ -1099,6 +1101,9 @@ test('requests are checked before anything runs', () => {
   bad({ machines: 'no' });
   bad({ media: 'yes' });
   bad({ media: true, mcp: [{ name: 'citadel', path: '/mcp' }] }); // the name media takes
+  bad({ media: true, mediaTools: ['generate_image_codx'] }); // #2737: an unknown tool
+  bad({ media: true, mediaTools: [] });
+  bad({ mediaTools: ['generate_image_codex'] }); // the list without media: true
   bad({ compactWindow: 5 });
   bad({ effort: 'max' }); // nothing above high
   bad({ effort: 3 });
@@ -1201,6 +1206,14 @@ test("the API is only for a contraption's own server on this machine, with its k
       .join(''),
     /^202 openrouter_not_connected: /,
   );
+  // #2737: with mediaTools, a tool not on the list is refused before it runs: no media event, no OpenRouter call.
+  res = await api('/api/contraptions/turns', { method: 'POST', body: JSON.stringify({ person: me.id, session: 'picky', prompt: 'draw', media: true, mediaTools: ['generate_image_codex'] }) });
+  const picky = await res.text();
+  assert.doesNotMatch(picky, /^event: media$/m);
+  assert.match(picky, /202 rpc -32602/);
+  res = await api('/api/contraptions/turns', { method: 'POST', body: JSON.stringify({ person: me.id, session: 'picky', prompt: 'draw', media: true, mediaTools: ['generate_imag'] }) });
+  assert.equal(res.status, 400, 'an unknown name is a plain 400 before the stream opens');
+  assert.match(await res.text(), /generate_imag isn't a media tool/);
   assert.deepEqual(await (await api(`/api/contraptions/media?person=${me.id}`)).json(), { files: [] });
   assert.equal((await api(`/api/contraptions/media/frost.png?person=${me.id}`)).status, 404);
   const folder = join(srv.data, 'contraption-media', 'mandate', String(me.id), 'auras');

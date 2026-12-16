@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync, existsSync } from 'node:fs';
+import { chmodSync, mkdirSync, symlinkSync, unlinkSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
-import { CODEX_TOOL, GEMINI_TOOL, listMedia, mcpMessage, MEDIA_KEEP_MS, MEDIA_TOOL_LIST, mediaDir, mediaFile, mediaTools, runMediaTool, sweepMedia, type CodexAt } from '../src/contraption-media.ts';
+import { CODEX_TOOL, GEMINI_TOOL, listMedia, mcpMessage, mediaAllow, MEDIA_KEEP_MS, MEDIA_TOOL_LIST, mediaDir, mediaFile, mediaTools, runMediaTool, sweepMedia, type CodexAt } from '../src/contraption-media.ts';
 import { HttpError } from '../src/http.ts';
 import type { OpenRouter, ToolContext } from '../src/openrouter.ts';
 import { fake } from './typed.ts';
@@ -253,4 +253,104 @@ test("generate_image_codex runs the driver in the person's container and copies 
   assert.match((await runMediaTool(null as never, root, gem, GEMINI_TOOL, { prompt: 'unsigned', out: 'p.png' })).text, /^gemini_not_ready: This person hasn't signed in to Gemini/);
   assert.match((await runMediaTool(null as never, root, gem, CODEX_TOOL, { prompt: 'a', out: 'p.png' })).text, /^codex_not_ready: /, "Gemini's container doesn't stand in for Codex's");
   assert.deepEqual(readdirSync(turnsDir), []);
+});
+
+test("#2737: a turn's mediaTools offers only those tools; another is refused before it runs or tells the app, and no description sends the agent to it", async () => {
+  const at = fake<CodexAt>({});
+  const events: [string, object][] = [];
+  const turn = { person: 3, name: 'picky', home: 9, emit: (e: string, d: object) => events.push([e, d]), codex: at, gemini: at, allow: [CODEX_TOOL] };
+  assert.deepEqual(
+    mediaTools(turn).map((t) => t.name),
+    [CODEX_TOOL],
+  );
+  // generate_image alone, not the codex and gemini tools' own names.
+  const openRouterImage = /\bgenerate_image(?!_)/;
+  assert.doesNotMatch(mediaTools(turn)[0].description, openRouterImage, 'no fallback the turn was not given');
+  assert.doesNotMatch(mediaTools({ ...turn, allow: [GEMINI_TOOL] })[0].description, openRouterImage);
+  assert.deepEqual(
+    mediaTools({ ...turn, allow: [GEMINI_TOOL, 'generate_image', CODEX_TOOL] }).map((t) => t.name),
+    ['generate_image', CODEX_TOOL, GEMINI_TOOL],
+  );
+  assert.match(mediaTools({ ...turn, allow: ['generate_image', CODEX_TOOL] })[1].description, openRouterImage, 'offered, so the fallback stays');
+  assert.deepEqual(mediaTools({ ...turn, codex: null, allow: [CODEX_TOOL] }), [], "listed but the person has no Codex: it isn't offered");
+  let spent = 0;
+  const or = fake<OpenRouter>({
+    tool: async () => {
+      spent++;
+      return { paths: [], cost_usd: 0.01, left_usd: 1, model: 'm' };
+    },
+  });
+  const rpc = (id: number, name: string) => mcpMessage({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: { prompt: 'x', out: 'x.png' } } }, mediaTools(turn), (tool, args) => runMediaTool(or, root, turn, tool, args)) as Promise<Rpc>;
+  for (const [i, name] of ['generate_image', 'edit_image', 'generate_audio', 'generate_speech', GEMINI_TOOL].entries()) assert.equal((await rpc(i, name)).error.code, -32602, name);
+  assert.equal(spent, 0, 'nothing reached OpenRouter, so no charge');
+  assert.deepEqual(events, [], 'and no media event for the app');
+  // Without the list, the same call does reach OpenRouter: the refusal above is the list's doing.
+  await mcpMessage({ jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name: 'generate_image', arguments: { prompt: 'x', out: 'x.png' } } }, mediaTools({ ...turn, allow: undefined }), (tool, args) => runMediaTool(or, root, turn, tool, args));
+  assert.equal(spent, 1);
+
+  assert.deepEqual(mediaAllow([CODEX_TOOL, 'generate_image']), [CODEX_TOOL, 'generate_image']);
+  for (const bad of [['generate_imag'], [], 'generate_image', [CODEX_TOOL, 3], null])
+    assert.throws(
+      () => mediaAllow(bad),
+      (e: HttpError) => e.status === 400,
+      JSON.stringify(bad),
+    );
+  assert.throws(() => mediaAllow(['nope']), /nope.*generate_image, edit_image, generate_audio, generate_speech, generate_image_codex, generate_image_gemini/);
+});
+
+test("#2737: refs and edit_image's image take an image from the app's own DATA_DIR by its absolute path, never one outside it", async () => {
+  const bin = join(root, 'bin-data');
+  mkdirSync(bin);
+  writeFileSync(join(bin, 'podman'), FAKE_PODMAN);
+  chmodSync(join(bin, 'podman'), 0o755);
+  const log = join(root, 'podman-data.json');
+  process.env.FAKE_PODMAN_LOG = log;
+  const turnsDir = join(root, 'turns', '4');
+  const codex: CodexAt = { container: 'citadel-claude-4', turnsDir, env: {}, tripwire: {}, ensure: async () => {}, podman: join(bin, 'podman') };
+  const appData = join(root, 'apps', 'tattoo');
+  mkdirSync(join(appData, 'uploads', 'cara'), { recursive: true });
+  writeFileSync(join(appData, 'uploads', 'cara', 'arm.jpg'), 'ARM PHOTO');
+  writeFileSync(join(appData, 'notes.txt'), 'not an image');
+  const outside = join(root, 'apps', 'other.png');
+  writeFileSync(outside, 'OTHER APP');
+  symlinkSync(outside, join(appData, 'link.png'));
+  const turn = { person: 4, name: 'tattoo', home: 9, emit: () => {}, codex, appData };
+  const dir = mediaDir(root, 'tattoo', 4);
+  const photo = join(appData, 'uploads', 'cara', 'arm.jpg');
+
+  const r = await runMediaTool(null as never, root, turn, CODEX_TOOL, { prompt: 'make it real', out: 'real.png', refs: [photo] });
+  assert.equal(r.isError, false, r.text);
+  const ran = JSON.parse(readFileSync(log, 'utf8'));
+  assert.deepEqual(ran.refs, ['ARM PHOTO'], "the app's file is copied into the job like a media-folder ref");
+  assert.deepEqual(ran.argv.slice(-2), ['--image', 'ref-0.jpg']);
+  assert.ok(existsSync(join(dir, 'real.png')), 'the result still goes to the media folder');
+  // Over pace, the refusal sends the agent only to a tool its mediaTools gave it.
+  const pace = (allow: string[]) => runMediaTool(null as never, root, { ...turn, allow }, CODEX_TOOL, { prompt: 'pace', out: 'p.png' });
+  assert.match((await pace([CODEX_TOOL])).text, /over pace \(5-hour 90%\)\. No other image tool is offered on this turn: tell the person\.$/);
+  assert.match((await pace([CODEX_TOOL, 'generate_image'])).text, /\. Use generate_image for this one\.$/);
+
+  unlinkSync(log);
+  const refused = async (refs: string[], t: object = turn) => {
+    const x = await runMediaTool(null as never, root, { ...turn, ...t }, CODEX_TOOL, { prompt: 'a', out: 'no.png', refs });
+    assert.match(x.text, /^bad_request: /, refs[0]);
+  };
+  await refused([join(appData, '..', 'other.png')]);
+  await refused([join(appData, 'link.png')]);
+  await refused([join(appData, 'notes.txt')]);
+  await refused(['uploads/cara/arm.jpg'], {}); // a relative path is the media folder's, as before
+  await refused([photo], { appData: undefined });
+  assert.ok(!existsSync(log), 'nothing refused reached the container');
+
+  let ctx: ToolContext | undefined;
+  const or = fake<OpenRouter>({
+    tool: async (_, __, c) => {
+      ctx = c;
+      return { paths: [], cost_usd: 0, left_usd: 1, model: 'm' };
+    },
+  });
+  await runMediaTool(or, root, turn, 'edit_image', { image: photo, prompt: 'x', out: 'e.png' });
+  assert.deepEqual(ctx!.roots, [dir], 'outputs only in the media folder');
+  assert.deepEqual(ctx!.inputRoots, [dir, appData], "inputs from the media folder or the app's data folder");
+  await runMediaTool(or, root, { ...turn, appData: undefined }, 'edit_image', { image: photo, prompt: 'x', out: 'e.png' });
+  assert.equal(ctx!.inputRoots, undefined);
 });

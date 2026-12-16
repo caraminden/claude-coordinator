@@ -314,6 +314,7 @@ Body up to 4,000,000 bytes:
 | `keep` | | `true` keeps this turn for replay tests (Citadel #836) if it is among its session's first 5: the prompt exactly as you sent it, the agent's tool calls with their results, its reply, a hash of `system`, and the turn's `model`, `effort`, `toolSearch` and other switches (a replay reruns with them), in your home scheme's shared folder under `.replay/<app>/`. That folder is hidden from the Files view and only the scheme's minions read it, through the `citadel:replay` skill, when someone changes your agent's prompt or tools. Files go after 30 days, when you delete the session, and when the person turns "App chats for replay tests" off in Settings → Your account, which also stops keeping theirs. Nothing is kept for an app with no home scheme, and `keep` with `blind` is refused (`400`). The person's switch is a floor, not consent: send `keep` only for players who agreed to their chats being used to improve your app. Default `false` |
 | `images` | | Up to 8 paths of image files inside your own `DATA_DIR` (absolute, or relative to it). Citadel shrinks each to at most 1568 px on the long side (never enlarges), re-encodes it as JPEG and puts it before the prompt in the turn's first message, on any turn including `blind: true`. Symlinks and `..` are resolved first: a path that lands outside `DATA_DIR` is refused with HTTP `400`. Caps, checked before the turn starts: more than 8 images, or more than 40 MB of files in total, is HTTP `413` and the message says whether it was the count or the total size; an unreadable or missing file is `400`. Claude turns only: with a Codex or Gemini model, or the Codex or Gemini switch on, the turn ends with `bad_request`. Nothing is kept beyond what a turn already keeps. Default none |
 | `media` | | `true` gives the agent Citadel's image and sound tools, spending the person's own OpenRouter money, or their Codex plan for PNGs ("Media" below); default `false`. Your own `mcp` servers can't be called `citadel` then |
+| `mediaTools` | | With `media: true`: only these of the media tools (`generate_image`, `edit_image`, `generate_audio`, `generate_speech`, `generate_image_codex`, `generate_image_gemini`), as in `["generate_image_codex"]`. The agent is offered only those the person can use, any other call is refused before it runs (no charge, no `media` event), and the plan tools' descriptions and refusals stop naming a fallback the turn doesn't have. An unknown name is HTTP `400` before the stream opens; without `media: true` the turn ends with `bad_request`. Default: every media tool the person can use (tested, #2737) |
 | `timeoutSec` | | 1 to 900, default 180 |
 
 Each `mcp` server is reached as `http://127.0.0.1:$PORT<path>` (streamable HTTP) with your headers
@@ -462,7 +463,7 @@ make anything; every call is then refused with `openrouter_not_connected` (teste
 When the person has Codex set up in Citadel (their container signed in, or the server login's Codex
 container), the turn also gets `generate_image_codex`: a PNG from Codex's built-in image generation
 (OpenAI gpt-image) on their own ChatGPT plan, with no per-image charge. It takes `prompt`, `out`
-(`.png`), `refs` (up to 5 images in the folder, to edit or take style from), `background:
+(`.png`), `refs` (up to 5 images in the folder or your `DATA_DIR`, to edit or take style from), `background:
 "transparent"` (Codex's own transparency, no matte) and `overwrite`, and takes a minute or two. Its
 description tells the agent to use it first for a PNG and fall back to `generate_image` when it's
 refused with `codex_over_pace`. It writes to the same folder with a note and sends the same `media`
@@ -477,12 +478,23 @@ Codex for a PNG, and it's refused with `gemini_over_pace` once any of their Gemi
 Same folder, note and `media` event, with `"model": "gemini generate_image"` and `"cost_usd": 0`
 (tested with a stand-in for Gemini's driver).
 
+**Only some tools** (#2737). `mediaTools` on the turn (above) narrows them: an app whose person picked
+their ChatGPT plan sends `"mediaTools": ["generate_image_codex"]`, and that turn can't reach
+`generate_image` or spend on OpenRouter at all. Listed tools the person can't use (no Codex, say) are
+simply not offered, so a turn can end up with none: check the person's switches before you start it.
+
 Only turn it on where the person asked for generated art or sound (a spell-alert maker, say): it's
 their money, and drawing in code is the default everywhere else.
 
 **Where files go.** Each (contraption, person) has a media folder on the Citadel server. A tool's
 `out` is a path inside it (`frost-alert.png`, `auras/frost-2.png`), and `image` and `refs` name files
-already there, so a later turn in any session can edit an earlier take. Each file gets a
+already there, so a later turn in any session can edit an earlier take. They can also name an image
+of your own: an absolute path inside your `DATA_DIR` (png, jpg or webp by its ending, like
+`$DATA_DIR/uploads/cara/arm.jpg` with `DATA_DIR` filled in; a relative path is always the media folder's).
+Symlinks and `..` are resolved first, and a path that lands outside both is refused (`bad_request`),
+as `images` are. Put the path in the prompt and tell the agent to pass it in `refs` (or `image`): the
+Codex and Gemini tools copy it into their run like a media-folder file, at most 5 refs and 40 MB in
+all; OpenRouter's take 8, each at most 20 MB. Results still go only to the media folder (tested, #2737). Each file gets a
 `<file>.json` note beside it (prompt, model, cost). With your key, for a person your app is enabled
 for (`400` bad `person`, `403` not enabled):
 
@@ -1288,6 +1300,9 @@ red would hold a real release. So name what your updater gates on.
 
 Newest first.
 
+- **2026-12-16:** `mediaTools` on a turn offers only the media tools you list, refusing any other before it
+  runs or spends ("Start a turn", "Media"); `refs` and `edit_image`'s `image` also take an absolute path
+  to an image in your `DATA_DIR`, for editing the person's own photo ("Where files go").
 - **2026-12-01:** A bug or feature ask answers an `ask` id, and `GET /api/contraptions/asks?person=&ids=` says
   which minions of your home scheme took each one ("Which minions have an ask"). The fake Citadel answers both;
   `fake.linkAsk(ask, minion)` plays the Taskmaster linking one, and `fake.askMinions` holds the links.

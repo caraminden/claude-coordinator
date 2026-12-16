@@ -272,6 +272,14 @@ test("outputs and inputs stay inside the minion's folders", async () => {
   const r = await or.tool('edit_image', { prompt: 'make it night', out: 'night.png', image: 'base.png', resolution: '1K' }, ctx);
   assert.ok(existsSync(r.paths[0]));
   assert.equal(rows().length, 1);
+  // #2737: inputRoots adds places to read from (an app's DATA_DIR), never to write to.
+  const appData = join(cwd, '..', `app-data-${n}`);
+  mkdirSync(appData);
+  writeFileSync(join(appData, 'photo.png'), PNG);
+  const wide = { ...ctx, inputRoots: [cwd, appData] };
+  await assert.rejects(or.tool('edit_image', { prompt: 'x', out: 'e2.png', image: join(appData, 'photo.png') }, ctx), /no png, jpeg or webp/);
+  assert.ok(existsSync((await or.tool('edit_image', { prompt: 'x', out: 'e2.png', image: join(appData, 'photo.png') }, wide)).paths[0]));
+  await assert.rejects(or.tool('generate_image', { prompt: 'x', out: join(appData, 'out.png') }, wide), /inside your working directory/);
 });
 
 test("worst-case prices: per image by resolution, per token, per clip; an MP3's length from its frames", () => {

@@ -12,7 +12,8 @@ import { extname, join, relative, resolve, sep } from 'node:path';
 import { resolveFile } from './artifacts.ts';
 import { copyPinned } from './codex-review.ts';
 import { HttpError } from './http.ts';
-import { INPUT_IMAGE, mediaCode, outPath, refusal, target, writeOutput, type MediaTool, type OpenRouter } from './openrouter.ts';
+import { INPUT_IMAGE, MEDIA_TOOLS, mediaCode, outPath, refusal, target, writeOutput, type MediaTool, type OpenRouter } from './openrouter.ts';
+import { MAX_IMAGE_BYTES } from './turn-images.ts';
 
 /** The MCP server's name on the turn: its tools show as mcp__citadel__<tool>. */
 import { MEDIA_SERVER } from './contraption-args.ts';
@@ -20,6 +21,9 @@ export { MEDIA_SERVER };
 /** Media files are kept this long from when they were written (overwriting one starts again). */
 export const MEDIA_KEEP_MS = 30 * 86_400_000;
 export const MEDIA_PLACE = 'your media folder';
+/** Where refs may come from (#2737): the media folder, or the app's own DATA_DIR by absolute path. */
+const REF_PLACE = "your media folder (or, by absolute path, the app's data folder)";
+const REF_WHERE = "in your media folder, or an absolute path in the app's own data folder when the app gives you one";
 
 export const MEDIA_TYPE: Record<string, string> = {
   '.png': 'image/png',
@@ -115,7 +119,7 @@ const IMAGE_PROPS = {
   resolution: { type: 'string', description: "Optional: one of the model's sizes, like 1K (an unknown one is refused with the list)" },
   aspect_ratio: { type: 'string', description: 'Optional: like 1:1 or 16:9 (an unknown one is refused with the list)' },
   n: { type: 'integer', minimum: 1, maximum: 4, description: 'How many takes (default 1)' },
-  refs: { type: 'array', items: { type: 'string' }, maxItems: 8, description: 'Optional: reference images already in your media folder, for style or subject' },
+  refs: { type: 'array', items: { type: 'string' }, maxItems: 8, description: `Optional: reference images (png, jpg or webp) ${REF_WHERE}, for style or subject` },
   overwrite: OVERWRITE,
 };
 
@@ -124,8 +128,8 @@ export const MEDIA_TOOL_LIST = [
   { name: 'generate_image', description: `Make an image from a prompt. ${COMMON}${IMAGE_MODELS}`, inputSchema: { type: 'object', properties: IMAGE_PROPS, required: ['prompt', 'out'] } },
   {
     name: 'edit_image',
-    description: `Change an image in your media folder as the prompt says (the result goes to out; the original stays). ${COMMON}${IMAGE_MODELS}`,
-    inputSchema: { type: 'object', properties: { image: { type: 'string', description: 'The image to edit, in your media folder' }, ...IMAGE_PROPS }, required: ['image', 'prompt', 'out'] },
+    description: `Change an image as the prompt says (the result goes to out; the original stays). ${COMMON}${IMAGE_MODELS}`,
+    inputSchema: { type: 'object', properties: { image: { type: 'string', description: `The image to edit (png, jpg or webp), ${REF_WHERE}` }, ...IMAGE_PROPS }, required: ['image', 'prompt', 'out'] },
   },
   {
     name: 'generate_audio',
@@ -165,17 +169,22 @@ export const MEDIA_TOOL_LIST = [
 ];
 
 export const CODEX_TOOL = 'generate_image_codex';
+export const GEMINI_TOOL = 'generate_image_gemini';
+// Each plan tool's line on falling back to generate_image, and the line that replaces it on a turn whose mediaTools leaves generate_image out (#2737).
+const CODEX_FALLBACK = "For a PNG use this one first; SVG, WebP and sound go to generate_image and generate_audio, and so does a PNG when this refuses with codex_over_pace and generate_image_gemini isn't offered or refuses (it reads their 5-hour and weekly Codex limits first and leaves the rest for their own work).";
+const CODEX_ALONE = "PNG only on this turn: when this refuses with codex_over_pace (it reads their 5-hour and weekly Codex limits first and leaves the rest for their own work), use generate_image_gemini if it's offered, else tell the person.";
+const GEMINI_FALLBACK = "For a PNG when generate_image_codex isn't offered or refuses; SVG, WebP and sound go to generate_image and generate_audio, and so does a PNG when this refuses with gemini_over_pace (it reads their Gemini quotas first and leaves the rest for their own work).";
+const GEMINI_ALONE = "For a PNG when generate_image_codex isn't offered or refuses, and PNG only on this turn: when this refuses with gemini_over_pace (it reads their Gemini quotas first and leaves the rest for their own work), tell the person.";
 /** Offered only to a turn whose person has Codex (MediaTurn.codex), after the three above. */
 export const CODEX_TOOL_DEF = {
   name: CODEX_TOOL,
-  description:
-    "Make or edit a PNG with Codex's built-in image generation (OpenAI gpt-image) on the ChatGPT plan of the person this turn is for, with no per-image charge. For a PNG use this one first; SVG, WebP and sound go to generate_image and generate_audio, and so does a PNG when this refuses with codex_over_pace and generate_image_gemini isn't offered or refuses (it reads their 5-hour and weekly Codex limits first and leaves the rest for their own work). To edit, pass the image in refs and say what to change. No size or aspect setting: say the shape you want in the prompt. Writes to your media folder with a `<file>.json` note; the app shows it from there. Takes a minute or two. A refusal starts with its code (codex_over_pace, codex_not_ready, …): say what it means to the person rather than retrying. One take first; more only when asked or when it misses.",
+  description: `Make or edit a PNG with Codex's built-in image generation (OpenAI gpt-image) on the ChatGPT plan of the person this turn is for, with no per-image charge. ${CODEX_FALLBACK} To edit, pass the image in refs and say what to change. No size or aspect setting: say the shape you want in the prompt. Writes to your media folder with a \`<file>.json\` note; the app shows it from there. Takes a minute or two. A refusal starts with its code (codex_over_pace, codex_not_ready, …): say what it means to the person rather than retrying. One take first; more only when asked or when it misses.`,
   inputSchema: {
     type: 'object',
     properties: {
       prompt: { type: 'string', maxLength: 8000, description: 'What to draw, or for an edit what to change' },
       out: { type: 'string', description: `${OUT}. .png` },
-      refs: { type: 'array', items: { type: 'string' }, maxItems: 5, description: 'Optional: images in your media folder (png, jpg or webp) to edit or to take style or subject from' },
+      refs: { type: 'array', items: { type: 'string' }, maxItems: 5, description: `Optional: images (png, jpg or webp) ${REF_WHERE}, to edit or to take style or subject from` },
       background: { type: 'string', enum: ['transparent'], description: 'Optional: "transparent" for a see-through background, made by the model itself' },
       overwrite: OVERWRITE,
     },
@@ -183,18 +192,16 @@ export const CODEX_TOOL_DEF = {
   },
 };
 
-export const GEMINI_TOOL = 'generate_image_gemini';
 /** Offered only to a turn whose person is signed in to Gemini (MediaTurn.gemini), after Codex's (#2590). */
 export const GEMINI_TOOL_DEF = {
   name: GEMINI_TOOL,
-  description:
-    "Make or edit a PNG with Gemini's own image generation on the Google AI plan of the person this turn is for, with no per-image charge. For a PNG when generate_image_codex isn't offered or refuses; SVG, WebP and sound go to generate_image and generate_audio, and so does a PNG when this refuses with gemini_over_pace (it reads their Gemini quotas first and leaves the rest for their own work). To edit, pass the image in refs and say what to change. No size or aspect setting: say the shape you want in the prompt (about 1024 px), and no transparent background: use generate_image_codex for one. Writes to your media folder with a `<file>.json` note; the app shows it from there. Takes a minute or two. A refusal starts with its code (gemini_over_pace, gemini_not_ready, …): say what it means to the person rather than retrying. One take first; more only when asked or when it misses.",
+  description: `Make or edit a PNG with Gemini's own image generation on the Google AI plan of the person this turn is for, with no per-image charge. ${GEMINI_FALLBACK} To edit, pass the image in refs and say what to change. No size or aspect setting: say the shape you want in the prompt (about 1024 px), and no transparent background: use generate_image_codex for one. Writes to your media folder with a \`<file>.json\` note; the app shows it from there. Takes a minute or two. A refusal starts with its code (gemini_over_pace, gemini_not_ready, …): say what it means to the person rather than retrying. One take first; more only when asked or when it misses.`,
   inputSchema: {
     type: 'object',
     properties: {
       prompt: { type: 'string', maxLength: 8000, description: 'What to draw, or for an edit what to change' },
       out: { type: 'string', description: `${OUT}. .png` },
-      refs: { type: 'array', items: { type: 'string' }, maxItems: 5, description: 'Optional: images in your media folder (png, jpg or webp) to edit or to take style or subject from' },
+      refs: { type: 'array', items: { type: 'string' }, maxItems: 5, description: `Optional: images (png, jpg or webp) ${REF_WHERE}, to edit or to take style or subject from` },
       overwrite: OVERWRITE,
     },
     required: ['prompt', 'out'],
@@ -224,10 +231,29 @@ export interface MediaTurn {
   codex: CodexAt | null;
   /** Where generate_image_gemini runs (#2590), or null: the person isn't signed in to Gemini where a turn can reach. Gemini runs in the same container as Codex. */
   gemini?: CodexAt | null;
+  /** The turn's mediaTools (#2737): only these are offered and callable; unset, every tool the person can use. */
+  allow?: readonly string[] | null;
+  /** The app's DATA_DIR (#2737): refs and edit_image's image may also name an image there by absolute path. */
+  appData?: string;
 }
 
-/** The tools a turn's tools/list gives. */
-export const mediaTools = (turn: MediaTurn) => [...MEDIA_TOOL_LIST, ...(turn.codex ? [CODEX_TOOL_DEF] : []), ...(turn.gemini ? [GEMINI_TOOL_DEF] : [])];
+export const MEDIA_TOOL_NAMES: readonly string[] = [...MEDIA_TOOLS, CODEX_TOOL, GEMINI_TOOL];
+
+/** A turn's `mediaTools` as POST /turns sends it (#2737): a list of known tool names, else a 400. */
+export function mediaAllow(v: unknown): string[] {
+  if (!Array.isArray(v) || !v.length || v.length > MEDIA_TOOL_NAMES.length) throw new HttpError(400, `mediaTools is a list of 1 to ${MEDIA_TOOL_NAMES.length} tool names, or leave it out for all of them`);
+  for (const t of v) if (!MEDIA_TOOL_NAMES.includes(t)) throw new HttpError(400, `${String(t).slice(0, 60)} isn't a media tool: they are ${MEDIA_TOOL_NAMES.join(', ')}`);
+  return v as string[];
+}
+
+/** The tools a turn's tools/list gives: those its person can use, cut to its mediaTools, whose lines then send the agent only to tools it has. */
+export function mediaTools(turn: MediaTurn) {
+  const all = [...MEDIA_TOOL_LIST, ...(turn.codex ? [CODEX_TOOL_DEF] : []), ...(turn.gemini ? [GEMINI_TOOL_DEF] : [])];
+  if (!turn.allow) return all;
+  const offered = all.filter((t) => turn.allow!.includes(t.name));
+  if (offered.some((t) => t.name === 'generate_image')) return offered;
+  return offered.map((t) => ({ ...t, description: t.description.replace(CODEX_FALLBACK, CODEX_ALONE).replace(GEMINI_FALLBACK, GEMINI_ALONE) }));
+}
 
 const PNG = new Set(['.png']);
 const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -269,16 +295,22 @@ const PODMAN_FAILED = new Set([125, 126, 127]);
  * container, in a folder of its own under their turns folder (refs copied in), whose PNG is copied to `out` in
  * the media folder with a note. The driver there checks the hook, the sign-in and the person's Codex pace itself.
  */
-export async function codexImage(at: CodexAt, dir: string, args: Record<string, unknown>): Promise<{ path: string; usage: string | null }> {
+export async function codexImage(at: CodexAt, dir: string, args: Record<string, unknown>, from: From = {}): Promise<{ path: string; usage: string | null }> {
   if (args.background !== undefined && args.background !== 'transparent') throw new HttpError(400, 'background is "transparent", or leave it out');
-  return containerImage('codex', at, dir, args, args.background === 'transparent' ? ['--transparent'] : []);
+  return containerImage('codex', at, dir, args, args.background === 'transparent' ? ['--transparent'] : [], from);
+}
+
+/** A container call's turn: where its refs may come from (default the media folder), and the tools it was offered when its mediaTools cut them (#2737). */
+interface From {
+  inputRoots?: string[];
+  offered?: string[];
 }
 
 /**
  * generate_image_gemini for a contraption turn (#2590): one `citadel-gemini-review --image-gen` run in the person's
  * container, as codexImage runs Codex's: the driver checks the hook, the sign-in and the person's Gemini quotas itself.
  */
-export const geminiImage = (at: CodexAt, dir: string, args: Record<string, unknown>) => containerImage('gemini', at, dir, args, []);
+export const geminiImage = (at: CodexAt, dir: string, args: Record<string, unknown>, from: From = {}) => containerImage('gemini', at, dir, args, [], from);
 
 const DRIVERS = {
   codex: { file: 'codex-review.ts', tool: CODEX_TOOL, model: 'codex image_gen', label: 'Codex', usage: /^Codex usage: (.*)$/m, prefix: /^citadel-codex-review: /gm },
@@ -289,19 +321,24 @@ const DRIVERS = {
  * One --image-gen run of a plan's driver in the person's container, in a folder of its own under their turns folder
  * (refs copied in), whose PNG is copied to `out` in the media folder with a note.
  */
-async function containerImage(kind: keyof typeof DRIVERS, at: CodexAt, dir: string, args: Record<string, unknown>, extra: string[]): Promise<{ path: string; usage: string | null }> {
+async function containerImage(kind: keyof typeof DRIVERS, at: CodexAt, dir: string, args: Record<string, unknown>, extra: string[], from: From): Promise<{ path: string; usage: string | null }> {
   const d = DRIVERS[kind];
   const prompt = typeof args.prompt === 'string' ? args.prompt.trim() : '';
   if (!prompt || prompt.length > 8000) throw new HttpError(400, 'prompt is required, at most 8000 characters');
   const refs: unknown = args.refs ?? [];
-  if (!Array.isArray(refs) || refs.length > 5 || refs.some((r) => typeof r !== 'string' || !r)) throw new HttpError(400, 'refs is a list of up to 5 image paths in your media folder');
+  const place = from.inputRoots ? REF_PLACE : MEDIA_PLACE;
+  if (!Array.isArray(refs) || refs.length > 5 || refs.some((r) => typeof r !== 'string' || !r)) throw new HttpError(400, `refs is a list of up to 5 image paths in ${place}`);
   const file = target(outPath(args.out, [dir], PNG, MEDIA_PLACE), 1, 0, args.overwrite === true);
   const found = [];
+  let bytes = 0;
   for (const r of refs as string[]) {
-    const f = await resolveFile(r, dir, [dir], INPUT_IMAGE);
-    if (!f) throw new HttpError(400, `${r}: no png, jpeg or webp there inside ${MEDIA_PLACE}`);
+    const f = await resolveFile(r, dir, from.inputRoots ?? [dir], INPUT_IMAGE);
+    if (!f) throw new HttpError(400, `${r}: no png, jpeg or webp there inside ${place}`);
     found.push(f.file);
+    bytes += f.size;
   }
+  // A turn's own images' cap (src/turn-images.ts): these are copied into the person's container.
+  if (bytes > MAX_IMAGE_BYTES) throw new HttpError(413, `refs too big: the total size cap is ${MAX_IMAGE_BYTES} bytes, these are ${bytes}`);
   await at.ensure();
   mkdirSync(at.turnsDir, { recursive: true });
   const job = mkdtempSync(join(at.turnsDir, `media-${kind}-`));
@@ -343,7 +380,7 @@ async function containerImage(kind: keyof typeof DRIVERS, at: CodexAt, dir: stri
     });
     const usage = d.usage.exec(r.err)?.[1] ?? null;
     const why = r.err.replace(d.usage, '').replace(d.prefix, '').trim() || 'no reason given';
-    if (r.code === 4) throw refusal(429, `${kind}_over_pace`, `${why} Use ${kind === 'codex' ? "generate_image_gemini if it's offered, else generate_image," : 'generate_image'} for this one.`);
+    if (r.code === 4) throw refusal(429, `${kind}_over_pace`, `${why} ${fallback(kind, from.offered)}`);
     if (r.code === 3) throw refusal(503, `${kind}_not_ready`, why);
     if (r.code === null || PODMAN_FAILED.has(r.code)) throw new Error(`Couldn't run ${d.label} in this person's container (${at.container}): ${why}`);
     if (r.code !== 0) throw new Error(`${d.label} couldn't make the image (exit ${r.code}): ${why}`);
@@ -354,26 +391,34 @@ async function containerImage(kind: keyof typeof DRIVERS, at: CodexAt, dir: stri
   }
 }
 
+/** Where a plan tool's over-pace refusal sends the agent: only to tools its turn has when its mediaTools cut them (#2737). */
+function fallback(kind: keyof typeof DRIVERS, offered: string[] | undefined): string {
+  if (!offered) return `Use ${kind === 'codex' ? "generate_image_gemini if it's offered, else generate_image," : 'generate_image'} for this one.`;
+  const next = (kind === 'codex' ? [GEMINI_TOOL, 'generate_image'] : ['generate_image']).filter((t) => offered.includes(t));
+  return next.length ? `Use ${next.join(' if it works, else ')} for this one.` : 'No other image tool is offered on this turn: tell the person.';
+}
+
 /** Run one tool for `turn`: the `media` event goes to the app's stream, the text to the agent. */
 export async function runMediaTool(openrouter: OpenRouter, dataDir: string, turn: MediaTurn, tool: MediaTool | typeof CODEX_TOOL | typeof GEMINI_TOOL, args: Record<string, unknown>): Promise<{ text: string; isError: boolean }> {
   const dir = mediaDir(dataDir, turn.name, turn.person);
+  const from: From = { ...(turn.appData ? { inputRoots: [dir, turn.appData] } : {}), ...(turn.allow ? { offered: mediaTools(turn).map((t) => t.name) } : {}) };
   try {
     mkdirSync(dir, { recursive: true });
     if (tool === CODEX_TOOL) {
       if (!turn.codex) throw refusal(503, 'codex_not_ready', 'This person has no Codex a turn can reach');
-      const r = await codexImage(turn.codex, dir, args);
+      const r = await codexImage(turn.codex, dir, args, from);
       const path = relative(dir, r.path).split(sep).join('/');
       turn.emit('media', { tool, ok: true, files: [{ path, bytes: statSync(r.path).size, type: 'image/png' }], model: 'codex image_gen', cost_usd: 0 });
       return { text: `Wrote ${path} with Codex on this person's ChatGPT plan, no charge.${r.usage ? ` Codex usage: ${r.usage}.` : ''}`, isError: false };
     }
     if (tool === GEMINI_TOOL) {
       if (!turn.gemini) throw refusal(503, 'gemini_not_ready', "This person isn't signed in to Gemini where a turn can reach it");
-      const r = await geminiImage(turn.gemini, dir, args);
+      const r = await geminiImage(turn.gemini, dir, args, from);
       const path = relative(dir, r.path).split(sep).join('/');
       turn.emit('media', { tool, ok: true, files: [{ path, bytes: (await stat(r.path)).size, type: 'image/png' }], model: 'gemini generate_image', cost_usd: 0 });
       return { text: `Wrote ${path} with Gemini on this person's Google AI plan, no charge.${r.usage ? ` Gemini usage: ${r.usage}.` : ''}`, isError: false };
     }
-    const r = await openrouter.tool(tool, args, { userId: turn.person, ticketId: null, projectId: turn.home, roots: [dir], place: MEDIA_PLACE });
+    const r = await openrouter.tool(tool, args, { userId: turn.person, ticketId: null, projectId: turn.home, roots: [dir], place: MEDIA_PLACE, ...(from.inputRoots ? { inputRoots: from.inputRoots } : {}) });
     const files = r.paths.map((p) => ({ path: relative(dir, p).split(sep).join('/'), bytes: statSync(p).size, type: MEDIA_TYPE[extname(p).toLowerCase()] ?? 'application/octet-stream' }));
     turn.emit('media', { tool, ok: true, files, model: r.model, cost_usd: r.cost_usd, left_usd: r.left_usd, ...(r.warnings ? { warnings: r.warnings } : {}) });
     const warn = r.warnings ? `\n${r.warnings.join('\n')}` : '';

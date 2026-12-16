@@ -193,6 +193,8 @@ export interface ToolContext {
   roots: string[];
   /** What refusals call the roots (default: a minion's working directory or shared folders). */
   place?: string;
+  /** Where input images may also come from, never outputs (default `roots`): a contraption turn's media folder and its app's DATA_DIR (#2737). */
+  inputRoots?: string[];
 }
 const MINION_PLACE = 'your working directory or a shared folder';
 
@@ -425,7 +427,7 @@ export class OpenRouter {
     const inputs = [...(name === 'edit_image' ? [args.image] : []), ...(Array.isArray(args.refs) ? args.refs : args.refs === undefined ? [] : [args.refs])];
     if (name === 'edit_image' && typeof args.image !== 'string') throw new HttpError(400, 'image is the file to edit');
     if (inputs.length > 8) throw new HttpError(400, 'At most 8 reference images');
-    const refs = await Promise.all(inputs.map((p) => inputImage(p, ctx.roots, place)));
+    const refs = await Promise.all(inputs.map((p) => inputImage(p, ctx.inputRoots ?? ctx.roots, place)));
     const svg = extname(out).toLowerCase() === '.svg';
     const model = args.model ?? (svg ? MODELS.vector : MODELS.image);
     const endpoints = await this.imageEndpoints(model);

@@ -15,7 +15,7 @@ import { checkFileWakes } from '../file-wake.ts';
 import { ASK_FILES_MAX, ASK_ID, ASK_ITEM_MAX, ASK_SUMMARY_MAX, ASK_UPLOAD_MAX, ASK_UPLOAD_PENDING_MAX, askFiles, askLine, askMessage, askSummary, askUploadsDir, findAskUpload, newAskId, pendingUploadBytes, saveAskFiles, schemeAsks, stageAskUpload, sweepAskUploads } from '../contraption-asks.ts';
 import { AUDIT_DAYS, parseTurn, TurnError } from '../contraption-turns.ts';
 import { loadImages } from '../turn-images.ts';
-import { listMedia, mcpMessage, mediaDir, mediaFile, mediaTools, MEDIA_TYPE, runMediaTool } from '../contraption-media.ts';
+import { listMedia, mcpMessage, mediaAllow, mediaDir, mediaFile, mediaTools, MEDIA_TYPE, runMediaTool } from '../contraption-media.ts';
 import { CONTRAPTION_NAME, RESERVED } from '../contraptions.ts';
 import { secretName } from '../secrets.ts';
 import { ServiceError } from '../app-services.ts';
@@ -505,6 +505,8 @@ export const contraptionRoutes: Route[] = [
       }
     })();
     const imageBlocks = valid && body.images !== undefined ? await loadImages(body.images, app.services.dataDir(c)) : [];
+    // An unknown media tool is a plain 400 too (#2737), so a typo never starts a turn with tools the app didn't mean.
+    if (body?.mediaTools !== undefined) mediaAllow(body.mediaTools);
     const emit = eventStream(req, res);
     // The contraption hung up: stop its turn rather than run it for nobody.
     let turn: number | null = null;
@@ -581,7 +583,7 @@ export const contraptionRoutes: Route[] = [
       if (!turn) throw new HttpError(401, 'Not a running contraption turn with media');
       // No server-sent stream and no sessions: every answer comes back on its POST.
       if (req.method !== 'POST') return send(res, 405, { Allow: 'POST' }, '');
-      const answer = await mcpMessage(await readJson(req, 1_000_000), mediaTools(turn), (tool, args) => runMediaTool(app.openrouter, app.dataDir, turn, tool, args));
+      const answer = await mcpMessage(await readJson(req, 1_000_000), mediaTools(turn), (tool, args) => runMediaTool(app.openrouter, app.dataDir, { ...turn, appData: app.services.dataDir(turn) }, tool, args));
       if (!answer) return send(res, 202, {}, '');
       return json(res, 200, answer);
     },

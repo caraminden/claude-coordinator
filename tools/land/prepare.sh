@@ -27,7 +27,7 @@ numbers_git() {
     -c "merge.citadel-numbers.driver=if [ -f '$tools/land-core.sh' ]; then CITADEL_TOOLS='$tools' bash '$tools/land-core.sh' --merge $side %O %A %B %P %L; elif [ -f '$tools/ship-numbers.ts' ]; then '$tools/citadel-node' --no-warnings '$tools/ship-numbers.ts' merge $side %O %A %B; else git merge-file %A %O %B; fi" "${top_over[@]}" "${over[@]}" "$@"
 }
 # drv_top <driver command>: it run from $LAND_TOP, %O %A %B whole (trial()'s scratch folder hid a relative one: Peek, Dec 9)
-drv_top() { local c=$1 p; for p in O A B; do c=${c//\'%$p\'/%$p} c=${c//%$p/\"\$land_d\"/%$p}; done; printf '%s' "land_d=\$PWD; [ -z \"\${LAND_TOP:-}\" ] || { unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE; cd \"\$LAND_TOP\"; } && $c"; }
+drv_top() { local c=$1 p; for p in O A B; do c=${c//\'%$p\'/%$p} c=${c//\"%$p\"/%$p} c=${c//%$p/\"\$land_d\"/%$p}; done; printf '%s' "land_d=\$PWD; [ -z \"\${LAND_TOP:-}\" ] || { unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE; cd \"\$LAND_TOP\"; } && $c"; }
 
 # A src/db.ts conflict the driver couldn't sort out: the number to take, from <onto>'s history.
 number_hint() {

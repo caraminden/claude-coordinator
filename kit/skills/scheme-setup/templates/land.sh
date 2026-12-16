@@ -582,7 +582,7 @@ fi
 merge_dir='' regen_over=() top_over=() # a Regenerate ship's stand-ins for the repo's own merge drivers; trial()'s for all
 # drv_top <a driver's command>: it, run from the repo's top when LAND_TOP is set (trial()'s merge-tree runs drivers in its
 # scratch folder, where a relative one isn't found: Peek, Dec 9), the files git names it (%O %A %B, relative) made whole.
-drv_top() { local c=$1 p; for p in O A B; do c=${c//\'%$p\'/%$p} c=${c//%$p/\"\$land_d\"/%$p}; done; printf '%s' "land_d=\$PWD; [ -z \"\${LAND_TOP:-}\" ] || { unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE; cd \"\$LAND_TOP\"; } && $c"; }
+drv_top() { local c=$1 p; for p in O A B; do c=${c//\'%$p\'/%$p} c=${c//\"%$p\"/%$p} c=${c//%$p/\"\$land_d\"/%$p}; done; printf '%s' "land_d=\$PWD; [ -z \"\${LAND_TOP:-}\" ] || { unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE; cd \"\$LAND_TOP\"; } && $c"; }
 if [ -n "$MERGES" ]; then
   merge_dir=$(git rev-parse --absolute-git-dir)/land-merge
   mkdir -p "$merge_dir"

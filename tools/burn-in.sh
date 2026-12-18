@@ -305,7 +305,8 @@ for f in "${files[@]}"; do
   else burn_one "$f" "$copies" "$left" "$fit_k" || rc=$?; fi
   took=$((SECONDS - t0))
   [ "$rc" != 1 ] || red+=("$f")
-  if [ "$rc" = 2 ]; then nov+=("$f") && took=$((took + 1)) && [ "$took" -gt "$need" ] || took=$need; fi
+  # Stopped at its limit it ran all of $left s, but SECONDS counts whole ticks (a 15 s run can span 14), so keep at least left + 1.
+  if [ "$rc" = 2 ]; then nov+=("$f"); took=$((took + 1)); [ "$took" -gt "$left" ] || took=$((left + 1)); [ "$took" -gt "$need" ] || took=$need; fi
   [ "$rc" = 1 ] || [ -z "$blob" ] || keep_time "$took" "$f" "$blob"
 done
 [ ${#slow[@]} = 0 ] || echo "burn-in: NO VERDICT on ${slow[*]}: not started, as their last burn-in took longer than the time left (the full suite runs them next)"

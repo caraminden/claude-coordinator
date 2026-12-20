@@ -74,6 +74,8 @@ process.stdin.on('data', (d) => {
     stub.kill();
     const tools = lines[1].result.tools.map((t) => t.name).join(',');
     const r = lines[2].result;
+    // An answer written into thinking before a tool call (#2751), naming the nudge setting it ran with; real thinking comes back empty.
+    out({ type: 'assistant', message: { content: [{ type: 'thinking', thinking: '', signature: 's' }, { type: 'thinking', thinking: 'nudge after ' + process.env.CLAUDE_CODE_SILENT_TURN_REMINDER_TURNS + '\\n\\n', signature: 's' }] } });
     out({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 't1', name: 'mcp__app__get', input: { id: 1 } }] } });
     out({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't1', is_error: r.isError, content: r.content }] } });
     out({ type: 'assistant', message: { content: [{ type: 'text', text: system.split('\\n')[0] + ' | ' + prompt + ' | tools ' + tools + ' | resumed ' + !!opt('--resume') + ' | effort ' + (opt('--effort') ?? 'default') + ' | builtins ' + opt('--tools') }] } });
@@ -116,6 +118,7 @@ test('a run reruns each kept chat on the old and new prompt, writes X and Y with
     assert.match(y, k.Y === 'new' ? /NEW PROMPT/ : /OLD PROMPT/);
     assert.doesNotMatch(md.replace(/(NEW|OLD) PROMPT/g, ''), /\b(old|new)\b/i, "nothing but the fake's echo says which side is which");
     assert.match(x, /tools get \| resumed false/);
+    assert.match(x, /nudge after 100000/, "an answer in a thinking block is the rerun's text too, and the rerun gets an app turn's no-nudge setting (#2751)");
     if (k.file.startsWith('a-')) {
       assert.match(md, /Make my aura blue\.[\s\S]*Brighter\./);
       assert.match(md.split('## Turn 2')[1], /recorded 2[\s\S]*resumed true/, "turn 2 resumes and gets turn 2's recorded result");

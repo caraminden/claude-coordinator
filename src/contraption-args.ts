@@ -108,6 +108,18 @@ export function settings(req: TurnRequest, hook: { node: string; script: string;
   return out;
 }
 
+/** No "the user hasn't heard from you in a while" nudge (Claude Code's silent-turn reminder): an app shows its own progress, and the nudged lines joined its reply (#2751). */
+export const NO_NUDGE_ENV = { CLAUDE_CODE_SILENT_TURN_REMINDER_SECONDS: '100000', CLAUDE_CODE_SILENT_TURN_REMINDER_TURNS: '100000' };
+
+/**
+ * The words in a content block or delta meant for the person. With thinking summaries off (settings()), real thinking comes
+ * back empty, and a non-empty thinking block is a reply the model wrote into its thinking before a tool call (#2751).
+ */
+export function words(b: { type?: unknown; text?: unknown; thinking?: unknown } | null | undefined): string | null {
+  const w = b?.type === 'text' || b?.type === 'text_delta' ? b.text : b?.type === 'thinking' || b?.type === 'thinking_delta' ? b.thinking : null;
+  return typeof w === 'string' && w ? w : null;
+}
+
 /** One message as claude's stream-json input takes it; claude echoes `uuid` back once it takes it in. */
 export const userLine = (text: string, uuid?: string, images: ImageBlock[] = []) =>
   JSON.stringify({ type: 'user', ...(uuid ? { uuid } : {}), message: { role: 'user', content: [...images.map((i) => ({ type: 'image', source: { type: 'base64', media_type: i.media_type, data: i.data } })), { type: 'text', text }] } }) + '\n';

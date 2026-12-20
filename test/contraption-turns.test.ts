@@ -151,7 +151,7 @@ take().then((m) => {
   }
   if (prompt.includes('thinks')) {
     // As ToC turn 1964 came back (#2751): real thinking is empty (a signature only), and the answer, written before a tool
-    // call, arrives as a thinking block with words in it; message t2 has no partial stream, so only its assistant event has it.
+    // call, arrives as a thinking block with words in it; in message t2 only the text streamed, so its thinking comes whole.
     out({ type: 'stream_event', event: { type: 'message_start', message: { id: 't1' } } });
     out({ type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'signature_delta', signature: 'sig' } } });
     out({ type: 'assistant', message: { id: 't1', content: [{ type: 'thinking', thinking: '', signature: 'sig' }] } });
@@ -160,6 +160,8 @@ take().then((m) => {
     out({ type: 'assistant', message: { id: 't1', content: [{ type: 'thinking', thinking: 'Moved it: 5.70M DPS.', signature: 'sig2' }] } });
     out({ type: 'assistant', message: { id: 't1', content: [{ type: 'tool_use', id: 'oc1', name: 'mcp__mandate__offer_choices', input: {} }] } });
     out({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'oc1', is_error: false, content: 'ok' }] } });
+    out({ type: 'stream_event', event: { type: 'message_start', message: { id: 't2' } } });
+    out({ type: 'stream_event', event: { type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: 'The buttons below compare them.' } } });
     out({ type: 'assistant', message: { id: 't2', content: [{ type: 'thinking', thinking: 'Then checked the gear.\\n\\n', signature: 's3' }, { type: 'text', text: 'The buttons below compare them.' }] } });
     out({ type: 'result', subtype: 'success', is_error: false, stop_reason: 'end_turn', result: 'The buttons below compare them.', usage: {} });
     return;
@@ -722,12 +724,12 @@ test('an answer written into a thinking block before a tool call reaches the app
     [
       ['t1', 'Moved it: 5.70M '],
       ['t1', 'DPS.'],
-      ['t2', 'Then checked the gear.\n\n'],
       ['t2', 'The buttons below compare them.'],
+      ['t2', 'Then checked the gear.\n\n'],
     ],
-    'streamed once, as it came, and the unstreamed message from its assistant event',
+    'streamed once, as it came, and the thinking the stream missed from its assistant event',
   );
-  assert.equal(store.turnAudit(evs[0].data.turn!)!.output, 'Moved it: 5.70M DPS.\n\nThen checked the gear.\n\nThe buttons below compare them.');
+  assert.equal(store.turnAudit(evs[0].data.turn!)!.output, 'Moved it: 5.70M DPS.\n\nThe buttons below compare them.Then checked the gear.\n\n');
   assert.equal(JSON.parse(lastRun().settings).showThinkingSummaries, false, 'real thinking stays empty, so non-empty thinking is a reply');
   assert.deepEqual([lastRun().env.CLAUDE_CODE_SILENT_TURN_REMINDER_SECONDS, lastRun().env.CLAUDE_CODE_SILENT_TURN_REMINDER_TURNS], ['100000', '100000'], 'no "hasn\'t heard from you" nudge in an app turn');
 });

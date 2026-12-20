@@ -16,7 +16,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, wri
 import { homedir, tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
-import { args, mcpConfig, settings, toolNamesPrompt, userLine } from './contraption-args.ts';
+import { args, mcpConfig, settings, toolNamesPrompt, userLine, words, NO_NUDGE_ENV } from './contraption-args.ts';
 import { thrown } from './thrown.ts';
 import { blocks, type ClaudeEvent } from './claude-events.ts';
 
@@ -180,7 +180,7 @@ async function side(o: Opts, file: string, chat: Kept[], system: string, toolsFi
 /** One claude -p turn: the prompt in, what it said and called out. */
 function claude(bin: string, argv: string[], cwd: string, prompt: string): Promise<Omit<Step, 'prompt'> & { cost: number }> {
   return new Promise((done) => {
-    const child = spawn(bin, argv, { cwd, stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = spawn(bin, argv, { cwd, stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, ...NO_NUDGE_ENV } });
     const calls = new Map<string, Step['calls'][number]>();
     let text = '';
     let error: string | null = null;
@@ -206,7 +206,8 @@ function claude(bin: string, argv: string[], cwd: string, prompt: string): Promi
         if (down.length) error = `MCP server not connected: ${down.join(', ')}`;
       } else if (ev.type === 'assistant') {
         for (const b of blocks(ev.message?.content)) {
-          if (b?.type === 'text' && b.text) text += (text ? '\n\n' : '') + b.text;
+          const w = words(b);
+          if (w) text += (text ? '\n\n' : '') + w;
           if (b?.type === 'tool_use') calls.set(String(b.id), { name: String(b.name), input: b.input, ok: null, result: null });
         }
       } else if (ev.type === 'user') {

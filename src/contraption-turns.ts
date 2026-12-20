@@ -39,7 +39,7 @@ import { realClock, type Clock } from './clock.ts';
 import type { ImageBlock } from './turn-images.ts';
 import { mediaAllow, type CodexAt, type MediaTurn } from './contraption-media.ts';
 import { suggestTools, unknownToolName } from './tool-suggest.ts';
-import { args, mcpConfig, settings, toolNamesPrompt, userLine, MEDIA_SERVER } from './contraption-args.ts';
+import { args, mcpConfig, settings, toolNamesPrompt, userLine, words, MEDIA_SERVER, NO_NUDGE_ENV } from './contraption-args.ts';
 import { jsonLines } from './json-lines.ts';
 import { keepTurn, keptDir, keptFile, dropKeptSession, optOutKey, sha256, cap, wantsKeep, type KeptCall } from './replay-keep.ts';
 import { claudeConfigDir, projectSlug, transcriptPath, validSessionId } from './sessions.ts';
@@ -47,14 +47,8 @@ import { thrown } from './thrown.ts';
 
 /** A path's real path, or null when it isn't there. */
 const realOrNull = (path: string) => realpath(path).catch(() => null);
-/**
- * The words in a content block or delta meant for the person. With thinking summaries off (settings()), real thinking comes
- * back empty, and a non-empty thinking block is a reply the model wrote into its thinking before a tool call (#2751).
- */
-const words = (b: { type?: unknown; text?: unknown; thinking?: unknown } | undefined): string | null => {
-  const w = b?.type === 'text' || b?.type === 'text_delta' ? b.text : b?.type === 'thinking' || b?.type === 'thinking_delta' ? b.thinking : null;
-  return typeof w === 'string' && w ? w : null;
-};
+/** A message's tally of words sent, thinking's apart from text's: either can stream while the other arrives whole (#2751). */
+const tally = (message: string, b: { type?: unknown } | undefined) => (String(b?.type).startsWith('thinking') ? `${message} thinking` : message);
 
 /** Read once at load, like the runner's pinned files: a deploy doesn't change the hook under a running server. */
 const AGENT_CAP = readFileSync(join(import.meta.dirname, 'contraption-agent-cap.ts'), 'utf8');
@@ -777,9 +771,7 @@ export class ContraptionTurns {
       CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1',
       CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1',
       DISABLE_AUTOUPDATER: '1',
-      // No "the user hasn't heard from you in a while" nudge: an app shows its own progress, and the nudged lines joined its reply (#2751).
-      CLAUDE_CODE_SILENT_TURN_REMINDER_SECONDS: '100000',
-      CLAUDE_CODE_SILENT_TURN_REMINDER_TURNS: '100000',
+      ...NO_NUDGE_ENV,
     };
     delete env.SSH_AUTH_SOCK;
     // Nothing of the login in the process (the model sees no env without a shell, but a tool it's given might); the config dir stays, it holds the sign-in.
@@ -874,7 +866,8 @@ export class ContraptionTurns {
         else if (e?.type === 'content_block_delta') {
           const delta = words(e.delta);
           if (delta) {
-            streamed.set(message, (streamed.get(message) ?? '') + delta);
+            const k = tally(message, e.delta);
+            streamed.set(k, (streamed.get(k) ?? '') + delta);
             emit('text', { delta, parent: null, message });
           }
         }
@@ -889,12 +882,13 @@ export class ContraptionTurns {
             const text = words(b)!;
             if (kept) kept.text += (kept.text ? '\n\n' : '') + text;
             // Text the partial stream missed (it is off, or cut short): the rest of it, once.
-            const all = (said.get(mid) ?? '') + text;
-            said.set(mid, all);
-            const sent = streamed.get(mid) ?? '';
+            const k = tally(mid, b);
+            const all = (said.get(k) ?? '') + text;
+            said.set(k, all);
+            const sent = streamed.get(k) ?? '';
             if (all.length > sent.length && all.startsWith(sent)) {
               emit('text', { delta: all.slice(sent.length), parent: null, message: mid });
-              streamed.set(mid, all);
+              streamed.set(k, all);
             }
           }
         }

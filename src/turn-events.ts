@@ -18,7 +18,7 @@ import { takeStatus, type StatusFields } from './status-trailer.ts';
 import { losesPass, noteCalls, readsSteers, STEER_LAG_MS } from './card-wait.ts';
 import { noteEvent } from './quiet.ts';
 import { applyEvent, createProgress, progressLine } from '../public/progress.js';
-import { describeActivity, DROPPED_TYPES, pushKind, slimEvent } from './stream-events.ts';
+import { describeActivity, DROPPED_TYPES, pushKind, slimEvent, thinkingAsText } from './stream-events.ts';
 import type { LoadedCommands } from './turn-messages.ts';
 import { contextKey, windowKey, turnKey, commandsKey, schemeCommandsKey } from './turn-keys.ts';
 import { unbuiltServers } from './turn-tools.ts';
@@ -103,6 +103,8 @@ export class TurnEvents {
     if (!ev || typeof ev !== 'object') return;
     // A turn that prints a saved secret (#838) never puts it in the chat, its reply or its activity line.
     if (secrets.size) ev = hideSecretsIn(ev, secrets);
+    // A line the model wrote into a thinking block is a reply (#2752): every reader below takes it as text.
+    ev = thinkingAsText(ev);
     if (ev.type === 'rate_limit_event') this.d.updateUsage(ev.rate_limit_info, ticketId);
     const live = this.d.turns.get(ticketId);
     if (live) {
@@ -230,10 +232,10 @@ export class TurnEvents {
       this.d.sentBack.has(ticketId) &&
       ev.type === 'assistant' &&
       !ev.parent_tool_use_id &&
-      describeActivity(slim)
+      describeActivity(ev)
         ?.replace(/[*_.!]/g, '')
         .toUpperCase() === KEEP;
-    const activity = progress.tasks.length ? progressLine(progress, ev.type !== 'result') : keep ? null : describeActivity(slim);
+    const activity = progress.tasks.length ? progressLine(progress, ev.type !== 'result') : keep ? null : describeActivity(ev);
     if (activity && activity !== this.d.store.getTicket(ticketId)?.last_activity) {
       this.d.store.updateTicket(ticketId, { last_activity: activity });
       // Keep the board's progress line live, not just on status changes.

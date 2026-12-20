@@ -2,14 +2,13 @@
 // With thinking summaries off (TURN_SETTINGS), real thinking comes back empty: a non-empty block is a reply, e.g. #2751's own
 // "Codex flagged two real gaps: …", which its chat never showed.
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import type { ClaudeEvent, ContentBlock } from '../src/claude-events.ts';
 import { Store } from '../src/db.ts';
 import { Runner, slimEvent } from '../src/runner.ts';
-import { TURN_SETTINGS } from '../src/turn-launch.ts';
 import { testPins } from './helpers.ts';
 testPins();
 
@@ -56,6 +55,20 @@ test("a minion's line written as thinking shows in its chat after a reload and a
   assert.equal(store.getTicket(t.id)?.last_activity, LINE);
 });
 
+test("a reply written as thinking has its status trailer read and taken off, like a text reply's", () => {
+  const t = store.createTicket({ project_id: project.id, title: 'T', permission_mode: 'default', created_by: 'Cara' });
+  runner['handleLine'](t.id, JSON.stringify(assistant(thinking('Done.\n<!-- status: {"state":"ready","note":"look"} -->'))), () => {});
+  const [ev] = store
+    .listEvents(t.id)
+    .filter((e) => e.kind === 'claude')
+    .map((e) => JSON.parse(e.data));
+  assert.deepEqual(ev?.message?.content, [{ type: 'text', text: 'Done.' }]);
+  assert.equal(ev?.turn_state, 'ready', 'the state it named is read, as from a text reply');
+});
+
 test('every minion, Taskmaster and Overlord turn runs with thinking summaries off, so real thinking stays empty', () => {
-  assert.equal(TURN_SETTINGS.showThinkingSummaries, false);
+  // turn-launch.test.ts holds this snapshot to what each kind of turn is really launched with.
+  const launched = Object.entries(JSON.parse(readFileSync(join(import.meta.dirname, 'turn-launch.snapshot.json'), 'utf8')) as Record<string, { settings?: { showThinkingSummaries?: boolean } }>).filter(([, v]) => v.settings);
+  assert.ok(launched.length >= 10);
+  for (const [kind, v] of launched) assert.equal(v.settings?.showThinkingSummaries, false, kind);
 });

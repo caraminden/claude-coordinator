@@ -14,6 +14,18 @@ function truncate(s: string): string {
   return s.length > MAX_TOOL_OUTPUT ? s.slice(0, MAX_TOOL_OUTPUT) + `\n… [truncated ${s.length - MAX_TOOL_OUTPUT} chars]` : s;
 }
 
+/** A thinking block with words, as the text block it is (see slimEvent); any other block as it is. */
+const asText = (b: ContentBlock): ContentBlock => {
+  const said = b?.type === 'thinking' ? words(b) : null;
+  return said ? { type: 'text', text: said } : b;
+};
+
+/** An assistant event with its worded thinking as text, so every reader of the raw stream (the status trailer, links, pushes, the activity line) sees what the chat shows. */
+export function thinkingAsText(ev: ClaudeEvent): ClaudeEvent {
+  const content = ev.type === 'assistant' && Array.isArray(ev.message?.content) ? (ev.message.content as ContentBlock[]) : null;
+  return content?.some((b) => b?.type === 'thinking' && words(b)) ? { ...ev, message: { ...ev.message, content: content.map(asText) } } : ev;
+}
+
 /**
  * Shrink a stream-json event before storing it, keeping only what the chat, the progress readout
  * and the coordinator's transcript read: thinking, usage, ids and background-task echoes are most
@@ -28,11 +40,8 @@ export function slimEvent(ev: ClaudeEvent, stored = false): ClaudeEvent | null {
   }
   if ((ev.type === 'assistant' || ev.type === 'user') && Array.isArray(ev.message?.content)) {
     const content = ev.message!.content!.flatMap((block: ContentBlock): ContentBlock[] => {
-      if (block?.type === 'thinking') {
-        const said = words(block);
-        return said ? [{ type: 'text', text: hideTokens(said) }] : [];
-      }
-      if (block?.type === 'redacted_thinking') return [];
+      block = asText(block);
+      if (block?.type === 'thinking' || block?.type === 'redacted_thinking') return [];
       if (block?.type === 'text' && typeof block.text === 'string') return [{ ...block, text: hideTokens(block.text) }];
       if (block?.type !== 'tool_result' || stored) return [block];
       let content = block.content;

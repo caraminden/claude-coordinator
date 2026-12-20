@@ -440,3 +440,15 @@ test('a page read that is never answered fails once its time is up, whether or n
   t.mock.timers.tick(1000);
   await got;
 });
+
+test("a read whose answer can't be read fails, rather than answering {} for a list the page then calls .find on (#2753)", async (t) => {
+  // The headers came (200) and the body broke off or wasn't JSON: Safari's "Load failed", a cut connection, a page of HTML.
+  faked(t, async () => ({ ok: true, status: 200, json: async () => Promise.reject(new TypeError('Load failed')) }));
+  await assert.rejects(api('api/projects'), /answer broke off/);
+  await assert.rejects(api('api/projects', { method: 'POST', body: {} }), /answer broke off/);
+  // No content is still an answer, and a refusal's unreadable body still reads as its status.
+  faked(t, async () => ({ ok: true, status: 204, json: async () => Promise.reject(new SyntaxError('Unexpected end of JSON input')) }));
+  assert.deepEqual(await api('api/projects/1/shared/uploads/x', { method: 'DELETE' }), {});
+  faked(t, async () => ({ ok: false, status: 500, json: async () => Promise.reject(new SyntaxError('Unexpected token <')) }));
+  await assert.rejects(api('api/boom'), { status: 500, message: 'HTTP 500' });
+});

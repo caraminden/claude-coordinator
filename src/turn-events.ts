@@ -230,10 +230,10 @@ export class TurnEvents {
       this.d.sentBack.has(ticketId) &&
       ev.type === 'assistant' &&
       !ev.parent_tool_use_id &&
-      describeActivity(ev)
+      describeActivity(slim)
         ?.replace(/[*_.!]/g, '')
         .toUpperCase() === KEEP;
-    const activity = progress.tasks.length ? progressLine(progress, ev.type !== 'result') : keep ? null : describeActivity(ev);
+    const activity = progress.tasks.length ? progressLine(progress, ev.type !== 'result') : keep ? null : describeActivity(slim);
     if (activity && activity !== this.d.store.getTicket(ticketId)?.last_activity) {
       this.d.store.updateTicket(ticketId, { last_activity: activity });
       // Keep the board's progress line live, not just on status changes.

@@ -16,6 +16,8 @@ export interface ContentBlock {
   tool_use_id?: string;
   content?: string | ContentBlock[];
   is_error?: boolean;
+  /** thinking: empty unless the model wrote a reply into it (stream-events.ts slimEvent) */
+  thinking?: string;
   /** image */
   source?: { type?: string; media_type?: string; data?: string };
 }

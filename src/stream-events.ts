@@ -2,6 +2,7 @@
 // Moved out of runner.ts (#1840), which re-exports what it exported.
 import type { ClaudeEvent, ContentBlock } from './claude-events.ts';
 import { hideTokens } from './hide-tokens.ts';
+import { words } from './contraption-args.ts';
 import { activityLabel, isWorkTool } from '../public/progress.js';
 
 // Stream events that carry no information for the ticket view.
@@ -17,6 +18,8 @@ function truncate(s: string): string {
  * Shrink a stream-json event before storing it, keeping only what the chat, the progress readout
  * and the coordinator's transcript read: thinking, usage, ids and background-task echoes are most
  * of a long thread's history and none of them are shown. Returns null for events not worth keeping.
+ * A non-empty thinking block is kept as text: with thinking summaries off (TURN_SETTINGS), real thinking comes back
+ * empty, and one with words is a line the model meant for people (#2752).
  * `stored` is for events already in the database, whose tool output was capped when it was saved.
  */
 export function slimEvent(ev: ClaudeEvent, stored = false): ClaudeEvent | null {
@@ -25,7 +28,11 @@ export function slimEvent(ev: ClaudeEvent, stored = false): ClaudeEvent | null {
   }
   if ((ev.type === 'assistant' || ev.type === 'user') && Array.isArray(ev.message?.content)) {
     const content = ev.message!.content!.flatMap((block: ContentBlock): ContentBlock[] => {
-      if (block?.type === 'thinking' || block?.type === 'redacted_thinking') return [];
+      if (block?.type === 'thinking') {
+        const said = words(block);
+        return said ? [{ type: 'text', text: hideTokens(said) }] : [];
+      }
+      if (block?.type === 'redacted_thinking') return [];
       if (block?.type === 'text' && typeof block.text === 'string') return [{ ...block, text: hideTokens(block.text) }];
       if (block?.type !== 'tool_result' || stored) return [block];
       let content = block.content;

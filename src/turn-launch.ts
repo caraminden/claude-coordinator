@@ -479,7 +479,8 @@ export const LEAN_CONTEXT = { syncClaudeAiSkills: false, disableClaudeAiConnecto
  * plugin-authoring (Delve's mods) and the rest stay on.
  */
 export const UNUSED_BUNDLED_SKILLS = Object.fromEntries(['update-config', 'schedule', 'loop', 'keybindings-help', 'workflow-authoring', 'init', 'simplify', 'fewer-permission-prompts', 'run', 'security-review', 'code-review', 'claude-approvals'].map((n) => [n, 'off'])) as Record<string, 'off'>;
-export const TURN_SETTINGS = { autoCompactWindow: 250_000, bashOutputMaxChars: 12_000, skillOverrides: UNUSED_BUNDLED_SKILLS };
+// showThinkingSummaries off (Claude Code's default, pinned): real thinking comes back empty, so slimEvent can show a thinking block with words as the reply it is (#2752).
+export const TURN_SETTINGS = { autoCompactWindow: 250_000, bashOutputMaxChars: 12_000, skillOverrides: UNUSED_BUNDLED_SKILLS, showThinkingSummaries: false };
 /** A Taskmaster's compact window (#423): about 147k; #1920's 220k is minions' only. It hands off past FRESH_CONTEXT_TOKENS (turn end) or FRESH_IDLE_CONTEXT_TOKENS (idle) anyway. */
 export const TASKMASTER_COMPACT_WINDOW = 180_000;
 /**

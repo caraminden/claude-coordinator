@@ -132,6 +132,7 @@
     "code-review": "off",
     "claude-approvals": "off"
    },
+   "showThinkingSummaries": false,
    "permissions": {
     "deny": [
      "Read(/<ROOT>/home/.claude/.credentials.json)",
@@ -338,6 +339,7 @@
     "code-review": "off",
     "claude-approvals": "off"
    },
+   "showThinkingSummaries": false,
    "permissions": {
     "deny": [
      "Read(/<ROOT>/home/.claude/.credentials.json)",
@@ -580,6 +582,7 @@
     "code-review": "off",
     "claude-approvals": "off"
    },
+   "showThinkingSummaries": false,
    "permissions": {
     "deny": [
      "Edit(/<ROOT>/repo/**)",
@@ -986,6 +989,7 @@
     "code-review": "off",
     "claude-approvals": "off"
    },
+   "showThinkingSummaries": false,
    "permissions": {
     "deny": [
      "Edit(/<ROOT>/projects/2/tickets/**)",
@@ -1359,6 +1363,7 @@
     "code-review": "off",
     "claude-approvals": "off"
    },
+   "showThinkingSummaries": false,
    "permissions": {
     "deny": [
      "Read(/<ROOT>/home/.claude/.credentials.json)",
@@ -1561,6 +1566,7 @@
     "code-review": "off",
     "claude-approvals": "off"
    },
+   "showThinkingSummaries": false,
    "permissions": {
     "deny": [
      "Read(/<ROOT>/home/.claude/.credentials.json)",
@@ -1769,6 +1775,7 @@
     "code-review": "off",
     "claude-approvals": "off"
    },
+   "showThinkingSummaries": false,
    "permissions": {
     "deny": [
      "Read(/<ROOT>/home/.claude/.credentials.json)",
@@ -1992,6 +1999,7 @@
     "code-review": "off",
     "claude-approvals": "off"
    },
+   "showThinkingSummaries": false,
    "permissions": {
     "deny": [
      "Read(/<ROOT>/home/.claude/.credentials.json)",
@@ -2218,6 +2226,7 @@
     "code-review": "off",
     "claude-approvals": "off"
    },
+   "showThinkingSummaries": false,
    "permissions": {
     "deny": [
      "Read(/<ROOT>/home/.claude/.credentials.json)",
@@ -2426,6 +2435,7 @@
     "code-review": "off",
     "claude-approvals": "off"
    },
+   "showThinkingSummaries": false,
    "permissions": {
     "deny": [
      "Read(/<ROOT>/home/.claude/.credentials.json)",
@@ -2638,6 +2648,7 @@
     "code-review": "off",
     "claude-approvals": "off"
    },
+   "showThinkingSummaries": false,
    "permissions": {
     "deny": [
      "Read(/<ROOT>/home/.claude/.credentials.json)",
@@ -2847,6 +2858,7 @@
     "code-review": "off",
     "claude-approvals": "off"
    },
+   "showThinkingSummaries": false,
    "permissions": {
     "deny": [
      "Read(/<ROOT>/home/.claude/.credentials.json)",
@@ -3048,6 +3060,7 @@
     "code-review": "off",
     "claude-approvals": "off"
    },
+   "showThinkingSummaries": false,
    "permissions": {
     "deny": [
      "Read(/<ROOT>/home/.claude/.credentials.json)",

@@ -449,7 +449,7 @@ test("a read whose answer can't be read fails, rather than answering {} for a li
   assert.deepEqual(await api('api/projects', { method: 'POST', body: {} }), {});
   // No content is still an answer, and a refusal's unreadable body still reads as its status.
   faked(t, async () => ({ ok: true, status: 204, json: async () => Promise.reject(new SyntaxError('Unexpected end of JSON input')) }));
-  assert.deepEqual(await api('api/projects/1/shared/uploads/x', { method: 'DELETE' }), {});
+  assert.deepEqual(await api('api/nothing'), {});
   faked(t, async () => ({ ok: false, status: 500, json: async () => Promise.reject(new SyntaxError('Unexpected token <')) }));
   await assert.rejects(api('api/boom'), { status: 500, message: 'HTTP 500' });
 });

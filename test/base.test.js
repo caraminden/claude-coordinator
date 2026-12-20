@@ -445,7 +445,8 @@ test("a read whose answer can't be read fails, rather than answering {} for a li
   // The headers came (200) and the body broke off or wasn't JSON: Safari's "Load failed", a cut connection, a page of HTML.
   faked(t, async () => ({ ok: true, status: 200, json: async () => Promise.reject(new TypeError('Load failed')) }));
   await assert.rejects(api('api/projects'), /answer broke off/);
-  await assert.rejects(api('api/projects', { method: 'POST', body: {} }), /answer broke off/);
+  // A write's outcome is unknown then (it may have been done), so it isn't failed into a retry that does it twice.
+  assert.deepEqual(await api('api/projects', { method: 'POST', body: {} }), {});
   // No content is still an answer, and a refusal's unreadable body still reads as its status.
   faked(t, async () => ({ ok: true, status: 204, json: async () => Promise.reject(new SyntaxError('Unexpected end of JSON input')) }));
   assert.deepEqual(await api('api/projects/1/shared/uploads/x', { method: 'DELETE' }), {});

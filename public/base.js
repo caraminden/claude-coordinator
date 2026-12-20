@@ -182,9 +182,10 @@ const send = async (path, opts) => {
         headers: opts.body ? { 'Content-Type': 'application/json' } : {},
         body: opts.body ? JSON.stringify(opts.body) : undefined,
       });
-      // A refusal's or a 204's unreadable body reads as {}; a success's must not, or a caller takes {} for its list (#2753).
+      // A refusal's or a 204's unreadable body reads as {}; a read's must not, or a caller takes {} for its list (#2753).
+      // A write's stays {}: it may have been done, and a "try again" could do it twice.
       const body = await res.json().catch(() => {
-        if (res.ok && res.status !== 204) throw new Error("%APP_NAME%'s answer broke off: try again in a moment");
+        if (signal && res.ok && res.status !== 204) throw new Error("%APP_NAME%'s answer broke off: try again in a moment");
         return {};
       });
       signal?.throwIfAborted(); // cut off while its body came

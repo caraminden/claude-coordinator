@@ -47,6 +47,14 @@ import { thrown } from './thrown.ts';
 
 /** A path's real path, or null when it isn't there. */
 const realOrNull = (path: string) => realpath(path).catch(() => null);
+/**
+ * The words in a content block or delta meant for the person. With thinking summaries off (settings()), real thinking comes
+ * back empty, and a non-empty thinking block is a reply the model wrote into its thinking before a tool call (#2751).
+ */
+const words = (b: { type?: unknown; text?: unknown; thinking?: unknown } | undefined): string | null => {
+  const w = b?.type === 'text' || b?.type === 'text_delta' ? b.text : b?.type === 'thinking' || b?.type === 'thinking_delta' ? b.thinking : null;
+  return typeof w === 'string' && w ? w : null;
+};
 
 /** Read once at load, like the runner's pinned files: a deploy doesn't change the hook under a running server. */
 const AGENT_CAP = readFileSync(join(import.meta.dirname, 'contraption-agent-cap.ts'), 'utf8');
@@ -769,6 +777,9 @@ export class ContraptionTurns {
       CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1',
       CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1',
       DISABLE_AUTOUPDATER: '1',
+      // No "the user hasn't heard from you in a while" nudge: an app shows its own progress, and the nudged lines joined its reply (#2751).
+      CLAUDE_CODE_SILENT_TURN_REMINDER_SECONDS: '100000',
+      CLAUDE_CODE_SILENT_TURN_REMINDER_TURNS: '100000',
     };
     delete env.SSH_AUTH_SOCK;
     // Nothing of the login in the process (the model sees no env without a shell, but a tool it's given might); the config dir stays, it holds the sign-in.
@@ -860,9 +871,12 @@ export class ContraptionTurns {
       } else if (ev.type === 'stream_event' && !parent) {
         const e = ev.event;
         if (e?.type === 'message_start') message = String(e.message?.id ?? '');
-        else if (e?.type === 'content_block_delta' && e.delta?.type === 'text_delta' && typeof e.delta.text === 'string') {
-          streamed.set(message, (streamed.get(message) ?? '') + e.delta.text);
-          emit('text', { delta: e.delta.text, parent: null, message });
+        else if (e?.type === 'content_block_delta') {
+          const delta = words(e.delta);
+          if (delta) {
+            streamed.set(message, (streamed.get(message) ?? '') + delta);
+            emit('text', { delta, parent: null, message });
+          }
         }
       } else if (ev.type === 'assistant' && Array.isArray(ev.message?.content)) {
         const mid = String(ev.message.id ?? '');
@@ -871,10 +885,11 @@ export class ContraptionTurns {
             tools.set(String(b.id), String(b.name));
             emit('tool', { id: b.id, name: b.name, input: b.input, parent });
             kept?.calls.set(String(b.id), { name: String(b.name), input: b.input, ok: null, result: null });
-          } else if (b?.type === 'text' && !parent && typeof b.text === 'string') {
-            if (kept) kept.text += (kept.text ? '\n\n' : '') + b.text;
+          } else if (!parent && words(b)) {
+            const text = words(b)!;
+            if (kept) kept.text += (kept.text ? '\n\n' : '') + text;
             // Text the partial stream missed (it is off, or cut short): the rest of it, once.
-            const all = (said.get(mid) ?? '') + b.text;
+            const all = (said.get(mid) ?? '') + text;
             said.set(mid, all);
             const sent = streamed.get(mid) ?? '';
             if (all.length > sent.length && all.startsWith(sent)) {

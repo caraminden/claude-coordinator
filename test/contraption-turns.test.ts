@@ -149,6 +149,21 @@ take().then((m) => {
     out({ type: 'result', subtype: 'success', is_error: false, stop_reason: 'end_turn', result: 'Done.', usage: {} });
     return;
   }
+  if (prompt.includes('thinks')) {
+    // As ToC turn 1964 came back (#2751): real thinking is empty (a signature only), and the answer, written before a tool
+    // call, arrives as a thinking block with words in it; message t2 has no partial stream, so only its assistant event has it.
+    out({ type: 'stream_event', event: { type: 'message_start', message: { id: 't1' } } });
+    out({ type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'signature_delta', signature: 'sig' } } });
+    out({ type: 'assistant', message: { id: 't1', content: [{ type: 'thinking', thinking: '', signature: 'sig' }] } });
+    out({ type: 'stream_event', event: { type: 'content_block_delta', index: 1, delta: { type: 'thinking_delta', thinking: 'Moved it: 5.70M ' } } });
+    out({ type: 'stream_event', event: { type: 'content_block_delta', index: 1, delta: { type: 'thinking_delta', thinking: 'DPS.' } } });
+    out({ type: 'assistant', message: { id: 't1', content: [{ type: 'thinking', thinking: 'Moved it: 5.70M DPS.', signature: 'sig2' }] } });
+    out({ type: 'assistant', message: { id: 't1', content: [{ type: 'tool_use', id: 'oc1', name: 'mcp__mandate__offer_choices', input: {} }] } });
+    out({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'oc1', is_error: false, content: 'ok' }] } });
+    out({ type: 'assistant', message: { id: 't2', content: [{ type: 'thinking', thinking: 'Then checked the gear.\\n\\n', signature: 's3' }, { type: 'text', text: 'The buttons below compare them.' }] } });
+    out({ type: 'result', subtype: 'success', is_error: false, stop_reason: 'end_turn', result: 'The buttons below compare them.', usage: {} });
+    return;
+  }
   if (prompt.includes('draw')) {
     // A media turn (#732): calls Citadel's media server as claude would, with the URL and token it was given.
     const srv = JSON.parse(read(opt('--mcp-config'))).mcpServers.citadel;
@@ -697,6 +712,24 @@ test('a running turn takes a message from its own person, says when claude took 
   assert.deepEqual(turns.steer(mandate.id, id, cara.id, 'Too late.'), { steered: false, reason: 'ended' });
   assert.equal(turns.steer(mandate.id, id, josh.id, 'Too late.'), 'other_person');
   assert.equal(turns.steer(mandate.id, 99_999, cara.id, 'Hi.'), null);
+});
+
+test('an answer written into a thinking block before a tool call reaches the app and the audit; empty thinking adds nothing (#2751)', async () => {
+  const evs = await turn(mandate, { session: 'thinks', prompt: 'thinks', mcp: [{ name: 'mandate', path: '/mcp' }] });
+  const texts = evs.filter((e) => e.event === 'text').map((e) => e.data as { delta: string; message: string });
+  assert.deepEqual(
+    texts.map((t) => [t.message, t.delta]),
+    [
+      ['t1', 'Moved it: 5.70M '],
+      ['t1', 'DPS.'],
+      ['t2', 'Then checked the gear.\n\n'],
+      ['t2', 'The buttons below compare them.'],
+    ],
+    'streamed once, as it came, and the unstreamed message from its assistant event',
+  );
+  assert.equal(store.turnAudit(evs[0].data.turn!)!.output, 'Moved it: 5.70M DPS.\n\nThen checked the gear.\n\nThe buttons below compare them.');
+  assert.equal(JSON.parse(lastRun().settings).showThinkingSummaries, false, 'real thinking stays empty, so non-empty thinking is a reply');
+  assert.deepEqual([lastRun().env.CLAUDE_CODE_SILENT_TURN_REMINDER_SECONDS, lastRun().env.CLAUDE_CODE_SILENT_TURN_REMINDER_TURNS], ['100000', '100000'], 'no "hasn\'t heard from you" nudge in an app turn');
 });
 
 test('every turn leaves an audit row (#844): the system text and prompt as claude got them, steers, the reply, model and blind; no tool calls', async () => {

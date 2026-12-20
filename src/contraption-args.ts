@@ -97,6 +97,8 @@ export function settings(req: TurnRequest, hook: { node: string; script: string;
     syncClaudeAiSkills: false,
     disableClaudeAiConnectors: true,
     enableAllProjectMcpServers: false,
+    // Real thinking stays empty, so a non-empty thinking block is a reply the turn passes on (#2751).
+    showThinkingSummaries: false,
   };
   if (req.agents && hook) {
     const command = [hook.node, hook.script, hook.slots, String(req.agents.max)].map((s) => `'${s}'`).join(' ');

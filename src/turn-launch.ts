@@ -1129,7 +1129,8 @@ export async function launchPlan(facts: TurnFacts): Promise<LaunchPlan> {
   // A backstop now (#947): the kit's grunt-model hook sends back Agent calls with no model, so few Grunts reach it.
   if (model && /fable/i.test(model)) env.CLAUDE_CODE_SUBAGENT_MODEL = OPUS_MODEL;
   // The `opus` alias (#2763): Claude Code 2.1.347 still reads it as Opus 5.5, so a Grunt's `model: opus` (high-risk reviews,
-  // finding-checkers) and the advisor's `--advisor opus` would stay there. This setting moves the alias for the whole turn.
+  // finding-checkers) and the advisor's `--advisor opus` would stay there. This setting moves the alias for the whole turn, a
+  // minion pinned to Opus 5.5 included (its own --model stays). Drop it once `claude --model opus` itself answers as 5.6.
   env.ANTHROPIC_DEFAULT_OPUS_MODEL = OPUS_MODEL;
   // Whose data this turn may read (#295): the person whose own typed message it answers, as the identity's
   // `sub`, for contraptions' own hook guards. Set fresh per process and absent (never empty) on any other turn:

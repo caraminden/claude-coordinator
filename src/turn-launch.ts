@@ -706,8 +706,10 @@ export function coordinatorAccess(
   };
 }
 
-/** The Taskmaster's model when its row names none (#2763): Opus 5.6 by its full id, which the prompt's "Every Taskmaster runs on" line names. */
-export const TASKMASTER_MODEL = 'claude-opus-5-6';
+/** The Opus every turn's `opus` alias means (#2763; Cara, 2026-12-21: "Opus 5.6 replaces 5.5 everywhere, Taskmasters included"). */
+export const OPUS_MODEL = 'claude-opus-5-6';
+/** The Taskmaster's model when its row names none: Opus 5.6 by its full id, as the prompt's "Every Taskmaster runs on" line says. */
+export const TASKMASTER_MODEL = OPUS_MODEL;
 
 /**
  * Model and effort for a ticket's turns: its own choice (composer or update_ticket) first, then the
@@ -1125,7 +1127,10 @@ export async function launchPlan(facts: TurnFacts): Promise<LaunchPlan> {
   // `fable` finding-checkers and build reviewers) and an agent definition's `model:`, `inherit` included, still win.
   // Not CLAUDE_CODE_SUBAGENT_MODEL_FORCE: that would drop the explicit `fable` on a high-risk review too.
   // A backstop now (#947): the kit's grunt-model hook sends back Agent calls with no model, so few Grunts reach it.
-  if (model && /fable/i.test(model)) env.CLAUDE_CODE_SUBAGENT_MODEL = 'claude-opus-5-6';
+  if (model && /fable/i.test(model)) env.CLAUDE_CODE_SUBAGENT_MODEL = OPUS_MODEL;
+  // The `opus` alias (#2763): Claude Code 2.1.347 still reads it as Opus 5.5, so a Grunt's `model: opus` (high-risk reviews,
+  // finding-checkers) and the advisor's `--advisor opus` would stay there. This setting moves the alias for the whole turn.
+  env.ANTHROPIC_DEFAULT_OPUS_MODEL = OPUS_MODEL;
   // Whose data this turn may read (#295): the person whose own typed message it answers, as the identity's
   // `sub`, for contraptions' own hook guards. Set fresh per process and absent (never empty) on any other turn:
   // a relay, a wake, a schedule, a resume, GitHub or a contraption's post. turnEnv never passes CITADEL_*

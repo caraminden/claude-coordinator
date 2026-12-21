@@ -334,7 +334,7 @@ Codex in the person's container when they've linked Codex; otherwise the turn fa
 `default_model` (or Claude Code's default if that's a Codex id too). A person who switched on
 "Enable Codex override" in Citadel's settings gets every turn on Codex, a Claude pick mapped by
 tier (Opus/Fable to `gpt-6-astra`, Haiku to `gpt-6-luna`, the rest to `gpt-6.1-sol`). Gemini works
-the same way (Citadel #2588): a Gemini model id (`gemini-4-neon`, `gemini-4-carbon`, `gemini-4-hydrogen`)
+the same way (Citadel #2588): a Gemini model id (`gemini-4-neon`, `gemini-4-carbon`, `gemini-helium`, `gemini-4-hydrogen`)
 runs the turn on Gemini in the person's container when they've signed in to Gemini, else on your
 `default_model`; a person with "Run my turns on Gemini" on gets every turn on Gemini, Opus/Fable as
 Neon, Haiku as Hydrogen, the rest as Carbon, with `effort` as its thinking level (`model` in `start`

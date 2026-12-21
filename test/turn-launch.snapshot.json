@@ -75,7 +75,8 @@
     "COORDINATOR_APPROVALS": "1",
     "MCP_TOOL_TIMEOUT": "604800000",
     "COORDINATOR_SHOT_WIDTHS": "1440,390",
-    "COORDINATOR_SHOT_THEMES": "light"
+    "COORDINATOR_SHOT_THEMES": "light",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL": "claude-opus-5-6"
    }
   },
   "settings": {
@@ -283,6 +284,7 @@
     "COORDINATOR_MEMORY": "1",
     "GH_TOKEN": "gh-1",
     "GIT_AUTHOR_NAME": "Cara",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL": "claude-opus-5-6",
     "COORDINATOR_MACHINES": "perigee-godot,caras-laptop"
    }
   },
@@ -526,7 +528,8 @@
     "CITADEL_GRADLE_CACHE": "<ROOT>/projects/.build-cache/gradle",
     "COORDINATOR_HOST_TOOLS": "<CHECKOUT>/deploy/host-tools.json",
     "COORDINATOR_SHARED_DIR": "<ROOT>/projects/3/shared/project",
-    "CITADEL_CODEX_TRIPWIRE": "<ROOT>/run/turns/3-<TIME>/codex-tripwire.json"
+    "CITADEL_CODEX_TRIPWIRE": "<ROOT>/run/turns/3-<TIME>/codex-tripwire.json",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL": "claude-opus-5-6"
    }
   },
   "settings": {
@@ -933,6 +936,7 @@
     "COORDINATOR_SHARED_DIR": "<ROOT>/projects/2/shared/project",
     "CITADEL_CODEX_TRIPWIRE": "<ROOT>/run/turns/4-<TIME>/codex-tripwire.json",
     "COORDINATOR_MEMORY": "1",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL": "claude-opus-5-6",
     "COORDINATOR_APP_INSTRUCTIONS": "1"
    }
   },
@@ -1308,7 +1312,8 @@
     "MCP_TOOL_TIMEOUT": "604800000",
     "COORDINATOR_SHOT_WIDTHS": "1440,390",
     "COORDINATOR_SHOT_THEMES": "light",
-    "COORDINATOR_CODEX_IMAGES": "1"
+    "COORDINATOR_CODEX_IMAGES": "1",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL": "claude-opus-5-6"
    }
   },
   "settings": {
@@ -1512,7 +1517,8 @@
     "MCP_TOOL_TIMEOUT": "604800000",
     "COORDINATOR_SHOT_WIDTHS": "1440,390",
     "COORDINATOR_SHOT_THEMES": "light",
-    "COORDINATOR_CODEX_IMAGES": "1"
+    "COORDINATOR_CODEX_IMAGES": "1",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL": "claude-opus-5-6"
    }
   },
   "settings": {
@@ -1722,7 +1728,8 @@
     "COORDINATOR_APPROVALS": "1",
     "MCP_TOOL_TIMEOUT": "604800000",
     "COORDINATOR_SHOT_WIDTHS": "1440,390",
-    "COORDINATOR_SHOT_THEMES": "light"
+    "COORDINATOR_SHOT_THEMES": "light",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL": "claude-opus-5-6"
    }
   },
   "settings": {
@@ -1947,6 +1954,7 @@
     "MCP_TOOL_TIMEOUT": "604800000",
     "COORDINATOR_SHOT_WIDTHS": "1440,390",
     "COORDINATOR_SHOT_THEMES": "light",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL": "claude-opus-5-6",
     "COORDINATOR_MACHINES": "perigee-godot"
    }
   },
@@ -2175,7 +2183,8 @@
     "MCP_TOOL_TIMEOUT": "604800000",
     "COORDINATOR_SHOT_WIDTHS": "1440,390",
     "COORDINATOR_SHOT_THEMES": "light",
-    "COORDINATOR_CODEX_IMAGES": "1"
+    "COORDINATOR_CODEX_IMAGES": "1",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL": "claude-opus-5-6"
    }
   },
   "settings": {
@@ -2385,7 +2394,8 @@
     "COORDINATOR_APPROVALS": "1",
     "MCP_TOOL_TIMEOUT": "604800000",
     "COORDINATOR_SHOT_WIDTHS": "1440,390",
-    "COORDINATOR_SHOT_THEMES": "light"
+    "COORDINATOR_SHOT_THEMES": "light",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL": "claude-opus-5-6"
    }
   },
   "settings": {
@@ -2599,7 +2609,8 @@
     "MCP_TOOL_TIMEOUT": "604800000",
     "COORDINATOR_SHOT_WIDTHS": "1440,390",
     "COORDINATOR_SHOT_THEMES": "light",
-    "COORDINATOR_CODEX_IMAGES": "1"
+    "COORDINATOR_CODEX_IMAGES": "1",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL": "claude-opus-5-6"
    }
   },
   "settings": {
@@ -2810,7 +2821,8 @@
     "COORDINATOR_APPROVALS": "1",
     "MCP_TOOL_TIMEOUT": "604800000",
     "COORDINATOR_SHOT_WIDTHS": "1440,390",
-    "COORDINATOR_SHOT_THEMES": "light"
+    "COORDINATOR_SHOT_THEMES": "light",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL": "claude-opus-5-6"
    }
   },
   "settings": {
@@ -3013,7 +3025,8 @@
     "COORDINATOR_APPROVALS": "1",
     "MCP_TOOL_TIMEOUT": "604800000",
     "COORDINATOR_SHOT_WIDTHS": "1440,390",
-    "COORDINATOR_SHOT_THEMES": "light"
+    "COORDINATOR_SHOT_THEMES": "light",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL": "claude-opus-5-6"
    }
   },
   "settings": {

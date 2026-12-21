@@ -176,7 +176,7 @@ export function minionRulesLines(project: Project): string[] {
   const lines: string[] = [];
   if (project.fable_ok === 'off')
     lines.push(
-      "No Fable in this scheme, for any session or Grunt (set in its Minion rules; this replaces the Citadel-wide rule that sends only the really complex or high-risk work to Fable 5.2). Never start a minion, a Grunt or a review on a Fable model: the subagents skill's Fable rows (the build's final reviewer, the high-risk finding-checker) use `opus` at high instead, and the tier for the rarest work is Opus 5.5 at high.",
+      "No Fable in this scheme, for any session or Grunt (set in its Minion rules; this replaces the Citadel-wide rule that sends only the really complex or high-risk work to Fable 5.2). Never start a minion, a Grunt or a review on a Fable model: the subagents skill's Fable rows (the build's final reviewer, the high-risk finding-checker) use `opus` at high instead, and the tier for the rarest work is Opus 5.6 at high.",
     );
   if (project.grill === 'all')
     lines.push(

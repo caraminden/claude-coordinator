@@ -31,6 +31,8 @@ test('a Claude pick maps to the Gemini model of its tier, the effort to its thin
     ['claude-haiku-5-5', 'low', 'gemini-4-hydrogen-low'],
     [null, null, 'gemini-4-carbon-high'],
     ['gemini-4-hydrogen', 'xhigh', 'gemini-4-hydrogen-xhigh'],
+    ['gemini-helium', 'low', 'gemini-helium-low'],
+    ['gemini-helium', 'max', 'gemini-helium-xhigh'],
     ['gemini-4-neon', 'nonsense', 'gemini-4-neon-high'],
   ];
   for (const [model, effort, want] of rows) assert.equal(geminiModelFor(model, effort), want, `${model} ${effort}`);

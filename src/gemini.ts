@@ -6,6 +6,9 @@
 export const GEMINI_MODELS = [
   ['gemini-4-neon', 'Gemini 4 Neon'],
   ['gemini-4-carbon', 'Gemini 4 Carbon'],
+  // Helium (#2763; Cara, 2026-12-21, picked "Add them to #2763"): agy 1.5.21's `agy models` lists gemini-helium-<level> on
+  // Cara's login, low to xhigh. No "4" in its id. Argon isn't listed there, so it isn't offered.
+  ['gemini-helium', 'Gemini Helium'],
   ['gemini-4-hydrogen', 'Gemini 4 Hydrogen'],
 ] as const;
 

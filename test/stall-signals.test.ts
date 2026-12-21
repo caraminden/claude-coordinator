@@ -67,7 +67,10 @@ test('a run that gave no exit code or no CI verdict has its own kind', () => {
 
 test('nextStep follows the tiers: Sonnet up to Opus medium, then high, then Fable; Fable off stops at Opus high', () => {
   const after = '2026-12-15';
-  assert.deepEqual(nextStep('claude-sonnet-5-5', 'medium', true, after), { model: 'claude-opus-5-5', effort: 'medium' });
+  assert.deepEqual(nextStep('claude-sonnet-5-5', 'medium', true, after), { model: 'claude-opus-5-6', effort: 'medium' });
+  assert.deepEqual(nextStep('claude-sonnet-5-6', 'medium', true, after), { model: 'claude-opus-5-6', effort: 'medium' }, 'the Sonnet 5.6 trial steps up the same way');
+  assert.deepEqual(nextStep('claude-opus-5-6', 'medium'), { model: 'claude-opus-5-6', effort: 'high' });
+  assert.deepEqual(nextStep('claude-opus-5-6', 'high'), { model: 'claude-fable-5-2', effort: 'medium' });
   assert.deepEqual(nextStep('claude-sonnet-5-5', 'medium', true, '2026-11-20'), { model: 'claude-sonnet-5-5+opus-advisor', effort: 'medium' }, 'the advisor trial comes first while it runs');
   assert.deepEqual(nextStep('claude-opus-5-5', 'medium'), { model: 'claude-opus-5-5', effort: 'high' });
   assert.deepEqual(nextStep('claude-opus-5-5', 'high'), { model: 'claude-fable-5-2', effort: 'medium' });

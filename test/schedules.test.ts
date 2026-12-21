@@ -188,7 +188,7 @@ test("a run starts with its schedule's model and effort; a schedule from before 
   assert.deepEqual(runMinion(plain, undefined), { title: 'Upstream check', model: 'claude-sonnet-5-5', effort: 'medium', props: { type: 'chore' } });
   assert.deepEqual(
     [runMinion({ ...plain, type: 'other' }, undefined)].map((m) => [m.model, m.effort]),
-    [['claude-opus-5-5', 'medium']],
+    [['claude-opus-5-6', 'medium']],
     'no type to go by: the fallback',
   );
   // A change to one leaves the other; null goes back to the default.

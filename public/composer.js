@@ -1222,6 +1222,7 @@ export const modelName = (id) => [...MODELS, ...CODEX_MODELS, ...GEMINI_MODELS].
 const GEMINI_MODELS = [
   ['gemini-4-neon', 'Gemini 4 Neon'],
   ['gemini-4-carbon', 'Gemini 4 Carbon'],
+  ['gemini-helium', 'Gemini Helium'],
   ['gemini-4-hydrogen', 'Gemini 4 Hydrogen'],
 ];
 /** Why Gemini can't be picked here, briefly, or null. */

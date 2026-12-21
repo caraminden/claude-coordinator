@@ -292,6 +292,8 @@ test('where it went: one payer only, this week against last, by kind of work (#9
 
 test('model names read like the model picker', () => {
   assert.equal(modelName('claude-opus-5-5'), 'Opus 5.5');
+  assert.equal(modelName('claude-opus-5-6'), 'Opus 5.6', 'Opus 5.6 and Sonnet 5.6 are their own slices (#2763)');
+  assert.equal(modelName('claude-sonnet-5-6'), 'Sonnet 5.6');
   assert.equal(modelName('claude-haiku-4-5-20251001'), 'Haiku 4.5');
   assert.equal(modelName('claude-sonnet-5-5+opus-advisor'), 'Sonnet 5.5');
   assert.equal(modelName('opus'), 'Opus');

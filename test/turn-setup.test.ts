@@ -175,6 +175,17 @@ test("a Fable turn's Grunts default to Opus; other turns' Grunts inherit the ses
   }
 });
 
+test("every turn's `opus` alias means Opus 5.6, so Grunts and the advisor asking for `opus` move with it (#2763)", async () => {
+  for (const [kind, model] of [
+    ['ticket', 'claude-sonnet-5-5'],
+    ['ticket', undefined],
+    ['coordinator', undefined],
+  ] as const) {
+    const t = await turn(kind, 'connected', model ? { model } : {});
+    assert.equal(t.env.ANTHROPIC_DEFAULT_OPUS_MODEL, 'claude-opus-5-6', `${kind} ${model ?? 'default'}`);
+  }
+});
+
 test('a Taskmaster turn defaults to Opus 5.6 at high effort, and keeps a choice people made', async () => {
   const t = await turn('coordinator', 'connected');
   assert.equal(t.settings.autoCompactWindow, 180000, 'a Taskmaster compacts at its own window (#423)');

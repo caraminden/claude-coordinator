@@ -61,7 +61,7 @@ test("a template's fields seed the row: its slot by scheme id, its defaults, and
   const t = loadTemplates().get('code-health')!;
   const f = templateFields(t, { id: 9, name: 'Genesis Tree' }, 'Never push.', vars);
   assert.equal(f.cron, '20 6 * * *');
-  assert.deepEqual([f.name, f.type, f.model, f.effort, f.min_minions, f.template, f.notes], ['Code health', 'research', 'claude-opus-5-5', 'medium', 40, 'code-health', 'Never push.']);
+  assert.deepEqual([f.name, f.type, f.model, f.effort, f.min_minions, f.template, f.notes], ['Code health', 'research', 'claude-opus-5-6', 'medium', 40, 'code-health', 'Never push.']);
   assert.equal(f.brief, renderTemplate(t, 'Never push.', vars));
 });
 
@@ -114,7 +114,7 @@ test('the backfill rewires named copies in place, adds only the picked audits, s
   assert.equal(store.schedules.get(odd.id)!.name, 'Upstream skills check', 'renamed to the standard name');
   assert.equal(store.schedules.get(other.id)!.template, null, "a scheme's own schedule is left alone");
   const added = store.schedules.list(genesis.id).find((s) => s.template === 'code-health')!;
-  assert.deepEqual([added.created_by, added.notes, added.model, added.min_minions], ['Alex', 'Never push.', 'claude-opus-5-5', 40]);
+  assert.deepEqual([added.created_by, added.notes, added.model, added.min_minions], ['Alex', 'Never push.', 'claude-opus-5-6', 40]);
   assert.ok(lines.some((l) => l.includes('Genesis Tree: added "Code health"')));
   assert.ok(store.getSetting(BACKFILL_KEY));
 

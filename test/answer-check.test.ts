@@ -3,8 +3,8 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, readdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { test } from 'node:test';
-import { answerCheck, byHandAsk, answerHook, liveClaimCheck, liveClaims, placeholderInCommand, processLine, proposalLine, readTurn, shipReviewCheck, statusLineCheck, titleCheck } from '../kit/hooks/answer-check.ts';
+import { after, test } from 'node:test';
+import { answerCheck, byHandAsk, openCardsClosing, answerHook, liveClaimCheck, liveClaims, placeholderInCommand, processLine, proposalLine, readTurn, shipReviewCheck, statusLineCheck, titleCheck } from '../kit/hooks/answer-check.ts';
 
 // Fixture transcripts in Claude Code's JSONL shape: the prompt carries promptId, assistant entries don't.
 const prompt = (text: string, promptId = 'p1') => ({ type: 'user', promptId, message: { role: 'user', content: [{ type: 'text', text }] } });
@@ -483,4 +483,51 @@ test('the by-hand refusal names contraption_request as the way out for a step in
   answerHook({ session_id: 'r1', prompt_id: 'p1', last_assistant_message: text }, { COORDINATOR_ROLE: 'thread', COORDINATOR_SHARED_DIR: shared }, { stateDir, out });
   assert.match(out.block ?? '', /contraption_request/);
   assert.match(out.block ?? '', /don't post a card of your own/);
+});
+
+// A closing line that says nothing while the minion's own cards wait (#2760; Peek #1384 over #1385/#1386's cards).
+const CARD = { minion: 7, kind: 'question', label: 'Which clip?', href: '#/p/2/t/9?e=4321' };
+test('a "Needs from you: nothing" with a card of its own open is a hit naming the card; no open cards, or the card named, passes', () => {
+  const hit = openCardsClosing('Done.\n\n**Needs from you:** nothing', [CARD]);
+  assert.match(hit ?? '', /Which clip\? \(#\/p\/2\/t\/9\?e=4321\)/);
+  for (const nothing of ['nothing', 'None.', 'n/a', 'no one: it is live']) assert.ok(openCardsClosing(`**Needs from you:** ${nothing}`, [CARD]), nothing);
+  assert.equal(openCardsClosing('**Needs from you:** nothing', []), null, 'no open card');
+  assert.equal(openCardsClosing('**Needs from you:** answer [the card above](#/p/2/t/9?e=4321)', [CARD]), null, 'asks for the card');
+  assert.equal(openCardsClosing('**Needs from you:** nothing, but [the card](#/p/2/t/9?e=4321) is open for Josh', [CARD]), null, 'names it');
+  assert.equal(openCardsClosing('No Needs line at all.', [CARD]), null);
+  assert.equal(openCardsClosing('**Needs from you:** nothing', [CARD], true), null, 'it called settle_question this turn: the snapshot may lag');
+});
+
+test('answerHook sends a "nothing" closing back once when the turn\'s snapshot holds a card of the minion; a Taskmaster, another minion\'s card, and no snapshot pass', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'answer-open-'));
+  after(() => rmSync(dir, { recursive: true, force: true }));
+  const refs = join(dir, 'scheme-refs.json');
+  writeFileSync(refs, JSON.stringify({ cards: [CARD, { ...CARD, minion: 8, href: '#/p/2/t/10?e=99' }] }));
+  const path = join(dir, 't.jsonl');
+  writeFileSync(path, jsonl(prompt('go'), say('All shipped.\n\n**Needs from you:** nothing')));
+  const input = { hook_event_name: 'Stop', session_id: 'o1', prompt_id: 'p1', transcript_path: path };
+  const env = { COORDINATOR_ROLE: 'thread', COORDINATOR_NUMBER: '7', CITADEL_SCHEME_REFS: refs };
+  const out = {} as { block?: string };
+  const hits = answerHook(input, env, { stateDir: join(dir, 'state'), out });
+  assert.ok(
+    hits.some((h) => h.startsWith('closing line says nothing with cards open')),
+    String(hits),
+  );
+  assert.match(out.block ?? '', /settle_question.*#\/p\/2\/t\/9\?e=4321|#\/p\/2\/t\/9\?e=4321.*settle_question/s);
+  const again = {} as { block?: string };
+  answerHook(input, env, { stateDir: join(dir, 'state'), out: again });
+  assert.equal(again.block, undefined, 'once per prompt');
+  assert.ok(!out.block?.includes('e=99'), "another minion's card isn't named");
+  assert.deepEqual(
+    answerHook(input, { ...env, COORDINATOR_ROLE: 'coordinator' }).filter((h) => h.startsWith('closing line')),
+    [],
+  );
+  assert.deepEqual(
+    answerHook(input, { ...env, COORDINATOR_NUMBER: '11' }).filter((h) => h.startsWith('closing line')),
+    [],
+  );
+  assert.deepEqual(
+    answerHook(input, { ...env, CITADEL_SCHEME_REFS: join(dir, 'missing.json') }).filter((h) => h.startsWith('closing line')),
+    [],
+  );
 });

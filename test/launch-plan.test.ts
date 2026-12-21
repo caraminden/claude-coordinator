@@ -69,6 +69,7 @@ test("the environment is the server's filtered one plus the turn's own, and noth
   assert.equal(p.env.COORDINATOR_ROLE, 'thread');
   assert.equal(p.env.COORDINATOR_TICKET, String(minion.id));
   assert.equal(p.env.CITADEL_MINION_TITLE, minion.title, "the kit's title check reads it (#1154)");
+  assert.equal(p.env.CITADEL_SCHEME_REFS, join(dir, 'scheme-refs.json'), "the kit's open-cards check reads the turn's snapshot (#2760)");
   // The kit's hooks cache their compiled code in the folder the turn's own hooks do (#1296).
   const tripwire = JSON.parse(p.files.find((f) => f.name === 'settings.json')!.text).hooks.PreToolUse.find((m: { hooks: { onFailure: string }[] }) => m.hooks[0].onFailure === 'block').hooks[0].command;
   assert.equal(p.env.CITADEL_HOOK_CACHE, join(dir, 'pin', '.compile-cache'));

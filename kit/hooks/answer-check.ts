@@ -17,6 +17,8 @@
  *    off (hand_off_land or land) with no self-review anywhere in the session.
  *  - By-hand ask without a card (#2474): the closing `**Needs from you:**` line asks a person to do, run, restart,
  *    paste ... something, and the turn posted no ask_question or propose_* nor linked a card. Sent back (REFUSED).
+ * - Closing line says nothing with cards open (#2760): the `**Needs from you:**` line says nothing, none or n/a while this
+ *    minion has a card of its own still open (read from the turn's scheme-refs snapshot, CITADEL_SCHEME_REFS). Sent back (REFUSED).
  * Each hit writes one `would refuse` line to the retro log. The weekly process digest counts them and
  * how many were false alarms; refusal turns on only for a check with under one false alarm in five.
  * Refusing is on for two shapes, the proposal without a card (Josh, 2026-11-19, "Go on C3", #1106) and a
@@ -154,6 +156,39 @@ export function byHandAsk(text: string): string | null {
     if (BY_HAND.test(clause.trim())) return m[1].trim();
   }
   return null;
+}
+
+/** The closing `**Needs from you:**` line's text, or null when the reply has none. */
+const needsLine = (text: string): string | null => text.match(/^\**Needs from you:?\**:?\**[ \t]*(.+)$/im)?.[1] ?? null;
+
+/** The card shape the turn's scheme-refs snapshot holds (src/card-links.ts CardLink), the fields this check reads. */
+type OwnCard = { minion?: number | null; href?: string; label?: string };
+
+/**
+ * The closing line says nothing is needed (nothing, none, no one, n/a) while this minion has cards of its own still
+ * waiting (#2760; Peek #1384 said "nothing" over three open ones and sat until Josh asked): a hit naming each card
+ * with its link, or null. A line that links one of them passes; so does a turn that called settle_question, since
+ * the snapshot refreshes a moment after a settle. `cards` are this minion's own, from the scheme-refs snapshot.
+ */
+export function openCardsClosing(text: string, cards: OwnCard[], settledThisTurn = false): string | null {
+  const line = needsLine(text);
+  if (line === null || settledThisTurn || !cards.length) return null;
+  if (!/^\**\s*(?:nothing|none|no one|n\/a)\b/i.test(line)) return null;
+  if (cards.some((c) => c.href && line.includes(`?e=${/\?e=(\d+)$/.exec(c.href)?.[1]}`))) return null;
+  return cards.map((c) => `${c.label ?? 'a card'} (${c.href})`).join('; ');
+}
+
+/** This minion's own open cards from the turn's scheme-refs snapshot (CITADEL_SCHEME_REFS), [] when it can't be read. Minions only: a Taskmaster has no Needs line. */
+function ownOpenCards(env: NodeJS.ProcessEnv): OwnCard[] {
+  const file = env.CITADEL_SCHEME_REFS;
+  const self = Number(env.COORDINATOR_NUMBER);
+  if (!file || env.COORDINATOR_ROLE !== 'thread' || !Number.isInteger(self)) return [];
+  try {
+    const refs = JSON.parse(readFileSync(file, 'utf8')) as { cards?: OwnCard[] };
+    return (refs.cards ?? []).filter((c) => c.minion === self);
+  } catch {
+    return [];
+  }
 }
 
 /** A final text that is only KEEP or a full stop: a side turn's whole answer, with nothing to add a status line to. */
@@ -341,7 +376,7 @@ export function processLine(text: string): string | null {
 }
 
 /** The shapes whose stop is sent back, once per prompt. */
-const REFUSED = /^(?:proposal without a card|by-hand ask without a card|minion-state claim without a read)/;
+const REFUSED = /^(?:proposal without a card|by-hand ask without a card|minion-state claim without a read|closing line says nothing)/;
 
 /**
  * Runs the checks for one Stop of a Citadel turn and logs each hit; returns the hits.
@@ -357,6 +392,14 @@ export function answerHook(input: HookInput, env = process.env, refusal?: { stat
   // Claude Code's own copy of the last message beats the transcript, which may not be flushed yet.
   if (typeof input?.last_assistant_message === 'string' && input.last_assistant_message.trim()) turn.finalText = input.last_assistant_message;
   const hits = [...answerCheck(turn), ...liveClaimCheck(turn, env.COORDINATOR_NUMBER)];
+  if (!turn.steered && role === 'thread') {
+    const open = openCardsClosing(
+      turn.finalText,
+      ownOpenCards(env),
+      turn.toolCalls.some((n) => /(^|__)settle_question$/.test(n)),
+    );
+    if (open) hits.push(`closing line says nothing with cards open · ${open}`);
+  }
   if (role === 'thread') hits.push(...statusLineCheck(turn), ...titleCheck(turn, env.CITADEL_MINION_TITLE), ...shipReviewCheck(turn, transcript));
   const refuse = refusal ? refusalFor(input, hits, refusal.stateDir ?? join(tmpdir(), 'citadel-kit')) : null;
   for (const hit of hits) {
@@ -391,6 +434,8 @@ function refusalFor(input: HookInput, hits: string[], stateDir: string): string 
   const why: string[] = [];
   if (hits.some((h) => h.startsWith('proposal without a card'))) why.push(PROPOSAL_WHY);
   if (hits.some((h) => h.startsWith('by-hand ask'))) why.push(BY_HAND_WHY);
+  const open = hits.find((h) => h.startsWith('closing line says nothing'));
+  if (open) why.push(OPEN_CARDS_WHY.replace('$CARDS', open.slice(open.indexOf('·') + 2)));
   const state = hits.find((h) => h.startsWith('minion-state claim'));
   if (state) why.push(STATE_WHY.replace('$CLAIM', state.slice(state.indexOf('"'))));
   return `[citadel answer check] ${why.join(' ')}`;
@@ -405,4 +450,7 @@ const BY_HAND_WHY =
   "Post the step as an ask_question card (options: Doing it now, Later, Can't), then write the reply again with the card's link. " +
   "When the step is in an app (a clip, a capture, a log from a contraption), ask with contraption_request instead: Citadel posts its card and Needs-you row, so don't post a card of your own; paste the request link it returns. " +
   'If nobody has to act (it is live, or only a read), write the closing line as nothing, or as the read.';
+const OPEN_CARDS_WHY =
+  'Your closing "Needs from you" line says nothing is needed, but these cards of yours are still open: $CARDS. ' +
+  "Settle each one that is answered, replaced or no longer wanted with settle_question (a person who typed their answer didn't click it), or name the card in the closing line, as a link, as what the person has to answer. Then write the reply again.";
 const STATE_WHY = "Your reply states another minion's state ($CLAIM) and this turn read none of it, so it comes from memory or an earlier reply. " + 'Call live_facts for that minion (read_ticket or list_tickets count too), then write the reply again from what it says now.';

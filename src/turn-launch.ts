@@ -1072,7 +1072,8 @@ export async function launchPlan(facts: TurnFacts): Promise<LaunchPlan> {
   env.CITADEL_HOOK_CACHE = join(pin, COMPILE_CACHE);
   // The kit's title check (kit/hooks/answer-check.ts, #1154) compares the title the turn starts with to its prompt. Not
   // COORDINATOR_: those count toward the cached prefix's fingerprint (src/keepalive.ts), which a rename doesn't change.
-  if (ticket.kind !== 'coordinator') env.CITADEL_MINION_TITLE = ticket.title;
+  // The kit's open-cards check (#2760) reads this minion's own open cards from the turn's live scheme-refs snapshot.
+  if (ticket.kind !== 'coordinator') Object.assign(env, { CITADEL_MINION_TITLE: ticket.title, CITADEL_SCHEME_REFS: join(dir, 'scheme-refs.json') });
   // The server login's extra Claude account (#779): its own config folder, so nothing of the host's own login may win over it.
   if (place.host && place.env) {
     for (const v of AUTH_VARS) delete env[v];

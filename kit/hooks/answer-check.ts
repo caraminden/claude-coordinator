@@ -174,7 +174,7 @@ export function openCardsClosing(text: string, cards: OwnCard[], settledThisTurn
   const line = needsLine(text);
   if (line === null || settledThisTurn || !cards.length) return null;
   if (!/^\**\s*(?:nothing|none|no one|n\/a)\b/i.test(line)) return null;
-  if (cards.some((c) => c.href && line.includes(`?e=${/\?e=(\d+)$/.exec(c.href)?.[1]}`))) return null;
+  if (cards.some((c) => c.href && new RegExp(`\\?e=${/\\?e=(\\d+)$/.exec(c.href)?.[1]}(?!\\d)`).test(line))) return null;
   return cards.map((c) => `${c.label ?? 'a card'} (${c.href})`).join('; ');
 }
 

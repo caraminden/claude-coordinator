@@ -494,6 +494,7 @@ test('a "Needs from you: nothing" with a card of its own open is a hit naming th
   assert.equal(openCardsClosing('**Needs from you:** nothing', []), null, 'no open card');
   assert.equal(openCardsClosing('**Needs from you:** answer [the card above](#/p/2/t/9?e=4321)', [CARD]), null, 'asks for the card');
   assert.equal(openCardsClosing('**Needs from you:** nothing, but [the card](#/p/2/t/9?e=4321) is open for Josh', [CARD]), null, 'names it');
+  assert.ok(openCardsClosing('**Needs from you:** nothing; see [x](#/p/2/t/9?e=43219)', [CARD]), 'a longer id is another card');
   assert.equal(openCardsClosing('No Needs line at all.', [CARD]), null);
   assert.equal(openCardsClosing('**Needs from you:** nothing', [CARD], true), null, 'it called settle_question this turn: the snapshot may lag');
 });

@@ -87,7 +87,7 @@ test("a plain pick of a start option starts that minion as the picker's; a typed
       assert.notEqual(minion('Ideas')!.person_id, josh.id, "the card's owner is someone else's");
       assert.equal(a.person_id, josh.id, 'it runs on the login of the person who picked');
       assert.deepEqual([a.model, a.effort], ['claude-sonnet-5-5', 'medium'], "the card's model");
-      assert.deepEqual([b.model, b.effort], ['claude-opus-5-5', 'high'], "left out: the table's pick for a feature");
+      assert.deepEqual([b.model, b.effort], ['claude-opus-5-6', 'high'], "left out: the table's pick for a feature");
       const brief = JSON.parse(((await s.call(`/api/tickets/${a.id}/events?after=0`)).data as Ev[]).find((e) => e.kind === 'user_message')!.data);
       assert.equal(brief.text, `Start from the handoff ${join(handoffs, 'a.md')}`);
       assert.equal(brief.author, 'Josh', 'its first turn is asked by the picker');

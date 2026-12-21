@@ -27,7 +27,7 @@ test("every scheme gets the check, and Citadel's hand-written row is adopted, no
   assert.equal(store.schedules.list(citadel.id).length, 1, 'no second row');
   const c = rows(store, citadel.id)[0];
   assert.equal(c.id, old.id);
-  assert.deepEqual([c.min_minions, c.effort, c.model, c.cron], [20, 'high', 'claude-opus-5-5', '0 7 10 * *']);
+  assert.deepEqual([c.min_minions, c.effort, c.model, c.cron], [20, 'high', 'claude-opus-5-6', '0 7 10 * *']);
   assert.match(c.brief, /For Citadel:\n.*retro-log/);
   assert.equal(c.last_run_at, 1_000, 'its last run is kept');
   assert.equal(rows(store, other.id).length, 1);

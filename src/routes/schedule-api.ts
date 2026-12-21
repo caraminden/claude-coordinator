@@ -7,7 +7,7 @@ import { describeCron, describeTrigger, loadTemplates, renderTemplate, templateF
 import { pickFor } from '../../public/model-table.js';
 
 /** The refusal when a Taskmaster's create names no model or effort (#698). */
-export const MODEL_REQUIRED = (tool: string) => `${tool} needs a model and an effort, picked on purpose from the model table in your prompt by the kind of work (e.g. model: "claude-opus-5-5", effort: "medium"); there is no default.`;
+export const MODEL_REQUIRED = (tool: string) => `${tool} needs a model and an effort, picked on purpose from the model table in your prompt by the kind of work (e.g. model: "claude-opus-5-6", effort: "medium"); there is no default.`;
 
 /** A schedule's name, cron, brief and type from a request body: all of them (`all`) or those given. */
 export function scheduleFields(app: App, projectId: number, body: Record<string, unknown>, all: boolean, taskmaster = false, row: Schedule | null = null) {

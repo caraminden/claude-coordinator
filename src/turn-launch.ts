@@ -706,15 +706,19 @@ export function coordinatorAccess(
   };
 }
 
+/** The Taskmaster's model when its row names none (#2763): Opus 5.6 by its full id, which the prompt's "Every Taskmaster runs on" line names. */
+export const TASKMASTER_MODEL = 'claude-opus-5-6';
+
 /**
  * Model and effort for a ticket's turns: its own choice (composer or update_ticket) first, then the
- * Taskmaster pin (opus at high, so a change in Claude Code's defaults never moves it), then the
+ * Taskmaster pin (Opus 5.6 at high by its full id, so a change in Claude Code's defaults never moves it; the bare `opus` alias
+ * still meant Opus 5.5 in Claude Code 2.1.347: #2763), then the
  * scheme's default effort. Null leaves it to Claude Code.
  */
 export function turnSettings(ticket: Pick<Ticket, 'kind' | 'model' | 'effort'>, project: Pick<Project, 'default_effort'>) {
   const taskmaster = ticket.kind === 'coordinator';
   return {
-    model: ticket.model ?? (taskmaster ? 'opus' : null),
+    model: ticket.model ?? (taskmaster ? TASKMASTER_MODEL : null),
     effort: ticket.effort ?? (taskmaster ? 'high' : project.default_effort || null),
   };
 }
@@ -1121,7 +1125,7 @@ export async function launchPlan(facts: TurnFacts): Promise<LaunchPlan> {
   // `fable` finding-checkers and build reviewers) and an agent definition's `model:`, `inherit` included, still win.
   // Not CLAUDE_CODE_SUBAGENT_MODEL_FORCE: that would drop the explicit `fable` on a high-risk review too.
   // A backstop now (#947): the kit's grunt-model hook sends back Agent calls with no model, so few Grunts reach it.
-  if (model && /fable/i.test(model)) env.CLAUDE_CODE_SUBAGENT_MODEL = 'claude-opus-5-5';
+  if (model && /fable/i.test(model)) env.CLAUDE_CODE_SUBAGENT_MODEL = 'claude-opus-5-6';
   // Whose data this turn may read (#295): the person whose own typed message it answers, as the identity's
   // `sub`, for contraptions' own hook guards. Set fresh per process and absent (never empty) on any other turn:
   // a relay, a wake, a schedule, a resume, GitHub or a contraption's post. turnEnv never passes CITADEL_*

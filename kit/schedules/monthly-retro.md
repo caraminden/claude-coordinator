@@ -1,7 +1,7 @@
 ---
 name: Monthly retro
 type: research
-model: claude-opus-5-5
+model: claude-opus-5-6
 effort: medium
 trigger: 600 minions
 min_minions: 40

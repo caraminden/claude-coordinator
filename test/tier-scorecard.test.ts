@@ -56,3 +56,18 @@ test('render has a dated title, the table and each query', () => {
   assert.match(md, /\| bug \| sonnet-5-5 medium \| 2 \| 3 \| 1\.25 \|/);
   assert.match(md, /Taskmaster set this minion to/);
 });
+
+test('Sonnet 5.6 gets rows of its own beside Sonnet 5.5, for the trial (#2763)', () => {
+  const db = fixture();
+  db.exec(`
+    INSERT INTO tickets VALUES (5, 1, 'ticket', 'claude-sonnet-5-6', 'medium', NULL, NULL, 1000);
+    INSERT INTO properties VALUES ('minion', 5, 1, 'bug');
+    INSERT INTO turns VALUES (6, 5, 2);
+    INSERT INTO events (ticket_id, kind, data) VALUES (5, 'note', '{"text":"Claude dismissed this minion: done"}'), (5, 'user_message', '{"text":"again"}');
+  `);
+  const bugs = collect(db, 500).filter((r) => r.type === 'bug');
+  assert.deepEqual(bugs.map((r) => [r.tier, r.minions, r.cost, r.counts.reopens]).sort(), [
+    ['sonnet-5-5 medium', 2, 2.5, 1],
+    ['sonnet-5-6 medium', 1, 2, 1],
+  ]);
+});

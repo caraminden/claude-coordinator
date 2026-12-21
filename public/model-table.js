@@ -6,8 +6,12 @@
 
 /** The Claude models a person can pick, with the names people read. @type {[string, string][]} */
 export const CLAUDE_MODELS = [
+  // Opus 5.6 is the Opus pick and Sonnet 5.6 is on trial beside Sonnet 5.5 (#2763; Cara, 2026-12-21, picked "Opus now, Sonnet on
+  // trial"). The 5.5 rows stay so minions, schedules and rows already on them keep launching and keep their names.
+  ['claude-opus-5-6', 'Opus 5.6'],
   ['claude-opus-5-5', 'Opus 5.5'],
   ['claude-sonnet-5-5', 'Sonnet 5.5'],
+  ['claude-sonnet-5-6', 'Sonnet 5.6'],
   // The advisor trial (#817, Cara 2026-11-16 "Start the trial"): Sonnet runs the turn and consults Opus at hard points.
   // Experimental in Claude Code; to drop it, take this row and its TIERS row out (and from MODELS in src/db.ts, MODEL_IDS in src/mcp.ts).
   ['claude-sonnet-5-5+opus-advisor', 'Sonnet 5.5 + Opus advisor'],
@@ -29,19 +33,26 @@ export const TIERS = [
     work: "chores (docs, instruction edits, config, renames, setup) and known-shape work (a bug with a clear repro and a known place to look, a small spec'd tweak with no new data model or screen, a follow-up to a shipped change, adopting a handoff, a deploy or release, a doc or skill edit needing judgment)",
     model: 'claude-sonnet-5-5',
     effort: 'medium',
-    then: 'if it stalls or the fix does not hold Opus 5.5 at medium, then high',
+    then: 'if it stalls or the fix does not hold Opus 5.6 at medium, then high',
     short: 'for known-shape work',
   },
   { work: 'a read-only check', model: 'claude-sonnet-5-5', effort: 'low' },
+  // The Sonnet 5.6 trial (#2763; Cara, 2026-12-21: "Sonnet 5.6 becomes a pick next to 5.5 for about two weeks, and the tier
+  // scorecard compares redo rate and cost before we swap it"). tools/tier-scorecard.ts gives each model id its own rows.
+  {
+    work: 'in the Sonnet 5.6 trial until 2027-01-04, about one in three of the minions the first row would put on Sonnet 5.5 at medium, so the tier scorecard can compare the two',
+    model: 'claude-sonnet-5-6',
+    effort: 'medium',
+  },
   // The advisor trial (#817) has its own row (extended to 2026-12-14: Cara, 2026-11-27, picked "Keep to Dec 14" on #2219's card after its readout): it is over on its date, and taking the row out (and from MODELS in src/db.ts, MODEL_IDS in src/mcp.ts) ends it.
   {
     work: 'in the advisor trial (#817) until 2026-12-14, about 15 known-shape middle minions and about 5 small features with a clear spec that would otherwise get Opus high at medium, and a stalled Sonnet-medium minion before Opus medium, never a Taskmaster (`node tools/advisor-trial.ts` reads its numbers)',
     model: 'claude-sonnet-5-5+opus-advisor',
     effort: 'medium',
   },
-  { work: 'design, ideation, new screens or data models, the ship pipeline, runner, tripwire, auth, migrations, multi-file refactors, art, a bug whose first repro failed', model: 'claude-opus-5-5', effort: 'high', short: 'for design and risky work' },
+  { work: 'design, ideation, new screens or data models, the ship pipeline, runner, tripwire, auth, migrations, multi-file refactors, art, a bug whose first repro failed', model: 'claude-opus-5-6', effort: 'high', short: 'for design and risky work' },
   // Research on Opus medium (Cara, 2026-11-17, picked "Research on Opus medium" on #940's card): research minions spent $236 in a week on Opus high, and the vendor's curve for research is nearly flat from medium to high.
-  { work: 'research', model: 'claude-opus-5-5', effort: 'medium', then: 'high if the report is thin or sent back' },
+  { work: 'research', model: 'claude-opus-5-6', effort: 'medium', then: 'high if the report is thin or sent back' },
   { work: 'rarely: architecture of a big multi-part feature or build, security and risk reviews of a high-risk change, bugs that are intermittent or whose fix failed to hold', model: 'claude-fable-5-2', effort: 'medium', short: 'only for the really complex or high-risk' },
 ];
 
@@ -64,18 +75,18 @@ export function advisedModel(id) {
 export const BY_TYPE = {
   chore: { model: 'claude-sonnet-5-5', effort: 'medium' },
   bug: { model: 'claude-sonnet-5-5', effort: 'medium' },
-  feature: { model: 'claude-opus-5-5', effort: 'high' },
-  design: { model: 'claude-opus-5-5', effort: 'high' },
-  research: { model: 'claude-opus-5-5', effort: 'medium' },
-  ideation: { model: 'claude-opus-5-5', effort: 'high' },
-  art: { model: 'claude-opus-5-5', effort: 'high' },
+  feature: { model: 'claude-opus-5-6', effort: 'high' },
+  design: { model: 'claude-opus-5-6', effort: 'high' },
+  research: { model: 'claude-opus-5-6', effort: 'medium' },
+  ideation: { model: 'claude-opus-5-6', effort: 'high' },
+  art: { model: 'claude-opus-5-6', effort: 'high' },
 };
 
 /**
  * When nothing tells the type (`other`, or no type yet).
  * @type {{ model: string, effort: string }}
  */
-export const FALLBACK = { model: 'claude-opus-5-5', effort: 'medium' };
+export const FALLBACK = { model: 'claude-opus-5-6', effort: 'medium' };
 
 /** The model and effort for a minion of this type (a fresh object). @param {string | null | undefined} type */
 export function pickFor(type) {
@@ -146,7 +157,7 @@ export function nextStep(model, effort, fable = true, today = new Date().toISOSt
   const trial = (advisorTrialEnd() ?? '') >= today;
   if (!model) return null;
   if (/haiku/.test(model)) return { model: 'claude-sonnet-5-5', effort: 'medium' };
-  if (/\+opus-advisor$/.test(model) || (/sonnet/.test(model) && !trial)) return { model: 'claude-opus-5-5', effort: 'medium' };
+  if (/\+opus-advisor$/.test(model) || (/sonnet/.test(model) && !trial)) return { model: 'claude-opus-5-6', effort: 'medium' };
   if (/sonnet/.test(model)) return { model: 'claude-sonnet-5-5+opus-advisor', effort: 'medium' };
   if (/opus/.test(model) && rank < 2) return { model, effort: 'high' };
   if (/opus/.test(model)) return fable ? { model: 'claude-fable-5-2', effort: 'medium' } : null;
@@ -160,7 +171,7 @@ export function tableText(fable = true) {
     .map((t) => `${t.work} ${t.model} at ${t.effort}${t.then ? `, ${t.then}` : ''}`)
     .join('; ');
   // xhigh and max are in create_ticket's effort description, which every Taskmaster reads with the tool.
-  return `${tiers}.${fable ? '' : ' Fable is off in this scheme: never pick it for a minion, a Grunt or a review; the nearest tier below it is Opus 5.5 at high.'}`;
+  return `${tiers}.${fable ? '' : ' Fable is off in this scheme: never pick it for a minion, a Grunt or a review; the nearest tier below it is Opus 5.6 at high.'}`;
 }
 
 /** The tiers with a `short` line, as citadel:subagents and citadel:briefing say them: "Sonnet 5.5 medium for known-shape work, …". */

@@ -36,7 +36,7 @@ const rows: [string, TurnChoiceFacts, Omit<Partial<ReturnType<typeof turnChoice>
   // Claude
   ['a Claude pick runs on Claude at the scheme effort', facts(), { codex: false, gemini: false, model: 'claude-opus-5-5', effort: 'medium', light: false, note: null, place: 'host' }],
   ['its own effort wins', facts({ ticket: { effort: 'high' } }), { effort: 'high' }],
-  ['a Taskmaster with none set runs opus at high', facts({ ticket: { kind: 'coordinator', model: null } }), { model: 'opus', effort: 'high' }],
+  ['a Taskmaster with none set runs Opus 5.6 at high', facts({ ticket: { kind: 'coordinator', model: null } }), { model: 'claude-opus-5-6', effort: 'high' }],
   ['a person-container turn stays there', facts({ claude: box('claude-7') }), { codex: false, place: 'claude-7' }],
   // Codex
   ['a Codex pick, signed in, on the host runs in the Codex container', facts({ ticket: { model: ASTRA } }), { codex: true, model: ASTRA, note: null, place: 'codex-7' }],
@@ -44,7 +44,7 @@ const rows: [string, TurnChoiceFacts, Omit<Partial<ReturnType<typeof turnChoice>
   ['the switch puts a Claude pick on Codex, model unmapped here', facts({ codexSwitch: () => true }), { codex: true, model: 'claude-opus-5-5', place: 'codex-7' }],
   // Codex falls back to Claude
   ['a Codex pick not signed in runs on Claude’s default, saying why', facts({ ticket: { model: ASTRA }, codexWhy: () => NOT_LINKED }), { codex: false, model: null, place: 'host', note: `This minion is set to GPT-6 Astra, but ${NOT_LINKED}, so this turn runs on Claude's default model.` }],
-  ['a Codex Taskmaster falls back to opus', facts({ ticket: { kind: 'coordinator', model: ASTRA }, codexWhy: () => NOT_LINKED }), { codex: false, model: 'opus' }],
+  ['a Codex Taskmaster falls back to Opus 5.6', facts({ ticket: { kind: 'coordinator', model: ASTRA }, codexWhy: () => NOT_LINKED }), { codex: false, model: 'claude-opus-5-6' }],
   ['a host turn with no Codex container falls back', facts({ ticket: { model: ASTRA }, codexPlace: () => null }), { codex: false, model: null, place: 'host', note: `This minion is set to GPT-6 Astra, but ${NO_CONTAINER}, so this turn runs on Claude's default model.` }],
   ['the switch with no person never asks and stays on Claude', facts({ person: null, codexSwitch: () => assert.fail('asked with no person') }), { codex: false, note: null }],
   ['a Codex pick with no person says why', facts({ person: null, ticket: { model: ASTRA }, codexWhy: (p) => (p === null ? 'Codex runs only for a person' : null) }), { codex: false, note: "This minion is set to GPT-6 Astra, but Codex runs only for a person, so this turn runs on Claude's default model." }],
@@ -56,7 +56,7 @@ const rows: [string, TurnChoiceFacts, Omit<Partial<ReturnType<typeof turnChoice>
   ['a Gemini pick wins over the Codex switch', facts({ ticket: { model: NEON }, codexSwitch: () => true }), { gemini: true, codex: false }],
   ['a Codex pick wins over the Gemini switch', facts({ ticket: { model: ASTRA }, geminiSwitch: () => true }), { codex: true, gemini: false }],
   ['a Gemini pick not signed in runs on Claude’s default, saying why', facts({ ticket: { model: NEON }, geminiWhy: () => NO_GEMINI }), { gemini: false, codex: false, model: null, place: 'host', note: `This minion is set to Gemini 4 Neon, but ${NO_GEMINI}, so this turn runs on Claude's default model.` }],
-  ['a Gemini Taskmaster with no login falls back to opus', facts({ ticket: { kind: 'coordinator', model: NEON }, geminiWhy: () => NO_GEMINI }), { gemini: false, model: 'opus' }],
+  ['a Gemini Taskmaster with no login falls back to Opus 5.6', facts({ ticket: { kind: 'coordinator', model: NEON }, geminiWhy: () => NO_GEMINI }), { gemini: false, model: 'claude-opus-5-6' }],
   ['the Gemini switch not signed in says so', facts({ geminiSwitch: () => true, geminiWhy: () => NO_GEMINI }), { gemini: false, model: 'claude-opus-5-5', note: `Gemini is switched on, but ${NO_GEMINI}, so this turn runs on Claude.` }],
   [
     'a host Gemini turn with no container falls back',

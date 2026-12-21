@@ -1,7 +1,7 @@
 ---
 name: Test audit
 type: research
-model: claude-opus-5-5
+model: claude-opus-5-6
 effort: high
 trigger: 400 ships
 min_minions: 250

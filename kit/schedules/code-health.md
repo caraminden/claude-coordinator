@@ -1,7 +1,7 @@
 ---
 name: Code health
 type: research
-model: claude-opus-5-5
+model: claude-opus-5-6
 effort: medium
 trigger: 100 ships
 min_minions: 40

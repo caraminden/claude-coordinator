@@ -1,7 +1,7 @@
 ---
 name: Weekly area review
 type: research
-model: claude-opus-5-5
+model: claude-opus-5-6
 effort: high
 min_minions: 10
 cron: 0 6 * * 1

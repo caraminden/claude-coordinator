@@ -166,7 +166,7 @@ test("a Fable turn's Grunts default to Opus; other turns' Grunts inherit the ses
   for (const model of ['claude-fable-5-2', 'claude-fable-5-1']) {
     const t = await turn('ticket', 'connected', { model });
     assert.equal(t.flag('--model'), model);
-    assert.equal(t.env.CLAUDE_CODE_SUBAGENT_MODEL, 'claude-opus-5-5', model);
+    assert.equal(t.env.CLAUDE_CODE_SUBAGENT_MODEL, 'claude-opus-5-6', model);
     assert.equal(t.env.CLAUDE_CODE_SUBAGENT_MODEL_FORCE, undefined, "an Agent call's own model still wins");
   }
   for (const model of ['claude-opus-5-5', 'claude-sonnet-5-5', undefined]) {
@@ -175,10 +175,10 @@ test("a Fable turn's Grunts default to Opus; other turns' Grunts inherit the ses
   }
 });
 
-test('a Taskmaster turn defaults to opus at high effort, and keeps a choice people made', async () => {
+test('a Taskmaster turn defaults to Opus 5.6 at high effort, and keeps a choice people made', async () => {
   const t = await turn('coordinator', 'connected');
   assert.equal(t.settings.autoCompactWindow, 180000, 'a Taskmaster compacts at its own window (#423)');
-  assert.equal(t.flag('--model'), 'opus');
+  assert.equal(t.flag('--model'), 'claude-opus-5-6');
   assert.equal(t.flag('--effort'), 'high');
   const chosen = await turn('coordinator', 'connected', { model: 'sonnet', effort: 'medium' });
   assert.equal(chosen.flag('--model'), 'sonnet');

@@ -1,7 +1,7 @@
 ---
 name: Architecture check
 type: research
-model: claude-opus-5-5
+model: claude-opus-5-6
 effort: high
 min_minions: 20
 cron: 0 7 10 * *

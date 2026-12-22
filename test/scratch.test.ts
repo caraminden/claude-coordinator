@@ -1,0 +1,169 @@
+// An `rm` of a minion's own scratch never puts a card up (#2828): which calls src/scratch.ts guards, which it leaves as they
+// were, and what the real calls behind the cards of late 2026 get now.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { guardedRm, scratchResult } from '../src/scratch.ts';
+import { tripwire } from '../src/tripwire.ts';
+import type { TripwireConfig } from '../src/tripwire-base.ts';
+
+const home = realpathSync(mkdtempSync(join(tmpdir(), 'scratch-')));
+process.on('exit', () => rmSync(home, { recursive: true, force: true }));
+const data = `${home}/.local/share/claude-coordinator`;
+const scheme = `${data}/projects/2`;
+const own = `${scheme}/tmp/9`;
+const worktree = `${scheme}/tickets/9`;
+for (const d of [`${own}/a/b`, `${own}/work/out`, `${scheme}/tmp/77/a`, `${worktree}/tools`, `${scheme}/shared/project`, `${scheme}/shared/9`]) mkdirSync(d, { recursive: true });
+writeFileSync(`${worktree}/keep`, 'k');
+symlinkSync(`${scheme}/shared/project`, `${own}/link`);
+const cfg: TripwireConfig = { home, data, checkout: `${home}/claude-coordinator`, project: 2, claudeConfig: `${home}/.claude`, ask: true, env: { TMPDIR: own, HOME: home, PATH: '/usr/bin:/bin' } };
+
+const GUARDED: [string, string][] = [
+  ['O=$TMPDIR/out; rm -rf $O/*', 'O=$TMPDIR/out; rm -rf ${O:?}/*'],
+  ['O=$TMPDIR/out; rm -rf "$O"/* "${O}/x"', 'O=$TMPDIR/out; rm -rf "${O:?}"/* "${O:?}/x"'],
+  ['rm -rf $TMPDIR/*', 'rm -rf ${TMPDIR:?}/*'],
+  ['N=out; rm -rf "$TMPDIR/$N"', 'N=out; rm -rf "${TMPDIR:?}/${N:?}"'],
+  // only the rm's own words: not the same name elsewhere, in '…', in a script it writes, or behind a backslash
+  ["D=$TMPDIR/a; echo $D '$D'; rm -rf $D/x; ls $D", "D=$TMPDIR/a; echo $D '$D'; rm -rf ${D:?}/x; ls $D"],
+  ["D=$TMPDIR/a; cat > $D/go.sh <<'E'\nrm -rf $D/x\nE\nrm -f $D/y", "D=$TMPDIR/a; cat > $D/go.sh <<'E'\nrm -rf $D/x\nE\nrm -f ${D:?}/y"],
+  ['D=$TMPDIR/a; rm -f $D/\\$D', 'D=$TMPDIR/a; rm -f ${D:?}/\\$D'],
+  ['O=$TMPDIR/work/out; for j in c e; do for v in old new; do rm -rf $O/$j-$v; ./run.sh $j; done; done', 'O=$TMPDIR/work/out; for j in c e; do for v in old new; do rm -rf ${O:?}/${j:?}-${v:?}; ./run.sh $j; done; done'],
+  ['D=$TMPDIR/a; [ -n "$X" ] && D=$TMPDIR/b; rm -rf $D/*', 'D=$TMPDIR/a; [ -n "$X" ] && D=$TMPDIR/b; rm -rf ${D:?}/*'],
+  ['cd $TMPDIR/a && for j in b c; do rm -rf $j/*; done', 'cd $TMPDIR/a && for j in b c; do rm -rf ${j:?}/*; done'],
+  // the rest of the call is for the rules and the tripwire to judge, as before
+  ['O=$TMPDIR/out; rm -rf $O/* && git push', 'O=$TMPDIR/out; rm -rf ${O:?}/* && git push'],
+];
+for (const [command, want] of GUARDED) test(`guards: ${command}`, () => assert.equal(guardedRm(command, worktree, cfg), want));
+
+/** Calls it leaves as they were, for the tripwire, the rules, Claude Code's own caution and a card. */
+const LEFT = [
+  // another minion's scratch, the scratch root itself, the scheme's and the data folder
+  `D=${scheme}/tmp/77; rm -rf $D/a`,
+  `D=${scheme}/tmp/77; rm -rf $TMPDIR/a $D/a`,
+  'rm -rf $TMPDIR',
+  'rm -rf "$TMPDIR/"',
+  'D=$TMPDIR; rm -rf $D',
+  `D=${scheme}/tmp; rm -rf $D/*`,
+  `D=${data}; rm -rf $TMPDIR/a; rm -rf $D/backups/x`,
+  `D=${scheme}/shared/9; rm -rf $D/*`,
+  'for f in keep x; do rm -f $f; done',
+  // out by .. or by a link, one the command makes itself too
+  'rm -rf $TMPDIR/../77/a',
+  'U=..; rm -rf $TMPDIR/$U/77',
+  'rm -rf $TMPDIR/link/x',
+  'rm -rf $TMPDIR/*/x',
+  `ln -s ${scheme}/shared $TMPDIR/s; rm -rf $TMPDIR/s/9`,
+  'rm -rf $TMPDIR/.*',
+  'rm -rf $TMPDIR/{a,../77}',
+  // a variable that can't be followed, may be empty or splits
+  'rm -rf $O/*',
+  'rm -rf $TMPDIR/$X',
+  'rm -rf $TMPDIR/a $X/*',
+  'rm -rf $TMPDIR/$(cat x)',
+  '[ -n "$X" ] && D=$TMPDIR/a; rm -rf $D/*',
+  'cd $TMPDIR/nope && D=$TMPDIR/a; rm -rf $D/*',
+  'cd $TMPDIR && python3 mk.py && O=$TMPDIR/a; rm -rf $O/x',
+  'D=$TMPDIR/a; read D < f; rm -rf $D/x',
+  'D=$TMPDIR/a/b; while true; do rm -rf $D/x; D=${D%/*}; done',
+  'D="$TMPDIR/a /"; rm -rf $D',
+  'TMPDIR=/; rm -rf $TMPDIR/a',
+  'D=$TMPDIR/a; unset D; rm -rf $D/*',
+  'IFS=/; rm -rf $TMPDIR/a',
+  // a folder it may not be in
+  'j=a; cd $TMPDIR/nope; rm -rf $j/*',
+  'j=a; cd $TMPDIR/nope || rm -rf $j/*',
+  // words it can't see
+  'D=$TMPDIR/a; eval "D=/"; rm -rf $D/*',
+  'D=$TMPDIR/a; . ./env; rm -rf $D/*',
+  'D=$TMPDIR/a; echo x | xargs rm -rf $D',
+  'sudo rm -rf $TMPDIR/a',
+  "bash -c 'rm -f keep'; rm -rf $TMPDIR/a",
+  'f() { rm -rf $TMPDIR/$1; }; f a',
+  "rm -rf $TMPDIR/$'\\056\\056'/77",
+  'rm -rf -- $TMPDIR/a -x',
+  // nothing to guard
+  'cd $TMPDIR && rm -rf a/*',
+  'ls $TMPDIR',
+];
+for (const command of LEFT) test(`left as it was: ${command}`, () => assert.equal(guardedRm(command, worktree, cfg), null));
+
+test("only where TMPDIR is this scheme's own <data>/projects/<n>/tmp/<minion>", () => {
+  const at = (TMPDIR: string | undefined) => guardedRm('rm -rf $TMPDIR/a', worktree, { ...cfg, env: { TMPDIR } }) !== null;
+  assert.equal(at(own), true);
+  for (const t of [undefined, '', '/tmp', scheme, `${scheme}/tmp`, `${own}/a`, `${data}/projects/3/tmp/9`, `${data}/tmp/9`]) assert.equal(at(t), false, String(t));
+});
+
+test('the hook answers with the guarded call and the rest of its input, never an allow; or nothing', () => {
+  const answer = (command: unknown) => scratchResult(JSON.stringify({ tool_name: 'Bash', tool_input: { command, timeout: 5 }, cwd: worktree }), cfg).stdout;
+  assert.deepEqual(JSON.parse(answer('rm -rf $TMPDIR/*')!), { hookSpecificOutput: { hookEventName: 'PreToolUse', updatedInput: { command: 'rm -rf ${TMPDIR:?}/*', timeout: 5 } } });
+  for (const c of ['rm -rf $X/*', 7, undefined]) assert.equal(answer(c), undefined);
+});
+
+// The minion calls that put a card up from Nov 20 to Dec 21 2026 (the audit's 35 scratch cards and the rest, merges left
+// out), each cut to the lines that decide its answer, with other schemes' names taken out. `bad` is the mistyped address.
+const bad = `${data}/tmp/9`;
+const memory = `${data}/claude-accounts/1/2/projects/x/memory`;
+const verifier = `cd ${bad}/verifier\n`;
+const REPLAY: [string, 'told' | 'guarded' | 'asks' | 'as before', string][] = [
+  ['scheme 12 #65', 'told', `cd ${bad} && mkdir -p critic && python3 -I -c "im.save('${bad}/critic/after-edge.png')"`],
+  ['#2430, 1 of 3', 'told', `mkdir -p ${bad}/verifier && echo ok`],
+  ['#2430, 2 of 3', 'told', `cd ${bad}/verifier; set -a; . ./dev.env; set +a\nW=$PWD/agentwork; mkdir -p $W; echo $! > $W/pid; cat $W/agent.log | tail -5`],
+  ['#2430, 3 of 3', 'told', `cd ${bad}/verifier; W=$PWD/agentwork\nkill $(cat $W/pid); sleep 1\ncat > fwd.mjs <<'EOF'\nimport net from 'node:net';\nEOF\ncat $W/agent.log`],
+  ['scheme 1 #136', 'told', `T=${bad}/mem; mkdir -p $T; ls *.md > $T/all.txt; split -n l/5 -d $T/all.txt $T/batch`],
+  ['scheme 14 #22, 1 of 4', 'told', `git add -A; S=${bad}/shots; rm -rf "$S"; npm run shots -- "$S"`],
+  ['scheme 14 #22, 2 of 4', 'told', `rm -rf ${bad}/shots; npm run shots -- ${bad}/shots`],
+  ['scheme 14 #22, 3 of 4', 'told', `rm -rf ${bad}/shots; (PLAYWRIGHT_BROWSERS_PATH="$TMPDIR/pw" npm run shots -- ${bad}/shots)`],
+  ['scheme 14 #22, 4 of 4', 'told', `rm -rf ${bad}/shots; npm run build >/dev/null 2>&1; echo build $?; npm run shots -- ${bad}/shots`],
+  ['#2698, 1 of 12', 'told', `mkdir -p ${bad}/verifier && echo ok`],
+  ['#2698, 2 of 12', 'told', `${verifier}W=${worktree}\ncat > mk.ts <<EOF\nimport { BEGIN } from '$W/t.ts';\nEOF\nnode mk.ts && node --check bin/gh 2>&1|head`],
+  ['#2698, 3 of 12', 'told', `${verifier}cat > mkrepo.sh <<'EOF'\nrm -rf $d $d-gh.git\nEOF\nchmod +x *.sh; mkdir -p tmp locks\nfor i in a b; do ./mkrepo.sh $i; done`],
+  ['#2698, 4 of 12', 'told', `${verifier}./mkrepo.sh a; rm -rf locks/*\nsetsid ./h.sh a queued >out-a 2>&1 & \nW=$!; echo wrapper=$W`],
+  ['#2698, 5 of 12', 'told', `${verifier}for i in a b; do ./mkrepo.sh $i; done; rm -rf locks/* out-*\necho > pids`],
+  ['#2698, 6 of 12', 'told', `${verifier}for i in a b; do ./mkrepo.sh $i; done; rm -rf locks/* out-*\nE="A=2 B=6"`],
+  ['#2698, 7 of 12', 'told', `${verifier}cat > two.sh <<'EOF'\nrm -rf locks/* out-*\nEOF\nchmod +x two.sh; ./two.sh`],
+  ['#2698, 8 of 12', 'told', `${verifier}cat > term.sh <<'EOF'\nkill -9 $PA; sleep 2\nEOF\nchmod +x term.sh; ./term.sh`],
+  ['#2698, 9 of 12', 'told', `${verifier}cat > int.sh <<'EOF'\nrm -rf locks/* out-*\nEOF\nchmod +x int.sh; ./int.sh`],
+  ['#2698, 10 of 12', 'told', `${verifier}./mkrepo.sh a; rm -rf locks/*\n./h.sh a queued 2>&1 | tail -3; ls locks`],
+  ['#2698, 11 of 12', 'told', `${verifier}cat > win.sh <<'EOF'\nrm -rf locks/*\nEOF\nchmod +x win.sh; ./win.sh`],
+  ['#2698, 12 of 12', 'told', `${verifier}cat > frz.sh <<'EOF'\nrm -rf locks/* out-*\nEOF\nchmod +x frz.sh; ./frz.sh`],
+
+  ['scheme 4 #37, 3 of 5', 'guarded', 'cd $TMPDIR/work && O=$TMPDIR/work/out; NEW=$(git -C $TMPDIR/a rev-parse HEAD); for j in a c; do rm -rf $O/$j-re; ./run.sh $NEW $j $O/$j-re >/dev/null; python3 -c "print(1)"; done'],
+  // O is only set if the python step worked: without it this is `rm -rf /e-new`.
+  ['scheme 4 #37, 4 of 5', 'as before', "cd $TMPDIR/work && python3 - <<'E'\nprint(1)\nE\npython3 mk.py && O=$TMPDIR/work/out; for j in e f; do rm -rf $O/$j-new; done"],
+  ['scheme 4 #37, 5 of 5: eval', 'as before', 'cd $TMPDIR/work && O=$TMPDIR/work/out; for j in c e; do rm -rf $O/$j; eval C=\\$${j^^}; ./run.sh $C $j; done'],
+  ['scheme 4 #23: a folder named by $3', 'as before', 'cd $TMPDIR; for x in "a b c-before"; do set -- $x; rm -f "$TMPDIR/$3"/*.png; ./run.sh $1; done'],
+
+  // Scripts in its own scratch, with no rm to guard: the tripwire passes them. Why Claude Code asked then is unknown.
+  ['scheme 4 #31, a script', 'as before', `cd "${own}/a"; cat > ${own}/work/rx.js <<'E'\nconst fs=require("fs");\nE\nfor f in x y; do echo "$f $(node ${own}/work/rx.js "$f" | wc -l)"; done`],
+  ['scheme 4 #31, inline code', 'as before', `cd "${own}/a/"; wc -c x.md 2>/dev/null; cd "${own}/work"; python3 - <<'E'\nfrom lib import *\nE`],
+  ['scheme 4 #34', 'as before', "cd $TMPDIR; cat > e2.py <<'EOF'\nfrom ed import ed\nEOF\npython3 e2.py && git -C a commit -qam x; git grep -h x -- $TMPDIR/a | sort"],
+  ['scheme 4 #37, 1 of 5', 'as before', "cd \"$TMPDIR/a/b\" && python3 - <<'E'\nprint('ok')\nE\nnode --check x.js && sed -n 1,114p y.js"],
+  ['scheme 4 #37, 2 of 5', 'as before', "cd \"$TMPDIR/a/b\" && python3 - <<'E'\nprint('ok')\nE\nnode --check y.js && grep -n z y.js | head -20"],
+  ['scheme 12 #101', 'as before', 'ln -sf /usr/bin/node $TMPDIR/work/node && rm -rf "$TMPDIR/home" && mkdir -p "$TMPDIR/home" && PATH=$TMPDIR/work PORT=7391 exec /usr/bin/node app/standalone.ts > $TMPDIR/noff.log 2>&1'],
+
+  ['scheme 1 #130: its worktree', 'as before', `cd ${worktree}/tools && rm -f ../leak-runs/idle.* ../leak-runs/long.*; export H="$TMPDIR/leakhome"`],
+  ['scheme 4 #10: the shared folder', 'as before', `git worktree remove "$TMPDIR/a"\nrm ${scheme}/shared/project/x.md; ls "$TMPDIR"`],
+  ['scheme 4 #45, 1 of 2: the shared folder', 'as before', `O=${scheme}/shared/9/shots; rm -f "$O"/*.png-*.png; cd $TMPDIR/a && cp x $O/x.png`],
+  ['scheme 4 #45, 2 of 2: the shared folder', 'as before', `G=${scheme}/shared/9; python3 - <<'EOF'\nprint(1)\nEOF\ncd $G && convert a.png -append sheet1.png`],
+  ['scheme 4 #48: the shared folder', 'as before', `rm -f "$TMPDIR/build.py"; rm -rf ${scheme}/shared/9/*`],
+
+  ['#1268: a unit setting', 'asks', 'systemctl --user set-property --runtime probe.service CPUQuota='],
+  ['#1338: a unit setting', 'asks', 'systemctl --user set-property --runtime probe.slice MemoryLow=1G'],
+  ['#1283: memory notes', 'asks', `M=${memory}; cat > $M/clock.md <<'EOF'\nx\nEOF\nsed -i 's/a/b/' $M/MEMORY.md`],
+  ['scheme 3 #925: memory notes', 'asks', `cd ${memory} && sed -i 's/a/b/' MEMORY.md`],
+  ['scheme 3 #1217: memory notes', 'asks', `d=${memory}; echo x >> $d/MEMORY.md`],
+  ['scheme 3 #1234: memory notes', 'asks', `M=${memory}/MEMORY.md; echo x >> $M`],
+  ['#2717: memory notes', 'asks', `M=${memory}/MEMORY.md; echo "- x" >> $M`],
+];
+test('the real calls that put a card up: which are told, guarded, still ask, or go on as before', () => {
+  const got = REPLAY.map(([name, , command]) => {
+    const v = tripwire({ tool_name: 'Bash', tool_input: { command, description: 'What it does and why' }, cwd: worktree }, cfg);
+    return [name, v ? (v.ask ? 'asks' : 'told') : guardedRm(command, worktree, cfg) ? 'guarded' : 'as before'];
+  });
+  assert.deepEqual(
+    got,
+    REPLAY.map(([name, want]) => [name, want]),
+  );
+});

@@ -351,9 +351,9 @@ function searchInstead(root: string, cfg: TripwireConfig): string {
 }
 /** Whether root is a Claude config folder: its login sits right inside it. */
 const isClaudeConfig = (root: string, cfg: TripwireConfig) => [cfg.claudeConfig, join(cfg.home, '.claude'), join(cfg.home, '.claude-2'), join(cfg.home, '.claude-3')].includes(root);
-export const SEARCHERS = new Set(['grep', 'egrep', 'fgrep', 'rg', 'ag']);
+const SEARCHERS = new Set(['grep', 'egrep', 'fgrep', 'rg', 'ag']);
 // Commands that only print their words, or look a command up by name, without running it.
-export const PRINTERS = /^(echo|printf|man|which|type|whatis|apropos)$/;
+const PRINTERS = /^(echo|printf|man|which|type|whatis|apropos)$/;
 // grep and rg options whose value is the next word (alone, or ending a cluster like -rnA 3).
 const SEARCH_VALUE = /^-[a-zA-Z]*[efmABCdDtTgjM]$|^--(regexp|file|max-count|context|before-context|after-context|type|type-not|glob|iglob|threads|max-depth|include|exclude|exclude-dir|max-columns)$/;
 
@@ -813,7 +813,7 @@ export interface State {
 // Only these commands count as writes. Anything else is taken as a read, so an interpreter or tool
 // that names a protected path (`node -e … coordinator.db`, `curl`) goes through: few false alarms,
 // at the cost of missing writes this list doesn't know.
-export const REMOVERS = new Set(['rm', 'rmdir', 'mv', 'unlink', 'shred']);
+const REMOVERS = new Set(['rm', 'rmdir', 'mv', 'unlink', 'shred']);
 const SQL_WRITE = /\b(insert|update|delete|drop|alter|create|replace|vacuum|reindex|attach|detach)\b|^\.(import|restore|read|load|shell|system|output|once|save)/im;
 // Commands that look at a path without showing what's in it; fine even for keys.
 const METADATA = new Set(['ls', 'stat', 'test', '[', '[[', 'du', 'find', 'namei', 'realpath', 'readlink', 'getfacl', 'lsattr', 'chmod', 'chown']);
@@ -855,7 +855,7 @@ const systemdRunValue = (opt: string) => /^-[^-HMCupE]*[HMCupE]$/.test(opt) || (
 export const KEYWORDS = new Set(['!', '{', '}', 'then', 'do', 'else', 'if', 'while', 'until', 'elif', 'fi', 'done', 'esac']);
 export const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh', 'fish']);
 // Commands that only read, search or print their words: a runner's name among them doesn't run it (`grep -n node src/server.ts`, #1317).
-export const READERS = /^(git|cat|head|tail|less|more|wc|diff|ls|stat|file|sed|awk|sort|uniq|cut|tr|bat|jq)$/;
+const READERS = /^(git|cat|head|tail|less|more|wc|diff|ls|stat|file|sed|awk|sort|uniq|cut|tr|bat|jq)$/;
 // node, tsx, bun and deno options known to take no value; any other may take the next word as its value (#468 S01-11 review).
 const RUNNER_FLAG = /^(-|--|-A|-i|--interactive|--test|--watch|--experimental-strip-types|--enable-source-maps|--expose-gc|--trace-warnings|--trace-uncaught|--trace-deprecation|--inspect|--inspect-brk|--inspect-wait|--test-only|--test-force-exit|--experimental-test-coverage|--no-[\w-]+)$/;
 // ssh and friends take key paths and remote paths; their arguments are not local reads or writes.
@@ -999,7 +999,7 @@ function realPath(p: string): string[] {
 }
 
 /** The arguments a command writes to; empty for a command that only reads. */
-export function writeTargets(name: string, args: Word[]): Word[] {
+function writeTargets(name: string, args: Word[]): Word[] {
   const a = args.map((w) => w.text);
   const plain = args.filter((w) => !w.text.startsWith('-'));
   switch (name) {

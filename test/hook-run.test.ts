@@ -150,7 +150,7 @@ test("the runner keeps the tripwire's block on failure (#817), and pins every fi
   // A side question's fork: one entry, every tool, blocking.
   const [only, ...rest] = setup(true, 'shape-side').runner;
   assert.deepEqual([only.matcher, only.hooks[0].onFailure, rest.length], ['.*', 'block', 0]);
-  for (const f of ['hook-run.ts', 'hook-matchers.ts', 'pre-tool-hook.ts', 'tripwire.ts', 'side-guard.ts', 'wording.ts', 'scheme-refs.ts', 'taskmaster-reads.ts']) assert.ok(readFileSync(join(pins.MCP_DIR, f)), f);
+  for (const f of ['hook-run.ts', 'hook-matchers.ts', 'pre-tool-hook.ts', 'tripwire.ts', 'side-guard.ts', 'wording.ts', 'scheme-refs.ts', 'taskmaster-reads.ts', 'scratch.ts']) assert.ok(readFileSync(join(pins.MCP_DIR, f)), f);
 });
 
 test("a check that can't load blocks or passes as its own hook did: the tripwire and side guard block, the rest pass", () => {
@@ -237,4 +237,25 @@ test("a Taskmaster's read is allowed by the hook, and the allow loses to any ask
   const read = (file_path: string) => hookRun(JSON.stringify({ tool_name: 'Read', cwd: shared, transcript_path: `${root}/s1.jsonl`, tool_input: { file_path } }), cfg, Infinity);
   assert.match((await read(`${root}/s1/tool-results/b07.txt`)).stdout ?? '', /"allow"/);
   assert.equal((await read(`${root}/s2/tool-results/b07.txt`)).stdout, undefined);
+});
+
+test("a minion's rm in its own scratch goes on guarded, keeps the other checks' notes, and loses to an ask or a block (#2828)", async () => {
+  const own = `${data}/projects/2/tmp/9`;
+  const cfg: HookRunConfig = { tripwire: { ...tripwireCfg, env: { TMPDIR: own, PATH: '/usr/bin:/bin' } }, wording: { shared: [], sent: join(root, 'own-sent') }, schemeRefs: { refs: refsFile, sent: join(root, 'own-refs-sent') }, kit: pins.KIT };
+  const description = 'Clear the old output first';
+  const call = async (command: string, c = cfg) => {
+    const r = await hookRun(JSON.stringify({ tool_name: 'Bash', cwd: worktree, tool_input: { command, description } }), c, Infinity);
+    return r.code === 2 ? 'blocked' : JSON.parse(r.stdout ?? '{}').hookSpecificOutput;
+  };
+  const clear = 'O=$TMPDIR/out; rm -rf $O/*';
+  const guarded = 'O=$TMPDIR/out; rm -rf ${O:?}/*';
+  assert.deepEqual(await call(clear), { hookEventName: 'PreToolUse', updatedInput: { command: guarded, description } });
+  const noted = await call(`${clear}; npm test`);
+  assert.match(noted.additionalContext, /^\[citadel heavy\]/);
+  assert.equal(noted.updatedInput.command, `${guarded}; npm test`);
+  const asked = await call(`${clear}; tools/deploy.sh --now`);
+  assert.deepEqual([asked.permissionDecision, asked.updatedInput], ['ask', undefined]);
+  assert.equal(await call(`${clear}; pkill -x node`), 'blocked');
+  // A Taskmaster's turn (its asks are blocks) doesn't get it.
+  assert.equal(await call(clear, { ...cfg, tripwire: { ...cfg.tripwire, ask: false } }), undefined);
 });

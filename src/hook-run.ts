@@ -18,7 +18,8 @@
  * Their answers merge: any exit 2 blocks with the blockers' messages and every deny's reason after them (Claude Code
  * showed only one of the two when they were separate hooks, so a refusal wording had recorded as sent could go
  * unseen); otherwise one JSON answer is written as it is, a deny beats an ask, and several denies become one deny
- * with every reason. The Taskmaster's read check (#2814) is soft too, and its allow loses to any deny or ask. The checks
+ * with every reason. The Taskmaster's read check (#2814) is soft too, and its allow loses to any deny or ask. A
+ * minion's `rm` in its own scratch goes on with its variables guarded (#2828, src/scratch.ts), unless a check asks or denies. The checks
  * load with dynamic imports, so a Read call never loads the wording check. Node built-ins only, besides the pinned files
  * beside it.
  */
@@ -27,13 +28,15 @@ import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { BIG_READ_MATCHER, SCHEME_REFS_MATCHER, SIDE_GUARD_MATCHER, TRIPWIRE_MATCHER, WORDING_MATCHER } from './hook-matchers.ts';
 import { emit, hookResult, type HookResult } from './pre-tool-hook.ts';
+import type { ScratchCheck } from './scratch.ts';
 import type { ReadPlaces } from './taskmaster-reads.ts';
+import type { TripwireConfig } from './tripwire-base.ts';
 
 /** The runner's one argument: each check's own config, as its standalone hook took it. */
 export interface HookRunConfig {
   /** A side question's fork: the read-only guard runs first, on every tool. */
   side?: boolean;
-  tripwire: object;
+  tripwire: TripwireConfig;
   wording: object;
   schemeRefs: object;
   /** The turn's pinned kit folder, when the turn loads the kit: its big-read guard runs here too. */
@@ -92,6 +95,17 @@ function checks(stdin: string, cfg: HookRunConfig, softUntil: number): Check[] {
   const { kit, reads } = cfg;
   // Soft: when it can't answer, the turn's rules and a card do.
   if (reads) list.push({ matcher: '^(Bash|Read)$', run: () => soft(async () => (await import('./taskmaster-reads.ts')).readsResult(stdin, reads)) });
+  // A minion's `rm` in its own scratch runs with its variables guarded, so Claude Code doesn't ask about it (#2828). Soft too.
+  if (cfg.tripwire.ask && !cfg.side) {
+    list.push({
+      matcher: '^Bash$',
+      run: () =>
+        soft(async () => {
+          const { scratchResult }: { scratchResult: ScratchCheck } = await import('./scratch.ts');
+          return scratchResult(stdin, cfg.tripwire);
+        }),
+    });
+  }
   if (kit) {
     list.push({
       matcher: BIG_READ_MATCHER,
@@ -145,7 +159,12 @@ export function mergeResults(results: HookResult[]): HookResult {
     const reason = denies.map((s) => JSON.parse(s).hookSpecificOutput.permissionDecisionReason).join('\n\n');
     return { ...out, stdout: JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } }) };
   }
-  return { ...out, stdout: answers.find((s) => decision(s) === 'ask') ?? answers.find((s) => decision(s) === 'allow') ?? answers[0] };
+  const ask = answers.find((s) => decision(s) === 'ask');
+  const rewrite = answers.find((s) => JSON.parse(s).hookSpecificOutput?.updatedInput);
+  if (ask || !rewrite) return { ...out, stdout: ask ?? answers.find((s) => decision(s) === 'allow') ?? answers[0] };
+  // A rewritten call keeps the others' notes (the heavy nudge, where the tripwire saved a file's diff).
+  const notes = answers.flatMap((s) => JSON.parse(s).hookSpecificOutput?.additionalContext ?? []);
+  return { ...out, stdout: notes.length ? JSON.stringify({ hookSpecificOutput: { ...JSON.parse(rewrite).hookSpecificOutput, additionalContext: notes.join('\n\n') } }) : rewrite };
 }
 
 /** The runner's answer to one raw call: every check whose matcher takes the call's tool, in order, merged. A hard check that failed to load throws once the rest have run. */

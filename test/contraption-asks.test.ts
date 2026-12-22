@@ -64,6 +64,8 @@ test('safe names: one segment, no leading dot, nothing odd', () => {
   assert.equal(safeName('.bashrc'), 'bashrc');
   assert.equal(safeName('my clip (1).peekclip'), 'my-clip-1-.peekclip');
   assert.equal(safeName(''), 'file');
+  assert.equal(safeName('録像.mp4'), 'file.mp4');
+  assert.equal(safeName('録像2.mp4'), '2.mp4');
   // Cut to its last 100 characters first, so the cut can't start it with a dot (#468 S04-10).
   assert.equal(safeName(`${'a'.repeat(50)}.${'b'.repeat(99)}`), 'b'.repeat(99));
   assert.equal(safeName(`${'a'.repeat(50)}-.${'b'.repeat(98)}`), 'b'.repeat(98));
@@ -254,6 +256,9 @@ test('POST /api/contraptions/asks: key, person, inbox, labels and the Caddy path
   // A data loop is cut off at 60 in 10 minutes.
   for (let i = 2; i < 60; i++) assert.equal((await ask({ person: Josh.id, kind: 'data', text: `save ${i}` })).status, 202, `save ${i}`);
   assert.equal((await ask({ person: Josh.id, kind: 'data', text: 'one too many' })).status, 429);
+  // Asks sent all at once are held to the same limit.
+  const burst = await Promise.all(Array.from({ length: 70 }, (_, i) => ask({ person: Rachel.id, kind: 'data', text: `burst ${i}` })));
+  assert.equal(burst.filter((b) => b.status === 202).length, 60);
 });
 
 test('POST /api/contraptions/asks with minion (#416): straight to that minion, members only, no Taskmaster', { timeout: 60_000 }, async () => {

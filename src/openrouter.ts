@@ -334,7 +334,7 @@ export class OpenRouter {
     said = String(said).slice(0, 300);
     if (res.status === 401) throw refusal(403, 'openrouter_key_refused', `OpenRouter refused the key${said ? ` (${said})` : ''}`);
     if (res.status === 402 || res.status === 403) throw refusal(402, 'openrouter_refused', `OpenRouter refused the call: the key is out of credit or past the limit set on OpenRouter${said ? ` (${said})` : ''}`);
-    throw new HttpError(res.status === 400 || res.status === 404 || res.status === 413 ? 400 : 502, `OpenRouter answered ${res.status}${said ? `: ${said}` : ''}`);
+    throw new HttpError(res.status === 400 || res.status === 404 || res.status === 413 ? 400 : res.status === 429 ? 429 : 502, `OpenRouter answered ${res.status}${said ? `: ${said}` : ''}`);
   }
 
   /** Run a reserved call: settle it at its real cost, or as failed when OpenRouter refused it, or unknown when we can't tell. */

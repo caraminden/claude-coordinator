@@ -97,13 +97,23 @@ interface CodexTurn {
   error?: { message?: string; codexErrorInfo?: unknown };
 }
 
+/** Codex's token counts: `last` is one model call's, `total` the whole thread's so far. */
+type CodexTokens = { inputTokens: number; cachedInputTokens: number; cacheWriteInputTokens?: number; outputTokens: number };
+const less = (a: CodexTokens, b: CodexTokens): CodexTokens => ({
+  inputTokens: a.inputTokens - b.inputTokens,
+  cachedInputTokens: a.cachedInputTokens - b.cachedInputTokens,
+  cacheWriteInputTokens: (a.cacheWriteInputTokens ?? 0) - (b.cacheWriteInputTokens ?? 0),
+  outputTokens: a.outputTokens - b.outputTokens,
+});
+
 /** A notification's params, by method: only what main() reads. */
 interface CodexParams {
   item?: CodexItem;
   delta?: unknown;
   run?: { status?: string; entries?: { text?: string }[]; statusMessage?: string };
   plan?: { step?: string; status?: string }[];
-  tokenUsage?: { last?: { inputTokens: number; cachedInputTokens: number; cacheWriteInputTokens?: number; outputTokens: number } };
+  tokenUsage?: { last?: CodexTokens; total?: CodexTokens };
+  turnId?: string;
   rateLimits?: CodexLimits;
   name?: string;
   status?: unknown;
@@ -342,6 +352,8 @@ export async function main(argv: string[], env: Record<string, string | undefine
   let lastText = '';
   let rateLimits: CodexLimits | null = null;
   let usage: CodexParams['tokenUsage'] = undefined;
+  /** The thread's total when this turn began: what the turn used is what has been added since. */
+  let before: CodexTokens | null = null;
   const errors: string[] = [];
   const queue: QueuedLine[] = [];
   const mcpStatus = new Map<string, string>();
@@ -380,6 +392,8 @@ export async function main(argv: string[], env: Record<string, string | undefine
     preamble = null;
     turnStarted = Date.now();
     lastText = '';
+    usage = undefined;
+    before = null;
     const r = await call('turn/start', { threadId, input, model, ...(effort ? { effort } : {}) });
     if (busy && !turnId) turnId = r?.turn?.id ?? null;
     taken(q);
@@ -456,7 +470,8 @@ export async function main(argv: string[], env: Record<string, string | undefine
         use(item, `mcp__${item.server}__${item.tool}`, item.arguments ?? {});
         if (done) {
           const content = item.error ? String(item.error.message ?? 'failed') : ((item.result as { content?: CodexContent[] } | undefined)?.content ?? []);
-          result(item.id, content, !!item.error);
+          // An MCP tool's own error (`isError`) is a failed status with its words in the result, not an `error`.
+          result(item.id, content, !!item.error || item.status === 'failed');
           log(typeof content === 'string' ? content : content.map((b) => (b?.type === 'text' ? b.text : `[${b?.type}]`)).join('\n'), true);
         }
         return;
@@ -526,7 +541,10 @@ export async function main(argv: string[], env: Record<string, string | undefine
         return;
       }
       case 'thread/tokenUsage/updated':
+        // A resumed thread replays an earlier turn's counts, under that turn's id.
+        if (p.turnId && p.turnId !== turnId) return;
         usage = p.tokenUsage;
+        if (usage?.total && usage.last) before ??= less(usage.total, usage.last);
         return;
       case 'account/rateLimits/updated':
         return limits(p.rateLimits);
@@ -545,7 +563,7 @@ export async function main(argv: string[], env: Record<string, string | undefine
         busy = false;
         if (stopping) return finish(143);
         if (timedOut) return finish(1); // its result is out already
-        const u = usage?.last;
+        const u = usage?.total && before ? less(usage.total, before) : usage?.last;
         const base = { duration_ms: Date.now() - turnStarted, num_turns: 1, ...(u ? { usage: { input_tokens: u.inputTokens - u.cachedInputTokens, cache_read_input_tokens: u.cachedInputTokens, cache_creation_input_tokens: u.cacheWriteInputTokens ?? 0, output_tokens: u.outputTokens } } : {}) };
         if (turn.status === 'completed') out({ type: 'result', subtype: 'success', is_error: false, result: lastText, ...base });
         else {

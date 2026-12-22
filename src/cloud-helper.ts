@@ -207,7 +207,7 @@ let stopping: (() => void) | null = null;
 export const stop = () => stopping?.();
 
 /** Run one job to its end; the exit code. */
-export async function cloud(job: Job, on: (state: string, detail?: string) => void = () => {}): Promise<number> {
+export async function cloud(job: Job, on: (state: string, detail?: string) => void = () => {}, /** Called when the code returned is the command's own, which may be 69 or 76 too. */ own: () => void = () => {}): Promise<number> {
   const off = await io.helpersOff();
   const cwd = io.cwd();
   const why = off ?? noCloud(cwd, io.claude);
@@ -309,7 +309,9 @@ export async function cloud(job: Job, on: (state: string, detail?: string) => vo
   const end = job.kind === 'run' ? ended(code, mins()) : `✔ done after ${mins()} min`;
   io.log(`citadel-cloud: ${end}, ${cost}. Files: ${job.out}`);
   on(end, `${reply}\n\nIts session: ${url}; ${cost}.`);
-  return job.kind === 'brief' ? 0 : (code ?? 1);
+  if (job.kind === 'brief') return 0;
+  own();
+  return code ?? 1;
 }
 
 /** A finished step's state on its chat line: plain words for success and its limit (124, as `timeout`), the exit code kept for a failure. */
@@ -686,6 +688,8 @@ export async function helper(job: Job): Promise<number> {
   let ran: Place | null = place;
   let from: Place | null = null;
   let session: number | null = null;
+  /** The cloud left the step running on its own (not a command that happens to exit 76). */
+  let handed = false;
   /** The cloud session's usage estimate, taken as it ends: a run here after it isn't plan usage. */
   let cost: number | null = null;
   /** A cloud run's seconds and 0/1 for `slower`, kept until its record is sent (its line then names the books key). */
@@ -698,19 +702,25 @@ export async function helper(job: Job): Promise<number> {
     }
     line.set('starting', `Why here: ${why}.${asked?.wait ? ` It waits there: ${asked.wait}.` : ''}`);
     if (place !== 'cloud') return heavy(place, job, line.set);
-    const c = await cloud(job, (state, detail) => {
-      if (state === 'started') {
-        session = Date.now();
-        // Only to a row the server booked as it asked: an unbooked key's row is made whole by the record at the end.
-        if (asked) void io.step(asked.key, { state: 'started' });
-      }
-      line.set(state, detail);
-    });
+    let own = false;
+    const c = await cloud(
+      job,
+      (state, detail) => {
+        if (state === 'started') {
+          session = Date.now();
+          // Only to a row the server booked as it asked: an unbooked key's row is made whole by the record at the end.
+          if (asked) void io.step(asked.key, { state: 'started' });
+        }
+        line.set(state, detail);
+      },
+      () => (own = true),
+    );
+    handed = !own && c === ON_ITS_OWN;
     if (session !== null) cost = planCost(Date.now() - session);
     if (c === 143) line.set(`stopped after ${Math.round((Date.now() - began) / 60_000)} min`);
-    if (job.kind === 'brief' || c !== AT_HOME) {
+    if (job.kind === 'brief' || own || c !== AT_HOME) {
       if (job.kind === 'run' && (c === 0 || c === 1)) cloudRun = [Math.round((Date.now() - began) / 1000), c];
-      if (c === AT_HOME) line.set("didn't deliver: a Grunt takes it"), (ran = null), (from = 'cloud');
+      if (c === AT_HOME && !own) line.set("didn't deliver: a Grunt takes it"), (ran = null), (from = 'cloud');
       return c;
     }
     io.log(`citadel-cloud: runs ${WHERE.home} instead`);
@@ -722,7 +732,7 @@ export async function helper(job: Job): Promise<number> {
   })();
   await line.done();
   // A step on its own: collect rewrites the same line, and sends its record.
-  if (code === ON_ITS_OWN) writeFileSync(join(job.out, '.hand.json'), JSON.stringify({ ...readHand(job.out), event: line.event(), book }));
+  if (handed) writeFileSync(join(job.out, '.hand.json'), JSON.stringify({ ...readHand(job.out), event: line.event(), book }));
   else {
     const took = book ? await io.step(book, { state: 'ended', code, ran: { place: ran, from, seconds: Math.round((Date.now() - began) / 1000), cost, what: what(job) } }) : false;
     // The books skip a history line that names its row, so a record the server didn't take is booked from the line.

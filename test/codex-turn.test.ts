@@ -172,6 +172,19 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
     note('item/completed', { item: { type: 'imageGeneration', id: 'g3', status: 'failed' } });
     return note('turn/completed', { turn: { id: 'tu1', status: 'completed' } });
   }
+  if (mode === 'counts') {
+    // Two model calls a turn on a thread that had already used 1000 and 500, replayed under its old turn id as a resume does.
+    const n = (inputTokens, outputTokens) => ({ inputTokens, cachedInputTokens: 0, outputTokens });
+    const count = (turnId, last, total) => note('thread/tokenUsage/updated', { turnId, tokenUsage: { last, total } });
+    note('turn/started', { turn: { id: 'tu' + turns } });
+    count('old', n(400, 40), n(1000, 500));
+    if (turns === 1) {
+      count('tu1', n(100, 10), n(1100, 510));
+      count('tu1', n(200, 20), n(1300, 530));
+    }
+    note('item/completed', { item: { type: 'mcpToolCall', id: 'p2', server: 'app', tool: 'move', status: 'failed', arguments: {}, result: { content: [{ type: 'text', text: 'no such piece' }] } } });
+    return note('turn/completed', { turn: { id: 'tu' + turns, status: 'completed' } });
+  }
   note('item/started', { item: { type: 'agentMessage', id: 'm1', text: '' } });
   note('item/agentMessage/delta', { itemId: 'm1', delta: 'Look' });
   note('item/completed', { item: { type: 'agentMessage', id: 'm1', text: 'Looking.' } });
@@ -209,7 +222,7 @@ type Ev = {
   total_cost_usd?: number;
   rate_limits: { primary: { usedPercent: number } };
   codex_resume_failed: string;
-  usage: { input_tokens: number; cache_read_input_tokens: number };
+  usage: { input_tokens: number; cache_read_input_tokens: number; output_tokens: number };
   message: { content: Block[] };
 };
 type Call = {
@@ -367,6 +380,16 @@ test('a lock whose pid now belongs to another process (a reused pid) is stale, a
   assert.equal(r.events.filter((e) => e.type === 'codex_waiting').length, 0, 'not waiting on it');
   assert.equal(r.events.at(-1)?.type, 'result');
   assert.equal(r.code, 0);
+});
+
+test("an MCP tool's own error reads as failed, and usage counts every model call of its turn alone", async () => {
+  const go = (text: string) => ({ type: 'user', message: { role: 'user', content: text } });
+  const r = await run(['--codex-thread', 'th9'], { fake: 'counts', lines: [go('one'), go('two')] });
+  const failed = r.events.find((e) => e.type === 'user' && e.message.content[0].content !== undefined)!.message.content[0];
+  assert.equal(failed.is_error, true);
+  assert.match(JSON.stringify(failed.content), /no such piece/);
+  const used = r.events.filter((e) => e.type === 'result').map((e) => e.usage && [e.usage.input_tokens, e.usage.output_tokens]);
+  assert.deepEqual(used, [[300, 30], undefined], 'both calls of the first turn, and nothing repeated on the second');
 });
 
 test('a stored Codex thread resumes without the hand-over; one that is gone starts fresh with it', async () => {

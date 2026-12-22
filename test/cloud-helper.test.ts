@@ -177,6 +177,14 @@ test('a command that fails in the cloud exits with its own code, as at home, and
   assert.equal(cloudBranches(), '');
 });
 
+test("a cloud command that itself exits 69 or 76 is reported with that code and isn't run again", async () => {
+  for (const n of [69, 76]) {
+    io.place = async () => ({ on: true, machine: false });
+    assert.equal(await helper(job(`exit ${n}`)), n);
+  }
+  assert.equal(heavyCalls().length, 0);
+});
+
 test('every way the cloud cannot be used is exit 69 before anything starts', async () => {
   const cases: [string, () => void][] = [
     ['switch off', () => (io.helpersOff = async () => "Citadel's cloud helpers are off")],

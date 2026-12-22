@@ -505,6 +505,8 @@ export const contraptionRoutes: Route[] = [
       }
     })();
     const imageBlocks = valid && body.images !== undefined ? await loadImages(body.images, app.services.dataDir(c)) : [];
+    // Hung up while the pictures loaded: its `close` has been and gone, so no turn starts.
+    if (res.destroyed) return;
     // An unknown media tool is a plain 400 too (#2737), so a typo never starts a turn with tools the app didn't mean.
     if (body?.mediaTools !== undefined) mediaAllow(body.mediaTools);
     const emit = eventStream(req, res);
@@ -892,8 +894,14 @@ export const contraptionRoutes: Route[] = [
       // A contraption stuck in a loop would wake the Taskmaster on every call, or fill the disk with data.
       const key = `${c.name}:${person.id}${kind === 'data' ? ':data' : ''}`;
       const limit = kind === 'data' ? DATA_ASK_LIMIT : ASK_LIMIT;
-      const recent = (askTimes.get(key) ?? []).filter((t) => Date.now() - t < ASK_WINDOW_MS);
-      if (recent.length >= limit) throw new HttpError(429, `At most ${limit} ${kind === 'data' ? 'data asks' : 'asks'} per person in ${ASK_WINDOW_MS / 60_000} minutes: try again later`);
+      const room = () => {
+        const recent = (askTimes.get(key) ?? []).filter((t) => Date.now() - t < ASK_WINDOW_MS);
+        if (recent.length >= limit) throw new HttpError(429, `At most ${limit} ${kind === 'data' ? 'data asks' : 'asks'} per person in ${ASK_WINDOW_MS / 60_000} minutes: try again later`);
+        return recent;
+      };
+      room();
+      // Counted with no wait after a second look: asks sent at once all passed the first one.
+      const count = () => askTimes.set(key, [...room(), Date.now()]);
       const text = kind === 'data' && (body.text === undefined || body.text === null) ? null : str(body.text, 'Text', 10_000);
       const summary = askLine(body.summary, 'Summary', ASK_SUMMARY_MAX) ?? (text === null ? null : askSummary(text));
       const item = askLine(body.item, 'Item', ASK_ITEM_MAX);
@@ -907,7 +915,7 @@ export const contraptionRoutes: Route[] = [
       const shared = projectSharedDir(app.dataDir, scheme.id);
       if (kind === 'data') {
         if (!files.length && text === null && summary === null && item === null) throw new HttpError(400, 'A data ask needs files, text, a summary or an item');
-        askTimes.set(key, [...recent, Date.now()]);
+        count();
         const paths = await saveAskFiles(shared, c.name, person.login, files);
         const at = new Date().toISOString();
         const record = { contraption: c.name, person: person.login, item, summary, text, files: paths, at };
@@ -922,7 +930,7 @@ export const contraptionRoutes: Route[] = [
         const t = app.store.getTicketByNumber(scheme.id, minion);
         if (!t || t.kind === 'coordinator') throw new HttpError(404, `No minion #${minion} in ${scheme.name}`);
         if (t.status === 'closed') throw new HttpError(409, `#${minion} in ${scheme.name} is dismissed: a person reopens it first`);
-        askTimes.set(key, [...recent, Date.now()]);
+        count();
         const paths = await saveAskFiles(shared, c.name, person.login, files);
         if (app.outbox) void checkFileWakes(app.store, app.outbox, app.dataDir, scheme.id); // wake_when_file
         const id = fileAsk(app, c, scheme, person, kind);
@@ -934,7 +942,7 @@ export const contraptionRoutes: Route[] = [
       }
       // The asker's own Taskmaster there once split (#919), else the Overlord: an ask never splits a scheme.
       const taskmaster = app.store.coordinatorFor(scheme.id, person.id) ?? (await ensureCoordinator(app, scheme));
-      askTimes.set(key, [...recent, Date.now()]);
+      count();
       const paths = await saveAskFiles(shared, c.name, person.login, files);
       if (app.outbox) void checkFileWakes(app.store, app.outbox, app.dataDir, scheme.id); // wake_when_file
       const id = fileAsk(app, c, scheme, person, kind);

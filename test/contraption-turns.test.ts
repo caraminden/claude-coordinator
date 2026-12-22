@@ -7,7 +7,7 @@ import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFile
 import fsp from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
 import { API_ACCOUNT } from '../src/account-pick.ts';
 import { ClaudeLink, type TurnPlace } from '../src/claude-link.ts';
@@ -1729,4 +1729,90 @@ test('a turn cut off by SIGTERM ends interrupted with one retry, not failed; a s
 test('the audit reply keeps each message and each side of a tool call as its own paragraph (#1726)', async () => {
   const evs = await turn(mandate, { session: 'audit-glue', prompt: 'grunts please' });
   assert.equal(store.turnAudit(evs[0].data.turn!)!.output, 'Asking. \n\nDone.', 'narration before the tool call, a blank line, then the answer');
+});
+
+test('a Claude turn that fails leaves the Codex thread behind: the next Codex turn starts a new one from the hand-over', async () => {
+  rmSync(codexLog, { force: true });
+  const place = places.place;
+  places.place = (uid) => {
+    const p = place(uid);
+    return p && !p.host ? { ...p, env: { ...p.env, CITADEL_CODEX_BIN: codexBin, CODEX_HOME: join(root, 'codex-home') } } : p;
+  };
+  turns.codexWhy = () => null;
+  const ask = (prompt: string) => turn(mandate, { person: josh.id, session: 'half-done', prompt });
+  try {
+    store.setSetting(codexSwitchKey(josh.id), true);
+    await ask('CODEX FIRST');
+    store.deleteSetting(codexSwitchKey(josh.id));
+    assert.equal(errorOf(await ask('crash')), 'failed');
+    store.setSetting(codexSwitchKey(josh.id), true);
+    rmSync(codexLog, { force: true });
+    await ask('CODEX AGAIN');
+    const methods = jsonLines(codexLog)
+      .map((c) => c.method)
+      .filter(Boolean);
+    assert.ok(methods.includes('thread/start') && !methods.includes('thread/resume'), methods.join());
+  } finally {
+    store.deleteSetting(codexSwitchKey(josh.id));
+    turns.codexWhy = () => "Codex isn't set up on this server";
+    places.place = place;
+  }
+});
+
+test('a cancel while a turn moves to the next account still ends the stream with an error', async () => {
+  const view = places.limitedView;
+  let id = 0;
+  places.limitedView = (uid, n, until) => {
+    turns.cancel(mandate.id, id);
+    return view(uid, n, until);
+  };
+  caraOn = 1;
+  caraSpare = true;
+  try {
+    const evs: Ev[] = [];
+    await turns.run(mandate, parseTurn({ person: cara.id, session: 'moving', prompt: 'first account limited' }, mandate), (event, data) => {
+      if (event === 'start') id = (data as { turn: number }).turn;
+      evs.push({ event, data });
+    });
+    assert.deepEqual([evs.at(-1)!.event, evs.at(-1)!.data.code], ['error', 'canceled']);
+  } finally {
+    places.limitedView = view;
+    caraSpare = false;
+    caraOn = 1;
+  }
+});
+
+test('deleting a session deletes its transcript from every account folder it was copied to', async () => {
+  const id = (await turn(mandate, { session: 'copied' }))[0].data.claudeSession;
+  const rel = join('projects', join(data, 'contraption-scratch', 'mandate', String(cara.id)).replace(/[^a-zA-Z0-9]/g, '-'), `${id}.jsonl`);
+  const other = join(root, 'claude2', rel);
+  mkdirSync(dirname(other), { recursive: true });
+  writeFileSync(other, readFileSync(join(claudeDir, rel)));
+  assert.equal(await turns.deleteSession(mandate, cara.id, 'copied'), 'deleted');
+  assert.deepEqual([existsSync(join(claudeDir, rel)), existsSync(other)], [false, false]);
+});
+
+test('hanging up while the pictures load starts no turn', { timeout: 60_000 }, async () => {
+  const home = join(root, 'hangup-home');
+  const bin = join(home, 'bin');
+  const loading = join(home, 'loading');
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(join(bin, 'magick'), `#!/bin/sh\ncat >/dev/null\ntouch '${loading}'\nsleep 1\nprintf x\n`, { mode: 0o755 });
+  const srv = await bootServer({ env: { CLAUDE_BIN: fake, HOME: home, PATH: `${bin}:${process.env.PATH}` } });
+  after(() => srv.stop());
+  const made = await srv.call('/api/contraptions', { name: 'mandate', title: 'Mandate', port: 9102, default_model: 'haiku' });
+  const key = readFileSync(join(made.data.keys_dir, 'contraption.key'), 'utf8');
+  const me = (await srv.call('/api/me')).data;
+  await srv.call(`/api/contraptions/mandate/people/${me.id}`, { enabled: true }, 'PUT');
+  mkdirSync(join(home, '.local/share/mandate'), { recursive: true });
+  writeFileSync(join(home, '.local/share/mandate/a.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+  const headers = { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' };
+  const hang = new AbortController();
+  const gone = fetch(`${srv.base}/api/contraptions/turns`, { method: 'POST', headers, signal: hang.signal, body: JSON.stringify({ person: me.id, session: 'pic', prompt: 'look', images: ['a.png'] }) }).catch(() => null);
+  await until('the picture to start loading', () => existsSync(loading));
+  hang.abort();
+  await gone;
+  const sessions = async () => (await (await fetch(`${srv.base}/api/contraptions/sessions?person=${me.id}`, { headers })).json()) as unknown[];
+  // Past the picture's load and the turn that used to follow it.
+  await holds('a turn in the hung-up session', async () => (await sessions()).length === 0, { ms: 2500 });
 });

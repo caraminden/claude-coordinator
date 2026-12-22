@@ -507,12 +507,14 @@ export class ContraptionTurns {
     for (const dir of this.claude.configDirs(person)) await rm(join(dir, 'projects', projectSlug(blind.cwd)), { recursive: true, force: true });
   }
 
-  /** Delete a Claude session's transcript and its subagents' from the person's Claude folder. */
-  private async dropTranscript(where: { configDir: string; cwd: string }, claudeSession: string) {
-    const file = transcriptPath(where.configDir, where.cwd, claudeSession);
-    if (!file) return; // an id that isn't one: no path is made from it, least of all to delete
-    await rm(file, { force: true });
-    await rm(file.replace(/\.jsonl$/, ''), { recursive: true, force: true });
+  /** Delete a Claude session's transcript and its subagents' from every Claude folder of the person's: a move to another account copied them there. */
+  private async dropTranscript(person: number, where: { configDir: string; cwd: string }, claudeSession: string) {
+    for (const dir of new Set([where.configDir, ...this.claude.configDirs(person)])) {
+      const file = transcriptPath(dir, where.cwd, claudeSession);
+      if (!file) return; // an id that isn't one: no path is made from it, least of all to delete
+      await rm(file, { force: true });
+      await rm(file.replace(/\.jsonl$/, ''), { recursive: true, force: true });
+    }
   }
 
   /**
@@ -700,7 +702,7 @@ export class ContraptionTurns {
     const resume = !!transcript && !req.fresh && !!(await realOrNull(transcript));
     const claudeSession = resume ? known!.claude_session : randomUUID();
     // The name can never get back to the session it leaves, so that session's transcript goes.
-    if (known && !resume) await this.dropTranscript(where, known.claude_session);
+    if (known && !resume) await this.dropTranscript(req.person, where, known.claude_session);
     if (!blind) this.store.putContraptionSession(c.id, req.person, req.session, claudeSession);
     // A kept turn (#836): what it streams, written once it ends well. Not a blind one's, nor an opted-out person's.
     const keepDir = req.keep && !blind && !this.store.getSetting<boolean>(optOutKey(req.person)) ? keptDir(this.dataDir, c) : null;
@@ -757,6 +759,12 @@ export class ContraptionTurns {
       if (!altSession) this.store.setSetting(keys[alt], { thread: null });
     } else if (offClaude) {
       // Back on Claude after Codex or Gemini turns: they come first, verbatim.
+      // Claude may act on the session and then fail or be stopped, so their threads go now: unless it ends well (which drops
+      // them whole, below), the next Codex or Gemini turn starts a new one from the hand-over, as minions' do (AltThreads.handedBack).
+      for (const key of Object.values(keys)) {
+        const t = this.store.getSetting<CodexSession>(key);
+        if (t?.thread) this.store.setSetting(key, { ...t, thread: null });
+      }
       prompt = `${(offClaude === 'gemini' ? geminiToClaudePreamble : toClaudePreamble)(fitLog(readParts(altLog)))}\n\n${prompt}`;
     }
 
@@ -813,7 +821,11 @@ export class ContraptionTurns {
       const [wd, script, more] = blind ? [BLIND_ROOT, 'echo $$ > "$0"; mkdir -p "$1" && cd "$1" && shift && exec "$@"', [blind.cwd]] : [runIn.cwd, 'echo $$ > "$0"; exec "$@"', []];
       cmdArgs = ['exec', '-i', '-w', wd, ...podmanEnv(env).flags, at.container, 'sh', '-c', script, join(dir.inside, 'pid'), ...more, exe, ...argv];
     }
-    if (live.stopped) return { outcome: live.stopped, usage: null };
+    // Stopped while this attempt was being set up: a retry's app has had `start`, so the stream still owes its last event.
+    if (live.stopped) {
+      emit('error', { code: live.stopped, message: live.stopped === 'timeout' ? `The turn ran past ${req.timeoutSec} seconds and was stopped` : 'The turn was stopped' });
+      return { outcome: live.stopped, usage: null };
+    }
 
     // podman gets the server's environment, plus the person's API key on an API turn (podmanEnv: never in argv).
     const child = spawn(cmd, cmdArgs, { cwd: at.host ? where.cwd : undefined, env: at.host ? env : { ...turnEnv(this.env), ...podmanEnv(env).pass }, detached: true, stdio: ['pipe', 'pipe', 'pipe'] });
@@ -1159,7 +1171,7 @@ export class ContraptionTurns {
     this.store.deleteSetting(cutKey(c.id, person, name));
     dropKeptSession(keptDir(this.dataDir, c), person, name);
     const dropping = this.dropAlt(altKeys(c.id, person, name), place ? codexLogFile(this.scratch(c, person, place).onHost, name) : null);
-    if (place) await this.dropTranscript(this.scratch(c, person, place), s.claude_session);
+    if (place) await this.dropTranscript(person, this.scratch(c, person, place), s.claude_session);
     await dropping;
     return 'deleted';
   }

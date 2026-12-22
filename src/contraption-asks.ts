@@ -22,12 +22,14 @@ export const README_INBOX_LINE = "- `inbox/` (written by Citadel): files people 
 /** A name that is safe as one path segment: no folders, no leading dot, letters, digits, dots, dashes and underscores only. */
 export function safeName(name: string): string {
   const last = name.split(/[\\/]/).pop() ?? '';
-  return (
-    last
-      .replace(/[^\w.-]+/g, '-')
-      .slice(-100)
-      .replace(/^[.-]+/, '') || 'file'
-  );
+  const safe = last
+    .replace(/[^\w.-]+/g, '-')
+    .slice(-100)
+    .replace(/^[.-]+/, '');
+  // A name with nothing safe before its extension (録像.mp4) keeps the extension, so the file keeps its type.
+  const ext = /(?<=.)\.[A-Za-z0-9]{1,10}$/.exec(last)?.[0];
+  if (ext && safe === ext.slice(1)) return `file${ext}`;
+  return safe || 'file';
 }
 
 /** A file to file with an ask: its bytes, or (#1841) an upload staged on disk, moved in rather than read. */

@@ -202,6 +202,14 @@ test('OpenRouter refusing the key marks it failed; its own limit reads as the ca
   await assert.rejects(or.tool('generate_image', { prompt: 'x', out: 'x.png', resolution: '1K' }, ctx), (e: HttpError) => e.status === 402 && /limit set on OpenRouter/.test(e.message));
   assert.equal(or.connected(cara.id), true);
 
+  ({ or, ctx } = await setup({ answer: { '/images': () => Response.json({ error: { message: 'Slow down' } }, { status: 429 }) } }));
+  await assert.rejects(or.tool('generate_image', { prompt: 'x', out: 'x.png', resolution: '1K' }, ctx), (e: HttpError) => e.status === 429);
+  assert.deepEqual(
+    rows().map((r) => [r.status, r.cost_usd]),
+    [['failed', 0]],
+    'a rate limit refused the call, so it costs the cap nothing',
+  );
+
   ({ or, ctx } = await setup({ answer: { '/images': () => Promise.reject(new TypeError('fetch failed')) } }));
   await assert.rejects(or.tool('generate_image', { prompt: 'x', out: 'x.png', resolution: '1K' }, ctx), (e: HttpError) => e.status === 502);
   assert.deepEqual(

@@ -26,7 +26,8 @@ half-of-features medium trial and "Taskmasters stay high". The two low-effort tr
   settle a job, the Taskmaster says so on a card, where a second opinion from Fable may be one option. The weekly Fable
   cap and meter stay: they count hand-picked Fable.
 - **Taskmasters** run at medium unless their own row says otherwise (`turnSettings`, `src/turn-launch.ts`).
-- Minions already started, schedule rows and saved scheme defaults are left alone; no migration.
+- Minions already started, schedule rows and saved scheme defaults are left alone; no migration. (Schedules made from a kit
+  template now follow it: [ADR 0056](0056-standard-audits-follow-their-templates-model.md).)
 
 ## Switching back
 

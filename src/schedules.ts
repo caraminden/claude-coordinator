@@ -366,8 +366,8 @@ export function runsOn(s: Pick<Schedule, 'type' | 'model' | 'effort'>, t: Pick<S
 }
 
 /**
- * Every "model/effort" each template named before #2821, from `git log -p -- kit/schedules`: rows made then copied one of
- * these, so a row still holding one was never set by hand. Frozen: only schema 146's one-off move reads it.
+ * Every "model/effort" each template named before #2821, from `git log -p -- kit/schedules`. A row holding one counts as a
+ * copy. One set by hand to the same pair can't be told apart and moves too (ADR 0056). Frozen: only schema 146 reads it.
  */
 const COPIED_PAIRS: Record<string, string[]> = {
   'app-turns': ['claude-sonnet-5-6/medium', 'claude-sonnet-5-5/medium'],

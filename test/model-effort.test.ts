@@ -209,12 +209,12 @@ test('Fable 5.2 (#431) is a pickable model in the server list and the MCP enum, 
   for (const id of ['claude-fable-5-1', 'claude-fable-5-2']) assert.ok((MODELS as readonly string[]).includes(id), `MODELS has ${id}`);
 
   // The MCP server's own list, as a client sees it: every tool that takes a model offers exactly MODELS; only update_ticket
-  // offers null (back to the default), and the creates require a model and effort (#698).
+  // (back to the default) and update_schedule (back to the template's, #2821) offer null, and the creates require both (#698).
   const mcp = mcpAgent({ COORDINATOR_API: 'http://127.0.0.1:1', COORDINATOR_TOKEN: 'c.sig', COORDINATOR_PROJECT: '2', COORDINATOR_ROLE: 'coordinator', COORDINATOR_TICKET: '1' }, tmp.track);
   try {
     const withModel = ((await mcp.list()) as ToolInfo[]).filter((t: ToolInfo) => t.inputSchema.properties?.model && t.name !== 'review_set'); // review_set's model is a critic's alias (opus, sonnet, haiku), not a ticket's model id
     assert.ok(withModel.some((t: ToolInfo) => t.name === 'create_ticket') && withModel.some((t: ToolInfo) => t.name === 'update_ticket'), 'create_ticket and update_ticket take a model');
-    for (const t of withModel) assert.deepEqual(t.inputSchema.properties!.model!.enum, t.name === 'update_ticket' ? [...MODELS, null] : [...MODELS], `${t.name}'s model enum`);
+    for (const t of withModel) assert.deepEqual(t.inputSchema.properties!.model!.enum, ['update_ticket', 'update_schedule'].includes(t.name) ? [...MODELS, null] : [...MODELS], `${t.name}'s model enum`);
     for (const name of ['create_ticket', 'schedule_minion']) {
       const t = withModel.find((x: ToolInfo) => x.name === name);
       assert.ok(

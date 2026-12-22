@@ -40,7 +40,8 @@ Anthropic's model-choice page advises Fable only if Opus still falls short at xh
 - **Sonnet 5.6 is the Sonnet pick**: the known-shape and read-only rows, the chore and bug type defaults, the ladder, the
   kit's schedule templates, the server's own starts, and Grunts asked for `sonnet` (Claude Code 2.1.347 answers that alias
   as 5.5, so every turn gets `ANTHROPIC_DEFAULT_SONNET_MODEL`). Counting Grunts in "Switch now" is our reading of her pick.
-  The 5.5 ids stay valid; open minions and existing schedule rows keep their model.
+  The 5.5 ids stay valid; open minions and existing schedule rows keep their model
+  (standard audits no longer do: [ADR 0056](0056-standard-audits-follow-their-templates-model.md)).
 - **Trials until 2027-01-04**, each on its own kind of work so no minion is claimed twice:
   - every other Opus feature starts at medium;
   - one in two small chores (docs, settings, renames) start on Sonnet 5.6 low;

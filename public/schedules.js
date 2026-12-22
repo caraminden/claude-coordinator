@@ -110,8 +110,10 @@ function auditsCheck(audits) {
 /** The model and effort each run starts with, and on a standard audit whose they are: the kit template's or this schedule's own. */
 /** @param {Schedule} s */
 function runsAs(s) {
-  const whose = s.defaults.from !== 'template' ? '' : s.model || s.effort ? ' · set here' : ' · from the kit';
-  return h('span', { title: 'What each run starts with' }, `${modelName(s.model ?? s.defaults.model)}, ${s.effort ?? s.defaults.effort} effort${whose}`);
+  const [model, effort] = [modelName(s.model ?? s.defaults.model), `${s.effort ?? s.defaults.effort} effort`];
+  const whose = (/** @type {string | null | undefined} */ own) => (own ? 'set here' : 'from the kit');
+  const both = s.defaults.from !== 'template' ? `${model}, ${effort}` : !s.model === !s.effort ? `${model}, ${effort} · ${whose(s.model)}` : `${model} (${whose(s.model)}), ${effort} (${whose(s.effort)})`;
+  return h('span', { title: 'What each run starts with' }, both);
 }
 
 /** A standard audit's model or effort (#2821): the template's, or one set for this scheme; a custom schedule just says its own. */
@@ -250,7 +252,7 @@ function schedulePage(s) {
           : h('p', { class: 'look-prose' }, 'Its brief names no skill; the run uses whatever its minion picks.'),
       )[0],
       settingsRow(
-        { key: `schedule-runs-as:${s.id}`, icon: 'user', hue: 'teal', title: 'Runs as', summary: [runsAs(s), ` · ${s.type}`] },
+        { key: `schedule-runs-as:${s.id}`, icon: 'user', hue: 'teal', title: 'Runs as', summary: [runsAs(s), s.defaults.from === 'template' ? '' : ` · ${s.type}`] },
         h(
           'div',
           { class: 'hue-rows schedule-facts' },

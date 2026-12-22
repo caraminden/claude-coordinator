@@ -13,7 +13,7 @@ test('setup reaching done books one first-week run, seven days out, once only, i
   const [s] = store.schedules.list(p);
   assert.equal(s.name, FIRST_WEEK_NAME);
   assert.equal(s.once, 1);
-  assert.equal(s.model, 'claude-sonnet-5-6');
+  assert.equal(s.model, null, "it follows the template's model (#2821)");
   const days = (s.next_run_at! - t0) / 86_400_000;
   assert.ok(days > 6 && days < 8, `due in ${days} days`);
   assert.equal(store.schedules.due(t0 + 3 * 86_400_000).length, 0);

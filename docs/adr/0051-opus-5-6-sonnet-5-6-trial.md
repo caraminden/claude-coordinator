@@ -23,7 +23,8 @@ The Sonnet half of this (the one-in-three trial) is replaced by [ADR 0052](0052-
 - **Sonnet 5.6 is on trial until 2027-01-04**: a model-table row sends about one in three of the minions the Sonnet
   5.5 medium row would take, and `tools/tier-scorecard.ts` already gives each model id its own rows, so the weekly
   scorecard shows each one's reopens and cost per minion. Sonnet-tier defaults stay on Sonnet 5.5.
-- **The 5.5 ids stay valid**: minions, schedules and rows already on them keep launching on them. Open minions keep
+- **The 5.5 ids stay valid**: minions, schedules and rows already on them keep launching on them (standard
+  audits now follow their template: [ADR 0056](0056-standard-audits-follow-their-templates-model.md)). Open minions keep
   their model (a change mid-run would break their prompt cache). Haiku stays 5.5.
 - **Gemini Helium (`gemini-helium`) is a pick**: `agy models` on Cara's login lists it, low to xhigh. Argon isn't
   listed there, so it isn't offered.

@@ -146,12 +146,13 @@ test('cmd: of a long error it says the line that names it, cut to one short line
   };
   const node = '/w/q.js:2\ndb.prepare("select x").all();\n   ^\n\nError: no such column: x\n    at Object.<anonymous> (/w/q.js:2:4) {\n  errstr: \'SQL logic error\'\n}\n\nNode.js v24.1.0\n';
   const python = 'Traceback (most recent call last):\n  File "<string>", line 1, in <module>\nsqlite3.OperationalError: no such column: x\n';
-  const [a, b, c, d, e] = await Promise.all([says('node-error', node), says('python-error', python), says('noise-first', `${'counting\n'.repeat(2000)}\x1b[31mFATAL: real cause\x1b[0m\nchecking\n`), says('wide', `a${'é'.repeat(50_000)}`), says('digits', '-1\n')]);
+  const meter = '  % Total    % Received % Xferd  Average Speed  Time    Time    Time   Current\n                                 Dload  Upload  Total   Spent   Left   Speed\n\r  0      0   0      0   0      0      0      0 --:--:-- --:--:-- --:--:--     0\n';
+  const [a, b, c, d, e] = await Promise.all([says('node-error', node), says('python-error', python), says('noise-first', `${'counting\n'.repeat(50_000)}\x1b[31mFATAL: real cause\x1b[0m\nchecking\n`), says('wide', `a${'é'.repeat(50_000)}`), says('curl-meter', meter)]);
   assert.deepEqual(a, ['Error: no such column: x']);
   assert.deepEqual(b, ['sqlite3.OperationalError: no such column: x']);
   assert.deepEqual(c, ['FATAL: real cause']);
   assert.match(d[0], /^aé{100,120}$/, 'cut short, and never through a character');
-  assert.deepEqual(e, ['-1']);
+  assert.deepEqual(e, [], "curl's progress is no error");
 });
 
 test("cmd: the test keeps its caller's variables, may open /dev/stderr itself, and passes on a full disk", async () => {
@@ -168,21 +169,31 @@ test("cmd: the test keeps its caller's variables, may open /dev/stderr itself, a
   assert.equal(await new Promise((r) => full.on('close', r)), 0);
 });
 
+// A test that leaves a process running at each check, which holds the errors open until `finish`; `left` lists their pids.
+const leaver = (name: string, then: string) => {
+  const [go, pids] = [join(root, `${name}-go`), join(root, `${name}-pids`)];
+  const left = () => (existsSync(pids) ? readFileSync(pids, 'utf8').split('\n').filter(Boolean) : []).filter((pid) => existsSync(`/proc/${pid}`));
+  const cmd = `{ for i in $(seq 100); do [ -e '${go}' ] && break; sleep 0.2; done; } & echo $! >> '${pids}'; ${then}`;
+  const finish = async () => {
+    writeFileSync(go, '');
+    await until('the left processes ended', () => !left().length);
+  };
+  return { cmd, left, finish };
+};
+
 test('cmd: a process the test leaves running does not hold the wait', async () => {
-  const [go, ended] = [join(root, 'go'), join(root, 'ended')];
-  const r = await wait(['cmd', `{ for i in $(seq 100); do [ -e '${go}' ] && break; sleep 0.2; done; echo > '${ended}'; } & true`], 60);
-  const held = existsSync(ended);
-  writeFileSync(go, '');
-  await until('the left process ended', () => existsSync(ended));
+  const l = leaver('true', 'true');
+  const r = await wait(['cmd', l.cmd], 60);
+  const running = l.left().length;
+  await l.finish();
   assert.equal(r.code, 0, r.err);
-  assert.equal(held, false, 'the wait ended while the process still ran');
+  assert.equal(running, 1, 'the wait ended while the process still ran');
 });
 
 test('cmd: an error is said though the test leaves a process running that holds its errors open', async () => {
-  const [go, ended] = [join(root, 'go2'), join(root, 'ended2')];
-  const r = await wait(['cmd', `{ for i in $(seq 100); do [ -e '${go}' ] && break; sleep 0.2; done; echo > '${ended}'; } & echo 'no such table' >&2; false`], 3);
-  writeFileSync(go, '');
-  await until('the left process ended', () => existsSync(ended));
+  const l = leaver('false', "echo 'no such table' >&2; false");
+  const r = await wait(['cmd', l.cmd], 3);
+  await l.finish();
   assert.equal(r.code, 124);
   assert.match(notices(r.err)[0], /no such table$/);
 });

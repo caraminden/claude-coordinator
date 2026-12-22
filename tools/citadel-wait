@@ -23,7 +23,9 @@ cw_error= cw_said= cw_notices=0
 notice() {
   local cw_line
   cw_line=$(LC_ALL=C sed 's/\x1b\[[0-9;]*[A-Za-z]//g' "$cw_errs" | LC_ALL=C tr -c '[:print:]\n\200-\377' ' ' | LC_ALL=C awk '
-    { gsub(/^ +| +$/, "") } $0 == "" { next } { last = $0 }
+    { gsub(/^ +| +$/, "") } $0 == "" { next }
+    /^% Total +% Received|^Dload +Upload|^[-0-9.:kMG ]+$/ { next } # curl shows its progress as an error
+    { last = $0 }
     /^[A-Za-z_.]*(Error|Exception)( \[[A-Z_]+\])?:/ { named = $0 }
     /^at / { next }
     tolower($0) ~ /error|exception|fatal|no such|not found|denied|refused|cannot|can.t|unable|failed|missing|invalid/ { like = $0 }
@@ -51,8 +53,8 @@ case $kind in
     what="$arg to exist" ;;
   # Bounded by what's left, so a test that hangs can't outlast the limit.
   # While its wait may be handed over, by the next time that is asked too: a test that takes minutes is one to hand over.
-  # Its errors go through a reader that keeps the first 64 KB, in a file with no name (nothing to clean up), and throws the
-  # rest away: a noisy test can't fill the disk, and a full disk can't fail a test.
+  # Its errors go through a reader that keeps the first and last 64 KB, in a file with no name (nothing to clean up): a
+  # noisy test can't fill the disk, and a full disk can't fail a test.
   cmd) cw_errs=
     if cw_tmp=$(mktemp 2>/dev/null) && exec {cw_fd}<>"$cw_tmp"; then cw_errs=/proc/self/fd/$cw_fd; fi
     [ -z "$cw_tmp" ] || rm -f "$cw_tmp"
@@ -63,7 +65,7 @@ case $kind in
       [ -n "$cw_errs" ] || { timeout "$most" bash -c "$arg" >/dev/null 2>&1; return; }
       : >"$cw_errs"
       # The reader lets go of this script's own output, or whoever reads that would wait for what the test left running.
-      exec {cw_pipe}> >(exec >/dev/null 2>&1; stdbuf -o0 head -c 65536 >>"$cw_errs"; exec cat)
+      exec {cw_pipe}> >(exec >/dev/null 2>&1; stdbuf -o0 head -c 65536 >>"$cw_errs"; exec tail -c 65536 >>"$cw_errs")
       cw_reader=$!
       timeout "$most" bash -c "$arg" >/dev/null 2>&"$cw_pipe" {cw_pipe}>&- {cw_fd}>&- && cw_true=1
       exec {cw_pipe}>&-

@@ -253,6 +253,7 @@ test('sent notes: who got each, what never folds, and the line over a run of the
   assert.deepEqual(sentNote("Left held mail for the Taskmaster of Delve (Josh's): hi"), { who: 'taskmaster', name: 'Delve', held: false });
   assert.deepEqual(sentNote('Sent the Taskmaster: hi'), { who: 'taskmaster', name: '', held: false });
   assert.deepEqual(sentNote('Unsealed and sent to #12 A: title: hi'), { who: 'minion', name: '#12', held: false });
+  assert.deepEqual(sentNote('Sent the message to the Taskmaster of Delve: hi'), { who: 'taskmaster', name: 'Delve', held: false });
   for (const text of ['Held by the loop guard: the message to the Taskmaster of Delve: hi', 'Left for #12 Title: hi']) assert.equal(sentNote(text)?.held, true, text);
   for (const text of ['Sent to the cloud session x; waiting', 'The loop guard held the message that unsealed it, so it stays sealed.', 'Relay to #3 sent: abc']) assert.equal(sentNote(text), null, text);
 
@@ -270,8 +271,12 @@ test('sent notes: who got each, what never folds, and the line over a run of the
 });
 
 test('sent notes: a stored cut ends on a word, and server paths show by name (#2846)', () => {
-  assert.deepEqual(sentText('Read /home/c/projects/2/shared/project/a.md and /home/c/proje…\nWith a file, copied to /home/c/projects/3/shared/project/inbox/x/b.md'), {
-    body: 'Read /home/c/projects/2/shared/project/a.md and …',
+  assert.equal(sentText('Sent #2 T: not sure yet, wait…').body, 'Sent #2 T: not sure yet, wait…');
+  const long = `Sent #2 T: ${'word '.repeat(40)}hal…`;
+  assert.match(sentText(long).body, /word …$/);
+  assert.deepEqual(noteParts('at /home/c/a.ts:42 in **/home/c/b.md** (https://h.test/o?path=/home/c/y.md)'), ['at ', { name: 'a.ts', path: '/home/c/a.ts' }, ':42 in **', { name: 'b.md', path: '/home/c/b.md' }, '** (https://h.test/o?path=/home/c/y.md)']);
+  assert.deepEqual(sentText(`Read /home/c/projects/2/shared/project/a.md and ${'x '.repeat(90)}/home/c/proje…\nWith a file, copied to /home/c/projects/3/shared/project/inbox/x/b.md`), {
+    body: `Read /home/c/projects/2/shared/project/a.md and ${'x '.repeat(90)}…`,
     file: '/home/c/projects/3/shared/project/inbox/x/b.md',
   });
   assert.deepEqual(noteParts('See /home/c/a.md, then [the card](#/p/1/t/2?e=3) or [PR](https://x.test/home/c) (/tmp/b.txt).'), ['See ', { name: 'a.md', path: '/home/c/a.md' }, ', then ', { name: 'the card', href: '#/p/1/t/2?e=3' }, ' or [PR](https://x.test/home/c) (', { name: 'b.txt', path: '/tmp/b.txt' }, ').']);

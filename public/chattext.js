@@ -103,19 +103,19 @@ export function pushNote(text) {
  */
 /** @param {string | null | undefined} text */
 export function sentNote(text) {
-  const m = /^(Sent|Left held mail for|Unsealed and sent to|Left for|Held by the loop guard: the message to) (?:the Taskmaster(?: of ([^:]+?))?(?: \([^)]*'s\))?:|(#\d+) )/.exec(text ?? '');
+  const m = /^(Sent(?: the message to)?|Left held mail for|Unsealed and sent to|Left for|Held by the loop guard: the message to) (?:the Taskmaster(?: of ([^:]+?))?(?: \([^)]*'s\))?:|(#\d+) )/.exec(text ?? '');
   if (!m) return null;
   return { who: m[3] ? 'minion' : 'taskmaster', name: m[3] ?? m[2] ?? '', held: m[1] === 'Left for' || m[1].startsWith('Held') };
 }
 
 /**
- * A sent note's text in two parts: the message, and the file that went with it. The server stores only its first 200
+ * A sent note's text in two parts: the message, and the file that went with it. Most senders store only the first 200
  * characters, so a cut one loses its last part-word (often half a path) here.
  */
 /** @param {string} text */
 export function sentText(text) {
   const [, body = text, file = null] = /^([\s\S]*?)\nWith a file, copied to (.+)$/.exec(text) ?? [];
-  return { body: body.replace(/(\s)\S*…$/, '$1…'), file };
+  return { body: body.length > 200 ? body.replace(/(\s)\S*…$/, '$1…') : body, file };
 }
 
 /**
@@ -126,13 +126,14 @@ export function sentText(text) {
 export function noteParts(text) {
   const parts = [];
   let at = 0;
-  for (const m of text.matchAll(/\[([^\]\n]+)\]\(([^)\s]+)\)|(?<![\w.:/~-])\/(?:home|Users|tmp)\/[^\s"'`()<>[\]]*[^\s"'`()<>[\].,:;!?…]/g)) {
+  for (const m of text.matchAll(/\[([^\]\n]+)\]\(([^)\s]+)\)|(?<![\w.:/~=-])\/(?:home|Users|tmp)\/[^\s"'`()<>[\]]*[^\s"'`()<>[\].,:;!?…*]/g)) {
     const [all, label, target] = m;
-    const to = target ?? all;
+    // Not a line number: the file opens without it.
+    const to = target ?? all.replace(/(:\d+)+$/, '');
     // A web address is left as written: the chat links it itself, and shows where it goes.
     if (label && !/^[#/]/.test(to)) continue;
     parts.push(text.slice(at, m.index), to.startsWith('#') ? { name: label, href: to } : { name: label ?? /** @type {string} */ (to.split('/').filter(Boolean).pop()), path: to });
-    at = m.index + all.length;
+    at = m.index + (target ? all.length : to.length);
   }
   parts.push(text.slice(at));
   return parts.filter((p) => p !== '');

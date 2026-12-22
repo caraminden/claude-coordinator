@@ -3,7 +3,7 @@
 /** @import { NarrationSorter } from './types/chat.js' */
 /** @typedef {NonNullable<View['merged']>} Merged */
 /** @typedef {Parameters<typeof markQueued>[0] & import('./thread-head.js').Bubble & { source?: string, ticketId?: number }} Bubble A chat bubble with the fields composer.js and this file hang on it. */
-import { account, api, baseName, fileHref, noAutofill, clearHighlights, h, highlight, isCoordinator, jumpHref, me, openView, uploadUrl, view } from './base.js';
+import { account, api, baseName, fileHref, sharedHref, noAutofill, clearHighlights, h, highlight, isCoordinator, jumpHref, me, openView, uploadUrl, view } from './base.js';
 import { mergedView, TM_VIEW } from './mine.js';
 import { catchUpCard, pausedScheme } from './scheme-pause.js';
 import { toast } from './ui/status.js';
@@ -414,7 +414,7 @@ function chatFindBox() {
     const fromEnd = keep && state.at >= 0 ? state.marks.length - state.at : 0;
     if (state.marks.length) clearHighlights(log);
     const q = input.value.trim();
-    state.marks = q.length >= 2 ? [...log.querySelectorAll('.msg, .note')].flatMap((m) => highlight(m, q)) : [];
+    state.marks = q.length >= 2 ? [...log.querySelectorAll('.msg, .note')].filter((m) => !m.parentElement?.closest('.note')).flatMap((m) => highlight(m, q)) : [];
     state.at = -1;
     count.textContent = q.length >= 2 ? (state.marks.length ? `0/${state.marks.length}` : 'none') : '';
     // Start from the newest match, nearest where you usually are.
@@ -1251,10 +1251,10 @@ function noteNodes(text, ticketId) {
 
 /** @param {{ name: string, path?: string, href?: string }} p @param {number} ticketId */
 function fileOrPageLink({ name, path, href }, ticketId) {
-  // Another scheme's shared folder (where a sent file is copied) can't be read from this chat: its name alone.
-  const scheme = /\/projects\/(\d+)\/shared\/project\//.exec(path ?? '')?.[1];
-  if (scheme && Number(scheme) !== openView().ticket?.project_id) return h('span', { class: 'sent-file' }, name);
-  return h('a', { class: 'sent-file', title: name, href: href ?? fileHref(ticketId, /** @type {string} */ (path)) }, name);
+  // A file in a scheme's shared folder opens through that scheme, so a copy sent to another one is a link too.
+  const [, scheme, rel] = /\/projects\/(\d+)\/shared\/project\/(.+)$/.exec(path ?? '') ?? [];
+  const to = href ?? (scheme ? sharedHref(Number(scheme), rel) : fileHref(ticketId, /** @type {string} */ (path)));
+  return h('a', { class: 'sent-file', title: name, href: to }, name);
 }
 
 /**
@@ -1267,7 +1267,10 @@ function sentLine(text, ticketId) {
   const { body, file } = sentText(text);
   const attached = file ? [' ', fileOrPageLink({ name: baseName(file), path: file }, ticketId)] : [];
   if (sent.held) return h('div', { class: 'note' }, ...noteNodes(body, ticketId), ...attached);
-  const line = h('span', { class: 'sent-line' }, ...noteNodes(body, ticketId));
+  // In a fold the line leads with who got it, so a phone's one line doesn't end before the name.
+  const [prefix] = /** @type {RegExpExecArray} */ (/^[^:]*?(?:#\d+ |: )/.exec(body) ?? ['']);
+  const to = sent.who === 'taskmaster' ? `${sent.name || 'This scheme'}: ` : '';
+  const line = h('span', { class: 'sent-line' }, ...(to ? [h('span', { class: 'sent-to' }, to), h('span', { class: 'sent-pre' }, prefix), ...noteNodes(body.slice(prefix.length), ticketId)] : noteNodes(body, ticketId)));
   cutLines.observe(line);
   return h('details', { class: 'note sent', 'data-sent': JSON.stringify(sent) }, h('summary', {}, line, h('span', { class: 'sent-more', 'aria-hidden': 'true' }, '…'), ...attached));
 }

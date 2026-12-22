@@ -148,6 +148,32 @@ test('unticking says off; once the PC says the box is gone its row leaves the pa
   assert.equal((await ask(status('running'))).want, 'off');
 });
 
+test("a box's row removed and its id given to someone else's machine: the PC's box is taken away, and no code is made for that machine", async () => {
+  const { store, app, ask, host, status } = setup();
+  const kim = store.createUser({ name: 'Kim', login: 'kim' });
+  const boxOf = () => store.getSetting<BoxSetting>(boxKey(host().id))!.box!;
+  /** The box's row goes, and SQLite gives its id to the next machine added. */
+  const reuse = () => {
+    store.deleteMachine(boxOf());
+    const other = store.createMachine('kims-pc', 'y', 'Kim', kim.id);
+    assert.equal(other.id, boxOf(), 'the id is reused');
+    return other;
+  };
+  boxTick(app, host(), true, 'Sam');
+  const kims = reuse();
+  assert.deepEqual(await ask(status('joining')), { want: 'off', name: null, code: null });
+  await ask(status('none'));
+  assert.ok(store.getMachine(kims.id), "Kim's machine stays");
+  store.deleteMachine(kims.id);
+  // Ticked again before the PC asked: a row of its own, not Kim's.
+  boxTick(app, host(), true, 'Sam');
+  const again = reuse();
+  boxTick(app, host(), true, 'Sam');
+  assert.notEqual(boxOf(), again.id);
+  assert.equal(store.getMachine(boxOf())!.vm_of, host().id);
+  assert.equal(store.getMachine(again.id)!.vm_of, null);
+});
+
 test('statuses from the PC are checked at the door, and the box’s name fits the page’s 30 characters', () => {
   assert.throws(() => cleanStatus({ state: 'rm -rf' }), /state/);
   assert.throws(() => cleanStatus('x'), /status/);
@@ -303,11 +329,12 @@ function runLeftovers(state: string) {
   mkdirSync(join(kit, 'status'), { recursive: true });
   writeFileSync(join(kit, 'box-host.ps1'), '');
   const log = join(pf, 'log.txt');
-  // Each stand-in says what it was asked; box-host.ps1's reads the want it was given and writes its status as the real one does.
+  // Each stand-in says what it was asked; box-host.ps1's reads the want it was given, registers both tasks again and writes
+  // its status, as the real one does (Register-KitTasks, since #2584).
   const stubs = [
     `function Stop-ScheduledTask { param($TaskName) Add-Content '${log}' "stop $TaskName" }`,
-    `function Unregister-ScheduledTask { param($TaskName, $Confirm) Add-Content '${log}' "unregister $TaskName" }`,
-    `function powershell.exe { $d = $args[$args.IndexOf('-AgentDir') + 1]; Add-Content '${log}' "box-host $($args[$args.IndexOf('-File') + 1]) want $(Get-Content "$d/test-box-want.json" -Raw)"; Set-Content '${kit}/status/test-box-status.json' '{"state":"${state}","text":""}' }`,
+    `function Unregister-ScheduledTask { param($TaskName, $Confirm) Add-Content '${log}' "unregister $TaskName$(if (-not (Test-Path '${kit}')) { ' after the kit went' })" }`,
+    `function powershell.exe { $d = $args[$args.IndexOf('-AgentDir') + 1]; Add-Content '${log}' "box-host $($args[$args.IndexOf('-File') + 1]) want $(Get-Content "$d/test-box-want.json" -Raw)"; Add-Content '${log}' 'register Citadel test box'; Add-Content '${log}' 'register Citadel test box GPU'; Set-Content '${kit}/status/test-box-status.json' '{"state":"${state}","text":""}' }`,
     `$env:ProgramFiles = '${pf}'`,
     `$env:TEMP = '${pf}'`,
   ].join('\n');
@@ -324,6 +351,12 @@ test("the leftovers PowerShell takes the task away first, has the kit's own box-
   assert.deepEqual(done.lines.slice(0, 4), ['stop Citadel test box', 'unregister Citadel test box', 'stop Citadel test box GPU', 'unregister Citadel test box GPU'], 'the tasks go first (the hourly GPU look too, #2581), so neither can start the box again');
   assert.match(done.lines[4]!, /^box-host .*Citadel\/test-box\/box-host\.ps1 want \{"want":"off"\}/, 'box-host.ps1 removes only the VM its box.json names, a half-built disk too');
   assert.equal(existsSync(done.kit), false, 'the kit and its status folder go');
+  const left = new Set(['Citadel test box', 'Citadel test box GPU']);
+  for (const l of done.lines) {
+    if (l.startsWith('register ')) left.add(l.slice('register '.length));
+    if (l.startsWith('unregister ')) left.delete(l.slice('unregister '.length));
+  }
+  assert.deepEqual([...left], [], "box-host's run put both tasks back, so they go again after it, before the kit they run");
   const stuck = runLeftovers('failed');
   assert.equal(stuck.r.status, 0, stuck.r.stderr);
   assert.match(stuck.r.stdout, /The box is still there: .*box-host\.log says why\./);
@@ -402,4 +435,93 @@ test('Pause says the box was shut down and starts fresh when Save-VM is refused,
   const ok = pause(false);
   assert.deepEqual(ok.calls, ['save']);
   assert.match(ok.status.text, /^Saved .*starts again where it was/);
+});
+
+type Made = { name: string; setup?: boolean };
+/**
+ * box-host's Invoke-Run (or `fn`) with Hyper-V stood in for: `box` is box.json before (null: none, and no VM), `was` the
+ * last status, `build` new-test-box.ps1's exit code, `cred` whether the box takes the saved password, `atBoot` the VM's
+ * AutomaticStartAction. `calls` is what was done, in order.
+ */
+function runBox(o: { box: Made | null; was?: string; build?: number; cred?: boolean; atBoot?: string; fn?: string }) {
+  const k = join(dir, `run-${Math.random().toString(36).slice(2)}`);
+  mkdirSync(join(k, 'status'), { recursive: true });
+  const log = join(k, 'calls.log');
+  copyFileSync(join(import.meta.dirname, '..', 'tools', 'win-test-box', 'box-host.ps1'), join(k, 'box-host.ps1'));
+  if (o.box) writeFileSync(join(k, 'box.json'), JSON.stringify(o.box));
+  if (o.was) writeFileSync(join(k, 'status', 'test-box-status.json'), JSON.stringify({ state: o.was, text: '' }));
+  const script = [
+    `. '${join(k, 'box-host.ps1')}' -AgentDir '${k}'`,
+    `$script:vm = ${o.box ? `[pscustomobject]@{ State = 'Running'; AutomaticStartAction = '${o.atBoot ?? 'Start'}' }` : '$null'}`,
+    'function Get-VM { $script:vm }',
+    'function New-VM { }',
+    `function Set-VM { param($VM, $AutomaticStartAction) Add-Content '${log}' "at boot $AutomaticStartAction"; $VM.AutomaticStartAction = $AutomaticStartAction }`,
+    `function Save-VM { Add-Content '${log}' save }`,
+    `function Get-WindowsOptionalFeature { [pscustomobject]@{ State = 'Enabled' } }`,
+    `function Get-CimInstance { [pscustomobject]@{ TotalVisibleMemorySize = 32MB; NumberOfLogicalProcessors = 16 } }`,
+    `function Find-Iso { [pscustomobject]@{ Name = 'Win11.iso'; FullName = 'Win11.iso' } }`,
+    'function Remove-LeftDisk { }',
+    `function powershell.exe {`,
+    `  Add-Content '${log}' "new-test-box $(if ($args -contains '-IsoPath') { 'from the ISO' } else { 'as it is' })"`,
+    `  $script:vm = [pscustomobject]@{ State = 'Running'; AutomaticStartAction = 'Start' }`,
+    `  if (${o.build ?? 0}) { "Stopped: the guest isn't done after an hour" }`,
+    `  $global:LASTEXITCODE = ${o.build ?? 0}`,
+    `}`,
+    `function Test-BoxCred { $${o.cred ?? true} }`,
+    `function Set-BoxRelay { Add-Content '${log}' relay; $true }`,
+    'function Test-Joined { $true }',
+    `function Sync-BoxGpu { '' }`,
+    `${o.fn ?? 'Invoke-Run'} ([pscustomobject]@{ want = 'run'; name = 'box'; code = $null; url = 'http://c:1' })`,
+  ].join('\n');
+  const r = spawnSync('pwsh', ['-NoProfile', '-NonInteractive', '-Command', script], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  assert.equal(r.stderr.trim(), '');
+  return {
+    made: JSON.parse(readFileSync(join(k, 'box.json'), 'utf8')) as Made,
+    status: JSON.parse(readFileSync(join(k, 'status', 'test-box-status.json'), 'utf8')) as { state: string; text: string },
+    calls: existsSync(log) ? readFileSync(log, 'utf8').trim().split(/\r?\n/) : [], // raw-read-ok: spawnSync has ended, and its lines are plain words
+  };
+}
+
+test('a box whose first build failed is finished on a later run before it joins, and box.json says when its setup is done', { skip: noPwsh }, () => {
+  const failed = runBox({ box: null, build: 1 });
+  assert.deepEqual(failed.calls, ['new-test-box from the ISO', 'at boot Nothing'], 'not relayed or joined, and Windows already leaves it off at boot');
+  assert.deepEqual(failed.made, { name: 'box', setup: false });
+  assert.equal(failed.status.state, 'failed');
+  const still = runBox({ box: failed.made, was: 'failed', build: 1, atBoot: 'Nothing' });
+  assert.equal(still.calls[0], 'new-test-box as it is');
+  assert.ok(!still.calls.includes('relay'), 'still not joined');
+  assert.deepEqual(still.made, failed.made);
+  assert.match(still.status.text, /isn't done after an hour/);
+  const done = runBox({ box: failed.made, was: 'failed', atBoot: 'Nothing' });
+  assert.equal(done.calls[0], 'new-test-box as it is');
+  assert.equal(done.calls.at(-1), 'relay', 'finished, so it goes on to join');
+  assert.deepEqual(done.made, { name: 'box', setup: true });
+  assert.equal(done.status.state, 'running');
+  const early = runBox({ box: failed.made, was: 'failed', atBoot: 'Nothing', cred: false, build: 1 });
+  assert.equal(early.calls[0], 'new-test-box as it is', 'a box still setting up may have no account yet: not read as a changed password');
+  const fresh = runBox({ box: null });
+  assert.deepEqual(fresh.calls, ['new-test-box from the ISO', 'at boot Nothing', 'relay']);
+  assert.deepEqual(fresh.made, { name: 'box', setup: true });
+});
+
+test('a working box is never made again: one from before box.json kept its setup is done if it was running, and only looked at otherwise', { skip: noPwsh }, () => {
+  const known = runBox({ box: { name: 'box', setup: true }, was: 'saved', atBoot: 'Nothing' });
+  assert.deepEqual(known.calls, ['relay']);
+  const running = runBox({ box: { name: 'box' }, was: 'running', atBoot: 'Nothing' });
+  assert.deepEqual(running.calls, ['relay']);
+  assert.deepEqual(running.made, { name: 'box', setup: true });
+  // Saved, or off since its PC started: new-test-box.ps1 finds guest-setup.done in the box and ends at once.
+  const saved = runBox({ box: { name: 'box' }, was: 'saved', atBoot: 'Nothing' });
+  assert.equal(saved.calls[0], 'new-test-box as it is');
+  assert.deepEqual(saved.made, { name: 'box', setup: true });
+  assert.equal(saved.status.state, 'running');
+  const password = runBox({ box: { name: 'box' }, was: 'failed', atBoot: 'Nothing', cred: false });
+  assert.deepEqual(password.calls, [], 'its password was changed inside it: said at once, not after an hour of waiting');
+  assert.match(password.status.text, /saved password for the box doesn't work/);
+});
+
+test('Windows never starts the box at boot, whichever run finds it', { skip: noPwsh }, () => {
+  assert.deepEqual(runBox({ box: { name: 'box', setup: true } }).calls, ['at boot Nothing', 'relay']);
+  assert.deepEqual(runBox({ box: { name: 'box', setup: false }, fn: 'Invoke-Save' }).calls, ['at boot Nothing', 'save']);
 });

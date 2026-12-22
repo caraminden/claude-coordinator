@@ -49,7 +49,7 @@ $kit = $PSScriptRoot
 # Its status goes in the kit's own folder, which its person may read but not change (lend-admin.ps1), never into theirs.
 $statusFile = Join-Path $kit 'status\test-box-status.json'
 $wantFile = Join-Path $AgentDir 'test-box-want.json'
-# The VM this made, so an off still finds it once the want file no longer names it.
+# The VM this made, so an off still finds it once the want file no longer names it, and whether Windows' setup in it finished.
 $madeFile = Join-Path $kit 'box.json'
 # The relay to Citadel this PC keeps for the box (Set-BoxRelay): where it listens, and its firewall rule's name.
 $relayFile = Join-Path $kit 'relay.json'
@@ -83,6 +83,30 @@ function Read-Want {
 }
 
 function Get-Made { try { "$((Get-Content $madeFile -Raw | ConvertFrom-Json).name)" } catch { '' } }
+
+function Set-Made([string]$Name, [bool]$Setup) {
+  @{ name = $Name; setup = $Setup } | ConvertTo-Json -Compress | Set-Content -Encoding ASCII "$madeFile.tmp"
+  Move-Item -Force "$madeFile.tmp" $madeFile
+}
+
+# Whether the box's Windows setup finished: $false from the start of its build until new-test-box.ps1 says so, $null when
+# box.json is from before it kept this and the last status doesn't say the box was running (#2792).
+function Get-Setup {
+  $setup = try { (Get-Content $madeFile -Raw -ErrorAction Stop | ConvertFrom-Json).setup } catch { $null }
+  if ($null -ne $setup) { return [bool]$setup }
+  $last = try { (Get-Content $statusFile -Raw -ErrorAction Stop | ConvertFrom-Json).state } catch { '' }
+  if ($last -eq 'running') { $true } else { $null }
+}
+
+# The box's VM, if it is there. This script starts and saves it as its person's manners say; Windows starting it at boot,
+# as new-test-box.ps1 sets it, would skip those, so that goes off whenever it is found.
+function Get-Box([string]$Name) {
+  $vm = Get-VM -Name $Name -ErrorAction SilentlyContinue
+  if ($vm -and $vm.AutomaticStartAction -ne 'Nothing') {
+    try { Set-VM -VM $vm -AutomaticStartAction Nothing } catch { Write-Host "  could not stop Windows starting the box at boot: $_" }
+  }
+  $vm
+}
 
 function Get-BoxCred([string]$Name) {
   $f = Join-Path $kit "$Name.password.txt"
@@ -225,9 +249,26 @@ function Find-Iso {
   Get-ChildItem -Path $kit, $downloads -Filter '*.iso' -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -match 'win.*11|11.*win' } | Sort-Object LastWriteTime -Descending | Select-Object -First 1
 }
 
+# new-test-box.ps1, which makes the box, or finds it there and waits for its Windows setup to finish; it never makes one
+# again. True once that setup is done; else the status says why not.
+function Invoke-NewTestBox([string]$Name, [string[]]$More = @()) {
+  $said = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $kit 'new-test-box.ps1') -Name $Name @More 2>&1 | ForEach-Object { "$_" }
+  $code = $LASTEXITCODE
+  $said | Write-Host
+  $vm = Get-Box $Name
+  if (-not $code) { Set-Made $Name $true; return $true }
+  $why = ($said | Where-Object { $_ -match '^Stopped: ' } | Select-Object -Last 1) -replace '^Stopped: ', ''
+  if (-not $vm) {
+    try { Remove-LeftDisk $Name } catch { Write-Host "  could not remove the stopped build's disk: $_" }
+    Remove-Item $madeFile -ErrorAction SilentlyContinue
+  }
+  Write-Status 'failed' "The box was not made: $(if ($why) { $why } else { 'new-test-box.ps1 stopped; its log is in ' + $kit })"
+  $false
+}
+
 function Invoke-Run($w) {
   $name = $w.name
-  $vm = Get-VM -Name $name -ErrorAction SilentlyContinue
+  $vm = Get-Box $name
   if (-not $vm) {
     $hv = Get-WindowsOptionalFeature -Online -FeatureName Microsoft-Hyper-V-All
     if ($hv.State -ne 'Enabled' -or -not (Get-Command New-VM -ErrorAction SilentlyContinue)) {
@@ -243,7 +284,7 @@ function Invoke-Run($w) {
       Write-Status 'needs-iso' "Download the Windows 11 disk image (ISO) from Microsoft's Windows 11 download page into Downloads: the box is made as soon as it is there."
       return
     }
-    @{ name = $name } | ConvertTo-Json -Compress | Set-Content -Encoding ASCII $madeFile
+    Set-Made $name $false
     Remove-LeftDisk $name
     Write-Status 'building' "Making the box from $($iso.Name): 30 to 60 minutes, nothing to do meanwhile."
     # Sized from this PC: a fifth of its memory (8 to 32 GB) and a quarter of its threads (4 to 8), so a 190 GB desktop gets 32 GB and 8 vCPUs, a 16 GB laptop 8 GB and 4.
@@ -253,27 +294,23 @@ function Invoke-Run($w) {
     $boxCpus = [Math]::Min(8, [Math]::Max(4, [int][Math]::Floor($threads / 4)))
     Write-Host "  sizing the box: $boxGb GB and $boxCpus vCPUs on this PC ($totalGb GB, $threads threads)"
     # -HostBoot: the ISO is its person's file, so none of its programs runs here as SYSTEM.
-    $said = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $kit 'new-test-box.ps1') -IsoPath $iso.FullName -Name $name -MemoryGB $boxGb -Cpus $boxCpus -HostBoot -NoTailscale 2>&1 | ForEach-Object { "$_" }
-    $said | Write-Host
-    if ($LASTEXITCODE) {
-      $why = ($said | Where-Object { $_ -match '^Stopped: ' } | Select-Object -Last 1) -replace '^Stopped: ', ''
-      if (-not (Get-VM -Name $name -ErrorAction SilentlyContinue)) {
-        try { Remove-LeftDisk $name } catch { Write-Host "  could not remove the stopped build's disk: $_" }
-        Remove-Item $madeFile -ErrorAction SilentlyContinue
-      }
-      Write-Status 'failed' "The box was not made: $(if ($why) { $why } else { 'new-test-box.ps1 stopped; its log is in ' + $kit })"
-      return
-    }
-    $vm = Get-VM -Name $name
-    # This script starts and saves it as its person's manners say; Windows starting it at boot would skip those.
-    Set-VM -VM $vm -AutomaticStartAction Nothing
+    if (-not (Invoke-NewTestBox $name @('-IsoPath', $iso.FullName, '-MemoryGB', $boxGb, '-Cpus', $boxCpus, '-HostBoot', '-NoTailscale'))) { return }
+    $vm = Get-Box $name
   }
   if ($vm.State -ne 'Running') {
     Start-VM -VM $vm
     # Its own agent comes back on its own once it has booted (it starts at sign-in, which is automatic).
     Wait-Box $name
   }
-  if (-not (Test-BoxCred $name)) { Write-Status 'failed' $badPassword; return }
+  $setup = Get-Setup
+  # Not asked of a box known to be half made: Windows may not have made its account yet, which reads the same.
+  if ($setup -ne $false -and -not (Test-BoxCred $name)) { Write-Status 'failed' $badPassword; return }
+  if (-not $setup) {
+    # An earlier build stopped after the VM was there: its setup is finished before anything joins it. A box that has long
+    # been set up, from before box.json said so, has guest-setup.done in it, so this ends at once.
+    Write-Status 'building' "Finishing the box's Windows setup: up to an hour, nothing to do meanwhile."
+    if (-not (Invoke-NewTestBox $name)) { return }
+  } else { Set-Made $name $true }
   # Every start needs it (the switch's address moves when the PC restarts): without it the box can't reach Citadel, even joined.
   if ($w.url -and -not (Set-BoxRelay $name $w.url)) { Write-Status 'failed' "This PC couldn't set up the box's relay to Citadel: its log, $kit\box-host.log, says why. Citadel tries again in 30 minutes."; return }
   $joined = Test-Joined $name
@@ -306,7 +343,7 @@ function Invoke-Run($w) {
 }
 
 function Invoke-Save($w) {
-  $vm = Get-VM -Name $w.name -ErrorAction SilentlyContinue
+  $vm = Get-Box $w.name
   if (-not $vm) { return }
   $shutDown = $false
   if ($vm.State -eq 'Running') {
@@ -497,7 +534,7 @@ try {
     if (-not $w -or $w.raw -eq $done) { break }
     $done = $w.raw
     if ($w.want -ne 'off' -and (Get-Item $wantFile).LastWriteTime -lt $boot) {
-      if ((Get-Made) -and (Get-VM -Name (Get-Made) -ErrorAction SilentlyContinue)) { Write-Status 'saved' 'Off since this PC started: it starts again once Citadel says so.' }
+      if ((Get-Made) -and (Get-Box (Get-Made))) { Write-Status 'saved' 'Off since this PC started: it starts again once Citadel says so.' }
       break
     }
     # Its row renamed on Citadel keeps the VM it has: one box per PC, under the name it was made with.

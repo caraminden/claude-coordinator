@@ -117,6 +117,12 @@ export function boxView(store: Pick<Store, 'getSetting'>, m: Machine) {
   return { on: s?.on ?? false, box: s?.box ?? null, cannot: s?.on ? null : boxCannot(m, status), status, kit: kitStatus(m.id) };
 }
 
+/** The PC's box's row, or undefined once it's gone: ids are reused, so a row that isn't this PC's VM is someone else's machine. */
+export function boxRow(store: Pick<Store, 'getMachine'>, host: Pick<Machine, 'id'>, s: BoxSetting | null): Machine | undefined {
+  const box = s?.box != null ? store.getMachine(s.box) : undefined;
+  return box?.vm_of === host.id ? box : undefined;
+}
+
 /** A PC leaving Citadel: its box's setting goes, and its box's row is returned for dropping with it (routes/machines.ts dropMachine). */
 export function forgetBox(store: Pick<Store, 'getSetting' | 'deleteSetting' | 'getMachine'>, host: Machine): Machine | undefined {
   statuses.delete(host.id); // ids are reused: a new PC hears nothing of this one's box
@@ -124,8 +130,7 @@ export function forgetBox(store: Pick<Store, 'getSetting' | 'deleteSetting' | 'g
   const s = store.getSetting<BoxSetting>(boxKey(host.id));
   if (!s) return undefined;
   store.deleteSetting(boxKey(host.id));
-  const box = s.box != null ? store.getMachine(s.box) : undefined;
-  return box?.vm_of === host.id ? box : undefined;
+  return boxRow(store, host, s);
 }
 
 /**
@@ -134,19 +139,17 @@ export function forgetBox(store: Pick<Store, 'getSetting' | 'deleteSetting' | 'g
  * Enterprise or Education PC, and the box's VM and disk if one was made. Removing the row reaches nothing there (its
  * agent's token goes with it), so the Machines page shows this to its owner. It runs the kit's own box-host.ps1 with an
  * off want, which removes only the VM box.json says it made (a half-built one's disk too), then the kit, only once that
- * says none. Null for a PC that can't have
- * them: a VM, not Windows, Home, or one whose agent says no task.
+ * says none. The tasks go before that run, so neither holds its mutex, and again after it: every run registers a missing
+ * one (Register-KitTasks), and with the kit gone they would fail for ever. Null for a PC that can't have them: a VM, not Windows, Home, or one whose agent says no task.
  */
 export function boxLeftovers(host: Machine): string | null {
   const r = storedReport(host);
   if (host.vm_of != null || !r || r.os !== 'windows' || /\bHome\b/.test(r.os_name) || boxStatus(host.id)?.state === 'no-task') return null;
+  const dropTasks = [`Stop-ScheduledTask -TaskName 'Citadel test box'`, `Unregister-ScheduledTask -TaskName 'Citadel test box' -Confirm:$false`, `Stop-ScheduledTask -TaskName 'Citadel test box GPU'`, `Unregister-ScheduledTask -TaskName 'Citadel test box GPU' -Confirm:$false`];
   return [
     `$kit = "$env:ProgramFiles\\Citadel\\test-box"`,
     `$ErrorActionPreference = 'SilentlyContinue'`,
-    `Stop-ScheduledTask -TaskName 'Citadel test box'`,
-    `Unregister-ScheduledTask -TaskName 'Citadel test box' -Confirm:$false`,
-    `Stop-ScheduledTask -TaskName 'Citadel test box GPU'`,
-    `Unregister-ScheduledTask -TaskName 'Citadel test box GPU' -Confirm:$false`,
+    ...dropTasks,
     `if (Test-Path "$kit\\box-host.ps1") {`,
     `  $off = "$env:TEMP\\citadel-test-box-off"`,
     `  New-Item -ItemType Directory -Force $off | Out-Null`,
@@ -155,8 +158,10 @@ export function boxLeftovers(host: Machine): string | null {
     `  powershell.exe -ExecutionPolicy Bypass -File $f -AgentDir $off`,
     `  $s = Get-Content "$kit\\status\\test-box-status.json" -Raw`,
     `  $state = ($s | ConvertFrom-Json).state`,
-    `  if ($state -in 'none', 'cannot') { Remove-Item -Recurse -Force $kit, $off }`,
-    `  else { "The box is still there: $kit\\box-host.log says why." }`,
+    `  if ($state -in 'none', 'cannot') {`,
+    ...dropTasks.map((l) => `    ${l}`),
+    `    Remove-Item -Recurse -Force $kit, $off`,
+    `  } else { "The box is still there: $kit\\box-host.log says why." }`,
     `}`,
     `$ErrorActionPreference = 'Continue'`,
   ].join('\n');

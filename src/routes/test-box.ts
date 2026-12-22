@@ -8,7 +8,7 @@ import { filesVersion, type RunnerManifest } from '../ci-runner.ts';
 import type { Machine } from '../db.ts';
 import { HttpError, json, ownWrites, readJson, type App, type Ctx, type Route } from '../http.ts';
 import { makeJoin } from '../machine-join.ts';
-import { boxCannot, boxKey, boxName, boxStatus, cleanKit, cleanStatus, holds, setBoxStatus, setKitStatus, wantOf, type BoxSetting } from '../test-box.ts';
+import { boxCannot, boxKey, boxName, boxRow, boxStatus, cleanKit, cleanStatus, holds, setBoxStatus, setKitStatus, wantOf, type BoxSetting } from '../test-box.ts';
 
 /** A join code for the box's own row, made when the PC says the box is ready to join and kept a while: codes last 15 minutes. */
 const codes = new Map<number, { code: string; at: number }>();
@@ -31,13 +31,13 @@ export async function boxAsk(app: BoxApp, host: Machine, body: Record<string, un
   const kitMoved = 'kit' in body && setKitStatus(host.id, cleanKit(body.kit, now));
   const key = boxKey(host.id);
   let s = app.store.getSetting<BoxSetting>(key);
-  let box = s?.box != null ? app.store.getMachine(s.box) : undefined;
+  let box = boxRow(app.store, host, s);
   let moved = was?.state !== status.state || kitMoved;
   // Its row removed on the Machines page while wanted: that takes the box away too.
   if (s?.on && s.box !== null && !box) app.store.setSetting(key, (s = { ...s, on: false }));
   // Taken away: once the PC says no box is there, its row goes and nothing is kept.
   if (s && !s.on && ['none', 'no-task', 'cannot'].includes(status.state)) {
-    if (box?.vm_of === host.id) await drop(box);
+    if (box) await drop(box);
     app.store.deleteSetting(key);
     codes.delete(host.id);
     [s, box, moved] = [null, undefined, true];
@@ -67,7 +67,7 @@ export function boxTick(app: BoxApp, host: Machine, on: boolean, by: string, now
   const cannot = boxCannot(host, boxStatus(host.id));
   if (cannot) throw new HttpError(409, cannot);
   if (host.owner_id === null) throw new HttpError(409, `${host.name} has no owner to own its test box`);
-  let box = s?.box != null ? app.store.getMachine(s.box) : undefined;
+  let box = boxRow(app.store, host, s);
   if (!box) {
     const names = new Set(app.store.listMachines().map((m) => m.name));
     box = app.store.createMachine(

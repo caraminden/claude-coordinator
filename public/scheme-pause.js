@@ -76,6 +76,7 @@ const HOLDS = [
   ['held', 'Messages from minions, apps and GitHub', 'They wait, and are read on Resume.'],
   ['held', 'Cards, Needs you and notifications', 'Nothing here counts or pings anyone. The cards stay where they are.'],
   ['held', 'Kit syncs', 'New shared skills reach it with the first sync after Resume.'],
+  ['held', 'Minions waiting on a usage limit or the network', 'They carry on after Resume.'],
 ];
 const KEEPS = [
   ['running', 'Turns and ships already going', 'They finish what they are doing.'],
@@ -107,7 +108,7 @@ export function pausePage() {
         pause ? resumeButton(project, 'cui-btn cui-primary') : h('button', { type: 'button', class: 'cui-btn cui-primary', onclick: () => setPaused(project, true) }, 'Pause scheme'),
       ),
       // A replaceChildren writes null as text, so the tiles come as a list.
-      ...(pause && live ? [statTiles([lasted(Date.now() - pause.at), 'paused so far', 'held'], [String(live.length), `${live.length === 1 ? 'schedule' : 'schedules'} held`, 'held'], [String(missed), `${missed === 1 ? 'run' : 'runs'} missed so far`, missed ? 'waiting' : 'done'])] : []),
+      ...(pause && live ? [statTiles([lasted(Date.now() - pause.at), 'paused so far', 'held'], [String(live.length), `${live.length === 1 ? 'schedule' : 'schedules'} held`, 'held'], [String(missed), `${missed === 1 ? 'schedule' : 'schedules'} missed a run`, missed ? 'waiting' : 'done'])] : []),
       h('h3', { class: 'settings-section', 'data-hue': 'held' }, pause ? 'Held now' : 'What a pause holds'),
       h('div', { class: 'hue-rows' }, ...HOLDS.map(([hue, title, words]) => hueRow({ hue }, h('b', {}, title), h('span', { class: 'pause-why' }, words)))),
       h('h3', { class: 'settings-section', 'data-hue': 'running' }, 'What keeps going'),
@@ -217,7 +218,7 @@ export function catchUpCard(eventId, c) {
           { class: 'catchup-card', href: `#/p/${/** @type {NonNullable<typeof view>} */ (view).projectId}${card.number == null ? '' : `/t/${card.number}`}?e=${card.event}` },
           h('b', {}, card.number == null ? card.title : `#${card.number} ${card.title}`),
           card.to ? h('span', { class: 'muted' }, `for ${card.to}`) : null,
-          card.at > c.from ? toneChip('New', 'info') : null, // asked during the pause; the rest waited before it
+          card.at > c.from ? toneChip('info', 'New') : null, // asked during the pause; the rest waited before it
           icon('forward'),
         ),
       ),

@@ -493,7 +493,8 @@ div.catchup { margin: 0.75rem 0; border-color: color-mix(in srgb, var(--held) 45
 .catchup-words { display: block; overflow-wrap: anywhere; }
 .catchup-card { display: flex; align-items: center; gap: 0.5rem; min-height: 2.25rem; padding: 0.2rem 0.65rem; border: 1px solid var(--line); border-radius: 7px; color: var(--ink); text-decoration: none; }
 .catchup-card:hover { background: color-mix(in srgb, var(--accent) 6%, var(--panel)); }
-.catchup-card > b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.catchup-card > b { min-width: 0; overflow-wrap: anywhere; }
+.catchup-card > :is(.cui-chip, .muted) { flex: none; }
 .catchup-card > .icon { flex: none; margin-left: auto; color: var(--muted); }
 @media (max-width: 800px) { .catchup-held > summary, .catchup-card { min-height: var(--citadel-control-h); } }
 /* What it waits on (#544, public/wait.js): one line under the meter that opens to a landing's track. */

@@ -1,5 +1,5 @@
 // Proves on real Windows that a screen job can't leave the keyboard focus on Windows Search (#2810; Peek Auras #1438):
-// run it with the `run` task, from a Citadel checkout. No arguments.
+// run it with the `run` task, from a Citadel checkout. With the word `notifications`, the notification centre instead.
 // This checkout's machine agent runs a task that opens Search and leaves it, then one whose own window asks who has the
 // focus: once with no sweep (the bug: the window opens behind Search), once with the sweep. Exit 1 when either is wrong.
 import { spawnSync } from 'node:child_process';
@@ -8,6 +8,8 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { WorkspaceHost } from '../../../../../public/machine-agent.mjs';
 
+// The key pressed with the Windows key, and the program whose window then has the focus.
+const [KEY, HOLDER] = process.argv[2] === 'notifications' ? ['0x4E', 'ShellExperienceHost'] : ['0x53', 'Search\\w*'];
 const repo = resolve(import.meta.dirname, '..', '..', '..', '..', '..');
 const dir = mkdtempSync(join(tmpdir(), 'focus-proof-'));
 const sweep = join(dir, 'screen-sweep.ps1');
@@ -23,7 +25,7 @@ const search = join(dir, 'search.ps1');
 writeFileSync(
   search,
   `${front}
-for ($i = 0; $i -lt 4 -and (Show-Front) -notlike 'front: Search*CoreWindow*'; $i++) { Press 0x5B, 0x53; Start-Sleep 3 }
+for ($i = 0; $i -lt 4 -and (Show-Front) -notmatch 'front: ${HOLDER} .*CoreWindow'; $i++) { Press 0x5B, ${KEY}; Start-Sleep 3 }
 Show-Front
 `,
 );
@@ -57,14 +59,14 @@ const round = async (label, options) => {
   return [await task('search'), await task('next')];
 };
 const bad = [];
-const SEARCH = /front: Search\w* \[Windows\.UI\.Core\.CoreWindow\]/;
+const HELD = new RegExp(`front: ${HOLDER} \\[Windows\\.UI\\.Core\\.CoreWindow\\]`);
 try {
   const [opened, behind] = await round('no sweep', { sweep: async () => [] });
-  if (!SEARCH.test(opened)) bad.push('Search never took the focus');
-  if (!/has the focus: False/.test(behind)) bad.push('without the sweep the next window had the focus anyway, so this proves nothing');
+  if (!HELD.test(opened)) bad.push(`${HOLDER} never took the focus`);
+  if (!/has the focus: False/.test(behind) || !HELD.test(behind)) bad.push('without the sweep the next window was not kept behind it, so this proves nothing');
   const [left, clean] = await round('sweep', {});
-  if (!SEARCH.test(left)) bad.push('Search never took the focus the second time');
-  if (!/left the keyboard focus on a Windows shell window .*; it was taken back\./.test(left)) bad.push('the sweep did not say it took the focus back');
+  if (!HELD.test(left)) bad.push(`${HOLDER} never took the focus the second time`);
+  if (!new RegExp(`left the keyboard focus on ${HOLDER}; it was taken back`).test(left)) bad.push('the sweep did not say it took the focus back');
   if (!/has the focus: True/.test(clean)) bad.push('the next window still opened behind');
 } finally {
   // Escape closes a Search this left open.
@@ -80,5 +82,5 @@ try {
     console.log(`Left ${dir}: ${err.message}`);
   }
 }
-console.log(bad.length ? `\nFAILED: ${bad.join('; ')}` : "\nPROVEN: with Search left open, the next task's window took the focus.");
+console.log(bad.length ? `\nFAILED: ${bad.join('; ')}` : `\nPROVEN: with ${HOLDER} left open, the next task's window took the focus.`);
 process.exit(bad.length ? 1 : 0);

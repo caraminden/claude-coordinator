@@ -126,23 +126,23 @@ public static class CitadelSweep {
         return new Win { Hwnd = h.ToInt64(), Pid = (int)pid, By = (int)pid, Class = cls.ToString(), Title = title.ToString() };
     }
     // Hands the focus to the desktop. Under the foreground lock only the program last clicked may do that (no key trick
-    // works: tried on the box), so it clicks a small window of its own in the corner first. The click is left out when
-    // another window is on top there, so it never reaches a program's own window.
+    // but Escape works, and that is for Search alone), so it clicks a small window of its own in the corner first. The
+    // click is left out when another window is on top there or a program holds the mouse elsewhere, so none gets it.
     public static void FrontDesktop() {
-        POINT was, at = new POINT { X = 10, Y = 10 }; MSG m;
+        POINT was, now, at = new POINT { X = 10, Y = 10 }; MSG m;
         GetCursorPos(out was);
         // Topmost, not in the taskbar; a visible popup with a class that takes clicks.
         IntPtr own = CreateWindowEx(0x88, "Button", "", 0x90000000, 0, 0, 40, 40, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
         try {
-            if (WindowFromPoint(at) == own) {
-                SetCursorPos(at.X, at.Y);
+            SetCursorPos(at.X, at.Y);
+            if (GetCursorPos(out now) && now.X == at.X && now.Y == at.Y && WindowFromPoint(at) == own) {
                 mouse_event(2, 0, 0, 0, UIntPtr.Zero); mouse_event(4, 0, 0, 0, UIntPtr.Zero);
                 for (int i = 0; i < 20 && GetForegroundWindow() != own; i++) {
                     while (PeekMessage(out m, IntPtr.Zero, 0, 0, 1)) DispatchMessage(ref m);
                     System.Threading.Thread.Sleep(20);
                 }
-                SetCursorPos(was.X, was.Y);
             }
+            SetCursorPos(was.X, was.Y);
             SetForegroundWindow(GetShellWindow());
         } finally { DestroyWindow(own); }
     }
@@ -255,7 +255,8 @@ function Reset-Notification([string]$By, [string]$Key = 'HKCU:\Software\Microsof
   Write-Output "$By left Windows notifications on; they are off again."
 }
 
-# Gives the focus back to the desktop when a Windows shell window has it. Its process is the box's own, so never ended.
+# Gives the focus back to the desktop when a Windows shell window has it (a store app's own window of that kind blocks the
+# next job the same way, so it counts). Its process is the box's own, so never ended.
 function Reset-Focus([string]$By, $Rec) {
   $core = 'Windows.UI.Core.CoreWindow'
   $held = Get-FrontWindow
@@ -268,12 +269,11 @@ function Reset-Focus([string]$By, $Rec) {
     if ($now -and $now.Class -ne $core) { break }
   }
   $moved = $now -and $now.Class -ne $core
-  $owner = Get-Owner $held.By ''
-  $name = if ($owner) { $owner.Name } else { 'a program that has ended' }
+  $name, $to = $held, $now | ForEach-Object { $o = if ($_) { Get-Owner $_.By '' }; if ($o) { $o.Name } else { 'a program that has ended' } }
   if (-not $Rec) { $Rec = [pscustomobject]@{ who = 'nobody known'; what = 'something before this job' } }
   Write-Left $(if ($moved) { 'had the focus, now given back' } else { 'still has the focus' }) $Rec @($held) @{ [int]$held.By = [pscustomobject]@{ Name = $name } }
-  $what = "$By left the keyboard focus on a Windows shell window ($name)"
-  if ($moved) { Write-Output "$what; it was taken back." } else { Write-Output "$what, and it would not move: a new window may open behind it." }
+  $what = "$By left the keyboard focus on $name"
+  if ($moved) { Write-Output "$what; it was taken back, and is on $to now." } else { Write-Output "$what, and it would not move: a new window may open behind it." }
 }
 
 if ($Before) {

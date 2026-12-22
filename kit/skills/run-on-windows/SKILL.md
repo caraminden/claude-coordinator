@@ -65,8 +65,8 @@ Citadel's `tools/win-test-box/README.md`. The loop below is the same through eit
 **Leftovers (test boxes only).** When a screen task or a CI desktop job ends, the windows its own programs left open are closed. A new
 window it can't prove is the job's (Explorer's, a store app's) stays open: this job's output names it, and so does each later
 job's until it is gone, with the scheme and job that had the screen when it came. Close yours before your task ends.
-The keyboard focus is taken back from a Windows shell window (Search left open), so yours opens in front; if it wouldn't move,
-your output says so. Notifications go off again too, so a toast test turns them on inside its own run. On any other lent PC nothing is
+The keyboard focus is taken back from a Windows shell window (Search left open); if it wouldn't move, your output says so.
+A new window still opens behind here, clean desktop or not: minimise and restore it to bring it in front, which Search would have blocked. Notifications go off again too, so a toast test turns them on inside its own run. On any other lent PC nothing is
 closed for you: close everything you open.
 
 **A rig you build stays.** Commit a reusable test rig you build for the box (scripts, a driver, a fixture

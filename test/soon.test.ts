@@ -17,12 +17,11 @@ test('eight PCs connecting at once read each machine’s roles a few times, and 
   const store = new Store(join(tmp.dir, 'soon.db'));
   const owner = store.createUser({ name: 'Cara', login: 'cara' }).id;
   const pcs = Array.from({ length: 8 }, (_, i) => store.createMachine(`pc${i}`, `hash${i}`, 'Cara', owner));
-  let lists = 0;
+  const lists: string[][] = [];
   const relay: MachineRelay = new MachineRelay(
     store,
     soon('machines', 20, () => {
-      lists++;
-      relay.list();
+      lists.push(relay.list().map((m) => m.name));
     }),
   );
   let reads = 0;
@@ -33,9 +32,12 @@ test('eight PCs connecting at once read each machine’s roles a few times, and 
   };
   const res = () => new ServerResponse(new IncomingMessage(new Socket()));
   for (const pc of pcs) relay.connectAgent(pc, res(), { host: pc.name, command: '' });
-  assert.equal(lists, 0, 'nothing is built while they dial in');
+  assert.equal(lists.length, 0, 'nothing is built while they dial in');
   assert.deepEqual(await settled(5000), []);
-  assert.equal(lists, 1);
+  assert.deepEqual(
+    lists.map((l) => l.sort()),
+    [pcs.map((p) => p.name)],
+  );
   assert.ok(reads <= 2 * pcs.length, `${reads} role reads for ${pcs.length} machines`);
   for (const pc of pcs) relay.disconnect(pc.id);
   await settled(5000);

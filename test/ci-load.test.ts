@@ -485,14 +485,14 @@ test("poolPeak: the most an agent's pool folder held over the last 14 days, read
   store.db.prepare = (sql: string) => (read.push(sql), prepare.call(store.db, sql));
   assert.equal(load.poolPeak(desk.id, 'windows', NOW), null);
   const reading = load.readPeaks(NOW);
-  load.add(desk.id, sample(0, { pool_bytes: 21e9 }), NOW - 2 * DAY);
+  load.add(desk.id, sample(0, { os: 'linux', pool_bytes: 9e9 }), NOW);
   assert.equal(load.peaksRead, false, 'said as not known until the books are in');
   await reading;
   assert.equal(load.peaksRead, true);
   store.db.prepare = prepare;
   assert.deepEqual(read, []);
   assert.equal(load.poolPeak(desk.id, 'windows', NOW), 22e9, 'the 15-day-old 30 GB is past the window');
-  assert.equal(load.poolPeak(desk.id, 'linux', NOW), null);
+  assert.equal(load.poolPeak(desk.id, 'linux', NOW), 9e9, 'a sample that came in during the read counts too');
   load.add(desk.id, sample(0, { pool_bytes: 25e9 }), NOW);
   assert.equal(load.poolPeak(desk.id, 'windows', NOW), 25e9, 'a new high counts at once');
   assert.equal(load.poolPeak(desk.id, 'windows', NOW + 13 * DAY), 25e9);

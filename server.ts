@@ -2777,7 +2777,11 @@ const sendDisk = () =>
   });
 if (!BOOT_CHECK) {
   // Agents that connect before the peaks are read are told no default cap yet, then the real one here.
-  const readPeaks = () => ciLoad.readPeaks().then(sendDisk, (err) => console.error("Reading the pool folders' peaks failed; tried again in 5 minutes:", err));
+  const readPeaks = () =>
+    ciLoad
+      .readPeaks()
+      .then(sendDisk)
+      .catch((err) => console.error("Reading the pool folders' peaks and sending the disk caps failed; tried again in 5 minutes:", err));
   sendDisk();
   void readPeaks();
   every('runner disk budget', 5 * 60_000, () => (ciLoad.peaksRead ? sendDisk() : readPeaks()));

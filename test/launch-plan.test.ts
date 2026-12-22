@@ -176,6 +176,9 @@ test("a minion's approval rules become asks and it gets the approval tool; a Tas
   assert.equal(JSON.stringify(file(t, 'settings.json')).includes('Bash(rm *)'), false);
   assert.equal(t.env.COORDINATOR_APPROVALS, '1');
   assert.ok(t.args.includes('mcp__coordinator__approve'));
+  // In a box (it has a temp folder), what a person's rule names still asks.
+  const asks = file(await plan({ ticket: taskmaster, project: { ...project, approval_rules: 'Bash(npm publish:*)' }, folders: { ...base.folders, tmp: join(root, 'tmp') } }), 'settings.json').permissions.ask;
+  assert.deepEqual(asks, ['mcp__*__merge_pull_request', 'mcp__*__enable_pr_auto_merge', 'Bash(npm publish:*)']);
   assert.equal(t.env.MCP_TOOL_TIMEOUT, undefined, 'its card holds it 2 minutes at most, not days');
   assert.equal(t.env.COORDINATOR_ROLE, 'coordinator');
   assert.equal(t.env.CITADEL_MINION_TITLE, undefined);

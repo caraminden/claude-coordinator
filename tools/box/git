@@ -4,7 +4,7 @@
 # git. Outside it, a hook's git goes in a box too: a script can leave a .git/config where the hook will look.
 box=$(dirname "$0")/../command-box
 [ -n "$BOX" ] || exec "$box" --git "$@"
-[ -z "$BOX_FETCH" ] || for a; do [ "$a" != fetch ] || exec "$box" --fetch "$@"; done
+[ -z "$BOX_HELPER" ] || for a; do [ "$a" != fetch ] || exec "$box" --fetch "$@"; done
 IFS=:
 for d in $PATH; do
   # Not another turn's either: a turn started inside a turn has both.

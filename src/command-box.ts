@@ -72,12 +72,13 @@ export function commandBox(f: BoxFolders): CommandBox {
 
 /** The flags with a value that `git`, and `gh pr`, take before their subcommand. */
 const VALUE = new Set(['-R', '--repo', '-C', '-c', '--git-dir', '--work-tree', '--namespace', '--exec-path', '--config-env']);
-/** `gh api` flags that send something; a plain GET, or a graphql query, only reads. */
+/** `gh api` flags that send something; a plain GET only reads. */
 const SENDS = /^(-X|-f|-F|--method|--field|--raw-field|--input)/;
+const MERGES = /\/merges?\b|mergePullRequest|enablePullRequestAutoMerge/;
 
 /**
- * Whether a command pushes, merges a pull request or writes through `gh api`: no box holds what happens on GitHub, so a
- * person still sees a card. One inside a script's own text isn't seen.
+ * Whether a command pushes or merges a pull request: no box holds what happens on GitHub, so a person still sees a card.
+ * One inside a script's own text isn't seen.
  */
 export function goesOut(command: string): boolean {
   const words = lex(command, homedir()).map((t) => (t.kind === 'word' ? t.word.text : null));
@@ -94,9 +95,8 @@ export function goesOut(command: string): boolean {
     if (basename(w) === 'git') return sub(0) === 'push';
     if (basename(w) !== 'gh') return false;
     if (args[0] === 'pr') return sub(1) === 'merge';
-    if (args[0] !== 'api' || !args.some((a) => SENDS.test(a))) return false;
-    if (args.includes('graphql')) return args.some((a) => /mutation|@|^--input/.test(a));
-    return !/(^| )(-X ?|--method[ =])GET( |$)/.test(args.join(' '));
+    const said = args.join(' ');
+    return args[0] === 'api' && args.some((a) => SENDS.test(a)) && MERGES.test(said) && !/(^| )(-X ?|--method[ =])GET( |$)/.test(said);
   });
 }
 
@@ -147,7 +147,13 @@ function look(root: string, kept: string): Promise<void> {
 export async function listSecrets(dir: string, box: CommandBox): Promise<void> {
   const kept = join(dir, '../../box-secrets.json');
   if (!found.size) {
-    const last = JSON.parse(await readFile(kept, 'utf8').catch(() => '[]')) as [string, { at: number; files: string[] }][];
+    // Cut short or not there: look again.
+    const last = await readFile(kept, 'utf8')
+      .then(
+        (text) => JSON.parse(text) as [string, { at: number; files: string[] }][],
+        () => [],
+      )
+      .catch(() => []);
     for (const [root, list] of last) if (!found.has(root)) found.set(root, list);
   }
   const leave = () =>

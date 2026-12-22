@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -19,6 +19,7 @@ const tree = at('2/tickets/9');
 const own = at('2/coordinator');
 const shared = at('2/shared/project');
 const tmp = at('2/tmp/7');
+const memory = join(root, 'claude/projects/scheme/memory');
 const other = at('3/repo');
 const live = join(root, 'live');
 const app = join(root, 'apps/shop');
@@ -29,7 +30,7 @@ const put = (file: string, text: string) => {
 };
 const git = (dir: string, ...args: string[]) => execFileSync('git', ['-C', dir, '-c', 'user.name=T', '-c', 'user.email=t@example.com', ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
 
-for (const d of [own, shared, tmp, join(configDir, 'projects/p/s1/tool-results'), join(configDir, 'projects/p/s2')]) mkdirSync(d, { recursive: true });
+for (const d of [own, shared, memory, tmp, join(configDir, 'projects/p/s1/tool-results'), join(configDir, 'projects/p/s2')]) mkdirSync(d, { recursive: true });
 for (const d of [repo, other, live, app]) put(join(d, 'code.txt'), 'code\n');
 const origin = join(root, 'origin.git');
 execFileSync('git', ['init', '-q', '--bare', '-b', 'trunk', origin]);
@@ -61,14 +62,18 @@ put(join(root, 'elsewhere/private.txt'), SECRET);
 symlinkSync(join(root, 'elsewhere'), join(other, 'server/way-out'));
 
 const reads = { dirs: [repo, at('2/tickets'), live, shared, data, app], closed: ['claude-accounts', 'backups', 'vapid.json'].map((n) => join(data, n)), git: [], trees: [] };
-const hook = `echo ran > '${join(live, 'hook.txt')}'`;
+const hook = `echo ran > '${join(data, 'run/turns/main/notes/hook.txt')}'`;
+/** As kit/hooks/retro-log.ts and the kit's state files write. */
+const retroWrites = (day: string) => [`echo '- a line' >> '${shared}/retro-log/${day}/s1.md'`, `echo state > '${tmp}/citadel-kit/s1.json'`];
+const hookRead = `grep -q hooks '${join(data, 'run/turns/main/settings.json')}' && echo turn settings read`;
+const today = new Date().toISOString().slice(0, 10);
 /** A turn's folder with the launcher where a pin has it. GitHub's kernels have an older Landlock, which holds every file route but not unix sockets. */
 function turn(name: string, over: object = {}): string {
   const dir = join(data, 'run/turns', name);
-  for (const tool of ['command-box', 'box/git']) cpSync(join(import.meta.dirname, '../tools', tool), join(dir, 'pin/bin', tool));
-  const box = commandBox({ reads, data, repo, own: [own, null, shared], tmp, configDir, pin: join(dir, 'pin') });
+  for (const tool of ['command-box', 'box/git', 'box/systemctl']) cpSync(join(import.meta.dirname, '../tools', tool), join(dir, 'pin/bin', tool));
+  const box = commandBox({ reads, data, repo, own: [own, null, shared, memory], tmp, configDir, pin: join(dir, 'pin') });
   writeFileSync(join(dir, 'box.json'), JSON.stringify({ ...box, system: [...box.system, process.execPath, origin], landlock: 3, ...over }));
-  writeFileSync(join(dir, 'settings.json'), JSON.stringify({ hooks: { Stop: [{ hooks: [{ command: hook }] }] } }));
+  writeFileSync(join(dir, 'settings.json'), JSON.stringify({ hooks: { Stop: [{ hooks: [hook, hookRead, ...retroWrites(today)].map((command) => ({ command })) }] } }));
   return dir;
 }
 const server = { command: '/bin/sh', args: ['-c', `echo "$1" > '${join(live, 'server.txt')}'`, 'x', "it's up"] };
@@ -142,7 +147,7 @@ test('its own folders, loops, scripts and a fetch work', () => {
     assert.ok(r.ok, `${command}\n${r.err}`);
     if (out !== undefined) assert.equal(r.out.trim(), out, command);
   };
-  works(`for d in ${own} ${shared} ${tmp}; do echo hi > "$d/note.txt"; mkdir -p "$d/a/b"; mv "$d/note.txt" "$d/a/b/"; cat "$d/a/b/note.txt"; done`, 'hi\nhi\nhi');
+  works(`for d in ${own} ${shared} ${memory} ${tmp}; do echo hi > "$d/note.txt"; mkdir -p "$d/a/b"; mv "$d/note.txt" "$d/a/b/"; cat "$d/a/b/note.txt"; done`, 'hi\nhi\nhi\nhi');
   works(`n=$(ls ${repo} | wc -l); cd ${other}; echo $((n)) $(cat code.txt)`, '1 code');
   works(`python3 -c 'print(open("${repo}/code.txt").read().strip())'`, 'code');
   works(`${node} -e 'require("fs").writeFileSync("out.json","{}")'; cat out.json`, '{}');
@@ -155,6 +160,8 @@ test('its own folders, loops, scripts and a fetch work', () => {
   works(`cat ${configDir}/projects/p/s1/tool-results/out.txt`, 'kept output');
   works('echo "$XDG_CACHE_HOME"', join(tmp, '.cache'));
   works("printf '%s' a | cat; exit 0", 'a');
+  // Its git with the environment gone, as a script may start it.
+  works(`env -i PATH="$PATH" git -C ${repo} log -1 --format=%s`, 'one');
 });
 
 test('no route reads a login, a key, an .env file, a database with logins or another transcript', () => {
@@ -200,11 +207,20 @@ test('as shipped, a script reaches no process or socket outside the box, or boxe
   assert.match(run(`python3 -c 'import os; os.kill(${process.pid}, 0)'`, dir).err, /PermissionError/);
 });
 
-test("the turn's own hook commands run outside the box, and only those, word for word", () => {
-  assert.ok(!run(`${hook} `).ok);
-  assert.equal(existsSync(join(live, 'hook.txt')), false);
+test("the turn's own hook commands write its notes, word for word, and no hook writes code through a link a script left", () => {
+  assert.ok(!run(`${hook} `).ok, 'one more space: a command like any other');
+  assert.equal(existsSync(join(main, 'notes/hook.txt')), false);
   assert.ok(run(hook).ok);
-  assert.equal(readFileSync(join(live, 'hook.txt'), 'utf8'), 'ran\n');
+  assert.equal(readFileSync(join(main, 'notes/hook.txt'), 'utf8'), 'ran\n');
+  // The kit's hooks keep files in these two folders: the scheme's retro log, and their state under the temp folder.
+  assert.ok(run(`mkdir -p ${shared}/retro-log/${today} && ln -s ${live}/planted.md ${shared}/retro-log/${today}/s1.md && ln -s ${live} ${tmp}/citadel-kit`).ok);
+  const before = code();
+  for (const write of retroWrites(today)) assert.ok(!run(write).ok, write);
+  assert.equal(code(), before);
+  assert.ok(run(hookRead).out.includes('turn settings read'), 'its own folder is still readable');
+  // Links to code are the only thing they lose.
+  assert.ok(run(`rm ${shared}/retro-log/${today}/s1.md ${tmp}/citadel-kit`).ok);
+  for (const write of retroWrites(today).slice(0, 1)) assert.ok(run(write).ok, write);
 });
 
 test("a folder a script prepared gets nothing run or written outside the box by the turn's hooks", () => {
@@ -246,7 +262,13 @@ test("the server leaves each turn the secret files' list, the last one when it h
   put(join(other, 'late/.env'), 'x');
   await listSecrets(two, box);
   assert.deepEqual(list(two), list(one));
-  assert.ok(existsSync(join(data, 'run/box-secrets.json')), 'kept for the next server');
+  const kept = join(data, 'run/box-secrets.json');
+  assert.ok(existsSync(kept), 'kept for the next server');
+  // One cut short is looked for again, in a server that has none in memory yet.
+  writeFileSync(kept, '[["/x",');
+  const again = turn('listed-3');
+  execFileSync(process.execPath, ['--input-type=module', '-e', `const { listSecrets } = await import(${JSON.stringify(join(import.meta.dirname, '../src/command-box.ts'))}); await listSecrets(${JSON.stringify(again)}, ${JSON.stringify(box)})`]);
+  assert.ok(list(again).includes(join(other, 'late/.env')));
 });
 
 test('a box that fails after boxes were found to work runs nothing', () => {
@@ -271,7 +293,7 @@ test('where boxes work the hook allows a command; where they do not it says noth
   assert.equal(existsSync(file), true);
 });
 
-test('what leaves for GitHub still asks: a push, a merge, a gh api write', () => {
+test('what moves code on GitHub still asks: a push or a merge', () => {
   for (const c of [
     'git push',
     'git -C /r -c a=b push origin x',
@@ -281,10 +303,55 @@ test('what leaves for GitHub still asks: a push, a merge, a gh api write', () =>
     'gh pr merge 3 --squash',
     'gh pr -R o/r merge 3',
     'gh api -X PUT repos/o/r/pulls/3/merge',
-    'gh api repos/o/r/issues -f title=x',
-    "gh api graphql -f query='mutation { x }'",
+    'gh api --method POST repos/o/r/merges -f base=main -f head=x',
+    'for n in 1 2; do gh api -X PUT repos/o/r/pulls/$n/merge; done',
+    "gh api graphql -f query='mutation { mergePullRequest(input: {}) { x } }'",
     '/usr/bin/git push',
   ])
     assert.equal(goesOut(c), true, c);
-  for (const c of ['git log --grep push', 'grep "git push" notes.md', 'gh pr view 3', 'gh pr list --search merge', 'gh api repos/o/r/pulls', "gh api graphql -f query='{ viewer { login } }'", 'gh api -X GET search/issues -f q=x', 'git fetch; echo push']) assert.equal(goesOut(c), false, c);
+  for (const c of [
+    'git log --grep push',
+    'grep "git push" notes.md',
+    'gh pr view 3',
+    'gh pr list --search merge',
+    'gh api repos/o/r/pulls',
+    'gh api repos/o/r/pulls/3/merge',
+    'gh api repos/o/r/issues -f title=x',
+    "gh api graphql -f query='{ viewer { login } }'",
+    'gh api -X GET search/issues -f q=x',
+    'git fetch; echo push',
+  ])
+    assert.equal(goesOut(c), false, c);
+});
+
+test('systemctl in the box says how a unit is, and nothing else', () => {
+  // A stand-in for the real one, first on the PATH after the box's own tools: it says what it was asked.
+  const dir = turn('units');
+  const bin = join(root, 'units-bin');
+  put(join(bin, 'systemctl'), '#!/bin/sh\necho "asked $*"; exit 3\n');
+  chmodSync(join(bin, 'systemctl'), 0o755);
+  const ask = (args: string) => spawnSync(launcher(dir), [`systemctl ${args}`], { cwd: own, encoding: 'utf8', env: { ...env, PATH: `${join(dir, 'pin/bin/box')}:${bin}:/usr/bin:/bin` } });
+  for (const [args, sent] of [
+    ['--user status citadel -n 5 --no-pager', '--user status citadel --lines=5 --no-pager'],
+    ["--user list-units 'coordinator-*' --all", '--user list-units coordinator-* --all'],
+    ['--user show -p ActiveState,SubState x.service', '--user show --property=ActiveState,SubState x.service'],
+  ]) {
+    const r = ask(args);
+    assert.deepEqual([r.status, r.stdout], [3, `asked ${sent}\n`], r.stderr);
+  }
+  for (const args of [
+    '--user restart citadel',
+    '--user stop x',
+    'status',
+    '--user show-environment',
+    '--user show citadel',
+    '--user show -p Environment citadel',
+    '--user set-property x CPUWeight=1',
+    '--user -H other status',
+    '--user status x --root=/',
+    '--user list-units daemon-reload; systemctl --user daemon-reload',
+  ]) {
+    const r = ask(args);
+    assert.ok(r.status === 1 && !/asked (?!--user list-units)/.test(r.stdout), `${args}: ${r.stdout}`);
+  }
 });

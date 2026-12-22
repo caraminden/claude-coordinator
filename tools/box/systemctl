@@ -1,0 +1,11 @@
+#!/bin/sh
+# `systemctl` for a Taskmaster whose commands run in the box (tools/command-box, #2834), which can't reach systemd: the box's
+# helper outside runs the calls that only read how a user unit is. Outside a box, the real one.
+[ -z "$BOX_HELPER" ] || exec "$(dirname "$0")/../command-box" --systemctl "$@"
+IFS=:
+for d in $PATH; do
+  case $d in */bin/box) continue ;; esac
+  [ ! -x "$d/systemctl" ] || exec "$d/systemctl" "$@"
+done
+echo 'systemctl: command not found' >&2
+exit 127

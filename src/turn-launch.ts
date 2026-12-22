@@ -189,6 +189,7 @@ export function pinTurnFiles(dataDir: string): TurnPins {
     // The box a Taskmaster's commands run in (#2834).
     'command-box',
     'box/git',
+    'box/systemctl',
   ]) {
     const source = join(import.meta.dirname, '..', 'tools', tool);
     if (existsSync(source)) cpSync(source, join(MCP_DIR, 'bin', tool));
@@ -986,6 +987,8 @@ export async function launchPlan(facts: TurnFacts): Promise<LaunchPlan> {
   const node = join(pin, 'bin', TURN_NODE);
   /** A Taskmaster's own commands run in a box instead of asking (#2834, src/command-box.ts). Claude Code here only: no other AI or machine takes one. */
   const boxed = ticket.kind === 'coordinator' && !alt && !facts.machine && !!tmp;
+  /** Where the turn's hooks note what they said: its folder, or the one part of it a boxed turn's hooks may write (the launcher makes it). */
+  const notes = boxed ? join(dir, 'notes') : dir;
   // Tool calls matching the merge asks or the project's approval rules wait for a person. Not a Taskmaster's with no box:
   // its access rules leave a merge to a card anyway, and an ask here would card its allowed reads too.
   const rules = ticket.kind === 'coordinator' && !boxed ? [] : [...new Set([...MERGE_ASKS, ...lines(project.approval_rules)])];
@@ -1021,7 +1024,7 @@ export async function launchPlan(facts: TurnFacts): Promise<LaunchPlan> {
     ? linkCheckHooks(
         [ticket.cwd, filesDir, sharedDir].filter((d): d is string => !!d),
         pinned(pins.LINK_CHECK),
-        join(dir, 'link-check-nudged'),
+        join(notes, 'link-check-nudged'),
         refsFile,
       )
     : {};
@@ -1074,8 +1077,8 @@ export async function launchPlan(facts: TurnFacts): Promise<LaunchPlan> {
     {
       ...(facts.side ? { side: true } : {}),
       tripwire: { ...tripwireConfig(project.id, claudeConfigDir(facts.env.server), ticket.kind !== 'coordinator', readOnly, envFiles), ...copies },
-      wording: { shared: [filesDir, sharedDir].filter((d): d is string => !!d), sent: join(dir, 'wording-sent') },
-      schemeRefs: { refs: refsFile, sent: join(dir, 'scheme-refs-sent') },
+      wording: { shared: [filesDir, sharedDir].filter((d): d is string => !!d), sent: join(notes, 'wording-sent') },
+      schemeRefs: { refs: refsFile, sent: join(notes, 'scheme-refs-sent') },
       ...(kit ? { kit } : {}),
       ...(facts.cloudHelpers ? { cloud: true } : {}),
       ...(access ? { reads: access.reads } : {}),
@@ -1111,7 +1114,7 @@ export async function launchPlan(facts: TurnFacts): Promise<LaunchPlan> {
     addDirs.push(...access.addDirs.filter((d) => !addDirs.includes(d)));
     const { permissions, ...rest } = access.settings;
     Object.assign(settings, rest);
-    settings.permissions = { ...permissions, deny: [...permissions.deny, ...deny] };
+    settings.permissions = { ...permissions, deny: [...permissions.deny, ...deny], ...(rules.length ? { ask: rules } : {}) };
     settings.autoCompactWindow = TASKMASTER_COMPACT_WINDOW;
   }
   settings.permissions.allow = [...(settings.permissions.allow ?? []), ...Object.keys(servers).map((name) => `mcp__${name}`)];

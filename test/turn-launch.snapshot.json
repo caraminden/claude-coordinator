@@ -550,7 +550,7 @@
       "hooks": [
        {
         "type": "command",
-        "command": "NODE_COMPILE_CACHE='<ROOT>/run/turns/3-<TIME>/pin/.compile-cache' '<NODE>' '<ROOT>/run/turns/3-<TIME>/pin/link-check.ts' '{\"cwd\":\"<ROOT>/ticket-3\",\"roots\":[\"<ROOT>/ticket-3\",\"<ROOT>/projects/3/shared/project\"],\"nudged\":\"<ROOT>/run/turns/3-<TIME>/link-check-nudged\",\"refs\":\"<ROOT>/run/turns/3-<TIME>/scheme-refs.json\"}'",
+        "command": "NODE_COMPILE_CACHE='<ROOT>/run/turns/3-<TIME>/pin/.compile-cache' '<NODE>' '<ROOT>/run/turns/3-<TIME>/pin/link-check.ts' '{\"cwd\":\"<ROOT>/ticket-3\",\"roots\":[\"<ROOT>/ticket-3\",\"<ROOT>/projects/3/shared/project\"],\"nudged\":\"<ROOT>/run/turns/3-<TIME>/notes/link-check-nudged\",\"refs\":\"<ROOT>/run/turns/3-<TIME>/scheme-refs.json\"}'",
         "timeout": 10
        }
       ]
@@ -562,7 +562,7 @@
       "hooks": [
        {
         "type": "command",
-        "command": "NODE_COMPILE_CACHE='<ROOT>/run/turns/3-<TIME>/pin/.compile-cache' '<NODE>' '<ROOT>/run/turns/3-<TIME>/pin/hook-run.ts' '{\"tripwire\":{\"home\":\"<ROOT>/home\",\"data\":\"<ROOT>\",\"checkout\":\"<CHECKOUT>\",\"project\":3,\"claudeConfig\":\"<ROOT>/host-claude\",\"ask\":false,\"envFiles\":[\"<ROOT>\"]},\"wording\":{\"shared\":[\"<ROOT>/projects/3/shared/project\"],\"sent\":\"<ROOT>/run/turns/3-<TIME>/wording-sent\"},\"schemeRefs\":{\"refs\":\"<ROOT>/run/turns/3-<TIME>/scheme-refs.json\",\"sent\":\"<ROOT>/run/turns/3-<TIME>/scheme-refs-sent\"},\"kit\":\"<ROOT>/run/turns/3-<TIME>/pin/kit\",\"reads\":{\"dirs\":[\"<ROOT>/repo\",\"<ROOT>/projects/3/tickets\",\"<ROOT>/projects/3/shared/project\",\"<ROOT>/host-claude/projects/<ROOT-AS-SLUG>-repo/memory\",\"<ROOT>\",\"<ROOT>/home/.local/share/mise/installs\",\"/proc/loadavg\",\"/proc/meminfo\",\"/proc/uptime\",\"/proc/pressure\"],\"closed\":[\"<ROOT>/claude-accounts\",\"<ROOT>/backups\",\"<ROOT>/vapid.json\",\"<ROOT>/home/.local/share/mise/installs/claude-accounts\",\"<ROOT>/home/.local/share/mise/installs/backups\",\"<ROOT>/home/.local/share/mise/installs/vapid.json\"],\"git\":[\"<ROOT>/repo\"],\"trees\":[\"<ROOT>/projects/3/tickets\"]},\"box\":\"<ROOT>/run/turns/3-<TIME>/pin/bin/command-box\"}'",
+        "command": "NODE_COMPILE_CACHE='<ROOT>/run/turns/3-<TIME>/pin/.compile-cache' '<NODE>' '<ROOT>/run/turns/3-<TIME>/pin/hook-run.ts' '{\"tripwire\":{\"home\":\"<ROOT>/home\",\"data\":\"<ROOT>\",\"checkout\":\"<CHECKOUT>\",\"project\":3,\"claudeConfig\":\"<ROOT>/host-claude\",\"ask\":false,\"envFiles\":[\"<ROOT>\"]},\"wording\":{\"shared\":[\"<ROOT>/projects/3/shared/project\"],\"sent\":\"<ROOT>/run/turns/3-<TIME>/notes/wording-sent\"},\"schemeRefs\":{\"refs\":\"<ROOT>/run/turns/3-<TIME>/scheme-refs.json\",\"sent\":\"<ROOT>/run/turns/3-<TIME>/notes/scheme-refs-sent\"},\"kit\":\"<ROOT>/run/turns/3-<TIME>/pin/kit\",\"reads\":{\"dirs\":[\"<ROOT>/repo\",\"<ROOT>/projects/3/tickets\",\"<ROOT>/projects/3/shared/project\",\"<ROOT>/host-claude/projects/<ROOT-AS-SLUG>-repo/memory\",\"<ROOT>\",\"<ROOT>/home/.local/share/mise/installs\",\"/proc/loadavg\",\"/proc/meminfo\",\"/proc/uptime\",\"/proc/pressure\"],\"closed\":[\"<ROOT>/claude-accounts\",\"<ROOT>/backups\",\"<ROOT>/vapid.json\",\"<ROOT>/home/.local/share/mise/installs/claude-accounts\",\"<ROOT>/home/.local/share/mise/installs/backups\",\"<ROOT>/home/.local/share/mise/installs/vapid.json\"],\"git\":[\"<ROOT>/repo\"],\"trees\":[\"<ROOT>/projects/3/tickets\"]},\"box\":\"<ROOT>/run/turns/3-<TIME>/pin/bin/command-box\"}'",
         "timeout": 10,
         "onFailure": "block"
        }
@@ -573,7 +573,7 @@
       "hooks": [
        {
         "type": "command",
-        "command": "NODE_COMPILE_CACHE='<ROOT>/run/turns/3-<TIME>/pin/.compile-cache' '<NODE>' '<ROOT>/run/turns/3-<TIME>/pin/hook-run.ts' '{\"tripwire\":{\"home\":\"<ROOT>/home\",\"data\":\"<ROOT>\",\"checkout\":\"<CHECKOUT>\",\"project\":3,\"claudeConfig\":\"<ROOT>/host-claude\",\"ask\":false,\"envFiles\":[\"<ROOT>\"]},\"wording\":{\"shared\":[\"<ROOT>/projects/3/shared/project\"],\"sent\":\"<ROOT>/run/turns/3-<TIME>/wording-sent\"},\"schemeRefs\":{\"refs\":\"<ROOT>/run/turns/3-<TIME>/scheme-refs.json\",\"sent\":\"<ROOT>/run/turns/3-<TIME>/scheme-refs-sent\"},\"kit\":\"<ROOT>/run/turns/3-<TIME>/pin/kit\",\"reads\":{\"dirs\":[\"<ROOT>/repo\",\"<ROOT>/projects/3/tickets\",\"<ROOT>/projects/3/shared/project\",\"<ROOT>/host-claude/projects/<ROOT-AS-SLUG>-repo/memory\",\"<ROOT>\",\"<ROOT>/home/.local/share/mise/installs\",\"/proc/loadavg\",\"/proc/meminfo\",\"/proc/uptime\",\"/proc/pressure\"],\"closed\":[\"<ROOT>/claude-accounts\",\"<ROOT>/backups\",\"<ROOT>/vapid.json\",\"<ROOT>/home/.local/share/mise/installs/claude-accounts\",\"<ROOT>/home/.local/share/mise/installs/backups\",\"<ROOT>/home/.local/share/mise/installs/vapid.json\"],\"git\":[\"<ROOT>/repo\"],\"trees\":[\"<ROOT>/projects/3/tickets\"]},\"box\":\"<ROOT>/run/turns/3-<TIME>/pin/bin/command-box\"}'",
+        "command": "NODE_COMPILE_CACHE='<ROOT>/run/turns/3-<TIME>/pin/.compile-cache' '<NODE>' '<ROOT>/run/turns/3-<TIME>/pin/hook-run.ts' '{\"tripwire\":{\"home\":\"<ROOT>/home\",\"data\":\"<ROOT>\",\"checkout\":\"<CHECKOUT>\",\"project\":3,\"claudeConfig\":\"<ROOT>/host-claude\",\"ask\":false,\"envFiles\":[\"<ROOT>\"]},\"wording\":{\"shared\":[\"<ROOT>/projects/3/shared/project\"],\"sent\":\"<ROOT>/run/turns/3-<TIME>/notes/wording-sent\"},\"schemeRefs\":{\"refs\":\"<ROOT>/run/turns/3-<TIME>/scheme-refs.json\",\"sent\":\"<ROOT>/run/turns/3-<TIME>/notes/scheme-refs-sent\"},\"kit\":\"<ROOT>/run/turns/3-<TIME>/pin/kit\",\"reads\":{\"dirs\":[\"<ROOT>/repo\",\"<ROOT>/projects/3/tickets\",\"<ROOT>/projects/3/shared/project\",\"<ROOT>/host-claude/projects/<ROOT-AS-SLUG>-repo/memory\",\"<ROOT>\",\"<ROOT>/home/.local/share/mise/installs\",\"/proc/loadavg\",\"/proc/meminfo\",\"/proc/uptime\",\"/proc/pressure\"],\"closed\":[\"<ROOT>/claude-accounts\",\"<ROOT>/backups\",\"<ROOT>/vapid.json\",\"<ROOT>/home/.local/share/mise/installs/claude-accounts\",\"<ROOT>/home/.local/share/mise/installs/backups\",\"<ROOT>/home/.local/share/mise/installs/vapid.json\"],\"git\":[\"<ROOT>/repo\"],\"trees\":[\"<ROOT>/projects/3/tickets\"]},\"box\":\"<ROOT>/run/turns/3-<TIME>/pin/bin/command-box\"}'",
         "timeout": 10
        }
       ]
@@ -634,6 +634,10 @@
      "Bash(git -C <ROOT>/repo fetch --prune)",
      "Bash(git -C <ROOT>/repo fetch origin --prune)",
      "mcp__coordinator"
+    ],
+    "ask": [
+     "mcp__*__merge_pull_request",
+     "mcp__*__enable_pr_auto_merge"
     ]
    },
    "autoMemoryDirectory": "<ROOT>/host-claude/projects/<ROOT-AS-SLUG>-repo/memory",
@@ -784,7 +788,7 @@
       "hooks": [
        {
         "type": "command",
-        "command": "NODE_COMPILE_CACHE='<ROOT>/run/turns/4-<TIME>/pin/.compile-cache' '<NODE>' '<ROOT>/run/turns/4-<TIME>/pin/link-check.ts' '{\"cwd\":\"<ROOT>/ticket-4\",\"roots\":[\"<ROOT>/ticket-4\",\"<ROOT>/projects/2/shared/project\"],\"nudged\":\"<ROOT>/run/turns/4-<TIME>/link-check-nudged\",\"refs\":\"<ROOT>/run/turns/4-<TIME>/scheme-refs.json\"}'",
+        "command": "NODE_COMPILE_CACHE='<ROOT>/run/turns/4-<TIME>/pin/.compile-cache' '<NODE>' '<ROOT>/run/turns/4-<TIME>/pin/link-check.ts' '{\"cwd\":\"<ROOT>/ticket-4\",\"roots\":[\"<ROOT>/ticket-4\",\"<ROOT>/projects/2/shared/project\"],\"nudged\":\"<ROOT>/run/turns/4-<TIME>/notes/link-check-nudged\",\"refs\":\"<ROOT>/run/turns/4-<TIME>/scheme-refs.json\"}'",
         "timeout": 10
        }
       ]
@@ -796,7 +800,7 @@
       "hooks": [
        {
         "type": "command",
-        "command": "NODE_COMPILE_CACHE='<ROOT>/run/turns/4-<TIME>/pin/.compile-cache' '<NODE>' '<ROOT>/run/turns/4-<TIME>/pin/hook-run.ts' '{\"tripwire\":{\"home\":\"<ROOT>/home\",\"data\":\"<ROOT>\",\"checkout\":\"<CHECKOUT>\",\"project\":2,\"claudeConfig\":\"<ROOT>/host-claude\",\"ask\":false,\"envFiles\":[\"<ROOT>\"]},\"wording\":{\"shared\":[\"<ROOT>/projects/2/shared/project\"],\"sent\":\"<ROOT>/run/turns/4-<TIME>/wording-sent\"},\"schemeRefs\":{\"refs\":\"<ROOT>/run/turns/4-<TIME>/scheme-refs.json\",\"sent\":\"<ROOT>/run/turns/4-<TIME>/scheme-refs-sent\"},\"kit\":\"<ROOT>/run/turns/4-<TIME>/pin/kit\",\"reads\":{\"dirs\":[\"<ROOT>/projects/2/tickets\",\"<CHECKOUT>\",\"<ROOT>/projects/2/shared/project\",\"<ROOT>\",\"<ROOT>/home/.local/share/mise/installs\",\"/proc/loadavg\",\"/proc/meminfo\",\"/proc/uptime\",\"/proc/pressure\"],\"closed\":[\"<ROOT>/claude-accounts\",\"<ROOT>/backups\",\"<ROOT>/vapid.json\",\"<ROOT>/home/.local/share/mise/installs/claude-accounts\",\"<ROOT>/home/.local/share/mise/installs/backups\",\"<ROOT>/home/.local/share/mise/installs/vapid.json\"],\"git\":[\"<CHECKOUT>\"],\"trees\":[]},\"box\":\"<ROOT>/run/turns/4-<TIME>/pin/bin/command-box\"}'",
+        "command": "NODE_COMPILE_CACHE='<ROOT>/run/turns/4-<TIME>/pin/.compile-cache' '<NODE>' '<ROOT>/run/turns/4-<TIME>/pin/hook-run.ts' '{\"tripwire\":{\"home\":\"<ROOT>/home\",\"data\":\"<ROOT>\",\"checkout\":\"<CHECKOUT>\",\"project\":2,\"claudeConfig\":\"<ROOT>/host-claude\",\"ask\":false,\"envFiles\":[\"<ROOT>\"]},\"wording\":{\"shared\":[\"<ROOT>/projects/2/shared/project\"],\"sent\":\"<ROOT>/run/turns/4-<TIME>/notes/wording-sent\"},\"schemeRefs\":{\"refs\":\"<ROOT>/run/turns/4-<TIME>/scheme-refs.json\",\"sent\":\"<ROOT>/run/turns/4-<TIME>/notes/scheme-refs-sent\"},\"kit\":\"<ROOT>/run/turns/4-<TIME>/pin/kit\",\"reads\":{\"dirs\":[\"<ROOT>/projects/2/tickets\",\"<CHECKOUT>\",\"<ROOT>/projects/2/shared/project\",\"<ROOT>\",\"<ROOT>/home/.local/share/mise/installs\",\"/proc/loadavg\",\"/proc/meminfo\",\"/proc/uptime\",\"/proc/pressure\"],\"closed\":[\"<ROOT>/claude-accounts\",\"<ROOT>/backups\",\"<ROOT>/vapid.json\",\"<ROOT>/home/.local/share/mise/installs/claude-accounts\",\"<ROOT>/home/.local/share/mise/installs/backups\",\"<ROOT>/home/.local/share/mise/installs/vapid.json\"],\"git\":[\"<CHECKOUT>\"],\"trees\":[]},\"box\":\"<ROOT>/run/turns/4-<TIME>/pin/bin/command-box\"}'",
         "timeout": 10,
         "onFailure": "block"
        }
@@ -807,7 +811,7 @@
       "hooks": [
        {
         "type": "command",
-        "command": "NODE_COMPILE_CACHE='<ROOT>/run/turns/4-<TIME>/pin/.compile-cache' '<NODE>' '<ROOT>/run/turns/4-<TIME>/pin/hook-run.ts' '{\"tripwire\":{\"home\":\"<ROOT>/home\",\"data\":\"<ROOT>\",\"checkout\":\"<CHECKOUT>\",\"project\":2,\"claudeConfig\":\"<ROOT>/host-claude\",\"ask\":false,\"envFiles\":[\"<ROOT>\"]},\"wording\":{\"shared\":[\"<ROOT>/projects/2/shared/project\"],\"sent\":\"<ROOT>/run/turns/4-<TIME>/wording-sent\"},\"schemeRefs\":{\"refs\":\"<ROOT>/run/turns/4-<TIME>/scheme-refs.json\",\"sent\":\"<ROOT>/run/turns/4-<TIME>/scheme-refs-sent\"},\"kit\":\"<ROOT>/run/turns/4-<TIME>/pin/kit\",\"reads\":{\"dirs\":[\"<ROOT>/projects/2/tickets\",\"<CHECKOUT>\",\"<ROOT>/projects/2/shared/project\",\"<ROOT>\",\"<ROOT>/home/.local/share/mise/installs\",\"/proc/loadavg\",\"/proc/meminfo\",\"/proc/uptime\",\"/proc/pressure\"],\"closed\":[\"<ROOT>/claude-accounts\",\"<ROOT>/backups\",\"<ROOT>/vapid.json\",\"<ROOT>/home/.local/share/mise/installs/claude-accounts\",\"<ROOT>/home/.local/share/mise/installs/backups\",\"<ROOT>/home/.local/share/mise/installs/vapid.json\"],\"git\":[\"<CHECKOUT>\"],\"trees\":[]},\"box\":\"<ROOT>/run/turns/4-<TIME>/pin/bin/command-box\"}'",
+        "command": "NODE_COMPILE_CACHE='<ROOT>/run/turns/4-<TIME>/pin/.compile-cache' '<NODE>' '<ROOT>/run/turns/4-<TIME>/pin/hook-run.ts' '{\"tripwire\":{\"home\":\"<ROOT>/home\",\"data\":\"<ROOT>\",\"checkout\":\"<CHECKOUT>\",\"project\":2,\"claudeConfig\":\"<ROOT>/host-claude\",\"ask\":false,\"envFiles\":[\"<ROOT>\"]},\"wording\":{\"shared\":[\"<ROOT>/projects/2/shared/project\"],\"sent\":\"<ROOT>/run/turns/4-<TIME>/notes/wording-sent\"},\"schemeRefs\":{\"refs\":\"<ROOT>/run/turns/4-<TIME>/scheme-refs.json\",\"sent\":\"<ROOT>/run/turns/4-<TIME>/notes/scheme-refs-sent\"},\"kit\":\"<ROOT>/run/turns/4-<TIME>/pin/kit\",\"reads\":{\"dirs\":[\"<ROOT>/projects/2/tickets\",\"<CHECKOUT>\",\"<ROOT>/projects/2/shared/project\",\"<ROOT>\",\"<ROOT>/home/.local/share/mise/installs\",\"/proc/loadavg\",\"/proc/meminfo\",\"/proc/uptime\",\"/proc/pressure\"],\"closed\":[\"<ROOT>/claude-accounts\",\"<ROOT>/backups\",\"<ROOT>/vapid.json\",\"<ROOT>/home/.local/share/mise/installs/claude-accounts\",\"<ROOT>/home/.local/share/mise/installs/backups\",\"<ROOT>/home/.local/share/mise/installs/vapid.json\"],\"git\":[\"<CHECKOUT>\"],\"trees\":[]},\"box\":\"<ROOT>/run/turns/4-<TIME>/pin/bin/command-box\"}'",
         "timeout": 10
        }
       ]
@@ -860,6 +864,12 @@
      "Bash(node \"<ROOT>/run/turns/4-<TIME>/pin/kit/skills/briefing/../../model-tiers.ts\")",
      "Bash(node \"<ROOT>/run/turns/4-<TIME>/pin/kit/skills/subagents/../../model-tiers.ts\")",
      "mcp__coordinator"
+    ],
+    "ask": [
+     "mcp__*__merge_pull_request",
+     "mcp__*__enable_pr_auto_merge",
+     "Bash(git push:*)",
+     "mcp__github__create_issue"
     ]
    },
    "env": {

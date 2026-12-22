@@ -1,7 +1,8 @@
 #!/bin/sh
 ''':'
 [ -x /usr/bin/python3 ] && exec /usr/bin/python3 -ISWignore "$0" "$@"
-echo 'off: no python3 here' > "$(dirname "$(dirname "$(dirname "$0")")")/box-state"
+turn=$(dirname "$(dirname "$(dirname "$0")")")
+mkdir -p "$turn/notes" && echo 'off: no python3 here' > "$turn/box-state"
 export BOX=off
 case $1 in --probe) exit 1 ;; --git) shift && exec git "$@" ;; *snapshot-zsh-*) exec zsh -c "$1" ;; esac
 exec bash -c "$1"
@@ -10,10 +11,11 @@ exec bash -c "$1"
 folders its turn's box.json names, whatever a script does. Claude Code runs this as CLAUDE_CODE_SHELL_PREFIX, with the
 command as its one argument. Nothing is mounted and nothing is left on disk; what it starts stays in the box too.
 
-    command-box '<command>'   run it boxed (one of the turn's own hook commands: as it is)
+    command-box '<command>'   run it boxed (one of the turn's tool servers: as it is)
     command-box --probe       exit 0 when boxes can be made here, else 1
     command-box --git …       `git …` from outside a box, run in one (tools/box/git)
     command-box --fetch …     in a box: `git …` whose arguments name a fetch (tools/box/git)
+    command-box --systemctl … in a box: `systemctl …` (tools/box/systemctl)
 
 Whether they can is settled once a turn, in <turn>/box-state. "off": commands run unboxed, and the turn's cards decide which
 (src/command-box.ts answers the hook). "on": a command whose box fails is not run at all, so none it let through ever runs loose.
@@ -32,6 +34,8 @@ import sys
 TURN = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 STATE = os.path.join(TURN, "box-state")
 SECRETS = os.path.join(TURN, "box-secrets.json")
+# What the turn's hooks write in its folder: which nudges they gave, and Node's compile cache (COMPILE_CACHE, src/turn-launch.ts).
+NOTES = [os.path.join(TURN, "notes"), os.path.join(TURN, "pin", ".compile-cache")]
 
 # linux/landlock.h
 READ_FILE, READ_DIR, WRITE_FILE, TRUNCATE, EXECUTE = 1 << 2, 1 << 3, 1 << 1, 1 << 14, 1
@@ -97,7 +101,7 @@ def around(root, closed):
             yield from around(path, inside)
 
 
-def apply(box, closed):
+def apply(box, closed, more=()):
     version = syscall(444, None, ctypes.c_size_t(0), ctypes.c_uint(1))
     if version < box["landlock"]:
         raise OSError(f"this kernel's Landlock is version {version}, and the box needs {box['landlock']}")
@@ -128,6 +132,8 @@ def apply(box, closed):
     for path in box["write"]:
         allow(path, (READ | WRITE | RESOLVE_UNIX) & ~(MAKE_CHAR | MAKE_BLOCK))
     allow("/run/systemd/resolve", READ | RESOLVE_UNIX)
+    for path, access in more:
+        allow(path, access)
     # What this session's own long outputs were kept in; the other sessions' transcripts beside it stay closed.
     session = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
     if re.fullmatch(r"[\w-]+", session):
@@ -139,9 +145,9 @@ def apply(box, closed):
     os.close(ruleset)
 
 
-def is_own(command):
-    """Whether it is one of the turn's own hook commands or tool servers, as its settings, its kit and its mcp.json write them:
-    Claude Code starts those through here too, and they need the turn's folder and the server."""
+def whose(command):
+    """"hook" or "server" for one of the turn's own, as its settings, its kit and its mcp.json write them (Claude Code starts
+    those through here too), else None."""
     kit = os.path.join(TURN, "pin", "kit")
 
     def read(*path):
@@ -154,12 +160,12 @@ def is_own(command):
     for events in (read("settings.json").get("hooks", {}), read("pin", "kit", "hooks", "hooks.json").get("hooks", {})):
         for hook in (h.get("command", "") for groups in events.values() for g in groups for h in g.get("hooks", [])):
             if command in (hook, hook.replace("${CLAUDE_PLUGIN_ROOT}", kit)):
-                return True
+                return "hook"
     servers = [[s["command"], *s.get("args", [])] for name in ("mcp.json", "mcp-stdio.json") for s in read(name).get("mcpServers", {}).values() if "command" in s]
     try:
-        return shlex.split(command) in servers
+        return "server" if shlex.split(command) in servers else None
     except ValueError:
-        return False
+        return None
 
 
 # What a fetch here may say: it adds what the repo's own remotes have, where its config puts it.
@@ -183,13 +189,37 @@ def fetch(repo, asked):
     if names and (names[0] not in git(repo, "remote").stdout.decode().split() or not all(re.fullmatch(r"\w[\w./-]*", n) for n in names)):
         return None
     done = git(repo, "fetch", *args)
-    return {"code": done.returncode, "out": done.stdout.decode(errors="replace")}
+    return {"code": done.returncode, "out": "", "err": done.stdout.decode(errors="replace")}
 
 
-def serve_fetches(box):
-    """Leave a helper outside the box while this command runs. Its scheme's .git is read-only to a script, which could empty
-    its objects or move origin/main if it could write there; so the box's `git fetch` asks this helper to do it."""
-    tmp, name = os.path.dirname(box["cache"]), f".fetch-{os.getpid()}"
+# What systemctl may be asked: how a unit is. Not `show` without its properties named, nor its Environment, which can hold a key.
+UNIT_VERBS = {"status", "is-active", "is-failed", "list-units", "list-timers", "show"}
+UNIT_WORD = re.compile(r"--(user|no-pager|all|full|plain|no-legend|value|failed|quiet|lines=\d+|(property|type|state)=[\w,-]+)|-[alq]+|-n\d+|\w[\w@.:*-]*")
+
+
+def units(args):
+    """One read-only `systemctl --user` for the box, whose sockets it can't reach: None when it is anything else."""
+    env = {k: os.environ[k] for k in ("PATH", "HOME", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "LANG") if k in os.environ}
+    joined = []
+    for a in args:
+        # `-p X` and `-n 5` as one word each.
+        if joined and joined[-1] in ("-p", "-n"):
+            joined[-1] = ("--property=" if joined[-1] == "-p" else "--lines=") + a
+        else:
+            joined.append(a)
+    verb = next((a for a in joined if not a.startswith("-")), None)
+    if "--user" not in joined or verb not in UNIT_VERBS or not all(UNIT_WORD.fullmatch(a) for a in joined):
+        return None
+    if verb == "show" and not any(a.startswith("--property=") for a in joined) or re.search("environ", " ".join(joined), re.I):
+        return None
+    done = subprocess.run(["systemctl", *joined], stdin=subprocess.DEVNULL, capture_output=True, env=env, timeout=30)
+    return {"code": done.returncode, "out": done.stdout.decode(errors="replace"), "err": done.stderr.decode(errors="replace")}
+
+
+def serve(box):
+    """Leave a helper outside the box while this command runs, for the two things a script may ask of it. A fetch: its scheme's
+    .git is read-only in the box, where a script could empty its objects or move origin/main. And how a unit is."""
+    tmp, name = os.path.dirname(box["cache"]), f".box-{os.getpid()}"
     me = os.pidfd_open(os.getpid())
     server = socket.socket(socket.AF_UNIX)
     back = os.open(".", os.O_PATH)
@@ -214,7 +244,8 @@ def serve_fetches(box):
             link.settimeout(5)
             with link, link.makefile("rw") as f:
                 try:
-                    f.write(json.dumps(fetch(box["repo"], json.loads(f.readline()))))
+                    asked = json.loads(f.readline())
+                    f.write(json.dumps(units(asked["units"]) if "units" in asked else box["repo"] and fetch(box["repo"], asked)))
                     f.flush()
                 except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
                     pass
@@ -223,30 +254,40 @@ def serve_fetches(box):
         os._exit(0)
 
 
+def ask(asked):
+    """Have the helper outside do it, and end with its answer; back here when it won't."""
+    path, back, answer = os.environ["BOX_HELPER"], os.open(".", os.O_PATH), None
+    try:
+        with socket.socket(socket.AF_UNIX) as link:
+            os.chdir(os.path.dirname(path))
+            link.connect(os.path.basename(path))
+            with link.makefile("rw") as f:
+                f.write(json.dumps(asked) + "\n")
+                f.flush()
+                answer = json.loads(f.readline() or "null")
+    except (OSError, ValueError):
+        pass
+    os.fchdir(back)
+    if answer:
+        sys.stdout.write(answer["out"])
+        sys.stderr.write(answer["err"])
+        sys.exit(answer["code"])
+
+
 def ask_fetch(args):
     """`git <args>` in the box, a fetch among them: the helper runs one in the scheme's repo; anything else is plain git's."""
     at, i = os.getcwd(), 0
     while args[i : i + 1] in (["-C"], ["--no-pager"]) and len(args) > i + 1:
         at, i = (os.path.join(at, args[i + 1]), i + 2) if args[i] == "-C" else (at, i + 1)
-    answer = None
     if args[i] == "fetch":
-        path, back = os.environ["BOX_FETCH"], os.open(".", os.O_PATH)
-        try:
-            with socket.socket(socket.AF_UNIX) as link:
-                os.chdir(os.path.dirname(path))
-                link.connect(os.path.basename(path))
-                with link.makefile("rw") as f:
-                    f.write(json.dumps({"dir": at, "args": args[i + 1 :]}) + "\n")
-                    f.flush()
-                    answer = json.loads(f.readline() or "null")
-        except (OSError, ValueError):
-            pass
-        os.fchdir(back)
-    if answer:
-        sys.stderr.write(answer["out"])
-        sys.exit(answer["code"])
-    del os.environ["BOX_FETCH"]
+        ask({"dir": at, "args": args[i + 1 :]})
+    del os.environ["BOX_HELPER"]
     os.execvp("git", ["git", *args])
+
+
+def ask_units(args):
+    ask({"units": args})
+    sys.exit("systemctl: in a Taskmaster's box only `systemctl --user` status, is-active, is-failed, list-units, list-timers and `show -p <property>` work")
 
 
 def boxes(box):
@@ -276,40 +317,66 @@ def opened():
     return box, on
 
 
+def outside(box, more=()):
+    """The box for what Claude Code starts beside the commands: the turn's hooks, and git."""
+    if os.path.exists(SECRETS):
+        apply(box, [*box["closed"], *secret_files(box["search"])], more)
+    else:
+        # The first list isn't in yet, and a hook can't wait for it: its own folders only.
+        apply({**box, "read": []}, box["closed"], more)
+
+
 def boxed_git(args):
-    """`git <args>` for what runs outside the box (the turn's hooks, Claude Code itself), in one all the same: they run it in
-    folders a script can write, whose .git/config names programs git starts (core.fsmonitor, a filter)."""
-    box, on = opened()
+    """`git <args>` for what is not a command of the turn's (its hooks, Claude Code itself): they run it in folders a script can
+    write, whose .git/config names programs git starts (core.fsmonitor, a filter)."""
+    try:
+        box, on = opened()
+    except PermissionError:
+        # A command in the box that emptied its environment: it is boxed already.
+        os.environ["BOX"], on = "on", False
     if on:
-        if os.path.exists(SECRETS):
-            apply(box, [*box["closed"], *secret_files(box["search"])])
-        else:
-            # The first list isn't in yet, and a hook can't wait for it: its own folders only.
-            apply({**box, "read": []}, box["closed"])
+        outside(box)
     os.execvp("git", ["git", *args])
 
 
+def run_hook(command):
+    """One of the turn's hook commands, in the same box plus the turn's folder and this login's transcripts to read and NOTES to
+    write: it keeps files under the temp and shared folders, where a script can leave a link to code."""
+    box, on = opened()
+    for d in NOTES:
+        os.makedirs(d, exist_ok=True)
+    if on:
+        outside(box, [(TURN, READ), (box["sessions"], READ), *((d, READ | WRITE) for d in NOTES)])
+    # Unset, so that its own git takes boxed_git's box.
+    del os.environ["BOX"]
+    os.execv("/bin/sh", ["sh", "-c", command])
+
+
 def main():
-    if sys.argv[1:2] == ["--fetch"]:
+    command = sys.argv[1] if len(sys.argv) > 1 else ""
+    if command == "--fetch":
         ask_fetch(sys.argv[2:])
-    if sys.argv[1:2] != ["--git"] and len(sys.argv) != 2:
+    if command == "--systemctl":
+        ask_units(sys.argv[2:])
+    if command != "--git" and len(sys.argv) != 2:
         sys.exit("command-box: one command, as one argument")
-    command = sys.argv[1]
-    if command not in ("--probe", "--git") and is_own(command):
+    own = None if command in ("--probe", "--git") else whose(command)
+    if own == "server":
         os.execv("/bin/sh", ["sh", "-c", command])
     # The shell Claude Code took its snapshot of, which the command starts by reading.
     shell = "zsh" if "/snapshot-zsh-" in command else "bash"
     try:
         if command == "--git":
             boxed_git(sys.argv[2:])
+        if own == "hook":
+            run_hook(command)
         box, on = opened()
         if command == "--probe":
             sys.exit(0 if on else 1)
         if on:
             closed = [*box["closed"], *secret_files(box["search"])]
-            if box["repo"]:
-                box["repo"] = os.path.realpath(box["repo"])
-                os.environ["BOX_FETCH"] = serve_fetches(box)
+            box["repo"] = box["repo"] and os.path.realpath(box["repo"])
+            os.environ["BOX_HELPER"] = serve(box)
             apply(box, closed)
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as err:
         sys.exit(f"command-box: the box could not start, so the command was not run ({err})")
@@ -317,6 +384,8 @@ def main():
         os.environ["XDG_CACHE_HOME"] = box["cache"]
         # Where zsh keeps a heredoc's text: /tmp, unless told.
         os.environ["TMPPREFIX"] = os.path.join(os.path.dirname(box["cache"]), "zsh")
+        # Without it bash takes a socket on stdin for a remote login, and reads ~/.bashrc, which is closed here.
+        os.environ.setdefault("SHLVL", "1")
     os.execvp(shell, [shell, "-c", command])
 
 

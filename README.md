@@ -820,8 +820,8 @@ still denies, and a tripwire block is refused, never carded.
 A Taskmaster's shell command mostly never gets that far (#2834, ADR 0057): each runs in a box the kernel keeps
 (`tools/command-box`, Landlock), which writes only in the Taskmaster's own folders, whatever a script does, and reads no
 login, key or `.env` file the server's last search found (its limits are in the ADR). So the turn's hook (`src/command-box.ts`) allows loops, scripts and `$(…)` as they
-are; `git push`, `gh pr merge`, a writing `gh api` call and what the scheme's approval rules name still ask. `git fetch` works in
-the scheme's repo; `systemctl --user` doesn't reach out of the box (`host_check` does). Where the kernel can't make a box, the turn goes back to
+are; `git push`, a pull request merge and what the scheme's approval rules name still ask. `git fetch` works in
+the scheme's repo, and `systemctl --user status` and the like say how a unit is. Where the kernel can't make a box, the turn goes back to
 cards, and only a call that just reads skips one: the hook reads the whole call (#2814,
 `src/taskmaster-reads.ts`) and allows it when every part of a pipe or `;` chain is a known read (`sed -n`, `git grep`,
 `awk`) of folders the rules above already open. The Read tool gets that check too, so a Taskmaster opens long output its

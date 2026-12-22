@@ -5,9 +5,11 @@ import { join } from 'node:path';
 import { gitOut } from './git.ts';
 
 /** A sentence that says the named thing is made by this work, or is already known to be gone. */
-const MADE = /\b(writes?|writing|written|creates?|creating|created|adds?|adding|added|new|builds?|generates?|renamed?|removed?|deleted?|doesn['’]t exist|does not exist|no such|missing|isn['’]t there)\b/i;
-/** A code span that is a repo path under one of the usual folders, with an optional `:line` or `#anchor` tail. */
-const PATH = /^(?:src|tools|test|kit|public|docs|deploy)\/[\w./@-]+?(?::\d+(?:[-:,]\d+)*|#[\w-]+)?$/;
+const MADE = /\b(writes?|writing|written|creates?|creating|created|new|exists|builds?|generates?|doesn['’]t exist|does not exist|no such|isn['’]t there)\b|\b(?:add(?:s|ed|ing)?|renamed?(?: it)? to|removed?|deleted?)\s+(?:an?\s+|the\s+)?(?:[\w-]+:\s+)?`/i;
+/** A code span that is a repo path (its first folder is checked against the repo's own), with an optional `:line` or `#anchor` tail. */
+const PATH = /^\.?[\w@-]+\/[\w./@-]*?(?::\d+(?:[-:,]\d+)*|#[\w-]+)?$/;
+/** Folders a path is checked under even when the repo has none of that name; any top folder of the repo counts too. */
+const USUAL = ['src', 'tools', 'test', 'kit', 'public', 'docs', 'deploy'];
 /** A code span that is a call: `name()` or `name(a, b)`. */
 const CALL = /^([A-Za-z_$][\w$]*)\([^()]*\)$/;
 const SNAKE = /^(?:mcp__\w+?__)?([a-z]+(?:_[a-z]+)+)$/;
@@ -26,6 +28,9 @@ const ALL = {
   COORDINATOR_APP_TURNS_RUN: '1',
   COORDINATOR_MEDIA_TOOLS: '1',
 };
+
+/** True when git found it, or couldn't say; only a clean "no match" (exit 1) is false, so an unsure answer never warns. */
+const found = (args: string[], cwd: string) => new Promise<boolean>((done) => execFile('git', args, { cwd, timeout: 15_000 }, (err) => done(err?.code !== 1)));
 
 const lists = new Map<string, Promise<Set<string>>>();
 /**
@@ -64,64 +69,67 @@ export interface NamesContext {
 
 /** What the brief (with the files it names) names that isn't there, as one warning line, or null. */
 export async function namesWarning(text: string, ctx: NamesContext): Promise<string | null> {
-  const [mine, theirs] = await Promise.all([toolNames({ COORDINATOR_ROLE: 'thread', COORDINATOR_CABAL: ctx.lead ? 'lead' : '1' }), toolNames({ COORDINATOR_ROLE: 'coordinator' })]);
+  const [mine, overseer, taskmaster] = await Promise.all([toolNames({ COORDINATOR_ROLE: 'thread', COORDINATOR_CABAL: ctx.lead ? 'lead' : '1' }), toolNames({ COORDINATOR_ROLE: 'thread', COORDINATOR_CABAL: 'lead' }), toolNames({ COORDINATOR_ROLE: 'coordinator' })]);
+  /** Tools some other kind of turn has. */
+  const theirs = new Set([...taskmaster, ...overseer]);
   const words = [...mine, ...theirs].map((n) => n.split('_'));
   const verbs = new Set(words.filter((w) => w.length > 1).map((w) => w[0]));
   const nouns = new Set(words.filter((w) => w.length > 1).map((w) => w.at(-1)));
 
   // The repo's files and folders, or null when there is no repo to check against.
-  let ref = '';
+  const refs: string[] = [];
+  const tops = new Set(USUAL);
   let files: Set<string> | null = null;
   if (ctx.repo) {
     for (const r of ctx.refs ?? ['main']) {
       const out = await gitOut(['ls-tree', '-r', '--name-only', r, '--'], ctx.repo);
       if (out == null) continue;
-      ref ||= r;
+      refs.push(r);
       files ??= new Set();
-      // Every file and folder, and each path's tails, so `tools/x.rs` finds crates/link/src/tools/x.rs.
-      for (const file of out.split('\n')) for (let p = file; p; p = p.slice(0, Math.max(0, p.lastIndexOf('/')))) for (let t = p; t; t = t.includes('/') ? t.slice(t.indexOf('/') + 1) : '') files.add(t);
+      for (const file of out.split('\n')) {
+        if (file.includes('/')) tops.add(file.slice(0, file.indexOf('/')));
+        // Every file and folder, and each path's tails, so `tools/x.rs` finds crates/link/src/tools/x.rs.
+        for (let p = file; p; p = p.slice(0, Math.max(0, p.lastIndexOf('/')))) for (let t = p; t; t = t.includes('/') ? t.slice(t.indexOf('/') + 1) : '') files.add(t);
+      }
     }
   }
-  const inRepo = async (name: string, paths: string[] = []) => !ctx.repo || !ref || (await gitOut(['grep', '-qwF', '-e', name, ref, '--', ...paths], ctx.repo)) != null;
+  /** Whether any ref has the word. */
+  const inRepo = async (name: string, ...spec: string[]) => {
+    if (!ctx.repo || !refs.length) return true;
+    for (const r of refs) if (await found(['grep', '-qwF', '-e', name, r, '--', ...spec], ctx.repo)) return true;
+    return false;
+  };
+  const isPath = (s: string) => PATH.test(s) && tops.has(s.split('/')[0]);
+  const bare = (s: string) => s.replace(/[:#].*$/, '').replace(/[./]+$/, '');
 
   const missing = new Set<string>();
   const made = new Set<string>();
-  // Code fences hold commands and examples, not claims about what exists.
-  for (const sentence of text.replace(/^\s*```[\s\S]*?^\s*```/gm, '').split(/(?<=[.!?])\s+|\n+/)) {
+  // Code fences hold commands and examples, not claims about what exists. A line ending in ":" runs on into the next.
+  const prose = text.replace(/^\s*```[\s\S]*?^\s*```/gm, '').replace(/:[ \t]*\n\s*/g, ': ');
+  for (const sentence of prose.split(/(?<=[.!?])\s+|\n+/)) {
     const spans = [...sentence.matchAll(/`([^`\n]+)`/g)].map((m) => m[1].trim());
     if (MADE.test(sentence)) {
       for (const span of spans) made.add(span);
       continue;
     }
-    const paths = spans.filter((s) => PATH.test(s)).map((s) => s.replace(/[:#].*$/, '').replace(/[./]+$/, ''));
-    const there = paths.filter((p) => files?.has(p));
+    const besideFile = spans.some((s) => isPath(s) && files?.has(bare(s)));
     for (const span of spans) {
-      if (PATH.test(span)) {
-        const path = span.replace(/[:#].*$/, '').replace(/[./]+$/, '');
-        if (files && !files.has(path)) missing.add(span);
+      if (isPath(span)) {
+        if (files && !files.has(bare(span))) missing.add(span);
         continue;
       }
+      // A function, only beside a file that is there, and only when nothing in the repo has the name.
       const call = CALL.exec(span);
-      // A function, only beside a file that is there: it is in none of the sentence's files, nor anywhere in the repo.
-      if (
-        call &&
-        there.length &&
-        !(await inRepo(
-          call[1],
-          there.map((p) => `:(glob)**/${p}`),
-        )) &&
-        !(await inRepo(call[1]))
-      )
-        missing.add(span);
+      if (call && besideFile && !(await inRepo(call[1]))) missing.add(span);
       const tool = SNAKE.exec(span)?.[1];
       if (!tool || mine.has(tool)) continue;
       const parts = tool.split('_');
-      const beside = new RegExp(`\`${tool}\`\\s+tool\\b|\\btool\\s+\`${tool}\``, 'i').test(sentence);
-      // A tool only another role has is often the code a brief is about: flag it only where the minion is told to use it.
-      const told = new RegExp(`(?:^\\W*|\\b(?:then|and|please|you)\\s+)(?:use|call|ask|send|tell|report)\\b[^\`.]{0,30}\`${tool}\``, 'i').test(sentence);
+      const called = new RegExp(`\`${tool}\`\\s+tool\\b|\\btool\\s+\`${tool}\``, 'i').test(sentence);
       if (theirs.has(tool)) {
-        if (beside || told) missing.add(span);
-      } else if ((beside || (verbs.has(parts[0]) && nouns.has(parts.at(-1)!))) && !(await inRepo(tool))) missing.add(span);
+        // A tool only another kind of turn has is often the code a brief is about: flag it only where the minion is told to use it.
+        const told = new RegExp(`(?:^\\W*|\\b(?:then|and|please|you)\\s+)(?:use|call|ask|send|tell|report)\\b[^\`.]{0,30}\`${tool}\``, 'i').test(sentence);
+        if (called || told) missing.add(span);
+      } else if ((called || (verbs.has(parts[0]) && nouns.has(parts.at(-1)!))) && !(await inRepo(tool, ':(exclude)test'))) missing.add(span);
     }
   }
   for (const span of made) missing.delete(span);

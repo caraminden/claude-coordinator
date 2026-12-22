@@ -13,6 +13,8 @@ const repo = tmp.dir;
 after(() => tmp.teardown());
 const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: repo });
 mkdirSync(join(repo, 'src'));
+mkdirSync(join(repo, 'godot'));
+writeFileSync(join(repo, 'godot/a.gd'), '\n');
 mkdirSync(join(repo, 'apps/web/src/courier'), { recursive: true });
 writeFileSync(join(repo, 'src/a.ts'), 'export function openBox() {}\n');
 writeFileSync(join(repo, 'src/b.ts'), 'export function shutBox() {}\n');
@@ -20,6 +22,11 @@ writeFileSync(join(repo, 'apps/web/src/courier/routes.ts'), '\n');
 git('init', '-qb', 'main');
 git('add', '.');
 git('commit', '-qm', 'x');
+git('checkout', '-qb', 'build/7');
+writeFileSync(join(repo, 'src/c.ts'), 'export function fromTheBuild() {}\n');
+git('add', '.');
+git('commit', '-qm', 'y');
+git('checkout', '-q', 'main');
 
 const named = async (text: string) => [...((await namesWarning(text, { repo })) ?? '').split(', which')[0].matchAll(/`([^`]+)`/g)].map((m) => m[1]);
 
@@ -29,6 +36,14 @@ test('a missing file, function or tool is named; real ones are quiet', async () 
   assert.deepEqual(await named('The `deps()` helper in `src/a.ts` is wrong.'), ['deps()']);
   assert.deepEqual(await named('Then call `list_taskmaster` for it.'), ['list_taskmaster'], 'a tool-shaped name no role has');
   assert.equal(await namesWarning('Fix `src/a.ts:1`, `src/` and `src/courier/`: `openBox()` and `shutBox()` in `src/a.ts`. Use `message_minion` and the `mcp__thread__plan` tool.', { repo }), null);
+});
+
+test("another scheme's folders, a build branch, and adding to a file that isn't there", async () => {
+  assert.deepEqual(await named('Fix `godot/no-such.gd`, not `origin/main`.'), ['godot/no-such.gd']);
+  assert.deepEqual(await named('Add a button to `src/no-such.ts`.'), ['src/no-such.ts']);
+  assert.equal(await namesWarning('Add a `list_taskmaster` tool. Add a module:\n`src/zz.ts`', { repo }), null);
+  assert.equal(await namesWarning('`fromTheBuild()` in `src/a.ts`.', { repo, refs: ['main', 'build/7'] }), null);
+  assert.match((await namesWarning('Use the `cabal_start` tool.', { repo }))!, /cabal_start/, "only an Overseer's");
 });
 
 test('what the work makes, a code subject and a fenced block are quiet; no repo checks tools only', async () => {

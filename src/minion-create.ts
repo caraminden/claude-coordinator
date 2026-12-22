@@ -317,7 +317,7 @@ export async function createMinion(app: App, project: Project, body: Awaited<Ret
     const warning = briefWarning(briefText);
     if (warning) notes.push(warning);
     // A check that fails says nothing: it only ever warns.
-    const names = await namesWarning(briefText, { repo: project.repo_dir, lead: body.lead === true, refs: ['main', 'HEAD', ...(build ? [`build/${build}`] : [])] }).catch(() => null);
+    const names = await namesWarning(briefText, { repo: project.repo_dir, lead: leads, refs: ['main', 'origin/main', 'HEAD', ...(build ? [`build/${build}`] : [])] }).catch(() => null);
     if (names) notes.push(names);
     notes.push(...proofWarnings(briefText, proofContext(app, project.id, id, title, leader, needs ?? [], [runsOn?.name, ...namedTools(named)])));
     if (estimate == null) notes.push(`Cost check: the brief has no "Expected cost: $N" line (citadel:briefing, part 8), so its budget marks use the usual cost for its type. Put one in your next brief.`);

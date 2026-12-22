@@ -8,7 +8,7 @@ import { Runner } from '../src/runner.ts';
 import { ticketWorktree } from '../src/build-output.ts';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { hostAccountDir, projectSlug, restoreAhead, restoreSession, saveSession, sessionFiles, transcriptPath } from '../src/sessions.ts';
-import { jsonLines, holds, stopTurns, testPins } from './helpers.ts';
+import { followed, holds, jsonLines, runnerInsides, stopTurns, testPins } from './helpers.ts';
 import { until } from './wait.ts';
 testPins();
 
@@ -247,7 +247,9 @@ test('while a turn waits for its restore, its message is saved for a restart, an
   put();
   const r = runner();
   r.send(t.id, 'Cara', 'one');
-  assert.equal(r.isRunning(t.id), false, 'the turn waits for the restore');
+  // It counts as starting while it waits (#2844), with nothing launched.
+  const waits = () => assert.deepEqual([runnerInsides(r).launching.shows(t.id), followed(r, t.id)], [true, false], 'the turn waits for the restore');
+  waits();
   assert.deepEqual(
     store.getSetting<{ msgs?: { text: string }[] }>(`minion-queue:${t.id}`)?.msgs?.map((m) => m.text),
     ['one'],
@@ -261,7 +263,7 @@ test('while a turn waits for its restore, its message is saved for a restart, an
   rmSync(join(hostConfig, 'projects', projectSlug(cwd)), { recursive: true });
   put();
   r.send(t.id, 'Cara', 'two');
-  assert.equal(r.isRunning(t.id), false);
+  waits();
   await r.close(t.id, 'Dismissed.');
   await holds('no turn for a dismissed minion', () => turns().length === 1, { ms: 200 });
   assert.equal(turns().length, 1, 'no turn for a dismissed minion');

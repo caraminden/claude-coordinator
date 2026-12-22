@@ -4859,6 +4859,26 @@
   "m1": "403 A minion may only update itself",
   "m2": "403 A minion may only update itself"
  },
+ "POST /api/tickets/:minion1/step": {
+  "anon": "401 Not logged in",
+  "person": "404 No such steps card",
+  "member": "404 No such steps card",
+  "outsider": "404 No such minion",
+  "tmA": "403 Only people tick steps",
+  "tmB": "403 Only people tick steps",
+  "m1": "403 A minion may only update itself",
+  "m2": "403 A minion may only update itself"
+ },
+ "POST /api/tickets/:minion1/steps": {
+  "anon": "401 Not logged in",
+  "person": "403 Only the minion itself can ask in its chat",
+  "member": "403 Only the minion itself can ask in its chat",
+  "outsider": "403 Only the minion itself can ask in its chat",
+  "tmA": "403 Only the minion itself can ask in its chat",
+  "tmB": "403 Only the minion itself can ask in its chat",
+  "m1": "400 steps must be a list of 1 to 12 steps",
+  "m2": "403 A minion may only update itself"
+ },
  "POST /api/tickets/:minion1/stop": {
   "anon": "401 Not logged in",
   "person": "200",
@@ -6006,6 +6026,26 @@
   "outsider": "404 No such minion",
   "tmA": "403 The Taskmaster cannot act on itself",
   "tmB": "403 Outside this Taskmaster's scheme",
+  "m1": "403 A minion may only update itself",
+  "m2": "403 A minion may only update itself"
+ },
+ "POST /api/tickets/:taskmasterA/step": {
+  "anon": "401 Not logged in",
+  "person": "404 No such steps card",
+  "member": "404 No such steps card",
+  "outsider": "404 No such minion",
+  "tmA": "403 Only people tick steps",
+  "tmB": "403 Only people tick steps",
+  "m1": "403 A minion may only update itself",
+  "m2": "403 A minion may only update itself"
+ },
+ "POST /api/tickets/:taskmasterA/steps": {
+  "anon": "401 Not logged in",
+  "person": "403 Only the minion itself can ask in its chat",
+  "member": "403 Only the minion itself can ask in its chat",
+  "outsider": "403 Only the minion itself can ask in its chat",
+  "tmA": "400 steps must be a list of 1 to 12 steps",
+  "tmB": "403 Only the minion itself can ask in its chat",
   "m1": "403 A minion may only update itself",
   "m2": "403 A minion may only update itself"
  },

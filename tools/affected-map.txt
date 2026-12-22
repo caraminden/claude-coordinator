@@ -77,6 +77,8 @@ src/turn-refs.ts: test/list-reads.test.ts test/front.test.ts
 src/turn-progress.ts: test/list-reads.test.ts test/front.test.ts
 src/turn-spend.ts: test/list-reads.test.ts test/front.test.ts
 src/plan-usage.ts: test/list-reads.test.ts test/front.test.ts
+# view() and views() themselves (#2866); boot-check because the server calls them at boot.
+src/turn-view.ts: test/list-reads.test.ts test/front.test.ts test/boot-check.test.ts
 src/runner.ts: test/pinned-mcp.test.ts test/turn-person-env.test.ts test/turn-asker.test.ts test/closed-cleanup.test.ts test/background-jobs.test.ts
 
 # The server boots from server.ts, src/ and public/ alone (tests and previews copy only those).

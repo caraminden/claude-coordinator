@@ -49,8 +49,8 @@ export function costSoon() {
   );
 }
 
-/** Fetch the daily totals again and redraw. */
-export async function renderCost() {
+/** Fetch the daily totals again and redraw. @param {string} [saved] a cap box's text just saved: it redraws even with the focus */
+export async function renderCost(saved) {
   if (!account?.admin) return; // the server login's costs across Citadel, so only admins see them
   const before = budget;
   /** @type {number | null} */
@@ -72,8 +72,10 @@ export async function renderCost() {
   if (budget !== before && view?.kind === 'project') renderSidebar();
   for (const el of document.querySelectorAll('.cost-detail')) {
     /** @type {HTMLElement} */ (el).hidden = false;
-    if (el.contains(document.activeElement) && document.activeElement?.matches('.cap-input')) continue; // typing a cap: a redraw would take the focus and the text
+    const box = el.contains(document.activeElement) && document.activeElement?.matches('.cap-input') ? /** @type {HTMLInputElement} */ (document.activeElement) : null;
+    if (box && box.value !== saved) continue; // typing a cap: a redraw would take the focus and the text
     drawPop(el);
+    if (box) /** @type {HTMLInputElement | null} */ (el.querySelector('.cap-input'))?.focus({ preventScroll: true });
   }
 }
 
@@ -111,8 +113,9 @@ function outsideBill() {
     const usd = cap.value === '' ? null : Number(cap.value);
     try {
       await api(`api/projects/${pid}/spend`, { method: 'PUT', body: { cap_usd: usd } });
-      renderCost();
+      renderCost(cap.value);
     } catch (err) {
+      cap.value = String(mine?.cap_usd ?? ''); // back to the cap that stands
       toast(`Couldn't set the cap: ${/** @type {Error} */ (err).message}`, { tone: 'warn' });
     }
   });

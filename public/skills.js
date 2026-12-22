@@ -58,7 +58,9 @@ export function skillsPage() {
 export function onSkillsChanged() {
   if (!pageEl?.isConnected || !data) return;
   const v = /** @type {View} */ (view);
-  data.off = (v.project?.skills_off ?? '').split(' ').filter(Boolean);
+  const off = (v.project?.skills_off ?? '').split(' ').filter(Boolean);
+  if (off.join(' ') === data.off.join(' ')) return; // another setting changed: nothing here to redraw
+  data.off = off;
   draw();
 }
 
@@ -156,7 +158,15 @@ function draw() {
     h('span', { class: 'spacer' }),
     h('button', { type: 'button', class: 'cui-btn cui-primary', onclick: newSkill }, '+ New skill'),
   );
+  // A redraw under someone typing a Tune brief gives the focus and the caret back.
+  const at = document.activeElement;
+  const typing = at instanceof HTMLTextAreaElement && at.dataset.key ? { key: at.dataset.key, from: at.selectionStart, to: at.selectionEnd, top: at.scrollTop } : null;
   pageEl.replaceChildren(head, bar, .../** @type {Node[]} */ (list().filter(Boolean)));
+  if (!typing) return;
+  const brief = /** @type {HTMLTextAreaElement | null} */ (pageEl.querySelector(`textarea[data-key="${CSS.escape(typing.key)}"]`));
+  brief?.focus({ preventScroll: true });
+  brief?.setSelectionRange(typing.from, typing.to);
+  if (brief) brief.scrollTop = typing.top;
 }
 
 /** @param {SkillItem} item */
@@ -251,7 +261,7 @@ const openRows = new Set();
 const bodies = new Map(); // the same key → the body on screen, which a late answer fills (a redraw replaces it)
 const drafts = new Map(); // the same key → a Tune brief the person edited
 /** @param {SkillItem} item */
-const keyOf = (item) => `${scope}|${item.kind}|${item.name}`;
+const keyOf = (item) => `${/** @type {View} */ (view).projectId}|${scope}|${item.kind}|${item.name}`;
 
 /** One line per skill: its health, name and trigger, calls in the window on a bar, and the last call; it opens in place. */
 /** @param {SkillItem} item @param {number} max */
@@ -267,10 +277,12 @@ function row(item, max) {
       'data-hue': hl ? HUE[hl[0]] : 'muted',
       open: openRows.has(key),
       ontoggle: (/** @type {Event} */ e) => {
-        if (/** @type {HTMLDetailsElement} */ (e.currentTarget).open) {
+        if (!(/** @type {HTMLDetailsElement} */ (e.currentTarget).open)) openRows.delete(key);
+        // A redrawn open row fires this too, already filled: filling again would replace the box being typed in.
+        else if (!openRows.has(key)) {
           openRows.add(key);
           fill(item, body);
-        } else openRows.delete(key);
+        }
       },
     },
     h(
@@ -306,16 +318,19 @@ function fill(item, body) {
   if (!d) {
     // A scheme's own skill counts only its own scheme: another scheme's skill of the same name is another skill.
     const q = new URLSearchParams({ name: item.name, kind: item.kind, ...(scope === 'all' && item.source === 'kit' ? { all: '1' } : {}) });
-    d = api(`api/projects/${/** @type {View} */ (view).projectId}/skills/detail?${q}`)
+    // Kept only while this read is still the row's: a fresh visit cleared it and asks again.
+    /** @type {Promise<void>} */
+    const read = api(`api/projects/${/** @type {View} */ (view).projectId}/skills/detail?${q}`)
       .then(
-        (got) => details.set(key, got),
-        (err) => details.set(key, { error: err.message }),
+        (got) => details.get(key) === read && details.set(key, got),
+        (err) => details.get(key) === read && details.set(key, { error: err.message }),
       )
       .then(() => {
         const on = bodies.get(key);
         if (on?.isConnected) fill(item, on);
         if (details.get(key)?.error) details.delete(key); // shown once; the next open asks again
       });
+    d = read;
     details.set(key, d);
   }
   const ready = d instanceof Promise ? null : d;
@@ -460,7 +475,7 @@ function quote(text, name) {
 function tune(item, u, r, d) {
   const kit = item.source === 'kit';
   if (kit && !(/** @type {SkillsData} */ (data).canKit)) return h('div', { class: 'sk-pane' }, emptyCard('Tuning a kit skill is for Citadel scheme members', 'A kit change reaches every scheme. Ask one of them, with what you see on this page.', { mark: 'i', hue: 'muted' }));
-  const text = h('textarea', { class: 'cui-input sk-brief', rows: 12, 'aria-label': 'Brief' });
+  const text = h('textarea', { class: 'cui-input sk-brief', rows: 12, 'aria-label': 'Brief', 'data-key': keyOf(item) });
   const fresh = tuneBrief(item, u, r, d);
   text.value = drafts.get(keyOf(item)) ?? fresh;
   // An edited brief holds a deploy's reload back (core.js unsentWork); the untouched one doesn't.

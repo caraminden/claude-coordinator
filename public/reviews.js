@@ -32,7 +32,7 @@ import { loadingLine } from './ui/state.js';
  * @typedef {Record<string, unknown> & { on_fail?: OnFail[] | null }} Settings
  * @typedef {{ slug: string, name: string, why?: string, before: string, after: string, settings?: Settings, settings_before?: Settings, version: number, ask: string }} Proposal
  * @typedef {{ text: string, busy: boolean, note: string, proposals: Proposal[], applied: string[], answered: string, input?: HTMLInputElement }} Ask
- * @typedef {{ projectId: number, entries: Entry[] | null, starters: Starter[], audits: Audit[], glance: Glance | null, selected: string | null, mode: 'view' | 'edit' | 'history' | 'new', versions: Version[] | null, ask: Ask | null, lenses: boolean | null, newWhen: string, kept: Map<string, HTMLElement>, behind: boolean, loads: number, shown: number, error?: string | null }} State
+ * @typedef {{ projectId: number, entries: Entry[] | null, starters: Starter[], audits: Audit[], glance: Glance | null, selected: string | null, mode: 'view' | 'edit' | 'history' | 'new', versions: Version[] | null, ask: Ask | null, lenses: boolean | null, newWhen: string, kept: Map<string, HTMLElement>, base: Map<string, number>, switching: Map<string, Promise<unknown>>, behind: boolean, loads: number, shown: number, error?: string | null }} State
  * @typedef {{ id: number, name: string, last: number | null, critics: number, trial: number, teachers: number, repo: number, opened: boolean, preship: boolean, rate: number | null, closed: number, judged: number, coverage?: { changes: number, watched: number, gap?: { folder: string, changes: number } } | null }} EveryRow
  * @typedef {[number | null, number | null]} Cursor
  */
@@ -74,7 +74,7 @@ function labelGiver() {
 
 export function reviewsPage() {
   const projectId = /** @type {View} */ (view).projectId;
-  if (state?.projectId !== projectId) state = /** @type {State} */ ({ projectId, entries: null, starters: [], audits: [], glance: null, selected: null, mode: 'view', versions: null, ask: null, lenses: null, newWhen: '', kept: new Map(), behind: false, loads: 0, shown: 0 });
+  if (state?.projectId !== projectId) state = /** @type {State} */ ({ projectId, entries: null, starters: [], audits: [], glance: null, selected: null, mode: 'view', versions: null, ask: null, lenses: null, newWhen: '', kept: new Map(), base: new Map(), switching: new Map(), behind: false, loads: 0, shown: 0 });
   pageEl = h('section', {
     class: 'reviews-main',
     onkeydown: (/** @type {KeyboardEvent} */ e) => {
@@ -815,7 +815,18 @@ function setSwitch(slug, patch) {
       Object.assign(e, patch);
       redraw();
     },
-    send: () => api(path, { method: 'PATCH', body: patch }),
+    send: () => {
+      const sent = api(path, { method: 'PATCH', body: patch }).then((saved) => {
+        // An open form's version moves on with this switch's own save only: a second step up means someone else saved between.
+        if (saved?.version === /** @type {number} */ (s.base.get(slug)) + 1) s.base.set(slug, saved.version);
+        return saved;
+      });
+      s.switching.set(
+        slug,
+        sent.catch(() => {}),
+      );
+      return sent;
+    },
     undo: () => {
       const e = /** @type {Entry[]} */ (s.entries).find((x) => x.slug === slug);
       if (e && was) Object.assign(e, was);
@@ -839,7 +850,7 @@ function detail() {
   const e = state.selected && entry(state.selected);
   if (!e) return h('aside', { class: 'rv-detail rv-detail-empty' }, h('p', { class: 'muted' }, /** @type {Entry[]} */ (state.entries).length ? 'Pick one to see what it reviews.' : ''));
   if (state.mode === 'edit') {
-    const form = keep(`edit:${e.slug}`, () => editForm(e));
+    const form = keep(`edit:${e.slug}`, () => (state.base.set(e.slug, e.version), editForm(e)));
     /** @type {Element} */ (form.querySelector('.rv-recorded')).replaceWith(recorded(e));
     return h('aside', { class: 'rv-detail' }, form);
   }
@@ -995,18 +1006,21 @@ function withOthers(e) {
   const label = COLUMNS.find(([v]) => v === e.stage)?.[1] ?? e.stage;
   const moveBtn = (/** @type {'up' | 'down'} */ dir, /** @type {string} */ text, /** @type {boolean} */ at) => h('button', { type: 'button', class: 'cui-btn cui-small', disabled: !at, 'aria-label': `Run ${dir === 'up' ? 'earlier' : 'later'}`, onclick: () => move(e, dir) }, text);
   const names = [...new Set(/** @type {Entry[]} */ (state.entries).filter((x) => x.panel && !x.kit).map((x) => x.panel))];
-  const panel = h('input', {
-    class: 'cui-input',
-    value: e.panel ?? '',
-    placeholder: 'None',
-    maxlength: 40,
-    list: 'rv-panels',
-    'aria-label': 'Panel',
-    onchange: (/** @type {Event} */ ev) => {
-      const v = /** @type {HTMLInputElement} */ (ev.target).value.trim() || null;
-      if (v !== (e.panel ?? null)) setSwitch(e.slug, { panel: v });
-    },
-  });
+  // Kept while it has the focus, so this tab's own late answer doesn't redraw over a name being typed.
+  const panel = keep(`panel:${e.slug}`, () =>
+    h('input', {
+      class: 'cui-input',
+      value: e.panel ?? '',
+      placeholder: 'None',
+      maxlength: 40,
+      list: 'rv-panels',
+      'aria-label': 'Panel',
+      onchange: (/** @type {Event} */ ev) => {
+        const v = /** @type {HTMLInputElement} */ (ev.target).value.trim() || null;
+        if (v !== (entry(e.slug)?.panel ?? null)) setSwitch(e.slug, { panel: v });
+      },
+    }),
+  );
   return [
     h('div', { class: 'rv-order' }, h('span', {}, `Runs ${i + 1} of ${col.length} ${label.toLowerCase()}`), moveBtn('up', '↑', i > 0), moveBtn('down', '↓', i < col.length - 1)),
     h(
@@ -1305,9 +1319,11 @@ async function saveEdit(e, form, save, err, fields) {
   save.disabled = true;
   err.hidden = true;
   try {
-    const saved = await api(url(e.slug), { method: 'PATCH', body: { ...fields, version: e.version } });
+    await s.switching.get(e.slug); // a switch pressed just before Save lands first
+    const version = s.base.get(e.slug) ?? e.version;
+    const saved = await api(url(e.slug), { method: 'PATCH', body: { ...fields, version } });
     put(s, saved);
-    toast(saved.version === e.version ? 'Nothing changed' : `Saved as version ${saved.version}`);
+    toast(saved.version === version ? 'Nothing changed' : `Saved as version ${saved.version}`);
     if (state !== s) return;
     if (open()) {
       s.mode = 'view';

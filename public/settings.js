@@ -1048,6 +1048,7 @@ export function myInstructionsEditor() {
     };
     optimistic({
       key: `my-instructions-${at}`,
+      sets: `my-instructions-${at}`,
       apply: () => {
         delete drafts[at];
         show(text.trim(), `Saved. Your minions pick this up on their next turn. ${instructionCost(text)}`);

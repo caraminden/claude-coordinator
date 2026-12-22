@@ -193,7 +193,7 @@ export function attentionStrip({ items, page, scope = 'all', name, member = () =
     const you = yoursToGive(i.waitsOn, member(i.scheme));
     return h(
       'div',
-      { class: 'attn-item', 'data-group': i.group },
+      { class: 'attn-item', 'data-group': i.group, 'data-key': i.id },
       h('div', { class: 'attn-main' }, h('div', { class: 'attn-top' }, tag(i.scheme), h('b', { class: 'attn-what' }, i.what), waitsChip(i.waitsOn, { you, now })), waitsNext(i.waitsOn, { you }), i.alt ? h('div', { class: 'attn-alt' }, `${i.action?.label ?? 'It'} ${i.alt}`) : ''),
       h('div', { class: 'attn-fix' }, fix(i)),
     );

@@ -34,6 +34,9 @@ import { canBack, canForward, goBack, goForward } from './navstack.js';
 import { allSchemes, closeReleases, isMember, opening, onReleasesRedraw, releasesPage, setReleasesPage } from './releases.js';
 import { statusPane } from './status.js';
 
+/** What is typed beside "Accept it over its line", per scheme and job. @type {Map<string, string>} */
+const acceptWhy = new Map();
+
 /**
  * What the Overview's blocks need of the open page: its Host load read, and the opened queue groups and runners row.
  * @typedef {{ host: HostLoad | null; queueOpen: Set<string>; toggleQueue: (id: string) => void; hostedOpen: boolean; toggleHosted: () => void; openPc: (host: string) => void; pool: CiPool | null; redraw: () => void; health: TestHealth | ReadFailed | null; tabHref: (tab: string) => string }} CiUi
@@ -231,7 +234,7 @@ function ciMainBlock(s) {
         s.accepted = [...was.accepted.filter((a) => a.job !== over.job), { job: over.job, size: over.size, by: 'you', at: Date.now(), ...(why ? { why } : {}) }];
         redo();
       },
-      send: () => api(`api/projects/${s.id}/ci/oversize-ok`, { method: 'POST', body: { job: over.job, why } }),
+      send: () => api(`api/projects/${s.id}/ci/oversize-ok`, { method: 'POST', body: { job: over.job, why } }).then(() => acceptWhy.delete(`${s.id}:${over.job}`)),
       undo: () => {
         s.problems = was.problems;
         s.accepted = was.accepted;
@@ -271,6 +274,14 @@ function ciMainBlock(s) {
   const acceptPart = (/** @type {CiProblem} */ x) => {
     if (!x.over) return '';
     const why = h('input', { type: 'text', class: 'ci-accept-why', placeholder: 'Why (optional)', maxlength: '400', 'aria-label': 'Why you accept it over its line' });
+    // The page redraws every 30 s: what's typed is kept per job, outside it.
+    const job = `${s.id}:${x.over.job}`;
+    why.value = acceptWhy.get(job) ?? '';
+    why.toggleAttribute('data-draft', !!why.value);
+    why.addEventListener('input', () => {
+      acceptWhy.set(job, why.value);
+      why.toggleAttribute('data-draft', !!why.value);
+    });
     const btn = h('button', { type: 'button', class: 'secondary' }, 'Accept it over its line');
     btn.onclick = () => accept(x, /** @type {HTMLInputElement} */ (why).value.trim());
     return h('span', { class: 'ci-detail-line ci-accept' }, why, ' ', btn);
@@ -296,8 +307,8 @@ function ciMainBlock(s) {
       w.skipped.length ? h('span', { class: 'ci-detail-line muted' }, `Green, but skipped ${w.skipped.join(', ')}, which ran in the verdict before it.`) : '',
     );
   };
-  const problem = (/** @type {CiProblem} */ x) =>
-    hueRow(
+  const problem = (/** @type {CiProblem} */ x) => {
+    const row = hueRow(
       { hue: x.quiet ? 'held' : 'danger', lead: x.quiet ? 'quiet' : 'rings' },
       h('strong', {}, x.title.replace(/^CI(, [^:]+)?: /, '')),
       fixPart(s, x),
@@ -307,6 +318,9 @@ function ciMainBlock(s) {
       // The line is always there, so a link arriving moves nothing (#992).
       x.fixTicket || x.noFix ? '' : h('span', { class: 'ci-detail-line ci-problem-link' }, x.link ? [h('span', { class: 'muted' }, x.link.kind === 'minion' ? 'Fix minion: ' : 'Heard by: '), h('a', { href: x.link.href }, x.link.label), x.link.closed ? h('span', { class: 'muted' }, ' (closed)') : ''] : ''),
     );
+    row.dataset.key = `${s.id}:${x.key}`; // keepView gives focus back to this red, not to whichever takes its place
+    return row;
+  };
   const [tone, word] = ring ? ['danger', `${ring} to fix`] : bad ? ['danger', `${bad} failing`] : going ? ['info', `${going} running`] : ok ? ['ok', 'Green'] : ['neutral', 'No verdict'];
   const hue = ring || bad ? 'danger' : going ? 'running' : quiet ? 'held' : 'done';
   const [row] = settingsRow(
@@ -944,7 +958,8 @@ export function releasesShell() {
     try {
       cache.set(id, await fetch(id));
     } catch {
-      cache.set(id, { error: true });
+      const had = cache.get(id);
+      if (!had || 'error' in /** @type {object} */ (had)) cache.set(id, /** @type {T} */ ({ error: true })); // a failed re-read keeps what it had
     }
     draw();
   };
@@ -1257,6 +1272,7 @@ export function releasesShell() {
   let tried = false;
   const refresh = poller(async () => {
     if (tried && !el.isConnected) return false;
+    if (tried && (tab === 'overview' || tab === 'health')) void readTab(); // test health is re-read with the rest
     tried = true;
     try {
       [ciRead, attnRead] = await Promise.all([readCi(), readAttention().catch(() => attnRead)]);

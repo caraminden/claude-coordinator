@@ -2,7 +2,7 @@
 // page on the right"): the panel lists them, standard audits then the scheme's own, each split by category, and a
 // row opens its page in the main pane at #/p/N/schedules/ID. The page leads with what it does, then its status.
 /** @import { View } from './types.js' */
-import { ago, api, h, icon, view } from './base.js';
+import { ago, api, h, icon, keepView, view } from './base.js';
 import { modelName } from './composer.js';
 import { emptyCard, hueRow, showFirst, statTiles, toneChip } from './look.js';
 import { settingsRow, settingsTabs, settingsTitle } from './settings.js';
@@ -268,11 +268,14 @@ function overview(schedules) {
 let waitingOnBlur = false;
 /** @type {number | null | undefined} */
 let drawnFor; // the schedule the page shows now: a redraw for the same one waits for a field being edited
-function drawPage() {
+/** @param {boolean} [own] */
+function drawPage(own) {
   if (!pageEl?.isConnected) return;
   // Fields save on change: a redraw under one in use drops the typed text and the focus (WP5, #1858), so it waits for the blur.
   const f = document.activeElement;
-  if (drawnFor === current && f && pageEl.contains(f) && f.matches('input, textarea, select')) {
+  const inUse = drawnFor === current && f && pageEl.contains(f) && f.matches('input, textarea, select');
+  // A select or checkbox holds no typing and gives no blur after a change, so its own save and refusal show at once.
+  if (inUse && !(own && f.matches('select, [type="checkbox"]'))) {
     if (!waitingOnBlur) {
       waitingOnBlur = true;
       // setTimeout: at blur the next field isn't focused yet, so the redraw would still drop its click
@@ -280,6 +283,7 @@ function drawPage() {
     }
     return;
   }
+  waitingOnBlur = false;
   drawnFor = current;
   const s = current && data?.schedules?.find((x) => x.id === current);
   const head = h(
@@ -290,7 +294,9 @@ function drawPage() {
     current ? h('a', { class: 'schedules-up', href: href(null) }, icon('back'), 'All schedules') : '',
   );
   const body = !data ? [loadingLine('Loading…')] : data.error ? [h('p', { class: 'error' }, data.error)] : s ? schedulePage(s) : current ? [emptyCard('No such schedule', 'It may have been deleted. Pick another from the list.', { mark: '?', hue: 'muted' })] : overview(data.schedules);
-  pageEl.replaceChildren(head, ...body);
+  const put = () => /** @type {HTMLElement} */ (pageEl).replaceChildren(head, ...body);
+  if (inUse) keepView(pageEl, put);
+  else put();
 }
 
 // ---------- state, saving and redraws ----------
@@ -305,9 +311,10 @@ let paneEl = null;
 let pageEl = null;
 let token = 0;
 
-function draw() {
+/** @param {boolean} [own] this person's own save, or its refusal */
+function draw(own) {
   drawPane();
-  drawPage();
+  drawPage(own);
 }
 
 /** @param {number} projectId */
@@ -489,12 +496,12 @@ function save(s, patch) {
     sets: `schedule-${Object.keys(patch).join()}:${s.id}`,
     apply: () => {
       Object.assign(s, patch);
-      draw();
+      draw(true);
     },
     send: () => api(`api/schedules/${s.id}`, { method: 'PATCH', body: patch }),
     undo: () => {
       Object.assign(s, was);
-      draw();
+      draw(true);
     },
     label: `change the schedule "${s.name}"`,
   });

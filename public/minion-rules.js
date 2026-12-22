@@ -468,10 +468,13 @@ export function pickers({ settingsRow, settingsHelp, saveProject, typedDraft }) 
     /** @type {{ set: string[], found: string[] | null } | null} */
     let cur = null;
     let failed = false;
+    let sent = 0;
     /** @param {string[]} next @param {string} what */
     const commit = (next, what) => {
       const was = cur;
+      const mine = ++sent;
       void optimistic({
+        key: `machine-needs:${p.id}`,
         sets: `machine-needs:${p.id}`,
         apply: () => {
           cur = { set: next, found: cur?.found ?? null };
@@ -485,6 +488,7 @@ export function pickers({ settingsRow, settingsHelp, saveProject, typedDraft }) 
         label: what,
       }).then(
         (/** @type {{ set: string[], found: string[] | null }} */ r) => {
+          if (mine !== sent) return; // a later change is on its way: this answer doesn't hold it yet
           // The server's answer: a need the repo still asks for stays, as found.
           cur = r;
           row.dispatchEvent(new Event('settings-refresh'));

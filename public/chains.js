@@ -159,6 +159,10 @@ function draw(projectId) {
           : [summary(chains), legend(), ...chains.map((ch) => chainCard(ch))];
   // Each chain's sideways scroll survives the rebuild, by its key.
   const sideways = new Map([...page.querySelectorAll('.chain-card')].map((card) => [/** @type {HTMLElement} */ (card).dataset.key, card.querySelector('.chain-flow')?.scrollLeft ?? 0]));
+  // The node with the keyboard focus gets it back below, which lights its trace again.
+  const on = document.activeElement;
+  const node = /** @type {HTMLElement | null | undefined} */ (page.contains(on) ? on?.closest('.chain-node') : null);
+  const held = node && { chain: /** @type {HTMLElement} */ (node.closest('.chain-card')).dataset.key, key: node.dataset.key };
   page.replaceChildren(head, ...body);
   for (const card of page.querySelectorAll('.chain-card')) {
     const x = sideways.get(/** @type {HTMLElement} */ (card).dataset.key);
@@ -169,6 +173,7 @@ function draw(projectId) {
   if (chains?.length) entered = true;
   requestAnimationFrame(() => {
     for (const flow of page.querySelectorAll('.chain-flow')) wire(/** @type {Flow} */ (flow));
+    if (held && document.activeElement === document.body) /** @type {HTMLElement | null} */ (page.querySelector(`.chain-card[data-key="${CSS.escape(String(held.chain))}"] .chain-node[data-key="${CSS.escape(String(held.key))}"]`))?.focus({ preventScroll: true });
     const hit = focus != null && page.querySelector('.chain-card.focus');
     if (hit && !scrolledToFocus) {
       scrolledToFocus = true;

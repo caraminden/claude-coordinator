@@ -323,6 +323,30 @@ for (const name of ['UI critic', 'Pre-ship review']) {
   });
 }
 
+test("an on/off switch pressed with its Edit form open doesn't make Save stale", { skip }, async () => {
+  const page = await reviews();
+  await page.eval(`openEdit('UI critic'), type('${BODY}', 'mine'), window.late = hold('PATCH api/projects/1/reviews/ui'), $('.rules-switch[data-slug=ui]').click(), press('Save'), late.open()`);
+  await waitFor(page, 'the save', `sets[1][0].body === 'mine'`);
+  assert.equal(await page.eval(`sets[1][0].enabled`), false, 'the switch holds');
+});
+
+test("a switch answered after someone else's save leaves Save refused", { skip }, async () => {
+  const page = await reviews();
+  await page.eval(`openEdit('UI critic'), type('${BODY}', 'mine'), Object.assign(sets[1][0], { version: 8, body: 'theirs' }), $('.rules-switch[data-slug=ui]').click()`);
+  await page.eval('drawn()');
+  await page.eval(`press('Save')`);
+  await waitFor(page, 'the refusal', `$('.rv-form .error')?.hidden === false`);
+  assert.equal(await page.eval(`sets[1][0].body`), 'theirs');
+});
+
+test("an earlier switch's answer leaves a panel name being typed", { skip }, async () => {
+  const page = await reviews();
+  await page.eval(`$('.rv-card').click()`);
+  await page.eval(`window.late = hold('PATCH api/projects/1/reviews/ui'), $('.rules-switch[data-slug=ui]').click(), $('input[list=rv-panels]').focus(), type('input[list=rv-panels]', 'loo'), late.open()`);
+  await page.eval('drawn()');
+  assert.deepEqual(await page.eval(`[document.activeElement === $('input[list=rv-panels]'), $('input[list=rv-panels]').value]`), [true, 'loo']);
+});
+
 // ---- SP10: late answers ----
 
 test('a list answered after a newer one leaves the newer one on the page', { skip }, async () => {

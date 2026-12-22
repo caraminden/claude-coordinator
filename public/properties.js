@@ -402,6 +402,25 @@ export async function renderSettingsCount() {
   }
 }
 
+/** @type {Registry | null} */
+let shown = null; // the registry the Properties page was drawn from
+let sending = 0; // changes to it on their way
+/** @type {Set<string>} */
+const adding = new Set();
+
+/** The registry as a review leaves it, shown before the server answers. */
+/** @param {Registry} reg @param {string} key @param {RegValue['value'] | undefined} value @param {string} action */
+function reviewed(reg, key, value, action) {
+  const k = reg.keys.find((x) => x.key === key);
+  if (!k) return;
+  if (value === undefined && action === 'reject') reg.keys = reg.keys.filter((x) => x !== k);
+  else if (action === 'reject' || action === 'merge') k.values = k.values.filter((v) => v.value !== value);
+  else {
+    if (value === undefined) Object.assign(k, { status: 'active', reviewed: true });
+    for (const v of k.values) if (value === undefined ? v.status !== 'archived' : v.value === value) Object.assign(v, { status: action === 'archive' ? 'archived' : 'active', reviewed: true });
+  }
+}
+
 const openProps = new Set(); // keys (and the new-key row) left open, across redraws
 
 export function onPropertiesChanged(/** @type {number | null} */ projectId) {
@@ -433,14 +452,15 @@ export function propertiesPage() {
 }
 
 let renderSeq = 0; // a draw whose read was answered after a newer draw began is dropped
-async function renderPropertiesPage() {
+/** @param {Registry | null} [given] the registry as a change on its way shows it */
+async function renderPropertiesPage(given) {
   const body = document.getElementById('props-body');
   if (!body) return;
   const mine = ++renderSeq;
   /** @type {Registry | null} */
   let reg;
   try {
-    reg = await loadProperties();
+    reg = given ?? (await loadProperties());
     if (mine !== renderSeq) return;
   } catch (err) {
     if (mine === renderSeq) body.replaceChildren(h('p', { class: 'muted' }, /** @type {Error} */ (err).message));
@@ -456,24 +476,69 @@ async function renderPropertiesPage() {
     return old && typing(old) ? old : build();
   };
   const NEW = '\0new-key';
-  // One status line for every render, so a kept form's errors still show.
-  const status = body.querySelector(':scope > p.props-status') ?? h('p', { class: 'muted small props-status', role: 'status' });
-  /** @type {(path: string, payload: unknown, done?: () => void) => Promise<string[] | null>} */
-  const run = async (path, payload, done) => {
-    status.textContent = '';
+  const pid = /** @type {View} */ (view).projectId;
+  shown = reg;
+  const redraw = () => renderPropertiesPage(shown);
+  /** Read the server's own copy again, once nothing else is on its way. */
+  const settle = () => {
+    if (sending) return;
+    forgetRegistry();
+    renderPropertiesPage();
+    renderSettingsCount();
+  };
+  /**
+   * One change to the registry: `apply` shows it at once, the request goes behind it, and a refusal puts it back.
+   * @param {string} label @param {string} path @param {unknown} payload @param {(reg: Registry) => void} apply
+   */
+  const change = (label, path, payload, apply) => {
+    /** @type {RegKey[]} */
+    let was = [];
+    const undo = () => {
+      if (shown) shown.keys = was;
+      redraw();
+    };
+    const sent = optimistic({
+      key: `properties:${pid}`,
+      label,
+      apply: () => {
+        sending++;
+        if (!shown) return;
+        was = structuredClone(shown.keys);
+        apply(shown);
+        redraw();
+      },
+      send: () => api(`api/projects/${pid}/properties/${path}`, { method: 'POST', body: payload }).finally(() => sending--),
+      undo,
+    });
+    return { sent, undo };
+  };
+  /**
+   * An add: a second press while it is on its way sends nothing, and warnings mean the server added nothing.
+   * @param {string} what @param {string} path @param {unknown} payload @param {(reg: Registry) => void} apply @param {() => void} done
+   * @returns {Promise<string[] | null>}
+   */
+  const addThen = async (what, path, payload, apply, done) => {
+    const id = `${pid}:${path}:${JSON.stringify(payload)}`;
+    if (adding.has(id)) return null;
+    const { sent, undo } = change(`add ${what}`, path, payload, (r) => {
+      adding.add(id);
+      apply(r);
+    });
     try {
-      const r = await api(`api/projects/${/** @type {View} */ (view).projectId}/properties/${path}`, { method: 'POST', body: payload });
-      if (r.warnings?.length) return r.warnings;
-      done?.();
-      forgetRegistry();
-      renderPropertiesPage();
-      renderSettingsCount();
-    } catch (err) {
-      status.textContent = /** @type {Error} */ (err).message;
-    }
+      const r = await sent.finally(() => adding.delete(id));
+      if (r.warnings?.length) {
+        undo();
+        return r.warnings;
+      }
+      done();
+      settle();
+    } catch {} // undone, and the toast said why
     return null;
   };
-  const review = (/** @type {RegKey} */ k, /** @type {RegValue | null} */ v, /** @type {string} */ action, extra = {}) => run('review', { key: k.key, value: v?.value, action, ...extra });
+  const review = (/** @type {RegKey} */ k, /** @type {RegValue | null} */ v, /** @type {string} */ action, extra = {}) => {
+    const { sent } = change(`${action} ${v ? `${k.key}: ${v.value}` : k.key}`, 'review', { key: k.key, value: v?.value, action, ...extra }, (r) => reviewed(r, k.key, v?.value, action));
+    sent.then(settle, () => {});
+  };
   const btn = (/** @type {string} */ label, /** @type {string} */ title, /** @type {() => unknown} */ onclick) => h('button', { type: 'button', class: 'secondary small', title, onclick }, label);
 
   const keyBlock = (/** @type {RegKey} */ k) => {
@@ -529,7 +594,14 @@ async function renderPropertiesPage() {
             },
           ],
         };
-        const warnings = await run('values', payload, () => form.reset());
+        const [{ value: name, aliases: also }] = payload.values;
+        const warnings = await addThen(
+          `${k.key}: ${name}`,
+          'values',
+          payload,
+          (r) => r.keys.find((x) => x.key === k.key)?.values.push(/** @type {RegValue} */ ({ value: name, aliases: also, status: 'active', reviewed: true, created_by: 'you', description: '' })),
+          () => form.reset(),
+        );
         warn.replaceChildren(...(warnings ? [h('span', {}, warnings.join(' ')), btn('Add anyway', 'It really is different', () => add(true))] : []));
       };
       const form = h(
@@ -594,7 +666,14 @@ async function renderPropertiesPage() {
     const global = h('input', { type: 'checkbox' });
     const warn = h('div', { class: 'pv-warn' });
     const add = async (/** @type {boolean} */ force) => {
-      const warnings = await run('keys', { key: key.value.trim(), label: label.value, description: description.value, value_kind: kind.value, multi: multi.checked, global: global.checked, force }, () => form.reset());
+      const made = { key: key.value.trim(), label: label.value, description: description.value, value_kind: kind.value, multi: multi.checked, global: global.checked, force };
+      const warnings = await addThen(
+        made.key,
+        'keys',
+        made,
+        (r) => r.keys.push(/** @type {RegKey} */ (/** @type {unknown} */ ({ ...made, status: 'active', scope: made.global ? 'global' : 'project', values: [], created_by: 'you' }))),
+        () => form.reset(),
+      );
       warn.replaceChildren(...(warnings ? [h('span', {}, warnings.join(' ')), btn('Add anyway', 'It really is different', () => add(true))] : []));
     };
     const form = h(

@@ -105,6 +105,9 @@ export function openBroken() {
   brokenOpen = true;
 }
 
+let reads = 0;
+let drawn = 0;
+
 /** Fetch Home again (a burst of news fetches once). */
 export function refreshHomeSoon() {
   clearTimeout(timer);
@@ -113,9 +116,12 @@ export function refreshHomeSoon() {
 
 export async function refreshHome() {
   if (!view?.home) return;
+  const mine = ++reads;
   // Its time zone rides along, for the night hold on its person's machine notices (friends' PCs F2): kept only when it changes.
   const got = await api(`api/home?tz=${encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone)}`).catch(() => null);
-  if (!view?.home) return;
+  // Two reads overlap: the older answer, landing last, must not draw over the newer (as inbox.js).
+  if (!view?.home || mine < drawn) return;
+  drawn = mine;
   failed = !got;
   if (!got) return void drawPanel();
   data = { ...got, me };

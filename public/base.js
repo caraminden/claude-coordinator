@@ -114,7 +114,14 @@ export function keepView(root, build) {
   /** @param {number[]} path @returns {HTMLElement | null | undefined} */
   const at = (path) => /** @type {HTMLElement | null | undefined} */ (path.reduce((/** @type {Element | null | undefined} */ n, i) => n?.children[i], root)); // the nodes this walks are the page's own elements
   const a = /** @type {HTMLElement | null} */ (document.activeElement);
-  const focus = a && a !== root && root.contains(a) ? { path: place(a), tag: a.tagName } : null;
+  // A node in a list that shifts is found by the nearest data-key around it, not by where it sat.
+  const held = a && a !== root && root.contains(a) ? a : null;
+  const keyed = /** @type {HTMLElement | null | undefined} */ (held?.closest('[data-key]'));
+  const key = keyed && keyed !== root && root.contains(keyed) ? keyed.dataset.key : undefined;
+  const focus = held ? { path: place(held), tag: held.tagName } : null;
+  /** @type {number[]} */
+  const inside = [];
+  for (let n = /** @type {Element | null} */ (held); key !== undefined && n && n !== keyed; n = n.parentElement) inside.unshift([.../** @type {Element} */ (n.parentElement).children].indexOf(n));
   const scrolls = [.../** @type {NodeListOf<HTMLElement>} */ (root.querySelectorAll('*'))].filter((n) => n.scrollTop || n.scrollLeft).map((n) => /** @type {[number[] | null, number, number, string]} */ ([place(n), n.scrollTop, n.scrollLeft, n.tagName]));
   build();
   for (const [path, top, left, tag] of scrolls) {
@@ -124,8 +131,12 @@ export function keepView(root, build) {
       n.scrollLeft = left;
     }
   }
-  const n = focus?.path && at(focus.path);
-  if (n && n.tagName === focus.tag && n !== document.activeElement) n.focus({ preventScroll: true });
+  const same = key === undefined ? null : [.../** @type {NodeListOf<HTMLElement>} */ (root.querySelectorAll('[data-key]'))].find((x) => x.dataset.key === key);
+  /** @type {Element | null | undefined} */
+  let moved = same;
+  for (const i of inside) moved = moved?.children[i];
+  const n = key === undefined ? focus?.path && at(focus.path) : /** @type {HTMLElement | null | undefined} */ (moved);
+  if (n && n.tagName === focus?.tag && n !== document.activeElement) n.focus({ preventScroll: true });
 }
 
 /**

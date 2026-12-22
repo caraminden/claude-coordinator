@@ -59,7 +59,11 @@ function scheme(name = 'Genesis Tree') {
     by: APP_NAME,
     dataDir: root,
   });
-  const schedule = (title: string, extra: object = {}, projectId = project.id) => store.schedules.create({ project_id: projectId, name: title, cron: '0 9 * * *', brief: 'Look', type: 'chore', created_by: 'Cara', model: 'claude-sonnet-5-6', effort: 'low', ...extra } as Parameters<typeof store.schedules.create>[0]);
+  const schedule = (title: string, extra: object = {}, projectId = project.id) => {
+    const s = store.schedules.create({ project_id: projectId, name: title, cron: '0 9 * * *', brief: 'Look', type: 'chore', created_by: 'Cara', model: 'claude-sonnet-5-6', effort: 'low', ...extra } as Parameters<typeof store.schedules.create>[0]);
+    store.db.prepare('UPDATE schedules SET created_at = created_at - 1000 WHERE id = ?').run(s.id); // a minion made in the same ms wouldn't count for its trigger
+    return store.schedules.get(s.id)!;
+  };
   const due = (id: number, at: number) => store.db.prepare('UPDATE schedules SET next_run_at = ? WHERE id = ?').run(at, id);
   const queue = (id: number) => store.getSetting<{ msgs?: unknown[]; held?: unknown[]; paused?: unknown[]; resumeHeld?: true }>(`minion-queue:${id}`) ?? {};
   const idle = (id: number) => until('the turn to end', async () => !runner.isRunning(id));
@@ -309,6 +313,20 @@ test("a person's click gets through a pause: a file comment, a sent go, an Unsea
   assert.ok(runner.unpark(c, 'Alex', 'Alex'));
   await until('all three turns', () => promptCount() === before + 3);
   await Promise.all([a, b, c].map(idle));
+});
+
+test("a person's /fresh runs while paused, and the one Citadel starts by itself waits", async () => {
+  const { store, runner, project, ticket, idle } = scheme();
+  const [own, auto] = ['Own', 'Auto'].map((n) => ticket(n).id);
+  for (const id of [own, auto]) store.updateTicket(id, { session_id: `s-${id}` });
+  pauseScheme(store, runner, project.id, 'Alex');
+  const before = promptCount();
+  assert.equal(runner.requestFresh(auto, 'idle a day', true), null);
+  assert.equal(runner.requestFresh(own, 'Alex asked'), null);
+  await until('the handoff turn', () => promptCount() > before);
+  await idle(own);
+  assert.equal(promptCount(), before + 1);
+  assert.match(lastPrompt(), /Alex asked/);
 });
 
 test('a pause that lands while a scheduled run is being started makes no minion', async () => {

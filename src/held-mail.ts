@@ -10,10 +10,12 @@ import type { EventRow, Project, Store, TicketFields } from './db.ts';
 import type { ChangeBy } from './db/wait-records.ts';
 import type { Lanes } from './lanes.ts';
 import type { ClaudeEvent, ContentBlock } from './claude-events.ts';
+import type { FreshState } from './fresh.ts';
 import { startHoldKey, START_HOLD_PREFIX, startNote } from './minion-budget.ts';
 import { type MinionQueue, QUEUE_PREFIX } from './minion-queue.ts';
 import { sleepKey, type Sleep } from './needs.ts';
 import { schemePause } from './scheme-pause.ts';
+import { freshKey } from './turn-keys.ts';
 import type { QueuedMessage } from './turn-messages.ts';
 
 /** How many of a thread's newest replies and messages strike_text searches for the quote (#622). */
@@ -163,7 +165,8 @@ export class HeldMail {
     if (scheme === undefined || !schemePause(this.d.store, scheme)) return false;
     const { queue } = this.d;
     let changed = queue.shelve(ticketId);
-    const holds = !queue.size(ticketId);
+    const fresh = this.d.store.getSetting<FreshState>(freshKey(ticketId)); // one a person asked for runs now, Citadel's own waits
+    const holds = !queue.size(ticketId) && (!fresh || !!fresh.auto);
     if (holds && resume && queue.holdResume(ticketId, true)) {
       this.d.emit(ticketId, 'note', { text: 'Ready to carry on, but the scheme is paused: it goes on after Resume. A message here starts it sooner.' });
       changed = true;

@@ -31,8 +31,8 @@ export interface CatchUp {
   by: string;
   runs: MissedRun[];
   messages: HeldFor[];
-  /** Cards that wait on people again, by the minion they are on. */
-  cards: { number: number | null; title: string; event: number; to?: string }[];
+  /** Cards that wait on people again, by the minion they are on; `at` is when each was asked. */
+  cards: { number: number | null; title: string; event: number; at: number; to?: string }[];
   /** A kit change went out to other schemes meanwhile; this one gets it with the next. */
   kit: boolean;
 }

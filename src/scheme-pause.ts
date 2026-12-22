@@ -27,7 +27,7 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 /** The catch-up in one line, for the note's text (what a Taskmaster reads, and a page from before the card existed shows). */
 export function catchUpLine(c: CatchUp): string {
   const n = c.messages.reduce((sum, m) => sum + m.count, 0);
-  const held = [c.runs.length && `${plural(c.runs.length, 'scheduled run')} missed`, n && `${plural(n, 'message')} held`, c.cards.length && `${plural(c.cards.length, 'card')} waiting again`, c.kit && 'a kit sync held'].filter(Boolean);
+  const held = [c.runs.length && `${plural(c.runs.length, 'schedule')} missed a run`, n && `${plural(n, 'message')} held`, c.cards.length && `${plural(c.cards.length, 'card')} waiting again`, c.kit && 'a kit sync held'].filter(Boolean);
   return `${c.by} resumed this scheme. ${c.pausedBy} paused it ${pacific(c.from)}. ${held.length ? `Meanwhile: ${held.join(', ')}.` : 'Nothing was held.'}`;
 }
 
@@ -69,7 +69,7 @@ export function resumeScheme(store: Store, runner: PauseRunner, projectId: numbe
     cards: store
       .openCards(projectId)
       .filter((e) => store.getTicket(e.ticket_id)?.state !== 'parked' && !store.getSetting(sleepKey(e.ticket_id)))
-      .map((e) => ({ ...name(e.ticket_id), event: e.id, ...(JSON.parse(e.data).to ? { to: JSON.parse(e.data).to as string } : {}) })),
+      .map((e) => ({ ...name(e.ticket_id), event: e.id, at: e.created_at, ...(JSON.parse(e.data).to ? { to: JSON.parse(e.data).to as string } : {}) })),
     kit: kitAt !== null && kitAt > pause.at,
     runs: store.schedules.passPause(projectId, ONE_OFF_GAP_MS, now),
   };

@@ -3,7 +3,7 @@
 // it in the scheme list, and the catch-up card a resume leaves in the Taskmaster's chat. The server's half: src/scheme-pause.ts.
 import { api, h, icon, me, pacificDate, pacificStamp, view } from './base.js';
 import { redrawHidden, refreshSchemes } from './hidden.js';
-import { emptyCard, hueRow, showFirst, statTiles } from './look.js';
+import { emptyCard, hueRow, showFirst, statTiles, toneChip } from './look.js';
 import { settingsTabs, settingsTitle } from './settings.js';
 import { threadRefs } from './core.js';
 import { optimistic } from './ui/optimistic.js';
@@ -198,14 +198,14 @@ export function catchUpCard(eventId, c) {
     nothing
       ? emptyCard('Nothing was held', 'No run came due and nobody wrote, so it carries on where it was.')
       : statTiles(
-          [String(c.runs.length), `${c.runs.length === 1 ? 'run' : 'runs'} missed`, c.runs.length ? 'waiting' : 'done'],
+          [String(c.runs.length), `${c.runs.length === 1 ? 'schedule' : 'schedules'} missed a run`, c.runs.length ? 'waiting' : 'done'],
           [String(n), `${n === 1 ? 'message' : 'messages'} held`, n ? 'held' : 'done'],
           [String(c.cards.length), `${c.cards.length === 1 ? 'card waits' : 'cards wait'} again`, c.cards.length ? 'accent' : 'done'],
         ),
     group(
       'Missed runs',
       c.runs.map((r) => missedRow(r, eventId, Date.now() - c.to < DAY)),
-      'runs',
+      'schedules',
       repeats ? 'Repeating ones wait for their next time, so they don’t all start at once.' : undefined,
     ),
     group('Arrived meanwhile, read now', c.messages.map(heldFor), 'chats'),
@@ -217,6 +217,7 @@ export function catchUpCard(eventId, c) {
           { class: 'catchup-card', href: `#/p/${/** @type {NonNullable<typeof view>} */ (view).projectId}${card.number == null ? '' : `/t/${card.number}`}?e=${card.event}` },
           h('b', {}, card.number == null ? card.title : `#${card.number} ${card.title}`),
           card.to ? h('span', { class: 'muted' }, `for ${card.to}`) : null,
+          card.at > c.from ? toneChip('New', 'info') : null, // asked during the pause; the rest waited before it
           icon('forward'),
         ),
       ),

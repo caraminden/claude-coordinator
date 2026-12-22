@@ -197,7 +197,7 @@ export function renderSchemesShelf() {
         'details',
         { class: 'hidden-schemes', open: hiddenOpen },
         h('summary', {}, `Hidden (${hidden.length})`),
-        hidden.map((p) => row(p, h('button', { type: 'button', class: 'scheme-hide', title: `Show ${p.name} in your lists again`, onclick: () => setHidden(p, false) }, 'Unhide'))),
+        hidden.flatMap((p) => [row(p, h('button', { type: 'button', class: 'scheme-hide', title: `Show ${p.name} in your lists again`, onclick: () => setHidden(p, false) }, 'Unhide')), pausedLine(p)]),
       )
     : null;
   folded?.addEventListener('toggle', () => (hiddenOpen = folded.open));

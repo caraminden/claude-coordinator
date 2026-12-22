@@ -135,6 +135,10 @@ seen working on real hardware gets an entry there, committed with the change, as
 header says. The reply and the PR's "not verified" name those entry numbers, where a bare "not
 run in-game" or "not run on a real machine" would leave the debt unseen.
 
+What only a person can try (their PC, a game, a phone) goes to them as a card, never as steps typed in
+the reply: two steps or more is one `ask_steps` card (each step with what to do and what they should
+see, `unblocks` naming the minions that wait on it), a single step an `ask_question` card.
+
 ## 4. Label the risk
 
 You set the label, not the Grunt; take the highest row that matches what the final diff does.

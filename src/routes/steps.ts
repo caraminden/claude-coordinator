@@ -4,9 +4,38 @@ import { optionImageProblem } from '../artifacts.ts';
 import { postCard } from '../ci-armed.ts';
 import { cardHref } from '../card-links.ts';
 import { afterAllWrites, HttpError, json, readJson, str, ticketView, type Route } from '../http.ts';
-import { carryOn, cleanSteps, currentStep, markStep, MAX_STEPS, stepsText, type Steps } from '../step-card.ts';
+import { currentStep, MAX_STEPS, type Step, type StepResult, type Steps, stepsText } from '../step-card.ts';
 import { IMAGE_CAP, messageFiles, savedImages, saveImages, ticketRoots } from './files.ts';
 import { addressee, deliverAnswer, personWrote, untaggedFence } from './tickets.ts';
+
+/** The steps a call sent, checked; `room` is how many fit. */
+function cleanSteps(raw: unknown, untagged: (text: string) => boolean, room = MAX_STEPS): Step[] {
+  if (!Array.isArray(raw) || raw.length < 1 || raw.length > room) throw new HttpError(400, `steps must be a list of 1 to ${room} steps`);
+  return raw.map((r: Record<string, unknown> | null, i) => {
+    const n = `Step ${i + 1}`;
+    if (!r || typeof r !== 'object') throw new HttpError(400, `${n} must be an object`);
+    const step: Step = { title: str(r.title, `${n} title`, 100), do: str(r.do, `${n} do`, 2000), see: str(r.see, `${n} see`, 500) };
+    if (untagged(step.do) || untagged(step.see)) throw new HttpError(400, `${n} has a code block with no tag: tag it with where it runs (\`\`\`powershell-admin, \`\`\`wsl, …)`);
+    if (r.image != null && r.image !== '') step.image = str(r.image, `${n} image`, 1000);
+    return step;
+  });
+}
+
+/** The steps of a card that carries on from `old`: what worked stays ticked, and `rest`, when given, replaces the steps from there on. */
+function carryOn(old: Steps, rest: Step[] | null): Step[] {
+  const at = currentStep(old);
+  if (at >= old.list.length) throw new HttpError(409, 'Every step on that card worked: post a new one without continues');
+  return [...old.list.slice(0, at), ...(rest ?? old.list.slice(at).map(({ worked: _w, off: _o, ...s }) => s))];
+}
+
+/** `steps` with step `i` marked, or the HttpError that says why it can't be. */
+function markStep(steps: Steps, i: unknown, mark: { worked: StepResult } | { off: StepResult & { note?: string } }): Steps {
+  const at = currentStep(steps);
+  if (typeof i !== 'number' || !Number.isInteger(i) || i < 0 || i >= steps.list.length) throw new HttpError(400, 'No such step');
+  if (i < at) throw new HttpError(409, `${steps.list[i].worked!.by} already ticked step ${i + 1}`);
+  if (i > at) throw new HttpError(409, `Step ${at + 1} comes first`);
+  return { ...steps, list: steps.list.map((s, j) => (j === i ? { ...s, ...mark } : s)) };
+}
 
 export const stepRoutes: Route[] = [
   {

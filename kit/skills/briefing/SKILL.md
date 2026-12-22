@@ -46,7 +46,7 @@ goes on working out what was meant. Eight parts, in this order, cut that down.
    **A proof on real hardware** (a Windows PC, a VM, a person's desktop) starts after the change it
    proves: `start_after` on its minion or Plot. Its Done when names the machine and each capability
    the step needs (Hyper-V, admin, a clean PC, a console), checked against that machine's notes, and
-   lists every by-hand step, which its first turn posts as one card. Four proof minions took 76 of an
+   lists every by-hand step, which its first turn posts as one card (`ask_steps` for two steps or more). Four proof minions took 76 of an
    effort's 153 turns: one proved an agent before it was live, one was sent to a pooled box with no
    Hyper-V or admin (Nov 29 to Dec 2).
 4. **Already shipped on this**: what git (`git log main --grep`, the paths in play) and the minions

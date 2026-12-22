@@ -91,6 +91,10 @@ Code: `ask_question`, `question`
 A card with Approve and Revise that only a person can approve, for a plan heard before any code.
 Code: `propose_plan`
 
+**Steps card**:
+A card that walks a person through a test by hand, one step open at a time, each with Worked and Something's off.
+Code: `ask_steps`, a `question` with `steps`
+
 **Choices page**:
 A page of mock-ups or options people pick on, opened from a card; its Send answers the card.
 Code: `mock.picks`, `mock.boards`

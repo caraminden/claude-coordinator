@@ -2,9 +2,10 @@
 // Cara, 2026-11-29, picked "Machines fix themselves": "a friend's PC nobody watches recovers on its own and tells its owner
 // when it can't"). A friend never opens the Machines page, so its dot never reaches them: this does, by push to the
 // owner's own devices and a line in Home's "Broken now" strip, never through a scheme, its CI alerts or a Taskmaster.
-//   - Six cases, each from facts the server already has: away while a role was on, at the sign-in screen with the
-//     Windows screen on (F1), free disk under the pool's floor (F3), a role's daily check failed, its agent connecting
-//     again and again, and a second copy on its token (F1).
+//   - Seven cases, each from facts the server already has: away while a role was on, at the sign-in screen with the
+//     Windows screen on (F1), free disk under the pool's floor (F3), a role's daily check failed, a ship's new build
+//     images that stopped its Builds until its owner presses Set up (#2794), its agent connecting again and again, and a
+//     second copy on its token (F1).
 //   - One notice per spell: a case opens a spell, the spell sends once (after its grace, so a blip says nothing), and it
 //     clears when the case is fixed. A case back within NOTICE.reopenMs of its clear is the same spell and sends nothing.
 //   - Held from 22:00 to 08:00 in the owner's time zone (their browser's, saved when it subscribes to push): the push
@@ -18,7 +19,7 @@ import type { Machine, Store } from './db.ts';
 import { ROLE_NAMES, type Role } from './machine-roles.ts';
 import { ZONE } from './pacific.ts';
 import type { PushMessage } from './push.ts';
-import { isSetupRole, type Run, type SetupRole, storedRun } from './role-setup.ts';
+import { CHECK_BY, imagesChanged, imagesMissing, isSetupRole, type Run, type SetupRole, storedRun } from './role-setup.ts';
 import { boxKey, type BoxSetting, boxStatus } from './test-box.ts';
 
 /** box-host.ps1's words when the box refuses the PC's saved password (#2581). */
@@ -37,7 +38,7 @@ export const NOTICE = {
    * How long a case holds before it sends: a sign-in a minute after a restart, or a copy kept off once, says nothing. A
    * failed check waits out its retry (checkRetryMs, and its run), so only one that fails twice says so.
    */
-  graceMs: { away: 0, signin: 15 * MIN, disk: 10 * MIN, check: 90 * MIN, restarts: 0, copies: 10 * MIN } as Record<NoticeKind, number>,
+  graceMs: { away: 0, signin: 15 * MIN, disk: 10 * MIN, check: 90 * MIN, images: 0, restarts: 0, copies: 10 * MIN } as Record<NoticeKind, number>,
   /** A case back this soon after its clear is the same spell. */
   reopenMs: 30 * MIN,
   /** Pushes wait from `from` to `to` o'clock in the owner's time zone. */
@@ -52,11 +53,8 @@ export const NOTICE = {
   checkRetryMs: HOUR,
 } as const;
 
-/** Who a daily check's run names: its card reads "Tested by the daily check 3 hours ago." */
-export const CHECK_BY = 'the daily check';
-
-export type NoticeKind = 'away' | 'signin' | 'disk' | 'check' | 'restarts' | 'copies';
-export const NOTICE_KINDS: readonly NoticeKind[] = ['away', 'signin', 'disk', 'check', 'restarts', 'copies'];
+export type NoticeKind = 'away' | 'signin' | 'disk' | 'check' | 'images' | 'restarts' | 'copies';
+export const NOTICE_KINDS: readonly NoticeKind[] = ['away', 'signin', 'disk', 'check', 'images', 'restarts', 'copies'];
 /** One case open now, in the words the owner reads. */
 export interface Case {
   kind: NoticeKind;
@@ -90,6 +88,8 @@ export interface NoticeFacts {
   diskLow: string | null;
   /** The roles whose last run is a daily check that failed. */
   failed: { role: Role; why: string | null }[];
+  /** Its Builds role lacks this release's build images, so it gets no build jobs until its owner presses Set up. */
+  imagesOld?: boolean;
   /** Its agent's connects in the last NOTICE.reconnectWindowMs, not counting its first since this server started. */
   reconnects: number;
   /** A second copy on its token, kept off, that its owner hasn't picked between (F1). */
@@ -129,6 +129,7 @@ export function casesOf(f: NoticeFacts, tz: string): Case[] {
     const why = f.failed.length === 1 && f.failed[0]!.why ? `: ${f.failed[0]!.why}` : '';
     out.push({ kind: 'check', title: `${f.name} failed its daily check`, body: `${listOf(f.failed.map((r) => ROLE_NAMES[r.role]))} didn't pass${why}. Its card shows each step; press Test there once it's fixed.` });
   }
+  if (f.imagesOld) out.push({ kind: 'images', title: `${f.name}: build images changed, press Set up`, body: `It doesn't have Citadel's new build images, so it gets no build jobs until it does. Press Set up under ${ROLE_NAMES.builds} on its card.` });
   if (f.reconnects >= NOTICE.reconnects) {
     out.push({ kind: 'restarts', title: `${f.name}'s agent keeps restarting`, body: `It connected again ${f.reconnects} times in the last ${NOTICE.reconnectWindowMs / MIN} minutes. Check that PC's network, or restart it.` });
   }
@@ -226,7 +227,9 @@ export const spellsKey = (machineId: number) => `machine-notices:${machineId}`;
 export const forgetNotices = (store: Pick<Store, 'deleteSetting'>, machineId: number) => store.deleteSetting(spellsKey(machineId));
 
 /** Whether a role's last run is a daily check that failed (not one cut off by a restart). */
-const checkFailed = (run: Run | null) => !!run && run.by === CHECK_BY && run.done !== null && run.ok === false && !run.interrupted;
+const checkFailed = (run: Run | null) => !!run && run.by === CHECK_BY && run.done !== null && run.ok === false && !run.interrupted && !needsImages(run);
+/** Whether only a Set up brings its Builds back: a ship changed the images, or a Test found one missing. */
+const needsImages = (run: Run | null) => imagesChanged(run) || imagesMissing(run);
 
 export interface NoticeDeps {
   store: Store;
@@ -316,6 +319,7 @@ export class MachineNotices {
       box: this.boxOf(m),
       diskLow: this.d.diskLow(m.id),
       failed,
+      imagesOld: on.includes('builds') && needsImages(storedRun(this.d.store, m.id, 'builds')),
       reconnects: this.d.reconnects(m.id, now - NOTICE.reconnectWindowMs),
       copy: this.d.copy(m.id),
       now,
@@ -354,7 +358,8 @@ export class MachineNotices {
       if (!r.on || !isSetupRole(r.role)) continue;
       const run = storedRun(this.d.store, m.id, r.role);
       // Never set up, still running, or a Set up that failed: that's its owner's to press, not a check's to repeat.
-      if (!run || run.done === null || !(run.ok || run.by === CHECK_BY || run.interrupted)) continue;
+      // Nor on images a ship changed: its Test can't pull them.
+      if (!run || run.done === null || imagesChanged(run) || !(run.ok || run.by === CHECK_BY || run.interrupted)) continue;
       const every = run.ok ? NOTICE.checkEveryMs : NOTICE.checkRetryMs;
       if (now - run.done < every || now - (this.refused.get(`${m.id}:${r.role}`) ?? 0) < NOTICE.checkRetryMs) continue;
       try {

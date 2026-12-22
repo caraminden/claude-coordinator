@@ -7,9 +7,9 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { Store } from '../src/db.ts';
 import { MachineRelay } from '../src/machines.ts';
-import { type Case, CHECK_BY, casesOf, MachineNotices, NOTICE, type NoticeDeps, type NoticeFacts, quietAt, quietEnds, savePersonTz, personTz, step } from '../src/machine-notices.ts';
+import { type Case, casesOf, MachineNotices, NOTICE, type NoticeDeps, type NoticeFacts, quietAt, quietEnds, savePersonTz, personTz, step } from '../src/machine-notices.ts';
 import type { PushMessage } from '../src/push.ts';
-import type { Run } from '../src/role-setup.ts';
+import { buildImages, CHECK_BY, RoleSetups, type RoleSetupDeps, type Run } from '../src/role-setup.ts';
 import { boxKey, setBoxStatus } from '../src/test-box.ts';
 
 const MIN = 60_000;
@@ -433,4 +433,80 @@ test("a box's cause is read from its PC's box status: the saved-password refusal
   setBoxStatus(w.m.id, { state: 'failed', text: "This PC's saved password for the box doesn't work in it: was it changed inside the box?", at: AFTERNOON });
   assert.deepEqual(factsOf().box, { host: 'amy-pc', cause: 'password' });
   assert.equal(w.notices.facts(w.m, AFTERNOON).box, null, 'its PC is no box');
+});
+
+/** A PC with Builds on whose last run is `run`, and a boot: RoleSetups looks at each kept run as the server starts. */
+function buildsWorld(last: Partial<Run>) {
+  const w = world();
+  w.s.here = true;
+  const kept = () => w.store.machineRoles(w.m.id).find((r) => r.role === 'builds')!.setup!.run as Run;
+  const keep = (o: Partial<Run>) => w.store.setMachineRole(w.m.id, 'builds', { on: true, projects: [w.scheme.id], setup: { run: run({ role: 'builds', done: AFTERNOON - 48 * HOUR, ...o }) } });
+  keep(last);
+  const boot = (buildImages?: string) => new RoleSetups({ store: w.store, now: () => w.s.now, changed: () => {}, ...(buildImages === undefined ? {} : { buildImages }) } as Partial<RoleSetupDeps> as RoleSetupDeps);
+  const home = () => w.notices.lines({ name: 'Amy', uid: w.amy.id }).map((l) => l.what);
+  return { ...w, kept, keep, boot, home };
+}
+const OLD = { ...buildImages().images, rust: `ghcr.io/caraminden/citadel-build-rust@sha256:${'0'.repeat(64)}` };
+const CHANGED = 'amy-pc: build images changed, press Set up';
+
+test('build images a ship changed: one push and a Home line that say press Set up, no daily check, and Set up clears it (#2794)', async () => {
+  // Whoever ran it last: the daily check's own runs must not read "failed its daily check".
+  for (const by of ['Amy', CHECK_BY]) {
+    const w = buildsWorld({ by, images: OLD });
+    w.boot();
+    await w.notices.sweep();
+    assert.deepEqual(
+      w.pushes.map((p) => p.msg.title),
+      [CHANGED],
+    );
+    assert.match(w.pushes[0]!.msg.body, /Press Set up under Builds on its card/);
+    assert.deepEqual(w.home(), [CHANGED]);
+    assert.equal(w.store.roleGrants(w.m.id, 'builds', w.scheme.id), false, 'still no build jobs');
+    // Later sweeps and boots say nothing more, and never start a Test, which can't pull.
+    for (let i = 0; i < 3; i++) {
+      w.s.now += NOTICE.checkRetryMs;
+      w.boot();
+      await w.notices.sweep();
+    }
+    assert.equal(w.pushes.length, 1);
+    assert.deepEqual(w.tests, []);
+    w.keep({ kind: 'setup', done: null, ok: null, images: buildImages().images });
+    await w.notices.sweep();
+    assert.deepEqual(w.home(), []);
+  }
+});
+
+test('a PC an earlier ship stopped gets the notice once, also when an hourly Test has since written over the reason (#2794)', async () => {
+  const stopped = [
+    { images: OLD, why: "Citadel's build images changed since this Set up: press Set up again to pull the new ones." },
+    { by: CHECK_BY, images: buildImages().images, why: "citadel-build-rust isn't pulled on this PC: press Set up." },
+  ];
+  for (const o of stopped) {
+    const w = buildsWorld({ ok: false, ...o });
+    w.boot();
+    await w.notices.sweep();
+    w.s.now += MIN;
+    await w.notices.sweep();
+    assert.deepEqual(
+      w.pushes.map((p) => p.msg.title),
+      [CHANGED],
+    );
+  }
+});
+
+test('new images stop a run cut off by the restart or a failed daily check too, never one its owner saw fail; a list that cannot be read stops nobody (#2794)', () => {
+  const after = (o: Partial<Run>, images?: string) => {
+    const w = buildsWorld({ images: OLD, ...o });
+    w.boot(images);
+    return w.kept();
+  };
+  const cut = after({ done: null, ok: null });
+  assert.match(cut.why!, /build images changed/);
+  assert.equal(cut.done, AFTERNOON);
+  assert.equal(cut.interrupted, undefined);
+  assert.match(after({ ok: false, interrupted: true, why: 'Citadel restarted' }).why!, /build images changed/);
+  assert.match(after({ ok: false, by: CHECK_BY, why: 'podman hung' }).why!, /build images changed/);
+  assert.equal(after({ ok: false, why: 'WSL is missing' }).why, 'WSL is missing');
+  assert.equal(after({ done: null, ok: null, images: buildImages().images }).interrupted, true, 'the same images: only cut off');
+  assert.equal(after({}, 'not json').ok, true);
 });

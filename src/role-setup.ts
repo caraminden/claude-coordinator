@@ -136,6 +136,15 @@ export const shippedImages = (text?: string) => {
   }
 };
 
+/** Who a daily check's run names (src/machine-notices.ts): its card reads "Tested by the daily check 3 hours ago." */
+export const CHECK_BY = 'the daily check';
+/** Why a ship that changed the build images stopped a PC. Saved runs are known by it (imagesChanged): reworded, keep matching this one too. */
+const IMAGES_CHANGED = "Citadel's build images changed since this Set up: press Set up again to pull the new ones.";
+/** Whether a ship's new build images stopped this Builds run's PC. Only a Set up pulls them, so a Test can't fix it. */
+export const imagesChanged = (run: Run | null) => run?.role === 'builds' && run.ok === false && run.why === IMAGES_CHANGED;
+/** Whether a Builds Test found an image missing (public/role-setup-agent.mjs's words): the same fix, Set up. */
+export const imagesMissing = (run: Run | null) => run?.role === 'builds' && run.kind === 'test' && run.ok === false && / isn't pulled on this PC: press Set up\.$/.test(run.why ?? '');
+
 export const isSetupRole = (v: unknown): v is SetupRole => typeof v === 'string' && SETUP_ROLES.includes(v);
 const clean = (v: unknown, n: number) =>
   typeof v === 'string'
@@ -160,12 +169,19 @@ export class RoleSetups {
 
   constructor(d: RoleSetupDeps) {
     this.d = d;
+    const shipped = shippedImages(d.buildImages);
+    // An unreadable image list says nothing about a PC's images, and Set up can't pull from it: no PC is stopped for it
+    // (heavy-builds.ts buildsReady places nothing meanwhile), and the next boot that reads it compares.
+    const known = Object.keys(shipped).length > 0;
     // A run this process didn't start was cut off by a restart.
     for (const m of d.store.listMachines()) {
       for (const r of d.store.machineRoles(m.id)) {
         const run = r.setup?.run as Run | undefined;
-        if (run && typeof run === 'object' && run.done === null) this.save(m.id, { ...run, done: d.now(), ok: false, interrupted: true, why: 'Citadel restarted while it ran: press it again.' });
-        else if (run?.role === 'builds' && run.ok && JSON.stringify(run.images ?? {}) !== JSON.stringify(shippedImages(d.buildImages))) this.save(m.id, { ...run, ok: false, why: "Citadel's build images changed since this Set up: press Set up again to pull the new ones." });
+        // Any run the daily check would repeat, not only a pass: its Test can't pull, so on new images it could only fail. An
+        // owner's own failed press keeps its reason.
+        const repeats = run?.ok || run?.done === null || run?.interrupted || run?.by === CHECK_BY;
+        if (run?.role === 'builds' && known && repeats && JSON.stringify(run.images ?? {}) !== JSON.stringify(shipped)) this.save(m.id, { ...run, done: run.done ?? d.now(), ok: false, interrupted: undefined, why: IMAGES_CHANGED });
+        else if (run && typeof run === 'object' && run.done === null) this.save(m.id, { ...run, done: d.now(), ok: false, interrupted: true, why: 'Citadel restarted while it ran: press it again.' });
       }
     }
   }

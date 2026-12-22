@@ -13,7 +13,7 @@
 // (test/scheduler.test.ts holds the two together).
 import { lacking, type ToolId, type ToolsFound, toolName } from './ci-tools.ts';
 import type { SchedKind } from './books.ts';
-import { type Fit, type FitJob, type FitPlace, type FitRunning, fits as modelFits, steadyOn, waitWords } from './job-profile.ts';
+import { type Fit, type FitJob, type FitPlace, type FitRunning, fits as modelFits, holdsNothing, steadyOn, waitWords } from './job-profile.ts';
 import { rank } from './machine-rank.ts';
 import { SPILL, spillsAt } from './turn-limits.ts';
 import { POOL, runFirst, SCREENS_AHEAD, slackOf, type Os } from './runner-pool.ts';
@@ -539,8 +539,8 @@ export function place(i: PlaceIn): Answer[] {
     if (refused && fj) {
       // The model's words for the wait; held for only when it would fit once the CI there ends.
       const words = waitWords(best.p.name, fj.name ?? ONE.ci, best.fitRan.length, refused) + away;
-      // A short kind's job (#2819) is over in seconds: it takes the first room that opens, and stops no other job for it.
-      if (i.now - a.since < SCHED.bigHoldMs || fj.profile?.short !== undefined) return { state: 'waiting', at: best, why: words };
+      // A small job over in seconds (#2819) takes the first room that opens, and stops no other job for it.
+      if (i.now - a.since < SCHED.bigHoldMs || holdsNothing(fj)) return { state: 'waiting', at: best, why: words };
       if (!modelFits(best.p.fit!.place, [], fj, { seed, risk: best.p.fit!.risk }).ok) return { state: 'waiting', at: best, why: `${words}; the PC's own use leaves too little to hold it for` };
       return { state: 'waiting', at: best, hold: best, why: `${words}; nothing smaller starts there meanwhile` };
     }

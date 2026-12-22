@@ -57,6 +57,12 @@ test('a kind whose last ten runs were all short books 1 thread and 1 GB; nine, o
   assert.equal(world([...history(9), { ...ran(10, 28), cores: 14, mem_gb: 3.1 }]).line().size, 14);
 });
 
+test("a short kind no run of which was sampled says nothing measured, whatever the same job's runs on the other OS read", () => {
+  const long = { ...ran(12, 300, JSON.stringify(Array.from({ length: 10 }, () => [21, 9]))), cores: 21, mem_gb: 9, runner: 'pool-m1-w1-j912' };
+  const line = world([...history(10), long]).line();
+  assert.deepEqual([line.size, line.measured], [1, null]);
+});
+
 test('a short run keeps its highest sample, and a short kind that reads high is booked for it', () => {
   const w = world(history(10));
   const running = [w.plan(1, { status: 'in_progress', runner: 'pool-m1-l1-j1' })];
@@ -123,10 +129,11 @@ test('six short runs a PC has going leave room for a 4-thread job, and none once
   assert.deepEqual([starts(2), starts(10)], [[9], []]);
 });
 
-test("a short kind's waiting job holds no PC, however long it waited: the job behind it that fits starts, by both placers", () => {
+test("a short kind's waiting job holds no PC, however long it waited, unless it needs over 8 threads: the job behind it that fits starts, by both placers", () => {
   // Reads 6 threads; the PC has 4 left on its steady line.
   const short: FitJob = { profile: shortProfile(history(10).map(() => ({ ms: 28_000, read: [6, 0.3] }))), spec: 4, name: 'compliance' };
   const big: FitJob = { ...short, profile: { ...short.profile!, short: undefined } };
+  const wide: FitJob = { ...short, profile: shortProfile(history(10).map(() => ({ ms: 28_000, read: [12, 0.3] }))) };
   const lint: FitJob = { profile: shortProfile(history(10).map(() => ({ ms: 28_000, read: null }))), spec: 4, name: 'lint' };
   const suite: FitJob = { profile: null, spec: 16 };
   const fit = { place: { threads: 32, share: 0.8, used: 5.6, ci: 0, limit: 32, now: NOW }, running: [{ ...suite, startedAt: NOW }] };
@@ -138,11 +145,13 @@ test("a short kind's waiting job holds no PC, however long it waited: the job be
   assert.equal(old(big)[1].machine, null);
   assert.match(old(short)[0].why!, /^cara-desktop has no steady room for this first/);
   assert.equal(old(short)[1].machine, 1);
+  assert.match(old(wide)[0].why!, /nothing smaller starts there meanwhile$/, 'small jobs would pass it over for good');
 
   const at: Place = { id: 'm1', name: 'cara-desktop', type: 'machine', os: ['linux'], threads: 32, takes: { ci: { schemes: 'all', threads: 32 } }, off: null, jobs: [], measured: null, fit };
   const ask = (key: string, since: number, j: FitJob): Ask => ({ kind: 'ci', key, scheme: PEEK, asker: {}, size: 4, since, needs: { os: 'linux' }, job: j });
   const sched = (first: FitJob) => place({ places: [at], asks: [ask('a', NOW - 30 * MIN, first), ask('b', NOW - 1, lint)], now: NOW, lastStart: new Map() }).map((a) => a.state);
   assert.deepEqual(sched(big), ['waiting', 'waiting']);
+  assert.deepEqual(sched(wide), ['waiting', 'waiting']);
   assert.deepEqual(sched(short), ['waiting', 'placed']);
 });
 

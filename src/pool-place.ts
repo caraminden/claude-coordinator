@@ -1,7 +1,7 @@
 // The runner pool's pure placer (split from src/runner-pool.ts, #2566): its numbers, the line, place(), poolRoom, settle,
 // the CPU-learning helpers and the view's types. No state and no store; RunnerPool (src/runner-pool.ts) drives it and
 // re-exports all of it.
-import { type Fit, type FitJob, type FitPlace, type FitRunning, fits as modelFits, steadyOn, waitWords } from './job-profile.ts';
+import { type Fit, type FitJob, type FitPlace, type FitRunning, fits as modelFits, holdsNothing, steadyOn, waitWords } from './job-profile.ts';
 import type { OwnerUse } from './owner-busy.ts';
 import { runnerLabel } from './ci-runner.ts';
 import { HEAVY_SIZES, heavyKind } from './heavy-place.ts';
@@ -552,8 +552,8 @@ export function place(i: PlaceIn): Placed[] {
       const fj = fjOn(best)!;
       // The model's words for the wait; held for (rule 13) only when it would fit once the CI there ends.
       const words = waitWords(best.name, after(best)?.name ?? job.name, ran.get(best.id)!.length, refused) + behind(best) + away;
-      // A short kind's job (#2819) holds nothing, as src/scheduler.ts has it.
-      if (i.now - job.since < POOL.bigHoldMs || job.watched || job.standby || fj.profile?.short !== undefined) return out(null, words);
+      // A small job over in seconds (#2819) holds nothing, as src/scheduler.ts has it.
+      if (i.now - job.since < POOL.bigHoldMs || job.watched || job.standby || holdsNothing(fj)) return out(null, words);
       if (!modelFits(best.fit!.place, [], fj, { seed, risk: best.fit!.risk }).ok) return out(null, `${words}; the PC's own use leaves too little to hold it for`);
       held.set(best.id, job);
       return out(null, `${words}; nothing smaller starts there meanwhile`);

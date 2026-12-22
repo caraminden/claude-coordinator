@@ -364,12 +364,12 @@ export class RunnerPool {
     const k = kindOf(repo, name);
     const runs = countedRuns(this.runs.get(k) ?? []);
     // A short kind none of whose runs was sampled counts at a floor, which measured nothing (#2819).
-    const read = profile?.short === 0 ? null : profile;
-    const p = read ? read.steady : percentile(runs, POOL.measure.pct);
+    if (profile?.short === 0) return null;
+    const p = profile ? profile.steady : percentile(runs, POOL.measure.pct);
     if (p === null) return null;
     const mem = countedRuns(this.memRuns.get(k) ?? []);
     const m = percentile(mem, POOL.measure.pct);
-    return { threads: Math.round(p * 10) / 10, runs: read ? (read.short ?? read.runs.length) : runs.length, ...(m === null ? {} : { mem: { gb: Math.round(m * 10) / 10, runs: mem.length } }) };
+    return { threads: Math.round(p * 10) / 10, runs: profile ? (profile.short ?? profile.runs.length) : runs.length, ...(m === null ? {} : { mem: { gb: Math.round(m * 10) / 10, runs: mem.length } }) };
   }
 
   /** The books read back once, on the first pass, oversize() or holds() after a start. */

@@ -48,6 +48,8 @@ export const SHORT = {
   /** The least such a kind counts for, and what it counts for while no run of it was sampled. */
   threads: 1,
   memGb: 1,
+  /** A waiting job of one holds a PC only when it counts for more than this: smaller, the next room that opens takes it. */
+  holdOver: 8,
 } as const;
 
 /** One 30 s step of a run: the most threads its runner read in it, and the most memory in GB (null: none read). */
@@ -242,6 +244,9 @@ export function runningAs(job: FitJob, startedAt: number, now: number): FitRunni
   if (job.profile?.short === undefined || now - startedAt <= SHORT.ms) return { ...job, startedAt };
   return { ...job, profile: null, spec: Math.max(job.spec, job.booked ?? 0), startedAt };
 }
+
+/** Whether a waiting job is small and over in seconds, so no PC is held for it (#2819). */
+export const holdsNothing = (j: FitJob): boolean => j.profile?.short !== undefined && j.profile.steady <= SHORT.holdOver;
 
 export interface Fit {
   ok: boolean;

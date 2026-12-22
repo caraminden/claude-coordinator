@@ -504,26 +504,26 @@ export function snapshot(text: string): { app: string; scheme: string } {
   const at = (h: RegExp) => lines.findIndex((l) => h.test(l));
   const app = at(/^# Citadel-wide instructions$/),
     scheme = at(/^# Scheme instructions for /);
-  if (app < 0 || scheme < 0) throw new Error('no "# Citadel-wide instructions" or "# Scheme instructions for" heading');
-  // Each section: its heading, one line on precedence, a blank, then the text. The scheme settings' own lines
-  // (Fable, grilling, GitHub runners) sit after the Citadel-wide text; render.ts adds them back from the settings.
-  let end = scheme;
-  while (end > app && !/^## /.test(lines[end - 1] ?? '') && /\(set in its Minion rules|^$/.test(lines[end - 1])) end--;
-  const appText = lines
-    .slice(app + 3, end)
-    .join('\n')
-    .trim();
-  let schemeEnd = lines.length;
-  const next = lines.findIndex((l, i) => i > scheme && /^# /.test(l));
-  if (next > 0) schemeEnd = next;
-  return {
-    app: appText + '\n',
-    scheme:
-      lines
-        .slice(scheme + 3, schemeEnd)
-        .join('\n')
-        .trim() + '\n',
+  if (app < 0 && scheme < 0) throw new Error('no "# Citadel-wide instructions" or "# Scheme instructions for" heading');
+  // The owner's own layer comes last. Only its heading ends the scheme's text, which may hold "# " headings of its own.
+  const own = lines.findLastIndex((l, i) => i > Math.max(app, scheme) && /^# .+'s own instructions$/.test(l));
+  const last = own < 0 ? lines.length : own;
+  // Each section: its heading, one line on precedence, a blank, then the text; a layer with no text has no heading.
+  const cut = (from: number, to: number) => {
+    const body =
+      from < 0
+        ? ''
+        : lines
+            .slice(from + 3, to)
+            .join('\n')
+            .trim();
+    return body && body + '\n';
   };
+  // The scheme settings' own lines (Fable, grilling, GitHub runners) sit after the Citadel-wide text; render.ts adds
+  // them back from the settings.
+  let end = scheme < 0 ? last : scheme;
+  while (end > app && !/^## /.test(lines[end - 1] ?? '') && /\(set in its Minion rules|^$/.test(lines[end - 1])) end--;
+  return { app: cut(app, end), scheme: cut(scheme, last) };
 }
 
 const HELP = `Prompt evals (#1117): rerun frozen corrections against a prompt version or a tier. tools/prompt-evals/README.md.
@@ -550,7 +550,7 @@ export function instructions(refs = process.env.CITADEL_SCHEME_REFS): { app: str
   const live = refs && join(dirname(refs), 'system-prompt.md');
   if (live && existsSync(live)) return { ...snapshot(readFileSync(live, 'utf8')), from: "this turn's own (today's)" };
   const fixture = (f: string) => readFileSync(join(HERE, 'fixture', f), 'utf8');
-  return { app: fixture('citadel-wide.md'), scheme: fixture('scheme.md'), from: "fixture/, as of 2026-11-19: not today's (no turn's system prompt found; pass --app and --scheme)" };
+  return { app: fixture('citadel-wide.md'), scheme: fixture('scheme.md'), from: "fixture/, a saved copy: not today's (no turn's system prompt found; pass --app and --scheme)" };
 }
 
 async function main(argv: string[]) {
@@ -571,6 +571,7 @@ async function main(argv: string[]) {
   if (cmd === 'check') return console.log(`${cases().length} cases and ${briefs().length} briefs parse.`);
   if (cmd === 'snapshot') {
     const s = snapshot(readFileSync(rest[0], 'utf8'));
+    if (!s.app || !s.scheme) throw new Error('fixture/ needs both layers: that prompt has only one');
     mkdirSync(join(HERE, 'fixture'), { recursive: true });
     writeFileSync(join(HERE, 'fixture/citadel-wide.md'), s.app);
     writeFileSync(join(HERE, 'fixture/scheme.md'), s.scheme);
@@ -579,8 +580,10 @@ async function main(argv: string[]) {
 
   const work = join(process.env.TMPDIR ?? '/tmp', `prompt-eval-${Date.now()}`);
   mkdirSync(join(work, 'shared'), { recursive: true });
-  const today = instructions();
-  const side = (label: string, ref: string | undefined, model: string, effort: string, app = today.app, scheme = today.scheme): Side => ({ label, ...version(ref, work), model, effort, app, scheme });
+  // Read only when a side needs it: check-briefs and a run given both files don't.
+  let read: ReturnType<typeof instructions> | undefined;
+  const today = () => (read ??= instructions());
+  const side = (label: string, ref: string | undefined, model: string, effort: string, app = today().app, scheme = today().scheme): Side => ({ label, ...version(ref, work), model, effort, app, scheme });
   const model = arg('--model') ?? 'opus',
     effort = arg('--effort') ?? 'high';
   const only = arg('--case') ?? arg('--brief');
@@ -611,7 +614,7 @@ async function main(argv: string[]) {
         lines.push(`| ${b.id} | ${mine.filter((r) => r.ok).length}/${n}${mine.some((r) => r.error) ? ' (error)' : ''} | $${mine.reduce((a, r) => a + r.cost, 0).toFixed(2)} | ${b.right} |`);
       });
       const total = res.reduce((a, r) => a + r.cost, 0);
-      lines.push('', `${res.filter((r) => r.ok).length}/${res.length} runs green; $${total.toFixed(2)}.`, '', `Instructions: ${today.from}.`);
+      lines.push('', `${res.filter((r) => r.ok).length}/${res.length} runs green; $${total.toFixed(2)}.`, '', `Instructions: ${today().from}.`);
       const text = lines.join('\n') + '\n';
       if (arg('--out')) writeFileSync(arg('--out')!, text);
       console.log(text);
@@ -645,7 +648,7 @@ async function main(argv: string[]) {
     for (const [k, r] of await pool(num('--jobs', 3), tasks)) runs.set(k, [...(runs.get(k) ?? []), r]);
     const { text: scored } = report(list, sides, runs, n);
     const given = ['--app', '--scheme'].filter((k) => arg(k)).map((k) => `${k} ${arg(k)}`);
-    const text = `${scored}\nInstructions: ${today.from}${given.length ? `; the tested side: ${given.join(', ')}` : ''}.\n`;
+    const text = `${scored}\nInstructions: ${[read?.from, given.length && `the tested side: ${given.join(', ')}`].filter(Boolean).join('; ')}.\n`;
     const out = arg('--out') ?? join(process.env.TMPDIR ?? '/tmp', 'prompt-eval-report.md');
     writeFileSync(out, text);
     console.log(text + `\nReport: ${out}${rest.includes('--keep') ? `\nTranscripts: ${work}/runs` : ''}`);

@@ -191,6 +191,11 @@ test("the replay guard refuses writes and today's live state, and lets Citadel's
 test("snapshot() cuts the two instruction sections out of a turn's system prompt", () => {
   const text = ['# Environment', 'x', '', '# Citadel-wide instructions', 'People set these…', '', '## Who', 'Cara runs it.', '', "GitHub's own runners (set in its Minion rules): ask first.", '', '# Scheme instructions for "Citadel"', 'People set these…', '', '## Names', 'Old names stay.'].join('\n');
   assert.deepEqual(snapshot(text), { app: '## Who\nCara runs it.\n', scheme: '## Names\nOld names stay.\n' });
+  const own = "\n\n# Cara's own instructions\nCara owns this minion…\n\n## Mine\nx";
+  const headed = text.replace('## Names', '# Shipping\nShip it.\n\n# Names');
+  assert.equal(snapshot(headed + own).scheme, '# Shipping\nShip it.\n\n# Names\nOld names stay.\n', "a scheme's own top-level headings stay in its text");
+  assert.deepEqual(snapshot(text.slice(0, text.indexOf('# Scheme')) + own), { app: '## Who\nCara runs it.\n', scheme: '' }, 'a scheme with no instructions has no heading');
+  assert.throws(() => snapshot('# Environment\nx'), /no "# Citadel-wide/);
   assert.ok(readFileSync(join(dir, 'fixture/citadel-wide.md'), 'utf8').includes('## Who and tone'));
 });
 

@@ -366,6 +366,8 @@ test("a run starts unpinned; the old self-pins come off once, a person's pin sta
   store.addEvent(later.id, 'note', { text: 'Started by the schedule "Old" (Every day at 03:00).' });
   const mine = make('Not a run', 'Cara');
   for (const id of [run, gone.id, later.id, mine.id]) store.setTicketPinned('Cara', id, true);
+  store.createUser({ name: 'Josh', login: 'josh' });
+  store.setTicketPinned('Josh', run, true); // a member's own, however quick
   store.db.prepare('UPDATE ticket_pins SET pinned_at = pinned_at + 3600000 WHERE ticket_id = ?').run(later.id);
   store.schedules.unpinRuns();
   assert.deepEqual(store.pinnedTickets('Cara', p.id).sort(), [later.id, mine.id].sort());

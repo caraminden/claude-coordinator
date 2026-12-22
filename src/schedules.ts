@@ -670,12 +670,12 @@ export class Schedules {
 
   /**
    * Schema 148 (#2845): take off the pins scheduled runs put on themselves (#384), once. A run's pin was made as its minion
-   * was, so a later one (pinned again by hand) stays.
+   * was and was the scheme owner's, so a later one (pinned again by hand) and another member's stay.
    * The removed rows go in the setting `pins_before_2845`.
    */
   unpinRuns() {
-    const where = `FROM ticket_pins WHERE EXISTS (SELECT 1 FROM tickets t WHERE t.id = ticket_pins.ticket_id AND t.created_by = 'Citadel'
-      AND ticket_pins.pinned_at BETWEEN t.created_at AND t.created_at + 60000
+    const where = `FROM ticket_pins WHERE EXISTS (SELECT 1 FROM tickets t JOIN projects pr ON pr.id = t.project_id JOIN users u ON u.id = pr.owner_id
+      WHERE t.id = ticket_pins.ticket_id AND u.name = ticket_pins.name AND t.created_by = 'Citadel' AND ticket_pins.pinned_at BETWEEN t.created_at AND t.created_at + 60000
       AND ${madeByRun('t.id')})`;
     this.db.exec('BEGIN IMMEDIATE');
     try {

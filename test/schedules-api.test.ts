@@ -168,6 +168,23 @@ test("a member who rewrites another's schedule takes over whose login it runs on
   await call(`/api/projects/${p.id}/members`, { method: 'POST', body: { person: made.person.id } });
   assert.equal((await call(`/api/tickets/${his}/answer`, { method: 'POST', body: { questionId: JSON.parse(asked.data).id, answers: [{ selected: ['Yes'] }] } })).status < 300, true);
   await until('the turn to be the answerer', async () => (await call(`/api/schedules/${s.id}`, { method: 'PATCH', body: { brief: `Is main quiet? ${n++}` }, as: his })).data.created_by === owner);
+  // Switching a paused one on is taking it over (#2809): pausing it, or saying on to one already on, is not.
+  // It has been paused since the top of this test.
+  assert.equal(await patch({ paused: false }), 'Josh');
+  assert.equal((await call(`/api/schedules/${s.id}`, { method: 'PATCH', body: { paused: true } })).data.created_by, 'Josh');
+  assert.equal((await call(`/api/schedules/${s.id}`, { method: 'PATCH', body: { paused: false }, as: his })).data.created_by, owner);
+  assert.equal(await patch({ paused: false }), owner);
+  assert.equal(await patch({ paused: true }), owner);
+  const flip = async (enabled: boolean, by: 'owner' | 'josh') => {
+    const path = `/api/projects/${p.id}/reviews/audits/code-health`;
+    await (by === 'josh' ? josh(path, { enabled }, 'POST') : call(path, { method: 'POST', body: { enabled } }));
+    return (await call(`/api/projects/${p.id}/schedules`)).data.schedules.find((x: { template: string }) => x.template === 'code-health').created_by;
+  };
+  assert.equal(await flip(true, 'owner'), 'Josh');
+  assert.equal(await flip(false, 'owner'), 'Josh');
+  assert.equal(await flip(true, 'owner'), owner);
+  assert.equal(await flip(false, 'josh'), owner);
+  assert.equal(await flip(true, 'josh'), 'Josh');
   // A standard audit: its notes are the member's words.
   const { data: audit } = await call(`/api/projects/${p.id}/schedules`, { method: 'POST', body: { template: 'test-audit' } });
   assert.equal((await josh(`/api/schedules/${audit.id}`, { notes: 'vitest only.' }, 'PATCH')).data.created_by, 'Josh');

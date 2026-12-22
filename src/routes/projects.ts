@@ -1588,10 +1588,10 @@ export const projectRoutes: Route[] = [
         if (typeof body.paused !== 'boolean') throw new HttpError(400, 'paused must be true or false');
         patch.paused = body.paused;
       }
-      // A run goes on created_by's Claude login, so whoever rewrites what it says takes it over (#2776).
+      // A run goes on created_by's Claude login, so whoever rewrites what it says (#2776) or switches it on (#2809) takes it over.
       // The name opens each run's brief, so it is words too. brief only when sent: attaching or re-noting a standard audit re-renders it, so its notes and template say what changed.
       const rewritten = (sent.brief !== undefined && patch.brief !== s.brief) || (['name', 'notes', 'template'] as const).some((k) => patch[k] !== undefined && patch[k] !== s[k]);
-      if (rewritten) patch.created_by = askerName(app.store, s.project_id, caller, session.name);
+      if (rewritten || (s.paused && body.paused === false)) patch.created_by = askerName(app.store, s.project_id, caller, session.name);
       const updated = app.store.schedules.update(s.id, patch);
       app.broadcast({ type: 'schedules', projectId: s.project_id });
       return json(res, 200, await scheduleView(app, updated));

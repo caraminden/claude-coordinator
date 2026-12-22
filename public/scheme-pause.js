@@ -118,8 +118,17 @@ export function pausePage() {
     const until = pausedScheme(project.id)?.until;
     return until ? pacificIso(until) : '';
   };
+  const saveEnd = (/** @type {MouseEvent} */ e) => {
+    if (e.detail > 1) return; // a double-click's second half would press the "No end date" that the first one brought
+    setPaused(project, true, end.value !== saved() && end.value ? end.value : null);
+  };
   // A button saves it: a date being typed passes through days nobody meant.
-  const setEnd = /** @type {HTMLButtonElement} */ (h('button', { type: 'button', class: 'secondary small', onclick: () => setPaused(project, true, end.value !== saved() && end.value ? end.value : null) }));
+  const setEnd = /** @type {HTMLButtonElement} */ (h('button', { type: 'button', class: 'secondary small', onclick: saveEnd }));
+  const endLabel = h('span');
+  // The date field stays in the page through a redraw, or a half-typed date would lose its place.
+  const endRow = h('div', { class: 'pause-end' }, h('label', {}, endLabel, end), setEnd);
+  const hero = h('div', { class: 'pause-hero' }, endRow);
+  body.append(hero);
   const offer = () => {
     const picked = !!end.value && end.value !== saved();
     setEnd.textContent = picked ? 'Set end date' : 'No end date';
@@ -128,42 +137,37 @@ export function pausePage() {
   let was = false;
   const draw = () => {
     const pause = pausedScheme(project.id);
-    const typing = document.activeElement === end;
-    if ((pause || was) && !typing) end.value = saved(); // a pause that ended takes its date along
+    if ((pause || was) && document.activeElement !== end) end.value = saved(); // a pause that ended takes its date along
     was = !!pause;
     offer();
     const live = schedules?.filter((s) => !s.paused);
     const missed = pause ? (live?.filter((s) => s.next_run_at != null && s.next_run_at < Date.now()).length ?? 0) : 0;
-    body.replaceChildren(
+    hero.dataset.hue = pause ? 'held' : 'running';
+    endLabel.textContent = pause ? 'Ends by itself on' : 'End by itself on (optional)';
+    while (hero.firstChild !== endRow) hero.firstChild?.remove();
+    endRow.before(
+      h('span', { class: 'settings-tile' }, icon(pause ? 'pause' : 'play')),
       h(
         'div',
-        { class: 'pause-hero', 'data-hue': pause ? 'held' : 'running' },
-        h('span', { class: 'settings-tile' }, icon(pause ? 'pause' : 'play')),
+        { class: 'pause-hero-text' },
+        h('b', {}, pause ? pausedBy(pause) : `${project.name} is running`),
         h(
-          'div',
-          { class: 'pause-hero-text' },
-          h('b', {}, pause ? pausedBy(pause) : `${project.name} is running`),
-          h(
-            'span',
-            {},
-            pause?.until
-              ? `It all starts again ${pacificStamp(pause.until)}, whether or not anyone is there, or sooner if someone presses Resume.`
-              : pause
-                ? 'Nothing starts by itself here until someone presses Resume.'
-                : 'Pausing stops everything that starts by itself here, for everyone, until someone presses Resume.',
-          ),
+          'span',
+          {},
+          pause?.until ? `It all starts again ${pacificStamp(pause.until)}, whether or not anyone is there, or sooner if someone presses Resume.` : pause ? 'Nothing starts by itself here until someone presses Resume.' : 'Pausing stops everything that starts by itself here, for everyone, until someone presses Resume.',
         ),
-        pause ? resumeButton(project, 'cui-btn cui-primary') : h('button', { type: 'button', class: 'cui-btn cui-primary', onclick: () => setPaused(project, true, end.value || undefined) }, 'Pause scheme'),
-        h('div', { class: 'pause-end' }, h('label', {}, h('span', {}, pause ? 'Ends by itself on' : 'End by itself on (optional)'), end), setEnd),
       ),
-      // A replaceChildren writes null as text, so the tiles come as a list.
+      pause ? resumeButton(project, 'cui-btn cui-primary') : h('button', { type: 'button', class: 'cui-btn cui-primary', onclick: () => setPaused(project, true, end.value || undefined) }, 'Pause scheme'),
+    );
+    while (hero.nextSibling) hero.nextSibling.remove();
+    hero.after(
+      // after() writes null as text, so the tiles come as a list.
       ...(pause && live ? [statTiles([lasted(Date.now() - pause.at), 'paused so far', 'held'], [String(live.length), `${live.length === 1 ? 'schedule' : 'schedules'} held`, 'held'], [String(missed), `${missed === 1 ? 'schedule' : 'schedules'} missed a run`, missed ? 'waiting' : 'done'])] : []),
       h('h3', { class: 'settings-section', 'data-hue': 'held' }, pause ? 'Held now' : 'What a pause holds'),
       h('div', { class: 'hue-rows' }, ...HOLDS.map(([hue, title, words]) => hueRow({ hue }, h('b', {}, title), h('span', { class: 'pause-why' }, words)))),
       h('h3', { class: 'settings-section', 'data-hue': 'running' }, 'What keeps going'),
       h('div', { class: 'hue-rows' }, ...KEEPS.map(([hue, title, words]) => hueRow({ hue }, h('b', {}, title), h('span', { class: 'pause-why' }, words)))),
     );
-    if (typing) end.focus();
   };
   pageDraw = draw;
   draw();

@@ -429,7 +429,11 @@ queue_order() {
   real_queue_order "$@"
   [ $((looks += 1)) != 2 ] || rm "$1/../quick-train" "$q/0000000002" # the first call is from before the wait's first look
 }
-queue_wait_check() { echo "waits behind$(cd "$q" && printf ' %s' 0*)"; QUEUE_TRAIN=train; rm "$q/0000000003"; }
+queue_wait_check() {
+  echo "waits behind$(cd "$q" && printf ' %s' 0*), the lock $(flock -n "$q/../lock" true && echo free || echo held)"
+  QUEUE_TRAIN=train
+  rm "$q/0000000003"
+}
 QUEUE_TRAIN=quick
 queue_lock "$2" ticket/5-x
 echo "has the lock"`,
@@ -440,7 +444,7 @@ echo "has the lock"`,
     { encoding: 'utf8', env: { ...env, DEPLOY_QUEUE_POLL: '0.05' }, timeout: 30_000 },
   );
   assert.equal(res.status, 0, res.stderr);
-  assert.equal(res.stdout, 'waits behind 0000000003 0000000005\nhas the lock\n');
+  assert.equal(res.stdout, 'waits behind 0000000003 0000000005, the lock free\nhas the lock\n');
 });
 
 // The Releases page's server lists in .order only the tickets marked "order" (src/waits.ts setOrder): a landing from an

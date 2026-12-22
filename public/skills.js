@@ -59,7 +59,7 @@ export function onSkillsChanged() {
   if (!pageEl?.isConnected || !data) return;
   const v = /** @type {View} */ (view);
   const off = (v.project?.skills_off ?? '').split(' ').filter(Boolean);
-  if (off.join(' ') === data.off.join(' ')) return; // another setting changed: nothing here to redraw
+  if (off.join(' ') === data.off?.join(' ')) return; // another setting changed: nothing here to redraw
   data.off = off;
   draw();
 }
@@ -327,7 +327,8 @@ function fill(item, body) {
       )
       .then(() => {
         const on = bodies.get(key);
-        if (on?.isConnected) fill(item, on);
+        const mine = details.get(key); // another read under way (a later visit asked again): its own answer fills the row
+        if (on?.isConnected && !(mine instanceof Promise)) fill(item, on);
         if (details.get(key)?.error) details.delete(key); // shown once; the next open asks again
       });
     d = read;

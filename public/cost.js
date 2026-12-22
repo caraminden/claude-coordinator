@@ -110,12 +110,13 @@ function outsideBill() {
   const mine = outside.find((b) => b.project_id === pid);
   const cap = h('input', { type: 'number', min: '1', step: '1', class: 'cap-input', placeholder: 'none', 'aria-label': 'Monthly cap in dollars', value: mine?.cap_usd ?? '' });
   cap.addEventListener('change', async () => {
-    const usd = cap.value === '' ? null : Number(cap.value);
+    const typed = cap.value;
+    const usd = typed === '' ? null : Number(typed);
     try {
       await api(`api/projects/${pid}/spend`, { method: 'PUT', body: { cap_usd: usd } });
-      renderCost(cap.value);
+      renderCost(typed);
     } catch (err) {
-      cap.value = String(mine?.cap_usd ?? ''); // back to the cap that stands
+      if (cap.value === typed) cap.value = String(mine?.cap_usd ?? ''); // back to the cap that stands, unless a new one is being typed
       toast(`Couldn't set the cap: ${/** @type {Error} */ (err).message}`, { tone: 'warn' });
     }
   });

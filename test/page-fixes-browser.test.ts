@@ -190,11 +190,11 @@ test('keepView gives the focus back to the same keyed row after the list shifts,
   const got = await page.eval<(string | null)[]>(`import('/base.js').then(({ keepView }) => {
     const root = document.createElement('div');
     document.body.append(root);
-    const row = (k) => { const d = document.createElement('div'); d.dataset.key = k; const b = document.createElement('button'); b.textContent = k; d.append(b); return d; };
+    const row = (s) => { const d = document.createElement('div'); d.dataset.key = s[0]; const b = document.createElement('button'); b.textContent = s; d.append(b); return d; };
     const run = (before, after) => { root.replaceChildren(...before.map(row)); root.children[1].firstChild.focus(); keepView(root, () => root.replaceChildren(...after.map(row))); return root.contains(document.activeElement) ? document.activeElement.textContent : null; };
-    return [run(['a', 'b'], ['new', 'a', 'b']), run(['a', 'b'], ['a', 'c'])];
+    return [run(['a', 'b'], ['new', 'a', 'b']), run(['a', 'b'], ['a', 'c']), run(['a1', 'a2'], ['a1', 'a2'])];
   })`);
-  assert.deepEqual(got, ['b', null]);
+  assert.deepEqual(got, ['b', null, 'a2']);
 });
 
 test('a property review shows at once, and a second press of Add sends nothing', { skip }, async () => {
@@ -211,6 +211,18 @@ test('a property review shows at once, and a second press of Add sends nothing',
   await page.eval('b.open()');
   await page.eval('drawn()');
   assert.equal(await page.eval(`count('POST api/projects/1/properties/values')`), 1);
+});
+
+test('two quick approvals, both refused, leave both values waiting', { skip }, async () => {
+  const page = await open('#/p/1/properties', `!!q('.prop-key')`);
+  await page.eval(`registry.keys[0].values.push({ ...registry.keys[0].values[0], value: 'docs' }); es.onmessage({ data: JSON.stringify({ type: 'properties', projectId: 1 }) })`);
+  await waitFor(page, 'two proposals', `document.querySelectorAll('.pv-row').length === 2`);
+  await page.eval(`q('.prop-key').open = true; window.a = hold('properties/review'); failNext('properties/review'); failNext('properties/review');
+    for (const b of [...document.querySelectorAll('.pv-row button')].filter((b) => b.textContent === 'Approve')) b.click()`);
+  await page.eval('a.open()');
+  await waitFor(page, 'both refused', `count('POST api/projects/1/properties/review') === 2 && document.body.textContent.includes("Couldn't approve")`);
+  await page.eval('drawn()');
+  assert.equal(await page.eval(`[...document.querySelectorAll('.pv-row button')].filter((b) => b.textContent === 'Approve').length`), 2);
 });
 
 test('a chains redraw keeps the keyboard focus on its node', { skip }, async () => {
@@ -233,6 +245,13 @@ test('a cost cap set with the box focused shows in the bill, and a refused one r
   await page.eval(`set('-1')`);
   await waitFor(page, 'the refusal', `document.body.textContent.includes("Couldn't set the cap")`);
   assert.equal(await page.eval('box().value'), '7');
+});
+
+test('a cap typed while the last one saves is left in the box', { skip }, async () => {
+  const page = await open('#/p/1/usage', `!!q('.cap-input')`);
+  await page.eval(`window.box = () => q('.cap-input'); window.a = hold('spend'); box().focus(); box().value = '7'; box().dispatchEvent(new Event('change')); box().value = '70'; a.open()`);
+  await page.eval('drawn()');
+  assert.equal(await page.eval('box().value'), '70');
 });
 
 test('an older Home answer landing last is not drawn over a newer one', { skip }, async () => {

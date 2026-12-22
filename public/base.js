@@ -118,6 +118,9 @@ export function keepView(root, build) {
   const held = a && a !== root && root.contains(a) ? a : null;
   const keyed = /** @type {HTMLElement | null | undefined} */ (held?.closest('[data-key]'));
   const key = keyed && keyed !== root && root.contains(keyed) ? keyed.dataset.key : undefined;
+  // Two parts of a page can share a key (an app's pill and its tile on Status): the same one of them, in page order.
+  const withKey = () => [.../** @type {NodeListOf<HTMLElement>} */ (root.querySelectorAll('[data-key]'))].filter((x) => x.dataset.key === key);
+  const nth = key === undefined ? 0 : withKey().indexOf(/** @type {HTMLElement} */ (keyed));
   const focus = held ? { path: place(held), tag: held.tagName } : null;
   /** @type {number[]} */
   const inside = [];
@@ -131,7 +134,7 @@ export function keepView(root, build) {
       n.scrollLeft = left;
     }
   }
-  const same = key === undefined ? null : [.../** @type {NodeListOf<HTMLElement>} */ (root.querySelectorAll('[data-key]'))].find((x) => x.dataset.key === key);
+  const same = key === undefined ? null : withKey()[nth];
   /** @type {Element | null | undefined} */
   let moved = same;
   for (const i of inside) moved = moved?.children[i];

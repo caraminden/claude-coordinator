@@ -83,6 +83,8 @@ const DRAFTS = `<script>
     if (method === 'PATCH') {
       if (body.version !== undefined && body.version !== e.version) return reply({ error: slug + ' is at version ' + e.version + ' now' }, 409);
       const { version, note, when, ...f } = body;
+      // A switch that changes nothing answers with the entry as it is (src/review-set.ts).
+      if (version === undefined && Object.entries(f).every(([k, v]) => e[k] === v)) return reply(structuredClone(e));
       Object.assign(e, f, { version: e.version + 1 });
       return reply(structuredClone(e));
     }
@@ -337,6 +339,24 @@ test("a switch answered after someone else's save leaves Save refused", { skip }
   await page.eval(`press('Save')`);
   await waitFor(page, 'the refusal', `$('.rv-form .error')?.hidden === false`);
   assert.equal(await page.eval(`sets[1][0].body`), 'theirs');
+});
+
+test("a switch that changed nothing, answered with someone else's words, leaves Save refused", { skip }, async () => {
+  const page = await reviews();
+  await page.eval(`openEdit('UI critic'), type('${BODY}', 'mine'), Object.assign(sets[1][0], { version: 2, body: 'theirs', enabled: false }), $('.rules-switch[data-slug=ui]').click()`);
+  await page.eval('drawn()');
+  await page.eval(`press('Save')`);
+  await waitFor(page, 'the refusal', `$('.rv-form .error')?.hidden === false`);
+  assert.equal(await page.eval(`sets[1][0].body`), 'theirs');
+});
+
+test('Save waits for a second switch queued behind the first, and saves in its own scheme', { skip }, async () => {
+  const page = await reviews();
+  await page.eval(`openEdit('UI critic'), type('${BODY}', 'mine'), window.a = hold('PATCH api/projects/1/reviews/ui'), window.b = hold('PATCH api/projects/1/reviews/ui'), $('.rules-switch[data-slug=ui]').click(), $('.rules-switch[data-slug=ui]').click(), press('Save'), location.hash = '#/p/2/reviews'`);
+  await page.eval('drawn()');
+  await page.eval('a.open(), b.open()');
+  await waitFor(page, 'the save', `sets[1][0].body === 'mine'`);
+  assert.equal(await page.eval(`sets[2][0].body`), 'saved text of ui');
 });
 
 test("an earlier switch's answer leaves a panel name being typed", { skip }, async () => {

@@ -32,7 +32,7 @@ import { loadingLine } from './ui/state.js';
  * @typedef {Record<string, unknown> & { on_fail?: OnFail[] | null }} Settings
  * @typedef {{ slug: string, name: string, why?: string, before: string, after: string, settings?: Settings, settings_before?: Settings, version: number, ask: string }} Proposal
  * @typedef {{ text: string, busy: boolean, note: string, proposals: Proposal[], applied: string[], answered: string, input?: HTMLInputElement }} Ask
- * @typedef {{ projectId: number, entries: Entry[] | null, starters: Starter[], audits: Audit[], glance: Glance | null, selected: string | null, mode: 'view' | 'edit' | 'history' | 'new', versions: Version[] | null, ask: Ask | null, lenses: boolean | null, newWhen: string, kept: Map<string, HTMLElement>, base: Map<string, number>, switching: Map<string, Promise<unknown>>, behind: boolean, loads: number, shown: number, error?: string | null }} State
+ * @typedef {{ projectId: number, entries: Entry[] | null, starters: Starter[], audits: Audit[], glance: Glance | null, selected: string | null, mode: 'view' | 'edit' | 'history' | 'new', versions: Version[] | null, ask: Ask | null, lenses: boolean | null, newWhen: string, kept: Map<string, HTMLElement>, base: Map<string, { version: number, text: string }>, switching: Map<string, Promise<unknown>>, behind: boolean, loads: number, shown: number, error?: string | null }} State
  * @typedef {{ id: number, name: string, last: number | null, critics: number, trial: number, teachers: number, repo: number, opened: boolean, preship: boolean, rate: number | null, closed: number, judged: number, coverage?: { changes: number, watched: number, gap?: { folder: string, changes: number } } | null }} EveryRow
  * @typedef {[number | null, number | null]} Cursor
  */
@@ -787,6 +787,9 @@ function onSwitch(e) {
   });
 }
 
+/** What an edit form writes: the same text means a later version differs by switches alone. @param {Entry} e */
+const formText = (e) => JSON.stringify([e.name, e.kind, e.when, e.stage, e.model, e.effort, e.context, e.body]);
+
 /**
  * A switch saves at once and rolls back with a toast if the save fails (Cara 2026-11-08).
  * @param {string} slug
@@ -806,30 +809,34 @@ function setSwitch(slug, patch) {
   };
   /** @type {Record<string, unknown> | undefined} */
   let was;
+  let landed = () => {};
   optimistic({
     key: `reviews:${s.projectId}:${slug}`,
     apply: () => {
+      // Said at the click, so Save waits for a switch still queued behind an earlier one too.
+      s.switching.set(slug, new Promise((done) => (landed = () => done(undefined))));
       const e = /** @type {Entry[]} */ (s.entries).find((x) => x.slug === slug);
       if (!e) return;
       was = Object.fromEntries(Object.keys(patch).map((k) => [k, /** @type {Record<string, unknown>} */ (e)[k]]));
       Object.assign(e, patch);
       redraw();
     },
-    send: () => {
-      const sent = api(path, { method: 'PATCH', body: patch }).then((saved) => {
-        // An open form's version moves on with this switch's own save only: a second step up means someone else saved between.
-        if (saved?.version === /** @type {number} */ (s.base.get(slug)) + 1) s.base.set(slug, saved.version);
-        return saved;
-      });
-      s.switching.set(
-        slug,
-        sent.catch(() => {}),
-      );
-      return sent;
-    },
+    send: () =>
+      api(path, { method: 'PATCH', body: patch })
+        .then((saved) => {
+          // An open form's version moves on with this switch's own save only. A second step up, or other words under
+          // the same step (a switch that changed nothing answers with their save), is someone else's save.
+          const opened = s.base.get(slug);
+          if (opened && saved?.version === opened.version + 1 && formText(saved) === opened.text) opened.version = saved.version;
+          return saved;
+        })
+        .finally(landed),
     undo: () => {
       const e = /** @type {Entry[]} */ (s.entries).find((x) => x.slug === slug);
       if (e && was) Object.assign(e, was);
+      // A refused panel name leaves the kept box, unless another is being typed in it.
+      const box = /** @type {HTMLInputElement | undefined} */ (s.kept.get(`panel:${slug}`));
+      if (box && patch.panel !== undefined && box.value.trim() === (patch.panel ?? '')) box.value = e?.panel ?? '';
       redraw();
     },
     label: patch.enabled !== undefined ? `turn ${patch.enabled ? 'on' : 'off'} ${entry(slug)?.name ?? slug}` : patch.trial !== undefined ? 'change its trial' : `change ${entry(slug)?.name ?? slug}`,
@@ -850,7 +857,7 @@ function detail() {
   const e = state.selected && entry(state.selected);
   if (!e) return h('aside', { class: 'rv-detail rv-detail-empty' }, h('p', { class: 'muted' }, /** @type {Entry[]} */ (state.entries).length ? 'Pick one to see what it reviews.' : ''));
   if (state.mode === 'edit') {
-    const form = keep(`edit:${e.slug}`, () => (state.base.set(e.slug, e.version), editForm(e)));
+    const form = keep(`edit:${e.slug}`, () => (state.base.set(e.slug, { version: e.version, text: formText(e) }), editForm(e)));
     /** @type {Element} */ (form.querySelector('.rv-recorded')).replaceWith(recorded(e));
     return h('aside', { class: 'rv-detail' }, form);
   }
@@ -1318,10 +1325,11 @@ async function saveEdit(e, form, save, err, fields) {
   const open = () => state === s && s.mode === 'edit' && s.kept.get(key) === form;
   save.disabled = true;
   err.hidden = true;
+  const path = url(e.slug); // this scheme's, wherever the page is by the time the switch lands
   try {
     await s.switching.get(e.slug); // a switch pressed just before Save lands first
-    const version = s.base.get(e.slug) ?? e.version;
-    const saved = await api(url(e.slug), { method: 'PATCH', body: { ...fields, version } });
+    const version = s.base.get(e.slug)?.version ?? e.version;
+    const saved = await api(path, { method: 'PATCH', body: { ...fields, version } });
     put(s, saved);
     toast(saved.version === version ? 'Nothing changed' : `Saved as version ${saved.version}`);
     if (state !== s) return;

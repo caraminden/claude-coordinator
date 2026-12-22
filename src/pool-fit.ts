@@ -34,7 +34,7 @@ export const vmsOf = (pc: Pick<PoolPc, 'id'>, pcs: readonly Pick<PoolPc, 'id' | 
  * as "0 of 200 draws", and the PC read 99%): the jobs running in them count ahead on the PC like its own, and a VM
  * running some reads as CI's use, not the PC's own, up to those jobs' steady levels: so counting them never leaves the
  * PC with more room than its reading alone did. A VM running none stays the PC's own use, as the spec has it.
- * shortcut: a VM job's memory (its kind's measured one since #2825, else the guess) is counted on top of the VM's own.
+ * shortcut: a VM job's memory (its kind's measured one since #2825, else the guess) is counted on top of the VM's own, which holds it already; upgrade when a job waits for memory on a PC over it.
  */
 export function guestsOf(vms: readonly GuestVm[], on: (machine: number) => readonly FitRunning[]): { running: FitRunning[]; ci: number } {
   const out = { running: [] as FitRunning[], ci: 0 };

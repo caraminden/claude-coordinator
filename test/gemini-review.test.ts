@@ -54,6 +54,7 @@ setTimeout(() => {}, 60000);
 function review() {
 const input = fs.readFileSync(0, 'utf8');
 // Still writing in HOME after the result line (#2867): a child of its own, or a folder no delete can empty.
+if (process.env.FAKE_LINGER) process.on('SIGTERM', () => setTimeout(() => { log({ homeThere: fs.existsSync(process.env.HOME) }); process.exit(0); }, 300));
 if (process.env.FAKE_WRITER) {
   for (let d = 0; d < 200; d++) fs.mkdirSync(path.join(process.env.HOME, 'd' + d));
   require('node:child_process').spawn(process.execPath, ['-e', 'const fs=require("fs"),end=Date.now()+800;let i=0;(function w(){for(let d=0;d<200;d++)try{fs.writeFileSync("d"+d+"/"+i,"")}catch{}i++;if(Date.now()<end)setImmediate(w)})()'], { cwd: process.env.HOME, detached: true, stdio: 'ignore' }).unref();
@@ -147,6 +148,12 @@ test('a child still writing in HOME as agy exits: the review comes back and the 
   assert.equal(r.code, 0, r.text);
   assert.equal(r.text, 'No findings. Risk: low');
   assert.ok(!existsSync(join(logged().find((m) => m.args)!.file, '..')), 'the whole folder is gone');
+});
+
+test('the run is over only once agy has exited: its HOME is still there while it winds down (#2867)', async () => {
+  rmSync(log, { force: true });
+  await review('Review.', { cwd: root, timeoutMs: 10_000, bin: agy, env: { ...env, FAKE_LINGER: '1' } });
+  assert.equal(logged().find((m) => 'homeThere' in m)?.homeThere, true);
 });
 
 test("a folder that can't be deleted keeps the review and its exit code, and is named on stderr (#2867)", async (t) => {

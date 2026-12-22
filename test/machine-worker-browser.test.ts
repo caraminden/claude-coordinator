@@ -1,6 +1,7 @@
 // Minion turns on a computer's card (Build 7 T5, public/machine-worker-row.js; Build 10 H3: the For me tile) in a real browser against the real server,
 // in a scheme of its own, with a worker that says what the real one says (test/worker-join.test.ts runs that one).
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { after, before, test } from 'node:test';
 import { bootServer, ok, type Booted } from './helpers.ts';
 import { until } from './wait.ts';
@@ -186,4 +187,9 @@ test("someone else's computer says why its Minion turns can't be switched on her
   await open('miras-pc');
   assert.equal(await page.eval(`${tile('miras-pc')}.querySelector('button').disabled`), true);
   assert.match(await page.eval<string>(`${tile('miras-pc')}.textContent`), /Can’t run turns here[^]*Only its owner can switch Minion turns on/);
+});
+
+// The disk warning's "Raise the cap" looks the CI editor's field up by id; the page test above checks the editor's side.
+test("the disk warning's button looks up CI's disk field by the id the editor gives it (#2693)", () => {
+  assert.match(readFileSync(new URL('../public/machine-card.js', import.meta.url), 'utf8'), /role-cap-\$\{c\.id\}-ci-disk_gb/);
 });

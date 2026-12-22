@@ -73,6 +73,7 @@ if (args[0] === '-p') {
   push(args[1], 'second');
   console.log(JSON.stringify({ ok: true }));
 } else if (args[0] === '--teleport') {
+  writeFileSync(${JSON.stringify(join(root, 'teleport-env'))}, String(process.env.CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG));
   if (mode === 'ask') process.stdout.write('\\x1b[2Jtranscript...\\n\\u25cfInterrupted\\u00b7noanswersavedforClaude\\'squestions:\\n  \\u23bf  \\u00b7 Which database? (Postgres / SQLite)\\n\\u25cfSession resumed\\n');
   else if (mode === 'stuck') process.stdout.write('\\x1b[2Jtranscript...\\nworking on it\\n');
   else process.stdout.write('\\x1b[2Jtranscript...\\nCITADEL-RESULT-BEGIN\\n{"reply":"from teleport","files":[]}\\nCITADEL-RESULT-END\\n');
@@ -196,10 +197,11 @@ test('a listed file that never came home is named, not linked, and its branch is
 
 test('a session that never pushes is read back through teleport in a throwaway clone', async () => {
   const head = git(work, 'rev-parse', 'HEAD');
-  const evs = await drive({ branch: 'cloud/t7-c', session: 'session_01FAKEabc123', text: 'cloud/t7-c', limitMs: 300 }, { FAKE_MODE: 'silent' });
+  const evs = await drive({ branch: 'cloud/t7-c', session: 'session_01FAKEabc123', text: 'cloud/t7-c', limitMs: 300 }, { FAKE_MODE: 'silent', CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG: '1' });
   assert.equal(texts(evs).at(-1), 'from teleport');
   const calls = jsonLines(log);
   assert.deepEqual(calls.at(-1), ['--teleport', 'session_01FAKEabc123']);
+  assert.equal(readFileSync(join(root, 'teleport-env'), 'utf8'), '1', "the turn's switch reaches the read-back (#2789)");
   assert.equal(git(work, 'rev-parse', 'HEAD'), head, "the minion's checkout is untouched");
 });
 

@@ -438,6 +438,7 @@ test("a machine turn's environment carries no Claude or GitHub sign-in", () => {
     GIT_AUTHOR_NAME: 'Josh',
     COORDINATOR_TOKEN: 't',
     CLAUDE_CODE_TMPDIR: '/t',
+    CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG: '1',
     GH_TOKEN: 'gho_x',
     GITHUB_TOKEN: 'x',
     GH_CONFIG_DIR: '/srv/gh',
@@ -448,7 +449,7 @@ test("a machine turn's environment carries no Claude or GitHub sign-in", () => {
     ANTHROPIC_CUSTOM_HEADERS: 'x',
     ANTHROPIC_FOUNDRY_API_KEY: 'x',
   });
-  assert.deepEqual(Object.keys(sent).sort(), ['CLAUDE_CODE_TMPDIR', 'COORDINATOR_TOKEN', 'GIT_AUTHOR_NAME', 'PATH']);
+  assert.deepEqual(Object.keys(sent).sort(), ['CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG', 'CLAUDE_CODE_TMPDIR', 'COORDINATOR_TOKEN', 'GIT_AUTHOR_NAME', 'PATH']);
 });
 
 test('a turn placed on a machine starts, streams, steers, survives a server restart and ends there', async () => {

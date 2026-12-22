@@ -1,16 +1,18 @@
 // What CI health (src/ci-health.ts) keeps so GitHub's short run lists don't undo it: which dispatched runs' minions have
 // heard, per attempt (a re-run is the same run id with the next run_attempt, and its result is news again), and when a
 // ship on GitHub last cleared the fallback streak.
-import { clearedAt, type Fallback, fallbackStreak, type Job, type Run } from './ci-view.ts';
+import { clearedAt, type Fallback, fallbackStreak, type Job, MOVED_TAIL_MS, type Run } from './ci-view.ts';
 import type { Store } from './db.ts';
 
 /** fallbackStreak, remembering its clearing ship once that leaves the listed runs, while older fallbacks still count. */
-export function keptStreak(store: Pick<Store, 'getSetting' | 'setSetting'>, projectId: number, runs: Run[], jobs: Job[], fallbacks: Fallback[]): Fallback[] {
+export function keptStreak(store: Pick<Store, 'getSetting' | 'setSetting'>, projectId: number, runs: Run[], jobs: Job[], fallbacks: Fallback[], now: number): Fallback[] {
   const key = `ci-health:shipCleared:${projectId}`;
   const was = store.getSetting<number>(key) ?? -Infinity;
-  const cleared = Math.max(was, clearedAt(runs, jobs, fallbacks));
-  if (cleared > was) store.setSetting(key, cleared);
-  return fallbackStreak(runs, jobs, fallbacks, cleared);
+  // Saved only once a run can no longer turn out to have moved: a red one's `ci to desktop` line comes after it ends.
+  const settled = runs.filter((r) => now - Date.parse(r.updated_at ?? r.created_at) > MOVED_TAIL_MS);
+  const kept = Math.max(was, clearedAt(settled, jobs, fallbacks));
+  if (kept > was) store.setSetting(key, kept);
+  return fallbackStreak(runs, jobs, fallbacks, Math.max(kept, clearedAt(runs, jobs, fallbacks)));
 }
 
 /** Kept as `id:attempt`; a bare id is from before attempts were kept, and stands for whichever attempt is listed. */

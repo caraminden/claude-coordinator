@@ -612,7 +612,7 @@ export class CiHealth {
     // #2231: the ship script's fallbacks off GitHub, a streak of them rings; each ship's push-to-verdict goes to the Numbers tab.
     // The retro log comes in whole UTC days: only the window's lines count.
     const fallbacks = fallbacksOf(((await this.deps.retro?.(p, now - WINDOW_MS, now).catch(() => [])) ?? []).filter((l) => l.at >= now - WINDOW_MS)).map((f) => ({ ...f, minion: runMinion(f.branch, '', tickets, new Map()) }));
-    out.push(...ownFallbackProblems(keptStreak(this.store, p.id, runs, all, fallbacks), now));
+    out.push(...ownFallbackProblems(keptStreak(this.store, p.id, runs, all, fallbacks, now), now));
     const times = shipTimes(runs, all, fallbacks, now);
     const moved = movedRuns(runs, fallbacks);
     const kept =

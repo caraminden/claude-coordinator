@@ -172,8 +172,13 @@ test('a ship on GitHub that cleared the fallback streak still clears it once it 
   const store = { getSetting: <T>(k: string) => (settings.get(k) as T) ?? null, setSetting: (k: string, v: unknown) => void settings.set(k, v) };
   const fb = fallbacksOf(lines(['- 10:01:05Z · ci to desktop · ticket/1-a · slots taken', '- 10:11:05Z · ci to desktop · ticket/2-b · slots taken'].join('\n')));
   const good = run(3, 'land/ticket/3-c', T('10:20'), T('10:23'));
-  assert.deepEqual(keptStreak(store, 1, [good], ghRun(3, T('10:20'), T('10:23')), fb), []);
-  assert.deepEqual(keptStreak(store, 1, [], [], fb), []);
-  assert.equal(keptStreak(store, 2, [], [], fb).length, 2, "another scheme's mark is its own");
+  const jobs = ghRun(3, T('10:20'), T('10:23'));
+  const later = Date.parse(T('12:00'));
+  // Just ended: its `ci to desktop` line may still come, so it clears while listed but isn't remembered.
+  assert.deepEqual(keptStreak(store, 1, [good], jobs, fb, Date.parse(T('10:23'))), []);
+  assert.equal(keptStreak(store, 1, [], [], fb, later).length, 2);
+  assert.deepEqual(keptStreak(store, 1, [good], jobs, fb, later), []);
+  assert.deepEqual(keptStreak(store, 1, [], [], fb, later), []);
+  assert.equal(keptStreak(store, 2, [], [], fb, later).length, 2, "another scheme's mark is its own");
   assert.deepEqual(settings.get('ci-health:cleared:1'), { '7': '2026-01-01T00:00:00Z' });
 });

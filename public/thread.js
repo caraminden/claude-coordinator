@@ -592,7 +592,7 @@ function drawEvent(event, scroll) {
   const data = JSON.parse(event.data);
   recapEvent(event, data);
   // A steer was read by the turn already running, so it isn't part of what the next turn works on.
-  if (event.kind === 'user_message' && !data.steered) (openView().pendingRequest ??= []).push({ id: event.id, author: data.author, text: data.text || '(image)', mail: data.mail, need: data.need });
+  if (event.kind === 'user_message' && !data.steered) (openView().pendingRequest ??= []).push({ id: event.id, author: data.author, text: data.text || '(image)', mail: data.mail, need: data.need, parked: data.parked, typed: data.typed });
   if (event.kind === 'claude' && data.type === 'system' && data.subtype === 'init') {
     openView().turnActions = [];
     openView().turnNote = null;

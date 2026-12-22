@@ -38,16 +38,19 @@ const markdownWords = (text) =>
 /**
  * What a turn was asked, for its "Working on" line: one message quoted, the rest only counted. A person's own message
  * wins, then the first ask that woke the turn, then a held ask; with only notes (held mail, need: fyi), the first note.
+ * What was left while the minion was sealed or on its start card (parked) is an ask, held or not: it beats the click that
+ * let it go, which carries a person's name but not `typed`.
  * The count sits before the quote, so the line's row cap cuts the quote and never the count.
- * @param {{ author: string, text: string, mail?: boolean, need?: string }[]} messages at least one
+ * @param {{ author: string, text: string, mail?: boolean, need?: string, parked?: boolean, typed?: boolean }[]} messages at least one
  * @returns {{ lead: string, quote: string }}
  */
 export function turnRequestLine(messages) {
-  const isNote = (/** @type {typeof messages[number]} */ m) => m.need === 'fyi' || (!!m.mail && !m.need);
-  const isPerson = (/** @type {typeof messages[number]} */ m) => !m.mail && !machineAuthor(m.author) && m.author !== 'System';
+  const isNote = (/** @type {typeof messages[number]} */ m) => m.need === 'fyi' || (!!m.mail && !m.need && !m.parked);
+  const isPerson = (/** @type {typeof messages[number]} */ m) => (!m.mail || !!m.parked) && !machineAuthor(m.author) && m.author !== 'System';
   const asks = messages.filter((m) => !isNote(m));
-  const main = asks.find(isPerson) ?? asks.find((m) => !m.mail) ?? asks[0] ?? messages[0];
-  const who = main.author.length > 60 ? `${main.author.slice(0, 59).trimEnd()}…` : main.author;
+  const left = asks.find((m) => m.parked);
+  const main = asks.find((m) => isPerson(m) && (!left || m.parked || m.typed)) ?? left ?? asks.find((m) => !m.mail) ?? asks[0] ?? messages[0];
+  const who = main.author.length > 40 ? `${main.author.slice(0, 39).trimEnd()}…` : main.author;
   const noted = isNote(main);
   const more = asks.length - (noted ? 0 : 1);
   const notes = messages.length - asks.length - (noted ? 1 : 0);

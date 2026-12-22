@@ -311,6 +311,16 @@ test("with no person's message the turn's line names the first real ask, and nev
   assert.equal(turnRequestLine([{ author: 'Cara', text: 'Closed #4.', mail: true }]).lead, 'a note from Cara');
 });
 
+test("the turn's line quotes what was left while sealed, not the click that let it go", () => {
+  const left = { mail: true, parked: true };
+  const brief = { author: '#3 Leader', text: 'Build the header.', ...left };
+  const go = { author: 'Cara', text: 'Unsealed you. The message left for you follows.' };
+  assert.deepEqual(turnRequestLine([brief, note(1), go]), { lead: 'a request from #3 Leader, with 1 more message and 1 note', quote: 'Build the header.' });
+  assert.deepEqual(turnRequestLine([note(1), brief, { author: 'Cara', text: 'Fix the header', ...left }, go]), { lead: "Cara's request, with 2 more messages and 1 note", quote: 'Fix the header' });
+  assert.equal(turnRequestLine([brief, { author: 'Cara', text: 'Do the footer too', typed: true }]).quote, 'Do the footer too');
+  assert.equal(turnRequestLine([{ ...brief, need: 'fyi' }, go]).lead, "Cara's request, with 1 note");
+});
+
 test("the turn's line shows a quoted message's markdown as plain words and cuts a long sender", () => {
   const quote = (text) => turnRequestLine([{ author: 'Cara', text }]).quote;
   assert.equal(quote('Waits on Cara: [15 picks](#/p/11/t/116?e=1832768).'), 'Waits on Cara: 15 picks.');

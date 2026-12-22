@@ -14,8 +14,9 @@ picks. #2764 then had three one-turn test minions check them: #2782, #2783 and #
 
 ## Fixes
 
-1. **"Everywhere" missed the other schemes' schedules.** Cara picked "Opus 5.6 replaces 5.5 everywhere". A day later 69 of
-   the 108 active schedules made from a kit template still name a 5.5 model, all outside Citadel[^rows].
+1. **"Everywhere" missed the other schemes' schedules.** Cara picked "Opus 5.6 replaces 5.5 everywhere", then
+   "Switch now" for Sonnet 5.6 (#2766, outside this chain). By the next day 69 of the 108 active schedules made from a kit
+   template still name a 5.5 model, 10 Opus and 59 Sonnet, all outside Citadel[^rows].
    - A row renders its brief from the template at each run, but copied its model once. So each model change needs a hand
      edit per row, in each scheme.
    - #2763 listed the Opus rows, and the Taskmaster sent the lists as held mail. Delve, Threadspace and SpellAutoCombat
@@ -65,7 +66,7 @@ All run 2026-12-22. `citadel-db` ids: #2763 is 5476, #2764 is 5477, the tests ar
 [^land]: `grep -hE 'timing.*ticket/(2763|2764)-' retro-log/2026-12-2{1,2}/land.md` in the shared folder: 4 lines, one "refused at ci" with ci-run 207.
 [^sync]: `citadel-db "SELECT T FROM events WHERE ticket_id=5477 AND kind='claude' AND data LIKE '%tool_result%did not send this turn%is_error%'"`: attempts at 17:59, 18:00 and 18:02 (some are stored twice). #1412: the same text on its ticket, 18:07.
 [^conf]: `citadel-db "SELECT data FROM events WHERE id IN (1817964,1817973,1817974)"`: the rebase and the two files.
-[^rows]: Templated rows (`SELECT template, model, effort, paused FROM schedules WHERE template IS NOT NULL`) against `model:` in `kit/schedules/<template>.md`: 108 active, 69 differ in model, 85 in model or effort.
+[^rows]: Templated rows (`SELECT template, model, effort, paused FROM schedules WHERE template IS NOT NULL`) against `model:` in `kit/schedules/<template>.md`: 108 active, 69 differ in model (10 Opus, 59 Sonnet), 85 in model or effort.
 [^asleep]: `citadel-db "SELECT p.name, count(*) FROM schedules s JOIN projects p ON p.id=s.project_id WHERE s.paused=0 AND s.model='claude-opus-5-5' GROUP BY 1"`: Delve 4, SpellAutoCombat 4, Threadspace 2. Their Taskmasters' newest `turns.ended_at`: Dec 3, 16 and 14.
 [^sonnet]: `user_message` events on other schemes' Taskmasters after 17:00 Dec 21 naming both `claude-sonnet-5-5` and `schedule`: 0. #2766's note is event 1813691.
 [^cc]: `gitConfig` in `src/machine-sync.ts` keeps remotes, hooksPath, user and branch settings; `keepTitles` in `src/workspace.ts` sets `core.commentChar`.

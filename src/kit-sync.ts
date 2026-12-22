@@ -1241,7 +1241,7 @@ export function cardQuestion(round: Round, broken?: string) {
     question: `The kit's shared scheme files changed. The server merged the change into every scheme that was behind, keeping each one's own edits, and ran its quick check. ${broken ? `These ship by themselves as a rule, but ${broken}. ` : ''}${standings(round).join(' ')} Ship the ${green} ready one${green === 1 ? '' : 's'}, pushed as you?`,
     options: [
       { label: SHIP, description: "Ships each ready scheme through its own land script, one after another; one you can't push to gets a card of its own", recommended: true },
-      { label: NOT_NOW, description: 'Drops the sync branches; the next kit change makes new ones' },
+      { label: NOT_NOW, description: 'Drops the sync branches; the next kit change makes new ones', why_not: 'Those schemes stay on the old shared files until then, and this merge is done over.' },
     ],
   };
 }
@@ -1280,7 +1280,7 @@ export function retryQuestion(x: SchemeSync, code: number, why?: string, canPass
     question: `${x.name}'s kit sync ship failed: its land script stopped with exit ${code}${code === 75 ? ' (CI gave no verdict)' : ''}, and its Taskmaster has the output. ${why ?? "Kit sync can't tell why."} Try again, pushed as you?`,
     options: [
       { label: TRY_AGAIN, description: "Ships the same sync through this scheme's land script again", ...(canPass ? { recommended: true } : {}) },
-      { label: NOT_NOW, description: 'Drops the sync branch; the next kit change makes a new one' },
+      { label: NOT_NOW, description: 'Drops the sync branch; the next kit change makes a new one', ...(canPass ? { why_not: 'What stopped it can pass on another try, and until it ships the scheme stays on the old shared files.' } : {}) },
     ],
   };
 }
@@ -1292,7 +1292,7 @@ export function schemeQuestion(round: Round, x: SchemeSync) {
     question: `Citadel's kit changed its shared scheme files, and the server merged the change into this scheme's copies (${list(x.files.map((f) => f.split('/').pop()!))}), keeping this scheme's own edits. Its quick check passed. Citadel's go couldn't push to this repo, so it waits on yours. Ship it, pushed as you?`,
     options: [
       { label: SHIP, description: "Ships the sync through this scheme's land script", recommended: true },
-      { label: NOT_NOW, description: 'Drops the sync branch; the next kit change makes a new one' },
+      { label: NOT_NOW, description: 'Drops the sync branch; the next kit change makes a new one', why_not: 'This scheme stays on the old shared files until then, though the merge is ready and passed its check.' },
     ],
   };
 }

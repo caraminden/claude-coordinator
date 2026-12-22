@@ -119,7 +119,7 @@ export async function postForming(app: App, lead: Ticket, width: unknown): Promi
     multiSelect: false,
     options: [
       { label: FORM_GO, description: `The Overseer starts them ${w} at a time (the rest wait their turn) and may unseal, stop and reseal its own members, and each start stands up to its row's cost; the Taskmaster hears of each start. Anyone not listed needs another card.`, recommended: true },
-      { label: FORM_WAIT, description: 'Nothing starts. Say what to change and the Overseer posts a new card.' },
+      { label: FORM_WAIT, description: 'Nothing starts. Say what to change and the Overseer posts a new card.', why_not: 'The Overseer has the list ready, so waiting only delays it unless a row or a cost looks wrong.' },
     ],
   };
   const card = postCard(app, lead, { questions: [question], cabalForm: { lead: lead.id, width: w, rows: rows.map((r) => ({ id: r.id, sig: rowSig(r) })) } });
@@ -144,7 +144,7 @@ export async function postForming(app: App, lead: Ticket, width: unknown): Promi
           multiSelect: false,
           options: [
             { label: FORM_GO, description: `Your ${AGENT_NAME} starts them when ${overseerOf({ name: nm })} asks.`, recommended: true },
-            { label: FORM_WAIT, description: `Nothing starts here. Say what to change and ${overseerOf({ name: nm })} posts a new card.` },
+            { label: FORM_WAIT, description: `Nothing starts here. Say what to change and ${overseerOf({ name: nm })} posts a new card.`, why_not: `Holds up the part of the Plot that needs ${project.name}, unless something in the list looks wrong.` },
           ],
         },
       ],

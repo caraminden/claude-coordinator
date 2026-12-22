@@ -32,7 +32,7 @@ export interface CardQuestion {
   roster?: CardRosterRow[];
   header?: string;
   multiSelect?: boolean;
-  options?: { label: string; description?: string; recommended?: boolean; image?: unknown }[];
+  options?: { label: string; description?: string; recommended?: boolean; why_not?: string; image?: unknown }[];
 }
 
 export interface Card {

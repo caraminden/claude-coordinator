@@ -73,8 +73,8 @@ async function startChecks(app: App, projectId: number, id: number, startedBy: s
           multiSelect: false,
           options: [
             { label: 'Both stay', description: 'Different work after all; nothing to do.', recommended: true },
-            { label: `Dismiss #${minion.number}`, description: `#${theirs.number} carries on; #${minion.number} is dismissed and its starter told why.` },
-            { label: 'Merge into one', description: `Both owners' Taskmasters are sent a note, which they read on their next turn, to agree which minion carries on with both briefs.` },
+            { label: `Dismiss #${minion.number}`, description: `#${theirs.number} carries on; #${minion.number} is dismissed and its starter told why.`, why_not: 'Only the wording matched, and this stops work someone asked for.' },
+            { label: 'Merge into one', description: `Both owners' Taskmasters are sent a note, which they read on their next turn, to agree which minion carries on with both briefs.`, why_not: "It costs both owners' Taskmasters a turn, for a match in wording alone." },
           ],
         },
       ],

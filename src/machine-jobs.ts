@@ -90,11 +90,16 @@ export const DEFAULT_SETTINGS: JobSettings = { start: '23:00', end: '08:00', unt
 
 export type Choice = 'hours' | 'now' | 'always' | 'no';
 /** The go card's options, in order; the first is what a go defaults to. */
-export const CHOICES: { choice: Choice; label: string; description: string }[] = [
-  { choice: 'hours', label: 'Run in job hours', description: 'Queue it; it starts once job hours open.' },
-  { choice: 'now', label: 'Run now', description: "Start it as soon as the machine is free, outside job hours too; job hours ending won't pause it." },
-  { choice: 'always', label: 'Always allow this kind', description: 'Run this one in job hours, and let this exact recipe run in job hours from now on without asking. A changed image, command, folder, GPU, network or limit asks again.' },
-  { choice: 'no', label: 'No', description: 'Refuse it; the minion that asked is told.' },
+export const CHOICES: { choice: Choice; label: string; description: string; why_not: string }[] = [
+  { choice: 'hours', label: 'Run in job hours', description: 'Queue it; it starts once job hours open.', why_not: 'The minion asked to run it now; this makes it wait.' },
+  { choice: 'now', label: 'Run now', description: "Start it as soon as the machine is free, outside job hours too; job hours ending won't pause it.", why_not: "It can slow the machine while you're using it, and the minion didn't ask for it sooner." },
+  {
+    choice: 'always',
+    label: 'Always allow this kind',
+    description: 'Run this one in job hours, and let this exact recipe run in job hours from now on without asking. A changed image, command, folder, GPU, network or limit asks again.',
+    why_not: "You wouldn't be asked before later runs; better once you've seen one go well.",
+  },
+  { choice: 'no', label: 'No', description: 'Refuse it; the minion that asked is told.', why_not: 'The work that asked for it has to go without.' },
 ];
 
 const NAME = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,59}$/;
@@ -513,7 +518,7 @@ export class MachineJobs {
     if (question.length > 500) question = `${question.slice(0, 499)}…`;
     const owner = this.ownerOf(m);
     const card = this.d.postCard(job, {
-      questions: [{ header: 'GPU job go', question, options: CHOICES.map(({ label, description }, i) => ({ label, description, ...(i === (job.run_when === 'now' ? 1 : 0) ? { recommended: true } : {}) })) }],
+      questions: [{ header: 'GPU job go', question, options: CHOICES.map(({ label, description, why_not }, i) => ({ label, description, ...(i === (job.run_when === 'now' ? 1 : 0) ? { recommended: true } : { why_not }) })) }],
       // The page lays these out whole (#859); the question's text is the same, cut to 500 characters, for everything else.
       recipe: { machine: m.name, asked_by: job.asked_by, when: job.run_when, reason: job.reason, limit_s: job.limit_s, kind: { name: k.name, image: k.image, command: k.command, reads: k.reads, gpu: k.gpu, network: k.network, resumable: k.resumable }, inputs: inputs.map(({ name, size }) => ({ name, size })) },
       // Addressed to its owner when they are in the scheme; otherwise it waits in the chat and on their Machines page.

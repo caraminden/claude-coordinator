@@ -44,6 +44,7 @@ export const ASK_QUESTION = () => ({
                     description: 'Optional picture: a path in your working directory or shared folder to a png, jpg, gif, webp, avif, svg, mp4, webm or mov, shown as a thumbnail; pictured options show as a gallery.',
                   },
                   recommended: { type: 'boolean', description: 'true on the option you recommend, listed first; the card labels it "(Recommended)". Leave the words out of the label.' },
+                  why_not: { type: 'string', maxLength: 200, description: "Required on every option you don't recommend: the real reason why not, shown on it." },
                   start: {
                     type: 'object',
                     description: 'Starts: {handoff, title, type, model?, effort?, start_after?, build?, after?, when?}.',

@@ -1,4 +1,4 @@
-/* Citadel mock kit, styles (v4). Copy beside the page with mockkit.js; a scheme's theme.css, linked after
+/* Citadel mock kit, styles (v5). Copy beside the page with mockkit.js; a scheme's theme.css, linked after
    this file, overrides the --mk-* tokens. Classes are mk-*; everything else on the page is the page's own. */
 
 :root {
@@ -234,6 +234,10 @@ h2[data-shape="star"] .mk-glyph { clip-path: polygon(50% 0, 61% 35%, 98% 35%, 68
 .mk-stage { margin: 0 0.95rem; border-radius: var(--mk-radius-sm); background: var(--mk-sunk); overflow: auto; min-height: 3rem; }
 .mk-stage > .mk-screen { transform-origin: 0 0; }
 .mk-stage.fixed > .mk-screen { width: var(--mk-w); height: var(--mk-h); zoom: var(--mk-zoom, 1); margin-inline: auto; }
+
+/* Why a take isn't the recommended one, above its pick bar. */
+.mk-why-not { margin: 0.75rem 0.95rem 0; padding-left: 0.6rem; border-left: 3px solid var(--mk-warn, var(--mk-line)); font-size: 0.88rem; }
+.mk-option > .mk-why-not { margin-inline: 0; }
 
 /* The pick bar under a board or an item: the choice buttons, a note, who chose and when. */
 .mk-pickbar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; padding: 0.75rem 0.95rem 0.85rem; }

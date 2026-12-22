@@ -277,8 +277,8 @@ export const SCENARIOS: Record<string, { about: string; seed: (c: SeedCtx) => st
             multiSelect: false,
             options: [
               { label: 'Solid accent', description: 'A filled accent-coloured pill with white text: 7.1:1 contrast.', recommended: true },
-              { label: 'Outlined', description: 'A 1px accent outline with accent text: quieter, 4.6:1 contrast.' },
-              { label: 'Leave as is', description: "Keep today's look." },
+              { label: 'Outlined', description: 'A 1px accent outline with accent text: quieter, 4.6:1 contrast.', why_not: 'Too faint to spot at a glance: 4.6:1, just over the readable minimum.' },
+              { label: 'Leave as is', description: "Keep today's look.", why_not: 'The badges stay hard to see in dark mode, which is what you asked to fix.' },
             ],
           },
         ],
@@ -292,7 +292,7 @@ export const SCENARIOS: Record<string, { about: string; seed: (c: SeedCtx) => st
             multiSelect: true,
             options: [
               { label: 'Sidebar', description: 'The minions list.', recommended: true },
-              { label: 'Tab title', description: 'The (3) in the browser tab.' },
+              { label: 'Tab title', description: 'The (3) in the browser tab.', why_not: 'It already shows the count as text, so a colour adds nothing.' },
               { label: 'Phone drawer', description: 'The drawer handle on phones.', recommended: true },
             ],
           },
@@ -668,7 +668,7 @@ mock.boards('#takes', { boards: [
             multiSelect: false,
             options: [
               { label: 'Solid accent', description: 'A filled pill: 7.1:1 contrast.', recommended: true },
-              { label: 'Outlined', description: 'A 1px outline: 4.6:1 contrast.' },
+              { label: 'Outlined', description: 'A 1px outline: 4.6:1 contrast.', why_not: 'Too faint to spot at a glance: 4.6:1, just over the readable minimum.' },
             ],
           },
         ],

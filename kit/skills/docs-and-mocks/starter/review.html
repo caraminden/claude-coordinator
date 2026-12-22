@@ -49,7 +49,7 @@ const takes = mock.boards('#takes', {
   boards: [
     { id: 'now', label: 'Now', title: 'What ships today', note: 'REPLACE', pick: false },
     { id: 'A', title: 'REPLACE: the idea', note: 'REPLACE: what it does; what it costs.', rec: true },
-    { id: 'B', title: 'REPLACE: the idea', note: 'REPLACE', state: { filter: 'has' } },
+    { id: 'B', title: 'REPLACE: the idea', note: 'REPLACE', why_not: 'REPLACE: why you don\'t recommend it', state: { filter: 'has' } },
   ],
   render: (b, s) => `<div class="scr">
     <div class="bar">${['all', 'has'].map((f) => `<button data-on="click:filter" data-arg="${f}" aria-pressed="${s.filter === f}">${f === 'all' ? 'All' : 'In stock'}</button>`).join('')}</div>

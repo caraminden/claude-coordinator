@@ -277,7 +277,7 @@ export interface CardQuestion {
   question: string;
   header?: string;
   multiSelect?: boolean;
-  options?: { label: string; description?: string; recommended?: boolean; image?: unknown }[];
+  options?: { label: string; description?: string; recommended?: boolean; why_not?: string; image?: unknown }[];
 }
 
 /** A question card: the parsed `data` of a `question` event (src/ci-armed.ts postCard). */

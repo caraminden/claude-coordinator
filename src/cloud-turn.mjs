@@ -351,13 +351,26 @@ export async function teleport(job, session) {
   }
 }
 
+/**
+ * A cloud session's card with a stand-in where it gave no reason against an option (#2879), so the server takes the card: the
+ * session can't be asked again, and one read off its screen never has them.
+ * @param {unknown[]} questions @returns {unknown[]}
+ */
+export function withReasons(questions) {
+  return questions.map((q) => {
+    const { options } = /** @type {{ options?: unknown }} */ (q ?? {});
+    if (!Array.isArray(options)) return q;
+    return { .../** @type {object} */ (q), options: options.map((o) => (!o || typeof o !== 'object' || o.recommended || String(o.why_not ?? '').trim() ? o : { ...o, why_not: "The cloud session didn't say why." })) };
+  });
+}
+
 /** Post the result's card on the minion, as ask_question does. @param {Card} card */
 async function postCard(card) {
   const api = process.env.COORDINATOR_API ?? 'http://127.0.0.1:8573';
   const res = await fetch(`${api}/api/tickets/${process.env.COORDINATOR_TICKET}/questions`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${process.env.COORDINATOR_TOKEN ?? ''}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ questions: card.questions }),
+    body: JSON.stringify({ questions: withReasons(card.questions) }),
   });
   const data = /** @type {{ error?: string, href?: string }} */ (await res.json().catch(() => ({})));
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);

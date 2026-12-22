@@ -11,7 +11,7 @@
  * @typedef {{ name: string, owner?: string | null }} Owned
  * @typedef {{ id: string, status: string, to?: string, plan?: string, summary?: string, machine?: Owned, releaseKey?: { title: string }, hostTool?: { source?: string, package?: string }, memory?: { project: number }, instructions?: { scope?: string }, machineLend?: Owned & { after?: { server: string | null, workspaces: string[] }, lines: string[], why?: string, page: string }, folderAdd?: Owned & { repo: string }, diff?: { op: string, text?: string }[], by?: string, at?: number, into?: number }} PlanCard
  * @typedef {{ by?: string, dismissed?: boolean, saved?: boolean, sent?: boolean, into?: number }} Settled
- * @typedef {{ label: string, description?: string, recommended?: boolean, image?: string }} Opt
+ * @typedef {{ label: string, description?: string, recommended?: boolean, why_not?: string, image?: string }} Opt
  * @typedef {{ what: string, cost?: string, when: string, tier?: string, scheme?: string }} RosterRow
  * @typedef {{ question: string, header?: string, multiSelect?: boolean, options: Opt[], roster?: RosterRow[] }} Q
  * @typedef {{ selected: Set<string>, other: string }} Pick
@@ -925,6 +925,7 @@ export function questionCard(ticketId, card, opts = {}) {
         },
         h('span', { class: 'label' }, o.label, o.recommended ? h('span', { class: 'rec' }, ' (Recommended)') : ''),
         o.description ? h('span', { class: 'desc' }, cardText(o.description, ticketId)) : '',
+        o.why_not && !o.recommended ? h('span', { class: 'why-not' }, h('b', {}, 'Why not: '), o.why_not) : '',
       );
     // With pictures, the options are a gallery of tiles, each a thumbnail over its label.
     const gallery = q.options.some((o) => o.image);

@@ -90,7 +90,7 @@ export function probeCard(person: { id: number; name: string; login: string }, r
         question: `${minion} wants to run a few fixed ${name} checks in your own Claude container: its version, whether you're signed in, your usage, and, when it asks for one, a single test image or one short fixed prompt to one of its models (these two use a little of your plan). It never sees your login files, and nothing else runs. Allow it for your minions from now on?`,
         options: [
           { label: PROBE_ALLOW, description: `Your minions can run these ${runner} checks in your container from now on.`, recommended: true },
-          { label: PROBE_NOT_NOW, description: 'Nothing runs; the minion asks again the next time it needs one.' },
+          { label: PROBE_NOT_NOW, description: 'Nothing runs; the minion asks again the next time it needs one.', why_not: 'The work that asked stays unchecked, and the checks are a short fixed list.' },
         ],
       },
     ],

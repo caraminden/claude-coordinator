@@ -10,7 +10,11 @@ const app = { dataDir: '/nowhere', sharedDir: () => '/nowhere/shared' } as Parti
 const ticket = { id: 1, project_id: 1, cwd: '/nowhere/work' } as Ticket;
 // A real picture outside the minion's folders, so only the folder check can refuse it.
 const outside = fileURLToPath(new URL('../public/icon-192.png', import.meta.url));
-const ok = [{ label: 'Tabs', recommended: true }, { label: 'List' }];
+const why = 'Hides the counts';
+const ok = [
+  { label: 'Tabs', recommended: true },
+  { label: 'List', why_not: why },
+];
 const card = (options: unknown, more: object = {}) => [{ question: 'Which?', options, ...more }];
 const says = (status: number, text: RegExp) => (e: unknown) => e instanceof HttpError && e.status === status && text.test(e.message);
 
@@ -35,10 +39,10 @@ test('a card that fails a check is refused with why', async () => {
 
 test('what is stored', async () => {
   const stored = async (options: unknown, more: object = {}) => (await cleanQuestions(app, ticket, card(options, more)))[0];
-  assert.deepEqual(await stored(ok), { question: 'Which?', multiSelect: false, options: [{ label: 'Tabs', recommended: true }, { label: 'List' }] });
+  assert.deepEqual(await stored(ok), { question: 'Which?', multiSelect: false, options: ok });
   // "Recommended" written into the label or the description flags the option, and the words go.
-  assert.deepEqual((await stored([{ label: 'Tabs (Recommended)' }, { label: 'List' }])).options[0], { label: 'Tabs', recommended: true });
-  assert.deepEqual((await stored([{ label: 'Tabs', description: 'Recommended: quicker' }, { label: 'List' }])).options[0], { label: 'Tabs', description: 'quicker', recommended: true });
+  assert.deepEqual((await stored([{ label: 'Tabs (Recommended)', why_not: 'dropped' }, ok[1]])).options[0], { label: 'Tabs', recommended: true });
+  assert.deepEqual((await stored([{ label: 'Tabs', description: 'Recommended: quicker' }, ok[1]])).options[0], { label: 'Tabs', description: 'quicker', recommended: true });
   const many = await stored(
     ok.map((o) => ({ ...o, recommended: 'true' })),
     { multiSelect: true, header: 'Layout' },

@@ -78,6 +78,9 @@ dialog.ultra-review { --cui-dialog-width: 520px; }
 .qcard .opt.suggested:not(.picked) .rec { border: 1px solid color-mix(in srgb, var(--running) 40%, var(--line)); border-radius: 999px; padding: 0 0.4rem; margin-left: 0.2rem; }
 .qcard .progress { margin: 0; font-variant-numeric: tabular-nums; line-height: 1; }
 .qcard .opt .desc { font-size: 0.85em; color: var(--muted); }
+/* Why it isn't the recommended one (#2879), set apart from what picking it means. */
+.qcard .opt .why-not { font-size: 0.85em; margin-top: 0.25rem; padding-left: 0.5rem; border-left: 2px solid var(--waiting); overflow-wrap: anywhere; }
+.qcard .opt .why-not b { font-weight: 600; color: var(--waiting); }
 .qcard .other { margin-top: 0.35rem; font-size: 0.92em; }
 .qcard .row { display: flex; align-items: center; gap: 0.5rem; font-size: 0.85em; }
 .qcard .opt:disabled { opacity: 1; color: var(--ink); cursor: default; }

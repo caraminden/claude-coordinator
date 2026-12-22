@@ -17,7 +17,7 @@ People pick between takes, or give each item a verdict.
   something exists today: a take is judged against what it replaces.
 - **Each take changes one idea,** named in its title ("Corner button on the page") and explained
   in its note (one or two sentences: what it does and what it costs). The recommended take has
-  `rec: true`. Labels A, B, C; no letter in the title.
+  `rec: true`; every other take has `why_not`, why you don't recommend it. Labels A, B, C; no letter in the title.
 - **Each board really behaves.** The same screen and data in every board, so the difference is
   the idea, not the content. State is per board; a control above the boards that every take shares
   uses `ctl.set('*', patch)`.
@@ -46,7 +46,7 @@ A proposal, or the design of a system, before anyone builds.
 3. **The options**, as `.mk-options` cards, each with a picture (a live mini screen, a screenshot,
    art), its idea in a line, and what it costs. Two or three, never one.
 4. **The recommendation** in a `.mk-callout.rec`: which option and why, in three sentences or fewer.
-   The recommended card gets `rec`.
+   The recommended card gets `rec`; each other one gets `data-why-not`.
 5. **Open questions**, each a `.mk-callout.question` with a pick bar (`options: ['yes', 'no']`,
    or the choices), so answers save.
 6. **The decisions log** (`.mk-log`): each decision with its date, who made it and their own words.

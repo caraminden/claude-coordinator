@@ -32,7 +32,7 @@ Part of `citadel:self-review`, opened by name from its SKILL.md; section numbers
 
 - **At or above the threshold (High), unless the fix route above holds or it ships by itself (SKILL.md section 5):** stop before shipping. Post the same line (the Risk line in SKILL.md section 5), the findings you fixed in one line each,
   and an `ask_question` card with `kind: "merge"` and header "Ship It" (the minions list's chip reads "Ship It"), "Ship this <label>-risk change?" (Ship It /
-  Hold, with your pick marked recommended). A feeder's change merges into its build, so its card says Merge: header "Merge", "Merge this <label>-risk change into Build <n>?" (Merge / Hold). Set state null, note `risk <label>: waiting for a go`,
+  Hold, with your pick marked recommended and `why_not` on the other). A feeder's change merges into its build, so its card says Merge: header "Merge", "Merge this <label>-risk change into Build <n>?" (Merge / Hold). Set state null, note `risk <label>: waiting for a go`,
   and end the turn. Ship only on a go.
 - **Prepare the ship with the card** (#1930): when your change goes to main by `hand_off_land`, commit everything first
   and pass `hand_off` on that card: the arguments you would hand it off with, without `go` (`summary`, `risk`, `risk_reason`,

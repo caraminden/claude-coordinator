@@ -8,6 +8,7 @@ import type { Ticket } from './db.ts';
 import { HttpError, oneOf, str, type App, type TicketView } from './http.ts';
 import { resolveTicketFile, ticketRoots } from './routes/files.ts';
 import { secretName, type SecretScope } from './secrets.ts';
+import { pageLacksWhyNot, whyNotProblem } from './why-not.ts';
 
 // A label Claude ended with "(Recommended)" (or "(rec.)") itself; the card adds those words to the flagged option.
 const SAYS_RECOMMENDED = /\s*\((recommended|rec\.?)\)\s*$/i;
@@ -26,6 +27,8 @@ interface CardOption {
   description?: string;
   image?: string;
   recommended?: true;
+  /** Why it isn't recommended (#2879): on every other option (src/why-not.ts); cards from before have none. */
+  why_not?: string;
   /** A pick starts this minion with no turn (#2050, src/card-starts.ts). */
   start?: CardStart;
 }
@@ -42,6 +45,7 @@ interface RawOption {
   description?: unknown;
   image?: unknown;
   recommended?: unknown;
+  why_not?: unknown;
   start?: unknown;
 }
 interface RawQuestion {
@@ -95,7 +99,7 @@ export async function cleanQuestions(app: App, ticket: Ticket | TicketView, raw:
         label: str(says ? (o!.label as string).replace(SAYS_RECOMMENDED, '') : o?.label, `${n} option ${j + 1} label`, 80),
         ...(description ? { description: str(description, `${n} option ${j + 1} description`, 300) } : {}),
         ...(o?.image ? { image: str(o.image, `${n} option ${j + 1} image`, 1000) } : {}),
-        ...(o?.recommended === true || o?.recommended === 'true' || says || described ? { recommended: true } : {}),
+        ...(o?.recommended === true || o?.recommended === 'true' || says || described ? { recommended: true } : typeof o?.why_not === 'string' && o.why_not.trim() ? { why_not: o.why_not.trim() } : {}),
         ...(o?.start != null ? { start: o.start as CardStart } : {}),
       };
     });
@@ -104,7 +108,7 @@ export async function cleanQuestions(app: App, ticket: Ticket | TicketView, raw:
     if (!recommended) throw new HttpError(400, `${n} needs a recommended option: set "recommended": true on the one you would pick (exactly one; any number on a multiSelect question)`);
     if (recommended > 1 && q.multiSelect !== true) throw new HttpError(400, `${n} recommends ${recommended} options; mark just one`);
     const question = str(q.question, n, 500);
-    const untagged = [question, ...options.map((o) => o.description ?? '')].some(untaggedFence);
+    const untagged = [question, ...options.flatMap((o) => [o.description ?? '', o.why_not ?? ''])].some(untaggedFence);
     if (untagged)
       throw new HttpError(
         400,
@@ -117,6 +121,8 @@ export async function cleanQuestions(app: App, ticket: Ticket | TicketView, raw:
       options,
     };
   });
+  const noReason = whyNotProblem(questions);
+  if (noReason) throw new HttpError(400, noReason);
   for (const [i, q] of questions.entries()) {
     for (const [j, o] of q.options.entries()) {
       // Checked here, not in the map above: it reads the file system (#2050).
@@ -143,5 +149,6 @@ export async function choicesDoc(app: App, ticket: Ticket | TicketView, raw: unk
   if (found?.type.kind !== 'html') throw new HttpError(400, 'doc must be an HTML page in your working directory or shared folder');
   const html = await readFile(found.file, 'utf8');
   if (!choicesPage(html)) throw new HttpError(400, 'doc must be a mock kit page with pick bars (it loads mockkit.js and calls mock.picks or mock.boards): its Send dock is what answers the card (citadel:docs-and-mocks skill)');
+  if (pageLacksWhyNot(html)) throw new HttpError(400, "doc marks a recommended take but not why the others aren't: give each other take its reason, why_not: '…' on a mock.boards board or data-why-not=\"…\" on an mk-option (copy the kit's current mockkit.js and mockkit.css beside the page: they draw it)");
   return { path: found.abs, title: pageTitle(html, found.abs) };
 }

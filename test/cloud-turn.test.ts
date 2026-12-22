@@ -124,7 +124,21 @@ test('a start presses through the first-run screen, reads the result off its bra
   assert.equal(typeof read?.sha, 'string');
   assert.match(texts(evs).at(-1)!, /^first\n\nFiles: \[report\.md\]/);
   assert.equal((evs.at(-1) as { type: string; is_error: boolean }).is_error, false);
-  assert.deepEqual(posted.at(-1), { questions: [{ question: 'Which?', options: [{ label: 'A', recommended: true }, { label: 'B' }] }] });
+  assert.deepEqual(
+    posted.at(-1),
+    {
+      questions: [
+        {
+          question: 'Which?',
+          options: [
+            { label: 'A', recommended: true },
+            { label: 'B', why_not: "The cloud session didn't say why." },
+          ],
+        },
+      ],
+    },
+    'a reason the session left out is stood in for, so the card is not lost',
+  );
   assert.equal(readFileSync(join(root, 'files', 'report.md'), 'utf8'), '# Report first');
   assert.equal(existsSync(join(root, 'files', 'passwd')), false, 'a path out of .citadel/out is refused');
   assert.equal(git(origin, 'branch', '--list', branch), '', 'deleted after the fetch');

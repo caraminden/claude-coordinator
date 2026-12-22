@@ -31,7 +31,7 @@ const ctl = mock.boards('#takes', {
   boards: [
     { id: 'now', label: 'Now', title: 'Today', note: 'What ships now.', pick: false },
     { id: 'A', title: 'One list by element', note: 'What it does; what it costs.', rec: true },
-    { id: 'B', title: 'Lairs on the right', note: '…', state: { filter: 'lairs' } },
+    { id: 'B', title: 'Lairs on the right', note: '…', why_not: 'Lairs fall below the fold on a phone.', state: { filter: 'lairs' } },
   ],
   render: (board, s) => `
     <button data-on="click:fold" data-arg="ember">${s.open.includes('ember') ? '−' : '+'}</button>
@@ -45,6 +45,7 @@ const ctl = mock.boards('#takes', {
 ctl.set('*', { filter: 'all' });             // a shared control above the boards: patch every board
 ```
 
+- Once one board has `rec: true`, every other pickable board needs `why_not`: the real reason you don't recommend it, drawn above its pick bar. On an `mk-option` it is `data-why-not="…"`. A choices card for a page with none is refused.
 - `render` returns HTML for one board; escape any text you did not write with `mock.esc`.
 - `data-on="click:name input:other"` names handlers; events: click, input, change, keydown,
   pointerover, pointerout, focusin, focusout. `data-arg` passes a value.

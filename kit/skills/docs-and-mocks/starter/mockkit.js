@@ -1,4 +1,4 @@
-// Citadel mock kit (v4): boards of takes, pick bars, a Send dock and contents for documents and mocks.
+// Citadel mock kit (v5): boards of takes, pick bars, a Send dock and contents for documents and mocks.
 // Copy it beside the page with mockkit.css. No dependencies. In Citadel's viewer (or a tab its Open button
 // opened), picks save through the artifact bridge (`window.claude.use('db')`, keys `db/<collection>/<id>`,
 // read by agents with artifact_data) and Send posts them straight to the minion's chat as the person. Only
@@ -41,6 +41,12 @@
     return { db, person: info?.person ?? null, draw: !!info?.draw };
   })();
   const ready = store.then((s) => ({ saving: !!s.db, person: s.person }));
+
+  // Why a take isn't the recommended one: its data-why-not, '' when a take beside a recommended one gives none, else null.
+  const whyNot = (host) => {
+    if (host.matches('.rec')) return null;
+    return host.dataset.whyNot ?? (host.matches('.mk-option') && host.parentElement?.querySelector(':scope > .mk-option.rec') ? '' : null);
+  };
 
   // Every picks set on the page, for the dock.
   const sets = [];
@@ -93,6 +99,8 @@
       });
       const bar = el('div', { class: 'mk-pickbar' }, el('span', { class: 'mk-opts' }, ...buttons), note, el('div', { class: 'mk-who', 'aria-live': 'polite' }));
       if (!host.matches('.mk-board, .mk-option, .mk-callout, .mk-take')) host.classList.add('mk-take'); // a take is one boxed unit
+      const why = whyNot(host);
+      if (why != null) host.append(el('p', { class: 'mk-why-not' }, el('b', {}, 'Why not: '), why.trim() || 'the page gives no reason (add why_not)'));
       host.append(bar);
       items.set(id, { host, title, bar, note, buttons });
       paint();
@@ -424,7 +432,12 @@
         screen.style.setProperty('--mk-h', `${sz.h}px`);
         new ResizeObserver(() => screen.style.setProperty('--mk-zoom', Math.min(1, stage.clientWidth / sz.w))).observe(stage);
       }
-      const card = el('article', { class: `mk-board${b.rec ? ' rec' : ''}`, id: `board-${b.id}` }, el('header', {}, el('div', { class: 'mk-board-title' }, el('span', { class: 'mk-board-id' }, b.label ?? b.id), el('span', {}, b.title ?? '')), b.note ? el('p', {}, b.note) : null), stage);
+      const card = el(
+        'article',
+        { class: `mk-board${b.rec ? ' rec' : ''}`, id: `board-${b.id}`, 'data-why-not': b.why_not ?? (list.some((x) => x.rec) ? '' : null) },
+        el('header', {}, el('div', { class: 'mk-board-title' }, el('span', { class: 'mk-board-id' }, b.label ?? b.id), el('span', {}, b.title ?? '')), b.note ? el('p', {}, b.note) : null),
+        stage,
+      );
       wrap.append(card);
       const entry = {
         b,

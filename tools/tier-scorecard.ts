@@ -8,9 +8,9 @@
 // Run it weekly and before every tier review (schedule 19). A turn run from a container can't open the live
 // database: run it on the host, or pass --db with a copy.
 //
-// A row is a minion created in the window, grouped by its `type` property and the model and effort it ran on
-// (last_model/last_effort when it was never set). Every column's query is in COLUMNS below, so a number can be
-// checked by hand. What the columns can and can't see:
+// A row is a minion created in the window, grouped by its `type` property and the model and effort it started on (its first
+// ticket_picks row, so a stall step-up stays in its trial arm; with none, what it is on now, else what it last ran on).
+// Every column's query is in COLUMNS below, so a number can be checked by hand. What the columns can and can't see:
 //  - cost: every turn of the minion, as the database priced it (list price).
 //  - reopens: a person's message after the minion was dismissed (dismissals leave a "dismissed this minion" note;
 //    nothing else records a reopen). Counts minions, not messages.
@@ -84,9 +84,10 @@ export const MINIONS_SQL = `
   SELECT k.id AS ticket,
          coalesce((SELECT p.value FROM properties p JOIN property_keys pk ON pk.id = p.key_id
                    WHERE p.target_type = 'minion' AND p.target_id = k.id AND pk.key = 'type' LIMIT 1), 'untyped') AS type,
-         coalesce(k.model, k.last_model, 'default') AS model,
-         coalesce(k.effort, k.last_effort, pr.default_effort, 'default') AS effort
+         coalesce(f.model, k.model, k.last_model, 'default') AS model,
+         coalesce(f.effort, k.effort, k.last_effort, pr.default_effort, 'default') AS effort
   FROM tickets k LEFT JOIN projects pr ON pr.id = k.project_id
+  LEFT JOIN ticket_picks f ON f.id = (SELECT min(id) FROM ticket_picks WHERE ticket_id = k.id)
   WHERE k.created_at >= :since AND k.kind = 'ticket'`;
 
 export interface Row {
@@ -126,7 +127,7 @@ export function render(rows: Row[], date: string, days: number): string {
   return [
     `# Tier scorecard (${date})`,
     '',
-    `Minions created in the ${days} days to ${date}, by type and the model and effort they ran on. Rebuilt with \`node tools/tier-scorecard.ts\` (#1107); the schedule 19 tier review starts from this table.`,
+    `Minions created in the ${days} days to ${date}, by type and the model and effort they started on. Rebuilt with \`node tools/tier-scorecard.ts\` (#1107); the schedule 19 tier review starts from this table.`,
     '',
     line(head),
     line(head.map(() => '---')),

@@ -1,7 +1,7 @@
 ---
 name: Ship lessons
 type: research
-model: claude-sonnet-5-5
+model: claude-sonnet-5-6
 effort: medium
 cron: 0 15 * * 1
 stagger: 10m within 120m

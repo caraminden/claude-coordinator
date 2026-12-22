@@ -226,7 +226,7 @@ export function repeatAlert(store: Store, dataDir: string, projectId: number, no
                   .filter((x) => !isFiller(x))
                   .join(' / ')}`,
             )
-            .join('\n')}\n\n## Done when\n- (fill in: when X, then Y)\n\n## Ruled out or tried\nNothing yet. Mark these lessons taken (ship_lessons tool, ids ${ids.join(', ')}) once this is started.\n\n## Model and effort\nSonnet 5.5 medium unless the fix touches the ship pipeline.\n`,
+            .join('\n')}\n\n## Done when\n- (fill in: when X, then Y)\n\n## Ruled out or tried\nNothing yet. Mark these lessons taken (ship_lessons tool, ids ${ids.join(', ')}) once this is started.\n\n## Model and effort\nSonnet 5.6 medium unless the fix touches the ship pipeline.\n`,
           { flag: 'wx' },
         ),
       )

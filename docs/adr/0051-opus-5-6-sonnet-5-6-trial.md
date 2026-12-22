@@ -2,6 +2,8 @@
 
 Date: 2026-12-21. Minion #2763, from the Taskmaster's card the same day.
 
+The Sonnet half of this (the one-in-three trial) is replaced by [ADR 0052](0052-sonnet-5-6-opus-first-effort-trials.md).
+
 ## Their words
 
 - Cara, 2026-12-21: "Should we update everywhere we currently use 5.5?"

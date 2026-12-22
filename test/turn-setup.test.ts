@@ -175,7 +175,7 @@ test("a Fable turn's Grunts default to Opus; other turns' Grunts inherit the ses
   }
 });
 
-test("every turn's `opus` alias means Opus 5.6, so Grunts and the advisor asking for `opus` move with it (#2763)", async () => {
+test("every turn's `opus` alias means Opus 5.6, so Grunts and the advisor asking for `opus` move with it (#2763); `sonnet` means Sonnet 5.6 (#2766)", async () => {
   for (const [kind, model] of [
     ['ticket', 'claude-sonnet-5-5'],
     ['ticket', undefined],
@@ -183,6 +183,7 @@ test("every turn's `opus` alias means Opus 5.6, so Grunts and the advisor asking
   ] as const) {
     const t = await turn(kind, 'connected', model ? { model } : {});
     assert.equal(t.env.ANTHROPIC_DEFAULT_OPUS_MODEL, 'claude-opus-5-6', `${kind} ${model ?? 'default'}`);
+    assert.equal(t.env.ANTHROPIC_DEFAULT_SONNET_MODEL, 'claude-sonnet-5-6', `${kind} ${model ?? 'default'}`);
   }
 });
 

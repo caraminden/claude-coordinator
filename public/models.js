@@ -4,7 +4,7 @@
 import { account, api, costText, h } from './base.js';
 import { emptyCard, hueRow, meter, showFirst, statTiles, toneChip } from './look.js';
 import { settingsRow } from './settings.js';
-import { advisorTrialEnd, BY_TYPE, FALLBACK, tierLabel, tierRows } from './model-table.js';
+import { BY_TYPE, FALLBACK, tierLabel, tierRows } from './model-table.js';
 
 /** The Fable bar `pct` wide of its cap (capped at 100), in Citadel's meter; red once over. Its width goes through the CSSOM (the CSP refuses style attributes). */
 /** @param {number} pct @param {boolean} over */
@@ -24,9 +24,8 @@ const FAMILY_HUE = [
   [/haiku/i, 'teal'],
 ];
 
-/** The tiers, the step-ups, what each type starts on and the advisor trial, all from the table: a row per tier, then one line. */
+/** The tiers, the step-ups, and what each type starts on, all from the table: a row per tier, then one line. */
 export function modelTable() {
-  const end = advisorTrialEnd();
   const rows = tierRows().map((r) => hueRow({ hue: FAMILY_HUE.find(([re]) => re.test(r.model))?.[1] ?? 'done' }, h('div', { class: 'tier-name' }, h('b', {}, r.tier)), h('div', { class: 'tier-work' }, r.work), r.then ? h('div', { class: 'tier-then muted' }, `Stalls: ${r.then}`) : ''));
   return h(
     'div',
@@ -39,7 +38,6 @@ export function modelTable() {
         .map(([type, p]) => `${type} → ${tierLabel(p.model, p.effort)}`)
         .join(', ')}; anything else → ${tierLabel(FALLBACK.model, FALLBACK.effort)}. `,
       'When unsure between two tiers the Taskmaster takes the higher. ',
-      end ? `The advisor trial (Sonnet with an Opus advisor) runs until ${end}. ` : '',
       'Every minion shows why it runs where it does (“Picked because”) beside its model picker.',
     ),
   );

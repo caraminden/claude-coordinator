@@ -82,7 +82,7 @@ test('a scheme gets its weekly Ship lessons schedule on its first real lines, on
   queueLesson(store, '/data', { id: 2, project_id: p.id, number: 2 }, 'vitest needs --pool=forks here', [], 'land');
   const [s] = lessonsCheck(store, p.id);
   assert.ok(s, 'added on the first real lines');
-  assert.equal(s.model, 'claude-sonnet-5-5');
+  assert.equal(s.model, 'claude-sonnet-5-6');
   assert.equal(s.category, 'Process');
   assert.match(s.brief, /Theory of Crafting's ship lessons/);
   assert.equal(lessonsCheck(store, q.id).length, 0, 'another scheme gets none until it ships lines');

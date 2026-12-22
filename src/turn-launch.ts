@@ -710,6 +710,7 @@ export function coordinatorAccess(
 export const OPUS_MODEL = 'claude-opus-5-6';
 /** The Taskmaster's model when its row names none: Opus 5.6 by its full id, as the prompt's "Every Taskmaster runs on" line says. */
 export const TASKMASTER_MODEL = OPUS_MODEL;
+export const SONNET_MODEL = 'claude-sonnet-5-6';
 
 /**
  * Model and effort for a ticket's turns: its own choice (composer or update_ticket) first, then the
@@ -1132,6 +1133,8 @@ export async function launchPlan(facts: TurnFacts): Promise<LaunchPlan> {
   // finding-checkers) and the advisor's `--advisor opus` would stay there. This setting moves the alias for the whole turn, a
   // minion pinned to Opus 5.5 included (its own --model stays). Drop it once `claude --model opus` itself answers as 5.6.
   env.ANTHROPIC_DEFAULT_OPUS_MODEL = OPUS_MODEL;
+  // The same for `sonnet` (#2766), which 2.1.347 answers as Sonnet 5.5: a Grunt asked for `sonnet` gets 5.6.
+  env.ANTHROPIC_DEFAULT_SONNET_MODEL = SONNET_MODEL;
   // Whose data this turn may read (#295): the person whose own typed message it answers, as the identity's
   // `sub`, for contraptions' own hook guards. Set fresh per process and absent (never empty) on any other turn:
   // a relay, a wake, a schedule, a resume, GitHub or a contraption's post. turnEnv never passes CITADEL_*

@@ -1,7 +1,7 @@
 ---
 name: Upstream skills check
 type: research
-model: claude-sonnet-5-5
+model: claude-sonnet-5-6
 effort: medium
 min_minions:
 cron: 0 9 1 * *

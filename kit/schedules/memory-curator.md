@@ -1,7 +1,7 @@
 ---
 name: Memory curator
 type: chore
-model: claude-sonnet-5-5
+model: claude-sonnet-5-6
 effort: medium
 min_minions: 3
 cron: 0 5 * * 2

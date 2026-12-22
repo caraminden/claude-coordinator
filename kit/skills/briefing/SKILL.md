@@ -97,7 +97,8 @@ goes on working out what was meant. Eight parts, in this order, cut that down.
    on why. Paths, never pasted text: the minion reads the file itself.
 8. **Model and effort**, with one line of why from the Taskmaster's model table: `Opus 5.6 high:
    design-shaped, a new flow`. create_ticket takes the pick in `model` and `effort`; the
-   line in the brief is the why. Nothing above high unless a person asks (`citadel:subagents`).
+   line in the brief is the why. Nothing above high unless a person asks, or as a step-up: the hardest work starts on Opus 5.6
+   high, then xhigh, then Fable 5.2 at medium, last (`citadel:subagents`).
    Work tied to a command or folder only some places have (cargo, a bench folder under `~/.local/share`,
    Windows tools) passes create_ticket's `needs`, or a **`Machine needs: cargo, ~/data`** line in the
    brief: its turns then go where those are, and the reply says where that is. Name a machine
@@ -186,7 +187,7 @@ Already shipped on this: nothing found (git log main --grep=usage, main 4c6376da
 Leave alone: the per-person Costs page.
 Ruled out: a per-person toggle (Cara, same message: "no toggle"). Tried: nothing yet.
 Read first: src/costs.ts (the totals), public/topbar.js (the bar), test/costs.test.ts.
-Model: Sonnet 5.5 medium: known-shape change, one query and one label (table: small feature).
+Model: Sonnet 5.6 medium: known-shape change, one query and one label (table: small feature).
 Expected cost: ~$4 (one small feature's worth).
 Ships straight to main.
 ```

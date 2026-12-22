@@ -13,6 +13,7 @@ function fixture() {
     CREATE TABLE events (id INTEGER PRIMARY KEY, ticket_id INT, kind TEXT, data TEXT);
     CREATE TABLE turns (id INTEGER PRIMARY KEY, ticket_id INT, cost_usd REAL);
     CREATE TABLE turn_models (turn_id INT, model TEXT);
+    CREATE TABLE ticket_picks (id INTEGER PRIMARY KEY, ticket_id INT, model TEXT, effort TEXT);
     INSERT INTO projects VALUES (1, 'high');
     INSERT INTO property_keys VALUES (1, 'type');
     INSERT INTO tickets VALUES (1, 1, 'ticket', 'claude-sonnet-5-5', 'medium', NULL, NULL, 1000);
@@ -70,4 +71,11 @@ test('Sonnet 5.6 gets rows of its own beside Sonnet 5.5, for the trial (#2763)',
     ['sonnet-5-5 medium', 2, 2.5, 1],
     ['sonnet-5-6 medium', 1, 2, 1],
   ]);
+});
+
+// A stall step-up must not move a minion out of its trial arm (#2766).
+test('a row is the tier a minion started on, not the one it was stepped up to', () => {
+  const d = fixture();
+  d.exec(`INSERT INTO ticket_picks (ticket_id, model, effort) VALUES (1, 'claude-opus-5-6', 'low'), (1, 'claude-opus-5-6', 'medium')`);
+  assert.ok(collect(d, 500).some((r) => r.tier === 'opus-5-6 low'));
 });

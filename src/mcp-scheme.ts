@@ -12,7 +12,7 @@ import { repoSlug } from './repo-slug.ts';
 import { C, TICKET_ID, call, propertyText, id, needOne, MODEL, EFFORT, PROPERTIES, NOT_HERE } from './mcp-call.ts';
 
 // What a schedule's runs start with (#387), from the same table: a mechanical checkup is a read-only check.
-const SCHEDULE_MODEL = { ...MODEL, description: 'The model each run starts with. Required: pick it from the model table in your prompt; a mechanical checkup is a read-only check (claude-sonnet-5-5).' };
+const SCHEDULE_MODEL = { ...MODEL, description: 'The model each run starts with. Required: pick it from the model table in your prompt; a mechanical checkup is a read-only check (claude-sonnet-5-6).' };
 const SCHEDULE_EFFORT = { ...EFFORT, description: 'The effort each run starts with. Required: the one the model table pairs with your model (a read-only check: low).' };
 
 export const SCHEDULE_TEMPLATES = ['code-health', 'test-audit', 'monthly-retro', 'upstream-check', 'app-turns', 'memory-curator', 'ship-lessons', 'glossary-drift', 'architecture', 'area-review'] as const;

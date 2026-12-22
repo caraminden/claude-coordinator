@@ -297,23 +297,7 @@ export interface AppInstructions {
 
 /** Models a thread can be set to (null = Claude Code's default), and effort levels for `claude --effort`. */
 // Codex's (#337) run in the person's own container, signed in to Codex (src/codex.ts CODEX_MODELS); Gemini's (#2583) likewise, signed in to Antigravity (src/gemini.ts GEMINI_MODELS).
-export const MODELS = [
-  'claude-opus-5-6',
-  'claude-opus-5-5',
-  'claude-sonnet-5-5',
-  'claude-sonnet-5-6',
-  'claude-sonnet-5-5+opus-advisor',
-  'claude-haiku-5-5',
-  'claude-fable-5-1',
-  'claude-fable-5-2',
-  'gpt-6-astra',
-  'gpt-6.1-sol',
-  'gpt-6-luna',
-  'gemini-4-neon',
-  'gemini-4-carbon',
-  'gemini-helium',
-  'gemini-4-hydrogen',
-] as const;
+export const MODELS = ['claude-opus-5-6', 'claude-opus-5-5', 'claude-sonnet-5-5', 'claude-sonnet-5-6', 'claude-haiku-5-5', 'claude-fable-5-1', 'claude-fable-5-2', 'gpt-6-astra', 'gpt-6.1-sol', 'gpt-6-luna', 'gemini-4-neon', 'gemini-4-carbon', 'gemini-helium', 'gemini-4-hydrogen'] as const;
 export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
 
 /** ready: done, ready to merge or pick up · try: ready for people to try · sealed: on hold on purpose ·
@@ -360,7 +344,7 @@ export interface Ticket {
   /** What Claude Code's defaults came out as on this thread's latest turn without a choice. */
   last_model: string | null;
   last_effort: string | null;
-  /** Why it runs on its model and effort (#1061), a line like "bug → Sonnet 5.5 medium"; null for a minion from before. */
+  /** Why it runs on its model and effort (#1061), a line like "bug → Sonnet 5.6 medium"; null for a minion from before. */
   picked_because: string | null;
   /** 1: its turns may call Claude Code's Workflow tool (#359), off by default as it costs ~2k tokens a call. */
   workflow: number;

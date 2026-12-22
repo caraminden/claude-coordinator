@@ -72,7 +72,7 @@ export const RULE_HOMES: RuleHome[] = [
     title: 'Which model and effort a minion gets',
     home: { kind: 'repo', file: 'public/model-table.js', anchor: 'export const TIERS' },
     pointer: "the model table (the Taskmaster's, public/model-table.js)",
-    phrases: ['sonnet 5 5 medium', 'sonnet 5 5 low', 'opus 5 5 high', 'opus 5 5 medium', 'fable 5 2 medium'],
+    phrases: ['sonnet 5 6 medium', 'sonnet 5 6 low', 'opus 5 6 high', 'opus 5 6 medium', 'fable 5 2 medium'],
   },
   // #1574 moved these out of every minion's prompt to where their job meets them. Strike, wake_when_live and
   // relay_when_live live in their own tool descriptions; they aren't registered, since the Taskmaster prompt keeps its

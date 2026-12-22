@@ -383,7 +383,7 @@ export class TroubleRetros {
     const t = v.ticket;
     const assigned = store.props.forTarget('minion', t.id).assigned;
     const owner = typeof assigned === 'string' ? assigned : null;
-    const made = await this.d.newMinion(project, { title: `Post-mortem: #${t.number} ${t.title}`.slice(0, 120), model: 'claude-sonnet-5-5', effort: 'medium', props: { type: 'research', ...(owner ? { assigned: owner } : {}) } }, by);
+    const made = await this.d.newMinion(project, { title: `Post-mortem: #${t.number} ${t.title}`.slice(0, 120), model: 'claude-sonnet-5-6', effort: 'medium', props: { type: 'research', ...(owner ? { assigned: owner } : {}) } }, by);
     // Recorded the moment it exists: a throw after this must not start a second one.
     store.setSetting(postMortemOfKey(made.id), t.number);
     for (const k of v.kinds) store.setSetting(troubleKey(t.id, k), { act: 'start', why: v.why, at: this.d.now?.() ?? Date.now(), ticket: made.number });

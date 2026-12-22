@@ -1,7 +1,7 @@
 ---
 name: App turns check
 type: research
-model: claude-sonnet-5-5
+model: claude-sonnet-5-6
 effort: medium
 cron: 0 6 * * 1
 stagger: 10m within 120m

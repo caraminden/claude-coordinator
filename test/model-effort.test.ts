@@ -68,7 +68,7 @@ test('a new minion takes a model and effort; the scheme default shows when it ha
   const half = await call(`/api/projects/${p.id}/tickets`, { method: 'POST', body: { title: 'Half', message: 'hi', model: 'claude-fable-5-2' } });
   assert.deepEqual([half.data.model, half.data.effort], ['claude-fable-5-2', FALLBACK.effort], 'a model named keeps it; the effort still comes from the table');
   // Why it runs there (#1061): the table's pick for its type, or the person's own choice.
-  assert.equal(chore.data.picked_because, 'chore → Sonnet 5.5 medium');
+  assert.equal(chore.data.picked_because, 'chore → Sonnet 5.6 medium');
   assert.equal(set.data.picked_because, 'set by Cara: Sonnet 5.5 low');
   const stepped = await call(`/api/tickets/${chore.data.id}`, { method: 'PATCH', body: { model: 'claude-opus-5-5' } });
   assert.equal(stepped.status, 200);
@@ -81,7 +81,7 @@ test('a new minion takes a model and effort; the scheme default shows when it ha
   assert.deepEqual(
     picks.map((x: { model: string; effort: string; reason: string }) => [x.model, x.effort, x.reason]),
     [
-      ['claude-sonnet-5-5', 'medium', 'chore → Sonnet 5.5 medium'],
+      ['claude-sonnet-5-6', 'medium', 'chore → Sonnet 5.6 medium'],
       ['claude-opus-5-5', 'medium', 'set by Cara: Opus 5.5 medium'],
       ['claude-opus-5-5', 'high', 'set by Cara: Opus 5.5 high: fix did not hold twice'],
     ],

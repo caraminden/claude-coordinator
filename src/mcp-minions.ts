@@ -9,7 +9,7 @@ import { heldToolText, PLOT_LOOP_LIMIT } from './msg-settings.ts';
 import { workerWaitText } from './worker-wait.ts';
 import type { TicketView, StoredEvent, ClaimView, ErrorsDay, EventData } from './mcp-types.ts';
 import { money } from './mcp-text.ts';
-import { C, TICKET_ID, WHEN_CI_PASSES, call, propertyText, id, needOne, MODEL_IDS, ADVISOR_TRIAL, EFFORT_IDS, MODEL, EFFORT, PROPERTIES, NOT_HERE } from './mcp-call.ts';
+import { C, TICKET_ID, WHEN_CI_PASSES, call, propertyText, id, needOne, MODEL_IDS, EFFORT_IDS, MODEL, EFFORT, PROPERTIES, NOT_HERE } from './mcp-call.ts';
 
 const MAX_TEXT = 4000;
 const NEED = { type: 'string', enum: [...NEEDS], description: `Required: what this message needs. ${NEEDS.map((n) => `${n}: ${NEED_LINES[n]}`).join('; ')}. A fyi is always held mail, whatever wake says.` };
@@ -38,7 +38,7 @@ const BUILD = {
 };
 const PICK_REASON = { type: 'string', maxLength: 200, description: 'Why this model and effort for this job, in your own words, one line (at most 200 characters), e.g. "known-shape fix with a clear repro". It shows on the minion as "Picked because" and is kept with the model and effort.' };
 // update_ticket can still put a minion back on Claude Code's default with null: Opus 5.6, by ANTHROPIC_DEFAULT_OPUS_MODEL (turn-launch.ts).
-const MODEL_CHANGE = { type: ['string', 'null'], enum: [...MODEL_IDS, null], description: `The model for the minion's next turns, as in its composer; null for Claude Code's default (Opus 5.6). ${ADVISOR_TRIAL}` };
+const MODEL_CHANGE = { type: ['string', 'null'], enum: [...MODEL_IDS, null], description: `The model for the minion's next turns, as in its composer; null for Claude Code's default (Opus 5.6).` };
 const EFFORT_CHANGE = { type: ['string', 'null'], enum: [...EFFORT_IDS, null], description: "The effort for the minion's next turns, as in its composer; null for the scheme's default effort." };
 // The activity gate and one-offs (#745).
 /** The kit's standard audits, kit/schedules/<slug>.md (#799); test/schedule-templates.test.ts checks this matches the folder. */

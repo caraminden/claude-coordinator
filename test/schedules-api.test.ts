@@ -141,10 +141,20 @@ test("a member who rewrites another's schedule takes over whose login it runs on
   assert.equal(await patch({ brief: 'Post my notes.' }), 'Josh');
   // A Taskmaster's rewrite counts too: it goes to the person its turn runs for.
   const tm = async (brief: string) => (await call(`/api/schedules/${s.id}`, { method: 'PATCH', body: { brief }, as: page.coordinator.id })).data.created_by;
-  assert.notEqual(await tm('Is main green?'), 'Josh');
+  assert.equal(await tm('Is main green?'), 'Taskmaster'); // no turn yet: nobody's to name, so the owner's
   await call(`/api/tickets/${page.coordinator.id}/messages`, { method: 'POST', body: { text: 'retune the schedule' } });
   let n = 0;
   await until('the turn to be its sender', async () => (await tm(`Is main fine? ${n++}`)) === owner);
+  // Josh writing to the Taskmaster gives him his own. Cara answering a card there starts its turn: what it rewrites
+  // then is Cara's ask, though the Taskmaster is Josh's.
+  const his = (await josh(`/api/tickets/${page.coordinator.id}/messages`, { text: 'hello' }, 'POST')).data.id;
+  assert.notEqual(his, page.coordinator.id);
+  const card = { questions: [{ question: 'Retune it?', options: [{ label: 'Yes', recommended: true }, { label: 'No' }] }] };
+  assert.equal((await call(`/api/tickets/${his}/questions`, { method: 'POST', body: card, as: his })).status < 300, true);
+  const asked = (await call(`/api/tickets/${his}/events?after=0`)).data.find((e: { kind: string }) => e.kind === 'question');
+  assert.equal(await patch({ brief: 'Post my notes again.' }), 'Josh');
+  assert.equal((await call(`/api/tickets/${his}/answer`, { method: 'POST', body: { questionId: JSON.parse(asked.data).id, answers: [{ selected: ['Yes'] }] } })).status < 300, true);
+  await until('the turn to be the answerer', async () => (await call(`/api/schedules/${s.id}`, { method: 'PATCH', body: { brief: `Is main quiet? ${n++}` }, as: his })).data.created_by === owner);
   // A standard audit: its notes are the member's words.
   const { data: audit } = await call(`/api/projects/${p.id}/schedules`, { method: 'POST', body: { template: 'test-audit' } });
   assert.equal((await josh(`/api/schedules/${audit.id}`, { notes: 'vitest only.' }, 'PATCH')).data.created_by, 'Josh');

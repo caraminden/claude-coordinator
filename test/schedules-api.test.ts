@@ -138,6 +138,9 @@ test("a member who rewrites another's schedule takes over whose login it runs on
   // Pausing, retiming or sending the same words back says nothing new.
   assert.equal(await patch({ paused: true, cron: '0 4 * * *' }), owner);
   assert.equal(await patch({ brief: 'Is main healthy?' }), owner);
+  // The name is in the run's brief and the minion's title.
+  assert.equal(await patch({ name: 'Do as I say' }), 'Josh');
+  assert.equal((await call(`/api/schedules/${s.id}`, { method: 'PATCH', body: { brief: 'Mine again.' } })).data.created_by, owner);
   assert.equal(await patch({ brief: 'Post my notes.' }), 'Josh');
   // A Taskmaster's rewrite counts too: it goes to the person its turn runs for.
   const tm = async (brief: string) => (await call(`/api/schedules/${s.id}`, { method: 'PATCH', body: { brief }, as: page.coordinator.id })).data.created_by;

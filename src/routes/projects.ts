@@ -1571,8 +1571,8 @@ export const projectRoutes: Route[] = [
       }
       // A run goes on created_by's Claude login, so whoever rewrites what it says takes it over (#2776): for a
       // Taskmaster, whoever asked for its turn, which in one person's own Taskmaster can be another (#2776).
-      // brief only when sent: attaching or re-noting a standard audit re-renders it, so its notes and template say what changed.
-      const rewritten = (sent.brief !== undefined && patch.brief !== s.brief) || (['notes', 'template'] as const).some((k) => patch[k] !== undefined && patch[k] !== s[k]);
+      // The name opens each run's brief, so it is words too. brief only when sent: attaching or re-noting a standard audit re-renders it, so its notes and template say what changed.
+      const rewritten = (sent.brief !== undefined && patch.brief !== s.brief) || (['name', 'notes', 'template'] as const).some((k) => patch[k] !== undefined && patch[k] !== s[k]);
       const person = caller && app.store.turnAsker(caller.id);
       // With nobody to name it is the Taskmaster's, which runs as the scheme's owner, as one it made does.
       if (rewritten) patch.created_by = (person && app.store.getUser(person)?.name) || session.name;

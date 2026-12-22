@@ -74,6 +74,10 @@ export const READER_PATHS = new RegExp(`^(?:/c)?(?:${READER_ROUTES.map((p) => p.
 /** Headers the front thread sets on every request it passes to the main thread; a client's own copies are dropped. */
 export const PEER_HEADER = 'x-citadel-peer';
 export const LOCAL_HEADER = 'x-citadel-local';
+/** On an answer-time probe's request (src/answer-time.ts): stampServerTime then says when each thread had it. */
+export const PROBE_HEADER = 'x-citadel-probe';
+/** The box's monotonic clock in ms: the same in every thread, unlike performance.now(). */
+const monoMs = () => Number(process.hrtime.bigint()) / 1e6;
 /**
  * A request a reader hasn't answered in this long is asked of another one too (a GET is safe to ask twice). It waits
  * four times this for a reader in all, then gets a 503 its page retries (#2003): never the main thread, where one slow
@@ -345,12 +349,16 @@ if (!isMainThread && workerData?.front) runFront(workerData.front as FrontOption
  * Every answer carries the server's own time (#1752): `Server-Timing: app;dur=<ms>`, from the request's arrival to its
  * head going out, so the page's slow-load recorder (public/slow-moments.js) can tell server time from network and tab
  * time. The front thread stamps all it answers (its files, readers' answers, main's, whose own stamp it replaces); the
- * main thread stamps its own for when it listens alone (CITADEL_FRONT=0).
+ * main thread stamps its own for when it listens alone (CITADEL_FRONT=0). An answer-time probe's (PROBE_HEADER) also
+ * says when it reached each thread and when its answer left, `X-Citadel-<who>-At: <in> <out>` (src/answer-time.ts).
  */
-export function stampServerTime(res: ServerResponse, t0 = performance.now()): void {
+export function stampServerTime(res: ServerResponse, who: 'front' | 'main'): void {
+  const t0 = performance.now(),
+    arrived = res.req.headers[PROBE_HEADER] ? monoMs() : null;
   const writeHead = res.writeHead;
   res.writeHead = function (this: ServerResponse, ...args: unknown[]) {
     if (!this.headersSent) this.setHeader('Server-Timing', `app;dur=${(performance.now() - t0).toFixed(1)}`);
+    if (!this.headersSent && arrived !== null) this.setHeader(`X-Citadel-${who}-At`, `${arrived} ${monoMs()}`);
     return (writeHead as (...a: unknown[]) => ServerResponse).apply(this, args);
   } as ServerResponse['writeHead'];
 }
@@ -645,7 +653,10 @@ function runFront(opts: FrontOptions & { sock: string; posted: Int32Array }) {
   };
 
   const front = createServer({ shouldUpgradeCallback: (req) => upgrades(req, opts.appsDomain) }, (req, res) => {
-    stampServerTime(res);
+    stampServerTime(res, 'front');
+    // test/answer-time.test.ts: this thread held busy, as /api/test/block holds main.
+    const held = testHooks && /[?&]citadel-test-front-block=(\d+)/.exec(req.url ?? '');
+    if (held) for (const until = Date.now() + Math.min(Number(held[1]), 5000); Date.now() < until; );
     try {
       if (released) pass(req, res);
       else if (forReader(req)) ask(req, res);

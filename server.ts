@@ -3678,7 +3678,7 @@ let passingOn = false;
 // Only /apps/ requests and a contraption's own host are upgraded (contraptions' websockets), the same check as the front thread's; anything else asking is served as usual.
 const server = createServer({ shouldUpgradeCallback: (req) => upgrades(req, APPS_DOMAIN) }, (req, res) =>
   writes.request.run({ seq: 0 }, async () => {
-    stampServerTime(res);
+    stampServerTime(res, 'main');
     if (/\bgzip\b/.test(String(req.headers['accept-encoding'] ?? ''))) acceptsGzip.add(res);
     inFlight.set(res, `${req.method} ${(req.url ?? '').split('?')[0]}`);
     res.once('close', () => inFlight.delete(res));

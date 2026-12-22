@@ -8,6 +8,7 @@
 // The worker posts one small message a second; the main thread only adds it to a window. `take` closes the window into
 // the JSON stored in host_samples.answer_time. Nothing here names a port or a cgroup: the port is the one the server is
 // bound to, the thread is this process's own.
+import { PROBE_HEADER } from './front.ts';
 import { percentile as statsPercentile } from './stats.ts';
 import { Worker } from 'node:worker_threads';
 
@@ -27,6 +28,25 @@ export interface AnswerWindow {
   split: { cpu: number; wait: number; blocked: number; idle: number } | null;
   load: number;
   turns: number;
+  /** The slowest probe (a failed one first, as in `max`): when it started (epoch ms) and where its time went. Absent in rows from before #2868. */
+  worst?: { at: number } & ProbeSteps;
+}
+
+/**
+ * Where one probe's time went, in ms, in the order it passes; a step it never reached, or that nothing stamped, is
+ * absent (a failed probe has at most `connect`). A stall of the probe's own thread lands in `connect` or `read`.
+ */
+export interface ProbeSteps {
+  /** Until its socket was connected. */
+  connect?: number;
+  /** Waiting for the front thread: to take the request, and to pass main's answer back. */
+  front?: number;
+  /** Waiting for the main thread to take the request. */
+  main?: number;
+  /** The main thread making the answer. */
+  handler?: number;
+  /** From the answer's head going out to the probe having read it all. */
+  read?: number;
 }
 
 /** The target (Cara, 2026-11-21: "AS RESPONSIVE AS POSSIBLE"): at a load up to 100 and up to 50 running turns, 95% of probes within 100 ms, 99% within 500 ms, none over 2 s. */
@@ -50,6 +70,9 @@ export interface ProbeMessage {
   samples: number;
   blocked: number;
   wallMs: number;
+  /** When the probe started (epoch ms) and its steps. */
+  at?: number;
+  steps?: ProbeSteps;
 }
 
 /** A window's numbers from its probes and the worker's counters; null with no probe at all. Pure, so a test feeds it. */
@@ -70,6 +93,7 @@ export function summarize(messages: ProbeMessage[], load: number, turns: number)
     const blocked = samples ? (messages.reduce((s, m) => s + m.blocked, 0) / samples) * wall : 0;
     split = { cpu: Math.round(cpu), wait: Math.round(wait), blocked: Math.round(blocked), idle: Math.max(0, Math.round(wall - cpu - wait - blocked)) };
   }
+  const slowest = messages.reduce((a, b) => ((b.ms ?? Infinity) > (a.ms ?? Infinity) ? b : a));
   return {
     v: 1,
     n: answered.length,
@@ -82,6 +106,7 @@ export function summarize(messages: ProbeMessage[], load: number, turns: number)
     split,
     load: Math.round(load * 10) / 10,
     turns,
+    ...(slowest.at !== undefined && { worst: { at: slowest.at, ...slowest.steps } }),
   };
 }
 
@@ -134,7 +159,7 @@ const WORKER = `
 const { workerData, parentPort } = require('node:worker_threads');
 const fs = require('node:fs/promises');
 const http = require('node:http');
-const { port, host, pid, everyMs, lookMs, readerPath } = workerData;
+const { port, host, pid, everyMs, lookMs, readerPath, probeHeader } = workerData;
 let samples = 0, blocked = 0, lastSched = null, lastAt = performance.now(), looking = false;
 const sched = async () => {
   try { const p = (await fs.readFile('/proc/' + pid + '/task/' + pid + '/schedstat', 'utf8')).split(' ').map(Number); return { run: p[0] || 0, wait: p[1] || 0 }; } catch { return null; }
@@ -148,23 +173,38 @@ const look = async () => {
   } catch {} finally { looking = false; }
 };
 setInterval(look, lookMs);
-const post = async (ms) => {
+const post = async (ms, at, steps) => {
   const now = performance.now(), s = await sched();
   const run = s && lastSched ? s.run - lastSched.run : 0, wait = s && lastSched ? s.wait - lastSched.wait : 0;
   if (s) lastSched = s;
-  parentPort.postMessage({ ms, run, wait, samples, blocked, wallMs: now - lastAt });
+  parentPort.postMessage({ ms, run, wait, samples, blocked, wallMs: now - lastAt, at, steps });
   samples = 0; blocked = 0; lastAt = now;
 };
 sched().then((s) => { lastSched = s; });
+// The box's monotonic clock, which the front and main threads stamp with too (src/front.ts, stampServerTime).
+const mono = () => Number(process.hrtime.bigint()) / 1e6;
+const r1 = (n) => Math.max(0, Math.round(n * 10) / 10);
+const stamps = (res, who) => { const [a, b] = String(res.headers['x-citadel-' + who + '-at'] || '').split(' ').map(Number); return a && b ? { in: a, out: b } : null; };
 const probe = () => {
-  const t0 = performance.now();
-  let done = false;
-  const end = (ms) => { if (!done) { done = true; void post(ms); } };
-  const req = http.get({ host, port, path: '/api/health', agent: false, timeout: 60000 }, (res) => {
+  const t0 = performance.now(), at = Date.now(), m0 = mono();
+  let done = false, open = 0;
+  const steps = {};
+  const end = (ms) => { if (!done) { done = true; void post(ms, at, steps); } };
+  const req = http.get({ host, port, path: '/api/health', agent: false, timeout: 60000, headers: { [probeHeader]: '1' } }, (res) => {
     res.resume();
-    res.on('end', () => end(Math.round((performance.now() - t0) * 10) / 10));
+    res.on('end', () => {
+      const f = stamps(res, 'front'), m = stamps(res, 'main');
+      if (m) {
+        if (f) steps.front = r1(f.in - open + f.out - m.out);
+        steps.main = r1(m.in - (f ? f.in : open));
+        steps.handler = r1(m.out - m.in);
+        steps.read = r1(mono() - (f || m).out);
+      }
+      end(Math.round((performance.now() - t0) * 10) / 10);
+    });
     res.on('error', () => end(null));
   });
+  req.on('socket', (s) => s.once('connect', () => { open = mono(); steps.connect = r1(open - m0); }));
   req.on('error', () => end(null));
   req.on('timeout', () => req.destroy());
   if (!readerPath) return;
@@ -198,7 +238,7 @@ export class AnswerProbe {
   /** `port` is the one the server is bound to (the socket systemd hands over included); `readerPath` a reader route's, behind the front thread. */
   start(port: number, host = '127.0.0.1', readerPath?: string) {
     if (this.worker) return;
-    const worker = new Worker(WORKER, { eval: true, workerData: { port, host, pid: process.pid, everyMs: this.opts.everyMs ?? 1000, lookMs: this.opts.lookMs ?? 20, readerPath } });
+    const worker = new Worker(WORKER, { eval: true, workerData: { port, host, pid: process.pid, everyMs: this.opts.everyMs ?? 1000, lookMs: this.opts.lookMs ?? 20, readerPath, probeHeader: PROBE_HEADER } });
     worker.on('message', (m: ProbeMessage | { reader: number | null }) => {
       if ('reader' in m) return void (this.readerMs = m.reader);
       this.lastMs = m.ms;

@@ -665,7 +665,9 @@ test('answer time (#1559): each sample stores its window; three slow ones in a r
   const { store, citadel, josh } = setup('answer');
   let p95 = 900,
     now = Date.now() - 3_600_000;
-  const win = () => ({ v: 1 as const, n: 300, fail: 0, p50: 5, p95, p99: p95 * 2, max: p95 * 3, over: 0.1, split: null, load: 20, turns: 4 });
+  // Every other row is an old one, without the slowest probe's stamp (#2868): both draw the same.
+  let made = 0;
+  const win = () => ({ v: 1 as const, n: 300, fail: 0, p50: 5, p95, p99: p95 * 2, max: p95 * 3, over: 0.1, split: null, load: 20, turns: 4, ...(made++ % 2 && { worst: { at: 1, connect: 1, main: 2 } }) });
   const told: string[] = [];
   const page = new StatusPage({
     store,
@@ -701,6 +703,7 @@ test('answer time (#1559): each sample stores its window; three slow ones in a r
   const a = (await page.build(viewer(store, josh.id, true))).citadel.host.answer;
   assert.equal(a.alert, false);
   assert.equal(a.rows.length, 7);
+  assert.deepEqual(a.rows[6].slice(1), a.rows[5].slice(1), 'a row with the stamp draws as one without it');
   assert.equal(a.now, 12);
 });
 

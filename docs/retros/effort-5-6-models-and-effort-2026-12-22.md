@@ -28,7 +28,7 @@ Opus against Fable on reviews (#2767), our instructions tested on 5.6 (#2768) an
    Settings from Nov 19[^fix].
    - #2768 noticed and passed that day's text. #2774 and #2786 used the old copy. #2774 compared two sides on the same copy,
      so its answer (leave the line out) stands, for that text.
-   - #2768 and #2787 both saw the stale copy. Only #2787 wrote it down, and nobody owned it.
+   - #2768 and #2787 both saw the stale copy. Only #2787 reported it (ship lesson 2640), and nobody owned it.
    - **Fix (shipped here):** a run in a minion's turn now uses that turn's own instructions, and the report's last line says which.
 3. **The big test run came before its tool was fixed.** The tool told the model "this turn is read-only" after one refused
    command, and Sonnet stopped there. #2774 read ten such failures and warned #2768 three minutes before it started. #2768
@@ -51,7 +51,8 @@ Opus against Fable on reviews (#2767), our instructions tested on 5.6 (#2768) an
 ## Left alone on purpose
 
 - The tripwire misreads `$'it\'s'`: whatever follows it in the same command goes unchecked. I ran it: a database delete and a
-  push to main both pass. No Bash call outside this effort's own tests used that form in 14 days[^ansi], so it isn't worth a minion yet.
+  push to main both pass. In 14 days I found one real
+  command in that form, #1427's in another scheme, and it was harmless[^ansi], so it isn't worth a minion yet.
 - #2772 told the Taskmaster that `ANTHROPIC_DEFAULT_OPUS_MODEL` can go. It is still there, and it does no harm.
 
 ## Keep
@@ -71,4 +72,4 @@ minions' internal ids. Paths are in the scheme's shared folder unless they start
 [^skill]: Tickets of `project_id=2`, `number` 2700 to 2850, `type` bug, by `last_model`: any `events` row whose `$.message.content[0]` is a `Skill` call for `citadel:bug-fixing` or `citadel:diagnosing-bugs`, or any tool call naming `skills/bug-fixing/SKILL.md`. 58 in all; 15 have no `last_model` (7 opened it), Opus 5.5 1 of 2, Sonnet 5.5 1 of 6.
 [^fix]: `git log --format='%h %ad' -- tools/prompt-evals/fixture/citadel-wide.md`: written by 83a673b3c on 2026-11-19. #2787 (f813aa225) changed a line and put it back (9a28cd646).
 [^bench]: `git show 0b366503e -- test/reviewer-benchmark.json`: `cost` 71.11 to 67.37, two passes each. The handoff: `handoffs/shipped/reviewer-benchmark-sonnet-5-6.md`, line 11.
-[^ansi]: `events` of the last 14 days, `kind` claude, Bash calls holding `$'…\'…'`: only #2800, #2826 and this retro's own, all of them test code or patterns.
+[^ansi]: Bash commands parsed out of the `claude` events of the last 14 days, holding `$'…\'…'`: #1427's (event 1857799) and this retro's own tests.

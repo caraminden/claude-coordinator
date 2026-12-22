@@ -127,6 +127,7 @@ export function syncSpawns(text: string): number[] {
   // A file's own `function serve` is not ours; its own helpers that open a server are factories too.
   const factories = ['createServer', 'serveUi', 'serveApp', 'serve', 'standInMandate'].filter((f) => !new RegExp(`\\bfunction ${f}\\b|\\bconst ${f}\\s*=`).test(t));
   for (const [name, body] of functions(t)) if (/\bcreateServer\(/.test(body)) factories.push(name);
+  for (const m of t.matchAll(/\bcreate\w*Server\s+as\s+(\w+)/g)) factories.push(m[1]);
   type B = { name: string; from: number; to: number; server: boolean };
   const tainted: B[] = [];
   const scopeOf = (name: string, at: number) => {
@@ -150,6 +151,8 @@ export function syncSpawns(text: string): number[] {
     const rhs = t.slice(m.index, span(t, m.index + m[0].indexOf('(')));
     if (/\)\s*\.\s*(base|url|port|origin)\b/.test(rhs)) taint(m[1], m.index, false);
   }
+  // the temp root's `tmp.serve(server)` resolves to the port it listens on
+  for (const m of t.matchAll(/(\w+)\s*=\s*await\s+\w+\.serve\(/g)) taint(m[1], m.index, false);
   if (!tainted.length) return [];
   const uses = (from: number, to: number) => {
     const s = t.slice(from, to);

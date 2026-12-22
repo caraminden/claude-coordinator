@@ -98,6 +98,11 @@ test('the sync-spawn guard sees the freezing shapes and leaves the rest alone', 
   assert.deepEqual(syncSpawns("const url = (await serve(h)).base;\nspawnSync('curl', [url]);"), [2]);
   assert.deepEqual(syncSpawns("const { base: target } = await serve(h);\ncp.spawnSync('curl', [target]);"), [2]);
   assert.deepEqual(syncSpawns(`${server}const e = build(base);\nspawnSync('x', [], { env: e });\n/*`), []);
+  assert.deepEqual(syncSpawns("const port = await tmp.serve(api);\nspawnSync('curl', ['x:' + port]);"), [2]);
+  assert.deepEqual(syncSpawns("import { createServer as listen } from 'node:net';\nconst s = listen(h);\nspawnSync('curl', [s.address()]);"), [3]);
+  // a file's own `serve` isn't a server, and a trailing mark counts as one
+  assert.deepEqual(syncSpawns("function serve(x) {\n  return x;\n}\nconst a = serve(1);\nspawnSync('curl', [a.base]);"), []);
+  assert.deepEqual(syncSpawns(`${server}spawnSync('echo', [base]); // sync-ok: only prints it`), []);
   // no address handed over, a server in its own process, a name from another block, and a marked call
   assert.deepEqual(syncSpawns(`${server}spawnSync('git', ['init']);`), []);
   assert.deepEqual(syncSpawns("const srv = await bootServer();\nspawnSync('curl', [srv.base]);"), []);

@@ -30,4 +30,6 @@ The Sonnet half of this (the one-in-three trial) is replaced by [ADR 0052](0052-
 - **GPT-6.2 and 6.3 weren't offered at first**: the container image pinned Codex 0.166.0, whose catalogue had neither, and no
   tool can run one line on a chosen Codex model before they're in the enum. Moving Codex up is an image change of its own.
   #2764 made it: the image pins Codex 0.179.0, whose catalogue lists `gpt-6.3-astra`, `gpt-6.2-astra` and `gpt-6.2-sol`,
-  and all three are picks; any that a test minion on a person's login finds refused comes back out.
+  and all three are picks; each answered a test minion on Cara's login (#2782, #2783, #2784).
+- **Codex code reviews run on GPT-6.3 Astra** (Cara, 2026-12-21, picked "GPT-6.3 Astra" on #2764's card): the review tool
+  names its model, so a Codex update can't change it. Image runs and Codex turns with no pick stay on GPT-6.1 Sol.

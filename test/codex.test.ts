@@ -292,7 +292,7 @@ test('a review starts a read-only, ephemeral thread with no approvals, declines 
   assert.deepEqual(msgs[0].argv.slice(0, 1), ['app-server']);
   assert.ok(msgs[0].argv.includes('cli_auth_credentials_store="file"'));
   const start = msgs.find((m) => m.method === 'thread/start').params;
-  assert.equal(start.model, 'gpt-6.1-sol', "named, so a Codex update can't change it");
+  assert.equal(start.model, 'gpt-6.3-astra', "named, so a Codex update can't change it");
   assert.equal(start.sandbox, 'read-only');
   assert.equal(start.approvalPolicy, 'never');
   assert.equal(start.ephemeral, true);
@@ -349,6 +349,7 @@ test('an image run starts a thread with no shell and image instructions, names t
   assert.ok(msgs[0].argv.includes('features.shell_tool=false'));
   const start = msgs.find((m) => m.method === 'thread/start').params;
   assert.equal(start.developerInstructions, IMAGE_INSTRUCTIONS);
+  assert.equal(start.model, 'gpt-6.1-sol', 'an image run stays off the review model');
   assert.equal(start.sandbox, 'read-only');
   const input = msgs.find((m) => m.method === 'turn/start').params.input;
   assert.equal(input.length, 1, 'refs are named in the text, not attached');

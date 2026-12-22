@@ -28,7 +28,7 @@ import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { CODEX_DEFAULT, saveGenerated, type GeneratedImage } from './codex.ts';
+import { CODEX_DEFAULT, CODEX_REVIEW, saveGenerated, type GeneratedImage } from './codex.ts';
 import { codexLock } from './codex-lock.ts';
 import { jsonLines } from './json-lines.ts';
 
@@ -333,7 +333,7 @@ function reviewNow(brief: string, opts: ReviewOptions): Promise<{ code: number; 
       const why = [limits, ...imageLimits].map((l) => overPace(l, opts.now?.(), !gen, opts.use)).find(Boolean);
       if (why) return finish(4, `Skipped to save your Codex plan: ${why}.`);
       // Named, so a Codex update can't switch reviews to its own new default (0.179's is GPT-6.3 Astra, #2764).
-      const { thread } = (await call('thread/start', { model: CODEX_DEFAULT, cwd: opts.cwd, sandbox: 'read-only', approvalPolicy: 'never', ephemeral: true, developerInstructions: gen ? IMAGE_INSTRUCTIONS : DEVELOPER_INSTRUCTIONS }))!;
+      const { thread } = (await call('thread/start', { model: gen ? CODEX_DEFAULT : CODEX_REVIEW, cwd: opts.cwd, sandbox: 'read-only', approvalPolicy: 'never', ephemeral: true, developerInstructions: gen ? IMAGE_INSTRUCTIONS : DEVELOPER_INSTRUCTIONS }))!;
       // An image run names its references for image_gen to read, rather than attaching them to the chat.
       const input = gen ? [{ type: 'text', text: imageBrief(brief, gen.transparent, opts.images ?? []), text_elements: [] }] : [{ type: 'text', text: brief, text_elements: [] }, ...(opts.images ?? []).map((path) => ({ type: 'localImage', path }))];
       await call('turn/start', { threadId: thread!.id, input });

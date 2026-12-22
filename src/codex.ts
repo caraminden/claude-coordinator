@@ -12,8 +12,10 @@ export const CODEX_MODELS = [
   ['gpt-6.1-sol', 'GPT-6.1 Sol'],
   ['gpt-6-luna', 'GPT-6 Luna'],
 ] as const;
-/** The model for a turn with no model picked, and for reviews and image runs (src/codex-review.ts). */
+/** The model for a turn with no model picked, and for image runs (src/codex-review.ts). */
 export const CODEX_DEFAULT = 'gpt-6.1-sol';
+/** The model for code reviews (src/codex-review.ts): Cara's pick, 2026-12-21 (ADR 0051). */
+export const CODEX_REVIEW = 'gpt-6.3-astra';
 
 export const isCodexModel = (model: string | null | undefined): boolean => !!model && CODEX_MODELS.some(([id]) => id === model);
 

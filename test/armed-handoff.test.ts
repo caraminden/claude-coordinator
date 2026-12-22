@@ -463,3 +463,14 @@ test('a second green proof on the same commit while the first ship starts is hel
   assert.ok(!m.texts().some((x) => x.includes("didn't ship by itself")));
   assert.equal(ownTurns(m), turns, 'no turn');
 });
+
+// Here, not in ship-hold.test.ts: that server looks at its holds every 200 ms and would hand this one back before the press.
+test('Ship now on a held ship is the newest word: a message before the press does not rule it out', async () => {
+  const m = await minion('src/x.ts');
+  const event = store.addEvent(m.id, 'note', { text: 'held' }).id;
+  store.setSetting(armedKey(m.id), { when: 'healthy', args: { ...HAND_OFF, risk: 'high', risk_kind: 'other' }, head: git(m.cwd, 'rev-parse', 'HEAD'), person: null, event, at: Date.now() } satisfies Armed);
+  store.addEvent(m.id, 'user_message', { author: 'Cara', text: 'is this safe?' });
+  const r = await srv.call(`/api/tickets/${m.id}/ship-now`, {});
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  await until('it ships', () => store.getTicket(m.id)!.status === 'closed');
+});

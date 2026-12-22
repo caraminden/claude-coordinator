@@ -154,6 +154,18 @@ function fire(app: App, ticketId: number, armed: Armed, started: string, fallbac
   return true;
 }
 
+/**
+ * Why a message rules an armed ship out. Anyone at all, not only a person as for a Ship It press: a Taskmaster's "hold that" or a wake
+ * (a turn of its) counts. Not Citadel's own held notes (leaveMail): no one spoke and no turn ran (#2089: CI's hold stopping a proof leaves one).
+ */
+function wroteSince(app: App, ticketId: number, event: number): string | null {
+  const e = app.store
+    .eventsOfKinds(ticketId, ['user_message'], event)
+    .map((x) => JSON.parse(x.data) as { author: string; mail?: boolean; note?: boolean })
+    .find((d) => !(d.mail && d.note));
+  return e ? `${e.author} wrote to you after you armed it` : null;
+}
+
 /** fire, awaited: done once the ship started, went back to waiting, or was handed back with why. */
 async function fireNow(app: App, ticket: Ticket, armed: Armed, started: string, fallback: (why: string) => void, by: ChangeBy = { kind: 'server' }) {
   const ticketId = ticket.id;
@@ -170,16 +182,7 @@ async function fireNow(app: App, ticket: Ticket, armed: Armed, started: string, 
     if (isArmedNote(app.store.getTicket(ticketId)?.note)) app.store.updateTicket(ticketId, { state: null, note: null }, { kind: 'server' });
     fallback(why);
   };
-  // Anyone at all, not only a person as for a Ship It press: a Taskmaster's "hold that" or a wake (a turn of its) counts.
-  // Not Citadel's own held notes (leaveMail): no one spoke and no turn ran (#2089: CI's hold stopping a proof leaves one).
-  const wrote = () => {
-    if (!mine()) return 'it is off already';
-    const e = app.store
-      .eventsOfKinds(ticketId, ['user_message'], armed.event)
-      .map((x) => JSON.parse(x.data) as { author: string; mail?: boolean; note?: boolean })
-      .find((d) => !(d.mail && d.note));
-    return e ? `${e.author} wrote to you after you armed it` : null;
-  };
+  const wrote = () => (mine() ? wroteSince(app, ticketId, armed.event) : 'it is off already');
   const ship = () => shipPrepared(app, ticket, armed, { since: armed.event, what: 'you armed it', person: armed.person, by, still: wrote });
   try {
     let why = await ship();
@@ -230,6 +233,8 @@ export function heldShips(app: App, projectId: number): { ticket: Ticket; armed:
     .sort((a, b) => a.armed.event - b.armed.event);
 }
 
+const handBack = (app: App, ticketId: number, why: string) => app.runner.send(ticketId, APP_NAME, `Your high-risk ship was on hold, and it didn't ship by itself: ${why}. Hand it off again once it's ready.`);
+
 /** Ship what a hold kept. Why it didn't, once its minion is woken with that; else null. */
 async function shipHeld(app: App, ticket: Ticket, armed: Armed, started: string, by?: ChangeBy): Promise<string | null> {
   let failed: string | null = null;
@@ -240,7 +245,7 @@ async function shipHeld(app: App, ticket: Ticket, armed: Armed, started: string,
     started,
     (why) => {
       failed = why;
-      app.runner.send(ticket.id, APP_NAME, `Your high-risk ship was on hold, and it didn't ship by itself: ${why}. Hand it off again once it's ready.`);
+      handBack(app, ticket.id, why);
     },
     by,
   );
@@ -258,8 +263,15 @@ export async function checkHolds(app: App) {
     for (const p of app.store.listProjects()) {
       const hold = p.go_from === 'auto' ? app.shipHolds.check(p.id) : null;
       for (const { ticket, armed } of heldShips(app, p.id)) {
+        const wrote = hold && !app.runner.busy(ticket.id) && wroteSince(app, ticket.id, armed.event);
         if (!hold) await shipHeld(app, ticket, armed, `Ships are healthy again, so ${APP_NAME} started this one with no turn.`);
-        else if (isArmedNote(ticket.note) && ticket.note !== holdNote(hold)) {
+        else if (wrote) {
+          // Handed back once its turn is over, not when the hold ends: until it hands off again the Releases page must not promise it.
+          app.store.deleteSetting(armedKey(ticket.id));
+          app.store.updateTicket(ticket.id, { state: null, note: null }, { kind: 'server' });
+          app.broadcast({ type: 'claims', projectId: p.id });
+          handBack(app, ticket.id, wrote);
+        } else if (isArmedNote(ticket.note) && ticket.note !== holdNote(hold)) {
           app.store.updateTicket(ticket.id, { note: holdNote(hold) }, { kind: 'server' });
           app.runner.broadcastTicket(ticket.id);
         }
@@ -275,7 +287,9 @@ export async function shipNow(app: App, ticket: Ticket, name: string) {
   const armed = waitingArmed(app, ticket.id);
   if (armed?.when !== 'healthy') throw new HttpError(409, `#${ticket.number} is not on hold any more`);
   const go = `${name}, ${pacificStamp(Date.now())}, by Ship now`.slice(0, 200);
-  const why = await shipHeld(app, ticket, { ...armed, args: { ...armed.args, go } }, `${name} pressed Ship now, so ${APP_NAME} started this ship with no turn.`, { kind: 'person', name });
+  // The press is the newest word, so what was written before it no longer rules the ship out; a turn that runs still does.
+  const { id: event } = app.runner.emit(ticket.id, 'note', { text: `${name} pressed Ship now.` });
+  const why = await shipHeld(app, ticket, { ...armed, event, args: { ...armed.args, go } }, `${APP_NAME} started this ship with no turn.`, { kind: 'person', name });
   if (why) throw new HttpError(409, `#${ticket.number} didn't ship: ${why}. It was woken to sort that out`);
 }
 

@@ -440,6 +440,16 @@ test('Ship now ships a held one as that person, and says so when it is no longer
   assert.equal((await srv.call(`/api/tickets/${m.id}/ship-now`, {})).status, 409);
 });
 
+test('a message to a held one hands it back once its turn is over, while the hold is still on', async () => {
+  red();
+  const m = minion();
+  await held(m);
+  assert.equal((await srv.call(`/api/tickets/${m.id}/messages`, { text: 'why is this waiting?' })).status, 202);
+  await until('the wake', () => m.texts().some((x) => /it didn't ship by itself: .* wrote to you after you armed it\. Hand it off again/.test(x)));
+  assert.deepEqual((await srv.call(`/api/projects/${projectId}/claims`)).data.hold.ships, [], 'the page no longer promises it');
+  assert.ok(!m.closed());
+});
+
 test('a branch that moved while it was held is handed back with why, never shipped', async () => {
   red();
   const m = minion();

@@ -1,8 +1,8 @@
 // The MCP tools for shipping and CI (hand_off_land, wakes, the ship line, runners, CI files, ship lessons): definitions and handlers. mcp.ts keeps the tool lists and their order.
 import { join } from 'node:path';
-import { RISK_KINDS } from '../public/shipping.js';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { APP_NAME } from './appname.ts';
+import { RISK_KINDS } from './risk-kinds.ts';
 import { thrown } from './thrown.ts';
 import { pacificDay } from './pacific.ts';
 import type { UltraBatch, CiFile, CiJob, ShipLesson } from './mcp-types.ts';

@@ -3,7 +3,7 @@
 // pipeline cleans up and tests are all happy and passing"). A scheme whose go threshold is `auto` (GO_FROM in
 // public/shipping.js) ships a high-risk change with no card, but for the kinds that always ask (asksAnyway). While ships or
 // main are in trouble its high-risk ships wait, armed (src/armed-handoff.ts, when 'healthy'), and go by themselves after.
-import { ALWAYS_ASKS, RISK_KINDS } from '../public/shipping.js';
+import { ALWAYS_ASKS } from '../public/shipping.js';
 import type { RedMark } from './ci-problems.ts';
 import type { Store, Ticket } from './db.ts';
 import { ciReadKey, SWITCHED_KEY } from './db-keys.ts';
@@ -13,6 +13,7 @@ import type { Handoff } from './land.ts';
 import { type GreenRun, LastGreen } from './last-green.ts';
 import { pacificClock, pacificDay, pacificStamp } from './pacific.ts';
 import { defaultBranch } from './release-targets.ts';
+import { RISK_KINDS } from './risk-kinds.ts';
 import { inPaths, pipelinePaths } from './ship-lane.ts';
 import { ownRestartFailed, type RedFix, restartFailed } from './urgent-fixes.ts';
 
@@ -232,7 +233,7 @@ const SHIP_FILES = ['tools/land.sh', 'tools/land.local.sh', 'tools/land/', 'tool
 export async function asksAnyway(app: App, ticket: Ticket, kind: unknown): Promise<string | null> {
   if (!app.shipHolds || !new LastGreen(app.store).get(ticket.project_id)) return 'this scheme has no passing test run on main on record';
   if (typeof kind !== 'string' || !Object.hasOwn(RISK_KINDS, kind)) return `it doesn't say what kind of risk it is (risk_kind: ${Object.keys(RISK_KINDS).join(', ')})`;
-  const always = RISK_KINDS[kind as keyof typeof RISK_KINDS];
+  const always = RISK_KINDS[kind];
   if (always) return always;
   // Main's own files, so a branch can't take one off a list.
   const main = (await defaultBranch(ticket.cwd!)) ?? 'main';

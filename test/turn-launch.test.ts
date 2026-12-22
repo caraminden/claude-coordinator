@@ -6,7 +6,7 @@
 // that kind: `UPDATE_SNAPSHOT=1 node --test test/turn-launch.test.ts` rewrites the snapshot, and the
 // diff is what to review.
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { memoryDir } from '../src/memory-files.ts';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -157,11 +157,15 @@ async function launch(c: Case): Promise<Launched> {
     unit: existsSync(units) ? jsonLines(units) : null,
   };
   await c.peek?.(dir);
-  // End it: the wrapper that would have run it never started.
+  // End it: the wrapper that would have run it never started. With its reply, as a turn that worked: one that exits without
+  // it has failed and is retried 60 s later, and on a loaded box, where this file runs past that, the retries took every
+  // worker and the launches after them waited in the line, never started (#2807).
+  appendFileSync(join(dir, 'stream.jsonl'), '{"type":"result"}\n');
   writeFileSync(join(dir, 'exit.json'), JSON.stringify({ code: 0, signal: null }));
   // Its lane ends with the session save, whose worker thread opens state.db under root: wait for that too.
   const busy = () => runner.isRunning(t.id) || (runner as any).lanes.busy(t.id);
   await until('the turn to end and its session to be saved', () => !busy(), SETTLE_MS);
+  assert.equal(store.getTicket(t.id)?.status, 'idle', 'the turn ended well, so no retry of it starts under a later case');
   return scrub(got) as Launched;
 }
 

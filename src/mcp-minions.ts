@@ -37,8 +37,8 @@ const BUILD = {
   description: "The major build this work is assigned to, e.g. 8 for Build 8; the minions list groups the build's minions together. null takes it out of a build.",
 };
 const PICK_REASON = { type: 'string', maxLength: 200, description: 'Why this model and effort for this job, in your own words, one line (at most 200 characters), e.g. "known-shape fix with a clear repro". It shows on the minion as "Picked because" and is kept with the model and effort.' };
-// update_ticket can still put a minion back on Claude Code's default (Opus 5.5 at high) with null.
-const MODEL_CHANGE = { type: ['string', 'null'], enum: [...MODEL_IDS, null], description: `The model for the minion's next turns, as in its composer; null for Claude Code's default (Opus 5.5 at high). ${ADVISOR_TRIAL}` };
+// update_ticket can still put a minion back on Claude Code's default with null: Opus 5.6, by ANTHROPIC_DEFAULT_OPUS_MODEL (turn-launch.ts).
+const MODEL_CHANGE = { type: ['string', 'null'], enum: [...MODEL_IDS, null], description: `The model for the minion's next turns, as in its composer; null for Claude Code's default (Opus 5.6). ${ADVISOR_TRIAL}` };
 const EFFORT_CHANGE = { type: ['string', 'null'], enum: [...EFFORT_IDS, null], description: "The effort for the minion's next turns, as in its composer; null for the scheme's default effort." };
 // The activity gate and one-offs (#745).
 /** The kit's standard audits, kit/schedules/<slug>.md (#799); test/schedule-templates.test.ts checks this matches the folder. */

@@ -1,9 +1,12 @@
 # Anthropic's guidance, as it bears on how we write
 
-**Last refreshed: 2026-11-18** (first build: audit `anthropic-guidance-audit-2026-11-18`, pages
-re-read the same day). The "Anthropic guidance check" schedule refreshes this file monthly and
-after each new model; when you refresh it, change the date above and each item's source date
-below. Most Anthropic doc pages show no date: those say "undated" plus the day we read them.
+**Last refreshed: 2026-12-21** for Opus 5.6 and Sonnet 5.6 (report `using-5-6-2026-12`): the
+"5.6 models" section is new, and the items below it keep the date they were last read. The
+"Anthropic guidance check" schedule refreshes this file monthly and after each new model; when you
+refresh it, change the date above and each item's source date below. It reads
+[claude.dev](https://claude.dev/blog/) too, where the Claude Code team posts, besides Anthropic's
+docs and engineering blog. Most Anthropic doc pages show no date: those say "undated" plus the day
+we read them.
 Items marked † come from the unread tail of a long page: re-read the page before leaning on one.
 
 Read it in a minute before you write or change a prompt, tool description, skill, rule,
@@ -11,6 +14,21 @@ Read it in a minute before you write or change a prompt, tool description, skill
 (`citadel:self-review`, lens "Agent instructions"). It is a pointer list, not the docs: open the
 source for the detail. Where a repo differs on purpose, it records why beside the line (a
 comment, an ADR or a dated decision); a recorded difference isn't a mismatch.
+
+## The 5.6 models
+
+- **Keep a prompt that works on Opus 5.5;** change it only for a behaviour you see. The page's
+  sample texts are for apps that call the API, not for Claude Code. [Opus 5.6](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-opus-5-6) · undated, read 2026-12-21
+- **Give the whole problem, how it will be judged and a way to check it,** and leave the steps
+  open. Say how much testing you want. [Getting the most out of Opus 5.6](https://claude.dev/blog/getting-the-most-out-of-opus-5-6/) · 2026-12-21
+- **For a full record, such as an audit, set no word, page or item target.** It makes answers
+  25 to 35% longer, so not by default. [Opus 5.6](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-opus-5-6) · undated, read 2026-12-21
+- **Telling it to treat other agents' warnings as things to check** cuts needless check-ins, but
+  makes it likelier to miss some instructions: test it first. [Opus 5.6](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-opus-5-6) · undated, read 2026-12-21
+- **Sonnet 5.6 follows formatting rules very closely,** so an old one can do more than you meant.
+  Ask its final report for what failed, what it assumed and what it didn't test. [Sonnet 5.6](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-sonnet-5-6) · undated, read 2026-12-21
+- **Drop "verify twice" and "be maximally thorough":** they add cost (measured on an earlier
+  Opus). [Cost guide](https://platform.claude.com/docs/en/about-claude/models/optimizing-for-cost-and-intelligence) · undated, read 2026-12-21
 
 ## Wording a rule
 

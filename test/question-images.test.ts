@@ -60,7 +60,7 @@ const ask = (images: (string | undefined)[]) =>
   call<{ id: number }>(`/api/tickets/${ticket.id}/questions`, {
     method: 'POST',
     token: live(),
-    body: { questions: [{ question: 'Which take?', options: images.map((image, i) => ({ label: `Take ${i + 1}`, ...(image ? { image } : {}), ...(i ? {} : { recommended: true }) })) }] },
+    body: { questions: [{ question: 'Which take?', options: images.map((image, i) => ({ label: `Take ${i + 1}`, ...(image ? { image } : {}), ...(i ? { why_not: 'Busier' } : { recommended: true }) })) }] },
   });
 
 test("a question card keeps option pictures from the thread's folders", async () => {

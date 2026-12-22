@@ -188,7 +188,7 @@ export async function explainInput(title: string, log: TimeLog, events: EventRow
     } else if (ev.kind === 'user_message') {
       if (typeof d.text === 'string' && !d.mail) add(`${typeof d.author === 'string' ? d.author : 'Someone'} wrote to it: ${one(d.text, 260)}`);
     } else if (ev.kind === 'question' || ev.kind === 'plan' || ev.kind === 'approval') {
-      const q = (d.questions as { question?: unknown }[] | undefined)?.[0]?.question ?? d.summary ?? d.notice;
+      const q = (d.questions as { question?: unknown }[] | undefined)?.[0]?.question ?? d.summary ?? d.notice ?? (d.steps as { title?: unknown } | undefined)?.title;
       if (!d.notice && typeof q === 'string') add(`It asked people on a card: ${one(q, 200)}`);
     } else if (ev.kind === 'claude') {
       if (d.parent_tool_use_id) continue; // a Grunt's own steps: its report comes back to the minion

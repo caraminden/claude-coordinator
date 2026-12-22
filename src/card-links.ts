@@ -283,7 +283,7 @@ export function waitingNoCard(text: string): string | null {
 export function explainWaiting(sentence: string): string {
   return (
     `Your reply says something waits on a person ("${sentence.slice(0, 120)}") but links no open card. A by-hand step or a prose ask has no object they can answer. ` +
-    'Do one of: link the open card that holds it ([the card](its link)); put the step on a card with ask_question, to that person (Done / Later), and link it; or drop the line. ' +
+    'Do one of: link the open card that holds it ([the card](its link)); put the step on a card with ask_question, to that person (Done / Later; two steps or more: ask_steps), and link it; or drop the line. ' +
     'If nothing really waits on them, answer KEEP.'
   );
 }

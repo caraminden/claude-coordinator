@@ -13,6 +13,7 @@ import { APP_NAME } from '../appname.ts';
 import { AGENT_NAME, type Session } from '../auth.ts';
 import { commentMessage } from '../artifacts.ts';
 import { cardLabel } from '../card-links.ts';
+import { unanswered } from '../step-card.ts';
 import { cardTwin } from '../card-twins.ts';
 import { checkNeed } from '../needs.ts';
 import { armForCi, type Card, mergeCard, postCard, replyToKey, tellTaskmaster } from '../ci-armed.ts';
@@ -971,7 +972,7 @@ export const ticketRoutes: Route[] = [
       // The minion hears it as it hears an answer (a Taskmaster's card for everyone: its asker), so one waiting only on this card moves on.
       const asker = card.asker != null ? store.getTicket(card.asker) : undefined;
       const to = asker && asker.status !== 'closed' ? asker.id : id;
-      deliverAnswer(app, to, session.name, `${session.name} dismissed your card "${cardLabel(event.kind, card)}" as no longer relevant. Nothing was answered and this is not a go.`, {});
+      deliverAnswer(app, to, session.name, `${session.name} dismissed your card "${cardLabel(event.kind, card)}" as no longer relevant. ${unanswered(card.steps)}`, {});
       runner.broadcastTicket(id);
       personWrote(ctx);
       return json(res, 200, ticketView(app, id));

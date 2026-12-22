@@ -44,12 +44,23 @@ const pictures = (s: Step) => {
   return n ? ` (${n} attached)` : '';
 };
 
-/** The one message the minion reads when a card ends: trouble at a step, or all of them worked. */
-export function stepsText(steps: Steps, cardId: string): string {
+const workedLines = (s: Steps) => s.list.flatMap((x, i) => (x.worked ? [`${i + 1}. ${x.title}: worked${pictures(x)}`] : []));
+/** What the minion hears of a dismissed card's answers: none, or on a steps card the steps that worked before it. */
+export function unanswered(steps?: Steps): string {
+  const done = steps?.list.flatMap((x, i) => (x.worked ? [`${i + 1}. ${x.title}: worked`] : [])) ?? [];
+  return done.length ? `Nothing more was answered and this is not a go.\n\nBefore that, these steps worked:\n${done.join('\n')}` : 'Nothing was answered and this is not a go.';
+}
+
+/** The one message the minion reads when a card ends: trouble at a step, or all of them worked. `gone`: what it can't carry, and where that is. */
+export function stepsText(steps: Steps, cardId: string, gone: string[] = []): string {
   const { list, title } = steps;
   const off = list.findIndex((s) => s.off);
-  const worked = list.flatMap((s, i) => (s.worked ? [`${i + 1}. ${s.title}: worked${pictures(s)}`] : []));
-  if (off < 0) return `Your steps card "${title}": all ${list.length} steps worked.\n\n${worked.join('\n')}`;
+  const worked = workedLines(steps);
+  const rest = gone.length ? `Not attached to this message:\n${gone.join('\n')}` : '';
+  if (off < 0) {
+    const waits = steps.unblocks?.length ? `The card said ${steps.unblocks.map((n) => `#${n}`).join(', ')} start${steps.unblocks.length === 1 ? 's' : ''} after this: tell them now.` : '';
+    return [`Your steps card "${title}": all ${list.length} steps worked.`, worked.join('\n'), rest, waits].filter(Boolean).join('\n\n');
+  }
   const s = list[off];
   const left = list.length - off - 1;
   return [
@@ -57,6 +68,7 @@ export function stepsText(steps: Steps, cardId: string): string {
     s.off!.note ?? '',
     `It should have been: ${s.see}`,
     worked.length ? `Before it:\n${worked.join('\n')}` : '',
+    rest,
     left ? `Not tried yet: ${left === 1 ? 'the last step' : `the ${left} steps after it`}.` : '',
     `That card is closed. Once it's fixed, call ask_steps with continues "${cardId}" and changed: what worked stays ticked, and they carry on from step ${off + 1}.`,
   ]

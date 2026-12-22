@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import type { ChildProcess } from 'node:child_process';
+import { readdirSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { cardLabel } from '../src/card-links.ts';
@@ -94,6 +95,40 @@ test("Something's off reaches the minion right away, and its next card carries o
   assert.deepEqual(await openLabels(), []);
   await until('the dismissal turn', () => turns().length === before + 2);
   await idle();
+});
+
+test('what one message cannot carry is named: pictures past the limit, and a file deleted since', async () => {
+  const { id } = await post({ title: 'Many pictures', why: 'One each', unblocks: [ticket.number], steps: Array.from({ length: 9 }, (_, i) => step(`s${i + 1}`)) });
+  const image = { images: [{ mediaType: 'image/png', data: PNG }] };
+  const upload = async (name: string) => {
+    const res = await fetch(`${srv.base}/api/tickets/${ticket.id}/uploads?name=${name}`, { method: 'PUT', headers: { cookie: srv.cookie }, body: 'hello' });
+    return { name: ((await res.json()) as { name: string }).name, type: 'text/plain' };
+  };
+  const [lost, kept] = [await upload('lost.txt'), await upload('kept.txt')];
+  await press(id, 0, { worked: true, ...image, files: [lost] });
+  for (let i = 1; i < 8; i++) await press(id, i, { worked: true, ...image });
+  const found = readdirSync(root, { recursive: true, encoding: 'utf8' }).find((f) => f.endsWith(lost.name))!;
+  unlinkSync(join(root, found));
+  const before = turns().length;
+  await press(id, 8, { worked: true, ...image, files: [kept] });
+  await until('the turn', () => turns().length === before + 1);
+  await idle();
+  const prompt = JSON.stringify(turns().at(-1)!.prompt);
+  assert.match(prompt, /Not attached to this message:\\nStep 1's picture is at [^ ]+\.png/);
+  assert.doesNotMatch(prompt, /Step 2's picture/);
+  assert.ok(prompt.includes(`Step 1's file ${lost.name} is no longer there`));
+  assert.ok(!prompt.includes(`file ${kept.name} is`) && prompt.includes(kept.name), 'the file still there goes along');
+  assert.match(prompt, new RegExp(`#${ticket.number} starts after this: tell them now`));
+});
+
+test('a card dismissed partway still tells the minion what worked', async () => {
+  const { id } = await post({ title: 'Half', why: 'W', steps: [step('first bit'), step('second bit')] });
+  await press(id, 0);
+  const before = turns().length;
+  await call(`/api/tickets/${ticket.id}/dismiss`, { body: { cardId: id } });
+  await until('the turn', () => turns().length === before + 1);
+  await idle();
+  assert.match(JSON.stringify(turns().at(-1)!.prompt), /Nothing more was answered and this is not a go\..*1\. first bit: worked/);
 });
 
 test('two people pressing Worked on one step at once: one tick, one refusal', async () => {

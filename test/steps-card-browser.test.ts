@@ -97,6 +97,18 @@ test("the server's echo of a tick leaves the words being typed on the next step,
   assert.deepEqual(await states(page), ['ok', 'ok', 'ok']);
 });
 
+test("someone else's trouble on the step we just ticked wins, and is not counted as worked", { skip }, async () => {
+  const page = await open();
+  await page.eval(`refuse = true`);
+  await page.eval(`document.querySelector('.cstep-worked').click()`);
+  await page.eval(`import('/base.js').then(({ openView }) => { const c = openView().cards.get('s1'); c.markStep(1, { off: { by: 'Josh', at: 2, note: 'Blue' } }); c.markSettled({ by: 'Josh', at: 2 }); })`);
+  await waitFor(page, 'the send', `!!window.fail`);
+  await page.eval(`fail()`);
+  assert.deepEqual(await states(page), ['ok', 'off', 'next']);
+  assert.equal(await page.eval(`document.querySelector('.steps-bar').getAttribute('aria-valuenow')`), '1');
+  assert.match(String(await page.eval(`document.querySelector('.qcard.steps > .row').textContent`)), /Josh sent it/);
+});
+
 test('a pasted picture goes with Worked, and alone is enough to say something is off', { skip }, async () => {
   const page = await open();
   const paste = () =>

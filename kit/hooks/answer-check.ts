@@ -42,7 +42,7 @@ export const MIN_TOOL_CALLS = 5;
 export const MIN_ANSWER_CHARS = 200;
 
 /** Tools that turn a proposal into something people answer, or hand it on (MCP names end in `__<tool>`). */
-const ACTIONS = ['ask_question', 'message_coordinator', 'message_taskmaster', 'message_ticket', 'create_ticket'];
+const ACTIONS = ['ask_question', 'ask_steps', 'message_coordinator', 'message_taskmaster', 'message_ticket', 'create_ticket'];
 /** Every `propose_*` tool posts a card (propose_plan, propose_memory, propose_machine_lend ...); MCP names put `__` before it. */
 const isAction = (name: string) => /(^|__)propose_/.test(name) || ACTIONS.some((a) => name === a || name.endsWith(`__${a}`));
 
@@ -212,7 +212,7 @@ export function answerCheck(turn: Turn): string[] {
   if (proposed) hits.push(`proposal without a card · matched "${proposed.slice(0, 120)}" · ${quote}`);
   // A by-hand step is a card too (Cara, 2026-11-29, #2474): only a card lands in her Needs-you list.
   // A contraption_request is one too (#2551): Citadel posts its request card and Needs-you row, so a call this turn that posted one, or a link to the request's page it returned, counts.
-  const cardPosted = /\]\(#\/p\/\d+\/t\/\d+\?e=\d+\)/.test(text) || REQUEST_LINK.test(text) || turn.toolCalls.some((n) => /(^|__)(ask_question|propose_[a-z_]+)$/.test(n)) || turn.requested === true;
+  const cardPosted = /\]\(#\/p\/\d+\/t\/\d+\?e=\d+\)/.test(text) || REQUEST_LINK.test(text) || turn.toolCalls.some((n) => /(^|__)(ask_question|ask_steps|propose_[a-z_]+)$/.test(n)) || turn.requested === true;
   const byHand = cardPosted ? null : byHandAsk(text);
   if (byHand) hits.push(`by-hand ask without a card · matched "${byHand.slice(0, 120)}" · ${quote}`);
   const placeholder = placeholderInCommand(text) ?? (turn.cardText ? placeholderInCommand(turn.cardText) : null);
@@ -447,7 +447,7 @@ const PROPOSAL_WHY =
   'If nobody has a choice to make (a report that only lists what was done), write the reply again without the proposal wording.';
 const BY_HAND_WHY =
   'Your closing "Needs from you" line asks a person to do something by hand, and no card went with it, so it never reaches their Needs-you list or notifies them. ' +
-  "Post the step as an ask_question card (options: Doing it now, Later, Can't), then write the reply again with the card's link. " +
+  "Post the step as an ask_question card (options: Doing it now, Later, Can't), or two steps or more as one ask_steps card, then write the reply again with the card's link. " +
   "When the step is in an app (a clip, a capture, a log from a contraption), ask with contraption_request instead: Citadel posts its card and Needs-you row, so don't post a card of your own; paste the request link it returns. " +
   'If nobody has to act (it is live, or only a read), write the closing line as nothing, or as the read.';
 const OPEN_CARDS_WHY =

@@ -449,6 +449,12 @@ test("by-hand ask without a card (#2474): #2429's closing line is a hit; nothing
   assert.equal(answerCheck(readTurn(jsonl(prompt('go'), call('mcp__thread__message_coordinator', 1), say(`${body}${line}`)), 'p1')).length, 1, 'a message is no card');
 });
 
+test('a steps card (#2847) is the card a by-hand ask needs', () => {
+  const said = 'Built.\n\n**Needs from you:** do the Shift-held restart, then paste outputs.';
+  assert.match(answerCheck({ toolCalls: [], finalText: said, steered: false }).join('|'), /by-hand ask without a card/);
+  assert.deepEqual(answerCheck({ toolCalls: ['mcp__thread__ask_steps'], finalText: said, steered: false }), []);
+});
+
 test("by-hand ask with a contraption request (#2551): Peek #1048's request link, the /c/ link, or a contraption_request call is the card; a plain app link is not", () => {
   // Peek Auras #1048's refused reply (2026-11-30): the request's own card is already in the chat, and the reply links its page.
   const req = '#/apps/peek-auras?to=%2Fapps%2Fpeek-auras%2F%23%2Frequests%2Frq_48fc9a5258a63855';

@@ -6,6 +6,7 @@ import { cardHref } from '../card-links.ts';
 import { afterAllWrites, HttpError, json, readJson, str, ticketView, type Route } from '../http.ts';
 import { currentStep, MAX_STEPS, type Step, type StepResult, type Steps, stepsText } from '../step-card.ts';
 import { IMAGE_CAP, messageFiles, savedImages, saveImages, ticketRoots } from './files.ts';
+import { MAX_UPLOADS } from '../uploads.ts';
 import { addressee, deliverAnswer, personWrote, untaggedFence } from './tickets.ts';
 
 /** The steps a call sent, checked; `room` is how many fit. */
@@ -113,12 +114,29 @@ export const stepRoutes: Route[] = [
         return over ? { steps, cardId: data.id as string, off } : null;
       });
       if (ended) {
-        const results = ended.steps.list.flatMap((s) => s.off ?? s.worked ?? []);
+        const results = ended.steps.list.flatMap((s, i) => (s.off || s.worked ? [{ n: i + 1, r: (s.off ?? s.worked)! }] : []));
         const answer = { questionId: ended.cardId, steps: { of: ended.steps.list.length, ...(ended.off >= 0 ? { off: ended.off + 1 } : {}) } };
         // The newest pictures when there are more than one message takes: the step that ended it comes last.
-        const shots = savedImages(app, ticket, results.flatMap((r) => r.images ?? []).slice(-IMAGE_CAP));
-        const attached = await messageFiles(app, ticket, results.flatMap((r) => r.files ?? []).slice(-20)).catch(() => []);
-        deliverAnswer(app, id, session.name, stepsText(ended.steps, ended.cardId), { answer }, shots, attached);
+        // What doesn't fit, or was deleted since, is named: the message says how many each step had.
+        const gone: string[] = [];
+        const shots = results.flatMap(({ n, r }) => savedImages(app, ticket, r.images ?? []).map((shot) => ({ n, shot })));
+        for (const { n, shot } of shots.splice(0, Math.max(0, shots.length - IMAGE_CAP))) gone.push(`Step ${n}'s picture is at ${shot.path}`);
+        const attached: Awaited<ReturnType<typeof messageFiles>> = [];
+        for (const { n, r } of results.toReversed())
+          for (const f of r.files ?? []) {
+            const found = attached.length < MAX_UPLOADS ? await messageFiles(app, ticket, [f]).catch(() => null) : null;
+            if (found) attached.push(...found);
+            else gone.push(`Step ${n}'s file ${f.name} ${attached.length < MAX_UPLOADS ? 'is no longer there' : 'is one too many for a message'}`);
+          }
+        deliverAnswer(
+          app,
+          id,
+          session.name,
+          stepsText(ended.steps, ended.cardId, gone),
+          { answer },
+          shots.map((s) => s.shot),
+          attached,
+        );
       }
       runner.broadcastTicket(id);
       personWrote(ctx);

@@ -115,6 +115,7 @@ export function stepsCard(ticketId, card, opts) {
       keep(i);
       box.hidden = !d.open;
       off.setAttribute('aria-expanded', String(d.open));
+      worked.classList.toggle('secondary', d.open); // Send is the one to press then
       worked.disabled = d.atts.working;
       tell.disabled = d.atts.working || !(d.note.trim() || d.atts.items.length);
     };
@@ -140,8 +141,8 @@ export function stepsCard(ticketId, card, opts) {
       h(
         'div',
         { class: 'cstep-body' },
-        steps.changed && i === firstOpen ? h('div', { class: 'cui-notice', 'data-tone': 'info' }, h('b', {}, 'Changed since last time: '), steps.changed) : '',
         h('div', { class: 'cstep-title' }, s.title),
+        steps.changed && i === firstOpen ? h('div', { class: 'cui-notice', 'data-tone': 'info' }, h('b', {}, 'Changed since last time: '), steps.changed) : '',
         says(s),
         add,
         picker,
@@ -175,12 +176,12 @@ export function stepsCard(ticketId, card, opts) {
     const r = s.off ?? s.worked;
     const state = s.off ? 'off' : s.worked ? 'ok' : 'next';
     const said = s.off ? "Something's off" : s.worked ? 'Worked' : 'Not done yet';
-    return h('li', { class: `cstep ${state}` }, h('span', { class: 'cstep-n', role: 'img', 'aria-label': said }, s.off ? '!' : s.worked ? '✓' : String(i + 1)), h('details', { class: 'cstep-body', open: !!s.off }, h('summary', {}, h('span', { class: 'cstep-title' }, s.title)), r ? cameBack(r) : '', says(s)));
+    return h('li', { class: `cstep ${state}` }, h('span', { class: 'cstep-n', role: 'img', 'aria-label': said }, s.off ? '!' : s.worked ? '✓' : String(i + 1)), h('details', { class: 'cstep-body', open: !!s.off }, h('summary', {}, h('span', { class: 'cstep-title' }, s.title)), says(s), r ? cameBack(r) : ''));
   };
   const progress = () => {
     const done = list.filter((s) => s.worked).length;
     const off = list.findIndex((s) => s.off);
-    pill.textContent = `${done} of ${list.length} done`;
+    pill.textContent = off >= 0 ? `Stopped at step ${off + 1}` : `${done} of ${list.length} done`;
     fill.style.width = `${(100 * done) / list.length}%`;
     bar.setAttribute('aria-valuenow', String(done));
     el.classList.toggle('answered', shut);
@@ -253,6 +254,9 @@ export function stepsCard(ticketId, card, opts) {
       draw();
     },
   );
+  // Words typed on a step someone has marked since, or on a card that closed, have nowhere left to go.
+  const forget = () => list.forEach((_, i) => (shut || confirmed.has(i)) && drafts.delete(key(i)));
+  forget();
   const firstOpen = now();
   const el = h(
     'div',
@@ -263,7 +267,6 @@ export function stepsCard(ticketId, card, opts) {
     rows,
     h('div', { class: 'row' }, status, h('span', { class: 'spacer' }), dismiss),
   );
-  const forget = () => list.forEach((_, i) => drafts.delete(key(i)));
   const handle = {
     el,
     /** The server's word on step `i`, ours or someone else's. @param {number} i @param {CardStep} mark */
@@ -272,6 +275,7 @@ export function stepsCard(ticketId, card, opts) {
       confirmed.add(i);
       const known = !!(mark.off ? list[i].off : list[i].worked); // ours, already drawn: only its own row changes, so what they type on the next stays
       delete list[i].off;
+      delete list[i].worked;
       Object.assign(list[i], mark.off ? { off: mark.off } : { worked: mark.worked });
       drafts.delete(key(i));
       if (known) rows.children[i].replaceWith(row(i));

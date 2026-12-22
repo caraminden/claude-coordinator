@@ -62,7 +62,7 @@ dialog.ultra-review { --cui-dialog-width: 520px; }
 .steps-pill { flex: none; padding: 0.1rem 0.6rem; border-radius: 99px; background: color-mix(in srgb, var(--waiting) 16%, var(--panel)); color: var(--waiting); font-size: 0.8em; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .qcard.answered .steps-pill { background: var(--code-bg); color: var(--muted); }
 .steps-bar { height: 4px; border-radius: 2px; background: var(--line); overflow: hidden; }
-.steps-bar i { display: block; height: 100%; background: var(--done); transition: width 0.2s ease; }
+.steps-bar i { display: block; height: 100%; background: var(--done); }
 .steps-list { list-style: none; margin: 0; padding: 0; }
 .steps-list .cstep { display: grid; grid-template-columns: 1.7rem minmax(0, 1fr); gap: 0 0.6rem; position: relative; padding-bottom: 0.6rem; outline: none; }
 .steps-list .cstep:last-child { padding-bottom: 0; }
@@ -87,12 +87,12 @@ dialog.ultra-review { --cui-dialog-width: 520px; }
 .cstep-box { display: flex; flex-direction: column; gap: 0.4rem; }
 .cstep-box[hidden] { display: none; }
 .cstep-words { width: 100%; box-sizing: border-box; }
+.cstep-off[aria-expanded='true'] { border-color: var(--accent); color: var(--accent); }
 .cstep-note { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-.cstep.off .cstep-note { padding-left: 0.6rem; border-left: 3px solid var(--error); }
+.cstep.off .cstep-note { margin-top: 0.3rem; padding-left: 0.6rem; border-left: 3px solid var(--error); }
 .cstep-pics { display: flex; flex-wrap: wrap; gap: 0.4rem; }
 .cstep-pics img { display: block; height: 4.5rem; max-width: 9rem; object-fit: cover; border: 1px solid var(--line); border-radius: 6px; }
-@media (max-width: 700px) { .cstep details.cstep-body > summary { min-height: 2.5rem; margin: -0.4rem 0; } .cstep.now { grid-template-columns: minmax(0, 1fr); } .cstep.now > .cstep-n { display: none; } .steps-list .cstep.now::before { display: none; } .cstep-acts button { flex: 1; min-height: 2.6rem; } }
-@media (prefers-reduced-motion: reduce) { .steps-bar i { transition: none; } }
+@media (max-width: 700px) { .cstep details.cstep-body > summary { min-height: 2.5rem; margin: -0.4rem 0; } .cstep.now { grid-template-columns: minmax(0, 1fr); } .cstep.now > .cstep-n { position: absolute; left: 0.8rem; top: 0.7rem; } .cstep.now .cstep-title { min-height: 1.7rem; padding-left: 2.2rem; display: flex; align-items: center; } .steps-list .cstep.now::before { display: none; } .cstep-acts button { flex: 1; min-height: 2.6rem; } }
 .qcard.doc .doc-preview { display: block; height: 10rem; overflow: hidden; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
 .qcard.doc .doc-preview img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top left; }
 .qcard.doc a.button.doc-open { align-self: center; width: min(16rem, 100%); padding: 0.6rem 1rem; font-size: 1em; font-weight: 650; }

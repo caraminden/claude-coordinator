@@ -246,12 +246,14 @@ test('one taken out of the queue while armed is disarmed and woken, not stranded
   assert.notEqual(m.state().note, ARMED_NOTE);
 });
 
-test('a dismissed minion leaves no armed hand-off', async () => {
+test('a dismissed minion leaves no armed hand-off, nor the note of one for a reopen to show', async () => {
   laneHeld();
   const m = await minion();
   await armed(m);
   await srv.call(`/api/tickets/${m.id}/status`, { status: 'closed' });
   assert.equal(store.getSetting(armedKey(m.id)) ?? null, null);
+  assert.equal(m.state().note, null);
+  assert.equal(m.state().state, null);
 });
 
 // #2089: two more triggers. `when: "proof"` ships once the flake proof on the armed commit goes green; `when: {live}` once

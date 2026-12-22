@@ -50,7 +50,7 @@ const waitingArmed = (app: App, ticketId: number) => {
 export const ARMED_NOTE = 'armed: ships when the lane is yours';
 export const PROOF_NOTE = 'armed: ships when the proof is green';
 const liveNote = (what: string) => `armed: ships when ${what} is live`;
-const isArmedNote = (note: string | null | undefined) => !!note?.startsWith('armed: ships when ');
+export const isArmedNote = (note: string | null | undefined) => !!note?.startsWith('armed: ships when ');
 const liveWhat = (on: NonNullable<Armed['live']>) => ('commit' in on ? `\`${on.commit.slice(0, 7)}\`` : `#${on.number}`);
 /** The flake-proof workflow (#1120, src/flakes.ts), in any scheme that has one. */
 const PROOF_WORKFLOW = 'flake-proof.yml';

@@ -544,6 +544,9 @@ test("RV5: the edit form's Save sends the version it opened with, not the list's
   const at = src.indexOf('async function saveEdit(e');
   assert.ok(at > 0, 'both edit forms save through saveEdit');
   const save = src.slice(at, src.indexOf('\n}\n', at));
-  assert.match(save, /version: e\.version\b/);
+  // #2795: the opening version is kept per form, so the entry's own on/off switch can move it on.
+  assert.match(save, /version = s\.base\.get\(e\.slug\)\?\.version \?\? e\.version;/);
+  assert.match(save, /body: \{ \.\.\.fields, version \}/);
+  assert.match(src, /state\.base\.set\(e\.slug, \{ version: e\.version, text: formText\(e\) \}\), editForm\(e\)/);
   assert.doesNotMatch(save, /entry\(e\.slug\)\?\.version/);
 });

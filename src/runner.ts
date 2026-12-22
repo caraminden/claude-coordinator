@@ -91,7 +91,7 @@ import { type SpendState } from './spend-alert.ts';
 import { clockTime, parseResetTime } from './pacific.ts';
 import { disabledAuthor, payerInScheme, turnPayer } from './access.ts';
 import { MinionQueue, migrateQueues, queueKey, type OwedResume, type Steer } from './minion-queue.ts';
-import { ACCOUNT_ERROR, isNetworkFailure, missedNeeds, outcome, RETRIES, retriesOf, type Outcome, type Retries, type RetryKind, type TurnEnd } from './turn-outcome.ts';
+import { ACCOUNT_ERROR, isNetworkFailure, missedNeeds, outcome, RETRIES, retriesOf, type Outcome, type Retries, type RetryKind, type TurnEnd, notResumed } from './turn-outcome.ts';
 import { KILL_HOLD_MAX_MS, LIMIT_RESUMES, nextLimitResume, Resumes, retryFailedText, retryFailPrompt, type FailResume, type KillResume, type LimitedAccount, type LimitResume, type NetResume, type WaitList } from './resumes.ts';
 import type { MinionJobs } from './minion-jobs.ts';
 import { LinePlaces, type OnAccount } from './line-place.ts';
@@ -1678,14 +1678,7 @@ export class Runner {
           }
           if (!resumed) {
             if (out.kind === 'refused') this.refusedTurn(t.id, out.reason!);
-            const skipped =
-              out.kind === 'refused'
-                ? "One of Claude's safeguards had already stopped it, so it was not resumed."
-                : out.spent
-                  ? `It was not resumed: it had already been resumed ${out.spent.tries} times in a row.`
-                  : turn?.result && !turn.result.error
-                    ? 'Its reply was already in, so it was not resumed.'
-                    : 'It was set to be dismissed, so it was not resumed.';
+            const skipped = notResumed(out, turn?.result);
             this.emit(t.id, 'note', { text: `The server restarted during this turn, so it was interrupted. ${skipped}` });
             this.queue.done(t.id);
             if (this.queue.size(t.id)) start(t);

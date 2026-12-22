@@ -246,3 +246,13 @@ function retry(r: Retries, via: RetryKind): Pick<Outcome, 'retry' | 'spent'> {
   const tries = r[via] ?? 0;
   return tries < RETRIES[via].cap ? { retry: { via, retries: nextRetries(r, via) } } : { spent: { via, tries } };
 }
+
+/** Why a turn a restart cut off was not resumed, when it wasn't to be. */
+export const notResumed = (out: Outcome, result: EndedTurn['result']) =>
+  out.kind === 'refused'
+    ? "One of Claude's safeguards had already stopped it, so it was not resumed."
+    : out.spent
+      ? `It was not resumed: it had already been resumed ${out.spent.tries} times in a row.`
+      : result && !result.error
+        ? 'Its reply was already in, so it was not resumed.'
+        : 'It was set to be dismissed, so it was not resumed.';

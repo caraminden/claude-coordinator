@@ -270,7 +270,7 @@ test("the Read tool opens what the shell may: this session's own kept output, an
   assert.ok(opens(join(root, 'claude/projects/-p/mine/tool-results/b.txt')));
   assert.ok(answer({ file_path: `${mine}/b.txt`, offset: 1, limit: 20 }).stdout);
   assert.ok(opens(`${SHARED}/r.md`));
-  for (const f of [`${other}/b.txt`, `${mine}/../../other/tool-results/b.txt`, `${mine}/link.txt`, `${sessions}/mine.jsonl`, `${DATA}/backups/x.db`, `${mine}/.env`, `${REPO}/.env`, `${mine}/*`, 'b.txt', '/etc/hostname']) assert.ok(!opens(f), f);
+  for (const f of [`${other}/b.txt`, `${mine}/../../other/tool-results/b.txt`, `${mine}/link.txt`, `${sessions}/mine.jsonl`, `${DATA}/backups/x.db`, `${mine}/.env`, `${REPO}/.env`, `${REPO}/.env `, `${REPO}/.env\n`, `${mine}/*`, 'b.txt', '/etc/hostname']) assert.ok(!opens(f), f);
   assert.deepEqual(answer({ file_path: `${mine}/b.txt`, shell: 'x' }), {});
   assert.deepEqual(answer({ file_path: `${mine}/b.txt` }, 'Write'), {});
 });

@@ -387,7 +387,7 @@ export function readsResult(stdin: string, places: ReadPlaces): HookResult {
   const own = typeof call.transcript_path === 'string' && call.transcript_path.endsWith('.jsonl') ? join(call.transcript_path.slice(0, -'.jsonl'.length), 'tool-results') : null;
   const { command, file_path: file } = input;
   // The Read tool has rules for these folders, but an extra login's `projects` links out of them, so its own kept output asked.
-  const read = tool === 'Bash' ? typeof command === 'string' && onlyReads(command, call.cwd, places, own) : typeof file === 'string' && isAbsolute(file) && !/[*?{]/.test(file) && reach(places, own)(real(file));
+  const read = tool === 'Bash' ? typeof command === 'string' && onlyReads(command, call.cwd, places, own) : typeof file === 'string' && isAbsolute(file) && !/[*?{]|\s$/.test(file) && reach(places, own)(real(file));
   if (!read) return {};
   return { stdout: JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'allow', permissionDecisionReason: 'Citadel: this only reads folders this turn may read.' } }) };
 }

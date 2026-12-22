@@ -123,9 +123,9 @@ test("a short kind's waiting job holds no PC, however long it waited: the job be
   assert.match(old(short)[0].why!, /^cara-desktop has no steady room for this first/);
   assert.equal(old(short)[1].machine, 1);
 
-  const at: Place = { id: 'm1', name: 'cara-desktop', type: 'machine', os: ['linux'], threads: 32, takes: { ci: { schemes: 'all', threads: 32 } }, off: null, jobs: [], measured: null, fit } as unknown as Place;
-  const ask = (key: string, since: number, j: FitJob): Ask => ({ kind: 'ci', key, scheme: PEEK, asker: {}, size: 4, since, needs: { os: 'linux' }, job: j }) as unknown as Ask;
-  const sched = (first: FitJob) => place({ places: [at], asks: [ask('a', NOW - 30 * MIN, first), ask('b', NOW - 1, lint)], now: NOW, lastStart: new Map() } as unknown as Parameters<typeof place>[0]).map((a) => a.state);
+  const at: Place = { id: 'm1', name: 'cara-desktop', type: 'machine', os: ['linux'], threads: 32, takes: { ci: { schemes: 'all', threads: 32 } }, off: null, jobs: [], measured: null, fit };
+  const ask = (key: string, since: number, j: FitJob): Ask => ({ kind: 'ci', key, scheme: PEEK, asker: {}, size: 4, since, needs: { os: 'linux' }, job: j });
+  const sched = (first: FitJob) => place({ places: [at], asks: [ask('a', NOW - 30 * MIN, first), ask('b', NOW - 1, lint)], now: NOW, lastStart: new Map() }).map((a) => a.state);
   assert.deepEqual(sched(big), ['waiting', 'waiting']);
   assert.deepEqual(sched(short), ['waiting', 'placed']);
 });

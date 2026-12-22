@@ -193,6 +193,27 @@ test('a restart while an armed hand-off is starting hands it back with a wake; o
   assert.ok(store.getSetting<Armed>(armedKey(behind.id)), 'still armed');
 });
 
+// A deploy's warm handover (#1170): the new server hands it back while the old one still runs its checks.
+test('an armed hand-off handed back while its checks run neither ships nor wakes its minion a second time', async () => {
+  const lane = laneHeld();
+  const m = await minion();
+  await armed(m);
+  writeFileSync(holdCheck(m.id), '');
+  try {
+    await lane.passOn();
+    await until('its checks run', () => existsSync(`${holdCheck(m.id)}.on`));
+    store.deleteSetting(armedKey(m.id)); // as wakeCutOff does
+  } finally {
+    rmSync(holdCheck(m.id), { force: true });
+  }
+  // One that starts now runs the same checks from the top: once it has shipped, the first one's are long over.
+  const after = await minion('src/a.ts');
+  assert.equal((await after.handOff()).status, 202);
+  await until('the next one ships', () => after.state().status === 'closed');
+  assert.ok(!m.texts().some((x) => x.includes("didn't ship by itself") || x.startsWith('Shipped') || x.includes('started your armed hand-off')), String(m.texts().at(-1)));
+  assert.notEqual(m.state().status, 'closed');
+});
+
 test('a free lane is taken and the pipeline change ships at once', async () => {
   const m = await minion();
   const r = await m.handOff();

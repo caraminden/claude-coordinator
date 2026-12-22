@@ -1798,7 +1798,9 @@ test('hanging up while the pictures load starts no turn', { timeout: 60_000 }, a
   const bin = join(home, 'bin');
   const loading = join(home, 'loading');
   mkdirSync(bin, { recursive: true });
-  writeFileSync(join(bin, 'magick'), `#!/bin/sh\ncat >/dev/null\ntouch '${loading}'\nsleep 1\nprintf x\n`, { mode: 0o755 });
+  const loaded = join(home, 'loaded');
+  // Holds the picture until the test has hung up, so no timing decides which comes first.
+  writeFileSync(join(bin, 'magick'), `#!/bin/sh\ncat >/dev/null\ntouch '${loading}'\nwhile [ ! -e '${loaded}' ]; do sleep 0.05; done\nprintf x\n`, { mode: 0o755 });
   const srv = await bootServer({ env: { CLAUDE_BIN: fake, HOME: home, PATH: `${bin}:${process.env.PATH}` } });
   after(() => srv.stop());
   const made = await srv.call('/api/contraptions', { name: 'mandate', title: 'Mandate', port: 9102, default_model: 'haiku' });
@@ -1813,6 +1815,7 @@ test('hanging up while the pictures load starts no turn', { timeout: 60_000 }, a
   await until('the picture to start loading', () => existsSync(loading));
   hang.abort();
   await gone;
+  writeFileSync(loaded, '');
   const sessions = async () => (await (await fetch(`${srv.base}/api/contraptions/sessions?person=${me.id}`, { headers })).json()) as unknown[];
   // Past the picture's load and the turn that used to follow it.
   await holds('a turn in the hung-up session', async () => (await sessions()).length === 0, { ms: 2500 });

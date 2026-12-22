@@ -226,8 +226,9 @@ esac; }
 rc=0; v || rc=$?; echo "$rc\${ci_lost:+ lost}"`;
     return spawnSync('bash', ['-c', script], { encoding: 'utf8', env: { ...env, STEP_JQ, STEP: step } });
   };
-  // Where there is a jq, its own answer is held to the one worked out here.
-  if (spawnSync('jq', ['--version']).status === 0) for (const [k, j] of Object.entries(JOBS)) assert.equal(spawnSync('jq', ['-r', STEP_JQ], { encoding: 'utf8', input: JSON.stringify(j) }).stdout.trim(), stepOf(j), k);
+  // Where there is a jq, land.sh's own expression is run and held to the answer worked out here.
+  const own = /--jq '([^']+)'/.exec(verdict)![1]!;
+  if (spawnSync('jq', ['--version']).status === 0) for (const [k, j] of Object.entries(JOBS)) assert.equal(spawnSync('jq', ['-r', own], { encoding: 'utf8', input: JSON.stringify(j) }).stdout.trim(), stepOf(j), k);
   const want: [string, string][] = [
     ['suite', '1'],
     ['lost', '1 lost'],

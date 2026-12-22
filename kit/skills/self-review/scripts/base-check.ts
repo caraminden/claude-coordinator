@@ -7,7 +7,7 @@
 // worktree under $TMPDIR, copies in HEAD's version of every changed test file (Rust: HEAD's trailing
 // #[cfg(test)] module spliced onto the base's file), runs each changed test file once there, and reports each new
 // or changed test case as:
-//   PASSES ON BASE  a finding: fix the test, or say why it's fine
+//   PASSES ON BASE  a finding: fix the test, or say why it's fine (it says so when the case calls code in the test file)
 //   red             failed on the base, or the file didn't load or build there (a new file that can't compile
 //                   without the change counts as red)
 //   skipped         not checked, and why: a stack it doesn't know, a missing tool, a timeout, no changed case
@@ -121,11 +121,11 @@ export function casesOf(text: string, lang: 'js' | 'rs' | 'py'): Map<string, str
 
 /**
  * The cases that call a function the test file itself exports, in a file that imports none of the repo's code (the kit's
- * size budget is one). The base run gets that function with the file, so their passing there says nothing.
+ * size budget is one). The base run gets that function with the file, so a pass there may say nothing: their finding says so.
  */
 export function ownCodeCases(head: string): string[] {
-  if (/(?:\bfrom|\bimport|\brequire\()\s*\(?\s*['"`]\.{1,2}\//.test(head)) return [];
-  const own = [...head.matchAll(/^export\s+(?:async\s+)?(?:function\s*\*?\s*|const\s+(?=\w+\s*=\s*(?:async\s*)?(?:\([^)]*\)|\w+)\s*=>))(\w+)/gm)].map((m) => m[1]);
+  if (/^(?:import\s|\}\s*from\s|export\s[^\n=(]*\sfrom\s|(?:const|let)\s[^\n]*=\s*(?:await\s+)?(?:import|require)\s*\()[^\n'"`]*['"`]\.{1,2}\//m.test(head)) return [];
+  const own = [...head.matchAll(/^export\s+(?:async\s+)?(?:function\s*\*?\s*|const\s+(?=\w+\s*=\s*(?:async\s*)?(?:\([^)]*\)(?:\s*:[^=\n]+)?|\w+)\s*=>))(\w+)/gm)].map((m) => m[1]);
   if (!own.length) return [];
   const calls = new RegExp(`\\b(?:${own.join('|')})\\s*\\(`);
   return [...casesOf(head, 'js')].filter(([, body]) => calls.test(body)).map(([n]) => n);
@@ -214,8 +214,8 @@ export function judge(entry: Pick<Entry, 'path' | 'cases' | 'own'> & { runner?: 
     }
     if (mine.some((r) => r.ok === false)) return { kind: 'red', label, detail: '' };
     if (mine.every((r) => r.ok === 'skip')) return { kind: 'skipped', label, detail: 'skipped or todo on the base' };
-    if (entry.own?.includes(name)) return { kind: 'skipped', label, detail: 'it passed, but the code it calls is in this test file, which the base run gets too: break that code by hand and see it go red' };
-    return { kind: 'flag', label, detail: '' };
+    const detail = entry.own?.includes(name) ? "it calls code in this test file, which the base run gets too: if that code is what changed, break it by hand and see the case go red; if the case checks the repo's files, it missed what the branch fixes" : '';
+    return { kind: 'flag', label, detail };
   });
 }
 

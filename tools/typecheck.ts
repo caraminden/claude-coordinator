@@ -3,7 +3,7 @@
  * Type check as a ratchet (Citadel #1789; this is Citadel's copy of the kit's scheme-setup template typecheck.ts,
  * kept the same outside its config block by test/typecheck.test.ts). It runs tsc (no emit) and counts, per file, two things:
  *  - errors: tsc's errors in that file;
- *  - escapes: the ways round the checker, an explicit `any` in a type, a double cast (`x as unknown as T`, TypeScript
+ *  - escapes (only in files `git ls-files` lists, so `git add` a new file, a scratch one for a red proof too): the ways round the checker, an explicit `any` in a type, a double cast (`x as unknown as T`, TypeScript
  *    only) or a `@ts-ignore`, `@ts-expect-error` or `@ts-nocheck` comment (Cara, 2026-11-24: "make sure citadel and the rest of our typescript schemes don't cheat
  *    and use 'any'"). In a JavaScript file of SCRIPTS the `any` is one in a JSDoc type.
  * The baseline file holds each file's counts as of the last lowering. The check fails when a file's count goes above

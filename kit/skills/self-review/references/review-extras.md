@@ -57,8 +57,9 @@ and the branch's tests, and judges each new or changed case:
   already does. Make it go red on the base by asserting what the change should do, or keep it
   and say why in the report: a refactor's safety net, or a regression guard for behaviour that
   already worked. It doesn't raise the label by itself.
+  A case that calls code in its own test file can pass for that reason alone: its line says so.
 - `skipped: <why>`: not checked (a stack it can't run, a missing tool, a timeout, a case the
-  run's output never names, a new Rust test module, code that lives in the test file). Say so in
+  run's output never names, a new Rust test module). Say so in
   the report; a skip is no pass.
 
 Leave it out for docs-only changes, UI changes the scheme proves by screenshot, and diffs that

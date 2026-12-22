@@ -235,14 +235,20 @@ test('end to end: a fix whose new test fails on main is not flagged; a test that
   assert.match(r.stdout, /nothing to check: the diff changes no test files/);
 });
 
-test('a case whose code lives in the test file is skipped, not flagged: the base run gets that code too', () => {
+test('a case that calls code in its own test file says so when it passes on base, and is still a finding', () => {
+  const body = "\nexport const over = (n: number): boolean => n > 3;\n\ntest('over the limit', () => assert.ok(over(4)));\n\ntest('pins arithmetic', () => assert.equal(1 + 1, 2));\n";
+  const head = "import assert from 'node:assert/strict';\nimport { test } from 'node:test';\n";
   const dir = repo('inline');
-  writeFileSync(join(dir, 'test', 'budget.test.ts'), "import assert from 'node:assert/strict';\nimport { test } from 'node:test';\n\nexport function over(n: number) {\n  return n > 3;\n}\n\ntest('over the limit', () => assert.ok(over(4)));\n\ntest('pins arithmetic', () => assert.equal(1 + 1, 2));\n");
+  writeFileSync(join(dir, 'test', 'budget.test.ts'), head + body);
+  // Imports the repo's code, so its exports are helpers: no note.
+  writeFileSync(join(dir, 'test', 'helped.test.ts'), `${head}import { double } from '../math.ts';\n${body}`);
   git(dir, 'add', '-A');
   commit(dir);
   const r = check(dir);
-  assert.match(r.stdout, /^skipped +test\/budget\.test\.ts › over the limit: it passed, but the code it calls is in this test file/m);
-  assert.match(r.stdout, /^PASSES ON BASE +test\/budget\.test\.ts › pins arithmetic$/m, 'a case that calls none of it is still flagged');
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stdout, /^PASSES ON BASE +test\/budget\.test\.ts › over the limit: it calls code in this test file/m);
+  assert.match(r.stdout, /^PASSES ON BASE +test\/budget\.test\.ts › pins arithmetic$/m);
+  assert.match(r.stdout, /^PASSES ON BASE +test\/helped\.test\.ts › over the limit$/m);
 });
 
 test("(a) a helper named self-test.ts is not a test file; a name the package's test script covers, and the usual names, still are", () => {

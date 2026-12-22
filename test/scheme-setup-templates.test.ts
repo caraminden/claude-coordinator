@@ -6,6 +6,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
+import { git, makeRepo } from './git.ts';
 
 const repo = join(import.meta.dirname, '..');
 const templates = join(repo, 'kit/skills/scheme-setup/templates');
@@ -144,24 +145,19 @@ test("the format template's way onto main replays a branch cut before the reform
 
 test('the format template is red on a mistyped or rewritten hash in .git-blame-ignore-revs', () => {
   const s = scheme({ 'package.json': '{"type":"module"}', 'test/format.test.ts': readFileSync(join(templates, 'format.test.ts'), 'utf8') });
-  const git = (...args: string[]) => {
-    const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: s.dir, encoding: 'utf8' });
-    assert.equal(r.status, 0, r.stderr);
-    return r.stdout.trim();
-  };
   const run = (list: string) => {
     writeFileSync(join(s.dir, '.git-blame-ignore-revs'), list);
     return spawnSync(process.execPath, ['--no-warnings', '--test', '--test-name-pattern=blame', 'test/format.test.ts'], { cwd: s.dir, encoding: 'utf8', env });
   };
   try {
-    git('init', '-q', '-b', 'main');
-    git('add', '-A');
-    git('commit', '-qm', 'base');
-    const head = git('rev-parse', 'HEAD');
-    const rewritten = git('commit-tree', 'HEAD^{tree}', '-m', 'before its rebase');
+    makeRepo(s.dir);
+    git(s.dir, 'add', '-A');
+    git(s.dir, 'commit', '-qm', 'base');
+    const head = git(s.dir, 'rev-parse', 'HEAD');
+    const rewritten = git(s.dir, 'commit-tree', 'HEAD^{tree}', '-m', 'before its rebase');
     const ok = run(`# list\n${head}\n`);
     assert.equal(ok.status, 0, ok.stdout);
-    for (const bad of [head.slice(1), rewritten]) assert.equal(run(`${bad}\n`).status, 1, bad);
+    for (const bad of [head.slice(0, -1), rewritten]) assert.equal(run(`${bad}\n`).status, 1, bad);
   } finally {
     s.done();
   }

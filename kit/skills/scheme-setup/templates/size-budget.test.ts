@@ -2,7 +2,8 @@
 // navigate: it can't read it whole and can't find the seam. This fails when a file under ROOTS is over LIMIT, or when an
 // allowed giant grows past its listed size. Set ROOTS and CODE to this repo's source folders and extensions.
 // Big files already here are in ALLOWED at their size, each with its reason; they can shrink, and grow only SLACK lines past it.
-// It is a node:test file: a repo on another runner ports it first (vitest: take `test` from 'vitest'; node:assert stays).
+// It is a node:test file: a repo on another runner ports it first (vitest: take `test` from 'vitest'; node:assert stays). The ship script's
+// fast check runs this file with `node --test`, so a port also sets FAST_CHECK in tools/land.local.sh.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, lstatSync, existsSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';

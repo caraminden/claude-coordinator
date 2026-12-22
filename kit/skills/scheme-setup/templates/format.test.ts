@@ -1,6 +1,7 @@
 // The format gate (Citadel #1792; Citadel's copy is test/format.test.ts): every TypeScript and JavaScript file is as Biome (biome.json) writes it.
 // never makes two branches conflict. The failure message is the way out for a branch that predates the reformat.
-// It is a node:test file: a repo on another runner ports it first (vitest: take `test` from 'vitest'; node:assert stays).
+// It is a node:test file: a repo on another runner ports it first (vitest: take `test` from 'vitest'; node:assert stays, and each `skip:`
+// takes a boolean).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';

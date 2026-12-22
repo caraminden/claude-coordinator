@@ -731,7 +731,6 @@ mock.boards('#takes', { boards: [
       return claimQueue(c, 3);
     },
   },
-  'ship-hold': shipHoldSeed,
   'claim-queue-new': {
     about: 'a claim with a queue and too little history for a time estimate (#1334)',
     seed(c) {
@@ -2209,5 +2208,6 @@ mock.boards('#takes', { boards: [
     },
   },
   flow: flowSeed,
+  'ship-hold': shipHoldSeed,
   ...cabalSeeds,
 };

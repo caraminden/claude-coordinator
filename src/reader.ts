@@ -25,6 +25,7 @@ import { TurnSpend } from './turn-spend.ts';
 import { PlanUsage } from './plan-usage.ts';
 import { MinionQueue } from './minion-queue.ts';
 import { LIMIT_RESUMES, WaitList } from './resumes.ts';
+import { ShipHolds } from './ship-hold.ts';
 import { StatusPage } from './status-page.ts';
 import { CiHealth } from './ci-health.ts';
 import { RepoAccess } from './repo-access.ts';
@@ -360,6 +361,16 @@ if (workerData?.reader) {
     },
     // The Members page's: a member's repo invite, from the database.
     repoAccess: { view: (projectId: number, userId: number) => RepoAccess.prototype.view.call({ store } as unknown as RepoAccess, projectId, userId) },
+    // The Releases page's hold on high-risk ships (/api/projects/:project/claims): in the database, but for which scheme this server's code is.
+    shipHolds: Object.assign(Object.create(ShipHolds.prototype), {
+      d: {
+        store,
+        server: (id: number) => {
+          if (!snap.ready) throw new Error('No snapshot yet');
+          return snap.ownScheme === id ? {} : null;
+        },
+      },
+    }),
     // The CI page's (/api/ci, /api/ci-desktop): CI health is in the database, the desktops' load in the Status snapshot.
     ciHealth: { snapshot: (canSee: (id: number) => boolean) => CiHealth.prototype.snapshot.call({ store } as unknown as CiHealth, canSee) },
     ciLoad: {

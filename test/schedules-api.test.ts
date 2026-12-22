@@ -156,7 +156,7 @@ test("a member who rewrites another's schedule takes over whose login it runs on
   assert.equal((await call(`/api/tickets/${his}/questions`, { method: 'POST', body: card, as: his })).status < 300, true);
   const asked = (await call(`/api/tickets/${his}/events?after=0`)).data.find((e: { kind: string }) => e.kind === 'question');
   assert.equal(await patch({ brief: 'Post my notes again.' }), 'Josh');
-  // What a Taskmaster makes, a schedule or a standard audit's switch, goes to who asked for its turn too (#2788).
+  // What a Taskmaster adds, a schedule or a standard audit from its switch, goes to who asked for its turn too (#2788).
   const asJosh = { method: 'POST', as: his };
   assert.equal((await call(`/api/projects/${p.id}/schedules`, { ...asJosh, body: { name: 'His', cron: '0 5 * * *', brief: 'Look.', model: 'claude-sonnet-5-6', effort: 'medium' } })).data.created_by, 'Josh');
   await call(`/api/projects/${p.id}/reviews/audits/code-health`, { ...asJosh, body: { enabled: true } });

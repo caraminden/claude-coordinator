@@ -38,7 +38,8 @@ function code(t: string) {
       continue;
     }
     if (c === '/' && t[i + 1] === '*') {
-      const e = t.indexOf('*/', i + 2) + 2;
+      const close = t.indexOf('*/', i + 2);
+      const e = close < 0 ? t.length : close + 2;
       blank(i, e);
       i = e;
       continue;
@@ -106,17 +107,20 @@ const blockEnd = (s: string, i: number) => {
   }
   return s.length;
 };
+/** `{ a, b: c }` as [key, name] pairs. */
+const pairs = (pattern: string) => [...pattern.matchAll(/(\w+)(?:\s*:\s*(\w+))?/g)].map((m) => [m[1], m[2] ?? m[1]] as const);
 /** Each named function and arrow in `t` (code already blanked), with its body. */
 function functions(t: string): [string, string][] {
   return [...t.matchAll(/\b(?:const\s+(\w+)\s*=\s*(?:async\s*)?\([^)]*\)[^=\n]*=>|function\s+(\w+)\s*\([^)]*\)[^{\n]*(?=\{))\s*/g)].map((m) => {
     const at = m.index + m[0].length;
-    return [m[1] ?? m[2], t.slice(at, t[at] === '{' ? span(t, at + 1, false) : span(t, at))];
+    return [m[1] ?? m[2], t.slice(at, t[at] === '{' ? blockEnd(t, at + 1) : span(t, at))];
   });
 }
 
 /**
  * The lines of `text` where a sync child is handed the address of a server this same process runs. It reads names, not
- * types, so it misses an address passed through process.env or a server imported from a fixture it doesn't know.
+ * types, so it misses an address passed through process.env, through a helper call that builds the env, one a
+ * factory returns as a bare string, or a server imported from a fixture it doesn't know.
  */
 export function syncSpawns(text: string): number[] {
   const t = code(text);
@@ -138,26 +142,34 @@ export function syncSpawns(text: string): number[] {
     return true;
   };
   for (const m of t.matchAll(new RegExp(`(?<![.\\w])(\\{[^{}=]*\\}|\\w+)\\s*(?::\\s*[\\w.<>]+)?\\s*=(?![=>])\\s*(?:await\\s+)?(?:${factories.join('|')})\\s*(?:<[^>\\n]*>)?\\(`, 'g'))) {
-    if (m[1][0] === '{') for (const n of m[1].match(/\b(base|url|port|origin|server)\b/g) ?? []) taint(n, m.index + m[0].length, n === 'server');
-    else taint(m[1], m.index + m[0].length, true);
+    if (m[1][0] !== '{') taint(m[1], m.index + m[0].length, true);
+    // `{ base }`, `{ server: mandate }`: an address, or a server under its own name or another
+    else for (const [key, name] of pairs(m[1])) if (/^(base|url|port|origin|server)$/.test(key)) taint(name, m.index + m[0].length, key === 'server');
+  }
+  for (const m of t.matchAll(new RegExp(`(\\w+)\\s*=\\s*\\(\\s*await\\s+(?:${factories.join('|')})\\b`, 'g'))) {
+    const rhs = t.slice(m.index, span(t, m.index + m[0].indexOf('(')));
+    if (/\)\s*\.\s*(base|url|port|origin)\b/.test(rhs)) taint(m[1], m.index, false);
   }
   if (!tainted.length) return [];
   const uses = (from: number, to: number) => {
     const s = t.slice(from, to);
     return (
       tainted.filter((b) => {
-        const re = b.server ? `(?<![.\\w])${b.name}!?\\s*(?:\\.\\s*(?:base|url|port|origin)\\b|\\.address\\(\\))` : `(?<!\\w|(?<!\\.\\.)\\.)${b.name}\\b(?!\\s*:)`;
+        // a plain name, but not an object key (`{ base: 1 }`); a server only through its address
+        const re = b.server ? `(?<![.\\w])${b.name}(?:\\.server)?!?\\s*(?:\\.\\s*(?:base|url|port|origin)\\b|\\.address\\(\\))` : `(?<!\\w|(?<!\\.\\.)\\.)(?!(?<=[{,]\\s*)${b.name}\\s*:)${b.name}\\b`;
         return [...s.matchAll(new RegExp(re, 'g'))].some((u) => from + u.index >= b.from && from + u.index <= b.to);
       }).length > 0
     );
   };
   for (let grew = true; grew; ) {
     grew = false;
-    for (const m of t.matchAll(/(?<![.\w])(\w+)\s*(?::\s*[\w.<>\[\] |]+)?=(?![=>])\s*/g)) {
+    // `x =`, `x.URL =` and `const { port } =`
+    for (const m of t.matchAll(/(?<![.\w])(?:(\w+)(?:\.\w+|\[[^\]\n]*\])?\s*(?::\s*[\w.<>[\] |]+)?|(?:const|let)\s+(\{[^{}=]*\})\s*)=(?![=>])\s*/g)) {
       const at = m.index + m[0].length,
         end = span(t, at),
         rhs = t.slice(at, end);
-      if (!/^await\b|\b(spawn|spawnSync|bootServer|exec\w*)\(|=>/.test(rhs) && uses(at, end) && taint(m[1], m.index, false)) grew = true;
+      if (m[1] === 'process' || /^(?!String\()\w+\(|^await\b|\b(spawn|spawnSync|bootServer|exec\w*)\(|=>/.test(rhs) || !uses(at, end)) continue;
+      for (const name of m[1] ? [m[1]] : pairs(m[2]).map((p) => p[1])) if (taint(name, m.index + m[0].indexOf(name), false)) grew = true;
     }
   }
   const SYNC = 'spawnSync|execFileSync|execSync';
@@ -165,7 +177,7 @@ export function syncSpawns(text: string): number[] {
   for (const [name, fn] of functions(t)) if (new RegExp(`\\b(${SYNC})\\(`).test(fn)) runners.add(name);
   const rows = text.split('\n');
   const out: number[] = [];
-  for (const m of t.matchAll(new RegExp(`(?<![.\\w])(?<!function )(${[...runners].join('|')})\\s*\\(`, 'g'))) {
+  for (const m of t.matchAll(new RegExp(`(?<!\\w)(?<!function )(?:(?:${SYNC})|(?<!\\.)(?:${[...runners].join('|')}))\\s*\\(`, 'g'))) {
     const at = m.index + m[0].length;
     let e = at,
       d = 0;

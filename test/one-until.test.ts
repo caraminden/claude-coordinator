@@ -67,10 +67,12 @@ test('no test runs a sync child against a server in its own process', () => {
   const files = readdirSync(dir).filter((f) => /\.(ts|js)$/.test(f));
   const hits = files.flatMap((f) => syncSpawns(readFileSync(join(dir, f), 'utf8')).map((line) => `${f}:${line}`));
   assert.deepEqual(hits, [], `${hits.join(', ')}: use \`spawn\` and await it: this process serves what the child loads. A child that never waits on it takes // sync-ok: <why> on the row or the row above.`);
+  // any row, a trailing mark included; this file and the scan quote the mark, so they are not counted
   const marks = files.flatMap((f) => {
+    if (f === 'one-until.test.ts' || f === 'sync-spawn.ts') return [];
     const n = readFileSync(join(dir, f), 'utf8')
       .split('\n')
-      .filter((row) => /^\s*\/\/\s*sync-ok:/.test(row) && SYNC_OK.test(row)).length;
+      .filter((row) => SYNC_OK.test(row)).length;
     return n ? [[f, n] as const] : [];
   });
   assert.deepEqual(Object.fromEntries(marks), SYNC_OKS, 'the count of // sync-ok marks changed: put the new count in SYNC_OKS, in one-until.test.ts');
@@ -84,6 +86,18 @@ test('the sync-spawn guard sees the freezing shapes and leaves the rest alone', 
   // through a port, an env object, a template and a helper
   assert.deepEqual(syncSpawns("const s = createServer(h).listen(0);\nconst env = {\n  ...process.env,\n  URL: `http://x:${(s.address() as AddressInfo).port}`,\n};\nexecFileSync('sh', ['-c', 'x'], { env: { ...env } });"), [6]);
   assert.deepEqual(syncSpawns(`${server}const run = (...a: string[]) => spawnSync('node', a);\nrun(base);`), [4]);
+  // block bodies (a helper, a factory), an aliased server, a destructured port, a ternary and env set after
+  assert.deepEqual(syncSpawns(`${server}const run = (a: string) => {\n  log(a);\n  return spawnSync('node', [a]);\n};\nrun(base);`), [7]);
+  assert.deepEqual(syncSpawns(`${server}function run(a: string) {\n  return spawnSync('node', [a]);\n}\nrun(base);`), [4 + 2]);
+  assert.deepEqual(syncSpawns("async function start() {\n  const s = createServer(h);\n  return { url: u(s) };\n}\nconst { url } = await start();\nspawnSync('curl', [url]);"), [6]);
+  assert.deepEqual(syncSpawns("const { server: mandate, seen } = standInMandate('m', answer);\nspawnSync('curl', [String(mandate.address())]);"), [2]);
+  assert.deepEqual(syncSpawns("const m = standInMandate('m', answer);\nspawnSync('curl', [String(m.server.address())]);"), [2]);
+  assert.deepEqual(syncSpawns("const srv = createServer(h);\nconst { port: p } = srv.address() as AddressInfo;\nspawnSync('curl', ['x:' + p]);"), [3]);
+  assert.deepEqual(syncSpawns(`${server}spawnSync('curl', [x ? base : 'y']);\nspawnSync('git', [], { env: { base: 'main' } });`), [3]);
+  assert.deepEqual(syncSpawns(`${server}const env = { ...process.env };\nenv.URL = base;\nspawnSync('sh', ['x'], { env });`), [5]);
+  assert.deepEqual(syncSpawns("const url = (await serve(h)).base;\nspawnSync('curl', [url]);"), [2]);
+  assert.deepEqual(syncSpawns("const { base: target } = await serve(h);\ncp.spawnSync('curl', [target]);"), [2]);
+  assert.deepEqual(syncSpawns(`${server}const e = build(base);\nspawnSync('x', [], { env: e });\n/*`), []);
   // no address handed over, a server in its own process, a name from another block, and a marked call
   assert.deepEqual(syncSpawns(`${server}spawnSync('git', ['init']);`), []);
   assert.deepEqual(syncSpawns("const srv = await bootServer();\nspawnSync('curl', [srv.base]);"), []);

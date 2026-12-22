@@ -1,5 +1,5 @@
 // The Small bugs setting's starting values and saves (#2861): schemes already here start small bugs without a card, but
-// Threadspace (4), Genesis Tree (9) and SpellAutoCombat (13); a new one asks first until its setup answers.
+// Threadspace (4), FuckSpamTexts (8), Genesis Tree (9) and SpellAutoCombat (13), which Cara doesn't own; a new one asks first until its setup answers.
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -19,7 +19,7 @@ test('schemes from before the setting get their starting values once; later pick
     store.db.exec('ALTER TABLE projects DROP COLUMN small_bugs');
     store.db.close();
     store = new Store(path);
-    for (let i = 1; i <= 15; i++) assert.equal(of(i), [4, 9, 13].includes(i) ? 'ask' : 'start', `scheme ${i}`);
+    for (let i = 1; i <= 15; i++) assert.equal(of(i), [4, 8, 9, 13].includes(i) ? 'ask' : 'start', `scheme ${i}`);
     store.setProjectSettings(4, { small_bugs: 'start' });
     store.setProjectSettings(2, { small_bugs: 'ask' });
     const later = store.createProject('Later', null).id;

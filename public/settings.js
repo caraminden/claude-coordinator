@@ -866,6 +866,7 @@ function rulesReviewBanner() {
       ['How changes ship', optionLabel(SHIP_PATHS, q.ship_path), q.ship_path === 'citadel'],
       ["A person's go", optionLabel(GO_FROM, q.go_from), q.go_from === (q.ship_path === 'citadel' ? 'auto' : 'high')],
       ['Try it first', optionLabel(TRY_FIRST, q.try_first), q.try_first === 'never'],
+      ['Small bugs', q.small_bugs === 'start' ? 'Start by themselves' : 'Ask first', q.small_bugs === 'ask'],
       ['Approval rules', `${lines(q.approval_rules)} rule${lines(q.approval_rules) === 1 ? '' : 's'}`, lines(q.approval_rules) === 0],
       ['Default effort', q.default_effort || "Claude Code's default", q.default_effort === 'high'],
       ['Plugin folders', `${lines(q.plugin_dirs)} folder${lines(q.plugin_dirs) === 1 ? '' : 's'}`, lines(q.plugin_dirs) === 0],

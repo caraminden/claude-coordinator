@@ -23,6 +23,7 @@ const refused = async (body: Record<string, unknown>, status: number, text: RegE
 test('refusals', async () => {
   await refused({ onboarding: 'nope' }, 400, /onboarding must be one of/);
   await refused({ land_mode: '' }, 400, /land_mode must be one of/);
+  await refused({ small_bugs: 'nope' }, 400, /small_bugs must be one of/);
   await refused({ shots_required: 'yes' }, 400, /true or false/);
   await refused({ kit_sync_hold: 'yes' }, 400, /true or false/);
   await refused({ rules_review: 1 }, 400, /true or false/);
@@ -45,6 +46,7 @@ test('accepted values', async () => {
   assert.equal(ok.repoUrl, null);
   assert.equal((await plan({ repo_url: 'https://github.com/a/b' })).repoUrl, 'https://github.com/a/b');
   assert.equal((await plan({ default_effort: '' })).settings.default_effort, '');
+  for (const small_bugs of ['start', 'ask']) assert.equal((await plan({ small_bugs })).settings.small_bugs, small_bugs);
 });
 
 test('a pull-request-by-person scheme keeps every change waiting for a go', async () => {

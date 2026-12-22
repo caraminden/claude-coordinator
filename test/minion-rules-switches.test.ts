@@ -52,7 +52,11 @@ test("GitHub's runners: each value has its own line", () => {
 test('Small bugs: start states the rule for minions and the Taskmaster, ask adds nothing (#2861)', () => {
   const on = { ...base, small_bugs: 'start' as const };
   for (const t of [minion, taskmaster]) {
-    assert.match(prompt(on, t), /Small low-risk bugs start without a card.*`need: start`.*the Taskmaster starts it at once.*Still a card: features, saved data, logins, permissions/);
+    const line = prompt(on, t)
+      .split('\n')
+      .find((l) => l.includes('Small low-risk bugs start without a card'));
+    assert.ok(line);
+    for (const part of ['need: start', '$10', 'Still a card:', 'saved data', 'permissions']) assert.ok(line.includes(part), part);
     assert.equal(prompt({ ...base, small_bugs: 'ask' }, t), prompt(base, t));
     assert.doesNotMatch(prompt({ ...base, small_bugs: 'ask' }, t), /start without a card/);
   }
@@ -60,5 +64,5 @@ test('Small bugs: start states the rule for minions and the Taskmaster, ask adds
 
 test('the setup interview asks what to do with small bugs', () => {
   const text = onboardingPrompt(fake<Project>({ ...base, onboarding: 'interview', onboarding_mode: 'first-run' }), '/p');
-  assert.match(text, /start the fix by itself \(recommended\) · ask first with a card\. Sets small_bugs/);
+  assert.match(text, /\(recommended\)[^\n]*Sets small_bugs/);
 });

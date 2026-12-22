@@ -871,7 +871,7 @@ export function runBrief(s: Schedule, when: string, window: string, old: string 
   // The scheme's Small bugs setting (#2861) wins over a saved brief written before it.
   const small =
     smallBugs === 'start'
-      ? " A small low-risk bug (your prompt's rule for them) goes on no card, whatever the brief below says: send its handoff to your Taskmaster with `need: start` and name it in your reply; a run that found only those files itself away as above, naming them. If the run writes other handoff files,"
+      ? " A small low-risk bug (your prompt's rule for them) goes on no card, whatever the brief below says: give it a handoff file of its own, apart from anything that needs a person's pick, send that to your Taskmaster with `need: start` and name it in your reply; a run that found only those files itself away as above, naming them. If the run writes other handoff files,"
       : ' If the run writes handoff files,';
   return [
     `Scheduled run of "${s.name}" (${describeCron(s.cron)}, this run ${when}). A schedule started this minion, not a person, and nobody is watching it live.`,

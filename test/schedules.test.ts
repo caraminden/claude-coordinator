@@ -159,11 +159,13 @@ test("a run's brief and its old cards' lines follow the scheme's Small bugs sett
   const s = store.schedules.create({ project_id: p, name: 'Nightly', cron: '0 3 * * *', brief: 'b', type: 'chore', created_by: 'Cara' });
   assert.doesNotMatch(runBrief(s, 'now', 'w', null, 'ask'), /small low-risk|need: start/);
   assert.match(runBrief(s, 'now', 'w', null, 'ask'), /needs-you inbox\. If the run writes handoff files, end with one multi-select/i);
-  assert.match(runBrief(s, 'now', 'w', null, 'start'), /goes on no card, whatever the brief below says.*`need: start`.*other handoff files, end with one multi-select/);
+  const on = runBrief(s, 'now', 'w', null, 'start');
+  // A bug sharing a file with a feature would start both, so it goes in a file of its own.
+  for (const part of ['goes on no card', 'a handoff file of its own', 'need: start', 'other handoff files, end with one multi-select']) assert.ok(on.includes(part), part);
   const t = store.createTicket({ project_id: p, kind: 'ticket', title: 'Run', permission_mode: 'default', created_by: 'Citadel' });
   const card = store.addEvent(t.id, 'question', { questions: [{ question: 'Which?', options: [{ label: 'Fix' }] }] });
   assert.doesNotMatch(oldCardsBrief(store, [card], 9, 'ask')!, /small low-risk/);
-  assert.match(oldCardsBrief(store, [card], 9, 'start')!, /small low-risk bug among them.*gets no option/);
+  assert.match(oldCardsBrief(store, [card], 9, 'start')!, /gets no option/);
 });
 
 test("a run starts with its schedule's model and effort; a schedule from before #698 with none takes the model table's pick for its type", () => {

@@ -29,7 +29,7 @@ const snap = (s: Partial<Snapshot> = {}): Snapshot => ({ at: NOW, queued: {}, ap
 const check = (store: Store, dataDir: string, s: Partial<Snapshot> = {}, integrity = false) => runChecks({ db: store.db, dataDir, now: NOW, snap: snap(s), integrity });
 const only = (found: Finding[], name: string) => found.filter((f) => f.check === name);
 
-test('the named list holds the nine checks', () => {
+test('the named list holds the ten checks', () => {
   assert.deepEqual(
     CHECKS.map((c) => c.name),
     ['turn-record', 'one-place', 'fired-once', 'handoff-process', 'shipped-live', 'ship-once', 'app-turn-ended', 'closed-processes', 'claude-current', 'db-integrity'],

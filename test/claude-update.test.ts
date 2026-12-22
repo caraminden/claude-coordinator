@@ -22,6 +22,7 @@ function fake(o: { updates?: boolean; native?: boolean; releases?: ClaudeUpdateD
     now: () => o.now ?? NOW,
     releases: o.releases ?? (async () => releases),
     native: async () => o.native ?? true,
+    turnVersion: async (installed) => installed,
     run: async (args) => {
       ran.push(args.join(' '));
       if (args[0] !== 'update') return `${version} (Claude Code)\n`;
@@ -48,6 +49,29 @@ test('a newer release is installed, and nobody is told', async () => {
   assert.equal(s.behindSince, null);
   assert.deepEqual(f.told, []);
   assert.deepEqual(found(f.store, NOW), []);
+});
+
+test('a current install runs no update', async () => {
+  const f = fake();
+  await updateClaude(f.deps);
+  f.ran.length = 0;
+  await updateClaude(f.deps);
+  assert.deepEqual(f.ran, ['--version']);
+});
+
+test('turns held on an older version by a bad mark count as behind', async () => {
+  const f = fake();
+  const s = await updateClaude({ ...f.deps, turnVersion: async () => '2.1.347' });
+  assert.equal(s.installed, '2.1.354');
+  assert.equal(s.behindSince, NOW - 9 * DAY);
+  assert.equal(f.told.length, 1);
+});
+
+test('a registry answer without the newest date is a failed check', async () => {
+  const f = fake();
+  const s = await updateClaude({ ...f.deps, releases: async () => ({ latest: '2.1.354', time: {} }) });
+  assert.match(s.error ?? '', /no publish date/);
+  assert.deepEqual(f.ran, ['--version']);
 });
 
 test('an update that fails, 9 days behind, is told once and shows in the standing checks', async () => {

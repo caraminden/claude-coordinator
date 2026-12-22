@@ -76,7 +76,7 @@ export function postCard(app: App, ticket: TicketFields, card: Card): { id: stri
   const { runner } = app;
   const { questions, kind, into, to, notice, doc, secret, asker, job, recipe, mergeable, kitSync, budget, startCost, runsOn, handoff, cabalForm, probe } = card;
   const id = randomBytes(6).toString('hex');
-  const event = runner.emit(ticket.id, 'question', {
+  const data = {
     id,
     questions,
     ...(kind ? { kind } : {}),
@@ -95,8 +95,9 @@ export function postCard(app: App, ticket: TicketFields, card: Card): { id: stri
     ...(doc ? { doc } : {}),
     ...(secret ? { secret } : {}),
     ...(asker ? { asker } : {}),
-  });
-  if (findingsCard('question', JSON.parse(event.data))) replaceOldCards(app, ticket.id);
+  };
+  const event = runner.emit(ticket.id, 'question', data);
+  if (findingsCard('question', data)) replaceOldCards(app, ticket.id);
   runner.broadcastTicket(ticket.id);
   app.notify(ticket.id, { kind: 'question', questions: notice ? [{ question: notice }] : doc ? [{ question: `Make your picks on “${doc.title}”` }] : secret ? [{ question: `Save a secret as ${secret.name}` }] : questions, eventId: event.id, ...(to ? { to } : {}) });
   return { id, href: cardHref(ticket, event.id) };

@@ -1403,8 +1403,7 @@ export class Runner {
       limit_accounts: limit?.accounts ?? null,
       // When its oldest question or plan card still waiting on a person was posted.
       pending_card_at: cards[0]?.created_at ?? null,
-      // Its schedule's next run waits for an answer to its card (#2842): the chat says so, with Run anyway.
-      schedule_waits: cards.length ? waitingOn(this.store, ticket.id) : null,
+      schedule_waits: cards.length ? waitingOn(this.store, ticket.id) : null, // its schedule's next run waits for its card's answer (#2842)
       // Its cards waiting on people with the links that open them, for read_ticket and list_tickets (#400).
       open_cards: this.cardLinks(ticket, false, cards, asks),
       properties: props,

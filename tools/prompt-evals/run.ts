@@ -533,7 +533,7 @@ const HELP = `Prompt evals (#1117): rerun frozen corrections against a prompt ve
     --base <ref>         also run this version and list the cases that fell
     --model, --effort    the tier to test (default opus, high)
     --base-model, --base-effort   the base's tier (a tier question: same prompt, two tiers)
-    --app <file>, --scheme <file>  the Citadel-wide / scheme instructions (default fixture/; the base keeps fixture/)
+    --app <file>, --scheme <file>  the Citadel-wide / scheme instructions (default: this turn's own, else fixture/; the base always takes the default)
     --drop <file>        take text out of the tested side only: {"parts":[...],"lines":[...],"tools":[...]} (README, Ablation)
     --case <re>          only cases whose id matches
     --runs <n> (3)  --jobs <n> (3)  --budget <usd per run> (2)  --no-judge  --out <file>  --keep
@@ -544,6 +544,14 @@ const HELP = `Prompt evals (#1117): rerun frozen corrections against a prompt ve
   tools/prompt-eval snapshot <system-prompt.md>   refresh fixture/ from a turn's system prompt
 
 Each run is a real Claude turn on your login: run it in the background, not through citadel-heavy (it waits on Claude, not the CPU).`;
+
+/** The instructions a run uses with no --app/--scheme: the calling turn's own, so a tier or a prompt is judged on what turns read today; fixture/ outside a turn. */
+export function instructions(refs = process.env.CITADEL_SCHEME_REFS): { app: string; scheme: string; from: string } {
+  const live = refs && join(dirname(refs), 'system-prompt.md');
+  if (live && existsSync(live)) return { ...snapshot(readFileSync(live, 'utf8')), from: "this turn's own (today's)" };
+  const fixture = (f: string) => readFileSync(join(HERE, 'fixture', f), 'utf8');
+  return { app: fixture('citadel-wide.md'), scheme: fixture('scheme.md'), from: "fixture/, as of 2026-11-19: not today's (no turn's system prompt found; pass --app and --scheme)" };
+}
 
 async function main(argv: string[]) {
   const [cmd, ...rest] = argv;
@@ -571,8 +579,8 @@ async function main(argv: string[]) {
 
   const work = join(process.env.TMPDIR ?? '/tmp', `prompt-eval-${Date.now()}`);
   mkdirSync(join(work, 'shared'), { recursive: true });
-  const fixture = (f: string) => readFileSync(join(HERE, 'fixture', f), 'utf8');
-  const side = (label: string, ref: string | undefined, model: string, effort: string, app = fixture('citadel-wide.md'), scheme = fixture('scheme.md')): Side => ({ label, ...version(ref, work), model, effort, app, scheme });
+  const today = instructions();
+  const side = (label: string, ref: string | undefined, model: string, effort: string, app = today.app, scheme = today.scheme): Side => ({ label, ...version(ref, work), model, effort, app, scheme });
   const model = arg('--model') ?? 'opus',
     effort = arg('--effort') ?? 'high';
   const only = arg('--case') ?? arg('--brief');
@@ -635,7 +643,9 @@ async function main(argv: string[]) {
     );
     const runs = new Map<string, Run[]>();
     for (const [k, r] of await pool(num('--jobs', 3), tasks)) runs.set(k, [...(runs.get(k) ?? []), r]);
-    const { text } = report(list, sides, runs, n);
+    const { text: scored } = report(list, sides, runs, n);
+    const given = ['--app', '--scheme'].filter((k) => arg(k)).map((k) => `${k} ${arg(k)}`);
+    const text = `${scored}\nInstructions: ${today.from}${given.length ? `; the tested side: ${given.join(', ')}` : ''}.\n`;
     const out = arg('--out') ?? join(process.env.TMPDIR ?? '/tmp', 'prompt-eval-report.md');
     writeFileSync(out, text);
     console.log(text + `\nReport: ${out}${rest.includes('--keep') ? `\nTranscripts: ${work}/runs` : ''}`);

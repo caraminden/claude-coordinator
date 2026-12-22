@@ -40,8 +40,9 @@ A run of 30 cases × 3 takes a while: start it in the background and wait with `
 cache, so a 30 × 3 run is about $45 a side and a `--base` comparison about $90 (measured 2026-11-19).
 A brief rerun is capped at `--budget` ($10). Run it when it answers a real question, not by habit.
 
-**Instructions.** The Citadel-wide and scheme instructions live in the database, not the repo, so a run
-uses `fixture/` (a snapshot; refresh it with `snapshot` when they change) and `--app`/`--scheme` point the
+**Instructions.** The Citadel-wide and scheme instructions live in the database, not the repo. A run in a turn
+uses that turn's own, so today's; outside one it uses `fixture/`, a snapshot from 2026-11-19 (refresh it with
+`snapshot`). The report's last line says which. `--app`/`--scheme` point the
 tested side at other files. `fixture/2026-11-11/` holds both as they were live at 2026-11-11 00:00 PST
 (`app_instruction_history` id 11, `instruction_history` id 49), with code at `268638ee`: the known-bad
 version the first baseline was checked against:
@@ -59,7 +60,7 @@ note), removes every prompt entry containing each text (an entry is one line of 
 and scheme instructions are one entry each), and cuts each tool's description to its first sentence. A drop that
 matches or cuts nothing stops the run, so pick cases whose role has the part (`--case` with the minion cases: a
 Taskmaster's prompt has no `close`). A Citadel-wide section goes the `--app` way: a copy of the instructions without it.
-`--base` keeps `fixture/`, so compare against a second run of the same `--ref` and `--app` with no drop, not `--base`.
+`--base` keeps the default instructions, so compare against a second run of the same `--ref` and `--app` with no drop, not `--base`.
 `reports/prompt-ablation-2026-11.md` in the shared folder is the first per-section run. The `move*` cases (#1573) each
 aim at one rule #1277 moved out of the always-loaded prompt; the move number is in the id.
 

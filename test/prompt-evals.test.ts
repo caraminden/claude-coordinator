@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { tempRoot } from './helpers.ts';
 import { answer } from '../tools/prompt-evals/stub.ts';
-import { bookSpend, briefProblems, events, failures, fell, holds, load, passes, problems, snapshot, workspace, type Brief, type Case } from '../tools/prompt-evals/run.ts';
+import { bookSpend, briefProblems, events, failures, fell, holds, instructions, load, passes, problems, snapshot, workspace, type Brief, type Case } from '../tools/prompt-evals/run.ts';
 
 // Prompt evals (#1117): the frozen cases stay valid, and the scoring, the stub and the snapshot do what README.md says.
 const dir = new URL('../tools/prompt-evals/', import.meta.url).pathname;
@@ -192,6 +192,24 @@ test("snapshot() cuts the two instruction sections out of a turn's system prompt
   const text = ['# Environment', 'x', '', '# Citadel-wide instructions', 'People set these…', '', '## Who', 'Cara runs it.', '', "GitHub's own runners (set in its Minion rules): ask first.", '', '# Scheme instructions for "Citadel"', 'People set these…', '', '## Names', 'Old names stay.'].join('\n');
   assert.deepEqual(snapshot(text), { app: '## Who\nCara runs it.\n', scheme: '## Names\nOld names stay.\n' });
   assert.ok(readFileSync(join(dir, 'fixture/citadel-wide.md'), 'utf8').includes('## Who and tone'));
+});
+
+test("a run in a turn tests that turn's own instructions, not the old fixture, and says which", async () => {
+  const tmp = tempRoot('eval-live-');
+  try {
+    const run = tmp.path('turn');
+    mkdirSync(run, { recursive: true });
+    const refs = join(run, 'scheme-refs.json');
+    const old = instructions(refs);
+    assert.equal(old.app, readFileSync(join(dir, 'fixture/citadel-wide.md'), 'utf8'));
+    assert.match(old.from, /^fixture\//);
+    writeFileSync(join(run, 'system-prompt.md'), '# Citadel-wide instructions\nx\n\n## Who\nToday.\n\n# Scheme instructions for "Citadel"\nx\n\n## Names\nNew.\n');
+    const live = instructions(refs);
+    assert.deepEqual([live.app, live.scheme], ['## Who\nToday.\n', '## Names\nNew.\n']);
+    assert.match(live.from, /^this turn's own/);
+  } finally {
+    await tmp.teardown();
+  }
 });
 
 test('ablate() empties parts, removes lines and cuts tools to their first sentence, and refuses a drop that matches nothing (#1277)', async () => {

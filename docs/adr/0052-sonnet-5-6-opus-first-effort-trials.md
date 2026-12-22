@@ -20,6 +20,7 @@ half-of-features medium trial and "Taskmasters stay high". The Sonnet pick and t
   medium."
 - Picked "Switch now" (Sonnet): "On the chart it scores about 47% against 15% at the medium effort we use, for roughly 60%
   more per task. Our last month on Sonnet 5.5 is the comparison, and we can switch back."
+  Measured since on our own reviewer benchmark (#2779, 2026-12-21, two passes): Sonnet 5.6 cost $67 against 5.5's $71.
 
 ## Evidence
 

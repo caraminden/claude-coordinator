@@ -5,7 +5,7 @@ import { bootServer } from './helpers.ts';
 
 // The Machines page's card numbers: the meter on every row the server sends, and the lent line a member sees.
 
-test('withMeter gives every row its meter, null when the PC has none: other rows untouched', () => {
+test('withMeter gives every row its meter, null when the PC has none', () => {
   const rows = withMeter(
     [
       { id: 1, name: 'a' },

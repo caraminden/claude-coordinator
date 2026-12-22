@@ -43,6 +43,7 @@ import { args, mcpConfig, settings, toolNamesPrompt, userLine, words, MEDIA_SERV
 import { jsonLines } from './json-lines.ts';
 import { keepTurn, keptDir, keptFile, dropKeptSession, optOutKey, sha256, cap, wantsKeep, type KeptCall } from './replay-keep.ts';
 import { claudeConfigDir, projectSlug, transcriptPath, validSessionId } from './sessions.ts';
+import { isSafeguardEcho, safeguardAppLine, SafeguardReader, type SafeguardHit } from './safeguards.ts';
 import { thrown } from './thrown.ts';
 
 /** A path's real path, or null when it isn't there. */
@@ -98,7 +99,7 @@ export function machinesPrompt(machines: PersonMachine[]): string {
 
 export { args, mcpConfig, settings, toolNamesPrompt, userLine };
 
-export type TurnErrorCode = 'not_enabled' | 'no_plan' | 'limit' | 'busy' | 'timeout' | 'canceled' | 'interrupted' | 'bad_request' | 'failed';
+export type TurnErrorCode = 'not_enabled' | 'no_plan' | 'limit' | 'busy' | 'timeout' | 'canceled' | 'interrupted' | 'bad_request' | 'refused' | 'failed';
 
 export class TurnError extends Error {
   code: TurnErrorCode;
@@ -836,7 +837,17 @@ export class ContraptionTurns {
     let initToolNames: string[] = [];
     let message = '';
     let waited = false;
+    const safeguards = new SafeguardReader();
+    let refused: SafeguardHit | null = null;
     const handle = (ev: ClaudeEvent) => {
+      for (const hit of alt ? [] : safeguards.read(ev)) {
+        this.store.addSafeguard({ project_id: c.home_scheme, contraption_id: c.id }, hit, Date.now());
+        if (hit.grunt) continue;
+        if (hit.outcome === 'stopped') refused = hit;
+        if (hit.to) model = hit.to;
+        if (live.audit) live.audit.model = model;
+      }
+      if (isSafeguardEcho(ev)) return;
       // A Grunt's events name the Agent call that started it; the top level's name none.
       const parent = ev.parent_tool_use_id ? String(ev.parent_tool_use_id) : null;
       // The full name of the model it runs (an alias, or none for the account's default, in start), for end.
@@ -1007,6 +1018,12 @@ export class ContraptionTurns {
       return { outcome: 'end', usage };
     }
     const why = [typeof result?.result === 'string' ? result.result : '', ...(Array.isArray(result?.errors) ? result.errors.map(String) : []), stderr].join('\n').trim();
+    // One of Claude's safeguards (#2815): its own code, so an app that retries a `failed` turn doesn't send the same words again.
+    if (refused && result?.stop_reason === 'refusal') {
+      const hit: SafeguardHit = refused;
+      emit('error', { code: 'refused', message: safeguardAppLine(hit), stop: 'refusal', category: hit.category });
+      return { outcome: 'refused', usage };
+    }
     if (USAGE_LIMIT.test(why)) {
       let line = why.split('\n')[0].slice(0, 300);
       // Mark the account, as the runner does (Settings → Account and the minions' turns see it too); a Codex or Gemini turn's limit is OpenAI's or Google's.

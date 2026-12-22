@@ -45,6 +45,7 @@ export interface ClaudeMessage {
   role?: string;
   model?: string;
   content?: ContentBlock[] | string;
+  stop_reason?: string | null;
   usage?: TokenUsage;
 }
 
@@ -60,8 +61,20 @@ export interface ClaudeEvent {
   summary?: string;
   /** user: a steer echoed back as the turn takes it */
   isReplay?: boolean;
+  /** user: Claude Code's own note to the model after a safeguard cut off its reply (src/safeguards.ts, as the next four) */
+  refusal_retry?: boolean;
+  /** user: a tool's own result; an Agent call's names the models its Grunt ran on */
+  tool_use_result?: { modelsUsed?: string[] } | string | null;
+  /** system model_refusal_fallback, model_refusal_no_fallback */
+  original_model?: string;
+  fallback_model?: string;
+  api_refusal_category?: string | null;
+  /** system task_updated: what changed on a Grunt or background command */
+  patch?: { status?: string; error?: string };
+  /** result: how often a safeguard fired in this process so far, its Grunts' too */
+  safety_stops?: number;
   /** stream_event (--include-partial-messages) */
-  event?: { type?: string; message?: { id?: string }; delta?: { type?: string; text?: string } };
+  event?: { type?: string; message?: { id?: string }; delta?: { type?: string; text?: string; stop_reason?: string | null; stop_details?: { category?: string | null } | null } };
   session_id?: string;
   uuid?: string;
   parent_tool_use_id?: string | null;

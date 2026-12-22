@@ -164,6 +164,8 @@ export interface TurnState {
   chosenEffort?: boolean;
   /** Its result event, once seen. */
   result?: { error: boolean; text: string | null };
+  /** As EndedTurn's (src/turn-outcome.ts). */
+  refused?: string;
   /** Its minion's deploy went live mid-turn (see deployLive). */
   deployed?: true;
   /** The minion whose relay started it (Runner.turnFrom): a restart mid-turn keeps whose minion a Taskmaster's create_ticket makes (R3, #1452). */
@@ -1675,7 +1677,15 @@ export class Runner {
             continue;
           }
           if (!resumed) {
-            const skipped = out.spent ? `It was not resumed: it had already been resumed ${out.spent.tries} times in a row.` : turn?.result && !turn.result.error ? 'Its reply was already in, so it was not resumed.' : 'It was set to be dismissed, so it was not resumed.';
+            if (out.kind === 'refused') this.refusedTurn(t.id, out.reason!);
+            const skipped =
+              out.kind === 'refused'
+                ? "One of Claude's safeguards had already stopped it, so it was not resumed."
+                : out.spent
+                  ? `It was not resumed: it had already been resumed ${out.spent.tries} times in a row.`
+                  : turn?.result && !turn.result.error
+                    ? 'Its reply was already in, so it was not resumed.'
+                    : 'It was set to be dismissed, so it was not resumed.';
             this.emit(t.id, 'note', { text: `The server restarted during this turn, so it was interrupted. ${skipped}` });
             this.queue.done(t.id);
             if (this.queue.size(t.id)) start(t);
@@ -3751,7 +3761,8 @@ export class Runner {
     }
     const cleared = out.followUps.includes('cleared');
     const unreached = out.kind === 'no-session' && !turn?.restoreFailed && this.sessionUnreached(ticketId, out.noSession!);
-    const status: 'idle' | 'error' = cleared || unreached || out.kind === 'stopped' || out.kind === 'paused' || out.kind === 'away' || out.kind === 'needs' || out.kind === 'card' ? 'idle' : 'error';
+    const status: 'idle' | 'error' = cleared || unreached || out.kind === 'stopped' || out.kind === 'paused' || out.kind === 'away' || out.kind === 'needs' || out.kind === 'card' || out.kind === 'refused' ? 'idle' : 'error';
+    if (out.kind === 'refused') this.refusedTurn(ticketId, out.reason!);
     if (out.kind === 'needs') this.lackedAtStart(ticketId, live, missedNeeds(exit));
     if (out.kind === 'paused' || out.kind === 'away' || out.kind === 'needs') this.waitOutPause(ticketId, turn!, out.retry!, out.kind === 'away' ? exit!.away : undefined, out.kind === 'needs');
     if (status === 'error') {
@@ -3858,6 +3869,12 @@ export class Runner {
   private setFailNote(ticketId: number, fields: { note: string; state?: TicketState }) {
     this.store.updateTicket(ticketId, fields);
     this.store.setSetting(failNoteKey(ticketId), fields.note);
+  }
+
+  /** One of Claude's safeguards stopped the turn (#2815), and the chat says so already: a person has to reword it, so it waits for them. */
+  private refusedTurn(ticketId: number, line: string) {
+    if (this.store.getTicket(ticketId)?.state !== 'pending-deploy') this.setFailNote(ticketId, { state: 'blocked', note: "Stopped by Claude's safeguards: reword the ask" });
+    this.onTurnError(ticketId, line);
   }
 
   /** A turn ended well: the failure note goes, unless something (the agent, a person) has replaced it since. */

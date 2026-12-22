@@ -171,6 +171,8 @@
 .flow-dates input { width: auto; }
 .flow-words { margin: 0; flex: 1; min-width: 14rem; line-height: 1.5; }
 .flow-note { margin: 0; font-size: var(--size-small); }
+.flow-guards summary { cursor: pointer; }
+.flow-guards ul { margin: var(--space-2) 0 0; padding-left: var(--space-4); display: grid; gap: var(--space-1); }
 .flow-block { transition: opacity var(--motion-slow); }
 .flow-block.stale { opacity: 0.5; }
 .flow-skeleton { min-height: 420px; }

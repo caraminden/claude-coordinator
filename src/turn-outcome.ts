@@ -22,7 +22,7 @@ export function isNetworkFailure(text: string): boolean {
   return NETWORK_ERROR.test(text) && !isAuthFailure(text) && !/\b(status|API Error:) [1-5]\d\d\b/i.test(text);
 }
 
-export type Kind = 'ok' | 'stopped' | 'paused' | 'away' | 'needs' | 'card' | 'closing' | 'limit' | 'net' | 'switch-account' | 'account-error' | 'killed' | 'no-session' | 'failed';
+export type Kind = 'ok' | 'stopped' | 'paused' | 'away' | 'needs' | 'card' | 'closing' | 'limit' | 'net' | 'switch-account' | 'account-error' | 'killed' | 'no-session' | 'refused' | 'failed';
 
 /**
  * What an ending sets off besides its kind. A turn that ended well: `cleared` (its failure note, the limits it proved
@@ -74,6 +74,8 @@ export interface EndedTurn {
   card?: true;
   closing?: string | null;
   result?: { error: boolean; text: string | null };
+  /** One of Claude's safeguards stopped it (#2815): the line the chat has about it. */
+  refused?: string;
   fresh?: string;
   keepalive?: true;
   fp?: string;
@@ -161,6 +163,8 @@ export function outcome(end: TurnEnd): Outcome {
   if (end.cut) return cutOutcome(turn, r, end.cut.rerun);
   if (stopped) return { kind: 'stopped', followUps: [], ...base };
   if (turn?.card) return { kind: 'card', followUps: [], ...base };
+  // Never run again by itself, whatever else ended it: the same words would be stopped again.
+  if (turn?.refused && turn.result?.error) return { kind: 'refused', followUps: [], ...base, reason: turn.refused };
   // Not the turn's doing, so it counts towards no cap. Not one that had already finished (a good result, a clean exit): a
   // pause landing that late would run it again. An interrupted claude's result is an error, even on exit 0.
   const finished = !!turn?.result && !turn.result.error && exit?.code === 0 && !exit.signal;
@@ -229,7 +233,8 @@ function cutOutcome(turn: EndedTurn | null, r: Retries, rerun: boolean): Outcome
   if (turn?.card) return { kind: 'card', followUps: [], ...base };
   if (rerun) return { kind: 'killed', followUps: ['rerun'], ...base };
   // Its reply is in (a kill after a good result line): ended as the watched path ends it, killed with no resume (2A1).
-  // An error result (a limit, say) left the work undone, so it still resumes.
+  // An error result (a limit, say) left the work undone, so it still resumes; not one a safeguard stopped.
+  if (turn?.refused && turn.result?.error) return { kind: 'refused', followUps: [], ...base, reason: turn.refused };
   if ((turn?.result && !turn.result.error) || turn?.closing !== undefined) return { kind: 'killed', followUps: [], ...base };
   // A pause stopped it, so its resume counts towards no cap here either.
   if (turn?.paused) return { kind: 'paused', followUps: [], ...base, retry: { via: 'restart', retries: r } };

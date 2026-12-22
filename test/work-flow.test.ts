@@ -251,6 +251,27 @@ test('a minion closed with its word reads as that, not as a loss; one closed wit
   );
 });
 
+test("how often Claude's safeguards fired is the scheme's own count, apps' too, in the range only (#2815)", async () => {
+  const at = Date.now();
+  const hit = { outcome: 'stopped', grunt: false, category: 'cyber', model: 'claude-opus-5-6', to: null } as const;
+  const quiet = store.createProject('Guarded Peek', null);
+  const m = store.createTicket({ project_id: quiet.id, title: 'T', permission_mode: 'default', created_by: 'Cara' });
+  store.addSafeguard({ project_id: quiet.id, ticket_id: m.id }, hit, at);
+  store.addSafeguard({ project_id: quiet.id, ticket_id: m.id }, { ...hit, outcome: 'switched', to: 'claude-opus-4-8' }, at + 1);
+  store.addSafeguard({ project_id: quiet.id, ticket_id: m.id }, hit, FROM - 1);
+  store.addSafeguard({ project_id: other.id }, hit, at);
+  const flow = new WorkFlow(store, { dir: join(root, 'k3'), read: readApart, db, waitMs: 60_000 });
+  const v = await flow.view(quiet.id, FROM, TO);
+  assert.deepEqual(
+    v.safeguards.map((s) => [s.number, s.app, s.outcome]),
+    [
+      [m.number, null, 'switched'],
+      [m.number, null, 'stopped'],
+    ],
+  );
+  assert.match(v.safeguards[1].said, /cybersecurity safeguard stopped this turn on Opus 5\.6/);
+});
+
 test('commits that cannot be read say so', async () => {
   const bare = store.createProject('No Git', null);
   store.setProjectRepoDir(bare.id, join(root, 'nowhere'));

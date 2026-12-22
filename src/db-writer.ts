@@ -104,6 +104,7 @@ export const WRITES = [
   'addPick',
   'addContraptionError',
   'addContraptionRun',
+  'addSafeguard',
   'addSlowMoments',
   'recordGrunts',
   'addHostSample',

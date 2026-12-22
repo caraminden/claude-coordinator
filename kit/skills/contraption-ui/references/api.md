@@ -365,7 +365,7 @@ last event is always `end` or `error`, then the stream closes.
 | `compacted` | `{}`: the conversation was compacted |
 | `taken` | `{ id }`: the agent read a mid-turn message, `id` as its send returned |
 | `end` | `{ stop, usage: { input, output, cacheRead, cacheWrite }, provider, model }`; usage adds up every reply in the turn, and `model` is the full name the agent reported (`claude-haiku-…`), else as in `start` |
-| `error` | `{ code, message }`, `message` written for a person; `interrupted` adds `retry` (below) |
+| `error` | `{ code, message }`, `message` written for a person; `interrupted` adds `retry` (below), `refused` adds `stop` and `category` |
 
 A Grunt that starts its own Grunt shows that Agent call under its own row, but the inner Grunt's
 tool calls don't arrive.
@@ -380,6 +380,7 @@ tool calls don't arrive.
 | `timeout` | It ran past `timeoutSec` and was stopped |
 | `canceled` | You cancelled it, or hung up before it started |
 | `interrupted` | It was cut off from outside before it finished: a Citadel restart, or a stray SIGTERM to the agent. `retry: true` means send a turn in the same session to carry on; `false` means don't on your own: it was cut off twice in a row, or it was a fresh or blind turn with no session to carry on in (below) |
+| `refused` | One of Claude's safeguards stopped the turn and no other model took over. Adds `stop: "refusal"` and `category` (`cyber`, `bio`, …, or `null`; more can be added). Show `message`; never retry the same words on your own |
 | `failed` | Anything else (the agent ended without a reply; a preview copy of Citadel, which runs no turns) |
 
 **Hanging up** (closing the request) cancels the turn. **While your service restarts** (an

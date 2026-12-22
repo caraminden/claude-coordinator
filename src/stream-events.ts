@@ -59,7 +59,9 @@ export function slimEvent(ev: ClaudeEvent, stored = false): ClaudeEvent | null {
   if (ev.type === 'result') {
     const { subtype, is_error, duration_ms, num_turns, total_cost_usd } = ev;
     // A successful turn's result repeats its last message; only a failure's says something new.
-    return { type: 'result', subtype, is_error, duration_ms, num_turns, total_cost_usd, ...(ev.is_error ? { result: ev.result } : {}) };
+    // One a safeguard stopped has its own line in the chat (src/safeguards.ts), in place of Claude Code's error.
+    const refused = ev.is_error && ev.stop_reason === 'refusal';
+    return { type: 'result', subtype, is_error, duration_ms, num_turns, total_cost_usd, ...(refused ? { stop_reason: 'refusal' } : ev.is_error ? { result: ev.result } : {}) };
   }
   return null;
 }

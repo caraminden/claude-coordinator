@@ -83,6 +83,14 @@ export interface FlowMinion {
   said: string;
 }
 
+export interface FlowSafeguard {
+  at: number;
+  number: number | null;
+  app: string | null;
+  outcome: 'switched' | 'stopped' | 'cut';
+  said: string;
+}
+
 export interface FlowView {
   from: number;
   to: number;
@@ -92,6 +100,8 @@ export interface FlowView {
   git: boolean;
   early: boolean;
   releases: boolean;
+  safeguards: FlowSafeguard[];
+  uncounted: boolean;
 }
 
 // Round 4b: day-strips.js (GET /api/projects/:id/day-strips: src/day-strips.ts)

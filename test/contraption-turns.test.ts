@@ -98,6 +98,13 @@ take().then((m) => {
   if (prompt.includes('first account limited') && !process.env.CLAUDE_CONFIG_DIR.endsWith('claude2')) { out({ type: 'result', subtype: 'success', is_error: true, result: "You've hit your 5-hour limit · resets 3pm" }); process.exit(1); }
   // Text first, then the limit: the app has seen output, so it mustn't be run again on another account (#785).
   if (prompt.includes('limited after text')) { out({ type: 'stream_event', event: { type: 'message_start', message: { id: 'ml' } } }); out({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: 'Half' } } }); out({ type: 'result', subtype: 'success', is_error: true, result: "You've hit your 5-hour limit · resets 3pm" }); process.exit(1); }
+  // A recorded turn, to its first result (test/fixtures/safeguards).
+  if (prompt.startsWith('replay ')) {
+    const all = fs.readFileSync(prompt.slice(7), 'utf8').trim().split('\\n');
+    const said = all.slice(0, all.findIndex((l) => JSON.parse(l).type === 'result') + 1);
+    console.log(said.join('\\n'));
+    process.exit(JSON.parse(said.at(-1)).is_error ? 1 : 0);
+  }
   if (prompt.includes('plan limit')) { out({ type: 'result', subtype: 'success', is_error: true, result: "You've hit your 5-hour limit · resets 3pm" }); process.exit(1); }
   if (prompt.includes('expired')) { out({ type: 'result', subtype: 'success', is_error: true, result: 'API Error: 401 authentication_error OAuth token has expired' }); process.exit(1); }
   // A turn on an API key (#2489): it says the key back (what the app must never see), and reports the session's running total.
@@ -781,6 +788,30 @@ test('a turn whose reply is out takes no message', async () => {
   assert.deepEqual(turns.steer(mandate.id, id, cara.id, 'One more thing.'), { steered: false, reason: 'replied' });
   await running;
   assert.equal(evs.at(-1)!.event, 'end');
+});
+
+test("a turn one of Claude's safeguards stopped answers refused with the category, never its error as a reply; a switch ends as usual on the new model (#2815)", async () => {
+  const home = store.createProject('Safeguard home', null);
+  const app = contraptions.register({ name: 'guarded', ...fields, home_scheme: home.id });
+  store.setContraptionUser(app.id, cara.id, true, cara.id);
+  const recorded = (name: string) => `replay ${join(import.meta.dirname, 'fixtures', 'safeguards', `${name}.jsonl`)}`;
+  const stopped = await turn(app, { session: 'guarded-stop', prompt: recorded('stop') });
+  assert.deepEqual(stopped.at(-1), {
+    event: 'error',
+    data: { code: 'refused', message: "Claude's cybersecurity safeguard stopped this reply on Opus 4.8, and no other model took over. Try asking it another way.", stop: 'refusal', category: 'cyber' },
+  });
+  assert.ok(!JSON.stringify(stopped).includes('API Error'));
+  const switched = await turn(app, { session: 'guarded-switch', prompt: recorded('switch') });
+  assert.equal(switched.at(-1)!.event, 'end');
+  assert.equal(switched.at(-1)!.data.model, 'claude-opus-4-8');
+  assert.deepEqual(
+    store.safeguards(home.id, 0, Date.now() + 1).map((s) => [s.app, s.outcome, s.to]),
+    [
+      ['Mandate', 'switched', 'claude-opus-4-8'],
+      ['Mandate', 'stopped', null],
+      ['Mandate', 'switched', 'claude-opus-4-8'],
+    ],
+  );
 });
 
 test('a turn past its timeout is stopped', async () => {

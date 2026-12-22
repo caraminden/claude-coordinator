@@ -1101,4 +1101,19 @@ CREATE TABLE IF NOT EXISTS api_spend (
   kind TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS api_spend_payer ON api_spend(payer, ended_at);
+-- Each time one of Claude's safeguards fired in a minion's or an app's turn (#2815, src/safeguards.ts): outcome is switched, stopped or cut.
+-- No turn text. project_id is an app turn's home scheme, null for an app with none.
+CREATE TABLE IF NOT EXISTS safeguard_hits (
+  id INTEGER PRIMARY KEY,
+  at INTEGER NOT NULL,
+  project_id INTEGER REFERENCES projects(id) ON DELETE CASCADE,
+  ticket_id INTEGER REFERENCES tickets(id) ON DELETE SET NULL,
+  contraption_id INTEGER REFERENCES contraptions(id) ON DELETE SET NULL,
+  outcome TEXT NOT NULL,
+  grunt INTEGER NOT NULL,
+  category TEXT,
+  model TEXT,
+  to_model TEXT
+);
+CREATE INDEX IF NOT EXISTS safeguard_hits_scheme ON safeguard_hits(project_id, at);
 `;

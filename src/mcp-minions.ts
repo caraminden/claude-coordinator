@@ -412,7 +412,7 @@ function transcript(events: StoredEvent[]): string[] {
       if (text && data.parent_tool_use_id) out.push(`(Grunt reported) ${clip(first() ?? '')}`);
       else if (text) out.push(`[Claude]: ${clip(text)}`);
     } else if (ev.kind === 'claude' && data.type === 'result') {
-      out.push(data.is_error ? '(turn failed)' : '(turn finished)');
+      out.push(data.stop_reason === 'refusal' ? "(turn stopped by Claude's safeguards)" : data.is_error ? '(turn failed)' : '(turn finished)');
     }
   }
   return out;

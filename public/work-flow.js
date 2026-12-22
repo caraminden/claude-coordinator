@@ -1,7 +1,7 @@
 // The Releases page's Flow tab (#1989; Josh, 2026-11-25, "Flow A: A river with the leaks drawn in"): every minion started in a
 // range, from its kind, through how it got to main, to how it ended, by count or dollars. A click on any part lists its
 // minions, costliest first, and draws their way through the river. src/work-flow.ts decides each one's path and ending.
-import { api, h, icon, todayPacific as today, svg as svgEl } from './base.js';
+import { api, h, icon, pacificStamp, todayPacific as today, svg as svgEl } from './base.js';
 import { COLS, dayBefore, layout, money, nodesOf, ribbon, rows, value } from './flowmath.js';
 import { emptyCard, showFirst, toneChip } from './look.js';
 import { optimistic } from './ui/optimistic.js';
@@ -41,7 +41,7 @@ const dayWords = (/** @type {string} */ day) => new Date(`${day}T12:00:00Z`).toL
 // ---------- what is asked for ----------
 
 /** What the tab shows, for every scheme: kept while the page is open. `days` 0 is a range of picked dates. */
-const st = { days: 14, from: '', to: '', unit: /** @type {FlowUnit} */ ('n'), table: false, pick: /** @type {FlowPick} */ ({ col: 'end', key: 'nothing' }) };
+const st = { days: 14, from: '', to: '', unit: /** @type {FlowUnit} */ ('n'), table: false, pick: /** @type {FlowPick} */ ({ col: 'end', key: 'nothing' }), guards: false };
 const setDays = (/** @type {number} */ days) => Object.assign(st, { days, from: dayBefore(today(), days - 1), to: today() });
 setDays(14);
 const rangeKey = () => `${st.from}..${st.to}`;
@@ -424,7 +424,8 @@ function build(id, name, data, retry, redraw) {
     shown.early ? h('p', { class: 'flow-note' }, toneChip('info', 'Refusals not recorded'), ' ', h('span', { class: 'muted' }, 'before Nov 14: a refused ship from then shows nowhere here.')) : '',
     shown.git ? '' : h('p', { class: 'flow-note' }, toneChip('warn', "Main wasn't read"), ' ', h('span', { class: 'muted' }, "Its commits couldn't be, so some work that is on main may read as never shipped.")),
   ];
-  if (!ms.length) return [head, controls, ...notes, shown.unread ? h('div', { class: 'code-skeleton flow-skeleton' }) : emptyCard('Nothing started in these days', 'Every minion started here shows as a thread from its kind to how it ended. Pick a longer range to see older ones.', { mark: '≈', hue: 'muted' })];
+  const guards = safeguardsOf(id, shown);
+  if (!ms.length) return [head, controls, ...notes, guards, shown.unread ? h('div', { class: 'code-skeleton flow-skeleton' }) : emptyCard('Nothing started in these days', 'Every minion started here shows as a thread from its kind to how it ended. Pick a longer range to see older ones.', { mark: '≈', hue: 'muted' })];
 
   const body = h('section', { class: `ci-block code-block flow-block${stale ? ' stale' : ''}${st.table ? ' table' : ''}`, 'data-hue': 'accent', 'aria-busy': String(!!stale) });
   const listBox = h('div', { class: 'flow-list' });
@@ -521,7 +522,7 @@ function build(id, name, data, retry, redraw) {
   drawLegend();
   drawList();
   body.append(h('div', { class: 'code-sum flow-sum' }, h('span', { class: 'settings-tile' }, icon('chart')), sum), stage, legend, listBox);
-  return [head, controls, ...notes, body, how(shown)];
+  return [head, controls, ...notes, guards, body, how(shown)];
 }
 
 /**
@@ -545,6 +546,32 @@ function rowOf(id, m, most) {
       h('span', { class: 'flow-row-bar', 'aria-hidden': 'true' }, bar),
     ),
     ['nothing', 'why', 'norepo', 'answer'].includes(m.end) ? whyOf(m) : '',
+  );
+}
+
+/**
+ * How often Claude's safeguards fired in the range, a zero too; each one behind the toggle.
+ * @param {number} id
+ * @param {FlowOk} shown
+ */
+function safeguardsOf(id, shown) {
+  const all = shown.safeguards;
+  const n = (/** @type {string} */ outcome) => all.filter((s) => s.outcome === outcome).length;
+  const since = shown.uncounted ? ' Counted since Dec 22.' : '';
+  const label = h('b', {}, "Claude's safeguards");
+  if (!all.length) return h('p', { class: 'flow-note' }, label, ' ', h('span', { class: 'muted' }, `none fired in these days.${since}`));
+  const counts = [n('stopped') && `${num(n('stopped'))} stopped`, n('switched') && `${num(n('switched'))} moved to another model`, n('cut') && `${num(n('cut'))} cut off and carried on`].filter(Boolean).join(' · ');
+  return h(
+    'details',
+    { class: 'flow-note flow-guards', open: st.guards, ontoggle: (/** @type {Event} */ e) => (st.guards = /** @type {HTMLDetailsElement} */ (e.currentTarget).open) },
+    h('summary', {}, label, ` ${counts}`, h('span', { class: 'muted' }, since)),
+    showFirst({
+      key: `flow-guards-${id}-${shown.key}`,
+      items: all.map((s) => h('li', {}, s.app ? h('b', {}, s.app) : s.number ? h('a', { href: `#/p/${id}/t/${s.number}` }, `#${s.number}`) : h('b', {}, 'Taskmaster'), ' ', h('span', { class: 'muted' }, `${pacificStamp(s.at)}: `), s.said)),
+      n: 6,
+      noun: 'times',
+      wrap: (xs) => h('ul', {}, ...xs),
+    }),
   );
 }
 

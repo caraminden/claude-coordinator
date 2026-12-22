@@ -23,6 +23,9 @@ const rows: [string, TurnEnd, Partial<ReturnType<typeof outcome>>][] = [
   ["a fresh step's turn ended well", end({ turn: { result: ok, fresh: 'handoff' } }), { kind: 'ok', followUps: ['cleared', 'fresh', 'deploy-note'] }],
   ['ended well after close_self', end({ closing: true }), { kind: 'closing', followUps: ['cleared', 'close'] }],
   ['stopped', end({ turn: { stopped: true }, exit: { code: null, signal: 'SIGTERM' } }), { kind: 'stopped', followUps: [] }],
+  ["a safeguard stopped it: not retried, whatever its error's words match", end({ turn: { refused: 'Stopped.', result: { error: true, text: LIMIT } }, exit: { code: 1, signal: null } }), { kind: 'refused', followUps: [], reason: 'Stopped.', retry: undefined }],
+  ['a safeguard stopped it, then a pause or a restart landed: not resumed', end({ turn: { refused: 'Stopped.', paused: true, result: { error: true, text: 'x' } }, exit: null, cut: { rerun: false } }), { kind: 'refused', retry: undefined }],
+  ['a safeguard stopped it as a pause landed: not resumed', end({ turn: { refused: 'Stopped.', paused: true, result: { error: true, text: 'x' } } }), { kind: 'refused', retry: undefined }],
   ['stopped, even after close_self', end({ turn: { stopped: true, result: ok }, closing: true }), { kind: 'stopped' }],
   ['a pause stopped it: resumes, and counts towards no cap', end({ turn: { paused: true, retries: { kill: 1 } }, exit: { code: null, signal: 'SIGINT' } }), { kind: 'paused', followUps: [], retry: { via: 'restart', retries: { kill: 1 } } }],
   ['a pause landed after it had finished: ended as any finished turn, not run again', end({ turn: { paused: true, result: ok } }), { kind: 'ok', followUps: ['cleared', 'fresh', 'deploy-note'], retry: undefined }],
@@ -98,7 +101,7 @@ for (const [name, input, want] of rows) {
 
 test('every kind has a row', () => {
   const kinds = new Set(rows.map(([, input]) => outcome(input).kind));
-  for (const k of ['ok', 'stopped', 'paused', 'closing', 'limit', 'net', 'switch-account', 'account-error', 'killed', 'no-session', 'failed']) assert.ok(kinds.has(k as any), k);
+  for (const k of ['ok', 'stopped', 'paused', 'closing', 'limit', 'net', 'switch-account', 'account-error', 'killed', 'no-session', 'refused', 'failed']) assert.ok(kinds.has(k as any), k);
 });
 
 test("today's caps are unchanged, and an account switch has one", () => {

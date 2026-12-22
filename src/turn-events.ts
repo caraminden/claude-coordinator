@@ -21,6 +21,7 @@ import { applyEvent, createProgress, progressLine } from '../public/progress.js'
 import { describeActivity, DROPPED_TYPES, pushKind, slimEvent, thinkingAsText } from './stream-events.ts';
 import type { LoadedCommands } from './turn-messages.ts';
 import { contextKey, windowKey, turnKey, commandsKey, schemeCommandsKey } from './turn-keys.ts';
+import { isSafeguardEcho, safeguardLine, SafeguardReader } from './safeguards.ts';
 import { unbuiltServers } from './turn-tools.ts';
 import { judgeInit } from './claude-bare.ts';
 import { readFile } from 'node:fs/promises';
@@ -72,6 +73,8 @@ export interface TurnEventsDeps {
 
 export class TurnEvents {
   private d: TurnEventsDeps;
+  /** Each running turn's safeguard reader (#2815), gone with the turn. */
+  private safeguards = new WeakMap<LiveTurn, SafeguardReader>();
   constructor(d: TurnEventsDeps) {
     this.d = d;
   }
@@ -127,6 +130,8 @@ export class TurnEvents {
       if (ev.type === 'result' && typeof ev.total_cost_usd === 'number') void this.d.keepaliveResult(ticketId, ev).catch((e) => console.error(`[keepalive] minion ${ticketId}: ${(e as Error).message}`));
       return;
     }
+    if (live) this.noteSafeguards(ticketId, live, ev);
+    if (isSafeguardEcho(ev)) return;
     if (ev.type === 'codex_waiting') return this.d.emit(ticketId, 'note', { text: CODEX_WAITING });
     if (ev.type === 'codex_gate') return console.log(`[codex] minion ${ticketId}: login check waited ${Number(ev.waited_ms) || 0} ms${ev.refreshed ? ', refreshed the login' : ''}${ev.serial ? ', runs serial' : ''}`);
     if (ev.type === 'codex_rate_limits') return this.d.updateCodexUsage(ev.rate_limits, this.d.store.getSetting<TurnState>(turnKey(ticketId))?.person ?? null);
@@ -270,6 +275,21 @@ export class TurnEvents {
       this.d.onFilesMayChange(ticketId, true);
     }
     this.notePushes(ticketId, ev);
+  }
+
+  /** One of Claude's safeguards fired: its line in the chat and its row, and a turn it ended is marked so (src/turn-outcome.ts `refused`). */
+  private noteSafeguards(ticketId: number, live: LiveTurn, ev: ClaudeEvent) {
+    let reader = this.safeguards.get(live);
+    if (!reader) this.safeguards.set(live, (reader = new SafeguardReader()));
+    const state = () => this.d.store.getSetting<TurnState>(turnKey(ticketId));
+    for (const hit of reader.read(ev)) {
+      const text = safeguardLine(hit, state()?.model === null);
+      this.d.emit(ticketId, 'note', { text });
+      this.d.store.addSafeguard({ project_id: this.d.store.getTicket(ticketId)?.project_id ?? null, ticket_id: ticketId }, hit, this.d.now());
+      if (hit.outcome === 'stopped' && !hit.grunt) this.d.saveTurn(ticketId, { refused: text });
+    }
+    // A message sent mid-turn was answered after the stop: the turn didn't end on it.
+    if (ev.type === 'result' && ev.stop_reason !== 'refusal' && state()?.refused) this.d.saveTurn(ticketId, { refused: undefined });
   }
 
   /** A main-thread message without its status trailer, remembering the last good one for the turn's end; a bad one is noted once. */

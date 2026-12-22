@@ -15,6 +15,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import type { Store } from './db.ts';
 import type { FlowRow } from './db/flow.ts';
 import { pacificDay, pacificDayStart } from './pacific.ts';
+import { safeguardAppLine, safeguardLine, type SafeguardOutcome } from './safeguards.ts';
 import { turnEnv } from './turn-launch.ts';
 
 export type Kind = 'feature' | 'bug' | 'chore' | 'research' | 'other';
@@ -54,6 +55,16 @@ export interface FlowMinion {
   said: string;
 }
 
+/** One time a safeguard of Claude's fired in the scheme (#2815): a minion's turn, the Taskmaster's (no number) or an app's. */
+export interface FlowSafeguard {
+  at: number;
+  number: number | null;
+  app: string | null;
+  outcome: SafeguardOutcome;
+  /** As the chat said it. */
+  said: string;
+}
+
 export interface FlowView {
   from: number;
   to: number;
@@ -68,12 +79,18 @@ export interface FlowView {
   early: boolean;
   /** Whether any release of the scheme's is in the range, so "no release recorded" means something. */
   releases: boolean;
+  /** Every one in the range, newest first, whenever its minion started. */
+  safeguards: FlowSafeguard[];
+  /** Whether the range reaches before those were counted. */
+  uncounted: boolean;
 }
 
 const DAY_MS = 86_400_000;
 /** The most days one range covers. */
 export const MAX_DAYS = 400;
 const RECORDED = pacificDayStart(REFUSALS_FROM) ?? 0;
+/** The first day safeguards were counted (public/work-flow.js says it too). */
+const COUNTED = pacificDayStart('2026-12-22') ?? 0;
 /** The range a page asked for, both days in it: the last two weeks by default; null when it isn't one. */
 export function rangeOf(from: string | null, to: string | null, now = Date.now()): { from: number; to: number } | null {
   const last = pacificDayStart(to ?? pacificDay(now));
@@ -261,6 +278,8 @@ export class WorkFlow {
       git: !repo || named !== null,
       early: from < RECORDED,
       releases: rows.some((r) => r.live),
+      safeguards: this.store.safeguards(id, from, to).map((s) => ({ at: s.at, number: s.number, app: s.app, outcome: s.outcome, said: s.app && s.outcome === 'stopped' ? safeguardAppLine(s) : safeguardLine(s) })),
+      uncounted: from < COUNTED,
     };
   }
 }

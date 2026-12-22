@@ -17,6 +17,7 @@ import { flakeQueries } from './db/flakes.ts';
 import { flowQueries } from './db/flow.ts';
 import { machineQueries } from './db/machines.ts';
 import { poolQueries } from './db/runner-pool.ts';
+import { safeguardQueries } from './db/safeguards.ts';
 import { schedJobQueries } from './db/sched-jobs.ts';
 import { appRequestQueries } from './db/app-requests.ts';
 import { meterQueries } from './db/pc-meter.ts';
@@ -395,6 +396,7 @@ export const SCHEMA_HISTORY = [
   [142, "pool_jobs.trace and pool_would: each job's run step by step, and where the profile model, watching only, would have started each pool job (#2542)"],
   [143, 'contraption_asks and contraption_ask_minions: an id for each bug or feature ask from a contraption, and the minions started or linked for it (#2604)'],
   [144, "projects.kit_sync_hold: a scheme whose members paused Citadel's kit syncs for it (#2665)"],
+  [145, "safeguard_hits: each time one of Claude's safeguards stopped a turn, moved it to another model or cut off a reply (#2815)"],
 ] as const;
 export const SCHEMA_VERSION = SCHEMA_HISTORY.at(-1)![0];
 
@@ -922,6 +924,7 @@ const AREAS = [
   flowQueries,
   machineQueries,
   poolQueries,
+  safeguardQueries,
   schedJobQueries,
   appRequestQueries,
   meterQueries,
@@ -954,6 +957,7 @@ type Areas = typeof healthQueries &
   typeof flowQueries &
   typeof machineQueries &
   typeof poolQueries &
+  typeof safeguardQueries &
   typeof schedJobQueries &
   typeof appRequestQueries &
   typeof meterQueries &

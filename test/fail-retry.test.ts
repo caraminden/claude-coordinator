@@ -33,6 +33,13 @@ const wait = setInterval(() => {
   clearInterval(wait);
   appendFileSync(${JSON.stringify(prompts)}, input);
   let result = readFileSync(${JSON.stringify(release)}, 'utf8');
+  // "replay <file>": a recorded turn, to its first result (test/fixtures/safeguards).
+  if (result.startsWith('replay ')) {
+    const all = readFileSync(result.slice(7), 'utf8').trim().split('\\n');
+    const turn = all.slice(0, all.findIndex((l) => JSON.parse(l).type === 'result') + 1);
+    console.log(turn.join('\\n'));
+    process.exit(JSON.parse(turn.at(-1)).is_error ? 1 : 0);
+  }
   // "once:<words>": these words this turn, "ok" for the next.
   if (result.startsWith('once:')) { result = result.slice(5); writeFileSync(${JSON.stringify(release)}, 'ok'); }
   console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: result !== 'ok', result }));
@@ -98,6 +105,61 @@ test('a failed turn is retried once, telling the minion why, and its Taskmaster 
     alerts.filter((a) => a.ticket === id),
     [],
   );
+});
+
+const recorded = (name: string) => `replay ${join(import.meta.dirname, 'fixtures', 'safeguards', `${name}.jsonl`)}`;
+const kinds = (id: number) => store.listEvents(id).map((e) => JSON.parse(e.data).type ?? e.kind);
+
+test("a turn one of Claude's safeguards stopped is told in one line, counted, and never retried (#2815)", async () => {
+  const id = minion();
+  setRelease(recorded('unnamed'));
+  const before = turnsRun();
+  runner.send(id, 'Cara', 'go');
+  await until('the stopped turn', () => turnsRun() === before + 1 && !runner.isRunning(id));
+  assert.equal(runner.failWait(id), null, 'no retry waits');
+  const t = store.getTicket(id)!;
+  assert.deepEqual([t.status, t.state, t.note], ['idle', 'blocked', "Stopped by Claude's safeguards: reword the ask"]);
+  assert.deepEqual(events(id, 'error'), []);
+  const said = events(id, 'note').filter((x) => /safeguard/.test(x));
+  assert.equal(said.length, 1);
+  assert.match(said[0], /stopped this turn on Opus 5\.6, and no other model took over/);
+  assert.ok(!store.listEvents(id).some((e) => /API Error/.test(e.data)), "Claude Code's own error isn't shown beside it");
+  assert.equal(JSON.parse(store.listEvents(id).find((e) => JSON.parse(e.data).type === 'result')!.data).stop_reason, 'refusal');
+  assert.deepEqual(
+    pushes.filter((p) => p.ticket === id).map((p) => p.text),
+    [said[0]],
+  );
+  assert.deepEqual(
+    alerts.filter((a) => a.ticket === id),
+    [],
+  );
+  const [row] = store.safeguards(project.id, 0, Date.now() + 1);
+  assert.deepEqual({ ...row, at: 0 }, { at: 0, ticket_id: id, number: t.number, ticket_kind: t.kind, app: null, outcome: 'stopped', grunt: false, category: null, model: 'claude-opus-5-6', to: null });
+  // A person's next message runs as ever, and its end clears the note.
+  setRelease('ok');
+  runner.send(id, 'Cara', 'said another way');
+  await until('the next turn', () => turnsRun() === before + 2 && !runner.isRunning(id));
+  assert.deepEqual([store.getTicket(id)!.state, store.getTicket(id)!.note], [null, null]);
+});
+
+test('a turn a safeguard moved to another model says so and ends as a finished one (#2815)', async () => {
+  const id = minion();
+  setRelease(recorded('switch'));
+  const before = turnsRun();
+  runner.send(id, 'Cara', 'go');
+  await until('the turn', () => turnsRun() === before + 1 && !runner.isRunning(id));
+  const t = store.getTicket(id)!;
+  assert.deepEqual([t.status, t.state, t.note], ['idle', null, null]);
+  assert.match(events(id, 'note').find((x) => /safeguard/.test(x))!, /cybersecurity safeguard flagged this turn on Opus 5\.6, so Opus 4\.8 took over/);
+  assert.ok(kinds(id).includes('assistant'), 'the reply is there');
+  assert.deepEqual(
+    store
+      .safeguards(project.id, 0, Date.now() + 1)
+      .filter((s) => s.ticket_id === id)
+      .map((s) => [s.outcome, s.category, s.model, s.to]),
+    [['switched', 'cyber', 'claude-opus-5-6', 'claude-opus-4-8']],
+  );
+  assert.equal(pushes.filter((p) => p.ticket === id).length, 0);
 });
 
 test("a second failure in a row stops, stays in error and wakes the owner's Taskmaster once", async () => {

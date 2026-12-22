@@ -474,4 +474,9 @@ test("a scheduled run reaches the scheme owner's pinned-only device with no pin 
   store.schedules.ran(s.id, { ticketId: run.id, triggered: false, takes: [] });
   await ping();
   assert.equal(sent.length, 1);
+  // Removing the schedule drops its run rows; the minion's start note still says it was a run.
+  store.addEvent(run.id, 'note', { text: 'Started by the schedule "Audit" (Every minute).' });
+  store.schedules.remove(s.id);
+  await ping();
+  assert.equal(sent.length, 2);
 });

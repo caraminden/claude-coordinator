@@ -468,6 +468,9 @@ export function guessCategory(s: Pick<Schedule, 'name'> & { template?: string | 
   return NAME_CATEGORY.find(([re]) => re.test(s.name))?.[1] ?? '';
 }
 
+/** SQL: a schedule's run made the minion `id`. Removing a schedule drops its run rows, so its minions' start note names them too. */
+const madeByRun = (id: string) => `(EXISTS (SELECT 1 FROM schedule_runs r WHERE r.ticket_id = ${id}) OR EXISTS (SELECT 1 FROM events e WHERE e.ticket_id = ${id} AND e.kind = 'note' AND json_extract(e.data, '$.text') LIKE 'Started by the schedule "%'))`;
+
 export class Schedules {
   private db: DatabaseSync;
 
@@ -660,21 +663,20 @@ export class Schedules {
     console.log(`Schedules: ${was.length} standard audits now run on their template's model and effort`);
   }
 
-  /** Whether a schedule's run made this minion. */
+  /** Whether a schedule's run made this minion, its schedule since removed or not. */
   isRun(ticketId: number): boolean {
-    return !!this.db.prepare('SELECT 1 FROM schedule_runs WHERE ticket_id = ? LIMIT 1').get(ticketId);
+    return !!this.db.prepare(`SELECT 1 FROM tickets t WHERE t.id = ? AND ${madeByRun('t.id')}`).get(ticketId);
   }
 
   /**
    * Schema 148 (#2845): take off the pins scheduled runs put on themselves (#384), once. A run's pin was made as its minion
-   * was, so a later one (pinned again by hand) stays. A deleted schedule has no runs left: its minions' start note names them.
+   * was, so a later one (pinned again by hand) stays.
    * The removed rows go in the setting `pins_before_2845`.
    */
   unpinRuns() {
     const where = `FROM ticket_pins WHERE EXISTS (SELECT 1 FROM tickets t WHERE t.id = ticket_pins.ticket_id AND t.created_by = 'Citadel'
       AND ticket_pins.pinned_at BETWEEN t.created_at AND t.created_at + 60000
-      AND (EXISTS (SELECT 1 FROM schedule_runs r WHERE r.ticket_id = t.id)
-        OR EXISTS (SELECT 1 FROM events e WHERE e.ticket_id = t.id AND e.kind = 'note' AND json_extract(e.data, '$.text') LIKE 'Started by the schedule "%')))`;
+      AND ${madeByRun('t.id')})`;
     this.db.exec('BEGIN IMMEDIATE');
     try {
       const was = this.db.prepare(`SELECT * ${where}`).all();

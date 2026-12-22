@@ -11,6 +11,7 @@ import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
+import { behindText, CLAUDE_UPDATE_KEY, type ClaudeUpdateState } from './claude-update.ts';
 import type { Store } from './db.ts';
 import { nextRun } from './schedules.ts';
 import { ZONE } from './pacific.ts';
@@ -296,6 +297,14 @@ export const CHECKS: Check[] = [
     run({ db, snap, now }, name) {
       const q = db.prepare("SELECT 1 FROM tickets WHERE id = ? AND project_id = ? AND kind <> 'coordinator' AND status = 'closed' AND closed_at < ?");
       return snap.procs.filter((p) => q.get(p.ticketId, p.projectId, now - REAP_GRACE_MS)).map((p) => ({ check: 'closed-processes', key: `closed-processes:${p.ticketId}:${p.pid}`, ticket: p.ticketId, text: `${name(p.ticketId)} is closed, but pid ${p.pid} still runs in its folders: ${p.command}` }));
+    },
+  },
+  {
+    name: 'claude-current',
+    promise: "Claude Code on this server is no more than 7 days behind npm's latest.",
+    run({ db, now }) {
+      const text = behindText(setting<ClaudeUpdateState>(db, CLAUDE_UPDATE_KEY), now);
+      return text ? [{ check: 'claude-current', key: 'claude-current', ticket: null, text }] : [];
     },
   },
   {

@@ -32,7 +32,7 @@ const only = (found: Finding[], name: string) => found.filter((f) => f.check ===
 test('the named list holds the nine checks', () => {
   assert.deepEqual(
     CHECKS.map((c) => c.name),
-    ['turn-record', 'one-place', 'fired-once', 'handoff-process', 'shipped-live', 'ship-once', 'app-turn-ended', 'closed-processes', 'db-integrity'],
+    ['turn-record', 'one-place', 'fired-once', 'handoff-process', 'shipped-live', 'ship-once', 'app-turn-ended', 'closed-processes', 'claude-current', 'db-integrity'],
   );
 });
 

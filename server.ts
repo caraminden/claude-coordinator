@@ -41,6 +41,7 @@ import type { MachineJob, Ticket } from './src/db-rows.ts';
 import type { Ask } from './src/scheduler.ts';
 import { Reaper, shownCommand, type ReaperStore } from './src/reaper.ts';
 import { StandingChecks } from './src/standing-checks.ts';
+import { updateClaude } from './src/claude-update.ts';
 import { startRealtime } from './src/realtime.ts';
 import { markStop, restartDetail, startWatchdog, takeMark, readStop } from './src/sd-watchdog.ts';
 import { ClientErrors, DeployWatch, countsAsServerFault, gitCommits, gitFiles } from './src/deploy-watch.ts';
@@ -1510,6 +1511,24 @@ const standingChecks = new StandingChecks({
   deployLive: (id) => runner.deployLive(id),
 });
 if (!BOOT_CHECK && !PREVIEW) every('standing checks', 3600_000, () => standingChecks.run(), 3 * 60_000);
+// Claude Code stays current (#2772, src/claude-update.ts). Only the real server: a dev copy would update the shared install.
+if (!BOOT_CHECK && !PREVIEW && DATA_DIR === DEFAULT_DATA_DIR)
+  every(
+    'Claude Code update',
+    6 * 3600_000,
+    () =>
+      updateClaude({
+        store,
+        claudeBin: config.claudeBin,
+        tell: async (text) => {
+          const scheme = ownScheme();
+          if (!scheme) throw new Error("no scheme holds this server's code");
+          const { id } = store.getCoordinator(scheme.id) ?? (await ensureCoordinatorFor(app, scheme, null));
+          runner.send(id, APP_NAME, text, [], {}, runner.isRunning(id));
+        },
+      }),
+    5 * 60_000,
+  );
 // Main went back (#2077): each open minion cut from the commits a reset took off its scheme's main is told the rebase that takes them out.
 const mainRollbacks = new MainRollbacks({
   store,

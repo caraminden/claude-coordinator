@@ -16,6 +16,7 @@ import { chainIs, type Chain } from './wake.ts';
 import { EFFORT_KEY, effortFor } from './effort-retros.ts';
 import { projectSharedDir } from './workspace.ts';
 import { briefWarning, namedFiles, type ProofContext, proofWarnings } from './brief-lint.ts';
+import { namesWarning } from './brief-names.ts';
 import { POOLED_WINDOWS } from './machine-pick.ts';
 import { ownNeeds } from './machine-needs.ts';
 import { namedTools } from './turn-tools.ts';
@@ -315,6 +316,9 @@ export async function createMinion(app: App, project: Project, body: Awaited<Ret
   if (caller) {
     const warning = briefWarning(briefText);
     if (warning) notes.push(warning);
+    // A check that fails says nothing: it only ever warns.
+    const names = await namesWarning(briefText, { repo: project.repo_dir, lead: body.lead === true, refs: ['main', 'HEAD', ...(build ? [`build/${build}`] : [])] }).catch(() => null);
+    if (names) notes.push(names);
     notes.push(...proofWarnings(briefText, proofContext(app, project.id, id, title, leader, needs ?? [], [runsOn?.name, ...namedTools(named)])));
     if (estimate == null) notes.push(`Cost check: the brief has no "Expected cost: $N" line (citadel:briefing, part 8), so its budget marks use the usual cost for its type. Put one in your next brief.`);
   }

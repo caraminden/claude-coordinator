@@ -217,6 +217,8 @@ export function nextRun(expr: string, after: number): number | null {
 
 const DAYS = ['Sundays', 'Mondays', 'Tuesdays', 'Wednesdays', 'Thursdays', 'Fridays', 'Saturdays', 'Sundays'];
 const pad = (n: string) => String(n).padStart(2, '0');
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const ordinal = (n: number) => `${n}${(n % 100 > 10 && n % 100 < 14 ? '' : ['', 'st', 'nd', 'rd'][n % 10]) || 'th'}`;
 
 /** A cron expression in words for the common shapes (server time); anything else stays as cron. */
 export function describeCron(cron: string): string {
@@ -226,6 +228,14 @@ export function describeCron(cron: string): string {
   if (f.length !== 5 || !/^\d+$/.test(f[0])) return cron;
   const [min, hour, dom, mon, dow] = f;
   if (hour === '*' && dom === '*' && mon === '*' && dow === '*') return `Every hour at :${pad(min)}`;
+  const dates = /^\d+(,\d+)*$/;
+  // Listed days or months, in words: "1st and 16th, 7:00 AM", "Feb 5 and Aug 5, 7:00 AM".
+  if (dates.test(hour) && !hour.includes(',') && dow === '*' && dates.test(dom) && (mon === '*' ? dom.includes(',') : dates.test(mon))) {
+    const days = dom.split(',').map(Number);
+    const on = mon === '*' ? days.map(ordinal) : mon.split(',').flatMap((m) => days.map((d) => `${MONTHS[Number(m) - 1]} ${d}`));
+    const h = Number(hour);
+    return `${on.length > 1 ? `${on.slice(0, -1).join(', ')} and ${on.at(-1)}` : on[0]}, ${h % 12 || 12}:${pad(min)} ${h < 12 ? 'AM' : 'PM'}`;
+  }
   if (!/^\d+$/.test(hour) || mon !== '*') return cron;
   const at = `${pad(hour)}:${pad(min)}`;
   if (/^\d+$/.test(dom) && dow === '*') return `Monthly on day ${dom} at ${at}`;

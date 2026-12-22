@@ -60,6 +60,8 @@ export interface PageInput {
   sees: (project: number | null) => boolean;
   /** A minion's number in its scheme, for its link. */
   ticket: (id: number) => Pick<Ticket, 'number' | 'project_id'> | undefined;
+  /** A scheme's name, for its Taskmaster's turns: they have no minion number. */
+  scheme: (project: number) => string | undefined;
   /** Citadel's jobs on GitHub's runners per account (Plot 13 S6, src/sched-outside.ts); left out, its lane counts its rows. */
   github?: ReadonlyMap<string, OwnerCount>;
   /** The person reading, whose own cloud sessions are always a lane, and each person's name for theirs. */
@@ -89,13 +91,13 @@ export function buildPage(i: PageInput): PageRead {
     const group: JobGroup = j.asker === 'ship' && (j.kind === 'ci' || j.kind === 'build') ? 'ship' : GROUPS[j.kind];
     const t = j.ticket_id ? i.ticket(j.ticket_id) : undefined;
     let href: string | null = null;
-    if (seen && j.project_id) href = t ? `#/p/${t.project_id}/t/${t.number}` : j.kind === 'ci' ? `#/p/${j.project_id}/ci/runs` : j.kind === 'build' || j.kind === 'gpu' ? `#/p/${j.project_id}/machines` : null;
+    if (seen && j.project_id) href = t ? `#/p/${t.project_id}${t.number == null ? '' : `/t/${t.number}`}` : j.kind === 'ci' ? `#/p/${j.project_id}/ci/runs` : j.kind === 'build' || j.kind === 'gpu' ? `#/p/${j.project_id}/machines` : null;
     const running = j.started_at != null;
     const where = placeKey(j, known);
     return {
       id: j.id,
       group,
-      what: seen ? (j.label ?? (j.kind === 'turn' ? (t ? `Minion #${t.number}` : 'A turn') : 'A job')) : "another scheme's job",
+      what: seen ? (j.label ?? (j.kind === 'turn' ? (!t ? 'A turn' : t.number != null ? `Minion #${t.number}` : `Taskmaster of ${i.scheme(t.project_id) ?? 'a scheme'}`) : 'A job')) : "another scheme's job",
       sub: seen ? asker(j) : '',
       place: running ? where : null,
       size: j.cores ?? j.size,
@@ -154,6 +156,7 @@ export const schedJobsRoutes: Route[] = [
         rooms,
         sees: (p) => p == null || app.store.canSee(session, p),
         ticket: (id) => app.store.getTicket(id),
+        scheme: (id) => app.store.getProject(id)?.name,
         // Plot 13 S6: switched on, GitHub's count and each person's cloud sessions.
         ...(outsideOn(app.store)
           ? {

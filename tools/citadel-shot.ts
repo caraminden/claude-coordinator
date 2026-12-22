@@ -4,7 +4,7 @@
 //
 //   citadel-shot <route> <target>... [--as <login>] [--phone] [--step <line>]... [--alt <text>] [--out <dir>]
 //
-// route: a hash, as the chat links it ('#/settings/machines', '#/p/2/t/394'). target: a CSS selector, or the visible
+// route: a hash, as the chat links it ('#/p/2/machines', '#/p/2/t/394'). target: a CSS selector, or the visible
 // text of what to click ('Lend'; 'text=Lend' when the text could pass for a selector). One target gets a box and an
 // arrow; several get a box and a numbered pin each, in the order given. --step lines run first (ui-shot's verbs:
 // click a menu open, open-drawer on a phone). It prints the markdown to paste, the picture with its marks
@@ -30,7 +30,7 @@ import { copyDb } from '../src/db-copy.ts';
 import { freePort } from '../src/ports.ts';
 import { previewEnv, scrub } from '../src/previews.ts';
 
-const USAGE = "usage: citadel-shot <route> <target>... [--as <login>] [--phone] [--step <line>]... [--alt <text>] [--out <dir>]\n  e.g. citadel-shot '#/settings/machines' Lend";
+const USAGE = "usage: citadel-shot <route> <target>... [--as <login>] [--phone] [--step <line>]... [--alt <text>] [--out <dir>]\n  e.g. citadel-shot '#/p/2/machines' Lend";
 const MAX_TARGETS = 10; // a box and a pin each: marks.js draws at most 20 marks
 const PAD = 6; // CSS px of room between the target and its box
 const ARROW = 110; // CSS px
@@ -75,7 +75,7 @@ export function parseArgs(argv: string[], env: NodeJS.ProcessEnv = process.env):
   }
   const [route = '', ...targets] = words;
   if (route.startsWith('/apps/')) throw new Error("an app's page can't be shot from a copy of the data: its contraption's key opens only on the live server. Shoot Citadel's part (the app's tile, its settings) or the app's own dev copy, and say in your step that the shot is missing");
-  if (!route.startsWith('#')) throw new Error(`the first word is the route, a hash like '#/settings/machines'\n${USAGE}`);
+  if (!route.startsWith('#')) throw new Error(`the first word is the route, a hash like '#/p/2/machines'\n${USAGE}`);
   if (!targets.length) throw new Error(`say what to click: a selector or its visible text, after the route\n${USAGE}`);
   if (targets.length > MAX_TARGETS) throw new Error(`at most ${MAX_TARGETS} targets on one picture; split it into two shots`);
   return { ...o, route, targets };

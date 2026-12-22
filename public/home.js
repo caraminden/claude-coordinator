@@ -8,7 +8,7 @@
 // It's drawn at once from the last answer this browser had, then refreshed behind. Rows keep their place for the
 // whole visit: an answered one is gone at once (Josh, 2026-11-20), and one that arrives joins the bottom of its scheme with
 // a "new" tag (no reflow without input).
-import { HOME_LINE, api, h, heldWhilePressed, isCoordinator, jumpHref, me, threadHref, view, pacificWeekdayClock } from './base.js';
+import { HOME_LINE, api, h, heldWhilePressed, isCoordinator, jumpHref, me, threadHref, view, pacificMonthDay, pacificWeekdayClock } from './base.js';
 import { usage } from './core.js';
 import { mentionMap } from './inbox.js';
 import { emptyCard, schemeHue, schemeTag, statTiles, toneChip } from './look.js';
@@ -256,7 +256,13 @@ function drawPanel() {
   /** @type {HTMLElement} */ (panel).replaceChildren(
     ...(sections.length
       ? /** @type {HTMLElement[]} */ (sections)
-      : [failed && !data ? emptyCard("Couldn't load Home", h('span', {}, "What waits on you didn't load. ", retry), { mark: '!', hue: 'danger' }) : emptyCard('Nothing needs you', data ? 'Minions in any of your schemes that wait on you show here.' : 'Loading what waits on you…')]),
+      : [
+          failed && !data
+            ? emptyCard("Couldn't load Home", h('span', {}, "What waits on you didn't load. ", retry), { mark: '!', hue: 'danger' })
+            : data
+              ? emptyCard('Nothing needs you', 'Minions in any of your schemes that wait on you show here.')
+              : emptyCard('Loading', 'Loading what waits on you…', { mark: '·', hue: 'held' }),
+        ]),
   );
 }
 
@@ -266,7 +272,7 @@ function drawOverview() {
   strip?.replaceChildren(brokenStrip(data?.broken ?? []));
   const schemes = data?.schemes ?? [];
   /** @param {'waiting' | 'working' | 'shipped'} k */
-  const sum = (k) => schemes.reduce((n, s) => n + s[k], 0);
+  const sum = (k) => (data ? schemes.reduce((n, s) => n + s[k], 0) : '…'); // no zeros before the first answer
   const days = data?.days ?? [];
   // One scale for every scheme's bars, so a tall bar means the same in each.
   const top = Math.max(1, ...schemes.flatMap((s) => s.daily));
@@ -360,10 +366,10 @@ function dayLabel(day) {
   return new Date(Date.UTC(y, m - 1, d, 12)).toLocaleDateString('en-US', { timeZone: 'UTC', weekday: 'short', month: 'short', day: 'numeric' });
 }
 
-/** A time as people read it (Pacific, as the rest of Citadel shows it), e.g. "Tue 2:10 PM". */
+/** A time as people read it (Pacific, as the rest of Citadel shows it), e.g. "Tue 2:10 PM"; a week or more off, the date, "Dec 8". */
 /** @param {number} at */
 function when(at) {
-  return pacificWeekdayClock(at);
+  return Math.abs(Date.now() - at) < 6 * 86_400_000 ? pacificWeekdayClock(at) : pacificMonthDay(at);
 }
 
 /** After your answer: once the list has no card left on that chat, open the next row's chat as shown (below it, else the first). */

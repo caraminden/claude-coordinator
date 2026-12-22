@@ -720,10 +720,10 @@ export function threadRow(t, href = threadHref(t)) {
     // Messages the loop guard holds for a person (#1067; Josh, 2026-11-19: "a minion badge for the loop guard"): Continue is in its chat.
     t.loop_hold ? h('span', { class: 'loop-badge', title: `The loop guard holds ${t.loop_hold.n === 1 ? 'a message' : `${t.loop_hold.n} messages`} here: open the chat to continue` }, `⏸ ${t.loop_hold.n}`) : '',
     card,
+    waitChip(t, coord), // before the state, so ages stay in one column at the row's edge
     st.cell ? stateChip(t, st) : '',
     presenceChip(t),
     ownerChip(t, coord),
-    waitChip(t, coord),
     // A go that reached it (#2339): the fact leads, and a note written before the go shows struck through as older, on up to two lines.
     prep && !wait
       ? [h('span', { class: 'note wo-line' }, waitsChip(prep.wait)), t.note ? (t.note === prep.note ? h('span', { class: 'note t wo-was', title: t.note }, h('span', { class: 'wo-stale-tag' }, 'was: '), h('span', { class: 'wo-stale' }, t.note)) : h('span', { class: 'note t' }, t.note)) : '']
@@ -765,8 +765,7 @@ function stateChip(t, st) {
 
 /**
  * What the minion waits for (ADR 0021 step 7, #1387; Cara picked take C, 2026-11-20): `⏱ 06:00` for a timed wake, `⇢ #1177`
- * for another minion (its work, or a note from it), `⇢ live` for a commit, `⇢ event` only for a kind nobody named. A tap opens the waits with Cancel. Its slot is always drawn (hidden when
- * empty) so a wait coming or going moves nothing; the Taskmaster's own waits are shown in its chat, not here.
+ * for another minion (its work, or a note from it), `⇢ live` for a commit, `⇢ event` only for a kind nobody named. A tap opens the waits with Cancel. A row with no wait draws none; the Taskmaster's own waits are shown in its chat, not here.
  */
 /** @type {{ tips: Tips | null }} */
 const waitTips = { tips: null };
@@ -776,7 +775,7 @@ function waitChip(t, coord) {
   const live = rows.filter((w) => w.state !== 'dropped' && w.state !== 'failed');
   const shown = live[0]; // a cancelled, dropped or failed wait draws no chip (Cara, 2026-11-29); the popover of a minion with a live wait still lists them
   if (!shown) drawnWaits.delete(t.id);
-  if (!shown) return h('span', { class: 'wait-chip empty', 'aria-hidden': 'true' });
+  if (!shown) return ''; // no slot kept: the title gets the room
   // Redraw an open popover only when its waits changed: a redraw for nothing (the list's 30 s tick, another minion's
   // update) replaces its buttons, and a click pressed on the old one and released on the new one is lost.
   const changed = JSON.stringify(drawnWaits.get(t.id)) !== JSON.stringify(rows);

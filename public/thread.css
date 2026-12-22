@@ -100,6 +100,16 @@ button.secondary:is(.act-reopen, .act-unpark) { --act: var(--done); }
   .ticket-head > .row > button { flex: none; white-space: nowrap; }
   .find-box .chat-find:focus, .find-box .chat-find:not(:placeholder-shown) { width: 11rem; }
 }
+/* Too full even so (thread-head.js fitHead): ⋯ shows, and the lesser controls wait behind it on a line below. */
+.ticket-head .head-fit-more { display: none; }
+@media (min-width: 801px) {
+  .ticket-head .head-sub[data-tight] > .head-fit-more { display: inline-flex; flex: none; align-items: center; justify-content: center; width: var(--head-btn); height: var(--head-btn); padding: 0; border: 0; border-radius: 6px; background: none; color: var(--muted); font-size: 1.3rem; line-height: 1; }
+  .ticket-head .head-sub > .head-fit-more:is(:hover, :focus-visible, [aria-expanded="true"]) { background: var(--line); color: var(--ink); }
+  .ticket-head .head-sub[data-tight]:not([data-open]) > :not(.head-state, .ship, .spacer, .act-stop, .act-dismiss, .act-reopen, .head-fit-more, .find-box, .head-nav) { display: none; }
+  .ticket-head .head-sub[data-tight][data-open] { flex-wrap: wrap; }
+  .ticket-head .head-sub[data-tight][data-open]::after { content: ''; order: 1; flex-basis: 100%; }
+  .ticket-head .head-sub[data-tight][data-open] > :not(.head-state, .ship, .spacer, .act-stop, .act-dismiss, .act-reopen, .head-fit-more, .find-box, .head-nav) { order: 2; }
+}
 /* Beside two open sidebars the line is full: the words Pin, Note and Ultra can spare make room for Urgent's (#1889). */
 @media (min-width: 801px) and (max-width: 1700px) {
   .ticket-head .head-sub .wide-only { display: none; }

@@ -653,6 +653,8 @@ export const pacificClockBare = (ms) => new Date(ms).toLocaleTimeString('en-US',
 /** `ms` as "Mon, 11:30 PM PST". */
 /** @param {number} ms */
 export const pacificWeekdayClock = (ms) => new Date(ms).toLocaleString('en-US', { ...PT, weekday: 'short', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
+/** "Dec 8": a time too far off for a weekday to say which. @param {number} ms */
+export const pacificMonthDay = (ms) => new Date(ms).toLocaleDateString('en-US', { ...PT, month: 'short', day: 'numeric' });
 /** A Pacific day ("2026-11-20") as its short weekday, "Fri": read at its noon, so no zone moves it. @param {string} day */
 export const pacificWeekday = (day) => new Date(`${day}T20:00:00Z`).toLocaleDateString('en-US', { ...PT, weekday: 'short' });
 /** The zone's short name right now, "PST" or "PDT". */

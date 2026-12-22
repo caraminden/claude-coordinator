@@ -259,7 +259,7 @@ export function renderTicketHead() {
   // ‹ › × sit right of Find (Josh, 2026-11-13); on phones × stays on the title's line.
   const sub = h(
     'div',
-    { class: 'head-sub', hidden: phone && !menuOpen, 'data-part': phone ? null : 'minion-menu', 'data-part-opener': phone ? 'minion-menu' : null },
+    { class: 'head-sub', hidden: phone && !menuOpen, 'data-open': !phone && menuFor === t.id ? '' : null, 'data-part': phone ? null : 'minion-menu', 'data-part-opener': phone ? 'minion-menu' : null },
     phone ? '' : stateLabel,
     shipLine(t),
     coord ? '' : personNoteButton(t),
@@ -270,6 +270,24 @@ export function renderTicketHead() {
     budgetChip(t),
     h('span', { class: 'spacer' }),
     ...actions.filter((a) => a !== main),
+    // Shown only when the line is too full (fitHead): the controls that don't fit open under it.
+    phone
+      ? ''
+      : h(
+          'button',
+          {
+            type: 'button',
+            class: 'nav-btn head-fit-more',
+            title: 'More',
+            'aria-label': 'More',
+            'aria-expanded': String(menuFor === t.id),
+            onclick: () => {
+              menuFor = menuFor === t.id ? null : t.id;
+              renderTicketHead();
+            },
+          },
+          '⋯',
+        ),
     openView().findEl ?? '',
     nav,
   );
@@ -297,6 +315,7 @@ export function renderTicketHead() {
     ],
     new Set([openView().findEl, openView().progressEl, noteEdit?.el]),
   );
+  fitHead(el);
   stateFit?.disconnect();
   if (working) stateFit?.observe(/** @type {Element} */ (el.querySelector('.head-state')));
   if (had?.isConnected && document.activeElement !== had) had.focus({ preventScroll: true });
@@ -306,6 +325,27 @@ export function renderTicketHead() {
   const send = /** @type {HTMLButtonElement | null} */ (document.querySelector('.composer button[type=submit]'));
   if (send) send.title = t.worker_wait ? 'Claude reads it when its turn starts' : t.status === 'running' ? 'Claude reads it between steps of the running turn; ▾ sends it after this turn' : '';
   scheduleProgress();
+}
+
+/**
+ * Wider screens: with both side panels open the line under the title can't hold every control, so the lesser ones move
+ * behind its ⋯. Measured, not a breakpoint: what's on the line differs by minion. Its width and Find's (which grows on
+ * focus) are watched; a redraw drops the mark and measures again at once.
+ */
+/** @type {ResizeObserver | null} */
+let headFit = null;
+/** @param {Element} el */
+function fitHead(el) {
+  const sub = /** @type {HTMLElement | null} */ (el.querySelector('.head-sub'));
+  if (!sub) return;
+  const fit = () => {
+    delete sub.dataset.tight;
+    if (!narrow.matches && sub.scrollWidth > sub.clientWidth) sub.dataset.tight = '';
+  };
+  fit();
+  headFit?.disconnect();
+  headFit = new ResizeObserver(() => requestAnimationFrame(fit));
+  for (const x of [el, sub.querySelector('.find-box')]) if (x) headFit.observe(x);
 }
 
 // The head's kept parts keep their handlers (patchParts), so every part closes over this one copy of its minion, kept current.

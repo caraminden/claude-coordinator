@@ -149,7 +149,7 @@ function listRow(s) {
     'a',
     { class: `schedule-item${s.id === current ? ' active' : ''}${s.paused ? ' paused' : ''}`, href: href(s.id), 'data-hue': s.paused || waits ? 'held' : HUE[tone], 'aria-current': s.id === current ? 'page' : null },
     h('span', { class: 'schedule-item-top' }, h('span', { class: 'schedule-item-name' }, s.name), chip(tone, word, tip)),
-    h('span', { class: 'schedule-item-sub' }, s.when, s.trigger_count != null ? ` or after ${s.trigger_count} ${s.trigger_kind}` : '', s.paused || waits ? '' : [' · next\u00a0', h('span', { class: 'tnum' }, soon(s.next_run_at))]),
+    h('span', { class: 'schedule-item-sub' }, s.when === s.cron ? 'Custom times' : s.when, s.trigger_count != null ? `, or after ${s.trigger_count} ${s.trigger_kind}` : '', s.paused || waits ? '' : [' · next\u00a0', h('span', { class: 'tnum' }, soon(s.next_run_at))]),
   );
 }
 

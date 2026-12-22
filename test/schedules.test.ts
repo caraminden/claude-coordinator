@@ -95,6 +95,10 @@ test('the panel words common cron shapes and leaves the rest as cron', () => {
   assert.equal(describeCron('0 9 * * 1'), 'Mondays at 09:00');
   assert.equal(describeCron('30 6 1 * *'), 'Monthly on day 1 at 06:30');
   assert.equal(describeCron('5 * * * *'), 'Every hour at :05');
+  assert.equal(describeCron('0 7 1,16 * *'), '1st and 16th, 7:00 AM');
+  assert.equal(describeCron('0 13 2,3,11,23 * *'), '2nd, 3rd, 11th and 23rd, 1:00 PM');
+  assert.equal(describeCron('0 7 5 2,8 *'), 'Feb 5 and Aug 5, 7:00 AM');
+  assert.equal(describeCron('0 0 23 11 *'), 'Nov 23, 12:00 AM');
   assert.equal(describeCron('0 9 * * 1-5'), 'Weekdays at 09:00');
   assert.equal(describeCron('*/15 9-17 * * *'), '*/15 9-17 * * *');
 });

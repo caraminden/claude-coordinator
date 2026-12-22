@@ -17,7 +17,8 @@ const input = (jobs: SchedJob[], sees = (_p: number | null) => true) => ({
   ],
   rooms: new Map([[7, { limit: 25, used: 10, off: null }]]),
   sees,
-  ticket: (id: number) => ({ number: id + 100, project_id: 1 }),
+  ticket: (id: number) => ({ number: id === 9 ? null : id + 100, project_id: 1 }),
+  scheme: () => 'Citadel',
 });
 
 test('running jobs sit in their place; waiting ones keep their reason', () => {
@@ -41,6 +42,12 @@ test("another scheme's job shows by kind alone, a turn links to its minion, stal
   assert.equal(p.waiting.length, 2);
   assert.equal(p.waiting.find((j) => j.what === "another scheme's job")!.href, null);
   assert.equal(p.waiting.find((j) => j.group === 'turn')!.href, '#/p/1/t/105');
+});
+
+test("a Taskmaster's turn is named for its scheme and links to its chat", () => {
+  const p = buildPage(input([row({ kind: 'turn', label: null, ticket_id: 9 })]));
+  assert.equal(p.waiting[0]!.what, 'Taskmaster of Citadel');
+  assert.equal(p.waiting[0]!.href, '#/p/1');
 });
 
 test('with nothing open every place is still listed, off machines included', () => {

@@ -59,9 +59,8 @@ import { moveEventsOffThread } from './src/events-db.ts';
 import { folderCheck } from './src/folder-asks.ts';
 import { isVm, MachineRelay } from './src/machines.ts';
 import { SERVER_TOOLS, ServerToolSessions, serverToolsFor } from './src/server-tools.ts';
-import { type Role, setupFailed } from './src/machine-roles.ts';
 import { SchedGate } from './src/sched-gate.ts';
-import { cloudPlaces, GithubTally, githubPlace, outsideOn } from './src/sched-outside.ts';
+import { GithubTally, outsideOn } from './src/sched-outside.ts';
 import { helpersOn } from './src/cloud-flakes.ts';
 import { SchedWatch, WATCH, type WatchPlace } from './src/sched-watch.ts';
 import { PoolWatch } from './src/pool-watch.ts';
@@ -73,7 +72,7 @@ import { imageFile, WorkerJoin } from './src/worker-join.ts';
 import { RoleSetups, shippedImages } from './src/role-setup.ts';
 import { shipsOn, ShipWatch } from './src/ci-ships.ts';
 import { actionsStatus, PoolBackup } from './src/pool-backup.ts';
-import { agentManifest, storedReport } from './src/machine-join.ts';
+import { agentManifest } from './src/machine-join.ts';
 import { ACTIVE, DEFAULT_SETTINGS, MachineJobs, buildThreads, storedSettings } from './src/machine-jobs.ts';
 import { LongJobs } from './src/long-jobs.ts';
 import { gruntAtWork } from './src/live-state.ts';
@@ -114,17 +113,18 @@ import { every, stopAll, type Job } from './src/every.ts';
 import { BooksIngest } from './src/books-ingest.ts';
 import { HeavyBook, PERIGEE, perigeeBuildThreads, PERIGEE_SWITCH, PerigeeMeter, SWITCH_FILE } from './src/heavy-book.ts';
 import { HEAVY, HeavyPlacer } from './src/heavy-place.ts';
-import { type DiskSaid, diskBudget, diskUse, lowDisk, needsOf, type PcUse, type PoolPc, RunnerPool } from './src/runner-pool.ts';
+import { type DiskSaid, diskBudget, diskUse, lowDisk, needsOf, RunnerPool } from './src/runner-pool.ts';
 import { MachineNotices } from './src/machine-notices.ts';
 import { POOL as RUNNER_POOL } from './src/runner-pool.ts';
+import { poolSight } from './src/pool-sight.ts';
 import { PcMeter, type ReplayResult } from './src/pc-meter.ts';
-import { BUSY, busyShare, mannersOf, memNeedGb, OwnerBusy, type OwnerUse } from './src/owner-busy.ts';
+import { BUSY, mannersOf, OwnerBusy } from './src/owner-busy.ts';
 import { machineOff } from './src/machine-fit.ts';
 import { holds } from './src/test-box.ts';
 import { actionsMinutes, FALLBACK, Fallbacks, type Gh, PERIGEE_HEAVY, perigeeRunner, restartOnGithub } from './src/runner-fallback.ts';
 import { readPressure } from './src/host-load.ts';
 import { ghSend } from './src/gh-api.ts';
-import { BuildPlacer, type BuildPc, buildHeld, buildsReady } from './src/heavy-builds.ts';
+import { BuildPlacer, buildHeld, buildsReady } from './src/heavy-builds.ts';
 import { bookedNow } from './src/booked-now.ts';
 import { heavyNow } from './src/heavy-now.ts';
 import { appOwners } from './src/host-load.ts';
@@ -163,7 +163,7 @@ import { loadDecisions, memoryLogins } from './src/decisions-load.ts';
 import { gitOut } from './src/git.ts';
 import { GithubLink, schemeGithub } from './src/github-link.ts';
 import { RepoAccess } from './src/repo-access.ts';
-import { ciSchemes, lendsCi, RunnerJobs, RunnerTokens, runnerLabel, runnerManifests } from './src/ci-runner.ts';
+import { lendsCi, RunnerJobs, RunnerTokens, runnerLabel, runnerManifests } from './src/ci-runner.ts';
 import { RunnerSlots } from './src/runner-slots.ts';
 import { POOL } from './src/turn-line.ts';
 import { pressure } from './src/pressure.ts';
@@ -183,7 +183,7 @@ import { Incidents, readCiRuns, readDeploys, readJournal, writeReport } from './
 import { GhQuotaWatch, ghGet, ghHelpers, ghPost, ghRate, ghTally } from './src/gh-api.ts';
 import { ciEvidence } from './src/flake-evidence.ts';
 import { CiLoad, msvcWords, toolsWords } from './src/ci-load.ts';
-import { schemeTools, toolsOf } from './src/ci-tools.ts';
+import { schemeTools } from './src/ci-tools.ts';
 import { toInstall } from './src/tool-install.ts';
 import { callMandate } from './src/mandate-items.ts';
 import { adminAlert, adminClear, fallbacks } from './src/fallbacks.ts';
@@ -2609,39 +2609,6 @@ const heavyPlacer = new HeavyPlacer({
 if (!BOOT_CHECK) every('heavy job leases', 15_000, () => heavyPlacer.expire());
 // Each CI machine's pause and its owner's busy spells (Build 11 P4, src/owner-busy.ts): the pool starts nothing new on one
 // that is paused or whose owner is in a game or working it hard, and says why in the job's reason.
-/** A machine's whole-PC say on a build (#2333): its owner's pause or busy spell, its CPU, and the builds just started there. */
-/** Threads of the builds started on a machine too lately for a load reading to show them (#2333). */
-function buildsUnseen(id: number, now: number): number {
-  const lately = store.machineJobs({ machine: id, states: ['starting', 'running'] }, 50).filter((j) => j.go === 'builds' && now - (j.started_at ?? now) < RUNNER_POOL.unseenMs);
-  return lately.reduce((a, j) => a + buildThreads(j), 0);
-}
-/** A machine's memory at its agent's newest fresh sample, in bytes; null: none fresh. */
-function pcMemory(id: number, windows: boolean): { total: number; free: number } | null {
-  const s = ciLoad.fresh(id, windows ? 'windows' : 'linux');
-  return s ? { total: s.mem_total, free: s.mem_free } : null;
-}
-/** A PC's reading with the builds just started there, which it can't show yet, added to its use. */
-function withBuilds(id: number, pc: PcUse | null): PcUse | null {
-  return pc && { ...pc, used: pc.used + buildsUnseen(id, Date.now()) };
-}
-/** The busy share a machine's new jobs stay under, as a field to spread; nothing while it isn't busy. */
-const shareOf = (use: OwnerUse | null) => {
-  const share = busyShare(use);
-  return share === undefined ? {} : { share };
-};
-
-function buildPc(id: number, size: number): BuildPc {
-  const now = Date.now();
-  // Where CI is on the pool's pass feeds the owner-busy watch; a PC lending only builds is read again for this build's own memory.
-  // Only a runner agent sends the PC's readings: a Builds-only machine without one goes by the scheduler's books alone.
-  const windows = !!machines.runnerHost(id, 'windows');
-  const use = ciRole(id) ? ownerBusy.use(id) : ownerBusy.look(id, size * BUSY.memPerThreadGb);
-  return {
-    off: machineOff({ removing: machineCopies.removing(id), links: { agent: machines.isOnline(id) }, use }, 'build'),
-    ...shareOf(use),
-    ...(windows || machines.runnerHost(id, 'linux') ? { use: ciLoad.pcThreads(id, now, RUNNER_POOL.pcWindowMs, windows) } : {}),
-  };
-}
 const ownerBusy = new OwnerBusy({
   store,
   now: Date.now,
@@ -2657,6 +2624,21 @@ const ownerBusy = new OwnerBusy({
   // F4: its agent keeps the PC awake while a CI job, a build, a GPU job or a minion turn of Citadel's runs there.
   running: (id) => runnerPool.bookedOn(id, 'windows', ciLoad.runnerThreads(id)) + runnerPool.bookedOn(id, 'linux', ciLoad.runnerThreads(id)) > 0 || store.machineJobs({ machine: id, states: ['starting', 'running'] }, 1).length > 0 || runner.turnLine.used(id) > 0,
 });
+// What each PC can take now, for the pool, the scheduler and the builds lane (src/pool-sight.ts holds the rules).
+const pcSight = poolSight({
+  store,
+  machines,
+  removing: (id) => machineCopies.removing(id),
+  load: ciLoad,
+  owner: ownerBusy,
+  disk: (id) => diskSaid(id),
+  // Read when asked: the pool takes poolPcs, and is made further down.
+  pool: { line: () => runnerPool.view().line, quietSince: (id) => runnerPool.quietSince(id) },
+  turnSize: (id) => runner.turnLine.size(id),
+  has: machineHas,
+  now: Date.now,
+});
+const { poolPcs, buildPc } = pcSight;
 // A build or GPU job waiting for room is asked again this often, and so is the turn line: room opens as CI, turns and the owner's own use end.
 const ROOM_AGAIN_MS = 10_000;
 if (!BOOT_CHECK)
@@ -2847,62 +2829,6 @@ machines.notices = new MachineNotices({
   now: Date.now,
 });
 if (!BOOT_CHECK && !PREVIEW) every('machine notices', 60_000, () => machines.notices?.sweep(), 120_000);
-// The machines lending CI, as the pool places on them (the meter replays with them too, src/pc-meter.ts).
-function poolPcs(): PoolPc[] {
-  const projects = store.listProjects();
-  return store.listMachines().flatMap((m) => {
-    const roles = store.machineRoles(m.id);
-    const ci = roles.find((r) => r.role === 'ci');
-    if (!ci?.on || m.owner_id === null) return [];
-    const os = (['windows', 'linux'] as const).filter((o) => machines.runnerHost(m.id, o));
-    const threads = storedReport(m)?.threads ?? 0;
-    // Paused, or its owner busy (P4): the next job's memory need is that of the first waiting job of a scheme it lends to, at the last look.
-    const lends = ciSchemes(store, m, projects, roles);
-    const next = runnerPool.view().line.find((j) => !j.starting && lends.includes(j.scheme));
-    // shortcut: a job new since the last pass is checked against a plain CI job's need for that one pass; a per-job memory fit in place() is the upgrade.
-    const look = ownerBusy.look(m.id, memNeedGb(next ?? { size: RUNNER_POOL.sizes.ci, measured: null }));
-    const use = lends.length ? look : null;
-    return [
-      {
-        id: m.id,
-        name: m.name,
-        priority: m.priority ?? null,
-        // With no runner agent connected its OS isn't known: it is offline, which is the reason people read.
-        os: os.length ? os : ['windows', 'linux'],
-        // Only a test-box VM's session takes desktop jobs: on a person's own PC they draw on the screen in use (#2305).
-        // shortcut: a session is taken as there while its agent is connected; the start's own refusal is the proof.
-        // Nor one whose Windows screen failed its Set up: a desktop job draws on it (machine-roles.ts setupFailed).
-        session: isVm(m) && os.includes('windows') && machines.isOnline(m.id) && !setupFailed(roles.find((r) => r.role === 'screen')!, 0, () => new Map()),
-        // Run 46252154759 (2026-11-29): a VM whose session read false counted as a PC and took a build it couldn't link.
-        vm: isVm(m),
-        ...(m.vm_of == null ? {} : { host: m.vm_of }),
-        schemes: lends,
-        // What its Windows runner agent's MSVC probe last said (#2390): a Rust scheme's Windows builds skip a false.
-        msvc: machines.runnerMsvc.get(m.id) ?? null,
-        // Which of the CI tools its scheme can pick it found (#2576), MSVC's word among them: a picked one it lacks keeps that scheme's Windows jobs off.
-        tools: toolsOf(ciLoad.tools.get(m.id), machines.runnerMsvc.get(m.id)),
-        limit: Math.min(ci.caps.threads ?? threads, threads),
-        cap: Math.min(ci.caps.threads ?? threads, threads),
-        // Citadel's disk there (friends' PCs F3): under DISK.minFreeGb free, nothing starts; the card shows "41 of 60 GB".
-        disk: diskUse(diskSaid(m.id), ci.caps.disk_gb),
-        // Being removed, offline, paused or stepping back (P4): the pool's reason for starting nothing here (src/machine-fit.ts).
-        off: machineOff({ removing: machineCopies.removing(m.id), links: { runner: os.length > 0 }, use }, 'ci'),
-        ...(os.length ? shareOf(use) : {}),
-        hosts: os.map((o) => machines.runnerHost(m.id, o) ?? ''),
-        use,
-        // What its runners really use (#2333): the pool counts it where it is more than the books.
-        cpu: ciLoad.runnerThreads(m.id),
-        // The whole PC's (#2333): new jobs start only while it is under POOL.pcShare (BUSY.ciShare while its owner is busy); none before its first fresh sample.
-        // On a test-box VM nobody sits at, running no turn or build of Citadel's, readings from before its CI went quiet are the ended job's own (#2363).
-        pc: os.length ? withBuilds(m.id, ciLoad.pcThreads(m.id, Date.now(), RUNNER_POOL.pcWindowMs, os.includes('windows'), isVm(m) && !store.machineJobs({ machine: m.id, states: ['starting', 'running'] }, 1).length ? runnerPool.quietSince(m.id) : 0)) : undefined,
-        // Its memory, for the model's memory line (#2544): the Windows agent's reading where it has one, as `pc` is read.
-        mem: pcMemory(m.id, os.includes('windows')),
-        // "Keep for me" (#2544): its owner's threads CI never plans into; the floor is the PC's, so a test-box VM keeps none (#2362).
-        ...(isVm(m) || !ci.caps.keep_threads ? {} : { keep: ci.caps.keep_threads }),
-      },
-    ];
-  });
-}
 // The runner pool's backup for when GitHub's run lists lie (#2638): idle while they're right. A queue down is one note in
 // each waiting ship's chat (no turn) and a wake for each of their schemes' Taskmasters at its start and its end.
 const poolBackup =
@@ -2960,66 +2886,8 @@ const runnerPool = new RunnerPool({
 machines.desktopOut = (id) => runnerPool.signedOut(id);
 // The scheduler, watching only (Plot 13 S1): every place as it is now, for place() to say where it would have put each job.
 function schedPlaces(): WatchPlace[] {
-  const projects = store.listProjects();
-  const pcs = new Map(poolPcs().map((m) => [m.id, m]));
-  const now = Date.now();
-  const places: WatchPlace[] = [
-    {
-      id: 'perigee',
-      type: 'perigee',
-      name: 'perigee',
-      os: ['linux'],
-      has: perigeeNeeds.has('host'),
-      threads: hostCores(),
-      // Measured live, the server's own share set aside first (spec section 9); builds at most the CPUs citadel-heavy pins one to.
-      ...perigeeMeter.room(),
-      takes: { turn: { schemes: 'all', jobs: runner.turnLine.size() }, build: { schemes: 'all', threads: perigeeBuildThreads(hostCores(), perigeeMeter.room().reserve) }, ci: { schemes: 'all' }, 'cloud-step': { schemes: 'all' } },
-    },
-  ];
-  // Plot 13 S6, switched on: GitHub's runners take an account's GITHUB.jobs at once, and each person with a Claude login is a place of their own.
-  // shortcut: GitHub takes every scheme's CI here; whether a repo is public or within the minutes guard is the fallback's routeOf, which place() doesn't model.
-  if (outsideOn(store)) {
-    places.push(githubPlace());
-    const sw = { helpers: helpersOn(store), sessions: runner.cloud.on() };
-    places.push(
-      ...cloudPlaces(
-        store.listUsers().map((u) => ({ id: u.id, name: u.name, login: claudeLink.linked(u.id) === 'linked' })),
-        sw,
-      ),
-    );
-  } else places.push({ id: 'github', type: 'github', name: "GitHub's runners", os: ['linux', 'windows'], threads: null, takes: { ci: { schemes: 'all' } } });
-  for (const m of store.listMachines()) {
-    if (m.owner_id === null) continue;
-    const roles = store.machineRoles(m.id);
-    const role = (r: Role) => roles.find((x) => x.role === r && x.on);
-    const lent = (r: Role) => projects.filter((p) => lendsRole(store, m, r, p, [m.owner_id!])).map((p) => p.id);
-    const ci = pcs.get(m.id);
-    const windows = !!machines.runnerHost(m.id, 'windows');
-    // The whole PC's measure, as the pool reads it; a machine lending no CI is read the same way.
-    const pc = ci ? ci.pc : withBuilds(m.id, ciLoad.pcThreads(m.id, now, RUNNER_POOL.pcWindowMs, windows));
-    const takes: WatchPlace['takes'] = {};
-    if (ci) takes.ci = { schemes: ci.schemes, threads: ci.cap ?? ci.limit, measured: ci.cpu?.length ? ci.cpu.reduce((n, r) => n + r.threads, 0) : null };
-    // The owner's limits stay as "at most this much for this kind" (section 6); the turn line's Auto size is the most turns there.
-    const turns = role('turns');
-    if (turns) takes.turn = { schemes: lent('turns'), jobs: runner.turnLine.size(m.id), ...(turns.caps.threads == null ? {} : { threads: turns.caps.threads }) };
-    const builds = role('builds');
-    if (builds) takes.build = { schemes: lent('builds'), ...(builds.caps.threads == null ? {} : { threads: builds.caps.threads }) };
-    if (role('gpu')) takes.gpu = { schemes: lent('gpu'), jobs: 1 };
-    if (role('screen')) takes.screen = { schemes: lent('screen'), jobs: 1 };
-    if (!Object.keys(takes).length) continue;
-    places.push({
-      ...{ id: `m${m.id}`, type: 'machine', name: m.name, owner: m.owner_id, priority: m.priority ?? null, vm: isVm(m), gpu: !!role('gpu'), has: machineHas(m.id), takes },
-      // A VM's jobs count on the PC it runs on (Cara, 2026-11-29, "Count on the PC").
-      ...(m.vm_of == null ? {} : { host: `m${m.vm_of}` }),
-      ...(ci ? { os: ci.os, session: ci.session, msvc: ci.msvc ?? null, tools: ci.tools ?? null } : {}),
-      threads: pc?.threads ?? storedReport(m)?.threads ?? null,
-      measured: pc?.used ?? null,
-      // A PC lending no CI has the busy share too, from the last look.
-      ...(ci ? (ci.share === undefined ? {} : { share: ci.share }) : shareOf(ownerBusy.use(m.id))),
-      off: ci?.off ?? machineOff({ removing: machineCopies.removing(m.id), links: { agent: machines.isOnline(m.id) } }),
-    });
-  }
-  return places;
+  const outside = outsideOn(store) ? { people: store.listUsers().map((u) => ({ id: u.id, name: u.name, login: claudeLink.linked(u.id) === 'linked' })), switches: { helpers: helpersOn(store), sessions: runner.cloud.on() } } : null;
+  return pcSight.schedPlaces({ has: perigeeNeeds.has('host'), threads: hostCores(), room: perigeeMeter.room() }, outside);
 }
 const schedWatch = new SchedWatch({
   store,

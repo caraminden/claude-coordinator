@@ -686,3 +686,13 @@ test("a job whose repo GitHub couldn't name public or private, or whose move fai
   await go();
   assert.equal(moves, 2, 'a move that worked is not repeated');
 });
+
+test("a restart whose dispatch or cancel never answers isn't marked for another try, so no second replacement starts (#2837)", async () => {
+  for (const dies of [/dispatches$/, /\/cancel$/]) {
+    const f = fakeGh();
+    const gh: typeof f.gh = async (method, path, body) => (dies.test(path) ? Promise.reject(new Error('timed out')) : f.gh(method, path, body));
+    const r = await restartOnGithub(gh, 'o/r', 50, async () => {});
+    assert.equal(r.again, undefined);
+    assert.equal(r.ok, dies.source.includes('cancel'));
+  }
+});

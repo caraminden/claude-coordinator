@@ -322,7 +322,7 @@ export class CiRuns {
       for (const [id, w] of [...this.watches]) {
         if (w.ended) {
           if (now - w.ended >= KEEP_MS && !w.early) this.drop(id);
-          else if (w.branch && !w.early && !this.pauses.paused(w.as, now) && (await this.reformed(w))) w.lastAt = now;
+          else if (w.branch && !w.early && !this.pauses.paused(w.as, now) && (await this.reformed(w).catch((err: unknown) => this.failed(w, err)))) w.lastAt = now;
           continue;
         }
         if (this.pauses.paused(w.as, now) || (inFlight > BUSY && now - w.lastAt < SLOW_MS)) continue;
@@ -335,18 +335,17 @@ export class CiRuns {
     }
   }
 
-  /** One watch's poll; GitHub's rate limit pauses the waits read as its login. */
   private async pollOne(w: Watch) {
-    try {
-      await this.poll(w);
-    } catch (err) {
-      if (isRateLimited(err)) {
-        this.pauses.pause(w.as, this.now() + RATE_LIMITED_MS);
-        console.error('GitHub rate limit reached; pausing CI waits on that login.');
-        return;
-      }
-      this.sayOnce(`${w.slug}:${thrown(err).message}`, `CI wait poll of ${w.slug} failed (said once until a restart): ${thrown(err).message ?? err}`);
-    }
+    await this.poll(w).catch((err: unknown) => this.failed(w, err));
+  }
+
+  /** A watch's read failed: GitHub's rate limit pauses the waits read as its login. */
+  private failed(w: Watch, err: unknown): false {
+    if (isRateLimited(err)) {
+      this.pauses.pause(w.as, this.now() + RATE_LIMITED_MS);
+      console.error('GitHub rate limit reached; pausing CI waits on that login.');
+    } else this.sayOnce(`${w.slug}:${thrown(err).message}`, `CI wait poll of ${w.slug} failed (said once until a restart): ${thrown(err).message ?? err}`);
+    return false;
   }
 
   /** A landing's red run, replaced by a newer one on land/<branch> (a train re-formed after the red): take it up afresh. */

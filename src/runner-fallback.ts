@@ -147,9 +147,11 @@ export async function restartOnGithub(gh: Gh, repo: string, run: number, wait: (
   if (ref.status !== 200) return { ok: false, why: `GitHub answered ${ref.status} for its branch ${branch}`, again: true };
   if (tip !== b.head_sha) return { ok: false, why: `its branch ${branch} has moved past the run's commit, so a restart would test another commit` };
   const file = path.split('/').pop()!;
-  const d = await gh('POST', `repos/${repo}/actions/workflows/${encodeURIComponent(file)}/dispatches`, { ref: branch, inputs: { route: 'github' } });
+  const d = await gh('POST', `repos/${repo}/actions/workflows/${encodeURIComponent(file)}/dispatches`, { ref: branch, inputs: { route: 'github' } }).catch(() => null);
+  // No answer: it may have started, so no `again` (a retry could start a second).
+  if (!d) return { ok: false, why: `GitHub never answered the start of ${file}, so the run is left as it is` };
   if (d.status === 422) return { ok: false, why: `its workflow ${file} takes no \`route\` input yet (the kit's windows.yml and starter ci.yml have it), so it waits for a machine` };
-  if (d.status !== 204) return { ok: false, why: `GitHub refused to start ${file} again (${d.status}), so it waits for a machine`, again: true };
+  if (d.status !== 204) return { ok: false, why: `GitHub refused to start ${file} again (${d.status}), so it waits for a machine`, ...(d.status >= 400 && { again: true }) };
   for (let waited = 0; waited <= FALLBACK.confirmMs; waited += FALLBACK.confirmPollMs) {
     // A read that fails (gh unreachable for a moment) is one more poll, not a lost restart.
     const l = await gh('GET', `repos/${repo}/actions/runs?head_sha=${b.head_sha}&event=workflow_dispatch&per_page=20`).catch(() => null);
@@ -159,7 +161,7 @@ export async function restartOnGithub(gh: Gh, repo: string, run: number, wait: (
       const id = Number(nu.id);
       // One that ended at once (a startup failure, a billing block) mustn't cost the waiting run its chance at a machine.
       if (nu.status === 'completed' && nu.conclusion !== 'success') return { ok: false, why: `GitHub started run ${id} but it ended at once (${String(nu.conclusion)}), so the old run is left waiting for a machine` };
-      const c = await gh('POST', `repos/${repo}/actions/runs/${run}/cancel`);
+      const c = await gh('POST', `repos/${repo}/actions/runs/${run}/cancel`).catch(() => ({ status: 'nothing' }));
       // The new run is the newest either way; one GitHub's concurrency group holds behind the old one starts once it ends.
       return { ok: true, why: c.status === 202 ? `started again on GitHub's runners as run ${id}` : `started again on GitHub's runners as run ${id}; cancelling the old run answered ${c.status}` };
     }

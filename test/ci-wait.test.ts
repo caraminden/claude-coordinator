@@ -567,3 +567,28 @@ test("a rate limit on one login's wait leaves another login's waits read (#2837)
   await ci.tick();
   assert.ok(calls.some((p) => p.startsWith('repos/b/')) && !calls.some((p) => p.startsWith('repos/a/')));
 });
+
+test('a rate limit while a red landing is checked for a new run pauses that login, and the look goes on (#2837)', async () => {
+  let limited = false;
+  const calls: string[] = [];
+  const ci = new CiRuns({
+    changed: () => {},
+    get: async (path: string) => {
+      calls.push(path);
+      if (limited) return { status: 429, etag: null, body: {} };
+      const run = { id: 5, created_at: new Date(T0).toISOString(), status: 'completed', conclusion: 'failure' };
+      const red = { jobs: [{ name: 't', status: 'completed', conclusion: 'failure', steps: [] }] };
+      return { status: 200, etag: null, body: path.includes('/jobs') ? red : path.endsWith('/runs/5') ? run : { workflow_runs: [run] } };
+    },
+    now: () => T0,
+    head: async () => 'abc',
+  });
+  ci.landings('a/x', new Map([[1, { branch: 'ticket/1', cwd: '/x', since: T0 }]]));
+  await ci.tick();
+  limited = true;
+  calls.length = 0;
+  await ci.tick();
+  assert.equal(calls.length, 1, "the ended red landing's look for a new run met the limit");
+  await ci.tick();
+  assert.equal(calls.length, 1, 'and that login is left alone');
+});

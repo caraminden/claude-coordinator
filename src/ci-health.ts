@@ -1315,7 +1315,13 @@ ${text}`,
             if (runs.includes(red) || !(err instanceof GhError && err.status === 404)) throw err;
             return null;
           });
-    if (!jobs) return 'deleted';
+    if (!jobs) {
+      for (const id of new Set([t.id, ...(mark.waited ?? []).filter((w) => this.waits(this.store.getTicket(w)))])) {
+        this.deps.held?.(id, null);
+        this.deps.wake?.(id, `Run ${mark.run} of ${file}, the red this minion was fixing, was deleted on GitHub, so Citadel dropped it and waits on no re-run. If nothing else is left, close this minion.`);
+      }
+      return 'deleted';
+    }
     if (!there && !inputs) for (const r of runs.slice(0, 10)) jobs = jobs.length ? jobs : await this.jobs(slug, r, as);
     // CI_RUNNER=github moves a workflow onto GitHub's runners (the kit's convention), which the red's own jobs can't show.
     const toGithub = !there && !inputs && String((await this.read(`repos/${slug}/actions/variables/CI_RUNNER`, as, true))?.value ?? '').toLowerCase() === 'github';

@@ -2856,7 +2856,8 @@ test('a dispatched run re-run after it was told wakes its minion again with how 
 test("a red run someone deleted clears its mark, and the scheme's CI health goes on (#2837)", async () => {
   const w = outsideWorld();
   w.quietDelve();
-  const deps = { ...w.outside, tell: () => true, post: async () => ({ status: 204 }), shipped: async () => 'tip1', held: () => {}, dismiss: () => {} };
+  const held: [number, string | null][] = [];
+  const deps = { ...w.outside, tell: () => true, post: async () => ({ status: 204 }), shipped: async () => 'tip1', held: (id: number, note: string | null) => void held.push([id, note]), dismiss: () => {} };
   const run = runOf({ id: 9201, event: 'schedule', name: 'tests', workflow_id: 7, path: '.github/workflows/desktop.yml', head_sha: 'bad0001fff', conclusion: 'failure', created_at: iso(30 * MIN), updated_at: iso(20 * MIN) });
   w.gh.mainHead = 'bad0001fff';
   w.gh.mainRuns = [run];
@@ -2869,4 +2870,6 @@ test("a red run someone deleted clears its mark, and the scheme's CI health goes
   // A new instance, as after a restart: the run's jobs aren't remembered.
   await new CiHealth(w.store, deps).tick(NOW + 5 * MIN);
   assert.deepEqual(w.store.getSetting(`ci-health:red:${w.peek.id}`), {});
+  assert.deepEqual(held, [[fix.id, null]], 'its fix minion no longer waits');
+  assert.match(w.woken.at(-1)![1], /9201.*deleted on GitHub/);
 });

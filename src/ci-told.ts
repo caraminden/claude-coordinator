@@ -6,7 +6,7 @@ import type { Store } from './db.ts';
 
 /** fallbackStreak, remembering its clearing ship once that leaves the listed runs, while older fallbacks still count. */
 export function keptStreak(store: Pick<Store, 'getSetting' | 'setSetting'>, projectId: number, runs: Run[], jobs: Job[], fallbacks: Fallback[]): Fallback[] {
-  const key = `ci-health:cleared:${projectId}`;
+  const key = `ci-health:shipCleared:${projectId}`;
   const was = store.getSetting<number>(key) ?? -Infinity;
   const cleared = Math.max(was, clearedAt(runs, jobs, fallbacks));
   if (cleared > was) store.setSetting(key, cleared);

@@ -58,3 +58,8 @@
   .look-card { width: 100cqw; }
 }
 .look-guide > :is(.look-acts, button) { margin-top: 0.6rem; }
+.look-stage .cui-lb { height: min(62dvh, 40rem); }
+@media (max-width: 800px) {
+  .look-stage .cui-lb { height: 44dvh; }
+}
+.look-words p { margin: 0.4rem 0; }

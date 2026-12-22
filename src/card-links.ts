@@ -295,3 +295,9 @@ export function explainStale(stale: SettledCard[], self: number | null): string 
   lines.push('Drop it, or say it was answered. If it still needs people for another reason, leave it: the next try goes through.');
   return lines.join('\n');
 }
+
+/** What the minion hears of a dismissed card's answers: none, or on a steps card the steps that worked before it. */
+export function unanswered(steps?: Steps): string {
+  const done = steps?.list.flatMap((x, i) => (x.worked ? [`${i + 1}. ${x.title}: worked`] : [])) ?? [];
+  return done.length ? `Nothing more was answered and this is not a go.\n\nBefore that, these steps worked:\n${done.join('\n')}` : 'Nothing was answered and this is not a go.';
+}

@@ -45,12 +45,6 @@ const pictures = (s: Step) => {
 };
 
 const workedLines = (s: Steps) => s.list.flatMap((x, i) => (x.worked ? [`${i + 1}. ${x.title}: worked${pictures(x)}`] : []));
-/** What the minion hears of a dismissed card's answers: none, or on a steps card the steps that worked before it. */
-export function unanswered(steps?: Steps): string {
-  const done = steps?.list.flatMap((x, i) => (x.worked ? [`${i + 1}. ${x.title}: worked`] : [])) ?? [];
-  return done.length ? `Nothing more was answered and this is not a go.\n\nBefore that, these steps worked:\n${done.join('\n')}` : 'Nothing was answered and this is not a go.';
-}
-
 /** The one message the minion reads when a card ends: trouble at a step, or all of them worked. `gone`: what it can't carry, and where that is. */
 export function stepsText(steps: Steps, cardId: string, gone: string[] = []): string {
   const { list, title } = steps;

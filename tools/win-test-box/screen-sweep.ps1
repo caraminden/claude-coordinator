@@ -12,6 +12,8 @@
 # told of it and who had the screen when it came (screen-left.json) until it is gone. Windows that were there before are
 # never touched. Lines name programs only, since a CI log can be public; screen-leftovers.log also has the titles.
 # Only a test box has this file: a lent PC someone sits at takes the lock too, and must never be swept.
+# Last, on both sides, it takes the keyboard focus back from a Windows shell window (Search, a notification's host, shown
+# or not): Windows' foreground lock never runs out here, so the next job's window would open behind it (Peek Auras #1438).
 # With neither switch it only defines its functions (test/screen-sweep.test.ts). Windows PowerShell 5.1 and PowerShell 7.
 param([switch]$Before, [switch]$After, [string]$Who = '', [string]$What = '', [string]$Mark = '', [int]$HolderPid = 0)
 $ErrorActionPreference = 'Stop'
@@ -39,6 +41,19 @@ public static class CitadelSweep {
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr hwnd, StringBuilder text, int max);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr hwnd, StringBuilder text, int max);
     [DllImport("user32.dll")] static extern bool PostMessage(IntPtr hwnd, uint msg, IntPtr w, IntPtr l);
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern IntPtr GetShellWindow();
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
+    [StructLayout(LayoutKind.Sequential)] struct POINT { public int X, Y; }
+    [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(POINT at);
+    [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] static extern bool GetCursorPos(out POINT at);
+    [StructLayout(LayoutKind.Sequential)] struct MSG { public IntPtr Hwnd; public uint Message; public IntPtr W, L; public uint Time; public POINT At; public uint Extra; }
+    [DllImport("user32.dll")] static extern bool PeekMessage(out MSG m, IntPtr hwnd, uint from, uint to, uint remove);
+    [DllImport("user32.dll")] static extern IntPtr DispatchMessage(ref MSG m);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr CreateWindowEx(uint ex, string cls, string text, uint style, int x, int y, int w, int h, IntPtr parent, IntPtr menu, IntPtr module, IntPtr param);
+    [DllImport("user32.dll")] static extern bool DestroyWindow(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern void mouse_event(uint flags, int x, int y, uint data, UIntPtr extra);
     [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr hwnd, int attribute, out int value, int size);
 
     // Every window a person could see: visible, not cloaked (store apps keep hidden ones), and with a size.
@@ -101,6 +116,36 @@ public static class CitadelSweep {
             return env != null && ("\0" + Encoding.Unicode.GetString(env)).Contains("\0" + entry + "\0");
         } finally { CloseHandle(h); }
     }
+    // The window with the keyboard focus, visible or not; null while Windows has none.
+    public static Win Front() {
+        IntPtr h = GetForegroundWindow(); uint pid;
+        if (h == IntPtr.Zero) return null;
+        var cls = new StringBuilder(200); var title = new StringBuilder(200);
+        GetClassName(h, cls, 200); GetWindowText(h, title, 200);
+        GetWindowThreadProcessId(h, out pid);
+        return new Win { Hwnd = h.ToInt64(), Pid = (int)pid, By = (int)pid, Class = cls.ToString(), Title = title.ToString() };
+    }
+    // Hands the focus to the desktop. Under the foreground lock only the program last clicked may do that (no key trick
+    // works: tried on the box), so it clicks a small window of its own in the corner first. The click is left out when
+    // another window is on top there, so it never reaches a program's own window.
+    public static void FrontDesktop() {
+        POINT was, at = new POINT { X = 10, Y = 10 }; MSG m;
+        GetCursorPos(out was);
+        // Topmost, not in the taskbar; a visible popup with a class that takes clicks.
+        IntPtr own = CreateWindowEx(0x88, "Button", "", 0x90000000, 0, 0, 40, 40, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+        try {
+            if (WindowFromPoint(at) == own) {
+                SetCursorPos(at.X, at.Y);
+                mouse_event(2, 0, 0, 0, UIntPtr.Zero); mouse_event(4, 0, 0, 0, UIntPtr.Zero);
+                for (int i = 0; i < 20 && GetForegroundWindow() != own; i++) {
+                    while (PeekMessage(out m, IntPtr.Zero, 0, 0, 1)) DispatchMessage(ref m);
+                    System.Threading.Thread.Sleep(20);
+                }
+                SetCursorPos(was.X, was.Y);
+            }
+            SetForegroundWindow(GetShellWindow());
+        } finally { DestroyWindow(own); }
+    }
     public static void Close(long hwnd) { PostMessage(new IntPtr(hwnd), 0x0010, IntPtr.Zero, IntPtr.Zero); }
 }
 '@
@@ -108,6 +153,8 @@ public static class CitadelSweep {
 
 function Get-ScreenWindow { [CitadelSweep]::All() }
 function Close-ScreenWindow([long]$Hwnd) { [CitadelSweep]::Close($Hwnd) }
+function Get-FrontWindow { [CitadelSweep]::Front() }
+function Set-DesktopFront { [CitadelSweep]::FrontDesktop() }
 function Get-Now { [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() }
 
 # The process behind a window, and whether it carries the job's mark; null once it has ended.
@@ -208,20 +255,46 @@ function Reset-Notification([string]$By, [string]$Key = 'HKCU:\Software\Microsof
   Write-Output "$By left Windows notifications on; they are off again."
 }
 
+# Gives the focus back to the desktop when a Windows shell window has it. Its process is the box's own, so never ended.
+function Reset-Focus([string]$By, $Rec) {
+  $core = 'Windows.UI.Core.CoreWindow'
+  $held = Get-FrontWindow
+  if (-not $held -or $held.Class -ne $core) { return }
+  # With no window in front Windows is between two, so that isn't moved yet.
+  for ($i = 0; $i -lt 5; $i++) {
+    Set-DesktopFront
+    Start-Sleep -Milliseconds 300
+    $now = Get-FrontWindow
+    if ($now -and $now.Class -ne $core) { break }
+  }
+  $moved = $now -and $now.Class -ne $core
+  $owner = Get-Owner $held.By ''
+  $name = if ($owner) { $owner.Name } else { 'a program that has ended' }
+  if (-not $Rec) { $Rec = [pscustomobject]@{ who = 'nobody known'; what = 'something before this job' } }
+  Write-Left $(if ($moved) { 'had the focus, now given back' } else { 'still has the focus' }) $Rec @($held) @{ [int]$held.By = [pscustomobject]@{ Name = $name } }
+  $what = "$By left the keyboard focus on a Windows shell window ($name)"
+  if ($moved) { Write-Output "$what; it was taken back." } else { Write-Output "$what, and it would not move: a new window may open behind it." }
+}
+
 if ($Before) {
   Add-WindowType
   $old = Read-Json $record
   $by = if ($old) { "Before this, $($old.what) for $($old.who)" } else { 'Something before this' }
+  $since = $old -and (Get-Item $record).LastWriteTime -ge (Get-Boot)
   Reset-Notification $by
   Show-Left
   if ($old) { Clear-Unswept $old $by }
   Write-Json $record ([ordered]@{ who = $Who; what = $What; mark = $Mark; pid = $HolderPid; windows = @(Get-ScreenWindow | Where-Object { $_ } | ForEach-Object { Get-Key $_ }) })
+  # The focus didn't outlive a restart, so a job from before one isn't to blame for it.
+  if ($since) { Reset-Focus $by $old } else { Reset-Focus 'Something before this' $null }
   exit 0
 }
 if ($After) {
   $rec = Read-Json $record
   Reset-Notification 'This job'
-  if ($rec) { Add-WindowType; Clear-Leftover $rec 'This job' }
+  Add-WindowType
+  if ($rec) { Clear-Leftover $rec 'This job' }
   Remove-Item $record -Force -ErrorAction SilentlyContinue
+  Reset-Focus 'This job' $rec
   exit 0
 }

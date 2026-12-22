@@ -65,7 +65,8 @@ Citadel's `tools/win-test-box/README.md`. The loop below is the same through eit
 **Leftovers (test boxes only).** When a screen task or a CI desktop job ends, the windows its own programs left open are closed. A new
 window it can't prove is the job's (Explorer's, a store app's) stays open: this job's output names it, and so does each later
 job's until it is gone, with the scheme and job that had the screen when it came. Close yours before your task ends.
-Notifications go off again too, so a toast test turns them on inside its own run. On any other lent PC nothing is
+The keyboard focus is taken back from a Windows shell window (Search left open), so yours opens in front; if it wouldn't move,
+your output says so. Notifications go off again too, so a toast test turns them on inside its own run. On any other lent PC nothing is
 closed for you: close everything you open.
 
 **A rig you build stays.** Commit a reusable test rig you build for the box (scripts, a driver, a fixture
@@ -74,7 +75,7 @@ page) under this skill's `scripts/`, with a line here, so the next minion starts
 Scripts already here besides the WCO rig (the `scripts/electron-app/` drag, keys, reload, strip and stuck-live rigs are in `references/citadel-desktop.md`):
 - `scripts/desktop-launcher/trial.ps1`: the kit desktop launcher's trial rules on the box (`citadel:desktop-app`).
 - `scripts/defender-copy/check.ps1`: does copying in a window raise Defender's SuspClip.B (#1185, #1186). Run it with the `run` task; it installs Electron into `%LOCALAPPDATA%\defender-copy` the first time.
-- `scripts/screen-sweep/prove.mjs`: a screen task's leftover windows and notifications are gone before the next task (#2810). Run it with the `run` task from a Citadel checkout.
+- `scripts/screen-sweep/prove.mjs`: a screen task's leftover windows and notifications are gone before the next task (#2810). Run it with the `run` task from a Citadel checkout. `prove-focus.mjs` beside it: Search left open doesn't keep the next task's window behind it.
 - `scripts/electron-app/place.mjs`: where the desktop app's window opens (fresh profile, saved place, off-screen place, maximised); no server needed.
 - `scripts/electron-app/saved-login.mjs`: the desktop app's saved password (#1754) end to end on the WCO rig's dev copy: Remember, filled after sign-out and restart, a refused one dropped, Forget.
 - `scripts/electron-app/install.ps1`: the first-install zip unzipped and its launcher started, as a person does it; `-Keep` leaves it up for a screenshot.

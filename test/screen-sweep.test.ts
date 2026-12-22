@@ -96,6 +96,37 @@ test('each later holder is told of a window left open and who left it, until it 
   assert.deepEqual(r.out.slice(1), [told, told, '[]']);
 });
 
+/** A box whose focus is on each of these windows in turn, moving on one at each push to the desktop (the last one stays). */
+const focus = (fronts: (string | null)[], calls = "Reset-Focus 'This job' $rec") =>
+  sweep(
+    [{ key: '5:50', name: 'SearchHost' }],
+    [],
+    `$script:fronts = '${JSON.stringify(fronts)}' | ConvertFrom-Json
+$script:at = 0
+function Get-FrontWindow { $c = @($script:fronts)[$script:at]; if ($c) { [pscustomobject]@{ Hwnd = 5; Pid = 50; By = 50; Class = $c; Title = 'Search' } } }
+function Set-DesktopFront { Write-Host 'push'; if ($script:at -lt @($script:fronts).Count - 1) { $script:at++ } }
+function Start-Sleep { }
+${calls}`,
+  );
+const CORE = 'Windows.UI.Core.CoreWindow';
+
+test("a Windows shell window left with the keyboard focus gives it back to the desktop, is logged, and isn't ended", { skip }, () => {
+  const r = focus([CORE, 'Progman']);
+  assert.deepEqual(r.out, ['push', 'This job left the keyboard focus on a Windows shell window (SearchHost); it was taken back.']);
+  assert.match(r.log, /had the focus, now given back, by task run in cantrips for #18 in Cantrips: SearchHost pid 50 \[Windows\.UI\.Core\.CoreWindow\] "Search"/);
+  assert.deepEqual(focus([CORE, CORE, null, 'Progman']).out, ['push', 'push', 'push', r.out[1]], 'pushed again until it moves; no window in front yet is not moved');
+});
+
+test('focus that would not move is said so, not called moved', { skip }, () => {
+  const r = focus([CORE]);
+  assert.match(r.out.at(-1) ?? '', /^This job left the keyboard focus on a Windows shell window \(SearchHost\), and it would not move: a new window may open behind it\.$/);
+  assert.match(r.log, /still has the focus, by task run in cantrips/);
+});
+
+test('focus on any other window, or on none, is left alone', { skip }, () => {
+  for (const front of ['Progman', 'Notepad', null]) assert.deepEqual(focus([front]), { out: [], log: '' });
+});
+
 test('notifications a job turned on go off again, and a box that has them off is left alone', { skip }, () => {
   const reset = (enabled: string) =>
     spawnSync(

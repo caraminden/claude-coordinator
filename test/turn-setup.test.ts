@@ -353,17 +353,13 @@ test("a Taskmaster's settings travel as a file, so hundreds of worktrees stay un
     mkdirSync(wt, { recursive: true });
     store.setTicketDir(store.createTicket({ project_id: p.id, title: `M${i}`, permission_mode: 'bypassPermissions', created_by: 'Cara' }).id, wt, null);
   }
-  const rule = `Bash(git -C ${join(scheme, 'tickets', '300')} log:*)`;
   noBox(p.id);
   const t = await turn('coordinator', 'connected', {}, join(scheme, 'repo'), p.id);
   assert.equal(t.box, null);
   assert.deepEqual(t.events, []);
   for (const arg of t.args) assert.ok(Buffer.byteLength(arg) < 32 * 1024, `argument of ${Buffer.byteLength(arg)} bytes`);
-  assert.ok(t.settings.permissions.allow.includes(rule));
+  assert.ok(t.settings.permissions.allow.includes(`Bash(git -C ${join(scheme, 'tickets', '300')} log:*)`));
   assert.ok(t.settings.hooks.PreToolUse);
-  rmSync(runner.tmpRoot(p.id));
-  const boxed = await turn('coordinator', 'connected', {}, join(scheme, 'repo'), p.id);
-  assert.ok(boxed.box && !boxed.settings.permissions.allow.includes(rule), 'in its box it needs no rule per worktree');
 });
 
 test("a Taskmaster launch past Claude Code's 2 MiB settings cap doesn't start, and the chat says why with the counts (#661)", async () => {

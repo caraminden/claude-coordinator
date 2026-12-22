@@ -78,7 +78,9 @@ function turn(name: string, over: object = {}): string {
   const dir = join(data, 'run/turns', name);
   for (const tool of ['command-box', 'box/git', 'box/systemctl']) cpSync(join(import.meta.dirname, '../tools', tool), join(dir, 'pin/bin', tool));
   const box = commandBox({ reads, data, repo, own: [own, null, shared, memory], tmp, configDir, pin: join(dir, 'pin') });
-  writeFileSync(join(dir, 'box.json'), JSON.stringify({ ...box, system: [...box.system, process.execPath, origin], landlock: 3, ...over }));
+  // A CI machine's temp folder can lie in one of the system's (/opt), which would open all of this test's files.
+  const system = box.system.filter((d) => !root.startsWith(`${d}/`));
+  writeFileSync(join(dir, 'box.json'), JSON.stringify({ ...box, system: [...system, process.execPath, origin], landlock: 3, ...over }));
   writeFileSync(join(dir, 'settings.json'), JSON.stringify({ hooks: { Stop: [{ hooks: [hook, hookRead, hookPeek, hookList, ...retroWrites(today)].map((command) => ({ command })) }] } }));
   return dir;
 }

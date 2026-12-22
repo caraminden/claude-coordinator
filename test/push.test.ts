@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { fake } from './typed.ts';
 import { createDecipheriv, createECDH, createPublicKey, hkdfSync, randomBytes, verify } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -446,5 +447,31 @@ test('a paused scheme pings no one (#2860)', async () => {
   assert.equal(sent.length, 1);
   store.setSetting(`scheme-pause:${project.id}`, { at: 1, by: 'Cara' });
   await pusher.notify(t, state);
+  assert.equal(sent.length, 1);
+});
+
+test("a scheduled run reaches the scheme owner's pinned-only device with no pin (#2845)", async () => {
+  const store = new Store(join(root, 'runs.db'));
+  const cara = store.createUser({ name: 'Cara', login: 'cara' });
+  const josh = store.createUser({ name: 'Josh', login: 'josh' });
+  const p = store.createProject('P', null, josh.id);
+  store.addMember(p.id, cara.id);
+  const phone = browser('https://push.example/josh-pinned');
+  store.savePushSubscription('Josh', phone.endpoint, phone.p256dh, phone.auth);
+  store.setPushOnlyPinned(phone.endpoint, true);
+  const run = store.createTicket({ project_id: p.id, title: 'Audit', permission_mode: 'default', created_by: 'Citadel' });
+  store.updateTicket(run.id, { person_id: cara.id });
+  const sent: string[] = [];
+  const pusher = new Pusher(
+    store,
+    loadVapidKeys(root),
+    fake<typeof fetch>(async (url: string) => (sent.push(url), new Response('', { status: 201 }))),
+  );
+  const ping = () => pusher.notify(store.getTicket(run.id)!, { kind: 'state', state: 'ready', note: 'a card waits' });
+  await ping();
+  assert.equal(sent.length, 0, 'not a run yet, and not pinned');
+  const s = store.schedules.create({ project_id: p.id, name: 'Audit', cron: '* * * * *', brief: 'Look.', type: 'chore', created_by: 'Cara' });
+  store.schedules.ran(s.id, { ticketId: run.id, triggered: false, takes: [] });
+  await ping();
   assert.equal(sent.length, 1);
 });

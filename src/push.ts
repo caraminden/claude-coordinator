@@ -199,8 +199,8 @@ export class Pusher {
 
   /**
    * Tell the people a ping is for who subscribed, except `except` (the person who caused it), devices that muted the
-   * project, people who hid it (#226), and pinned-only devices whose person hasn't pinned this minion (the Taskmaster
-   * can't be pinned, so it always gets through). Who it is for: a card's addressee alone (#687); else for a minion with an
+   * project, people who hid it (#226), and pinned-only devices whose person hasn't pinned this minion (a scheduled
+   * run counts as pinned for the scheme's owner, #2845; the Taskmaster can't be pinned, so it always gets through). Who it is for: a card's addressee alone (#687); else for a minion with an
    * owner (`assigned`, #690; Cara, 2026-11-14: "Owner only, switch for all"), its owner, whoever pinned it, and devices
    * set to everything in this scheme (an assignee gone from the scheme hands it to the scheme's owner, #1449); else (the
    * Taskmaster, an unassigned minion) everyone in it. A spend alert (#723) also reaches the turn's own person. Resolves once every push service has answered.
@@ -216,7 +216,9 @@ export class Pusher {
     const owner = to ? null : ticket.kind === 'ticket' ? this.owner(ticket) : mine && this.inScheme(mine, ticket.project_id) ? mine.toLowerCase() : null;
     // A mention is said to its person (#1149): it reaches their pinned-only devices too, as a spend alert's person.
     const also = trigger.kind === 'spend' && trigger.also ? trigger.also.toLowerCase() : trigger.kind === 'mention' ? to : null;
-    const pinned = (name: string) => this.store.isTicketPinned(name, ticket.id);
+    // A scheduled run counts as pinned for the scheme's owner, without sitting in their Pinned list (#2845).
+    const ran = project?.owner_id != null && this.store.schedules.isRun(ticket.id) ? this.store.getUser(project.owner_id)?.name.toLowerCase() : undefined;
+    const pinned = (name: string) => name.toLowerCase() === ran || this.store.isTicketPinned(name, ticket.id);
     const forThem = (s: PushSubscriptionRow) => (to ? s.name.toLowerCase() === to : !owner || s.name.toLowerCase() === owner || s.name.toLowerCase() === also || pinned(s.name) || JSON.parse(s.everything).includes(ticket.project_id));
     const subs = this.store.listPushSubscriptions().filter((s) => s.name !== except && forThem(s) && !JSON.parse(s.muted).includes(ticket.project_id) && this.inScheme(s.name, ticket.project_id) && (!s.only_pinned || ticket.kind !== 'ticket' || pinned(s.name) || s.name.toLowerCase() === also));
     await Promise.all(subs.map((s) => this.send(s, msg).catch((err) => console.error(`Push to ${s.name} failed:`, err.message))));

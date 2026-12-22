@@ -6,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describeCron, guessCategory, nextRun, parseCron, pinForOwner, runBrief, runMinion, ScheduledRuns, Schedules, SCHEDULES_SCHEMA, type ScheduledRunDeps } from '../src/schedules.ts';
+import { describeCron, guessCategory, nextRun, parseCron, runBrief, runMinion, ScheduledRuns, Schedules, SCHEDULES_SCHEMA, type ScheduledRunDeps } from '../src/schedules.ts';
 import { fake } from './typed.ts';
 
 // Local wall-clock times, since schedules run in the server's time zone.
@@ -150,35 +150,6 @@ test("a run's brief names the schedule and ends with the brief", () => {
   assert.match(text, /^Scheduled run of "Nightly" \(Every day at 03:00.*\nLast real run: never; since then 4 minions in this scheme\.\n/);
   assert.ok(text.endsWith('\n\nIs main healthy?'));
   assert.match(text, /one multi-select ask_question card, one option per handoff.*start no minions yourself.*message_coordinator, naming each handoff path/);
-});
-
-test("a scheduled run's minion is pinned for the scheme's owner alone, an unpin sticks, and no owner means no pin (#384)", () => {
-  const store = new Store(':memory:');
-  const cara = store.createUser({ name: 'Cara', login: 'cara' });
-  const josh = store.createUser({ name: 'Josh', login: 'josh' });
-  const owned = store.createProject('Owned', null, cara.id);
-  store.addMember(owned.id, josh.id);
-  const run = () => store.createTicket({ project_id: owned.id, kind: 'ticket', title: 'Nightly', permission_mode: 'default', created_by: 'Citadel' });
-
-  const first = run();
-  assert.equal(pinForOwner(store, first.id), 'Cara');
-  assert.deepEqual(store.pinnedTickets('Cara', owned.id), [first.id]);
-  assert.deepEqual(store.pinnedTickets('Josh', owned.id), [], 'only the owner gets the pin');
-
-  // Cara unpins it; the next run pins only its own minion, not the one she unpinned.
-  store.setTicketPinned('Cara', first.id, false);
-  const second = run();
-  pinForOwner(store, second.id);
-  assert.deepEqual(store.pinnedTickets('Cara', owned.id), [second.id]);
-
-  // Closing a minion leaves a person's pin as it is, and so this one.
-  store.updateTicket(second.id, { status: 'closed' });
-  assert.equal(store.isTicketPinned('Cara', second.id), true);
-
-  const ownerless = store.createProject('Ownerless', null);
-  const orphan = store.createTicket({ project_id: ownerless.id, kind: 'ticket', title: 'Nightly', permission_mode: 'default', created_by: 'Citadel' });
-  assert.equal(pinForOwner(store, orphan.id), null);
-  assert.equal(store.db.prepare('SELECT COUNT(*) AS n FROM ticket_pins WHERE ticket_id = ?').get(orphan.id)!.n, 0, 'no owner, no pin for anyone');
 });
 
 test("a run starts with its schedule's model and effort; a schedule from before #698 with none takes the model table's pick for its type", () => {
@@ -364,4 +335,45 @@ test("a run's minion starts with the schedule's machines and media tools, a run 
   await new ScheduledRuns(deps).run(store.schedules.get(s.id)!, due + 2);
   assert.equal(store.schedules.get(s.id)!.last_ticket_id, orphan.id);
   assert.deepEqual([store.getTicket(orphan.id)!.machines, store.getTicket(orphan.id)!.media], ['perigee-godot', 1]);
+});
+
+test("a run starts unpinned; the old self-pins come off once, a person's pin stays (#2845)", async () => {
+  const store = new Store(':memory:');
+  const cara = store.createUser({ name: 'Cara', login: 'cara' });
+  const p = store.createProject('Owned', null, cara.id);
+  const make = (title: string, created_by = 'Citadel') => store.createTicket({ project_id: p.id, title, permission_mode: 'default', created_by });
+  const deps = {
+    store,
+    newMinion: async (_: Project, m: ReturnType<typeof runMinion>) => {
+      const t = make(m.title);
+      return { id: t.id, number: t.number! };
+    },
+    runner: fake<ScheduledRunDeps['runner']>({ emit: () => fake<EventRow>({}), send: () => fake<ReturnType<ScheduledRunDeps['runner']['send']>>({}), limitWait: () => null, netWait: () => null, killWait: () => null, failWait: () => null }),
+    broadcast: () => {},
+    by: 'Citadel',
+    dataDir: '/data',
+  };
+  const now = Date.now();
+  const s = store.schedules.create({ project_id: p.id, name: 'Audit', cron: '* * * * *', brief: 'Look.', type: 'chore', created_by: 'Cara' }, now - 120_000);
+  await new ScheduledRuns(deps).run(store.schedules.get(s.id)!, now);
+  const run = store.schedules.get(s.id)!.last_ticket_id!;
+  assert.deepEqual(store.pinnedTickets('Cara', p.id), []);
+
+  // What #384 left: a pin made with the minion, of a kept schedule's run and of a removed one's (only its note names it).
+  const gone = make('Removed audit');
+  store.addEvent(gone.id, 'note', { text: 'Started by the schedule "Old" (Every day at 03:00).' });
+  const later = make('Pinned again by hand');
+  store.addEvent(later.id, 'note', { text: 'Started by the schedule "Old" (Every day at 03:00).' });
+  const mine = make('Not a run', 'Cara');
+  for (const id of [run, gone.id, later.id, mine.id]) store.setTicketPinned('Cara', id, true);
+  store.db.prepare('UPDATE ticket_pins SET pinned_at = pinned_at + 3600000 WHERE ticket_id = ?').run(later.id);
+  store.schedules.unpinRuns();
+  assert.deepEqual(store.pinnedTickets('Cara', p.id).sort(), [later.id, mine.id].sort());
+  assert.deepEqual(
+    store
+      .getSetting<{ ticket_id: number }[]>('pins_before_2845')!
+      .map((r) => r.ticket_id)
+      .sort(),
+    [run, gone.id].sort(),
+  );
 });

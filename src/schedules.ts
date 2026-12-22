@@ -660,6 +660,36 @@ export class Schedules {
     console.log(`Schedules: ${was.length} standard audits now run on their template's model and effort`);
   }
 
+  /** Whether a schedule's run made this minion. */
+  isRun(ticketId: number): boolean {
+    return !!this.db.prepare('SELECT 1 FROM schedule_runs WHERE ticket_id = ? LIMIT 1').get(ticketId);
+  }
+
+  /**
+   * Schema 148 (#2845): take off the pins scheduled runs put on themselves (#384), once. A run's pin was made as its minion
+   * was, so a later one (pinned again by hand) stays. A deleted schedule has no runs left: its minions' start note names them.
+   * The removed rows go in the setting `pins_before_2845`.
+   */
+  unpinRuns() {
+    const where = `FROM ticket_pins WHERE EXISTS (SELECT 1 FROM tickets t WHERE t.id = ticket_pins.ticket_id AND t.created_by = 'Citadel'
+      AND ticket_pins.pinned_at BETWEEN t.created_at AND t.created_at + 60000
+      AND (EXISTS (SELECT 1 FROM schedule_runs r WHERE r.ticket_id = t.id)
+        OR EXISTS (SELECT 1 FROM events e WHERE e.ticket_id = t.id AND e.kind = 'note' AND json_extract(e.data, '$.text') LIKE 'Started by the schedule "%')))`;
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const was = this.db.prepare(`SELECT * ${where}`).all();
+      if (was.length) {
+        this.db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('pins_before_2845', ?)").run(JSON.stringify(was));
+        this.db.prepare(`DELETE ${where}`).run();
+      }
+      this.db.exec('COMMIT');
+      if (was.length) console.log(`Schedules: took ${was.length} pins off scheduled runs' minions`);
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
+  }
+
   /** Schedules with a trigger whose floor has passed: not paused, and no real run within their gap (a day unless set). */
   triggerable(now = Date.now()): Schedule[] {
     return this.db.prepare(`SELECT * FROM schedules WHERE paused = 0 AND trigger_count IS NOT NULL AND COALESCE(last_run_at, created_at) <= ? - COALESCE(trigger_gap_hours, 24) * ${HOUR} ORDER BY id`).all(now) as unknown as Schedule[];
@@ -809,20 +839,6 @@ export class Schedules {
   shipsSince(s: Schedule): Promise<number> {
     return readOff(this.db, 'shipCount', { since: this.since(s), projectId: s.gate_scope === 'all' ? null : s.project_id });
   }
-}
-
-/**
- * Pin a run's minion for the scheme's owner, as if they'd pinned it (#384; Cara, 2026-11-08: "Lets have them default to
- * pinned for the scheme owner"), since no person started it. Only at the start: an unpin sticks. No owner, or one who's
- * been removed, pins for nobody. Returns whose pin it is, for the broadcast.
- */
-export function pinForOwner(store: Pick<Store, 'getTicket' | 'getProject' | 'getUser' | 'setTicketPinned'>, ticketId: number): string | null {
-  const ticket = store.getTicket(ticketId);
-  const ownerId = ticket && store.getProject(ticket.project_id)?.owner_id;
-  const owner = ownerId != null ? store.getUser(ownerId) : undefined;
-  if (!owner || owner.disabled_at) return null;
-  store.setTicketPinned(owner.name, ticketId, true);
-  return owner.name;
 }
 
 /** The minion a run starts: its title, type, model and effort (runsOn, with its template `t`), assigned to the schedule's maker while they're around. */
@@ -1007,7 +1023,7 @@ export class ScheduledRuns {
     }
   }
 
-  /** A run's minion exists: give it to the maker, pin it, mark the slot ran and send its brief. Safe to repeat up to the ran mark. */
+  /** A run's minion exists: give it to the maker, mark the slot ran and send its brief. Safe to repeat up to the ran mark. */
   private async begin(s: Schedule, project: Project, { id, number }: { id: number; number: number }, last: Ticket | null | undefined, { minions, ships }: { minions: number; ships: number }, now: number, triggered: boolean) {
     const { store, runner, by } = this.d;
     let marked = false;
@@ -1015,8 +1031,6 @@ export class ScheduledRuns {
       const maker = store.findUser('name', s.created_by);
       // With the machines and media tools the schedule names (#2351), here so a run picked up after a restart starts with them too.
       store.updateTicket(id, { person_id: maker && !maker.disabled_at ? maker.id : null, ...(s.machines ? { machines: s.machines } : {}), ...(s.media ? { media: 1 } : {}) });
-      const pinnedFor = pinForOwner(store, id);
-      if (pinnedFor) this.d.broadcast({ type: 'ticket_pin', name: pinnedFor, projectId: project.id, ticketId: id, pinned: true });
       await faultPoint('schedule-started'); // a drill's kill between the minion's start and the slot's ran mark (C3)
       const waited = store.openCardsOfRuns(s.id).filter((e) => e.ticket_id !== id);
       const old = waited.filter((e) => findingsCard(e.kind, JSON.parse(e.data)));

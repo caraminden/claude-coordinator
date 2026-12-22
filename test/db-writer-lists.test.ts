@@ -58,6 +58,7 @@ const STAYS_ON_THREAD: Record<string, string> = {
       'schedules.setBrief',
       'schedules.categorize',
       'schedules.followTemplates',
+      'schedules.unpinRuns',
       'reviews.ensureAgents',
       'reviews.recordRun',
       'reviews.recordVerdict',

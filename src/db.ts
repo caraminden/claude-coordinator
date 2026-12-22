@@ -399,6 +399,7 @@ export const SCHEMA_HISTORY = [
   [145, "safeguard_hits: each time one of Claude's safeguards stopped a turn, moved it to another model or cut off a reply (#2815)"],
   [146, "schedules: a standard audit's row holding a model and effort copied from its template names neither, so its runs take the template's (#2821)"],
   [147, "schedules.over_card, held_at; schedule_runs.takes: an audit waits for its last card's answer, and a run over it takes that card in (#2842)"],
+  [148, "scheduled runs' own pins taken off once, the old rows in settings.pins_before_2845 (#2845)"],
 ] as const;
 export const SCHEMA_VERSION = SCHEMA_HISTORY.at(-1)![0];
 
@@ -503,6 +504,7 @@ export class Store {
     this.everySchemeLends();
     this.retiredRunnerRows();
     if ((this.getSetting<number>('schema_version') ?? 0) < 146) this.schedules.followTemplates();
+    if ((this.getSetting<number>('schema_version') ?? 0) < 148) this.schedules.unpinRuns();
     this.noteSchemaVersion();
   }
 

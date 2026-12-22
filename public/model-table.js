@@ -30,14 +30,14 @@ export const TIERS = [
     work: "chores (docs, instruction edits, config, renames, setup) and known-shape work (a bug with a clear repro and a known place to look, a small spec'd tweak with no new data model or screen, a follow-up to a shipped change, adopting a handoff, a deploy or release, a doc or skill edit needing judgment)",
     model: 'claude-sonnet-5-6',
     effort: 'medium',
-    then: 'Opus 5.6 medium, then high (a fix that does not hold counts as a stall)',
+    then: 'Opus 5.6 medium, then high (also for a fix that does not hold)',
     short: 'for known-shape work',
   },
   { work: 'a read-only check', model: 'claude-sonnet-5-6', effort: 'low' },
   // The effort trials (#2766; Cara, 2026-12-21, "Try it on half" and "Try Opus 5.6 low too"): the two low rows and the medium
   // feature row below. Each takes its own kind of work, so no minion is claimed twice. Taken out on 2027-01-04 (ADR 0052).
   {
-    work: 'until 2027-01-04, one in two of the Sonnet 5.6 medium row’s small chores (docs, settings, renames)',
+    work: 'until 2027-01-04, half of the Sonnet 5.6 medium row’s small chores (docs, settings, renames)',
     model: 'claude-sonnet-5-6',
     effort: 'low',
     then: 'medium',
@@ -50,13 +50,13 @@ export const TIERS = [
   },
   { work: 'design, ideation, new screens or data models, the ship pipeline, runner, tripwire, auth, migrations, multi-file refactors, art, a bug whose first repro failed', model: 'claude-opus-5-6', effort: 'high', short: 'for design and risky work, and first for the hardest' },
   {
-    work: 'until 2027-01-04, one in two of the Opus 5.6 high row’s features (never ship pipeline, runner, tripwire, auth, migrations or art work)',
+    work: 'until 2027-01-04, one in two of the Opus 5.6 high row’s features (never ship pipeline, runner, tripwire, auth, migrations or art)',
     model: 'claude-opus-5-6',
     effort: 'medium',
     then: 'high',
   },
   // Research on Opus medium (Cara, 2026-11-17, picked "Research on Opus medium" on #940's card): research minions spent $236 in a week on Opus high, and the vendor's curve for research is nearly flat from medium to high.
-  { work: 'research', model: 'claude-opus-5-6', effort: 'medium', then: 'high (also if the report is thin or sent back)' },
+  { work: 'research', model: 'claude-opus-5-6', effort: 'medium', then: 'high (also for a thin or sent-back report)' },
   // Opus first, Fable last (#2766; Cara, 2026-12-21: "Start on Opus 5.6 high, step up to extra-high, and only then try Fable").
   { work: 'the hardest: big multi-part architecture, intermittent bugs, fixes that failed to hold', model: 'claude-opus-5-6', effort: 'high', then: 'xhigh' },
   { work: "rarely: fresh eyes on a hard job xhigh did not settle, or a high-risk change's security and risk reviews", model: 'claude-fable-5-2', effort: 'medium', short: 'only as that last step or for a high-risk review' },

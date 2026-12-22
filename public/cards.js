@@ -115,10 +115,10 @@ export function approvalCard(ticketId, card) {
   const always = h('button', { type: 'button', class: 'small secondary', hidden: !card.always }, 'Allow always');
   const deny = h('button', { type: 'button', class: 'small secondary' }, 'Deny');
   const desc = typeof input.description === 'string' ? h('div', { class: 'desc' }, card.tripwire ? `Why: ${input.description}` : input.description) : '';
-  const call = [h('pre', { class: 'acmd' }, lead ? /** @type {string} */ (input[lead]) : JSON.stringify(input, null, 2)), Object.keys(rest).length ? h('pre', { class: 'acmd extra' }, JSON.stringify(rest, null, 2)) : ''];
+  const call = [h('pre', { class: 'acmd' }, lead ? /** @type {string} */ (input[lead]) : typeof input.truncated === 'string' ? `${input.truncated}\n… (cut off here)` : JSON.stringify(input, null, 2)), Object.keys(rest).length ? h('pre', { class: 'acmd extra' }, JSON.stringify(rest, null, 2)) : ''];
   const el = h(
     'div',
-    { class: `qcard acard${m ? ' mcard' : ''}` },
+    { class: `qcard acard${m ? ' mcard' : ''}${card.always === undefined ? '' : ' tmcard'}` },
     ...(m ? mergeHead(m, desc, call) : [asSpeaker(h('div', { class: 'who' }, speaker('asks to run')), speakerKind()), h('div', { class: 'qtitle' }, h('span', { class: 'chip' }, card.tripwire ? 'Tripwire' : 'Needs approval'), toolTitle(card.tool)), desc, ...call]),
     card.tripwire ? h('div', { class: 'anote' }, `Blocked because: ${card.tripwire.reason}`) : '',
     h(
@@ -167,6 +167,7 @@ export function approvalCard(ticketId, card) {
       settled = true;
       el.classList.add('answered', `a-${r.state}`);
       approve.hidden = deny.hidden = always.hidden = true;
+      if (card.always !== undefined && !m) /** @type {Element} */ (el.querySelector('.qtitle .chip')).textContent = r.state === 'allowed' ? 'Approved' : r.state === 'denied' ? 'Denied' : 'Expired';
       status.replaceChildren(...approvalOutcome(r));
     },
   });

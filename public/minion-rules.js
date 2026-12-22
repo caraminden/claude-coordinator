@@ -276,7 +276,7 @@ export function pickers({ settingsRow, settingsHelp, saveProject, typedDraft }) 
   // What people chose "Allow always" for on a Taskmaster's approval card (#2762); only that card adds one.
   const taskmasterAllows = () => {
     const p = /** @type {View} */ (view).project;
-    const box = h('div', { class: 'rules-body' });
+    const box = h('div', { class: 'tm-allows' });
     const [row, sum] = settingsRow(
       { part: 'taskmaster-allows', icon: 'shield', hue: 'waiting', title: 'Taskmaster runs without asking' },
       settingsHelp('Commands someone picked "Allow always" for on a card in the Taskmaster\'s chat.', 'Reading the repo, logs and GitHub never asks. Anything else shows a card there first. The tripwire still blocks what it blocks.'),

@@ -1184,6 +1184,28 @@ mock.boards('#takes', { boards: [
       return route(c, one);
     },
   },
+  'notes-turn': {
+    about: 'turns that started on held notes (#2857), for the "Working on" line: the Taskmaster mid-turn on your long message behind six notes, and a finished minion whose turn had notes only',
+    seed(c) {
+      const long = 'Contraption windows open on the wrong monitor after a restart and lose the size they had before it';
+      const notes = (w: ReturnType<typeof chat>) => {
+        for (let i = 1; i <= 6; i++) w.put('user_message', { author: `#${i} ${long}`, text: `The review of [15 picks](#/p/1/t/${i}?e=1) is done and its **choices page** waits on ${c.who}, with the pictures of every take beside it.`, mail: true, need: 'fyi' });
+      };
+      const t = minion(c, 'Notes only', { status: 'idle' });
+      const m = chat(c, t, 5);
+      notes(m);
+      m.init();
+      m.done('Read them; nothing to do.');
+      const tm = taskmaster(c);
+      const w = chat(c, tm, 12);
+      notes(w);
+      w.asked(`My answers to [your question card](#/p/1/t/2?e=5): when a minion's job on a test PC has finished, it can't read the result while another minion is using that PC, or while the PC is asleep, so **fix that** first and then ${long.toLowerCase()}.`);
+      w.init();
+      w.call('Bash', { command: 'git log -1', description: 'Check the base' }, null);
+      c.store.updateTicket(tm.id, { status: 'running' });
+      return `#/p/${c.project.id}`;
+    },
+  },
   'side-thread': {
     about: "a minion mid-turn with side threads (#932): yours answered with a follow-up, and Josh's still looking; and an idle minion whose Ask on the side shows the cold cost first",
     seed(c) {

@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import type { ChildProcess } from 'node:child_process';
 import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { after, before, test } from 'node:test';
 import { bootServer, ok, REPO, stopProcs, tempRoot, until, type Booted } from './helpers.ts';
 import { machineFakes } from './machine-fakes.ts';
@@ -83,13 +84,14 @@ async function windowsMachine(name: string, schemes: number[], toolsLent = true,
   const file = join(dir, 'machine-agent.mjs');
   copyFileSync(join(REPO, 'public/machine-agent.mjs'), file);
   const run = [...(boot ? ['--boot'] : []), '--config', join(dir, 'machine-agent.json'), ...(managed ? [] : ['--', process.execPath, mcpServer])];
-  const started = startMachineAgent({ base: srv.base, token, os: { os: 'windows', name: 'Windows 11' }, run, file });
+  const start = () => startMachineAgent({ base: srv.base, token, os: { os: 'windows', name: 'Windows 11' }, run, file });
+  const started = start();
   await until(`${name} to report its workspace`, async () => (await call('/api/machines')).find((m: { name: string; online: boolean; workspaces: unknown[] }) => m.name === name && (folders.length ? m.workspaces.length : m.online)));
   await call(`/api/machines/${machine.id}`, { workspace_tools: true, lend: { server: null, workspaces: folders } }, 'PATCH');
   await call(`/api/machines/${machine.id}/roles`, { role: 'screen', on: true, projects: schemes, everyone: true }, 'PATCH');
   // Its Tools role (its folders and tasks, which the pooled tools run) is what list_machines reads as "minions get it".
   if (toolsLent) await call(`/api/machines/${machine.id}/roles`, { role: 'tools', on: true, projects: schemes, everyone: true }, 'PATCH');
-  return { id: machine.id as number, ...started };
+  return { id: machine.id as number, start, ...started };
 }
 
 /** Open the pooled tools' session as this minion's turn: which machine it got, and the one it left. */
@@ -274,4 +276,76 @@ test('a PC with no folder at all is still offered for the pooled tools, so the f
     (await plans()).map((c: { status: string }) => c.status),
     ['rejected', 'pending'],
   );
+});
+
+test("a scheme's PC that has its folder and can't take it now is waited for, before and after a restart; no other PC's owner is asked to clone it (#2808)", async () => {
+  const p = await call('/api/projects', { name: 'Dropped' }, 'POST');
+  const filler = await call('/api/projects', { name: 'Filler' }, 'POST');
+  await call(`/api/projects/${p.id}`, { repo_url: 'https://github.com/caraminden/dropped' }, 'PATCH');
+  const has = await windowsMachine('win-has', [p.id], true, false, true);
+  // Online with another scheme's folder only: the one PC left once win-has drops.
+  const lacks = await windowsMachine('win-lacks', [filler.id], true, false, true);
+  for (const role of ['screen', 'tools']) await call(`/api/machines/${lacks.id}/roles`, { role, on: true, projects: [filler.id, p.id], everyone: true }, 'PATCH');
+  const before = turns().length;
+  const minion = await call(`/api/projects/${p.id}/tickets`, { message: 'windows please', machines: ['windows'] }, 'POST');
+  const { token } = (await until('a turn', () => turns().length > before && turns())).at(-1);
+  const cards = async () => (await call(`/api/tickets/${minion.id}/events?after=0`)).filter((e: { kind: string }) => e.kind === 'plan').length;
+  const online = async (name: string) => (await call('/api/machines')).find((m: { name: string }) => m.name === name).online;
+  assert.equal((await pooled(token)).machine, 'win-has');
+
+  has.agent.kill();
+  await until('win-has offline', async () => !(await online('win-has')));
+  const waits = async (why: RegExp) => {
+    const got = await pooled(token);
+    assert.equal(got.status, 503, JSON.stringify(got));
+    assert.match(got.text, why);
+    assert.match(got.text, /[Tt]ry again/);
+    assert.equal(await cards(), 0, 'no clone card');
+  };
+  await waits(/win-has.*offline/);
+
+  // A restart, and the PC without the folder is back first.
+  lacks.agent.kill();
+  await srv.stop({ keepTurns: true });
+  srv = await bootServer({ root, env: { CLAUDE_BIN: fakeClaude }, stdout: true });
+  procs.push(srv.proc);
+  const back = lacks.start();
+  await until('win-lacks back', async () => (await call('/api/machines')).find((m: { name: string; workspaces: unknown[] }) => m.name === 'win-lacks').workspaces.length);
+  await waits(/win-has.*offline/);
+
+  // Both gone: still named.
+  back.agent.kill();
+  await until('win-lacks offline', async () => !(await online('win-lacks')));
+  await waits(/win-has.*offline/);
+  lacks.start();
+  await until('win-lacks back again', async () => (await call('/api/machines')).find((m: { name: string; workspaces: unknown[] }) => m.name === 'win-lacks').workspaces.length);
+
+  // Offline for over a day: it no longer counts, and the owner gets the one card.
+  const db = new DatabaseSync(join(srv.data, 'coordinator.db'), { timeout: 30_000 });
+  try {
+    db.prepare('UPDATE machines SET last_seen_at = ? WHERE id = ?').run(Date.now() - 25 * 3_600_000, has.id);
+  } finally {
+    db.close();
+  }
+  const asked = await pooled(token);
+  assert.equal(asked.status, 409, JSON.stringify(asked));
+  assert.match(asked.text, /win-lacks has no folder for Dropped yet/);
+  assert.equal(await cards(), 1);
+});
+
+test('a PC at the sign-in screen that has the folder is waited for too, not cloned around (#2808)', async () => {
+  const p = await call('/api/projects', { name: 'Signin' }, 'POST');
+  await call(`/api/projects/${p.id}`, { repo_url: 'https://github.com/caraminden/signin' }, 'PATCH');
+  await windowsMachine('win-locked', [p.id], true, true);
+  await until('it reads as signed out', async () => (await call('/api/machines')).find((m: { name: string; signed_out?: boolean }) => m.name === 'win-locked')?.signed_out);
+  const lacks = await windowsMachine('win-empty', [], true, false, true);
+  // The turn starts before win-empty is lent, so its own tools don't ask first.
+  const before = turns().length;
+  const minion = await call(`/api/projects/${p.id}/tickets`, { message: 'hello' }, 'POST');
+  const { token } = (await until('a turn', () => turns().length > before && turns())).at(-1);
+  for (const role of ['screen', 'tools']) await call(`/api/machines/${lacks.id}/roles`, { role, on: true, projects: [p.id], everyone: true }, 'PATCH');
+  const got = await pooled(token);
+  assert.equal(got.status, 503, JSON.stringify(got));
+  assert.match(got.text, /win-locked is at the Windows sign-in screen/);
+  assert.equal((await call(`/api/tickets/${minion.id}/events?after=0`)).filter((e: { kind: string }) => e.kind === 'plan').length, 0);
 });

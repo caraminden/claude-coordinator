@@ -598,6 +598,28 @@ const runnerAskers = { who: ['person', 'minion', 'taskmaster'], refuse: "Only a 
 /** Whose ask a call is: the person signed in, or the person whose turn a minion or Taskmaster runs. */
 const askerOf = ({ session, caller, app }: Ctx) => (caller ? app.store.turnAsker(caller.id) : (session.uid ?? null));
 
+/** How long after it was last seen an offline PC's folder still counts (folderAway). */
+const FOLDER_AWAY_MS = 24 * 3_600_000;
+
+/**
+ * The PCs lent to this scheme that have its folder but aren't in `usable`, each as "<name> is <why>" (#2808). An offline
+ * one goes by its saved ticks, which are names only: one named for no scheme counts as this one's (schemeFolder), so a
+ * doubt waits, for FOLDER_AWAY_MS at most, rather than asks for a clone.
+ */
+function folderAway(app: App, project: Project, askers: number[], usable: ReadonlySet<number>, schemes: Project[]): string[] {
+  return app.store.listMachines().flatMap((m) => {
+    if (usable.has(m.id) || app.machineCopies?.removing(m.id) || !lendsRole(app.store, m, 'screen', project, askers) || !lendsRole(app.store, m, 'tools', project, askers)) return [];
+    const v = app.machines.view(m);
+    const ticked = v.lend?.workspaces ?? [];
+    // Connected but not yet reported, just after a reconnect, it lists no folders either: offline, as far as its tools go.
+    const here = v.workspaces.length > 0;
+    if (!schemeFolder(here ? v.workspaces : ticked.map((name) => ({ name, path: name })), ticked, project, schemes)) return [];
+    if (!here) return Date.now() - (m.last_seen_at ?? 0) < FOLDER_AWAY_MS ? [`${m.name} is offline`] : [];
+    if (app.machines.signedOut(m.id)) return [`${m.name} is at the Windows sign-in screen: desktop jobs wait until someone signs in`];
+    return [`${m.name} is ${app.ownerBusy?.held(m.id) ?? 'not open to this turn'}`];
+  });
+}
+
 /**
  * The machine a minion's pooled Windows tools open (Build 7 M5): one whose Windows screen and Tools roles are lent to its scheme for
  * this turn's asker, online with its workspace tools up and, if it is a person's own, one the turn got at its start
@@ -625,12 +647,15 @@ function pickWindows(app: App, caller: Ticket, project: Project | undefined, ser
     .map((m) => ({ id: m.id, name: m.name, busy: app.machines.screenBusy(m.id, caller.id), priority: m.priority ?? null }));
   // One at the sign-in screen (started at boot, #2416) has no desktop to drive: its desktop jobs wait for someone to sign in.
   const signedIn = eligible.filter((m) => !app.machines.signedOut(m.id));
-  // Only a PC with a folder of this scheme's has anything of it to run (#2599): none has one, so its owner gets a card to clone it.
+  // Only a PC with a folder of this scheme's has anything of it to run (#2599).
   const schemes = app.store.listProjects();
   const ready = signedIn.filter((m) => {
     const v = app.machines.view(app.store.getMachine(m.id)!);
     return schemeFolder(v.workspaces, v.lend?.workspaces ?? [], project, schemes);
   });
+  // A PC lent here that has the folder but can't take this now is waited for (#2808): only when no PC has one does an owner get the card to clone it.
+  const away = ready.length ? [] : folderAway(app, project, askers, new Set(signedIn.map((m) => m.id)), schemes);
+  if (away.length) throw new HttpError(503, `${away.join('; ')}. The Windows tools wait for ${away.length === 1 ? 'that PC, which has' : 'those PCs, which have'} the folder for ${project.name}: try again shortly`, true);
   if (signedIn.length && !ready.length)
     throw new HttpError(
       409,

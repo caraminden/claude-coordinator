@@ -13,6 +13,7 @@ import { dragReorder, inOrder, moved } from './reorder.js';
 import { releaseRows } from './releases.js';
 import { pausedLine, redrawPause } from './scheme-pause.js';
 import { ciChip, releasesChip, statusChip } from './ci.js';
+import { renderTicketHead } from './thread-head.js';
 
 /** @import { Scheme, SchemeListed, View } from './types.js' */
 /** A scheme to hide or unhide: the open one, or a row of the shelf. @typedef {Pick<Scheme, 'id' | 'name'> & { hidden?: boolean }} HideTarget */
@@ -87,6 +88,7 @@ export async function refreshSchemes() {
 export function redrawHidden() {
   if (view?.kind !== 'project') return;
   redrawPause();
+  if (view.ticket) renderTicketHead(); // the open chat's held lines and hint follow a pause that ended elsewhere (#2860)
   renderSchemesShelf();
   renderHiddenNote();
   document.getElementById('hide-scheme')?.replaceWith(hideButton(/** @type {View} */ (view).project));

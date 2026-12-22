@@ -78,6 +78,34 @@ test("a parent's pid given to a newer process since is not taken for the parent"
   assert.deepEqual(r.out.slice(0, 2), ['close 7', 'kill 70']);
 });
 
+test('notifications a job turned on go off again, and a box that has them off is left alone', { skip }, () => {
+  const reset = (enabled: string) =>
+    spawnSync(
+      'pwsh',
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        `
+. '${join(kit, 'screen-sweep.ps1')}'
+function Get-ItemProperty { [pscustomobject]@{ ToastEnabled = ${enabled} } }
+function Test-Path { $true }
+function New-ItemProperty { param($Path, $Name, $Value, $PropertyType, [switch]$Force) Write-Host "$Name=$Value" }
+function Get-Service { param($Name) 'WpnUserService_1' }
+function Restart-Service { param([Parameter(ValueFromPipeline)]$Svc, [switch]$Force) process { Write-Host "restart $Svc" } }
+function Get-Process { }
+Reset-Notification 'This job'`,
+      ],
+      { encoding: 'utf8' },
+    )
+      .stdout.trim()
+      .split(/\r?\n/);
+  const did = ['ToastEnabled=0', 'restart WpnUserService_1', 'This job left Windows notifications on; they are off again.'];
+  assert.deepEqual(reset('1'), did);
+  assert.deepEqual(reset('$null'), did, 'never set counts as on');
+  assert.deepEqual(reset('0'), ['']);
+});
+
 const lock = join(root, 'screen.lock');
 const config = join(root, 'agent.json');
 writeFileSync(config, JSON.stringify({ screen_lock: lock, workspaces: { w: { path: root, tasks: { screen: { run: [process.execPath, '-e', 'console.log("ran")'] }, app: { run: [process.execPath, '-e', 'setInterval(() => {}, 1000)'] }, build: { run: [process.execPath, '-e', '0'], screen: false } } } } }));

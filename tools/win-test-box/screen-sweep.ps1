@@ -1,9 +1,10 @@
 # Clears what a screen job left on the test box's screen (#2810), so the next holder starts clean. Called by both
 # holders of the screen lock while they hold it: screen-lock.ps1's CI hooks, and Citadel's machine agent
 # (public/machine-agent.mjs, screenSweep) around a minion's task.
-#   -Before -Who <name> -What <job> [-Root <pid>]   just after the lock is taken: turns notifications off if they are
-#              on, clears what a holder that never swept (a crash) left, then writes down every window already open.
+#   -Before -Who <name> -What <job> [-Root <pid>]   just after the lock is taken: clears what a holder that never swept (a crash) left, then writes down every window already open.
 #   -After     just before the lock is let go: closes the windows this job opened and left, and says what it closed.
+# Both turn notifications back off: guest-setup.ps1 sets that once, but a scheme's own toast test turns them on for its
+# run, and one that is stopped or crashes never turns them off again (Cantrips, 2026-12-21).
 # It closes a window only when it is new since -Before AND its program started since then AND nothing that was running
 # before the job started that program (its parents lead to the job, or to a process that has ended). Any other new window
 # (Explorer's, a store app's, a person's, a build's running beside the job) is named and left alone. Windows that were
@@ -132,6 +133,16 @@ function Clear-Leftover($Rec, [string]$By, [int]$WaitMs = 3000) {
   }
 }
 
+# Windows reads the setting when its notification service starts, and a toast already up stays until its host does.
+function Reset-Notification([string]$By, [string]$Key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\PushNotifications') {
+  if ((Get-ItemProperty $Key -ErrorAction SilentlyContinue).ToastEnabled -eq 0) { return }
+  if (-not (Test-Path $Key)) { New-Item -Path $Key -Force | Out-Null }
+  New-ItemProperty -Path $Key -Name ToastEnabled -Value 0 -PropertyType DWord -Force | Out-Null
+  Get-Service 'WpnUserService*' | Restart-Service -Force -ErrorAction SilentlyContinue
+  Get-Process ShellExperienceHost -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+  Write-Output "$By left Windows notifications on; they are off again."
+}
+
 function Read-Record {
   try { $r = [IO.File]::ReadAllText($record) | ConvertFrom-Json } catch { return $null }
   if ($r -and $r.at) { return $r }
@@ -140,7 +151,9 @@ function Read-Record {
 if ($Before) {
   Add-WindowType
   $old = Read-Record
-  if ($old) { Clear-Leftover $old "Before this, $($old.what) for $($old.who)" }
+  $by = if ($old) { "Before this, $($old.what) for $($old.who)" } else { 'Something before this' }
+  Reset-Notification $by
+  if ($old) { Clear-Leftover $old $by }
   $windows = @(Get-ScreenWindow | ForEach-Object { "$($_.Hwnd):$($_.Pid)" })
   $new = [ordered]@{ who = $Who; what = $What; at = (Get-Now); root = $Root; windows = $windows } | ConvertTo-Json -Compress
   [IO.File]::WriteAllText($record, $new, (New-Object Text.UTF8Encoding($false)))
@@ -148,6 +161,7 @@ if ($Before) {
 }
 if ($After) {
   $rec = Read-Record
+  Reset-Notification 'This job'
   if ($rec) { Add-WindowType; Clear-Leftover $rec 'This job' }
   Remove-Item $record -Force -ErrorAction SilentlyContinue
   exit 0

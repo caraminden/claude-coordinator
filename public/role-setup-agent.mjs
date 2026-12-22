@@ -1,7 +1,7 @@
 // The agent's side of a role's Set up and self-test (Build 7 M4, src/role-setup.ts). machine-agent.mjs downloads this
-// file from the app at each press and runs one ask: { id, role, kind: 'setup' | 'test', caps?, builds? }. Each step's line goes
-// back as it runs; what needs an administrator goes back as fixed words (public/role-setup.js ADMIN_NEEDS), never as a
-// command. Node only, no other file: it runs on the owner's PC beside machine-agent.mjs.
+// file from the app at each press and runs one ask: { id, role, kind: 'setup' | 'test', daily?, caps?, builds? }. `daily`: the
+// daily check, which must open no window. Each step's line goes back as it runs; what needs an administrator goes back as
+// fixed words (public/role-setup.js ADMIN_NEEDS), never as a command. Node only, no other file: it runs on the owner's PC beside machine-agent.mjs.
 import { spawn } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -78,7 +78,7 @@ export async function runSetup(ctx) {
   }
 }
 
-// ---------- Windows screen: screenshots on, then a whole-screen shot and Notepad's window ----------
+// ---------- Windows screen: screenshots on, a whole-screen shot, then Notepad's window (not in the daily check) ----------
 
 async function screen(ctx, say, end) {
   if (ctx.platform !== 'win32') return end(false, { why: 'The Windows screen role needs this agent on Windows itself.' });
@@ -112,9 +112,12 @@ async function screen(ctx, say, end) {
     const why = `The screenshot failed: ${err.message}. The PC must be signed in with its screen unlocked.`;
     return say(n, why, 'fail').then(() => end(false, { why }));
   }
-  await ctx.upload(readFileSync(whole));
+  // The daily check's shot proves the screen can be captured and stays here: it is whatever its owner has open.
+  if (!ctx.ask.daily) await ctx.upload(readFileSync(whole));
   rmSync(whole, { force: true });
   await say(n++, `A screenshot of the whole screen: ${took}`, 'ok');
+  // Nobody asked for the daily check just now, so it opens nothing on the owner's screen (Cara, 2026-12-22, "make it be in the background").
+  if (ctx.ask.daily) return end(true, { report: `Screenshot ${took.split(', ').at(-1)}` });
   // Notepad starts, its window is seen on the screen, and only the Notepad it started is closed.
   await say(n, 'Notepad opens and shows', 'running');
   const since = new Date().toISOString();

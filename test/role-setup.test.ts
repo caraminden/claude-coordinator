@@ -9,7 +9,7 @@ import { router } from '../src/http.ts';
 import { ROLES } from '../src/machine-roles.ts';
 import type { CheckResult } from '../src/machines.ts';
 import { agentRoutes } from '../src/routes/machines.ts';
-import { BUILD_IMAGES_FILE, buildImages, QUIET_MS, RoleSetups, storedRun, WORKER_WAIT_MS, type RoleSetupDeps } from '../src/role-setup.ts';
+import { BUILD_IMAGES_FILE, buildImages, CHECK_BY, QUIET_MS, RoleSetups, storedRun, WORKER_WAIT_MS, type RoleSetupDeps } from '../src/role-setup.ts';
 import type { SelfTest } from '../src/worker-join.ts';
 import type { Listed } from '../src/ci-runner.ts';
 import type { Project } from '../src/db.ts';
@@ -159,6 +159,18 @@ test('an agent from before Set up is asked to Update; the screen needs Windows; 
   assert.throws(() => mac.setups.start(mac.machine(), 'gpu', 'setup', mac.josh), /Linux or WSL/);
   const off = world({ online: false });
   assert.throws(() => off.setups.start(off.machine(), 'screen', 'test', off.josh), /offline/);
+});
+
+test('the agent is told when a Test is the daily check, and not when its owner pressed it', () => {
+  const sent = (by: string) => {
+    const t = world({ os: 'windows' });
+    const run = t.setups.start(t.machine(), 'screen', 'test', { ...t.josh, name: by });
+    return [t.sent, run.id];
+  };
+  const [daily, id] = sent(CHECK_BY);
+  assert.deepEqual(daily, [{ setup: { id, role: 'screen', kind: 'test', daily: true } }]);
+  const [pressed, id2] = sent('Josh');
+  assert.deepEqual(pressed, [{ setup: { id: id2, role: 'screen', kind: 'test' } }]);
 });
 
 test("the agent's steps, admin needs and end show on the role; a stranger's id is refused", () => {

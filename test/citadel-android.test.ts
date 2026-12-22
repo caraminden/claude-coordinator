@@ -516,6 +516,46 @@ test('adb-serve keeps the adb server here and answers console steps with the tok
   }
 });
 
+test('adb-serve restarts its server once the emulator it saw has stopped, so nothing keeps dialing the port (#2873)', async () => {
+  const locks = join(root, 'adb-quiet');
+  mkdirSync(locks, { recursive: true });
+  for (const f of [calls, join(sdk, 'killed')]) rmSync(f, { force: true });
+  const count = (what: RegExp) =>
+    existsSync(calls)
+      ? readFileSync(calls, 'utf8')
+          .split('\n')
+          .filter((l) => what.test(l)).length
+      : 0;
+  const checks = () => count(/get-state$/);
+  const moreChecks = async (n: number) => {
+    const from = checks();
+    await until(`${n} more looks at the phone`, async () => checks() >= from + n);
+  };
+  const s = tmp.spawn(helper, ['adb-serve'], { env: { ...env, CITADEL_HEAVY_DIR: locks, CITADEL_ANDROID_CHECK: '1' }, stdio: 'ignore' });
+  const done = new Promise((r) => s.on('close', r));
+  const lock = tmp.spawn('flock', ['--no-fork', join(locks, 'android.lock'), 'sleep', '60'], { stdio: 'ignore' });
+  const lockDone = new Promise((r) => lock.on('close', r));
+  try {
+    await moreChecks(3);
+    assert.equal(count(/^kill-server/), 0, 'a phone that is up keeps its server');
+    writeFileSync(join(sdk, 'killed'), '');
+    await moreChecks(3);
+    assert.equal(count(/^kill-server/), 0, 'a step holds the screen (`up` waiting for a boot, say)');
+    lock.kill('SIGTERM');
+    await lockDone;
+    await until('the restart', async () => count(/^start-server scan<=5553$/) === 2);
+    assert.equal(count(/^kill-server/), 1);
+    await moreChecks(4);
+    assert.equal(count(/^kill-server/), 1, 'the new server never heard of the phone, so it is left alone');
+    assert.equal(spawnSync('flock', ['-n', join(locks, 'android.lock'), 'true']).status, 0, 'the screen is free');
+  } finally {
+    rmSync(join(sdk, 'killed'), { force: true });
+    lock.kill('SIGTERM');
+    s.kill('SIGTERM');
+    await Promise.all([done, lockDone]);
+  }
+});
+
 test("the desktop key's script on perigee answers its two questions and nothing else", () => {
   const home = join(root, 'home-key');
   mkdirSync(join(home, '.android'), { recursive: true });

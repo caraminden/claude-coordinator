@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { Store } from '../src/db.ts';
 import { ciPoolRoutes } from '../src/routes/ci-pool.ts';
-import { agentBusy, line, machineOfRunner, noConsole, osOfLabel, place, POOL, type PoolPc, RunnerPool, settle } from '../src/runner-pool.ts';
+import { agentBusy, line, machineOfRunner, noConsole, osOfLabel, place, POOL, type PoolPc, RECONNECT_MS, RunnerPool, settle } from '../src/runner-pool.ts';
 import { POOL_NAME } from '../src/runner-slots.ts';
 import type { GateAsk } from '../src/sched-gate.ts';
 import { books, CITADEL, deskPc, job, MANDATE, NOW, PEEK, poolWorld, TOC } from './pool-fixtures.ts';
@@ -633,6 +633,37 @@ test('a held run is no longer held once the machine that could take it is off, o
   w.tick(POOL.pollMs);
   w.pool.pass(w.sight([job, w.j(w.peek, 32, { labels: ['self-hosted', 'peek-auras-heavy'] })]));
   assert.equal(w.pool.holds(w.peek, 31), false, 'a job of its scheme fits no machine');
+});
+
+// #2816: TWIReader's kit sync parked 15 s after a restart: the books weren't read back yet and no machine had reconnected.
+test('a run held for room is still held right after a restart: before the first pass, and while its machine reconnects', () => {
+  const store = books();
+  const before = poolWorld({ limit: 16, store });
+  const job = before.j(before.peek, 31, { labels: ['self-hosted', 'peek-auras-ci', 'citadel-heavy-suite'] });
+  before.pool.pass(before.sight([job]));
+  assert.equal(before.pool.holds(before.peek, 31), true);
+
+  const w = poolWorld({ limit: 16, store, at: before.now() + 5000 });
+  assert.equal(w.pool.holds(w.peek, 31), true, 'before the first pass, its machine back already');
+  Object.assign(w.desk, { off: 'is offline', hosts: [] });
+  assert.equal(w.pool.holds(w.peek, 31), true, 'before the first pass, its machine not back yet');
+  assert.equal(w.pool.holds(w.peek, 32), false, 'a run the books never had');
+  w.tick(POOL.pollMs);
+  w.pool.pass(w.sight([job]));
+  assert.equal(w.pool.holds(w.peek, 31), true, 'after a pass, its machine not back yet');
+  w.tick(RECONNECT_MS);
+  assert.equal(w.pool.holds(w.peek, 31), false, 'still not back: it is off');
+});
+
+test('after a restart a run is not held for a machine that is back but paused, or one that lends its scheme nothing', () => {
+  const store = books();
+  const before = poolWorld({ limit: 16, store });
+  before.pool.pass(before.sight([before.j(before.peek, 31, { labels: ['self-hosted', 'peek-auras-ci', 'citadel-heavy-suite'] })]));
+  const w = poolWorld({ limit: 16, store, at: before.now() + 5000 });
+  w.desk.off = 'is paused';
+  assert.equal(w.pool.holds(w.peek, 31), false, 'its agent is back, so its word counts');
+  Object.assign(w.desk, { off: 'is offline', hosts: [], schemes: [TOC] });
+  assert.equal(w.pool.holds(w.peek, 31), false, 'its one machine lends the scheme no CI');
 });
 
 test('#2385: a queued job whose labels name no runner is listed as stranded; one on the scheme label is not', () => {

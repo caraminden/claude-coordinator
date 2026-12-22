@@ -109,6 +109,9 @@ export interface PoolDeps {
   backup?: Pick<PoolBackup, 'idle' | 'took' | 'mayStart' | 'started' | 'listsWrong'>;
 }
 
+/** How long after a start holds() waits for machines to connect: their agents redial for 2 min, then at most 70 s apart (public/runner-agent.mjs reconnectWait). */
+export const RECONNECT_MS = 3 * 60_000;
+
 /** A job kind: its repo and job name. */
 const kindOf = (repo: string, name: string) => `${repo.toLowerCase()}\0${name}`;
 
@@ -322,7 +325,12 @@ export class RunnerPool {
    */
   holds(repo: string, run: number): boolean {
     const r = repo.toLowerCase();
-    return [...(this.open?.values() ?? [])].some((o) => o.run === run && o.repo.toLowerCase() === r && o.runner === null && this.able(o.scheme).length > 0);
+    return [...this.load().values()].some((o) => o.run === run && o.repo.toLowerCase() === r && o.runner === null && (this.able(o.scheme).length > 0 || this.reconnecting(o.scheme)));
+  }
+
+  /** Citadel just started and a machine lending the scheme CI has no runner agent connected yet (no hosts): it may only be on its way back (#2816). */
+  private reconnecting(scheme: number): boolean {
+    return this.d.now() - this.born < RECONNECT_MS && this.d.machines().some((m) => m.schemes.includes(scheme) && !m.hosts.length);
   }
 
   /** The runs whose jobs the books hold open, for ShipWatch to follow from its first look after a restart (#2386). */
@@ -361,7 +369,7 @@ export class RunnerPool {
     return { threads: Math.round(p * 10) / 10, runs: profile ? profile.runs.length : runs.length, ...(m === null ? {} : { mem: { gb: Math.round(m * 10) / 10, runs: mem.length } }) };
   }
 
-  /** The books read back once, on the first pass or oversize() after a start. */
+  /** The books read back once, on the first pass, oversize() or holds() after a start. */
   private load(): Map<string, Open> {
     if (!this.open) {
       this.open = new Map(this.d.store.poolOpen().map((r) => [`${r.repo}#${r.job_id}`, { repo: r.repo, id: r.job_id, run: r.run_id, scheme: r.project_id ?? 0, name: r.name, size: r.size, runner: r.runner, ranOn: r.ran_on, startedAt: r.started_at }]));

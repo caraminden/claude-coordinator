@@ -94,8 +94,17 @@ test("red CI names the commit and CI's first error line", async () => {
   }
 });
 
-test("red CI names the failed job log's first error with the run URL; a failed fetch keeps the watcher line", async () => {
-  for (const log of ['build\tRun tests\t2026-12-20T01:02:03.4Z not ok 3 - widget.test.ts renders\nbuild\tRun tests\t2026-12-20T01:02:04Z # fail 1\n', null]) {
+test("red CI names the failed job log's first failing test or error with the run URL, else the watcher line", async () => {
+  const gh = (...lines: string[]) => lines.map((l) => `build\tUNKNOWN STEP\t2026-12-20T01:02:03.4Z ${l}\n`).join('');
+  // What a real log has ahead of its failure: step headers and passing tests that say "fail", and far more than 200 KB.
+  const noise = ['##[group]Run set -euo pipefail', 'shell: bash -e -o pipefail {0}', '✓ fails a bad snippet', ...Array(5000).fill('✔ passes '.repeat(5))];
+  const done = '##[error]Process completed with exit code 1.';
+  for (const [log, first] of [
+    [gh(...noise, 'not ok 3 - widget.test.ts renders', '# fail 1', done), 'not ok 3 - widget\\.test\\.ts renders · '],
+    [gh(...noise, '##[error]AssertionError: the guide is stale', done), 'AssertionError: the guide is stale · '],
+    [gh(...noise, done), ''],
+    [null, ''],
+  ] as const) {
     const c = ciSetup(1, { builtin: true });
     const shared = join(c.dir, 'shared');
     try {
@@ -107,7 +116,6 @@ test("red CI names the failed job log's first error with the run URL; a failed f
       assert.equal(await a.exit, 1, a.stderr());
       const [line] = reasons(join(shared, 'retro-log'));
       const watcher = '\\S*slow\\.yml: completed failure https://ci\\.test/3';
-      const first = log ? 'not ok 3 - widget\\.test\\.ts renders · ' : '';
       assert.match(line, new RegExp(`^ci red · ticket/1-x · ${sha} · ${first}${watcher}$`));
     } finally {
       c.stop();

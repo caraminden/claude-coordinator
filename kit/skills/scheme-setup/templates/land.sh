@@ -1947,15 +1947,14 @@ ci_down_fresh() {
   down="CI gave no answer to a landing $((now - at)) s ago ($why), so this one doesn't wait for it and nothing landed; CI is asked again from $(date -d "@$((at + CI_DOWN))" +%H:%M)"
 }
 
-# ci_first_error: CI's first error line from the newest failed run's log ($cilog names it; gh, 30 s, 200 KB) and that run's line; else $cilog's last.
+# ci_first_error: the first failing test, else error line, of the failed run $cilog names last (gh, 30 s, its log's last 2 MB), and its line.
 ci_first_error() {
-  local l url e='' f
-  l=$(grep -aE ': (completed )?(failure|timed_out)' "$cilog" | tail -n 1) || true; url=$(grep -aoE 'https://[^ ]+' <<<"$l" | tail -n 1) || true
-  if [ -n "$slug" ] && [[ ${url##*/} =~ ^[0-9]+$ ]] && f=$(mktemp "${TMPDIR:-/tmp}/land-cilog.XXXXXX" 2>/dev/null); then
-    hub gh run view "${url##*/}" -R "$slug" --log-failed 2>/dev/null | head -c 200000 | cut -f3- | sed -E 's/^[0-9T:.Z-]+ //' >"$f" || true
-    [ ! -s "$f" ] || e=$(first_error <"$f"); rm -f "$f"
-  fi
-  if [ -n "$e" ] && [ "$e" != 'no output' ]; then echo "${e:0:200} · $l"; else first_error <"$cilog"; fi
+  local l url log='' e; l=$(grep -aE ': (completed )?(failure|timed_out)' "$cilog" | tail -n 1) || true; url=$(grep -aoE 'https://[^ ]+' <<<"$l" | tail -n 1) || true
+  [ -z "$slug" ] || ! [[ ${url##*/} =~ ^[0-9]+$ ]] || log=$(hub gh run view "${url##*/}" -R "$slug" --log-failed 2>/dev/null | tail -c 2000000 | cut -f3- | sed -E 's/\x1b\[[0-9;]*m//g; s/^(\xEF\xBB\xBF)?[0-9-]+T[0-9:.]+Z //') || true
+  e=$(grep -aE '^ *(not ok [0-9]|✖ |× |FAIL |FAILED |--- FAIL: )|\.\.\. FAILED$' <<<"$log" | grep -av '✖ failing tests:' | head -n 1) || true
+  [ -n "$e" ] || e=$(grep -aE '^##\[error\]|^error(\[E[0-9]+\])?:|error TS[0-9]' <<<"$log" | grep -av 'Process completed with exit code' | head -n 1) || true
+  e=${e#'##[error]'} e=${e#"${e%%[![:space:]]*}"}
+  if [ -n "$e" ]; then echo "${e:0:200} · $l"; else first_error <"$cilog"; fi
 }
 # ci_red <what was red> [<its error line>, else CI's first]: $tip is refused (the head of a red batch bisects).
 ci_red() {

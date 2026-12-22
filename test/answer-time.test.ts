@@ -156,9 +156,9 @@ test('a probe held by the front thread or the main thread says which (#2868)', a
 });
 
 test('a probe whose answer is slow to make, or slow to arrive, says which; an ordinary request gets no stamp (#2868)', async () => {
-  let hold: 'handler' | 'read' = 'handler';
+  let hold: 'handler' | 'read' | 'main' = 'handler';
   const server = createServer((_req, res) => {
-    stampServerTime(res, 'main');
+    stampServerTime(res, hold === 'main' ? 'front' : 'main'); // the front's alone: its own 502, main never having taken it
     if (hold === 'read') res.write('o');
     setTimeout(() => res.end('k'), 300);
   });
@@ -170,6 +170,8 @@ test('a probe whose answer is slow to make, or slow to arrive, says which; an or
     assert.equal((await slowest(probe, 250)).step, 'handler');
     hold = 'read';
     await until('its answers are held after the head', async () => (await slowest(probe, 250)).step === 'read');
+    hold = 'main';
+    await until('the front gave up on main', async () => (await slowest(probe, 250)).step === 'main');
   } finally {
     probe.stop();
     server.close();

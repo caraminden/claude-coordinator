@@ -41,7 +41,7 @@ export interface ProbeSteps {
   connect?: number;
   /** Waiting for the front thread: to take the request, and to pass main's answer back. */
   front?: number;
-  /** Waiting for the main thread to take the request. */
+  /** Waiting for the main thread to take the request, or until the front thread gave up on it (a 502, with no `handler`). */
   main?: number;
   /** The main thread making the answer. */
   handler?: number;
@@ -194,10 +194,11 @@ const probe = () => {
     res.resume();
     res.on('end', () => {
       const f = stamps(res, 'front'), m = stamps(res, 'main');
-      if (m) {
-        if (f) steps.front = r1(f.in - open + f.out - m.out);
-        steps.main = r1(m.in - (f ? f.in : open));
-        steps.handler = r1(m.out - m.in);
+      // A front stamp alone: main dropped the request and the front answered 502, so its wait was for main.
+      if (f || m) {
+        if (f) steps.front = r1(f.in - open + (m ? f.out - m.out : 0));
+        steps.main = r1((m ? m.in : f.out) - (f ? f.in : open));
+        if (m) steps.handler = r1(m.out - m.in);
         steps.read = r1(mono() - (f || m).out);
       }
       end(Math.round((performance.now() - t0) * 10) / 10);

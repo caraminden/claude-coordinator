@@ -45,6 +45,8 @@ export interface HookRunConfig {
   cloud?: boolean;
   /** A Taskmaster's turn: a Bash or Read call that only reads these runs without a card (#2814). */
   reads?: ReadPlaces;
+  /** A Taskmaster's turn whose commands run in a box (#2834): the launcher, tools/command-box. Where it works, a Bash call runs without a card. */
+  box?: string;
 }
 
 /** A check and the tools it reads. A hard one's `run` lets a load failure throw, so the runner dies and the hook's onFailure blocks the call; a soft one's catches it. */
@@ -92,8 +94,9 @@ function checks(stdin: string, cfg: HookRunConfig, softUntil: number): Check[] {
     { matcher: WORDING_MATCHER, run: () => soft(async () => hookResult((await import('./wording.ts')).checkCall, stdin, JSON.stringify(cfg.wording))) },
     { matcher: SCHEME_REFS_MATCHER, run: () => soft(async () => hookResult((await import('./scheme-refs.ts')).checkCall, stdin, JSON.stringify(cfg.schemeRefs))) },
   );
-  const { kit, reads } = cfg;
+  const { kit, reads, box } = cfg;
   // Soft: when it can't answer, the turn's rules and a card do.
+  if (box) list.push({ matcher: '^Bash$', run: () => soft(async () => (await import('./command-box.ts')).boxResult(stdin, box)) });
   if (reads) list.push({ matcher: '^(Bash|Read)$', run: () => soft(async () => (await import('./taskmaster-reads.ts')).readsResult(stdin, reads)) });
   // A minion's `rm` in its own scratch runs with its variables guarded, so Claude Code doesn't ask about it (#2828). Soft too.
   if (cfg.tripwire.ask && !cfg.side) {

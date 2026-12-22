@@ -24,6 +24,7 @@ import type { TripwireConfig } from './tripwire.ts';
 import { COPIES } from './tripwire-base.ts';
 import { hookRunMatchers, type HookRunConfig } from './hook-run.ts';
 import type { ReadPlaces } from './taskmaster-reads.ts';
+import { commandBox, type CommandBox } from './command-box.ts';
 import { SCHEME_REFS_MATCHER, SIDE_GUARD_MATCHER, TRIPWIRE_MATCHER, WORDING_MATCHER } from './hook-matchers.ts';
 import { offSkills, skillDenies } from './skills.ts';
 import { CHECKOUT, machineServers, type TurnMachine } from './prompts.ts';
@@ -129,6 +130,7 @@ export function pinTurnFiles(dataDir: string): TurnPins {
   const WORDING = pinnedCopy('wording.ts');
   const SCHEME_REFS = pinnedCopy('scheme-refs.ts');
   const HOOK_RUN = pinnedCopy('hook-run.ts');
+  pinnedCopy('command-box.ts');
   const TURN_WRAPPER = pinnedCopy('turn-wrapper.mjs');
   const POOL = pinnedCopy('mcp-pool.ts');
   /** The pool's code and every local file it imports, so a deploy that changes any of it starts a new pool. */
@@ -184,6 +186,8 @@ export function pinTurnFiles(dataDir: string): TurnPins {
     'citadel-shot',
     'citadel-stop',
     'citadel-stop.ts',
+    // The box a Taskmaster's commands run in (#2834).
+    'command-box',
   ]) {
     const source = join(import.meta.dirname, '..', 'tools', tool);
     if (existsSync(source)) cpSync(source, join(MCP_DIR, 'bin', tool));
@@ -664,7 +668,8 @@ export function coordinatorAccess(
   everyScheme: EveryScheme | null = null,
   openTickets: string[] | null = null,
   kit: string | null = null,
-): { addDirs: string[]; reads: ReadPlaces; settings: { permissions: { deny: string[]; allow: string[] }; autoMemoryDirectory?: string } } {
+  boxed = false,
+): { addDirs: string[]; writable: string[]; reads: ReadPlaces; settings: { permissions: { deny: string[]; allow: string[] }; autoMemoryDirectory?: string } } {
   const subdirs = (dir: string) => {
     try {
       return readdirSync(dir, { withFileTypes: true })
@@ -691,6 +696,7 @@ export function coordinatorAccess(
   return {
     // Adding the parent tickets/ folder also covers worktrees made after the turn starts.
     addDirs: [...roots, ...writable],
+    writable,
     // The same folders for the check that lets a read run where no rule can (src/taskmaster-reads.ts, #2814).
     reads: {
       dirs: [...roots, ...writable, ...readDirs, ...apps, ...HEALTH_FILES.map((f) => f.replace(/\/\*\*$/, ''))],
@@ -701,7 +707,7 @@ export function coordinatorAccess(
     settings: {
       permissions: {
         // `//` makes the path absolute. Edit rules also cover Write, NotebookEdit and Bash commands that write there.
-        deny: [...roots.map((d) => `Edit(/${d}/**)`), 'Bash(git * --output*)', ...READ_ONLY_EXCEPTIONS, ...envDenies([...readDirs, ...apps]), ...(everyScheme ? [`Read(/${join(everyScheme.keysDir, '*/contraption.key')})`] : [])],
+        deny: [...roots.map((d) => `Edit(/${d}/**)`), ...(boxed ? [] : ['Bash(git * --output*)', ...READ_ONLY_EXCEPTIONS]), ...envDenies([...readDirs, ...apps]), ...(everyScheme ? [`Read(/${join(everyScheme.keysDir, '*/contraption.key')})`] : [])],
         // The web tools ask by default (#210).
         // readDirs (the live data folder, mise's installs) and the contraptions' folders are readable but not added, so acceptEdits can't write there.
         allow: [
@@ -711,11 +717,11 @@ export function coordinatorAccess(
             .map((d) => `${d}/**`)
             .concat(HEALTH_FILES)
             .map((p) => `Read(/${p})`),
-          ...READ_ONLY_COMMANDS,
+          ...(boxed ? [] : READ_ONLY_COMMANDS),
           ...(minionsMemory ? [`Edit(/${minionsMemory}/**)`] : []),
           ...(kit ? modelTierRules(kit) : []),
-          ...readGit.flatMap((d) => READ_ONLY_GIT.map((c) => `Bash(git -C ${d} ${c})`)),
-          ...(repoDir ? GIT_FETCH.map((c) => `Bash(git -C ${repoDir} ${c})`) : []),
+          ...(boxed ? [] : readGit).flatMap((d) => READ_ONLY_GIT.map((c) => `Bash(git -C ${d} ${c})`)),
+          ...(repoDir && !boxed ? GIT_FETCH.map((c) => `Bash(git -C ${repoDir} ${c})`) : []),
         ],
       },
       ...(memoryDir ? { autoMemoryDirectory: memoryDir } : {}),
@@ -958,6 +964,8 @@ export interface LaunchPlan {
   spawn: { how: 'container'; wrapper: string[] } | { how: 'unit'; systemdRun: string[]; scope: string[]; wrapper: string[] } | { how: 'child'; wrapper: string[] } | { how: 'machine'; wrapper: string[] };
   /** The shared tool server the wrapper keeps up for this turn (src/pool-client.mjs); with it, `mcp.json` reaches the pool and `mcp-stdio.json` is the fallback. */
   pool?: PoolSpec;
+  /** A Taskmaster's commands run in this box (also in `files`, as box.json); the runner has its secret files looked for (listSecrets). */
+  box?: CommandBox;
 }
 
 /** Schemes (project ids) whose turns run with Claude Code's --exclude-dynamic-system-prompt-sections (#1188): the per-machine
@@ -975,9 +983,11 @@ export async function launchPlan(facts: TurnFacts): Promise<LaunchPlan> {
   const pin = join(dir, 'pin');
   const pinned = (file: string) => join(pin, basename(file));
   const node = join(pin, 'bin', TURN_NODE);
-  // Tool calls matching the merge asks or the project's approval rules wait for a person (threads only:
-  // a Taskmaster's access rules leave a merge to a card anyway, and an ask here would card its allowed reads too).
-  const rules = ticket.kind === 'coordinator' ? [] : [...new Set([...MERGE_ASKS, ...lines(project.approval_rules)])];
+  /** A Taskmaster's own commands run in a box instead of asking (#2834, src/command-box.ts). Claude Code here only: no other AI or machine takes one. */
+  const boxed = ticket.kind === 'coordinator' && !alt && !facts.machine && !!tmp;
+  // Tool calls matching the merge asks or the project's approval rules wait for a person. Not a Taskmaster's with no box:
+  // its access rules leave a merge to a card anyway, and an ask here would card its allowed reads too.
+  const rules = ticket.kind === 'coordinator' && !boxed ? [] : [...new Set([...MERGE_ASKS, ...lines(project.approval_rules)])];
   const args = [
     '-p',
     '--input-format',
@@ -1055,8 +1065,9 @@ export async function launchPlan(facts: TurnFacts): Promise<LaunchPlan> {
   const kit = pins.PIN_HAS.kit ? pinned(pins.KIT) : null;
   const access =
     ticket.kind === 'coordinator'
-      ? coordinatorAccess(project.repo_dir, facts.folders.tickets, sharedDir, memoryDir, project.id === GLOBAL_OWNER ? CHECKOUT : null, [facts.folders.data, join(homedir(), '.local/share/mise/installs')], project.id === GLOBAL_OWNER ? (facts.everyScheme ?? null) : null, facts.folders.openTickets ?? null, kit)
+      ? coordinatorAccess(project.repo_dir, facts.folders.tickets, sharedDir, memoryDir, project.id === GLOBAL_OWNER ? CHECKOUT : null, [facts.folders.data, join(homedir(), '.local/share/mise/installs')], project.id === GLOBAL_OWNER ? (facts.everyScheme ?? null) : null, facts.folders.openTickets ?? null, kit, boxed)
       : null;
+  const launcher = join(pin, 'bin', 'command-box');
   // Every PreToolUse check in one process (#1296); the kit's big-read guard rides it, so hooks.json leaves it out.
   const preToolUse = hookRunHooks(
     {
@@ -1067,6 +1078,7 @@ export async function launchPlan(facts: TurnFacts): Promise<LaunchPlan> {
       ...(kit ? { kit } : {}),
       ...(facts.cloudHelpers ? { cloud: true } : {}),
       ...(access ? { reads: access.reads } : {}),
+      ...(boxed ? { box: launcher } : {}),
     },
     pinned(pins.HOOK_RUN),
   );
@@ -1087,7 +1099,7 @@ export async function launchPlan(facts: TurnFacts): Promise<LaunchPlan> {
     }),
     mode: 0o444,
   });
-  const settings: { permissions: { deny: string[]; ask?: string[]; allow?: string[] }; autoMemoryDirectory?: string; hooks: object } & typeof LEAN_CONTEXT & typeof TURN_SETTINGS = {
+  const settings: { permissions: { deny: string[]; ask?: string[]; allow?: string[] }; autoMemoryDirectory?: string; hooks: object } & typeof LEAN_CONTEXT & typeof TURN_SETTINGS & { env?: Record<string, string> } = {
     hooks: { ...linkCheck, PreToolUse: preToolUse },
     ...LEAN_CONTEXT,
     ...TURN_SETTINGS,
@@ -1102,6 +1114,7 @@ export async function launchPlan(facts: TurnFacts): Promise<LaunchPlan> {
     settings.autoCompactWindow = TASKMASTER_COMPACT_WINDOW;
   }
   settings.permissions.allow = [...(settings.permissions.allow ?? []), ...Object.keys(servers).map((name) => `mcp__${name}`)];
+  if (boxed) settings.env = { CLAUDE_CODE_SHELL_PREFIX: launcher };
   // As a file: the Taskmaster's git rules (one per worktree) outgrew Linux's 128 KiB cap on one argument (E2BIG).
   const settingsText = JSON.stringify(settings);
   // Past Claude Code's cap the turn dies at launch with a bare "Settings file exceeds the 2MiB limit" (#661): say why instead.
@@ -1202,6 +1215,8 @@ export async function launchPlan(facts: TurnFacts): Promise<LaunchPlan> {
   // A side question only looks: its long waits never hand over to a server job that would wake the minion (#2813).
   if (facts.side) env.CITADEL_WAIT_HANDOVER = '0';
   const configDir = place.host ? claudeConfigDir(env) : place.configDir;
+  const box = boxed && access && tmp ? commandBox({ reads: access.reads, data: facts.folders.data, repo: project.repo_dir, own: [ticket.cwd, filesDir, ...access.writable], tmp, configDir, pin }) : undefined;
+  if (box) files.push({ name: 'box.json', text: JSON.stringify(box) });
   if (facts.machine) env = { ...machineEnv(env), COORDINATOR_MACHINE_TURN: '1' };
   let command = place.host ? facts.claudeBin : await resolveClaudeLater(facts.claudeBin);
   if (codex) {
@@ -1244,5 +1259,5 @@ export async function launchPlan(facts: TurnFacts): Promise<LaunchPlan> {
         ...(place.host && facts.unit ? { systemdRun: ['--user', '--collect', '--quiet', `--unit=${poolUnit}`, `--slice=${TASKMASTER_SLICE}`, '-p', 'ManagedOOMPreference=omit', '-p', 'UMask=0077', ...thpProps()] } : {}),
       }
     : undefined;
-  return { command, args, env, configDir, files, spawn, ...(pool ? { pool } : {}) };
+  return { command, args, env, configDir, files, spawn, ...(pool ? { pool } : {}), ...(box ? { box } : {}) };
 }

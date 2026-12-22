@@ -1,0 +1,132 @@
+// A Taskmaster's shell commands run without asking, each in a box the kernel keeps (tools/command-box, #2834, ADR 0057).
+// Here: what the box lets a command read and write, and the hook's answer. The rules it replaces matched a command's text,
+// so they had to card every loop and script; the box holds whatever the text says, so only what leaves the machine asks.
+import { execFile } from 'node:child_process';
+import { rename, writeFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { basename, join } from 'node:path';
+import type { HookResult } from './pre-tool-hook.ts';
+import type { ReadPlaces } from './taskmaster-reads.ts';
+import { under } from './tripwire-base.ts';
+import { lex } from './tripwire.ts';
+
+/** <turn>/box.json, as tools/command-box reads it. A folder not named here can't be read or written at all. */
+export interface CommandBox {
+  /** The oldest Landlock it will do with: 9 (Linux 7.1) covers unix sockets, and without that a script could ask systemd to run it outside. */
+  landlock: number;
+  /** Readable as they are: the system, the tools, and Claude Code's own shell start-up. */
+  system: string[];
+  /** Readable but for `closed` and the secret files under them (.env, contraption.key, .credentials). */
+  read: string[];
+  /** The command that finds those files. */
+  search: string[];
+  closed: string[];
+  write: string[];
+  /** Its scheme's repo's .git: `git fetch` may add objects and remote branches there. */
+  git: string | null;
+  /** Where Claude Code keeps sessions: this one's own kept output is readable. */
+  sessions: string;
+  /** Tools' caches go in its temp folder: ~/.cache is closed. */
+  cache: string;
+}
+
+/** The folders a turn's box is made from (launchPlan). */
+export interface BoxFolders {
+  reads: ReadPlaces;
+  /** The live data folder. */
+  data: string;
+  repo: string | null;
+  /** Its working, chat, shared and memory folders. */
+  own: (string | null)[];
+  tmp: string;
+  configDir: string;
+  pin: string;
+}
+
+const SYSTEM = ['/usr', '/bin', '/sbin', '/lib', '/lib64', '/etc', '/opt', '/proc', '/sys', '/dev', '/var/log'];
+/** Beside its closed folders: the databases with logins (coordinator.db) and transcripts (state.db) in them, which `citadel-db` reads, hiding secrets; and people's own folders. */
+const CLOSED = [...['coordinator.db', 'state.db'].flatMap((n) => ['', '-wal', '-shm'].map((s) => n + s)), 'people'];
+
+/**
+ * shortcut: not in node_modules, .git or target, which double the walk; add them if a real key ever sits in one.
+ */
+const search = (dirs: string[]) => ['find', '-H', ...dirs.filter((d) => !dirs.some((o) => o !== d && under(d, o))), ...'( -name node_modules -o -name .git -o -name target ) -prune -o ( -name .env -o -name .env.* -o -name contraption.key -o -name .credentials* ) -print0'.split(' ')];
+
+export function commandBox(f: BoxFolders): CommandBox {
+  const home = (p: string) => join(homedir(), p);
+  const read = [...new Set(f.reads.dirs)];
+  return {
+    landlock: 9,
+    system: [...SYSTEM, f.pin, ...['.local/bin', '.local/share/mise', '.config/mise', '.local/state/mise', '.gitconfig', '.config/git'].map(home), ...['shell-snapshots', 'rm-guard'].map((d) => join(f.configDir, d))],
+    read,
+    search: search(read),
+    closed: [...f.reads.closed, ...CLOSED.map((n) => join(f.data, n))],
+    write: [...new Set([...f.own, f.tmp].filter((d): d is string => !!d))],
+    git: f.repo && join(f.repo, '.git'),
+    sessions: join(f.configDir, 'projects'),
+    cache: join(f.tmp, '.cache'),
+  };
+}
+
+/** The flags with a value that `git`, and `gh pr`, take before their subcommand. */
+const VALUE = new Set(['-R', '--repo', '-C', '-c', '--git-dir', '--work-tree', '--namespace', '--exec-path', '--config-env']);
+/** `gh api` flags that send something; a plain GET, or a graphql query, only reads. */
+const SENDS = /^(-X|-f|-F|--method|--field|--raw-field|--input)/;
+
+/**
+ * Whether a command pushes, merges a pull request or writes through `gh api`: no box holds what happens on GitHub, so a
+ * person still sees a card. One inside a script's own text isn't seen.
+ */
+export function goesOut(command: string): boolean {
+  const words = lex(command, homedir()).map((t) => (t.kind === 'word' ? t.word.text : null));
+  return words.some((w, i) => {
+    if (w === null) return false;
+    // Up to the operator that ends this command.
+    const end = words.indexOf(null, i);
+    const args = words.slice(i + 1, end < 0 ? undefined : end) as string[];
+    /** The first word that is no flag, from `at` on. */
+    const sub = (at: number) => {
+      while (args[at]?.startsWith('-')) at += VALUE.has(args[at]) ? 2 : 1;
+      return args[at];
+    };
+    if (basename(w) === 'git') return sub(0) === 'push';
+    if (basename(w) !== 'gh') return false;
+    if (args[0] === 'pr') return sub(1) === 'merge';
+    if (args[0] !== 'api' || !args.some((a) => SENDS.test(a))) return false;
+    if (args.includes('graphql')) return args.some((a) => /mutation|@|^--input/.test(a));
+    return !/(^| )(-X ?|--method[ =])GET( |$)/.test(args.join(' '));
+  });
+}
+
+const boxed = JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'allow', permissionDecisionReason: "Citadel: it runs in this turn's box, which writes only in its own folders." } });
+
+/** The hook's answer to one raw call: allow a Bash command where boxes work (the turn's first call finds out), nothing otherwise. */
+export async function boxResult(stdin: string, launcher: string): Promise<HookResult> {
+  const call = JSON.parse(stdin) as { tool_name?: unknown; tool_input?: { command?: unknown } };
+  const command = call.tool_input?.command;
+  if (call.tool_name !== 'Bash' || typeof command !== 'string' || goesOut(command)) return {};
+  const works = await new Promise<boolean>((done) => execFile(launcher, ['--probe'], { timeout: 4000 }, (err) => done(!err)));
+  return works ? { stdout: boxed } : {};
+}
+
+/** How long one search serves the turns that start after it: it walks some 2 million files, 5 s warm and 30 s cold. */
+const SEARCH_MS = 10 * 60_000;
+const searches = new Map<string, { at: number; files: Promise<string[]> }>();
+
+/** Leave the secret files' list in the turn's folder, for its box to close. The launch doesn't wait: with no list yet, a command looks for itself. */
+export async function listSecrets(dir: string, box: CommandBox): Promise<void> {
+  const key = box.search.join('\n');
+  let last = searches.get(key);
+  if (!last || Date.now() - last.at > SEARCH_MS) {
+    const files = new Promise<string[]>((done, fail) => {
+      // It exits 1 for a folder that went meanwhile; only one cut short or never started has no list.
+      execFile('nice', box.search, { timeout: 120_000, maxBuffer: 1 << 26 }, (err, out) => (err && (err.killed || err.code !== 1) ? fail(err) : done(out.split('\0').filter(Boolean))));
+    });
+    last = { at: Date.now(), files };
+    searches.set(key, last);
+    files.catch(() => searches.delete(key));
+  }
+  const file = join(dir, 'box-secrets.json');
+  await writeFile(`${file}.new`, JSON.stringify(await last.files));
+  await rename(`${file}.new`, file);
+}

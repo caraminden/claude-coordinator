@@ -27,6 +27,7 @@ import { helpersOn } from './cloud-flakes.ts';
 import { CLOUD_HELPER_LINE, promptParts, promptText, type PromptSections, type TurnMachine } from './prompts.ts';
 import type { ServerTool } from './server-tools.ts';
 import { offSkills, pruneKit } from './skills.ts';
+import { listSecrets } from './command-box.ts';
 import { withoutBugLine } from './repeat-bugs.ts';
 import { copyPinned, launchPlan, turnPins, turnSettings, wrapperSpec, type EveryScheme } from './turn-launch.ts';
 import { secretEnv } from './secrets.ts';
@@ -351,6 +352,8 @@ export class TurnLaunches {
         claudeBin: f.worker ? this.d.claudeBin : await turnClaude(this.d.store, this.d.claudeBin),
         ...(f.side ? { side: true } : {}),
       });
+      // The .env and key files a Taskmaster's box closes: looked for beside the start, not before it.
+      if (plan.box) void listSecrets(dir, plan.box).catch(() => {});
       return { plan, dir, system, parts, context, pins, github, unit, reviewAt, refsSeq, hold: hold && { decision: hold, current } };
     } catch (err) {
       await rm(dir, { recursive: true, force: true });

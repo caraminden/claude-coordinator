@@ -1,0 +1,210 @@
+#!/bin/sh
+''':'
+[ -x /usr/bin/python3 ] && exec /usr/bin/python3 -ISWignore "$0" "$@"
+echo 'off: no python3 here' > "$(dirname "$(dirname "$(dirname "$0")")")/box-state"
+case $1 in --probe) exit 1 ;; *snapshot-zsh-*) exec zsh -c "$1" ;; esac
+exec bash -c "$1"
+'''
+"""A Taskmaster's shell commands, each in a box the Linux kernel keeps (Landlock; #2834, ADR 0057): it writes only in the
+folders its turn's box.json names, whatever a script does. Claude Code runs this as CLAUDE_CODE_SHELL_PREFIX, with the
+command as its one argument. Nothing is mounted and nothing is left on disk; what it starts stays in the box too.
+
+    command-box '<command>'   run it boxed (one of the turn's own hook commands: as it is)
+    command-box --probe       exit 0 when boxes can be made here, else 1
+
+Whether they can is settled once a turn, in <turn>/box-state. "off": commands run unboxed, and the turn's cards decide which
+(src/command-box.ts answers the hook). "on": a command whose box fails is not run at all, so none it let through ever runs loose.
+It sits in <turn>/pin/bin; box.json and settings.json are in <turn>, which no boxed command can write.
+"""
+import ctypes
+import json
+import os
+import re
+import subprocess
+import sys
+
+TURN = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+STATE = os.path.join(TURN, "box-state")
+SECRETS = os.path.join(TURN, "box-secrets.json")
+
+# linux/landlock.h
+READ_FILE, READ_DIR, WRITE_FILE, TRUNCATE, EXECUTE = 1 << 2, 1 << 3, 1 << 1, 1 << 14, 1
+MAKE_CHAR, MAKE_BLOCK, RESOLVE_UNIX = 1 << 6, 1 << 11, 1 << 16
+READ = READ_FILE | READ_DIR | EXECUTE
+# Everything from remove-dir (4) to make-sym (12), refer (13): what changes a folder.
+WRITE = WRITE_FILE | TRUNCATE | sum(1 << b for b in range(4, 14))
+ON_FILE = READ_FILE | WRITE_FILE | TRUNCATE | EXECUTE | RESOLVE_UNIX
+# It signals and dials (abstract sockets) only what runs in the same box.
+SCOPES = 1 | 2
+
+libc = ctypes.CDLL(None, use_errno=True)
+
+
+def syscall(number, *args):
+    got = libc.syscall(ctypes.c_long(number), *args)
+    if got < 0:
+        code = ctypes.get_errno()
+        raise OSError(code, os.strerror(code))
+    return got
+
+
+class Ruleset(ctypes.Structure):
+    _fields_ = [("fs", ctypes.c_uint64), ("net", ctypes.c_uint64), ("scoped", ctypes.c_uint64)]
+
+
+def once(path, text):
+    """Write the turn's own note at `path` unless another call did first."""
+    mine = f"{path}.{os.getpid()}"
+    with open(mine, "w") as f:
+        f.write(text)
+    try:
+        os.link(mine, path)
+    except FileExistsError:
+        pass
+    os.unlink(mine)
+
+
+def secret_files(search):
+    """The .env, key and login files under the folders it reads: as closed as they are to the Read tool. The server lists them
+    as the turn starts (listSecrets, src/command-box.ts); a command that comes before that list looks for itself."""
+    if not os.path.exists(SECRETS):
+        # find exits 1 for a folder it may not open or one that went meanwhile: what it did find still counts.
+        out = subprocess.run(search, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=90).stdout
+        once(SECRETS, json.dumps([os.fsdecode(p) for p in out.split(b"\0") if p]))
+    with open(SECRETS) as f:
+        # Real files: a link would hide the one it leads to.
+        return [os.path.realpath(p) for p in json.load(f)]
+
+
+def around(root, closed):
+    """`root` without the files in `closed`: itself when it holds none, else its entries, the same way; its folder only to list."""
+    inside = [c for c in closed if c.startswith(root + "/")]
+    if root in closed:
+        return
+    if not inside:
+        yield root, READ
+        return
+    yield root, READ_DIR
+    for name in os.listdir(root):
+        yield from around(os.path.join(root, name), inside)
+
+
+def apply(box, closed):
+    version = syscall(444, None, ctypes.c_size_t(0), ctypes.c_uint(1))
+    if version < box["landlock"]:
+        raise OSError(f"this kernel's Landlock is version {version}, and the box needs {box['landlock']}")
+    handled = READ | WRITE | (RESOLVE_UNIX if version >= 9 else 0)
+    attr = Ruleset(handled, 0, SCOPES if version >= 6 else 0)
+    ruleset = syscall(444, ctypes.byref(attr), ctypes.c_size_t(ctypes.sizeof(attr)), ctypes.c_uint(0))
+
+    def allow(path, access):
+        try:
+            fd = os.open(path, os.O_PATH | os.O_CLOEXEC)
+        except OSError:
+            return  # Not on this machine.
+        try:
+            access &= handled if os.path.isdir(path) else handled & ON_FILE
+            # struct landlock_path_beneath_attr is packed: u64 access, s32 fd.
+            rule = ctypes.create_string_buffer(access.to_bytes(8, sys.byteorder) + fd.to_bytes(4, sys.byteorder), 12)
+            syscall(445, ctypes.c_int(ruleset), ctypes.c_int(1), rule, ctypes.c_uint(0))
+        finally:
+            os.close(fd)
+
+    for path in box["system"]:
+        allow(path, READ)
+    for root in box["read"]:
+        for path, access in around(root, closed):
+            allow(path, access)
+    for path in ("/dev/null", "/dev/zero", "/dev/full", "/dev/tty", "/dev/ptmx", "/dev/pts"):
+        allow(path, READ_FILE | WRITE_FILE | TRUNCATE)
+    for path in box["write"]:
+        allow(path, (READ | WRITE | RESOLVE_UNIX) & ~(MAKE_CHAR | MAKE_BLOCK))
+    allow("/run/systemd/resolve", READ | RESOLVE_UNIX)
+    # `git fetch` in its scheme's repo: new objects and remote branches, never the index, HEAD, a branch or the config.
+    git = box.get("git")
+    if git and os.path.isdir(git):
+        head = os.path.join(git, "FETCH_HEAD")
+        remotes = [os.path.join(git, d) for d in ("refs/remotes", "logs/refs/remotes")]
+        for d in remotes:
+            os.makedirs(d, exist_ok=True)
+        os.close(os.open(head, os.O_WRONLY | os.O_CREAT | os.O_CLOEXEC, 0o644))
+        for path in [head, os.path.join(git, "objects"), os.path.join(git, "refs/tags"), *remotes]:
+            allow(path, READ | WRITE)
+    # What this session's own long outputs were kept in; the other sessions' transcripts beside it stay closed.
+    session = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+    if re.fullmatch(r"[\w-]+", session):
+        for name in os.listdir(box["sessions"]) if os.path.isdir(box["sessions"]) else []:
+            allow(os.path.join(box["sessions"], name, session, "tool-results"), READ)
+    if libc.prctl(38, 1, 0, 0, 0):  # PR_SET_NO_NEW_PRIVS
+        raise OSError("no_new_privs was refused")
+    syscall(446, ctypes.c_int(ruleset), ctypes.c_uint(0))
+    os.close(ruleset)
+
+
+def own_hooks():
+    """The turn's own hook commands, as its settings and its kit write them: they come through here too, and keep their notes in its folder."""
+    found = set()
+    kit = os.path.join(TURN, "pin", "kit")
+    for path in (os.path.join(TURN, "settings.json"), os.path.join(kit, "hooks", "hooks.json")):
+        try:
+            with open(path) as f:
+                events = json.load(f).get("hooks", {})
+        except (OSError, ValueError):
+            continue
+        for groups in events.values():
+            for command in (h.get("command", "") for g in groups for h in g.get("hooks", [])):
+                found.update((command, command.replace("${CLAUDE_PLUGIN_ROOT}", kit)))
+    return found
+
+
+def git_config(settings):
+    """Git settings for the command, after any the turn's env has: a fetch must not try what the box refuses."""
+    n = int(os.environ.get("GIT_CONFIG_COUNT") or 0)
+    for i, (key, value) in enumerate(settings, n):
+        os.environ[f"GIT_CONFIG_KEY_{i}"], os.environ[f"GIT_CONFIG_VALUE_{i}"] = key, value
+    os.environ["GIT_CONFIG_COUNT"] = str(n + len(settings))
+
+
+def boxes(box):
+    """Whether boxes can be made here, settled by the turn's first call: a child tries one."""
+    if not os.path.exists(STATE):
+        pid = os.fork()
+        if not pid:
+            try:
+                apply(box, box["closed"])
+                os._exit(0)
+            except BaseException as err:
+                sys.stderr.write(f"command-box: {err}\n")
+                os._exit(1)
+        once(STATE, "off" if os.waitpid(pid, 0)[1] else "on")
+    with open(STATE) as f:
+        return f.read().startswith("on")
+
+
+def main():
+    if len(sys.argv) != 2:
+        sys.exit("command-box: one command, as one argument")
+    command = sys.argv[1]
+    if command != "--probe" and command in own_hooks():
+        os.execv("/bin/sh", ["sh", "-c", command])
+    # The shell Claude Code took its snapshot of, which the command starts by reading.
+    shell = "zsh" if "/snapshot-zsh-" in command else "bash"
+    try:
+        with open(os.path.join(TURN, "box.json")) as f:
+            box = json.load(f)
+        box["read"] = [r for r in map(os.path.realpath, box["read"]) if os.path.exists(r)]
+        box["closed"] = [os.path.realpath(c) for c in box["closed"]]
+        on = boxes(box)
+        if command == "--probe":
+            sys.exit(0 if on else 1)
+        if on:
+            apply(box, [*box["closed"], *secret_files(box["search"])])
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as err:
+        sys.exit(f"command-box: the box could not start, so the command was not run ({err})")
+    if on:
+        git_config([("fetch.prune", "false"), ("gc.auto", "0"), ("maintenance.auto", "false")])
+        os.environ["XDG_CACHE_HOME"] = box["cache"]
+    os.execvp(shell, [shell, "-c", command])
+
+
+main()

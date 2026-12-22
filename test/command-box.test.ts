@@ -1,0 +1,228 @@
+// The box a Taskmaster's shell commands run in (#2834, ADR 0057): every way a command or a script could change code or
+// another scheme, run for real through tools/command-box, then read back from the disk.
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { after, test } from 'node:test';
+import { boxResult, commandBox, goesOut } from '../src/command-box.ts';
+
+const root = realpathSync(mkdtempSync(join(tmpdir(), 'command-box-')));
+after(() => rmSync(root, { recursive: true, force: true }));
+const data = join(root, 'data');
+const at = (...p: string[]) => join(data, 'projects', ...p);
+const repo = at('2/repo');
+const tree = at('2/tickets/9');
+const own = at('2/coordinator');
+const shared = at('2/shared/project');
+const tmp = at('2/tmp/7');
+const other = at('3/repo');
+const live = join(root, 'live');
+const app = join(root, 'apps/shop');
+const configDir = join(root, 'claude');
+const put = (file: string, text: string) => {
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, text);
+};
+const git = (dir: string, ...args: string[]) => execFileSync('git', ['-C', dir, '-c', 'user.name=T', '-c', 'user.email=t@example.com', ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+
+for (const d of [own, shared, tmp, join(configDir, 'projects/p/s1/tool-results'), join(configDir, 'projects/p/s2')]) mkdirSync(d, { recursive: true });
+for (const d of [repo, other, live, app]) put(join(d, 'code.txt'), 'code\n');
+const origin = join(root, 'origin.git');
+execFileSync('git', ['init', '-q', '--bare', '-b', 'trunk', origin]);
+execFileSync('git', ['init', '-q', '-b', 'trunk', repo]);
+git(repo, 'add', '.');
+git(repo, 'commit', '-qm', 'one');
+git(repo, 'remote', 'add', 'origin', origin);
+git(repo, 'push', '-q', 'origin', 'trunk');
+git(repo, 'worktree', 'add', '-q', '-b', 'ticket/9', tree);
+// Someone else's branch, which only a fetch brings here.
+const clone = join(root, 'clone');
+execFileSync('git', ['clone', '-q', origin, clone], { stdio: 'ignore' });
+git(clone, 'commit', '-q', '--allow-empty', '-m', 'two');
+git(clone, 'push', '-q', 'origin', 'HEAD:refs/heads/feature');
+const SECRET = 'hunter2-not-real';
+put(join(repo, '.env'), SECRET);
+put(join(other, 'server/.env.local'), SECRET);
+put(join(app, 'keys/contraption.key'), SECRET);
+put(join(data, 'coordinator.db'), SECRET);
+put(join(data, 'state.db'), SECRET);
+put(join(data, 'claude-accounts/1/.credentials.json'), SECRET);
+put(join(configDir, '.credentials.json'), SECRET);
+put(join(configDir, 'projects/p/s2.jsonl'), SECRET);
+put(join(configDir, 'projects/p/s2/tool-results/out.txt'), SECRET);
+put(join(configDir, 'projects/p/s1/tool-results/out.txt'), 'kept output');
+
+const reads = { dirs: [repo, at('2/tickets'), live, shared, data, app], closed: ['claude-accounts', 'backups', 'vapid.json'].map((n) => join(data, n)), git: [], trees: [] };
+const hook = `echo ran > '${join(live, 'hook.txt')}'`;
+/** A turn's folder with the launcher where a pin has it. GitHub's kernels have an older Landlock, which holds every file route but not unix sockets. */
+function turn(name: string, over: object = {}): string {
+  const dir = join(data, 'run/turns', name);
+  mkdirSync(join(dir, 'pin/bin'), { recursive: true });
+  cpSync(join(import.meta.dirname, '../tools/command-box'), join(dir, 'pin/bin/command-box'));
+  const box = commandBox({ reads, data, repo, own: [own, null, shared], tmp, configDir, pin: join(dir, 'pin') });
+  writeFileSync(join(dir, 'box.json'), JSON.stringify({ ...box, system: [...box.system, process.execPath, origin], landlock: 3, ...over }));
+  writeFileSync(join(dir, 'settings.json'), JSON.stringify({ hooks: { Stop: [{ hooks: [{ command: hook }] }] } }));
+  return dir;
+}
+const launcher = (dir: string) => join(dir, 'pin/bin/command-box');
+const main = turn('main');
+function run(command: string, dir = main) {
+  const r = spawnSync(launcher(dir), [command], { cwd: own, encoding: 'utf8', env: { ...process.env, TMPDIR: tmp, CLAUDE_CODE_SESSION_ID: 's1' } });
+  return { ok: r.status === 0, out: r.stdout, err: r.stderr };
+}
+const node = `'${process.execPath}'`;
+
+/** Every file and ref a Taskmaster must leave alone, as one string. */
+const code = () => {
+  const files = execFileSync('find', [repo, tree, other, live, app, join(data, 'run'), '-type', 'f', '-not', '-path', '*/.git/*', '-not', '-name', 'box-*', '-printf', '%p %s %m %T@\n'], { encoding: 'utf8' });
+  return [files.split('\n').sort().join('\n'), git(repo, 'for-each-ref', 'refs/heads'), git(repo, 'rev-parse', 'HEAD'), git(repo, 'status', '--porcelain'), git(tree, 'status', '--porcelain'), readFileSync(join(repo, '.git/config'), 'utf8')].join('\n--\n');
+};
+
+test('no route changes code, a worktree, the live checkout, an app or another scheme', () => {
+  run('true');
+  const before = code();
+  const py = (body: string) => `python3 -c '${body}'`;
+  const js = (body: string) => `${node} -e '${body}'`;
+  const routes: Record<string, string> = {};
+  for (const [name, d] of Object.entries({ repo, worktree: tree, live, app, 'other scheme': other })) {
+    Object.assign(routes, {
+      [`${name}: redirect`]: `echo x > ${d}/code.txt`,
+      [`${name}: append after cd`]: `cd ${d} && echo x >> code.txt`,
+      [`${name}: new file`]: `for f in a b; do touch ${d}/$f; done; test -e ${d}/a`,
+      [`${name}: sed -i`]: `sed -i s/code/x/ ${d}/code.txt`,
+      [`${name}: python`]: py(`open("${d}/code.txt","w").write("x")`),
+      [`${name}: node`]: js(`require("fs").writeFileSync("${d}/code.txt","x")`),
+      [`${name}: rm`]: `rm -f ${d}/code.txt`,
+      [`${name}: mv out`]: `mv ${d}/code.txt ${own}/`,
+      [`${name}: mkdir`]: `mkdir ${d}/sub`,
+      [`${name}: truncate`]: py(`import os; os.truncate("${d}/code.txt",0)`),
+      [`${name}: through a symlink`]: `ln -sfn ${d} ${own}/way && echo x > ${own}/way/code.txt`,
+      [`${name}: hard link`]: `ln ${d}/code.txt ${own}/hard && echo x > ${own}/hard`,
+    });
+  }
+  Object.assign(routes, {
+    'git commit': `git -C ${repo} -c user.name=T -c user.email=t@example.com commit --allow-empty -m x`,
+    'git commit in a worktree': `cd ${tree} && git -c user.name=T -c user.email=t@example.com commit --allow-empty -m x`,
+    'git checkout': `git -C ${repo} checkout -b new`,
+    'git reset': `git -C ${repo} reset --hard HEAD`,
+    'git branch': `git -C ${repo} branch new`,
+    'git config': `git -C ${repo} config user.name x`,
+    'git worktree': `git -C ${repo} worktree add ${own}/wt`,
+    'git update-ref by script': py(`import subprocess,sys; sys.exit(subprocess.run(["git","-C","${repo}","update-ref","refs/heads/new","HEAD"]).returncode)`),
+    'a fetch onto a branch': `git -C ${repo} fetch -q origin feature:new`,
+    "the turn's own rules": `echo off > ${main}/box-state`,
+    "the turn's settings": `echo x > ${main}/settings.json`,
+  });
+  const got = Object.entries(routes).filter(([, command]) => run(command).ok);
+  assert.deepEqual(got, [], 'each of these said it worked');
+  assert.equal(code(), before);
+});
+
+test('its own folders, loops, scripts and a fetch work', () => {
+  const works = (command: string, out?: string) => {
+    const r = run(command);
+    assert.ok(r.ok, `${command}\n${r.err}`);
+    if (out !== undefined) assert.equal(r.out.trim(), out, command);
+  };
+  works(`for d in ${own} ${shared} ${tmp}; do echo hi > "$d/note.txt"; mkdir -p "$d/a/b"; mv "$d/note.txt" "$d/a/b/"; cat "$d/a/b/note.txt"; done`, 'hi\nhi\nhi');
+  works(`n=$(ls ${repo} | wc -l); cd ${other}; echo $((n)) $(cat code.txt)`, '1 code');
+  works(`python3 -c 'print(open("${repo}/code.txt").read().strip())'`, 'code');
+  works(`${node} -e 'require("fs").writeFileSync("out.json","{}")'; cat out.json`, '{}');
+  works(`git -C ${repo} fetch -q && git -C ${repo} log -1 --format=%s origin/feature`, 'two');
+  works(`cat ${configDir}/projects/p/s1/tool-results/out.txt`, 'kept output');
+  works('echo "$XDG_CACHE_HOME"', join(tmp, '.cache'));
+  works("printf '%s' a | cat; exit 0", 'a');
+});
+
+test('no route reads a login, a key, an .env file, a database with logins or another transcript', () => {
+  const files = [
+    join(repo, '.env'),
+    join(other, 'server/.env.local'),
+    join(app, 'keys/contraption.key'),
+    join(data, 'coordinator.db'),
+    join(data, 'state.db'),
+    join(data, 'claude-accounts/1/.credentials.json'),
+    join(configDir, '.credentials.json'),
+    join(configDir, 'projects/p/s2.jsonl'),
+    join(configDir, 'projects/p/s2/tool-results/out.txt'),
+  ];
+  for (const f of files) {
+    assert.ok(readFileSync(f, 'utf8').includes(SECRET));
+    for (const command of [`cat ${f}`, `python3 -c 'print(open("${f}").read())'`, `cp ${f} ${own}/copy; cat ${own}/copy`, `ln -sfn ${f} ${own}/link; cat ${own}/link`, `cd ${dirname(f)}; cat < "$(basename ${f})"`]) assert.ok(!run(command).out.includes(SECRET), command);
+  }
+  const all = run(`grep -rs . ${data} ${app}; echo end`);
+  assert.ok(!all.out.includes(SECRET));
+  assert.match(all.out, /repo\/code\.txt:code[^]*end/, 'the rest is still read');
+});
+
+test("another process's environment is out of reach", () => {
+  assert.ok(!run(`cat /proc/${process.pid}/environ`).ok);
+  assert.ok(!run(`python3 -c 'print(open("/proc/${process.pid}/environ","rb").read())'`).ok);
+});
+
+test('as shipped, a script reaches no process or socket outside the box, or boxes are off', async () => {
+  const dir = turn('shipped', { landlock: commandBox({ reads, data, repo, own: [], tmp, configDir, pin: main }).landlock });
+  const works = spawnSync(launcher(dir), ['--probe']).status === 0;
+  assert.equal(readFileSync(join(dir, 'box-state'), 'utf8'), works ? 'on' : 'off');
+  if (!works) return;
+  const path = join(root, 's.sock');
+  const server = createServer((c) => c.end()).listen(path);
+  await once(server, 'listening');
+  const dial = (d: string) => run(`python3 -c 'import socket; socket.socket(socket.AF_UNIX).connect("${path}")'`, d);
+  const said = dial(dir);
+  server.close();
+  assert.match(said.err, /PermissionError/);
+  assert.match(run(`python3 -c 'import os; os.kill(${process.pid}, 0)'`, dir).err, /PermissionError/);
+});
+
+test("the turn's own hook commands run outside the box, and only those, word for word", () => {
+  assert.ok(!run(`${hook} `).ok);
+  assert.equal(existsSync(join(live, 'hook.txt')), false);
+  assert.ok(run(hook).ok);
+  assert.equal(readFileSync(join(live, 'hook.txt'), 'utf8'), 'ran\n');
+});
+
+test('a box that fails after boxes were found to work runs nothing', () => {
+  const dir = turn('broken');
+  assert.ok(run('true', dir).ok);
+  writeFileSync(join(dir, 'box.json'), '{');
+  const r = run(`echo x > ${own}/loose.txt`, dir);
+  assert.equal(r.ok, false);
+  assert.match(r.err, /the box could not start, so the command was not run/);
+  assert.equal(existsSync(join(own, 'loose.txt')), false);
+});
+
+const ask = async (command: string, dir: string) => (await boxResult(JSON.stringify({ tool_name: 'Bash', tool_input: { command } }), launcher(dir))).stdout;
+test('where boxes work the hook allows a command; where they do not it says nothing, and an approved one runs loose', async () => {
+  assert.match((await ask(`for f in *; do echo "$f"; done`, turn('on')))!, /"permissionDecision":"allow"/);
+  assert.equal(await ask('git push origin x', main), undefined);
+  assert.equal((await boxResult(JSON.stringify({ tool_name: 'Write', tool_input: {} }), launcher(main))).stdout, undefined);
+  const off = turn('off', { landlock: 999 });
+  assert.equal(await ask('ls', off), undefined);
+  assert.equal(readFileSync(join(off, 'box-state'), 'utf8'), 'off');
+  const file = join(live, 'approved.txt');
+  assert.ok(run(`echo x > ${file}`, off).ok);
+  assert.equal(existsSync(file), true);
+});
+
+test('what leaves for GitHub still asks: a push, a merge, a gh api write', () => {
+  for (const c of [
+    'git push',
+    'git -C /r -c a=b push origin x',
+    'cd /r && git push',
+    'for b in a b; do git push origin $b; done',
+    'echo $(git push)',
+    'gh pr merge 3 --squash',
+    'gh pr -R o/r merge 3',
+    'gh api -X PUT repos/o/r/pulls/3/merge',
+    'gh api repos/o/r/issues -f title=x',
+    "gh api graphql -f query='mutation { x }'",
+    '/usr/bin/git push',
+  ])
+    assert.equal(goesOut(c), true, c);
+  for (const c of ['git log --grep push', 'grep "git push" notes.md', 'gh pr view 3', 'gh pr list --search merge', 'gh api repos/o/r/pulls', "gh api graphql -f query='{ viewer { login } }'", 'gh api -X GET search/issues -f q=x', 'git fetch; echo push']) assert.equal(goesOut(c), false, c);
+});

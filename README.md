@@ -196,6 +196,7 @@ uses the built-in `node:sqlite`. Nothing in `src/` imports a package: the devDep
 | `src/mcp-lookup.ts` | MCP tools that look things up: definitions and handlers (searches, artifacts, machines and their jobs, usage) |
 | `src/mcp-types.ts` | Types only: the API answers and requests `src/mcp.ts`'s tools read (#1799) |
 | `src/approvals.ts` | Approval rules, plugin folders, and the Approve / Deny cards |
+| `src/command-box.ts`, `tools/command-box` | The box a Taskmaster's shell commands run in (Landlock): what it may read and write, the hook's answer, and the launcher (#2834, ADR 0057) |
 | `src/taskmaster-cards.ts` | A Taskmaster's approval cards: the 2-minute hold, the cards it carried on without, and Allow always |
 | `src/inbox.ts`, `public/inbox.js` | The Needs-you inbox: a scheme's open cards and ready/try minions, as a strip at the top of the minions list |
 | `src/memory.ts` | Semantic memory (#331): the memory_chunks table, the background indexer (each person's message with the final reply, and minions' titles and notes; never tool output or person notes) and search by meaning behind `/api/projects/:project/memory` and the `search_memory` MCP tool |
@@ -773,7 +774,8 @@ Headless turns can't show a permission prompt, so every minion runs in
 `bypassPermissions`: full access as the service user. What would still prompt
 goes to the `approve` tool (below), which shows a card only for a tripwire ask
 or a scheme's approval rules and denies anything else. A Taskmaster runs under access
-rules instead, and what they don't settle shows a card in its chat (#2762, ADR 0053).
+rules instead, and what they don't settle shows a card in its chat (#2762, ADR 0053);
+its shell commands run in a box and mostly don't ask (#2834, ADR 0057).
 
 **Needs approval (Minion rules).** A scheme can list Claude Code permission rules, such as
 `Bash(gh pr merge:*)` or `mcp__*__merge_pull_request`, in the "Needs approval" list on the "Minion rules"
@@ -815,11 +817,15 @@ under Settings, "Minion rules", "Taskmaster runs without asking"; a chain, a `$(
 a program that runs another, a flag that could make it run one, a merge and whatever the scheme's approval rules name
 never get one. The scheme's list above doesn't otherwise apply to it, a deny rule
 still denies, and a tripwire block is refused, never carded.
-A shell call that only reads never gets that far (#2814, `src/taskmaster-reads.ts`): the
-turn's own hook reads the whole call, and allows it when every part of a pipe or `;` chain is a known read
-(`sed -n`, `git grep`, `awk`) of folders the rules above already open. What it can't follow
-(a loop, a `$(…)`, a variable, a folder outside those) goes to the rules and a card as before. The Read
-tool gets the same check, so a Taskmaster opens long output its own session saved without a card.
+A Taskmaster's shell command mostly never gets that far (#2834, ADR 0057): each runs in a box the kernel keeps
+(`tools/command-box`, Landlock), which writes only in the Taskmaster's own folders, whatever a script does, and reads no
+login, key or `.env` file. So the turn's hook (`src/command-box.ts`) allows loops, scripts and `$(…)` as they
+are; `git push`, `gh pr merge`, a writing `gh api` call and what the scheme's approval rules name still ask. `git fetch` works in
+the scheme's repo; `systemctl --user` doesn't reach out of the box (`host_check` does). Where the kernel can't make a box, the turn goes back to
+cards, and only a call that just reads skips one: the hook reads the whole call (#2814,
+`src/taskmaster-reads.ts`) and allows it when every part of a pipe or `;` chain is a known read (`sed -n`, `git grep`,
+`awk`) of folders the rules above already open. The Read tool gets that check too, so a Taskmaster opens long output its
+own session saved without a card.
 
 An `rm` in a minion's own scratch folder doesn't put a card up either (#2828, `src/scratch.ts`). Claude Code asks
 about `rm -rf $O/$j` every time, because a variable may be empty. When that path is a full one in the minion's `$TMPDIR`

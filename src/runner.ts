@@ -3867,8 +3867,8 @@ export class Runner {
     if (out.authFailed) {
       const key = turn!.account === API_ACCOUNT;
       const what = `${this.store.getUser(turn!.person!)?.name ?? 'This person'}'s ${key ? 'API key stopped working' : 'Claude sign-in expired'}`;
-      const text = lost?.ceilingUntil
-        ? `${what}, and their ${key ? '' : 'other '}Claude accounts are past the usage ceiling they set, so this turn stops here. One is back under it at ${clockTime(lost.ceilingUntil)}: send a message then to carry on, or ${key ? 'add the key' : 'link the account'} again in Settings → Your account → Claude.`
+      const text = lost?.pastCeiling
+        ? `${what}, and their ${key ? '' : 'other '}Claude accounts are past the usage ceiling they set, so this turn stops here. Send a message to carry on: it starts once one has room under the ceiling, or once you ${key ? 'add the key' : 'link the account'} again in Settings → Your account → Claude.`
         : `${what}. Link Claude again in Settings → Your account → Claude; their messages wait until then.`;
       this.emit(ticketId, 'note', { text });
     }

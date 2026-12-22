@@ -124,10 +124,10 @@ export function isAuthFailure(text: string): boolean {
   return /\b401\b|authentication_error|invalid (x-)?api[ -]key|invalid bearer token|oauth token (has )?(expired|revoked)|token (has )?expired|please run \/login|failed to authenticate|cannot be renewed|reached its time limit|claude auth login/i.test(text);
 }
 
-/** Where a turn whose sign-in or key stopped working moves on to, if anywhere, and when the person's own usage ceiling lifts if that is what stops it (#2791). */
+/** Where a turn whose sign-in or key stopped working moves on to, if anywhere, and whether the person's own usage ceiling is what stops it (#2791). */
 export interface SignInLost {
   next: { n: number; label: string } | null;
-  ceilingUntil: number | null;
+  pastCeiling: boolean;
 }
 
 /** Most Claude accounts one person may link (#779): each is its own config folder, so its own sign-in. */
@@ -974,7 +974,7 @@ export class ClaudeLink {
     const p = set && this.pick(uid, set);
     // Unlike limited(), one still at its limit will do: the turn waits out that limit there, with nothing for the person to do.
     const next = set && this.moveTo(uid, set, p);
-    return { next: next && { n: next.n, label: this.label(uid, next) }, ceilingUntil: p?.why === 'ceiling' ? p.until! : null };
+    return { next: next && { n: next.n, label: this.label(uid, next) }, pastCeiling: p?.why === 'ceiling' };
   }
 
   /** The lowest account number free for a new link, or null at MAX_ACCOUNTS. */

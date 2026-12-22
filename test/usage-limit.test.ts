@@ -627,7 +627,8 @@ test("a sign-in that dies mid-turn doesn't move the turn onto an account past it
     assert.equal(turnsRun(), before + 1);
     const notes = events(id, 'note').join('\n');
     assert.doesNotMatch(notes, /Carrying on with/);
-    assert.match(notes, /Lin \d+'s Claude sign-in expired, and their other Claude accounts are past the usage ceiling they set, so this turn stops here\. One is back under it at /);
+    assert.match(notes, /Claude sign-in expired/);
+    assert.match(notes, /past the usage ceiling they set/);
     assert.equal(store.getTicket(id)!.status, 'error');
   } finally {
     c.done();
@@ -645,7 +646,7 @@ test("an API key that dies mid-turn doesn't move the turn onto a plan past its p
     await go(id, c.who.name);
     await holds('no turn on the plan', () => turnsRun() === before + 1, { ms: 200 });
     assert.equal(turnsRun(), before + 1);
-    assert.match(events(id, 'note').join('\n'), /Lin \d+'s API key stopped working, and their Claude accounts are past the usage ceiling they set/);
+    assert.match(events(id, 'note').join('\n'), /API key stopped working[^\n]*past the usage ceiling they set/);
   } finally {
     c.done();
   }

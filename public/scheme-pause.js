@@ -193,6 +193,8 @@ export function catchUpCard(eventId, c) {
   const repeats = c.runs.some((r) => !r.once);
   const nothing = !c.runs.length && !n && !c.cards.length && !c.resumes.length && !c.kit;
   const project = /** @type {NonNullable<typeof view>} */ (view).projectId;
+  /** @param {{ number: number | null, title: string }} m @param {string} at @param {import('./base.js').Child[]} more */
+  const row = (m, at, ...more) => h('a', { class: 'catchup-card', href: `#/p/${project}${m.number == null ? '' : `/t/${m.number}`}${at}` }, h('b', {}, m.number == null ? m.title : `#${m.number} ${m.title}`), ...more, icon('forward'));
   return h(
     'div',
     { class: 'recap catchup' },
@@ -213,25 +215,10 @@ export function catchUpCard(eventId, c) {
     group('Messages that arrived, delivered on Resume', c.messages.map(heldFor), 'chats'),
     group(
       'Cards that wait on people again',
-      c.cards.map((card) =>
-        h(
-          'a',
-          { class: 'catchup-card', href: `#/p/${project}${card.number == null ? '' : `/t/${card.number}`}?e=${card.event}` },
-          h('b', {}, card.number == null ? card.title : `#${card.number} ${card.title}`),
-          card.to ? h('span', { class: 'muted' }, `for ${card.to}`) : null,
-          card.at > c.from ? toneChip('info', 'New') : null, // asked during the pause; the rest waited before it
-          icon('forward'),
-        ),
-      ),
+      // New: asked during the pause; the rest waited before it.
+      c.cards.map((card) => row(card, `?e=${card.event}`, card.to ? h('span', { class: 'muted' }, `for ${card.to}`) : null, card.at > c.from ? toneChip('info', 'New') : null)),
       'cards',
     ),
-    group(
-      'Also held',
-      [
-        ...c.resumes.map((m) => hueRow({ hue: 'running' }, m.number == null ? h('b', {}, m.title) : h('a', { href: `#/p/${project}/t/${m.number}` }, `#${m.number} ${m.title}`), h('span', { class: 'pause-why' }, 'Its wait or retry came due during the pause, so it carries on now.'))),
-        ...(c.kit ? [hueRow({ hue: 'held' }, h('b', {}, 'Kit sync'), h('span', { class: 'pause-why' }, 'New shared skills arrive with the next sync.'))] : []),
-      ],
-      'held things',
-    ),
+    group('Also held', [...c.resumes.map((m) => row(m, '', h('span', { class: 'muted' }, 'carries on now'))), ...(c.kit ? [hueRow({ hue: 'held' }, h('b', {}, 'Kit sync'), h('span', { class: 'pause-why' }, 'New shared skills arrive with the next sync.'))] : [])], 'held things'),
   );
 }

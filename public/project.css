@@ -86,7 +86,7 @@ button.nav-item.add { width: 100%; text-align: left; background: none; border: 0
 .scheme-paused > .scheme-hide { color: var(--held); font-size: 1em; font-weight: 600; }
 /* The pages' own headers stick below it: they already leave --banner-h. */
 .scheme-is-paused { --banner-h: 3rem; }
-.pause-bar { position: sticky; top: calc(var(--top-inset) + 0.5rem); z-index: 5; display: flex; align-items: center; gap: 0.5rem; box-sizing: border-box; height: 2.5rem; margin: -0.6rem 0 0.6rem; padding: 0 0.4rem 0 0.75rem; border: 1px solid color-mix(in srgb, var(--held) 35%, var(--line)); border-radius: 8px; background: color-mix(in srgb, var(--held) 10%, var(--panel)); box-shadow: 0 0 0 3px var(--bg), 0 -0.5rem 0 var(--bg); font-size: 0.9em; }
+.pause-bar { position: sticky; top: calc(var(--top-inset) + 0.5rem); z-index: 5; display: flex; align-items: center; gap: 0.5rem; box-sizing: border-box; height: 2.5rem; margin: -0.6rem 0 0.6rem; padding: 0 0.4rem 0 0.75rem; border: 1px solid color-mix(in srgb, var(--held) 35%, var(--line)); border-radius: 8px; background: color-mix(in srgb, var(--held) 10%, var(--panel)); box-shadow: 0 0 0 3px var(--bg), 0 -0.5rem 0 3px var(--bg); font-size: 0.9em; }
 .pause-bar > .icon { flex: none; color: var(--held); }
 .pause-bar-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pause-bar-text .wide-only { color: var(--muted); }

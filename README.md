@@ -824,7 +824,8 @@ about `rm -rf $O/$j` every time, because a variable may be empty. When that path
 for every value the call gives those variables, the turn's hook rewrites it to `rm -rf ${O:?}/${j:?}` (and the variables
 those values are made of), which stops on an empty one and isn't asked about. It allows nothing itself: the ask and deny
 rules judge the rewritten call, and a tripwire block still wins. What it can't tell goes on as it was: a path that counts
-on a `cd`, an `rm "$D"` whose `D` an earlier `if` or `&&` may have left unset (it did nothing, and a guard would stop the call), a variable set any other way than `D=x` or `for D in x` (`read D`, `D+=x`), a call with `eval`, `source` or
+on a `cd`, an `rm "$D"` whose `D` an earlier `if` or `&&` may have left unset (it did nothing, and a guard would stop
+the call), a variable set any other way than `D=x` or `for D in x` (`read D`, `D+=x`), a call with `eval`, `source` or
 `ln`, a link that is there already, and `..`.
 
 **Tripwire.** Every turn, Taskmaster or minion in any scheme, gets a `PreToolUse`

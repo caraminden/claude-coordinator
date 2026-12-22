@@ -652,14 +652,19 @@ test('its owner adds, clones and takes out folders from the page; the agent writ
   const hints = await call(`/api/machines/${machine.id}/folders/suggest`);
   assert.deepEqual(hints.paths, [join(home, 'repo-b')], 'the git repos it found');
 
+  // A minion's folder card failed half way on this PC: what its owner now adds on the page isn't Citadel's to finish (#2793).
+  const store = new Store(join(s.data, 'coordinator.db'));
+  const adds = () => store.getSetting<Record<string, string[]>>('folder_adds');
+  const scheme = store.createProject('Peek', null, machine.owner_id);
+  const add = `${machine.id}:${scheme.id}`;
+  store.setSetting('folder_adds', { [add]: [] });
   const added = await call(`/api/machines/${machine.id}/folders`, { path: join(home, 'repo-a') }, 'POST');
   assert.deepEqual([added.name, added.machine.workspaces.map((w: { name: string }) => w.name)], ['repo-a', ['repo-a']], 'the answer carries the row with the folder in it');
   assert.equal(readFileSync(config, 'utf8'), `${kept.slice(0, -3)},\n    "workspaces": {\n      "repo-a": { "path": ${JSON.stringify(join(home, 'repo-a'))} }\n    }\n}\n`, 'only the new entry is written');
   const refused = await s.call(`/api/machines/${machine.id}/folders`, { path: join(home, 'nowhere') }, 'POST');
   assert.equal(refused.status, 422);
   assert.match(String((refused.data as { error: string }).error), /does not exist on this computer/);
-  const store = new Store(join(s.data, 'coordinator.db'));
-  const scheme = store.createProject('Peek', null, machine.owner_id);
+  assert.deepEqual(adds()?.[add], ['repo-a']);
   const ticket = store.createTicket({ project_id: scheme.id, kind: 'ticket', title: 'A minion', permission_mode: 'default', created_by: 'Cara' });
   const minion = await s.as({ token: agentToken(s.data, ticket.id) })(`/api/machines/${machine.id}/folders`, { path: join(home, 'repo-b') }, 'POST');
   assert.equal(minion.status, 403, "a minion can't add one");
@@ -794,6 +799,7 @@ test('its owner adds, clones and takes out folders from the page; the agent writ
     return r.workspaces.some((w) => w.name === 'peek-auras') && !r.folder_clone && r;
   });
   assert.equal(cloned.workspaces.find((w) => w.name === 'peek-auras')!.path, there);
+  await until("the page's clone to count as its owner's", () => adds()?.[add]?.includes('peek-auras'));
   // A clone still running holds up nothing: an add is answered meanwhile, then the clone lands.
   const mandate = store.createProject('Mandate', null, machine.owner_id);
   store.setProjectUpstream(mandate.id, 'https://github.com/caraminden/mandate', null);

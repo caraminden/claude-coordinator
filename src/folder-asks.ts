@@ -107,7 +107,7 @@ const setBegun = (app: Pick<App, 'store'>, k: string, listed: string[] | null) =
 };
 
 /**
- * Its owner added this folder by its path on the page: no add Citadel began there may take it for its own.
+ * Its owner added this folder on the page, by its path or its Clone button: no add Citadel began there may take it for its own.
  * shortcut: a folder written into machine-agent.json by hand after a clone's answer was lost still looks like Citadel's, and gets the tasks it lacks.
  */
 export function handListed(app: Pick<App, 'store'>, machineId: number, name: string) {

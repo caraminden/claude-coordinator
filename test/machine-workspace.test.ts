@@ -90,6 +90,9 @@ test('the config keeps good workspaces and tasks and says what it left out', () 
   assert.match(problems, /typo: "git_sync" must be true or false, so it is off/);
   assert.deepEqual(loadConfig(join(root, 'none.json')), { workspaces: new Map(), servers: new Map(), programs: new Map(), problems: [], screenLock: null, screenshots: false, jobs: null });
   assert.match(loadConfig(seed + '/readme.txt').problems[0], /JSON/);
+  // The app unticks folders missing from a report only when the config was read (#2793).
+  const read = (file: string) => new WorkspaceHost({ configFile: file, jobsDir: join(root, 'jobs') }).summary().config_read;
+  assert.deepEqual([read(configFile), read(join(root, 'none.json')), read(seed + '/readme.txt')], [true, false, false]);
   assert.equal(expand('%Home%/x', { HOME: '/h' }), '/h/x');
   assert.throws(() => expand('%NOPE%', {}), /NOPE is not set/);
 });

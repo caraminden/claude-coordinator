@@ -250,7 +250,7 @@ export interface FableMeter {
   weekUsd: number | null;
   /** capPct of weekUsd, the Citadel-wide cap in dollars. */
   capUsd: number | null;
-  /** Fable spend has reached the cap: the Taskmaster starts Fable tiers on Opus high until it drops below. */
+  /** Fable spend has reached the cap: the Taskmaster tells a person who asks for Fable. */
   over: boolean;
 }
 
@@ -259,7 +259,7 @@ export function fableCapPct(store: Store): number {
   return typeof v === 'number' && v >= 0 && v <= 100 ? v : FABLE_CAP_DEFAULT;
 }
 
-/** The Fable meter for the whole Citadel (#1061; Josh, 2026-11-19: overall in API dollars, past the cap Fable tiers start on Opus high). */
+/** The Fable meter for the whole Citadel (#1061; Josh, 2026-11-19: overall in API dollars, past the cap the Taskmaster says so to whoever asks for Fable). */
 export function fableMeter(store: Store, now = Date.now()): FableMeter {
   const capPct = fableCapPct(store);
   const usd = store.fableSpend(now - COST_DAYS * 86400_000);

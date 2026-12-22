@@ -719,7 +719,7 @@ export const SONNET_MODEL = 'claude-sonnet-5-6';
 
 /**
  * Model and effort for a ticket's turns: its own choice (composer or update_ticket) first, then the
- * Taskmaster pin (Opus 5.6 at high by its full id, so a change in Claude Code's defaults never moves it; the bare `opus` alias
+ * Taskmaster pin (Opus 5.6 at medium (Cara, 2026-12-21, "Medium for all"; ADR 0054) by its full id, so a change in Claude Code's defaults never moves it; the bare `opus` alias
  * still meant Opus 5.5 in Claude Code 2.1.347: #2763), then the
  * scheme's default effort. Null leaves it to Claude Code.
  */
@@ -727,7 +727,7 @@ export function turnSettings(ticket: Pick<Ticket, 'kind' | 'model' | 'effort'>, 
   const taskmaster = ticket.kind === 'coordinator';
   return {
     model: ticket.model ?? (taskmaster ? TASKMASTER_MODEL : null),
-    effort: ticket.effort ?? (taskmaster ? 'high' : project.default_effort || null),
+    effort: ticket.effort ?? (taskmaster ? 'medium' : project.default_effort || null),
   };
 }
 
@@ -1116,8 +1116,6 @@ export async function launchPlan(facts: TurnFacts): Promise<LaunchPlan> {
   const msg = msgEnv(msgSettings(project));
   if (msg) env.COORDINATOR_MSG = msg;
   if (facts.deploys) env.COORDINATOR_DEPLOYS = '1';
-  // kit/model-tiers.ts leaves Fable out of the tiers citadel:subagents and citadel:briefing show (#1574).
-  if (project.fable_ok === 'off') env.CITADEL_FABLE_OFF = '1';
   if (facts.memory) env.COORDINATOR_MEMORY = '1';
   if (facts.cabal) env.COORDINATOR_CABAL = facts.cabal === 'lead' ? 'lead' : '1';
   if (facts.media && ticket.kind !== 'coordinator') env.COORDINATOR_MEDIA = '1';

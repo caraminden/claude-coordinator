@@ -187,14 +187,14 @@ test("every turn's `opus` alias means Opus 5.6, so Grunts and the advisor asking
   }
 });
 
-test('a Taskmaster turn defaults to Opus 5.6 at high effort, and keeps a choice people made', async () => {
+test('a Taskmaster turn defaults to Opus 5.6 at medium effort, and keeps a choice people made', async () => {
   const t = await turn('coordinator', 'connected');
   assert.equal(t.settings.autoCompactWindow, 180000, 'a Taskmaster compacts at its own window (#423)');
   assert.equal(t.flag('--model'), 'claude-opus-5-6');
-  assert.equal(t.flag('--effort'), 'high');
-  const chosen = await turn('coordinator', 'connected', { model: 'sonnet', effort: 'medium' });
+  assert.equal(t.flag('--effort'), 'medium');
+  const chosen = await turn('coordinator', 'connected', { model: 'sonnet', effort: 'high' });
   assert.equal(chosen.flag('--model'), 'sonnet');
-  assert.equal(chosen.flag('--effort'), 'medium');
+  assert.equal(chosen.flag('--effort'), 'high');
 });
 
 test("every turn of every scheme loads its own pinned copy of the kit, and shares the compact window (a Taskmaster's smaller) and output cap", async () => {
@@ -485,13 +485,6 @@ test("a feature minion's first turn opens with the done-lines rule, moved out of
   assert.match(feature.message, /Done lines \(#1115\): on a feature, before any code/);
   assert.doesNotMatch(feature.system, /Done lines \(#1115\)/);
   assert.doesNotMatch((await turn('ticket', 'connected', {}, undefined, undefined, { type: 'bug' })).message, /Done lines/);
-});
-
-test("a scheme with Fable off tells its turns, so the kit's tier line leaves Fable out (#1574)", async () => {
-  assert.equal((await turn('ticket', 'connected')).env.CITADEL_FABLE_OFF, undefined);
-  const p = store.createProject(`P${Math.random()}`, null);
-  store.setProjectSettings(p.id, { fable_ok: 'off' });
-  assert.equal((await turn('ticket', 'connected', {}, undefined, p.id)).env.CITADEL_FABLE_OFF, '1');
 });
 
 test('only the scheme whose code this server runs hears about deploys, pending-deploy and previews', async () => {

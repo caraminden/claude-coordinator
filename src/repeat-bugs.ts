@@ -229,9 +229,9 @@ export async function findRepeats(store: Store, project: Project, now: { title: 
  * The tier a flagged minion starts on: one step up the model table from its type's pick. A pick that already differs
  * from the table's (a person's, or the Taskmaster's own call) is kept, so a flag never stacks on a step-up.
  */
-export function steppedTier(pick: { model: string; effort: string }, table: { model: string; effort: string }, fable: boolean): { model: string; effort: string } | null {
+export function steppedTier(pick: { model: string; effort: string }, table: { model: string; effort: string }): { model: string; effort: string } | null {
   if (pick.model !== table.model || pick.effort !== table.effort) return null;
-  return nextStep(pick.model, pick.effort, fable);
+  return nextStep(pick.model, pick.effort);
 }
 
 /** The Taskmaster's note on a flagged start. */

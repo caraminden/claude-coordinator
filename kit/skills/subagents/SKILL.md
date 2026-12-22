@@ -20,8 +20,8 @@ no effort from the call, the definition or `CLAUDE_CODE_EFFORT_LEVEL`; on `Explo
 a call with a model but no effort gets its row's effort filled in. Forks (`subagent_type: "fork"`) are the one exception: they run on the session's model by
 design.
 
-The tiers a whole minion gets, read from the table when this skill loaded (the rows below follow them for Grunts; a
-scheme with Fable off gets them without Fable):
+The tiers a whole minion gets, read from the table when this skill loaded (the rows below follow them for Grunts; no
+tier is on Fable, which is only for when a person asks):
 
 !`node "${CLAUDE_SKILL_DIR}/../../model-tiers.ts"`
 
@@ -33,7 +33,8 @@ scheme with Fable off gets them without Fable):
 | Bulk reads with a brief that holds everything the Grunt needs | haiku | low |
 | Known-shape worker (clear-repro fix, small clear-spec change, regeneration, batch edits) | sonnet | medium |
 | Known-shape worker that stalled or whose fix didn't hold | opus | medium, then high |
-| Worker on a hard or design-shaped build | opus | high |
+| Worker on a design-shaped build | opus | medium, then high |
+| Worker on a hard or risky build | opus | high |
 | `Plan` | opus | high |
 | `citadel:check-runner` | haiku | low |
 | `citadel:reviewer` | sonnet | medium |
@@ -53,8 +54,8 @@ scheme with Fable off gets them without Fable):
   both from its rubric (`citadel:critique`).
 - Effort left unset (where the hook doesn't fill it from a row) is an accident either way: a Grunt on the session's model runs at the
   session's level (high), and one on any other model at that model's default, medium. Nothing
-  above high unless a person asks, or as the step-up for the hardest work (Opus 5.6 high, then xhigh, then Fable 5.2
-  at medium, last, where Fable is on); never max.
+  above high unless a person asks, or as the step-up for the hardest work (Opus 5.6 high, then xhigh, the last step);
+  never max.
   Never put `effort` on a skill: it would hold for the rest of a long turn, and a switch
   mid-session may restart the prompt cache.
 - Why the rows are what they are (Opus for judgment calls that steer work, the high-risk reviewer's A/B, Haiku's turn
@@ -65,7 +66,7 @@ scheme with Fable off gets them without Fable):
 
 Moved here from the Citadel-wide Settings (#1576):
 - Nothing above high effort unless a person asks, for a Grunt, a minion, a schedule or an app's turn, except the hardest
-  work's step-up: Opus 5.6 high, then xhigh, then Fable 5.2 at medium, last, where Fable is on (Cara, 2026-12-21). Never max.
+  work's step-up: Opus 5.6 high, then xhigh, the last step (Cara, 2026-12-21). Never max. Fable only when a person asks.
 - Models by kind of work: the Taskmaster's model table (`public/model-table.js`) is their one home; this skill and `citadel:briefing` part 8 render its tiers (Josh, 2026-11-13: "only for really complex or high risk things").
 
 ## The test

@@ -59,8 +59,8 @@ test('the block lists each earlier minion, what it shipped, and says diagnose fi
 
 test("the step-up applies only to the table's own pick", () => {
   const table = BY_TYPE.bug;
-  assert.deepEqual(steppedTier(table, table, true), nextStep(table.model, table.effort, true));
-  assert.equal(steppedTier({ model: 'claude-opus-5-5', effort: 'high' }, table, true), null, 'a tier picked by hand stays');
+  assert.deepEqual(steppedTier(table, table), nextStep(table.model, table.effort));
+  assert.equal(steppedTier({ model: 'claude-opus-5-5', effort: 'high' }, table), null, 'a tier picked by hand stays');
 });
 
 const root = mkdtempSync(join(tmpdir(), 'repeat-bugs-'));
@@ -88,7 +88,7 @@ test('a third bug minion in a plain scheme starts flagged, one tier up', async (
 
   const third = await start(slamNow.title, slamNow.brief);
   assert.equal(third.status, 201);
-  const up = nextStep(BY_TYPE.bug.model, BY_TYPE.bug.effort, true)!;
+  const up = nextStep(BY_TYPE.bug.model, BY_TYPE.bug.effort)!;
   assert.deepEqual([third.data.model, third.data.effort], [up.model, up.effort]);
   assert.equal(third.data.picked_because, `third fix (#${first.data.number}, #${second.data.number}): one tier up → ${tierLabel(up.model, up.effort)}`);
   assert.ok(

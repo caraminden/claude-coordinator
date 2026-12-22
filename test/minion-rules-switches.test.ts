@@ -12,14 +12,13 @@ const taskmaster = fake<Ticket>({ id: 1, number: null, title: 'Taskmaster', kind
 const minion = fake<Ticket>({ id: 2, number: 5, title: 'A minion', kind: 'ticket' });
 const prompt = (project: Project, ticket: Ticket, builds = false) => systemPrompt(project, ticket, '/s', '/p', '/t', '/m', [], false, '', null, [], null, builds);
 
-test('Fable off drops the Fable tier from the table and tells every minion', () => {
-  assert.match(tableText(true), /claude-fable-5-2/);
-  assert.doesNotMatch(tableText(false), /claude-fable-5-2/);
+test('Fable off bans Fable outright, for the Taskmaster and every minion', () => {
+  assert.doesNotMatch(tableText(true), /fable/i);
   assert.match(tableText(false), /Fable is off/);
   const off = { ...base, fable_ok: 'off' as const };
-  assert.doesNotMatch(prompt(off, taskmaster), /claude-fable-5-2 at/);
+  assert.doesNotMatch(prompt(off, taskmaster), /start a Fable minion only when|Fable 5\.2 may be/);
   assert.match(prompt(off, minion), /No Fable in this scheme/);
-  assert.match(prompt(base, taskmaster), /claude-fable-5-2 at/);
+  assert.match(prompt(base, taskmaster), /start a Fable minion only when a person asks/);
   assert.doesNotMatch(prompt(base, minion), /No Fable in this scheme/);
 });
 

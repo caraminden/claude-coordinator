@@ -68,7 +68,8 @@ export async function cleanStart(app: App, projectId: number, raw: unknown, wher
   const effort = oneOf(s.effort ?? null, EFFORTS, `${where} start.effort`);
   if (model || effort) {
     const fable = app.store.getProject(projectId)?.fable_ok !== 'off';
-    const tiers = TIERS.filter((t) => fable || !t.model.startsWith('claude-fable'));
+    // No tier is on Fable, but a card's click is a person asking for it (ADR 0054).
+    const tiers = fable ? [...TIERS, { model: 'claude-fable-5-2', effort: 'medium' }] : TIERS;
     if (!tiers.some((t) => t.model === model && t.effort === effort))
       throw new HttpError(400, `${where} start: ${model ?? '(no model)'} at ${effort ?? '(no effort)'} isn't a tier of the model table. Give a tier's model and effort (${[...new Set(tiers.map((t) => tierLabel(t.model, t.effort)))].join(', ')}), or leave both out for the table's pick for its type`);
   }

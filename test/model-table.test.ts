@@ -60,28 +60,33 @@ test('the picked-because line names who chose (#1061)', async () => {
   assert.match(pickReason('step-up', null, 'claude-opus-5-5', 'medium'), /^changed by the Taskmaster/);
 });
 
-test('the Taskmaster prompt switches to Opus high on its own once Fable is over its cap (#1061)', () => {
+test('the Taskmaster prompt: no tier is on Fable, Taskmasters run at medium, and the cap is told to whoever asks (ADR 0054)', () => {
   const project = fake<Project>({ id: 2, name: 'Citadel', instructions: '', approval_rules: '', onboarding: 'done', repo_dir: '/repo', fable_ok: 'on' });
   const t = fake<Ticket>({ id: 1, number: null, title: 'Taskmaster', kind: 'coordinator' });
   const args: [Project, Ticket, string, string, string, string, [], boolean, string, null, [], null, boolean, null, null, boolean, null, []] = [project, t, '/s', '/p', '/t', '/m', [], true, '', null, [], null, false, null, null, false, null, []];
   const under = systemPrompt(...args, false),
     over = systemPrompt(...args, true);
-  assert.doesNotMatch(under, /over the weekly cap/);
-  assert.match(over, /Fable use is over the weekly cap[^.]*start Fable-tier minions on Opus high/);
+  assert.ok(!TIERS.some((tier) => /fable/.test(tier.model)), 'no tier starts on Fable');
+  assert.match(under, /start a Fable minion only when a person asks/);
+  assert.match(under, /Every Taskmaster runs on Opus 5\.6 at medium\./);
+  assert.doesNotMatch(under, /then Fable|Fable-tier|over the weekly cap/);
+  assert.match(over, /Fable use is over the weekly cap[^.]*tell a person who asks for Fable/);
+});
+
+test('medium is the Opus default; art stays high (ADR 0054)', () => {
+  for (const type of ['feature', 'design', 'ideation', 'research']) assert.deepEqual(pickFor(type), { model: 'claude-opus-5-6', effort: 'medium' }, type);
+  assert.deepEqual(pickFor('art'), { model: 'claude-opus-5-6', effort: 'high' });
 });
 
 test("the model tiers moved out of every minion's prompt render in citadel:subagents and citadel:briefing from the table (#1574)", () => {
-  const line = `Models by kind of work, from the Taskmaster's model table: ${tierSummary(true)}.`;
+  const line = `Models by kind of work, from the Taskmaster's model table: ${tierSummary()}.`;
   const minion = systemPrompt(fake<Project>({ id: 2, name: 'Citadel', instructions: '', approval_rules: '', onboarding: 'done', repo_dir: '/repo' }), fake<Ticket>({ id: 9, number: 9, title: 'x', kind: 'ticket', branch: 'ticket/9-x' }), '/shared/9', '/shared/project', '/tickets', '/memory', [], true, '');
   assert.ok(!minion.includes('Models by kind of work'), 'the line left the minion prompt');
   const kit = join(import.meta.dirname, '..', 'kit');
   // In Citadel's repo the script finds public/; in a turn's kit copy, the table the server put beside it.
-  const { CITADEL_FABLE_OFF: _, ...env } = process.env;
-  const run = (file: string, extra: Record<string, string> = {}) => execFileSync(process.execPath, [file], { encoding: 'utf8', env: { ...env, ...extra } });
+  const run = (file: string) => execFileSync(process.execPath, [file], { encoding: 'utf8' });
   assert.equal(run(join(kit, 'model-tiers.ts')).trim(), line);
-  // A scheme with Fable off (its turns carry CITADEL_FABLE_OFF=1, src/turn-launch.ts) sees no Fable tier.
-  assert.equal(run(join(kit, 'model-tiers.ts'), { CITADEL_FABLE_OFF: '1' }).trim(), `Models by kind of work, from the Taskmaster's model table: ${tierSummary(false)}.`);
-  assert.doesNotMatch(run(join(kit, 'model-tiers.ts'), { CITADEL_FABLE_OFF: '1' }), /Fable/);
+  assert.doesNotMatch(line, /Fable/);
   const copy = mkdtempSync(join(tmpdir(), 'kit-'));
   try {
     copyFileSync(join(kit, 'model-tiers.ts'), join(copy, 'model-tiers.ts'));

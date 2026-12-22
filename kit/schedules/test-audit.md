@@ -2,7 +2,7 @@
 name: Test audit
 type: research
 model: claude-opus-5-6
-effort: high
+effort: medium
 trigger: 400 ships
 min_minions: 250
 cron: 0 7 1 * *

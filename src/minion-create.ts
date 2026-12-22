@@ -198,7 +198,7 @@ export async function createMinion(app: App, project: Project, body: Awaited<Ret
   let because = pickReason(byHand || (picked && chosen) ? pickBy : 'table', planned.type?.[0], model, effort, typeof body.pick_reason === 'string' ? body.pick_reason.slice(0, 200) : '');
   // Third fix (#1157): a bug that looks like 2+ earlier fixes of the last 14 days starts with "diagnose first", one tier up from the table's pick.
   const repeat = planned.type?.[0] === 'bug' ? await findRepeats(store, project, { title, brief: ownBrief(message), at: Date.now() }).catch(() => []) : [];
-  const stepped = repeat.length ? steppedTier({ model: model!, effort: effort! }, table, project.fable_ok !== 'off') : null;
+  const stepped = repeat.length ? steppedTier({ model: model!, effort: effort! }, table) : null;
   const tierWas = tierLabel(model, effort);
   if (stepped) {
     ({ model, effort } = stepped);

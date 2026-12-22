@@ -65,15 +65,11 @@ test('a run that gave no exit code or no CI verdict has its own kind', () => {
   assert.equal(refusalKind(`${own}\n\n✖ test/a.test.ts › b${NO_CODE}`), 'cut-off');
 });
 
-test('nextStep follows the tiers: Sonnet up to Opus medium, high, xhigh, then Fable medium last', () => {
-  const climb = (fable: boolean) => {
-    const seen = ['claude-sonnet-5-6 low'];
-    for (let n = nextStep('claude-sonnet-5-6', 'low', fable); n; n = nextStep(n.model, n.effort, fable)) seen.push(`${n.model} ${n.effort}`);
-    return seen;
-  };
-  const off = ['claude-sonnet-5-6 low', 'claude-sonnet-5-6 medium', 'claude-opus-5-6 medium', 'claude-opus-5-6 high', 'claude-opus-5-6 xhigh'];
-  assert.deepEqual(climb(false), off);
-  assert.deepEqual(climb(true), [...off, 'claude-fable-5-2 medium']);
+test('nextStep follows the tiers: Sonnet up to Opus medium, high, then xhigh, the last step', () => {
+  const seen = ['claude-sonnet-5-6 low'];
+  for (let n = nextStep('claude-sonnet-5-6', 'low'); n; n = nextStep(n.model, n.effort)) seen.push(`${n.model} ${n.effort}`);
+  assert.deepEqual(seen, ['claude-sonnet-5-6 low', 'claude-sonnet-5-6 medium', 'claude-opus-5-6 medium', 'claude-opus-5-6 high', 'claude-opus-5-6 xhigh']);
+  assert.equal(nextStep('claude-fable-5-2', 'medium'), null, 'a hand-picked Fable minion has no step');
   assert.deepEqual(nextStep('claude-opus-5-6', 'low'), { model: 'claude-opus-5-6', effort: 'medium' }, 'the Opus low trial');
   assert.deepEqual(nextStep('claude-opus-5-5', 'high'), { model: 'claude-opus-5-5', effort: 'xhigh' });
   assert.deepEqual(nextStep('claude-sonnet-5-5', 'medium'), { model: 'claude-opus-5-6', effort: 'medium' });

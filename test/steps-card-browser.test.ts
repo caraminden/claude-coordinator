@@ -48,19 +48,19 @@ after(async () => {
 });
 const open = async (width = 1280) => {
   const page: Page = await browser.page(`${app.base}#/p/1/t/7`, { width, height: 800 });
-  await waitFor(page, 'the card', `!!document.querySelector('.qcard.steps .step.now')`);
+  await waitFor(page, 'the card', `!!document.querySelector('.qcard.steps .cstep.now')`);
   return page;
 };
-const states = (page: Page) => page.eval(`[...document.querySelectorAll('.steps-list .step')].map((s) => s.className.replace('step ', ''))`);
-const type = (page: Page, words: string) => page.eval(`(() => { document.querySelector('.step-off').click(); const t = document.querySelector('.step-words'); t.value = ${JSON.stringify(words)}; t.dispatchEvent(new Event('input')); })()`);
+const states = (page: Page) => page.eval(`[...document.querySelectorAll('.steps-list .cstep')].map((s) => s.className.replace('cstep ', ''))`);
+const type = (page: Page, words: string) => page.eval(`(() => { document.querySelector('.cstep-off').click(); const t = document.querySelector('.cstep-words'); t.value = ${JSON.stringify(words)}; t.dispatchEvent(new Event('input')); })()`);
 
 test('Worked opens the next step at once, and the last one closes the card', { skip }, async () => {
   const page = await open();
   assert.deepEqual(await states(page), ['ok', 'now', 'next']);
   assert.match(String(await page.eval(`document.querySelector('.steps-head').textContent`)), /#20 and #21 start after this\..*1 of 3 done/);
-  await page.eval(`document.querySelector('.step-worked').click()`);
+  await page.eval(`document.querySelector('.cstep-worked').click()`);
   assert.deepEqual(await states(page), ['ok', 'ok', 'now']);
-  await page.eval(`document.querySelector('.step-worked').click()`);
+  await page.eval(`document.querySelector('.cstep-worked').click()`);
   assert.deepEqual(await states(page), ['ok', 'ok', 'ok']);
   await waitFor(page, 'both sends', `sent.length === 2`);
   assert.deepEqual(await page.eval('sent'), [
@@ -72,25 +72,25 @@ test('Worked opens the next step at once, and the last one closes the card', { s
 
 test('a refused send opens the step again with its words kept', { skip }, async () => {
   const page = await open();
-  assert.equal(await page.eval(`document.querySelector('.step-box').hidden`), true);
+  assert.equal(await page.eval(`document.querySelector('.cstep-box').hidden`), true);
   await page.eval(`refuse = true`);
   await type(page, 'Black window');
-  await page.eval(`document.querySelector('.step-box button').click()`);
+  await page.eval(`document.querySelector('.cstep-box button').click()`);
   assert.deepEqual(await states(page), ['ok', 'off', 'next']);
   await waitFor(page, 'the send', `!!window.fail`);
   await page.eval(`fail()`);
-  await waitFor(page, 'the roll back', `!!document.querySelector('.step.now .step-words')`);
-  assert.equal(await page.eval(`document.querySelector('.step-words').value`), 'Black window');
-  assert.equal(await page.eval(`document.querySelector('.step-box').hidden`), false);
+  await waitFor(page, 'the roll back', `!!document.querySelector('.cstep.now .cstep-words')`);
+  assert.equal(await page.eval(`document.querySelector('.cstep-words').value`), 'Black window');
+  assert.equal(await page.eval(`document.querySelector('.cstep-box').hidden`), false);
   assert.deepEqual(await page.eval('sent[0]'), { cardId: 's1', step: 1, note: 'Black window' });
 });
 
 test("the server's echo of a tick leaves the words being typed on the next step, and someone else's tick moves the card on", { skip }, async () => {
   const page = await open();
   const echo = (i: number, by: string) => page.eval(`import('/base.js').then(({ openView }) => openView().cards.get('s1').markStep(${i}, { worked: { by: '${by}', at: 2 } }))`);
-  await page.eval(`document.querySelector('.step-worked').click()`);
+  await page.eval(`document.querySelector('.cstep-worked').click()`);
   await type(page, 'half a sent');
-  await page.eval(`window.box = document.querySelector('.step-words')`);
+  await page.eval(`window.box = document.querySelector('.cstep-words')`);
   await echo(1, 'Cara');
   assert.equal(await page.eval(`box.isConnected && box.value`), 'half a sent');
   await echo(2, 'Josh');

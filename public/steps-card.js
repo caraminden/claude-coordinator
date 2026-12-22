@@ -75,18 +75,18 @@ export function stepsCard(ticketId, card, opts) {
     return [
       markdown(s.do, ticketId),
       src
-        ? h('a', { class: 'step-shot', href: fileHref(ticketId, /** @type {string} */ (s.image)) }, fileKind(/** @type {string} */ (s.image)) === 'video' ? h('video', { src, controls: true, muted: true, playsinline: true, preload: 'metadata' }) : h('img', { src, alt: `Picture for “${s.title}”`, loading: 'lazy' }))
+        ? h('a', { class: 'cstep-shot', href: fileHref(ticketId, /** @type {string} */ (s.image)) }, fileKind(/** @type {string} */ (s.image)) === 'video' ? h('video', { src, controls: true, muted: true, playsinline: true, preload: 'metadata' }) : h('img', { src, alt: `Picture for “${s.title}”`, loading: 'lazy' }))
         : '',
-      h('div', { class: 'step-see' }, h('span', { class: 'step-see-head' }, 'You should see: '), markdown(s.see, ticketId)),
+      h('div', { class: 'cstep-see' }, h('span', { class: 'cstep-see-head' }, 'You should see: '), markdown(s.see, ticketId)),
     ];
   };
   /** What came back on a step. @param {StepResult} r */
   const cameBack = (r) => [
-    r.note ? h('p', { class: 'step-note' }, r.note) : '',
+    r.note ? h('p', { class: 'cstep-note' }, r.note) : '',
     r.images?.length
       ? h(
           'div',
-          { class: 'step-pics' },
+          { class: 'cstep-pics' },
           r.images.map((name) => {
             const src = `api/tickets/${ticketId}/images/${encodeURIComponent(name)}`;
             return h('a', { href: src, target: '_blank', rel: 'noopener' }, h('img', { src, alt: `Picture from ${r.by}`, loading: 'lazy' }));
@@ -104,13 +104,13 @@ export function stepsCard(ticketId, card, opts) {
       d.atts.add([.../** @type {FileList} */ (picker.files)]);
       picker.value = '';
     });
-    const add = h('button', { type: 'button', class: 'step-add', onclick: () => picker.click() }, 'Paste, drop or choose a screenshot (optional)');
-    const worked = h('button', { type: 'button', class: 'small step-worked', onclick: () => send(i, true) }, 'Worked');
-    const off = h('button', { type: 'button', class: 'small secondary step-off', 'aria-expanded': String(d.open) }, "Something's off");
-    const note = h('textarea', { class: 'step-words', rows: 3, placeholder: 'What happened instead?', 'aria-label': 'What happened instead?', maxlength: 10000 });
+    const add = h('button', { type: 'button', class: 'cstep-add', onclick: () => picker.click() }, 'Paste, drop or choose a screenshot (optional)');
+    const worked = h('button', { type: 'button', class: 'small cstep-worked', onclick: () => send(i, true) }, 'Worked');
+    const off = h('button', { type: 'button', class: 'small secondary cstep-off', 'aria-expanded': String(d.open) }, "Something's off");
+    const note = h('textarea', { class: 'cstep-words', rows: 3, placeholder: 'What happened instead?', 'aria-label': 'What happened instead?', maxlength: 10000 });
     note.value = d.note;
     const tell = h('button', { type: 'button', class: 'small', onclick: () => send(i, false) }, 'Send');
-    const box = h('div', { class: 'step-box' }, note, h('div', { class: 'row' }, h('span', { class: 'muted' }, 'Goes to your Minion right away'), h('span', { class: 'spacer' }), tell));
+    const box = h('div', { class: 'cstep-box' }, note, h('div', { class: 'row' }, h('span', { class: 'muted' }, 'Goes to your Minion right away'), h('span', { class: 'spacer' }), tell));
     const refresh = () => {
       keep(i);
       box.hidden = !d.open;
@@ -131,18 +131,18 @@ export function stepsCard(ticketId, card, opts) {
     refresh();
     const el = h(
       'li',
-      { class: 'step now', 'aria-current': 'step', tabindex: '-1' },
-      h('span', { class: 'step-n', 'aria-hidden': 'true' }, String(i + 1)),
+      { class: 'cstep now', 'aria-current': 'step', tabindex: '-1' },
+      h('span', { class: 'cstep-n', 'aria-hidden': 'true' }, String(i + 1)),
       h(
         'div',
-        { class: 'step-body' },
+        { class: 'cstep-body' },
         steps.changed && i === firstOpen ? h('div', { class: 'cui-notice', 'data-tone': 'info' }, h('b', {}, 'Changed since last time: '), steps.changed) : '',
-        h('div', { class: 'step-title' }, s.title),
+        h('div', { class: 'cstep-title' }, s.title),
         says(s),
         add,
         picker,
         d.atts.el,
-        h('div', { class: 'row step-acts' }, worked, off),
+        h('div', { class: 'row cstep-acts' }, worked, off),
         box,
       ),
     );
@@ -171,7 +171,7 @@ export function stepsCard(ticketId, card, opts) {
     const r = s.off ?? s.worked;
     const state = s.off ? 'off' : s.worked ? 'ok' : 'next';
     const said = s.off ? "Something's off" : s.worked ? 'Worked' : 'Not done yet';
-    return h('li', { class: `step ${state}` }, h('span', { class: 'step-n', role: 'img', 'aria-label': said }, s.off ? '!' : s.worked ? '✓' : String(i + 1)), h('details', { class: 'step-body', open: !!s.off }, h('summary', {}, h('span', { class: 'step-title' }, s.title)), r ? cameBack(r) : '', says(s)));
+    return h('li', { class: `cstep ${state}` }, h('span', { class: 'cstep-n', role: 'img', 'aria-label': said }, s.off ? '!' : s.worked ? '✓' : String(i + 1)), h('details', { class: 'cstep-body', open: !!s.off }, h('summary', {}, h('span', { class: 'cstep-title' }, s.title)), r ? cameBack(r) : '', says(s)));
   };
   const progress = () => {
     const done = list.filter((s) => s.worked).length;

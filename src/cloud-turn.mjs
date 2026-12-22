@@ -361,7 +361,7 @@ export function withReasons(questions) {
   return questions.map((q) => {
     const { options } = /** @type {{ options?: unknown }} */ (q ?? {});
     if (!Array.isArray(options)) return q;
-    return { .../** @type {object} */ (q), options: options.map((o) => (!o || typeof o !== 'object' || o.recommended ? o : { ...o, why_not: reasonOr(o.why_not, "The cloud session didn't say why.") })) };
+    return { .../** @type {object} */ (q), options: options.map((o) => (!o || typeof o !== 'object' || o.recommended === true ? o : { ...o, why_not: reasonOr(o.why_not, "The cloud session didn't say why.") })) };
   });
 }
 

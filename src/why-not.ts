@@ -28,7 +28,7 @@ export function saysWhy(reason: unknown): reason is string {
     reason
       .toLowerCase()
       .replaceAll('\u2019', "'")
-      .match(/[\p{L}\p{N}][\p{L}\p{N}']*/gu) ?? [];
+      .match(/[\p{L}\p{N}]+(?:'[\p{L}\p{N}]+)*/gu) ?? [];
   return words.some((w) => !EMPTY_WORDS.has(w));
 }
 
@@ -43,17 +43,42 @@ export function whyNotProblem(questions: { options: Option[] }[]): string | null
   );
 }
 
-/** An asker's reason as a card takes it: a long one cut, and a stand-in for one that says nothing, for an asker that can't be asked again. */
+/** An asker's reason as a card takes it: one line, code fences gone and a long one cut, and a stand-in for one that says nothing. For an asker that can't be asked again. */
 export function reasonOr(reason: unknown, standIn: string): string {
   if (!saysWhy(reason)) return standIn;
-  const said = reason.trim();
+  const said = reason
+    .replace(/(```|~~~)\S*/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!saysWhy(said)) return standIn;
   return said.length > WHY_NOT_MAX ? `${said.slice(0, WHY_NOT_MAX - 1).trimEnd()}…` : said;
 }
 
 /**
+ * The source of each board in a page's mock.boards lists.
+ * shortcut: only a list written out in the call is read; a board built by code passes, and mockkit.js says on the take that it has no reason.
+ */
+function boardsIn(page: string): string[] {
+  const found: string[] = [];
+  for (const list of page.matchAll(/\bboards['"]?\s*:\s*\[/g)) {
+    let depth = 0;
+    let from = 0;
+    const rest = page.slice(list.index + list[0].length);
+    for (const t of rest.matchAll(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|\/\/[^\n]*|\/\*[\s\S]*?\*\/|[[\]{}]/g)) {
+      if (t[0] === '{' || t[0] === '[') {
+        if (!depth++) from = t.index;
+      } else if (t[0] === '}' || t[0] === ']') {
+        if (!depth) break;
+        if (!--depth) found.push(rest.slice(from, t.index + 1));
+      }
+    }
+  }
+  return found;
+}
+
+/**
  * Whether a choices page marks a recommended take but leaves out why the others aren't. The page's own HTML is read, not
- * run: option cards (mk-option) are checked one by one, each against its own mk-options group as mockkit.js does.
- * shortcut: boards only for having any `why_not` at all, so one board alone without its reason passes; mockkit.js says so on the take itself.
+ * run: option cards (mk-option) each against its own mk-options group as mockkit.js does, boards one by one.
  */
 export function pageLacksWhyNot(html: string): boolean {
   const page = html.replace(/<!--[\s\S]*?-->/g, '');
@@ -68,10 +93,6 @@ export function pageLacksWhyNot(html: string): boolean {
     else if (/\sdata-pick\s*=/.test(tag) && !saysWhy(attr(tag, 'data-why-not'))) group.bare = true;
   }
   if (groups.some((g) => g.rec && g.bare)) return true;
-  if (!/\bmock\.boards\s*\(/.test(page) || /\bwhy_not\b/.test(page)) return false;
-  const count = (re: RegExp) => page.match(re)?.length ?? 0;
-  const recs = count(/\brec['"]?\s*:\s*true\b/g);
-  // A board nobody can pick ("Today") is no rejected take.
-  const unpickable = count(/\bpick['"]?\s*:\s*false\b/g);
-  return recs > 0 && !(unpickable > 0 && count(/\bid['"]?\s*:/g) <= recs + unpickable);
+  const boards = boardsIn(page);
+  return boards.some((b) => /\brec['"]?\s*:\s*true\b/.test(b)) && boards.some((b) => !/\b(rec['"]?\s*:\s*true|pick['"]?\s*:\s*false)\b/.test(b) && !saysWhy(/\bwhy_not['"]?\s*:\s*("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^,}]+)/.exec(b)?.[1]));
 }

@@ -42,7 +42,7 @@ test('only a by-hand step, word for word, owes no reason', () => {
 });
 
 test('a reason says more than "not recommended"', () => {
-  for (const no of ['', '  ', '-', 'n/a', 'None', 'Not recommended', "I don't recommend this option.", 'Not the one I\u2019d pick', undefined]) assert.equal(saysWhy(no), false, String(no));
+  for (const no of ['', '  ', '-', 'n/a', 'None', 'Not recommended', "'not recommended'", "I don't recommend this option.", 'Not the one I\u2019d pick', undefined]) assert.equal(saysWhy(no), false, String(no));
   for (const yes of ['Slower', 'Not recommended: costs $40 a month', '4.6:1 contrast', '遅い']) assert.equal(saysWhy(yes), true, yes);
 });
 
@@ -69,12 +69,17 @@ test('a choices page is judged group by group, and a baseline board owes no reas
   assert.equal(pageLacksWhyNot(boards('')), false, 'only Today beside it');
   assert.equal(pageLacksWhyNot(boards(", { id: 'b' }")), true);
   assert.equal(pageLacksWhyNot(boards(", { id: 'b', why_not: 'Slower' }")), false);
+  assert.equal(pageLacksWhyNot(boards(", { id: 'b', why_not: 'Slower' }, { id: 'c', state: { open: ['x'] } }")), true, 'one bare board among reasoned ones');
+  assert.equal(pageLacksWhyNot(boards(", { id: 'b', why_not: 'Not recommended' }")), true);
+  assert.equal(pageLacksWhyNot(`${boards('')}<p>why_not later, id: b</p>`), false);
 });
 
 test("a cloud session's card always has reasons the server takes", async () => {
-  const given = [undefined, 'Not recommended', 'x'.repeat(300), ' Slower '].map((why_not, i) => ({ label: `O${i}`, why_not }));
+  const given = [undefined, 'Not recommended', 'x'.repeat(300), ' Slower ', 'Run this:\n```\nls\n```'].map((why_not, i) => ({ label: `O${i}`, why_not }));
   const [q] = await cleanQuestions(app, ticket, withReasons([{ question: 'Which?', options: [rec, ...given] }]));
   const said = q.options.map((o) => o.why_not);
-  assert.deepEqual([said[0], said[1], said[2], said[4]], [undefined, "The cloud session didn't say why.", "The cloud session didn't say why.", 'Slower']);
+  assert.deepEqual([said[0], said[1], said[2], said[4], said[5]], [undefined, "The cloud session didn't say why.", "The cloud session didn't say why.", 'Slower', 'Run this: ls']);
   assert.equal(said[3]?.length, WHY_NOT_MAX);
+  const odd = [{ ...rec }, { label: 'List', recommended: 'false' }];
+  await assert.doesNotReject(cleanQuestions(app, ticket, withReasons([{ question: 'Which?', options: odd }])));
 });

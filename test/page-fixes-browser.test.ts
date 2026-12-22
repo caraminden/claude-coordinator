@@ -57,6 +57,7 @@ const STUB = pageStub(
     if (/spend$/.test(path)) { if (body.cap_usd < 0) return reply(400, { error: 'No' }); cap = body.cap_usd; return reply(200, {}); }
     if (path === 'api/ci/pool' || path === 'api/host-load') return reply(200, null);
     if (path === 'api/ci') return reply(200, { schemes: [ciScheme()], pcs: [], pool: null });
+    if (path === 'api/home') return reply(200, { items: [], tickets: [], schemes: [], seen: {}, days: [], read: (window.homeReads = (window.homeReads ?? 0) + 1) });
     if (path === 'api/releases') return reply(200, { schemes: [] });
     if (/test-health$/.test(path)) return reply(200, { now, fast: { files: [] }, landReds: [], flakes: [], beforeFix: [] });
   };
@@ -177,6 +178,7 @@ test('the reason typed beside "Accept it over its line" outlives a redraw', { sk
 test("Releases' 30 s poll reads test health again", { skip }, async () => {
   const page = await open('#/p/1/releases/1/health', `count('test-health') === 1`);
   // The poller waits while the tab is hidden and reads at once when asked to; shorten its wait.
+  // timing-ok: shortens the page's own poll wait, the test waits on what the poll does
   await page.eval(`const was = window.setTimeout; window.setTimeout = (f, ms, ...a) => was(f, ms > 20000 ? 50 : ms, ...a)`);
   await page.eval(`location.hash = '#/p/1/settings'`);
   await page.eval(`location.hash = '#/p/1/releases/1/health'`);
@@ -214,6 +216,7 @@ test('a property review shows at once, and a second press of Add sends nothing',
 test('a chains redraw keeps the keyboard focus on its node', { skip }, async () => {
   const page = await open('#/p/1', `!!q('.sidebar')`);
   // The page polls every 15 s: shorten the wait before it starts.
+  // timing-ok: shortens the page's own poll wait, the test waits on what the poll does
   await page.eval(`const was = window.setTimeout; window.setTimeout = (f, ms, ...a) => was(f, ms === 15000 ? 50 : ms, ...a); location.hash = '#/p/1/chains'`);
   await waitFor(page, 'the chain', `document.querySelectorAll('.chain-node').length === 2`);
   await page.eval(`q('.chain-node[data-key="n2"]').focus(); const were = chains; window.chains = () => were().map((c) => ({ ...c, title: 'Renamed' }))`);
@@ -235,21 +238,13 @@ test('a cost cap set with the box focused shows in the bill, and a refused one r
 test('an older Home answer landing last is not drawn over a newer one', { skip }, async () => {
   const page = await open('#/p/1', `!!q('.sidebar')`);
   const kept = await page.eval<number>(`Promise.all([import('/base.js'), import('/home.js')]).then(async ([b, home]) => {
-    let n = 0;
-    let late;
-    const real = window.fetch;
-    window.fetch = (input, init) => {
-      if (!String(input).includes('api/home')) return real(input, init);
-      const mine = ++n;
-      const body = reply(200, { items: [], tickets: [], schemes: [], seen: {}, days: [], read: mine });
-      return mine === 1 ? new Promise((ok) => (late = () => ok(body))) : Promise.resolve(body);
-    };
     b.view.home = true;
+    const late = hold('GET api/home');
     const first = home.refreshHome();
     // A save in between: a read after it is a new request, not the one still waiting.
     await b.api('api/usage/page', { method: 'POST', body: {} });
     await home.refreshHome();
-    late();
+    late.open();
     await first;
     return JSON.parse(localStorage.getItem('cc-home')).read;
   })`);

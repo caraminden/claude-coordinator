@@ -101,6 +101,14 @@ def around(root, closed):
             yield from around(path, inside)
 
 
+def session_files(box, tail=""):
+    """This session's folder (or, with a tail, its transcript) wherever Claude Code keeps it: one place per working folder."""
+    session = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+    if re.fullmatch(r"[\w-]+", session) and os.path.isdir(box["sessions"]):
+        return [os.path.join(box["sessions"], name, session + tail) for name in os.listdir(box["sessions"])]
+    return []
+
+
 def apply(box, closed, more=()):
     version = syscall(444, None, ctypes.c_size_t(0), ctypes.c_uint(1))
     if version < box["landlock"]:
@@ -135,10 +143,8 @@ def apply(box, closed, more=()):
     for path, access in more:
         allow(path, access)
     # What this session's own long outputs were kept in; the other sessions' transcripts beside it stay closed.
-    session = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
-    if re.fullmatch(r"[\w-]+", session):
-        for name in os.listdir(box["sessions"]) if os.path.isdir(box["sessions"]) else []:
-            allow(os.path.join(box["sessions"], name, session, "tool-results"), READ)
+    for path in session_files(box):
+        allow(os.path.join(path, "tool-results"), READ)
     if libc.prctl(38, 1, 0, 0, 0):  # PR_SET_NO_NEW_PRIVS
         raise OSError("no_new_privs was refused")
     syscall(446, ctypes.c_int(ruleset), ctypes.c_uint(0))
@@ -269,8 +275,12 @@ def ask(asked):
         pass
     os.fchdir(back)
     if answer:
-        sys.stdout.write(answer["out"])
         sys.stderr.write(answer["err"])
+        try:
+            print(answer["out"], end="", flush=True)
+        except BrokenPipeError:
+            # `… | head`: nothing left to say, at exit either.
+            os.dup2(os.open(os.devnull, os.O_WRONLY), 1)
         sys.exit(answer["code"])
 
 
@@ -340,13 +350,13 @@ def boxed_git(args):
 
 
 def run_hook(command):
-    """One of the turn's hook commands, in the same box plus the turn's folder and this login's transcripts to read and NOTES to
+    """One of the turn's hook commands, in the same box plus the turn's folder and this session's transcript to read and NOTES to
     write: it keeps files under the temp and shared folders, where a script can leave a link to code."""
     box, on = opened()
     for d in NOTES:
         os.makedirs(d, exist_ok=True)
     if on:
-        outside(box, [(TURN, READ), (box["sessions"], READ), *((d, READ | WRITE) for d in NOTES)])
+        outside(box, [(TURN, READ), *((p, READ) for tail in ("", ".jsonl") for p in session_files(box, tail)), *((d, READ | WRITE) for d in NOTES)])
     # Unset, so that its own git takes boxed_git's box.
     del os.environ["BOX"]
     os.execv("/bin/sh", ["sh", "-c", command])
@@ -384,8 +394,9 @@ def main():
         os.environ["XDG_CACHE_HOME"] = box["cache"]
         # Where zsh keeps a heredoc's text: /tmp, unless told.
         os.environ["TMPPREFIX"] = os.path.join(os.path.dirname(box["cache"]), "zsh")
-        # Without it bash takes a socket on stdin for a remote login, and reads ~/.bashrc, which is closed here.
-        os.environ.setdefault("SHLVL", "1")
+        # As the first shell, bash takes a socket on stdin for a remote login and reads ~/.bashrc, which is closed here.
+        if os.environ.get("SHLVL", "0") == "0":
+            os.environ["SHLVL"] = "1"
     os.execvp(shell, [shell, "-c", command])
 
 

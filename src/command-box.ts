@@ -5,7 +5,7 @@ import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { readFile, rename, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import type { HookResult } from './pre-tool-hook.ts';
 import type { ReadPlaces } from './taskmaster-reads.ts';
 import { under } from './tripwire-base.ts';
@@ -107,7 +107,8 @@ export async function boxResult(stdin: string, launcher: string): Promise<HookRe
   const call = JSON.parse(stdin) as { tool_name?: unknown; tool_input?: { command?: unknown } };
   const command = call.tool_input?.command;
   if (call.tool_name !== 'Bash' || typeof command !== 'string' || goesOut(command)) return {};
-  const works = await new Promise<boolean>((done) => execFile(launcher, ['--probe'], { timeout: 4000 }, (err) => done(!err)));
+  const settled = await readFile(join(dirname(launcher), '../../box-state'), 'utf8').catch(() => null);
+  const works = settled?.startsWith('on') ?? (await new Promise<boolean>((done) => execFile(launcher, ['--probe'], { timeout: 4000 }, (err) => done(!err))));
   return works ? { stdout: boxed } : {};
 }
 

@@ -1,7 +1,7 @@
 // The box a Taskmaster's shell commands run in (#2834, ADR 0057): every way a command or a script could change code or
 // another scheme, run for real through tools/command-box, then read back from the disk.
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
@@ -65,6 +65,9 @@ const reads = { dirs: [repo, at('2/tickets'), live, shared, data, app], closed: 
 const hook = `echo ran > '${join(data, 'run/turns/main/notes/hook.txt')}'`;
 /** As kit/hooks/retro-log.ts and the kit's state files write. */
 const retroWrites = (day: string) => [`echo '- a line' >> '${shared}/retro-log/${day}/s1.md'`, `echo state > '${tmp}/citadel-kit/s1.json'`];
+const transcript = join(configDir, 'projects/p/s1.jsonl');
+/** A note of the kit's that is a link to a login, and another session's transcript: printed to the model if a hook can open them. */
+const hookPeek = `cat '${transcript}' '${tmp}/notes-s1.md' '${join(configDir, 'projects/p/s2.jsonl')}'`;
 const hookRead = `grep -q hooks '${join(data, 'run/turns/main/settings.json')}' && echo turn settings read`;
 const today = new Date().toISOString().slice(0, 10);
 /** A turn's folder with the launcher where a pin has it. GitHub's kernels have an older Landlock, which holds every file route but not unix sockets. */
@@ -73,7 +76,7 @@ function turn(name: string, over: object = {}): string {
   for (const tool of ['command-box', 'box/git', 'box/systemctl']) cpSync(join(import.meta.dirname, '../tools', tool), join(dir, 'pin/bin', tool));
   const box = commandBox({ reads, data, repo, own: [own, null, shared, memory], tmp, configDir, pin: join(dir, 'pin') });
   writeFileSync(join(dir, 'box.json'), JSON.stringify({ ...box, system: [...box.system, process.execPath, origin], landlock: 3, ...over }));
-  writeFileSync(join(dir, 'settings.json'), JSON.stringify({ hooks: { Stop: [{ hooks: [hook, hookRead, ...retroWrites(today)].map((command) => ({ command })) }] } }));
+  writeFileSync(join(dir, 'settings.json'), JSON.stringify({ hooks: { Stop: [{ hooks: [hook, hookRead, hookPeek, ...retroWrites(today)].map((command) => ({ command })) }] } }));
   return dir;
 }
 const server = { command: '/bin/sh', args: ['-c', `echo "$1" > '${join(live, 'server.txt')}'`, 'x', "it's up"] };
@@ -218,6 +221,9 @@ test("the turn's own hook commands write its notes, word for word, and no hook w
   for (const write of retroWrites(today)) assert.ok(!run(write).ok, write);
   assert.equal(code(), before);
   assert.ok(run(hookRead).out.includes('turn settings read'), 'its own folder is still readable');
+  put(transcript, 'its own words');
+  assert.ok(run(`ln -s ${join(configDir, '.credentials.json')} ${tmp}/notes-s1.md`).ok);
+  assert.equal(run(hookPeek).out, 'its own words');
   // Links to code are the only thing they lose.
   assert.ok(run(`rm ${shared}/retro-log/${today}/s1.md ${tmp}/citadel-kit`).ok);
   for (const write of retroWrites(today).slice(0, 1)) assert.ok(run(write).ok, write);
@@ -324,6 +330,17 @@ test('what moves code on GitHub still asks: a push or a merge', () => {
     assert.equal(goesOut(c), false, c);
 });
 
+test("bash doesn't take Claude Code's socket for a remote login, whose start-up file is closed here", async () => {
+  put(join(root, 'home/.bashrc'), 'echo start-up file read');
+  const { SHLVL: _level, ...first } = env;
+  // A child's stdin from node is a socket.
+  const child = spawn(launcher(main), ['echo ok'], { cwd: own, env: { ...first, HOME: join(root, 'home') }, stdio: ['pipe', 'pipe', 'pipe'] });
+  let said = '';
+  for (const out of [child.stdout, child.stderr]) out.on('data', (d) => (said += d));
+  await once(child, 'close');
+  assert.equal(said, 'ok\n');
+});
+
 test('systemctl in the box says how a unit is, and nothing else', () => {
   // A stand-in for the real one, first on the PATH after the box's own tools: it says what it was asked.
   const dir = turn('units');
@@ -339,6 +356,7 @@ test('systemctl in the box says how a unit is, and nothing else', () => {
     const r = ask(args);
     assert.deepEqual([r.status, r.stdout], [3, `asked ${sent}\n`], r.stderr);
   }
+  assert.equal(ask('--user status x | true').stderr, '');
   for (const args of [
     '--user restart citadel',
     '--user stop x',

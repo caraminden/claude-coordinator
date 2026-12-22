@@ -504,7 +504,7 @@ export class Store {
     this.everySchemeLends();
     this.retiredRunnerRows();
     if ((this.getSetting<number>('schema_version') ?? 0) < 146) this.schedules.followTemplates();
-    if ((this.getSetting<number>('schema_version') ?? 0) < 147) this.shipByItself();
+    if ((this.getSetting<number>('schema_version') ?? 0) < 148) this.shipByItself();
     this.noteSchemaVersion();
   }
 

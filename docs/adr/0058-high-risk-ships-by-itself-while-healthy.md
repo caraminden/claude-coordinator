@@ -13,7 +13,7 @@ rule that a high-risk change waits for a member's go.
 
 ## Decision
 
-- `projects.go_from` has a value `auto`, the default for a new scheme. Schema 147 moved every scheme on `citadel` that was on
+- `projects.go_from` has a value `auto`, the default for a new scheme. A one-time move at boot (`shipByItself`) took every scheme on `citadel` that was on
   `high`; the ones that ask on more, on nothing, or merge pull requests kept theirs. A member can set it back.
 - A high-risk hand-off names its kind (`risk_kind`). Saved data; ship, deploy or restart code; sign-in; who sees what or whose
   login a turn runs on; and the tripwire or push guards always take a click. So does one that names no kind, and in Citadel

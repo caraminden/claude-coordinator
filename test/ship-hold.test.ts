@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { after, before, beforeEach, test } from 'node:test';
 import type { Armed } from '../src/armed-handoff.ts';
 import { armedKey, ciReadKey, SWITCHED_KEY } from '../src/db-keys.ts';
-import { Store } from '../src/db.ts';
+import { SCHEMA_HISTORY, Store } from '../src/db.ts';
 import type { App } from '../src/http.ts';
 import { LastGreen } from '../src/last-green.ts';
 import { asksAnyway, CLEAN_MS, RED_HOLD_MS, riskFiles, ShipHolds, UNREAD_MS, WORSE_MAX_MS } from '../src/ship-hold.ts';
@@ -197,6 +197,22 @@ test('schemes that asked on high risk and ship through Citadel move once, and ea
   h.tellSwitched();
   assert.equal(at.told.length, 1, 'told once');
   assert.match(at.told[0], /now ship by themselves.*A member can switch back/);
+});
+
+test('the move runs once, on the first boot of the release that brings it', () => {
+  const [mine] = SCHEMA_HISTORY.find(([, what]) => what.includes('(#2848)'))!;
+  const file = join(root, 'moves.db');
+  const open = (version: number) => {
+    const db = new Store(file);
+    const p = db.listProjects()[0] ?? db.createProject('P', null);
+    const goFrom = p.go_from;
+    db.setProjectSettings(p.id, { go_from: 'high' });
+    db.setSetting('schema_version', version);
+    return goFrom;
+  };
+  open(mine - 1);
+  assert.equal(open(mine), 'auto', 'from the release before it: moved');
+  assert.equal(open(mine), 'high', 'after it: a scheme a member set back stays there');
 });
 
 test("CLAUDE.md's by-file list ends at its first full stop, and folders keep their slash", () => {

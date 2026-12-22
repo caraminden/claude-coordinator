@@ -162,9 +162,8 @@ export function holdBlock(projectId, redraw) {
   const ships = hold.ships.map((s) => hueRow({ hue: 'held', lead: `#${s.number}`, meta: h('button', { type: 'button', class: 'secondary small', 'aria-label': `Ship #${s.number} now`, onclick: () => shipNow(s) }, 'Ship now') }, s.title));
   const [row] = settingsRow(
     { key: `ship-hold:${projectId}`, icon: 'lock', hue: 'waiting', open: true, title: 'High-risk ships', summary: [toneChip('warn', ships.length ? `${ships.length} waiting` : 'On hold'), hold.line] },
-    h('p', {}, hold.line), // whole: the closed line cuts it short on a phone
     ships.length ? h('div', { class: 'hue-rows' }, ...ships) : '',
-    h('p', { class: 'look-prose' }, `${ships.length ? 'These go by themselves after, in this order.' : 'None is waiting.'} Low and medium ones ship as usual, and so does a fix for the trouble.`),
+    h('p', { class: 'look-prose' }, `${ships.length ? 'Once the hold ends, these ship by themselves in this order.' : 'No ship is waiting.'} Low- and medium-risk changes, and a fix for what broke, ship as usual.`),
   );
   return h('section', { class: 'rel-claims' }, h('h3', { class: 'settings-section', 'data-hue': 'waiting' }, 'On hold'), h('div', { class: 'settings-rows' }, row));
 }

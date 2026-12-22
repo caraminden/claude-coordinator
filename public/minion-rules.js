@@ -7,9 +7,9 @@
 import { toast } from './ui/status.js';
 import { account, ago, api, h, icon, listGroupsOf, view } from './base.js';
 import { optimistic } from './ui/optimistic.js';
-import { toneChip } from './look.js';
+import { hueRow, toneChip } from './look.js';
 import { kindLabel, NEVER_HOLD_KINDS } from './heldmsg.js';
-import { ALWAYS_ASKS, GO_FROM, label, MERGE_RULES, shippingGate, SHIP_PATHS, TRY_FIRST } from './shipping.js';
+import { ASKS_CHIPS, GO_FROM, label, MERGE_RULES, shippingGate, SHIP_PATHS, TRY_FIRST } from './shipping.js';
 
 /** @param {string | null | undefined} text */
 export const lines = (text) =>
@@ -772,13 +772,15 @@ export function pickers({ settingsRow, settingsHelp, saveProject, typedDraft }) 
       },
     );
   /** How `auto` stands now (#2848): healthy, held since when and why, or still asking. Filled in once read. */
-  const holdNow = () => {
+  /** @param {HTMLElement} mount the row's body: a hold shows on its closed line too */
+  const holdNow = (mount) => {
     const line = h('p', { class: 'small settings-help', role: 'status' }, 'Checking how ships are now…');
     api(`api/projects/${p.id}/claims`).then(
       (/** @type {{ hold: import('./release-extras.js').ShipHold | null }} */ { hold }) => {
         const chip = { healthy: toneChip('ok', 'Healthy'), held: toneChip('warn', 'On hold'), asking: toneChip('info', 'Still asking') };
         if (hold) line.replaceChildren(chip[hold.state], ` ${hold.line}`);
         else line.remove();
+        if (hold && hold.state !== 'healthy' && line.isConnected) mount.closest('.settings-row')?.querySelector('.settings-row-sum')?.prepend(chip[hold.state].cloneNode(true));
       },
       () => line.replaceChildren("Couldn't read how ships are now. The Releases page shows a hold."),
     );
@@ -813,13 +815,20 @@ export function pickers({ settingsRow, settingsHelp, saveProject, typedDraft }) 
           person ? h('p', { class: 'muted small settings-help' }, 'A person merges every pull request here, so every change waits for a go.') : pr ? h('p', { class: 'muted small settings-help' }, 'By itself needs "Citadel ships it" above: Citadel can\'t hold back a pull request.') : '',
           ...(cur === 'auto'
             ? [
-                holdNow(),
+                holdNow(mount),
+                h('h4', { class: 'look-prose' }, 'High-risk changes wait while'),
                 h(
-                  'p',
-                  { class: 'muted small settings-help' },
-                  "High-risk changes ship with nobody asked. They wait while tests have been red on main for 30 minutes, a deploy failed or was rolled back, or GitHub can't be read. In Citadel's own scheme they also wait while errors, stalls or failed turns are up after a deploy, and for its fix to run clean for 20 minutes. Then they go by themselves, in order. Ship now on the Releases page skips the wait.",
+                  'div',
+                  { class: 'hue-rows' },
+                  ['Tests have been red on main for 30 minutes', 'A deploy failed or was rolled back', "GitHub can't be read", "Citadel's own scheme: errors, stalls or failed turns are up after a deploy, until its fix has run clean for 20 minutes"].map((t) => hueRow({ hue: 'waiting' }, t)),
                 ),
-                h('p', { class: 'muted small settings-help' }, `${ALWAYS_ASKS} always ask.`),
+                h('p', { class: 'look-prose' }, 'Then they ship by themselves, in order. Ship now on the Releases page skips the wait.'),
+                h('h4', { class: 'look-prose' }, 'High-risk changes that always ask'),
+                h(
+                  'div',
+                  { class: 'rules-chips' },
+                  ASKS_CHIPS.map((t) => toneChip('neutral', t)),
+                ),
               ]
             : []),
         );

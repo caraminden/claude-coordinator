@@ -50,9 +50,11 @@ export function kindOf(command: unknown, approvalRules: string, repoDir: string 
   if (program.includes('/') ? !inRepo(program) : !/^\w[\w.-]*$/.test(program)) return null;
   const name = program.slice(program.lastIndexOf('/') + 1);
   if (NO_KIND.has(name)) return null;
-  // Each argument as the program gets it, quotes gone: a quoted flag is still a flag, and so is a file a leading wildcard finds.
+  // Each argument as the program gets it, quotes gone: a quoted flag is still a flag, and `- text` is not one.
   const given = (command.trim().match(/(?:'[^']*'|"[^"]*"|[^\s'"])+/g) ?? []).slice(1).map((w) => w.replace(/'([^']*)'|"([^"]*)"/g, '$1$2'));
-  const flags = given.filter((w, i) => w.startsWith('-') || /^(?:'')*[*?[]/.test(args[i]));
+  const flags = given.filter((w) => /^-(?!\s|$)/.test(w));
+  // A wildcard that can find a file named like a flag (`*`, `-[-]`).
+  const hidden = args.some((a) => /^[-']*[*?[]/.test(a));
   const [first = '', second = ''] = args;
   let words = [program];
   if (INTERPRETERS.test(name)) {
@@ -60,13 +62,13 @@ export function kindOf(command: unknown, approvalRules: string, repoDir: string 
     words = [program, first];
   } else if (name === 'gh') {
     // What follows `--` goes to the program gh runs (`gh repo clone a/b -- -u x`).
-    if (!WORD.test(first) || !WORD.test(second) || flags.includes('--')) return null;
+    if (!WORD.test(first) || !WORD.test(second) || hidden || flags.includes('--')) return null;
     words = [program, first, second];
   } else if (name === 'git') {
     const safe = GIT.get(first);
-    if (!safe || !flags.every((f) => f === '--' || safe.test(f))) return null;
+    if (!safe || hidden || !flags.every((f) => f === '--' || safe.test(f))) return null;
     words = [program, first];
-  } else if (!program.includes('/') && (flags.length || (name === 'tar' && !WORD.test(first)))) {
+  } else if (!program.includes('/') && (hidden || flags.length || (name === 'tar' && !WORD.test(first)))) {
     // Any other program's flags are unknown here, and many can name a program to run; tar takes its own with no dash (`tar xIf sh`).
     return null;
   } else if (WORD.test(first)) words = [program, first];

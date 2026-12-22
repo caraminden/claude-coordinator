@@ -260,7 +260,7 @@ test("list_machines shows a Windows runner agent's MSVC probe (#2405)", async ()
 });
 
 test('the interview offers "ships by itself while healthy" first, and says what keeps asking (#2848)', () => {
-  const text = onboardingPrompt(new Store(':memory:').createProject('New', null), null);
+  const text = onboardingPrompt(project('interview'), '/shared');
   const row = (start: string) => text.split('\n').find((l) => l.startsWith(start)) ?? '';
   const go = row("- When a change waits for a person's go");
   assert.match(go, /Offer first, recommended, with Citadel ships it: "Ships by itself while healthy" \(auto\)/);

@@ -30,8 +30,8 @@ test('eight PCs connecting at once read each machine’s roles a few times, and 
     reads++;
     return read.call(this, id);
   };
-  const res = () => new ServerResponse(new IncomingMessage(new Socket()));
-  for (const pc of pcs) relay.connectAgent(pc, res(), { host: pc.name, command: '' });
+  const links = pcs.map(() => new ServerResponse(new IncomingMessage(new Socket())));
+  pcs.forEach((pc, i) => relay.connectAgent(pc, links[i]!, { host: pc.name, command: '' }));
   assert.equal(lists.length, 0, 'nothing is built while they dial in');
   assert.deepEqual(await settled(5000), []);
   assert.deepEqual(
@@ -39,8 +39,10 @@ test('eight PCs connecting at once read each machine’s roles a few times, and 
     [pcs.map((p) => p.name)],
   );
   assert.ok(reads <= 2 * pcs.length, `${reads} role reads for ${pcs.length} machines`);
-  for (const pc of pcs) relay.disconnect(pc.id);
-  await settled(5000);
+  // And they all drop at once, as on the server a deploy replaces.
+  for (const link of links) link.emit('close');
+  assert.deepEqual(await settled(5000), []);
+  assert.equal(lists.length, 2);
   store.db.close();
 });
 

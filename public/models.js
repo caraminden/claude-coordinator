@@ -132,7 +132,7 @@ export function fableMeterView(w) {
     h(
       'p',
       { class: 'look-prose foot' },
-      f.over ? 'Over the cap: Taskmasters say so when someone asks for a Fable minion.' : 'No minion starts on Fable unless a person asks. Past the cap, Taskmasters say so when they do. The cap counts everyone together, in dollars at API prices (the cap % of every weekly plan added up).',
+      f.over ? 'Over the cap: a Taskmaster says so to anyone who asks for a Fable minion.' : 'No minion starts on Fable unless a person asks. Past the cap, a Taskmaster says so to anyone who asks. The cap counts everyone together, in dollars at API prices (the cap % of every weekly plan added up).',
     ),
   );
   sum = sumEl;

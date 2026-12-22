@@ -582,7 +582,7 @@ export function pickers({ settingsRow, settingsHelp, saveProject, typedDraft }) 
   const fable = () =>
     choice(
       { icon: 'spark', hue: 'running', title: 'Fable' },
-      settingsHelp('Whether Fable can be used in this scheme, for a minion or a Grunt.', 'Fable is only used when a person picks or asks for it. Off greys it in the model picker and tells every Taskmaster and minion not to use it. A minion already on Fable keeps its model until you change it.'),
+      settingsHelp('Whether Fable can be used in this scheme, for a minion or a Grunt.', 'On: it is used only when a person picks or asks for it. Off greys it in the model picker and tells every Taskmaster and minion not to use it. A minion already on Fable keeps its model until you change it.'),
       'fable_ok',
       [
         ['on', 'On'],

@@ -1,8 +1,13 @@
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
+import { LOCKED_FILES } from '../src/routes/runner-probe.ts';
 import { runShipTool } from '../src/mcp-ship.ts';
 import { turnStore } from '../src/pool-context.ts';
 import { CODEX_DEFAULT } from '../src/codex.ts';
@@ -31,6 +36,7 @@ function deps(over: Partial<ProbeDeps> = {}) {
       ran.push({ name, argv });
       return { code: 0, stdout: `${argv[0]} 1.5.21\ntoken eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefgh`, stderr: '' };
     },
+    codexLocked: async (_uid, name, argv, opts) => d.exec(name, argv, opts),
     limits: async (argv) => {
       limits.push(argv);
       return { primary: { usedPercent: 12 } };
@@ -177,8 +183,18 @@ test('the model check runs the fixed prompt on that model and never calls the an
   const ok = await runProbe(t.d, cara, '#9', 'codex', 'model', CODEX_DEFAULT);
   assert.deepEqual(ran[0].slice(-3), ['-m', CODEX_DEFAULT, MODEL_PROMPT]);
   assert.match(ok.output, /\nOK\n[\s\S]*didn't report which model answered/);
+  assert.deepEqual(ran[0].slice(0, 4), ['timeout', '90', 'codex', 'exec']);
   await runProbe(t.d, cara, '#9', 'agy', 'model', 'gemini-4-neon');
-  assert.deepEqual(ran[1], ['agy', '--model', 'gemini-4-neon-low', '-p', MODEL_PROMPT]);
+  assert.deepEqual(ran[1], ['timeout', '90', 'agy', '--model', 'gemini-4-neon-low', '-p', MODEL_PROMPT]);
+  // Stopped by the limit, or exit 0 with nothing said: neither is an answer.
+  for (const [c, said] of [
+    [124, 'partial'],
+    [0, ''],
+  ] as const) {
+    const quiet = deps({ exec: async () => ({ code: c, stdout: said, stderr: 'model: x' }) });
+    quiet.settings.set(probeOkKey(3, 'agy'), { at: 0, plan: true });
+    assert.match((await runProbe(quiet.d, cara, '#9', 'agy', 'model', 'gemini-4-neon')).output, /No answer from gemini-4-neon/);
+  }
   code = 1;
   const no = await runProbe(t.d, cara, '#9', 'codex', 'model', CODEX_DEFAULT);
   assert.match(no.output, /ERROR: The model is not supported on your plan\.\n\nNo answer from/);
@@ -201,6 +217,42 @@ test('an Allow from before the model check is asked once more for it, and the ol
   probeAnswered(t.d, t.cards[0].probe, { uid: 3, name: 'Cara' }, PROBE_ALLOW);
   // The old card answered afterwards takes nothing back.
   probeAnswered(t.d, { uid: 3, runner: 'agy' }, { uid: 3, name: 'Cara' }, PROBE_ALLOW);
+  assert.equal(t.cards.length, 1);
   await runProbe(t.d, cara, '#9', 'agy', 'model', 'gemini-4-neon');
   assert.equal(t.ran.length, 2);
+});
+
+test('an old card answered alone grants no model check and keeps the newer card waiting (#2823)', async () => {
+  const t = deps();
+  await runProbe(t.d, cara, '#9', 'agy', 'model', 'gemini-4-neon');
+  probeAnswered(t.d, { uid: 3, runner: 'agy' }, { uid: 3, name: 'Cara' }, PROBE_ALLOW);
+  assert.match((await runProbe(t.d, cara, '#9', 'agy', 'model', 'gemini-4-neon')).output, /Waiting on Cara/);
+  assert.equal(t.cards.length, 1);
+  assert.equal(t.ran.length, 0);
+});
+
+test("codex's model check runs under the person's Codex lock, from a copy of files that import nothing else (#2823)", async () => {
+  const locked: string[][] = [];
+  const t = deps({
+    codexLocked: async (_uid, _name, argv) => {
+      locked.push(argv);
+      return { code: 0, stdout: 'OK', stderr: '' };
+    },
+  });
+  t.settings.set(probeOkKey(3, 'codex'), { at: 0, plan: true });
+  await runProbe(t.d, cara, '#9', 'codex', 'model', CODEX_DEFAULT);
+  assert.deepEqual([locked.length, t.ran.length], [1, 0]);
+  for (const f of LOCKED_FILES) for (const [, dep] of readFileSync(join(import.meta.dirname, '..', 'src', f), 'utf8').matchAll(/from '\.\/([\w-]+\.ts)'/g)) assert.ok(LOCKED_FILES.includes(dep), `${f} imports ${dep}`);
+});
+
+test('the locked runner runs the command it is given and passes its exit on (#2823)', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'codex-home-'));
+  try {
+    const child = spawn(process.execPath, [join(import.meta.dirname, '..', 'src', 'codex-locked.ts'), process.execPath, '-e', 'console.log("ran");process.exit(3)'], { env: { ...process.env, CODEX_HOME: home } });
+    let out = '';
+    child.stdout.on('data', (b) => (out += b));
+    assert.deepEqual([(await once(child, 'close'))[0], out], [3, 'ran\n']);
+  } finally {
+    rmSync(home, { recursive: true, force: true }); // timing-ok: own temp dir
+  }
 });

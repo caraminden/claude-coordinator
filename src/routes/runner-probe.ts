@@ -1,6 +1,8 @@
 // The runner_probe tool's route and its card's answer (#2608, src/runner-probe.ts): one allow-listed agy or codex check in
 // the Claude container of the person this minion's running turn is for (never another's), with that person's Allow on a
 // card the first time.
+import { copyFile, mkdtemp, mkdir, rm } from 'node:fs/promises';
+import { join } from 'node:path';
 import type { Session } from '../auth.ts';
 import { postCard } from '../ci-armed.ts';
 import { appServerLimits } from '../codex-link.ts';
@@ -11,6 +13,9 @@ import type { TurnState } from '../runner.ts';
 import { turnKey } from '../turn-keys.ts';
 
 const settings = (app: App) => ({ get: <T>(k: string) => app.store.getSetting<T>(k), set: (k: string, v: unknown) => app.store.setSetting(k, v), del: (k: string) => app.store.deleteSetting(k), now: Date.now });
+
+/** src/codex-locked.ts and what it imports. */
+export const LOCKED_FILES = ['codex-locked.ts', 'codex-lock.ts', 'json-lines.ts'];
 
 export const runnerProbeRoutes: Route[] = [
   {
@@ -32,6 +37,17 @@ export const runnerProbeRoutes: Route[] = [
         container: (u: number) => (claude.volumeHome(u) ? claude.name(u) : null),
         ensure: (u: number) => claude.ensure(u),
         exec: (name: string, argv: string[], opts: { timeout: number }) => containers.exec(name, argv, opts),
+        codexLocked: async (u: number, name: string, argv: string[], opts: { timeout: number }) => {
+          // Their turns folder is mounted in their container at the same path.
+          await mkdir(claude.turnsDir(u), { recursive: true });
+          const dir = await mkdtemp(join(claude.turnsDir(u), 'codex-probe-'));
+          try {
+            for (const f of LOCKED_FILES) await copyFile(join(import.meta.dirname, '..', f), join(dir, f));
+            return await containers.exec(name, ['node', join(dir, LOCKED_FILES[0]), ...argv], opts);
+          } finally {
+            await rm(dir, { recursive: true, force: true });
+          }
+        },
         limits: (argv: string[]) => appServerLimits(argv),
         ask: (card: Parameters<typeof postCard>[2]) => postCard(app, ticket, card).href,
       };

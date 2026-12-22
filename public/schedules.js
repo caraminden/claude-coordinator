@@ -46,8 +46,8 @@ function outcome(status, state) {
   return ['neutral', 'started', 'Its last run started; it has not reported a state'];
 }
 
-/** A held run's line; once Run anyway is pressed it stops saying it waits. @param {{ on: string, text: string, starting: boolean }} w */
-const waitsText = (w) => (w.starting ? `The next run starts in a moment and takes in the card on ${w.on}` : w.text);
+/** A held run's line. Pressed, Run anyway still lets the last run's minion end its turn. @param {{ on: string, text: string, starting: boolean }} w */
+const waitsText = (w) => (w.starting ? `The next run starts once the last one's minion is free, and takes in the card on ${w.on}` : w.text);
 
 /**
  * A schedule's one status: paused, failed to start, its last run's outcome, or new.

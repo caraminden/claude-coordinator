@@ -110,6 +110,16 @@ test("a standard audit waits by default, a person's own schedule doesn't, and on
   assert.equal(overCard(own.store.schedules.update(own.s.id, { brief: 'My own take on it.' })), 0, 'an audit someone rewrote still waits');
 });
 
+test('Run anyway works on a standard audit nobody has switched', async () => {
+  const { store, app, s, slot, now } = setup({ template: 'code-health' });
+  postCard(app, (await slot())!, q('Which?'));
+  assert.equal(await slot(), null);
+  assert.equal(now().over_card, null, 'the row every standard audit starts with');
+  store.schedules.runAnyway(s.id);
+  assert.ok(await slot());
+  assert.equal(overCard(now()), 0, 'one run, and it waits again');
+});
+
 test('an activity trigger waits the same way, with no history row', async () => {
   const { store, project, app, runs, sends, slot, now } = setup({ over_card: 0, trigger_kind: 'minions', trigger_count: 1, min_minions: 5 });
   const work = () => store.createTicket({ project_id: project.id, title: 'work', permission_mode: 'bypassPermissions', created_by: 'Cara' });

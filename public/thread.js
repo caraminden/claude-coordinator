@@ -1271,13 +1271,26 @@ function sentLine(text, ticketId) {
   const [prefix] = /** @type {RegExpExecArray} */ (/^[^:]*?(?:#\d+ |: )/.exec(body) ?? ['']);
   const to = sent.who === 'taskmaster' ? `${sent.name || 'This scheme'}: ` : '';
   const line = h('span', { class: 'sent-line' }, ...(to ? [h('span', { class: 'sent-to' }, to), h('span', { class: 'sent-pre' }, prefix), ...noteNodes(body.slice(prefix.length), ticketId)] : noteNodes(body, ticketId)));
-  cutLines.observe(line);
-  return h('details', { class: 'note sent', 'data-sent': JSON.stringify(sent) }, h('summary', {}, line, h('span', { class: 'sent-more', 'aria-hidden': 'true' }, '…'), ...attached));
+  const summary = h('summary', {}, line, h('span', { class: 'sent-more', 'aria-hidden': 'true' }, '…'), ...attached);
+  cutLines.observe(summary);
+  return h('details', { class: 'note sent', 'data-sent': JSON.stringify(sent) }, summary);
 }
 
-// The closed line keeps whole words only (CSS line-clamp splits one to fit its dots), so the dots are ours.
+// The closed line keeps whole words only (CSS line-clamp splits one to fit its dots), so the dots are ours, and the
+// line shrinks to its last word so they follow it. The summary is what's watched: the line's width is what changes.
 const cutLines = new ResizeObserver((entries) => {
-  for (const { target } of entries) target.classList.toggle('cut', target.scrollHeight > target.clientHeight + 1);
+  for (const { target } of entries) {
+    const line = /** @type {HTMLElement} */ (target.firstElementChild);
+    line.style.width = '';
+    line.classList.toggle('cut', line.scrollHeight > line.clientHeight + 1);
+    if (!line.classList.contains('cut') || /** @type {HTMLDetailsElement} */ (target.parentElement).open) continue;
+    // The dots take room, so measure with them showing.
+    const box = line.getBoundingClientRect();
+    const range = document.createRange();
+    range.selectNodeContents(line);
+    const ends = [...range.getClientRects()].filter((r) => r.top < box.bottom - 1).map((r) => r.right);
+    line.style.width = `${Math.ceil(Math.max(...ends) - box.left)}px`;
+  }
 });
 
 /** Sent messages in a row go under one line (#2846), by mergePushNotes' idea of a row. */

@@ -583,16 +583,20 @@ div.catchup { margin: 0.75rem 0; border-color: color-mix(in srgb, var(--held) 45
 .note.sent-fold > summary::after { content: ' ▸'; }
 .note.sent-fold[open] > summary::after { content: ' ▾'; }
 .note.sent[open] > summary::after { content: '▾'; }
-.sent-line { min-width: 0; max-height: 1lh; overflow: hidden; overflow-wrap: anywhere; }
+.sent-line { min-width: 0; text-align: left; max-height: 1lh; overflow: hidden; overflow-wrap: anywhere; }
 .sent-more { flex: none; margin-left: -0.4rem; }
 .sent-line:not(.cut) + .sent-more, .note.sent[open] .sent-more { display: none; }
 .note.sent[open] .sent-line { max-height: none; white-space: pre-wrap; text-align: left; }
-.sent-list { display: grid; grid-template-columns: minmax(0, 1fr); }
+.sent-list { display: grid; grid-template-columns: minmax(0, 1fr); padding-left: 1rem; }
+.sent-list > .note.sent > summary { justify-content: flex-start; }
+/* Opened: the file and the arrow stay on the first line, the text runs the full width under them. */
+.note.sent[open] > summary { flex-wrap: wrap; justify-content: flex-start; }
+.note.sent[open] .sent-line { order: 1; flex-basis: 100%; width: auto !important; }
 .sent-list > .note { font-size: 1em; }
 .sent-to, .sent-list > .note[open] .sent-to { display: none; }
 .sent-list > .note:not([open]) .sent-to { display: inline; }
 .sent-list > .note:not([open]) .sent-pre { display: none; }
-.note.sent > summary > .sent-file { flex: none; max-width: 40%; line-height: var(--citadel-control-h, 24px); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.note.sent > summary > .sent-file { flex: none; max-width: 35%; line-height: var(--citadel-control-h, 24px); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .note .push-count { font-variant-numeric: tabular-nums; }
 
 /* Select text in a message to act on it (#1133): fixed, so it never moves the chat; a slim bar above the box on phones. */

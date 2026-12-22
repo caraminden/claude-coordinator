@@ -36,7 +36,7 @@ test('names keep their look but cannot leave the folder, hide, look like a flag 
   assert.ok(long.endsWith('.kra'));
   // Cut by letter, not UTF-16 unit, so a long name of rare letters still reads back as a valid name.
   const astral = safeFileName('𠀀'.repeat(200) + '.png');
-  assert.equal(Array.from(astral).length, 150);
+  assert.equal(Array.from(astral).length, 63); // 59 four-byte letters and ".png": 240 bytes
   assert.ok(isUploadName(astral));
   for (const ok of ['hero.png', 'Héro sprite _v2_.aseprite', 'sprite (2).png', long.slice(0, -4) + ' (2).kra']) assert.ok(isUploadName(ok), ok);
   for (const bad of ['', '.', '..', '../x', 'a/b', '.hidden', '-x', 'a\0b', 'a[1].png']) assert.ok(!isUploadName(bad), bad);

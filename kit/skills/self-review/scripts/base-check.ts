@@ -32,7 +32,7 @@ import { fileURLToPath } from 'node:url';
 export type Runner = 'node' | 'vitest' | 'cargo' | 'pytest' | 'sh' | 'cmd';
 export type Result = { name: string; ok: boolean | 'skip' };
 type Change = { status: string; path: string; old: string };
-type Entry = { path: string; runner: Runner | null; why?: string; cases: string[] | null; spliced?: boolean };
+type Entry = { path: string; runner: Runner | null; why?: string; cases: string[] | null; spliced?: boolean; own?: string[] };
 type Verdict = { kind: 'flag' | 'red' | 'skipped'; label: string; detail: string };
 
 const BUDGET = 540; // seconds for all files together
@@ -119,6 +119,18 @@ export function casesOf(text: string, lang: 'js' | 'rs' | 'py'): Map<string, str
   return out;
 }
 
+/**
+ * The cases that call a function the test file itself exports, in a file that imports none of the repo's code (the kit's
+ * size budget is one). The base run gets that function with the file, so their passing there says nothing.
+ */
+export function ownCodeCases(head: string): string[] {
+  if (/(?:\bfrom|\bimport|\brequire\()\s*\(?\s*['"`]\.{1,2}\//.test(head)) return [];
+  const own = [...head.matchAll(/^export\s+(?:async\s+)?(?:function\s*\*?\s*|const\s+(?=\w+\s*=\s*(?:async\s*)?(?:\([^)]*\)|\w+)\s*=>))(\w+)/gm)].map((m) => m[1]);
+  if (!own.length) return [];
+  const calls = new RegExp(`\\b(?:${own.join('|')})\\s*\\(`);
+  return [...casesOf(head, 'js')].filter(([, body]) => calls.test(body)).map(([n]) => n);
+}
+
 /** The cases HEAD adds or changes against the base's version of the file (all of them for a new file). */
 export function changedCases(base: string | null, head: string, lang: 'js' | 'rs' | 'py'): string[] {
   const before = base === null ? new Map<string, string>() : casesOf(base, lang);
@@ -171,7 +183,7 @@ export function firstError(out: string): string {
 }
 
 /** One file's verdicts from its run on the base. */
-export function judge(entry: Pick<Entry, 'path' | 'cases'> & { runner?: Runner | null }, run: { status: number | null; out: string; timedOut: boolean; parsed: boolean }): Verdict[] {
+export function judge(entry: Pick<Entry, 'path' | 'cases' | 'own'> & { runner?: Runner | null }, run: { status: number | null; out: string; timedOut: boolean; parsed: boolean }): Verdict[] {
   const { path, cases } = entry;
   if (run.timedOut) return [{ kind: 'skipped', label: path, detail: 'timed out on the base' }];
   const results = run.parsed ? parseResults(run.out, path) : [];
@@ -202,6 +214,7 @@ export function judge(entry: Pick<Entry, 'path' | 'cases'> & { runner?: Runner |
     }
     if (mine.some((r) => r.ok === false)) return { kind: 'red', label, detail: '' };
     if (mine.every((r) => r.ok === 'skip')) return { kind: 'skipped', label, detail: 'skipped or todo on the base' };
+    if (entry.own?.includes(name)) return { kind: 'skipped', label, detail: 'it passed, but the code it calls is in this test file, which the base run gets too: break that code by hand and see it go red' };
     return { kind: 'flag', label, detail: '' };
   });
 }
@@ -342,7 +355,7 @@ function plan(root: string, base: string, changes: Change[], cmd: string | null)
     else if (SH_TEST.test(name)) runner = 'sh';
     else if (ANY_TEST.test(name)) why = 'no runner for this kind of test file: run it on the base by hand';
     else continue; // a helper or fixture: copied in, run through the tests that use it
-    entries.push({ path: c.path, runner, why, cases: lang && runner ? changedCases(baseText, head, lang) : null });
+    entries.push({ path: c.path, runner, why, cases: lang && runner ? changedCases(baseText, head, lang) : null, own: lang === 'js' ? ownCodeCases(head) : [] });
   }
   return { entries, writes };
 }

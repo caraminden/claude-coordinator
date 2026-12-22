@@ -85,7 +85,8 @@ content folder, the deploy scripts) goes in a path-scoped rule instead (step 7, 
    An existing README stays as it is, apart from adding the Layout table when it has none.
    The README it points at has a "## Layout" table (path → what it owns, with globs or folder
    rows for groups), and the plan's check commands include a small test that fails when a module
-   in the source folders has no row (Citadel's is `test/layout-map.test.ts`). Where "where does X
+   in the source folders has no row (Citadel's is `test/layout-map.test.ts`). It skips build output and what git ignores
+   (`web/dist`), or it fails after any build. Where "where does X
    live" is asked, the table answers it, read on demand: never copy it into CLAUDE.md.
    The plan's check commands also include a size budget: copy `templates/size-budget.test.ts` to the repo's
    `test/`, set its source folders and file extensions, and list each file already over the line limit at its current size with a

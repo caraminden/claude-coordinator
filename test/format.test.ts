@@ -60,5 +60,10 @@ test("the kit's biome.json template carries the same style as Citadel's", () => 
 
 // A hash from before the reformat was rebased onto main sends the way onto main (and git blame) to a commit main lacks (#2007).
 test('every commit .git-blame-ignore-revs lists is in this history', () => {
-  for (const r of read('.git-blame-ignore-revs').match(/^[0-9a-f]{40}/gm) ?? []) assert.equal(spawnSync('git', ['merge-base', '--is-ancestor', r, 'HEAD'], { cwd: root }).status, 0, r);
+  for (const line of read('.git-blame-ignore-revs').split('\n')) {
+    const r = line.trim();
+    if (!r || r.startsWith('#')) continue;
+    assert.match(r, /^[0-9a-f]{40}$/, r);
+    assert.equal(spawnSync('git', ['merge-base', '--is-ancestor', r, 'HEAD'], { cwd: root }).status, 0, r);
+  }
 });

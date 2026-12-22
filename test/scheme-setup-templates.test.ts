@@ -142,6 +142,31 @@ test("the format template's way onto main replays a branch cut before the reform
   }
 });
 
+test('the format template is red on a mistyped or rewritten hash in .git-blame-ignore-revs', () => {
+  const s = scheme({ 'package.json': '{"type":"module"}', 'test/format.test.ts': readFileSync(join(templates, 'format.test.ts'), 'utf8') });
+  const git = (...args: string[]) => {
+    const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: s.dir, encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout.trim();
+  };
+  const run = (list: string) => {
+    writeFileSync(join(s.dir, '.git-blame-ignore-revs'), list);
+    return spawnSync(process.execPath, ['--no-warnings', '--test', '--test-name-pattern=blame', 'test/format.test.ts'], { cwd: s.dir, encoding: 'utf8', env });
+  };
+  try {
+    git('init', '-q', '-b', 'main');
+    git('add', '-A');
+    git('commit', '-qm', 'base');
+    const head = git('rev-parse', 'HEAD');
+    const rewritten = git('commit-tree', 'HEAD^{tree}', '-m', 'before its rebase');
+    const ok = run(`# list\n${head}\n`);
+    assert.equal(ok.status, 0, ok.stdout);
+    for (const bad of [head.slice(1), rewritten]) assert.equal(run(`${bad}\n`).status, 1, bad);
+  } finally {
+    s.done();
+  }
+});
+
 test('a Rust repo is set up with unsafe denied by default, and a note on every use', () => {
   const lints = readFileSync(join(templates, 'rust-lints.toml'), 'utf8');
   assert.match(lints, /^\[workspace\.lints\.rust\]\nunsafe_code = "deny"/m);

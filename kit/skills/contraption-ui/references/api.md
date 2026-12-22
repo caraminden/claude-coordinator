@@ -357,7 +357,7 @@ last event is always `end` or `error`, then the stream closes.
 
 | Event | Data |
 |---|---|
-| `start` | `{ turn, session, claudeSession, provider, model }`. `turn` is the id for cancel and messages. `provider` is `claude`, `codex` or `gemini`, and `model` the one that runs, after any fallback or override: as you asked (`haiku`), or `null` for Claude Code's default |
+| `start` | `{ turn, session, claudeSession, provider, model }`. `turn` is a number (not a string): the id for cancel, messages and the verdict. `provider` is `claude`, `codex` or `gemini`, and `model` the one that runs, after any fallback or override: as you asked (`haiku`), or `null` for Claude Code's default |
 | `text` | `{ delta, parent: null, message }`: the top-level agent's words, streamed. A new `message` id is a new model message (a new paragraph either side of a tool call); never glue two messages' deltas. Grunts' words are never streamed |
 | `tool` | `{ id, name, input, parent }`: `parent` is `null` at the top level, or the `id` of the Agent call whose Grunt made this call |
 | `tool_result` | `{ id, ok, parent }`, never the tool's output (your tool produced it). A failed call (`ok: false`) adds `error`: the error text the agent saw, up to 2000 characters, so a call refused before it reached your tool (a timeout or refusal in the agent's MCP client or Citadel's relay) still says why |
@@ -432,7 +432,7 @@ characters; say which check failed, not the player's words. A later call replace
 | `400` | `verdict` isn't `pass` or `fallback`, or `reason` is too long |
 | `404` | No such turn of yours, or its audit is already gone (14 days, or its session was deleted) |
 
-`<turn>` is the `turn` from the `start` event; it works once the turn has ended (tested).
+`<turn>` is the `turn` from the `start` event, a number (`{ "turn": 812, … }`); it works once the turn has ended (tested).
 
 ### Sessions
 

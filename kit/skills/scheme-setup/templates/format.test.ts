@@ -1,5 +1,6 @@
 // The format gate (Citadel #1792; Citadel's copy is test/format.test.ts): every TypeScript and JavaScript file is as Biome (biome.json) writes it.
 // never makes two branches conflict. The failure message is the way out for a branch that predates the reformat.
+// It is a node:test file: a repo on another runner ports it first (vitest: take `test` from 'vitest'; node:assert stays).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -44,5 +45,20 @@ test('the check is red on an unformatted file and green once formatted', { skip:
     assert.equal(run().status, 0);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// A hash from before the reformat was rebased onto main, or a mistyped one, sends the way onto main (and git blame) to a
+// commit main lacks. A shallow clone lacks history, so only the lines' shape is checked there.
+test('every commit .git-blame-ignore-revs lists is in this history', () => {
+  const list = join(root, '.git-blame-ignore-revs');
+  if (!existsSync(list)) return;
+  const git = (...args: string[]) => spawnSync('git', args, { cwd: root, encoding: 'utf8' });
+  const shallow = git('rev-parse', '--is-shallow-repository').stdout.trim() === 'true';
+  for (const line of readFileSync(list, 'utf8').split('\n')) {
+    const r = line.trim();
+    if (!r || r.startsWith('#')) continue;
+    assert.match(r, /^[0-9a-f]{40}$/, `.git-blame-ignore-revs: not a full commit hash: ${r}`);
+    if (!shallow) assert.equal(git('merge-base', '--is-ancestor', r, 'HEAD').status, 0, `.git-blame-ignore-revs: ${r} is not in this history (a rebase changes a commit's hash: list the one on main)`);
   }
 });

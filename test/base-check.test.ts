@@ -235,6 +235,16 @@ test('end to end: a fix whose new test fails on main is not flagged; a test that
   assert.match(r.stdout, /nothing to check: the diff changes no test files/);
 });
 
+test('a case whose code lives in the test file is skipped, not flagged: the base run gets that code too', () => {
+  const dir = repo('inline');
+  writeFileSync(join(dir, 'test', 'budget.test.ts'), "import assert from 'node:assert/strict';\nimport { test } from 'node:test';\n\nexport function over(n: number) {\n  return n > 3;\n}\n\ntest('over the limit', () => assert.ok(over(4)));\n\ntest('pins arithmetic', () => assert.equal(1 + 1, 2));\n");
+  git(dir, 'add', '-A');
+  commit(dir);
+  const r = check(dir);
+  assert.match(r.stdout, /^skipped +test\/budget\.test\.ts › over the limit: it passed, but the code it calls is in this test file/m);
+  assert.match(r.stdout, /^PASSES ON BASE +test\/budget\.test\.ts › pins arithmetic$/m, 'a case that calls none of it is still flagged');
+});
+
 test("(a) a helper named self-test.ts is not a test file; a name the package's test script covers, and the usual names, still are", () => {
   assert.equal(isTestPath('app/shared/self-test.ts', 'node --test test/', 'shared/self-test.ts'), false);
   assert.equal(isTestPath('app/shared/self-test.ts'), false);

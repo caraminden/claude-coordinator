@@ -333,14 +333,18 @@ function queueLong(argv: string[]): number {
   return 0;
 }
 
-/** Whether Citadel holds this run's heavy job for room on a PC (src/heavy-place.ts); no answer counts as no. */
-export async function heldByCitadel(slug: string, run: number | string): Promise<boolean> {
+/** Whether Citadel holds this run's heavy job for room on a PC (src/heavy-place.ts); no answer in five asks, `wait` ms apart, counts as no (a restart takes about 5 s, #2816). */
+export async function heldByCitadel(slug: string, run: number | string, wait = Math.min(4, pollSeconds()) * 1000): Promise<boolean> {
   const store = (process.env.CITADEL_STORE_URL || 'http://perigee.tail59477f.ts.net:8574').replace(/\/$/, '');
-  try {
-    const res = await fetch(`${store}/api/heavy/held?repo=${encodeURIComponent(slug)}&run=${encodeURIComponent(String(run))}`, { signal: AbortSignal.timeout(10_000) });
-    return res.ok && ((await res.json()) as { held?: unknown }).held === true;
-  } catch {
-    return false;
+  for (let left = 4; ; left--) {
+    try {
+      const res = await fetch(`${store}/api/heavy/held?repo=${encodeURIComponent(slug)}&run=${encodeURIComponent(String(run))}`, { signal: AbortSignal.timeout(10_000) });
+      if (res.ok) return ((await res.json()) as { held?: unknown }).held === true;
+    } catch {
+      /* asked again below */
+    }
+    if (!left) return false;
+    await sleep(wait);
   }
 }
 

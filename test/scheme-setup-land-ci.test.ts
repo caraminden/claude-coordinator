@@ -756,6 +756,36 @@ test('CI gate: a run the runner pool holds for room waits past CI_START and a fr
   }
 });
 
+// #2816: TWIReader's kit sync (2026-12-21) parked seconds after a Citadel restart, on one ask that said no.
+test('CI gate: a ship the runner pool held keeps waiting through a no and a missed answer around a Citadel restart; three in a row park it, blaming no machine', async () => {
+  const c = ciSetup(2, { stack: '1' });
+  const quick = { LAND_CI_START: '1', LAND_CI_DOWN: '0', LAND_CI_ROOM_POLL: '1' };
+  const blips = join(c.ci, 'pool-blips');
+  try {
+    writeFileSync(join(c.ci, 'open-runs'), '77 .github/workflows/ci.yml\n');
+    writeFileSync(join(c.ci, 'pool-held'), '77\n');
+    const a = c.land(1, quick);
+    const sa = await c.tip(a);
+    await until('it to hear the pool holds the run', () => /holds its run for room/.test(a.stderr()));
+    writeFileSync(blips, 'down\nno\n');
+    await until('both blips to be answered', () => readFileSync(blips, 'utf8') === '');
+    const asks = () => readFileSync(join(c.ci, 'curl.log'), 'utf8').split('\n').length;
+    const n = asks();
+    await until('it to ask again, still waiting', () => asks() > n + 1 || a.stderr().includes('nothing landed'));
+    c.verdict(sa, GREEN);
+    assert.equal(await a.exit, 0, a.stderr());
+
+    const b = c.land(2, quick);
+    await until('it to hear the pool holds the run', () => /holds its run for room/.test(b.stderr()));
+    writeFileSync(join(c.ci, 'pool-held'), '');
+    assert.equal(await b.exit, 75, b.stderr());
+    assert.match(b.stderr(), /no runner has started CI on [0-9a-f]{12} in the \d+ min since Citadel's runner pool first held it for room, and the pool doesn't hold it any more/);
+    assert.doesNotMatch(b.stderr(), /off or busy/);
+  } finally {
+    c.stop();
+  }
+});
+
 // The same for a job a runner took but runs nothing on while another job of its run waits for room (#2523).
 test('CI gate: no starve or CI_LIMIT park while the runner pool holds a job of the run for room, up to CI_ROOM', async () => {
   const c = ciSetup(1, { stack: '1' });

@@ -3,10 +3,11 @@ import { spawn, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { offlineEnv } from './script-env.ts';
 import { after, test } from 'node:test';
-import { BEGIN, END, commandLine, commandOutput, onRunner, poolSpot, slugOf, workflowOs } from '../tools/heavy-ci.ts';
+import { BEGIN, END, commandLine, commandOutput, heldByCitadel, onRunner, poolSpot, slugOf, workflowOs } from '../tools/heavy-ci.ts';
 
 // citadel-heavy on the scheme's CI (#1160): tools/heavy-ci.ts's parsers, then the whole path through tools/citadel-heavy
 // against a fake `gh` and a local bare repo standing in for GitHub.
@@ -617,4 +618,28 @@ test("a command that fails on CI and prints nothing says where it ran, with the 
   assert.match(res.stderr, /none of the caller's environment/);
   const loud = run(r, 'ok');
   assert.match(loud.stderr, /the command exited 3 on ci-r-1: https:\/\/github.com\/o\/r\/actions\/runs\/7\n/, 'a failure with output names its run too');
+});
+
+test('a heavy job Citadel holds is still held when Citadel misses an ask, as it does while restarting; a no, or no answer at all, is not held (#2816)', async () => {
+  const replies: (boolean | null)[] = [];
+  const server = createServer((_req, res) => {
+    const held = replies.shift() ?? null;
+    if (held === null) return void res.destroy();
+    res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ held }));
+  });
+  await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
+  const was = process.env.CITADEL_STORE_URL;
+  process.env.CITADEL_STORE_URL = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  try {
+    replies.push(null, null, true);
+    assert.equal(await heldByCitadel('o/r', 7, 1), true);
+    replies.push(false, true);
+    assert.equal(await heldByCitadel('o/r', 7, 1), false, 'a no is an answer');
+    replies.length = 0;
+    assert.equal(await heldByCitadel('o/r', 7, 1), false, 'never an answer');
+  } finally {
+    if (was === undefined) delete process.env.CITADEL_STORE_URL;
+    else process.env.CITADEL_STORE_URL = was;
+    server.close();
+  }
 });

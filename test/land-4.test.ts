@@ -641,6 +641,36 @@ test('the runner pool holding the job for room: the ship waits past the online b
   }
 });
 
+// #2816: around a Citadel restart an ask says no, or gets no answer, and GitHub's own runner list may be empty for a pooled repo.
+test('a ship the runner pool holds for room waits through two bad answers around a Citadel restart, and lands on CI', async () => {
+  let n = 0;
+  const server = createServer((req, res) => {
+    const held = req.url?.startsWith('/api/heavy/held');
+    if (held) n++;
+    const bad = n === 2 || n === 3;
+    if (!held && bad) return void res.writeHead(200, { 'content-type': 'application/json' }).end('{"pooled":true,"able":0,"free":0}');
+    if (n === 2) return void res.destroy();
+    res.writeHead(held ? 200 : 404, { 'content-type': 'application/json' }).end(held ? JSON.stringify({ held: !bad }) : '{}');
+  });
+  await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
+  try {
+    const r = setup();
+    const c = ci(r);
+    r.commit(r.wt, 'b.txt', 'mine\n');
+    const state = join(r.dir, 'ci-state');
+    writeFileSync(state, 'queued');
+    const go = setInterval(() => n >= 5 && writeFileSync(state, 'green'), 100);
+    const res = await c.runAsync({ FAKE_CI_FILE: state, DEPLOY_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, LAND_CI_START: '0', LAND_CI_START_ONLINE: '0', LAND_CI_WAKE: '0', LAND_CI_ONLINE_POLL: '0', ...procAt(r) }, () => {});
+    clearInterval(go);
+    assert.equal(res.status, 0, res.stderr);
+    assert.match(res.stderr, /CI passed/);
+    assert.doesNotMatch(res.stderr, /CI FALLBACK|no runner started/);
+    assert.equal(c.localRuns(), 0, 'no suite on perigee');
+  } finally {
+    server.close();
+  }
+});
+
 test('a busy perigee: the busy limit counts no time while a runner is online and CI still waits on it', async () => {
   const r = setup();
   const c = ci(r);

@@ -151,10 +151,11 @@ export function ciSetup(branches: number, { stack = '', batch = '', check = 'tru
     '#!/bin/bash\necho "$*" >>"$CI_DIR/gh.log"\ncase "$*" in "run view "*) cat "$CI_DIR/failed-log" 2>/dev/null || exit 1 ;; *"runs?per_page=100 --jq ["*) cat "$CI_DIR/runs.plain.tsv" 2>/dev/null ;; *"runs?per_page=100 "*) cat "$CI_DIR/plain.other" 2>/dev/null ;; "api rate_limit "*) echo "${FAKE_QUOTA:-4321 5000 $(($(date +%s) + 1500))}" ;; *exclude_pull_requests*) cat "$CI_DIR/open-runs" 2>/dev/null ;; *"status=in_progress&head_sha="*) cat "$CI_DIR/going" 2>/dev/null ;; *"Set up job"*) cat "$CI_DIR/starved-jobs" 2>/dev/null ;; *head_sha=*) if [ -e "$CI_DIR/runs.once.tsv" ]; then cat "$CI_DIR/runs.once.tsv"; rm "$CI_DIR/runs.once.tsv"; else cat "$CI_DIR/runs.tsv" 2>/dev/null; fi ;; *status=in_progress*) cat "$CI_DIR/busy" 2>/dev/null ;; *skipped*) cat "$CI_DIR/skipped-jobs" 2>/dev/null || echo 0 ;; */jobs*) id=$(sed -n "s|.*/runs/\\([0-9]*\\)/jobs.*|\\1|p" <<<"$*"); cat "$CI_DIR/failed-steps.$id" 2>/dev/null || cat "$CI_DIR/failed-steps" 2>/dev/null ;; *branch=*) cat "$CI_DIR/branch-runs" 2>/dev/null ;; esac\nexit 0\n',
     { mode: 0o755 },
   );
-  // Citadel's runner pool (#2523): a run whose id is a line of pool-held is held for room; with pool-down, no answer.
+  // Citadel's runner pool (#2523): a run whose id is a line of pool-held is held for room; with pool-down, no answer; each line of
+  // pool-blips is one ask's answer first (#2816): "down" for none, "no" for not held.
   writeFileSync(
     join(bin, 'curl'),
-    '#!/bin/bash\necho "$*" >>"$CI_DIR/curl.log"\n[[ $* == */api/heavy/held* ]] && [ ! -e "$CI_DIR/pool-down" ] || exit 7\nrun=$(sed -n "s/.*run=\\([0-9]*\\).*/\\1/p" <<<"$*")\nif grep -qx "$run" "$CI_DIR/pool-held" 2>/dev/null; then echo \'{"held":true}\'; else echo \'{"held":false}\'; fi\n',
+    '#!/bin/bash\necho "$*" >>"$CI_DIR/curl.log"\n[[ $* == */api/heavy/held* ]] && [ ! -e "$CI_DIR/pool-down" ] || exit 7\nif [ -s "$CI_DIR/pool-blips" ]; then read -r b <"$CI_DIR/pool-blips"; sed -i 1d "$CI_DIR/pool-blips"; [ "$b" != down ] || exit 7; echo \'{"held":false}\'; exit; fi\nrun=$(sed -n "s/.*run=\\([0-9]*\\).*/\\1/p" <<<"$*")\nif grep -qx "$run" "$CI_DIR/pool-held" 2>/dev/null; then echo \'{"held":true}\'; else echo \'{"held":false}\'; fi\n',
     { mode: 0o755 },
   );
   writeFileSync(join(ci, 'status.sh'), '#!/bin/bash\nf=$CI_DIR/${1:0:12}\nread -r code once <"$f" 2>/dev/null || code=3\n[ -z "$once" ] || rm "$f"\nexit "$code"\n', { mode: 0o755 });

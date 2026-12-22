@@ -252,10 +252,12 @@ ci_gate() {
     elif [ -z "$ci_gh" ] && [ "$waited" -ge "$CI_START" ]; then
       # Not started: is a runner online? Asked past CI_START, then every CI_ONLINE_POLL s; a missed answer keeps the last.
       if [ -z "$online_at" ] || [ $((SECONDS - online_at)) -ge "$CI_ONLINE_POLL" ]; then
-        if n=$(ci_online); then read -r online registered <<<"$n"; online_at=$SECONDS; fi
-        # #2523: the runner pool holds it for room (a machine that can take it is busy), so it waits on, up to CI_ROOM.
-        held=$(curl -fsS --max-time 5 "${DEPLOY_URL:-http://127.0.0.1:8573}/api/heavy/held?repo=$ci_slug&run=$ci_id" 2>/dev/null) || held=''
-        [[ $held == *'"held":true'* ]] || held=''
+        # #2523: the runner pool holds it for room (a machine that can take it is busy), so it waits on, up to CI_ROOM. Only a
+        # third no or no answer in a row (a 1 in $held for each left) ends that: Citadel may be restarting (#2816).
+        if [[ $(curl -fsS --max-time 5 "${DEPLOY_URL:-http://127.0.0.1:8573}/api/heavy/held?repo=$ci_slug&run=$ci_id" 2>/dev/null) == *'"held":true'* ]]; then held=111; else held=${held#1}; fi
+        if n=$(ci_online); then read -r online registered <<<"$n"; fi
+        [ -z "$held" ] || online=1 registered=1
+        online_at=$SECONDS
       fi
       if [ -z "$online" ]; then why="GitHub didn't say which runners are online$(ci_said)" down=1
       elif [ "$online$registered" = 00 ]; then why="no runner started the job within ${CI_START}s, and no $CI_LABEL runner is registered" down=1

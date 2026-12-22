@@ -21,6 +21,7 @@
 details.orders-group > summary { display: flex; align-items: center; gap: 0.3rem; min-height: var(--control-h); box-sizing: border-box; padding-block: 0; margin-top: 0.5rem; cursor: pointer; list-style: none; }
 details.orders-group > summary::-webkit-details-marker { display: none; }
 details.orders-group > summary::after { content: '▸'; }
+details.orders-group > summary:is(:hover, :focus-visible) { background: color-mix(in srgb, var(--h) 8%, transparent); border-radius: var(--radius-sm); }
 details.orders-group[open] > summary::after { content: '▾'; }
 .orders-pane a { display: flex; align-items: center; gap: 0.55rem; min-height: var(--control-h); box-sizing: border-box; padding: 0 0.55rem; border-radius: var(--radius-sm);
   color: var(--ink); text-decoration: none; transition: background var(--motion); }

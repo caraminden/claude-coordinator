@@ -7,20 +7,30 @@ import { h, view } from './base.js';
 /** @typedef {import('./settings-pages.js').PageRow} PageRow */
 
 const OPEN = 'citadel.ordersRecords';
+// Whether the last page shown was one of the group's: the list it goes back to (a phone's "‹ Orders") shows it open.
+let cameFrom = false;
 
 /** @param {{ kind: string }[]} items @param {Record<string, unknown>} attrs @param {Record<string, unknown>} head @param {string} label @param {HTMLElement} body */
 function fold(items, attrs, head, label, body) {
+  const { main } = /** @type {View} */ (view);
+  if (main !== 'orders') cameFrom = items.some((r) => r.kind === main);
   let saved = false;
   try {
     saved = localStorage.getItem(OPEN) === '1';
-  } catch {}
+  } catch {
+    // Remembering is best effort: with storage blocked the group just starts collapsed.
+  }
   const onclick = (/** @type {Event} */ e) => {
     // The click lands before the toggle, so `open` is still the old state.
+    const next = /** @type {HTMLDetailsElement} */ (/** @type {Element} */ (e.currentTarget).parentElement).open ? '0' : '1';
+    cameFrom = false;
     try {
-      localStorage.setItem(OPEN, /** @type {HTMLDetailsElement} */ (/** @type {Element} */ (e.currentTarget).parentElement).open ? '0' : '1');
-    } catch {}
+      localStorage.setItem(OPEN, next);
+    } catch {
+      // Best effort, as above.
+    }
   };
-  return h('details', { ...attrs, open: saved || items.some((r) => r.kind === /** @type {View} */ (view).main) }, h('summary', { ...head, onclick }, label), body);
+  return h('details', { ...attrs, open: saved || cameFrom }, h('summary', { ...head, onclick }, label), body);
 }
 
 /** A group of the panel's Orders tab. @param {PageGroup} group @param {(r: PageRow) => HTMLElement} link */

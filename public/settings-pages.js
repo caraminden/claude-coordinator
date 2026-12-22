@@ -35,10 +35,10 @@ export const ORDERS_GROUPS = [
     'held',
     [
       row('skills', 'Skills', 'spark', 'What minions know how to do, and when', 'skills.js', 'skillsPage', { item: true }),
-      row('memory', 'Memory', 'doc', 'What the Taskmaster and minions remember', 'memory.js', 'memoryPage', { item: true }),
+      row('memory', 'Memory', 'doc', 'What agents remember between turns', 'memory.js', 'memoryPage', { item: true }),
       row('reviews', 'Reviewers and critics', 'check', 'What judges work: critics, reviewers, audits', 'reviews.js', 'reviewsPage', { item: true }),
       row('decisions', 'Decisions', 'check', "Who decided what, and what's reversed", 'decisions.js', 'decisionsPage', { item: true }),
-      row('ideas', 'Ideas', 'spark', 'Every idea shown, its pick, handoff and minion', 'ideas.js', 'ideasPage'),
+      row('ideas', 'Ideas', 'spark', 'Each idea, its pick and its minion', 'ideas.js', 'ideasPage'),
     ],
     false,
     true,

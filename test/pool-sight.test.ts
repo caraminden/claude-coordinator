@@ -191,6 +191,14 @@ test("a build on a PC lending CI reads its owner's last use, and leaves the memo
   assert.deepEqual(w.looks, []);
 });
 
+test("a build gets the PC's CPU reading as its agent sent it, and null, which holds it, once none is fresh", () => {
+  const w = world();
+  w.lend(w.desk, 'builds');
+  assert.deepEqual(w.sight.buildPc(w.desk, 6).use, { threads: 16, used: 3 });
+  w.of(w.desk).pc = null;
+  assert.equal(w.sight.buildPc(w.desk, 6).use, null);
+});
+
 test('a build just started counts on top of the reading; one the reading can show does not', () => {
   const w = world();
   w.lend(w.desk, 'ci');

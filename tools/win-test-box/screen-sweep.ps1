@@ -180,10 +180,11 @@ function Get-Boot { (Get-CimInstance Win32_OperatingSystem).LastBootUpTime }
 
 # A record still here is a holder's that never swept. One from before the last restart says nothing about the windows
 # open now. One whose holder is alive lost the lock to a CI job done waiting (screen-lock.ps1's 40 minutes): it may still
-# be using its windows, so with no mark they are only named.
+# be using its windows, so with no mark they are only named. The same holder back again (the agent's next task) means its
+# last job is over and only its sweep failed.
 function Clear-Unswept($Rec, [string]$By) {
   if ((Get-Item $record).LastWriteTime -lt (Get-Boot)) { return }
-  if ($Rec.pid -and (Get-Process -Id $Rec.pid -ErrorAction SilentlyContinue)) { $Rec.mark = '' }
+  if ($Rec.pid -and $Rec.pid -ne $HolderPid -and (Get-Process -Id $Rec.pid -ErrorAction SilentlyContinue)) { $Rec.mark = '' }
   Clear-Leftover $Rec $By
 }
 

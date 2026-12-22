@@ -83,9 +83,10 @@ test('a window that would not close is not called closed', { skip }, () => {
 
 test("a record nobody swept: a dead holder's windows close, a live one's are only named, one from before a restart is dropped", { skip }, () => {
   const windows = [{ key: '7:70', name: 'notepad', marked: true }];
-  const unswept = (pid: string, boot: string) => sweep(windows, [], `function Get-Boot { (Get-Date).AddHours(${boot}) }\nSet-Content $record x\n$rec | Add-Member pid ${pid}\nClear-Unswept $rec 'Before this, it'`).out;
+  const unswept = (pid: string, boot: string, holder = '0') => sweep(windows, [], `function Get-Boot { (Get-Date).AddHours(${boot}) }\nSet-Content $record x\n$rec | Add-Member pid ${pid}\n$HolderPid = ${holder}\nClear-Unswept $rec 'Before this, it'`).out;
   assert.deepEqual(unswept('2147483647', '-1'), ['ask 7', 'end 70', 'Before this, it left 1 window(s) open, closed now: notepad.']);
   assert.deepEqual(unswept('$PID', '-1'), ['Before this, it has 1 new window(s) still open, not provably its own or not closing: notepad.']);
+  assert.deepEqual(unswept('$PID', '-1', '$PID').at(-1), 'Before this, it left 1 window(s) open, closed now: notepad.', 'the same agent, whose last sweep failed');
   assert.deepEqual(unswept('2147483647', '1'), []);
 });
 

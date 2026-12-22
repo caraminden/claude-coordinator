@@ -25,7 +25,7 @@ count rises. Write the right-hand column instead.
 - The one escape is `// timing-ok: <why>` on the row or the row above. It is counted in the baseline too.
 - A count above the baseline fails; a drop passes with a note. Lower the baseline after a fix: `FLAKE_BASELINE=write node test/one-until.test.ts`, then commit the JSON. It rewrites every file's drifted entries, not just yours (ship lessons, Dec 21: #2634, #2322): keep only your own keys in the diff.
 - Don't edit the guard's patterns to get green; fix the test, or say why the pattern is wrong.
-- A test that writes chat events writes what the server stores, not the full stream line: run them through `slimEvent` (`src/stream-events.ts`), which drops an assistant row's `message.model` and keeps four fields of an init row. Gate tests on the full shape passed while production never had it (ship lessons, Dec 21: #2607, #2691).
+- A test that writes chat events writes what the server stores, not the full stream line: run them through `slimEvent` (`src/stream-events.ts`), which drops an assistant row's `message.model` and keeps only `type`, `subtype`, `session_id`, `model` and `cwd` of an init row. Gate tests on the full shape passed while production never had it (ship lessons, Dec 21: #2607, #2691).
 - After a `git mv` of a test file the baseline (keyed by name) needs the same regenerate.
 
 ## What a test file leaves behind (#1763)

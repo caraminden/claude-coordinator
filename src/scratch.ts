@@ -13,11 +13,30 @@ import type { HookResult } from './pre-tool-hook.ts';
 import { under, type TripwireConfig, type Word } from './tripwire-base.ts';
 import { assignment, braces, commandOf, expand, KEYWORDS, lex, pathsOf, SHELLS, type Segment, type State } from './tripwire.ts';
 
-/** Commands that change what later words mean, or run words this can't see; `ln`, as a path may then lead elsewhere. */
-const UNSEEN = /^(eval|\.|source|alias|unalias|trap|let|shopt|unset|enable|case|select|function|coproc|xargs|parallel|systemd-run|busybox|sudo|doas|elif|ln|)$/;
-const DECLARES = /^(export|declare|local|readonly|typeset)$/;
-/** Variables that change how the shell reads the words themselves. */
-const SHELL_VARS = /^(IFS|CDPATH|BASH_ENV|ENV|GLOBIGNORE|SHELLOPTS|BASHOPTS)$/;
+/** Commands that run words this can't see, words that make another shape of the call, and `ln`: a path may then lead elsewhere. */
+const UNSEEN = /^(xargs|parallel|systemd-run|busybox|sudo|doas|ln|case|select|function|coproc|elif|foreach|repeat|end|nocorrect|always|)$/;
+/** Every builtin of bash and zsh, the Bash tool's two shells: only these can change the shell's variables, folder or options. */
+const BUILTINS = new Set(
+  (
+    '. : [ alias autoload bg bind bindkey break builtin bye caller cap cd chdir clone command compadd comparguments compcall compctl compdescribe compfiles ' +
+    'compgen compgroups complete compopt compquote compset comptags comptry compvalues continue declare dirs disable disown echo echotc echoti emulate ' +
+    'enable eval exec exit export false fc fg float functions getcap getln getopts hash help history integer jobs kill let limit local log logout mapfile ' +
+    'noglob popd print printf private pushd pushln pwd r read readarray readonly rehash return sched set setcap setopt shift shopt source stat strftime ' +
+    'suspend sysopen sysread sysseek syswrite test times trap true ttyctl type typeset ulimit umask unalias unfunction unhash unlimit unset unsetopt vared ' +
+    'wait whence where which zcompile zcurses zformat zftp zle zmodload zparseopts zprof zpty zregexparse zselect zsocket zstat zstyle ztcp ZFTP -'
+  ).split(' '),
+);
+/** Those that change none of it. */
+const HARMLESS = /^(:|\[|echo|exit|false|jobs|kill|pwd|stat|test|times|true|type|umask|which)$/;
+const DECLARES = /^(export|declare|local|typeset)$/;
+/** Variables a shell sets or reads by itself. */
+const SHELL_VARS =
+  /^(_|IFS|ENV|GLOBIGNORE|BASH\w*|COMP_\w+|READLINE_\w+|SHELLOPTS|COPROC|DIRSTACK|EPOCH\w+|E?[UG]ID|FUNCNAME|GROUPS|HISTCMD|histchars|LINENO|LINES|COLUMNS|MAPFILE|(OLD)?PWD|OPT(ARG|IND|ERR)|PIPESTATUS|PPID|S?RANDOM|REPLY|SECONDS|SHLVL|ARGC|argv|cdpath|CDPATH|dirstack|ERRNO|[Mm](ATCH|BEGIN|END|atch|begin|end)|options|pipestatus|reply|status|TRY_BLOCK_\w+|TTYIDLE|USERNAME|ZSH_\w+)$/;
+/**
+ * Text that sets a variable inside a word (`$((D=1))`, `${E:=x}`, `$[…]`), or that zsh reads another way than bash
+ * (`$D[1]`, `$D:h`, `$=D`, `${(f)D}`).
+ */
+const IN_WORDS = /\$\(\((?:(?!\)\))[^])*?(=|\+\+|--)|\$\{[^}]*(=|\+\+|--)|\$\[|\$\w+(\[|:[A-Za-z&])|\$[=^~+]|\$\{[^\w#!?@*$-]/;
 /** The most values `expand` gives before it drops the rest unseen. */
 const MANY = 64;
 
@@ -77,7 +96,7 @@ export function guardedRm(command: string, cwd: string | null, cfg: TripwireConf
 function walk(command: string, toks: ReturnType<typeof lex>, cwd: string | null, cfg: TripwireConfig): Set<Word> {
   const scheme = join(cfg.data, 'projects', String(cfg.project));
   const tmp = (cfg.env ?? process.env).TMPDIR ?? '';
-  if (dirname(tmp) !== join(scheme, 'tmp') || !/^\d+$/.test(basename(tmp)) || command.includes("$'")) throw new Unsure();
+  if (dirname(tmp) !== join(scheme, 'tmp') || !/^\d+$/.test(basename(tmp)) || command.includes("$'") || IN_WORDS.test(command)) throw new Unsure();
   const roots = [tmp, ...(existsSync(tmp) ? [realpathSync(tmp)] : [])];
   const inside = (p: string) => roots.some((r) => under(p, r) && p !== r);
 
@@ -88,7 +107,8 @@ function walk(command: string, toks: ReturnType<typeof lex>, cwd: string | null,
 
   const open = (block: boolean) => frames.push({ base: copy(st), block, sure: true, or: false, names: new Set(), all: new Set(), moved: false, from: st.cwd });
   const setName = (name: string, values: string[] | undefined) => {
-    if (SHELL_VARS.test(name)) throw new Unsure();
+    // zsh reads a leading `=ls` as the command's path.
+    if (SHELL_VARS.test(name) || values?.some((v) => v.startsWith('='))) throw new Unsure();
     st.vars.add(name);
     // An empty value would let `${D:-x}` be x.
     if (values?.length && !values.includes('')) st.values.set(name, values);
@@ -132,7 +152,7 @@ function walk(command: string, toks: ReturnType<typeof lex>, cwd: string | null,
     if (words.length >= MANY || words.some((x) => x.unknown)) throw new Unsure();
     return words.flatMap(({ text }) => {
       // A variable's spaces split it into several words, and its empty value drops it; `~-` is the folder before this one.
-      if (!text || /(^|[=:])~/.test(text) || split(w, text)) throw new Unsure();
+      if (!text || /^=|(^|[=:])~/.test(text) || split(w, text)) throw new Unsure();
       const spelled = braces(text);
       const parts = spelled.flatMap((x) => x.split('/'));
       if (spelled.length >= 32 || parts.some((x) => x === '..' || x.includes('{') || /^\.\.?[*?[]/.test(x))) throw new Unsure();
@@ -161,6 +181,8 @@ function walk(command: string, toks: ReturnType<typeof lex>, cwd: string | null,
   const run = (seg: Segment, from: number, op: string): boolean => {
     let words = seg.words;
     let sure = true;
+    // zsh takes a loop's body with no `do`.
+    if (loop && words[0]?.text !== 'do') throw new Unsure();
     for (; words[0] && !words[0].unknown && KEYWORDS.has(words[0].text); words = words.slice(1)) {
       const k = words[0].text;
       if (k === 'elif') throw new Unsure();
@@ -176,6 +198,8 @@ function walk(command: string, toks: ReturnType<typeof lex>, cwd: string | null,
     // A chain's first step belongs to it: what follows `a && b` depends on a.
     if ((op === '&&' || op === '||') && (!frames.length || frames.at(-1)!.block)) open(false);
     if (!words.length) return false;
+    // `D+=x`, `D[0]=x`, `{D}>file`, and zsh's `if x { … }`.
+    if (words.some((w) => /^([A-Za-z_]\w*(\+|\[.*\]\+?)=|\{\w*\}?$|\}$)/.test(w.text))) throw new Unsure();
 
     if (words.every((w) => /^[A-Za-z_]\w*=/.test(w.text))) {
       for (const w of words) setName(...assignment(w, st, cfg));
@@ -183,9 +207,10 @@ function walk(command: string, toks: ReturnType<typeof lex>, cwd: string | null,
     }
     if (words[0].text === 'for') {
       const name = words[1]?.text ?? '';
-      if (!/^[A-Za-z_]\w*$/.test(name)) throw new Unsure();
+      if (!/^[A-Za-z_]\w*$/.test(name) || (words.length > 2 && words[2].text !== 'in')) throw new Unsure();
       const values = words[2]?.text === 'in' ? words.slice(3).flatMap((w) => expand(w, st, cfg)) : [{ text: '', unknown: true }];
-      loop = { name, values: values.length >= MANY || values.some((w) => w.unknown) ? undefined : values.flatMap((w) => braces(w.text)) };
+      // A glob gives file names, which may hold a space.
+      loop = { name, values: values.length >= MANY || values.some((w) => w.unknown || /[*?[]/.test(w.text)) ? undefined : values.flatMap((w) => braces(w.text)) };
       return false;
     }
 
@@ -198,20 +223,28 @@ function walk(command: string, toks: ReturnType<typeof lex>, cwd: string | null,
     const file = spelled[0].text;
     const name = cmd.unknown ? basename(file) : said;
     if (UNSEEN.test(name) || !/^([\w.+[\]-]+|:)$/.test(name)) throw new Unsure();
-    if (DECLARES.test(name)) {
+    // `env cd x` and `/usr/bin/cd x` change nothing here; `IFS= read x` does.
+    const plain = !before.length && file === name;
+    if (DECLARES.test(name) && plain) {
       for (const w of args) {
         if (/^[A-Za-z_]\w*=/.test(w.text)) setName(...assignment(w, st, cfg));
         else if (!/^(-x|[A-Za-z_]\w*)$/.test(w.text)) throw new Unsure();
       }
       return sure && !args.some((w) => w.tmpl?.includes('\0\0'));
     }
-    if (/^(read|mapfile|readarray|getopts)$/.test(name) || (name === 'printf' && args.some((w) => w.text.startsWith('-')))) {
-      for (const w of args) if (/^[A-Za-z_]\w*$/.test(w.text)) setName(w.text, undefined);
-      if (args.some((w) => w.unknown)) throw new Unsure();
+    if (/^(read|mapfile|readarray)$/.test(name) && file === name && before.every((t) => /^\w+=/.test(t))) {
+      for (const w of args) {
+        if (/^[A-Za-z_]\w*$/.test(w.text)) setName(w.text, undefined);
+        else if (!/^-[rst]+$/.test(w.text)) throw new Unsure();
+      }
       return false;
     }
+    // `[[ D=1 -eq 1 ]]` sets D.
+    if (name === '[[' && args.some((w) => /^-(eq|ne|lt|le|gt|ge)$/.test(w.text)) && args.some((w) => /=|\+\+|--/.test(w.text))) throw new Unsure();
+    if (name === 'printf' || name === 'wait' ? args.some((w) => w.unknown || w.text.startsWith('-')) : name === 'set' ? !args.every((w) => /^([-+][euvxo]+|pipefail)$/.test(w.text)) : BUILTINS.has(name) && !HARMLESS.test(name) && !(plain && /^(cd|pushd|popd)$/.test(name))) throw new Unsure();
     if (/^(cd|pushd|popd)$/.test(name)) {
       const to = args.filter((w) => !/^-./.test(w.text));
+      if (to.some((w) => w.text.startsWith('+'))) throw new Unsure();
       const word = to.length === 1 && name !== 'popd' && to[0].text !== '-' ? expand(to[0], st, cfg) : [];
       const known = word.length === 1 && !word[0].unknown && word[0].text && !split(to[0], word[0].text) ? pathsOf(word[0], st, cfg)[0] : undefined;
       if (known && /[*?[{~]/.test(known)) throw new Unsure();
@@ -276,7 +309,11 @@ function walk(command: string, toks: ReturnType<typeof lex>, cwd: string | null,
       const was = copy(st);
       const sure = run(seg, start, tok.text) && !piped;
       // A pipe's parts, and a command put in the background, run in shells of their own: what they set stays there.
-      if (piped && frames.length === top) st = was;
+      if (piped && frames.length === top) {
+        // zsh runs a pipe's last part in this shell.
+        if (/^\|/.test(prev) && (st.cwd !== was.cwd || [...was.values].some(([n, v]) => st.values.get(n) !== v))) throw new Unsure();
+        st = was;
+      }
       const f = frames.at(-1);
       if (f && !f.block && (seg.words.length || prev === ')')) {
         if (f.sure && sure) (f.base = copy(st)), (f.names = new Set()), (f.moved = false);

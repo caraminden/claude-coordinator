@@ -57,6 +57,38 @@ const LEFT = [
   `ln -s ${scheme}/shared $TMPDIR/s; rm -rf $TMPDIR/s/9`,
   'rm -rf $TMPDIR/.*',
   'rm -rf $TMPDIR/{a,../77}',
+  // a variable changed where a plain NAME=value isn't: the reviewer's two, then the rest of their kind
+  `L=$TMPDIR/a; L+=" ${worktree}/keep"; rm -rf $L`,
+  'D=$TMPDIR/a; D+=/../../77; rm -rf $D',
+  'D=$TMPDIR/a; D[0]=/c1/x; rm -rf $D',
+  'D=$TMPDIR/a; echo $((D=77)); rm -rf $D',
+  'D=$TMPDIR/a; [[ D=77 -eq 77 ]]; rm -rf $D',
+  'D=$TMPDIR/a; printf -vD %s src; rm -rf $D',
+  'D=$TMPDIR/a; read -aD <<< src; rm -rf $D',
+  'D=$TMPDIR/a; wait -p D; rm -rf $D',
+  'D=$TMPDIR/a; ls {D}>x; rm -rf $D',
+  'PWD=$TMPDIR/a; cd /; rm -rf $PWD/x',
+  'REPLY=$TMPDIR/a; read; rm -rf $REPLY',
+  'for i in 1; do D=src; break; D=$TMPDIR/b; done; rm -rf $D',
+  // file names, which may hold a space
+  'for f in $TMPDIR/a/*; do rm -rf $f; done',
+  'P="$TMPDIR/a/*"; for f in $P; do rm -rf $f; done',
+  // a folder that isn't sure to be the one it cds to
+  'j=src; echo x | cd $TMPDIR/a; rm -rf $j/*',
+  'j=src; cd $TMPDIR/a && ls & rm -rf $j/*',
+  'j=src; (cd $TMPDIR/a); rm -rf $j/*',
+  'j=src; rm -rf $TMPDIR/a; cd $TMPDIR/a; rm -rf $j/*',
+  'cd $TMPDIR/a; j=src; for i in 1 2; do rm -rf $j; cd /; done',
+  'j=src; env cd $TMPDIR/a && rm -rf $j/*',
+  // what only zsh does (the Bash tool's shell where that is the person's)
+  'cd $TMPDIR/a; j=src; echo x | cd /; rm -rf $j/*',
+  'D=$TMPDIR/a; echo src | read D; rm -rf $D',
+  'D=$TMPDIR/a; E=$D[1]; rm -rf $E',
+  'D=$TMPDIR/a; E=$D:h; rm -rf $E',
+  'D=$TMPDIR/a; repeat 1 D=src; rm -rf $D',
+  'D=$TMPDIR/a; if [ 1 ] { D=src }; rm -rf $D',
+  'D=$TMPDIR/a; for D in src; { true; }; rm -rf $D',
+  'j=a; rm -rf $TMPDIR/$j =ls',
   // a variable that can't be followed, may be empty or splits
   'rm -rf $O/*',
   'rm -rf $TMPDIR/$X',
@@ -141,6 +173,7 @@ const REPLAY: [string, 'told' | 'guarded' | 'asks' | 'as before', string][] = [
   ['scheme 4 #34', 'as before', "cd $TMPDIR; cat > e2.py <<'EOF'\nfrom ed import ed\nEOF\npython3 e2.py && git -C a commit -qam x; git grep -h x -- $TMPDIR/a | sort"],
   ['scheme 4 #37, 1 of 5', 'as before', "cd \"$TMPDIR/a/b\" && python3 - <<'E'\nprint('ok')\nE\nnode --check x.js && sed -n 1,114p y.js"],
   ['scheme 4 #37, 2 of 5', 'as before', "cd \"$TMPDIR/a/b\" && python3 - <<'E'\nprint('ok')\nE\nnode --check y.js && grep -n z y.js | head -20"],
+  // its nobin/node was a link into the turn's own tools, which the tripwire asks about on purpose; the link isn't made here
   ['scheme 12 #101', 'as before', 'ln -sf /usr/bin/node $TMPDIR/work/node && rm -rf "$TMPDIR/home" && mkdir -p "$TMPDIR/home" && PATH=$TMPDIR/work PORT=7391 exec /usr/bin/node app/standalone.ts > $TMPDIR/noff.log 2>&1'],
 
   ['scheme 1 #130: its worktree', 'as before', `cd ${worktree}/tools && rm -f ../leak-runs/idle.* ../leak-runs/long.*; export H="$TMPDIR/leakhome"`],

@@ -544,3 +544,26 @@ test('#2623: no land/* run listed, only main runs that skipped their work step: 
   assert.equal(j.usual, null);
   assert.notEqual(j.pace, 'stalled');
 });
+
+test("a rate limit on one login's wait leaves another login's waits read (#2837)", async () => {
+  const calls: string[] = [];
+  const ci = new CiRuns({
+    changed: () => {},
+    get: async (path: string) => {
+      calls.push(path);
+      return path.startsWith('repos/a/') ? { status: 429, etag: null, body: {} } : { status: 200, etag: null, body: { jobs: [] } };
+    },
+    now: () => T0,
+  });
+  const open = (run: number) => ({ number: run, state: 'OPEN', checks: [{ name: 'c', status: 'pending', url: `https://github.com/o/r/actions/runs/${run}/job/1` }] }) as PrSnapshot;
+  ci.pr(1, 'a/x', { GH_TOKEN: 'a' }, open(1));
+  ci.pr(2, 'b/y', { GH_TOKEN: 'b' }, open(2));
+  await ci.tick();
+  assert.ok(
+    calls.some((p) => p.startsWith('repos/b/')),
+    'the other login is read in the same look',
+  );
+  calls.length = 0;
+  await ci.tick();
+  assert.ok(calls.some((p) => p.startsWith('repos/b/')) && !calls.some((p) => p.startsWith('repos/a/')));
+});

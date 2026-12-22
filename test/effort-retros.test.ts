@@ -252,5 +252,6 @@ test('a paused scheme gets no effort retro until it is resumed (#2860)', async (
   }
   store.setSetting(`scheme-pause:${peek.id}`, { at: Date.now(), by: 'Cara' });
   const retros = new EffortRetros({ store, by: 'Citadel', now: () => Date.now() + QUIET_MS + H, newMinion: () => assert.fail('a minion was made'), runner: {} as ConstructorParameters<typeof EffortRetros>[0]['runner'], note: () => {}, mode: 'act' });
-  assert.deepEqual(await retros.tick(), []);
+  await retros.tick();
+  assert.equal(store.getSetting(doneKey(peek.id, 'Overlay rewrite')), null, 'not even marked: it is looked at again after Resume');
 });

@@ -95,8 +95,8 @@ goes on working out what was meant. Eight parts, in this order, cut that down.
    carries the command that showed it, or is labelled a guess.
 7. **Read first**: paths to the handoffs, specs, reports and code worth reading, each with a clause
    on why. Paths, never pasted text: the minion reads the file itself.
-8. **Model and effort**, with one line of why from the Taskmaster's model table: `Opus 5.6 medium:
-   design-shaped, a new flow`. create_ticket takes the pick in `model` and `effort`; the
+8. **Model and effort**, with one line of why from the Taskmaster's model table: `Opus 5.6 high:
+   a change to the ship pipeline`. create_ticket takes the pick in `model` and `effort`; the
    line in the brief is the why. Nothing above high unless a person asks, or as a step-up: the hardest work starts on Opus 5.6
    high, then xhigh, the last step; Fable only when a person asks (`citadel:subagents`).
    Work tied to a command or folder only some places have (cargo, a bench folder under `~/.local/share`,

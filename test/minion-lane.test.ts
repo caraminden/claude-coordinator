@@ -511,21 +511,35 @@ test('Stop while the session is being restored stops that turn: it never starts,
   assert.doesNotMatch(readFileSync(prompts, 'utf8'), /first words/);
 });
 
-test('a restart while a resumed turn is launching keeps its retry counts (#2844)', () => {
-  const r = makeRunner();
-  // As the launch leaves it when the server dies in it: shown running, no turn saved, its resume still owed.
-  const at = (resumes: number) => {
-    const m = minion();
-    store.updateTicket(m.id, { session_id: 'cut', status: 'running' });
-    r.queue.owe(m.id, { resumes, killTries: 1 });
-    return m.id;
-  };
-  const once = at(1);
-  const spent = at(2);
-  r.turnLine.enter = () => false; // nothing starts here
-  r.recover();
-  assert.deepEqual(r.queue.owed(once), { resumes: 2, killTries: 1 });
-  assert.match(JSON.stringify(store.listEvents(spent).at(-1)), /interrupted/, 'at its cap it is left alone');
+test('a restart while a resumed turn is launching keeps its retry counts, with or without messages in it (#2844)', async () => {
+  const r1 = makeRunner();
+  // The first server dies with both launches open: a kill resume alone, and one that took a message along.
+  const launched: number[] = [];
+  runnerInsides(r1).launchTurn = (_project, ticket) => (launched.push((ticket as { id: number }).id), new Promise(() => {}));
+  const alone = minion().id;
+  const withMail = minion().id;
+  for (const id of [alone, withMail]) {
+    store.updateTicket(id, { session_id: 'cut' });
+    runnerInsides(r1).resumes.putKill(id, { kill: 1 });
+  }
+  r1.queue.put(withMail, { author: 'Cara', text: 'and this', images: [] });
+  for (const id of [alone, withMail]) runnerInsides(r1).resumes.startKill(id);
+  await until('both launches to be open', () => launched.length === 2);
+  r1.detachAll();
+  // And one whose launch dies at the restart cap.
+  const spent = minion().id;
+  store.updateTicket(spent, { session_id: 'cut', status: 'running' });
+  r1.queue.owe(spent, { resumes: 2 });
+  const r2 = makeRunner();
+  const retries = new Map<number, unknown>();
+  runnerInsides(r2).launchTurn = async (_project, ticket, _batch, _person, counts) => void retries.set((ticket as { id: number }).id, counts);
+  r2.recover();
+  await until('both to start again', () => retries.has(alone) && retries.has(withMail));
+  assert.deepEqual(retries.get(alone), { restart: 1, kill: 1 });
+  assert.deepEqual(retries.get(withMail), { kill: 1 });
+  assert.equal(r2.queue.owed(spent), undefined, 'at its cap nothing is owed, so no later restart resumes it');
+  assert.equal(r2.busy(spent), false);
+  assert.equal(retries.has(spent), false);
 });
 
 test('Stop while a restore holds up a kill resume, a fresh start or a dismissal ends each of them (#2844)', async () => {

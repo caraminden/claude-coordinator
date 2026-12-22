@@ -582,6 +582,7 @@ interface RunnerInsides {
   turns: Map<number, { dir: string }>;
   launching: StartingTurns;
   resumes: Resumes;
+  launchTurn: (...args: unknown[]) => Promise<undefined>;
 }
 export const runnerInsides = (runner: object) => runner as unknown as RunnerInsides;
 /** Whether minion `id`'s turn is past its launch and followed: a launch writes its files and mints its token before then. */

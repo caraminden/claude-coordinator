@@ -138,7 +138,7 @@ function baseState(t, usage, now) {
   // Gone quiet (#906; Cara picked "Running blue, dot stopped", 2026-11-17): no output well past its usual gap (src/quiet.ts).
   const quiet = by === 'turn' && t.activity?.quiet_since;
   if (quiet) return { rank: 1, fam: 'work', cell: shortAgo(/** @type {Activity} */ (t.activity).at, now), quiet: true, label: 'Quiet: no output for a while' };
-  if (by === 'turn') return { rank: 1, fam: 'work', cell: steps.trim() || 'working', pulse: true, counted: !!steps, label: workingLabel(t) };
+  if (by === 'turn') return { rank: 1, fam: 'work', cell: steps.trim() || (t.starting ? 'starting' : 'working'), pulse: true, counted: !!steps, label: workingLabel(t) };
   // On its way in a release (#764, releases.js pendingRelease): the release's name where "landing" or "deploying" would be.
   const rel = t.release;
   const relLabel = rel ? `${rel.target} ${rel.name}: ${rel.stage}${rel.text ? `, ${rel.text}` : ''}` : '';

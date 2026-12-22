@@ -1687,6 +1687,7 @@ export class Runner {
             continue;
           }
           if (!resumed) {
+            this.queue.owe(t.id, null); // at its cap: nothing is owed now, or the next restart would resume it
             if (out.kind === 'refused') this.refusedTurn(t.id, out.reason!);
             const skipped = notResumed(out, turn?.result);
             this.emit(t.id, 'note', { text: `The server restarted during this turn, so it was interrupted. ${skipped}` });
@@ -2741,6 +2742,7 @@ export class Runner {
                 // What woke it is refused, as in send(); held mail stays for the next turn (#468 S03-6). Not kept as held mail:
                 // a refused person's message would pick them to pay for every later batch, and refuse it too (#1378 review).
                 this.queue.refuse(ticketId);
+                this.queue.owe(ticketId, null);
                 this.wakeNow.delete(ticketId);
                 this.broadcastTicket(ticketId);
                 return;
@@ -2748,7 +2750,9 @@ export class Runner {
               if (this.ceilingWait(ticket, project, person)) return void this.wakeNow.delete(ticketId);
               if (this.startPlace(ticket, person) === 'wait') return;
               const carriesOn = !this.queue.wakes(ticketId);
-              return this.ranTurn(this.startTurn(project, ticket, this.takeQueue(ticketId), person, {}, carriesOn));
+              // Still owed: a resume cut off in its launch with these messages (recover's rerun), whose counts they keep (#2844).
+              const owed = this.queue.owed(ticketId);
+              return this.ranTurn(this.startTurn(project, ticket, this.takeQueue(ticketId), person, owed ? owedRetries(owed) : {}, carriesOn));
             };
             const fresh = this.fresh.freshStep(ticketId);
             if (!fresh) return rest();

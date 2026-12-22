@@ -18,64 +18,63 @@ const root = mkdtempSync(join(tmpdir(), 'screen-sweep-'));
 after(() => rmSync(root, { recursive: true, force: true }));
 const skip = spawnSync('pwsh', ['-NoProfile', '-Command', 'exit 0']).status === 0 ? false : 'no pwsh on PATH';
 
-type Proc = { parent: number; name: string; start: number; command?: string };
-const AT = 1000; // when the job took the screen
-/** The box before the job: Explorer, the agent and a CI runner's worker, all older than it. */
-const BOX: Record<number, Proc> = {
-  10: { parent: 0, name: 'explorer.exe', start: 1 },
-  20: { parent: 0, name: 'node.exe', start: 1, command: 'node machine-agent.mjs' },
-  30: { parent: 0, name: 'Runner.Worker.exe', start: 900 },
-};
+type Win = { key: string; name: string; marked?: boolean; stuck?: boolean };
 
-/** Clear-Leftover over these windows ("hwnd:pid") and processes, for a job that found `before` open. */
-function sweep(windows: string[], procs: Record<number, Proc>, { before = [] as string[], jobRoot = 0 } = {}) {
+/** A box with these windows open, a job whose record lists `before`, and the script's lines and files after `calls`. */
+function sweep(windows: Win[], before: string[], calls: string) {
   const dir = mkdtempSync(join(root, 'box-'));
   copyFileSync(join(kit, 'screen-sweep.ps1'), join(dir, 'screen-sweep.ps1'));
   const script = `
 . '${join(dir, 'screen-sweep.ps1')}'
-$procs = '${JSON.stringify({ ...BOX, ...procs })}' | ConvertFrom-Json -AsHashtable
-function Get-ScreenWindow { '${JSON.stringify(windows)}' | ConvertFrom-Json | ForEach-Object { $h, $p = $_ -split ':'; [pscustomobject]@{ Hwnd = [long]$h; Pid = [int]$p; Class = 'Win'; Title = 'secret title' } } }
-function Get-ProcessTable { $t = @{}; foreach ($k in $procs.Keys) { $p = $procs[$k]; $t[[int]$k] = [pscustomobject]@{ Parent = $p.parent; Name = $p.name; Command = "$($p.command)"; Start = [long]$p.start } }; $t }
-function Close-ScreenWindow([long]$Hwnd) { Write-Output "close $Hwnd" | Out-Host }
-function Get-Process { param($Id) $Id | ForEach-Object { [pscustomobject]@{ Id = $_; StartTime = [DateTimeOffset]::FromUnixTimeMilliseconds($procs["$_"].start) } } }
-function Stop-Process { param($Id, [switch]$Force) Write-Output "kill $Id" | Out-Host }
-$rec = [pscustomobject]@{ who = '#18 in Cantrips'; what = 'task run in cantrips'; at = ${AT}; root = ${jobRoot}; windows = @('${before.join("','")}') }
-Clear-Leftover $rec 'This job' 0`;
+$script:open = '${JSON.stringify(windows)}' | ConvertFrom-Json
+function Get-ScreenWindow { $script:open | ForEach-Object { $h, $p = $_.key -split ':'; [pscustomobject]@{ Hwnd = [long]$h; Pid = [int]$p; Class = 'Win'; Title = 'secret title' } } }
+function Get-Owner([int]$Id, [string]$Mark) { $w = $script:open | Where-Object { $_.key -like "*:$Id" } | Select-Object -First 1; if ($w.name) { [pscustomobject]@{ Name = $w.name; Marked = [bool]$w.marked -and $Mark -eq 'M=1'; Id = $Id } } }
+function Close-ScreenWindow([long]$Hwnd) { Write-Host "ask $Hwnd" }
+function Test-Ended($Owner) { $false }
+function Stop-Owner($Owner) { Write-Host "end $($Owner.Id)"; $script:open = @($script:open | Where-Object { $_.stuck -or $_.key -notlike "*:$($Owner.Id)" }) }
+$rec = [pscustomobject]@{ who = '#18 in Cantrips'; what = 'task run in cantrips'; mark = 'M=1'; windows = @(${before.map((k) => `'${k}'`).join(',')}) }
+${calls}`;
   const r = spawnSync('pwsh', ['-NoProfile', '-NonInteractive', '-Command', script], { encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
   const log = join(dir, 'screen-leftovers.log');
   return { out: r.stdout.trim().split(/\r?\n/).filter(Boolean), log: existsSync(log) ? readFileSync(log, 'utf8') : '' };
 }
+const clear = "Clear-Leftover $rec 'This job' 0";
 
 test('a window the job left is closed and its program ended, and the log names who left it', { skip }, () => {
-  // Its parent, the task's shell, has ended.
-  const r = sweep(['1:10', '7:70'], { 70: { parent: 69, name: 'notepad.exe', start: AT + 5 } }, { before: ['1:10'] });
-  assert.deepEqual(r.out, ['close 7', 'kill 70', 'This job left 1 window(s) open, closed now: notepad.exe.']);
-  assert.match(r.log, /closed, by task run in cantrips for #18 in Cantrips: notepad\.exe pid 70 \[Win\] "secret title"/);
+  const r = sweep(
+    [
+      { key: '1:10', name: 'explorer' },
+      { key: '7:70', name: 'notepad', marked: true },
+    ],
+    ['1:10'],
+    clear,
+  );
+  assert.deepEqual(r.out, ['ask 7', 'end 70', 'This job left 1 window(s) open, closed now: notepad.']);
+  assert.match(r.log, /closed, by task run in cantrips for #18 in Cantrips: notepad pid 70 \[Win\] "secret title"/);
 });
 
-test("a CI job's window is its own through its live Runner.Worker, and another runner's is not", { skip }, () => {
-  const procs = { 71: { parent: 30, name: 'pwsh.exe', start: AT + 1 }, 72: { parent: 71, name: 'app.exe', start: AT + 2 } };
-  assert.deepEqual(sweep(['7:72'], procs, { jobRoot: 30 }).out.slice(0, 2), ['close 7', 'kill 72']);
-  assert.deepEqual(sweep(['7:72'], procs).out, ['This job ended with 1 new window(s) it did not start itself, left open: app.exe.']);
+test('windows from before the job are never touched, its own mark or not, nor any new one without the mark', { skip }, () => {
+  const before: Win[] = [
+    { key: '1:10', name: 'explorer' },
+    { key: '2:60', name: 'old', marked: true },
+  ];
+  assert.deepEqual(sweep(before, ['1:10', '2:60'], clear), { out: [], log: '' });
+  const box = ['explorer', 'Runner.Listener', 'node', 'tailscale-ipn', 'build-app'].map((name, i) => ({ key: `${i + 3}:${i + 80}`, name }));
+  const r = sweep([...before, ...box, { key: '9:99', name: '' }], ['1:10', '2:60'], clear);
+  assert.deepEqual(r.out, ['This job ended with 6 new window(s) still open, not provably its own or not closing: a program that has ended, build-app, explorer, node, Runner.Listener, tailscale-ipn.']);
+  assert.match(r.log, /left open, by task run in cantrips for #18 in Cantrips: build-app/);
 });
 
-test("windows from before the job, the box's own and a build's beside it are never closed", { skip }, () => {
-  assert.deepEqual(sweep(['1:10', '2:60'], { 60: { parent: 59, name: 'old.exe', start: 5 } }, { before: ['1:10', '2:60'] }), { out: [], log: '' });
-  const r = sweep(['1:10', '2:60', '3:61', '4:62', '5:64', '6:999'], {
-    60: { parent: 59, name: 'old.exe', start: 5 }, // a program from before, with a new window
-    61: { parent: 9, name: 'explorer.exe', start: AT + 5 }, // Explorer, restarted during the job
-    62: { parent: 9, name: 'node.exe', start: AT + 5, command: 'node C:\\Users\\citadel\\coordinator-agent\\machine-agent.mjs' }, // the agent, updated during it
-    63: { parent: 20, name: 'powershell.exe', start: AT + 5 }, // a build task's shell, still running
-    64: { parent: 63, name: 'build.exe', start: AT + 6 },
-  });
-  assert.deepEqual(r.out, ['This job ended with 6 new window(s) it did not start itself, left open: a program that has ended (Win), build.exe, explorer.exe x2, node.exe, old.exe.']);
-  assert.match(r.log, /left open, by task run in cantrips for #18 in Cantrips: build\.exe/);
+test('a window that would not close is not called closed', { skip }, () => {
+  const r = sweep([{ key: '7:70', name: 'stuck', marked: true, stuck: true }], [], clear);
+  assert.deepEqual(r.out, ['ask 7', 'end 70', 'This job ended with 1 new window(s) still open, not provably its own or not closing: stuck.']);
 });
 
-test("a parent's pid given to a newer process since is not taken for the parent", { skip }, () => {
-  const r = sweep(['7:70'], { 70: { parent: 10, name: 'notepad.exe', start: AT + 5 }, 10: { parent: 0, name: 'explorer.exe', start: AT + 50 } });
-  assert.deepEqual(r.out.slice(0, 2), ['close 7', 'kill 70']);
+test('each later holder is told of a window left open and who left it, until it is gone', { skip }, () => {
+  const r = sweep([{ key: '7:70', name: 'store-app' }], [], `${clear}\nShow-Left\nShow-Left\n$script:open = @()\nShow-Left\nGet-Content $leftFile`);
+  const told = 'Still on the screen since task run in cantrips for #18 in Cantrips: store-app.';
+  assert.deepEqual(r.out.slice(1), [told, told, '[]']);
 });
 
 test('notifications a job turned on go off again, and a box that has them off is left alone', { skip }, () => {
@@ -108,21 +107,27 @@ Reset-Notification 'This job'`,
 
 const lock = join(root, 'screen.lock');
 const config = join(root, 'agent.json');
-writeFileSync(config, JSON.stringify({ screen_lock: lock, workspaces: { w: { path: root, tasks: { screen: { run: [process.execPath, '-e', 'console.log("ran")'] }, app: { run: [process.execPath, '-e', 'setInterval(() => {}, 1000)'] }, build: { run: [process.execPath, '-e', '0'], screen: false } } } } }));
+writeFileSync(
+  config,
+  JSON.stringify({
+    screen_lock: lock,
+    workspaces: { w: { path: root, tasks: { screen: { run: [process.execPath, '-e', 'console.log(process.env.CITADEL_SCREEN_JOB ? "ran marked" : "ran")'] }, app: { run: [process.execPath, '-e', 'setInterval(() => {}, 1000)'] }, build: { run: [process.execPath, '-e', '0'], screen: false } } } },
+  }),
+);
 
 test('a screen task is swept around while it holds the screen, its minion reads what was closed, and a failed sweep fails nothing', async () => {
   const seen: string[] = [];
   let fail = false;
   const sweeps = async (_: string, args: string[]) => {
-    seen.push(`${args.join(' ')} | held by ${JSON.parse(readFileSync(lock, 'utf8')).who}`);
+    seen.push(`${args.join(' ').replace(/=\w+$/, '=<token>')} | held by ${JSON.parse(readFileSync(lock, 'utf8')).who}`);
     if (fail) throw new Error('no PowerShell');
     return args[0] === '-After' ? ['This job left 1 window(s) open, closed now: notepad.exe.'] : [];
   };
   const host = new WorkspaceHost({ configFile: config, jobsDir: join(root, 'jobs'), linePollMs: 30, sweep: sweeps });
   const call = (tool: string, args: object) => host.call(tool, args, '#18 in Cantrips', async () => '');
   const r = await call('run_task', { workspace: 'w', task: 'screen' });
-  assert.match(r.text, /succeeded[\s\S]*ran\n\[Citadel\] This job left 1 window\(s\) open, closed now: notepad\.exe\./);
-  assert.deepEqual(seen, ['-Before -Who #18 in Cantrips -What task screen in w | held by #18 in Cantrips', '-After | held by #18 in Cantrips']);
+  assert.match(r.text, /succeeded[\s\S]*ran marked\n\[Citadel\] This job left 1 window\(s\) open, closed now: notepad\.exe\./);
+  assert.deepEqual(seen, ['-Before -Who #18 in Cantrips -What task screen in w -Mark CITADEL_SCREEN_JOB=<token> | held by #18 in Cantrips', '-After | held by #18 in Cantrips']);
   assert.equal(existsSync(lock), false);
   await call('run_task', { workspace: 'w', task: 'build' });
   assert.equal(seen.length, 2, 'a task with no screen is not swept');
@@ -132,6 +137,27 @@ test('a screen task is swept around while it holds the screen, its minion reads 
   assert.equal(existsSync(lock), false);
   fail = true;
   assert.match((await call('run_task', { workspace: 'w', task: 'screen' })).text, /succeeded[\s\S]*Could not clear leftover windows: no PowerShell/);
+  assert.equal(existsSync(lock), false);
+});
+
+test('a stop while the first sweep still runs waits it out before the last one, and starts nothing', async () => {
+  const seen: string[] = [];
+  let release = () => {};
+  const first = new Promise<void>((r) => (release = r));
+  const sweeps = async (_: string, args: string[]) => {
+    seen.push(`${args[0]} begins`);
+    if (args[0] === '-Before') await first;
+    seen.push(`${args[0]} ends`);
+    return [];
+  };
+  const host = new WorkspaceHost({ configFile: config, jobsDir: join(root, 'jobs'), linePollMs: 30, sweep: sweeps });
+  const call = (tool: string, args: object) => host.call(tool, args, '#18 in Cantrips', async () => '');
+  const started = await call('run_task', { workspace: 'w', task: 'screen', wait: 1 });
+  const stopping = call('stop_job', { id: started.text.match(/job (\w+)\)/)![1] });
+  assert.equal((await call('workspaces', {})).text.includes('Screen: busy'), true, 'it holds the screen until both are done');
+  release();
+  assert.doesNotMatch((await stopping).text, /ran/);
+  assert.deepEqual(seen, ['-Before begins', '-Before ends', '-After begins', '-After ends']);
   assert.equal(existsSync(lock), false);
 });
 

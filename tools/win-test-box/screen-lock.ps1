@@ -162,7 +162,7 @@ if ($Take) {
       $late = (Get-Date) -gt $deadline
       if (($ahead -eq 0 -or $late) -and (Take-Lock $late)) {
         Write-Host 'Took the screen lock.'
-        Invoke-Sweep @{ Before = $true; Who = $who; What = $what; Root = $worker }
+        Invoke-Sweep @{ Before = $true; Who = $who; What = $what; Mark = $(if ($env:RUNNER_TRACKING_ID) { "RUNNER_TRACKING_ID=$env:RUNNER_TRACKING_ID" }) }
         exit 0
       }
       $held = Read-Lock

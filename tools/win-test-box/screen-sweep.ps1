@@ -1,25 +1,24 @@
 # Clears what a screen job left on the test box's screen (#2810), so the next holder starts clean. Called by both
 # holders of the screen lock while they hold it: screen-lock.ps1's CI hooks, and Citadel's machine agent
 # (public/machine-agent.mjs, screenSweep) around a minion's task.
-#   -Before -Who <name> -What <job> [-Root <pid>]   just after the lock is taken: clears what a holder that never swept (a crash) left, then writes down every window already open.
+#   -Before -Who <name> -What <job> -Mark <NAME=value>   just after the lock is taken: clears what a holder that never
+#              swept (a crash) left, names what earlier jobs left open, then writes down every window already open.
 #   -After     just before the lock is let go: closes the windows this job opened and left, and says what it closed.
 # Both turn notifications back off: guest-setup.ps1 sets that once, but a scheme's own toast test turns them on for its
 # run, and one that is stopped or crashes never turns them off again (Cantrips, 2026-12-21).
-# It closes a window only when it is new since -Before AND its program started since then AND nothing that was running
-# before the job started that program (its parents lead to the job, or to a process that has ended). Any other new window
-# (Explorer's, a store app's, a person's, a build's running beside the job) is named and left alone. Windows that were
-# there before are never touched. Lines name programs only, since a CI log can be public; screen-leftovers.log beside
-# this file also has the titles.
+# It closes a window only when it is new since -Before AND its program carries the job's mark: an environment variable
+# only that job's processes inherit (the runner's own RUNNER_TRACKING_ID, or the agent's CITADEL_SCREEN_JOB). Any other
+# new window (Explorer's, a person's, a build's running beside the job) is left open, and each holder from then on is
+# told of it and who had the screen when it came (screen-left.json) until it is gone. Windows that were there before are
+# never touched. Lines name programs only, since a CI log can be public; screen-leftovers.log also has the titles.
 # Only a test box has this file: a lent PC someone sits at takes the lock too, and must never be swept.
 # With neither switch it only defines its functions (test/screen-sweep.test.ts). Windows PowerShell 5.1 and PowerShell 7.
-param([switch]$Before, [switch]$After, [string]$Who = '', [string]$What = '', [int]$Root = 0)
+param([switch]$Before, [switch]$After, [string]$Who = '', [string]$What = '', [string]$Mark = '')
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $record = Join-Path $PSScriptRoot 'screen-before.json'
 $leftLog = Join-Path $PSScriptRoot 'screen-leftovers.log'
-# The box's own, which can restart during a job and then look like something it started.
-$ownNames = 'explorer.exe', 'sihost.exe', 'ctfmon.exe', 'dwm.exe', 'Runner.Listener.exe', 'Runner.Worker.exe', 'tailscale-ipn.exe', 'tailscaled.exe'
-$ownCommands = 'machine-agent\.mjs|runner-agent\.mjs|worker-agent\.mjs|machine-worker\.mjs|\\run(-helper)?\.cmd'
+$leftFile = Join-Path $PSScriptRoot 'screen-left.json'
 
 function Add-WindowType {
   Add-Type -TypeDefinition @'
@@ -56,6 +55,36 @@ public static class CitadelSweep {
         }, IntPtr.Zero);
         return found;
     }
+    [StructLayout(LayoutKind.Sequential)] struct PBI { public IntPtr A, Peb, B, C, D, E; }
+    [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+    [DllImport("kernel32.dll")] static extern bool ReadProcessMemory(IntPtr process, IntPtr at, byte[] into, IntPtr size, out IntPtr read);
+    [DllImport("ntdll.dll")] static extern int NtQueryInformationProcess(IntPtr process, int what, ref PBI info, int size, out int read);
+
+    static byte[] Read(IntPtr process, long at, int size) {
+        var b = new byte[size]; IntPtr read;
+        return ReadProcessMemory(process, new IntPtr(at), b, new IntPtr(size), out read) && read.ToInt64() == size ? b : null;
+    }
+    // Whether the process's environment has this NAME=value (the 64-bit PEB's; the runner finds a job's processes this
+    // way too). Anything it can't read is false: nobody's, so left open.
+    public static bool Has(int pid, string entry) {
+        if (IntPtr.Size != 8 || string.IsNullOrEmpty(entry)) return false;
+        IntPtr h = OpenProcess(0x0410, false, pid);
+        if (h == IntPtr.Zero) return false;
+        try {
+            var info = new PBI(); int n;
+            if (NtQueryInformationProcess(h, 0, ref info, Marshal.SizeOf(info), out n) != 0) return false;
+            var b = Read(h, info.Peb.ToInt64() + 0x20, 8);
+            if (b == null) return false;
+            long parameters = BitConverter.ToInt64(b, 0);
+            byte[] at = Read(h, parameters + 0x80, 8), size = Read(h, parameters + 0x3F0, 8);
+            if (at == null || size == null) return false;
+            long bytes = BitConverter.ToInt64(size, 0);
+            if (bytes <= 0 || bytes > 4000000) return false;
+            var env = Read(h, BitConverter.ToInt64(at, 0), (int)bytes);
+            return env != null && ("\0" + Encoding.Unicode.GetString(env)).Contains("\0" + entry + "\0");
+        } finally { CloseHandle(h); }
+    }
     public static void Close(long hwnd) { PostMessage(new IntPtr(hwnd), 0x0010, IntPtr.Zero, IntPtr.Zero); }
 }
 '@
@@ -65,39 +94,28 @@ function Get-ScreenWindow { [CitadelSweep]::All() }
 function Close-ScreenWindow([long]$Hwnd) { [CitadelSweep]::Close($Hwnd) }
 function Get-Now { [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() }
 
-# Every process by pid: its parent, name, command line and when it started (ms).
-function Get-ProcessTable {
-  $t = @{}
-  foreach ($p in Get-CimInstance Win32_Process) {
-    $start = if ($p.CreationDate) { ([DateTimeOffset]$p.CreationDate).ToUnixTimeMilliseconds() } else { 0 }
-    $t[[int]$p.ProcessId] = [pscustomobject]@{ Parent = [int]$p.ParentProcessId; Name = "$($p.Name)"; Command = "$($p.CommandLine)"; Start = [long]$start }
-  }
-  return $t
+# The process behind a window, and whether it carries the job's mark; null once it has ended.
+function Get-Owner([int]$Id, [string]$Mark) {
+  $p = Get-Process -Id $Id -ErrorAction SilentlyContinue
+  if (-not $p) { return $null }
+  # Reading its start time holds on to this very process, so ending it below can't hit a later one with the same pid.
+  try { [void]$p.StartTime } catch { Write-Verbose "pid $Id is not ours to open" }
+  [pscustomobject]@{ Name = $p.ProcessName; Marked = [CitadelSweep]::Has($Id, $Mark); Process = $p }
 }
-
-# Whether the job in $Rec started process $Id: walking up its parents reaches the job's own root, or an ended process,
-# before anything that was already running when the job began or is the box's own.
-function Test-JobStarted($Rec, $Table, [int]$Id) {
-  $below = $null
-  for ($i = 0; $i -lt 50; $i++) {
-    $p = $Table[$Id]
-    # Ended, or its pid was given to a newer process since. A window whose own process is unknown is nobody's.
-    if (-not $p -or ($below -and $p.Start -gt $below.Start)) { return [bool]$below }
-    if ($below -and $Rec.root -and $Id -eq $Rec.root) { return $true }
-    if ($p.Start -lt $Rec.at -or $p.Name -in $ownNames -or $p.Command -match $ownCommands) { return $false }
-    $below = $p
-    $Id = $p.Parent
-  }
-  return $false
+function Stop-Owner($Owner) {
+  try { if (-not $Owner.Process.HasExited) { $Owner.Process.Kill(); [void]$Owner.Process.WaitForExit(2000) } } catch { Write-Verbose "$_" }
 }
+function Test-Ended($Owner) { try { $Owner.Process.HasExited } catch { $false } }
 
-function Get-Label($Table, $Windows) {
-  @($Windows | ForEach-Object { $p = $Table[[int]$_.Pid]; if ($p) { $p.Name } else { "a program that has ended ($($_.Class))" } } | Group-Object | ForEach-Object { if ($_.Count -gt 1) { "$($_.Name) x$($_.Count)" } else { $_.Name } }) -join ', '
-}
+function Get-Key($Window) { "$($Window.Hwnd):$($Window.Pid)" }
+function Get-Label($Names) { @($Names | Group-Object | ForEach-Object { if ($_.Count -gt 1) { "$($_.Name) x$($_.Count)" } else { $_.Name } }) -join ', ' }
+# Through a variable: Windows PowerShell 5.1 hands a JSON array on as one item otherwise.
+function Read-Json([string]$Path) { try { $v = [IO.File]::ReadAllText($Path) | ConvertFrom-Json; $v } catch { $null } }
+function Write-Json([string]$Path, $Value) { [IO.File]::WriteAllText($Path, (ConvertTo-Json -InputObject $Value -Compress -Depth 4), (New-Object Text.UTF8Encoding($false))) }
 
-function Write-Left([string]$Did, $Rec, $Table, $Windows) {
+function Write-Left([string]$Did, $Rec, $Windows, $Owners) {
   $at = (Get-Date).ToUniversalTime().ToString('o')
-  $lines = @($Windows | ForEach-Object { $p = $Table[[int]$_.Pid]; "$at $Did, by $($Rec.what) for $($Rec.who): $(if ($p) { $p.Name }) pid $($_.Pid) [$($_.Class)] `"$($_.Title -replace '[\x00-\x1f]', ' ')`"" })
+  $lines = @($Windows | ForEach-Object { "$at $Did, by $($Rec.what) for $($Rec.who): $($Owners[[int]$_.Pid].Name) pid $($_.Pid) [$($_.Class)] `"$($_.Title -replace '[\x00-\x1f]', ' ')`"" })
   try {
     if ((Test-Path $leftLog) -and (Get-Item $leftLog).Length -gt 1MB) { Move-Item -Force $leftLog "$leftLog.old" }
     Add-Content -Path $leftLog -Value $lines -Encoding UTF8
@@ -106,31 +124,48 @@ function Write-Left([string]$Did, $Rec, $Table, $Windows) {
 
 # Closes what the job in $Rec left and names the rest. $By starts each line: 'This job', or who a crashed holder was.
 function Clear-Leftover($Rec, [string]$By, [int]$WaitMs = 3000) {
-  $was = @{}
-  foreach ($w in @($Rec.windows)) { $was["$w"] = $true }
-  $new = @(Get-ScreenWindow | Where-Object { $_ -and -not $was["$($_.Hwnd):$($_.Pid)"] })
+  $was = @($Rec.windows)
+  $new = @(Get-ScreenWindow | Where-Object { $_ -and (Get-Key $_) -notin $was })
   if (-not $new.Count) { return }
-  $table = Get-ProcessTable
-  $mine = @($new | Where-Object { Test-JobStarted $Rec $table $_.Pid })
-  $rest = @($new | Where-Object { $_ -notin $mine })
+  $owners = @{}
+  foreach ($w in $new) {
+    if ($owners.ContainsKey([int]$w.Pid)) { continue }
+    $o = Get-Owner $w.Pid $Rec.mark
+    $owners[[int]$w.Pid] = if ($o) { $o } else { [pscustomobject]@{ Name = 'a program that has ended'; Marked = $false } }
+  }
+  $mine = @($new | Where-Object { $owners[[int]$_.Pid].Marked })
   if ($mine.Count) {
     # Asked first, so an app can save its state; then ended, since "Save changes?" would only be another window.
     foreach ($w in $mine) { Close-ScreenWindow $w.Hwnd }
-    $ids = @($mine | ForEach-Object { [int]$_.Pid } | Select-Object -Unique)
+    $ends = @($owners.Values | Where-Object { $_.Marked })
     $until = (Get-Now) + $WaitMs
-    while ((Get-Now) -lt $until -and @(Get-Process -Id $ids -ErrorAction SilentlyContinue).Count) { Start-Sleep -Milliseconds 100 }
-    foreach ($p in @(Get-Process -Id $ids -ErrorAction SilentlyContinue)) {
-      # Only the process judged above: its pid may have been given to another since.
-      $start = try { ([DateTimeOffset]$p.StartTime).ToUnixTimeMilliseconds() } catch { 0 }
-      if ([math]::Abs($start - $table[[int]$p.Id].Start) -lt 1000) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
-    }
-    Write-Output "$By left $($mine.Count) window(s) open, closed now: $(Get-Label $table $mine)."
-    Write-Left 'closed' $Rec $table $mine
+    while ((Get-Now) -lt $until -and @($ends | Where-Object { -not (Test-Ended $_) }).Count) { Start-Sleep -Milliseconds 100 }
+    foreach ($o in $ends) { Stop-Owner $o }
+  }
+  # Looked at again, so nothing is called closed that is still there.
+  $open = @(Get-ScreenWindow | Where-Object { $_ } | ForEach-Object { Get-Key $_ })
+  $closed = @($mine | Where-Object { (Get-Key $_) -notin $open })
+  $rest = @($new | Where-Object { (Get-Key $_) -in $open })
+  if ($closed.Count) {
+    Write-Output "$By left $($closed.Count) window(s) open, closed now: $(Get-Label ($closed | ForEach-Object { $owners[[int]$_.Pid].Name }))."
+    Write-Left 'closed' $Rec $closed $owners
   }
   if ($rest.Count) {
-    Write-Output "$By ended with $($rest.Count) new window(s) it did not start itself, left open: $(Get-Label $table $rest)."
-    Write-Left 'left open' $Rec $table $rest
+    Write-Output "$By ended with $($rest.Count) new window(s) still open, not provably its own or not closing: $(Get-Label ($rest | ForEach-Object { $owners[[int]$_.Pid].Name }))."
+    Write-Left 'left open' $Rec $rest $owners
+    $left = @(@(Read-Json $leftFile) | Where-Object { $_ }) + @($rest | ForEach-Object { [pscustomobject]@{ key = (Get-Key $_); name = $owners[[int]$_.Pid].Name; who = $Rec.who; what = $Rec.what } })
+    Write-Json $leftFile $left
   }
+}
+
+# Tells this holder which windows earlier jobs left are still open, and forgets the ones that are gone.
+function Show-Left {
+  $left = @(@(Read-Json $leftFile) | Where-Object { $_ })
+  if (-not $left.Count) { return }
+  $open = @(Get-ScreenWindow | Where-Object { $_ } | ForEach-Object { Get-Key $_ })
+  $still = @($left | Where-Object { $_.key -in $open })
+  Write-Json $leftFile $still
+  foreach ($g in @($still | Group-Object who, what)) { Write-Output "Still on the screen since $($g.Group[0].what) for $($g.Group[0].who): $(Get-Label $g.Group.name)." }
 }
 
 # Windows reads the setting when its notification service starts, and a toast already up stays until its host does.
@@ -143,24 +178,18 @@ function Reset-Notification([string]$By, [string]$Key = 'HKCU:\Software\Microsof
   Write-Output "$By left Windows notifications on; they are off again."
 }
 
-function Read-Record {
-  try { $r = [IO.File]::ReadAllText($record) | ConvertFrom-Json } catch { return $null }
-  if ($r -and $r.at) { return $r }
-}
-
 if ($Before) {
   Add-WindowType
-  $old = Read-Record
+  $old = Read-Json $record
   $by = if ($old) { "Before this, $($old.what) for $($old.who)" } else { 'Something before this' }
   Reset-Notification $by
+  Show-Left
   if ($old) { Clear-Leftover $old $by }
-  $windows = @(Get-ScreenWindow | ForEach-Object { "$($_.Hwnd):$($_.Pid)" })
-  $new = [ordered]@{ who = $Who; what = $What; at = (Get-Now); root = $Root; windows = $windows } | ConvertTo-Json -Compress
-  [IO.File]::WriteAllText($record, $new, (New-Object Text.UTF8Encoding($false)))
+  Write-Json $record ([ordered]@{ who = $Who; what = $What; mark = $Mark; windows = @(Get-ScreenWindow | Where-Object { $_ } | ForEach-Object { Get-Key $_ }) })
   exit 0
 }
 if ($After) {
-  $rec = Read-Record
+  $rec = Read-Json $record
   Reset-Notification 'This job'
   if ($rec) { Add-WindowType; Clear-Leftover $rec 'This job' }
   Remove-Item $record -Force -ErrorAction SilentlyContinue

@@ -642,12 +642,16 @@ export function releaseScreenLock(file, mine) {
   } catch {}
 }
 
+/** In the environment of everything a screen task starts, so the sweep knows its windows from anyone else's. */
+const SCREEN_MARK = 'CITADEL_SCREEN_JOB';
+
 /** Runs the test box's screen-sweep.ps1 beside the lock and gives back its lines; nothing on a PC without one. */
 async function screenSweep(lock, args) {
   const script = join(dirname(lock), 'screen-sweep.ps1');
   if (process.platform !== 'win32' || !existsSync(script)) return [];
   const r = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script, ...args], { timeout: 30_000 });
-  if (r.code) return [`Could not clear leftover windows: ${r.out.trim().slice(-300)}`];
+  // null: stopped at its time limit.
+  if (r.code !== 0) return [`Could not clear leftover windows: ${r.code === null ? 'it took over 30 s' : r.out.trim().slice(-300)}`];
   return r.stdout.split(/\r?\n/).filter(Boolean);
 }
 
@@ -1021,6 +1025,8 @@ export class WorkspaceHost {
       // Why it is being stopped: it may exit while that is under way.
       let stopping = null;
       let done = null;
+      /** The sweep before it starts: a stop waits it out, or it would write its record into the next holder's time. @type {Promise<void> | null} */
+      let sweeping = null;
       const finish = (code, error) => (done ??= wrapUp(code, error));
       const wrapUp = async (code, error) => {
         error ??= stopping;
@@ -1028,6 +1034,7 @@ export class WorkspaceHost {
         clearTimeout(poll);
         clearInterval(renew);
         // What it left on the screen goes while it still holds it, so the next one in line starts clean (#2810).
+        if (sweeping) await sweeping;
         if (screen && screenHolder(this.screenLock)?.token === screen.token) say(await this.sweep(this.screenLock, ['-After']).catch((err) => [`Could not clear leftover windows: ${err.message}`]));
         if (roomed) this.room('done', job.id).catch(() => {});
         job.room = null;
@@ -1064,7 +1071,7 @@ export class WorkspaceHost {
           finish(null, stopping);
         }, TASK_LIMIT_MS);
         try {
-          child = spawn(argv[0], argv.slice(1), { cwd: w.path, env: this.env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], detached: OWN_GROUP });
+          child = spawn(argv[0], argv.slice(1), { cwd: w.path, env: screen ? { ...this.env, [SCREEN_MARK]: screen.token } : this.env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], detached: OWN_GROUP });
           if (OWN_GROUP && child.pid) trackGroup(child.pid);
           // Started late (its 30 min waited with no room): it runs below the turns on this PC (the spec's rule 3).
           if (job.late && child.pid) {
@@ -1120,7 +1127,7 @@ export class WorkspaceHost {
         if (turn.lock) {
           screen = turn.lock;
           job.line = null;
-          this.sweep(this.screenLock, ['-Before', '-Who', who, '-What', `task ${name} in ${w.name}`])
+          sweeping = this.sweep(this.screenLock, ['-Before', '-Who', who, '-What', `task ${name} in ${w.name}`, '-Mark', `${SCREEN_MARK}=${screen.token}`])
             .catch((err) => [`Could not look for leftover windows: ${err.message}`])
             .then((lines) => {
               if (done) return; // stopped meanwhile

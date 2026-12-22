@@ -30,11 +30,11 @@ const look = join(dir, 'look.ps1');
 writeFileSync(
   look,
   `param([string]$Shot)
-Start-Sleep 3
+if ($Shot) { Start-Sleep 3 }
 . '${sweep}'
 Add-WindowType
-$t = Get-ProcessTable
-Get-ScreenWindow | ForEach-Object { "window: $($t[$_.Pid].Name) [$($_.Class)] $($_.Title)" }
+Get-ScreenWindow | ForEach-Object { "window: $($_.Pid) $((Get-Process -Id $_.Pid).ProcessName) [$($_.Class)] $($_.Title)" }
+if (-not $Shot) { exit }
 "toasts: $((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\PushNotifications').ToastEnabled)"
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 $b = [Windows.Forms.SystemInformation]::VirtualScreen
@@ -73,17 +73,22 @@ const task = async (name) => {
   return r.text;
 };
 
-const began = Date.now();
 const kept = spawn('powershell.exe', [...ps.slice(1), form, '-Title', 'KeptForm'], { stdio: 'ignore', windowsHide: true });
 let bad = [];
+let [first, next] = ['', ''];
+const LEFT = ['LeftForm', 'charmap', 'Notepad', 'LeftConsole'];
+// Windows already there, so the clean-up below never ends one of those.
+const already = spawnSync(ps[0], [...ps.slice(1), look], { encoding: 'utf8' }).stdout;
 try {
   await new Promise((r) => setTimeout(r, 4000));
-  const first = await task('leave');
-  const next = await task('next');
+  first = await task('leave');
+  next = await task('next');
   const has = (text, what) => text.split(/\r?\n/).some((l) => l.startsWith('window:') && l.includes(what));
   bad = [
-    ...['LeftForm', 'charmap.exe', 'Notepad', 'LeftConsole'].flatMap((w) => [!has(first, w) && `${w} never opened`, has(next, w) && `${w} was still there for the next task`]),
+    ...LEFT.flatMap((w) => [!has(first, w) && `${w} never opened`, has(next, w) && `${w} was still there for the next task`]),
     !has(next, 'KeptForm') && 'the window from before was closed',
+    !has(first, 'New notification') && 'the toast never showed',
+    has(next, 'New notification') && 'the toast was still up for the next task',
     !/toasts: 1/.test(first) && 'the first task never turned notifications on',
     !/toasts: 0/.test(next) && 'notifications were still on for the next task',
   ].filter(Boolean);
@@ -98,12 +103,8 @@ try {
       }
     })()}`,
   );
-  // Whatever the sweep left of this proof's own windows, so the proof leaves the screen as it found it.
-  spawnSync('powershell.exe', [
-    '-NoProfile',
-    '-Command',
-    `Get-Process charmap, notepad -EA SilentlyContinue | ? StartTime -gt ([DateTimeOffset]::FromUnixTimeMilliseconds(${began}).LocalDateTime) | Stop-Process -Force; Get-CimInstance Win32_Process -Filter "name='cmd.exe'" | ? CommandLine -match LeftConsole | % { Stop-Process -Id $_.ProcessId -Force }`,
-  ]);
+  // A window the sweep missed is ended by its pid, as the last look listed it, so the proof leaves the screen as it found it.
+  for (const [, pid, line] of (next || first).matchAll(/^window: (\d+) (.*)$/gm)) if (LEFT.some((w) => line.includes(w)) && !already.includes(` ${pid} `)) spawnSync('taskkill.exe', ['/f', '/pid', pid]);
   rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
 }
 console.log(bad.length ? `\nFAILED: ${bad.join('; ')}` : '\nPROVEN: the next task started clean, and the window from before is still there.');

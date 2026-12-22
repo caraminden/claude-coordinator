@@ -199,7 +199,7 @@ Stop-VM citadel-test-vm; Remove-VMGpuPartitionAdapter -VMName citadel-test-vm; S
 | `gpu-host.ps1` | her PC, as administrator: the box's GPU partition and the driver's files in it; again after each driver update. `box-host.ps1` runs it unattended (`-PasswordFile`) for a box Citadel makes |
 | `gpu.ps1` | the box: the GPU switch. `-Run` is the `run-gpu` task, `-Check` its state, `-Install` (from `gpu-host.ps1`) its setup |
 | `screen-lock.ps1` | the box: `-Install` adds the job hooks to every `C:\actions-runner-*-desktop\.env`; `-Take`/`-Release` are those hooks |
-| `screen-sweep.ps1` | the box: run by both holders of the screen lock while they hold it. It closes the windows a job opened and left, names the ones that job didn't start itself and leaves those open, and never touches a window from before the job. `C:\citadel-box\screen-leftovers.log` has each one with its title and the scheme and job that left it |
+| `screen-sweep.ps1` | the box: run by both holders of the screen lock while they hold it. It turns notifications back off, closes the windows a job's own programs left (known by an environment variable only they inherit), and names any other new window to that job and to each later one until it is gone. It never touches a window from before the job. `C:\citadel-box\screen-leftovers.log` has each one with its title and the scheme and job |
 | `remove-test-box.ps1` | her PC, as administrator |
 
 The machine agent's side of the lock and the line is `tryScreenLock`, `screenLine` and `screenTurn` in `public/machine-agent.mjs`. It follows the same rules as `screen-lock.ps1`:

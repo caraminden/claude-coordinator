@@ -62,7 +62,11 @@ Citadel's `tools/win-test-box/README.md`. The loop below is the same through eit
      it holds the screen for everyone, for up to 30 minutes.
 7. **Files the tests wrote** (their own screenshots, logs) come back with `fetch_file`.
 
-**Leftovers.** When a screen task or a CI desktop job ends, windows it opened and left are closed before the next one starts. New windows it didn't start itself (Explorer's, a store app's) are named in its output and left open: close those yourself. Notifications go off again too, so a toast test turns them on inside its own run.
+**Leftovers (test boxes only).** When a screen task or a CI desktop job ends, the windows its own programs left open are closed. A new
+window it can't prove is the job's (Explorer's, a store app's) stays open: this job's output names it, and so does each later
+job's until it is gone, with the scheme and job that had the screen when it came. Close yours before your task ends.
+Notifications go off again too, so a toast test turns them on inside its own run. On any other lent PC nothing is
+closed for you: close everything you open.
 
 **A rig you build stays.** Commit a reusable test rig you build for the box (scripts, a driver, a fixture
 page) under this skill's `scripts/`, with a line here, so the next minion starts from it.

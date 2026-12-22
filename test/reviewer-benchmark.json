@@ -6,15 +6,16 @@
   "lenses": "40c16586ad83c91e",
   "ponytail-review": "9dd27f8bc79cbdf2"
  },
- "at": "2026-11-25",
+ "at": "2026-12-21",
  "model": "sonnet/medium",
  "lessons": [
-  "robustness nit without a wrong result",
   "pre-existing behaviour blamed on the diff",
+  "robustness nit without a wrong result",
   "intended behaviour reported as a bug",
+  "hypothetical input no caller sends",
   "race with no wrong outcome",
   "unchanged behaviour reported as a defect of the change",
-  "hypothetical input no caller sends"
+  "style preference with no rule"
  ],
  "passes": 2,
  "planted": {
@@ -28,24 +29,24 @@
    21
   ],
   "controlsWith": [
-   5,
+   3,
    4
   ],
   "controls": 5,
   "findings": [
-   88,
-   75
+   72,
+   68
   ]
  },
  "escapes": {
   "named": [
-   10,
-   11
+   11,
+   8
   ],
   "of": 36,
   "casesNamed": [
-   10,
-   11
+   11,
+   8
   ],
   "controlsWith": [
    10,
@@ -53,10 +54,10 @@
   ],
   "controls": 10,
   "findings": [
-   152,
-   160
+   130,
+   127
   ]
  },
- "cost": 71.11,
- "results": "shared/project/reports/reviewer-benchmark-2079-fix-proofs"
+ "cost": 67.37,
+ "results": "shared/project/reports/reviewer-benchmark-2779-sonnet-5-6"
 }

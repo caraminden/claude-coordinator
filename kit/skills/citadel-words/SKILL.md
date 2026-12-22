@@ -137,7 +137,8 @@ The queue of changes waiting their turn to ship.
 Code: land queue
 
 **Self-review**:
-The check before shipping: a Grunt reviews the change and it gets a risk label, low, medium or high. High waits for a go.
+The check before shipping: a Grunt reviews the change and it gets a risk label, low, medium or high. The scheme's
+"A person's go" setting says which labels wait for a go.
 Code: `citadel:self-review`, `risk`
 
 **Live**:

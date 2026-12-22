@@ -258,8 +258,8 @@ a line for the done note: done, or "not this kind of scheme".
 Commit with each file named in the message. Run `citadel:self-review`: it never skips
 `CLAUDE.md` or `.claude/`. The guard files you just listed as high risk by file make a setup
 rate high by themselves; the approved plan already listed them, so that alone is no reason to
-stop. A high label for any other reason: stop and ask with a card. Then ship by the plan's
-shipping answer:
+stop. A high label for any other reason: do what the Shipping line in your prompt says for high.
+Then ship by the plan's shipping answer:
 
 - **Pull request, a person merges** (`pr-person`): push your branch, `gh pr create`, and ship it
   with `gh pr merge` (the merge approval turns that into a card for a person). Wait for it to ship.

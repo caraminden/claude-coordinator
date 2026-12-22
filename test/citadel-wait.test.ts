@@ -137,12 +137,35 @@ test('cmd: an error that only changes its numbers is said once, and one that kee
   assert.equal(notices(changing.err).length, 3, changing.err);
 });
 
-test('cmd: a long error is trimmed to one short line', async () => {
-  const r = await wait(['cmd', `for i in $(seq 5000); do echo "line $i of a long error"; done >&2; false`], 3);
-  const [line] = notices(r.err);
-  assert.match(line, /line 1 of a long error line 2 of a long error$/);
-  const wide = await wait(['cmd', `head -c 100000 /dev/zero | tr '\\0' x >&2; false`], 3);
-  assert.ok(notices(wide.err)[0].length < 350, 'one endless line is cut');
+test('cmd: of a long error it says the line that names it, cut to one short line', async () => {
+  const says = async (name: string, text: string) => {
+    const file = join(root, name);
+    writeFileSync(file, text);
+    const r = await wait(['cmd', `cat '${file}' >&2; false`], 4);
+    return notices(r.err).map((l) => l.replace(/.*never come true: /, ''));
+  };
+  const node = '/w/q.js:2\ndb.prepare("select x").all();\n   ^\n\nError: no such column: x\n    at Object.<anonymous> (/w/q.js:2:4) {\n  errstr: \'SQL logic error\'\n}\n\nNode.js v24.1.0\n';
+  const python = 'Traceback (most recent call last):\n  File "<string>", line 1, in <module>\nsqlite3.OperationalError: no such column: x\n';
+  const [a, b, c, d, e] = await Promise.all([says('node-error', node), says('python-error', python), says('noise-first', `${'counting\n'.repeat(2000)}\x1b[31mFATAL: real cause\x1b[0m\nchecking\n`), says('wide', `a${'é'.repeat(50_000)}`), says('digits', '-1\n')]);
+  assert.deepEqual(a, ['Error: no such column: x']);
+  assert.deepEqual(b, ['sqlite3.OperationalError: no such column: x']);
+  assert.deepEqual(c, ['FATAL: real cause']);
+  assert.match(d[0], /^aé{100,120}$/, 'cut short, and never through a character');
+  assert.deepEqual(e, ['-1']);
+});
+
+test("cmd: the test keeps its caller's variables, may open /dev/stderr itself, and passes on a full disk", async () => {
+  const names = ['tmp', 'error', 'errs', 'said', 'notices', 'line', 'reader', 'i'];
+  const child = spawn(bin, ['cmd', names.map((n) => `[ "$${n}" = keep ]`).join(' && ')], {
+    env: { ...process.env, ...Object.fromEntries(names.map((n) => [n, 'keep'])), CITADEL_WAIT_SECONDS: '4' },
+    stdio: 'ignore',
+  });
+  assert.equal(await new Promise((r) => child.on('close', r)), 0);
+  const r = await wait(['cmd', 'echo "REAL: no such column" >&2; echo checking >/dev/stderr; false'], 4);
+  assert.match(notices(r.err)[0], /REAL: no such column$/);
+  // No file may grow past 0 bytes: what a full disk does to the kept errors.
+  const full = spawn('bash', ['-c', 'ulimit -f 0; exec "$0" cmd "echo checking >&2 && true"', bin], { env: { ...process.env, CITADEL_WAIT_SECONDS: '4' }, stdio: 'ignore' });
+  assert.equal(await new Promise((r) => full.on('close', r)), 0);
 });
 
 test('cmd: a process the test leaves running does not hold the wait', async () => {
@@ -153,4 +176,13 @@ test('cmd: a process the test leaves running does not hold the wait', async () =
   await until('the left process ended', () => existsSync(ended));
   assert.equal(r.code, 0, r.err);
   assert.equal(held, false, 'the wait ended while the process still ran');
+});
+
+test('cmd: an error is said though the test leaves a process running that holds its errors open', async () => {
+  const [go, ended] = [join(root, 'go2'), join(root, 'ended2')];
+  const r = await wait(['cmd', `{ for i in $(seq 100); do [ -e '${go}' ] && break; sleep 0.2; done; echo > '${ended}'; } & echo 'no such table' >&2; false`], 3);
+  writeFileSync(go, '');
+  await until('the left process ended', () => existsSync(ended));
+  assert.equal(r.code, 124);
+  assert.match(notices(r.err)[0], /no such table$/);
 });

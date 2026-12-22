@@ -17,13 +17,22 @@ set -uo pipefail
 
 say() { echo "citadel-wait: $*" >&2; }
 # Say what the test's last check printed as an error, unless only its numbers changed (a count, a time), three times at most.
-said=- notices=0 error=
+# Of a long one, the line that names it: the last `SomeError: …`, else the last that reads like an error, else the last.
+# (The cw_ names keep clear of variables the test reads from its caller.)
+cw_error= cw_said= cw_notices=0
 notice() {
-  error=$(head -c 4000 "$errs" | tr -c '[:print:]\n\200-\377' ' ' | grep -a -m 2 '[^[:space:]]' | tr -s ' \n' ' ')
-  error=${error% } error=${error:0:240}
-  [ -n "$error" ] && [ "${error//[0-9]/}" != "$said" ] && [ "$notices" -lt 3 ] || return 0
-  said=${error//[0-9]/} notices=$((notices + 1))
-  say "the test printed an error, so it may never come true: $error"
+  local cw_line
+  cw_line=$(LC_ALL=C sed 's/\x1b\[[0-9;]*[A-Za-z]//g' "$cw_errs" | LC_ALL=C tr -c '[:print:]\n\200-\377' ' ' | LC_ALL=C awk '
+    { gsub(/^ +| +$/, "") } $0 == "" { next } { last = $0 }
+    /^[A-Za-z_.]*(Error|Exception)( \[[A-Z_]+\])?:/ { named = $0 }
+    /^at / { next }
+    tolower($0) ~ /error|exception|fatal|no such|not found|denied|refused|cannot|can.t|unable|failed|missing|invalid/ { like = $0 }
+    END { print substr(named != "" ? named : like != "" ? like : last, 1, 240) }' | iconv -c -f UTF-8 -t UTF-8)
+  [ -n "$cw_line" ] || return 0
+  cw_error=$cw_line
+  [ "$cw_notices" = 0 ] || { [ "${cw_line//[0-9]/}" != "$cw_said" ] && [ "$cw_notices" -lt 3 ]; } || return 0
+  cw_said=${cw_line//[0-9]/} cw_notices=$((cw_notices + 1))
+  say "the test printed an error, so it may never come true: $cw_line"
 }
 usage() { say "usage: citadel-wait pid <pid> | port <n> | file <path> | cmd '<test>'"; exit 2; }
 [ $# -eq 2 ] || usage
@@ -42,14 +51,25 @@ case $kind in
     what="$arg to exist" ;;
   # Bounded by what's left, so a test that hangs can't outlast the limit.
   # While its wait may be handed over, by the next time that is asked too: a test that takes minutes is one to hand over.
-  # Its errors go to a file with no name (nothing to clean up); a pipe would wait for whatever the test leaves running.
-  cmd) errs=/dev/null
-    if tmp=$(mktemp 2>/dev/null) && exec 4<>"$tmp"; then errs=/proc/self/fd/4; fi
-    [ -z "$tmp" ] || rm -f "$tmp"
+  # Its errors go through a reader that keeps the first 64 KB, in a file with no name (nothing to clean up), and throws the
+  # rest away: a noisy test can't fill the disk, and a full disk can't fail a test.
+  cmd) cw_errs=
+    if cw_tmp=$(mktemp 2>/dev/null) && exec {cw_fd}<>"$cw_tmp"; then cw_errs=/proc/self/fd/$cw_fd; fi
+    [ -z "$cw_tmp" ] || rm -f "$cw_tmp"
     done_yet() {
-      local most=$((limit - SECONDS)) ask=$((next - SECONDS))
+      local most=$((limit - SECONDS)) ask=$((next - SECONDS)) cw_pipe cw_reader cw_true= cw_i
       [ -z "$asks" ] || { [ "$ask" -ge 30 ] || ask=30; [ "$ask" -ge "$most" ] || most=$ask; }
-      [ "$most" -gt 0 ] && timeout "$most" bash -c "$arg" >/dev/null 2>"$errs" 4>&- && return
+      [ "$most" -gt 0 ] || return 1
+      [ -n "$cw_errs" ] || { timeout "$most" bash -c "$arg" >/dev/null 2>&1; return; }
+      : >"$cw_errs"
+      # The reader lets go of this script's own output, or whoever reads that would wait for what the test left running.
+      exec {cw_pipe}> >(exec >/dev/null 2>&1; stdbuf -o0 head -c 65536 >>"$cw_errs"; exec cat)
+      cw_reader=$!
+      timeout "$most" bash -c "$arg" >/dev/null 2>&"$cw_pipe" {cw_pipe}>&- {cw_fd}>&- && cw_true=1
+      exec {cw_pipe}>&-
+      [ -z "$cw_true" ] || return 0
+      # The reader ends with the test, unless the test left something running that holds its errors open: half a second then.
+      for cw_i in {1..25}; do kill -0 "$cw_reader" 2>/dev/null || break; sleep 0.02; done
       notice
       return 1
     }
@@ -68,8 +88,8 @@ asks= next=0
 case $kind in file|cmd) [ -z "${CLAUDE_PID:-}" ] || [ -z "${COORDINATOR_TOKEN:-}" ] || [ "${CITADEL_WAIT_HANDOVER:-}" = 0 ] || [ "$limit" -lt 120 ] || [ ! -x "$job" ] || asks=1 ;; esac
 until done_yet; do
   if [ "$SECONDS" -ge "$limit" ]; then
-    [ -z "$error" ] || error=" (its test's last error: $error)"
-    say "still waiting for $what after ${SECONDS}s; run it again to keep waiting$error"
+    [ -z "$cw_error" ] || cw_error=" (its test's last error: $cw_error)"
+    say "still waiting for $what after ${SECONDS}s; run it again to keep waiting$cw_error"
     exit 124
   fi
   if [ -n "$asks" ] && [ "$SECONDS" -ge "$next" ]; then

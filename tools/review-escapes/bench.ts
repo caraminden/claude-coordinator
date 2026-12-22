@@ -20,7 +20,8 @@ export const DROP = 2;
 /** The text a review is made of, by part: the reviewer's definition (its model and effort are in its frontmatter), self-review's brief and model rule, the lenses, and the audit skill the reviewer follows. */
 const PARTS: Record<string, (root: string) => string> = {
   reviewer: (r) => read(r, 'kit/agents/reviewer.md'),
-  'self-review §2': (r) => read(r, 'kit/skills/self-review/SKILL.md').match(/^## 2\. [\s\S]*?(?=^## 3\. )/m)?.[0] ?? '',
+  // Less the finding-checker's paragraph: it runs after the review, and run.ts never starts one (#2767).
+  'self-review §2': (r) => (read(r, 'kit/skills/self-review/SKILL.md').match(/^## 2\. [\s\S]*?(?=^## 3\. )/m)?.[0] ?? '').replace(/^\*\*Deep only:\*\* start a `citadel:finding-checker`[\s\S]*?\n\s*\n/m, ''),
   lenses: (r) => read(r, 'kit/skills/self-review/references/lenses.md'),
   'ponytail-review': (r) => read(r, 'kit/skills/ponytail-review/SKILL.md'),
 };

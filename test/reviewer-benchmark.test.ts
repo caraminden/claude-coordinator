@@ -54,6 +54,14 @@ test('a changed reviewer text, model, lens or brief rule changes the hash; white
     } finally {
       rmSync(spaced, { recursive: true, force: true });
     }
+    // The finding-checker's paragraph is the author's, after the review: its edit is not a reviewer change.
+    const checker = copy((f, t) => (f.endsWith('self-review/SKILL.md') ? t.replace('**Deep only:** start a `citadel:finding-checker` Grunt', '$& on another model') : t));
+    try {
+      assert.ok(readFileSync(join(checker, FILES[1]), 'utf8').includes('on another model'));
+      assert.equal(benchHash(checker).hash, benchHash(ROOT).hash);
+    } finally {
+      rmSync(checker, { recursive: true, force: true });
+    }
     // Only self-review's section 2 is the reviewer's brief: another section's edit is not a reviewer change.
     const other = copy((f, t) => (f.endsWith('self-review/SKILL.md') ? t.replace('## 4. Label the risk', '## 4. Label the risk\n\nA new sentence.') : t));
     try {

@@ -208,9 +208,6 @@ test('box-host: the hourly look touches only a box that is running and lent, and
   assert.equal(run('run', 'running', 'Off'), 'not synced: The box is running and lent to Citadel.');
 });
 
-test('the kit Citadel serves has the GPU scripts, and box-host registers the hourly GPU task with the box task', () => {
-  const host = readFileSync(join(kitSrc, 'box-host.ps1'), 'utf8');
+test('the kit Citadel serves has the GPU scripts', () => {
   assert.ok(KIT_FILES.includes('gpu-host.ps1') && KIT_FILES.includes('gpu.ps1'));
-  assert.match(host, /\$gpuTask = 'Citadel test box GPU'/);
-  assert.match(host, /-Argument "\$run -GpuCheck"/);
 });

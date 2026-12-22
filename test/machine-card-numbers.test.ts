@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { lentRows, withMeter } from '../src/routes/machines.ts';
+import { bootServer } from './helpers.ts';
 
 // The Machines page's card numbers: the meter on every row the server sends, and the lent line a member sees.
 
-test('withMeter gives every row its meter, null when the PC has none: GET /api/machines and the stream send the same rows', () => {
+test('withMeter gives every row its meter, null when the PC has none: other rows untouched', () => {
   const rows = withMeter(
     [
       { id: 1, name: 'a' },
@@ -17,6 +18,38 @@ test('withMeter gives every row its meter, null when the PC has none: GET /api/m
     { id: 2, name: 'b', meter: null },
   ]);
   assert.equal(withMeter([{ id: 5 }], undefined)[0].meter, null);
+});
+
+test('GET /api/machines and the live stream both send rows with their meter', { timeout: 60_000 }, async () => {
+  const srv = await bootServer();
+  const ctl = new AbortController();
+  try {
+    const stream = await fetch(`${srv.base}/api/stream`, { headers: { Cookie: srv.cookie, Accept: 'text/event-stream' }, signal: ctl.signal });
+    const made = await srv.call('/api/machines', { name: 'metered-pc' });
+    assert.equal(made.status, 201);
+    let got = '';
+    let rows: { name: string }[] | undefined;
+    for await (const chunk of stream.body!.pipeThrough(new TextDecoderStream())) {
+      got += chunk;
+      const events = got.split('\n\n');
+      got = events.pop()!;
+      rows = events
+        .filter((e) => e.startsWith('data: '))
+        .map((e) => JSON.parse(e.slice(6)))
+        .find((m) => m.type === 'machines' && m.machines.length)?.machines;
+      if (rows) break;
+    }
+    assert.ok(rows, 'the stream sent the machines list');
+    for (const list of [rows, (await srv.call('/api/machines')).data as { name: string }[]]) {
+      assert.deepEqual(
+        list.map((m) => [m.name, 'meter' in m]),
+        [['metered-pc', true]],
+      );
+    }
+  } finally {
+    ctl.abort();
+    await srv.stop();
+  }
 });
 
 const role = (name: string, on: boolean, projects: number[]) => ({ name, on, projects });

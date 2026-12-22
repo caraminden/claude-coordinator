@@ -1,6 +1,7 @@
 // Build 11 P4: a machine's owner pauses CI on it, and the pool leaves them room while they're busy (src/owner-busy.ts).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { BUSY, BusyWatch, busyShare, cleanManners, DEFAULT_MANNERS, heldWords, lendingOpen, mannersKey, mannersOf, memNeedGb, OwnerBusy, offWords, ownerCpu, pauseEnd, pauseWords, type BusyLook, type Manners } from '../src/owner-busy.ts';
 import type { Sample } from '../src/ci-load.ts';
 import { place } from '../src/runner-pool.ts';
@@ -424,6 +425,33 @@ test('a VM follows its PC\'s lending hours and manners, and its PC\'s battery an
   assert.equal(busy.use(13).pause, null, 'a machine on no PC keeps its own');
 });
 
+test("Windows' connection cost reads as metered or not", { skip: spawnSync('pwsh', ['-NoProfile', '-Command', 'exit 0']).status === 0 ? false : 'no pwsh on PATH' }, async () => {
+  const { FRONT_PS } = await import('../public/machine-agent.mjs');
+  const costs = [{ NetworkCostType: 'Unrestricted' }, { NetworkCostType: 'Fixed' }, { NetworkCostType: 'Variable' }, { NetworkCostType: 'Unrestricted', Roaming: true }, { NetworkCostType: 'Unrestricted', OverDataLimit: true }, { NetworkCostType: 'Unknown' }, null];
+  const r = spawnSync(
+    'pwsh',
+    [
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      [
+        // WinRT's NetworkInformation, stood in for by a type of the same name; no profile throws, as no network does.
+        `Add-Type -TypeDefinition 'namespace Windows.Networking.Connectivity { public static class NetworkInformation { public static object Profile; public static object GetInternetConnectionProfile() { return Profile; } } }'`,
+        FRONT_PS.split('\n').find((l) => l.startsWith('function Metered'))!,
+        `$out = foreach ($c in ('${JSON.stringify(costs)}' | ConvertFrom-Json)) {`,
+        `  $p = if ($c) { $p = [pscustomobject]@{ Cost = $c }; $p | Add-Member -PassThru ScriptMethod GetConnectionCost { $this.Cost } }`,
+        `  [Windows.Networking.Connectivity.NetworkInformation]::Profile = $p`,
+        `  Metered`,
+        `}`,
+        `$out -join ','`,
+      ].join('\n'),
+    ],
+    { encoding: 'utf8' },
+  );
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout.trim(), '0,1,1,1,1,?,?');
+});
+
 test('the machine agent reads power and network beside what is in front, and holds the PC awake only while told, letting go when Citadel goes quiet', async () => {
   const { frontOf, pcOf, awakeHold, AWAKE_PS, AWAKE_STALE_MS, FRONT_PS } = await import('../public/machine-agent.mjs');
   assert.deepEqual(['3 1 0', '5 0 1', '1 255 ?', '? 0 1'].map(frontOf), ['game', null, null, undefined]);
@@ -434,7 +462,6 @@ test('the machine agent reads power and network beside what is in front, and hol
     { power: null, metered: null },
   ]);
   assert.match(FRONT_PS, /GetSystemPowerStatus/);
-  assert.match(FRONT_PS, /GetConnectionCost/);
   assert.match(AWAKE_PS(1234), /SetThreadExecutionState\(0x80000001\)/);
   assert.match(AWAKE_PS(1234), /Get-Process -Id 1234 /, 'it ends with the agent');
   assert.doesNotMatch(AWAKE_PS(1234) + FRONT_PS, /WakeTimer|WakeToRun|SetWaitableTimer/, 'nothing wakes a sleeping PC');

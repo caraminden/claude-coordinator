@@ -209,8 +209,42 @@ test('the lend paste inside the box says so, and runs no WSL setup or second adm
   const box = await lendScript({ url: 'http://citadel.zip', code: 'cj_ABCDEFGHJKLM', box: true, node: 'v24.11.1' });
   assert.match(box, /^\$Box = \$true\r$/m);
   assert.match(await lendScript({ url: 'http://citadel.zip', code: 'cj_ABCDEFGHJKLM', node: 'v24.11.1' }), /^\$Box = \$false\r$/m);
+});
+
+const noPwsh = spawnSync('pwsh', ['-NoProfile', '-Command', 'exit 0']).status === 0 ? false : 'no pwsh on PATH';
+
+test("lend-admin's WSL and test box steps run on a PC and are skipped inside the box", { skip: noPwsh }, () => {
   const admin = readFileSync(join(import.meta.dirname, '..', 'tools', 'lend', 'lend-admin.ps1'), 'utf8');
-  assert.match(admin, /if \(-not \$Box\)/);
+  const part = (from: string, to: string) => admin.slice(admin.indexOf(from), admin.indexOf(to));
+  const steps = join(dir, 'admin-steps.ps1');
+  writeFileSync(steps, part('# 3. WSL 2', '# 4.') + part('# 5.', '\nSave\n'));
+  const r = spawnSync(
+    'pwsh',
+    [
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      [
+        // No WSL on this PC yet, and it runs Home, so the test box step stops at saying so.
+        `function wsl.exe { $script:asked += " $args"; $global:LASTEXITCODE = if ($args[0] -eq '--version') { 1 } else { 0 } }`,
+        `function Get-CimInstance { [pscustomobject]@{ Caption = 'Microsoft Windows 11 Home' } }`,
+        `foreach ($Box in $false, $true) {`,
+        `  $script:asked = ''; $result = @{ wsl = 'here'; testbox = 'none'; why = @{} }`,
+        `  . '${steps}' | Out-Null`,
+        `  "$Box|$($result.wsl)|$($result.testbox)|$($script:asked.Trim())"`,
+        `}`,
+      ].join('\n'),
+    ],
+    { encoding: 'utf8' },
+  );
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(
+    r.stdout
+      .trim()
+      .split('\n')
+      .filter((l) => l.includes('|')),
+    ['False|installed|home|--version --install --no-distribution', 'True|here|none|--version'],
+  );
 });
 
 test('the agent side: what the task last said, what Citadel wants written down, and the task started only when there is work', async () => {
@@ -342,7 +376,6 @@ function runLeftovers(state: string) {
   const r = spawnSync('pwsh', ['-NoProfile', '-NonInteractive', '-Command', `${stubs}\n${boxLeftovers(host())!.replace(/\\/g, '/')}`], { encoding: 'utf8' });
   return { r, kit, lines: readFileSync(log, 'utf8').trim().split(/\r?\n/) };
 }
-const noPwsh = spawnSync('pwsh', ['-NoProfile', '-Command', 'exit 0']).status === 0 ? false : 'no pwsh on PATH';
 
 test("the leftovers PowerShell takes the task away first, has the kit's own box-host remove the box, and deletes the kit only once it says none", { skip: noPwsh }, () => {
   const done = runLeftovers('none');

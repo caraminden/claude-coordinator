@@ -30,22 +30,55 @@ test("the person's SID reaches the PowerShell as its own variable, and anything 
   assert.equal(PERSON_SID.test('S-1-12-1-3297440512-1281463043-2296634299-2531813574'), true, "an Entra ID account's, on a PC signed in with a work or school account");
 });
 
-test('the task is registered for that SID, and one registered for the admin before is made again for its person', () => {
-  assert.match(BOOT_TASK_PS, /\$me = if \(\$env:CITADEL_PERSON_SID\) \{ \(New-Object Security\.Principal\.SecurityIdentifier \$env:CITADEL_PERSON_SID\)\.Translate\(\[Security\.Principal\.NTAccount\]\)\.Value \} else \{ \[Security\.Principal\.WindowsIdentity\]::GetCurrent\(\)\.Name \}/);
-  assert.match(BOOT_TASK_PS, /New-ScheduledTaskPrincipal -UserId \$me -LogonType S4U/);
-  // "same" only when its user is that person too (Windows keeps a local user's UserId without the PC's name).
-  const same = BOOT_TASK_PS.split('\n').find((l) => l.includes("'same'"))!;
-  assert.match(same, /\(\$who -eq \$me -or \$who -eq \(\$me -split '\\\\'\)\[-1\]\)/);
-  assert.ok(BOOT_TASK_PS.indexOf('$me =') < BOOT_TASK_PS.indexOf("'same'"), 'whose it is is known before it is compared');
-});
-
-test('the boot task script parses in PowerShell, and its user check splits PC\\user', { skip }, () => {
-  const f = join(dir, 'boot.ps1');
-  writeFileSync(f, BOOT_TASK_PS);
-  const r = spawnSync('pwsh', ['-NoProfile', '-Command', `$e = $null; [void][System.Management.Automation.Language.Parser]::ParseFile('${f}', [ref]$null, [ref]$e); $e | ForEach-Object { $_.Message }`], { encoding: 'utf8' });
-  assert.equal(r.stdout.trim(), '');
-  const split = spawnSync('pwsh', ['-NoProfile', '-Command', "$me = 'SAMS-PC\\sam'; ($me -split '\\\\')[-1]"], { encoding: 'utf8' });
-  assert.equal(split.stdout.trim(), 'sam');
+test('the task is added for that person, left alone when it is already theirs and unchanged, and made again otherwise', { skip }, () => {
+  const script = join(dir, 'boot.ps1');
+  writeFileSync(script, BOOT_TASK_PS);
+  const run = String.raw`-NoProfile -File C:\a\machine-agent.mjs --supervise`;
+  const old = (user: string, args = `${run} --boot`, logon = 'S4U') => ({ args, user, logon });
+  const cases = {
+    'no logon task': { logon: null, old: null },
+    'no boot task yet': { logon: run, old: null },
+    'theirs and unchanged': { logon: run, old: old('SAMS-PC\\sam') },
+    'theirs, kept without the PC name': { logon: run, old: old('sam') },
+    "the admin's from before": { logon: run, old: old('SAMS-PC\\admin') },
+    'an older action': { logon: run, old: old('sam', `${run} --old --boot`) },
+    'not S4U': { logon: run, old: old('sam', `${run} --boot`, 'Interactive') },
+  };
+  const r = spawnSync(
+    'pwsh',
+    [
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      [
+        `$env:CITADEL_AGENT_FILE = 'C:\\a\\machine-agent.mjs'; $env:CITADEL_PERSON_SID = '${SID}'`,
+        // Windows' SID lookup and Task Scheduler, stood in for.
+        `function New-Object { $o = [pscustomobject]@{}; $o | Add-Member -PassThru ScriptMethod Translate { [pscustomobject]@{ Value = 'SAMS-PC\\sam' } } }`,
+        `function Task($name, $a, $user, $logon) { [pscustomobject]@{ TaskName = $name; Actions = @([pscustomobject]@{ Execute = 'node.exe'; Arguments = $a; WorkingDirectory = 'C:\\a' }); Principal = [pscustomobject]@{ UserId = $user; LogonType = $logon } } }`,
+        `function Get-ScheduledTask { param($TaskName) if ($TaskName) { if ($c.old) { Task $TaskName $c.old.args $c.old.user $c.old.logon } } elseif ($c.logon) { Task 'agent' $c.logon 'sam' 'Interactive' } }`,
+        `function New-ScheduledTaskAction { param($Execute, $Argument, $WorkingDirectory) $Argument }`,
+        `function New-ScheduledTaskPrincipal { param($UserId, $LogonType, $RunLevel) "$UserId $LogonType $RunLevel" }`,
+        `function New-ScheduledTaskSettingsSet {}`,
+        `function New-ScheduledTaskTrigger {}`,
+        `function Register-ScheduledTask { param($TaskName, $Action, $Trigger, $Principal, $Settings, [switch]$Force) $global:made = "$TaskName|$Principal|$Action" }`,
+        `$cases = '${JSON.stringify(cases).replace(/'/g, "''")}' | ConvertFrom-Json -AsHashtable`,
+        `$out = @{}; foreach ($k in $cases.Keys) { $c = $cases[$k]; $global:made = ''; $said = & '${script}'; $out[$k] = @("$said", $global:made) }`,
+        `$out | ConvertTo-Json -Compress`,
+      ].join('\n'),
+    ],
+    { encoding: 'utf8' },
+  );
+  assert.equal(r.status, 0, r.stderr);
+  const added = ['added agent at boot', `agent at boot|SAMS-PC\\sam S4U Limited|${run} --boot`];
+  assert.deepEqual(JSON.parse(r.stdout.trim()), {
+    'no logon task': ['none', ''],
+    'no boot task yet': added,
+    'theirs and unchanged': ['same', ''],
+    'theirs, kept without the PC name': ['same', ''],
+    "the admin's from before": added,
+    'an older action': added,
+    'not S4U': added,
+  });
 });
 
 test("the lend paste's admin step hands the boot task its person's SID, only when it is one", () => {

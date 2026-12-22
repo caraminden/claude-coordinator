@@ -53,8 +53,9 @@ case $kind in
     what="$arg to exist" ;;
   # Bounded by what's left, so a test that hangs can't outlast the limit.
   # While its wait may be handed over, by the next time that is asked too: a test that takes minutes is one to hand over.
-  # Its errors go through a reader that keeps the first 256 writes (1 KB each at most) and the last 64 KB, in a file with no name (nothing to clean
-  # up): a noisy test can't fill the disk, and a full disk can't fail a test. dd writes at once, as head does not.
+  # Its errors go through a reader that keeps the first 256 writes (1 KB each at most) and the last 64 KB, in a file with
+  # no name (nothing to clean up): a noisy test can't fill the disk, and a full disk can't fail a test. dd writes at once,
+  # as head does not.
   cmd) cw_errs=
     if cw_tmp=$(mktemp 2>/dev/null) && exec {cw_fd}<>"$cw_tmp"; then cw_errs=/proc/self/fd/$cw_fd; fi
     [ -z "$cw_tmp" ] || rm -f "$cw_tmp"

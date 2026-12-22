@@ -394,6 +394,29 @@ test("through the route, a card is judged with the turn's own TMPDIR, not the se
   }
 });
 
+test('through the route, a call Claude Code only misread is allowed with no card, with or without approval rules; its rm twin is not (#2855)', async () => {
+  const forever = foreverClaude();
+  const home = tmp.path('srv-misread');
+  const srv = await bootServer({ root: home, env: { CLAUDE_BIN: forever, NODE_NO_WARNINGS: '1', HOME: home } });
+  try {
+    for (const rules of ['', 'Bash(gh pr merge:*)']) {
+      const project = (await srv.call('/api/projects', { name: `Scheme ${rules}` })).data;
+      await srv.call(`/api/projects/${project.id}`, { approval_rules: rules }, 'PATCH');
+      const created = (await srv.call(`/api/projects/${project.id}/tickets`, { message: 'fix the price' })).data;
+      const t = created.ticket ?? created;
+      const minion = { Authorization: `Bearer ${await mintedAgentToken(srv.data, t.id)}`, 'Content-Type': 'application/json' };
+      await until('the turn', async () => (await fetch(`${srv.base}/api/tickets/${t.id}/approvals?id=x`, { headers: minion })).ok);
+      const ask = async (command: string) => json<{ id?: string; refused?: string; allowed?: true }>(await fetch(`${srv.base}/api/tickets/${t.id}/approvals`, { method: 'POST', headers: minion, body: JSON.stringify({ tool_name: 'Bash', input: { command } }) }));
+      const script = "python3 - <<'E'\nfront.price = `$${newPrice}`;\nE\nnode --check y.js";
+      assert.deepEqual(await ask(script), { allowed: true });
+      const twin = await ask(`${script}\nrm -rf "$TMPDIR/a"`);
+      assert.ok(rules ? twin.id : twin.refused, JSON.stringify(twin));
+    }
+  } finally {
+    await srv.stop();
+  }
+});
+
 // #2762. Cara, 2026-12-21: "why couldnt the card show in this chat?" Every scheme's Taskmaster, not Citadel's alone.
 test("a Taskmaster's prompted call shows a card in its chat: Allow runs it, Deny doesn't, Allow always covers its kind until removed, a tripwire block is never a card", async () => {
   const forever = foreverClaude();

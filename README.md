@@ -830,6 +830,12 @@ on a `cd`, an `rm "$D"` whose `D` an earlier `if` or `&&` may have left unset (i
 the call), a variable set any other way than `D=x` or `for D in x` (`read D`, `D+=x`), a call with `eval`, `source` or
 `ln`, a link that is there already, and `..`.
 
+Nor does a call Claude Code only misread (#2855, `misread` in `src/scratch.ts`). Some text it can't follow, such as a price
+in a JavaScript template (`$${price}`) inside a quoted script, or zsh's `${(f)x}`, and it then asks in case the call removes
+something. Citadel answers yes itself when the call holds one of those shapes, no word that removes anything, nothing in a
+`.claude` or `.git` folder, and no command one of the scheme's approval rules names. Anything else gets the card, or the
+refusal in a scheme with no rules, as before.
+
 **Tripwire.** Every turn, Taskmaster or minion in any scheme, gets a `PreToolUse`
 hook (`src/tripwire.ts`) in its `--settings`, alongside the repo's own hooks. It
 blocks known accidents and says why and what to do instead: writes to the live data

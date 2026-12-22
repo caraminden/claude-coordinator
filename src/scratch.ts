@@ -283,3 +283,31 @@ export function scratchResult(stdin: string, cfg: TripwireConfig): HookResult {
 }
 /** For src/hook-run.ts, whose type import also has the turn's pinned copies carry this file. */
 export type ScratchCheck = typeof scratchResult;
+
+/**
+ * Shapes Claude Code can't follow, even in the text of a script the shell only passes on: `$${x}` and `$$('a')` (a price in a
+ * JavaScript template, a page's own helper), zsh's `${(f)x}`, `${=x}` and `${${x}#y}`, sums in sums, and quoted names in a
+ * `{…}` list inside `$(…)`. It then asks, in bypassPermissions too, as it "can't rule out a dangerous removal".
+ */
+const MISREADS = /\$\$[{(]|\$\{[(=]|\$\{\$\{|\$\(\(.*\$\(|\$\([^)]*\{[^}\n]*"/;
+/** A word that may remove something, wherever it stands: Claude Code's caution is about these. */
+const REMOVES = /(?<![\w.-])(rm|rmdir|unlink|shred|zf_\w+)(?!\w)|-delete\b|--(delete|remove)|\bgit\b.*\bclean\b/;
+/** Claude Code asks about these for a reason of their own. */
+const PROTECTED = /\.(claude|git)\b/;
+
+/**
+ * Is this prompt only Claude Code misreading a call that removes nothing (#2855)? Neither the prompt nor a hook is told why it
+ * asks, and a hook's `allow` doesn't lift this one (real runs, Claude Code 2.1.355, 2026-12-22), so the prompt's answer does.
+ * A call one of the scheme's approval `rules` may be about is never that: the rule's first word anywhere in it, or a rule with none.
+ */
+export function misread(command: string, rules: string[]): boolean {
+  if (!MISREADS.test(command)) return false;
+  // As typed, and with the quotes and backslashes that can split a word (`r''m`) gone.
+  const texts = [command, command.replace(/["'\\]/g, '')];
+  if (texts.some((t) => REMOVES.test(t) || PROTECTED.test(t))) return false;
+  return rules.every((rule) => {
+    if (!/^(Bash\b|\*)/.test(rule)) return true;
+    const word = /^Bash\(([\w./-]+)/.exec(rule)?.[1];
+    return !!word && !texts.some((t) => new RegExp(`(?<![\\w.-])${word.replaceAll('.', '\\.')}(?!\\w)`).test(t));
+  });
+}

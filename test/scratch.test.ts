@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { guardedRm, scratchResult } from '../src/scratch.ts';
+import { guardedRm, misread, scratchResult } from '../src/scratch.ts';
 import { tripwire } from '../src/tripwire.ts';
 import type { TripwireConfig } from '../src/tripwire-base.ts';
 
@@ -251,7 +251,7 @@ const REPLAY: [string, 'told' | 'guarded' | 'asks' | 'as before', string][] = [
   ['scheme 4 #37, 5 of 5: eval', 'as before', 'cd $TMPDIR/work && O=$TMPDIR/work/out; for j in c e; do rm -rf $O/$j; eval C=\\$${j^^}; ./run.sh $C $j; done'],
   ['scheme 4 #23: a folder named by $3', 'as before', 'cd $TMPDIR; for x in "a b c-before"; do set -- $x; rm -f "$TMPDIR/$3"/*.png; ./run.sh $1; done'],
 
-  // Scripts in its own scratch, with no rm to guard: the tripwire passes them. Why Claude Code asked then is unknown.
+  // Scripts in its own scratch, with no rm to guard: the tripwire passes them. Claude Code misread the full calls: MISREAD below.
   ['scheme 4 #31, a script', 'as before', `cd "${own}/a"; cat > ${own}/work/rx.js <<'E'\nconst fs=require("fs");\nE\nfor f in x y; do echo "$f $(node ${own}/work/rx.js "$f" | wc -l)"; done`],
   ['scheme 4 #31, inline code', 'as before', `cd "${own}/a/"; wc -c x.md 2>/dev/null; cd "${own}/work"; python3 - <<'E'\nfrom lib import *\nE`],
   ['scheme 4 #34', 'as before', "cd $TMPDIR; cat > e2.py <<'EOF'\nfrom ed import ed\nEOF\npython3 e2.py && git -C a commit -qam x; git grep -h x -- $TMPDIR/a | sort"],
@@ -284,4 +284,27 @@ test('the real calls that put a card up: which are told, guarded, still ask, or 
     got,
     REPLAY.map(([name, want]) => [name, want]),
   );
+});
+
+// Lines cut from the real calls Claude Code 2.1.355 stopped with "can't be sure it read this command the way the shell will"
+// (#2855: replayed in the real Claude Code, each asks as it stands here).
+const MISREAD: [string, string][] = [
+  ['scheme 4 #37: a price in a JS template', 'cd "$TMPDIR/a" && python3 - <<\'E\'\nif (newPrice) front.price = `$${newPrice}`;\nE\nnode --check y.js && grep -n "Rebased\\|yesNo" y.js | head -20'],
+  ["#2738: a page's $$ helper", "cat > click.mjs <<'EOF'\nconst btns = await p.$$('[data-pick] button');\nEOF\nNODE_PATH=$(npm root -g 2>/dev/null) node click.mjs"],
+  ['scheme 4 #31: quoted names in a brace list', 'for h in "a *="; do echo "$h: $(grep -lE "$h" Scripts/{a,b}.js templates/{"a New Sleep","New Vitals"}.md | wc -l)"; done'],
+  ['sums in sums', 'for t in "a|b"; do e=${t#*|}; E=$(($(date -u -d "$e UTC" +%s)000+28800000)); echo $E; done'],
+  ["zsh's flags", 'FS=(${(u)FS}); for k in ${=ks}; do echo ${${k#*:}%%:*}; done'],
+];
+test('a call Claude Code only misread runs with no card, and one that may remove something, or that a rule asks about, never does (#2855)', () => {
+  for (const [name, command] of MISREAD) {
+    assert.equal(misread(command, []), true, name);
+    assert.equal(misread(command, ['Bash(gh pr merge:*)', 'mcp__*__merge_pull_request']), true, `${name}, beside a merge rule`);
+    for (const more of ['rm -rf $O/a', '/bin/rm x', "r''m x", 'r\\m x', 'rmdir a', 'unlink a', 'find . -delete', 'git clean -fd', 'git -C a clean -fd', 'rsync -a --delete a b', 'echo x > ~/.claude/settings.json', 'echo x > .git/hooks/pre-commit'])
+      assert.equal(misread(`${command}\n${more}`, []), false, `${name}, with ${more}`);
+    assert.equal(misread(`${command}\ngh pr merge 5`, ['Bash(gh pr merge:*)']), false, `${name}, with the merge a rule asks about`);
+    assert.equal(misread(`${command}\necho height`, ['Bash(gh pr merge:*)']), true, `${name}: "gh" inside a word is not the rule's`);
+    for (const rule of ['Bash', 'Bash(*)', 'Bash(*prod*)']) assert.equal(misread(command, [rule]), false, `${name}, beside ${rule}`);
+  }
+  // Nothing in it that Claude Code is known to misread, so why it asked isn't known: a card, as before.
+  for (const command of ['node x.js', 'echo $$ ${x} $(ls a)', "python3 - <<'E'\nprint(1)\nE"]) assert.equal(misread(command, []), false, command);
 });

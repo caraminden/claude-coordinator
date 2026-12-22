@@ -15,6 +15,7 @@ import { tripwireConfig, turnPins } from '../turn-launch.ts';
 import { tmpDirFor } from '../turn-tmp.ts';
 import { callOf } from '../card-wait.ts';
 import { kindOf } from '../taskmaster-cards.ts';
+import { misread } from '../scratch.ts';
 import { claudeConfigDir } from '../sessions.ts';
 import { HttpError, isRecord, json, ownWrites, readJson, str, ticketView, type Route } from '../http.ts';
 import { homeApp, makeKey } from './app.ts';
@@ -401,6 +402,8 @@ export const proposalRoutes: Route[] = [
       const judged = await judge({ tool_name: tool, tool_input: input, cwd: ticket.cwd }, cfg);
       if (!runner.isRunning(id)) throw new HttpError(409, 'The minion is not mid-turn');
       if ('failed' in judged) return json(res, 200, { refused: `The tripwire couldn't check this call (${judged.failed}), so it was not run. Try it once more; if it fails again, hand the commands to a person.` });
+      // Claude Code's own caution on a script it misread, with nothing in it that removes anything: it runs, with no card (#2855).
+      if (!taskmaster && !judged.verdict && tool === 'Bash' && !merge && misread(String(input.command), lines(project.approval_rules))) return json(res, 200, { allowed: true });
       const always = taskmaster && tool === 'Bash' && !merge ? kindOf(input.command, project.approval_rules, project.repo_dir) : taskmaster ? null : undefined;
       const shown = merge ? { ...merge, pr } : undefined;
       if (taskmaster && !judged.verdict) {

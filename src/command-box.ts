@@ -14,7 +14,7 @@ import { lex } from './tripwire.ts';
 export interface CommandBox {
   /** The oldest Landlock it will do with: 9 (Linux 7.1) covers unix sockets, and without that a script could ask systemd to run it outside. */
   landlock: number;
-  /** Readable as they are: the system, the tools, and Claude Code's own shell start-up. */
+  /** Readable as they are: the system, the tools, and Claude Code itself, whose shell start-up makes `grep` and `find` run from its own program. */
   system: string[];
   /** Readable but for `closed` and the secret files under them (.env, contraption.key, .credentials). */
   read: string[];
@@ -57,7 +57,7 @@ export function commandBox(f: BoxFolders): CommandBox {
   const read = [...new Set(f.reads.dirs)];
   return {
     landlock: 9,
-    system: [...SYSTEM, f.pin, ...['.local/bin', '.local/share/mise', '.config/mise', '.local/state/mise', '.gitconfig', '.config/git'].map(home), ...['shell-snapshots', 'rm-guard'].map((d) => join(f.configDir, d))],
+    system: [...SYSTEM, f.pin, ...['.local/bin', '.local/share/claude', '.local/share/mise', '.config/mise', '.local/state/mise', '.gitconfig', '.config/git'].map(home), ...['shell-snapshots', 'rm-guard'].map((d) => join(f.configDir, d))],
     read,
     search: search(read),
     closed: [...f.reads.closed, ...CLOSED.map((n) => join(f.data, n))],

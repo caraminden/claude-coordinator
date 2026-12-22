@@ -107,7 +107,7 @@ test("the Taskmaster's schedule tools", async () => {
 
   // The standard audits (#799): the template brings everything, notes re-render, a second copy is refused, a whole brief detaches.
   const audit = await tool('schedule_audit', { template: 'test-audit', notes: 'vitest only.' });
-  assert.match(audit, /^Scheduled\. \[\d+\] Test audit \(Tests\): .*\(`0 7 \d+ \* \*`\), type research, model claude-opus-5-6, effort medium; skips under 250 minions; runs after 400 ships \(0 so far\); standard audit test-audit with notes; next /);
+  assert.match(audit, /^Scheduled\. \[\d+\] Test audit \(Tests\): .*\(`0 7 \d+ \* \*`\), type research, model claude-opus-5-6 \(the template's\), effort medium \(the template's\); skips under 250 minions; runs after 400 ships \(0 so far\); standard audit test-audit with notes; next /);
   const aid = Number(audit.match(/\[(\d+)\]/)![1]);
   const brief = async () => (await call(`/api/projects/${p.id}/schedules`)).data.schedules.find((x: { id: number; brief: string }) => x.id === aid).brief;
   assert.match(await brief(), /^Test audit for Tools[\s\S]*\n\nFor Tools:\nvitest only\.$/);
@@ -116,12 +116,21 @@ test("the Taskmaster's schedule tools", async () => {
   assert.match(await tool('update_schedule', { schedule_id: aid, notes: 'vitest and pytest.' }), /standard audit test-audit with notes/);
   assert.match(await brief(), /For Tools:\nvitest and pytest\.$/);
   assert.match(await tool('update_schedule', { schedule_id: aid, notes: 'x', brief: 'y' }), /send notes, or a brief alone/);
-  assert.doesNotMatch(await tool('update_schedule', { schedule_id: aid, brief: 'My own audit.' }), /standard audit/);
+  // Its model and effort follow the template until the scheme sets its own, and null goes back (#2821).
+  const row = async () => (await call(`/api/projects/${p.id}/schedules`)).data.schedules.find((x: { id: number }) => x.id === aid);
+  assert.match(await tool('update_schedule', { schedule_id: aid, model: 'claude-sonnet-5-6' }), /model claude-sonnet-5-6 \(set here; the template's is claude-opus-5-6\), effort medium \(the template's\);/);
+  assert.match(await tool('update_schedule', { schedule_id: aid, model: null }), /model claude-opus-5-6 \(the template's\), effort medium \(the template's\);/);
+  assert.deepEqual([(await row()).model, (await row()).defaults], [null, { model: 'claude-opus-5-6', effort: 'medium', from: 'template' }]);
+  assert.match(await tool('update_schedule', { schedule_id: aid, model: 'gpt-4' }), /must be one of/);
+  // A custom copy keeps what it ran on, as its own; it has no template to go back to.
+  await tool('update_schedule', { schedule_id: aid, effort: 'low' });
+  assert.match(await tool('update_schedule', { schedule_id: aid, brief: 'My own audit.' }), /type research, model claude-opus-5-6, effort low; (?!.*standard audit)/);
+  assert.match(await tool('update_schedule', { schedule_id: aid, effort: null }), /always names its model and effort/);
   assert.equal(await brief(), 'My own audit.');
   assert.match(await tool('update_schedule', { schedule_id: aid, notes: 'again' }), /notes go with a standard audit: pass template too/);
   // Swapping a hand-written copy back keeps its pause.
   await tool('update_schedule', { schedule_id: aid, paused: true });
-  assert.match(await tool('update_schedule', { schedule_id: aid, template: 'test-audit', notes: 'vitest.' }), /Test audit \(Tests\): .*standard audit test-audit with notes; paused;/);
+  assert.match(await tool('update_schedule', { schedule_id: aid, template: 'test-audit', notes: 'vitest.' }), /Test audit \(Tests\): .*effort medium \(the template's\).*standard audit test-audit with notes; paused;/);
   mcp.close();
 });
 

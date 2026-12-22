@@ -71,7 +71,7 @@ export const EDIT_INSTRUCTIONS = {
 
 export const LIST_SCHEDULES = {
   name: 'list_schedules',
-  description: "List this scheme's scheduled minions: when each runs, when it runs next, and its last run.",
+  description: "List this scheme's scheduled minions: when each runs, the model and effort its next run uses (a standard audit's say if they are the template's or set here), when it runs next, and its last run.",
   inputSchema: { type: 'object', properties: {} },
 };
 
@@ -97,7 +97,7 @@ export const SCHEDULE_MINION = {
 export const SCHEDULE_AUDIT = {
   name: 'schedule_audit',
   description:
-    "Add one of the kit's standard audits to this scheme (kit/schedules/<template>.md, #799): it brings its name, time (staggered by scheme), model, effort and activity gate, and each run renders the kit's current text with this scheme's name, then your notes. Add one only where the repo shows what it needs. code-health: app code people build on, not only notes, docs or an empty scaffold. test-audit: a test suite. monthly-retro: minions working in the scheme. upstream-check: a THIRD_PARTY.md with a Copies table, or a \"## Copies\" table in onboarding.md. app-turns: a scheme home to an app; Citadel adds it by itself when the scheme gets its first app. ship-lessons: a scheme whose minions ship; Citadel adds it by itself on the scheme's first ship lessons. architecture: every scheme gets it by itself monthly; it skips unless 20 minions worked in the scheme since the last run. A scheme has each at most once; update_schedule changes it.",
+    "Add one of the kit's standard audits to this scheme (kit/schedules/<template>.md, #799): it brings its name, time (staggered by scheme) and activity gate, and each run takes the kit's current model, effort and text with this scheme's name, then your notes. Add one only where the repo shows what it needs. code-health: app code people build on, not only notes, docs or an empty scaffold. test-audit: a test suite. monthly-retro: minions working in the scheme. upstream-check: a THIRD_PARTY.md with a Copies table, or a \"## Copies\" table in onboarding.md. app-turns: a scheme home to an app; Citadel adds it by itself when the scheme gets its first app. ship-lessons: a scheme whose minions ship; Citadel adds it by itself on the scheme's first ship lessons. architecture: every scheme gets it by itself monthly; it skips unless 20 minions worked in the scheme since the last run. A scheme has each at most once; update_schedule changes it.",
   inputSchema: {
     type: 'object',
     properties: {
@@ -119,8 +119,8 @@ export const UPDATE_SCHEDULE = {
       cron: { type: 'string' },
       brief: { type: 'string' },
       type: { type: 'string' },
-      model: SCHEDULE_MODEL,
-      effort: SCHEDULE_EFFORT,
+      model: { type: ['string', 'null'], enum: [...MODEL.enum, null], description: "The model each run starts with, from the model table. A standard audit follows its template's; set one only to differ on purpose, null goes back to the template's" },
+      effort: { type: ['string', 'null'], enum: [...EFFORT.enum, null], description: 'The effort each run starts with; null as for model' },
       ...SCHEDULE_GATE,
       paused: { type: 'boolean', description: 'true pauses it, false resumes it' },
       template: { type: 'string', enum: [...SCHEDULE_TEMPLATES], description: 'Swap a hand-written copy of a standard audit for its kit template (see schedule_audit), keeping its pause and last run; pass notes with what its brief had beyond the template' },

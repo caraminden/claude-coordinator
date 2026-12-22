@@ -34,7 +34,7 @@ export interface Schedule {
   brief: string;
   /** The `type` property each run's minion gets. */
   type: string;
-  /** The model and effort each run starts with (src/db-rows.ts MODELS, EFFORTS); null for the scheme's default. */
+  /** The row's own model and effort (src/db-rows.ts MODELS, EFFORTS); null takes its template's when the run starts, or the model table's pick (runsOn). */
   model: string | null;
   effort: string | null;
   paused: number;
@@ -352,13 +352,44 @@ export function renderTemplate(t: ScheduleTemplate, notes: string, v: TemplateVa
   return notes.trim() ? `${body}\n\nFor ${v.scheme}:\n${notes.trim()}` : body;
 }
 
+/** What a row's runs start on when it names no model or effort of its own: its template's, else the model table's pick for its type. */
+export function scheduleDefaults(s: Pick<Schedule, 'type'>, t: Pick<ScheduleTemplate, 'model' | 'effort'> | null | undefined): { model: string; effort: string; from: 'template' | 'table' } {
+  if (t) return { model: t.model, effort: t.effort, from: 'template' };
+  const { model, effort } = pickFor(s.type);
+  return { model, effort, from: 'table' };
+}
+
+/** The model and effort a run starts with: the row's own, each falling back to scheduleDefaults. */
+export function runsOn(s: Pick<Schedule, 'type' | 'model' | 'effort'>, t: Pick<ScheduleTemplate, 'model' | 'effort'> | null | undefined): { model: string; effort: string } {
+  const d = scheduleDefaults(s, t);
+  return { model: s.model ?? d.model, effort: s.effort ?? d.effort };
+}
+
+/**
+ * Every "model/effort" each template named before #2821, from `git log -p -- kit/schedules`: rows made then copied one of
+ * these, so a row still holding one was never set by hand. Frozen: only schema 146's one-off move reads it.
+ */
+const COPIED_PAIRS: Record<string, string[]> = {
+  'app-turns': ['claude-sonnet-5-6/medium', 'claude-sonnet-5-5/medium'],
+  architecture: ['claude-opus-5-6/medium', 'claude-opus-5-6/high', 'claude-opus-5-5/high'],
+  'area-review': ['claude-opus-5-6/medium', 'claude-opus-5-6/high', 'claude-opus-5-5/high'],
+  'code-health': ['claude-opus-5-6/medium', 'claude-opus-5-5/medium'],
+  'glossary-drift': ['claude-sonnet-5-6/medium', 'claude-sonnet-5-5/medium'],
+  'memory-curator': ['claude-sonnet-5-6/medium', 'claude-sonnet-5-5/medium'],
+  'monthly-retro': ['claude-opus-5-6/medium', 'claude-opus-5-5/medium'],
+  'ship-lessons': ['claude-sonnet-5-6/medium', 'claude-sonnet-5-5/medium'],
+  'test-audit': ['claude-opus-5-6/medium', 'claude-opus-5-6/high', 'claude-opus-5-5/high'],
+  'upstream-check': ['claude-sonnet-5-6/medium', 'claude-sonnet-5-5/medium'],
+};
+
 /** A new row from a template: its defaults, the scheme's slot (id − 1), the notes and the rendered brief. */
 export function templateFields(t: ScheduleTemplate, project: Pick<Project, 'id' | 'name'>, notes: string, v: TemplateVars) {
   return {
     name: t.name,
     type: t.type,
-    model: t.model,
-    effort: t.effort,
+    // The row names neither, so each run takes the template's of that day (runsOn).
+    model: null,
+    effort: null,
     min_minions: t.min_minions,
     trigger_kind: t.trigger_kind,
     trigger_count: t.trigger_count,
@@ -555,6 +586,28 @@ export class Schedules {
     }
   }
 
+  /**
+   * Schema 146 (#2821): standard audits' rows still holding a model and effort copied from their template name neither from
+   * now on, so a kit edit reaches them; any other pair stays as the row's own. Once. The old values go in the setting
+   * `schedule_models_before_2821`; ADR 0056 has the SQL that puts them back.
+   */
+  followTemplates() {
+    const rows = this.db.prepare('SELECT id, template, model, effort FROM schedules WHERE template IS NOT NULL ORDER BY id').all() as { id: number; template: string; model: string | null; effort: string | null }[];
+    const was = rows.filter((s) => COPIED_PAIRS[s.template]?.includes(`${s.model}/${s.effort}`)).map(({ id, model, effort }) => ({ id, model, effort }));
+    if (!was.length) return;
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      this.db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('schedule_models_before_2821', ?)").run(JSON.stringify(was));
+      const clear = this.db.prepare('UPDATE schedules SET model = NULL, effort = NULL WHERE id = ?');
+      for (const { id } of was) clear.run(id);
+      this.db.exec('COMMIT');
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
+    console.log(`Schedules: ${was.length} standard audits now run on their template's model and effort`);
+  }
+
   /** Schedules with a trigger whose floor has passed: not paused, and no real run within their gap (a day unless set). */
   triggerable(now = Date.now()): Schedule[] {
     return this.db.prepare(`SELECT * FROM schedules WHERE paused = 0 AND trigger_count IS NOT NULL AND COALESCE(last_run_at, created_at) <= ? - COALESCE(trigger_gap_hours, 24) * ${HOUR} ORDER BY id`).all(now) as unknown as Schedule[];
@@ -697,11 +750,9 @@ export function pinForOwner(store: Pick<Store, 'getTicket' | 'getProject' | 'get
   return owner.name;
 }
 
-/** The minion a run starts: its title, type and model and effort (null: the scheme's defaults), assigned to the schedule's maker while they're around. */
-export function runMinion(s: Schedule, maker: Pick<User, 'name' | 'disabled_at'> | undefined) {
-  // A schedule made before #698 may name neither: its runs take the model table's pick for its type.
-  const table = pickFor(s.type);
-  return { title: s.name, model: s.model ?? table.model, effort: s.effort ?? table.effort, props: { type: s.type, ...(maker && !maker.disabled_at ? { assigned: maker.name } : {}) } };
+/** The minion a run starts: its title, type, model and effort (runsOn, with its template `t`), assigned to the schedule's maker while they're around. */
+export function runMinion(s: Schedule, maker: Pick<User, 'name' | 'disabled_at'> | undefined, t?: ScheduleTemplate) {
+  return { title: s.name, ...runsOn(s, t), props: { type: s.type, ...(maker && !maker.disabled_at ? { assigned: maker.name } : {}) } };
 }
 
 export { pacific };
@@ -847,9 +898,10 @@ export class ScheduledRuns {
       }
     }
     try {
-      // A standard audit renders its kit template now, so a template fix reaches every scheme's next run (#799).
+      // A standard audit reads its kit template now, brief, model and effort, so a template edit reaches every scheme's next run (#799, #2821).
+      let t: ScheduleTemplate | undefined;
       if (s.template) {
-        const t = (this.d.templates ?? loadTemplates)().get(s.template);
+        t = (this.d.templates ?? loadTemplates)().get(s.template);
         if (!t) throw new Error(`its template kit/schedules/${s.template}.md is gone from the kit`);
         s = { ...s, brief: renderTemplate(t, s.notes, { ...templateVars(store, this.d.dataDir, s.project_id), ...(memoryDir ? { memoryDir: memoryDir.dir } : {}) }) };
         store.schedules.setBrief(s.id, s.brief);
@@ -859,7 +911,7 @@ export class ScheduledRuns {
       // Counted before the minion exists: it is read on a worker, and a restart or failure then leaves no minion without its brief.
       const ships = await store.schedules.shipsSince(s);
       if (schemePause(store, s.project_id)) return; // paused during that read (#2803): the slot is a missed one
-      const made = await this.d.newMinion(project, runMinion(s, maker), by);
+      const made = await this.d.newMinion(project, runMinion(s, maker, t), by);
       await this.begin(s, project, made, last, { minions, ships }, now, triggered);
     } catch (err) {
       console.error(`Schedule ${s.id} "${s.name}" didn't start:`, err);

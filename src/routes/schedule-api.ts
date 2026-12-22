@@ -3,7 +3,7 @@
 import { APP_NAME } from '../appname.ts';
 import { EFFORTS, MODELS, type Project } from '../db.ts';
 import { HttpError, machinePicks, mediaSwitch, oneOf, str, type App } from '../http.ts';
-import { describeCron, describeTrigger, loadTemplates, renderTemplate, templateFields, templateVars, type Schedule, type TriggerKind } from '../schedules.ts';
+import { describeCron, describeTrigger, loadTemplates, renderTemplate, runsOn, scheduleDefaults, templateFields, templateVars, type Schedule, type TriggerKind } from '../schedules.ts';
 import { pickFor } from '../../public/model-table.js';
 
 /** The refusal when a Taskmaster's create names no model or effort (#698). */
@@ -20,8 +20,11 @@ export function askerName(store: App['store'], projectId: number, caller: { id: 
   return user && store.canSee({ uid: user.id, admin: !!user.admin }, projectId) ? user.name : sessionName;
 }
 
-/** A schedule's name, cron, brief and type from a request body: all of them (`all`) or those given. */
-export function scheduleFields(app: App, projectId: number, body: Record<string, unknown>, all: boolean, taskmaster = false, row: Schedule | null = null) {
+/**
+ * A schedule's name, cron, brief and type from a request body: all of them (`all`) or those given. `templated`: the row
+ * follows a kit template once saved (scheduleTemplate says), so a null model or effort takes the template's.
+ */
+export function scheduleFields(app: App, projectId: number, body: Record<string, unknown>, all: boolean, { taskmaster = false, row = null, templated = false }: { taskmaster?: boolean; row?: Schedule | null; templated?: boolean } = {}) {
   const out: {
     name?: string;
     cron?: string;
@@ -44,12 +47,13 @@ export function scheduleFields(app: App, projectId: number, body: Record<string,
   if (all || body.brief !== undefined) out.brief = str(body.brief, 'Brief', 100_000);
   // Each run's minion gets this type; checked against the registry now so a run can't fail on it later.
   if (all || body.type !== undefined) out.type = app.store.props.check(projectId, { type: body.type ?? 'chore' }).type?.[0] ?? 'chore';
-  // What each run starts with (#698): always named. The Taskmaster gives both; a person's create without them gets the table's pick for the type.
-  if (taskmaster && all && (body.model == null || body.effort == null)) throw new HttpError(400, MODEL_REQUIRED('schedule_minion'));
-  if (!all && (body.model === null || body.effort === null)) throw new HttpError(400, 'A schedule always names its model and effort: pass one from the model table instead of null');
-  const table = all ? pickFor(out.type) : null;
-  if (all || body.model !== undefined) out.model = oneOf(body.model ?? table!.model, MODELS, 'Model');
-  if (all || body.effort !== undefined) out.effort = oneOf(body.effort ?? table!.effort, EFFORTS, 'Effort');
+  // What each run starts with (#698): a custom schedule always names it. The Taskmaster gives both; a person's create without them gets the table's pick for the type.
+  // A standard audit has its template's to fall back on (#2821), so there null clears the row's own.
+  if (!templated && taskmaster && all && (body.model == null || body.effort == null)) throw new HttpError(400, MODEL_REQUIRED('schedule_minion'));
+  if (!templated && !all && (body.model === null || body.effort === null)) throw new HttpError(400, 'A schedule always names its model and effort: pass one from the model table instead of null');
+  const table = all && !templated ? pickFor(out.type) : null;
+  if (all || body.model !== undefined) out.model = oneOf(body.model ?? table?.model ?? null, MODELS, 'Model');
+  if (all || body.effort !== undefined) out.effort = oneOf(body.effort ?? table?.effort ?? null, EFFORTS, 'Effort');
   // The activity gate and one-offs (#745); left out, a new schedule always runs, in its own scheme, every time.
   if (body.min_minions !== undefined) {
     if (body.min_minions !== null && !(typeof body.min_minions === 'number' && Number.isInteger(body.min_minions) && body.min_minions >= 1 && body.min_minions <= 10_000)) throw new HttpError(400, 'min_minions must be a whole number from 1 to 10000, or null to always run');
@@ -86,11 +90,16 @@ export function scheduleFields(app: App, projectId: number, body: Record<string,
 
 /**
  * A standard audit's part of a schedule request (#799). `template` (a kit/schedules slug) attaches the row to it: its name,
- * time, type, model, effort and gate fill whatever the body leaves out, and its brief is the template plus `notes`. Notes
- * alone re-render a templated row's brief. Returns the body to read with scheduleFields, and the template and notes to store.
+ * time, type and gate fill whatever the body leaves out, its model and effort follow the template unless the body names
+ * them, and its brief is the template plus `notes`. Notes alone re-render a templated row's brief. Returns the body to read
+ * with scheduleFields, whether the row follows a template after it, and the template and notes to store.
  */
-export function scheduleTemplate(app: App, project: Pick<Project, 'id' | 'name'>, body: Record<string, unknown>, row: Schedule | null): { body: Record<string, unknown>; extra: { template?: string; notes?: string; brief?: string } } {
-  if (body.template === undefined && body.notes === undefined) return { body, extra: {} };
+export function scheduleTemplate(app: App, project: Pick<Project, 'id' | 'name'>, body: Record<string, unknown>, row: Schedule | null): { body: Record<string, unknown>; templated: boolean; extra: { template?: string; notes?: string; brief?: string } } {
+  if (body.template === undefined && body.notes === undefined) {
+    if (!row?.template || body.brief === undefined) return { body, templated: !!row?.template, extra: {} };
+    // A whole brief makes it a custom copy, which names its own model and effort: the ones it ran on until now.
+    return { body: { ...runsOn(row, loadTemplates().get(row.template)), ...body }, templated: false, extra: {} };
+  }
   if (body.template === null) throw new HttpError(400, 'To make a standard audit a custom copy, send its whole brief instead');
   if (body.brief !== undefined) throw new HttpError(400, "A standard audit's brief is its kit template plus the scheme's notes: send notes, or a brief alone to make it a custom copy");
   if (body.notes !== undefined && body.notes !== null && typeof body.notes !== 'string') throw new HttpError(400, 'notes must be text');
@@ -105,10 +114,10 @@ export function scheduleTemplate(app: App, project: Pick<Project, 'id' | 'name'>
   if (twin) throw new HttpError(409, `${project.name} already has the standard ${t.name} (kit/schedules/${t.slug}.md): schedule ${twin.id} ("${twin.name}"). Update that one instead.`);
   const vars = templateVars(app.store, app.dataDir, project.id);
   const kept = notes ?? (row?.template === t.slug ? row.notes : '');
-  if (body.template === undefined) return { body, extra: { notes: kept, brief: renderTemplate(t, kept, vars) } };
+  if (body.template === undefined) return { body, templated: true, extra: { notes: kept, brief: renderTemplate(t, kept, vars) } };
   const { template, notes: n, brief, ...fields } = templateFields(t, project, kept, vars);
   // Attaching an existing row keeps its pause and last run; the template's fields replace its own unless the body names them.
-  return { body: { ...fields, brief, ...Object.fromEntries(Object.entries(body).filter(([k]) => k !== 'template' && k !== 'notes')) }, extra: { template, notes: n } };
+  return { body: { ...fields, brief, ...Object.fromEntries(Object.entries(body).filter(([k]) => k !== 'template' && k !== 'notes')) }, templated: true, extra: { template, notes: n } };
 }
 
 /** A schedule for the API: its cron in words and its last run's minion number. */
@@ -126,6 +135,8 @@ export async function scheduleView(app: App, s: Schedule) {
   return {
     ...s,
     brief,
+    // What a run takes for a model or effort the row doesn't name, and where from; the row's own are `model` and `effort`.
+    defaults: scheduleDefaults(s, t),
     when: describeCron(s.cron),
     last_number: last?.number ?? null,
     last_state: last?.state ?? null,

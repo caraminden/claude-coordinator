@@ -1450,8 +1450,8 @@ export const projectRoutes: Route[] = [
     path: '/api/projects/:project/schedules',
     who: PEOPLE_AND_TASKMASTER,
     async handler({ req, res, app, session, caller, project }) {
-      const { body, extra } = scheduleTemplate(app, project, await readJson(req), null);
-      const fields = scheduleFields(app, project.id, body, true, !!caller);
+      const { body, templated, extra } = scheduleTemplate(app, project, await readJson(req), null);
+      const fields = scheduleFields(app, project.id, body, true, { taskmaster: !!caller, templated });
       const s = app.store.schedules.create({ project_id: project.id, ...(fields as Required<typeof fields>), ...extra, created_by: askerName(app.store, project.id, caller, session.name) });
       app.broadcast({ type: 'schedules', projectId: project.id });
       return json(res, 201, await scheduleView(app, s));
@@ -1584,8 +1584,8 @@ export const projectRoutes: Route[] = [
       const sent = await readJson(req);
       // Read again: another edit may have landed while this body arrived, and "changed" is judged against what is stored.
       const s = app.store.schedules.get(schedule.id) ?? schedule;
-      const { body, extra } = scheduleTemplate(app, project, sent, s);
-      const patch: Record<string, unknown> = { ...scheduleFields(app, s.project_id, body, false, false, s), ...extra };
+      const { body, templated, extra } = scheduleTemplate(app, project, sent, s);
+      const patch: Record<string, unknown> = { ...scheduleFields(app, s.project_id, body, false, { row: s, templated }), ...extra };
       if (body.paused !== undefined) {
         if (typeof body.paused !== 'boolean') throw new HttpError(400, 'paused must be true or false');
         patch.paused = body.paused;

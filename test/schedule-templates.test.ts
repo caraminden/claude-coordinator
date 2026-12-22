@@ -1,11 +1,11 @@
 // The standard audits' templates (#799): kit/schedules/*.md, rendered per scheme at run time.
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { Store } from '../src/db.ts';
-import { loadTemplates, nextRun, parseCron, renderTemplate, staggerCron, templateFields } from '../src/schedules.ts';
+import { loadTemplates, nextRun, parseCron, renderTemplate, type runMinion, ScheduledRuns, staggerCron, templateFields } from '../src/schedules.ts';
 
 const vars = { scheme: 'Genesis Tree', citadelShared: '/data/projects/2/shared/project' };
 
@@ -61,7 +61,7 @@ test("a template's fields seed the row: its slot by scheme id, its defaults, and
   const t = loadTemplates().get('code-health')!;
   const f = templateFields(t, { id: 9, name: 'Genesis Tree' }, 'Never push.', vars);
   assert.equal(f.cron, '20 6 * * *');
-  assert.deepEqual([f.name, f.type, f.model, f.effort, f.min_minions, f.template, f.notes], ['Code health', 'research', 'claude-opus-5-6', 'medium', 40, 'code-health', 'Never push.']);
+  assert.deepEqual([f.name, f.type, f.model, f.effort, f.min_minions, f.template, f.notes], ['Code health', 'research', null, null, 40, 'code-health', 'Never push.']);
   assert.equal(f.brief, renderTemplate(t, 'Never push.', vars));
 });
 
@@ -114,7 +114,7 @@ test('the backfill rewires named copies in place, adds only the picked audits, s
   assert.equal(store.schedules.get(odd.id)!.name, 'Upstream skills check', 'renamed to the standard name');
   assert.equal(store.schedules.get(other.id)!.template, null, "a scheme's own schedule is left alone");
   const added = store.schedules.list(genesis.id).find((s) => s.template === 'code-health')!;
-  assert.deepEqual([added.created_by, added.notes, added.model, added.min_minions], ['Alex', 'Never push.', 'claude-opus-5-6', 40]);
+  assert.deepEqual([added.created_by, added.notes, added.model, added.min_minions], ['Alex', 'Never push.', null, 40]);
   assert.ok(lines.some((l) => l.includes('Genesis Tree: added "Code health"')));
   assert.ok(store.getSetting(BACKFILL_KEY));
 
@@ -129,4 +129,77 @@ test("the Taskmaster's audit tools offer exactly the kit's templates", async () 
   const src = readFileSync(join(import.meta.dirname, '..', 'src', 'mcp-scheme.ts'), 'utf8');
   const listed = [...src.match(/export const SCHEDULE_TEMPLATES = \[([^\]]*)\]/)![1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
   assert.deepEqual(listed.sort(), [...loadTemplates().keys()].sort());
+});
+
+test("a run takes its template's model and effort of that moment, and the row's own where it names one (#2821)", async () => {
+  const store = new Store(':memory:');
+  const p = store.createProject('Delve', null);
+  const kit = loadTemplates().get('code-health')!;
+  let t = kit;
+  const made: string[] = [];
+  const runs = new ScheduledRuns({
+    store,
+    newMinion: async (project: { id: number }, m: ReturnType<typeof runMinion>, by: string) => {
+      made.push(`${m.model}/${m.effort}`);
+      const k = store.createTicket({ project_id: project.id, title: m.title, permission_mode: 'bypassPermissions', created_by: by });
+      store.updateTicket(k.id, { status: 'closed' });
+      return { id: k.id, number: k.number! };
+    },
+    runner: { emit: (() => {}) as never, send: (() => {}) as never, limitWait: () => null, netWait: () => null, killWait: () => null, failWait: () => null },
+    broadcast: () => {},
+    by: 'Citadel',
+    dataDir: '/data',
+    templates: () => new Map([[t.slug, t]]),
+  });
+  const { id } = store.schedules.create({ project_id: p.id, ...templateFields(kit, p, '', vars), min_minions: null, created_by: 'Cara' });
+  const run = () => runs.run(store.schedules.get(id)!);
+  await run();
+  t = { ...kit, model: 'claude-sonnet-5-6', effort: 'low' }; // a kit edit, with no row touched
+  await run();
+  store.schedules.update(id, { model: 'claude-opus-5-5' });
+  await run();
+  store.schedules.update(id, { model: null });
+  await run();
+  assert.deepEqual(made, [`${kit.model}/${kit.effort}`, 'claude-sonnet-5-6/low', 'claude-opus-5-5/low', 'claude-sonnet-5-6/low']);
+});
+
+test('schema 146: rows holding a pair copied from their template follow it, any other stays, and the old values can be put back (#2821)', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'schedule-models-'));
+  try {
+    const path = join(dir, 'c.db');
+    const first = new Store(path);
+    const p = first.createProject('Delve', null);
+    const add = (slug: string | null, model: string | null, effort: string | null) => first.schedules.create({ project_id: p.id, ...(slug ? templateFields(loadTemplates().get(slug)!, p, '', vars) : { name: 'Own', type: 'chore', brief: 'x', cron: '@daily' }), model, effort, created_by: 'Cara' }).id;
+    const old = add('architecture', 'claude-opus-5-5', 'high');
+    const paused = add('app-turns', 'claude-sonnet-5-5', 'medium');
+    first.schedules.update(paused, { paused: true });
+    const lowered = add('test-audit', 'claude-opus-5-5', 'medium'); // each named by the template once, never together
+    const other = add('upstream-check', 'claude-haiku-5-5', 'medium');
+    const custom = add(null, 'claude-sonnet-5-5', 'medium');
+    first.setSetting('schema_version', 145);
+    first.db.close();
+
+    const store = new Store(path);
+    const own = (id: number) => {
+      const s = store.schedules.get(id)!;
+      return `${s.model}/${s.effort}`;
+    };
+    const all = () => [old, paused, lowered, other, custom].map(own);
+    const moved = ['null/null', 'null/null', 'claude-opus-5-5/medium', 'claude-haiku-5-5/medium', 'claude-sonnet-5-5/medium'];
+    assert.deepEqual(all(), moved);
+    assert.equal(store.schedules.get(paused)!.paused, 1, 'a paused row stays paused');
+    assert.deepEqual(store.getSetting('schedule_models_before_2821'), [
+      { id: old, model: 'claude-opus-5-5', effort: 'high' },
+      { id: paused, model: 'claude-sonnet-5-5', effort: 'medium' },
+    ]);
+
+    // The put-back in ADR 0056, as written there; a row given its own model since keeps it.
+    const adr = readFileSync(new URL('../docs/adr/0056-standard-audits-follow-their-templates-model.md', import.meta.url), 'utf8');
+    store.schedules.update(paused, { model: 'claude-opus-5-6' });
+    store.db.exec(adr.match(/```sql\n([\s\S]*?)```/)![1]);
+    assert.deepEqual(all(), ['claude-opus-5-5/high', 'claude-opus-5-6/null', ...moved.slice(2)]);
+    store.db.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

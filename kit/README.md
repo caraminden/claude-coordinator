@@ -77,8 +77,8 @@ its own copy with `--plugin-dir`, so the kit only changes through `tools/land.sh
     rather than the summary, and from seen.ts the ranges it had read with what they hold, its `$TMPDIR/notes-<session>.md`, and on
     a second compaction within 15 minutes what it went back to.
 - `schedules/<slug>.md` are the standard audits' templates (#799): a scheduled run whose row names one
-  gets that body, `{scheme}` filled in, plus the scheme's own notes (`src/schedules.ts`). Frontmatter
-  holds the defaults, the stagger and `applies:`, which the setup plan checks before adding one.
+  gets that body, `{scheme}` filled in, plus the scheme's own notes (`src/schedules.ts`), and runs on the
+  template's model and effort unless the row names its own (ADR 0056). Frontmatter holds the defaults, the stagger and `applies:`, which the setup plan checks before adding one.
   A template names no repo's paths, as skills don't.
 - `android-shell/` is Citadel's shared Android shell (#1138), a Capacitor plugin every contraption's Android app
   pins as a packed copy: Citadel links, the offline page, the update prompt and push. Not a skill: the

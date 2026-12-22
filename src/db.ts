@@ -397,6 +397,7 @@ export const SCHEMA_HISTORY = [
   [143, 'contraption_asks and contraption_ask_minions: an id for each bug or feature ask from a contraption, and the minions started or linked for it (#2604)'],
   [144, "projects.kit_sync_hold: a scheme whose members paused Citadel's kit syncs for it (#2665)"],
   [145, "safeguard_hits: each time one of Claude's safeguards stopped a turn, moved it to another model or cut off a reply (#2815)"],
+  [146, "schedules: a standard audit's row holding a model and effort copied from its template names neither, so its runs take the template's (#2821)"],
 ] as const;
 export const SCHEMA_VERSION = SCHEMA_HISTORY.at(-1)![0];
 
@@ -500,6 +501,7 @@ export class Store {
     this.runnerHostRows();
     this.everySchemeLends();
     this.retiredRunnerRows();
+    if ((this.getSetting<number>('schema_version') ?? 0) < 146) this.schedules.followTemplates();
     this.noteSchemaVersion();
   }
 

@@ -56,6 +56,7 @@ const STAYS_ON_THREAD: Record<string, string> = {
       'props.backfill',
       'schedules.setBrief',
       'schedules.categorize',
+      'schedules.followTemplates',
       'reviews.ensureAgents',
       'reviews.recordRun',
       'reviews.recordVerdict',

@@ -389,6 +389,7 @@ export interface ScheduleInfo {
   type: string;
   model?: string | null;
   effort?: string | null;
+  defaults: { model: string; effort: string; from: 'template' | 'table' };
   min_minions?: number | null;
   gate_scope?: string;
   trigger_count?: number | null;
@@ -409,8 +410,10 @@ export function scheduleLine(s: ScheduleInfo): string {
   const at = (ms: number) => new Date(ms).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' });
   const next = s.paused ? 'paused' : `next ${at(s.next_run_at)}`;
   const last = s.last_run_at ? `last run ${at(s.last_run_at)}${s.last_number != null ? ` (#${s.last_number})` : ''}` : 'no run yet';
-  // A schedule from before #698 may name neither; its runs take the model table's pick for its type (src/schedules.ts runMinion).
-  const runsAs = `model ${s.model ?? `the table's pick for a ${s.type}`}, effort ${s.effort ?? `the table's pick for a ${s.type}`}`;
+  // What the next run starts with, and whose it is when the row could follow another (src/schedules.ts scheduleDefaults).
+  const d = s.defaults;
+  const pick = (own: string | null | undefined, def: string) => (own == null ? `${def} (the ${d.from}'s)` : d.from === 'template' ? `${own} (set here; the template's is ${def})` : own);
+  const runsAs = `model ${pick(s.model, d.model)}, effort ${pick(s.effort, d.effort)}`;
   const gate = s.min_minions != null ? `; skips under ${s.min_minions} minions${s.gate_scope === 'all' ? ' across all schemes' : ''}` : '';
   const trigger = s.trigger_count != null ? `; ${s.trigger_text} (${s.trigger_so_far ?? 0} so far)` : '';
   const kind = s.template ? `; standard audit ${s.template}${s.notes ? ' with notes' : ''}` : '';

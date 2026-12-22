@@ -4,6 +4,7 @@
 /** @import { View } from './types.js' */
 import { ago, api, h, icon, keepView, view } from './base.js';
 import { modelName } from './composer.js';
+import { CLAUDE_MODELS, EFFORT_LEVELS } from './model-table.js';
 import { emptyCard, hueRow, showFirst, statTiles, toneChip } from './look.js';
 import { pausedScheme } from './scheme-pause.js';
 import { settingsRow, settingsTabs, settingsTitle } from './settings.js';
@@ -17,7 +18,7 @@ import { loadingLine } from './ui/state.js';
 /** @typedef {{ name: string, template?: boolean | string, rows: { name: string, template?: unknown }[], state: string, slug: string }} Audit */
 /**
  * A schedule as src/schedules.ts lists it: the fields this page reads.
- * @typedef {ScheduleRow & { name: string, project_id: number, when: string, cron: string, brief: string, type: string, once?: boolean | number, notes?: string, model?: string | null, effort?: string | null, last_error?: string | null, last_run_at?: number | null, last_status?: string, last_state?: string, last_number?: number | null, last_cost?: number, last_skip?: string, skips14?: number, runs?: ScheduleRun[], trigger_count?: number | null, trigger_kind?: string | null, trigger_so_far?: number, trigger_gap_hours?: number | null, min_minions?: number | null, gate_scope?: string }} Schedule
+ * @typedef {ScheduleRow & { name: string, project_id: number, when: string, cron: string, brief: string, type: string, once?: boolean | number, notes?: string, model?: string | null, effort?: string | null, defaults: { model: string, effort: string, from: 'template' | 'table' }, last_error?: string | null, last_run_at?: number | null, last_status?: string, last_state?: string, last_number?: number | null, last_cost?: number, last_skip?: string, skips14?: number, runs?: ScheduleRun[], trigger_count?: number | null, trigger_kind?: string | null, trigger_so_far?: number, trigger_gap_hours?: number | null, min_minions?: number | null, gate_scope?: string }} Schedule
  */
 /** @typedef {{ projectId: number, schedules: Schedule[], audits: Audit[], error?: string }} PageData */
 
@@ -106,11 +107,30 @@ function auditsCheck(audits) {
   return h('div', { class: 'settings-rows schedule-audits' }, row);
 }
 
-/** The model and effort each run starts with, when the schedule sets them; nothing for the scheme's defaults. */
+/** The model and effort each run starts with, and on a standard audit whose they are: the kit template's or this schedule's own. */
 /** @param {Schedule} s */
 function runsAs(s) {
-  const set = [s.model && modelName(s.model), s.effort && `${s.effort} effort`].filter(Boolean);
-  return set.length ? h('span', { title: 'What each run starts with' }, set.join(', ')) : '';
+  const whose = s.defaults.from !== 'template' ? '' : s.model || s.effort ? ' · set here' : ' · from the kit';
+  return h('span', { title: 'What each run starts with' }, `${modelName(s.model ?? s.defaults.model)}, ${s.effort ?? s.defaults.effort} effort${whose}`);
+}
+
+/** A standard audit's model or effort (#2821): the template's, or one set for this scheme; a custom schedule just says its own. */
+/**
+ * @param {Schedule} s
+ * @param {'model' | 'effort'} key
+ */
+function runsOnField(s, key) {
+  const def = s.defaults[key];
+  const own = s[key];
+  const name = (/** @type {string} */ v) => (key === 'model' ? modelName(v) : v);
+  if (s.defaults.from !== 'template') return own ? name(own) : `${name(def)}, the model table’s pick`;
+  const all = key === 'model' ? CLAUDE_MODELS.map(([id]) => id) : EFFORT_LEVELS;
+  return h(
+    'select',
+    { class: 'small', 'aria-label': key === 'model' ? 'Model' : 'Effort', onchange: (/** @type {Event} */ e) => save(s, { [key]: /** @type {HTMLSelectElement} */ (e.target).value || null }) },
+    h('option', { value: '', selected: !own }, `The kit template’s (${name(def)})`),
+    [...new Set([...all, ...(own ? [own] : [])])].map((v) => h('option', { value: v, selected: v === own }, name(v))),
+  );
 }
 
 // ---------- the list, in the panel ----------
@@ -230,12 +250,12 @@ function schedulePage(s) {
           : h('p', { class: 'look-prose' }, 'Its brief names no skill; the run uses whatever its minion picks.'),
       )[0],
       settingsRow(
-        { key: `schedule-runs-as:${s.id}`, icon: 'user', hue: 'teal', title: 'Runs as', summary: [runsAs(s) || 'the scheme’s defaults', ` · ${s.type}`] },
+        { key: `schedule-runs-as:${s.id}`, icon: 'user', hue: 'teal', title: 'Runs as', summary: [runsAs(s), ` · ${s.type}`] },
         h(
           'div',
           { class: 'hue-rows schedule-facts' },
-          hueRow({ hue: 'accent', lead: 'Model' }, s.model ? modelName(s.model) : 'the model table’s pick'),
-          hueRow({ hue: 'accent', lead: 'Effort' }, s.effort ?? 'the model table’s pick'),
+          hueRow({ hue: 'accent', lead: 'Model' }, runsOnField(s, 'model')),
+          hueRow({ hue: 'accent', lead: 'Effort' }, runsOnField(s, 'effort')),
           hueRow({ hue: 'teal', lead: 'Type' }, s.type),
           hueRow({ hue, lead: 'When' }, h('span', { title: cron }, s.when, s.paused ? '' : [' · next ', h('span', { title: s.next_run_at == null ? '' : new Date(s.next_run_at).toString() }, when(s.next_run_at))])),
           hueRow({ hue: 'held', lead: 'Cron' }, h('code', {}, s.cron)),

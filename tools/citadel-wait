@@ -53,8 +53,8 @@ case $kind in
     what="$arg to exist" ;;
   # Bounded by what's left, so a test that hangs can't outlast the limit.
   # While its wait may be handed over, by the next time that is asked too: a test that takes minutes is one to hand over.
-  # Its errors go through a reader that keeps the first and last 64 KB, in a file with no name (nothing to clean up): a
-  # noisy test can't fill the disk, and a full disk can't fail a test.
+  # Its errors go through a reader that keeps the first 256 KB and last 64 KB, in a file with no name (nothing to clean
+  # up): a noisy test can't fill the disk, and a full disk can't fail a test. dd writes at once, as head does not.
   cmd) cw_errs=
     if cw_tmp=$(mktemp 2>/dev/null) && exec {cw_fd}<>"$cw_tmp"; then cw_errs=/proc/self/fd/$cw_fd; fi
     [ -z "$cw_tmp" ] || rm -f "$cw_tmp"
@@ -65,7 +65,7 @@ case $kind in
       [ -n "$cw_errs" ] || { timeout "$most" bash -c "$arg" >/dev/null 2>&1; return; }
       : >"$cw_errs"
       # The reader lets go of this script's own output, or whoever reads that would wait for what the test left running.
-      exec {cw_pipe}> >(exec >/dev/null 2>&1; stdbuf -o0 head -c 65536 >>"$cw_errs"; exec tail -c 65536 >>"$cw_errs")
+      exec {cw_pipe}> >(exec >/dev/null 2>&1; dd bs=1024 count=256 status=none >>"$cw_errs"; exec tail -c 65536 >>"$cw_errs")
       cw_reader=$!
       timeout "$most" bash -c "$arg" >/dev/null 2>&"$cw_pipe" {cw_pipe}>&- {cw_fd}>&- && cw_true=1
       exec {cw_pipe}>&-

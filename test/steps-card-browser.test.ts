@@ -14,7 +14,7 @@ const STEPS = {
   list: [
     { title: 'Update Peek', do: 'Open Peek and press **Update**.', see: 'Version 1.4', worked: { by: 'Josh', at: 1 } },
     { title: 'Turn on the aura', do: 'Switch it on:\n\n```powershell\npeek --aura demonflame --a-long-flag-that-would-push-a-phone-sideways\n```', see: 'A red flame' },
-    { title: 'Alt-tab away', do: 'Wait 30 seconds.', see: 'Still there' },
+    { title: 'Alt-tab away', do: 'Wait 30 seconds.', see: 'Still there', image: 'look.png' },
   ],
 };
 const STUB = pageStub(`
@@ -60,6 +60,7 @@ test('Worked opens the next step at once, and the last one closes the card', { s
   assert.match(String(await page.eval(`document.querySelector('.steps-head').textContent`)), /#20 and #21 start after this\..*1 of 3 done/);
   await page.eval(`document.querySelector('.cstep-worked').click()`);
   assert.deepEqual(await states(page), ['ok', 'ok', 'now']);
+  assert.match(String(await page.eval(`document.querySelector('.cstep.now .cstep-shot img').src`)), /look\.png/);
   await page.eval(`document.querySelector('.cstep-worked').click()`);
   assert.deepEqual(await states(page), ['ok', 'ok', 'ok']);
   await waitFor(page, 'both sends', `sent.length === 2`);

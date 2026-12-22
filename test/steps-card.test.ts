@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import type { ChildProcess } from 'node:child_process';
-import { readdirSync, unlinkSync } from 'node:fs';
+import { readdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { cardLabel } from '../src/card-links.ts';
@@ -156,4 +156,34 @@ test('the words: the label stays whole with a long title, and trouble names what
   const text = stepsText({ ...steps, list: [{ ...steps.list[0], off: { by: 'Josh', at: 1, note: 'nope' } }, ...steps.list.slice(1)] }, 'abc');
   assert.match(text, /Not tried yet: the 2 steps after it/);
   assert.match(text, /continues "abc"/);
+});
+
+test('a test already waiting is not posted twice, new or carried on', async () => {
+  const body = { title: 'Twice?', why: 'W', steps: [step('a'), step('b')] };
+  const { id, href } = await post(body);
+  await assert.rejects(post(body), (e: Error) => /409 /.test(e.message) && e.message.includes(href));
+  const before = turns().length;
+  await press(id, 0, { note: 'No' });
+  await until('the turn', () => turns().length === before + 1);
+  await idle();
+  const next = await post({ continues: id, changed: 'Fixed' });
+  await assert.rejects(post({ continues: id }), (e: Error) => /409 /.test(e.message) && e.message.includes(next.href));
+  assert.deepEqual(
+    (await openLabels()).filter((l: string) => l.startsWith('Twice?')),
+    ['Twice? (0 of 2 done)'],
+  );
+  await call(`/api/tickets/${ticket.id}/dismiss`, { body: { cardId: next.id } });
+  await until('the dismissal turn', () => turns().length === before + 2);
+  await idle();
+});
+
+test("a card keeps who it is for and a step's own picture", async () => {
+  const { cwd } = (await call(`/api/tickets/${ticket.id}`)).ticket;
+  writeFileSync(join(cwd, 'look.png'), Buffer.from(PNG, 'base64'));
+  await assert.rejects(post({ title: 'P', why: 'W', steps: [step('a', { image: 'gone.png' })] }), /400 Step 1 image/);
+  await assert.rejects(post({ title: 'P', why: 'W', to: 'nobody', steps: [step('a')] }), /400 /);
+  const { id } = await post({ title: 'P', why: 'W', to: 'cara', steps: [step('a', { image: 'look.png' })] });
+  const data = await cardData(id);
+  assert.equal(data.to, 'Cara');
+  assert.equal(data.steps.list[0].image, 'look.png');
 });

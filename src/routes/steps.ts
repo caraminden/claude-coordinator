@@ -74,6 +74,11 @@ export const stepRoutes: Route[] = [
         ...(body.changed ? { changed: str(body.changed, 'changed', 500) } : {}),
         list: old ? carryOn(old, rest) : rest!,
       };
+      const twin = app.store.eventsOfKinds(ticket.id, ['question']).find((e) => {
+        const card = JSON.parse(e.data);
+        return card.steps?.title === steps.title && !card.settled;
+      });
+      if (twin) throw new HttpError(409, `That test is already waiting on people: ${cardHref(ticket, twin.id)}. Withdraw it with settle_question to post a new one`);
       return json(res, 201, postCard(app, ticket, { questions: [], steps, ...(to ? { to } : {}) }));
     },
   },

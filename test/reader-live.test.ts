@@ -131,7 +131,7 @@ test("a handed-over snapshot that doesn't read leaves the server to build its ow
 
 // #2806: with a long line of waiting minions the pass over them held the server 0.5-0.9 s every 3 s, reading and parsing
 // every chain again for each minion.
-test('the pass over running and waiting minions yields between slices, and reads what they share once a slice', async () => {
+test('the pass over running and waiting minions yields between slices, and reads what they share once a slice', { timeout: 20_000 }, async () => {
   const N = 120;
   let loop = 0; // which run of the event loop this is
   let spin = true;

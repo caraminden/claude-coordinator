@@ -464,7 +464,7 @@ export const projectRoutes: Route[] = [
       savePersonTz(store, session.name, url.searchParams.get('tz'));
       const busy = (t: Ticket) => isWorking({ status: runner.shownStatus(t), approvals: runner.cardsHolding(t.id), server_work: runner.serverWork(t.id) });
       const since = homeSince(store, session.name, Date.now()); // writes, so before the scope
-      // One read scope (#2806): each scheme's minions were read whole three times, and each minion's rows one by one.
+      // One read scope (#2806), so each scheme's and each minion's rows are read once.
       const { home, seen, tickets } = readScope(store.db, () => {
         const home = homeView(store, runner.approvals, session, busy, since, Date.now(), homeBuckets);
         // The waiting minions as a scheme's list draws them (#1217: Josh, 2026-11-20, "the normal minion list render"), and when this person last opened each.

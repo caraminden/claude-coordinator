@@ -263,7 +263,7 @@ test("how often Claude's safeguards fired is the scheme's own count, apps' too, 
   const flow = new WorkFlow(store, { dir: join(root, 'k3'), read: readApart, db, waitMs: 60_000 });
   const v = await flow.view(quiet.id, FROM, TO);
   assert.deepEqual(
-    v.safeguards.map((s) => [s.number, s.app, s.outcome]),
+    v.safeguards.map((s) => [s.number, s.who, s.outcome]),
     [
       [m.number, null, 'switched'],
       [m.number, null, 'stopped'],

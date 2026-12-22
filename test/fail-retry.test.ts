@@ -129,12 +129,11 @@ test("a turn one of Claude's safeguards stopped is told in one line, counted, an
     pushes.filter((p) => p.ticket === id).map((p) => p.text),
     [said[0]],
   );
-  assert.deepEqual(
-    alerts.filter((a) => a.ticket === id),
-    [],
-  );
+  const told = alerts.filter((a) => a.ticket === id);
+  assert.equal(told.length, 1, 'its Taskmaster hears of it once');
+  assert.match(told[0].text, /stopped this turn on Opus 5\.6[\s\S]*in other words/);
   const [row] = store.safeguards(project.id, 0, Date.now() + 1);
-  assert.deepEqual({ ...row, at: 0 }, { at: 0, ticket_id: id, number: t.number, ticket_kind: t.kind, app: null, outcome: 'stopped', grunt: false, category: null, model: 'claude-opus-5-6', to: null });
+  assert.deepEqual({ ...row, at: 0 }, { at: 0, number: t.number, ticket_kind: t.kind, app: null, outcome: 'stopped', grunt: false, category: null, model: 'claude-opus-5-6', to: null });
   // A person's next message runs as ever, and its end clears the note.
   setRelease('ok');
   runner.send(id, 'Cara', 'said another way');
@@ -155,7 +154,7 @@ test('a turn a safeguard moved to another model says so and ends as a finished o
   assert.deepEqual(
     store
       .safeguards(project.id, 0, Date.now() + 1)
-      .filter((s) => s.ticket_id === id)
+      .filter((s) => s.number === t.number)
       .map((s) => [s.outcome, s.category, s.model, s.to]),
     [['switched', 'cyber', 'claude-opus-5-6', 'claude-opus-4-8']],
   );

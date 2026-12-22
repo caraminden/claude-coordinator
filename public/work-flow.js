@@ -549,6 +549,13 @@ function rowOf(id, m, most) {
   );
 }
 
+/** What a safeguard did: its chip's tone, and its words. @type {[string, 'warn' | 'info', string, string][]} */
+const GUARDS = [
+  ['stopped', 'warn', 'stopped', 'Stopped'],
+  ['switched', 'info', 'moved to another model', 'Moved'],
+  ['cut', 'info', 'cut off and carried on', 'Cut off'],
+];
+
 /**
  * How often Claude's safeguards fired in the range, a zero too; each one behind the toggle.
  * @param {number} id
@@ -556,22 +563,29 @@ function rowOf(id, m, most) {
  */
 function safeguardsOf(id, shown) {
   const all = shown.safeguards;
-  const n = (/** @type {string} */ outcome) => all.filter((s) => s.outcome === outcome).length;
-  const since = shown.uncounted ? ' · counted since Dec 22' : '';
+  const since = shown.uncounted ? h('span', { class: 'muted' }, ' since Dec 21, when counting began') : '';
   const label = h('b', {}, "Claude's safeguards");
-  if (!all.length) return h('p', { class: 'flow-note' }, label, ' ', toneChip('ok', 'None fired'), h('span', { class: 'muted' }, ` in these days${since}`));
-  const counts = [
-    ['stopped', 'warn', 'stopped'],
-    ['switched', 'info', 'moved to another model'],
-    ['cut', 'info', 'cut off and carried on'],
-  ].flatMap(([outcome, tone, words]) => (n(outcome) ? [' ', toneChip(tone, `${num(n(outcome))} ${words}`)] : []));
+  if (!all.length) return h('p', { class: 'flow-note' }, label, ' ', toneChip('ok', 'None fired'), since);
+  const grunts = all.filter((s) => s.grunt).length;
+  const chips = GUARDS.flatMap(([outcome, tone, words]) => {
+    const n = all.filter((s) => s.outcome === outcome && !s.grunt).length;
+    return n ? [toneChip(tone, `${num(n)} ${words}`)] : [];
+  });
   return h(
     'details',
     { class: 'flow-note flow-guards', open: st.guards, ontoggle: (/** @type {Event} */ e) => (st.guards = /** @type {HTMLDetailsElement} */ (e.currentTarget).open) },
-    h('summary', {}, label, ...counts, h('span', { class: 'muted' }, since)),
+    h('summary', {}, h('span', { class: 'flow-guards-head' }, label, ...chips, grunts ? toneChip('info', `${num(grunts)} in Grunts`) : '', since)),
     showFirst({
       key: `flow-guards-${id}-${shown.key}`,
-      items: all.map((s) => h('li', {}, s.app ? h('b', {}, s.app) : s.number ? h('a', { href: `#/p/${id}/t/${s.number}` }, `#${s.number}`) : h('b', {}, 'Taskmaster'), ' ', h('span', { class: 'muted' }, `${pacificStamp(s.at)}: `), s.said)),
+      items: all.map((s) => {
+        const [, tone, , word] = /** @type {typeof GUARDS[number]} */ (GUARDS.find(([outcome]) => outcome === s.outcome));
+        return h(
+          'li',
+          {},
+          h('span', { class: 'flow-guards-head' }, toneChip(s.grunt ? 'info' : tone, s.grunt ? `Grunt: ${word.toLowerCase()}` : word), s.number ? h('a', { href: `#/p/${id}/t/${s.number}` }, `#${s.number}`) : h('b', {}, s.who ?? ''), h('span', { class: 'muted' }, pacificStamp(s.at))),
+          h('span', {}, s.said),
+        );
+      }),
       n: 6,
       noun: 'times',
       wrap: (xs) => h('ul', {}, ...xs),

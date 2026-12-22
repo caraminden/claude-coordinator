@@ -1624,7 +1624,7 @@ export const ticketRoutes: Route[] = [
               : e.kind === 'claude' && d.type === 'assistant' && !d.replaced && (d.message?.content ?? []).some((b: ContentBlock) => b.type === 'text' && b.text!.trim())
                 ? { type: 'assistant', message: { content: d.message.content.filter((b: ContentBlock) => b.type === 'text') }, ...(d.parent_tool_use_id ? { parent_tool_use_id: d.parent_tool_use_id } : {}) }
                 : e.kind === 'claude' && d.type === 'result'
-                  ? { type: 'result', is_error: !!d.is_error }
+                  ? { type: 'result', is_error: !!d.is_error, ...(d.stop_reason ? { stop_reason: d.stop_reason } : {}) }
                   : null;
         return keep ? [{ kind: e.kind, data: JSON.stringify(keep) }] : [];
       });

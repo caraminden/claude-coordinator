@@ -858,9 +858,10 @@ function drawEvent(event, scroll) {
       const bits = [];
       if (data.duration_ms) bits.push(shortDuration(data.duration_ms));
       if (acts.length) bits.push(`${acts.length} action${acts.length === 1 ? '' : 's'}`);
-      const how = data.stop_reason === 'refusal' ? "Stopped by Claude's safeguards" : data.is_error ? 'Turn failed' : 'Turn finished';
+      const refused = data.stop_reason === 'refusal';
+      const how = refused ? "Stopped by Claude's safeguards" : data.is_error ? 'Turn failed' : 'Turn finished';
       const title = [how, ...bits, data.total_cost_usd ? `$${data.total_cost_usd.toFixed(2)}` : ''].filter(Boolean).join(' · ');
-      const summary = [openView().branchEl, h('span', { class: 'bits', title }, h('span', { class: data.is_error ? 'fail' : 'ok', 'aria-label': how }, data.is_error ? '✗' : '✓'), ` ${bits.join(' · ')}`)];
+      const summary = [openView().branchEl, h('span', { class: 'bits', title }, h('span', { class: refused ? 'held' : data.is_error ? 'fail' : 'ok', 'aria-label': how }, refused ? '■' : data.is_error ? '✗' : '✓'), ` ${bits.join(' · ')}`)];
       // The branch status rides on the newest turn's line, so it moves down as turns finish.
       if (acts.length) {
         const end = h('details', { class: 'turn-end' }, h('summary', {}, ...summary));

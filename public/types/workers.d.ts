@@ -86,8 +86,9 @@ export interface FlowMinion {
 export interface FlowSafeguard {
   at: number;
   number: number | null;
-  app: string | null;
+  who: string | null;
   outcome: 'switched' | 'stopped' | 'cut';
+  grunt: boolean;
   said: string;
 }
 

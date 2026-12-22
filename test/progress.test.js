@@ -150,7 +150,7 @@ test("a turn one of Claude's safeguards stopped reads as neither failed nor fini
   const p = plan('cccccc');
   applyEvent(p, 'claude', { type: 'system', subtype: 'init' });
   applyEvent(p, 'claude', { type: 'result', subtype: 'success', is_error: true, stop_reason: 'refusal' });
-  assert.equal(progressLine(p, false, true), "Stopped by Claude's safeguards: see the line below");
+  assert.equal(progressLine(p, false, true), 'Stopped by a safeguard');
   applyEvent(p, 'claude', { type: 'system', subtype: 'init' });
   assert.equal(progressLine(p, false), '');
 });

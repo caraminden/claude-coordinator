@@ -3871,10 +3871,11 @@ export class Runner {
     this.store.setSetting(failNoteKey(ticketId), fields.note);
   }
 
-  /** One of Claude's safeguards stopped the turn (#2815), and the chat says so already: a person has to reword it, so it waits for them. */
+  /** One of Claude's safeguards stopped the turn (#2815), and the chat says so already: it waits to be reworded, and its people and Taskmaster are told. */
   private refusedTurn(ticketId: number, line: string) {
     if (this.store.getTicket(ticketId)?.state !== 'pending-deploy') this.setFailNote(ticketId, { note: "Stopped by Claude's safeguards: reword the ask" });
     this.onTurnError(ticketId, line, undefined, true);
+    this.onRetryFailed(ticketId, `${line}\nIts chat has what it was asked. If the flag looks like a mistake, ask for the work in other words; if not, leave it to a person.`);
   }
 
   /** A turn ended well: the failure note goes, unless something (the agent, a person) has replaced it since. */

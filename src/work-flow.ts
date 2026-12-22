@@ -55,12 +55,14 @@ export interface FlowMinion {
   said: string;
 }
 
-/** One time a safeguard of Claude's fired in the scheme (#2815): a minion's turn, the Taskmaster's (no number) or an app's. */
+/** One time a safeguard of Claude's fired in the scheme (#2815): a minion's turn (its number), or `who`: an app, the Taskmaster, or a minion or app since deleted. */
 export interface FlowSafeguard {
   at: number;
   number: number | null;
-  app: string | null;
+  who: string | null;
   outcome: SafeguardOutcome;
+  /** Its Grunt's, so the turn itself went on. */
+  grunt: boolean;
   /** What happened, in a line. */
   said: string;
 }
@@ -90,7 +92,7 @@ const DAY_MS = 86_400_000;
 export const MAX_DAYS = 400;
 const RECORDED = pacificDayStart(REFUSALS_FROM) ?? 0;
 /** The first day safeguards were counted (public/work-flow.js says it too). */
-const COUNTED = pacificDayStart('2026-12-22') ?? 0;
+const COUNTED = pacificDayStart('2026-12-21') ?? 0;
 /** The range a page asked for, both days in it: the last two weeks by default; null when it isn't one. */
 export function rangeOf(from: string | null, to: string | null, now = Date.now()): { from: number; to: number } | null {
   const last = pacificDayStart(to ?? pacificDay(now));
@@ -278,7 +280,7 @@ export class WorkFlow {
       git: !repo || named !== null,
       early: from < RECORDED,
       releases: rows.some((r) => r.live),
-      safeguards: this.store.safeguards(id, from, to).map((s) => ({ at: s.at, number: s.number, app: s.app, outcome: s.outcome, said: safeguardFact(s) })),
+      safeguards: this.store.safeguards(id, from, to).map((s) => ({ at: s.at, number: s.number, who: s.app ?? (s.number ? null : s.ticket_kind === 'coordinator' ? 'Taskmaster' : 'Since deleted'), outcome: s.outcome, grunt: s.grunt, said: safeguardFact(s) })),
       uncounted: from < COUNTED,
     };
   }

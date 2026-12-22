@@ -20,13 +20,13 @@ const told = (events: ClaudeEvent[], stays = false) => {
 };
 
 test('a switch is one line with the safeguard and both models, and the next message in the same process adds none', () => {
-  assert.deepEqual(told(recorded('switch')), [["Claude's cybersecurity safeguard flagged this turn on Opus 5.6, so Opus 4.8 took over for the rest of it."], []]);
+  assert.deepEqual(told(recorded('switch')), [["Claude's cybersecurity safeguard flagged this turn on Opus 5.6, so Opus 4.8 took over."], []]);
   assert.match(told(recorded('switch'), true)[0][0], /Opus 4\.8 took over\. This chat stays on Opus 4\.8 until someone picks a model\.$/);
 });
 
 test('a stop says so, once a message, after the switch that did not help', () => {
   const stopped = "Claude's cybersecurity safeguard stopped this turn on Opus 4.8, and no other model took over. Citadel won't retry it: reword the ask or pick another model, then send a message.";
-  assert.deepEqual(told(recorded('stop')), [["Claude's cybersecurity safeguard flagged this turn on Opus 5.6, so Opus 4.8 took over for the rest of it.", stopped], [stopped]]);
+  assert.deepEqual(told(recorded('stop')), [["Claude's cybersecurity safeguard flagged this turn on Opus 5.6, so Opus 4.8 took over.", stopped], [stopped]]);
   assert.match(told(recorded('unnamed'))[0].join(), /^Claude's safeguards stopped this turn on Opus 5\.6, and no other/);
 });
 
@@ -34,6 +34,8 @@ test('a reply cut off that the same model carried on from is one line at the end
   const [lines] = told(recorded('cut'));
   assert.equal(lines.length, 1);
   assert.match(lines[0], /cut off a reply on Opus 5\.6\. The same model carried on without it\.$/);
+  // A minion's turn doesn't ask for partial messages, the one place a cut names its safeguard.
+  assert.deepEqual(told(recorded('cut').filter((e) => e.type !== 'stream_event')), [["Claude's safeguards cut off a reply on Opus 5.6. The same model carried on without it."]]);
 });
 
 test("a Grunt's switch and stop say it was a Grunt's", () => {

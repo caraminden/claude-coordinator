@@ -1107,7 +1107,7 @@ function stageWords(p, current, words) {
 export function progressLine(p, running, worked = false) {
   const { total, done, current } = stepInfo(p, running);
   // A finished plan from an earlier turn says nothing about a turn that is running now.
-  if (!running && p.turnRefused) return "Stopped by Claude's safeguards: see the line below";
+  if (!running && p.turnRefused) return 'Stopped by a safeguard';
   if (!running && p.turnFailed) return 'Last turn failed: see the error below';
   if (total && !(running && !current && done === total)) {
     const count = `${done} of ${total} done`;

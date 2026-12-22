@@ -2,7 +2,7 @@
 import type { Store } from '../db.ts';
 import type { SafeguardHit } from '../safeguards.ts';
 
-export type SafeguardRow = SafeguardHit & { at: number; ticket_id: number | null; number: number | null; ticket_kind: string | null; app: string | null };
+export type SafeguardRow = SafeguardHit & { at: number; number: number | null; ticket_kind: string | null; app: string | null };
 
 export const safeguardQueries = {
   /** `project_id` is the minion's scheme, or its app's home scheme; null for an app with none. */
@@ -12,7 +12,7 @@ export const safeguardQueries = {
   /** A scheme's in [from, to), newest first. */
   safeguards(this: Store, projectId: number, from: number, to: number): SafeguardRow[] {
     const rows = this.db
-      .prepare(`SELECT s.at, s.ticket_id, t.number, t.kind AS ticket_kind, c.title AS app, s.outcome, s.grunt, s.category, s.model, s.to_model AS "to"
+      .prepare(`SELECT s.at, t.number, t.kind AS ticket_kind, c.title AS app, s.outcome, s.grunt, s.category, s.model, s.to_model AS "to"
         FROM safeguard_hits s LEFT JOIN tickets t ON t.id = s.ticket_id LEFT JOIN contraptions c ON c.id = s.contraption_id
         WHERE s.project_id = ? AND s.at >= ? AND s.at < ? ORDER BY s.at DESC, s.id DESC`)
       .all(projectId, from, to) as (Omit<SafeguardRow, 'grunt'> & { grunt: number })[];

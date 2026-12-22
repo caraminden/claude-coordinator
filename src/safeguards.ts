@@ -112,7 +112,7 @@ export function safeguardFact(h: SafeguardHit, stays = false): string {
     if (h.outcome === 'stopped') return `${who(h.category)} stopped a Grunt${on(h.model)}. The turn went on without it.`;
     return h.outcome === 'switched' ? `${who(h.category)} flagged a Grunt${on(h.model)}, so ${to} took over for it.` : `${who(h.category)} cut off a Grunt's reply, and it carried on.`;
   }
-  if (h.outcome === 'switched') return `${who(h.category)} flagged this turn${on(h.model)}, so ${to} took over${stays ? `. This chat stays on ${to} until someone picks a model.` : ' for the rest of it.'}`;
+  if (h.outcome === 'switched') return `${who(h.category)} flagged this turn${on(h.model)}, so ${to} took over.${stays ? ` This chat stays on ${to} until someone picks a model.` : ''}`;
   if (h.outcome === 'cut') return `${who(h.category)} cut off a reply${on(h.model)}. The same model carried on without it.`;
   return `${who(h.category)} stopped this turn${on(h.model)}, and no other model took over.`;
 }

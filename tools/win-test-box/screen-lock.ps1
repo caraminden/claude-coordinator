@@ -16,6 +16,9 @@
 # CI goes first (#1669): every reader serves the first name of an ordinal sort, a CI job's name is <ms, 15 digits>-ci-<pid>
 # and a minion task's is t-<ms, 15 digits>-<token>, so CI jobs go ahead of every minion task and each kind keeps arrival
 # order. Nothing running is pre-empted. The sort is the whole rule, so an older agent or hook agrees with a newer one.
+# Around its hold each side runs screen-sweep.ps1 (#2810), which closes the windows a job left; without that file, or if
+# it fails, the job goes on. The box's machine agent keeps both files up to date (keepBoxScripts in
+# public/machine-testbox-agent.mjs).
 # Works in Windows PowerShell 5.1 and PowerShell 7, whichever the runner picks.
 param([switch]$Install, [switch]$Take, [switch]$Release)
 $ErrorActionPreference = 'Stop'
@@ -65,9 +68,16 @@ function Read-Lock {
   try { return Get-Content $lock -Raw | ConvertFrom-Json } catch { return $null }
 }
 
+# Its lines as warnings on the run's page; never a reason for the job to fail.
+function Invoke-Sweep([hashtable]$With) {
+  if (-not (Test-Path "$box\screen-sweep.ps1")) { return }
+  try { & "$box\screen-sweep.ps1" @With | ForEach-Object { Write-Host "::warning title=Windows left on the test box::$_" } }
+  catch { Write-Host "::warning::Could not clear leftover windows: $($_.Exception.Message)" }
+}
+
 if ($Release) {
   $held = Read-Lock
-  if ($held -and $worker -and $held.pid -eq $worker) { Remove-Item $lock -Force -ErrorAction SilentlyContinue; Write-Host 'Screen lock released.' }
+  if ($held -and $worker -and $held.pid -eq $worker) { Invoke-Sweep @{ After = $true }; Remove-Item $lock -Force -ErrorAction SilentlyContinue; Write-Host 'Screen lock released.' }
   exit 0
 }
 
@@ -150,7 +160,11 @@ if ($Take) {
       $ahead = 0
       foreach ($w in $waiters) { if ($w.token -eq $token) { break }; $ahead++ }
       $late = (Get-Date) -gt $deadline
-      if (($ahead -eq 0 -or $late) -and (Take-Lock $late)) { Write-Host 'Took the screen lock.'; exit 0 }
+      if (($ahead -eq 0 -or $late) -and (Take-Lock $late)) {
+        Write-Host 'Took the screen lock.'
+        Invoke-Sweep @{ Before = $true; Who = $who; What = $what; Root = $worker }
+        exit 0
+      }
       $held = Read-Lock
       $has = if ($held) { "$($held.what) for $($held.who) has it" } else { 'nobody has it this moment' }
       $msg = "Waiting for the Windows test box: $(if ($ahead) { "$ahead ahead" } else { 'this job is next' }), $has ($($waiters.Count) in line)."

@@ -199,6 +199,7 @@ Stop-VM citadel-test-vm; Remove-VMGpuPartitionAdapter -VMName citadel-test-vm; S
 | `gpu-host.ps1` | her PC, as administrator: the box's GPU partition and the driver's files in it; again after each driver update. `box-host.ps1` runs it unattended (`-PasswordFile`) for a box Citadel makes |
 | `gpu.ps1` | the box: the GPU switch. `-Run` is the `run-gpu` task, `-Check` its state, `-Install` (from `gpu-host.ps1`) its setup |
 | `screen-lock.ps1` | the box: `-Install` adds the job hooks to every `C:\actions-runner-*-desktop\.env`; `-Take`/`-Release` are those hooks |
+| `screen-sweep.ps1` | the box: run by both holders of the screen lock while they hold it. It closes the windows a job opened and left, names the ones that job didn't start itself and leaves those open, and never touches a window from before the job. `C:\citadel-box\screen-leftovers.log` has each one with its title and the scheme and job that left it |
 | `remove-test-box.ps1` | her PC, as administrator |
 
 The machine agent's side of the lock and the line is `tryScreenLock`, `screenLine` and `screenTurn` in `public/machine-agent.mjs`. It follows the same rules as `screen-lock.ps1`:
@@ -211,3 +212,5 @@ The machine agent's side of the lock and the line is `tryScreenLock`, `screenLin
 An older agent or hook that predates the line ignores it, and only the lock still keeps two users off the screen at once. One that predates CI-first still follows the same name sort: an old agent's minion files have no `t-`, so they sort among CI jobs by arrival until the agent updates (that agent is the only thing out of order). The hook's log lines need the new `screen-lock.ps1` copied into `C:\citadel-box`; the ordering itself needs only the new agent.
 
 Change both together.
+
+Inside a box, its own machine agent keeps `screen-lock.ps1` and `screen-sweep.ps1` as Citadel serves them (`keepBoxScripts` in `public/machine-testbox-agent.mjs`, at start and each hour). The kit's own update stops at the PC that hosts the box. A lent PC someone sits at has a lock file but no `screen-lock.ps1` beside it, so it is never swept.

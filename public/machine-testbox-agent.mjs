@@ -4,8 +4,9 @@
 // the want file and starts the SYSTEM task, which makes it so (tools/win-test-box/box-host.ps1). The agent runs as its
 // person, who can't run Hyper-V's commands: the lend paste's admin step installed that task, and lets them start it.
 import { execFile } from 'node:child_process';
-import { readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 
 export const BOX_TASK = 'Citadel test box';
 /** The hourly look, which also brings the kit up to date: started early when Citadel's kit is newer than this PC's (#2584). */
@@ -119,4 +120,51 @@ export function watchTestBox({ appUrl, auth, dir, statusDir = STATUS_DIR, log, r
   timer.unref?.();
   go();
   return { tick, stop: () => clearInterval(timer) };
+}
+
+/**
+ * A test box's own scripts beside its lock, kept as Citadel serves them: the box's kit only updates on its host, so
+ * boxes already set up get a fix this way (#2810). Only where screen-lock.ps1 already is: a lent PC someone sits at has
+ * a lock file too, and must never get the sweep.
+ * @param {string | null} lock
+ * @param {string | URL} appUrl
+ * @returns {Promise<string[]>} the files it replaced
+ */
+export async function keepBoxScripts(lock, appUrl, get = fetch) {
+  const dir = lock && dirname(lock);
+  if (!dir || !existsSync(join(dir, 'screen-lock.ps1'))) return [];
+  const ask = async (/** @type {string} */ name) => {
+    const res = await get(new URL(`/lend/test-box/${name}`, appUrl), { signal: AbortSignal.timeout(60_000) });
+    if (!res.ok) throw new Error(`${name}: ${res.status}`);
+    return Buffer.from(await res.arrayBuffer());
+  };
+  const sha = (/** @type {Buffer} */ body) => createHash('sha256').update(body).digest('hex');
+  const { files } = JSON.parse((await ask('manifest.json')).toString('utf8'));
+  /** @type {string[]} */
+  const fresh = [];
+  // The sweep first: a new screen-lock.ps1 calls it.
+  for (const name of ['screen-sweep.ps1', 'screen-lock.ps1']) {
+    const file = join(dir, name);
+    if (!files?.[name] || (existsSync(file) && sha(readFileSync(file)) === files[name])) continue;
+    const body = await ask(name);
+    if (sha(body) !== files[name]) throw new Error(`${name} came with the wrong SHA-256, so the old one was kept`);
+    writeFileSync(`${file}.new`, body);
+    renameSync(`${file}.new`, file);
+    fresh.push(name);
+  }
+  return fresh;
+}
+
+/**
+ * keepBoxScripts at start and each hour, inside the box itself.
+ * @param {{ lock: () => string | null, appUrl: string | URL, log: (line: string) => void }} o
+ */
+export function watchBoxScripts({ lock, appUrl, log }) {
+  const keep = () =>
+    keepBoxScripts(lock(), appUrl).then(
+      (fresh) => fresh.length && log(`Test box: updated ${fresh.join(' and ')}.`),
+      (err) => log(`Test box: could not update its screen scripts: ${err.message}`),
+    );
+  keep();
+  setInterval(keep, 60 * 60_000).unref();
 }

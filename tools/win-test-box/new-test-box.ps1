@@ -80,7 +80,7 @@ if (-not $existing -and -not $CheckOnly -and -not $IsoPath) { Stop-With 'pass -I
 if (-not $existing -and $IsoPath -and -not (Test-Path $IsoPath)) { Stop-With "no ISO at $IsoPath. Download the Windows 11 disk image (ISO) from Microsoft's Windows 11 download page." }
 $cpusHere = (Get-CimInstance Win32_Processor | Measure-Object NumberOfLogicalProcessors -Sum).Sum
 Write-Host "  Processors: $cpusHere logical; the box gets $Cpus, capped at 75% of them, at a low weight"
-$guestFiles = 'guest-setup.ps1', 'stay-signed-in.ps1', 'add-scheme.ps1', 'screen-lock.ps1' | ForEach-Object { Join-Path $PSScriptRoot $_ }
+$guestFiles = 'guest-setup.ps1', 'stay-signed-in.ps1', 'add-scheme.ps1', 'screen-lock.ps1', 'screen-sweep.ps1' | ForEach-Object { Join-Path $PSScriptRoot $_ }
 foreach ($f in $guestFiles) { if (-not (Test-Path $f)) { Stop-With "$f is missing: run this from the kit's folder (tools\win-test-box)." } }
 if ($CheckOnly) {
   Say 'Checks passed. Without -CheckOnly it would:'

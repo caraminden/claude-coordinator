@@ -178,6 +178,7 @@ tools/flake-proof.sh: test/flake-proof-yields.test.ts
 tools/win-test-box/**: test/ps1-lint.test.ts
 tools/win-test-box/**: test/box-gpu.test.ts
 tools/win-test-box/**: test/kit-update.test.ts
+tools/win-test-box/**: test/screen-sweep.test.ts
 kit/skills/**: test/ps1-lint.test.ts test/skill-evals.test.ts
 # The desktop app's own modules (#1754), each kept apart from Electron so a test can run it.
 desktop/**: test/desktop-route.test.ts test/desktop-keys.test.ts test/desktop-app-frame.test.ts test/desktop-saved-login.test.ts

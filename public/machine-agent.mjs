@@ -642,6 +642,15 @@ export function releaseScreenLock(file, mine) {
   } catch {}
 }
 
+/** Runs the test box's screen-sweep.ps1 beside the lock and gives back its lines; nothing on a PC without one. */
+async function screenSweep(lock, args) {
+  const script = join(dirname(lock), 'screen-sweep.ps1');
+  if (process.platform !== 'win32' || !existsSync(script)) return [];
+  const r = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script, ...args], { timeout: 30_000 });
+  if (r.code) return [`Could not clear leftover windows: ${r.out.trim().slice(-300)}`];
+  return r.stdout.split(/\r?\n/).filter(Boolean);
+}
+
 /** Who holds the screen lock now, or null. */
 function screenHolder(file) {
   try {
@@ -758,7 +767,7 @@ async function captureScreen(file, window) {
 
 /** The workspaces this computer offers, shared by every thread session: one lock and one job list. */
 export class WorkspaceHost {
-  constructor({ configFile, env = process.env, jobsDir, capture = captureScreen, screenWaitS = WAIT_MAX, linePollMs = LINE_POLL_MS, room = /** @type {((op: string, key: string, label?: string) => Promise<string | undefined>) | null} */ (null), roomPollMs = 30_000 }) {
+  constructor({ configFile, env = process.env, jobsDir, capture = captureScreen, screenWaitS = WAIT_MAX, linePollMs = LINE_POLL_MS, room = /** @type {((op: string, key: string, label?: string) => Promise<string | undefined>) | null} */ (null), roomPollMs = 30_000, sweep = screenSweep }) {
     this.configFile = configFile;
     // A Windows test run asks Citadel for its size on this PC first (Build 7 M6c, #2120): room(op, key, label) → 'start',
     // 'late' or 'wait', and room('done', key) after. Null: tasks start as they always did (not Windows, or an old setup).
@@ -768,6 +777,7 @@ export class WorkspaceHost {
     this.env = env;
     this.jobsDir = jobsDir;
     this.capture = capture;
+    this.sweep = sweep;
     // How long a screenshot waits in the screen's line, and how often a waiter looks (shorter in tests).
     this.screenWaitS = screenWaitS;
     this.linePollMs = linePollMs;
@@ -1010,12 +1020,15 @@ export class WorkspaceHost {
       let renew = null;
       // Why it is being stopped: it may exit while that is under way.
       let stopping = null;
-      const finish = (code, error) => {
-        if (job.ended) return;
+      let done = null;
+      const finish = (code, error) => (done ??= wrapUp(code, error));
+      const wrapUp = async (code, error) => {
         error ??= stopping;
         clearTimeout(limit);
         clearTimeout(poll);
         clearInterval(renew);
+        // What it left on the screen goes while it still holds it, so the next one in line starts clean (#2810).
+        if (screen && screenHolder(this.screenLock)?.token === screen.token) say(await this.sweep(this.screenLock, ['-After']).catch((err) => [`Could not clear leftover windows: ${err.message}`]));
         if (roomed) this.room('done', job.id).catch(() => {});
         job.room = null;
         job.ended = Date.now();
@@ -1032,7 +1045,15 @@ export class WorkspaceHost {
       job.stop = async (why) => {
         stopping = why;
         if (child) await killTree(child);
-        finish(null, why);
+        await finish(null, why);
+      };
+      /** Citadel's own lines, in the job's output. */
+      const say = (lines) => {
+        if (!lines.length) return;
+        if (job.partial) job.tail.push(job.partial);
+        job.partial = '';
+        job.tail.push(...lines.map((l) => `[Citadel] ${l}`));
+        file.write(`\n${lines.map((l) => `[Citadel] ${l}`).join('\n')}\n`);
       };
       const start = () => {
         job.started = Date.now();
@@ -1099,7 +1120,14 @@ export class WorkspaceHost {
         if (turn.lock) {
           screen = turn.lock;
           job.line = null;
-          return start();
+          this.sweep(this.screenLock, ['-Before', '-Who', who, '-What', `task ${name} in ${w.name}`])
+            .catch((err) => [`Could not look for leftover windows: ${err.message}`])
+            .then((lines) => {
+              if (done) return; // stopped meanwhile
+              say(lines);
+              start();
+            });
+          return;
         }
         job.line = turn;
         poll = setTimeout(look, this.linePollMs);
@@ -3501,7 +3529,10 @@ async function main() {
   // F10: the Windows test box Citadel makes on this PC once its owner ticks it (machine-testbox-agent.mjs, taken at start).
   if (process.platform === 'win32')
     takeModule('machine-testbox-agent.mjs').then(
-      (m) => m.watchTestBox({ appUrl, auth, dir: dirname(fileURLToPath(import.meta.url)), log }),
+      (m) => {
+        m.watchTestBox({ appUrl, auth, dir: dirname(fileURLToPath(import.meta.url)), log });
+        m.watchBoxScripts({ lock: () => host?.screenLock ?? null, appUrl, log });
+      },
       (err) => log(`Test box: ${err.message}`),
     );
 

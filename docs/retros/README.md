@@ -3,6 +3,8 @@
 Each milestone's retro (the `citadel:retro` skill), one file each. This README is the ledger:
 mistakes more than one retro has found, and what now stops each. A row needs two retros.
 
+Numbers for a retro: `read_minion` shows only the last ~50 entries and no times or costs. Read each minion's cost and duration from the `turns` table (`citadel-db "SELECT ticket_id, cost_usd, duration_ms, ended_at FROM turns WHERE ticket_id = <id>"`; `ticket_id` is the internal id `read_ticket` shows), and early chat and briefs from `events` (ship lessons, Dec 21: #2618, #2393, #2606, #2412; #2412 logged ~$45 where the table said $21.66).
+
 | Mistake | Retros | Guard |
 |---|---|---|
 | Build minion not woken when a feeder merges in | `build-1-desktop-gpu-jobs.md` (the Taskmaster woke #855), `build-2-prompt-bundle.md`, `build-3-per-person-taskmasters.md` | #927: a feeder's merge wakes and unparks the build owner |

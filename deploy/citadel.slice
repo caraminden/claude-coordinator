@@ -28,8 +28,9 @@ Description=Citadel and its turns
 
 [Slice]
 MemoryHigh=19G
-# Pass the server's floors down (priority.conf, #1458): a child's floor holds only up to its parent's. MemoryMin is the
-# server's alone; MemoryLow is split with citadel-turns.slice and citadel-taskmasters.slice when the reclaim starts above.
+# Both pass the server's floors down (priority.conf, #1458) when the reclaim starts above this slice: there a child's floor
+# holds only up to its parent's. Reclaim this slice starts itself gives each child its own floor in full, these lines aside.
+# Only the server claims MemoryMin (what it leaves unused shields the other groups); MemoryLow is split three ways.
 MemoryMin=3G
 MemoryLow=3G
 MemoryMax=22G

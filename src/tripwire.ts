@@ -60,12 +60,21 @@ function writeReason(p: string, cfg: TripwireConfig): string | null {
     if (id === String(cfg.project)) return null;
     if (/^\d+$/.test(id)) return `${join(projects, id)} belongs to another scheme (${id}; yours is ${cfg.project}). Read it if you need to, but leave changes there to that scheme's minions: ask your Taskmaster to pass it on.`;
   }
+  if (under(p, join(cfg.data, 'tmp'))) return strayScratch(p, cfg);
   if (under(p, cfg.data)) return `${cfg.data} is the live data dir: the database, its backups and every scheme's folders. ${SCRATCH} Change data through the app, or ask a person.`;
   if (under(p, join(configDir, 'claude-coordinator'))) return `${join(configDir, 'claude-coordinator')} holds the live service's env file. Ask Cara to change it.`;
   for (const units of [join(configDir, 'systemd/user'), join(configDir, 'containers/systemd')]) {
     if (under(p, units)) return `${units} holds the box's service units. Put unit files in the repo (deploy/) and ask Cara to install them.`;
   }
   return runnerReason(p, cfg);
+}
+
+/** A minion's scratch path typed without its `projects/<scheme>` part (#2828): told its right folder, as asking a person got 21 cards in 30 days. */
+function strayScratch(p: string, cfg: TripwireConfig): string {
+  const own = (cfg.env ?? process.env).TMPDIR;
+  const [id, ...rest] = p.slice(join(cfg.data, 'tmp').length + 1).split('/');
+  const right = own && (id === basename(own) ? join(own, ...rest.filter((x) => x !== '…')) : own);
+  return `${join(cfg.data, 'tmp')} is in the live data dir, not a scratch folder: the path is missing its projects/${cfg.project} part.${right ? ` Yours is ${right} (your TMPDIR is ${own}). Run it again with that path.` : ' Use "$TMPDIR/…".'}`;
 }
 
 /** Why reading this absolute path is blocked, or null. */
@@ -342,9 +351,9 @@ function searchInstead(root: string, cfg: TripwireConfig): string {
 }
 /** Whether root is a Claude config folder: its login sits right inside it. */
 const isClaudeConfig = (root: string, cfg: TripwireConfig) => [cfg.claudeConfig, join(cfg.home, '.claude'), join(cfg.home, '.claude-2'), join(cfg.home, '.claude-3')].includes(root);
-const SEARCHERS = new Set(['grep', 'egrep', 'fgrep', 'rg', 'ag']);
+export const SEARCHERS = new Set(['grep', 'egrep', 'fgrep', 'rg', 'ag']);
 // Commands that only print their words, or look a command up by name, without running it.
-const PRINTERS = /^(echo|printf|man|which|type|whatis|apropos)$/;
+export const PRINTERS = /^(echo|printf|man|which|type|whatis|apropos)$/;
 // grep and rg options whose value is the next word (alone, or ending a cluster like -rnA 3).
 const SEARCH_VALUE = /^-[a-zA-Z]*[efmABCdDtTgjM]$|^--(regexp|file|max-count|context|before-context|after-context|type|type-not|glob|iglob|threads|max-depth|include|exclude|exclude-dir|max-columns)$/;
 
@@ -412,8 +421,8 @@ function askable(p: string, cmd: string, cfg: TripwireConfig): boolean {
   const configDir = join(cfg.home, '.config');
   // Copying a unit into the folder can ask; deleting the folder itself, or touching the app's own units, can't.
   if ([join(configDir, 'systemd/user'), join(configDir, 'containers/systemd')].some((u) => under(p, u) && (p !== u || !REMOVERS.has(cmd)))) return !APP_UNITS.test(basename(p));
-  // Other schemes' folders and the projects folder itself stay off limits, as does the whole data dir.
-  if (!under(p, cfg.data) || p === cfg.data || under(p, join(cfg.data, 'projects'))) return false;
+  // Other schemes' folders and the projects folder itself stay off limits, as does the whole data dir; a stray scratch path is told its right one.
+  if (!under(p, cfg.data) || p === cfg.data || under(p, join(cfg.data, 'projects')) || under(p, join(cfg.data, 'tmp'))) return false;
   // SQL on the live database can be read on the card (when it's in the command: see sqlShown); clobbering
   // the file (rm, mv, cp over it, a glob) can't.
   if (cmd === 'sqlite3') return true;
@@ -785,13 +794,13 @@ function mktempPath(src: string, home: string): string | null {
   return `${dir || `\0${MKTEMP_DIR}\0`}/${template}`;
 }
 
-interface Segment {
+export interface Segment {
   words: Word[];
   redirects: { op: string; target: Word }[];
 }
 /** What the command has done so far: its folder, and the variables it set, with the values they can take where known (a loop variable takes several). */
 // saves: the diffs the hook writes before the call runs, when the whole call passes (#1716).
-interface State {
+export interface State {
   cwd: string | null;
   vars: Set<string>;
   values: Map<string, string[]>;
@@ -804,7 +813,7 @@ interface State {
 // Only these commands count as writes. Anything else is taken as a read, so an interpreter or tool
 // that names a protected path (`node -e … coordinator.db`, `curl`) goes through: few false alarms,
 // at the cost of missing writes this list doesn't know.
-const REMOVERS = new Set(['rm', 'rmdir', 'mv', 'unlink', 'shred']);
+export const REMOVERS = new Set(['rm', 'rmdir', 'mv', 'unlink', 'shred']);
 const SQL_WRITE = /\b(insert|update|delete|drop|alter|create|replace|vacuum|reindex|attach|detach)\b|^\.(import|restore|read|load|shell|system|output|once|save)/im;
 // Commands that look at a path without showing what's in it; fine even for keys.
 const METADATA = new Set(['ls', 'stat', 'test', '[', '[[', 'du', 'find', 'namei', 'realpath', 'readlink', 'getfacl', 'lsattr', 'chmod', 'chown']);
@@ -843,10 +852,10 @@ const SYSTEMD_RUN_LONG = [
   'on-calendar',
 ];
 const systemdRunValue = (opt: string) => /^-[^-HMCupE]*[HMCupE]$/.test(opt) || (/^--[a-z-]+$/.test(opt) && SYSTEMD_RUN_LONG.some((o) => `--${o}`.startsWith(opt)));
-const KEYWORDS = new Set(['!', '{', '}', 'then', 'do', 'else', 'if', 'while', 'until', 'elif', 'fi', 'done', 'esac']);
-const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh', 'fish']);
+export const KEYWORDS = new Set(['!', '{', '}', 'then', 'do', 'else', 'if', 'while', 'until', 'elif', 'fi', 'done', 'esac']);
+export const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh', 'fish']);
 // Commands that only read, search or print their words: a runner's name among them doesn't run it (`grep -n node src/server.ts`, #1317).
-const READERS = /^(git|cat|head|tail|less|more|wc|diff|ls|stat|file|sed|awk|sort|uniq|cut|tr|bat|jq)$/;
+export const READERS = /^(git|cat|head|tail|less|more|wc|diff|ls|stat|file|sed|awk|sort|uniq|cut|tr|bat|jq)$/;
 // node, tsx, bun and deno options known to take no value; any other may take the next word as its value (#468 S01-11 review).
 const RUNNER_FLAG = /^(-|--|-A|-i|--interactive|--test|--watch|--experimental-strip-types|--enable-source-maps|--expose-gc|--trace-warnings|--trace-uncaught|--trace-deprecation|--inspect|--inspect-brk|--inspect-wait|--test-only|--test-force-exit|--experimental-test-coverage|--no-[\w-]+)$/;
 // ssh and friends take key paths and remote paths; their arguments are not local reads or writes.
@@ -884,7 +893,7 @@ function valueOf(name: string, st: State, cfg: TripwireConfig): string[] | undef
 }
 
 /** The word with the variables it can fill in filled in, once per value they take; a word that stays unknown keeps the rest marked. */
-function expand(w: Word, st: State, cfg: TripwireConfig): Word[] {
+export function expand(w: Word, st: State, cfg: TripwireConfig): Word[] {
   if (!w.unknown || w.tmpl === undefined) return [w];
   let alts = [''];
   for (const part of w.tmpl.split(/(\0[A-Za-z_]\w*\0)/)) {
@@ -900,7 +909,7 @@ function expand(w: Word, st: State, cfg: TripwireConfig): Word[] {
 const shown = (w: Word) => (w.tmpl ?? w.text).replace(/\0([A-Za-z_]\w*)\0/g, (_, n) => varShown(n)).replace(/\0\0/g, '$(…)');
 
 /** Paths a word may name: the word itself, an option's or dd operand's value after `=`, brace and glob expansions, and where symlinks lead. */
-function pathsOf(word: Word, st: State, cfg: TripwireConfig): string[] {
+export function pathsOf(word: Word, st: State, cfg: TripwireConfig): string[] {
   const out: string[] = [];
   for (const w of expand(word, st, cfg)) if (!w.unknown && w.text) out.push(...literalPaths(w.text, st, cfg));
   return [...new Set(out)];
@@ -927,7 +936,7 @@ function literalPaths(text: string, st: State, cfg: TripwireConfig): string[] {
 }
 
 /** Bash's brace expansion of a word (`a{b,c}` is ab and ac), capped; braces past the cap stay as they are. */
-function braces(s: string): string[] {
+export function braces(s: string): string[] {
   let out = [s];
   for (let round = 0; round < 8; round++) {
     let more = false;
@@ -990,7 +999,7 @@ function realPath(p: string): string[] {
 }
 
 /** The arguments a command writes to; empty for a command that only reads. */
-function writeTargets(name: string, args: Word[]): Word[] {
+export function writeTargets(name: string, args: Word[]): Word[] {
   const a = args.map((w) => w.text);
   const plain = args.filter((w) => !w.text.startsWith('-'));
   switch (name) {
@@ -1064,7 +1073,7 @@ const SCRATCH =
   'Read the live database with `citadel-db "<SQL>"` (or `sqlite3 -readonly`); for a copy to work on, copy it in one step to a new file in your TMPDIR (it does not overwrite one): `sqlite3 -readonly <db> "VACUUM INTO \'$TMPDIR/copy.db\'"` (a `.backup` restarts on every live write and can run for minutes).';
 
 /** A NAME=value word: the name, and the values it can take when they can be known. */
-function assignment(w: Word, st: State, cfg: TripwireConfig): [string, string[] | undefined] {
+export function assignment(w: Word, st: State, cfg: TripwireConfig): [string, string[] | undefined] {
   const eq = w.text.indexOf('=');
   if (eq < 0) return [w.text, undefined];
   const ws = expand({ text: w.text.slice(eq + 1), unknown: w.unknown, tmpl: w.tmpl?.slice(eq + 1) }, st, cfg);
@@ -1236,7 +1245,7 @@ function gitReason(args: Word[], st: State, cfg: TripwireConfig): Verdict | null
     (sub === 'branch' && !opts.some((t) => /^-[a-zA-Z]*[dDmMcCf]|^--(delete|move|copy|force|set-upstream|unset-upstream|edit)/.test(t)) && (plain.length === 0 || opts.some((t) => ['-a', '-r', '-l', '--list', '--contains', '--merged', '--no-merged', '--points-at'].includes(t)))) ||
     (sub === 'tag' && (plain.length === 0 || opts.some((t) => t === '-l' || t === '--list' || t === '--contains'))) ||
     (sub === 'remote' && (plain.length === 0 || ['show', 'get-url'].includes(plain[0]))) ||
-    (sub === 'stash' && ['list', 'show'].includes(plain[0])) ||
+    (sub === 'stash' && ['list', 'show'].includes(rest[0])) ||
     (sub === 'worktree' && plain[0] === 'list') ||
     (sub === 'config' && opts.some((t) => ['--get', '--get-all', '--get-regexp', '--list', '-l'].includes(t))) ||
     (sub === 'reflog' && !['delete', 'expire'].includes(plain[0]));
@@ -1562,7 +1571,7 @@ function segmentReason(seg: Segment, st: State, cfg: TripwireConfig): Verdict | 
 }
 
 /** The command a segment runs and its arguments, past assignments, keywords and wrappers (`xargs -n1 kill` is kill). */
-function commandOf(seg: Segment): { name: string; args: Word[] } {
+export function commandOf(seg: Segment): { name: string; args: Word[] } {
   const w = seg.words;
   let i = 0;
   for (let wrapped = false, lock = false, run = false; i < w.length; i++) {

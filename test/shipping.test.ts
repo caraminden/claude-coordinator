@@ -44,6 +44,9 @@ test('shippingGate: on a PR path the merge approval is on exactly when every cha
   assert.deepEqual(shippingGate({ ship_path: 'pr-minion', go_from: 'medium', approval_rules: merge }), { go_from: 'medium', approval_rules: '' });
   // Citadel's own path merges no PR, so the box is left as people ticked it.
   assert.deepEqual(shippingGate({ ship_path: 'citadel', go_from: 'high', approval_rules: merge }), { go_from: 'high', approval_rules: merge });
+  // Citadel can't hold a pull request back (#2848), so `auto` asks on high there.
+  assert.equal(shippingGate({ ship_path: 'pr-auto', go_from: 'auto', approval_rules: '' }).go_from, 'high');
+  assert.equal(shippingGate({ ship_path: 'citadel', go_from: 'auto', approval_rules: '' }).go_from, 'auto');
   // Rules that already agree come back as they were, spacing and all, so a save doesn't rewrite them.
   const agreed = `${merge}\n  Edit(CLAUDE.md)  `;
   assert.equal(shippingGate({ ship_path: 'pr-person', go_from: 'all', approval_rules: agreed }).approval_rules, agreed);
@@ -70,6 +73,12 @@ test('shippingLine: the path, the go threshold and try-first, with defaults for 
   assert.doesNotMatch(shippingLine({ ship_path: 'citadel', go_from: 'high', try_first: 'never', skills_off: 'self-review' }, true), /proven bug fix/, 'the fix route needs the review, so not with self-review off');
   assert.doesNotMatch(shippingLine({ ship_path: 'citadel', go_from: 'all', try_first: 'never' }, true), /bug fix/);
   assert.match(shippingLine({ ship_path: 'citadel', go_from: 'never', try_first: 'never' }, true), /No change waits for a person's go/);
+  const itself = shippingLine({ ship_path: 'citadel', go_from: 'auto', try_first: 'never' }, true);
+  assert.match(itself, /A high-risk change ships by itself, with no card: hand it off with its `risk_kind`/);
+  assert.match(itself, /delete or move saved data, .* always wait for a member's go: .*kind ship/, 'and names what always asks (#2848)');
+  assert.match(itself, /A proven bug fix needs no go/);
+  const unlabelled = shippingLine({ ship_path: 'citadel', go_from: 'auto', try_first: 'never', skills_off: 'self-review' }, true);
+  assert.doesNotMatch(unlabelled, /ships by itself/, 'with self-review off nothing names its kind');
   assert.equal(shippingLine(fake<Project>({}), true), shippingLine({ ship_path: 'citadel', go_from: 'high', try_first: 'never' }, true));
 });
 

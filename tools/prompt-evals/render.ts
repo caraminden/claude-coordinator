@@ -50,13 +50,13 @@ export function ablate(parts: Record<'system' | 'turn', Record<string, string[]>
   }
 }
 
-// The Citadel scheme's settings as they were on 2026-11-19 (projects row 2); instructions come from the spec.
+// The Citadel scheme's settings as they were on 2026-11-19 (projects row 2), go_from as #2848 moved it; instructions come from the spec.
 const PROJECT = {
   id: 2,
   name: 'Citadel',
   repo_url: null,
   ship_path: 'citadel',
-  go_from: 'high',
+  go_from: 'auto',
   try_first: 'never',
   fable_ok: 'on',
   grill: 'design',

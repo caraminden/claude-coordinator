@@ -52,6 +52,12 @@ test('a pull-request-by-person scheme keeps every change waiting for a go', asyn
   await assert.rejects(planSettings({ go_from: 'high' }, pr, store, admin, null), /every change waits/);
 });
 
+test('high-risk changes ship by themselves only where Citadel ships (#2848)', async () => {
+  const pr = { ...project, ship_path: 'pr-auto', go_from: 'high' } as Project;
+  await assert.rejects(planSettings({ go_from: 'auto' }, pr, store, admin, null), /only where Citadel ships/);
+  assert.equal((await planSettings({ go_from: 'auto', ship_path: 'citadel' }, pr, store, admin, null)).settings.go_from, 'auto');
+});
+
 test('notes say who changed what, and only what changed', () => {
   assert.deepEqual(settingsNotes(project, {}, 'Cara'), []);
   assert.match(settingsNotes(project, { default_effort: 'high' }, 'Cara')[0]!, /^Cara set the scheme's default effort to high\./);

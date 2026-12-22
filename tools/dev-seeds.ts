@@ -31,6 +31,7 @@ import { flowSeed } from './dev-seeds-flow.ts';
 import { cabalSeeds } from './dev-seeds-cabal.ts';
 import { testBoxSeed } from './dev-seeds-testbox.ts';
 import { scheduleSeeds } from './dev-seeds-schedules.ts';
+import { shipHoldSeed } from './dev-seeds-hold.ts';
 import { requestCardsSeed } from './dev-seeds-requests.ts';
 import { taskmasterCardSeed } from './dev-seeds-taskmaster.ts';
 
@@ -730,6 +731,7 @@ mock.boards('#takes', { boards: [
       return claimQueue(c, 3);
     },
   },
+  'ship-hold': shipHoldSeed,
   'claim-queue-new': {
     about: 'a claim with a queue and too little history for a time estimate (#1334)',
     seed(c) {

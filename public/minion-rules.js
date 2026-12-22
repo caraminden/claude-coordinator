@@ -817,7 +817,7 @@ export function pickers({ settingsRow, settingsHelp, saveProject, typedDraft }) 
                 h(
                   'p',
                   { class: 'muted small settings-help' },
-                  "High-risk changes ship with nobody asked. They wait while tests have been red on main for 30 minutes, a deploy failed or was rolled back, errors, stalls or failed turns rose after one, or GitHub can't be read. They go by themselves, in order, once tests pass and the newest deploy has run clean. Ship now on the Releases page skips the wait.",
+                  "High-risk changes ship with nobody asked. They wait while tests have been red on main for 30 minutes, a deploy failed or was rolled back, or GitHub can't be read. In Citadel's own scheme they also wait while errors, stalls or failed turns are up after a deploy, and for its fix to run clean for 20 minutes. Then they go by themselves, in order. Ship now on the Releases page skips the wait.",
                 ),
                 h('p', { class: 'muted small settings-help' }, `${ALWAYS_ASKS} always ask.`),
               ]

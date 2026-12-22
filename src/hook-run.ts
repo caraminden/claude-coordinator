@@ -40,7 +40,7 @@ export interface HookRunConfig {
   kit?: string;
   /** The Cloud helpers switch is on for this minion's turn: the heavy nudge names citadel-cloud (#2667). */
   cloud?: boolean;
-  /** A Taskmaster's turn: a Bash call that only reads these runs without a card (#2814). */
+  /** A Taskmaster's turn: a Bash or Read call that only reads these runs without a card (#2814). */
   reads?: ReadPlaces;
 }
 
@@ -91,7 +91,7 @@ function checks(stdin: string, cfg: HookRunConfig, softUntil: number): Check[] {
   );
   const { kit, reads } = cfg;
   // Soft: when it can't answer, the turn's rules and a card do.
-  if (reads) list.push({ matcher: '^Bash$', run: () => soft(async () => (await import('./taskmaster-reads.ts')).readsResult(stdin, reads)) });
+  if (reads) list.push({ matcher: '^(Bash|Read)$', run: () => soft(async () => (await import('./taskmaster-reads.ts')).readsResult(stdin, reads)) });
   if (kit) {
     list.push({
       matcher: BIG_READ_MATCHER,

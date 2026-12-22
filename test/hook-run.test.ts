@@ -233,4 +233,8 @@ test("a Taskmaster's read is allowed by the hook, and the allow loses to any ask
   const call = (command: string) => hookRun(JSON.stringify({ tool_name: 'Bash', cwd: shared, tool_input: { command } }), cfg, Infinity);
   assert.match((await call(`sed -n 5p ${shared}/a.md | head -2`)).stdout ?? '', /"allow"/);
   assert.equal((await call(`sed -n 5p ${shared}/a.md > /dev/null; python3 x.py`)).stdout, undefined);
+  // The Read tool's calls too: this session's own kept output, which no rule covers.
+  const read = (file_path: string) => hookRun(JSON.stringify({ tool_name: 'Read', cwd: shared, transcript_path: `${root}/s1.jsonl`, tool_input: { file_path } }), cfg, Infinity);
+  assert.match((await read(`${root}/s1/tool-results/b07.txt`)).stdout ?? '', /"allow"/);
+  assert.equal((await read(`${root}/s2/tool-results/b07.txt`)).stdout, undefined);
 });

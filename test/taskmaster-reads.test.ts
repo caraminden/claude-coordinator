@@ -252,3 +252,25 @@ test('the hook allows a read, and says nothing about anything else', () => {
   // A setting it doesn't know, like running outside the sandbox, is for a person.
   assert.deepEqual(answer({ command: `cat ${OWN}/x.txt`, dangerouslyDisableSandbox: true }), {});
 });
+
+test("the Read tool opens what the shell may: this session's own kept output, and no other session's, backup, key or link out", () => {
+  // As on Cara's card of 2026-12-21, 10:03 PM PST: an extra login's `projects` is a link out of the data folder to Claude's own.
+  mkdirSync(join(root, 'claude/projects'), { recursive: true });
+  mkdirSync(join(DATA, 'claude-accounts/1/3'), { recursive: true });
+  symlinkSync(join(root, 'claude/projects'), join(DATA, 'claude-accounts/1/3/projects'));
+  const sessions = join(DATA, 'claude-accounts/1/3/projects/-p');
+  const mine = join(sessions, 'mine/tool-results');
+  const other = join(sessions, 'other/tool-results');
+  for (const d of [mine, other, join(DATA, 'backups')]) mkdirSync(d, { recursive: true });
+  for (const f of [join(mine, 'b.txt'), join(other, 'b.txt'), join(sessions, 'mine.jsonl'), join(DATA, 'backups/x.db')]) writeFileSync(f, 'x');
+  symlinkSync(join(other, 'b.txt'), join(mine, 'link.txt'));
+  const answer = (tool_input: Record<string, unknown>, tool_name = 'Read') => readsResult(JSON.stringify({ cwd: HOME, transcript_path: `${sessions}/mine.jsonl`, tool_name, tool_input }), places);
+  const opens = (file_path: string) => !!answer({ file_path }).stdout?.includes('"allow"');
+  assert.ok(opens(`${mine}/b.txt`));
+  assert.ok(opens(join(root, 'claude/projects/-p/mine/tool-results/b.txt')));
+  assert.ok(answer({ file_path: `${mine}/b.txt`, offset: 1, limit: 20 }).stdout);
+  assert.ok(opens(`${SHARED}/r.md`));
+  for (const f of [`${other}/b.txt`, `${mine}/../../other/tool-results/b.txt`, `${mine}/link.txt`, `${sessions}/mine.jsonl`, `${DATA}/backups/x.db`, `${mine}/.env`, `${REPO}/.env`, `${mine}/*`, 'b.txt', '/etc/hostname']) assert.ok(!opens(f), f);
+  assert.deepEqual(answer({ file_path: `${mine}/b.txt`, shell: 'x' }), {});
+  assert.deepEqual(answer({ file_path: `${mine}/b.txt` }, 'Write'), {});
+});

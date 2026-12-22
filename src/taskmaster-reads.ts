@@ -1,4 +1,4 @@
-// Which of a Taskmaster's shell calls only read, so they run without an approval card (#2814). Its allow rules
+// Which of a Taskmaster's shell and Read calls only read, so they run without an approval card (#2814). Its allow rules
 // (coordinatorAccess, src/turn-launch.ts) match text, so they can't tell `sed -n 5p` from `sed -i`, nor clear a chain with
 // one part they don't name. This reads the call instead, in the turn's own PreToolUse hook (src/hook-run.ts), which knows
 // the shell's folder. It only ever answers "a read": anything it can't follow is left to the rules, and so to a card.
@@ -227,6 +227,18 @@ function expand(p: string): string[] | null {
   return at.length ? at : [p];
 }
 
+/** What answers whether a place (links followed) may be read. `deep`: with all that is inside it; `named`: but only the files whose names an --include gives. */
+function reach(places: ReadPlaces, own: string | null) {
+  const dirs = [...places.dirs, ...(own ? [own] : [])].map((d) => real(d) ?? d);
+  const closed = places.closed.map((d) => real(d) ?? d);
+  return (at: string | null, deep = false, named = false): boolean => {
+    if (!at || SECRET.test(at) || (deep && !named && holdsSecret(at)) || !dirs.some((d) => under(at, d))) return false;
+    const shut = closed.find((c) => under(at, c));
+    if (shut) return dirs.some((d) => d !== shut && under(d, shut) && under(at, d));
+    return !deep || !closed.some((c) => under(c, at));
+  };
+}
+
 /** Whether a Bash command, run in `cwd`, only reads, and only what `places` names (`own`: this session's kept tool output). */
 export function onlyReads(command: string, cwd: string, places: ReadPlaces, own: string | null = null): boolean {
   const bare = command.replace(QUOTED, (q) => (q[0] === '#' ? '' : '\x01')).replace(NOWHERE, ' ');
@@ -236,22 +248,14 @@ export function onlyReads(command: string, cwd: string, places: ReadPlaces, own:
   // A word the shell fills in may become several: it starts with plain text and has no quotes, so none of them is a flag.
   const filled = new Set(bare.split(/[\s;|&]+/).filter((w) => /[*?{}]/.test(w) && !/^--(include|exclude|exclude-dir)=/.test(w)));
   if ([...filled].some((w) => !/^[\w/.]/.test(w) || w.includes('\x01'))) return false;
-  const dirs = [...places.dirs, ...(own ? [own] : [])].map((d) => real(d) ?? d);
-  const closed = places.closed.map((d) => real(d) ?? d);
+  const reachable = reach(places, own);
   const git = places.git.map((d) => real(d) ?? d);
   const trees = places.trees.map((d) => real(d) ?? d);
 
-  /** `deep`: with all that is inside it; `named`: but only the files whose names an --include gives. */
   const mayRead = (p: string, deep = false, named = false): boolean => {
     if (p === '/dev/null') return true;
     const paths = expand(isAbsolute(p) ? p : `${cwd}/${p}`);
-    return !!paths?.every((one) => {
-      const at = real(one);
-      if (!at || SECRET.test(at) || (deep && !named && holdsSecret(at)) || !dirs.some((d) => under(at, d))) return false;
-      const shut = closed.find((c) => under(at, c));
-      if (shut) return dirs.some((d) => d !== shut && under(d, shut) && under(at, d));
-      return !deep || !closed.some((c) => under(c, at));
-    });
+    return !!paths?.every((one) => reachable(real(one), deep, named));
   };
   const checkout = (p: string) => {
     const at = isAbsolute(p) && !/(^|\/)\.\.(\/|$)|[*?{]/.test(p) ? real(p) : null;
@@ -371,15 +375,19 @@ export function onlyReads(command: string, cwd: string, places: ReadPlaces, own:
   return !!first && commands.every((c) => reads(c.words));
 }
 
-const KEYS = new Set(['command', 'description', 'timeout', 'run_in_background']);
+const KEYS = { Bash: ['command', 'description', 'timeout', 'run_in_background'], Read: ['file_path', 'offset', 'limit', 'pages', 'allow_large'] };
 
 /** The hook's answer to one raw call: allow for a read, nothing for the rest, which the turn's rules and its card then settle. */
 export function readsResult(stdin: string, places: ReadPlaces): HookResult {
-  const call = JSON.parse(stdin) as { tool_input?: Record<string, unknown>; cwd?: unknown; transcript_path?: unknown };
+  const call = JSON.parse(stdin) as { tool_name?: unknown; tool_input?: Record<string, unknown>; cwd?: unknown; transcript_path?: unknown };
   const input = call.tool_input ?? {};
-  if (typeof input.command !== 'string' || typeof call.cwd !== 'string' || !Object.keys(input).every((k) => KEYS.has(k))) return {};
+  const tool = call.tool_name;
+  if ((tool !== 'Bash' && tool !== 'Read') || typeof call.cwd !== 'string' || !Object.keys(input).every((k) => KEYS[tool].includes(k))) return {};
   // Long output this session's own calls left in a file.
   const own = typeof call.transcript_path === 'string' && call.transcript_path.endsWith('.jsonl') ? join(call.transcript_path.slice(0, -'.jsonl'.length), 'tool-results') : null;
-  if (!onlyReads(input.command, call.cwd, places, own)) return {};
+  const { command, file_path: file } = input;
+  // The Read tool has rules for these folders, but an extra login's `projects` links out of them, so its own kept output asked.
+  const read = tool === 'Bash' ? typeof command === 'string' && onlyReads(command, call.cwd, places, own) : typeof file === 'string' && isAbsolute(file) && !/[*?{]/.test(file) && reach(places, own)(real(file));
+  if (!read) return {};
   return { stdout: JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'allow', permissionDecisionReason: 'Citadel: this only reads folders this turn may read.' } }) };
 }

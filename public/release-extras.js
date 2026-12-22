@@ -162,7 +162,7 @@ export function claimsBlock(projectId, redraw) {
               undo: () => {
                 claims.set(
                   projectId,
-                  (claims.get(projectId) ?? []).map((x) => (x.name === c.name ? c : x)),
+                  (claims.get(projectId) ?? []).map((/** @type {{ name: string }} */ x) => (x.name === c.name ? c : x)),
                 );
                 redraw();
               },

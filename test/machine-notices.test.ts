@@ -478,19 +478,20 @@ test('build images a ship changed: one push and a Home line that say press Set u
 
 test('a PC an earlier ship stopped gets the notice once, also when an hourly Test has since written over the reason (#2794)', async () => {
   const stopped = [
-    { images: OLD, why: "Citadel's build images changed since this Set up: press Set up again to pull the new ones." },
-    { by: CHECK_BY, images: buildImages().images, why: "citadel-build-rust isn't pulled on this PC: press Set up." },
+    { word: 'changed', images: OLD, why: "Citadel's build images changed since this Set up: press Set up again to pull the new ones." },
+    { word: 'missing', by: CHECK_BY, images: buildImages().images, why: "citadel-build-rust isn't pulled on this PC: press Set up." },
   ];
-  for (const o of stopped) {
+  for (const { word, ...o } of stopped) {
     const w = buildsWorld({ ok: false, ...o });
     w.boot();
     await w.notices.sweep();
-    w.s.now += MIN;
+    w.s.now += NOTICE.graceMs.check;
     await w.notices.sweep();
     assert.deepEqual(
       w.pushes.map((p) => p.msg.title),
-      [CHANGED],
+      [`amy-pc: build images ${word}, press Set up`],
     );
+    assert.deepEqual(w.tests, [], "a Test can't pull");
   }
 });
 
@@ -504,7 +505,9 @@ test('new images stop a run cut off by the restart or a failed daily check too, 
   assert.match(cut.why!, /build images changed/);
   assert.equal(cut.done, AFTERNOON);
   assert.equal(cut.interrupted, undefined);
-  assert.match(after({ ok: false, interrupted: true, why: 'Citadel restarted' }).why!, /build images changed/);
+  const earlier = after({ ok: false, interrupted: true, why: 'Citadel restarted' });
+  assert.match(earlier.why!, /build images changed/);
+  assert.equal(earlier.interrupted, undefined, 'cut off no longer: it gets no build jobs');
   assert.match(after({ ok: false, by: CHECK_BY, why: 'podman hung' }).why!, /build images changed/);
   assert.equal(after({ ok: false, why: 'WSL is missing' }).why, 'WSL is missing');
   assert.equal(after({ done: null, ok: null, images: buildImages().images }).interrupted, true, 'the same images: only cut off');

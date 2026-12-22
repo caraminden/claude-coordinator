@@ -88,8 +88,8 @@ export interface NoticeFacts {
   diskLow: string | null;
   /** The roles whose last run is a daily check that failed. */
   failed: { role: Role; why: string | null }[];
-  /** Its Builds role lacks this release's build images, so it gets no build jobs until its owner presses Set up. */
-  imagesOld?: boolean;
+  /** Its Builds role lacks a build image, so it gets no build jobs until its owner presses Set up: a ship changed them, or a Test found one missing. */
+  images?: 'changed' | 'missing' | null;
   /** Its agent's connects in the last NOTICE.reconnectWindowMs, not counting its first since this server started. */
   reconnects: number;
   /** A second copy on its token, kept off, that its owner hasn't picked between (F1). */
@@ -129,7 +129,7 @@ export function casesOf(f: NoticeFacts, tz: string): Case[] {
     const why = f.failed.length === 1 && f.failed[0]!.why ? `: ${f.failed[0]!.why}` : '';
     out.push({ kind: 'check', title: `${f.name} failed its daily check`, body: `${listOf(f.failed.map((r) => ROLE_NAMES[r.role]))} didn't pass${why}. Its card shows each step; press Test there once it's fixed.` });
   }
-  if (f.imagesOld) out.push({ kind: 'images', title: `${f.name}: build images changed, press Set up`, body: `It doesn't have Citadel's new build images, so it gets no build jobs until it does. Press Set up under ${ROLE_NAMES.builds} on its card.` });
+  if (f.images) out.push({ kind: 'images', title: `${f.name}: build images ${f.images}, press Set up`, body: `It doesn't have Citadel's ${f.images === 'changed' ? 'new ' : ''}build images, so it gets no build jobs until it does. Press Set up under ${ROLE_NAMES.builds} on its card.` });
   if (f.reconnects >= NOTICE.reconnects) {
     out.push({ kind: 'restarts', title: `${f.name}'s agent keeps restarting`, body: `It connected again ${f.reconnects} times in the last ${NOTICE.reconnectWindowMs / MIN} minutes. Check that PC's network, or restart it.` });
   }
@@ -228,8 +228,8 @@ export const forgetNotices = (store: Pick<Store, 'deleteSetting'>, machineId: nu
 
 /** Whether a role's last run is a daily check that failed (not one cut off by a restart). */
 const checkFailed = (run: Run | null) => !!run && run.by === CHECK_BY && run.done !== null && run.ok === false && !run.interrupted && !needsImages(run);
-/** Whether only a Set up brings its Builds back: a ship changed the images, or a Test found one missing. */
-const needsImages = (run: Run | null) => imagesChanged(run) || imagesMissing(run);
+/** Why only a Set up brings its Builds back, or null: a ship changed the images, or a Test found one missing. */
+const needsImages = (run: Run | null) => (imagesChanged(run) ? 'changed' : imagesMissing(run) ? 'missing' : null);
 
 export interface NoticeDeps {
   store: Store;
@@ -319,7 +319,7 @@ export class MachineNotices {
       box: this.boxOf(m),
       diskLow: this.d.diskLow(m.id),
       failed,
-      imagesOld: on.includes('builds') && needsImages(storedRun(this.d.store, m.id, 'builds')),
+      images: on.includes('builds') ? needsImages(storedRun(this.d.store, m.id, 'builds')) : null,
       reconnects: this.d.reconnects(m.id, now - NOTICE.reconnectWindowMs),
       copy: this.d.copy(m.id),
       now,
@@ -358,8 +358,8 @@ export class MachineNotices {
       if (!r.on || !isSetupRole(r.role)) continue;
       const run = storedRun(this.d.store, m.id, r.role);
       // Never set up, still running, or a Set up that failed: that's its owner's to press, not a check's to repeat.
-      // Nor on images a ship changed: its Test can't pull them.
-      if (!run || run.done === null || imagesChanged(run) || !(run.ok || run.by === CHECK_BY || run.interrupted)) continue;
+      // Nor one that lacks its build images: a Test can't pull them.
+      if (!run || run.done === null || needsImages(run) || !(run.ok || run.by === CHECK_BY || run.interrupted)) continue;
       const every = run.ok ? NOTICE.checkEveryMs : NOTICE.checkRetryMs;
       if (now - run.done < every || now - (this.refused.get(`${m.id}:${r.role}`) ?? 0) < NOTICE.checkRetryMs) continue;
       try {

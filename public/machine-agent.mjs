@@ -1066,9 +1066,7 @@ export class WorkspaceHost {
         job.started = Date.now();
         // The 30 minutes count from when it has the screen, not from when it joined the line.
         limit = setTimeout(() => {
-          stopping = `Stopped after ${TASK_LIMIT_MS / 60_000} minutes`;
-          if (child) killTree(child);
-          finish(null, stopping);
+          void job.stop(`Stopped after ${TASK_LIMIT_MS / 60_000} minutes`);
         }, TASK_LIMIT_MS);
         try {
           child = spawn(argv[0], argv.slice(1), { cwd: w.path, env: screen ? { ...this.env, [SCREEN_MARK]: screen.token } : this.env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], detached: OWN_GROUP });

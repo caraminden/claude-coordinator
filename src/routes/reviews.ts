@@ -221,7 +221,7 @@ export const reviewRoutes: Route[] = [
       if (!t) throw new HttpError(404, `The kit has no standard audit named ${params.template}`);
       const row = app.store.schedules.list(project.id).find((s) => s.template === t.slug);
       if (row) app.store.schedules.update(row.id, { paused: !enabled });
-      else if (enabled) app.store.schedules.create({ project_id: project.id, ...templateFields(t, project, '', templateVars(app.store, app.dataDir, project.id)), created_by: askerName(app.store, caller, session.name) });
+      else if (enabled) app.store.schedules.create({ project_id: project.id, ...templateFields(t, project, '', templateVars(app.store, app.dataDir, project.id)), created_by: askerName(app.store, project.id, caller, session.name) });
       app.broadcast({ type: 'schedules', projectId: project.id });
       broadcast(app, project);
       return json(

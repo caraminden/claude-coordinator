@@ -162,6 +162,10 @@ test("a member who rewrites another's schedule takes over whose login it runs on
   await call(`/api/projects/${p.id}/reviews/audits/code-health`, { ...asJosh, body: { enabled: true } });
   const { data: listed } = await call(`/api/projects/${p.id}/schedules`);
   assert.equal(listed.schedules.find((x: { template: string }) => x.template === 'code-health').created_by, 'Josh');
+  // An asker who isn't in the scheme (as a relay from another scheme's is) is never named.
+  await call(`/api/projects/${p.id}/members/${made.person.id}`, { method: 'DELETE' });
+  assert.equal((await call(`/api/projects/${p.id}/schedules`, { ...asJosh, body: { name: 'Outsider', cron: '0 6 * * *', brief: 'Look.', model: 'claude-sonnet-5-6', effort: 'medium' } })).data.created_by, 'Taskmaster');
+  await call(`/api/projects/${p.id}/members`, { method: 'POST', body: { person: made.person.id } });
   assert.equal((await call(`/api/tickets/${his}/answer`, { method: 'POST', body: { questionId: JSON.parse(asked.data).id, answers: [{ selected: ['Yes'] }] } })).status < 300, true);
   await until('the turn to be the answerer', async () => (await call(`/api/schedules/${s.id}`, { method: 'PATCH', body: { brief: `Is main quiet? ${n++}` }, as: his })).data.created_by === owner);
   // A standard audit: its notes are the member's words.

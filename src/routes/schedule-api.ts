@@ -12,11 +12,12 @@ export const MODEL_REQUIRED = (tool: string) => `${tool} needs a model and an ef
 /**
  * The created_by for a schedule someone adds or rewrites: a run goes on that person's Claude login. For a
  * Taskmaster it is whoever asked for its turn, which in one person's own Taskmaster can be another (#2776, #2788). With
- * nobody to name it stays the Taskmaster's, which runs as the scheme's owner.
+ * nobody to name, or an asker outside the scheme (a relay's), it stays the Taskmaster's, which runs as the scheme's owner.
  */
-export function askerName(store: App['store'], caller: { id: number } | null | undefined, sessionName: string): string {
+export function askerName(store: App['store'], projectId: number, caller: { id: number } | null | undefined, sessionName: string): string {
   const person = caller && store.turnAsker(caller.id);
-  return (person && store.getUser(person)?.name) || sessionName;
+  const user = person ? store.getUser(person) : undefined;
+  return user && store.canSee({ uid: user.id, admin: !!user.admin }, projectId) ? user.name : sessionName;
 }
 
 /** A schedule's name, cron, brief and type from a request body: all of them (`all`) or those given. */

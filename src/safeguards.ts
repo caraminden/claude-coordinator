@@ -29,7 +29,10 @@ const model = (m: unknown) => (typeof m === 'string' && /^[\w.[\]:@/-]{1,100}$/.
 /** Claude Code's own lines about a stop, which the chat says in ours: its error in place of a reply, and its note to the model. */
 export const isSafeguardEcho = (ev: ClaudeEvent) => (ev.type === 'assistant' && ev.message?.model === '<synthetic>' && ev.message.stop_reason === 'refusal') || (ev.type === 'user' && ev.refusal_retry === true);
 
-/** Reads one claude process's stream, in order, for what its safeguards did. */
+/**
+ * Reads one claude process's stream, in order, for what its safeguards did.
+ * shortcut: a restart mid-turn forgets a cut-off reply or a Grunt's switch the turn's end would have told; keep them in the turn's saved state if the counts must be exact.
+ */
 export class SafeguardReader {
   /** The process was read from its start (not re-attached mid-turn), so its safety_stops can be told apart. */
   private whole = false;
@@ -38,11 +41,16 @@ export class SafeguardReader {
   /** A reply cut off that nothing has followed yet: the switch or stop it leads to is the one line. */
   private cut = false;
   private category: string | null = null;
-  private stopped = false;
+  private stopped: boolean;
   /** Of the process's safety_stops, how many have been told or belong to one that was. */
   private told = 0;
   private gruntStopped = false;
   private gruntModels: string[] = [];
+
+  /** `stopped`: this turn's stop was told already, before a restart lost the reader that told it. */
+  constructor(stopped = false) {
+    this.stopped = stopped;
+  }
 
   read(ev: ClaudeEvent): SafeguardHit[] {
     if (ev.type === 'system') return this.system(ev);

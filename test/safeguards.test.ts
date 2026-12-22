@@ -30,6 +30,13 @@ test('a stop says so, once a message, after the switch that did not help', () =>
   assert.match(told(recorded('unnamed'))[0].join(), /^Claude's safeguards stopped this turn on Opus 5\.6, and no other/);
 });
 
+test('a restart between the stop and the end of the turn does not tell it twice', () => {
+  const events = recorded('unnamed');
+  const at = events.findIndex((e) => e.subtype === 'model_refusal_no_fallback') + 1;
+  const after = (reader: SafeguardReader) => events.slice(at).flatMap((e) => reader.read(e)).length;
+  assert.deepEqual([at > 0, after(new SafeguardReader(true)), after(new SafeguardReader())], [true, 0, 1]);
+});
+
 test('a reply cut off that the same model carried on from is one line at the end', () => {
   const [lines] = told(recorded('cut'));
   assert.equal(lines.length, 1);

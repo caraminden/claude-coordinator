@@ -279,9 +279,9 @@ export class TurnEvents {
 
   /** One of Claude's safeguards fired: its line in the chat and its row, and a turn it ended is marked so (src/turn-outcome.ts `refused`). */
   private noteSafeguards(ticketId: number, live: LiveTurn, ev: ClaudeEvent) {
-    let reader = this.safeguards.get(live);
-    if (!reader) this.safeguards.set(live, (reader = new SafeguardReader()));
     const state = () => this.d.store.getSetting<TurnState>(turnKey(ticketId));
+    let reader = this.safeguards.get(live);
+    if (!reader) this.safeguards.set(live, (reader = new SafeguardReader(!!state()?.refused)));
     for (const hit of reader.read(ev)) {
       const text = safeguardLine(hit, state()?.model === null);
       this.d.emit(ticketId, 'note', { text });

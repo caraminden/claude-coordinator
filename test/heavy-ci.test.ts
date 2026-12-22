@@ -607,14 +607,14 @@ test("a killed citadel-heavy frees the repo's CI turn at once, and its heavy-ci.
   }
 });
 
-test("a command that fails on CI and prints nothing says where it ran, with the run's log, and what a CI checkout lacks (Peek #1203)", () => {
+test("a command that fails on CI and prints nothing says where it ran, with the run's log, and what it ran in (Peek #1203)", () => {
   // Peek #1203, Dec 2: tools/test-touched.sh exited 1 in 0.3 s on a Windows pool runner, its checkout one commit deep, and the minion saw no word.
   const r = repo();
   const res = run(r, 'silent');
   assert.equal(res.status, 1, res.stderr);
   assert.equal(res.stdout, '');
   assert.match(res.stderr, /the command exited 1 on ci-r-1 and printed nothing: https:\/\/github.com\/o\/r\/actions\/runs\/7/);
-  assert.match(res.stderr, /fetch-depth: 0/);
+  assert.match(res.stderr, /none of the caller's environment/);
   const loud = run(r, 'ok');
   assert.match(loud.stderr, /the command exited 3 on ci-r-1: https:\/\/github.com\/o\/r\/actions\/runs\/7\n/, 'a failure with output names its run too');
 });

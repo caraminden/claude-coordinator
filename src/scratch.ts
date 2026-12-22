@@ -37,6 +37,13 @@ class Unsure extends Error {}
 const spelling = (w: Word) => (w.unknown ? (w.tmpl ?? w.text) : w.text);
 const ASSIGNS = /^[A-Za-z_]\w*=/;
 
+/** One command of the call: whether it is sure to run, and the whole statement it is in. */
+interface Step {
+  words: Word[];
+  sure: boolean;
+  statement: number;
+}
+
 /** The command with each variable that ends up in an `rm` of the turn's own scratch as `${NAME:?}`; null when there is nothing to guard. */
 export function guardedRm(command: string, cfg: TripwireConfig): string | null {
   const env = cfg.env ?? process.env;
@@ -52,32 +59,43 @@ export function guardedRm(command: string, cfg: TripwireConfig): string | null {
   // A `$(mktemp …)` prints nothing when it fails, so it may only be a variable's whole value: `:?` then stops.
   if (command.match(/\bmktemp\b/g)?.length !== command.match(/(?<![\w$/.-])[A-Za-z_]\w*=("?)\$\(\s*mktemp\b[^()`]*\)\1(?=[\s;&|)]|$)/g)?.length) return null;
 
-  // `may`: a step after `&&` or `||`, which may not run.
-  const segs: { words: Word[]; may: boolean }[] = [];
+  const segs: Step[] = [];
   let words: Word[] = [];
   let redir = false;
   let op = '';
+  let setup = true;
+  let depth = 0;
+  let statement = 0;
   // A `$( … )` is read by itself, then the command around it goes on.
-  const around: ({ words: Word[]; redir: boolean; op: string } | null)[] = [];
+  const around: ({ words: Word[]; redir: boolean; op: string; setup: boolean } | null)[] = [];
   for (const t of [...lex(numbered, cfg.home), { kind: 'op' as const, text: ';' }]) {
-    if (t.kind === 'op') {
-      const rest = words.slice(words.findIndex((w) => w.unknown || !KEYWORDS.has(w.text)));
-      // zsh's `rm a/*(N) b`: the paren doesn't end the command. And a `case` in a `$( … )` closes it early.
-      if ((t.text === '(' && rest.length > 1) || (around.length && rest[0]?.text === 'case')) return null;
-      if (t.text === '$(') around.push({ words, redir, op });
-      else {
-        if (t.text === '(') around.push(null);
-        segs.push({ words, may: /^(&&|\|\|)$/.test(op) });
-      }
-      const back = t.text === ')' ? around.pop() : null;
-      // `a &&` goes on to the next line.
-      if (t.text !== '\n' || words.length) op = back?.op ?? t.text;
-      words = back?.words ?? [];
-      redir = back?.redir ?? false;
+    if (t.kind !== 'op') {
+      if (t.kind === 'word' && !redir) words.push(t.word);
+      redir = t.kind === 'redir';
       continue;
     }
-    if (t.kind === 'word' && !redir) words.push(t.word);
-    redir = t.kind === 'redir';
+    const start = words.findIndex((w) => w.unknown || !KEYWORDS.has(w.text));
+    const step = start < 0 ? [] : words.slice(start);
+    // zsh's `rm a/*(N) b`: the paren doesn't end the command. And a `case` in a `$( … )` closes it early.
+    if ((t.text === '(' && step.length > 1) || (around.length && step[0]?.text === 'case')) return null;
+    if (t.text === '$(') {
+      around.push({ words, redir, op, setup });
+      op = '';
+      setup = true;
+    } else {
+      if (t.text === '(') around.push(null);
+      for (const w of [...words.slice(0, start < 0 ? words.length : start), ...step.slice(0, 1)]) depth += /^(then|do|\{|case)$/.test(w.text) ? 1 : /^(elif|fi|done|\}|esac)$/.test(w.text) ? -1 : 0;
+      const may: boolean = op === '||' || (op === '&&' && !setup);
+      if (step.length) segs.push({ words: step, sure: !may && depth === 0, statement });
+      if (words.length) setup = !may && (ASSIGNS.test(spelling(words[0])) || /^(cd|mkdir|export|set)$/.test(words[0].text));
+      if (!depth && /^(;|\n|&)$/.test(t.text)) statement++;
+      // `a &&` goes on to the next line.
+      if (t.text !== '\n' || words.length) op = t.text;
+    }
+    const back = t.text === ')' ? around.pop() : null;
+    words = back?.words ?? [];
+    redir = back?.redir ?? false;
+    if (back) ({ op, setup } = back);
   }
 
   const set = new Map<string, Word[]>();
@@ -87,33 +105,30 @@ export function guardedRm(command: string, cfg: TripwireConfig): string | null {
     to.set(name, [...(to.get(name) ?? []), ...words]);
     times.set(name, (times.get(name) ?? 0) + 1);
   };
-  /** Names that are sure to be set, but for a loop's body or a function. */
-  const sure = new Set(Object.keys(env).filter((name) => env[name]));
-  const rms: { args: Word[]; may: boolean }[] = [];
-  let ifs = 0;
-  for (const seg of segs) {
-    let words = seg.words;
-    while (words[0] && !words[0].unknown && KEYWORDS.has(words[0].text)) {
-      ifs += words[0].text === 'then' ? 1 : /^(elif|fi)$/.test(words[0].text) ? -1 : 0;
-      words = words.slice(1);
-    }
-    if (!words.length) continue;
-    const may = seg.may || ifs > 0;
+  /** The statements a name is set in; true for one that is always set. */
+  const setIn = new Map<string, Set<number | true>>(Object.keys(env).flatMap((name) => (env[name] ? [[name, new Set([true as const])]] : [])));
+  const isSet = (name: string, statement: number) => !!setIn.get(name)?.has(true) || !!setIn.get(name)?.has(statement);
+  const alone = (words: Word[]) => words.flatMap((w) => /^\0__at(\d+)\0$/.exec(spelling(w))?.[1] ?? []).map((k) => names[Number(k)]);
+  const rms: { args: Word[]; statement: number }[] = [];
+  for (const { words, sure, statement } of segs) {
     const given = words[0].text === 'export' ? words.slice(1) : words;
     if (given.length && given.every((w) => ASSIGNS.test(spelling(w)))) {
       for (const w of given) {
         const text = spelling(w);
         const eq = text.indexOf('=');
         const value = text.slice(eq + 1);
-        if (!may) sure.add(text.slice(0, eq));
-        add(set, text.slice(0, eq), [w.unknown ? { text: value, unknown: true, tmpl: value } : { text: value, unknown: false }]);
+        const word: Word = w.unknown ? { text: value, unknown: true, tmpl: value } : { text: value, unknown: false };
+        const name = text.slice(0, eq);
+        const where = sure && alone([word]).every((from) => isSet(from, statement)) ? true : statement;
+        setIn.set(name, new Set([...(setIn.get(name) ?? []), where]));
+        add(set, name, [word]);
       }
       continue;
     }
     // zsh's `if x { … }` and `for D in x { … }`.
     if (words.some((w) => /^[{}]$/.test(w.text))) return null;
     if (words[0].text === 'for' && words[2]?.text === 'in') {
-      sure.add(words[1].text);
+      setIn.set(words[1].text, new Set([...(setIn.get(words[1].text) ?? []), true]));
       add(loops, words[1].text, words.slice(3));
       continue;
     }
@@ -125,7 +140,7 @@ export function guardedRm(command: string, cfg: TripwireConfig): string | null {
     if (SETS.test(name) && !prints && args.some((w) => w.unknown && !ASSIGNS.test(spelling(w)))) return null;
     if (name === 'set' && !args.every((w) => /^([-+][euvxo]+|pipefail)$/.test(w.text))) return null;
     // Behind another command (`xargs rm`, `sudo rm`) it may get more words, or run as someone else.
-    if (name === 'rm' && at === 0) rms.push({ args, may });
+    if (name === 'rm' && at === 0) rms.push({ args, statement });
   }
 
   /** Whether the call only reads this name, but for the assignments and loops counted above. */
@@ -189,10 +204,9 @@ export function guardedRm(command: string, cfg: TripwireConfig): string | null {
   };
 
   const guard = new Set<number>();
-  for (const { args, may } of rms) {
+  for (const { args, statement } of rms) {
     // Left unset by a step that didn't run, `rm -rf "$D"` alone does nothing: a guard would only stop a call that works.
-    const alone = args.flatMap((w) => /^\0__at(\d+)\0$/.exec(spelling(w))?.[1] ?? []).map((k) => names[Number(k)]);
-    if (!may && !alone.every((name) => sure.has(name))) continue;
+    if (!alone(args).every((name) => isSet(name, statement))) continue;
     const used = new Set<number>();
     try {
       if (args.every((w) => (!w.unknown && w.text.startsWith('-')) || texts(w, [], used).every(inside))) for (const k of used) guard.add(k);

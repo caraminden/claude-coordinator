@@ -38,6 +38,11 @@ const GUARDED: [string, string][] = [
   // one guarded already, as the prompt asks for: the rest are too
   ['d=$TMPDIR/out; for j in a b; do rm -rf "${d:?}"/$j; done', 'd=${TMPDIR:?}/out; for j in a b; do rm -rf "${d:?}"/${j:?}; done'],
   ['d=${TMPDIR:?no scratch}/out; rm -rf "$d"', 'd=${TMPDIR:?no scratch}/out; rm -rf "${d:?}"'],
+  // set after a cd or a mkdir: when that fails, stopping is right
+  ['cd $TMPDIR && D=$TMPDIR/a; mkdir -p $D; rm -rf $D', 'cd $TMPDIR && D=${TMPDIR:?}/a; mkdir -p $D; rm -rf ${D:?}'],
+  ['cd $TMPDIR && D=$(mktemp -d); rm -rf $D', 'cd $TMPDIR && D=$(mktemp -d); rm -rf ${D:?}'],
+  ['for j in a b; do D=$TMPDIR/$j; [ -d $D ] && rm -rf $D; done', 'for j in a b; do D=${TMPDIR:?}/${j:?}; [ -d $D ] && rm -rf ${D:?}; done'],
+  ['clean() {\n  local x\n  D=$TMPDIR/a\n  rm -rf $D\n}\nclean', 'clean() {\n  local x\n  D=${TMPDIR:?}/a\n  rm -rf ${D:?}\n}\nclean'],
   // set and removed in the same steps
   ['mkdir -p x && D=$TMPDIR/a && rm -rf "$D"', 'mkdir -p x && D=${TMPDIR:?}/a && rm -rf "${D:?}"'],
   ['if [ -f x ]; then D=$(mktemp -d); rm -rf $D; fi', 'if [ -f x ]; then D=$(mktemp -d); rm -rf ${D:?}; fi'],
@@ -112,6 +117,10 @@ const LEFT = [
   'if [ -f nope ]; then D=$(mktemp -d); fi\nrm -rf "$D"\necho next',
   '[ -d nope ] && D=$(mktemp -d); rm -rf $D; echo next',
   '[ -d nope ] &&\nD=$TMPDIR/a; rm -rf $D; echo next',
+  '[ -d nope ] && { touch x; D=$TMPDIR/a; }; rm -rf "$D"; echo next',
+  'case x in a) D=$(mktemp -d);; esac; rm -rf "$D"; echo next',
+  '[ -d nope ] && D=$TMPDIR/a; [ -n "$KEEP" ] || rm -rf "$D"; echo next',
+  '[ -d nope ] && O=$TMPDIR/a; D=$O; rm -rf "$D"; echo next',
   // guarded already
   'rm -rf "${TMPDIR:?}/a"',
   // a zsh number glob, which reads as two redirects, and a list too long to spell out

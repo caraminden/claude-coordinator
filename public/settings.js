@@ -902,8 +902,8 @@ export function approvalsEditor() {
       h('div', { class: 'row' }, ...settingsTitle(), h('span', { class: 'spacer' }), tuneUpButton(), h('a', { class: 'close-view', href: `#/p/${p.id}`, title: 'Back to the Taskmaster', 'aria-label': 'Close' }, icon('close'))),
       settingsTabs(),
       h('div', { class: 'meta' }, 'Minions in this scheme use these from their next turn. The Taskmaster reads Shipping too.'),
-      rulesReviewBanner(),
     ),
+    rulesReviewBanner(), // below the pinned head, so on a phone it scrolls away with the rows
     settingsSection('Approvals', rules.approvals(), rules.taskmasterAllows()),
     settingsSection('Shipping', rules.ship(), rules.go(), fastModeRow(p), rules.autoDeploy(), rules.tryFirst(), rules.builds(), rules.ghRunners()),
     // Plugins load code from any folder on the server, so only an admin changes them.

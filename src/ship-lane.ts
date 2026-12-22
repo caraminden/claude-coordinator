@@ -17,6 +17,10 @@ export const holdsLane = (claims: Pick<Claims, 'get'>, t: Pick<Ticket, 'id' | 'p
 /** How long a holder has to hand its change off before one that is ready goes first. */
 export const SKIP_AFTER_MS = 10 * 60_000;
 
+/** The paths a tools/pipeline-files.txt lists, itself among them; a folder ends in /. */
+export const pipelinePaths = (list: string) => ['tools/pipeline-files.txt', ...list.split('\n').map((l) => l.trim())].filter((l) => l && !l.startsWith('#'));
+export const inPaths = (file: string, paths: string[]) => paths.some((p) => (p.endsWith('/') ? file.startsWith(p) : file === p));
+
 /** What a worktree's branch changes, and which of those are pipeline files (tools/pipeline-files.txt, where a repo has one); null when git can't tell. */
 async function branchChanges(cwd: string): Promise<{ all: string[]; pipeline: string[] } | null> {
   // A branch that drops the list changes the list, which is in its own list; a repo without one has no pipeline files.
@@ -26,9 +30,9 @@ async function branchChanges(cwd: string): Promise<{ all: string[]; pipeline: st
   });
   const changed = await gitOut(['diff', '--name-only', '--no-renames', '-z', 'main...HEAD'], cwd, { trim: false });
   if (changed === null) return null;
-  const paths = ['tools/pipeline-files.txt', ...list.split('\n').map((l) => l.trim())].filter((l) => l && !l.startsWith('#'));
+  const paths = pipelinePaths(list);
   const all = changed.split('\0').filter(Boolean);
-  return { all, pipeline: all.filter((f) => paths.some((p) => (p.endsWith('/') ? f.startsWith(p) : f === p))) };
+  return { all, pipeline: all.filter((f) => inPaths(f, paths)) };
 }
 
 /** The pipeline files a worktree's branch changes; null when git can't tell. */

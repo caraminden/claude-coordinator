@@ -13,7 +13,7 @@ import type { Handoff } from './land.ts';
 import { type GreenRun, LastGreen } from './last-green.ts';
 import { pacificClock, pacificDay, pacificStamp } from './pacific.ts';
 import { defaultBranch } from './release-targets.ts';
-import { pipelineChanges } from './ship-lane.ts';
+import { inPaths, pipelinePaths } from './ship-lane.ts';
 import { ownRestartFailed, type RedFix, restartFailed } from './urgent-fixes.ts';
 
 const MIN = 60_000;
@@ -223,24 +223,30 @@ export function riskFiles(claudeMd: string): string[] {
   return [...line.matchAll(/`([^`\s]+)`/g)].map((m) => m[1]).filter((p) => /[/.]/.test(p));
 }
 
+/** How changes ship, in every scheme the kit set up; one with a tools/pipeline-files.txt lists the rest. */
+const SHIP_FILES = ['tools/land.sh', 'tools/land.local.sh', 'tools/land/', 'tools/deploy.sh', 'tools/guard.sh', '.githooks/'];
+
 /** Why this high-risk change waits for a person's go whatever the scheme's health, or null when it may ship by itself. */
 export async function asksAnyway(app: App, ticket: Ticket, kind: unknown): Promise<string | null> {
   if (!app.shipHolds || !new LastGreen(app.store).get(ticket.project_id)) return 'this scheme has no passing test run on main on record';
   if (typeof kind !== 'string' || !Object.hasOwn(RISK_KINDS, kind)) return `it doesn't say what kind of risk it is (risk_kind: ${Object.keys(RISK_KINDS).join(', ')})`;
   const always = RISK_KINDS[kind as keyof typeof RISK_KINDS];
   if (always) return always;
+  // Main's own files, so a branch can't take one off a list.
+  const main = (await defaultBranch(ticket.cwd!)) ?? 'main';
+  const changed = await gitOut(['diff', '--name-only', '--no-renames', `${main}...HEAD`], ticket.cwd!);
+  if (changed === null) return "git couldn't read which files it changes";
+  const files = changed.split('\n');
+  const onMain = async (path: string) => (await gitOut(['show', `${main}:${path}`], ticket.cwd!)) ?? '';
   // The ship scripts ask in every scheme, so a held ship never sits on the pipeline lane.
-  const pipeline = await pipelineChanges(ticket.cwd!);
-  if (pipeline?.length) return `it changes ${pipeline[0]}, part of how changes ship`;
+  const scripts = [...SHIP_FILES, ...pipelinePaths(await onMain('tools/pipeline-files.txt'))];
+  const ship = files.find((f) => inPaths(f, scripts));
+  if (ship) return `it changes ${ship}, part of how changes ship`;
   // Another scheme's list names app code Cara didn't ask to always wait.
   if (!app.shipHolds.ownCode(ticket.project_id)) return null;
-  // Main's own list, so a branch can't take a file off it.
-  const main = (await defaultBranch(ticket.cwd!)) ?? 'main';
-  const files = await gitOut(['diff', '--name-only', '--no-renames', `${main}...HEAD`], ticket.cwd!);
-  if (files === null) return "git couldn't read which files it changes";
-  const listed = riskFiles((await gitOut(['show', `${main}:CLAUDE.md`], ticket.cwd!)) ?? '');
+  const listed = riskFiles(await onMain('CLAUDE.md'));
   if (!listed.length) return 'main\'s CLAUDE.md has no "High risk by file" list to check it against';
-  const hit = files.split('\n').find((f) => listed.some((p) => (p.endsWith('/') ? f.startsWith(p) : f === p)));
+  const hit = files.find((f) => inPaths(f, listed));
   return hit ? `it changes ${hit}, which CLAUDE.md lists as high risk by file` : null;
 }
 

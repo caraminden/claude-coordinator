@@ -17,8 +17,8 @@ rule that a high-risk change waits for a member's go.
   scheme on `citadel` that is on `high`; the ones that ask on more, on nothing, or merge pull requests keep theirs. It runs ten
   minutes after the release that brings it boots: a deploy that fails its health check is rolled back before then, and older
   code would read `auto` as "no go needed". A member can set it back.
-- A high-risk hand-off names its kind (`risk_kind`). Saved data; ship, deploy or restart code (in every scheme, any file in
-  its `tools/pipeline-files.txt`); sign-in; who sees what or whose login a turn runs on; and the tripwire or push guards always
+- A high-risk hand-off names its kind (`risk_kind`). Saved data; ship, deploy or restart code (in every scheme, the kit's ship
+  scripts and guards by name, and any file in its `tools/pipeline-files.txt`); sign-in; who sees what or whose login a turn runs on; and the tripwire or push guards always
   take a click. So does one that names no kind, and in Citadel one that changes a file under CLAUDE.md's "High risk by file",
   read from main (no list there: it asks). Other schemes' lists name app code, which she did not ask to always wait, so only
   the kind counts there. A proven bug fix still needs no go.

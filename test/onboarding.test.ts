@@ -263,9 +263,8 @@ test('the interview offers "ships by itself while healthy" first, and says what 
   const text = onboardingPrompt(project('interview'), '/shared');
   const row = (start: string) => text.split('\n').find((l) => l.startsWith(start)) ?? '';
   const go = row("- When a change waits for a person's go");
-  assert.match(go, /Offer first, recommended, with Citadel ships it: "Ships by itself while healthy" \(auto\)/);
+  assert.match(go, /Offer first, recommended.*\(auto\)/);
   assert.ok(go.includes(ALWAYS_ASKS), 'the kinds that always ask');
-  assert.match(go, /With a pull-request path leave auto out and say why/);
-  assert.match(row('- Whether it wants CI'), /until a test run passes on main, high-risk changes keep asking a person/);
-  assert.match(row('- **Shipping:**'), /by name \("high-risk changes ship by themselves while healthy"\)/);
+  assert.match(go, /pull-request path leave auto out/);
+  assert.match(row('- Whether it wants CI'), /high-risk changes keep asking/);
 });

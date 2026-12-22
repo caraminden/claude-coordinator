@@ -18,13 +18,15 @@ public static class W {
   delegate void P(IntPtr h, uint e, IntPtr w, int o, int c, uint t, uint m);
   [DllImport("user32.dll")] static extern IntPtr SetWinEventHook(uint a, uint b, IntPtr m, P p, uint pid, uint tid, uint f);
   [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint f);
-  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
   static P keep;
   public static void Go() {
     keep = (h, e, w, o, c, t, m) => {
-      if (o != 0 || GetAncestor(w, 2) != w || !IsWindowVisible(w)) return;
+      if (o != 0) return;
+      // Zero: already gone by now, a flash, so it counts.
+      var root = GetAncestor(w, 2);
+      if (root != w && root != IntPtr.Zero) return;
       var k = new StringBuilder(200); var x = new StringBuilder(200);
       GetClassName(w, k, 200); GetWindowText(w, x, 200);
       Console.WriteLine("shown " + k + " | " + x); Console.Out.Flush();

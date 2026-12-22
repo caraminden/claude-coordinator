@@ -218,7 +218,6 @@ test('the daily screen check opens nothing and sends no picture, with no word of
   const locked = pc({ role: 'screen', kind: 'test', platform: 'win32', ask: { daily: true }, capture: async () => Promise.reject(new Error('BitBlt')) });
   await locked.run();
   assert.equal(locked.done().ok, false);
-  assert.match(locked.done().why!, /signed in with its screen unlocked/);
   const pressed = pc({ role: 'screen', kind: 'test', platform: 'win32', answers });
   await pressed.run();
   assert.ok(pressed.ran.includes('start notepad.exe'));

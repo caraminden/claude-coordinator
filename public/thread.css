@@ -515,6 +515,8 @@ div.catchup { margin: 0.75rem 0; border-color: color-mix(in srgb, var(--held) 45
 /* What it waits on (#544, public/wait.js): one line under the meter that opens to a landing's track. */
 /* The readout line's "now" part (#551): what's running, or what it waits on (#544), whose bar takes the meter's place. */
 .progress-line :is(.stepname, .doing > b) { font-weight: 600; }
+.progress-line .stepname.f-you { color: var(--waiting); }
+.progress-line .stepname.f-broken { color: var(--error); }
 .progress-line .rest { color: var(--muted); font-weight: 400; }
 .progress-line .doing { color: var(--muted); }
 .progress-line .queued { flex: none; margin-block: -0.1rem; padding: 0.08rem 0.45rem; border: 1px solid var(--line); border-radius: 99px; color: var(--running); background: var(--panel); font-size: 0.88em; line-height: 1.4; white-space: nowrap; font-variant-numeric: tabular-nums; }

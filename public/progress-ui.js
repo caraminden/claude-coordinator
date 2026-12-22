@@ -256,7 +256,8 @@ export function renderProgress() {
   // line leads with it (and words that repeat it add nothing), and a working one gives way to an approval owed or a turn gone quiet.
   // The server working for it (#727) leads the line in place of the finished plan's step: "Server" and its land stage.
   const server = !running && workingBy(view.ticket) === 'server' && !jobOf(view.ticket);
-  const alert = running && (view.ticket.approvals || rowState(view.ticket, usage ?? undefined).quiet);
+  const state = rowState(view.ticket, usage ?? undefined);
+  const alert = running && (view.ticket.approvals || state.quiet);
   const idle = !running && !server;
   // While its turn runs, a wait takes the step's place.
   const step = server ? '' : view.ticket.worker_wait ? workerWaitLabel(view.ticket.worker_wait, view.ticket.start_now) : idle || alert ? headState(view.ticket) : w ? '' : view.ticket.starting ? 'Starting…' : live ? stepName(p, running) : stripped;
@@ -266,6 +267,8 @@ export function renderProgress() {
   // On a phone an alert stands alone.
   const now = alert && narrow.matches ? '' : w ? waitNow(w) : doing;
   // A phone gives the line to the running call, or to the wait a state only says there is (the words after it say which).
+  // An answer owed or a failure takes its list row's colour.
+  const tone = (idle || alert) && (state.fam === 'you' || state.fam === 'broken') ? ` f-${state.fam}` : '';
   const nowFirst = !!now && (!!doing || (idle && (view.ticket.state === 'outside' || view.ticket.state === 'pending-deploy')));
   // The step count sits in its own chip, so a phone's cut-off text never hides it; the turn's action
   // count shows only when no plan is underway.
@@ -276,7 +279,7 @@ export function renderProgress() {
   // The step's time against its guess, then what's left of the whole plan (#630): in the line, or on a phone in the opened part (#2859).
   const stepClock = est && waitClock({ since: est.since, usual: est.usual, ended: est.ended }, `wait-time${waitLate(est) ? ' late' : ''}`);
   // The turn's clock is neither, so it gives way to them.
-  const time = w ? waitClock(w, 'time wait-time of-wait') : est ? (narrow.matches ? '' : h('span', { class: 'time step-clocks', title: 'This step, then the whole plan' }, stepClock, ' · ', left)) : running && view.ticket.turnStartedAt ? waitClock({ since: view.ticket.turnStartedAt }, 'time wait-time') : '';
+  const time = w ? waitClock(w, 'time wait-time of-wait') : est ? (narrow.matches ? '' : h('span', { class: 'time step-clocks', title: 'This step, then the whole plan' }, stepClock, ' · plan ', left)) : running && view.ticket.turnStartedAt ? waitClock({ since: view.ticket.turnStartedAt }, 'time wait-time') : '';
   const inPlan = est && waitClock({ since: est.planSince, ended: est.ended }, 'wait-time in-plan');
   const clocks = est ? h('p', { class: 'step-clocks' }, ...(narrow.matches ? ['This step ', stepClock, ' · plan ', inPlan, ' in, ', left] : ['Whole plan so far: ', inPlan])) : '';
   const queued = queuedCount(view.ticket);
@@ -302,7 +305,7 @@ export function renderProgress() {
       server
         ? h('span', { class: 'stepname' }, h('b', { class: 'f-work' }, 'Server'), w ? '' : ' · shipping…')
         : step
-          ? h('span', { class: 'stepname', title: view.ticket.status === 'closed' && view.ticket.closed_at ? `Dismissed ${/** @type {{ full: string }} */ (dismissedWhen(view.ticket.closed_at)).full}` : `${step}${rest}` }, step, rest && h('span', { class: 'rest' }, rest))
+          ? h('span', { class: `stepname${tone}`, title: view.ticket.status === 'closed' && view.ticket.closed_at ? `Dismissed ${/** @type {{ full: string }} */ (dismissedWhen(view.ticket.closed_at)).full}` : `${step}${rest}` }, step, rest && h('span', { class: 'rest' }, rest))
           : '',
       (step || server) && now ? h('span', { class: 'arrow', 'aria-hidden': 'true' }, ' › ') : '',
       now ? h('span', { class: 'doing', 'data-doing': doing }, now) : '',

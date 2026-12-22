@@ -19,7 +19,7 @@ const STUB = pageStub(
   window.fails = [];
   window.hold = (match) => { const w = { match }; w.wait = new Promise((r) => { w.open = r; }); waits.push(w); return w; };
   window.failNext = (match) => fails.push(match);
-  const project = (id) => ({ id, name: id === 1 ? 'Alpha' : 'Beta', instructions: '', skills_off: '' });
+  const project = (id) => ({ id, name: id === 1 ? 'Alpha' : 'Beta', instructions: '', skills_off: '', ship_path: 'citadel', go_from: 'high', approval_rules: '' });
   const chat = (id) => ({ id: 100 + id, project_id: id, kind: 'coordinator', number: 0, title: 'Taskmaster', status: 'idle', updated_at: now, created_at: now });
   window.needs = ['alpha', 'beta', 'gamma'];
   window.mine = { everywhere: { text: 'old' }, scheme: { text: '' } };

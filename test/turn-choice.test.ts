@@ -36,7 +36,7 @@ const rows: [string, TurnChoiceFacts, Omit<Partial<ReturnType<typeof turnChoice>
   // Claude
   ['a Claude pick runs on Claude at the scheme effort', facts(), { codex: false, gemini: false, model: 'claude-opus-5-5', effort: 'medium', light: false, note: null, place: 'host' }],
   ['its own effort wins', facts({ ticket: { effort: 'high' } }), { effort: 'high' }],
-  ['a Taskmaster with none set runs Opus 5.6 at high', facts({ ticket: { kind: 'coordinator', model: null } }), { model: 'claude-opus-5-6', effort: 'high' }],
+  ['a Taskmaster with none set runs Opus 5.6 at medium, whatever the scheme default', facts({ ticket: { kind: 'coordinator', model: null }, project: { default_effort: 'high' } }), { model: 'claude-opus-5-6', effort: 'medium' }],
   ['a person-container turn stays there', facts({ claude: box('claude-7') }), { codex: false, place: 'claude-7' }],
   // Codex
   ['a Codex pick, signed in, on the host runs in the Codex container', facts({ ticket: { model: ASTRA } }), { codex: true, model: ASTRA, note: null, place: 'codex-7' }],
@@ -69,7 +69,7 @@ const rows: [string, TurnChoiceFacts, Omit<Partial<ReturnType<typeof turnChoice>
   ['one person’s message among them keeps its effort', facts({ batch: [{ light: true }, {}] }), { light: false, effort: 'medium' }],
   ['an empty batch keeps its effort', facts({ batch: [] }), { light: false }],
   ['a resume keeps its effort', facts({ batch: [{ light: true }], resumed: true }), { light: false }],
-  ['a Taskmaster never runs light', facts({ ticket: { kind: 'coordinator' }, batch: [{ light: true }] }), { light: false, effort: 'high' }],
+  ['a Taskmaster never runs light', facts({ ticket: { kind: 'coordinator' }, batch: [{ light: true }] }), { light: false, effort: 'medium' }],
   ['a Codex turn never runs light', facts({ ticket: { model: ASTRA }, batch: [{ light: true }] }), { codex: true, light: false }],
   ['a keepalive replays a light turn', facts({ keepalive: true, keepaliveLight: () => true, batch: [{}] }), { light: true, effort: 'low' }],
   ['a keepalive replays a full turn, whatever its batch', facts({ keepalive: true, keepaliveLight: () => false, batch: [{ light: true }] }), { light: false, effort: 'medium' }],

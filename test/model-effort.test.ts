@@ -26,7 +26,7 @@ test('turn settings: the ticket first, then the Taskmaster pin, then the scheme 
   assert.deepEqual(turnSettings(minion, scheme), { model: null, effort: 'medium' });
   assert.deepEqual(turnSettings({ ...minion, model: 'claude-sonnet-5-5', effort: 'low' }, scheme), { model: 'claude-sonnet-5-5', effort: 'low' });
   assert.deepEqual(turnSettings(minion, { default_effort: '' }), { model: null, effort: null }, 'no default leaves it to Claude Code');
-  assert.deepEqual(turnSettings(taskmaster, scheme), { model: 'claude-opus-5-6', effort: 'medium' }, 'the pin beats the scheme default');
+  assert.deepEqual(turnSettings(taskmaster, { default_effort: 'high' }), { model: 'claude-opus-5-6', effort: 'medium' }, 'the pin beats the scheme default');
   assert.deepEqual(turnSettings({ ...taskmaster, model: 'claude-sonnet-5-5', effort: 'max' }, scheme), { model: 'claude-sonnet-5-5', effort: 'max' });
 });
 

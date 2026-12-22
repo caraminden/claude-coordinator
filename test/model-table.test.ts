@@ -68,7 +68,7 @@ test('the Taskmaster prompt: no tier is on Fable, Taskmasters run at medium, and
     over = systemPrompt(...args, true);
   assert.ok(!TIERS.some((tier) => /fable/.test(tier.model)), 'no tier starts on Fable');
   assert.match(under, /start a Fable minion only when a person asks/);
-  assert.match(under, /Every Taskmaster runs on Opus 5\.6 at medium\./);
+  assert.match(under, /A Taskmaster runs on Opus 5\.6 at medium unless/);
   assert.doesNotMatch(under, /then Fable|Fable-tier|over the weekly cap/);
   assert.match(over, /Fable use is over the weekly cap[^.]*tell a person who asks for Fable/);
 });

@@ -59,6 +59,8 @@ test("a plain pick of a start option starts that minion as the picker's; a typed
     const tier = await card([opt('a', { model: 'claude-fable-5-2', effort: 'max' }, true), none]);
     assert.equal(tier.status, 400);
     assert.match(String(tier.data.error), /isn't a tier of the model table/);
+    // No tier is on Fable, and a card never shows its option's model, so a click can't start one unseen (ADR 0054).
+    assert.equal((await card([opt('a', { model: 'claude-fable-5-2', effort: 'medium' }, true), none])).status, 400);
     assert.equal((await card([opt('a', {}, true), none], { kind: 'ship' })).status, 400);
     assert.equal((await card([opt('a', { handoff: '/etc/passwd' }, true), none])).status, 400, 'only a file in the shared folder');
     assert.equal((await card([opt('my e', {}, true), none])).status, 400, 'no spaces in the path');

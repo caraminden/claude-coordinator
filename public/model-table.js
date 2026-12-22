@@ -35,8 +35,7 @@ export const TIERS = [
   },
   { work: 'a read-only check', model: 'claude-sonnet-5-6', effort: 'low' },
   // The effort trials (#2766; Cara, 2026-12-21, "Try it on half" and "Try Opus 5.6 low too"): the two low rows. Each takes its
-  // own kind of work, so no minion is claimed twice. Taken out on 2027-01-04 (ADR 0052). The half-of-features medium trial ended
-  // early when medium became the Opus default (ADR 0054).
+  // own kind of work, so no minion is claimed twice. Taken out on 2027-01-04 (ADR 0052).
   {
     work: 'until 2027-01-04, half of the Sonnet 5.6 medium row’s small chores (docs, settings, renames)',
     model: 'claude-sonnet-5-6',

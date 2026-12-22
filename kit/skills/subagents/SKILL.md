@@ -53,7 +53,7 @@ tier is on Fable, which is only for when a person asks):
   reviewer, over its own pin. The `citadel:critic` gets
   both from its rubric (`citadel:critique`).
 - Effort left unset (where the hook doesn't fill it from a row) is an accident either way: a Grunt on the session's model runs at the
-  session's level (high), and one on any other model at that model's default, medium. Nothing
+  session's level, and one on any other model at that model's default, medium. Nothing
   above high unless a person asks, or as the step-up for the hardest work (Opus 5.6 high, then xhigh, the last step);
   never max.
   Never put `effort` on a skill: it would hold for the rest of a long turn, and a switch
